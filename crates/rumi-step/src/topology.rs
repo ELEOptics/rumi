@@ -778,6 +778,7 @@ struct Cut {
 }
 
 /// A face bound as the file states it.
+#[derive(Clone)]
 struct Bound {
     declared_outer: bool,
     trims: Vec<RawTrim>,
@@ -1229,27 +1230,21 @@ impl Solid<'_> {
                 bounds.push(self.bound(b)?);
             }
         }
-        // A cone face of one single-edge bound that runs about the axis reaches the apex, which the file leaves implicit.
-        if apex.is_none()
-            && matches!(quadric.shape, Shape::Cone(..))
-            && let [Bound { trims, .. }] = bounds.as_slice()
-            && let [rim] = trims.as_slice()
-            && let Some((_, _, curve)) = self.closed_edge(rim.edge)?
-            && self.about_axis(&quadric, &curve)?
-        {
-            let at = quadric.at_apex().frame.origin;
-            apex = Some((self.b.add_vertex_tol(at, self.tol), at));
-        }
-        // A sphere face of one single-edge bound that runs about the axis is a cap, whose pole the file leaves implicit.
-        if apex.is_none()
-            && let Shape::Sphere(_) = quadric.shape
-            && let [Bound { trims, .. }] = bounds.as_slice()
-            && let [rim] = trims.as_slice()
-        {
-            apex = self.cap_pole(&quadric, *rim, same_sense)?;
+        // A cone or sphere face whose one loop turns once about the axis is a cap: its rim and a pole loop.
+        if matches!(quadric.shape, Shape::Cone(..) | Shape::Sphere(_)) {
+            if let Some(face) = self.cap_face(id, sid, &quadric, same_sense, apex, &bounds)? {
+                return Ok(face);
+            }
+            // A `VERTEX_LOOP` apex with no rim to turn about it is no face this reader knows.
+            if apex.is_some() {
+                return Err(Error::Unsupported {
+                    entity: name_of(self.ix, sid)?.to_string(),
+                    id: sid,
+                });
+            }
         }
         // A cylinder face has no seam: its bounds relink into loops and the rims pair (spec E3-06, "Seam-free analytic faces").
-        // A cone band: a cone whose edges reach the apex keeps the apex rules until the apex item (#2687).
+        // A cone whose edges reach the apex and is no cap (a half cone) keeps the rules of a partial face.
         let mut at_apex = false;
         if matches!(quadric.shape, Shape::Cone(..)) {
             let tol = self.tol.length().value();
@@ -1259,8 +1254,7 @@ impl Solid<'_> {
                 }
             }
         }
-        let cylinder_face = apex.is_none()
-            && !at_apex
+        let cylinder_face = !at_apex
             && matches!(
                 quadric.shape,
                 Shape::Cylinder(_) | Shape::Cone(..) | Shape::Torus(..)
@@ -1278,9 +1272,7 @@ impl Solid<'_> {
         } else {
             let holes;
             (bounds, holes) = self.split_holes(&quadric, bounds)?;
-            if let Some(apex) = apex {
-                bounds = vec![self.apex_seam(sid, &quadric, apex, &bounds)?];
-            } else if let Some(bound) = self.synthesise_seam(id, sid, &quadric, &bounds)? {
+            if let Some(bound) = self.synthesise_seam(id, sid, &quadric, &bounds)? {
                 bounds = vec![bound];
             }
             bounds.extend(holes);
@@ -1837,159 +1829,130 @@ impl Solid<'_> {
         Ok((v, at))
     }
 
-    /// The pole a sphere cap reaches, as a new vertex: the cap bounded by `rim` alone (one closed edge about the
-    /// sphere's axis, as NIST FTC 6 rd's faces #304, #351 and #353) lies to the left of the rim's travel seen
-    /// from outside, so north when the rim runs towards increasing `u` on a face of the sphere's sense, south
-    /// otherwise. `None` when the rim is no closed circle about the axis (the face is read as before).
-    fn cap_pole(
+    /// A cap or an apex face (spec E3-06, "Poles, seams, the whole sphere"): a cone or sphere face whose one bound,
+    /// once the seam the file may give is dropped, is a loop that turns once about the axis. It reads as two loops,
+    /// the rim's lifted trims and one `Singular` trim along the pole row that turns back, with no seam. The pole is
+    /// the cone's apex, or the sphere's pole that the rim's turn says is inside: north when the rim turns towards
+    /// increasing `u` on a face of the sphere's sense. `None` when the face is no such cap.
+    fn cap_face(
         &mut self,
-        q: &Quadric,
-        rim: RawTrim,
-        same_sense: bool,
-    ) -> Result<Option<(VertexId, Point3)>, Error> {
-        let Shape::Sphere(r) = q.shape else {
-            return Ok(None);
-        };
-        let Some((_, _, curve)) = self.closed_edge(rim.edge)? else {
-            return Ok(None);
-        };
-        if !self.about_axis(q, &curve)? {
-            return Ok(None);
-        }
-        let (_, _, reversed, _) = self.travel(&rim)?;
-        let (a, b) = (
-            trim_point(&curve, reversed, 0.0)?,
-            trim_point(&curve, reversed, 0.25)?,
-        );
-        let north = (wrap(q.angle(b) - q.angle(a)) > 0.0) == same_sense;
-        let f = q.frame;
-        let sign = if north { 1.0 } else { -1.0 };
-        let at = Point3 {
-            x: Length::new(f.origin.x.value() + sign * r.value() * f.z_axis.x.value()),
-            y: Length::new(f.origin.y.value() + sign * r.value() * f.z_axis.y.value()),
-            z: Length::new(f.origin.z.value() + sign * r.value() * f.z_axis.z.value()),
-        };
-        Ok(Some((self.b.add_vertex_tol(at, self.tol), at)))
-    }
-
-    /// The meridian arc of sphere `q` from the pole `pole` to the point `to`, ascending in its own angle from the pole.
-    fn meridian(q: &Quadric, r: Length, pole: Point3, to: Point3) -> Result<Curve3D, Error> {
-        let f = q.frame;
-        let z = [f.z_axis.x.value(), f.z_axis.y.value(), f.z_axis.z.value()];
-        let o = [f.origin.x.value(), f.origin.y.value(), f.origin.z.value()];
-        let d = [
-            to.x.value() - o[0],
-            to.y.value() - o[1],
-            to.z.value() - o[2],
-        ];
-        let h = d[0] * z[0] + d[1] * z[1] + d[2] * z[2];
-        let lat = [d[0] - h * z[0], d[1] - h * z[1], d[2] - h * z[2]];
-        let l = lat[0].hypot(lat[1]).hypot(lat[2]);
-        // `s` is +1 for the north pole: the arc starts along `s z` and turns towards the rim's direction `e`.
-        let s = if (pole.x.value() - o[0]) * z[0]
-            + (pole.y.value() - o[1]) * z[1]
-            + (pole.z.value() - o[2]) * z[2]
-            > 0.0
-        {
-            1.0
-        } else {
-            -1.0
-        };
-        let e = lat.map(|c| c / l);
-        let axis = [s * z[0], s * z[1], s * z[2]];
-        let n = cross(axis, e);
-        let v = |a: [f64; 3]| Vector3 {
-            x: Length::new(a[0]),
-            y: Length::new(a[1]),
-            z: Length::new(a[2]),
-        };
-        let frame = Frame {
-            origin: f.origin,
-            x_axis: v(axis),
-            z_axis: v(n),
-        };
-        Ok(circle_arc_3d(
-            &frame,
-            r,
-            Param::new(0.0),
-            Param::new(l.atan2(s * h)),
-        )?)
-    }
-
-    /// The bound of a cone face given as its rim (one closed edge) and a `VERTEX_LOOP` at the apex, or the rim alone
-    /// with the apex implicit (NIST FTC 7 rd's drill-point cone): the rim,
-    /// a synthesised generator seam from the apex to the rim's vertex, and the seam back (the form of a
-    /// cone whose file holds the seam, e.g. Gmsh's `addCone`). A face with no rim is [`Error::Unsupported`].
-    fn apex_seam(
-        &mut self,
+        id: u64,
         sid: u64,
-        q: &Quadric,
-        (apex, pa): (VertexId, Point3),
-        rims: &[Bound],
-    ) -> Result<Bound, Error> {
-        let refused = || -> Result<Bound, Error> {
-            Err(Error::Unsupported {
-                entity: name_of(self.ix, sid)?.to_string(),
-                id: sid,
-            })
-        };
-        let [Bound { trims, .. }] = rims else {
-            return refused();
-        };
-        let [rim] = trims.as_slice() else {
-            return refused();
-        };
-        let e = self.edge(rim.edge)?;
-        if e.start != e.end {
-            return refused();
+        quadric: &Quadric,
+        same_sense: bool,
+        given: Option<(VertexId, Point3)>,
+        bounds: &[Bound],
+    ) -> Result<Option<rumi_brep::FaceId>, Error> {
+        let q = quadric.at_apex();
+        let tol = self.tol.length().value();
+        // The apex or pole vertex the file's own seam ends at, when it gives one.
+        let mut seam_end = None;
+        let mut uses: HashMap<u64, Vec<bool>> = HashMap::new();
+        for t in bounds.iter().flat_map(|b| &b.trims) {
+            uses.entry(t.edge).or_default().push(t.forward);
         }
-        let (mut vr, mut pr) = (e.start, e.points[0]);
-        // A rim split at the reference direction: the loop runs its halves from the split, and the seam ends there.
-        let mut parts = vec![*rim];
-        if let Some(w) = self.split_at.get(&rim.edge).copied() {
-            let mut halves = [Bound {
-                declared_outer: false,
-                trims: parts,
-            }];
-            self.expand_splits(&mut halves)?;
-            let [Bound { trims, .. }] = halves;
-            parts = trims;
-            parts.rotate_left(1);
-            let [h0, _] = self.halves[&rim.edge];
-            (vr, pr) = (self.edges[&h0].end, w);
-        }
-        let curve = match q.shape {
-            Shape::Sphere(r) => Self::meridian(q, r, pa, pr)?,
-            _ => {
-                let ks = [0.0, 0.0, 1.0, 1.0].map(Param::new).to_vec();
-                Curve3D::new(1, ks, vec![pa, pr], None)?
+        for t in bounds.iter().flat_map(|b| &b.trims) {
+            if matches!(uses[&t.edge].as_slice(), [a, b] if a != b) {
+                const E: &str = "EDGE_CURVE";
+                let ps = entity(self.ix, t.edge, E)?;
+                for at in [1, 2] {
+                    let (v, p) = self.vertex(Geometry::reference(t.edge, E, ps, at)?)?;
+                    if q.lateral(p) <= tol {
+                        seam_end = Some((v, p));
+                    }
+                }
             }
+        }
+        let (mut rest, _) = self.relink(id, bounds.to_vec())?;
+        self.expand_splits(&mut rest)?;
+        let [Bound { trims, .. }] = rest.as_slice() else {
+            return Ok(None);
         };
-        let cid = self.b.add_curve3d(curve.clone());
-        let eid = self
-            .b
-            .add_edge_tol(cid, curve.domain(), [apex, vr], self.tol);
-        // No file instance has this number, so the seam cannot clash with an `EDGE_CURVE`.
-        self.edges.insert(
-            SYNTHESISED_SEAM,
-            EdgeInfo {
-                id: eid,
-                curve,
-                start: apex,
-                end: vr,
-                same_sense: true,
-                points: [pa, pr],
-            },
-        );
-        let seam = |forward| RawTrim {
-            edge: SYNTHESISED_SEAM,
-            forward,
+        if !self.full_turn(&q, trims)? {
+            return Ok(None);
+        }
+        let bound = Bound {
+            declared_outer: true,
+            trims: trims.clone(),
         };
-        parts.extend([seam(false), seam(true)]);
-        Ok(Bound {
-            declared_outer: false,
-            trims: parts,
-        })
+        let mut samples = Vec::new();
+        for t in &bound.trims {
+            samples.extend(sample_points(&self.edge(t.edge)?.curve)?);
+        }
+        // A rim off the surface is no cap of it: the face is read as any other, and refused where it is.
+        let limit = self.closure_limit();
+        let off = |p: &Point3| match q.shape {
+            Shape::Cone(_, half) => {
+                (q.lateral(*p) * half.value().cos() - q.coords(*p)[1] * half.value().sin()).abs()
+            }
+            Shape::Sphere(r) => (dist(*p, q.frame.origin) - r.value()).abs(),
+            _ => f64::INFINITY,
+        };
+        if samples.iter().any(|p| off(p) > limit) {
+            return Ok(None);
+        }
+        let start = q.angle(self.travel(&bound.trims[0])?.3[0]);
+        // The turn comes from a provisional surface whose rows reach every pole the face might.
+        let ends = axis_ends(&q);
+        let all: Vec<Point3> = samples.iter().chain(&ends).copied().collect();
+        let (provisional, _, _) = self.periodic_surface_at(id, sid, &q, &[], &all, Some(start))?;
+        let (_, turns) = self.lifted_trims(id, &provisional, [start, 0.0], &bound, !same_sense)?;
+        if turns[1] != 0 || turns[0].abs() != 1 {
+            return Ok(None);
+        }
+        let known = given.or(seam_end);
+        let (pv, pp) = match (known, ends.as_slice()) {
+            (Some(known), _) => known,
+            (None, [at]) => (self.b.add_vertex_tol(*at, self.tol), *at),
+            // The pole inside a sphere cap: north when the rim turns towards increasing `u` on a face of the sense.
+            (None, [south, north]) => {
+                let at = if (turns[0] > 0) == same_sense {
+                    *north
+                } else {
+                    *south
+                };
+                (self.b.add_vertex_tol(at, self.tol), at)
+            }
+            _ => return Ok(None),
+        };
+        samples.push(pp);
+        let (surface, urange, vrange) =
+            self.periodic_surface_at(id, sid, &q, &[], &samples, Some(start))?;
+        let rows = PoleRows::Surface(pcurve::poles(&surface)?);
+        let Some((_, row)) = rows.at(pp, tol) else {
+            return Ok(None);
+        };
+        let from = if turns[0] < 0 { start + TAU } else { start };
+        let (rim, _) = self.lifted_trims(id, &surface, [from, 0.0], &bound, !same_sense)?;
+        let to = from + f64::from(turns[0]) * TAU;
+        let turn_back = Built {
+            edge: None,
+            vertices: [pv; 2],
+            points: [pp; 2],
+            reversed: false,
+            pc: segment([to, row], [from, row])?,
+        };
+        // The box grows to hold the lifted rim, which can sit a rounding past the samples' range.
+        let curves: Vec<Curve2D> = rim
+            .iter()
+            .chain([&turn_back])
+            .map(|b| b.pc.clone())
+            .collect();
+        let (u, v) = lifted_box(urange, vrange, &curves)?;
+        let surface = q.patch(sid, u, snap_to_poles(&q, v, tol))?;
+        let (rim_ids, rim_polygon) = self.commit(rim)?;
+        let (pole_ids, pole_polygon) = self.commit(vec![turn_back])?;
+        let sface = self.b.add_surface(surface);
+        self.finish_face(
+            id,
+            sface,
+            same_sense,
+            vec![
+                (true, signed_area(&rim_polygon), rim_ids),
+                (false, signed_area(&pole_polygon), pole_ids),
+            ],
+        )
+        .map(Some)
     }
 
     /// The two closed circles of a seamless periodic face (spec E3-06, "The seamless periodic face"), read
@@ -3316,6 +3279,21 @@ fn closed_axis(surface: &Surface) -> Result<Option<usize>, Error> {
     Ok(None)
 }
 
+/// The points of the axis a cap may reach: a cone's apex, a sphere's south and north poles.
+fn axis_ends(q: &Quadric) -> Vec<Point3> {
+    let f = q.frame;
+    let at = |s: f64, r: f64| Point3 {
+        x: Length::new(f.origin.x.value() + s * r * f.z_axis.x.value()),
+        y: Length::new(f.origin.y.value() + s * r * f.z_axis.y.value()),
+        z: Length::new(f.origin.z.value() + s * r * f.z_axis.z.value()),
+    };
+    match q.shape {
+        Shape::Cone(..) => vec![at(0.0, 0.0)],
+        Shape::Sphere(r) => vec![at(-1.0, r.value()), at(1.0, r.value())],
+        _ => Vec::new(),
+    }
+}
+
 /// A degree-1 pcurve from `from` to `to` over `[0, 1]`.
 fn segment(from: [f64; 2], to: [f64; 2]) -> Result<Curve2D, Error> {
     let p = |a: [f64; 2]| Point2 {
@@ -3934,12 +3912,143 @@ mod tests {
     #[test]
     fn an_apex_cone_rim_is_lifted() {
         // oracle: spec E3-06 ("Pcurves": a cone's trim is the lifted kind); fixture apex.step (cone of height 10,
-        // base radius 5, apex at the origin): the loop is the rim and the seam down to the apex and back, all
-        // three lifted, and the one `Singular` trim across the apex where the turn of the rim is taken back.
+        // base radius 5, apex at the origin): the cone face is the rim's own lifted trim and the one `Singular` trim
+        // of the pole loop, where the turn of the rim is taken back (ADR-0057 section C).
         let m = read_fixture("apex");
         let got = lifted_and_singular(&m, |a| matches!(a, rumi_nurbs::Analytic::Cone { .. }));
-        assert_eq!(got.0, 3, "a cone trim is not lifted");
+        assert_eq!(got.0, 1, "a cone trim is not lifted");
         assert_eq!(got.1, 1, "one Singular trim across the apex");
+    }
+
+    #[test]
+    fn a_cap_has_a_rim_and_a_pole_loop() {
+        // oracle: ADR-0057 section C and the plan's O1 (a full-turn analytic face reads with no seam); fixture
+        // apex.step (cone of height 10, base radius 5, apex at the origin, its file holding a seam to the apex):
+        // the cone face is two loops, the rim's one lifted trim turning once in `u`, and the apex's one `Singular`
+        // trim turning back; no trim is a seam and the solid's one edge is the rim.
+        let m = read_fixture("apex");
+        let b = &m.solids[0].brep;
+        assert_eq!(b.edges().len(), 1, "only the rim is an edge");
+        let mut cones = 0;
+        for f in b
+            .solid_ids()
+            .flat_map(|x| b.solid(x).shells.clone())
+            .flat_map(|sh| b.shell(sh).faces.clone())
+        {
+            let face = b.face(f);
+            if !matches!(
+                b.surface(face.surface).analytic(),
+                Some(rumi_nurbs::Analytic::Cone { .. })
+            ) {
+                continue;
+            }
+            cones += 1;
+            assert_eq!(face.loops.len(), 2, "a rim and a pole loop");
+            let mut turns = Vec::new();
+            for &l in &face.loops {
+                let trims = &b.loop_(l).trims;
+                assert_eq!(trims.len(), 1);
+                let t = b.trim(trims[0]);
+                assert_ne!(t.kind, rumi_brep::TrimKind::Seam);
+                turns.push((t.kind, rumi_brep::query::turns(b, l).unwrap()));
+            }
+            turns.sort_by_key(|(_, t)| t[0]);
+            assert_eq!(turns[0].1[1], 0);
+            assert_eq!(turns[0].1[0], -turns[1].1[0], "{turns:?}");
+            assert_eq!(turns[0].1[0].abs(), 1, "{turns:?}");
+            assert_eq!(
+                turns
+                    .iter()
+                    .filter(|(k, _)| *k == rumi_brep::TrimKind::Singular)
+                    .count(),
+                1
+            );
+        }
+        assert_eq!(cones, 1);
+    }
+
+    #[test]
+    fn an_oblique_apex_rim_reads() {
+        // oracle: closed form. A sphere of radius 10 about the origin cut by the plane through (3.6, 0, 4.8) with
+        // normal (0.6, 0, 0.8), 6 mm from the centre: the cap on the normal's side has height h = 4, so volume
+        // pi h^2 (3 R - h) / 3 and area 2 pi R h + pi (R^2 - 36). Its rim is a circle in a tilted plane, no circle
+        // about the sphere's axis, and it turns once about it, so the north pole (0, 0, 10) is inside.
+        let swap = |t: &str, from: &str, to: &str| {
+            assert!(t.contains(from), "apex.step lacks {from:?}");
+            t.replace(from, to)
+        };
+        let m = apex_step(|t| {
+            let t = swap(
+                &t,
+                "CONICAL_SURFACE('',#32,0.,0.463647609001)",
+                "SPHERICAL_SURFACE('',#32,10.)",
+            );
+            let t = swap(&t, "EDGE_LOOP('',(#20,#54,#77))", "EDGE_LOOP('',(#20))");
+            let t = swap(
+                &t,
+                "#23 = CARTESIAN_POINT('',(5.,-1.224646799147E-15,10.));",
+                "#23 = CARTESIAN_POINT('',(10.,0.,0.));",
+            );
+            let t = swap(&t, "#25 = CIRCLE('',#26,5.);", "#25 = CIRCLE('',#26,8.);");
+            let t = swap(
+                &t,
+                "#27 = CARTESIAN_POINT('',(0.,0.,10.));",
+                "#27 = CARTESIAN_POINT('',(3.6,0.,4.8));",
+            );
+            let t = swap(
+                &t,
+                "#28 = DIRECTION('',(0.,0.,1.));",
+                "#28 = DIRECTION('',(0.6,0.,0.8));",
+            );
+            let t = swap(
+                &t,
+                "#29 = DIRECTION('',(1.,0.,-0.));",
+                "#29 = DIRECTION('',(0.8,0.,-0.6));",
+            );
+            let t = swap(
+                &t,
+                "#45 = CARTESIAN_POINT('',(0.,0.,10.));",
+                "#45 = CARTESIAN_POINT('',(3.6,0.,4.8));",
+            );
+            let t = swap(
+                &t,
+                "#46 = DIRECTION('',(0.,0.,1.));",
+                "#46 = DIRECTION('',(-0.6,0.,-0.8));",
+            );
+            let t = swap(
+                &t,
+                "#47 = DIRECTION('',(1.,0.,-0.));",
+                "#47 = DIRECTION('',(0.8,0.,-0.6));",
+            );
+            let t = swap(
+                &t,
+                "#20 = ORIENTED_EDGE('',*,*,#21,.F.);",
+                "#20 = ORIENTED_EDGE('',*,*,#21,.T.);",
+            );
+            swap(
+                &t,
+                "#81 = ORIENTED_EDGE('',*,*,#21,.T.);",
+                "#81 = ORIENTED_EDGE('',*,*,#21,.F.);",
+            )
+        });
+        assert_eq!(m.solids.len(), 1);
+        let b = &m.solids[0].brep;
+        passes("oblique cap", b);
+        assert_eq!(b.faces().len(), 2);
+        let got = rumi_brep::mass::properties(b, b.solid_ids().next().unwrap()).unwrap();
+        let rel = rumi_core::tolerance::MASS_OCCT_BSPLINE_REL.ratio().value();
+        let volume = PI * 16.0 * 26.0 / 3.0;
+        let area = 2.0 * PI * 10.0 * 4.0 + PI * 64.0;
+        assert!(
+            (got.volume.value() - volume).abs() <= rel * volume,
+            "volume {} against {volume}",
+            got.volume.value()
+        );
+        assert!(
+            (got.area.value() - area).abs() <= rel * area,
+            "area {} against {area}",
+            got.area.value()
+        );
     }
 
     #[test]
@@ -6186,9 +6295,10 @@ END-ISO-10303-21;
     }
 
     #[test]
-    fn apex_cone_whose_rim_vertex_is_off_the_reference_direction_splits_the_rim_at_the_seam() {
+    fn apex_cone_whose_rim_vertex_is_off_the_reference_direction_reads_with_a_split_rim() {
         // oracle: reference OCCT through Gmsh `occ importShapes` on this file: 3 non-degenerate edges (the rim as two
-        // halves, split where the cone's reference direction meets it, and the generator seam). CTC 1 rd's cone
+        // halves, split where the cone's reference direction meets it, and the generator seam), of which the reader
+        // gives the two halves and the seam is a turn (ADR-0057 section B). CTC 1 rd's cone
         // #370 is this form: its rim vertex is a half turn from the cone's reference direction.
         let swap = |t: &str, from: &str, to: &str| {
             assert!(t.contains(from), "apex.step lacks {from:?}");
@@ -6219,7 +6329,7 @@ END-ISO-10303-21;
         });
         let b = &m.solids[0].brep;
         passes("apex cone, rim split", b);
-        assert_eq!((b.faces().len(), b.edges().len()), (2, 3));
+        assert_eq!((b.faces().len(), b.edges().len()), (2, 2));
     }
 
     #[test]

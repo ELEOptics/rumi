@@ -4,7 +4,7 @@ STEP (AP214, AP242) B-rep reader into `rumi-brep` (spec `agent_docs/specs/E3-06-
 reader, no STEP dependency (ADR-0028). It reads the syntax layer, planes and lines, `CIRCLE`,
 `ELLIPSE` (an edge curve, trimmed on its eccentric angle),
 `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`, `TOROIDAL_SURFACE` (a fillet torus, closed in `u` only), `SEAM_CURVE`, `SURFACE_CURVE` (its 3D curve), `VERTEX_LOOP`, pole
-`Singular` trims, the synthesised sphere seam and the synthesised seam of a closed-in-u B-spline face (a cylinder, cone band or torus band has none, below).
+`Singular` trims, the synthesised seam of a closed-in-u B-spline face (a cylinder, cone band, torus band, sphere or cap has none, below).
 A single-bound `B_SPLINE_SURFACE_WITH_KNOTS` face and `B_SPLINE_CURVE_WITH_KNOTS` edges, rational or not (the `RATIONAL_B_SPLINE_*` complex instances, weights checked before the
 constructor). Anything else outside the spec's coverage table is `Error::Unsupported`.
 
@@ -52,10 +52,10 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   Covered: planes, cylinders, cones, spheres, fillet tori (closed in `u` only, with a per-face tube cut opposite the
   seam; a seamless face not closed in `u`, a partial turn, has its tube cut opposite the circular mean of its samples' tube angles), lines, circles and ellipses; a `SEAM_CURVE` or `SURFACE_CURVE` reads as its 3D
   curve; a `VERTEX_LOOP` bound that is a whole sphere face gets two loops of one pole `Singular` trim each, and no meridian or edge.
-  A sphere face bounded by one circle about the axis (a cap, NIST FTC 6 rd) reaches an implicit pole on the side the rim's travel and the face's sense give, with a meridian seam at the reference direction (the rim splits there); one bounded by a great circle through the poles (a hemisphere) splits it at the far pole, each half a meridian.
+  A cap or apex face (a cone or sphere face whose one bound, with the seam the file may give dropped, turns once about the axis, whatever the rim's shape; NIST FTC 6 rd's sphere caps, FTC 7 rd's drill-point cones) has no seam (plan #2664, `cap_face`): a loop of the rim's lifted trims and a loop of one pole `Singular` trim that turns back, the pole the cone's apex or the sphere's pole the rim's turn and the face's sense say is inside. A rim off the surface is no cap and the face is read as any other. A sphere face bounded by one great circle through the poles (a hemisphere) splits it at the far pole, each half a meridian.
   A sphere face of three edges with a vertex at a pole (an octant, Plan #1752 case A) closes its loop at the pole whatever the `u` there, and `insert_pole_trims` adds the `Singular` trim between the two meridians.
   A B-spline face's collapsed row (found at any of the four ends of its domain by `pcurve::poles`, NIST CTC 2 ap242-e2's `#2891`) gets its `Singular` trim the same way, where two trims meet at the row with different coordinates along it.
-  A cylinder face, a cone band (a cone whose edges do not reach the apex) and a torus band have no seam edge (plan #2664, spec E3-06 "Seam-free analytic faces"): an edge the face uses twice in
+  A cylinder face, a cone band (a cone whose edges do not reach the apex; one that does is a cap, above) and a torus band have no seam edge (plan #2664, spec E3-06 "Seam-free analytic faces"): an edge the face uses twice in
   opposite senses is dropped and the rest of that bound relinks end vertex to start vertex into loops (`relink`), so a
   bound that starts mid-rim and a hole across the seam both come out closed. Each loop is lifted and its turns summed
   (`pcurve::lift_loop`'s `turns`); the loops that turn are none or one `+1` and one `-1` (`pair_rims`), the one that turns
@@ -71,9 +71,7 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   full turn (the seamless band) gets its seam at the first arc's start vertex (`band_beside_circle`, `full_turn`,
   `synthesise_seam`); arcs short of a full turn or with no circle beside them are not read (the face stays `Error::Unsupported`).
   A cone and a torus read as the analytic `Surface::cone` and `Surface::torus`. A cone placed at its apex (radius 0, or `|r| <= COINCIDENT`, read as 0), or whose edges reach it within the import tolerance (`Quadric::at_apex`, by `frame_along_axis`), is framed at the apex, so the reader's apex row is `v = 0`,
-  with an apex `Singular` trim; a cone face bounded by its rim and a `VERTEX_LOOP` at the apex gets a synthesised
-  generator seam (rim, seam, seam back) on the cone's reference direction; a rim whose vertex is elsewhere is split
-  there; a cone face bounded by its rim alone (NIST FTC 7 rd's `#6710`) has its apex implicit and reads the same way; a lone `VERTEX_LOOP` on a cone, with no rim, stays `Error::Unsupported`.
+  with an apex `Singular` trim; a cone face bounded by its rim and a `VERTEX_LOOP` at the apex, by its rim and a seam to the apex, or by its rim alone (NIST FTC 7 rd's `#6710`, the apex implicit) reads as a cap (above), a rim whose vertex is off the reference direction split there (`plan_split`); a lone `VERTEX_LOOP` on a cone, with no rim, stays `Error::Unsupported`.
   A partial-turn cone face bounded by two generator `LINE`s meeting at the apex vertex and a rim arc (the NIST corpus
   form) is lifted, not fitted: an anchor at the apex takes the angle `u` of its neighbouring anchor on the
   same edge (`pcurve::lift_anchors`), and a `Singular` trim joins two trims that meet there with different `u`.
