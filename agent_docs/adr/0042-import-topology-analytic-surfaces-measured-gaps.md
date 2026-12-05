@@ -644,6 +644,22 @@ stays `proposed` until it is answered. **Answered 2026-11-16 (user): `go`** for 
 #248, #251, #253, #255, #257, #259, #261, #263 there) and its 9 planes (#246 and #247, #252 to #264 even), and not its 8
 B-spline faces.
 
+### Question 3 as built (plan [#2664], roadmap row AI)
+
+The spike's answer was built for every analytic face but a B-spline's and a torus closed in both directions (both stay
+as they were; the latter is `Unsupported`, naming the surface). `read` gives a cylinder, cone, torus band, whole sphere,
+cap and apex face no seam edge and no seam trim: a band has a rim at each end and the cut runs between them in the
+mesher; the whole sphere is two one-trim `Singular` pole loops (north outer, south inner) and no meridian; a cap or
+apex face is a rim and a one-trim pole loop, by the rim's turn, whatever its shape. A cone's off-circle rims are lifted,
+not fitted. A torus band's tube range runs from the rim that turns with the face to the one against it. The mesher
+joins a face's two turning loops into one ring, fixes the cut on first use in `EdgeCache`, and gives a pole vertex a
+node; the sized chart takes a rim and a one-trim pole loop as they are. `SolidSummary::turns` counts the turns, and the
+count rule reads edges plus turns. `plan_split` and what it calls are **kept** (the user answered `keep-splits` on
+[#2796]): the spike's count rule held with 0 split edges on its three files, but `band_skew.step` and other shapes
+need the splits, so O7's "seam rules gone" means the seam trims and the synthesised seams, not the rim splits. ADR-0057
+names every test the row changed or removed. What the row learned beyond the spike is in `11-quirks.md` (2026-12-05,
+#2689).
+
 ### Reading per part
 
 | Part | What the numbers support | What they do not |
@@ -701,3 +717,5 @@ nothing moved, against the bar of 29 (90%); the reader alone reaches at most 26 
 [af-mass.patch]: https://github.com/ELEOptics/rumi/blob/22716e7b9382727e0ddff7dec14a9e8935f040e9/agent_docs/plans/2063-seam-free-mesh-spike/mass.patch
 [af-af_probe.rs]: https://github.com/ELEOptics/rumi/blob/22716e7b9382727e0ddff7dec14a9e8935f040e9/agent_docs/plans/2063-seam-free-mesh-spike/af_probe.rs
 [af-readme]: https://github.com/ELEOptics/rumi/blob/22716e7b9382727e0ddff7dec14a9e8935f040e9/agent_docs/plans/2063-seam-free-mesh-spike/README.md
+[#2664]: https://github.com/ELEOptics/rumi/issues/2664
+[#2796]: https://github.com/ELEOptics/rumi/issues/2796
