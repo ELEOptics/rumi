@@ -51,7 +51,7 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   solid (named by its own entity and number), an ABSR `MAPPED_ITEM` (named `MAPPED_ITEM`, with its own number) or a nested `NEXT_ASSEMBLY_USAGE_OCCURRENCE` is `Error::Unsupported`.
   Covered: planes, cylinders, cones, spheres, fillet tori (closed in `u` only, with a per-face tube cut opposite the
   seam; a seamless face not closed in `u`, a partial turn, has its tube cut opposite the circular mean of its samples' tube angles), lines, circles and ellipses; a `SEAM_CURVE` or `SURFACE_CURVE` reads as its 3D
-  curve; a `VERTEX_LOOP` bound that is a whole sphere face gets pole `Singular` trims and a synthesised seam.
+  curve; a `VERTEX_LOOP` bound that is a whole sphere face gets two loops of one pole `Singular` trim each, and no meridian or edge.
   A sphere face bounded by one circle about the axis (a cap, NIST FTC 6 rd) reaches an implicit pole on the side the rim's travel and the face's sense give, with a meridian seam at the reference direction (the rim splits there); one bounded by a great circle through the poles (a hemisphere) splits it at the far pole, each half a meridian.
   A sphere face of three edges with a vertex at a pole (an octant, Plan #1752 case A) closes its loop at the pole whatever the `u` there, and `insert_pole_trims` adds the `Singular` trim between the two meridians.
   A B-spline face's collapsed row (found at any of the four ends of its domain by `pcurve::poles`, NIST CTC 2 ap242-e2's `#2891`) gets its `Singular` trim the same way, where two trims meet at the row with different coordinates along it.

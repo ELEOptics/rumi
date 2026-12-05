@@ -740,9 +740,6 @@ fn edge_use_scan(ix: Ix, faces: &[u64]) -> Result<(Vec<u64>, Option<u64>), Error
 /// The key of a face's synthesised seam in `Solid::edges`: no `EDGE_CURVE` has this instance number.
 const SYNTHESISED_SEAM: u64 = u64::MAX;
 
-/// Anchor intervals of the whole sphere's lifted seam (`Curve2D::new_lifted` takes at least 32).
-const LIFT_ANCHORS: usize = 32;
-
 /// The seam of a B-spline band: the iso-line with the closed direction's coordinate `at` (direction `axis`),
 /// from the other coordinate `from` at rim a's vertex to `to` at `end` on rim b, where rim b is `split` when
 /// its vertex is off the line.
@@ -1745,9 +1742,9 @@ impl Solid<'_> {
     }
 
     /// A `VERTEX_LOOP` bound that is the whole `SPHERICAL_SURFACE` face, its vertex at a pole (spec E3-06,
-    /// "Poles, seams, the whole sphere"): the other pole's vertex, one seam edge from the south to the north
-    /// pole along the meridian at the frame's X axis, and a loop of the seam up, the north pole, the seam
-    /// down and the south pole. A `VERTEX_LOOP` anywhere else is [`Error::Unsupported`].
+    /// "Poles, seams, the whole sphere"): the other pole's vertex and two loops of one `Singular` trim each,
+    /// the north pole's the outer loop, the south pole's the other, with no meridian and no edge. A
+    /// `VERTEX_LOOP` anywhere else is [`Error::Unsupported`].
     fn whole_sphere(
         &mut self,
         id: u64,
@@ -1780,64 +1777,10 @@ impl Solid<'_> {
         } else {
             (given, self.b.add_vertex_tol(pole(1.0), self.tol))
         };
-        // The meridian at X: a half circle about the frame's -Y axis, whose angle is the latitude.
-        let meridian = Frame {
-            origin: f.origin,
-            x_axis: f.x_axis,
-            z_axis: Vector3 {
-                x: Length::new(-q.y_axis()[0]),
-                y: Length::new(-q.y_axis()[1]),
-                z: Length::new(-q.y_axis()[2]),
-            },
-        };
-        let arc = circle_arc_3d(&meridian, r, Param::new(-FRAC_PI_2), Param::new(FRAC_PI_2))?;
-        let cid = self.b.add_curve3d(arc.clone());
-        let seam = self
-            .b
-            .add_edge_tol(cid, arc.domain(), [south, north], self.tol);
         let turn = full_turn_floor(0.0, TAU);
         let surface = q.patch(sid, (0.0, turn), (-FRAC_PI_2, FRAC_PI_2))?;
         let (ua, ub) = if same_sense { (turn, 0.0) } else { (0.0, turn) };
         let (s, n) = (pole(-1.0), pole(1.0));
-        let Some(analytic) = surface.analytic().cloned() else {
-            return Err(refused());
-        };
-        // The seam's pcurve: the lifted kind over the meridian, `u` the longitude `periods` turns from 0.
-        let seam_trim = |reversed: bool, periods: i32| -> Result<Built, Error> {
-            let anchors = (0..=LIFT_ANCHORS)
-                .map(|k| {
-                    let t = k as f64 / LIFT_ANCHORS as f64;
-                    let lat = FRAC_PI_2
-                        * if reversed {
-                            1.0 - 2.0 * t
-                        } else {
-                            2.0 * t - 1.0
-                        };
-                    (Param::new(0.0), Param::new(lat))
-                })
-                .collect();
-            let pc = Curve2D::new_lifted(
-                arc.clone(),
-                arc.domain(),
-                reversed,
-                analytic.clone(),
-                (periods, 0),
-                anchors,
-                COINCIDENT.length(),
-            )?;
-            let (vertices, points) = if reversed {
-                ([north, south], [n, s])
-            } else {
-                ([south, north], [s, n])
-            };
-            Ok(Built {
-                edge: Some(seam),
-                vertices,
-                points,
-                reversed,
-                pc,
-            })
-        };
         let pole_trim = |vertex, point, from, to| -> Result<Built, Error> {
             Ok(Built {
                 edge: None,
@@ -1848,19 +1791,24 @@ impl Solid<'_> {
             })
         };
         let sface = self.b.add_surface(surface);
-        let turns = |u: f64| i32::from(u != 0.0);
-        let built = vec![
-            seam_trim(false, turns(ua))?,
-            pole_trim(north, n, [ua, FRAC_PI_2], [ub, FRAC_PI_2])?,
-            seam_trim(true, turns(ub))?,
-            pole_trim(south, s, [ub, -FRAC_PI_2], [ua, -FRAC_PI_2])?,
-        ];
-        let (ids, polygon) = self.commit(built)?;
+        // No meridian: each pole is a loop of its own, the north one the face's outer loop.
+        let (north_ids, north_polygon) =
+            self.commit(vec![pole_trim(north, n, [ua, FRAC_PI_2], [ub, FRAC_PI_2])?])?;
+        let (south_ids, south_polygon) = self.commit(vec![pole_trim(
+            south,
+            s,
+            [ub, -FRAC_PI_2],
+            [ua, -FRAC_PI_2],
+        )?])?;
+        // The south loop counts as the one inner loop of the genus: V - E + F - R = 2 - 0 + 1 - 1.
         self.finish_face(
             id,
             sface,
             same_sense,
-            vec![(false, signed_area(&polygon), ids)],
+            vec![
+                (true, signed_area(&north_polygon), north_ids),
+                (false, signed_area(&south_polygon), south_ids),
+            ],
         )
     }
 
@@ -3954,50 +3902,6 @@ mod tests {
         assert!(seen > 0);
     }
 
-    #[test]
-    fn the_whole_sphere_seam_is_lifted() {
-        // oracle: spec E3-06 ("Poles, seams, the whole sphere": the whole sphere's seam is a lifted pcurve of
-        // the meridian); fixture sphere.step (R 10): the face is on `Surface::sphere` and each of its two seam
-        // trims is the lifted kind, the two pole trims `Singular`.
-        let path = format!(
-            "{}/../../fixtures/step/sphere.step",
-            env!("CARGO_MANIFEST_DIR")
-        );
-        let m = read(&std::fs::read(path).unwrap(), IMPORT_BOOLEAN, BrepChecks).unwrap();
-        let (mut seams, mut poles) = (0, 0);
-        for s in &m.solids {
-            let b = &s.brep;
-            for f in b
-                .solid_ids()
-                .flat_map(|x| b.solid(x).shells.clone())
-                .flat_map(|sh| b.shell(sh).faces.clone())
-            {
-                let face = b.face(f);
-                if !matches!(
-                    b.surface(face.surface).analytic(),
-                    Some(rumi_nurbs::Analytic::Sphere { .. })
-                ) {
-                    continue;
-                }
-                for &l in &face.loops {
-                    for &t in &b.loop_(l).trims {
-                        let trim = b.trim(t);
-                        if trim.kind == rumi_brep::TrimKind::Singular {
-                            poles += 1;
-                        } else {
-                            seams += 1;
-                            assert!(
-                                b.curve2d(trim.curve).lifted().is_some(),
-                                "a sphere seam is a fitted curve, not the lifted kind"
-                            );
-                        }
-                    }
-                }
-            }
-        }
-        assert_eq!((seams, poles), (2, 2));
-    }
-
     /// The trims of every face of `m` on an analytic surface of the kind `is`: (lifted, singular).
     fn lifted_and_singular(m: &StepModel, is: fn(&rumi_nurbs::Analytic) -> bool) -> (usize, usize) {
         let (mut lifted, mut singular) = (0, 0);
@@ -4081,6 +3985,46 @@ mod tests {
             matches!(&e, Error::Unsupported { entity, .. } if entity == "VERTEX_LOOP"),
             "{e:?}"
         );
+    }
+
+    #[test]
+    fn the_whole_sphere_has_no_seam_trim() {
+        // oracle: ADR-0057 section C and the plan's O1 (a full-turn analytic face reads with no seam); fixture
+        // sphere.step (R 10): the face is on `Surface::sphere` with two loops of one `Singular` pole trim each,
+        // no trim of it is an edge's, and the solid's brep has no edge at all.
+        let path = format!(
+            "{}/../../fixtures/step/sphere.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let m = read(&std::fs::read(path).unwrap(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+        let mut faces = 0;
+        for s in &m.solids {
+            let b = &s.brep;
+            assert_eq!(b.edges().len(), 0, "the whole sphere has an edge");
+            for f in b
+                .solid_ids()
+                .flat_map(|x| b.solid(x).shells.clone())
+                .flat_map(|sh| b.shell(sh).faces.clone())
+            {
+                let face = b.face(f);
+                if !matches!(
+                    b.surface(face.surface).analytic(),
+                    Some(rumi_nurbs::Analytic::Sphere { .. })
+                ) {
+                    continue;
+                }
+                faces += 1;
+                assert_eq!(face.loops.len(), 2, "a pole loop each");
+                for &l in &face.loops {
+                    let trims = &b.loop_(l).trims;
+                    assert_eq!(trims.len(), 1);
+                    let trim = b.trim(trims[0]);
+                    assert_eq!(trim.kind, rumi_brep::TrimKind::Singular);
+                    assert!(trim.edge.is_none());
+                }
+            }
+        }
+        assert_eq!(faces, 1);
     }
 
     #[test]
