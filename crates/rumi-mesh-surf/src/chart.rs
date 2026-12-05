@@ -243,8 +243,7 @@ pub(crate) fn triangulate(
         .filter(|p| p.pole)
         .map(|p| p.node)
         .collect();
-    let singular = rings.iter().flatten().filter(|p| p.pole).count();
-    if poles.len() != 1 || singular != 1 {
+    if poles.len() != 1 {
         return Err(Error::NotImplemented {
             what: "rumi_mesh_surf::mesh: sized face with more than one pole",
         });
@@ -731,6 +730,143 @@ mod tests {
             matches!(&half, Error::NotImplemented { what }
                 if *what == "rumi_mesh_surf::mesh: sized pole face wider than its chart"),
             "{half:?}"
+        );
+    }
+
+    /// The cap of the sphere above `lat0` with no seam: the rim as one outer loop of one trim, the pole as an
+    /// inner loop of one singular trim.
+    fn seam_free_cap(lat0: f64) -> (Brep, FaceId, Vec<VertexId>) {
+        let mut b = BrepBuilder::new(NoChecker);
+        let z = vec3(0., 0., 1.);
+        let frame = Frame {
+            origin: pt(0., 0., 0.),
+            x_axis: vec3(1., 0., 0.),
+            z_axis: z,
+        };
+        let s = b.add_surface(
+            sphere_patch(
+                &frame,
+                Length::new(R),
+                (Param::new(0.0), Param::new(TAU)),
+                (Param::new(lat0), Param::new(FRAC_PI_2)),
+            )
+            .unwrap(),
+        );
+        let (va, vb) = (
+            b.add_vertex(pt(R * lat0.cos(), 0., R * lat0.sin())),
+            b.add_vertex(pt(0., 0., R)),
+        );
+        let knots: Vec<Param> = [0., 0., 1., 1.].map(Param::new).to_vec();
+        let mut line = |from: (f64, f64), to: (f64, f64)| {
+            let uv = |(u, v): (f64, f64)| Point2 {
+                x: Length::new(u),
+                y: Length::new(v),
+            };
+            b.add_curve2d(Curve2D::new(1, knots.clone(), vec![uv(from), uv(to)], None).unwrap())
+        };
+        let (c_rim, c_pole) = (
+            line((0., lat0), (TAU, lat0)),
+            line((TAU, FRAC_PI_2), (0., FRAC_PI_2)),
+        );
+        let f = Frame {
+            origin: pt(0., 0., R * lat0.sin()),
+            x_axis: vec3(1., 0., 0.),
+            z_axis: z,
+        };
+        let c = circle_arc_3d(
+            &f,
+            Length::new(R * lat0.cos()),
+            Param::new(0.0),
+            Param::new(TAU),
+        )
+        .unwrap();
+        let dom = c.domain();
+        let c3 = b.add_curve3d(c);
+        let e = b.add_edge(c3, dom, [va, va]);
+        let unit = (Param::new(0.0), Param::new(1.0));
+        let rim = b.add_trim(TrimInput {
+            edge: Some(e),
+            vertices: [va, va],
+            reversed: false,
+            kind: None,
+            curve: c_rim,
+            domain: unit,
+        });
+        let pole = b.add_trim(TrimInput {
+            edge: None,
+            vertices: [vb, vb],
+            reversed: false,
+            kind: Some(TrimKind::Singular),
+            curve: c_pole,
+            domain: unit,
+        });
+        let outer = b.add_loop(LoopKind::Outer, vec![rim]);
+        let inner = b.add_loop(LoopKind::Inner, vec![pole]);
+        let face = b.add_face(s, false, vec![outer, inner], None);
+        (b.build().unwrap(), face, vec![va, vb])
+    }
+
+    #[test]
+    fn a_cap_with_no_seam_meshes_in_the_chart() {
+        // oracle: closed form. The cap above latitude 72 degrees of the sphere r 10: area 2 pi R^2 (1 - sin 72),
+        // every node on the sphere, the pole one node, every edge but the rim's pieces borders two triangles.
+        let lat0 = 72f64.to_radians();
+        let (brep, f, vs) = seam_free_cap(lat0);
+        let p = sized(100_000);
+        let mut cache = EdgeCache::new(&brep, vs, &p);
+        let tris = crate::face::triangulate(&brep, f, &mut cache, &p).unwrap();
+        let pos = cache.positions();
+        assert!(!tris.is_empty());
+        let coincident = rumi_core::tolerance::COINCIDENT.length().value();
+        let used: std::collections::BTreeSet<usize> = tris.iter().flatten().copied().collect();
+        for &i in &used {
+            let q = pos[i];
+            let r = (q.x.value().powi(2) + q.y.value().powi(2) + q.z.value().powi(2)).sqrt();
+            assert!((r - R).abs() <= coincident, "node {i} off the sphere");
+        }
+        let at_pole = |i: usize| (pos[i].z.value() - R).abs() <= coincident;
+        assert_eq!(used.iter().filter(|&&i| at_pole(i)).count(), 1);
+        let mut edges: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+        for t in &tris {
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                *edges.entry((a.min(b), a.max(b))).or_default() += 1;
+            }
+        }
+        let on_rim = |i: usize| (pos[i].z.value() - R * lat0.sin()).abs() <= coincident;
+        for (&(a, b), &n) in &edges {
+            assert_eq!(
+                n,
+                if on_rim(a) && on_rim(b) { 1 } else { 2 },
+                "edge {a}-{b}"
+            );
+        }
+        let area: f64 = tris
+            .iter()
+            .map(|t| {
+                let [a, b, c] = t.map(|i| pos[i]);
+                let d = |p: Point3, q: Point3| {
+                    [
+                        q.x.value() - p.x.value(),
+                        q.y.value() - p.y.value(),
+                        q.z.value() - p.z.value(),
+                    ]
+                };
+                let (u, v) = (d(a, b), d(a, c));
+                let n = [
+                    u[1] * v[2] - u[2] * v[1],
+                    u[2] * v[0] - u[0] * v[2],
+                    u[0] * v[1] - u[1] * v[0],
+                ];
+                0.5 * (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt()
+            })
+            .sum();
+        let exact = TAU * R * R * (1.0 - lat0.sin());
+        // The rim is a polygon within the chord bound of its circle of radius R cos(lat0): its area, and the cap's,
+        // fall short by at most about 2 * chord / (R cos lat0), relative.
+        assert!(
+            (area - exact).abs() <= 2.0 * p.chord.length().value() / (R * lat0.cos()) * exact,
+            "area {area} vs {exact}"
         );
     }
 
