@@ -23,7 +23,7 @@ skeleton of plan #4. Depends on `rumi-fem`, `rumi-mesh`, `rumi-mesh-gmsh`, `rumi
   `body_force`, `mounts` (empty) and `nodal_stress` (false); upstream the thermal run. Delegates to `run_static_with` with no mounts.
 - `run_static_with(thermal_run, &StaticInput, runs_root) -> Result<RunId, Error>`: `run_static` with mounts
   (ADR-0019). Rollers and mounts become displacement constraints (rollers first, then mounts in order), then it
-  solves and writes the same files as `run_static`. A mount naming no face tag (the error lists the known ones), a
+  solves and writes the same files as `run_static`. A repeated call of the same build reuses the complete run (`Run::start`, `run.hit`) and writes nothing; a thermal run, or its mesh run, rewritten since is `Error::Failed` `stale run`. A mount naming no face tag (the error lists the known ones), a
   face mount whose tag has no node (the error names the mount), a point mount on no mesh node within
   `rumi_core::tolerance::COINCIDENT`, a point mount with a non-finite coordinate, a point mount within `COINCIDENT`
   of more than one node (the error names the node ids), a mount whose `u` gives none of x, y, z ("no component

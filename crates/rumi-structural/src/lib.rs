@@ -143,7 +143,7 @@ pub fn run_static_with(
     input: &StaticInput,
     runs_root: &Path,
 ) -> Result<RunId, Error> {
-    let mesh_run = mesh_run_of(&Run::open(runs_root, thermal_run)?)?;
+    let mesh_run = mesh_run_of(&open_thermal(runs_root, thermal_run)?)?;
     let mesh = rumi_mesh_gmsh::open_mesh(&runs_root.join(mesh_run.as_str()))
         .map_err(|e| failed("mesh run", e.to_string()))?;
     run_static_on_mesh(&mesh, thermal_run, input, runs_root)
@@ -151,6 +151,16 @@ pub fn run_static_with(
 
 fn failed(what: &'static str, detail: String) -> Error {
     Error::Failed { what, detail }
+}
+
+/// Opens the thermal run, refusing it as `Error::Failed` (`stale run`) when a file of its mesh run that it
+/// read has changed since (`rumi_jobs::check_upstream`), because its recorded mesh hashes are what the
+/// structural run is about to read.
+fn open_thermal(runs_root: &Path, thermal_run: &RunId) -> Result<Run, Error> {
+    let thermal = Run::open(runs_root, thermal_run)?;
+    rumi_jobs::check_upstream(runs_root, &thermal)
+        .map_err(|s| failed("stale run", s.to_string()))?;
+    Ok(thermal)
 }
 
 /// The one mesh run upstream of a thermal run, or `Error::Failed` (`thermal run`).
@@ -183,72 +193,13 @@ pub fn run_static_on_mesh(
     } = input;
     let json_err = |e: serde_json::Error| failed("json", e.to_string());
 
-    let thermal = Run::open(runs_root, thermal_run)?;
+    let thermal = open_thermal(runs_root, thermal_run)?;
     let mesh_run = mesh_run_of(&thermal)?;
 
     let material_tet = rumi_mesh::per_region(mesh, materials, "elastic material")?;
 
-    // Nodal temperatures, by node id.
-    let nodal_t: Value = serde_json::from_slice(&std::fs::read(thermal.dir.join("nodal.json"))?)
-        .map_err(json_err)?;
-    let mut temperature = vec![None; mesh.nodes.len()];
-    for n in nodal_t.as_array().into_iter().flatten() {
-        let (Some(id), Some(t)) = (n["id"].as_u64(), n["T_K"].as_f64()) else {
-            return Err(failed("thermal nodal.json", format!("bad entry {n}")));
-        };
-        if let Some(slot) = temperature.get_mut(id as usize) {
-            *slot = Some(Temperature::new(t));
-        }
-    }
-    let temperature: Vec<Temperature> = temperature
-        .into_iter()
-        .enumerate()
-        .map(|(n, t)| t.ok_or_else(|| failed("thermal nodal.json", format!("no T_K for node {n}"))))
-        .collect::<Result<_, _>>()?;
-
     let fixed = constraints(mesh, rollers, mounts)?;
     let tag_nodes = tag_nodes(mesh);
-
-    let loads = rumi_fem::Loads {
-        temperature: &temperature,
-        t_ref,
-        body_force: &vec![body_force; mesh.nodes.len()],
-    };
-    let u = rumi_fem::solve_elastic(mesh, &material_tet, &loads, &fixed)
-        .map_err(|e| failed("elastic solve", e.to_string()))?;
-    finite_displacement(&u)?;
-    // One entry per tet, in tet id order: Tet4 stress is constant per tet; on a Tet10 mesh it is
-    // the stress at the tet's centroid (ADR-0024).
-    let sigma = rumi_fem::element_stress(mesh, &material_tet, &loads, &u)
-        .map_err(|e| failed("element stress", e.to_string()))?;
-    let stress = stress_entries(&sigma, &mesh.regions)?;
-    let stress_nodal = if nodal_stress {
-        let nodal = rumi_fem::nodal_stress(mesh, &sigma)
-            .map_err(|e| failed("nodal stress", e.to_string()))?;
-        Some(nodal_stress_entries(&nodal)?)
-    } else {
-        None
-    };
-
-    let xyz = |n: usize| {
-        let p = mesh.nodes[n];
-        [p.x.value(), p.y.value(), p.z.value()]
-    };
-    let u_mm = |n: usize| u[n].map(|c| c.value());
-    let nodal: Vec<Value> = (0..mesh.nodes.len())
-        .map(|n| json!({"id": n, "xyz_mm": xyz(n), "u_mm": u_mm(n)}))
-        .collect();
-    let fields: Map<String, Value> = tag_nodes
-        .iter()
-        .map(|(tag, nodes)| {
-            let field = json!({
-                "nodes": nodes,
-                "xyz_mm": nodes.iter().map(|&n| xyz(n)).collect::<Vec<_>>(),
-                "u_mm": nodes.iter().map(|&n| u_mm(n)).collect::<Vec<_>>(),
-            });
-            (tag.to_string(), field)
-        })
-        .collect();
 
     let rollers_json: Vec<Value> = rollers
         .iter()
@@ -280,7 +231,7 @@ pub fn run_static_on_mesh(
         .collect();
     material.push_str(&format!("t_ref={}", t_ref.value()));
     let body_force_bytes = serde_json::to_vec(&body_force.map(|b| b.value())).map_err(json_err)?;
-    let run = Run::create(
+    let run = Run::start(
         runs_root,
         "rumi-structural",
         env!("CARGO_PKG_VERSION"),
@@ -292,28 +243,106 @@ pub fn run_static_on_mesh(
             ("nodal_stress", &nodal_stress_bytes),
         ],
         std::slice::from_ref(thermal_run),
-    )?;
-    let files = [
-        ("nodal.json", Some(Value::from(nodal))),
-        ("fields.json", Some(Value::from(fields))),
-        ("stress.json", Some(Value::from(stress))),
-        ("stress_nodal.json", stress_nodal.map(Value::from)),
-    ];
-    for (name, value) in files.into_iter().filter_map(|(n, v)| Some((n, v?))) {
-        let text = serde_json::to_vec_pretty(&value).map_err(json_err)?;
-        std::fs::write(run.dir.join(name), text)?;
+    )
+    .map_err(|e| match e {
+        rumi_jobs::StartError::Io(e) => Error::from(e),
+        rumi_jobs::StartError::Stale(s) => failed("stale run", s.to_string()),
+    })?;
+    if run.hit {
+        return Ok(run.id);
     }
-    let export = rumi_mesh::write_export(
-        mesh,
-        run.id.as_str(),
-        &[thermal_run.as_str(), mesh_run.as_str()],
-        None,
-        Some(&u),
-    );
-    std::fs::write(run.dir.join("export.json"), export)?;
-    let vtk = rumi_mesh::write_vtk(mesh, Some(&temperature), Some(&u));
-    std::fs::write(run.dir.join("result.vtk"), vtk)?;
-    Ok(run.id)
+    // A failed build removes its temporary directory, so no partial run is visible.
+    let built = (|| {
+        // Nodal temperatures, by node id. Read only on a miss, after `Run::start` has checked the thermal
+        // run's files, so a hit and a stale run never open them (spec E8-01).
+        let nodal_t: Value =
+            serde_json::from_slice(&std::fs::read(thermal.dir.join("nodal.json"))?)
+                .map_err(json_err)?;
+        let mut temperature = vec![None; mesh.nodes.len()];
+        for n in nodal_t.as_array().into_iter().flatten() {
+            let (Some(id), Some(t)) = (n["id"].as_u64(), n["T_K"].as_f64()) else {
+                return Err(failed("thermal nodal.json", format!("bad entry {n}")));
+            };
+            if let Some(slot) = temperature.get_mut(id as usize) {
+                *slot = Some(Temperature::new(t));
+            }
+        }
+        let temperature: Vec<Temperature> = temperature
+            .into_iter()
+            .enumerate()
+            .map(|(n, t)| {
+                t.ok_or_else(|| failed("thermal nodal.json", format!("no T_K for node {n}")))
+            })
+            .collect::<Result<_, _>>()?;
+
+        let loads = rumi_fem::Loads {
+            temperature: &temperature,
+            t_ref,
+            body_force: &vec![body_force; mesh.nodes.len()],
+        };
+        let u = rumi_fem::solve_elastic(mesh, &material_tet, &loads, &fixed)
+            .map_err(|e| failed("elastic solve", e.to_string()))?;
+        finite_displacement(&u)?;
+        // One entry per tet, in tet id order: Tet4 stress is constant per tet; on a Tet10 mesh it is
+        // the stress at the tet's centroid (ADR-0024).
+        let sigma = rumi_fem::element_stress(mesh, &material_tet, &loads, &u)
+            .map_err(|e| failed("element stress", e.to_string()))?;
+        let stress = stress_entries(&sigma, &mesh.regions)?;
+        let stress_nodal = if nodal_stress {
+            let nodal = rumi_fem::nodal_stress(mesh, &sigma)
+                .map_err(|e| failed("nodal stress", e.to_string()))?;
+            Some(nodal_stress_entries(&nodal)?)
+        } else {
+            None
+        };
+
+        let xyz = |n: usize| {
+            let p = mesh.nodes[n];
+            [p.x.value(), p.y.value(), p.z.value()]
+        };
+        let u_mm = |n: usize| u[n].map(|c| c.value());
+        let nodal: Vec<Value> = (0..mesh.nodes.len())
+            .map(|n| json!({"id": n, "xyz_mm": xyz(n), "u_mm": u_mm(n)}))
+            .collect();
+        let fields: Map<String, Value> = tag_nodes
+            .iter()
+            .map(|(tag, nodes)| {
+                let field = json!({
+                    "nodes": nodes,
+                    "xyz_mm": nodes.iter().map(|&n| xyz(n)).collect::<Vec<_>>(),
+                    "u_mm": nodes.iter().map(|&n| u_mm(n)).collect::<Vec<_>>(),
+                });
+                (tag.to_string(), field)
+            })
+            .collect();
+
+        let files = [
+            ("nodal.json", Some(Value::from(nodal))),
+            ("fields.json", Some(Value::from(fields))),
+            ("stress.json", Some(Value::from(stress))),
+            ("stress_nodal.json", stress_nodal.map(Value::from)),
+        ];
+        for (name, value) in files.into_iter().filter_map(|(n, v)| Some((n, v?))) {
+            let text = serde_json::to_vec_pretty(&value).map_err(json_err)?;
+            std::fs::write(run.dir.join(name), text)?;
+        }
+        let export = rumi_mesh::write_export(
+            mesh,
+            run.id.as_str(),
+            &[thermal_run.as_str(), mesh_run.as_str()],
+            None,
+            Some(&u),
+        );
+        std::fs::write(run.dir.join("export.json"), export)?;
+        let vtk = rumi_mesh::write_vtk(mesh, Some(&temperature), Some(&u));
+        std::fs::write(run.dir.join("result.vtk"), vtk)?;
+        Ok(())
+    })();
+    if let Err(e) = built {
+        let _ = std::fs::remove_dir_all(&run.dir);
+        return Err(e);
+    }
+    Ok(run.finish()?.id)
 }
 
 /// Checks the solved displacement: a non-finite component is `Error::Failed` (`elastic solve`) naming

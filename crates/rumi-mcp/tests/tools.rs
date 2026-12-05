@@ -24,6 +24,7 @@ fn bar() -> PathBuf {
 #[test]
 fn requests_match_core_calls() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("requests_match_core_calls");
+    let _ = std::fs::remove_dir_all(&runs);
     let step = bar();
     let spec = MeshSpec {
         size: Length::new(5.0),
@@ -88,6 +89,7 @@ fn requests_match_core_calls() {
 fn structural_request_matches_core_call() {
     let runs =
         PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("structural_request_matches_core_call");
+    let _ = std::fs::remove_dir_all(&runs);
     let step = bar();
     let thermal_json = serde_json::json!({
         "mesh": {"step_path": step, "size_mm": 5.0, "order": "linear"},
@@ -177,6 +179,7 @@ fn structural_request_matches_core_call() {
 #[test]
 fn singular_thermal_is_solve_failed() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("singular_thermal_is_solve_failed");
+    let _ = std::fs::remove_dir_all(&runs);
     let request = serde_json::json!({
         "mesh": {"step_path": bar(), "size_mm": 5.0, "order": "linear"},
         "fixed": [],
@@ -193,6 +196,7 @@ fn singular_thermal_is_solve_failed() {
 #[test]
 fn omitted_order_is_linear() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("omitted_order_is_linear");
+    let _ = std::fs::remove_dir_all(&runs);
     let with = serde_json::json!({"step_path": bar(), "size_mm": 5.0, "order": "linear"});
     let without = serde_json::json!({"step_path": bar(), "size_mm": 5.0});
     let a = call("mesh", &with.to_string(), &runs).expect("explicit linear");
@@ -206,6 +210,7 @@ fn omitted_order_is_linear() {
 #[test]
 fn overflowing_number_is_invalid_request() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("overflowing_number");
+    let _ = std::fs::remove_dir_all(&runs);
     let request = r#"{"step_path": "x.step", "size_mm": 1e999}"#;
     let err = call("mesh", request, &runs).expect_err("overflow");
     assert_eq!(err.kind, "invalid_request", "{}", err.detail);
@@ -217,6 +222,7 @@ fn overflowing_number_is_invalid_request() {
 #[test]
 fn step_path_directory_is_step_not_found() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("step_path_directory");
+    let _ = std::fs::remove_dir_all(&runs);
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let request = serde_json::json!({"step_path": dir, "size_mm": 5.0});
     let err = call("mesh", &request.to_string(), &runs).expect_err("directory");
@@ -229,6 +235,7 @@ fn step_path_directory_is_step_not_found() {
 #[test]
 fn uppercase_run_id_is_invalid_request() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("uppercase_run_id");
+    let _ = std::fs::remove_dir_all(&runs);
     let request = serde_json::json!({
         "thermal_run_id": "A".repeat(64), "t_ref_k": 293.15, "materials": {}, "rollers": []
     });
@@ -269,6 +276,7 @@ fn unreadable_step_is_step_not_found() {
 #[test]
 fn inspect_of_an_invalid_run_is_invalid_mesh() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inspect_of_an_invalid_run");
+    let _ = std::fs::remove_dir_all(&runs);
     let mesh_json = serde_json::json!({"step_path": bar(), "size_mm": 5.0, "order": "linear"});
     let meshed = call("mesh", &mesh_json.to_string(), &runs).expect("mesh call");
     let path = runs.join(&meshed.run_id).join("mesh.msh");
@@ -297,6 +305,8 @@ fn inspect_of_an_invalid_run_is_invalid_mesh() {
     totals[3] = "999999".into();
     lines[at + 1] = totals.join(" ");
     std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+    // The run's manifest records the edited file's new hash, so the mesh run matches its own files.
+    rehash_output(&runs, &meshed.run_id, "mesh.msh");
 
     let request = serde_json::json!({"mesh_run_id": meshed.run_id});
     let err = call("inspect", &request.to_string(), &runs).expect_err("an invalid mesh");
@@ -311,6 +321,7 @@ fn inspect_of_an_invalid_run_is_invalid_mesh() {
 #[test]
 fn inspect_writes_report_and_cells() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inspect_writes_report_and_cells");
+    let _ = std::fs::remove_dir_all(&runs);
     let mesh_json = serde_json::json!({"step_path": bar(), "size_mm": 5.0, "order": "linear"});
     let meshed = call("mesh", &mesh_json.to_string(), &runs).expect("mesh call");
 
@@ -376,12 +387,51 @@ fn inspect_writes_report_and_cells() {
     assert!(tools().iter().any(|t| t.name == "inspect"));
 }
 
+/// Given the `mesh` run of `bar.step`; when `inspect` runs twice on it; then the first result says `hit` false and
+/// the second `hit` true, with the same `run_id` and the same report.
+/// oracle: plan #2794 O1 (a repeated step is a hit)
+#[test]
+fn inspect_twice_is_a_hit() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inspect_twice_is_a_hit");
+    let _ = std::fs::remove_dir_all(&runs);
+    let mesh_json = serde_json::json!({"step_path": bar(), "size_mm": 5.0, "order": "linear"});
+    let meshed = call("mesh", &mesh_json.to_string(), &runs).expect("mesh call");
+    let request = serde_json::json!({"mesh_run_id": meshed.run_id}).to_string();
+    let first = call("inspect", &request, &runs).expect("first inspect");
+    assert_eq!(first.result["hit"], false);
+    let second = call("inspect", &request, &runs).expect("second inspect");
+    assert_eq!(second.result["hit"], true);
+    assert_eq!(second.run_id, first.run_id);
+    assert_eq!(second.result["report"], first.result["report"]);
+}
+
+/// Given the `mesh` run of `bar.step` whose `mesh.msh` then holds garbage; when `inspect` runs on it; then it
+/// fails and the runs root holds no `.tmp-` entry.
+/// oracle: plan #2794 (a failed miss leaves nothing behind)
+#[test]
+fn failed_inspect_leaves_no_temporary_run() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("failed_inspect_leaves_no_tmp");
+    let _ = std::fs::remove_dir_all(&runs);
+    let mesh_json = serde_json::json!({"step_path": bar(), "size_mm": 5.0, "order": "linear"});
+    let meshed = call("mesh", &mesh_json.to_string(), &runs).expect("mesh call");
+    std::fs::write(runs.join(&meshed.run_id).join("mesh.msh"), "garbage\n").unwrap();
+    let request = serde_json::json!({"mesh_run_id": meshed.run_id}).to_string();
+    call("inspect", &request, &runs).expect_err("a damaged mesh");
+    let tmp: Vec<_> = std::fs::read_dir(&runs)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.contains(".tmp-"))
+        .collect();
+    assert!(tmp.is_empty(), "{tmp:?}");
+}
+
 /// Given a well-formed 64-hex `mesh_run_id` with no run under the runs root; when `call` runs `inspect`; then it is
 /// `run_not_found` and its detail starts with the field's name.
 /// oracle: issue #649 Behaviour: a missing run's error names the request field that is wrong
 #[test]
 fn run_not_found_names_field() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("run_not_found_names_field");
+    let _ = std::fs::remove_dir_all(&runs);
     let missing = serde_json::json!({"mesh_run_id": "0".repeat(64)});
     let err = call("inspect", &missing.to_string(), &runs).expect_err("no such run");
     assert_eq!(err.kind, "run_not_found");
@@ -394,6 +444,7 @@ fn run_not_found_names_field() {
 #[test]
 fn run_id_error_names_field() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("run_id_error_names_field");
+    let _ = std::fs::remove_dir_all(&runs);
     let inspect = serde_json::json!({"mesh_run_id": "xyz"});
     let err = call("inspect", &inspect.to_string(), &runs).expect_err("malformed mesh_run_id");
     assert_eq!(err.kind, "invalid_request");
@@ -412,6 +463,7 @@ fn run_id_error_names_field() {
 #[test]
 fn mesh_boolean_tolerance_reaches_the_run() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("mesh_boolean_tolerance");
+    let _ = std::fs::remove_dir_all(&runs);
     let request = serde_json::json!({
         "step_path": bar(), "size_mm": 5.0, "boolean_tolerance_mm": 0.002
     });
@@ -421,6 +473,21 @@ fn mesh_boolean_tolerance_reaches_the_run() {
     )
     .expect("params json");
     assert_eq!(params["boolean_tolerance_mm"], 0.002);
+}
+
+/// Given a `mesh` request; when `call` runs it twice on one runs root; then the first result says
+/// `hit` false and the second `hit` true with the same `run_id`.
+/// oracle: spec E8-01 Outputs (the `mesh` result's `hit`)
+#[test]
+fn mesh_result_says_hit() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("mesh_result_says_hit");
+    let _ = std::fs::remove_dir_all(&runs);
+    let request = serde_json::json!({ "step_path": bar(), "size_mm": 5.0 }).to_string();
+    let first = call("mesh", &request, &runs).expect("first mesh call");
+    assert_eq!(first.result["hit"], false);
+    let second = call("mesh", &request, &runs).expect("second mesh call");
+    assert_eq!(second.result["hit"], true);
+    assert_eq!(second.result["run_id"], first.run_id.as_str());
 }
 
 /// Given `mesh` requests whose `boolean_tolerance_mm` is 0, negative, or `1e999` (the JSON parse rejects it
@@ -465,6 +532,7 @@ fn negative_h_is_invalid_request() {
 #[test]
 fn inspect_of_a_thermal_run_is_run_not_found() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inspect_of_thermal_run");
+    let _ = std::fs::remove_dir_all(&runs);
     let request = serde_json::json!({
         "mesh": {"step_path": bar(), "size_mm": 5.0, "order": "linear"},
         "fixed": [
@@ -487,6 +555,7 @@ fn inspect_of_a_thermal_run_is_run_not_found() {
 #[test]
 fn structural_on_a_mesh_run_is_run_not_found() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("structural_on_mesh_run");
+    let _ = std::fs::remove_dir_all(&runs);
     let mesh = serde_json::json!({"step_path": bar(), "size_mm": 5.0, "order": "linear"});
     let mesh = call("mesh", &mesh.to_string(), &runs).expect("mesh call");
     let request = serde_json::json!({
@@ -514,16 +583,66 @@ fn inspect_of_an_inhouse_run_with_mismatched_tags_is_io() {
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step");
     let request = serde_json::json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse"});
     let meshed = call("mesh", &request.to_string(), &runs).expect("inhouse mesh call");
-    std::fs::write(
-        runs.join(&meshed.run_id).join("tags.json"),
-        r#"{"regions":["x"],"boundary":{}}"#,
-    )
-    .expect("overwrite tags.json");
+    let tags = runs.join(&meshed.run_id).join("tags.json");
+    std::fs::write(&tags, r#"{"regions":["x"],"boundary":{}}"#).expect("overwrite tags.json");
+    // The run's manifest records the edited file's new hash, so the run matches its own files (CR #2905).
+    rehash_output(&runs, &meshed.run_id, "tags.json");
 
     let inspect = serde_json::json!({"mesh_run_id": meshed.run_id});
     let err = call("inspect", &inspect.to_string(), &runs).expect_err("damaged run");
     assert_eq!(err.kind, "io", "{}", err.detail);
     assert!(err.detail.contains("tags.json"), "{}", err.detail);
+}
+
+/// Given an in-house `mesh` run whose `mesh.vtk` had a byte appended after it was finished; when `inspect` runs on
+/// its id; then the error kind is `stale_run`, not `io` (CR #2896).
+/// oracle: spec E8-01:115, the `stale_run` row
+#[test]
+fn inspect_of_a_rewritten_mesh_is_stale_run() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inspect_rewritten_mesh");
+    let _ = std::fs::remove_dir_all(&runs);
+    let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step");
+    let request = serde_json::json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse"});
+    let meshed = call("mesh", &request.to_string(), &runs).expect("inhouse mesh call");
+    let vtk = runs.join(&meshed.run_id).join("mesh.vtk");
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&vtk)
+        .expect("open mesh.vtk");
+    std::io::Write::write_all(&mut file, b"\n").expect("append a byte");
+    drop(file);
+
+    let inspect = serde_json::json!({"mesh_run_id": meshed.run_id});
+    let err = call("inspect", &inspect.to_string(), &runs).expect_err("rewritten run");
+    assert_eq!(err.kind, "stale_run", "{}", err.detail);
+}
+
+/// Given an in-house `mesh` run whose `mesh.vtk` had a byte appended; when `inspect` runs on its id; then the
+/// `stale_run` detail starts `inspect: inhouse run ` (the mesh tool without its `rumi-` prefix) and names `mesh.vtk`.
+/// oracle: property the stale detail names the upstream by its manifest tool without the rumi- prefix (check_upstream doc, rumi-mesh-inhouse TOOL)
+#[test]
+fn inspect_stale_detail_names_the_mesh_tool() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inspect_stale_detail");
+    let _ = std::fs::remove_dir_all(&runs);
+    let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step");
+    let request = serde_json::json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse"});
+    let meshed = call("mesh", &request.to_string(), &runs).expect("inhouse mesh call");
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(runs.join(&meshed.run_id).join("mesh.vtk"))
+        .expect("open mesh.vtk");
+    std::io::Write::write_all(&mut file, b"\n").expect("append a byte");
+    drop(file);
+
+    let inspect = serde_json::json!({"mesh_run_id": meshed.run_id});
+    let err = call("inspect", &inspect.to_string(), &runs).expect_err("rewritten run");
+    assert_eq!(err.kind, "stale_run", "{}", err.detail);
+    assert!(
+        err.detail.starts_with("inspect: inhouse run "),
+        "{}",
+        err.detail
+    );
+    assert!(err.detail.contains("mesh.vtk"), "{}", err.detail);
 }
 
 /// Given the hex prism's in-house `mesh` run (5 mm); when `inspect` runs on its id; then the report's first line
@@ -794,6 +913,7 @@ fn inhouse_structural_request(
 #[test]
 fn structural_on_an_inhouse_run_solves() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("structural_on_inhouse_run_solves");
+    let _ = std::fs::remove_dir_all(&runs);
     let (thermal, mesh_run, regions) = inhouse_prism_thermal(&runs);
     let mounts = serde_json::json!([{"face": "brep:0", "u_mm": [0.0, 0.0, 0.0]}]);
     let request = inhouse_structural_request(&thermal, &regions, mounts);
@@ -815,6 +935,7 @@ fn structural_on_an_inhouse_run_solves() {
 #[test]
 fn inhouse_structural_gmsh_face_is_unknown_face() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inhouse_structural_gmsh_face");
+    let _ = std::fs::remove_dir_all(&runs);
     let (thermal, _, regions) = inhouse_prism_thermal(&runs);
     let mounts = serde_json::json!([{"face": "gmsh:1", "u_mm": [0.0, 0.0, 0.0]}]);
     let request = inhouse_structural_request(&thermal, &regions, mounts);
@@ -829,11 +950,13 @@ fn inhouse_structural_gmsh_face_is_unknown_face() {
 #[test]
 fn structural_on_an_invalid_inhouse_run_is_invalid_mesh() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("structural_on_invalid_inhouse");
+    let _ = std::fs::remove_dir_all(&runs);
     let (thermal, mesh_run, regions) = inhouse_prism_thermal(&runs);
     let dir = runs.join(&mesh_run);
     let mut m = rumi_mesh_inhouse::read_run(&dir).unwrap();
     m.tets[0].swap(0, 1);
     std::fs::write(dir.join("mesh.vtk"), rumi_mesh::write_vtk(&m, None, None)).unwrap();
+    rewrite_listed_mesh_vtk(&runs, &thermal, &mesh_run);
     let request = inhouse_structural_request(&thermal, &regions, serde_json::json!([]));
     let err = call("structural_static", &request, &runs).expect_err("invalid mesh");
     assert_eq!(err.kind, "invalid_mesh", "{}", err.detail);
@@ -872,4 +995,86 @@ fn structural_on_a_missing_mesh_run_is_run_not_found() {
     assert_eq!(err.kind, "run_not_found", "{}", err.detail);
     assert!(err.detail.starts_with("thermal_run_id"), "{}", err.detail);
     assert!(err.detail.contains("no run"), "{}", err.detail);
+}
+
+/// Writes the SHA-256 of the run's current `file` into that run's `manifest.json` `outputs`, so the run matches its
+/// own files, and returns the digest. The manifest must already list `file`: a missing key is a setup error, never
+/// inserted.
+fn rehash_output(runs: &std::path::Path, run_id: &str, file: &str) -> String {
+    let out = std::process::Command::new("shasum")
+        .args(["-a", "256"])
+        .arg(runs.join(run_id).join(file))
+        .output()
+        .expect("shasum");
+    let text = String::from_utf8(out.stdout).unwrap();
+    let hash = text.split_whitespace().next().expect("a digest");
+    let path = runs.join(run_id).join("manifest.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    *manifest
+        .get_mut("outputs")
+        .and_then(|o| o.get_mut(file))
+        .unwrap_or_else(|| panic!("{file} listed")) = serde_json::json!(hash);
+    std::fs::write(path, manifest.to_string()).unwrap();
+    hash.to_string()
+}
+
+/// Writes the SHA-256 of the mesh run's current `mesh.vtk` wherever the mesh run's `outputs` and the thermal run's
+/// `upstream_outputs` list it, so both manifests match the file on disk (CR #2885).
+fn rewrite_listed_mesh_vtk(runs: &std::path::Path, thermal: &str, mesh_run: &str) {
+    let hash = rehash_output(runs, mesh_run, "mesh.vtk");
+    let path = runs.join(thermal).join("manifest.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    *manifest
+        .get_mut("upstream_outputs")
+        .and_then(|u| u.get_mut(mesh_run))
+        .and_then(|o| o.get_mut("mesh.vtk"))
+        .expect("the manifest lists mesh.vtk") = serde_json::json!(hash);
+    std::fs::write(path, manifest.to_string()).unwrap();
+}
+
+/// Given an in-house thermal run whose mesh run's `mesh.vtk` gained a trailing newline after the thermal run read it
+/// (a mesh that still parses); when `structural_static` runs on the thermal run; then it is `stale_run`, and the
+/// detail names the thermal run, the mesh run and `mesh.vtk`.
+/// oracle: spec E2-04 `check_upstream` (plan #2794 O2): a rewritten upstream is refused, not read
+#[test]
+fn stale_upstream_is_stale_run() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("stale_upstream_is_stale_run");
+    let _ = std::fs::remove_dir_all(&runs);
+    let (thermal, mesh_run, regions) = inhouse_prism_thermal(&runs);
+    let path = runs.join(&mesh_run).join("mesh.vtk");
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes.push(b'\n');
+    std::fs::write(&path, bytes).unwrap();
+    let request = inhouse_structural_request(&thermal, &regions, serde_json::json!([]));
+    let err = call("structural_static", &request, &runs).expect_err("stale mesh run");
+    assert_eq!(err.kind, "stale_run", "{}", err.detail);
+    assert!(
+        err.detail.starts_with(&format!("thermal run {thermal}: ")),
+        "{}",
+        err.detail
+    );
+    assert!(
+        err.detail.ends_with(&format!(
+            "run {mesh_run}: mesh.vtk changed since it was read"
+        )),
+        "{}",
+        err.detail
+    );
+}
+
+/// Given an in-house thermal run whose mesh run's `mesh.vtk` was overwritten with text that does not parse; when
+/// `structural_static` runs on the thermal run; then it is `stale_run`, not `io`: the staleness is checked before
+/// the mesh is opened.
+/// oracle: plan #2794 O2, "checked before the in-house mesh is opened"
+#[test]
+fn stale_inhouse_mesh_is_stale_run() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("stale_inhouse_mesh_is_stale_run");
+    let _ = std::fs::remove_dir_all(&runs);
+    let (thermal, mesh_run, regions) = inhouse_prism_thermal(&runs);
+    std::fs::write(runs.join(&mesh_run).join("mesh.vtk"), "not a vtk file").unwrap();
+    let request = inhouse_structural_request(&thermal, &regions, serde_json::json!([]));
+    let err = call("structural_static", &request, &runs).expect_err("stale mesh run");
+    assert_eq!(err.kind, "stale_run", "{}", err.detail);
 }

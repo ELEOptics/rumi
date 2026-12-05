@@ -312,7 +312,7 @@ fn gmsh_error_kind(e: &rumi_mesh_gmsh::Error) -> &'static str {
         E::InvalidMesh(_) => "invalid_mesh",
         E::GmshUnavailable { .. } => "gmsh_unavailable",
         E::GmshFailed { .. } | E::FaceMap { .. } | E::RegionName { .. } => "gmsh_failed",
-        E::Io(_) | E::Mesh(_) | E::Names(_) => "io",
+        E::Io(_) | E::Mesh(_) | E::Names(_) | E::Summary(_) => "io",
         _ => "internal",
     }
 }
@@ -330,6 +330,7 @@ fn gmsh_kind(text: &str) -> &'static str {
     } else if text.starts_with("gmsh run directory")
         || text.starts_with("gmsh output")
         || text.starts_with("gmsh names.json read:")
+        || text.starts_with("gmsh summary.json read:")
     {
         "io"
     } else {
@@ -367,6 +368,7 @@ fn core_error(e: &rumi_core::Error) -> ToolError {
                 "material" => "unknown_region",
                 "io" | "run" => "io",
                 "invalid mesh" => "invalid_mesh",
+                "stale run" => "stale_run",
                 "step" => "invalid_request",
                 "cholesky" | "elastic solve" | "conduction solve" => "solve_failed",
                 _ => "internal",
@@ -398,6 +400,7 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
     Ok(ToolOutput {
         result: json!({
             "run_id": run_id,
+            "hit": run.hit,
             "nodes": mesh.nodes.len(),
             "tets": mesh.tets.len(),
             "regions": regions,
@@ -447,78 +450,108 @@ pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolErr
     let req: InspectRequest = parse(req)?;
     let mesh_run = open_run("mesh_run_id", &req.mesh_run_id, runs_root)?;
     let worst = req.worst;
-    // `read_mesh_run`, not `open_mesh`: `inspect_mesh` validates once, and its report is judged here as
-    // `open_mesh` judges its own (#646).
-    let mesh = read_mesh_run(&mesh_run)?;
-    let got = inspect_mesh(&mesh);
-    let ran = got.report().ran();
-    if !got.report().is_pass() || !Check::ALL.iter().all(|c| ran.contains(c)) {
-        let e = rumi_mesh_gmsh::Error::InvalidMesh(got.report().clone());
-        return Err(err(gmsh_error_kind(&e), e.to_string()));
-    }
-    // Worst first: lowest aspect ratio, ties by tet index (the order of `Inspection::worst`).
-    let mut ranked = got.tets().to_vec();
-    ranked.sort_by(|x, y| {
-        (x.aspect_ratio.value().total_cmp(&y.aspect_ratio.value())).then(x.tet.cmp(&y.tet))
-    });
-    let mut report = format!("{}\n", got.report());
-    let _ = writeln!(
-        report,
-        "worst {} of {} tets (aspect ratio, dihedral range in degrees):",
-        worst.min(ranked.len()),
-        got.tets().len()
-    );
-    for q in ranked.iter().take(worst) {
-        let _ = writeln!(
-            report,
-            "tet {}: aspect {:.4}, dihedral {:.2} to {:.2}",
-            q.tet,
-            q.aspect_ratio.value(),
-            q.min_dihedral.radians().to_degrees(),
-            q.max_dihedral.radians().to_degrees()
-        );
-    }
-    report.push_str("dihedral histogram (10 degree bins from 0):\n");
-    for (k, n) in got.histogram().iter().enumerate() {
-        let _ = writeln!(report, "{:3}-{:3}: {n}", k * 10, (k + 1) * 10);
-    }
-    let lows: Vec<Ratio> = got
-        .tets()
-        .iter()
-        .map(|q| Ratio::new(q.min_dihedral.radians()))
-        .collect();
-    let aspects: Vec<Ratio> = got
-        .tets()
-        .iter()
-        .map(|q| Ratio::new(q.aspect_ratio.value()))
-        .collect();
-    if lows.len() != mesh.tets.len() {
-        return Err(err(
-            "invalid_mesh",
-            format!(
-                "{} of {} tets have quality values; the cell data need one per tet",
-                lows.len(),
-                mesh.tets.len()
-            ),
-        ));
-    }
-    let cells: [(&str, &[Ratio]); 2] = [("min_dihedral_rad", &lows), ("aspect_ratio", &aspects)];
-    let vtk = rumi_mesh::vtk::write_vtk_cells(&mesh, &cells);
     let io = |e: std::io::Error| err("io", format!("inspect run directory: {e}"));
     let worst_text = worst.to_string();
-    let run = Run::create(
+    let run = Run::start(
         runs_root,
         "rumi-inspect",
         env!("CARGO_PKG_VERSION"),
         &[("worst", worst_text.as_bytes())],
-        &[mesh_run.id],
+        std::slice::from_ref(&mesh_run.id),
     )
-    .map_err(io)?;
-    std::fs::write(run.dir.join("report.txt"), &report).map_err(io)?;
-    std::fs::write(run.dir.join("quality.vtk"), &vtk).map_err(io)?;
+    .map_err(|e| match e {
+        rumi_jobs::StartError::Stale(stale) => {
+            let label = tool_label(&mesh_run.manifest.tool);
+            err("stale_run", format!("inspect: {label} {stale}"))
+        }
+        e @ rumi_jobs::StartError::Io(_) => err("io", format!("inspect run directory: {e}")),
+    })?;
+    if run.hit {
+        let report = std::fs::read_to_string(run.dir.join("report.txt")).map_err(io)?;
+        let run_id = run.id.as_str().to_string();
+        return Ok(ToolOutput {
+            result: json!({ "run_id": run_id, "hit": true, "report": report }),
+            run_id,
+        });
+    }
+    // A miss built in a temporary directory: any failure removes it, so a failed run leaves nothing.
+    let built = (|| -> Result<String, ToolError> {
+        // `read_mesh_run`, not `open_mesh`: `inspect_mesh` validates once, and its report is judged here as
+        // `open_mesh` judges its own (#646).
+        let mesh = read_mesh_run(&mesh_run)?;
+        let got = inspect_mesh(&mesh);
+        let ran = got.report().ran();
+        if !got.report().is_pass() || !Check::ALL.iter().all(|c| ran.contains(c)) {
+            let e = rumi_mesh_gmsh::Error::InvalidMesh(got.report().clone());
+            return Err(err(gmsh_error_kind(&e), e.to_string()));
+        }
+        // Worst first: lowest aspect ratio, ties by tet index (the order of `Inspection::worst`).
+        let mut ranked = got.tets().to_vec();
+        ranked.sort_by(|x, y| {
+            (x.aspect_ratio.value().total_cmp(&y.aspect_ratio.value())).then(x.tet.cmp(&y.tet))
+        });
+        let mut report = format!("{}\n", got.report());
+        let _ = writeln!(
+            report,
+            "worst {} of {} tets (aspect ratio, dihedral range in degrees):",
+            worst.min(ranked.len()),
+            got.tets().len()
+        );
+        for q in ranked.iter().take(worst) {
+            let _ = writeln!(
+                report,
+                "tet {}: aspect {:.4}, dihedral {:.2} to {:.2}",
+                q.tet,
+                q.aspect_ratio.value(),
+                q.min_dihedral.radians().to_degrees(),
+                q.max_dihedral.radians().to_degrees()
+            );
+        }
+        report.push_str("dihedral histogram (10 degree bins from 0):\n");
+        for (k, n) in got.histogram().iter().enumerate() {
+            let _ = writeln!(report, "{:3}-{:3}: {n}", k * 10, (k + 1) * 10);
+        }
+        let lows: Vec<Ratio> = got
+            .tets()
+            .iter()
+            .map(|q| Ratio::new(q.min_dihedral.radians()))
+            .collect();
+        let aspects: Vec<Ratio> = got
+            .tets()
+            .iter()
+            .map(|q| Ratio::new(q.aspect_ratio.value()))
+            .collect();
+        if lows.len() != mesh.tets.len() {
+            return Err(err(
+                "invalid_mesh",
+                format!(
+                    "{} of {} tets have quality values; the cell data need one per tet",
+                    lows.len(),
+                    mesh.tets.len()
+                ),
+            ));
+        }
+        let cells: [(&str, &[Ratio]); 2] =
+            [("min_dihedral_rad", &lows), ("aspect_ratio", &aspects)];
+        let vtk = rumi_mesh::vtk::write_vtk_cells(&mesh, &cells);
+        std::fs::write(run.dir.join("report.txt"), &report).map_err(io)?;
+        std::fs::write(run.dir.join("quality.vtk"), &vtk).map_err(io)?;
+        Ok(report)
+    })();
+    let report = match built {
+        Ok(report) => report,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&run.dir);
+            return Err(e);
+        }
+    };
+    let run = match run.finish() {
+        Ok(run) => run,
+        Err(e) => return Err(io(e)),
+    };
     let run_id = run.id.as_str().to_string();
     Ok(ToolOutput {
-        result: json!({ "run_id": run_id, "report": report }),
+        result: json!({ "run_id": run_id, "hit": false, "report": report }),
         run_id,
     })
 }
@@ -648,6 +681,31 @@ fn open_run(field: &str, id: &str, runs_root: &Path) -> Result<Run, ToolError> {
         .map_err(|e| err("io", format!("{field}: run {id}: manifest.json: {e}")))
 }
 
+/// A tool name without its `rumi-` prefix.
+fn tool_label(tool: &str) -> &str {
+    tool.strip_prefix("rumi-").unwrap_or(tool)
+}
+
+/// Refuses `run` as `stale_run` when a file an upstream run wrote has changed since `run` read it, before any
+/// of those files is opened. The detail is `<run's tool> run <id>: <upstream's tool> run <id>: <file> changed
+/// since it was read`, each tool from its manifest without the `rumi-` prefix.
+fn check_upstream(run: &Run, runs_root: &Path) -> Result<(), ToolError> {
+    let Err(stale) = rumi_jobs::check_upstream(runs_root, run) else {
+        return Ok(());
+    };
+    let upstream_tool = Run::open(runs_root, &stale.upstream)
+        .map(|u| tool_label(&u.manifest.tool).to_string())
+        .unwrap_or_else(|_| "upstream".to_string());
+    Err(err(
+        "stale_run",
+        format!(
+            "{} run {}: {upstream_tool} {stale}",
+            tool_label(&run.manifest.tool),
+            run.id.as_str()
+        ),
+    ))
+}
+
 /// `structural_static`.
 pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     let req: StructuralRequest = parse(req)?;
@@ -669,6 +727,7 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
         }
         _ => None,
     };
+    check_upstream(&thermal, runs_root)?;
     let t_ref = Temperature::new(req.t_ref_k);
     let mut materials = BTreeMap::new();
     for (region, m) in req.materials {
@@ -965,6 +1024,23 @@ mod tests {
         std::fs::write(dir.join("mesh.vtk"), rumi_mesh::write_vtk(&m, None, None)).unwrap();
         let tags = json!({"regions": m.regions, "boundary": m.boundary});
         std::fs::write(dir.join("tags.json"), tags.to_string()).unwrap();
+        // The run's own manifest must match its edited files, so only the mesh is invalid, not the upstream.
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+        for name in ["mesh.vtk", "tags.json"] {
+            assert!(
+                manifest["outputs"].get(name).is_some(),
+                "{name} is not listed in the manifest"
+            );
+            let out = std::process::Command::new("shasum")
+                .args(["-a", "256"])
+                .arg(dir.join(name))
+                .output()
+                .unwrap();
+            let text = String::from_utf8(out.stdout).unwrap();
+            manifest["outputs"][name] = json!(text.split_whitespace().next().unwrap());
+        }
+        std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
         let e = inspect(&json!({"mesh_run_id": meshed.run_id}).to_string(), &root).unwrap_err();
         assert_eq!(e.kind, "invalid_mesh", "{}", e.detail);
     }
@@ -979,6 +1055,17 @@ mod tests {
         });
         assert_eq!(gmsh_error_kind(&e), "io");
         assert_eq!(gmsh_kind(&e.to_string()), gmsh_error_kind(&e));
+    }
+
+    /// Given a `Summary` error, direct and flattened to its Display text; when `gmsh_error_kind` and `gmsh_kind`
+    /// map it; then both give `io` (the plan names `tests/tools.rs`, but both functions are private).
+    /// oracle: spec E8-01:91 each core error maps to exactly one kind
+    #[test]
+    fn summary_error_is_io() {
+        let json_err = serde_json::from_str::<serde_json::Value>("{").unwrap_err();
+        let e = rumi_mesh_gmsh::Error::Summary(json_err);
+        assert_eq!(gmsh_error_kind(&e), "io");
+        assert_eq!(gmsh_kind(&e.to_string()), "io");
     }
 
     /// Given a `Names` error flattened to its Display text; when `gmsh_kind` and `gmsh_error_kind` map it;

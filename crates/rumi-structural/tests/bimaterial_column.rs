@@ -28,6 +28,7 @@ fn bimaterial_column() {
     // metal 10 x 10 x 30 mm under glass 10 x 10 x 20 mm, touching on z = 30 mm (fixtures/README.md).
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
     let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("bimaterial_column");
+    let _ = std::fs::remove_dir_all(&runs_root);
     let (t_ref, t) = (300.0, 320.0);
     let dt = t - t_ref;
     let (l_m, l_g, side) = (30.0, 20.0, 10.0);
@@ -200,6 +201,7 @@ fn export_matches_nodal() {
     // run's nodal.json value at that node.
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
     let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("bimaterial_column_export");
+    let _ = std::fs::remove_dir_all(&runs_root);
     let plane = |axis, at: f64| FacePlane {
         axis,
         at: Length::new(at),

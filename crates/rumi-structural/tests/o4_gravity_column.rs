@@ -21,6 +21,7 @@ fn column_under_self_weight() {
     // Box 10 x 10 x 100 mm at the origin (fixtures/README.md), standing on z = 0.
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/bar.step");
     let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("o4_gravity_column");
+    let _ = std::fs::remove_dir_all(&runs_root);
     let (t0, length_mm) = (293.15, 100.0);
     // Aluminium-like E (Pa) and ρ|g| (N/m³: 2700 kg/m³ × 9.81 m/s²); ν = 0 for the exact 1D solution.
     let (e, alpha, rho_g) = (69e9, 2.3e-5, 2700.0 * 9.81);

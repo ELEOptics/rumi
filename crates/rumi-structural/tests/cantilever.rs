@@ -89,6 +89,7 @@ fn tip_ux_mm(spec: &MeshSpec, length_mm: f64, runs_root: &Path) -> f64 {
 #[test]
 fn tet10_cantilever_under_self_weight() {
     let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cantilever");
+    let _ = std::fs::remove_dir_all(&runs_root);
     let size = Length::new(2.5);
     let (e, rho_g) = (69e9, 2700.0 * 9.81);
     // 10 x 10 x 100 mm bar (fixtures/README.md), in m.

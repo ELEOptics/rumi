@@ -37,6 +37,65 @@ pub struct Manifest {
     pub upstream: Vec<RunId>,
     /// Creation time, seconds since the Unix epoch.
     pub timestamp_unix_s: u64,
+    /// [`build`] when the run was finished; `None` for a run `Run::create` made.
+    #[serde(default)]
+    pub build: Option<String>,
+    /// Every regular file under the run directory except `manifest.json`, by `/`-separated relative
+    /// path, to its hex SHA-256. Empty means the run is incomplete and is never a hit.
+    #[serde(default)]
+    pub outputs: BTreeMap<String, String>,
+    /// For each upstream run id, that upstream's `outputs` as hashed on disk when this run started.
+    #[serde(default)]
+    pub upstream_outputs: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+/// Why [`Run::start`] failed.
+#[derive(Debug)]
+pub enum StartError {
+    /// The filesystem failed.
+    Io(io::Error),
+    /// An upstream's file on disk does not hash as that upstream's own manifest lists: the first
+    /// mismatch in id then file order, a missing file included. The caller must not build on it.
+    Stale(Stale),
+}
+
+/// An upstream output that no longer hashes as recorded ([`check_upstream`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stale {
+    /// The upstream run.
+    pub upstream: RunId,
+    /// Its output file, relative to the run directory.
+    pub file: String,
+}
+
+impl std::fmt::Display for Stale {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "run {}: {} changed since it was read",
+            self.upstream.as_str(),
+            self.file
+        )
+    }
+}
+
+impl std::error::Error for Stale {}
+
+impl std::fmt::Display for StartError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StartError::Io(e) => e.fmt(f),
+            StartError::Stale(s) => s.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for StartError {}
+
+impl From<io::Error> for StartError {
+    fn from(e: io::Error) -> Self {
+        StartError::Io(e)
+    }
 }
 
 /// A run directory `root/<id>` and its manifest.
@@ -46,8 +105,10 @@ pub struct Run {
     pub id: RunId,
     /// `root/<id>`.
     pub dir: PathBuf,
-    /// The manifest as written.
+    /// The manifest as written; for a miss from [`Run::start`], as it will be written by `finish`.
     pub manifest: Manifest,
+    /// True when `Run::start` found a complete run of this build whose files hash as listed.
+    pub hit: bool,
 }
 
 impl Run {
@@ -62,37 +123,141 @@ impl Run {
         inputs: &[(&str, &[u8])],
         upstream: &[RunId],
     ) -> io::Result<Run> {
-        let inputs: BTreeMap<String, String> = inputs
-            .iter()
-            .map(|(name, bytes)| (name.to_string(), sha256_hex(bytes)))
-            .collect();
-        let mut key = Vec::new();
-        let fields = [tool, tool_version].into_iter();
-        let fields = fields.chain(inputs.iter().flat_map(|(n, h)| [n.as_str(), h.as_str()]));
-        for field in fields.chain(upstream.iter().map(RunId::as_str)) {
-            // Length-prefixed, so ("ab", "c") and ("a", "bc") differ.
-            key.extend_from_slice(&(field.len() as u64).to_le_bytes());
-            key.extend_from_slice(field.as_bytes());
-        }
-        let id = RunId(sha256_hex(&key));
-        let manifest = Manifest {
-            tool: tool.to_string(),
-            version: tool_version.to_string(),
-            git_commit: git_commit(),
-            inputs,
-            upstream: upstream.to_vec(),
-            timestamp_unix_s: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs()),
-        };
+        let (id, manifest) = identify(tool, tool_version, inputs, upstream);
         let dir = root.join(id.as_str());
         std::fs::create_dir_all(&dir)?;
-        // ponytail: an existing run is overwritten; cache hits (reuse, never rewrite) are E2-04.
+        // A run made here lists no outputs, so `start` never takes it for a hit.
         std::fs::write(
             dir.join("manifest.json"),
             serde_json::to_vec_pretty(&manifest)?,
         )?;
-        Ok(Run { id, dir, manifest })
+        Ok(Run {
+            id,
+            dir,
+            manifest,
+            hit: false,
+        })
+    }
+
+    /// Reuses the complete run of this build for these arguments, or opens a miss to build.
+    ///
+    /// A hit (`hit` true) is the existing run, untouched. A miss has `dir` a fresh temporary directory
+    /// beside `root/<id>`: write the files there, then call [`Run::finish`], which publishes it. A run
+    /// never finished is never visible as `root/<id>`.
+    pub fn start(
+        root: &Path,
+        tool: &str,
+        tool_version: &str,
+        inputs: &[(&str, &[u8])],
+        upstream: &[RunId],
+    ) -> Result<Run, StartError> {
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let (id, manifest) = identify(tool, tool_version, inputs, upstream);
+        let dir = root.join(id.as_str());
+        let mut manifest = manifest;
+        for up in upstream {
+            let own = Run::open(root, up)?.manifest.outputs;
+            let disk = first_mismatch(&root.join(up.as_str()), &own);
+            if let Some(file) = disk {
+                return Err(StartError::Stale(Stale {
+                    upstream: up.clone(),
+                    file,
+                }));
+            }
+            manifest
+                .upstream_outputs
+                .insert(up.as_str().to_string(), own);
+        }
+        if let Some(manifest) = complete(&dir) {
+            return Ok(Run {
+                id,
+                dir,
+                manifest,
+                hit: true,
+            });
+        }
+        std::fs::create_dir_all(root)?;
+        // `create_dir` fails on a leftover of a killed process whose pid came round again: take the next.
+        let tmp = loop {
+            let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let tmp = root.join(format!("{}.tmp-{}-{n}", id.as_str(), std::process::id()));
+            match std::fs::create_dir(&tmp) {
+                Ok(()) => break tmp,
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e.into()),
+            }
+        };
+        Ok(Run {
+            id,
+            dir: tmp,
+            manifest,
+            hit: false,
+        })
+    }
+
+    /// Hashes every file under `dir`, writes `manifest.json` last, and publishes the directory as
+    /// `root/<id>`. A run of another build, or an incomplete one, there is replaced by renaming, never
+    /// deleted in place; a complete run of this build already there wins and this copy is dropped.
+    ///
+    /// On any error the temporary directory is removed (a failed second rename can still leave an
+    /// `<id>.old-` directory: #2844).
+    pub fn finish(self) -> io::Result<Run> {
+        let tmp = self.dir.clone();
+        let result = self.publish();
+        if result.is_err() {
+            let _ = std::fs::remove_dir_all(&tmp);
+        }
+        result
+    }
+
+    fn publish(mut self) -> io::Result<Run> {
+        let root = self.dir.parent().unwrap_or(Path::new("."));
+        let target = root.join(self.id.as_str());
+        if self.dir == target {
+            return Ok(self);
+        }
+        let mut outputs = BTreeMap::new();
+        hash_tree(&self.dir, &self.dir, &mut outputs)?;
+        self.manifest.build = build().map(str::to_string);
+        self.manifest.outputs = outputs;
+        std::fs::write(
+            self.dir.join("manifest.json"),
+            serde_json::to_vec_pretty(&self.manifest)?,
+        )?;
+        let published = if complete(&target).is_some() {
+            Err(io::Error::from(io::ErrorKind::AlreadyExists))
+        } else if target.exists() {
+            let name = self.dir.file_name().map_or_else(String::new, |n| {
+                n.to_string_lossy().replace(".tmp-", ".old-")
+            });
+            let old = root.join(name);
+            std::fs::rename(&target, &old)
+                .and_then(|()| std::fs::rename(&self.dir, &target))
+                .inspect(|()| {
+                    let _ = std::fs::remove_dir_all(&old);
+                })
+        } else {
+            std::fs::rename(&self.dir, &target)
+        };
+        match published {
+            Ok(()) => {
+                self.dir = target;
+                Ok(self)
+            }
+            // Another job published first (or the rename lost a race to it): its complete run wins.
+            Err(e) => match complete(&target) {
+                Some(winner) => {
+                    std::fs::remove_dir_all(&self.dir)?;
+                    Ok(Run {
+                        id: self.id,
+                        dir: target,
+                        manifest: winner,
+                        hit: false,
+                    })
+                }
+                None => Err(e),
+            },
+        }
     }
 
     /// Reads back the run `root/<id>`.
@@ -103,8 +268,103 @@ impl Run {
             id: id.clone(),
             dir,
             manifest,
+            hit: false,
         })
     }
+}
+
+/// Re-hashes the files each of `run.manifest.upstream_outputs` records, under `root`, and returns the
+/// first (in id then file order) that differs or is missing. The upstream's own manifest is not read.
+pub fn check_upstream(root: &Path, run: &Run) -> Result<(), Stale> {
+    for (up, files) in &run.manifest.upstream_outputs {
+        if let Some(file) = first_mismatch(&root.join(up), files) {
+            return Err(Stale {
+                upstream: RunId(up.clone()),
+                file,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The first of `files` (relative path to hex SHA-256) that is missing under `dir` or hashes differently.
+fn first_mismatch(dir: &Path, files: &BTreeMap<String, String>) -> Option<String> {
+    files
+        .iter()
+        .find(|(name, hash)| {
+            !std::fs::read(dir.join(name)).is_ok_and(|bytes| sha256_hex(&bytes) == **hash)
+        })
+        .map(|(name, _)| name.clone())
+}
+
+/// The id of a run and its manifest before any file is written.
+fn identify(
+    tool: &str,
+    tool_version: &str,
+    inputs: &[(&str, &[u8])],
+    upstream: &[RunId],
+) -> (RunId, Manifest) {
+    let inputs: BTreeMap<String, String> = inputs
+        .iter()
+        .map(|(name, bytes)| (name.to_string(), sha256_hex(bytes)))
+        .collect();
+    let mut key = Vec::new();
+    let fields = [tool, tool_version].into_iter();
+    let fields = fields.chain(inputs.iter().flat_map(|(n, h)| [n.as_str(), h.as_str()]));
+    for field in fields.chain(upstream.iter().map(RunId::as_str)) {
+        // Length-prefixed, so ("ab", "c") and ("a", "bc") differ.
+        key.extend_from_slice(&(field.len() as u64).to_le_bytes());
+        key.extend_from_slice(field.as_bytes());
+    }
+    let id = RunId(sha256_hex(&key));
+    let manifest = Manifest {
+        tool: tool.to_string(),
+        version: tool_version.to_string(),
+        git_commit: git_commit(),
+        inputs,
+        upstream: upstream.to_vec(),
+        timestamp_unix_s: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs()),
+        build: None,
+        outputs: BTreeMap::new(),
+        upstream_outputs: BTreeMap::new(),
+    };
+    (id, manifest)
+}
+
+/// The manifest of `dir` when it is a complete run of this build whose files hash as listed.
+fn complete(dir: &Path) -> Option<Manifest> {
+    let manifest: Manifest =
+        serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).ok()?).ok()?;
+    let this = build()?;
+    if manifest.outputs.is_empty() || manifest.build.as_deref() != Some(this) {
+        return None;
+    }
+    let root = dir.parent()?;
+    let upstream_ok = manifest
+        .upstream_outputs
+        .iter()
+        .all(|(up, files)| first_mismatch(&root.join(up), files).is_none());
+    (first_mismatch(dir, &manifest.outputs).is_none() && upstream_ok).then_some(manifest)
+}
+
+/// Hashes every regular file under `dir` except the top `manifest.json`, keyed relative to `top`.
+fn hash_tree(top: &Path, dir: &Path, out: &mut BTreeMap<String, String>) -> io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            hash_tree(top, &path, out)?;
+        } else if path.is_file() {
+            let rel = path.strip_prefix(top).unwrap_or(&path);
+            if rel == Path::new("manifest.json") {
+                continue;
+            }
+            let name: Vec<_> = rel.iter().map(|c| c.to_string_lossy()).collect();
+            out.insert(name.join("/"), sha256_hex(&std::fs::read(&path)?));
+        }
+    }
+    Ok(())
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -113,6 +373,13 @@ fn sha256_hex(bytes: &[u8]) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
+}
+
+/// The identity of the source this crate was built from, baked by `build.rs`: HEAD's hash, plus
+/// `-dirty-<12 hex>` of the uncommitted source's tree when it differs from HEAD's. `None` when git
+/// could not tell at build time.
+pub fn build() -> Option<&'static str> {
+    option_env!("RUMI_BUILD").filter(|b| !b.is_empty())
 }
 
 /// The commit of the rumi checkout this crate was built from, if git can tell.
@@ -136,6 +403,54 @@ mod tests {
             .join(format!("rumi-jobs-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    fn git(index: Option<&Path>, args: &[&str]) -> String {
+        let mut cmd = std::process::Command::new("git");
+        cmd.args(args).current_dir(env!("CARGO_MANIFEST_DIR"));
+        if let Some(index) = index {
+            cmd.env("GIT_INDEX_FILE", index);
+        }
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    }
+
+    #[test]
+    fn the_build_names_head_and_marks_a_dirty_tree() {
+        let head = git(None, &["rev-parse", "HEAD"]);
+        let head_tree = git(None, &["rev-parse", "HEAD^{tree}"]);
+        let index = root("build-index");
+        let top = git(None, &["rev-parse", "--show-toplevel"]);
+        let index_git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&top)
+                .env("GIT_INDEX_FILE", &index)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        std::fs::create_dir_all(index.parent().unwrap()).unwrap();
+        index_git(&["read-tree", "HEAD"]);
+        index_git(&[
+            "add",
+            "-A",
+            "--",
+            "crates",
+            "Cargo.toml",
+            "Cargo.lock",
+            "rust-toolchain.toml",
+        ]);
+        let tree = index_git(&["write-tree"]);
+        let _ = std::fs::remove_file(&index);
+        let want = if tree == head_tree {
+            head
+        } else {
+            format!("{head}-dirty-{}", &tree[..12])
+        };
+        assert_eq!(build(), Some(want.as_str()));
     }
 
     #[test]

@@ -129,6 +129,7 @@ impl Drop for Server {
 #[test]
 fn bar_over_mcp() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("bar_over_mcp");
+    let _ = std::fs::remove_dir_all(&runs);
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/bar.step");
     let mesh_req = json!({"step_path": step, "size_mm": 5.0, "order": "linear"});
     let thermal_req = json!({
@@ -193,6 +194,7 @@ fn bar_over_mcp() {
 #[test]
 fn tools_list_gives_input_schemas() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("tools_list_gives_input_schemas");
+    let _ = std::fs::remove_dir_all(&runs);
     for exe in [
         env!("CARGO_BIN_EXE_rumi-mcp-mesh"),
         env!("CARGO_BIN_EXE_rumi-mcp-thermal"),
@@ -218,6 +220,7 @@ fn tools_list_gives_input_schemas() {
 #[test]
 fn direct_unknown_tool_is_invalid_request() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("direct_unknown_tool");
+    let _ = std::fs::remove_dir_all(&runs);
     let mut thermal = Server::start(env!("CARGO_BIN_EXE_rumi-mcp-thermal"), &runs);
     let body = thermal.call_err("mesh", json!({}));
     assert_eq!(body["kind"], "invalid_request", "{body}");
@@ -242,6 +245,7 @@ impl Server {
 #[test]
 fn job_errors_over_mcp() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("job_errors_over_mcp");
+    let _ = std::fs::remove_dir_all(&runs);
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/bar.step");
     let mut mesh = Server::start(env!("CARGO_BIN_EXE_rumi-mcp-mesh"), &runs);
 
@@ -276,6 +280,7 @@ fn job_errors_over_mcp() {
 #[test]
 fn guide_lists_unknown_tool() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("guide_lists_unknown_tool");
+    let _ = std::fs::remove_dir_all(&runs);
     let mut mesh = Server::start(env!("CARGO_BIN_EXE_rumi-mcp-mesh"), &runs);
     let body = mesh.call_err("submit", json!({"tool": "no_such_tool", "request": {}}));
     let kind = body["kind"].as_str().unwrap();
@@ -303,6 +308,7 @@ fn guide_lists_unknown_tool() {
 #[test]
 fn guide_direct_unknown_tool() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("guide_direct_unknown_tool");
+    let _ = std::fs::remove_dir_all(&runs);
     let mut thermal = Server::start(env!("CARGO_BIN_EXE_rumi-mcp-thermal"), &runs);
     let body = thermal.call_err("no_such_tool", json!({}));
     let kind = body["kind"].as_str().unwrap();
