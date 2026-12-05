@@ -80,6 +80,15 @@
 
 ## Change log
 
+- 2026-12-05: review (roadmap-reviewer, claude-fable-5-1)
+  - 1: accepted: #2904 back to Deferred under its old condition; no Core API in the row
+  - 2: accepted: #2903 measured first, fixed only over 1% of a release call on the Cooke, else closed with the figure
+  - 3: accepted: the exit asks for no `<id>.old-` left whether or not another job published, one test with a planted complete run
+  - 4: accepted: the fix clause worded as the issue's (one shared `open_thermal`, Gmsh path three hash passes to two)
+  - 5: accepted: `build.rs` watches the `refs/heads` directory, held by one assertion in `build_script.rs`
+  - 6: accepted: the kill row keeps the item count and a new public item
+  - 7: accepted: spec E2-04's step 5 amended by CR in the exit
+- 2026-12-04 (`/roadmap next`, headless on MacMini2): AN = In-house failures have a kind next, beside AI (plan #2664 on MacMini1). From #2816, the one verified bug among the 11 open issues no row cites (spike #2799's run log on e77cacfc: `rumi mesh` with `mesher: inhouse` on `triplet.step` at `size_mm` 5 fails `internal: mesh-tet: 4 interior faces are not locally Delaunay`; checked on main ae4d418f: `Error::NotDelaunay` at `crates/rumi-mesh-tet/src/lib.rs:119`, mapped by `crates/rumi-mcp/src/tools.rs:374`'s `_ => "internal"`, which also swallows `mesh-surf face` and `mesh-inhouse overlay`). The review cut the row's meshing half (findings 1, 5, 7): no outcome asks for the triplet at 5 mm (R6 met at 1 mm), and AI rewrites the triplet's full-turn faces, so the four faces are re-measured on AI's surface after plan #2664 merges, then a spike on why they remain (stuck against a frozen wall, or the flips of spec E4-08 step 1 stall) before any fix row; #2816 stays open for it. What is left touches `rumi-mcp`'s `tools.rs`, spec E8-01 and the guide: no file of AI's, no Core path in common. Runner-up: a `rumi-jobs` hardening row from AM's leftovers (#2844 a `.old-` directory left when `publish`'s second rename fails, #2845 a stale `build` with reflogs off, #2903, #2904): hardening, none fails open (#2845's reuse stays correct). 151 issues deferred, 10 new (the Deferred table in `roadmap-history.md`). Since the last pick: AM done (bullet below); PR #2815's "For the roadmap": `hit` is reported by `mesh` and `inspect` only (`thermal_steady` and `structural_static` reuse silently: a later row), a test that damages a finished run meets `stale_run` first (a row adding output hashes elsewhere budgets for it), an uncommitted build hits runs of the same source (#2795). AI's review backlog (#2831, #2864, #2865, #2866, #2893) is its orchestrator's while plan #2664 is open.
 - 2026-12-04: review (roadmap-reviewer, claude-opus-5-5)
   - 1: accepted: the meshing half of #2816 leaves the row; re-measured on AI's surface after plan #2664 merges
   - 2: accepted: the dihedral clause is gone with 1
@@ -1015,3 +1024,78 @@ As first drafted, before the review of 2026-12-04, the row also made `triplet.st
 [#987]: https://github.com/ELEOptics/rumi/issues/987
 [#988]: https://github.com/ELEOptics/rumi/issues/988
 [#2918]: https://github.com/ELEOptics/rumi/pull/2918
+
+### AP
+
+Hex8 and Wedge6 elements (`/roadmap` 2026-12-05, interactive; R9's first row, backlog id E5-07). Files: `crates/rumi-mesh/` (hex and wedge cells beside `tets`, an ADR as ADR-0024 was for Tet10; `VolumeMesh` has public fields and `boundary` holds triangles only, so the ADR decides how quad faces are stored and the first item checks phos-core's use of the struct: review 2026-12-05 finding 13; the MSH and VTK readers and writers), `crates/rumi-fem/` (new element files, quadrature, the assembly's cell loop), `crates/rumi-ccx/` (`C3D8`, `C3D6`). No file of AI's (`rumi-step`, `rumi-brep`, `rumi-mesh-surf`, `rumi-validate`) or AO's (`rumi-jobs`, `rumi-structural`): the hex checkers in `rumi-validate` are AW's, after AI. Meshes are scripted in tests (a brick, a wedge column); nothing produces a hex mesh until AW.
+
+### AQ
+
+Spec E5-06 (`/roadmap` 2026-12-05; R8's first row). Files: `agent_docs/specs/E5-06-thermal-transient.md` only. The user's answers it starts from: fixed dt with the caller's output times (adaptive stepping is no v1.1 row); each output time stored so `structural_static` reads it as a steady result; no checkpoints and no restart (review finding 1, the user's `drop restart`: one factorization, then two triangular solves a step, so a killed run is rerun); one time-series field export (E7-09), a new public form phos-core consumes, so the spec names the phos-core follow-up. It reads spec E2-04's run layout (AO amends its step 5 only) and ADR-0018; it changes neither.
+
+### AR
+
+MPC spike (`/roadmap` 2026-12-05; R9 and R10, backlog id E6-07). ADR-0019 has no multi-point constraint and rejected Lagrange multipliers (K indefinite, faer's Cholesky lost) and penalties; the user's `one MPC row serves both`: linear MPCs by master-slave elimination serve bolt pretension and the hex-tet tie. Files: `agent_docs/knowledge/` (a note on pretension and tie idealizations), `agent_docs/adr/` (one `proposed` ADR), the plan folder (prototype patches and CalculiX decks; no file under `crates/`). Sized 4 items; its kill row counts 16.
+
+### AS
+
+Transient thermal (R8; E5-06), after AQ's spec is approved, AO (its `rumi-jobs` and spec E2-04 changes) and AP (both edit `rumi-fem`'s assembly). Files: `crates/rumi-fem/` (capacity matrix), `crates/rumi-thermal/`, `crates/rumi-ccx/` (a transient step), `crates/rumi-mcp/`, `crates/rumi-cli/`, `docs/agent-guide.md`, spec E8-01 (the new tool, by CR).
+
+### AT
+
+Transient consumers (R8; E7-09), after AS. Files: `crates/rumi-structural/` (a transient run and a time), `crates/rumi-mesh/src/export.rs` (the time-series form, additive to ADR-0018), `crates/rumi-mcp/`, the guide; an issue in phos-core for its reader.
+
+### AU
+
+MPCs in the solvers (R9, R10; E6-07), after AR's ADR is decided by the user, AO and AP. Files: `crates/rumi-fem/` (elimination in both solves), `crates/rumi-structural/`, `crates/rumi-thermal/` (a tie of two tagged faces), `crates/rumi-ccx/` (equations).
+
+### AV
+
+Bolt pretension (R10; E6-08), after AU. The user's `bolt pretension section` and `scripted bolted joint`: a scripted STEP (as `triplet.py`) of two plates clamped by one bolt whose shank a tagged cut face splits. Files: `fixtures/step/`, `crates/rumi-structural/`, `crates/rumi-ccx/`, `crates/rumi-mcp/`, the guide.
+
+### AW
+
+Axisymmetric mesher (R9; E4-13), after AP and AI (it adds hex checkers to `rumi-validate` and reads `rumi-brep`). Files: spec E4-13, a new crate `crates/rumi-mesh-axi/`, `crates/rumi-validate/`. No CDT and no `incircle`: a lens half-section is four-sided (axis, front surface, rim, back surface), so a transfinite quad map fits it (review 2026-12-05 findings 5 and 12). The spec says how the barrel is meshed without its lenses (finding 15). The user's hex demo is the assembly (AX); this row ends at one lens alone.
+
+### AX
+
+Hex lenses in the tet barrel on the triplet (R9; E4-17), after AW and AU. The user's `hex lenses in a tet barrel`: lenses from `rumi-mesh-axi`, the barrel in tets, tied at the lens-barrel faces by AU's tie. The barrel is Gmsh Tet10, the all-Tet10 comparison run's mesher, so R9's band holds no mesher difference (review finding 15). Files: `crates/rumi-mesh-gmsh/`, `crates/rumi-mcp/`, the guide.
+
+### AY
+
+Hex lenses on the Cooke (R9), after AX (the user's `triplet first, Cooke as the last row`). Cross-sections from the B-spline optical surfaces through `rumi-brep`; only the solids `heal.json` keeps.
+
+### AZ
+
+Mesher corpus (R11; E4-11, E4-12), after AI (it reads AI's surface). #2816 (the triplet at `size_mm` 5) is a candidate repro, not a fix in this row.
+
+### E3-09 v2 (no row)
+
+Drafted as row BA and outcome R12 on 2026-12-05, taken out on review finding 4 (the user's `[HUMAN] check first, no row`): the Cooke's Onshape AP242 export has an empty name on all 26 `ADVANCED_FACE`s. When a row is added: an empty or repeated name falls back to `brep:<index>` (ADR-0032; corpus files repeat one name on hundreds of faces, finding 14), and only a name that conflicts with `.faces.json` is an error.
+
+### v1.1 interview
+
+The Change log bullet of 2026-12-05 as first written (shortened for the size cap):
+
+- 2026-12-05 (`/roadmap`, interactive, update): v1.1 added as R8–R11, rows AP to AZ, from `README.md`'s scope table and the Backlog. The user, round 1: hex `through to a hex lens`; preload `bolt pretension section`; backlog picks E4-11 + E4-12 and E3-09 v2 (not E4-10, not `hit` on the solver results); Later column `none`. Round 2: transient `fixed dt + output times`; results `time series export too`; hex demo `hex lenses in a tet barrel`; preload demo `scripted bolted joint`. Round 3: `one MPC row serves both` (ADR-0019 extended); fixture `triplet first, Cooke as the last row`; minis `no pins, order by independence`; pre-mortem `hex and tet answers disagree` (R9's band, its kill row). AP, AQ and AR `next`: no file of AI's (plan #2664) or AO's (plan #2921), none shared. Round 4: the oracles and kill rows approved as drafted; Decision rights `no change`; `all three next`. After the review, the user on its cuts: finding 1 `drop restart`; finding 2 `keep the time-series export` (AT stays); finding 3 `keep AY last`; finding 4 `[HUMAN] check first, no row` (R12 and row BA out: the user exports one Onshape part with named faces, and `/roadmap next` adds the row if the names reach the file).
+
+The review bullet of 2026-12-05 as first written:
+
+- 2026-12-05: review (roadmap-reviewer, claude-opus-5-5)
+  - 1: accepted (user): no checkpoints or restart in R8, AQ, AS
+  - 2: rejected (user): the time-series export and AT stay
+  - 3: rejected (user): AY stays, last
+  - 4: accepted (user): no BA row until the named-face export
+  - 5: accepted: a structured quad map of the half-section, no CDT
+  - 6: accepted: R9's band is against the Richardson-extrapolated Tet10 value, sized by the hex run's own halving change
+  - 7: accepted: AP adds the Euler–Bernoulli tip deflection; its ADR decides incompatible modes
+  - 8: accepted: the SPD clauses out of AR's exit and kill row
+  - 9: accepted: AR measures the hex-tet tie in CalculiX alone
+  - 10: accepted: R11's repro oracle is a fresh-process check and a size bound
+  - 11: accepted: AZ reuses `corpus.rs`'s tiers and the dump format, an existing shrinker first
+  - 12: accepted: no `incircle` in AW
+  - 13: accepted: AP's ADR decides quad boundary storage, phos-core's use checked first
+  - 14: accepted: moot with BA out; kept in E3-09's history note
+  - 15: accepted: AX's barrel is Gmsh Tet10
+
+The Order paragraph's clause as first written: "AP, AQ and AR share no file with AI, AO or each other (`rumi-fem`, `rumi-mesh`, `rumi-ccx`; a spec; an ADR and a note), so a free Mac takes one now; AP, AS and AU all edit `rumi-fem`, never two side by side."
