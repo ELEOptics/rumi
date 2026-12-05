@@ -107,7 +107,7 @@ Each core error maps to exactly one kind; a kind is stable, `detail` is free tex
 | `run_not_found` | `mesh_run_id` or `thermal_run_id` has no run under the runs root, or the run is of another tool (an `inspect` of a thermal run, which accepts only gmsh and inhouse mesh runs), or the thermal run's mesh run is missing or is of another tool | `Run::open` |
 | `gmsh_unavailable` | `python3` or `gmsh` missing, or the wrong version | `Error::GmshUnavailable` |
 | `gmsh_failed` | Gmsh ran and failed (a bad STEP, a face-map error, a heal-map error, a region name that does not parse) | `Error::GmshFailed`, `Error::FaceMap`, `Error::RegionName` |
-| `invalid_mesh` | the mesh fails a `rumi-validate` check | `Error::InvalidMesh`, `Error::Failed` `invalid mesh` (in-house) |
+| `invalid_mesh` | the mesh fails a `rumi-validate` check, or the in-house mesher fails (`mesh`, `thermal_steady` under `mesher: inhouse`) | `Error::InvalidMesh`, `Error::Failed` `invalid mesh` (in-house), `Error::Failed` `mesh-tet`, `mesh-surf …`, `mesh-inhouse overlay`, `inhouse`, `boundary` and any other in-house `Failed` with no row above |
 | `unknown_face` | a face name that no boundary tag has (convection `face`, mount `face`); a plane with no face | `Error::Failed` `face selection`, `mount` |
 | `unknown_region` | a region with no material or conductivity, or a material for no region | `rumi_mesh::per_region` `Error::Failed` |
 | `bad_mount` | a point mount on no node, a mount with no component, conflicting constraints | `Error::Failed` `mount` |
