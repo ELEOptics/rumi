@@ -348,24 +348,7 @@ fn is_unknown_mount_face(detail: &str) -> bool {
         })
 }
 
-/// The kind of a `Failed` error by its `what`; `None` for a `what` no tool maps.
-fn failed_kind(what: &str, detail: &str) -> Option<&'static str> {
-    Some(match what {
-        "gmsh" => gmsh_kind(detail),
-        "face selection" | "convection" => "unknown_face",
-        "mount" if is_unknown_mount_face(detail) => "unknown_face",
-        "mount" => "bad_mount",
-        "material" => "unknown_region",
-        "io" | "run" => "io",
-        "invalid mesh" => "invalid_mesh",
-        "stale run" => "stale_run",
-        "step" => "invalid_request",
-        "cholesky" | "elastic solve" | "conduction solve" => "solve_failed",
-        _ => return None,
-    })
-}
-
-/// `e` as a tool error; a `Failed` that `failed_kind` does not map takes `fallback`.
+/// `e` as a tool error; a `Failed` whose `what` no tool maps takes `fallback`.
 fn mapped_error(e: &rumi_core::Error, fallback: &'static str) -> ToolError {
     match e {
         rumi_core::Error::NotImplemented { .. } => err("not_implemented", e.to_string()),
@@ -378,7 +361,20 @@ fn mapped_error(e: &rumi_core::Error, fallback: &'static str) -> ToolError {
                     ),
                 );
             }
-            err(failed_kind(what, detail).unwrap_or(fallback), e.to_string())
+            let kind = match *what {
+                "gmsh" => gmsh_kind(detail),
+                "face selection" | "convection" => "unknown_face",
+                "mount" if is_unknown_mount_face(detail) => "unknown_face",
+                "mount" => "bad_mount",
+                "material" => "unknown_region",
+                "io" | "run" => "io",
+                "invalid mesh" => "invalid_mesh",
+                "stale run" => "stale_run",
+                "step" => "invalid_request",
+                "cholesky" | "elastic solve" | "conduction solve" => "solve_failed",
+                _ => fallback,
+            };
+            err(kind, e.to_string())
         }
         _ => err("internal", e.to_string()),
     }
@@ -920,6 +916,19 @@ mod tests {
             );
             let e = thermal_steady(&req, Path::new("/nonexistent-runs")).unwrap_err();
             assert_eq!(e.kind, "invalid_request", "{mesh}: {}", e.detail);
+        }
+    }
+
+    /// Given `Failed` `mesh-tet` and an unlisted tag; when `core_error` maps each; then the kind is `internal`
+    /// and `detail` is the error's text.
+    /// oracle: plan 2913 Non-goal "core_error keeps internal as its fallback for the gmsh, solve and structural
+    /// paths" (spec E8-01's `internal` row)
+    #[test]
+    fn core_error_falls_back_to_internal() {
+        for what in ["mesh-tet", "some-unlisted-tag"] {
+            let e = core_error(&failed(what, "boom"));
+            assert_eq!(e.kind, "internal", "{what}");
+            assert_eq!(e.detail, failed(what, "boom").to_string(), "{what}");
         }
     }
 
