@@ -473,9 +473,9 @@ refuse, is the whole mechanism there, and it is not claimed to catch every swap.
 ## The rules kept and the rules gone
 
 Kept (the spike's call counts: every read still reaches them): the pole-row trims (`insert_pole_trims`, now from
-`Surface::poles()`), the period cut's anchor `u0`, the seam rules (`set_tube_cut`, `synthesise_seam`,
+`Surface::poles()`), the period cut's anchor `u0`, the seam rules (`set_tube_cut`, ~~`synthesise_seam`~~,
 `synthesise_closed_seam`, `plan_split`, `apex_rim_split`, `band_seam`, `closed_seam_trims`,
-`synthesised_off_analytic`), `plane_trims`, and `classify`. `fit_from`,
+~~`synthesised_off_analytic`~~; both gone, see the plan #2664 paragraph below), `plane_trims`, and `classify`. `fit_from`,
 `invert_samples`, `interpolate`, `snap_into`, `unwrap_near` and `grid_guess_off_poles` stay for B-spline faces, seams
 and plane trims that need them.
 
@@ -484,7 +484,7 @@ Gone, listed literally (the spike's call counts at the base: 5,043; 1,166; 96; 7
 - the fitted branch of `periodic_trims`, with its far-end retry;
 - the analytic-runs branch of `periodic_trims` (the `fit_from` runs on an analytic face);
 - the apex end rule and the partial-turn generator rule (the apex cone's and the generator's special pcurves);
-- `classify`'s call from `periodic_trims` (the function stays for `synthesised_off_analytic`);
+- `classify`'s call from `periodic_trims` (the function stays; `pair_rims` calls it);
 - the torus fillet's tube-cut rule as a rule on trims (the lift's continuity replaces it; `set_tube_cut`'s placing of
   the box stays: without it `read` refuses `boss` and 16 NIST files; it also gives each bound its first tube period,
   "Pcurves" 1);
