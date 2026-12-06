@@ -325,7 +325,7 @@ fn inv3(j: [[f64; 3]; 3]) -> ([[f64; 3]; 3], f64) {
     (inv, d)
 }
 
-/// The determinant of the map ξ → x at ξ, from the cell's node coordinates and reference gradients.
+/// The Jacobian matrix J[r][c] = ∂x_r/∂ξ_c of the map ξ → x at ξ, from the cell's node coordinates and reference gradients.
 fn jacobian(x: &[Xyz], dn: &[Xyz]) -> [[f64; 3]; 3] {
     let mut j = [[0.0; 3]; 3];
     for (xa, g) in x.iter().zip(dn) {
