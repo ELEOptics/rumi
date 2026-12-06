@@ -28,7 +28,7 @@ subprocesses exchanging files.
  rumi-thermal     rumi-structural            solvers; fields out on tagged faces/elements
  rumi-fem         elements, quadrature, assembly, BCs, sparse solve (faer)
  ────────────────────────────────────────────────────────────────────────────────
- rumi-mesh-tet    rumi-mesh-surf   rumi-mesh-axi   rumi-mesh-gmsh (subprocess, temporary)
+ rumi-mesh-tet    rumi-mesh-surf   rumi-mesh-axi   rumi-mesh-gmsh (subprocess, default and fallback)   rumi-mesh-inhouse (STEP to Tet4, `mesher: inhouse`)
  rumi-ccx         CalculiX client (subprocess oracle for the FEM cross-check; no solver depends on it)
  rumi-mesh        Mesh types, Mesher trait, sizing fields, IO (VTK, MSH, OBJ), JSON export (ADR-0018)
  ────────────────────────────────────────────────────────────────────────────────
@@ -39,14 +39,14 @@ subprocesses exchanging files.
  rumi-predicates  exact orient/insphere/incircle (+ interval filter)
  rumi-validate    invariant checkers for every structure above
  rumi-materials   cited records of non-optical (mount) materials, by name within a validity range (ADR-0020)
- rumi-jobs        run dirs, manifests, content-hash cache, provenance DAG
+ rumi-jobs        run dirs, manifests, reuse of a same-build run, provenance DAG
  rumi-core        units, frames, tolerances, error types, ids
 ```
 
 Rules (Core: changing them needs a change request):
 - phos-core and phos depend on rumi, never the reverse. No rumi crate depends on an ELEO crate (ADR-0014, ADR-0017).
 - Dependencies point downward only. `rumi-validate` may depend on any data crate; no data crate depends on `rumi-validate` except in `dev-dependencies`.
-- Every solver and mesher is reachable through a trait (`Mesher`, `ThermalSolver`, `StructuralSolver`). Backends are swappable.
+- Backends are swappable at the mesh: every mesher returns a `rumi-mesh` `VolumeMesh` and a run id, and a solver depends on those, never on which mesher made them. `MeshRequest.mesher` picks the mesher (ADR-0005). A trait is added when a caller needs one.
 - Subprocess backends (`rumi-mesh-gmsh`, `rumi-ccx`) exchange files only. No linking. This is the license boundary.
 - The crates phos-core consumes directly (`rumi-core` through `rumi-step`) stay dependency-light: no solver or MCP dependencies.
 
@@ -57,6 +57,8 @@ STEP + materials + loads + BCs
   → rumi-step → rumi-brep model, faces tagged
   → rumi-mesh-surf → watertight surface mesh, face tags preserved
   → rumi-mesh-tet  → volume mesh, optical faces as tagged face sets (opt:<surface_id>)
+    (the in-house path, `rumi-mesh-inhouse`, calls these two crates and adds the assembly overlay; its untagged faces
+    are `brep:<i>`, or `brep:<k>:<i>` in an assembly, and it names no `opt:` tag; Gmsh is the default and the fallback)
   → rumi-thermal   → nodal temperatures
   → rumi-structural (thermal strain + gravity + mounts) → nodal displacements, per-tet stresses (stress.json)
                      and, on request (nodal_stress: true), per-region nodal stresses (stress_nodal.json)

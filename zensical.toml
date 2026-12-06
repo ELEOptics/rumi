@@ -32,6 +32,9 @@ nav = [
     { "ADR-0042 Import topology, analytic surfaces, measured gaps" = "adr/0042-import-topology-analytic-surfaces-measured-gaps.md" },
     { "ADR-0045 Read measures gaps instead of refusing" = "adr/0045-read-measures-gaps.md" },
     { "ADR-0048 Step 4 scaling and the test values it moves" = "adr/0048-step-4-scaling-test-changes.md" },
+    { "ADR-0054 Assembly face tags" = "adr/0054-assembly-face-tags.md" },
+    { "ADR-0055 In-house structural run replaces its refusal test" = "adr/0055-al-test-change.md" },
+    { "ADR-0056 Patch membership carried across splits" = "adr/0056-patch-membership-across-splits.md" },
     { "ADR-0057 Row AI test changes" = "adr/0057-ai-test-changes.md" },
   ] },
 ]

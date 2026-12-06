@@ -1,6 +1,8 @@
 # E8-01 (#574): MCP tools, requests, errors, jobs and CLI
 
-- Status: approved 2026-10-13 (#589)
+- Status: approved 2026-10-13 (#589). Amended by plan #2794 (#2797; approved 2026-12-03 by the user on #2817): the `hit`
+  field of the `mesh` and `inspect` results, the `stale_run` kind, `RegionName` and `Names` in the kind table (#740),
+  `Summary` (#867), and the run-reuse sentences of Outputs and Out of scope; spec E2-04 holds the rule.
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
 - Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_jobs::JobTable::{submit, status, result, cancel}`
 
@@ -19,17 +21,17 @@ the same JSON. The tools wrap the typed core functions (`mesh_step_spec`, `run_s
 - Paths in a request (`step_path`) are read relative to the process's working directory.
 - The runs root is a directory: `--runs <dir>` for `rumi` and for each server (default `runs`), created if
   missing. Not a request field, so one request file gives one run id wherever it is run.
-- `python3` with `gmsh` `GMSH_VERSION` on `PATH` for `mesh`, `thermal_steady` (it meshes) and nothing else.
+- `python3` with `gmsh` `GMSH_VERSION` on `PATH` for `mesh` and `thermal_steady` (it meshes) with `mesher: gmsh`, and nothing else; `mesher: inhouse` needs no Gmsh.
 
 ### Tools
 Disciplines (each synchronous: it returns when the run is written):
 
 | Tool | Server | Wraps | Result |
 | -- | -- | -- | -- |
-| `mesh` | `rumi-mcp-mesh` | `rumi_mesh_gmsh::mesh_step_spec` | `run_id` of the gmsh run; `nodes`, `tets`, `regions` (names), `faces` (boundary tags) |
-| `inspect` | `rumi-mcp-mesh` | `rumi_validate::inspect` over `open_mesh` | `run_id` of an inspect run (upstream: the mesh run); `report` text |
-| `thermal_steady` | `rumi-mcp-thermal` | `rumi_thermal::run_steady_meshed` | `run_id` of the thermal run (upstream: its mesh run) |
-| `structural_static` | `rumi-mcp-structural` | `rumi_structural::run_static_with` | `run_id` of the structural run (upstream: the thermal run) |
+| `mesh` | `rumi-mcp-mesh` | `rumi_mesh_gmsh::mesh_step_spec` (`mesher: gmsh`) or `rumi_mesh_inhouse::mesh_step` (`inhouse`) | `run_id` of the mesh run; `hit` (true when the run was reused, spec E2-04); `nodes`, `tets`, `regions` (names), `faces` (boundary tags) |
+| `inspect` | `rumi-mcp-mesh` | `rumi_validate::inspect` over the unvalidated `read_run` of the mesh run's mesher (`rumi_mesh_gmsh` or `rumi_mesh_inhouse`) | `run_id` of an inspect run (upstream: the mesh run); `hit`; `report` text |
+| `thermal_steady` | `rumi-mcp-thermal` | `rumi_thermal::run_steady_meshed` (`mesher: gmsh`); with `mesher: inhouse`, `rumi_mesh_inhouse::mesh_step` then `rumi_thermal::run_steady_on_mesh` | `run_id` of the thermal run (upstream: its mesh run) |
+| `structural_static` | `rumi-mcp-structural` | `rumi_structural::run_static_with` (Gmsh mesh run); with an in-house mesh run, `rumi_mesh_inhouse::open_mesh` then `rumi_structural::run_static_on_mesh` | `run_id` of the structural run (upstream: the thermal run) |
 
 Long calls (each server has all four, over its own tools):
 
@@ -44,13 +46,14 @@ Long calls (each server has all four, over its own tools):
 
 ### Request fields
 `mesh` (also nested as `mesh` in `thermal_steady`):
-- `step_path`: string. A `<stem>.faces.json` beside it names faces and a `<stem>.heal.json` drops or cuts solids (`agent_docs/oracles/gmsh.md`).
+- `step_path`: string. A `<stem>.faces.json` beside it names faces and a `<stem>.heal.json` drops or cuts solids (`agent_docs/oracles/gmsh.md`). With `mesher: inhouse` neither is read, and a STEP that has one is `invalid_request` (mesh a copy without it).
 - `size_mm`: number > 0, the element size at most.
-- `order`: `"linear"` (Tet4, default) or `"quadratic"` (Tet10).
-- `boolean_tolerance_mm`: optional number > 0, finite; the tolerance of the boolean fragment that bonds the import's solids. Absent, `IMPORT_BOOLEAN` (1 um). It is part of the run id.
+- `order`: `"linear"` (Tet4, default) or `"quadratic"` (Tet10; with `mesher: inhouse` it is `not_implemented`).
+- `boolean_tolerance_mm`: optional number > 0, finite; the tolerance of the boolean fragment that bonds the import's solids. Absent, `IMPORT_BOOLEAN` (1 um). It is part of the run id. With `mesher: inhouse` it is `invalid_request` (Gmsh's fragment tolerance; the in-house mesher takes none).
+- `mesher`: optional, `gmsh` (default) or `inhouse` (`rumi_mesh_inhouse::mesh_step`, one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`). Any other value is `invalid_request`. `thermal_steady` takes `inhouse`, and its upstream is the in-house mesh run; `inspect` reads Gmsh and in-house mesh runs; `structural_static` reads a thermal run whose mesh run is Gmsh or in-house (`rumi_structural::run_static_on_mesh` for the latter).
 
 `inspect`:
-- `mesh_run_id`: 64-hex id of a gmsh run under the runs root.
+- `mesh_run_id`: 64-hex id of a gmsh or inhouse mesh run under the runs root.
 - `worst`: integer, how many worst elements to list (default 10).
 
 `thermal_steady`:
@@ -59,13 +62,13 @@ Long calls (each server has all four, over its own tools):
 - `fixed`: array of `{"axis": "x"|"y"|"z", "at_mm": n, "t_k": n}`: every boundary face lying in the plane
   `axis = at_mm` is held at `t_k`.
 - `convection`: array of `{"face": "<name>", "h_w_per_m2_k": n, "ambient_k": n}` (default `[]`). `face` is a
-  face name from the face map or `gmsh:<id>`.
+  face name from the face map or `gmsh:<id>`; with `mesher: inhouse`, `brep:<i>`, `brep:<k>:<i>` or a face's own tag, and `gmsh:<id>` is `invalid_request`.
 - `conductivity_w_per_m_k`: object, region name to number, one entry per region (`gmsh:<tag>` for an
-  unnamed solid, else the solid's name).
+  unnamed solid under `mesher: gmsh`, else the solid's name; with `mesher: inhouse`, the product name).
 - `heat_generation_w_per_m3`: number (default 0).
 
 `structural_static`:
-- `thermal_run_id`: 64-hex id of a thermal run.
+- `thermal_run_id`: 64-hex id of a thermal run whose mesh run is a Gmsh or an in-house run.
 - `t_ref_k`: number, the stress-free temperature.
 - `materials`: object, region name to `{"e_pa": n, "nu": n, "alpha_per_k": n}`, one entry per region.
 - `body_force_n_per_m3`: `[x, y, z]` (default `[0, 0, 0]`).
@@ -80,9 +83,16 @@ Long calls (each server has all four, over its own tools):
 - A tool result is a JSON object. Over MCP it is the `structuredContent` of the call result and is also
   printed as text content. On the CLI a discipline tool prints the 64-hex `run_id` and a newline on stdout
   and nothing else; exit 0. The run directory is `<runs>/<run_id>`, written by the core function.
-- Same request and same upstream runs give the same `run_id` (ADR-0010). A repeated call rewrites the
-  run directory with the same content (no cache hit; `rumi-jobs` has none).
-- A failed tool call writes no result. A run directory the core function had already made may remain.
+- Same request and same upstream runs give the same `run_id` (ADR-0010), whatever the build. A repeated call of
+  the same build reuses a complete run and never rewrites it (spec E2-04): a `mesh` or `inspect` result says
+  `"hit": true`, and the run directory's bytes and mtimes are unchanged. A run of another build, one from before
+  spec E2-04 (its manifest lists no outputs) or one whose files changed is rebuilt, and the result says
+  `"hit": false`. `thermal_steady` and `structural_static` reuse the same way and say nothing of it in their
+  result. To recompute, delete `<runs>/<run_id>`. The CLI still prints only the id.
+- A downstream run records the output hashes of each upstream run as it read them. One that finds an upstream
+  rewritten since is `stale_run`.
+- A failed tool call writes no result and no `<runs>/<run_id>`: a run is published only when it is complete.
+  A temporary directory (`<run_id>.tmp-*`) the call had made may remain.
 - Over MCP a failure is a tool result with `isError: true` and content `{"kind", "detail"}`. A request that
   does not parse is the same, kind `invalid_request`, not a JSON-RPC error. On the CLI it is
   `error: <kind>: <detail>` on stderr and exit 1; a bad command line is `error: usage: ...` and exit 2.
@@ -92,17 +102,18 @@ Each core error maps to exactly one kind; a kind is stable, `detail` is free tex
 
 | Kind | When | Core source |
 | -- | -- | -- |
-| `invalid_request` | JSON that is not valid, an unknown or missing field, a wrong type, a non-finite number, `size_mm <= 0`, a `boolean_tolerance_mm` that is `<= 0` or not finite, a convection `h_w_per_m2_k < 0`, an unknown `tool` (a direct call or the CLI; `submit` gives `unknown_tool`) | the DTO parse |
+| `invalid_request` | JSON that is not valid, an unknown or missing field, a wrong type, a non-finite number, `size_mm <= 0`, a `boolean_tolerance_mm` that is `<= 0` or not finite, a convection `h_w_per_m2_k < 0`, an unknown `tool` (a direct call or the CLI; `submit` gives `unknown_tool`); under `mesher: inhouse` a STEP that does not read, a `<stem>.faces.json` or `<stem>.heal.json` beside the STEP, a `boolean_tolerance_mm`, or a `gmsh:<id>` convection face | the DTO parse; `Error::Failed` `step`, `sidecar` |
 | `step_not_found` | `step_path` does not exist or cannot be read | `mesh_step_spec` `Error::Io` on the STEP |
-| `run_not_found` | `mesh_run_id` or `thermal_run_id` has no run under the runs root, or the run is of another tool (an `inspect` of a thermal run) | `Run::open` |
+| `run_not_found` | `mesh_run_id` or `thermal_run_id` has no run under the runs root, or the run is of another tool (an `inspect` of a thermal run, which accepts only gmsh and inhouse mesh runs), or the thermal run's mesh run is missing or is of another tool | `Run::open` |
 | `gmsh_unavailable` | `python3` or `gmsh` missing, or the wrong version | `Error::GmshUnavailable` |
-| `gmsh_failed` | Gmsh ran and failed (a bad STEP, a face-map error, a heal-map error) | `Error::GmshFailed`, `Error::FaceMap` |
-| `invalid_mesh` | the mesh fails a `rumi-validate` check | `Error::InvalidMesh` |
+| `gmsh_failed` | Gmsh ran and failed (a bad STEP, a face-map error, a heal-map error, a region name that does not parse) | `Error::GmshFailed`, `Error::FaceMap`, `Error::RegionName` |
+| `invalid_mesh` | the mesh fails a `rumi-validate` check, or the in-house mesher fails (`mesh`, `thermal_steady` under `mesher: inhouse`) | `Error::InvalidMesh`, `Error::Failed` `invalid mesh` (in-house), `Error::Failed` `mesh-tet`, `mesh-surf …`, `mesh-inhouse overlay`, `inhouse`, `boundary` and any other in-house `Failed` with no row above |
 | `unknown_face` | a face name that no boundary tag has (convection `face`, mount `face`); a plane with no face | `Error::Failed` `face selection`, `mount` |
 | `unknown_region` | a region with no material or conductivity, or a material for no region | `rumi_mesh::per_region` `Error::Failed` |
 | `bad_mount` | a point mount on no node, a mount with no component, conflicting constraints | `Error::Failed` `mount` |
 | `solve_failed` | a singular or non-finite solve, including constraints leaving a rigid-body motion | `Error::Failed` `elastic solve`, `conduction solve`, `cholesky` |
-| `io` | any other file error | `Error::Io`, `Error::Failed` `io` |
+| `stale_run` | a run to read has an upstream run whose output files no longer hash as the run recorded (rewritten since): a `structural_static` on a thermal run whose mesh run was rewritten, or a `thermal_steady` or `inspect` on a mesh run likewise. The check runs before the upstream's files are opened, so a rewritten file that no longer parses is `stale_run`, not `io`. `detail` names the run and the file: `thermal run <id>: mesh run <id>: mesh.msh changed since it was read`. Fix: run the upstream tool and this one again | `rumi_jobs::Stale` (`check_upstream`, `Run::start`), reaching a core function as `Error::Failed` `stale run` |
+| `io` | any other file error | `Error::Io`, `Error::Names`, `Error::Summary`, `Error::Failed` `io`, `run` (in-house) |
 | `not_implemented` | a path with no implementation | `Error::NotImplemented` |
 | `unknown_tool` | `submit` names a tool this server does not have | job table |
 | `unknown_job` | a `job_id` this server did not issue | job table |
@@ -110,7 +121,7 @@ Each core error maps to exactly one kind; a kind is stable, `detail` is free tex
 | `job_cancelled` | `result` on a `cancelled` job | job table |
 | `internal` | anything else (a panic in a job thread, a failure with no row above) | catch-all |
 
-Ordering when several apply: `invalid_request` first, then the run and file lookups, then the core error.
+Ordering when several apply: `invalid_request` first, then the run and file lookups, then `stale_run`, then the core error.
 `docs/agent-guide.md` (E8-06) lists `step_not_found`, `unknown_face` and `unknown_region` as the three
 failures an agent meets first; the contract test runs one request for each.
 
@@ -167,13 +178,13 @@ re-solves in seconds. `status` and `cancel` are O(1).
 
 ## Test plan
 - Unit: DTO parse and convert for each tool; every error row maps from its core error (`rumi-mcp/tests/tools.rs`).
-- Property: same request JSON gives the same run id (ADR-0010).
+- Property: same request JSON gives the same run id (ADR-0010); a repeated `mesh` or `inspect` is a hit and leaves the run directory's bytes unchanged (spec E2-04).
 - Metamorphic: a request through `submit`, `status`, `result` gives the run id of the direct call.
 - Oracle: `bar_session` (free expansion u = alpha dT x, R1) and `bar_over_mcp` (plan outcomes O1, O2).
-- Checkers run: `rumi-validate` via `open_mesh` inside the core calls.
+- Checkers run: `rumi-validate` via `open_mesh` inside the core calls; `inspect` validates through `rumi_validate::inspect` over the unvalidated `read_run`, and an invalid mesh is `invalid_mesh`.
 - Corpus impact: none.
 - Contract: `guide_matches_tools` reads this spec's tool names and the guide's tables (O4).
 
 ## Out of scope
-Geometry tools (`rumi-mcp-geom`), cache hits, HTTP or SSE transport, a CLI job queue, cancelling a solve
+Geometry tools (`rumi-mcp-geom`), a cache of anything but whole runs (spec E2-04), a `hit` field on `thermal_steady` and `structural_static`, deleting or collecting runs, HTTP or SSE transport, a CLI job queue, cancelling a solve
 mid-way, optics and STOP tools (phos-core, ADR-0014).

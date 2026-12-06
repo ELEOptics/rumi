@@ -1,11 +1,11 @@
 # rumi-mesh-gmsh
 
 STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subprocess (ADR-0005, protocol
-`agent_docs/oracles/gmsh.md`). Temporary: the in-house mesher replaces it.
+`agent_docs/oracles/gmsh.md`).
 
 ## Key types
 
-- `mesh_step(step, mesh_size, runs_root) -> Result<(Run, VolumeMesh), Error>`: makes a `rumi-jobs` run
+- `mesh_step(step, mesh_size, runs_root) -> Result<(Run, VolumeMesh), Error>`: makes a `rumi-jobs` run (a repeated call of the same build reuses the complete run, `Run::start` and `run.hit`, and writes nothing; a failed run is never published)
   (tool `gmsh`, version `GMSH_VERSION`) holding `input.step`, `params.json` and `mesh.py`, runs
   `python3 -I mesh.py` there (Gmsh's Python API, a subprocess), and returns the mesh read from `mesh.msh`
   with the names from `names.json` applied. `mesh.py` fragments the solids, so bonded parts share one
@@ -14,7 +14,7 @@ STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subproces
 - `mesh_step_spec(step, &MeshSpec, runs_root)`: `mesh_step` with a `MeshSpec { size, order, boolean_tolerance }`
   (`ElementOrder::{Linear, Quadratic}`). `Linear` is `mesh_step`, the same run; `Quadratic` sets `"order": 2` in `params.json` (protocol v7), so
   Gmsh returns Tet10 on the CAD geometry and the mesh has `tet_mids` and `boundary_mids`.
-- `open_mesh(run_dir) -> Result<VolumeMesh, Error>`: reads a `mesh_step` run directory's `mesh.msh` and
+- `open_mesh(run_dir) -> Result<VolumeMesh, Error>`: `read_run`, then `rumi-validate`: reads a `mesh_step` run directory's `mesh.msh` and
   applies the region and face names from its `names.json`; the result equals the mesh `mesh_step`
   returned for that run, which calls it. Use it to load a mesh run later (rumi-structural's `run_static`).
   A face-map name it cannot apply is `Error::FaceMap`; `mesh_step` reports that as `Error::GmshFailed`.
@@ -22,7 +22,10 @@ STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subproces
   with `gmsh:` (kept for unnamed volumes), or a volume tag named twice with different regions, are
   `Error::RegionName`, naming it or them; `mesh_step` passes it through. Solids with the same raw name
   (instances of one part, or distinct parts a flat export names alike) share one region.
-- `Error::InvalidMesh(Report)`: the mesh `open_mesh` read is not a `rumi-validate` pass: it fails a check in
+- `read_run(run_dir) -> Result<VolumeMesh, Error>`: `open_mesh` without the validation: the same read, `Error::FaceMap`
+  and `Error::RegionName` errors, and the named mesh returned whatever `rumi-validate` thinks of it. For a caller that
+  validates itself (the `inspect` tool), so the mesh is checked once.
+- `Error::InvalidMesh(Report)`: from `open_mesh` only, never `read_run`: the mesh `open_mesh` read is not a `rumi-validate` pass: it fails a check in
   `rumi_validate::Check::ALL` (index, orientation, conformity, watertightness, manifoldness, Euler), or no
   check ran because it has no tets (`invalid mesh: no check ran`); `mesh_step` passes it through. Its message
   names the first 10 violations (check, face tag or element), separated by `; `, then `; and <k> more` if

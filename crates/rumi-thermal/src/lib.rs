@@ -96,7 +96,22 @@ pub fn run_steady_meshed(
             what: "gmsh",
             detail: e.to_string(),
         })?;
-    steady_run_with(&mesh, &mesh_run.id, fixed, convection, k, q, runs_root)
+    run_steady_on_mesh(&mesh, &mesh_run.id, fixed, convection, k, q, runs_root)
+}
+
+/// The post-mesh half of [`run_steady_meshed`]: select, solve and write the run on a mesh already made by any
+/// mesher. `mesh_run` is the mesh's run id, recorded as the thermal run's upstream; the same mesh, run id and
+/// inputs give the run `run_steady_meshed` writes.
+pub fn run_steady_on_mesh(
+    mesh: &VolumeMesh,
+    mesh_run: &RunId,
+    fixed: &[(FacePlane, Temperature)],
+    convection: &[Convection],
+    k: &BTreeMap<String, Conductivity>,
+    q: HeatGeneration,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    steady_run_with(mesh, mesh_run, fixed, convection, k, q, runs_root)
 }
 
 /// Everything after meshing, with no convection.
@@ -219,61 +234,6 @@ fn steady_run_with(
         });
     }
 
-    let source = vec![q; mesh.nodes.len()];
-    let sol = rumi_fem::solve_conduction_with(mesh, &k_tet, &source, &fixed_t, &faces)
-        .map_err(|e| failed("conduction solve", e.to_string()))?;
-
-    let xyz = |n: usize| {
-        let p = mesh.nodes[n];
-        [p.x.value(), p.y.value(), p.z.value()]
-    };
-    let nodal: Vec<Value> = (0..mesh.nodes.len())
-        .map(|n| json!({"id": n, "xyz_mm": xyz(n), "T_K": sol.temperature[n].value()}))
-        .collect();
-    let fields: Map<String, Value> = tag_nodes
-        .iter()
-        .map(|(tag, nodes)| {
-            let field = json!({
-                "nodes": nodes,
-                "xyz_mm": nodes.iter().map(|&n| xyz(n)).collect::<Vec<_>>(),
-                "T_K": nodes.iter().map(|&n| sol.temperature[n].value()).collect::<Vec<_>>(),
-            });
-            (tag.to_string(), field)
-        })
-        .collect();
-    // A convective tag's flow is its own convective flow (`Conduction::convective`, in `convection`'s
-    // order). A fixed node's fixed flow is its reaction less the convective flows there, split equally
-    // among the fixed tags it lies on (an edge).
-    let mut fixed_flow: BTreeMap<usize, f64> = fixed_t
-        .keys()
-        .map(|n| (*n, sol.reaction[n].value()))
-        .collect();
-    for per_node in &sol.convective {
-        for (n, q) in per_node {
-            if let Some(f) = fixed_flow.get_mut(n) {
-                *f -= q.value();
-            }
-        }
-    }
-    let mut shares: BTreeMap<usize, f64> = BTreeMap::new();
-    for tag in &fixed_tags {
-        for &n in &tag_nodes[tag] {
-            *shares.entry(n).or_default() += 1.0;
-        }
-    }
-    let fixed_reactions = fixed_tags.iter().map(|tag| {
-        let q: f64 = tag_nodes[tag]
-            .iter()
-            .map(|n| fixed_flow[n] / shares[n])
-            .sum();
-        (tag.to_string(), json!(q))
-    });
-    let convective_reactions = convection.iter().zip(&sol.convective).map(|(c, per_node)| {
-        let q: f64 = per_node.values().map(|q| q.value()).sum();
-        (c.face.clone(), json!(q))
-    });
-    let reactions: Map<String, Value> = fixed_reactions.chain(convective_reactions).collect();
-
     let fixed_json: Vec<Value> = fixed
         .iter()
         .map(|(p, t)| json!({"axis": format!("{:?}", p.axis), "at_mm": p.at.value(), "T_K": t.value()}))
@@ -304,32 +264,103 @@ fn steady_run_with(
     if !convection.is_empty() {
         inputs.push(("convection", &convection_bytes));
     }
-    let run = Run::create(
+    let run = Run::start(
         runs_root,
         "rumi-thermal",
         env!("CARGO_PKG_VERSION"),
         &inputs,
         std::slice::from_ref(mesh_run),
-    )?;
-    for (name, value) in [
-        ("nodal.json", Value::from(nodal)),
-        ("fields.json", Value::from(fields)),
-        ("reactions.json", Value::from(reactions)),
-    ] {
-        let text = serde_json::to_vec_pretty(&value).map_err(|e| failed("json", e.to_string()))?;
-        std::fs::write(run.dir.join(name), text)?;
+    )
+    .map_err(|e| match e {
+        rumi_jobs::StartError::Io(e) => Error::from(e),
+        rumi_jobs::StartError::Stale(s) => failed("stale run", s.to_string()),
+    })?;
+    if run.hit {
+        return Ok(run.id);
     }
-    let export = rumi_mesh::write_export(
-        mesh,
-        run.id.as_str(),
-        &[mesh_run.as_str()],
-        Some(&sol.temperature),
-        None,
-    );
-    std::fs::write(run.dir.join("export.json"), export)?;
-    let vtk = rumi_mesh::write_vtk(mesh, Some(&sol.temperature), None);
-    std::fs::write(run.dir.join("result.vtk"), vtk)?;
-    Ok(run.id)
+    // A failed build removes its temporary directory, so no partial run is visible.
+    let built = (|| {
+        let source = vec![q; mesh.nodes.len()];
+        let sol = rumi_fem::solve_conduction_with(mesh, &k_tet, &source, &fixed_t, &faces)
+            .map_err(|e| failed("conduction solve", e.to_string()))?;
+
+        let xyz = |n: usize| {
+            let p = mesh.nodes[n];
+            [p.x.value(), p.y.value(), p.z.value()]
+        };
+        let nodal: Vec<Value> = (0..mesh.nodes.len())
+            .map(|n| json!({"id": n, "xyz_mm": xyz(n), "T_K": sol.temperature[n].value()}))
+            .collect();
+        let fields: Map<String, Value> = tag_nodes
+            .iter()
+            .map(|(tag, nodes)| {
+                let field = json!({
+                    "nodes": nodes,
+                    "xyz_mm": nodes.iter().map(|&n| xyz(n)).collect::<Vec<_>>(),
+                    "T_K": nodes.iter().map(|&n| sol.temperature[n].value()).collect::<Vec<_>>(),
+                });
+                (tag.to_string(), field)
+            })
+            .collect();
+        // A convective tag's flow is its own convective flow (`Conduction::convective`, in `convection`'s
+        // order). A fixed node's fixed flow is its reaction less the convective flows there, split equally
+        // among the fixed tags it lies on (an edge).
+        let mut fixed_flow: BTreeMap<usize, f64> = fixed_t
+            .keys()
+            .map(|n| (*n, sol.reaction[n].value()))
+            .collect();
+        for per_node in &sol.convective {
+            for (n, q) in per_node {
+                if let Some(f) = fixed_flow.get_mut(n) {
+                    *f -= q.value();
+                }
+            }
+        }
+        let mut shares: BTreeMap<usize, f64> = BTreeMap::new();
+        for tag in &fixed_tags {
+            for &n in &tag_nodes[tag] {
+                *shares.entry(n).or_default() += 1.0;
+            }
+        }
+        let fixed_reactions = fixed_tags.iter().map(|tag| {
+            let q: f64 = tag_nodes[tag]
+                .iter()
+                .map(|n| fixed_flow[n] / shares[n])
+                .sum();
+            (tag.to_string(), json!(q))
+        });
+        let convective_reactions = convection.iter().zip(&sol.convective).map(|(c, per_node)| {
+            let q: f64 = per_node.values().map(|q| q.value()).sum();
+            (c.face.clone(), json!(q))
+        });
+        let reactions: Map<String, Value> = fixed_reactions.chain(convective_reactions).collect();
+
+        for (name, value) in [
+            ("nodal.json", Value::from(nodal)),
+            ("fields.json", Value::from(fields)),
+            ("reactions.json", Value::from(reactions)),
+        ] {
+            let text =
+                serde_json::to_vec_pretty(&value).map_err(|e| failed("json", e.to_string()))?;
+            std::fs::write(run.dir.join(name), text)?;
+        }
+        let export = rumi_mesh::write_export(
+            mesh,
+            run.id.as_str(),
+            &[mesh_run.as_str()],
+            Some(&sol.temperature),
+            None,
+        );
+        std::fs::write(run.dir.join("export.json"), export)?;
+        let vtk = rumi_mesh::write_vtk(mesh, Some(&sol.temperature), None);
+        std::fs::write(run.dir.join("result.vtk"), vtk)?;
+        Ok(())
+    })();
+    if let Err(e) = built {
+        let _ = std::fs::remove_dir_all(&run.dir);
+        return Err(e);
+    }
+    Ok(run.finish()?.id)
 }
 
 #[cfg(test)]
@@ -794,6 +825,65 @@ mod tests {
         );
         let m = Run::open(&root, &plain).unwrap().manifest;
         assert!(!m.inputs.contains_key("convection"));
+    }
+
+    #[test]
+    fn on_mesh_is_the_meshed_run() {
+        // The post-mesh half of `run_steady_meshed`, public: the same run id on the same mesh.
+        // oracle: property: the run id is the ADR-0010 hash of the inputs, and the manifest's upstream is
+        // the mesh run it was made on.
+        let root = fresh_dir("rumi-thermal-onmesh");
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        let fixed = [(
+            FacePlane {
+                axis: Axis::Z,
+                at: Length::new(1.0),
+            },
+            Temperature::new(400.0),
+        )];
+        let conv = [convect("t:z0a"), convect("t:z0b")];
+        let q0 = HeatGeneration::default();
+        let on_mesh =
+            run_steady_on_mesh(&cube(), &mesh_run.id, &fixed, &conv, &k_t(1.0), q0, &root)
+                .expect("thermal run");
+        let inner = steady_run_with(&cube(), &mesh_run.id, &fixed, &conv, &k_t(1.0), q0, &root)
+            .expect("thermal run");
+        assert_eq!(on_mesh, inner);
+        let m = Run::open(&root, &on_mesh).unwrap().manifest;
+        assert_eq!(m.upstream, vec![mesh_run.id]);
+    }
+
+    #[test]
+    fn a_repeated_steady_run_is_a_hit() {
+        // oracle: property: the inputs alone fix the id, so a second call with the same inputs is the
+        // complete run, unsolved, and the manifest records the mesh run's output hashes (spec E2-04).
+        let root = fresh_dir("rumi-thermal-hit");
+        let up = Run::start(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        std::fs::write(up.dir.join("mesh.msh"), b"cube").unwrap();
+        let mesh_run = up.finish().unwrap();
+        let fixed = [(
+            FacePlane {
+                axis: Axis::Z,
+                at: Length::new(1.0),
+            },
+            Temperature::new(400.0),
+        )];
+        let q0 = HeatGeneration::default();
+        let first = steady_run(&cube(), &mesh_run.id, &fixed, &k_t(1.0), q0, &root).unwrap();
+        let dir = root.join(first.as_str());
+        let m = Run::open(&root, &first).unwrap().manifest;
+        assert!(m.outputs.contains_key("nodal.json"), "{:?}", m.outputs);
+        assert_eq!(
+            m.upstream_outputs[mesh_run.id.as_str()],
+            mesh_run.manifest.outputs
+        );
+        let before = std::fs::read(dir.join("nodal.json")).unwrap();
+        // A mesh that would solve to other temperatures: a hit does not solve, so the files stay.
+        let mut moved = cube();
+        moved.nodes[0].x = Length::new(0.25);
+        let again = steady_run(&moved, &mesh_run.id, &fixed, &k_t(1.0), q0, &root).unwrap();
+        assert_eq!(again, first);
+        assert_eq!(std::fs::read(dir.join("nodal.json")).unwrap(), before);
     }
 
     #[test]

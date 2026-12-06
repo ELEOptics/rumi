@@ -254,6 +254,14 @@ Eight geometry-only AP203 files of the NIST MBE PMI test cases (ADR-0034), each 
 | -- | -- | -- | -- |
 | `nist_ctc_01_asme1_rd.stp`, `nist_ctc_03_asme1_rc.stp`, `nist_ctc_05_asme1_rd.stp`, `nist_ftc_06_asme1_rd.stp`, `nist_ftc_07_asme1_rd.stp`, `nist_ftc_09_asme1_rd.stp`, `nist_ftc_10_asme1_rb.stp`, `nist_ftc_11_asme1_rb.stp` (2,034,597 bytes together) | NIST's CTC and FTC test parts, geometry only | `NIST-PMI-STEP-Files.zip` from https://www.nist.gov/document/nist-pmi-step-files, 13,976,599 bytes, sha256 `8fa78429e6d8d9b0d7681d223b6aa9ec98c3772185c55b1a0e3679b21c181911` (downloaded 2026-10-30) | Published for use without any restrictions. Acknowledgement (the archive's `README.txt`): "The STEP AP203 and AP242 files were generated from the CTC and FTC CAD models used in the NIST MBE PMI Validation and Conformance Testing project." Not reference-quality STEP: NIST says they may carry syntax errors. |
 
+## `repro/`
+
+Frozen inputs that reproduce a defect bit for bit. Text format: `n <x> <y> <z>` a node, each coordinate the `f64`'s bits as 16 hex digits; `t <tag> <a> <b> <c>` a triangle of the tag; `s <genus> <tag>...` a shell. `crates/rumi-mesh-tet/tests/surface/mod.rs` reads them (`read_dump`).
+
+| File | What | Source | Made with |
+| -- | -- | -- | -- |
+| `cooke4-0.01.txt`, `cooke4-0.0105.txt`, `cooke4-0.011.txt` | the surface of solid 4 (the cone) of `step/Cooke Triplet Barrel Demo.step` at chord 0.01, 0.0105 and 0.011 mm, on which `rumi_mesh_tet::recover` ends in `NoProgress` on main 70517c21 (spike #2635, plan #2746 O1). sha1: `2c17d8a1057fb1b59f2f3f3220b46d3702a9d965`, `a7f5cd0c4b0d68b1e3d77bb19677f601cd6dbd44`, `e0a0d300fed79eb15af054ed62582bd3ff2fef2e` | `rumi_mesh_surf::mesh` on main 70517c21, `IMPORT_COOKE`, `Params::default()` with `chord` set | the dump of #2635's harness (`n`/`t`/`s` lines as above), 2026-12-02 |
+
 ## Cooke optical faces (before any heal)
 
 Read from the unhealed STEP with Gmsh 4.15.2 by the script below (run it from a directory outside the repo as

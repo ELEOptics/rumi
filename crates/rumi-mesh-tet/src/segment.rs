@@ -10,7 +10,7 @@ use rumi_mesh::SurfaceMesh;
 
 use crate::TetError;
 use crate::flip::Place;
-use crate::patch::patches;
+use crate::patch::{Patches, patches};
 use crate::recover::{
     EdgeState, Steiner, edge_tags, midpoint, missing_edge, recover_edges_marked, split_triangle,
     surface_edges, unprotected,
@@ -194,19 +194,21 @@ impl Kinds {
 /// located split, on the first segment with no protected tag, else the first of any tag (ADR-0038). The halves
 /// are new segments and every other segment is looked at again, so a segment the point encroaches is requeued
 /// by being missing. `work` gets the point as node and its triangles split; `steiner` gets the point under the
-/// segment's least tag. At `4 * triangles` points: `UnrecoverableEdge`.
+/// segment's least tag. At `4 * triangles` points: `UnrecoverableEdge`. Returns the patches of step 6.0, computed
+/// once and carried across the splits (ADR-0056).
 pub(crate) fn recover_segments(
     tri: &mut Triangulation,
     work: &mut SurfaceMesh,
     protected: &[&str],
     steiner: &mut Vec<Steiner>,
     st: &mut EdgeState,
-) -> Result<(), TetError> {
+) -> Result<Patches, TetError> {
     let cap = 4 * work.boundary.values().map(Vec::len).sum::<usize>();
-    let mut kinds: Option<Kinds> = None;
+    // Step 6.0 is computed once; each split updates it (ADR-0056).
+    let mut found = patches(work);
+    let mut kinds = Kinds::new(&tri.points, &found.segments);
     loop {
-        let segments = patches(work).segments;
-        let kinds = kinds.get_or_insert_with(|| Kinds::new(&tri.points, &segments));
+        let segments = &found.segments;
         let todo: Vec<[u32; 2]> = segments
             .iter()
             .map(|e| [e[0] as u32, e[1] as u32])
@@ -218,7 +220,7 @@ pub(crate) fn recover_segments(
             .find(|&&[a, b]| unprotected(work, protected, a, b))
             .or(missing.first())
         else {
-            return Ok(());
+            return Ok(found);
         };
         if steiner.len() >= cap {
             // Past the cap every tag counts as protected, so the error is always the typed one.
@@ -281,6 +283,7 @@ pub(crate) fn recover_segments(
                 .flat_map(|t| split_triangle(*t, a as usize, b as usize, node))
                 .collect();
         }
+        found.split(a as usize, b as usize, node);
         kinds.split(seg, node);
         steiner.push(Steiner { at, tag });
     }

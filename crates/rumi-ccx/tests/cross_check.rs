@@ -121,6 +121,7 @@ fn ccx_u(u: &[[Length; 3]]) -> Vec<[f64; 3]> {
 fn bar_agrees_with_calculix() {
     let step = fixture("bar.step");
     let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cross_check_bar");
+    let _ = std::fs::remove_dir_all(&runs_root);
     let (t_cold, t_hot, t_amb) = (293.15, 313.15, 293.15);
     let k = BTreeMap::from([("gmsh:1".to_string(), Conductivity::new(167.0))]);
     let ends = [
@@ -244,6 +245,7 @@ fn bar_agrees_with_calculix() {
 fn triplet_agrees_with_calculix() {
     let step = fixture("triplet.step");
     let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cross_check_triplet");
+    let _ = std::fs::remove_dir_all(&runs_root);
     let t_ref = Temperature::new(293.15);
     let fixed = [
         (plane(Axis::Z, Z_BOTTOM), Temperature::new(293.15)),

@@ -1,6 +1,6 @@
 # rumi-mesh
 
-Volume and surface meshes, the Gmsh MSH 4.1 ASCII reader, and the VTK and `export.json` writers. Walking-skeleton subset of plan #4: Tet4, and Tet10 as mid-edge arrays (ADR-0024); VTK XML/OBJ
+Volume and surface meshes, the Gmsh MSH 4.1 ASCII and legacy VTK readers, and the VTK and `export.json` writers. Walking-skeleton subset of plan #4: Tet4, and Tet10 as mid-edge arrays (ADR-0024); VTK XML/OBJ
 IO and the mesh checkers are E4-02.
 
 ## Key types
@@ -33,6 +33,10 @@ IO and the mesh checkers are E4-02.
 - `write_vtk(mesh, temperature, displacement) -> String`: legacy VTK ASCII `UNSTRUCTURED_GRID`, Tet4 as
   `VTK_TETRA` (10) in unchanged node order, point data scalar `T_K` and vector `u_mm` when given, no cell
   data. The solvers write it as `result.vtk`; `tools/render` turns it into a PNG.
+- `read_vtk(text) -> Result<VolumeMesh, Error>`: reads back the Tet4 geometry `write_vtk` wrote (legacy VTK ASCII
+  `UNSTRUCTURED_GRID`): POINTS read back exactly, CELLS and CELL_TYPES into `tets`; `regions`, `boundary` and the mid-edge
+  tables are empty. Field data (`POINT_DATA` or `CELL_DATA`), a cell type other than 10, or a count that disagrees is
+  `Error::Parse`. Unlike `read_msh`, it does not check orientation: no `Error::NonPositiveTet`.
 - `write_vtk_surface(mesh) -> String`: legacy VTK ASCII `UNSTRUCTURED_GRID` of a `SurfaceMesh`, Tri3 as
   `VTK_TRIANGLE` (5) in `boundary` map order, `CELL_DATA` scalar `face` = the tag's index among the sorted tags.
   Panics when a triangle indexes past the nodes.

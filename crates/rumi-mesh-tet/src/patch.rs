@@ -5,6 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use rumi_mesh::SurfaceMesh;
 use rumi_predicates::{Orientation, orient3d};
 
+use crate::recover::split_triangle;
+
 /// A maximal set of same-tag, edge-connected triangles whose vertices are all exactly coplanar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Patch {
@@ -12,6 +14,9 @@ pub(crate) struct Patch {
     pub tag: String,
     /// The triangles, as wound in the surface, in the order they were added.
     pub triangles: Vec<[usize; 3]>,
+    /// The plane (spec E4-07 step 6.0, ADR-0056): the three input nodes of the seed triangle. Set once and never
+    /// changed by `split`, which may replace the seed in `triangles` by a half through a rounded Steiner node.
+    pub plane: [usize; 3],
     /// The outline: sorted node pairs of the edges used by exactly one triangle of the patch, in order.
     /// An annulus has both its loops here.
     pub outline: Vec<[usize; 2]>,
@@ -31,6 +36,36 @@ fn key(a: usize, b: usize) -> [usize; 2] {
 
 fn edges_of(t: [usize; 3]) -> [[usize; 2]; 3] {
     [key(t[0], t[1]), key(t[1], t[2]), key(t[2], t[0])]
+}
+
+impl Patches {
+    /// Spec E4-07 step 6.0 (ADR-0056): the edge `a`-`b` was split at the new node `m`. Each triangle holding the edge
+    /// becomes its two halves, in place, so each half joins its parent's patch; an outline edge `a`-`b` becomes
+    /// `a`-`m` and `m`-`b`, and an interior one stays interior (its new edge to `m` is used twice). Patch order and
+    /// the triangle order within a patch are those of the working surface after the same split. The segments follow
+    /// the outlines. Nothing is recomputed, so a rounded `m` off the plane never splits a patch.
+    pub(crate) fn split(&mut self, a: usize, b: usize, m: usize) {
+        let ab = key(a, b);
+        for patch in &mut self.patches {
+            patch.triangles = patch
+                .triangles
+                .iter()
+                .flat_map(|&t| split_triangle(t, a, b, m))
+                .collect();
+            if let Some(i) = patch.outline.iter().position(|&e| e == ab) {
+                patch.outline.remove(i);
+                patch.outline.push(key(a, m));
+                patch.outline.push(key(b, m));
+                patch.outline.sort_unstable();
+            }
+        }
+        let segments: BTreeSet<[usize; 2]> = self
+            .patches
+            .iter()
+            .flat_map(|p| p.outline.iter().copied())
+            .collect();
+        self.segments = segments.into_iter().collect();
+    }
 }
 
 /// Compute step 6.0 on `surface` (the working surface: planarized and pre-flipped).
@@ -82,6 +117,7 @@ pub(crate) fn patches(surface: &SurfaceMesh) -> Patches {
         out.push(Patch {
             tag: tag.to_string(),
             triangles: members.iter().map(|&m| tris[m].1).collect(),
+            plane: seed,
             outline: uses
                 .into_iter()
                 .filter(|&(_, n)| n == 1)
@@ -223,5 +259,87 @@ mod tests {
         assert_eq!(r.patches.len(), 1);
         assert_eq!(r.patches[0].outline.len(), 8);
         assert_eq!(r.segments.len(), 8);
+    }
+
+    // oracle: spec E4-07 step 6.0 (ADR-0056) and issue #1720's scratch test: a rounded Steiner point on the outline
+    // of a tilted patch, plane 3x+5y+7z=105 (a fan quad, integer corners exactly on it), joins the patch of the edge
+    // it splits, 199 times over; the patch stays one and its interior edges 1-4 and 2-4 are never segments.
+    #[test]
+    fn a_tilted_fan_quad_stays_one_patch_over_199_splits() {
+        let nodes = vec![
+            p(0., 0., 15.),
+            p(7., 0., 12.),
+            p(7., 7., 7.),
+            p(0., 7., 10.),
+            p(3.5, 3.5, 11.),
+        ];
+        let tris = vec![[4, 0, 1], [4, 1, 2], [4, 2, 3], [4, 3, 0]];
+        let mut s = mesh(nodes, vec![("f", tris)]);
+        let mut found = patches(&s);
+        assert_eq!(found.patches.len(), 1);
+        let mut edge = [1, 2];
+        let mut broke = false;
+        for k in 0..199 {
+            let [a, b] = edge;
+            let (pa, pb) = (s.nodes[a], s.nodes[b]);
+            let t = 0.37 + 0.001 * k as f64;
+            let at = |u: rumi_core::Length, v: rumi_core::Length| {
+                Length::new(u.value() + t * (v.value() - u.value()))
+            };
+            let m = s.nodes.len();
+            s.nodes.push(Point3 {
+                x: at(pa.x, pb.x),
+                y: at(pa.y, pb.y),
+                z: at(pa.z, pb.z),
+            });
+            for ts in s.boundary.values_mut() {
+                *ts = ts
+                    .iter()
+                    .flat_map(|&t| crate::recover::split_triangle(t, a, b, m))
+                    .collect();
+            }
+            found.split(a, b, m);
+            // The premise: recomputing from the rounded nodes would break the patch.
+            broke |= patches(&s).patches.len() > 1;
+            edge = [m, b];
+            assert_eq!(found.patches.len(), 1, "split {k}");
+            assert_eq!(found.patches[0].triangles.len(), 4 + k + 1, "split {k}");
+            assert_eq!(found.segments.len(), 4 + k + 1, "split {k}");
+            for inner in [[1, 4], [2, 4]] {
+                assert!(!found.segments.contains(&inner), "split {k}: {inner:?}");
+            }
+        }
+        assert!(
+            broke,
+            "the rounded points never left the plane: the scratch test's premise"
+        );
+    }
+
+    // oracle: spec E4-07 step 6.0 (ADR-0056): the plane is the seed triangle's three input nodes, and a split of
+    // the seed's edge at a rounded Steiner node leaves it so (CR #2771).
+    #[test]
+    fn a_split_of_the_seed_keeps_the_patch_plane() {
+        let nodes = vec![
+            p(0., 0., 15.),
+            p(7., 0., 12.),
+            p(7., 7., 7.),
+            p(0., 7., 10.),
+            p(3.5, 3.5, 11.),
+        ];
+        let mut s = mesh(
+            nodes,
+            vec![("f", vec![[4, 0, 1], [4, 1, 2], [4, 2, 3], [4, 3, 0]])],
+        );
+        let mut found = patches(&s);
+        assert_eq!(found.patches[0].plane, [4, 0, 1]);
+        let m = s.nodes.len();
+        s.nodes.push(p(3.5, 0.1, 13.7));
+        found.split(0, 1, m);
+        assert_ne!(
+            found.patches[0].triangles[0],
+            [4, 0, 1],
+            "setup: the seed moved"
+        );
+        assert_eq!(found.patches[0].plane, [4, 0, 1]);
     }
 }

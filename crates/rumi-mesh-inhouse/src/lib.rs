@@ -1,0 +1,901 @@
+//! STEP to a Tet4 `VolumeMesh` with the in-house mesher (plan 2470). `mesh_solids` runs the
+//! sized surface, `recover`, `refine_frozen` and `improve`; `mesh_step` reads the file and writes the run.
+
+pub mod interface;
+mod run;
+
+pub use run::{open_mesh, read_run};
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use rumi_core::tolerance::DistTol;
+use rumi_core::units::Angle;
+use rumi_core::{Error, Length};
+use rumi_jobs::Run;
+use rumi_mesh::{SurfaceMesh, VolumeMesh};
+use rumi_mesh_surf::{Params, Sizing};
+use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, TetError, improve, recover, refine_frozen};
+use rumi_step::StepModel;
+use rumi_validate::{BrepChecks, Check, Validate};
+
+/// What to mesh.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spec {
+    /// The target edge length `h`, at most.
+    pub max_edge: Length,
+    /// The STEP import tolerance.
+    pub import_tolerance: Length,
+}
+
+/// The smallest triangle angle the surface mesh aims for, in degrees (spec E4-09).
+const SURFACE_MIN_ANGLE_DEG: f64 = 20.0;
+/// The node cap of the volume steps, per surface node (count): far above what the measured solids need (about
+/// 1.3 times Gmsh's count), so only a runaway reaches it.
+const NODES_PER_SURFACE_NODE: usize = 100;
+/// The tool name of the run.
+const TOOL: &str = "inhouse";
+
+fn tet_error(e: TetError) -> Error {
+    Error::Failed {
+        what: "mesh-tet",
+        detail: e.to_string(),
+    }
+}
+
+/// The sized surface mesh of `solid` (`spec.max_edge`, minimum angle 20 degrees).
+fn sized_surface(solid: &rumi_step::StepSolid, spec: &Spec) -> Result<SurfaceMesh, Error> {
+    let id = solid.brep.solid_ids().next().ok_or(Error::Failed {
+        what: "inhouse",
+        detail: "the solid has no shell".into(),
+    })?;
+    let params = Params {
+        sizing: Some(Sizing {
+            max_edge: spec.max_edge,
+            min_angle: Angle::new(SURFACE_MIN_ANGLE_DEG.to_radians()),
+        }),
+        ..Params::default()
+    };
+    rumi_mesh_surf::mesh(&solid.brep, id, &params)
+}
+
+/// The bits of a node's coordinates, to compare nodes exactly.
+fn node_bits(p: &rumi_core::units::Point3) -> [u64; 3] {
+    [
+        p.x.value().to_bits(),
+        p.y.value().to_bits(),
+        p.z.value().to_bits(),
+    ]
+}
+
+/// A triangle's corners rotated to start at the smallest id, so the winding is kept and the rotation is not.
+fn canonical(t: [usize; 3]) -> [usize; 3] {
+    let k = (0..3).min_by_key(|&i| t[i]).unwrap_or(0);
+    [t[k], t[(k + 1) % 3], t[(k + 2) % 3]]
+}
+
+/// Whether the triangles `got` are the triangles `want`, except for quads that carry their other diagonal: the
+/// triangles lost and gained pair off two for two, each pair the same four nodes and the same directed outline edges
+/// (so the winding is kept), every lost and every gained triangle in exactly one pair. By node id only (ADR-0007).
+fn same_but_swapped_quads(want: &[[usize; 3]], got: &[[usize; 3]]) -> bool {
+    let set = |ts: &[[usize; 3]]| -> Option<BTreeSet<[usize; 3]>> {
+        let s: BTreeSet<[usize; 3]> = ts.iter().map(|&t| canonical(t)).collect();
+        (s.len() == ts.len()).then_some(s)
+    };
+    let (Some(want), Some(got)) = (set(want), set(got)) else {
+        return false;
+    };
+    let lost: Vec<[usize; 3]> = want.difference(&got).copied().collect();
+    let gained: BTreeSet<[usize; 3]> = got.difference(&want).copied().collect();
+    if lost.len() != gained.len() {
+        return false;
+    }
+    // Every lost triangle must have exactly one neighbour (opposite directed shared edge) among the lost whose
+    // quad's other diagonal is two gained triangles; each gained triangle is then used in one pair.
+    let mut used: BTreeSet<[usize; 3]> = BTreeSet::new();
+    for (i, a) in lost.iter().enumerate() {
+        let mut found: Vec<[[usize; 3]; 2]> = Vec::new();
+        for (j, b) in lost.iter().enumerate() {
+            if i == j {
+                continue;
+            }
+            for k in 0..3 {
+                let (u, v, w) = (a[k], a[(k + 1) % 3], a[(k + 2) % 3]);
+                for l in 0..3 {
+                    if b[l] == v && b[(l + 1) % 3] == u {
+                        let x = b[(l + 2) % 3];
+                        let (s1, s2) = (canonical([x, v, w]), canonical([w, u, x]));
+                        if gained.contains(&s1) && gained.contains(&s2) {
+                            found.push([s1, s2]);
+                        }
+                    }
+                }
+            }
+        }
+        let [pair] = found.as_slice() else {
+            return false;
+        };
+        for t in pair {
+            used.insert(*t);
+        }
+    }
+    // `used` is a set: a pair is found from both of its lost triangles, so each gained triangle is inserted twice
+    // and counts once. Every gained triangle used means the pairs cover `gained` exactly.
+    used.len() == gained.len()
+}
+
+/// Refuses a volume mesh whose boundary is not the surface mesh: its first `recovered.len()` nodes are `recover`'s,
+/// bit for bit (so a later merge by node id holds; they may differ from the surface's by up to `PLANAR_SNAP`, which
+/// `recover` snaps by design), the face tags are the surface's, and every tag has the surface's triangles by id, with
+/// the same winding, except for wall quads that carry their other diagonal (spec E4-09, `same_but_swapped_quads`).
+/// Steiner points and any other boundary change of `recover` show up in the triangles.
+#[cfg(test)]
+fn check_boundary(
+    surface: &SurfaceMesh,
+    recovered: &[rumi_core::units::Point3],
+    mesh: &VolumeMesh,
+) -> Result<(), Error> {
+    check_boundary_strict(surface, recovered, mesh, &BTreeSet::new())
+}
+
+/// As [`check_boundary`], except that the tags in `strict` (the faces the overlay bonded) must have exactly the
+/// surface's triangles, no other diagonal: two solids must hold the same triangles there (CR #2614).
+fn check_boundary_strict(
+    surface: &SurfaceMesh,
+    recovered: &[rumi_core::units::Point3],
+    mesh: &VolumeMesh,
+    strict: &BTreeSet<String>,
+) -> Result<(), Error> {
+    let fail = |detail: String| Error::Failed {
+        what: "boundary",
+        detail,
+    };
+    let n = recovered.len();
+    if mesh.nodes.len() < n
+        || recovered
+            .iter()
+            .zip(&mesh.nodes)
+            .any(|(a, b)| node_bits(a) != node_bits(b))
+    {
+        return Err(fail(
+            "the volume mesh's first nodes are not recover's".into(),
+        ));
+    }
+    if !surface.boundary.keys().eq(mesh.boundary.keys()) {
+        return Err(fail(
+            "the volume mesh's face tags are not the surface mesh's".into(),
+        ));
+    }
+    for (tag, want) in &surface.boundary {
+        let got = &mesh.boundary[tag];
+        let same = if strict.contains(tag) {
+            let set = |ts: &[[usize; 3]]| -> BTreeSet<[usize; 3]> {
+                ts.iter().map(|&t| canonical(t)).collect()
+            };
+            want.len() == got.len() && set(want) == set(got)
+        } else {
+            same_but_swapped_quads(want, got)
+        };
+        if !same {
+            return Err(fail(
+                "the volume mesh's boundary triangles are not the surface mesh's".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// One solid's volume mesh on `surface`: `recover`, `refine_frozen`, `improve`, then the boundary check, the tags in
+/// `strict` held to the surface's exact triangles. The region is `product`.
+fn volume_of(
+    surface: &SurfaceMesh,
+    strict: &BTreeSet<String>,
+    product: &str,
+) -> Result<VolumeMesh, Error> {
+    let max_nodes = surface.nodes.len().saturating_mul(NODES_PER_SURFACE_NODE);
+    let recovered = recover(surface, &[]).map_err(tet_error)?;
+    let frozen = refine_frozen(&recovered, DEFAULT_RADIUS_EDGE, max_nodes).map_err(tet_error)?;
+    let improved = improve(&frozen.refined, max_nodes).map_err(tet_error)?;
+    let mut mesh = improved.refined.mesh;
+    mesh.regions = vec![product.to_string(); mesh.tets.len()];
+    check_boundary_strict(surface, &recovered.mesh.nodes, &mesh, strict)?;
+    Ok(mesh)
+}
+
+/// Every `rumi-validate` check ran and passed.
+fn validated(mesh: VolumeMesh) -> Result<VolumeMesh, Error> {
+    let report = mesh.validate();
+    if !report.is_pass() || !Check::ALL.iter().all(|c| report.ran().contains(c)) {
+        return Err(Error::Failed {
+            what: "invalid mesh",
+            detail: report.to_string(),
+        });
+    }
+    Ok(mesh)
+}
+
+/// The root of `i` in the union-find `parent`, the smaller id of a set being its root.
+fn root(parent: &mut [usize], mut i: usize) -> usize {
+    while parent[i] != i {
+        parent[i] = parent[parent[i]];
+        i = parent[i];
+    }
+    i
+}
+
+/// The assembly tag of the generated tag `brep:<i>` of solid `k` (ADR-0054); a given tag is kept.
+fn assembly_tag(k: usize, tag: &str) -> String {
+    match tag.strip_prefix("brep:") {
+        Some(i) if !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit()) => {
+            format!("brep:{k}:{i}")
+        }
+        _ => tag.to_string(),
+    }
+}
+
+/// Meshes several solids into one bonded mesh: the overlay, each solid frozen-meshed on its overlaid surface, the
+/// nodes merged through the overlay's shared ids (never by coordinates, ADR-0007), the shared triangles dropped
+/// from the boundary, tags by ADR-0054.
+fn mesh_assembly(model: &StepModel, spec: &Spec) -> Result<VolumeMesh, Error> {
+    let mut products = BTreeSet::new();
+    if !model.solids.iter().all(|s| products.insert(&s.product)) {
+        return Err(Error::NotImplemented {
+            what: "rumi_mesh_inhouse::mesh_solids: two solids with one product",
+        });
+    }
+    let surfaces = model
+        .solids
+        .iter()
+        .map(|s| sized_surface(s, spec))
+        .collect::<Result<Vec<_>, _>>()?;
+    let overlaid = interface::overlay(&surfaces, spec.max_edge)?;
+    let mut strict: Vec<BTreeSet<String>> = vec![BTreeSet::new(); surfaces.len()];
+    for bond in &overlaid.bonds {
+        strict[bond.a.0].insert(bond.a.1.clone());
+        strict[bond.b.0].insert(bond.b.1.clone());
+    }
+    let meshes = overlaid
+        .meshes
+        .iter()
+        .zip(&strict)
+        .zip(&model.solids)
+        .map(|((surface, strict), solid)| volume_of(surface, strict, &solid.product))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    // Merge by the overlay's node ids: the corners of a shared triangle pair up (the second is reversed).
+    let mut offset = Vec::with_capacity(meshes.len());
+    let mut total = 0;
+    for m in &meshes {
+        offset.push(total);
+        total += m.nodes.len();
+    }
+    let mut parent: Vec<usize> = (0..total).collect();
+    let mut dropped: Vec<BTreeSet<[usize; 3]>> = vec![BTreeSet::new(); meshes.len()];
+    for bond in &overlaid.bonds {
+        let (ma, mb) = (bond.a.0, bond.b.0);
+        for (ta, tb) in &bond.shared {
+            for (x, y) in [(ta[0], tb[0]), (ta[1], tb[2]), (ta[2], tb[1])] {
+                let (rx, ry) = (
+                    root(&mut parent, offset[ma] + x),
+                    root(&mut parent, offset[mb] + y),
+                );
+                parent[rx.max(ry)] = rx.min(ry);
+            }
+            dropped[ma].insert(canonical(*ta));
+            dropped[mb].insert(canonical(*tb));
+        }
+    }
+    let roots: Vec<usize> = (0..total).map(|g| root(&mut parent, g)).collect();
+    let mut compact = vec![usize::MAX; total];
+    let mut merged = VolumeMesh::default();
+    for (g, &r) in roots.iter().enumerate() {
+        if r == g {
+            compact[g] = merged.nodes.len();
+            let m = offset.partition_point(|&o| o <= g) - 1;
+            merged.nodes.push(meshes[m].nodes[g - offset[m]]);
+        }
+    }
+    let new_id: Vec<usize> = roots.iter().map(|&r| compact[r]).collect();
+    let mut boundary: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
+    for (k, m) in meshes.iter().enumerate() {
+        let map = |i: usize| new_id[offset[k] + i];
+        merged.tets.extend(m.tets.iter().map(|t| t.map(map)));
+        merged.regions.extend(m.regions.iter().cloned());
+        for (tag, tris) in &m.boundary {
+            let kept: Vec<[usize; 3]> = tris
+                .iter()
+                .filter(|t| !dropped[k].contains(&canonical(**t)))
+                .map(|t| t.map(map))
+                .collect();
+            if !kept.is_empty() {
+                boundary
+                    .entry(assembly_tag(k, tag))
+                    .or_default()
+                    .extend(kept);
+            }
+        }
+    }
+    merged.boundary = boundary;
+    validated(merged)
+}
+
+/// Meshes the solids of `model` into a `VolumeMesh`: the sized surface (`spec.max_edge`, minimum angle 20 degrees),
+/// `recover`, `refine_frozen`, `improve`, then every `rumi-validate` check. The region is the solid's product name;
+/// face tags of one solid are the surface mesh's (`brep:<i>`, ADR-0032). Several solids run the overlay first, mesh
+/// each on its overlaid surface, merge the nodes through the overlay's shared ids and drop the shared triangles from
+/// the boundary; their tags are `brep:<k>:<i>`, solid `k` and face `i`, and a wholly bonded face has none (ADR-0054).
+///
+/// # Errors
+/// `Error::NotImplemented` for several solids of one product, and the overlay's; `Error::Failed` for no solid, a
+/// failing stage (`what` `mesh-surf` stages as they come, `mesh-tet`), a boundary that is not the (overlaid) surface
+/// mesh (`boundary`: other nodes than `recover`'s first, other tags, or other triangles per tag but for quads that
+/// carry their other diagonal, which a bonded face does not allow), or a mesh that fails a check (`invalid mesh`).
+pub fn mesh_solids(model: &StepModel, spec: &Spec) -> Result<VolumeMesh, Error> {
+    match model.solids.as_slice() {
+        [] => Err(Error::Failed {
+            what: "inhouse",
+            detail: "the model has no solid".into(),
+        }),
+        [solid] => {
+            let surface = sized_surface(solid, spec)?;
+            validated(volume_of(&surface, &BTreeSet::new(), &solid.product)?)
+        }
+        _ => mesh_assembly(model, spec),
+    }
+}
+
+/// Meshes the STEP file `step` into a run under `runs_root` (tool `inhouse`), or reuses the complete run of
+/// the same arguments (`run.hit`, nothing is meshed), that keeps `input.step`,
+/// `params.json`, `tags.json` and `mesh.vtk`. The STEP is read with `spec.import_tolerance`. A missing or unreadable file is
+/// `Error::Failed` with `what` `"io"`, naming the path; a `<stem>.faces.json` or `<stem>.heal.json` beside it is
+/// `Error::Failed` with `what` `"sidecar"`, naming the file (this mesher reads neither); the rest is [`mesh_solids`].
+pub fn mesh_step(step: &Path, spec: &Spec, runs_root: &Path) -> Result<(Run, VolumeMesh), Error> {
+    let io = |path: &Path, e: std::io::Error| Error::Failed {
+        what: "io",
+        detail: format!("{}: {e}", path.display()),
+    };
+    let bytes = std::fs::read(step).map_err(|e| io(step, e))?;
+    for ext in ["faces.json", "heal.json"] {
+        let beside = step.with_extension(ext);
+        if beside.exists() {
+            return Err(Error::Failed {
+                what: "sidecar",
+                detail: format!(
+                    "{}: the in-house mesher reads no face map or heal map; mesh a copy without it",
+                    beside.display()
+                ),
+            });
+        }
+    }
+    // Parsed before the runs root is touched: a file that is not a STEP is `step`, whatever the root.
+    let model =
+        rumi_step::read(&bytes, DistTol::new(spec.import_tolerance), BrepChecks).map_err(|e| {
+            Error::Failed {
+                what: "step",
+                detail: format!("{}: {e}", step.display()),
+            }
+        })?;
+    let params = serde_json::json!({
+        "max_edge_mm": spec.max_edge.value(),
+        "import_tolerance_mm": spec.import_tolerance.value(),
+        "min_angle_deg": SURFACE_MIN_ANGLE_DEG,
+    })
+    .to_string();
+    let inputs: [(&str, &[u8]); 2] = [("input.step", &bytes), ("params.json", params.as_bytes())];
+    let run =
+        Run::start(runs_root, TOOL, env!("CARGO_PKG_VERSION"), &inputs, &[]).map_err(|e| {
+            io(
+                runs_root,
+                match e {
+                    rumi_jobs::StartError::Io(e) => e,
+                    // No upstream is passed, so this never happens.
+                    stale @ rumi_jobs::StartError::Stale { .. } => {
+                        std::io::Error::other(stale.to_string())
+                    }
+                },
+            )
+        })?;
+    if run.hit {
+        let mesh = open_mesh(&run.dir)?;
+        return Ok((run, mesh));
+    }
+    // A miss builds in a temporary directory; a failed build removes it, so no partial run is visible.
+    let built = (|| {
+        let mesh = mesh_solids(&model, spec)?;
+        for (name, content) in inputs {
+            let path = run.dir.join(name);
+            std::fs::write(&path, content).map_err(|e| io(&path, e))?;
+        }
+        run::write_mesh_files(&run.dir, &mesh)?;
+        Ok(mesh)
+    })();
+    let mesh = match built {
+        Ok(mesh) => mesh,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&run.dir);
+            return Err(e);
+        }
+    };
+    let run = run.finish().map_err(|e| io(runs_root, e))?;
+    Ok((run, mesh))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_step_is_io() {
+        let spec = Spec {
+            max_edge: rumi_core::Length::new(1.0),
+            import_tolerance: rumi_core::Length::new(1.0e-3),
+        };
+        let path = std::path::Path::new("/nonexistent/rumi-inhouse/missing.step");
+        let err = mesh_step(path, &spec, std::path::Path::new("/nonexistent/runs"))
+            .map(|_| ())
+            .unwrap_err();
+        match err {
+            rumi_core::Error::Failed { what: "io", detail } => {
+                assert!(detail.contains("missing.step"), "{detail}")
+            }
+            other => panic!("expected io, got {other:?}"),
+        }
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/tmp")
+            .join(format!("rumi-mesh-inhouse-{name}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn hex_step() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step")
+    }
+
+    fn hex_spec() -> Spec {
+        Spec {
+            max_edge: rumi_core::Length::new(5.0),
+            import_tolerance: rumi_core::tolerance::IMPORT_BOOLEAN.length(),
+        }
+    }
+
+    /// Given the hex prism at 5 mm; when `mesh_step` meshes it; then every `Check::ALL` passes, the eight faces
+    /// carry `brep:0` to `brep:7`, the one region is the product, and the run holds its files.
+    /// oracle: property `rumi-validate` checkers; the face tags of ADR-0032
+    #[test]
+    fn the_hex_prism_meshes() {
+        use rumi_validate::{Check, Validate};
+        let root = scratch("hex");
+        let (run, m) = mesh_step(&hex_step(), &hex_spec(), &root).expect("the hex prism meshes");
+        let report = m.validate();
+        assert!(report.is_pass(), "{report}");
+        for check in Check::ALL {
+            assert!(report.ran().contains(&check), "{check} did not run");
+        }
+        let tags: Vec<&str> = m.boundary.keys().map(String::as_str).collect();
+        let mut want: Vec<String> = (0..8).map(|i| format!("brep:{i}")).collect();
+        want.sort();
+        assert_eq!(tags, want);
+        assert!(
+            m.regions.iter().all(|r| r == "hex_prism"),
+            "{:?}",
+            m.regions[0]
+        );
+        assert_eq!(run.manifest.tool, "inhouse");
+        for f in ["input.step", "params.json", "mesh.vtk", "manifest.json"] {
+            assert!(run.dir.join(f).is_file(), "{f} is missing");
+        }
+    }
+
+    /// Given a STEP with a `faces.json` or a `heal.json` beside it; when it is meshed; then the error names the file.
+    /// oracle: spec E4-09 (the in-house mesher reads no sidecar)
+    #[test]
+    fn a_face_map_beside_is_refused() {
+        for sidecar in ["faces.json", "heal.json"] {
+            let dir = scratch(&format!("beside-{sidecar}"));
+            let step = dir.join("hex_prism.step");
+            std::fs::copy(hex_step(), &step).unwrap();
+            std::fs::write(dir.join(format!("hex_prism.{sidecar}")), "{}").unwrap();
+            let err = mesh_step(&step, &hex_spec(), &dir.join("runs"))
+                .map(|_| ())
+                .unwrap_err();
+            match err {
+                rumi_core::Error::Failed {
+                    what: "sidecar",
+                    detail,
+                } => {
+                    assert!(detail.contains(sidecar), "{detail}")
+                }
+                other => panic!("expected sidecar, got {other:?}"),
+            }
+        }
+    }
+
+    /// Given the triplet's `lens2` alone at 1 mm; when `mesh_solids` meshes it; then it is Ok: `recover`'s nodes
+    /// may differ from the surface's by up to `PLANAR_SNAP` and the check holds the mesh to `recover`'s.
+    /// oracle: property `rumi-mesh-tet` README (`recover` snaps planar faces by at most `PLANAR_SNAP`)
+    #[test]
+    fn a_snapped_lens_meshes() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/step/triplet.step");
+        let bytes = std::fs::read(path).unwrap();
+        let mut model = rumi_step::read(
+            &bytes,
+            DistTol::new(rumi_core::tolerance::IMPORT_BOOLEAN.length()),
+            BrepChecks,
+        )
+        .unwrap();
+        model.solids.retain(|s| s.product == "lens2");
+        assert_eq!(model.solids.len(), 1);
+        let spec = Spec {
+            max_edge: rumi_core::Length::new(1.0),
+            import_tolerance: rumi_core::tolerance::IMPORT_BOOLEAN.length(),
+        };
+        mesh_solids(&model, &spec).expect("lens2 meshes");
+    }
+
+    /// Given the hex prism's surface and its volume mesh; when the boundary is compared; then the mesh passes, and
+    /// a moved node (one bit), a node added first, a triangle of another tag or a reversed winding is `Failed`.
+    /// oracle: metamorphic a boundary edited from the passing one differs from the surface
+    #[test]
+    fn a_boundary_that_is_not_the_surface_is_failed() {
+        let bytes = std::fs::read(hex_step()).unwrap();
+        let model = rumi_step::read(
+            &bytes,
+            DistTol::new(hex_spec().import_tolerance),
+            BrepChecks,
+        )
+        .unwrap();
+        let surface = sized_surface(&model.solids[0], &hex_spec()).unwrap();
+        let mesh = mesh_solids(&model, &hex_spec()).unwrap();
+        let nodes = recover(&surface, &[]).unwrap().mesh.nodes;
+        check_boundary(&surface, &nodes, &mesh).expect("the hex prism's boundary is its surface");
+
+        let failed = |m: &VolumeMesh| match check_boundary(&surface, &nodes, m) {
+            Err(rumi_core::Error::Failed {
+                what: "boundary", ..
+            }) => {}
+            other => panic!("expected boundary, got {other:?}"),
+        };
+        let mut moved = mesh.clone();
+        let x = moved.nodes[0].x.value();
+        moved.nodes[0].x = rumi_core::Length::new(f64::from_bits(x.to_bits() ^ 1));
+        failed(&moved);
+
+        let mut shifted = mesh.clone();
+        shifted.nodes.remove(0);
+        failed(&shifted);
+
+        let mut retagged = mesh.clone();
+        let mut tags = retagged.boundary.keys().cloned();
+        let (a, b) = (tags.next().unwrap(), tags.next().unwrap());
+        let t = retagged.boundary.get_mut(&a).unwrap().pop().unwrap();
+        retagged.boundary.get_mut(&b).unwrap().push(t);
+        failed(&retagged);
+
+        let mut reversed = mesh.clone();
+        let t = &mut reversed.boundary.values_mut().next().unwrap()[0];
+        t.swap(1, 2);
+        failed(&reversed);
+    }
+
+    /// The first pair of triangles of one tag that share an edge with opposite directions, and the pair of the quad's
+    /// other diagonal with the same outline: `(tag, [t1, t2], [s1, s2])`.
+    fn a_quad(m: &VolumeMesh) -> (String, [[usize; 3]; 2], [[usize; 3]; 2]) {
+        for (tag, ts) in &m.boundary {
+            for (i, a) in ts.iter().enumerate() {
+                for b in &ts[i + 1..] {
+                    for k in 0..3 {
+                        let (u, v, w) = (a[k], a[(k + 1) % 3], a[(k + 2) % 3]);
+                        for l in 0..3 {
+                            if b[l] == v && b[(l + 1) % 3] == u {
+                                let x = b[(l + 2) % 3];
+                                return (tag.clone(), [*a, *b], [[x, v, w], [w, u, x]]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        panic!("no quad");
+    }
+
+    fn replace(m: &mut VolumeMesh, tag: &str, old: [[usize; 3]; 2], new: &[[usize; 3]]) {
+        let ts = m.boundary.get_mut(tag).unwrap();
+        ts.retain(|t| !old.iter().any(|o| canonical(*o) == canonical(*t)));
+        ts.extend_from_slice(new);
+    }
+
+    /// Given the hex prism's passing mesh; when one quad's diagonal is changed; then the boundary passes, and
+    /// changing one triangle only, a gained pair of another tag or a gained pair of reversed winding is `Failed`.
+    /// oracle: metamorphic a boundary edited from the passing one by one diagonal swap (spec E4-09)
+    #[test]
+    fn a_swapped_quad_is_accepted() {
+        let bytes = std::fs::read(hex_step()).unwrap();
+        let model = rumi_step::read(
+            &bytes,
+            DistTol::new(hex_spec().import_tolerance),
+            BrepChecks,
+        )
+        .unwrap();
+        let surface = sized_surface(&model.solids[0], &hex_spec()).unwrap();
+        let mesh = mesh_solids(&model, &hex_spec()).unwrap();
+        let nodes = recover(&surface, &[]).unwrap().mesh.nodes;
+        let (tag, old, new) = a_quad(&mesh);
+
+        let mut swapped = mesh.clone();
+        replace(&mut swapped, &tag, old, &new);
+        check_boundary(&surface, &nodes, &swapped).expect("a swapped quad is accepted");
+
+        let failed = |m: &VolumeMesh| match check_boundary(&surface, &nodes, m) {
+            Err(rumi_core::Error::Failed {
+                what: "boundary", ..
+            }) => {}
+            other => panic!("expected boundary, got {other:?}"),
+        };
+        let mut alone = mesh.clone();
+        replace(&mut alone, &tag, [old[0], old[0]], &new[..1]);
+        failed(&alone);
+
+        let mut other = mesh.clone();
+        let other_tag = mesh.boundary.keys().find(|k| **k != tag).unwrap().clone();
+        replace(&mut other, &tag, old, &[]);
+        other.boundary.get_mut(&other_tag).unwrap().extend(new);
+        failed(&other);
+
+        let mut extra_tag = mesh.clone();
+        extra_tag.boundary.insert("brep:none".into(), Vec::new());
+        failed(&extra_tag);
+
+        let mut reversed = mesh.clone();
+        let rev: Vec<[usize; 3]> = new.iter().map(|t| [t[0], t[2], t[1]]).collect();
+        replace(&mut reversed, &tag, old, &rev);
+        failed(&reversed);
+    }
+
+    /// Given Cooke Lens 2 at 1 mm (`IMPORT_COOKE`); when `mesh_solids` meshes it; then it is Ok: its boundary
+    /// differs from the surface's by wall quads that carry their other diagonal.
+    /// oracle: property spec E4-09 (a wall quad may carry its other diagonal)
+    #[test]
+    fn cooke_lens2_meshes() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/step/Cooke Triplet Barrel Demo.step");
+        let bytes = std::fs::read(path).unwrap();
+        let mut model = rumi_step::read(
+            &bytes,
+            DistTol::new(rumi_core::tolerance::IMPORT_COOKE.length()),
+            BrepChecks,
+        )
+        .unwrap();
+        model.solids.retain(|s| s.product == "Lens 2");
+        assert_eq!(model.solids.len(), 1);
+        let spec = Spec {
+            max_edge: rumi_core::Length::new(1.0),
+            import_tolerance: rumi_core::tolerance::IMPORT_COOKE.length(),
+        };
+        mesh_solids(&model, &spec).expect("Cooke Lens 2 meshes");
+    }
+
+    /// Given literal triangle lists; when `same_but_swapped_quads` pairs the lost with the gained triangles; then a
+    /// pentagon and a hexagon re-fan and the unpaired cases are false, and two edge-sharing swapped quads are true.
+    /// oracle: spec E4-09 (the pairing rule), checked by hand on literal lists
+    #[test]
+    fn the_quad_pairing_is_unique() {
+        // A pentagon fan re-fanned from node 1 is no set of swapped quads, nor is the matching hexagon.
+        assert!(!same_but_swapped_quads(
+            &[[0, 1, 2], [0, 2, 3], [0, 3, 4]],
+            &[[1, 2, 3], [1, 3, 4], [1, 4, 0]]
+        ));
+        assert!(!same_but_swapped_quads(
+            &[[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 5]],
+            &[[1, 2, 3], [1, 3, 4], [1, 4, 5], [1, 5, 0]]
+        ));
+        // Two quads sharing an edge, both on their other diagonal.
+        assert!(same_but_swapped_quads(
+            &[[0, 1, 4], [0, 4, 3], [1, 2, 5], [1, 5, 4]],
+            &[[0, 1, 3], [1, 4, 3], [1, 2, 4], [2, 5, 4]]
+        ));
+        // One lost triangle with two partners, each completing a gained pair: not unique.
+        assert!(!same_but_swapped_quads(
+            &[[2, 0, 3], [3, 0, 4], [2, 3, 4], [4, 0, 2], [1, 2, 0]],
+            &[[1, 2, 4], [4, 0, 1], [2, 4, 3], [3, 0, 2], [0, 4, 2]]
+        ));
+        // Every lost triangle has one partner, but a gained triangle is left out of the pairs.
+        assert!(!same_but_swapped_quads(
+            &[[0, 1, 4], [0, 2, 4], [0, 3, 1], [0, 3, 2]],
+            &[[0, 1, 2], [0, 3, 4], [1, 4, 3], [2, 4, 3]]
+        ));
+    }
+
+    /// Given the five literal lists of `the_quad_pairing_is_unique`; when their triangles are listed in reverse order
+    /// and each is rotated one corner; then `same_but_swapped_quads` gives the same five answers.
+    /// oracle: metamorphic, a triangle set has no order and a rotation keeps the winding
+    #[test]
+    fn the_quad_pairing_ignores_order() {
+        type Tris<'a> = &'a [[usize; 3]];
+        let cases: [(Tris, Tris, bool); 5] = [
+            (
+                &[[0, 1, 2], [0, 2, 3], [0, 3, 4]],
+                &[[1, 2, 3], [1, 3, 4], [1, 4, 0]],
+                false,
+            ),
+            (
+                &[[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 5]],
+                &[[1, 2, 3], [1, 3, 4], [1, 4, 5], [1, 5, 0]],
+                false,
+            ),
+            (
+                &[[0, 1, 4], [0, 4, 3], [1, 2, 5], [1, 5, 4]],
+                &[[0, 1, 3], [1, 4, 3], [1, 2, 4], [2, 5, 4]],
+                true,
+            ),
+            (
+                &[[2, 0, 3], [3, 0, 4], [2, 3, 4], [4, 0, 2], [1, 2, 0]],
+                &[[1, 2, 4], [4, 0, 1], [2, 4, 3], [3, 0, 2], [0, 4, 2]],
+                false,
+            ),
+            (
+                &[[0, 1, 4], [0, 2, 4], [0, 3, 1], [0, 3, 2]],
+                &[[0, 1, 2], [0, 3, 4], [1, 4, 3], [2, 4, 3]],
+                false,
+            ),
+        ];
+        let shuffled =
+            |ts: Tris| -> Vec<[usize; 3]> { ts.iter().rev().map(|&[a, b, c]| [b, c, a]).collect() };
+        for (want, got, answer) in cases {
+            assert_eq!(
+                same_but_swapped_quads(&shuffled(want), &shuffled(got)),
+                answer
+            );
+        }
+    }
+
+    /// Given `two_slab.step`; when meshed; then one mesh of regions `metal` and `glass` with no boundary triangle
+    /// that is a face of two tets, the tags exactly `brep:<k>:<i>` of each solid's faces but the bonded one, and every
+    /// check passes.
+    /// oracle: property `rumi-validate`; ADR-0054
+    #[test]
+    fn two_solids_merge() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/step/two_slab.step");
+        let bytes = std::fs::read(path).unwrap();
+        let model = rumi_step::read(
+            &bytes,
+            DistTol::new(rumi_core::tolerance::IMPORT_BOOLEAN.length()),
+            BrepChecks,
+        )
+        .unwrap();
+        let spec = hex_spec();
+        let m = mesh_solids(&model, &spec).expect("two slabs mesh");
+        let regions: BTreeSet<&str> = m.regions.iter().map(String::as_str).collect();
+        assert_eq!(regions, BTreeSet::from(["metal", "glass"]));
+        let mut faces: BTreeMap<[usize; 3], Vec<&str>> = BTreeMap::new();
+        for (t, r) in m.tets.iter().zip(&m.regions) {
+            for f in [[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]] {
+                let mut n = f.map(|k| t[k]);
+                n.sort_unstable();
+                faces.entry(n).or_default().push(r);
+            }
+        }
+        let shared: Vec<[usize; 3]> = faces
+            .iter()
+            .filter(|(_, r)| r.len() == 2 && r[0] != r[1])
+            .map(|(f, _)| *f)
+            .collect();
+        assert!(!shared.is_empty(), "no shared triangle");
+        for t in m.boundary.values().flatten() {
+            let mut n = *t;
+            n.sort_unstable();
+            assert!(!shared.contains(&n), "{n:?} is shared and on the boundary");
+        }
+        let surfaces: Vec<SurfaceMesh> = model
+            .solids
+            .iter()
+            .map(|s| sized_surface(s, &spec).unwrap())
+            .collect();
+        let overlaid = interface::overlay(&surfaces, spec.max_edge).unwrap();
+        assert_eq!(overlaid.bonds.len(), 1);
+        let bonded = [&overlaid.bonds[0].a, &overlaid.bonds[0].b];
+        let mut want: BTreeSet<String> = BTreeSet::new();
+        for (k, surf) in surfaces.iter().enumerate() {
+            for tag in surf.boundary.keys() {
+                if !bonded.iter().any(|(bk, bt)| *bk == k && bt == tag) {
+                    want.insert(assembly_tag(k, tag));
+                }
+            }
+        }
+        assert_eq!(want.len(), 10);
+        let got: BTreeSet<String> = m.boundary.keys().cloned().collect();
+        assert_eq!(got, want);
+        assert!(m.validate().is_pass());
+    }
+
+    /// Given tags; when assembled for solid 2; then a generated `brep:<i>` becomes `brep:<k>:<i>` and others are kept.
+    /// oracle: ADR-0054 (assembly tags are solid then face)
+    #[test]
+    fn assembly_tags_are_solid_then_face() {
+        assert_eq!(assembly_tag(2, "brep:7"), "brep:2:7");
+        assert_eq!(assembly_tag(2, "mount"), "mount");
+        assert_eq!(assembly_tag(2, "brep:"), "brep:");
+        assert_eq!(assembly_tag(2, "brep:x"), "brep:x");
+        assert_eq!(assembly_tag(2, "brep:1:2"), "brep:1:2");
+    }
+
+    /// Given `two_slab.step`; when meshed; then the boundary tags are each solid's faces as `brep:<k>:<i>` but the
+    /// bonded one of each.
+    /// oracle: ADR-0054 (the tag rule); fixture `two_slab.step` (faces on z = 30: face 5 of solid 0, face 4 of solid 1, by shell order)
+    #[test]
+    fn two_slabs_tags_are_solid_then_face() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/step/two_slab.step");
+        let bytes = std::fs::read(path).unwrap();
+        let model = rumi_step::read(
+            &bytes,
+            DistTol::new(rumi_core::tolerance::IMPORT_BOOLEAN.length()),
+            BrepChecks,
+        )
+        .unwrap();
+        let m = mesh_solids(&model, &hex_spec()).expect("two slabs mesh");
+        let got: Vec<&str> = m.boundary.keys().map(String::as_str).collect();
+        let want: Vec<&str> = vec![
+            "brep:0:0", "brep:0:1", "brep:0:2", "brep:0:3", "brep:0:4", "brep:1:0", "brep:1:1",
+            "brep:1:2", "brep:1:3", "brep:1:5",
+        ];
+        assert_eq!(got, want);
+    }
+
+    /// Given a model of two solids of one product; when meshed; then it is `NotImplemented`.
+    /// oracle: ADR-0054 (a duplicate product is refused)
+    #[test]
+    fn a_duplicate_product_is_not_implemented() {
+        let bytes = std::fs::read(hex_step()).unwrap();
+        let mut model = rumi_step::read(
+            &bytes,
+            DistTol::new(hex_spec().import_tolerance),
+            BrepChecks,
+        )
+        .unwrap();
+        let again = model.solids[0].clone();
+        model.solids.push(again);
+        match mesh_solids(&model, &hex_spec()) {
+            Err(rumi_core::Error::NotImplemented { what }) => {
+                assert!(what.contains("one product"), "{what}")
+            }
+            other => panic!("expected NotImplemented, got {other:?}"),
+        }
+    }
+
+    /// Given the hex prism's passing mesh with one quad on its other diagonal; when the boundary is checked with that
+    /// tag strict; then it is `Failed` `boundary`, and with no strict tag it passes.
+    /// oracle: metamorphic a swapped quad is allowed on a wall and not on a bonded face (CR #2614)
+    #[test]
+    fn a_swapped_quad_on_a_strict_tag_is_failed() {
+        let bytes = std::fs::read(hex_step()).unwrap();
+        let model = rumi_step::read(
+            &bytes,
+            DistTol::new(hex_spec().import_tolerance),
+            BrepChecks,
+        )
+        .unwrap();
+        let surface = sized_surface(&model.solids[0], &hex_spec()).unwrap();
+        let mesh = mesh_solids(&model, &hex_spec()).unwrap();
+        let nodes = recover(&surface, &[]).unwrap().mesh.nodes;
+        let (tag, old, new) = a_quad(&mesh);
+        let mut swapped = mesh.clone();
+        replace(&mut swapped, &tag, old, &new);
+        check_boundary_strict(&surface, &nodes, &swapped, &BTreeSet::new())
+            .expect("a swapped quad passes when no tag is strict");
+        let strict = BTreeSet::from([tag]);
+        match check_boundary_strict(&surface, &nodes, &swapped, &strict) {
+            Err(rumi_core::Error::Failed {
+                what: "boundary", ..
+            }) => {}
+            other => panic!("expected boundary, got {other:?}"),
+        }
+        check_boundary_strict(&surface, &nodes, &mesh, &strict)
+            .expect("the unswapped mesh passes strict");
+    }
+}

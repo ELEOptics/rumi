@@ -14,6 +14,7 @@ use rumi_mesh_gmsh::{ElementOrder, MeshSpec};
 fn bar_tet4_thermal_reads_every_node() {
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/bar.step");
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("meshed_deck_bar");
+    let _ = std::fs::remove_dir_all(&root);
     let spec = MeshSpec {
         size: Length::new(5.0),
         order: ElementOrder::Linear,

@@ -1,6 +1,6 @@
 # rumi-mesh-tet
 
-The Delaunay tetrahedralization of a finite point set, made in-house (ADR-0005). Spec E4-06; plan #1220. It also holds `recover`, the surface-conforming tetrahedralization (spec E4-07; plan #1310), and `refine`, its Delaunay refinement (spec E4-08; plan #1772).
+The Delaunay tetrahedralization of a finite point set, made in-house (ADR-0005). Spec E4-06; plan #1220. It also holds `recover`, the surface-conforming tetrahedralization (spec E4-07; plan #1310), `refine`, its Delaunay refinement (spec E4-08; plan #1772), and `refine_frozen` (spec E4-09; plan #2470).
 
 Status: `tetrahedralize` (E4-06): every finite set that passes the refusals below is meshed (Bowyer-Watson insertion), degenerate ones
 included (cospherical, a point on a facet or edge): ties are broken by `insphere_sos`, ordered by input index.
@@ -23,6 +23,12 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
   triangles of one tag named in `protected` that is reflex seen from outside becomes the quad's other diagonal, the hull's, over the same nodes, and each flip is
   reported in `flips` in order (so `mesh.boundary` is the input surface after the flips, then the Steiner splits, each patch replaced by its triangles); then the Delaunay mesh of the surface's nodes and the patches of the working surface (spec E4-07 step 6.0, ADR-0040: same-tag, edge-connected, exactly coplanar triangles; a *segment* is a patch outline or an edge between two patches). The segments are recovered by flips (a crossing tet edge, a hull edge included (its ring holds ghost tets), is removed by edge removal first, 3-2 being its ring-of-3 case, then by 4-4; a crossed facet by 2-3) and, when flips cannot, by a Steiner point on the segment at Si's split point (step 6.1), put in by a located split and reported in `steiner` in insertion order, on an unprotected segment first and a protected one as the last resort, with its tag. Then each patch is recovered as one facet with no point (a patch of one triangle by flips; any missing patch by the cavity of the tets it crosses, retetrahedralized by Delaunay or gift-wrapped, step 6.2), then the carve of the exterior; one region `solid`, the surface's nodes and face tags kept. An edge inside a patch is no segment: a patch the store covers by another triangulation of its polygon is reported by the store's triangles in `patches` and `mesh.boundary` (step 6.3); the outline, plane, tag and area are the input's. Past the cap of
   `4 * triangles` Steiner points, with a segment still missing, the result is `UnrecoverableEdge`; a patch the cavity cannot fill is `UnrecoverableFacet`.
+  A patch is computed once at step 6.0 and its membership is carried across splits (plan #2746, ADR-0056): when a segment
+  is split each half joins its parent's patch, and the patch's plane stays its seed triangle's three input nodes (`Patch.plane`),
+  so a Steiner point rounded to `f64` and off that plane does not split the patch. In step 6.2 a patch's own vertices are on its plane
+  by definition; every other side decision is still an exact predicate. A Steiner point that falls on an existing node still ends in
+  `NoProgress { a, b, tag }`; Cooke solid 4's cone no longer does at any of the 11 chord settings, but rotated copies of its STEP do
+  (backlog #2766).
 
 - `refine(&Recovered, RadiusEdge, Option<Length>, max_nodes) -> Result<Refined, TetError>`: Shewchuk's Delaunay refinement of
   a `recover`ed solid (spec E4-08), with `DEFAULT_RADIUS_EDGE` (2.5; `RadiusEdge::new(Ratio)` is `InvalidBound` at 2 or below or not finite, where the
@@ -35,11 +41,21 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
   (`cargo test --release -p rumi-mesh-tet --test refinement bar_refines -- --nocapture` prints the line and writes
   `target/refine/bar.vtk`).
 
+- `refine_frozen(&Recovered, RadiusEdge, max_nodes) -> Result<Frozen, TetError>`: `refine` under rule v2 (spec E4-09; plan #2470): the boundary is frozen (no subsegment or subfacet is queued or split, so `steiner` is empty), no size bound applies, a bad tet's circumcentre goes in by the walled insertion, and a tet whose circumcentre does not go in joins the exception. `Frozen { refined, received, restore_flips, inserted, refused, coincident }`: `refined` is the result (its boundary is `received`'s), `received` the triangles per tag of the patches the driver started from (after the restoring step), `restore_flips` that step's flips, `inserted` the interior points put in, `refused` the refused tets still in the mesh (sorted vertices; each is in the exception), `coincident` those whose circumcentre was within `COINCIDENT` of a node (a subset of `refused`). `NodeCap` counts the input's nodes too; `NotDelaunay` as for `refine`; `InvalidSurface` when a tet outside the exception is still bad once the queue is empty.
+
+- `improve(&Refined, max_nodes) -> Result<Improved, TetError>`: the improvement pass over a frozen-boundary mesh (spec E4-09; plan #2470),
+  `Improved { refined, ops }`, `Ops { smooth, flip23, removal, inserted, rounds, capped }` (`removal[n - 3]` counts rings of `n`). Rounds of smoothing, edge removal
+  (rings of 3 to 7, the 3-2 flip included), 2-3 flips and, last, interior insertion, each kept only if the worst dihedral of what it touches rises
+  (the constants are `rumi-core::tolerance`'s `IMPROVE_*`, `SMOOTH_*`, `SPLIT_WINDOW`, `BISECTOR_*`). Only the boundary and its nodes are locked, and they are the input's bit for bit; the
+  input's exception is ignored (its tets are improved like any other) and the result's is empty; `NodeCap` for an input over `max_nodes`, and an insertion refused by the cap sets `ops.capped`. An undone
+  insertion restores its ring's tets under their own ids (#2342). The probe of the spike (`fb_probe.rs`) is not ported. Tested by
+  `tests/frozen.rs::improve_lifts_the_hex_prism`, `improve_ignores_the_exception` and `improve.rs::tests::an_undone_split_keeps_its_ring`.
+
 Measured line for O3 (plan #1772; MacMini2, 2026-11-18, release build; `agent_docs/knowledge/14-refinement-planar-walls-study.md`, #2219 and #2220): `refine` ends on none of the three solids under its cap.
 Cooke Lens 1 (1 mm, cap 5328): `NodeCap`, 5329 nodes against 5328, 13 to 18 s (15 s in #2220's base run).
 `triplet_barrel` (1 mm, cap 34688): did not end; 15940 nodes at the last record against Gmsh's 8672, stuck in `locate` at about 960 s, killed (#2219); a 900 s run in #2220 got to 13000 nodes at 787 s.
 The exact hex prism (5 mm, cap 2000): `NodeCap`, 2001 nodes against 2000; the study does not record its seconds for the base run.
-The kill fired for boundary-splitting refinement on rumi-mesh-surf's current surface (#2230): ADR-0005 stays proposed, and Gmsh stays the mesher for these solids. `fixture_solids_refine` stays ignored for #2233.
+The kill fired for boundary-splitting refinement on rumi-mesh-surf's current surface (#2230): Gmsh stayed the mesher for these solids (ADR-0005's Verdict). `fixture_solids_refine` stays ignored for #2233.
 
 ## Throughput and the Gmsh comparison
 

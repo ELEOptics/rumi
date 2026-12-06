@@ -57,6 +57,7 @@ fn non_utf8_argument_is_usage_error() {
 fn inspect_prints_report() {
     let bar = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/bar");
     let runs = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inspect_report_runs");
+    let _ = std::fs::remove_dir_all(&runs);
     let run = |tool: &str, request: &std::path::Path| {
         let out = Command::new(env!("CARGO_BIN_EXE_rumi"))
             .args([
@@ -98,6 +99,7 @@ fn report_is_passed_through() {
     let bar = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/bar");
     let runs =
         std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("report_passthrough_runs");
+    let _ = std::fs::remove_dir_all(&runs);
     let run = |tool: &str, request: &std::path::Path| {
         let out = Command::new(env!("CARGO_BIN_EXE_rumi"))
             .args([

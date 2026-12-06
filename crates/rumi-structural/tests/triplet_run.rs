@@ -38,6 +38,7 @@ const X_INNER: f64 = 11.715;
 fn triplet_uniform_heating_expands_freely() {
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/triplet.step");
     let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("triplet_run");
+    let _ = std::fs::remove_dir_all(&runs_root);
     let (t_ref, t) = (293.15, 313.15);
     let dt = t - t_ref;
     let alpha = 2.3e-5;
@@ -250,6 +251,7 @@ fn triplet_run_exports_fields_on_optical_faces() {
     let top_keys = schema_keys(&schema, "/properties");
     let face_keys = schema_keys(&schema, "/definitions/FaceField/properties");
     let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("triplet_run_o2");
+    let _ = std::fs::remove_dir_all(&runs_root);
     let plane = |at: f64| FacePlane {
         axis: Axis::Z,
         at: Length::new(at),

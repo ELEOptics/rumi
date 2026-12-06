@@ -23,7 +23,7 @@ skeleton of plan #4. Depends on `rumi-fem`, `rumi-mesh`, `rumi-mesh-gmsh`, `rumi
   `body_force`, `mounts` (empty) and `nodal_stress` (false); upstream the thermal run. Delegates to `run_static_with` with no mounts.
 - `run_static_with(thermal_run, &StaticInput, runs_root) -> Result<RunId, Error>`: `run_static` with mounts
   (ADR-0019). Rollers and mounts become displacement constraints (rollers first, then mounts in order), then it
-  solves and writes the same files as `run_static`. A mount naming no face tag (the error lists the known ones), a
+  solves and writes the same files as `run_static`. A repeated call of the same build reuses the complete run (`Run::start`, `run.hit`) and writes nothing; a thermal run, or its mesh run, rewritten since is `Error::Failed` `stale run`. A mount naming no face tag (the error lists the known ones), a
   face mount whose tag has no node (the error names the mount), a point mount on no mesh node within
   `rumi_core::tolerance::COINCIDENT`, a point mount with a non-finite coordinate, a point mount within `COINCIDENT`
   of more than one node (the error names the node ids), a mount whose `u` gives none of x, y, z ("no component
@@ -35,9 +35,12 @@ skeleton of plan #4. Depends on `rumi-fem`, `rumi-mesh`, `rumi-mesh-gmsh`, `rumi
   in the same order, `sigma_Pa`, `von_mises_Pa`, `principal_Pa`, each the volume-weighted mean of that region's
   tets at the node, `rumi_fem::nodal_stress`; an interface node has one value per region); a non-finite value is
   `Error::Failed`, `nodal stress`. `export.json` is unchanged (ADR-0018).
+- `run_static_on_mesh(mesh: &VolumeMesh, thermal_run, &StaticInput, runs_root) -> Result<RunId, Error>`: `run_static_with` after
+  it opens the mesh. The caller opens the thermal run's one upstream mesh run by its mesher (`rumi_mesh_gmsh::open_mesh`,
+  `rumi_mesh_inhouse::open_mesh`) and passes it; the run, files and refusals are `run_static_with`'s, which calls it.
 - `StaticInput`: `t_ref`, `materials`, `body_force`, `rollers` as `run_static` takes them, `mounts: &[Mount]`,
   `nodal_stress: bool`.
-- `Mount`: `Face { name, u }` (every node of the boundary tag `name`, mid-edge nodes of a Tet10 mesh included, `names.json`'s name or `gmsh:<id>`) or
+- `Mount`: `Face { name, u }` (every node of the boundary tag `name`, mid-edge nodes of a Tet10 mesh included, Gmsh: `names.json`'s name or `gmsh:<id>`; in-house: `brep:<i>`, `brep:<k>:<i>` or a face's own tag) or
   `Point { at, u }` (the mesh node at `at`, a Tet10 mid-edge node included); `u: [Option<Length>; 3]` gives the x, y, z components in mm, `None`
   leaving one free. Fixed is a `Face` with all three zero; kinematic 3-2-1 is three `Point`s.
 

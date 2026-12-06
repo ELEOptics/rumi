@@ -686,3 +686,479 @@ cooke1's 849 (refinement 0), lifting the minimum dihedral outside the exception 
 rose from 1412 to 1702 (1.06× to 1.28× Gmsh) with #2456's change to its surface, still under the cap.
 
 Records: `$TMPDIR/rumi-fb-out/<input>-{surface,frozen}.txt` of the run.
+
+## Every triplet and Cooke solid in-house, the kill and course checks (#2481, plan #2470, O2, O4)
+
+Run 2026-11-27 on MacMini2, `HEAD` a075bccb, `h` 1.0 mm, one process per STEP, 20° surface minimum angle, the pipeline of
+`mesh_solids` (`recover`, `refine_frozen`, `improve`) run per solid by `examples/solids.rs`; every line is `Ok` with every
+`Check::ALL` passing. Commands: `cargo run --release -p rumi-mesh-inhouse --example solids -- fixtures/step/triplet.step 1.0`,
+the same with `"fixtures/step/Cooke Triplet Barrel Demo.step"`, and, in the dev profile, `cargo run -p rumi-mesh-inhouse
+--example solids -- … --only "Lens 1"` (Cooke) and `--only barrel` (triplet). No test, constant or production code changed.
+Size share is the share of tet edges within 1/√2 to √2 of h.
+
+| Input / solid | Nodes | Exception | Min dihedral | Outside the exception | Size share | Wall |
+| -- | -- | -- | -- | -- | -- | -- |
+| triplet / barrel | 9107 | 1509 of 33486 | 17.9° | 18.6° | 0.57 | 73.8 s |
+| triplet / lens1 | 2457 | 0 of 9807 | 25.0° | 25.0° | 0.65 | 7.8 s |
+| triplet / lens2 | 1435 | 252 of 5661 | **2.5°** | 21.9° | 0.59 | 4.7 s |
+| triplet / lens3 | 1673 | 0 of 6871 | 25.0° | 25.0° | 0.68 | 5.2 s |
+| Cooke / Lens 1 | 1806 | 0 of 7533 | 25.0° | 25.0° | 0.66 | 5.5 s |
+| Cooke / Lens 3 | 1107 | 0 of 4402 | 25.0° | 25.0° | 0.68 | 2.9 s |
+| Cooke / Barrel | 8883 | 1163 of 34959 | **1.9°** | 24.3° | 0.57 | 79.4 s |
+| Cooke / Lens 2 | 491 | 281 of 1487 | **1.7°** | 23.0° | 0.70 | 0.4 s |
+| Cooke / Image Plane | 3901 | 6396 of 11110 | **0.1°** | 0.5° | 0.48 | 4.5 s |
+
+Dev profile: Cooke Lens 1 6.8 s, triplet barrel 122.6 s (the workspace's dev profile is not unoptimised enough to show a
+tenfold gap; wall times are on a machine in use).
+
+**Kill check (AK / R6): signalled, for the orchestrator.** R6 is a minimum dihedral above 15° over the whole mesh. Triplet
+lens2 is at 2.5° (all 252 exception tets, 21.9° outside it) and Cooke Barrel, which `heal.json` keeps, is at 1.9° (1163
+exception tets, 24.3° outside it): both are under 15° after `read`. The plan's kill row ("Triplet lens 2 or lens 3, or a Cooke
+solid kept by `heal.json` (Barrel, Lens 3), lands under 15° alone") is met by those two. Cooke Lens 1 and Lens 3 and triplet
+lens1, lens3 and barrel are above 15°. Cooke Lens 2 and Image Plane are not kept by `heal.json`; they are under 15° too.
+
+**Course check's counts: the overlay bonded nothing.** `interface::overlay` returned 0 bonds on `triplet.step` at h 1.0, so
+the annulus columns (tets with a vertex on an annulus, the overlaid triangles' minimum angle) have no value (`-` in every
+line) and the switch signals about them could not be read. Cause, from the surface meshes: the planar faces that should
+bond are not exactly coplanar in the file as read. The barrel shoulder `brep:12` has z from 0.92595158776499975 to
+0.92595158776500019 and lens1's flat `brep:1` from 0.92595158776499975 to 0.92595158776500008 (the same pair on lens 2
+against `brep:8`, lens 3 against `brep:4`: ulp-level spread); `orient3d` is exact, so no pair is coplanar and `overlay`
+passes over them without an error. The overlay's tests use exactly coplanar fixtures (`two_slab`).
+
+## Gmsh alone on the failing solids, and what flags their exceptions (#2530, plan #2470, O2, O4, from #2527 ideas 1 and 2)
+
+Run 2026-11-29 on MacMini2, `HEAD` 5bf779ea, `h` 1.0 mm, Gmsh 4.15.2 (`tools/oracle-gmsh` venv, `PATH` first). No test, constant
+or production code changed; the new file is `crates/rumi-mesh-inhouse/examples/exception.rs`.
+
+### 1. Gmsh alone
+
+Each solid alone: the STEP is read with `gmsh.merge`, every other volume is removed (`occ.remove(..., recursive=True)`), and the
+one left is meshed at `Mesh.MeshSizeMax` 1.0, Tet4, no `heal.json`, no fragment. `Geometry.ToleranceBoolean` is `IMPORT_BOOLEAN`
+(0.001) for the triplet and `IMPORT_COOKE` (0.002) for the Cooke. This is the same input the in-house run of #2481 reads (the STEP
+as read, no heal). The script is below (kept in `$TMPDIR`, not in the repo; Gmsh stays a subprocess of Python, ADR-0005). Min dihedral
+and tets under 15° are computed from the tets' corner coordinates, as `solids.rs` does. "Nodes" are the nodes some tet uses; Gmsh's
+node table also holds the nodes of lower-dimension entities, so the Cooke solids' tables are larger (9419 and 3763, "all dims" in the
+output), not their volume meshes.
+
+```sh
+export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"
+python3 -I $TMPDIR/gmsh-alone/alone.py fixtures/step/triplet.step 1.0 0.001 lens2 lens3 barrel
+python3 -I $TMPDIR/gmsh-alone/alone.py "fixtures/step/Cooke Triplet Barrel Demo.step" 1.0 0.002 Barrel "Lens 3"
+```
+
+```python
+import math, sys, gmsh
+
+def dihedrals(p):
+    sub = lambda a, b: [a[i] - b[i] for i in range(3)]
+    dot = lambda a, b: sum(a[i] * b[i] for i in range(3))
+    cross = lambda a, b: [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]
+    n = []
+    for i in range(4):
+        f = [p[j] for j in range(4) if j != i]
+        c = cross(sub(f[1], f[0]), sub(f[2], f[0]))
+        if dot(c, sub(f[0], p[i])) < 0:
+            c = [-x for x in c]
+        l = math.sqrt(dot(c, c))
+        n.append([x / l for x in c])
+    return [180 - math.degrees(math.acos(max(-1, min(1, dot(n[i], n[j]))))) for i in range(4) for j in range(i + 1, 4)]
+
+path, h, tol, names = sys.argv[1], float(sys.argv[2]), float(sys.argv[3]), sys.argv[4:]
+for name in names:
+    gmsh.initialize(["gmsh"], readConfigFiles=False)
+    gmsh.option.setNumber("General.Terminal", 0)
+    gmsh.option.setNumber("Mesh.MeshSizeMax", h)
+    gmsh.option.setNumber("Geometry.ToleranceBoolean", tol)
+    gmsh.merge(path)
+    occ = gmsh.model.occ
+    vols = occ.getEntities(3)
+    keep = [t for _, t in vols if gmsh.model.getEntityName(3, t).split("/")[-1] == name]
+    assert len(keep) == 1, (name, [gmsh.model.getEntityName(3, t) for _, t in vols])
+    occ.remove([(3, t) for _, t in vols if t != keep[0]], recursive=True)
+    occ.synchronize()
+    gmsh.model.mesh.generate(3)
+    ts, tags, nd = gmsh.model.mesh.getElements(3)
+    ntag, ncoord, _ = gmsh.model.mesh.getNodes()
+    pos = {t: tuple(ncoord[3*i:3*i+3]) for i, t in enumerate(ntag)}
+    tets = [nd[0][4*i:4*i+4] for i in range(len(nd[0]) // 4)]
+    ds = [min(dihedrals([list(pos[t]) for t in tt])) for tt in tets]
+    used = len({t for tt in tets for t in tt})
+    print(f"{name}: nodes {used} (all dims {len(pos)}), tets {len(tets)}, min dihedral {min(ds):.1f}, tets under 15 deg {sum(d < 15 for d in ds)}")
+    gmsh.finalize()
+```
+
+(The run's script also held three unused lines, `_, coords, _ = ...getNodes()` and `nodes = len(coords) // 3`; they are left out here.)
+
+| Solid | Gmsh nodes | Gmsh tets | Gmsh min dihedral | Gmsh tets under 15° | In-house nodes | In-house min dihedral (#2481) | Gmsh better on min dihedral |
+| -- | -- | -- | -- | -- | -- | -- | -- |
+| triplet / lens2 | 544 | 1856 | 12.3° | 6 | 1435 | **2.5°** | yes, 12.3° against 2.5° |
+| triplet / lens3 | 1130 | 3995 | 12.7° | 15 | 1673 | 25.0° | no, in-house 25.0° |
+| triplet / barrel | 8672 | 35748 | 11.1° | 94 | 9107 | 17.9° | no, in-house 17.9° |
+| Cooke / Barrel | 6312 | 26908 | 10.9° | 64 | 8883 | **1.9°** | yes, 10.9° against 1.9° |
+| Cooke / Lens 3 | 656 | 2200 | 13.1° | 3 | 1107 | 25.0° | no, in-house 25.0° |
+
+Findings. On both failing in-house solids Gmsh's minimum is far higher (12.3° against 2.5° on lens2, 10.9° against 1.9° on the
+Cooke Barrel), but **Gmsh is itself under 15° on all five solids alone** (10.9° to 13.1°), with 3 to 94 tets under 15°. R6 as
+stated (a whole-mesh minimum dihedral above 15°) is therefore not a bar Gmsh meets on any of these solids at 1 mm, and the two
+in-house failures are 9.8° (lens2) and 9.0° (Cooke Barrel) below Gmsh's minimum, not below a bar Gmsh clears. Gmsh meshes lens2,
+lens3 and Cooke Lens 3 with fewer nodes than the in-house run (0.38×, 0.68×, 0.59×), and the triplet barrel's 8672 equals the
+"Gmsh solid nodes" of #2321's table. The triplet barrel's 35748 tets and 11.1° are a measurement of Gmsh alone; the 11.1° of
+#2321's table is the same figure.
+
+### 2. What the exception flags
+
+`examples/exception.rs` runs the pipeline of `solids.rs` on one solid (`--only`), then lists the groups. `input_exception` of
+`rumi-mesh-tet/src/refine.rs` is private, so the example's `flagged` mirrors its rule from `Recovered`'s public fields (`mesh.nodes`,
+`patches`); it does not call it. The exception tets the example counts are the pipeline's own
+(`improved.refined.exception`, sizes equal to #2481's: 252 of 5661, 1509 of 33486, 1163 of 34959); the groups come from the mirror,
+whose agreement with the private rule is by reading, not by a test. A group is the sorted pair of face tags of an acute dihedral segment. "Facet
+angle" is the angle between the two faces' in-face vectors perpendicular to the segment, from the facets' third vertices
+(degrees); "under 90 by" is 90 minus it. "Convex but not flagged" are the segments of the same tag pair that the rule does not
+flag because their facet angle is 90° or more. A tet "touches" a group when a vertex is an endpoint of one of its segments or lies
+on one of them (`PLANAR_SNAP`, so the subsegment points count). Only exception tets with a dihedral under 15° are counted.
+
+```sh
+cargo run --release -p rumi-mesh-inhouse --example exception -- fixtures/step/triplet.step 1.0 --only lens2
+cargo run --release -p rumi-mesh-inhouse --example exception -- fixtures/step/triplet.step 1.0 --only barrel
+cargo run --release -p rumi-mesh-inhouse --example exception -- "fixtures/step/Cooke Triplet Barrel Demo.step" 1.0 --only Barrel
+```
+
+| Solid | Exception tets | Of them under 15° | Flagged segments | Groups | Acute vertices | Tets under 15° touching no group |
+| -- | -- | -- | -- | -- | -- | -- |
+| triplet / lens2 | 252 of 5661 | 14 | 67 | 1 | 0 | 0 |
+| triplet / barrel | 1509 of 33486 | 0 | 429 | 9 | 0 | 0 |
+| Cooke / Barrel | 1163 of 34959 | 1 | 336 | 8 | 0 | 0 |
+
+The three solids have no acute vertex. Per group (segments; facet angle min to max; under 90 by; exception tets under 15° that
+touch it; the convex segments of the same pair at 90° or more):
+
+| Solid | Group | Segments | Facet angle | Under 90 by | Tets under 15° touching | Convex, not flagged |
+| -- | -- | -- | -- | -- | -- | -- |
+| lens2 | brep:1 / brep:2 | 67 | 88.71° to 89.96° | 0.04° to 1.29° | 14 of 14 | 45 (90.03° to 90.97°) |
+| barrel | brep:0 / brep:1 | 3 | 89.70° to 89.94° | 0.06° to 0.30° | 0 of 0 | 89 (90.00° to 90.86°) |
+| barrel | brep:0 / brep:13 | 73 | 88.88° to 89.96° | 0.04° to 1.12° | 0 of 0 | 4 (90.00° to 90.13°) |
+| barrel | brep:1 / brep:2 | 1 | 89.65° | 0.35° | 0 of 0 | 91 (90.00° to 90.85°) |
+| barrel | brep:10 / brep:9 | 47 | 88.67° to 89.95° | 0.05° to 1.33° | 0 of 0 | 8 (90.05° to 90.22°) |
+| barrel | brep:12 / brep:13 | 74 | 89.07° to 89.99° | 0.01° to 0.93° | 0 of 0 | 3 (90.00° to 90.10°) |
+| barrel | brep:2 / brep:3 | 67 | 88.85° to 89.89° | 0.11° to 1.15° | 0 of 0 | 5 (90.22° to 90.37°) |
+| barrel | brep:4 / brep:5 | 61 | 88.94° to 89.97° | 0.03° to 1.06° | 0 of 0 | 7 (90.00° to 90.31°) |
+| barrel | brep:6 / brep:7 | 54 | 88.61° to 89.99° | 0.01° to 1.39° | 0 of 0 | 8 (90.00° to 90.41°) |
+| barrel | brep:8 / brep:9 | 49 | 88.58° to 89.95° | 0.05° to 1.42° | 0 of 0 | 6 (90.05° to 90.22°) |
+| Cooke Barrel | brep:0 / brep:13 | 58 | 88.60° to 89.98° | 0.02° to 1.40° | 0 of 1 | 3 (90.00° to 90.07°) |
+| Cooke Barrel | brep:1 / brep:2 | 52 | 88.91° to 89.99° | 0.01° to 1.09° | 0 of 1 | 7 (90.00° to 90.32°) |
+| Cooke Barrel | brep:10 / brep:11 | 68 | 88.82° to 89.75° | 0.25° to 1.18° | 0 of 1 | 1 (90.00°) |
+| Cooke Barrel | brep:11 / brep:12 | 3 | 89.73° to 89.82° | 0.18° to 0.27° | 0 of 1 | 75 (90.00° to 91.02°) |
+| Cooke Barrel | brep:12 / brep:13 | 6 | 89.26° to 89.97° | 0.03° to 0.74° | 0 of 1 | 73 (90.09° to 91.13°) |
+| Cooke Barrel | brep:4 / brep:5 | 48 | **55.03° to 56.56°** | **33.44° to 34.97°** | 0 of 1 | 0 |
+| Cooke Barrel | brep:6 / brep:7 | 44 | 88.42° to 89.86° | 0.14° to 1.58° | 0 of 1 | 6 (90.00° to 90.47°) |
+| Cooke Barrel | brep:8 / brep:9 | 57 | 88.64° to 89.90° | 0.10° to 1.36° | 1 of 1 | 2 (90.00° to 90.10°) |
+
+Findings.
+
+- **Lens2's flagged edges are 90° edges tipped under by the faceting, as far as the mesh shows.** All 67 flagged segments are one
+  pair (brep:1 and brep:2), 0.04° to 1.29° under 90°, and the same pair has 45 more segments at 90.03° to 90.97°: the facet angles
+  of the pair scatter on both sides of 90° by about 1°, so the rule's one-sided test (`dot > PLANAR_SNAP * ...`) flags the segments
+  whose facet leans under. This is the mesh's evidence, not the B-rep's: the example reads the facets, not the surface
+  normals, so it does not prove the surfaces meet at exactly 90° (the example cannot call `rumi-brep`'s `face_normal`: the crate
+  does not depend on `rumi-brep`).
+- All 14 lens2 exception tets under 15° touch that one group; none touches no group, and there is no acute vertex. The same holds
+  for the other two solids' few tets under 15° (barrel 0, Cooke Barrel 1, touching brep:8 / brep:9).
+- **The triplet barrel's exception holds no tet under 15°**: its overall minimum is #2481's 17.9°. The nine groups are all under 90° by 0.01° to 1.42°, 429 segments, each with a larger number of segments at
+  90° or more in the same pair on some groups (e.g. brep:0 / brep:1: 3 flagged, 89 not).
+- **Cooke Barrel has one genuinely acute group: brep:4 / brep:5**, 48 segments at 55.03° to 56.56° (33° to 35° under 90°, none of
+  its pair at 90° or more). Its exception tets under 15° do not touch it (0 of 1). The other seven Cooke Barrel groups are 90°
+  edges tipped under by 0.01° to 1.58°. Its one exception tet under 15° (the 1.9° tet, as the minimum outside the exception is
+  24.3°) touches brep:8 / brep:9, a 90° pair tipped under by 0.10° to 1.36°, not the genuinely acute brep:4 / brep:5; the other
+  1162 exception tets are 15° or more.
+- On both failing solids the tets under 15° are all exception tets (the minimum outside the exception is 21.9° and 24.3°) and all
+  touch a group that is a tipped 90° edge, not the one real acute wedge (Cooke Barrel brep:4 / brep:5).
+
+Records: the output of the three example runs above and the two Gmsh runs, this session.
+
+## Does rule B or the 90 degree limit cause the exception's low minima? Improve over the exception, an acute limit under 90 degrees (#2531, plan #2470, O2, O4, from #2527 ideas 3 and 4)
+
+Run 2026-11-29 on MacMini2, `HEAD` c4be0034 (the overlay bonds the triplet now), `h` 1.0 mm, release, one process per STEP, 20 degree
+surface minimum angle, `examples/solids.rs` with the patch `agent_docs/plans/2470-exception-trial/trial.patch` (`git apply` on c4be0034;
+`crates/` is restored after, no production code kept). The triplet's solids are meshed on their overlaid surfaces (`interface::overlay`,
+as `solids.rs` reads at this head); the Cooke export's are meshed alone, as read (`solids.rs` does not overlay it). Every line is `Ok`
+with every `Check::ALL` passing, and the boundary is unchanged in every run: the boundary triangles and tags equal `refine_frozen`'s and
+every boundary node is bit for bit the same (`boundary_same true` in the output). Debug builds were not run.
+
+The variants, switched by environment in the patched code:
+
+- **base**: no variable.
+- **V1** (`TRIAL_V1=1`): `improve` locks no exception tet and no exception node (`Mesh::new(src, &[])`); boundary nodes and triangles stay locked
+  (`improve.rs`, the `locked_v` of the boundary triangles' nodes, and the ring test at `:386` no longer sees a locked tet).
+- **V2** (`TRIAL_ACUTE_DEG=85`): `input_exception`'s dihedral-segment test is "the two facet vectors form an angle under 85 degrees" instead of
+  "under 90 degrees less `PLANAR_SNAP`" (acute-vertex test unchanged; no acute vertex on these solids, #2530).
+- **V3**: both.
+
+Why 85, and not a value fitted to a pass: #2530's facet angles put every tipped 90 degree edge on these solids within 1.58 degrees of 90 (88.42 to
+89.99, the worst on Cooke Barrel's brep:6 / brep:7), and the one real acute wedge, Cooke Barrel brep:4 / brep:5, at 55.03 to 56.56 degrees. A
+limit has to lie under 88.42 to leave the tipped edges out and over 56.56 to keep the wedge in; on those 429 + 67 + 336 flagged segments every value
+in that gap flags the same set, and 85 is the round number with 3.4 degrees of margin to the worst tipped edge (the faceting's tip, measured on
+the mesh, not the B-rep, #2530) and 28 degrees to the wedge. Only 85 was run; no other limit was tried, and 85 was not changed after a result.
+
+"Input exception" is `refine_frozen`'s tet count, before `improve` (`exc0`; its mesh's total was not printed, so it is no share). "Exception after
+`improve`" is the final mesh's, of its tets: in V1 and V3 `improve` locks nothing, so it is 0. "Outside" is the minimum over the tets with no vertex among the input exception's
+vertices. Rounds are `Ops::rounds`. Wall is `recover` + `refine_frozen` + `improve`, on a machine in use.
+
+```sh
+export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"
+git apply agent_docs/plans/2470-exception-trial/trial.patch
+cargo build --release -p rumi-mesh-inhouse --example solids
+# per variant: no variable (base), TRIAL_V1=1, TRIAL_ACUTE_DEG=85, or both exported
+target/release/examples/solids fixtures/step/triplet.step 1.0
+target/release/examples/solids "fixtures/step/Cooke Triplet Barrel Demo.step" 1.0 --only Barrel   # also "Lens 1", "Lens 3"
+```
+
+### Minimum dihedral over the whole mesh (degrees; in brackets: tets under 15 degrees)
+
+| Solid | base | V1 | V2 | V3 |
+| -- | -- | -- | -- | -- |
+| triplet / barrel | 17.9 (0) | 22.9 (0) | 22.9 (0) | 22.9 (0) |
+| triplet / lens1 | 25.2 (0) | 25.2 (0) | 25.2 (0) | 25.2 (0) |
+| triplet / lens2 | **0.8** (15) | 22.7 (0) | 22.7 (0) | 22.7 (0) |
+| triplet / lens3 | 25.0 (0) | 25.0 (0) | 25.0 (0) | 25.0 (0) |
+| Cooke / Barrel | **1.9** (1) | 25.0 (0) | 19.3 (0) | 25.0 (0) |
+| Cooke / Lens 1 | 25.0 (0) | 25.0 (0) | 25.0 (0) | 25.0 (0) |
+| Cooke / Lens 3 | 25.0 (0) | 25.0 (0) | 25.0 (0) | 25.0 (0) |
+
+Every solid is above 15 degrees in V1, V2 and V3. Base's two failures are the #2481 pair, triplet lens2 (now 0.8, it was 2.5 on the
+unbonded surface; not investigated) and Cooke Barrel (1.9, as before).
+
+### Nodes, exception, outside the exception, rounds, wall
+
+| Solid | Variant | Nodes | Input exception | Exception after `improve` | Outside | Rounds | Wall |
+| -- | -- | -- | -- | -- | -- | -- | -- |
+| triplet / barrel | base | 9653 | 1562 | 1562 of 35739 (4.4%) | 20.4 (23.1 by vertices) | 8 | 70.3 s |
+| | V1 | 9613 | 1562 | 0 of 35531 | 22.9 | 7 | 69.2 s |
+| | V2 | 9613 | 0 | 0 of 35531 | 22.9 | 7 | 68.7 s |
+| | V3 | 9613 | 0 | 0 of 35531 | 22.9 | 7 | 69.1 s |
+| triplet / lens1 | all four | 2490 | 0 | 0 of 9985 | 25.2 | 8 | 8.5 s to 8.6 s |
+| triplet / lens2 | base | 1468 | 255 | 255 of 5796 (4.4%) | 22.0 (25.2 by vertices) | 7 | 4.4 s |
+| | V1 | 1448 | 255 | 0 of 5711 | 22.7 | 7 | 4.2 s |
+| | V2 | 1448 | 0 | 0 of 5711 | 22.7 | 7 | 4.2 s |
+| | V3 | 1448 | 0 | 0 of 5711 | 22.7 | 7 | 4.2 s |
+| triplet / lens3 | all four | 1799 | 0 | 0 of 7416 | 25.0 | 8 | 5.5 s |
+| Cooke / Barrel | base | 8883 | 1163 | 1163 of 34959 (3.3%) | 24.3 (25.0 by vertices) | 10 | 68.3 s |
+| | V1 | 8798 | 1163 | 0 of 34424 | 25.0 | 8 | 64.1 s |
+| | V2 | 8778 | 157 | 157 of 34355 (0.5%) | 25.0 | 8 | 64.2 s |
+| | V3 | 8798 | 157 | 0 of 34424 | 25.0 | 8 | 64.0 s |
+| Cooke / Lens 1 | all four | 1806 | 0 | 0 of 7533 | 25.0 | 7 | 5.4 s |
+| Cooke / Lens 3 | all four | 1107 | 0 | 0 of 4402 | 25.0 | 7 | 2.7 s |
+
+"Outside" for base is `solids.rs`'s figure (outside the exception's tets); the bracket is the same minimum over tets with no vertex among
+the input exception's vertices, the figure used for the other variants' comparison. Where V1, V2 or V3 is "outside the exception", it is the
+whole mesh in the variants that lock nothing (all tets are "outside"). The annuli's minimum dihedral on the triplet is 22.9 (barrel, V1 to V3)
+and 22.7 (lens2) and 0.8 in base lens2; the overlaid annuli's minimum triangle angle is 27.9, 36.3, 27.9 and 37.6 degrees (barrel, lens1,
+lens2, lens3) in every variant (the surface does not change).
+
+### Which constraint binds
+
+In base, every one of the 16 tets under 15 degrees (15 on triplet lens2, 1 on Cooke Barrel) has **all four nodes on the boundary**: the
+output's `tets under 15 by boundary-node count 0..4` is `[0, 0, 0, 0, 15]` and `[0, 0, 0, 0, 1]`. A node lock cannot lift such a tet (its four nodes
+never move in any variant); only a connectivity change, a flip or an edge removal, can, and rule B forbids that for a tet in the exception
+(`locked_t`, `improve.rs:386` and `:498`). In V1, with the boundary nodes still locked, the same tets are flipped away and the minimum is 22.7 degrees on lens2 and 25.0 on
+Cooke Barrel: **rule B alone is what holds lens2 and Cooke Barrel under 15 degrees**, not the node lock and not the surface, which is
+unchanged. V2 reaches the same end for the tipped edges by never putting their tets in the exception; what it leaves in is the real wedge (157 tets of
+Cooke Barrel, brep:4 / brep:5), which stays locked and at 19.3 degrees, the minimum of that mesh. That 19.3 is what `refine_frozen` and the
+insertion rule make of a 55 degree wedge without `improve`; it is one wedge on one solid, not a guarantee for other wedges.
+
+### The smallest spec change
+
+Either one alone puts all seven above 15 degrees on these inputs; V3 adds nothing in the minimum (it equals V1 on Cooke Barrel and V1 and V2 on the triplet).
+
+- **V2, the limit**: one number in spec E4-08's acute-dihedral test (85 degrees for "below 90"), and no change to E4-09. It leaves the
+  exception's tets locked, so it passes only while the real wedge's own tets stay above 15 degrees without `improve` (19.3 here). It also depends on the
+  faceting's tip staying under the margin (1.58 degrees was the worst here at h = 1 mm; a coarser or a finer surface was not run).
+- **V1, improve over the exception**: E4-09's "the exception's tets are never touched" becomes "boundary nodes and triangles never change"; the
+  locked-tet rule and the `Refined::exception` hand-off to `improve` go. It does not depend on the faceting, and it improves the real wedge's tets
+  where they can be (Cooke Barrel 25.0 against V2's 19.3), at the cost of the output's `exception` list no longer meaning "untouched" (it is empty in V1).
+  A tet whose four nodes are on the boundary and whose dihedral no flip lifts would still bind; none remained here.
+
+Neither was tried on another `h`, another STEP or in the debug profile; whether V2 alone or V1 alone is enough beyond these seven solids is not
+measured. Ideas 5 and 6 of #2527 are not needed on these seven: every solid is above 15 degrees in V1 and in V2.
+
+The orchestrator re-ran all four variants on the seven solids from the patch on 2026-11-29: the same nodes, minima, exceptions and rounds.
+
+## Every triplet and Cooke solid again, on the bonded overlay (#2534, plan #2470, O2, O4)
+
+Run 2026-11-29 on MacMini2, `HEAD` 892ee485, `h` 1.0 mm, one process per STEP, 20° surface minimum angle, the pipeline of
+`mesh_solids` per solid by `examples/solids.rs`, after #2539 and #2540 (`improve` works on the exception's tets with the
+boundary locked) and #2541 (the example reads `refine_frozen`'s exception). Every line is `Ok`, boundary `same`. Commands:
+`cargo run --release -p rumi-mesh-inhouse --example solids -- fixtures/step/triplet.step 1.0`, the same with
+`"fixtures/step/Cooke Triplet Barrel Demo.step"`, and in the dev profile `… --example solids -- "fixtures/step/Cooke Triplet
+Barrel Demo.step" 1.0 --only "Lens 1"` and `… -- fixtures/step/triplet.step 1.0 --only barrel`. No test, constant or production
+code changed. Raw output: `/tmp/rec2534/{triplet,cooke,dev-cooke-lens1,dev-triplet-barrel}.txt` (MacMini2, not committed).
+
+**The exception column is not comparable with #2481's.** It is now a share of the frozen mesh's tets (`refine_frozen`'s
+exception over the frozen mesh's tet count, #2541), where #2481 printed a share of the improved mesh's tets, so a percentage
+here against a percentage there compares two denominators. The whole-mesh minima, nodes and wall times compare. "Outside the
+exception" does not either: here it is over the tets with no vertex among the exception's vertices, in #2481 over the tets not in it.
+
+| Input / solid | Nodes | Exception (of the frozen mesh) | Min dihedral | Outside the exception | Annuli min dihedral | Annulus min triangle angle | Under 15° | Size share | Wall |
+| -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
+| triplet / barrel | 9613 | 1562 of 20521 | 22.9° | 23.1° | 22.9° | 27.9° | 0 | 0.57 | 77.7 s |
+| triplet / lens1 | 2490 | 0 of 3993 | 25.2° | 25.2° | 25.3° | 36.3° | 0 | 0.65 | 8.6 s |
+| triplet / lens2 | 1448 | 255 of 2015 | 22.7° | 25.2° | 22.7° | 27.9° | 0 | 0.59 | 4.3 s |
+| triplet / lens3 | 1799 | 0 of 2720 | 25.0° | 25.0° | 25.7° | 37.6° | 0 | 0.71 | 5.6 s |
+| Cooke / Lens 1 | 1806 | 0 of 2477 | 25.0° | 25.0° | - | - | 0 | 0.66 | 5.4 s |
+| Cooke / Lens 3 | 1107 | 0 of 1701 | 25.0° | 25.0° | - | - | 0 | 0.68 | 2.7 s |
+| Cooke / Barrel | 8798 | 1163 of 16556 | 25.0° | 25.0° | - | - | 0 | 0.56 | 77.1 s |
+| Cooke / Lens 2 | 470 | 281 of 1131 | 25.1° | 25.3° | - | - | 0 | 0.71 | 0.4 s |
+| Cooke / Image Plane | 9780 | 6396 of 10354 | **5.3°** | 6.7° | - | - | 14560 | 0.17 | 221.0 s |
+
+Dev profile: Cooke Lens 1 6.8 s, triplet barrel 105.4 s (#2481: 6.8 s and 122.6 s).
+
+**Kill check (AK / R6): not signalled.** The roadmap's row asks whether any solid of `triplet.step`, or of the Cooke export that
+its `heal.json` keeps (Barrel, Lens 1, Lens 3), meshed alone, has a tet under 15° anywhere or fails after `read`. None does: triplet lens2 is at 22.7° (2.5° in #2481), lens3
+25.0°, Cooke Barrel 25.0° (1.9° in #2481), Cooke Lens 3 25.0°. All four triplet solids and all kept Cooke solids are above
+15° over the whole mesh. The one solid under 15° is Cooke Image Plane (5.3°, 14560 tets under 15°); `heal.json` drops it (and Lens 2), so it is
+outside the kill row. It is still a bad mesh
+(size share 0.17, 221 s): reported, not worked on here.
+
+**Course check's counts: the overlay bonds now, and neither switch signal fires.** Every triplet solid has annulus values
+(the overlay bonded), where #2481 had `-`:
+
+| Count | Value | Switch signal |
+| -- | -- | -- |
+| Tets under 15° with a vertex on an annulus | 0 (annuli minima 22.7° to 25.7°) | any: not met |
+| Overlay annulus triangles under 20° | 0 (minima 27.9° to 37.6°) | any: not met |
+
+The Cooke solids are meshed one at a time with no overlay (its assembly is Gmsh-only), so their annulus columns are `-`.
+The third signal (a change inside `rumi-mesh-surf`) is not a measurement of this run.
+
+## Which boundary triangles change on Cooke Barrel, Lens 2 and Image Plane (#2605, spike, plan #2470, O2, O4)
+
+Run 2026-11-30 on MacMini2, `h` 1.0 mm, `IMPORT_COOKE`, release profile, 20° surface minimum angle, the pipeline of `mesh_solids`
+(no overlay), on `fixtures/step/Cooke Triplet Barrel Demo.step` (`--only Barrel`, `"Lens 2"`, `"Image Plane"`). The measuring
+code is `agent_docs/plans/2470-boundary-trace/trace.patch` against `e94e1e0c` (an example `trace.rs`, a `trace_restore` hook in
+`rumi-mesh-tet`, `TRACE_FLIPS` prints, and two switches that are the two fixes measured below). No production code or test is kept.
+It reads `recover`'s and the restoring step's patches through the same public and crate-internal paths the pipeline uses, so every
+stage is compared with the surface mesh's triangles per tag, by node ids, winding kept, rotation ignored.
+
+Reproduce, from the repo root (about 7 minutes with the Image Plane run, which is 221 s on its own):
+
+```text
+git apply agent_docs/plans/2470-boundary-trace/trace.patch
+export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"
+cargo build --release -p rumi-mesh-inhouse --example trace
+for p in Barrel "Lens 2" "Image Plane"; do
+  TRACE_FLIPS=1 timeout 1500 target/release/examples/trace "fixtures/step/Cooke Triplet Barrel Demo.step" 1.0 --only "$p"
+done
+# the two fixes, nine solids (the three above, Cooke Lens 1 and 3, the four triplet solids); one verdict line each:
+#   NO_WALL_SWAP=1 and DIAG_BACK=1 are the two switches, set either, both or neither before the command above, and
+#   `triplet` is `fixtures/step/triplet.step` with `--only barrel|lens1|lens2|lens3`
+git apply -R agent_docs/plans/2470-boundary-trace/trace.patch
+```
+
+Stdout has one `[stage]` line per stage (`recover: mesh.boundary`, `recover: patches`, `restore: after flatten`, `restore: after
+settle`, `frozen.received`, `refine_frozen: mesh.boundary`, `improve: mesh.boundary`) saying `same as the surface` or `DIFFERS`, and
+for a differing tag the lost and gained triangles with node ids and coordinates; stderr has `TRACE` lines for each restoring flip.
+
+### Measured: where the boundary first changes
+
+| Solid | First differing stage | Step inside it | Triangles of the surface / changed tag | Lost / gained | `recover` flips, Steiner | `refine_frozen`'s `restore_flips` |
+| -- | -- | -- | -- | -- | -- | -- |
+| Cooke Barrel | `restore`, after `settle` (`flatten` changes nothing) | `swap_diagonal` (the wall swap of `flip_face`), 3 times | 9876 / `brep:4` 437 | 6 / 6 | 0, 0 | 3 |
+| Cooke Lens 2 | `restore`, after `settle` (`flatten` changes nothing) | `swap_diagonal`, once | 812 / `brep:2` 233 | 2 / 2 | 0, 0 | 1 |
+| Cooke Image Plane | `recover`, step 6.3 (`represent`); `restore` then changes nothing | `recover_facet` then `represent` | 7394 / `brep:0` 920 | 440 / 440 | 0, 0 | 0 |
+
+Every later stage (`frozen.received`, `refine_frozen`'s mesh boundary, `improve`'s) carries the same difference unchanged:
+`frozen.received` equals the settled patches on all three, and `improve` changes no boundary triangle. No other tag differs. No `flatten` flip
+was made on any of the three (`TRACE flatten` never prints). `recover` moved 350 of 4938 (Barrel), 0 of 408 (Lens 2) and 404 of 3699
+(Image Plane) surface nodes by its planar snap. No node is moved, lost or gained by any stage after that: every changed triangle uses
+nodes that are in the surface mesh and in `recover`'s with the ids they have in both.
+
+### Measured: the triangles lost and gained
+
+All three: the lost and the gained triangles have the same node set (no node lost, gained or moved by the change), the same outline
+edges, and are 2-for-2 quads: the other diagonal of a quad of two triangles.
+
+- **Barrel, `brep:4`**: 3 disjoint quads, nodes 466 2869 2913 2914 (lost diagonal 466-2869 for 2913-2914), 499 2881 2938 2950 (499-2881
+  for 2938-2950) and 502 2883 2941 2943 (502-2883 for 2941-2943). `brep:4` is a curved face (z 10.89 to 12.54 mm over an x extent of
+  11.4 mm) of 437 one-triangle patches. The four nodes of each quad are **not coplanar** (exact `orient3d`: the fourth node off the plane
+  of the other three, by 3.1e-2, 3.2e-2 and 3.2e-2 mm); the triangle normals differ by up to 4.56, 4.59 and 4.60°. The lost diagonal's
+  far apex lies 8.6%, 5.2% and 3.9% of the circumradius from the near triangle's circumcircle: not cocircular. Smallest triangle angle
+  37.8° lost, 39.2° gained (the surface's triangles are not degenerate). Area 1.405331 lost, 1.405264 gained mm² (the surface moves by the quad's sag).
+- **Lens 2, `brep:2`**: 1 quad, nodes 98 335 349 383 (98-335 for 349-383) on a curved face of 233 one-triangle patches, off the plane by 3.5e-3 mm, normals
+  0.37° apart, apex 1.3% of the radius from the circle, smallest angle 33.9° lost, 34.3° gained, area 1.0476229 against 1.0476228 mm².
+  Coordinates of the four nodes of each quad are in the `trace` output (lost and gained triangles are printed with them).
+- **Image Plane, `brep:0`**: the side wall (a cylinder, z 60.18 to 60.28 mm, 920 triangles, **460 patches of two triangles**, each the
+  rectangle of a strip between two rings). 220 of the 460 patches hold the other diagonal after `recover` (440 of 920 triangles lost and
+  gained). All 220 are exactly planar (`orient3d` zero) and exactly cocircular (`insphere` of the fourth corner against the sphere through
+  the other three and an off-plane node is zero in all 220), as a rectangle is. The flat faces `brep:1` and `brep:2` (3240 and 3234
+  triangles, one patch each) do not change. Smallest triangle angle 21.9° both ways.
+
+### Why `recover` differs on Image Plane with 0 flips (measured, then read)
+
+`Recovered::flips` counts the ADR-0039 pre-flips only, and `preflip` considers a tag named in `protected` only; `mesh_solids` passes `&[]`,
+so it is 0 by construction. The change is step 6.3: `recover_facet` makes each patch a union of faces of the Delaunay store; for a
+two-triangle patch the store holds one of the two diagonals, and `represent` reports the store's when it is not the input's. The four
+corners of each rectangle are cocircular (measured), so the store's diagonal is a tie. That the tie is broken by the symbolic
+perturbation of `insphere_sos`, by node id, is read from the code and not traced. The store's diagonal is the surface's for 240 of the
+460 patches and the other for 220 (`TRACE recover: 220 patches represented by other triangles` is the count). The restoring step keeps it: `flatten` flips only when the apex is **strictly** inside the circle
+(`flatten_edge`), and a cocircular quad is not.
+
+### The guess in #2602 against what was found
+
+#2602 guessed "in-plane diagonal flips of the restoring step". **It does not hold for any of the three.**
+
+- Barrel and Lens 2: the restoring step does change the boundary, but not by `flatten` (the in-plane flips: none were made) and
+  not in a plane. It is `swap_diagonal`, the 3-2 wall swap of `settle` that CR #1943/#1950 allow for two single-triangle patches of one tag whose normals
+  are within `MESH_ANGLE`: a diagonal of a curved quad, 4 nodes not coplanar, the surface moving by the sag (3.5e-3 to 3.2e-2 mm here).
+  The lost diagonal's apex is 4 to 9% of the radius from the circle, so this is no tie.
+- Image Plane: the change is made by `recover`, before the restoring step, on exactly cocircular planar rectangles. That is an in-plane
+  diagonal change of a planar quad, so the guess is right about the kind of change and wrong about the step.
+
+### Fixes tried in the patch (measured on the three solids and the six that pass today)
+
+Each row: does `improve`'s boundary equal the surface's, per solid. Both switches are in the patch and off by default.
+
+| Variant | Barrel | Lens 2 | Image Plane | Cooke Lens 1, Lens 3, triplet barrel, lens1, lens2, lens3 (6) |
+| -- | -- | -- | -- | -- |
+| base (HEAD) | differs | differs | differs | all 6 same |
+| `NO_WALL_SWAP=1`: `swap_diagonal` refuses | `NotDelaunay { faces: 3 }` | `NotDelaunay { faces: 1 }` | differs | all 6 same |
+| `DIAG_BACK=1`: after `represent`, flip each changed 2-triangle patch back with `flip_diagonal` | differs | differs | **same** (220 of 220 flipped back) | all 6 same |
+| both | `NotDelaunay { faces: 3 }` | `NotDelaunay { faces: 1 }` | **same** | all 6 same |
+
+Not measured on these runs: that the `DIAG_BACK` Image Plane mesh passes `mesh.validate()` and the `rumi-validate` checks in `mesh_solids`
+(the example does not run them; the mesh is Delaunay-checked only by the stages' own debug assertion, which release builds skip), its
+dihedral quality (the base mesh is 5.3°, #2534) or its wall time; any solid with more than the three diagonals changed.
+
+### Possible fixes the evidence supports (it does not choose; the user decides, by CR)
+
+1. **Image Plane: keep the input diagonal in `recover`** (what `DIAG_BACK` does: one `flip_diagonal` per changed patch of two triangles).
+   Measured: the boundary is then the surface's on Image Plane and nothing changes on the six. Consequence for M2: both solids of a bonded
+   pair get the surface's diagonal, the same on each side, which is what a shared triangle needs. Unmeasured: a patch of more than two triangles
+   that `represent` re-triangulates (none changed on these nine solids: Image Plane has 460 two-triangle patches and two patches of 3240 and
+   3234 triangles, and only the two-triangle ones changed); the validation noted above.
+2. **Barrel and Lens 2: keep refusing the wall swap** does not work alone: without it `refine_frozen` returns `NotDelaunay` (3 and 1
+   faces), because those interior faces are only Delaunay after the swap. A fix there is to let `refine_frozen` start from a store that is not
+   Delaunay at a wall quad (a change to the walled insertion's precondition, E4-08/E4-09) or to split the quad with a Steiner point
+   (not allowed when the boundary is frozen). Neither was tried.
+3. **Accept the change**: `check_boundary` compares with the triangles after the restoring step (`Frozen::received`) instead of the
+   surface's, so Barrel, Lens 2 and Image Plane mesh. Measured: `received` equals the final boundary on all three, nodes and winding
+   included. Consequence for M2: a triangle shared by two solids is moved independently per solid by each one's
+   own interior (the swap depends on the tets behind the wall; Image Plane's tie depends on node ids), so the two meshes can disagree on a shared
+   quad, unless the shared triangles are protected from the swap and the cocircular choice is fixed by the same rule for both (not tested: no two-solid
+   run was made, so this is inference). On the six solids that pass today `refine_frozen`'s `restore_flips` is 0 (Cooke Lens 1 and 3, triplet barrel, lens1, lens2, lens3), and
+   their boundaries equal the surface's in every variant, so no swap or tie is at work there; this run meshed each triplet solid
+   on its own surface with no overlay, as `mesh_solids` does.
+4. **Keep refusing** these three: they are three of the nine solids and, of the three, Image Plane is already outside `heal.json` (#2534). Barrel is one of
+   the three kept Cooke solids, so the kill row's Cooke Barrel (AK / R6) is a solid this refuses.
+
+### `mesh_solids` once `check_boundary` accepts a wall quad's other diagonal (#2618)
+
+`check_boundary` now accepts the triangles lost and gained of one tag when they pair off two for two, each pair the same four nodes and the
+same directed outline edges, traded for the quad's other diagonal (spec E4-09). Measured with `mesh_solids` in release, each solid alone,
+`IMPORT_COOKE`, h 1 mm (a temporary example, not kept; the minimum dihedral is over the final tets):
+
+| Solid | Result | Nodes | Tets | Minimum dihedral | Wall time |
+| -- | -- | -- | -- | -- | -- |
+| Cooke Barrel | Ok | 8798 | 34424 | 25.02° | 66.0 s |
+| Cooke Lens 2 | Ok | 470 | 1368 | 25.12° | 0.4 s |
+| Cooke Image Plane | Ok | 9780 | 36640 | 5.28° | 174.9 s |
+
+Barrel, Lens 2 and Image Plane all mesh. This is a narrower form of option 3 above: the check accepts a diagonal per quad, not whatever `received` holds. Image Plane's 5.28° is the figure #2534 noted; it is under R6's 15° (it is outside `heal.json`).

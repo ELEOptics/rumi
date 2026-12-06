@@ -24,6 +24,7 @@ fn bimaterial_column_stress() {
     // metal 10 x 10 x 30 mm under glass 10 x 10 x 20 mm, touching on z = 30 mm (fixtures/README.md).
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
     let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("bimaterial_stress");
+    let _ = std::fs::remove_dir_all(&runs_root);
     let (t_ref, t) = (300.0, 320.0);
     let dt = t - t_ref;
     let (height, side) = (50.0, 10.0);

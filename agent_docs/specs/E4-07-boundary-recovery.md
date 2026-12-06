@@ -16,7 +16,12 @@
   patch as one facet, Steiner points on segments only by Si's reference-point rule, facets by cavity
   retetrahedralization with no Steiner point; the concentric shells go
   ([ADR-0040](../adr/0040-coplanar-patches-as-one-facet.md), CR [#1685], accepted by the user on [#1688]; ADR item
-  [#1691], spec item [#1692], code items [#1694] to [#1696]).
+  [#1691], spec item [#1692], code items [#1694] to [#1696]). Amended 2026-12-02 (approved by the user
+  on [#2750], ADR-0012): step 6 computes the patches once and carries each patch's membership across splits, with the
+  seed's plane; a patch's own vertices are on that plane in step 6.2; step 6.3 winds from the outline; Cooke solid 4
+  is no exception to O3
+  ([ADR-0056](../adr/0056-patch-membership-across-splits.md), accepted by the user at the M1 demo; plan [#2746], spec item [#2750]; also closes
+  [#2647] and [#2696]).
 - Source: Si, "TetGen, a Delaunay-Based Quality Tetrahedral Mesh Generator", ACM Trans. Math. Softw. 41(2) (2015), the
   paper only: its boundary recovery by flips and by Steiner points (edge recovery, then facet recovery); Cheng, Dey,
   Shewchuk, *Delaunay Mesh Generation* (2012), ch. 5, the flips (2-3, 3-2, 4-4) and the Schönhardt polyhedron (a
@@ -38,10 +43,10 @@
 
 Turn one solid's closed outward `SurfaceMesh` (E4-05) into a conforming tetrahedral `VolumeMesh` of its inside: every
 surface triangle is a facet of the mesh, tagged as in the surface, and the tets cover exactly the solid. It is the
-middle of the in-house volume mesher (ADR-0005, proposed): E4-06 gives the Delaunay tetrahedralization of the surface
+middle of the in-house volume mesher (ADR-0005): E4-06 gives the Delaunay tetrahedralization of the surface
 nodes, which fills the convex hull and may miss surface edges and triangles; this item recovers them by flips and, where
 the caller's policy allows, by Steiner points, then removes the tets outside. It does no refinement, sizing or quality
-control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
+control (E4-08 onward).
 
 ## Inputs and preconditions
 
@@ -96,8 +101,10 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
     self-intersects); a Steiner point that falls on a recovered surface triangle.
   - `NoProgress { a, b, tag }`: a Steiner point (step 6.1) falls within `COINCIDENT` of an existing node, so the split
     makes no progress; `a < b` are the node ids of the missing segment being split and `tag` is its least
-    tag. The input can be valid: an ulp-flat tilted face, whose splits converge on a point instead of
-    recovering the edge (planarize cannot fix it, step 1).
+    tag. The input can be valid: a Steiner point that rounds onto an existing node, as on an ulp-flat tilted face
+    whose splits converge on a point (planarize cannot fix it, step 1). A patch's own rounded Steiner points no longer
+    split it (step 6.0), so they no longer cause this error by themselves; a tilted input can still end here
+    (ADR-0056, backlog [#2766]).
   - `UnrecoverableEdge { a, b, tag }`: the point cap of step 6.1 is reached while segment `a < b` (node ids) is
     missing; `tag` is the least tag of the segment. One of the two ways to this error (ADR-0038).
   - `UnrecoverableFacet { nodes, tag }`: step 6.2 cannot recover a patch (gift-wrapping fails): `nodes` is the least
@@ -189,8 +196,12 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
    vertices are all coplanar with the patch; so the patches are ordered by their least triangle index. A *segment* is an
    edge of the working surface that is on a patch outline (used by one triangle of the patch, or by none) or shared by
    triangles of two patches (two non-coplanar triangles, or two patches of different tags); an edge inside a patch
-   (shared by two of its triangles) is not a segment. The segments are ordered by sorted node pair. The patches and
-   segments are recomputed after every split, from the working surface.
+   (shared by two of its triangles) is not a segment. The segments are ordered by sorted node pair. The patches are
+   computed once, here, at the first round (ADR-0056, amending ADR-0040's recomputation); the segments follow the
+   patches as each split updates them (6.1d). Each patch keeps its *plane*: the three input nodes of its seed
+   triangle (the triangle it was grown from), whatever nodes join it later. The exact coplanarity above is a test of
+   the input, made once; a Steiner point rounded to `f64` is not exactly on the plane, and the patch it joins stays one
+   patch.
    **6.1 Segment recovery.** Repeat until every segment is an edge of the store, with one point per round and a total of
    `4 * (number of surface triangles)` points (reaching it with a segment missing is `UnrecoverableEdge`, for the first
    missing segment of the order below). A round picks the first missing segment, in sorted node-pair order, whose tags
@@ -245,13 +256,19 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
       crosses the surface: self-intersection). Each tet is `Positive`; the new node gets the next id; the point and its
       tag are appended to `steiner`.
    d. **Update the working surface**: every surface triangle incident to the split segment is replaced by its two halves
-      (same tag); the segment's two halves are new segments, recovered by steps 4 and 5 as any other, and the patches
-      are recomputed.
+      (same tag); the segment's two halves are new segments, recovered by steps 4 and 5 as any other. The patches are
+      not recomputed: each half joins the patch of its parent segment (the patch of each triangle that was incident to
+      the segment), and that patch's triangles, outline and segments are updated in place, its plane unchanged
+      (ADR-0056). A segment between two patches becomes two segments between the same two patches.
    **6.2 Facet recovery.** After 6.1, every segment is an edge of the store, and every subsegment is strongly Delaunay
    by Si 2015 Theorem 4.3 (Shewchuk's CDT theorem). For each patch not yet represented in the store (its outline
    polygon, with holes, is not a union of faces of the store), in the order of 6.0, with no Steiner point:
    1. Collect the missing region of the patch: the tets crossed by the patch polygon, found by `orient3d` signs of
-      their vertices against the patch plane.
+      their vertices against the patch's carried plane (6.0). A vertex that is one of the patch's own (a node of its
+      triangles, a rounded Steiner point among them) is on the plane by definition: its side is `Zero` and `orient3d`
+      is not called for it. This is a combinatorial rule, not a tolerance (ADR-0056, narrowing ADR-0007 for this one
+      decision); every other vertex is classified by `orient3d` against the carried plane, and every other
+      orientation and insphere decision stays an exact predicate.
    2. Remove those tets. Split the cavity by the patch plane into two half-cavities (nodes on the plane are on both).
    3. Retetrahedralize each half-cavity with the Delaunay tetrahedralization of its vertices, with `insphere_sos` by node
       index standing in for Si's Assumption 4.2 (symbolic perturbation). The patch's polygon is a face of both.
@@ -263,12 +280,25 @@ control (E4-08 onward). The verdict on ADR-0005 stays with row "Volume mesher".
       circumsphere under `insphere_sos`, until the cavity is closed. If none exists the patch is `UnrecoverableFacet`.
    The patch's triangles in the store are now the patch's recovered triangles (6.3). No point is inserted.
    *Termination:* Si 2015 Lemmas 4.4 and 4.5, Theorem 4.6, given that after 6.1 every subsegment is strongly Delaunay
-   and symbolic perturbation stands in for Assumption 4.2; the gift-wrap fallback terminates because each step closes
-   one boundary triangle of a finite cavity.
+   and symbolic perturbation stands in for Assumption 4.2, and given that a patch's own vertices are on its plane
+   (above), so a patch is one planar polygon in the proof as it is in the lemmas (rounding has not split it); the
+   gift-wrap fallback terminates because each step closes one boundary triangle of a finite cavity.
    **6.3 Output.** Per patch, `Recovered.patches` holds the triangles that now represent it, as node
-   triples wound outward as the patch's input triangles were. A patch of one triangle is its input triangle. For a
-   patch of several, the outline, the plane, the tag and the area (the sum of triangle areas, equal within
-   `COINCIDENT` squared) are exact; the triangulation inside is the algorithm's, not the input's (ADR-0040). The
+   triples wound outward as the patch's input triangles were: each triangle is wound from the outline, so that it runs
+   one of its outline edges in the direction the input triangle that owned that edge ran it (an edge of the patch's
+   outline, not an interior chord, and no geometric sign against a witness vertex, which with a member off the plane
+   would be noise; ADR-0056). A patch of one triangle is its input triangle. For a
+   patch of several, the outline, the plane (the carried plane of 6.0), the tag and the area (the sum of triangle
+   areas, equal within `COINCIDENT` squared) are exact; the triangulation inside is the algorithm's, not the input's
+   (ADR-0040). *Which facets* (`represent`, `pick`): when every input triangle is a facet of the store, those are the
+   triangles. Otherwise the candidates are the store's facets whose three vertices are among the patch's. On an
+   outline edge, the facet taken is, of the candidates on the edge on the input triangle's side, the one whose third
+   vertex is angularly nearest the input triangle's third vertex around the edge, told by `orient3d` (no angle is
+   computed); across an interior edge, the nearest candidate on the far side, from the facet being flooded from,
+   taken once (a far-side facet already taken ends the flood there). A tie between candidates on opposite sweeps
+   around the edge goes to the lesser node id. For an exactly coplanar patch there is one candidate per side of an
+   edge, so the rule is a no-op there; it chooses only where a fold (a patch vertex off the plane) puts several
+   facets on one side. The
    working surface of step 8 replaces each patch by those triangles. A Steiner point lies on a segment; its two halves
    carry the segment's tags.
 7. **Carve.** All triangles of the working surface (step 6.3's, each patch replaced by its triangles) are now facets
@@ -291,7 +321,8 @@ Degenerate cases, once each:
 | -- | -- | -- |
 | cospherical surface nodes (a box's corners, a cylinder's rings) | step 2 | `insphere_sos` by node index; the Delaunay diagonals may differ from the surface's, which is what recovery fixes |
 | a surface edge present, a segment through a vertex | step 4 | an edge crossing with a vertex on the segment cannot happen for a manifold surface; collinear nodes on one edge are `NoProgress` via step 6.1c's node check |
-| a flat face whose nodes are coplanar only to an ulp (triplet solid 0, z = -1.914: five `f64` z values over 9e-16 mm) | steps 1, 6.0, 6.1c | axis-aligned: planarized in step 1, so it is one patch and the hull 4-4 applies; tilted: left as is, its triangles are not exactly coplanar (several patches, their shared edges segments), and the splits converge, so `NoProgress` |
+| a flat face whose nodes are coplanar only to an ulp (triplet solid 0, z = -1.914: five `f64` z values over 9e-16 mm) | steps 1, 6.0, 6.1c | axis-aligned: planarized in step 1, so it is one patch and the hull 4-4 applies; tilted: left as is, its triangles are not exactly coplanar (several patches, their shared edges segments), and the splits may converge, so `NoProgress`. A tilted face that is exactly coplanar as input is one patch, and splits of its segments keep it one patch (ADR-0056); a tilted input can still end in `NoProgress` (backlog [#2766]) |
+| a Steiner point on a patch's segment, rounded to `f64`, so not exactly on the patch's plane (Cooke solid 4's cone at 0.01, 0.0105 and 0.011 mm chord; [#2635]) | steps 6.0, 6.1d, 6.2 | the half joins its parent's patch, the patch stays one, and its own vertices are on the carried plane by definition in 6.2; before ADR-0056 the patch split in two on the next round, its chords became segments and split again, ending in `NoProgress` |
 | two triangles of an unprotected tag, or a valley inside one | step 1 | no pre-flip: the rule is keyed on the tag (ADR-0039); steps 3 to 6 handle the edge. A valley inside a protected tag still flips |
 | a coplanar quad of two same-tag triangles (`orient3d` `Zero`) | steps 1, 6.0 | no flip: neither diagonal is the hull's; the two are one patch and the diagonal is no segment |
 | a flip whose new edge is already an edge, or whose new triangles would not keep the tag's winding | step 1 | no flip; the edge stays and steps 3 to 6 handle it |
@@ -340,7 +371,13 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
   gets one Steiner point on it. Per-patch replay (ADR-0040): O3's replay compares the boundary per patch (outline after
   the replayed segment splits, plane, tag, area), and each Steiner point lies on exactly one current segment within
   `COINCIDENT`, at the split point of step 6.1 (the replay recomputes it from the formula and compares within
-  `COINCIDENT`); Cooke solid 2 recovers (acceptance, [#1321]).
+  `COINCIDENT`); Cooke solid 2 recovers (acceptance, [#1321]). Cooke solid 4 is in O3 with no exception: it recovers at
+  every chord setting of the frozen surfaces (`fixtures/repro/cooke4-*.txt`), and the recovery test takes it back
+  (ADR-0052's way back, [#2635]; plan [#2746]; closes [#2647]).
+- Unit, ADR-0056 (plan [#2746]): a patch's membership is carried (`patch.rs`: a fan quad on a plane such as
+  3x + 5y + 7z = 105 stays one patch over 199 splits, [#1720]); `represent` winds from the outline (`recover.rs`: a
+  two-triangle patch with a fold, in a store whose witness sees the facets from opposite sides); a patch with one
+  vertex one ulp off its plane recovers as one facet (`cavity.rs`).
 - Unit, step 6.0 (`patch.rs`, [#1694]): a box (6 patches, 12 segments); a fan 16-gon slab (one patch per cap, the rim
   its outline); an ulp-off tilted pair (two patches); an annulus (one patch, two loops).
 - Unit, step 6.1 (`segment.rs`, [#1695]): the fan 16-gon slab (every segment an edge, 0 rim points); Schönhardt's prism
@@ -415,3 +452,10 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
 [#1695]: https://github.com/ELEOptics/rumi/issues/1695
 [#1696]: https://github.com/ELEOptics/rumi/issues/1696
 [#1321]: https://github.com/ELEOptics/rumi/issues/1321
+[#2635]: https://github.com/ELEOptics/rumi/issues/2635
+[#2647]: https://github.com/ELEOptics/rumi/issues/2647
+[#2696]: https://github.com/ELEOptics/rumi/issues/2696
+[#2746]: https://github.com/ELEOptics/rumi/issues/2746
+[#2750]: https://github.com/ELEOptics/rumi/issues/2750
+[#2766]: https://github.com/ELEOptics/rumi/issues/2766
+[#1720]: https://github.com/ELEOptics/rumi/issues/1720

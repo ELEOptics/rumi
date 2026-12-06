@@ -12,7 +12,7 @@
   ],
   "properties": {
     "faces": {
-      "description": "Each boundary face tag (`<region>:<face>` when named, else `gmsh:<id>`) to its fields.",
+      "description": "Each boundary face tag (`<region>:<face>` when named, else `gmsh:<id>`; or, from an in-house mesh, `brep:<i>`, `brep:<k>:<i>` or a face's own tag) to its fields.",
       "type": "object",
       "additionalProperties": {
         "$ref": "#/definitions/FaceField"

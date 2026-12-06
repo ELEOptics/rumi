@@ -1,0 +1,24 @@
+[package]
+name = "rumi-mesh-inhouse"
+version = "0.1.0"
+description = "STEP to a Tet4 VolumeMesh with the in-house mesher (plan 2470); beside rumi-mesh-gmsh, the default and fallback"
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rumi-core = { path = "../rumi-core" }
+rumi-jobs = { path = "../rumi-jobs" }
+rumi-mesh = { path = "../rumi-mesh" }
+rumi-mesh-surf = { path = "../rumi-mesh-surf" }
+rumi-mesh-tet = { path = "../rumi-mesh-tet" }
+rumi-predicates = { path = "../rumi-predicates" }
+rumi-step = { path = "../rumi-step" }
+rumi-validate = { path = "../rumi-validate" }
+serde_json = { workspace = true }
+spade = { workspace = true }
+
+[dev-dependencies]
+rumi-mesh-gmsh = { path = "../rumi-mesh-gmsh" }

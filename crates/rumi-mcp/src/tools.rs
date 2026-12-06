@@ -13,7 +13,7 @@ use rumi_jobs::Run;
 use rumi_mesh_gmsh::{ElementOrder, MeshSpec};
 use rumi_structural::{ElasticMaterial, Mount, RunId, StaticInput};
 use rumi_thermal::{Axis, Convection, FacePlane};
-use rumi_validate::{WORST, inspect as inspect_mesh};
+use rumi_validate::{Check, WORST, inspect as inspect_mesh};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -33,7 +33,7 @@ pub(crate) fn parse<T: for<'de> Deserialize<'de>>(request: &str) -> Result<T, To
 }
 
 /// The element order of a mesh.
-#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 #[schemars(crate = "rmcp::schemars")]
 enum OrderDto {
@@ -42,6 +42,18 @@ enum OrderDto {
     Linear,
     /// Tet10.
     Quadratic,
+}
+
+/// The volume mesher.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+#[schemars(crate = "rmcp::schemars")]
+enum MesherDto {
+    /// Gmsh, as a subprocess.
+    #[default]
+    Gmsh,
+    /// The in-house mesher (`rumi-mesh-inhouse`).
+    Inhouse,
 }
 
 /// A coordinate axis.
@@ -72,22 +84,39 @@ impl From<AxisDto> for Axis {
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "rmcp::schemars")]
 pub(crate) struct MeshRequest {
-    /// STEP file, read relative to the working directory; a `<stem>.faces.json` beside it names faces and a `<stem>.heal.json` drops or cuts solids.
+    /// STEP file, read relative to the working directory. With `mesher` `gmsh`, a `<stem>.faces.json` beside it names faces and a `<stem>.heal.json` drops or cuts solids; `inhouse` reads neither and refuses a STEP that has one (mesh a copy without it).
     step_path: PathBuf,
     /// Element size at most, in mm (> 0).
     size_mm: f64,
-    /// `linear` (Tet4, default) or `quadratic` (Tet10).
+    /// `linear` (Tet4, default) or `quadratic` (Tet10; `gmsh` only, `inhouse` is `not_implemented`).
     #[serde(default)]
     order: OrderDto,
-    /// Tolerance of the boolean fragment that bonds the import's solids, in mm (> 0, finite); absent, `rumi-core::tolerance::IMPORT_BOOLEAN` (1 um). Raise it for a dirty export whose parts do not quite touch.
+    /// `gmsh` only (`inhouse` refuses it). Tolerance of the boolean fragment that bonds the import's solids, in mm (> 0, finite); absent, `rumi-core::tolerance::IMPORT_BOOLEAN` (1 um). Raise it for a dirty export whose parts do not quite touch.
     #[serde(default)]
     boolean_tolerance_mm: Option<f64>,
+    /// `gmsh` (default) or `inhouse`.
+    #[serde(default)]
+    mesher: MesherDto,
 }
 
 impl MeshRequest {
     fn spec(&self) -> Result<MeshSpec, ToolError> {
         if self.size_mm <= 0.0 {
             return Err(err("invalid_request", "size_mm must be > 0"));
+        }
+        if self.mesher == MesherDto::Inhouse {
+            if self.boolean_tolerance_mm.is_some() {
+                return Err(err(
+                    "invalid_request",
+                    "boolean_tolerance_mm: Gmsh's fragment tolerance; mesher inhouse takes none",
+                ));
+            }
+            if self.order == OrderDto::Quadratic {
+                return Err(err(
+                    "not_implemented",
+                    "order quadratic: mesher inhouse makes Tet4 only; use order linear or mesher gmsh",
+                ));
+            }
         }
         let boolean_tolerance = match self.boolean_tolerance_mm {
             None => rumi_core::tolerance::IMPORT_BOOLEAN.length(),
@@ -131,7 +160,7 @@ impl MeshRequest {
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "rmcp::schemars")]
 pub(crate) struct InspectRequest {
-    /// 64-hex id of a `mesh` run under the runs root.
+    /// 64-hex id of a `mesh` run (mesher gmsh or inhouse) under the runs root.
     mesh_run_id: String,
     /// How many worst elements the report lists (default 10).
     #[serde(default = "default_worst")]
@@ -160,7 +189,7 @@ struct FixedDto {
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "rmcp::schemars")]
 struct ConvectionDto {
-    /// A face name from the face map, or `gmsh:<id>`.
+    /// With `gmsh`: a face name from the face map, or `gmsh:<id>`. With `inhouse`: `brep:<i>`, `brep:<k>:<i>` or a face's own tag; `gmsh:<id>` is refused.
     face: String,
     /// Heat transfer coefficient, in W/(m²·K).
     h_w_per_m2_k: f64,
@@ -216,7 +245,7 @@ enum MountDto {
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "rmcp::schemars")]
 struct FaceMountDto {
-    /// A face name from the face map, or `gmsh:<id>`.
+    /// With `gmsh`: a face name from the face map, or `gmsh:<id>`. With `inhouse`: `brep:<i>`, `brep:<k>:<i>` or a face's own tag; a `gmsh:<id>` mount on an in-house mesh is `unknown_face`.
     face: String,
     /// `[x, y, z]` displacement in mm, each a number or `null`.
     u_mm: [Option<f64>; 3],
@@ -251,7 +280,7 @@ struct MaterialDto {
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "rmcp::schemars")]
 pub(crate) struct StructuralRequest {
-    /// 64-hex id of a thermal run.
+    /// 64-hex id of a thermal run whose mesh run is a Gmsh or an in-house run (`mesher` `gmsh` or `inhouse`). Mount faces and region keys are the mesh run's: a Gmsh run's `gmsh:<id>` or face-map names, an in-house run's `brep:<i>`, `brep:<k>:<i>` or a face's own tag and STEP product names (the `mesh` result's `regions`).
     thermal_run_id: String,
     /// The stress-free temperature, in K.
     t_ref_k: f64,
@@ -283,7 +312,7 @@ fn gmsh_error_kind(e: &rumi_mesh_gmsh::Error) -> &'static str {
         E::InvalidMesh(_) => "invalid_mesh",
         E::GmshUnavailable { .. } => "gmsh_unavailable",
         E::GmshFailed { .. } | E::FaceMap { .. } | E::RegionName { .. } => "gmsh_failed",
-        E::Io(_) | E::Mesh(_) | E::Names(_) => "io",
+        E::Io(_) | E::Mesh(_) | E::Names(_) | E::Summary(_) => "io",
         _ => "internal",
     }
 }
@@ -301,6 +330,7 @@ fn gmsh_kind(text: &str) -> &'static str {
     } else if text.starts_with("gmsh run directory")
         || text.starts_with("gmsh output")
         || text.starts_with("gmsh names.json read:")
+        || text.starts_with("gmsh summary.json read:")
     {
         "io"
     } else {
@@ -318,19 +348,31 @@ fn is_unknown_mount_face(detail: &str) -> bool {
         })
 }
 
-fn core_error(e: &rumi_core::Error) -> ToolError {
+/// `e` as a tool error; a `Failed` whose `what` no tool maps takes `fallback`.
+fn mapped_error(e: &rumi_core::Error, fallback: &'static str) -> ToolError {
     match e {
         rumi_core::Error::NotImplemented { .. } => err("not_implemented", e.to_string()),
         rumi_core::Error::Failed { what, detail } => {
+            if *what == "sidecar" {
+                return err(
+                    "invalid_request",
+                    format!(
+                        "{e}; the in-house mesher names faces `brep:<i>`, `brep:<k>:<i>` or a face's own tag"
+                    ),
+                );
+            }
             let kind = match *what {
                 "gmsh" => gmsh_kind(detail),
                 "face selection" | "convection" => "unknown_face",
                 "mount" if is_unknown_mount_face(detail) => "unknown_face",
                 "mount" => "bad_mount",
                 "material" => "unknown_region",
-                "io" => "io",
+                "io" | "run" => "io",
+                "invalid mesh" => "invalid_mesh",
+                "stale run" => "stale_run",
+                "step" => "invalid_request",
                 "cholesky" | "elastic solve" | "conduction solve" => "solve_failed",
-                _ => "internal",
+                _ => fallback,
             };
             err(kind, e.to_string())
         }
@@ -338,18 +380,44 @@ fn core_error(e: &rumi_core::Error) -> ToolError {
     }
 }
 
+fn core_error(e: &rumi_core::Error) -> ToolError {
+    mapped_error(e, "internal")
+}
+
+/// The in-house mesher's error as a tool error: an unmapped failure is `invalid_mesh`, not `internal`.
+fn inhouse_mesh_error(e: &rumi_core::Error) -> ToolError {
+    mapped_error(e, "invalid_mesh")
+}
+
+/// Meshes `step` in-house at `spec`'s size; the one call of `mesh_step`, so every in-house failure maps alike.
+fn inhouse_mesh(
+    step: &Path,
+    spec: &MeshSpec,
+    runs_root: &Path,
+) -> Result<(Run, rumi_mesh::VolumeMesh), ToolError> {
+    let inhouse = rumi_mesh_inhouse::Spec {
+        max_edge: spec.size,
+        import_tolerance: spec.boolean_tolerance,
+    };
+    rumi_mesh_inhouse::mesh_step(step, &inhouse, runs_root).map_err(|e| inhouse_mesh_error(&e))
+}
+
 /// `mesh`.
 pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     let req: MeshRequest = parse(req)?;
     let spec = req.spec()?;
     let step = req.step()?;
-    let (run, mesh) = rumi_mesh_gmsh::mesh_step_spec(step, &spec, runs_root)
-        .map_err(|e| err(gmsh_error_kind(&e), e.to_string()))?;
+    let (run, mesh) = match req.mesher {
+        MesherDto::Gmsh => rumi_mesh_gmsh::mesh_step_spec(step, &spec, runs_root)
+            .map_err(|e| err(gmsh_error_kind(&e), e.to_string()))?,
+        MesherDto::Inhouse => inhouse_mesh(step, &spec, runs_root)?,
+    };
     let regions: std::collections::BTreeSet<&String> = mesh.regions.iter().collect();
     let run_id = run.id.as_str().to_string();
     Ok(ToolOutput {
         result: json!({
             "run_id": run_id,
+            "hit": run.hit,
             "nodes": mesh.nodes.len(),
             "tets": mesh.tets.len(),
             "regions": regions,
@@ -359,80 +427,148 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
     })
 }
 
+/// The mesher that wrote a mesh run: the one list of mesh tools, matched by `read_mesh_run` and `structural_static`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mesher {
+    Gmsh,
+    Inhouse,
+}
+
+/// The mesher of `run`, by its manifest's tool (`gmsh` or `inhouse`); any other tool is `run_not_found`, its
+/// detail starting with the request `field`.
+fn mesher_of(run: &Run, field: &str) -> Result<Mesher, ToolError> {
+    match run.manifest.tool.as_str() {
+        "gmsh" => Ok(Mesher::Gmsh),
+        "inhouse" => Ok(Mesher::Inhouse),
+        other => Err(err(
+            "run_not_found",
+            format!(
+                "{field}: run {} is a {other} run, not a gmsh or inhouse mesh run",
+                run.id.as_str()
+            ),
+        )),
+    }
+}
+
+/// The unvalidated mesh of the mesh run `run` (field `mesh_run_id`), read by its mesher: `gmsh` with
+/// `rumi_mesh_gmsh::read_run`, `inhouse` with `rumi_mesh_inhouse::read_run`; any other tool is `run_not_found`.
+fn read_mesh_run(run: &Run) -> Result<rumi_mesh::VolumeMesh, ToolError> {
+    match mesher_of(run, "mesh_run_id")? {
+        Mesher::Gmsh => {
+            rumi_mesh_gmsh::read_run(&run.dir).map_err(|e| err(gmsh_error_kind(&e), e.to_string()))
+        }
+        Mesher::Inhouse => rumi_mesh_inhouse::read_run(&run.dir).map_err(|e| core_error(&e)),
+    }
+}
+
 /// `inspect`.
 pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     use std::fmt::Write;
     let req: InspectRequest = parse(req)?;
-    let (id, mesh_run) = existing_run("mesh_run_id", "gmsh", &req.mesh_run_id, runs_root)?;
+    let mesh_run = open_run("mesh_run_id", &req.mesh_run_id, runs_root)?;
     let worst = req.worst;
-    let mesh = rumi_mesh_gmsh::open_mesh(&runs_root.join(&id)).map_err(|e| {
-        let kind = gmsh_error_kind(&e);
-        err(kind, e.to_string())
-    })?;
-    let got = inspect_mesh(&mesh);
-    // Worst first: lowest aspect ratio, ties by tet index (the order of `Inspection::worst`).
-    let mut ranked = got.tets().to_vec();
-    ranked.sort_by(|x, y| {
-        (x.aspect_ratio.value().total_cmp(&y.aspect_ratio.value())).then(x.tet.cmp(&y.tet))
-    });
-    let mut report = format!("{}\n", got.report());
-    let _ = writeln!(
-        report,
-        "worst {} of {} tets (aspect ratio, dihedral range in degrees):",
-        worst.min(ranked.len()),
-        got.tets().len()
-    );
-    for q in ranked.iter().take(worst) {
-        let _ = writeln!(
-            report,
-            "tet {}: aspect {:.4}, dihedral {:.2} to {:.2}",
-            q.tet,
-            q.aspect_ratio.value(),
-            q.min_dihedral.radians().to_degrees(),
-            q.max_dihedral.radians().to_degrees()
-        );
-    }
-    report.push_str("dihedral histogram (10 degree bins from 0):\n");
-    for (k, n) in got.histogram().iter().enumerate() {
-        let _ = writeln!(report, "{:3}-{:3}: {n}", k * 10, (k + 1) * 10);
-    }
-    let lows: Vec<Ratio> = got
-        .tets()
-        .iter()
-        .map(|q| Ratio::new(q.min_dihedral.radians()))
-        .collect();
-    let aspects: Vec<Ratio> = got
-        .tets()
-        .iter()
-        .map(|q| Ratio::new(q.aspect_ratio.value()))
-        .collect();
-    if lows.len() != mesh.tets.len() {
-        return Err(err(
-            "invalid_mesh",
-            format!(
-                "{} of {} tets have quality values; the cell data need one per tet",
-                lows.len(),
-                mesh.tets.len()
-            ),
-        ));
-    }
-    let cells: [(&str, &[Ratio]); 2] = [("min_dihedral_rad", &lows), ("aspect_ratio", &aspects)];
-    let vtk = rumi_mesh::vtk::write_vtk_cells(&mesh, &cells);
     let io = |e: std::io::Error| err("io", format!("inspect run directory: {e}"));
     let worst_text = worst.to_string();
-    let run = Run::create(
+    let run = Run::start(
         runs_root,
         "rumi-inspect",
         env!("CARGO_PKG_VERSION"),
         &[("worst", worst_text.as_bytes())],
-        &[mesh_run],
+        std::slice::from_ref(&mesh_run.id),
     )
-    .map_err(io)?;
-    std::fs::write(run.dir.join("report.txt"), &report).map_err(io)?;
-    std::fs::write(run.dir.join("quality.vtk"), &vtk).map_err(io)?;
+    .map_err(|e| match e {
+        rumi_jobs::StartError::Stale(stale) => {
+            let label = tool_label(&mesh_run.manifest.tool);
+            err("stale_run", format!("inspect: {label} {stale}"))
+        }
+        e @ rumi_jobs::StartError::Io(_) => err("io", format!("inspect run directory: {e}")),
+    })?;
+    if run.hit {
+        let report = std::fs::read_to_string(run.dir.join("report.txt")).map_err(io)?;
+        let run_id = run.id.as_str().to_string();
+        return Ok(ToolOutput {
+            result: json!({ "run_id": run_id, "hit": true, "report": report }),
+            run_id,
+        });
+    }
+    // A miss built in a temporary directory: any failure removes it, so a failed run leaves nothing.
+    let built = (|| -> Result<String, ToolError> {
+        // `read_mesh_run`, not `open_mesh`: `inspect_mesh` validates once, and its report is judged here as
+        // `open_mesh` judges its own (#646).
+        let mesh = read_mesh_run(&mesh_run)?;
+        let got = inspect_mesh(&mesh);
+        let ran = got.report().ran();
+        if !got.report().is_pass() || !Check::ALL.iter().all(|c| ran.contains(c)) {
+            let e = rumi_mesh_gmsh::Error::InvalidMesh(got.report().clone());
+            return Err(err(gmsh_error_kind(&e), e.to_string()));
+        }
+        // Worst first: lowest aspect ratio, ties by tet index (the order of `Inspection::worst`).
+        let mut ranked = got.tets().to_vec();
+        ranked.sort_by(|x, y| {
+            (x.aspect_ratio.value().total_cmp(&y.aspect_ratio.value())).then(x.tet.cmp(&y.tet))
+        });
+        let mut report = format!("{}\n", got.report());
+        let _ = writeln!(
+            report,
+            "worst {} of {} tets (aspect ratio, dihedral range in degrees):",
+            worst.min(ranked.len()),
+            got.tets().len()
+        );
+        for q in ranked.iter().take(worst) {
+            let _ = writeln!(
+                report,
+                "tet {}: aspect {:.4}, dihedral {:.2} to {:.2}",
+                q.tet,
+                q.aspect_ratio.value(),
+                q.min_dihedral.radians().to_degrees(),
+                q.max_dihedral.radians().to_degrees()
+            );
+        }
+        report.push_str("dihedral histogram (10 degree bins from 0):\n");
+        for (k, n) in got.histogram().iter().enumerate() {
+            let _ = writeln!(report, "{:3}-{:3}: {n}", k * 10, (k + 1) * 10);
+        }
+        let lows: Vec<Ratio> = got
+            .tets()
+            .iter()
+            .map(|q| Ratio::new(q.min_dihedral.radians()))
+            .collect();
+        let aspects: Vec<Ratio> = got
+            .tets()
+            .iter()
+            .map(|q| Ratio::new(q.aspect_ratio.value()))
+            .collect();
+        if lows.len() != mesh.tets.len() {
+            return Err(err(
+                "invalid_mesh",
+                format!(
+                    "{} of {} tets have quality values; the cell data need one per tet",
+                    lows.len(),
+                    mesh.tets.len()
+                ),
+            ));
+        }
+        let cells: [(&str, &[Ratio]); 2] =
+            [("min_dihedral_rad", &lows), ("aspect_ratio", &aspects)];
+        let vtk = rumi_mesh::vtk::write_vtk_cells(&mesh, &cells);
+        std::fs::write(run.dir.join("report.txt"), &report).map_err(io)?;
+        std::fs::write(run.dir.join("quality.vtk"), &vtk).map_err(io)?;
+        Ok(report)
+    })();
+    let report = match built {
+        Ok(report) => report,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&run.dir);
+            return Err(e);
+        }
+    };
+    let run = match run.finish() {
+        Ok(run) => run,
+        Err(e) => return Err(io(e)),
+    };
     let run_id = run.id.as_str().to_string();
     Ok(ToolOutput {
-        result: json!({ "run_id": run_id, "report": report }),
+        result: json!({ "run_id": run_id, "hit": false, "report": report }),
         run_id,
     })
 }
@@ -440,6 +576,29 @@ pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolErr
 /// `thermal_steady`.
 pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     let req: ThermalRequest = parse(req)?;
+    // Every `invalid_request` comes before any `not_implemented` (quadratic in `spec`).
+    for c in &req.convection {
+        if c.h_w_per_m2_k.is_nan() || c.h_w_per_m2_k < 0.0 {
+            return Err(err(
+                "invalid_request",
+                format!(
+                    "convection h_w_per_m2_k must be >= 0, got {}",
+                    c.h_w_per_m2_k
+                ),
+            ));
+        }
+    }
+    if req.mesh.mesher == MesherDto::Inhouse
+        && let Some(c) = req.convection.iter().find(|c| c.face.starts_with("gmsh:"))
+    {
+        return Err(err(
+            "invalid_request",
+            format!(
+                "convection face {}: Gmsh's face id; mesher inhouse names faces `brep:<i>`, `brep:<k>:<i>` or a face's own tag",
+                c.face
+            ),
+        ));
+    }
     let spec = req.mesh.spec()?;
     let mut fixed = Vec::new();
     for f in req.fixed {
@@ -453,15 +612,6 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
     }
     let mut convection = Vec::new();
     for c in req.convection {
-        if c.h_w_per_m2_k.is_nan() || c.h_w_per_m2_k < 0.0 {
-            return Err(err(
-                "invalid_request",
-                format!(
-                    "convection h_w_per_m2_k must be >= 0, got {}",
-                    c.h_w_per_m2_k
-                ),
-            ));
-        }
         convection.push(Convection {
             face: c.face,
             h: HeatTransferCoeff::new(c.h_w_per_m2_k),
@@ -474,15 +624,29 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
     }
     let q = req.heat_generation_w_per_m3;
     let step = req.mesh.step()?;
-    let id = rumi_thermal::run_steady_meshed(
-        step,
-        &spec,
-        &fixed,
-        &convection,
-        &k,
-        HeatGeneration::new(q),
-        runs_root,
-    )
+    let id = match req.mesh.mesher {
+        MesherDto::Gmsh => rumi_thermal::run_steady_meshed(
+            step,
+            &spec,
+            &fixed,
+            &convection,
+            &k,
+            HeatGeneration::new(q),
+            runs_root,
+        ),
+        MesherDto::Inhouse => {
+            let (mesh_run, mesh) = inhouse_mesh(step, &spec, runs_root)?;
+            rumi_thermal::run_steady_on_mesh(
+                &mesh,
+                &mesh_run.id,
+                &fixed,
+                &convection,
+                &k,
+                HeatGeneration::new(q),
+                runs_root,
+            )
+        }
+    }
     .map_err(|e| core_error(&e))?;
     let run_id = id.as_str().to_string();
     Ok(ToolOutput {
@@ -491,15 +655,26 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
     })
 }
 
-/// The run `id` names under `runs_root`: `id` must be 64 lowercase hex digits and have a manifest.
+/// The opened run `id` names under `runs_root`: `id` must be 64 lowercase hex digits and have a manifest.
 /// `field` is the request field `id` came from; the errors name it. The manifest's tool must be `tool`
 /// (`run_not_found` otherwise); a manifest that does not parse is `io`.
-fn existing_run(
-    field: &str,
-    tool: &str,
-    id: &str,
-    runs_root: &Path,
-) -> Result<(String, RunId), ToolError> {
+fn existing_run(field: &str, tool: &str, id: &str, runs_root: &Path) -> Result<Run, ToolError> {
+    let opened = open_run(field, id, runs_root)?;
+    if opened.manifest.tool != tool {
+        return Err(err(
+            "run_not_found",
+            format!(
+                "{field}: run {id} is a {} run, not a {tool} run",
+                opened.manifest.tool
+            ),
+        ));
+    }
+    Ok(opened)
+}
+
+/// The opened run `id` names under `runs_root`, whatever its tool: `id` must be 64 lowercase hex digits and have a
+/// manifest (`run_not_found` otherwise); a manifest that does not parse is `io`.
+fn open_run(field: &str, id: &str, runs_root: &Path) -> Result<Run, ToolError> {
     if id.len() != 64 || !id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
         return Err(err(
             "invalid_request",
@@ -514,29 +689,57 @@ fn existing_run(
             format!("{field}: no run {id} under {}", runs_root.display()),
         ));
     }
-    let opened = Run::open(runs_root, &run)
-        .map_err(|e| err("io", format!("{field}: run {id}: manifest.json: {e}")))?;
-    if opened.manifest.tool != tool {
-        return Err(err(
-            "run_not_found",
-            format!(
-                "{field}: run {id} is a {} run, not a {tool} run",
-                opened.manifest.tool
-            ),
-        ));
-    }
-    Ok((id.to_string(), run))
+    Run::open(runs_root, &run)
+        .map_err(|e| err("io", format!("{field}: run {id}: manifest.json: {e}")))
+}
+
+/// A tool name without its `rumi-` prefix.
+fn tool_label(tool: &str) -> &str {
+    tool.strip_prefix("rumi-").unwrap_or(tool)
+}
+
+/// Refuses `run` as `stale_run` when a file an upstream run wrote has changed since `run` read it, before any
+/// of those files is opened. The detail is `<run's tool> run <id>: <upstream's tool> run <id>: <file> changed
+/// since it was read`, each tool from its manifest without the `rumi-` prefix.
+fn check_upstream(run: &Run, runs_root: &Path) -> Result<(), ToolError> {
+    let Err(stale) = rumi_jobs::check_upstream(runs_root, run) else {
+        return Ok(());
+    };
+    let upstream_tool = Run::open(runs_root, &stale.upstream)
+        .map(|u| tool_label(&u.manifest.tool).to_string())
+        .unwrap_or_else(|_| "upstream".to_string());
+    Err(err(
+        "stale_run",
+        format!(
+            "{} run {}: {upstream_tool} {stale}",
+            tool_label(&run.manifest.tool),
+            run.id.as_str()
+        ),
+    ))
 }
 
 /// `structural_static`.
 pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     let req: StructuralRequest = parse(req)?;
-    let (_, thermal_run) = existing_run(
+    let thermal = existing_run(
         "thermal_run_id",
         "rumi-thermal",
         &req.thermal_run_id,
         runs_root,
     )?;
+    // The thermal run's mesh run must exist (`run_not_found` otherwise) and be a Gmsh or in-house run; an
+    // upstream that is not exactly one run is left to the core.
+    let mesher = match thermal.manifest.upstream.as_slice() {
+        [mesh_run] => {
+            let field = "thermal_run_id: mesh run";
+            Some(mesher_of(
+                &open_run(field, mesh_run.as_str(), runs_root)?,
+                field,
+            )?)
+        }
+        _ => None,
+    };
+    check_upstream(&thermal, runs_root)?;
     let t_ref = Temperature::new(req.t_ref_k);
     let mut materials = BTreeMap::new();
     for (region, m) in req.materials {
@@ -581,18 +784,21 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
             },
         });
     }
-    let run = rumi_structural::run_static_with(
-        &thermal_run,
-        &StaticInput {
-            t_ref,
-            materials: &materials,
-            body_force,
-            rollers: &rollers,
-            mounts: &mounts,
-            nodal_stress: req.nodal_stress,
-        },
-        runs_root,
-    )
+    let input = StaticInput {
+        t_ref,
+        materials: &materials,
+        body_force,
+        rollers: &rollers,
+        mounts: &mounts,
+        nodal_stress: req.nodal_stress,
+    };
+    let run = if mesher == Some(Mesher::Inhouse) {
+        let mesh_dir = runs_root.join(thermal.manifest.upstream[0].as_str());
+        let mesh = rumi_mesh_inhouse::open_mesh(&mesh_dir).map_err(|e| core_error(&e))?;
+        rumi_structural::run_static_on_mesh(&mesh, &thermal.id, &input, runs_root)
+    } else {
+        rumi_structural::run_static_with(&thermal.id, &input, runs_root)
+    }
     .map_err(|e| core_error(&e))?;
     let run_id = run.as_str().to_string();
     Ok(ToolOutput {
@@ -614,11 +820,312 @@ mod tests {
         }
     }
 
+    /// Given a mesh request with no `mesher`, one with `inhouse` and one naming an unknown mesher; when parsed;
+    /// then the first is `gmsh`, the second `inhouse`, the third `invalid_request`.
+    /// oracle: spec E8-01 `mesher` field, default `gmsh`
+    #[test]
+    fn mesher_defaults_to_gmsh_and_rejects_unknown() {
+        let base = r#""step_path": "a.step", "size_mm": 5.0"#;
+        let r: MeshRequest = parse(&format!("{{{base}}}")).unwrap();
+        assert_eq!(r.mesher, MesherDto::Gmsh);
+        let r: MeshRequest = parse(&format!(r#"{{{base}, "mesher": "inhouse"}}"#)).unwrap();
+        assert_eq!(r.mesher, MesherDto::Inhouse);
+        let e = parse::<MeshRequest>(&format!(r#"{{{base}, "mesher": "tetgen"}}"#)).unwrap_err();
+        assert_eq!(e.kind, "invalid_request");
+    }
+
+    /// Given `mesher: inhouse` with `boolean_tolerance_mm` or `order: quadratic`; when the spec is built; then the
+    /// first is `invalid_request` with the issue's message and the second `not_implemented`; `gmsh` takes both.
+    /// oracle: property typed errors (roadmap `### AK`, finding 10)
+    #[test]
+    fn inhouse_spec_refuses_boolean_tolerance_and_quadratic() {
+        let base = r#""step_path": "a.step", "size_mm": 5.0"#;
+        let r: MeshRequest = parse(&format!(
+            r#"{{{base}, "mesher": "inhouse", "boolean_tolerance_mm": 0.01}}"#
+        ))
+        .unwrap();
+        let e = r.spec().unwrap_err();
+        assert_eq!(e.kind, "invalid_request");
+        assert_eq!(
+            e.detail,
+            "boolean_tolerance_mm: Gmsh's fragment tolerance; mesher inhouse takes none"
+        );
+        let r: MeshRequest = parse(&format!(
+            r#"{{{base}, "mesher": "inhouse", "order": "quadratic"}}"#
+        ))
+        .unwrap();
+        let e = r.spec().unwrap_err();
+        assert_eq!(e.kind, "not_implemented");
+        assert!(e.detail.contains("Tet4"), "{}", e.detail);
+        let r: MeshRequest = parse(&format!(
+            r#"{{{base}, "boolean_tolerance_mm": 0.01, "order": "quadratic"}}"#
+        ))
+        .unwrap();
+        r.spec().unwrap();
+    }
+
+    /// Given a `core_error` of kind `sidecar`; when mapped; then `invalid_request` naming the accepted face forms.
+    /// oracle: property typed errors (roadmap `### AK`, finding 10)
+    #[test]
+    fn sidecar_refusal_is_invalid_request_naming_accepted_forms() {
+        let e = core_error(&failed("sidecar", "a.faces.json: no map"));
+        assert_eq!(e.kind, "invalid_request");
+        assert!(e.detail.contains("a.faces.json"), "{}", e.detail);
+        assert!(e.detail.contains("brep:<k>:<i>"), "{}", e.detail);
+    }
+
+    /// Given a `core_error` `Failed` of `what` `invalid mesh` and one of `what` `step`; when mapped; then
+    /// `invalid_mesh` and `invalid_request`, not `internal`.
+    /// oracle: spec E8-01 Error kinds (`invalid_mesh`, `invalid_request`)
+    #[test]
+    fn inhouse_invalid_mesh_and_bad_step_get_their_kinds() {
+        assert_eq!(
+            core_error(&failed("invalid mesh", "tet 3 inverted")).kind,
+            "invalid_mesh"
+        );
+        let e = core_error(&failed("step", "bad.step: not Part 21 at byte 0"));
+        assert_eq!(e.kind, "invalid_request");
+        assert!(e.detail.contains("bad.step"), "{}", e.detail);
+    }
+
+    /// Given an in-house `thermal_steady` whose convection names `gmsh:1`; when called; then `invalid_request`
+    /// naming it and the accepted forms, before any mesh is made.
+    /// oracle: property typed errors (roadmap `### AK`, finding 10)
+    #[test]
+    fn inhouse_thermal_refuses_gmsh_face() {
+        let req = r#"{"mesh": {"step_path": "a.step", "size_mm": 5.0, "mesher": "inhouse"},
+            "fixed": [], "convection": [{"face": "gmsh:1", "h_w_per_m2_k": 1.0, "ambient_k": 293.0}],
+            "conductivity_w_per_m_k": {}}"#;
+        let e = thermal_steady(req, Path::new("/nonexistent-runs")).unwrap_err();
+        assert_eq!(e.kind, "invalid_request");
+        assert!(e.detail.contains("gmsh:1"), "{}", e.detail);
+        assert!(e.detail.contains("brep:<i>"), "{}", e.detail);
+    }
+
+    /// Given an in-house `thermal_steady` with `boolean_tolerance_mm`, or with `size_mm` -5; when called; then
+    /// `invalid_request` from the mesh fields, before any mesh is made.
+    /// oracle: spec E8-01 `invalid_request` first
+    #[test]
+    fn inhouse_thermal_checks_mesh_fields_first() {
+        for mesh in [
+            r#"{"step_path": "a.step", "size_mm": 5.0, "mesher": "inhouse", "boolean_tolerance_mm": 0.01}"#,
+            r#"{"step_path": "a.step", "size_mm": -5.0, "mesher": "inhouse"}"#,
+        ] {
+            let req = format!(
+                r#"{{"mesh": {mesh}, "fixed": [], "convection": [], "conductivity_w_per_m_k": {{}}}}"#
+            );
+            let e = thermal_steady(&req, Path::new("/nonexistent-runs")).unwrap_err();
+            assert_eq!(e.kind, "invalid_request", "{mesh}: {}", e.detail);
+        }
+    }
+
+    /// Given `Failed` `mesh-tet` and an unlisted tag; when `core_error` maps each; then the kind is `internal`
+    /// and `detail` is the error's text.
+    /// oracle: plan 2913 Non-goal "core_error keeps internal as its fallback for the gmsh, solve and structural
+    /// paths" (spec E8-01's `internal` row)
+    #[test]
+    fn core_error_falls_back_to_internal() {
+        for what in ["mesh-tet", "some-unlisted-tag"] {
+            let e = core_error(&failed(what, "boom"));
+            assert_eq!(e.kind, "internal", "{what}");
+            assert_eq!(e.detail, failed(what, "boom").to_string(), "{what}");
+        }
+    }
+
+    /// Given `Failed` `mesh-tet` and an unlisted tag; when `inhouse_mesh_error` maps them; then `invalid_mesh`
+    /// with the error's text as `detail`, and `io` stays `io`.
+    /// oracle: spec E8-01 Error kinds (the `invalid_mesh` row as amended)
+    #[test]
+    fn inhouse_mesh_error_falls_back_to_invalid_mesh() {
+        for what in ["mesh-tet", "some-unlisted-tag"] {
+            let e = inhouse_mesh_error(&failed(what, "boom"));
+            assert_eq!(e.kind, "invalid_mesh", "{what}");
+            assert_eq!(e.detail, failed(what, "boom").to_string(), "{what}");
+        }
+        assert_eq!(inhouse_mesh_error(&failed("io", "boom")).kind, "io");
+    }
+
+    /// Given `Error::Failed` with `what` `mesh-tet`, each `mesh-surf` tag (`edge`, `face`, `gap`, `params`,
+    /// `surface check`, `tag`), `mesh-inhouse overlay`, `inhouse`, `boundary` and `mesh-surf not-yet-written`; when
+    /// the in-house mapping maps each; then the kind is `invalid_mesh`, never `internal`, and `detail` is the
+    /// error's text. Given `Failed` `io`, `run`, `sidecar`, `step`, `invalid mesh` and `NotImplemented { what:
+    /// "rumi_mesh_surf::mesh: slit loop or trim" }`; then `io`, `io`, `invalid_request`, `invalid_request`,
+    /// `invalid_mesh`, `not_implemented`, as today.
+    /// oracle: spec E8-01 Error kinds (the `invalid_mesh` row as amended), roadmap row AN
+    #[test]
+    fn inhouse_mesher_failures_are_invalid_mesh() {
+        for what in [
+            "mesh-tet",
+            "mesh-surf edge",
+            "mesh-surf face",
+            "mesh-surf gap",
+            "mesh-surf params",
+            "mesh-surf surface check",
+            "mesh-surf tag",
+            "mesh-inhouse overlay",
+            "inhouse",
+            "boundary",
+            "mesh-surf not-yet-written",
+        ] {
+            let e = inhouse_mesh_error(&failed(what, "boom"));
+            assert_eq!(e.kind, "invalid_mesh", "{what}");
+            assert_eq!(e.detail, failed(what, "boom").to_string(), "{what}");
+        }
+        for (what, kind) in [
+            ("io", "io"),
+            ("run", "io"),
+            ("sidecar", "invalid_request"),
+            ("step", "invalid_request"),
+            ("invalid mesh", "invalid_mesh"),
+        ] {
+            assert_eq!(
+                inhouse_mesh_error(&failed(what, "boom")).kind,
+                kind,
+                "{what}"
+            );
+        }
+        let ni = rumi_core::Error::NotImplemented {
+            what: "rumi_mesh_surf::mesh: slit loop or trim",
+        };
+        assert_eq!(inhouse_mesh_error(&ni).kind, "not_implemented");
+    }
+
+    /// Given an in-house `thermal_steady` and an in-house `mesh` of the same STEP path, which does not exist; when
+    /// both are called; then both fail with the same error kind, and it is not `not_implemented`.
+    /// oracle: spec E8-01 each core error maps to exactly one kind, whichever tool meets it
+    #[test]
+    fn inhouse_thermal_of_a_missing_step_fails_like_inhouse_mesh() {
+        let mesh = r#"{"step_path": "/nonexistent/a.step", "size_mm": 5.0, "mesher": "inhouse"}"#;
+        let root = Path::new("/nonexistent-runs");
+        let meshed = super::mesh(mesh, root).unwrap_err();
+        let req = format!(
+            r#"{{"mesh": {mesh}, "fixed": [], "convection": [], "conductivity_w_per_m_k": {{}}}}"#
+        );
+        let thermal = thermal_steady(&req, root).unwrap_err();
+        assert_ne!(thermal.kind, "not_implemented", "{}", thermal.detail);
+        assert_eq!(thermal.kind, meshed.kind, "{}", thermal.detail);
+    }
+
+    /// Given an in-house `thermal_steady` of an existing file that is not a STEP (the crate's README); when called;
+    /// then `invalid_request`, from the in-house arm and not from Gmsh.
+    /// oracle: spec E8-01 each core error maps to exactly one kind, whichever tool meets it
+    #[test]
+    fn inhouse_thermal_of_a_non_step_is_invalid_request() {
+        let readme = concat!(env!("CARGO_MANIFEST_DIR"), "/README.md");
+        let req = format!(
+            r#"{{"mesh": {{"step_path": "{readme}", "size_mm": 5.0, "mesher": "inhouse"}},
+            "fixed": [], "convection": [], "conductivity_w_per_m_k": {{}}}}"#
+        );
+        let e = thermal_steady(&req, Path::new("/nonexistent-runs")).unwrap_err();
+        assert_eq!(e.kind, "invalid_request", "{}", e.detail);
+    }
+
+    /// Given an in-house `thermal_steady` with `order: quadratic` and convection face `gmsh:1`, and one with
+    /// face `brep:0` and `h_w_per_m2_k` -1; when called; then both are `invalid_request`, not `not_implemented`.
+    /// oracle: spec E8-01 `invalid_request` first
+    #[test]
+    fn inhouse_thermal_checks_convection_before_not_implemented() {
+        for (extra, face, h) in [
+            (r#", "order": "quadratic""#, "gmsh:1", "1.0"),
+            ("", "brep:0", "-1.0"),
+        ] {
+            let req = format!(
+                r#"{{"mesh": {{"step_path": "a.step", "size_mm": 5.0, "mesher": "inhouse"{extra}}},
+                "fixed": [], "convection": [{{"face": "{face}", "h_w_per_m2_k": {h}, "ambient_k": 293.0}}],
+                "conductivity_w_per_m_k": {{}}}}"#
+            );
+            let e = thermal_steady(&req, Path::new("/nonexistent-runs")).unwrap_err();
+            assert_eq!(e.kind, "invalid_request", "{face} {h}: {}", e.detail);
+        }
+    }
+
     fn gmsh_failed(stderr: &str) -> rumi_mesh_gmsh::Error {
         rumi_mesh_gmsh::Error::GmshFailed {
             status: std::process::ExitStatus::from_raw(1 << 8),
             stderr: stderr.to_string(),
         }
+    }
+
+    /// Given a run whose manifest tool is `rumi-thermal`; when `read_mesh_run` reads it; then it is `run_not_found`,
+    /// its detail starts with `mesh_run_id` and names both `gmsh` and `inhouse`.
+    /// oracle: spec E8-01 Error kinds: a run of another tool is `run_not_found`
+    #[test]
+    fn read_mesh_run_refuses_another_tool() {
+        let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
+            .join("read_mesh_run_refuses_another_tool");
+        let _ = std::fs::remove_dir_all(&root);
+        let run = Run::create(&root, "rumi-thermal", "0", &[], &[]).unwrap();
+        let e = read_mesh_run(&run).unwrap_err();
+        assert_eq!(e.kind, "run_not_found", "{}", e.detail);
+        assert!(e.detail.starts_with("mesh_run_id"), "{}", e.detail);
+        assert!(
+            e.detail.contains("gmsh") && e.detail.contains("inhouse"),
+            "{}",
+            e.detail
+        );
+    }
+
+    /// Given a thermal run, not a mesh run; when `mesher_of` reads it under a field; then it is `run_not_found`,
+    /// the detail starts with the field and names `gmsh` and `inhouse`.
+    /// oracle: property the field prefix is the caller's, so each tool's errors name their own request field
+    #[test]
+    fn mesher_of_refuses_another_tool() {
+        let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
+            .join("mesher_of_refuses_another_tool");
+        let _ = std::fs::remove_dir_all(&root);
+        let run = Run::create(&root, "rumi-thermal", "0", &[], &[]).unwrap();
+        let e = mesher_of(&run, "thermal_run_id: mesh run").unwrap_err();
+        assert_eq!(e.kind, "run_not_found", "{}", e.detail);
+        assert!(
+            e.detail.starts_with("thermal_run_id: mesh run"),
+            "{}",
+            e.detail
+        );
+        assert!(
+            e.detail.contains("gmsh") && e.detail.contains("inhouse"),
+            "{}",
+            e.detail
+        );
+    }
+
+    /// Given the in-house mesh run of the hex prism whose mesh then holds one tet twice; when `inspect` runs on it;
+    /// then it is `invalid_mesh`, as for a Gmsh run (#646).
+    /// oracle: property a face shared by three tets is not conforming, so `rumi-validate` refuses the copy
+    #[test]
+    fn inspect_of_an_invalid_inhouse_run_is_invalid_mesh() {
+        let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
+            .join("inspect_of_an_invalid_inhouse_run_is_invalid_mesh");
+        let _ = std::fs::remove_dir_all(&root);
+        let step = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step");
+        let req = json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse"});
+        let meshed = mesh(&req.to_string(), &root).unwrap();
+        let dir = root.join(&meshed.run_id);
+        let mut m = rumi_mesh_inhouse::read_run(&dir).unwrap();
+        m.tets.push(m.tets[m.tets.len() - 1]);
+        let last = m.regions[m.regions.len() - 1].clone();
+        m.regions.push(last);
+        std::fs::write(dir.join("mesh.vtk"), rumi_mesh::write_vtk(&m, None, None)).unwrap();
+        let tags = json!({"regions": m.regions, "boundary": m.boundary});
+        std::fs::write(dir.join("tags.json"), tags.to_string()).unwrap();
+        // The run's own manifest must match its edited files, so only the mesh is invalid, not the upstream.
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+        for name in ["mesh.vtk", "tags.json"] {
+            assert!(
+                manifest["outputs"].get(name).is_some(),
+                "{name} is not listed in the manifest"
+            );
+            let out = std::process::Command::new("shasum")
+                .args(["-a", "256"])
+                .arg(dir.join(name))
+                .output()
+                .unwrap();
+            let text = String::from_utf8(out.stdout).unwrap();
+            manifest["outputs"][name] = json!(text.split_whitespace().next().unwrap());
+        }
+        std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+        let e = inspect(&json!({"mesh_run_id": meshed.run_id}).to_string(), &root).unwrap_err();
+        assert_eq!(e.kind, "invalid_mesh", "{}", e.detail);
     }
 
     /// Given a `rumi_mesh_gmsh::Error::Mesh`; when `thermal_steady` sees its flattened Display text; then
@@ -631,6 +1138,17 @@ mod tests {
         });
         assert_eq!(gmsh_error_kind(&e), "io");
         assert_eq!(gmsh_kind(&e.to_string()), gmsh_error_kind(&e));
+    }
+
+    /// Given a `Summary` error, direct and flattened to its Display text; when `gmsh_error_kind` and `gmsh_kind`
+    /// map it; then both give `io` (the plan names `tests/tools.rs`, but both functions are private).
+    /// oracle: spec E8-01:91 each core error maps to exactly one kind
+    #[test]
+    fn summary_error_is_io() {
+        let json_err = serde_json::from_str::<serde_json::Value>("{").unwrap_err();
+        let e = rumi_mesh_gmsh::Error::Summary(json_err);
+        assert_eq!(gmsh_error_kind(&e), "io");
+        assert_eq!(gmsh_kind(&e.to_string()), "io");
     }
 
     /// Given a `Names` error flattened to its Display text; when `gmsh_kind` and `gmsh_error_kind` map it;

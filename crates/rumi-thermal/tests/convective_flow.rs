@@ -24,6 +24,7 @@ fn convective_flow_excludes_fixed_flow() {
     // z = 0 edge with the fixed metal:bottom.
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
     let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("convective_flow");
+    let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).expect("temp dir");
     let step = tmp.join("two_slab.step");
     std::fs::copy(fixtures.join("two_slab.step"), &step).expect("copy two_slab.step");
