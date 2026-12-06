@@ -131,6 +131,15 @@ of the test is edited by this ADR. The options:
 The ADR's recommendation is 1, then 3; a figure is changed only on the user's word, and `r6.rs` is re-run by whoever
 merges second beside plan [#2746] (AK).
 
+### G. The off-analytic sphere branch is gone (M2, [#2948])
+
+`synthesise_seam` and `synthesised_off_analytic` leave with the last synthesised seam on a quadric face, so the one
+test of the latter leaves with no replacement:
+
+| Test (`crates/rumi-step/src/topology.rs`) | Why it goes |
+| -- | -- |
+| `seamless_cylinder_rims_are_not_off_analytic` | built the face to insert the synthesised seam, then called `synthesised_off_analytic` on a bound ending in it; both are deleted, and a face with no seam has no such bound. `classify` stays, pinned by `classify_tells_a_circle_a_generator_and_neither` |
+
 ### Not changed
 
 - Every `BASE_RESIDUAL` row and `MASS_OCCT_REL`: the spike found all 40 committed solids within their ADR-0047 figures
@@ -171,3 +180,4 @@ merges second beside plan [#2746] (AK).
 [#2692]: https://github.com/ELEOptics/rumi/pull/2692
 [#2746]: https://github.com/ELEOptics/rumi/issues/2746
 [#2783]: https://github.com/ELEOptics/rumi/issues/2783
+[#2948]: https://github.com/ELEOptics/rumi/issues/2948

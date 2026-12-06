@@ -34,7 +34,7 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   widened to the gap by `BrepBuilder::build()` (ADR-0027) and listed in `StepSolid::widened`. Over `[0, 1]`, linear in the trim fraction; a closed direction is
   unwrapped (values may leave the domain), but a value outside the knot range whose surface point moves by no more
   than the edge tolerance when clamped is snapped to the range end (inversion noise).
-  Every trim on a cylinder, cone, torus or sphere face is lifted, not fitted, except a sphere face with a loop of two whole rims, one of them not a plain circle of constant height (`synthesised_off_analytic`), and synthesised seams, which `closed_seam_trims` fits (a cylinder's such loop is lifted): `topology::periodic_trims` lifts each loop
+  Every trim on a cylinder, cone, torus or sphere face is lifted, not fitted: `topology::periodic_trims` lifts each loop
   (`lifted_trims`, through `pcurve::lift_loop`; the lifted `Curve2D` kind, the first trim at the period nearest `u0`), and where a loop
   meets a pole row it inserts a `Singular` trim (`insert_pole_trims`, rows from `Surface::poles()`). The face's box is the fixed turn
   `(u0, u0 + tau)` in `u` and, in `v`, grown to cover every lifted trim at 65 samples (`lifted_box`), a torus's seeded empty box, and
@@ -68,8 +68,7 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   a torus closed in both directions, whose only edges are seams, is `Error::Unsupported` naming the surface. Bounds beside
   those two circles that are not a lone circle about the axis (NIST FTC 10 rb's cross holes, closed B-spline edges) are
   holes in the wall and stay inner loops of their own (`split_holes`). A cone face bounded by one closed circle (about the axis) and one bound of several arcs that round a
-  full turn (the seamless band) gets its seam at the first arc's start vertex (`band_beside_circle`, `full_turn`,
-  `synthesise_seam`); arcs short of a full turn or with no circle beside them are not read (the face stays `Error::Unsupported`).
+  full turn (the seamless band) has no seam; when the circle's vertex is at another angle than the first arc's start, `plan_split` splits the circle at that angle (`band_beside_circle`, `full_turn`, `seam_point`); arcs short of a full turn or with no circle beside them are not read (the face stays `Error::Unsupported`).
   A cone and a torus read as the analytic `Surface::cone` and `Surface::torus`. A cone placed at its apex (radius 0, or `|r| <= COINCIDENT`, read as 0), or whose edges reach it within the import tolerance (`Quadric::at_apex`, by `frame_along_axis`), is framed at the apex, so the reader's apex row is `v = 0`,
   with an apex `Singular` trim; a cone face bounded by its rim and a `VERTEX_LOOP` at the apex, by its rim and a seam to the apex, or by its rim alone (NIST FTC 7 rd's `#6710`, the apex implicit) reads as a cap (above), a rim whose vertex is off the reference direction split there (`plan_split`); a lone `VERTEX_LOOP` on a cone, with no rim, stays `Error::Unsupported`.
   A partial-turn cone face bounded by two generator `LINE`s meeting at the apex vertex and a rim arc (the NIST corpus
@@ -91,9 +90,9 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   `MANIFOLD_SOLID_BREP` yields it, and one joined by a plain `SHAPE_REPRESENTATION_RELATIONSHIP` (either order)
   to an `ADVANCED_BREP_SHAPE_REPRESENTATION` yields that ABSR's solids, named from the SDR's product (also through
   `PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE`); a solid listed by two representations (an SR and the ABSR an SRR
-  joins to it) is built once, with the placements of both merged; a sketch's curve-set representation yields none. Seam synthesis
-  and `classify` compare against the import tolerance; the trims on a cylinder, cone, torus or sphere face are lifted
-  (#2365, #2293, `lifted_trims`), except a sphere face (not a cylinder, cone band or torus band, whose such loop is lifted, rims off-circle included) with a loop of two whole rims, at least one of them off-circle, and synthesised seams, which `closed_seam_trims` fits.
+  joins to it) is built once, with the placements of both merged; a sketch's curve-set representation yields none. `classify`
+  compares against the import tolerance; the trims on a cylinder, cone, torus or sphere face are lifted
+  (#2365, #2293, `lifted_trims`).
   Anything else (any other entity) is `Error::Unsupported`.
 - `rumi_step::read_healed(bytes, import: DistTol, heal: DistTol, checker) -> Result<HealedModel { model: StepModel, reports: Vec<HealReport> }, Error>` (`src/topology.rs`, spec E3-10): `read` with healing. `import` is the tolerance the build starts from (the Cooke reads at `IMPORT_COOKE`); `read` and the build here have no edge ceiling (ADR-0041, ADR-0045), so an edge any distance past its declared value reads and is listed in `widened`; each solid's vertices move to their edges' ends within `heal` (`BrepBuilder::heal`) before `build()`, and `reports` (one per solid, in order) list what moved and what was widened. A `LINE` edge is built through the healed vertices; surfaces and B-spline curves are not changed.
 - `StepModel::summary(&self) -> Result<Summary, Error>
