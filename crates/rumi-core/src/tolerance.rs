@@ -202,6 +202,27 @@ pub const MESH_ANGLE: AngTol = AngTol(0.3);
 /// exceeds it, that is a finding, not a reason to widen it. Used by tests only.
 pub const MESH_OCCT_REL: RelTol = RelTol(Ratio::new(5e-3));
 
+/// A meshed curved face's area against its closed form, for a face of radius `radius` (CR #2952): `|mesh - closed
+/// form| <= mesh_area_rel(radius) * closed form`. Dimensionless, a relative bound that grows as the face shrinks.
+/// Derived from the surface mesher's rules, never from a measured deficit. A facet is inscribed, so the
+/// surface normal differs from the facet's by at most the angle `theta` between the normals at two corners, and
+/// the facet's area is at least `cos(theta)` of the surface patch's: the relative deficit is at most
+/// `1 - cos(theta)`. The sag rule (`MESH_CHORD`, s) gives `theta = sqrt(8 s / R)` (the corner angle of a facet
+/// of sag s on radius R), and `MESH_ANGLE` caps it, so the bound is `1 - cos(min(sqrt(8 s / R), MESH_ANGLE))`, about
+/// `4 s / R`: 4e-3 at R = 10 mm, under `MESH_OCCT_REL` (whose derivation assumes R >= 10 mm, so there this is
+/// no looser), and 0.045 from R = 0.9 mm down, where the angle binds. A non-positive or NaN radius gets the
+/// capped value. Used by tests only.
+pub fn mesh_area_rel(radius: Length) -> RelTol {
+    let r = radius.value();
+    let sag_angle = if r > 0.0 {
+        (8.0 * MESH_CHORD.length().value() / r).sqrt()
+    } else {
+        f64::INFINITY
+    };
+    let theta = sag_angle.min(MESH_ANGLE.radians());
+    RelTol(Ratio::new(1.0 - theta.cos()))
+}
+
 /// Two solvers on one mesh agree on nodal temperature when they differ by no more than this, in K:
 /// rumi's Tet4 conduction against CalculiX 2.23's `*NODE PRINT` in `job.dat` (`agent_docs/oracles/calculix.md`).
 /// 1e-3 K. `.dat` prints each value as `E` format with seven significant digits (`4.600000E-04`; the
@@ -469,6 +490,22 @@ mod tests {
         assert!(MESH_OCCT_REL < MASS_OCCT_BSPLINE_REL);
         // The volume bound on the sphere fixture: 3 * chord / R with R = 10 mm, under the constant.
         assert!(3.0 * MESH_CHORD.length().value() / 10.0 < MESH_OCCT_REL.ratio().value());
+    }
+
+    #[test]
+    fn mesh_area_rel_grows_as_the_face_shrinks_and_is_no_looser_than_mesh_occt_rel_at_10_mm() {
+        let at = |r: f64| mesh_area_rel(Length::new(r)).ratio().value();
+        // At R = 10 mm, where MESH_OCCT_REL's derivation holds: no looser, and about 4 s / R.
+        assert!(at(10.0) <= MESH_OCCT_REL.ratio().value());
+        let sag = MESH_CHORD.length().value();
+        assert!(3.0 * sag / 10.0 < at(10.0) && at(10.0) < 5.0 * sag / 10.0);
+        // Larger as R falls, strictly, until MESH_ANGLE binds (R = 0.9 mm), then flat.
+        assert!(at(1.5) > at(10.0));
+        assert!(at(5.0) > at(10.0));
+        assert!(at(1.5) > at(5.0));
+        assert_eq!(at(0.5), at(0.1));
+        assert_eq!(at(0.0), at(0.1));
+        assert_eq!(at(0.1), 1.0 - MESH_ANGLE.radians().cos());
     }
 
     #[test]
