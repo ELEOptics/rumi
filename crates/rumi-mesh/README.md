@@ -30,11 +30,11 @@ IO and the mesh checkers are E4-02.
 - `FacePlane { axis, at }` and `Axis` (X, Y, Z): an axis-aligned plane; `contains(&Point3)` is true
   within `rumi_core::tolerance::COINCIDENT`. Solvers use it to select boundary faces.
 - `per_region(mesh, map, what) -> Result<Vec<T>, rumi_core::Error>`: the value `map` (keyed by region) gives
-  each tet, parallel to `tets`. Every region with no entry and every key naming no region (a typo) are named
+  each cell in ADR-0058's order (tets, hexes, wedges). Every region with no entry and every key naming no region (a typo) are named
   in one `Error::Failed { what: "material" }`, each once, sorted by name (not mesh order); `what` names the
   values in the message (e.g. `"conductivity"`).
-- `write_vtk(mesh, temperature, displacement) -> String`: legacy VTK ASCII `UNSTRUCTURED_GRID`, Tet4 as
-  `VTK_TETRA` (10) in unchanged node order, point data scalar `T_K` and vector `u_mm` when given, no cell
+- `write_vtk(mesh, temperature, displacement) -> String`: legacy VTK ASCII `UNSTRUCTURED_GRID`, per cell in ADR-0058's order (tets, hexes,
+  wedges): Tet4 as `VTK_TETRA` (10), Hex8 as `VTK_HEXAHEDRON` (12), Wedge6 as `VTK_WEDGE` (13), in unchanged node order, point data scalar `T_K` and vector `u_mm` when given, no cell
   data. The solvers write it as `result.vtk`; `tools/render` turns it into a PNG.
 - `read_vtk(text) -> Result<VolumeMesh, Error>`: reads back the Tet4 geometry `write_vtk` wrote (legacy VTK ASCII
   `UNSTRUCTURED_GRID`): POINTS read back exactly, CELLS and CELL_TYPES into `tets`; `regions`, `boundary` and the mid-edge
@@ -43,10 +43,10 @@ IO and the mesh checkers are E4-02.
 - `write_vtk_surface(mesh) -> String`: legacy VTK ASCII `UNSTRUCTURED_GRID` of a `SurfaceMesh`, Tri3 as
   `VTK_TRIANGLE` (5) in `boundary` map order, `CELL_DATA` scalar `face` = the tag's index among the sorted tags.
   Panics when a triangle indexes past the nodes.
-- `write_vtk_cells(mesh, cells) -> String`: the same geometry with a `CELL_DATA` block of named per-tet
-  scalars, one `SCALARS` block per `(name, values)` in order; values are dimensionless `Ratio`s (an angle
+- `write_vtk_cells(mesh, cells) -> String`: the same geometry with a `CELL_DATA` block of named per-cell
+  scalars (cells in ADR-0058's order: tets, hexes, wedges), one `SCALARS` block per `(name, values)` in order; values are dimensionless `Ratio`s (an angle
   goes in rad and its name says so, e.g. `min_dihedral_rad`). No `CELL_DATA` block when `cells` is empty.
-  Panics when a field's length is not the tet count.
+  Panics when a field's length is not the cell count.
 - `write_export(mesh, run, upstream, temperature, displacement) -> String`: `export.json` text per ADR-0018:
   per boundary tag its node ids (ascending), `xyz_mm`, and `T_K` / `u_mm` when given; frame `step`; the run id
   and upstream chain as strings (no `rumi-jobs` edge). `FieldExport` and `FaceField` are the wire types
