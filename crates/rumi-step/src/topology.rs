@@ -1690,7 +1690,7 @@ impl Solid<'_> {
 
     /// A `VERTEX_LOOP` bound that is the whole `SPHERICAL_SURFACE` face, its vertex at a pole (spec E3-06,
     /// "Poles, seams, the whole sphere"): the other pole's vertex and two loops of one `Singular` trim each,
-    /// the north pole's the outer loop, the south pole's the other, with no meridian and no edge. A
+    /// the south pole's the outer loop (it turns `+1`, `-1` on a reversed face), the north pole's the other, with no meridian and no edge. A
     /// `VERTEX_LOOP` anywhere else is [`Error::Unsupported`].
     fn whole_sphere(
         &mut self,
@@ -1738,7 +1738,7 @@ impl Solid<'_> {
             })
         };
         let sface = self.b.add_surface(surface);
-        // No meridian: each pole is a loop of its own, the north one the face's outer loop.
+        // No meridian: each pole is a loop of its own, the south one the face's outer loop.
         let (north_ids, north_polygon) =
             self.commit(vec![pole_trim(north, n, [ua, FRAC_PI_2], [ub, FRAC_PI_2])?])?;
         let (south_ids, south_polygon) = self.commit(vec![pole_trim(
@@ -1747,14 +1747,14 @@ impl Solid<'_> {
             [ub, -FRAC_PI_2],
             [ua, -FRAC_PI_2],
         )?])?;
-        // The south loop counts as the one inner loop of the genus: V - E + F - R = 2 - 0 + 1 - 1.
+        // The north loop counts as the one inner loop of the genus: V - E + F - R = 2 - 0 + 1 - 1.
         self.finish_face(
             id,
             sface,
             same_sense,
             vec![
-                (true, signed_area(&north_polygon), north_ids),
-                (false, signed_area(&south_polygon), south_ids),
+                (false, signed_area(&north_polygon), north_ids),
+                (true, signed_area(&south_polygon), south_ids),
             ],
         )
     }
@@ -1898,13 +1898,15 @@ impl Solid<'_> {
         let (rim_ids, rim_polygon) = self.commit(rim)?;
         let (pole_ids, pole_polygon) = self.commit(vec![turn_back])?;
         let sface = self.b.add_surface(surface);
+        // `Outer` is the loop that turns +1 (-1 on a reversed face), as `pair_rims` has it; the pole loop turns back.
+        let rim_outer = (turns[0] > 0) == same_sense;
         self.finish_face(
             id,
             sface,
             same_sense,
             vec![
-                (true, signed_area(&rim_polygon), rim_ids),
-                (false, signed_area(&pole_polygon), pole_ids),
+                (rim_outer, signed_area(&rim_polygon), rim_ids),
+                (!rim_outer, signed_area(&pole_polygon), pole_ids),
             ],
         )
         .map(Some)
@@ -3734,6 +3736,37 @@ mod tests {
         let got = lifted_and_singular(&m, |a| matches!(a, rumi_nurbs::Analytic::Cone { .. }));
         assert_eq!(got.0, 1, "a cone trim is not lifted");
         assert_eq!(got.1, 1, "one Singular trim across the apex");
+    }
+
+    #[test]
+    fn the_outer_loop_of_a_sphere_and_a_cap_turns_plus_one() {
+        // oracle: CONVENTIONS.md (:15-18) and spec E1-06 ("Which loop is `Outer`"): the loop that turns +1 on a
+        // face that is not reversed is `Outer`, as `pair_rims` has it; fixtures sphere.step (the whole sphere)
+        // and apex.step (a cone cap), both faces of the surface's own sense.
+        for stem in ["sphere", "apex"] {
+            let m = read_fixture(stem);
+            let b = &m.solids[0].brep;
+            let mut seen = 0;
+            for f in b
+                .solid_ids()
+                .flat_map(|x| b.solid(x).shells.clone())
+                .flat_map(|sh| b.shell(sh).faces.clone())
+            {
+                let face = b.face(f);
+                if face.loops.len() != 2 {
+                    continue;
+                }
+                assert!(!face.reversed, "{stem}: a reversed face");
+                for &l in &face.loops {
+                    if b.loop_(l).kind == rumi_brep::LoopKind::Outer {
+                        seen += 1;
+                        let t = rumi_brep::query::turns(b, l).unwrap();
+                        assert_eq!(t, [1, 0], "{stem}: the Outer loop's turns");
+                    }
+                }
+            }
+            assert_eq!(seen, 1, "{stem}: one two-loop face");
+        }
     }
 
     #[test]

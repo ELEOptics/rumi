@@ -649,7 +649,7 @@ B-spline faces.
 The spike's answer was built for every analytic face but a B-spline's and a torus closed in both directions (both stay
 as they were; the latter is `Unsupported`, naming the surface). `read` gives a cylinder, cone, torus band, whole sphere,
 cap and apex face no seam edge and no seam trim: a band has a rim at each end and the cut runs between them in the
-mesher; the whole sphere is two one-trim `Singular` pole loops (north outer, south inner) and no meridian; a cap or
+mesher; the whole sphere is two one-trim `Singular` pole loops (the south one, which turns +1, is Outer; the north one Inner) and no meridian; a cap or
 apex face is a rim and a one-trim pole loop, by the rim's turn, whatever its shape. A cone's off-circle rims are lifted,
 not fitted. A torus band's tube range runs from the rim that turns with the face to the one against it. The mesher
 joins a face's two turning loops into one ring, fixes the cut on first use in `EdgeCache`, and gives a pole vertex a
