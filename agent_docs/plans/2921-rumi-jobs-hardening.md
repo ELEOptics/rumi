@@ -72,7 +72,7 @@ Oracle: where the expected values come from, `<kind> <source>` (`agent_docs/agen
 
 ## Milestones
 
-### M1: no leftover `.old-`, a commit reruns the build script, #2903 measured GitHub: `P2921 M1: rumi-jobs hardening`
+### M1: no leftover `.old-`, a commit reruns the build script, #2903 measured ✅ done 2026-12-06 GitHub: `P2921 M1: rumi-jobs hardening`
 
 Demo: `cargo test -p rumi-jobs` passes `tests::a_failed_second_rename_leaves_no_old_run`, `tests::a_lone_failed_second_rename_restores_the_old_run`, `watches_refs_heads` and `refs_heads_is_watched_once`;
 `grep refs/heads target/debug/build/rumi-jobs-*/output` shows the watched directory; #2903 shows the measured
@@ -114,3 +114,5 @@ figures (Gmsh path; #2930) and the branch taken; `read_run_drops_nodes_in_no_tet
 - 2026-12-06 headless: review M1 round 1 finding 5 (#2974, `mut mids`) stays backlog, not pulled in: a code change with no behaviour has no red test, which the pre-commit hook needs (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-06 #2976 (user): accept
 - 2026-12-06 CR #2970 (user, #2976): accept; fix item #2977 in M1 (`agent_docs/oracles/gmsh.md` step 5).
+- 2026-12-06 headless: review M1 round 2: 0 blocking, nothing pulled in, carried CR #2970 resolved; M1 ticked.
+- 2026-12-06 headless: M1 accepted: every acceptance test has a machine oracle (O1 spec E2-04, O2 Cargo reference url, O3 measurement on #2903), no `proposed` ADR exercised (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
