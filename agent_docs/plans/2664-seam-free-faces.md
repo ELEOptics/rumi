@@ -267,3 +267,4 @@ Demo: the two `seam_free` commands of M1, now printing 0 seam trims on every ana
 - 2026-12-06 headless: Status done; roadmap row AI done 2026-12-06, its exit naming the sphere-zone exception (#2945, backlog #2947) as the user's note on #2969 asked.
 - 2026-12-06 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
 - 2026-12-06 headless: second Plan end catch-up (origin/main at 73e1c49f, plan #2921 merged) conflicted outside the plan in `agent_docs/knowledge/11-quirks.md` again; `catchup.sh check` printed `escalate: outside`, so the PR goes back to draft, Status back to approved and row AI back to `active` until the user answers.
+- 2026-12-06 #2979 (user): merge. Plan end catch-up merged `origin/main` (27bd04c8, plan #2921 at 73e1c49f), keeping both lines of the conflict outside the plan in `agent_docs/knowledge/11-quirks.md` (#2689's, then #2928's; same date).
