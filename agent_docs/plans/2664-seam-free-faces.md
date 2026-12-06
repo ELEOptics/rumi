@@ -155,6 +155,10 @@ Demo: the two `seam_free` commands of M1, now printing 0 seam trims on every ana
 | #2940 | `split_holes` takes a torus again, so a seamless torus band with a hole and offset rims reads (CR #2932, review M2 r1) | restore the match arm because `plan_split` is kept (#2796) and calls it; considered a torus branch in `pair_rims`, a second seam rule | `crates/rumi-step/src/topology.rs` | `topology::tests::a_seamless_torus_band_with_a_hole_and_offset_rims_reads` | #2691 |
 | #2941 | O3's "M2 all": every non-cylinder full-turn face's area against the closed form or `5f0dcc85`'s value (CR #2935, review M2 r1) | a new test because no existing assertion may change (ADR-0011); considered widening `bands`, which changes an existing test | `crates/rumi-mesh-surf/tests/seam_free.rs` | `seam_free.rs::non_cylinder_full_turn_areas_match` | #2691 |
 | #2942 | Both `seam_free.rs` headers and two `topology.rs` test comments say what the tests run and assert (CR #2937, review M2 r1) | comments only because the assertions already hold ADR-0057's counts; considered renaming, which needs an ADR | the two `seam_free.rs` (headers), `crates/rumi-step/src/topology.rs` (two test comments) | none (comments) | #2940, #2941 |
+| #2948 | E3-06's gone list deleted from `topology.rs`: `synthesise_seam`, `synthesised_off_analytic`, the analytic path of `closed_seam_trims` and their inline tests; README :37 and :96; ADR-0057 names the removed tests (CR #2931, review M2 r1) | delete because O7's list names them and no path reaches them since #2685 and #2686; considered keeping them test-only, dead code under test | `crates/rumi-step/src/topology.rs`, `crates/rumi-step/README.md`, `agent_docs/adr/0057-ai-test-changes.md` | the suites, and M2's demo `awk` printing nothing | #2942 |
+| #2949 | The whole sphere and a cap mark `Outer` the loop that turns `+1` (`-1` on a reversed face); ADR-0042's "north outer, south inner" corrected (CR #2933, review M2 r1) | `pair_rims`' rule because E1-06 states one rule for every turning face; considered a per-case north/south choice, a second rule | `crates/rumi-step/src/topology.rs`, `agent_docs/adr/0042-import-topology-analytic-surfaces-measured-gaps.md` | `topology::tests::the_outer_loop_of_a_sphere_and_a_cap_turns_plus_one` | #2948 |
+| #2950 | ADR-0042's as-built text and the `rumi-step` README say a sphere zone keeps its file seam, naming backlog #2947 (CR #2934, review M2 r1) | the docs say what the reader does because the user took the narrowest option on #2945; considered relinking a non-cap sphere face, left to #2947 | `agent_docs/adr/0042-import-topology-analytic-surfaces-measured-gaps.md`, `crates/rumi-step/README.md` | none (docs) | #2949 |
+| #2951 | Spec E3-06's stale seam bullets struck: the italic note, the apex-cone seam, the whole-sphere meridian, the Pcurves exception, and the `classify` line (CR #2936, review M2 r1) | strike and point to items 5 and 7 because the spec's note promised it once they landed; considered rewriting in place, a duplicate of items 5 and 7 | `agent_docs/specs/E3-06-step-reader.md` | none (docs) | #2950 |
 
 ## Risks and spikes
 
@@ -231,3 +235,8 @@ Demo: the two `seam_free` commands of M1, now printing 0 seam trims on every ana
 - 2026-12-05 #2944 (user): accept
 - 2026-12-05 #2945 (user): accept
 - 2026-12-05 #2946 (user): accept
+- 2026-12-05 CR #2931 (user, #2943): accept
+- 2026-12-05 CR #2933 (user, #2944): accept
+- 2026-12-05 CR #2934 (user, #2945): accept
+- 2026-12-05 CR #2936 (user, #2946): accept
+- 2026-12-05 headless: CRs #2931, #2933, #2934 and #2936 accepted on #2943 to #2946 become #2948 (E3-06's gone list deleted), #2949 (the +1 loop Outer), #2950 (a sphere zone keeps its file seam; the reader change is backlog #2947) and #2951 (spec E3-06 struck, its `classify` line from CR #2931 included) in M2 (row: milestone scope within the plan, from the user's answer).
