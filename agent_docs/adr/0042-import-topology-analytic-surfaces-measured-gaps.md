@@ -646,8 +646,10 @@ B-spline faces.
 
 ### Question 3 as built (plan [#2664], roadmap row AI)
 
-The spike's answer was built for every analytic face but a B-spline's and a torus closed in both directions (both stay
-as they were; the latter is `Unsupported`, naming the surface). `read` gives a cylinder, cone, torus band, whole sphere,
+The spike's answer was built for every analytic face but a B-spline's, a torus closed in both directions (both stay
+as they were; the latter is `Unsupported`, naming the surface) and a sphere zone (a band between two rims, whose file
+carries a meridian seam; it keeps that file seam, `seam trims 2` on a zone of R 10 with rims at z=0 and z=5; reading it
+seam-free needs a relink and pairing path that is backlog #2947). `read` gives a cylinder, cone, torus band, whole sphere,
 cap and apex face no seam edge and no seam trim: a band has a rim at each end and the cut runs between them in the
 mesher; the whole sphere is two one-trim `Singular` pole loops (the south one, which turns +1, is Outer; the north one Inner) and no meridian; a cap or
 apex face is a rim and a one-trim pole loop, by the rim's turn, whatever its shape. A cone's off-circle rims are lifted,
