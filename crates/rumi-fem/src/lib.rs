@@ -11,14 +11,10 @@ use rumi_core::{HeatFlow, HeatTransferCoeff, Temperature};
 
 mod assemble;
 mod elastic;
-// Elasticity assembles hexes in plan #2980, M2; until then only some of it is used.
-#[allow(dead_code)]
 mod hex8;
 mod stress;
 mod tet10;
 mod tet4;
-// Elasticity assembles wedges in plan #2980, M2; until then only some of it is used.
-#[allow(dead_code)]
 mod wedge6;
 
 #[cfg(test)]
