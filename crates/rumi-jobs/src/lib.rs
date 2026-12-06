@@ -200,7 +200,7 @@ impl Run {
     /// deleted in place; a complete run of this build already there wins and this copy is dropped.
     ///
     /// On any error the temporary directory is removed. If the second rename fails, the replaced run is
-    /// renamed back to `<id>`; when that fails too (a complete run is already there: ENOTEMPTY) it is
+    /// renamed back to `<id>`; when that fails too (for example a complete run is already there) it is
     /// removed, so no `<id>.old-` directory is left.
     pub fn finish(self) -> io::Result<Run> {
         let tmp = self.dir.clone();
