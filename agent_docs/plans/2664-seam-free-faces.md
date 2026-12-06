@@ -229,3 +229,4 @@ Demo: the two `seam_free` commands of M1, now printing 0 seam trims on every ana
 - 2026-12-05 headless: #2938 (spec E4-05, Core) and #2939 (a test rename, ADR) left as plain issues, neither small within the plan's rules (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-05 #2943 (user): accept
 - 2026-12-05 #2944 (user): accept
+- 2026-12-05 #2945 (user): accept
