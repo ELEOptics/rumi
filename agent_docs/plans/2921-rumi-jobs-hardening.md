@@ -111,3 +111,4 @@ figures (Gmsh path; #2930) and the branch taken; `read_run_drops_nodes_in_no_tet
 - 2026-12-06 headless: applied #2930's `gmsh-only`: O3 and M1's demo line measure the Gmsh path alone; #2903's comment (0.59%, under 1%) meets it, so #2903 is done with no code and no CR; the in-house whole-Cooke mesh that never finishes is backlog #2964 (row: changing an oracle or acceptance test, decided by the user on #2930).
 - 2026-12-06 headless: backlog #2973 into M1 (review M1 round 1 finding 4: finish doc and README wording) (row: milestone acceptance within the plan).
 - 2026-12-06 headless: review M1 round 1 finding 5 (#2974, `mut mids`) stays backlog, not pulled in: a code change with no behaviour has no red test, which the pre-commit hook needs (row: Split, CR triage, commit order, wave dispatch).
+- 2026-12-06 #2976 (user): accept
