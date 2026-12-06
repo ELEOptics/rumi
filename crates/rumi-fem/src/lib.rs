@@ -83,7 +83,7 @@ pub enum Error {
     },
     /// The free system is not symmetric positive definite: a connected part of the mesh is not held (no
     /// fixed temperature and no convective face, or displacement components that leave a rigid-body
-    /// motion free), a free node is in no tet, or a cell is degenerate.
+    /// motion free), a free node is in no cell, or a cell is degenerate.
     Singular {
         /// What the sparse Cholesky reported.
         detail: String,

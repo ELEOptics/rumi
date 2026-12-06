@@ -27,7 +27,7 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
 - `Error`: `NodeOutOfRange` (a fixed or convective-triangle node not in the mesh), `SourceLength` (a per-node input, `source`, `temperature`, `body_force` or `u`,
   without one value per node, or `k` (one per cell), `material`, `mesh.regions`, `sigma` or a non-empty `mesh.tet_mids` without one value per tet), `MidNodeInCell` (a hex or wedge corner that is a `tet_mids` node), `Singular` (a mesh part
   with no fixed temperature and no convective face, or displacement components that leave a rigid-body motion free; or a free
-  node in no tet).
+  node in no cell).
 - `ElasticMaterial { e: Stress, nu: Ratio, alpha: Cte }`: an isotropic thermo-elastic material.
 - `Loads { temperature: &[Temperature], t_ref, body_force: &[[BodyForce; 3]] }`: the per-node loads of
   `solve_elastic`, indexed like `mesh.nodes`. `element_stress` takes it too, so the stress pass uses the
@@ -66,11 +66,18 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   the consistent body force (N times a corner-linear b, as Tet4: cubic, so exact). ΔT is interpolated by the
   shape functions from all ten nodes; the body force linearly from the four corners (mid-edge values are not read). A non-positive Jacobian at a quadrature point is `Error::Singular` naming
   the tet.
-- Element kernels (`tet4`, `tet10`, `elastic`'s B and D) and matrices are crate-private.
+- Element kernels (`tet4`, `tet10`, `hex8`, `wedge6`, `elastic`'s B and D) and matrices are crate-private.
 
 ## Test
 `cargo test -p rumi-fem`. The tests need `gmsh` on `PATH` (`tools/oracle-gmsh/README.md`); they fail, never
-skip, without it. `tests/patch.rs` builds a 2×2×2-cell Kuhn cube, fixes a linear T on both z
+skip, without it. The unit tests in `src/hex8.rs` and `src/wedge6.rs` (`hex8::tests`, `wedge6::tests`) check each
+kernel's shape functions (partition of unity, nodal delta), that its rule integrates every monomial of its degree
+exactly, and that a brick's or prism's Jacobian is its volume. The unit tests in `src/assemble.rs` (`assemble::tests`)
+also cover hex and wedge conduction: one hex or one wedge reproduces a linear T, a cell count that does not match
+`k` is `SourceLength`, hex reactions sum to minus the source, a mixed tet, hex and wedge series bar gets the
+closed-form T, and a hex corner that is a `tet_mids` node is `MidNodeInCell`. `tests/hex_thermal.rs` (O1 of plan #2980)
+solves scripted bricks and wedge columns: a linear T to round-off (also with one interior node moved) and the
+observed L2 and H1-seminorm orders of a manufactured solution on three halvings; it writes `target/hex/*.vtk`. `tests/patch.rs` builds a 2×2×2-cell Kuhn cube, fixes a linear T on both z
 faces, and checks every node's T and the face heat flows against k·A·ΔT/L; with a source, the reactions
 sum to −q·V and their z-moment shows the load is consistent, not lumped; with k₁ in the lower layer of cells
 and k₂ in the upper, the shared face sits at (k₁T₀ + k₂T₁)/(k₁ + k₂). `tests/mms_thermal.rs` (O1 of
