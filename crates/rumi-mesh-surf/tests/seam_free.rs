@@ -544,7 +544,9 @@ fn boss_meshes() {
 /// - Cone: the frustum between the rims, `pi (r1 + r2) s`, `s` the slant between them (an apex cone's apex rim has
 ///   `r = 0`). The radius is the smaller rim radius: the bound grows as the radius falls, so it is the
 ///   conservative one, and it is 0 (the capped bound) for an apex cone.
-/// - Sphere: Archimedes' zone, `2 pi R |h1 - h2|`, heights from the centre. The radius is `R`.
+/// - Sphere: Archimedes' zone, `2 pi R |h1 - h2|`, heights from the centre. The radius is the smaller of `R` and
+///   the smallest rim radius above 0, as the cone's: a small cap's deficit is its rim polygon's, on a circle of
+///   radius `R cos lat0` (`11-quirks.md`), not the facet tilt at `R`.
 /// - Torus: `2 pi r (R (v2 - v1) + r (sin v2 - sin v1))` over the tube-angle arc between the rims, `v = atan2(h,
 ///   rho - R)`, the arc shorter than a half turn (a fillet's). The radius is the minor radius `r`, the smaller
 ///   principal radius (every torus here has `R >= r`).
@@ -613,7 +615,13 @@ fn closed_form(b: &Brep, f: FaceId) -> Result<(f64, Length), String> {
             PI * (r1 + r2) * (r1 - r2).hypot(h1 - h2),
             Length::new(r1.min(r2)),
         ),
-        Analytic::Sphere { radius, .. } => (TAU * radius.value() * (h1 - h2).abs(), *radius),
+        Analytic::Sphere { radius, .. } => {
+            let rim = [r1, r2]
+                .into_iter()
+                .filter(|&r| r > 0.0)
+                .fold(radius.value(), f64::min);
+            (TAU * radius.value() * (h1 - h2).abs(), Length::new(rim))
+        }
         Analytic::Torus { major, minor, .. } => {
             let (big, r) = (major.value(), minor.value());
             let (v1, v2) = (h1.atan2(r1 - big), (h2).atan2(r2 - big));

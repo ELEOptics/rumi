@@ -871,6 +871,52 @@ mod tests {
     }
 
     #[test]
+    fn a_small_sphere_cap_meets_the_rim_radius_bound() {
+        // oracle: closed form. The cap above latitude lat0 of the sphere r 10, meshed at the default chord: area
+        // 2 pi R^2 (1 - sin lat0) within max(MESH_OCCT_REL, mesh_area_rel(R cos lat0)), the rim polygon's radius
+        // (CR #2957), not R's: the rim's circle is the smaller one, so the bound is the looser.
+        for deg in [80.0f64, 85.0, 88.0] {
+            let lat0 = deg.to_radians();
+            let (brep, f, vs) = seam_free_cap(lat0);
+            let p = Params::default();
+            let mut cache = EdgeCache::new(&brep, vs, &p);
+            let tris = crate::face::triangulate(&brep, f, &mut cache, &p).unwrap();
+            let pos = cache.positions();
+            let area: f64 = tris
+                .iter()
+                .map(|t| {
+                    let [a, b, c] = t.map(|i| pos[i]);
+                    let d = |p: Point3, q: Point3| {
+                        [
+                            q.x.value() - p.x.value(),
+                            q.y.value() - p.y.value(),
+                            q.z.value() - p.z.value(),
+                        ]
+                    };
+                    let (u, v) = (d(a, b), d(a, c));
+                    let n = [
+                        u[1] * v[2] - u[2] * v[1],
+                        u[2] * v[0] - u[0] * v[2],
+                        u[0] * v[1] - u[1] * v[0],
+                    ];
+                    0.5 * (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt()
+                })
+                .sum();
+            let exact = TAU * R * R * (1.0 - lat0.sin());
+            let bound = rumi_core::tolerance::MESH_OCCT_REL.ratio().value().max(
+                rumi_core::tolerance::mesh_area_rel(Length::new(R * lat0.cos()))
+                    .ratio()
+                    .value(),
+            );
+            assert!(
+                (area - exact).abs() <= bound * exact,
+                "lat {deg}: area {area} vs {exact}, rel {} over bound {bound}",
+                (area - exact).abs() / exact
+            );
+        }
+    }
+
+    #[test]
     fn a_lifted_chart_point_is_within_coincident_of_its_chart_point() {
         // oracle: closed form. On the sphere r 10 about the origin with the chart at the pole (0, 0, 10) and
         // n = +Z, the chart point (x, y) lifts to z = sqrt(100 - x^2 - y^2); the lift's chart point is (x, y).

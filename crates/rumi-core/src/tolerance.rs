@@ -202,8 +202,8 @@ pub const MESH_ANGLE: AngTol = AngTol(0.3);
 /// exceeds it, that is a finding, not a reason to widen it. Used by tests only.
 pub const MESH_OCCT_REL: RelTol = RelTol(Ratio::new(5e-3));
 
-/// A meshed curved face's area against its closed form, for a face of radius `radius` (CR #2952): `|mesh - closed
-/// form| <= mesh_area_rel(radius) * closed form`. Dimensionless, a relative bound that grows as the face shrinks.
+/// A meshed curved face's area against its closed form, for `radius`, the smallest of the face's and its
+/// boundary's curvature radii (CR #2952, #2957): `|mesh - closed form| <= mesh_area_rel(radius) * closed form`. Dimensionless, a relative bound that grows as the face shrinks.
 /// Derived from the surface mesher's rules, never from a measured deficit. A facet is inscribed, so the
 /// surface normal differs from the facet's by at most the angle `theta` between the normals at two corners, and
 /// the facet's area is at least `cos(theta)` of the surface patch's: the relative deficit is at most
@@ -211,7 +211,10 @@ pub const MESH_OCCT_REL: RelTol = RelTol(Ratio::new(5e-3));
 /// of sag s on radius R), and `MESH_ANGLE` caps it, so the bound is `1 - cos(min(sqrt(8 s / R), MESH_ANGLE))`, about
 /// `4 s / R`: 4e-3 at R = 10 mm, under `MESH_OCCT_REL` (whose derivation assumes R >= 10 mm, so there this is
 /// no looser), and 0.045 from R = 0.9 mm down, where the angle binds. A non-positive or NaN radius gets the
-/// capped value. Used by tests only.
+/// capped value. The boundary counts because a face's boundary edge is meshed as a polygon: a rim of radius `r` is
+/// a polygon within `MESH_CHORD` (s) of its circle, whose area falls short of the disc's by a relative
+/// 4 s / (3 r), under the same `1 - cos(theta)` at `r`, so a small cap's deficit is the rim's term at `r = R cos lat0`,
+/// not the facet's at `R`; the face's bound takes the smaller radius. Used by tests only.
 pub fn mesh_area_rel(radius: Length) -> RelTol {
     let r = radius.value();
     let sag_angle = if r > 0.0 {
