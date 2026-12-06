@@ -259,3 +259,5 @@ Demo: the two `seam_free` commands of M1, now printing 0 seam trims on every ana
 - 2026-12-06 CR #2959 (user, #2963): accept
 - 2026-12-06 headless: CRs #2957 and #2959 accepted on #2962 and #2963 become #2965 (a sphere cap's area bound from its rim radius) and #2966 (spec E3-06's Kept list and `classify` line) in M2 (row: milestone scope within the plan, from the user's answer).
 - 2026-12-06 headless: review M2 round 3 (code-reviewer): 0 blocking, nothing pulled in; backlog #2967 (a test bound, ADR) and #2968 (a `rumi-core::tolerance` doc line, Core) left as plain issues; no CI checks on the head; M2 ticked (row: Split, CR triage, commit order, wave dispatch).
+- 2026-12-06 #2969 (user): continue name the sphere-zone exception in row AI
+- 2026-12-06 course check M2 triggered (user, #2969): continue name the sphere-zone exception in row AI. Deferred to M2's end, carrying the demo: M2 accepted as built, and ADR-0042 with it (O7); the note, naming the sphere-zone exception (#2945, backlog #2947) in row AI, is done at Plan end with the roadmap row.

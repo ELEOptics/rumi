@@ -1,6 +1,6 @@
 # ADR-0042: The import takes topology from the file, keeps analytic surfaces in their own parameters, and measures gaps instead of refusing on them
 
-Status: proposed
+Status: accepted 2026-12-06 (user, #2969: M2's demo of plan #2664)
 Date: 2026-11-11
 
 No plan yet: drafted at the user's request after a review of the roadmap's reader rows (Y, Z, AA, AC) on 2026-11-11.
@@ -662,6 +662,9 @@ need the splits, so O7's "seam rules gone" means the seam trims and the synthesi
 names every test the row changed or removed. What the row learned beyond the spike is in `11-quirks.md` (2026-12-05,
 #2689).
 
+**Accepted as built 2026-12-06 (user):** `continue` on [#2969], M2's demo and course check, with the sphere-zone
+exception above to be named in roadmap row AI.
+
 ### Reading per part
 
 | Part | What the numbers support | What they do not |
@@ -721,3 +724,4 @@ nothing moved, against the bar of 29 (90%); the reader alone reaches at most 26 
 [af-readme]: https://github.com/ELEOptics/rumi/blob/22716e7b9382727e0ddff7dec14a9e8935f040e9/agent_docs/plans/2063-seam-free-mesh-spike/README.md
 [#2664]: https://github.com/ELEOptics/rumi/issues/2664
 [#2796]: https://github.com/ELEOptics/rumi/issues/2796
+[#2969]: https://github.com/ELEOptics/rumi/issues/2969
