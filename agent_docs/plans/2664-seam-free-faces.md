@@ -133,7 +133,7 @@ reference, and `cut_hole` watertight; renders of the Cooke barrel and `cut_hole`
 | #2679 | `fixtures/step/cut_hole.py` writes `cut_hole.step` (a radial hole over the seam, and the same hole clear of it) with its oracle and mass records; one `BASE_RESIDUAL` row per solid | a Gmsh `occ` script as the other fixtures because OCCT then splits the seam and the hole's edges itself; considered hand-written STEP, which has no OCCT record. After the reader because the read-all tests pick the file up | `fixtures/step/cut_hole.*`, `fixtures/README.md`, `crates/rumi-step/tests/curve_free.rs` | `no_mass_residual_rises`, `a_hole_across_the_cut_is_meshed` (run ignored) | #2678, #2819 |
 | #2680 | Unskip M1's acceptance tests; `check-immutable.sh`'s hits compared with the ADR | forced (`workflow.md`, TDD) | the two `seam_free.rs` | all green | all above |
 
-### M2: cones, tori and poles; the seam rules gone GitHub: `P2664 M2: Seam-free cones, tori and poles`
+### M2: cones, tori and poles; the seam rules gone ✅ done 2026-12-06 GitHub: `P2664 M2: Seam-free cones, tori and poles`
 
 Demo: the two `seam_free` commands of M1, now printing 0 seam trims on every analytic face and `boss_meshes ... ok`; a render of
 `boss.step`; `awk` over `topology.rs` for E3-06's gone list, printing nothing; the scoreboard, 32 of 32; ADR-0042. Proves: O1 to O5, O7.
@@ -258,3 +258,4 @@ Demo: the two `seam_free` commands of M1, now printing 0 seam trims on every ana
 - 2026-12-06 CR #2957 (user, #2962): accept
 - 2026-12-06 CR #2959 (user, #2963): accept
 - 2026-12-06 headless: CRs #2957 and #2959 accepted on #2962 and #2963 become #2965 (a sphere cap's area bound from its rim radius) and #2966 (spec E3-06's Kept list and `classify` line) in M2 (row: milestone scope within the plan, from the user's answer).
+- 2026-12-06 headless: review M2 round 3 (code-reviewer): 0 blocking, nothing pulled in; backlog #2967 (a test bound, ADR) and #2968 (a `rumi-core::tolerance` doc line, Core) left as plain issues; no CI checks on the head; M2 ticked (row: Split, CR triage, commit order, wave dispatch).
