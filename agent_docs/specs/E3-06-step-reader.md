@@ -225,9 +225,9 @@ reversed `FACE_BOUND`s (empty for a consistent shell).
 
 ### Poles, seams, the whole sphere
 
-*Plan [#2664] replaces the seam rules of this section, for a face of a cylinder, cone, sphere or torus, with "Seam-free analytic faces" below: the
-bullets "Seam side", "The whole sphere", "The seamless periodic face" (both paragraphs), "The seamless band" (on an analytic
-surface), "Import tolerance"'s seam synthesis and "Periodic B-spline rims" describe today's reader until the plan's items land and
+*Plan [#2664] replaced the seam rules of this section, for a face of a cylinder, cone, sphere or torus, with "Seam-free analytic faces"
+above: its items 5 and 7 replace the old seam bullets (the apex cone's seam, "The whole sphere" and its four trims), which are struck. The
+bullets "Seam side", "The seamless periodic face", "The seamless band", "Import tolerance"'s seam synthesis and "Periodic B-spline rims"
 stay as written for a B-spline face ("A band whose rims' vertices are off...", "The closed B-spline face"). The pole, apex-cone and
 cap-pole rules above stay: they insert the `Singular` trim.*
 
@@ -266,9 +266,8 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   -2.9e-11 mm) is read as 0, and any other non-positive radius stays `BadParameter`. The surface is an analytic
   `Surface::cone` reframed at its apex by `frame_along_axis`, its apex row `v = 0` from `Surface::poles`, not the NURBS
   cone from the ruled patch; the apex row collapses, so the pole
-  rule above inserts the `Singular` trim, and a `VERTEX_LOOP` at the apex is expanded as the whole sphere's is: the
-  vertex, one generator seam from the apex to the rim, and a loop of seam, apex `Singular`, seam reversed, beside the
-  rim bound. A cone whose bound is a `VERTEX_LOOP` away from the apex, or a `VERTEX_LOOP` that is the face's lone
+  rule above inserts the `Singular` trim, and a `VERTEX_LOOP` at the apex is the apex's pole loop, one `Singular` trim
+  turning against the rim (item 7 of "Seam-free analytic faces"; no seam edge is invented). A cone whose bound is a `VERTEX_LOOP` away from the apex, or a `VERTEX_LOOP` that is the face's lone
   bound, is `Unsupported`. A partial-turn face bounded by two generators that meet at the apex vertex (CTC 2 e2, face
   #2513) reads through the pole-sample rule of "A cylinder, cone, sphere or torus: the lifted kind": each generator's apex sample takes the apex `v` and
   the `u` of its neighbour, so the generator is a straight pcurve of constant `u`.
@@ -284,10 +283,7 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   continuity gives it; the first trim of a loop that has only seams and poles takes `u_last` when its travel
   increases v XOR `face.reversed`, else `u_first` (the CCW rule above).
 - The whole sphere. A `FACE_BOUND` whose loop is a `VERTEX_LOOP` on a `SPHERICAL_SURFACE` with the vertex at a pole is
-  the whole sphere, on `Surface::sphere`, its seam a lifted pcurve of the meridian (the sphere's segment fit is gone, [#2189]). The reader makes the other pole's vertex, one seam `Edge` from the south to the north pole along
-  the meridian at the frame's X axis (a `circle_arc_3d` half circle), and one loop of four trims: the seam up at
-  `u_last`, the north pole `Singular`, the seam down at `u_first` (reversed), the south pole `Singular`. V 2, E 1,
-  F 1, L 1: 2 - 1 + 1 - 0 = 2. A `VERTEX_LOOP` anywhere else is `Unsupported`.
+  the whole sphere, on `Surface::sphere`: two pole loops, no seam edge and no meridian (item 7 of "Seam-free analytic faces"). A `VERTEX_LOOP` anywhere else is `Unsupported`.
 - The seamless periodic face. A `CYLINDRICAL_SURFACE` (and a `CONICAL_SURFACE`) face whose bounds are two closed
   circles, each one `EDGE_CURVE` from a vertex to itself, and no seam edge is the form OCCT exports for a cylinder
   (the Cooke's lenses). The reader invents the seam the export omits, as for the sphere: one `LINE` `Edge` along the
@@ -324,8 +320,7 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   tolerance, or where rim b does not cross the iso-line: `Unsupported` with the `id` of the surface. The quadric
   caller (the Cooke's rims) keeps its rule: rims starting at an end of the closed direction and a line or arc seam.
 - Import tolerance, not `COINCIDENT` (amendment 1 of [#943]). Seam synthesis (both faces above) and `classify` (which
-  `synthesised_off_analytic` calls, on a cylinder, cone, sphere or torus alike, to decide whether a rim of a loop of
-  two whole rims and two synthesised seams is a plain circle of constant height) compare vertices and an edge's
+  `pair_rims` calls to decide whether a rim is a plain circle of constant height) compare vertices and an edge's
   distance from its surface against the import tolerance `tolerance`
   (default `IMPORT_BOOLEAN`), not `COINCIDENT`. A CAD kernel's edges lie off their surfaces by its own healing
   tolerance, not by 1e-6 mm: the Cooke's edges lie up to 0.7 um off their cylinders, and Lens 2's circle vertices
@@ -401,9 +396,7 @@ round has no edge where it closes; the reader gives it none. The seam of a B-spl
 STEP pcurves are not read: OCCT writes them in the angle parametrisation of its analytic surfaces, which is not the
 knot parametrisation of the `rumi-nurbs` patches (a rational quadratic arc is not uniform in angle), and the Cooke
 has none. Plan [#2278] (spike [#2279]) takes the fit off an analytic face: a trim is computed from its edge, never
-fitted to samples of it, with one exception: on a cone, sphere or torus face, a loop of two whole rims, at least one
-off-circle (`synthesised_off_analytic`), and synthesised seams is fitted by `closed_seam_trims`, both rims and the
-seams, as ADR-0042's part 2 and `crates/rumi-step/README.md` say; a cylinder's such loop is lifted. Three paths, by
+fitted to samples of it. Three paths, by
 the face's surface:
 
 **A cylinder, cone, sphere or torus: the lifted kind** (E1-06's `Curve2D` row). A non-`Singular` trim is
@@ -482,7 +475,7 @@ refuse, is the whole mechanism there, and it is not claimed to catch every swap.
 Kept (the spike's call counts: every read still reaches them): the pole-row trims (`insert_pole_trims`, now from
 `Surface::poles()`), the period cut's anchor `u0`, the seam rules (`set_tube_cut`, `synthesise_seam`,
 `synthesise_closed_seam`, `plan_split`, `apex_rim_split`, `band_seam`, `closed_seam_trims`,
-`synthesised_off_analytic`), `plane_trims`, and `classify` as `synthesised_off_analytic` reaches it. `fit_from`,
+`synthesised_off_analytic`), `plane_trims`, and `classify`. `fit_from`,
 `invert_samples`, `interpolate`, `snap_into`, `unwrap_near` and `grid_guess_off_poles` stay for B-spline faces, seams
 and plane trims that need them.
 
@@ -504,9 +497,9 @@ Gone, listed literally (the spike's call counts at the base: 5,043; 1,166; 96; 7
   torus and sphere are lifted (#2293) and every listed rule is gone (#2295).
 
 **Plan [#2664]: gone and kept in `topology.rs`.** Gone, with their inline tests: `synthesise_seam`,
-`synthesised_off_analytic`, `classify` (its one caller is `synthesised_off_analytic`) and the analytic path of `closed_seam_trims` (the
+`synthesised_off_analytic` and the analytic path of `closed_seam_trims` (the
 call under `synthesised_off_analytic`; its B-spline call, `synthesise_closed_seam`'s, stays). `whole_sphere` stays and builds no seam.
-Kept for B-spline faces: `synthesise_closed_seam`, `band_seam`, `plan_band_split`, `closed_seam_trims`' B-spline path, `set_tube_cut`
+`classify` stays: `pair_rims` calls it. Kept for B-spline faces: `synthesise_closed_seam`, `band_seam`, `plan_band_split`, `closed_seam_trims`' B-spline path, `set_tube_cut`
 (box placement), `insert_pole_trims`, `plane_trims`, `split_at` and `expand_splits` (the B-spline split's).
 Nothing more is gone: `plan_split` stays and with it `hemisphere_split`, `apex_rim_split`, `split_holes`, `two_circles`,
 `band_beside_circle` and `seam_point` (each is reached from `plan_split`); `seam_point` no longer refuses (item 8).
