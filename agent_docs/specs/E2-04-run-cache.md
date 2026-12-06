@@ -89,6 +89,9 @@ mtimes are the same before and after. Any other state is a miss.
    - any other run is there (another build, incomplete, or pre-AM): `rename` it to `<root>/<id>.old-<pid>-<n>`,
      rename this copy into place, delete the old. Nothing is deleted in place, so a reader of the old run keeps
      its files until it closes them.
+     If the second rename fails, rename the old run back to `<root>/<id>`; if that rename fails too (another
+     job's run is there, or any other error), delete the old run; then the winner rule applies: a complete run
+     of this build at `<root>/<id>` is returned, otherwise `finish` returns the error. No `<id>.old-*` is left.
    `finish` returns the `Run` with `dir` `<root>/<id>`.
 6. A run never `finish`ed (a failed tool) leaves `<id>.tmp-*` and is never visible as `<root>/<id>`: a failed or
    `invalid_mesh` miss is rebuilt on the next call. Cleaning leftover `.tmp-*` and `.old-*` is the caller's
@@ -113,7 +116,10 @@ Assumptions; measured in #2800; over either, a CR).
   temporary index); `rumi-jobs` `tests/cache.rs`: `a_finished_run_of_this_build_is_a_hit_and_unchanged`,
   `a_run_of_another_build_is_rebuilt`, `a_run_with_no_outputs_is_rebuilt`, `a_hit_whose_file_changed_is_rebuilt`,
   `an_unfinished_run_is_not_visible`, `a_changed_upstream_output_is_stale`, `a_hit_whose_upstream_changed_is_rebuilt`,
-  `start_on_a_changed_upstream_is_stale`.
+  `start_on_a_changed_upstream_is_stale`; `rumi-jobs` `src/lib.rs` `tests`:
+  `a_failed_second_rename_leaves_no_old_run` (another job publishes a complete run of this build between the two
+  renames: `finish` returns that run, no `.old-*`), `a_lone_failed_second_rename_restores_the_old_run` (nothing
+  published: `finish` errs, `<id>` holds the earlier run byte for byte, no `.old-*`).
 - Property: the run directory's bytes and mtimes are equal before and after a hit.
 - Metamorphic: a run built, then `build` edited in its manifest, is rebuilt with the same id.
 - Oracle: this spec (the hit rule; `git` for the build).
