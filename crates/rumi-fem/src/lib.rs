@@ -11,6 +11,9 @@ use rumi_core::{HeatFlow, HeatTransferCoeff, Temperature};
 
 mod assemble;
 mod elastic;
+// Unused until the conduction and elastic items assemble hexes (plan #2980, M1).
+#[allow(dead_code)]
+mod hex8;
 mod stress;
 mod tet10;
 mod tet4;
