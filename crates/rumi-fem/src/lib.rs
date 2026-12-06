@@ -17,6 +17,9 @@ mod hex8;
 mod stress;
 mod tet10;
 mod tet4;
+// Unused until the conduction and elastic items assemble wedges (plan #2980, M1).
+#[allow(dead_code)]
+mod wedge6;
 
 #[cfg(test)]
 #[path = "../tests/tolerances.rs"]
