@@ -17,7 +17,7 @@ use std::f64::consts::PI;
 use common::Xyz;
 use rumi_core::{Conductivity, HeatGeneration, Temperature};
 use rumi_fem::solve_conduction;
-use rumi_mesh::VolumeMesh;
+use rumi_mesh::{VolumeMesh, write_vtk};
 
 /// The box, in mm.
 const SIZE_MM: Xyz = [10.0, 10.0, 20.0];
@@ -101,8 +101,17 @@ fn assert_patch(mesh: &VolumeMesh, what: &str) {
     );
 }
 
+/// Write `mesh` with `t` to `target/hex/<name>` (the demo's ParaView files).
+fn write_demo_vtk(mesh: &VolumeMesh, t: &[Temperature], name: &str) {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/hex");
+    std::fs::create_dir_all(&dir).expect("create target/hex");
+    let text = write_vtk(mesh, Some(t), None);
+    assert!(text.contains("CELL_TYPES"), "{name}: no cells written");
+    std::fs::write(dir.join(name), text).expect("write vtk");
+}
+
 /// Solve the MMS on four meshes from `build` and assert every halving's observed orders.
-fn assert_orders(build: impl Fn([usize; 3]) -> VolumeMesh, what: &str) {
+fn assert_orders(build: impl Fn([usize; 3]) -> VolumeMesh, what: &str, vtk: &str) {
     let mut results = Vec::new();
     for level in 0..=HALVINGS {
         let cells = COARSE.map(|c| c << level);
@@ -116,6 +125,9 @@ fn assert_orders(build: impl Fn([usize; 3]) -> VolumeMesh, what: &str) {
             e.h1
         );
         results.push(e);
+        if level == HALVINGS {
+            write_demo_vtk(&mesh, &t, vtk);
+        }
     }
     for (level, pair) in results.windows(2).enumerate() {
         let l2 = hex::order_per_halving(pair[0].l2, pair[1].l2);
@@ -133,7 +145,6 @@ fn assert_orders(build: impl Fn([usize; 3]) -> VolumeMesh, what: &str) {
 }
 
 #[test]
-#[ignore = "#2986: conduction assembles hexes and wedges only after #2989"]
 fn patch_brick() {
     assert_patch(&hex::brick([2, 2, 2], SIZE_MM, None), "regular brick");
     assert_patch(
@@ -143,7 +154,6 @@ fn patch_brick() {
 }
 
 #[test]
-#[ignore = "#2986: conduction assembles hexes and wedges only after #2989"]
 fn patch_wedge_column() {
     assert_patch(
         &hex::wedge_column([2, 2, 2], SIZE_MM, None),
@@ -156,16 +166,19 @@ fn patch_wedge_column() {
 }
 
 #[test]
-#[ignore = "#2986: conduction assembles hexes and wedges only after #2989"]
 fn mms_brick() {
-    assert_orders(|cells| hex::brick(cells, SIZE_MM, None), "brick");
+    assert_orders(
+        |cells| hex::brick(cells, SIZE_MM, None),
+        "brick",
+        "brick.vtk",
+    );
 }
 
 #[test]
-#[ignore = "#2986: conduction assembles hexes and wedges only after #2989"]
 fn mms_wedge_column() {
     assert_orders(
         |cells| hex::wedge_column(cells, SIZE_MM, None),
         "wedge column",
+        "wedge_column.vtk",
     );
 }
