@@ -162,6 +162,8 @@ Demo: the two `seam_free` commands of M1, now printing 0 seam trims on every ana
 | #2955 | `rumi-core::tolerance` gains a size-dependent chord bound for a small face's area against its closed form, derived from `MESH_CHORD` and `MESH_ANGLE`; #2941 holds each face to the larger of it and `MESH_OCCT_REL` (CR #2952, the user on #2953) | a bound from the sag rule because O3 says "within the chord bound" and `MESH_OCCT_REL` is derived for R ≥ 10 mm; considered refining the mesher on small apex cones or excluding the six, which weakens O3 | `crates/rumi-core/src/tolerance.rs` | `tolerance::tests::<the bound's derivation>` | #2691 |
 | #2960 | The `Outer` loop rule tested on a reversed sphere and cap: same_sense `.F.`, the `Outer` loop turns `[-1, 0]` (review M2 r2, finding 4) | a fixture's text with same_sense `.F.` because no fixture has a reversed cap; considered a new fixture file, more to maintain | `crates/rumi-step/src/topology.rs` (tests) | `topology::tests::the_outer_loop_of_a_reversed_sphere_and_cap_turns_minus_one` | #2949 |
 | #2961 | Two `topology.rs` test comments say a cylinder reads with no seam edge, not a synthesised seam (CR #2958, review M2 r2) | comments only because the assertions already hold what is read; considered renaming the test, which needs an ADR | `crates/rumi-step/src/topology.rs` (two test comments) | none (comments) | #2948 |
+| #2965 | A sphere cap's area bound takes its rim radius: `closed_form`'s sphere arm gives `mesh_area_rel` the smallest rim radius above 0, and `mesh_area_rel`'s doc derives the boundary polygon's term (CR #2957, review M2 r2) | the rim radius because the cone arm already takes it and the rim polygon dominates a small cap's deficit; considered a separate cap bound in `rumi-core::tolerance`, a second constant for one derivation | `crates/rumi-mesh-surf/tests/seam_free.rs`, `crates/rumi-core/src/tolerance.rs` (doc), `crates/rumi-mesh-surf/src/chart.rs` (tests) | `chart::tests::a_small_sphere_cap_meets_the_rim_radius_bound` |  |
+| #2966 | Spec E3-06 stops naming `synthesise_seam` and `synthesised_off_analytic` as kept, and `classify`'s reason is `pair_rims` (CR #2959, review M2 r2) | strike and point to the #2664 paragraph because it already lists what is gone and kept; considered rewriting the Kept list in place, a duplicate of that paragraph | `agent_docs/specs/E3-06-step-reader.md` | none (docs) |  |
 
 ## Risks and spikes
 
@@ -253,3 +255,6 @@ Demo: the two `seam_free` commands of M1, now printing 0 seam trims on every ana
 - 2026-12-06 headless: backlog #2960 into M2 (row: milestone acceptance within the plan).
 - 2026-12-06 #2962 (user): accept
 - 2026-12-06 #2963 (user): accept
+- 2026-12-06 CR #2957 (user, #2962): accept
+- 2026-12-06 CR #2959 (user, #2963): accept
+- 2026-12-06 headless: CRs #2957 and #2959 accepted on #2962 and #2963 become #2965 (a sphere cap's area bound from its rim radius) and #2966 (spec E3-06's Kept list and `classify` line) in M2 (row: milestone scope within the plan, from the user's answer).
