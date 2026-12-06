@@ -3770,6 +3770,51 @@ mod tests {
     }
 
     #[test]
+    fn the_outer_loop_of_a_reversed_sphere_and_cap_turns_minus_one() {
+        // oracle: CONVENTIONS.md (:15-18) and spec E1-06 ("Which loop is `Outer`"): on a reversed face the loop
+        // that turns -1 is `Outer`; fixtures sphere.step and apex.step with each ADVANCED_FACE's same_sense set
+        // to `.F.` (no fixture has a reversed whole sphere or cap).
+        for stem in ["sphere", "apex"] {
+            let path = format!(
+                "{}/../../fixtures/step/{stem}.step",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let text = std::fs::read_to_string(path).unwrap();
+            let step = text.lines().map(|l| {
+                if l.contains("= ADVANCED_FACE(") {
+                    l.replace(",.T.);", ",.F.);")
+                } else {
+                    l.to_string()
+                }
+            });
+            let step = step.collect::<Vec<_>>().join("\n");
+            let m = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks)
+                .unwrap_or_else(|e| panic!("{stem}: {e}"));
+            let b = &m.solids[0].brep;
+            let mut seen = 0;
+            for f in b
+                .solid_ids()
+                .flat_map(|x| b.solid(x).shells.clone())
+                .flat_map(|sh| b.shell(sh).faces.clone())
+            {
+                let face = b.face(f);
+                if face.loops.len() != 2 {
+                    continue;
+                }
+                assert!(face.reversed, "{stem}: a face that is not reversed");
+                for &l in &face.loops {
+                    if b.loop_(l).kind == rumi_brep::LoopKind::Outer {
+                        seen += 1;
+                        let t = rumi_brep::query::turns(b, l).unwrap();
+                        assert_eq!(t, [-1, 0], "{stem}: the Outer loop's turns");
+                    }
+                }
+            }
+            assert_eq!(seen, 1, "{stem}: one two-loop face");
+        }
+    }
+
+    #[test]
     fn a_cap_has_a_rim_and_a_pole_loop() {
         // oracle: ADR-0057 section C and the plan's O1 (a full-turn analytic face reads with no seam); fixture
         // apex.step (cone of height 10, base radius 5, apex at the origin, its file holding a seam to the apex):
