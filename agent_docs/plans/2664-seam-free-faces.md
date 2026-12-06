@@ -1,6 +1,6 @@
 # Plan #2664: Seam-free faces
 
-Status: approved 2026-12-01
+Status: done 2026-12-06
 Branch: `plan/2664-seam-free-faces` PR: #2692 Depends on: plan #2278 (done) Roadmap: `agent_docs/roadmap.md`, row AI
 Course check: M1 — M1 takes the cylinder with no seam edge, and a hole across its cut, through every consumer (builder, checker, mass, query, default and sized mesher) and the reader; M2 repeats it at the poles and on the cone and torus. Switch signal: #2665's table finds a committed or fetched file whose counts break AF's count rule beyond Cooke solid 3's known +1; or `mass` returns `Failed` on a face of a committed or fetched file; or, after one CR on the cut, a full-turn cylinder of O3 fails `Check::SURFACE`; or M1 runs more than 64 items (four times its 16)
 
@@ -262,3 +262,7 @@ Demo: the two `seam_free` commands of M1, now printing 0 seam trims on every ana
 - 2026-12-06 #2969 (user): continue name the sphere-zone exception in row AI
 - 2026-12-06 course check M2 triggered (user, #2969): continue name the sphere-zone exception in row AI. Deferred to M2's end, carrying the demo: M2 accepted as built, and ADR-0042 with it (O7); the note, naming the sphere-zone exception (#2945, backlog #2947) in row AI, is done at Plan end with the roadmap row.
 - 2026-12-06 #2975 (user): merge. Plan end catch-up merged `origin/main` (633e0e14), keeping both sides of the two conflicts outside the plan: `agent_docs/knowledge/11-quirks.md` (main's three lines, then #2689's, in date order) and `zensical.toml` (ADR-0054 to 0056, then 0057).
+- 2026-12-06 headless: review M2 round 4 (code-reviewer) on the catch-up merge 633e0e14: 0 blocking, 1 backlog #2978. The merge also conflicted in `agent_docs/roadmap.md`, which the #2975 line leaves out: it was resolved with main's rows, and row AI keeps `#2664` and `active` (closes #2978). No CI checks on the head (row: milestone acceptance within the plan).
+- 2026-12-06 headless: `CLAUDE.md` commands re-verified: `scripts/check.sh` green on d62924ef; `scripts/setup.sh`, `scripts/push.sh`, `tools/oracle-gmsh/README.md`, `tools/oracle-onshape/mass.py` and `docs/agent-guide.md` exist; `rumi tools` lists the tools.
+- 2026-12-06 headless: Status done; roadmap row AI done 2026-12-06, its exit naming the sphere-zone exception (#2945, backlog #2947) as the user's note on #2969 asked.
+- 2026-12-06 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
