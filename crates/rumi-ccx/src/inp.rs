@@ -367,6 +367,7 @@ mod tests {
             boundary: BTreeMap::new(),
             tet_mids: vec![[4, 5, 6, 7, 8, 9]],
             boundary_mids: BTreeMap::new(),
+            ..Default::default()
         }
     }
 
