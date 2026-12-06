@@ -230,3 +230,4 @@ Demo: the two `seam_free` commands of M1, now printing 0 seam trims on every ana
 - 2026-12-05 #2943 (user): accept
 - 2026-12-05 #2944 (user): accept
 - 2026-12-05 #2945 (user): accept
+- 2026-12-05 #2946 (user): accept
