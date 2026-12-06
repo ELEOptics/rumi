@@ -1,9 +1,9 @@
-//! Legacy VTK ASCII writer (`UNSTRUCTURED_GRID`) for a Tet4 or Tet10 mesh with nodal result fields.
+//! Legacy VTK ASCII writer (`UNSTRUCTURED_GRID`) for a Tet4, Tet10, Hex8 or Wedge6 mesh with nodal result fields.
 //!
 //! Tet4 is written as `VTK_TETRA` (10) with the node order unchanged (`CONVENTIONS.md`, Meshes). A Tet10 is
 //! written as its corner `VTK_TETRA` cells, its mid-edge nodes as points only (plan #472 Non-goals).
 //! [`write_vtk`] writes point data: scalar `T_K` and vector `u_mm`, each when given. [`write_vtk_cells`]
-//! writes the same geometry with `CELL_DATA`: named per-tet scalars, each a `SCALARS <name> double 1` block.
+//! writes the same geometry with `CELL_DATA`: named per-cell scalars, each a `SCALARS <name> double 1` block.
 
 use rumi_core::{Length, Point3, Ratio, Temperature};
 
@@ -40,23 +40,28 @@ pub fn write_vtk(
     s
 }
 
-/// Legacy VTK text of `mesh` with a `CELL_DATA` block of named per-tet scalars, one `SCALARS` block per
+/// Legacy VTK text of `mesh` with a `CELL_DATA` block of named per-cell scalars, one `SCALARS` block per
 /// `(name, values)` in order. Values are dimensionless ([`Ratio`]); an angle goes in rad and its name says
 /// so (`min_dihedral_rad`). No `CELL_DATA` block when `cells` is empty. Panics when a field's length is not
-/// the tet count, or a field name is empty or contains whitespace (the file would not parse).
+/// the cell count (tets, hexes, wedges), or a field name is empty or contains whitespace (the file would not parse).
 pub fn write_vtk_cells(mesh: &VolumeMesh, cells: &[(&str, &[Ratio])]) -> String {
     use std::fmt::Write;
     let mut s = geometry(mesh);
     if cells.is_empty() {
         return s;
     }
-    let _ = writeln!(s, "CELL_DATA {}", mesh.tets.len());
+    let ncells = mesh.tets.len() + mesh.hexes.len() + mesh.wedges.len();
+    let _ = writeln!(s, "CELL_DATA {ncells}");
     for (name, values) in cells {
         assert!(
             !name.is_empty() && !name.contains(char::is_whitespace),
             "field name {name:?} must be non-empty with no whitespace"
         );
-        assert_eq!(values.len(), mesh.tets.len(), "one {name} per tet");
+        if mesh.hexes.is_empty() && mesh.wedges.is_empty() {
+            assert_eq!(values.len(), mesh.tets.len(), "one {name} per tet");
+        } else {
+            assert_eq!(values.len(), ncells, "one {name} per cell");
+        }
         let _ = writeln!(s, "SCALARS {name} double 1\nLOOKUP_TABLE default");
         for v in *values {
             let _ = writeln!(s, "{}", v.value());
@@ -209,14 +214,26 @@ fn geometry(mesh: &VolumeMesh) -> String {
     for p in &mesh.nodes {
         let _ = writeln!(s, "{} {} {}", p.x.value(), p.y.value(), p.z.value());
     }
-    let cells = mesh.tets.len();
-    let _ = writeln!(s, "CELLS {cells} {}", 5 * cells);
+    let (t, h, w) = (mesh.tets.len(), mesh.hexes.len(), mesh.wedges.len());
+    let _ = writeln!(s, "CELLS {} {}", t + h + w, 5 * t + 9 * h + 7 * w);
     for [a, b, c, d] in &mesh.tets {
         let _ = writeln!(s, "4 {a} {b} {c} {d}");
     }
-    let _ = writeln!(s, "CELL_TYPES {cells}");
-    s.push_str(&"10\n".repeat(cells));
+    for c in &mesh.hexes {
+        let _ = writeln!(s, "8 {}", join(c));
+    }
+    for c in &mesh.wedges {
+        let _ = writeln!(s, "6 {}", join(c));
+    }
+    let _ = writeln!(s, "CELL_TYPES {}", t + h + w);
+    s.push_str(&"10\n".repeat(t));
+    s.push_str(&"12\n".repeat(h));
+    s.push_str(&"13\n".repeat(w));
     s
+}
+
+fn join(c: &[usize]) -> String {
+    c.iter().map(usize::to_string).collect::<Vec<_>>().join(" ")
 }
 
 #[cfg(test)]
