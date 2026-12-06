@@ -1,15 +1,15 @@
 # rumi-fem
 
 In-house Tet4 finite elements (ADR-0006), plus Tet10 for elasticity (plan #472, ADR-0024). Steady conduction
-and linear elasticity with thermal strain; conduction is Tet4 only: on a Tet10 mesh (`tet_mids` non-empty) it
+and linear elasticity with thermal strain; conduction is Tet4, Hex8 and Wedge6 (plan #2980, ADR-0058; elasticity on hexes and wedges follows in M2): on a Tet10 mesh (`tet_mids` non-empty) it
 solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its edge's two corners, and
 `reaction` and `convective` stay on corners.
 
 ## Key types
 - `solve_conduction(mesh, k, source, fixed) -> Result<Conduction, Error>`: assembles `k ∫ ∇N_i·∇N_j` on a
-  `rumi_mesh::VolumeMesh` with `k: &[Conductivity]` one per tet (indexed like `mesh.tets`, constant in each
-  tet; coordinates converted mm → m, so `k` is in W/(m·K)) and the consistent load
-  `∫ N_i q dV` of the per-node `source` (`HeatGeneration`, W/m³, linear per tet), eliminates the fixed
+  `rumi_mesh::VolumeMesh` with `k: &[Conductivity]` one per cell (ADR-0058's order: `mesh.tets`, then `hexes`, then `wedges`; constant in each
+  cell; coordinates converted mm → m, so `k` is in W/(m·K)) and the consistent load
+  `∫ N_i q dV` of the per-node `source` (`HeatGeneration`, W/m³, linear per tet; by the cell's quadrature on a hex or wedge), eliminates the fixed
   nodes, and solves the free ones with `faer`'s sparse Cholesky.
 - `solve_conduction_with(mesh, k, source, fixed, convection: &[ConvectiveFace])`: the same with convective
   (Robin) faces. Each `ConvectiveFace { triangles, h: HeatTransferCoeff, t_inf }` adds, per triangle of
@@ -25,7 +25,7 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   triangles of `(f_h − H T)_n`, which sums to h·A·(T∞ − T̄) per triangle (T̄ its mean nodal T). A triangle
   in two faces receives both Robin terms.
 - `Error`: `NodeOutOfRange` (a fixed or convective-triangle node not in the mesh), `SourceLength` (a per-node input, `source`, `temperature`, `body_force` or `u`,
-  without one value per node, or `k`, `material`, `mesh.regions`, `sigma` or a non-empty `mesh.tet_mids` without one value per tet), `Singular` (a mesh part
+  without one value per node, or `k` (one per cell), `material`, `mesh.regions`, `sigma` or a non-empty `mesh.tet_mids` without one value per tet), `MidNodeInCell` (a hex or wedge corner that is a `tet_mids` node), `Singular` (a mesh part
   with no fixed temperature and no convective face, or displacement components that leave a rigid-body motion free; or a free
   node in no tet).
 - `ElasticMaterial { e: Stress, nu: Ratio, alpha: Cte }`: an isotropic thermo-elastic material.
