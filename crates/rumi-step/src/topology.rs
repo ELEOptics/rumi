@@ -3608,7 +3608,7 @@ mod tests {
     #[test]
     fn a_cooke_barrel_cylinder_face_is_lifted() {
         // oracle: fixture Cooke Triplet Barrel Demo.step: a cylinder face of two whole rims that are fitted
-        // B-splines (not circles) and a synthesised seam each end; its trims are the lifted kind like any
+        // B-splines (not circles), lifted with no seam edge; its trims are the lifted kind like any
         // cylinder's (spec E3-06, "Pcurves"; CR #2349).
         let path = format!(
             "{}/../../fixtures/step/Cooke Triplet Barrel Demo.step",
@@ -5109,8 +5109,8 @@ END-ISO-10303-21;
         // closed B-spline loops that bound no turn (cross holes). Here the 10 mm cylinder of the seamless
         // fixture, 5 mm tall, gets one such hole: the cubic interpolant of a radius-1 cross hole whose axis is -X at
         // z = 2.5 (x = -sqrt(100 - y^2), y = cos t, z = 2.5 + sin t, 24 steps, 3e-5 mm off the cylinder), a
-        // single closed edge, away from the seam at u = 0. The face reads: the two circles take the synthesised
-        // seam as in the fixture above, the hole stays a loop of its own.
+        // single closed edge, away from the seam at u = 0. The face reads: the two circles are lifted with no
+        // seam edge, as in the fixture above, and the hole stays a loop of its own.
         let hole = "#700 = CARTESIAN_POINT('',(-9.9498743710662,1,2.5));\n\
 #701 = CARTESIAN_POINT('',(-9.94967797706223,1.00054316255148,2.67467387294719));\n\
 #702 = CARTESIAN_POINT('',(-9.95745230990333,0.929604278161092,2.9359284345157));\n\
