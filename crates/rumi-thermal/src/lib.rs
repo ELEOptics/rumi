@@ -130,7 +130,8 @@ fn steady_run(
 /// The nodes `fixed` holds at a temperature: for each `(plane, t)`, every corner node of every boundary face
 /// tag whose nodes all lie in `plane`, by node id (a Tet10 mesh's mid-edge nodes take their edge's mean,
 /// ADR-0024). A plane with no such face, or a node given two temperatures, is `Error::Failed`
-/// (`face selection`). This is the selection the steady runs solve with.
+/// (`face selection`). A mesh with quad faces is `Error::NotImplemented` (row AX of plan 2980). This is the
+/// selection the steady runs solve with.
 pub fn fixed_nodes(
     mesh: &VolumeMesh,
     fixed: &[(FacePlane, Temperature)],
@@ -152,6 +153,12 @@ fn fixed_selection<'a>(
     fixed: &[(FacePlane, Temperature)],
 ) -> Result<(BTreeMap<usize, Temperature>, Vec<&'a str>), Error> {
     let failed = |what, detail: String| Error::Failed { what, detail };
+    if mesh.boundary_quads.values().any(|quads| !quads.is_empty()) {
+        // `tag_nodes` reads triangles only: a quad face would be silently left out of the selection.
+        return Err(Error::NotImplemented {
+            what: "fixed-temperature selection on quad faces (plan 2980, row AX)",
+        });
+    }
     let tag_nodes = tag_nodes(mesh);
 
     let mut fixed_t: BTreeMap<usize, Temperature> = BTreeMap::new();
@@ -429,6 +436,26 @@ mod tests {
             boundary,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn fixed_nodes_refuses_quad_faces() {
+        // oracle: property: a mesh with a quad face is refused, not given a partial node set from its triangles.
+        let mut mesh = cube();
+        mesh.boundary_quads
+            .insert("q:z0".to_string(), vec![[0, 1, 3, 2]]);
+        let fixed = [(
+            FacePlane {
+                axis: Axis::Z,
+                at: Length::new(0.0),
+            },
+            Temperature::new(300.0),
+        )];
+        let r = fixed_nodes(&mesh, &fixed);
+        assert!(
+            matches!(r, Err(Error::NotImplemented { what }) if what.contains("AX")),
+            "{r:?}"
+        );
     }
 
     #[test]
