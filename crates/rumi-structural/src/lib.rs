@@ -44,14 +44,9 @@ pub struct StaticInput<'a> {
 
 /// Each boundary tag's distinct nodes, mid-edge nodes of a Tet10 mesh included.
 fn tag_nodes(mesh: &VolumeMesh) -> BTreeMap<&str, BTreeSet<usize>> {
-    mesh.boundary
-        .keys()
-        .map(|tag| {
-            (
-                tag.as_str(),
-                mesh.face_nodes(tag, true).into_iter().collect(),
-            )
-        })
+    mesh.face_tags()
+        .into_iter()
+        .map(|tag| (tag, mesh.face_nodes(tag, true).into_iter().collect()))
         .collect()
 }
 
@@ -483,6 +478,41 @@ mod tests {
             (2, Axis::Z, zero),
             (4, Axis::X, zero),
         ];
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn rollers_select_quad_faces() {
+        // oracle: closed-form, ADR-0058: one hex's z = 0 face is a quad-only tag `bottom`; a z roller on
+        // z = 0 lists its four corners with axis z and value 0, as it would for a triangle face.
+        let p = |x, y, z| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        let mesh = VolumeMesh {
+            nodes: vec![
+                p(0.0, 0.0, 0.0),
+                p(1.0, 0.0, 0.0),
+                p(1.0, 1.0, 0.0),
+                p(0.0, 1.0, 0.0),
+                p(0.0, 0.0, 1.0),
+                p(1.0, 0.0, 1.0),
+                p(1.0, 1.0, 1.0),
+                p(0.0, 1.0, 1.0),
+            ],
+            hexes: vec![[0, 1, 2, 3, 4, 5, 6, 7]],
+            regions: vec!["metal".into()],
+            boundary_quads: BTreeMap::from([("bottom".to_string(), vec![[0, 3, 2, 1]])]),
+            ..Default::default()
+        };
+        let roller = FacePlane {
+            axis: Axis::Z,
+            at: Length::new(0.0),
+        };
+        let got = constraints(&mesh, &[(roller, Axis::Z)], &[]).unwrap();
+        let zero = Length::new(0.0);
+        let want: Vec<_> = (0..4).map(|n| (n, Axis::Z, zero)).collect();
         assert_eq!(got, want);
     }
 
