@@ -48,3 +48,16 @@ fn watches_refs_heads() {
     assert!(hit, "{want:?} is not watched in {output:?}");
     assert!(want.is_dir(), "{want:?} is not a directory");
 }
+
+/// oracle: url https://doc.rust-lang.org/cargo/reference/build-scripts.html#rerun-if-changed (a path named twice is redundant; one line ending in `refs/heads` is the branch directory).
+#[test]
+fn refs_heads_is_watched_once() {
+    let output = Path::new(env!("OUT_DIR")).parent().unwrap().join("output");
+    let text = std::fs::read_to_string(&output).unwrap();
+    let n = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("cargo:rerun-if-changed="))
+        .filter(|p| p.ends_with("refs/heads"))
+        .count();
+    assert_eq!(n, 1, "refs/heads watched {n} times in {output:?}");
+}
