@@ -199,8 +199,9 @@ impl Run {
     /// `root/<id>`. A run of another build, or an incomplete one, there is replaced by renaming, never
     /// deleted in place; a complete run of this build already there wins and this copy is dropped.
     ///
-    /// On any error the temporary directory is removed (a failed second rename can still leave an
-    /// `<id>.old-` directory: #2844).
+    /// On any error the temporary directory is removed. If the second rename fails, the replaced run is
+    /// renamed back to `<id>`; when that fails too (a complete run is already there: ENOTEMPTY) it is
+    /// removed, so no `<id>.old-` directory is left.
     pub fn finish(self) -> io::Result<Run> {
         let tmp = self.dir.clone();
         let result = self.publish();
@@ -236,7 +237,11 @@ impl Run {
                 if let Some(hook) = BETWEEN_RENAMES.with(|h| h.borrow_mut().take()) {
                     hook();
                 }
-                std::fs::rename(&self.dir, &target)?;
+                std::fs::rename(&self.dir, &target).inspect_err(|_| {
+                    if std::fs::rename(&old, &target).is_err() {
+                        let _ = std::fs::remove_dir_all(&old);
+                    }
+                })?;
                 let _ = std::fs::remove_dir_all(&old);
                 Ok(())
             })
@@ -526,5 +531,32 @@ mod tests {
             .filter(|n| n.contains(".old-"))
             .collect();
         assert!(left.is_empty(), "old runs left: {left:?}");
+    }
+
+    /// oracle: spec E2-04 step 5 (#2922): a second rename that fails with nothing at `<id>` restores the old run.
+    #[test]
+    fn a_lone_failed_second_rename_restores_the_old_run() {
+        let root = root("lone-second-rename");
+        let args = ("gmsh", "4.15.2", [("geo", b"box".as_slice())]);
+        let stale = Run::create(&root, args.0, args.1, &args.2, &[]).unwrap();
+        let before = std::fs::read(stale.dir.join("manifest.json")).unwrap();
+        let run = Run::start(&root, args.0, args.1, &args.2, &[]).unwrap();
+        let tmp = run.dir.clone();
+        BETWEEN_RENAMES.with(|h| {
+            *h.borrow_mut() = Some(Box::new(move || {
+                std::fs::remove_dir_all(&tmp).unwrap();
+            }));
+        });
+        assert!(run.finish().is_err());
+        assert_eq!(
+            std::fs::read(stale.dir.join("manifest.json")).unwrap(),
+            before
+        );
+        let left: Vec<_> = std::fs::read_dir(&root)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains(".old-") || n.contains(".tmp-"))
+            .collect();
+        assert!(left.is_empty(), "left: {left:?}");
     }
 }
