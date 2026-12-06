@@ -503,7 +503,6 @@ mod tests {
 
     /// oracle: spec E2-04 step 5 as amended (#2922): a failed second rename, lost to a complete run, leaves no old run.
     #[test]
-    #[ignore = "#2923: red until #2844 removes the old run after a failed second rename"]
     fn a_failed_second_rename_leaves_no_old_run() {
         let root = root("second-rename");
         let args = ("gmsh", "4.15.2", [("geo", b"box".as_slice())]);

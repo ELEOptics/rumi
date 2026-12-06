@@ -22,7 +22,6 @@ fn every_watched_path_exists() {
 
 /// oracle: url https://doc.rust-lang.org/cargo/reference/build-scripts.html#rerun-if-changed (a directory path is watched recursively, so a new branch ref reruns the script).
 #[test]
-#[ignore = "#2923: red until #2845 watches refs/heads"]
 fn watches_refs_heads() {
     let git_in = |dir: &str, args: &[&str]| {
         let out = std::process::Command::new("git")
