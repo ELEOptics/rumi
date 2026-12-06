@@ -1,8 +1,9 @@
 // oracle: property the topology of a closed band (two rims that turn opposite ways, no seam edge); reference OCCT `<stem>.oracle.json` (ADR-0004), the count rule of plan #2664 (`edges + turns = OCCT's edges - degenerate`)
-//! Plan #2664 M1 acceptance tests (O1 and O2 for cylinders), skipped until #2678 makes `read` give a full-turn
-//! cylinder face no seam edge. M2 adds the other analytic faces (`analytic_faces_read_with_no_seam_edge`).
+//! Plan #2664 M1 and M2 acceptance tests (O1 and O2): `cylinders_read_with_no_seam_edge` and `counts_follow_the_rule`
+//! for cylinders, and `analytic_faces_read_with_no_seam_edge` for the cones, spheres and tori. They run with no
+//! `--ignored`.
 //!
-//! Run them with `cargo test -p rumi-step --test seam_free -- --ignored --nocapture`.
+//! Run them with `cargo test -p rumi-step --test seam_free -- --nocapture`.
 
 use std::path::PathBuf;
 

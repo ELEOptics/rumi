@@ -1,9 +1,9 @@
-// oracle: reference cylinder-face areas of today's mesh, recorded (spike table of plan #2664, base cc6a3c00; the five NIST files that did not mesh there are recorded at 5f0dcc85, the head of #2786, a comment only); closed form 2 pi r h for the four of them that did not mesh at cc6a3c00; reference OCCT `cut_hole.mass.json` (ADR-0004); property `Check::SURFACE`
-//! Plan #2664 M1 acceptance tests (O3 for cylinders, O6), skipped until #2678 makes `read` give a full-turn
-//! cylinder face no seam edge and #2679 adds `fixtures/step/cut_hole.step`. M2 adds every other full-turn face and
-//! `boss_meshes` (#2064): `boss.step`'s band is left out of the table until then.
+// oracle: reference cylinder-face areas of today's mesh, recorded (spike table of plan #2664, base cc6a3c00; the five NIST files that did not mesh there are recorded at 5f0dcc85, the head of #2786, a comment only); closed form 2 pi r h for the four of them that did not mesh at cc6a3c00; reference OCCT `cut_hole.mass.json` (ADR-0004); closed forms for the other full-turn faces (`non_cylinder_full_turn_areas_match`, `boss_meshes`); property `Check::SURFACE`
+//! Plan #2664 M1 and M2 acceptance tests (O3 and O6): `seam_free_faces_mesh_watertight`, `a_hole_across_the_cut_is_meshed`
+//! and `nist_cylinder_areas_match_closed_form` for cylinders, `non_cylinder_full_turn_areas_match` for every other
+//! full-turn face, and `boss_meshes` (#2064). They run with no `--ignored`.
 //!
-//! Run them with `cargo test -p rumi-mesh-surf --test seam_free -- --ignored --nocapture`.
+//! Run them with `cargo test -p rumi-mesh-surf --test seam_free -- --nocapture`.
 
 use std::path::PathBuf;
 

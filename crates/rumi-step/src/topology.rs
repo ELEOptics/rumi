@@ -5702,8 +5702,9 @@ END-ISO-10303-21;
     #[test]
     fn seamless_cone_reads_with_no_seam() {
         // oracle: spec E3-06 as #929 amended it, "Poles, seams, the whole sphere"; fixture: the Cooke record's
-        // 3 faces and 3 edges per seamless periodic face. The frustum grows 1 mm in radius over 5 mm of
-        // height, so the semi-angle is atan(0.2).
+        // 3 faces and 3 edges per seamless periodic face, which ADR-0057 B lowers by the seam edge: the cone
+        // reads with no seam, 3 faces and 2 edges (the edges plus one turn make OCCT's 3). The frustum grows
+        // 1 mm in radius over 5 mm of height, so the semi-angle is atan(0.2).
         let step = seamless_cylinder_step()
             .replace(
                 "#51 = CARTESIAN_POINT('',(10.,0.,5.));",
@@ -5784,7 +5785,8 @@ END-ISO-10303-21;
     fn seamless_torus_circles_at_differing_angles_read_with_a_split() {
         // oracle: spec E3-06 as amended (plan #1569, #1581): a torus band (major 10, minor 2) from the outer
         // equator at u = 0 to the tube top at u = 90 or 180 degrees, closed by a disk at each end; the seam is
-        // the tube arc at the first circle's angle. 3 faces, 4 edges: the same counts as the cylinder.
+        // the tube arc at the first circle's angle. ADR-0057 B: the face splits there, so it reads 3 faces and 3
+        // edges (the cylinder's 2 plus the split), with no seam edge; the edges plus one turn make OCCT's 4.
         for top in ["(0.,10.,2.)", "(-10.,0.,2.)"] {
             let step = edited(
                 seamless_cylinder_step(),
