@@ -240,3 +240,4 @@ Demo: the two `seam_free` commands of M1, now printing 0 seam trims on every ana
 - 2026-12-05 CR #2934 (user, #2945): accept
 - 2026-12-05 CR #2936 (user, #2946): accept
 - 2026-12-05 headless: CRs #2931, #2933, #2934 and #2936 accepted on #2943 to #2946 become #2948 (E3-06's gone list deleted), #2949 (the +1 loop Outer), #2950 (a sphere zone keeps its file seam; the reader change is backlog #2947) and #2951 (spec E3-06 struck, its `classify` line from CR #2931 included) in M2 (row: milestone scope within the plan, from the user's answer).
+- 2026-12-05 #2953 (user): accept
