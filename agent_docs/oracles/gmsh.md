@@ -5,11 +5,11 @@ Temporary volume mesher (ADR-0005) until the in-house meshing row. Runs the pinn
 `rumi-mesh-gmsh`.
 
 Protocol (v7), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
+
 1. `python3 -I -c "import gmsh; print(gmsh.__version__)"` must print the pin, or the client errors naming
-   `requirements.txt`. `python3` is the venv's when its `bin` is first on `PATH` (`11-quirks.md`, #62).
+   `requirements.txt`. `python3` is the venv's when its `bin` is first on `PATH` (`11-quirks.md`, [#62]).
 2. The client writes `input.step` (the caller's STEP bytes), `params.json`
-   (`{"mesh_size_mm": <mesh size>, "probe_mm": <rumi_core::tolerance::PROBE>, "boolean_tolerance_mm":
-   <MeshSpec.boolean_tolerance, default rumi_core::tolerance::IMPORT_BOOLEAN>}`; the tolerances are
+   (`{"mesh_size_mm": <mesh size>, "probe_mm": <rumi_core::tolerance::PROBE>, "boolean_tolerance_mm": <MeshSpec.boolean_tolerance, default rumi_core::tolerance::IMPORT_BOOLEAN>}`; the tolerances are
    passed from Rust, never inlined in `mesh.py`, and `boolean_tolerance_mm` is always present, so it is part of the run id) and `mesh.py` (`crates/rumi-mesh-gmsh/src/mesh.py`,
    embedded in the client). When `<stem>.faces.json` sits beside the caller's STEP, it also writes that
    file as `faces.json`: a UTF-8 JSON object from a face name to a point `[x, y, z]` (mm) on that face, e.g.
@@ -49,12 +49,17 @@ Protocol (v7), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
    (`Open CASCADE STEP translator 7.8 1`, which Gmsh 4.15.2 gives `bar.step`'s solid), keeps region
    `gmsh:<volume tag>`. Each `dim` 2 entry renames boundary tag `gmsh:<tag>` to its map name,
    unless it is one of the [face-map errors](#face-map-errors); unmapped faces stay `gmsh:<surface tag>`.
+   Between the read and the names, `read_run` drops every node no volume element uses (the other nodes
+   keep their order, renumbered), every boundary triangle on a dropped node, and any tag left with no
+   triangle ([#2928]): `occ.cut` leaves orphan surfaces whose nodes sit in no tet, and they make a
+   thermal solve singular. So a surface that is only an orphan has no boundary tag at all, mapped or not.
 
 ## step_import
 
-What Gmsh's `occ` kernel (OCCT) reads from a STEP file: the reference `rumi-step` is tested against (plan #834,
+What Gmsh's `occ` kernel (OCCT) reads from a STEP file: the reference `rumi-step` is tested against (plan [#834],
 ADR-0004). Client: `rumi_mesh_gmsh::step_import(step, runs_root) -> Result<(Run, StepSummary), Error>`, in a
 `rumi-jobs` run (tool `gmsh-step-import`, version = the pin) apart from the `gmsh` mesh runs.
+
 1. The same version check as the mesh protocol, step 1.
 2. The client writes `input.step`, `params.json` (`{"degenerate_mm": <rumi_core::tolerance::COINCIDENT>}`) and
    `step_import.py` (`crates/rumi-mesh-gmsh/src/step_import.py`, embedded in the client).
@@ -94,8 +99,7 @@ object.
 - `mesh.py`: a point that is not a list of three finite numbers a double can hold (`wants [x, y, z] mm`).
 - `mesh.py`: a point on no surface (`lies on 0 surfaces`).
 - `mesh.py`: a point on several surfaces, e.g. on an edge (`lies on 2 surfaces`).
-- `mesh.py`: a name equal to another surface's `gmsh:<tag>`, interior ones included (`has the tag of
-  surface`); the `gmsh:` prefix itself is not reserved.
+- `mesh.py`: a name equal to another surface's `gmsh:<tag>`, interior ones included (`has the tag of surface`); the `gmsh:` prefix itself is not reserved.
 - client: a point on an interior surface, a bonded interface between two volumes (`not a boundary face`).
 - client: two names on one surface (`both lie on surface`).
 - client: a name equal to another surface's `gmsh:<id>` tag (`has the name of boundary tag`).
@@ -103,7 +107,11 @@ object.
 Units: Gmsh keeps the STEP's mm (the OpenCASCADE import does not rescale an mm STEP).
 Face tags: faces are named by the optional point map `faces.json` (E3-09 v1); the rest are
 `gmsh:<surface entity tag>` after fragmenting, from the `$Elements` block of each boundary triangle. No STEP
-face name reaches Gmsh (#62). Surface ids are not stable across Gmsh versions, geometry edits or
+face name reaches Gmsh ([#62]). Surface ids are not stable across Gmsh versions, geometry edits or
 fragmenting, so the map is keyed by a point, never an id.
 The run's input hashes cover `input.step`, `params.json`, `mesh.py` and, when present, `faces.json` and `heal.json`, so the
 mesh size, the tolerance, the driver, the face map and the heal map are part of the run id.
+
+[#2928]: https://github.com/ELEOptics/rumi/issues/2928
+[#62]: https://github.com/ELEOptics/rumi/issues/62
+[#834]: https://github.com/ELEOptics/rumi/issues/834

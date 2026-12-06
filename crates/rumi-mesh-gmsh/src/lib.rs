@@ -337,7 +337,8 @@ fn read_named<T>(path: &Path, read: impl FnOnce(&Path) -> std::io::Result<T>) ->
 /// named twice with different regions, are [`Error::RegionName`], naming it or them. Solids with the
 /// same raw name (instances of one part, or distinct parts a flat export names alike) share one region.
 /// The client-side `gmsh:<id>` checks are defence in depth for a run directory this `mesh.py` did not
-/// write (#145).
+/// write (#145). Nodes in no tet (an orphan surface's, after `occ.cut`), and the boundary triangles on
+/// them, are dropped (#2928).
 pub fn open_mesh(run_dir: &Path) -> Result<VolumeMesh, Error> {
     let mesh = read_run(run_dir)?;
     let report = mesh.validate();
@@ -408,7 +409,72 @@ pub fn read_run(run_dir: &Path) -> Result<VolumeMesh, Error> {
             mesh.boundary_mids.insert(face.name.clone(), mids);
         }
     }
+    drop_orphan_nodes(&mut mesh);
     Ok(mesh)
+}
+
+/// Drops every node no tet uses (corner or mid-edge), keeping the others in order, and every boundary
+/// triangle (with its Tri6 mid-edge row) that has a dropped node; a tag left with no triangle goes. After
+/// `occ.cut` Gmsh meshes orphan surfaces (no adjacent volume), whose nodes would be zero rows of a
+/// conduction matrix (#2928).
+fn drop_orphan_nodes(mesh: &mut VolumeMesh) {
+    let mut used = vec![false; mesh.nodes.len()];
+    for &n in mesh
+        .tets
+        .iter()
+        .flatten()
+        .chain(mesh.tet_mids.iter().flatten())
+    {
+        used[n] = true;
+    }
+    if used.iter().all(|&u| u) {
+        return;
+    }
+    let mut new_index = vec![usize::MAX; used.len()];
+    let mut kept = 0;
+    for (i, &u) in used.iter().enumerate() {
+        if u {
+            new_index[i] = kept;
+            kept += 1;
+        }
+    }
+    let nodes = std::mem::take(&mut mesh.nodes);
+    mesh.nodes = nodes
+        .into_iter()
+        .zip(&used)
+        .filter_map(|(p, &u)| u.then_some(p))
+        .collect();
+    for n in mesh
+        .tets
+        .iter_mut()
+        .flatten()
+        .chain(mesh.tet_mids.iter_mut().flatten())
+    {
+        *n = new_index[*n];
+    }
+    let tags: Vec<String> = mesh.boundary.keys().cloned().collect();
+    for tag in tags {
+        let tris = mesh.boundary.remove(&tag).unwrap_or_default();
+        let mut mids = mesh.boundary_mids.remove(&tag);
+        let mut kept_tris = Vec::new();
+        let mut kept_mids = Vec::new();
+        for (i, tri) in tris.iter().enumerate() {
+            let m = mids.as_mut().map(|m| m[i]);
+            if tri.iter().chain(m.iter().flatten()).any(|&n| !used[n]) {
+                continue;
+            }
+            kept_tris.push(tri.map(|n| new_index[n]));
+            if let Some(m) = m {
+                kept_mids.push(m.map(|n| new_index[n]));
+            }
+        }
+        if !kept_tris.is_empty() {
+            mesh.boundary.insert(tag.clone(), kept_tris);
+            if mids.is_some() {
+                mesh.boundary_mids.insert(tag, kept_mids);
+            }
+        }
+    }
 }
 
 /// One entry of `names.json`: Gmsh's `getEntityName` for entity (`dim`, `tag`) after fragmenting.
@@ -698,6 +764,51 @@ mod tests {
         for tag in ["glass:top", "metal:bottom"] {
             assert!(opened.boundary.contains_key(tag), "boundary lacks {tag}");
         }
+    }
+
+    /// #2928: after `occ.cut` Gmsh keeps and meshes an orphan surface (no volume next to it), so its nodes
+    /// are in no tet and their conduction rows are zero. `read_run` drops those nodes (the rest keep their
+    /// order) and the triangles on them, and a tag left with no triangle.
+    /// Oracle: invariant, every node of a `VolumeMesh` belongs to a tet (else the conduction matrix is singular).
+    #[test]
+    fn read_run_drops_nodes_in_no_tet() {
+        // Nodes 1, 3, 4, 7 form the tet; 2, 5, 6 are the orphan surface's.
+        let msh = "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n\
+$Entities\n0 0 2 1\n\
+1 0 0 0 1 1 1 0 0\n\
+2 5 5 5 6 6 6 0 0\n\
+1 0 0 0 1 1 1 0 1 1\n\
+$EndEntities\n\
+$Nodes\n1 7 1 7\n3 1 0 7\n1\n2\n3\n4\n5\n6\n7\n\
+0 0 0\n5 5 5\n1 0 0\n0 1 0\n6 5 5\n5 6 5\n0 0 1\n\
+$EndNodes\n\
+$Elements\n3 6 1 6\n\
+3 1 4 1\n1 1 3 4 7\n\
+2 1 2 4\n2 1 4 3\n3 1 3 7\n4 1 7 4\n5 3 4 7\n\
+2 2 2 1\n6 2 5 6\n\
+$EndElements\n";
+        let dir = fresh_dir("rumi-mesh-gmsh-orphan-nodes");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("mesh.msh"), msh).unwrap();
+        std::fs::write(dir.join("names.json"), "[]").unwrap();
+
+        let mesh = read_run(&dir).unwrap_or_else(|e| panic!("read_run: {e}"));
+        let at = |x: f64, y: f64, z: f64| [x, y, z].map(Length::new);
+        let got: Vec<[Length; 3]> = mesh.nodes.iter().map(|p| [p.x, p.y, p.z]).collect();
+        assert_eq!(
+            got,
+            vec![
+                at(0.0, 0.0, 0.0),
+                at(1.0, 0.0, 0.0),
+                at(0.0, 1.0, 0.0),
+                at(0.0, 0.0, 1.0)
+            ],
+            "nodes"
+        );
+        assert_eq!(mesh.tets, vec![[0, 1, 2, 3]], "tets");
+        let tags: Vec<&str> = mesh.boundary.keys().map(String::as_str).collect();
+        assert_eq!(tags, ["gmsh:1"], "boundary tags");
+        assert_eq!(mesh.boundary["gmsh:1"].len(), 4, "tet triangles");
     }
 
     /// #646: `read_run` is `open_mesh` without its `validate`: a run whose `mesh.msh` holds one tet twice

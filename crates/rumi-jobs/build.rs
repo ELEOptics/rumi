@@ -1,6 +1,10 @@
 //! Bakes `RUMI_BUILD`, the identity of the source this crate was built from: HEAD, plus
 //! `-dirty-<12 hex>` of the tree of the build's path set when the working tree differs from HEAD
 //! there (plan #2794). Empty when git cannot tell.
+//!
+//! Besides the path set, it watches the git paths `HEAD`, `logs/HEAD`, `packed-refs`, `reftable` and
+//! `refs/heads` (when they exist). The `refs/heads` directory, not the branch's loose ref file, is what
+//! reruns it on a commit with reflogs off: the file is absent after `git pack-refs`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -52,7 +56,7 @@ fn main() {
         println!("cargo:rerun-if-changed={}", top.join(path).display());
     }
     // Cargo reruns on a missing watched path, so only paths that exist are named.
-    for name in ["HEAD", "logs/HEAD", "packed-refs", "reftable"] {
+    for name in ["HEAD", "logs/HEAD", "packed-refs", "reftable", "refs/heads"] {
         if let Some(p) = git(&top, None, &["rev-parse", "--git-path", name]) {
             let p = top.join(p);
             if p.exists() {
