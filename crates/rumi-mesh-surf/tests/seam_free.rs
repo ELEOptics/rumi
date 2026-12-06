@@ -8,8 +8,10 @@
 use std::path::PathBuf;
 
 use rumi_brep::{Brep, FaceId, query};
-use rumi_core::tolerance::{IMPORT_BOOLEAN, IMPORT_COOKE, IMPORT_HEAL, MESH_OCCT_REL};
-use rumi_core::units::Param;
+use rumi_core::tolerance::{
+    IMPORT_BOOLEAN, IMPORT_COOKE, IMPORT_HEAL, MESH_OCCT_REL, mesh_area_rel,
+};
+use rumi_core::units::{Length, Param};
 use rumi_mesh_surf::{Params, mesh};
 use rumi_nurbs::Analytic;
 use rumi_validate::{BrepChecks, Check, Validate};
@@ -533,4 +535,188 @@ fn boss_meshes() {
         }
     }
     assert_eq!(checked, 3, "the cylinder and the two fillets");
+}
+
+/// The closed-form area and the radius `mesh_area_rel` takes, of a non-cylinder full-turn face `f`: a band between
+/// its two rims, each a circle square to the surface's axis, found as the (radial distance, axial height) of the
+/// rim's curve samples. `Err` with the reason when a rim is not such a circle.
+///
+/// - Cone: the frustum between the rims, `pi (r1 + r2) s`, `s` the slant between them (an apex cone's apex rim has
+///   `r = 0`). The radius is the smaller rim radius: the bound grows as the radius falls, so it is the
+///   conservative one, and it is 0 (the capped bound) for an apex cone.
+/// - Sphere: Archimedes' zone, `2 pi R |h1 - h2|`, heights from the centre. The radius is `R`.
+/// - Torus: `2 pi r (R (v2 - v1) + r (sin v2 - sin v1))` over the tube-angle arc between the rims, `v = atan2(h,
+///   rho - R)`, the arc shorter than a half turn (a fillet's). The radius is the minor radius `r`, the smaller
+///   principal radius (every torus here has `R >= r`).
+fn closed_form(b: &Brep, f: FaceId) -> Result<(f64, Length), String> {
+    use std::f64::consts::{PI, TAU};
+    let face = b.face(f);
+    let a = b.surface(face.surface).analytic().unwrap();
+    let (Analytic::Cone { frame, .. }
+    | Analytic::Sphere { frame, .. }
+    | Analytic::Torus { frame, .. }) = a
+    else {
+        unreachable!("not a cylinder, plane or free-form")
+    };
+    let v3 = |p: rumi_core::units::Point3| [p.x.value(), p.y.value(), p.z.value()];
+    let (o, z) = (
+        v3(frame.origin),
+        [
+            frame.z_axis.x.value(),
+            frame.z_axis.y.value(),
+            frame.z_axis.z.value(),
+        ],
+    );
+    let square = IMPORT_BOOLEAN.length().value();
+    let mut rims = Vec::new();
+    for &l in &face.loops {
+        let mut rh = Vec::new();
+        for &t in &b.loop_(l).trims {
+            let trim = b.trim(t);
+            let mut points = Vec::new();
+            if let Some(e) = trim.edge {
+                let e = b.edge(e);
+                let (lo, hi) = (e.domain.0.value(), e.domain.1.value());
+                for i in 0..=8 {
+                    let u = lo + (hi - lo) * f64::from(i) / 8.0;
+                    points.push(v3(b.curve3d(e.curve).evaluate(Param::new(u)).unwrap()));
+                }
+            } else {
+                // A degenerate trim (an apex): the surface at the pcurve's start.
+                let q = b.curve2d(trim.curve).evaluate(trim.domain.0).unwrap();
+                points.push(v3(b
+                    .surface(face.surface)
+                    .evaluate(Param::new(q.x.value()), Param::new(q.y.value()))
+                    .unwrap()));
+            }
+            for p in points {
+                let d = [p[0] - o[0], p[1] - o[1], p[2] - o[2]];
+                let h = d[0] * z[0] + d[1] * z[1] + d[2] * z[2];
+                let rho2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] - h * h;
+                rh.push((rho2.max(0.0).sqrt(), h));
+            }
+        }
+        let spread = |k: fn(&(f64, f64)) -> f64| {
+            let lo = rh.iter().map(k).fold(f64::INFINITY, f64::min);
+            let hi = rh.iter().map(k).fold(f64::NEG_INFINITY, f64::max);
+            hi - lo
+        };
+        if spread(|x| x.0) > square || spread(|x| x.1) > square {
+            return Err("a rim that is not a circle square to the axis".into());
+        }
+        rims.push(rh[0]);
+    }
+    assert_eq!(rims.len(), 2);
+    let ((r1, h1), (r2, h2)) = (rims[0], rims[1]);
+    Ok(match a {
+        Analytic::Cone { .. } => (
+            PI * (r1 + r2) * (r1 - r2).hypot(h1 - h2),
+            Length::new(r1.min(r2)),
+        ),
+        Analytic::Sphere { radius, .. } => (TAU * radius.value() * (h1 - h2).abs(), *radius),
+        Analytic::Torus { major, minor, .. } => {
+            let (big, r) = (major.value(), minor.value());
+            let (v1, v2) = (h1.atan2(r1 - big), (h2).atan2(r2 - big));
+            let mut dv = (v2 - v1).rem_euclid(TAU);
+            if dv > PI {
+                dv -= TAU;
+            }
+            (
+                TAU * r * (big * dv + r * ((v1 + dv).sin() - v1.sin())).abs(),
+                *minor,
+            )
+        }
+        _ => unreachable!(),
+    })
+}
+
+/// O3 (every other full-turn face, CR #2935): each non-cylinder face of the committed fixtures whose two loops
+/// turn (cone bands and apex cones, sphere caps and zones, the whole sphere, tori) meshes at the default chord to an
+/// area within `max(MESH_OCCT_REL, mesh_area_rel(R))` of its closed form, `R` the face's radius as `closed_form`
+/// takes it (CR #2952: a small face's chord bound exceeds `MESH_OCCT_REL`, whose derivation assumes R >= 10 mm).
+/// Faces are found, counted, and a face with a rim that is not a circle square to the axis is skipped with its
+/// reason, printed.
+///
+/// oracle: closed form (O3)
+#[test]
+fn non_cylinder_full_turn_areas_match() {
+    let mut paths = files(fixtures(), "step");
+    paths.extend(files(fixtures().join("nist"), "stp"));
+    let (mut checked, mut skipped) = (0, 0);
+    for path in paths {
+        let stem = path.file_stem().unwrap().to_string_lossy().to_string();
+        if ["beyond_far", "cut_hole", "rational"].contains(&stem.as_str()) {
+            continue; // as `seam_free_faces_mesh_watertight`
+        }
+        let bytes = std::fs::read(&path).unwrap();
+        let model = if stem == "nist_ctc_05_asme1_rd" {
+            rumi_step::read_healed(&bytes, IMPORT_BOOLEAN, IMPORT_HEAL, BrepChecks).map(|h| h.model)
+        } else {
+            let import = if stem.starts_with("Cooke") {
+                IMPORT_COOKE
+            } else {
+                IMPORT_BOOLEAN
+            };
+            rumi_step::read(&bytes, import, BrepChecks)
+        }
+        .unwrap_or_else(|e| panic!("{stem}: {e}"));
+        for (k, s) in model.solids.iter().enumerate() {
+            let b = &s.brep;
+            let solid = b.solid_ids().next().unwrap();
+            let faces: Vec<FaceId> = b
+                .solid(solid)
+                .shells
+                .iter()
+                .flat_map(|&sh| b.shell(sh).faces.clone())
+                .filter(|&f| {
+                    let face = b.face(f);
+                    matches!(
+                        b.surface(face.surface).analytic(),
+                        Some(
+                            Analytic::Cone { .. }
+                                | Analytic::Sphere { .. }
+                                | Analytic::Torus { .. }
+                        )
+                    ) && face
+                        .loops
+                        .iter()
+                        .filter(|&&l| query::turns(b, l).is_ok_and(|t| t[0] != 0))
+                        .count()
+                        == 2
+                })
+                .collect();
+            if faces.is_empty() {
+                continue;
+            }
+            let m =
+                mesh(b, solid, &Params::default()).unwrap_or_else(|e| panic!("{stem} {k}: {e}"));
+            for f in faces {
+                let tag = b
+                    .face(f)
+                    .tag
+                    .clone()
+                    .unwrap_or_else(|| format!("brep:{}", f.index()));
+                let (want, radius) = match closed_form(b, f) {
+                    Ok(x) => x,
+                    Err(why) => {
+                        println!("{stem} / solid {k} / {tag}: skipped, {why}");
+                        skipped += 1;
+                        continue;
+                    }
+                };
+                let rel = MESH_OCCT_REL
+                    .ratio()
+                    .value()
+                    .max(mesh_area_rel(radius).ratio().value());
+                let got = area(&m, m.boundary.get(&tag).map_or(&[][..], Vec::as_slice));
+                assert!(
+                    (got - want).abs() <= rel * want,
+                    "{stem} {k} {tag}: area {got} vs closed form {want} (R {radius:?}, bound {rel})"
+                );
+                checked += 1;
+            }
+        }
+    }
+    println!("{checked} checked against closed form, {skipped} skipped");
+    assert_eq!((checked, skipped), (43, 0));
 }
