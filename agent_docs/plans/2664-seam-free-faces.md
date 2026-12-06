@@ -251,3 +251,4 @@ Demo: the two `seam_free` commands of M1, now printing 0 seam trims on every ana
 - 2026-12-05 headless: CR #2956 (#2948's deletion leaves `Quadric::y_axis` dead, clippy red) accepted and #2948 widened to `crates/rumi-step/src/geometry.rs`, not a new item, since deleting `y_axis` first would not compile (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-06 headless: Review M2 round 2 (3 blocking, 1 backlog): CR #2958 (two stale test comments) accepted as #2961 (row: Split, CR triage, commit order, wave dispatch); CRs #2957 (`mesh_area_rel`'s radius for a sphere cap, rumi-core tolerance doc) and #2959 (spec E3-06 :487 and its Kept list) put to the user (Core).
 - 2026-12-06 headless: backlog #2960 into M2 (row: milestone acceptance within the plan).
+- 2026-12-06 #2962 (user): accept
