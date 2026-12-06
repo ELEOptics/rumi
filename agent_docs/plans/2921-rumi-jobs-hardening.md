@@ -1,6 +1,6 @@
 # Plan #2921: rumi-jobs hardening
 
-Status: approved 2026-12-05
+Status: done 2026-12-06
 Branch: `plan/2921-rumi-jobs-hardening` PR: #<pr> Depends on: none Roadmap: `agent_docs/roadmap.md`, row AO
 Course check: none — one milestone. Switch signals: the spike (#2903) measures 1% or over, or #2923's O1 test is red for a reason other than the missing fix (a rename onto a non-empty directory succeeded), or M1's review finds a path that leaves a `<id>.old-` or loses the earlier run in one or more blocking findings
 
@@ -116,3 +116,5 @@ figures (Gmsh path; #2930) and the branch taken; `read_run_drops_nodes_in_no_tet
 - 2026-12-06 CR #2970 (user, #2976): accept; fix item #2977 in M1 (`agent_docs/oracles/gmsh.md` step 5).
 - 2026-12-06 headless: review M1 round 2: 0 blocking, nothing pulled in, carried CR #2970 resolved; M1 ticked.
 - 2026-12-06 headless: M1 accepted: every acceptance test has a machine oracle (O1 spec E2-04, O2 Cargo reference url, O3 measurement on #2903), no `proposed` ADR exercised (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
+- 2026-12-06 headless: plan end: caught up with `origin/main` (`catchup.sh`: roadmap resolved by rule, 389c3305), full gate green; re-verified the `CLAUDE.md` commands (the scripts and paths they name exist, `rumi tools` lists the tools, the three MCP servers build, `DOCS_RE` is in `scripts/workflow.env`, `scripts/check.sh` green); Status done; roadmap row AO done.
+- 2026-12-06 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
