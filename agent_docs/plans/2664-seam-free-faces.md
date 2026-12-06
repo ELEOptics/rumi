@@ -1,6 +1,6 @@
 # Plan #2664: Seam-free faces
 
-Status: done 2026-12-06
+Status: approved
 Branch: `plan/2664-seam-free-faces` PR: #2692 Depends on: plan #2278 (done) Roadmap: `agent_docs/roadmap.md`, row AI
 Course check: M1 — M1 takes the cylinder with no seam edge, and a hole across its cut, through every consumer (builder, checker, mass, query, default and sized mesher) and the reader; M2 repeats it at the poles and on the cone and torus. Switch signal: #2665's table finds a committed or fetched file whose counts break AF's count rule beyond Cooke solid 3's known +1; or `mass` returns `Failed` on a face of a committed or fetched file; or, after one CR on the cut, a full-turn cylinder of O3 fails `Check::SURFACE`; or M1 runs more than 64 items (four times its 16)
 
@@ -266,3 +266,4 @@ Demo: the two `seam_free` commands of M1, now printing 0 seam trims on every ana
 - 2026-12-06 headless: `CLAUDE.md` commands re-verified: `scripts/check.sh` green on d62924ef; `scripts/setup.sh`, `scripts/push.sh`, `tools/oracle-gmsh/README.md`, `tools/oracle-onshape/mass.py` and `docs/agent-guide.md` exist; `rumi tools` lists the tools.
 - 2026-12-06 headless: Status done; roadmap row AI done 2026-12-06, its exit naming the sphere-zone exception (#2945, backlog #2947) as the user's note on #2969 asked.
 - 2026-12-06 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
+- 2026-12-06 headless: second Plan end catch-up (origin/main at 73e1c49f, plan #2921 merged) conflicted outside the plan in `agent_docs/knowledge/11-quirks.md` again; `catchup.sh check` printed `escalate: outside`, so the PR goes back to draft, Status back to approved and row AI back to `active` until the user answers.
