@@ -1,4 +1,4 @@
-//! Linear isotropic elasticity on Tet4 with thermal-strain and body-force loads: element stiffness,
+//! Linear isotropic elasticity on Tet4 (and Tet10, Hex8, Wedge6) with thermal-strain and body-force loads: element stiffness,
 //! vector assembly, per-component Dirichlet by elimination and a sparse Cholesky solve.
 //!
 //! Voigt order `[xx, yy, zz, xy, yz, zx]`, engineering shear strains. SI inside: m, Pa, N.
@@ -11,7 +11,7 @@ use rumi_mesh::{Axis, VolumeMesh};
 
 use crate::Error;
 use crate::tet4::{self, Xyz};
-use crate::tet10;
+use crate::{hex8, tet10, wedge6};
 
 /// Strain-displacement rows of one node with shape-function gradient `g`: `ε = Σ_i B_i u_i`.
 pub(crate) fn b(g: Xyz) -> [[f64; 3]; 6] {
@@ -122,6 +122,50 @@ fn element10(
     Some((k, f))
 }
 
+/// A hex or wedge by quadrature: row-major stiffness `∫ Bᵀ D B dV` (`3N × 3N`, N/m) and load
+/// `∫ Bᵀ D ε_th dV + ∫ Nᵀ b dV` (N), local dof `3 a + c`, for the nodal temperature rise `dt` (K)
+/// interpolated by the shape functions, the CTE `alpha` and the nodal body force `body` (N/m³), likewise
+/// interpolated. `points` and `weights` are the element's rule on its reference cell, `shape` and `dshape`
+/// its shape functions and their reference gradients. `None` when the Jacobian is not positive at a point.
+#[allow(clippy::too_many_arguments)]
+fn element_quadrature<const N: usize>(
+    x: &[Xyz; N],
+    dm: &[[f64; 6]; 6],
+    alpha: f64,
+    dt: &[f64; N],
+    body: &[[f64; 3]; N],
+    points: &[[f64; 3]],
+    weights: &[f64],
+    shape: fn([f64; 3]) -> [f64; N],
+    dshape: fn([f64; 3]) -> [[f64; 3]; N],
+) -> Option<(Vec<f64>, Vec<f64>)> {
+    let nd = 3 * N;
+    let mut k = vec![0.0; nd * nd];
+    let mut f = vec![0.0; nd];
+    for (&r, &w) in points.iter().zip(weights) {
+        let (det, g) = hex8::jacobian_gradients(x, &dshape(r))?;
+        let n = shape(r);
+        let eps_th = alpha * n.iter().zip(dt).map(|(n, t)| n * t).sum::<f64>();
+        let sigma_th = dm.map(|row| eps_th * (row[0] + row[1] + row[2]));
+        let b_at = [0, 1, 2].map(|c| n.iter().zip(body).map(|(n, bk)| n * bk[c]).sum::<f64>());
+        let bs = g.map(b);
+        for (a, ba) in bs.iter().enumerate() {
+            for (c, fc) in bt(ba, sigma_th).into_iter().enumerate() {
+                f[3 * a + c] += w * det * (fc + n[a] * b_at[c]);
+            }
+            for (bb, bj) in bs.iter().enumerate() {
+                for cb in 0..3 {
+                    let dbj = dm.map(|row| (0..6).map(|m| row[m] * bj[m][cb]).sum::<f64>());
+                    for (ca, kc) in bt(ba, dbj).into_iter().enumerate() {
+                        k[(3 * a + ca) * nd + 3 * bb + cb] += w * det * kc;
+                    }
+                }
+            }
+        }
+    }
+    Some((k, f))
+}
+
 fn component(axis: Axis) -> usize {
     match axis {
         Axis::X => 0,
@@ -157,38 +201,75 @@ pub struct Loads<'a> {
     pub body_force: &'a [[BodyForce; 3]],
 }
 
-/// Solves static linear elasticity `K u = f` on `mesh` with `material[t]` in tet `t` (indexed like
-/// `mesh.tets`, constant in each tet). The load is the thermal strain `alpha (T - t_ref)` of
-/// `loads.temperature` plus `loads.body_force` ([`Loads`]). `fixed` prescribes displacement components
-/// `(node, axis, u)`; a later entry for the same component wins. Returns u per node, in mm.
-///
-/// The body-force load is consistent, `f_i = ∫ N_i b dV`: for a tet of volume V, component c,
-/// `f_ac = V/20 · (b_ac + Σ_d b_dc)`.
-///
-/// The fixed components must remove every rigid-body motion of every connected part, and every free
-/// node must belong to a tet; otherwise this returns [`Error::Singular`]. A `temperature` or `body_force`
-/// that is not one value per node, or a `material` that is not one per tet (then `nodes` is the tet
-/// count), returns [`Error::SourceLength`].
-///
-/// A mesh with `tet_mids` is solved as Tet10 (`tet10`): isoparametric, ∫BᵀDB by a degree-2 rule, the
-/// thermal and body loads by a degree-3 rule, ΔT interpolated from all ten nodes and the body force linearly
-/// from the four corners. A
-/// non-positive Jacobian at a quadrature point is [`Error::Singular`] naming the tet.
+/// How a Hex8's stiffness is formed. One variant for now (ADR-0059's options struct).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum Hex8 {
+    /// Full 2×2×2 Gauss integration of the trilinear element.
+    #[default]
+    Full,
+}
+
+/// Options of [`solve_elastic_with`]; `Default` is what [`solve_elastic`] uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct ElasticOptions {
+    /// The Hex8 formulation.
+    pub hex8: Hex8,
+}
+
+/// Solves static linear elasticity `K u = f` as [`solve_elastic_with`] with the default [`ElasticOptions`].
 pub fn solve_elastic(
     mesh: &VolumeMesh,
     material: &[ElasticMaterial],
     loads: &Loads<'_>,
     fixed: &[(usize, Axis, Length)],
 ) -> Result<Vec<[Length; 3]>, Error> {
+    solve_elastic_with(mesh, material, loads, fixed, &ElasticOptions::default())
+}
+
+/// Solves static linear elasticity `K u = f` on `mesh` with `material[c]` in cell `c`, constant in each
+/// cell, indexed in ADR-0058's order: `mesh.tets`, then `mesh.hexes`, then `mesh.wedges`. The load is the
+/// thermal strain `alpha (T - t_ref)` of `loads.temperature` plus `loads.body_force` ([`Loads`]). `fixed`
+/// prescribes displacement components `(node, axis, u)`; a later entry for the same component wins.
+/// Returns u per node, in mm.
+///
+/// The body-force load is consistent, `f_i = ∫ N_i b dV`: for a tet of volume V, component c,
+/// `f_ac = V/20 · (b_ac + Σ_d b_dc)`.
+///
+/// The fixed components must remove every rigid-body motion of every connected part, and every free
+/// node must belong to a cell; otherwise this returns [`Error::Singular`]. A `temperature` or `body_force`
+/// that is not one value per node, or a `material` that is not one per cell (then `nodes` is the cell
+/// count), returns [`Error::SourceLength`].
+///
+/// A mesh with `tet_mids` is solved as Tet10 (`tet10`): isoparametric, ∫BᵀDB by a degree-2 rule, the
+/// thermal and body loads by a degree-3 rule, ΔT interpolated from all ten nodes and the body force linearly
+/// from the four corners. A non-positive Jacobian at a quadrature point is [`Error::Singular`] naming the
+/// tet.
+///
+/// Hexes are isoparametric trilinear (`hex8`), ∫BᵀDB by the 2×2×2 Gauss rule (`options.hex8`); wedges are
+/// linear (`wedge6`), by the three-point triangle rule times two-point Gauss. Both interpolate ΔT and the
+/// body force from their own nodes and integrate both loads by the same rule. A non-positive Jacobian at
+/// a quadrature point is [`Error::Singular`] naming the cell's nodes. A hex or wedge corner that is a
+/// `tet_mids` node is [`Error::MidNodeInCell`], one that is not a mesh node [`Error::NodeOutOfRange`].
+pub fn solve_elastic_with(
+    mesh: &VolumeMesh,
+    material: &[ElasticMaterial],
+    loads: &Loads<'_>,
+    fixed: &[(usize, Axis, Length)],
+    options: &ElasticOptions,
+) -> Result<Vec<[Length; 3]>, Error> {
+    let ElasticOptions { hex8: Hex8::Full } = *options;
     let &Loads {
         temperature,
         t_ref,
         body_force,
     } = loads;
-    if material.len() != mesh.tets.len() {
+    let cells = mesh.tets.len() + mesh.hexes.len() + mesh.wedges.len();
+    if material.len() != cells {
         return Err(Error::SourceLength {
             len: material.len(),
-            nodes: mesh.tets.len(),
+            nodes: cells,
         });
     }
     let n = mesh.nodes.len();
@@ -226,19 +307,42 @@ pub fn solve_elastic(
     if let Some(&node) = mesh.tet_mids.iter().flatten().find(|&&i| i >= n) {
         return Err(Error::NodeOutOfRange { node, nodes: n });
     }
+    let mut is_mid = vec![false; n];
+    for &m in mesh.tet_mids.iter().flatten() {
+        is_mid[m] = true;
+    }
+    for &node in mesh
+        .hexes
+        .iter()
+        .flatten()
+        .chain(mesh.wedges.iter().flatten())
+    {
+        if node >= n {
+            return Err(Error::NodeOutOfRange { node, nodes: n });
+        }
+        if is_mid[node] {
+            return Err(Error::MidNodeInCell { node });
+        }
+    }
     let xyz = nodes_m(mesh);
-    let mut triplets = Vec::new();
-    let mut rhs = Mat::<f64>::zeros(n_free, 1);
-    for (e, (t, m)) in mesh.tets.iter().zip(material).enumerate() {
+    let dt_at = |i: usize| temperature[i].value() - t_ref.value();
+    let singular = |nodes: &[usize]| Error::Singular {
+        detail: format!("cell {nodes:?} has a non-positive Jacobian at a quadrature point"),
+    };
+    // Every cell as its nodes, row-major stiffness and load, tets then hexes then wedges.
+    let mut elements: Vec<(Vec<usize>, Vec<f64>, Vec<f64>)> = Vec::with_capacity(cells);
+    let mut materials = material.iter();
+    for (e, t) in mesh.tets.iter().enumerate() {
+        let m = materials.next().expect("one material per cell");
         let dm = d(m.e.value(), m.nu.value());
-        let (nodes, ke, fe): (Vec<usize>, Vec<f64>, Vec<f64>) = if quadratic {
+        elements.push(if quadratic {
             let nodes: Vec<usize> = t.iter().chain(&mesh.tet_mids[e]).copied().collect();
             let at = |i: usize| nodes[i];
             let (ke, fe) = element10(
                 &std::array::from_fn(|i| xyz[at(i)]),
                 &dm,
                 m.alpha.value(),
-                &std::array::from_fn(|i| temperature[at(i)].value() - t_ref.value()),
+                &std::array::from_fn(|i| dt_at(at(i))),
                 &std::array::from_fn(|i| body_force[at(i)].map(|b| b.value())), // corners only: the mid-edge values do not enter
             )
             .ok_or_else(|| Error::Singular {
@@ -254,7 +358,45 @@ pub fn solve_elastic(
                 ke.iter().flatten().copied().collect(),
                 fe.to_vec(),
             )
-        };
+        });
+    }
+    for h in &mesh.hexes {
+        let m = materials.next().expect("one material per cell");
+        let (ke, fe) = element_quadrature(
+            &h.map(|i| xyz[i]),
+            &d(m.e.value(), m.nu.value()),
+            m.alpha.value(),
+            &h.map(dt_at),
+            &h.map(|i| body_force[i].map(|b| b.value())),
+            &hex8::GAUSS_2X2X2.points,
+            &hex8::GAUSS_2X2X2.weights,
+            hex8::shape,
+            hex8::shape_ref_gradients,
+        )
+        .ok_or_else(|| singular(h))?;
+        elements.push((h.to_vec(), ke, fe));
+    }
+    for w in &mesh.wedges {
+        let m = materials.next().expect("one material per cell");
+        let (ke, fe) = element_quadrature(
+            &w.map(|i| xyz[i]),
+            &d(m.e.value(), m.nu.value()),
+            m.alpha.value(),
+            &w.map(dt_at),
+            &w.map(|i| body_force[i].map(|b| b.value())),
+            &wedge6::RULE.points,
+            &wedge6::RULE.weights,
+            wedge6::shape,
+            wedge6::shape_ref_gradients,
+        )
+        .ok_or_else(|| singular(w))?;
+        elements.push((w.to_vec(), ke, fe));
+    }
+    // The one scatter: the lower triangle of each element into the triplets, the fixed columns into the
+    // right-hand side.
+    let mut triplets = Vec::new();
+    let mut rhs = Mat::<f64>::zeros(n_free, 1);
+    for (nodes, ke, fe) in &elements {
         let nd = 3 * nodes.len();
         let dofs: Vec<usize> = (0..nd).map(|p| 3 * nodes[p / 3] + p % 3).collect();
         for (p, &gp) in dofs.iter().enumerate() {
@@ -1115,5 +1257,185 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(nodes_m(&mesh), vec![[1e-3, 2e-3, 3e-3]]);
+    }
+
+    /// How one unit-side (1 mm) layer of a bar is meshed.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Kind {
+        /// The six Kuhn tets of the cube, along its 0 to t + 2 diagonal.
+        Tets,
+        /// One hex.
+        Hex,
+        /// Two wedges, the square split along its 0-2 diagonal.
+        Wedges,
+    }
+
+    /// One bar: its layers bottom to top, each a kind and a Young's modulus (Pa).
+    type Bar<'a> = &'a [(Kind, f64)];
+
+    /// The bars side by side along x, 2 mm apart, as one mesh, with each cell's modulus in ADR-0058's order
+    /// (tets, hexes, wedges) and each bar's first node. A bar's layer `l` has its four corners,
+    /// counter-clockwise from the bar's origin, at nodes `first + 4 l .. first + 4 l + 4`.
+    fn bars_mesh(bars: &[Bar<'_>]) -> (VolumeMesh, Vec<f64>, Vec<usize>) {
+        let p = |x: f64, y: f64, z: f64| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+        let mut mesh = VolumeMesh::default();
+        let (mut e_tets, mut e_hexes, mut e_wedges, mut firsts) = (vec![], vec![], vec![], vec![]);
+        for (i, bar) in bars.iter().enumerate() {
+            let first = mesh.nodes.len();
+            firsts.push(first);
+            for l in 0..=bar.len() {
+                for (x, y) in corners {
+                    mesh.nodes.push(p(2.0 * i as f64 + x, y, l as f64));
+                }
+            }
+            for (l, &(kind, e)) in bar.iter().enumerate() {
+                let (b, t) = (first + 4 * l, first + 4 * (l + 1));
+                match kind {
+                    Kind::Hex => {
+                        mesh.hexes
+                            .push([b, b + 1, b + 2, b + 3, t, t + 1, t + 2, t + 3]);
+                        e_hexes.push(e);
+                    }
+                    Kind::Wedges => {
+                        mesh.wedges.push([b, b + 1, b + 2, t, t + 1, t + 2]);
+                        mesh.wedges.push([b, b + 2, b + 3, t, t + 2, t + 3]);
+                        e_wedges.extend([e; 2]);
+                    }
+                    Kind::Tets => {
+                        // The six monotone paths 0 to t + 2 (steps x, y, z in each order).
+                        for ids in [
+                            [b, b + 1, b + 2, t + 2],
+                            [b, b + 1, t + 1, t + 2],
+                            [b, b + 3, b + 2, t + 2],
+                            [b, b + 3, t + 3, t + 2],
+                            [b, t, t + 1, t + 2],
+                            [b, t, t + 3, t + 2],
+                        ] {
+                            let mut tet = ids;
+                            let o = orient3d(
+                                mesh.nodes[tet[0]],
+                                mesh.nodes[tet[1]],
+                                mesh.nodes[tet[2]],
+                                mesh.nodes[tet[3]],
+                            );
+                            if o == Orientation::Negative {
+                                tet.swap(2, 3);
+                            }
+                            mesh.tets.push(tet);
+                            e_tets.push(e);
+                        }
+                    }
+                }
+            }
+        }
+        let e = [e_tets, e_hexes, e_wedges].concat();
+        (mesh, e, firsts)
+    }
+
+    /// Oracle: closed form. A bar under a prescribed top displacement (mm) with ν = 0 and its bottom held
+    /// in z (pins in x and y only remove rigid motion) is in uniform axial stress, each layer straining by
+    /// σ / E_l, so u_z at the top of layer `l` is `σ Σ_{m ≤ l} 1 mm / E_m` and every node on a level moves
+    /// alike, laterally not at all. Bars are separate because a hex's quad face and a triangle-faced cell
+    /// share a node set but not equal load shares, so a hex meeting tets or wedges is not in uniform stress.
+    fn check_bars(bars: &[Bar<'_>]) {
+        let (mesh, e, firsts) = bars_mesh(bars);
+        let delta = 0.1;
+        let mut fixed = vec![];
+        for (&first, bar) in firsts.iter().zip(bars) {
+            let top = first + 4 * bar.len();
+            fixed.extend([
+                (first, Axis::X, Length::new(0.0)),
+                (first, Axis::Y, Length::new(0.0)),
+                (first + 1, Axis::Y, Length::new(0.0)),
+                (first + 3, Axis::X, Length::new(0.0)),
+            ]);
+            fixed.extend((first..first + 4).map(|n| (n, Axis::Z, Length::new(0.0))));
+            fixed.extend((top..top + 4).map(|n| (n, Axis::Z, Length::new(delta))));
+        }
+        let material: Vec<ElasticMaterial> = e
+            .iter()
+            .map(|&e| ElasticMaterial {
+                e: Stress::new(e),
+                nu: Ratio::new(0.0),
+                alpha: Cte::new(0.0),
+            })
+            .collect();
+        let t = Temperature::new(293.15);
+        let loads = Loads {
+            temperature: &vec![t; mesh.nodes.len()],
+            t_ref: t,
+            body_force: &vec![[BodyForce::default(); 3]; mesh.nodes.len()],
+        };
+        let u = solve_elastic_with(&mesh, &material, &loads, &fixed, &ElasticOptions::default())
+            .expect("solve");
+        for (&first, bar) in firsts.iter().zip(bars) {
+            let sigma = delta / bar.iter().map(|(_, e)| 1.0 / e).sum::<f64>();
+            let mut level = 0.0;
+            for l in 0..=bar.len() {
+                if l > 0 {
+                    level += sigma / bar[l - 1].1;
+                }
+                for (n, un) in u.iter().enumerate().skip(first + 4 * l).take(4) {
+                    let got = un.map(Length::value);
+                    assert!(
+                        (got[2] - level).abs() <= crate::tolerances::DISPLACEMENT_REL * delta,
+                        "level {l} node {n}: u_z = {} mm, want {level} mm",
+                        got[2]
+                    );
+                    for g in &got[..2] {
+                        assert!(
+                            g.abs() <= crate::tolerances::DISPLACEMENT_REL * delta,
+                            "level {l} node {n}: u = {got:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn one_hex_uniform_strain() {
+        check_bars(&[&[(Kind::Hex, 70e9)]]);
+    }
+
+    #[test]
+    fn one_wedge_uniform_strain() {
+        check_bars(&[&[(Kind::Wedges, 70e9)]]);
+    }
+
+    #[test]
+    fn hex_material_count_mismatch_is_source_length() {
+        // oracle: spec ADR-0058, `material` one value per cell (tets, hexes, wedges).
+        let (mesh, _, _) = bars_mesh(&[&[(Kind::Hex, E_PA)]]);
+        let m = ElasticMaterial {
+            e: Stress::new(E_PA),
+            nu: Ratio::new(NU),
+            alpha: Cte::new(ALPHA),
+        };
+        let t = Temperature::new(293.15);
+        let loads = Loads {
+            temperature: &[t; 8],
+            t_ref: t,
+            body_force: &[[BodyForce::default(); 3]; 8],
+        };
+        assert_eq!(
+            solve_elastic_with(&mesh, &[m; 2], &loads, &[], &ElasticOptions::default()),
+            Err(Error::SourceLength { len: 2, nodes: 1 })
+        );
+    }
+
+    #[test]
+    fn mixed_tet_hex_wedge_bar_in_tension() {
+        // A tet layer (70 GPa) under two wedges (10 GPa), and beside it a hex (200 GPa): a different E per
+        // kind, the cells in ADR-0058's order (tets, hexes, wedges) whatever the bar order.
+        check_bars(&[
+            &[(Kind::Tets, 70e9), (Kind::Wedges, 10e9)],
+            &[(Kind::Hex, 200e9)],
+        ]);
     }
 }

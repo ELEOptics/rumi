@@ -22,7 +22,9 @@ mod wedge6;
 mod tolerances;
 
 pub use assemble::{solve_conduction, solve_conduction_with};
-pub use elastic::{ElasticMaterial, Loads, element_stress, solve_elastic};
+pub use elastic::{
+    ElasticMaterial, ElasticOptions, Hex8, Loads, element_stress, solve_elastic, solve_elastic_with,
+};
 pub use stress::{NodalStress, nodal_stress, principal_stresses, von_mises};
 
 /// A steady conduction solution.

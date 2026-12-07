@@ -1,7 +1,7 @@
 # rumi-fem
 
 In-house Tet4 finite elements (ADR-0006), plus Tet10 for elasticity (plan #472, ADR-0024). Steady conduction
-and linear elasticity with thermal strain; conduction is Tet4, Hex8 and Wedge6 (plan #2980, ADR-0058; elasticity on hexes and wedges follows in M2): on a Tet10 mesh (`tet_mids` non-empty) it
+and linear elasticity with thermal strain; conduction is Tet4, Hex8 and Wedge6 (plan #2980, ADR-0058; elasticity on hexes and wedges: `solve_elastic_with`): on a Tet10 mesh (`tet_mids` non-empty) it
 solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its edge's two corners, and
 `reaction` and `convective` stay on corners.
 
@@ -33,10 +33,18 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   `solve_elastic`, indexed like `mesh.nodes`. `element_stress` takes it too, so the stress pass uses the
   thermal load of the solve (#113).
 - `solve_elastic(mesh, material, loads, fixed) -> Result<Vec<[Length; 3]>, Error>`: isotropic `K u = f`
-  with `material: &[ElasticMaterial]` one per tet (indexed like `mesh.tets`, constant in each tet) and two
-  loads: the thermal strain `alpha (T - t_ref)` and the consistent load `∫ N_i b dV` of the per-node
-  `body_force` (N/m³, linear per tet); `fixed` is `(node, Axis, u)` per displacement component (rollers,
-  clamps). Returns u per node in mm.
+  with `material: &[ElasticMaterial]` one per cell (ADR-0058's order: tets, then hexes, then wedges;
+  constant in each cell) and two loads: the thermal strain `alpha (T - t_ref)` and the consistent load
+  `∫ N_i b dV` of the per-node `body_force` (N/m³, linear per tet); `fixed` is `(node, Axis, u)` per
+  displacement component (rollers, clamps). Returns u per node in mm. It is `solve_elastic_with` with
+  `ElasticOptions::default()`.
+- `solve_elastic_with(mesh, material, loads, fixed, &ElasticOptions)`: the same, with the Hex8 formulation
+  chosen by `ElasticOptions { hex8: Hex8 }` (`Hex8::Full`, 2×2×2 Gauss, the only variant and the default;
+  ADR-0059). Hexes and wedges are isoparametric (`hex8`, `wedge6`): ∫BᵀDB by each kernel's rule, ΔT and
+  the body force interpolated from the cell's own nodes and both loads integrated by the same rule. A
+  non-positive Jacobian is `Error::Singular` naming the cell's nodes; a hex or wedge corner in `tet_mids`
+  is `MidNodeInCell`, one outside the mesh `NodeOutOfRange`. `element_stress` and `nodal_stress` do not
+  yet handle hexes or wedges (plan #2980 M2, #2993).
 - `element_stress(mesh, material, loads, u) -> Result<Vec<[Stress; 6]>, Error>`: per-tet stress
   `σ = D (B u − α ΔT [1, 1, 1, 0, 0, 0])` in Pa, Voigt `[xx, yy, zz, xy, yz, zx]`, for the `u` (mm, per
   node) `solve_elastic` returns. B and D are the ones its stiffness uses and ΔT is the tet's mean of
