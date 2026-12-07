@@ -58,6 +58,14 @@ let run = run_static_with(
     root,
 )?; // the run dir holds nodal.json, fields.json, stress.json, export.json, result.vtk
 ```
+- `run_static_exporting(thermal_run, &StaticInput, ExportDetail, runs_root)` and
+  `run_static_on_mesh_exporting(mesh, thermal_run, &StaticInput, ExportDetail, runs_root)`: `run_static_with` and
+  `run_static_on_mesh` with `export.json` carrying as much as the `ExportDetail` asks (ADR-0062; re-exported from
+  `rumi-mesh`). `Faces` is the same run, id and bytes. `Stress` adds, per face, its `region`, the `T_K` the run
+  was solved with and `sigma_Pa` (the region's nodal stress at the face's nodes), and per region
+  `peak_tensile_Pa` (the largest principal stress of its nodal stress) and `peak_tensile_node`. `Regions` adds
+  each region's `nodes`, `xyz_mm`, `cells`, `T_K`, `u_mm` and `sigma_Pa`. The detail is a run input unless
+  `Faces`; a non-finite nodal stress is `Error::Failed`, `nodal stress`.
 - `constraints(&VolumeMesh, rollers, mounts) -> Result<Vec<(usize, Axis, Length)>, Error>`: the eliminated
   `(node, axis, u_mm)` list `run_static_with` solves with (rollers first, u zero, then mounts in order, each
   component once; wraps `mount::resolve`), with the same `Error::Failed` cases (`face selection` for a roller
@@ -88,4 +96,7 @@ closed form). Roadmap row `mirror-under-load` (R12) adds `tests/mirror_under_loa
 `fixtures/mirror/` (Tet10) held on its rim under its own weight, `opt:0`'s u_z against the simply supported plate
 with the shear term within `MIRROR_SAG_REL` at 10 mm and 5 mm (`RUMI_MIRROR_SIZES=2.5` adds a size by hand: minutes
 and 8 GB), and free under a 1 K front-to-back gradient, the spherical bow of curvature α ΔT / h within
-`MIRROR_BOW_REL` with no stress; about 30 s. Tolerances: `tests/tolerances.rs`.
+`MIRROR_BOW_REL` with no stress; about 30 s. Roadmap row `export-fields` (R13) adds `tests/export_fields.rs`: the
+constrained bar's stress E α ΔT read back from `export.json` on every face and at every node of the region, its
+peak tensile stress zero, both readers on the file, and the default detail the run and file `run_static_with`
+gives. Tolerances: `tests/tolerances.rs`.

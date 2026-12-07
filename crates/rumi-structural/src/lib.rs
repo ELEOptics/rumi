@@ -11,7 +11,7 @@ pub use rumi_fem::ElasticMaterial;
 use rumi_jobs::Run;
 pub use rumi_jobs::RunId;
 use rumi_mesh::VolumeMesh;
-pub use rumi_mesh::{Axis, FacePlane};
+pub use rumi_mesh::{Axis, ExportDetail, FacePlane};
 use serde_json::{Map, Value, json};
 
 mod mount;
@@ -149,6 +149,25 @@ pub fn run_static_with(
     run_static_on_mesh(&mesh, thermal_run, input, runs_root)
 }
 
+/// [`run_static_with`], with `export.json` carrying as much as `export` asks (ADR-0062):
+/// [`ExportDetail::Faces`] is [`run_static_with`]'s run, id and files; from [`ExportDetail::Stress`] up each
+/// face also carries its `region`, the `T_K` the run was solved with and `sigma_Pa` at its nodes, and each
+/// region its `peak_tensile_Pa` (the largest principal stress of its nodal stress,
+/// `rumi_fem::nodal_stress`) and `peak_tensile_node`; [`ExportDetail::Regions`] adds each region's `nodes`,
+/// `xyz_mm`, `cells`, `T_K`, `u_mm` and `sigma_Pa`. `export` is a run input when it is not `Faces`. A
+/// non-finite nodal stress is `Error::Failed` (`nodal stress`).
+pub fn run_static_exporting(
+    thermal_run: &RunId,
+    input: &StaticInput,
+    export: ExportDetail,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    let mesh_run = mesh_run_of(&open_thermal(runs_root, thermal_run)?)?;
+    let mesh = rumi_mesh_gmsh::open_mesh(&runs_root.join(mesh_run.as_str()))
+        .map_err(|e| failed("mesh run", e.to_string()))?;
+    run_static_on_mesh_exporting(&mesh, thermal_run, input, export, runs_root)
+}
+
 fn failed(what: &'static str, detail: String) -> Error {
     Error::Failed { what, detail }
 }
@@ -181,6 +200,50 @@ pub fn run_static_on_mesh(
     mesh: &VolumeMesh,
     thermal_run: &RunId,
     input: &StaticInput,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    run_static_on_mesh_exporting(mesh, thermal_run, input, ExportDetail::Faces, runs_root)
+}
+
+/// The run input `export` adds: none for [`ExportDetail::Faces`], so a run that asks nothing more keeps the
+/// id it had before ADR-0062.
+fn export_input(export: ExportDetail) -> Option<&'static [u8]> {
+    match export {
+        ExportDetail::Faces => None,
+        ExportDetail::Stress => Some(b"stress"),
+        ExportDetail::Regions => Some(b"regions"),
+    }
+}
+
+/// Each region's node of largest principal stress and that stress, from its nodal stress; the first such
+/// node when several tie. A non-finite stress value is `Error::Failed` (`nodal stress`).
+fn peak_tensile(nodal: &rumi_fem::NodalStress) -> Result<BTreeMap<String, (usize, Stress)>, Error> {
+    let mut peaks = BTreeMap::new();
+    for (region, entries) in nodal {
+        let mut peak: Option<(usize, f64)> = None;
+        for &(n, s) in entries {
+            let (_, _, principal) = stress_values(s).map_err(|v| Error::Failed {
+                what: "nodal stress",
+                detail: format!("node {n} ({region}) has a non-finite stress value {v}"),
+            })?;
+            if peak.is_none_or(|(_, p)| principal[2] > p) {
+                peak = Some((n, principal[2]));
+            }
+        }
+        if let Some((n, p)) = peak {
+            peaks.insert(region.clone(), (n, Stress::new(p)));
+        }
+    }
+    Ok(peaks)
+}
+
+/// [`run_static_exporting`] on a mesh the caller has opened by its mesher, as [`run_static_on_mesh`] is to
+/// [`run_static_with`].
+pub fn run_static_on_mesh_exporting(
+    mesh: &VolumeMesh,
+    thermal_run: &RunId,
+    input: &StaticInput,
+    export: ExportDetail,
     runs_root: &Path,
 ) -> Result<RunId, Error> {
     let &StaticInput {
@@ -231,17 +294,19 @@ pub fn run_static_on_mesh(
         .collect();
     material.push_str(&format!("t_ref={}", t_ref.value()));
     let body_force_bytes = serde_json::to_vec(&body_force.map(|b| b.value())).map_err(json_err)?;
+    let mut inputs: Vec<(&str, &[u8])> = vec![
+        ("rollers", &rollers_bytes),
+        ("material", material.as_bytes()),
+        ("body_force", &body_force_bytes),
+        ("mounts", &mounts_bytes),
+        ("nodal_stress", &nodal_stress_bytes),
+    ];
+    inputs.extend(export_input(export).map(|detail| ("export", detail)));
     let run = Run::start(
         runs_root,
         "rumi-structural",
         env!("CARGO_PKG_VERSION"),
-        &[
-            ("rollers", &rollers_bytes),
-            ("material", material.as_bytes()),
-            ("body_force", &body_force_bytes),
-            ("mounts", &mounts_bytes),
-            ("nodal_stress", &nodal_stress_bytes),
-        ],
+        &inputs,
         std::slice::from_ref(thermal_run),
     )
     .map_err(|e| match e {
@@ -288,12 +353,21 @@ pub fn run_static_on_mesh(
         let sigma = rumi_fem::element_stress(mesh, &material_tet, &loads, &u)
             .map_err(|e| failed("element stress", e.to_string()))?;
         let stress = stress_entries(&sigma, &mesh.regions)?;
-        let stress_nodal = if nodal_stress {
+        // The nodal stress, when `stress_nodal.json` or the export needs it.
+        let nodal_sigma = if nodal_stress || export != ExportDetail::Faces {
             let nodal = rumi_fem::nodal_stress(mesh, &sigma)
                 .map_err(|e| failed("nodal stress", e.to_string()))?;
-            Some(nodal_stress_entries(&nodal)?)
+            Some(nodal)
         } else {
             None
+        };
+        let stress_nodal = match &nodal_sigma {
+            Some(nodal) if nodal_stress => Some(nodal_stress_entries(nodal)?),
+            _ => None,
+        };
+        let peaks = match &nodal_sigma {
+            Some(nodal) if export != ExportDetail::Faces => Some(peak_tensile(nodal)?),
+            _ => None,
         };
 
         let xyz = |n: usize| {
@@ -326,14 +400,22 @@ pub fn run_static_on_mesh(
             let text = serde_json::to_vec_pretty(&value).map_err(json_err)?;
             std::fs::write(run.dir.join(name), text)?;
         }
-        let export = rumi_mesh::write_export(
+        // ADR-0018's faces carry `u_mm` alone; an export asked for more also carries the temperature the
+        // run was solved with, so one file holds the state (ADR-0062).
+        let more = export != ExportDetail::Faces;
+        let text = rumi_mesh::write_export_fields(
             mesh,
             run.id.as_str(),
             &[thermal_run.as_str(), mesh_run.as_str()],
-            None,
-            Some(&u),
+            &rumi_mesh::ExportFields {
+                temperature: more.then_some(temperature.as_slice()),
+                displacement: Some(&u),
+                stress: nodal_sigma.as_ref().filter(|_| more),
+                peak_tensile: peaks.as_ref(),
+                detail: export,
+            },
         );
-        std::fs::write(run.dir.join("export.json"), export)?;
+        std::fs::write(run.dir.join("export.json"), text)?;
         let vtk = rumi_mesh::write_vtk(mesh, Some(&temperature), Some(&u));
         std::fs::write(run.dir.join("result.vtk"), vtk)?;
         Ok(())
