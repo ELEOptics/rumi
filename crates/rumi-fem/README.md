@@ -17,6 +17,13 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   and Zhu, 7th ed., ch. 3); consistent, not lumped, so the reactions still sum to −∫q dV. Convection alone
   holds a part (no fixed node needed); a node both fixed and convective keeps its fixed T.
   `solve_conduction` is this with `&[]`.
+- `solve_conduction_loaded(mesh, k, source, fixed, convection, flux: &[FluxFace])`: the same with flux
+  (Neumann) faces (roadmap row `loads-by-face`). Each `FluxFace { triangles, q: HeatFlux }` puts the heat flow
+  `q` per unit area into the body: per triangle of area A, the consistent load `q·A/3` at each corner. A flux
+  holds no temperature level, so a part still needs a fixed node or a convective face. `solve_conduction_with`
+  is this with `&[]`. `reaction` then also holds every flux node (the heat entering the body there, as
+  before), and `Conduction::flux` holds each face's own part per node, so with a fixed node's fixed flow taken
+  as `reaction − convective − flux`, fixed flows + convective flows + flux in + heat generated = 0.
 - `Conduction`: `temperature` per node; `reaction` per fixed or convective node as `HeatFlow` (W), the heat
   entering the body there from outside (`(K_c T − f_q)_n`, conduction matrix and source load only: positive
   on the hot side, negative on the cold side, summing to minus the heat generated). At a free convective
@@ -25,7 +32,7 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   triangles of `(f_h − H T)_n`, which sums to h·A·(T∞ − T̄) per triangle (T̄ its mean nodal T). A triangle
   in two faces receives both Robin terms.
 - `Error`: `NodeOutOfRange` (a fixed or convective-triangle node not in the mesh), `SourceLength` (a per-node input, `source`, `temperature`, `body_force` or `u`,
-  without one value per node, or `k`, `material`, `mesh.regions`, `sigma` or a non-empty `mesh.tet_mids` without one value per tet), `Singular` (a mesh part
+  without one value per node, or `k`, `material`, `mesh.regions`, `sigma` or a non-empty `mesh.tet_mids` without one value per tet), `NotBoundaryFace` (a pressure triangle that is not a face of exactly one tet), `Singular` (a mesh part
   with no fixed temperature and no convective face, or displacement components that leave a rigid-body motion free; or a free
   node in no tet).
 - `ElasticMaterial { e: Stress, nu: Ratio, alpha: Cte }`: an isotropic thermo-elastic material.
@@ -49,6 +56,20 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   matrices): the reaction at a prescribed component, the solve's residual (round-off) at a free one. Summed
   over a face's nodes it is what that face's support carries; over all nodes it balances the body force.
   Refuses as `element_stress` does.
+- `ExtraLoads { nodal_force: &[[Force; 3]], tet_body_force: &[[BodyForce; 3]] }` with
+  `solve_elastic_with(mesh, material, loads, extra, fixed)` and `reactions_with(mesh, material, loads, extra, u)`
+  (row `loads-by-face`): forces given at nodes (N) and a body force uniform in each tet (N/m³, one per tet,
+  added to the nodal `Loads::body_force`: `V/4 · b` per corner of a Tet4, the degree-3 rule on a Tet10). Each
+  list is empty or complete (`SourceLength` otherwise). `solve_elastic` and `reactions` are these with no
+  extra load. `Loads` gained no field, because it is built by struct literal at every call.
+- `pressure_load(mesh, faces: &[PressureFace]) -> Result<Vec<[Force; 3]>, Error>` with
+  `PressureFace { triangles, p: Stress }`: the consistent nodal forces `−p ∫ N_a n dA` of a pressure pushing
+  into the body, to pass as `ExtraLoads::nodal_force`. Each triangle must be a face of exactly one tet
+  (`Error::NotBoundaryFace` names it otherwise); the outward side comes from that tet's positive orientation,
+  not from the triangle's node order and not from a computed sign. Tet4: `−p A n / 3` per corner. Tet10: the
+  isoparametric Tri6 of the owning tet (its mid-edge nodes from `tet_mids`), by a 6-point degree-4 rule
+  (Cowper 1973; Dunavant 1985), exact on a straight and on a curved Tri6; a straight one loads its mid-edge
+  nodes only (`−p A n / 3` each). A closed surface under one pressure carries no net force or moment.
 - `von_mises(s: [Stress; 6]) -> Stress`: the von Mises equivalent stress of a Voigt stress
   `[xx, yy, zz, xy, yz, zx]`, `√(½ ((σxx − σyy)² + (σyy − σzz)² + (σzz − σxx)²) + 3 (τxy² + τyz² + τzx²))`.
 - `principal_stresses(s: [Stress; 6]) -> [Stress; 3]`: the principal stresses of a Voigt stress, ascending
@@ -106,4 +127,14 @@ node give it (σ₁ + 8 σ₂)/9 (`nodal_stress_weights_by_volume`); a missing r
 every node non-finite values (`nodal_stress_zero_volume_tet_is_non_finite`); an inverted tet gives the same as
 its positively oriented twin (`inverted_tet_equals_its_twin`); a Tet10 mesh gives each of a tet's ten nodes its one
 stress (`tet10_mid_nodes_get_stress`); `tet_mids` not parallel to `tets` is `SourceLength`
-(`short_tet_mids_is_source_length`).
+(`short_tet_mids_is_source_length`). The flux tests in `src/assemble.rs`: a wall with T₀ on one end and a
+flux q″ into the other gets T = T₀ + q″x/k and gives −q″A back at the fixed end
+(`end_flux_gives_the_linear_profile_and_balances`); one tet with a fixed node, a convective face, a flux face
+and a source balances (`fixed_convective_flux_and_source_balance`); a flux alone is `Singular`. The unit tests
+in `src/pressure.rs`: the Tri6 rule integrates every monomial to degree 4; a flat face carries −pAn, split in
+thirds over the corners (Tet4) or over the mid-edge nodes (straight Tet10); a closed box carries no net force
+or moment as Tet4, Tet10 and Tet10 with curved faces; a triangle of no tet or of two is `NotBoundaryFace`; a
+bar under an end pressure is in uniaxial compression σ = −p with u = (νpx, νpy, −pz)/E and its base carries
+pA (`end_pressure_compresses_a_bar_uniaxially`, Tet4 and Tet10); a column with two per-tet body forces is
+carried by Σ bᵢVᵢ; a uniform per-tet weight gives the gravity column's u_z on Tet10. Force tolerance:
+`FORCE_REL` in `tests/tolerances.rs`.

@@ -1,16 +1,18 @@
-//! In-house Tet4 finite elements (ADR-0006): steady conduction (fixed temperatures, convective faces)
-//! and linear thermo-elasticity on a `VolumeMesh`, with the stress in each tet. `solve_elastic` also
-//! solves a Tet10 mesh (`VolumeMesh::tet_mids` non-empty, ADR-0024).
+//! In-house Tet4 finite elements (ADR-0006): steady conduction (fixed temperatures, convective and flux
+//! faces) and linear thermo-elasticity on a `VolumeMesh` (thermal strain, body forces per node and per
+//! tet, nodal forces, a pressure on boundary triangles), with the stress in each tet. `solve_elastic`
+//! also solves a Tet10 mesh (`VolumeMesh::tet_mids` non-empty, ADR-0024).
 //!
 //! Element kernels and matrices are crate-private; the public entry takes and returns typed quantities.
 //! Node coordinates are in mm and conductivity in W/(m·K); the kernels work in m (`CONVENTIONS.md`, Units).
 
 use std::collections::BTreeMap;
 
-use rumi_core::{HeatFlow, HeatTransferCoeff, Temperature};
+use rumi_core::{HeatFlow, HeatFlux, HeatTransferCoeff, Temperature};
 
 mod assemble;
 mod elastic;
+mod pressure;
 mod stress;
 mod tet10;
 mod tet4;
@@ -19,8 +21,12 @@ mod tet4;
 #[path = "../tests/tolerances.rs"]
 mod tolerances;
 
-pub use assemble::{solve_conduction, solve_conduction_with};
-pub use elastic::{ElasticMaterial, Loads, element_stress, reactions, solve_elastic};
+pub use assemble::{solve_conduction, solve_conduction_loaded, solve_conduction_with};
+pub use elastic::{
+    ElasticMaterial, ExtraLoads, Loads, element_stress, reactions, reactions_with, solve_elastic,
+    solve_elastic_with,
+};
+pub use pressure::{PressureFace, pressure_load};
 pub use stress::{NodalStress, nodal_stress, principal_stresses, von_mises};
 
 /// A steady conduction solution.
@@ -34,6 +40,10 @@ pub struct Conduction {
     /// Each [`ConvectiveFace`]'s heat flow into the body per node, in the order of `convection`
     /// ([`solve_conduction_with`]): at node `n`, the sum over the face's triangles of `(f_h − H T)_n`.
     pub convective: Vec<BTreeMap<usize, HeatFlow>>,
+    /// Each [`FluxFace`]'s heat flow into the body per node, in the order of `flux`
+    /// ([`solve_conduction_loaded`]): at node `n`, the sum over the face's triangles of `q·A/3`. Empty
+    /// when the solve had no flux face.
+    pub flux: Vec<BTreeMap<usize, HeatFlow>>,
 }
 
 /// A convective boundary: heat flow `h (T∞ − T)` into the body through `triangles` (see
@@ -48,6 +58,17 @@ pub struct ConvectiveFace {
     pub h: HeatTransferCoeff,
     /// Ambient temperature T∞.
     pub t_inf: Temperature,
+}
+
+/// A flux boundary: the heat flow `q` per unit area enters the body through `triangles` (see
+/// [`solve_conduction_loaded`]); a negative `q` takes heat out.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FluxFace {
+    /// The face's boundary triangles, as mesh corner node indices (`VolumeMesh::boundary`'s Tri3).
+    /// Orientation is not used.
+    pub triangles: Vec<[usize; 3]>,
+    /// Heat flux into the body.
+    pub q: HeatFlux,
 }
 
 /// Why a solve failed.
@@ -69,6 +90,14 @@ pub enum Error {
         len: usize,
         /// How many nodes the mesh has.
         nodes: usize,
+    },
+    /// A pressure triangle is not a boundary face of the mesh: no tet has it as a face, or two tets
+    /// share it (an interior face has no outward side). [`pressure_load`].
+    NotBoundaryFace {
+        /// The triangle, as given.
+        triangle: [usize; 3],
+        /// How many tets have it as a face: 0 or 2.
+        tets: usize,
     },
     /// The free system is not symmetric positive definite: a connected part of the mesh is not held (no
     /// fixed temperature and no convective face, or displacement components that leave a rigid-body
@@ -95,6 +124,11 @@ impl std::fmt::Display for Error {
                      input on a mesh of {nodes} tets)"
                 )
             }
+            Error::NotBoundaryFace { triangle, tets } => write!(
+                f,
+                "triangle {triangle:?} is a face of {tets} tets, not of exactly one: a pressure acts \
+                 on boundary triangles (`VolumeMesh::boundary`)"
+            ),
             Error::Singular { detail } => write!(
                 f,
                 "system is singular ({detail}); fix a temperature or add a convective face \
