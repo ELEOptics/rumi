@@ -48,7 +48,7 @@ fn grid_nodes(cells: [usize; 3], size_mm: Xyz, moved: Option<Xyz>) -> Vec<Point3
     nodes
 }
 
-fn node(cells: [usize; 3], i: usize, j: usize, k: usize) -> usize {
+pub fn node(cells: [usize; 3], i: usize, j: usize, k: usize) -> usize {
     (k * (cells[1] + 1) + j) * (cells[0] + 1) + i
 }
 
@@ -205,6 +205,31 @@ pub fn boundary_nodes(mesh: &VolumeMesh) -> Vec<usize> {
         .into_iter()
         .flat_map(|t| mesh.face_nodes(t, false))
         .collect();
+    nodes.sort_unstable();
+    nodes.dedup();
+    nodes
+}
+
+/// The cantilever of plan #2980, O2: 10 × 10 × 200 mm, mm.
+pub const CANTILEVER_SIZE_MM: Xyz = [10.0, 10.0, 200.0];
+
+/// Its cells per axis: 5 mm cubes, 2 through the thickness (x), 40 along z.
+pub const CANTILEVER_CELLS: [usize; 3] = [2, 2, 40];
+
+/// The cantilever as a Hex8 brick of 5 mm cubes.
+pub fn cantilever_brick() -> VolumeMesh {
+    brick(CANTILEVER_CELLS, CANTILEVER_SIZE_MM, None)
+}
+
+/// The cantilever as a Wedge6 column: each 5 mm cube split into two wedges.
+pub fn cantilever_wedge() -> VolumeMesh {
+    wedge_column(CANTILEVER_CELLS, CANTILEVER_SIZE_MM, None)
+}
+
+/// The nodes on boundary face `tag` (`z0` the clamped root, `z1` the tip of the cantilever), ascending: by
+/// tag, so no coordinate is compared.
+pub fn nodes_on(mesh: &VolumeMesh, tag: &str) -> Vec<usize> {
+    let mut nodes = mesh.face_nodes(tag, false);
     nodes.sort_unstable();
     nodes.dedup();
     nodes
