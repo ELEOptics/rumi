@@ -4,8 +4,8 @@
 analysis for optomechanical assemblies, in Rust. It takes a STEP assembly, materials, loads and boundary
 conditions; it builds a B-rep, meshes it, solves the thermal and structural response, and returns
 temperature and displacement fields on tagged faces and elements. phos-core (`ELEOptics/phos-core`, formerly
-aurora), ELEO's optics engine, depends on rumi and builds the optical half on top: surface fits,
-perturbations, wavefront and pointing evaluation (ADR-0014). phos wraps phos-core and rumi in a GUI (ADR-0017). rumi knows no optics. Agents drive it through MCP servers, one per discipline;
+aurora), ELEO's optics engine, builds the optical half from those fields: surface fits,
+perturbations, wavefront and pointing evaluation (ADR-0014). phos wraps phos-core and rumi in a GUI (ADR-0017) and runs the STOP chain: it calls rumi and hands rumi's field export to phos-core, which links no rumi crate for it (ADR-0060). rumi knows no optics. Agents drive it through MCP servers, one per discipline;
 a CLI mirrors every tool.
 
 **Status:** walking skeleton done (plan #4); solver verification in progress (plan #25). The roadmap is
@@ -19,9 +19,9 @@ subprocesses exchanging files.
 ### Layer diagram
 
 ```
- phos (GUI, depends on phos-core and rumi)
- phos-core (separate repo, depends on rumi): RBM/Zernike fits, dn/dT, perturb + evaluate, STOP pipeline,
-                                            optics and STOP MCP servers
+ phos (GUI, depends on phos-core and rumi): the STOP pipeline; calls rumi, hands export.json to phos-core (ADR-0060)
+ phos-core (separate repo, reads rumi's export.json): RBM/Zernike fits, dn/dT, perturb + evaluate,
+                                            optics MCP servers
  ════════════════════════════════════════════════════════════════════════════════
  MCP servers (rumi-mcp-geom, -mesh, -thermal, -structural)   rumi-cli
  ────────────────────────────────────────────────────────────────────────────────

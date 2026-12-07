@@ -47,7 +47,8 @@ crates' functions, which Phos pins by git revision):
 What Phos gets back:
 
 - a run id per tool call, the hash of the request and its upstream runs (ADR-0010): the same request gives the
-  same id and is reused, never rewritten, so a job Phos repeats or resumes costs nothing twice;
+  same id and, within one build of rumi, is reused, never rewritten (a run another build wrote is computed
+  again), so a job Phos repeats or resumes costs nothing twice;
 - each run's directory under the runs root, of which `export.json` is the contract. Its `faces` hold, per
   boundary face tag, the nodes, their coordinates and `T_K` or `u_mm`, in the frame of the geometry Phos
   passed. Every other file of a run (`nodal.json`, `fields.json`, `stress.json`, `result.vtk`) is rumi's own
@@ -72,10 +73,15 @@ a Phos follow-up.
 
 ## Consequences
 
-- ADR-0014 holds except for one sentence: phos-core still owns everything optical (fits of optical surfaces,
-  dn/dT, perturbations, evaluation), and Phos, not phos-core, owns the STOP pipeline that joins the two.
-- phos-core no longer depends on rumi at all. rumi has two consumers of different kinds: Phos calls its
-  tools and links its crates; phos-core reads its export. A breaking change to a request type or to the
+- What of ADR-0014 is superseded: who runs the STOP pipeline (Phos, not phos-core), and so who calls rumi's
+  tools and reads its runs. What holds: the dependency runs one way and rumi links no ELEO crate; rumi knows
+  no optics and its output ends at fields; phos-core owns everything optical (fits of optical surfaces, dn/dT,
+  perturbations, evaluation). ADR-0014's Status line says so.
+- For STOP, phos-core links no rumi crate: it reads the export. Whether phos-core later uses rumi's geometry
+  crates (`rumi-core` through `rumi-step`: STEP, B-rep, NURBS; the roadmap's OQ-1) is not decided here:
+  ADR-0014 still allows it, and phos-core names no rumi crate today.
+- rumi has two consumers of different kinds: Phos calls its tools and links its crates; phos-core reads its
+  export. A breaking change to a request type or to the
   export needs a follow-up in the repository that uses it; the export's form is the directing session's to
   change (roadmap, Decision rights), and an additive key needs no version.
 - rumi's fixtures become shared: `fixtures/mirror/` holds the geometry, the requests and a recorded export of
