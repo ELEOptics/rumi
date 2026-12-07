@@ -68,6 +68,22 @@ let run = run_static_with(
   holds; a component two supports hold is the first one's). `Regions` adds
   each region's `nodes`, `xyz_mm`, `cells`, `T_K`, `u_mm` and `sigma_Pa`. The detail is a run input unless
   `Faces`; a non-finite nodal stress is `Error::Failed`, `nodal stress`.
+- `run_static_opts(thermal_run, &StaticInput, &StaticOptions, runs_root)` and
+  `run_static_on_mesh_opts(mesh, thermal_run, &StaticInput, &StaticOptions, runs_root)` (roadmap row
+  `loads-by-face`, R14): the run with `StaticOptions { export, pressure, gravity }`; the default options are
+  `run_static_with`'s run, and `run_static_exporting` and `run_static_on_mesh_exporting` call these with the
+  export detail alone.
+  - `pressure: &[Pressure { face, p: Stress }]`: `p` on every boundary triangle of the tag, positive pushing into
+    the body, as a consistent load (`rumi_fem::pressure_load`; on a Tet10 mesh the curved Tri6). A name no tag
+    has (the error lists the known ones) or a tag listed twice is `Error::Failed`, `face selection`; a non-finite
+    `p` is `Error::Failed`, `pressure`.
+  - `gravity: Option<Gravity { g: [Acceleration; 3], density: &BTreeMap<String, Density> }>`: every tet carries
+    its region's `density × g` (`rumi_fem::ExtraLoads::tet_body_force`), on top of `StaticInput::body_force`. A
+    region with no density, or a density for no region, is `Error::Failed`, `material`; a non-finite `g` or a
+    negative or non-finite density is `Error::Failed`, `gravity`.
+  Each is a run input (`pressure`, sorted by face; `gravity`) only when given, so a run without them keeps its
+  id. The stress and the export's `reactions` come from the solve with the loads (`rumi_fem::reactions_with`):
+  a support's reaction balances the pressure and the weight it carries. `StaticInput` has no new field.
 - `constraints(&VolumeMesh, rollers, mounts) -> Result<Vec<(usize, Axis, Length)>, Error>`: the eliminated
   `(node, axis, u_mm)` list `run_static_with` solves with (rollers first, u zero, then mounts in order, each
   component once; wraps `mount::resolve`), with the same `Error::Failed` cases (`face selection` for a roller
@@ -101,4 +117,11 @@ and 8 GB), and free under a 1 K front-to-back gradient, the spherical bow of cur
 `MIRROR_BOW_REL` with no stress; about 30 s. Roadmap row `export-fields` (R13) adds `tests/export_fields.rs`: the
 constrained bar's stress E α ΔT read back from `export.json` on every face and at every node of the region, its
 peak tensile stress zero, its end rollers' reactions ±E α ΔT A, both readers on the file, and the default detail the run and file `run_static_with`
-gives. Tolerances: `tests/tolerances.rs`.
+gives. Roadmap row `loads-by-face` (R14) adds `tests/window_pressure.rs`: the same blank at 5 mm, held on its rim,
+under 1e5 Pa on its back: `opt:0`'s u_z against the simply supported plate within `MIRROR_SAG_REL`, the exported
+`sigma_Pa` near the axis against the plate's bending stress averaged as the export averages it (within
+`WINDOW_STRESS_REL`; the exported value at the centre is 0.56 of the face's 3 (3 + ν) p a² / (8 h²), see
+`agent_docs/knowledge/11-quirks.md`), and the rim's reaction p π a²; about 15 s. And `tests/column_loads.rs`: the
+`two_slab.step` column with a density per region (the base's reaction g Σ ρ_i V_i and u_z against the two
+parabolas), pressed on `glass:top` (uniaxial compression, exact), and the options' run ids and refusals.
+Tolerances: `tests/tolerances.rs`.
