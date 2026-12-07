@@ -107,7 +107,7 @@ Demo: `cargo test -p rumi-fem --test hex_elastic -- --nocapture` prints the patc
 | #3029 | rumi-fem docs after #3023 and #3024: the README's hex and wedge test sentence without a count, naming the error-branch and stiffness tests (CR #3025); `lib.rs`'s crate doc covers Hex8 and Wedge6 elasticity (CR #3026) | one doc item for both CRs because both are the same staleness in two doc files; considered two items | `crates/rumi-fem/README.md`, `crates/rumi-fem/src/lib.rs` (crate doc only) | none (doc only): rustdoc `-D warnings` clean | #3024 |
 | #3030 | `STIFFNESS_REL` and a pivot-rank threshold in `tests/tolerances.rs`, each justified, used by `check_free_element` in place of `STRESS_REL` (review M2 r2 finding 4) | named constants because CLAUDE.md puts every tolerance in one place with its own justification; considered rewording `STRESS_REL`'s justification, which would blur two kinds | `crates/rumi-fem/tests/tolerances.rs`, `crates/rumi-fem/src/elastic.rs` (tests module) | `elastic::tests::hex_element_stiffness_is_symmetric_with_six_rigid_modes` | #3029 |
 
-### M3: CalculiX agrees GitHub: `P2980 M3: CalculiX C3D8 and C3D6`
+### M3: CalculiX agrees ✅ done 2026-12-07 GitHub: `P2980 M3: CalculiX C3D8 and C3D6`
 
 Demo: `cargo test -p rumi-ccx --test hex_cross_check -- --nocapture` prints, per element, rumi's and CalculiX's tip u_x and their L2 difference. Proves: O3.
 
@@ -169,3 +169,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-07 headless: backlog #3032 into M3 (row: milestone acceptance within the plan).
 - 2026-12-07 headless: backlog #3033 into M3 (row: milestone acceptance within the plan).
 - 2026-12-07 headless: review M3 round 1 finding 3 left as backlog #3034: an oracle protocol (Core) (row: milestone acceptance within the plan).
+- 2026-12-07 headless: review M3 round 2: 0 blocking, nothing pulled in; M3 ticked. O3 measured: Hex8 vs `C3D8` relative L2 |du| 1.291e-7, Wedge6 vs `C3D6` 4.520e-14 (`XCHECK_U_REL` 1e-5); every acceptance oracle is a machine one, so M3 is accepted (row: milestone acceptance within the plan).
