@@ -5,10 +5,10 @@
 //!
 //! oracle: closed-form Euler–Bernoulli cantilever under a uniform load, tip u = wL⁴/(8EI) (Timoshenko and
 //! Gere, *Mechanics of Materials*); closed-form the linear-u patch and the thermal-curvature bar
-//! (u_x = −κz²/2, u_z = κ(x − x_c)z at ν = 0, κ = α·dT/dx; Taylor, Beresford and Wilson 1976, IJNME 10).
+//! (u_x = κ(x′² − y² − z²)/2, u_y = κx′y, u_z = κx′z, x′ = x − x_c, minus the origin's translation,
+//! κ = α·dT/dx; Taylor, Beresford and Wilson 1976, IJNME 10).
 //!
-//! Written before the formulation exists: until #3000 adds `Hex8::Incompatible`, `incompatible()` returns
-//! `Hex8::Full` and every test is ignored; #3001 switches it and removes the guards.
+//! Run under `Hex8::Incompatible`.
 
 mod common;
 #[path = "common/hex.rs"]
@@ -44,10 +44,10 @@ const GRADIENT: [Xyz; 3] = [
 ];
 const AXES: [Axis; 3] = [Axis::X, Axis::Y, Axis::Z];
 
-/// The options of the incompatible-mode Hex8. `Hex8::Full` until #3000 adds the variant (#3001 switches).
+/// The options of the incompatible-mode Hex8.
 fn incompatible() -> ElasticOptions {
     let mut options = ElasticOptions::default();
-    options.hex8 = Hex8::Full;
+    options.hex8 = Hex8::Incompatible;
     options
 }
 
@@ -88,7 +88,6 @@ fn solve(
 }
 
 #[test]
-#[ignore = "#3001: Hex8::Incompatible lands in #2999 and #3000"]
 fn cantilever_tip_within_two_percent() {
     let mesh = hex::cantilever_brick();
     let [h_mm, w_mm, l_mm] = hex::CANTILEVER_SIZE_MM;
@@ -155,7 +154,6 @@ fn assert_patch(mesh: &VolumeMesh, what: &str) {
 }
 
 #[test]
-#[ignore = "#3001: Hex8::Incompatible lands in #2999 and #3000"]
 fn incompatible_modes_pass_the_patch() {
     assert_patch(&hex::brick([2, 2, 2], SIZE_MM, None), "regular brick");
     assert_patch(
@@ -165,7 +163,6 @@ fn incompatible_modes_pass_the_patch() {
 }
 
 #[test]
-#[ignore = "#3001: Hex8::Incompatible lands in #2999 and #3000"]
 fn linear_gradient_bends_stress_free() {
     let cells = hex::CANTILEVER_CELLS;
     let mesh = hex::cantilever_brick();
