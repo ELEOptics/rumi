@@ -37,6 +37,12 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
   nodes the steady runs hold at a temperature (every corner node of every face tag lying in a plane; a Tet10 mesh's
   mid-edge nodes take their edge's mean, ADR-0024), by node id; a plane with no face or a node given two temperatures is `Error::Failed`
   (`face selection`). The runs call it, so a cross-check (`rumi-ccx`) writes the nodes rumi constrained.
+- `run_steady_meshed_exporting(step, &MeshSpec, &SteadyLoads, ExportDetail, runs_root)` and
+  `run_steady_on_mesh_exporting(&VolumeMesh, &RunId, &SteadyLoads, ExportDetail, runs_root)`: `run_steady_meshed`
+  and `run_steady_on_mesh` with the loads as one `SteadyLoads { fixed, convection, k, q }` and `export.json`
+  carrying as much as the `ExportDetail` asks (ADR-0062; re-exported from `rumi-mesh`): `Faces` is the same run,
+  id and bytes; `Stress` adds each face's `region`; `Regions` adds each region's `nodes`, `xyz_mm`, `cells` and
+  `T_K`. The detail is a run input unless `Faces`.
 - `FacePlane { axis, at }`: the axis-aligned plane whose boundary faces are selected. `Axis`: X, Y, Z.
   Both are defined in `rumi-mesh` and re-exported here.
 - `RunId`: re-export of `rumi_jobs::RunId`, the run's directory name under `runs_root`.
@@ -48,4 +54,6 @@ and `tests/o2_rod_generation.rs` (plan #25 O2: uniform `q`, both ends at 300 K, 
 uniform `q` cooled by convection, against the radial closed form and the energy balance) and
 `tests/convective_flow.rs` (plan #186 O1: a convective tag sharing an edge with a fixed tag reports its Robin
 flux h·A·(T∞ − T̄), the fixed tag its negative),
+and `tests/export_fields.rs` (roadmap row `export-fields`, R13: the Tet10 bar's linear profile read back from the
+export's region at every node, mid-edge nodes included, and the default detail the run `run_steady_meshed` gives)
 need `gmsh` on `PATH` (`tools/oracle-gmsh/requirements.txt`). Tolerances: `tests/tolerances.rs`.

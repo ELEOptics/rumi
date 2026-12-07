@@ -7,7 +7,7 @@ use rumi_core::{Conductivity, Error, HeatGeneration, HeatTransferCoeff, Length, 
 use rumi_jobs::Run;
 pub use rumi_jobs::RunId;
 use rumi_mesh::VolumeMesh;
-pub use rumi_mesh::{Axis, FacePlane};
+pub use rumi_mesh::{Axis, ExportDetail, FacePlane};
 pub use rumi_mesh_gmsh::{ElementOrder, MeshSpec};
 use serde_json::{Map, Value, json};
 
@@ -114,6 +114,50 @@ pub fn run_steady_on_mesh(
     steady_run_with(mesh, mesh_run, fixed, convection, k, q, runs_root)
 }
 
+/// The loads of a steady run, as [`run_steady_on_mesh`] takes them one by one.
+#[derive(Debug, Clone, Copy)]
+pub struct SteadyLoads<'a> {
+    /// Every boundary face in each plane is held at its temperature.
+    pub fixed: &'a [(FacePlane, Temperature)],
+    /// Convective faces.
+    pub convection: &'a [Convection],
+    /// Region name to conductivity.
+    pub k: &'a BTreeMap<String, Conductivity>,
+    /// The uniform heat source.
+    pub q: HeatGeneration,
+}
+
+/// [`run_steady_meshed`], with `export.json` carrying as much as `export` asks (ADR-0062):
+/// [`ExportDetail::Faces`] is [`run_steady_meshed`]'s run, id and files; from [`ExportDetail::Stress`] up
+/// each face also carries its `region` (a thermal run has no stress to add); [`ExportDetail::Regions`] adds
+/// each region's `nodes`, `xyz_mm`, `cells` and `T_K`. `export` is a run input when it is not `Faces`.
+pub fn run_steady_meshed_exporting(
+    step: &Path,
+    spec: &MeshSpec,
+    loads: &SteadyLoads,
+    export: ExportDetail,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    let (mesh_run, mesh) =
+        rumi_mesh_gmsh::mesh_step_spec(step, spec, runs_root).map_err(|e| Error::Failed {
+            what: "gmsh",
+            detail: e.to_string(),
+        })?;
+    steady_run_exporting(&mesh, &mesh_run.id, loads, export, runs_root)
+}
+
+/// [`run_steady_meshed_exporting`] on a mesh already made by any mesher, as [`run_steady_on_mesh`] is to
+/// [`run_steady_meshed`].
+pub fn run_steady_on_mesh_exporting(
+    mesh: &VolumeMesh,
+    mesh_run: &RunId,
+    loads: &SteadyLoads,
+    export: ExportDetail,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    steady_run_exporting(mesh, mesh_run, loads, export, runs_root)
+}
+
 /// Everything after meshing, with no convection.
 #[cfg(test)]
 fn steady_run(
@@ -180,7 +224,7 @@ fn fixed_selection<'a>(
     Ok((fixed_t, fixed_tags))
 }
 
-/// Everything after meshing: select, solve, write the run.
+/// Everything after meshing, with ADR-0018's export.
 fn steady_run_with(
     mesh: &VolumeMesh,
     mesh_run: &RunId,
@@ -190,6 +234,29 @@ fn steady_run_with(
     q: HeatGeneration,
     runs_root: &Path,
 ) -> Result<RunId, Error> {
+    let loads = SteadyLoads {
+        fixed,
+        convection,
+        k,
+        q,
+    };
+    steady_run_exporting(mesh, mesh_run, &loads, ExportDetail::Faces, runs_root)
+}
+
+/// Everything after meshing: select, solve, write the run.
+fn steady_run_exporting(
+    mesh: &VolumeMesh,
+    mesh_run: &RunId,
+    loads: &SteadyLoads,
+    export: ExportDetail,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    let &SteadyLoads {
+        fixed,
+        convection,
+        k,
+        q,
+    } = loads;
     let failed = |what, detail: String| Error::Failed { what, detail };
     let k_tet = rumi_mesh::per_region(mesh, k, "conductivity")?;
     let tag_nodes = tag_nodes(mesh);
@@ -263,6 +330,12 @@ fn steady_run_with(
     // Only when given, so a run with no convection keeps the id it had before convection existed.
     if !convection.is_empty() {
         inputs.push(("convection", &convection_bytes));
+    }
+    // Only when asked for more than ADR-0018's faces, so such a run keeps the id it had before ADR-0062.
+    match export {
+        ExportDetail::Faces => {}
+        ExportDetail::Stress => inputs.push(("export", b"stress")),
+        ExportDetail::Regions => inputs.push(("export", b"regions")),
     }
     let run = Run::start(
         runs_root,
@@ -344,14 +417,19 @@ fn steady_run_with(
                 serde_json::to_vec_pretty(&value).map_err(|e| failed("json", e.to_string()))?;
             std::fs::write(run.dir.join(name), text)?;
         }
-        let export = rumi_mesh::write_export(
+        let text = rumi_mesh::write_export_fields(
             mesh,
             run.id.as_str(),
             &[mesh_run.as_str()],
-            Some(&sol.temperature),
-            None,
+            &rumi_mesh::ExportFields {
+                temperature: Some(&sol.temperature),
+                displacement: None,
+                stress: None,
+                peak_tensile: None,
+                detail: export,
+            },
         );
-        std::fs::write(run.dir.join("export.json"), export)?;
+        std::fs::write(run.dir.join("export.json"), text)?;
         let vtk = rumi_mesh::write_vtk(mesh, Some(&sol.temperature), None);
         std::fs::write(run.dir.join("result.vtk"), vtk)?;
         Ok(())
