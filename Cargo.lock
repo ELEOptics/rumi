@@ -1303,6 +1303,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rumi-kinematic"
+version = "0.1.0"
+dependencies = [
+ "rumi-core",
+]
+
+[[package]]
 name = "rumi-materials"
 version = "0.1.0"
 dependencies = [
