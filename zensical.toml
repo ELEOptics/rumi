@@ -36,5 +36,6 @@ nav = [
     { "ADR-0055 In-house structural run replaces its refusal test" = "adr/0055-al-test-change.md" },
     { "ADR-0056 Patch membership carried across splits" = "adr/0056-patch-membership-across-splits.md" },
     { "ADR-0060 Phos calls rumi" = "adr/0060-phos-calls-rumi.md" },
+    { "ADR-0061 Kinematic level" = "adr/0061-kinematic-level.md" },
   ] },
 ]
