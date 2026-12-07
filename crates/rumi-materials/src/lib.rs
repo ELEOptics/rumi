@@ -13,6 +13,35 @@ pub struct ValidRange {
     pub max: Temperature,
 }
 
+/// How far a record's constant may lie from its source's value anywhere in the record's range: a relative
+/// bound, not a standard deviation, with what it is made of. It covers what the record itself adds (the
+/// source's rounding, a reading off a figure, the drift of a curve over the range the constant stands
+/// for). It does not cover scatter between lots or products unless `basis` says the source gives it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Uncertainty {
+    /// The bound, as a fraction of the value.
+    pub rel: Ratio,
+    /// What the bound is made of, with the source's numbers.
+    pub basis: &'static str,
+}
+
+/// The [`Uncertainty`] of each value of a [`Material`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Uncertainties {
+    /// Of Young's modulus.
+    pub e: Uncertainty,
+    /// Of Poisson's ratio.
+    pub nu: Uncertainty,
+    /// Of the density.
+    pub rho: Uncertainty,
+    /// Of the coefficient of thermal expansion.
+    pub alpha: Uncertainty,
+    /// Of the conductivity.
+    pub k: Uncertainty,
+    /// Of the specific heat capacity.
+    pub cp: Uncertainty,
+}
+
 /// One material's thermo-mechanical properties, constant over `valid`, with the source of every value.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Material {
@@ -32,6 +61,8 @@ pub struct Material {
     pub cp: SpecificHeat,
     /// Where the values hold.
     pub valid: ValidRange,
+    /// How far each value may lie from its source's over `valid`.
+    pub uncertainty: Uncertainties,
     /// The source of every value: document, table or figure, and page.
     pub citation: &'static str,
 }
@@ -68,6 +99,11 @@ const RECORDS: &[Material] = &[ALUMINIUM_6061_T6];
 /// every figure value stays within 4.3% of its 68 °F value (C 0.2029 to 0.2174, K 85.7 to 90.6, α
 /// 12.50e-6 to 12.82e-6 /°F); C's +4.3% at 140 °F is the largest. Beyond, the constants drift further
 /// from the curves.
+///
+/// Uncertainty. The table gives E, μ and ω as typical values to two digits and states no scatter: the
+/// bound is half a unit of the last digit. For α, K and C it is one minor division of the figure's grid
+/// (0.1e-6 /°F, 2 Btu/(hr·ft·°F), 0.005 Btu/(lb·°F): what two careful readings agree within) plus the
+/// curve's largest departure from its 68 °F value over the range.
 const ALUMINIUM_6061_T6: Material = Material {
     name: "6061-T6",
     e: Stress::new(9.9e3 * PA_PER_KSI),
@@ -80,6 +116,38 @@ const ALUMINIUM_6061_T6: Material = Material {
         min: Temperature::new(273.15),
         max: Temperature::new(333.15),
     },
+    uncertainty: Uncertainties {
+        e: Uncertainty {
+            rel: Ratio::new(0.05 / 9.9),
+            basis: "half the last digit of 9.9e3 ksi (Table 3.6.2.0(b1)); the handbook gives a typical \
+                value and no scatter",
+        },
+        nu: Uncertainty {
+            rel: Ratio::new(0.005 / 0.33),
+            basis: "half the last digit of 0.33 (Table 3.6.2.0(b1)); the handbook gives a typical \
+                value and no scatter",
+        },
+        rho: Uncertainty {
+            rel: Ratio::new(0.0005 / 0.098),
+            basis: "half the last digit of 0.098 lb/in^3 (Table 3.6.2.0(b1)); the handbook gives a \
+                typical value and no scatter",
+        },
+        alpha: Uncertainty {
+            rel: Ratio::new((0.1 + (12.82 - 12.6)) / 12.6),
+            basis: "one minor division of Figure 3.6.2.0 (0.1e-6 /F) plus the curve's largest \
+                departure from 12.6e-6 /F between 32 F and 140 F (12.82e-6 /F at 140 F)",
+        },
+        k: Uncertainty {
+            rel: Ratio::new((2.0 + (90.6 - 87.5)) / 87.5),
+            basis: "one minor division of Figure 3.6.2.0 (2 Btu/(hr ft F)) plus the curve's largest \
+                departure from 87.5 between 32 F and 140 F (90.6 at 140 F)",
+        },
+        cp: Uncertainty {
+            rel: Ratio::new((0.005 + (0.2174 - 0.2085)) / 0.2085),
+            basis: "one minor division of Figure 3.6.2.0 (0.005 Btu/(lb F)) plus the curve's largest \
+                departure from 0.2085 between 32 F and 140 F (0.2174 at 140 F)",
+        },
+    },
     citation: "MIL-HDBK-5J (31 January 2003), section 3.6.2, 6061 alloy. \
         Table 3.6.2.0(b1), p. 3-264 (sheet, T6): E = 9.9e3 ksi (x 6.894757e6 Pa/ksi), \
         mu = 0.33, omega = 0.098 lb/in^3 (x 27679.9 kg/m^3 per lb/in^3). \
@@ -87,6 +155,12 @@ const ALUMINIUM_6061_T6: Material = Material {
         K (T6) = 87.5 Btu/(hr ft F) (x 1.730735 W/(m K)), C = 0.2085 Btu/(lb F) (x 4186.8 J/(kg K)); \
         IT Btu assumed. Valid 273.15 K to 333.15 K, where the figure stays within 4.3% of the 68 F values.",
 };
+
+/// Every record, in no particular order: each names its source (`citation`), its validity range and the
+/// uncertainty of each value.
+pub fn records() -> &'static [Material] {
+    RECORDS
+}
 
 /// The record named `name` (exact match) if `t` lies in its validity range, inclusive.
 ///

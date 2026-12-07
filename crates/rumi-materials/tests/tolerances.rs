@@ -1,5 +1,5 @@
 //! Test tolerances for rumi-materials (`agent_docs/testing/README.md`, Tolerances in tests).
-//! Used by `tests/lookup.rs`.
+//! Used by `tests/lookup.rs` and `tests/uncertainty.rs`.
 //!
 //! oracle: url MIL-HDBK-5J (the record's source; `READ_OFF_REL` is sized from its Figure 3.6.2.0 grid)
 #![allow(dead_code)]
