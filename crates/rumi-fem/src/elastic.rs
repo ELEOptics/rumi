@@ -6,7 +6,7 @@
 use faer::linalg::solvers::Solve;
 use faer::sparse::{SparseColMat, Triplet};
 use faer::{Mat, Side};
-use rumi_core::{BodyForce, Cte, Length, Ratio, Stress, Temperature};
+use rumi_core::{BodyForce, Cte, Force, Length, Ratio, Stress, Temperature};
 use rumi_mesh::{Axis, VolumeMesh};
 
 use crate::Error;
@@ -182,8 +182,8 @@ pub fn solve_elastic(
 ) -> Result<Vec<[Length; 3]>, Error> {
     let &Loads {
         temperature,
-        t_ref,
         body_force,
+        ..
     } = loads;
     if material.len() != mesh.tets.len() {
         return Err(Error::SourceLength {
@@ -229,32 +229,8 @@ pub fn solve_elastic(
     let xyz = nodes_m(mesh);
     let mut triplets = Vec::new();
     let mut rhs = Mat::<f64>::zeros(n_free, 1);
-    for (e, (t, m)) in mesh.tets.iter().zip(material).enumerate() {
-        let dm = d(m.e.value(), m.nu.value());
-        let (nodes, ke, fe): (Vec<usize>, Vec<f64>, Vec<f64>) = if quadratic {
-            let nodes: Vec<usize> = t.iter().chain(&mesh.tet_mids[e]).copied().collect();
-            let at = |i: usize| nodes[i];
-            let (ke, fe) = element10(
-                &std::array::from_fn(|i| xyz[at(i)]),
-                &dm,
-                m.alpha.value(),
-                &std::array::from_fn(|i| temperature[at(i)].value() - t_ref.value()),
-                &std::array::from_fn(|i| body_force[at(i)].map(|b| b.value())), // corners only: the mid-edge values do not enter
-            )
-            .ok_or_else(|| Error::Singular {
-                detail: format!("tet {e} has a non-positive Jacobian at a quadrature point"),
-            })?;
-            (nodes, ke, fe)
-        } else {
-            let dt = mean_dt(t, temperature, t_ref);
-            let body = t.map(|i| body_force[i].map(|b| b.value()));
-            let (ke, fe) = element(t.map(|i| xyz[i]), &dm, m.alpha.value() * dt, body);
-            (
-                t.to_vec(),
-                ke.iter().flatten().copied().collect(),
-                fe.to_vec(),
-            )
-        };
+    for (e, m) in material.iter().enumerate() {
+        let (nodes, ke, fe) = element_system(mesh, &xyz, e, m, loads)?;
         let nd = 3 * nodes.len();
         let dofs: Vec<usize> = (0..nd).map(|p| 3 * nodes[p / 3] + p % 3).collect();
         for (p, &gp) in dofs.iter().enumerate() {
@@ -289,6 +265,102 @@ pub fn solve_elastic(
         }
     }
     Ok(per_node(u))
+}
+
+/// One tet's nodes, stiffness and load ([`element_system`]).
+type ElementSystem = (Vec<usize>, Vec<f64>, Vec<f64>);
+
+/// Tet `e`'s nodes (its corners, then its mid-edge nodes on a Tet10 mesh), its stiffness (N/m, row-major,
+/// square of side three times the node count, local dof `3 a + c`) and its load (N), for the material `m`
+/// and `loads`: what [`solve_elastic`] assembles and [`reactions`] multiplies back. `xyz` is
+/// [`nodes_m`]. A Tet10 with a non-positive Jacobian at a quadrature point is [`Error::Singular`].
+fn element_system(
+    mesh: &VolumeMesh,
+    xyz: &[Xyz],
+    e: usize,
+    m: &ElasticMaterial,
+    loads: &Loads<'_>,
+) -> Result<ElementSystem, Error> {
+    let &Loads {
+        temperature,
+        t_ref,
+        body_force,
+    } = loads;
+    let t = &mesh.tets[e];
+    let dm = d(m.e.value(), m.nu.value());
+    if mesh.tet_mids.is_empty() {
+        let dt = mean_dt(t, temperature, t_ref);
+        let body = t.map(|i| body_force[i].map(|b| b.value()));
+        let (ke, fe) = element(t.map(|i| xyz[i]), &dm, m.alpha.value() * dt, body);
+        return Ok((
+            t.to_vec(),
+            ke.iter().flatten().copied().collect(),
+            fe.to_vec(),
+        ));
+    }
+    let nodes: Vec<usize> = t.iter().chain(&mesh.tet_mids[e]).copied().collect();
+    let at = |i: usize| nodes[i];
+    let (ke, fe) = element10(
+        &std::array::from_fn(|i| xyz[at(i)]),
+        &dm,
+        m.alpha.value(),
+        &std::array::from_fn(|i| temperature[at(i)].value() - t_ref.value()),
+        &std::array::from_fn(|i| body_force[at(i)].map(|b| b.value())), // corners only: the mid-edge values do not enter
+    )
+    .ok_or_else(|| Error::Singular {
+        detail: format!("tet {e} has a non-positive Jacobian at a quadrature point"),
+    })?;
+    Ok((nodes, ke, fe))
+}
+
+/// The force the supports apply to the body at every node, `K u − f`, in N, `[x, y, z]` per node indexed
+/// like `mesh.nodes`, for the displacement `u` (mm, as [`solve_elastic`] returns it) under the same
+/// `material` and `loads`: K and f are the ones that solve assembled. At a prescribed component it is the
+/// reaction (positive along the axis when the support pushes the body that way); at a free component it
+/// is the solve's residual, zero to round-off. Summed over a face's nodes it is the force that face's
+/// support carries; over all nodes it balances the body force.
+///
+/// Refuses as [`element_stress`] does, and a `loads.body_force` that is not one value per node the same
+/// way.
+pub fn reactions(
+    mesh: &VolumeMesh,
+    material: &[ElasticMaterial],
+    loads: &Loads<'_>,
+    u: &[[Length; 3]],
+) -> Result<Vec<[Force; 3]>, Error> {
+    if material.len() != mesh.tets.len() {
+        return Err(Error::SourceLength {
+            len: material.len(),
+            nodes: mesh.tets.len(),
+        });
+    }
+    let n = mesh.nodes.len();
+    for len in [loads.temperature.len(), loads.body_force.len(), u.len()] {
+        if len != n {
+            return Err(Error::SourceLength { len, nodes: n });
+        }
+    }
+    if !mesh.tet_mids.is_empty() && mesh.tet_mids.len() != mesh.tets.len() {
+        return Err(Error::SourceLength {
+            len: mesh.tet_mids.len(),
+            nodes: mesh.tets.len(),
+        });
+    }
+    if let Some(&node) = mesh.tet_mids.iter().flatten().find(|&&i| i >= n) {
+        return Err(Error::NodeOutOfRange { node, nodes: n });
+    }
+    let xyz = nodes_m(mesh);
+    let mut r = vec![[0.0; 3]; n];
+    for (e, m) in material.iter().enumerate() {
+        let (nodes, ke, fe) = element_system(mesh, &xyz, e, m, loads)?;
+        let nd = 3 * nodes.len();
+        let ue: Vec<f64> = (0..nd).map(|q| u[nodes[q / 3]][q % 3].m()).collect();
+        for p in 0..nd {
+            let ku: f64 = (0..nd).map(|q| ke[p * nd + q] * ue[q]).sum();
+            r[nodes[p / 3]][p % 3] += ku - fe[p];
+        }
+    }
+    Ok(r.into_iter().map(|f| f.map(Force::new)).collect())
 }
 
 /// Groups the displacement vector `u` (m, three DOFs per node in DOF order) into one `[x, y, z]` per node.
@@ -739,6 +811,92 @@ mod tests {
                 "component {c}: total reaction {} N, want {} N",
                 reaction[c],
                 -b[c] * volume
+            );
+        }
+    }
+
+    #[test]
+    fn reactions_hold_the_body_against_its_weight() {
+        // oracle: closed-form statics: the supports' forces sum to minus the applied load, -b V, and a
+        // free node carries none. The mesh, load and supports of
+        // `uniform_body_force_total_reaction_is_minus_b_v`, through the public function.
+        let mesh = cube();
+        let centre = node(1, 1, 1);
+        let b = [1.0e4, -2.0e4, 3.0e4];
+        let fixed: Vec<_> = (0..mesh.nodes.len())
+            .filter(|&n| n != centre)
+            .flat_map(|n| [Axis::X, Axis::Y, Axis::Z].map(|a| (n, a, Length::new(0.0))))
+            .collect();
+        let t_ref = Temperature::new(293.15);
+        let loads = Loads {
+            temperature: &vec![t_ref; mesh.nodes.len()],
+            t_ref,
+            body_force: &vec![b.map(BodyForce::new); mesh.nodes.len()],
+        };
+        let material = aluminium(&mesh);
+        let u = solve_elastic(&mesh, &material, &loads, &fixed).expect("solve");
+        let r = reactions(&mesh, &material, &loads, &u).expect("reactions");
+        assert_eq!(r.len(), mesh.nodes.len());
+        let volume = Length::new(SIDE_MM).m().powi(3);
+        let scale = b.iter().fold(0.0_f64, |m, x| m.max(x.abs())) * volume;
+        for c in 0..3 {
+            let total: f64 = r.iter().map(|f| f[c].value()).sum();
+            assert!(
+                (total + b[c] * volume).abs() <= crate::tolerances::STRESS_REL * scale,
+                "component {c}: total reaction {total} N, want {} N",
+                -b[c] * volume
+            );
+            assert!(
+                r[centre][c].value().abs() <= crate::tolerances::STRESS_REL * scale,
+                "the free node's residual {} N",
+                r[centre][c].value()
+            );
+        }
+    }
+
+    #[test]
+    fn heated_bar_between_rollers_pushes_on_its_ends() {
+        // oracle: closed-form uniaxially constrained thermal expansion (Timoshenko and Goodier, thermal
+        // stress): σ_zz = -E α ΔT with the lateral faces free, so the support at z = 0 pushes the bar
+        // with +E α ΔT A along z, the one at z = L with the opposite, and the lateral rollers carry
+        // nothing. A linear field: Tet4 holds it to round-off.
+        let (cells, h) = ([2, 2, 4], 5.0);
+        let mesh = kuhn_box(cells, h);
+        let length = cells[2] as f64 * h;
+        let mut fixed = rollers(&mesh);
+        for (n, p) in mesh.nodes.iter().enumerate() {
+            if on_plane(p, Axis::Z, length) {
+                fixed.push((n, Axis::Z, Length::new(0.0)));
+            }
+        }
+        let dt = 50.0;
+        let t_ref = Temperature::new(293.15);
+        let loads = Loads {
+            temperature: &vec![Temperature::new(t_ref.value() + dt); mesh.nodes.len()],
+            t_ref,
+            body_force: &vec![[BodyForce::default(); 3]; mesh.nodes.len()],
+        };
+        let material = aluminium(&mesh);
+        let u = solve_elastic(&mesh, &material, &loads, &fixed).expect("solve");
+        let r = reactions(&mesh, &material, &loads, &u).expect("reactions");
+        let area = Length::new(cells[0] as f64 * h).m() * Length::new(cells[1] as f64 * h).m();
+        let push = E_PA * ALPHA * dt * area;
+        let on = |axis, at: f64, c: usize| -> f64 {
+            let at_plane = |n: &usize| on_plane(&mesh.nodes[*n], axis, at);
+            (0..mesh.nodes.len())
+                .filter(at_plane)
+                .map(|n| r[n][c].value())
+                .sum()
+        };
+        for (what, got, want) in [
+            ("z = 0, along z", on(Axis::Z, 0.0, 2), push),
+            ("z = L, along z", on(Axis::Z, length, 2), -push),
+            ("x = 0, along x", on(Axis::X, 0.0, 0), 0.0),
+            ("y = 0, along y", on(Axis::Y, 0.0, 1), 0.0),
+        ] {
+            assert!(
+                (got - want).abs() <= crate::tolerances::STRESS_REL * push,
+                "{what}: {got} N, want {want} N"
             );
         }
     }

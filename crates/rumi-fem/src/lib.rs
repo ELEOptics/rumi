@@ -20,7 +20,7 @@ mod tet4;
 mod tolerances;
 
 pub use assemble::{solve_conduction, solve_conduction_with};
-pub use elastic::{ElasticMaterial, Loads, element_stress, solve_elastic};
+pub use elastic::{ElasticMaterial, Loads, element_stress, reactions, solve_elastic};
 pub use stress::{NodalStress, nodal_stress, principal_stresses, von_mises};
 
 /// A steady conduction solution.

@@ -44,6 +44,11 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   constant in each tet; on a Tet10 mesh (`tet_mids` non-empty) it is one stress per tet at its centroid
   (ADR-0024), B through the isoparametric Jacobian, ΔT interpolated from the ten nodes. `loads.body_force`
   does not enter.
+- `reactions(mesh, material, loads, u) -> Result<Vec<[Force; 3]>, Error>`: the force the supports apply to
+  the body at every node, `K u − f` in N, with the K and f `solve_elastic` assembles (the same element
+  matrices): the reaction at a prescribed component, the solve's residual (round-off) at a free one. Summed
+  over a face's nodes it is what that face's support carries; over all nodes it balances the body force.
+  Refuses as `element_stress` does.
 - `von_mises(s: [Stress; 6]) -> Stress`: the von Mises equivalent stress of a Voigt stress
   `[xx, yy, zz, xy, yz, zx]`, `√(½ ((σxx − σyy)² + (σyy − σzz)² + (σzz − σxx)²) + 3 (τxy² + τyz² + τzx²))`.
 - `principal_stresses(s: [Stress; 6]) -> [Stress; 3]`: the principal stresses of a Voigt stress, ascending
