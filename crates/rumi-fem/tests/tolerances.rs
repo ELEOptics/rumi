@@ -38,3 +38,17 @@ pub const L2_ORDER_MIN: f64 = 1.8;
 /// Lowest acceptable observed order of the H1-seminorm error (O1): O(h) for linear elements (Brenner and
 /// Scott, ch. 4–5, Céa's lemma with the interpolation estimate). 0.9 leaves the same 10% as `L2_ORDER_MIN`.
 pub const H1_ORDER_MIN: f64 = 0.9;
+
+/// Roundoff of an element stiffness K = ∫BᵀDB dV, relative to max|K|: the asymmetry K[i][j] − K[j][i]
+/// and the residual K·q of a rigid-body mode q (unit norm). Both are sums of a few dozen products of
+/// order max|K|, each good to about 1e-16, amplified by the geometry's condition (distorted hexahedron
+/// and wedge, cond(J) below 1e1), so under 1e-13. 1e-9 sits clear of that and far below the O(1) relative entries a wrong B or a missing
+/// mode produces.
+pub const STIFFNESS_REL: f64 = 1e-9;
+
+/// Cholesky pivot threshold of K + s Σ q qᵀ, relative to s, the largest diagonal of K. A rank test,
+/// not a roundoff bound: with the six rigid modes lifted by s, every pivot of an element with a null
+/// space of exactly six is the stiffness of a deformation mode, at least about 1e-3 s for the aspect
+/// ratios the tests use, while a seventh zero-energy mode leaves a pivot of roundoff size, about 1e-16 s.
+/// 1e-8 lies between the two by five orders on the roundoff side and five on the stiffness side.
+pub const PIVOT_REL: f64 = 1e-8;

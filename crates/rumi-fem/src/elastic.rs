@@ -1524,7 +1524,8 @@ mod tests {
         for i in 0..nd {
             for j in 0..i {
                 assert!(
-                    (k[i * nd + j] - k[j * nd + i]).abs() <= crate::tolerances::STRESS_REL * scale,
+                    (k[i * nd + j] - k[j * nd + i]).abs()
+                        <= crate::tolerances::STIFFNESS_REL * scale,
                     "K[{i}][{j}] != K[{j}][{i}]"
                 );
             }
@@ -1562,7 +1563,7 @@ mod tests {
             for i in 0..nd {
                 let ku: f64 = (0..nd).map(|j| k[i * nd + j] * qi[j]).sum();
                 assert!(
-                    ku.abs() <= crate::tolerances::STRESS_REL * scale,
+                    ku.abs() <= crate::tolerances::STIFFNESS_REL * scale,
                     "K q [{i}] = {ku}: a rigid mode is not in the null space"
                 );
             }
@@ -1580,7 +1581,7 @@ mod tests {
         for j in 0..nd {
             let pivot = a[j * nd + j] - (0..j).map(|m| a[j * nd + m].powi(2)).sum::<f64>();
             assert!(
-                pivot > crate::tolerances::STRESS_REL * s,
+                pivot > crate::tolerances::PIVOT_REL * s,
                 "pivot {j} = {pivot}: more than six zero-energy modes"
             );
             a[j * nd + j] = pivot.sqrt();
