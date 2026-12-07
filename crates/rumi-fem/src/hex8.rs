@@ -113,7 +113,7 @@ fn mode_b(r: [f64; 3], det0: f64, g0: &[Xyz; 8], det: f64) -> [[f64; 9]; 6] {
     bm
 }
 
-/// Why a hex or wedge kernel failed, as the tail of "cell [..] <reason>".
+/// Why an elastic hex or wedge kernel failed, as the tail of `cell [..] <reason>`.
 pub(crate) const NON_POSITIVE_QUADRATURE: &str =
     "has a non-positive Jacobian at a quadrature point";
 const NON_POSITIVE_CENTROID: &str = "has a non-positive Jacobian at its centroid";
