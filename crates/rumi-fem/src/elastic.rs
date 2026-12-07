@@ -1431,6 +1431,71 @@ mod tests {
         );
     }
 
+    /// Solves `mesh` unloaded and unfixed, one aluminium-like material per cell, for the refusals below.
+    fn solve_unloaded(mesh: &VolumeMesh) -> Result<Vec<[Length; 3]>, Error> {
+        let m = ElasticMaterial {
+            e: Stress::new(E_PA),
+            nu: Ratio::new(NU),
+            alpha: Cte::new(ALPHA),
+        };
+        let t = Temperature::new(293.15);
+        let n = mesh.nodes.len();
+        let loads = Loads {
+            temperature: &vec![t; n],
+            t_ref: t,
+            body_force: &vec![[BodyForce::default(); 3]; n],
+        };
+        let cells = mesh.tets.len() + mesh.hexes.len() + mesh.wedges.len();
+        solve_elastic_with(
+            mesh,
+            &vec![m; cells],
+            &loads,
+            &[],
+            &ElasticOptions::default(),
+        )
+    }
+
+    /// Oracle: spec ADR-0058, a hex or wedge corner must be a mesh corner, never a `tet_mids` node.
+    #[test]
+    fn hex_node_in_tet_mids_is_an_error() {
+        let mut mesh = crate::promote_tet10(crate::one_tet());
+        // Node 4 is the first tet's first mid-edge node.
+        mesh.hexes.push([0, 1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(solve_unloaded(&mesh), Err(Error::MidNodeInCell { node: 4 }));
+    }
+
+    /// Oracle: spec ADR-0058, a hex or wedge corner must index a mesh node.
+    #[test]
+    fn hex_node_out_of_range_is_an_error() {
+        let (mut mesh, _, _) = bars_mesh(&[&[(Kind::Hex, E_PA)]]);
+        mesh.hexes[0][7] = 99;
+        assert_eq!(
+            solve_unloaded(&mesh),
+            Err(Error::NodeOutOfRange { node: 99, nodes: 8 })
+        );
+        let (mut mesh, _, _) = bars_mesh(&[&[(Kind::Wedges, E_PA)]]);
+        mesh.wedges[0][5] = 99;
+        assert_eq!(
+            solve_unloaded(&mesh),
+            Err(Error::NodeOutOfRange { node: 99, nodes: 8 })
+        );
+    }
+
+    /// A wedge mirrored in z has a negative Jacobian: `Error::Singular` naming its nodes.
+    #[test]
+    fn inverted_wedge_is_singular() {
+        let (mut mesh, _, _) = bars_mesh(&[&[(Kind::Wedges, E_PA)]]);
+        for p in &mut mesh.nodes {
+            p.z = Length::new(-p.z.value());
+        }
+        match solve_unloaded(&mesh) {
+            Err(Error::Singular { detail }) => {
+                assert!(detail.contains("non-positive Jacobian"), "{detail}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
     /// Oracle: closed form. A free element's stiffness is symmetric and positive semidefinite, and its
     /// null space is exactly the six rigid-body modes: three translations and three rotations
     /// `u_i = ω × x_i`. Nullity at most six is shown by a Cholesky factorisation of `K + s Σ q qᵀ`
