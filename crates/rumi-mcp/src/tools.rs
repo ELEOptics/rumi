@@ -656,9 +656,13 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
     let step = req.mesh.step()?;
     let loads = rumi_thermal::SteadyLoads {
         fixed: &fixed,
+        fixed_faces: &[],
         convection: &convection,
+        flux: &[],
+        power: &[],
         k: &k,
         q: HeatGeneration::new(q),
+        source: None,
     };
     let export = ExportDetail::from(req.export);
     let id = match req.mesh.mesher {

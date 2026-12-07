@@ -60,9 +60,13 @@ fn the_export_field_gives_the_core_runs() {
         },
         &SteadyLoads {
             fixed: &[(plane(Axis::Z, 0.0), t), (plane(Axis::Z, 100.0), t)],
+            fixed_faces: &[],
             convection: &[],
+            flux: &[],
+            power: &[],
             k: &k,
             q: HeatGeneration::default(),
+            source: None,
         },
         ExportDetail::Regions,
         &runs,
