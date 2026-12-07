@@ -21,6 +21,15 @@ pub const DISPLACEMENT_REL: f64 = 1e-9;
 /// for `DISPLACEMENT_REL`: σ is D·B·u with B of order 1/h, and u exact to roundoff.
 pub const STRESS_REL: f64 = 1e-9;
 
+/// Error of a force or of a sum of forces (a pressure's consistent nodal forces, a support's reaction),
+/// relative to the test's reference force (p·A of the loaded face, or the weight Σ b·V). A consistent
+/// pressure load is a sum of products of exact coordinates: round-off only, under 1e-13 over the few
+/// hundred triangles of the unit tests. A reaction is K u − f with u exact to round-off on fields the
+/// elements hold exactly (`DISPLACEMENT_REL`, `STRESS_REL`: 1e-16 × cond(K), under 1e-12). 1e-9 sits clear
+/// of both; a lumped load, a lost face or a sign is off by a third or more, a mm/m slip by 1e3 or more.
+/// Set before the first run (roadmap row `loads-by-face`).
+pub const FORCE_REL: f64 = 1e-9;
+
 /// Relative error of the helper's quadrature (`tests/common`) on a polynomial it integrates exactly. The
 /// Duffy-collapsed 4×4×4 Gauss–Legendre rule is exact to degree 7 in each collapsed variable; the squared
 /// error of a quadratic field against its linear interpolant has degree 4, which the collapse raises to at

@@ -6,12 +6,14 @@ use std::path::{Path, PathBuf};
 
 use rmcp::schemars::{self, JsonSchema};
 use rumi_core::{
-    BodyForce, Conductivity, Cte, HeatGeneration, HeatTransferCoeff, Length, Point3, Ratio, Stress,
-    Temperature,
+    Acceleration, BodyForce, Conductivity, Cte, Density, HeatFlow, HeatFlux, HeatGeneration,
+    HeatTransferCoeff, Length, Point3, Ratio, Stress, Temperature,
 };
 use rumi_jobs::Run;
 use rumi_mesh_gmsh::{ElementOrder, MeshSpec};
-use rumi_structural::{ElasticMaterial, ExportDetail, Mount, RunId, StaticInput};
+use rumi_structural::{
+    ElasticMaterial, ExportDetail, Gravity, Mount, Pressure, RunId, StaticInput, StaticOptions,
+};
 use rumi_thermal::{Axis, Convection, FacePlane};
 use rumi_validate::{Check, WORST, inspect as inspect_mesh};
 use serde::Deserialize;
@@ -221,6 +223,54 @@ struct ConvectionDto {
     ambient_k: f64,
 }
 
+/// A named face held at a temperature.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct FixedFaceDto {
+    /// A boundary face, named as `convection`'s `face` is; of any shape.
+    face: String,
+    /// The temperature, in K.
+    t_k: f64,
+}
+
+/// A heat flux on a named face.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct FluxDto {
+    /// A boundary face, named as `convection`'s `face` is.
+    face: String,
+    /// Heat flux into the body, in W/m²; negative takes heat out.
+    q_w_per_m2: f64,
+}
+
+/// A power on a named face.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct PowerDto {
+    /// A boundary face, named as `convection`'s `face` is.
+    face: String,
+    /// Heat flow into the body through the whole face, in W, spread uniformly over its area.
+    p_w: f64,
+}
+
+/// A heat source given as a field on a regular grid in the geometry's frame.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct HeatSourceDto {
+    /// The grid's first point `[x, y, z]`, in mm.
+    origin_mm: [f64; 3],
+    /// The distance between grid points along x, y and z, in mm; each > 0.
+    spacing_mm: [f64; 3],
+    /// How many grid points along x, y and z; each 2 or more.
+    counts: [usize; 3],
+    /// The source at each grid point, in W/m³, x fastest, then y, then z: `counts[0] * counts[1] * counts[2]` values. It is interpolated trilinearly at the mesh nodes and added to `heat_generation_w_per_m3`; the grid must cover every mesh node.
+    q_w_per_m3: Vec<f64>,
+}
+
 /// `thermal_steady` request.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -230,14 +280,26 @@ pub(crate) struct ThermalRequest {
     mesh: MeshRequest,
     /// Every boundary face in each plane is held at its temperature.
     fixed: Vec<FixedDto>,
+    /// Named faces held at a temperature, of any shape (default none).
+    #[serde(default)]
+    fixed_faces: Vec<FixedFaceDto>,
     /// Convective faces (default none).
     #[serde(default)]
     convection: Vec<ConvectionDto>,
+    /// Heat fluxes on named faces (default none).
+    #[serde(default)]
+    flux: Vec<FluxDto>,
+    /// Powers on named faces (default none).
+    #[serde(default)]
+    power: Vec<PowerDto>,
     /// Region name to conductivity in W/(m·K), one entry per region.
     conductivity_w_per_m_k: BTreeMap<String, f64>,
     /// Uniform heat generation in W/m³ (default 0).
     #[serde(default)]
     heat_generation_w_per_m3: f64,
+    /// A heat source given as a field, added to `heat_generation_w_per_m3` (default none).
+    #[serde(default)]
+    heat_source: Option<HeatSourceDto>,
     /// How much `export.json` carries: `faces` (default), `stress` or `regions` (ADR-0062).
     #[serde(default)]
     export: ExportDto,
@@ -302,6 +364,28 @@ struct MaterialDto {
     alpha_per_k: f64,
 }
 
+/// A pressure on a named face.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct PressureDto {
+    /// A boundary face, named as a face mount's `face` is.
+    face: String,
+    /// The pressure, in Pa, positive pushing into the body.
+    p_pa: f64,
+}
+
+/// Gravity with a density per region.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct GravityDto {
+    /// The acceleration `[x, y, z]`, in m/s², in the mesh's frame.
+    g_m_per_s2: [f64; 3],
+    /// Region name to density in kg/m³, one entry per region.
+    density_kg_per_m3: BTreeMap<String, f64>,
+}
+
 /// `structural_static` request.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -321,6 +405,12 @@ pub(crate) struct StructuralRequest {
     /// Mounts (default none).
     #[serde(default)]
     mounts: Vec<MountDto>,
+    /// Pressures on named faces (default none).
+    #[serde(default)]
+    pressure: Vec<PressureDto>,
+    /// Gravity with a density per region, added to `body_force_n_per_m3` (default none).
+    #[serde(default)]
+    gravity: Option<GravityDto>,
     /// Also write per-region nodal stress (default false).
     #[serde(default)]
     nodal_stress: bool,
@@ -400,7 +490,9 @@ fn mapped_error(e: &rumi_core::Error, fallback: &'static str) -> ToolError {
                 "io" | "run" => "io",
                 "invalid mesh" => "invalid_mesh",
                 "stale run" => "stale_run",
-                "step" => "invalid_request",
+                "step" | "flux" | "power" | "heat source" | "pressure" | "gravity" => {
+                    "invalid_request"
+                }
                 "cholesky" | "elastic solve" | "conduction solve" => "solve_failed",
                 _ => fallback,
             };
@@ -629,6 +721,21 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
             ),
         ));
     }
+    if req.mesh.mesher == MesherDto::Inhouse {
+        let named = (req.fixed_faces.iter().map(|f| ("fixed_faces", &f.face)))
+            .chain(req.flux.iter().map(|f| ("flux", &f.face)))
+            .chain(req.power.iter().map(|f| ("power", &f.face)));
+        for (field, face) in named {
+            if face.starts_with("gmsh:") {
+                return Err(err(
+                    "invalid_request",
+                    format!(
+                        "{field} face {face}: Gmsh's face id; mesher inhouse names faces `brep:<i>`, `brep:<k>:<i>` or a face's own tag"
+                    ),
+                ));
+            }
+        }
+    }
     let spec = req.mesh.spec()?;
     let mut fixed = Vec::new();
     for f in req.fixed {
@@ -653,12 +760,47 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
         k.insert(region, Conductivity::new(v));
     }
     let q = req.heat_generation_w_per_m3;
+    let fixed_faces: Vec<(String, Temperature)> = req
+        .fixed_faces
+        .into_iter()
+        .map(|f| (f.face, Temperature::new(f.t_k)))
+        .collect();
+    let flux: Vec<rumi_thermal::Flux> = req
+        .flux
+        .into_iter()
+        .map(|f| rumi_thermal::Flux {
+            face: f.face,
+            q: HeatFlux::new(f.q_w_per_m2),
+        })
+        .collect();
+    let power: Vec<rumi_thermal::Power> = req
+        .power
+        .into_iter()
+        .map(|f| rumi_thermal::Power {
+            face: f.face,
+            p: HeatFlow::new(f.p_w),
+        })
+        .collect();
+    let source = req.heat_source.map(|s| rumi_thermal::HeatField {
+        origin: Point3 {
+            x: Length::new(s.origin_mm[0]),
+            y: Length::new(s.origin_mm[1]),
+            z: Length::new(s.origin_mm[2]),
+        },
+        spacing: s.spacing_mm.map(Length::new),
+        counts: s.counts,
+        values: s.q_w_per_m3.into_iter().map(HeatGeneration::new).collect(),
+    });
     let step = req.mesh.step()?;
     let loads = rumi_thermal::SteadyLoads {
         fixed: &fixed,
+        fixed_faces: &fixed_faces,
         convection: &convection,
+        flux: &flux,
+        power: &power,
         k: &k,
         q: HeatGeneration::new(q),
+        source: source.as_ref(),
     };
     let export = ExportDetail::from(req.export);
     let id = match req.mesh.mesher {
@@ -813,7 +955,6 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
             },
         });
     }
-    let export = ExportDetail::from(req.export);
     let input = StaticInput {
         t_ref,
         materials: &materials,
@@ -822,12 +963,36 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
         mounts: &mounts,
         nodal_stress: req.nodal_stress,
     };
+    let pressure: Vec<Pressure> = req
+        .pressure
+        .into_iter()
+        .map(|p| Pressure {
+            face: p.face,
+            p: Stress::new(p.p_pa),
+        })
+        .collect();
+    let density: Option<([Acceleration; 3], BTreeMap<String, Density>)> = req.gravity.map(|g| {
+        let density = g.density_kg_per_m3.into_iter();
+        (
+            g.g_m_per_s2.map(Acceleration::new),
+            density
+                .map(|(region, rho)| (region, Density::new(rho)))
+                .collect(),
+        )
+    });
+    let options = StaticOptions {
+        export: ExportDetail::from(req.export),
+        pressure: &pressure,
+        gravity: density
+            .as_ref()
+            .map(|(g, density)| Gravity { g: *g, density }),
+    };
     let run = if mesher == Some(Mesher::Inhouse) {
         let mesh_dir = runs_root.join(thermal.manifest.upstream[0].as_str());
         let mesh = rumi_mesh_inhouse::open_mesh(&mesh_dir).map_err(|e| core_error(&e))?;
-        rumi_structural::run_static_on_mesh_exporting(&mesh, &thermal.id, &input, export, runs_root)
+        rumi_structural::run_static_on_mesh_opts(&mesh, &thermal.id, &input, &options, runs_root)
     } else {
-        rumi_structural::run_static_exporting(&thermal.id, &input, export, runs_root)
+        rumi_structural::run_static_opts(&thermal.id, &input, &options, runs_root)
     }
     .map_err(|e| core_error(&e))?;
     let run_id = run.as_str().to_string();
@@ -930,6 +1095,39 @@ mod tests {
         assert_eq!(e.kind, "invalid_request");
         assert!(e.detail.contains("gmsh:1"), "{}", e.detail);
         assert!(e.detail.contains("brep:<i>"), "{}", e.detail);
+    }
+
+    /// Given an in-house `thermal_steady` whose `fixed_faces`, `flux` or `power` names `gmsh:1`; when
+    /// called; then `invalid_request` naming the field and the accepted forms, before any mesh is made.
+    /// oracle: spec E8-01 as amended by row `loads-by-face`: a face is named as `convection`'s is
+    #[test]
+    fn inhouse_thermal_refuses_gmsh_face_in_a_load_by_face() {
+        for (field, entry) in [
+            ("fixed_faces", r#"{"face": "gmsh:1", "t_k": 300.0}"#),
+            ("flux", r#"{"face": "gmsh:1", "q_w_per_m2": 1.0}"#),
+            ("power", r#"{"face": "gmsh:1", "p_w": 1.0}"#),
+        ] {
+            let req = format!(
+                r#"{{"mesh": {{"step_path": "a.step", "size_mm": 5.0, "mesher": "inhouse"}},
+                "fixed": [], "{field}": [{entry}], "conductivity_w_per_m_k": {{}}}}"#
+            );
+            let e = thermal_steady(&req, Path::new("/nonexistent-runs")).unwrap_err();
+            assert_eq!(e.kind, "invalid_request", "{field}: {}", e.detail);
+            assert!(e.detail.contains(field), "{}", e.detail);
+            assert!(e.detail.contains("brep:<i>"), "{}", e.detail);
+        }
+    }
+
+    /// Given the core's refusals of a load by face (`flux`, `power`, `heat source`, `pressure`,
+    /// `gravity`); when `core_error` maps each; then `invalid_request`, an existing kind.
+    /// oracle: spec E8-01 Error kinds as amended by row `loads-by-face` (no new kind)
+    #[test]
+    fn load_refusals_are_invalid_request() {
+        for what in ["flux", "power", "heat source", "pressure", "gravity"] {
+            let e = core_error(&failed(what, "boom"));
+            assert_eq!(e.kind, "invalid_request", "{what}");
+            assert!(e.detail.contains("boom"), "{}", e.detail);
+        }
     }
 
     /// Given an in-house `thermal_steady` with `boolean_tolerance_mm`, or with `size_mm` -5; when called; then

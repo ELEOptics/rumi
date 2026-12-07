@@ -2,8 +2,10 @@
 //! Shared by several test targets (`tests/o2_free_expansion.rs`, `tests/o4_gravity_column.rs`,
 //! `tests/bimaterial_column.rs`, `tests/bimaterial_stress.rs`, `tests/kinematic_mount.rs`,
 //! `tests/face_mounts.rs`, `tests/nodal_stress.rs`, `tests/triplet_run.rs`, `tests/cantilever.rs`,
-//! `tests/constrained_bar.rs`, `tests/mirror_under_load.rs`, `tests/export_fields.rs`) and, by `#[path]`, by
-//! `crates/rumi-cli/tests/mirror_fixture.rs` and `crates/rumi-cli/tests/export_fixture.rs`; each uses a subset.
+//! `tests/constrained_bar.rs`, `tests/mirror_under_load.rs`, `tests/export_fields.rs`,
+//! `tests/window_pressure.rs`, `tests/column_loads.rs`, `tests/disc_compression.rs`) and, by `#[path]`, by
+//! `crates/rumi-cli/tests/mirror_fixture.rs`, `crates/rumi-cli/tests/export_fixture.rs` and
+//! `crates/rumi-cli/tests/disc_fixture.rs`; each uses a subset.
 #![allow(dead_code)]
 
 /// Nodal displacement error, in mm. A Tet4 solve reproduces the linear free-expansion field exactly
@@ -109,3 +111,88 @@ pub const MIRROR_REPLAY_REL: f64 = 1e-6;
 /// less. 2e-3 holds the straight-sided case; a pad that carried a third too much, a sign or a mm/m slip is
 /// off by 0.3 or more. Set before the first run.
 pub const MIRROR_WEIGHT_REL: f64 = 2e-3;
+
+/// Largest error, over the nodes of `opt:0` within 20 mm of the axis, of the window's exported in-plane
+/// mean stress (σ_xx + σ_yy)/2 against the plate's, relative to the centre stress 3 (3 + ν) p a² / (8 h²)
+/// (R14, row `loads-by-face`, `tests/window_pressure.rs`: the mirror blank, a = 100 mm, h = 10 mm,
+/// ν = 0.17, Tet10 at 5 mm, a pressure on its back). The export's nodal stress is the volume-weighted mean
+/// of the centroid stresses of the node's tets (`rumi_fem::nodal_stress`), so the test takes the same mean
+/// of the plate's field at those centroids (the bending stress is linear through the thickness, and a
+/// centroid is 1 to 4 mm under the face); what is left:
+/// - Plate theory against the solid: the exact solution of the uniformly loaded circular plate adds terms
+///   of the order of p to the bending stress (Timoshenko and Goodier, *Theory of Elasticity*, the bending
+///   of a circular plate by a uniform load), against 119 p here: under 1e-2.
+/// - Tet10 at two elements through the thickness: a tet's strain is linear, and the plate's is linear in
+///   z and quadratic in r, with a curvature of 2 (1 + ν) / (3 + ν) / a², so a centroid misses by about
+///   (s/a)²/8 = 3e-4 at s = 5 mm; the solve's own error in the deflection is under 4e-3 of the sag at this
+///   mesh (`MIRROR_SAG_REL`'s halving record), and a stress, a derivative, is taken at three times that:
+///   1.2e-2.
+/// - The rim's support (held in z over its whole height, the plate's on its middle line) differs within
+///   about a thickness of the rim, 80 mm from these nodes.
+///
+/// Together 2.2e-2; 3e-2 holds them. A pressure of the wrong sign is off by 2, the plate's surface value
+/// taken for the mean by 0.2 or more (the centroids' depth), a clamped rim by 0.6. Set before the first
+/// run.
+pub const WINDOW_STRESS_REL: f64 = 3e-2;
+
+/// Error of a roller's reaction against the load it carries, and of each other roller's against zero,
+/// relative to that load (row `loads-by-face`, `tests/column_loads.rs`: `two_slab.step` at 5 mm Tet4, a
+/// box, so the mesh's volume and end area are the parts'): the weight g Σ ρ_i V_i of the column with a
+/// density per region, or p A of its pressed end. The consistent load makes the reactions balance the
+/// load to round-off: a reaction is K u − f at a held component, the entries K u about E s u (0.2 N
+/// against the 0.12 N weight; 100 N against the 100 N end load), to 1e-16 each over a few hundred
+/// components, and the free components' residual of the direct solve (1e-16 × cond(K), cond(K) under 1e6)
+/// leaks into the sum: under 1e-10. 1e-8 sits clear of that and of the export's JSON round trip
+/// (`11-quirks.md`, 2026-12-01); the two densities swapped move the weight by 4e-2, one region left out by
+/// 0.3 or more, a lumped or lost face load by a third or more. Set before the first run.
+pub const REACTION_REL: f64 = 1e-8;
+
+/// Relative L2 error, over the nodes, of the two-part column's u_z under its own weight against the
+/// piecewise parabola (row `loads-by-face`, `tests/column_loads.rs`: `metal` 30 mm under `glass`
+/// 20 mm, ν = 0, Tet4 at 5 mm), derived as `COLUMN_SAG_REL`: on each element the linear interpolant of a
+/// parabola with u″ = ρ g / E misses by an RMS of (ρ g / (2E)) h² / √30, against the sag's RMS, which for
+/// one material is (ρ g / E) L² √(2/15); their ratio (h/L)²/4 is 2.5e-3 at h = 5 mm and L = 50 mm, and
+/// the two parts' ρ / E (2700/70 and 2200/80 kg/m³ per GPa) are within a factor of 1.4 of each other. A
+/// safety factor of 4 for the unstructured tets gives 1e-2. The two densities swapped move u_z by 0.1 or
+/// more; one density for both parts by 0.05 or more. Set before the first run.
+pub const BIMATERIAL_SAG_REL: f64 = 1e-2;
+
+/// Largest error, over the nodes of `disc:front` and `disc:back` within 10 mm of the axis, of the exported
+/// σ_xx − σ_yy against the field of a disc compressed by two point loads P on its diameter, relative to the
+/// centre's 8 P / (π D t) (R13, row `loads-by-face`, `tests/disc_compression.rs` and
+/// `crates/rumi-cli/tests/disc_fixture.rs`: `fixtures/disc/`, D = 100 mm, t = 10 mm, flats w = 6 mm wide,
+/// ν = 0.17, Tet10 at 5 mm; P = p w t from the pressure on the top flat). Three things separate the run from
+/// the formula:
+/// - The flats: the load enters over a width, not at a point. For a radial pressure over the arc of half
+///   angle α the centre's σ_x − σ_y is the point load's times sin 2α / (2α) (Hondros 1959, "The evaluation
+///   of Poisson's ratio and the modulus of materials of a low tensile resistance by the Brazilian test",
+///   Aust. J. Appl. Sci. 10), 1 − 2α²/3: 2.4e-3 under at α = asin(w / D) = 0.060. A pressure normal to a
+///   flat in place of a radial one on its arc, and the lower flat held flat (a punch, not a uniform
+///   pressure), each differ at the same order (Saint-Venant: the centre is 8 widths away), so three
+///   times that: 7.2e-3.
+/// - The mesh: a Tet10's strain is linear in the element, and near the centre the field is
+///   1 − 3 (x/R)² + (y/R)² of its centre value, so the best linear fit over an element of size s misses by
+///   up to 6 s² / (8 R²) = 7.5e-3 at s = 5 mm, and the nodal mean of the centroid stresses about the node
+///   (`rumi_fem::nodal_stress`), centroids about s/3 away, adds (6 − 2)/2 · (s/3)² / R² = 2.2e-3: 1e-2.
+///   The membrane stress does not vary through the thickness at this order, so the mean's depth does not
+///   matter (unlike the window's bending stress, `WINDOW_STRESS_REL`).
+/// - The thickness: the exact plane-stress solution differs from the two-dimensional one by
+///   ν / (2 (1 + ν)) z² times second derivatives of σ_x + σ_y (Timoshenko and Goodier, *Theory of
+///   Elasticity*, plane stress in three dimensions), which near the centre are 2 / R² of 8 P / (π D t):
+///   0.073 × 25 mm² × 2 / 2500 mm² = 1.5e-3 on each of σ_x and σ_y at the faces, with opposite signs:
+///   2.9e-3.
+///
+/// Together 2.0e-2; 3e-2 is one and a half times that. σ_x or σ_y alone for the difference is off by 0.25
+/// or more, a load taken per flat area and not per thickness by decades, a sign by 2. Set before the first
+/// run.
+pub const DISC_STRESS_REL: f64 = 3e-2;
+
+/// Error of the held flat's reaction against the load P = p w t, and of each other reaction component
+/// against zero, relative to P (R13, row `loads-by-face`, the disc of `DISC_STRESS_REL`). The flats are
+/// planar rectangles, so the mesh's loaded area is w t exactly and the consistent Tri6 load sums to
+/// p w t to round-off; the reactions then balance it as `REACTION_REL` argues (a reaction is K u − f; the
+/// direct solve's residual at the free components is 1e-16 of K u's entries, about E s u = 1500 N here
+/// against P = 600 N, over 3e4 components: under 1e-9). 1e-6 allows for the Tet10 mesh's wider spread of
+/// entries and the export's JSON round trip, and is far below a lost mid-edge share (a third of P) or a
+/// flat's area mistaken (off by its error). Set before the first run.
+pub const DISC_LOAD_REL: f64 = 1e-6;

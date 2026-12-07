@@ -6,7 +6,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use rumi_core::{BodyForce, Error, Force, Length, Point3, Stress, Temperature};
+use rumi_core::{
+    Acceleration, BodyForce, Density, Error, Force, Length, Point3, Stress, Temperature,
+};
 pub use rumi_fem::ElasticMaterial;
 use rumi_jobs::Run;
 pub use rumi_jobs::RunId;
@@ -40,6 +42,40 @@ pub struct StaticInput<'a> {
     pub rollers: &'a [(FacePlane, Axis)],
     pub mounts: &'a [Mount],
     pub nodal_stress: bool,
+}
+
+/// A pressure on one boundary face (roadmap row `loads-by-face`): `p` acts on every triangle of the
+/// tag, along the inward normal.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pressure {
+    /// The boundary tag it acts on, as in `fields.json` (e.g. `mirror:back`).
+    pub face: String,
+    /// The pressure, positive pushing into the body; negative pulls outward.
+    pub p: Stress,
+}
+
+/// Gravity with a density per region: every tet of a region carries the body force `density × g`, added
+/// to [`StaticInput::body_force`].
+#[derive(Debug, Clone, Copy)]
+pub struct Gravity<'a> {
+    /// The acceleration `[x, y, z]` in the mesh's frame (e.g. `(0, 0, −9.80665)` m/s²).
+    pub g: [Acceleration; 3],
+    /// Region name to density, as [`StaticInput::materials`] is keyed: a region with no density, or a
+    /// density for no region, is `Error::Failed` (`material`; `rumi_mesh::per_region`).
+    pub density: &'a BTreeMap<String, Density>,
+}
+
+/// What [`run_static_opts`] takes beside a [`StaticInput`]: the export's detail and the loads of roadmap
+/// row `loads-by-face`. The default is [`run_static_with`]'s run: no pressure, no gravity,
+/// [`ExportDetail::Faces`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct StaticOptions<'a> {
+    /// How much `export.json` carries (ADR-0062), as [`run_static_exporting`] takes it.
+    pub export: ExportDetail,
+    /// Pressures on named boundary faces.
+    pub pressure: &'a [Pressure],
+    /// Gravity with a density per region.
+    pub gravity: Option<Gravity<'a>>,
 }
 
 /// Each boundary tag's distinct nodes, mid-edge nodes of a Tet10 mesh included.
@@ -221,10 +257,40 @@ pub fn run_static_exporting(
     export: ExportDetail,
     runs_root: &Path,
 ) -> Result<RunId, Error> {
+    let options = StaticOptions {
+        export,
+        ..StaticOptions::default()
+    };
+    run_static_opts(thermal_run, input, &options, runs_root)
+}
+
+/// [`run_static_exporting`] with the loads of roadmap row `loads-by-face` (R14) in `options`:
+///
+/// - `pressure`: each [`Pressure`] acts on every boundary triangle of its tag as a consistent load
+///   (`rumi_fem::pressure_load`: on a Tet10 mesh the curved Tri6, so a curved face is loaded on its
+///   quadratic surface). A name no boundary tag has (the error lists the known ones) or a tag listed
+///   twice is `Error::Failed` (`face selection`); a non-finite `p` is `Error::Failed` (`pressure`)
+///   naming the tag.
+/// - `gravity`: each tet carries its region's `density × g` as a body force uniform in the tet
+///   (`rumi_fem::ExtraLoads::tet_body_force`), on top of `input.body_force`. A region with no density, or
+///   a density for no region, is `Error::Failed` (`material`); a non-finite `g` or a negative or
+///   non-finite density is `Error::Failed` (`gravity`).
+///
+/// Each is a run input (`pressure`, `gravity`) only when given, so with neither this is
+/// [`run_static_exporting`]'s run, id and files, and with [`StaticOptions::default`] it is
+/// [`run_static_with`]'s. The stress and the export's `reactions` are those of the solve with the loads:
+/// a support's reaction balances the pressure and the weight it carries
+/// (`rumi_fem::reactions_with`).
+pub fn run_static_opts(
+    thermal_run: &RunId,
+    input: &StaticInput,
+    options: &StaticOptions,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
     let mesh_run = mesh_run_of(&open_thermal(runs_root, thermal_run)?)?;
     let mesh = rumi_mesh_gmsh::open_mesh(&runs_root.join(mesh_run.as_str()))
         .map_err(|e| failed("mesh run", e.to_string()))?;
-    run_static_on_mesh_exporting(&mesh, thermal_run, input, export, runs_root)
+    run_static_on_mesh_opts(&mesh, thermal_run, input, options, runs_root)
 }
 
 fn failed(what: &'static str, detail: String) -> Error {
@@ -305,6 +371,108 @@ pub fn run_static_on_mesh_exporting(
     export: ExportDetail,
     runs_root: &Path,
 ) -> Result<RunId, Error> {
+    let options = StaticOptions {
+        export,
+        ..StaticOptions::default()
+    };
+    run_static_on_mesh_opts(mesh, thermal_run, input, &options, runs_root)
+}
+
+/// The pressures as `rumi_fem` takes them, in the order given, and the run input they make (sorted by
+/// face, so the order given does not change the run); `None` when there is none. The refusals are
+/// [`run_static_opts`]'s.
+fn pressure_faces(
+    mesh: &VolumeMesh,
+    pressure: &[Pressure],
+) -> Result<(Vec<rumi_fem::PressureFace>, Option<Vec<u8>>), Error> {
+    let mut seen = BTreeSet::new();
+    let mut faces = Vec::new();
+    for Pressure { face, p } in pressure {
+        let Some(triangles) = mesh.boundary.get(face) else {
+            let known: Vec<&str> = mesh.boundary.keys().map(String::as_str).collect();
+            let detail = format!(
+                "pressure on {face}, which no boundary face has; known: {}",
+                known.join(", ")
+            );
+            return Err(failed("face selection", detail));
+        };
+        if !seen.insert(face.as_str()) {
+            return Err(failed(
+                "face selection",
+                format!("{face} has a pressure twice"),
+            ));
+        }
+        if !p.value().is_finite() {
+            return Err(failed(
+                "pressure",
+                format!("{face} has the pressure {} Pa", p.value()),
+            ));
+        }
+        faces.push(rumi_fem::PressureFace {
+            triangles: triangles.clone(),
+            p: *p,
+        });
+    }
+    if pressure.is_empty() {
+        return Ok((faces, None));
+    }
+    let mut sorted: Vec<&Pressure> = pressure.iter().collect();
+    sorted.sort_by(|a, b| a.face.cmp(&b.face));
+    let json: Vec<Value> = sorted
+        .iter()
+        .map(|l| json!({"face": l.face, "p_Pa": l.p.value()}))
+        .collect();
+    let bytes = serde_json::to_vec(&json).map_err(|e| failed("json", e.to_string()))?;
+    Ok((faces, Some(bytes)))
+}
+
+/// Each tet's body force `density × g` in N/m³, parallel to `mesh.tets`, and the run input gravity
+/// makes. The refusals are [`run_static_opts`]'s.
+fn gravity_load(
+    mesh: &VolumeMesh,
+    gravity: &Gravity,
+) -> Result<(Vec<[BodyForce; 3]>, Vec<u8>), Error> {
+    let Gravity { g, density } = *gravity;
+    if let Some(c) = g.iter().find(|c| !c.value().is_finite()) {
+        return Err(failed("gravity", format!("g has the component {c:?}")));
+    }
+    if let Some((region, rho)) = density
+        .iter()
+        .find(|(_, rho)| rho.value().is_nan() || rho.value() < 0.0 || rho.value().is_infinite())
+    {
+        let detail = format!("{region} has the density {} kg/m³", rho.value());
+        return Err(failed("gravity", detail));
+    }
+    let rho_tet = rumi_mesh::per_region(mesh, density, "density")?;
+    let load = rho_tet
+        .iter()
+        .map(|rho| g.map(|c| BodyForce::new(rho.value() * c.value())))
+        .collect();
+    let json = json!({
+        "g_m_s2": g.map(|c| c.value()),
+        "density_kg_m3": density
+            .iter()
+            .map(|(region, rho)| (region.clone(), json!(rho.value())))
+            .collect::<Map<String, Value>>(),
+    });
+    let bytes = serde_json::to_vec(&json).map_err(|e| failed("json", e.to_string()))?;
+    Ok((load, bytes))
+}
+
+/// [`run_static_opts`] on a mesh the caller has opened by its mesher, as [`run_static_on_mesh`] is to
+/// [`run_static_with`].
+pub fn run_static_on_mesh_opts(
+    mesh: &VolumeMesh,
+    thermal_run: &RunId,
+    input: &StaticInput,
+    options: &StaticOptions,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    let &StaticOptions {
+        export,
+        pressure,
+        gravity,
+    } = options;
     let &StaticInput {
         t_ref,
         materials,
@@ -323,6 +491,14 @@ pub fn run_static_on_mesh_exporting(
     let owned = owned_constraints(mesh, rollers, mounts)?;
     let fixed: Vec<(usize, Axis, Length)> = owned.iter().map(|(c, _)| *c).collect();
     let tag_nodes = tag_nodes(mesh);
+    let (pressure_faces, pressure_bytes) = pressure_faces(mesh, pressure)?;
+    let (weight, gravity_bytes) = match &gravity {
+        Some(gravity) => {
+            let (load, bytes) = gravity_load(mesh, gravity)?;
+            (load, Some(bytes))
+        }
+        None => (Vec::new(), None),
+    };
 
     let rollers_json: Vec<Value> = rollers
         .iter()
@@ -362,6 +538,9 @@ pub fn run_static_on_mesh_exporting(
         ("nodal_stress", &nodal_stress_bytes),
     ];
     inputs.extend(export_input(export).map(|detail| ("export", detail)));
+    // Run inputs only when given, so a run without them keeps the id it had before `loads-by-face`.
+    inputs.extend(pressure_bytes.as_deref().map(|bytes| ("pressure", bytes)));
+    inputs.extend(gravity_bytes.as_deref().map(|bytes| ("gravity", bytes)));
     let run = Run::start(
         runs_root,
         "rumi-structural",
@@ -405,7 +584,18 @@ pub fn run_static_on_mesh_exporting(
             t_ref,
             body_force: &vec![body_force; mesh.nodes.len()],
         };
-        let u = rumi_fem::solve_elastic(mesh, &material_tet, &loads, &fixed)
+        // With no pressure the list stays empty, which is no extra load (`rumi_fem::ExtraLoads`).
+        let pushed = if pressure_faces.is_empty() {
+            Vec::new()
+        } else {
+            rumi_fem::pressure_load(mesh, &pressure_faces)
+                .map_err(|e| failed("pressure", e.to_string()))?
+        };
+        let extra = rumi_fem::ExtraLoads {
+            nodal_force: &pushed,
+            tet_body_force: &weight,
+        };
+        let u = rumi_fem::solve_elastic_with(mesh, &material_tet, &loads, &extra, &fixed)
             .map_err(|e| failed("elastic solve", e.to_string()))?;
         finite_displacement(&u)?;
         // One entry per tet, in tet id order: Tet4 stress is constant per tet; on a Tet10 mesh it is
@@ -432,7 +622,7 @@ pub fn run_static_on_mesh_exporting(
         let supports = if export == ExportDetail::Faces {
             Vec::new()
         } else {
-            let reaction = rumi_fem::reactions(mesh, &material_tet, &loads, &u)
+            let reaction = rumi_fem::reactions_with(mesh, &material_tet, &loads, &extra, &u)
                 .map_err(|e| failed("reactions", e.to_string()))?;
             let forces = support_forces(&owned, rollers.len(), mounts.len(), &reaction);
             let finite = |s: &&SupportForce| s.force.iter().any(|c| !c.value().is_finite());

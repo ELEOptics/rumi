@@ -180,6 +180,61 @@ pub fn solve_elastic(
     loads: &Loads<'_>,
     fixed: &[(usize, Axis, Length)],
 ) -> Result<Vec<[Length; 3]>, Error> {
+    solve_elastic_with(mesh, material, loads, &ExtraLoads::default(), fixed)
+}
+
+/// Loads beside [`Loads`], for [`solve_elastic_with`] and [`reactions_with`]: forces given at nodes and
+/// a body force given per tet. Each list is empty (none) or complete; the default is no extra load.
+///
+/// A struct of its own, not fields of [`Loads`], because `Loads` is built by struct literal wherever a
+/// solve is called and [`element_stress`] reads none of these.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ExtraLoads<'a> {
+    /// A force `[x, y, z]` applied to the body at every node, in N, indexed like `mesh.nodes` (e.g.
+    /// [`crate::pressure_load`]'s consistent pressure forces), or empty.
+    pub nodal_force: &'a [[Force; 3]],
+    /// A body force `[x, y, z]` uniform in each tet, in N/m³, indexed like `mesh.tets` (e.g. a region's
+    /// density times gravity), or empty. It adds to `Loads::body_force`.
+    pub tet_body_force: &'a [[BodyForce; 3]],
+}
+
+impl ExtraLoads<'_> {
+    /// Checks each list is empty or has one entry per node (`nodal_force`) or per tet (`tet_body_force`,
+    /// then `nodes` is the tet count): [`Error::SourceLength`] otherwise.
+    fn check(&self, mesh: &VolumeMesh) -> Result<(), Error> {
+        for (len, want) in [
+            (self.nodal_force.len(), mesh.nodes.len()),
+            (self.tet_body_force.len(), mesh.tets.len()),
+        ] {
+            if len != 0 && len != want {
+                return Err(Error::SourceLength { len, nodes: want });
+            }
+        }
+        Ok(())
+    }
+
+    /// Tet `e`'s uniform body force, in N/m³: zero when none is given.
+    fn body(&self, e: usize) -> [f64; 3] {
+        self.tet_body_force
+            .get(e)
+            .map_or([0.0; 3], |b| b.map(|c| c.value()))
+    }
+}
+
+/// [`solve_elastic`] with the loads of `extra` added ([`ExtraLoads`]); `solve_elastic` is this with none.
+///
+/// `extra.nodal_force` enters f as given. `extra.tet_body_force` is uniform in its tet and adds to the
+/// nodal `loads.body_force` there: the consistent load `∫ N_a b dV`, `V/4 · b` to each corner of a Tet4
+/// and, on a Tet10, by the degree-3 rule of the body force (a straight-sided Tet10 gets `−V/20 · b` at
+/// each corner and `V/5 · b` at each mid-edge node). A list that is neither empty nor complete returns
+/// [`Error::SourceLength`]; the other errors are [`solve_elastic`]'s.
+pub fn solve_elastic_with(
+    mesh: &VolumeMesh,
+    material: &[ElasticMaterial],
+    loads: &Loads<'_>,
+    extra: &ExtraLoads<'_>,
+    fixed: &[(usize, Axis, Length)],
+) -> Result<Vec<[Length; 3]>, Error> {
     let &Loads {
         temperature,
         body_force,
@@ -197,6 +252,7 @@ pub fn solve_elastic(
             return Err(Error::SourceLength { len, nodes: n });
         }
     }
+    extra.check(mesh)?;
     let mut prescribed = vec![None; 3 * n];
     for &(node, axis, u) in fixed {
         if node >= n {
@@ -229,8 +285,13 @@ pub fn solve_elastic(
     let xyz = nodes_m(mesh);
     let mut triplets = Vec::new();
     let mut rhs = Mat::<f64>::zeros(n_free, 1);
+    for (dof, f) in extra.nodal_force.iter().flatten().enumerate() {
+        if let Some(i) = eq[dof] {
+            rhs[(i, 0)] += f.value();
+        }
+    }
     for (e, m) in material.iter().enumerate() {
-        let (nodes, ke, fe) = element_system(mesh, &xyz, e, m, loads)?;
+        let (nodes, ke, fe) = element_system(mesh, &xyz, e, m, loads, extra.body(e))?;
         let nd = 3 * nodes.len();
         let dofs: Vec<usize> = (0..nd).map(|p| 3 * nodes[p / 3] + p % 3).collect();
         for (p, &gp) in dofs.iter().enumerate() {
@@ -273,13 +334,17 @@ type ElementSystem = (Vec<usize>, Vec<f64>, Vec<f64>);
 /// Tet `e`'s nodes (its corners, then its mid-edge nodes on a Tet10 mesh), its stiffness (N/m, row-major,
 /// square of side three times the node count, local dof `3 a + c`) and its load (N), for the material `m`
 /// and `loads`: what [`solve_elastic`] assembles and [`reactions`] multiplies back. `xyz` is
-/// [`nodes_m`]. A Tet10 with a non-positive Jacobian at a quadrature point is [`Error::Singular`].
+/// [`nodes_m`]. `tet_body` is the tet's own uniform body force (N/m³, [`ExtraLoads::tet_body_force`]),
+/// added to each corner's nodal body force: a field linear from the corners plus a constant is the
+/// corner values each raised by it. A Tet10 with a non-positive Jacobian at a quadrature point is
+/// [`Error::Singular`].
 fn element_system(
     mesh: &VolumeMesh,
     xyz: &[Xyz],
     e: usize,
     m: &ElasticMaterial,
     loads: &Loads<'_>,
+    tet_body: [f64; 3],
 ) -> Result<ElementSystem, Error> {
     let &Loads {
         temperature,
@@ -288,9 +353,11 @@ fn element_system(
     } = loads;
     let t = &mesh.tets[e];
     let dm = d(m.e.value(), m.nu.value());
+    let corner_body =
+        |i: usize| -> [f64; 3] { std::array::from_fn(|c| body_force[i][c].value() + tet_body[c]) };
     if mesh.tet_mids.is_empty() {
         let dt = mean_dt(t, temperature, t_ref);
-        let body = t.map(|i| body_force[i].map(|b| b.value()));
+        let body = t.map(corner_body);
         let (ke, fe) = element(t.map(|i| xyz[i]), &dm, m.alpha.value() * dt, body);
         return Ok((
             t.to_vec(),
@@ -305,7 +372,7 @@ fn element_system(
         &dm,
         m.alpha.value(),
         &std::array::from_fn(|i| temperature[at(i)].value() - t_ref.value()),
-        &std::array::from_fn(|i| body_force[at(i)].map(|b| b.value())), // corners only: the mid-edge values do not enter
+        &std::array::from_fn(|i| corner_body(at(i))), // corners only: the mid-edge values do not enter
     )
     .ok_or_else(|| Error::Singular {
         detail: format!("tet {e} has a non-positive Jacobian at a quadrature point"),
@@ -328,6 +395,20 @@ pub fn reactions(
     loads: &Loads<'_>,
     u: &[[Length; 3]],
 ) -> Result<Vec<[Force; 3]>, Error> {
+    reactions_with(mesh, material, loads, &ExtraLoads::default(), u)
+}
+
+/// [`reactions`] for a `u` that [`solve_elastic_with`] solved with `extra`: `K u − f` with the extra
+/// loads in f, so the supports' forces balance the body forces and the nodal forces together; `reactions`
+/// is this with none. An `extra` list that is neither empty nor complete is [`Error::SourceLength`].
+pub fn reactions_with(
+    mesh: &VolumeMesh,
+    material: &[ElasticMaterial],
+    loads: &Loads<'_>,
+    extra: &ExtraLoads<'_>,
+    u: &[[Length; 3]],
+) -> Result<Vec<[Force; 3]>, Error> {
+    extra.check(mesh)?;
     if material.len() != mesh.tets.len() {
         return Err(Error::SourceLength {
             len: material.len(),
@@ -351,8 +432,11 @@ pub fn reactions(
     }
     let xyz = nodes_m(mesh);
     let mut r = vec![[0.0; 3]; n];
+    for (rn, f) in r.iter_mut().zip(extra.nodal_force) {
+        *rn = f.map(|c| -c.value());
+    }
     for (e, m) in material.iter().enumerate() {
-        let (nodes, ke, fe) = element_system(mesh, &xyz, e, m, loads)?;
+        let (nodes, ke, fe) = element_system(mesh, &xyz, e, m, loads, extra.body(e))?;
         let nd = 3 * nodes.len();
         let ue: Vec<f64> = (0..nd).map(|q| u[nodes[q / 3]][q % 3].m()).collect();
         for p in 0..nd {
@@ -466,7 +550,7 @@ fn mean_dt(t: &[usize; 4], temperature: &[Temperature], t_ref: Temperature) -> f
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     //! Patch tests (plan #4, #15) on a 2×2×2-cell Kuhn cube: Tet4 reproduces any linear displacement
     //! field exactly, so every check bounds roundoff only.
 
@@ -502,7 +586,7 @@ mod tests {
     /// `cells[0] × cells[1] × cells[2]` cells of side `h` mm from the origin, each split into the 6 Kuhn
     /// tets along its (0,0,0)-(1,1,1) diagonal, made positive. Node `(i, j, k)` is
     /// `(k (cells[1] + 1) + j) (cells[0] + 1) + i`.
-    fn kuhn_box(cells: [usize; 3], h: f64) -> VolumeMesh {
+    pub(crate) fn kuhn_box(cells: [usize; 3], h: f64) -> VolumeMesh {
         let [nx, ny, nz] = cells;
         let node = |i: usize, j: usize, k: usize| (k * (ny + 1) + j) * (nx + 1) + i;
         let mut nodes = Vec::new();

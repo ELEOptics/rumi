@@ -48,9 +48,13 @@ fn bar(detail: Option<ExportDetail>, runs_root: &Path) -> RunId {
         Some(detail) => {
             let loads = SteadyLoads {
                 fixed: &fixed,
+                fixed_faces: &[],
                 convection: &[],
+                flux: &[],
+                power: &[],
                 k: &k,
                 q,
+                source: None,
             };
             run_steady_meshed_exporting(&step, &spec, &loads, detail, runs_root)
         }

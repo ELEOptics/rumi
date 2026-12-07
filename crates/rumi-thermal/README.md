@@ -39,10 +39,29 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
   (`face selection`). The runs call it, so a cross-check (`rumi-ccx`) writes the nodes rumi constrained.
 - `run_steady_meshed_exporting(step, &MeshSpec, &SteadyLoads, ExportDetail, runs_root)` and
   `run_steady_on_mesh_exporting(&VolumeMesh, &RunId, &SteadyLoads, ExportDetail, runs_root)`: `run_steady_meshed`
-  and `run_steady_on_mesh` with the loads as one `SteadyLoads { fixed, convection, k, q }` and `export.json`
+  and `run_steady_on_mesh` with the loads as one `SteadyLoads` (below) and `export.json`
   carrying as much as the `ExportDetail` asks (ADR-0062; re-exported from `rumi-mesh`): `Faces` is the same run,
   id and bytes; `Stress` adds each face's `region`; `Regions` adds each region's `nodes`, `xyz_mm`, `cells` and
   `T_K`. The detail is a run input unless `Faces`.
+- `SteadyLoads { fixed, fixed_faces, convection, flux, power, k, q, source }`: a steady run's loads. `fixed`,
+  `convection`, `k` and `q` are `run_steady_on_mesh`'s arguments; the rest are the loads by face name of
+  roadmap row `loads-by-face` (R14), each a run input only when given, so a run without them keeps
+  `run_steady_meshed`'s id:
+  - `fixed_faces: &[(String, Temperature)]`: every node of each named boundary tag, of any shape (a
+    cylinder's rim), is held; a node given two temperatures, by names or by a name and a plane, is
+    `Error::Failed` (`face selection`).
+  - `flux: &[Flux { face, q: HeatFlux }]`: `q` W/m² into the body through the tag (`rumi_fem::FluxFace`);
+    on a curved tag it acts on the mesh's flat triangles, so the heat put in is `q` times their area.
+  - `power: &[Power { face, p: HeatFlow }]`: exactly `p` W through the tag, as the uniform flux `p / A`
+    over the tag's mesh area.
+  - `source: Option<&HeatField>`: a heat source as a field, `HeatField { origin, spacing, counts, values }`,
+    a regular grid in the geometry's frame with `values` in W/m³, x fastest; sampled trilinearly at every
+    mesh node and added to `q`. A mesh node outside the grid (by more than `COINCIDENT`) is `Error::Failed`
+    (`heat source`) naming the node, never a silent zero.
+  A name no boundary tag has is `Error::Failed` (`face selection`) listing the known tags; so are a tag with
+  a flux (or a power) twice and a flux or power on a tag whose every node is fixed. A flux, a power and a
+  film may share a tag. `reactions.json` gains each flux or power tag's heat put in (W); a tag that is also
+  convective holds the sum, so the file's values still sum to minus the heat generated.
 - `FacePlane { axis, at }`: the axis-aligned plane whose boundary faces are selected. `Axis`: X, Y, Z.
   Both are defined in `rumi-mesh` and re-exported here.
 - `RunId`: re-export of `rumi_jobs::RunId`, the run's directory name under `runs_root`.
@@ -56,4 +75,10 @@ uniform `q` cooled by convection, against the radial closed form and the energy 
 flux h·A·(T∞ − T̄), the fixed tag its negative),
 and `tests/export_fields.rs` (roadmap row `export-fields`, R13: the Tet10 bar's linear profile read back from the
 export's region at every node, mid-edge nodes included, and the default detail the run `run_steady_meshed` gives)
+and the row `loads-by-face` tests: `tests/face_loads.rs` (R14: the bar with one end held and a flux into the
+other, T0 + q″ z / k and the held end's −q″ A; a power as the flux P / A; no load by face is the run as
+before), `tests/source_field.rs` (R14: the bar with the source q0·exp(−a z) on a grid against the slab's closed
+form; a grid short of the part is an error) and `tests/curved_faces.rs` (the mirror blank's rim held by name
+under a uniform source, q (a² − r²) / (4k); a flux or a power with a film on the sphere, uniform at
+T∞ + q″ / h or T∞ + P / (h A))
 need `gmsh` on `PATH` (`tools/oracle-gmsh/requirements.txt`). Tolerances: `tests/tolerances.rs`.

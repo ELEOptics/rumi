@@ -3,7 +3,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use rumi_core::{Conductivity, Error, HeatGeneration, HeatTransferCoeff, Length, Temperature};
+use rumi_core::{
+    Conductivity, Error, HeatFlow, HeatFlux, HeatGeneration, HeatTransferCoeff, Length, Point3,
+    Temperature,
+};
 use rumi_jobs::Run;
 pub use rumi_jobs::RunId;
 use rumi_mesh::VolumeMesh;
@@ -114,17 +117,160 @@ pub fn run_steady_on_mesh(
     steady_run_with(mesh, mesh_run, fixed, convection, k, q, runs_root)
 }
 
-/// The loads of a steady run, as [`run_steady_on_mesh`] takes them one by one.
+/// A heat flux on one boundary face: the heat flow `q` per unit area enters the body through it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Flux {
+    /// The boundary tag it applies to, as in `fields.json`.
+    pub face: String,
+    /// The flux into the body; negative takes heat out.
+    pub q: HeatFlux,
+}
+
+/// A power on one boundary face: the heat flow `p` enters the body through it, spread uniformly over
+/// the face's mesh area (the flux `p / A`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Power {
+    /// The boundary tag it applies to, as in `fields.json`.
+    pub face: String,
+    /// The heat flow into the body; negative takes heat out.
+    pub p: HeatFlow,
+}
+
+/// A heat source given as a field on a regular grid (absorbed power per volume, from the optical side):
+/// the value at grid point `(i, j, k)` is `values[i + counts[0] * (j + counts[1] * k)]` (x fastest), at
+/// `origin + (i, j, k) * spacing` in the frame of the geometry. A steady run samples it at each mesh node
+/// by trilinear interpolation and adds it to the uniform source.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeatField {
+    /// The grid point `(0, 0, 0)`.
+    pub origin: Point3,
+    /// The distance between grid planes along x, y and z; each positive.
+    pub spacing: [Length; 3],
+    /// How many grid points along x, y and z; each at least 2.
+    pub counts: [usize; 3],
+    /// The source at every grid point, x fastest: `counts[0] * counts[1] * counts[2]` values.
+    pub values: Vec<HeatGeneration>,
+}
+
+impl HeatField {
+    /// Checks the grid: each count at least 2, each spacing positive and finite, a finite origin, one
+    /// finite value per grid point. `Error::Failed` (`heat source`) says which fails.
+    fn check(&self) -> Result<(), Error> {
+        let bad = |detail: String| Error::Failed {
+            what: "heat source",
+            detail,
+        };
+        if let Some(c) = self.counts.iter().find(|&&c| c < 2) {
+            let detail = format!(
+                "counts {:?}: {c} points along an axis, want 2 or more",
+                self.counts
+            );
+            return Err(bad(detail));
+        }
+        let spacing = self.spacing.map(|d| d.value());
+        if spacing.iter().any(|d| !d.is_finite() || *d <= 0.0) {
+            return Err(bad(format!(
+                "spacing {spacing:?} mm: want finite and positive"
+            )));
+        }
+        let origin = [self.origin.x, self.origin.y, self.origin.z].map(|c| c.value());
+        if origin.iter().any(|c| !c.is_finite()) {
+            return Err(bad(format!("origin {origin:?} mm is not finite")));
+        }
+        let points = self
+            .counts
+            .iter()
+            .try_fold(1_usize, |n, &c| n.checked_mul(c))
+            .ok_or_else(|| bad(format!("counts {:?} overflow", self.counts)))?;
+        if self.values.len() != points {
+            let detail = format!(
+                "{} values for {:?} grid points ({points})",
+                self.values.len(),
+                self.counts
+            );
+            return Err(bad(detail));
+        }
+        if let Some(i) = self.values.iter().position(|v| !v.value().is_finite()) {
+            return Err(bad(format!("value {i} is not finite")));
+        }
+        Ok(())
+    }
+
+    /// The source at `p` by trilinear interpolation between the eight grid points around it, on a grid
+    /// that passed [`HeatField::check`]. `None` when `p` is outside the grid's box by more than
+    /// `rumi_core::tolerance::COINCIDENT` along an axis; within it, `p` takes the box's nearest point (a
+    /// node on the part's bounding plane is on the grid's last plane up to round-off, the case that
+    /// constant is for).
+    fn sample(&self, p: Point3) -> Option<HeatGeneration> {
+        let slack = rumi_core::tolerance::COINCIDENT.length().value();
+        let (p, origin) = (
+            [p.x, p.y, p.z].map(|c| c.value()),
+            [self.origin.x, self.origin.y, self.origin.z].map(|c| c.value()),
+        );
+        // Per axis: the lower grid index and the fraction of the way to the next.
+        let mut cell = [(0_usize, 0.0_f64); 3];
+        for c in 0..3 {
+            let (d, last) = (self.spacing[c].value(), (self.counts[c] - 1) as f64);
+            let along = p[c] - origin[c];
+            if along < -slack || along > last * d + slack {
+                return None;
+            }
+            let t = (along / d).clamp(0.0, last);
+            let i = (t.floor() as usize).min(self.counts[c] - 2);
+            cell[c] = (i, t - i as f64);
+        }
+        let [nx, ny, _] = self.counts;
+        let mut q = 0.0;
+        for corner in 0..8_usize {
+            let mut weight = 1.0;
+            let mut index = [0; 3];
+            for c in 0..3 {
+                let (i, f) = cell[c];
+                let up = (corner >> c) & 1;
+                weight *= if up == 1 { f } else { 1.0 - f };
+                index[c] = i + up;
+            }
+            q += weight * self.values[index[0] + nx * (index[1] + ny * index[2])].value();
+        }
+        Some(HeatGeneration::new(q))
+    }
+}
+
+/// The loads of a steady run, as [`run_steady_on_mesh`] takes them one by one, and the loads by face
+/// name of roadmap row `loads-by-face`. Each of `fixed_faces`, `flux`, `power` and `source` is a run
+/// input only when given, so a run without them keeps the id [`run_steady_meshed`] gives.
+///
+/// A name no boundary tag has is `Error::Failed` (`face selection`) listing the known tags. A face with
+/// a flux twice, or a power twice, and a flux or power on a face whose every node is fixed (it would
+/// never enter the solve) are `Error::Failed` (`face selection`); a flux, a power and a film may share a
+/// face. A non-finite flux or power is `Error::Failed` (`flux`, `power`).
+///
+/// `reactions.json` maps each tag to the heat flow into the body through it, in W: a fixed tag the flow
+/// that holds its temperature, a convective tag its convective flow, a flux or power tag the heat it
+/// puts in (`q` times the tag's mesh area, or `p`); a tag that is convective and has a flux or a power
+/// holds their sum. The file's values sum to minus the heat generated.
 #[derive(Debug, Clone, Copy)]
 pub struct SteadyLoads<'a> {
     /// Every boundary face in each plane is held at its temperature.
     pub fixed: &'a [(FacePlane, Temperature)],
+    /// Every node of each named boundary face (a tag, of any shape) is held at its temperature. A node
+    /// given two different temperatures, by names or by a name and a plane, is `Error::Failed`
+    /// (`face selection`).
+    pub fixed_faces: &'a [(String, Temperature)],
     /// Convective faces.
     pub convection: &'a [Convection],
+    /// Flux faces. On a curved face the flux acts on the mesh's flat triangles, so the heat it puts in
+    /// is `q` times their area, a little under `q` times the true area.
+    pub flux: &'a [Flux],
+    /// Power faces: each puts in exactly its `p`, as the uniform flux `p / A` over the tag's mesh area.
+    pub power: &'a [Power],
     /// Region name to conductivity.
     pub k: &'a BTreeMap<String, Conductivity>,
     /// The uniform heat source.
     pub q: HeatGeneration,
+    /// A heat source given as a field, added to `q` at every mesh node. A mesh node outside the grid
+    /// is `Error::Failed` (`heat source`) naming it: a silent zero would hide a frame error.
+    pub source: Option<&'a HeatField>,
 }
 
 /// [`run_steady_meshed`], with `export.json` carrying as much as `export` asks (ADR-0062):
@@ -179,7 +325,37 @@ pub fn fixed_nodes(
     mesh: &VolumeMesh,
     fixed: &[(FacePlane, Temperature)],
 ) -> Result<BTreeMap<usize, Temperature>, Error> {
-    fixed_selection(mesh, fixed).map(|(nodes, _)| nodes)
+    fixed_selection(mesh, fixed, &[]).map(|(nodes, _)| nodes)
+}
+
+/// The known boundary tags, for an error that names a face no tag has.
+fn known_tags(mesh: &VolumeMesh) -> String {
+    let tags: Vec<&str> = mesh.boundary.keys().map(String::as_str).collect();
+    tags.join(", ")
+}
+
+/// The area of `triangles` (corner node indices of `mesh`), in m².
+fn area_m2(mesh: &VolumeMesh, triangles: &[[usize; 3]]) -> f64 {
+    let m = |n: usize| {
+        let p = mesh.nodes[n];
+        [p.x.m(), p.y.m(), p.z.m()]
+    };
+    triangles
+        .iter()
+        .map(|t| {
+            let [a, b, c] = t.map(m);
+            let (u, v) = (
+                [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+                [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
+            );
+            let w = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
+            0.5 * (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]).sqrt()
+        })
+        .sum()
 }
 
 /// Each boundary tag's distinct nodes.
@@ -190,10 +366,12 @@ fn tag_nodes(mesh: &VolumeMesh) -> BTreeMap<&str, BTreeSet<usize>> {
         .collect()
 }
 
-/// [`fixed_nodes`] and the tags it selected, in plane order.
+/// [`fixed_nodes`] and the tags it selected, in plane order, then the tags `fixed_faces` names (each
+/// once, in order): every node of each named tag is held at its temperature too.
 fn fixed_selection<'a>(
     mesh: &'a VolumeMesh,
     fixed: &[(FacePlane, Temperature)],
+    fixed_faces: &[(String, Temperature)],
 ) -> Result<(BTreeMap<usize, Temperature>, Vec<&'a str>), Error> {
     let failed = |what, detail: String| Error::Failed { what, detail };
     let tag_nodes = tag_nodes(mesh);
@@ -221,6 +399,24 @@ fn fixed_selection<'a>(
             ));
         }
     }
+    for (name, t) in fixed_faces {
+        let Some((&tag, nodes)) = tag_nodes.get_key_value(name.as_str()) else {
+            let detail = format!(
+                "fixed temperature on {name}, which no boundary face has; known: {}",
+                known_tags(mesh)
+            );
+            return Err(failed("face selection", detail));
+        };
+        if !fixed_tags.contains(&tag) {
+            fixed_tags.push(tag);
+        }
+        for &n in nodes {
+            if fixed_t.insert(n, *t).is_some_and(|old| old != *t) {
+                let detail = format!("node {n} is fixed at two temperatures (face {name})");
+                return Err(failed("face selection", detail));
+            }
+        }
+    }
     Ok((fixed_t, fixed_tags))
 }
 
@@ -236,9 +432,13 @@ fn steady_run_with(
 ) -> Result<RunId, Error> {
     let loads = SteadyLoads {
         fixed,
+        fixed_faces: &[],
         convection,
+        flux: &[],
+        power: &[],
         k,
         q,
+        source: None,
     };
     steady_run_exporting(mesh, mesh_run, &loads, ExportDetail::Faces, runs_root)
 }
@@ -253,14 +453,18 @@ fn steady_run_exporting(
 ) -> Result<RunId, Error> {
     let &SteadyLoads {
         fixed,
+        fixed_faces,
         convection,
+        flux,
+        power,
         k,
         q,
+        source,
     } = loads;
     let failed = |what, detail: String| Error::Failed { what, detail };
     let k_tet = rumi_mesh::per_region(mesh, k, "conductivity")?;
     let tag_nodes = tag_nodes(mesh);
-    let (fixed_t, fixed_tags) = fixed_selection(mesh, fixed)?;
+    let (fixed_t, fixed_tags) = fixed_selection(mesh, fixed, fixed_faces)?;
 
     let mut faces = Vec::with_capacity(convection.len());
     let mut convective: BTreeSet<&str> = BTreeSet::new();
@@ -301,6 +505,78 @@ fn steady_run_exporting(
         });
     }
 
+    // Flux faces, then power faces as the uniform flux p / A: `Conduction::flux` is in this order.
+    let mut flux_faces = Vec::with_capacity(flux.len() + power.len());
+    let loaded = flux
+        .iter()
+        .map(|f| ("flux", &f.face, f.q.value()))
+        .chain(power.iter().map(|p| ("power", &p.face, p.p.value())));
+    let mut seen: BTreeSet<(&str, &str)> = BTreeSet::new();
+    for (what, face, value) in loaded {
+        if !seen.insert((what, face.as_str())) {
+            let detail = format!("{face} has a {what} twice");
+            return Err(failed("face selection", detail));
+        }
+        let Some(triangles) = mesh.boundary.get(face) else {
+            let detail = format!(
+                "{what} on {face}, which no boundary face has; known: {}",
+                known_tags(mesh)
+            );
+            return Err(failed("face selection", detail));
+        };
+        if !value.is_finite() {
+            let unit = if what == "flux" { "W/m²" } else { "W" };
+            let detail = format!("face {face}: {value} {unit} is not finite");
+            return Err(failed(what, detail));
+        }
+        // As for convection: on a tag whose every node is fixed the load never enters the solve.
+        if triangles.iter().flatten().all(|n| fixed_t.contains_key(n)) {
+            let detail = format!("{face} is both fixed and has a {what}");
+            return Err(failed("face selection", detail));
+        }
+        let q = if what == "flux" {
+            value
+        } else {
+            let area = area_m2(mesh, triangles);
+            if area.is_nan() || area <= 0.0 {
+                let detail = format!("power on {face}, whose mesh area is {area} m²");
+                return Err(failed("face selection", detail));
+            }
+            value / area
+        };
+        flux_faces.push(rumi_fem::FluxFace {
+            triangles: triangles.clone(),
+            q: HeatFlux::new(q),
+        });
+    }
+    // The source at every node: the uniform q plus the field there.
+    let mut source_at = vec![q; mesh.nodes.len()];
+    if let Some(field) = source {
+        field.check()?;
+        for (n, (at, p)) in source_at.iter_mut().zip(&mesh.nodes).enumerate() {
+            let Some(more) = field.sample(*p) else {
+                let last: [f64; 3] = std::array::from_fn(|c| {
+                    (field.counts[c] - 1) as f64 * field.spacing[c].value()
+                });
+                let detail = format!(
+                    "node {n} at ({}, {}, {}) mm is outside the source grid, which spans \
+                     ({}, {}, {}) mm from its origin ({}, {}, {}) mm; is the grid in the geometry's frame?",
+                    p.x.value(),
+                    p.y.value(),
+                    p.z.value(),
+                    last[0],
+                    last[1],
+                    last[2],
+                    field.origin.x.value(),
+                    field.origin.y.value(),
+                    field.origin.z.value(),
+                );
+                return Err(failed("heat source", detail));
+            };
+            *at = HeatGeneration::new(at.value() + more.value());
+        }
+    }
+
     let fixed_json: Vec<Value> = fixed
         .iter()
         .map(|(p, t)| json!({"axis": format!("{:?}", p.axis), "at_mm": p.at.value(), "T_K": t.value()}))
@@ -331,6 +607,59 @@ fn steady_run_exporting(
     if !convection.is_empty() {
         inputs.push(("convection", &convection_bytes));
     }
+    // The loads by face name and the source field (row `loads-by-face`), each only when given and each
+    // list hashed in face order, as convection is.
+    let by_name = |items: Vec<(&str, f64)>, key: &str| -> Result<Vec<u8>, Error> {
+        let mut items = items;
+        items.sort_by(|a, b| a.0.cmp(b.0).then(a.1.total_cmp(&b.1)));
+        let list: Vec<Value> = items
+            .iter()
+            .map(|(face, value)| json!({"face": face, key: value}))
+            .collect();
+        serde_json::to_vec(&list).map_err(|e| failed("json", e.to_string()))
+    };
+    let fixed_faces_bytes = by_name(
+        fixed_faces
+            .iter()
+            .map(|(face, t)| (face.as_str(), t.value()))
+            .collect(),
+        "T_K",
+    )?;
+    let flux_bytes = by_name(
+        flux.iter()
+            .map(|f| (f.face.as_str(), f.q.value()))
+            .collect(),
+        "q_W_m2",
+    )?;
+    let power_bytes = by_name(
+        power
+            .iter()
+            .map(|p| (p.face.as_str(), p.p.value()))
+            .collect(),
+        "p_W",
+    )?;
+    let source_bytes = match source {
+        Some(field) => {
+            let value = json!({
+                "origin_mm": [field.origin.x.value(), field.origin.y.value(), field.origin.z.value()],
+                "spacing_mm": field.spacing.map(|d| d.value()),
+                "counts": field.counts,
+                "q_W_m3": field.values.iter().map(|v| v.value()).collect::<Vec<_>>(),
+            });
+            serde_json::to_vec(&value).map_err(|e| failed("json", e.to_string()))?
+        }
+        None => Vec::new(),
+    };
+    for (name, bytes, given) in [
+        ("fixed_faces", &fixed_faces_bytes, !fixed_faces.is_empty()),
+        ("flux", &flux_bytes, !flux.is_empty()),
+        ("power", &power_bytes, !power.is_empty()),
+        ("source", &source_bytes, source.is_some()),
+    ] {
+        if given {
+            inputs.push((name, bytes));
+        }
+    }
     // Only when asked for more than ADR-0018's faces, so such a run keeps the id it had before ADR-0062.
     match export {
         ExportDetail::Faces => {}
@@ -353,9 +682,15 @@ fn steady_run_exporting(
     }
     // A failed build removes its temporary directory, so no partial run is visible.
     let built = (|| {
-        let source = vec![q; mesh.nodes.len()];
-        let sol = rumi_fem::solve_conduction_with(mesh, &k_tet, &source, &fixed_t, &faces)
-            .map_err(|e| failed("conduction solve", e.to_string()))?;
+        let sol = rumi_fem::solve_conduction_loaded(
+            mesh,
+            &k_tet,
+            &source_at,
+            &fixed_t,
+            &faces,
+            &flux_faces,
+        )
+        .map_err(|e| failed("conduction solve", e.to_string()))?;
 
         let xyz = |n: usize| {
             let p = mesh.nodes[n];
@@ -382,7 +717,7 @@ fn steady_run_exporting(
             .keys()
             .map(|n| (*n, sol.reaction[n].value()))
             .collect();
-        for per_node in &sol.convective {
+        for per_node in sol.convective.iter().chain(&sol.flux) {
             for (n, q) in per_node {
                 if let Some(f) = fixed_flow.get_mut(n) {
                     *f -= q.value();
@@ -406,7 +741,18 @@ fn steady_run_exporting(
             let q: f64 = per_node.values().map(|q| q.value()).sum();
             (c.face.clone(), json!(q))
         });
-        let reactions: Map<String, Value> = fixed_reactions.chain(convective_reactions).collect();
+        let mut reactions: Map<String, Value> =
+            fixed_reactions.chain(convective_reactions).collect();
+        // A flux or power tag: the heat it puts in, added to the tag's convective flow when it has one.
+        let loaded = flux
+            .iter()
+            .map(|f| &f.face)
+            .chain(power.iter().map(|p| &p.face));
+        for (face, per_node) in loaded.zip(&sol.flux) {
+            let q: f64 = per_node.values().map(|q| q.value()).sum();
+            let so_far = reactions.get(face).and_then(Value::as_f64).unwrap_or(0.0);
+            reactions.insert(face.clone(), json!(so_far + q));
+        }
 
         for (name, value) in [
             ("nodal.json", Value::from(nodal)),
@@ -1012,6 +1358,471 @@ mod tests {
             }
             other => panic!("want one Error::Failed naming glas and metl, got {other:?}"),
         }
+    }
+
+    /// The cube's loads with nothing but `fixed` and a conductivity of 1 W/(m·K): each test sets the rest.
+    fn loads<'a>(
+        fixed: &'a [(FacePlane, Temperature)],
+        k: &'a BTreeMap<String, Conductivity>,
+    ) -> SteadyLoads<'a> {
+        SteadyLoads {
+            fixed,
+            fixed_faces: &[],
+            convection: &[],
+            flux: &[],
+            power: &[],
+            k,
+            q: HeatGeneration::default(),
+            source: None,
+        }
+    }
+
+    fn z_plane(z: f64) -> FacePlane {
+        FacePlane {
+            axis: Axis::Z,
+            at: Length::new(z),
+        }
+    }
+
+    /// Runs `loads` on the cube under a fresh root named `name`; returns the root and the result.
+    fn run_cube(name: &str, loads: &SteadyLoads) -> (std::path::PathBuf, Result<RunId, Error>) {
+        let root = fresh_dir(name);
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        let id = steady_run_exporting(&cube(), &mesh_run.id, loads, ExportDetail::Faces, &root);
+        (root, id)
+    }
+
+    /// The `face selection` (or `what`) failure's detail.
+    fn refused(what: &str, r: Result<RunId, Error>) -> String {
+        match r {
+            Err(Error::Failed { what: got, detail }) if got == what => detail,
+            other => panic!("want Error::Failed {{ what: {what:?} }}, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn loads_by_face_left_empty_give_the_run_as_before() {
+        // oracle: property ADR-0010: a run id is the hash of its inputs, and each new load is an input
+        // only when given, so `SteadyLoads` with none of them is the run `run_steady_on_mesh` gives.
+        let root = fresh_dir("rumi-thermal-loads-empty");
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        let fixed = [(z_plane(1.0), Temperature::new(400.0))];
+        let conv = [convect("t:z0a"), convect("t:z0b")];
+        let k = k_t(1.0);
+        let q0 = HeatGeneration::default();
+        let before = run_steady_on_mesh(&cube(), &mesh_run.id, &fixed, &conv, &k, q0, &root)
+            .expect("thermal run");
+        let with = SteadyLoads {
+            convection: &conv,
+            ..loads(&fixed, &k)
+        };
+        let after = steady_run_exporting(&cube(), &mesh_run.id, &with, ExportDetail::Faces, &root)
+            .expect("thermal run");
+        assert_eq!(after, before);
+        let m = Run::open(&root, &after).unwrap().manifest;
+        for input in ["fixed_faces", "flux", "power", "source"] {
+            assert!(!m.inputs.contains_key(input), "{input} is not an input");
+        }
+    }
+
+    #[test]
+    fn a_face_fixed_by_name_holds_every_node_of_its_tag() {
+        // oracle: closed-form the linear profile 300 K + 100 K · z between the ends, as
+        // `cube_linear_profile_reactions_and_provenance`, with the ends named instead of given as planes.
+        let k = k_t(1.0);
+        let named = [
+            ("t:z0a".to_string(), Temperature::new(300.0)),
+            ("t:z0b".to_string(), Temperature::new(300.0)),
+            ("t:z1".to_string(), Temperature::new(400.0)),
+        ];
+        let by_name = SteadyLoads {
+            fixed_faces: &named,
+            ..loads(&[], &k)
+        };
+        let (root, id) = run_cube("rumi-thermal-fixed-face", &by_name);
+        let id = id.expect("thermal run");
+        let dir = root.join(id.as_str());
+        for n in read(&dir.join("nodal.json")).as_array().unwrap() {
+            let (z, t) = (n["xyz_mm"][2].as_f64().unwrap(), n["T_K"].as_f64().unwrap());
+            assert!((t - (300.0 + 100.0 * z)).abs() <= tolerances::TEMPERATURE_K);
+        }
+        let r = read(&dir.join("reactions.json"));
+        let r = r.as_object().unwrap();
+        assert_eq!(r.len(), 3, "the three named tags: {r:?}");
+        let q = |t: &str| r[t].as_f64().unwrap();
+        assert!((q("t:z0a") + q("t:z0b") + 0.1).abs() <= tolerances::HEAT_FLOW_REL * 0.1);
+        assert!((q("t:z1") - 0.1).abs() <= tolerances::HEAT_FLOW_REL * 0.1);
+        let m = Run::open(&root, &id).unwrap().manifest;
+        assert!(m.inputs.contains_key("fixed_faces"));
+
+        // The same faces by plane are another run (other inputs) with the same field; a face named and
+        // in a plane, at one temperature, is counted once.
+        let planes = [
+            (z_plane(0.0), Temperature::new(300.0)),
+            (z_plane(1.0), Temperature::new(400.0)),
+        ];
+        let both = SteadyLoads {
+            fixed_faces: &named[2..],
+            ..loads(&planes, &k)
+        };
+        let mesh_run = Run::open(&root, &id).unwrap().manifest.upstream[0].clone();
+        let id = steady_run_exporting(&cube(), &mesh_run, &both, ExportDetail::Faces, &root)
+            .expect("thermal run");
+        let r = read(&root.join(id.as_str()).join("reactions.json"));
+        assert!((r["t:z1"].as_f64().unwrap() - 0.1).abs() <= tolerances::HEAT_FLOW_REL * 0.1);
+    }
+
+    #[test]
+    fn a_fixed_face_no_tag_has_or_two_temperatures_at_a_node_are_errors() {
+        let k = k_t(1.0);
+        let unknown = [("t:z2".to_string(), Temperature::new(300.0))];
+        let (_, r) = run_cube(
+            "rumi-thermal-fixed-face-unknown",
+            &SteadyLoads {
+                fixed_faces: &unknown,
+                ..loads(&[], &k)
+            },
+        );
+        let detail = refused("face selection", r);
+        assert!(detail.contains("t:z2"), "{detail}");
+        assert!(detail.contains("known: t:x0, t:x1"), "{detail}");
+        // t:z1 and t:x0 share the nodes 4 and 6.
+        let clash = [
+            ("t:z1".to_string(), Temperature::new(400.0)),
+            ("t:x0".to_string(), Temperature::new(300.0)),
+        ];
+        let (_, r) = run_cube(
+            "rumi-thermal-fixed-face-clash",
+            &SteadyLoads {
+                fixed_faces: &clash,
+                ..loads(&[], &k)
+            },
+        );
+        let detail = refused("face selection", r);
+        assert!(
+            detail.contains("fixed at two temperatures") && detail.contains("t:x0"),
+            "{detail}"
+        );
+        // A plane and a name that disagree are the same error.
+        let plane = [(z_plane(1.0), Temperature::new(400.0))];
+        let (_, r) = run_cube(
+            "rumi-thermal-fixed-face-plane-clash",
+            &SteadyLoads {
+                fixed_faces: &clash[1..],
+                ..loads(&plane, &k)
+            },
+        );
+        refused("face selection", r);
+    }
+
+    #[test]
+    fn a_flux_and_a_power_put_their_heat_in() {
+        // oracle: closed-form a wall held at T0 on z = 0 with the flux q″ into z = L: T = T0 + q″ z / k,
+        // and the held face gives −q″ A back. k = 2 W/(m·K), q″ = 4e4 W/m², A = 1e-6 m², L = 1 mm: a 20 K
+        // rise and 0.04 W. A power of 0.04 W on the same face is the same flux.
+        let k = k_t(2.0);
+        let fixed = [(z_plane(0.0), Temperature::new(300.0))];
+        let (q_flux, area_m2) = (4.0e4, 1.0e-6);
+        let heat = q_flux * area_m2;
+        let flux = [Flux {
+            face: "t:z1".to_string(),
+            q: HeatFlux::new(q_flux),
+        }];
+        let power = [Power {
+            face: "t:z1".to_string(),
+            p: HeatFlow::new(heat),
+        }];
+        let by_flux = SteadyLoads {
+            flux: &flux,
+            ..loads(&fixed, &k)
+        };
+        let by_power = SteadyLoads {
+            power: &power,
+            ..loads(&fixed, &k)
+        };
+        let mut ids = Vec::new();
+        for (name, loads, input) in [
+            ("rumi-thermal-flux", &by_flux, "flux"),
+            ("rumi-thermal-power", &by_power, "power"),
+        ] {
+            let (root, id) = run_cube(name, loads);
+            let id = id.expect("thermal run");
+            let dir = root.join(id.as_str());
+            for n in read(&dir.join("nodal.json")).as_array().unwrap() {
+                let (z, t) = (n["xyz_mm"][2].as_f64().unwrap(), n["T_K"].as_f64().unwrap());
+                let want = 300.0 + q_flux * Length::new(z).m() / 2.0;
+                assert!(
+                    (t - want).abs() <= tolerances::TEMPERATURE_K,
+                    "{input}: T = {t} K at z = {z} mm, want {want} K"
+                );
+            }
+            let r = read(&dir.join("reactions.json"));
+            let r = r.as_object().unwrap();
+            assert_eq!(
+                r.len(),
+                3,
+                "{input}: the two fixed tags and the loaded one: {r:?}"
+            );
+            let q = |t: &str| r[t].as_f64().unwrap();
+            assert!((q("t:z1") - heat).abs() <= tolerances::HEAT_FLOW_REL * heat);
+            assert!((q("t:z0a") + q("t:z0b") + heat).abs() <= tolerances::HEAT_FLOW_REL * heat);
+            let m = Run::open(&root, &id).unwrap().manifest;
+            assert!(m.inputs.contains_key(input), "{input} is a run input");
+            ids.push(id);
+        }
+        assert_ne!(ids[0], ids[1], "a flux and a power are different inputs");
+    }
+
+    #[test]
+    fn a_film_a_flux_and_a_power_on_one_face_sum_in_its_reaction() {
+        // oracle: property the steady energy balance: with no source the tags' flows in `reactions.json`
+        // sum to zero, and the loaded tag's entry is its convective flow plus the flux's q″ A plus P.
+        let k = k_t(1.0);
+        let fixed = [(z_plane(0.0), Temperature::new(300.0))];
+        let (q_flux, p, area_m2) = (2.0e4, 0.03, 1.0e-6);
+        let conv = [convect("t:z1")];
+        let flux = [Flux {
+            face: "t:z1".to_string(),
+            q: HeatFlux::new(q_flux),
+        }];
+        let power = [Power {
+            face: "t:z1".to_string(),
+            p: HeatFlow::new(p),
+        }];
+        let all = SteadyLoads {
+            convection: &conv,
+            flux: &flux,
+            power: &power,
+            ..loads(&fixed, &k)
+        };
+        let (root, id) = run_cube("rumi-thermal-film-flux-power", &all);
+        let dir = root.join(id.expect("thermal run").as_str());
+        let r = read(&dir.join("reactions.json"));
+        let r = r.as_object().unwrap();
+        assert_eq!(r.len(), 3, "{r:?}");
+        let put_in = q_flux * area_m2 + p;
+        let total: f64 = r.values().map(|v| v.as_f64().unwrap()).sum();
+        assert!(total.abs() <= tolerances::HEAT_FLOW_REL * put_in, "{r:?}");
+        // The film takes h A (T̄ − T∞) out, T̄ the mean of t:z1's nodal temperatures (h = 10, T∞ = 300 K).
+        let nodal = read(&dir.join("nodal.json"));
+        let mean: f64 = (4..8)
+            .map(|n| nodal[n]["T_K"].as_f64().unwrap())
+            .sum::<f64>()
+            / 4.0;
+        let want = put_in - 10.0 * area_m2 * (mean - 300.0);
+        let got = r["t:z1"].as_f64().unwrap();
+        assert!(
+            (got - want).abs() <= tolerances::HEAT_FLOW_REL * put_in,
+            "t:z1 carries {got} W, want {want} W"
+        );
+    }
+
+    #[test]
+    fn bad_flux_and_power_faces_are_errors_naming_them() {
+        let k = k_t(1.0);
+        let fixed = [(z_plane(0.0), Temperature::new(300.0))];
+        let flux = |face: &str, q: f64| Flux {
+            face: face.to_string(),
+            q: HeatFlux::new(q),
+        };
+        let power = |face: &str, p: f64| Power {
+            face: face.to_string(),
+            p: HeatFlow::new(p),
+        };
+        let with_flux = |name: &str, flux: &[Flux]| {
+            run_cube(
+                name,
+                &SteadyLoads {
+                    flux,
+                    ..loads(&fixed, &k)
+                },
+            )
+            .1
+        };
+        let detail = refused(
+            "face selection",
+            with_flux("rumi-thermal-flux-unknown", &[flux("t:z2", 1.0)]),
+        );
+        assert!(
+            detail.contains("flux on t:z2") && detail.contains("known: t:x0"),
+            "{detail}"
+        );
+        let detail = refused(
+            "face selection",
+            with_flux(
+                "rumi-thermal-flux-twice",
+                &[flux("t:z1", 1.0), flux("t:z1", 2.0)],
+            ),
+        );
+        assert!(detail.contains("t:z1 has a flux twice"), "{detail}");
+        let detail = refused(
+            "face selection",
+            with_flux("rumi-thermal-flux-fixed", &[flux("t:z0a", 1.0)]),
+        );
+        assert!(
+            detail.contains("t:z0a is both fixed and has a flux"),
+            "{detail}"
+        );
+        let detail = refused(
+            "flux",
+            with_flux("rumi-thermal-flux-nan", &[flux("t:z1", f64::NAN)]),
+        );
+        assert!(detail.contains("t:z1"), "{detail}");
+        let (_, r) = run_cube(
+            "rumi-thermal-power-unknown",
+            &SteadyLoads {
+                power: &[power("t:z2", 1.0)],
+                ..loads(&fixed, &k)
+            },
+        );
+        let detail = refused("face selection", r);
+        assert!(detail.contains("power on t:z2"), "{detail}");
+        let (_, r) = run_cube(
+            "rumi-thermal-power-inf",
+            &SteadyLoads {
+                power: &[power("t:z1", f64::INFINITY)],
+                ..loads(&fixed, &k)
+            },
+        );
+        refused("power", r);
+    }
+
+    /// A grid of `counts` points from the origin, `spacing` mm apart, with the value `f(x, y, z)` (mm) at
+    /// each point.
+    fn grid(counts: [usize; 3], spacing: [f64; 3], f: impl Fn(f64, f64, f64) -> f64) -> HeatField {
+        let mut values = Vec::new();
+        for k in 0..counts[2] {
+            for j in 0..counts[1] {
+                for i in 0..counts[0] {
+                    let at = [i, j, k];
+                    let [x, y, z]: [f64; 3] = std::array::from_fn(|c| at[c] as f64 * spacing[c]);
+                    values.push(HeatGeneration::new(f(x, y, z)));
+                }
+            }
+        }
+        HeatField {
+            origin: p(0.0, 0.0, 0.0),
+            spacing: spacing.map(Length::new),
+            counts,
+            values,
+        }
+    }
+
+    #[test]
+    fn heat_field_interpolates_trilinearly() {
+        // oracle: property trilinear interpolation reproduces a function that is linear in each of x, y
+        // and z (products xy, yz, zx and xyz included) at every point of the grid's box. The grid's
+        // spacings and the sample points are dyadic, so the arithmetic is exact and the values compare
+        // exactly; the values are stored x fastest.
+        let f = |x: f64, y: f64, z: f64| {
+            1.0 + 2.0 * x
+                + 3.0 * y
+                + 4.0 * z
+                + 0.5 * x * y
+                + 0.25 * y * z
+                + 2.0 * z * x
+                + 0.125 * x * y * z
+        };
+        let field = grid([3, 2, 4], [2.0, 4.0, 0.5], f);
+        field.check().expect("a good grid");
+        assert_eq!(field.values[1].value(), f(2.0, 0.0, 0.0), "x runs fastest");
+        assert_eq!(field.values[3].value(), f(0.0, 4.0, 0.0));
+        assert_eq!(field.values[6].value(), f(0.0, 0.0, 0.5));
+        for at in [
+            [0.0, 0.0, 0.0],
+            [4.0, 4.0, 1.5],
+            [0.5, 1.0, 0.25],
+            [2.0, 3.0, 1.0],
+            [3.25, 0.5, 1.375],
+        ] {
+            let got = field.sample(p(at[0], at[1], at[2])).map(|q| q.value());
+            assert_eq!(got, Some(f(at[0], at[1], at[2])), "at {at:?}");
+        }
+        // Outside the box: no value, on either side of each axis; within COINCIDENT of it, the box's.
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        for at in [
+            [-0.1, 0.0, 0.0],
+            [4.1, 0.0, 0.0],
+            [0.0, 4.5, 0.0],
+            [0.0, 0.0, 1.6],
+        ] {
+            assert_eq!(field.sample(p(at[0], at[1], at[2])), None, "at {at:?}");
+        }
+        let just_out = field.sample(p(4.0 + 0.5 * tol, 0.0, -0.5 * tol));
+        assert_eq!(just_out.map(|q| q.value()), Some(f(4.0, 0.0, 0.0)));
+        assert_eq!(field.sample(p(4.0 + 2.0 * tol, 0.0, 0.0)), None);
+    }
+
+    #[test]
+    fn a_bad_heat_field_is_an_error_saying_why() {
+        let good = grid([2, 2, 2], [1.0; 3], |_, _, _| 1.0);
+        let k = k_t(1.0);
+        let fixed = [(z_plane(0.0), Temperature::new(300.0))];
+        let refuse = |name: &str, field: &HeatField| {
+            let with = SteadyLoads {
+                source: Some(field),
+                ..loads(&fixed, &k)
+            };
+            refused("heat source", run_cube(name, &with).1)
+        };
+        let mut one_plane = good.clone();
+        one_plane.counts = [2, 1, 2];
+        one_plane.values.truncate(4);
+        let detail = refuse("rumi-thermal-field-counts", &one_plane);
+        assert!(detail.contains("want 2 or more"), "{detail}");
+        let mut short = good.clone();
+        short.values.pop();
+        let detail = refuse("rumi-thermal-field-short", &short);
+        assert!(detail.contains("7 values"), "{detail}");
+        let mut flat = good.clone();
+        flat.spacing[1] = Length::new(0.0);
+        refuse("rumi-thermal-field-spacing", &flat);
+        let mut nan = good.clone();
+        nan.values[5] = HeatGeneration::new(f64::NAN);
+        let detail = refuse("rumi-thermal-field-nan", &nan);
+        assert!(detail.contains("value 5"), "{detail}");
+        // A grid that stops at z = 0.5 mm leaves the cube's upper nodes outside: node 4 is the first.
+        let low = grid([2, 2, 2], [1.0, 1.0, 0.5], |_, _, _| 1.0);
+        let detail = refuse("rumi-thermal-field-outside", &low);
+        assert!(
+            detail.contains("node 4 at (0, 0, 1) mm is outside the source grid"),
+            "{detail}"
+        );
+    }
+
+    #[test]
+    fn a_source_field_adds_to_the_uniform_source() {
+        // oracle: closed-form as `uniform_source_splits_between_the_fixed_ends`: both ends at 300 K, so each
+        // end's reaction is minus half the heat generated. A uniform 1e8 W/m³ from `q` plus a uniform
+        // 0.5e8 W/m³ from the field in V = 1e-9 m³ is 0.15 W.
+        let k = k_t(1.0);
+        let t0 = Temperature::new(300.0);
+        let fixed = [(z_plane(0.0), t0), (z_plane(1.0), t0)];
+        let field = grid([2, 3, 2], [1.0, 0.5, 1.0], |_, _, _| 0.5e8);
+        let with = SteadyLoads {
+            q: HeatGeneration::new(1e8),
+            source: Some(&field),
+            ..loads(&fixed, &k)
+        };
+        let (root, id) = run_cube("rumi-thermal-field-adds", &with);
+        let id = id.expect("thermal run");
+        let r = read(&root.join(id.as_str()).join("reactions.json"));
+        let flow = |t: &str| r[t].as_f64().unwrap();
+        let half = -0.075;
+        assert!((flow("t:z0a") + flow("t:z0b") - half).abs() <= tolerances::HEAT_FLOW_REL * 0.075);
+        assert!((flow("t:z1") - half).abs() <= tolerances::HEAT_FLOW_REL * 0.075);
+        let m = Run::open(&root, &id).unwrap().manifest;
+        assert!(m.inputs.contains_key("source"), "the field is a run input");
+        // Another field is another run.
+        let other = grid([2, 3, 2], [1.0, 0.5, 1.0], |_, _, _| 0.6e8);
+        let again = SteadyLoads {
+            source: Some(&other),
+            ..with
+        };
+        let mesh_run = m.upstream[0].clone();
+        let other_id = steady_run_exporting(&cube(), &mesh_run, &again, ExportDetail::Faces, &root)
+            .expect("thermal run");
+        assert_ne!(other_id, id);
     }
 
     #[test]
