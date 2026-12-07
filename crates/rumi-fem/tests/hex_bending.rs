@@ -191,9 +191,26 @@ fn linear_gradient_bends_stress_free() {
         [0.0; 3],
         &fixed,
     );
-    // ν = 0: u_x = −κ z²/2, u_y = 0, u_z = κ (x − x_c) z, with κ = α·dT/dx in 1/mm.
+    // Thermal strain is isotropic, so ν = 0 does not remove the in-plane expansion. With κ = α·dT/dx
+    // in 1/mm and x′ = x − x_c the stress-free field is
+    // u_x = κ (x′² − y² − z²)/2, u_y = κ x′ y, u_z = κ x′ z,
+    // plus the rigid motion the six supports leave. The origin is held, so the translation is −u(o).
+    // The x-axis corner holds u_y = u_z = 0 and the y-axis corner u_z = 0, where the field is already
+    // zero, so no rotation is left. Only u_x(o) is non-zero.
     let kappa = ALPHA * GRADIENT_K_PER_MM;
-    let exact = |p: Xyz| [-0.5 * kappa * p[2] * p[2], 0.0, kappa * (p[0] - xc) * p[2]];
+    let field = |p: Xyz| {
+        let xp = p[0] - xc;
+        [
+            0.5 * kappa * (xp * xp - p[1] * p[1] - p[2] * p[2]),
+            kappa * xp * p[1],
+            kappa * xp * p[2],
+        ]
+    };
+    let shift = field(common::xyz(&mesh, o));
+    let exact = |p: Xyz| {
+        let f = field(p);
+        [f[0] - shift[0], f[1] - shift[1], f[2] - shift[2]]
+    };
     let (mut worst, mut largest) = (0.0_f64, 0.0_f64);
     for (i, ui) in u.iter().enumerate() {
         let want = exact(common::xyz(&mesh, i));
