@@ -219,7 +219,8 @@ pub enum Hex8 {
     #[default]
     Full,
     /// The trilinear element plus nine incompatible modes (Taylor, Beresford and Wilson 1976), condensed per
-    /// element (`hex8::incompatible_element`): softer in bending (no shear locking).
+    /// element (`hex8::incompatible_element`): softer in bending (no shear locking). Its extra
+    /// [`Error::Singular`] causes are listed on [`solve_elastic_with`].
     Incompatible,
 }
 
@@ -263,7 +264,9 @@ pub fn solve_elastic(
 /// Hexes are isoparametric trilinear (`hex8`), ∫BᵀDB by the 2×2×2 Gauss rule (`options.hex8`); wedges are
 /// linear (`wedge6`), by the three-point triangle rule times two-point Gauss. Both interpolate ΔT and the
 /// body force from their own nodes and integrate both loads by the same rule. A non-positive Jacobian at
-/// a quadrature point is [`Error::Singular`] naming the cell's nodes. A hex or wedge corner that is a
+/// a quadrature point is [`Error::Singular`] naming the cell's nodes, under `Hex8::Incompatible` also a
+/// non-positive Jacobian at the centroid or an incompatible-mode stiffness `K_αα` that is not positive
+/// definite. A hex or wedge corner that is a
 /// `tet_mids` node is [`Error::MidNodeInCell`], one that is not a mesh node [`Error::NodeOutOfRange`].
 pub fn solve_elastic_with(
     mesh: &VolumeMesh,
