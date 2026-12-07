@@ -31,3 +31,7 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
 `cargo test -p rumi-ccx --test cross_check -- --nocapture`: O4 (the bar) and O5 (the triplet) run
 rumi and CalculiX on one mesh and compare T and u within `XCHECK_T` and `XCHECK_U_REL`. They need Gmsh on `PATH`
 and the CalculiX `.conda` env (`CLAUDE.md`, Commands), and fail, never skip, without them.
+
+`cargo test -p rumi-ccx --test hex_cross_check -- --nocapture`: O3 runs rumi and CalculiX on a Hex8 (`C3D8`) and a
+Wedge6 (`C3D6`) mesh and compares u within `XCHECK_U_REL`. It needs the CalculiX `.conda` env but not Gmsh, and
+fails, never skips, without it.
