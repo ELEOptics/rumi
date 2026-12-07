@@ -52,3 +52,11 @@ pub const STIFFNESS_REL: f64 = 1e-9;
 /// ratios the tests use, while a seventh zero-energy mode leaves a pivot of roundoff size, about 1e-16 s.
 /// 1e-8 lies between the two by five orders on the roundoff side and five on the stiffness side.
 pub const PIVOT_REL: f64 = 1e-8;
+
+/// Relative error of the incompatible-mode Hex8 cantilever's mean tip u_x against Euler–Bernoulli
+/// wL⁴/(8EI) (plan #2980, O4). ν = 0 and L/h = 20, so the shear deflection the beam theory leaves out is
+/// of order 0.2% of the bending one (Timoshenko and Gere, *Mechanics of
+/// Materials*); the discretisation of 2 elements through the thickness adds well under 1% on top, since
+/// the modes represent pure bending exactly. Full integration locks to a ratio of about 0.89, i.e. 11%
+/// off, so 2e-2 separates a working fix from locking by a factor of five.
+pub const CANTILEVER_TIP_REL: f64 = 2e-2;
