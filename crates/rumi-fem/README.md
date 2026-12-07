@@ -27,7 +27,7 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
 - `Error`: `NodeOutOfRange` (a fixed or convective-triangle node not in the mesh), `SourceLength` (a per-node input, `source`, `temperature`, `body_force` or `u`,
   without one value per node, or `k` (one per cell), `material` (one per cell for `solve_elastic`, one per tet for `element_stress`), `mesh.regions`, `sigma` or a non-empty `mesh.tet_mids` without one value per tet), `NotImplemented` (`element_stress` or `nodal_stress` on a mesh with hexes or wedges), `MidNodeInCell` (a hex or wedge corner that is a `tet_mids` node), `Singular` (a mesh part
   with no fixed temperature and no convective face, or displacement components that leave a rigid-body motion free; or a free
-  node in no cell).
+  node in no cell; or a hex or wedge with a non-positive Jacobian, or under `Hex8::Incompatible` a non-positive-definite `K_αα`).
 - `ElasticMaterial { e: Stress, nu: Ratio, alpha: Cte }`: an isotropic thermo-elastic material.
 - `Loads { temperature: &[Temperature], t_ref, body_force: &[[BodyForce; 3]] }`: the per-node loads of
   `solve_elastic`, indexed like `mesh.nodes`. `element_stress` takes it too, so the stress pass uses the
@@ -40,9 +40,9 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   `ElasticOptions::default()`.
 - `solve_elastic_with(mesh, material, loads, fixed, &ElasticOptions)`: the same, with the Hex8 formulation
   chosen by `ElasticOptions { hex8: Hex8 }` (`Hex8::Full`, 2×2×2 Gauss, the default, or `Hex8::Incompatible`, the trilinear element plus nine
-  incompatible modes condensed per element, softer in bending; ADR-0059). Hexes and wedges are isoparametric (`hex8`, `wedge6`): ∫BᵀDB by each kernel's rule, ΔT and
+  incompatible modes condensed per element, softer in bending; ADR-0059). Hexes and wedges are isoparametric (`hex8`, `wedge6`): ∫BᵀDB by each kernel's rule (under `Hex8::Incompatible` the condensed `K_uu − K_uα K_αα⁻¹ K_αu`), ΔT and
   the body force interpolated from the cell's own nodes and both loads integrated by the same rule. A
-  non-positive Jacobian is `Error::Singular` naming the cell's nodes; a hex or wedge corner in `tet_mids`
+  non-positive Jacobian is `Error::Singular` naming the cell's nodes (under `Hex8::Incompatible` also a `K_αα` that is not positive definite); a hex or wedge corner in `tet_mids`
   is `MidNodeInCell`, one outside the mesh `NodeOutOfRange`. `element_stress` and `nodal_stress` do not
   yet handle hexes or wedges: both return `Error::NotImplemented` (row AX) on such a mesh.
 - `element_stress(mesh, material, loads, u) -> Result<Vec<[Stress; 6]>, Error>`: per-tet stress
@@ -89,7 +89,7 @@ closed-form T, and a hex corner that is a `tet_mids` node is `MidNodeInCell`. `t
 solves scripted bricks and wedge columns: a linear T to round-off (also with one interior node moved) and the
 observed L2 and H1-seminorm orders of a manufactured solution on three halvings; it writes `target/hex/*.vtk`. `tests/hex_elastic.rs` (O2 of plan #2980) is the elastic counterpart on scripted bricks and wedge columns: a
 linear u reproduced (also with one interior node moved), free thermal expansion, the observed orders of a
-manufactured u, and the recorded cantilever locking ratio (ADR-0059). `tests/patch.rs` builds a 2×2×2-cell Kuhn cube, fixes a linear T on both z
+manufactured u, and the recorded cantilever locking ratio (ADR-0059). `tests/hex_bending.rs` (O4 of plan #2980, under `Hex8::Incompatible`) checks the tip of a 10 × 10 × 200 mm cantilever, 2 elements through the thickness, against Euler–Bernoulli, the linear-u patch on a regular and a distorted brick, and a bar with ΔT linear through the thickness bending stress-free to curvature α·dT/dx (demo: `cargo test -p rumi-fem --test hex_bending -- --nocapture`). The `hex8::tests` `incompatible_b_integrates_to_zero_on_a_distorted_brick`, `incompatible_stiffness_is_symmetric_with_six_zero_modes` and `pure_bending_exact_on_one_element` check the mode strain integrates to zero, the condensed stiffness has exactly six rigid-body modes, and one element reproduces pure bending; `elastic::tests::hex_formulation_selector` checks `Hex8::Incompatible` is selectable and differs from `Full` on a slender brick. `tests/patch.rs` builds a 2×2×2-cell Kuhn cube, fixes a linear T on both z
 faces, and checks every node's T and the face heat flows against k·A·ΔT/L; with a source, the reactions
 sum to −q·V and their z-moment shows the load is consistent, not lumped; with k₁ in the lower layer of cells
 and k₂ in the upper, the shared face sits at (k₁T₀ + k₂T₁)/(k₁ + k₂). `tests/mms_thermal.rs` (O1 of
