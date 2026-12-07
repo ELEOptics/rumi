@@ -1,5 +1,6 @@
 //! In-house Tet4 finite elements (ADR-0006): steady conduction (fixed temperatures, convective faces;
-//! on tets, Hex8 and Wedge6 cells, ADR-0058) and linear thermo-elasticity (tets) on a `VolumeMesh`, with the stress in each tet. `solve_elastic` also
+//! on tets, Hex8 and Wedge6 cells, ADR-0058) and linear thermo-elasticity on a `VolumeMesh` (tets, Hex8 and Wedge6 cells, ADR-0058), with the stress in each
+//! tet; stress on a mesh with hexes or wedges is `Error::NotImplemented`. `solve_elastic` also
 //! solves a Tet10 mesh (`VolumeMesh::tet_mids` non-empty, ADR-0024).
 //!
 //! Element kernels and matrices are crate-private; the public entry takes and returns typed quantities.

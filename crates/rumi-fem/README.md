@@ -100,10 +100,13 @@ the elasticity patch tests on the same cube: a linear u is reproduced, uniaxial 
 a uniform ΔT on rollers gives u = α·ΔT·x, and on two stacked unit cubes with α₁ below and α₂ above
 (ν = 0, rollers on the sides and base) u_z = α₁ΔT·z, then α₁ΔT + α₂ΔT·(z − 1). Its stress tests use one
 tet: a uniform strain u = ε·x gives Hooke's law σ = λ tr(ε) I + 2 μ ε, and free thermal expansion
-u = α ΔT̄·x (ΔT̄ the tet's mean) is stress-free. The four hex and wedge tests in `elastic::tests` (`one_hex_uniform_strain`, `one_wedge_uniform_strain`,
+u = α ΔT̄·x (ΔT̄ the tet's mean) is stress-free. The hex and wedge tests in `elastic::tests` (`one_hex_uniform_strain`, `one_wedge_uniform_strain`,
 `hex_material_count_mismatch_is_source_length`, `mixed_tet_hex_wedge_bar_in_tension`) solve bars of one
 cell kind or of mixed kinds in tension against closed forms, and check that a `material` count that is not one
-per cell is `SourceLength`. `stress::tests::hex_mesh_stress_is_not_implemented` checks that `element_stress` and
+per cell is `SourceLength`. The error branches have their own tests: `hex_node_in_tet_mids_is_an_error`
+(`MidNodeInCell`), `hex_node_out_of_range_is_an_error` (`NodeOutOfRange`) and `inverted_wedge_is_singular`
+(`Singular`); `hex_element_stiffness_is_symmetric_with_six_rigid_modes` checks a free hex's and a free wedge's
+stiffness is symmetric with exactly the six rigid-body modes as null space. `stress::tests::hex_mesh_stress_is_not_implemented` checks that `element_stress` and
 `nodal_stress` return `NotImplemented` on a mesh with a hex or a wedge. The unit tests in
 `tet10` checks the shape functions (partition of unity, nodal delta) and that both rules integrate every
 monomial to their degree exactly (a!b!c!/(a+b+c+3)!); `tet10_gravity_column_is_exact` solves a gravity column
