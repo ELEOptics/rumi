@@ -282,7 +282,8 @@ fn assert_orders(build: impl Fn([usize; 3]) -> VolumeMesh, what: &str, vtk: &str
 fn assert_locking_ratio(mesh: &VolumeMesh, what: &str) {
     let [h_mm, w_mm, l_mm] = hex::CANTILEVER_SIZE_MM;
     let zero = Length::new(0.0);
-    let fixed: Vec<(usize, Axis, Length)> = hex::nodes_on(mesh, "z0")
+    let fixed: Vec<(usize, Axis, Length)> = mesh
+        .face_nodes("z0", false)
         .into_iter()
         .flat_map(|i| AXES.map(|a| (i, a, zero)))
         .collect();
@@ -299,7 +300,7 @@ fn assert_locking_ratio(mesh: &VolumeMesh, what: &str) {
         },
         &fixed,
     );
-    let tip = hex::nodes_on(mesh, "z1");
+    let tip = mesh.face_nodes("z1", false);
     assert!(!tip.is_empty(), "{what}: no tip nodes");
     let tip_mm = tip.iter().map(|&i| u[i][0].value()).sum::<f64>() / tip.len() as f64;
     // w = b·A per length, I = w_y h³/12 for bending in x (thickness h, width w_y); all in m.

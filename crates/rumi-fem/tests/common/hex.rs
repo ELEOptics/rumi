@@ -226,15 +226,6 @@ pub fn cantilever_wedge() -> VolumeMesh {
     wedge_column(CANTILEVER_CELLS, CANTILEVER_SIZE_MM, None)
 }
 
-/// The nodes on boundary face `tag` (`z0` the clamped root, `z1` the tip of the cantilever), ascending: by
-/// tag, so no coordinate is compared.
-pub fn nodes_on(mesh: &VolumeMesh, tag: &str) -> Vec<usize> {
-    let mut nodes = mesh.face_nodes(tag, false);
-    nodes.sort_unstable();
-    nodes.dedup();
-    nodes
-}
-
 /// The number of cells, in ADR-0058's order.
 pub fn cell_count(mesh: &VolumeMesh) -> usize {
     mesh.tets.len() + mesh.hexes.len() + mesh.wedges.len()
