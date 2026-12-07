@@ -316,7 +316,6 @@ fn assert_locking_ratio(mesh: &VolumeMesh, what: &str) {
 }
 
 #[test]
-#[ignore = "#2994: elasticity assembles hexes and wedges only after #2992"]
 fn patch_brick() {
     assert_patch(&hex::brick([2, 2, 2], SIZE_MM, None), "regular brick");
     assert_patch(
@@ -326,7 +325,6 @@ fn patch_brick() {
 }
 
 #[test]
-#[ignore = "#2994: elasticity assembles hexes and wedges only after #2992"]
 fn patch_wedge_column() {
     assert_patch(
         &hex::wedge_column([2, 2, 2], SIZE_MM, None),
@@ -339,7 +337,6 @@ fn patch_wedge_column() {
 }
 
 #[test]
-#[ignore = "#2994: elasticity assembles hexes and wedges only after #2992"]
 fn free_expansion() {
     assert_free_expansion(&hex::brick([2, 2, 2], SIZE_MM, None), "brick");
     assert_free_expansion(
@@ -354,7 +351,6 @@ fn free_expansion() {
 }
 
 #[test]
-#[ignore = "#2994: elasticity assembles hexes and wedges only after #2992"]
 fn mms_brick() {
     assert_orders(
         |cells| hex::brick(cells, SIZE_MM, None),
@@ -364,7 +360,6 @@ fn mms_brick() {
 }
 
 #[test]
-#[ignore = "#2994: elasticity assembles hexes and wedges only after #2992"]
 fn mms_wedge_column() {
     assert_orders(
         |cells| hex::wedge_column(cells, SIZE_MM, None),
@@ -374,7 +369,6 @@ fn mms_wedge_column() {
 }
 
 #[test]
-#[ignore = "#2994: elasticity assembles hexes and wedges only after #2992"]
 fn cantilever_locking_ratio() {
     assert_locking_ratio(&hex::cantilever_brick(), "Hex8 cantilever");
     assert_locking_ratio(&hex::cantilever_wedge(), "Wedge6 cantilever");

@@ -36,5 +36,6 @@ nav = [
     { "ADR-0055 In-house structural run replaces its refusal test" = "adr/0055-al-test-change.md" },
     { "ADR-0056 Patch membership carried across splits" = "adr/0056-patch-membership-across-splits.md" },
     { "ADR-0058 Hex8 and Wedge6 cells in VolumeMesh" = "adr/0058-hex-wedge-cells.md" },
+    { "ADR-0059 Hex8 bending formulation" = "adr/0059-hex8-bending.md" },
   ] },
 ]
