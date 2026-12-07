@@ -8,7 +8,7 @@ use faer::{Mat, Side};
 use rumi_core::{Conductivity, HeatFlow, HeatGeneration, Temperature};
 use rumi_mesh::VolumeMesh;
 
-use crate::{Conduction, ConvectiveFace, Error, FluxFace, tet4};
+use crate::{Conduction, ConductivityTensor, ConvectiveFace, Error, FluxFace, tet4};
 
 /// Solves steady conduction `K T = f` on `mesh` with the conductivity `k` (one value per tet, indexed like
 /// `VolumeMesh::tets`, constant in each tet), the heat source `source`
@@ -103,6 +103,82 @@ pub fn solve_conduction_loaded(
     convection: &[ConvectiveFace],
     flux: &[FluxFace],
 ) -> Result<Conduction, Error> {
+    let boundary = Boundary {
+        fixed,
+        convection,
+        flux,
+    };
+    solve_elements(mesh, k.len(), source, &boundary, |e, x| {
+        tet4::conduction(x, k[e].value())
+    })
+}
+
+/// [`solve_conduction_loaded`] for a conductivity tensor per tet (ADR-0065): `k[t]` is tet `t`'s
+/// [`ConductivityTensor`], one reference per tet (indexed like `mesh.tets`; tets of one region share
+/// one). The heat flux is `q = −K ∇T` with `K` the tensor turned into the part's frame, `R k Rᵀ`, and the
+/// element matrix `V ∇N_a · K ∇N_b`. Sources, fixed nodes, convective and flux faces, the Tet10 rule
+/// (corners solved, mid-edge nodes the mean of their edge) and every field of the [`Conduction`]
+/// returned are [`solve_conduction_loaded`]'s. A face that is neither fixed, convective nor a flux face
+/// is insulated: no heat crosses it, which in an anisotropic solid does not mean no temperature
+/// gradient along its normal.
+///
+/// Every distinct tensor is checked once ([`ConductivityTensor::check`]: [`Error::Material`]); the
+/// other errors are [`solve_conduction_loaded`]'s. An isotropic conductivity given here
+/// ([`ConductivityTensor::isotropic`]) gives [`solve_conduction_loaded`]'s result to round-off, not to
+/// the bit.
+pub fn solve_conduction_general(
+    mesh: &VolumeMesh,
+    k: &[&ConductivityTensor],
+    source: &[HeatGeneration],
+    fixed: &BTreeMap<usize, Temperature>,
+    convection: &[ConvectiveFace],
+    flux: &[FluxFace],
+) -> Result<Conduction, Error> {
+    // Each distinct tensor (by address) checked and turned into the part's frame once.
+    let mut turned: BTreeMap<*const ConductivityTensor, [[f64; 3]; 3]> = BTreeMap::new();
+    for &tensor in k {
+        if let std::collections::btree_map::Entry::Vacant(slot) =
+            turned.entry(std::ptr::from_ref(tensor))
+        {
+            tensor.check()?;
+            slot.insert(tensor.in_part());
+        }
+    }
+    let boundary = Boundary {
+        fixed,
+        convection,
+        flux,
+    };
+    solve_elements(mesh, k.len(), source, &boundary, |e, x| {
+        tet4::conduction_tensor(x, &turned[&std::ptr::from_ref(k[e])])
+    })
+}
+
+/// What holds and loads the boundary of a conduction solve: [`solve_conduction_loaded`]'s `fixed`,
+/// `convection` and `flux`.
+struct Boundary<'a> {
+    fixed: &'a BTreeMap<usize, Temperature>,
+    convection: &'a [ConvectiveFace],
+    flux: &'a [FluxFace],
+}
+
+/// Assembles and solves steady conduction from each tet's volume and element matrix, which
+/// `element(e, x)` gives for tet `e` with corner coordinates `x` in m: the part of
+/// [`solve_conduction_loaded`] that does not know the conductivity, shared with the tensor's solve
+/// (ADR-0065). `conductivities` is how many the caller was given; one per tet is checked here, in the
+/// order [`solve_conduction_loaded`] always checked its inputs.
+fn solve_elements(
+    mesh: &VolumeMesh,
+    conductivities: usize,
+    source: &[HeatGeneration],
+    boundary: &Boundary<'_>,
+    element: impl Fn(usize, [tet4::Xyz; 4]) -> (f64, [[f64; 4]; 4]),
+) -> Result<Conduction, Error> {
+    let &Boundary {
+        fixed,
+        convection,
+        flux,
+    } = boundary;
     let n = mesh.nodes.len();
     if source.len() != n {
         return Err(Error::SourceLength {
@@ -110,9 +186,9 @@ pub fn solve_conduction_loaded(
             nodes: n,
         });
     }
-    if k.len() != mesh.tets.len() {
+    if conductivities != mesh.tets.len() {
         return Err(Error::SourceLength {
-            len: k.len(),
+            len: conductivities,
             nodes: mesh.tets.len(),
         });
     }
@@ -161,9 +237,9 @@ pub fn solve_conduction_loaded(
     let elements: Vec<[[f64; 4]; 4]> = mesh
         .tets
         .iter()
-        .zip(k)
-        .map(|(t, k)| {
-            let (v, ke) = tet4::conduction(t.map(|i| xyz[i]), k.value());
+        .enumerate()
+        .map(|(e, t)| {
+            let (v, ke) = element(e, t.map(|i| xyz[i]));
             let q = t.map(|i| source[i].value());
             let sum: f64 = q.iter().sum();
             for (a, &node) in t.iter().enumerate() {

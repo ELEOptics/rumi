@@ -5,7 +5,7 @@
 //! solve needs is turned into the part's frame once per material ([`Prepared`], [`conductivity_in_part`]).
 
 use rumi_core::tolerance::MATERIAL_TENSOR;
-use rumi_core::{Cte, Ratio, Stress, Temperature};
+use rumi_core::{Conductivity, Cte, Ratio, Stress, Temperature};
 
 use crate::Error;
 use crate::elastic::ElasticMaterial;
@@ -448,6 +448,61 @@ impl GeneralMaterial {
             Expansion::Curve(curve) => curve.check()?,
         }
         self.frame.check()
+    }
+}
+
+/// A conductivity tensor in a material frame (ADR-0065): heat flux `q = −k ∇T`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ConductivityTensor {
+    /// The tensor in the material frame, W/(m·K). Symmetric and positive definite.
+    pub k: [[Conductivity; 3]; 3],
+    /// The material frame, in the part's frame.
+    pub frame: MaterialFrame,
+}
+
+impl ConductivityTensor {
+    /// The isotropic conductivity `k` as a tensor: `k` times the identity, the part's axes.
+    pub fn isotropic(k: Conductivity) -> Self {
+        Self::principal([k; 3], MaterialFrame::PART)
+    }
+
+    /// One conductivity along each axis of `frame`: `diag(k₁, k₂, k₃)`.
+    pub fn principal(k: [Conductivity; 3], frame: MaterialFrame) -> Self {
+        let zero = Conductivity::new(0.0);
+        Self {
+            k: std::array::from_fn(|i| std::array::from_fn(|j| if i == j { k[i] } else { zero })),
+            frame,
+        }
+    }
+
+    /// Checks the tensor (ADR-0065): every entry finite, symmetric within
+    /// `rumi_core::tolerance::MATERIAL_TENSOR` of its largest entry, positive definite, and the frame
+    /// orthonormal and right-handed. [`Error::Material`] naming what failed.
+    pub fn check(&self) -> Result<(), Error> {
+        let k = self.k.map(|row| row.map(Conductivity::value));
+        if k.iter().flatten().any(|v| !v.is_finite()) {
+            return Err(bad(
+                "the conductivity has an entry that is not finite".into()
+            ));
+        }
+        if let Err((i, j)) = symmetric(&k) {
+            return Err(bad(format!(
+                "the conductivity is not symmetric: entries ({i}, {j}) and ({j}, {i}) are {} and {} \
+                 W/(m·K)",
+                k[i][j], k[j][i]
+            )));
+        }
+        if !positive_definite(&symmetric_part(&k)) {
+            return Err(bad("the conductivity is not positive definite".into()));
+        }
+        self.frame.check()
+    }
+
+    /// The tensor in the part's frame, `R k Rᵀ`, symmetric to the last bit. The tensor is taken as given
+    /// ([`ConductivityTensor::check`] first).
+    pub(crate) fn in_part(&self) -> M3 {
+        let k = symmetric_part(&self.k.map(|row| row.map(Conductivity::value)));
+        symmetric_part(&turn(&self.frame.r(), &k))
     }
 }
 

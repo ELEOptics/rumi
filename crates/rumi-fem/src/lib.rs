@@ -23,7 +23,9 @@ mod tet4;
 #[path = "../tests/tolerances.rs"]
 mod tolerances;
 
-pub use assemble::{solve_conduction, solve_conduction_loaded, solve_conduction_with};
+pub use assemble::{
+    solve_conduction, solve_conduction_general, solve_conduction_loaded, solve_conduction_with,
+};
 pub use elastic::{
     ElasticMaterial, ExtraLoads, Loads, element_stress, reactions, reactions_with, solve_elastic,
     solve_elastic_with, stress_at_nodes,
@@ -32,7 +34,8 @@ pub use general::{
     element_stress_general, reactions_general, solve_elastic_general, stress_at_nodes_general,
 };
 pub use material::{
-    EngineeringConstants, Expansion, ExpansionCurve, GeneralMaterial, MaterialFrame,
+    ConductivityTensor, EngineeringConstants, Expansion, ExpansionCurve, GeneralMaterial,
+    MaterialFrame,
 };
 pub use pressure::{PressureFace, pressure_load};
 pub use stress::{NodalStress, nodal_stress, principal_stresses, von_mises};
