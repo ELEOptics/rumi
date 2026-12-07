@@ -92,6 +92,12 @@ pub mod units {
         "W/m³"
     );
     quantity!(
+        /// Heat flux through a surface (power per unit area), stored in W/m². A `HeatFlux` times an
+        /// area in m² is a `HeatFlow` in W with no factor.
+        HeatFlux,
+        "W/m²"
+    );
+    quantity!(
         /// Body force per unit volume (one component), stored in N/m³.
         BodyForce,
         "N/m³"
@@ -251,6 +257,15 @@ pub mod units {
         }
 
         #[test]
+        fn heat_flux_stores_watts_per_square_metre() {
+            // Roadmap row `loads-by-face`: a flux on a face, W/m², stored as given.
+            let q = HeatFlux::new(1.5e3);
+            assert_eq!(q.value(), 1.5e3);
+            assert_eq!(HeatFlux::new(q.value()), q);
+            assert_eq!(HeatFlux::default().value(), 0.0);
+        }
+
+        #[test]
         fn heat_transfer_coeff_stores_watts_per_square_metre_kelvin() {
             assert_eq!(HeatTransferCoeff::new(100.0).value(), 100.0);
         }
@@ -313,9 +328,9 @@ pub mod units {
 }
 
 pub use units::{
-    Acceleration, Area, BodyForce, Conductivity, Cte, Density, Force, HeatFlow, HeatGeneration,
-    HeatTransferCoeff, Length, Mass, Param, Point2, Point3, Ratio, SpecificHeat, Stress,
-    Temperature, Vector2, Vector3, Volume,
+    Acceleration, Area, BodyForce, Conductivity, Cte, Density, Force, HeatFlow, HeatFlux,
+    HeatGeneration, HeatTransferCoeff, Length, Mass, Param, Point2, Point3, Ratio, SpecificHeat,
+    Stress, Temperature, Vector2, Vector3, Volume,
 };
 
 #[cfg(test)]
