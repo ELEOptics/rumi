@@ -2,7 +2,7 @@
 //! Shared by several test targets (`tests/o2_free_expansion.rs`, `tests/o4_gravity_column.rs`,
 //! `tests/bimaterial_column.rs`, `tests/bimaterial_stress.rs`, `tests/kinematic_mount.rs`,
 //! `tests/face_mounts.rs`, `tests/nodal_stress.rs`, `tests/triplet_run.rs`, `tests/cantilever.rs`,
-//! `tests/constrained_bar.rs`); each uses a subset.
+//! `tests/constrained_bar.rs`, `tests/mirror_under_load.rs`); each uses a subset.
 #![allow(dead_code)]
 
 /// Nodal displacement error, in mm. A Tet4 solve reproduces the linear free-expansion field exactly
@@ -66,3 +66,28 @@ pub const HEAT_FLOW_REL: f64 = 1e-6;
 /// stops with a CR (refine, or change the tolerance by ADR), not a loosened value. Tet4 at the same size
 /// locks by tens of percent, which the test prints.
 pub const CANTILEVER_TIP_REL: f64 = 2e-2;
+
+/// Largest error of the mirror's u_z over `opt:0` against the plate closed form, relative to the centre sag
+/// (R12, row `mirror-under-load`: a = 100 mm, h = 10 mm, ν = 0.17, Tet10 at 5 mm). Three things separate
+/// the solid from the plate formula, each O((h/a)²). The shear term is 4 (h/a)² / (1 − ν) against
+/// (5 + ν)/(1 + ν), 1.1% of the sag, and its factor depends on the shear distribution assumed (3/2 at the
+/// middle surface, art. 20; 6/5 by energy), a fifth of the term: 0.2%. The optical face is h/2 from the
+/// middle surface and the plate thins by Poisson's ratio under the bending stress: about 0.1%. Tet10 at two
+/// elements through the thickness is expected under 0.5%. 1e-2 holds their sum, and is half the row's kill
+/// criterion (2% off the closed form after two halvings). Set before the first run. The 10 mm mesh of the
+/// halving record, one element through the thickness, is held to the same value.
+pub const MIRROR_SAG_REL: f64 = 1e-2;
+
+/// Largest error of the free mirror's u_z over `opt:0` against the spherical bow α g (a² − r²)/2, relative
+/// to the bow at the centre (R12). The exact field is quadratic, which Tet10 reproduces on straight-sided
+/// elements to round-off; the rim's elements have curved edges (mid-edge nodes on the cylinder), where the
+/// quadratic map leaves an error of the order of the edge's sag over the element size, (s/a)/8 = 6e-3 at
+/// s = 5 mm, on the one rim layer only. 1e-3 of the bow over the whole face allows that layer's effect and
+/// is two decades below a wrong curvature sign or a factor of two. Set before the first run.
+pub const MIRROR_BOW_REL: f64 = 1e-3;
+
+/// Largest stress component of the free mirror under the gradient, relative to E·α·ΔT, the stress a fully
+/// held plate would carry (R12). Zero in the closed form; what remains is the curved rim elements' error
+/// (see `MIRROR_BOW_REL`), expected near (s/a)/8 = 6e-3 there and round-off elsewhere. 2e-2 is three times
+/// that and fifty times below the stress of a clamped edge. Set before the first run.
+pub const MIRROR_BOW_STRESS_REL: f64 = 2e-2;

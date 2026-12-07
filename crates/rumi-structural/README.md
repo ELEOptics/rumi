@@ -84,4 +84,8 @@ equals the heat out; about a minute), and so do plan #472's `tests/cantilever.rs
 z = 0 under a lateral body force, its mean tip u_x against Timoshenko's wL⁴/(8EI) + wL²/(2κGA) within
 `CANTILEVER_TIP_REL`; about 12 s in debug, and it prints Tet4's tip at the same size) and `tests/constrained_bar.rs`
 (O2: the Tet10 bar held at both ends and heated, every node's u and every tet's σ against the uniaxially constrained
-closed form). Tolerances: `tests/tolerances.rs`.
+closed form). Roadmap row `mirror-under-load` (R12) adds `tests/mirror_under_load.rs`: the flat mirror of
+`fixtures/mirror/` (Tet10) held on its rim under its own weight, `opt:0`'s u_z against the simply supported plate
+with the shear term within `MIRROR_SAG_REL` at 10 mm and 5 mm (`RUMI_MIRROR_SIZES=2.5` adds a size by hand: minutes
+and 8 GB), and free under a 1 K front-to-back gradient, the spherical bow of curvature α ΔT / h within
+`MIRROR_BOW_REL` with no stress; about 30 s. Tolerances: `tests/tolerances.rs`.
