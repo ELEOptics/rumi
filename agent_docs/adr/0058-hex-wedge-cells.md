@@ -1,6 +1,6 @@
 # ADR-0058: Hex8 and Wedge6 cells live in VolumeMesh as arrays beside `tets`
 
-Status: proposed
+Status: accepted 2026-12-06 (decided by the user at plan #2980's M1 demo, [#3013])
 Date: 2026-12-06
 
 Plan: [#2980] (Hex8 and Wedge6 elements), milestone M1, work item [#2981]. Follows ADR-0024's pattern; does not supersede it.
@@ -70,5 +70,22 @@ nodes 1/2 and 4/5 in the writer if it is opposite, and M3 settles `C3D6`'s order
 - `CONVENTIONS.md`, Meshes, gains `Quad4 = VTK_QUAD (9)` and the wedge orientation.
 - Revisit when `rumi-validate` gains hex checkers (AW), or when a consumer needs a cell kind lookup by cell index.
 
+## Verdict
+
+Go (the user, 2026-12-06, on [#3013], at the M1 demo of plan [#2980]). The Decision stands as built: `hexes`, `wedges`
+and `boundary_quads` beside `tets` and `boundary`, one cell order (tets, hexes, wedges) for `regions` and every per-cell
+input, and `face_tags()` over both face maps. Measured at M1 ([#2990]):
+
+- Linear-T patch error: brick (Hex8) 1.1e-13 K regular, 5.7e-14 K with an interior node moved; wedge column (Wedge6) 0
+  in both.
+- Observed orders per halving: brick L2 1.942, 1.985, 1.996 and H1 1.028, 1.009, 1.002; wedge column L2 1.860, 1.957,
+  1.989 and H1 0.991, 1.001, 1.000.
+- No tet test changed.
+- The open VTK check is settled: VTK_WEDGE takes rumi's wedge winding as written, so `write_vtk` swaps no nodes (probe on
+  CR [#3003], recorded in `agent_docs/knowledge/11-quirks.md`). `C3D6`'s order is still M3's to settle.
+
 [#2980]: https://github.com/ELEOptics/rumi/issues/2980
 [#2981]: https://github.com/ELEOptics/rumi/issues/2981
+[#2990]: https://github.com/ELEOptics/rumi/issues/2990
+[#3003]: https://github.com/ELEOptics/rumi/issues/3003
+[#3013]: https://github.com/ELEOptics/rumi/issues/3013

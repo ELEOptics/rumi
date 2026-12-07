@@ -144,3 +144,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-06 headless: backlog #3010 into M1, the quirk CR #3003 found (row: milestone acceptance within the plan).
 - 2026-12-06 headless: review M1 round 1 findings 4 and 6 left as backlog #3011 and #3012 (row: milestone acceptance within the plan).
 - 2026-12-06 headless: review M1 round 2: 0 blocking, nothing pulled in, carried CRs #3004 and #3005 resolved, #3003's rejection holds; M1 ticked. M1 exercised ADR-0058 (`proposed`), so its acceptance and the ADR's verdict wait on the user's demo go (row: milestone acceptance within the plan).
+- 2026-12-06 #3013 (user): go; M1 accepted, ADR-0058 accepted with a Verdict section
