@@ -244,6 +244,12 @@ Eight geometry-only AP203 files of the NIST MBE PMI test cases (ADR-0034), each 
 | -- | -- | -- | -- |
 | `nist_ctc_01_asme1_rd.stp`, `nist_ctc_03_asme1_rc.stp`, `nist_ctc_05_asme1_rd.stp`, `nist_ftc_06_asme1_rd.stp`, `nist_ftc_07_asme1_rd.stp`, `nist_ftc_09_asme1_rd.stp`, `nist_ftc_10_asme1_rb.stp`, `nist_ftc_11_asme1_rb.stp` (2,034,597 bytes together) | NIST's CTC and FTC test parts, geometry only | `NIST-PMI-STEP-Files.zip` from https://www.nist.gov/document/nist-pmi-step-files, 13,976,599 bytes, sha256 `8fa78429e6d8d9b0d7681d223b6aa9ec98c3772185c55b1a0e3679b21c181911` (downloaded 2026-10-30) | Published for use without any restrictions. Acknowledgement (the archive's `README.txt`): "The STEP AP203 and AP242 files were generated from the CTC and FTC CAD models used in the NIST MBE PMI Validation and Conformance Testing project." Not reference-quality STEP: NIST says they may carry syntax errors. |
 
+## `mirror/`
+
+The flat mirror of the STOP chain's first run (roadmap row `mirror-under-load`, ADR-0060): the scripted part, the
+requests of its three cases and their recorded exports, which phos-core and Phos read. Its table and commands are
+in [`mirror/README.md`](mirror/README.md).
+
 ## `repro/`
 
 Frozen inputs that reproduce a defect bit for bit. Text format: `n <x> <y> <z>` a node, each coordinate the `f64`'s bits as 16 hex digits; `t <tag> <a> <b> <c>` a triangle of the tag; `s <genus> <tag>...` a shell. `crates/rumi-mesh-tet/tests/surface/mod.rs` reads them (`read_dump`).
