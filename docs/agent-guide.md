@@ -59,7 +59,7 @@ body where positive. `heat_source` (`{"origin_mm", "spacing_mm", "counts", "q_w_
 regular grid in the STEP's frame, x fastest, interpolated at the mesh nodes; the grid must cover the part.
 `gravity` (`{"g_m_per_s2": [x, y, z], "density_kg_per_m3": {region: n}}`) weighs each region by its own density.
 A face name comes from the `mesh` result's `faces`, or from the list `unknown_face` prints.
-`conductivity_w_per_m_k` and `materials` need one entry per region. Take the region keys from the `mesh` result's `regions`, or from the list `unknown_region` prints; in-house, a region is the STEP product name.
+`conductivity_w_per_m_k` and `materials` need one entry per region that is not in `conductivity_tensors` or `general_materials`; both fields are required even when empty (`{}`), and a region is in exactly one of the two maps. Take the region keys from the `mesh` result's `regions`, or from the list `unknown_region` prints; in-house, a region is the STEP product name.
 
 A region that is not isotropic, or whose expansion changes with temperature, goes in `general_materials`
 (`structural_static`) or `conductivity_tensors` (`thermal_steady`) and not in `materials` or
@@ -100,7 +100,7 @@ Over MCP only, each server (`rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-struc
 | `gmsh_failed` | Gmsh ran and failed (a bad STEP, face map or heal map) | check the STEP and its `.faces.json` and `.heal.json` |
 | `invalid_mesh` | the mesh fails a validation check, or the in-house mesher fails | change `size_mm` or the geometry; under `mesher: inhouse`, try a smaller `size_mm`; if it still fails, `mesher: gmsh`, and report the `detail` |
 | `unknown_face` | a face name (or plane) that no boundary face has | take names from the face map, or `gmsh:<id>`; under `mesher: inhouse`, `brep:<i>`, `brep:<k>:<i>` or a face's own tag |
-| `unknown_region` | a region with no conductivity or material, or one for no region | give one entry per region of the mesh |
+| `unknown_region` | a region with no conductivity or material, or one for no region | give every region of the mesh one entry, in the isotropic map (`conductivity_w_per_m_k`, `materials`) or the general one (`conductivity_tensors`, `general_materials`) |
 | `bad_mount` | a point mount on no node, a mount with no component, or conflicting constraints | fix the `mounts` |
 | `solve_failed` | a singular or non-finite solve, often a rigid-body motion left free; or a nodal temperature outside an `expansion_table` | add `rollers` or `mounts` until the body cannot move; extend the table |
 | `stale_run` | a run an earlier run was built on (the mesh run of a thermal run) was rewritten since the earlier run read it | run the upstream tool and this one again |

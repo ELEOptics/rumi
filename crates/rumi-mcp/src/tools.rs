@@ -650,9 +650,14 @@ fn mapped_error(e: &rumi_core::Error, fallback: &'static str) -> ToolError {
                 "io" | "run" => "io",
                 "invalid mesh" => "invalid_mesh",
                 "stale run" => "stale_run",
-                "step" | "flux" | "power" | "heat source" | "pressure" | "gravity" => {
-                    "invalid_request"
-                }
+                "step"
+                | "flux"
+                | "power"
+                | "heat source"
+                | "pressure"
+                | "gravity"
+                | "general material"
+                | "conductivity tensor" => "invalid_request",
                 "cholesky" | "elastic solve" | "conduction solve" => "solve_failed",
                 _ => fallback,
             };

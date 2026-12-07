@@ -487,8 +487,9 @@ pub fn run_static_on_mesh_opts(
 /// [`run_static_opts`] with general materials (roadmap row `materials-2`, R14; ADR-0065): `general` maps
 /// a region name to its [`GeneralMaterial`], a 6 × 6 stiffness and an expansion tensor (a constant or a
 /// curve over temperature) in a material frame. A region is isotropic unless it is in `general`: every
-/// region of the mesh is in exactly one of `input.materials` and `general`. A region in both, a region
-/// in neither, or a key of either naming no region is `Error::Failed` (`material`) naming it; so is a
+/// region of the mesh is in exactly one of `input.materials` and `general`. A region
+/// in neither, or a key of either naming no region, is `Error::Failed` (`material`) naming it. A region
+/// in both is `Error::Failed` (`general material`), and so is a
 /// material that fails [`GeneralMaterial::check`] (an asymmetric or indefinite stiffness, a frame that is
 /// not orthonormal and right-handed, a table not increasing in temperature) and an expansion table that
 /// does not hold `input.t_ref`, each naming the region and refused before the run starts. A nodal
@@ -550,7 +551,7 @@ fn general_by_region(
             "regions with both an elastic material and a general material: {}",
             both.join(", ")
         );
-        return Err(failed("material", detail));
+        return Err(failed("general material", detail));
     }
     let mut by_region: BTreeMap<String, GeneralMaterial> = materials
         .iter()
@@ -565,7 +566,7 @@ fn general_by_region(
     rumi_mesh::per_region(mesh, &by_region, "elastic or general material")?;
     let mut input = Map::new();
     for (region, m) in general {
-        let named = |e: rumi_fem::Error| failed("material", format!("{region}: {e}"));
+        let named = |e: rumi_fem::Error| failed("general material", format!("{region}: {e}"));
         m.check().map_err(named)?;
         let expansion = match &m.expansion {
             Expansion::Constant(alpha) => ("expansion_per_K", tensor_json(alpha, |a| a.value())),

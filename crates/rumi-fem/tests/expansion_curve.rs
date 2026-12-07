@@ -17,7 +17,7 @@ use rumi_fem::{
     solve_elastic, solve_elastic_general, stress_at_nodes_general,
 };
 use rumi_mesh::{Axis, VolumeMesh};
-use tolerances::{DISPLACEMENT_REL, FORCE_REL, STRESS_REL};
+use tolerances::{DISPLACEMENT_REL, FORCE_REL, STRAIN_REL, STRESS_REL};
 
 const CELLS: usize = 2;
 const H_MM: f64 = 10.0;
@@ -558,7 +558,7 @@ fn a_temperature_outside_the_table_is_an_error_naming_it() {
     let strain = curve
         .strain(Temperature::new(T_REF), Temperature::new(T_HOT))
         .expect("inside the table");
-    assert!((strain[1][1].value() - STRAIN_HOT).abs() <= STRESS_REL * STRAIN_HOT);
+    assert!((strain[1][1].value() - STRAIN_HOT).abs() <= STRAIN_REL * STRAIN_HOT);
 
     // Not a table: one point, a temperature that does not increase, a tensor that is not symmetric.
     let refused = |points: &[(f64, f64)], word: &str| match isotropic_with_curve(points).check() {
@@ -575,4 +575,47 @@ fn a_temperature_outside_the_table_is_an_error_naming_it() {
     let mut skew = ExpansionCurve::isotropic(&kelvin(&TABLE));
     skew.points[1].1[0][1] = Cte::new(1e-6);
     assert!(matches!(skew.check(), Err(Error::Material { .. })));
+}
+
+/// Review of the row: ADR-0065 takes a Tet10 quadrature point's interpolated temperature at the table's
+/// end when it leaves the table (every nodal temperature being inside). The case: corners at
+/// `t_max − d`, mid-edge nodes at `t_max`; the centroid's shape functions are −1/8 at each corner and 1/4
+/// at each mid-edge node, so the centroid is at −(t_max − d)/2 + 3 t_max/2 = t_max + d/2, outside.
+#[test]
+fn a_quadrature_point_past_the_table_is_taken_at_its_end() {
+    // The strain at the table's end: `STRAIN_HOT` and the rest of the last piece, 333.15 → 353.15:
+    // 20 × (4.5 + 5.0)/2 = 95, so 257.5, in 1e-6. Held at u = 0 an isotropic solid answers a thermal
+    // strain ε with σ_xx = σ_yy = σ_zz = −E ε / (1 − 2ν) = −140e9 × 257.5e-6 = −36.05 MPa and no shear.
+    // A coefficient held past the end instead (5e-6 over the centroid's 4 K) would give 277.5: 7.8% more.
+    let (t_max, d) = (353.15, 8.0);
+    let strain_end = 257.5e-6;
+    let want = -E_PA / (1.0 - 2.0 * NU) * strain_end;
+
+    let linear = kuhn_box([1; 3], H_MM);
+    let corners = linear.nodes.len();
+    let mesh = promote_tet10(linear);
+    let material = isotropic_with_curve(&TABLE);
+    let per_tet = vec![&material; mesh.tets.len()];
+    let body = vec![[BodyForce::default(); 3]; mesh.nodes.len()];
+    let temperature: Vec<Temperature> = (0..mesh.nodes.len())
+        .map(|n| Temperature::new(if n < corners { t_max - d } else { t_max }))
+        .collect();
+    let loads = Loads {
+        temperature: &temperature,
+        t_ref: Temperature::new(T_REF),
+        body_force: &body,
+    };
+    let zero = vec![[Length::new(0.0); 3]; mesh.nodes.len()];
+    let sigma =
+        element_stress_general(&mesh, &per_tet, &loads, &zero).expect("every node is inside");
+    for (e, s) in sigma.iter().enumerate() {
+        for (c, s) in s.iter().enumerate() {
+            let target = if c < 3 { want } else { 0.0 };
+            assert!(
+                (s.value() - target).abs() <= STRESS_REL * want.abs(),
+                "tet {e} component {c}: {} Pa, want {target} Pa",
+                s.value()
+            );
+        }
+    }
 }

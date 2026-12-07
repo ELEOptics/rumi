@@ -30,6 +30,20 @@ pub const STRESS_REL: f64 = 1e-9;
 /// Set before the first run (roadmap row `loads-by-face`).
 pub const FORCE_REL: f64 = 1e-9;
 
+/// Error of a strain against a closed form, relative to that strain (a table's integral of α dT read back
+/// through `ExpansionCurve::strain`, row `materials-2`). The integral is a sum of trapezoids of the table's
+/// own points, a handful of multiply-adds: round-off only, under 1e-15. 1e-9 is the level of
+/// `DISPLACEMENT_REL` and `STRESS_REL`, which the solved strains beside it are held to; a secant coefficient
+/// taken for the tangent one, or a missed piece of the table, is off by a tenth or more.
+pub const STRAIN_REL: f64 = 1e-9;
+
+/// Error of a component of a rotated second-order tensor against the rotation formulas written out, for
+/// components of order one (`material.rs`'s unit test of Bond's matrix, row `materials-2`). Each
+/// component is a sum of at most nine products of two direction cosines and a component: under 20
+/// round-offs of 1.1e-16, so under 3e-15. 3e-12 sits a thousand times clear of that; a factor of two on a
+/// shear term, the classic error of a 6 × 6 "rotation", is off by 0.1 or more.
+pub const TENSOR_ROTATION_ABS: f64 = 3e-12;
+
 /// Relative error of the helper's quadrature (`tests/common`) on a polynomial it integrates exactly. The
 /// Duffy-collapsed 4×4×4 Gauss–Legendre rule is exact to degree 7 in each collapsed variable; the squared
 /// error of a quadratic field against its linear interpolant has degree 4, which the collapse raises to at

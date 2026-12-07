@@ -368,37 +368,38 @@ fn bad_conductivity_tensors_are_refused_before_the_run_starts() {
     .expect("thermal run");
     let runs = || std::fs::read_dir(&runs_root).expect("runs root").count();
     let before = runs();
-    let refused = |k: &BTreeMap<String, Conductivity>, tensors: &[(&str, ConductivityTensor)]| {
-        let tensors: BTreeMap<String, ConductivityTensor> = tensors
-            .iter()
-            .map(|&(region, t)| (region.to_string(), t))
-            .collect();
-        match run_steady_meshed_general(
-            &step,
-            &spec,
-            &loads(&fixed, k),
-            ExportDetail::Faces,
-            &tensors,
-            &runs_root,
-        ) {
-            Err(Error::Failed {
-                what: "material",
-                detail,
-            }) => detail,
-            other => panic!("want Error::Failed {{ what: \"material\" }}, got {other:?}"),
-        }
-    };
-    let detail = refused(&both, &[("metal", good)]);
+    let refused_as =
+        |what: &str, k: &BTreeMap<String, Conductivity>, tensors: &[(&str, ConductivityTensor)]| {
+            let tensors: BTreeMap<String, ConductivityTensor> = tensors
+                .iter()
+                .map(|&(region, t)| (region.to_string(), t))
+                .collect();
+            match run_steady_meshed_general(
+                &step,
+                &spec,
+                &loads(&fixed, k),
+                ExportDetail::Faces,
+                &tensors,
+                &runs_root,
+            ) {
+                Err(Error::Failed { what: got, detail }) if got == what => detail,
+                other => panic!("want Error::Failed {{ what: {what:?} }}, got {other:?}"),
+            }
+        };
+    // A tensor's own faults are the request's (`conductivity tensor`); a region with no value, or a value
+    // for no region, is `material`, as it is without tensors.
+    let (own, unmatched) = ("conductivity tensor", "material");
+    let detail = refused_as(own, &both, &[("metal", good)]);
     assert!(
         detail.contains("both") && detail.contains("metal"),
         "{detail}"
     );
-    let detail = refused(&none, &[("metal", good)]);
+    let detail = refused_as(unmatched, &none, &[("metal", good)]);
     assert!(
         detail.contains("regions with no") && detail.contains("glass"),
         "{detail}"
     );
-    let detail = refused(&glass, &[("metal", good), ("metl", good)]);
+    let detail = refused_as(unmatched, &glass, &[("metal", good), ("metl", good)]);
     assert!(
         detail.contains("for no region") && detail.contains("metl"),
         "{detail}"
@@ -406,21 +407,21 @@ fn bad_conductivity_tensors_are_refused_before_the_run_starts() {
 
     let mut asymmetric = good;
     asymmetric.k[0][1] = Conductivity::new(1.0);
-    let detail = refused(&glass, &[("metal", asymmetric)]);
+    let detail = refused_as(own, &glass, &[("metal", asymmetric)]);
     assert!(
         detail.contains("metal") && detail.contains("not symmetric"),
         "{detail}"
     );
     let indefinite =
         ConductivityTensor::principal([40.0, -15.0, 4.0].map(Conductivity::new), good.frame);
-    let detail = refused(&glass, &[("metal", indefinite)]);
+    let detail = refused_as(own, &glass, &[("metal", indefinite)]);
     assert!(
         detail.contains("metal") && detail.contains("positive definite"),
         "{detail}"
     );
     let mut skewed = good;
     skewed.frame.y = [0.1, 1.0, 0.0].map(Ratio::new);
-    let detail = refused(&glass, &[("metal", skewed)]);
+    let detail = refused_as(own, &glass, &[("metal", skewed)]);
     assert!(
         detail.contains("metal") && detail.contains("orthonormal"),
         "{detail}"

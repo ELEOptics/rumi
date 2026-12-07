@@ -666,7 +666,7 @@ mod tests {
     //! Elasticity*, 3rd ed., §9 and §74), and the area under a piecewise linear function.
 
     use super::*;
-    use crate::tolerances::QUADRATURE_REL;
+    use crate::tolerances::{QUADRATURE_REL, TENSOR_ROTATION_ABS};
 
     /// Bond's matrix for a turn by θ about z against the plane-stress rotation formulas written out.
     #[test]
@@ -689,7 +689,7 @@ mod tests {
         ];
         for (g, w) in got.iter().zip(want) {
             assert!(
-                (g - w).abs() <= QUADRATURE_REL * 3.0,
+                (g - w).abs() <= TENSOR_ROTATION_ABS,
                 "{got:?} against {want:?}"
             );
         }

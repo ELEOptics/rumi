@@ -98,9 +98,9 @@ let run = run_static_with(
   and `run_static_on_mesh_opts` with a general material per region: a 6 × 6 stiffness, an expansion tensor or
   an expansion table, and a material frame (`rumi_fem::GeneralMaterial`). A region is isotropic unless it is
   in `general`: every region of the mesh is in exactly one of `input.materials` and `general`, and a region
-  in both, a region in neither or a key naming no region is `Error::Failed` (`material`) naming it. A
+  in neither or a key naming no region is `Error::Failed` (`material`) naming it. A region in both, a
   material that fails `GeneralMaterial::check`, or an expansion table that does not hold `t_ref`, is refused
-  (`material`, naming the region) before the run directory exists; a nodal temperature outside a table is
+  (`general material`, naming the region; `invalid_request` over MCP) before the run directory exists; a nodal temperature outside a table is
   known only once the thermal run is read, so it fails as `elastic solve` naming the node and the
   temperature, and leaves no run. `general` is the run input `general_material` only when it is not empty,
   so with an empty map this is `run_static_opts`' run, id and bytes

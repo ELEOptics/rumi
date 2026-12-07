@@ -68,9 +68,10 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
   and `run_steady_on_mesh_general(&VolumeMesh, &RunId, ..)` (roadmap row `materials-2`, ADR-0065): the
   `_exporting` runs with a conductivity tensor per region, symmetric and positive definite in a material
   frame (`rumi_fem::ConductivityTensor`, heat flux `q = −K ∇T`). A region is isotropic unless it is in
-  `tensors`: every region of the mesh is in exactly one of `loads.k` and `tensors`, and a region in both, a
-  region in neither or a key naming no region is `Error::Failed` (`material`) naming it, as is a tensor that
-  fails `ConductivityTensor::check`, before the run directory exists. `tensors` is the run input
+  `tensors`: every region of the mesh is in exactly one of `loads.k` and `tensors`, and a
+  region in neither or a key naming no region is `Error::Failed` (`material`) naming it; a region in both, or a
+  tensor that fails `ConductivityTensor::check`, is `Error::Failed` (`conductivity tensor`; `invalid_request` over
+  MCP), before the run directory exists. `tensors` is the run input
   `conductivity_tensor` only when it is not empty, so with an empty map this is the `_exporting` run, id and
   bytes (`tests/conductivity_tensor.rs::no_conductivity_tensor_is_the_run_as_before`). `SteadyLoads` gained
   no field, because it is built by struct literal at every call.

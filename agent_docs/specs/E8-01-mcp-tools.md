@@ -71,7 +71,8 @@ Long calls (each server has all four, over its own tools):
   `axis = at_mm` is held at `t_k`.
 - `convection`: array of `{"face": "<name>", "h_w_per_m2_k": n, "ambient_k": n}` (default `[]`). `face` is a
   face name from the face map or `gmsh:<id>`; with `mesher: inhouse`, `brep:<i>`, `brep:<k>:<i>` or a face's own tag, and `gmsh:<id>` is `invalid_request`.
-- `conductivity_w_per_m_k`: object, region name to number, one entry per region (`gmsh:<tag>` for an
+- `conductivity_w_per_m_k`: object, region name to number, one entry per region that is not in
+  `conductivity_tensors` (required; `{}` when every region has a tensor) (`gmsh:<tag>` for an
   unnamed solid under `mesher: gmsh`, else the solid's name; with `mesher: inhouse`, the product name).
 - `heat_generation_w_per_m3`: number (default 0).
 - `fixed_faces`: array of `{"face": "<name>", "t_k": n}` (default `[]`): every node of the named boundary face,

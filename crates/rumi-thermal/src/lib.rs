@@ -313,8 +313,9 @@ pub fn run_steady_on_mesh_exporting(
 /// [`run_steady_meshed_exporting`] with conductivity tensors (roadmap row `materials-2`, R14;
 /// ADR-0065): `tensors` maps a region name to its [`ConductivityTensor`], a symmetric conductivity in a
 /// material frame (heat flux `q = −K ∇T`). A region is isotropic unless it is there: every region of
-/// the mesh is in exactly one of `loads.k` and `tensors`. A region in both, a
-/// region in neither, or a key of either naming no region is `Error::Failed` (`material`) naming it; so
+/// the mesh is in exactly one of `loads.k` and `tensors`. A region in neither, or a key
+/// of either naming no region, is `Error::Failed` (`material`) naming it. A region in both is
+/// `Error::Failed` (`conductivity tensor`), and so
 /// is a tensor that fails [`ConductivityTensor::check`] (not symmetric, not positive definite, a frame
 /// that is not orthonormal and right-handed), naming the region, before the run starts.
 ///
@@ -359,7 +360,7 @@ fn tensors_by_region(
     tensors: &BTreeMap<String, ConductivityTensor>,
 ) -> Result<(BTreeMap<String, ConductivityTensor>, Vec<u8>), Error> {
     let failed = |detail: String| Error::Failed {
-        what: "material",
+        what: "conductivity tensor",
         detail,
     };
     let both: Vec<&str> = tensors

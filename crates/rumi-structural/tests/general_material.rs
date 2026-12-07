@@ -599,7 +599,7 @@ fn bad_general_materials_are_refused_before_the_run_starts() {
         materials: &both,
         ..input
     };
-    let detail = refused("material", &with_both, &[("metal", good.clone())]);
+    let detail = refused("general material", &with_both, &[("metal", good.clone())]);
     assert!(
         detail.contains("both") && detail.contains("metal"),
         "{detail}"
@@ -626,14 +626,14 @@ fn bad_general_materials_are_refused_before_the_run_starts() {
 
     let mut asymmetric = good.clone();
     asymmetric.stiffness[0][1] = Stress::new(1.0);
-    let detail = refused("material", &input, &[("metal", asymmetric)]);
+    let detail = refused("general material", &input, &[("metal", asymmetric)]);
     assert!(
         detail.contains("metal") && detail.contains("symmetric"),
         "{detail}"
     );
     let mut skewed = good.clone();
     skewed.frame.y = [0.1, 1.0, 0.0].map(Ratio::new);
-    let detail = refused("material", &input, &[("metal", skewed)]);
+    let detail = refused("general material", &input, &[("metal", skewed)]);
     assert!(
         detail.contains("metal") && detail.contains("orthonormal"),
         "{detail}"
@@ -649,11 +649,11 @@ fn bad_general_materials_are_refused_before_the_run_starts() {
         }
     };
     let falling = table(&[(290.0, 1e-6), (280.0, 2e-6), (330.0, 2e-6)]);
-    let detail = refused("material", &input, &[("metal", falling)]);
+    let detail = refused("general material", &input, &[("metal", falling)]);
     assert!(detail.contains("strictly increasing"), "{detail}");
     // The table starts above the stress-free 300 K.
     let short = table(&[(310.0, 1e-6), (330.0, 2e-6)]);
-    let detail = refused("material", &input, &[("metal", short)]);
+    let detail = refused("general material", &input, &[("metal", short)]);
     assert!(detail.contains("300") && detail.contains("310"), "{detail}");
     assert_eq!(runs(), before, "no run directory was made");
 
