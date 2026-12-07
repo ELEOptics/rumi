@@ -149,13 +149,23 @@ fn element_quadrature<const N: usize>(
         let sigma_th = dm.map(|row| eps_th * (row[0] + row[1] + row[2]));
         let b_at = [0, 1, 2].map(|c| n.iter().zip(body).map(|(n, bk)| n * bk[c]).sum::<f64>());
         let bs = g.map(b);
+        // D·B_b column by column: it depends on b only, so once per point, not once per (a, b).
+        let dbs: [[[f64; 3]; 6]; N] = bs.map(|bj| {
+            let mut db = [[0.0; 3]; 6];
+            for (r, row) in dm.iter().enumerate() {
+                for cb in 0..3 {
+                    db[r][cb] = (0..6).map(|m| row[m] * bj[m][cb]).sum::<f64>();
+                }
+            }
+            db
+        });
         for (a, ba) in bs.iter().enumerate() {
             for (c, fc) in bt(ba, sigma_th).into_iter().enumerate() {
                 f[3 * a + c] += w * det * (fc + n[a] * b_at[c]);
             }
-            for (bb, bj) in bs.iter().enumerate() {
+            for (bb, db) in dbs.iter().enumerate() {
                 for cb in 0..3 {
-                    let dbj = dm.map(|row| (0..6).map(|m| row[m] * bj[m][cb]).sum::<f64>());
+                    let dbj = db.map(|row| row[cb]);
                     for (ca, kc) in bt(ba, dbj).into_iter().enumerate() {
                         k[(3 * a + ca) * nd + 3 * bb + cb] += w * det * kc;
                     }
@@ -413,6 +423,8 @@ pub fn solve_elastic_with(
             }
         }
     }
+    // Nothing reads the element store again: free it before the factorisation's peak.
+    drop(elements);
 
     let mut u: Vec<f64> = prescribed.iter().map(|p| p.unwrap_or_default()).collect();
     if n_free > 0 {
@@ -1416,6 +1428,150 @@ mod tests {
         assert_eq!(
             solve_elastic_with(&mesh, &[m; 2], &loads, &[], &ElasticOptions::default()),
             Err(Error::SourceLength { len: 2, nodes: 1 })
+        );
+    }
+
+    /// Oracle: closed form. A free element's stiffness is symmetric and positive semidefinite, and its
+    /// null space is exactly the six rigid-body modes: three translations and three rotations
+    /// `u_i = ω × x_i`. Nullity at most six is shown by a Cholesky factorisation of `K + s Σ q qᵀ`
+    /// (`q` the orthonormalised rigid modes, `s` the largest diagonal), which exists only then.
+    fn check_free_element<const N: usize>(
+        x: [Xyz; N],
+        points: &[[f64; 3]],
+        weights: &[f64],
+        shape: fn([f64; 3]) -> [f64; N],
+        dshape: fn([f64; 3]) -> [[f64; 3]; N],
+    ) {
+        let nd = 3 * N;
+        let (k, _) = element_quadrature(
+            &x,
+            &d(70e9, 0.33),
+            0.0,
+            &[0.0; N],
+            &[[0.0; 3]; N],
+            points,
+            weights,
+            shape,
+            dshape,
+        )
+        .expect("positive Jacobian");
+        let scale = k.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+        for i in 0..nd {
+            for j in 0..i {
+                assert!(
+                    (k[i * nd + j] - k[j * nd + i]).abs() <= crate::tolerances::STRESS_REL * scale,
+                    "K[{i}][{j}] != K[{j}][{i}]"
+                );
+            }
+        }
+        let mut modes: Vec<Vec<f64>> = Vec::new();
+        for axis in 0..3 {
+            modes.push(
+                (0..nd)
+                    .map(|i| f64::from(u8::from(i % 3 == axis)))
+                    .collect(),
+            );
+        }
+        for axis in 0..3 {
+            let mut u = vec![0.0; nd];
+            for (a, xa) in x.iter().enumerate() {
+                let (c1, c2) = ((axis + 1) % 3, (axis + 2) % 3);
+                // ω = e_axis: ω × x = (0, −x_c2, x_c1) in the cyclic frame (axis, c1, c2).
+                u[3 * a + c1] = -xa[c2];
+                u[3 * a + c2] = xa[c1];
+            }
+            modes.push(u);
+        }
+        let mut q: Vec<Vec<f64>> = Vec::new();
+        for m in &modes {
+            let mut v = m.clone();
+            for qi in &q {
+                let dot: f64 = v.iter().zip(qi).map(|(a, b)| a * b).sum();
+                v.iter_mut().zip(qi).for_each(|(a, b)| *a -= dot * b);
+            }
+            let norm = v.iter().map(|a| a * a).sum::<f64>().sqrt();
+            v.iter_mut().for_each(|a| *a /= norm);
+            q.push(v);
+        }
+        for qi in &q {
+            for i in 0..nd {
+                let ku: f64 = (0..nd).map(|j| k[i * nd + j] * qi[j]).sum();
+                assert!(
+                    ku.abs() <= crate::tolerances::STRESS_REL * scale,
+                    "K q [{i}] = {ku}: a rigid mode is not in the null space"
+                );
+            }
+        }
+        let s = (0..nd).map(|i| k[i * nd + i]).fold(0.0_f64, f64::max);
+        let mut a: Vec<f64> = k.clone();
+        for qi in &q {
+            for i in 0..nd {
+                for j in 0..nd {
+                    a[i * nd + j] += s * qi[i] * qi[j];
+                }
+            }
+        }
+        // Dense Cholesky: every pivot must be clearly positive.
+        for j in 0..nd {
+            let pivot = a[j * nd + j] - (0..j).map(|m| a[j * nd + m].powi(2)).sum::<f64>();
+            assert!(
+                pivot > crate::tolerances::STRESS_REL * s,
+                "pivot {j} = {pivot}: more than six zero-energy modes"
+            );
+            a[j * nd + j] = pivot.sqrt();
+            for i in j + 1..nd {
+                let dot: f64 = (0..j).map(|m| a[i * nd + m] * a[j * nd + m]).sum();
+                a[i * nd + j] = (a[i * nd + j] - dot) / a[j * nd + j];
+            }
+        }
+    }
+
+    #[test]
+    fn hex_element_stiffness_is_symmetric_with_six_rigid_modes() {
+        // A distorted hexahedron: the VTK cube with each node moved by a different small offset.
+        let cube = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0],
+            [0.0, 1.0, 1.0],
+        ];
+        let kick = [
+            [0.05, -0.02, 0.03],
+            [-0.04, 0.06, -0.01],
+            [0.02, 0.03, 0.05],
+            [-0.06, -0.04, 0.02],
+            [0.03, 0.05, -0.06],
+            [0.01, -0.03, 0.04],
+            [-0.05, 0.02, -0.03],
+            [0.04, -0.06, 0.05],
+        ];
+        let x: [Xyz; 8] = std::array::from_fn(|i| std::array::from_fn(|c| cube[i][c] + kick[i][c]));
+        check_free_element(
+            x,
+            &hex8::GAUSS_2X2X2.points,
+            &hex8::GAUSS_2X2X2.weights,
+            hex8::shape,
+            hex8::shape_ref_gradients,
+        );
+        let tri = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
+        let xw: [Xyz; 6] = std::array::from_fn(|i| {
+            let z = f64::from(u8::from(i >= 3));
+            [
+                tri[i % 3][0] + kick[i][0],
+                tri[i % 3][1] + kick[i][1],
+                z + kick[i][2],
+            ]
+        });
+        check_free_element(
+            xw,
+            &wedge6::RULE.points,
+            &wedge6::RULE.weights,
+            wedge6::shape,
+            wedge6::shape_ref_gradients,
         );
     }
 
