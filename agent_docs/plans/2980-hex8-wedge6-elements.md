@@ -119,7 +119,7 @@ Demo: `cargo test -p rumi-ccx --test hex_cross_check -- --nocapture` prints, per
 | #3032 | `write_step` refuses `*FILM` on a convection tag with quad faces, a typed `Error::Model` naming AX (review M3 r1 finding 1) | an explicit refusal at the top of `Step::Thermal` because ADR-0058 names it and today a mixed tag drops its quads silently; considered writing `*FILM` for quads, which is AX's work | `crates/rumi-ccx/src/inp.rs` | `inp::tests::film_on_quad_faces_is_refused` | #2997 |
 | #3033 | `rumi-ccx` README's Test section names `hex_cross_check`, its demo command and its CalculiX-only env (review M3 r1 finding 2) | forced (CLAUDE.md: a crate's README says how to test it, updated in the item that changes it); considered leaving it to the plan end | `crates/rumi-ccx/README.md` | none (doc only): docs site build (`scripts/check.sh --fast`) | #2997 |
 
-### M4: A Hex8 bar bends GitHub: `P2980 M4: Hex8 bends`
+### M4: A Hex8 bar bends ✅ done 2026-12-07 GitHub: `P2980 M4: Hex8 bends`
 
 Demo: `cargo test -p rumi-fem --test hex_bending -- --nocapture` prints the tip deflection against Euler–Bernoulli with `Hex8::Incompatible`, the distorted patch and the thermal-curvature bar. Proves: O4; gives ADR-0059 its verdict.
 
@@ -185,3 +185,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-07 headless: review M4 round 1 finding 4 (#3045): O4's "dT/dy" corrected to "dT/dx" in this file, the plan text the orchestrator owns (row: milestone acceptance within the plan).
 - 2026-12-07 headless: backlog #3046 into M4, review M4 round 2 findings 1 and 2 in one doc item (row: milestone acceptance within the plan).
 - 2026-12-07 headless: backlog #3047 into M4, review M4 round 3 findings 1 and 2 on one doc line (row: milestone acceptance within the plan).
+- 2026-12-07 headless: review M4 round 4: 0 blocking, nothing pulled in, carried CRs #3037 and #3041 resolved, #3035's rejection holds; M4 ticked. O4 measured under `Hex8::Incompatible`: cantilever tip over Euler–Bernoulli 1.0015 (full integration 0.8906), patch worst 5.2e-18 mm, thermal bend worst 2.4e-11 mm of 0.46 mm. Every O4 oracle is a machine one, but ADR-0059 is `proposed` with its verdict due at this demo (Decisions), so the acceptance and the ADR wait on the user's go (row: milestone acceptance within the plan).
