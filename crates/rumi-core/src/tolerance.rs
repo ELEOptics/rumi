@@ -425,6 +425,19 @@ pub const OVERLAY_TEST_AREA_ABS: f64 = 1e-9;
 /// four decades above rounding. The literal the test carried (ADR-0051), neither loosened nor tightened.
 pub const CONSTANT_ANGLE_CLOSE: AngTol = AngTol(1e-12);
 
+/// The kinematic level's one numerical floor (`rumi-kinematic`, ADR-0061). 1e-9 (dimensionless, relative).
+/// Its contact equations are scaled so that every entry is of order one (translations in mm, rotations
+/// times a characteristic length in mm), and every decision is this ratio times the natural scale of the
+/// quantity: a contact row whose part outside the rows already taken is below it times the largest row is
+/// dependent (the rank); a gap or a residual below it times the characteristic length is zero (a closed
+/// clearance, a consistent over-constraint); a force below it times the applied loads is zero (a balanced
+/// free motion, a reaction that is neither compressive nor tensile). Round-off of the dense elimination
+/// is about n * cond * eps: 1.3e-11 for 60 unknowns (ten parts) at a condition number of 1e3, so 1e-9 is
+/// about two decades above it. It is three decades below 1e-6, the smallest ratio a drawn mount holds
+/// (1 um on a 1 m lever arm, or two contact normals 1 urad from parallel), so no intended constraint is
+/// read as dependent.
+pub const KINEMATIC_RANK: RelTol = RelTol(Ratio::new(1e-9));
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -435,6 +448,16 @@ mod tests {
         assert!(split > 3.3e-6, "OCCT does not split a rim 3.3e-6 mm off");
         assert!(split < 8.6e-5, "OCCT splits a rim 8.6e-5 mm off");
         assert!(split < IMPORT_BOOLEAN.length().value());
+    }
+
+    #[test]
+    fn kinematic_rank_sits_between_round_off_and_a_real_lever_arm() {
+        // oracle: closed-form the round-off of a dense elimination, n * cond * eps, for the largest
+        // system the kinematic level is written for (60 unknowns, condition 1e3): a decade clear of it
+        let rank = KINEMATIC_RANK.ratio().value();
+        assert!(rank > 10.0 * 60.0 * 1e3 * f64::EPSILON);
+        // 1 um on a 1 m lever arm, the smallest ratio of lengths a mount is drawn with
+        assert!(rank < 1e-6);
     }
 
     #[test]
