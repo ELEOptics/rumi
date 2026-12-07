@@ -3,6 +3,8 @@
 - Status: approved 2026-10-13 (#589). Amended by plan #2794 (#2797; approved 2026-12-03 by the user on #2817): the `hit`
   field of the `mesh` and `inspect` results, the `stale_run` kind, `RegionName` and `Names` in the kind table (#740),
   `Summary` (#867), and the run-reuse sentences of Outputs and Out of scope; spec E2-04 holds the rule.
+  Amended by roadmap row `export-fields` (2026-12-07; ADR-0062, proposed; the amendment is approved with it): the
+  `export` field of `thermal_steady` and `structural_static`.
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
 - Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_jobs::JobTable::{submit, status, result, cancel}`
 
@@ -66,6 +68,8 @@ Long calls (each server has all four, over its own tools):
 - `conductivity_w_per_m_k`: object, region name to number, one entry per region (`gmsh:<tag>` for an
   unnamed solid under `mesher: gmsh`, else the solid's name; with `mesher: inhouse`, the product name).
 - `heat_generation_w_per_m3`: number (default 0).
+- `export`: `"faces"` (default), `"stress"` or `"regions"`: how much `export.json` carries (ADR-0062). Any
+  other value is `invalid_request`. It is part of the run id unless `faces`.
 
 `structural_static`:
 - `thermal_run_id`: 64-hex id of a thermal run whose mesh run is a Gmsh or an in-house run.
@@ -77,6 +81,8 @@ Long calls (each server has all four, over its own tools):
 - `mounts`: array of either `{"face": "<name>", "u_mm": [a, b, c]}` or `{"at_mm": [x, y, z], "u_mm": [a, b, c]}`,
   each component a number or `null` (left free); ADR-0019.
 - `nodal_stress`: boolean (default false).
+- `export`: as `thermal_steady`'s; `stress` adds `sigma_Pa` on faces and `peak_tensile_Pa` per region,
+  `regions` each region's nodes, cells and fields (ADR-0062).
 - At least rigid-body motion must be removed by `rollers` and `mounts`, as `run_static_with` requires.
 
 ## Outputs and postconditions

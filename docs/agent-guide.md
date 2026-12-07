@@ -40,10 +40,14 @@ reads the request from stdin.
 | -- | -- | -- |
 | `mesh` | `step_path`, `size_mm`, `order` (`linear` default, or `quadratic`), optional `boolean_tolerance_mm` (default 0.001, the import boolean tolerance), optional `mesher` (`gmsh` default, or `inhouse`: one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`; `thermal_steady` takes it too, and the thermal run's upstream is the in-house mesh run) | the run id |
 | `inspect` | `mesh_run_id`, `worst` (default 10) | the run id, then the report |
-| `thermal_steady` | `mesh` (the object above), `fixed`, `convection`, `conductivity_w_per_m_k`, `heat_generation_w_per_m3` | the run id |
-| `structural_static` | `thermal_run_id`, `t_ref_k`, `materials`, `rollers`, `mounts`, `body_force_n_per_m3`, `nodal_stress` | the run id |
+| `thermal_steady` | `mesh` (the object above), `fixed`, `convection`, `conductivity_w_per_m_k`, `heat_generation_w_per_m3`, `export` | the run id |
+| `structural_static` | `thermal_run_id`, `t_ref_k`, `materials`, `rollers`, `mounts`, `body_force_n_per_m3`, `nodal_stress`, `export` | the run id |
 
 Over MCP the `mesh` and `inspect` results also carry `hit` (true when the run was reused).
+
+`export` says how much the run's `export.json` carries (ADR-0062): `faces` (default) is each face's nodes,
+coordinates and `T_K` or `u_mm`; `stress` adds each face's `region`, and on a structural run `sigma_Pa` at the
+face's nodes and `peak_tensile_Pa` per region; `regions` adds each region's `nodes`, `xyz_mm`, `cells` and fields.
 
 Unknown request fields are refused (`invalid_request`). `fixed` holds every boundary face in the plane
 `axis = at_mm` at `t_k`. `rollers` zero the `fix` component of displacement on the plane `axis = at_mm`.

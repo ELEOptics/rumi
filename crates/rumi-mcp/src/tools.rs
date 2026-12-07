@@ -11,7 +11,7 @@ use rumi_core::{
 };
 use rumi_jobs::Run;
 use rumi_mesh_gmsh::{ElementOrder, MeshSpec};
-use rumi_structural::{ElasticMaterial, Mount, RunId, StaticInput};
+use rumi_structural::{ElasticMaterial, ExportDetail, Mount, RunId, StaticInput};
 use rumi_thermal::{Axis, Convection, FacePlane};
 use rumi_validate::{Check, WORST, inspect as inspect_mesh};
 use serde::Deserialize;
@@ -75,6 +75,30 @@ impl From<AxisDto> for Axis {
             AxisDto::X => Axis::X,
             AxisDto::Y => Axis::Y,
             AxisDto::Z => Axis::Z,
+        }
+    }
+}
+
+/// How much a run's `export.json` carries (ADR-0062).
+#[derive(Debug, Clone, Copy, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+#[schemars(crate = "rmcp::schemars")]
+enum ExportDto {
+    /// ADR-0018's version 1: each face's nodes, coordinates and `T_K` or `u_mm`.
+    #[default]
+    Faces,
+    /// Also each face's `region`; a structural run adds `T_K` and `sigma_Pa` at each face's nodes and each region's `peak_tensile_Pa`.
+    Stress,
+    /// Also each region's `nodes`, `xyz_mm`, `cells` and its fields at those nodes.
+    Regions,
+}
+
+impl From<ExportDto> for ExportDetail {
+    fn from(e: ExportDto) -> ExportDetail {
+        match e {
+            ExportDto::Faces => ExportDetail::Faces,
+            ExportDto::Stress => ExportDetail::Stress,
+            ExportDto::Regions => ExportDetail::Regions,
         }
     }
 }
@@ -214,6 +238,9 @@ pub(crate) struct ThermalRequest {
     /// Uniform heat generation in W/m³ (default 0).
     #[serde(default)]
     heat_generation_w_per_m3: f64,
+    /// How much `export.json` carries: `faces` (default), `stress` or `regions` (ADR-0062).
+    #[serde(default)]
+    export: ExportDto,
 }
 
 /// A roller: the `fix` component of u is zero on the faces in the plane `axis = at_mm`.
@@ -297,6 +324,9 @@ pub(crate) struct StructuralRequest {
     /// Also write per-region nodal stress (default false).
     #[serde(default)]
     nodal_stress: bool,
+    /// How much `export.json` carries: `faces` (default), `stress` or `regions` (ADR-0062).
+    #[serde(default)]
+    export: ExportDto,
 }
 
 /// JSON Schema of a request type.
@@ -624,25 +654,24 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
     }
     let q = req.heat_generation_w_per_m3;
     let step = req.mesh.step()?;
+    let loads = rumi_thermal::SteadyLoads {
+        fixed: &fixed,
+        convection: &convection,
+        k: &k,
+        q: HeatGeneration::new(q),
+    };
+    let export = ExportDetail::from(req.export);
     let id = match req.mesh.mesher {
-        MesherDto::Gmsh => rumi_thermal::run_steady_meshed(
-            step,
-            &spec,
-            &fixed,
-            &convection,
-            &k,
-            HeatGeneration::new(q),
-            runs_root,
-        ),
+        MesherDto::Gmsh => {
+            rumi_thermal::run_steady_meshed_exporting(step, &spec, &loads, export, runs_root)
+        }
         MesherDto::Inhouse => {
             let (mesh_run, mesh) = inhouse_mesh(step, &spec, runs_root)?;
-            rumi_thermal::run_steady_on_mesh(
+            rumi_thermal::run_steady_on_mesh_exporting(
                 &mesh,
                 &mesh_run.id,
-                &fixed,
-                &convection,
-                &k,
-                HeatGeneration::new(q),
+                &loads,
+                export,
                 runs_root,
             )
         }
@@ -784,6 +813,7 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
             },
         });
     }
+    let export = ExportDetail::from(req.export);
     let input = StaticInput {
         t_ref,
         materials: &materials,
@@ -795,9 +825,9 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
     let run = if mesher == Some(Mesher::Inhouse) {
         let mesh_dir = runs_root.join(thermal.manifest.upstream[0].as_str());
         let mesh = rumi_mesh_inhouse::open_mesh(&mesh_dir).map_err(|e| core_error(&e))?;
-        rumi_structural::run_static_on_mesh(&mesh, &thermal.id, &input, runs_root)
+        rumi_structural::run_static_on_mesh_exporting(&mesh, &thermal.id, &input, export, runs_root)
     } else {
-        rumi_structural::run_static_with(&thermal.id, &input, runs_root)
+        rumi_structural::run_static_exporting(&thermal.id, &input, export, runs_root)
     }
     .map_err(|e| core_error(&e))?;
     let run_id = run.as_str().to_string();
