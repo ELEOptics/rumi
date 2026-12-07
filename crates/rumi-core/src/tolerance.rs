@@ -438,6 +438,18 @@ pub const CONSTANT_ANGLE_CLOSE: AngTol = AngTol(1e-12);
 /// read as dependent.
 pub const KINEMATIC_RANK: RelTol = RelTol(Ratio::new(1e-9));
 
+/// How far a material's tensor inputs may be from what they must be exactly and still be accepted
+/// (`rumi_fem::GeneralMaterial::check`, `ConductivityTensor::check`; ADR-0065). 1e-9 (dimensionless,
+/// relative). A stiffness, an expansion or a conductivity matrix is symmetric when each pair of mirrored
+/// entries differs by at most this times the matrix's largest entry; a material frame is orthonormal when
+/// each dot product of two of its axes is within this of 0, or of 1 for an axis with itself (the axes are
+/// unit vectors, so the bound is already relative). A matrix rotated or inverted in `f64`, and a triad
+/// built from `sin` and `cos`, meet both to about 1e-15, so 1e-9 is six decades above round-off. An
+/// error δ in a frame or in a symmetric pair moves every strain by about δ, so whatever is accepted is
+/// four decades inside the cross-check tolerance `XCHECK_U_REL` (1e-5); a matrix or a triad typed to
+/// fewer than nine digits is refused, never silently used.
+pub const MATERIAL_TENSOR: RelTol = RelTol(Ratio::new(1e-9));
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -458,6 +470,15 @@ mod tests {
         assert!(rank > 10.0 * 60.0 * 1e3 * f64::EPSILON);
         // 1 um on a 1 m lever arm, the smallest ratio of lengths a mount is drawn with
         assert!(rank < 1e-6);
+    }
+
+    #[test]
+    fn material_tensor_sits_between_round_off_and_the_cross_check() {
+        // oracle: closed-form a 6 x 6 congruence in f64 loses a few hundred ulps at most; the
+        // cross-check's relative bound is what an accepted error must stay well inside
+        let tol = MATERIAL_TENSOR.ratio().value();
+        assert!(tol > 1e3 * f64::EPSILON);
+        assert!(tol < 1e-3 * XCHECK_U_REL.ratio().value());
     }
 
     #[test]

@@ -56,11 +56,23 @@ fn element(
     eps_th: f64,
     body: [[f64; 3]; 4],
 ) -> ([[f64; 12]; 12], [f64; 12]) {
+    let sigma_th = dm.map(|row| eps_th * (row[0] + row[1] + row[2]));
+    element_loaded(x, dm, sigma_th, body)
+}
+
+/// [`element`] for a thermal stress given whole: stiffness `K = V Bᵀ D B` and load
+/// `f = V Bᵀ σ_th + ∫ N b dV` for the uniform `sigma_th = D ε_th` (Pa, Voigt). The isotropic material
+/// forms it as `ε_th (D₁₁ + D₁₂ + D₁₃)` per row ([`element`]), the general one as `D ε_th` (ADR-0065).
+pub(crate) fn element_loaded(
+    x: [Xyz; 4],
+    dm: &[[f64; 6]; 6],
+    sigma_th: [f64; 6],
+    body: [[f64; 3]; 4],
+) -> ([[f64; 12]; 12], [f64; 12]) {
     let (v, g) = tet4::volume_and_gradients(x);
     let bs = g.map(b);
     let mut k = [[0.0; 12]; 12];
     let mut f = [0.0; 12];
-    let sigma_th = dm.map(|row| eps_th * (row[0] + row[1] + row[2]));
     let body_sum = [0, 1, 2].map(|c| body.iter().map(|ba| ba[c]).sum::<f64>());
     for (a, ba) in bs.iter().enumerate() {
         for (c, fc) in bt(ba, sigma_th).into_iter().enumerate() {
@@ -91,6 +103,23 @@ fn element10(
     dt: &[f64; 10],
     body: &[[f64; 3]; 4],
 ) -> Option<(Vec<f64>, Vec<f64>)> {
+    let sigma_th = |n: &[f64; 10]| {
+        let eps_th = alpha * n.iter().zip(dt).map(|(n, t)| n * t).sum::<f64>();
+        dm.map(|row| eps_th * (row[0] + row[1] + row[2]))
+    };
+    element10_loaded(x, dm, sigma_th, body)
+}
+
+/// [`element10`] for a thermal stress given as a function: `sigma_th(N)` is `D ε_th` (Pa, Voigt) at the
+/// quadrature point whose ten shape-function values are `N`. The isotropic material interpolates the
+/// nodal temperature rise with them ([`element10`]); the general one forms `D ε_th` with its expansion
+/// tensor or curve (ADR-0065).
+pub(crate) fn element10_loaded(
+    x: &[Xyz; 10],
+    dm: &[[f64; 6]; 6],
+    sigma_th: impl Fn(&[f64; 10]) -> [f64; 6],
+    body: &[[f64; 3]; 4],
+) -> Option<(Vec<f64>, Vec<f64>)> {
     let mut k = vec![0.0; 900];
     let mut f = vec![0.0; 30];
     let rule = &tet10::DEGREE_2;
@@ -112,8 +141,7 @@ fn element10(
     for (&l, &w) in rule.points.iter().zip(rule.weights) {
         let (det, g) = tet10::jacobian_gradients(x, l)?;
         let n = tet10::shape(l);
-        let eps_th = alpha * n.iter().zip(dt).map(|(n, t)| n * t).sum::<f64>();
-        let sigma_th = dm.map(|row| eps_th * (row[0] + row[1] + row[2]));
+        let sigma_th = sigma_th(&n);
         let b_at = [0, 1, 2].map(|c| l.iter().zip(body).map(|(lk, bk)| lk * bk[c]).sum::<f64>());
         for (a, ga) in g.into_iter().enumerate() {
             for (c, fc) in bt(&b(ga), sigma_th).into_iter().enumerate() {
@@ -203,7 +231,7 @@ pub struct ExtraLoads<'a> {
 impl ExtraLoads<'_> {
     /// Checks each list is empty or has one entry per node (`nodal_force`) or per tet (`tet_body_force`,
     /// then `nodes` is the tet count): [`Error::SourceLength`] otherwise.
-    fn check(&self, mesh: &VolumeMesh) -> Result<(), Error> {
+    pub(crate) fn check(&self, mesh: &VolumeMesh) -> Result<(), Error> {
         for (len, want) in [
             (self.nodal_force.len(), mesh.nodes.len()),
             (self.tet_body_force.len(), mesh.tets.len()),
@@ -216,7 +244,7 @@ impl ExtraLoads<'_> {
     }
 
     /// Tet `e`'s uniform body force, in N/m³: zero when none is given.
-    fn body(&self, e: usize) -> [f64; 3] {
+    pub(crate) fn body(&self, e: usize) -> [f64; 3] {
         self.tet_body_force
             .get(e)
             .map_or([0.0; 3], |b| b.map(|c| c.value()))
@@ -237,17 +265,33 @@ pub fn solve_elastic_with(
     extra: &ExtraLoads<'_>,
     fixed: &[(usize, Axis, Length)],
 ) -> Result<Vec<[Length; 3]>, Error> {
-    let &Loads {
-        temperature,
-        body_force,
-        ..
-    } = loads;
     if material.len() != mesh.tets.len() {
         return Err(Error::SourceLength {
             len: material.len(),
             nodes: mesh.tets.len(),
         });
     }
+    solve_system(mesh, loads, extra, fixed, |xyz, e| {
+        element_system(mesh, xyz, e, &material[e], loads, extra.body(e))
+    })
+}
+
+/// Assembles and solves `K u = f` from each tet's [`ElementSystem`], which `system(xyz, e)` gives for tet
+/// `e` with `xyz` the node coordinates in m ([`nodes_m`]): the part of [`solve_elastic_with`] that does
+/// not know the material, shared with the general material's solve (ADR-0065). The caller has checked
+/// that there is one material per tet; the other input checks are here.
+pub(crate) fn solve_system(
+    mesh: &VolumeMesh,
+    loads: &Loads<'_>,
+    extra: &ExtraLoads<'_>,
+    fixed: &[(usize, Axis, Length)],
+    system: impl Fn(&[Xyz], usize) -> Result<ElementSystem, Error>,
+) -> Result<Vec<[Length; 3]>, Error> {
+    let &Loads {
+        temperature,
+        body_force,
+        ..
+    } = loads;
     let n = mesh.nodes.len();
     for len in [temperature.len(), body_force.len()] {
         if len != n {
@@ -292,8 +336,8 @@ pub fn solve_elastic_with(
             rhs[(i, 0)] += f.value();
         }
     }
-    for (e, m) in material.iter().enumerate() {
-        let (nodes, ke, fe) = element_system(mesh, &xyz, e, m, loads, extra.body(e))?;
+    for e in 0..mesh.tets.len() {
+        let (nodes, ke, fe) = system(&xyz, e)?;
         let nd = 3 * nodes.len();
         let dofs: Vec<usize> = (0..nd).map(|p| 3 * nodes[p / 3] + p % 3).collect();
         for (p, &gp) in dofs.iter().enumerate() {
@@ -331,7 +375,7 @@ pub fn solve_elastic_with(
 }
 
 /// One tet's nodes, stiffness and load ([`element_system`]).
-type ElementSystem = (Vec<usize>, Vec<f64>, Vec<f64>);
+pub(crate) type ElementSystem = (Vec<usize>, Vec<f64>, Vec<f64>);
 
 /// Tet `e`'s nodes (its corners, then its mid-edge nodes on a Tet10 mesh), its stiffness (N/m, row-major,
 /// square of side three times the node count, local dof `3 a + c`) and its load (N), for the material `m`
@@ -410,10 +454,27 @@ pub fn reactions_with(
     extra: &ExtraLoads<'_>,
     u: &[[Length; 3]],
 ) -> Result<Vec<[Force; 3]>, Error> {
+    residual(mesh, material.len(), loads, extra, u, |xyz, e| {
+        element_system(mesh, xyz, e, &material[e], loads, extra.body(e))
+    })
+}
+
+/// `K u − f` from each tet's [`ElementSystem`] (`system(xyz, e)`, as [`solve_system`] takes it): the part
+/// of [`reactions_with`] that does not know the material, shared with the general material's
+/// (ADR-0065). `materials` is how many materials the caller was given; one per tet is checked here, in
+/// the order [`reactions_with`] always checked its inputs.
+pub(crate) fn residual(
+    mesh: &VolumeMesh,
+    materials: usize,
+    loads: &Loads<'_>,
+    extra: &ExtraLoads<'_>,
+    u: &[[Length; 3]],
+    system: impl Fn(&[Xyz], usize) -> Result<ElementSystem, Error>,
+) -> Result<Vec<[Force; 3]>, Error> {
     extra.check(mesh)?;
-    if material.len() != mesh.tets.len() {
+    if materials != mesh.tets.len() {
         return Err(Error::SourceLength {
-            len: material.len(),
+            len: materials,
             nodes: mesh.tets.len(),
         });
     }
@@ -437,8 +498,8 @@ pub fn reactions_with(
     for (rn, f) in r.iter_mut().zip(extra.nodal_force) {
         *rn = f.map(|c| -c.value());
     }
-    for (e, m) in material.iter().enumerate() {
-        let (nodes, ke, fe) = element_system(mesh, &xyz, e, m, loads, extra.body(e))?;
+    for e in 0..mesh.tets.len() {
+        let (nodes, ke, fe) = system(&xyz, e)?;
         let nd = 3 * nodes.len();
         let ue: Vec<f64> = (0..nd).map(|q| u[nodes[q / 3]][q % 3].m()).collect();
         for p in 0..nd {
@@ -475,7 +536,7 @@ pub fn element_stress(
     loads: &Loads<'_>,
     u: &[[Length; 3]],
 ) -> Result<Vec<[Stress; 6]>, Error> {
-    let quadratic = stress_inputs(mesh, material, loads, u)?;
+    let quadratic = stress_inputs(mesh, material.len(), loads, u)?;
     let xyz = nodes_m(mesh);
     mesh.tets
         .iter()
@@ -514,16 +575,17 @@ pub fn element_stress(
         .collect()
 }
 
-/// The input checks [`element_stress`] and [`stress_at_nodes`] share; `Ok(true)` on a Tet10 mesh.
-fn stress_inputs(
+/// The input checks [`element_stress`] and [`stress_at_nodes`] share (and the general material's,
+/// ADR-0065), for `materials` materials given; `Ok(true)` on a Tet10 mesh.
+pub(crate) fn stress_inputs(
     mesh: &VolumeMesh,
-    material: &[ElasticMaterial],
+    materials: usize,
     loads: &Loads<'_>,
     u: &[[Length; 3]],
 ) -> Result<bool, Error> {
-    if material.len() != mesh.tets.len() {
+    if materials != mesh.tets.len() {
         return Err(Error::SourceLength {
-            len: material.len(),
+            len: materials,
             nodes: mesh.tets.len(),
         });
     }
@@ -568,7 +630,7 @@ pub fn stress_at_nodes(
     loads: &Loads<'_>,
     u: &[[Length; 3]],
 ) -> Result<crate::NodalStress, Error> {
-    if !stress_inputs(mesh, material, loads, u)? {
+    if !stress_inputs(mesh, material.len(), loads, u)? {
         return crate::nodal_stress(mesh, &element_stress(mesh, material, loads, u)?);
     }
     if mesh.regions.len() != mesh.tets.len() {

@@ -12,6 +12,8 @@ use rumi_core::{HeatFlow, HeatFlux, HeatTransferCoeff, Temperature};
 
 mod assemble;
 mod elastic;
+mod general;
+mod material;
 mod pressure;
 mod stress;
 mod tet10;
@@ -25,6 +27,12 @@ pub use assemble::{solve_conduction, solve_conduction_loaded, solve_conduction_w
 pub use elastic::{
     ElasticMaterial, ExtraLoads, Loads, element_stress, reactions, reactions_with, solve_elastic,
     solve_elastic_with, stress_at_nodes,
+};
+pub use general::{
+    element_stress_general, reactions_general, solve_elastic_general, stress_at_nodes_general,
+};
+pub use material::{
+    EngineeringConstants, Expansion, ExpansionCurve, GeneralMaterial, MaterialFrame,
 };
 pub use pressure::{PressureFace, pressure_load};
 pub use stress::{NodalStress, nodal_stress, principal_stresses, von_mises};
@@ -99,6 +107,25 @@ pub enum Error {
         /// How many tets have it as a face: 0 or 2.
         tets: usize,
     },
+    /// A general material, a conductivity tensor, a material frame or an expansion table fails a check
+    /// of ADR-0065 (not finite, not symmetric, not positive definite, not orthonormal, not right-handed,
+    /// a table not increasing in temperature). [`GeneralMaterial::check`].
+    Material {
+        /// What failed, with the values.
+        detail: String,
+    },
+    /// A temperature lies outside an expansion table ([`ExpansionCurve`]): the table gives no
+    /// coefficient there and nothing is extrapolated.
+    OutsideCurve {
+        /// The temperature.
+        temperature: Temperature,
+        /// The mesh node it is at; `None` for the stress-free temperature.
+        node: Option<usize>,
+        /// The table's first temperature.
+        min: Temperature,
+        /// The table's last temperature.
+        max: Temperature,
+    },
     /// The free system is not symmetric positive definite: a connected part of the mesh is not held (no
     /// fixed temperature and no convective face, or displacement components that leave a rigid-body
     /// motion free), a free node is in no tet, or a tet is degenerate.
@@ -129,6 +156,27 @@ impl std::fmt::Display for Error {
                 "triangle {triangle:?} is a face of {tets} tets, not of exactly one: a pressure acts \
                  on boundary triangles (`VolumeMesh::boundary`)"
             ),
+            Error::Material { detail } => write!(f, "not a material: {detail}"),
+            Error::OutsideCurve {
+                temperature,
+                node,
+                min,
+                max,
+            } => {
+                let at = match node {
+                    Some(node) => {
+                        format!("the temperature {} K of node {node}", temperature.value())
+                    }
+                    None => format!("the stress-free temperature {} K", temperature.value()),
+                };
+                write!(
+                    f,
+                    "{at} is outside the expansion table ({} K to {} K); extend the table: nothing is \
+                     extrapolated",
+                    min.value(),
+                    max.value()
+                )
+            }
             Error::Singular { detail } => write!(
                 f,
                 "system is singular ({detail}); fix a temperature or add a convective face \
