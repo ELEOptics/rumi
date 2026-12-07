@@ -102,6 +102,22 @@ pub mod units {
         "Pa"
     );
     quantity!(
+        /// Force, stored in N.
+        Force,
+        "N"
+    );
+    quantity!(
+        /// Mass, stored in kg.
+        Mass,
+        "kg"
+    );
+    quantity!(
+        /// Acceleration (one component), stored in m/s². A `Mass` times an `Acceleration` is a
+        /// `Force` in N with no factor.
+        Acceleration,
+        "m/s²"
+    );
+    quantity!(
         /// Coefficient of thermal expansion, stored in 1/K.
         Cte,
         "1/K"
@@ -245,6 +261,22 @@ pub mod units {
         }
 
         #[test]
+        fn force_mass_and_acceleration_round_trip() {
+            // CONVENTIONS.md, Units: force in N; mass in kg and acceleration in m/s², so that their
+            // product is a force in N with no factor.
+            let f = Force::new(-125.5);
+            assert_eq!(f.value(), -125.5);
+            assert_eq!(Force::new(f.value()), f);
+            let m = Mass::new(0.75);
+            assert_eq!(m.value(), 0.75);
+            assert_eq!(Mass::new(m.value()), m);
+            let g = Acceleration::new(9.806_65);
+            assert_eq!(g.value(), 9.806_65);
+            assert_eq!(Acceleration::new(g.value()), g);
+            assert_eq!(Force::default().value(), 0.0);
+        }
+
+        #[test]
         fn parameter_round_trips() {
             assert_eq!(Param::new(0.75).value(), 0.75);
             assert_eq!(Param::default().value(), 0.0);
@@ -281,9 +313,9 @@ pub mod units {
 }
 
 pub use units::{
-    Area, BodyForce, Conductivity, Cte, Density, HeatFlow, HeatGeneration, HeatTransferCoeff,
-    Length, Param, Point2, Point3, Ratio, SpecificHeat, Stress, Temperature, Vector2, Vector3,
-    Volume,
+    Acceleration, Area, BodyForce, Conductivity, Cte, Density, Force, HeatFlow, HeatGeneration,
+    HeatTransferCoeff, Length, Mass, Param, Point2, Point3, Ratio, SpecificHeat, Stress,
+    Temperature, Vector2, Vector3, Volume,
 };
 
 #[cfg(test)]
