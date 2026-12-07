@@ -167,7 +167,6 @@ fn material(alpha: f64) -> BTreeMap<String, ElasticMaterial> {
 }
 
 #[test]
-#[ignore = "#2997: C3D8 and C3D6 cards arrive with #2996"]
 fn cantilever_hex8_matches_c3d8() {
     let mesh = brick(CANTILEVER_CELLS, CANTILEVER_MM);
     let clamp = [Axis::X, Axis::Y, Axis::Z].map(|a| {
@@ -200,7 +199,6 @@ fn cantilever_hex8_matches_c3d8() {
 }
 
 #[test]
-#[ignore = "#2997: C3D8 and C3D6 cards arrive with #2996"]
 fn wedge6_expansion_matches_c3d6() {
     let mesh = wedge_column(BAR_CELLS, BAR_MM);
     let zero = Some(Length::new(0.0));
