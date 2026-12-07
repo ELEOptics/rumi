@@ -2,7 +2,7 @@
 //! Shared by several test targets (the unit tests in `src/lib.rs`, `tests/o1_bar_steady.rs`,
 //! `tests/o2_rod_generation.rs`, `tests/two_slab.rs`, `tests/sphere_convection.rs`,
 //! `tests/convective_flow.rs`, `tests/face_loads.rs`, `tests/source_field.rs`,
-//! `tests/curved_faces.rs`); each uses a subset.
+//! `tests/curved_faces.rs`, `tests/conductivity_tensor.rs`); each uses a subset.
 #![allow(dead_code)]
 
 /// Nodal temperature error, in K. A Tet4 Galerkin solve reproduces a linear field exactly (plan #4),

@@ -7,6 +7,7 @@ use rumi_core::{
     Conductivity, Error, HeatFlow, HeatFlux, HeatGeneration, HeatTransferCoeff, Length, Point3,
     Temperature,
 };
+pub use rumi_fem::{ConductivityTensor, MaterialFrame};
 use rumi_jobs::Run;
 pub use rumi_jobs::RunId;
 use rumi_mesh::VolumeMesh;
@@ -309,6 +310,92 @@ pub fn run_steady_on_mesh_exporting(
     steady_run_exporting(mesh, mesh_run, loads, export, runs_root)
 }
 
+/// [`run_steady_meshed_exporting`] with conductivity tensors (roadmap row `materials-2`, R14;
+/// ADR-0065): `tensors` maps a region name to its [`ConductivityTensor`], a symmetric conductivity in a
+/// material frame (heat flux `q = −K ∇T`). A region is isotropic unless it is there: every region of
+/// the mesh is in exactly one of `loads.k` and `tensors`. A region in both, a
+/// region in neither, or a key of either naming no region is `Error::Failed` (`material`) naming it; so
+/// is a tensor that fails [`ConductivityTensor::check`] (not symmetric, not positive definite, a frame
+/// that is not orthonormal and right-handed), naming the region, before the run starts.
+///
+/// The tensors are a run input (`conductivity_tensor`) only when the map is not empty, so with an empty
+/// map this is [`run_steady_meshed_exporting`]'s run, id and files. With a tensor every region is
+/// solved through `rumi_fem::solve_conduction_general` (an isotropic region as `k` times the identity).
+pub fn run_steady_meshed_general(
+    step: &Path,
+    spec: &MeshSpec,
+    loads: &SteadyLoads,
+    export: ExportDetail,
+    tensors: &BTreeMap<String, ConductivityTensor>,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    let (mesh_run, mesh) =
+        rumi_mesh_gmsh::mesh_step_spec(step, spec, runs_root).map_err(|e| Error::Failed {
+            what: "gmsh",
+            detail: e.to_string(),
+        })?;
+    steady_run_general(&mesh, &mesh_run.id, loads, export, tensors, runs_root)
+}
+
+/// [`run_steady_meshed_general`] on a mesh already made by any mesher, as [`run_steady_on_mesh`] is to
+/// [`run_steady_meshed`].
+pub fn run_steady_on_mesh_general(
+    mesh: &VolumeMesh,
+    mesh_run: &RunId,
+    loads: &SteadyLoads,
+    export: ExportDetail,
+    tensors: &BTreeMap<String, ConductivityTensor>,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    steady_run_general(mesh, mesh_run, loads, export, tensors, runs_root)
+}
+
+/// Every region's conductivity as a tensor, and the run input `tensors` makes: the isotropic regions of
+/// `k` as `k` times the identity beside the regions of `tensors`. The refusals are
+/// [`run_steady_meshed_general`]'s. Called only with a non-empty `tensors`.
+fn tensors_by_region(
+    mesh: &VolumeMesh,
+    k: &BTreeMap<String, Conductivity>,
+    tensors: &BTreeMap<String, ConductivityTensor>,
+) -> Result<(BTreeMap<String, ConductivityTensor>, Vec<u8>), Error> {
+    let failed = |detail: String| Error::Failed {
+        what: "material",
+        detail,
+    };
+    let both: Vec<&str> = tensors
+        .keys()
+        .filter(|region| k.contains_key(*region))
+        .map(String::as_str)
+        .collect();
+    if !both.is_empty() {
+        return Err(failed(format!(
+            "regions with both a conductivity and a conductivity tensor: {}",
+            both.join(", ")
+        )));
+    }
+    let mut by_region: BTreeMap<String, ConductivityTensor> = k
+        .iter()
+        .map(|(region, k)| (region.clone(), ConductivityTensor::isotropic(*k)))
+        .collect();
+    by_region.extend(tensors.iter().map(|(region, t)| (region.clone(), *t)));
+    // One error naming every region with no conductivity and every key naming no region.
+    rumi_mesh::per_region(mesh, &by_region, "conductivity or conductivity tensor")?;
+    let mut input = Map::new();
+    for (region, t) in tensors {
+        t.check().map_err(|e| failed(format!("{region}: {e}")))?;
+        let frame = [t.frame.x, t.frame.y, t.frame.z].map(|axis| axis.map(|c| c.value()));
+        input.insert(
+            region.clone(),
+            json!({"k_W_mK": t.k.map(|row| row.map(|c| c.value())), "frame": frame}),
+        );
+    }
+    let bytes = serde_json::to_vec(&input).map_err(|e| Error::Failed {
+        what: "json",
+        detail: e.to_string(),
+    })?;
+    Ok((by_region, bytes))
+}
+
 /// Everything after meshing, with no convection.
 #[cfg(test)]
 fn steady_run(
@@ -448,12 +535,25 @@ fn steady_run_with(
     steady_run_exporting(mesh, mesh_run, &loads, ExportDetail::Faces, runs_root)
 }
 
-/// Everything after meshing: select, solve, write the run.
+/// Everything after meshing, every region isotropic.
 fn steady_run_exporting(
     mesh: &VolumeMesh,
     mesh_run: &RunId,
     loads: &SteadyLoads,
     export: ExportDetail,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    steady_run_general(mesh, mesh_run, loads, export, &BTreeMap::new(), runs_root)
+}
+
+/// Everything after meshing: select, solve, write the run. `tensors` empty is the isotropic run, to the
+/// bit; otherwise every region is solved as a tensor (ADR-0065).
+fn steady_run_general(
+    mesh: &VolumeMesh,
+    mesh_run: &RunId,
+    loads: &SteadyLoads,
+    export: ExportDetail,
+    tensors: &BTreeMap<String, ConductivityTensor>,
     runs_root: &Path,
 ) -> Result<RunId, Error> {
     let &SteadyLoads {
@@ -467,7 +567,17 @@ fn steady_run_exporting(
         source,
     } = loads;
     let failed = |what, detail: String| Error::Failed { what, detail };
-    let k_tet = rumi_mesh::per_region(mesh, k, "conductivity")?;
+    let by_region;
+    let (k_tet, tensor_tet, tensor_bytes) = if tensors.is_empty() {
+        let k_tet = rumi_mesh::per_region(mesh, k, "conductivity")?;
+        (k_tet, Vec::new(), None)
+    } else {
+        let (all, bytes) = tensors_by_region(mesh, k, tensors)?;
+        by_region = all;
+        let per_tet: Vec<&ConductivityTensor> =
+            mesh.regions.iter().map(|r| &by_region[r]).collect();
+        (Vec::new(), per_tet, Some(bytes))
+    };
     let tag_nodes = tag_nodes(mesh);
     let (fixed_t, fixed_tags) = fixed_selection(mesh, fixed, fixed_faces)?;
 
@@ -665,6 +775,11 @@ fn steady_run_exporting(
             inputs.push((name, bytes));
         }
     }
+    // The conductivity tensors, only when given: a run without them keeps the id it had before
+    // `materials-2`.
+    if let Some(bytes) = &tensor_bytes {
+        inputs.push(("conductivity_tensor", bytes));
+    }
     // Only when asked for more than ADR-0018's faces, so such a run keeps the id it had before ADR-0062.
     match export {
         ExportDetail::Faces => {}
@@ -687,14 +802,25 @@ fn steady_run_exporting(
     }
     // A failed build removes its temporary directory, so no partial run is visible.
     let built = (|| {
-        let sol = rumi_fem::solve_conduction_loaded(
-            mesh,
-            &k_tet,
-            &source_at,
-            &fixed_t,
-            &faces,
-            &flux_faces,
-        )
+        let sol = if tensor_tet.is_empty() {
+            rumi_fem::solve_conduction_loaded(
+                mesh,
+                &k_tet,
+                &source_at,
+                &fixed_t,
+                &faces,
+                &flux_faces,
+            )
+        } else {
+            rumi_fem::solve_conduction_general(
+                mesh,
+                &tensor_tet,
+                &source_at,
+                &fixed_t,
+                &faces,
+                &flux_faces,
+            )
+        }
         .map_err(|e| failed("conduction solve", e.to_string()))?;
 
         let xyz = |n: usize| {
