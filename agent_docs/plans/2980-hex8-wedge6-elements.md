@@ -89,7 +89,7 @@ Demo: `cargo test -p rumi-fem --test hex_thermal -- --nocapture` prints the patc
 | #3009 | Review M1 r1 finding 7: `tests/common/hex.rs`'s `jacobian` doc says matrix, not determinant | a doc fix in the helper this milestone added; considered leaving it, which misleads M2's cantilever builder in the same file | `crates/rumi-fem/tests/common/hex.rs` (doc comment) | `scripts/check.sh --fast` | #2990 |
 | #3010 | CR #3003 (rejected): `11-quirks.md` records that VTK_WEDGE winds as rumi's wedge rule (the probe on #3003) and that the vtkWedge doc reads the other way | CLAUDE.md's learning capture, in the milestone that found it; considered only the ADR-0058 verdict, which AW's mesher author may not read | `agent_docs/knowledge/11-quirks.md` (append only) | `scripts/check.sh --fast` | #2990 |
 
-### M2: Thermo-elasticity on Hex8 and Wedge6, locking measured GitHub: `P2980 M2: Hex8 and Wedge6 elasticity`
+### M2: Thermo-elasticity on Hex8 and Wedge6, locking measured ✅ done 2026-12-07 GitHub: `P2980 M2: Hex8 and Wedge6 elasticity`
 
 Demo: `cargo test -p rumi-fem --test hex_elastic -- --nocapture` prints the patch errors (the distorted brick included), the elastic MMS orders, and the Hex8 and Wedge6 cantilever tip over Euler–Bernoulli; ADR-0059 (proposed) gives the figures. Proves: O2. Course check here.
 
@@ -162,3 +162,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-07 headless: review M2 round 2 findings 1 and 2 filed as CR #3025 and CR #3026 and accepted (doc staleness, no invariant touched), as item #3029 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-07 headless: backlog #3030 into M2, a tolerance used outside its justification (row: milestone acceptance within the plan).
 - 2026-12-07 headless: review M2 round 2 findings 3 and 5 left as backlog #3027 and #3028 (row: milestone acceptance within the plan).
+- 2026-12-07 headless: review M2 round 3: 0 blocking, nothing pulled in, carried CRs #3014 to #3018, #3025 and #3026 resolved; M2 ticked. Measured full-integration cantilever ratio: Hex8 0.8906, Wedge6 0.8906 (predicted 0.89); ADR-0059 `proposed`, its verdict at M4's demo (row: milestone acceptance within the plan).
