@@ -153,7 +153,7 @@ pub enum ExportDetail {
     Regions,
 }
 
-/// Per-region nodal stress, in the shape of `rumi_fem::nodal_stress`: region → `(node, σ)` for every node of
+/// Per-region stress at nodes, in the shape `rumi_fem::stress_at_nodes` returns: region → `(node, σ)` for every node of
 /// that region's tets, ascending by node; σ is Voigt `[xx, yy, zz, xy, yz, zx]`.
 pub type RegionStress = BTreeMap<String, Vec<(usize, [Stress; 6])>>;
 
@@ -241,8 +241,9 @@ pub struct FullFace {
     /// bound elements of more than one region (a tag on a bonded interface), and `sigma_Pa` with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub region: Option<String>,
-    /// Each node's stress in Pa, Voigt `[xx, yy, zz, xy, yz, zx]` in `frame`: the face's region's nodal
-    /// stress (the volume-weighted mean of that region's elements at the node); structural runs only.
+    /// Each node's stress in Pa, Voigt `[xx, yy, zz, xy, yz, zx]` in `frame`: the stress of the
+    /// face's region at the node (each of that region's elements' stress evaluated at the node itself, their
+    /// volume-weighted mean); structural runs only.
     #[serde(rename = "sigma_Pa", default, skip_serializing_if = "Option::is_none")]
     pub sigma_pa: Option<Vec<[f64; 6]>>,
 }
@@ -278,8 +279,8 @@ pub struct RegionField {
     /// Each node's displacement in mm, in `frame`; structural runs only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub u_mm: Option<Vec<[f64; 3]>>,
-    /// Each node's stress in Pa, Voigt `[xx, yy, zz, xy, yz, zx]`: this region's nodal stress, so a node on
-    /// a bonded interface has one value in each region; structural runs only.
+    /// Each node's stress in Pa, Voigt `[xx, yy, zz, xy, yz, zx]`: this region's stress at the node (as a
+    /// face's `sigma_Pa`), so a node on a bonded interface has one value in each region; structural runs only.
     #[serde(rename = "sigma_Pa", default, skip_serializing_if = "Option::is_none")]
     pub sigma_pa: Option<Vec<[f64; 6]>>,
 }
@@ -343,7 +344,7 @@ fn face_regions(mesh: &VolumeMesh) -> BTreeMap<&str, &str> {
 ///
 /// As [`write_export`]: a field whose length is not the node count, or a non-finite value, naming the face
 /// or region and the field (`reactions` for a support's force). Also when `fields.stress` lacks a region of the mesh or a node of a region
-/// (`rumi_fem::nodal_stress` gives every one).
+/// (`rumi_fem::stress_at_nodes` gives every one).
 pub fn write_export_fields(
     mesh: &VolumeMesh,
     run: &str,

@@ -3,6 +3,8 @@
 //!
 //! Voigt order `[xx, yy, zz, xy, yz, zx]`, engineering shear strains. SI inside: m, Pa, N.
 
+use std::collections::BTreeMap;
+
 use faer::linalg::solvers::Solve;
 use faer::sparse::{SparseColMat, Triplet};
 use faer::{Mat, Side};
@@ -473,28 +475,7 @@ pub fn element_stress(
     loads: &Loads<'_>,
     u: &[[Length; 3]],
 ) -> Result<Vec<[Stress; 6]>, Error> {
-    if material.len() != mesh.tets.len() {
-        return Err(Error::SourceLength {
-            len: material.len(),
-            nodes: mesh.tets.len(),
-        });
-    }
-    let n = mesh.nodes.len();
-    for len in [loads.temperature.len(), u.len()] {
-        if len != n {
-            return Err(Error::SourceLength { len, nodes: n });
-        }
-    }
-    let quadratic = !mesh.tet_mids.is_empty();
-    if quadratic && mesh.tet_mids.len() != mesh.tets.len() {
-        return Err(Error::SourceLength {
-            len: mesh.tet_mids.len(),
-            nodes: mesh.tets.len(),
-        });
-    }
-    if let Some(&node) = mesh.tet_mids.iter().flatten().find(|&&i| i >= n) {
-        return Err(Error::NodeOutOfRange { node, nodes: n });
-    }
+    let quadratic = stress_inputs(mesh, material, loads, u)?;
     let xyz = nodes_m(mesh);
     mesh.tets
         .iter()
@@ -531,6 +512,121 @@ pub fn element_stress(
                 .map(|row| Stress::new((0..6).map(|k| row[k] * strain[k]).sum())))
         })
         .collect()
+}
+
+/// The input checks [`element_stress`] and [`stress_at_nodes`] share; `Ok(true)` on a Tet10 mesh.
+fn stress_inputs(
+    mesh: &VolumeMesh,
+    material: &[ElasticMaterial],
+    loads: &Loads<'_>,
+    u: &[[Length; 3]],
+) -> Result<bool, Error> {
+    if material.len() != mesh.tets.len() {
+        return Err(Error::SourceLength {
+            len: material.len(),
+            nodes: mesh.tets.len(),
+        });
+    }
+    let n = mesh.nodes.len();
+    for len in [loads.temperature.len(), u.len()] {
+        if len != n {
+            return Err(Error::SourceLength { len, nodes: n });
+        }
+    }
+    let quadratic = !mesh.tet_mids.is_empty();
+    if quadratic && mesh.tet_mids.len() != mesh.tets.len() {
+        return Err(Error::SourceLength {
+            len: mesh.tet_mids.len(),
+            nodes: mesh.tets.len(),
+        });
+    }
+    if let Some(&node) = mesh.tet_mids.iter().flatten().find(|&&i| i >= n) {
+        return Err(Error::NodeOutOfRange { node, nodes: n });
+    }
+    Ok(quadratic)
+}
+
+/// Per-region stress at the nodes, in [`crate::nodal_stress`]'s shape: for each region of `mesh.regions`,
+/// `(node, σ)` for every node of that region's tets, ascending by node, σ the volume-weighted mean, over
+/// the node's tets in that region only, of each tet's own stress **at that node**. A node shared by two
+/// regions gets one value in each, never a blend.
+///
+/// On a Tet10 mesh a tet's stress at its node is `D (B u − α ΔT [1, 1, 1, 0, 0, 0])` with B through the
+/// isoparametric Jacobian at the node and ΔT the node's own `loads.temperature − loads.t_ref`. A Tet10's
+/// strain is linear in the tet, so this follows a stress that varies across an element (bending through
+/// a plate's thickness) to the surface, where the mean of centroid stresses ([`crate::nodal_stress`] of
+/// [`element_stress`]) stops a fraction of an element short. On a Tet4 mesh a tet's stress is constant
+/// and this is [`crate::nodal_stress`] of [`element_stress`].
+///
+/// Errors as [`element_stress`], and `mesh.regions` not one per tet is [`Error::SourceLength`]; a Tet10
+/// with a non-positive Jacobian at a node is [`Error::Singular`] naming the tet and the node. The weight
+/// is a tet's absolute corner volume; a node whose tet volumes sum to zero gets non-finite values, which
+/// the caller checks.
+pub fn stress_at_nodes(
+    mesh: &VolumeMesh,
+    material: &[ElasticMaterial],
+    loads: &Loads<'_>,
+    u: &[[Length; 3]],
+) -> Result<crate::NodalStress, Error> {
+    if !stress_inputs(mesh, material, loads, u)? {
+        return crate::nodal_stress(mesh, &element_stress(mesh, material, loads, u)?);
+    }
+    if mesh.regions.len() != mesh.tets.len() {
+        return Err(Error::SourceLength {
+            len: mesh.regions.len(),
+            nodes: mesh.tets.len(),
+        });
+    }
+    let xyz = nodes_m(mesh);
+    // region -> node -> (Σ V σ, Σ V)
+    let mut sums: BTreeMap<&str, BTreeMap<usize, ([f64; 6], f64)>> = BTreeMap::new();
+    for (e, ((t, m), region)) in mesh
+        .tets
+        .iter()
+        .zip(material)
+        .zip(&mesh.regions)
+        .enumerate()
+    {
+        let nodes: [usize; 10] = std::array::from_fn(|i| match i {
+            0..=3 => t[i],
+            _ => mesh.tet_mids[e][i - 4],
+        });
+        let x: [Xyz; 10] = nodes.map(|i| xyz[i]);
+        let volume = tet4::volume_and_gradients(t.map(|i| xyz[i])).0.abs();
+        let stiffness = d(m.e.value(), m.nu.value());
+        let at = sums.entry(region.as_str()).or_default();
+        for (local, &node) in nodes.iter().enumerate() {
+            let (_, g) =
+                tet10::jacobian_gradients(&x, tet10::node_point(local)).ok_or_else(|| {
+                    Error::Singular {
+                        detail: format!("tet {e} has a non-positive Jacobian at its node {node}"),
+                    }
+                })?;
+            let eps_th = m.alpha.value() * (loads.temperature[node].value() - loads.t_ref.value());
+            let mut strain = [-eps_th, -eps_th, -eps_th, 0.0, 0.0, 0.0];
+            for (ga, &i) in g.into_iter().zip(&nodes) {
+                let ba = b(ga);
+                for (s, row) in strain.iter_mut().zip(&ba) {
+                    *s += (0..3).map(|c| row[c] * u[i][c].m()).sum::<f64>();
+                }
+            }
+            let (acc, weight) = at.entry(node).or_insert(([0.0; 6], 0.0));
+            for (a, row) in acc.iter_mut().zip(&stiffness) {
+                *a += volume * (0..6).map(|k| row[k] * strain[k]).sum::<f64>();
+            }
+            *weight += volume;
+        }
+    }
+    Ok(sums
+        .into_iter()
+        .map(|(region, nodes)| {
+            let mean = nodes
+                .into_iter()
+                .map(|(node, (acc, weight))| (node, acc.map(|a| Stress::new(a / weight))))
+                .collect();
+            (region.to_string(), mean)
+        })
+        .collect())
 }
 
 /// Node coordinates in m, indexed like `mesh.nodes`.
@@ -1324,6 +1420,104 @@ pub(crate) mod tests {
     }
 
     /// A positively oriented Tet10 mirrored in z has a negative Jacobian: `Error::Singular` naming tet 0.
+    #[test]
+    fn tet10_stress_at_nodes_follows_pure_bending_to_the_surface() {
+        // oracle: closed-form pure bending of a prismatic bar (Timoshenko and Goodier, Theory of
+        // Elasticity, art. 102): with curvature κ about z, u = (−κ x y, κ (x² + ν (y² − z²)) / 2, ν κ y z)
+        // gives σ_xx = −E κ y and every other component zero. The displacement is quadratic, so Tet10
+        // holds it exactly and the stress at each node is the closed form to round-off; the mean of
+        // centroid stresses is not (a centroid is inside its tet, where |y| is smaller than at the face).
+        let mut mesh = crate::promote_tet10(kuhn_box([2, 2, 2], 10.0));
+        mesh.regions = vec!["bar".to_string(); mesh.tets.len()];
+        let kappa = 1e-6; // 1/mm
+        let u: Vec<[Length; 3]> = mesh
+            .nodes
+            .iter()
+            .map(|p| {
+                let [x, y, z] = mm(p);
+                [
+                    Length::new(-kappa * x * y),
+                    Length::new(kappa * (x * x + NU * (y * y - z * z)) / 2.0),
+                    Length::new(NU * kappa * y * z),
+                ]
+            })
+            .collect();
+        let t_ref = Temperature::new(293.15);
+        let loads = Loads {
+            temperature: &vec![t_ref; mesh.nodes.len()],
+            t_ref,
+            body_force: &vec![[BodyForce::default(); 3]; mesh.nodes.len()],
+        };
+        let material = aluminium(&mesh);
+        let got = stress_at_nodes(&mesh, &material, &loads, &u).expect("stress at nodes");
+        let nodes = &got["bar"];
+        assert_eq!(nodes.len(), mesh.nodes.len(), "every node of the region");
+        // The largest |σ_xx|: E κ y at y = 20 mm, κ in 1/m.
+        let reference = E_PA * (kappa * 1e3) * 20e-3;
+        for (node, sigma) in nodes {
+            let y = mm(&mesh.nodes[*node])[1];
+            let want = [-E_PA * (kappa * 1e3) * (y * 1e-3), 0.0, 0.0, 0.0, 0.0, 0.0];
+            for (c, (s, w)) in sigma.iter().zip(want).enumerate() {
+                assert!(
+                    (s.value() - w).abs() <= crate::tolerances::STRESS_REL * reference,
+                    "node {node} (y = {y} mm) component {c}: {} Pa, want {w} Pa",
+                    s.value()
+                );
+            }
+        }
+        // The mean of centroid stresses reads low at the face y = 20 mm: that is what this function is for.
+        let centroid = crate::nodal_stress(
+            &mesh,
+            &element_stress(&mesh, &material, &loads, &u).expect("element stress"),
+        )
+        .expect("nodal stress");
+        let top = centroid["bar"]
+            .iter()
+            .filter(|(node, _)| mm(&mesh.nodes[*node])[1] == 20.0)
+            .map(|(_, s)| s[0].value().abs())
+            .fold(0.0, f64::max);
+        println!(
+            "largest centroid-mean |σ_xx| on y = 20 mm: {:.4} of E κ y",
+            top / reference
+        );
+        assert!(top < reference, "the centroid mean stops short of the face");
+    }
+
+    #[test]
+    fn tet4_stress_at_nodes_is_the_mean_of_the_element_stresses() {
+        // oracle: property on a Tet4 mesh a tet's stress is constant, so the stress at its nodes is its
+        // one stress and `stress_at_nodes` is `nodal_stress` of `element_stress`, exactly.
+        let mut mesh = cube();
+        mesh.regions = vec!["bar".to_string(); mesh.tets.len()];
+        // Any displacement serves: a quadratic one, so the tets' stresses differ.
+        let u: Vec<[Length; 3]> = mesh
+            .nodes
+            .iter()
+            .map(|p| {
+                let [x, y, z] = mm(p);
+                [
+                    Length::new(1e-6 * x * y),
+                    Length::new(2e-6 * z * z),
+                    Length::new(-1e-6 * x * z),
+                ]
+            })
+            .collect();
+        let t_ref = Temperature::new(293.15);
+        let loads = Loads {
+            temperature: &vec![Temperature::new(t_ref.value() + 30.0); mesh.nodes.len()],
+            t_ref,
+            body_force: &vec![[BodyForce::default(); 3]; mesh.nodes.len()],
+        };
+        let material = aluminium(&mesh);
+        let got = stress_at_nodes(&mesh, &material, &loads, &u).expect("stress at nodes");
+        let want = crate::nodal_stress(
+            &mesh,
+            &element_stress(&mesh, &material, &loads, &u).expect("element stress"),
+        )
+        .expect("nodal stress");
+        assert_eq!(got, want);
+    }
+
     #[test]
     fn tet10_inverted_jacobian_is_singular() {
         let mut mesh = crate::promote_tet10(crate::one_tet());

@@ -113,26 +113,26 @@ pub const MIRROR_REPLAY_REL: f64 = 1e-6;
 pub const MIRROR_WEIGHT_REL: f64 = 2e-3;
 
 /// Largest error, over the nodes of `opt:0` within 20 mm of the axis, of the window's exported in-plane
-/// mean stress (σ_xx + σ_yy)/2 against the plate's, relative to the centre stress 3 (3 + ν) p a² / (8 h²)
-/// (R14, row `loads-by-face`, `tests/window_pressure.rs`: the mirror blank, a = 100 mm, h = 10 mm,
-/// ν = 0.17, Tet10 at 5 mm, a pressure on its back). The export's nodal stress is the volume-weighted mean
-/// of the centroid stresses of the node's tets (`rumi_fem::nodal_stress`), so the test takes the same mean
-/// of the plate's field at those centroids (the bending stress is linear through the thickness, and a
-/// centroid is 1 to 4 mm under the face); what is left:
+/// mean stress (σ_xx + σ_yy)/2 against the plate's on that face, relative to the centre stress
+/// 3 (3 + ν) p a² / (8 h²) (R14, row `loads-by-face`, `tests/window_pressure.rs`: the mirror blank,
+/// a = 100 mm, h = 10 mm, ν = 0.17, Tet10 at 5 mm, a pressure on its back). The export's stress at a node is
+/// the volume-weighted mean of its tets' stresses at that node (`rumi_fem::stress_at_nodes`); what
+/// separates it from the plate's face stress:
 /// - Plate theory against the solid: the exact solution of the uniformly loaded circular plate adds terms
 ///   of the order of p to the bending stress (Timoshenko and Goodier, *Theory of Elasticity*, the bending
 ///   of a circular plate by a uniform load), against 119 p here: under 1e-2.
 /// - Tet10 at two elements through the thickness: a tet's strain is linear, and the plate's is linear in
-///   z and quadratic in r, with a curvature of 2 (1 + ν) / (3 + ν) / a², so a centroid misses by about
-///   (s/a)²/8 = 3e-4 at s = 5 mm; the solve's own error in the deflection is under 4e-3 of the sag at this
-///   mesh (`MIRROR_SAG_REL`'s halving record), and a stress, a derivative, is taken at three times that:
-///   1.2e-2.
+///   z, which a tet holds, and quadratic in r, with a curvature of 2 (1 + ν) / (3 + ν) / a², so a tet's
+///   linear strain misses at its own node by about (s/a)²/2 of that, 1e-3 at s = 5 mm; the solve's own
+///   error in the deflection is under 4e-3 of the sag at this mesh (`MIRROR_SAG_REL`'s halving record),
+///   and a stress, a derivative, is taken at three times that: 1.2e-2. A node is where one tet's strain is
+///   least accurate; the mean over the six or more tets that meet at a face node takes that back.
 /// - The rim's support (held in z over its whole height, the plate's on its middle line) differs within
 ///   about a thickness of the rim, 80 mm from these nodes.
 ///
-/// Together 2.2e-2; 3e-2 holds them. A pressure of the wrong sign is off by 2, the plate's surface value
-/// taken for the mean by 0.2 or more (the centroids' depth), a clamped rim by 0.6. Set before the first
-/// run.
+/// Together 2.3e-2; 3e-2 holds them. A pressure of the wrong sign is off by 2, a mean of centroid stresses
+/// taken for the face by 0.2 or more (the centroids' depth: the export read 0.56 of the face stress before
+/// `stress_at_nodes`), a clamped rim by 0.6. Set before the first run of the comparison against the face.
 pub const WINDOW_STRESS_REL: f64 = 3e-2;
 
 /// Error of a roller's reaction against the load it carries, and of each other roller's against zero,
@@ -172,10 +172,9 @@ pub const BIMATERIAL_SAG_REL: f64 = 1e-2;
 ///   times that: 7.2e-3.
 /// - The mesh: a Tet10's strain is linear in the element, and near the centre the field is
 ///   1 − 3 (x/R)² + (y/R)² of its centre value, so the best linear fit over an element of size s misses by
-///   up to 6 s² / (8 R²) = 7.5e-3 at s = 5 mm, and the nodal mean of the centroid stresses about the node
-///   (`rumi_fem::nodal_stress`), centroids about s/3 away, adds (6 − 2)/2 · (s/3)² / R² = 2.2e-3: 1e-2.
-///   The membrane stress does not vary through the thickness at this order, so the mean's depth does not
-///   matter (unlike the window's bending stress, `WINDOW_STRESS_REL`).
+///   up to 6 s² / (8 R²) = 7.5e-3 at s = 5 mm, and a tet's linear stress read at its own node, the far end
+///   of that fit (`rumi_fem::stress_at_nodes`), before the mean over the node's tets takes part of it back,
+///   adds as much as a mean of centroid values s/3 away would, (6 − 2)/2 · (s/3)² / R² = 2.2e-3: 1e-2.
 /// - The thickness: the exact plane-stress solution differs from the two-dimensional one by
 ///   ν / (2 (1 + ν)) z² times second derivatives of σ_x + σ_y (Timoshenko and Goodier, *Theory of
 ///   Elasticity*, plane stress in three dimensions), which near the centre are 2 / R² of 8 P / (π D t):

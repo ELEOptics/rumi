@@ -92,7 +92,7 @@
           ]
         },
         "sigma_Pa": {
-          "description": "Each node's stress in Pa, Voigt `[xx, yy, zz, xy, yz, zx]` in `frame`: the face's region's nodal stress (the volume-weighted mean of that region's elements at the node); structural runs only.",
+          "description": "Each node's stress in Pa, Voigt `[xx, yy, zz, xy, yz, zx]` in `frame`: the stress of the face's region at the node (each of that region's elements' stress evaluated at the node itself, their volume-weighted mean); structural runs only.",
           "type": [
             "array",
             "null"
@@ -201,7 +201,7 @@
           "minimum": 0.0
         },
         "sigma_Pa": {
-          "description": "Each node's stress in Pa, Voigt `[xx, yy, zz, xy, yz, zx]`: this region's nodal stress, so a node on a bonded interface has one value in each region; structural runs only.",
+          "description": "Each node's stress in Pa, Voigt `[xx, yy, zz, xy, yz, zx]`: this region's stress at the node (as a face's `sigma_Pa`), so a node on a bonded interface has one value in each region; structural runs only.",
           "type": [
             "array",
             "null"

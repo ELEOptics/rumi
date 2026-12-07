@@ -36,7 +36,7 @@ New keys of a face, index for index with its `nodes`:
 | Key | Type | Meaning |
 | -- | -- | -- |
 | `region` | string | the region whose elements the face bounds, a key of `regions`; absent, and `sigma_Pa` with it, when the face's triangles bound elements of more than one region (a tag on a bonded interface) |
-| `sigma_Pa` | array of `[xx, yy, zz, xy, yz, zx]` | each node's stress, Pa, in `frame`: the face's region's nodal stress (the volume-weighted mean of that region's elements at the node, `rumi_fem::nodal_stress`); structural runs |
+| `sigma_Pa` | array of `[xx, yy, zz, xy, yz, zx]` | each node's stress, Pa, in `frame`: the stress of the face's region at the node: each of that region's elements' stress evaluated at the node itself, their volume-weighted mean (`rumi_fem::stress_at_nodes`); structural runs |
 | `T_K` | array of numbers | on a structural run's face too: the temperature the run was solved with, so one file holds the state |
 
 New top-level keys, absent when empty:
@@ -50,7 +50,7 @@ Each region, its arrays index for index with its `nodes`:
 
 | Key | Type | Meaning |
 | -- | -- | -- |
-| `peak_tensile_Pa` | number | the largest principal stress over the region's nodal stress, Pa; negative when the whole region is in compression; structural runs |
+| `peak_tensile_Pa` | number | the largest principal stress over the region's stress at its nodes (as `sigma_Pa`), Pa; negative when the whole region is in compression; structural runs |
 | `peak_tensile_node` | integer | the node it is at |
 | `nodes` | array of integers | every node of the region's cells, mid-edge nodes included, ascending |
 | `xyz_mm` | array of `[x, y, z]` | each node's coordinates, mm, in `frame` |
@@ -87,8 +87,14 @@ and the tests parse every extended file with them. The extended type is `rumi_me
   owns that queue.
 - `export` is a request field of `thermal_steady` and `structural_static` (spec E8-01, amended) and a run
   input, so a `faces` run and a `regions` run of the same loads are two runs.
-- The peak tensile stress is the peak of the nodal (averaged) stress, not of the element stress: it is
-  below the largest element value near a stress concentration. A margin against an allowable belongs to the
+- The export's stress at a node is each element's stress evaluated at that node, averaged over the region's
+  elements there by volume (`rumi_fem::stress_at_nodes`), so on a face it is the stress on the face (a
+  Tet10's strain is linear and is taken at the node, not at the centroid): the window of
+  `rumi-structural/tests/window_pressure.rs` reads 0.9999 of the plate's face stress at its centre, where
+  the mean of centroid stresses (`rumi_fem::nodal_stress`, which `stress_nodal.json` keeps) reads 0.56. On
+  a Tet4 mesh the two are the same (one stress per tet).
+- The peak tensile stress is the peak of that averaged stress, not of the element stress: it can be
+  below the largest single-element value near a stress concentration. A margin against an allowable belongs to the
   kinematic level's tables and to the caller (ADR-0061), not to this file.
 - A support's force is `K u − f` (`rumi_fem::reactions`) summed over the displacement components it holds;
   a component two supports hold counts for the first (rollers, then mounts). No moment is written: a

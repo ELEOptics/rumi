@@ -24,7 +24,7 @@ mod tolerances;
 pub use assemble::{solve_conduction, solve_conduction_loaded, solve_conduction_with};
 pub use elastic::{
     ElasticMaterial, ExtraLoads, Loads, element_stress, reactions, reactions_with, solve_elastic,
-    solve_elastic_with,
+    solve_elastic_with, stress_at_nodes,
 };
 pub use pressure::{PressureFace, pressure_load};
 pub use stress::{NodalStress, nodal_stress, principal_stresses, von_mises};

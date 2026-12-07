@@ -20,11 +20,8 @@
 //! the front and squeezes the thickness by about p h / (2E), which over the centre sag
 //! 0.80 p a⁴ / (E h³) is 0.6 (h/a)⁴ = 6e-5.
 //!
-//! The stress is read from the export (`sigma_Pa` on `opt:0`), which is not the stress on the face: a
-//! node's value is the volume-weighted mean of the centroid stresses of its tets
-//! (`rumi_fem::nodal_stress`), and under bending a centroid 1 to 4 mm inside a 10 mm plate carries less
-//! than the face. The test therefore takes the same mean of the closed form at those centroids, from
-//! the export's own cells, and prints how far the exported value is under the face's.
+//! The stress is read from the export (`sigma_Pa` on `opt:0`): each element's stress at the node itself
+//! (`rumi_fem::stress_at_nodes`, ADR-0062), so it is held against the plate's stress on the face.
 
 mod common;
 mod tolerances;
@@ -192,43 +189,18 @@ fn window_under_pressure_bends_as_a_plate() {
         tolerances::MIRROR_SAG_REL
     );
 
-    // The stress on the optical face near the axis, against the plate's field averaged as the export
-    // averages: per node, the volume-weighted mean over its tets of the field at each tet's centroid.
-    let region = &export.regions["mirror"];
-    let nodes = region.nodes.as_ref().expect("the region's nodes");
-    let xyz = region.xyz_mm.as_ref().expect("the region's xyz_mm");
-    let at: BTreeMap<u64, [f64; 3]> = nodes.iter().copied().zip(xyz.iter().copied()).collect();
-    let cells = &region.cells.as_ref().expect("the region's cells")["tet10"];
-    let mut mean: BTreeMap<u64, (f64, f64)> = BTreeMap::new();
-    for cell in cells {
-        let c: [[f64; 3]; 4] = std::array::from_fn(|i| at[&cell[i]]);
-        let e: [[f64; 3]; 3] =
-            std::array::from_fn(|i| std::array::from_fn(|k| c[i + 1][k] - c[0][k]));
-        let volume = (e[0][0] * (e[1][1] * e[2][2] - e[1][2] * e[2][1])
-            - e[0][1] * (e[1][0] * e[2][2] - e[1][2] * e[2][0])
-            + e[0][2] * (e[1][0] * e[2][1] - e[1][1] * e[2][0]))
-            .abs()
-            / 6.0;
-        let centroid: [f64; 3] = std::array::from_fn(|k| c.iter().map(|p| p[k]).sum::<f64>() / 4.0);
-        let stress = plate_mean_stress_pa(centroid[0].hypot(centroid[1]), centroid[2]);
-        for node in cell {
-            let entry = mean.entry(*node).or_insert((0.0, 0.0));
-            entry.0 += volume * stress;
-            entry.1 += volume;
-        }
-    }
+    // The stress on the optical face near the axis, against the plate's stress on that face.
     let sigma = face.sigma_pa.as_ref().expect("opt:0 sigma_Pa");
     let centre = 3.0 * (3.0 + NU) * P * A_MM * A_MM / (8.0 * H_MM * H_MM);
     let (mut worst, mut count) = (0.0_f64, 0);
     let (mut nearest_r, mut nearest) = (f64::INFINITY, f64::NAN);
-    for ((node, xyz), s) in face.nodes.iter().zip(&face.xyz_mm).zip(sigma) {
+    for (xyz, s) in face.xyz_mm.iter().zip(sigma) {
         let r = xyz[0].hypot(xyz[1]);
         if r > 20.0 {
             continue;
         }
         let got = 0.5 * (s[0] + s[1]);
-        let (sum, volume) = mean[node];
-        worst = worst.max((got - sum / volume).abs());
+        worst = worst.max((got - plate_mean_stress_pa(r, 0.0)).abs());
         count += 1;
         if r < nearest_r {
             (nearest_r, nearest) = (r, got);
@@ -240,12 +212,12 @@ fn window_under_pressure_bends_as_a_plate() {
     );
     println!(
         "{count} nodes of opt:0 within 20 mm of the axis; centre stress {centre:.4e} Pa; largest \
-         |(σ_xx + σ_yy)/2 − the plate's mean| {worst:.3e} Pa ({:.3e} of the centre stress)",
+         |(σ_xx + σ_yy)/2 − the plate's on the face| {worst:.3e} Pa ({:.3e} of the centre stress)",
         worst / centre
     );
     println!(
-        "the node nearest the axis (r = {nearest_r:.3} mm) exports {nearest:.4e} Pa, {:.3} of the \
-         face's {centre:.4e} Pa: the nodal stress is a mean of centroid stresses inside the plate",
+        "the node nearest the axis (r = {nearest_r:.3} mm) exports {nearest:.4e} Pa, {:.4} of the \
+         face's {centre:.4e} Pa",
         nearest / centre
     );
     assert!(

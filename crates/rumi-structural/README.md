@@ -62,8 +62,10 @@ let run = run_static_with(
   `run_static_on_mesh_exporting(mesh, thermal_run, &StaticInput, ExportDetail, runs_root)`: `run_static_with` and
   `run_static_on_mesh` with `export.json` carrying as much as the `ExportDetail` asks (ADR-0062; re-exported from
   `rumi-mesh`). `Faces` is the same run, id and bytes. `Stress` adds, per face, its `region`, the `T_K` the run
-  was solved with and `sigma_Pa` (the region's nodal stress at the face's nodes), and per region
-  `peak_tensile_Pa` (the largest principal stress of its nodal stress) and `peak_tensile_node`, and `reactions`:
+  was solved with and `sigma_Pa` (each of the region's elements' stress evaluated at the node itself, their volume-weighted mean,
+  `rumi_fem::stress_at_nodes`: on a face, the stress on the face; `stress_nodal.json` keeps the mean of centroid
+  stresses, `rumi_fem::nodal_stress`), and per region
+  `peak_tensile_Pa` (the largest principal stress of that stress over its nodes) and `peak_tensile_node`, and `reactions`:
   the force each roller and each mount applies to the body (`rumi_fem::reactions` summed over the components it
   holds; a component two supports hold is the first one's). `Regions` adds
   each region's `nodes`, `xyz_mm`, `cells`, `T_K`, `u_mm` and `sigma_Pa`. The detail is a run input unless

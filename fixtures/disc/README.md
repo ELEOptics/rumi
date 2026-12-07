@@ -66,9 +66,8 @@ The `run` and `upstream` ids are those of the recording; a later build gives oth
 `disc_fixture.rs` runs the requests again and compares the fields. The comparison expects the same node ids as
 the recording; Gmsh's determinism is measured on macOS only (roadmap row AM).
 
-`sigma_Pa` at a node is the volume-weighted mean of the centroid stresses of the node's elements
-(`rumi_fem::nodal_stress`). Here the stress does not vary through the thickness, so that mean is the stress at
-the node to the mesh's accuracy; under bending it is not (`agent_docs/knowledge/11-quirks.md`, 2026-12-07).
+`sigma_Pa` at a node is the volume-weighted mean of its elements' stresses evaluated at the node itself
+(`rumi_fem::stress_at_nodes`, ADR-0062).
 
 ## Measured
 
@@ -77,14 +76,15 @@ On 2026-12-07 (Gmsh 4.15.2, macOS arm64), with `crates/rumi-structural/tests/dis
 
 | What | Mesh | Result | Tolerance |
 | -- | -- | -- | -- |
-| largest error of σ_xx − σ_yy over the 34 nodes of `disc:front` and `disc:back` within 10 mm of the axis, as a fraction of 8P / (π D t) | 5 mm, 7,878 nodes (the committed export) | 2.10e-2 | 3e-2 (`DISC_STRESS_REL`) |
-| σ_xx − σ_yy at the node nearest the axis (r = 1.27 mm), as a fraction of 8P / (π D t) | 5 mm | 0.9937 |  |
-| the held flat's reaction against P = 600 N | 5 mm | 600.0000000000248 N | 1e-6 (`DISC_LOAD_REL`) |
-| largest error of σ_xx − σ_yy within 10 mm of the axis (130 nodes), by hand (the thermal request with `"size_mm": 2.5`) | 2.5 mm, 44,671 nodes | 1.04e-2 | |
-| σ_xx − σ_yy at the node nearest the axis (r = 0.72 mm), by hand | 2.5 mm | 0.9969 | |
+| largest error of σ_xx − σ_yy over the 34 nodes of `disc:front` and `disc:back` within 10 mm of the axis, as a fraction of 8P / (π D t) | 5 mm, 7,878 nodes (the committed export) | 1.81e-3 | 3e-2 (`DISC_STRESS_REL`) |
+| σ_xx − σ_yy at the node nearest the axis (r = 1.27 mm), as a fraction of 8P / (π D t) | 5 mm | 0.9977 |  |
+| the held flat's reaction against P = 600 N | 5 mm | 600.000000000 N | 1e-6 (`DISC_LOAD_REL`) |
+| largest error of σ_xx − σ_yy within 10 mm of the axis (130 nodes), by hand (the thermal request with `"size_mm": 2.5`) | 2.5 mm | 2.27e-3 | |
+| σ_xx − σ_yy at the node nearest the axis (r = 0.72 mm), by hand | 2.5 mm | 0.9996 | |
 
-Halving the mesh halves the largest error, so at 5 mm it is the mesh's; at 2.5 mm the node nearest the axis is
-0.31% under 8P / (π D t), near the 0.24% the flats take. The region's `peak_tensile_Pa` is not held: in the
-committed export it is 379,556 Pa at node 3443, on the loaded diameter 3.4 mm from the axis, 0.6% under the
-closed form's 2P / (π D t) = 381,972 Pa; at 2.5 mm the largest tension is 588,460 Pa on the rim 2 mm beside the
-top flat, where the pressure ends and the closed form does not apply.
+Both meshes are within 0.23% of the point-load field near the axis, which is what the flats take (0.24%), so
+the error left is the load's width, not the mesh's. With the mean of centroid stresses the export had before
+`rumi_fem::stress_at_nodes` the same rows read 2.10e-2 and 0.9937 at 5 mm, 1.04e-2 and 0.9969 at 2.5 mm. The
+region's `peak_tensile_Pa` is not held: it is on the rim beside the held flat, where the support ends and the
+stress is not bounded as the mesh is refined (1,165,460 Pa at node 486, 4 mm from the flat's edge, at 5 mm;
+2,300,756 Pa 2 mm from it at 2.5 mm), not the closed form's 2P / (π D t) = 381,972 Pa on the loaded diameter.

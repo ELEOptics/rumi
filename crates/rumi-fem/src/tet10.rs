@@ -104,20 +104,20 @@ pub(crate) fn jacobian_gradients(x: &[Xyz; 10], l: [f64; 4]) -> Option<(f64, [Xy
     Some((det, g))
 }
 
+/// The barycentric coordinates of node `i` (0..10, in node order).
+pub(crate) fn node_point(i: usize) -> [f64; 4] {
+    let mut l = [0.0; 4];
+    match i {
+        0..=3 => l[i] = 1.0,
+        _ => EDGES[i - 4].iter().for_each(|&c| l[c] = 0.5),
+    }
+    l
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tolerances::QUADRATURE_REL;
-
-    /// The barycentric coordinates of node `i`.
-    fn node_point(i: usize) -> [f64; 4] {
-        let mut l = [0.0; 4];
-        match i {
-            0..=3 => l[i] = 1.0,
-            _ => EDGES[i - 4].iter().for_each(|&c| l[c] = 0.5),
-        }
-        l
-    }
 
     /// Oracle: property. `N_i(node j) = δ_ij`, `Σ N_i = 1` and `Σ ∇N_i = 0` anywhere in the tet.
     #[test]

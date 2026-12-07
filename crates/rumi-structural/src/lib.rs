@@ -244,9 +244,11 @@ pub fn run_static_with(
 
 /// [`run_static_with`], with `export.json` carrying as much as `export` asks (ADR-0062):
 /// [`ExportDetail::Faces`] is [`run_static_with`]'s run, id and files; from [`ExportDetail::Stress`] up each
-/// face also carries its `region`, the `T_K` the run was solved with and `sigma_Pa` at its nodes, and each
-/// region its `peak_tensile_Pa` (the largest principal stress of its nodal stress,
-/// `rumi_fem::nodal_stress`) and `peak_tensile_node`, and `reactions` holds the force each roller and each
+/// face also carries its `region`, the `T_K` the run was solved with and `sigma_Pa` at its nodes (each element's stress evaluated at the
+/// node itself, the volume-weighted mean over the region's elements there, `rumi_fem::stress_at_nodes`: on a
+/// face, the stress on the face; `stress_nodal.json` keeps the mean of centroid stresses), and each
+/// region its `peak_tensile_Pa` (the largest principal stress of that stress over its nodes) and
+/// `peak_tensile_node`, and `reactions` holds the force each roller and each
 /// mount applies to the body (`rumi_fem::reactions` summed over the components it holds; a component two
 /// supports hold is the first one's); [`ExportDetail::Regions`] adds each region's `nodes`,
 /// `xyz_mm`, `cells`, `T_K`, `u_mm` and `sigma_Pa`. `export` is a run input when it is not `Faces`. A
@@ -603,22 +605,25 @@ pub fn run_static_on_mesh_opts(
         let sigma = rumi_fem::element_stress(mesh, &material_tet, &loads, &u)
             .map_err(|e| failed("element stress", e.to_string()))?;
         let stress = stress_entries(&sigma, &mesh.regions)?;
-        // The nodal stress, when `stress_nodal.json` or the export needs it.
-        let nodal_sigma = if nodal_stress || export != ExportDetail::Faces {
+        // `stress_nodal.json`: the mean, at each node, of its tets' centroid stresses.
+        let stress_nodal = if nodal_stress {
             let nodal = rumi_fem::nodal_stress(mesh, &sigma)
                 .map_err(|e| failed("nodal stress", e.to_string()))?;
-            Some(nodal)
+            Some(nodal_stress_entries(&nodal)?)
         } else {
             None
         };
-        let stress_nodal = match &nodal_sigma {
-            Some(nodal) if nodal_stress => Some(nodal_stress_entries(nodal)?),
-            _ => None,
+        // The export's stress (ADR-0062): each tet's stress at the node itself, so a stress that varies
+        // across an element (bending) is followed to the face. The peak is taken from it, which also
+        // checks it is finite.
+        let export_sigma = if export == ExportDetail::Faces {
+            None
+        } else {
+            let at_nodes = rumi_fem::stress_at_nodes(mesh, &material_tet, &loads, &u)
+                .map_err(|e| failed("nodal stress", e.to_string()))?;
+            Some(at_nodes)
         };
-        let peaks = match &nodal_sigma {
-            Some(nodal) if export != ExportDetail::Faces => Some(peak_tensile(nodal)?),
-            _ => None,
-        };
+        let peaks = export_sigma.as_ref().map(peak_tensile).transpose()?;
         let supports = if export == ExportDetail::Faces {
             Vec::new()
         } else {
@@ -673,7 +678,7 @@ pub fn run_static_on_mesh_opts(
             &rumi_mesh::ExportFields {
                 temperature: more.then_some(temperature.as_slice()),
                 displacement: Some(&u),
-                stress: nodal_sigma.as_ref().filter(|_| more),
+                stress: export_sigma.as_ref(),
                 peak_tensile: peaks.as_ref(),
                 reactions: &supports,
                 detail: export,

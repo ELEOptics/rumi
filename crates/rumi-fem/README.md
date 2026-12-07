@@ -85,6 +85,16 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   error: a node whose tet volumes sum to zero gets non-finite values; callers check for non-finite values, as
   `rumi_structural::run_static_with` does. On a Tet10 mesh a tet's centroid stress goes to all ten of its
   nodes, mid-edge nodes included.
+- `stress_at_nodes(mesh, material, loads, u) -> Result<NodalStress, Error>`: per region, `(node, σ)` for every
+  node of that region's tets, ascending by node, σ the volume-weighted mean, over the node's tets in that region,
+  of each tet's stress evaluated at the node itself: on a Tet10 mesh `σ = D (B(node) u − α ΔT(node))` with B
+  through the isoparametric Jacobian at the node's own natural coordinates and ΔT the node's, so a strain that is
+  linear in the tet is read where it is asked for (on a face: the stress on the face; `nodal_stress` of the
+  centroid stresses reads 0.875 of a pure bending stress at the surface of a one-element-deep beam and 0.56 on
+  the two-element-deep window of `rumi-structural/tests/window_pressure.rs`). On a Tet4 mesh it is
+  `nodal_stress(mesh, element_stress(..))`, value for value. Inputs are checked as `element_stress` checks
+  them; a non-positive Jacobian at a node is `Singular` naming the tet and the node. The structural export's
+  `sigma_Pa` and `peak_tensile_Pa` are this (ADR-0062).
 - Tet10: `solve_elastic` dispatches on `mesh.tet_mids` being non-empty (one entry for both orders). `tet10` holds
   the ten shape functions (VTK node order), their gradients through the isoparametric Jacobian (so curved
   mid-edge nodes are honoured) and two Keast (1986) rules: degree 2 (4 points, all weights positive) for
