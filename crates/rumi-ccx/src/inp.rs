@@ -247,7 +247,7 @@ const TET_FACES: [[usize; 3]; 4] = [[0, 1, 2], [0, 3, 1], [1, 3, 2], [2, 3, 0]];
 
 /// The step block of `job.inp` for `mesh`: it follows [`write_model`]'s blocks. The `*BOUNDARY` blocks
 /// there stay in force through the step (a model-level boundary persists), so none is repeated here.
-/// A convection tag the mesh does not have or a face of no tet, a temperature list not one per node, or a
+/// A convection tag the mesh does not have, one with quad faces (row AX) or a face of no tet, a temperature list not one per node, or a
 /// non-finite value is `Error::Model`.
 pub fn write_step(mesh: &VolumeMesh, step: &Step) -> Result<String, Error> {
     let finite = |x: f64, what: &str| {
@@ -270,6 +270,16 @@ pub fn write_step(mesh: &VolumeMesh, step: &Step) -> Result<String, Error> {
                 }
             }
             for c in *convection {
+                if mesh
+                    .boundary_quads
+                    .get(&c.face)
+                    .is_some_and(|q| !q.is_empty())
+                {
+                    return Err(bad(format!(
+                        "convection tag {} has quad faces: *FILM on quad faces is refused until row AX (ADR-0058)",
+                        c.face
+                    )));
+                }
                 let tris = mesh.boundary.get(&c.face).ok_or_else(|| {
                     bad(format!("convection tag {} is not a boundary tag", c.face))
                 })?;
@@ -607,6 +617,28 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.to_string().contains("nope"), "{e}");
+    }
+
+    /// oracle: spec ADR-0058 ("`*FILM` on quad faces refused until AX"): a quad-only tag and a mixed tag
+    /// both give the typed refusal naming AX.
+    #[test]
+    fn film_on_quad_faces_is_refused() {
+        let mut mesh = tagged_tet4();
+        mesh.boundary_quads.insert("q".into(), vec![[0, 1, 2, 3]]);
+        mesh.boundary_quads.insert("f1".into(), vec![[0, 1, 2, 3]]);
+        for tag in ["q", "f1"] {
+            let e = write_step(
+                &mesh,
+                &Step::Thermal {
+                    convection: &[film(tag)],
+                },
+            )
+            .unwrap_err();
+            assert!(matches!(e, Error::Model { .. }), "{e:?}");
+            let m = e.to_string();
+            assert!(m.contains("AX") && m.contains(tag), "{m}");
+            assert!(!m.contains("not a boundary tag"), "{m}");
+        }
     }
 
     #[test]
