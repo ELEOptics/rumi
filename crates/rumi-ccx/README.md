@@ -30,3 +30,5 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
 `cargo test -p rumi-ccx --test cross_check -- --nocapture`: O4 (the bar) and O5 (the triplet) run
 rumi and CalculiX on one mesh and compare T and u within `XCHECK_T` and `XCHECK_U_REL`. They need Gmsh on `PATH`
 and the CalculiX `.conda` env (`CLAUDE.md`, Commands), and fail, never skip, without them.
+`cargo test -p rumi-ccx --test mirror -- --nocapture` does the same for the flat mirror of `fixtures/mirror/` on its
+three pads under gravity and a gradient (roadmap row `mirror-under-load`, R12; Tet10 at 5 mm, u only).
