@@ -64,6 +64,17 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
   a flux (or a power) twice and a flux or power on a tag whose every node is fixed. A flux, a power and a
   film may share a tag. `reactions.json` gains each flux or power tag's heat put in (W); a tag that is also
   convective holds the sum, so the file's values still sum to minus the heat generated.
+- `run_steady_meshed_general(step, &MeshSpec, &SteadyLoads, ExportDetail, tensors: &BTreeMap<String, ConductivityTensor>, runs_root)`
+  and `run_steady_on_mesh_general(&VolumeMesh, &RunId, ..)` (roadmap row `materials-2`, ADR-0065): the
+  `_exporting` runs with a conductivity tensor per region, symmetric and positive definite in a material
+  frame (`rumi_fem::ConductivityTensor`, heat flux `q = −K ∇T`). A region is isotropic unless it is in
+  `tensors`: every region of the mesh is in exactly one of `loads.k` and `tensors`, and a region in both, a
+  region in neither or a key naming no region is `Error::Failed` (`material`) naming it, as is a tensor that
+  fails `ConductivityTensor::check`, before the run directory exists. `tensors` is the run input
+  `conductivity_tensor` only when it is not empty, so with an empty map this is the `_exporting` run, id and
+  bytes (`tests/conductivity_tensor.rs::no_conductivity_tensor_is_the_run_as_before`). `SteadyLoads` gained
+  no field, because it is built by struct literal at every call.
+- `ConductivityTensor`, `MaterialFrame`: re-exports from `rumi-fem`.
 - `FacePlane { axis, at }`: the axis-aligned plane whose boundary faces are selected. `Axis`: X, Y, Z.
   Both are defined in `rumi-mesh` and re-exported here.
 - `RunId`: re-export of `rumi_jobs::RunId`, the run's directory name under `runs_root`.
@@ -84,3 +95,7 @@ form; a grid short of the part is an error) and `tests/curved_faces.rs` (the mir
 under a uniform source, q (a² − r²) / (4k); a flux or a power with a film on the sphere, uniform at
 T∞ + q″ / h or T∞ + P / (h A))
 need `gmsh` on `PATH` (`tools/oracle-gmsh/requirements.txt`). Tolerances: `tests/tolerances.rs`.
+`tests/conductivity_tensor.rs` (row `materials-2`): the series wall of `two_slab.step` with the metal as a
+tensor of principal values 40, 15 and 4 W/(m·K) conducts with the value along the wall's normal (4 in the
+part's axes or turned about z, 40 with its axis 1 along z), node temperatures and end heat flows against the
+closed form; an empty map is the run as before, id and bytes; each refusal leaves no run directory.

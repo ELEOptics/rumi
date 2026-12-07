@@ -40,8 +40,8 @@ reads the request from stdin.
 | -- | -- | -- |
 | `mesh` | `step_path`, `size_mm`, `order` (`linear` default, or `quadratic`), optional `boolean_tolerance_mm` (default 0.001, the import boolean tolerance), optional `mesher` (`gmsh` default, or `inhouse`: one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`; `thermal_steady` takes it too, and the thermal run's upstream is the in-house mesh run) | the run id |
 | `inspect` | `mesh_run_id`, `worst` (default 10) | the run id, then the report |
-| `thermal_steady` | `mesh` (the object above), `fixed`, `fixed_faces`, `convection`, `flux`, `power`, `conductivity_w_per_m_k`, `heat_generation_w_per_m3`, `heat_source`, `export` | the run id |
-| `structural_static` | `thermal_run_id`, `t_ref_k`, `materials`, `rollers`, `mounts`, `body_force_n_per_m3`, `pressure`, `gravity`, `nodal_stress`, `export` | the run id |
+| `thermal_steady` | `mesh` (the object above), `fixed`, `fixed_faces`, `convection`, `flux`, `power`, `conductivity_w_per_m_k`, `conductivity_tensors`, `heat_generation_w_per_m3`, `heat_source`, `export` | the run id |
+| `structural_static` | `thermal_run_id`, `t_ref_k`, `materials`, `general_materials`, `rollers`, `mounts`, `body_force_n_per_m3`, `pressure`, `gravity`, `nodal_stress`, `export` | the run id |
 
 Over MCP the `mesh` and `inspect` results also carry `hit` (true when the run was reused).
 
@@ -60,6 +60,28 @@ regular grid in the STEP's frame, x fastest, interpolated at the mesh nodes; the
 `gravity` (`{"g_m_per_s2": [x, y, z], "density_kg_per_m3": {region: n}}`) weighs each region by its own density.
 A face name comes from the `mesh` result's `faces`, or from the list `unknown_face` prints.
 `conductivity_w_per_m_k` and `materials` need one entry per region. Take the region keys from the `mesh` result's `regions`, or from the list `unknown_region` prints; in-house, a region is the STEP product name.
+
+A region that is not isotropic, or whose expansion changes with temperature, goes in `general_materials`
+(`structural_static`) or `conductivity_tensors` (`thermal_steady`) and not in `materials` or
+`conductivity_w_per_m_k`: every region is in exactly one of the two (ADR-0065). A request without these fields
+names the run it always did.
+
+- `general_materials`: region to `{"stiffness_pa" | "engineering", "expansion_per_k" | "expansion_table", "frame"}`.
+  `stiffness_pa` is the 6 by 6 stiffness in Pa along the material axes, stress = stiffness times strain in the
+  order xx, yy, zz, xy, yz, zx with engineering shear strain (so entry `[3][3]` is the shear modulus of the xy
+  plane); `engineering` is the nine constants of an orthotropic solid in its place,
+  `{"e_pa": [E1, E2, E3], "nu12", "nu13", "nu23", "g12_pa", "g23_pa", "g31_pa"}`. `expansion_per_k` is the 3 by 3
+  expansion along the material axes in 1/K; `expansion_table` is a table in its place,
+  `[{"t_k", "alpha_per_k": 3 by 3}, ...]`, of the instantaneous expansion at each temperature, linear between
+  points, and the thermal strain is its integral from `t_ref_k` to the temperature. Nothing is extrapolated:
+  `t_ref_k` and every nodal temperature must lie inside the table.
+- `conductivity_tensors`: region to `{"k_w_per_m_k": 3 by 3, "frame"}`, the conductivity along the material axes.
+- `frame` is the material axes `[x, y, z]`, each a unit vector in the STEP's frame, orthonormal and right-handed;
+  left out, the material axes are the STEP's. Results stay in the STEP's frame: `u_mm`, `sigma_Pa`, `T_K`.
+- A matrix that is not symmetric or not positive definite, a frame that is not orthonormal and right-handed, a
+  table whose temperatures do not increase or that does not hold `t_ref_k`, and a region in both maps are
+  `invalid_request`, each naming the region, before anything is looked up. A nodal temperature outside a table
+  is `solve_failed`, naming the node and the temperature: extend the table.
 
 ## Long calls
 
@@ -80,7 +102,7 @@ Over MCP only, each server (`rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-struc
 | `unknown_face` | a face name (or plane) that no boundary face has | take names from the face map, or `gmsh:<id>`; under `mesher: inhouse`, `brep:<i>`, `brep:<k>:<i>` or a face's own tag |
 | `unknown_region` | a region with no conductivity or material, or one for no region | give one entry per region of the mesh |
 | `bad_mount` | a point mount on no node, a mount with no component, or conflicting constraints | fix the `mounts` |
-| `solve_failed` | a singular or non-finite solve, often a rigid-body motion left free | add `rollers` or `mounts` until the body cannot move |
+| `solve_failed` | a singular or non-finite solve, often a rigid-body motion left free; or a nodal temperature outside an `expansion_table` | add `rollers` or `mounts` until the body cannot move; extend the table |
 | `stale_run` | a run an earlier run was built on (the mesh run of a thermal run) was rewritten since the earlier run read it | run the upstream tool and this one again |
 | `io` | any other file error | check the path and permissions |
 | `not_implemented` | that path has no implementation yet, e.g. `order: quadratic` under `mesher: inhouse` | do not retry; choose another path (`order: linear`, or `mesher: gmsh`) |

@@ -102,6 +102,40 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   the consistent body force (N times a corner-linear b, as Tet4: cubic, so exact). ΔT is interpolated by the
   shape functions from all ten nodes; the body force linearly from the four corners (mid-edge values are not read). A non-positive Jacobian at a quadrature point is `Error::Singular` naming
   the tet.
+- General materials (roadmap row `materials-2`, ADR-0065):
+  - `MaterialFrame { x, y, z }`: the material axes as unit vectors in the part's frame (`MaterialFrame::PART`
+    is the part's own; `check` refuses one that is not orthonormal within
+    `rumi_core::tolerance::MATERIAL_TENSOR` or not right-handed). `stress_in_frame(σ)` reads a part-frame
+    Voigt stress along the material axes (`Rᵀ σ R`).
+  - `GeneralMaterial { stiffness: [[Stress; 6]; 6], expansion: Expansion, frame }`: `σ = C ε` in the material
+    frame, Voigt `[xx, yy, zz, xy, yz, zx]` with engineering shear (so `C[3][3]` is the shear modulus of the
+    xy plane); `check` refuses a stiffness that is not finite, not symmetric within `MATERIAL_TENSOR` of its
+    largest entry or not positive definite (Cholesky pivots), and a bad expansion or frame, as
+    `Error::Material` naming what is wrong. `GeneralMaterial::isotropic(ElasticMaterial)` and
+    `isotropic_with(e, nu, Expansion)` build the isotropic stiffness.
+  - `EngineeringConstants { e: [E1, E2, E3], nu12, nu13, nu23, g12, g23, g31 }.stiffness()`: the stiffness of
+    an orthotropic solid, the inverse of its compliance (`S₁₂ = −ν₁₂/E₁`), the shear moduli on the diagonal in
+    the order xy, yz, zx.
+  - `Expansion::Constant([[Cte; 3]; 3])` (a symmetric tensor in the material frame; `Expansion::isotropic`,
+    `Expansion::principal`) or `Expansion::Curve(ExpansionCurve { points: Vec<(Temperature, [[Cte; 3]; 3])> })`:
+    a table of the instantaneous (tangent) coefficient against temperature, two or more points, strictly
+    increasing, linear between points. The thermal strain is `∫ α dT` from `t_ref` to T, exact by the
+    trapezoid rule (`ExpansionCurve::strain(from, to)`). Nothing is extrapolated: `t_ref` or a nodal
+    temperature outside the table is `Error::OutsideCurve { temperature, node, min, max }`.
+  - `solve_elastic_general(mesh, material: &[&GeneralMaterial], loads, extra, fixed)`,
+    `element_stress_general`, `stress_at_nodes_general` and `reactions_general`: the isotropic functions'
+    twins with one material reference per tet (a material used by many tets is prepared once), Tet4 and
+    Tet10. The stiffness is turned into the part's frame once per material (`C' = M C Mᵀ`, M the 6 × 6 stress
+    transformation of the frame's rotation; Ting, *Anisotropic Elasticity*, §2.5) and the expansion as a
+    tensor (`R α Rᵀ`); stress comes back in the part's frame. Where the thermal strain is evaluated: a Tet4 at
+    its mean nodal temperature (load, element stress and nodal stress); a Tet10's load at the degree-3 rule's
+    points with the interpolated temperature (clamped to the table's ends there, since the interpolant can
+    leave the nodal range), its element stress at the centroid, `stress_at_nodes_general` at the node's own
+    temperature. The isotropic functions are unchanged to the bit: both go through the same private
+    assembly with the same float expressions for an isotropic material.
+  - `ConductivityTensor { k: [[Conductivity; 3]; 3], frame }` (`isotropic`, `principal`, `check`) with
+    `solve_conduction_general(mesh, k: &[&ConductivityTensor], source, fixed, convection, flux)`:
+    `q = −K ∇T` with `K' = R K Rᵀ` per tet; otherwise `solve_conduction_loaded`, which is unchanged to the bit.
 - Element kernels (`tet4`, `tet10`, `elastic`'s B and D) and matrices are crate-private.
 
 ## Test
@@ -149,4 +183,14 @@ or moment as Tet4, Tet10 and Tet10 with curved faces; a triangle of no tet or of
 bar under an end pressure is in uniaxial compression σ = −p with u = (νpx, νpy, −pz)/E and its base carries
 pA (`end_pressure_compresses_a_bar_uniaxially`, Tet4 and Tet10); a column with two per-tet body forces is
 carried by Σ bᵢVᵢ; a uniform per-tet weight gives the gravity column's u_z on Tet10. Force tolerance:
-`FORCE_REL` in `tests/tolerances.rs`.
+`FORCE_REL` in `tests/tolerances.rs`. `tests/general_material.rs` (row `materials-2`), on a Kuhn box as Tet4 and
+Tet10 (`tests/blocks/mod.rs` builds it): a free orthotropic block expands by `α_i ΔT` along each material
+axis, also in a frame turned 30 degrees, with no stress and no reaction; a uniaxial pull strains as the
+compliance matrix; a simple shear reads each shear modulus; a 21-constant stiffness turned by a frame obeys
+the fourth-order tensor law; an isotropic stiffness given as a general material is the isotropic solve to
+round-off; turning the part and the frame together changes nothing. `tests/expansion_curve.rs`: a free
+block expands by the area under the table; a constant table is the constant coefficient; under a gradient a
+Tet10's load does the closed form's work and a Tet4's one-point rule is within its bound; a temperature
+outside the table is an error naming it. `tests/conduction_tensor.rs`: a slab carries `K_zz` whatever the
+other two are; a held slab with turned axes carries `n·K·n`, an insulated rod `1/(n·K⁻¹·n)`; the frame
+property; an isotropic tensor is the isotropic solve to round-off.

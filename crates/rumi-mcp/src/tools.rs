@@ -12,9 +12,10 @@ use rumi_core::{
 use rumi_jobs::Run;
 use rumi_mesh_gmsh::{ElementOrder, MeshSpec};
 use rumi_structural::{
-    ElasticMaterial, ExportDetail, Gravity, Mount, Pressure, RunId, StaticInput, StaticOptions,
+    ElasticMaterial, EngineeringConstants, Expansion, ExpansionCurve, ExportDetail,
+    GeneralMaterial, Gravity, MaterialFrame, Mount, Pressure, RunId, StaticInput, StaticOptions,
 };
-use rumi_thermal::{Axis, Convection, FacePlane};
+use rumi_thermal::{Axis, ConductivityTensor, Convection, FacePlane};
 use rumi_validate::{Check, WORST, inspect as inspect_mesh};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -271,6 +272,44 @@ struct HeatSourceDto {
     q_w_per_m3: Vec<f64>,
 }
 
+/// The material frame a request gives, or the part's own when it gives none.
+fn frame_of(frame: Option<[[f64; 3]; 3]>) -> MaterialFrame {
+    frame.map_or(MaterialFrame::PART, |[x, y, z]| MaterialFrame {
+        x: x.map(Ratio::new),
+        y: y.map(Ratio::new),
+        z: z.map(Ratio::new),
+    })
+}
+
+/// A conductivity tensor in a material frame (ADR-0065).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct ConductivityTensorDto {
+    /// The conductivity along the material axes, 3 × 3 in W/(m·K), symmetric and positive definite: heat flux `q = -K grad T`.
+    k_w_per_m_k: [[f64; 3]; 3],
+    /// The material axes `[x, y, z]`, each a unit vector in the geometry's frame, orthonormal and right-handed (default: the geometry's own axes).
+    #[serde(default)]
+    frame: Option<[[f64; 3]; 3]>,
+}
+
+impl ConductivityTensorDto {
+    /// The core tensor, checked: a tensor that is not one is `invalid_request` naming `region`.
+    fn tensor(&self, region: &str) -> Result<ConductivityTensor, ToolError> {
+        let tensor = ConductivityTensor {
+            k: self.k_w_per_m_k.map(|row| row.map(Conductivity::new)),
+            frame: frame_of(self.frame),
+        };
+        tensor.check().map_err(|e| {
+            err(
+                "invalid_request",
+                format!("conductivity_tensors {region}: {e}"),
+            )
+        })?;
+        Ok(tensor)
+    }
+}
+
 /// `thermal_steady` request.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -292,8 +331,11 @@ pub(crate) struct ThermalRequest {
     /// Powers on named faces (default none).
     #[serde(default)]
     power: Vec<PowerDto>,
-    /// Region name to conductivity in W/(m·K), one entry per region.
+    /// Region name to conductivity in W/(m·K), one entry per region that is not in `conductivity_tensors`.
     conductivity_w_per_m_k: BTreeMap<String, f64>,
+    /// Region name to a conductivity tensor in a material frame, for the regions that are not isotropic (default none). A region is in this or in `conductivity_w_per_m_k`, not both.
+    #[serde(default)]
+    conductivity_tensors: BTreeMap<String, ConductivityTensorDto>,
     /// Uniform heat generation in W/m³ (default 0).
     #[serde(default)]
     heat_generation_w_per_m3: f64,
@@ -364,6 +406,121 @@ struct MaterialDto {
     alpha_per_k: f64,
 }
 
+/// The nine engineering constants of an orthotropic solid along its material axes 1, 2, 3.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct EngineeringDto {
+    /// Young's moduli `[E1, E2, E3]`, in Pa.
+    e_pa: [f64; 3],
+    /// Poisson's ratio ν12: the strain along 2 over minus the strain along 1 under a pull along 1.
+    nu12: f64,
+    /// Poisson's ratio ν13.
+    nu13: f64,
+    /// Poisson's ratio ν23.
+    nu23: f64,
+    /// Shear modulus of the 1-2 plane, in Pa.
+    g12_pa: f64,
+    /// Shear modulus of the 2-3 plane, in Pa.
+    g23_pa: f64,
+    /// Shear modulus of the 3-1 plane, in Pa.
+    g31_pa: f64,
+}
+
+/// One point of an expansion table.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct ExpansionPointDto {
+    /// The temperature, in K.
+    t_k: f64,
+    /// The instantaneous (tangent) expansion at `t_k` along the material axes, 3 × 3 in 1/K, symmetric.
+    alpha_per_k: [[f64; 3]; 3],
+}
+
+/// A general thermo-elastic material in a material frame (ADR-0065).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct GeneralMaterialDto {
+    /// The stiffness along the material axes, 6 × 6 in Pa, symmetric and positive definite: stress = stiffness × strain in the order xx, yy, zz, xy, yz, zx with engineering shear strain, so entry [3][3] is the shear modulus of the xy plane. Give this or `engineering`.
+    #[serde(default)]
+    stiffness_pa: Option<[[f64; 6]; 6]>,
+    /// The nine engineering constants of an orthotropic solid, in place of `stiffness_pa`.
+    #[serde(default)]
+    engineering: Option<EngineeringDto>,
+    /// The expansion along the material axes, 3 × 3 in 1/K, symmetric, the same at every temperature. Give this or `expansion_table`.
+    #[serde(default)]
+    expansion_per_k: Option<[[f64; 3]; 3]>,
+    /// The expansion as a table against temperature, in place of `expansion_per_k`: two or more points, temperatures strictly increasing, linear between points. The thermal strain is the integral of the expansion from `t_ref_k` to the temperature; `t_ref_k` and every nodal temperature must lie inside the table.
+    #[serde(default)]
+    expansion_table: Option<Vec<ExpansionPointDto>>,
+    /// The material axes `[x, y, z]`, each a unit vector in the geometry's frame, orthonormal and right-handed (default: the geometry's own axes).
+    #[serde(default)]
+    frame: Option<[[f64; 3]; 3]>,
+}
+
+impl GeneralMaterialDto {
+    /// The core material, checked: a material that is not one, or a table that does not hold `t_ref`,
+    /// is `invalid_request` naming `region`.
+    fn material(&self, region: &str, t_ref: Temperature) -> Result<GeneralMaterial, ToolError> {
+        let bad = |detail: String| {
+            err(
+                "invalid_request",
+                format!("general_materials {region}: {detail}"),
+            )
+        };
+        let stiffness = match (&self.stiffness_pa, &self.engineering) {
+            (Some(c), None) => c.map(|row| row.map(Stress::new)),
+            (None, Some(e)) => EngineeringConstants {
+                e: e.e_pa.map(Stress::new),
+                nu12: Ratio::new(e.nu12),
+                nu13: Ratio::new(e.nu13),
+                nu23: Ratio::new(e.nu23),
+                g12: Stress::new(e.g12_pa),
+                g23: Stress::new(e.g23_pa),
+                g31: Stress::new(e.g31_pa),
+            }
+            .stiffness()
+            .map_err(|e| bad(e.to_string()))?,
+            _ => {
+                return Err(bad(
+                    "give exactly one of stiffness_pa and engineering".to_string()
+                ));
+            }
+        };
+        let expansion = match (&self.expansion_per_k, &self.expansion_table) {
+            (Some(a), None) => Expansion::Constant(a.map(|row| row.map(Cte::new))),
+            (None, Some(table)) => Expansion::Curve(ExpansionCurve {
+                points: table
+                    .iter()
+                    .map(|p| {
+                        (
+                            Temperature::new(p.t_k),
+                            p.alpha_per_k.map(|row| row.map(Cte::new)),
+                        )
+                    })
+                    .collect(),
+            }),
+            _ => {
+                return Err(bad(
+                    "give exactly one of expansion_per_k and expansion_table".to_string(),
+                ));
+            }
+        };
+        let material = GeneralMaterial {
+            stiffness,
+            expansion,
+            frame: frame_of(self.frame),
+        };
+        material.check().map_err(|e| bad(e.to_string()))?;
+        if let Expansion::Curve(curve) = &material.expansion {
+            curve.strain(t_ref, t_ref).map_err(|e| bad(e.to_string()))?;
+        }
+        Ok(material)
+    }
+}
+
 /// A pressure on a named face.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -395,8 +552,11 @@ pub(crate) struct StructuralRequest {
     thermal_run_id: String,
     /// The stress-free temperature, in K.
     t_ref_k: f64,
-    /// Region name to material, one entry per region.
+    /// Region name to isotropic material, one entry per region that is not in `general_materials`.
     materials: BTreeMap<String, MaterialDto>,
+    /// Region name to a general material (a stiffness, an expansion and a material frame), for the regions that are not isotropic or whose expansion is a table (default none). A region is in this or in `materials`, not both. The export's `sigma_Pa` stays in the geometry's frame.
+    #[serde(default)]
+    general_materials: BTreeMap<String, GeneralMaterialDto>,
     /// Body force `[x, y, z]` in N/m³ (default zeros).
     #[serde(default)]
     body_force_n_per_m3: [f64; 3],
@@ -751,6 +911,20 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
     if let Some(source) = &source {
         source.check().map_err(|e| core_error(&e))?;
     }
+    // The conductivity tensors' own values, before anything is looked up or meshed; whether each names
+    // a region is the core's to say.
+    let mut tensors = BTreeMap::new();
+    for (region, tensor) in &req.conductivity_tensors {
+        if req.conductivity_w_per_m_k.contains_key(region) {
+            return Err(err(
+                "invalid_request",
+                format!(
+                    "{region} is in both conductivity_w_per_m_k and conductivity_tensors: a region has one"
+                ),
+            ));
+        }
+        tensors.insert(region.clone(), tensor.tensor(region)?);
+    }
     let spec = req.mesh.spec()?;
     let mut fixed = Vec::new();
     for f in req.fixed {
@@ -809,16 +983,19 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
     };
     let export = ExportDetail::from(req.export);
     let id = match req.mesh.mesher {
-        MesherDto::Gmsh => {
-            rumi_thermal::run_steady_meshed_exporting(step, &spec, &loads, export, runs_root)
-        }
+        // With no tensor these are `run_steady_meshed_exporting` and `run_steady_on_mesh_exporting`: the
+        // tensors are a run input only when given.
+        MesherDto::Gmsh => rumi_thermal::run_steady_meshed_general(
+            step, &spec, &loads, export, &tensors, runs_root,
+        ),
         MesherDto::Inhouse => {
             let (mesh_run, mesh) = inhouse_mesh(step, &spec, runs_root)?;
-            rumi_thermal::run_steady_on_mesh_exporting(
+            rumi_thermal::run_steady_on_mesh_general(
                 &mesh,
                 &mesh_run.id,
                 &loads,
                 export,
+                &tensors,
                 runs_root,
             )
         }
@@ -907,6 +1084,19 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
             format!("gravity density_kg_per_m3 of {region} must be >= 0, got {rho}"),
         ));
     }
+    // The general materials' own values, before the run lookups; whether each names a region is the
+    // core's to say.
+    let t_ref = Temperature::new(req.t_ref_k);
+    let mut general = BTreeMap::new();
+    for (region, material) in &req.general_materials {
+        if req.materials.contains_key(region) {
+            return Err(err(
+                "invalid_request",
+                format!("{region} is in both materials and general_materials: a region has one"),
+            ));
+        }
+        general.insert(region.clone(), material.material(region, t_ref)?);
+    }
     let thermal = existing_run(
         "thermal_run_id",
         "rumi-thermal",
@@ -926,7 +1116,6 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
         _ => None,
     };
     check_upstream(&thermal, runs_root)?;
-    let t_ref = Temperature::new(req.t_ref_k);
     let mut materials = BTreeMap::new();
     for (region, m) in req.materials {
         materials.insert(
@@ -1005,9 +1194,17 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
     let run = if mesher == Some(Mesher::Inhouse) {
         let mesh_dir = runs_root.join(thermal.manifest.upstream[0].as_str());
         let mesh = rumi_mesh_inhouse::open_mesh(&mesh_dir).map_err(|e| core_error(&e))?;
-        rumi_structural::run_static_on_mesh_opts(&mesh, &thermal.id, &input, &options, runs_root)
+        rumi_structural::run_static_on_mesh_general(
+            &mesh,
+            &thermal.id,
+            &input,
+            &options,
+            &general,
+            runs_root,
+        )
     } else {
-        rumi_structural::run_static_opts(&thermal.id, &input, &options, runs_root)
+        // With no general material this is `run_static_opts`: they are a run input only when given.
+        rumi_structural::run_static_general(&thermal.id, &input, &options, &general, runs_root)
     }
     .map_err(|e| core_error(&e))?;
     let run_id = run.as_str().to_string();

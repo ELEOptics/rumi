@@ -10,6 +10,9 @@ use rumi_core::{
     Acceleration, BodyForce, Density, Error, Force, Length, Point3, Stress, Temperature,
 };
 pub use rumi_fem::ElasticMaterial;
+pub use rumi_fem::{
+    EngineeringConstants, Expansion, ExpansionCurve, GeneralMaterial, MaterialFrame,
+};
 use rumi_jobs::Run;
 pub use rumi_jobs::RunId;
 pub use rumi_mesh::{Axis, ExportDetail, FacePlane};
@@ -471,6 +474,144 @@ pub fn run_static_on_mesh_opts(
     options: &StaticOptions,
     runs_root: &Path,
 ) -> Result<RunId, Error> {
+    static_run(
+        mesh,
+        thermal_run,
+        input,
+        options,
+        &BTreeMap::new(),
+        runs_root,
+    )
+}
+
+/// [`run_static_opts`] with general materials (roadmap row `materials-2`, R14; ADR-0065): `general` maps
+/// a region name to its [`GeneralMaterial`], a 6 × 6 stiffness and an expansion tensor (a constant or a
+/// curve over temperature) in a material frame. A region is isotropic unless it is in `general`: every
+/// region of the mesh is in exactly one of `input.materials` and `general`. A region in both, a region
+/// in neither, or a key of either naming no region is `Error::Failed` (`material`) naming it; so is a
+/// material that fails [`GeneralMaterial::check`] (an asymmetric or indefinite stiffness, a frame that is
+/// not orthonormal and right-handed, a table not increasing in temperature) and an expansion table that
+/// does not hold `input.t_ref`, each naming the region and refused before the run starts. A nodal
+/// temperature outside a region's expansion table is `Error::Failed` (`elastic solve`) naming the
+/// temperature and the node: nothing is extrapolated.
+///
+/// `general` is a run input (`general_material`) only when it is not empty, so with an empty map this
+/// is [`run_static_opts`]'s run, id and files. With a general material every region is solved through
+/// `rumi_fem::solve_elastic_general` (an isotropic region as its isotropic stiffness), and the stress
+/// files and the export's `sigma_Pa` stay in the part's frame (ADR-0062); `MaterialFrame::stress_in_frame`
+/// reads a stress along a material's axes.
+pub fn run_static_general(
+    thermal_run: &RunId,
+    input: &StaticInput,
+    options: &StaticOptions,
+    general: &BTreeMap<String, GeneralMaterial>,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    let mesh_run = mesh_run_of(&open_thermal(runs_root, thermal_run)?)?;
+    let mesh = rumi_mesh_gmsh::open_mesh(&runs_root.join(mesh_run.as_str()))
+        .map_err(|e| failed("mesh run", e.to_string()))?;
+    static_run(&mesh, thermal_run, input, options, general, runs_root)
+}
+
+/// [`run_static_general`] on a mesh the caller has opened by its mesher, as [`run_static_on_mesh`] is to
+/// [`run_static_with`].
+pub fn run_static_on_mesh_general(
+    mesh: &VolumeMesh,
+    thermal_run: &RunId,
+    input: &StaticInput,
+    options: &StaticOptions,
+    general: &BTreeMap<String, GeneralMaterial>,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    static_run(mesh, thermal_run, input, options, general, runs_root)
+}
+
+/// A 3 × 3 tensor's values, for a run input.
+fn tensor_json<T: Copy>(t: &[[T; 3]; 3], value: impl Fn(T) -> f64) -> Value {
+    json!(t.map(|row| row.map(&value)))
+}
+
+/// Every region's material as a general one, and the run input `general` makes: the isotropic regions
+/// of `materials` as their isotropic stiffness beside the regions of `general`. The refusals are
+/// [`run_static_general`]'s. Called only with a non-empty `general`.
+fn general_by_region(
+    mesh: &VolumeMesh,
+    materials: &BTreeMap<String, ElasticMaterial>,
+    general: &BTreeMap<String, GeneralMaterial>,
+    t_ref: Temperature,
+) -> Result<(BTreeMap<String, GeneralMaterial>, Vec<u8>), Error> {
+    let both: Vec<&str> = general
+        .keys()
+        .filter(|region| materials.contains_key(*region))
+        .map(String::as_str)
+        .collect();
+    if !both.is_empty() {
+        let detail = format!(
+            "regions with both an elastic material and a general material: {}",
+            both.join(", ")
+        );
+        return Err(failed("material", detail));
+    }
+    let mut by_region: BTreeMap<String, GeneralMaterial> = materials
+        .iter()
+        .map(|(region, m)| (region.clone(), GeneralMaterial::isotropic(*m)))
+        .collect();
+    by_region.extend(
+        general
+            .iter()
+            .map(|(region, m)| (region.clone(), m.clone())),
+    );
+    // One error naming every region with no material and every key naming no region.
+    rumi_mesh::per_region(mesh, &by_region, "elastic or general material")?;
+    let mut input = Map::new();
+    for (region, m) in general {
+        let named = |e: rumi_fem::Error| failed("material", format!("{region}: {e}"));
+        m.check().map_err(named)?;
+        let expansion = match &m.expansion {
+            Expansion::Constant(alpha) => ("expansion_per_K", tensor_json(alpha, |a| a.value())),
+            Expansion::Curve(curve) => {
+                // The table holds the stress-free temperature, or the run is refused before it starts.
+                curve.strain(t_ref, t_ref).map_err(named)?;
+                let table: Vec<Value> = curve
+                    .points
+                    .iter()
+                    .map(|(t, alpha)| {
+                        json!({"T_K": t.value(), "alpha_per_K": tensor_json(alpha, |a| a.value())})
+                    })
+                    .collect();
+                ("expansion_table", Value::from(table))
+            }
+        };
+        let frame = [m.frame.x, m.frame.y, m.frame.z].map(|axis| axis.map(|c| c.value()));
+        input.insert(
+            region.clone(),
+            json!({
+                "stiffness_Pa": m.stiffness.map(|row| row.map(|c| c.value())),
+                expansion.0: expansion.1,
+                "frame": frame,
+            }),
+        );
+    }
+    let bytes = serde_json::to_vec(&input).map_err(|e| failed("json", e.to_string()))?;
+    Ok((by_region, bytes))
+}
+
+/// The material of every tet, for the isotropic functions of `rumi-fem` or for the general ones.
+enum TetMaterials<'a> {
+    Isotropic(Vec<ElasticMaterial>),
+    General(Vec<&'a GeneralMaterial>),
+}
+
+/// Every static run: [`run_static_on_mesh_opts`] when `general` is empty, [`run_static_on_mesh_general`]
+/// otherwise.
+fn static_run(
+    mesh: &VolumeMesh,
+    thermal_run: &RunId,
+    input: &StaticInput,
+    options: &StaticOptions,
+    general: &BTreeMap<String, GeneralMaterial>,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
     let &StaticOptions {
         export,
         pressure,
@@ -489,7 +630,18 @@ pub fn run_static_on_mesh_opts(
     let thermal = open_thermal(runs_root, thermal_run)?;
     let mesh_run = mesh_run_of(&thermal)?;
 
-    let material_tet = rumi_mesh::per_region(mesh, materials, "elastic material")?;
+    // With no general material this is the isotropic run, to the bit; with one, every region goes
+    // through the general functions (ADR-0065).
+    let by_region;
+    let (tet_material, general_bytes) = if general.is_empty() {
+        let per_tet = rumi_mesh::per_region(mesh, materials, "elastic material")?;
+        (TetMaterials::Isotropic(per_tet), None)
+    } else {
+        let (all, bytes) = general_by_region(mesh, materials, general, t_ref)?;
+        by_region = all;
+        let per_tet = mesh.regions.iter().map(|r| &by_region[r]).collect();
+        (TetMaterials::General(per_tet), Some(bytes))
+    };
 
     let owned = owned_constraints(mesh, rollers, mounts)?;
     let fixed: Vec<(usize, Axis, Length)> = owned.iter().map(|(c, _)| *c).collect();
@@ -562,6 +714,12 @@ pub fn run_static_on_mesh_opts(
     // Run inputs only when given, so a run without them keeps the id it had before `loads-by-face`.
     inputs.extend(pressure_bytes.as_deref().map(|bytes| ("pressure", bytes)));
     inputs.extend(gravity_bytes.as_deref().map(|bytes| ("gravity", bytes)));
+    // And so for the general materials: a run without them keeps the id it had before `materials-2`.
+    inputs.extend(
+        general_bytes
+            .as_deref()
+            .map(|bytes| ("general_material", bytes)),
+    );
     let run = Run::start(
         runs_root,
         "rumi-structural",
@@ -609,13 +767,23 @@ pub fn run_static_on_mesh_opts(
             nodal_force: &pushed,
             tet_body_force: &weight,
         };
-        let u = rumi_fem::solve_elastic_with(mesh, &material_tet, &loads, &extra, &fixed)
-            .map_err(|e| failed("elastic solve", e.to_string()))?;
+        let u = match &tet_material {
+            TetMaterials::Isotropic(m) => {
+                rumi_fem::solve_elastic_with(mesh, m, &loads, &extra, &fixed)
+            }
+            TetMaterials::General(m) => {
+                rumi_fem::solve_elastic_general(mesh, m, &loads, &extra, &fixed)
+            }
+        }
+        .map_err(|e| failed("elastic solve", e.to_string()))?;
         finite_displacement(&u)?;
         // One entry per tet, in tet id order: Tet4 stress is constant per tet; on a Tet10 mesh it is
         // the stress at the tet's centroid (ADR-0024).
-        let sigma = rumi_fem::element_stress(mesh, &material_tet, &loads, &u)
-            .map_err(|e| failed("element stress", e.to_string()))?;
+        let sigma = match &tet_material {
+            TetMaterials::Isotropic(m) => rumi_fem::element_stress(mesh, m, &loads, &u),
+            TetMaterials::General(m) => rumi_fem::element_stress_general(mesh, m, &loads, &u),
+        }
+        .map_err(|e| failed("element stress", e.to_string()))?;
         let stress = stress_entries(&sigma, &mesh.regions)?;
         // `stress_nodal.json`: the mean, at each node, of its tets' centroid stresses.
         let stress_nodal = if nodal_stress {
@@ -631,16 +799,24 @@ pub fn run_static_on_mesh_opts(
         let export_sigma = if export == ExportDetail::Faces {
             None
         } else {
-            let at_nodes = rumi_fem::stress_at_nodes(mesh, &material_tet, &loads, &u)
-                .map_err(|e| failed("nodal stress", e.to_string()))?;
+            let at_nodes = match &tet_material {
+                TetMaterials::Isotropic(m) => rumi_fem::stress_at_nodes(mesh, m, &loads, &u),
+                TetMaterials::General(m) => rumi_fem::stress_at_nodes_general(mesh, m, &loads, &u),
+            }
+            .map_err(|e| failed("nodal stress", e.to_string()))?;
             Some(at_nodes)
         };
         let peaks = export_sigma.as_ref().map(peak_tensile).transpose()?;
         let supports = if export == ExportDetail::Faces {
             Vec::new()
         } else {
-            let reaction = rumi_fem::reactions_with(mesh, &material_tet, &loads, &extra, &u)
-                .map_err(|e| failed("reactions", e.to_string()))?;
+            let reaction = match &tet_material {
+                TetMaterials::Isotropic(m) => rumi_fem::reactions_with(mesh, m, &loads, &extra, &u),
+                TetMaterials::General(m) => {
+                    rumi_fem::reactions_general(mesh, m, &loads, &extra, &u)
+                }
+            }
+            .map_err(|e| failed("reactions", e.to_string()))?;
             let forces = support_forces(&owned, rollers.len(), mounts.len(), &reaction);
             let finite = |s: &&SupportForce| s.force.iter().any(|c| !c.value().is_finite());
             if let Some(s) = forces.iter().find(finite) {
