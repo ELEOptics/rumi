@@ -120,7 +120,6 @@ fn mode_b(x: &[Xyz; 8], r: [f64; 3]) -> Option<(f64, [[f64; 9]; 6])> {
 /// `f_u` and `f_α` hold the thermal-strain term `∫ Bᵀ D ε_th dV` (ΔT `dt` interpolated, CTE `alpha`) and
 /// the body force `∫ Nᵀ b dV` (`body` interpolated; the modes' shape `1 − ξ_k²` for `f_α`), by the
 /// 2×2×2 rule. `None` when the Jacobian is not positive at a point or `K_αα` is not positive definite.
-#[allow(dead_code)] // the selector lands with #3000
 pub(crate) fn incompatible_element(
     x: &[Xyz; 8],
     dm: &[[f64; 6]; 6],

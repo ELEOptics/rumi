@@ -211,13 +211,16 @@ pub struct Loads<'a> {
     pub body_force: &'a [[BodyForce; 3]],
 }
 
-/// How a Hex8's stiffness is formed. One variant for now (ADR-0059's options struct).
+/// How a Hex8's stiffness is formed (ADR-0059's options struct).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum Hex8 {
     /// Full 2×2×2 Gauss integration of the trilinear element.
     #[default]
     Full,
+    /// The trilinear element plus nine incompatible modes (Taylor, Beresford and Wilson 1976), condensed per
+    /// element (`hex8::incompatible_element`): softer in bending (no shear locking).
+    Incompatible,
 }
 
 /// Options of [`solve_elastic_with`]; `Default` is what [`solve_elastic`] uses.
@@ -269,7 +272,7 @@ pub fn solve_elastic_with(
     fixed: &[(usize, Axis, Length)],
     options: &ElasticOptions,
 ) -> Result<Vec<[Length; 3]>, Error> {
-    let ElasticOptions { hex8: Hex8::Full } = *options;
+    let ElasticOptions { hex8 } = *options;
     let &Loads {
         temperature,
         t_ref,
@@ -372,17 +375,22 @@ pub fn solve_elastic_with(
     }
     for h in &mesh.hexes {
         let m = materials.next().expect("one material per cell");
-        let (ke, fe) = element_quadrature(
-            &h.map(|i| xyz[i]),
-            &d(m.e.value(), m.nu.value()),
-            m.alpha.value(),
-            &h.map(dt_at),
-            &h.map(|i| body_force[i].map(|b| b.value())),
-            &hex8::GAUSS_2X2X2.points,
-            &hex8::GAUSS_2X2X2.weights,
-            hex8::shape,
-            hex8::shape_ref_gradients,
-        )
+        let (x, dm) = (h.map(|i| xyz[i]), d(m.e.value(), m.nu.value()));
+        let (dt, body) = (h.map(dt_at), h.map(|i| body_force[i].map(|b| b.value())));
+        let (ke, fe) = match hex8 {
+            Hex8::Full => element_quadrature(
+                &x,
+                &dm,
+                m.alpha.value(),
+                &dt,
+                &body,
+                &hex8::GAUSS_2X2X2.points,
+                &hex8::GAUSS_2X2X2.weights,
+                hex8::shape,
+                hex8::shape_ref_gradients,
+            ),
+            Hex8::Incompatible => hex8::incompatible_element(&x, &dm, m.alpha.value(), &dt, &body),
+        }
         .ok_or_else(|| singular(h))?;
         elements.push((h.to_vec(), ke, fe));
     }
@@ -1649,5 +1657,51 @@ mod tests {
             &[(Kind::Tets, 70e9), (Kind::Wedges, 10e9)],
             &[(Kind::Hex, 200e9)],
         ]);
+    }
+
+    /// Behaviour: `Hex8::Incompatible` is selectable and differs from `Full`. One slender 1×1×8 mm brick,
+    /// clamped at z = 0, under a transverse body force bends; the trilinear element locks in shear and is
+    /// stiffer, the incompatible-mode element is softer, so its tip moves strictly further.
+    #[test]
+    fn hex_formulation_selector() {
+        let p = |x: f64, y: f64, z: f64| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        let mut mesh = VolumeMesh::default();
+        for z in [0.0, 8.0] {
+            for (x, y) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+                mesh.nodes.push(p(x, y, z));
+            }
+        }
+        mesh.hexes.push([0, 1, 2, 3, 4, 5, 6, 7]);
+        let material = [ElasticMaterial {
+            e: Stress::new(70e9),
+            nu: Ratio::new(0.3),
+            alpha: Cte::new(0.0),
+        }];
+        let t = Temperature::new(293.15);
+        let loads = Loads {
+            temperature: &[t; 8],
+            t_ref: t,
+            body_force: &[[
+                BodyForce::new(1.0e6),
+                BodyForce::new(0.0),
+                BodyForce::new(0.0),
+            ]; 8],
+        };
+        let fixed: Vec<_> = (0..4)
+            .flat_map(|n| [Axis::X, Axis::Y, Axis::Z].map(|a| (n, a, Length::new(0.0))))
+            .collect();
+        let tip = |hex8| {
+            let u = solve_elastic_with(&mesh, &material, &loads, &fixed, &ElasticOptions { hex8 })
+                .expect("solve");
+            u[4..].iter().map(|n| n[0].value()).sum::<f64>() / 4.0
+        };
+        let (full, inc) = (tip(Hex8::Full), tip(Hex8::Incompatible));
+        assert!(full > 0.0, "full tip {full} mm");
+        assert!(inc > full, "incompatible {inc} mm not above full {full} mm");
+        assert_eq!(tip(Hex8::default()), full);
     }
 }

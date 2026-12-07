@@ -39,8 +39,8 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   displacement component (rollers, clamps). Returns u per node in mm. It is `solve_elastic_with` with
   `ElasticOptions::default()`.
 - `solve_elastic_with(mesh, material, loads, fixed, &ElasticOptions)`: the same, with the Hex8 formulation
-  chosen by `ElasticOptions { hex8: Hex8 }` (`Hex8::Full`, 2×2×2 Gauss, the only variant and the default;
-  ADR-0059). Hexes and wedges are isoparametric (`hex8`, `wedge6`): ∫BᵀDB by each kernel's rule, ΔT and
+  chosen by `ElasticOptions { hex8: Hex8 }` (`Hex8::Full`, 2×2×2 Gauss, the default, or `Hex8::Incompatible`, the trilinear element plus nine
+  incompatible modes condensed per element, softer in bending; ADR-0059). Hexes and wedges are isoparametric (`hex8`, `wedge6`): ∫BᵀDB by each kernel's rule, ΔT and
   the body force interpolated from the cell's own nodes and both loads integrated by the same rule. A
   non-positive Jacobian is `Error::Singular` naming the cell's nodes; a hex or wedge corner in `tet_mids`
   is `MidNodeInCell`, one outside the mesh `NodeOutOfRange`. `element_stress` and `nodal_stress` do not
