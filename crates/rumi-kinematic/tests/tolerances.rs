@@ -1,5 +1,5 @@
 //! Test tolerances for rumi-kinematic (`agent_docs/testing/README.md`, Tolerances in tests).
-//! Used by `spacer_growth.rs`, `rolling.rs`, `mount_321.rs`, `seat_tension.rs` and `limits.rs`.
+//! Used by `spacer_growth.rs`, `rolling.rs`, `mount_321.rs`, `seat_tension.rs`, `limits.rs` and `margins.rs`.
 //!
 //! oracle: closed-form the round-off of the closed forms the tests compare with (each constant's comment)
 #![allow(dead_code)]
@@ -21,3 +21,13 @@ pub const ZERO_MM: f64 = 1e-10;
 /// tests produce is 5e-4 rad, its round-off 1e-16 rad; 1e-12 rad is four decades above it and eight
 /// below that rotation.
 pub const ZERO_RAD: f64 = 1e-12;
+
+/// Relative error of a number worked by hand and written in a test to seven significant figures:
+/// half a unit of the seventh figure is 5e-7 at worst (a leading 1), so 1e-6. A mm-for-m slip is a
+/// factor of 1e3 or 1e6, a wrong coefficient a few percent.
+pub const HAND_SEVEN_FIGURES_REL: f64 = 1e-6;
+
+/// Relative difference between Yoder's printed coefficient 0.798 and the Hertz line-contact value
+/// sqrt(2/pi) = 0.797885 it rounds: 1.45e-4. 2e-4 covers it and is far below any other change to the
+/// formula (the sharp-corner diameter, a missing unit factor of 1e3).
+pub const YODER_COEFFICIENT_REL: f64 = 2e-4;

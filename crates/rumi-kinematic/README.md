@@ -36,6 +36,25 @@ ADR-0014). It is a library: no run directory and no tool yet.
 - Limits: first order (small motions on nominal geometry), no friction, rigid parts; reactions of
   redundant contacts are the even share (least length), not the elastic one.
 
+`margins` (pure functions; each documents its equation and source; lengths in mm, areas in mm², stresses
+in Pa, forces in N, SI inside):
+
+- `shrink_fit(Disc, Ring, change) -> ShrinkFit`: Lamé's fit of a solid disc in a ring after a temperature
+  change (Timoshenko and Goodier; Roark): the interference or the clearance left, the contact pressure,
+  the disc's stress and the ring's hoop stress at its bore.
+- `seat_contact_stress(SeatContact) -> SeatStress`: Yoder's contact stress at a ring seat (ch. 13; Hertz's
+  line contact) for a `SeatEdge::Sharp` (`SHARP_CORNER_RADIUS`, 0.05 mm), `Toroid { radius }` or `Tangent`
+  edge on a convex or concave surface, and the tensile stress beside it.
+- `preload_rate(&[ClampedElement], Wall) -> PreloadRate` and `preload_rate_single(..)`: Yoder's `K3`
+  (ch. 14), by compliances and in the single-element form; `preload_at(P0, rate, change) -> PreloadState`
+  says whether the preload is kept and at what temperature change it is lost.
+- `bond_stress(area, normal, shear) -> BondStress` (average stress) and `bond_thermal_shear(BondLayer,
+  alpha_a, alpha_b, change) -> Stress` (the rigid-adherend upper bound; no shear-lag reduction).
+- `margin(allowable, stress) -> Ratio`: `allowable / stress - 1`; a stress not above zero is an error.
+
+Yoder's equations are written from their published form with no file held and cited by chapter: check
+them against the book (the rustdoc of each function lists the equation).
+
 ## Test
 
 `cargo test -p rumi-kinematic`. Every tolerance is in `tests/tolerances.rs`; the solve's one floor is
@@ -48,5 +67,7 @@ ADR-0014). It is a library: no run directory and no tool yet.
 - `tests/mount_321.rs` (property): six 3-2-1 layouts leave no free motion; any five contacts leave one.
 - `tests/seat_tension.rs` (property): a seat carries `P - W` and is reported in tension when `W > P`.
 - `tests/limits.rs`: an interference's depth, a part pushed aside by a wall, and the refusals.
+- `tests/margins.rs` (closed-form): the shrink fit against Lamé's displacements, the seat stress against
+  Hertz's line contact written in SI, `K3` and the bond stresses by hand arithmetic, the margin.
 - `tests/boundary.rs` (spec): `[dependencies]` is `rumi-core` only and no public name is an optics word.
 - `src/linalg.rs` unit tests: the dense routines on systems solved by hand.
