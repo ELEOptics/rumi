@@ -52,6 +52,14 @@ boundary face by name with its `nodes`, `xyz_mm` and `u_mm` (or `T_K`), in the S
 `upstream` ids are those of the recording; a later build gives other ids and the same fields.
 `mirror_fixture.rs` runs the requests again and compares the fields.
 
+`export/pads.stress.json` is the `pads` case again with `"export": "stress"` added to both requests (roadmap row
+`export-fields`, ADR-0062; recorded the same day at the commit that added it): each face also carries its
+`region`, `T_K` and `sigma_Pa`, the region `mirror` its `peak_tensile_Pa` and `peak_tensile_node`, and
+`reactions` the force on each of the six mounts: the three pads carry 2.260, 2.263 and 2.256 N along z, which
+sum to the mirror's weight ρ g π a² h = 6.780 N (`crates/rumi-cli/tests/export_fixture.rs`). A version 1 reader
+reads it as it reads `pads.json`. A region's full fields (`"export": "regions"`) are 8 MB for this mesh, so
+that form's recorded example is the small bar of `fixtures/bar/`.
+
 The comparison expects the same node ids as the recording. Gmsh's determinism is measured on macOS only (roadmap
 row AM), so on another platform the replay test may fail on node ids while the closed-form test still holds.
 

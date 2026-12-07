@@ -244,6 +244,12 @@ Eight geometry-only AP203 files of the NIST MBE PMI test cases (ADR-0034), each 
 | -- | -- | -- | -- |
 | `nist_ctc_01_asme1_rd.stp`, `nist_ctc_03_asme1_rc.stp`, `nist_ctc_05_asme1_rd.stp`, `nist_ftc_06_asme1_rd.stp`, `nist_ftc_07_asme1_rd.stp`, `nist_ftc_09_asme1_rd.stp`, `nist_ftc_10_asme1_rb.stp`, `nist_ftc_11_asme1_rb.stp` (2,034,597 bytes together) | NIST's CTC and FTC test parts, geometry only | `NIST-PMI-STEP-Files.zip` from https://www.nist.gov/document/nist-pmi-step-files, 13,976,599 bytes, sha256 `8fa78429e6d8d9b0d7681d223b6aa9ec98c3772185c55b1a0e3679b21c181911` (downloaded 2026-10-30) | Published for use without any restrictions. Acknowledgement (the archive's `README.txt`): "The STEP AP203 and AP242 files were generated from the CTC and FTC CAD models used in the NIST MBE PMI Validation and Conformance Testing project." Not reference-quality STEP: NIST says they may carry syntax errors. |
 
+## `bar/`
+
+The constrained bar with `"export": "regions"`: requests and recorded exports carrying a region's nodes, cells,
+fields, peak tensile stress and the supports' reactions (roadmap row `export-fields`, ADR-0062). Layout and
+closed forms in [`bar/README.md`](bar/README.md).
+
 ## `mirror/`
 
 The flat mirror of the STOP chain's first run (roadmap row `mirror-under-load`, ADR-0060): the scripted part, the

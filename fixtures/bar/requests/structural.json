@@ -1,0 +1,11 @@
+{
+  "t_ref_k": 293.15,
+  "materials": {"gmsh:1": {"e_pa": 69000000000.0, "nu": 0.33, "alpha_per_k": 2.3e-5}},
+  "rollers": [
+    {"axis": "z", "at_mm": 0.0, "fix": "z"},
+    {"axis": "z", "at_mm": 100.0, "fix": "z"},
+    {"axis": "x", "at_mm": 0.0, "fix": "x"},
+    {"axis": "y", "at_mm": 0.0, "fix": "y"}
+  ],
+  "export": "regions"
+}

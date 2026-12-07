@@ -2,8 +2,8 @@
 //! Shared by several test targets (`tests/o2_free_expansion.rs`, `tests/o4_gravity_column.rs`,
 //! `tests/bimaterial_column.rs`, `tests/bimaterial_stress.rs`, `tests/kinematic_mount.rs`,
 //! `tests/face_mounts.rs`, `tests/nodal_stress.rs`, `tests/triplet_run.rs`, `tests/cantilever.rs`,
-//! `tests/constrained_bar.rs`, `tests/mirror_under_load.rs`) and, by `#[path]`, by
-//! `crates/rumi-cli/tests/mirror_fixture.rs`; each uses a subset.
+//! `tests/constrained_bar.rs`, `tests/mirror_under_load.rs`, `tests/export_fields.rs`) and, by `#[path]`, by
+//! `crates/rumi-cli/tests/mirror_fixture.rs` and `crates/rumi-cli/tests/export_fixture.rs`; each uses a subset.
 #![allow(dead_code)]
 
 /// Nodal displacement error, in mm. A Tet4 solve reproduces the linear free-expansion field exactly
@@ -100,3 +100,12 @@ pub const MIRROR_BOW_STRESS_REL: f64 = 2e-2;
 /// `f64` (`11-quirks.md`, 2026-12-01: one unit in the last place). 1e-6 is far above both and far below any
 /// change of load, mount, material or mesh size, each of which moves u by 1e-3 or more.
 pub const MIRROR_REPLAY_REL: f64 = 1e-6;
+
+/// The sum of the three pads' reactions along z against the mirror's weight ρ g π a² h, relative to the
+/// weight (R13, row `export-fields`: `fixtures/mirror/export/pads.stress.json`, 10 mm Tet10). The consistent
+/// load makes the reactions balance the body force over the mesh's volume to round-off, so what remains is
+/// the mesh's volume against the cylinder's: a rim of straight 10 mm chords on a = 100 mm would lose
+/// 1 − sin(0.1)/0.1 = 1.7e-3 of the area, and the Tet10 rim, its mid-edge nodes on the cylinder, loses far
+/// less. 2e-3 holds the straight-sided case; a pad that carried a third too much, a sign or a mm/m slip is
+/// off by 0.3 or more. Set before the first run.
+pub const MIRROR_WEIGHT_REL: f64 = 2e-3;
