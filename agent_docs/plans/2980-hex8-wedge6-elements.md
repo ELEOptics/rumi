@@ -133,6 +133,7 @@ Demo: `cargo test -p rumi-fem --test hex_bending -- --nocapture` prints the tip 
 | #3042 | CR #3041: rumi-fem README's Test section names `tests/hex_bending.rs` (O4, its demo), the three incompatible-mode `hex8::tests` and `hex_formulation_selector`; the API text qualifies ∫BᵀDB and `Singular` for `Incompatible` (review M4 r1 finding 1) | forced (CLAUDE.md: update a crate's README in the item that changes it) | `crates/rumi-fem/README.md` | none (doc only) | #3001 |
 | #3043 | Incompatible-mode `Singular` names its cause: a K_αα not positive definite, or a non-positive centroid Jacobian, not "non-positive Jacobian at a quadrature point" (review M4 r1 finding 2) | a reason from the kernel because only it knows which check failed; considered a second generic `Singular` text in the caller, which still cannot tell the two apart | `crates/rumi-fem/src/hex8.rs`, `crates/rumi-fem/src/elastic.rs` | `elastic::tests` (ν > 0.5 one-hex `Incompatible`) | #3001 |
 | #3044 | The centroid Jacobian once per incompatible hex, passed to `mode_b` with the point's `det` (review M4 r1 finding 3) | pass the per-element values in because they are constant per element; considered caching inside `mode_b`, which hides state in a pure function | `crates/rumi-fem/src/hex8.rs` | `hex8::tests` | #3043 |
+| #3046 | `solve_elastic_with`'s rustdoc names the `Hex8::Incompatible` `Singular` causes (centroid Jacobian, `K_αα` not positive definite); `NON_POSITIVE_QUADRATURE`'s doc covers every hex and wedge kernel (review M4 r2 findings 1 and 2) | doc text only, because the behaviour landed in #3043; considered moving the constant to `elastic.rs`, which changes code for a doc fix | `crates/rumi-fem/src/elastic.rs`, `crates/rumi-fem/src/hex8.rs` | none (doc only) | #3044 |
 
 ## Risks and spikes
 
@@ -181,3 +182,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-07 headless: backlog #3043 into M4 (row: milestone acceptance within the plan).
 - 2026-12-07 headless: backlog #3044 into M4 (row: milestone acceptance within the plan).
 - 2026-12-07 headless: review M4 round 1 finding 4 (#3045): O4's "dT/dy" corrected to "dT/dx" in this file, the plan text the orchestrator owns (row: milestone acceptance within the plan).
+- 2026-12-07 headless: backlog #3046 into M4, review M4 round 2 findings 1 and 2 in one doc item (row: milestone acceptance within the plan).
