@@ -23,9 +23,9 @@ mod tolerances;
 
 pub use assemble::{solve_conduction, solve_conduction_with};
 pub use elastic::{
-    ElasticMaterial, ElasticOptions, Hex8, Loads, element_stress, solve_elastic, solve_elastic_with,
+    ElasticMaterial, ElasticOptions, Hex8, Loads, solve_elastic, solve_elastic_with,
 };
-pub use stress::{NodalStress, nodal_stress, principal_stresses, von_mises};
+pub use stress::{NodalStress, element_stress, nodal_stress, principal_stresses, von_mises};
 
 /// A steady conduction solution.
 #[derive(Debug, Clone, PartialEq)]
@@ -79,6 +79,11 @@ pub enum Error {
         /// The mid-edge node.
         node: usize,
     },
+    /// The operation is not built for this input yet (a typed refusal, never a placeholder result).
+    NotImplemented {
+        /// What is missing and where it comes (row AX for hex and wedge stress).
+        what: &'static str,
+    },
     /// The free system is not symmetric positive definite: a connected part of the mesh is not held (no
     /// fixed temperature and no convective face, or displacement components that leave a rigid-body
     /// motion free), a free node is in no cell, or a cell is degenerate.
@@ -108,6 +113,7 @@ impl std::fmt::Display for Error {
                 f,
                 "node {node} is a Tet10 mid-edge node (tet_mids) and a hex or wedge uses it as a corner"
             ),
+            Error::NotImplemented { what } => write!(f, "not implemented: {what}"),
             Error::Singular { detail } => write!(
                 f,
                 "system is singular ({detail}); fix a temperature or add a convective face \

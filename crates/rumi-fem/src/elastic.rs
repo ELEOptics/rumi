@@ -188,7 +188,7 @@ pub struct ElasticMaterial {
 /// The loads of [`solve_elastic`]: the thermal strain `alpha (T - t_ref)` from the nodal `temperature`
 /// and the nodal `body_force`, both indexed like `mesh.nodes`.
 ///
-/// One struct, not separate arguments, because [`element_stress`] takes the same `Loads` as the solve: the
+/// One struct, not separate arguments, because [`crate::element_stress`] takes the same `Loads` as the solve: the
 /// thermal strain it subtracts is then the one the solve loaded with, and cannot drift from it (#113).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Loads<'a> {
