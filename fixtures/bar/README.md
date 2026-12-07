@@ -30,7 +30,7 @@ from the committed export:
 | `export/thermal.regions.json` | the thermal run's `export.json`: per face `T_K` and `region`; the region's `nodes` (481, mid-edge nodes included), `xyz_mm`, `cells` (`tet10`, 218 cells) and `T_K` |
 | `export/structural.regions.json` | the structural run's `export.json`: per face `u_mm`, `T_K`, `region` and `sigma_Pa`; the region's `nodes`, `xyz_mm`, `cells`, `T_K`, `u_mm`, `sigma_Pa`, `peak_tensile_Pa`, `peak_tensile_node`; and `reactions` |
 
-Recorded on 2026-12-07 (rumi at the commit that added this file, Gmsh 4.15.2, macOS arm64), from the repository
+Recorded on 2026-12-07 (rumi at the commit that last changed the export files, Gmsh 4.15.2, macOS arm64), from the repository
 root with Gmsh on `PATH`:
 
 ```sh

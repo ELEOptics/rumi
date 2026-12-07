@@ -23,10 +23,10 @@
       "type": "string"
     },
     "reactions": {
-      "description": "The force each mount carries; structural runs. Absent from a plain version 1 file.",
+      "description": "The force each roller and each mount of the request applies to the body; structural runs. Absent from a plain version 1 file.",
       "type": "array",
       "items": {
-        "$ref": "#/definitions/MountReaction"
+        "$ref": "#/definitions/SupportReaction"
       }
     },
     "regions": {
@@ -65,7 +65,7 @@
       ],
       "properties": {
         "T_K": {
-          "description": "Each node's temperature in K; thermal runs only.",
+          "description": "Each node's temperature in K: a thermal run's result, or the temperature a structural run read (structural runs write it from `stress` up).",
           "type": [
             "array",
             "null"
@@ -85,7 +85,7 @@
           }
         },
         "region": {
-          "description": "The region whose elements the face bounds (a key of `regions`).",
+          "description": "The region whose elements the face bounds (a key of `regions`). Absent when the face's triangles bound elements of more than one region (a tag on a bonded interface), and `sigma_Pa` with it.",
           "type": [
             "string",
             "null"
@@ -135,41 +135,6 @@
             "maxItems": 3,
             "minItems": 3
           }
-        }
-      }
-    },
-    "MountReaction": {
-      "description": "The force one roller or mount of the request applies to the body, summed over the displacement components it holds. A component two supports hold belongs to the first (rollers, then mounts, each in request order).",
-      "type": "object",
-      "required": [
-        "force_N",
-        "index",
-        "kind"
-      ],
-      "properties": {
-        "force_N": {
-          "description": "The force it applies to the body, `[x, y, z]` in N, in `frame`.",
-          "type": "array",
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "maxItems": 3,
-          "minItems": 3
-        },
-        "index": {
-          "description": "Its index in that list.",
-          "type": "integer",
-          "format": "uint64",
-          "minimum": 0.0
-        },
-        "kind": {
-          "description": "The request's list the support is in: `roller` or `mount`.",
-          "allOf": [
-            {
-              "$ref": "#/definitions/SupportKind"
-            }
-          ]
         }
       }
     },
@@ -303,6 +268,41 @@
           ]
         }
       ]
+    },
+    "SupportReaction": {
+      "description": "The force one roller or mount of the request applies to the body, summed over the displacement components it holds. A component two supports hold belongs to the first (rollers, then mounts, each in request order).",
+      "type": "object",
+      "required": [
+        "force_N",
+        "index",
+        "kind"
+      ],
+      "properties": {
+        "force_N": {
+          "description": "The force it applies to the body, `[x, y, z]` in N, in `frame`.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "index": {
+          "description": "Its index in that list.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "kind": {
+          "description": "The request's list the support is in: `roller` or `mount`.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SupportKind"
+            }
+          ]
+        }
+      }
     }
   }
 }

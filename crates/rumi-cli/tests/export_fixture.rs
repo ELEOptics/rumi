@@ -291,13 +291,40 @@ fn assert_same(path: &str, fresh: &Value, kept: &Value, skip: &[&str]) {
     }
 }
 
+/// The two exports' `reactions`, support for support: the same kinds and indices, and each force component
+/// within `MIRROR_REPLAY_REL` of the largest force in the committed file (a component that is zero in the
+/// closed form is round-off, so it is held against the forces that are not).
+fn assert_same_reactions(label: &str, fresh: &Value, kept: &Value) {
+    let list = |v: &Value| -> Vec<Value> { v["reactions"].as_array().expect("reactions").clone() };
+    let (a, b) = (list(fresh), list(kept));
+    assert_eq!(a.len(), b.len(), "{label}: reactions");
+    let scale = b
+        .iter()
+        .flat_map(|r| numbers(&r["force_N"]))
+        .fold(0.0_f64, |m, v| m.max(v.abs()));
+    for (i, (a, b)) in a.iter().zip(&b).enumerate() {
+        assert_eq!(a["kind"], b["kind"], "{label}: reaction {i}");
+        assert_eq!(a["index"], b["index"], "{label}: reaction {i}");
+        for (c, (a, b)) in numbers(&a["force_N"])
+            .iter()
+            .zip(numbers(&b["force_N"]))
+            .enumerate()
+        {
+            assert!(
+                (a - b).abs() <= MIRROR_REPLAY_REL * scale,
+                "{label}: reaction {i} component {c}: {a} N against {b} N"
+            );
+        }
+    }
+}
+
 #[test]
 fn committed_requests_give_the_committed_exports() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("export_fixture_runs");
     let _ = std::fs::remove_dir_all(&runs);
     let fixtures = root().join("fixtures");
-    // The ids are the recording's; the bar's peak is round-off and its node arbitrary; a force that is
-    // zero in the closed form is round-off, compared below against the forces that are not.
+    // The ids are the recording's; the bar's peak is round-off and its node arbitrary; the reactions are
+    // compared by `assert_same_reactions`.
     let ids = ["run", "upstream"];
 
     // The bar, as recorded.
@@ -315,10 +342,13 @@ fn committed_requests_give_the_committed_exports() {
         &fixture("bar/export/thermal.regions.json"),
         &ids,
     );
+    let fresh = read_json(&runs.join(&structural).join("export.json"));
+    let kept = fixture("bar/export/structural.regions.json");
+    assert_same_reactions("bar structural", &fresh, &kept);
     assert_same(
         "bar structural",
-        &read_json(&runs.join(&structural).join("export.json")),
-        &fixture("bar/export/structural.regions.json"),
+        &fresh,
+        &kept,
         &[
             "run",
             "upstream",
@@ -345,19 +375,6 @@ fn committed_requests_give_the_committed_exports() {
         &kept,
         &["run", "upstream", "reactions"],
     );
-    // The reactions, each component against the largest force in the file (a pad's share of the weight).
-    let forces = |v: &Value| -> Vec<f64> {
-        let list = v["reactions"].as_array().expect("reactions");
-        list.iter().flat_map(|r| numbers(&r["force_N"])).collect()
-    };
-    let (a, b) = (forces(&fresh), forces(&kept));
-    assert_eq!(a.len(), b.len());
-    let scale = b.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
-    for (i, (a, b)) in a.iter().zip(&b).enumerate() {
-        assert!(
-            (a - b).abs() <= MIRROR_REPLAY_REL * scale,
-            "mirror reaction component {i}: {a} against {b}"
-        );
-    }
+    assert_same_reactions("mirror pads", &fresh, &kept);
     println!("mirror: run {structural} gives the committed stress export");
 }

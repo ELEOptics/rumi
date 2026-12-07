@@ -46,8 +46,9 @@ reads the request from stdin.
 Over MCP the `mesh` and `inspect` results also carry `hit` (true when the run was reused).
 
 `export` says how much the run's `export.json` carries (ADR-0062): `faces` (default) is each face's nodes,
-coordinates and `T_K` or `u_mm`; `stress` adds each face's `region`, and on a structural run `sigma_Pa` at the
-face's nodes and `peak_tensile_Pa` per region; `regions` adds each region's `nodes`, `xyz_mm`, `cells` and fields.
+coordinates and `T_K` or `u_mm`; `stress` adds each face's `region`, and on a structural run `T_K` and `sigma_Pa`
+at the face's nodes, `peak_tensile_Pa` and `peak_tensile_node` per region, and `reactions` (the force each roller
+and mount applies to the body, N); `regions` adds each region's `nodes`, `xyz_mm`, `cells` and fields.
 
 Unknown request fields are refused (`invalid_request`). `fixed` holds every boundary face in the plane
 `axis = at_mm` at `t_k`. `rollers` zero the `fix` component of displacement on the plane `axis = at_mm`.

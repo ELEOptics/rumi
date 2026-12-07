@@ -53,7 +53,7 @@ boundary face by name with its `nodes`, `xyz_mm` and `u_mm` (or `T_K`), in the S
 `mirror_fixture.rs` runs the requests again and compares the fields.
 
 `export/pads.stress.json` is the `pads` case again with `"export": "stress"` added to both requests (roadmap row
-`export-fields`, ADR-0062; recorded the same day at the commit that added it): each face also carries its
+`export-fields`, ADR-0062; recorded the same day at the commit that last changed it): each face also carries its
 `region`, `T_K` and `sigma_Pa`, the region `mirror` its `peak_tensile_Pa` and `peak_tensile_node`, and
 `reactions` the force on each of the six mounts: the three pads carry 2.260, 2.263 and 2.256 N along z, which
 sum to the mirror's weight ρ g π a² h = 6.780 N (`crates/rumi-cli/tests/export_fixture.rs`). A version 1 reader

@@ -57,7 +57,7 @@ fn tag_nodes(mesh: &VolumeMesh) -> BTreeMap<&str, BTreeSet<usize>> {
 
 /// The displacement constraints `rollers` and `mounts` eliminate on `mesh`, as `(node, axis, u)` in mm,
 /// rollers first (every node of every face tag in `plane`, mid-edge nodes of a Tet10 mesh included, with
-/// `u` zero), then mounts in order, each component once (`mount::resolve`). This is the list
+/// `u` zero), then mounts in order, each component once (`mount::resolve_owned`). This is the list
 /// [`run_static_with`] solves with. A roller plane with no face is `Error::Failed` (`face selection`);
 /// a bad or conflicting mount is `Error::Failed` (`mount`), as [`run_static_with`] lists.
 pub fn constraints(
@@ -181,7 +181,7 @@ pub fn run_static(
 }
 
 /// [`run_static`] with mounts (ADR-0019): `input.rollers` and `input.mounts` become displacement
-/// constraints (rollers first, then mounts in order; `mount::resolve`), then the run solves and writes as
+/// constraints (rollers first, then mounts in order; `mount::resolve_owned`), then the run solves and writes as
 /// [`run_static`] does. A mount naming no face tag (the error lists the known ones), a face mount whose tag
 /// has no node (the error names the mount), a point mount on no mesh node within
 /// `rumi_core::tolerance::COINCIDENT`, a point mount with a non-finite coordinate (the error names the
@@ -740,5 +740,61 @@ mod tests {
                     && detail.contains("for no region of the mesh: glas")),
             "{r:?}"
         );
+    }
+
+    #[test]
+    fn a_component_two_supports_hold_is_the_first_ones() {
+        // oracle: spec ADR-0062 (Consequences) and ADR-0019: a component a roller and a mount both hold
+        // counts for the roller, so a face mount on the roller's own plane and axis carries nothing and the
+        // roller carries the sum of the reactions there; the mount's other component is its own.
+        let p = |x, y, z| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        let mesh = VolumeMesh {
+            nodes: vec![
+                p(0.0, 0.0, 0.0),
+                p(1.0, 0.0, 0.0),
+                p(0.0, 1.0, 0.0),
+                p(0.0, 0.0, 1.0),
+            ],
+            tets: vec![[0, 1, 2, 3]],
+            regions: vec!["metal".into()],
+            boundary: BTreeMap::from([("bottom".to_string(), vec![[0, 1, 2]])]),
+            ..Default::default()
+        };
+        let roller = FacePlane {
+            axis: Axis::Z,
+            at: Length::new(0.0),
+        };
+        let zero = Some(Length::new(0.0));
+        let mounts = [Mount::Face {
+            name: "bottom".into(),
+            u: [zero, None, zero],
+        }];
+        let owned = owned_constraints(&mesh, &[(roller, Axis::Z)], &mounts).unwrap();
+        // Reactions in N at nodes 0 to 3: sums a binary float holds exactly.
+        let n = |x, y, z| [Force::new(x), Force::new(y), Force::new(z)];
+        let reaction = [
+            n(1.0, 8.0, 0.5),
+            n(2.0, 8.0, 0.25),
+            n(4.0, 8.0, 0.125),
+            n(64.0, 8.0, 32.0),
+        ];
+        let got = support_forces(&owned, 1, 1, &reaction);
+        let want = vec![
+            SupportForce {
+                kind: SupportKind::Roller,
+                index: 0,
+                force: n(0.0, 0.0, 0.875),
+            },
+            SupportForce {
+                kind: SupportKind::Mount,
+                index: 0,
+                force: n(7.0, 0.0, 0.0),
+            },
+        ];
+        assert_eq!(got, want);
     }
 }

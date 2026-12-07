@@ -419,3 +419,154 @@ fn a_recorded_export_with_the_optional_keys_reads_with_both_readers() {
         assert_eq!(again, read, "{name}");
     }
 }
+
+/// A value in [0, 1) with a full 53-bit mantissa from a counter (the LCG of [`Values`]): almost every one
+/// has a 16 or 17 digit decimal form, the kind a JSON parse may not give back exactly.
+fn long(state: &mut u64) -> f64 {
+    *state = state
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
+    (*state >> 11) as f64 / (1u64 << 53) as f64
+}
+
+#[test]
+fn every_number_is_written_from_the_value_given() {
+    // oracle: property a face and a region of one file give the same text for the same node, and that text
+    // is the shortest decimal form of the value given (what `serde_json` writes for an `f64`), for values
+    // with long decimal forms: nothing between the caller's value and the file may round it.
+    let mut state = 7u64;
+    let mut mesh = two_region_mesh(true);
+    for node in &mut mesh.nodes {
+        *node = p(
+            10.0 * long(&mut state),
+            10.0 * long(&mut state),
+            10.0 * long(&mut state),
+        );
+    }
+    let n = mesh.nodes.len();
+    let t: Vec<Temperature> = (0..n)
+        .map(|_| Temperature::new(250.0 + 100.0 * long(&mut state)))
+        .collect();
+    let u: Vec<[Length; 3]> = (0..n)
+        .map(|_| [(); 3].map(|_| Length::new(1e-3 * (long(&mut state) - 0.5))))
+        .collect();
+    let mut stress: BTreeMap<String, Vec<(usize, [Stress; 6])>> = BTreeMap::new();
+    for (k, region) in mesh.regions.iter().enumerate() {
+        let mut nodes: Vec<usize> = mesh.tets[k]
+            .iter()
+            .chain(&mesh.tet_mids[k])
+            .copied()
+            .collect();
+        nodes.sort_unstable();
+        let list = nodes
+            .into_iter()
+            .map(|node| {
+                (
+                    node,
+                    [(); 6].map(|_| Stress::new(1e7 * (long(&mut state) - 0.5))),
+                )
+            })
+            .collect();
+        stress.insert(region.clone(), list);
+    }
+    let fields = ExportFields {
+        temperature: Some(&t),
+        displacement: Some(&u),
+        stress: Some(&stress),
+        peak_tensile: None,
+        reactions: &[],
+        detail: ExportDetail::Regions,
+    };
+    let text = write_export_fields(&mesh, "run-b", &["run-a"], &fields);
+    // The text without its white space: each array is then `serde_json::to_string`'s form of its values.
+    let squeezed: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut checked = 0;
+    let mut check = |owner: &str, nodes: &[usize], region: &str| {
+        let xyz: Vec<[f64; 3]> = nodes
+            .iter()
+            .map(|&i| {
+                let q = mesh.nodes[i];
+                [q.x.value(), q.y.value(), q.z.value()]
+            })
+            .collect();
+        let t_k: Vec<f64> = nodes.iter().map(|&i| t[i].value()).collect();
+        let u_mm: Vec<[f64; 3]> = nodes.iter().map(|&i| u[i].map(|c| c.value())).collect();
+        let sigma: Vec<[f64; 6]> = nodes
+            .iter()
+            .map(|&i| {
+                let list = &stress[region];
+                let at = list.binary_search_by_key(&i, |(node, _)| *node).unwrap();
+                list[at].1.map(|c| c.value())
+            })
+            .collect();
+        for (key, want) in [
+            ("xyz_mm", json(&xyz)),
+            ("T_K", json(&t_k)),
+            ("u_mm", json(&u_mm)),
+            ("sigma_Pa", json(&sigma)),
+        ] {
+            let needle = format!("\"{key}\":{want}");
+            assert!(
+                squeezed.contains(&needle),
+                "{owner}: {key} is not written from the values given"
+            );
+            checked += 1;
+        }
+    };
+    for (tag, tris) in &mesh.boundary {
+        let mut nodes: Vec<usize> = tris.iter().flatten().copied().collect();
+        nodes.sort_unstable();
+        nodes.dedup();
+        let region = if tag == "opt:0" { "glass" } else { "metal" };
+        check(tag, &nodes, region);
+    }
+    for (k, region) in mesh.regions.iter().enumerate() {
+        let mut nodes: Vec<usize> = mesh.tets[k]
+            .iter()
+            .chain(&mesh.tet_mids[k])
+            .copied()
+            .collect();
+        nodes.sort_unstable();
+        check(region, &nodes, region);
+    }
+    assert_eq!(checked, 16, "two faces and two regions, four fields each");
+}
+
+/// `serde_json`'s compact text of `v`: for an `f64`, its shortest decimal form.
+fn json<T: serde::Serialize>(v: &T) -> String {
+    serde_json::to_string(v).expect("numbers serialise")
+}
+
+#[test]
+fn a_tag_across_two_regions_names_no_region() {
+    // oracle: spec ADR-0062: a face's `region` is the region whose elements it bounds; a tag whose triangles
+    // bound elements of two regions has none, and no `sigma_Pa` (a region's stress is that region's), while
+    // a tag inside one region keeps both.
+    let mut mesh = two_region_mesh(false);
+    // `mixed`: one triangle of the glass tet (0, 1, 3) and one of the metal tet (1, 3, 4).
+    mesh.boundary
+        .insert("mixed".to_string(), vec![[0, 1, 3], [1, 3, 4]]);
+    let mut values = Values(3);
+    let stress = stress_of(&mesh, &mut values);
+    let fields = ExportFields {
+        temperature: None,
+        displacement: None,
+        stress: Some(&stress),
+        peak_tensile: None,
+        reactions: &[],
+        detail: ExportDetail::Stress,
+    };
+    let text = write_export_fields(&mesh, "run-b", &[], &fields);
+    let full: FullExport = serde_json::from_str(&text).unwrap();
+    let mixed = &full.faces["mixed"];
+    assert_eq!(mixed.region, None);
+    assert_eq!(mixed.sigma_pa, None);
+    assert_eq!(mixed.nodes, [0, 1, 3, 4]);
+    let glass = &full.faces["opt:0"];
+    assert_eq!(glass.region.as_deref(), Some("glass"));
+    assert_eq!(glass.sigma_pa.as_ref().map(Vec::len), Some(3));
+    // `gmsh:7`'s two triangles are both the metal tet's.
+    let metal = &full.faces["gmsh:7"];
+    assert_eq!(metal.region.as_deref(), Some("metal"));
+    assert_eq!(metal.sigma_pa.as_ref().map(Vec::len), Some(4));
+}

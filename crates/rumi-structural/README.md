@@ -70,7 +70,7 @@ let run = run_static_with(
   `Faces`; a non-finite nodal stress is `Error::Failed`, `nodal stress`.
 - `constraints(&VolumeMesh, rollers, mounts) -> Result<Vec<(usize, Axis, Length)>, Error>`: the eliminated
   `(node, axis, u_mm)` list `run_static_with` solves with (rollers first, u zero, then mounts in order, each
-  component once; wraps `mount::resolve`), with the same `Error::Failed` cases (`face selection` for a roller
+  component once; wraps `mount::resolve_owned`), with the same `Error::Failed` cases (`face selection` for a roller
   plane with no face, `mount` for a bad or conflicting mount). A cross-check (`rumi-ccx`) writes these
   nodes and components instead of re-deriving them.
 - `ElasticMaterial`: re-export of `rumi_fem::ElasticMaterial` (`e`, `nu`, `alpha`).

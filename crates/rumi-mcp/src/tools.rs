@@ -87,7 +87,7 @@ enum ExportDto {
     /// ADR-0018's version 1: each face's nodes, coordinates and `T_K` or `u_mm`.
     #[default]
     Faces,
-    /// Also each face's `region`; a structural run adds `T_K` and `sigma_Pa` at each face's nodes and each region's `peak_tensile_Pa`.
+    /// Also each face's `region`; a structural run adds `T_K` and `sigma_Pa` at each face's nodes, each region's `peak_tensile_Pa` and `peak_tensile_node`, and `reactions`, the force in N each roller and mount applies to the body.
     Stress,
     /// Also each region's `nodes`, `xyz_mm`, `cells` and its fields at those nodes.
     Regions,

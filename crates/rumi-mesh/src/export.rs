@@ -78,6 +78,20 @@ pub fn write_export(
     temperature: Option<&[Temperature]>,
     displacement: Option<&[[Length; 3]]>,
 ) -> String {
+    let export = build_export(mesh, run, upstream, temperature, displacement);
+    // Plain structs, string keys and numbers: serialising cannot fail.
+    serde_json::to_string_pretty(&export).expect("FieldExport serialises")
+}
+
+/// The version 1 export as a value: what [`write_export`] serialises and [`write_export_fields`] extends,
+/// so both write each face's numbers from the same `f64`s. Panics as [`write_export`] does.
+fn build_export(
+    mesh: &VolumeMesh,
+    run: &str,
+    upstream: &[&str],
+    temperature: Option<&[Temperature]>,
+    displacement: Option<&[[Length; 3]]>,
+) -> FieldExport {
     let n = mesh.nodes.len();
     if let Some(t) = temperature {
         assert_eq!(t.len(), n, "one temperature per node");
@@ -115,15 +129,13 @@ pub fn write_export(
             (tag.clone(), field)
         })
         .collect();
-    let export = FieldExport {
+    FieldExport {
         version: 1,
         run: run.to_string(),
         upstream: upstream.iter().map(|s| s.to_string()).collect(),
         frame: "step".to_string(),
         faces,
-    };
-    // Plain structs, string keys and numbers: serialising cannot fail.
-    serde_json::to_string_pretty(&export).expect("FieldExport serialises")
+    }
 }
 
 /// What a run adds to the version 1 export (ADR-0062). Every addition is a new optional key: a version 1
@@ -133,8 +145,9 @@ pub enum ExportDetail {
     /// ADR-0018's version 1 and nothing else: the text [`write_export`] writes.
     #[default]
     Faces,
-    /// Also each face's `region` and, for a structural run, `sigma_Pa` at its nodes and each region's
-    /// `peak_tensile_Pa`.
+    /// Also each face's `region` and, for a structural run, `T_K` (the temperature the run read) and
+    /// `sigma_Pa` at its nodes, each region's `peak_tensile_Pa` and `peak_tensile_node`, and the
+    /// `reactions`: the force each roller and mount applies to the body.
     Stress,
     /// Also each region's `nodes`, `xyz_mm`, `cells` and its fields at those nodes.
     Regions,
@@ -204,9 +217,10 @@ pub struct FullExport {
     /// Each region name to its summary and, on request, its fields. Absent from a plain version 1 file.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub regions: BTreeMap<String, RegionField>,
-    /// The force each mount carries; structural runs. Absent from a plain version 1 file.
+    /// The force each roller and each mount of the request applies to the body; structural runs. Absent
+    /// from a plain version 1 file.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reactions: Vec<MountReaction>,
+    pub reactions: Vec<SupportReaction>,
 }
 
 /// [`FaceField`] with ADR-0062's optional keys.
@@ -216,13 +230,15 @@ pub struct FullFace {
     pub nodes: Vec<u64>,
     /// Each node's coordinates in mm, in `frame`.
     pub xyz_mm: Vec<[f64; 3]>,
-    /// Each node's temperature in K; thermal runs only.
+    /// Each node's temperature in K: a thermal run's result, or the temperature a structural run read
+    /// (structural runs write it from `stress` up).
     #[serde(rename = "T_K", default, skip_serializing_if = "Option::is_none")]
     pub t_k: Option<Vec<f64>>,
     /// Each node's displacement in mm, in `frame`; structural runs only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub u_mm: Option<Vec<[f64; 3]>>,
-    /// The region whose elements the face bounds (a key of `regions`).
+    /// The region whose elements the face bounds (a key of `regions`). Absent when the face's triangles
+    /// bound elements of more than one region (a tag on a bonded interface), and `sigma_Pa` with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub region: Option<String>,
     /// Each node's stress in Pa, Voigt `[xx, yy, zz, xy, yz, zx]` in `frame`: the face's region's nodal
@@ -272,7 +288,7 @@ pub struct RegionField {
 /// components it holds. A component two supports hold belongs to the first (rollers, then mounts, each in
 /// request order).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct MountReaction {
+pub struct SupportReaction {
     /// The request's list the support is in: `roller` or `mount`.
     pub kind: SupportKind,
     /// Its index in that list.
@@ -282,27 +298,38 @@ pub struct MountReaction {
     pub force_n: [f64; 3],
 }
 
-/// The region of each boundary face tag: the region of the tet one of its triangles is a face of. A tag with
-/// no triangle, or whose triangle is no tet's face, has no entry.
+/// The region of each boundary face tag: the one region whose tets its triangles are faces of. A tag with
+/// no triangle, one whose triangles are no tet's faces, and one whose triangles bound tets of more than one
+/// region (a tag on a bonded interface) have no entry.
 fn face_regions(mesh: &VolumeMesh) -> BTreeMap<&str, &str> {
     let key = |mut t: [usize; 3]| {
         t.sort_unstable();
         t
     };
-    let first: BTreeMap<[usize; 3], &str> = mesh
+    let tag_of: BTreeMap<[usize; 3], &str> = mesh
         .boundary
         .iter()
-        .filter_map(|(tag, tris)| Some((key(*tris.first()?), tag.as_str())))
+        .flat_map(|(tag, tris)| tris.iter().map(move |t| (key(*t), tag.as_str())))
         .collect();
-    let mut out = BTreeMap::new();
+    // Tag -> its region, or `None` once two regions have claimed it.
+    let mut seen: BTreeMap<&str, Option<&str>> = BTreeMap::new();
     for (t, region) in mesh.tets.iter().zip(&mesh.regions) {
         for f in [[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]] {
-            if let Some(tag) = first.get(&key(f.map(|i| t[i]))) {
-                out.insert(*tag, region.as_str());
+            if let Some(tag) = tag_of.get(&key(f.map(|i| t[i]))) {
+                let region = region.as_str();
+                seen.entry(*tag)
+                    .and_modify(|r| {
+                        if *r != Some(region) {
+                            *r = None;
+                        }
+                    })
+                    .or_insert(Some(region));
             }
         }
     }
-    out
+    seen.into_iter()
+        .filter_map(|(tag, region)| Some((tag, region?)))
+        .collect()
 }
 
 /// `export.json` text with ADR-0062's optional keys, as much as `fields.detail` asks: [`write_export`]'s
@@ -323,11 +350,12 @@ pub fn write_export_fields(
     upstream: &[&str],
     fields: &ExportFields<'_>,
 ) -> String {
-    let base = write_export(mesh, run, upstream, fields.temperature, fields.displacement);
     if fields.detail == ExportDetail::Faces {
-        return base;
+        return write_export(mesh, run, upstream, fields.temperature, fields.displacement);
     }
-    let base: FieldExport = serde_json::from_str(&base).expect("write_export's text parses");
+    // The value, not its text: a number parsed back from JSON text can differ from the one written in its
+    // last digit (`11-quirks.md`, 2026-12-01), and a face would then disagree with its region.
+    let base = build_export(mesh, run, upstream, fields.temperature, fields.displacement);
     let xyz = |i: usize| {
         let p = mesh.nodes[i];
         [p.x.value(), p.y.value(), p.z.value()]
@@ -433,7 +461,7 @@ pub fn write_export_fields(
             .map(|r| {
                 let force_n = r.force.map(|c| c.value());
                 assert_finite("reactions", "force_N", force_n.iter());
-                MountReaction {
+                SupportReaction {
                     kind: r.kind,
                     index: r.index as u64,
                     force_n,

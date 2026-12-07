@@ -81,7 +81,8 @@ Long calls (each server has all four, over its own tools):
 - `mounts`: array of either `{"face": "<name>", "u_mm": [a, b, c]}` or `{"at_mm": [x, y, z], "u_mm": [a, b, c]}`,
   each component a number or `null` (left free); ADR-0019.
 - `nodal_stress`: boolean (default false).
-- `export`: as `thermal_steady`'s; `stress` adds `sigma_Pa` on faces and `peak_tensile_Pa` per region,
+- `export`: as `thermal_steady`'s; `stress` adds `T_K` and `sigma_Pa` on faces, `peak_tensile_Pa` and
+  `peak_tensile_node` per region and `reactions` (the force each roller and mount applies to the body),
   `regions` each region's nodes, cells and fields (ADR-0062).
 - At least rigid-body motion must be removed by `rollers` and `mounts`, as `run_static_with` requires.
 

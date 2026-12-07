@@ -35,7 +35,7 @@ New keys of a face, index for index with its `nodes`:
 
 | Key | Type | Meaning |
 | -- | -- | -- |
-| `region` | string | the region whose elements the face bounds, a key of `regions` |
+| `region` | string | the region whose elements the face bounds, a key of `regions`; absent, and `sigma_Pa` with it, when the face's triangles bound elements of more than one region (a tag on a bonded interface) |
 | `sigma_Pa` | array of `[xx, yy, zz, xy, yz, zx]` | each node's stress, Pa, in `frame`: the face's region's nodal stress (the volume-weighted mean of that region's elements at the node, `rumi_fem::nodal_stress`); structural runs |
 | `T_K` | array of numbers | on a structural run's face too: the temperature the run was solved with, so one file holds the state |
 
@@ -43,7 +43,7 @@ New top-level keys, absent when empty:
 
 | Key | Type | Meaning |
 | -- | -- | -- |
-| `regions` | object | each region name to the object below; every region of the mesh appears |
+| `regions` | object | each region name to the object below; every region of the mesh appears, as an empty object when the run has nothing to say of it (a thermal run with `stress`) |
 | `reactions` | array of `{"kind": "roller" or "mount", "index", "force_N": [x, y, z]}` | the force each roller and each mount of the request applies to the body, N, in `frame`, rollers first, each list in request order; structural runs, from `stress` up |
 
 Each region, its arrays index for index with its `nodes`:
