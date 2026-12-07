@@ -163,3 +163,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-07 headless: backlog #3030 into M2, a tolerance used outside its justification (row: milestone acceptance within the plan).
 - 2026-12-07 headless: review M2 round 2 findings 3 and 5 left as backlog #3027 and #3028 (row: milestone acceptance within the plan).
 - 2026-12-07 headless: review M2 round 3: 0 blocking, nothing pulled in, carried CRs #3014 to #3018, #3025 and #3026 resolved; M2 ticked. Measured full-integration cantilever ratio: Hex8 0.8906, Wedge6 0.8906 (predicted 0.89); ADR-0059 `proposed`, its verdict at M4's demo (row: milestone acceptance within the plan).
+- 2026-12-07 course check M2 planned (user, #3031): continue; M2 accepted as built, the loop goes on at M3
