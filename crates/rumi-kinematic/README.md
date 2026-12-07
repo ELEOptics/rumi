@@ -30,11 +30,13 @@ ADR-0014). It is a library: no run directory and no tool yet.
   (`Interference { joint, depth }`).
 - What it refuses (`Error::Failed`, `what: "kinematic"`): contacts that cannot all stay closed (named), a
   load that drives a part no clearance stops ("is free to move under the load"), bad input (named).
-- What it reports and does not resolve: a contact in tension (`in_tension`; the part is still solved as
-  seated), and a clearance the temperatures make negative (an interference, held at its depth; its stress
+- What it reports and does not resolve: a contact in tension (`in_tension`, set only when no split of the
+  reactions with every joint pushing balances the load; the part is still solved as seated), and a clearance the temperatures make negative (an interference, held at its depth; its stress
   is `margins::shrink_fit`'s).
 - Limits: first order (small motions on nominal geometry), no friction, rigid parts; reactions of
-  redundant contacts are the even share (least length), not the elastic one.
+  redundant contacts are the even share (least length; the least among the all-pushing splits when the plain one
+  has a pull), not the elastic one. A part held between a seat and a retainer that grow differently is two
+  contacts that cannot both stay closed (refused as over-constrained): give the retainer as a `Preload`.
 
 `margins` (pure functions; each documents its equation and source; lengths in mm, areas in mm², stresses
 in Pa, forces in N, SI inside):
@@ -66,6 +68,8 @@ them against the book (the rustdoc of each function lists the equation).
   seated surface's centre of curvature by `c / l` until its rim meets the bore; the spin stays free.
 - `tests/mount_321.rs` (property): six 3-2-1 layouts leave no free motion; any five contacts leave one.
 - `tests/seat_tension.rs` (property): a seat carries `P - W` and is reported in tension when `W > P`.
+- `tests/redundant_reactions.rs` (closed-form): redundant joints (a seat and a retainer, four pads, two bores
+  that close together) raise no tension flag when a split with every joint pushing balances the load.
 - `tests/limits.rs`: an interference's depth, a part pushed aside by a wall, and the refusals.
 - `tests/margins.rs` (closed-form): the shrink fit against Lamé's displacements, the seat stress against
   Hertz's line contact written in SI, `K3` and the bond stresses by hand arithmetic, the margin.

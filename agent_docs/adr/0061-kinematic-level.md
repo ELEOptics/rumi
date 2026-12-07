@@ -36,8 +36,8 @@ A load case gives a reference temperature, one temperature per part, gravity and
    them by Gram-Schmidt on the rows with pivoting: the rank (against `tolerance::KINEMATIC_RANK`), the
    particular solution of least length, and a basis of the free motions. Dependent contacts that the
    particular solution does not satisfy are an over-constraint: an error that names them;
-2. where the temperatures alone make a clearance negative, moves the free motions the least that makes the
-   deepest negative gap as shallow as possible. Depth zero: a wall has pushed the part aside. Depth above
+2. where the temperatures alone make a clearance negative, moves the free motions, along the steepest path,
+   until the deepest negative gap is as shallow as possible. Depth zero: a wall has pushed the part aside. Depth above
    zero: an interference, reported with its depth; those clearances are held at that depth from then on;
 3. projects the weights and preloads on the free motions. A motion with no force along it stays and is
    reported free. A driven motion moves until clearances close: the linear program "lower the load's potential
@@ -45,7 +45,9 @@ A load case gives a reference temperature, one temperature per part, gravity and
    the projected force; stop when closed gaps balance it, each pushing; release a gap that would pull). A
    driven motion that nothing stops is an error;
 4. finds the reactions from equilibrium: unique for a determinate mount, the forces of least length (the even
-   share) for redundant contacts. A contact whose reaction is tensile is reported, not released.
+   share) for redundant joints. If that share has a joint pull, the share of least length among those in which
+   every shut joint pushes is given instead; a contact is reported in tension, and not released, only when no
+   such share exists.
 
 **Margins in closed form** (`margins`): pure functions with typed arguments and results, each documenting its
 equation and source: Lamé's shrink fit of a disc in a ring (Timoshenko and Goodier; Roark), the contact stress
@@ -90,7 +92,9 @@ names no optics type: its public names say part, seat, bore, surface.
 - An interference is reported with its rigid-body depth and held; the stress of the fit is not solved here
   (`margins::shrink_fit` is the closed form for a disc in a ring). Reactions on held clearances are the
   loads' share only.
-- Reactions of redundant contacts are a convention (least length), since rigid parts have no elastic split.
+- Reactions of redundant contacts are a convention (least length, among the splits in which every joint pushes
+  when the plain least-length split has one pull), since rigid parts have no elastic split. The tension flag is
+  not a convention: it is set only when every split that balances the load has a joint pull.
 - A bore is `N` facets: between two facets the part can travel `gap / cos(pi / N)`.
 - The margins are textbook forms with their limits: plane stress and a solid disc for the shrink fit, Hertz's
   line contact for the seat, axial compliances only for the preload, rigid adherends (an upper bound) for the

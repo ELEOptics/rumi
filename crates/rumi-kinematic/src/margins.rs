@@ -266,7 +266,10 @@ pub struct SeatStress {
 ///
 /// This is Hertz's contact of two parallel cylinders, `p0 = sqrt(F' E* / (pi R'))` with
 /// `1 / E* = K2` and `1 / R' = 2 K1`; the coefficient used is Hertz's `sqrt(2 / pi) = 0.797885`,
-/// which Yoder rounds to 0.798 (0.015% higher). A sharp corner has `D2 = 0.1 mm`
+/// which Yoder rounds to 0.798 (0.015% higher). The tensile stress uses the coefficient
+/// `(1 - 2 nu) / 3` of Hertz's circular (point) contact, where a ring of tension surrounds the contact;
+/// Yoder pairs it with the line contact's `sigma_c` and so does this function (frictionless line
+/// contact itself has no surface tension). A sharp corner has `D2 = 0.1 mm`
 /// ([`SHARP_CORNER_RADIUS`]). The equations are written from their published form with no file held:
 /// check them against the book before relying on a margin.
 ///

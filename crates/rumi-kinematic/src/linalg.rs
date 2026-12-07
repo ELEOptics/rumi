@@ -293,6 +293,100 @@ pub(crate) fn settle(
     Settled::Not
 }
 
+/// Non-negative least squares (Lawson and Hanson, Solving Least Squares Problems, 1974, chapter 23,
+/// algorithm NNLS): the weights `u >= 0`, one per vector of `columns`, that leave
+/// `target - sum u_j columns[j]` shortest; returns the weights and that remainder. A weight enters
+/// while its column still points along the remainder by more than `tol` times the sizes involved.
+/// `None` when the iteration does not end within its bound (a column that enters and leaves on
+/// round-off) or a subproblem is singular.
+pub(crate) fn nnls(columns: &[Vec<f64>], target: &[f64], tol: f64) -> Option<(Vec<f64>, Vec<f64>)> {
+    let m = columns.len();
+    let widest = columns.iter().map(|c| norm(c)).fold(0.0, f64::max);
+    let floor = tol * widest * norm(target).max(widest);
+    let remainder = |u: &[f64]| {
+        let mut left = target.to_vec();
+        for (weight, column) in u.iter().zip(columns) {
+            add_scaled(&mut left, -weight, column);
+        }
+        left
+    };
+    let mut u = vec![0.0; m];
+    let mut inside = vec![false; m];
+    for _round in 0..3 * m + 3 {
+        let left = remainder(&u);
+        let mut enter: Option<(usize, f64)> = None;
+        for (j, column) in columns.iter().enumerate() {
+            let along = dot(column, &left);
+            if !inside[j] && along > floor && enter.is_none_or(|(_, best)| along > best) {
+                enter = Some((j, along));
+            }
+        }
+        let Some((entering, _)) = enter else {
+            return Some((u, left));
+        };
+        inside[entering] = true;
+        for _step in 0..=m {
+            let set: Vec<usize> = (0..m).filter(|&j| inside[j]).collect();
+            let chosen: Vec<Vec<f64>> = set.iter().map(|&j| columns[j].clone()).collect();
+            let (weights, _) = row_space(&chosen, tol).least_transposed(target)?;
+            if weights.iter().all(|&w| w > 0.0) {
+                u.iter_mut().for_each(|w| *w = 0.0);
+                for (&j, &w) in set.iter().zip(&weights) {
+                    u[j] = w;
+                }
+                break;
+            }
+            // Move from `u` toward the unconstrained weights as far as none turns negative; the
+            // weights that reach zero there leave the set.
+            let mut reach = 1.0_f64;
+            for (&j, &w) in set.iter().zip(&weights) {
+                if w <= 0.0 {
+                    reach = reach.min(u[j] / (u[j] - w));
+                }
+            }
+            for (&j, &w) in set.iter().zip(&weights) {
+                u[j] += reach * (w - u[j]);
+                if w <= 0.0 && u[j] <= tol * w.abs().max(u[j].abs()) {
+                    u[j] = 0.0;
+                    inside[j] = false;
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The shortest `y` with `sum_i y_i directions[i][j] >= bounds[j]` for every `j` (least distance
+/// programming, Lawson and Hanson 1974, chapter 23, algorithm LDP, on [`nnls`]). `Some(None)` when no
+/// `y` meets every bound: the remainder of the dual problem is then zero, read as not above `tol`.
+/// `None` when [`nnls`] does not end.
+pub(crate) fn least_within(
+    directions: &[Vec<f64>],
+    bounds: &[f64],
+    tol: f64,
+) -> Option<Option<Vec<f64>>> {
+    let k = directions.len();
+    // One column per bound: its row of the constraint matrix, then the bound.
+    let columns: Vec<Vec<f64>> = bounds
+        .iter()
+        .enumerate()
+        .map(|(j, &bound)| {
+            let mut column: Vec<f64> = directions.iter().map(|d| d[j]).collect();
+            column.push(bound);
+            column
+        })
+        .collect();
+    let mut target = vec![0.0; k + 1];
+    target[k] = 1.0;
+    let (_, left) = nnls(&columns, &target, tol)?;
+    // `left` is the target less the combination: Lawson and Hanson's r with its sign turned.
+    let last = left[k];
+    if last <= tol {
+        return Some(None);
+    }
+    Some(Some(left[..k].iter().map(|r| -r / last).collect()))
+}
+
 #[cfg(test)]
 mod tests {
     //! oracle: closed-form small systems solved by hand (each test's comment)
@@ -402,5 +496,51 @@ mod tests {
         assert_eq!(closed, [1, 2]);
         let forces = carried(&gaps, &closed, &force);
         assert!(near(forces[0], 0.1) && near(forces[1], 0.9), "{forces:?}");
+    }
+
+    #[test]
+    fn nnls_leaves_out_the_column_that_would_pull() {
+        // target (-1, -2) from the unit columns: both weights would be negative, so nothing is taken
+        // and the remainder is the target
+        let (u, left) = nnls(&[vec![1.0, 0.0], vec![0.0, 1.0]], &[-1.0, -2.0], TOL).unwrap();
+        assert!(near(u[0], 0.0) && near(u[1], 0.0));
+        assert!(near(left[0], -1.0) && near(left[1], -2.0));
+        // target (-1, 0) from (1, 0) and (-1, 1): half of the second, the foot of the perpendicular
+        // from the target to its ray, remainder (-0.5, -0.5)
+        let (u, left) = nnls(&[vec![1.0, 0.0], vec![-1.0, 1.0]], &[-1.0, 0.0], TOL).unwrap();
+        assert!(near(u[0], 0.0) && near(u[1], 0.5));
+        assert!(near(left[0], -0.5) && near(left[1], -0.5));
+        // target (2, 3) from the unit columns is met exactly with weights (2, 3)
+        let (u, left) = nnls(&[vec![1.0, 0.0], vec![0.0, 1.0]], &[2.0, 3.0], TOL).unwrap();
+        assert!(near(u[0], 2.0) && near(u[1], 3.0) && near(norm(&left), 0.0));
+        // target (1, -1): the second weight would be negative; the fit is (1, 0), remainder (0, -1)
+        let (u, left) = nnls(&[vec![1.0, 0.0], vec![0.0, 1.0]], &[1.0, -1.0], TOL).unwrap();
+        assert!(near(u[0], 1.0) && near(u[1], 0.0) && near(left[1], -1.0));
+    }
+
+    #[test]
+    fn least_within_finds_the_nearest_point_of_a_corner_and_refuses_an_empty_set() {
+        // y1 >= 1 and y2 >= 2: the nearest point to the origin is the corner (1, 2)
+        let directions = vec![vec![1.0, 0.0], vec![0.0, 1.0]];
+        let y = least_within(&directions, &[1.0, 2.0], TOL)
+            .unwrap()
+            .unwrap();
+        assert!(near(y[0], 1.0) && near(y[1], 2.0));
+        // y1 + y2 >= 2 alone: the foot of the perpendicular, (1, 1)
+        let y = least_within(&[vec![1.0], vec![1.0]], &[2.0], TOL)
+            .unwrap()
+            .unwrap();
+        assert!(near(y[0], 1.0) && near(y[1], 1.0));
+        // bounds already met at the origin: stay there
+        let y = least_within(&directions, &[-1.0, -2.0], TOL)
+            .unwrap()
+            .unwrap();
+        assert!(near(y[0], 0.0) && near(y[1], 0.0));
+        // y >= 1 and -y >= 1 cannot both hold
+        assert!(
+            least_within(&[vec![1.0, -1.0]], &[1.0, 1.0], TOL)
+                .unwrap()
+                .is_none()
+        );
     }
 }

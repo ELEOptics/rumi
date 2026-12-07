@@ -31,8 +31,9 @@
 //!    motions (the null space). A dependent contact whose equation the particular solution does not
 //!    satisfy is an over-constraint: the solve fails and names the contacts.
 //! 2. **Clearances the temperatures close.** If some clearance is negative at the particular
-//!    solution, the free motions are moved the least that makes the deepest negative gap as shallow as
-//!    possible (the same iteration as step 3 on one more unknown, that depth). A depth of zero means
+//!    solution, the free motions are moved, along the steepest path, until the deepest negative gap is
+//!    as shallow as possible (the same iteration as step 3 on one more unknown, that depth; the path's
+//!    end is not the least movement that reaches that depth). A depth of zero means
 //!    a wall has only pushed the part aside. A depth above zero is an interference: the clearances at
 //!    that depth are reported with it, held shut at it from then on (the part is gripped, so it does
 //!    not cross them under load), and the step repeats for what is left. The stress of the fit is the
@@ -45,9 +46,11 @@
 //!    a gap that would pull). A driven motion that no clearance stops fails the solve.
 //! 4. **Reactions.** The normal force in each contact, held clearance and closed clearance follows
 //!    from equilibrium with the loads. It is unique when the mount is statically determinate; when
-//!    contacts are redundant it is the set of forces of least length (the even share), which is a
-//!    convention, not the elastic answer. A contact whose reaction is tensile is reported
-//!    ([`Reaction::in_tension`]) and not released: the result then says the seat has lifted, and the
+//!    joints are redundant it is the set of forces of least length (the even share), which is a
+//!    convention, not the elastic answer. If that set has a joint pull, the set of least length among
+//!    those in which every shut joint pushes is given instead (a shut clearance that carried nothing
+//!    may carry in it). Only when no such set exists is a contact's reaction tensile: it is reported
+//!    ([`Reaction::in_tension`]) and not released, the result then says the seat has lifted, and the
 //!    motion is that of a part still seated.
 //!
 //! Limits: first order only (small motions on nominal geometry), no friction, rigid parts.
@@ -56,7 +59,7 @@ use rumi_core::tolerance::KINEMATIC_RANK;
 use rumi_core::units::Angle;
 use rumi_core::{Acceleration, Cte, Error, Force, Length, Mass, Point3, Temperature, Vector3};
 
-use crate::linalg::{Settled, add_scaled, dot, norm, null_space, row_space, settle};
+use crate::linalg::{Settled, add_scaled, dot, least_within, norm, null_space, row_space, settle};
 
 type V3 = [f64; 3];
 
@@ -663,6 +666,50 @@ fn named(assembly: &Assembly, joints: &[usize]) -> String {
     names.join(", ")
 }
 
+/// The forces in `joints`, all pushing (none below zero by more than half the force floor), of least
+/// length among the splits that balance the load; `None` when every split that balances it has a
+/// joint pull. The forces are the split of least length plus the shortest combination of the idle
+/// splits (those that carry no load) that lifts every force to zero or above.
+fn pushing_split(model: &Model, joints: &[usize], tol: f64) -> Result<Option<Vec<f64>>, Error> {
+    let singular =
+        || failed("the reactions could not be found (a singular equilibrium system)".to_string());
+    let rows: Vec<Vec<f64>> = joints.iter().map(|&j| model.rows[j].clone()).collect();
+    let balance: Vec<f64> = model.force.iter().map(|f| -f).collect();
+    let (mut forces, _) = row_space(&rows, tol)
+        .least_transposed(&balance)
+        .ok_or_else(singular)?;
+    if model.applied == 0.0 {
+        return Ok(Some(forces));
+    }
+    // The idle splits: the joint forces that sum to no load, the null space of the rows transposed.
+    let columns: Vec<Vec<f64>> = (0..model.unknowns)
+        .map(|c| rows.iter().map(|row| row[c]).collect())
+        .collect();
+    let idle = null_space(&row_space(&columns, tol).basis, joints.len());
+    // In units of the applied load: force_j + sum_i y_i idle[i][j] >= 0. A set of pushing splits that
+    // round-off has emptied (a joint that must carry exactly nothing) is tried again with half the
+    // force floor of slack, so that the flag does not turn on the last digit.
+    for slack in [0.0, tol / 2.0] {
+        let bounds: Vec<f64> = forces
+            .iter()
+            .map(|force| -force / model.applied - slack)
+            .collect();
+        let Some(found) = least_within(&idle, &bounds, tol) else {
+            return Err(failed(
+                "the reactions did not settle (joints that enter and leave the pushing split)"
+                    .to_string(),
+            ));
+        };
+        if let Some(y) = found {
+            for (step, split) in y.iter().zip(&idle) {
+                add_scaled(&mut forces, step * model.applied, split);
+            }
+            return Ok(Some(forces));
+        }
+    }
+    Ok(None)
+}
+
 /// Each rigid part's motion on its seats under the load case's temperatures, gravity and preloads,
 /// within its clearances; what is left free; the reactions, with any seat in tension; the clearances
 /// that closed and those that interfere. The algorithm is in the [module documentation](self).
@@ -852,22 +899,40 @@ pub fn solve(assembly: &Assembly, load: &LoadCase) -> Result<Solution, Error> {
             "the joints leave {unbalanced:e} N of the load unbalanced"
         )));
     }
-    let mut reactions: Vec<Reaction> = active
-        .iter()
-        .zip(&forces)
-        .map(|(&joint, &force)| Reaction {
-            joint,
-            force: Force::new(force),
-            in_tension: assembly.joints[joint].kind == JointKind::Contact && force < -force_floor,
-        })
-        .collect();
-    reactions.sort_by_key(|r| r.joint);
     let free_motions = null_space(&space.basis, unknowns)
         .iter()
         .map(|v| FreeMotion {
             twists: model.twists(v),
         })
         .collect();
+    // The split of least length may have a joint pull although another split, as good an answer for
+    // rigid parts, has every joint push: a seat is in tension only when no such split exists. The
+    // closed clearances that carry nothing in the split above may carry in that one.
+    let mut carried: Vec<(usize, f64)> = active.iter().copied().zip(forces).collect();
+    if carried.iter().any(|&(_, force)| force < -force_floor) {
+        let shut: Vec<usize> = bilateral
+            .iter()
+            .copied()
+            .chain(closed.iter().copied().filter(|j| !bilateral.contains(j)))
+            .collect();
+        if let Some(pushing) = pushing_split(&model, &shut, tol)? {
+            carried = shut
+                .iter()
+                .copied()
+                .zip(pushing)
+                .filter(|&(joint, force)| active.contains(&joint) || force > force_floor)
+                .collect();
+        }
+    }
+    let mut reactions: Vec<Reaction> = carried
+        .iter()
+        .map(|&(joint, force)| Reaction {
+            joint,
+            force: Force::new(force),
+            in_tension: assembly.joints[joint].kind == JointKind::Contact && force < -force_floor,
+        })
+        .collect();
+    reactions.sort_by_key(|r| r.joint);
 
     Ok(Solution {
         motions: model.twists(&x),
