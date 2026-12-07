@@ -14,8 +14,11 @@ use std::path::Path;
 use rumi_core::{BodyForce, Conductivity, Length, Temperature};
 pub use rumi_jobs::RunId;
 use rumi_mesh::VolumeMesh;
-pub use rumi_structural::{Axis, ElasticMaterial, FacePlane, Mount};
-pub use rumi_thermal::Convection;
+pub use rumi_structural::{
+    Axis, ElasticMaterial, EngineeringConstants, Expansion, ExpansionCurve, FacePlane,
+    GeneralMaterial, MaterialFrame, Mount,
+};
+pub use rumi_thermal::{ConductivityTensor, Convection};
 
 /// Why a CalculiX run failed.
 #[derive(Debug)]
@@ -197,6 +200,20 @@ pub fn run_thermal(
     case: &ThermalCase,
     runs_root: &Path,
 ) -> Result<ThermalResult, Error> {
+    run_thermal_general(mesh, case, &BTreeMap::new(), runs_root)
+}
+
+/// [`run_thermal`] with conductivity tensors by region name (ADR-0065), as
+/// `rumi_thermal::run_steady_on_mesh_general` takes them: each is written as `*CONDUCTIVITY, TYPE=ORTHO`
+/// in its frame's `*ORIENTATION`. A region is in `case.k` or in `tensors`, not both; a tensor with
+/// off-diagonal terms in its frame is `Error::Model` (`inp::write_model`). With an empty map this is
+/// [`run_thermal`], deck and run.
+pub fn run_thermal_general(
+    mesh: &VolumeMesh,
+    case: &ThermalCase,
+    tensors: &BTreeMap<String, ConductivityTensor>,
+    runs_root: &Path,
+) -> Result<ThermalResult, Error> {
     if !mesh.tet_mids.is_empty() {
         return Err(Error::Model {
             detail: "Tet10 conduction is not cross-checked, ADR-0024".into(),
@@ -208,6 +225,7 @@ pub fn run_thermal(
     let model = inp::Model {
         k: case.k.clone(),
         fixed,
+        tensors: tensors.clone(),
         ..inp::Model::default()
     };
     let step = inp::Step::Thermal {
@@ -236,6 +254,22 @@ pub fn run_static(
     temperature: &[Temperature],
     runs_root: &Path,
 ) -> Result<StaticResult, Error> {
+    run_static_general(mesh, case, &BTreeMap::new(), temperature, runs_root)
+}
+
+/// [`run_static`] with general materials by region name (ADR-0065), as
+/// `rumi_structural::run_static_on_mesh_general` takes them: each is written as `*ELASTIC, TYPE=ORTHO`
+/// (`TYPE=ANISO` when its stiffness is not orthotropic in its frame) and `*EXPANSION, TYPE=ORTHO` in its
+/// frame's `*ORIENTATION`. A region is in `case.materials` or in `general`, not both; an expansion table
+/// and an expansion with shear terms in its frame are `Error::Model` (`inp::write_model` says why). With
+/// an empty map this is [`run_static`], deck and run.
+pub fn run_static_general(
+    mesh: &VolumeMesh,
+    case: &StaticCase,
+    general: &BTreeMap<String, GeneralMaterial>,
+    temperature: &[Temperature],
+    runs_root: &Path,
+) -> Result<StaticResult, Error> {
     let constraints =
         rumi_structural::constraints(mesh, &case.rollers, &case.mounts).map_err(|e| {
             Error::Model {
@@ -246,6 +280,7 @@ pub fn run_static(
         t_ref: case.t_ref,
         materials: case.materials.clone(),
         constraints,
+        general: general.clone(),
         ..inp::Model::default()
     };
     let step = inp::Step::Static {
