@@ -25,7 +25,7 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   triangles of `(f_h − H T)_n`, which sums to h·A·(T∞ − T̄) per triangle (T̄ its mean nodal T). A triangle
   in two faces receives both Robin terms.
 - `Error`: `NodeOutOfRange` (a fixed or convective-triangle node not in the mesh), `SourceLength` (a per-node input, `source`, `temperature`, `body_force` or `u`,
-  without one value per node, or `k` (one per cell), `material`, `mesh.regions`, `sigma` or a non-empty `mesh.tet_mids` without one value per tet), `MidNodeInCell` (a hex or wedge corner that is a `tet_mids` node), `Singular` (a mesh part
+  without one value per node, or `k` (one per cell), `material` (one per cell for `solve_elastic`, one per tet for `element_stress`), `mesh.regions`, `sigma` or a non-empty `mesh.tet_mids` without one value per tet), `NotImplemented` (`element_stress` or `nodal_stress` on a mesh with hexes or wedges), `MidNodeInCell` (a hex or wedge corner that is a `tet_mids` node), `Singular` (a mesh part
   with no fixed temperature and no convective face, or displacement components that leave a rigid-body motion free; or a free
   node in no cell).
 - `ElasticMaterial { e: Stress, nu: Ratio, alpha: Cte }`: an isotropic thermo-elastic material.
@@ -44,14 +44,15 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   the body force interpolated from the cell's own nodes and both loads integrated by the same rule. A
   non-positive Jacobian is `Error::Singular` naming the cell's nodes; a hex or wedge corner in `tet_mids`
   is `MidNodeInCell`, one outside the mesh `NodeOutOfRange`. `element_stress` and `nodal_stress` do not
-  yet handle hexes or wedges (plan #2980 M2, #2993).
+  yet handle hexes or wedges: both return `Error::NotImplemented` (row AX) on such a mesh.
 - `element_stress(mesh, material, loads, u) -> Result<Vec<[Stress; 6]>, Error>`: per-tet stress
   `σ = D (B u − α ΔT [1, 1, 1, 0, 0, 0])` in Pa, Voigt `[xx, yy, zz, xy, yz, zx]`, for the `u` (mm, per
   node) `solve_elastic` returns. B and D are the ones its stiffness uses and ΔT is the tet's mean of
   `loads.temperature − loads.t_ref`, so a solved `u` gives the stress of that solve; Tet4 stress is
   constant in each tet; on a Tet10 mesh (`tet_mids` non-empty) it is one stress per tet at its centroid
   (ADR-0024), B through the isoparametric Jacobian, ΔT interpolated from the ten nodes. `loads.body_force`
-  does not enter.
+  does not enter. `material` is one per tet here. A mesh with hexes or wedges returns `Error::NotImplemented`
+  (row AX), before any other check.
 - `von_mises(s: [Stress; 6]) -> Stress`: the von Mises equivalent stress of a Voigt stress
   `[xx, yy, zz, xy, yz, zx]`, `√(½ ((σxx − σyy)² + (σyy − σzz)² + (σzz − σxx)²) + 3 (τxy² + τyz² + τzx²))`.
 - `principal_stresses(s: [Stress; 6]) -> [Stress; 3]`: the principal stresses of a Voigt stress, ascending
@@ -66,7 +67,8 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   is a tet's absolute corner volume, so orientation does not change a mean. A tet of zero volume is not an
   error: a node whose tet volumes sum to zero gets non-finite values; callers check for non-finite values, as
   `rumi_structural::run_static_with` does. On a Tet10 mesh a tet's centroid stress goes to all ten of its
-  nodes, mid-edge nodes included.
+  nodes, mid-edge nodes included. A mesh with hexes or wedges returns `Error::NotImplemented` (row AX),
+  before any length check.
 - Tet10: `solve_elastic` dispatches on `mesh.tet_mids` being non-empty (one entry for both orders). `tet10` holds
   the ten shape functions (VTK node order), their gradients through the isoparametric Jacobian (so curved
   mid-edge nodes are honoured) and two Keast (1986) rules: degree 2 (4 points, all weights positive) for
@@ -85,7 +87,9 @@ also cover hex and wedge conduction: one hex or one wedge reproduces a linear T,
 `k` is `SourceLength`, hex reactions sum to minus the source, a mixed tet, hex and wedge series bar gets the
 closed-form T, and a hex corner that is a `tet_mids` node is `MidNodeInCell`. `tests/hex_thermal.rs` (O1 of plan #2980)
 solves scripted bricks and wedge columns: a linear T to round-off (also with one interior node moved) and the
-observed L2 and H1-seminorm orders of a manufactured solution on three halvings; it writes `target/hex/*.vtk`. `tests/patch.rs` builds a 2×2×2-cell Kuhn cube, fixes a linear T on both z
+observed L2 and H1-seminorm orders of a manufactured solution on three halvings; it writes `target/hex/*.vtk`. `tests/hex_elastic.rs` (O2 of plan #2980) is the elastic counterpart on scripted bricks and wedge columns: a
+linear u reproduced (also with one interior node moved), free thermal expansion, the observed orders of a
+manufactured u, and the recorded cantilever locking ratio (ADR-0059). `tests/patch.rs` builds a 2×2×2-cell Kuhn cube, fixes a linear T on both z
 faces, and checks every node's T and the face heat flows against k·A·ΔT/L; with a source, the reactions
 sum to −q·V and their z-moment shows the load is consistent, not lumped; with k₁ in the lower layer of cells
 and k₂ in the upper, the shared face sits at (k₁T₀ + k₂T₁)/(k₁ + k₂). `tests/mms_thermal.rs` (O1 of
@@ -96,7 +100,11 @@ the elasticity patch tests on the same cube: a linear u is reproduced, uniaxial 
 a uniform ΔT on rollers gives u = α·ΔT·x, and on two stacked unit cubes with α₁ below and α₂ above
 (ν = 0, rollers on the sides and base) u_z = α₁ΔT·z, then α₁ΔT + α₂ΔT·(z − 1). Its stress tests use one
 tet: a uniform strain u = ε·x gives Hooke's law σ = λ tr(ε) I + 2 μ ε, and free thermal expansion
-u = α ΔT̄·x (ΔT̄ the tet's mean) is stress-free. The unit tests in
+u = α ΔT̄·x (ΔT̄ the tet's mean) is stress-free. The four hex and wedge tests in `elastic::tests` (`one_hex_uniform_strain`, `one_wedge_uniform_strain`,
+`hex_material_count_mismatch_is_source_length`, `mixed_tet_hex_wedge_bar_in_tension`) solve bars of one
+cell kind or of mixed kinds in tension against closed forms, and check that a `material` count that is not one
+per cell is `SourceLength`. `stress::tests::hex_mesh_stress_is_not_implemented` checks that `element_stress` and
+`nodal_stress` return `NotImplemented` on a mesh with a hex or a wedge. The unit tests in
 `tet10` checks the shape functions (partition of unity, nodal delta) and that both rules integrate every
 monomial to their degree exactly (a!b!c!/(a+b+c+3)!); `tet10_gravity_column_is_exact` solves a gravity column
 (ν = 0) on a Kuhn box promoted to Tet10 and gets u_z = −ρ|g|(Lz z − z²/2)/E to roundoff; a mirrored Tet10 is
