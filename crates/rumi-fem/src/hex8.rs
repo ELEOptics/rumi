@@ -94,15 +94,13 @@ pub(crate) fn jacobian_gradients<const N: usize>(
 }
 
 /// The nine incompatible (Wilson) modes at reference point `r`: displacement `(1 − ξ_k²)` in component
-/// `c` is mode `3 k + c`. Returns `det J(r)` (m³ per unit reference volume) and their strain rows `B_α`
-/// (6 × 9, Voigt order of `elastic::b`, 1/m) built as Taylor, Beresford and Wilson (1976) prescribe: the
-/// gradient `∇P_k = −2 ξ_k J₀⁻ᵀ e_k` uses the centroid Jacobian `J₀`, and the rows are weighted by
-/// `det J₀ / det J(r)`, so that `∫ B_α dV = det J₀ ∫ B(J₀⁻ᵀ ∇̂P_k) dξ = 0` on any brick and the element
-/// passes the patch test. `Err` names the cause when `det J` is not positive at the centroid or at `r`.
-fn mode_b(x: &[Xyz; 8], r: [f64; 3]) -> Result<(f64, [[f64; 9]; 6]), &'static str> {
-    let (det0, g0) =
-        jacobian_gradients(x, &shape_ref_gradients([0.0; 3])).ok_or(NON_POSITIVE_CENTROID)?;
-    let (det, _) = jacobian_gradients(x, &shape_ref_gradients(r)).ok_or(NON_POSITIVE_QUADRATURE)?;
+/// `c` is mode `3 k + c`. Returns their strain rows `B_α` (6 × 9, Voigt order of `elastic::b`, 1/m) built
+/// as Taylor, Beresford and Wilson (1976) prescribe: the gradient `∇P_k = −2 ξ_k J₀⁻ᵀ e_k` uses the
+/// centroid Jacobian `J₀`, and the rows are weighted by `det J₀ / det J(r)`, so that
+/// `∫ B_α dV = det J₀ ∫ B(J₀⁻ᵀ ∇̂P_k) dξ = 0` on any brick and the element passes the patch test.
+/// `det0` and `g0` are the centroid `det J₀` and `∇N_i(0)` and `det` is `det J(r)`: constant per element
+/// and per point, so the caller computes them once.
+fn mode_b(r: [f64; 3], det0: f64, g0: &[Xyz; 8], det: f64) -> [[f64; 9]; 6] {
     let mut bm = [[0.0; 9]; 6];
     for k in 0..3 {
         // J₀⁻ᵀ e_k = Σ_i ξ_i,k ∇N_i(0), since Σ_i ξ_i,k ∂N_i/∂ξ_c(0) = δ_kc.
@@ -112,7 +110,7 @@ fn mode_b(x: &[Xyz; 8], r: [f64; 3]) -> Result<(f64, [[f64; 9]; 6]), &'static st
             bm[m][3 * k..3 * k + 3].copy_from_slice(row);
         }
     }
-    Ok((det, bm))
+    bm
 }
 
 /// Why [`incompatible_element`] failed, as the tail of "cell [..] <reason>".
@@ -142,10 +140,12 @@ pub(crate) fn incompatible_element(
     let mut kaa = [[0.0; NA]; NA];
     let mut fu = vec![0.0; ND];
     let mut fa = [0.0; NA];
+    let (det0, g0) =
+        jacobian_gradients(x, &shape_ref_gradients([0.0; 3])).ok_or(NON_POSITIVE_CENTROID)?;
     for (&r, &w) in GAUSS_2X2X2.points.iter().zip(&GAUSS_2X2X2.weights) {
         let (det, g) =
             jacobian_gradients(x, &shape_ref_gradients(r)).ok_or(NON_POSITIVE_QUADRATURE)?;
-        let (_, ba) = mode_b(x, r)?;
+        let ba = mode_b(r, det0, &g0, det);
         let n = shape(r);
         // The 6 × 24 B_u of the trilinear part.
         let mut bu = [[0.0; ND]; 6];
@@ -205,6 +205,7 @@ pub(crate) fn incompatible_element(
 mod tests {
     use super::*;
     use crate::tolerances::QUADRATURE_REL;
+    use faer::linalg::solvers::DenseSolveCore;
 
     /// Oracle: closed form. `N_i(node j) = δ_ij`, `Σ N_i = 1` and `Σ ∇N_i = 0` anywhere in the cube.
     #[test]
@@ -330,9 +331,10 @@ mod tests {
         let x = distorted_brick();
         let mut integral = [[0.0; 9]; 6];
         let mut magnitude = 0.0_f64;
+        let (det0, g0) = jacobian_gradients(&x, &shape_ref_gradients([0.0; 3])).expect("centroid");
         for (p, w) in GAUSS_2X2X2.points.iter().zip(&GAUSS_2X2X2.weights) {
             let (det, _) = jacobian_gradients(&x, &shape_ref_gradients(*p)).expect("positive det");
-            let (_, b) = mode_b(&x, *p).expect("positive det");
+            let b = mode_b(*p, det0, &g0, det);
             for (row, irow) in b.iter().zip(integral.iter_mut()) {
                 for (v, i) in row.iter().zip(irow.iter_mut()) {
                     *i += w * det * v;
@@ -444,6 +446,72 @@ mod tests {
                 (got - want).abs() <= crate::tolerances::STIFFNESS_REL * fscale,
                 "internal force [{i}] = {got}, want {want}"
             );
+        }
+    }
+
+    /// Oracle: term-by-term reference (Taylor, Beresford and Wilson 1976). The test rebuilds `J`, `J₀`,
+    /// `B_u` and `B_α = det J₀/det J · B(−2 ξ_k J₀⁻ᵀ e_k)` with its own matrix inverse, assembles `K_uu`,
+    /// `K_uα`, `K_αα` by plain loops and condenses `K_uu − K_uα K_αα⁻¹ K_αu`; a wrong centroid Jacobian,
+    /// gradient or weight handed to the modes changes the result.
+    #[test]
+    fn condensed_stiffness_matches_a_term_by_term_reference() {
+        let x = distorted_brick();
+        let dm = crate::elastic::d(70e9, 0.33);
+        let jac = |r: [f64; 3]| {
+            let dn = shape_ref_gradients(r);
+            let j =
+                faer::Mat::<f64>::from_fn(3, 3, |c, e| (0..8).map(|i| x[i][c] * dn[i][e]).sum());
+            let det = j[(0, 0)] * (j[(1, 1)] * j[(2, 2)] - j[(1, 2)] * j[(2, 1)])
+                - j[(0, 1)] * (j[(1, 0)] * j[(2, 2)] - j[(1, 2)] * j[(2, 0)])
+                + j[(0, 2)] * (j[(1, 0)] * j[(2, 1)] - j[(1, 1)] * j[(2, 0)]);
+            (det, j.partial_piv_lu().inverse(), dn)
+        };
+        let (det0, inv0, _) = jac([0.0; 3]);
+        let mut kuu = faer::Mat::<f64>::zeros(24, 24);
+        let mut kua = faer::Mat::<f64>::zeros(24, 9);
+        let mut kaa = faer::Mat::<f64>::zeros(9, 9);
+        for (&r, &w) in GAUSS_2X2X2.points.iter().zip(&GAUSS_2X2X2.weights) {
+            let (det, inv, dn) = jac(r);
+            let mut bu = faer::Mat::<f64>::zeros(6, 24);
+            for a in 0..8 {
+                // ∇N_a = J⁻ᵀ ∂N_a/∂r.
+                let g: Xyz = std::array::from_fn(|c| (0..3).map(|e| inv[(e, c)] * dn[a][e]).sum());
+                for (m, row) in crate::elastic::b(g).iter().enumerate() {
+                    for c in 0..3 {
+                        bu[(m, 3 * a + c)] = row[c];
+                    }
+                }
+            }
+            let mut ba = faer::Mat::<f64>::zeros(6, 9);
+            for k in 0..3 {
+                // ∇P_k = −2 ξ_k J₀⁻ᵀ e_k, with (J₀⁻ᵀ)_{c k} = (J₀⁻¹)_{k c}, weighted by det J₀ / det J.
+                let g: Xyz = std::array::from_fn(|c| -2.0 * r[k] * inv0[(k, c)] * det0 / det);
+                for (m, row) in crate::elastic::b(g).iter().enumerate() {
+                    for c in 0..3 {
+                        ba[(m, 3 * k + c)] = row[c];
+                    }
+                }
+            }
+            let d = faer::Mat::<f64>::from_fn(6, 6, |i, j| dm[i][j]);
+            let wd = w * det;
+            kuu += &(bu.transpose() * &d * &bu) * faer::Scale(wd);
+            kua += &(bu.transpose() * &d * &ba) * faer::Scale(wd);
+            kaa += &(ba.transpose() * &d * &ba) * faer::Scale(wd);
+        }
+        let want = &kuu - &kua * kaa.partial_piv_lu().solve(kua.transpose());
+        let (k, _) = incompatible_element(&x, &dm, 0.0, &[0.0; 8], &[[0.0; 3]; 8]).expect("det");
+        let scale = (0..24).fold(0.0_f64, |m, i| m.max(want[(i, i)].abs()));
+        assert!(scale > 0.0, "K is identically zero");
+        for i in 0..24 {
+            for j in 0..24 {
+                assert!(
+                    (k[i * 24 + j] - want[(i, j)]).abs()
+                        <= crate::tolerances::STIFFNESS_REL * scale,
+                    "K[{i}][{j}] = {}, reference {}",
+                    k[i * 24 + j],
+                    want[(i, j)]
+                );
+            }
         }
     }
 }
