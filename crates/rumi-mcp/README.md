@@ -26,6 +26,8 @@ spec `agent_docs/specs/E8-01-mcp-tools.md`). Each tool wraps one typed core func
 
 `structural_static` reads either mesher's thermal run: it finds the mesh run the thermal run names and matches on its tool: `gmsh` solves through `rumi_structural::run_static_with`, `inhouse` opens the mesh with `rumi_mesh_inhouse::open_mesh` (validated, `invalid_mesh` otherwise) and solves through `run_static_on_mesh`. A thermal run whose mesh run changed since is `stale_run`, checked before the mesh is opened. A `gmsh:<id>` mount on an in-house mesh is `unknown_face`. The `export` field of `thermal_steady` and `structural_static` (`faces`, `stress`, `regions`; ADR-0062) goes to the `_exporting` core functions; `faces`, the default, is the run and file from before the field existed.
 
+Roadmap row `loads-by-face` (R14) adds the optional request fields `fixed_faces`, `flux`, `power` and `heat_source` to `thermal_steady` (to `rumi_thermal::SteadyLoads`) and `pressure` and `gravity` to `structural_static` (to `rumi_structural::StaticOptions`, through `run_static_opts` and `run_static_on_mesh_opts`). Absent, the request is the run it was before. No new error kind: an unknown face is `unknown_face`, a missing density `unknown_region`, and the core's `flux`, `power`, `heat source`, `pressure` and `gravity` refusals are `invalid_request`; under `inhouse` a `gmsh:<id>` face in `fixed_faces`, `flux` or `power` is `invalid_request` before any mesh, as for convection. `tests/loads_by_face.rs` holds a request with every new field to the core call's run id.
+
 Dependencies: `rumi-jobs`, `rumi-mesh`, `rumi-validate`, `rmcp` 3.5.1 (`server`, `macros`, `transport-io`), `tokio`, `serde`, `serde_json` and the core crates.
 
 ## How to test

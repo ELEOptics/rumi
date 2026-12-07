@@ -40,8 +40,8 @@ reads the request from stdin.
 | -- | -- | -- |
 | `mesh` | `step_path`, `size_mm`, `order` (`linear` default, or `quadratic`), optional `boolean_tolerance_mm` (default 0.001, the import boolean tolerance), optional `mesher` (`gmsh` default, or `inhouse`: one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`; `thermal_steady` takes it too, and the thermal run's upstream is the in-house mesh run) | the run id |
 | `inspect` | `mesh_run_id`, `worst` (default 10) | the run id, then the report |
-| `thermal_steady` | `mesh` (the object above), `fixed`, `convection`, `conductivity_w_per_m_k`, `heat_generation_w_per_m3`, `export` | the run id |
-| `structural_static` | `thermal_run_id`, `t_ref_k`, `materials`, `rollers`, `mounts`, `body_force_n_per_m3`, `nodal_stress`, `export` | the run id |
+| `thermal_steady` | `mesh` (the object above), `fixed`, `fixed_faces`, `convection`, `flux`, `power`, `conductivity_w_per_m_k`, `heat_generation_w_per_m3`, `heat_source`, `export` | the run id |
+| `structural_static` | `thermal_run_id`, `t_ref_k`, `materials`, `rollers`, `mounts`, `body_force_n_per_m3`, `pressure`, `gravity`, `nodal_stress`, `export` | the run id |
 
 Over MCP the `mesh` and `inspect` results also carry `hit` (true when the run was reused).
 
@@ -51,6 +51,13 @@ face's nodes and `peak_tensile_Pa` per region; `regions` adds each region's `nod
 
 Unknown request fields are refused (`invalid_request`). `fixed` holds every boundary face in the plane
 `axis = at_mm` at `t_k`. `rollers` zero the `fix` component of displacement on the plane `axis = at_mm`.
+Loads on a named face, each optional: `fixed_faces` (`{"face", "t_k"}`) holds every node of a face of any shape
+at a temperature; `flux` (`{"face", "q_w_per_m2"}`) and `power` (`{"face", "p_w"}`) put heat in through a face
+(a power is spread over the face and puts in exactly `p_w`); `pressure` (`{"face", "p_pa"}`) pushes into the
+body where positive. `heat_source` (`{"origin_mm", "spacing_mm", "counts", "q_w_per_m3"}`) is a heat source on a
+regular grid in the STEP's frame, x fastest, interpolated at the mesh nodes; the grid must cover the part.
+`gravity` (`{"g_m_per_s2": [x, y, z], "density_kg_per_m3": {region: n}}`) weighs each region by its own density.
+A face name comes from the `mesh` result's `faces`, or from the list `unknown_face` prints.
 `conductivity_w_per_m_k` and `materials` need one entry per region. Take the region keys from the `mesh` result's `regions`, or from the list `unknown_region` prints; in-house, a region is the STEP product name.
 
 ## Long calls
