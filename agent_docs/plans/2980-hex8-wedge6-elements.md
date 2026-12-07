@@ -170,3 +170,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-07 headless: backlog #3033 into M3 (row: milestone acceptance within the plan).
 - 2026-12-07 headless: review M3 round 1 finding 3 left as backlog #3034: an oracle protocol (Core) (row: milestone acceptance within the plan).
 - 2026-12-07 headless: review M3 round 2: 0 blocking, nothing pulled in; M3 ticked. O3 measured: Hex8 vs `C3D8` relative L2 |du| 1.291e-7, Wedge6 vs `C3D6` 4.520e-14 (`XCHECK_U_REL` 1e-5); every acceptance oracle is a machine one, so M3 is accepted (row: milestone acceptance within the plan).
+- 2026-12-07 headless: wave-end gate red on #3000 (rustdoc: `Hex8::Incompatible` linked the private `hex8::incompatible_element`; `--fast` runs no rustdoc); the unpushed commit dropped and #3000 re-dispatched alone, the link written as code text (row: Split, CR triage, commit order, wave dispatch).
