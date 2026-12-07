@@ -51,6 +51,15 @@ IO and the mesh checkers are E4-02.
   than 1 on deserialise: `export.json version 2; this reader knows 1`.
   Panics when a field's length is not the node count, or when an exported `xyz_mm`, `T_K` or `u_mm` value is
   not finite (JSON has no NaN or Inf), naming the face and field: `export.json: face "glass:top" T_K is NaN`.
+- `write_export_fields(mesh, run, upstream, &ExportFields) -> String`: `export.json` with ADR-0062's optional
+  keys, as much as `ExportFields::detail` asks. `ExportDetail::Faces` is `write_export`'s text exactly;
+  `Stress` adds each face's `region` (the region of the tet it is a face of) and, given `stress`
+  (`RegionStress`, the shape of `rumi_fem::nodal_stress`) and `peak_tensile`, each face's `sigma_Pa` and each
+  region's `peak_tensile_Pa` and `peak_tensile_node`; `Regions` adds each region's `nodes` (every node of its
+  tets, mid-edge nodes included), `xyz_mm`, `cells` (`tet4` or `tet10`, global node ids in VTK order) and the
+  given fields at those nodes. `FullExport`, `FullFace`, `RegionField` and `MountReaction` are its wire types;
+  `schema/export-fields.schema.json` is `schema_for!(FullExport)`, committed. `FieldExport` reads every file it
+  writes (`version` stays 1). Panics as `write_export` does, and when `stress` lacks a region or a node.
 
 ## Test
 `cargo test -p rumi-mesh`. `reads_one_tet10_msh41` hand-writes a Tet10, Tri6 and line `.msh` to the Gmsh manual's node ordering; `face_nodes_with_and_without_mids` checks the node sets. The other tests hand-write a one-tet `.msh` and a two-volume one to the Gmsh manual's MSH 4.1 section;
@@ -58,3 +67,6 @@ the VTK test compares a one-tet mesh against hand-written legacy VTK text. `per_
 The export tests parse a two-tet
 mesh's export back into `FieldExport`, check `version_2_is_rejected`, check a non-finite coordinate or field value panics, and check the committed schema equals `schema_for!(FieldExport)`: after
 changing the type, regenerate the schema with `serde_json::to_string_pretty(&schemars::schema_for!(FieldExport))`.
+`tests/export_fields.rs` (roadmap row `export-fields`, R13) writes generated meshes and fields at every detail,
+reads each file back with both readers and compares every value exactly, and reads the exports recorded in
+`fixtures/mirror/export/` with both; `committed_fields_schema_matches_type` holds the second schema to `FullExport`.

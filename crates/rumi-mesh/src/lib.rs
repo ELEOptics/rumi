@@ -12,7 +12,10 @@ pub mod export;
 pub mod msh;
 pub mod vtk;
 
-pub use export::{FaceField, FieldExport, write_export};
+pub use export::{
+    ExportDetail, ExportFields, FaceField, FieldExport, FullExport, FullFace, MountReaction,
+    RegionField, RegionStress, write_export, write_export_fields,
+};
 pub use msh::read_msh;
 pub use vtk::{write_vtk, write_vtk_surface};
 

@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use rumi_core::{Length, Temperature};
+use rumi_core::{Length, Stress, Temperature};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -126,7 +126,285 @@ pub fn write_export(
     serde_json::to_string_pretty(&export).expect("FieldExport serialises")
 }
 
-/// Panics naming `tag` and `field` when a value in `values` is not finite.
+/// What a run adds to the version 1 export (ADR-0062). Every addition is a new optional key: a version 1
+/// reader ([`FieldExport`]) reads all three.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ExportDetail {
+    /// ADR-0018's version 1 and nothing else: the text [`write_export`] writes.
+    #[default]
+    Faces,
+    /// Also each face's `region` and, for a structural run, `sigma_Pa` at its nodes and each region's
+    /// `peak_tensile_Pa`.
+    Stress,
+    /// Also each region's `nodes`, `xyz_mm`, `cells` and its fields at those nodes.
+    Regions,
+}
+
+/// Per-region nodal stress, in the shape of `rumi_fem::nodal_stress`: region → `(node, σ)` for every node of
+/// that region's tets, ascending by node; σ is Voigt `[xx, yy, zz, xy, yz, zx]`.
+pub type RegionStress = BTreeMap<String, Vec<(usize, [Stress; 6])>>;
+
+/// The fields [`write_export_fields`] writes, each indexed like `mesh.nodes` unless said otherwise.
+#[derive(Debug, Clone, Copy)]
+pub struct ExportFields<'a> {
+    /// Nodal temperature (`T_K`).
+    pub temperature: Option<&'a [Temperature]>,
+    /// Nodal displacement (`u_mm`); structural runs.
+    pub displacement: Option<&'a [[Length; 3]]>,
+    /// Per-region nodal stress (`sigma_Pa`); structural runs. Read from [`ExportDetail::Stress`] up.
+    pub stress: Option<&'a RegionStress>,
+    /// Per region, the node with the largest principal stress and that stress (`peak_tensile_node`,
+    /// `peak_tensile_Pa`); structural runs. Read from [`ExportDetail::Stress`] up.
+    pub peak_tensile: Option<&'a BTreeMap<String, (usize, Stress)>>,
+    /// How much to write.
+    pub detail: ExportDetail,
+}
+
+/// [`FieldExport`] with ADR-0062's optional keys: what [`write_export_fields`] writes and a reader of the
+/// extended form parses. `version` stays 1; a file with none of the optional keys is a plain ADR-0018 file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct FullExport {
+    /// The export format's version: 1 (ADR-0018; ADR-0062 adds keys, not a version).
+    #[schemars(range(min = 1, max = 1))]
+    #[serde(deserialize_with = "known_version")]
+    pub version: u32,
+    /// The id of the run that wrote this file (its directory name).
+    pub run: String,
+    /// The run's upstream chain, nearest first, back to the mesh run.
+    pub upstream: Vec<String>,
+    /// The frame of every coordinate and displacement: `step`.
+    pub frame: String,
+    /// Each boundary face tag to its fields.
+    pub faces: BTreeMap<String, FullFace>,
+    /// Each region name to its summary and, on request, its fields. Absent from a plain version 1 file.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub regions: BTreeMap<String, RegionField>,
+    /// The force each mount carries; structural runs. Absent from a plain version 1 file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reactions: Vec<MountReaction>,
+}
+
+/// [`FaceField`] with ADR-0062's optional keys.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct FullFace {
+    /// The face's node ids, ascending: the `id`s of the run's `nodal.json`.
+    pub nodes: Vec<u64>,
+    /// Each node's coordinates in mm, in `frame`.
+    pub xyz_mm: Vec<[f64; 3]>,
+    /// Each node's temperature in K; thermal runs only.
+    #[serde(rename = "T_K", default, skip_serializing_if = "Option::is_none")]
+    pub t_k: Option<Vec<f64>>,
+    /// Each node's displacement in mm, in `frame`; structural runs only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub u_mm: Option<Vec<[f64; 3]>>,
+    /// The region whose elements the face bounds (a key of `regions`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
+    /// Each node's stress in Pa, Voigt `[xx, yy, zz, xy, yz, zx]` in `frame`: the face's region's nodal
+    /// stress (the volume-weighted mean of that region's elements at the node); structural runs only.
+    #[serde(rename = "sigma_Pa", default, skip_serializing_if = "Option::is_none")]
+    pub sigma_pa: Option<Vec<[f64; 6]>>,
+}
+
+/// One region's summary and, with [`ExportDetail::Regions`], its nodes, cells and fields, index for index
+/// with `nodes`.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct RegionField {
+    /// The largest principal stress over the region's nodes, in Pa (negative when the whole region is in
+    /// compression); structural runs only.
+    #[serde(
+        rename = "peak_tensile_Pa",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub peak_tensile_pa: Option<f64>,
+    /// The node `peak_tensile_Pa` is at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak_tensile_node: Option<u64>,
+    /// The region's node ids, ascending: every node of its cells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nodes: Option<Vec<u64>>,
+    /// Each node's coordinates in mm, in `frame`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xyz_mm: Option<Vec<[f64; 3]>>,
+    /// The region's cells by kind, each cell its node ids in VTK order: `tet4` (4 corners) or `tet10` (4
+    /// corners, then the mid-edge nodes of edges 0-1, 1-2, 2-0, 0-3, 1-3, 2-3). A later cell kind is a new key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cells: Option<BTreeMap<String, Vec<Vec<u64>>>>,
+    /// Each node's temperature in K.
+    #[serde(rename = "T_K", default, skip_serializing_if = "Option::is_none")]
+    pub t_k: Option<Vec<f64>>,
+    /// Each node's displacement in mm, in `frame`; structural runs only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub u_mm: Option<Vec<[f64; 3]>>,
+    /// Each node's stress in Pa, Voigt `[xx, yy, zz, xy, yz, zx]`: this region's nodal stress, so a node on
+    /// a bonded interface has one value in each region; structural runs only.
+    #[serde(rename = "sigma_Pa", default, skip_serializing_if = "Option::is_none")]
+    pub sigma_pa: Option<Vec<[f64; 6]>>,
+}
+
+/// The force one mount carries, summed over its nodes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct MountReaction {
+    /// Which mount: `roller <k>` or `mount <k>`, its index in the request, then its face name or point.
+    pub mount: String,
+    /// The force the mount applies to the body, `[x, y, z]` in N, in `frame`.
+    #[serde(rename = "force_N")]
+    pub force_n: [f64; 3],
+}
+
+/// The region of each boundary face tag: the region of the tet one of its triangles is a face of. A tag with
+/// no triangle, or whose triangle is no tet's face, has no entry.
+fn face_regions(mesh: &VolumeMesh) -> BTreeMap<&str, &str> {
+    let key = |mut t: [usize; 3]| {
+        t.sort_unstable();
+        t
+    };
+    let first: BTreeMap<[usize; 3], &str> = mesh
+        .boundary
+        .iter()
+        .filter_map(|(tag, tris)| Some((key(*tris.first()?), tag.as_str())))
+        .collect();
+    let mut out = BTreeMap::new();
+    for (t, region) in mesh.tets.iter().zip(&mesh.regions) {
+        for f in [[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]] {
+            if let Some(tag) = first.get(&key(f.map(|i| t[i]))) {
+                out.insert(*tag, region.as_str());
+            }
+        }
+    }
+    out
+}
+
+/// `export.json` text with ADR-0062's optional keys, as much as `fields.detail` asks: [`write_export`]'s
+/// text exactly for [`ExportDetail::Faces`]; from [`ExportDetail::Stress`] up, each face's `region` and
+/// (given `fields.stress`) its nodes' `sigma_Pa`, and each region's `peak_tensile_Pa` and
+/// `peak_tensile_node` (given `fields.peak_tensile`); with [`ExportDetail::Regions`], each region's `nodes`
+/// (every node of its tets, mid-edge nodes included, ascending), `xyz_mm`, `cells` and the given fields at
+/// those nodes.
+///
+/// # Panics
+///
+/// As [`write_export`]: a field whose length is not the node count, or a non-finite value, naming the face
+/// or region and the field. Also when `fields.stress` lacks a region of the mesh or a node of a region
+/// (`rumi_fem::nodal_stress` gives every one).
+pub fn write_export_fields(
+    mesh: &VolumeMesh,
+    run: &str,
+    upstream: &[&str],
+    fields: &ExportFields<'_>,
+) -> String {
+    let base = write_export(mesh, run, upstream, fields.temperature, fields.displacement);
+    if fields.detail == ExportDetail::Faces {
+        return base;
+    }
+    let base: FieldExport = serde_json::from_str(&base).expect("write_export's text parses");
+    let xyz = |i: usize| {
+        let p = mesh.nodes[i];
+        [p.x.value(), p.y.value(), p.z.value()]
+    };
+    // A region's stress at `node`: its list is ascending by node.
+    let sigma_at = |region: &str, node: usize| -> [f64; 6] {
+        let list = fields
+            .stress
+            .and_then(|s| s.get(region))
+            .unwrap_or_else(|| panic!("export.json: no stress for region {region:?}"));
+        let at = list
+            .binary_search_by_key(&node, |(n, _)| *n)
+            .unwrap_or_else(|_| {
+                panic!("export.json: region {region:?} has no stress at node {node}")
+            });
+        list[at].1.map(|c| c.value())
+    };
+    let regions_of = face_regions(mesh);
+    let faces = base
+        .faces
+        .into_iter()
+        .map(|(tag, face)| {
+            let region = regions_of.get(tag.as_str()).map(|r| r.to_string());
+            let sigma_pa = match (&region, fields.stress) {
+                (Some(region), Some(_)) => {
+                    let sigma: Vec<[f64; 6]> = face
+                        .nodes
+                        .iter()
+                        .map(|&n| sigma_at(region, n as usize))
+                        .collect();
+                    assert_finite(&tag, "sigma_Pa", sigma.iter().flatten());
+                    Some(sigma)
+                }
+                _ => None,
+            };
+            let full = FullFace {
+                nodes: face.nodes,
+                xyz_mm: face.xyz_mm,
+                t_k: face.t_k,
+                u_mm: face.u_mm,
+                region,
+                sigma_pa,
+            };
+            (tag, full)
+        })
+        .collect();
+
+    // Region → its tets, in tet order.
+    let mut tets_of: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (k, region) in mesh.regions.iter().enumerate() {
+        tets_of.entry(region.as_str()).or_default().push(k);
+    }
+    let quadratic = !mesh.tet_mids.is_empty();
+    let regions = tets_of
+        .into_iter()
+        .map(|(name, tets)| {
+            let mut field = RegionField::default();
+            if let Some((node, peak)) = fields.peak_tensile.and_then(|p| p.get(name)) {
+                assert_finite(name, "peak_tensile_Pa", std::iter::once(&peak.value()));
+                field.peak_tensile_pa = Some(peak.value());
+                field.peak_tensile_node = Some(*node as u64);
+            }
+            if fields.detail == ExportDetail::Regions {
+                let cell = |k: usize| -> Vec<u64> {
+                    let mids = mesh.tet_mids.get(k).into_iter().flatten();
+                    mesh.tets[k].iter().chain(mids).map(|&n| n as u64).collect()
+                };
+                let cells: Vec<Vec<u64>> = tets.iter().map(|&k| cell(k)).collect();
+                let mut nodes: Vec<usize> = cells.iter().flatten().map(|&n| n as usize).collect();
+                nodes.sort_unstable();
+                nodes.dedup();
+                field.xyz_mm = Some(nodes.iter().map(|&n| xyz(n)).collect());
+                field.t_k = fields
+                    .temperature
+                    .map(|t| nodes.iter().map(|&n| t[n].value()).collect());
+                field.u_mm = fields
+                    .displacement
+                    .map(|u| nodes.iter().map(|&n| u[n].map(|c| c.value())).collect());
+                field.sigma_pa = fields
+                    .stress
+                    .map(|_| nodes.iter().map(|&n| sigma_at(name, n)).collect());
+                assert_finite(name, "xyz_mm", field.xyz_mm.iter().flatten().flatten());
+                assert_finite(name, "T_K", field.t_k.iter().flatten());
+                assert_finite(name, "u_mm", field.u_mm.iter().flatten().flatten());
+                assert_finite(name, "sigma_Pa", field.sigma_pa.iter().flatten().flatten());
+                field.nodes = Some(nodes.iter().map(|&n| n as u64).collect());
+                let kind = if quadratic { "tet10" } else { "tet4" };
+                field.cells = Some(BTreeMap::from([(kind.to_string(), cells)]));
+            }
+            (name.to_string(), field)
+        })
+        .collect();
+    let export = FullExport {
+        version: base.version,
+        run: base.run,
+        upstream: base.upstream,
+        frame: base.frame,
+        faces,
+        regions,
+        reactions: Vec::new(),
+    };
+    // Plain structs, string keys and finite numbers: serialising cannot fail.
+    serde_json::to_string_pretty(&export).expect("FullExport serialises")
+}
+
+/// Panics naming `tag` (a face or a region) and `field` when a value in `values` is not finite.
 fn assert_finite<'a>(tag: &str, field: &str, mut values: impl Iterator<Item = &'a f64>) {
     if let Some(v) = values.find(|v| !v.is_finite()) {
         panic!("export.json: face {tag:?} {field} is {v}");
@@ -301,6 +579,20 @@ mod tests {
         assert_eq!(
             generated, committed,
             "regenerate crates/rumi-mesh/schema/export.schema.json from FieldExport (ADR-0018)"
+        );
+    }
+
+    // oracle: spec ADR-0062: the extended export's committed schema is `schema_for!(FullExport)`.
+    #[test]
+    fn committed_fields_schema_matches_type() {
+        let committed: serde_json::Value =
+            serde_json::from_str(include_str!("../schema/export-fields.schema.json"))
+                .expect("committed schema is JSON");
+        let generated =
+            serde_json::to_value(schemars::schema_for!(FullExport)).expect("schema serialises");
+        assert_eq!(
+            generated, committed,
+            "regenerate crates/rumi-mesh/schema/export-fields.schema.json from FullExport (ADR-0062)"
         );
     }
 }
