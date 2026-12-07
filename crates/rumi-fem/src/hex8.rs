@@ -98,10 +98,11 @@ pub(crate) fn jacobian_gradients<const N: usize>(
 /// (6 × 9, Voigt order of `elastic::b`, 1/m) built as Taylor, Beresford and Wilson (1976) prescribe: the
 /// gradient `∇P_k = −2 ξ_k J₀⁻ᵀ e_k` uses the centroid Jacobian `J₀`, and the rows are weighted by
 /// `det J₀ / det J(r)`, so that `∫ B_α dV = det J₀ ∫ B(J₀⁻ᵀ ∇̂P_k) dξ = 0` on any brick and the element
-/// passes the patch test. `None` when `det J` is not positive at the centroid or at `r`.
-fn mode_b(x: &[Xyz; 8], r: [f64; 3]) -> Option<(f64, [[f64; 9]; 6])> {
-    let (det0, g0) = jacobian_gradients(x, &shape_ref_gradients([0.0; 3]))?;
-    let (det, _) = jacobian_gradients(x, &shape_ref_gradients(r))?;
+/// passes the patch test. `Err` names the cause when `det J` is not positive at the centroid or at `r`.
+fn mode_b(x: &[Xyz; 8], r: [f64; 3]) -> Result<(f64, [[f64; 9]; 6]), &'static str> {
+    let (det0, g0) =
+        jacobian_gradients(x, &shape_ref_gradients([0.0; 3])).ok_or(NON_POSITIVE_CENTROID)?;
+    let (det, _) = jacobian_gradients(x, &shape_ref_gradients(r)).ok_or(NON_POSITIVE_QUADRATURE)?;
     let mut bm = [[0.0; 9]; 6];
     for k in 0..3 {
         // J₀⁻ᵀ e_k = Σ_i ξ_i,k ∇N_i(0), since Σ_i ξ_i,k ∂N_i/∂ξ_c(0) = δ_kc.
@@ -111,22 +112,29 @@ fn mode_b(x: &[Xyz; 8], r: [f64; 3]) -> Option<(f64, [[f64; 9]; 6])> {
             bm[m][3 * k..3 * k + 3].copy_from_slice(row);
         }
     }
-    Some((det, bm))
+    Ok((det, bm))
 }
+
+/// Why [`incompatible_element`] failed, as the tail of "cell [..] <reason>".
+pub(crate) const NON_POSITIVE_QUADRATURE: &str =
+    "has a non-positive Jacobian at a quadrature point";
+const NON_POSITIVE_CENTROID: &str = "has a non-positive Jacobian at its centroid";
+const NOT_POSITIVE_DEFINITE: &str = "has an incompatible-mode stiffness not positive definite";
 
 /// An incompatible-mode Hex8 (Taylor, Beresford and Wilson 1976): the trilinear element plus the nine
 /// modes of [`mode_b`], condensed out per element. Returns the row-major `24 × 24` stiffness
 /// `K_uu − K_uα K_αα⁻¹ K_αu` (N/m) and the load `f_u − K_uα K_αα⁻¹ f_α` (N), local dof `3 a + c`, where
 /// `f_u` and `f_α` hold the thermal-strain term `∫ Bᵀ D ε_th dV` (ΔT `dt` interpolated, CTE `alpha`) and
 /// the body force `∫ Nᵀ b dV` (`body` interpolated; the modes' shape `1 − ξ_k²` for `f_α`), by the
-/// 2×2×2 rule. `None` when the Jacobian is not positive at a point or `K_αα` is not positive definite.
+/// 2×2×2 rule. `Err` names the cause: the Jacobian is not positive at a quadrature point or the
+/// centroid, or `K_αα` is not positive definite.
 pub(crate) fn incompatible_element(
     x: &[Xyz; 8],
     dm: &[[f64; 6]; 6],
     alpha: f64,
     dt: &[f64; 8],
     body: &[[f64; 3]; 8],
-) -> Option<(Vec<f64>, Vec<f64>)> {
+) -> Result<(Vec<f64>, Vec<f64>), &'static str> {
     const ND: usize = 24;
     const NA: usize = 9;
     let mut kuu = vec![0.0; ND * ND];
@@ -135,7 +143,8 @@ pub(crate) fn incompatible_element(
     let mut fu = vec![0.0; ND];
     let mut fa = [0.0; NA];
     for (&r, &w) in GAUSS_2X2X2.points.iter().zip(&GAUSS_2X2X2.weights) {
-        let (det, g) = jacobian_gradients(x, &shape_ref_gradients(r))?;
+        let (det, g) =
+            jacobian_gradients(x, &shape_ref_gradients(r)).ok_or(NON_POSITIVE_QUADRATURE)?;
         let (_, ba) = mode_b(x, r)?;
         let n = shape(r);
         // The 6 × 24 B_u of the trilinear part.
@@ -180,7 +189,7 @@ pub(crate) fn incompatible_element(
     // Condense: X = K_αα⁻¹ [K_αu | f_α], K = K_uu − K_uα X[:, :24], f = f_u − K_uα X[:, 24].
     let llt = faer::Mat::<f64>::from_fn(NA, NA, |i, j| kaa[i][j])
         .llt(faer::Side::Lower)
-        .ok()?;
+        .map_err(|_| NOT_POSITIVE_DEFINITE)?;
     let rhs = faer::Mat::<f64>::from_fn(NA, ND + 1, |i, j| if j < ND { kua[j][i] } else { fa[i] });
     let xs = llt.solve(&rhs);
     for i in 0..ND {
@@ -189,7 +198,7 @@ pub(crate) fn incompatible_element(
         }
         fu[i] -= (0..NA).map(|m| kua[i][m] * xs[(m, ND)]).sum::<f64>();
     }
-    Some((kuu, fu))
+    Ok((kuu, fu))
 }
 
 #[cfg(test)]

@@ -339,8 +339,8 @@ pub fn solve_elastic_with(
     }
     let xyz = nodes_m(mesh);
     let dt_at = |i: usize| temperature[i].value() - t_ref.value();
-    let singular = |nodes: &[usize]| Error::Singular {
-        detail: format!("cell {nodes:?} has a non-positive Jacobian at a quadrature point"),
+    let singular = |nodes: &[usize], reason: &str| Error::Singular {
+        detail: format!("cell {nodes:?} {reason}"),
     };
     // Every cell as its nodes, row-major stiffness and load, tets then hexes then wedges.
     let mut elements: Vec<(Vec<usize>, Vec<f64>, Vec<f64>)> = Vec::with_capacity(cells);
@@ -388,10 +388,11 @@ pub fn solve_elastic_with(
                 &hex8::GAUSS_2X2X2.weights,
                 hex8::shape,
                 hex8::shape_ref_gradients,
-            ),
+            )
+            .ok_or(hex8::NON_POSITIVE_QUADRATURE),
             Hex8::Incompatible => hex8::incompatible_element(&x, &dm, m.alpha.value(), &dt, &body),
         }
-        .ok_or_else(|| singular(h))?;
+        .map_err(|reason| singular(h, reason))?;
         elements.push((h.to_vec(), ke, fe));
     }
     for w in &mesh.wedges {
@@ -407,7 +408,7 @@ pub fn solve_elastic_with(
             wedge6::shape,
             wedge6::shape_ref_gradients,
         )
-        .ok_or_else(|| singular(w))?;
+        .ok_or_else(|| singular(w, hex8::NON_POSITIVE_QUADRATURE))?;
         elements.push((w.to_vec(), ke, fe));
     }
     // The one scatter: the lower triangle of each element into the triplets, the fixed columns into the
@@ -1703,5 +1704,48 @@ mod tests {
         assert!(full > 0.0, "full tip {full} mm");
         assert!(inc > full, "incompatible {inc} mm not above full {full} mm");
         assert_eq!(tip(Hex8::default()), full);
+    }
+
+    /// Behaviour: a one-hex mesh whose K_αα is not positive definite (ν = 0.7) under `Hex8::Incompatible`
+    /// is `Singular` naming the incompatible-mode stiffness, not the Jacobian.
+    #[test]
+    fn incompatible_non_pd_names_its_cause() {
+        let p = |x: f64, y: f64, z: f64| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        let mut mesh = VolumeMesh::default();
+        for z in [0.0, 1.0] {
+            for (x, y) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+                mesh.nodes.push(p(x, y, z));
+            }
+        }
+        mesh.hexes.push([0, 1, 2, 3, 4, 5, 6, 7]);
+        let material = [ElasticMaterial {
+            e: Stress::new(70e9),
+            nu: Ratio::new(0.7),
+            alpha: Cte::new(0.0),
+        }];
+        let t = Temperature::new(293.15);
+        let loads = Loads {
+            temperature: &[t; 8],
+            t_ref: t,
+            body_force: &[[BodyForce::new(0.0); 3]; 8],
+        };
+        let fixed: Vec<_> = (0..4)
+            .flat_map(|n| [Axis::X, Axis::Y, Axis::Z].map(|a| (n, a, Length::new(0.0))))
+            .collect();
+        let hex8 = Hex8::Incompatible;
+        match solve_elastic_with(&mesh, &material, &loads, &fixed, &ElasticOptions { hex8 }) {
+            Err(Error::Singular { detail }) => {
+                assert!(
+                    detail.contains("incompatible-mode stiffness not positive definite"),
+                    "{detail}"
+                );
+                assert!(!detail.contains("Jacobian"), "{detail}");
+            }
+            other => panic!("expected Singular, got {other:?}"),
+        }
     }
 }
