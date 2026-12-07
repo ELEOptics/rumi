@@ -181,7 +181,7 @@ fn edge_sizes() -> Vec<f64> {
     sizes
 }
 
-/// The halving record (Facts of row `mirror-under-load`; 2026-12-07, Gmsh 4.15.2, with
+/// The halving record (also in `fixtures/mirror/README.md`, Measured; 2026-12-07, Gmsh 4.15.2, with
 /// `RUMI_MIRROR_SIZES=2.5`): the largest |u_z − w(r)| over `opt:0`, as a fraction of the centre sag, is
 /// 4.72e-3 at 10 mm (13,023 nodes), 3.67e-3 at 5 mm (39,916 nodes) and 3.49e-3 at 2.5 mm (161,205 nodes):
 /// it changes by 1.0e-3 and then 1.8e-4 of the sag under the two halvings, and settles 0.35% under the closed

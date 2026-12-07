@@ -2,7 +2,8 @@
 //! Shared by several test targets (`tests/o2_free_expansion.rs`, `tests/o4_gravity_column.rs`,
 //! `tests/bimaterial_column.rs`, `tests/bimaterial_stress.rs`, `tests/kinematic_mount.rs`,
 //! `tests/face_mounts.rs`, `tests/nodal_stress.rs`, `tests/triplet_run.rs`, `tests/cantilever.rs`,
-//! `tests/constrained_bar.rs`, `tests/mirror_under_load.rs`); each uses a subset.
+//! `tests/constrained_bar.rs`, `tests/mirror_under_load.rs`) and, by `#[path]`, by
+//! `crates/rumi-cli/tests/mirror_fixture.rs`; each uses a subset.
 #![allow(dead_code)]
 
 /// Nodal displacement error, in mm. A Tet4 solve reproduces the linear free-expansion field exactly
@@ -91,3 +92,11 @@ pub const MIRROR_BOW_REL: f64 = 1e-3;
 /// (see `MIRROR_BOW_REL`), expected near (s/a)/8 = 6e-3 there and round-off elsewhere. 2e-2 is three times
 /// that and fifty times below the stress of a clamped edge. Set before the first run.
 pub const MIRROR_BOW_STRESS_REL: f64 = 2e-2;
+
+/// A fresh run of the mirror's committed requests against the committed export (`fixtures/mirror/export/`),
+/// per coordinate and displacement component, relative to the largest magnitude of that field on the face
+/// (R12, `crates/rumi-cli/tests/mirror_fixture.rs`). The same code on the same mesh differs by the direct
+/// solve's round-off (about 1e-16 × cond(K), under 1e-9 relative here) and by the JSON round trip of an
+/// `f64` (`11-quirks.md`, 2026-12-01: one unit in the last place). 1e-6 is far above both and far below any
+/// change of load, mount, material or mesh size, each of which moves u by 1e-3 or more.
+pub const MIRROR_REPLAY_REL: f64 = 1e-6;

@@ -14,6 +14,12 @@ use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
+/// `rumi-structural`'s test tolerances: `MIRROR_SAG_REL`, `MIRROR_BOW_REL` and `MIRROR_REPLAY_REL` are the
+/// mirror's, one definition for both crates' tests.
+#[path = "../../rumi-structural/tests/tolerances.rs"]
+mod tolerances;
+use tolerances::{MIRROR_BOW_REL, MIRROR_REPLAY_REL, MIRROR_SAG_REL};
+
 /// The mirror and its constants, as `fixtures/mirror/requests/` hold them: a, h in mm; E in Pa; ν; α in 1/K;
 /// ρ|g| in N/m³; the gradient's ΔT in K.
 const A_MM: f64 = 100.0;
@@ -23,22 +29,6 @@ const NU: f64 = 0.17;
 const ALPHA: f64 = 0.55e-6;
 const RHO_G: f64 = 21582.0;
 const DT: f64 = 1.0;
-
-/// Largest error of `opt:0`'s u_z against the plate closed form, relative to the centre sag: the value and
-/// justification of `rumi-structural`'s `MIRROR_SAG_REL` (`crates/rumi-structural/tests/tolerances.rs`, not
-/// reachable from this crate's tests). The fixture's mesh is 10 mm, one Tet10 through the thickness, where
-/// `mirror_under_load.rs`'s halving record puts the error at 0.47% of the sag.
-const MIRROR_SAG_REL: f64 = 1e-2;
-
-/// As `rumi-structural`'s `MIRROR_BOW_REL`: the bow is a quadratic field, exact in Tet10 but for the rim's
-/// curved elements.
-const MIRROR_BOW_REL: f64 = 1e-3;
-
-/// A fresh run against the committed export, per displacement component, relative to the largest |u| of the
-/// face: the same code on the same mesh differs by the direct solve's round-off and, across machines, by
-/// Gmsh's node positions to its own round-off. 1e-6 is far above both and far below any change of load,
-/// mount, material or mesh size (each moves u by 1e-3 or more).
-const REPLAY_REL: f64 = 1e-6;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -219,7 +209,7 @@ fn committed_requests_give_the_committed_exports() {
                     .map(|(a, b)| (a - b).abs())
                     .fold(0.0, f64::max);
                 assert!(
-                    off <= REPLAY_REL * scale,
+                    off <= MIRROR_REPLAY_REL * scale,
                     "{case} {name}: {key} differs by {off} mm from the committed export (largest {scale} mm)"
                 );
             }
