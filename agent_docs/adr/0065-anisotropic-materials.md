@@ -157,8 +157,13 @@ through the general kernels (an isotropic region as an isotropic stiffness), so 
   `OutsideCurve` (a temperature outside an expansion table).
 - The cross-check against CalculiX (`rumi-ccx`) writes `*ELASTIC, TYPE=ORTHO`, `*EXPANSION, TYPE=ORTHO`,
   `*CONDUCTIVITY, TYPE=ORTHO` and `*ORIENTATION` from the user manual's keyword descriptions: an
-  orthotropic material in a turned frame. A stiffness that is not orthotropic in its frame is refused by
-  the deck writer, not by the solver.
+  orthotropic material in a turned frame. A stiffness that is not orthotropic in its frame goes out as the
+  21 constants of `TYPE=ANISO`, whose order the manual gives in full. What the deck cannot hold is refused
+  by the deck writer, not by the solver: an expansion table (CalculiX's table is the secant one of the
+  alternative above, so the same points are not the same strain between them), and an expansion or a
+  conductivity with off-diagonal terms in its frame (the manual does not say whether `TYPE=ANISO`'s `α12`
+  is the tensor or the engineering term). The expansion table is therefore checked against closed forms
+  only, not against CalculiX.
 - `rumi-materials` records stay isotropic and constant; a record with a curve or a tensor is a later row's
   (the type now exists for it to fill).
 - Properties other than expansion (stiffness, conductivity) are still constant in temperature. A stiffness

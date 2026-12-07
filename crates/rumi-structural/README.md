@@ -93,6 +93,24 @@ let run = run_static_with(
   component once; wraps `mount::resolve_owned`), with the same `Error::Failed` cases (`face selection` for a roller
   plane with no face, `mount` for a bad or conflicting mount). A cross-check (`rumi-ccx`) writes these
   nodes and components instead of re-deriving them.
+- `run_static_general(thermal_run, &StaticInput, &StaticOptions, general: &BTreeMap<String, GeneralMaterial>, runs_root)`
+  and `run_static_on_mesh_general(mesh, thermal_run, ..)` (roadmap row `materials-2`, ADR-0065): `run_static_opts`
+  and `run_static_on_mesh_opts` with a general material per region: a 6 × 6 stiffness, an expansion tensor or
+  an expansion table, and a material frame (`rumi_fem::GeneralMaterial`). A region is isotropic unless it is
+  in `general`: every region of the mesh is in exactly one of `input.materials` and `general`, and a region
+  in both, a region in neither or a key naming no region is `Error::Failed` (`material`) naming it. A
+  material that fails `GeneralMaterial::check`, or an expansion table that does not hold `t_ref`, is refused
+  (`material`, naming the region) before the run directory exists; a nodal temperature outside a table is
+  known only once the thermal run is read, so it fails as `elastic solve` naming the node and the
+  temperature, and leaves no run. `general` is the run input `general_material` only when it is not empty,
+  so with an empty map this is `run_static_opts`' run, id and bytes
+  (`tests/general_material.rs::no_general_material_is_the_run_as_before`). With a general material every
+  region is solved through `rumi_fem::solve_elastic_general` (an isotropic region as its isotropic
+  stiffness). `u_mm`, `stress.json`, `stress_nodal.json` and the export's `sigma_Pa` stay in the part's
+  frame; `MaterialFrame::stress_in_frame` reads one along the material axes. `StaticInput` and
+  `StaticOptions` gained no field, because both are built by struct literal at every call.
+- `GeneralMaterial`, `EngineeringConstants`, `Expansion`, `ExpansionCurve`, `MaterialFrame`: re-exports from
+  `rumi-fem` (its README says what each holds and checks).
 - `ElasticMaterial`: re-export of `rumi_fem::ElasticMaterial` (`e`, `nu`, `alpha`).
 - `FacePlane`, `Axis`: re-exports from `rumi-mesh`. `RunId`: re-export of `rumi_jobs::RunId`.
 
@@ -132,3 +150,9 @@ parabolas), pressed on `glass:top` (uniaxial compression, exact), and the option
 bottom one, σ_xx − σ_yy read from the export on `disc:front` and `disc:back` within 10 mm of the axis against the
 point-load field, 8P/(πDt) at the centre, within `DISC_STRESS_REL`, and the held flat's reaction P; about 5 s.
 Tolerances: `tests/tolerances.rs`.
+`tests/general_material.rs` (row `materials-2`): the two-part column of `two_slab.step` held on its sides
+and base and heated uniformly, with an orthotropic `metal` (in the part's axes, Tet4, and with its axis 1
+along the column, Tet10) and the `glass` isotropic the old way, then as a stiffness with an expansion table:
+u, element stress and the export's face `sigma_Pa` against the compliance closed form; the whole column
+free in a frame turned 30 degrees expands as `R diag(α ΔT) Rᵀ`; an empty map is the run as before, id and
+bytes; and each refusal leaves no run directory.
