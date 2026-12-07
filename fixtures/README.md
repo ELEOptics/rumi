@@ -250,6 +250,12 @@ The constrained bar with `"export": "regions"`: requests and recorded exports ca
 fields, peak tensile stress and the supports' reactions (roadmap row `export-fields`, ADR-0062). Layout and
 closed forms in [`bar/README.md`](bar/README.md).
 
+## `disc/`
+
+A disc in diametral compression (roadmap row `loads-by-face`; R13's disc, read back from the export): the
+scripted part with two flats, the requests (a pressure on one flat, the other held) and the recorded export with
+`sigma_Pa` on every face. Its table, closed form and commands are in [`disc/README.md`](disc/README.md).
+
 ## `mirror/`
 
 The flat mirror of the STOP chain's first run (roadmap row `mirror-under-load`, ADR-0060): the scripted part, the

@@ -123,5 +123,8 @@ under 1e5 Pa on its back: `opt:0`'s u_z against the simply supported plate withi
 `WINDOW_STRESS_REL`; the exported value at the centre is 0.56 of the face's 3 (3 + ν) p a² / (8 h²), see
 `agent_docs/knowledge/11-quirks.md`), and the rim's reaction p π a²; about 15 s. And `tests/column_loads.rs`: the
 `two_slab.step` column with a density per region (the base's reaction g Σ ρ_i V_i and u_z against the two
-parabolas), pressed on `glass:top` (uniaxial compression, exact), and the options' run ids and refusals.
+parabolas), pressed on `glass:top` (uniaxial compression, exact), and the options' run ids and refusals. And
+`tests/disc_compression.rs` (R13's disc): the disc of `fixtures/disc/` pressed on its top flat and held on its
+bottom one, σ_xx − σ_yy read from the export on `disc:front` and `disc:back` within 10 mm of the axis against the
+point-load field, 8P/(πDt) at the centre, within `DISC_STRESS_REL`, and the held flat's reaction P; about 5 s.
 Tolerances: `tests/tolerances.rs`.

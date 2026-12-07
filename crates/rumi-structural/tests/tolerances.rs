@@ -3,8 +3,9 @@
 //! `tests/bimaterial_column.rs`, `tests/bimaterial_stress.rs`, `tests/kinematic_mount.rs`,
 //! `tests/face_mounts.rs`, `tests/nodal_stress.rs`, `tests/triplet_run.rs`, `tests/cantilever.rs`,
 //! `tests/constrained_bar.rs`, `tests/mirror_under_load.rs`, `tests/export_fields.rs`,
-//! `tests/window_pressure.rs`, `tests/column_loads.rs`) and, by `#[path]`, by
-//! `crates/rumi-cli/tests/mirror_fixture.rs` and `crates/rumi-cli/tests/export_fixture.rs`; each uses a subset.
+//! `tests/window_pressure.rs`, `tests/column_loads.rs`, `tests/disc_compression.rs`) and, by `#[path]`, by
+//! `crates/rumi-cli/tests/mirror_fixture.rs`, `crates/rumi-cli/tests/export_fixture.rs` and
+//! `crates/rumi-cli/tests/disc_fixture.rs`; each uses a subset.
 #![allow(dead_code)]
 
 /// Nodal displacement error, in mm. A Tet4 solve reproduces the linear free-expansion field exactly
@@ -155,3 +156,43 @@ pub const REACTION_REL: f64 = 1e-8;
 /// safety factor of 4 for the unstructured tets gives 1e-2. The two densities swapped move u_z by 0.1 or
 /// more; one density for both parts by 0.05 or more. Set before the first run.
 pub const BIMATERIAL_SAG_REL: f64 = 1e-2;
+
+/// Largest error, over the nodes of `disc:front` and `disc:back` within 10 mm of the axis, of the exported
+/// σ_xx − σ_yy against the field of a disc compressed by two point loads P on its diameter, relative to the
+/// centre's 8 P / (π D t) (R13, row `loads-by-face`, `tests/disc_compression.rs` and
+/// `crates/rumi-cli/tests/disc_fixture.rs`: `fixtures/disc/`, D = 100 mm, t = 10 mm, flats w = 6 mm wide,
+/// ν = 0.17, Tet10 at 5 mm; P = p w t from the pressure on the top flat). Three things separate the run from
+/// the formula:
+/// - The flats: the load enters over a width, not at a point. For a radial pressure over the arc of half
+///   angle α the centre's σ_x − σ_y is the point load's times sin 2α / (2α) (Hondros 1959, "The evaluation
+///   of Poisson's ratio and the modulus of materials of a low tensile resistance by the Brazilian test",
+///   Aust. J. Appl. Sci. 10), 1 − 2α²/3: 2.4e-3 under at α = asin(w / D) = 0.060. A pressure normal to a
+///   flat in place of a radial one on its arc, and the lower flat held flat (a punch, not a uniform
+///   pressure), each differ at the same order (Saint-Venant: the centre is 8 widths away), so three
+///   times that: 7.2e-3.
+/// - The mesh: a Tet10's strain is linear in the element, and near the centre the field is
+///   1 − 3 (x/R)² + (y/R)² of its centre value, so the best linear fit over an element of size s misses by
+///   up to 6 s² / (8 R²) = 7.5e-3 at s = 5 mm, and the nodal mean of the centroid stresses about the node
+///   (`rumi_fem::nodal_stress`), centroids about s/3 away, adds (6 − 2)/2 · (s/3)² / R² = 2.2e-3: 1e-2.
+///   The membrane stress does not vary through the thickness at this order, so the mean's depth does not
+///   matter (unlike the window's bending stress, `WINDOW_STRESS_REL`).
+/// - The thickness: the exact plane-stress solution differs from the two-dimensional one by
+///   ν / (2 (1 + ν)) z² times second derivatives of σ_x + σ_y (Timoshenko and Goodier, *Theory of
+///   Elasticity*, plane stress in three dimensions), which near the centre are 2 / R² of 8 P / (π D t):
+///   0.073 × 25 mm² × 2 / 2500 mm² = 1.5e-3 on each of σ_x and σ_y at the faces, with opposite signs:
+///   2.9e-3.
+///
+/// Together 2.0e-2; 3e-2 is one and a half times that. σ_x or σ_y alone for the difference is off by 0.25
+/// or more, a load taken per flat area and not per thickness by decades, a sign by 2. Set before the first
+/// run.
+pub const DISC_STRESS_REL: f64 = 3e-2;
+
+/// Error of the held flat's reaction against the load P = p w t, and of each other reaction component
+/// against zero, relative to P (R13, row `loads-by-face`, the disc of `DISC_STRESS_REL`). The flats are
+/// planar rectangles, so the mesh's loaded area is w t exactly and the consistent Tri6 load sums to
+/// p w t to round-off; the reactions then balance it as `REACTION_REL` argues (a reaction is K u − f; the
+/// direct solve's residual at the free components is 1e-16 of K u's entries, about E s u = 1500 N here
+/// against P = 600 N, over 3e4 components: under 1e-9). 1e-6 allows for the Tet10 mesh's wider spread of
+/// entries and the export's JSON round trip, and is far below a lost mid-edge share (a third of P) or a
+/// flat's area mistaken (off by its error). Set before the first run.
+pub const DISC_LOAD_REL: f64 = 1e-6;
