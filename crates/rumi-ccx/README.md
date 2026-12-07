@@ -18,7 +18,8 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
   corners (ADR-0024), so a cross-check would compare elements, not round-off.
 - `inp::write_model(&VolumeMesh, &Model) -> Result<String, Error>`: the model blocks of `job.inp` both
   analyses share. `inp::Model` carries what one analysis uses: a thermal run fills `k` and `fixed`, a static
-  run `materials` and `constraints` (and `t_ref`).
+  run `materials` and `constraints` (and `t_ref`). It writes `C3D4` or `C3D10`, `C3D8` for `hexes` and `C3D6`
+  for `wedges` (VTK order unchanged), ids over ADR-0058's cell order, one card per kind under the region's `ELSET`.
 - `inp::write_step(&VolumeMesh, &Step) -> Result<String, Error>`: the thermal or static step block
   (`inp::Step::Thermal` or `Step::Static`). It follows `write_model`'s blocks and repeats no `*BOUNDARY`.
 - `Error`: `CcxUnavailable`, `CcxFailed { status, tail }`, `Dat`, `Model` (a mesh or case that cannot be

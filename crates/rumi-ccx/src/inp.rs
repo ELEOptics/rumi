@@ -3,7 +3,8 @@
 //! temperature, the `NALL` set, and the fixed temperatures and displacement constraints rumi applied.
 //! SI units: coordinates in m (rumi's mm / 1000), ids from 1. Cards and node order are the CalculiX 2.23
 //! manual's: a `C3D10` lists its four corners, then the mid-edge nodes of edges 1-2, 2-3, 3-1, 1-4, 2-4, 3-4,
-//! which is the order of `VolumeMesh::tet_mids` (VTK_QUADRATIC_TETRA, ADR-0024).
+//! which is the order of `VolumeMesh::tet_mids` (VTK_QUADRATIC_TETRA, ADR-0024). Hexes and wedges are `C3D8`
+//! and `C3D6` in their VTK order unchanged (probes, `calculix.md`), numbered after the tets (ADR-0058).
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -78,8 +79,11 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
     if tet10 && mesh.tet_mids.len() != mesh.tets.len() {
         return Err(bad("tet_mids is not parallel to tets".into()));
     }
-    if mesh.regions.len() != mesh.tets.len() {
-        return Err(bad("regions is not parallel to tets".into()));
+    let (nt, nh) = (mesh.tets.len(), mesh.hexes.len());
+    if mesh.regions.len() != nt + nh + mesh.wedges.len() {
+        return Err(bad(
+            "regions is not parallel to the cells (tets, hexes, wedges)".into(),
+        ));
     }
     let check = |id: usize, what: &str| {
         if id < n {
@@ -108,25 +112,41 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
         writeln!(out, "{}, {}, {}, {}", i + 1, num(x), num(y), num(z)).unwrap();
     }
 
-    // Regions in name order, each with its tets.
+    // Regions in name order, each with its cells in ADR-0058's cell order: tets, then hexes, then wedges.
     let mut regions: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
-    for (t, r) in mesh.regions.iter().enumerate() {
-        regions.entry(r.as_str()).or_default().push(t);
+    for (c, r) in mesh.regions.iter().enumerate() {
+        regions.entry(r.as_str()).or_default().push(c);
     }
-    let kind = if tet10 { "C3D10" } else { "C3D4" };
-    for (i, (name, tets)) in regions.iter().enumerate() {
+    let tet_kind = if tet10 { "C3D10" } else { "C3D4" };
+    for (i, (name, cells)) in regions.iter().enumerate() {
         writeln!(out, "** region {}", name.escape_debug()).unwrap();
-        writeln!(out, "*ELEMENT, TYPE={kind}, ELSET=REGION{}", i + 1).unwrap();
-        for &t in tets {
-            let mut ids = mesh.tets[t].to_vec();
-            if tet10 {
-                ids.extend(mesh.tet_mids[t]);
+        // One card per kind present, all under the region's ELSET. VTK_HEXAHEDRON and VTK_WEDGE order are
+        // the manual's `C3D8` and `C3D6` order (probes of the pinned ccx, calculix.md, Element cards).
+        for (kind, lo, hi) in [
+            (tet_kind, 0, nt),
+            ("C3D8", nt, nt + nh),
+            ("C3D6", nt + nh, usize::MAX),
+        ] {
+            let mut first = true;
+            for &c in cells.iter().filter(|&&c| c >= lo && c < hi) {
+                let mut ids = match kind {
+                    "C3D8" => mesh.hexes[c - nt].to_vec(),
+                    "C3D6" => mesh.wedges[c - nt - nh].to_vec(),
+                    _ => mesh.tets[c].to_vec(),
+                };
+                if kind == tet_kind && tet10 {
+                    ids.extend(mesh.tet_mids[c]);
+                }
+                for &id in &ids {
+                    check(id, "element")?;
+                }
+                if first {
+                    writeln!(out, "*ELEMENT, TYPE={kind}, ELSET=REGION{}", i + 1).unwrap();
+                    first = false;
+                }
+                write!(out, "{}, ", c + 1).unwrap();
+                push_ids(&mut out, ids);
             }
-            for &id in &ids {
-                check(id, "element")?;
-            }
-            write!(out, "{}, ", t + 1).unwrap();
-            push_ids(&mut out, ids);
         }
     }
     for (i, (name, _)) in regions.iter().enumerate() {
@@ -469,6 +489,55 @@ mod tests {
         );
         assert!(inp.contains("*NODE, NSET=NALL\n1, 0e0, 0e0, 0e0\n"));
         assert!(!inp.contains("C3D4"));
+    }
+
+    fn cells_mesh(tets: usize, hexes: usize, wedges: usize, regions: &[&str]) -> VolumeMesh {
+        VolumeMesh {
+            nodes: (0..12).map(|i| pt(i as f64 * 100.0, 0.0, 0.0)).collect(),
+            tets: vec![[0, 1, 2, 3]; tets],
+            hexes: vec![[0, 1, 2, 3, 4, 5, 6, 7]; hexes],
+            wedges: vec![[0, 1, 2, 3, 4, 5]; wedges],
+            regions: regions.iter().map(|r| r.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
+    /// oracle: reference probes of the pinned `ccx` 2.23 (2026-12-07): one `C3D8` with the VTK_HEXAHEDRON
+    /// order of the unit cube ran, the same with nodes 2 and 4 swapped (a negative volume) gave "nonpositive jacobian".
+    #[test]
+    fn hex_card_order() {
+        let inp = write_model(&cells_mesh(0, 1, 0, &["a"]), &model()).unwrap();
+        assert!(inp.contains("*ELEMENT, TYPE=C3D8, ELSET=REGION1\n1, 1, 2, 3, 4, 5, 6, 7, 8\n"));
+    }
+
+    /// oracle: reference probes of the pinned `ccx` 2.23 (2026-12-07): one `C3D6` in VTK_WEDGE order (nodes
+    /// 1-2-3 counter-clockwise seen from 4-5-6, as rumi's rule) ran; with 2/3 and 5/6 swapped it gave
+    /// "nonpositive jacobian". So no swap is needed.
+    #[test]
+    fn wedge_card_order() {
+        let inp = write_model(&cells_mesh(0, 0, 1, &["a"]), &model()).unwrap();
+        assert!(inp.contains("*ELEMENT, TYPE=C3D6, ELSET=REGION1\n1, 1, 2, 3, 4, 5, 6\n"));
+    }
+
+    /// oracle: ADR-0058's cell order (tets, hexes, wedges): ids run over it, and one region's cells of every
+    /// kind share its `ELSET`, one card per kind.
+    #[test]
+    fn mixed_cells_share_the_region_elset() {
+        let inp = write_model(&cells_mesh(1, 2, 1, &["a", "b", "a", "a"]), &model_ab()).unwrap();
+        assert!(inp.contains(
+            "*ELEMENT, TYPE=C3D4, ELSET=REGION1\n1, 1, 2, 3, 4\n\
+             *ELEMENT, TYPE=C3D8, ELSET=REGION1\n3, 1, 2, 3, 4, 5, 6, 7, 8\n\
+             *ELEMENT, TYPE=C3D6, ELSET=REGION1\n4, 1, 2, 3, 4, 5, 6\n"
+        ));
+        assert!(inp.contains("*ELEMENT, TYPE=C3D8, ELSET=REGION2\n2, 1, 2, 3, 4, 5, 6, 7, 8\n"));
+        assert_eq!(inp.matches("*SOLID SECTION, ELSET=REGION1").count(), 1);
+    }
+
+    fn model_ab() -> Model {
+        let mut m = model();
+        let a = m.materials["a"];
+        m.materials.insert("b".to_string(), a);
+        m
     }
 
     #[test]
