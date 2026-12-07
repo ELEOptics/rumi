@@ -141,7 +141,9 @@ stress (`tet10_mid_nodes_get_stress`); `tet_mids` not parallel to `tets` is `Sou
 flux q″ into the other gets T = T₀ + q″x/k and gives −q″A back at the fixed end
 (`end_flux_gives_the_linear_profile_and_balances`); one tet with a fixed node, a convective face, a flux face
 and a source balances (`fixed_convective_flux_and_source_balance`); a flux alone is `Singular`. The unit tests
-in `src/pressure.rs`: the Tri6 rule integrates every monomial to degree 4; a flat face carries −pAn, split in
+in `src/pressure.rs`: the Tri6 rule integrates every monomial to degree 4; a Tri6 bent onto the paraboloid
+z = c (x² + y²) carries, node by node, the closed-form load `p ∫ N_a (−2cx, −2cy, 1) dx dy`, whose mid-edge shares
+differ (`curved_tri6_loads_each_node_as_the_paraboloid_does`); a flat face carries −pAn, split in
 thirds over the corners (Tet4) or over the mid-edge nodes (straight Tet10); a closed box carries no net force
 or moment as Tet4, Tet10 and Tet10 with curved faces; a triangle of no tet or of two is `NotBoundaryFace`; a
 bar under an end pressure is in uniaxial compression σ = −p with u = (νpx, νpy, −pz)/E and its base carries

@@ -35,8 +35,8 @@ Disciplines (each synchronous: it returns when the run is written):
 | -- | -- | -- | -- |
 | `mesh` | `rumi-mcp-mesh` | `rumi_mesh_gmsh::mesh_step_spec` (`mesher: gmsh`) or `rumi_mesh_inhouse::mesh_step` (`inhouse`) | `run_id` of the mesh run; `hit` (true when the run was reused, spec E2-04); `nodes`, `tets`, `regions` (names), `faces` (boundary tags) |
 | `inspect` | `rumi-mcp-mesh` | `rumi_validate::inspect` over the unvalidated `read_run` of the mesh run's mesher (`rumi_mesh_gmsh` or `rumi_mesh_inhouse`) | `run_id` of an inspect run (upstream: the mesh run); `hit`; `report` text |
-| `thermal_steady` | `rumi-mcp-thermal` | `rumi_thermal::run_steady_meshed` (its `_exporting` form, which takes the loads by face; `mesher: gmsh`); with `mesher: inhouse`, `rumi_mesh_inhouse::mesh_step` then `rumi_thermal::run_steady_on_mesh` | `run_id` of the thermal run (upstream: its mesh run) |
-| `structural_static` | `rumi-mcp-structural` | `rumi_structural::run_static_with` (as `run_static_opts`, which takes `pressure` and `gravity`; Gmsh mesh run); with an in-house mesh run, `rumi_mesh_inhouse::open_mesh` then `rumi_structural::run_static_on_mesh` | `run_id` of the structural run (upstream: the thermal run) |
+| `thermal_steady` | `rumi-mcp-thermal` | `rumi_thermal::run_steady_meshed` (its `_exporting` form, which takes the loads by face; `mesher: gmsh`); with `mesher: inhouse`, `rumi_mesh_inhouse::mesh_step` then `rumi_thermal::run_steady_on_mesh` (its `_exporting` form, which takes the same loads by face) | `run_id` of the thermal run (upstream: its mesh run) |
+| `structural_static` | `rumi-mcp-structural` | `rumi_structural::run_static_with` (as `run_static_opts`, which takes `pressure` and `gravity`; Gmsh mesh run); with an in-house mesh run, `rumi_mesh_inhouse::open_mesh` then `rumi_structural::run_static_on_mesh` (as `run_static_on_mesh_opts`, which takes `pressure` and `gravity` too) | `run_id` of the structural run (upstream: the thermal run) |
 
 Long calls (each server has all four, over its own tools):
 
@@ -55,7 +55,7 @@ Long calls (each server has all four, over its own tools):
 - `size_mm`: number > 0, the element size at most.
 - `order`: `"linear"` (Tet4, default) or `"quadratic"` (Tet10; with `mesher: inhouse` it is `not_implemented`).
 - `boolean_tolerance_mm`: optional number > 0, finite; the tolerance of the boolean fragment that bonds the import's solids. Absent, `IMPORT_BOOLEAN` (1 um). It is part of the run id. With `mesher: inhouse` it is `invalid_request` (Gmsh's fragment tolerance; the in-house mesher takes none).
-- `mesher`: optional, `gmsh` (default) or `inhouse` (`rumi_mesh_inhouse::mesh_step`, one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`). Any other value is `invalid_request`. `thermal_steady` takes `inhouse`, and its upstream is the in-house mesh run; `inspect` reads Gmsh and in-house mesh runs; `structural_static` reads a thermal run whose mesh run is Gmsh or in-house (`rumi_structural::run_static_on_mesh` for the latter).
+- `mesher`: optional, `gmsh` (default) or `inhouse` (`rumi_mesh_inhouse::mesh_step`, one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`). Any other value is `invalid_request`. `thermal_steady` takes `inhouse`, and its upstream is the in-house mesh run; `inspect` reads Gmsh and in-house mesh runs; `structural_static` reads a thermal run whose mesh run is Gmsh or in-house (`rumi_structural::run_static_on_mesh`, as `run_static_on_mesh_opts`, for the latter). The loads by face, `heat_source`, `pressure` and `gravity` are taken on either mesher.
 
 `inspect`:
 - `mesh_run_id`: 64-hex id of a gmsh or inhouse mesh run under the runs root.
@@ -84,7 +84,8 @@ Long calls (each server has all four, over its own tools):
   "q_w_per_m3": [...]}`: a heat source as a field on a regular grid in the STEP's frame, `nx * ny * nz` values
   with x fastest, then y, then z; each count is 2 or more and each spacing > 0. It is interpolated trilinearly
   at the mesh nodes and added to `heat_generation_w_per_m3`. A mesh node outside the grid, a count under 2, a
-  spacing that is not > 0 or a wrong number of values is `invalid_request`.
+  spacing that is not > 0 or a wrong number of values is `invalid_request`; all but the first are refused
+  before the STEP is looked for or meshed.
 - Each of the four is part of the run id only when given, so a request without them names the run it named
   before this row. `reactions.json` gains each flux or power face's heat put in, in W; a face with a film too
   holds the sum.
@@ -103,11 +104,12 @@ Long calls (each server has all four, over its own tools):
 - `nodal_stress`: boolean (default false).
 - `pressure`: array of `{"face": "<name>", "p_pa": n}` (default `[]`): the pressure acts on the named boundary
   face, positive pushing into the body. `face` is named as a face mount's is; an unknown name or a face listed
-  twice is `unknown_face`.
+  twice is `unknown_face`; a face with a triangle between two elements (it has no outward side) is
+  `invalid_request`, and no run is written.
 - `gravity`: optional `{"g_m_per_s2": [x, y, z], "density_kg_per_m3": {"<region>": n}}`: every element carries
   its region's density times `g_m_per_s2` as a body force, added to `body_force_n_per_m3`. One density per
   region: a region with none, or a density for no region, is `unknown_region`; a negative density is
-  `invalid_request`.
+  `invalid_request`, refused before the thermal run is looked for.
 - `pressure` and `gravity` are part of the run id only when given. The stress and the export's `reactions`
   include them: a support's reaction balances the pressure and the weight it carries.
 - `export`: as `thermal_steady`'s; `stress` adds `T_K` and `sigma_Pa` on faces, `peak_tensile_Pa` and

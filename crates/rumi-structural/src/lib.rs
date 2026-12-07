@@ -271,8 +271,9 @@ pub fn run_static_exporting(
 /// - `pressure`: each [`Pressure`] acts on every boundary triangle of its tag as a consistent load
 ///   (`rumi_fem::pressure_load`: on a Tet10 mesh the curved Tri6, so a curved face is loaded on its
 ///   quadratic surface). A name no boundary tag has (the error lists the known ones) or a tag listed
-///   twice is `Error::Failed` (`face selection`); a non-finite `p` is `Error::Failed` (`pressure`)
-///   naming the tag.
+///   twice is `Error::Failed` (`face selection`); a non-finite `p`, or a tag with a triangle that is not
+///   a face of exactly one tet (a face between two elements has no outward side), is `Error::Failed`
+///   (`pressure`) naming the tag. Each is refused before the run starts.
 /// - `gravity`: each tet carries its region's `density × g` as a body force uniform in the tet
 ///   (`rumi_fem::ExtraLoads::tet_body_force`), on top of `input.body_force`. A region with no density, or
 ///   a density for no region, is `Error::Failed` (`material`); a non-finite `g` or a negative or
@@ -494,6 +495,24 @@ pub fn run_static_on_mesh_opts(
     let fixed: Vec<(usize, Axis, Length)> = owned.iter().map(|(c, _)| *c).collect();
     let tag_nodes = tag_nodes(mesh);
     let (pressure_faces, pressure_bytes) = pressure_faces(mesh, pressure)?;
+    // The pressure's load, before the run starts: a tag whose triangle is not a face of exactly one tet
+    // is the request's fault, refused with the tag's name and no run. With no pressure the list stays
+    // empty, which is no extra load (`rumi_fem::ExtraLoads`).
+    let pushed = if pressure_faces.is_empty() {
+        Vec::new()
+    } else {
+        rumi_fem::pressure_load(mesh, &pressure_faces).map_err(|e| {
+            let on = match &e {
+                rumi_fem::Error::NotBoundaryFace { triangle, .. } => pressure
+                    .iter()
+                    .zip(&pressure_faces)
+                    .find(|(_, face)| face.triangles.contains(triangle))
+                    .map(|(named, _)| format!("{}: ", named.face)),
+                _ => None,
+            };
+            failed("pressure", format!("{}{e}", on.unwrap_or_default()))
+        })?
+    };
     let (weight, gravity_bytes) = match &gravity {
         Some(gravity) => {
             let (load, bytes) = gravity_load(mesh, gravity)?;
@@ -585,13 +604,6 @@ pub fn run_static_on_mesh_opts(
             temperature: &temperature,
             t_ref,
             body_force: &vec![body_force; mesh.nodes.len()],
-        };
-        // With no pressure the list stays empty, which is no extra load (`rumi_fem::ExtraLoads`).
-        let pushed = if pressure_faces.is_empty() {
-            Vec::new()
-        } else {
-            rumi_fem::pressure_load(mesh, &pressure_faces)
-                .map_err(|e| failed("pressure", e.to_string()))?
         };
         let extra = rumi_fem::ExtraLoads {
             nodal_force: &pushed,

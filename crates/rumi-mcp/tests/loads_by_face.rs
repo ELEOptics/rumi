@@ -259,3 +259,41 @@ fn requests_with_loads_by_face_give_the_core_runs() {
     );
     assert_eq!(e.kind, "invalid_request", "{}", e.detail);
 }
+
+/// Review of the row: a load whose own values are wrong is `invalid_request` before the run and file
+/// lookups (spec E8-01, "Ordering when several apply"), so nothing is meshed for it.
+#[test]
+fn a_bad_load_value_is_refused_before_the_lookups() {
+    // oracle: spec E8-01's ordering, `invalid_request` first, then the run and file lookups
+    let runs = fresh("a_bad_load_value_is_refused_before_the_lookups");
+    let missing = json!(step().with_file_name("no_such_part.step"));
+    for (pointer, value) in [
+        ("/heat_source/counts", json!([1, 2, 2])),
+        ("/heat_source/spacing_mm/1", json!(0.0)),
+        ("/heat_source/q_w_per_m3", json!([1e4, 1e4, 1e4])),
+    ] {
+        let mut request = thermal_request();
+        *request.pointer_mut("/mesh/step_path").expect("step_path") = missing.clone();
+        *request.pointer_mut(pointer).expect(pointer) = value;
+        let e = call("thermal_steady", &request.to_string(), &runs).expect_err(pointer);
+        assert_eq!(e.kind, "invalid_request", "{pointer}: {}", e.detail);
+    }
+    let structural = json!({
+        "thermal_run_id": "0".repeat(64),
+        "t_ref_k": 300.0,
+        "materials": {"metal": {"e_pa": 70e9, "nu": 0.33, "alpha_per_k": 2.3e-5}},
+        "rollers": [],
+        "pressure": [{"face": "glass:top", "p_pa": 1e5}],
+        "gravity": {"g_m_per_s2": [0.0, 0.0, -9.81], "density_kg_per_m3": {"metal": 2700.0}}
+    });
+    let mut request = structural.clone();
+    *request
+        .pointer_mut("/gravity/density_kg_per_m3/metal")
+        .expect("density") = json!(-1.0);
+    let e = call("structural_static", &request.to_string(), &runs).expect_err("density");
+    assert_eq!(e.kind, "invalid_request", "{}", e.detail);
+    assert!(
+        !runs.exists() || std::fs::read_dir(&runs).expect("runs").count() == 0,
+        "no run is written"
+    );
+}

@@ -154,8 +154,13 @@ pub struct HeatField {
 
 impl HeatField {
     /// Checks the grid: each count at least 2, each spacing positive and finite, a finite origin, one
-    /// finite value per grid point. `Error::Failed` (`heat source`) says which fails.
-    fn check(&self) -> Result<(), Error> {
+    /// finite value per grid point. `Error::Failed` (`heat source`) says which fails. The run makes this
+    /// check itself; a caller makes it first to refuse a request before it meshes anything.
+    ///
+    /// # Errors
+    ///
+    /// `Error::Failed` (`heat source`) naming the count, spacing, origin, value count or value at fault.
+    pub fn check(&self) -> Result<(), Error> {
         let bad = |detail: String| Error::Failed {
             what: "heat source",
             detail,

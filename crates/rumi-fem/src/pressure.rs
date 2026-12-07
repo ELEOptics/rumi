@@ -393,6 +393,55 @@ mod tests {
     }
 
     #[test]
+    fn curved_tri6_loads_each_node_as_the_paraboloid_does() {
+        // The face z = 0 of the unit Tet10, bent onto the paraboloid z = c (x² + y²): a Tri6 holds that
+        // surface exactly (its sides stay straight in x, y and its mid-edge nodes sit at their mid-points),
+        // so the consistent load has a closed form. The outward normal times the area is
+        // (2 c x, 2 c y, −1) dx dy, so node a carries p ∫ N_a (−2 c x, −2 c y, 1) dx dy over the flat
+        // triangle of area A. With x = Σ L_j x_j and ∫ L1^i L2^j L3^k dA = 2 A i! j! k! / (i + j + k + 2)!:
+        // ∫ N_a L_j dA is A/30 (j = a) and −A/60 (j ≠ a) for the corner N_a = L_a (2 L_a − 1), 2A/15 (j an
+        // end of the edge) and A/15 (the third corner) for the mid-edge N = 4 L_i L_k; ∫ N_a dA is 0 and
+        // A/3. Corners (0,0), (1,0), (0,1); mid-edge nodes 4 (0-1), 5 (1-2), 6 (2-0). The mid-edge
+        // weights differ from node to node here, which a resultant alone does not see.
+        let c = 0.2; // 1/mm
+        let mut mesh = promote_tet10(crate::one_tet());
+        for n in [1, 2, 4, 5, 6] {
+            let (x, y) = (mesh.nodes[n].x.value(), mesh.nodes[n].y.value());
+            mesh.nodes[n].z = Length::new(c * (x * x + y * y));
+        }
+        let p = 2.0e5;
+        let face = PressureFace {
+            triangles: vec![[0, 1, 2]],
+            p: Stress::new(p),
+        };
+        let force = pressure_load(&mesh, &[face]).expect("load");
+        let area = Length::new(1.0).m().powi(2) / 2.0;
+        // (∫ N_a x dA, ∫ N_a y dA, ∫ N_a dA) / A, x and y in mm.
+        let integrals: [(usize, [f64; 3]); 6] = [
+            (0, [-1.0 / 60.0, -1.0 / 60.0, 0.0]),
+            (1, [1.0 / 30.0, -1.0 / 60.0, 0.0]),
+            (2, [-1.0 / 60.0, 1.0 / 30.0, 0.0]),
+            (4, [2.0 / 15.0, 1.0 / 15.0, 1.0 / 3.0]),
+            (5, [2.0 / 15.0, 2.0 / 15.0, 1.0 / 3.0]),
+            (6, [1.0 / 15.0, 2.0 / 15.0, 1.0 / 3.0]),
+        ];
+        for (n, f) in force.iter().enumerate() {
+            let [ix, iy, i1] = integrals
+                .iter()
+                .find(|(node, _)| *node == n)
+                .map_or([0.0; 3], |(_, i)| *i);
+            let want = [-2.0 * c * ix, -2.0 * c * iy, i1].map(|w| p * area * w);
+            for (k, want) in want.into_iter().enumerate() {
+                assert!(
+                    (f[k].value() - want).abs() <= FORCE_REL * p * area,
+                    "node {n} component {k}: {} N, want {want} N",
+                    f[k].value()
+                );
+            }
+        }
+    }
+
+    #[test]
     fn closed_box_carries_no_net_force_or_moment() {
         // A 3 × 2 × 1 box of 2 mm cells, every boundary triangle under one pressure, as Tet4, as
         // straight Tet10, and as Tet10 with a boundary mid-edge node and an interior one moved off their

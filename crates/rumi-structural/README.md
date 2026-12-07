@@ -78,7 +78,9 @@ let run = run_static_with(
   - `pressure: &[Pressure { face, p: Stress }]`: `p` on every boundary triangle of the tag, positive pushing into
     the body, as a consistent load (`rumi_fem::pressure_load`; on a Tet10 mesh the curved Tri6). A name no tag
     has (the error lists the known ones) or a tag listed twice is `Error::Failed`, `face selection`; a non-finite
-    `p` is `Error::Failed`, `pressure`.
+    `p`, or a tag with a triangle that is not a face of exactly one tet (a face between two elements), is
+    `Error::Failed`, `pressure`, naming the tag. Each is refused before the run starts
+    (`tests/pressure_interior.rs`).
   - `gravity: Option<Gravity { g: [Acceleration; 3], density: &BTreeMap<String, Density> }>`: every tet carries
     its region's `density × g` (`rumi_fem::ExtraLoads::tet_body_force`), on top of `StaticInput::body_force`. A
     region with no density, or a density for no region, is `Error::Failed`, `material`; a non-finite `g` or a

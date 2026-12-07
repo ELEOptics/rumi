@@ -57,7 +57,9 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
   - `source: Option<&HeatField>`: a heat source as a field, `HeatField { origin, spacing, counts, values }`,
     a regular grid in the geometry's frame with `values` in W/m³, x fastest; sampled trilinearly at every
     mesh node and added to `q`. A mesh node outside the grid (by more than `COINCIDENT`) is `Error::Failed`
-    (`heat source`) naming the node, never a silent zero.
+    (`heat source`) naming the node, never a silent zero. `HeatField::check()` is the grid's own check (counts,
+    spacing, origin, value count, finite values); the run makes it, and a caller makes it first to refuse a
+    request before meshing (`rumi-mcp` does).
   A name no boundary tag has is `Error::Failed` (`face selection`) listing the known tags; so are a tag with
   a flux (or a power) twice and a flux or power on a tag whose every node is fixed. A flux, a power and a
   film may share a tag. `reactions.json` gains each flux or power tag's heat put in (W); a tag that is also

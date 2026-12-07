@@ -736,6 +736,21 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
             }
         }
     }
+    // The heat source's own shape (counts, spacing, value count), before anything is looked up or meshed;
+    // whether it covers the mesh is the core's to say.
+    let source = req.heat_source.map(|s| rumi_thermal::HeatField {
+        origin: Point3 {
+            x: Length::new(s.origin_mm[0]),
+            y: Length::new(s.origin_mm[1]),
+            z: Length::new(s.origin_mm[2]),
+        },
+        spacing: s.spacing_mm.map(Length::new),
+        counts: s.counts,
+        values: s.q_w_per_m3.into_iter().map(HeatGeneration::new).collect(),
+    });
+    if let Some(source) = &source {
+        source.check().map_err(|e| core_error(&e))?;
+    }
     let spec = req.mesh.spec()?;
     let mut fixed = Vec::new();
     for f in req.fixed {
@@ -781,16 +796,6 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
             p: HeatFlow::new(f.p_w),
         })
         .collect();
-    let source = req.heat_source.map(|s| rumi_thermal::HeatField {
-        origin: Point3 {
-            x: Length::new(s.origin_mm[0]),
-            y: Length::new(s.origin_mm[1]),
-            z: Length::new(s.origin_mm[2]),
-        },
-        spacing: s.spacing_mm.map(Length::new),
-        counts: s.counts,
-        values: s.q_w_per_m3.into_iter().map(HeatGeneration::new).collect(),
-    });
     let step = req.mesh.step()?;
     let loads = rumi_thermal::SteadyLoads {
         fixed: &fixed,
@@ -892,6 +897,16 @@ fn check_upstream(run: &Run, runs_root: &Path) -> Result<(), ToolError> {
 /// `structural_static`.
 pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     let req: StructuralRequest = parse(req)?;
+    // `invalid_request` before the run lookups: a density that is not >= 0.
+    if let Some((region, rho)) = (req.gravity.iter())
+        .flat_map(|g| &g.density_kg_per_m3)
+        .find(|(_, rho)| rho.is_nan() || **rho < 0.0)
+    {
+        return Err(err(
+            "invalid_request",
+            format!("gravity density_kg_per_m3 of {region} must be >= 0, got {rho}"),
+        ));
+    }
     let thermal = existing_run(
         "thermal_run_id",
         "rumi-thermal",
