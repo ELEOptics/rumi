@@ -22,9 +22,20 @@ fn refuse_hex_and_wedge(mesh: &VolumeMesh) -> Result<(), Error> {
     }
 }
 
-/// Per-tet stress as `elastic::element_stress` computes it (see [`crate::element_stress`]'s contract: Tet4 and
-/// Tet10 only), except that a mesh with hexes or wedges returns [`Error::NotImplemented`] naming row AX,
-/// before any other check.
+/// Per-tet stress `σ = D (B u − α ΔT [1, 1, 1, 0, 0, 0])` in Pa, Voigt `[xx, yy, zz, xy, yz, zx]`, for the
+/// displacement `u` (mm, per node, as [`crate::solve_elastic`] returns it) on `mesh` with `material[t]` in tet `t`.
+/// ΔT is the tet's mean of `loads.temperature − loads.t_ref`, the thermal strain [`crate::solve_elastic`] loads
+/// with; B and D are the ones its stiffness uses, so a solved `u` gives the stress of that solve. Tet4
+/// stress is constant in each tet. On a Tet10 mesh (`mesh.tet_mids` non-empty) it is the stress at the tet's
+/// centroid (ADR-0024), with B through the isoparametric Jacobian and ΔT interpolated from all ten nodes.
+/// `loads.body_force` does not enter.
+///
+/// A `material` that is not one per tet (then `nodes` is the tet count), or a `temperature` or `u` that is
+/// not one value per node, returns [`Error::SourceLength`]; a Tet10 with a non-positive centroid Jacobian
+/// is [`Error::Singular`] naming the tet.
+///
+/// A mesh with hexes or wedges returns [`Error::NotImplemented`] naming row AX, before any other check: a list
+/// that skipped those cells would be a fake number.
 pub fn element_stress(
     mesh: &VolumeMesh,
     material: &[crate::ElasticMaterial],
