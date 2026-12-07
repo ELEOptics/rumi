@@ -139,15 +139,16 @@
       }
     },
     "MountReaction": {
-      "description": "The force one mount carries, summed over its nodes.",
+      "description": "The force one roller or mount of the request applies to the body, summed over the displacement components it holds. A component two supports hold belongs to the first (rollers, then mounts, each in request order).",
       "type": "object",
       "required": [
         "force_N",
-        "mount"
+        "index",
+        "kind"
       ],
       "properties": {
         "force_N": {
-          "description": "The force the mount applies to the body, `[x, y, z]` in N, in `frame`.",
+          "description": "The force it applies to the body, `[x, y, z]` in N, in `frame`.",
           "type": "array",
           "items": {
             "type": "number",
@@ -156,9 +157,19 @@
           "maxItems": 3,
           "minItems": 3
         },
-        "mount": {
-          "description": "Which mount: `roller <k>` or `mount <k>`, its index in the request, then its face name or point.",
-          "type": "string"
+        "index": {
+          "description": "Its index in that list.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "kind": {
+          "description": "The request's list the support is in: `roller` or `mount`.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SupportKind"
+            }
+          ]
         }
       }
     },
@@ -273,6 +284,25 @@
           }
         }
       }
+    },
+    "SupportKind": {
+      "description": "Which list of a structural request a support is in.",
+      "oneOf": [
+        {
+          "description": "A roller: a plane's faces held along one axis.",
+          "type": "string",
+          "enum": [
+            "roller"
+          ]
+        },
+        {
+          "description": "A mount (ADR-0019): a face or a point with given displacement components.",
+          "type": "string",
+          "enum": [
+            "mount"
+          ]
+        }
+      ]
     }
   }
 }

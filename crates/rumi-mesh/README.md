@@ -55,7 +55,8 @@ IO and the mesh checkers are E4-02.
   keys, as much as `ExportFields::detail` asks. `ExportDetail::Faces` is `write_export`'s text exactly;
   `Stress` adds each face's `region` (the region of the tet it is a face of) and, given `stress`
   (`RegionStress`, the shape of `rumi_fem::nodal_stress`) and `peak_tensile`, each face's `sigma_Pa` and each
-  region's `peak_tensile_Pa` and `peak_tensile_node`; `Regions` adds each region's `nodes` (every node of its
+  region's `peak_tensile_Pa` and `peak_tensile_node`, and `reactions` (one `SupportForce { kind, index, force }`
+  per roller and mount); `Regions` adds each region's `nodes` (every node of its
   tets, mid-edge nodes included), `xyz_mm`, `cells` (`tet4` or `tet10`, global node ids in VTK order) and the
   given fields at those nodes. `FullExport`, `FullFace`, `RegionField` and `MountReaction` are its wire types;
   `schema/export-fields.schema.json` is `schema_for!(FullExport)`, committed. `FieldExport` reads every file it

@@ -63,7 +63,9 @@ let run = run_static_with(
   `run_static_on_mesh` with `export.json` carrying as much as the `ExportDetail` asks (ADR-0062; re-exported from
   `rumi-mesh`). `Faces` is the same run, id and bytes. `Stress` adds, per face, its `region`, the `T_K` the run
   was solved with and `sigma_Pa` (the region's nodal stress at the face's nodes), and per region
-  `peak_tensile_Pa` (the largest principal stress of its nodal stress) and `peak_tensile_node`. `Regions` adds
+  `peak_tensile_Pa` (the largest principal stress of its nodal stress) and `peak_tensile_node`, and `reactions`:
+  the force each roller and each mount applies to the body (`rumi_fem::reactions` summed over the components it
+  holds; a component two supports hold is the first one's). `Regions` adds
   each region's `nodes`, `xyz_mm`, `cells`, `T_K`, `u_mm` and `sigma_Pa`. The detail is a run input unless
   `Faces`; a non-finite nodal stress is `Error::Failed`, `nodal stress`.
 - `constraints(&VolumeMesh, rollers, mounts) -> Result<Vec<(usize, Axis, Length)>, Error>`: the eliminated
@@ -98,5 +100,5 @@ with the shear term within `MIRROR_SAG_REL` at 10 mm and 5 mm (`RUMI_MIRROR_SIZE
 and 8 GB), and free under a 1 K front-to-back gradient, the spherical bow of curvature α ΔT / h within
 `MIRROR_BOW_REL` with no stress; about 30 s. Roadmap row `export-fields` (R13) adds `tests/export_fields.rs`: the
 constrained bar's stress E α ΔT read back from `export.json` on every face and at every node of the region, its
-peak tensile stress zero, both readers on the file, and the default detail the run and file `run_static_with`
+peak tensile stress zero, its end rollers' reactions ±E α ΔT A, both readers on the file, and the default detail the run and file `run_static_with`
 gives. Tolerances: `tests/tolerances.rs`.

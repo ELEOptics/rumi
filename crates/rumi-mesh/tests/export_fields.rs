@@ -10,10 +10,10 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use rumi_core::{Length, Point3, Stress, Temperature};
+use rumi_core::{Force, Length, Point3, Stress, Temperature};
 use rumi_mesh::{
-    ExportDetail, ExportFields, FieldExport, FullExport, VolumeMesh, write_export,
-    write_export_fields,
+    ExportDetail, ExportFields, FieldExport, FullExport, SupportForce, SupportKind, VolumeMesh,
+    write_export, write_export_fields,
 };
 
 fn p(x: f64, y: f64, z: f64) -> Point3 {
@@ -112,6 +112,7 @@ struct Case {
     u: Vec<[Length; 3]>,
     stress: BTreeMap<String, Vec<(usize, [Stress; 6])>>,
     peak: BTreeMap<String, (usize, Stress)>,
+    reactions: Vec<SupportForce>,
 }
 
 fn case(seed: u64, quadratic: bool) -> Case {
@@ -134,12 +135,25 @@ fn case(seed: u64, quadratic: bool) -> Case {
             )
         })
         .collect();
+    // A roller and two mounts, each with its own force.
+    let reactions = [
+        (SupportKind::Roller, 0),
+        (SupportKind::Mount, 0),
+        (SupportKind::Mount, 1),
+    ]
+    .map(|(kind, index)| SupportForce {
+        kind,
+        index,
+        force: [(); 3].map(|_| Force::new(64.0 * values.next())),
+    })
+    .to_vec();
     Case {
         mesh,
         t,
         u,
         stress,
         peak,
+        reactions,
     }
 }
 
@@ -149,6 +163,7 @@ fn fields<'a>(c: &'a Case, thermal: bool, detail: ExportDetail) -> ExportFields<
         displacement: (!thermal).then_some(c.u.as_slice()),
         stress: (!thermal).then_some(&c.stress),
         peak_tensile: (!thermal).then_some(&c.peak),
+        reactions: if thermal { &[] } else { &c.reactions },
         detail,
     }
 }
@@ -223,8 +238,20 @@ fn every_field_round_trips_and_a_version_1_reader_still_reads_it() {
                     }
                     if detail == ExportDetail::Faces {
                         assert!(full.regions.is_empty(), "{label}: no regions");
+                        assert!(full.reactions.is_empty(), "{label}: no reactions");
                         continue;
                     }
+                    let given: Vec<(SupportKind, u64, [f64; 3])> = f
+                        .reactions
+                        .iter()
+                        .map(|r| (r.kind, r.index as u64, r.force.map(|c| c.value())))
+                        .collect();
+                    let written: Vec<(SupportKind, u64, [f64; 3])> = full
+                        .reactions
+                        .iter()
+                        .map(|r| (r.kind, r.index, r.force_n))
+                        .collect();
+                    assert_eq!(written, given, "{label}: reactions");
                     assert_eq!(
                         full.regions.keys().map(String::as_str).collect::<Vec<_>>(),
                         ["glass", "metal"],
@@ -349,5 +376,46 @@ fn an_export_recorded_before_this_row_reads_with_both_readers() {
                 "{name} {tag}"
             );
         }
+    }
+}
+
+#[test]
+fn a_recorded_export_with_the_optional_keys_reads_with_both_readers() {
+    // oracle: fixture the exports recorded with ADR-0062's keys (`fixtures/bar/README.md`,
+    // `fixtures/mirror/README.md`): the extended reader finds them, and re-serialises the file it read;
+    // the version 1 reader reads the same files and finds the faces' version 1 fields.
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+    for (name, regions, reactions) in [
+        ("bar/export/thermal.regions.json", true, 0),
+        ("bar/export/structural.regions.json", true, 4),
+        ("mirror/export/pads.stress.json", false, 6),
+    ] {
+        let text = std::fs::read_to_string(fixtures.join(name)).expect(name);
+        let v1: FieldExport = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let full: FullExport =
+            serde_json::from_str(&text).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(full.reactions.len(), reactions, "{name}");
+        assert!(!full.regions.is_empty(), "{name}");
+        for (region, field) in &full.regions {
+            assert_eq!(field.nodes.is_some(), regions, "{name} {region}: nodes");
+            assert_eq!(field.cells.is_some(), regions, "{name} {region}: cells");
+        }
+        for (tag, face) in &full.faces {
+            let old = &v1.faces[tag];
+            assert_eq!(
+                (&face.nodes, &face.xyz_mm, &face.t_k, &face.u_mm),
+                (&old.nodes, &old.xyz_mm, &old.t_k, &old.u_mm),
+                "{name} {tag}"
+            );
+            let region = face
+                .region
+                .as_ref()
+                .unwrap_or_else(|| panic!("{name} {tag}: region"));
+            assert!(full.regions.contains_key(region), "{name} {tag}: {region}");
+        }
+        // Nothing the file holds is lost on the way through the type.
+        let again: serde_json::Value = serde_json::to_value(&full).expect("serialises");
+        let read: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+        assert_eq!(again, read, "{name}");
     }
 }

@@ -1,11 +1,12 @@
 //! R13 (roadmap row `export-fields`): a structural run's `export.json` carries, on request, the stress at
 //! the nodes of tagged faces, each region's nodes, cells, temperature, displacement and stress, and each
-//! region's peak tensile stress (ADR-0062), and the constrained bar's stress is read back from it.
+//! region's peak tensile stress and the force on each support (ADR-0062), and the constrained bar's stress and
+//! end reactions are read back from it.
 //!
 //! oracle: closed-form uniaxially constrained thermal expansion (Timoshenko and Goodier, *Theory of
 //! Elasticity*, thermal stress): ε_zz = 0 with traction-free lateral faces gives σ_zz = −EαΔT and every
-//! other component zero, so the largest principal stress is zero. A linear field, so Tet10 holds it to
-//! round-off. spec ADR-0062 for the keys.
+//! other component zero, so the largest principal stress is zero and each end support carries EαΔT times
+//! the section. A linear field, so Tet10 holds it to round-off. spec ADR-0062 for the keys.
 
 mod common;
 mod tolerances;
@@ -14,7 +15,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use rumi_core::{BodyForce, Conductivity, Cte, HeatGeneration, Length, Ratio, Stress, Temperature};
-use rumi_mesh::{FieldExport, FullExport};
+use rumi_mesh::{FieldExport, FullExport, SupportKind};
 use rumi_structural::{
     Axis, ElasticMaterial, ExportDetail, FacePlane, RunId, StaticInput, run_static_exporting,
     run_static_with,
@@ -194,6 +195,23 @@ fn constrained_bar_stress_reads_back_from_the_export() {
         nodes.binary_search(&at).is_ok(),
         "peak node {at} is a node of the region"
     );
+
+    // What each support carries: the end rollers hold E α ΔT over the 10 × 10 mm section (the support at
+    // z = 0 pushes the bar along +z, the one at z = L along −z); the lateral rollers carry nothing.
+    let push = s * 1e-4;
+    let want = [[0.0, 0.0, push], [0.0, 0.0, -push], [0.0; 3], [0.0; 3]];
+    assert_eq!(export.reactions.len(), want.len());
+    for (k, (r, want)) in export.reactions.iter().zip(want).enumerate() {
+        assert_eq!((r.kind, r.index), (SupportKind::Roller, k as u64));
+        println!("roller {k}: {:?} N", r.force_n);
+        for (c, (got, want)) in r.force_n.iter().zip(want).enumerate() {
+            let err = (got - want).abs();
+            assert!(
+                err <= tolerances::STRESS_REL * push,
+                "roller {k} force[{c}]: {got} N"
+            );
+        }
+    }
 }
 
 #[test]
@@ -240,4 +258,5 @@ fn an_export_nobody_asked_more_of_is_version_1_as_before() {
     let region = &export.regions["gmsh:1"];
     assert!(region.peak_tensile_pa.is_some());
     assert!(region.nodes.is_none() && region.cells.is_none() && region.sigma_pa.is_none());
+    assert_eq!(export.reactions.len(), 4, "one per roller");
 }

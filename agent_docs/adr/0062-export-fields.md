@@ -28,7 +28,7 @@ not `faces`, so a run that asks nothing keeps its id and its bytes):
 | `export` | `export.json` |
 | -- | -- |
 | `faces` (default) | ADR-0018's file, byte for byte |
-| `stress` | also each face's `region`; a structural run adds `T_K` and `sigma_Pa` on each face and `peak_tensile_Pa` and `peak_tensile_node` per region |
+| `stress` | also each face's `region`; a structural run adds `T_K` and `sigma_Pa` on each face, `peak_tensile_Pa` and `peak_tensile_node` per region, and `reactions` |
 | `regions` | also each region's `nodes`, `xyz_mm`, `cells` and its fields at those nodes |
 
 New keys of a face, index for index with its `nodes`:
@@ -44,7 +44,7 @@ New top-level keys, absent when empty:
 | Key | Type | Meaning |
 | -- | -- | -- |
 | `regions` | object | each region name to the object below; every region of the mesh appears |
-| `reactions` | array of `{"mount", "force_N": [x, y, z]}` | the force each roller and mount applies to the body, summed over its nodes, N, in `frame`; structural runs |
+| `reactions` | array of `{"kind": "roller" or "mount", "index", "force_N": [x, y, z]}` | the force each roller and each mount of the request applies to the body, N, in `frame`, rollers first, each list in request order; structural runs, from `stress` up |
 
 Each region, its arrays index for index with its `nodes`:
 
@@ -90,8 +90,9 @@ and the tests parse every extended file with them. The extended type is `rumi_me
 - The peak tensile stress is the peak of the nodal (averaged) stress, not of the element stress: it is
   below the largest element value near a stress concentration. A margin against an allowable belongs to the
   kinematic level's tables and to the caller (ADR-0061), not to this file.
-- `reactions` need the assembled stiffness at the held degrees of freedom, which the elastic solve does not
-  return today; they are written from the item that adds it.
+- A support's force is `K u − f` (`rumi_fem::reactions`) summed over the displacement components it holds;
+  a component two supports hold counts for the first (rollers, then mounts). No moment is written: a
+  caller takes it from the faces' nodes if it needs one.
 - A region's `cells` use global node ids, so two regions of a bonded assembly share their interface nodes by
   id, and a reader rebuilds the whole mesh from the regions.
 - Revisit when a cell kind other than tetrahedra is exported ([#2980]), when a file's size hurts, or when a

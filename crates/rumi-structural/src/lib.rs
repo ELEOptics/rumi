@@ -6,12 +6,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use rumi_core::{BodyForce, Error, Length, Point3, Stress, Temperature};
+use rumi_core::{BodyForce, Error, Force, Length, Point3, Stress, Temperature};
 pub use rumi_fem::ElasticMaterial;
 use rumi_jobs::Run;
 pub use rumi_jobs::RunId;
-use rumi_mesh::VolumeMesh;
 pub use rumi_mesh::{Axis, ExportDetail, FacePlane};
+use rumi_mesh::{SupportForce, SupportKind, VolumeMesh};
 use serde_json::{Map, Value, json};
 
 mod mount;
@@ -65,11 +65,27 @@ pub fn constraints(
     rollers: &[(FacePlane, Axis)],
     mounts: &[Mount],
 ) -> Result<Vec<(usize, Axis, Length)>, Error> {
+    Ok(owned_constraints(mesh, rollers, mounts)?
+        .into_iter()
+        .map(|(constraint, _)| constraint)
+        .collect())
+}
+
+/// A constraint of [`constraints`] with the roller or mount that set it: the first to give that component.
+type Owned = ((usize, Axis, Length), (SupportKind, usize));
+
+/// [`constraints`], each with its support.
+fn owned_constraints(
+    mesh: &VolumeMesh,
+    rollers: &[(FacePlane, Axis)],
+    mounts: &[Mount],
+) -> Result<Vec<Owned>, Error> {
     let failed = |what, detail: String| Error::Failed { what, detail };
-    // Rollers fix one component on the tags in their plane.
+    // Rollers fix one component on the tags in their plane. `roller_of[i]` is the roller of `fixed[i]`.
     let tag_nodes = tag_nodes(mesh);
     let mut fixed = Vec::new();
-    for (plane, axis) in rollers {
+    let mut roller_of = Vec::new();
+    for (k, (plane, axis)) in rollers.iter().enumerate() {
         let before = fixed.len();
         for nodes in tag_nodes.values() {
             if nodes.iter().all(|&n| plane.contains(&mesh.nodes[n])) {
@@ -82,8 +98,49 @@ pub fn constraints(
                 format!("no face lies in {plane:?}"),
             ));
         }
+        roller_of.resize(fixed.len(), k);
     }
-    mount::resolve(mesh, &fixed, mounts)
+    Ok(mount::resolve_owned(mesh, &fixed, mounts)?
+        .into_iter()
+        .map(|(constraint, owner)| {
+            let support = match owner {
+                mount::Owner::Roller(i) => (SupportKind::Roller, roller_of[i]),
+                mount::Owner::Mount(i) => (SupportKind::Mount, i),
+            };
+            (constraint, support)
+        })
+        .collect())
+}
+
+/// The force each roller and each mount applies to the body, the `rollers` rollers first, then the `mounts`
+/// mounts, each list in order: the sum of `reaction` (`rumi_fem::reactions`) over the displacement
+/// components that support holds. A support whose every component an earlier one already holds carries zero.
+fn support_forces(
+    owned: &[Owned],
+    rollers: usize,
+    mounts: usize,
+    reaction: &[[Force; 3]],
+) -> Vec<SupportForce> {
+    let list = |kind, count: usize| {
+        (0..count).map(move |index| SupportForce {
+            kind,
+            index,
+            force: [Force::default(); 3],
+        })
+    };
+    let mut forces: Vec<SupportForce> = list(SupportKind::Roller, rollers)
+        .chain(list(SupportKind::Mount, mounts))
+        .collect();
+    for &((node, axis, _), (kind, index)) in owned {
+        let at = match kind {
+            SupportKind::Roller => index,
+            SupportKind::Mount => rollers + index,
+        };
+        let c = axis as usize;
+        let sum = forces[at].force[c].value() + reaction[node][c].value();
+        forces[at].force[c] = Force::new(sum);
+    }
+    forces
 }
 
 /// Solves `K u = f` for the thermal strain `alpha (T - t_ref)` and the uniform body force, with `T` read
@@ -153,7 +210,9 @@ pub fn run_static_with(
 /// [`ExportDetail::Faces`] is [`run_static_with`]'s run, id and files; from [`ExportDetail::Stress`] up each
 /// face also carries its `region`, the `T_K` the run was solved with and `sigma_Pa` at its nodes, and each
 /// region its `peak_tensile_Pa` (the largest principal stress of its nodal stress,
-/// `rumi_fem::nodal_stress`) and `peak_tensile_node`; [`ExportDetail::Regions`] adds each region's `nodes`,
+/// `rumi_fem::nodal_stress`) and `peak_tensile_node`, and `reactions` holds the force each roller and each
+/// mount applies to the body (`rumi_fem::reactions` summed over the components it holds; a component two
+/// supports hold is the first one's); [`ExportDetail::Regions`] adds each region's `nodes`,
 /// `xyz_mm`, `cells`, `T_K`, `u_mm` and `sigma_Pa`. `export` is a run input when it is not `Faces`. A
 /// non-finite nodal stress is `Error::Failed` (`nodal stress`).
 pub fn run_static_exporting(
@@ -261,7 +320,8 @@ pub fn run_static_on_mesh_exporting(
 
     let material_tet = rumi_mesh::per_region(mesh, materials, "elastic material")?;
 
-    let fixed = constraints(mesh, rollers, mounts)?;
+    let owned = owned_constraints(mesh, rollers, mounts)?;
+    let fixed: Vec<(usize, Axis, Length)> = owned.iter().map(|(c, _)| *c).collect();
     let tag_nodes = tag_nodes(mesh);
 
     let rollers_json: Vec<Value> = rollers
@@ -369,6 +429,19 @@ pub fn run_static_on_mesh_exporting(
             Some(nodal) if export != ExportDetail::Faces => Some(peak_tensile(nodal)?),
             _ => None,
         };
+        let supports = if export == ExportDetail::Faces {
+            Vec::new()
+        } else {
+            let reaction = rumi_fem::reactions(mesh, &material_tet, &loads, &u)
+                .map_err(|e| failed("reactions", e.to_string()))?;
+            let forces = support_forces(&owned, rollers.len(), mounts.len(), &reaction);
+            let finite = |s: &&SupportForce| s.force.iter().any(|c| !c.value().is_finite());
+            if let Some(s) = forces.iter().find(finite) {
+                let detail = format!("{:?} {} carries a non-finite force", s.kind, s.index);
+                return Err(failed("reactions", detail));
+            }
+            forces
+        };
 
         let xyz = |n: usize| {
             let p = mesh.nodes[n];
@@ -412,6 +485,7 @@ pub fn run_static_on_mesh_exporting(
                 displacement: Some(&u),
                 stress: nodal_sigma.as_ref().filter(|_| more),
                 peak_tensile: peaks.as_ref(),
+                reactions: &supports,
                 detail: export,
             },
         );

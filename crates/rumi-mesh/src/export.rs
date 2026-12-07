@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use rumi_core::{Length, Stress, Temperature};
+use rumi_core::{Force, Length, Stress, Temperature};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -156,8 +156,33 @@ pub struct ExportFields<'a> {
     /// Per region, the node with the largest principal stress and that stress (`peak_tensile_node`,
     /// `peak_tensile_Pa`); structural runs. Read from [`ExportDetail::Stress`] up.
     pub peak_tensile: Option<&'a BTreeMap<String, (usize, Stress)>>,
+    /// The force each roller and mount applies to the body (`reactions`); structural runs. Read from
+    /// [`ExportDetail::Stress`] up.
+    pub reactions: &'a [SupportForce],
     /// How much to write.
     pub detail: ExportDetail,
+}
+
+/// Which list of a structural request a support is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SupportKind {
+    /// A roller: a plane's faces held along one axis.
+    Roller,
+    /// A mount (ADR-0019): a face or a point with given displacement components.
+    Mount,
+}
+
+/// The force one roller or mount applies to the body: the sum, over the displacement components it
+/// holds, of the reaction there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SupportForce {
+    /// The list it is in.
+    pub kind: SupportKind,
+    /// Its index in that list.
+    pub index: usize,
+    /// The force `[x, y, z]`, in the frame of the mesh.
+    pub force: [Force; 3],
 }
 
 /// [`FieldExport`] with ADR-0062's optional keys: what [`write_export_fields`] writes and a reader of the
@@ -243,12 +268,16 @@ pub struct RegionField {
     pub sigma_pa: Option<Vec<[f64; 6]>>,
 }
 
-/// The force one mount carries, summed over its nodes.
+/// The force one roller or mount of the request applies to the body, summed over the displacement
+/// components it holds. A component two supports hold belongs to the first (rollers, then mounts, each in
+/// request order).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct MountReaction {
-    /// Which mount: `roller <k>` or `mount <k>`, its index in the request, then its face name or point.
-    pub mount: String,
-    /// The force the mount applies to the body, `[x, y, z]` in N, in `frame`.
+    /// The request's list the support is in: `roller` or `mount`.
+    pub kind: SupportKind,
+    /// Its index in that list.
+    pub index: u64,
+    /// The force it applies to the body, `[x, y, z]` in N, in `frame`.
     #[serde(rename = "force_N")]
     pub force_n: [f64; 3],
 }
@@ -279,14 +308,14 @@ fn face_regions(mesh: &VolumeMesh) -> BTreeMap<&str, &str> {
 /// `export.json` text with ADR-0062's optional keys, as much as `fields.detail` asks: [`write_export`]'s
 /// text exactly for [`ExportDetail::Faces`]; from [`ExportDetail::Stress`] up, each face's `region` and
 /// (given `fields.stress`) its nodes' `sigma_Pa`, and each region's `peak_tensile_Pa` and
-/// `peak_tensile_node` (given `fields.peak_tensile`); with [`ExportDetail::Regions`], each region's `nodes`
+/// `peak_tensile_node` (given `fields.peak_tensile`) and the `reactions`; with [`ExportDetail::Regions`], each region's `nodes`
 /// (every node of its tets, mid-edge nodes included, ascending), `xyz_mm`, `cells` and the given fields at
 /// those nodes.
 ///
 /// # Panics
 ///
 /// As [`write_export`]: a field whose length is not the node count, or a non-finite value, naming the face
-/// or region and the field. Also when `fields.stress` lacks a region of the mesh or a node of a region
+/// or region and the field (`reactions` for a support's force). Also when `fields.stress` lacks a region of the mesh or a node of a region
 /// (`rumi_fem::nodal_stress` gives every one).
 pub fn write_export_fields(
     mesh: &VolumeMesh,
@@ -398,7 +427,19 @@ pub fn write_export_fields(
         frame: base.frame,
         faces,
         regions,
-        reactions: Vec::new(),
+        reactions: fields
+            .reactions
+            .iter()
+            .map(|r| {
+                let force_n = r.force.map(|c| c.value());
+                assert_finite("reactions", "force_N", force_n.iter());
+                MountReaction {
+                    kind: r.kind,
+                    index: r.index as u64,
+                    force_n,
+                }
+            })
+            .collect(),
     };
     // Plain structs, string keys and finite numbers: serialising cannot fail.
     serde_json::to_string_pretty(&export).expect("FullExport serialises")

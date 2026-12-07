@@ -426,6 +426,7 @@ fn steady_run_exporting(
                 displacement: None,
                 stress: None,
                 peak_tensile: None,
+                reactions: &[],
                 detail: export,
             },
         );
