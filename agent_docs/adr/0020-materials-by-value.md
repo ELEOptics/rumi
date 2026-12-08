@@ -1,7 +1,6 @@
 # ADR-0020: Materials by value
 
-Status: accepted
-Superseded in part by ADR-0069 (rumi may hold a glass's mechanical and thermal properties as a material record)
+Status: accepted; superseded in part by ADR-0069 (rumi may hold a glass's mechanical and thermal properties as a material record)
 Date: 2026-10-06
 
 Plan: [#186], milestone M4, outcome O7. Answers the roadmap's OQ-10. Accepted with the user's answer

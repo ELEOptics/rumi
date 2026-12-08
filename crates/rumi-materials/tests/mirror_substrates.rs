@@ -14,12 +14,12 @@
 mod tolerances;
 
 use rumi_materials::{Material, lookup};
-use tolerances::DATASHEET_REL;
+use tolerances::CONVERSION_REL;
 
 fn assert_rel(what: &str, got: f64, want: f64) {
     let err = ((got - want) / want).abs();
     assert!(
-        err <= DATASHEET_REL,
+        err <= CONVERSION_REL,
         "{what}: got {got}, want {want} (relative error {err:e})"
     );
 }

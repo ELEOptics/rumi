@@ -1,6 +1,6 @@
 # ADR-0069: Mechanical and thermal records of glasses in rumi-materials
 
-Status: accepted (2026-12-08, by the user, who asked for records of optical glasses among four families)
+Status: accepted (2026-12-08: the user chose records for four families, optical glasses among them, in the decisions interview on PR #3039)
 Date: 2026-12-08
 
 Supersedes ADR-0020 in part: its "rumi holds no glass record". Builds on ADR-0014 (rumi knows no optics)

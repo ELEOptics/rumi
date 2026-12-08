@@ -19,9 +19,11 @@ pub struct ValidRange {
 }
 
 /// How far a record's constant may lie from its source's value anywhere in the record's range: a relative
-/// bound, not a standard deviation, with what it is made of. It covers what the record itself adds (the
-/// source's rounding, a reading off a figure, the drift of a curve over the range the constant stands
-/// for). It does not cover scatter between lots or products unless `basis` says the source gives it.
+/// bound, not a standard deviation, with what it is made of. It is half the source's last digit (or one
+/// division of a figure read off), plus the maker's stated accuracy, plus the spread between sources or
+/// editions, plus a curve's drift over the range where the source gives the curve. Where the source gives
+/// no drift, or the record only estimates it, `basis` names the drift left out or estimated. Scatter
+/// between lots or products is not in it unless `basis` says the source gives it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Uncertainty {
     /// The bound, as a fraction of the value.
@@ -66,7 +68,8 @@ pub struct Material {
     pub cp: SpecificHeat,
     /// Where the values hold.
     pub valid: ValidRange,
-    /// How far each value may lie from its source's over `valid`.
+    /// How far each value may lie from its source's over `valid`: drift included where the source gives it,
+    /// and any drift left out or only estimated named in its `basis`.
     pub uncertainty: Uncertainties,
     /// The source of every value: document, table or figure, and page.
     pub citation: &'static str,

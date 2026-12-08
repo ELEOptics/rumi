@@ -39,7 +39,7 @@ subprocesses exchanging files.
  ────────────────────────────────────────────────────────────────────────────────
  rumi-predicates  exact orient/insphere/incircle (+ interval filter)
  rumi-validate    invariant checkers for every structure above
- rumi-materials   cited records of non-optical (mount) materials, by name within a validity range (ADR-0020)
+ rumi-materials   cited records of mount metals, glasses and mirror substrates (mechanical and thermal only), by name within a validity range (ADR-0020, ADR-0069)
  rumi-kinematic   rigid parts on seats: motion under temperature and gravity, closed-form mount margins (ADR-0061)
  rumi-jobs        run dirs, manifests, reuse of a same-build run, provenance DAG
  rumi-core        units, frames, tolerances, error types, ids
