@@ -28,10 +28,11 @@ subprocesses exchanging files.
  rumi-thermal     rumi-structural            solvers; fields out on tagged faces/elements
  rumi-fem         elements, quadrature, assembly, BCs, sparse solve (faer)
  ────────────────────────────────────────────────────────────────────────────────
- rumi-mesh-tet    rumi-mesh-surf   rumi-mesh-axi   rumi-mesh-gmsh (subprocess, default and fallback)   rumi-mesh-inhouse (STEP to Tet4, `mesher: inhouse`)
+ rumi-mesh-tet    rumi-mesh-surf   rumi-mesh-axi   rumi-mesh-gmsh (subprocess, default and fallback)   rumi-mesh-inhouse (STEP or parts to tets, `mesher: inhouse`)
  rumi-ccx         CalculiX client (subprocess oracle for the FEM cross-check; no solver depends on it)
  rumi-mesh        Mesh types, Mesher trait, sizing fields, IO (VTK, MSH, OBJ), JSON export (ADR-0018)
  ────────────────────────────────────────────────────────────────────────────────
+ rumi-parts       parts from parameters (mirror blank, lens, barrel, ring) as tagged B-reps (ADR-0063)
  rumi-brep        ON_Brep port: topology, trims, pcurves, tolerances, queries
  rumi-step        STEP AP203/214/242 subset → rumi-brep (own Part 21 reader, ADR-0028)
  rumi-nurbs       NURBS curves/surfaces, evaluation, derivatives (moved from phos_tools)

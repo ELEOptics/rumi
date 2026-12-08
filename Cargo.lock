@@ -1322,10 +1322,12 @@ version = "0.1.0"
 dependencies = [
  "rmcp",
  "rumi-core",
+ "rumi-fem",
  "rumi-jobs",
  "rumi-mesh",
  "rumi-mesh-gmsh",
  "rumi-mesh-inhouse",
+ "rumi-parts",
  "rumi-structural",
  "rumi-thermal",
  "rumi-validate",
@@ -1361,12 +1363,15 @@ dependencies = [
 name = "rumi-mesh-inhouse"
 version = "0.1.0"
 dependencies = [
+ "rumi-brep",
  "rumi-core",
  "rumi-jobs",
  "rumi-mesh",
  "rumi-mesh-gmsh",
  "rumi-mesh-surf",
  "rumi-mesh-tet",
+ "rumi-nurbs",
+ "rumi-parts",
  "rumi-predicates",
  "rumi-step",
  "rumi-validate",
@@ -1413,6 +1418,17 @@ dependencies = [
  "rumi-core",
  "thiserror 2.0.21",
  "truck-geometry",
+]
+
+[[package]]
+name = "rumi-parts"
+version = "0.1.0"
+dependencies = [
+ "rumi-brep",
+ "rumi-core",
+ "rumi-nurbs",
+ "rumi-validate",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

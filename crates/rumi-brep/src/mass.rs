@@ -859,6 +859,16 @@ pub fn properties(brep: &Brep, solid: SolidId) -> Result<MassProperties, Error> 
     })
 }
 
+/// The area of one face: its own term of [`properties`]'s area, by the same Gauss-Green integral (spec E3-05,
+/// Algorithm 4). For a tagged face (an optical face, a datum) whose area a caller checks against a formula.
+///
+/// # Errors
+/// As [`properties`], for this face: `Failed` when its loops do not enclose a positive `(u, v)` area, leave an
+/// open direction's domain, or a curve or the surface cannot be evaluated.
+pub fn face_area(brep: &Brep, face: FaceId) -> Result<Area, Error> {
+    Ok(Area::new(face_sums(brep, face)?[0]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1361,6 +1371,35 @@ mod tests {
             PI * 25. * 12.,
             [1., -1., 8.],
         );
+    }
+
+    /// Given a box 10 x 20 x 30 and a cylinder of radius 5 and height 12; when each face's area is read; then
+    /// the box's faces are its three rectangles twice, the cylinder's its wall and two discs, and they sum to
+    /// the solid's area.
+    #[test]
+    fn face_areas_match_closed_form() {
+        // closed-form: a rectangle a x b has area ab; a cylinder wall 2 pi r h, a disc pi r^2
+        let (b, s) = box_solid([1., 2., 3.], [10., 20., 30.], false);
+        let faces = b.shell(b.solid(s).shells[0]).faces.clone();
+        let areas: Vec<f64> = faces
+            .iter()
+            .map(|f| face_area(&b, *f).unwrap().value())
+            .collect();
+        for (got, want) in areas.iter().zip([200., 200., 600., 600., 300., 300.]) {
+            assert!(near(*got, want), "box face area {got} vs {want}");
+        }
+        let (b, s) = cylinder_solid([1., -1.], 5., 2., 12.);
+        let faces = b.shell(b.solid(s).shells[0]).faces.clone();
+        let mut areas: Vec<f64> = faces
+            .iter()
+            .map(|f| face_area(&b, *f).unwrap().value())
+            .collect();
+        let total: f64 = areas.iter().sum();
+        assert!(near(total, properties(&b, s).unwrap().area.value()));
+        areas.sort_by(f64::total_cmp);
+        for (got, want) in areas.iter().zip([PI * 25., PI * 25., 2. * PI * 5. * 12.]) {
+            assert!(near(*got, want), "cylinder face area {got} vs {want}");
+        }
     }
 
     /// A whole sphere of radius `r` about `c`: one face, seam and poles, the loop counter-clockwise in `(u, v)`.

@@ -38,5 +38,6 @@ nav = [
     { "ADR-0060 Phos calls rumi" = "adr/0060-phos-calls-rumi.md" },
     { "ADR-0061 Kinematic level" = "adr/0061-kinematic-level.md" },
     { "ADR-0062 Export fields" = "adr/0062-export-fields.md" },
+    { "ADR-0063 Parts from parameters" = "adr/0063-parts-from-parameters.md" },
   ] },
 ]

@@ -1,0 +1,18 @@
+[package]
+name = "rumi-parts"
+version = "0.1.0"
+description = "Optomechanical parts from parameters, built as tagged rumi-brep solids (spec E4-18, ADR-0063)"
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rumi-brep = { path = "../rumi-brep" }
+rumi-core = { path = "../rumi-core" }
+rumi-nurbs = { path = "../rumi-nurbs" }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+rumi-validate = { path = "../rumi-validate" }

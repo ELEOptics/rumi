@@ -32,6 +32,8 @@ loops, faces, shells and solids in one `Vec` arena per kind, over `rumi-nurbs` c
   interior candidate (`Surface::invert` from the nearest in-loop grid sample) and a boundary candidate (1D Newton on every
   loop edge, `on_edge` set; an edge wins a tie); `face_normal` is `S_u x S_v` unit, negated by `Face.reversed`, `Failed` at a
   pole or apex (parallel tangents, or one tangent much shorter than the other); `edge_tangent` is the unit `C'(t)` in increasing `t` of the edge's curve.
+- `mass::face_area(&Brep, FaceId) -> Result<Area, rumi_core::Error>`: the area of one face, by the face integral of
+  `mass::properties` below (same rules, same errors); for the closed-form check of a tagged face (ADR-0063).
 - `mass::properties(&Brep, SolidId) -> Result<MassProperties, rumi_core::Error>` (`src/mass.rs`, spec E3-05 Algorithm 4):
   `MassProperties { area: Area, volume: Volume, centroid: Point3, closure: Ratio }` of a solid (every face of every shell,
   voids subtracted by their outward-from-material normals) by Gauss-Green: each face integral becomes
