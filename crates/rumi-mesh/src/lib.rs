@@ -13,8 +13,10 @@ pub mod msh;
 pub mod vtk;
 
 pub use export::{
-    ExportDetail, ExportFields, FaceField, FieldExport, FullExport, FullFace, RegionField,
-    RegionStress, SupportForce, SupportKind, SupportReaction, write_export, write_export_fields,
+    BaseShakeRecord, ExportDetail, ExportFields, FaceField, FieldExport, FullExport, FullFace,
+    ModalExport, ModalFace, ModalFields, ModeRecord, RegionField, RegionStress, ShakeFields,
+    SupportForce, SupportKind, SupportReaction, write_export, write_export_fields,
+    write_export_modal,
 };
 pub use msh::read_msh;
 pub use vtk::{write_vtk, write_vtk_surface};

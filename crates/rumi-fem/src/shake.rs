@@ -85,6 +85,33 @@ pub struct BaseShake {
     pub spectrum: Spectrum,
 }
 
+/// A checked shake: its unit direction and its spectrum's points `(f, S)`.
+type Checked = ([f64; 3], Vec<(f64, f64)>);
+
+impl BaseShake {
+    /// Whether the shake can be answered by some body: a damping ratio in (0, 1), a non-zero finite
+    /// direction and a spectrum as [`Spectrum`] states; otherwise [`Error::BaseShake`] saying which. A
+    /// caller checks a request with this before it solves the modes.
+    pub fn check(&self) -> Result<(), Error> {
+        self.checked().map(|_| ())
+    }
+
+    /// The unit direction and the spectrum's points, checked.
+    fn checked(&self) -> Result<Checked, Error> {
+        let refuse = |detail: String| Err(Error::BaseShake { detail });
+        let zeta = self.damping.value();
+        if !(zeta > 0.0 && zeta < 1.0) {
+            return refuse(format!("the damping ratio {zeta} is not between 0 and 1"));
+        }
+        let d = self.direction.map(Ratio::value);
+        let size = d.iter().map(|v| v * v).sum::<f64>().sqrt();
+        if !(size.is_finite() && size > 0.0) {
+            return refuse(format!("the direction {d:?} is zero or not finite"));
+        }
+        Ok((d.map(|v| v / size), self.spectrum.points()?))
+    }
+}
+
 /// The stationary response of a body's modes to a [`BaseShake`] ([`base_shake`]): the modal covariance
 /// of the relative motion, from which [`ShakeResponse::rms`] gives the RMS of any linear combination of
 /// the modes (a node's shape, or the area mean of a face's).
@@ -179,17 +206,8 @@ pub fn base_shake(modes: &Modes, shake: &BaseShake) -> Result<ShakeResponse, Err
             modes.rigid
         ));
     }
+    let (direction, points) = shake.checked()?;
     let zeta = shake.damping.value();
-    if !(zeta > 0.0 && zeta < 1.0) {
-        return refuse(format!("the damping ratio {zeta} is not between 0 and 1"));
-    }
-    let d = shake.direction.map(Ratio::value);
-    let size = d.iter().map(|v| v * v).sum::<f64>().sqrt();
-    if !(size.is_finite() && size > 0.0) {
-        return refuse(format!("the direction {d:?} is zero or not finite"));
-    }
-    let direction = d.map(|v| v / size);
-    let points = shake.spectrum.points()?;
     let band = [points[0].0, points[points.len() - 1].0];
 
     let gamma: Vec<f64> = modes

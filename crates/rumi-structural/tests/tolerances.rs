@@ -196,3 +196,38 @@ pub const DISC_STRESS_REL: f64 = 3e-2;
 /// entries and the export's JSON round trip, and is far below a lost mid-edge share (a third of P) or a
 /// flat's area mistaken (off by its error). Set before the first run.
 pub const DISC_LOAD_REL: f64 = 1e-6;
+
+/// Error of a modal run's total mass against ρ V, relative (`tests/modal_run.rs`, roadmap row `modal`).
+/// The bar's faces are planes, so Gmsh's Tet10 mid-edge nodes are chord midpoints, every tet is straight
+/// and the consistent mass sums `ρ V` exactly (`rumi-fem/tests/mass.rs`): only the round-off of a sum of
+/// a few thousand volumes remains, under 1e-12. 1e-9 sits clear of that; a lost density or a mm/m slip is
+/// off by orders of magnitude. Set before the first run.
+pub const MODAL_MASS_REL: f64 = 1e-9;
+
+/// Error of the clamped `bar.step` (10 × 10 × 100 mm, slenderness 10) first bending pair against
+/// Euler–Bernoulli, relative (`tests/modal_run.rs`). Shear and rotary inertia lower the frequency by about
+/// `½ (β r)² (1 + E / (κ G))` = 6.0e-3 at this slenderness (ν = 0.3, κ = 5/6; the same size argument as
+/// `rumi-fem/tests/tolerances.rs`' `CANTILEVER_F1_REL`); the clamp's restraint of the Poisson contraction
+/// and the 5 mm Tet10 mesh, two cells across, raise it by a few 1e-3 (`rumi-fem/tests/modes.rs`
+/// measured +1.6e-3 net at slenderness 20 on a structured mesh). 2e-2 is three times the correction; a
+/// wrong density or modulus moves the frequency by half its error, a mm/m slip by a factor of 30.
+/// Set before the first run.
+pub const MODAL_RUN_BENDING_REL: f64 = 2e-2;
+
+/// How far, relative, a node of a cantilever's free end may be from the face's area mean in its RMS
+/// displacement along a base shake across the bar (`tests/modal_run.rs`). In bending the section moves
+/// as a whole along the bending direction; what varies across it is the Poisson strain `ν κ x` of the
+/// curvature κ, which vanishes at a free end (no moment there) and is bounded anywhere by `ν β² h² / 2`
+/// of the tip motion, 5e-3 for β₁ h = 0.19 (and with κ near zero at the tip, far less). 1e-2 is twice the
+/// bound at the root; a mean that weights nodes wrongly (a corner-only mean on a Tet10 face) still
+/// passes on a uniform field, which is why the bound is a property of the motion, and a mean taken
+/// without the modes' phase (a mean of nodal RMS values) passes too: this checks the face's mean is
+/// written for the face, not the rule. Set before the first run.
+pub const TIP_FACE_UNIFORM_REL: f64 = 1e-2;
+
+/// How far, relative, a number read back from a run's JSON may be from the `f64` the run wrote
+/// (`tests/modal_run.rs`). Rust writes the shortest form that round-trips, but serde_json's default float
+/// parse is not correctly rounded (`agent_docs/knowledge/11-quirks.md`, 2026-12-01): it is off by an ulp
+/// or two on long decimals, 2.2e-16 each. 1e-14 sits clear of that; a value the run computed some other
+/// way (another solve, another mesh, a lost factor) differs by far more.
+pub const JSON_READ_REL: f64 = 1e-14;

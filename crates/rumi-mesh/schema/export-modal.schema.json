@@ -1,0 +1,221 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ModalExport",
+  "description": "A modal run's `export.json` (ADR-0066): [`FieldExport`] with the modes and, after a base shake, the RMS response. `version` stays 1 and every addition is a new key, so a version 1 reader ([`FieldExport`]) and the extended reader ([`FullExport`]) both read the file. A modal run's faces carry `nodes` and `xyz_mm` and no `T_K` or `u_mm`.",
+  "type": "object",
+  "required": [
+    "faces",
+    "frame",
+    "modes",
+    "run",
+    "upstream",
+    "version"
+  ],
+  "properties": {
+    "base_shake": {
+      "description": "The base shake the RMS values answer; absent without one.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/BaseShakeRecord"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "faces": {
+      "description": "Each boundary face tag to its fields.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/ModalFace"
+      }
+    },
+    "frame": {
+      "description": "The frame of every coordinate and shape: `step`.",
+      "type": "string"
+    },
+    "modes": {
+      "description": "The modes, ascending in frequency.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ModeRecord"
+      }
+    },
+    "run": {
+      "description": "The id of the run that wrote this file (its directory name).",
+      "type": "string"
+    },
+    "upstream": {
+      "description": "The run's upstream chain, nearest first, back to the mesh run.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "version": {
+      "description": "The export format's version: 1 (ADR-0018; ADR-0066 adds keys, not a version).",
+      "type": "integer",
+      "format": "uint32",
+      "maximum": 1.0,
+      "minimum": 1.0
+    }
+  },
+  "definitions": {
+    "BaseShakeRecord": {
+      "description": "The base shake of a [`ModalExport`].",
+      "type": "object",
+      "required": [
+        "band_Hz",
+        "damping_ratio",
+        "direction",
+        "input_rms_m_s2"
+      ],
+      "properties": {
+        "band_Hz": {
+          "description": "The spectrum's first and last frequency, Hz.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "damping_ratio": {
+          "description": "The damping ratio ζ of every mode.",
+          "type": "number",
+          "format": "double"
+        },
+        "direction": {
+          "description": "The unit direction the supports move along, in `frame`.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "input_rms_m_s2": {
+          "description": "The RMS of the base acceleration over the band, m/s².",
+          "type": "number",
+          "format": "double"
+        }
+      }
+    },
+    "ModalFace": {
+      "description": "One boundary face of a [`ModalExport`]: its nodes and, index for index, the modes' shapes and the RMS response there.",
+      "type": "object",
+      "required": [
+        "mode_shapes",
+        "nodes",
+        "xyz_mm"
+      ],
+      "properties": {
+        "mode_shapes": {
+          "description": "Per mode, each node's shape `[x, y, z]`, dimensionless, scaled to a modal mass of 1 kg.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            }
+          }
+        },
+        "nodes": {
+          "description": "The face's node ids, ascending (its triangles' corners, as [`FieldExport`]'s faces).",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0.0
+          }
+        },
+        "u_mean_rms_mm": {
+          "description": "The RMS of the face's area-mean displacement relative to the base, per component, in mm; with a base shake. Not derivable from `u_rms_mm`, which carries no phase.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "u_rms_mm": {
+          "description": "Each node's RMS displacement relative to the base, per component, in mm; with a base shake.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "maxItems": 3,
+            "minItems": 3
+          }
+        },
+        "xyz_mm": {
+          "description": "Each node's coordinates in mm, in `frame`.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "maxItems": 3,
+            "minItems": 3
+          }
+        }
+      }
+    },
+    "ModeRecord": {
+      "description": "One mode of a [`ModalExport`].",
+      "type": "object",
+      "required": [
+        "effective_mass_kg",
+        "frequency_Hz",
+        "participation"
+      ],
+      "properties": {
+        "effective_mass_kg": {
+          "description": "The effective mass along x, y and z in kg: the participation squared times 1 kg.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "frequency_Hz": {
+          "description": "The natural frequency in Hz; 0 for a rigid-body mode.",
+          "type": "number",
+          "format": "double"
+        },
+        "participation": {
+          "description": "The participation factor along x, y and z, dimensionless (the shape is scaled to a modal mass of 1 kg): `φᵀ M r / (1 kg)` for `r` the unit translation along the axis.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        }
+      }
+    }
+  }
+}
