@@ -1,0 +1,503 @@
+//! Tet4 to Tet10 (backlog E4-10, ADR-0064): one mid-edge node per mesh edge, shared by every tet of the edge.
+//!
+//! A mid-edge node is the edge's straight midpoint, except on the boundary of a curved part: the mid node of an
+//! edge between two faces (its boundary triangles carry two tags) is the point nearest the midpoint of the
+//! curved B-rep edge the two share, and the mid node of an edge inside a curved face is the face's point nearest
+//! the midpoint (`rumi_brep::query::closest_point`).
+//! A tet whose curved edges make its Jacobian determinant zero or negative at a quadrature point is refused:
+//! nothing is straightened behind the caller's back.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use rumi_brep::{Brep, EdgeId, FaceId, query};
+use rumi_core::Error;
+use rumi_core::tolerance::COINCIDENT;
+use rumi_core::units::{Length, Param, Point3};
+use rumi_mesh::VolumeMesh;
+use rumi_nurbs::{Analytic, Curve3D};
+use rumi_parts::Part;
+
+/// The corner pair of each mid-edge node of a tet, in VTK_QUADRATIC_TETRA order (`CONVENTIONS.md`, Meshes).
+const TET_EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
+/// The corner pair of each mid-edge node of a boundary triangle (ADR-0024).
+const TRI_EDGES: [[usize; 2]; 3] = [[0, 1], [1, 2], [2, 0]];
+/// Samples per knot span when an edge curve is searched for its point nearest a target, before Newton.
+const SAMPLES_PER_SPAN: usize = 16;
+/// Newton steps on `(C(t) - P) . C'(t) = 0` from the best sample; the nearest point seen is kept, so a step
+/// that does not help costs nothing.
+const NEWTON_STEPS: usize = 12;
+
+/// Keast's 4-point rule's `a = (5 - sqrt 5) / 20` and `b = (5 + 3 sqrt 5) / 20` (Keast 1986, rule 2).
+const A2: f64 = 0.138_196_601_125_010_5;
+const B2: f64 = 0.585_410_196_624_968_5;
+/// The barycentric points at which a Tet10's Jacobian is checked: those of the two rules `rumi-fem` integrates
+/// a Tet10 with, Keast (1986) rule 2 (4 points, degree 2, the stiffness) and rule 3 (5 points, degree 3, the
+/// loads).
+const QUADRATURE_POINTS: [[f64; 4]; 9] = [
+    [A2, A2, A2, B2],
+    [A2, A2, B2, A2],
+    [A2, B2, A2, A2],
+    [B2, A2, A2, A2],
+    [0.25, 0.25, 0.25, 0.25],
+    [1.0 / 6.0, 1.0 / 6.0, 1.0 / 6.0, 0.5],
+    [1.0 / 6.0, 1.0 / 6.0, 0.5, 1.0 / 6.0],
+    [1.0 / 6.0, 0.5, 1.0 / 6.0, 1.0 / 6.0],
+    [0.5, 1.0 / 6.0, 1.0 / 6.0, 1.0 / 6.0],
+];
+
+type V = [f64; 3];
+
+fn failed(detail: String) -> Error {
+    Error::Failed {
+        what: "tet10",
+        detail,
+    }
+}
+
+fn xyz(p: Point3) -> V {
+    [p.x.value(), p.y.value(), p.z.value()]
+}
+
+fn point(p: V) -> Point3 {
+    Point3 {
+        x: Length::new(p[0]),
+        y: Length::new(p[1]),
+        z: Length::new(p[2]),
+    }
+}
+
+fn dist(a: V, b: V) -> f64 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+}
+
+fn key(a: usize, b: usize) -> (usize, usize) {
+    (a.min(b), a.max(b))
+}
+
+/// The point of `curve` over `domain` nearest `target`, and its distance: the best of `SAMPLES_PER_SPAN`
+/// samples per span, then Newton on `(C(t) - P) . C'(t) = 0`, the nearest point seen kept. On a closed curve
+/// the parameter wraps.
+fn nearest_on_curve(curve: &Curve3D, domain: (f64, f64), target: V) -> Result<(V, f64), Error> {
+    let at = |t: f64| -> Result<V, Error> {
+        curve
+            .evaluate(Param::new(t))
+            .map(xyz)
+            .map_err(|e| failed(format!("edge curve: {e}")))
+    };
+    let (a, z) = domain;
+    let mut knots: Vec<f64> = curve
+        .spans()
+        .iter()
+        .map(|k| k.value().clamp(a, z))
+        .collect();
+    knots.insert(0, a);
+    knots.push(z);
+    knots.dedup();
+    let mut best = (a, at(a)?);
+    let mut best_d = dist(best.1, target);
+    for w in knots.windows(2) {
+        for i in 1..=SAMPLES_PER_SPAN {
+            let t = w[0] + (w[1] - w[0]) * i as f64 / SAMPLES_PER_SPAN as f64;
+            let p = at(t)?;
+            let d = dist(p, target);
+            if d < best_d {
+                (best, best_d) = ((t, p), d);
+            }
+        }
+    }
+    // A closed curve (a full circle) has no end to stop at: a step past one end goes on from the other. Stopped
+    // at the end instead, a target just before the closing point, nearer that point than any sample, would be
+    // given the closing point itself.
+    let closed = dist(at(a)?, at(z)?) <= COINCIDENT.length().value() && z > a;
+    let mut t = best.0;
+    for _ in 0..NEWTON_STEPS {
+        let d = curve
+            .derivatives(Param::new(t), 2)
+            .map_err(|e| failed(format!("edge curve: {e}")))?;
+        let c = [d[0].x.value(), d[0].y.value(), d[0].z.value()];
+        let c1 = [d[1].x.value(), d[1].y.value(), d[1].z.value()];
+        let c2 = [d[2].x.value(), d[2].y.value(), d[2].z.value()];
+        let r = [c[0] - target[0], c[1] - target[1], c[2] - target[2]];
+        let dot = |u: V, v: V| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+        let (f, df) = (dot(r, c1), dot(c1, c1) + dot(r, c2));
+        let step = f / df;
+        if !step.is_finite() {
+            break;
+        }
+        t = if closed {
+            a + (t - step - a).rem_euclid(z - a)
+        } else {
+            (t - step).clamp(a, z)
+        };
+        let p = at(t)?;
+        let d = dist(p, target);
+        if d < best_d {
+            (best, best_d) = ((t, p), d);
+        }
+    }
+    Ok((best.1, best_d))
+}
+
+/// A face of one of the parts, and whether its surface is a plane.
+struct FaceRef {
+    part: usize,
+    face: FaceId,
+    planar: bool,
+}
+
+/// The parts' faces and curved edges by face tag.
+struct Geometry<'a> {
+    parts: &'a [Part],
+    faces: BTreeMap<&'a str, Vec<FaceRef>>,
+    /// The curved edges of each tag's faces: `(part, edge)`, each once. A straight edge is left out: its
+    /// midpoint is already on it.
+    curves: BTreeMap<&'a str, Vec<(usize, EdgeId)>>,
+}
+
+impl<'a> Geometry<'a> {
+    fn new(parts: &'a [Part]) -> Self {
+        let mut faces: BTreeMap<&str, Vec<FaceRef>> = BTreeMap::new();
+        let mut curves: BTreeMap<&str, Vec<(usize, EdgeId)>> = BTreeMap::new();
+        for (k, part) in parts.iter().enumerate() {
+            let brep: &Brep = &part.brep;
+            for face in part.face_ids() {
+                let f = brep.face(face);
+                let Some(tag) = f.tag.as_deref() else {
+                    continue;
+                };
+                let planar = matches!(
+                    brep.surface(f.surface).analytic(),
+                    Some(Analytic::Plane { .. })
+                );
+                faces.entry(tag).or_default().push(FaceRef {
+                    part: k,
+                    face,
+                    planar,
+                });
+                let list = curves.entry(tag).or_default();
+                for l in &f.loops {
+                    for t in &brep.loop_(*l).trims {
+                        let Some(edge) = brep.trim(*t).edge else {
+                            continue;
+                        };
+                        let curve = brep.curve3d(brep.edge(edge).curve);
+                        let straight = curve.degree() == 1 && curve.control_points().len() == 2;
+                        if !straight && !list.contains(&(k, edge)) {
+                            list.push((k, edge));
+                        }
+                    }
+                }
+            }
+        }
+        Self {
+            parts,
+            faces,
+            curves,
+        }
+    }
+
+    /// The mid-edge node of the boundary edge from `a` to `b`, which the boundary triangles of `tags` share.
+    fn mid(&self, a: V, b: V, tags: &BTreeSet<&str>) -> Result<V, Error> {
+        let straight = [
+            (a[0] + b[0]) / 2.0,
+            (a[1] + b[1]) / 2.0,
+            (a[2] + b[2]) / 2.0,
+        ];
+        let on = COINCIDENT.length().value();
+        // Between two faces: the edge is a piece of a B-rep edge both have. A curved one takes the mid node;
+        // of several (a short edge near a vertex), the nearest. An edge with one tag is never taken for a
+        // piece of a B-rep edge, even with both ends on one: a chord across the corner of a planar face
+        // joins two nodes of its circle, and its mid node belongs inside the face.
+        if tags.len() >= 2 {
+            let mut seen: Vec<(usize, EdgeId)> = Vec::new();
+            let mut best: Option<(V, f64)> = None;
+            for tag in tags {
+                for &(k, edge) in self.curves.get(tag).into_iter().flatten() {
+                    let shared = tags
+                        .iter()
+                        .filter(|t| self.curves.get(*t).is_some_and(|l| l.contains(&(k, edge))))
+                        .count();
+                    if shared < 2 || seen.contains(&(k, edge)) {
+                        continue;
+                    }
+                    seen.push((k, edge));
+                    let brep = &self.parts[k].brep;
+                    let e = brep.edge(edge);
+                    let curve = brep.curve3d(e.curve);
+                    let domain = (e.domain.0.value(), e.domain.1.value());
+                    if nearest_on_curve(curve, domain, a)?.1 > on
+                        || nearest_on_curve(curve, domain, b)?.1 > on
+                    {
+                        continue;
+                    }
+                    let (p, d) = nearest_on_curve(curve, domain, straight)?;
+                    if best.is_none_or(|(_, bd)| d < bd) {
+                        best = Some((p, d));
+                    }
+                }
+            }
+            return Ok(best.map_or(straight, |(p, _)| p));
+        }
+        // Inside one face: on a plane the midpoint is on it; on a curved face, the face's nearest point.
+        let Some(tag) = tags.iter().next().copied() else {
+            return Ok(straight);
+        };
+        let faces = self.faces.get(tag).ok_or_else(|| {
+            failed(format!(
+                "boundary tag {tag:?} names no face of the parts: the mid-edge nodes of its triangles have no surface"
+            ))
+        })?;
+        if faces.iter().all(|f| f.planar) {
+            return Ok(straight);
+        }
+        let mut best: Option<(V, f64)> = None;
+        for f in faces {
+            let c = query::closest_point(&self.parts[f.part].brep, f.face, point(straight))?;
+            if best.is_none_or(|(_, d)| c.distance.value() < d) {
+                best = Some((xyz(c.point), c.distance.value()));
+            }
+        }
+        Ok(best.map_or(straight, |(p, _)| p))
+    }
+
+    /// Whether `tag` names a face of the parts.
+    fn has(&self, tag: &str) -> bool {
+        self.faces.contains_key(tag)
+    }
+}
+
+/// `det J` of the Tet10 with nodes `x` (corners, then mid-edge nodes in VTK order) at barycentric `l`:
+/// `J = sum x_i (x) dN_i/d(L1, L2, L3)` with the quadratic shape functions (Zienkiewicz, Taylor and Zhu, The
+/// Finite Element Method: Its Basis and Fundamentals, 7th ed., ch. 6).
+fn det_jacobian(x: &[V; 10], l: [f64; 4]) -> f64 {
+    let mut j = [[0.0; 3]; 3];
+    for (i, xi) in x.iter().enumerate() {
+        // dN_i/dL_k for the four barycentric coordinates, then L0 = 1 - L1 - L2 - L3.
+        let mut row = [0.0; 4];
+        if i < 4 {
+            row[i] = 4.0 * l[i] - 1.0;
+        } else {
+            let [a, b] = TET_EDGES[i - 4];
+            row[a] = 4.0 * l[b];
+            row[b] = 4.0 * l[a];
+        }
+        let d = [row[1] - row[0], row[2] - row[0], row[3] - row[0]];
+        for c in 0..3 {
+            for e in 0..3 {
+                j[c][e] += xi[c] * d[e];
+            }
+        }
+    }
+    j[0][0] * (j[1][1] * j[2][2] - j[1][2] * j[2][1])
+        - j[0][1] * (j[1][0] * j[2][2] - j[1][2] * j[2][0])
+        + j[0][2] * (j[1][0] * j[2][1] - j[1][1] * j[2][0])
+}
+
+/// The Tet10 mesh of the Tet4 mesh `mesh` of `parts` ([`crate::mesh_parts`]): its nodes, then one mid-edge
+/// node per edge in the order the tets first use them, with `tet_mids` and `boundary_mids` in VTK order
+/// (ADR-0024). A mid-edge node is its edge's midpoint, except on the boundary of a curved part (ADR-0064): on an
+/// edge between two faces it is the point nearest the midpoint of the curved B-rep edge they share, and inside
+/// a curved face the face's (`rumi_brep::query::closest_point`).
+///
+/// # Errors
+/// `Error::Failed` with `what` `"tet10"`: `mesh` is Tet10 already; a boundary tag names no face of `parts`; or a
+/// tet's Jacobian determinant is not above zero at a quadrature point once its mid-edge nodes are on the
+/// boundary (the detail names the tet: mesh finer, the boundary curves more than the element is thick).
+/// Nothing is straightened to pass.
+pub fn promote(mesh: &VolumeMesh, parts: &[Part]) -> Result<VolumeMesh, Error> {
+    if !mesh.tet_mids.is_empty() || !mesh.boundary_mids.is_empty() {
+        return Err(failed("the mesh has mid-edge nodes already".into()));
+    }
+    let geometry = Geometry::new(parts);
+    if let Some(tag) = mesh.boundary.keys().find(|t| !geometry.has(t)) {
+        return Err(failed(format!(
+            "boundary tag {tag:?} names no face of the parts: the mid-edge nodes of its triangles have no surface"
+        )));
+    }
+    // The tags of the boundary triangles on each boundary edge.
+    let mut edge_tags: BTreeMap<(usize, usize), BTreeSet<&str>> = BTreeMap::new();
+    for (tag, tris) in &mesh.boundary {
+        for t in tris {
+            for [a, b] in TRI_EDGES {
+                edge_tags
+                    .entry(key(t[a], t[b]))
+                    .or_default()
+                    .insert(tag.as_str());
+            }
+        }
+    }
+    let mut out = mesh.clone();
+    let mut mid_of: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+    // The mid-edge nodes that left their edge's midpoint.
+    let mut moved: BTreeSet<usize> = BTreeSet::new();
+    out.tet_mids = Vec::with_capacity(mesh.tets.len());
+    for t in &mesh.tets {
+        let mut mids = [0; 6];
+        for (m, [a, b]) in mids.iter_mut().zip(TET_EDGES) {
+            let e = key(t[a], t[b]);
+            *m = match mid_of.get(&e) {
+                Some(&id) => id,
+                None => {
+                    let (pa, pb) = (xyz(mesh.nodes[e.0]), xyz(mesh.nodes[e.1]));
+                    let straight = [
+                        (pa[0] + pb[0]) / 2.0,
+                        (pa[1] + pb[1]) / 2.0,
+                        (pa[2] + pb[2]) / 2.0,
+                    ];
+                    let p = match edge_tags.get(&e) {
+                        Some(tags) => geometry.mid(pa, pb, tags)?,
+                        None => straight,
+                    };
+                    let id = out.nodes.len();
+                    if p != straight {
+                        moved.insert(id);
+                    }
+                    out.nodes.push(point(p));
+                    mid_of.insert(e, id);
+                    id
+                }
+            };
+        }
+        out.tet_mids.push(mids);
+    }
+    for (tag, tris) in &mesh.boundary {
+        let mids = tris
+            .iter()
+            .map(|t| TRI_EDGES.map(|[a, b]| mid_of[&key(t[a], t[b])]))
+            .collect();
+        out.boundary_mids.insert(tag.clone(), mids);
+    }
+    // A tet with every mid node at its edge's midpoint is the Tet4 it was (constant Jacobian, checked by
+    // `Orientation`); one with a moved node is checked where the solver integrates it.
+    for (i, (t, mids)) in out.tets.iter().zip(&out.tet_mids).enumerate() {
+        if !mids.iter().any(|m| moved.contains(m)) {
+            continue;
+        }
+        let x: [V; 10] =
+            std::array::from_fn(|k| xyz(out.nodes[if k < 4 { t[k] } else { mids[k - 4] }]));
+        for l in QUADRATURE_POINTS {
+            let det = det_jacobian(&x, l);
+            if det.is_nan() || det <= 0.0 {
+                return Err(failed(format!(
+                    "tet {i} (corners {t:?}): det J = {det:e} mm^3 at barycentric {l:?} with its mid-edge nodes on the boundary; mesh finer"
+                )));
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tolerances::DET_J_REL;
+
+    fn p(x: f64, y: f64, z: f64) -> Point3 {
+        point([x, y, z])
+    }
+
+    /// Given the unit right tet with straight mid-edge nodes; when `det J` is read at every quadrature point;
+    /// then it is 6 times the volume, 1. Given the mid node of edge 0-1 pushed through the opposite corner's
+    /// side; then `det J` is negative at some quadrature point.
+    /// oracle: closed-form det J of an affine tet is 6 V = 1 for the unit right tet
+    #[test]
+    fn det_j_of_a_straight_tet_is_six_volumes() {
+        let c: [V; 4] = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+        let mut x: [V; 10] = std::array::from_fn(|k| {
+            if k < 4 {
+                c[k]
+            } else {
+                let [a, b] = TET_EDGES[k - 4];
+                [0, 1, 2].map(|i| (c[a][i] + c[b][i]) / 2.0)
+            }
+        });
+        for l in QUADRATURE_POINTS {
+            let det = det_jacobian(&x, l);
+            assert!((det - 1.0).abs() <= DET_J_REL, "{det}");
+        }
+        x[4] = [0.5, 2.0, 2.0];
+        assert!(
+            QUADRATURE_POINTS
+                .iter()
+                .any(|&l| det_jacobian(&x, l) <= 0.0),
+            "a folded tet has a quadrature point with det J <= 0"
+        );
+    }
+
+    /// Given a full circle of radius 9 as one closed edge curve (four rational quarter arcs, 64 samples: 0.88 mm
+    /// apart) and the midpoint of a chord from its closing point back to 0.09 rad before it, nearer the closing
+    /// point than any sample; when the nearest point is asked for; then it is the arc's midpoint, 0.045 rad
+    /// before the closing point, not the closing point.
+    /// oracle: closed-form a circle's point nearest a chord's midpoint is the arc's midpoint
+    #[test]
+    fn the_nearest_point_of_a_closed_circle_wraps_past_its_closing_point() {
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        let r = 9.0;
+        let corners = [
+            (r, 0.0, 1.0),
+            (r, r, w),
+            (0.0, r, 1.0),
+            (-r, r, w),
+            (-r, 0.0, 1.0),
+            (-r, -r, w),
+            (0.0, -r, 1.0),
+            (r, -r, w),
+            (r, 0.0, 1.0),
+        ];
+        let curve = Curve3D::new(
+            2,
+            [0., 0., 0., 1., 1., 2., 2., 3., 3., 4., 4., 4.]
+                .map(Param::new)
+                .to_vec(),
+            corners.iter().map(|&(x, y, _)| p(x, y, 0.0)).collect(),
+            Some(
+                corners
+                    .iter()
+                    .map(|c| rumi_core::units::Ratio::new(c.2))
+                    .collect(),
+            ),
+        )
+        .expect("a rational circle");
+        let on = |angle: f64| [r * angle.cos(), r * angle.sin(), 0.0];
+        let (a, b) = (on(0.0), on(-0.09));
+        let target = [0, 1, 2].map(|i| (a[i] + b[i]) / 2.0);
+        let (got, _) = nearest_on_curve(&curve, (0.0, 4.0), target).unwrap();
+        assert!(
+            dist(got, on(-0.045)) <= crate::tolerances::ON_SURFACE_MM,
+            "{got:?}"
+        );
+    }
+
+    /// Given a Tet10 mesh, or a Tet4 mesh with a boundary tag no part has; when promoted; then `Failed` `tet10`.
+    /// oracle: spec E4-18 (Errors of `promote`)
+    #[test]
+    fn a_mesh_promote_cannot_place_is_failed() {
+        let mesh = VolumeMesh {
+            nodes: vec![p(0., 0., 0.), p(1., 0., 0.), p(0., 1., 0.), p(0., 0., 1.)],
+            tets: vec![[0, 1, 2, 3]],
+            regions: vec!["r".into()],
+            boundary: [(
+                "nowhere".to_string(),
+                vec![[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]],
+            )]
+            .into(),
+            ..Default::default()
+        };
+        match promote(&mesh, &[]) {
+            Err(Error::Failed {
+                what: "tet10",
+                detail,
+            }) => assert!(detail.contains("nowhere"), "{detail}"),
+            other => panic!("expected tet10, got {other:?}"),
+        }
+        let mut twice = mesh.clone();
+        twice.tet_mids = vec![[0; 6]];
+        match promote(&twice, &[]) {
+            Err(Error::Failed {
+                what: "tet10",
+                detail,
+            }) => assert!(detail.contains("already"), "{detail}"),
+            other => panic!("expected tet10, got {other:?}"),
+        }
+    }
+}

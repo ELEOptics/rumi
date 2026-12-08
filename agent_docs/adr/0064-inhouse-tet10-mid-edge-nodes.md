@@ -1,0 +1,79 @@
+# ADR-0064: An in-house Tet10 mesh puts boundary mid-edge nodes on the part's own geometry, and refuses a fold
+
+Status: proposed
+Date: 2026-12-07
+
+Roadmap row `own-meshers` (R17; backlog E4-10), spec `agent_docs/specs/E4-18-parts-from-parameters.md`.
+Builds on ADR-0024 (`tet_mids` and `boundary_mids`, VTK order), ADR-0063 (parts from parameters) and ADR-0020
+(R9's band is read on Tet10 fields).
+
+## Context
+
+The in-house mesher made Tet4 only, so a request with `mesher: inhouse` and `order: quadratic` was refused, and
+R17 compares in-house runs with Gmsh's Tet10. A Tet10 needs one node on each edge. Inside the part the
+midpoint is the only sensible place. On a curved boundary the midpoint of a chord is inside (or outside) the
+part by the chord's sag, so a mesh of straight Tet10 keeps the volume and surface error of its Tet4 mesh, and
+a field read on an optical face is read on facets.
+
+Three things had to be decided: where a boundary mid-edge node goes, what happens to an element the moved node
+turns inside out, and how a run stores the nodes.
+
+## Decision
+
+`rumi_mesh_inhouse::promote(&VolumeMesh, &[Part])` makes the Tet10 mesh of a Tet4 mesh of parts built from
+parameters. The corner nodes, tets, regions and boundary are unchanged; mid-edge nodes follow the corner nodes
+in the order the tets first use their edges; each edge has one, shared by every tet and boundary triangle of
+the edge.
+
+**Where a mid-edge node goes**, by the tags of the boundary triangles on its edge:
+
+| Edge | Mid-edge node |
+| -- | -- |
+| not on the boundary | the midpoint |
+| between two faces (two tags or more) | the point nearest the midpoint on the curved B-rep edge the faces share and both end nodes lie on (within `COINCIDENT`); the midpoint when they share none (a straight edge) |
+| inside one face (one tag) | the midpoint on a plane; on a curved face the face's nearest point (`rumi_brep::query::closest_point`) |
+
+An edge with one tag is never matched to a B-rep edge by its end nodes alone. A chord across the corner of a
+planar face joins two nodes of the face's circle; put on the circle, its mid node lands on the node between
+them (measured on a spacer at 1 mm: `conformity: node 1369 coincides with node 1`).
+
+**A fold is refused.** After the nodes are placed, every tet with a moved mid-edge node has its Jacobian
+determinant read at the nine points `rumi-fem` integrates a Tet10 at (Keast's 4-point and 5-point rules).
+A determinant that is zero, negative or not a number is `Error::Failed { what: "tet10" }` naming the tet and
+the point. Nothing is straightened: a boundary node quietly left off the surface would put R17's field on a
+facet at one place and on the surface everywhere else, and the caller could not tell which. The answer to the
+refusal is a finer mesh.
+
+**A run** keeps the Tet10 in the files a Tet4 run has: `mesh.vtk` holds every node and the corner tets, and
+`tags.json` gains `tet_mids` and `boundary_mids`, written only when the mesh has them, so a Tet4 run's files
+and id are what they were.
+
+**Scope.** `promote` takes the parts (`rumi_parts::Part`), so the faces are found by tag. A STEP meshed
+in-house has `brep:<i>` tags and no `Part`; `order: quadratic` with `mesher: inhouse` stays refused for a
+`step_path` and works for `parts` (spec E4-18).
+
+## Alternatives
+
+- Straight mid-edge nodes everywhere: no fold is possible, and the Tet10 mesh has the Tet4 mesh's geometry
+  error (measured on a lens of radius 2 mm at 0.5 mm: volume off by 1.9e-2 against 3.9e-5 with the nodes on
+  the faces).
+- Straighten an element that folds and report it: the mesh always comes back, but a caller that does not read
+  the report has a mixed boundary. Refusing costs a retry at a finer size.
+- Move interior mid-edge nodes too, to smooth the Jacobian near a curved face: fewer refusals on thin parts;
+  needs a smoothing rule and a proof it keeps the elements valid. Not needed by the parts measured.
+- Take the nearest point of the face's surface for every boundary edge, B-rep edges included: one rule, but a
+  node on the edge between a cylinder and a plane must be on both, and the face's nearest point is found by a
+  local search that can stop off the edge.
+
+## Consequences
+
+- An in-house Tet10 mesh of a part is as near its closed-form volume as its mid-edge nodes allow (fourth order
+  in the edge, against second for Tet4).
+- A solver that reads `tet_mids` reads curved elements; `rumi-fem`'s Tet10 is isoparametric and refuses a
+  determinant that is not positive, which `promote` has already checked at the same points.
+- A part too thin for its size is refused rather than meshed badly. No part measured (lens, spacer, mirror
+  blank) was refused.
+- Tet10 for an imported STEP waits for a B-rep with named faces on the in-house path (row `step-faces`), and
+  then needs only the faces by tag.
+- Revisit when a part is refused at a size the caller needs (interior smoothing), or when the seam-free reader
+  (row AI) changes which edges a cylinder has.
