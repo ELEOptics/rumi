@@ -39,7 +39,9 @@ ADR-0014). It is a library: no run directory and no tool yet.
   contacts that cannot both stay closed (refused as over-constrained): give the retainer as a `Preload`.
 
 `margins` (pure functions; each documents its equation and source; lengths in mm, areas in mm², stresses
-in Pa, forces in N, SI inside):
+in Pa, forces in N, SI inside). Every `change` is a `rumi_core::TemperatureChange` in K, never a
+`Temperature`, so an absolute temperature does not compile where a change is meant (the module's
+`compile_fail` example); `Temperature - Temperature` gives one:
 
 - `shrink_fit(Disc, Ring, change) -> ShrinkFit`: Lamé's fit of a solid disc in a ring after a temperature
   change (Timoshenko and Goodier; Roark): the interference or the clearance left, the contact pressure,
@@ -54,8 +56,13 @@ in Pa, forces in N, SI inside):
   alpha_a, alpha_b, change) -> Stress` (the rigid-adherend upper bound; no shear-lag reduction).
 - `margin(allowable, stress) -> Ratio`: `allowable / stress - 1`; a stress not above zero is an error.
 
-Yoder's equations are written from their published form with no file held and cited by chapter: check
-them against the book (the rustdoc of each function lists the equation).
+Yoder's equations are written from their published form with no copy of the book held and cited by chapter:
+check them against the book (the rustdoc of each function lists the equation). Each rustdoc names the secondary
+sources read, each quoting the originals: Wallace (2021) Eqs. 8–8d for the single-element `K3` and the stressed
+areas (`ClampedElement::area`), Champagne (2010) for the general `K3`, Burge (2011) for the 0.002 in corner and
+the tensile coefficient (with his line-load FE ratio, about half of it), Milby's synopsis (Delgado and Hallinan
+1975) for the 0.798 form, Shigley for Hertz's line contact and Lamé's fit. `bond_thermal_shear` is the
+rigid-adherend limit, checked against no source.
 
 ## Test
 

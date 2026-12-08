@@ -1,7 +1,7 @@
 # E3-09 v2, geometric half (roadmap row `step-faces`, R17): a STEP's faces matched to surfaces given by value
 
-- Status: proposed 2026-12-07 with roadmap row `step-faces`; needs the user's approval, with the `faces` amendment
-  of spec E8-01 (proposed with it). Sibling of spec E4-18 (row `own-meshers`), whose Out of scope names this row.
+- Status: approved by the user 2026-12-08 (proposed 2026-12-07 with roadmap row `step-faces`), with the `faces`
+  amendment of spec E8-01. Sibling of spec E4-18 (row `own-meshers`), whose Out of scope names this row.
 - Source: analytic geometry only (a plane, a sphere, a cylinder and a cone of revolution as a point set; the
   distance from a point to a line); ADR-0032, ADR-0054, ADR-0063, ADR-0064; `agent_docs/oracles/gmsh.md` (the
   `<stem>.faces.json` point map this request reuses as its point form). No code was read.

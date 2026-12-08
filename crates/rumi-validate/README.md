@@ -35,7 +35,7 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   `euler-poincare` if it passed: per shell V − E + F − R = 2 (1 − genus) in integers (Mäntylä 1988, ch. 2), then
   `loop-closure` (`src/brep/trims.rs`): for consecutive trims of each loop (the last back to the first) the end
   vertex of one is the start vertex of the next, the pcurve gap is within the larger trim `ParamTol` in u and in
-  v, and the edge curve's end (by `reversed`) is within max(vertex, edge) `DistTol` of the vertex point; then
+  v (at the closing joint of a loop that turns once in a direction, `rumi_brep::query::turns`, one period less), and the edge curve's end (by `reversed`) is within max(vertex, edge) `DistTol` of the vertex point; then
   `trim-sense` (same file): each edge has exactly two trims, one of each sense (`reversed`), a seam being twice in one
   loop, and each `Singular` trim has equal vertices (E1-06); a missing face leaves its edges with one trim, which fails here as well as in `euler-poincare`;
   then `vertex-on-edge` (`src/brep/tolerance.rs`): each edge's curve at the two ends of its domain is within
@@ -67,6 +67,19 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   `SurfaceEuler`, and `ConstrainedDelaunay`, run by `constrained_delaunay`), displayed lower-case (`orientation`, `euler-poincare`, `closed-manifold`); `Check::ALL`
   lists the six volume-mesh checks in check order and stays so (ADR-0021); `Check::BREP` lists the six B-rep
   checks; `Check::SURFACE` lists the four surface checks, not in `Check::ALL` (ADR-0021).
+- `region_mesh(&VolumeMesh, &[Interface], region) -> VolumeMesh` and
+  `validate_regions(&VolumeMesh, &[Interface]) -> Vec<(String, Report)>` (`src/regions.rs`, ADR-0067): a region
+  as a mesh of its own (its tets and the nodes they use, renumbered in ascending order; every tagged triangle of
+  the mesh that is a face of its tets, on its skin or not, under its tag; and its side of each interface that
+  `rumi_mesh::split_interfaces` returned under `INTERFACE_TAG`, `interface`: `a_side` as given, `b_side` reversed
+  with its mid-edge nodes `[m2, m1, m0]`, both wound outward of the region), and `validate()` of each region in
+  name order. Nothing else is tagged, so a skin triangle in no tag and on no interface side fails the region's
+  `Watertightness`, as a tagged triangle inside the region does. A side node the region does not use is written
+  out of range for its `Index` check to name. `failing_region(&VolumeMesh, &[Interface])
+  -> Option<(String, Report)>` is the first of those regions whose report fails a check or did not run every
+  check of `Check::ALL`; `rumi-thermal` and `rumi-structural` map it to `Error::Failed` (`split mesh`). A split mesh (`rumi_mesh::split_interfaces`) fails `Conformity` as a
+  whole by design; `rumi-thermal` and `rumi-structural` run `failing_region` after a split in debug builds. An
+  index out of range cuts no region: one entry named `""` holding the whole mesh's `Index` check.
 - `constrained_delaunay(&VolumeMesh) -> Report` (`src/delaunay.rs`) runs `Check::ConstrainedDelaunay`, displayed
   `constrained-delaunay`: every face of two tets that is not a boundary face is locally Delaunay (`insphere`;
   cospherical passes). Not in `Check::ALL` and not run by `validate` (ADR-0021): Gmsh's meshes need not be Delaunay.

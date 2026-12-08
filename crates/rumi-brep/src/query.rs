@@ -8,7 +8,7 @@ use rumi_core::units::{Length, Param, Point3, Vector3};
 use rumi_nurbs::Curve3D;
 use rumi_predicates::{Orientation, orient3d};
 
-use crate::{Brep, EdgeId, Face, FaceId, SolidId};
+use crate::{Brep, EdgeId, Face, FaceId, LoopId, SolidId};
 
 /// Samples per knot span, on an edge, a surface direction and a pcurve (spec E3-06, "Bounding box").
 const SAMPLES_PER_SPAN: usize = 16;
@@ -625,7 +625,9 @@ impl Region {
     }
 
     fn new(brep: &Brep, f: &Face, what: &'static str) -> Result<Self, Error> {
-        let mut polygons = Vec::new();
+        let period = periods_f64(brep, f, what)?;
+        let mut rings = Vec::new();
+        let mut turning = Vec::new();
         for l in &f.loops {
             let mut points = Vec::new();
             for t in &brep.loop_(*l).trims {
@@ -640,20 +642,49 @@ impl Region {
                     points.push([q.x.value(), q.y.value()]);
                 }
             }
-            let mut lo = [f64::INFINITY; 2];
-            let mut hi = [f64::NEG_INFINITY; 2];
-            for q in &points {
-                for k in 0..2 {
-                    lo[k] = lo[k].min(q[k]);
-                    hi[k] = hi[k].max(q[k]);
-                }
-            }
-            polygons.push(Polygon { points, lo, hi });
+            rings.push(points);
+            turning.push(turns(brep, *l)?);
         }
-        Ok(Self {
-            polygons,
-            period: periods_f64(brep, f, what)?,
-        })
+        // Two loops that turn once in one direction, opposite ways, are one closed polygon: the first, then
+        // the second moved by whole periods to start where the first ends. The two joining segments are a
+        // period apart and run opposite ways, so `contains`' tiling by periods cancels them.
+        for k in 0..2 {
+            let find = |n: i32| turning.iter().position(|t| t[k] == n && t[1 - k] == 0);
+            let (Some(a), Some(b), Some(w)) = (find(1), find(-1), period[k]) else {
+                continue;
+            };
+            let end = rings[a].last().expect("a loop has points")[k];
+            let start = rings[b].first().expect("a loop has points")[k];
+            let shift = ((end - start) / w).round() * w;
+            let joined: Vec<[f64; 2]> = rings[b]
+                .iter()
+                .map(|q| {
+                    let mut q = *q;
+                    q[k] += shift;
+                    q
+                })
+                .collect();
+            let first = rings[a][0];
+            rings[a].extend(joined);
+            rings[a].push(first);
+            rings.remove(b);
+            break;
+        }
+        let polygons = rings
+            .into_iter()
+            .map(|points| {
+                let mut lo = [f64::INFINITY; 2];
+                let mut hi = [f64::NEG_INFINITY; 2];
+                for q in &points {
+                    for k in 0..2 {
+                        lo[k] = lo[k].min(q[k]);
+                        hi[k] = hi[k].max(q[k]);
+                    }
+                }
+                Polygon { points, lo, hi }
+            })
+            .collect();
+        Ok(Self { polygons, period })
     }
 
     /// Whether `(u, v)` has a non-zero winding number over the loops, each loop at every whole period
@@ -717,6 +748,44 @@ pub fn surface_periods(
     what: &'static str,
 ) -> Result<[Option<Param>; 2], Error> {
     Ok(periods_f64(brep, f, what)?.map(|p| p.map(Param::new)))
+}
+
+/// The whole periods the pcurves of loop `lp` travel in `u` and in `v`, as the telescoped sum: each trim's travel
+/// and each joint's gap add to zero round the loop, so the loop's travel is minus the whole periods the joints
+/// hold, `-sum(round(gap / period))` over every joint, the closing one included; 0 in a direction the surface
+/// does not close. Exact by construction: the only `Failed` is a pcurve the surface cannot evaluate.
+pub fn turns(brep: &Brep, lp: LoopId) -> Result<[i32; 2], Error> {
+    let fail = |detail: String| Error::Failed {
+        what: "brep turns",
+        detail,
+    };
+    let l = brep.loop_(lp);
+    let period = periods_f64(brep, brep.face(l.face), "brep turns")?;
+    let ends = l
+        .trims
+        .iter()
+        .map(|id| {
+            let t = brep.trim(*id);
+            let c = brep.curve2d(t.curve);
+            let at = |s: Param| {
+                c.evaluate(s)
+                    .map(|q| [q.x.value(), q.y.value()])
+                    .map_err(|e| fail(format!("pcurve: {e}")))
+            };
+            Ok((at(t.domain.0)?, at(t.domain.1)?))
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    let mut out = [0; 2];
+    for k in 0..2 {
+        let Some(p) = period[k] else { continue };
+        let mut n = 0.0;
+        for (i, (_, z)) in ends.iter().enumerate() {
+            let next = &ends[(i + 1) % ends.len()].0;
+            n -= ((next[k] - z[k]) / p).round();
+        }
+        out[k] = n as i32;
+    }
+    Ok(out)
 }
 
 fn periods_f64(brep: &Brep, f: &Face, what: &'static str) -> Result<[Option<f64>; 2], Error> {
@@ -855,7 +924,9 @@ mod tests {
     use crate::{BrepBuilder, LoopKind, NoChecker, TrimInput, TrimKind};
     use rumi_core::tolerance::{DistTol, ORACLE_BBOX};
     use rumi_core::units::{Length, Param, Point2, Vector3};
-    use rumi_nurbs::{Curve2D, Curve3D, Frame, Surface, circle_arc_3d, sphere_patch};
+    use rumi_nurbs::{
+        Curve2D, Curve3D, Frame, Surface, circle_arc_3d, cylinder_patch, sphere_patch,
+    };
     use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
     // oracle: closed-form the interior knots of [0, 0.25, 0.5, 1] over (0.1, 0.9) are 0.25 and 0.5, ends kept
@@ -960,6 +1031,473 @@ mod tests {
         let sh = b.add_shell(vec![f], 0);
         let solid = b.add_solid(vec![sh]);
         (b.build().unwrap(), solid)
+    }
+
+    /// A one-face cylinder of radius 10 whose only loop is the bottom rim, its pcurve a line in `u` from 0 to
+    /// `travel` at height 0 (a whole period is a rim; a fraction is a partial arc, which does not turn).
+    fn rim_loop(travel: f64) -> (Brep, crate::LoopId) {
+        let mut b = BrepBuilder::new(NoChecker);
+        let p = Param::new;
+        let frame = Frame {
+            origin: pt3(0., 0., 0.),
+            x_axis: dir(1., 0., 0.),
+            z_axis: dir(0., 0., 1.),
+        };
+        let surf = b.add_surface(
+            cylinder_patch(
+                &frame,
+                Length::new(10.),
+                (p(0.), p(TAU)),
+                (Length::new(0.), Length::new(5.)),
+            )
+            .unwrap(),
+        );
+        let c3 =
+            b.add_curve3d(circle_arc_3d(&frame, Length::new(10.), p(0.), p(travel.abs())).unwrap());
+        let v = b.add_vertex(pt3(10., 0., 0.));
+        let end = if travel.abs() < TAU {
+            b.add_vertex(pt3(10. * travel.abs().cos(), 10. * travel.abs().sin(), 0.))
+        } else {
+            v
+        };
+        let e = b.add_edge(c3, (p(0.), p(travel.abs())), [v, end]);
+        let q = |x: f64| Point2 {
+            x: Length::new(x),
+            y: Length::new(0.),
+        };
+        let c2 = b.add_curve2d(
+            Curve2D::new(
+                1,
+                [0., 0., 1., 1.].map(p).to_vec(),
+                vec![q(0.), q(travel)],
+                None,
+            )
+            .unwrap(),
+        );
+        let t = b.add_trim(TrimInput {
+            edge: Some(e),
+            vertices: if travel < 0. { [end, v] } else { [v, end] },
+            reversed: travel < 0.,
+            kind: None,
+            curve: c2,
+            domain: (p(0.), p(1.)),
+        });
+        let l = b.add_loop(LoopKind::Outer, vec![t]);
+        let f = b.add_face(surf, false, vec![l], None);
+        let sh = b.add_shell(vec![f], 0);
+        b.add_solid(vec![sh]);
+        let brep = b
+            .build()
+            .unwrap_or_else(|e| panic!("travel {travel}: {e:?}"));
+        let lp = brep.shells()[0]
+            .faces
+            .iter()
+            .map(|f| brep.face(*f).loops[0])
+            .next()
+            .unwrap();
+        (brep, lp)
+    }
+
+    /// The bottom rim of a radius 10 cylinder as two half arcs, the second's pcurve one period back (`u` from
+    /// pi - 2 pi to 2 pi - 2 pi): its joint with the first is a gap of -2 pi.
+    fn two_arc_rim() -> (Brep, crate::LoopId) {
+        let mut b = BrepBuilder::new(NoChecker);
+        let p = Param::new;
+        let frame = Frame {
+            origin: pt3(0., 0., 0.),
+            x_axis: dir(1., 0., 0.),
+            z_axis: dir(0., 0., 1.),
+        };
+        let surf = b.add_surface(
+            cylinder_patch(
+                &frame,
+                Length::new(10.),
+                (p(0.), p(TAU)),
+                (Length::new(0.), Length::new(5.)),
+            )
+            .unwrap(),
+        );
+        let c3 = b.add_curve3d(circle_arc_3d(&frame, Length::new(10.), p(0.), p(TAU)).unwrap());
+        let v0 = b.add_vertex(pt3(10., 0., 0.));
+        let v1 = b.add_vertex(pt3(-10., 0., 0.));
+        let e0 = b.add_edge(c3, (p(0.), p(PI)), [v0, v1]);
+        let e1 = b.add_edge(c3, (p(PI), p(TAU)), [v1, v0]);
+        let line = |b: &mut BrepBuilder, a: f64, z: f64| {
+            let q = |x: f64| Point2 {
+                x: Length::new(x),
+                y: Length::new(0.),
+            };
+            b.add_curve2d(
+                Curve2D::new(1, [0., 0., 1., 1.].map(p).to_vec(), vec![q(a), q(z)], None).unwrap(),
+            )
+        };
+        let (c0, c1) = (line(&mut b, 0., PI), line(&mut b, PI - TAU, 0.));
+        let trim = |edge, vertices, curve| TrimInput {
+            edge: Some(edge),
+            vertices,
+            reversed: false,
+            kind: None,
+            curve,
+            domain: (p(0.), p(1.)),
+        };
+        let t0 = b.add_trim(trim(e0, [v0, v1], c0));
+        let t1 = b.add_trim(trim(e1, [v1, v0], c1));
+        let l = b.add_loop(LoopKind::Outer, vec![t0, t1]);
+        let f = b.add_face(surf, false, vec![l], None);
+        let sh = b.add_shell(vec![f], 0);
+        b.add_solid(vec![sh]);
+        let brep = b.build().unwrap();
+        let lp = brep.faces()[0].loops[0];
+        (brep, lp)
+    }
+
+    #[test]
+    fn turns_counts_whole_periods() {
+        // oracle: closed-form a rim pcurve from u = 0 to u = 2 pi travels one period of the cylinder's u
+        // (period 2 pi), one the other way travels minus one, a quarter arc and the sphere's loop (+2 pi, -2 pi) none, and a rim in two
+        // arcs, the second a period back, one
+        let (b, l) = rim_loop(TAU);
+        assert_eq!(turns(&b, l).unwrap(), [1, 0]);
+        let (b, l) = rim_loop(-TAU);
+        assert_eq!(turns(&b, l).unwrap(), [-1, 0]);
+        let (b, l) = rim_loop(TAU / 4.0);
+        assert_eq!(turns(&b, l).unwrap(), [0, 0]);
+        let (b, l) = two_arc_rim();
+        assert_eq!(turns(&b, l).unwrap(), [1, 0]);
+        let (b, _) = whole_sphere(10.0, 0.3, 0.0);
+        let l = b.faces()[0].loops[0];
+        assert_eq!(turns(&b, l).unwrap(), [0, 0]);
+    }
+
+    #[test]
+    fn turns_is_minus_the_whole_periods_the_joints_hold() {
+        // oracle: closed-form a loop's pcurve travel and its joint gaps sum to zero round the loop, so the turns are minus
+        // the joints' whole periods: a rim in two arcs whose second starts a period back has that period at the
+        // mid-loop joint (+1), a rim of one period back has it at the closing joint (-1), an arc of no jump none
+        let (b, l) = two_arc_rim();
+        assert_eq!(turns(&b, l).unwrap(), [1, 0]);
+        let (b, l) = rim_loop(-TAU);
+        assert_eq!(turns(&b, l).unwrap(), [-1, 0]);
+        let (b, l) = rim_loop(TAU / 3.0);
+        assert_eq!(turns(&b, l).unwrap(), [0, 0]);
+    }
+
+    /// A face on `surf` (closed in `u` over `[0, 2 pi]`) with no seam edge: rim `bottom` at `v = lo` turning
+    /// `+1` from `u = 0` and rim `top` at `v = hi` turning `-1` from `u = pi/2 + 2 pi` (so the rims start at
+    /// different `u`); with `hole`, a clockwise rectangle over `u` in `[-pi/2, pi/2]` (across the closing
+    /// line) and `v` in `[hole.0, hole.1]`.
+    fn seam_free_band(surf: Surface, (lo, hi): (f64, f64), hole: Option<(f64, f64)>) -> Brep {
+        let mut b = BrepBuilder::new(NoChecker);
+        let p = Param::new;
+        let sid = b.add_surface(surf.clone());
+        let at = |u: f64, v: f64| surf.evaluate(p(u.rem_euclid(TAU)), p(v)).unwrap();
+        // An arc of the circle of constant `v`, from `u = from` over `sweep`.
+        let arc = |b: &mut BrepBuilder, from: f64, sweep: f64, v: f64, up: bool| {
+            let c = at(0., v);
+            let radius = c.x.value().hypot(c.y.value());
+            let frame = Frame {
+                origin: pt3(0., 0., c.z.value()),
+                x_axis: dir(from.cos(), from.sin(), 0.),
+                z_axis: dir(0., 0., if up { 1. } else { -1. }),
+            };
+            b.add_curve3d(circle_arc_3d(&frame, Length::new(radius), p(0.), p(sweep)).unwrap())
+        };
+        let line2 = |b: &mut BrepBuilder, a: [f64; 2], z: [f64; 2]| {
+            let q = |v: [f64; 2]| Point2 {
+                x: Length::new(v[0]),
+                y: Length::new(v[1]),
+            };
+            b.add_curve2d(
+                Curve2D::new(1, [0., 0., 1., 1.].map(p).to_vec(), vec![q(a), q(z)], None).unwrap(),
+            )
+        };
+        let trim = |edge, vertices, reversed, curve| TrimInput {
+            edge: Some(edge),
+            vertices,
+            reversed,
+            kind: None,
+            curve,
+            domain: (p(0.), p(1.)),
+        };
+        let mut loops = Vec::new();
+        for (i, (u, v)) in [(0.0, lo), (FRAC_PI_2 + TAU, hi)].into_iter().enumerate() {
+            let down = i == 1;
+            let c3 = arc(&mut b, u, TAU, v, true);
+            let vx = b.add_vertex(at(u, v));
+            let e = b.add_edge(c3, (p(0.), p(TAU)), [vx, vx]);
+            let c2 = if down {
+                line2(&mut b, [u, v], [u - TAU, v])
+            } else {
+                line2(&mut b, [u, v], [u + TAU, v])
+            };
+            let t = b.add_trim(trim(e, [vx, vx], down, c2));
+            loops.push(b.add_loop(
+                if down {
+                    LoopKind::Inner
+                } else {
+                    LoopKind::Outer
+                },
+                vec![t],
+            ));
+        }
+        if let Some((v0, v1)) = hole {
+            // Over `u` in `[-pi/2, pi/2]`, in quarter arcs so each edge's parameter is its surface's.
+            let q = FRAC_PI_2;
+            let mut trims = Vec::new();
+            let mut piece = |b: &mut BrepBuilder, from: [f64; 2], to: [f64; 2], reversed: bool| {
+                let (lo, hi) = if reversed { (to, from) } else { (from, to) };
+                let c3 = if lo[1] == hi[1] {
+                    arc(b, lo[0], q, lo[1], true)
+                } else {
+                    let (p0, p1) = (at(lo[0], lo[1]), at(hi[0], hi[1]));
+                    b.add_curve3d(
+                        Curve3D::new(1, [0., 0., 1., 1.].map(p).to_vec(), vec![p0, p1], None)
+                            .unwrap(),
+                    )
+                };
+                let dom = if lo[1] == hi[1] {
+                    (p(0.), p(q))
+                } else {
+                    (p(0.), p(1.))
+                };
+                let vs = [
+                    b.add_vertex(at(lo[0], lo[1])),
+                    b.add_vertex(at(hi[0], hi[1])),
+                ];
+                let e = b.add_edge(c3, dom, vs);
+                let c2 = line2(b, from, to);
+                let vertices = if reversed { [vs[1], vs[0]] } else { vs };
+                trims.push(b.add_trim(trim(e, vertices, reversed, c2)));
+            };
+            piece(&mut b, [-q, v0], [-q, v1], false);
+            piece(&mut b, [-q, v1], [0., v1], false);
+            piece(&mut b, [0., v1], [q, v1], false);
+            piece(&mut b, [q, v1], [q, v0], true);
+            piece(&mut b, [q, v0], [0., v0], true);
+            piece(&mut b, [0., v0], [-q, v0], true);
+            loops.push(b.add_loop(LoopKind::Inner, trims));
+        }
+        let f = b.add_face(sid, false, loops, None);
+        let sh = b.add_shell(vec![f], 0);
+        b.add_solid(vec![sh]);
+        b.build().unwrap()
+    }
+
+    fn polar(r: f64, angle: f64, z: f64) -> Point3 {
+        pt3(r * angle.cos(), r * angle.sin(), z)
+    }
+
+    fn cylinder_band(hole: Option<(f64, f64)>) -> Brep {
+        let frame = Frame {
+            origin: pt3(0., 0., 0.),
+            x_axis: dir(1., 0., 0.),
+            z_axis: dir(0., 0., 1.),
+        };
+        let surf = cylinder_patch(
+            &frame,
+            Length::new(10.),
+            (Param::new(0.), Param::new(TAU)),
+            (Length::new(0.), Length::new(12.)),
+        )
+        .unwrap();
+        seam_free_band(surf, (0., 12.), hole)
+    }
+
+    #[test]
+    fn seam_free_cylinder_answers() {
+        // oracle: closed-form a point of the cylinder of radius 10 between its two rims, at any angle, is on
+        // the face the rims bound
+        let b = cylinder_band(None);
+        let id = b.shells()[0].faces[0];
+        for angle in [0.1, 1.0, 3.0, 5.0, 6.2] {
+            assert!(
+                point_on_face(&b, id, polar(10., angle, 6.0)).unwrap(),
+                "{angle}"
+            );
+        }
+    }
+
+    #[test]
+    fn seam_free_cylinder_closest_point_and_bbox() {
+        // oracle: closed-form the nearest point of the cylinder of radius 10 over z in 0..12 to (r, a, z) with
+        // z in range is (10, a, z) at r - 10; above the top rim it is the rim point (10, a, 12) at
+        // hypot(r - 10, z - 12); the box is [-10, 10] in x and y and [0, 12] in z
+        let b = cylinder_band(None);
+        let id = b.shells()[0].faces[0];
+        let tol = ORACLE_BBOX.length().value();
+        for (angle, z, want_z) in [(0.0, 6.0, 6.0), (0.0, 13.0, 12.0), (3.0, 13.0, 12.0)] {
+            let c = closest_point(&b, id, polar(15., angle, z)).unwrap();
+            let want = polar(10., angle, want_z);
+            for (g, w) in [
+                (c.point.x, want.x),
+                (c.point.y, want.y),
+                (c.point.z, want.z),
+            ] {
+                assert!((g.value() - w.value()).abs() <= tol, "{angle} {z}: {c:?}");
+            }
+            let d = 5.0_f64.hypot(z - want_z);
+            assert!((c.distance.value() - d).abs() <= tol, "{angle} {z}: {c:?}");
+        }
+        let (lo, hi) = bbox(&b, b.solid_ids().next().unwrap()).unwrap();
+        for (g, w) in [
+            (lo.x, -10.),
+            (lo.y, -10.),
+            (lo.z, 0.),
+            (hi.x, 10.),
+            (hi.y, 10.),
+            (hi.z, 12.),
+        ] {
+            assert!((g.value() - w).abs() <= tol, "box {lo:?} {hi:?}");
+        }
+    }
+
+    #[test]
+    fn seam_free_cylinder_closing_line_and_past_a_rim() {
+        // oracle: closed-form a point of the cylinder of radius 10 at angle 0 (the closing line), or at 2 pi,
+        // is on the face over z in 0..12; one above the top rim or below the bottom rim is not
+        let b = cylinder_band(None);
+        let id = b.shells()[0].faces[0];
+        for angle in [0.0, TAU] {
+            assert!(
+                point_on_face(&b, id, polar(10., angle, 6.0)).unwrap(),
+                "{angle}"
+            );
+            for z in [13.0, -1.0] {
+                assert!(
+                    !point_on_face(&b, id, polar(10., angle, z)).unwrap(),
+                    "{angle} {z}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn seam_free_sphere_answers() {
+        // oracle: closed-form a point of the sphere of radius 10 between the latitudes +-0.5 is on the face
+        // the two rims bound, and one above the top rim is not
+        let frame = Frame {
+            origin: pt3(0., 0., 0.),
+            x_axis: dir(1., 0., 0.),
+            z_axis: dir(0., 0., 1.),
+        };
+        let surf = sphere_patch(
+            &frame,
+            Length::new(10.),
+            (Param::new(0.), Param::new(TAU)),
+            (Param::new(-FRAC_PI_2), Param::new(FRAC_PI_2)),
+        )
+        .unwrap();
+        let b = seam_free_band(surf, (-0.5, 0.5), None);
+        let id = b.shells()[0].faces[0];
+        for angle in [0.1, 3.0, 6.2] {
+            let on = |lat: f64| polar(10. * lat.cos(), angle, 10. * lat.sin());
+            assert!(point_on_face(&b, id, on(0.2)).unwrap(), "{angle}");
+            assert!(!point_on_face(&b, id, on(1.0)).unwrap(), "{angle}");
+        }
+    }
+
+    /// The sphere band over `v` in `[-0.5, 0.5]` and the latitude of its rims. The patch's `v` is a rational
+    /// parameter, not the latitude angle, so the rims lie at the latitude of the surface point there.
+    fn sphere_band() -> (Brep, f64) {
+        let frame = Frame {
+            origin: pt3(0., 0., 0.),
+            x_axis: dir(1., 0., 0.),
+            z_axis: dir(0., 0., 1.),
+        };
+        let surf = sphere_patch(
+            &frame,
+            Length::new(10.),
+            (Param::new(0.), Param::new(TAU)),
+            (Param::new(-FRAC_PI_2), Param::new(FRAC_PI_2)),
+        )
+        .unwrap();
+        let top = surf.evaluate(Param::new(0.), Param::new(0.5)).unwrap();
+        let rim = top.z.value().atan2(top.x.value());
+        (seam_free_band(surf, (-0.5, 0.5), None), rim)
+    }
+
+    #[test]
+    fn seam_free_sphere_closest_point_and_bbox() {
+        // oracle: closed-form the nearest point of the sphere of radius 10 to a point at radius 15 and latitude
+        // t, t within the band's +-0.5, is the radial one at distance 5; above the top rim (t = 1.0) it is the rim
+        // point at the rim latitude m, at sqrt(15^2 + 10^2 - 2 * 15 * 10 * cos(1 - m)); the box is [-10, 10] in x and y
+        // (the equator is inside the band) and +-10 sin m in z
+        let (b, rim) = sphere_band();
+        let id = b.shells()[0].faces[0];
+        let tol = ORACLE_BBOX.length().value();
+        for (angle, lat, want_lat) in [
+            (0.0, 0.2, 0.2),
+            (3.0, 0.2, 0.2),
+            (0.0, 1.0, rim),
+            (3.0, 1.0, rim),
+        ] {
+            let q = pt3(
+                15. * f64::cos(lat) * f64::cos(angle),
+                15. * f64::cos(lat) * f64::sin(angle),
+                15. * f64::sin(lat),
+            );
+            let c = closest_point(&b, id, q).unwrap();
+            let want = polar(10. * f64::cos(want_lat), angle, 10. * f64::sin(want_lat));
+            for (g, w) in [
+                (c.point.x, want.x),
+                (c.point.y, want.y),
+                (c.point.z, want.z),
+            ] {
+                assert!((g.value() - w.value()).abs() <= tol, "{angle} {lat}: {c:?}");
+            }
+            let d = (225.0_f64 + 100. - 300. * f64::cos(lat - want_lat)).sqrt();
+            assert!(
+                (c.distance.value() - d).abs() <= tol,
+                "{angle} {lat}: {c:?}"
+            );
+        }
+        let (lo, hi) = bbox(&b, b.solid_ids().next().unwrap()).unwrap();
+        let h = 10. * rim.sin();
+        for (g, w) in [
+            (lo.x, -10.),
+            (lo.y, -10.),
+            (lo.z, -h),
+            (hi.x, 10.),
+            (hi.y, 10.),
+            (hi.z, h),
+        ] {
+            assert!((g.value() - w).abs() <= tol, "box {lo:?} {hi:?}");
+        }
+    }
+
+    #[test]
+    fn seam_free_sphere_closing_line() {
+        // oracle: closed-form a point of the sphere of radius 10 at angle 0 (the closing line), or at 2 pi, is on
+        // the face between the latitudes +-0.5; one at latitude 1.0 is not
+        let (b, _) = sphere_band();
+        let id = b.shells()[0].faces[0];
+        for angle in [0.0, TAU] {
+            let on = |lat: f64| polar(10. * lat.cos(), angle, 10. * lat.sin());
+            assert!(point_on_face(&b, id, on(0.2)).unwrap(), "{angle}");
+            assert!(point_on_face(&b, id, on(-0.2)).unwrap(), "{angle}");
+            assert!(!point_on_face(&b, id, on(1.0)).unwrap(), "{angle}");
+        }
+    }
+
+    #[test]
+    fn a_hole_across_the_closing_line_is_outside() {
+        // oracle: closed-form a hole over u in [-0.3, 0.3], z in [5, 7] of a cylinder of radius 10 holds the
+        // points at angles -1.0, -0.1, 0.1 and 1.0 (across the closing line), and not those at angles 2 to 4
+        // or at 0.1 off its heights
+        let b = cylinder_band(Some((5., 7.)));
+        let id = b.shells()[0].faces[0];
+        for angle in [0.1, -0.1, 1.0, -1.0] {
+            assert!(
+                !point_on_face(&b, id, polar(10., angle, 6.0)).unwrap(),
+                "{angle}"
+            );
+        }
+        for (angle, z) in [(2.0, 6.0), (0.1, 4.0), (-0.1, 8.0), (3.0, 6.0), (4.0, 6.0)] {
+            assert!(
+                point_on_face(&b, id, polar(10., angle, z)).unwrap(),
+                "{angle} {z}"
+            );
+        }
     }
 
     fn assert_box(got: (Point3, Point3), r: f64) {

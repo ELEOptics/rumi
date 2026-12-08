@@ -1,6 +1,6 @@
 # ADR-0064: An in-house Tet10 mesh puts boundary mid-edge nodes on the part's own geometry, and refuses a fold
 
-Status: proposed
+Status: accepted (2026-12-08, by the user)
 Date: 2026-12-07
 
 Roadmap row `own-meshers` (R17; backlog E4-10), spec `agent_docs/specs/E4-18-parts-from-parameters.md`.

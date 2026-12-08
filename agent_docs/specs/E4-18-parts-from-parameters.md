@@ -1,7 +1,7 @@
 # E4-18 (roadmap row `own-meshers`, R17): Parts from parameters, meshed in-house, Tet4 and Tet10
 
-- Status: proposed 2026-12-07 with roadmap row `own-meshers`; needs the user's approval, with ADR-0063 and
-  ADR-0064 (both proposed) and the `parts` amendment of spec E8-01. Covers backlog E4-18 and E4-10.
+- Status: approved by the user 2026-12-08 (proposed 2026-12-07 with roadmap row `own-meshers`), with ADR-0063 and
+  ADR-0064 and the `parts` amendment of spec E8-01. Covers backlog E4-18 and E4-10.
 - Source: Piegl and Tiller, The NURBS Book, 2nd ed., section 7.3 (a circle as a rational quadratic curve);
   Zienkiewicz, Taylor and Zhu, The Finite Element Method: Its Basis and Fundamentals, 7th ed., ch. 6 (the
   quadratic tetrahedron and its Jacobian); Keast 1986, rules 2 and 3 (the points `rumi-fem` integrates a Tet10
@@ -113,7 +113,7 @@ calls optical is a tag the caller gives (`opt:<n>`), which the crate never forma
 `CONVENTIONS.md`, Meshes: VTK node order (Tet10 as `VTK_QUADRATIC_TETRA`); mesh face tags are `rumi-brep`
 face tags, never renumbered; `opt:<n>` is phos-core's surface id, given by the caller as `front_tag` or
 `back_tag`. Frames right-handed, outward normals, mm
-and rad. New convention, in ADR-0063 (proposed): a datum face of a generated part is `<name>:<face>`.
+and rad. New convention, in ADR-0063: a datum face of a generated part is `<name>:<face>`.
 
 ## Complexity and performance budget
 Building a part is O(faces). Meshing is spec E4-09's. `promote` is O(edges) curve or surface inversions on

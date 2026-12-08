@@ -1,8 +1,13 @@
-//! Cited thermo-mechanical records of non-optical materials (mount metals), looked up by name within a
-//! validity range (ADR-0020). A convenience for a caller building the per-region values a solver takes;
-//! no solver API takes a material name, and no name is a key shared with another repo.
+//! Cited thermo-mechanical records of materials (mount metals, glasses and mirror substrates: mechanical
+//! and thermal properties only), looked up by name within a validity range (ADR-0020, ADR-0069). A
+//! convenience for a caller building the per-region values a solver takes; no solver API takes a material
+//! name, and no name is a key shared with another repo.
 
 use rumi_core::{Conductivity, Cte, Density, Error, Ratio, SpecificHeat, Stress, Temperature};
+
+mod glasses;
+mod mirror_substrates;
+mod mount_metals;
 
 /// The temperatures, inclusive, over which a record's constant values hold.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -14,9 +19,11 @@ pub struct ValidRange {
 }
 
 /// How far a record's constant may lie from its source's value anywhere in the record's range: a relative
-/// bound, not a standard deviation, with what it is made of. It covers what the record itself adds (the
-/// source's rounding, a reading off a figure, the drift of a curve over the range the constant stands
-/// for). It does not cover scatter between lots or products unless `basis` says the source gives it.
+/// bound, not a standard deviation, with what it is made of. It is half the source's last digit (or one
+/// division of a figure read off), plus the maker's stated accuracy, plus the spread between sources or
+/// editions, plus a curve's drift over the range where the source gives the curve. Where the source gives
+/// no drift, or the record only estimates it, `basis` names the drift left out or estimated. Scatter
+/// between lots or products is not in it unless `basis` says the source gives it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Uncertainty {
     /// The bound, as a fraction of the value.
@@ -61,7 +68,8 @@ pub struct Material {
     pub cp: SpecificHeat,
     /// Where the values hold.
     pub valid: ValidRange,
-    /// How far each value may lie from its source's over `valid`.
+    /// How far each value may lie from its source's over `valid`: drift included where the source gives it,
+    /// and any drift left out or only estimated named in its `basis`.
     pub uncertainty: Uncertainties,
     /// The source of every value: document, table or figure, and page.
     pub citation: &'static str,
@@ -85,7 +93,16 @@ const W_MK_PER_BTU_HR_FT_F: f64 = J_PER_BTU / (3600.0 * 0.3048 * K_PER_F);
 const J_KGK_PER_BTU_LB_F: f64 = J_PER_BTU / (0.453_592_37 * K_PER_F);
 
 /// Every record `lookup` knows, by name.
-const RECORDS: &[Material] = &[ALUMINIUM_6061_T6];
+const RECORDS: &[Material] = &[
+    ALUMINIUM_6061_T6,
+    glasses::N_BK7,
+    glasses::CORNING_7980,
+    mirror_substrates::BOOSTEC_SIC,
+    mirror_substrates::BERYLLIUM_I_220_H,
+    mount_metals::TI_6AL_4V_ANNEALED,
+    mount_metals::INVAR_36,
+    mount_metals::STAINLESS_304,
+];
 
 /// 6061-T6 aluminium, MIL-HDBK-5J (31 January 2003, public domain), section 3.6.2.
 ///

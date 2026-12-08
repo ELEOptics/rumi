@@ -35,6 +35,9 @@ nav = [
     { "ADR-0054 Assembly face tags" = "adr/0054-assembly-face-tags.md" },
     { "ADR-0055 In-house structural run replaces its refusal test" = "adr/0055-al-test-change.md" },
     { "ADR-0056 Patch membership carried across splits" = "adr/0056-patch-membership-across-splits.md" },
+    { "ADR-0057 Row AI test changes" = "adr/0057-ai-test-changes.md" },
+    { "ADR-0058 Hex8 and Wedge6 cells in VolumeMesh" = "adr/0058-hex-wedge-cells.md" },
+    { "ADR-0059 Hex8 bending formulation" = "adr/0059-hex8-bending.md" },
     { "ADR-0060 Phos calls rumi" = "adr/0060-phos-calls-rumi.md" },
     { "ADR-0061 Kinematic level" = "adr/0061-kinematic-level.md" },
     { "ADR-0062 Export fields" = "adr/0062-export-fields.md" },
@@ -43,5 +46,7 @@ nav = [
     { "ADR-0065 Anisotropic materials" = "adr/0065-anisotropic-materials.md" },
     { "ADR-0067 Interface layers" = "adr/0067-interface-layers.md" },
     { "ADR-0066 Modes and base shake" = "adr/0066-modes-and-base-shake.md" },
+    { "ADR-0069 Mechanical glass records" = "adr/0069-mechanical-glass-records.md" },
+    { "ADR-0068 In-house quadratic from a STEP" = "adr/0068-inhouse-quadratic-from-a-step.md" },
   ] },
 ]

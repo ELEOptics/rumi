@@ -797,13 +797,71 @@ impl<'a> FaceIntegrator<'a> {
     }
 }
 
+/// The cut term of a face whose loops turn (spec E3-05, "The cut term"): the `+1` and `-1` loops are joined by a
+/// segment at one `u`, there and back. The two passes sit a period apart in `F`'s extension, so they do not
+/// cancel: they leave `integral F(u1, v) dv` from the `+1` loop's `v` to the `-1` loop's, the same whatever the
+/// path (the seamed face's closing side). Zero without a turning loop; `Failed` unless there are exactly two,
+/// turning once in `u` in opposite senses.
+fn cut_term(integrator: &FaceIntegrator, id: FaceId, f: &Face) -> Result<Sums, Error> {
+    let mut turning = Vec::new();
+    for l in &f.loops {
+        let t = crate::query::turns(integrator.brep, *l)?;
+        if t != [0, 0] {
+            turning.push((*l, t));
+        }
+    }
+    let mut out = [0.0; COMPONENTS];
+    if turning.is_empty() {
+        return Ok(out);
+    }
+    let pair = match turning[..] {
+        [(a, [1, 0]), (b, [-1, 0])] | [(b, [-1, 0]), (a, [1, 0])] => Some((a, b)),
+        _ => None,
+    };
+    let (Some((up, down)), None) = (pair, integrator.period[1]) else {
+        return Err(failed(format!(
+            "face {}: its turning loops {:?} are not two that turn once in u, in opposite senses",
+            id.index(),
+            turning.iter().map(|(_, t)| *t).collect::<Vec<_>>()
+        )));
+    };
+    let v_of = |l: LoopId| -> Result<f64, Error> {
+        let t = integrator.brep.trim(integrator.brep.loop_(l).trims[0]);
+        let q = integrator
+            .brep
+            .curve2d(t.curve)
+            .evaluate(t.domain.0)
+            .map_err(|e| failed(format!("pcurve: {e}")))?;
+        Ok(q.y.value() + integrator.loop_shift(l)?[1])
+    };
+    let (va, vb) = (v_of(up)?, v_of(down)?);
+    let (lo, hi) = (va.min(vb), va.max(vb));
+    let mut breaks = vec![lo];
+    breaks.extend(
+        integrator.knots[1]
+            .iter()
+            .copied()
+            .filter(|k| *k > lo && *k < hi),
+    );
+    breaks.push(hi);
+    let rule = rule_for((3 * integrator.degrees.1).div_ceil(2) + EXTRA_POINTS);
+    let end = integrator.domain[0].1;
+    for w in breaks.windows(2) {
+        let part = quad(w[0], w[1], rule, |v| integrator.inner_in_domain(end, v))?;
+        for (o, x) in out.iter_mut().zip(part) {
+            *o += x * (vb - va).signum();
+        }
+    }
+    Ok(out)
+}
+
 /// The face's contributions: area, volume, moments, vector area (the first `COMPONENTS - 1` entries of
 /// `Sums`; the last is the plain `(u, v)` area, checked here and then zero).
 fn face_sums(brep: &Brep, id: FaceId) -> Result<Sums, Error> {
     let f = brep.face(id);
     let sigma = if f.reversed { -1.0 } else { 1.0 };
     let integrator = FaceIntegrator::new(brep, f)?;
-    let mut raw = [0.0; COMPONENTS];
+    let mut raw = cut_term(&integrator, id, f)?;
     for l in &f.loops {
         let shift = integrator.loop_shift(*l)?;
         for t in &brep.loop_(*l).trims {
@@ -1029,6 +1087,16 @@ mod tests {
     /// A face on `surf` whose loop is `pieces` in order. Each trim has its own edge, whose 3D curve lies on
     /// the surface along the piece (`on_surface`); mass properties read the pcurves only.
     fn add_face(b: &mut BrepBuilder, surf: Surface, reversed: bool, pieces: &[Piece]) -> FaceId {
+        add_face_loops(b, surf, reversed, &[pieces])
+    }
+
+    /// `add_face` with several loops, the first `Outer`, the rest `Inner`.
+    fn add_face_loops(
+        b: &mut BrepBuilder,
+        surf: Surface,
+        reversed: bool,
+        loops: &[&[Piece]],
+    ) -> FaceId {
         let p = Param::new;
         // A point of a closed surface, from a (u, v) that may be a whole period outside the domain.
         let ((u0, u1), _) = surf.domains();
@@ -1046,58 +1114,66 @@ mod tests {
             };
             surf.evaluate(p(u), p(v)).unwrap()
         };
-        let starts: Vec<_> = pieces
-            .iter()
-            .map(|pc| match pc {
-                Piece::Seg(a, _) => *a,
-                Piece::Circle(c, r) => [c[0] + r, c[1]],
-            })
-            .collect();
-        let vs: Vec<_> = starts.iter().map(|s| b.add_vertex(at(*s))).collect();
         let sid = b.add_surface(surf.clone());
-        let mut trims = Vec::new();
-        for (i, pc) in pieces.iter().enumerate() {
-            let (v0, v1) = (vs[i], vs[(i + 1) % vs.len()]);
-            let path = |t: f64| match pc {
-                Piece::Seg(a, z) => [a[0] + (z[0] - a[0]) * t, a[1] + (z[1] - a[1]) * t],
-                Piece::Circle(c, r) => [c[0] + r * (TAU * t).cos(), c[1] + r * (TAU * t).sin()],
+        let mut ids = Vec::new();
+        for (k, pieces) in loops.iter().enumerate() {
+            let starts: Vec<_> = pieces
+                .iter()
+                .map(|pc| match pc {
+                    Piece::Seg(a, _) => *a,
+                    Piece::Circle(c, r) => [c[0] + r, c[1]],
+                })
+                .collect();
+            let vs: Vec<_> = starts.iter().map(|s| b.add_vertex(at(*s))).collect();
+            let mut trims = Vec::new();
+            for (i, pc) in pieces.iter().enumerate() {
+                let (v0, v1) = (vs[i], vs[(i + 1) % vs.len()]);
+                let path = |t: f64| match pc {
+                    Piece::Seg(a, z) => [a[0] + (z[0] - a[0]) * t, a[1] + (z[1] - a[1]) * t],
+                    Piece::Circle(c, r) => [c[0] + r * (TAU * t).cos(), c[1] + r * (TAU * t).sin()],
+                };
+                let curve3 = on_surface([0., 1. / 3., 2. / 3., 1.].map(|t| at(path(t))));
+                let domain3 = curve3.domain();
+                let c3 = b.add_curve3d(curve3);
+                let e = b.add_edge(c3, domain3, [v0, v1]);
+                let q = |v: [f64; 2]| Point2 {
+                    x: Length::new(v[0]),
+                    y: Length::new(v[1]),
+                };
+                let (c2, domain) = match pc {
+                    Piece::Seg(a, z) => (
+                        Curve2D::new(
+                            1,
+                            [0., 0., 1., 1.].map(p).to_vec(),
+                            vec![q(*a), q(*z)],
+                            None,
+                        )
+                        .unwrap(),
+                        (p(0.), p(1.)),
+                    ),
+                    Piece::Circle(c, r) => (
+                        circle_arc_2d(q(*c), Length::new(*r), p(0.), p(TAU)).unwrap(),
+                        (p(0.), p(TAU)),
+                    ),
+                };
+                let curve = b.add_curve2d(c2);
+                trims.push(b.add_trim(TrimInput {
+                    edge: Some(e),
+                    vertices: [v0, v1],
+                    reversed: false,
+                    kind: None,
+                    curve,
+                    domain,
+                }));
+            }
+            let kind = if k == 0 {
+                LoopKind::Outer
+            } else {
+                LoopKind::Inner
             };
-            let curve3 = on_surface([0., 1. / 3., 2. / 3., 1.].map(|t| at(path(t))));
-            let domain3 = curve3.domain();
-            let c3 = b.add_curve3d(curve3);
-            let e = b.add_edge(c3, domain3, [v0, v1]);
-            let q = |v: [f64; 2]| Point2 {
-                x: Length::new(v[0]),
-                y: Length::new(v[1]),
-            };
-            let (c2, domain) = match pc {
-                Piece::Seg(a, z) => (
-                    Curve2D::new(
-                        1,
-                        [0., 0., 1., 1.].map(p).to_vec(),
-                        vec![q(*a), q(*z)],
-                        None,
-                    )
-                    .unwrap(),
-                    (p(0.), p(1.)),
-                ),
-                Piece::Circle(c, r) => (
-                    circle_arc_2d(q(*c), Length::new(*r), p(0.), p(TAU)).unwrap(),
-                    (p(0.), p(TAU)),
-                ),
-            };
-            let curve = b.add_curve2d(c2);
-            trims.push(b.add_trim(TrimInput {
-                edge: Some(e),
-                vertices: [v0, v1],
-                reversed: false,
-                kind: None,
-                curve,
-                domain,
-            }));
+            ids.push(b.add_loop(kind, trims));
         }
-        let l = b.add_loop(LoopKind::Outer, trims);
-        b.add_face(sid, reversed, vec![l], None)
+        b.add_face(sid, reversed, ids, None)
     }
 
     /// The planar quad `o + u a + v b`, `u`, `v` in `[0, 1]`, as a face with outward normal `a x b`. With
@@ -1466,6 +1542,72 @@ mod tests {
         let sh = b.add_shell(vec![f], 0);
         let s = b.add_solid(vec![sh]);
         (b.build().unwrap(), s)
+    }
+
+    /// A cylinder side of radius 5 and height 12 about the vertical axis, its loops the given pieces in `(u, v)`.
+    fn seam_free_side(loops: &[&[Piece]]) -> (Brep, SolidId) {
+        let mut b = BrepBuilder::new(NoChecker);
+        let p = Param::new;
+        let v3 = |x, y, z| Vector3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        let frame = Frame {
+            origin: pt3(0., 0., 0.),
+            x_axis: v3(1., 0., 0.),
+            z_axis: v3(0., 0., 1.),
+        };
+        let side = cylinder_patch(
+            &frame,
+            Length::new(5.),
+            (p(0.), p(TAU)),
+            (Length::new(0.), Length::new(12.)),
+        )
+        .unwrap();
+        let f = add_face_loops(&mut b, side, false, loops);
+        let sh = b.add_shell(vec![f], 0);
+        let s = b.add_solid(vec![sh]);
+        (b.build().unwrap(), s)
+    }
+
+    #[test]
+    fn a_seam_free_cylinder_matches_closed_form() {
+        // closed-form: the side of a cylinder of radius 5 and height 12 as two rims and no seam has area
+        // 2 pi r h, the seamed face's, though the rims start at different u
+        let (bottom, top) = (
+            [Piece::Seg([0.5, 0.], [0.5 + TAU, 0.])],
+            [Piece::Seg([2.0 + TAU, 12.], [2.0, 12.])],
+        );
+        let (b, s) = seam_free_side(&[&bottom, &top]);
+        let face = b.solids()[0].shells[0];
+        let face = b.shell(face).faces[0];
+        let sums = face_sums(&b, face).unwrap();
+        let want = TAU * 5. * 12.;
+        assert!(near(sums[0], want), "area {} vs {want}", sums[0]);
+        let _ = s;
+    }
+
+    #[test]
+    fn turning_loops_that_do_not_pair_are_failed() {
+        // a face with one turning loop, three, or two that turn the same way is Failed, naming the face
+        let up = |z| [Piece::Seg([0., z], [TAU, z])];
+        let down = |z| [Piece::Seg([TAU, z], [0., z])];
+        let (a, b, c) = (up(0.), up(6.), up(12.));
+        let (d, e) = (down(6.), down(12.));
+        for loops in [
+            vec![&a[..]],
+            vec![&a[..], &b[..], &e[..]],
+            vec![&a[..], &b[..]],
+            vec![&a[..], &d[..], &c[..]],
+        ] {
+            let (br, s) = seam_free_side(&loops);
+            let err = properties(&br, s).unwrap_err();
+            assert!(
+                matches!(&err, Error::Failed { what: "brep mass", detail } if detail.contains("turning loops")),
+                "{err:?}"
+            );
+        }
     }
 
     #[test]

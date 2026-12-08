@@ -3,25 +3,31 @@
 - Status: approved 2026-10-13 (#589). Amended by plan #2794 (#2797; approved 2026-12-03 by the user on #2817): the `hit`
   field of the `mesh` and `inspect` results, the `stale_run` kind, `RegionName` and `Names` in the kind table (#740),
   `Summary` (#867), and the run-reuse sentences of Outputs and Out of scope; spec E2-04 holds the rule.
-  Amended by roadmap row `export-fields` (2026-12-07; ADR-0062, proposed; the amendment is approved with it): the
+  Amended by roadmap row `export-fields` (2026-12-07; ADR-0062; approved by the user 2026-12-08): the
   `export` field of `thermal_steady` and `structural_static`.
   Amended by roadmap row `loads-by-face` (2026-12-07): the `fixed_faces`, `flux`, `power` and `heat_source` fields
   of `thermal_steady` and the `pressure` and `gravity` fields of `structural_static`, each optional; no new error kind.
-  Amended by roadmap row `materials-2` (2026-12-07; ADR-0065, proposed; this amendment is proposed with it and
-  waits for the user's approval): the `general_materials` field of `structural_static` and the
+  Amended by roadmap row `materials-2` (2026-12-07; ADR-0065; approved by the user
+  2026-12-08): the `general_materials` field of `structural_static` and the
   `conductivity_tensors` field of `thermal_steady`, each optional; no new error kind.
-  Amended by roadmap row `own-meshers` (2026-12-07; spec E4-18 and ADR-0063, ADR-0064, all proposed; this amendment is
-  proposed with them and needs the user's approval): the `parts` field of `mesh` (section "`parts`" below).
-  Amended by roadmap row `interface-layers` (2026-12-07; ADR-0067, proposed; this amendment is proposed with this row
-  and waits for the user's approval): the `joints` field of `thermal_steady` and the `bonds` field of
+  Amended by roadmap row `own-meshers` (2026-12-07; spec E4-18 and ADR-0063, ADR-0064; approved by the user
+  2026-12-08): the `parts` field of `mesh` (section "`parts`" below).
+  Amended by roadmap row `interface-layers` (2026-12-07; ADR-0067; approved by the user
+  2026-12-08): the `joints` field of `thermal_steady` and the `bonds` field of
   `structural_static`, each optional; no new error kind (section "Interface layers" at the end).
-  Amended by roadmap row `modal` (R16, 2026-12-07; ADR-0066, proposed; this amendment is proposed with it and
-  waits for the user's approval): a ninth tool, `modal`, on `rumi-mcp-structural`, with its request fields, the
+  Amended by roadmap row `modal` (R16, 2026-12-07; ADR-0066; approved by the user
+  2026-12-08): a ninth tool, `modal`, on `rumi-mcp-structural`, with its request fields, the
   unit suffixes `_hz` and `_m2_per_s4_per_hz`, and its rows in the error kinds `invalid_request` and
   `solve_failed`; no new error kind, and no existing tool, field or run id changes.
-  Amended by roadmap row `step-faces` (2026-12-07; spec E3-09 v2, `E3-09-step-faces-by-value.md`, proposed; this
-  amendment is proposed with it and needs the user's approval): the `faces` field of `mesh` (section "`faces`" below);
+  Amended by roadmap row `step-faces` (2026-12-07; spec E3-09 v2, `E3-09-step-faces-by-value.md`; approved by the
+  user 2026-12-08): the `faces` field of `mesh` (section "`faces`" below);
   no new error kind.
+  Amended by branch `engines/followups` (2026-12-08; decided by the user that day, in the decisions interview on PR
+  #3039): `structural_static`'s `nodal_stress` deprecated in favour of `export: "regions"`
+  (ADR-0062); no field, value, error kind or run id changes.
+  Amended by branch `engines/followups` (2026-12-08; ADR-0068, accepted by the user; this text is proposed with the
+  lane for the user's approval): `order: quadratic` with `mesher: inhouse` and a `step_path` of one solid is Tet10;
+  of more than one solid it stays `not_implemented`; no new field or error kind, and a linear run keeps its id.
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
 - Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_jobs::JobTable::{submit, status, result, cancel}`
 
@@ -49,7 +55,7 @@ Disciplines (each synchronous: it returns when the run is written):
 
 | Tool | Server | Wraps | Result |
 | -- | -- | -- | -- |
-| `mesh` | `rumi-mcp-mesh` | `rumi_mesh_gmsh::mesh_step_spec` (`mesher: gmsh`) or `rumi_mesh_inhouse::mesh_step` (`inhouse`, a `step_path`) or `rumi_mesh_inhouse::mesh_parts_run` (`inhouse`, `parts`; proposed with row `own-meshers`) | `run_id` of the mesh run; `hit` (true when the run was reused, spec E2-04); `nodes`, `tets`, `regions` (names), `faces` (boundary tags) |
+| `mesh` | `rumi-mcp-mesh` | `rumi_mesh_gmsh::mesh_step_spec` (`mesher: gmsh`) or `rumi_mesh_inhouse::mesh_step` (`inhouse`, a `step_path`) or `rumi_mesh_inhouse::mesh_parts_run` (`inhouse`, `parts`; row `own-meshers`) | `run_id` of the mesh run; `hit` (true when the run was reused, spec E2-04); `nodes`, `tets`, `regions` (names), `faces` (boundary tags) |
 | `inspect` | `rumi-mcp-mesh` | `rumi_validate::inspect` over the unvalidated `read_run` of the mesh run's mesher (`rumi_mesh_gmsh` or `rumi_mesh_inhouse`) | `run_id` of an inspect run (upstream: the mesh run); `hit`; `report` text |
 | `thermal_steady` | `rumi-mcp-thermal` | `rumi_thermal::run_steady_meshed` (its `_exporting` form, which takes the loads by face; `mesher: gmsh`); with `mesher: inhouse`, `rumi_mesh_inhouse::mesh_step` (or `mesh_parts_run` for `parts`) then `rumi_thermal::run_steady_on_mesh` (its `_exporting` form, which takes the same loads by face); from row `materials-2` both through their `_general` form, which takes `conductivity_tensors` and is the `_exporting` form when there is none | `run_id` of the thermal run (upstream: its mesh run) |
 | `structural_static` | `rumi-mcp-structural` | `rumi_structural::run_static_with` (as `run_static_opts`, which takes `pressure` and `gravity`; Gmsh mesh run); with an in-house mesh run, `rumi_mesh_inhouse::open_mesh` then `rumi_structural::run_static_on_mesh` (as `run_static_on_mesh_opts`, which takes `pressure` and `gravity` too); from row `materials-2` both through `run_static_general` and `run_static_on_mesh_general`, which take `general_materials` and are the `_opts` forms when there is none | `run_id` of the structural run (upstream: the thermal run) |
@@ -70,11 +76,11 @@ Long calls (each server has all four, over its own tools):
 `mesh` (also nested as `mesh` in `thermal_steady`):
 - `step_path`: string; give it or `parts` (with row `own-meshers`; exactly one of the two). A `<stem>.faces.json` beside it names faces and a `<stem>.heal.json` drops or cuts solids (`agent_docs/oracles/gmsh.md`). With `mesher: inhouse` neither is read, and a STEP that has one is `invalid_request` (mesh a copy without it).
 - `size_mm`: number > 0, the element size at most.
-- `order`: `"linear"` (Tet4, default) or `"quadratic"` (Tet10; with `mesher: inhouse` and a `step_path` it is `not_implemented`; with `parts` of one part it is Tet10, of more than one `not_implemented`).
+- `order`: `"linear"` (Tet4, default) or `"quadratic"` (Tet10; with `mesher: inhouse`, a `step_path` of one solid or `parts` of one part is Tet10, and a `step_path` of more than one solid or more than one part is `not_implemented`, the former once the STEP is read and before any run is written: ADR-0068).
 - `boolean_tolerance_mm`: optional number > 0, finite; the tolerance of the boolean fragment that bonds the import's solids. Absent, `IMPORT_BOOLEAN` (1 um). It is part of the run id. With `mesher: inhouse` it is `invalid_request` (Gmsh's fragment tolerance; the in-house mesher takes none).
 - `mesher`: optional, `gmsh` (default) or `inhouse` (`rumi_mesh_inhouse::mesh_step`, one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`; or `rumi_mesh_inhouse::mesh_parts_run` for `parts`, Tet4, or Tet10 from `parts` of one part). Any other value is `invalid_request`. `thermal_steady` takes `inhouse`, and its upstream is the in-house mesh run; `inspect` reads Gmsh and in-house mesh runs; `structural_static` reads a thermal run whose mesh run is Gmsh or in-house (`rumi_structural::run_static_on_mesh`, as `run_static_on_mesh_opts`, for the latter). The loads by face, `heat_source`, `pressure` and `gravity` are taken on either mesher.
 
-`parts` (proposed with roadmap row `own-meshers`; spec E4-18). Additive: a request without `parts` parses,
+`parts` (roadmap row `own-meshers`; spec E4-18; approved 2026-12-08). Additive: a request without `parts` parses,
 runs and hashes as before.
 - `mesh` takes `step_path` or `parts`, exactly one; both, neither, or an empty `parts` is `invalid_request`.
 - `parts`: array of parts built from parameters, `mesher: inhouse` only (`invalid_request` with `gmsh`). Each is
@@ -99,7 +105,7 @@ runs and hashes as before.
 - The run (tool `inhouse`) holds `parts.json` (every parameter, defaults written) in place of `input.step`;
   the same parameters give the same run id. `thermal_steady` takes `parts` in its nested `mesh`.
 
-`faces` (proposed with roadmap row `step-faces`; spec E3-09 v2). Additive: a request without `faces`, or with an
+`faces` (roadmap row `step-faces`; spec E3-09 v2; approved 2026-12-08). Additive: a request without `faces`, or with an
 empty one, parses, runs and hashes as before.
 - `faces`: array of `{"tag": "<tag>", "surface": {...}, "at_mm": [x, y, z], "solid": "<product>"}`, `mesher: inhouse`
   and `step_path` only (`invalid_request` with `mesher: gmsh`, which names faces by `<stem>.faces.json`, and with
@@ -120,7 +126,7 @@ empty one, parses, runs and hashes as before.
     or `solid`), one face matched by two entries, and a matched face bonded over its whole area are `unknown_face`.
   - The run holds `surfaces.json` (the entries sorted by tag, every field written) beside `input.step` and
     `params.json`; it is part of the run id only when `faces` is not empty. `thermal_steady` takes `faces` in its
-    nested `mesh`. `order: quadratic` with a `step_path` stays `not_implemented`.
+    nested `mesh`. `order: quadratic` with a `step_path` of one solid is Tet10 (ADR-0068), of more than one `not_implemented`.
 
 `inspect`:
 - `mesh_run_id`: 64-hex id of a gmsh or inhouse mesh run under the runs root.
@@ -202,7 +208,11 @@ empty one, parses, runs and hashes as before.
   zero on the faces in the plane `axis = at_mm`.
 - `mounts`: array of either `{"face": "<name>", "u_mm": [a, b, c]}` or `{"at_mm": [x, y, z], "u_mm": [a, b, c]}`,
   each component a number or `null` (left free); ADR-0019.
-- `nodal_stress`: boolean (default false).
+- `nodal_stress`: boolean (default false). Deprecated (the user, 2026-12-08; ADR-0062): use `export: "regions"`
+  instead. `true` still writes `stress_nodal.json`, unchanged, but its value at a node is the volume-weighted
+  mean of its tets' centroid stresses, which reads low on a face under bending (0.56 of the face's stress at the
+  centre of `rumi-structural/tests/window_pressure.rs`'s window, Tet10), where the export's `sigma_Pa` is each
+  element's stress taken at the node (0.9999 there).
 - `pressure`: array of `{"face": "<name>", "p_pa": n}` (default `[]`): the pressure acts on the named boundary
   face, positive pushing into the body. `face` is named as a face mount's is; an unknown name or a face listed
   twice is `unknown_face`; a face with a triangle between two elements (it has no outward side) is
@@ -358,7 +368,7 @@ mid-way, optics and STOP tools (phos-core, ADR-0014).
 
 ## Interface layers
 
-Proposed with roadmap row `interface-layers` (ADR-0067); additive: a request without these fields, or with them
+Roadmap row `interface-layers` (ADR-0067; approved 2026-12-08); additive: a request without these fields, or with them
 empty, parses and names the run it named before this row.
 
 `thermal_steady` gains:

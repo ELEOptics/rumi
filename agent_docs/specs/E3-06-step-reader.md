@@ -3,6 +3,7 @@
 - Status: approved 2026-10-16 ([#868])
 - Amended: plan [#1366] ([#1368]): the `TOROIDAL_SURFACE` and rational B-spline rows; the user approves it on [#1368] (ADR-0012)
 - Amended: plan [#1449] ([#1459]): conversion-based units, units bound through the solids' contexts, plane angles converted, the two solid chains, the unreached solid named by its own entity and id; the user approves it on [#1459] (ADR-0012)
+- Amended: plan [#2664] ([#2667]): "Seam-free analytic faces" (a full-turn cylinder, cone, sphere or torus face reads with no seam edge; turning loops, the pairing rule, which rim is `Outer`, the cut anchor), the counting rule (`SolidSummary.turns`, the count of a two-piece seam), the rules gone and kept, and the surface swap's refusal; the user approves it on [#2667]; the rim splits stay (`keep-splits`, the user on [#2796], 2026-12-03; ADR-0012)
 - Amended: plan [#1569] ([#1573]): `ELLIPSE`; the apex cone; two closed circles at differing angles on a seamless periodic face; the seamless band ([#932]); the partial-turn concave torus ([#1404]); the import ceiling is the wider of the tolerance and the declared uncertainty (ADR-0037); the pcurve fit measured against the samples' projections; the 3 PMI files; the Binding fallback ([#1514]); the user approved it on [#1590] (`decision: approve`; ADR-0012)
 - Amended: plan [#1752] ([#1747]): the four loop cases the NIST count names (A: a pole vertex on a partial-turn sphere patch; B: a loop straddling the knot range's end; C: the fitted closure against the ceiling; D: a band of two inner bounds); the import report, `StepSolid::declared` and `StepSolid::widened`, and `read_healed` without an edge ceiling (ADR-0041, accepted 2026-11-06); the bbox note's list of solids ([#1747]); [#883]'s sentence; the user approved it on [#1773] (`decision: approve`; ADR-0012)
 - Amended: plan [#1752] ([#1837]): the closed B-spline face rule reads closed in u or in v (u checked first), the seam along the other direction, as [#1815] built; the user approved it on [#1819] (`accept` of CR [#1818]; ADR-0012)
@@ -224,6 +225,12 @@ reversed `FACE_BOUND`s (empty for a consistent shell).
 
 ### Poles, seams, the whole sphere
 
+*Plan [#2664] replaced the seam rules of this section, for a face of a cylinder, cone, sphere or torus, with "Seam-free analytic faces"
+above: its items 5 and 7 replace the old seam bullets (the apex cone's seam, "The whole sphere" and its four trims), which are struck. The
+bullets "Seam side", "The seamless periodic face", "The seamless band", "Import tolerance"'s seam synthesis and "Periodic B-spline rims"
+stay as written for a B-spline face ("A band whose rims' vertices are off...", "The closed B-spline face"). The pole, apex-cone and
+cap-pole rules above stay: they insert the `Singular` trim.*
+
 The OCCT files omit degenerate edges: a pole needs an edge in no file (triplet's 39 `EDGE_CURVE`s equal the 21 + 3 x 6
 non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
 
@@ -259,9 +266,8 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   -2.9e-11 mm) is read as 0, and any other non-positive radius stays `BadParameter`. The surface is an analytic
   `Surface::cone` reframed at its apex by `frame_along_axis`, its apex row `v = 0` from `Surface::poles`, not the NURBS
   cone from the ruled patch; the apex row collapses, so the pole
-  rule above inserts the `Singular` trim, and a `VERTEX_LOOP` at the apex is expanded as the whole sphere's is: the
-  vertex, one generator seam from the apex to the rim, and a loop of seam, apex `Singular`, seam reversed, beside the
-  rim bound. A cone whose bound is a `VERTEX_LOOP` away from the apex, or a `VERTEX_LOOP` that is the face's lone
+  rule above inserts the `Singular` trim, and a `VERTEX_LOOP` at the apex is the apex's pole loop, one `Singular` trim
+  turning against the rim (item 7 of "Seam-free analytic faces"; no seam edge is invented). A cone whose bound is a `VERTEX_LOOP` away from the apex, or a `VERTEX_LOOP` that is the face's lone
   bound, is `Unsupported`. A partial-turn face bounded by two generators that meet at the apex vertex (CTC 2 e2, face
   #2513) reads through the pole-sample rule of "A cylinder, cone, sphere or torus: the lifted kind": each generator's apex sample takes the apex `v` and
   the `u` of its neighbour, so the generator is a straight pcurve of constant `u`.
@@ -277,10 +283,7 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   continuity gives it; the first trim of a loop that has only seams and poles takes `u_last` when its travel
   increases v XOR `face.reversed`, else `u_first` (the CCW rule above).
 - The whole sphere. A `FACE_BOUND` whose loop is a `VERTEX_LOOP` on a `SPHERICAL_SURFACE` with the vertex at a pole is
-  the whole sphere, on `Surface::sphere`, its seam a lifted pcurve of the meridian (the sphere's segment fit is gone, [#2189]). The reader makes the other pole's vertex, one seam `Edge` from the south to the north pole along
-  the meridian at the frame's X axis (a `circle_arc_3d` half circle), and one loop of four trims: the seam up at
-  `u_last`, the north pole `Singular`, the seam down at `u_first` (reversed), the south pole `Singular`. V 2, E 1,
-  F 1, L 1: 2 - 1 + 1 - 0 = 2. A `VERTEX_LOOP` anywhere else is `Unsupported`.
+  the whole sphere, on `Surface::sphere`: two pole loops, no seam edge and no meridian (item 7 of "Seam-free analytic faces"). A `VERTEX_LOOP` anywhere else is `Unsupported`.
 - The seamless periodic face. A `CYLINDRICAL_SURFACE` (and a `CONICAL_SURFACE`) face whose bounds are two closed
   circles, each one `EDGE_CURVE` from a vertex to itself, and no seam edge is the form OCCT exports for a cylinder
   (the Cooke's lenses). The reader invents the seam the export omits, as for the sphere: one `LINE` `Edge` along the
@@ -317,8 +320,7 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   tolerance, or where rim b does not cross the iso-line: `Unsupported` with the `id` of the surface. The quadric
   caller (the Cooke's rims) keeps its rule: rims starting at an end of the closed direction and a line or arc seam.
 - Import tolerance, not `COINCIDENT` (amendment 1 of [#943]). Seam synthesis (both faces above) and `classify` (which
-  `synthesised_off_analytic` calls, on a cylinder, cone, sphere or torus alike, to decide whether a rim of a loop of
-  two whole rims and two synthesised seams is a plain circle of constant height) compare vertices and an edge's
+  `pair_rims` calls to decide whether a rim is a plain circle of constant height) compare vertices and an edge's
   distance from its surface against the import tolerance `tolerance`
   (default `IMPORT_BOOLEAN`), not `COINCIDENT`. A CAD kernel's edges lie off their surfaces by its own healing
   tolerance, not by 1e-6 mm: the Cooke's edges lie up to 0.7 um off their cylinders, and Lens 2's circle vertices
@@ -344,14 +346,57 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   direction it runs away from; the second is fitted from the end the seam reached. The seam counts once. A rim not
   starting at such an end, or a surface not straight along the seam, is `Unsupported` with the `id` of the surface.
 
+## Seam-free analytic faces
+
+Plan [#2664] (specs E1-06, E3-05; ADR-0042 question 3). A face of an analytic cylinder, cone, sphere or torus that goes all the way
+round has no edge where it closes; the reader gives it none. The seam of a B-spline face (`synthesise_closed_seam`, `band_seam`,
+`plan_band_split`, the B-spline path of `closed_seam_trims`) is outside this section and stays (ADR-0042).
+
+1. **Relink.** The face's file bounds are read as their edges give them. An edge used twice by the face (a `SEAM_CURVE`, or an
+   `EDGE_CURVE` both of whose uses are in this face) is a seam edge and is dropped, whatever its position in the bound. The remaining
+   oriented edges of every bound are relinked **end vertex to start vertex** into loops, in the order the vertices give (not by "when
+   it is back at its first vertex": a bound that starts mid-rim, #2080, and a hole across the seam, whose edges OCCT splits at the
+   seam and writes as two open runs in the outer bound, #1733, both relink). A bound that is a `VERTEX_LOOP` keeps the rule of "Poles,
+   seams, the whole sphere". A relinking that leaves an edge unused or a vertex with other than one in and one out is `BadParameter`.
+2. **Turns.** Each loop is lifted (`pcurve::lift_loop`) and its turns summed per closed direction, as "The integer test" of "Pcurves"
+   already sums them; a loop that turns by `-1`, `0` or `+1` in one direction and by none in the other is read, as before.
+   The same sum is `rumi_brep::query::turns` (E3-05) on the built loop. A loop of `0` turns is a hole or the bound of a partial face.
+3. **The pairing rule.** The face's turning loops are none, or exactly two that turn by one period each in one closed direction, in
+   opposite senses. Two rims, or a rim and a pole loop (a cap, an apex cone, the whole sphere's two pole loops). A rim with no partner turns by
+   one period, so it is not closed: `LoopNotClosed { face, gap }` as the integer test gives it, except a lone rim on a face whose file
+   gave no seam edge, which is `Unsupported` with the surface's id (`seamless_face_with_one_bound_is_unsupported_naming_its_surface`).
+   Two rims that turn the same way (a reversed `ORIENTED_EDGE` of one rim, "Edge-use repair") are `Unsupported` with the surface's id
+   when they are fitted B-spline circles (`a_cylinder_whose_rims_do_not_meet_on_the_seam_is_refused`, `unpaired_rims_are_unsupported`),
+   and `LoopNotClosed` with that face's `gap` of the turn when they are plain circles or the file had a seam edge. Any other rim with
+   no partner stays `LoopNotClosed` (`triplet`, `nist_ftc_11`, `gap.rs`). Two opposite rims at one position along the other direction
+   (a cylinder's two circles at one height, a swapped surface: "The surface swap") are `Unsupported` with the `ADVANCED_FACE`'s id;
+   turning loops in both directions at once (a torus closed in `u` and `v`, no fixture has one) are `Unsupported` with the
+   surface's id. Three or more turning loops are `Unsupported` with the surface's id.
+4. **Which rim is `Outer`.** The loop that turns `+1` is `Outer` on a face that is not `reversed`, the one that turns `-1` `Inner`; on a
+   `reversed` face the two swap (E1-06, `CONVENTIONS.md`). `loops` is `Outer`, `Inner`, then holes (`Inner`). The first rim of the `Outer`
+   loop is the file's first rim bound that turns that way.
+5. **No fitted rims.** Every such face goes through `lifted_trims`: a rim that is a B-spline curve (the Cooke's) is lifted, not fitted,
+   and `synthesised_off_analytic`'s fitted loop on a cone, sphere or torus is gone with the seam it belonged to. A rim's lifted trim has
+   a period (`+1` or `-1`) at its closing joint and `widen_loop_closure` measures that joint modulo it (E1-06).
+6. **The cut's anchor.** `u0`, the period cut's anchor, is the angle of the `Outer` loop's first vertex, where today's seam runs
+   (the Cooke's default mesh is expected unchanged, spike [#2666]: solid 4's cone moves its 34 cut nodes by at most 1.84e-14 mm).
+7. **Caps, apexes and the whole sphere.** A cap or apex face (one rim and one pole) is a rim loop and a pole loop of one `Singular`
+   trim turning the other way; the whole sphere is two pole loops of one `Singular` trim each, the one that turns `+1` `Outer` (item 4), no seam edge and no meridian. V 2, E 0, F 1, L 2 (`R` = 1): 2 - 0 + 1 - 1 = 2. A `VERTEX_LOOP`
+   anywhere else is `Unsupported`, as before. (Milestone 2 of plan [#2664]; the cylinder is milestone 1.)
+8. **The surface swap.** The refusal of a face whose surface is not the one its edges lie on now comes out of the pairing rule's
+   "two rims at one position" (item 3), not out of `seam_point` ("The surface swap" below): `Unsupported { entity: "ADVANCED_FACE", id }`
+   exactly as written there, for the plane face #115 of `surface_swap.step`.
+9. **Rim splits stay.** OCCT splits a rim at the other rim's angle (288 edges in 23 solids, 7 committed and 16 fetched, 4 of them on
+   B-spline or bounded surfaces; spike [#2665]); `plan_split` still plans those splits so the edge count equals OCCT's, and so a
+   seam-angle rule stays in the reader. The reader reads exactly as today for the files it reads today. The count rule below has one
+   term (`SolidSummary.turns`, seam pieces) and no second: the splits are acted on, not counted from the seam angle (user on [#2796], 2026-12-03).
+
 ## Pcurves
 
 STEP pcurves are not read: OCCT writes them in the angle parametrisation of its analytic surfaces, which is not the
 knot parametrisation of the `rumi-nurbs` patches (a rational quadratic arc is not uniform in angle), and the Cooke
 has none. Plan [#2278] (spike [#2279]) takes the fit off an analytic face: a trim is computed from its edge, never
-fitted to samples of it, with one exception: on a cone, sphere or torus face, a loop of two whole rims, at least one
-off-circle (`synthesised_off_analytic`), and synthesised seams is fitted by `closed_seam_trims`, both rims and the
-seams, as ADR-0042's part 2 and `crates/rumi-step/README.md` say; a cylinder's such loop is lifted. Three paths, by
+fitted to samples of it. Three paths, by
 the face's surface:
 
 **A cylinder, cone, sphere or torus: the lifted kind** (E1-06's `Curve2D` row). A non-`Singular` trim is
@@ -373,7 +418,7 @@ takes the pole's row and the angle of the trim's interior neighbour, as the prev
    count changes only where the raw inversion crosses the cut. A hole loop takes the copy nearest the outer loop's `(u, v)` bounding-box centre, as before.
 2. **The integer test.** The loop of a file (the bounds as the file gives them, before any seam is synthesised) is
    summed per closed direction: the sum of its trims' lifted shifts, in whole periods. A closed loop sums to an
-   integer. A sum of -1, 0 or +1 turns is read (a ±1 loop is the one a seam rule cuts, row AI's; the spike measured
+   integer. A sum of -1, 0 or +1 turns is read (a ±1 loop is a rim: plan [#2664]'s turning loop, "Seam-free analytic faces"; the spike measured
    0 on all 4,108 cylinder and torus loops, and +1 on 152 loops at poles). With or without a pole the sum is
    rounded to the nearest integer, and only a rounded sum outside -1, 0, +1 is `LoopNotClosed { face, gap }`, with `gap`
    the length of the arc of the missing turns (`r * tau * ceil(|turns| / 2)`, so that a loop two turns round still reports
@@ -417,7 +462,7 @@ degree-1 segment along its collapsed row on every surface.
 **The surface swap.** A face whose surface is not the one its edges lie on (plan [#1994]'s `surface_swap.step`:
 `nist_ftc_11_asme1_rb`'s plane face #115 given its neighbour's cylinder #72) is **refused**. Spike [#2279] found
 `read` already refuses it at `746581c` and with lifted trims, as `Unsupported { entity: "CYLINDRICAL_SURFACE", id: 72 }`
-out of `seam_point` ("circles at one height"), before any trim is built; so the refusal needs no new mechanism, but
+out of `seam_point` ("circles at one height"), before any trim is built; plan [#2664] moves it to the pairing rule ("Seam-free analytic faces", item 8), which refuses the same face with the same error; the refusal needed no new mechanism, but
 the error names the surface and not the face. The refusal now names the `ADVANCED_FACE`: `Unsupported { entity:
 "ADVANCED_FACE", id: 115 }` where a seam rule refuses a face because its bounds fit none, replacing the surface's id
 in that one place (circles at one height only; "The seamless periodic face" says `id` of the surface for every other seamless face; this item changes the one, and an existing test
@@ -428,9 +473,9 @@ refuse, is the whole mechanism there, and it is not claimed to catch every swap.
 ## The rules kept and the rules gone
 
 Kept (the spike's call counts: every read still reaches them): the pole-row trims (`insert_pole_trims`, now from
-`Surface::poles()`), the period cut's anchor `u0`, the seam rules (`set_tube_cut`, `synthesise_seam`,
+`Surface::poles()`), the period cut's anchor `u0`, the seam rules (`set_tube_cut`, ~~`synthesise_seam`~~,
 `synthesise_closed_seam`, `plan_split`, `apex_rim_split`, `band_seam`, `closed_seam_trims`,
-`synthesised_off_analytic`), `plane_trims`, and `classify` as `synthesised_off_analytic` reaches it. `fit_from`,
+~~`synthesised_off_analytic`~~; both gone, see the plan #2664 paragraph below), `plane_trims`, and `classify`. `fit_from`,
 `invert_samples`, `interpolate`, `snap_into`, `unwrap_near` and `grid_guess_off_poles` stay for B-spline faces, seams
 and plane trims that need them.
 
@@ -439,7 +484,7 @@ Gone, listed literally (the spike's call counts at the base: 5,043; 1,166; 96; 7
 - the fitted branch of `periodic_trims`, with its far-end retry;
 - the analytic-runs branch of `periodic_trims` (the `fit_from` runs on an analytic face);
 - the apex end rule and the partial-turn generator rule (the apex cone's and the generator's special pcurves);
-- `classify`'s call from `periodic_trims` (the function stays for `synthesised_off_analytic`);
+- `classify`'s call from `periodic_trims` (the function stays; `pair_rims` calls it);
 - the torus fillet's tube-cut rule as a rule on trims (the lift's continuity replaces it; `set_tube_cut`'s placing of
   the box stays: without it `read` refuses `boss` and 16 NIST files; it also gives each bound its first tube period,
   "Pcurves" 1);
@@ -450,6 +495,14 @@ Gone, listed literally (the spike's call counts at the base: 5,043; 1,166; 96; 7
   `tests/analytic.rs` lines 170 and 227, which assert the sphere face is a patch. The `pcurve.rs` tests call code that
   stays. These are the ADR's to approve, under the `tests-changed-approved` label (ADR-0011). Built: the cone,
   torus and sphere are lifted (#2293) and every listed rule is gone (#2295).
+
+**Plan [#2664]: gone and kept in `topology.rs`.** Gone, with their inline tests: `synthesise_seam`,
+`synthesised_off_analytic` and the analytic path of `closed_seam_trims` (the
+call under `synthesised_off_analytic`; its B-spline call, `synthesise_closed_seam`'s, stays). `whole_sphere` stays and builds no seam.
+`classify` stays: `pair_rims` calls it. Kept for B-spline faces: `synthesise_closed_seam`, `band_seam`, `plan_band_split`, `closed_seam_trims`' B-spline path, `set_tube_cut`
+(box placement), `insert_pole_trims`, `plane_trims`, `split_at` and `expand_splits` (the B-spline split's).
+Nothing more is gone: `plan_split` stays and with it `hemisphere_split`, `apex_rim_split`, `split_holes`, `two_circles`,
+`band_beside_circle` and `seam_point` (each is reached from `plan_split`); `seam_point` no longer refuses (item 8).
 
 Mass: the box of a face's analytic surface is set from the lifted loops once they are built (`add_surface` after the
 loops, "Surface extent": the periodic direction keeps its fixed turn, only the other grows); without it `mass` refuses `ctc_02_rc` and 48 faces leave their v box. `no_mass_residual_rises`
@@ -497,13 +550,22 @@ Counting definition (the user approves this on the escalation):
 | Quantity | rumi side | Oracle side (`<stem>.oracle.json`, per volume) |
 | -- | -- | -- |
 | faces | distinct `Face`s of the solid | `faces` |
-| edges | distinct `Edge`s referenced by the solid's non-singular trims. A seam edge counts once, a closed circle edge once, a synthesised seam (the sphere's, a seamless cylinder's) once | `edges - degenerate_edges` |
+| edges | distinct `Edge`s referenced by the solid's non-singular trims, plus `turns` (below). A closed circle edge counts once. A B-spline face's seam edge counts once, a synthesised B-spline seam once; a full-turn analytic face has none (plan [#2664]) | `edges - degenerate_edges` |
 | degenerate edges | not counted. `Singular` trims have no edge and are not counted | excluded: `degenerate_edges` are the edges no longer than `COINCIDENT` (a pole) |
-| seams | once, as above | Gmsh's `edges` lists the OCCT edge once whatever its trim count |
+| seams | a full-turn analytic face's seam is `turns`, once per closed direction and per piece (below) | Gmsh's `edges` lists the OCCT edge once whatever its trim count |
 | free curves | `Summary::free_curves`, not in any solid | not compared to the record (the record has 0); compared to the file's `GEOMETRIC_CURVE_SET` count |
 
+**`turns` (plan [#2664]).** `SolidSummary` gains `turns: usize` (public; additive apart from struct literals, phos-core constructs none): per full-turn
+analytic face, per closed direction it turns in, the number of seam *pieces* OCCT has there: one, or more when OCCT cuts the seam at a
+hole whose edges cross it (two seam edges on one closed direction, `fixtures/step/cut_hole.step`: spike [#2665] measured seven, eight
+and nine edges against the rule's one short on three of its six stand-ins). The reader counts the distinct seam edges the file gave in that
+direction, and one when it gave none (OCCT's own seam, omitted by the Cooke's export, is one). `edges + turns` then equals OCCT's edges less its degenerate
+ones, **including a two-piece seam**: no allowance, no named exception, and the count of Cooke solid 3's `healed` +1 stays the one difference the
+record names below. Spike [#2665]: the rule holds on 71 of 72 solids
+with one seam piece per closed direction (Cooke solid 3 the exception) and 905 full-turn faces of the committed and fetched tiers.
+
 Known healed split (CR [#943], option (a)). The Cooke's Lens 2 (`MANIFOLD_SOLID_BREP` #298, faces #248 to #250) has
-2 `EDGE_CURVE`s in the file (circles #99 and #100); rumi counts 3 edges with the seam it synthesises, which is no
+2 `EDGE_CURVE`s in the file (circles #99 and #100); rumi counts 2 edges and one `turns` for the seam OCCT has there, which is no
 `EDGE_CURVE`. The recorded oracle volume
 (`fixtures/step/Cooke Triplet Barrel Demo.oracle.json`: faces 3, edges 4, degenerate_edges 0) has 4: OCCT's healing
 splits a rim edge where the cylinder circle and the cap rim disagree by more than its tolerance (Lens 2 is the lens
@@ -514,7 +576,7 @@ minus 1), with the bounding-box tiers unchanged. Every other volume of the Cooke
 fixture, matches on `edges` as recorded. A different count on Lens 2, or this allowance on any other solid or file,
 fails.
 
-Checked against the record: sphere `edges 3, degenerate 2` gives 1, and the reader has the one seam; triplet's lenses
+Checked against the record: sphere `edges 3, degenerate 2` gives 1, which is the sphere's one `turns` (no seam edge); triplet's lenses
 `8, 2` give 6; `bar` 6 and 12. Vertices, trims and loops are not compared (OCCT's counts of them are not recorded).
 
 Per-solid matching. The record's volume order is OCCT's, not the file's, so matching is a relation, not an index: a
@@ -689,3 +751,9 @@ Gmsh path to `rumi-step`.
 [#1933]: https://github.com/ELEOptics/rumi/issues/1933
 [#2201]: https://github.com/ELEOptics/rumi/issues/2201
 [#1994]: https://github.com/ELEOptics/rumi/issues/1994
+[#2664]: https://github.com/ELEOptics/rumi/issues/2664
+[#2665]: https://github.com/ELEOptics/rumi/issues/2665
+[#2666]: https://github.com/ELEOptics/rumi/issues/2666
+[#2785]: https://github.com/ELEOptics/rumi/issues/2785
+[#2667]: https://github.com/ELEOptics/rumi/issues/2667
+[#2796]: https://github.com/ELEOptics/rumi/issues/2796 [#2796]: https://github.com/ELEOptics/rumi/issues/2796

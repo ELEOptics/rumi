@@ -66,7 +66,7 @@ fn a_sphere_lune_wider_than_a_half_turn_reads_its_own_side() {
 
 /// Finding 2. A cylinder of radius 10 mm with a ring groove (a torus of major radius 10.5 mm, minor 1 mm) and a
 /// radial hole of radius 0.25 mm drilled into the groove 0.5 mm above (`groove_above`) or below (`groove_below`)
-/// its bottom. The groove is one torus face that straddles tube angle pi, with the hole as its inner loop.
+/// its bottom. The groove is one torus face that straddles tube angle pi: its two rims and the hole, three loops (no seam).
 ///
 /// oracle: property both solids are valid and differ by a mirror in z, so both read and pass the full check
 #[test]
@@ -86,10 +86,10 @@ fn a_torus_face_with_a_hole_beside_tube_angle_pi_reads() {
                     matches!(
                         b.surface(face.surface).analytic(),
                         Some(Analytic::Torus { .. })
-                    ) && face.loops.len() == 2
+                    ) && face.loops.len() == 3
                 });
                 if !holed {
-                    failures.push(format!("{stem}: no torus face with two loops"));
+                    failures.push(format!("{stem}: no torus face with three loops"));
                 }
             }
         }

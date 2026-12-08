@@ -38,7 +38,7 @@ reads the request from stdin.
 
 | Tool | Request | Prints |
 | -- | -- | -- |
-| `mesh` | `step_path` or `parts` (parts built from parameters, `mesher: inhouse` only: `kind` `disc`, `capped_disc`, `barrel`, `spacer` or `retainer`, a `name`, and the fields `rumi tools` lists; a disc's front and a capped disc's caps are the `front_tag` and `back_tag` you give, such as `opt:0` (default `<name>:front`, `<name>:back`), every other face `<name>:<face>`; Tet4, or Tet10 for one part), `size_mm`, `order` (`linear` default, or `quadratic`), optional `boolean_tolerance_mm` (default 0.001, the import boolean tolerance), optional `mesher` (`gmsh` default, or `inhouse`: one or several solids, Tet4, or Tet10 from `parts` of one part; several become one bonded mesh, and two solids of one product are `not_implemented`; `thermal_steady` takes it too, and the thermal run's upstream is the in-house mesh run), optional `faces` (`inhouse` with a `step_path` only: names a STEP's faces by geometry, below) | the run id |
+| `mesh` | `step_path` or `parts` (parts built from parameters, `mesher: inhouse` only: `kind` `disc`, `capped_disc`, `barrel`, `spacer` or `retainer`, a `name`, and the fields `rumi tools` lists; a disc's front and a capped disc's caps are the `front_tag` and `back_tag` you give, such as `opt:0` (default `<name>:front`, `<name>:back`), every other face `<name>:<face>`; Tet4, or Tet10 for one part), `size_mm`, `order` (`linear` default, or `quadratic`), optional `boolean_tolerance_mm` (default 0.001, the import boolean tolerance), optional `mesher` (`gmsh` default, or `inhouse`: one or several solids, Tet4, or Tet10 from a STEP of one solid or `parts` of one part; several become one bonded mesh, and two solids of one product are `not_implemented`; `thermal_steady` takes it too, and the thermal run's upstream is the in-house mesh run), optional `faces` (`inhouse` with a `step_path` only: names a STEP's faces by geometry, below) | the run id |
 | `inspect` | `mesh_run_id`, `worst` (default 10) | the run id, then the report |
 | `thermal_steady` | `mesh` (the object above), `fixed`, `fixed_faces`, `convection`, `flux`, `power`, `conductivity_w_per_m_k`, `conductivity_tensors`, `heat_generation_w_per_m3`, `heat_source`, `export`, `joints` | the run id |
 | `structural_static` | `thermal_run_id`, `t_ref_k`, `materials`, `general_materials`, `rollers`, `mounts`, `body_force_n_per_m3`, `pressure`, `gravity`, `nodal_stress`, `export`, `bonds` | the run id |
@@ -59,6 +59,12 @@ tag (empty, `brep:...`, `gmsh:...`, repeated) or value is `invalid_request`.
 coordinates and `T_K` or `u_mm`; `stress` adds each face's `region`, and on a structural run `T_K` and `sigma_Pa`
 at the face's nodes, `peak_tensile_Pa` and `peak_tensile_node` per region, and `reactions` (the force each roller
 and mount applies to the body, N); `regions` adds each region's `nodes`, `xyz_mm`, `cells` and fields.
+
+`nodal_stress` (`structural_static`) is deprecated: use `export: regions` instead. `nodal_stress: true` still
+writes `stress_nodal.json` (per region, each node's volume-weighted mean of its tets' centroid stresses) and
+nothing about it has changed, but that mean reads low on a face under bending: 0.56 of the face's stress at the
+centre of the window of `rumi-structural/tests/window_pressure.rs` (Tet10, two elements through the thickness),
+where the export's `sigma_Pa`, each element's stress taken at the node itself, reads 0.9999 (ADR-0062).
 
 Unknown request fields are refused (`invalid_request`). `fixed` holds every boundary face in the plane
 `axis = at_mm` at `t_k`. `rollers` zero the `fix` component of displacement on the plane `axis = at_mm`.
@@ -94,7 +100,7 @@ names the run it always did.
   is `solve_failed`, naming the node and the temperature: extend the table.
 
 Two regions that meet at a thin layer (a bondline, a thermal pad) take a joint and a bond on their shared
-interface (ADR-0067; proposed). A request without them names the run it always did.
+interface (ADR-0067). A request without them names the run it always did.
 
 - `joints` (`thermal_steady`): `[{"between": [a, b], "h_w_per_m2_k": h}]`, the layer's conductance (its
   conductivity over its thickness); the heat flux across it from a to b is `h (T_a - T_b)`, so the temperature
@@ -156,7 +162,7 @@ Over MCP only, each server (`rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-struc
 | `solve_failed` | a singular or non-finite solve, often a rigid-body motion left free; or a nodal temperature outside an `expansion_table`; or a `modal` base shake of a body that is not held | add `rollers` or `mounts` until the body cannot move; extend the table |
 | `stale_run` | a run an earlier run was built on (the mesh run of a thermal run) was rewritten since the earlier run read it | run the upstream tool and this one again |
 | `io` | any other file error | check the path and permissions |
-| `not_implemented` | that path has no implementation yet, e.g. `order: quadratic` under `mesher: inhouse` with a `step_path` or with more than one part (with one part it is Tet10) | do not retry; choose another path (`order: linear`, or `mesher: gmsh`) |
+| `not_implemented` | that path has no implementation yet, e.g. `order: quadratic` under `mesher: inhouse` with a STEP of more than one solid or with more than one part (with one solid or one part it is Tet10) | do not retry; choose another path (`order: linear`, or `mesher: gmsh`) |
 | `unknown_tool` | `submit` names a tool this server does not have (`submit` only; a direct call or the CLI gives `invalid_request`) | use a name from `tools/list` |
 | `unknown_job` | a `job_id` this server did not issue | use the id `submit` returned, from this process |
 | `job_not_done` | `result` on a running job | call `status` until it is `done` |

@@ -19,8 +19,8 @@ use std::path::PathBuf;
 
 use rumi_core::{BodyForce, Cte, Force, Length, Ratio, StiffnessPerArea, Stress, Temperature};
 use rumi_fem::{
-    Bond, BondLayer, Compressibility, ElasticMaterial, ExtraLoads, GeneralMaterial, Loads,
-    apparent_modulus, element_stress, reactions, reactions_bonded, reactions_general,
+    Bond, BondLayer, Compressibility, ElasticMaterial, ElasticOptions, ExtraLoads, GeneralMaterial,
+    Loads, apparent_modulus, element_stress, reactions, reactions_bonded, reactions_general,
     reactions_general_bonded, solve_elastic, solve_elastic_bonded, solve_elastic_general,
     solve_elastic_general_bonded,
 };
@@ -167,7 +167,16 @@ fn solve(
         layer: LAYER,
     }];
     let fixed = base_held(&mesh, all);
-    let u = solve_elastic_bonded(&mesh, &material, &loads, &extra, &bonds, &fixed).expect("solve");
+    let u = solve_elastic_bonded(
+        &mesh,
+        &material,
+        &loads,
+        &extra,
+        &bonds,
+        &fixed,
+        &ElasticOptions::default(),
+    )
+    .expect("solve");
     let reaction =
         reactions_bonded(&mesh, &material, &loads, &extra, &bonds, &u).expect("reactions");
     let sigma = element_stress(&mesh, &material, &loads, &u).expect("stress");
@@ -328,6 +337,7 @@ fn no_bond_is_the_elastic_solve_to_the_bit() {
         &ExtraLoads::default(),
         &[],
         &fixed,
+        &ElasticOptions::default(),
     )
     .expect("bonded, no bond");
     assert_eq!(plain, bonded);

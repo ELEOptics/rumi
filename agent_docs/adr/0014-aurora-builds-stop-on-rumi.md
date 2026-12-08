@@ -1,6 +1,6 @@
 # ADR-0014: aurora depends on rumi; rumi knows no optics
 
-Status: superseded in part by ADR-0060 (Phos, not phos-core, runs the STOP pipeline and calls rumi)
+Status: superseded in part by ADR-0060 (Phos runs the STOP pipeline; Phos and phos-core both call rumi directly)
 Date: 2026-09-26
 
 Supersedes ADR-0008 in part: the optics and STOP MCP servers live in aurora. Resolves roadmap OQ-9.

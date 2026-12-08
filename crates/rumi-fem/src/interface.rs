@@ -65,7 +65,10 @@ impl BondLayer {
     /// The layer of a disc of radius `radius` and thickness `thickness` of an elastomer of Young's modulus
     /// `e` and compressibility `bulk`, bonded on both flat faces, with expansion `alpha`:
     /// `k_n = E_a' / t` and `k_s = G / t` ([`apparent_modulus`]; `G = E / (2 (1 + ν))`, ν from K as
-    /// `½ − E / (6K)` when K is given, so an infinite K is the incompressible ν = ½).
+    /// `½ − E / (6K)` when K is given, so an infinite K is the incompressible ν = ½). `k_n` is Gent and
+    /// Lindley's form (1959, pp. 111–122, doi:10.1243/PIME_PROC_1959_173_022_02, read through Koblar et
+    /// al. 2014, eq. (2), a secondary source quoting it; [`apparent_modulus`] has the limits), `k_s` the
+    /// simple shear of a bonded layer (no source looked for beyond that).
     pub fn disc(
         e: Stress,
         bulk: Compressibility,
@@ -114,10 +117,27 @@ impl BondLayer {
 
 /// Gent and Lindley's apparent compression modulus of a disc of radius `radius` and thickness `thickness`
 /// bonded between rigid plates (A. N. Gent and P. B. Lindley, "The compression of bonded rubber blocks",
-/// Proc. Instn Mech. Engrs 173 (1959) 111): `E_a = E (1 + 2 S²)` with the shape factor `S = a / (2 t)` (one
-/// loaded area over the force-free area) for an incompressible material, and with the bulk modulus K
-/// `1 / E_a' = 1 / E_a + 1 / K`. Approximate: the `1 +` term stands for the unconstrained part, so the
-/// formula is best where `2 S²` dominates and K does not (ADR-0067).
+/// Proc. Instn Mech. Engrs 173(1) (1959) 111–122, doi:10.1243/PIME_PROC_1959_173_022_02):
+/// `E_a = E (1 + β S²)` with β = 2 and the shape factor `S = a / (2 t)` (one loaded area over the
+/// force-free area) for an incompressible material, and with the bulk modulus K
+/// `1 / E_a' = 1 / E_a + 1 / K`, the form Gent and Lindley published. The original was not read: the
+/// source read is J. Koblar, T. Škofic and M. Boltežar, Strojniški vestnik – J. Mech. Eng. 60(7-8) (2014)
+/// 506–511, doi:10.5545/sv-jme.2013.1510, eqs. (1) and (2), a secondary source quoting it.
+///
+/// Its limits, from secondary sources quoting the originals:
+/// - β = 2 is for unfilled rubber of square, circular or moderately rectangular section; filled rubber
+///   takes a smaller β (Koblar 2014, eq. (1)). The function takes no filler: it is β = 2.
+/// - It over-predicts against a finite-element model (ν = 0.4999) by about 3.7 % at S = 1, 9 % at S = 2
+///   and 29 % at S = 4 (Koblar 2014, Table 2): the `1 +` term stands for the unconstrained part, so the
+///   formula is best where `2 S²` dominates and K does not (ADR-0067).
+/// - The exact pressure solution for a disc (J. M. Kelly and J.-W. Lai, Seismic Isolation and Protection
+///   Systems 2(1) (2011) 21–34, eq. (3-4): `E_c = K (1 − 2 I1(λR) / (λR I0(λR)))`, `(λR)² = 48 G S² / K`)
+///   tends to `1 / E_c = 1 / (6 G S²) + 4 / (3 K)` while `6 G S² / K` is small (its series; no source
+///   prints the 4/3), so `1 / K` in place of `4 / (3 K)` reads stiff, and more so as `6 G S² / K` grows. On
+///   the test disc (E = 1 MPa, ν = 0.499, S = 2: K = 166.7 MPa) it reads 1.5 % stiff of the exact solution
+///   on the same `6 G S²` base (7.639 against 7.524 MPa), and this function's value with `1 / K` is 1.7 %
+///   above the same form with `4 / (3 K)` (8.539 against 8.396 MPa). No value here changes for it: the
+///   published form is kept.
 pub fn apparent_modulus(
     e: Stress,
     bulk: Compressibility,
@@ -312,12 +332,14 @@ pub(crate) fn joint_matrices(
 }
 
 /// The heat flow through `joint` from side a to side b, `∫ h (T_a − T_b) dA`, in W, for the nodal
-/// `temperature` of a solve on `mesh` (indexed like `mesh.nodes`). Errors as the solve's.
+/// `temperature` of a solve on `mesh` (indexed like `mesh.nodes`). Errors as the solve's; a joint on a
+/// mesh with hexes or wedges is [`Error::NotImplemented`], as [`crate::solve_conduction_joined`] refuses it.
 pub fn joint_heat_flow(
     mesh: &VolumeMesh,
     joint: &Joint<'_>,
     temperature: &[Temperature],
 ) -> Result<HeatFlow, Error> {
+    crate::tets_only(mesh, "a joint on a mesh with hexes or wedges")?;
     if temperature.len() != mesh.nodes.len() {
         return Err(Error::SourceLength {
             len: temperature.len(),

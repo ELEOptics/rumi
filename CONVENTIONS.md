@@ -12,6 +12,10 @@ or solver code. Convention drift across sessions is a known failure mode.
   surface normal; the stored surface normal is never mutated.
 - Loop orientation: outer loop counter-clockwise in (u,v) when viewed with the outward
   normal toward the viewer; inner loops clockwise.
+  A full-turn face of a periodic analytic surface (a cylinder, cone, sphere or torus that goes all the way round) has no seam
+  edge. Its two boundary loops *turn*: each closes a whole period from where it starts. The loop that turns `+1` (increasing `u`
+  at the low-`v` side, increasing `v` at the high-`u` side) is the outer loop and the one that turns `-1` the inner loop; on a
+  `reversed` face the two swap. A hole is an inner loop that does not turn. (E1-06, E3-05, E3-06, plan #2664.)
 - Edge sense: each edge has exactly two coedges (trims) in a closed shell, with opposite
   sense. `rumi-validate` checks this.
 
@@ -21,11 +25,18 @@ or solver code. Convention drift across sessions is a known failure mode.
 | Length | mm | `Length` |
 | Angle | rad | `Angle` |
 | Temperature | K | `Temperature` |
+| Temperature change (a difference, not absolute) | K | `TemperatureChange` |
 | Force | N | `Force` |
+| Mass | kg | `Mass` |
+| Acceleration | m/s² | `Acceleration` |
+| Frequency | Hz (cycles/s, not rad/s) | `Frequency` |
+| Acceleration spectral density | (m/s²)²/Hz | `AccelerationPsd` |
 | Stress, modulus, pressure | Pa | `Stress` |
+| Stiffness per area (a bond layer's k_n, k_s) | Pa/m | `StiffnessPerArea` |
 | Density | kg/m³ | `Density` |
 | Conductivity | W/(m·K) | `Conductivity` |
 | Heat flow | W | `HeatFlow` |
+| Heat flux | W/m² | `HeatFlux` |
 | Heat transfer coefficient | W/(m²·K) | `HeatTransferCoeff` |
 | Heat generation (volumetric) | W/m³ | `HeatGeneration` |
 | Body force (per volume) | N/m³ | `BodyForce` |
@@ -54,11 +65,12 @@ distance. B-rep entities carry a local `DistTol` (Jackson-style). Defaults live 
 - Derivative order requested explicitly; functions return `[S, S_u, S_v, S_uu, S_uv, S_vv]` in that order.
 
 ## Meshes
-- Node and element ordering follows VTK cell types: Tet4 = VTK_TETRA (10), Tet10 = VTK_QUADRATIC_TETRA (24), Hex8 = 12, Hex20 = 25, Wedge6 = 13, Tri3 = 5, Tri6 = 22.
+- Node and element ordering follows VTK cell types: Tet4 = VTK_TETRA (10), Tet10 = VTK_QUADRATIC_TETRA (24), Hex8 = 12, Hex20 = 25, Wedge6 = 13, Tri3 = 5, Tri6 = 22, Quad4 = VTK_QUAD (9).
 - Positive orientation: signed volume > 0 for every volume element; surface triangles oriented with outward normal.
 - Face tags are strings inherited from `rumi-brep` face tags. Never renumber. Optical surfaces are tagged `opt:<surface_id>` where `surface_id` matches the phos-core surface id. rumi treats tags as opaque strings.
 - A surface-mesh face whose `rumi-brep` face has no tag is tagged `brep:<face index>` (`FaceId::index()` in the meshed `Brep`; stable for that `Brep` only, never stored; ADR-0032).
 - In a mesh of more than one solid, an untagged face `i` of solid `k` (its index in `StepModel::solids`) is `brep:<k>:<i>`; a wholly bonded face has no tag and the indices keep their gaps (ADR-0054).
+- Hex8 and Wedge6 have positive signed volume too: a hex's face 0-1-2-3 is counter-clockwise seen from face 4-5-6-7, a wedge's triangle 0-1-2 counter-clockwise seen from triangle 3-4-5. Quad4 boundary faces are outward (counter-clockwise seen from outside), in `boundary_quads` beside `boundary` (ADR-0058).
 - Quality metrics reported: min dihedral angle (deg), max aspect ratio, min scaled Jacobian.
 
 ## Zernike

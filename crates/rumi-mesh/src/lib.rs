@@ -1,4 +1,5 @@
-//! Volume meshes: `Point3` nodes in mm, Tet4 or Tet10 elements, boundary Tri3 or Tri6 grouped by face tag.
+//! Volume meshes: `Point3` nodes in mm, Tet4 or Tet10 elements (plus Hex8 and Wedge6 cells), boundary Tri3 or
+//! Tri6 (plus Quad4) grouped by face tag.
 //!
 //! Node order is VTK (`CONVENTIONS.md`, Meshes): every Tet4 is positively oriented.
 
@@ -23,7 +24,7 @@ pub use interface::{Interface, SplitRecord, split_interface, split_interfaces, s
 pub use msh::read_msh;
 pub use vtk::{write_vtk, write_vtk_surface};
 
-/// A Tet4 or Tet10 volume mesh with its tagged boundary triangles.
+/// A volume mesh of tets, hexes and wedges with its tagged boundary triangles and quads.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct VolumeMesh {
     /// Node coordinates, in mm. Elements index into this.
@@ -31,12 +32,21 @@ pub struct VolumeMesh {
     /// Each tet's four corner nodes in VTK_TETRA order, positively oriented; a Tet10's mid-edge nodes are in
     /// `tet_mids` (ADR-0024).
     pub tets: Vec<[usize; 4]>,
-    /// The region of each tet, parallel to `tets` (`gmsh:<volume entity tag>` for a Gmsh mesh). Opaque.
+    /// Each hex's eight nodes in VTK_HEXAHEDRON order (ADR-0058).
+    pub hexes: Vec<[usize; 8]>,
+    /// Each wedge's six nodes in VTK_WEDGE order (ADR-0058).
+    pub wedges: Vec<[usize; 6]>,
+    /// The region of each cell, in ADR-0058's cell order: tets, then hexes, then wedges (hex `i` is cell
+    /// `tets.len() + i`). For a tet-only mesh that is parallel to `tets` (`gmsh:<volume entity tag>` for a
+    /// Gmsh mesh). Opaque.
     pub regions: Vec<String>,
     /// Each boundary triangle's three corner nodes by face tag; a Tri6's mid-edge nodes are in `boundary_mids`
     /// (ADR-0024). Face tags (`gmsh:<surface id>` for a Gmsh mesh) are opaque.
     /// Interior surfaces (shared by two regions) are not boundary and are not here.
     pub boundary: BTreeMap<String, Vec<[usize; 3]>>,
+    /// Each boundary quad's four corner nodes in VTK_QUAD order by face tag, beside `boundary`; a tag may be in
+    /// either map or both (ADR-0058).
+    pub boundary_quads: BTreeMap<String, Vec<[usize; 4]>>,
     /// Tet10 mid-edge nodes, parallel to `tets`, in VTK_QUADRATIC_TETRA edge order (edges 0-1, 1-2, 2-0, 0-3,
     /// 1-3, 2-3 of the corners). Empty for a Tet4 mesh (ADR-0024).
     pub tet_mids: Vec<[usize; 6]>,
@@ -61,12 +71,15 @@ pub struct SurfaceMesh {
 }
 
 impl VolumeMesh {
-    /// The distinct nodes of boundary face `tag`, ascending: its triangles' corners, plus their mid-edge
-    /// nodes when `with_mids`. Empty for a tag the mesh does not have.
+    /// The distinct nodes of boundary face `tag`, ascending: its triangles' and quads' corners, plus the
+    /// triangles' mid-edge nodes when `with_mids`. Empty for a tag the mesh does not have.
     pub fn face_nodes(&self, tag: &str, with_mids: bool) -> Vec<usize> {
         let mut nodes = BTreeSet::new();
         for tri in self.boundary.get(tag).into_iter().flatten() {
             nodes.extend(tri);
+        }
+        for quad in self.boundary_quads.get(tag).into_iter().flatten() {
+            nodes.extend(quad);
         }
         if with_mids {
             for mids in self.boundary_mids.get(tag).into_iter().flatten() {
@@ -74,6 +87,17 @@ impl VolumeMesh {
             }
         }
         nodes.into_iter().collect()
+    }
+
+    /// Every boundary face tag, sorted, once each: the union of `boundary`'s and `boundary_quads`' tags.
+    pub fn face_tags(&self) -> Vec<&str> {
+        let tags: BTreeSet<&str> = self
+            .boundary
+            .keys()
+            .chain(self.boundary_quads.keys())
+            .map(String::as_str)
+            .collect();
+        tags.into_iter().collect()
     }
 }
 
@@ -109,7 +133,7 @@ impl FacePlane {
     }
 }
 
-/// The value `map` gives each tet's region, parallel to `mesh.tets`. `what` names the values in errors
+/// The value `map` gives each cell's region, parallel to `mesh.regions` (ADR-0058's cell order). `what` names the values in errors
 /// (e.g. `"conductivity"`).
 ///
 /// A region with no entry, or an entry naming no region (a typo), is `Error::Failed { what: "material" }`;
@@ -217,6 +241,40 @@ mod tests {
         assert_eq!(mesh.face_nodes("a", false), [0, 1, 2, 3]);
         assert_eq!(mesh.face_nodes("a", true), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
         assert_eq!(mesh.face_nodes("b", true), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn face_nodes_includes_quads() {
+        // oracle: spec ADR-0058 (`face_nodes` covers both boundary maps, distinct, ascending)
+        // A tri and a quad of tag `a` share nodes 1 and 2; tag `q` is quad-only.
+        let mesh = VolumeMesh {
+            boundary: BTreeMap::from([("a".to_string(), vec![[0, 1, 2]])]),
+            boundary_quads: BTreeMap::from([
+                ("a".to_string(), vec![[1, 3, 4, 2]]),
+                ("q".to_string(), vec![[5, 6, 7, 8]]),
+            ]),
+            ..VolumeMesh::default()
+        };
+        assert_eq!(mesh.face_nodes("a", false), [0, 1, 2, 3, 4]);
+        assert_eq!(mesh.face_nodes("q", true), [5, 6, 7, 8]);
+    }
+
+    #[test]
+    fn face_tags_unions_both_maps() {
+        // oracle: spec ADR-0058 (`face_tags` lists the union of both maps' tags, sorted, once each)
+        let mesh = VolumeMesh {
+            boundary: BTreeMap::from([
+                ("b".to_string(), vec![[0, 1, 2]]),
+                ("a".to_string(), vec![]),
+            ]),
+            boundary_quads: BTreeMap::from([
+                ("b".to_string(), vec![[0, 1, 2, 3]]),
+                ("c".to_string(), vec![[0, 1, 2, 3]]),
+            ]),
+            ..VolumeMesh::default()
+        };
+        assert_eq!(mesh.face_tags(), ["a", "b", "c"]);
+        assert!(VolumeMesh::default().face_tags().is_empty());
     }
 
     #[test]

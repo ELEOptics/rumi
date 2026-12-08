@@ -470,7 +470,8 @@ fn steady_run(
 /// The nodes `fixed` holds at a temperature: for each `(plane, t)`, every corner node of every boundary face
 /// tag whose nodes all lie in `plane`, by node id (a Tet10 mesh's mid-edge nodes take their edge's mean,
 /// ADR-0024). A plane with no such face, or a node given two temperatures, is `Error::Failed`
-/// (`face selection`). This is the selection the steady runs solve with.
+/// (`face selection`). A mesh with quad faces is `Error::NotImplemented` (row AX of plan 2980). This is the
+/// selection the steady runs solve with.
 pub fn fixed_nodes(
     mesh: &VolumeMesh,
     fixed: &[(FacePlane, Temperature)],
@@ -524,6 +525,12 @@ fn fixed_selection<'a>(
     fixed_faces: &[(String, Temperature)],
 ) -> Result<(BTreeMap<usize, Temperature>, Vec<&'a str>), Error> {
     let failed = |what, detail: String| Error::Failed { what, detail };
+    if mesh.boundary_quads.values().any(|quads| !quads.is_empty()) {
+        // `tag_nodes` reads triangles only: a quad face would be silently left out of the selection.
+        return Err(Error::NotImplemented {
+            what: "fixed-temperature selection on quad faces (plan 2980, row AX)",
+        });
+    }
     let tag_nodes = tag_nodes(mesh);
 
     let mut fixed_t: BTreeMap<usize, Temperature> = BTreeMap::new();
@@ -646,6 +653,7 @@ fn steady_run_general(
             .collect();
         let (split, split_interfaces) = rumi_mesh::split_interfaces(mesh, &pairs)
             .map_err(|e| failed("joint", e.to_string()))?;
+        check_split(&split, &split_interfaces)?;
         split_mesh = split;
         interfaces = split_interfaces;
         let listed: Vec<Value> = joints
@@ -1048,6 +1056,23 @@ fn steady_run_general(
     Ok(run.finish()?.id)
 }
 
+/// Debug builds: each region of a split mesh, with its side of each of `interfaces` as a face, passes every
+/// `rumi-validate` mesh check on its own (`rumi_validate::failing_region`; ADR-0067: the whole split mesh has
+/// coincident nodes by design). The first region that fails is `Error::Failed` (`what: "split mesh"`) naming the
+/// region and the report. Release builds check nothing.
+fn check_split(split: &VolumeMesh, interfaces: &[rumi_mesh::Interface]) -> Result<(), Error> {
+    if !cfg!(debug_assertions) {
+        return Ok(());
+    }
+    match rumi_validate::failing_region(split, interfaces) {
+        Some((region, report)) => Err(Error::Failed {
+            what: "split mesh",
+            detail: format!("region {region:?} of the split mesh: {report}"),
+        }),
+        None => Ok(()),
+    }
+}
+
 #[cfg(test)]
 #[path = "../tests/tolerances.rs"]
 mod tolerances;
@@ -1057,6 +1082,36 @@ mod tests {
     use super::*;
     use rumi_core::Point3;
     use rumi_predicates::{Orientation, orient3d};
+
+    /// Given a mesh whose one tet names a node it does not have; when it is checked as a split mesh; then it
+    /// is `Error::Failed` `split mesh` naming the region `""` (an index out of range cuts no region) and the
+    /// index check (in a debug build; a release build checks nothing). The regions themselves are
+    /// `rumi_validate::failing_region`'s tests.
+    /// oracle: property ADR-0067's split passes the mesh checks region by region (CLAUDE.md: debug builds run
+    /// the `rumi-validate` checkers after every mutating operation)
+    #[test]
+    fn a_split_region_that_fails_a_mesh_check_is_a_named_error() {
+        let mesh = VolumeMesh {
+            tets: vec![[0, 1, 2, 3]],
+            regions: vec!["a".into()],
+            ..VolumeMesh::default()
+        };
+        let result = check_split(&mesh, &[]);
+        if cfg!(debug_assertions) {
+            match result {
+                Err(Error::Failed {
+                    what: "split mesh",
+                    detail,
+                }) => {
+                    assert!(detail.contains("region \"\""), "{detail}");
+                    assert!(detail.contains("index"), "{detail}");
+                }
+                other => panic!("expected split mesh, got {other:?}"),
+            }
+        } else {
+            assert!(result.is_ok());
+        }
+    }
 
     /// A run dir under `target/tmp` with a fixed name, removed (not created) so a rerun starts clean.
     fn fresh_dir(name: &str) -> std::path::PathBuf {
@@ -1114,6 +1169,26 @@ mod tests {
             boundary,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn fixed_nodes_refuses_quad_faces() {
+        // oracle: property: a mesh with a quad face is refused, not given a partial node set from its triangles.
+        let mut mesh = cube();
+        mesh.boundary_quads
+            .insert("q:z0".to_string(), vec![[0, 1, 3, 2]]);
+        let fixed = [(
+            FacePlane {
+                axis: Axis::Z,
+                at: Length::new(0.0),
+            },
+            Temperature::new(300.0),
+        )];
+        let r = fixed_nodes(&mesh, &fixed);
+        assert!(
+            matches!(r, Err(Error::NotImplemented { what }) if what.contains("AX")),
+            "{r:?}"
+        );
     }
 
     #[test]

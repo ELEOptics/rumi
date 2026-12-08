@@ -1261,6 +1261,7 @@ name = "rumi-ccx"
 version = "0.1.0"
 dependencies = [
  "rumi-core",
+ "rumi-fem",
  "rumi-jobs",
  "rumi-materials",
  "rumi-mesh",
@@ -1387,6 +1388,7 @@ dependencies = [
  "rumi-core",
  "rumi-mesh",
  "rumi-nurbs",
+ "rumi-predicates",
  "rumi-step",
  "rumi-validate",
  "serde",
@@ -1466,6 +1468,7 @@ dependencies = [
  "rumi-mesh",
  "rumi-mesh-gmsh",
  "rumi-thermal",
+ "rumi-validate",
  "serde_json",
 ]
 
@@ -1479,6 +1482,7 @@ dependencies = [
  "rumi-mesh",
  "rumi-mesh-gmsh",
  "rumi-predicates",
+ "rumi-validate",
  "serde_json",
 ]
 
