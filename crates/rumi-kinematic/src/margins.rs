@@ -33,18 +33,22 @@
 //!
 //! Sources. The shrink fit is Lamé's solution as in Timoshenko and Goodier, *Theory of Elasticity*
 //! (the thick ring under internal pressure, the solid disc under external pressure), also tabulated in
-//! Roark's *Formulas for Stress and Strain* (thick-walled cylinders). The seat contact stress and the
-//! preload's change with temperature are Yoder's, *Mounting Optics in Optical Instruments*, 2nd ed.
-//! (SPIE Press), chapter 13, "Estimation of mounting stresses", and chapter 14, "Effects of temperature
-//! changes"; the same forms are in Yoder and Vukobratovich, *Opto-Mechanical Systems Design*. Yoder's
-//! equations are written here from their published form with no file held, cited by chapter, and are
-//! listed in each function's documentation for the user's check against the book.
+//! Roark's *Formulas for Stress and Strain* (thick-walled cylinders) and Shigley's press and shrink fits.
+//! The seat contact stress and the preload's change with temperature are Yoder's, *Mounting Optics in
+//! Optical Instruments*, 2nd ed. (SPIE Press), chapter 13, "Estimation of mounting stresses", and chapter
+//! 14, "Effects of temperature changes"; the same forms are in Yoder and Vukobratovich, *Opto-Mechanical
+//! Systems Design*. Yoder's books were not read: each function cites the secondary sources that were
+//! read, each quoting the originals (a synopsis, a dissertation, lecture slides, a textbook), with the
+//! equation as they print it, and lists the equation for the user's check against the book. The bond's
+//! thermal shear is a limit derived here and checked against no source.
 
 use rumi_core::{Area, Cte, Error, Force, Length, Ratio, Stress, TemperatureChange};
 
 /// The radius of a "sharp" seat corner: 0.05 mm, so that Yoder's `D2`, twice it, is 0.1 mm. A corner
 /// cut sharp by good shop practice is not a knife edge; Yoder takes its radius as about 0.002 in
-/// (*Mounting Optics in Optical Instruments*, 2nd ed., chapter 13, the sharp-corner interface).
+/// (*Mounting Optics in Optical Instruments*, 2nd ed., the sharp-corner interface). Source read: J. Burge,
+/// "Mounting of lenses", lecture slides, University of Arizona (2011), slides 7, 8 and 10, which give
+/// R ≈ 0.002 in = 50 µm citing that book's figures 3.26 to 3.28: a secondary source quoting the original.
 pub const SHARP_CORNER_RADIUS: Length = Length::new(0.05);
 
 fn failed(what: &'static str, detail: String) -> Error {
@@ -164,7 +168,9 @@ pub struct ShrinkFit {
 ///
 /// The disc is in equal biaxial compression `-p`; the ring's bore carries the radial stress `-p` and
 /// the hoop stress `p (c² + b²) / (c² - b²)`. Source: Timoshenko and Goodier, *Theory of Elasticity*,
-/// the shrink fit of a solid shaft in a ring; Roark, thick-walled cylinders. The bore's radius is
+/// the shrink fit of a solid shaft in a ring; Roark, thick-walled cylinders; Budynas and Nisbett, *Shigley's
+/// Mechanical Engineering Design*, 8th ed., press and shrink fits (plane stress, the solid inner member's
+/// `1 - nu_i`; read through search excerpts and the algebra, the page not opened). The bore's radius is
 /// taken as `b` in the pressure (the clearance is small beside it), the parts are isotropic and
 /// elastic, and the two are at one temperature.
 ///
@@ -290,13 +296,21 @@ pub struct SeatStress {
 /// ```
 ///
 /// This is Hertz's contact of two parallel cylinders, `p0 = sqrt(F' E* / (pi R'))` with
-/// `1 / E* = K2` and `1 / R' = 2 K1`; the coefficient used is Hertz's `sqrt(2 / pi) = 0.797885`,
-/// which Yoder rounds to 0.798 (0.015% higher). The tensile stress uses the coefficient
-/// `(1 - 2 nu) / 3` of Hertz's circular (point) contact, where a ring of tension surrounds the contact;
+/// `1 / E* = K2` and `1 / R' = 2 K1` (Budynas and Nisbett, *Shigley's Mechanical Engineering Design*,
+/// 8th ed., Eqs. 3-73 and 3-74); the coefficient used is Hertz's `sqrt(2 / pi) = 0.797885`,
+/// which Yoder rounds to 0.798 (0.015% higher). The 0.798 form,
+/// `S_A = 0.798 sqrt(p (D1 + D2) / (D1 D2) / ((1 - nu_G²) / E_G + (1 - nu_M²) / E_M))`, is Delgado and
+/// Hallinan's (Opt. Eng. 14, S-11 (1975)) as E. Milby's synopsis of Yoder, "Lens mounting techniques",
+/// Proc. SPIE 389 (1983), prints it (eq. (2), p. 3). The tensile stress uses the coefficient
+/// `(1 - 2 nu) / 3` of Hertz's circular (point) contact, where a ring of tension surrounds the contact
+/// (J. Burge, "Mounting of lenses", lecture slides, University of Arizona (2011), slide 9);
 /// Yoder pairs it with the line contact's `sigma_c` and so does this function (frictionless line
-/// contact itself has no surface tension). A sharp corner has `D2 = 0.1 mm`
-/// ([`SHARP_CORNER_RADIUS`]). The equations are written from their published form with no file held:
-/// check them against the book before relying on a margin.
+/// contact itself has no surface tension). Burge's own finite-element model of a line load gives a
+/// tension of 0.092 of the compression against this coefficient's ~0.19 at nu ≈ 0.2: the tensile value
+/// is about twice conservative for a line contact. A sharp corner has `D2 = 0.1 mm`
+/// ([`SHARP_CORNER_RADIUS`]). The sources read are secondary ones quoting the originals; the equations
+/// are written from their published form with no copy of the book held: check them against it before
+/// relying on a margin.
 ///
 /// # Errors
 /// `Error::Failed` (`what: "seat contact"`) when a value is not finite and above zero, a Poisson's
@@ -389,8 +403,14 @@ pub struct ClampedElement {
     pub alpha: Cte,
     /// Young's modulus, `E_i`.
     pub modulus: Stress,
-    /// The cross-section that carries the preload, `A_i` (the caller's: for an element on its rims
-    /// Yoder gives the stressed annulus by chapter 14's rules).
+    /// The cross-section that carries the preload, `A_i` (the caller's). For an element on its rims
+    /// (`Clamping::Rims`) Yoder's stressed annulus is, with `y_C` the contact circle's radius, `t_E` the
+    /// edge thickness and `D_G` the element's diameter: `A_G = 2 pi y_C t_E` when `2 y_C + t_E <= D_G`,
+    /// else `A_G = (pi / 4) (D_G - 2 y_C + t_E) (D_G + 2 y_C - t_E)`; and a wall of thickness `t_C` and
+    /// inner diameter `D_M` has `A_M = pi t_C (D_M + t_C)` (N. Wallace, "Methods for thermally balanced
+    /// mounting of refractive optical elements", PhD dissertation, University of Arizona (2021),
+    /// pp. 13–14, Eqs. 8b–8d, citing Yoder and Vukobratovich, *Opto-Mechanical Systems Design*, 4th ed.,
+    /// vol. 1 (CRC, 2015): a secondary source quoting the original).
     pub area: Area,
     /// How the element takes the preload.
     pub clamping: Clamping,
@@ -432,9 +452,11 @@ fn element_stiffness(what: &'static str, modulus: Stress, area: Area) -> Result<
 /// ```
 ///
 /// The numerator is how far the wall outgrows the stack per kelvin; the denominator is the axial
-/// compliance that turns that length into force. The equation is written from its published form
-/// with no file held: check it against the book before relying on a margin. It leaves out what
-/// Yoder's fuller treatment adds (the retainer's and shoulder's bending, radial effects).
+/// compliance that turns that length into force. Source read: J. Champagne, OPTI 521 synopsis of
+/// Yoder's chapter 14, University of Arizona (2010), p. 3 (`K3 = -sum (alpha_M - alpha_i) t_i / sum C_i`,
+/// `dP = K3 dT`), a secondary source quoting the original. The equation is written from its published
+/// form with no copy of the book held: check it against the book before relying on a margin. It leaves
+/// out what Yoder's fuller treatment adds (the retainer's and shoulder's bending, radial effects).
 ///
 /// # Errors
 /// `Error::Failed` (`what: "preload"`) when the stack is empty or a length, modulus or area is not
@@ -473,8 +495,14 @@ pub fn preload_rate(elements: &[ClampedElement], wall: Wall) -> Result<PreloadRa
 /// K3 = - E_G A_G E_M A_M (alpha_M - alpha_G) / (E_G A_G + 2 E_M A_M)
 /// ```
 ///
-/// The element's length cancels. Written from the published form with no file held: check it against
-/// the book before relying on a margin.
+/// The element's length cancels: this is
+/// `K3 = -(alpha_M - alpha_G) t_E / (2 t_E / (E_G A_G) + t_E / (E_M A_M))`, the factor 2 on the element's
+/// compliance as for [`Clamping::Rims`], as N. Wallace, "Methods for thermally balanced mounting of
+/// refractive optical elements", PhD dissertation, University of Arizona (2021), pp. 13–14, Eqs. 8–8d,
+/// prints it, citing Yoder and Vukobratovich, *Opto-Mechanical Systems Design*, 4th ed., vol. 1 (CRC,
+/// 2015): a secondary source quoting the original (the areas are in [`ClampedElement::area`]'s doc).
+/// Written from the published form with no copy of the book held: check it against the book before
+/// relying on a margin.
 ///
 /// # Errors
 /// `Error::Failed` (`what: "preload"`) when a modulus or area is not finite and above zero, or an
@@ -584,9 +612,10 @@ pub struct BondLayer {
 ///
 /// The adherends slip against each other by `(alpha_a - alpha_b) dT` times the distance from the
 /// bond's middle; at the edge, `L / 2` away, that slip over the thickness is the shear strain (its
-/// definition), and `G` times it the stress. This is the rigid-adherend upper bound: adherends that
-/// stretch and an adhesive that yields both lower it. A shear-lag reduction is not implemented and
-/// not offered here.
+/// definition), and `G` times it the stress. This is the rigid-adherend limit, the upper bound:
+/// adherends that stretch and an adhesive that yields both lower it. It is derived here from the two
+/// definitions and has not been checked against a published source. A shear-lag reduction is not
+/// implemented and not offered here.
 ///
 /// # Errors
 /// `Error::Failed` (`what: "bond"`) when the modulus, length or thickness is not finite and above
