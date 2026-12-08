@@ -112,3 +112,27 @@ pub const MODE_K_ORTHO_REL: f64 = 1e-5;
 /// mode sits 0.3% above the second bending pair and takes about 1.5% of its motion from it, a likeness
 /// near 0.99. 0.9 admits that and no bending or torsion mode, whose likeness is under 0.6.
 pub const AXIAL_SHAPE_MIN: f64 = 0.9;
+
+/// Error of an RMS response to a base shake against its closed form, relative (`tests/base_shake.rs`:
+/// Miles' equation, the two-oscillator Lyapunov covariance, a log-log spectrum's integral), with the
+/// band's tails subtracted from the closed form to 1e-6 of each tail. What remains is the frequency
+/// integral's quadrature (ADR-0066, Base shake): a 3-point Gauss–Legendre rule, exact to degree 5, on
+/// intervals no wider than 2^(1/16) in ratio (where the integrand is a power law of `f`, a relative error
+/// near 1e-12) and, about a resonance, no wider than π/64 in the angle θ of `f = f_n (1 + ζ tan θ)`, in
+/// which the resonance peak is flat: a relative error of order (π/64)⁶ ≈ 1e-8 per interval, the same
+/// over the peak. 1e-6 is two decades above that; a lost factor of 2 or 2π, the sum of squares in place
+/// of the complete combination, or a grid that misses the peak is off by 1e-2 or more. Set before the
+/// first run (roadmap row `modal`).
+pub const SHAKE_QUADRATURE_REL: f64 = 1e-6;
+
+/// Error of a cantilever tip's RMS displacement under a base shake, the response truncated to the first
+/// mode, against `4 σ₁ / (β₁ L)` times Miles' value at the computed frequency, relative
+/// (`tests/base_shake.rs`). The tip value times the participation of the solid's first bending mode
+/// differs from Euler–Bernoulli's by the shape's shear and rotary-inertia correction, of the order of
+/// the frequency's, `½ (β r)² (1 + E / (κ G))` = 1.5e-3 for a 10 mm depth over 200 mm
+/// (`CANTILEVER_F1_REL`), and the clamp's restraint of the Poisson contraction adds a few 1e-4 (the
+/// effective-mass test measures the pair's share 1.7e-3 below the closed form on the 10 × 10 bar). The
+/// quadrature is `SHAKE_QUADRATURE_REL`. 1e-2 is five times the sum; a participation taken without the
+/// mass matrix, or a tip value of the wrong normalisation, is off by tens of percent. Set before the
+/// first run (roadmap row `modal`).
+pub const CANTILEVER_TIP_REL: f64 = 1e-2;

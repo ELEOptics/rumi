@@ -17,6 +17,7 @@ mod mass;
 mod material;
 mod modal;
 mod pressure;
+mod shake;
 mod stress;
 mod tet10;
 mod tet4;
@@ -42,6 +43,7 @@ pub use material::{
 };
 pub use modal::{Modes, solve_modes};
 pub use pressure::{PressureFace, pressure_load};
+pub use shake::{BaseShake, ShakeResponse, Spectrum, base_shake};
 pub use stress::{NodalStress, nodal_stress, principal_stresses, von_mises};
 
 /// A steady conduction solution.
@@ -140,6 +142,13 @@ pub enum Error {
         /// What was wrong, with the numbers.
         detail: String,
     },
+    /// A base-shake response ([`base_shake`]) was asked of a body with a rigid-body mode or of no mode,
+    /// with a damping ratio outside (0, 1), a zero direction or a spectrum that is not positive and
+    /// increasing; or [`ShakeResponse::rms`] was given a combination of the wrong length (ADR-0066).
+    BaseShake {
+        /// What was wrong, with the numbers.
+        detail: String,
+    },
     /// The free system is not symmetric positive definite: a connected part of the mesh is not held (no
     /// fixed temperature and no convective face, or displacement components that leave a rigid-body
     /// motion free), a free node is in no tet, or a tet is degenerate.
@@ -172,6 +181,7 @@ impl std::fmt::Display for Error {
             ),
             Error::Material { detail } => write!(f, "not a material: {detail}"),
             Error::Modes { detail } => write!(f, "modes: {detail}"),
+            Error::BaseShake { detail } => write!(f, "base shake: {detail}"),
             Error::OutsideCurve {
                 temperature,
                 node,
