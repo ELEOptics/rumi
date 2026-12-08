@@ -550,9 +550,11 @@ pub struct Bond {
 /// every structural run.
 ///
 /// Refused as `bond` before the run starts: a `k_n` not positive and finite, a `k_s`, thickness not
-/// zero or positive and finite, an `alpha` not finite, an interface that cannot be split (unknown region,
-/// regions that do not touch, a third region on its rim, a pair listed twice), or a split that does not
-/// give the thermal run's node ids.
+/// zero or positive and finite, an `alpha` not finite. Refused as `bond` on a miss, after the stale check
+/// (the thermal run's `interfaces.json` is read, and the mesh split, only then; spec E8-01), with no run
+/// written: a joint of the thermal run that no bond names, an interface that cannot be split (unknown
+/// region, regions that do not touch, a third region on its rim, a pair listed twice), or a split that does
+/// not give the thermal run's node ids.
 pub fn run_static_bonded(
     thermal_run: &RunId,
     input: &StaticInput,
@@ -611,13 +613,9 @@ fn thermal_joints(thermal: &Run) -> Result<Vec<rumi_mesh::SplitRecord>, Error> {
         .map_err(|e| failed("thermal interfaces.json", e.to_string()))
 }
 
-/// The mesh split for `bonds` after the thermal run's `joints` ([`run_static_bonded`]): the split mesh, its
-/// interfaces in split order, and the index into `bonds` of each interface's layer.
-fn split_for_bonds(
-    mesh: &VolumeMesh,
-    joints: &[rumi_mesh::SplitRecord],
-    bonds: &[Bond],
-) -> Result<(VolumeMesh, Vec<rumi_mesh::Interface>, Vec<usize>), Error> {
+/// Each bond's layer checked ([`BondLayer::check`]), refused as `bond` naming it: the request's values alone,
+/// so before the run starts.
+fn check_bonds(bonds: &[Bond]) -> Result<(), Error> {
     for b in bonds {
         let [a, bb] = &b.between;
         b.layer.check().map_err(|e| {
@@ -628,6 +626,16 @@ fn split_for_bonds(
             failed("bond", format!("bond {a}|{bb}: {why}"))
         })?;
     }
+    Ok(())
+}
+
+/// The mesh split for `bonds` after the thermal run's `joints` ([`run_static_bonded`]): the split mesh, its
+/// interfaces in split order, and the index into `bonds` of each interface's layer.
+fn split_for_bonds(
+    mesh: &VolumeMesh,
+    joints: &[rumi_mesh::SplitRecord],
+    bonds: &[Bond],
+) -> Result<(VolumeMesh, Vec<rumi_mesh::Interface>, Vec<usize>), Error> {
     let mut order = Vec::with_capacity(bonds.len());
     for j in joints {
         let Some(b) = bonds
@@ -771,25 +779,11 @@ fn static_run(
     let thermal = open_thermal(runs_root, thermal_run)?;
     let mesh_run = mesh_run_of(&thermal)?;
 
-    // Bonds and the thermal run's joints (ADR-0067): the mesh split as the thermal run split it, then
-    // along the other bonds; everything below on the split mesh. With neither, the mesh as given: the run
-    // as before, to the bit.
-    let joints = thermal_joints(&thermal)?;
-    let original_nodes = mesh.nodes.len();
-    let split_mesh;
-    let (mut interfaces, mut layer_of) = (Vec::new(), Vec::new());
-    let mut bonds_bytes = Vec::new();
-    let mesh = if joints.is_empty() && bonds.is_empty() {
-        mesh
-    } else {
-        let (split, split_interfaces, order) = split_for_bonds(mesh, &joints, bonds)?;
-        split_mesh = split;
-        interfaces = split_interfaces;
-        layer_of = order;
-        let listed: Vec<Value> = bonds.iter().map(bond_json).collect();
-        bonds_bytes = serde_json::to_vec(&listed).map_err(json_err)?;
-        &split_mesh
-    };
+    // Bonds (ADR-0067): their values checked and their run input made from the request alone. The thermal
+    // run's joints and the split are on a miss only, after `Run::start` (below).
+    check_bonds(bonds)?;
+    let listed: Vec<Value> = bonds.iter().map(bond_json).collect();
+    let bonds_bytes = serde_json::to_vec(&listed).map_err(json_err)?;
 
     // With no general material this is the isotropic run, to the bit; with one, every region goes
     // through the general functions (ADR-0065).
@@ -805,8 +799,6 @@ fn static_run(
     };
 
     let owned = owned_constraints(mesh, rollers, mounts)?;
-    let fixed: Vec<(usize, Axis, Length)> = owned.iter().map(|(c, _)| *c).collect();
-    let tag_nodes = tag_nodes(mesh);
     let (pressure_faces, pressure_bytes) = pressure_faces(mesh, pressure)?;
     // The pressure's load, before the run starts: a tag whose triangle is not a face of exactly one tet
     // is the request's fault, refused with the tag's name and no run. With no pressure the list stays
@@ -901,6 +893,34 @@ fn static_run(
     }
     // A failed build removes its temporary directory, so no partial run is visible.
     let built = (|| {
+        // Bonds and the thermal run's joints (ADR-0067): the mesh split as the thermal run split it, then
+        // along the other bonds, and everything below on the split mesh, whose node ids the supports and
+        // the pressure's load are taken again on. Only on a miss, after `Run::start` has checked the
+        // thermal run's files, so a hit never splits and a stale `interfaces.json` is `stale run` (spec
+        // E8-01). With neither, the mesh as given: the run as before, to the bit.
+        let joints = thermal_joints(&thermal)?;
+        let original_nodes = mesh.nodes.len();
+        let split_mesh;
+        let (mut interfaces, mut layer_of) = (Vec::new(), Vec::new());
+        let (mesh, owned, pushed) = if joints.is_empty() && bonds.is_empty() {
+            (mesh, owned, pushed)
+        } else {
+            let (split, split_interfaces, order) = split_for_bonds(mesh, &joints, bonds)?;
+            split_mesh = split;
+            interfaces = split_interfaces;
+            layer_of = order;
+            let owned = owned_constraints(&split_mesh, rollers, mounts)?;
+            let pushed = if pressure_faces.is_empty() {
+                Vec::new()
+            } else {
+                let (faces, _) = self::pressure_faces(&split_mesh, pressure)?;
+                rumi_fem::pressure_load(&split_mesh, &faces)
+                    .map_err(|e| failed("pressure", e.to_string()))?
+            };
+            (&split_mesh, owned, pushed)
+        };
+        let fixed: Vec<(usize, Axis, Length)> = owned.iter().map(|(c, _)| *c).collect();
+        let tag_nodes = tag_nodes(mesh);
         // Nodal temperatures, by node id. Read only on a miss, after `Run::start` has checked the thermal
         // run's files, so a hit and a stale run never open them (spec E8-01).
         let nodal_t: Value =

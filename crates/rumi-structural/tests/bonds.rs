@@ -402,3 +402,28 @@ fn no_bond_is_the_run_as_before() {
     assert_eq!(run, before);
     assert_eq!(files(&runs_root.join(before.as_str())), written);
 }
+
+/// The thermal run's `interfaces.json` rewritten to bytes that do not parse is `stale run`, not a JSON error:
+/// the stale check runs before the upstream's files are opened (spec E8-01), so the joints are read, and the
+/// mesh split, only on a miss.
+#[test]
+fn a_rewritten_interfaces_json_under_a_thermal_run_is_stale() {
+    let runs_root = fresh("bonds-stale-interfaces");
+    let thermal_run = thermal(ElementOrder::Linear, true, &runs_root);
+    std::fs::write(
+        runs_root.join(thermal_run.as_str()).join("interfaces.json"),
+        b"not json",
+    )
+    .expect("rewrite");
+    match structural(&thermal_run, &[bond("metal", "glass", LAYER)], &runs_root) {
+        Err(Error::Failed {
+            what: "stale run",
+            detail,
+        }) => assert!(detail.contains("interfaces.json"), "{detail}"),
+        other => panic!("want Failed stale run, got {other:?}"),
+    }
+    assert!(
+        structural_runs(&runs_root).is_empty(),
+        "a stale run left a run"
+    );
+}
