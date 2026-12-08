@@ -333,11 +333,13 @@ fn a_tag_two_parts_give_is_invalid_request() {
 }
 
 /// Given a spacer and a retainer on its end, `order: quadratic`, `mesher: inhouse`; when `call` meshes them; then
-/// `not_implemented` (Tet10 of one part only, ADR-0064), and no runs root is made.
-/// oracle: spec E4-18 and E8-01 (`order: quadratic` with more than one part is `not_implemented`)
+/// a Tet10 run (ten nodes a tet, the boundary's Tri6 mid-edge nodes present, every mesh check passed) whose
+/// `params.json` names the order: a Tet10 of more than one part is offered (ADR-0070).
+/// oracle: spec E4-18 and E8-01 (`order: quadratic` with `parts`); property `rumi-validate` checkers
 #[test]
-fn a_quadratic_mesh_of_two_parts_is_not_implemented() {
-    let root = runs("a_quadratic_mesh_of_two_parts_is_not_implemented");
+fn a_quadratic_mesh_of_two_parts_is_tet10() {
+    use rumi_validate::{Check, Validate};
+    let root = runs("a_quadratic_mesh_of_two_parts_is_tet10");
     let retainer = serde_json::json!({
         "kind": "retainer", "name": "retainer", "frame": {"origin_mm": [0.0, 0.0, 2.5]},
         "inner_radius_mm": 9.0, "outer_radius_mm": 12.0, "length_mm": 2.5
@@ -345,8 +347,24 @@ fn a_quadratic_mesh_of_two_parts_is_not_implemented() {
     let request = serde_json::json!({
         "parts": [spacer(), retainer], "size_mm": 1.0, "mesher": "inhouse", "order": "quadratic"
     });
-    let e = call("mesh", &request.to_string(), &root).expect_err("two parts as Tet10");
-    assert_eq!(e.kind, "not_implemented", "{}", e.detail);
-    assert!(e.detail.contains("more than one part"), "{}", e.detail);
-    assert!(!root.exists(), "a refused request made {}", root.display());
+    let out = call("mesh", &request.to_string(), &root).expect("two parts as Tet10");
+    let dir = root.join(&out.run_id);
+    let mesh = rumi_mesh_inhouse::open_mesh(&dir).expect("open the Tet10 run");
+    assert!(!mesh.tets.is_empty());
+    assert_eq!(
+        mesh.tet_mids.len(),
+        mesh.tets.len(),
+        "one mid-edge set per tet"
+    );
+    assert!(
+        !mesh.boundary_mids.is_empty(),
+        "Tri6 mid-edge nodes on the boundary"
+    );
+    let report = mesh.validate();
+    assert!(
+        report.is_pass() && Check::ALL.iter().all(|c| report.ran().contains(c)),
+        "{report}"
+    );
+    let params = std::fs::read_to_string(dir.join("params.json")).expect("params.json");
+    assert!(params.contains(r#""order":"quadratic""#), "{params}");
 }

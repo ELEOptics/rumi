@@ -4,7 +4,8 @@
   ADR-0064 and the `parts` amendment of spec E8-01. Covers backlog E4-18 and E4-10.
 - Amended 2026-12-08 with branch `engines/bonded-parts`, decided by the user (bonded generated parts and Tet10 across
   parts, decisions interview on PR #3039): step 8's rule for an edge
-  with two or more tags (the parts it spans decide which curved edges are candidates, ADR-0064).
+  with two or more tags (the parts it spans decide which curved edges are candidates, ADR-0064); `promote` of more
+  than one part (ADR-0070, accepted by the user).
 - Source: Piegl and Tiller, The NURBS Book, 2nd ed., section 7.3 (a circle as a rational quadratic curve);
   Zienkiewicz, Taylor and Zhu, The Finite Element Method: Its Basis and Fundamentals, 7th ed., ch. 6 (the
   quadratic tetrahedron and its Jacobian); Keast 1986, rules 2 and 3 (the points `rumi-fem` integrates a Tet10
@@ -46,8 +47,7 @@ calls optical is a tag the caller gives (`opt:<n>`), which the crate never forma
   edge subtends at the centre of curvature must be under 45 degrees (a private constant of `rumi-parts`; the
   `NotImplemented` text states the value).
 - `mesh_parts`: parts built by this crate; `max_edge > 0`. `promote`: a Tet4 mesh from `mesh_parts` and the
-  same part, one only: more than one part is `NotImplemented` (ADR-0064, "One part only"), in `promote` and
-  in `mesh_parts_run` with `Order::Quadratic`, before anything is built.
+  same parts, any number of them (ADR-0070; ADR-0064 offered one only).
 - Tolerances by name: `MESH_CHORD` (the surface mesher's chord), `COINCIDENT` (an end node is on a B-rep
   edge), `R6_MIN_DIHEDRAL`, `MATERIAL_TENSOR` (a frame's axes are unit and orthogonal when each dot product is
   within it of 1 or 0, as a material frame's; the frame is used as given, never normalised). No new constant in `rumi-core::tolerance`.

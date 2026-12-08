@@ -78,7 +78,8 @@ the first obstacle: a retainer on a spacer failed the overlay at 1 mm (an overla
 `spacer:end1`/`retainer:end0`, measured 2026-12-07), because each solid's surface mesher samples a shared circle
 its own way; the overlay now gives both faces the union of the two samplings first (`interface::overlay`, step 2).
 
-The public calls still refuse because three immutable tests hold the refusal:
+**Lifted** by ADR-0070 (the user, 2026-12-08): the guards went and the tests below changed. The public calls had
+refused because three immutable tests held the refusal (a fourth came with ADR-0068):
 `crates/rumi-mesh-inhouse/tests/tet10.rs` `a_quadratic_mesh_of_two_parts_is_not_implemented`,
 `crates/rumi-mcp/tests/parts.rs` `a_quadratic_mesh_of_two_parts_is_not_implemented` (both a spacer with a retainer on
 its end) and, for STEP solids, `crates/rumi-mesh-inhouse/tests/tagged_step.rs` `a_tet10_of_two_solids_is_not_implemented`.
@@ -106,8 +107,8 @@ tests (this ADR and the human's `tests-changed-approved` label).
   determinant that is not positive, which `promote` has already checked at the same points.
 - A part too thin for its size is refused rather than meshed badly. No part measured (lens, spacer, mirror
   blank) was refused.
-- Tet10 for an imported STEP of one solid is the library call `promote_solids` (row `step-faces`); the `mesh`
-  request still refuses it, so lifting that refusal is the user's decision (the test that holds it is immutable).
+- Tet10 for an imported STEP is the library call `promote_solids` (row `step-faces`) and, over MCP, `mesh` with
+  `order: quadratic` (ADR-0068 for one solid, ADR-0070 for several).
 - Revisit when a part is refused at a size the caller needs (interior smoothing), when the seam-free reader
-  (row AI) changes which edges a cylinder has, or when the user decides to offer Tet10 of several parts (the
-  refusal and the tests that hold it, above).
+  (row AI) changes which edges a cylinder has, or when a bonded edge's mid-edge node is found off one of its parts'
+  faces (ADR-0070 offers Tet10 of several parts).

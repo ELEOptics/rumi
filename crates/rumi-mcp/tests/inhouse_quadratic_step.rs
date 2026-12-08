@@ -89,19 +89,54 @@ fn a_quadratic_inhouse_mesh_of_one_solid_is_tet10() {
 }
 
 /// Given a copy of `two_slab.step` (two solids) without its face map, with `mesher: inhouse` and
-/// `order: quadratic`; when `mesh` runs it; then `not_implemented` (Tet10 of one solid only, ADR-0068), and no
-/// runs root is made.
+/// `order: quadratic`; when `mesh` runs it; then a Tet10 mesh run that passes every mesh check, each mid-edge node
+/// at its edge's midpoint within `COINCIDENT` (every face of the slabs is planar), its `params.json` naming the
+/// order: a Tet10 of more than one solid is offered (ADR-0070).
 #[test]
-fn a_quadratic_inhouse_mesh_of_two_solids_is_not_implemented() {
-    let dir = runs("a_quadratic_inhouse_mesh_of_two_solids_is_not_implemented");
+fn a_quadratic_inhouse_mesh_of_two_solids_is_tet10() {
+    let dir = runs("a_quadratic_inhouse_mesh_of_two_solids_is_tet10");
     std::fs::create_dir_all(&dir).expect("scratch");
     let step = dir.join("two_slab.step");
     std::fs::copy(fixtures().join("two_slab.step"), &step).expect("copy");
     let root = dir.join("runs");
     let request =
         json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse", "order": "quadratic"});
-    let e = call("mesh", &request.to_string(), &root).expect_err("two solids");
-    assert_eq!(e.kind, "not_implemented", "{}", e.detail);
-    assert!(e.detail.contains("more than one"), "{}", e.detail);
-    assert!(!root.exists(), "no run was written");
+    let out = call("mesh", &request.to_string(), &root).expect("Tet10 of two solids");
+    let run = root.join(&out.run_id);
+    let mesh = rumi_mesh_inhouse::open_mesh(&run).expect("open the Tet10 run");
+    assert!(!mesh.tets.is_empty());
+    assert_eq!(
+        mesh.tet_mids.len(),
+        mesh.tets.len(),
+        "one mid-edge set per tet"
+    );
+    assert!(
+        !mesh.boundary_mids.is_empty(),
+        "Tri6 mid-edge nodes on the boundary"
+    );
+    let report = mesh.validate();
+    assert!(
+        report.is_pass() && Check::ALL.iter().all(|c| report.ran().contains(c)),
+        "{report}"
+    );
+    let mut worst = 0.0_f64;
+    for (tet, mids) in mesh.tets.iter().zip(&mesh.tet_mids) {
+        for ((i, j), m) in EDGES.iter().zip(mids) {
+            let (a, b, p) = (mesh.nodes[tet[*i]], mesh.nodes[tet[*j]], mesh.nodes[*m]);
+            let off = [
+                (a.x.value() + b.x.value()) / 2.0 - p.x.value(),
+                (a.y.value() + b.y.value()) / 2.0 - p.y.value(),
+                (a.z.value() + b.z.value()) / 2.0 - p.z.value(),
+            ];
+            worst = worst.max(off.iter().map(|c| c * c).sum::<f64>().sqrt());
+        }
+    }
+    println!(
+        "two slabs 5 mm Tet10 in-house: {} tets, {} nodes, worst mid-edge node {worst:e} mm off its edge's midpoint",
+        mesh.tets.len(),
+        mesh.nodes.len()
+    );
+    assert!(worst <= COINCIDENT.length().value(), "{worst} mm");
+    let params = std::fs::read_to_string(run.join("params.json")).expect("params.json");
+    assert!(params.contains(r#""order":"quadratic""#), "{params}");
 }

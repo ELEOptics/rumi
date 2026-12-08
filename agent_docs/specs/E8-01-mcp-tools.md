@@ -28,6 +28,8 @@
   Amended by branch `engines/followups` (2026-12-08; ADR-0068, accepted by the user; this text is proposed with the
   lane for the user's approval): `order: quadratic` with `mesher: inhouse` and a `step_path` of one solid is Tet10;
   of more than one solid it stays `not_implemented`; no new field or error kind, and a linear run keeps its id.
+  Amended by branch `engines/bonded-parts` (2026-12-08; ADR-0070, accepted by the user): `order: quadratic` with
+  `mesher: inhouse` is Tet10 for several parts and for a STEP of several solids; no field or error kind changes.
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
 - Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_jobs::JobTable::{submit, status, result, cancel}`
 
@@ -76,9 +78,9 @@ Long calls (each server has all four, over its own tools):
 `mesh` (also nested as `mesh` in `thermal_steady`):
 - `step_path`: string; give it or `parts` (with row `own-meshers`; exactly one of the two). A `<stem>.faces.json` beside it names faces and a `<stem>.heal.json` drops or cuts solids (`agent_docs/oracles/gmsh.md`). With `mesher: inhouse` neither is read, and a STEP that has one is `invalid_request` (mesh a copy without it).
 - `size_mm`: number > 0, the element size at most.
-- `order`: `"linear"` (Tet4, default) or `"quadratic"` (Tet10; with `mesher: inhouse`, a `step_path` of one solid or `parts` of one part is Tet10, and a `step_path` of more than one solid or more than one part is `not_implemented`, the former once the STEP is read and before any run is written: ADR-0068).
+- `order`: `"linear"` (Tet4, default) or `"quadratic"` (Tet10; with `mesher: inhouse`, a `step_path` or `parts`, of one solid or part or several, is Tet10: ADR-0068, ADR-0070).
 - `boolean_tolerance_mm`: optional number > 0, finite; the tolerance of the boolean fragment that bonds the import's solids. Absent, `IMPORT_BOOLEAN` (1 um). It is part of the run id. With `mesher: inhouse` it is `invalid_request` (Gmsh's fragment tolerance; the in-house mesher takes none).
-- `mesher`: optional, `gmsh` (default) or `inhouse` (`rumi_mesh_inhouse::mesh_step`, one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`; or `rumi_mesh_inhouse::mesh_parts_run` for `parts`, Tet4, or Tet10 from `parts` of one part). Any other value is `invalid_request`. `thermal_steady` takes `inhouse`, and its upstream is the in-house mesh run; `inspect` reads Gmsh and in-house mesh runs; `structural_static` reads a thermal run whose mesh run is Gmsh or in-house (`rumi_structural::run_static_on_mesh`, as `run_static_on_mesh_opts`, for the latter). The loads by face, `heat_source`, `pressure` and `gravity` are taken on either mesher.
+- `mesher`: optional, `gmsh` (default) or `inhouse` (`rumi_mesh_inhouse::mesh_step`, one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`; or `rumi_mesh_inhouse::mesh_parts_run` for `parts`, Tet4 or Tet10). Any other value is `invalid_request`. `thermal_steady` takes `inhouse`, and its upstream is the in-house mesh run; `inspect` reads Gmsh and in-house mesh runs; `structural_static` reads a thermal run whose mesh run is Gmsh or in-house (`rumi_structural::run_static_on_mesh`, as `run_static_on_mesh_opts`, for the latter). The loads by face, `heat_source`, `pressure` and `gravity` are taken on either mesher.
 
 `parts` (roadmap row `own-meshers`; spec E4-18; approved 2026-12-08). Additive: a request without `parts` parses,
 runs and hashes as before.
@@ -100,8 +102,8 @@ runs and hashes as before.
   `<name>:<face>` (spec E4-18's table). A parameter no part can have, a tag that repeats another face's of the
   part or another part's, or an empty or `brep:` tag is `invalid_request` naming the part; a sphere cap of 45 degrees or more is
   `not_implemented`. No field or kind name is an optics word (rumi knows no optics).
-- `order: quadratic` with `mesher: inhouse` and `parts` of one part is Tet10 (ADR-0064); with more than one
-  part, or with a `step_path`, it is `not_implemented`. A tet the curved boundary folds is `invalid_mesh` (mesh finer).
+- `order: quadratic` with `mesher: inhouse` and `parts` is Tet10 (ADR-0064), of several parts too (ADR-0070). A tet
+  the curved boundary folds is `invalid_mesh` (mesh finer).
 - The run (tool `inhouse`) holds `parts.json` (every parameter, defaults written) in place of `input.step`;
   the same parameters give the same run id. `thermal_steady` takes `parts` in its nested `mesh`.
 
@@ -126,7 +128,7 @@ empty one, parses, runs and hashes as before.
     or `solid`), one face matched by two entries, and a matched face bonded over its whole area are `unknown_face`.
   - The run holds `surfaces.json` (the entries sorted by tag, every field written) beside `input.step` and
     `params.json`; it is part of the run id only when `faces` is not empty. `thermal_steady` takes `faces` in its
-    nested `mesh`. `order: quadratic` with a `step_path` of one solid is Tet10 (ADR-0068), of more than one `not_implemented`.
+    nested `mesh`. `order: quadratic` with a `step_path` is Tet10 (ADR-0068), of more than one solid too (ADR-0070).
 
 `inspect`:
 - `mesh_run_id`: 64-hex id of a gmsh or inhouse mesh run under the runs root.

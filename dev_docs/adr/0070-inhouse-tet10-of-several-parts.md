@@ -1,0 +1,1 @@
+../../agent_docs/adr/0070-inhouse-tet10-of-several-parts.md

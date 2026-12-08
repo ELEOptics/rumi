@@ -380,14 +380,16 @@ fn a_tet_its_curved_edge_folds_is_refused() {
 }
 
 /// Given a spacer and a retainer (two rings, the retainer on the spacer's end); when `mesh_parts_run` runs them
-/// as Tet10, and when `promote` is given both parts; then `Error::NotImplemented` naming more than one part, and
-/// the runs root is not created: a mid-edge node on a curved edge where two parts meet is not yet put on it
-/// (ADR-0064), so no such mesh is made rather than one with straight nodes there.
-/// oracle: spec E4-18 and ADR-0064 (Tet10 of one part only; more is `NotImplemented`)
+/// as Tet10; then a run whose mesh passes every mesh check with ten nodes a tet, every mid-edge node of a boundary
+/// triangle is on the closed form of its face within `ON_SURFACE_MM` (bores r = 9, outsides r = 12, free ends
+/// z = 0 and 5 mm; the ends that meet are bonded, so no boundary triangle carries their tags), and `promote` given
+/// the Tet4 mesh of both parts makes the same mesh: a Tet10 of more than one part is offered (ADR-0070).
+/// oracle: closed forms `x^2 + y^2 = r^2` of a cylinder about `z` and `z = c` of a plane; property `rumi-validate`
+/// checkers; spec E4-18 and ADR-0064, ADR-0070
 #[test]
-fn a_quadratic_mesh_of_two_parts_is_not_implemented() {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("a_quadratic_mesh_of_two_parts_is_not_implemented");
+fn a_quadratic_mesh_of_two_parts_is_tet10() {
+    let root =
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("a_quadratic_mesh_of_two_parts_is_tet10");
     let _ = std::fs::remove_dir_all(&root);
     let ring = |name: &str, z: f64| Ring {
         name: name.into(),
@@ -407,23 +409,42 @@ fn a_quadratic_mesh_of_two_parts_is_not_implemented() {
         PartSpec::Spacer(ring("spacer", 0.0)),
         PartSpec::Retainer(ring("retainer", 2.5)),
     ];
-    let not_implemented = |r: Result<VolumeMesh, Error>, what: &str| match r {
-        Err(Error::NotImplemented { what: text }) => {
-            assert!(text.contains("more than one part"), "{what}: {text}");
-        }
-        other => panic!(
-            "{what}: expected NotImplemented, got {:?}",
-            other.map(|m| m.nodes.len())
-        ),
-    };
-    not_implemented(
-        mesh_parts_run(&specs, mm(1.0), Order::Quadratic, &root).map(|(_, m)| m),
-        "mesh_parts_run",
+    let (run, m) =
+        mesh_parts_run(&specs, mm(1.0), Order::Quadratic, &root).expect("Tet10 of two parts");
+    assert!(run.dir.join("mesh.vtk").exists());
+    let report = m.validate();
+    assert!(
+        report.is_pass() && Check::ALL.iter().all(|c| report.ran().contains(c)),
+        "{report}"
     );
-    assert!(!root.exists(), "a refused request made {}", root.display());
+    assert_eq!(m.tet_mids.len(), m.tets.len());
+    let off = |tag: &str, q: [f64; 3]| {
+        let r = (q[0] * q[0] + q[1] * q[1]).sqrt();
+        match tag {
+            "spacer:inner" | "retainer:inner" => (r - 9.0).abs(),
+            "spacer:outer" | "retainer:outer" => (r - 12.0).abs(),
+            "spacer:end0" => q[2].abs(),
+            "retainer:end1" => (q[2] - 5.0).abs(),
+            other => panic!("unexpected boundary face {other}"),
+        }
+    };
+    let mut worst = 0.0_f64;
+    for (tag, mids) in &m.boundary_mids {
+        for &id in mids.iter().flatten() {
+            worst = worst.max(off(tag, xyz(m.nodes[id])));
+        }
+    }
+    println!(
+        "spacer and retainer Tet10 1 mm: {} nodes, {} tets, worst boundary mid-edge node {worst:e} mm off its face",
+        m.nodes.len(),
+        m.tets.len()
+    );
+    assert!(worst <= ON_SURFACE_MM, "{worst} mm");
     let parts: Vec<Part> = specs
         .iter()
         .map(|s| s.build(BrepChecks).expect("each ring builds"))
         .collect();
-    not_implemented(promote(&VolumeMesh::default(), &parts), "promote");
+    let linear = mesh_parts(&parts, mm(1.0)).expect("the Tet4 mesh");
+    let promoted = promote(&linear, &parts).expect("promote takes both parts");
+    assert!(promoted == m, "promote and the run differ");
 }
