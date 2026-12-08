@@ -351,16 +351,42 @@ fn a_tagged_step_lens_promotes_to_tet10() {
 }
 
 /// Given `two_slab.step` (two solids) meshed at 5 mm with the glass top named; when `promote_solids` promotes it;
-/// then `Error::NotImplemented`: a Tet10 of more than one solid is not made (ADR-0064), as of more than one part.
+/// then a Tet10 mesh that passes every mesh check, its corner nodes and tets the Tet4 mesh's, each mid-edge node at
+/// its edge's midpoint within `COINCIDENT` (every face of the two slabs is planar): a Tet10 of more than one solid is
+/// made, as of more than one part (ADR-0070).
+/// oracle: closed-form the midpoint of a straight edge; property `rumi-validate` checkers
 #[test]
-fn a_tet10_of_two_solids_is_not_implemented() {
+fn a_tet10_of_two_solids_is_tet10() {
     let model = read(&fixture("two_slab"));
     let queries = [plane("glass:top", 50.0)];
     let tet4 = mesh_solids_with_faces(&model, &spec(5.0), &queries).expect("Tet4");
-    match promote_solids(&tet4, &model, &queries) {
-        Err(Error::NotImplemented { .. }) => {}
-        other => panic!("expected not implemented, got {other:?}"),
+    let m = promote_solids(&tet4, &model, &queries).expect("Tet10 of two solids");
+    let report = m.validate();
+    assert!(
+        report.is_pass() && Check::ALL.iter().all(|c| report.ran().contains(c)),
+        "{report}"
+    );
+    assert_eq!(m.tets, tet4.tets);
+    assert!(m.nodes[..tet4.nodes.len()] == tet4.nodes[..]);
+    assert_eq!(m.tet_mids.len(), m.tets.len());
+    let mut worst = 0.0_f64;
+    for (t, mids) in m.tets.iter().zip(&m.tet_mids) {
+        for ((i, j), id) in [(0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3)]
+            .iter()
+            .zip(mids)
+        {
+            let (a, b, q) = (xyz(m.nodes[t[*i]]), xyz(m.nodes[t[*j]]), xyz(m.nodes[*id]));
+            let d = (0..3)
+                .map(|k| ((a[k] + b[k]) / 2.0 - q[k]).powi(2))
+                .sum::<f64>()
+                .sqrt();
+            worst = worst.max(d);
+        }
     }
+    assert!(
+        worst <= rumi_core::tolerance::COINCIDENT.length().value(),
+        "{worst} mm"
+    );
 }
 
 /// Given `two_slab.step`, whose slabs touch over the whole of the metal's top and the glass's bottom (z = 30 mm);

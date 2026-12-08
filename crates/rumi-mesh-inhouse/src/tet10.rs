@@ -47,11 +47,6 @@ const QUADRATURE_POINTS: [[f64; 4]; 9] = [
     [0.5, 1.0 / 6.0, 1.0 / 6.0, 1.0 / 6.0],
 ];
 
-/// Why the public calls make no Tet10 of several parts (ADR-0064, "One part only"): the mid-edge rule across parts
-/// is built ([`promote_bonded`]) and tested in this crate, and offering it is the user's decision, since the tests
-/// that hold this refusal are immutable.
-pub(crate) const MORE_THAN_ONE: &str = "rumi_mesh_inhouse: a Tet10 mesh of more than one part (not offered yet; ADR-0064, \"One part only\")";
-
 type V = [f64; 3];
 
 fn failed(detail: String) -> Error {
@@ -320,30 +315,20 @@ fn det_jacobian(x: &[V; 10], l: [f64; 4]) -> f64 {
 /// nodes are on; inside a curved face, the face's (`rumi_brep::query::closest_point`).
 ///
 /// # Errors
-/// `Error::NotImplemented` for more than one part (the reason in its text). `Error::Failed` with `what` `"tet10"`:
+/// `Error::Failed` with `what` `"tet10"`:
 /// `mesh` is Tet10 already; a boundary tag names no face of `parts`; or a
 /// tet's Jacobian determinant is not above zero at a quadrature point once its mid-edge nodes are on the
 /// boundary (the detail names the tet: mesh finer, the boundary curves more than the element is thick).
 /// Nothing is straightened to pass.
 pub fn promote(mesh: &VolumeMesh, parts: &[Part]) -> Result<VolumeMesh, Error> {
     let breps: Vec<&Brep> = parts.iter().map(|p| &p.brep).collect();
-    promote_breps(mesh, &breps)
+    promote_bonded(mesh, &breps)
 }
 
 /// [`promote`] on B-reps whose faces carry the mesh's boundary tags (parts, or a STEP's solids tagged by
-/// `crate::faces::tag_copies`). More than one is `Error::NotImplemented` ([`MORE_THAN_ONE`]), for solids as for parts.
-pub(crate) fn promote_breps(mesh: &VolumeMesh, parts: &[&Brep]) -> Result<VolumeMesh, Error> {
-    if parts.len() > 1 {
-        return Err(Error::NotImplemented {
-            what: MORE_THAN_ONE,
-        });
-    }
-    promote_bonded(mesh, parts)
-}
-
-/// [`promote_breps`] for any number of B-reps: the Tet10 of a bonded mesh of several parts (ADR-0064). An edge where
-/// two parts meet carries a tag of each, and its mid-edge node goes on the curved B-rep edge of either part that
-/// both its end nodes lie on. Not offered by the public calls yet ([`MORE_THAN_ONE`]).
+/// `crate::faces::tag_copies`), any number of them: the Tet10 of a bonded mesh of several parts too (ADR-0064,
+/// ADR-0070). An edge where two parts meet carries a tag of each, and its mid-edge node goes on the curved B-rep edge
+/// of either part that both its end nodes lie on.
 pub(crate) fn promote_bonded(mesh: &VolumeMesh, parts: &[&Brep]) -> Result<VolumeMesh, Error> {
     if !mesh.tet_mids.is_empty() || !mesh.boundary_mids.is_empty() {
         return Err(failed("the mesh has mid-edge nodes already".into()));

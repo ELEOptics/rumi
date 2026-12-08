@@ -70,8 +70,9 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   `solve_elastic_bonded(mesh, material, loads, extra, bonds, fixed, &ElasticOptions)` and
   `reactions_with(mesh, material, loads, extra, u)` (row `loads-by-face`): forces given at nodes (N) and a body
   force uniform in each tet (N/m³, one per tet, added to the nodal `Loads::body_force`: `V/4 · b` per corner of
-  a Tet4, the degree-3 rule on a Tet10; a hex or wedge takes none). Each list is empty or complete
-  (`SourceLength` otherwise). `solve_elastic_bonded` is the one elastic solve that takes every input (the
+  a Tet4, the degree-3 rule on a Tet10). Each list is empty or complete (`SourceLength` otherwise); a
+  non-empty `tet_body_force` on a mesh with hexes or wedges is `Error::NotImplemented`, since those cells
+  would take none of it. `solve_elastic_bonded` is the one elastic solve that takes every input (the
   extra loads, the bonds below and the Hex8 formulation); `solve_elastic` and `solve_elastic_with` are it
   with no extra load and no bond, `reactions` is `reactions_with` with no extra load. `Loads` and
   `ElasticOptions` gained no field, because both are built by struct literal where a solve is called (main's
@@ -207,11 +208,10 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   `_general` function), conductivity tensors (`solve_conduction_general*`), joints (`solve_conduction_joined`
   with a joint, `joint_heat_flow`), bonds (`solve_elastic_bonded` with a bond), the mass matrix and modes
   (`inertia_force*`, `solve_modes*`), pressure faces (`pressure_load`), reactions (`reactions*`) and
-  `stress_at_nodes` are built on tets: on a mesh with hexes or wedges each returns `Error::NotImplemented`
+  `stress_at_nodes`, and a non-empty `ExtraLoads::tet_body_force`, are built on tets: on a mesh with hexes or wedges each returns `Error::NotImplemented`
   naming itself, before any other check (`tests/hex_wedge_merge.rs`). What works there by construction: the
   scalar-k conduction with convective and flux triangles, and the isotropic solve with `ExtraLoads::nodal_force`
-  under either Hex8 formulation (`tet_body_force` is per tet; hexes and wedges take only the nodal
-  `Loads::body_force`).
+  under either Hex8 formulation (a body force on hexes and wedges goes through the nodal `Loads::body_force`).
 - Element kernels (`tet4`, `tet10`, `hex8`, `wedge6`, `elastic`'s B and D) and matrices are crate-private; the scalar mass
   kernels `scalar_tet4` and `scalar_tet10` are the ones row AS's capacity matrix will take.
 

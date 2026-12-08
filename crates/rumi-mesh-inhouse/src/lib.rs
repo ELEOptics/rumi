@@ -10,7 +10,6 @@ mod tet10;
 mod tolerances;
 
 pub use run::{open_mesh, read_run};
-use tet10::MORE_THAN_ONE;
 pub use tet10::promote;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -392,11 +391,10 @@ pub fn mesh_solids_with_faces(
 /// rules (ADR-0064), each boundary tag's faces found on a copy of the solids where every face carries its mesh tag:
 /// the query's, or the generated `brep:<i>` (one solid) or `brep:<k>:<i>` (several) written onto the face.
 ///
-/// One solid only, as [`promote`] takes one part (ADR-0064).
+/// Any number of solids, bonded, as [`promote`] takes any number of parts (ADR-0064, ADR-0070).
 ///
 /// # Errors
-/// [`faces::match_faces`]'; `Error::NotImplemented` for more than one solid (not offered yet, as for parts:
-/// ADR-0064, "One part only"); [`promote`]'s `"tet10"`.
+/// [`faces::match_faces`]'; [`promote`]'s `"tet10"`.
 pub fn promote_solids(
     mesh: &VolumeMesh,
     model: &StepModel,
@@ -410,7 +408,7 @@ pub fn promote_solids(
     };
     let tagged = faces::tag_copies(&solids, &matched, true);
     let breps: Vec<&Brep> = tagged.iter().collect();
-    tet10::promote_breps(mesh, &breps)
+    tet10::promote_bonded(mesh, &breps)
 }
 
 /// Meshes named solids: one alone, or several bonded ([`mesh_solids`]); the name is the region.
@@ -489,14 +487,14 @@ pub fn mesh_step_with_faces(
 }
 
 /// [`mesh_step_with_faces`] in `order` (ADR-0068): `Order::Linear` is that run, with its id; `Order::Quadratic`
-/// promotes the Tet4 mesh of a STEP of one solid to Tet10 ([`promote_solids`], then the mesh checks), and its
+/// promotes the Tet4 mesh of a STEP to Tet10 ([`promote_solids`], then the mesh checks; ADR-0070 for more than one
+/// solid), and its
 /// `params.json` also holds `"order": "quadratic"`, so it is a run of its own. A Tet10 run's `tags.json` also
 /// holds `tet_mids` and `boundary_mids`.
 ///
 /// # Errors
-/// [`mesh_step_with_faces`]'; with `Order::Quadratic`, a STEP of more than one solid is `Error::NotImplemented`
-/// once the STEP is read, before the runs root is touched; then [`promote_solids`]' and the mesh checks'
-/// (`"invalid mesh"`).
+/// [`mesh_step_with_faces`]'; with `Order::Quadratic`, [`promote_solids`]' and the mesh checks' (`"invalid
+/// mesh"`).
 pub fn mesh_step_ordered(
     step: &Path,
     spec: &Spec,
@@ -530,11 +528,6 @@ pub fn mesh_step_ordered(
                 detail: format!("{}: {e}", step.display()),
             }
         })?;
-    if order == Order::Quadratic && model.solids.len() > 1 {
-        return Err(Error::NotImplemented {
-            what: MORE_THAN_ONE,
-        });
-    }
     let mut params = serde_json::json!({
         "max_edge_mm": spec.max_edge.value(),
         "import_tolerance_mm": spec.import_tolerance.value(),
@@ -699,11 +692,11 @@ fn parts_json(specs: &[PartSpec]) -> String {
 /// `order`, into a run under `runs_root` (tool `inhouse`), or reuses the complete run of the same arguments
 /// (`run.hit`). The run keeps `parts.json` (the parameters, every field written), `params.json`, `tags.json`
 /// and `mesh.vtk`; the parameters are the request, so no file is read (ADR-0010, ADR-0063). A Tet10 run's
-/// `tags.json` also holds `tet_mids` and `boundary_mids`. `Order::Quadratic` takes one part (ADR-0064).
+/// `tags.json` also holds `tet_mids` and `boundary_mids`. `Order::Quadratic` takes any number of parts (ADR-0064,
+/// ADR-0070).
 ///
 /// # Errors
-/// `Order::Quadratic` with more than one part is `Error::NotImplemented`, before anything is built. A part that
-/// does not build is its [`rumi_parts::PartError`] as `Error::Failed` with `what` `"parts"` (its
+/// A part that does not build is its [`rumi_parts::PartError`] as `Error::Failed` with `what` `"parts"` (its
 /// parameters, or a face tag another part also gives), `"part build"` (the builder refused) or
 /// `Error::NotImplemented`, before the runs root is touched; then [`mesh_parts`]'s, [`promote`]'s, and
 /// `"io"`.
@@ -713,11 +706,6 @@ pub fn mesh_parts_run(
     order: Order,
     runs_root: &Path,
 ) -> Result<(Run, VolumeMesh), Error> {
-    if order == Order::Quadratic && specs.len() > 1 {
-        return Err(Error::NotImplemented {
-            what: MORE_THAN_ONE,
-        });
-    }
     let parts = specs
         .iter()
         .map(|s| s.build(BrepChecks).map_err(Error::from))

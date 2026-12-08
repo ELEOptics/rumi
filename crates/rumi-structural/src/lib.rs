@@ -346,7 +346,9 @@ fn mesh_run_of(thermal: &Run) -> Result<RunId, Error> {
 
 /// [`run_static_with`] on a mesh the caller has opened by its mesher: `mesh` is the mesh of
 /// `thermal_run`'s one upstream mesh run (the caller's contract; it is not compared). Every run,
-/// refusal and file is [`run_static_with`]'s, which calls this after it opens the mesh.
+/// refusal and file is [`run_static_with`]'s, which calls this after it opens the mesh. Every static run
+/// on a mesh with hexes or wedges (plan 2980, ADR-0058) is `Error::NotImplemented` naming row AX, before any
+/// run is opened: their stress is not built yet.
 pub fn run_static_on_mesh(
     mesh: &VolumeMesh,
     thermal_run: &RunId,
@@ -795,6 +797,15 @@ fn static_run(
         nodal_stress,
     } = input;
     let json_err = |e: serde_json::Error| failed("json", e.to_string());
+
+    // Stress on hexes and wedges is row AX's (`rumi_fem::element_stress` refuses them), and the per-tet
+    // gravity load has no hex or wedge entries: refuse before any run is opened or solved, as
+    // `rumi_thermal`'s fixed selection refuses quad faces.
+    if !mesh.hexes.is_empty() || !mesh.wedges.is_empty() {
+        return Err(Error::NotImplemented {
+            what: "static run on a mesh with hexes or wedges (plan 2980, row AX: stress on hexes and wedges)",
+        });
+    }
 
     let thermal = open_thermal(runs_root, thermal_run)?;
     let mesh_run = mesh_run_of(&thermal)?;
@@ -1314,6 +1325,67 @@ mod tests {
             (4, Axis::X, zero),
         ];
         assert_eq!(got, want);
+    }
+
+    #[test]
+    fn static_run_refuses_hexes_and_wedges() {
+        // oracle: property, ADR-0058 and row AX: a mesh with a hex (or a wedge) is refused with
+        // `NotImplemented` naming row AX before any run is opened or solved, since its stress is not built;
+        // the thermal run named does not exist, so a refusal that came later would be a different error.
+        use rumi_core::{Cte, Ratio};
+        let p = |x, y, z| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        let hex = VolumeMesh {
+            nodes: vec![
+                p(0.0, 0.0, 0.0),
+                p(1.0, 0.0, 0.0),
+                p(1.0, 1.0, 0.0),
+                p(0.0, 1.0, 0.0),
+                p(0.0, 0.0, 1.0),
+                p(1.0, 0.0, 1.0),
+                p(1.0, 1.0, 1.0),
+                p(0.0, 1.0, 1.0),
+            ],
+            hexes: vec![[0, 1, 2, 3, 4, 5, 6, 7]],
+            regions: vec!["metal".into()],
+            ..Default::default()
+        };
+        let wedge = VolumeMesh {
+            nodes: hex.nodes[..6].to_vec(),
+            hexes: Vec::new(),
+            wedges: vec![[0, 1, 2, 3, 4, 5]],
+            ..hex.clone()
+        };
+        let materials = BTreeMap::from([(
+            "metal".to_string(),
+            ElasticMaterial {
+                e: Stress::new(70e9),
+                nu: Ratio::new(0.3),
+                alpha: Cte::new(23e-6),
+            },
+        )]);
+        let input = StaticInput {
+            t_ref: Temperature::new(293.15),
+            materials: &materials,
+            body_force: [BodyForce::new(0.0); 3],
+            rollers: &[],
+            mounts: &[],
+            nodal_stress: false,
+        };
+        let thermal: RunId = serde_json::from_str("\"no-such-run\"").unwrap();
+        // Never created: the refusal comes before the runs root is touched.
+        let runs_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/tmp/rumi-structural-no-runs");
+        for mesh in [hex, wedge] {
+            let r = run_static_on_mesh(&mesh, &thermal, &input, &runs_root);
+            assert!(
+                matches!(r, Err(Error::NotImplemented { what }) if what.contains("AX")),
+                "{r:?}"
+            );
+        }
     }
 
     #[test]

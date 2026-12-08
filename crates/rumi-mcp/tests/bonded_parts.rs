@@ -149,3 +149,47 @@ fn the_triplet_from_parameters_meshes_and_runs_thermal() {
         faces.len()
     );
 }
+
+/// Given the triplet from parameters as a `mesh` request (`parts`, 1 mm, `mesher: inhouse`, `order: quadratic`); when
+/// `call` meshes it; then a Tet10 run of the four regions that passes every mesh check (the Jacobian check of
+/// `promote` passed first), with ten nodes a tet and the boundary's Tri6 mid-edge nodes, and its corner mesh is the
+/// Tet4 bond's (R6's 15 degrees): a Tet10 of more than one part is offered through `mesh` (ADR-0070).
+/// oracle: property `rumi-validate` checkers and R6's 15 degrees; spec E4-18 (regions and tags)
+#[test]
+fn the_triplet_from_parameters_meshes_as_tet10() {
+    let root = runs("the_triplet_from_parameters_meshes_as_tet10");
+    let mesh = serde_json::json!({
+        "parts": triplet(), "size_mm": 1.0, "mesher": "inhouse", "order": "quadratic"
+    });
+    let out = call("mesh", &mesh.to_string(), &root).expect("mesh call");
+    assert_eq!(
+        out.result["regions"],
+        serde_json::json!(["barrel", "lens1", "lens2", "lens3"])
+    );
+    let m = rumi_mesh_inhouse::open_mesh(&root.join(&out.run_id)).expect("the run opens");
+    assert!(!m.tets.is_empty());
+    assert_eq!(m.tet_mids.len(), m.tets.len(), "one mid-edge set per tet");
+    assert!(
+        !m.boundary_mids.is_empty(),
+        "Tri6 mid-edge nodes on the boundary"
+    );
+    let report = m.validate();
+    assert!(
+        report.is_pass()
+            && rumi_validate::Check::ALL
+                .iter()
+                .all(|c| report.ran().contains(c)),
+        "{report}"
+    );
+    let min = report
+        .min_dihedral()
+        .expect("a dihedral range")
+        .radians()
+        .to_degrees();
+    assert!(min > R6_MIN_DIHEDRAL_DEG, "minimum dihedral {min} degrees");
+    println!(
+        "triplet from parameters Tet10 1 mm through `mesh`: {} nodes, {} tets, minimum corner dihedral {min:.2} degrees",
+        m.nodes.len(),
+        m.tets.len()
+    );
+}

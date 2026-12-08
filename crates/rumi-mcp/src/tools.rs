@@ -568,7 +568,7 @@ pub(crate) struct MeshRequest {
     parts: Option<Vec<PartDto>>,
     /// Element size at most, in mm (> 0).
     size_mm: f64,
-    /// `linear` (Tet4, default) or `quadratic` (Tet10; `gmsh`, or `inhouse` with `parts`; `inhouse` with a `step_path` is `not_implemented`).
+    /// `linear` (Tet4, default) or `quadratic` (Tet10; `gmsh`, or `inhouse` with `parts` or a `step_path`, one or several parts or solids).
     #[serde(default)]
     order: OrderDto,
     /// `gmsh` only (`inhouse` refuses it). Tolerance of the boolean fragment that bonds the import's solids, in mm (> 0, finite); absent, `rumi-core::tolerance::IMPORT_BOOLEAN` (1 um). Raise it for a dirty export whose parts do not quite touch.
@@ -1208,7 +1208,7 @@ fn inhouse_mesh(
                 max_edge: spec.size,
                 import_tolerance: spec.boolean_tolerance,
             };
-            // Tet10 of a STEP of one solid; more than one is `not_implemented` (ADR-0068).
+            // Tet10 of a STEP of one solid or several (ADR-0068, ADR-0070).
             rumi_mesh_inhouse::mesh_step_ordered(step, &inhouse, faces, order, runs_root)
                 .map_err(|e| inhouse_mesh_error(&e))
         }

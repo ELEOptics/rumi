@@ -49,9 +49,8 @@ One or several solids per model. Several solids become one bonded mesh (below).
   (`rumi_brep::query::closest_point`). A tet whose Jacobian determinant is not positive at one of the nine points
   `rumi-fem` integrates a Tet10 at is `Error::Failed { what: "tet10", .. }` naming it: nothing is straightened.
   An edge where two bonded parts meet carries a tag of each, and its node goes on the curved B-rep edge of either
-  part that both its end nodes lie on (crate-private `promote_bonded`, tested on lens 1 on its barrel seat and a
-  retainer on a spacer). One part only is offered: more than one is `Error::NotImplemented`, a refusal immutable
-  tests hold, so lifting it is the user's decision (ADR-0064, "One part only").
+  part that both its end nodes lie on (`promote_bonded`, tested on lens 1 on its barrel seat, a retainer on a
+  spacer and the triplet). Any number of parts (ADR-0070).
 - `mesh_parts_run(&[PartSpec], max_edge, Order, runs_root) -> Result<(Run, VolumeMesh), rumi_core::Error>`: builds the
   parts (`BrepChecks`; a refused parameter is `Failed { what: "parts", .. }` before the runs root is touched, a part the builder
   refused `Failed { what: "part build", .. }`),
@@ -83,14 +82,13 @@ One or several solids per model. Several solids become one bonded mesh (below).
   order they are given in is not part of the run). `mesh_step` is it with no query, with the run id it always had.
 - `promote_solids(&VolumeMesh, &StepModel, &[FaceQuery]) -> Result<VolumeMesh, Error>`: `promote` for a Tet4 mesh of a
   STEP's solids made with the same queries: the faces are found on copies of the solids where every face carries its
-  mesh tag (the query's, or the generated one written onto it). One solid only: more than one is
-  `Error::NotImplemented`, as for parts (not offered yet, ADR-0064). The `mesh` tool's `order: quadratic` with
+  mesh tag (the query's, or the generated one written onto it). Any number of solids, as of parts (ADR-0070).
+  The `mesh` tool's `order: quadratic` with
   `mesher: inhouse` and a `step_path` runs it through `mesh_step_ordered` (ADR-0068).
 - `mesh_step_ordered(step, &Spec, &[FaceQuery], Order, runs_root) -> Result<(Run, VolumeMesh), Error>`:
   `mesh_step_with_faces` (which calls it with `Order::Linear`, same run and id) in an order; `Order::Quadratic`
-  promotes the Tet4 mesh of a STEP of one solid (`promote_solids`, then the mesh checks) and adds
-  `"order": "quadratic"` to `params.json`; a STEP of more than one solid is `Error::NotImplemented` once read,
-  before the runs root is touched (ADR-0068).
+  promotes the Tet4 mesh of a STEP (`promote_solids`, then the mesh checks) and adds `"order": "quadratic"` to
+  `params.json` (ADR-0068; more than one solid, ADR-0070).
 - `read_run(run_dir) -> Result<VolumeMesh, rumi_core::Error>`: `mesh.vtk` (`rumi_mesh::vtk::read_vtk`) with the
   regions and boundary of `tags.json`, unvalidated (for `inspect`, which validates itself). A missing file is
   `Error::Failed { what: "io", .. }` naming the path (a missing `tags.json`: a run from before it was written, mesh
@@ -134,7 +132,7 @@ for the whole triplet (its barrel and three lenses, `opt:0` to `opt:5`; 1 mm, fr
 bonded area against the overlap's.
 
 `--lib bonded_parts -- --nocapture` prints, for lens 1 on its barrel seat and a retainer on a spacer promoted to
-Tet10 as one bonded mesh (crate-private `promote_bonded`), the edges where the parts meet, how many left their
+Tet10 as one bonded mesh (`promote_bonded`), the edges where the parts meet, how many left their
 midpoint, and the worst distance of a mid-edge node from its faces' closed forms and from equidistance;
 `--lib the_triplet_from_parameters -- --nocapture` the same for the whole triplet.
 
