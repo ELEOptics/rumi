@@ -6,6 +6,8 @@
   parts, decisions interview on PR #3039): step 8's rule for an edge
   with two or more tags (the parts it spans decide which curved edges are candidates, ADR-0064); `promote` of more
   than one part (ADR-0070, accepted by the user).
+- Amended 2026-12-08 with branch `engines/seam-free-parts`: the step row AI unblocked, as this spec said (step 4:
+  a one-face cylinder is built seam-free on row AI's B-rep, plan #2664; steps 2 and 4 reworded, nothing else).
 - Source: Piegl and Tiller, The NURBS Book, 2nd ed., section 7.3 (a circle as a rational quadratic curve);
   Zienkiewicz, Taylor and Zhu, The Finite Element Method: Its Basis and Fundamentals, 7th ed., ch. 6 (the
   quadratic tetrahedron and its Jacobian); Keast 1986, rules 2 and 3 (the points `rumi-fem` integrates a Tet10
@@ -91,12 +93,15 @@ calls optical is a tag the caller gives (`opt:<n>`), which the crate never forma
 1. Profile. Each part is a closed chain in the `(r, z)` half-plane: planes (`z` constant), cylinders (`r`
    constant) and sphere caps. Each corner of the chain is a circle about the axis.
 2. Circles. A circle is `n` edges, each a rational quadratic arc of four quarter spans at most (Piegl and
-   Tiller, 7.3). `n` is 1 for a seam cylinder and 4 for a disc's rim.
+   Tiller, 7.3). `n` is 1 for a full-turn cylinder and 4 for a disc's rim.
 3. Planes. The surface is `Surface::plane`; an edge's pcurve is the exact affine image of its arc.
-4. Cylinders. `Surface::cylinder` about the part's axis. One face has a seam edge and four trims (as
-   `rumi-validate`'s `unit_cylinder`); a quarter has four edges and no seam. Pcurves are lifted
-   (`Curve2D::new_lifted`), as the STEP reader's. When row AI's seam-free reader lands, this step is rebuilt
-   on it.
+4. Cylinders. `Surface::cylinder` about the part's axis. One face is a full-turn face with no seam edge, as
+   the STEP reader gives it (row AI, plan #2664; `CONVENTIONS.md`, Frames and orientation): its surface spans
+   the angle's whole period and its two loops are its rims, each one closed edge, the lower rim the outer loop
+   (turning `+1` in angle on an outward face, `-1` on a bore, which is reversed) and the upper rim the inner loop
+   turning the other way. A quarter has four edges and no seam. Pcurves are lifted (`Curve2D::new_lifted`), as
+   the STEP reader's. (Built with a seam edge and four trims, as `rumi-validate`'s `unit_cylinder`, until
+   2026-12-08: the amendment above.)
 5. Sphere caps. `Surface::sphere` with its own axis along the part's `x`, so that the poles are off the cap:
    one loop, the rim circle, as a lifted pcurve; no pole, no seam. At 45 degrees or more: `NotImplemented`.
 6. Solid. One shell of genus 0 (a disc, a capped disc) or 1 (a barrel, a ring), one solid, through
