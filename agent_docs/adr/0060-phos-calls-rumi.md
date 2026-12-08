@@ -1,7 +1,7 @@
-# ADR-0060: Phos runs the STOP chain: it calls rumi and hands the field export to phos-core
+# ADR-0060: Phos and phos-core call rumi directly; Phos runs the STOP chain
 
-Status: proposed
-Date: 2026-12-07
+Status: accepted (2026-12-08, by the user, with the revision that phos-core calls rumi directly too)
+Date: 2026-12-07; revised 2026-12-08
 
 Roadmap row `mirror-under-load` (R12), from the user's interview of 2026-12-07 (`roadmap-history.md`, Row notes,
 `### STOP for Phos`). Supersedes ADR-0014 in part: "the STOP pipeline" is no longer phos-core's. Meets ADR-0017's
@@ -20,21 +20,32 @@ own weight and a gradient, needs the boundary fixed before Phos builds its worke
 
 ## Decision
 
-Phos runs the chain: it calls rumi, takes the run's `export.json`, and hands that file to phos-core. phos-core
-reads the export by face tag and links no rumi crate; rumi links no ELEO crate and knows no optics (ADR-0014,
-unchanged). The export (ADR-0018, `version` 1) is the one contract between the three repositories.
+Phos and phos-core both call rumi directly: each may link rumi's crates and call their functions (or run the
+`rumi` binary), with the request types of spec E8-01, at a pinned git revision. Phos runs the STOP chain for its
+user: it calls rumi's tools in order, keeps the job and its record, and gives phos-core the runs it needs.
+phos-core calls rumi itself where its own work needs it (for example re-running a load case inside an optical
+evaluation, or reading a run's export by its id); it does not have to go through Phos. rumi links no ELEO crate
+and knows no optics (ADR-0014, unchanged). Whoever calls, the fields cross by the export (ADR-0018, `version`
+1): it is the one versioned contract for results; the request types and the crates' public functions are the
+contract for calls (a breaking change to either is a Core change with a follow-up in the repository that uses
+it).
+
+The user's interview of 2026-12-07 first had phos-core read only the export, linking no rumi crate; on
+2026-12-08 the user decided that phos and phos-core both call rumi directly ("that's what should be happening").
 
 ```mermaid
 flowchart LR
-  P[Phos: project, load case, job] -- requests --> R[rumi: mesh, thermal, structural]
+  P[Phos: project, load case, job] -- requests --> R[rumi: mesh, thermal, structural, modal]
   R -- "run ids, export.json" --> P
-  P -- export.json --> C[phos-core: fit, figure, wavefront]
+  C[phos-core: fit, figure, wavefront] -- requests --> R
+  R -- "run ids, export.json" --> C
+  P -- "run ids, prescription" --> C
   C -- optical results --> P
 ```
 
-What Phos passes, one request per tool, in the order mesh, thermal, structural (the request types of
+What a caller (Phos, or phos-core) passes, one request per tool, in the order mesh, thermal, structural (the request types of
 `agent_docs/specs/E8-01-mcp-tools.md`; the same JSON through the `rumi` command line, the MCP servers, or the
-crates' functions, which Phos pins by git revision):
+crates' functions, which each caller pins by git revision):
 
 | Phos passes | As | Today | Later rows |
 | -- | -- | -- | -- |
@@ -44,7 +55,7 @@ crates' functions, which Phos pins by git revision):
 | the load case | temperatures, a body force, mounts by face name or point (ADR-0019) | fixed temperatures on plane faces, one body force, `Mount::Face` and `Mount::Point` | loads on any named face, gravity per region (`loads-by-face`) |
 | where runs live | a runs root | a directory Phos owns | the same |
 
-What Phos gets back:
+What a caller gets back:
 
 - a run id per tool call, the hash of the request and its upstream runs (ADR-0010): the same request gives the
   same id and, within one build of rumi, is reused, never rewritten (a run another build wrote is computed
@@ -58,14 +69,18 @@ What Phos gets back:
   killed call leaves nothing under a run id, so Phos's worker may stop a job at any time.
 
 rumi's side of a job is a synchronous function call that reads its request and its upstream runs and writes
-one run directory. How Phos hosts it (a child process that links the crates, or the `rumi` binary) is Phos's
+one run directory. How each caller hosts it (linking the crates, or the `rumi` binary) is that repository's
 decision, in its own ADR; rumi keeps both ways working, and a breaking change to either is a Core change with
-a Phos follow-up.
+a follow-up in each repository that uses it. Two callers may share a runs root: a run id is the hash of its
+inputs, so the same request from Phos and from phos-core names one run, computed once.
 
 ## Alternatives
 
-- phos-core calls rumi (ADR-0014 as written): the optical engine links a mesher and two solvers, every
-  phos-core build and test pays for them, and Phos's job, progress and run record wrap a call two layers down.
+- Only Phos calls rumi and phos-core reads the export alone (this ADR as first proposed on 2026-12-07): it keeps
+  the meshers and solvers out of phos-core's build, but phos-core could not run or re-run a load case inside its
+  own evaluation and every such need would go through Phos. Rejected by the user on 2026-12-08.
+- Only phos-core calls rumi (ADR-0014 as written): Phos's job, progress and run record would wrap a call two
+  layers down.
 - rumi calls phos-core, or returns optical quantities (Zernike terms, a line of sight): rumi would know
   optics and the two engines would depend on each other, the reason for ADR-0014.
 - Phos reads rumi's internal files (`nodal.json`, `stress.json`) directly: every such file becomes a second
@@ -77,19 +92,19 @@ a Phos follow-up.
   tools and reads its runs. What holds: the dependency runs one way and rumi links no ELEO crate; rumi knows
   no optics and its output ends at fields; phos-core owns everything optical (fits of optical surfaces, dn/dT,
   perturbations, evaluation). ADR-0014's Status line says so.
-- For STOP, phos-core links no rumi crate: it reads the export. Whether phos-core later uses rumi's geometry
-  crates (`rumi-core` through `rumi-step`: STEP, B-rep, NURBS; the roadmap's OQ-1) is not decided here:
-  ADR-0014 still allows it, and phos-core names no rumi crate today.
-- rumi has two consumers of different kinds: Phos calls its tools and links its crates; phos-core reads its
-  export. A breaking change to a request type or to the
-  export needs a follow-up in the repository that uses it; the export's form is the directing session's to
-  change (roadmap, Decision rights), and an additive key needs no version.
+- phos-core may link rumi's crates (the tools' crates and, as ADR-0014 already allows, the geometry crates
+  `rumi-core` through `rumi-step`; the roadmap's OQ-1), and pays for the meshers and solvers in its build when it
+  does. The dependency still runs one way: rumi links neither.
+- rumi has two direct callers: Phos and phos-core both call its tools or link its crates and read its exports.
+  A breaking change to a request type, a public function either uses, or the export needs a follow-up in each
+  repository that uses it; the export's form is the directing session's to change (roadmap, Decision rights),
+  and an additive key needs no version.
 - rumi's fixtures become shared: `fixtures/mirror/` holds the geometry, the requests and a recorded export of
   the first run, which phos-core's reader and Phos's chain test read at a pinned revision.
 - The roadmap's OQ-9 (fold rumi into phos-core) kill criterion is read on breaking changes to the export only.
 - Gmsh stays a development tool and an oracle: a shipped Phos meshes with rumi's own meshers
   (`own-meshers`, `step-faces`), and this ADR's "today" column is not what ships.
-- Revisit when Phos needs rumi on another machine (a remote worker: the runs root and the STEP path are then
+- Revisit when Phos or phos-core needs rumi on another machine (a remote worker: the runs root and the STEP path are then
   not shared files), or when a third consumer reads the export.
 
 [#2664]: https://github.com/ELEOptics/rumi/issues/2664

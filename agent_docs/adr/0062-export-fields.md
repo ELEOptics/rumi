@@ -1,11 +1,11 @@
 # ADR-0062: The field export carries stress and the fields inside each region, on request
 
-Status: proposed
+Status: accepted (2026-12-08, by the user)
 Date: 2026-12-07
 
 Roadmap row `export-fields` (R13, and R15's peak stress; backlog E7-10). Extends ADR-0018 additively:
-`version` stays 1. Builds on ADR-0010 (provenance), ADR-0024 (Tet10), ADR-0060 (Phos calls rumi, phos-core
-reads the export). Numbered 0062 because 0057 to 0059 are taken by plans in flight and 0061 by the row
+`version` stays 1. Builds on ADR-0010 (provenance), ADR-0024 (Tet10), ADR-0060 (Phos and phos-core call rumi
+directly; the export carries the fields). Numbered 0062 because 0057 to 0059 are taken by plans in flight and 0061 by the row
 `kinematic`.
 
 ## Context
