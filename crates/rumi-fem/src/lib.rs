@@ -15,6 +15,7 @@ mod elastic;
 mod general;
 mod mass;
 mod material;
+mod modal;
 mod pressure;
 mod stress;
 mod tet10;
@@ -39,6 +40,7 @@ pub use material::{
     ConductivityTensor, EngineeringConstants, Expansion, ExpansionCurve, GeneralMaterial,
     MaterialFrame,
 };
+pub use modal::{Modes, solve_modes};
 pub use pressure::{PressureFace, pressure_load};
 pub use stress::{NodalStress, nodal_stress, principal_stresses, von_mises};
 
@@ -132,6 +134,12 @@ pub enum Error {
         /// The table's last temperature.
         max: Temperature,
     },
+    /// A modal solve ([`solve_modes`]) was asked for no mode or for more modes than the model has free
+    /// displacement components, or its iteration did not converge (ADR-0066).
+    Modes {
+        /// What was wrong, with the numbers.
+        detail: String,
+    },
     /// The free system is not symmetric positive definite: a connected part of the mesh is not held (no
     /// fixed temperature and no convective face, or displacement components that leave a rigid-body
     /// motion free), a free node is in no tet, or a tet is degenerate.
@@ -163,6 +171,7 @@ impl std::fmt::Display for Error {
                  on boundary triangles (`VolumeMesh::boundary`)"
             ),
             Error::Material { detail } => write!(f, "not a material: {detail}"),
+            Error::Modes { detail } => write!(f, "modes: {detail}"),
             Error::OutsideCurve {
                 temperature,
                 node,

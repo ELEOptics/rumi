@@ -58,3 +58,57 @@ pub const H1_ORDER_MIN: f64 = 0.9;
 /// mass, or a lost factor in the Tet10 rule, moves a moment of inertia by 1e-3 or more, and a mm/m slip
 /// moves a mass by 1e9. Set before the first run (roadmap row `modal`).
 pub const MASS_REL: f64 = 1e-10;
+
+/// Error of a free bar's axial frequency against `(n / 2L) √(E/ρ)`, relative (`tests/modes.rs`). The
+/// closed form is exact for ν = 0; what remains is the mesh: a quadratic element of side h carries a
+/// wave of wavenumber k with a relative frequency error of order `(k h)⁴ / 1440` in one dimension
+/// (consistent mass, from above), which for the 5 mm cells of the 40 mm bar is 1.6e-5 for the first
+/// axial mode (k h = 0.39) and 2.6e-4 for the second (k h = 0.79). 1e-3 leaves a factor of four for the
+/// tetrahedra's own constant and is far below a wrong mass or stiffness: a lumped mass moves the second
+/// mode by 1e-2, a mm/m slip by 3e4. Set before the first run (roadmap row `modal`).
+pub const AXIAL_FREQUENCY_REL: f64 = 1e-3;
+
+/// Error of the cantilever's first bending pair against Euler–Bernoulli, relative (`tests/modes.rs`):
+/// a 10 × 10 × 200 mm bar, slenderness 20. The beam theory leaves out shear and rotary inertia, which
+/// lower the frequency by about `½ (β r)² (1 + E / (κ G))` (Timoshenko's correction for a pinned beam,
+/// used as the size of the cantilever's): with `β = 1.8751 / L`, `r² = h² / 12`, `κ = 5/6` and ν = 0.3
+/// that is 1.5e-3. The clamp's restraint of the Poisson contraction and the Tet10 mesh (two cells
+/// across, forty along) each add a few 1e-4 the other way. 5e-3 is three times the correction; a wrong
+/// density or modulus moves the frequency by its square root, 5e-2 for 10%. Set before the first run.
+pub const CANTILEVER_F1_REL: f64 = 5e-3;
+
+/// As `CANTILEVER_F1_REL` for the second bending pair, `β = 4.6941 / L`: the same correction is 9.5e-3.
+/// 2e-2 is twice that.
+pub const CANTILEVER_F2_REL: f64 = 2e-2;
+
+/// Error of the effective mass a cantilever's bending pair carries, as a fraction of the bar's mass,
+/// against Euler–Bernoulli's `4 σ_n² / (β_n L)²` (0.6131, 0.1883) (`tests/modes.rs`). The shares move
+/// with the shape, which shear changes by the order of the frequency corrections above (1.5e-3 and
+/// 9.5e-3 of the share, so under 2e-3 of the mass), and the mass at the clamped nodes does not take
+/// part (a quarter cell of forty, where the shape is zero to second order). 1e-2 of the mass is five
+/// times that; a participation taken without the mass matrix (a plain sum of the shape) is off by
+/// tens of percent.
+pub const CANTILEVER_MASS_REL: f64 = 1e-2;
+
+/// How far `φ_iᵀ M φ_j` may be from `δ_ij` (a modal mass of 1 kg), absolute and dimensionless
+/// (`tests/modes.rs`). The Rayleigh–Ritz step makes the block M-orthonormal to the round-off of a
+/// dense Cholesky and eigen-solve of a few tens of vectors, about 1e-13, and the test's own product
+/// through `inertia_force` adds as much. 1e-9 is four decades above that; modes that are not
+/// orthogonalised overlap by 1e-2 or more.
+pub const MODE_M_ORTHO_REL: f64 = 1e-9;
+
+/// How far `φ_iᵀ K φ_j` may be from `λ_i δ_ij`, relative to the larger of `λ_i`, `λ_j` and the first
+/// elastic eigenvalue (`tests/modes.rs`). An off-diagonal entry is `φ_iᵀ (K φ_j − λ_j M φ_j)`, bounded
+/// by the solve's residual tolerance (`rumi_core::tolerance::MODAL_RESIDUAL`, 1e-6) times a small factor
+/// from the norms; the Ritz vectors diagonalise the projected stiffness to round-off, so the measured
+/// values are far smaller. 1e-5 is a decade above the bound; shapes of the wrong eigenvalue are off by
+/// order one.
+pub const MODE_K_ORTHO_REL: f64 = 1e-5;
+
+/// The least likeness (the cosine of the angle between nodal vectors, dimensionless) a computed mode
+/// must have to the closed-form axial shape `(0, 0, cos(n π z / L))` to be taken as the free bar's n-th
+/// axial mode (`tests/modes.rs`). An axial mode alone matches to 0.999 or better (its mesh error is in
+/// the fourth order); on the test's Kuhn mesh, which is not symmetric across the bar, the first axial
+/// mode sits 0.3% above the second bending pair and takes about 1.5% of its motion from it, a likeness
+/// near 0.99. 0.9 admits that and no bending or torsion mode, whose likeness is under 0.6.
+pub const AXIAL_SHAPE_MIN: f64 = 0.9;
