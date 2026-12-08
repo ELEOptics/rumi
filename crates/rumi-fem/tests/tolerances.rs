@@ -75,7 +75,8 @@ pub const JOINT_BONDED_K: f64 = 1e-4;
 /// `interface-layers`), at S = 2 and ν = 0.499. Set before the first run, from three parts: the formula's own
 /// approximation, whose `1 +` (the unconstrained part, 1/9 of E_a at S = 2) is the term it does not derive (the
 /// `2 S²` is the thin-layer pressure solution), so of order 10 %; the form of the compressibility correction
-/// (`1 / K` here; a `4 / (3K)` form would move E_a' by 1.6 % at this ν); and the discretisation, mild Tet10
+/// (`1 / K` here; a `4 / (3K)` form would move E_a' by 1.7 % at this ν, from 8.5389e6 to 8.3955e6 Pa); and
+/// the discretisation, mild Tet10
 /// locking at K / E = 167, which the test reports at two sizes. 0.10 holds the first and leaves the others to
 /// the refinement; a stiffness missing the shape factor (E alone) is off by 88 %, one without the
 /// compressibility correction by 5 %, which this does not resolve.
