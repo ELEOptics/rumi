@@ -127,3 +127,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-08 headless: loads constant in time; time-varying loads are a Non-goal (R8 names none) (row: Choose, add or reorder rows).
 - 2026-12-08 headless: no ADR for the time-series export; the spec decides it as an addition to ADR-0018 (row: The form of the field export, an addition or a break).
 - 2026-12-08 headless: the plan critic (Fable) answered with a usage limit until 3pm America/Phoenix; draft published and escalated, not approved uncritiqued (skill /plan, Headless).
+- 2026-12-08 #3051 (user): retry
