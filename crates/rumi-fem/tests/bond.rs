@@ -391,6 +391,27 @@ fn gent_lindley_helper_against_hand_values() {
     assert!(rel(by_nu.k_s.value(), by_k.k_s.value()) <= STRESS_REL);
 }
 
+#[test]
+fn an_infinite_bulk_modulus_is_the_incompressible_layer() {
+    // K = ∞ is ν = 0.5: E_a = 9 E, k_n = 3.6e9 Pa/m, G = E / 3, k_s = 1.3333e8 Pa/m (the hand values above).
+    let (a, t) = (Length::new(10.0), Length::new(2.5));
+    let e = Stress::new(1e6);
+    let rel = |got: f64, want: f64| (got - want).abs() / want;
+    let layer = BondLayer::disc(
+        e,
+        Compressibility::Bulk(Stress::new(f64::INFINITY)),
+        a,
+        t,
+        Cte::new(1e-4),
+    );
+    assert!(layer.check().is_ok(), "{layer:?}");
+    assert!(rel(layer.k_n.value(), 3.6e9) <= STRESS_REL, "{layer:?}");
+    assert!(
+        rel(layer.k_s.value(), 1e6 / 3.0 / 2.5e-3) <= STRESS_REL,
+        "{layer:?}"
+    );
+}
+
 /// `fixtures/bond/bond_disc.step`: radius 10 mm, thickness 2.5 mm, S = 2.
 const DISC_A_MM: f64 = 10.0;
 const DISC_T_MM: f64 = 2.5;

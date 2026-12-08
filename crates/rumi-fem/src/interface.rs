@@ -65,7 +65,7 @@ impl BondLayer {
     /// The layer of a disc of radius `radius` and thickness `thickness` of an elastomer of Young's modulus
     /// `e` and compressibility `bulk`, bonded on both flat faces, with expansion `alpha`:
     /// `k_n = E_a' / t` and `k_s = G / t` ([`apparent_modulus`]; `G = E / (2 (1 + ν))`, ν from K as
-    /// `(3K − E) / (6K)` when K is given).
+    /// `½ − E / (6K)` when K is given, so an infinite K is the incompressible ν = ½).
     pub fn disc(
         e: Stress,
         bulk: Compressibility,
@@ -75,7 +75,8 @@ impl BondLayer {
     ) -> BondLayer {
         let nu = match bulk {
             Compressibility::Poisson(nu) => nu.value(),
-            Compressibility::Bulk(k) => (3.0 * k.value() - e.value()) / (6.0 * k.value()),
+            // (3K − E) / (6K) written as ½ − E / (6K), so an infinite K is ν = ½, not ∞ / ∞.
+            Compressibility::Bulk(k) => 0.5 - e.value() / (6.0 * k.value()),
         };
         let t = thickness.m();
         let g = e.value() / (2.0 * (1.0 + nu));
