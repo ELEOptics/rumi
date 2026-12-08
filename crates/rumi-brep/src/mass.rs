@@ -1426,11 +1426,9 @@ mod tests {
         // Base at z0 = 0: the fixture's frame origin is at z0 and its heights run over [z0, z0 + h] from it.
         let (b, s) = cylinder_solid([1., -1.], 5., 0., 12.);
         let faces = b.shell(b.solid(s).shells[0]).faces.clone();
-        let wall = faces
-            .iter()
-            .copied()
-            .find(|f| (face_area(&b, *f).unwrap().value() - 2. * PI * 5. * 12.).abs() < 1.0)
-            .expect("the wall");
+        // The fixture builds the wall first, then the two caps (`cylinder_solid_at`); its wall is a NURBS patch
+        // (`cylinder_patch`) with no analytic tag, so it is picked by that order, not by an area compare.
+        let wall = faces[0];
         let (lo, hi) = crate::query::face_bbox(&b, wall).unwrap();
         assert!(
             close(lo, [-4., -6., 0.]) && close(hi, [6., 4., 12.]),
