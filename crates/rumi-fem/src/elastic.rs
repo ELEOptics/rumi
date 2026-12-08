@@ -266,15 +266,7 @@ pub fn solve_elastic_with(
     extra: &ExtraLoads<'_>,
     fixed: &[(usize, Axis, Length)],
 ) -> Result<Vec<[Length; 3]>, Error> {
-    if material.len() != mesh.tets.len() {
-        return Err(Error::SourceLength {
-            len: material.len(),
-            nodes: mesh.tets.len(),
-        });
-    }
-    solve_system(mesh, loads, extra, fixed, |xyz, e| {
-        element_system(mesh, xyz, e, &material[e], loads, extra.body(e))
-    })
+    solve_elastic_bonded(mesh, material, loads, extra, &[], fixed)
 }
 
 /// [`solve_elastic_with`] with bonds (roadmap row `interface-layers`, ADR-0067): across each [`Bond`]'s
@@ -303,7 +295,7 @@ pub fn solve_elastic_bonded(
             nodes: mesh.tets.len(),
         });
     }
-    solve_system_layered(
+    solve_system(
         mesh,
         loads,
         extra,
@@ -325,7 +317,7 @@ pub fn reactions_bonded(
     bonds: &[Bond<'_>],
     u: &[[Length; 3]],
 ) -> Result<Vec<[Force; 3]>, Error> {
-    residual_layered(
+    residual(
         mesh,
         material.len(),
         loads,
@@ -339,20 +331,9 @@ pub fn reactions_bonded(
 /// Assembles and solves `K u = f` from each tet's [`ElementSystem`], which `system(xyz, e)` gives for tet
 /// `e` with `xyz` the node coordinates in m ([`nodes_m`]): the part of [`solve_elastic_with`] that does
 /// not know the material, shared with the general material's solve (ADR-0065). The caller has checked
-/// that there is one material per tet; the other input checks are here.
+/// that there is one material per tet; the other input checks are here. The element systems `layers(xyz)`
+/// gives (an interface layer's, ADR-0067) are assembled after the tets'.
 pub(crate) fn solve_system(
-    mesh: &VolumeMesh,
-    loads: &Loads<'_>,
-    extra: &ExtraLoads<'_>,
-    fixed: &[(usize, Axis, Length)],
-    system: impl Fn(&[Xyz], usize) -> Result<ElementSystem, Error>,
-) -> Result<Vec<[Length; 3]>, Error> {
-    solve_system_layered(mesh, loads, extra, fixed, |_| Ok(Vec::new()), system)
-}
-
-/// [`solve_system`] with the element systems `layers(xyz)` gives (an interface layer's, ADR-0067) assembled
-/// after the tets'; with none it is [`solve_system`], to the bit.
-pub(crate) fn solve_system_layered(
     mesh: &VolumeMesh,
     loads: &Loads<'_>,
     extra: &ExtraLoads<'_>,
@@ -532,29 +513,15 @@ pub fn reactions_with(
     extra: &ExtraLoads<'_>,
     u: &[[Length; 3]],
 ) -> Result<Vec<[Force; 3]>, Error> {
-    residual(mesh, material.len(), loads, extra, u, |xyz, e| {
-        element_system(mesh, xyz, e, &material[e], loads, extra.body(e))
-    })
+    reactions_bonded(mesh, material, loads, extra, &[], u)
 }
 
 /// `K u − f` from each tet's [`ElementSystem`] (`system(xyz, e)`, as [`solve_system`] takes it): the part
 /// of [`reactions_with`] that does not know the material, shared with the general material's
 /// (ADR-0065). `materials` is how many materials the caller was given; one per tet is checked here, in
-/// the order [`reactions_with`] always checked its inputs.
+/// the order [`reactions_with`] always checked its inputs. The element systems `layers(xyz)` gives (ADR-0067)
+/// are multiplied back after the tets'.
 pub(crate) fn residual(
-    mesh: &VolumeMesh,
-    materials: usize,
-    loads: &Loads<'_>,
-    extra: &ExtraLoads<'_>,
-    u: &[[Length; 3]],
-    system: impl Fn(&[Xyz], usize) -> Result<ElementSystem, Error>,
-) -> Result<Vec<[Force; 3]>, Error> {
-    residual_layered(mesh, materials, loads, extra, u, |_| Ok(Vec::new()), system)
-}
-
-/// [`residual`] with the element systems `layers(xyz)` gives (ADR-0067) multiplied back after the tets';
-/// with none it is [`residual`], to the bit.
-pub(crate) fn residual_layered(
     mesh: &VolumeMesh,
     materials: usize,
     loads: &Loads<'_>,

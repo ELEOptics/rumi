@@ -48,17 +48,10 @@ pub struct Interface {
     pub a_mids: Vec<[usize; 3]>,
     /// Side b's mid-edge nodes per triangle (Tet10), parallel to `b_side`; empty on Tet4.
     pub b_mids: Vec<[usize; 3]>,
-    /// The node each copy copies: copy `first + i` is a copy of `copied[i]`, `first` being the node count
-    /// before the split ([`Interface::first`]). Ascending.
+    /// The id of the first copy: the node count of the mesh this interface was split from.
+    pub first: usize,
+    /// The node each copy copies: copy `first + i` is a copy of `copied[i]`. Ascending.
     pub copied: Vec<usize>,
-}
-
-impl Interface {
-    /// The id of the first copy in `split`, the mesh this interface was split into: the node count of the
-    /// mesh before the split.
-    pub fn first(&self, split: &VolumeMesh) -> usize {
-        split.nodes.len() - self.copied.len()
-    }
 }
 
 /// The mesh split along the interface between regions `a` and `b`, and the face pairs.
@@ -74,7 +67,9 @@ impl Interface {
 ///
 /// [`Error::Interface`] for a region the mesh does not have, `a` equal to `b`, two regions that share no
 /// triangle, an interface node that a tet of a third region also uses (three regions meeting on the
-/// interface's rim, ADR-0067), and `regions` or a non-empty `tet_mids` not one per tet.
+/// interface's rim, ADR-0067), two regions that also touch outside their shared triangles (a node they
+/// would still share after the copy, along an edge or at a point: the layer would be pinned there), and
+/// `regions` or a non-empty `tet_mids` not one per tet.
 pub fn split_interface(
     mesh: &VolumeMesh,
     a: &str,
@@ -191,6 +186,28 @@ pub fn split_interface(
             }
         }
     }
+    // `a` and `b` must now share no node: one they still share is where they touch outside the shared
+    // triangles (along an edge, at a point), and a layer would be pinned there.
+    let nodes_of = |e: usize| {
+        let mids = split.tet_mids.get(e).map_or(&[][..], |m| &m[..]);
+        split.tets[e].iter().chain(mids).copied()
+    };
+    let of_a: BTreeSet<usize> = (0..split.tets.len())
+        .filter(|&e| in_a(e))
+        .flat_map(nodes_of)
+        .collect();
+    let touching: BTreeSet<usize> = (0..split.tets.len())
+        .filter(|&e| in_b(e))
+        .flat_map(nodes_of)
+        .filter(|n| of_a.contains(n))
+        .collect();
+    if !touching.is_empty() {
+        let some: Vec<&usize> = touching.iter().take(5).collect();
+        return fail(format!(
+            "regions {a:?} and {b:?} also touch outside their shared triangles (along an edge or at a \
+             point), at nodes {some:?}: a layer would be pinned there (ADR-0067)"
+        ));
+    }
     for (tag, tris) in &mut split.boundary {
         let mut mids = split.boundary_mids.get_mut(tag);
         for (i, tri) in tris.iter_mut().enumerate() {
@@ -221,6 +238,7 @@ pub fn split_interface(
             b_side,
             a_mids,
             b_mids,
+            first,
             copied,
         },
     ))
@@ -258,20 +276,15 @@ pub struct SplitRecord {
     pub copied: Vec<usize>,
 }
 
-/// The records of `interfaces`, split in order from a mesh of `nodes` nodes ([`split_interfaces`]).
-pub fn split_records(nodes: usize, interfaces: &[Interface]) -> Vec<SplitRecord> {
-    let mut first = nodes;
+/// The records of `interfaces` ([`split_interfaces`]).
+pub fn split_records(interfaces: &[Interface]) -> Vec<SplitRecord> {
     interfaces
         .iter()
-        .map(|i| {
-            let record = SplitRecord {
-                a: i.a.clone(),
-                b: i.b.clone(),
-                first,
-                copied: i.copied.clone(),
-            };
-            first += i.copied.len();
-            record
+        .map(|i| SplitRecord {
+            a: i.a.clone(),
+            b: i.b.clone(),
+            first: i.first,
+            copied: i.copied.clone(),
         })
         .collect()
 }
@@ -290,7 +303,12 @@ mod tests {
     /// `n × n × 2` Kuhn cells of side 1 mm, region `a` for z < 1 and `b` above, boundary triangles tagged
     /// by box face (`x0` ... `z1`) and wound outward.
     pub(crate) fn two_layer_box(n: usize) -> VolumeMesh {
-        let nz = 2;
+        layered_box(n, 2)
+    }
+
+    /// `n × n × nz` Kuhn cells of side 1 mm, one region per layer of cells (`a`, `b`, `c`, ... from z = 0
+    /// up), boundary triangles tagged by box face (`x0` ... `z1`) and wound outward.
+    fn layered_box(n: usize, nz: usize) -> VolumeMesh {
         let node = |i: usize, j: usize, k: usize| (k * (n + 1) + j) * (n + 1) + i;
         let mut nodes = Vec::new();
         for k in 0..=nz {
@@ -330,7 +348,7 @@ mod tests {
                             tet.swap(2, 3);
                         }
                         tets.push(tet);
-                        regions.push(if k == 0 { "a" } else { "b" }.to_string());
+                        regions.push(char::from(b'a' + k as u8).to_string());
                     }
                 }
             }
@@ -412,7 +430,7 @@ mod tests {
 
     /// The split mesh with every copy replaced by the node it copies and the copies dropped.
     fn merged(split: &VolumeMesh, interface: &Interface) -> VolumeMesh {
-        let first = interface.first(split);
+        let first = interface.first;
         let back = |n: usize| {
             if n >= first {
                 interface.copied[n - first]
@@ -487,7 +505,7 @@ mod tests {
             assert!(u[0] * v[1] - u[1] * v[0] > 0.0, "{t:?} is not wound +z");
         }
         // Every tet still positive; a's tets use no copy, b's no interface original.
-        let first = iface.first(&split);
+        let first = iface.first;
         let originals: BTreeSet<usize> = iface.copied.iter().copied().collect();
         for (e, t) in split.tets.iter().enumerate() {
             let p = t.map(|n| split.nodes[n]);
@@ -549,7 +567,7 @@ mod tests {
             *r = "c".into();
         }
         let (split, interfaces) = split_interfaces(&mesh, &[["a", "c"]]).expect("one split");
-        let records = split_records(mesh.nodes.len(), &interfaces);
+        let records = split_records(&interfaces);
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].first, mesh.nodes.len());
         assert_eq!(
@@ -564,11 +582,47 @@ mod tests {
         }
         // Reversed order: the copies go to `a`.
         let (split, interfaces) = split_interfaces(&three, &[["b", "a"]]).expect("reversed");
-        let first = interfaces[0].first(&split);
+        let first = interfaces[0].first;
         for (e, t) in split.tets.iter().enumerate() {
             if split.regions[e] == "b" {
                 assert!(t.iter().all(|&n| n < first));
             }
+        }
+    }
+
+    #[test]
+    fn each_split_of_several_knows_its_first_copy() {
+        // a | b | c: split a|b, then b|c. The first split's copies start at the mesh's node count, the
+        // second's after them; each copy sits where the node it copies does.
+        let mesh = layered_box(2, 3);
+        let n = mesh.nodes.len();
+        let (split, interfaces) =
+            split_interfaces(&mesh, &[["a", "b"], ["b", "c"]]).expect("two splits");
+        assert_eq!(interfaces[0].first, n);
+        assert_eq!(interfaces[1].first, n + interfaces[0].copied.len());
+        assert_eq!(
+            interfaces[1].first + interfaces[1].copied.len(),
+            split.nodes.len()
+        );
+        for iface in &interfaces {
+            for (i, &c) in iface.copied.iter().enumerate() {
+                assert_eq!(split.nodes[iface.first + i], split.nodes[c]);
+            }
+            assert!(
+                iface
+                    .b_side
+                    .iter()
+                    .flatten()
+                    .all(|&m| (iface.first..iface.first + iface.copied.len()).contains(&m)),
+                "{}|{}: b's side is not its own copies",
+                iface.a,
+                iface.b
+            );
+        }
+        let records = split_records(&interfaces);
+        for (record, iface) in records.iter().zip(&interfaces) {
+            assert_eq!(record.first, iface.first);
+            assert_eq!(record.copied, iface.copied);
         }
     }
 
@@ -609,5 +663,51 @@ mod tests {
             ..Default::default()
         };
         refused(&apart, "a", "b", "share no triangle");
+    }
+
+    #[test]
+    fn refuses_regions_touching_along_an_edge() {
+        // Two regions that share a square and also touch along an edge elsewhere: `a` the cell at the
+        // origin, `b` the cell above it and the cell diagonal to it in the lower layer, which meets `a`'s
+        // cell along the vertical edge x = y = 1 mm. That edge's top node is on the square and is copied;
+        // its bottom node (1, 1, 0) is not, and a layer would be pinned there.
+        let boxed = layered_box(2, 2);
+        let cell = |t: &[usize; 4]| {
+            let c = |f: fn(&Point3) -> f64| {
+                (t.iter().map(|&n| f(&boxed.nodes[n])).sum::<f64>() / 4.0) as usize
+            };
+            [c(|p| p.x.value()), c(|p| p.y.value()), c(|p| p.z.value())]
+        };
+        let mut edge = VolumeMesh {
+            nodes: boxed.nodes.clone(),
+            ..Default::default()
+        };
+        for t in &boxed.tets {
+            let region = match cell(t) {
+                [0, 0, 0] => "a",
+                [0, 0, 1] | [1, 1, 0] => "b",
+                _ => continue,
+            };
+            edge.tets.push(*t);
+            edge.regions.push(region.into());
+        }
+        match split_interface(&edge, "a", "b") {
+            Err(Error::Interface { what }) => assert!(what.contains("also touch"), "{what}"),
+            other => panic!("want Error::Interface naming \"also touch\", got {other:?}"),
+        }
+        // Without the diagonal cell it splits.
+        let mut square = edge.clone();
+        let keep: Vec<bool> = square.tets.iter().map(|t| cell(t) != [1, 1, 0]).collect();
+        let mut i = 0;
+        square.tets.retain(|_| {
+            i += 1;
+            keep[i - 1]
+        });
+        let mut j = 0;
+        square.regions.retain(|_| {
+            j += 1;
+            keep[j - 1]
+        });
+        assert!(split_interface(&square, "a", "b").is_ok());
     }
 }

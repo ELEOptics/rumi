@@ -1617,7 +1617,7 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
 
 // Row interface-layers (ADR-0067): the `joints` of `thermal_steady` and the `bonds` of `structural_static`.
 
-/// A thin conducting joint between two regions: the heat flux across it is `h (T_b - T_a)`.
+/// A thin conducting joint between two regions: the heat flux across it from a to b is `h (T_a - T_b)`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "rmcp::schemars")]

@@ -333,7 +333,7 @@ empty, parses and names the run it named before this row.
 `thermal_steady` gains:
 - `joints`: array of `{"between": ["<a>", "<b>"], "h_w_per_m2_k": n}` (default `[]`): a thin conducting joint
   on the conformal interface of regions `a` and `b` (region names as `conductivity_w_per_m_k`'s), carrying the
-  flux `h (T_b − T_a)`. The core call is `run_steady_meshed_joined` (`mesher: gmsh`) or
+  flux `h (T_a − T_b)` from a to b. The core call is `run_steady_meshed_joined` (`mesher: gmsh`) or
   `run_steady_on_mesh_joined` (`mesher: inhouse`), which are the `_general` forms when there is none. The run
   gives region b its own copy of every interface node (ids after the mesh's own, in `nodal.json`,
   `result.vtk` and `export.json`) and writes `interfaces.json`: per joint `a`, `b`, `first`, `copied` (copy

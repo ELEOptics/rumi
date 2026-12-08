@@ -104,15 +104,7 @@ pub fn solve_conduction_loaded(
     convection: &[ConvectiveFace],
     flux: &[FluxFace],
 ) -> Result<Conduction, Error> {
-    let boundary = Boundary {
-        fixed,
-        convection,
-        flux,
-        joints: &[],
-    };
-    solve_elements(mesh, k.len(), source, &boundary, |e, x| {
-        tet4::conduction(x, k[e].value())
-    })
+    solve_conduction_joined(mesh, k, source, fixed, convection, flux, &[])
 }
 
 /// [`solve_conduction_loaded`] for a conductivity tensor per tet (ADR-0065): `k[t]` is tet `t`'s
@@ -136,25 +128,7 @@ pub fn solve_conduction_general(
     convection: &[ConvectiveFace],
     flux: &[FluxFace],
 ) -> Result<Conduction, Error> {
-    // Each distinct tensor (by address) checked and turned into the part's frame once.
-    let mut turned: BTreeMap<*const ConductivityTensor, [[f64; 3]; 3]> = BTreeMap::new();
-    for &tensor in k {
-        if let std::collections::btree_map::Entry::Vacant(slot) =
-            turned.entry(std::ptr::from_ref(tensor))
-        {
-            tensor.check()?;
-            slot.insert(tensor.in_part());
-        }
-    }
-    let boundary = Boundary {
-        fixed,
-        convection,
-        flux,
-        joints: &[],
-    };
-    solve_elements(mesh, k.len(), source, &boundary, |e, x| {
-        tet4::conduction_tensor(x, &turned[&std::ptr::from_ref(k[e])])
-    })
+    solve_conduction_general_joined(mesh, k, source, fixed, convection, flux, &[])
 }
 
 /// [`solve_conduction_loaded`] with joints (roadmap row `interface-layers`, ADR-0067): across each
@@ -203,6 +177,7 @@ pub fn solve_conduction_general_joined(
     flux: &[FluxFace],
     joints: &[Joint<'_>],
 ) -> Result<Conduction, Error> {
+    // Each distinct tensor (by address) checked and turned into the part's frame once.
     let mut turned: BTreeMap<*const ConductivityTensor, [[f64; 3]; 3]> = BTreeMap::new();
     for &tensor in k {
         if let std::collections::btree_map::Entry::Vacant(slot) =
@@ -229,7 +204,7 @@ struct Boundary<'a> {
     fixed: &'a BTreeMap<usize, Temperature>,
     convection: &'a [ConvectiveFace],
     flux: &'a [FluxFace],
-    /// Joints between the sides of split interfaces (ADR-0067); empty for every solve but the joined ones.
+    /// Joints between the sides of split interfaces (ADR-0067); empty for a solve without joints.
     joints: &'a [Joint<'a>],
 }
 

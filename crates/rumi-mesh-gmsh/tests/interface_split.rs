@@ -265,7 +265,7 @@ fn check(mesh: &VolumeMesh, a: &str, b: &str) {
         assert!(report.is_pass(), "region {r}: {:?}", report.violations());
     }
     // Merging back.
-    let first = iface.first(&split);
+    let first = iface.first;
     let back = |n: usize| {
         if n >= first {
             iface.copied[n - first]

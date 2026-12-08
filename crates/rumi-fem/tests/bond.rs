@@ -14,18 +14,21 @@
 mod blocks;
 mod tolerances;
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use rumi_core::{BodyForce, Cte, Force, Length, Ratio, StiffnessPerArea, Stress, Temperature};
 use rumi_fem::{
-    Bond, BondLayer, Compressibility, ElasticMaterial, ExtraLoads, Loads, apparent_modulus,
-    element_stress, reactions, reactions_bonded, solve_elastic, solve_elastic_bonded,
+    Bond, BondLayer, Compressibility, ElasticMaterial, ExtraLoads, GeneralMaterial, Loads,
+    apparent_modulus, element_stress, reactions, reactions_bonded, reactions_general,
+    reactions_general_bonded, solve_elastic, solve_elastic_bonded, solve_elastic_general,
+    solve_elastic_general_bonded,
 };
 use rumi_mesh::{Axis, VolumeMesh, split_interface};
 use rumi_mesh_gmsh::{ElementOrder, MeshSpec, mesh_step_spec};
 
 use blocks::{kuhn_box, promote_tet10};
-use tolerances::{BOND_SOLID_REL, DISPLACEMENT_REL, FORCE_REL, STRESS_REL};
+use tolerances::{BOND_SOLID_REL, DISPLACEMENT_REL, FORCE_REL, HAND_VALUE_REL, STRESS_REL};
 
 /// Two 10 × 10 × 5 mm blocks, `a` (z < 5 mm) under `b`, of 2 × 2 × 2 Kuhn cells; Tet10 when `quadratic`.
 fn two_blocks(quadratic: bool) -> VolumeMesh {
@@ -115,9 +118,22 @@ fn base_held(mesh: &VolumeMesh, all: bool) -> Vec<(usize, Axis, Length)> {
     fixed
 }
 
+/// The nodes `region`'s tets use in `mesh`, corners and mid-edge nodes: a node's side of a split interface.
+fn region_nodes(mesh: &VolumeMesh, region: &str) -> BTreeSet<usize> {
+    let mut nodes = BTreeSet::new();
+    for (e, t) in mesh.tets.iter().enumerate() {
+        if mesh.regions[e] == region {
+            nodes.extend(t);
+            nodes.extend(mesh.tet_mids.get(e).into_iter().flatten());
+        }
+    }
+    nodes
+}
+
 struct Solved {
     mesh: VolumeMesh,
-    first: usize,
+    /// The nodes of `b`'s tets: side b of the split interface.
+    b_nodes: BTreeSet<usize>,
     u: Vec<[Length; 3]>,
     reaction: Vec<[Force; 3]>,
     sigma: Vec<[Stress; 6]>,
@@ -155,10 +171,10 @@ fn solve(
     let reaction =
         reactions_bonded(&mesh, &material, &loads, &extra, &bonds, &u).expect("reactions");
     let sigma = element_stress(&mesh, &material, &loads, &u).expect("stress");
-    let first = iface.first(&mesh);
+    let b_nodes = region_nodes(&mesh, "b");
     Solved {
         mesh,
-        first,
+        b_nodes,
         u,
         reaction,
         sigma,
@@ -170,7 +186,7 @@ fn check_u(s: &Solved, scale: f64, want: impl Fn(usize, [f64; 3], bool) -> [f64;
     let mut worst: f64 = 0.0;
     for (n, p) in s.mesh.nodes.iter().enumerate() {
         let x = [p.x.m(), p.y.m(), p.z.m()];
-        let on_b = n >= s.first || x[2] > 0.005;
+        let on_b = s.b_nodes.contains(&n);
         let w = want(n, x, on_b);
         for (c, (got, want)) in s.u[n].iter().zip(w).enumerate() {
             let err = (got.m() - want).abs() / scale;
@@ -327,6 +343,18 @@ fn no_bond_is_the_elastic_solve_to_the_bit() {
         )
         .expect("r")
     );
+    // And the general material's pair (review: the old entry points are their twins with no layer).
+    let general = GeneralMaterial::isotropic(material[0]);
+    let per_tet = vec![&general; mesh.tets.len()];
+    let extra = ExtraLoads::default();
+    let plain = solve_elastic_general(&mesh, &per_tet, &loads, &extra, &fixed).expect("general");
+    let bonded = solve_elastic_general_bonded(&mesh, &per_tet, &loads, &extra, &[], &fixed)
+        .expect("general bonded, no bond");
+    assert_eq!(plain, bonded);
+    assert_eq!(
+        reactions_general(&mesh, &per_tet, &loads, &extra, &plain).expect("r"),
+        reactions_general_bonded(&mesh, &per_tet, &loads, &extra, &[], &plain).expect("r")
+    );
 }
 
 #[test]
@@ -349,10 +377,10 @@ fn gent_lindley_helper_against_hand_values() {
             1.0 / (1.0 / 9e6 + 1.0 / 2e9)
         ) <= STRESS_REL
     );
-    assert!(rel(apparent_modulus(e, bulk, a, t).value(), 8.959_681_4e6) <= 1e-8);
+    assert!(rel(apparent_modulus(e, bulk, a, t).value(), 8.959_681_4e6) <= HAND_VALUE_REL);
     // ν = 0.499: K = E / (3 · 0.002) = 1.6667e8 Pa, E_a' = 1 / (1/9e6 + 6e-9) = 8.538899e6 Pa.
     let nu = Compressibility::Poisson(Ratio::new(0.499));
-    assert!(rel(apparent_modulus(e, nu, a, t).value(), 8.538_899e6) <= 1e-6);
+    assert!(rel(apparent_modulus(e, nu, a, t).value(), 8.538_899e6) <= HAND_VALUE_REL);
     // The same material as its K gives the same layer.
     let k = Compressibility::Bulk(Stress::new(1e6 / (3.0 * (1.0 - 2.0 * 0.499))));
     let (by_nu, by_k) = (
@@ -361,6 +389,27 @@ fn gent_lindley_helper_against_hand_values() {
     );
     assert!(rel(by_nu.k_n.value(), by_k.k_n.value()) <= STRESS_REL);
     assert!(rel(by_nu.k_s.value(), by_k.k_s.value()) <= STRESS_REL);
+}
+
+#[test]
+fn an_infinite_bulk_modulus_is_the_incompressible_layer() {
+    // K = ∞ is ν = 0.5: E_a = 9 E, k_n = 3.6e9 Pa/m, G = E / 3, k_s = 1.3333e8 Pa/m (the hand values above).
+    let (a, t) = (Length::new(10.0), Length::new(2.5));
+    let e = Stress::new(1e6);
+    let rel = |got: f64, want: f64| (got - want).abs() / want;
+    let layer = BondLayer::disc(
+        e,
+        Compressibility::Bulk(Stress::new(f64::INFINITY)),
+        a,
+        t,
+        Cte::new(1e-4),
+    );
+    assert!(layer.check().is_ok(), "{layer:?}");
+    assert!(rel(layer.k_n.value(), 3.6e9) <= STRESS_REL, "{layer:?}");
+    assert!(
+        rel(layer.k_s.value(), 1e6 / 3.0 / 2.5e-3) <= STRESS_REL,
+        "{layer:?}"
+    );
 }
 
 /// `fixtures/bond/bond_disc.step`: radius 10 mm, thickness 2.5 mm, S = 2.

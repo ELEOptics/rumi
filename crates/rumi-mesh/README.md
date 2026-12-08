@@ -68,8 +68,11 @@ IO and the mesh checkers are E4-02.
   `b`'s tets own, use the copies; every other id, tet order, region and tag is unchanged. `Interface` holds the
   node-matched pairs: `a_side[i]` wound counter-clockwise seen from b (right-hand normal from a to b),
   `b_side[i]` its copies node for node, `a_mids`, `b_mids` (Tet10, edges 0-1, 1-2, 2-0; empty on Tet4) and
-  `copied` (copy `first + i` copies `copied[i]`, `Interface::first`). `Error::Interface` for an unknown region,
-  `a == b`, regions that share no triangle, or a third region's tet on an interface node. The split mesh has
+  `first`, the id of its first copy (the node count it was split from), and `copied` (copy `first + i` copies
+  `copied[i]`). `Error::Interface` for an unknown region,
+  `a == b`, regions that share no triangle, a third region's tet on an interface node, or regions that also
+  touch outside their shared triangles (a node they would still share after the copy, along an edge or at a
+  point, where a layer would be pinned). The split mesh has
   coincident nodes, so it passes the checkers region by region, not whole.
 - `write_export_modal(mesh, run, upstream, &ModalFields) -> String` (roadmap row `modal`, ADR-0066):
   `export.json` version 1 with the top-level `modes` (per mode `frequency_Hz`, `participation`,
@@ -81,7 +84,7 @@ IO and the mesh checkers are E4-02.
 
 - `split_interfaces(mesh, pairs: &[[&str; 2]]) -> Result<(VolumeMesh, Vec<Interface>), Error>` (row
   `interface-layers`): `split_interface` for each pair in turn, each on the mesh the one before left, so the
-  copies of a later split come after an earlier one's. `split_records(nodes, &interfaces) -> Vec<SplitRecord>`:
+  copies of a later split come after an earlier one's. `split_records(&interfaces) -> Vec<SplitRecord>`:
   what a run writes of each split (`a`, `b`, `first`, `copied`; serde), and what a later run checks its own split
   against.
 ## Test

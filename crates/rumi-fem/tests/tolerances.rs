@@ -75,7 +75,8 @@ pub const JOINT_BONDED_K: f64 = 1e-4;
 /// `interface-layers`), at S = 2 and ν = 0.499. Set before the first run, from three parts: the formula's own
 /// approximation, whose `1 +` (the unconstrained part, 1/9 of E_a at S = 2) is the term it does not derive (the
 /// `2 S²` is the thin-layer pressure solution), so of order 10 %; the form of the compressibility correction
-/// (`1 / K` here; a `4 / (3K)` form would move E_a' by 1.6 % at this ν); and the discretisation, mild Tet10
+/// (`1 / K` here; a `4 / (3K)` form would move E_a' by 1.7 % at this ν, from 8.5389e6 to 8.3955e6 Pa); and
+/// the discretisation, mild Tet10
 /// locking at K / E = 167, which the test reports at two sizes. 0.10 holds the first and leaves the others to
 /// the refinement; a stiffness missing the shape factor (E alone) is off by 88 %, one without the
 /// compressibility correction by 5 %, which this does not resolve.
@@ -170,3 +171,19 @@ pub const SHAKE_QUADRATURE_REL: f64 = 1e-6;
 /// mass matrix, or a tip value of the wrong normalisation, is off by tens of percent. Set before the
 /// first run (roadmap row `modal`).
 pub const CANTILEVER_TIP_REL: f64 = 1e-2;
+
+/// Relative error allowed against a hand value written out to a few significant digits (`tests/bond.rs`'s
+/// Gent and Lindley helper, row `interface-layers`). The coarsest such value there is written to 7 significant
+/// digits (8.538899e6), so its rounding is at most half a unit in the 7th digit: 5e-7 of a leading digit of 1,
+/// 6e-8 of its 8.5. The helper itself is a few divisions, round-off only (1e-15). 1e-6 holds the rounding of any
+/// value written to 7 digits or more; the wrong compressibility form (4 / (3K) for 1 / K) is off by 1.7e-2, a
+/// shape factor taken as a / t by a factor of 3.6.
+pub const HAND_VALUE_REL: f64 = 1e-6;
+
+/// Difference between a layer pair's matrices (a joint's conductance, a bond's stiffness and expansion load)
+/// computed with the pair listed one way and the other way round, relative to the largest entry
+/// (`src/interface.rs`'s unit test, row `interface-layers`). The same 6-point sum taken in another order and
+/// the normal from other tangents: each entry is a sum of six products of a few round-offs each, so under
+/// 1e-15 of the largest. 1e-12 sits clear of that; a normal taken from the triangle's winding instead of a's
+/// tet flips the expansion load, off by twice the largest load.
+pub const LAYER_MATRIX_REL: f64 = 1e-12;

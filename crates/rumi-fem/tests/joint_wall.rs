@@ -10,11 +10,14 @@
 
 mod tolerances;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use rumi_core::{Conductivity, HeatGeneration, HeatTransferCoeff, Length, Temperature};
-use rumi_fem::{Joint, joint_heat_flow, solve_conduction, solve_conduction_joined};
+use rumi_fem::{
+    ConductivityTensor, Joint, joint_heat_flow, solve_conduction, solve_conduction_general,
+    solve_conduction_general_joined, solve_conduction_joined, solve_conduction_loaded,
+};
 use rumi_mesh::{VolumeMesh, split_interface};
 use rumi_mesh_gmsh::{ElementOrder, MeshSpec, mesh_step_spec};
 
@@ -63,6 +66,18 @@ fn ends(mesh: &VolumeMesh) -> BTreeMap<usize, Temperature> {
     fixed
 }
 
+/// The nodes `region`'s tets use in `mesh`, corners and mid-edge nodes: a node's side of a split interface.
+fn region_nodes(mesh: &VolumeMesh, region: &str) -> BTreeSet<usize> {
+    let mut nodes = BTreeSet::new();
+    for (e, t) in mesh.tets.iter().enumerate() {
+        if mesh.regions[e] == region {
+            nodes.extend(t);
+            nodes.extend(mesh.tet_mids.get(e).into_iter().flatten());
+        }
+    }
+    nodes
+}
+
 fn wall_with_joint(order: ElementOrder) {
     let mesh = two_slab(order);
     let (split, iface) = split_interface(&mesh, "metal", "glass").expect("split");
@@ -84,11 +99,11 @@ fn wall_with_joint(order: ElementOrder) {
     .expect("joined solve");
     let (l1, l2) = (L1_MM / 1000.0, L2_MM / 1000.0);
     let q = (T1 - T0) / (l1 / K1 + 1.0 / h + l2 / K2); // W/m², from glass to metal
-    let first = iface.first(&split);
+    let glass = region_nodes(&split, "glass");
     let mut worst: f64 = 0.0;
     for (n, p) in split.nodes.iter().enumerate() {
         let z = p.z.value() / 1000.0;
-        let on_b = n >= first || z > l1;
+        let on_b = glass.contains(&n);
         let want = if on_b {
             T1 - q * (l1 + l2 - z) / K2
         } else {
@@ -174,7 +189,7 @@ fn stiff_joint_is_bonded(order: ElementOrder) {
         &[joint],
     )
     .expect("joined solve");
-    let first = iface.first(&split);
+    let first = iface.first;
     let mut worst: f64 = 0.0;
     for n in 0..split.nodes.len() {
         let original = if n >= first {
@@ -197,4 +212,28 @@ fn stiff_joint_is_bonded_tet4() {
 #[test]
 fn stiff_joint_is_bonded_tet10() {
     stiff_joint_is_bonded(ElementOrder::Quadratic);
+}
+
+/// With no joint the joined solves are the solves they extend, to the bit: the isotropic one and the
+/// tensor one (review: the old entry points are their twins with no layer).
+#[test]
+fn no_joint_is_the_conduction_solve_to_the_bit() {
+    let mesh = two_slab(ElementOrder::Linear);
+    let k = conductivity(&mesh);
+    let source = vec![HeatGeneration::default(); mesh.nodes.len()];
+    let fixed = ends(&mesh);
+    let plain = solve_conduction_loaded(&mesh, &k, &source, &fixed, &[], &[]).expect("plain");
+    let joined =
+        solve_conduction_joined(&mesh, &k, &source, &fixed, &[], &[], &[]).expect("joined");
+    assert_eq!(plain, joined);
+    let tensors: Vec<ConductivityTensor> = k
+        .iter()
+        .map(|&c| ConductivityTensor::isotropic(c))
+        .collect();
+    let per_tet: Vec<&ConductivityTensor> = tensors.iter().collect();
+    let plain =
+        solve_conduction_general(&mesh, &per_tet, &source, &fixed, &[], &[]).expect("general");
+    let joined = solve_conduction_general_joined(&mesh, &per_tet, &source, &fixed, &[], &[], &[])
+        .expect("general joined");
+    assert_eq!(plain, joined);
 }

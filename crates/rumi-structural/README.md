@@ -121,7 +121,10 @@ let run = run_static_with(
   thermal run's; a copy the thermal run did not make takes the temperature of the node it copies. A thermal run
   with a joint and no bond there (by any `run_static*`), a `k_n` not positive and finite, a `k_s` negative or not
   finite, a `thickness` negative or not finite, an `alpha` not finite, or a split refused is `Error::Failed`
-  (`bond`, naming the bond or the joint; `invalid_request` over MCP) before the run directory exists. `bonds` is
+  (`bond`, naming the bond or the joint; `invalid_request` over MCP), and no run is written. The bond's values
+  are refused before the run starts; the thermal run's `interfaces.json` is read, and the mesh split, only on a
+  miss, after the stale check, so a rewritten `interfaces.json` is `stale run` and a hit pays for no split
+  (`tests/bonds.rs::a_rewritten_interfaces_json_under_a_thermal_run_is_stale`). `bonds` is
   the run input `bonds` only when it is not empty, so with none this is the `_general` run, id and bytes
   (`tests/bonds.rs::no_bond_is_the_run_as_before`). Every file is on the split mesh, original ids first and the
   copies after; `interfaces.json` lists each split with its `bond` (`between`, `k_n_Pa_m`, `k_s_Pa_m`,

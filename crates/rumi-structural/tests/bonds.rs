@@ -13,7 +13,7 @@
 mod common;
 mod tolerances;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use rumi_core::{
@@ -149,8 +149,9 @@ fn structural(thermal: &RunId, bonds: &[Bond], runs_root: &Path) -> Result<RunId
 /// A node's place and displacement, mm.
 type Moved = ([f64; 3], [f64; 3]);
 
-/// The structural run's `u_mm` and the temperatures its export carries, by node id.
-fn solved(runs_root: &Path, run: &RunId) -> (Vec<Moved>, BTreeMap<usize, f64>) {
+/// The structural run's `u_mm`, the temperatures its export carries by node id, and the nodes of `glass`
+/// (side b): the export's region `glass`, the nodes its tets use.
+fn solved(runs_root: &Path, run: &RunId) -> (Vec<Moved>, BTreeMap<usize, f64>, BTreeSet<usize>) {
     let dir = runs_root.join(run.as_str());
     let nodal = read_json(&dir.join("nodal.json"));
     let u = nodal
@@ -177,15 +178,20 @@ fn solved(runs_root: &Path, run: &RunId) -> (Vec<Moved>, BTreeMap<usize, f64>) {
             t.insert(id.as_u64().unwrap() as usize, tk.as_f64().unwrap());
         }
     }
-    (u, t)
+    let glass = export["regions"]["glass"]["nodes"]
+        .as_array()
+        .expect("glass nodes")
+        .iter()
+        .map(|id| id.as_u64().unwrap() as usize)
+        .collect();
+    (u, t, glass)
 }
 
-/// `glass` moved along +z by `grow` mm and `metal` held, every node.
-fn assert_moved(u: &[Moved], first: usize, grow: f64) {
+/// `glass` (the nodes `glass` lists) moved along +z by `grow` mm and `metal` held, every node.
+fn assert_moved(u: &[Moved], glass: &BTreeSet<usize>, grow: f64) {
     let mut worst: f64 = 0.0;
     for (n, (x, un)) in u.iter().enumerate() {
-        let on_b = n >= first || x[2] > L1_MM;
-        let want = [0.0, 0.0, if on_b { grow } else { 0.0 }];
+        let want = [0.0, 0.0, if glass.contains(&n) { grow } else { 0.0 }];
         for c in 0..3 {
             let err = (un[c] - want[c]).abs();
             worst = worst.max(err);
@@ -216,7 +222,7 @@ fn joint_then_bond(order: ElementOrder) {
     assert_eq!(ti[0]["first"], si[0]["first"]);
     assert_eq!(ti[0]["copied"], si[0]["copied"]);
     let thermal_t = read_json(&runs_root.join(thermal.as_str()).join("nodal.json"));
-    let (u, t) = solved(&runs_root, &run);
+    let (u, t, glass) = solved(&runs_root, &run);
     assert_eq!(u.len(), thermal_t.as_array().unwrap().len());
     for n in thermal_t.as_array().unwrap() {
         let id = n["id"].as_u64().unwrap() as usize;
@@ -230,8 +236,7 @@ fn joint_then_bond(order: ElementOrder) {
     let q = (T1 - T0) / (l1 / K1 + 1.0 / H + l2 / K2);
     let (ta, tb) = (T0 + q * l1 / K1, T1 - q * l2 / K2);
     let grow = LAYER.alpha.value() * LAYER.thickness.value() * (0.5 * (ta + tb) - T_REF);
-    let first = si[0]["first"].as_u64().unwrap() as usize;
-    assert_moved(&u, first, grow);
+    assert_moved(&u, &glass, grow);
 }
 
 #[test]
@@ -252,7 +257,7 @@ fn bond_without_a_joint() {
     let thermal = thermal(ElementOrder::Linear, false, &runs_root);
     let run =
         structural(&thermal, &[bond("metal", "glass", LAYER)], &runs_root).expect("bonded run");
-    let (u, t) = solved(&runs_root, &run);
+    let (u, t, glass) = solved(&runs_root, &run);
     let si = read_json(&runs_root.join(run.as_str()).join("interfaces.json"));
     let first = si[0]["first"].as_u64().unwrap() as usize;
     let copied = si[0]["copied"].as_array().unwrap();
@@ -264,7 +269,7 @@ fn bond_without_a_joint() {
     let (g1, g2) = (K1 / l1, K2 / l2);
     let t_i = (T0 * g1 + T1 * g2) / (g1 + g2);
     let grow = LAYER.alpha.value() * LAYER.thickness.value() * (t_i - T_REF);
-    assert_moved(&u, first, grow);
+    assert_moved(&u, &glass, grow);
 }
 
 fn static_input<'a>(
@@ -401,4 +406,29 @@ fn no_bond_is_the_run_as_before() {
     .expect("run");
     assert_eq!(run, before);
     assert_eq!(files(&runs_root.join(before.as_str())), written);
+}
+
+/// The thermal run's `interfaces.json` rewritten to bytes that do not parse is `stale run`, not a JSON error:
+/// the stale check runs before the upstream's files are opened (spec E8-01), so the joints are read, and the
+/// mesh split, only on a miss.
+#[test]
+fn a_rewritten_interfaces_json_under_a_thermal_run_is_stale() {
+    let runs_root = fresh("bonds-stale-interfaces");
+    let thermal_run = thermal(ElementOrder::Linear, true, &runs_root);
+    std::fs::write(
+        runs_root.join(thermal_run.as_str()).join("interfaces.json"),
+        b"not json",
+    )
+    .expect("rewrite");
+    match structural(&thermal_run, &[bond("metal", "glass", LAYER)], &runs_root) {
+        Err(Error::Failed {
+            what: "stale run",
+            detail,
+        }) => assert!(detail.contains("interfaces.json"), "{detail}"),
+        other => panic!("want Failed stale run, got {other:?}"),
+    }
+    assert!(
+        structural_runs(&runs_root).is_empty(),
+        "a stale run left a run"
+    );
 }
