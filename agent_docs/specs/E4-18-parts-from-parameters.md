@@ -127,7 +127,8 @@ at 10 mm, 3333 nodes and 10,502 tets; at 5 mm, 6830 nodes and 26,813 tets.
 - Corpus impact: none (the corpus is STEP).
 
 ## Out of scope
-- A STEP's faces matched to surfaces given by value, and Tet10 for a STEP in-house (row `step-faces`).
+- A STEP's faces matched to surfaces given by value, and Tet10 for a STEP in-house (row `step-faces`, spec
+  `E3-09-step-faces-by-value.md`).
 - Seam-free cylinders (row AI); hex lenses from the same parameters (row AW); the corpus scoreboard (row AZ);
   the whole Cooke assembly in-house (#2964).
 - Cones, chamfers, threads, non-circular rims, aspheres, sphere caps of 45 degrees or more.
