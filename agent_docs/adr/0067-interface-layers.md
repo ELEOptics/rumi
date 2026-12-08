@@ -139,6 +139,15 @@ layer may also be named by two tagged faces; that is AU's request form, added be
   (`solve_conduction_joined`, `solve_elastic_bonded`, `reactions_bonded`) and new optional run inputs; with no
   layer nothing is split and no float operation changes.
 - `rumi_core` gains `StiffnessPerArea` (Pa/m).
+- **An exception to "debug builds run the `rumi-validate` checkers after every mutating operation"**
+  (`CLAUDE.md`): nothing outside the tests validates the split mesh. `split_interface` lives in `rumi-mesh`, a data
+  crate that may depend on `rumi-validate` only for its tests, and its callers `rumi-thermal` and
+  `rumi-structural` do not depend on `rumi-validate`; adding that edge would point downward but changes their
+  `Cargo.toml`, so it is left to the human. The whole split mesh would fail the checkers anyway (coincident
+  nodes by design); the check that applies is per region, which `rumi-mesh-gmsh/tests/interface_split.rs` runs
+  on the scripted box and the two-slab Gmsh fixture (Tet4 and Tet10), and the split refuses what would break it
+  (a third region on the rim, regions touching elsewhere). Revisit when a run crate depends on `rumi-validate`:
+  run the per-region check after `split_interfaces` in debug builds there.
 - Covered now: a layer on any conformal interface between two regions whose rim no third region touches and
   which touch nowhere else, Tet4 and Tet10, flat or curved. Not covered: an interface between non-matching
   meshes (AU); an interface whose rim touches a third region; two regions that also touch along an edge or at a
