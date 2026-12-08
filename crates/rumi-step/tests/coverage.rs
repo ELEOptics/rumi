@@ -76,7 +76,7 @@ fn matches_oracle(stem: &str) -> f64 {
     assert_eq!(r.volumes.len(), 1, "{stem}");
     let (s, v) = (&summary.solids[0], &r.volumes[0]);
     assert_eq!(s.faces, v.faces, "{stem}");
-    assert_eq!(s.edges, v.edges - v.degenerate_edges, "{stem}");
+    assert_eq!(s.edges + s.turns, v.edges - v.degenerate_edges, "{stem}");
     let (tess, loose) = (
         ORACLE_BBOX_TESS.length().value(),
         ORACLE_BBOX.length().value(),

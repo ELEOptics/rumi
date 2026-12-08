@@ -169,8 +169,9 @@ pub const SHAKE_QUADRATURE_REL: f64 = 1e-6;
 /// effective-mass test measures the pair's share 1.7e-3 below the closed form on the 10 × 10 bar). The
 /// quadrature is `SHAKE_QUADRATURE_REL`. 1e-2 is five times the sum; a participation taken without the
 /// mass matrix, or a tip value of the wrong normalisation, is off by tens of percent. Set before the
-/// first run (roadmap row `modal`).
-pub const CANTILEVER_TIP_REL: f64 = 1e-2;
+/// first run (roadmap row `modal`). Named `CANTILEVER_TIP_REL` on the lane until main's Hex8 cantilever
+/// (plan #2980) took that name.
+pub const SHAKE_TIP_REL: f64 = 1e-2;
 
 /// Relative error allowed against a hand value written out to a few significant digits (`tests/bond.rs`'s
 /// Gent and Lindley helper, row `interface-layers`). The coarsest such value there is written to 7 significant
@@ -187,3 +188,24 @@ pub const HAND_VALUE_REL: f64 = 1e-6;
 /// 1e-15 of the largest. 1e-12 sits clear of that; a normal taken from the triangle's winding instead of a's
 /// tet flips the expansion load, off by twice the largest load.
 pub const LAYER_MATRIX_REL: f64 = 1e-12;
+/// Roundoff of an element stiffness K = ∫BᵀDB dV, relative to max|K|: the asymmetry K[i][j] − K[j][i]
+/// and the residual K·q of a rigid-body mode q (unit norm). Both are sums of a few dozen products of
+/// order max|K|, each good to about 1e-16, amplified by the geometry's condition (distorted hexahedron
+/// and wedge, cond(J) below 1e1), so under 1e-13. 1e-9 sits clear of that and far below the O(1) relative entries a wrong B or a missing
+/// mode produces.
+pub const STIFFNESS_REL: f64 = 1e-9;
+
+/// Cholesky pivot threshold of K + s Σ q qᵀ, relative to s, the largest diagonal of K. A rank test,
+/// not a roundoff bound: with the six rigid modes lifted by s, every pivot of an element with a null
+/// space of exactly six is the stiffness of a deformation mode, at least about 1e-3 s for the aspect
+/// ratios the tests use, while a seventh zero-energy mode leaves a pivot of roundoff size, about 1e-16 s.
+/// 1e-8 lies between the two by five orders on the roundoff side and five on the stiffness side.
+pub const PIVOT_REL: f64 = 1e-8;
+
+/// Relative error of the incompatible-mode Hex8 cantilever's mean tip u_x against Euler–Bernoulli
+/// wL⁴/(8EI) (plan #2980, O4). ν = 0 and L/h = 20, so the shear deflection the beam theory leaves out is
+/// of order 0.2% of the bending one (Timoshenko and Gere, *Mechanics of
+/// Materials*); the discretisation of 2 elements through the thickness adds well under 1% on top, since
+/// the modes represent pure bending exactly. Full integration locks to a ratio of about 0.89, i.e. 11%
+/// off, so 2e-2 separates a working fix from locking by a factor of five.
+pub const CANTILEVER_TIP_REL: f64 = 2e-2;

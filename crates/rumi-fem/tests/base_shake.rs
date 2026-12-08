@@ -33,7 +33,7 @@ use blocks::{kuhn_box, promote_tet10};
 use rumi_core::{AccelerationPsd, Cte, Density, Frequency, Mass, Ratio, Stress};
 use rumi_fem::{BaseShake, ElasticMaterial, Error, Modes, Spectrum, base_shake, solve_modes};
 use rumi_mesh::{Axis, VolumeMesh};
-use tolerances::{CANTILEVER_TIP_REL, SHAKE_QUADRATURE_REL};
+use tolerances::{SHAKE_QUADRATURE_REL, SHAKE_TIP_REL};
 
 const X: [Ratio; 3] = [Ratio::new(1.0), Ratio::new(0.0), Ratio::new(0.0)];
 
@@ -343,7 +343,7 @@ fn a_cantilever_tip_under_one_mode_is_miles_times_its_participation() {
         4.0 * sigma / beta_l
     );
     assert!(
-        rel.abs() <= CANTILEVER_TIP_REL,
+        rel.abs() <= SHAKE_TIP_REL,
         "tip RMS {got} m, want {want} m (rel {rel:e})"
     );
 }

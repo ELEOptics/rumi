@@ -361,7 +361,8 @@ type ElementStiffness = (Vec<usize>, Vec<f64>);
 /// ([`Error::Material`]) and a solve that does not converge are refused ([`Error::Modes`] says why);
 /// `material` or `density` not one per tet is [`Error::SourceLength`]; a held node outside the mesh is
 /// [`Error::NodeOutOfRange`]; a free node in no tet, or a Tet10 with a non-positive Jacobian, is
-/// [`Error::Singular`].
+/// [`Error::Singular`]. Modes are built on tets: a mesh with hexes or wedges is
+/// [`Error::NotImplemented`], before any other check.
 pub fn solve_modes(
     mesh: &VolumeMesh,
     material: &[ElasticMaterial],
@@ -383,6 +384,7 @@ pub fn solve_modes_with(
     count: usize,
     quadrature: MassQuadrature,
 ) -> Result<Modes, Error> {
+    crate::tets_only(mesh, "modes on a mesh with hexes or wedges")?;
     if material.len() != mesh.tets.len() {
         return Err(Error::SourceLength {
             len: material.len(),

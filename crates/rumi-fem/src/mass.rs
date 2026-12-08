@@ -176,7 +176,8 @@ pub(crate) fn apply(
 /// A `density` that is not one per tet (then `nodes` is the tet count) or an `acceleration` that is not
 /// one per node is [`Error::SourceLength`]; a density that is not positive and finite is
 /// [`Error::Material`] naming its tet; a Tet10 with a non-positive Jacobian at a quadrature point is
-/// [`Error::Singular`].
+/// [`Error::Singular`]. The mass matrix is built on tets: a mesh with hexes or wedges is
+/// [`Error::NotImplemented`], before any other check.
 pub fn inertia_force(
     mesh: &VolumeMesh,
     density: &[Density],
@@ -194,6 +195,7 @@ pub fn inertia_force_with(
     acceleration: &[[Acceleration; 3]],
     quadrature: MassQuadrature,
 ) -> Result<Vec<[Force; 3]>, Error> {
+    crate::tets_only(mesh, "a mass matrix on a mesh with hexes or wedges")?;
     check(mesh, density)?;
     if acceleration.len() != mesh.nodes.len() {
         return Err(Error::SourceLength {

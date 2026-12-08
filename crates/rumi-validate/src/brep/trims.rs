@@ -18,8 +18,18 @@ fn fail(report: &mut Report, site: Site, why: String) {
 /// point. Needs resolved ids (run after `Referential`).
 pub(crate) fn loop_closure(b: &Brep, report: &mut Report) {
     report.ran.push(Check::LoopClosure);
-    for lp in b.loops() {
+    for (id, lp) in b
+        .faces()
+        .iter()
+        .flat_map(|f| f.loops.iter().map(|&id| (id, b.loop_(id))))
+    {
         let n = lp.trims.len();
+        // The directions in which the loop turns once (`query::turns`): at the closing joint (where `lift_loop`
+        // puts the period step) the gap is measured modulo that period. A loop that turns twice, or does not
+        // measure, has none, so its whole-period gap stays a failure.
+        let turning = rumi_brep::query::turns(b, id).unwrap_or([0; 2]);
+        let period = rumi_brep::query::surface_periods(b, b.face(lp.face), "loop closure")
+            .map_or([None; 2], |p| p.map(|p| p.map(|p| p.value())));
         for k in 0..n {
             let (ti, tj) = (lp.trims[k], lp.trims[(k + 1) % n]);
             let (i, j) = (b.trim(ti), b.trim(tj));
@@ -51,10 +61,13 @@ pub(crate) fn loop_closure(b: &Brep, report: &mut Report) {
                         .param()
                         .value()
                         .max(j.tolerance[1].param().value());
-                    let (du, dv) = (
-                        (e.x.value() - s.x.value()).abs(),
-                        (e.y.value() - s.y.value()).abs(),
-                    );
+                    let mut gap = [s.x.value() - e.x.value(), s.y.value() - e.y.value()];
+                    for (d, g) in gap.iter_mut().enumerate() {
+                        if let Some(p) = period[d].filter(|_| k + 1 == n && turning[d].abs() == 1) {
+                            *g += f64::from(turning[d]) * p;
+                        }
+                    }
+                    let (du, dv) = (gap[0].abs(), gap[1].abs());
                     if du > tol_u || dv > tol_v {
                         fail(
                             report,
@@ -277,5 +290,90 @@ mod tests {
             .map(|v| (v.check, &v.site))
             .collect();
         assert_eq!(at, [(Check::Referential, &Site::BrepTrim(0))], "{report}");
+    }
+
+    /// A loop of two arcs on a square prism closed in u (period 4): each arc starts at `u0` and runs `2 * du`
+    /// in u.
+    fn two_arc_loop(arcs: [(f64, f64); 2]) -> Brep {
+        use rumi_brep::{BrepBuilder, LoopKind, NoChecker, TrimInput};
+        use rumi_core::tolerance::DistTol;
+        use rumi_core::units::{Length, Param, Point2, Point3, Ratio};
+        use rumi_nurbs::{Curve2D, Curve3D, Surface};
+
+        let p3 = |x: f64, y: f64, z: f64| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        let p2 = |x: f64| Point2 {
+            x: Length::new(x),
+            y: Length::new(0.),
+        };
+        let ku = [0., 0., 1., 2., 3., 4., 4.].map(Param::new).to_vec();
+        let kv = [0., 0., 1., 1.].map(Param::new).to_vec();
+        let c = [(0., 0.), (1., 0.), (1., 1.), (0., 1.), (0., 0.)];
+        let net = c
+            .iter()
+            .map(|&(x, y)| vec![p3(x, y, 0.), p3(x, y, 1.)])
+            .collect();
+        // The ceiling is lifted: pcurves outside the knot range do not map onto their edges, and only the
+        // pcurve gaps are under test.
+        let mut b = BrepBuilder::new(NoChecker).with_ceiling(DistTol::new(Length::new(100.)));
+        let s = b.add_surface(Surface::new(1, 1, ku, kv, net, None::<Vec<Vec<Ratio>>>).unwrap());
+        let k = || [0., 0., 1., 2., 2.].map(Param::new).to_vec();
+        let dom = (Param::new(0.), Param::new(2.));
+        let line3 = |q: [(f64, f64); 3]| {
+            let pts = q.iter().map(|&(x, y)| p3(x, y, 0.)).collect();
+            Curve3D::new(1, k(), pts, None).unwrap()
+        };
+        let line2 = |(u0, du): (f64, f64)| {
+            let pts = (0..3).map(|i| p2(u0 + du * f64::from(i))).collect();
+            Curve2D::new(1, k(), pts, None).unwrap()
+        };
+        let c_a = b.add_curve3d(line3([c[0], c[1], c[2]]));
+        let c_b = b.add_curve3d(line3([c[2], c[3], c[4]]));
+        let (p_a, p_b) = (b.add_curve2d(line2(arcs[0])), b.add_curve2d(line2(arcs[1])));
+        let (v0, v1) = (b.add_vertex(p3(0., 0., 0.)), b.add_vertex(p3(1., 1., 0.)));
+        let e_a = b.add_edge(c_a, dom, [v0, v1]);
+        let e_b = b.add_edge(c_b, dom, [v1, v0]);
+        let trim = |edge, vertices, curve| TrimInput {
+            edge: Some(edge),
+            vertices,
+            reversed: false,
+            kind: None,
+            curve,
+            domain: dom,
+        };
+        let t_a = b.add_trim(trim(e_a, [v0, v1], p_a));
+        let t_b = b.add_trim(trim(e_b, [v1, v0], p_b));
+        let l = b.add_loop(LoopKind::Outer, vec![t_a, t_b]);
+        b.add_face(s, false, vec![l], None);
+        b.build().expect("builds")
+    }
+
+    fn closure_sites(brep: &Brep) -> Vec<Site> {
+        let mut report = Report::default();
+        loop_closure(brep, &mut report);
+        report.violations().iter().map(|v| v.site.clone()).collect()
+    }
+
+    // oracle: closed form, arcs u 0 to 2 and 2 to 4 on a prism of period 4: the closing joint steps one period
+    #[test]
+    fn a_turning_loop_closes() {
+        assert_eq!(closure_sites(&two_arc_loop([(0., 1.), (2., 1.)])), []);
+    }
+
+    // oracle: closed form, arcs u 4 to 6 and 2 to 0: the loop's travel is nil, so a period step is a branch change
+    #[test]
+    fn a_period_gap_in_a_loop_that_does_not_turn_fails() {
+        let sites = closure_sites(&two_arc_loop([(4., 1.), (2., -1.)]));
+        assert!(sites.contains(&Site::BrepTrim(1)), "{sites:?}");
+    }
+
+    // oracle: closed form, arcs u 0 to 4 and 4 to 8: eight is two periods, and only one is accepted
+    #[test]
+    fn a_loop_that_turns_twice_fails() {
+        let sites = closure_sites(&two_arc_loop([(0., 2.), (4., 2.)]));
+        assert!(sites.contains(&Site::BrepTrim(1)), "{sites:?}");
     }
 }

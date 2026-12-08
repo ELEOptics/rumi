@@ -319,6 +319,9 @@ pub struct LiftedLoop {
     /// The steps of the joints that are not a pole's as a signed arc length, each joint's at its own radius
     /// (`-r * step`, summed per closed direction; the larger direction's).
     pub remainder: Length,
+    /// The whole periods the loop travels in `u` and in `v` (the rounded sums of its trims' lifted shifts): a rim of
+    /// a full-turn face is `+1` or `-1` in the closed direction (spec E3-06, "Seam-free analytic faces").
+    pub turns: [i32; 2],
 }
 
 impl std::ops::Deref for LiftedLoop {
@@ -542,6 +545,7 @@ pub(crate) fn lift_loop(
     Ok(LiftedLoop {
         curves,
         remainder: Length::new(remainder),
+        turns: [turned[0].round() as i32, turned[1].round() as i32],
     })
 }
 

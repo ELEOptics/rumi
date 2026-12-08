@@ -332,12 +332,14 @@ pub(crate) fn joint_matrices(
 }
 
 /// The heat flow through `joint` from side a to side b, `∫ h (T_a − T_b) dA`, in W, for the nodal
-/// `temperature` of a solve on `mesh` (indexed like `mesh.nodes`). Errors as the solve's.
+/// `temperature` of a solve on `mesh` (indexed like `mesh.nodes`). Errors as the solve's; a joint on a
+/// mesh with hexes or wedges is [`Error::NotImplemented`], as [`crate::solve_conduction_joined`] refuses it.
 pub fn joint_heat_flow(
     mesh: &VolumeMesh,
     joint: &Joint<'_>,
     temperature: &[Temperature],
 ) -> Result<HeatFlow, Error> {
+    crate::tets_only(mesh, "a joint on a mesh with hexes or wedges")?;
     if temperature.len() != mesh.nodes.len() {
         return Err(Error::SourceLength {
             len: temperature.len(),

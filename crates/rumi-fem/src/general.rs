@@ -107,10 +107,10 @@ fn element_system(
     Ok((nodes, ke, fe))
 }
 
-/// [`crate::solve_elastic_with`] for general materials (ADR-0065): `material[t]` is tet `t`'s
+/// [`crate::solve_elastic_bonded`] with no bond, for general materials (ADR-0065): `material[t]` is tet `t`'s
 /// [`GeneralMaterial`], one reference per tet (indexed like `mesh.tets`; tets of one region share one
 /// material). Solves `K u = f` with `K = ∫ Bᵀ C' B` for each material's stiffness turned into the part's
-/// frame, `C' = M C Mᵀ`, and the loads of `loads` and `extra` as [`crate::solve_elastic_with`] takes
+/// frame, `C' = M C Mᵀ`, and the loads of `loads` and `extra` as [`crate::solve_elastic_bonded`] takes
 /// them, the thermal load being `∫ Bᵀ C' ε_th` with `ε_th` the material's expansion tensor times
 /// `T − t_ref`, or, for an expansion curve, the integral of its coefficient from `t_ref` to `T`. Returns
 /// u per node, in mm.
@@ -123,8 +123,11 @@ fn element_system(
 /// Every distinct material is checked once ([`GeneralMaterial::check`]: [`Error::Material`]). With an
 /// expansion curve, `t_ref` or a nodal temperature of one of its tets outside the table is
 /// [`Error::OutsideCurve`] naming the temperature and the node. The other errors are
-/// [`crate::solve_elastic_with`]'s. An isotropic stiffness given here ([`GeneralMaterial::isotropic`])
-/// gives [`crate::solve_elastic_with`]'s displacement to round-off, not to the bit.
+/// [`crate::solve_elastic_bonded`]'s. An isotropic stiffness given here ([`GeneralMaterial::isotropic`])
+/// gives [`crate::solve_elastic_bonded`]'s displacement to round-off, not to the bit.
+///
+/// General materials are built on tets: a mesh with hexes or wedges is [`Error::NotImplemented`], before
+/// any other check, here and in every other `_general` function.
 pub fn solve_elastic_general(
     mesh: &VolumeMesh,
     material: &[&GeneralMaterial],
@@ -158,6 +161,7 @@ pub fn solve_elastic_general_bonded(
     bonds: &[Bond<'_>],
     fixed: &[(usize, Axis, Length)],
 ) -> Result<Vec<[Length; 3]>, Error> {
+    crate::tets_only(mesh, "a general material on a mesh with hexes or wedges")?;
     let (prepared, of_tet) = prepare(mesh, material, loads)?;
     elastic::solve_system(
         mesh,
@@ -179,6 +183,7 @@ pub fn reactions_general_bonded(
     bonds: &[Bond<'_>],
     u: &[[Length; 3]],
 ) -> Result<Vec<[Force; 3]>, Error> {
+    crate::tets_only(mesh, "a general material on a mesh with hexes or wedges")?;
     extra.check(mesh)?;
     let (prepared, of_tet) = prepare(mesh, material, loads)?;
     elastic::residual(
@@ -223,6 +228,7 @@ pub fn element_stress_general(
     loads: &Loads<'_>,
     u: &[[Length; 3]],
 ) -> Result<Vec<[Stress; 6]>, Error> {
+    crate::tets_only(mesh, "a general material on a mesh with hexes or wedges")?;
     let quadratic = elastic::stress_inputs(mesh, material.len(), loads, u)?;
     let (prepared, of_tet) = prepare(mesh, material, loads)?;
     let xyz = nodes_m(mesh);
@@ -264,6 +270,7 @@ pub fn stress_at_nodes_general(
     loads: &Loads<'_>,
     u: &[[Length; 3]],
 ) -> Result<crate::NodalStress, Error> {
+    crate::tets_only(mesh, "a general material on a mesh with hexes or wedges")?;
     if !elastic::stress_inputs(mesh, material.len(), loads, u)? {
         return crate::nodal_stress(mesh, &element_stress_general(mesh, material, loads, u)?);
     }

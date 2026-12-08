@@ -1,6 +1,7 @@
 # E3-10 ([#1209]): B-rep healing
 
 - Status: approved 2026-10-28 ([#1218]): `vertices`
+- Amended: plan [#2664] ([#2786]): `heal` moves a vertex to the midpoint of its farthest pair of edge ends.
 - Amended: plan [#2051] ([#2054]): `read` and `read_healed` differ by sewing and vertex moves only, not by a ceiling (ADR-0045); the user approves it on [#2054] (ADR-0012)
 - Amended: plan [#1752] ([#1871]): `read_healed` builds with no edge ceiling (ADR-0041); the user approved it on [#1868] (`accept` of CR [#1867]; ADR-0012)
 - Source: ADR-0027 (widen, never tighten; the ceiling is a builder setting); spec E3-06 (the STEP reader and its
@@ -60,9 +61,11 @@ is not moved (`build()` covers it by widening). The test pins the ordering `IMPO
 
 - `heal` moves each vertex whose edges' end points (the end of each incident edge's curve at the end the vertex
   names, evaluated at the edge's domain) all lie within `heal` of each other but not all within the vertex's
-  tolerance of the vertex's point: the vertex goes to the centroid of those end points. A vertex whose end points
-  disagree with each other by more than `heal`, or by more than the vertex's own tolerance after the move, is not
-  moved; `build()` then widens it or refuses it (`ToleranceAboveCeiling`) as before.
+  tolerance of the vertex's point: the vertex goes to the midpoint of the farthest pair of those end points (the
+  point that minimises the larger distance to the two ends that set the gap; amended by plan #2664, CR #2780: one
+  outlier end no longer blocks the move). A vertex whose end points are more than `heal` apart, or whose ends lie
+  more than `heal` from the vertex's point, is not moved; `build()` then widens it or refuses it
+  (`ToleranceAboveCeiling`) as before.
 - A moved vertex **keeps its tolerance** (the import tolerance): healing is a move, not a widening. `build()` then
   widens only what the move left (an edge-to-face gap, a residual end gap).
 - No surface, 3D curve, pcurve, trim or edge domain changes. Healing never tightens a tolerance (ADR-0027).
@@ -86,8 +89,8 @@ adds.
 **Pre-pass (CR #1328).** A `LINE` edge is built through its vertices' points (`rumi-step` `geometry.rs`, `line`), so
 `heal`, which never moves a 3D curve, cannot close a gap at a line's end. Before it builds the `LINE` edges,
 `read_healed` therefore computes each vertex's healed point from its curve-defined (B-spline) edge ends, by the
-centroid rule below, and builds each `LINE` through the healed points. It then calls `BrepBuilder::heal` and
-`build()`. `heal` keeps the centroid rule (Outputs, Algorithm step 4 unchanged); no 3D curve is moved by `heal`.
+centroid of those ends (the pre-pass's own rule, unchanged by plan #2664), and builds each `LINE` through the healed points. It then calls `BrepBuilder::heal` and
+`build()`. `heal` itself moves a vertex to the midpoint of its farthest pair (Outputs, Algorithm step 4; plan #2664); no 3D curve is moved by `heal`.
 Limit: a moved `LINE` must stay on its planar faces, so the pre-pass closes a move along the line, and any other
 move is refused as `read` refuses it.
 
@@ -97,7 +100,7 @@ move is refused as `read` refuses it.
    vertex contributes both ends).
 2. If the vertex has no edge, or every end point is within the vertex's tolerance of its point, skip.
 3. If any two end points are farther apart than `heal`, skip (degenerate: no single point closes them).
-4. Else set the vertex's point to the centroid of the end points. If any end point is farther than `heal` from the
+4. Else set the vertex's point to the midpoint of the farthest pair of end points. If any end point is farther than `heal` from the
    old point, skip (the move would exceed `heal`). Record `Moved`.
 5. `build()` widens what remains (ADR-0027). Edge ends are evaluated through the edge's curve, never moved.
 
@@ -145,5 +148,7 @@ O(vertices + edges): one curve evaluation per edge end. Negligible next to `buil
 [#1867]: https://github.com/ELEOptics/rumi/issues/1867
 [#1868]: https://github.com/ELEOptics/rumi/issues/1868
 [#1871]: https://github.com/ELEOptics/rumi/issues/1871
+[#2664]: https://github.com/ELEOptics/rumi/issues/2664
+[#2786]: https://github.com/ELEOptics/rumi/issues/2786
 [#2051]: https://github.com/ELEOptics/rumi/issues/2051
 [#2054]: https://github.com/ELEOptics/rumi/issues/2054

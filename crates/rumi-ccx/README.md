@@ -33,7 +33,8 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
 - `inp::write_model(&VolumeMesh, &Model) -> Result<String, Error>`: the model blocks of `job.inp` both
   analyses share. `inp::Model` carries what one analysis uses: a thermal run fills `k` and `fixed`, a static
   run `materials` and `constraints` (and `t_ref`); `general` and `tensors` hold the general materials and
-  conductivity tensors.
+  conductivity tensors. It writes `C3D4` or `C3D10`, `C3D8` for `hexes` and `C3D6`
+  for `wedges` (VTK order unchanged), ids over ADR-0058's cell order, one card per kind under the region's `ELSET`.
 - The anisotropic cards, each from the CalculiX 2.23 manual's keyword description (never its source):
   `*ELASTIC, TYPE=ORTHO` (`D1111, D1122, D2222, D1133, D2233, D3333, D1212, D1313,` then `D2323`) when the
   stiffness is orthotropic in its material frame, else all 21 constants as `TYPE=ANISO`;
@@ -67,3 +68,7 @@ three pads under gravity and a gradient (roadmap row `mirror-under-load`, R12; T
 Tet10 and Tet4 at 5 mm, the six lowest frequencies of CalculiX against rumi with CalculiX's mass rule within
 `MODAL_XCHECK_REL` (`tests/tolerances.rs`), and rumi's run (the exact mass) printed beside them; and the modal
 cases the deck refuses. Same needs.
+
+`cargo test -p rumi-ccx --test hex_cross_check -- --nocapture`: O3 runs rumi and CalculiX on a Hex8 (`C3D8`) and a
+Wedge6 (`C3D6`) mesh and compares u within `XCHECK_U_REL`. It needs the CalculiX `.conda` env but not Gmsh, and
+fails, never skips, without it.

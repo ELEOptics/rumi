@@ -243,7 +243,7 @@ fn score_read(dir: &Path, stem: &str, bytes: &[u8], model: &rumi_step::StepModel
     for (s, solid) in summary.solids.iter().zip(&model.solids) {
         let (lo, hi) = (xyz(s.bbox.0), xyz(s.bbox.1));
         let counts = |&(_, v): &(usize, &Volume)| {
-            v.faces == s.faces && v.edges - v.degenerate_edges == s.edges
+            v.faces == s.faces && v.edges - v.degenerate_edges == s.edges + s.turns
         };
         let boxed = |&(_, v): &(usize, &Volume)| {
             (0..3).all(|a| {

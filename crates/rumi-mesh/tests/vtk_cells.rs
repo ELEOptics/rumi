@@ -62,3 +62,60 @@ fn cell_name_empty_panics() {
     let mesh = VolumeMesh::default();
     write_vtk_cells(&mesh, &[("", &[])]);
 }
+
+#[test]
+fn hex_and_wedge_cells_written() {
+    let p = |x, y, z| Point3 {
+        x: Length::new(x),
+        y: Length::new(y),
+        z: Length::new(z),
+    };
+    // A tet, a unit hex and a wedge; cells are tets, then hexes, then wedges.
+    let mesh = VolumeMesh {
+        nodes: vec![
+            p(0.0, 0.0, 0.0),
+            p(1.0, 0.0, 0.0),
+            p(1.0, 1.0, 0.0),
+            p(0.0, 1.0, 0.0),
+            p(0.0, 0.0, 1.0),
+            p(1.0, 0.0, 1.0),
+            p(1.0, 1.0, 1.0),
+            p(0.0, 1.0, 1.0),
+        ],
+        tets: vec![[0, 1, 3, 4]],
+        hexes: vec![[0, 1, 2, 3, 4, 5, 6, 7]],
+        wedges: vec![[0, 1, 2, 4, 5, 6]],
+        ..Default::default()
+    };
+    let vals = [Ratio::new(1.0), Ratio::new(2.0), Ratio::new(3.0)];
+    let want = "\
+# vtk DataFile Version 3.0
+rumi result
+ASCII
+DATASET UNSTRUCTURED_GRID
+POINTS 8 double
+0 0 0
+1 0 0
+1 1 0
+0 1 0
+0 0 1
+1 0 1
+1 1 1
+0 1 1
+CELLS 3 21
+4 0 1 3 4
+8 0 1 2 3 4 5 6 7
+6 0 1 2 4 5 6
+CELL_TYPES 3
+10
+12
+13
+CELL_DATA 3
+SCALARS k double 1
+LOOKUP_TABLE default
+1
+2
+3
+";
+    assert_eq!(write_vtk_cells(&mesh, &[("k", &vals)]), want);
+}

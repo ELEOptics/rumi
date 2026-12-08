@@ -141,8 +141,10 @@ fn tri6_area_vectors(x: &[Xyz; 6]) -> [Xyz; 6] {
 /// A triangle that no tet has as a face, or that two tets share (an interior face has no outward side),
 /// returns [`Error::NotBoundaryFace`] naming it. A non-empty `tet_mids` that is not one entry per tet
 /// returns [`Error::SourceLength`]; a tet or mid-edge node that is not a mesh node,
-/// [`Error::NodeOutOfRange`]. A triangle listed in two faces, or twice in one, loads twice.
+/// [`Error::NodeOutOfRange`]. A triangle listed in two faces, or twice in one, loads twice. A pressure
+/// face is built on tets: a mesh with hexes or wedges is [`Error::NotImplemented`], before any other check.
 pub fn pressure_load(mesh: &VolumeMesh, faces: &[PressureFace]) -> Result<Vec<[Force; 3]>, Error> {
+    crate::tets_only(mesh, "a pressure face on a mesh with hexes or wedges")?;
     let n = mesh.nodes.len();
     let quadratic = !mesh.tet_mids.is_empty();
     if quadratic && mesh.tet_mids.len() != mesh.tets.len() {
@@ -237,8 +239,8 @@ mod tests {
     use crate::elastic::tests::kuhn_box;
     use crate::tolerances::{DISPLACEMENT_REL, FORCE_REL, QUADRATURE_REL, STRESS_REL};
     use crate::{
-        ElasticMaterial, ExtraLoads, Loads, element_stress, promote_tet10, reactions_with,
-        solve_elastic_with,
+        ElasticMaterial, ElasticOptions, ExtraLoads, Loads, element_stress, promote_tet10,
+        reactions_with, solve_elastic_bonded,
     };
 
     /// The tet faces that belong to one tet only: the mesh's boundary triangles, corners ascending.
@@ -596,7 +598,16 @@ mod tests {
             };
             let material = material(mesh, NU);
             let fixed = rollers(mesh);
-            let u = solve_elastic_with(mesh, &material, &loads, &extra, &fixed).expect("solve");
+            let u = solve_elastic_bonded(
+                mesh,
+                &material,
+                &loads,
+                &extra,
+                &[],
+                &fixed,
+                &ElasticOptions::default(),
+            )
+            .expect("solve");
             let scale = p * height / E_PA;
             for (i, un) in u.iter().enumerate() {
                 let x = mm(mesh, i);
@@ -686,7 +697,16 @@ mod tests {
                 .filter(|&i| mm(mesh, i)[2] == 0.0)
                 .flat_map(|i| [Axis::X, Axis::Y, Axis::Z].map(|a| (i, a, Length::new(0.0))))
                 .collect();
-            let u = solve_elastic_with(mesh, &material, &loads, &extra, &fixed).expect("solve");
+            let u = solve_elastic_bonded(
+                mesh,
+                &material,
+                &loads,
+                &extra,
+                &[],
+                &fixed,
+                &ElasticOptions::default(),
+            )
+            .expect("solve");
             let r = reactions_with(mesh, &material, &loads, &extra, &u).expect("reactions");
             let (total, _) = resultant(mesh, &r);
             for (c, want) in [0.0, 0.0, weight].into_iter().enumerate() {
@@ -722,8 +742,16 @@ mod tests {
             tet_body_force: &vec![weight; mesh.tets.len()],
         };
         let material = material(&mesh, 0.0);
-        let u =
-            solve_elastic_with(&mesh, &material, &loads, &extra, &rollers(&mesh)).expect("solve");
+        let u = solve_elastic_bonded(
+            &mesh,
+            &material,
+            &loads,
+            &extra,
+            &[],
+            &rollers(&mesh),
+            &ElasticOptions::default(),
+        )
+        .expect("solve");
         let m = 1e-3;
         let scale = rho_g * (lz * m).powi(2) / (2.0 * E_PA) / m;
         for (i, un) in u.iter().enumerate() {
@@ -771,7 +799,15 @@ mod tests {
             (short_body, Error::SourceLength { len: 2, nodes: 6 }),
         ] {
             assert_eq!(
-                solve_elastic_with(&mesh, &material, &loads, &extra, &rollers(&mesh)),
+                solve_elastic_bonded(
+                    &mesh,
+                    &material,
+                    &loads,
+                    &extra,
+                    &[],
+                    &rollers(&mesh),
+                    &ElasticOptions::default()
+                ),
                 Err(want.clone())
             );
             assert_eq!(

@@ -7,7 +7,44 @@ use faer::{Mat, Side};
 use rumi_core::Stress;
 use rumi_mesh::VolumeMesh;
 
-use crate::Error;
+use crate::{Error, Loads};
+use rumi_core::Length;
+
+/// The refusal of stress on a mesh with hexes or wedges: a list that skipped those cells would be a fake
+/// number (centroid stress comes with row AX's tool output).
+fn refuse_hex_and_wedge(mesh: &VolumeMesh) -> Result<(), Error> {
+    if mesh.hexes.is_empty() && mesh.wedges.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::NotImplemented {
+            what: "stress on a mesh with hexes or wedges (row AX)",
+        })
+    }
+}
+
+/// Per-tet stress `σ = D (B u − α ΔT [1, 1, 1, 0, 0, 0])` in Pa, Voigt `[xx, yy, zz, xy, yz, zx]`, for the
+/// displacement `u` (mm, per node, as [`crate::solve_elastic`] returns it) on `mesh` with `material[t]` in tet `t`.
+/// ΔT is the tet's mean of `loads.temperature − loads.t_ref`, the thermal strain [`crate::solve_elastic`] loads
+/// with; B and D are the ones its stiffness uses, so a solved `u` gives the stress of that solve. Tet4
+/// stress is constant in each tet. On a Tet10 mesh (`mesh.tet_mids` non-empty) it is the stress at the tet's
+/// centroid (ADR-0024), with B through the isoparametric Jacobian and ΔT interpolated from all ten nodes.
+/// `loads.body_force` does not enter.
+///
+/// A `material` that is not one per tet (then `nodes` is the tet count), or a `temperature` or `u` that is
+/// not one value per node, returns [`Error::SourceLength`]; a Tet10 with a non-positive centroid Jacobian
+/// is [`Error::Singular`] naming the tet.
+///
+/// A mesh with hexes or wedges returns [`Error::NotImplemented`] naming row AX, before any other check: a list
+/// that skipped those cells would be a fake number.
+pub fn element_stress(
+    mesh: &VolumeMesh,
+    material: &[crate::ElasticMaterial],
+    loads: &Loads<'_>,
+    u: &[[Length; 3]],
+) -> Result<Vec<[Stress; 6]>, Error> {
+    refuse_hex_and_wedge(mesh)?;
+    crate::elastic::element_stress(mesh, material, loads, u)
+}
 
 /// [`nodal_stress`]'s result: region -> `(node, σ)` per node of that region, ascending by node; σ is a Voigt
 /// stress `[xx, yy, zz, xy, yz, zx]` in Pa.
@@ -27,7 +64,10 @@ pub type NodalStress = BTreeMap<String, Vec<(usize, [Stress; 6])>>;
 ///
 /// On a Tet10 mesh (`mesh.tet_mids` non-empty) a tet's one centroid stress goes to its ten nodes, the six
 /// mid-edge nodes included, so every node of a region appears in its result.
+///
+/// A mesh with hexes or wedges returns [`Error::NotImplemented`], before any length check.
 pub fn nodal_stress(mesh: &VolumeMesh, sigma: &[[Stress; 6]]) -> Result<NodalStress, Error> {
+    refuse_hex_and_wedge(mesh)?;
     let tets = mesh.tets.len();
     for len in [mesh.regions.len(), sigma.len()] {
         if len != tets {
@@ -178,6 +218,33 @@ mod tests {
         let scale = want.iter().map(|s| s.value().abs()).fold(0.0, f64::max);
         for (k, (g, w)) in got.into_iter().zip(want).enumerate() {
             close(g, w.value(), scale, &format!("{what} σ[{k}]"));
+        }
+    }
+
+    #[test]
+    fn hex_mesh_stress_is_not_implemented() {
+        // A mesh with a hex or a wedge has no stress here (centroid stress comes with AX); a list that
+        // skipped those cells would be a fake number.
+        let mut hex = crate::one_tet();
+        hex.hexes.push([0; 8]);
+        let mut wedge = crate::one_tet();
+        wedge.wedges.push([0; 6]);
+        for (mesh, kind) in [(hex, "hex"), (wedge, "wedge")] {
+            let loads = crate::Loads {
+                temperature: &[],
+                t_ref: rumi_core::Temperature::new(0.0),
+                body_force: &[],
+            };
+            let got = nodal_stress(&mesh, &[]);
+            assert!(
+                matches!(got, Err(Error::NotImplemented { .. })),
+                "{kind}: nodal_stress gave {got:?}"
+            );
+            let got = element_stress(&mesh, &[], &loads, &[]);
+            assert!(
+                matches!(got, Err(Error::NotImplemented { .. })),
+                "{kind}: element_stress gave {got:?}"
+            );
         }
     }
 

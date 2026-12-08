@@ -1,7 +1,10 @@
 //! In-house Tet4 finite elements (ADR-0006): steady conduction (fixed temperatures, convective and flux
-//! faces) and linear thermo-elasticity on a `VolumeMesh` (thermal strain, body forces per node and per
-//! tet, nodal forces, a pressure on boundary triangles), with the stress in each tet. `solve_elastic`
-//! also solves a Tet10 mesh (`VolumeMesh::tet_mids` non-empty, ADR-0024).
+//! faces; on tets, Hex8 and Wedge6 cells, ADR-0058) and linear thermo-elasticity on a `VolumeMesh` (tets,
+//! Hex8 and Wedge6 cells, ADR-0058; thermal strain, body forces per node and per tet, nodal forces, a
+//! pressure on boundary triangles), with the stress in each tet; stress on a mesh with hexes or wedges is
+//! `Error::NotImplemented`, as is every tet-only feature (general materials, conductivity tensors, joints
+//! and bonds, the mass matrix and modes, pressure faces, reactions) on such a mesh. `solve_elastic` also
+//! solves a Tet10 mesh (`VolumeMesh::tet_mids` non-empty, ADR-0024).
 //!
 //! Element kernels and matrices are crate-private; the public entry takes and returns typed quantities.
 //! Node coordinates are in mm and conductivity in W/(m·K); the kernels work in m (`CONVENTIONS.md`, Units).
@@ -13,6 +16,7 @@ use rumi_core::{HeatFlow, HeatFlux, HeatTransferCoeff, Temperature};
 mod assemble;
 mod elastic;
 mod general;
+mod hex8;
 mod mass;
 mod material;
 mod modal;
@@ -21,6 +25,7 @@ mod shake;
 mod stress;
 mod tet10;
 mod tet4;
+mod wedge6;
 
 // Interface layers (row `interface-layers`, ADR-0067).
 mod interface;
@@ -37,8 +42,8 @@ pub use assemble::{
     solve_conduction, solve_conduction_general, solve_conduction_loaded, solve_conduction_with,
 };
 pub use elastic::{
-    ElasticMaterial, ExtraLoads, Loads, element_stress, reactions, reactions_with, solve_elastic,
-    solve_elastic_with, stress_at_nodes,
+    ElasticMaterial, ElasticOptions, ExtraLoads, Hex8, Loads, reactions, reactions_with,
+    solve_elastic, solve_elastic_with, stress_at_nodes,
 };
 pub use general::{
     element_stress_general, reactions_general, solve_elastic_general, stress_at_nodes_general,
@@ -51,7 +56,7 @@ pub use material::{
 pub use modal::{Modes, solve_modes, solve_modes_with};
 pub use pressure::{PressureFace, pressure_load};
 pub use shake::{BaseShake, ShakeResponse, Spectrum, base_shake};
-pub use stress::{NodalStress, nodal_stress, principal_stresses, von_mises};
+pub use stress::{NodalStress, element_stress, nodal_stress, principal_stresses, von_mises};
 
 /// A steady conduction solution.
 #[derive(Debug, Clone, PartialEq)]
@@ -107,8 +112,8 @@ pub enum Error {
         nodes: usize,
     },
     /// A per-node input (heat source, temperature, body force, displacement) does not have one value per mesh node, or
-    /// a per-tet input (conductivity, elastic material, region, stress) does not have one value per tet (then `nodes` is
-    /// the tet count).
+    /// a per-cell input (conductivity, elastic material, region, stress) does not have one value per cell, in
+    /// ADR-0058's order: tets, then hexes, then wedges (then `nodes` is the cell count).
     SourceLength {
         /// How many values were given.
         len: usize,
@@ -156,9 +161,20 @@ pub enum Error {
         /// What was wrong, with the numbers.
         detail: String,
     },
+    /// A hex or wedge has a Tet10 mid-edge node (`VolumeMesh::tet_mids`) as a corner (ADR-0058).
+    MidNodeInCell {
+        /// The mid-edge node.
+        node: usize,
+    },
+    /// The operation is not built for this input yet (a typed refusal, never a placeholder result).
+    NotImplemented {
+        /// What is missing and where it comes (row AX for hex and wedge stress); a feature built on
+        /// tets alone names itself and "a mesh with hexes or wedges".
+        what: &'static str,
+    },
     /// The free system is not symmetric positive definite: a connected part of the mesh is not held (no
     /// fixed temperature and no convective face, or displacement components that leave a rigid-body
-    /// motion free), a free node is in no tet, or a tet is degenerate.
+    /// motion free), a free node is in no cell, or a cell is degenerate.
     Singular {
         /// What the sparse Cholesky reported.
         detail: String,
@@ -177,8 +193,8 @@ impl std::fmt::Display for Error {
             Error::SourceLength { len, nodes } => {
                 write!(
                     f,
-                    "{len} values for a per-node input on a mesh of {nodes} nodes (or a per-tet \
-                     input on a mesh of {nodes} tets)"
+                    "{len} values for a per-node input on a mesh of {nodes} nodes (or a per-cell \
+                     input on a mesh of {nodes} cells)"
                 )
             }
             Error::NotBoundaryFace { triangle, tets } => write!(
@@ -209,6 +225,11 @@ impl std::fmt::Display for Error {
                     max.value()
                 )
             }
+            Error::MidNodeInCell { node } => write!(
+                f,
+                "node {node} is a Tet10 mid-edge node (tet_mids) and a hex or wedge uses it as a corner"
+            ),
+            Error::NotImplemented { what } => write!(f, "not implemented: {what}"),
             Error::Singular { detail } => write!(
                 f,
                 "system is singular ({detail}); fix a temperature or add a convective face \
@@ -220,6 +241,18 @@ impl std::fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+/// The refusal of a feature built on tets alone (general materials, conductivity tensors, joints and
+/// bonds, the mass matrix and modes, pressure faces, reactions, stress at nodes) on a mesh with hexes or
+/// wedges (ADR-0058): [`Error::NotImplemented`] naming `what`, since a result that skipped those cells
+/// would be a fake number.
+pub(crate) fn tets_only(mesh: &rumi_mesh::VolumeMesh, what: &'static str) -> Result<(), Error> {
+    if mesh.hexes.is_empty() && mesh.wedges.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::NotImplemented { what })
+    }
+}
 
 /// The unit tet `(0,0,0), (1,0,0), (0,1,0), (0,0,1)` mm: the smallest mesh for input-length checks.
 #[cfg(test)]
