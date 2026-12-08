@@ -307,9 +307,16 @@ impl Brep {
     /// had; other faces keep theirs. Geometry and tolerances are untouched.
     ///
     /// # Panics
-    /// In a debug build, if the stored [`BrepChecker`] refuses the result (ADR-0026), as every mutator.
+    /// If a `FaceId` is not one of this B-rep's (a debug build says which); in a debug build, if the stored
+    /// [`BrepChecker`] refuses the result (ADR-0026), as every mutator.
     pub fn set_face_tags(&mut self, tags: &[(FaceId, String)]) {
         for (face, tag) in tags {
+            debug_assert!(
+                face.index() < self.faces.len(),
+                "set_face_tags: face {} is not of this B-rep ({} faces)",
+                face.index(),
+                self.faces.len()
+            );
             self.faces[face.index()].tag = Some(tag.clone());
         }
         self.debug_check("set_face_tags");
@@ -412,5 +419,37 @@ mod tests {
         let mut back = brep.clone();
         back.faces[f.index()].tag = None;
         assert_eq!(back, before);
+    }
+
+    /// Given a B-rep of one face and a `FaceId` of another B-rep's second face; when `set_face_tags` is given it;
+    /// then it panics (a debug build names the face and the count) rather than tagging a face it does not hold.
+    /// oracle: spec E3-09 v2 (`set_face_tags`' Panics)
+    #[test]
+    #[should_panic(expected = "is not of this B-rep")]
+    fn set_face_tags_refuses_a_foreign_face() {
+        let k = |a: f64, z: f64| vec![Param::new(a), Param::new(a), Param::new(z), Param::new(z)];
+        let one_face = |faces: usize| {
+            let mut b = BrepBuilder::new(NoChecker);
+            let surface = rumi_nurbs::Surface::new(
+                1,
+                1,
+                k(0., 1.),
+                k(0., 1.),
+                vec![
+                    vec![p3(0., 0., 0.), p3(0., 1., 0.)],
+                    vec![p3(1., 0., 0.), p3(1., 1., 0.)],
+                ],
+                None,
+            )
+            .unwrap();
+            let s = b.add_surface(surface);
+            let ids: Vec<FaceId> = (0..faces)
+                .map(|_| b.add_face(s, false, vec![], None))
+                .collect();
+            (b.build().expect("faces with no loop build"), ids)
+        };
+        let (mut brep, _) = one_face(1);
+        let (_, other) = one_face(2);
+        brep.set_face_tags(&[(other[1], "a".to_string())]);
     }
 }

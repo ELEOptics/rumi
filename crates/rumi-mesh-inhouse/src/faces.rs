@@ -291,6 +291,15 @@ fn deviation(an: &Analytic, given: &GivenSurface, c: V) -> Option<(f64, f64)> {
     }
 }
 
+/// A geometric query failing on one face while matching `tag`: the face match fails, naming the tag, the solid
+/// and the face (not the query alone).
+fn face_failed(tag: &str, solid: &str, face: FaceId, e: &Error) -> Error {
+    no_match(format!(
+        "tag {tag:?}: solid {solid:?} face {}: {e}",
+        face.index()
+    ))
+}
+
 /// A face's box centre and diagonal, measured once per face.
 struct Boxes<'a> {
     solids: &'a [(&'a Brep, &'a str)],
@@ -430,7 +439,9 @@ pub fn match_faces(
                     // A sphere needs no box: its centre and radius are its whole geometry.
                     let (c, l) = match given {
                         GivenSurface::Sphere { .. } => ([0.0; 3], 0.0),
-                        _ => boxes.of(k, f)?,
+                        _ => boxes
+                            .of(k, f)
+                            .map_err(|e| face_failed(tag, solids[k].1, f, &e))?,
                     };
                     let Some((pos, ang)) = deviation(an, given, c) else {
                         continue;
@@ -442,7 +453,8 @@ pub fn match_faces(
                     }
                 }
                 if let Some(p) = q.at {
-                    let cp = query::closest_point(brep, f, p)?;
+                    let cp = query::closest_point(brep, f, p)
+                        .map_err(|e| face_failed(tag, solids[k].1, f, &e))?;
                     if cp.distance.value() > probe {
                         let own = brep.surface(brep.face(f).surface).analytic();
                         off_point.push((cp.distance.value(), k, f, describe(own)));
@@ -495,13 +507,16 @@ pub fn match_faces(
                 let mut list = Vec::new();
                 for &(k, f) in several {
                     let brep = solids[k].0;
-                    let (lo, hi) = query::face_bbox(brep, f)?;
+                    let (lo, hi) = query::face_bbox(brep, f)
+                        .map_err(|e| face_failed(tag, solids[k].1, f, &e))?;
                     let mid = Point3 {
                         x: Length::new((lo.x.value() + hi.x.value()) / 2.0),
                         y: Length::new((lo.y.value() + hi.y.value()) / 2.0),
                         z: Length::new((lo.z.value() + hi.z.value()) / 2.0),
                     };
-                    let on = query::closest_point(brep, f, mid)?.point;
+                    let on = query::closest_point(brep, f, mid)
+                        .map_err(|e| face_failed(tag, solids[k].1, f, &e))?
+                        .point;
                     list.push(format!(
                         "solid {:?} face {} (box {:?} to {:?}; a point on it {:?})",
                         solids[k].1,
