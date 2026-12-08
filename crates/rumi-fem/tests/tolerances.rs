@@ -80,3 +80,11 @@ pub const JOINT_BONDED_K: f64 = 1e-4;
 /// the refinement; a stiffness missing the shape factor (E alone) is off by 88 %, one without the
 /// compressibility correction by 5 %, which this does not resolve.
 pub const BOND_SOLID_REL: f64 = 0.10;
+
+/// Relative error allowed against a hand value written out to a few significant digits (`tests/bond.rs`'s
+/// Gent and Lindley helper, row `interface-layers`). The coarsest such value there is written to 7 significant
+/// digits (8.538899e6), so its rounding is at most half a unit in the 7th digit: 5e-7 of a leading digit of 1,
+/// 6e-8 of its 8.5. The helper itself is a few divisions, round-off only (1e-15). 1e-6 holds the rounding of any
+/// value written to 7 digits or more; the wrong compressibility form (4 / (3K) for 1 / K) is off by 1.7e-2, a
+/// shape factor taken as a / t by a factor of 3.6.
+pub const HAND_VALUE_REL: f64 = 1e-6;

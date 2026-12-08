@@ -25,7 +25,7 @@ use rumi_mesh::{Axis, VolumeMesh, split_interface};
 use rumi_mesh_gmsh::{ElementOrder, MeshSpec, mesh_step_spec};
 
 use blocks::{kuhn_box, promote_tet10};
-use tolerances::{BOND_SOLID_REL, DISPLACEMENT_REL, FORCE_REL, STRESS_REL};
+use tolerances::{BOND_SOLID_REL, DISPLACEMENT_REL, FORCE_REL, HAND_VALUE_REL, STRESS_REL};
 
 /// Two 10 × 10 × 5 mm blocks, `a` (z < 5 mm) under `b`, of 2 × 2 × 2 Kuhn cells; Tet10 when `quadratic`.
 fn two_blocks(quadratic: bool) -> VolumeMesh {
@@ -349,10 +349,10 @@ fn gent_lindley_helper_against_hand_values() {
             1.0 / (1.0 / 9e6 + 1.0 / 2e9)
         ) <= STRESS_REL
     );
-    assert!(rel(apparent_modulus(e, bulk, a, t).value(), 8.959_681_4e6) <= 1e-8);
+    assert!(rel(apparent_modulus(e, bulk, a, t).value(), 8.959_681_4e6) <= HAND_VALUE_REL);
     // ν = 0.499: K = E / (3 · 0.002) = 1.6667e8 Pa, E_a' = 1 / (1/9e6 + 6e-9) = 8.538899e6 Pa.
     let nu = Compressibility::Poisson(Ratio::new(0.499));
-    assert!(rel(apparent_modulus(e, nu, a, t).value(), 8.538_899e6) <= 1e-6);
+    assert!(rel(apparent_modulus(e, nu, a, t).value(), 8.538_899e6) <= HAND_VALUE_REL);
     // The same material as its K gives the same layer.
     let k = Compressibility::Bulk(Stress::new(1e6 / (3.0 * (1.0 - 2.0 * 0.499))));
     let (by_nu, by_k) = (
