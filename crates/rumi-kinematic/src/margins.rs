@@ -3,8 +3,33 @@
 //! bond's stress, and the margin of a stress against an allowable.
 //!
 //! Every function takes its values by value in `rumi-core` units (lengths in mm, areas in mm²,
-//! moduli and stresses in Pa, forces in N) and works in SI inside; the one unit factor used is
-//! `rumi-core`'s own mm-to-m conversion.
+//! moduli and stresses in Pa, forces in N, temperature changes in K) and works in SI inside; the one
+//! unit factor used is `rumi-core`'s own mm-to-m conversion.
+//!
+//! A temperature change is a [`TemperatureChange`], never an absolute `Temperature`, so an absolute
+//! temperature cannot be passed where a change is meant: `Temperature::from_celsius(-60.0)` is
+//! 213.15 K, which as a change would be a rise of 213 K, and it does not compile here.
+//!
+//! ```compile_fail
+//! use rumi_core::{Cte, Length, Ratio, Stress, Temperature};
+//! use rumi_kinematic::margins::{Disc, Ring, shrink_fit};
+//! let disc = Disc { radius: Length::new(25.0), modulus: Stress::new(82e9), poisson: Ratio::new(0.2), alpha: Cte::new(7e-6) };
+//! let ring = Ring { clearance: Length::new(0.0), outer_radius: Length::new(30.0), modulus: Stress::new(69e9), poisson: Ratio::new(0.33), alpha: Cte::new(23e-6) };
+//! // a temperature where a change is meant: refused by the type
+//! let _ = shrink_fit(disc, ring, Temperature::from_celsius(-60.0));
+//! ```
+//!
+//! A cooling from 20 °C to -40 °C is either the change itself or the difference of the two:
+//!
+//! ```
+//! use rumi_core::{Cte, Length, Ratio, Stress, Temperature, TemperatureChange};
+//! use rumi_kinematic::margins::{Disc, Ring, shrink_fit};
+//! let disc = Disc { radius: Length::new(25.0), modulus: Stress::new(82e9), poisson: Ratio::new(0.2), alpha: Cte::new(7e-6) };
+//! let ring = Ring { clearance: Length::new(0.0), outer_radius: Length::new(30.0), modulus: Stress::new(69e9), poisson: Ratio::new(0.33), alpha: Cte::new(23e-6) };
+//! let change = Temperature::from_celsius(-40.0) - Temperature::from_celsius(20.0);
+//! assert_eq!(change, TemperatureChange::new(-60.0));
+//! assert_eq!(shrink_fit(disc, ring, change), shrink_fit(disc, ring, TemperatureChange::new(-60.0)));
+//! ```
 //!
 //! Sources. The shrink fit is Lamé's solution as in Timoshenko and Goodier, *Theory of Elasticity*
 //! (the thick ring under internal pressure, the solid disc under external pressure), also tabulated in
@@ -15,7 +40,7 @@
 //! equations are written here from their published form with no file held, cited by chapter, and are
 //! listed in each function's documentation for the user's check against the book.
 
-use rumi_core::{Area, Cte, Error, Force, Length, Ratio, Stress, Temperature};
+use rumi_core::{Area, Cte, Error, Force, Length, Ratio, Stress, TemperatureChange};
 
 /// The radius of a "sharp" seat corner: 0.05 mm, so that Yoder's `D2`, twice it, is 0.1 mm. A corner
 /// cut sharp by good shop practice is not a knife edge; Yoder takes its radius as about 0.002 in
@@ -147,7 +172,7 @@ pub struct ShrinkFit {
 /// `Error::Failed` (`what: "shrink fit"`) when a radius, a modulus or the temperature change is not
 /// finite and (for radii and moduli) above zero, the clearance is below zero, a Poisson's ratio is
 /// outside (-1, 0.5], or the ring's outer radius is not beyond its bore.
-pub fn shrink_fit(disc: Disc, ring: Ring, change: Temperature) -> Result<ShrinkFit, Error> {
+pub fn shrink_fit(disc: Disc, ring: Ring, change: TemperatureChange) -> Result<ShrinkFit, Error> {
     const WHAT: &str = "shrink fit";
     let b = above_zero(WHAT, "the disc's radius", disc.radius.value(), "mm")?;
     let c = above_zero(
@@ -479,7 +504,7 @@ pub struct PreloadState {
     pub kept: bool,
     /// The temperature change at which the preload reaches zero, `-P0 / K3`; `None` when the preload
     /// does not change with temperature.
-    pub lost_at: Option<Temperature>,
+    pub lost_at: Option<TemperatureChange>,
 }
 
 /// The preload `P0 + K3 dT` after the temperature changes by `change` (in K), whether it is kept,
@@ -491,7 +516,7 @@ pub struct PreloadState {
 pub fn preload_at(
     initial: Force,
     rate: PreloadRate,
-    change: Temperature,
+    change: TemperatureChange,
 ) -> Result<PreloadState, Error> {
     const WHAT: &str = "preload";
     let initial = finite(WHAT, "the initial preload", initial.value(), "N")?;
@@ -508,7 +533,7 @@ pub fn preload_at(
     Ok(PreloadState {
         preload: Force::new(if kept { preload } else { 0.0 }),
         kept,
-        lost_at: (rate != 0.0).then(|| Temperature::new(-initial / rate)),
+        lost_at: (rate != 0.0).then(|| TemperatureChange::new(-initial / rate)),
     })
 }
 
@@ -570,7 +595,7 @@ pub fn bond_thermal_shear(
     layer: BondLayer,
     alpha_a: Cte,
     alpha_b: Cte,
-    change: Temperature,
+    change: TemperatureChange,
 ) -> Result<Stress, Error> {
     const WHAT: &str = "bond";
     let modulus = above_zero(WHAT, "the shear modulus", layer.shear_modulus.value(), "Pa")?;

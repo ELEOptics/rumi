@@ -10,7 +10,7 @@
 
 mod tolerances;
 
-use rumi_core::{Area, Cte, Error, Force, Length, Ratio, Stress, Temperature};
+use rumi_core::{Area, Cte, Error, Force, Length, Ratio, Stress, Temperature, TemperatureChange};
 use rumi_kinematic::margins::{
     BondLayer, ClampedElement, Clamping, Disc, Ring, SHARP_CORNER_RADIUS, SeatContact, SeatEdge,
     Wall, bond_stress, bond_thermal_shear, margin, preload_at, preload_rate, preload_rate_single,
@@ -51,7 +51,12 @@ fn metal_ring(clearance: f64) -> Ring {
 
 #[test]
 fn a_glass_disc_in_a_cooled_aluminium_ring_is_lames_shrink_fit() {
-    let fit = shrink_fit(glass_disc(), metal_ring(0.005), Temperature::new(-60.0)).unwrap();
+    let fit = shrink_fit(
+        glass_disc(),
+        metal_ring(0.005),
+        TemperatureChange::new(-60.0),
+    )
+    .unwrap();
     // the interference: 25 mm * (23.6e-6 - 7.1e-6) /K * 60 K - 0.005 mm = 0.01975 mm
     let delta_mm = 0.019_75;
     assert!(close(fit.interference.value(), delta_mm, CLOSED_FORM_REL));
@@ -90,13 +95,23 @@ fn a_glass_disc_in_a_cooled_aluminium_ring_is_lames_shrink_fit() {
 #[test]
 fn a_fit_with_clearance_left_has_no_pressure() {
     // cooled by 10 K the bore closes by 25 * 16.5e-6 * 10 = 0.004125 mm of a 0.005 mm clearance
-    let fit = shrink_fit(glass_disc(), metal_ring(0.005), Temperature::new(-10.0)).unwrap();
+    let fit = shrink_fit(
+        glass_disc(),
+        metal_ring(0.005),
+        TemperatureChange::new(-10.0),
+    )
+    .unwrap();
     assert_eq!(fit.pressure.value(), 0.0);
     assert_eq!(fit.interference.value(), 0.0);
     assert_eq!(fit.ring_hoop.value(), 0.0);
     assert!(close(fit.clearance.value(), 0.000_875, CLOSED_FORM_REL));
     // heated, the clearance grows
-    let fit = shrink_fit(glass_disc(), metal_ring(0.005), Temperature::new(20.0)).unwrap();
+    let fit = shrink_fit(
+        glass_disc(),
+        metal_ring(0.005),
+        TemperatureChange::new(20.0),
+    )
+    .unwrap();
     assert!(close(
         fit.clearance.value(),
         0.005 + 0.008_25,
@@ -107,7 +122,58 @@ fn a_fit_with_clearance_left_has_no_pressure() {
         outer_radius: Length::new(25.0),
         ..metal_ring(0.005)
     };
-    assert!(shrink_fit(glass_disc(), thin, Temperature::new(-60.0)).is_err());
+    assert!(shrink_fit(glass_disc(), thin, TemperatureChange::new(-60.0)).is_err());
+}
+
+/// A temperature change is a `TemperatureChange` (ADR-0061): an absolute `Temperature` such as
+/// `Temperature::from_celsius(-60.0)` does not compile where `shrink_fit`, `preload_at` or
+/// `bond_thermal_shear` take one (the `compile_fail` example in `margins`' module documentation).
+/// Given a cooling from 20 °C to -40 °C written as the difference of the two temperatures; when the fit,
+/// the preload and the bond take it; then each is the value of the -60 K change worked above, and the
+/// absolute temperature the mistake would have passed, 213.15 K, is a different, opposite change.
+#[test]
+fn a_temperature_change_is_a_difference_not_a_temperature() {
+    let change = Temperature::from_celsius(-40.0) - Temperature::from_celsius(20.0);
+    assert!(close(change.value(), -60.0, CLOSED_FORM_REL), "{change:?}");
+    // the fit of the cooled ring above: interference 0.01975 mm, p = 8.319465e6 Pa
+    let fit = shrink_fit(glass_disc(), metal_ring(0.005), change).unwrap();
+    assert!(close(fit.interference.value(), 0.019_75, CLOSED_FORM_REL));
+    assert!(close(
+        fit.pressure.value(),
+        8.319_465e6,
+        HAND_SEVEN_FIGURES_REL
+    ));
+    // the mistake, as a change: 213.15 K of heating, which opens the fit
+    let mistaken = TemperatureChange::new(Temperature::from_celsius(-60.0).value());
+    assert!(close(mistaken.value(), 213.15, CLOSED_FORM_REL));
+    let opened = shrink_fit(glass_disc(), metal_ring(0.005), mistaken).unwrap();
+    assert_eq!(opened.pressure.value(), 0.0);
+    // a preload of 500 N at -92.66571 N/K: cooled by 60 K it rises to 500 + 92.66571 * 60 = 6059.943 N
+    let rate = rumi_kinematic::margins::PreloadRate {
+        per_kelvin: Force::new(-92.665_71),
+    };
+    let state = preload_at(Force::new(500.0), rate, change).unwrap();
+    assert!(close(
+        state.preload.value(),
+        6059.943,
+        HAND_SEVEN_FIGURES_REL
+    ));
+    // the lost-at change is a change too: 500 / 92.66571 = 5.395739 K of heating
+    let lost_at: TemperatureChange = state.lost_at.unwrap();
+    assert!(close(lost_at.value(), 5.395_739, HAND_SEVEN_FIGURES_REL));
+    // the bond: 0.9 GPa * (23.6e-6 - 7.1e-6) * 60 * 5 mm / 0.1 mm = 4.455e7 Pa
+    let layer = BondLayer {
+        shear_modulus: Stress::new(0.9e9),
+        length: Length::new(10.0),
+        thickness: Length::new(0.1),
+    };
+    let tau =
+        bond_thermal_shear(layer, Cte::new(ALPHA_METAL), Cte::new(ALPHA_GLASS), change).unwrap();
+    assert!(
+        close(tau.value(), 4.455e7, CLOSED_FORM_REL),
+        "{} Pa",
+        tau.value()
+    );
 }
 
 fn seat(convex: bool, edge: SeatEdge) -> SeatContact {
@@ -230,7 +296,7 @@ fn a_glass_element_in_an_aluminium_wall_gains_preload_when_cooled() {
     assert!(close(k3, -92.665_71, HAND_SEVEN_FIGURES_REL), "{k3} N/K");
 
     // cooled by 20 K a 500 N preload rises to 500 + 92.66571 * 20 = 2353.314 N
-    let cold = preload_at(Force::new(500.0), rate, Temperature::new(-20.0)).unwrap();
+    let cold = preload_at(Force::new(500.0), rate, TemperatureChange::new(-20.0)).unwrap();
     assert!(cold.kept);
     assert!(close(
         cold.preload.value(),
@@ -238,7 +304,7 @@ fn a_glass_element_in_an_aluminium_wall_gains_preload_when_cooled() {
         HAND_SEVEN_FIGURES_REL
     ));
     // heated by 3 K it falls to 500 - 92.66571 * 3 = 222.0029 N and is kept
-    let warm = preload_at(Force::new(500.0), rate, Temperature::new(3.0)).unwrap();
+    let warm = preload_at(Force::new(500.0), rate, TemperatureChange::new(3.0)).unwrap();
     assert!(warm.kept);
     assert!(close(
         warm.preload.value(),
@@ -246,7 +312,7 @@ fn a_glass_element_in_an_aluminium_wall_gains_preload_when_cooled() {
         HAND_SEVEN_FIGURES_REL
     ));
     // it is lost at 500 / 92.66571 = 5.395739 K of heating; past that the preload reported is zero
-    let hot = preload_at(Force::new(500.0), rate, Temperature::new(10.0)).unwrap();
+    let hot = preload_at(Force::new(500.0), rate, TemperatureChange::new(10.0)).unwrap();
     assert!(!hot.kept);
     assert_eq!(hot.preload.value(), 0.0);
     for state in [cold, warm, hot] {
@@ -336,12 +402,12 @@ fn a_preload_that_does_not_change_is_never_lost() {
     )
     .unwrap();
     assert_eq!(rate.per_kelvin.value(), 0.0);
-    let state = preload_at(Force::new(500.0), rate, Temperature::new(80.0)).unwrap();
+    let state = preload_at(Force::new(500.0), rate, TemperatureChange::new(80.0)).unwrap();
     assert!(state.kept);
     assert_eq!(state.preload.value(), 500.0);
     assert_eq!(state.lost_at, None);
     // a preload below zero is not a preload
-    assert!(preload_at(Force::new(-1.0), rate, Temperature::new(0.0)).is_err());
+    assert!(preload_at(Force::new(-1.0), rate, TemperatureChange::new(0.0)).is_err());
 }
 
 #[test]
@@ -379,7 +445,7 @@ fn a_bonds_thermal_shear_between_rigid_adherends_is_slip_over_thickness() {
         layer,
         Cte::new(ALPHA_METAL),
         Cte::new(ALPHA_GLASS),
-        Temperature::new(-40.0),
+        TemperatureChange::new(-40.0),
     )
     .unwrap();
     assert!(
@@ -392,7 +458,7 @@ fn a_bonds_thermal_shear_between_rigid_adherends_is_slip_over_thickness() {
         layer,
         Cte::new(ALPHA_GLASS),
         Cte::new(ALPHA_METAL),
-        Temperature::new(40.0),
+        TemperatureChange::new(40.0),
     )
     .unwrap();
     assert!(close(heated.value(), want, CLOSED_FORM_REL));
@@ -404,7 +470,7 @@ fn a_bonds_thermal_shear_between_rigid_adherends_is_slip_over_thickness() {
         no_thickness,
         Cte::new(ALPHA_METAL),
         Cte::new(ALPHA_GLASS),
-        Temperature::new(-40.0),
+        TemperatureChange::new(-40.0),
     );
     assert!(refused.is_err());
 }

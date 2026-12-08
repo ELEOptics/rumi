@@ -101,6 +101,10 @@ names no optics type: its public names say part, seat, bore, surface.
   bond's thermal shear. Yoder's equations were written without the book at hand and are to be checked against
   it by the user.
 - `rumi-core` gains `Force` (N), `Mass` (kg) and `Acceleration` (m/s²), and one tolerance, `KINEMATIC_RANK`.
+- `rumi-core` gains `TemperatureChange` (K, a difference; `Temperature - Temperature` gives one), and
+  `margins::shrink_fit`, `preload_at` and `bond_thermal_shear` take it, and `PreloadState::lost_at` is one, so an
+  absolute temperature (`Temperature::from_celsius(-60.0)`, 213.15 K) no longer passes for a change (the user,
+  2026-12-08).
 - Revisit when a tool exposes the level (run directories, a request schema), when friction or a contact's
   release is needed for a real mount, or when a part's own compliance matters (flexures): that is the
   finite-element level's, or a compliant joint added here by its own ADR.

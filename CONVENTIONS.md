@@ -21,6 +21,7 @@ or solver code. Convention drift across sessions is a known failure mode.
 | Length | mm | `Length` |
 | Angle | rad | `Angle` |
 | Temperature | K | `Temperature` |
+| Temperature change (a difference, not absolute) | K | `TemperatureChange` |
 | Force | N | `Force` |
 | Mass | kg | `Mass` |
 | Acceleration | m/s² | `Acceleration` |

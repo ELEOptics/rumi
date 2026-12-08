@@ -39,7 +39,9 @@ ADR-0014). It is a library: no run directory and no tool yet.
   contacts that cannot both stay closed (refused as over-constrained): give the retainer as a `Preload`.
 
 `margins` (pure functions; each documents its equation and source; lengths in mm, areas in mm², stresses
-in Pa, forces in N, SI inside):
+in Pa, forces in N, SI inside). Every `change` is a `rumi_core::TemperatureChange` in K, never a
+`Temperature`, so an absolute temperature does not compile where a change is meant (the module's
+`compile_fail` example); `Temperature - Temperature` gives one:
 
 - `shrink_fit(Disc, Ring, change) -> ShrinkFit`: Lamé's fit of a solid disc in a ring after a temperature
   change (Timoshenko and Goodier; Roark): the interference or the clearance left, the contact pressure,
