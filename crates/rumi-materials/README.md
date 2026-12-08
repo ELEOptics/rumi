@@ -54,22 +54,32 @@ ADR-0020's "rumi holds no glass record" in part, and a caller still passes every
     373.15 K (mean CTE 0–100 °C): E 114.5 GPa, the middle of TIMET's 107–122 GPa "dependent on texture and
     heat treatment" (7.0%), ν 0.31, ρ 4420 kg/m³ (1.5%: ATI says 4.47), α 9.0e-6 /K, k 6.6 W/(m·K) (17%:
     k rises to 10.6 at 315 °C, about 1.1 W/(m·K) by 100 °C on a straight line), cp 580 J/(kg·K) (4.1%).
+  - `Invar 36` (Special Metals NILO alloy 36 SMC-031 and Aperam Invar 2012; ν from Ledbetter and Reed,
+    J. Phys. Chem. Ref. Data 2, 531, 1973), 293.15 K to 373.15 K (mean CTE 20–100 °C): E 140 GPa (3.6%),
+    ν 0.28 (20%: the annealed Fe-36Ni measurements the compilation gathers run from 0.24 to 0.33),
+    ρ 8110 kg/m³, α 1.5e-6 /K (3.3%), k 10.0 W/(m·K) (5.5%), cp 510 J/(kg·K) (1.0%, Aperam only). Beyond
+    this range Invar wants ADR-0065's `Expansion::Curve` (its mean CTE is 1.3 below 20 °C and 2.0 to 150 °C).
+  - `304` (Cleveland-Cliffs 304/304L product data, May 2021; Atlas Steels' handbook 2021 and DEW 1.4301 as
+    second sources; ν from Euro Inox and SCI's *Design Manual for Structural Stainless Steel*, 3rd edition,
+    2006), 273.15 K to 373.15 K (CTE and cp over 0–100 °C): E 193 GPa (3.9%: EN 10088-1 says 200), ν 0.3
+    (17%: a one-digit design value), ρ 8030 kg/m³ (2.1%), α 16.9e-6 /K (2.1%), k 16.2 W/(m·K) at 100 °C
+    (9.6%: DEW gives 15 at 20 °C), cp 500 J/(kg·K) (1.0%).
 - No record, and why (the record needs all six values with a relative bound below 1; `tests/uncertainty.rs`):
   - Zerodur (SCHOTT) and ULE (Corning 7972): the sheets give the mean CTE as 0 ± a class bound (Zerodur
     0 ± 0.020 ×10⁻⁶ /K over 0–50 °C for class 0; ULE 0 ± 30 ×10⁻⁹ /K over 5–35 °C), which no relative bound
     can state. Their expansion is a per-blank instantaneous curve (ADR-0065's `Expansion::Curve`), which
     the records cannot hold; the other five values are on the sheets.
-  - Invar 36, stainless 304 and stainless 416: no maker's sheet reached gives a Poisson's ratio
-    (Special Metals NILO alloy 36 SMC-031, Aperam Invar 2012, Cleveland-Cliffs 304/304L 2021, Deutsche
-    Edelstahlwerke 1.4301, Swiss Steel/Ugitech 416 2021, Ulbrich 416 2015; Carpenter's sheets sit behind a
-    sign-in). Cleveland-Cliffs gives 304's E (193 GPa) and torsion modulus (78 GPa), whose E/(2G) − 1 is
-    0.24 from its SI column and 0.25 from its ksi column, below the ~0.27–0.29 usually quoted: too
-    sensitive to the rounding to stand in for a stated value. The values found are in
-    `agent_docs/knowledge/07-references.md`.
+  - Stainless 416: no maker's sheet (Swiss Steel/Ugitech 2021, Ulbrich 2015; Carpenter's sit behind a
+    sign-in) and no public handbook reached gives a Poisson's ratio for it. The SCI manual's 0,3 covers
+    the austenitic and duplex grades only, and 416 is martensitic; Atlas Steels' handbook gives no
+    Poisson's ratio. Its other values (Atlas: 7700 kg/m³, 200 GPa, 9.9 µm/m/°C over 0–100 °C,
+    24.9 W/(m·K) at 100 °C, 460 J/(kg·K)) are in `agent_docs/knowledge/07-references.md`.
   - Adhesives and elastomers (3M Scotch-Weld 2216 B/A Gray, Momentive RTV566, Dow 93-500): their sheets
     give no Young's modulus, Poisson's ratio or specific heat (2216: shear modulus, CTE by range and
     conductivity; RTV566: specific gravity, durometer, tensile strength, elongation; 93-500: specific
-    gravity, durometer, CTE). Any later record of one holds room-temperature values for one stated cure
+    gravity, durometer, CTE), and no public handbook or NASA report reached gives 2216's E and ν (a NASA
+    contractor report of 1972, NTRS 19730011888, measures RTV-560's tensile modulus and Poisson's ratio,
+    but is larger than the fetcher reads). Any later record of one holds room-temperature values for one stated cure
     schedule, and says so: an adhesive's modulus and expansion change with its cure and through its glass
     transition.
 
@@ -86,6 +96,6 @@ uncertainty for each value, and the 6061-T6 bounds against the handbook's digits
 ranges SCHOTT TIE-31 gives for optical glass.
 `tests/mirror_substrates.rs` checks Boostec SiC and I-220-H against their sheets and that their values
 lie where light, stiff substrates lie (cp against the Dulong–Petit limit).
-`tests/mount_metals.rs` checks Ti-6Al-4V annealed against TIMET's sheet and that it lies where structural
-alloys lie.
+`tests/mount_metals.rs` checks Ti-6Al-4V annealed, Invar 36 and 304 against their sources and that they lie
+where structural alloys lie.
 Tolerances: `tests/tolerances.rs`.

@@ -94,3 +94,73 @@ fn assert_mount_metal(name: &str, mean_atomic_mass: f64) {
         "{name}: cp = {cp} J/(kg K), Dulong-Petit {limit}"
     );
 }
+
+// oracle: url Special Metals, NILO® alloys, SMC-031 (Sept 2004), Tables 2, 4, 7, 16
+// (https://www.specialmetals.com/documents/technical-bulletins/nilo-alloys.pdf): NILO alloy 36 density
+// 8.11 g/cm³, thermal conductivity 10.0 W/(m·°C) at 20 °C, mean CTE 1.5 ×10⁻⁶ /°C over 20–100 °C, elastic
+// modulus 140 GPa. Aperam Alloys Imphy, Invar® cold rolled strip (© June 2012;
+// https://www.aperam.com/sites/default/files/documents/INVAR.pdf): specific heat 0.51 J/(g·°C).
+// Ledbetter and Reed, Elastic Properties of Metals and Alloys, I. Iron, Nickel, and Iron-Nickel Alloys,
+// J. Phys. Chem. Ref. Data 2, 531 (1973), Table 19, p. 583 (https://srd.nist.gov/jpcrdreprint/1.3253127.pdf):
+// Fe-36Ni annealed 1073 K, Poisson ratio 0.28 (Chevenard and Crussard, 1942).
+#[test]
+fn invar_36_holds_the_nilo_aperam_and_nbs_values() {
+    let m = record("Invar 36");
+    println!("{m:#?}");
+    assert_rel("E", m.e.value(), 140e9);
+    assert_rel("nu", m.nu.value(), 0.28);
+    assert_rel("rho", m.rho.value(), 8.11e3);
+    assert_rel("alpha", m.alpha.value(), 1.5e-6);
+    assert_rel("k", m.k.value(), 10.0);
+    assert_rel("cp", m.cp.value(), 0.51e3);
+    // The range NILO's mean CTE is over: 20 °C to 100 °C.
+    assert_rel("min", m.valid.min.value(), 293.15);
+    assert_rel("max", m.valid.max.value(), 373.15);
+    for part in ["SMC-031", "Aperam", "J. Phys. Chem. Ref. Data 2, 531"] {
+        assert!(m.citation.contains(part), "citation lacks {part}");
+    }
+}
+
+// oracle: url Cleveland-Cliffs, 304/304L Stainless Steel product data (May 2021;
+// https://d1io3yog0oux5.cloudfront.net/_7ce3a04c09e74bf31ff5f89fc888db25/clevelandcliffs/db/1190/10510/file/CLF_ProductData_304-304LSS_052021.pdf):
+// density 8.03 g/cm³, thermal conductivity 16.2 W/(m·K) at 100 °C, CTE 16.9 µm/m/K over 0–100 °C,
+// modulus of elasticity in tension 193 ×10³ MPa, specific heat 0.50 kJ/(kg·K) over 0–100 °C. Euro Inox and
+// SCI, Design Manual for Structural Stainless Steel, 3rd edition (2006), ISBN 2-87997-204-3, section 3.2.4
+// (https://www.cedinox.es/export/sites/cedinox/.galleries/publicaciones-tecnicas/Design-Manual-for-Structural-3ed_EN.pdf):
+// Poisson's ratio 0,3 for the standard austenitic grades.
+#[test]
+fn stainless_304_holds_the_cleveland_cliffs_sheet_and_the_sci_manual() {
+    let m = record("304");
+    println!("{m:#?}");
+    assert_rel("E", m.e.value(), 193e9);
+    assert_rel("nu", m.nu.value(), 0.3);
+    assert_rel("rho", m.rho.value(), 8.03e3);
+    assert_rel("alpha", m.alpha.value(), 16.9e-6);
+    assert_rel("k", m.k.value(), 16.2);
+    assert_rel("cp", m.cp.value(), 0.50e3);
+    // The range of the sheet's CTE and cp: 0 °C to 100 °C.
+    assert_rel("min", m.valid.min.value(), 273.15);
+    assert_rel("max", m.valid.max.value(), 373.15);
+    for part in [
+        "Cleveland-Cliffs",
+        "Design Manual for Structural Stainless Steel",
+        "Atlas",
+    ] {
+        assert!(m.citation.contains(part), "citation lacks {part}");
+    }
+}
+
+/// The bounds of `mount_metal_values_are_physical` for the records whose Poisson's ratio comes from a
+/// handbook. Their cp may sit further above Dulong and Petit's limit than a plain metal's: Invar's
+/// magnetic heat capacity and an austenitic steel's electrons add to the lattice term, and the helper's
+/// 1.2 times the limit still holds both.
+#[test]
+fn handbook_mount_metal_values_are_physical() {
+    // Mean atomic mass from the nominal composition by mass (IUPAC atomic masses: Fe 55.845, Ni 58.693,
+    // Cr 51.996 g/mol): Invar 36 is Fe-36Ni, 304 is Fe-18Cr-8Ni.
+    let invar = 1.0 / (0.64 / 55.845e-3 + 0.36 / 58.693e-3);
+    let s304 = 1.0 / (0.74 / 55.845e-3 + 0.18 / 51.996e-3 + 0.08 / 58.693e-3);
+    for (name, mean_atomic_mass) in [("Invar 36", invar), ("304", s304)] {
+        assert_mount_metal(name, mean_atomic_mass);
+    }
+}

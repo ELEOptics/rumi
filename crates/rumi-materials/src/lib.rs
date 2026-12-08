@@ -97,6 +97,8 @@ const RECORDS: &[Material] = &[
     mirror_substrates::BOOSTEC_SIC,
     mirror_substrates::BERYLLIUM_I_220_H,
     mount_metals::TI_6AL_4V_ANNEALED,
+    mount_metals::INVAR_36,
+    mount_metals::STAINLESS_304,
 ];
 
 /// 6061-T6 aluminium, MIL-HDBK-5J (31 January 2003, public domain), section 3.6.2.
