@@ -13,6 +13,7 @@ use rumi_core::{HeatFlow, HeatFlux, HeatTransferCoeff, Temperature};
 mod assemble;
 mod elastic;
 mod general;
+mod mass;
 mod material;
 mod pressure;
 mod stress;
@@ -33,6 +34,7 @@ pub use elastic::{
 pub use general::{
     element_stress_general, reactions_general, solve_elastic_general, stress_at_nodes_general,
 };
+pub use mass::inertia_force;
 pub use material::{
     ConductivityTensor, EngineeringConstants, Expansion, ExpansionCurve, GeneralMaterial,
     MaterialFrame,
@@ -112,7 +114,8 @@ pub enum Error {
     },
     /// A general material, a conductivity tensor, a material frame or an expansion table fails a check
     /// of ADR-0065 (not finite, not symmetric, not positive definite, not orthonormal, not right-handed,
-    /// a table not increasing in temperature). [`GeneralMaterial::check`].
+    /// a table not increasing in temperature), [`GeneralMaterial::check`]; or a density is not positive
+    /// and finite ([`inertia_force`], ADR-0066).
     Material {
         /// What failed, with the values.
         detail: String,

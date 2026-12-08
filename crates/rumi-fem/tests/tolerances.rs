@@ -47,3 +47,14 @@ pub const L2_ORDER_MIN: f64 = 1.8;
 /// Lowest acceptable observed order of the H1-seminorm error (O1): O(h) for linear elements (Brenner and
 /// Scott, ch. 4–5, Céa's lemma with the interpolation estimate). 0.9 leaves the same 10% as `L2_ORDER_MIN`.
 pub const H1_ORDER_MIN: f64 = 0.9;
+
+/// Error of a mass, a moment of inertia or a centre of mass read from the consistent mass matrix
+/// (`inertia_force`), relative to the closed form (a centre of mass: to the box's side), and of the
+/// matrix's symmetry `aᵀ M b − bᵀ M a` relative to `aᵀ M a`; also the floor a Cholesky pivot of the mass
+/// matrix must clear, relative to its largest diagonal entry. Dimensionless. A rigid translation or
+/// rotation is a linear field, which the elements hold exactly, and the Tet4 closed form and the Tet10
+/// degree-5 rule integrate `N_a N_b` exactly, so only round-off remains: sums of a few thousand products
+/// of order one, under 1e-13. 1e-10 sits three decades clear of that; a lumped or under-integrated
+/// mass, or a lost factor in the Tet10 rule, moves a moment of inertia by 1e-3 or more, and a mm/m slip
+/// moves a mass by 1e9. Set before the first run (roadmap row `modal`).
+pub const MASS_REL: f64 = 1e-10;
