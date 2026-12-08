@@ -11,7 +11,7 @@ pub mod inp;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use rumi_core::{BodyForce, Conductivity, Density, Frequency, Length, Temperature};
+use rumi_core::{BodyForce, Conductivity, Density, Frequency, Length, Mass, Temperature};
 pub use rumi_jobs::RunId;
 use rumi_mesh::VolumeMesh;
 pub use rumi_structural::{
@@ -123,6 +123,9 @@ pub struct ModalResult {
     pub run: RunId,
     /// The natural frequencies CalculiX prints (seven significant digits).
     pub frequency: Vec<Frequency>,
+    /// The total effective mass along x, y and z CalculiX prints: `r_fᵀ M_ff r_f` of its own mass for the
+    /// unit translation `r`, the free components only (`dat::read_total_effective_mass`).
+    pub total_effective_mass: [Mass; 3],
 }
 
 /// What [`run_thermal`] returns: the `rumi-jobs` run holding `job.inp` and `job.dat`, and T by node id.
@@ -363,9 +366,11 @@ pub fn run_modal(
             ),
         });
     }
+    let total_effective_mass = dat::read_total_effective_mass(&dat)?;
     Ok(ModalResult {
         run: run.id,
         frequency,
+        total_effective_mass,
     })
 }
 

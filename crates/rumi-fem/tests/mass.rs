@@ -12,7 +12,7 @@ mod tolerances;
 
 use blocks::{kuhn_box, mm, promote_tet10};
 use rumi_core::{Acceleration, Density, Force, Length};
-use rumi_fem::{Error, inertia_force};
+use rumi_fem::{Error, MassQuadrature, inertia_force, inertia_force_with};
 use rumi_mesh::VolumeMesh;
 use tolerances::MASS_REL;
 
@@ -326,5 +326,56 @@ fn bad_inputs_are_refused() {
             matches!(&err, Error::Material { detail } if detail.contains("tet 2")),
             "{bad}: {err:?}"
         );
+    }
+}
+
+/// Given one tet of volume V (10 mm legs) and the acceleration 1 m/s² along x at node 0 only; when
+/// `inertia_force_with` applies the mass; then the exact rule gives `ρV/10` at node 0 and `ρV/20` at the
+/// others (`ρV/20 · (1 + δ_ab)`), the stiffness's rule `ρV/16` at every node (one point at the centroid,
+/// `N_a = ¼`), and the exact rule is `inertia_force` bit for bit.
+/// oracle: closed-form `∫ N_a N_b dV = V (1 + δ_ab) / 20` and the centroid rule `V N_a N_b = V / 16`
+#[test]
+fn inertia_force_with_each_rule_on_one_tet() {
+    use rumi_core::Point3;
+    let p = |x: f64, y: f64, z: f64| Point3 {
+        x: Length::new(x),
+        y: Length::new(y),
+        z: Length::new(z),
+    };
+    let mesh = VolumeMesh {
+        nodes: vec![
+            p(0.0, 0.0, 0.0),
+            p(10.0, 0.0, 0.0),
+            p(0.0, 10.0, 0.0),
+            p(0.0, 0.0, 10.0),
+        ],
+        tets: vec![[0, 1, 2, 3]],
+        regions: vec!["block".into()],
+        ..Default::default()
+    };
+    let rho = [Density::new(RHO)];
+    let zero = Acceleration::new(0.0);
+    let mut a = vec![[zero; 3]; 4];
+    a[0][0] = Acceleration::new(1.0);
+    let mass = RHO * 1e-6 / 6.0;
+    let exact = inertia_force_with(&mesh, &rho, &a, MassQuadrature::Exact).expect("exact");
+    assert_eq!(
+        exact,
+        inertia_force(&mesh, &rho, &a).expect("inertia_force")
+    );
+    let reduced =
+        inertia_force_with(&mesh, &rho, &a, MassQuadrature::StiffnessRule).expect("one point");
+    for n in 0..4 {
+        let want_exact = if n == 0 { mass / 10.0 } else { mass / 20.0 };
+        for (got, want) in [
+            (exact[n][0].value(), want_exact),
+            (reduced[n][0].value(), mass / 16.0),
+        ] {
+            assert!(
+                (got - want).abs() <= MASS_REL * want,
+                "node {n}: {got} N, want {want}"
+            );
+        }
+        assert_eq!([exact[n][1], exact[n][2]].map(Force::value), [0.0, 0.0]);
     }
 }

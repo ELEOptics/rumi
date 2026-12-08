@@ -43,7 +43,10 @@ The run's input hashes cover `job.inp`, so the model is part of the run id.
   number, the eigenvalue (rad²/s²), the frequency's real part in rad/time and in cycles/time, and its
   imaginary part in rad/time, each `E` format with seven significant digits. The client reads the cycles/time column (Hz, the model being SI) and
   checks the mode numbers run 1, 2, … . The same file then prints participation factors and effective
-  modal masses, which the client does not read. Densities are `*DENSITY` per region in kg/m³ (the
+  modal masses, which the client does not read, and the block `T O T A L   E F F E C T I V E   M A S S`:
+  a header line, then one row of six values (translations x, y, z in kg, then rotations), which the client
+  reads (`dat::read_total_effective_mass`): it is `r_fᵀ M_ff r_f` of CalculiX's own mass over the free
+  components, the measure of its mass rule. Densities are `*DENSITY` per region in kg/m³ (the
   gravity rule above still writes 1 for a static step). CalculiX's mass is integrated with the
   stiffness's rule (one point for `C3D4`, four for `C3D10`; ADR-0066), so the cross-check builds rumi's
   mass with the same rule; its tolerance, `rumi-ccx/tests/tolerances.rs` `MODAL_XCHECK_REL` (1e-5), is two

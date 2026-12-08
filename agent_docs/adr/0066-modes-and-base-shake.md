@@ -56,7 +56,10 @@ a torsion mode). rumi keeps the exact consistent mass for its run (it is the Gal
 frequencies bound the continuum's from above with the stiffness, and its Tet10 corner masses are not
 negative as row-sum lumping's are). `rumi_fem::solve_modes_with(.., MassQuadrature::StiffnessRule)`
 builds CalculiX's mass instead, so the cross-check compares like with like (it agrees within 2.5e-7);
-it is for that comparison only, and no request selects it.
+it is for that comparison only, and no request selects it. The cross-check asserts the fact it rests on:
+CalculiX's printed total effective mass is rumi's `r_fᵀ M_ff r_f` with that rule within 1.6e-7 and is
+9.1e-4 (Tet10) and 3.3e-3 (Tet4) from the exact mass's; and it bounds rumi's run against CalculiX on Tet10
+by half the rules' mass difference rounded up, 5e-4 (`rumi-ccx/tests/tolerances.rs`).
 
 ### Supports
 

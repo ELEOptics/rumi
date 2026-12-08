@@ -182,6 +182,18 @@ pub fn inertia_force(
     density: &[Density],
     acceleration: &[[Acceleration; 3]],
 ) -> Result<Vec<[Force; 3]>, Error> {
+    inertia_force_with(mesh, density, acceleration, MassQuadrature::Exact)
+}
+
+/// [`inertia_force`] with the element mass integrated by `quadrature`: [`MassQuadrature::Exact`] is
+/// [`inertia_force`], bit for bit; [`MassQuadrature::StiffnessRule`] is CalculiX 2.23's mass, for
+/// comparing with what it prints (its total effective mass).
+pub fn inertia_force_with(
+    mesh: &VolumeMesh,
+    density: &[Density],
+    acceleration: &[[Acceleration; 3]],
+    quadrature: MassQuadrature,
+) -> Result<Vec<[Force; 3]>, Error> {
     check(mesh, density)?;
     if acceleration.len() != mesh.nodes.len() {
         return Err(Error::SourceLength {
@@ -193,7 +205,7 @@ pub fn inertia_force(
         .iter()
         .map(|n| n.map(Acceleration::value))
         .collect();
-    let f = apply(mesh, &nodes_m(mesh), density, &a, MassQuadrature::Exact)?;
+    let f = apply(mesh, &nodes_m(mesh), density, &a, quadrature)?;
     Ok(f.into_iter().map(|n| n.map(Force::new)).collect())
 }
 
