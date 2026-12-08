@@ -36,12 +36,12 @@ pub use elastic::{
 pub use general::{
     element_stress_general, reactions_general, solve_elastic_general, stress_at_nodes_general,
 };
-pub use mass::inertia_force;
+pub use mass::{MassQuadrature, inertia_force};
 pub use material::{
     ConductivityTensor, EngineeringConstants, Expansion, ExpansionCurve, GeneralMaterial,
     MaterialFrame,
 };
-pub use modal::{Modes, solve_modes};
+pub use modal::{Modes, solve_modes, solve_modes_with};
 pub use pressure::{PressureFace, pressure_load};
 pub use shake::{BaseShake, ShakeResponse, Spectrum, base_shake};
 pub use stress::{NodalStress, nodal_stress, principal_stresses, von_mises};

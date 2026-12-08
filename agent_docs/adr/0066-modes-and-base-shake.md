@@ -46,6 +46,18 @@ nodal forces `M a` of a nodal acceleration field. It is the typed form of "multi
 acceleration along an axis sums to the body's mass, and `a = α × r` gives the moment of inertia, which is
 how the tests read the matrix.
 
+**CalculiX integrates the mass with its stiffness's rule, not exactly** (measured with the pinned 2.23
+binary, 2026-12-07; `rumi-ccx/tests/modal.rs`): its printed total effective mass on a held column is,
+to seven digits, `r_fᵀ M_ff r_f` with a one-point (centroid) mass for `C3D4`, `ρ V / 16` in every entry,
+and with the four-point degree-2 rule for `C3D10`, not the closed form or the 14-point rule. Both
+under-integrate (`N_a N_b` has degree 2 and 4), so CalculiX's frequencies are not rumi's on the same
+mesh: on the two-slab column at 5 mm rumi's run is lower by up to 6.1e-5 (Tet10) and 5.5e-2 (Tet4,
+a torsion mode). rumi keeps the exact consistent mass for its run (it is the Galerkin mass, its
+frequencies bound the continuum's from above with the stiffness, and its Tet10 corner masses are not
+negative as row-sum lumping's are). `rumi_fem::solve_modes_with(.., MassQuadrature::StiffnessRule)`
+builds CalculiX's mass instead, so the cross-check compares like with like (it agrees within 2.5e-7);
+it is for that comparison only, and no request selects it.
+
 ### Supports
 
 A modal run takes the supports a static run takes (rollers and mounts, ADR-0019). Only **which**
@@ -213,8 +225,10 @@ New keys of a face, index for index with its `nodes`:
   Core change, and `CONVENTIONS.md`'s unit table wants the two rows.
 - The cost is one sparse Cholesky of the static solve's size plus, per iteration, `q` solves and `2q`
   sparse products; the factorization dominates on the meshes of the tests.
-- `rumi-ccx` gains `*FREQUENCY` (written from the CalculiX manual's keyword description) and a real
-  `*DENSITY`; the cross-check compares frequencies on one mesh.
+- `rumi-ccx` gains `*FREQUENCY` (written from the CalculiX manual's keyword description), a real
+  `*DENSITY` per region and a reader of `job.dat`'s eigenvalue table (an additive amendment to the
+  CalculiX oracle protocol, proposed with this row); the cross-check compares frequencies on one mesh
+  with CalculiX's mass rule (Mass matrix) and prints the exact mass's difference.
 - The export contract gains the keys above (the other session's contract: listed for it).
 - A general material in a modal run needs only the stiffness assembly to take the general element
   stiffness (`rumi_fem`'s `general` module builds it); the mass, the solver and the response do not

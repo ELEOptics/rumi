@@ -11,7 +11,10 @@ mod tolerances;
 
 use blocks::{kuhn_box, promote_tet10};
 use rumi_core::{Acceleration, BodyForce, Cte, Density, Force, Length, Ratio, Stress, Temperature};
-use rumi_fem::{ElasticMaterial, Error, Loads, Modes, inertia_force, reactions, solve_modes};
+use rumi_fem::{
+    ElasticMaterial, Error, Loads, MassQuadrature, Modes, inertia_force, reactions, solve_modes,
+    solve_modes_with,
+};
 use rumi_mesh::{Axis, VolumeMesh};
 use tolerances::{
     AXIAL_FREQUENCY_REL, AXIAL_SHAPE_MIN, CANTILEVER_F1_REL, CANTILEVER_F2_REL,
@@ -439,4 +442,38 @@ fn bad_requests_are_refused() {
     let count = free - base.len();
     let modes = solve_modes(&mesh, &m, &rho, &base, count).expect("every mode");
     assert_eq!(modes.frequency.len(), count);
+}
+
+/// oracle: closed-form a mass integrated by the stiffness's rule (one point for Tet4, four for Tet10)
+/// still sums `N_a` to one at every point, so a body keeps its mass ρ V and its six rigid-body modes;
+/// property `MassQuadrature::Exact` is `solve_modes` to the bit. The two rules' frequencies are printed,
+/// not compared: they differ at the order of the mesh's error (`rumi-ccx/tests/modal.rs` compares the
+/// stiffness rule with CalculiX, which integrates the mass so).
+#[test]
+fn the_stiffness_rule_keeps_the_mass_and_the_rigid_modes() {
+    for (name, mesh) in [
+        ("Tet4", kuhn_box([2, 2, 8], 5.0)),
+        ("Tet10", promote_tet10(kuhn_box([2, 2, 8], 5.0))),
+    ] {
+        let (m, rho) = (material(&mesh, 0.3), density(&mesh));
+        let exact = solve_modes(&mesh, &m, &rho, &[], 8).expect("exact");
+        assert_eq!(
+            solve_modes_with(&mesh, &m, &rho, &[], 8, MassQuadrature::Exact).expect("exact"),
+            exact
+        );
+        let reduced = solve_modes_with(&mesh, &m, &rho, &[], 8, MassQuadrature::StiffnessRule)
+            .expect("stiffness rule");
+        let mass = RHO * 10e-3 * 10e-3 * 40e-3;
+        assert!(
+            (reduced.total_mass.value() - mass).abs() <= MASS_REL * mass,
+            "{name}: mass {} kg, want {mass}",
+            reduced.total_mass.value()
+        );
+        assert_eq!(reduced.rigid, 6, "{name}: {:?}", hz(&reduced));
+        println!(
+            "{name}: first elastic mode {} Hz with the exact mass, {} Hz with the stiffness's rule",
+            exact.frequency[6].value(),
+            reduced.frequency[6].value()
+        );
+    }
 }

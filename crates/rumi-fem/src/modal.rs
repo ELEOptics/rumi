@@ -12,9 +12,10 @@ use rumi_core::tolerance::{
 use rumi_core::{BodyForce, Density, Frequency, Mass, Ratio, Temperature};
 use rumi_mesh::{Axis, VolumeMesh};
 
+use crate::Error;
 use crate::elastic::{self, ElasticMaterial, Loads, nodes_m};
+use crate::mass::{self, MassQuadrature};
 use crate::tet4::Xyz;
-use crate::{Error, mass};
 
 /// The vectors the block carries beyond the wanted modes (ADR-0066, The guard): mode `i` converges at
 /// the rate `(λ_i + μ) / (λ_{q+1} + μ)` for a block of `q`, so eight more put eight modes between the
@@ -364,6 +365,20 @@ pub fn solve_modes(
     held: &[(usize, Axis)],
     count: usize,
 ) -> Result<Modes, Error> {
+    solve_modes_with(mesh, material, density, held, count, MassQuadrature::Exact)
+}
+
+/// [`solve_modes`] with the element mass integrated by `quadrature`: [`MassQuadrature::Exact`] is
+/// [`solve_modes`], bit for bit; [`MassQuadrature::StiffnessRule`] is the mass some codes use
+/// (CalculiX 2.23's), for comparing with them. The participation is taken with the same mass.
+pub fn solve_modes_with(
+    mesh: &VolumeMesh,
+    material: &[ElasticMaterial],
+    density: &[Density],
+    held: &[(usize, Axis)],
+    count: usize,
+    quadrature: MassQuadrature,
+) -> Result<Modes, Error> {
     if material.len() != mesh.tets.len() {
         return Err(Error::SourceLength {
             len: material.len(),
@@ -379,7 +394,7 @@ pub fn solve_modes(
         t_ref: Temperature::new(0.0),
         body_force: &body_force,
     };
-    modes_of(mesh, density, held, count, |xyz, e| {
+    modes_of(mesh, density, held, count, quadrature, |xyz, e| {
         elastic::element_system(mesh, xyz, e, &material[e], &loads, [0.0; 3])
             .map(|(nodes, ke, _)| (nodes, ke))
     })
@@ -392,6 +407,7 @@ fn modes_of(
     density: &[Density],
     held: &[(usize, Axis)],
     count: usize,
+    quadrature: MassQuadrature,
     stiffness: impl Fn(&[Xyz], usize) -> Result<ElementStiffness, Error>,
 ) -> Result<Modes, Error> {
     mass::check(mesh, density)?;
@@ -439,7 +455,7 @@ fn modes_of(
                 }
             }
         }
-        let (nodes, kernel) = mass::element_kernel(mesh, &xyz, e)?;
+        let (nodes, kernel) = mass::element_kernel(mesh, &xyz, e, quadrature)?;
         let nn = nodes.len();
         total_mass += rho.value() * kernel.iter().sum::<f64>();
         for (a, &na) in nodes.iter().enumerate() {
@@ -504,7 +520,7 @@ fn modes_of(
             .map(|node| std::array::from_fn(|c| eq[3 * node + c].map_or(0.0, |i| sign * vector[i])))
             .collect();
         // Γ_c = φᵀ M r_c: the sum of (M φ)'s component c over every node, held ones included.
-        let m_phi = mass::apply(mesh, &xyz, density, &full)?;
+        let m_phi = mass::apply(mesh, &xyz, density, &full, quadrature)?;
         let gamma: [f64; 3] = std::array::from_fn(|c| m_phi.iter().map(|node| node[c]).sum());
         participation.push(gamma.map(Ratio::new));
         effective_mass.push(gamma.map(|g| Mass::new(g * g)));

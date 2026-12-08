@@ -27,8 +27,12 @@ pub(crate) fn scalar_tet4(x: [Xyz; 4]) -> [[f64; 4]; 4] {
 /// sum of all entries, `∫ det J`, is exact there too. `None` when the Jacobian is not positive at a
 /// quadrature point.
 pub(crate) fn scalar_tet10(x: &[Xyz; 10]) -> Option<[[f64; 10]; 10]> {
+    scalar_tet10_by(x, &tet10::DEGREE_5)
+}
+
+/// [`scalar_tet10`] by any rule.
+fn scalar_tet10_by(x: &[Xyz; 10], rule: &tet10::Rule) -> Option<[[f64; 10]; 10]> {
     let mut m = [[0.0; 10]; 10];
-    let rule = &tet10::DEGREE_5;
     for (&l, &w) in rule.points.iter().zip(rule.weights) {
         let (det, _) = tet10::jacobian_gradients(x, l)?;
         let n = tet10::shape(l);
@@ -39,6 +43,22 @@ pub(crate) fn scalar_tet10(x: &[Xyz; 10]) -> Option<[[f64; 10]; 10]> {
         }
     }
     Some(m)
+}
+
+/// How the element mass `∫ ρ N_a N_b dV` is integrated (ADR-0066).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MassQuadrature {
+    /// Exactly on a straight-sided tet: Tet4 in closed form, Tet10 by a degree-5 rule. The consistent
+    /// mass, whose frequencies converge from above; what every run uses.
+    #[default]
+    Exact,
+    /// By the rule the element's stiffness uses, which is not exact for `N_a N_b`: one point at the
+    /// centroid for a Tet4 (`V / 16` in every entry), Keast's four-point degree-2 rule for a Tet10. It
+    /// keeps the total mass and the rigid-body modes, and changes the frequencies at the order of the
+    /// mesh's error. It exists for comparing with codes that integrate the mass so: CalculiX 2.23's
+    /// `C3D4` and `C3D10`, whose printed total effective mass it reproduces to the print's seven digits
+    /// (`rumi-ccx/tests/modal.rs`).
+    StiffnessRule,
 }
 
 /// One tet's nodes and its scalar mass kernel `∫ N_a N_b dV` (m³, row-major, square of side the node
@@ -52,17 +72,28 @@ pub(crate) fn element_kernel(
     mesh: &VolumeMesh,
     xyz: &[Xyz],
     e: usize,
+    quadrature: MassQuadrature,
 ) -> Result<ElementKernel, Error> {
     let t = &mesh.tets[e];
     if mesh.tet_mids.is_empty() {
-        let m = scalar_tet4(t.map(|i| xyz[i]));
+        let m = match quadrature {
+            MassQuadrature::Exact => scalar_tet4(t.map(|i| xyz[i])),
+            MassQuadrature::StiffnessRule => {
+                let (v, _) = tet4::volume_and_gradients(t.map(|i| xyz[i]));
+                [[v / 16.0; 4]; 4]
+            }
+        };
         return Ok((t.to_vec(), m.iter().flatten().copied().collect()));
     }
     let nodes: Vec<usize> = t.iter().chain(&mesh.tet_mids[e]).copied().collect();
-    let m =
-        scalar_tet10(&std::array::from_fn(|i| xyz[nodes[i]])).ok_or_else(|| Error::Singular {
-            detail: format!("tet {e} has a non-positive Jacobian at a quadrature point"),
-        })?;
+    let x: [Xyz; 10] = std::array::from_fn(|i| xyz[nodes[i]]);
+    let m = match quadrature {
+        MassQuadrature::Exact => scalar_tet10(&x),
+        MassQuadrature::StiffnessRule => scalar_tet10_by(&x, &tet10::DEGREE_2),
+    }
+    .ok_or_else(|| Error::Singular {
+        detail: format!("tet {e} has a non-positive Jacobian at a quadrature point"),
+    })?;
     Ok((nodes, m.iter().flatten().copied().collect()))
 }
 
@@ -116,10 +147,11 @@ pub(crate) fn apply(
     xyz: &[Xyz],
     density: &[Density],
     v: &[[f64; 3]],
+    quadrature: MassQuadrature,
 ) -> Result<Vec<[f64; 3]>, Error> {
     let mut out = vec![[0.0; 3]; mesh.nodes.len()];
     for (e, rho) in density.iter().enumerate() {
-        let (nodes, kernel) = element_kernel(mesh, xyz, e)?;
+        let (nodes, kernel) = element_kernel(mesh, xyz, e, quadrature)?;
         let k = nodes.len();
         for (a, &na) in nodes.iter().enumerate() {
             for (b, &nb) in nodes.iter().enumerate() {
@@ -161,7 +193,7 @@ pub fn inertia_force(
         .iter()
         .map(|n| n.map(Acceleration::value))
         .collect();
-    let f = apply(mesh, &nodes_m(mesh), density, &a)?;
+    let f = apply(mesh, &nodes_m(mesh), density, &a, MassQuadrature::Exact)?;
     Ok(f.into_iter().map(|n| n.map(Force::new)).collect())
 }
 
