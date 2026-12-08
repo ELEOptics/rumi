@@ -44,5 +44,6 @@ nav = [
     { "ADR-0067 Interface layers" = "adr/0067-interface-layers.md" },
     { "ADR-0066 Modes and base shake" = "adr/0066-modes-and-base-shake.md" },
     { "ADR-0069 Mechanical glass records" = "adr/0069-mechanical-glass-records.md" },
+    { "ADR-0068 In-house quadratic from a STEP" = "adr/0068-inhouse-quadratic-from-a-step.md" },
   ] },
 ]

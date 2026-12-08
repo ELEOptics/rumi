@@ -84,7 +84,9 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   is a tet's absolute corner volume, so orientation does not change a mean. A tet of zero volume is not an
   error: a node whose tet volumes sum to zero gets non-finite values; callers check for non-finite values, as
   `rumi_structural::run_static_with` does. On a Tet10 mesh a tet's centroid stress goes to all ten of its
-  nodes, mid-edge nodes included.
+  nodes, mid-edge nodes included. The file it fills, `rumi-structural`'s `stress_nodal.json`, is deprecated in
+  favour of the export's per-region stress (`stress_at_nodes`, below; the user, 2026-12-08, ADR-0062); the
+  function itself is unchanged.
 - `stress_at_nodes(mesh, material, loads, u) -> Result<NodalStress, Error>`: per region, `(node, σ)` for every
   node of that region's tets, ascending by node, σ the volume-weighted mean, over the node's tets in that region,
   of each tet's stress evaluated at the node itself: on a Tet10 mesh `σ = D (B(node) u − α ΔT(node))` with B
@@ -176,7 +178,10 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   - `BondLayer::disc(e, Compressibility, radius, thickness, alpha)`: a bonded disc's `k_n = E_a' / t` and
     `k_s = G / t`, with `apparent_modulus(e, Compressibility, radius, thickness)` Gent and Lindley's
     `E_a = E (1 + 2 S²)`, `S = a / (2 t)`, `1 / E_a' = 1 / E_a + 1 / K` (`Compressibility::Bulk(K)` or
-    `Poisson(ν)`).
+    `Poisson(ν)`): the form Gent and Lindley published (1959, pp. 111–122), read through Koblar et al. (2014,
+    eq. (2)); β = 2 is unfilled rubber's; it over-predicts by 3.7 % to 29 % from S = 1 to 4 against Koblar's FE,
+    and its `1 / K` reads 1.5 % stiff on the test disc beside the exact pressure solution's `4 / (3 K)` limit
+    (Kelly and Lai 2011). The rustdoc has the citations and numbers.
   - `BondLayer::check()`: `k_n` positive and finite, `k_s` and `thickness` zero or positive and finite, `alpha`
     finite; `Error::Material` naming what failed. Every bonded solve makes it; a caller makes it first to refuse
     a request early.

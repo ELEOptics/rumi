@@ -5,12 +5,15 @@
 //! oracle: property every export of the chain, both meshers and every size run, carries `opt:0` to `opt:5` with a
 //! finite `T_K` or `u_mm` at each node (spec E3-09 v2: the tags given by value reach the fields)
 //!
-//! By default each mesher runs at 1.5 mm only. `RUMI_STEP_SIZES=1` (mm, comma-separated, as `RUMI_MIRROR_SIZES`
-//! for `rumi-structural`'s `mirror_under_load.rs`) adds sizes by hand: about an hour on a loaded machine for 1 mm,
-//! so the gate does not run it. With a second size, R9's band (the in-house value at the finer size within twice
-//! its own change under one halving of the Gmsh value Richardson-extrapolated from the two sizes) is measured and
-//! printed per face, not asserted: it is not met as written on four of the twelve scalars (the test's doc comment
-//! has the numbers), and nothing was loosened.
+//! oracle: metamorphic R17's band (roadmap R9, R17), whenever two sizes run: per face the in-house value at the
+//! finer size is within twice its own change under one halving of the Gmsh value Richardson-extrapolated from
+//! the two sizes (R9's band), the band no narrower than the Gmsh value's own change under one halving (R17's
+//! floor, the user's 2026-12-08)
+//!
+//! By default each mesher runs at 1.5 mm only, which asserts the tags and no band: the default is kept for the
+//! gate's time. `RUMI_STEP_SIZES=1` (mm, comma-separated, as `RUMI_MIRROR_SIZES` for `rumi-structural`'s
+//! `mirror_under_load.rs`) adds sizes by hand: about an hour on a loaded machine for 1 mm, so the gate does not
+//! run it. With a second size, R17's band is asserted on each of the twelve scalars (and printed).
 
 use std::path::{Path, PathBuf};
 
@@ -38,8 +41,8 @@ fn sizes_mm() -> Vec<f64> {
 /// change under the refinement ratio `r` to the change under a halving: with error `C h^p`, a halving from `2 h`
 /// changes the value by `C h^p (2^p - 1)`, a refinement from `r h` by `C h^p (r^p - 1)`.
 const RICHARDSON_ORDER: i32 = 2;
-/// R9's band: the factor on the run's own change under one halving.
-const BAND_FACTOR: f64 = 2.0;
+/// R17's band: R9's, floored at the Gmsh run's own change (`tests/r9_band.rs`).
+mod r9_band;
 
 /// `(rim, z_bottom_apex, z_top_apex, R_bottom, a_bottom, R_top)` per lens, mm (`fixtures/step/triplet.py`,
 /// `LENSES`). The bottom face of each lens is convex toward -z (centre above its apex), the top toward +z.
@@ -155,10 +158,11 @@ fn apex(faces: &Value, tag: &str, field: &str) -> (f64, usize) {
 /// between the two sizes than the in-house run (`u_z` on `opt:0` by 14 % against 1.3 %), so its extrapolation at
 /// ratio 1.5 carries most of the distance; the in-house mesh holds its curved faces to `MESH_CHORD` at either size
 /// (11-quirks.md), so its change under the size is small and its band narrow. A refinement by 2 is not available:
-/// the in-house mesher refuses the triplet at 2 mm. Whether R9's band should take the reference's own change as a
-/// floor, as on `r17_mirror.rs`'s free gradient, is the user's to decide.
+/// the in-house mesher refuses the triplet at 2 mm. The user then floored the band at the Gmsh run's own change
+/// (roadmap R17, 2026-12-08), which is asserted whenever two sizes run. The refinement is by 1.5, not a halving,
+/// so the Gmsh change is scaled to a halving as the in-house change is: by `(2^p - 1) / (r^p - 1)`.
 ///
-/// R9's band was measured with `RUMI_STEP_SIZES=1`; the default run (1.5 mm only) asserts the tags and prints no
+/// The band was measured with `RUMI_STEP_SIZES=1`; the default run (1.5 mm only) asserts the tags and prints no
 /// band.
 ///
 /// Given `triplet.step` copied without its face map, meshed in-house (Tet4) with `opt:0` to `opt:5` given by their
@@ -166,8 +170,8 @@ fn apex(faces: &Value, tag: &str, field: &str) -> (f64, usize) {
 /// (and at each `RUMI_STEP_SIZES` size); when each runs the barrel held at 300 K and 310 K at its ends through
 /// `thermal_steady`, then `structural_static` free expansion from 300 K; then every export carries `opt:0` to
 /// `opt:5` with a finite `T_K` (thermal) or `u_mm` (structural) at each of its nodes; and, given a second size, per
-/// face the apex temperature and apex `u_z` of each run at the first two sizes, Gmsh's extrapolated value and R9's
-/// band are printed.
+/// face the apex temperature and apex `u_z` of the in-house run at the finer size is within R17's band of Gmsh's
+/// extrapolated value (each printed with the bands).
 #[test]
 fn the_tagged_triplet_runs_the_chain_inhouse_beside_gmsh() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("r17_step");
@@ -210,7 +214,7 @@ fn the_tagged_triplet_runs_the_chain_inhouse_beside_gmsh() {
         return;
     }
     let ratio = sizes[0] / sizes[1];
-    let mut outside = 0;
+    let mut outside = Vec::new();
     for tag in (0..6).map(|k| format!("opt:{k}")) {
         for (field, unit, which) in [("T_K", "K", 0), ("u_mm", "mm", 1)] {
             let pick = |runs: &[(Value, Value)], s: usize| {
@@ -222,18 +226,25 @@ fn the_tagged_triplet_runs_the_chain_inhouse_beside_gmsh() {
             let (gc, gnc) = pick(&g, 0);
             let (gfine, gnf) = pick(&g, 1);
             let extrapolated = gfine + (gfine - gc) / (ratio.powi(RICHARDSON_ORDER) - 1.0);
-            let change = (ifine - ic).abs() * (2.0_f64.powi(RICHARDSON_ORDER) - 1.0)
-                / (ratio.powi(RICHARDSON_ORDER) - 1.0);
+            let to_halving =
+                (2.0_f64.powi(RICHARDSON_ORDER) - 1.0) / (ratio.powi(RICHARDSON_ORDER) - 1.0);
+            let change = (ifine - ic).abs() * to_halving;
+            let gmsh_change = (gfine - gc).abs() * to_halving;
+            let band = r9_band::band(change, gmsh_change);
             let off = (ifine - extrapolated).abs();
             println!(
                 "{tag} {field}: in-house {ic:.9e} ({inc} nodes) {ifine:.9e} ({inf}) {unit}, change scaled to a halving {change:.3e}; \
-                 Gmsh {gc:.9e} ({gnc}) {gfine:.9e} ({gnf}), extrapolated {extrapolated:.9e}; off {off:.3e}, band {:.3e}",
-                BAND_FACTOR * change
+                 Gmsh {gc:.9e} ({gnc}) {gfine:.9e} ({gnf}), extrapolated {extrapolated:.9e}, change scaled to a halving \
+                 {gmsh_change:.3e}; off {off:.3e}, R9's band {:.3e}, R17's band {band:.3e}",
+                r9_band::BAND_FACTOR * change
             );
-            if off > BAND_FACTOR * change {
-                outside += 1;
+            if off > band {
+                outside.push(format!(
+                    "{tag} {field}: in-house {ifine:e} {unit} is {off:e} {unit} from Gmsh's extrapolated {extrapolated:e} {unit}; R17's band is {band:e} {unit}"
+                ));
             }
         }
     }
-    println!("R9's band: {outside} of 12 scalars outside it");
+    println!("R17's band: {} of 12 scalars outside it", outside.len());
+    assert!(outside.is_empty(), "{}", outside.join("\n"));
 }

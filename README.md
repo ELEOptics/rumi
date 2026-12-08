@@ -63,7 +63,8 @@ STEP + materials + loads + BCs
     are `brep:<i>`, or `brep:<k>:<i>` in an assembly, and it names no `opt:` tag; Gmsh is the default and the fallback)
   → rumi-thermal   → nodal temperatures
   → rumi-structural (thermal strain + gravity + mounts) → nodal displacements, per-tet stresses (stress.json)
-                     and, on request (nodal_stress: true), per-region nodal stresses (stress_nodal.json)
+                     and, on request (nodal_stress: true), per-region nodal stresses (stress_nodal.json;
+                     deprecated: the export's regions, ADR-0062, carry the stress at the nodes)
   → fields on tagged faces and elements, with frames and provenance (rumi-jobs):
     each thermal and structural run dir holds export.json (ADR-0018), the file phos-core reads
 ═══ phos-core ═══

@@ -72,6 +72,13 @@ pub mod units {
         "K"
     );
     quantity!(
+        /// A temperature difference (a change, or one temperature less another), stored in K: not an
+        /// absolute temperature, so 0 is no change and `from_celsius` has no counterpart. A
+        /// `Temperature` less a `Temperature` is one.
+        TemperatureChange,
+        "K"
+    );
+    quantity!(
         /// Thermal conductivity, stored in W/(m·K).
         Conductivity,
         "W/(m·K)"
@@ -209,6 +216,14 @@ pub mod units {
         /// The value in °C.
         pub fn celsius(self) -> f64 {
             self.0 - ZERO_CELSIUS_K
+        }
+    }
+
+    /// `a - b` is how far `a` is above `b`, a [`TemperatureChange`] in K (below zero when `a` is colder).
+    impl std::ops::Sub for Temperature {
+        type Output = TemperatureChange;
+        fn sub(self, other: Temperature) -> TemperatureChange {
+            TemperatureChange(self.0 - other.0)
         }
     }
 
@@ -352,6 +367,21 @@ pub mod units {
         }
 
         #[test]
+        fn temperature_change_is_a_difference_in_kelvin() {
+            // CONVENTIONS.md, Units: a temperature difference in K. 20 °C to -40 °C is a fall of 60 K
+            // whatever the zero of the scale; 0 K of change is no change.
+            let fall = Temperature::from_celsius(-40.0) - Temperature::from_celsius(20.0);
+            assert_eq!(fall.value(), -60.0);
+            assert_eq!(fall, TemperatureChange::new(-60.0));
+            assert_eq!(
+                Temperature::new(300.0) - Temperature::new(250.0),
+                TemperatureChange::new(50.0)
+            );
+            assert_eq!(TemperatureChange::new(fall.value()), fall);
+            assert_eq!(TemperatureChange::default().value(), 0.0);
+        }
+
+        #[test]
         fn temperature_round_trips_through_celsius() {
             assert_eq!(Temperature::from_celsius(0.0).value(), 273.15);
             let t = Temperature::new(1000.0);
@@ -365,6 +395,8 @@ pub use units::{
     HeatFlow, HeatFlux, HeatGeneration, HeatTransferCoeff, Length, Mass, Param, Point2, Point3,
     Ratio, SpecificHeat, Stress, Temperature, Vector2, Vector3, Volume,
 };
+// Roadmap row `kinematic`'s follow-up (ADR-0061): a temperature change, not an absolute temperature.
+pub use units::TemperatureChange;
 // Row `interface-layers` (ADR-0067).
 pub use units::StiffnessPerArea;
 

@@ -6,7 +6,7 @@ Units, tolerances and the error type every rumi crate shares (ADR-0009, `CONVENT
 - `Error`: the error every crate's own error converts into. `Error::NotImplemented` marks a path with no
   implementation yet; never return a plausible fake instead. `Error::Failed { what, detail }` is an
   operation that ran and failed (Display `<what>: <detail>`); `std::io::Error` converts into it by `?` as `what: "io"`.
-- `units`: newtypes over `f64` in internal units: `Length` (mm), `Temperature` (K), `Conductivity`
+- `units`: newtypes over `f64` in internal units: `Length` (mm), `Temperature` (K), `TemperatureChange` (K, a difference, not an absolute temperature; `Temperature - Temperature` gives one; ADR-0061), `Conductivity`
   (W/(m·K)), `HeatFlow` (W), `HeatTransferCoeff` (W/(m²·K)), `HeatGeneration` (W/m³), `HeatFlux` (W/m², a flux on a face; row `loads-by-face`), `BodyForce` (N/m³, one component), `Force` (N), `Mass` (kg), `Acceleration` (m/s², one component), `Frequency` (Hz, cycles per second; row `modal`), `AccelerationPsd` ((m/s²)²/Hz, a one-sided power spectral density of one acceleration component; row `modal`), `Stress` (Pa), `Cte` (1/K), `Density` (kg/m³), `SpecificHeat` (J/(kg·K)), `Ratio` (dimensionless), `Angle` (rad), `Param` (dimensionless, in the knot range), `Point3` and `Point2` (mm), and `Vector2` and `Vector3` (mm, or mm per `Param^k` for a k-th derivative). `new` and `value`
   work in the internal unit; conversions (`Length::from_m`, `Temperature::from_celsius`, ...) live here only.
   Row `interface-layers` (ADR-0067) adds `StiffnessPerArea` (Pa/m: a traction per metre of jump, a bond
