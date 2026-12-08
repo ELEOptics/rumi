@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rumi_core::tolerance::{
-    COINCIDENT, OVERLAY_AREA_FACTOR, OVERLAY_MIN_ANGLE, OVERLAY_POINT_BUDGET,
+    COINCIDENT, MESH_CHORD, OVERLAY_AREA_FACTOR, OVERLAY_MIN_ANGLE, OVERLAY_POINT_BUDGET,
 };
 use rumi_core::{Error, Length, Point3};
 use rumi_mesh::SurfaceMesh;
@@ -548,6 +548,215 @@ fn project(meshes: &[SurfaceMesh]) -> Result<Vec<SurfaceMesh>, Error> {
     Ok(out)
 }
 
+/// An off-plane point of `fa`'s mesh when `fa` and `fb` (faces of two meshes) can bond: their boxes meet, `fb`'s
+/// boundary is in `fa`'s plane (`orient3d`, exact) and their outward normals are opposite. `None` otherwise.
+fn opposite_coplanar(meshes: &[SurfaceMesh], fa: &Face, fb: &Face) -> Option<Point3> {
+    if fa.mesh >= fb.mesh || (0..3).any(|k| fa.hi[k] < fb.lo[k] || fb.hi[k] < fa.lo[k]) {
+        return None;
+    }
+    let coplanar = fb
+        .edges
+        .iter()
+        .flatten()
+        .all(|p| orient(fa.plane, *p) == Orientation::Zero);
+    if !coplanar {
+        return None;
+    }
+    let x = *meshes[fa.mesh]
+        .nodes
+        .iter()
+        .find(|p| orient(fa.plane, **p) != Orientation::Zero)?;
+    let (sa, sb) = (orient(fa.plane, x), orient(fb.plane, x));
+    (sb != Orientation::Zero && sa != sb).then_some(x)
+}
+
+/// The nodes of `other`'s boundary between the ends of `fa`'s boundary edge `[p, q]`, in order from `p` to `q`,
+/// when the two faces sample one curve differently there: `other` (whose winding is opposite) runs from `q` back
+/// to `p` through one or more nodes that are not on `fa`'s boundary, each strictly off the line `p q` (`orient3d`
+/// against `x`: a node on the line is a straight edge's, which step 3 refuses), within `MESH_CHORD` of the segment
+/// (the distance the surface mesher holds every curved edge's chords to, so two samplings of one curve are within it
+/// of each other's chords) and in order along it. Empty when the edge is `other`'s too, or the nodes are not such a
+/// run.
+fn run_between(
+    p: Point3,
+    q: Point3,
+    on_a: &HashSet<Key>,
+    next_b: &HashMap<Key, Vec<Point3>>,
+    x: Point3,
+) -> Vec<Point3> {
+    let mut path = Vec::new();
+    let mut at = key(q);
+    // A run longer than `other`'s boundary is a walk round a loop that does not come back to `p`.
+    for _ in 0..next_b.len() {
+        let Some([n]) = next_b.get(&at).map(Vec::as_slice) else {
+            return Vec::new();
+        };
+        if key(*n) == key(p) {
+            break;
+        }
+        if on_a.contains(&key(*n)) {
+            return Vec::new();
+        }
+        path.push(*n);
+        at = key(*n);
+    }
+    if path.is_empty() || next_b.get(&at).is_none_or(|n| key(n[0]) != key(p)) {
+        return Vec::new();
+    }
+    path.reverse();
+    let (a, b) = (coords(p), coords(q));
+    let d: [f64; 3] = std::array::from_fn(|k| b[k] - a[k]);
+    let len2: f64 = d.iter().map(|c| c * c).sum();
+    let chord = MESH_CHORD.length().value();
+    let mut last = 0.0;
+    for n in &path {
+        if orient3d(p, q, *n, x) == Orientation::Zero {
+            return Vec::new();
+        }
+        let c = coords(*n);
+        let t = (0..3).map(|k| (c[k] - a[k]) * d[k]).sum::<f64>() / len2;
+        let off: f64 = (0..3)
+            .map(|k| (c[k] - a[k] - t * d[k]).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        if !(t > last && t < 1.0) || off > chord {
+            return Vec::new();
+        }
+        last = t;
+    }
+    path
+}
+
+/// Step 2: two coplanar faces of opposite normals whose boundaries are two samplings of one curve get the union of
+/// both samplings (row `own-meshers`, 2026-12-08). Two solids' surfaces are meshed apart, and each solid's surface
+/// mesher splits boundary pieces its own faces ask for (`rumi-mesh-surf`, step 6), so the circle a spacer's end and a
+/// retainer's end share is a different polyline in each: overlaid as nested loops, the strip between the two
+/// polylines is triangles of a degree or two. Each node of one face's run that the other's edge `[p, q]` skips
+/// ([`run_between`]) is put into that edge in the other mesh: the two triangles on the edge, the face's and its
+/// neighbour's, are each split into a fan from their third node. The loops are then identical and bond as
+/// identical loops do. Nodes are matched by exact coordinates (ADR-0007): the two runs meet at nodes both solids
+/// have, the curve's first samples.
+fn conform(meshes: &[SurfaceMesh]) -> Result<Vec<SurfaceMesh>, Error> {
+    let faces = faces_of(meshes);
+    // (mesh, the edge's two nodes as keys from `p` to `q`) -> the nodes to put between them, from `p`.
+    let mut inserts: Vec<HashMap<(Key, Key), Vec<Point3>>> = vec![HashMap::new(); meshes.len()];
+    // The face each insertion is for, and the off-plane point that orients it.
+    let mut planar: Vec<HashMap<(Key, Key), Point3>> = vec![HashMap::new(); meshes.len()];
+    for (ia, fa) in faces.iter().enumerate() {
+        for fb in &faces[ia + 1..] {
+            let Some(x) = opposite_coplanar(meshes, fa, fb) else {
+                continue;
+            };
+            for (f, g) in [(fa, fb), (fb, fa)] {
+                let on_f: HashSet<Key> = f.edges.iter().flatten().map(|p| key(*p)).collect();
+                let on_g: HashSet<Key> = g.edges.iter().flatten().map(|p| key(*p)).collect();
+                let mut next_g: HashMap<Key, Vec<Point3>> = HashMap::new();
+                for [p, q] in &g.edges {
+                    next_g.entry(key(*p)).or_default().push(*q);
+                }
+                for [p, q] in &f.edges {
+                    if !on_g.contains(&key(*p)) || !on_g.contains(&key(*q)) {
+                        continue;
+                    }
+                    let run = run_between(*p, *q, &on_f, &next_g, x);
+                    if run.is_empty() {
+                        continue;
+                    }
+                    let edge = (key(*p), key(*q));
+                    if inserts[f.mesh].insert(edge, run).is_some() {
+                        return Err(not_impl(
+                            "mesh-inhouse overlay: a face meets more than one face",
+                        ));
+                    }
+                    planar[f.mesh].insert(edge, x);
+                }
+            }
+        }
+    }
+    if inserts.iter().all(HashMap::is_empty) {
+        return Ok(meshes.to_vec());
+    }
+    let mut out = meshes.to_vec();
+    for (mi, m) in out.iter_mut().enumerate() {
+        if inserts[mi].is_empty() {
+            continue;
+        }
+        let mut id_of: HashMap<Key, usize> = HashMap::new();
+        for (i, p) in m.nodes.iter().enumerate() {
+            id_of.entry(key(*p)).or_insert(i);
+        }
+        // Each edge to split, and the triangles split on it.
+        let mut split: HashMap<(Key, Key), usize> = HashMap::new();
+        for tris in m.boundary.values_mut() {
+            let mut next = Vec::with_capacity(tris.len());
+            // A triangle with two edges to split (at a corner of the loop) is split on one, and the fan
+            // triangle that holds the other goes round again.
+            let mut work: Vec<[usize; 3]> = tris.iter().rev().copied().collect();
+            while let Some(t) = work.pop() {
+                let corners = t.map(|i| m.nodes[i]);
+                let hit = (0..3).find_map(|k| {
+                    let (a, b) = (key(corners[k]), key(corners[(k + 1) % 3]));
+                    if let Some(run) = inserts[mi].get(&(a, b)) {
+                        Some((k, (a, b), run.clone(), planar[mi].get(&(a, b)).copied()))
+                    } else {
+                        inserts[mi].get(&(b, a)).map(|run| {
+                            (
+                                k,
+                                (b, a),
+                                run.iter().rev().copied().collect::<Vec<_>>(),
+                                None,
+                            )
+                        })
+                    }
+                });
+                let Some((k, edge, run, x)) = hit else {
+                    next.push(t);
+                    continue;
+                };
+                *split.entry(edge).or_default() += 1;
+                let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+                let mut chain = vec![a];
+                for p in &run {
+                    let id = *id_of.entry(key(*p)).or_insert_with(|| {
+                        m.nodes.push(*p);
+                        m.nodes.len() - 1
+                    });
+                    chain.push(id);
+                }
+                chain.push(b);
+                for w in chain.windows(2) {
+                    let fan = [w[0], w[1], c];
+                    // On the planar face, each fan triangle faces the way the triangle it replaces did.
+                    if let Some(x) = x {
+                        let own = orient3d(corners[0], corners[1], corners[2], x);
+                        let new = orient3d(m.nodes[fan[0]], m.nodes[fan[1]], m.nodes[fan[2]], x);
+                        if new != own {
+                            return Err(failed(format!(
+                                "mesh {mi}: a node put into a boundary edge to match the other solid's sampling \
+                                 turns a triangle over"
+                            )));
+                        }
+                    }
+                    work.push(fan);
+                }
+            }
+            *tris = next;
+        }
+        if let Some(edge) = inserts[mi]
+            .keys()
+            .find(|e| split.get(*e).copied().unwrap_or(0) != 2)
+        {
+            return Err(failed(format!(
+                "mesh {mi}: a boundary edge to split to match the other solid's sampling has {} triangles, not the \
+                 two of a closed surface",
+                split.get(edge).copied().unwrap_or(0)
+            )));
+        }
+    }
+    keep_surface(meshes, &out, "matching the samplings of a shared curve")?;
+    Ok(out)
+}
+
 /// A mesh the step broke: it passed `Check::SURFACE` before and does not now (an open input never passed).
 fn keep_surface(before: &[SurfaceMesh], after: &[SurfaceMesh], step: &str) -> Result<(), Error> {
     let passes = |m: &SurfaceMesh| {
@@ -568,47 +777,29 @@ fn keep_surface(before: &[SurfaceMesh], after: &[SurfaceMesh], step: &str) -> Re
 /// Finds the planar faces of different meshes that are coplanar (axis-aligned faces within `COINCIDENT` are first
 /// projected onto one coordinate, nodes moving by at most `COINCIDENT`) with opposite normals and overlap, and
 /// replaces each bonded face's triangles so the two faces share triangles (spec E4-09, steps 3 and 4). `max_edge` is
-/// the `h` of the surface meshes.
+/// the `h` of the surface meshes. Two such faces whose loops are two samplings of one curve (they meet at common
+/// nodes and differ by nodes strictly off each other's chords, within `MESH_CHORD` of them) first get the union of
+/// both samplings, each missing node put into the other mesh's edge (step 2, `conform`), so their loops are
+/// identical.
 ///
 /// # Errors
 /// `Error::NotImplemented` for a shared edge with different nodes, crossing boundaries, a face that meets more than
 /// one face (or a node two pairs project to different coordinates), a nested overlay on a plane that is not
 /// axis-aligned; `Error::Failed` (`what` `"mesh-inhouse overlay"`) for an overlaid triangle under 20 degrees, the
-/// point budget run out, or a projection or overlay that breaks `Check::SURFACE` on a mesh that passed it, naming the mesh.
+/// point budget run out, a node put into an edge that turns a triangle over, or a projection, a sampling match or an
+/// overlay that breaks `Check::SURFACE` on a mesh that passed it, naming the mesh.
 pub fn overlay(input: &[SurfaceMesh], max_edge: Length) -> Result<Overlaid, Error> {
-    let projected = project(input)?;
+    let projected = conform(&project(input)?)?;
     let meshes = &projected[..];
     let faces = faces_of(meshes);
     let mut plans: Vec<Plan> = Vec::new();
     for (ia, fa) in faces.iter().enumerate() {
         for fb in &faces[ia + 1..] {
-            if fa.mesh >= fb.mesh {
-                continue;
-            }
-            if (0..3).any(|k| fa.hi[k] < fb.lo[k] || fb.hi[k] < fa.lo[k]) {
-                continue;
-            }
-            let coplanar = fb
-                .edges
-                .iter()
-                .flatten()
-                .all(|p| orient(fa.plane, *p) == Orientation::Zero);
-            if !coplanar {
-                continue;
-            }
-            let Some(x) = meshes[fa.mesh]
-                .nodes
-                .iter()
-                .find(|p| orient(fa.plane, **p) != Orientation::Zero)
-            else {
+            let Some(x) = opposite_coplanar(meshes, fa, fb) else {
                 continue;
             };
-            let (sa, sb) = (orient(fa.plane, *x), orient(fb.plane, *x));
-            if sb == Orientation::Zero || sa == sb {
-                continue;
-            }
-            check_edges(fa, fb, *x)?;
-            if !overlaps(fa, fb, *x) {
+            check_edges(fa, fb, x)?;
+            if !overlaps(fa, fb, x) {
                 continue;
             }
             let tris: Vec<(Class, [Point3; 3])> = if identical(fa, fb) {
@@ -1470,13 +1661,89 @@ mod tests {
         let a = loop_keys(&m[0], "spacer:end1");
         let b = loop_keys(&m[1], "retainer:end0");
         let common = a.intersection(&b).count();
+        let (a, b) = (xy(&a), xy(&b));
         println!(
-            "spacer:end1 {} loop nodes, retainer:end0 {}, {common} in common",
+            "spacer:end1 {} loop nodes, retainer:end0 {}, {} in common by x and y, {common} by x, y and z",
             a.len(),
-            b.len()
+            b.len(),
+            a.intersection(&b).count()
         );
+        let common = a.intersection(&b).count();
         assert!(common > 0, "no node in common");
         assert_ne!(a, b, "the loops are the same nodes");
+    }
+
+    /// The x and y of each key: the projection onto the common plane moves z only, by at most `COINCIDENT`.
+    fn xy(keys: &BTreeSet<Key>) -> BTreeSet<[u64; 2]> {
+        keys.iter().map(|k| [k[0], k[1]]).collect()
+    }
+
+    /// Given the spacer's and the retainer's surfaces of `rings` (their common annulus sampled differently); when
+    /// overlaid; then one bond, the spacer's `end1` with the retainer's `end0`, both loops are the union of the two
+    /// samplings (by x and y: the projection onto one plane moves z only, and no node is new), the shared
+    /// triangles are every triangle of both faces, the retainer's the spacer's reversed, they cover the annulus'
+    /// area within the chord's sag along its circles, and both meshes pass `Check::SURFACE`.
+    /// oracle: closed-form annulus area `pi (12^2 - 9^2)`; property `Check::SURFACE`
+    #[test]
+    fn two_samplings_of_one_circle_bond_on_their_union() {
+        let input = rings();
+        let union: BTreeSet<[u64; 2]> = xy(&loop_keys(&input[0], "spacer:end1"))
+            .union(&xy(&loop_keys(&input[1], "retainer:end0")))
+            .copied()
+            .collect();
+        let out = overlay(&input, h(1.0)).expect("overlay");
+        assert_eq!(out.bonds.len(), 1);
+        let bond = &out.bonds[0];
+        assert_eq!(
+            (bond.a.clone(), bond.b.clone()),
+            (
+                (0, "spacer:end1".to_string()),
+                (1, "retainer:end0".to_string())
+            )
+        );
+        let (a, b) = (
+            loop_keys(&out.meshes[0], "spacer:end1"),
+            loop_keys(&out.meshes[1], "retainer:end0"),
+        );
+        assert_eq!(a, b, "the two loops are one set of nodes");
+        assert_eq!(xy(&a), union);
+        assert_eq!(
+            bond.shared.len(),
+            out.meshes[0].boundary["spacer:end1"].len()
+        );
+        assert_eq!(
+            bond.shared.len(),
+            out.meshes[1].boundary["retainer:end0"].len()
+        );
+        let mut total = 0.0;
+        for (ta, tb) in &bond.shared {
+            assert_eq!(
+                [ta[0], ta[2], ta[1]].map(|i| out.meshes[0].nodes[i]),
+                tb.map(|i| out.meshes[1].nodes[i])
+            );
+            total += area(&out.meshes[0], *ta);
+        }
+        let exact = std::f64::consts::PI * (12.0 * 12.0 - 9.0 * 9.0);
+        // A chord of sag s cuts at most s times its length off the face: the two circles' lengths times the chord.
+        let sag = MESH_CHORD.length().value() * 2.0 * std::f64::consts::PI * (12.0 + 9.0);
+        assert!((total - exact).abs() <= sag, "{total} against {exact}");
+        let inputs: BTreeSet<[u64; 2]> = input
+            .iter()
+            .flat_map(|m| m.nodes.iter().map(|p| key(*p)))
+            .map(|k| [k[0], k[1]])
+            .collect();
+        for m in &out.meshes {
+            assert!(m.nodes.iter().all(|p| {
+                let k = key(*p);
+                inputs.contains(&[k[0], k[1]])
+            }));
+        }
+        checked(&out.meshes);
+        println!(
+            "two rings: {} loop nodes after the overlay, {} shared triangles, {total:.4} mm^2 against {exact:.4}",
+            union.len(),
+            bond.shared.len()
+        );
     }
 
     /// Given the triplet meshed at 1 mm, solid by solid; when overlaid; then three bonds, each lens with the barrel.

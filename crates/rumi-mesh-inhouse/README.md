@@ -27,7 +27,9 @@ One or several solids per model. Several solids become one bonded mesh (below).
   opposite normals that overlap (axis-aligned ones within `COINCIDENT` after projection, see `interface::overlay`);
   curved faces, tilted near-coplanar pairs and faces that only touch do not bond, and stay boundary. On a bonded face
   the boundary check is strict: its triangles equal the overlaid surface's, no other diagonal; a swap is
-  `Error::Failed { what: "boundary", .. }`, never a wrong mesh.
+  `Error::Failed { what: "boundary", .. }`, never a wrong mesh. Two bonded faces whose common loop each solid's
+  surface mesher sampled differently (it splits the boundary pieces its own faces ask for: a spacer's end and a
+  retainer's end on one circle) first get the union of both samplings (below, `interface::overlay` step 2).
 - `mesh_step(step, &Spec, runs_root) -> Result<(Run, VolumeMesh), rumi_core::Error>`: reads `step` with the spec's
   import tolerance (a missing file is `Error::Failed { what: "io", .. }` naming the path), refuses a
   `<stem>.faces.json` or `<stem>.heal.json` beside it (`what: "sidecar"`, naming the file), meshes, and writes
@@ -98,6 +100,12 @@ One or several solids per model. Several solids become one bonded mesh (below).
   `NotImplemented`; an overlaid triangle under 20 degrees or the point budget run out is `Failed`, naming the faces.
   A projection or overlay that makes a mesh fail `Check::SURFACE` when it passed before is `Failed`
   (`what: "mesh-inhouse overlay"`), naming the mesh and the step; an input that never passed is not blamed.
+  Step 2, before the overlay: a pair whose loops meet at common nodes (exact coordinates) and where one runs from
+  `q` back to `p` through nodes the other's edge `[p, q]` skips, each strictly off the line `p q` (`orient3d`) and
+  within `MESH_CHORD` of the segment, in order along it, has those nodes put into the other mesh's edge (the two
+  triangles on it each split into a fan from their third node; a fan triangle on the planar face that turns over is
+  `Failed`), so both loops are the union and bond as identical loops. A node exactly on the other's segment (a
+  straight edge's) is not matched: it stays step 3's `NotImplemented`.
   A pair of coplanar, opposite-normal faces whose interiors do not overlap (they only touch at common nodes or along
   identical edges, or only their bounding boxes meet) is not a bond: no triangles change and it is not in `bonds`.
   A node inside the other face's edge is still the `NotImplemented` above (a shared edge with different nodes).
@@ -111,6 +119,10 @@ sphere, the slabs, the mirror and the disc), the face matched, Gmsh's nodes on t
 (`<stem>.faces.json`), their worst distance from the matched face, the box gap and the areas; and the Cooke's faces by
 kind. `--test tagged_step -- --nocapture` prints the tagged triplet's `opt:` areas against the caps and lens 1's
 Tet4 and Tet10 volume errors.
+
+`--test bonded -- --nocapture` prints, for a retainer on a spacer and for the triplet's lens 1 on its barrel seat
+(1 mm, from parameters), the nodes, tets, minimum dihedral, the worst tag area against its closed form and the
+bonded area against the overlap's.
 
 `--test parts -- --nocapture` prints, for the fixture mirror's disc and the triplet barrel from parameters, the nodes, tets,
 minimum dihedral and the worst tag area against its closed form; `--test tet10 -- --nocapture` the Tet4 and Tet10
