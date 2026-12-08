@@ -66,6 +66,12 @@ passes glass properties by value), so it needs amending to match, which is the u
     0.24 from its SI column and 0.25 from its ksi column, below the ~0.27–0.29 usually quoted: too
     sensitive to the rounding to stand in for a stated value. The values found are in
     `agent_docs/knowledge/07-references.md`.
+  - Adhesives and elastomers (3M Scotch-Weld 2216 B/A Gray, Momentive RTV566, Dow 93-500): their sheets
+    give no Young's modulus, Poisson's ratio or specific heat (2216: shear modulus, CTE by range and
+    conductivity; RTV566: specific gravity, durometer, tensile strength, elongation; 93-500: specific
+    gravity, durometer, CTE). Any later record of one holds room-temperature values for one stated cure
+    schedule, and says so: an adhesive's modulus and expansion change with its cure and through its glass
+    transition.
 
 ## Test
 
