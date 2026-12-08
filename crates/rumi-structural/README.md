@@ -154,6 +154,9 @@ let run = run_static_with(
   positive), `modes` (0), `base shake` (`BaseShake::check`), `mount`; refused with no run left:
   `modal solve`, and `base shake` for a body with a rigid-body mode. `BaseShake`, `Spectrum`, `Modes`,
   `MassQuadrature` and `solve_modes_with` are re-exports from `rumi-fem`.
+- Hexes and wedges (plan 2980, ADR-0058): every static run (`run_static*`, `run_static_on_mesh*`) on a mesh
+  with a hex or a wedge returns `Error::NotImplemented` naming row AX before any run is opened or solved,
+  since their stress is not built and the gravity load is per tet.
 
 ## Test
 `cargo test -p rumi-structural`. The acceptance tests `tests/o2_free_expansion.rs` (plan #4) and
