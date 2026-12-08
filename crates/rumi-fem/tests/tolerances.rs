@@ -89,3 +89,11 @@ pub const BOND_SOLID_REL: f64 = 0.10;
 /// value written to 7 digits or more; the wrong compressibility form (4 / (3K) for 1 / K) is off by 1.7e-2, a
 /// shape factor taken as a / t by a factor of 3.6.
 pub const HAND_VALUE_REL: f64 = 1e-6;
+
+/// Difference between a layer pair's matrices (a joint's conductance, a bond's stiffness and expansion load)
+/// computed with the pair listed one way and the other way round, relative to the largest entry
+/// (`src/interface.rs`'s unit test, row `interface-layers`). The same 6-point sum taken in another order and
+/// the normal from other tangents: each entry is a sum of six products of a few round-offs each, so under
+/// 1e-15 of the largest. 1e-12 sits clear of that; a normal taken from the triangle's winding instead of a's
+/// tet flips the expansion load, off by twice the largest load.
+pub const LAYER_MATRIX_REL: f64 = 1e-12;

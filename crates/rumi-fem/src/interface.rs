@@ -396,3 +396,191 @@ pub(crate) fn bond_systems(
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests {
+    //! oracle: closed-form a pair's matrices do not depend on which way its triangle is listed: the normal's
+    //! side comes from a's owning tet (`outward_sign`), so a pair listed reversed (corners and mid-edge
+    //! nodes) gives the same joint and bond matrices, node for node, its sign `-1` against `+1`.
+
+    use std::collections::BTreeMap;
+
+    use rumi_core::Point3;
+    use rumi_predicates::{Orientation, orient3d};
+
+    use super::*;
+    use crate::elastic::nodes_m;
+    use crate::tolerances::LAYER_MATRIX_REL;
+
+    /// Two tets sharing the face (1, 2, 3): `a` with the apex at the origin, `b` with the apex at
+    /// (1, 1, 1) mm, both positive; Tet10 with chord-midpoint mid-edge nodes when `quadratic`.
+    fn two_tets(quadratic: bool) -> VolumeMesh {
+        let p = |x: f64, y: f64, z: f64| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        let mut nodes = vec![
+            p(0.0, 0.0, 0.0),
+            p(1.0, 0.0, 0.0),
+            p(0.0, 1.0, 0.0),
+            p(0.0, 0.0, 1.0),
+            p(1.0, 1.0, 1.0),
+        ];
+        let mut tets = vec![[0, 1, 2, 3], [4, 1, 2, 3]];
+        for t in &mut tets {
+            let o = orient3d(nodes[t[0]], nodes[t[1]], nodes[t[2]], nodes[t[3]]);
+            if o == Orientation::Negative {
+                t.swap(2, 3);
+            }
+        }
+        let mut tet_mids = Vec::new();
+        if quadratic {
+            let mut mids: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+            for t in &tets {
+                tet_mids.push(
+                    [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]].map(|[i, j]| {
+                        let (u, v) = (t[i].min(t[j]), t[i].max(t[j]));
+                        *mids.entry((u, v)).or_insert_with(|| {
+                            let h =
+                                |s: Length, t: Length| Length::new(0.5 * (s.value() + t.value()));
+                            let (a, b) = (nodes[u], nodes[v]);
+                            nodes.push(Point3 {
+                                x: h(a.x, b.x),
+                                y: h(a.y, b.y),
+                                z: h(a.z, b.z),
+                            });
+                            nodes.len() - 1
+                        })
+                    }),
+                );
+            }
+        }
+        VolumeMesh {
+            nodes,
+            tets,
+            regions: vec!["a".into(), "b".into()],
+            tet_mids,
+            ..Default::default()
+        }
+    }
+
+    /// `pairs` with every pair listed the other way round: corners `[p, r, q]` for `[p, q, r]`, and the
+    /// mid-edge nodes of its edges p-r, r-q, q-p.
+    fn reversed(pairs: &Interface) -> Interface {
+        let corners = |t: &[usize; 3]| [t[0], t[2], t[1]];
+        let mids = |m: &[usize; 3]| [m[2], m[1], m[0]];
+        Interface {
+            a_side: pairs.a_side.iter().map(corners).collect(),
+            b_side: pairs.b_side.iter().map(corners).collect(),
+            a_mids: pairs.a_mids.iter().map(mids).collect(),
+            b_mids: pairs.b_mids.iter().map(mids).collect(),
+            ..pairs.clone()
+        }
+    }
+
+    /// The sum of each entry of `systems` by global dof (`3 node + c`, or the node for a scalar), so two
+    /// listings of the same pairs compare whatever their local order.
+    fn by_dof(
+        systems: &[(Vec<usize>, Vec<f64>)],
+        per_node: usize,
+    ) -> BTreeMap<(usize, usize), f64> {
+        let mut out = BTreeMap::new();
+        for (nodes, k) in systems {
+            let nd = per_node * nodes.len();
+            let dof = |p: usize| per_node * nodes[p / per_node] + p % per_node;
+            for r in 0..nd {
+                for c in 0..nd {
+                    *out.entry((dof(r), dof(c))).or_insert(0.0) += k[r * nd + c];
+                }
+            }
+        }
+        out
+    }
+
+    /// The bond systems' loads summed by global dof, keyed `(dof, 0)` to compare as [`by_dof`]'s.
+    fn load_by_dof(systems: &[ElementSystem]) -> BTreeMap<(usize, usize), f64> {
+        let mut out = BTreeMap::new();
+        for (nodes, _, fe) in systems {
+            for (p, f) in fe.iter().enumerate() {
+                *out.entry((3 * nodes[p / 3] + p % 3, 0)).or_insert(0.0) += f;
+            }
+        }
+        out
+    }
+
+    fn assert_same(got: &BTreeMap<(usize, usize), f64>, want: &BTreeMap<(usize, usize), f64>) {
+        assert_eq!(
+            got.keys().collect::<Vec<_>>(),
+            want.keys().collect::<Vec<_>>()
+        );
+        let scale = want.values().fold(0.0_f64, |m, v| m.max(v.abs()));
+        assert!(scale > 0.0);
+        for (k, v) in want {
+            assert!(
+                (got[k] - v).abs() <= LAYER_MATRIX_REL * scale,
+                "{k:?}: {} against {v}",
+                got[k]
+            );
+        }
+    }
+
+    fn reversed_pair_gives_the_same_layer(quadratic: bool) {
+        let (mesh, pairs) =
+            rumi_mesh::split_interface(&two_tets(quadratic), "a", "b").expect("split");
+        let back = reversed(&pairs);
+        // The reversed triangle runs against a's outward face: the `-1` branch.
+        let owners = face_owners(&mesh);
+        assert_eq!(
+            outward_sign(&mesh, &owners, pairs.a_side[0]).expect("sign"),
+            1.0
+        );
+        assert_eq!(
+            outward_sign(&mesh, &owners, back.a_side[0]).expect("sign"),
+            -1.0
+        );
+        let xyz = nodes_m(&mesh);
+        let h = HeatTransferCoeff::new(250.0);
+        let joint = |pairs| joint_matrices(&mesh, &xyz, &[Joint { pairs, h }]).expect("joint");
+        assert_same(&by_dof(&joint(&back), 1), &by_dof(&joint(&pairs), 1));
+        // A bond with k_n ≠ k_s and a heated layer, so the expansion load (along n) is not zero and a
+        // normal of the wrong side would flip it.
+        let layer = BondLayer {
+            k_n: StiffnessPerArea::new(3e12),
+            k_s: StiffnessPerArea::new(7e11),
+            thickness: Length::new(0.2),
+            alpha: Cte::new(1e-4),
+        };
+        let temperature: Vec<Temperature> = (0..mesh.nodes.len())
+            .map(|i| Temperature::new(300.0 + 10.0 * i as f64))
+            .collect();
+        let bond = |pairs| {
+            bond_systems(
+                &mesh,
+                &xyz,
+                &[Bond { pairs, layer }],
+                &temperature,
+                Temperature::new(293.15),
+            )
+            .expect("bond")
+        };
+        let (back, want) = (bond(&back), bond(&pairs));
+        let stiffness = |s: &[ElementSystem]| -> Vec<(Vec<usize>, Vec<f64>)> {
+            s.iter()
+                .map(|(nodes, ke, _)| (nodes.clone(), ke.clone()))
+                .collect()
+        };
+        assert_same(&by_dof(&stiffness(&back), 3), &by_dof(&stiffness(&want), 3));
+        assert_same(&load_by_dof(&back), &load_by_dof(&want));
+    }
+
+    #[test]
+    fn a_reversed_pair_gives_the_same_layer_tet4() {
+        reversed_pair_gives_the_same_layer(false);
+    }
+
+    #[test]
+    fn a_reversed_pair_gives_the_same_layer_tet10() {
+        reversed_pair_gives_the_same_layer(true);
+    }
+}
