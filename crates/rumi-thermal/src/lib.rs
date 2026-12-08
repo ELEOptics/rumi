@@ -646,7 +646,7 @@ fn steady_run_general(
             .collect();
         let (split, split_interfaces) = rumi_mesh::split_interfaces(mesh, &pairs)
             .map_err(|e| failed("joint", e.to_string()))?;
-        check_split(&split)?;
+        check_split(&split, &split_interfaces)?;
         split_mesh = split;
         interfaces = split_interfaces;
         let listed: Vec<Value> = joints
@@ -1049,15 +1049,15 @@ fn steady_run_general(
     Ok(run.finish()?.id)
 }
 
-/// Debug builds: each region of a split mesh, with its side of every interface as a face, passes every
+/// Debug builds: each region of a split mesh, with its side of each of `interfaces` as a face, passes every
 /// `rumi-validate` mesh check on its own (`rumi_validate::validate_regions`; ADR-0067: the whole split mesh has
 /// coincident nodes by design). The first region that fails is `Error::Failed` (`what: "split mesh"`) naming the
 /// region and the report. Release builds check nothing.
-fn check_split(split: &VolumeMesh) -> Result<(), Error> {
+fn check_split(split: &VolumeMesh, interfaces: &[rumi_mesh::Interface]) -> Result<(), Error> {
     if !cfg!(debug_assertions) {
         return Ok(());
     }
-    for (region, report) in rumi_validate::validate_regions(split) {
+    for (region, report) in rumi_validate::validate_regions(split, interfaces) {
         let all = rumi_validate::Check::ALL
             .iter()
             .all(|c| report.ran().contains(c));
@@ -1082,8 +1082,9 @@ mod tests {
     use rumi_predicates::{Orientation, orient3d};
 
     /// Two tets sharing the face (0, 0, 0), (1, 0, 0), (0, 1, 0), region `a` above it and `b` below, both
-    /// positive, no boundary tag; with `invert_b` region b's tet has two corners swapped (negative).
-    fn split_two_tets(invert_b: bool) -> VolumeMesh {
+    /// positive, their six skin triangles tagged `skin` (wound outward); with `invert_b` region b's tet has two
+    /// corners swapped (negative).
+    fn split_two_tets(invert_b: bool) -> (VolumeMesh, Vec<rumi_mesh::Interface>) {
         let q = |x, y, z| Point3 {
             x: Length::new(x),
             y: Length::new(y),
@@ -1099,13 +1100,26 @@ mod tests {
             ],
             tets: vec![[0, 1, 2, 3], [0, 2, 1, 4]],
             regions: vec!["a".into(), "b".into()],
+            boundary: [(
+                "skin".to_string(),
+                vec![
+                    [1, 2, 3],
+                    [2, 0, 3],
+                    [0, 1, 3],
+                    [2, 1, 4],
+                    [1, 0, 4],
+                    [0, 2, 4],
+                ],
+            )]
+            .into(),
             ..VolumeMesh::default()
         };
-        let (mut split, _) = rumi_mesh::split_interfaces(&mesh, &[["a", "b"]]).expect("split");
+        let (mut split, interfaces) =
+            rumi_mesh::split_interfaces(&mesh, &[["a", "b"]]).expect("split");
         if invert_b {
             split.tets[1].swap(1, 2);
         }
-        split
+        (split, interfaces)
     }
 
     /// Given a split of two tets; when the split is checked; then it passes, and with region b's tet inverted
@@ -1115,8 +1129,10 @@ mod tests {
     /// the `rumi-validate` checkers after every mutating operation)
     #[test]
     fn a_split_region_that_fails_a_mesh_check_is_a_named_error() {
-        check_split(&split_two_tets(false)).expect("a good split");
-        let result = check_split(&split_two_tets(true));
+        let (good, interfaces) = split_two_tets(false);
+        check_split(&good, &interfaces).expect("a good split");
+        let (bad, interfaces) = split_two_tets(true);
+        let result = check_split(&bad, &interfaces);
         if cfg!(debug_assertions) {
             match result {
                 Err(Error::Failed {

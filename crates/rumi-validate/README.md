@@ -67,11 +67,15 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   `SurfaceEuler`, and `ConstrainedDelaunay`, run by `constrained_delaunay`), displayed lower-case (`orientation`, `euler-poincare`, `closed-manifold`); `Check::ALL`
   lists the six volume-mesh checks in check order and stays so (ADR-0021); `Check::BREP` lists the six B-rep
   checks; `Check::SURFACE` lists the four surface checks, not in `Check::ALL` (ADR-0021).
-- `region_mesh(&VolumeMesh, region) -> VolumeMesh` and `validate_regions(&VolumeMesh) -> Vec<(String, Report)>`
-  (`src/regions.rs`, ADR-0067): a region as a mesh of its own (its tets and the nodes they use, renumbered in
-  ascending order; the mesh's tagged triangles on its skin under their tags; every other skin triangle under
-  `INTERFACE_TAG`, `interface`, wound outward from its tet, with the tet's mid-edge nodes on a Tet10 mesh), and
-  `validate()` of each region in name order. A split mesh (`rumi_mesh::split_interfaces`) fails `Conformity` as a
+- `region_mesh(&VolumeMesh, &[Interface], region) -> VolumeMesh` and
+  `validate_regions(&VolumeMesh, &[Interface]) -> Vec<(String, Report)>` (`src/regions.rs`, ADR-0067): a region
+  as a mesh of its own (its tets and the nodes they use, renumbered in ascending order; every tagged triangle of
+  the mesh that is a face of its tets, on its skin or not, under its tag; and its side of each interface that
+  `rumi_mesh::split_interfaces` returned under `INTERFACE_TAG`, `interface`: `a_side` as given, `b_side` reversed
+  with its mid-edge nodes `[m2, m1, m0]`, both wound outward of the region), and `validate()` of each region in
+  name order. Nothing else is tagged, so a skin triangle in no tag and on no interface side fails the region's
+  `Watertightness`, as a tagged triangle inside the region does. A side node the region does not use is written
+  out of range for its `Index` check to name. A split mesh (`rumi_mesh::split_interfaces`) fails `Conformity` as a
   whole by design; `rumi-thermal` and `rumi-structural` run `validate_regions` after a split in debug builds. An
   index out of range cuts no region: one entry named `""` holding the whole mesh's `Index` check.
 - `constrained_delaunay(&VolumeMesh) -> Report` (`src/delaunay.rs`) runs `Check::ConstrainedDelaunay`, displayed
