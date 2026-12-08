@@ -52,7 +52,9 @@ does), never from a triangle's node order.
 The split refuses (`rumi_mesh::Error::Interface`) a region name the mesh does not have, a and b equal, two
 regions that share no triangle, and an interface node that a tet of a third region also uses (three regions
 meeting on the interface's rim: copying the node for b alone would open a crack between b and the third
-region, and copying it for both is a decision about the third region this ADR does not make).
+region, and copying it for both is a decision about the third region this ADR does not make), and two
+regions that also touch outside their shared triangles (along an edge or at a point: a node they would still
+share after the copy would pin the layer there, so the split looks for one and refuses).
 
 ### The layer's parameters and energy
 
@@ -137,9 +139,10 @@ layer may also be named by two tagged faces; that is AU's request form, added be
   (`solve_conduction_joined`, `solve_elastic_bonded`, `reactions_bonded`) and new optional run inputs; with no
   layer nothing is split and no float operation changes.
 - `rumi_core` gains `StiffnessPerArea` (Pa/m).
-- Covered now: a layer on any conformal interface between two regions whose rim no third region touches, Tet4
-  and Tet10, flat or curved. Not covered: an interface between non-matching meshes (AU); an interface whose rim
-  touches a third region; a layer named by face tag; a layer that is not of uniform `h` or uniform stiffness
+- Covered now: a layer on any conformal interface between two regions whose rim no third region touches and
+  which touch nowhere else, Tet4 and Tet10, flat or curved. Not covered: an interface between non-matching
+  meshes (AU); an interface whose rim touches a third region; two regions that also touch along an edge or at a
+  point; a layer named by face tag; a layer that is not of uniform `h` or uniform stiffness
   over its pair of regions; nonlinear behaviour (opening, sliding, a conductance depending on pressure).
 - When AU lands: AU adds a source of pairs (projected weights) and a request form naming two tagged faces; the
   interface-point assembly, the energies, the helper, the run inputs and the files are reused. Redone: the

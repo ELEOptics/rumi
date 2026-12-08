@@ -367,7 +367,8 @@ pub struct Joint {
 /// (through the joint from a to b). `joints` is the run input `joints` only when not empty, so with none
 /// this is [`run_steady_meshed_general`]'s run, id and files. A joint with an `h` that is not positive
 /// and finite, or whose interface cannot be split (an unknown region, two regions that do not touch, a
-/// third region on its rim, a pair listed twice), is `Error::Failed` (`joint`) before the run starts.
+/// third region on its rim, regions that also touch outside the interface, a pair listed twice), is
+/// `Error::Failed` (`joint`) before the run starts.
 pub fn run_steady_meshed_joined(
     step: &Path,
     spec: &MeshSpec,

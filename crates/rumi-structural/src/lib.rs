@@ -553,7 +553,8 @@ pub struct Bond {
 /// zero or positive and finite, an `alpha` not finite. Refused as `bond` on a miss, after the stale check
 /// (the thermal run's `interfaces.json` is read, and the mesh split, only then; spec E8-01), with no run
 /// written: a joint of the thermal run that no bond names, an interface that cannot be split (unknown
-/// region, regions that do not touch, a third region on its rim, a pair listed twice), or a split that does
+/// region, regions that do not touch, a third region on its rim, regions that also touch outside the
+/// interface, a pair listed twice), or a split that does
 /// not give the thermal run's node ids.
 pub fn run_static_bonded(
     thermal_run: &RunId,

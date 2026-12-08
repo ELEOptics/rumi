@@ -67,7 +67,9 @@ pub struct Interface {
 ///
 /// [`Error::Interface`] for a region the mesh does not have, `a` equal to `b`, two regions that share no
 /// triangle, an interface node that a tet of a third region also uses (three regions meeting on the
-/// interface's rim, ADR-0067), and `regions` or a non-empty `tet_mids` not one per tet.
+/// interface's rim, ADR-0067), two regions that also touch outside their shared triangles (a node they
+/// would still share after the copy, along an edge or at a point: the layer would be pinned there), and
+/// `regions` or a non-empty `tet_mids` not one per tet.
 pub fn split_interface(
     mesh: &VolumeMesh,
     a: &str,
@@ -183,6 +185,28 @@ pub fn split_interface(
                 split.tet_mids[e] = split.tet_mids[e].map(to_b);
             }
         }
+    }
+    // `a` and `b` must now share no node: one they still share is where they touch outside the shared
+    // triangles (along an edge, at a point), and a layer would be pinned there.
+    let nodes_of = |e: usize| {
+        let mids = split.tet_mids.get(e).map_or(&[][..], |m| &m[..]);
+        split.tets[e].iter().chain(mids).copied()
+    };
+    let of_a: BTreeSet<usize> = (0..split.tets.len())
+        .filter(|&e| in_a(e))
+        .flat_map(nodes_of)
+        .collect();
+    let touching: BTreeSet<usize> = (0..split.tets.len())
+        .filter(|&e| in_b(e))
+        .flat_map(nodes_of)
+        .filter(|n| of_a.contains(n))
+        .collect();
+    if !touching.is_empty() {
+        let some: Vec<&usize> = touching.iter().take(5).collect();
+        return fail(format!(
+            "regions {a:?} and {b:?} also touch outside their shared triangles (along an edge or at a \
+             point), at nodes {some:?}: a layer would be pinned there (ADR-0067)"
+        ));
     }
     for (tag, tris) in &mut split.boundary {
         let mut mids = split.boundary_mids.get_mut(tag);
@@ -639,5 +663,51 @@ mod tests {
             ..Default::default()
         };
         refused(&apart, "a", "b", "share no triangle");
+    }
+
+    #[test]
+    fn refuses_regions_touching_along_an_edge() {
+        // Two regions that share a square and also touch along an edge elsewhere: `a` the cell at the
+        // origin, `b` the cell above it and the cell diagonal to it in the lower layer, which meets `a`'s
+        // cell along the vertical edge x = y = 1 mm. That edge's top node is on the square and is copied;
+        // its bottom node (1, 1, 0) is not, and a layer would be pinned there.
+        let boxed = layered_box(2, 2);
+        let cell = |t: &[usize; 4]| {
+            let c = |f: fn(&Point3) -> f64| {
+                (t.iter().map(|&n| f(&boxed.nodes[n])).sum::<f64>() / 4.0) as usize
+            };
+            [c(|p| p.x.value()), c(|p| p.y.value()), c(|p| p.z.value())]
+        };
+        let mut edge = VolumeMesh {
+            nodes: boxed.nodes.clone(),
+            ..Default::default()
+        };
+        for t in &boxed.tets {
+            let region = match cell(t) {
+                [0, 0, 0] => "a",
+                [0, 0, 1] | [1, 1, 0] => "b",
+                _ => continue,
+            };
+            edge.tets.push(*t);
+            edge.regions.push(region.into());
+        }
+        match split_interface(&edge, "a", "b") {
+            Err(Error::Interface { what }) => assert!(what.contains("also touch"), "{what}"),
+            other => panic!("want Error::Interface naming \"also touch\", got {other:?}"),
+        }
+        // Without the diagonal cell it splits.
+        let mut square = edge.clone();
+        let keep: Vec<bool> = square.tets.iter().map(|t| cell(t) != [1, 1, 0]).collect();
+        let mut i = 0;
+        square.tets.retain(|_| {
+            i += 1;
+            keep[i - 1]
+        });
+        let mut j = 0;
+        square.regions.retain(|_| {
+            j += 1;
+            keep[j - 1]
+        });
+        assert!(split_interface(&square, "a", "b").is_ok());
     }
 }

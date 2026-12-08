@@ -70,7 +70,9 @@ IO and the mesh checkers are E4-02.
   `b_side[i]` its copies node for node, `a_mids`, `b_mids` (Tet10, edges 0-1, 1-2, 2-0; empty on Tet4) and
   `first`, the id of its first copy (the node count it was split from), and `copied` (copy `first + i` copies
   `copied[i]`). `Error::Interface` for an unknown region,
-  `a == b`, regions that share no triangle, or a third region's tet on an interface node. The split mesh has
+  `a == b`, regions that share no triangle, a third region's tet on an interface node, or regions that also
+  touch outside their shared triangles (a node they would still share after the copy, along an edge or at a
+  point, where a layer would be pinned). The split mesh has
   coincident nodes, so it passes the checkers region by region, not whole.
 
 - `split_interfaces(mesh, pairs: &[[&str; 2]]) -> Result<(VolumeMesh, Vec<Interface>), Error>` (row
