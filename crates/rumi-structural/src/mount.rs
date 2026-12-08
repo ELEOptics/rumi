@@ -63,8 +63,8 @@ pub(crate) fn resolve(
     for (i, mount) in mounts.iter().enumerate() {
         let (nodes, u): (BTreeSet<usize>, _) = match mount {
             Mount::Face { name, u } => {
-                if !mesh.boundary.contains_key(name) {
-                    let known: Vec<&str> = mesh.boundary.keys().map(String::as_str).collect();
+                let known = mesh.face_tags();
+                if !known.contains(&name.as_str()) {
                     return Err(failed(format!(
                         "mount {i}: no face tag \"{name}\"; known: {}",
                         known.join(", ")
@@ -314,6 +314,23 @@ mod tests {
             detail.contains("(1, 1, 1)") && detail.contains("4, 5"),
             "{detail}"
         );
+    }
+
+    #[test]
+    fn face_mount_on_a_quad_tag() {
+        // oracle: closed-form, ADR-0058: a `Face` on a tag held only in `boundary_quads` fixes the
+        // quad's four corners instead of failing "no face tag".
+        let mut mesh = two_tets();
+        mesh.boundary_quads
+            .insert("quad".to_string(), vec![[0, 1, 4, 3]]);
+        let mounts = [Mount::Face {
+            name: "quad".into(),
+            u: [mm(0.0); 3],
+        }];
+        let got = resolve(&mesh, &[], &mounts).unwrap();
+        let nodes: BTreeSet<usize> = got.iter().map(|c| c.0).collect();
+        assert_eq!(nodes, BTreeSet::from([0, 1, 3, 4]));
+        assert_eq!(got.len(), 12);
     }
 
     #[test]

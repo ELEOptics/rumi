@@ -1,0 +1,1 @@
+../../agent_docs/adr/0059-hex8-bending.md

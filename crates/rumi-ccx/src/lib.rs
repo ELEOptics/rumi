@@ -330,6 +330,7 @@ mod tests {
             ]),
             tet_mids: Vec::new(),
             boundary_mids: BTreeMap::new(),
+            ..Default::default()
         }
     }
 

@@ -16,6 +16,7 @@ rumi-structural = { path = "../rumi-structural" }
 rumi-thermal = { path = "../rumi-thermal" }
 
 [dev-dependencies]
+rumi-fem = { path = "../rumi-fem" }
 rumi-materials = { path = "../rumi-materials" }
 rumi-mesh-gmsh = { path = "../rumi-mesh-gmsh" }
 serde_json = { workspace = true }

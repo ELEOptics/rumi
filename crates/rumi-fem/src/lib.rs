@@ -1,5 +1,6 @@
-//! In-house Tet4 finite elements (ADR-0006): steady conduction (fixed temperatures, convective faces)
-//! and linear thermo-elasticity on a `VolumeMesh`, with the stress in each tet. `solve_elastic` also
+//! In-house Tet4 finite elements (ADR-0006): steady conduction (fixed temperatures, convective faces;
+//! on tets, Hex8 and Wedge6 cells, ADR-0058) and linear thermo-elasticity on a `VolumeMesh` (tets, Hex8 and Wedge6 cells, ADR-0058), with the stress in each
+//! tet; stress on a mesh with hexes or wedges is `Error::NotImplemented`. `solve_elastic` also
 //! solves a Tet10 mesh (`VolumeMesh::tet_mids` non-empty, ADR-0024).
 //!
 //! Element kernels and matrices are crate-private; the public entry takes and returns typed quantities.
@@ -11,17 +12,21 @@ use rumi_core::{HeatFlow, HeatTransferCoeff, Temperature};
 
 mod assemble;
 mod elastic;
+mod hex8;
 mod stress;
 mod tet10;
 mod tet4;
+mod wedge6;
 
 #[cfg(test)]
 #[path = "../tests/tolerances.rs"]
 mod tolerances;
 
 pub use assemble::{solve_conduction, solve_conduction_with};
-pub use elastic::{ElasticMaterial, Loads, element_stress, solve_elastic};
-pub use stress::{NodalStress, nodal_stress, principal_stresses, von_mises};
+pub use elastic::{
+    ElasticMaterial, ElasticOptions, Hex8, Loads, solve_elastic, solve_elastic_with,
+};
+pub use stress::{NodalStress, element_stress, nodal_stress, principal_stresses, von_mises};
 
 /// A steady conduction solution.
 #[derive(Debug, Clone, PartialEq)]
@@ -62,17 +67,27 @@ pub enum Error {
         nodes: usize,
     },
     /// A per-node input (heat source, temperature, body force, displacement) does not have one value per mesh node, or
-    /// a per-tet input (conductivity, elastic material, region, stress) does not have one value per tet (then `nodes` is
-    /// the tet count).
+    /// a per-cell input (conductivity, elastic material, region, stress) does not have one value per cell, in
+    /// ADR-0058's order: tets, then hexes, then wedges (then `nodes` is the cell count).
     SourceLength {
         /// How many values were given.
         len: usize,
         /// How many nodes the mesh has.
         nodes: usize,
     },
+    /// A hex or wedge has a Tet10 mid-edge node (`VolumeMesh::tet_mids`) as a corner (ADR-0058).
+    MidNodeInCell {
+        /// The mid-edge node.
+        node: usize,
+    },
+    /// The operation is not built for this input yet (a typed refusal, never a placeholder result).
+    NotImplemented {
+        /// What is missing and where it comes (row AX for hex and wedge stress).
+        what: &'static str,
+    },
     /// The free system is not symmetric positive definite: a connected part of the mesh is not held (no
     /// fixed temperature and no convective face, or displacement components that leave a rigid-body
-    /// motion free), a free node is in no tet, or a tet is degenerate.
+    /// motion free), a free node is in no cell, or a cell is degenerate.
     Singular {
         /// What the sparse Cholesky reported.
         detail: String,
@@ -91,10 +106,15 @@ impl std::fmt::Display for Error {
             Error::SourceLength { len, nodes } => {
                 write!(
                     f,
-                    "{len} values for a per-node input on a mesh of {nodes} nodes (or a per-tet \
-                     input on a mesh of {nodes} tets)"
+                    "{len} values for a per-node input on a mesh of {nodes} nodes (or a per-cell \
+                     input on a mesh of {nodes} cells)"
                 )
             }
+            Error::MidNodeInCell { node } => write!(
+                f,
+                "node {node} is a Tet10 mid-edge node (tet_mids) and a hex or wedge uses it as a corner"
+            ),
+            Error::NotImplemented { what } => write!(f, "not implemented: {what}"),
             Error::Singular { detail } => write!(
                 f,
                 "system is singular ({detail}); fix a temperature or add a convective face \

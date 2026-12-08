@@ -235,7 +235,8 @@ pub fn mesh_area_rel(radius: Length) -> RelTol {
 pub const XCHECK_T: TempTol = TempTol(Temperature::new(1e-3));
 
 /// Two solvers on one mesh agree on displacement when ‖u_a − u_b‖₂ / ‖u_b‖₂ is at most this
-/// (dimensionless), rumi's Tet10 against CalculiX 2.23's `*NODE PRINT`. 1e-5. Each printed component has
+/// (dimensionless), rumi's Tet10, Hex8 (`C3D8`) and Wedge6 (`C3D6`) against CalculiX 2.23's `*NODE PRINT`
+/// on the same mesh. 1e-5. Each printed component has
 /// seven significant digits, a relative rounding of at most 5e-7, so the L2 ratio is rounded by at most
 /// 5e-7; 1e-5 is twenty times that and well below a wrong load, support or element order, which moves
 /// u by 1e-3 or more.
