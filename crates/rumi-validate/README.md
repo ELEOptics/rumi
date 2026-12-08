@@ -35,7 +35,7 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   `euler-poincare` if it passed: per shell V − E + F − R = 2 (1 − genus) in integers (Mäntylä 1988, ch. 2), then
   `loop-closure` (`src/brep/trims.rs`): for consecutive trims of each loop (the last back to the first) the end
   vertex of one is the start vertex of the next, the pcurve gap is within the larger trim `ParamTol` in u and in
-  v, and the edge curve's end (by `reversed`) is within max(vertex, edge) `DistTol` of the vertex point; then
+  v (at the closing joint of a loop that turns once in a direction, `rumi_brep::query::turns`, one period less), and the edge curve's end (by `reversed`) is within max(vertex, edge) `DistTol` of the vertex point; then
   `trim-sense` (same file): each edge has exactly two trims, one of each sense (`reversed`), a seam being twice in one
   loop, and each `Singular` trim has equal vertices (E1-06); a missing face leaves its edges with one trim, which fails here as well as in `euler-poincare`;
   then `vertex-on-edge` (`src/brep/tolerance.rs`): each edge's curve at the two ends of its domain is within

@@ -1,8 +1,8 @@
 //! Edge sampling, once per B-rep edge (spec E4-05, algorithm step 2), and the node ids of the samples.
 
 use crate::Params;
-use rumi_brep::query::edge_tangent;
-use rumi_brep::{Brep, EdgeId, VertexId};
+use rumi_brep::query::{edge_tangent, surface_periods, wrap_period};
+use rumi_brep::{Brep, EdgeId, FaceId, VertexId};
 use rumi_core::Error;
 use rumi_core::units::{Length, Param, Point3};
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,6 +16,28 @@ pub struct EdgeSamples {
     pub points: Vec<Point3>,
     /// The mesh node id of each sample: the vertex nodes at the two ends.
     pub nodes: Vec<usize>,
+}
+
+/// One end of a face's cut: a mesh node and where it lies in the face's `(u, v)`, unwrapped as the face's ring has it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct CutEnd {
+    pub node: usize,
+    pub uv: [f64; 2],
+}
+
+/// A face's cut (a line in `(u, v)` between two rim points) and its samples.
+#[derive(Debug)]
+struct Cut {
+    ends: [CutEnd; 2],
+    /// Parameter `t` of the line `ends[0].uv + t (ends[1].uv - ends[0].uv)`, `0` to `1`.
+    samples: EdgeSamples,
+}
+
+/// What [`EdgeCache::split_piece`] split: an edge's piece, or a face's cut's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Split {
+    Edge(EdgeId),
+    Cut(FaceId),
 }
 
 /// The deepest bisection of one piece of an edge; past it the edge is `Failed` (spec E4-05, step 2).
@@ -40,6 +62,8 @@ pub struct EdgeCache<'a> {
     vertex_nodes: BTreeMap<VertexId, usize>,
     positions: Vec<Point3>,
     samples: BTreeMap<EdgeId, EdgeSamples>,
+    /// The cut of each face that has one, fixed on first use.
+    cuts: BTreeMap<FaceId, Cut>,
     /// The boundary pieces (end nodes, smaller first) a face's step 6 asked to have split and nobody has split yet.
     asks: BTreeSet<[usize; 2]>,
     /// The boundary pieces too short to split (`MESH_MIN_PIECE`): never asked for again.
@@ -77,6 +101,7 @@ impl<'a> EdgeCache<'a> {
             vertex_nodes,
             positions,
             samples: BTreeMap::new(),
+            cuts: BTreeMap::new(),
             asks: BTreeSet::new(),
             refused: BTreeSet::new(),
         }
@@ -133,19 +158,23 @@ impl<'a> EdgeCache<'a> {
     /// Splits the boundary piece whose end nodes are `piece` at its arc-length midpoint on the edge's curve (read off a
     /// polyline of 200 chords between its two parameters): the new parameter, point and node join the edge's samples,
     /// so every face of the edge sees them. Pieces of other edges (or of one closed edge) with the same two end nodes
-    /// are split too, each at its own midpoint; the pair does not say which was meant. Returns each split edge and its
+    /// are split too, each at its own midpoint; the pair does not say which was meant. The cut of a face is split the same way. Returns each split edge or cut and its
     /// new node.
     ///
     /// # Errors
     /// `Error::Failed` when no piece joins the two nodes or a curve cannot be evaluated.
-    pub(crate) fn split_piece(&mut self, piece: [usize; 2]) -> Result<Vec<(EdgeId, usize)>, Error> {
-        let mut found: Vec<(EdgeId, usize)> = Vec::new();
+    pub(crate) fn split_piece(&mut self, piece: [usize; 2]) -> Result<Vec<(Split, usize)>, Error> {
+        let mut found: Vec<(Split, usize)> = Vec::new();
+        let pieces = |s: &EdgeSamples| -> Vec<usize> {
+            (0..s.nodes.len() - 1)
+                .filter(|&i| piece_key(s.nodes[i], s.nodes[i + 1]) == piece)
+                .collect()
+        };
         for (&e, s) in &self.samples {
-            for (i, w) in s.nodes.windows(2).enumerate() {
-                if piece_key(w[0], w[1]) == piece {
-                    found.push((e, i));
-                }
-            }
+            found.extend(pieces(s).into_iter().map(|i| (Split::Edge(e), i)));
+        }
+        for (&f, c) in &self.cuts {
+            found.extend(pieces(&c.samples).into_iter().map(|i| (Split::Cut(f), i)));
         }
         if found.is_empty() {
             return Err(Error::Failed {
@@ -158,67 +187,58 @@ impl<'a> EdgeCache<'a> {
         }
         // The later piece of one edge first, so an insertion does not move the index of the next.
         let mut out = Vec::with_capacity(found.len());
-        for &(e, i) in found.iter().rev() {
-            out.push((e, self.split_at(e, i)?));
+        for &(what, i) in found.iter().rev() {
+            let node = match what {
+                Split::Edge(e) => self.split_at(e, i)?,
+                Split::Cut(f) => self.split_cut_at(f, i)?,
+            };
+            out.push((what, node));
         }
         Ok(out)
     }
 
     /// Splits piece `i` of `edge` (between samples `i` and `i + 1`) at its arc-length midpoint; returns the new node.
     fn split_at(&mut self, edge: EdgeId, i: usize) -> Result<usize, Error> {
-        let brep = self.brep;
-        let curve = brep.curve3d(brep.edge(edge).curve);
-        let fail = |detail: String| Error::Failed {
-            what: "mesh-surf edge",
-            detail: format!("edge {}: {detail}", edge.index()),
-        };
-        let eval = |t: f64| {
-            curve
-                .evaluate(Param::new(t))
-                .map(|p| [p.x.value(), p.y.value(), p.z.value()])
-                .map_err(|err| fail(format!("curve: {err}")))
-        };
-        let (ta, tb) = {
-            let s = &self.samples[&edge];
-            (s.params[i].value(), s.params[i + 1].value())
-        };
-        let at = |k: usize| ta + (tb - ta) * k as f64 / SPLIT_CHORDS as f64;
-        let mut cum = Vec::with_capacity(SPLIT_CHORDS + 1);
-        cum.push(0.0_f64);
-        let mut prev = eval(at(0))?;
-        for k in 1..=SPLIT_CHORDS {
-            let q = eval(at(k))?;
-            let d: f64 = (0..3).map(|c| (q[c] - prev[c]).powi(2)).sum::<f64>().sqrt();
-            cum.push(cum[k - 1] + d);
-            prev = q;
-        }
-        let want = cum[SPLIT_CHORDS] / 2.0;
-        let j = cum.partition_point(|&c| c < want).clamp(1, SPLIT_CHORDS);
-        let span = cum[j] - cum[j - 1];
-        let f = if span > 0.0 {
-            (want - cum[j - 1]) / span
-        } else {
-            0.5
-        };
-        let t = ta + (tb - ta) * ((j - 1) as f64 + f) / SPLIT_CHORDS as f64;
-        if !(t.is_finite() && t > ta.min(tb) && t < ta.max(tb)) {
-            return Err(fail(format!(
-                "the midpoint parameter {t} of [{ta}, {tb}] is not inside it"
-            )));
-        }
-        let [x, y, z] = eval(t)?;
-        let p = Point3 {
-            x: Length::new(x),
-            y: Length::new(y),
-            z: Length::new(z),
-        };
-        self.positions.push(p);
-        let node = self.positions.len() - 1;
+        let path = edge_path(self.brep, edge);
+        let s = &self.samples[&edge];
+        let (t, p) = midpoint(&path, s.params[i].value(), s.params[i + 1].value())?;
+        let node = self.add_node(p);
         let s = self.samples.get_mut(&edge).expect("the edge was sampled");
-        s.params.insert(i + 1, Param::new(t));
-        s.points.insert(i + 1, p);
-        s.nodes.insert(i + 1, node);
+        insert_sample(s, i, t, p, node);
         Ok(node)
+    }
+
+    /// Splits piece `i` of the cut of `face` at its arc-length midpoint; returns the new node.
+    fn split_cut_at(&mut self, face: FaceId, i: usize) -> Result<usize, Error> {
+        let cut = &self.cuts[&face];
+        let path = cut_path(self.brep, face, cut.ends)?;
+        let s = &cut.samples;
+        let (t, p) = midpoint(&path, s.params[i].value(), s.params[i + 1].value())?;
+        let node = self.add_node(p);
+        let s = &mut self.cuts.get_mut(&face).expect("the cut exists").samples;
+        insert_sample(s, i, t, p, node);
+        Ok(node)
+    }
+
+    /// The cut of `face`: the line in `(u, v)` between the two `ends`, sampled like an edge on first use (the chord
+    /// and angle, or the equal pieces of a sized mesh; the curve is the surface along the line). The ends, and so the
+    /// samples, are fixed by the first call; a later call returns them whatever `ends` it passes, so a rim split by a
+    /// neighbour does not move the cut. Its end nodes must exist already ([`Self::vertex_node`], [`Self::add_node`]).
+    ///
+    /// # Errors
+    /// `Error::Failed` when the surface cannot be evaluated along the line, or a piece needs more than 24 bisections.
+    pub(crate) fn cut(&mut self, face: FaceId, ends: [CutEnd; 2]) -> Result<&EdgeSamples, Error> {
+        if !self.cuts.contains_key(&face) {
+            let path = cut_path(self.brep, face, ends)?;
+            let samples = self.sample_path(&path, ends[0].node, ends[1].node)?;
+            self.cuts.insert(face, Cut { ends, samples });
+        }
+        Ok(&self.cuts[&face].samples)
+    }
+
+    /// The samples of `face`'s cut when the cache already holds one, without making it.
+    pub(crate) fn held_cut(&self, face: FaceId) -> Option<&EdgeSamples> {
+        self.cuts.get(&face).map(|c| &c.samples)
     }
 
     /// The samples of `edge`, made on first use and cached.
@@ -235,43 +255,33 @@ impl<'a> EdgeCache<'a> {
     }
 
     fn sample(&mut self, edge: EdgeId) -> Result<EdgeSamples, Error> {
-        let brep = self.brep;
-        let e = brep.edge(edge);
-        let fail = |detail: String| Error::Failed {
-            what: "mesh-surf edge",
-            detail: format!("edge {}: {detail}", edge.index()),
-        };
-        let [v0, v1] = e.vertices;
+        let [v0, v1] = self.brep.edge(edge).vertices;
         let (Some(n0), Some(n1)) = (self.vertex_node(v0), self.vertex_node(v1)) else {
-            return Err(fail("an end vertex has no node".to_string()));
+            return Err(Error::Failed {
+                what: "mesh-surf edge",
+                detail: format!("edge {}: an end vertex has no node", edge.index()),
+            });
         };
-        let curve = brep.curve3d(e.curve);
-        let eval = |t: Param| {
-            curve
-                .evaluate(t)
-                .map(|p| [p.x.value(), p.y.value(), p.z.value()])
-                .map_err(|err| fail(format!("curve: {err}")))
-        };
-        let mut params = vec![e.domain.0];
+        let path = edge_path(self.brep, edge);
+        self.sample_path(&path, n0, n1)
+    }
+
+    /// The samples of `path` from node `n0` to node `n1`, a fresh node for each interior one.
+    fn sample_path(&mut self, path: &Path, n0: usize, n1: usize) -> Result<EdgeSamples, Error> {
+        let mut params = vec![path.domain.0];
         if let Some(h) = self.max_edge {
-            params = self.equal_pieces(edge, h, &eval)?;
+            params = self.equal_pieces(path, h)?;
         } else {
-            // Cut the domain at the curve's knots inside it.
-            let mut cuts = vec![e.domain.0];
-            cuts.extend(
-                curve
-                    .spans()
-                    .into_iter()
-                    .filter(|k| *k > e.domain.0 && *k < e.domain.1),
-            );
-            cuts.push(e.domain.1);
+            let mut cuts = vec![path.domain.0];
+            cuts.extend(path.knots.iter().copied());
+            cuts.push(path.domain.1);
             for w in cuts.windows(2) {
-                self.bisect(edge, w[0], w[1], 0, &mut params, &eval)?;
+                self.bisect(path, w[0], w[1], 0, &mut params)?;
             }
         }
         let mut points = Vec::with_capacity(params.len());
         for &t in &params {
-            let [x, y, z] = eval(t)?;
+            let [x, y, z] = (path.eval)(t)?;
             points.push(Point3 {
                 x: Length::new(x),
                 y: Length::new(y),
@@ -286,8 +296,7 @@ impl<'a> EdgeCache<'a> {
             } else if i == last {
                 n1
             } else {
-                self.positions.push(*p);
-                self.positions.len() - 1
+                self.add_node(*p)
             });
         }
         Ok(EdgeSamples {
@@ -297,19 +306,12 @@ impl<'a> EdgeCache<'a> {
         })
     }
 
-    /// The parameters of a sized edge's pieces (spec E4-05, step 2, sized): the least `n >= ceil(L / h)` for
+    /// The parameters of a sized path's pieces (spec E4-05, step 2, sized): the least `n >= ceil(L / h)` for
     /// which `n` pieces of equal arc length are all accepted (chord, angle, `h`), `L` read off a fixed polyline.
     /// The search stops at `64 ceil(L / h)`; a piece still refused there (a tangent break inside it) is bisected.
-    fn equal_pieces(
-        &self,
-        edge: EdgeId,
-        h: f64,
-        eval: &dyn Fn(Param) -> Result<[f64; 3], Error>,
-    ) -> Result<Vec<Param>, Error> {
-        let (t0, t1) = {
-            let d = self.brep.edge(edge).domain;
-            (d.0.value(), d.1.value())
-        };
+    fn equal_pieces(&self, path: &Path, h: f64) -> Result<Vec<Param>, Error> {
+        let eval = &path.eval;
+        let (t0, t1) = (path.domain.0.value(), path.domain.1.value());
         let at = |i: usize| Param::new(t0 + (t1 - t0) * i as f64 / POLYLINE_CHORDS as f64);
         let mut cum = Vec::with_capacity(POLYLINE_CHORDS + 1);
         cum.push(0.0_f64);
@@ -324,7 +326,7 @@ impl<'a> EdgeCache<'a> {
         if !(len.is_finite() && len > 0.0) {
             return Err(Error::Failed {
                 what: "mesh-surf edge",
-                detail: format!("edge {}: arc length {len} mm", edge.index()),
+                detail: format!("{}: arc length {len} mm", path.label),
             });
         }
         // The `n + 1` cut parameters: the arc length `k L / n` located on the polyline.
@@ -354,7 +356,7 @@ impl<'a> EdgeCache<'a> {
             let ps = cut(n);
             let mut all = true;
             for w in ps.windows(2) {
-                if !self.accepts(edge, w[0], w[1], eval)? {
+                if !self.accepts(path, w[0], w[1])? {
                     all = false;
                     break;
                 }
@@ -367,7 +369,7 @@ impl<'a> EdgeCache<'a> {
         let ps = cut(cap);
         let mut out = vec![Param::new(t0)];
         for w in ps.windows(2) {
-            self.bisect(edge, w[0], w[1], 0, &mut out, eval)?;
+            self.bisect(path, w[0], w[1], 0, &mut out)?;
         }
         Ok(out)
     }
@@ -376,14 +378,13 @@ impl<'a> EdgeCache<'a> {
     /// chord and angle (spec E4-05, step 2).
     fn bisect(
         &self,
-        edge: EdgeId,
+        path: &Path,
         a: Param,
         b: Param,
         depth: u32,
         out: &mut Vec<Param>,
-        eval: &dyn Fn(Param) -> Result<[f64; 3], Error>,
     ) -> Result<(), Error> {
-        if self.accepts(edge, a, b, eval)? {
+        if self.accepts(path, a, b)? {
             out.push(b);
             return Ok(());
         }
@@ -391,23 +392,18 @@ impl<'a> EdgeCache<'a> {
             return Err(Error::Failed {
                 what: "mesh-surf edge",
                 detail: format!(
-                    "edge {}: a piece still misses the chord after {MAX_DEPTH} bisections",
-                    edge.index()
+                    "{}: a piece still misses the chord after {MAX_DEPTH} bisections",
+                    path.label
                 ),
             });
         }
         let m = Param::new(0.5 * (a.value() + b.value()));
-        self.bisect(edge, a, m, depth + 1, out, eval)?;
-        self.bisect(edge, m, b, depth + 1, out, eval)
+        self.bisect(path, a, m, depth + 1, out)?;
+        self.bisect(path, m, b, depth + 1, out)
     }
 
-    fn accepts(
-        &self,
-        edge: EdgeId,
-        a: Param,
-        b: Param,
-        eval: &dyn Fn(Param) -> Result<[f64; 3], Error>,
-    ) -> Result<bool, Error> {
+    fn accepts(&self, path: &Path, a: Param, b: Param) -> Result<bool, Error> {
+        let eval = &path.eval;
         let (pa, pb) = (eval(a)?, eval(b)?);
         let d = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
         let len2 = d.iter().map(|x| x * x).sum::<f64>();
@@ -428,8 +424,7 @@ impl<'a> EdgeCache<'a> {
         }
         let mut tangents = Vec::with_capacity(5);
         for &t in &ts {
-            let v = edge_tangent(self.brep, edge, t)?;
-            tangents.push([v.x.value(), v.y.value(), v.z.value()]);
+            tangents.push((path.tangent)(t)?);
         }
         for (i, u) in tangents.iter().enumerate() {
             for w in &tangents[i + 1..] {
@@ -441,6 +436,152 @@ impl<'a> EdgeCache<'a> {
         }
         Ok(true)
     }
+}
+
+/// A curve to sample: an edge's, or a cut's (the surface along a line in `(u, v)`), over `domain`.
+struct Path<'c> {
+    /// What errors name: `edge 3`, `cut of face 4`.
+    label: String,
+    domain: (Param, Param),
+    /// The parameters inside the domain where the curve changes piece, which a default sample cuts at.
+    knots: Vec<Param>,
+    eval: Box<dyn Fn(Param) -> Result<[f64; 3], Error> + 'c>,
+    /// The unit tangent.
+    tangent: Box<dyn Fn(Param) -> Result<[f64; 3], Error> + 'c>,
+}
+
+fn edge_path(brep: &Brep, edge: EdgeId) -> Path<'_> {
+    let e = brep.edge(edge);
+    let curve = brep.curve3d(e.curve);
+    let label = format!("edge {}", edge.index());
+    let l2 = label.clone();
+    let knots = curve
+        .spans()
+        .into_iter()
+        .filter(|k| *k > e.domain.0 && *k < e.domain.1)
+        .collect();
+    Path {
+        label,
+        domain: e.domain,
+        knots,
+        eval: Box::new(move |t| {
+            curve
+                .evaluate(t)
+                .map(|p| [p.x.value(), p.y.value(), p.z.value()])
+                .map_err(|err| Error::Failed {
+                    what: "mesh-surf edge",
+                    detail: format!("{l2}: curve: {err}"),
+                })
+        }),
+        tangent: Box::new(move |t| {
+            edge_tangent(brep, edge, t).map(|v| [v.x.value(), v.y.value(), v.z.value()])
+        }),
+    }
+}
+
+/// The cut of `face` between `ends`, as the surface along the `(u, v)` line, over parameter `[0, 1]`.
+fn cut_path(brep: &Brep, face: FaceId, ends: [CutEnd; 2]) -> Result<Path<'_>, Error> {
+    let f = brep.face(face);
+    let surface = brep.surface(f.surface);
+    let periods = surface_periods(brep, f, "mesh-surf face")?;
+    let ((u0, _), (v0, _)) = surface.domains();
+    let label = format!("cut of face {}", face.index());
+    let [a, b] = [ends[0].uv, ends[1].uv];
+    let uv_at = move |t: Param| {
+        let s = t.value();
+        wrap_period(
+            periods,
+            [
+                Param::new(a[0] + (b[0] - a[0]) * s),
+                Param::new(a[1] + (b[1] - a[1]) * s),
+            ],
+            [u0, v0],
+        )
+    };
+    let (l1, l2) = (label.clone(), label.clone());
+    Ok(Path {
+        label,
+        domain: (Param::new(0.0), Param::new(1.0)),
+        knots: Vec::new(),
+        eval: Box::new(move |t| {
+            let w = uv_at(t);
+            surface
+                .evaluate(w[0], w[1])
+                .map(|p| [p.x.value(), p.y.value(), p.z.value()])
+                .map_err(|err| Error::Failed {
+                    what: "mesh-surf edge",
+                    detail: format!("{l1}: surface: {err}"),
+                })
+        }),
+        tangent: Box::new(move |t| {
+            let w = uv_at(t);
+            let fail = |detail: String| Error::Failed {
+                what: "mesh-surf edge",
+                detail: format!("{l2}: {detail}"),
+            };
+            let d = surface
+                .partials(w[0], w[1], 1)
+                .map_err(|err| fail(format!("surface: {err}")))?;
+            let (du, dv) = (b[0] - a[0], b[1] - a[1]);
+            let c = [
+                d[1].x.value() * du + d[2].x.value() * dv,
+                d[1].y.value() * du + d[2].y.value() * dv,
+                d[1].z.value() * du + d[2].z.value() * dv,
+            ];
+            let l = c.iter().map(|x| x * x).sum::<f64>().sqrt();
+            if !(l.is_finite() && l > 0.0) {
+                return Err(fail("the tangent is zero".to_string()));
+            }
+            Ok(c.map(|x| x / l))
+        }),
+    })
+}
+
+/// The parameter and point at the arc-length midpoint of `path` between `ta` and `tb` (read off a polyline of 200 chords).
+fn midpoint(path: &Path, ta: f64, tb: f64) -> Result<(f64, Point3), Error> {
+    let fail = |detail: String| Error::Failed {
+        what: "mesh-surf edge",
+        detail: format!("{}: {detail}", path.label),
+    };
+    let eval = |t: f64| (path.eval)(Param::new(t));
+    let at = |k: usize| ta + (tb - ta) * k as f64 / SPLIT_CHORDS as f64;
+    let mut cum = Vec::with_capacity(SPLIT_CHORDS + 1);
+    cum.push(0.0_f64);
+    let mut prev = eval(at(0))?;
+    for k in 1..=SPLIT_CHORDS {
+        let q = eval(at(k))?;
+        let d: f64 = (0..3).map(|c| (q[c] - prev[c]).powi(2)).sum::<f64>().sqrt();
+        cum.push(cum[k - 1] + d);
+        prev = q;
+    }
+    let want = cum[SPLIT_CHORDS] / 2.0;
+    let j = cum.partition_point(|&c| c < want).clamp(1, SPLIT_CHORDS);
+    let span = cum[j] - cum[j - 1];
+    let f = if span > 0.0 {
+        (want - cum[j - 1]) / span
+    } else {
+        0.5
+    };
+    let t = ta + (tb - ta) * ((j - 1) as f64 + f) / SPLIT_CHORDS as f64;
+    if !(t.is_finite() && t > ta.min(tb) && t < ta.max(tb)) {
+        return Err(fail(format!(
+            "the midpoint parameter {t} of [{ta}, {tb}] is not inside it"
+        )));
+    }
+    let [x, y, z] = eval(t)?;
+    let p = Point3 {
+        x: Length::new(x),
+        y: Length::new(y),
+        z: Length::new(z),
+    };
+    Ok((t, p))
+}
+
+/// Puts the sample `(t, p, node)` after sample `i`.
+fn insert_sample(s: &mut EdgeSamples, i: usize, t: f64, p: Point3, node: usize) {
+    s.params.insert(i + 1, Param::new(t));
+    s.points.insert(i + 1, p);
+    s.nodes.insert(i + 1, node);
 }
 
 #[cfg(test)]
@@ -717,5 +858,114 @@ mod tests {
         assert!(!inner.contains(&s.nodes[0]));
         // Not oversampled: the fewest equal arcs is 2 pi / 0.0894 = 71; bisecting each quarter arc gives 128.
         assert!(s.nodes.len() <= 2 * 71 + 1, "{} nodes", s.nodes.len());
+    }
+
+    fn first_face(brep: &Brep) -> FaceId {
+        brep.loops()[0].face
+    }
+
+    /// The diagonal of the one_edge plane face (x and y from -10 to 10 over u, v in [0, 1]), between two fresh nodes.
+    fn diagonal(cache: &mut EdgeCache<'_>) -> [CutEnd; 2] {
+        let a = cache.add_node(p3(-10., -10., 0.));
+        let b = cache.add_node(p3(10., 10., 0.));
+        [
+            CutEnd {
+                node: a,
+                uv: [0.0, 0.0],
+            },
+            CutEnd {
+                node: b,
+                uv: [1.0, 1.0],
+            },
+        ]
+    }
+
+    #[test]
+    fn a_cut_is_sampled_once_and_shared() {
+        // oracle: closed form. The diagonal is 20 sqrt(2) = 28.28 mm: ceil(28.28 / 10) = 3 equal pieces.
+        let line =
+            Curve3D::new(1, line_knots(), vec![p3(0., 0., 0.), p3(5., 0., 0.)], None).unwrap();
+        let (brep, _, vs) = one_edge(line, p3(0., 0., 0.), p3(5., 0., 0.));
+        let face = first_face(&brep);
+        let mut cache = EdgeCache::new(&brep, vs, &sized(10.0));
+        let ends = diagonal(&mut cache);
+        let first = cache.cut(face, ends).unwrap().clone();
+        assert_eq!(first.nodes.len(), 4);
+        assert_eq!(
+            (first.nodes[0], first.nodes[3]),
+            (ends[0].node, ends[1].node)
+        );
+        let nodes = cache.positions().len();
+        // A second use, with other ends, gets the samples of the first and makes no node.
+        let other = [ends[1], ends[0]];
+        assert_eq!(cache.cut(face, other).unwrap(), &first);
+        assert_eq!(cache.positions().len(), nodes);
+        // Default sampling of a straight cut is its two ends.
+        let mut cache = EdgeCache::new(&brep, vs, &Params::default());
+        let ends = diagonal(&mut cache);
+        assert_eq!(cache.cut(face, ends).unwrap().nodes.len(), 2);
+    }
+
+    #[test]
+    fn a_cut_piece_splits_at_its_midpoint() {
+        let line =
+            Curve3D::new(1, line_knots(), vec![p3(0., 0., 0.), p3(5., 0., 0.)], None).unwrap();
+        let (brep, _, vs) = one_edge(line, p3(0., 0., 0.), p3(5., 0., 0.));
+        let face = first_face(&brep);
+        let mut cache = EdgeCache::new(&brep, vs, &sized(10.0));
+        let ends = diagonal(&mut cache);
+        let s = cache.cut(face, ends).unwrap().clone();
+        let key = piece_key(s.nodes[1], s.nodes[2]);
+        let split = cache.split_piece(key).unwrap();
+        assert_eq!(split.len(), 1);
+        assert_eq!(split[0].0, Split::Cut(face));
+        let t = cache.cut(face, ends).unwrap().clone();
+        assert_eq!(t.nodes.len(), 5);
+        assert_eq!(t.nodes[2], split[0].1);
+        // oracle: closed form. The midpoint of a straight piece is the mean of its ends.
+        let m = &t.points[2];
+        for c in 0..2 {
+            let get = |p: &Point3| [p.x.value(), p.y.value()][c];
+            let want = 0.5 * (get(&s.points[1]) + get(&s.points[2]));
+            assert!((get(m) - want).abs() < rumi_core::tolerance::COINCIDENT.length().value());
+        }
+        assert_eq!(&cache.positions()[split[0].1], m);
+    }
+
+    #[test]
+    fn a_cut_survives_a_rim_split() {
+        let line =
+            Curve3D::new(1, line_knots(), vec![p3(0., 0., 0.), p3(5., 0., 0.)], None).unwrap();
+        let (brep, e, vs) = one_edge(line, p3(0., 0., 0.), p3(5., 0., 0.));
+        let face = first_face(&brep);
+        let mut cache = EdgeCache::new(&brep, vs, &Params::default());
+        let rim = cache.samples(e).unwrap().clone();
+        let a = cache.add_node(p3(1., 1., 0.));
+        let ends = [
+            CutEnd {
+                node: rim.nodes[0],
+                uv: [0.5, 0.5],
+            },
+            CutEnd {
+                node: a,
+                uv: [0.9, 0.9],
+            },
+        ];
+        let before = cache.cut(face, ends).unwrap().clone();
+        let split = cache
+            .split_piece(piece_key(rim.nodes[0], rim.nodes[1]))
+            .unwrap();
+        assert_eq!(split.len(), 1);
+        assert_eq!(split[0].0, Split::Edge(e));
+        // The rim has a node more; the cut is the same samples even when asked for with other ends.
+        assert_eq!(cache.samples(e).unwrap().nodes.len(), 3);
+        let moved = [
+            ends[0],
+            CutEnd {
+                uv: [0.1, 0.1],
+                ..ends[1]
+            },
+        ];
+        assert_eq!(cache.cut(face, moved).unwrap(), &before);
     }
 }

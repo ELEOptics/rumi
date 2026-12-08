@@ -1,6 +1,7 @@
 # E3-05 ([#970]): B-rep queries
 
 - Status: approved 2026-10-18 ([#992])
+- Amended: plan [#2664] ([#2667]): turning loops in `bbox`, `closest_point`, `point_on_face` and `mass` (the cut term), and the new entry point `query::turns`; the user approves it on [#2667] (`keep-splits`, the user on [#2796], 2026-12-03) (ADR-0012)
 - Source: Piegl and Tiller, *The NURBS Book* 2nd ed., §6.1 (point inversion; the Newton `Surface::invert` already
   implements) and §2.5 (surface partials); Sommariva and Vianello, "Gauss-Green cubature and moment computation over
   arbitrary geometries", J. Comput. Appl. Math. 231 (2009) (trimmed-domain integrals as boundary integrals); Abramowitz
@@ -12,6 +13,8 @@
   - `query::bbox(brep: &Brep, solid: SolidId) -> Result<(Point3, Point3), Error>` (built, [#920])
   - `query::point_on_face(brep: &Brep, face: FaceId, point: Point3) -> Result<bool, Error>`
   - `query::closest_point(brep: &Brep, face: FaceId, point: Point3) -> Result<ClosestPoint, Error>`
+  - `query::turns(brep: &Brep, lp: LoopId) -> Result<[i32; 2], Error>` (plan [#2664]; E1-06, "Turning loops"): the whole periods the loop's
+    pcurves travel in `u` and in `v`, one answer for the builder, checker, `mass`, the queries and the mesher
   - `query::face_normal(brep: &Brep, face: FaceId, u: Param, v: Param) -> Result<Vector3, Error>`
   - `query::edge_tangent(brep: &Brep, edge: EdgeId, t: Param) -> Result<Vector3, Error>`
   - `mass::properties(brep: &Brep, solid: SolidId) -> Result<MassProperties, Error>`
@@ -35,6 +38,17 @@ Onshape (plan [#965] O4, O5) need, computed on the exact NURBS geometry with no 
   inner one in `(u, v)`. On a `reversed` face the outward normal is `-S_u x S_v`, so the same loops run the other
   way in `(u, v)`: the outer loop clockwise, an inner loop counter-clockwise. `mass::properties` checks this and
   refuses otherwise (below).
+
+  *Turning loops (plan [#2664]).* A full-turn face of a periodic surface has no seam trim: its two rims (or a rim and a pole
+  loop) are loops that close a whole period from where they start (`query::turns` is `+-1` in one direction). They pair: a face
+  with a turning loop has exactly two, each turning by one period in one closed direction, in opposite senses; any other
+  count or sense is `Failed` here. The orientation rule above reads off the turn: the loop that turns `+1` is the outer loop
+  on a face that is not `reversed` (it runs counter-clockwise: along `+u` at the low `v` side, `+v` at the high `u` side), the
+  loop that turns `-1` the inner one; on a `reversed` face the two swap. A hole loop does not turn.
+  **The cut.** The two turning loops bound one region only with a line joining them. The cut is that line: a path on the
+  surface from the first point of the outer loop to a point of the other loop, traversed there and back, which a query
+  uses as a joiner and does not store (the mesher's cut, E4-05, is a stored constraint and the same line when it exists).
+  For a query it is `u = u_c`, `u_c` the first point's `u`, from the outer loop's `v` to the other's.
 
   *Erratum (CR #1018, accepted by the user on #1019):* this spec first said the `(u, v)` orientation is the same
   whatever `reversed` says. That contradicts `CONVENTIONS.md`, E1-06 and the STEP reader, and a check built on it
@@ -84,6 +98,10 @@ Onshape (plan [#965] O4, O5) need, computed on the exact NURBS geometry with no 
 ### 1. point_on_face
 
 1. Build the face's loop polygons and `Region` as `bbox` does (16 points per pcurve span, periods).
+   *Turning loops:* the two turning loops are joined into **one closed polygon** by the cut (outer loop, the cut out, the other
+   loop, the cut back) and `contains` tiles it by periods as it does any loop; hole loops keep the every-period test. A point exactly on the
+   cut is inside. (Without the join `Region` closed a turning loop by a chord across the face, and `closest_point`'s answers were
+   0.03 to 6.4 mm off: spike [#2666].)
 2. The start: the surface sample (knot grid, 16 per span) nearest the point.
 3. `Surface::invert(point, start)` gives `(u, v)`; the distance `|S(u, v) - point|` must be `<=` the face tolerance.
 4. Inside the loops by `Region::contains`: non-zero winding number over the loop polygons, each orientation test an
@@ -148,6 +166,15 @@ contribution with no further `sigma`, and the area is `sigma` times the raw loop
    `Failed`, except that a pcurve may overshoot the domain by the trim's own parameter tolerance
    (`Trim::tolerance`, its edge tolerance over the surface's speed: `rumi-step`'s fitted pcurves on the Cooke lenses
    overshoot by up to `5.5e-6`); its parameter is then clamped onto the domain.
+   **The cut term (plan [#2664]).** A face whose loops turn has no seam trim, so no trim contributes zero at `u0`. Only a loop
+   turning `[1, 0]` (once in `u`) paired with a loop turning `[-1, 0]`, on a surface not closed in `v`, is accepted; any other
+   turning loops are `Failed`, naming the face. The two loops are joined by the cut, a there-and-back segment at one `u`, and each
+   loop is integrated where it lies with `F` extended by whole periods (step 2) across its turn,
+   `F(u + kP, v) = F(u, v) + k F(u1, v)`. The two passes of the segment sit a period apart in that extension, so they do not
+   cancel: together they add `integral F(u1, v) dv` from the `+1` loop's `v` to the `-1` loop's `v` (signed by their order),
+   the same whatever the path, and the result equals the seamed face's (this is the seamed face's closing side). A loop at constant
+   `v` adds nothing of its own (`dv = 0`), a slanted rim adds its `dv` weighted by the period term. Holes need nothing: they are
+   loops that do not turn. The seam rule above stays for a face with seam trims.
 2. **Inner integral** `F(u, v)`: Gauss-Legendre on each surface `u` knot span (`Surface::spans()`) from `u0` up to `u`,
    the last span cut at `u`. In a closed `u` direction of period `P` with `u1` the end of the domain, `F` is extended
    by whole periods, `F(u + kP, v) = F(u, v) + k F(u1, v)`, with the surface evaluated at `u mod P` (`u0` plus the
@@ -279,3 +306,7 @@ or a bare face (a solid only, since the volume needs a closed shell); parallel e
 [#979]: https://github.com/ELEOptics/rumi/issues/979
 [#987]: https://github.com/ELEOptics/rumi/issues/987
 [#992]: https://github.com/ELEOptics/rumi/issues/992
+[#2664]: https://github.com/ELEOptics/rumi/issues/2664
+[#2666]: https://github.com/ELEOptics/rumi/issues/2666
+[#2667]: https://github.com/ELEOptics/rumi/issues/2667
+[#2796]: https://github.com/ELEOptics/rumi/issues/2796 [#2796]: https://github.com/ELEOptics/rumi/issues/2796

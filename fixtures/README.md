@@ -21,9 +21,9 @@ Every fixture records its source and how it was made (`agent_docs/testing/README
 | `Cooke Triplet Barrel Demo.step` | Onshape export of a Cooke triplet in its barrel (E1-07). Unhealed it does not mesh: Lens 2's rim fails with `PLC Error`, Lens 1 and Lens 3 overlap the barrel, and no lens shares a face with it (`agent_docs/knowledge/12-cad-healing.md`, Defect table). With its heal map it meshes Lens 1 and Lens 3 in the barrel (plan #659, ADR-0022); the STEP is kept as is | Onshape export, by hand | Onshape, before 2026-10 |
 | `Cooke Triplet Barrel Demo.heal.json` | heal map for the Cooke STEP: drop `Lens 2` and `Image Plane`, cut the barrel by `Lens 1` and by `Lens 3` | `agent_docs/knowledge/12-cad-healing.md` | by hand, 2026-10-13 |
 | `Cooke Triplet Barrel Demo.faces.json` | face map for the Cooke STEP: `opt:0`, `opt:1` (Lens 1) and `opt:4`, `opt:5` (Lens 3), ADR-0023's numbering along +Z, each at the mid-aperture point (table below) | the STEP's own faces | Gmsh 4.15.2 `getClosestPoint`, 2026-10-13 |
-| `<stem>.oracle.json` (`bar`, `two_slab`, `sphere`, `triplet`, `overlap3`, `cutters`, `gap`, `boss`, `rational`, `apex`, `octant`, `seam_fillet`, `closure_gap`, `band`, `band_skew`, `beyond`, `beyond_far`, `pole_row`, `hex_prism`, `Cooke Triplet Barrel Demo`) | what `rumi_mesh_gmsh::step_import` recorded for the matching `.step`: per volume its faces, edges, degenerate edges, `bbox` and `tessellation_bbox`; the free curves; the Gmsh and OCCT versions. `rumi-step`'s tests read them | Gmsh 4.15.2's `occ` kernel, `summary.json` as recorded | `step_import`; re-recording: `agent_docs/oracles/gmsh.md`, "step_import" |
+| `<stem>.oracle.json` (`bar`, `two_slab`, `sphere`, `triplet`, `overlap3`, `cutters`, `gap`, `boss`, `rational`, `apex`, `octant`, `seam_fillet`, `closure_gap`, `band`, `band_skew`, `beyond`, `beyond_far`, `pole_row`, `hex_prism`, `cut_hole`, `Cooke Triplet Barrel Demo`) | what `rumi_mesh_gmsh::step_import` recorded for the matching `.step`: per volume its faces, edges, degenerate edges, `bbox` and `tessellation_bbox`; the free curves; the Gmsh and OCCT versions. `rumi-step`'s tests read them | Gmsh 4.15.2's `occ` kernel, `summary.json` as recorded | `step_import`; re-recording: `agent_docs/oracles/gmsh.md`, "step_import" |
 | `<stem>.mass.json` (the same stems) | OCCT's mass properties per volume from `step_import`: `area` (mm², the sum over its faces), `volume` (mm³), `centroid` (mm). A sibling of `.oracle.json`, which stays untouched | Gmsh 4.15.2's `occ` kernel (`getMass`, `getCenterOfMass`), `mass.json` as recorded | `step_import`; re-recording as for `.oracle.json`, copying `mass.json` |
-| `<stem>.props.json` (the `.oracle.json` stems except `gap`, `boss`, `rational`, `apex`, `octant`, `seam_fillet`, `closure_gap`, `band`, `band_skew`, `beyond`, `beyond_far`, `pole_row` and `hex_prism`, which have no Onshape part) | Onshape's mass properties per part, keyed by STEP product name: `volume_mm3`, `area_mm2`, `centroid_mm`. The oracle of O5 (plan #965); `rumi-step`'s `mass_properties_match_onshape` reads them | [the comment on plan issue #965](https://github.com/ELEOptics/rumi/issues/965#issuecomment-6387889158), values as posted | Onshape API via `tools/oracle-onshape/mass.py` (#1026, #1035), transcribed 2026-10-24 |
+| `<stem>.props.json` (the `.oracle.json` stems except `gap`, `boss`, `rational`, `apex`, `octant`, `seam_fillet`, `closure_gap`, `band`, `band_skew`, `beyond`, `beyond_far`, `pole_row`, `hex_prism` and `cut_hole`, which have no Onshape part) | Onshape's mass properties per part, keyed by STEP product name: `volume_mm3`, `area_mm2`, `centroid_mm`. The oracle of O5 (plan #965); `rumi-step`'s `mass_properties_match_onshape` reads them | [the comment on plan issue #965](https://github.com/ELEOptics/rumi/issues/965#issuecomment-6387889158), values as posted | Onshape API via `tools/oracle-onshape/mass.py` (#1026, #1035), transcribed 2026-10-24 |
 
 Regenerate, from `fixtures/step/` with the Gmsh venv's `bin` on `PATH`:
 
@@ -199,6 +199,16 @@ python3 hex_prism.py
 The hexagonal prism of `surf.py`'s `build_hex` (plan #2351, M1, O1): the hexagon (+-10, 0), (+-5, +-8.75) mm extruded 10 mm (z = 0 to 10), 8 planar faces, one `PRODUCT` named `hex_prism`; OCCT reads one volume of 2625 mm³. As `boss.py`: the script renames the lone `PRODUCT` and pins the `FILE_NAME` timestamp, so a regenerated file is identical byte for byte.
 Committed `hex_prism.step`: SHA-256 `bbf7f485df331f65c36f39bf19f334ea4eb6093d09cdb66b27b5e82469817d22`.
 `hex_prism.oracle.json` and `hex_prism.mass.json` are `summary.json` and `mass.json` of `step_import` run on it (`agent_docs/oracles/gmsh.md`, "step_import"), the Gmsh venv's `bin` on `PATH`.
+
+`cut_hole.step`, from `fixtures/step/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+python3 cut_hole.py
+```
+
+Two cylinders R = 10 mm, 10 mm tall, each with a radial through hole of radius 2 mm at z = 5 (plan #2664, M1, O6): `over_seam` (axis at the origin) has its hole along x, across the cylinder face's seam angle (0 rad); `clear` (axis at x = 40 mm) has its hole along y, a quarter turn from it. OCCT reads two volumes of 4 faces each, 8 and 6 edges, volumes 2891.5 and 2891.6 mm³. As `boss.py`: the script renames the `PRODUCT` lines and pins the `FILE_NAME` timestamp, so a regenerated file is identical byte for byte.
+Committed `cut_hole.step`: SHA-256 `a1c0d9da23acf397077a039817948d861d7747f87315dae0926ed9a75650c1b0`.
+`cut_hole.oracle.json` and `cut_hole.mass.json` are `summary.json` and `mass.json` of `step_import` run on it (`agent_docs/oracles/gmsh.md`, "step_import"), the Gmsh venv's `bin` on `PATH`.
 
 ### `step/defects/`
 

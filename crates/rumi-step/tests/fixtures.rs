@@ -65,7 +65,7 @@ fn planar_fixtures_match_the_oracle() {
             let (lo, hi) = (xyz(s.bbox.0), xyz(s.bbox.1));
             let at = free.iter().position(|v| {
                 v.faces == s.faces
-                    && v.edges - v.degenerate_edges == s.edges
+                    && v.edges - v.degenerate_edges == s.edges + s.turns
                     && (0..3).all(|a| {
                         (lo[a] - v.bbox.min[a]).abs() <= tol && (hi[a] - v.bbox.max[a]).abs() <= tol
                     })
@@ -110,7 +110,7 @@ fn analytic_fixtures_match_the_oracle() {
             let (lo, hi) = (xyz(s.bbox.0), xyz(s.bbox.1));
             let at = free.iter().position(|v| {
                 v.faces == s.faces
-                    && v.edges - v.degenerate_edges == s.edges
+                    && v.edges - v.degenerate_edges == s.edges + s.turns
                     && (0..3).all(|a| {
                         (lo[a] - v.bbox.min[a]).abs() <= tol && (hi[a] - v.bbox.max[a]).abs() <= tol
                     })
@@ -185,7 +185,7 @@ fn cooke_matches_the_oracle() {
         let at = free.iter().position(|v| {
             let t = v.tessellation_bbox.as_ref().unwrap_or(&v.bbox);
             v.faces == s.faces
-                && v.edges - v.degenerate_edges == s.edges + healed
+                && v.edges - v.degenerate_edges == s.edges + s.turns + healed
                 && (0..3).all(|a| {
                     (lo[a] - t.min[a]).abs() <= tess
                         && (hi[a] - t.max[a]).abs() <= tess
@@ -475,7 +475,11 @@ fn apex_matches_the_oracle() {
     let s = &summary.solids[0];
     let (lo, hi) = (xyz(s.bbox.0), xyz(s.bbox.1));
     assert_eq!(s.faces, v.faces, "{stem}: faces");
-    assert_eq!(s.edges, v.edges - v.degenerate_edges, "{stem}: edges");
+    assert_eq!(
+        s.edges + s.turns,
+        v.edges - v.degenerate_edges,
+        "{stem}: edges"
+    );
     for a in 0..3 {
         assert!((lo[a] - v.bbox.min[a]).abs() <= tol, "{stem}: bbox min {a}");
         assert!((hi[a] - v.bbox.max[a]).abs() <= tol, "{stem}: bbox max {a}");
@@ -537,7 +541,11 @@ fn octant_matches_the_oracle() {
     let s = &summary.solids[0];
     let (lo, hi) = (xyz(s.bbox.0), xyz(s.bbox.1));
     assert_eq!(s.faces, v.faces, "{stem}: faces");
-    assert_eq!(s.edges, v.edges - v.degenerate_edges, "{stem}: edges");
+    assert_eq!(
+        s.edges + s.turns,
+        v.edges - v.degenerate_edges,
+        "{stem}: edges"
+    );
     for a in 0..3 {
         assert!((lo[a] - v.bbox.min[a]).abs() <= tol, "{stem}: bbox min {a}");
         assert!((hi[a] - v.bbox.max[a]).abs() <= tol, "{stem}: bbox max {a}");
@@ -599,7 +607,11 @@ fn matches_the_records(stem: &str, mass_rel: f64) {
     let v = &r.volumes[0];
     let s = &summary.solids[0];
     assert_eq!(s.faces, v.faces, "{stem}: faces");
-    assert_eq!(s.edges, v.edges - v.degenerate_edges, "{stem}: edges");
+    assert_eq!(
+        s.edges + s.turns,
+        v.edges - v.degenerate_edges,
+        "{stem}: edges"
+    );
     two_tier_bbox(stem, (xyz(s.bbox.0), xyz(s.bbox.1)), v);
     let text = std::fs::read_to_string(fixtures().join(format!("{stem}.mass.json"))).unwrap();
     let mass: MassRecord = serde_json::from_str(&text).unwrap();

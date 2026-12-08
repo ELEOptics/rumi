@@ -1,12 +1,13 @@
 //! Per-face constrained Delaunay triangulation in parameter space (spec E4-05, algorithm step 3).
 
 use crate::Params;
-use crate::edges::EdgeCache;
+use crate::edges::{CutEnd, EdgeCache};
 use crate::refine::{UvScale, insert_uv};
-use rumi_brep::query::{closest_point, surface_periods, wrap_period};
-use rumi_brep::{Brep, FaceId, LoopKind, TrimKind};
+use rumi_brep::query::{closest_point, surface_periods, turns, wrap_period};
+use rumi_brep::{Brep, FaceId, LoopId, LoopKind, TrimKind};
 use rumi_core::Error;
-use rumi_core::units::Param;
+use rumi_core::units::{Length, Param, Point3};
+use rumi_predicates::{Orientation, orient3d};
 use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
 
 /// One boundary point of a face before it is inserted: its unwrapped uv, its mesh node, and where it came from.
@@ -16,11 +17,13 @@ struct Pt {
     origin: Origin,
 }
 
-/// A boundary point's source, for the message when two nodes share a uv: a pole's vertex index, or an edge's
-/// index and sample index.
+/// A boundary point's source, for the message when two nodes share a uv: a pole's vertex index, an edge's
+/// index and sample index, or a cut's sample index.
+#[derive(Clone, Copy)]
 enum Origin {
     Pole(usize),
     Sample(usize, usize),
+    Cut(usize),
 }
 
 /// Triangulates `face` from the edge samples of its loops: each loop's samples become uv constraints, spade's
@@ -28,7 +31,8 @@ enum Origin {
 /// node ids of `cache`, wound counter-clockwise seen from the face's outward normal. Points are then
 /// inserted inside the face until each triangle meets `params`' chord and angle (`refine`). A seam edge is two trims over
 /// one sample list, so its nodes are shared; a singular trim (a pole) adds one point at the vertex's node, and a
-/// triangle with two equal nodes is dropped. A sized face with a pole is triangulated in a projected chart
+/// triangle with two equal nodes is dropped. A face with two loops that turn once in one closed direction, opposite
+/// ways (no seam edge), has them joined by a cut into one ring. A sized face with a pole is triangulated in a projected chart
 /// instead (`chart::triangulate`, spec step 4).
 ///
 /// A sample's uv is the pcurve at the edge parameter mapped linearly into the trim's domain, the map
@@ -38,8 +42,9 @@ enum Origin {
 ///
 /// # Errors
 /// `Error::NotImplemented` for a trim without an edge that is not singular; `Error::Failed` when a curve or surface cannot be
-/// evaluated, the CDT rejects a point, two different nodes sit at one uv, a loop crosses another constraint, or the
-/// face is over its insertion budget.
+/// evaluated, the CDT rejects a point, two different nodes sit at one uv, a loop crosses another constraint, the
+/// face is over its insertion budget, its turning loops are not one `+1` and one `-1`, or there is no free cut (the line
+/// from every start point of the `Outer` turning loop to the other rim's nearest sample meets a hole).
 pub fn triangulate(
     brep: &Brep,
     face: FaceId,
@@ -70,20 +75,15 @@ pub fn triangulate(
         let w = wrap_period(periods, [Param::new(u), Param::new(v)], [u0, v0]);
         surface.evaluate(w[0], w[1])
     };
-    // Each loop's points in travel order, as unwrapped uv with their mesh node and where they came from. They
-    // are inserted only once the outer ring's uv box has given the face's scale (step 4).
-    let mut rings: Vec<Vec<Pt>> = Vec::new();
-    // The (u, v) bounding box of the outer ring as unwrapped, whose centre seeds each hole loop.
-    let mut outer_box: Option<([f64; 2], [f64; 2])> = None;
-    for &l in &f.loops {
+    // Each loop's points in travel order, as unwrapped uv with their mesh node and where they came from, and
+    // their (u, v) box. They are inserted only once the outer ring's uv box has given the face's scale (step 4).
+    // A loop's first point is moved by whole periods to the copy nearest `prev`, when given.
+    type Ring = (Vec<Pt>, ([f64; 2], [f64; 2]));
+    let build = |cache: &mut EdgeCache<'_>,
+                 l: LoopId,
+                 mut prev: Option<[f64; 2]>|
+     -> Result<Ring, Error> {
         let mut ring: Vec<Pt> = Vec::new();
-        let outer = brep.loop_(l).kind == LoopKind::Outer;
-        // A hole loop's first point is moved by whole periods to the copy nearest the outer ring's centre
-        // (spec E4-05 step 3, Closed surfaces); the outer loop starts unseeded.
-        let mut prev: Option<[f64; 2]> = match outer_box {
-            Some((a, b)) if !outer => Some([0, 1].map(|k| 0.5 * (a[k] + b[k]))),
-            _ => None,
-        };
         let mut seen = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
         for &t in &brep.loop_(l).trims {
             let trim = brep.trim(t);
@@ -180,7 +180,9 @@ pub fn triangulate(
                         Some(prev.unwrap_or(guess)),
                     );
                     let d = miss(u, v)?;
-                    if d > tol {
+                    // `COINCIDENT` of slack: an edge's tolerance is the maximum over its own samples, so the mesher's
+                    // sample may be a round-off farther (#2776 cause 3).
+                    if d > tol + rumi_core::tolerance::COINCIDENT.length().value() {
                         return Err(fail(format!(
                             "edge {} sample {i} is {d} mm off the face, past the tolerance {tol} mm",
                             eid.index()
@@ -199,10 +201,103 @@ pub fn triangulate(
                 }
             }
         }
-        if outer && outer_box.is_none() && !ring.is_empty() {
-            outer_box = Some(seen);
+        Ok((ring, seen))
+    };
+    // Two loops that turn once in one direction, opposite ways (a full-turn face with no seam edge), are
+    // joined into one ring below.
+    let turning: Vec<[i32; 2]> = if periods.iter().any(Option::is_some) {
+        f.loops
+            .iter()
+            .map(|&l| turns(brep, l))
+            .collect::<Result<_, _>>()?
+    } else {
+        vec![[0; 2]; f.loops.len()]
+    };
+    let pair = (0..2).find_map(|k| {
+        let find = |n: i32| turning.iter().position(|t| t[k] == n && t[1 - k] == 0);
+        match (find(1), find(-1), periods[k]) {
+            // The cut starts at the `Outer` rim, whatever its place in `f.loops` (the `+1` loop when neither is).
+            (Some(a), Some(b), Some(w)) => {
+                let outer = |n: usize| brep.loop_(f.loops[n]).kind == LoopKind::Outer;
+                let (ia, ib) = if outer(b) && !outer(a) {
+                    (b, a)
+                } else {
+                    (a, b)
+                };
+                Some((k, ia, ib, w.value()))
+            }
+            _ => None,
         }
-        rings.push(ring);
+    });
+    // As `mass::cut_term`: loops that turn are exactly one `+1` and one `-1`, or the face is failed.
+    let turners = turning.iter().filter(|t| **t != [0; 2]).count();
+    if turners > 0 && (turners != 2 || pair.is_none()) {
+        return Err(fail(format!(
+            "its turning loops {:?} are not two that turn once in one direction, in opposite senses",
+            turning.iter().filter(|t| **t != [0; 2]).collect::<Vec<_>>()
+        )));
+    }
+    let mut rings: Vec<Vec<Pt>> = Vec::new();
+    // The (u, v) bounding box of the outer ring as unwrapped, whose centre seeds each hole loop.
+    let mut outer_box: Option<([f64; 2], [f64; 2])> = None;
+    let centre = |(a, b): ([f64; 2], [f64; 2])| [0, 1].map(|k| 0.5 * (a[k] + b[k]));
+    if let Some((k, ia, ib, period)) = pair {
+        let (ra, box_a) = build(cache, f.loops[ia], None)?;
+        let (rb, _) = build(cache, f.loops[ib], None)?;
+        let mut holes = Vec::new();
+        for (n, &l) in f.loops.iter().enumerate() {
+            if n != ia && n != ib {
+                holes.push(build(cache, l, Some(centre(box_a)))?.0);
+            }
+        }
+        let joined = join_rims(
+            face,
+            cache,
+            Rims {
+                k,
+                period,
+                turn: turning[ia][k],
+            },
+            (&ra, &rb),
+            &holes,
+        )?;
+        let mut seen = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for q in &joined {
+            for j in 0..2 {
+                seen.0[j] = seen.0[j].min(q.uv[j]);
+                seen.1[j] = seen.1[j].max(q.uv[j]);
+            }
+        }
+        outer_box = Some(seen);
+        rings.push(joined);
+        // A hole is moved by whole periods to the copy in the joined ring's strip, by the centre of its box.
+        for mut h in holes {
+            let (lo, hi) = h
+                .iter()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), q| {
+                    (lo.min(q.uv[k]), hi.max(q.uv[k]))
+                });
+            let n = ((centre(seen)[k] - 0.5 * (lo + hi)) / period).round();
+            for q in &mut h {
+                q.uv[k] += n * period;
+            }
+            rings.push(h);
+        }
+    } else {
+        for &l in &f.loops {
+            let outer = brep.loop_(l).kind == LoopKind::Outer;
+            // A hole loop's first point is moved by whole periods to the copy nearest the outer ring's centre
+            // (spec E4-05 step 3, Closed surfaces); the outer loop starts unseeded.
+            let seed = match outer_box {
+                Some(b) if !outer => Some(centre(b)),
+                _ => None,
+            };
+            let (ring, seen) = build(cache, l, seed)?;
+            if outer && outer_box.is_none() && !ring.is_empty() {
+                outer_box = Some(seen);
+            }
+            rings.push(ring);
+        }
     }
     // Step 4, sized: a face with a pole is triangulated in a projected chart, not in (u, v).
     if params.sizing.is_some()
@@ -246,6 +341,7 @@ pub fn triangulate(
                 let at = match pt.origin {
                     Origin::Pole(v) => format!("pole vertex {v} (node {})", pt.node),
                     Origin::Sample(e, i) => format!("edge {e} sample {i} (node {})", pt.node),
+                    Origin::Cut(i) => format!("cut sample {i} (node {})", pt.node),
                 };
                 return Err(fail(format!(
                     "{at} is at the uv of node {}",
@@ -297,13 +393,198 @@ pub fn triangulate(
     Ok(tris)
 }
 
+/// Which closed direction the joined rims turn in, its period, and how many periods the first rim turns (`+1` or `-1`).
+struct Rims {
+    k: usize,
+    period: f64,
+    turn: i32,
+}
+
+/// The side of `p` of the line `a` to `b` in uv, exact: `orient3d` of the points lifted to `z = 0` and `p` lifted
+/// to `z = 1` (there is no `orient2d`), counter-clockwise `a`, `b`, `p` positive.
+fn side(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> Orientation {
+    let lift = |q: [f64; 2], z: f64| Point3 {
+        x: Length::new(q[0]),
+        y: Length::new(q[1]),
+        z: Length::new(z),
+    };
+    orient3d(lift(a, 0.0), lift(b, 0.0), lift(p, 0.0), lift(p, 1.0))
+}
+
+/// Whether the segments `p q` and `r s` share a point: they cross, or one touches the other (a collinear overlap included).
+fn meets(p: [f64; 2], q: [f64; 2], r: [f64; 2], s: [f64; 2]) -> bool {
+    // `x`, known collinear with `a b`, lies between its ends.
+    let within = |a: [f64; 2], b: [f64; 2], x: [f64; 2]| {
+        (0..2).all(|k| x[k] >= a[k].min(b[k]) && x[k] <= a[k].max(b[k]))
+    };
+    let (o1, o2, o3, o4) = (side(p, q, r), side(p, q, s), side(r, s, p), side(r, s, q));
+    let opposite =
+        |a: Orientation, b: Orientation| a != Orientation::Zero && b != Orientation::Zero && a != b;
+    (opposite(o1, o2) && opposite(o3, o4))
+        || (o1 == Orientation::Zero && within(p, q, r))
+        || (o2 == Orientation::Zero && within(p, q, s))
+        || (o3 == Orientation::Zero && within(r, s, p))
+        || (o4 == Orientation::Zero && within(r, s, q))
+}
+
+/// Whether the segment `a c` meets the hole `ring` (closed) at any of its copies a whole `period` apart in
+/// direction `k`.
+fn crosses(ring: &[Pt], k: usize, period: f64, a: [f64; 2], c: [f64; 2]) -> bool {
+    let (lo, hi) = ring
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), q| {
+            (lo.min(q.uv[k]), hi.max(q.uv[k]))
+        });
+    let (slo, shi) = (a[k].min(c[k]), a[k].max(c[k]));
+    let (first, last) = (
+        ((slo - hi) / period).ceil() as i64,
+        ((shi - lo) / period).floor() as i64,
+    );
+    (first..=last).any(|n| {
+        let at = |q: &Pt| {
+            let mut uv = q.uv;
+            uv[k] += n as f64 * period;
+            uv
+        };
+        (0..ring.len()).any(|i| meets(a, c, at(&ring[i]), at(&ring[(i + 1) % ring.len()])))
+    })
+}
+
+/// The one closed ring of a face with two turning rims `a` (the `Outer` one) and `b` (opposite ways, in direction
+/// `rims.k`): `a` from its start `a0`, then the cut a period on, then `b` from the cut's end all the way round, then
+/// the cut back. The cut is the line in uv from the first start of `a` (`a0` first, the next points after it) to the
+/// point of `b` nearest it in `u` modulo the period (spec E4-05), moved by whole periods to the copy nearest the start, that meets no hole of `holes`
+/// at any of its periods. Its samples are the face's cut in `cache` ([`EdgeCache::cut`]), so both copies share the
+/// nodes. A cut the cache already holds is the one used, whatever starts it.
+///
+/// # Errors
+/// `Error::Failed` when every start's line meets a hole, the surface cannot be evaluated or the cut cannot be sampled.
+fn join_rims(
+    face: FaceId,
+    cache: &mut EdgeCache<'_>,
+    rims: Rims,
+    (a, b): (&[Pt], &[Pt]),
+    holes: &[Vec<Pt>],
+) -> Result<Vec<Pt>, Error> {
+    let Rims { k, period, turn } = rims;
+    let fail = |detail: String| Error::Failed {
+        what: "mesh-surf face",
+        detail: format!("face {}: {detail}", face.index()),
+    };
+    // `c` moved by whole periods in `k` to the copy nearest `from`.
+    let near = |c: [f64; 2], from: [f64; 2]| {
+        let mut c = c;
+        c[k] += period * ((from[k] - c[k]) / period).round();
+        c
+    };
+    let ends = |i: usize, j: usize| {
+        let uv = a[i].uv;
+        [
+            CutEnd {
+                node: a[i].node,
+                uv,
+            },
+            CutEnd {
+                node: b[j].node,
+                uv: near(b[j].uv, uv),
+            },
+        ]
+    };
+    // A cut held already is the one used: no rim evaluation or start search.
+    let samples = if let Some(held) = cache.held_cut(face) {
+        held.clone()
+    } else {
+        let mut chosen = None;
+        for (i, start) in a.iter().enumerate() {
+            // The distance in `k` to the copy of `q` nearest the start, whole periods apart.
+            let gap = |q: &Pt| (near(q.uv, start.uv)[k] - start.uv[k]).abs();
+            let j = (0..b.len())
+                .min_by(|&x, &y| gap(&b[x]).total_cmp(&gap(&b[y])))
+                .ok_or_else(|| fail("a rim has no points".to_string()))?;
+            let c = near(b[j].uv, start.uv);
+            if !holes.iter().any(|h| crosses(h, k, period, start.uv, c)) {
+                chosen = Some((i, j));
+                break;
+            }
+        }
+        let Some((i, j)) = chosen else {
+            return Err(fail(
+                "no free cut: the line from every point of the first rim to the second meets a hole"
+                    .to_string(),
+            ));
+        };
+        cache.cut(face, ends(i, j))?.clone()
+    };
+    // A cut made earlier (a rim split since) keeps its ends: find them among the rims' points by node.
+    let find = |ring: &[Pt], node: usize| {
+        ring.iter()
+            .position(|q| q.node == node)
+            .ok_or_else(|| fail(format!("the cut's end node {node} is not on a rim")))
+    };
+    let last = samples.nodes.len() - 1;
+    let (i, j) = (find(a, samples.nodes[0])?, find(b, samples.nodes[last])?);
+    let [CutEnd { uv: from, .. }, CutEnd { uv: to, .. }] = ends(i, j);
+    let turned = f64::from(turn) * period;
+    let shifted = |mut uv: [f64; 2], by: f64| {
+        uv[k] += by;
+        uv
+    };
+    let on_cut = |t: f64| [0, 1].map(|d| from[d] + (to[d] - from[d]) * t);
+    let mut out = Vec::new();
+    for t in 0..a.len() {
+        let q = &a[(i + t) % a.len()];
+        let by = if i + t >= a.len() { turned } else { 0.0 };
+        out.push(Pt {
+            uv: shifted(q.uv, by),
+            node: q.node,
+            origin: q.origin,
+        });
+    }
+    out.push(Pt {
+        uv: shifted(from, turned),
+        node: a[i].node,
+        origin: a[i].origin,
+    });
+    for m in 1..last {
+        out.push(Pt {
+            uv: shifted(on_cut(samples.params[m].value()), turned),
+            node: samples.nodes[m],
+            origin: Origin::Cut(m),
+        });
+    }
+    let moved = to[k] - b[j].uv[k];
+    for t in 0..b.len() {
+        let q = &b[(j + t) % b.len()];
+        let by = moved + if j + t >= b.len() { 0.0 } else { turned };
+        out.push(Pt {
+            uv: shifted(q.uv, by),
+            node: q.node,
+            origin: q.origin,
+        });
+    }
+    out.push(Pt {
+        uv: to,
+        node: b[j].node,
+        origin: b[j].origin,
+    });
+    for m in (1..last).rev() {
+        out.push(Pt {
+            uv: on_cut(samples.params[m].value()),
+            node: samples.nodes[m],
+            origin: Origin::Cut(m),
+        });
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::refine::Cdt;
-    use rumi_brep::{BrepBuilder, BrepError, LoopKind, NoChecker, TrimInput, VertexId};
+    use rumi_brep::{BrepBuilder, BrepError, LoopKind, NoChecker, TrimInput, TrimKind, VertexId};
     use rumi_core::units::{Length, Param, Point2, Point3, Ratio};
     use rumi_nurbs::{Curve2D, Curve3D, Surface};
+    use std::f64::consts::{FRAC_PI_2, TAU};
 
     fn p3(x: f64, y: f64, z: f64) -> Point3 {
         Point3 {
@@ -548,6 +829,440 @@ mod tests {
         );
     }
 
+    /// A radius 10, height 12 mm cylinder band with no seam edge: the bottom rim (`v = 0`) turns `+1` from `u = 0`, the
+    /// top rim (`v = 12`) turns `-1` from `u = pi/2 + 2 pi`; with `hole`, a clockwise rectangle over `u` in the
+    /// first pair (multiples of pi/2) and `v` in the second, each edge one trim, its arcs quarter turns.
+    fn seam_free_cylinder(hole: Option<([f64; 2], [f64; 2])>) -> (Brep, FaceId) {
+        seam_free_cylinder_with(hole, false, false)
+    }
+
+    /// `seam_free_cylinder`, and with `third` a further `+1` rim loop at `v = 6`, a third turning loop, and with
+    /// `outer_last` the loops listed in the reverse order (the `Outer` rim after the `Inner` one).
+    fn seam_free_cylinder_with(
+        hole: Option<([f64; 2], [f64; 2])>,
+        third: bool,
+        outer_last: bool,
+    ) -> (Brep, FaceId) {
+        use rumi_core::units::Vector3;
+        use rumi_nurbs::{Frame, circle_arc_3d, cylinder_patch};
+        let (r, h) = (10.0, 12.0);
+        let mut b = BrepBuilder::new(NoChecker);
+        let p = Param::new;
+        let dir = |x: f64, y: f64, z: f64| Vector3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        let frame = Frame {
+            origin: p3(0., 0., 0.),
+            x_axis: dir(1., 0., 0.),
+            z_axis: dir(0., 0., 1.),
+        };
+        let surf = cylinder_patch(
+            &frame,
+            Length::new(r),
+            (p(0.), p(TAU)),
+            (Length::new(0.), Length::new(h)),
+        )
+        .unwrap();
+        let at = |u: f64, v: f64| surf.evaluate(p(u.rem_euclid(TAU)), p(v)).unwrap();
+        let sid = b.add_surface(surf.clone());
+        // An arc of the circle of constant `v`, counter-clockwise from angle `from` over `sweep`.
+        let arc = |b: &mut BrepBuilder, from: f64, sweep: f64, v: f64| {
+            let f = Frame {
+                origin: p3(0., 0., v),
+                x_axis: dir(from.cos(), from.sin(), 0.),
+                z_axis: dir(0., 0., 1.),
+            };
+            b.add_curve3d(circle_arc_3d(&f, Length::new(r), p(0.), p(sweep)).unwrap())
+        };
+        let line2 = |b: &mut BrepBuilder, a: [f64; 2], z: [f64; 2]| {
+            let q = |v: [f64; 2]| Point2 {
+                x: Length::new(v[0]),
+                y: Length::new(v[1]),
+            };
+            b.add_curve2d(Curve2D::new(1, knots(), vec![q(a), q(z)], None).unwrap())
+        };
+        let trim = |edge, vertices, reversed, curve| TrimInput {
+            edge: Some(edge),
+            vertices,
+            reversed,
+            kind: None,
+            curve,
+            domain: (p(0.), p(1.)),
+        };
+        let mut loops = Vec::new();
+        let mut rims = vec![(0.0, 0.0, false), (FRAC_PI_2 + TAU, h, true)];
+        if third {
+            rims.push((0.0, 0.5 * h, false));
+        }
+        for (u, v, down) in rims {
+            let c3 = arc(&mut b, u, TAU, v);
+            let vx = b.add_vertex(at(u, v));
+            let e = b.add_edge(c3, (p(0.), p(TAU)), [vx, vx]);
+            let end = if down { u - TAU } else { u + TAU };
+            let c2 = line2(&mut b, [u, v], [end, v]);
+            let t = b.add_trim(trim(e, [vx, vx], down, c2));
+            let kind = if down {
+                LoopKind::Inner
+            } else {
+                LoopKind::Outer
+            };
+            loops.push(b.add_loop(kind, vec![t]));
+        }
+        if let Some(([u0, u1], [v0, v1])) = hole {
+            let mut trims = Vec::new();
+            // One trim over an edge made from the lower-left end `lo` to `hi` (a line, or an arc when the
+            // heights agree), travelled from `from` to `to`.
+            let mut piece = |b: &mut BrepBuilder, lo: [f64; 2], hi: [f64; 2], from: [f64; 2]| {
+                let reversed = from != lo;
+                let to = if reversed { lo } else { hi };
+                let (c3, dom) = if lo[1] == hi[1] {
+                    (
+                        arc(b, lo[0], hi[0] - lo[0], lo[1]),
+                        (p(0.), p(hi[0] - lo[0])),
+                    )
+                } else {
+                    let (a, z) = (at(lo[0], lo[1]), at(hi[0], hi[1]));
+                    let c = Curve3D::new(1, knots(), vec![a, z], None).unwrap();
+                    (b.add_curve3d(c), (p(0.), p(1.)))
+                };
+                let vs = [
+                    b.add_vertex(at(lo[0], lo[1])),
+                    b.add_vertex(at(hi[0], hi[1])),
+                ];
+                let e = b.add_edge(c3, dom, vs);
+                let c2 = line2(b, from, to);
+                let vertices = if reversed { [vs[1], vs[0]] } else { vs };
+                trims.push(b.add_trim(trim(e, vertices, reversed, c2)));
+            };
+            // The arcs are quarter turns, so each edge's parameter is the surface's.
+            let n = ((u1 - u0) / FRAC_PI_2).round() as usize;
+            let step = |i: usize| u0 + FRAC_PI_2 * i as f64;
+            piece(&mut b, [u0, v0], [u0, v1], [u0, v0]);
+            for i in 0..n {
+                piece(&mut b, [step(i), v1], [step(i + 1), v1], [step(i), v1]);
+            }
+            piece(&mut b, [u1, v0], [u1, v1], [u1, v1]);
+            for i in (0..n).rev() {
+                piece(&mut b, [step(i), v0], [step(i + 1), v0], [step(i + 1), v0]);
+            }
+            loops.push(b.add_loop(LoopKind::Inner, trims));
+        }
+        if outer_last {
+            loops.reverse();
+        }
+        let f = b.add_face(sid, false, loops, None);
+        let sh = b.add_shell(vec![f], 0);
+        b.add_solid(vec![sh]);
+        (b.build().unwrap(), f)
+    }
+
+    /// A radius 10 mm sphere cap above latitude `lat0`, with no seam edge: its rim turns `+1` as one trim, and
+    /// its pole is a loop of one `Singular` trim turning `-1`.
+    fn pole_cap(lat0: f64) -> (Brep, FaceId) {
+        use rumi_core::units::Vector3;
+        use rumi_nurbs::{Frame, circle_arc_3d, sphere_patch};
+        let r = 10.0;
+        let mut b = BrepBuilder::new(NoChecker);
+        let p = Param::new;
+        let dir = |x: f64, y: f64, z: f64| Vector3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        let frame = Frame {
+            origin: p3(0., 0., 0.),
+            x_axis: dir(1., 0., 0.),
+            z_axis: dir(0., 0., 1.),
+        };
+        let sid = b.add_surface(
+            sphere_patch(
+                &frame,
+                Length::new(r),
+                (p(0.), p(TAU)),
+                (p(lat0), p(FRAC_PI_2)),
+            )
+            .unwrap(),
+        );
+        let uv = |u: f64, v: f64| Point2 {
+            x: Length::new(u),
+            y: Length::new(v),
+        };
+        let mut line = |a: [f64; 2], z: [f64; 2]| {
+            b.add_curve2d(
+                Curve2D::new(1, knots(), vec![uv(a[0], a[1]), uv(z[0], z[1])], None).unwrap(),
+            )
+        };
+        let (c_rim, c_pole) = (
+            line([0., lat0], [TAU, lat0]),
+            line([TAU, FRAC_PI_2], [0., FRAC_PI_2]),
+        );
+        let rim_frame = Frame {
+            origin: p3(0., 0., r * lat0.sin()),
+            x_axis: dir(1., 0., 0.),
+            z_axis: dir(0., 0., 1.),
+        };
+        let c3 = b.add_curve3d(
+            circle_arc_3d(&rim_frame, Length::new(r * lat0.cos()), p(0.), p(TAU)).unwrap(),
+        );
+        let vr = b.add_vertex(p3(r * lat0.cos(), 0., r * lat0.sin()));
+        let vp = b.add_vertex(p3(0., 0., r));
+        let e = b.add_edge(c3, (p(0.), p(TAU)), [vr, vr]);
+        let mk = |edge, v, kind, curve| TrimInput {
+            edge,
+            vertices: [v, v],
+            reversed: false,
+            kind,
+            curve,
+            domain: (p(0.), p(1.)),
+        };
+        let t_rim = b.add_trim(mk(Some(e), vr, None, c_rim));
+        let t_pole = b.add_trim(mk(None, vp, Some(TrimKind::Singular), c_pole));
+        let l_rim = b.add_loop(LoopKind::Outer, vec![t_rim]);
+        let l_pole = b.add_loop(LoopKind::Inner, vec![t_pole]);
+        let f = b.add_face(sid, false, vec![l_rim, l_pole], None);
+        let sh = b.add_shell(vec![f], 0);
+        b.add_solid(vec![sh]);
+        (b.build().unwrap(), f)
+    }
+
+    /// oracle: closed form. The cap of a radius 10 mm sphere above latitude 60 degrees has area 2 pi r^2 (1 - sin 60);
+    /// the pole's node is a corner of the mesh.
+    #[test]
+    fn a_pole_loop_meshes() {
+        let params = Params::default();
+        let (brep, f) = pole_cap(60f64.to_radians());
+        let vs: Vec<VertexId> = brep
+            .face(f)
+            .loops
+            .iter()
+            .flat_map(|&l| brep.loop_(l).trims.clone())
+            .flat_map(|t| crate::trim_vertices(&brep, t))
+            .collect();
+        let mut cache = EdgeCache::new(&brep, vs, &params);
+        let tris = triangulate(&brep, f, &mut cache, &params).unwrap();
+        let (area, _, ok) = mesh_facts(&cache, &tris);
+        let exact = TAU * 100.0 * (1.0 - 60f64.to_radians().sin());
+        assert!(within_chord(area, exact), "{area} against {exact}");
+        assert!(ok);
+        let pole = brep
+            .trim(brep.loop_(brep.face(f).loops[1]).trims[0])
+            .vertices[0];
+        let node = cache.vertex_node(pole).unwrap();
+        assert!(tris.iter().any(|t| t.contains(&node)));
+    }
+
+    /// The area of `tris` in mm^2, and whether each edge is used once or twice with no directed edge twice.
+    fn mesh_facts(cache: &EdgeCache<'_>, tris: &[[usize; 3]]) -> (f64, usize, bool) {
+        let p = cache.positions();
+        let v = |i: usize| [p[i].x.value(), p[i].y.value(), p[i].z.value()];
+        let mut area = 0.0;
+        let mut directed = std::collections::BTreeSet::new();
+        let mut uses = std::collections::BTreeMap::new();
+        let mut ok = true;
+        for t in tris {
+            let (a, b, c) = (v(t[0]), v(t[1]), v(t[2]));
+            let (d, e) = (
+                [0, 1, 2].map(|k| b[k] - a[k]),
+                [0, 1, 2].map(|k| c[k] - a[k]),
+            );
+            let x = [
+                d[1] * e[2] - d[2] * e[1],
+                d[2] * e[0] - d[0] * e[2],
+                d[0] * e[1] - d[1] * e[0],
+            ];
+            area += 0.5 * x.iter().map(|q| q * q).sum::<f64>().sqrt();
+            for k in 0..3 {
+                let (i, j) = (t[k], t[(k + 1) % 3]);
+                ok &= directed.insert((i, j));
+                *uses.entry((i.min(j), i.max(j))).or_insert(0) += 1;
+            }
+        }
+        ok &= uses.values().all(|&n| n <= 2);
+        (area, uses.values().filter(|&&n| n == 1).count(), ok)
+    }
+
+    /// The cylinder band meshed with `params`: its area, its once-used edges (the rims' pieces, and a hole's), and
+    /// whether the edge counts are sound.
+    fn mesh_band(hole: Option<([f64; 2], [f64; 2])>, params: &Params) -> (f64, usize, bool, usize) {
+        let (brep, f) = seam_free_cylinder(hole);
+        let vs: Vec<VertexId> = brep.edges().iter().flat_map(|e| e.vertices).collect();
+        let mut cache = EdgeCache::new(&brep, vs, params);
+        let mut tris = triangulate(&brep, f, &mut cache, params).unwrap();
+        // A face that asks for a piece to be split is redone after the split, as `mesh` does.
+        while cache.has_asks() {
+            for piece in cache.take_asks() {
+                cache.split_piece(piece).unwrap();
+            }
+            tris = triangulate(&brep, f, &mut cache, params).unwrap();
+        }
+        let mut pieces = 0;
+        for &l in &brep.face(f).loops {
+            for &t in &brep.loop_(l).trims {
+                let e = brep.trim(t).edge.unwrap();
+                pieces += cache.samples(e).unwrap().nodes.len() - 1;
+            }
+        }
+        let (area, free, ok) = mesh_facts(&cache, &tris);
+        (area, free, ok, pieces)
+    }
+
+    fn within_chord(area: f64, exact: f64) -> bool {
+        (area - exact).abs() <= rumi_core::tolerance::MESH_OCCT_REL.ratio().value() * exact
+    }
+
+    /// oracle: closed form. The lateral area of a radius 10, height 12 mm cylinder is 2 pi 10 12; every edge but the
+    /// two rims' pieces joins two triangles, and the cut's nodes are shared by both sides.
+    #[test]
+    fn a_seam_free_cylinder_meshes() {
+        let (area, free, ok, pieces) = mesh_band(None, &Params::default());
+        assert!(within_chord(area, std::f64::consts::TAU * 120.0), "{area}");
+        assert_eq!(free, pieces);
+        assert!(ok);
+    }
+
+    /// oracle: as `a_seam_free_cylinder_meshes`, the same face sized to 5 mm edges.
+    #[test]
+    fn a_sized_seam_free_cylinder_meshes() {
+        let params = Params {
+            sizing: Some(crate::Sizing {
+                max_edge: Length::new(5.0),
+                min_angle: rumi_core::units::Angle::new(20f64.to_radians()),
+            }),
+            ..Params::default()
+        };
+        let (area, free, ok, pieces) = mesh_band(None, &params);
+        assert!(within_chord(area, std::f64::consts::TAU * 120.0), "{area}");
+        assert_eq!(free, pieces);
+        assert!(ok);
+    }
+
+    /// oracle: closed form. A hole over `u` in `[-pi/2, pi/2]` and `v` in `[4, 8]` (10 * pi * 4 mm^2) lies on the
+    /// line from the first rim's first point, so the cut starts at another. The area is the band's less the hole's.
+    #[test]
+    fn the_cut_moves_off_a_hole() {
+        let hole = Some(([-FRAC_PI_2, FRAC_PI_2], [4.0, 8.0]));
+        let params = Params::default();
+        let (brep, f) = seam_free_cylinder(hole);
+        let vs: Vec<VertexId> = brep.edges().iter().flat_map(|e| e.vertices).collect();
+        let mut cache = EdgeCache::new(&brep, vs, &params);
+        let tris = triangulate(&brep, f, &mut cache, &params).unwrap();
+        let first_rim = brep.trim(brep.loop_(brep.face(f).loops[0]).trims[0]);
+        let first = cache.vertex_node(brep.edge(first_rim.edge.unwrap()).vertices[0]);
+        let end = |node: usize| crate::edges::CutEnd { node, uv: [0.0; 2] };
+        // The cut is fixed already: its ends are the ones the mesher chose.
+        let cut = cache.cut(f, [end(0), end(0)]).unwrap();
+        assert_ne!(Some(cut.nodes[0]), first);
+        let (area, _, ok) = mesh_facts(&cache, &tris);
+        assert!(ok);
+        let exact = std::f64::consts::TAU * 120.0 - 10.0 * std::f64::consts::PI * 4.0;
+        assert!(within_chord(area, exact), "{area}");
+    }
+
+    /// oracle: closed form. A hole over every `u` (`[0, 2 pi]`) and `v` in `[4, 8]` lies on every line from the
+    /// first rim to the second, whatever its start.
+    #[test]
+    fn a_face_with_no_free_cut_is_failed() {
+        let hole = Some(([0.0, TAU], [4.0, 8.0]));
+        let (brep, f) = seam_free_cylinder(hole);
+        let vs: Vec<VertexId> = brep.edges().iter().flat_map(|e| e.vertices).collect();
+        let mut cache = EdgeCache::new(&brep, vs, &Params::default());
+        let err = triangulate(&brep, f, &mut cache, &Params::default()).unwrap_err();
+        assert!(
+            matches!(&err, Error::Failed { detail, .. } if detail.contains("no free cut")),
+            "{err:?}"
+        );
+    }
+
+    /// oracle: closed form. A hole over every `u` meets every line a search would try, so the search fails with "no
+    /// free cut"; a cut the cache holds already is taken first, so the search never runs, and the face fails on the
+    /// crossing instead (the held cut at `u = 0` runs through the hole that spans every `u`).
+    #[test]
+    fn a_held_cut_is_taken_without_the_search() {
+        let hole = Some(([0.0, TAU], [4.0, 8.0]));
+        let params = Params::default();
+        let (brep, f) = seam_free_cylinder(hole);
+        let vs: Vec<VertexId> = brep.edges().iter().flat_map(|e| e.vertices).collect();
+        let mut cache = EdgeCache::new(&brep, vs, &params);
+        let rim = |l: usize| {
+            let t = brep.trim(brep.loop_(brep.face(f).loops[l]).trims[0]);
+            cache
+                .vertex_node(brep.edge(t.edge.unwrap()).vertices[0])
+                .unwrap()
+        };
+        let (n0, n1) = (rim(0), rim(1));
+        let end = |node, v| crate::edges::CutEnd { node, uv: [0.0, v] };
+        cache.cut(f, [end(n0, 0.0), end(n1, 12.0)]).unwrap();
+        let err = triangulate(&brep, f, &mut cache, &params);
+        assert!(
+            matches!(&err, Err(Error::Failed { detail, .. }) if detail.contains("crosses another constraint")),
+            "{err:?}"
+        );
+    }
+
+    /// oracle: `mass::cut_term`'s rule. Three loops that turn (`+1`, `-1`, `+1`) do not pair, so the face is failed as
+    /// `mass` fails it, not meshed with the third as a hole.
+    #[test]
+    fn three_turning_loops_are_failed() {
+        let (brep, f) = seam_free_cylinder_with(None, true, false);
+        let vs: Vec<VertexId> = brep.edges().iter().flat_map(|e| e.vertices).collect();
+        let mut cache = EdgeCache::new(&brep, vs, &Params::default());
+        let err = triangulate(&brep, f, &mut cache, &Params::default()).unwrap_err();
+        assert!(
+            matches!(&err, Error::Failed { detail, .. } if detail.contains("turning loops")),
+            "{err:?}"
+        );
+    }
+
+    /// oracle: spec E4-05, the cut: it starts at the first node of the `Outer` loop whatever its place in `f.loops`.
+    /// The `Outer` rim is the bottom one (`u = 0`, `v = 0`); here it is listed second.
+    #[test]
+    fn the_cut_starts_at_the_outer_rim() {
+        let params = Params::default();
+        let (brep, f) = seam_free_cylinder_with(None, false, true);
+        let vs: Vec<VertexId> = brep.edges().iter().flat_map(|e| e.vertices).collect();
+        let mut cache = EdgeCache::new(&brep, vs, &params);
+        triangulate(&brep, f, &mut cache, &params).unwrap();
+        let outer = brep
+            .face(f)
+            .loops
+            .iter()
+            .find(|&&l| brep.loop_(l).kind == LoopKind::Outer)
+            .unwrap();
+        let first = brep.trim(brep.loop_(*outer).trims[0]);
+        let first = cache.vertex_node(brep.edge(first.edge.unwrap()).vertices[0]);
+        let end = |node: usize| crate::edges::CutEnd { node, uv: [0.0; 2] };
+        let cut = cache.cut(f, [end(0), end(0)]).unwrap();
+        assert_eq!(Some(cut.nodes[0]), first);
+    }
+
+    /// oracle: spec E4-05, the cut: it ends at the sample of the other rim nearest the start in `u` modulo the
+    /// period. The start is `(0, 0)`; the rim has `(0.1, 12)`, 0.1 away in `u`, and `(1, 0.5)`, nearer in 3D when
+    /// `(u, v)` is read as a point (a slanted rim).
+    #[test]
+    fn the_cut_ends_nearest_in_u() {
+        let params = Params::default();
+        let (brep, f) = seam_free_cylinder(None);
+        let mut cache = EdgeCache::new(&brep, Vec::new(), &params);
+        let pt = |u: f64, v: f64, node: usize| Pt {
+            uv: [u, v],
+            node,
+            origin: Origin::Cut(0),
+        };
+        let a = [pt(0.0, 0.0, 100)];
+        let b = [pt(0.1, 12.0, 200), pt(1.0, 0.5, 201)];
+        let rims = Rims {
+            k: 0,
+            period: TAU,
+            turn: 1,
+        };
+        join_rims(f, &mut cache, rims, (&a, &b), &[]).unwrap();
+        let end = |node: usize| crate::edges::CutEnd { node, uv: [0.0; 2] };
+        let cut = cache.cut(f, [end(0), end(0)]).unwrap();
+        assert_eq!(cut.nodes.last(), Some(&200));
+    }
+
     #[test]
     fn the_sphere_meshes_with_one_node_per_pole_and_the_seam_shared() {
         // oracle: closed form, a sphere of R = 10 mm at the origin has poles (0, 0, +-10); a seam whose nodes are
@@ -622,5 +1337,40 @@ mod tests {
         let tris = triangulate(&brep, f, &mut cache, &params).unwrap();
         assert!(cache.has_asks(), "the face asked for nothing");
         assert!(tris.is_empty(), "{} triangles", tris.len());
+    }
+
+    #[test]
+    fn an_edge_sample_a_round_off_past_its_tolerance_triangulates() {
+        // oracle: `rumi-core::tolerance::COINCIDENT`, the distance below which two points are one: `nist_ftc_07_asme1_rd`
+        // face 71 has an edge (194) whose builder tolerance is the maximum over its own samples, and the mesher's
+        // sample is 3e-14 mm farther (#2776 cause 3).
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/step/nist/nist_ftc_07_asme1_rd.stp");
+        let model = rumi_step::read(
+            &std::fs::read(path).unwrap(),
+            rumi_core::tolerance::IMPORT_BOOLEAN,
+            rumi_validate::BrepChecks,
+        )
+        .unwrap();
+        let brep = &model.solids[0].brep;
+        let solid = brep.solid_ids().next().unwrap();
+        let f = brep
+            .solid(solid)
+            .shells
+            .iter()
+            .flat_map(|&s| brep.shell(s).faces.iter().copied())
+            .find(|f| f.index() == 71)
+            .unwrap();
+        let mut vertices = Vec::new();
+        for &l in &brep.face(f).loops {
+            for &t in &brep.loop_(l).trims {
+                if let Some(e) = brep.trim(t).edge {
+                    vertices.extend(brep.edge(e).vertices);
+                }
+            }
+        }
+        let mut cache = EdgeCache::new(brep, vertices, &Params::default());
+        let tris = triangulate(brep, f, &mut cache, &Params::default()).unwrap();
+        assert!(!tris.is_empty());
     }
 }
