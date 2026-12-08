@@ -312,25 +312,20 @@ fn failed(what: &'static str, detail: String) -> Error {
 }
 
 /// Debug builds: each region of a split mesh, with its side of each of `interfaces` as a face, passes every
-/// `rumi-validate` mesh check on its own (`rumi_validate::validate_regions`; ADR-0067: the whole split mesh has
+/// `rumi-validate` mesh check on its own (`rumi_validate::failing_region`; ADR-0067: the whole split mesh has
 /// coincident nodes by design). The first region that fails is `Error::Failed` (`what: "split mesh"`) naming the
 /// region and the report. Release builds check nothing.
 fn check_split(split: &VolumeMesh, interfaces: &[rumi_mesh::Interface]) -> Result<(), Error> {
     if !cfg!(debug_assertions) {
         return Ok(());
     }
-    for (region, report) in rumi_validate::validate_regions(split, interfaces) {
-        let all = rumi_validate::Check::ALL
-            .iter()
-            .all(|c| report.ran().contains(c));
-        if !report.is_pass() || !all {
-            return Err(Error::Failed {
-                what: "split mesh",
-                detail: format!("region {region:?} of the split mesh: {report}"),
-            });
-        }
+    match rumi_validate::failing_region(split, interfaces) {
+        Some((region, report)) => Err(Error::Failed {
+            what: "split mesh",
+            detail: format!("region {region:?} of the split mesh: {report}"),
+        }),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// Opens the thermal run, refusing it as `Error::Failed` (`stale run`) when a file of its mesh run that it
@@ -1244,66 +1239,28 @@ fn nodal_stress_entries(nodal: &rumi_fem::NodalStress) -> Result<Map<String, Val
 mod tests {
     use super::*;
 
-    /// Two tets sharing the face (0, 0, 0), (1, 0, 0), (0, 1, 0), region `a` above it and `b` below, both
-    /// positive, their six skin triangles tagged `skin` (wound outward); with `invert_b` region b's tet has two
-    /// corners swapped (negative).
-    fn split_two_tets(invert_b: bool) -> (VolumeMesh, Vec<rumi_mesh::Interface>) {
-        let q = |x, y, z| Point3 {
-            x: Length::new(x),
-            y: Length::new(y),
-            z: Length::new(z),
-        };
-        let mesh = VolumeMesh {
-            nodes: vec![
-                q(0.0, 0.0, 0.0),
-                q(1.0, 0.0, 0.0),
-                q(0.0, 1.0, 0.0),
-                q(0.0, 0.0, 1.0),
-                q(0.0, 0.0, -1.0),
-            ],
-            tets: vec![[0, 1, 2, 3], [0, 2, 1, 4]],
-            regions: vec!["a".into(), "b".into()],
-            boundary: [(
-                "skin".to_string(),
-                vec![
-                    [1, 2, 3],
-                    [2, 0, 3],
-                    [0, 1, 3],
-                    [2, 1, 4],
-                    [1, 0, 4],
-                    [0, 2, 4],
-                ],
-            )]
-            .into(),
-            ..VolumeMesh::default()
-        };
-        let (mut split, interfaces) =
-            rumi_mesh::split_interfaces(&mesh, &[["a", "b"]]).expect("split");
-        if invert_b {
-            split.tets[1].swap(1, 2);
-        }
-        (split, interfaces)
-    }
-
-    /// Given a split of two tets; when the split is checked; then it passes, and with region b's tet inverted
-    /// it is `Error::Failed` `split mesh` naming region b and the orientation check (in a debug build; a
-    /// release build checks nothing).
+    /// Given a mesh whose one tet names a node it does not have; when it is checked as a split mesh; then it
+    /// is `Error::Failed` `split mesh` naming the region `""` (an index out of range cuts no region) and the
+    /// index check (in a debug build; a release build checks nothing). The regions themselves are
+    /// `rumi_validate::failing_region`'s tests.
     /// oracle: property ADR-0067's split passes the mesh checks region by region (CLAUDE.md: debug builds run
     /// the `rumi-validate` checkers after every mutating operation)
     #[test]
     fn a_split_region_that_fails_a_mesh_check_is_a_named_error() {
-        let (good, interfaces) = split_two_tets(false);
-        check_split(&good, &interfaces).expect("a good split");
-        let (bad, interfaces) = split_two_tets(true);
-        let result = check_split(&bad, &interfaces);
+        let mesh = VolumeMesh {
+            tets: vec![[0, 1, 2, 3]],
+            regions: vec!["a".into()],
+            ..VolumeMesh::default()
+        };
+        let result = check_split(&mesh, &[]);
         if cfg!(debug_assertions) {
             match result {
                 Err(Error::Failed {
                     what: "split mesh",
                     detail,
                 }) => {
-                    assert!(detail.contains("region \"b\""), "{detail}");
-                    assert!(detail.contains("orientation"), "{detail}");
+                    assert!(detail.contains("region \"\""), "{detail}");
+                    assert!(detail.contains("index"), "{detail}");
                 }
                 other => panic!("expected split mesh, got {other:?}"),
             }

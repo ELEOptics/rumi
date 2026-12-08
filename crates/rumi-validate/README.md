@@ -75,8 +75,10 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   with its mid-edge nodes `[m2, m1, m0]`, both wound outward of the region), and `validate()` of each region in
   name order. Nothing else is tagged, so a skin triangle in no tag and on no interface side fails the region's
   `Watertightness`, as a tagged triangle inside the region does. A side node the region does not use is written
-  out of range for its `Index` check to name. A split mesh (`rumi_mesh::split_interfaces`) fails `Conformity` as a
-  whole by design; `rumi-thermal` and `rumi-structural` run `validate_regions` after a split in debug builds. An
+  out of range for its `Index` check to name. `failing_region(&VolumeMesh, &[Interface])
+  -> Option<(String, Report)>` is the first of those regions whose report fails a check or did not run every
+  check of `Check::ALL`; `rumi-thermal` and `rumi-structural` map it to `Error::Failed` (`split mesh`). A split mesh (`rumi_mesh::split_interfaces`) fails `Conformity` as a
+  whole by design; `rumi-thermal` and `rumi-structural` run `failing_region` after a split in debug builds. An
   index out of range cuts no region: one entry named `""` holding the whole mesh's `Index` check.
 - `constrained_delaunay(&VolumeMesh) -> Report` (`src/delaunay.rs`) runs `Check::ConstrainedDelaunay`, displayed
   `constrained-delaunay`: every face of two tets that is not a boundary face is locally Delaunay (`insphere`;

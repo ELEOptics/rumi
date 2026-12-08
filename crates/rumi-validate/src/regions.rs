@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap};
 use rumi_mesh::{Interface, VolumeMesh};
 
 use crate::mesh::face_key;
-use crate::{Report, Validate};
+use crate::{Check, Report, Validate};
 
 /// The face tag [`region_mesh`] gives a region's side of each interface it is a region of.
 pub const INTERFACE_TAG: &str = "interface";
@@ -120,6 +120,17 @@ pub fn validate_regions(mesh: &VolumeMesh, interfaces: &[Interface]) -> Vec<(Str
         .collect()
 }
 
+/// The first region of [`validate_regions`] (in name order; `""` for an index of `mesh` out of range) whose
+/// report fails a check or did not run every check of [`Check::ALL`], with that report; `None` when every region
+/// passes every check. A run's debug check after a split (ADR-0067) maps `Some` to its own error.
+pub fn failing_region(mesh: &VolumeMesh, interfaces: &[Interface]) -> Option<(String, Report)> {
+    validate_regions(mesh, interfaces)
+        .into_iter()
+        .find(|(_, report)| {
+            !report.is_pass() || !Check::ALL.iter().all(|c| report.ran().contains(c))
+        })
+}
+
 #[cfg(test)]
 mod tests {
     //! oracle: property ADR-0067's split, checked per region: two tets sharing a face, regions `a` and `b`,
@@ -135,7 +146,7 @@ mod tests {
     use rumi_mesh::{VolumeMesh, split_interface};
 
     use super::*;
-    use crate::{Check, Site};
+    use crate::Site;
 
     fn p(x: f64, y: f64, z: f64) -> Point3 {
         Point3 {
@@ -269,6 +280,29 @@ mod tests {
         assert_eq!(reports[0].0, "");
         assert!(!reports[0].1.is_pass());
         assert_eq!(reports[0].1.ran(), [Check::Index]);
+    }
+
+    /// Given the split of two tets, as is, with region b's tet inverted, and with an index out of range; when
+    /// the first failing region is asked for; then none, region b (failing `Orientation`), and `""` (only
+    /// `Index` ran, so not every check of `Check::ALL`).
+    #[test]
+    fn the_first_failing_region_is_named_with_its_report() {
+        let (split, interface) = split_interface(&two_tets(false), "a", "b").expect("split");
+        let interfaces = [interface];
+        assert_eq!(failing_region(&split, &interfaces), None);
+        let mut inverted = split.clone();
+        inverted.tets[1].swap(1, 2);
+        let (region, report) = failing_region(&inverted, &interfaces).expect("b fails");
+        assert_eq!(region, "b");
+        assert!(
+            (report.violations().iter()).any(|v| v.check == Check::Orientation),
+            "{report}"
+        );
+        let mut out = split;
+        out.tets[0][3] = 99;
+        let (region, report) = failing_region(&out, &interfaces).expect("index");
+        assert_eq!(region, "");
+        assert_eq!(report.ran(), [Check::Index]);
     }
 
     /// Given the split of two tets with one of region b's skin triangles taken out of the `skin` tag (Tet4 and

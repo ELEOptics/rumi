@@ -124,7 +124,7 @@ let run = run_static_with(
   order, and the structural run splits those first, then the remaining bonds, and checks its splits equal the
   thermal run's; a copy the thermal run did not make takes the temperature of the node it copies. In a debug build
   each region of the split mesh then passes every `rumi-validate` mesh check on its own
-  (`rumi_validate::validate_regions`, ADR-0067), or the run is `Error::Failed` (`split mesh`) naming the region
+  (`rumi_validate::failing_region`, ADR-0067), or the run is `Error::Failed` (`split mesh`) naming the region
   and the report; a release build checks nothing there. A thermal run
   with a joint and no bond there (by any `run_static*`), a `k_n` not positive and finite, a `k_s` negative or not
   finite, a `thickness` negative or not finite, an `alpha` not finite, or a split refused is `Error::Failed`

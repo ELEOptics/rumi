@@ -13,7 +13,7 @@ use rumi_mesh::{SurfaceMesh, VolumeMesh};
 pub use brep::BrepChecks;
 pub use delaunay::constrained_delaunay;
 pub use inspect::{AspectRatio, Inspection, TetQuality, WORST, inspect};
-pub use regions::{INTERFACE_TAG, region_mesh, validate_regions};
+pub use regions::{INTERFACE_TAG, failing_region, region_mesh, validate_regions};
 
 mod brep;
 mod delaunay;

@@ -82,7 +82,7 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
   regions `a` and `b`, which the run splits (`rumi_mesh::split_interfaces`, in the joints' order) before it
   solves: b's side gets its own nodes, so the temperature jumps there. In a debug build each region of the split
   mesh, with its side of the interface as a face, then passes every `rumi-validate` mesh check on its own
-  (`rumi_validate::validate_regions`; ADR-0067), or the run is `Error::Failed` (`split mesh`) naming the region
+  (`rumi_validate::failing_region`; ADR-0067), or the run is `Error::Failed` (`split mesh`) naming the region
   and the report, and no run is written; a release build checks nothing there. An h not positive and finite, an unknown region, `a == b`, two
   regions that share no triangle (or a pair split already) is `Error::Failed` (`joint`; `invalid_request` over MCP)
   before the run directory exists. `joints` is the run input `joints` (`[{"between": [a, b], "h_W_m2K": h}]`, in
