@@ -392,8 +392,11 @@ pub fn mesh_solids_with_faces(
 /// rules (ADR-0064), each boundary tag's faces found on a copy of the solids where every face carries its mesh tag:
 /// the query's, or the generated `brep:<i>` (one solid) or `brep:<k>:<i>` (several) written onto the face.
 ///
+/// One solid only, as [`promote`] takes one part (ADR-0064).
+///
 /// # Errors
-/// [`faces::match_faces`]'; [`promote`]'s `"tet10"`.
+/// [`faces::match_faces`]'; `Error::NotImplemented` for more than one solid (a mid-edge node where two solids meet
+/// on a curved edge is not put on the edge yet); [`promote`]'s `"tet10"`.
 pub fn promote_solids(
     mesh: &VolumeMesh,
     model: &StepModel,

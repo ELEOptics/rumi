@@ -349,3 +349,16 @@ fn a_tagged_step_lens_promotes_to_tet10() {
     );
     assert!((v10 - exact).abs() < (v4 - exact).abs());
 }
+
+/// Given `two_slab.step` (two solids) meshed at 5 mm with the glass top named; when `promote_solids` promotes it;
+/// then `Error::NotImplemented`: a Tet10 of more than one solid is not made (ADR-0064), as of more than one part.
+#[test]
+fn a_tet10_of_two_solids_is_not_implemented() {
+    let model = read(&fixture("two_slab"));
+    let queries = [plane("glass:top", 50.0)];
+    let tet4 = mesh_solids_with_faces(&model, &spec(5.0), &queries).expect("Tet4");
+    match promote_solids(&tet4, &model, &queries) {
+        Err(Error::NotImplemented { .. }) => {}
+        other => panic!("expected not implemented, got {other:?}"),
+    }
+}
