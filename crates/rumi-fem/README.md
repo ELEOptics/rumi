@@ -159,6 +159,9 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
     `k_s = G / t`, with `apparent_modulus(e, Compressibility, radius, thickness)` Gent and Lindley's
     `E_a = E (1 + 2 S²)`, `S = a / (2 t)`, `1 / E_a' = 1 / E_a + 1 / K` (`Compressibility::Bulk(K)` or
     `Poisson(ν)`).
+  - `BondLayer::check()`: `k_n` positive and finite, `k_s` and `thickness` zero or positive and finite, `alpha`
+    finite; `Error::Material` naming what failed. Every bonded solve makes it; a caller makes it first to refuse
+    a request early.
 
 ## Test
 `cargo test -p rumi-fem`. The tests need `gmsh` on `PATH` (`tools/oracle-gmsh/README.md`); they fail, never

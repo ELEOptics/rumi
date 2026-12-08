@@ -86,6 +86,29 @@ impl BondLayer {
             alpha,
         }
     }
+
+    /// Checks the layer (ADR-0067): `k_n` positive and finite (a bond that does not hold along the normal
+    /// leaves the two sides free to pass through each other), `k_s` and `thickness` zero or positive and
+    /// finite, `alpha` finite. [`Error::Material`] naming what failed. Every bonded solve makes this
+    /// check; a caller makes it first to refuse a request early.
+    pub fn check(&self) -> Result<(), Error> {
+        let bad = |v: f64, zero_ok: bool| !v.is_finite() || v < 0.0 || (!zero_ok && v == 0.0);
+        let detail = if bad(self.k_n.value(), false) {
+            format!("k_n = {} Pa/m is not positive and finite", self.k_n.value())
+        } else if bad(self.k_s.value(), true) {
+            format!("k_s = {} Pa/m is negative or not finite", self.k_s.value())
+        } else if bad(self.thickness.value(), true) {
+            format!(
+                "thickness {} mm is negative or not finite",
+                self.thickness.value()
+            )
+        } else if !self.alpha.value().is_finite() {
+            format!("alpha = {} 1/K is not finite", self.alpha.value())
+        } else {
+            return Ok(());
+        };
+        Err(Error::Material { detail })
+    }
 }
 
 /// Gent and Lindley's apparent compression modulus of a disc of radius `radius` and thickness `thickness`
@@ -328,6 +351,7 @@ pub(crate) fn bond_systems(
     let quadratic = !mesh.tet_mids.is_empty();
     let mut out = Vec::new();
     for bond in bonds {
+        bond.layer.check()?;
         let BondLayer {
             k_n,
             k_s,

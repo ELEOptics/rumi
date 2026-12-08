@@ -75,6 +75,22 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
   `conductivity_tensor` only when it is not empty, so with an empty map this is the `_exporting` run, id and
   bytes (`tests/conductivity_tensor.rs::no_conductivity_tensor_is_the_run_as_before`). `SteadyLoads` gained
   no field, because it is built by struct literal at every call.
+- `run_steady_meshed_joined(step, &MeshSpec, &SteadyLoads, ExportDetail, tensors, joints: &[Joint], runs_root)` and
+  `run_steady_on_mesh_joined(&VolumeMesh, &RunId, .., joints, runs_root)` (roadmap row `interface-layers`,
+  ADR-0067): the `_general` runs with a thin conducting joint between two regions. `Joint { between: [a, b], h }`
+  (`HeatTransferCoeff`, W/(m²·K)) carries the flux h (T_b − T_a) across the conformal interface of regions `a` and
+  `b`, which the run splits (`rumi_mesh::split_interfaces`, in the joints' order) before it solves: b's side gets
+  its own nodes, so the temperature jumps there. An h not positive and finite, an unknown region, `a == b`, two
+  regions that share no triangle (or a pair split already) is `Error::Failed` (`joint`; `invalid_request` over MCP)
+  before the run directory exists. `joints` is the run input `joints` (`[{"between": [a, b], "h_W_m2K": h}]`, in
+  the request's order) only when it is not empty, so with none this is the `_general` run, id and bytes
+  (`tests/joints.rs::no_joint_is_the_run_as_before`). With joints every file is on the split mesh: `nodal.json`,
+  `result.vtk` and `export.json` keep every original node id and add the copies after them (copy `first + i` at
+  the place of node `copied[i]`), and a face or region on side b names the copies. `interfaces.json`, written
+  only with joints, lists each split (`rumi_mesh::SplitRecord`) with its `h_W_m2K` and `heat_flow_W`, the heat
+  through the joint from a to b. The joint is integrated on the interface's corner triangles (Tri3), Tet10
+  included, since conduction solves on the corners (ADR-0024). `Joint`: defined here (region names are the
+  run's business); the kernel is `rumi_fem::Joint`.
 - `ConductivityTensor`, `MaterialFrame`: re-exports from `rumi-fem`.
 - `FacePlane { axis, at }`: the axis-aligned plane whose boundary faces are selected. `Axis`: X, Y, Z.
   Both are defined in `rumi-mesh` and re-exported here.
@@ -100,3 +116,7 @@ need `gmsh` on `PATH` (`tools/oracle-gmsh/requirements.txt`). Tolerances: `tests
 tensor of principal values 40, 15 and 4 W/(m·K) conducts with the value along the wall's normal (4 in the
 part's axes or turned about z, 40 with its axis 1 along z), node temperatures and end heat flows against the
 closed form; an empty map is the run as before, id and bytes; each refusal leaves no run directory.
+`tests/joints.rs` (row `interface-layers`): `two_slab.step` held at 300 K and 400 K with a joint of 500 W/(m²·K)
+between `metal` and `glass`, Tet4 and Tet10: every node of `nodal.json` (copies included) on the wall-with-a-joint
+profile, the joint's heat flow in `interfaces.json`, the regions of `export.json` sharing no node; no joint is the
+run as before, id and bytes; each refusal leaves no run directory.

@@ -17,7 +17,7 @@ pub use export::{
     ExportDetail, ExportFields, FaceField, FieldExport, FullExport, FullFace, RegionField,
     RegionStress, SupportForce, SupportKind, SupportReaction, write_export, write_export_fields,
 };
-pub use interface::{Interface, split_interface};
+pub use interface::{Interface, SplitRecord, split_interface, split_interfaces, split_records};
 pub use msh::read_msh;
 pub use vtk::{write_vtk, write_vtk_surface};
 

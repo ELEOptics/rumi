@@ -72,6 +72,11 @@ IO and the mesh checkers are E4-02.
   `a == b`, regions that share no triangle, or a third region's tet on an interface node. The split mesh has
   coincident nodes, so it passes the checkers region by region, not whole.
 
+- `split_interfaces(mesh, pairs: &[[&str; 2]]) -> Result<(VolumeMesh, Vec<Interface>), Error>` (row
+  `interface-layers`): `split_interface` for each pair in turn, each on the mesh the one before left, so the
+  copies of a later split come after an earlier one's. `split_records(nodes, &interfaces) -> Vec<SplitRecord>`:
+  what a run writes of each split (`a`, `b`, `first`, `copied`; serde), and what a later run checks its own split
+  against.
 ## Test
 `cargo test -p rumi-mesh`. `reads_one_tet10_msh41` hand-writes a Tet10, Tri6 and line `.msh` to the Gmsh manual's node ordering; `face_nodes_with_and_without_mids` checks the node sets. The other tests hand-write a one-tet `.msh` and a two-volume one to the Gmsh manual's MSH 4.1 section;
 the VTK test compares a one-tet mesh against hand-written legacy VTK text. `per_region_names_every_missing_region` checks a map missing two regions, with two typo keys, fails naming all four. `per_region_names_each_missing_region_once` checks a region appearing twice is named once. `per_region_names_sorted_by_name` pins the whole message for regions not in name order: names come sorted, not in mesh order.

@@ -226,6 +226,56 @@ pub fn split_interface(
     ))
 }
 
+/// [`split_interface`] for each pair of `pairs` in turn, each on the mesh the previous ones left: the split
+/// mesh and the interfaces, in order. Copies of a later split are appended after an earlier one's, so the
+/// ids depend on the order (ADR-0067: a run splits in the order its request lists the layers). An error is
+/// the first split's that fails; a pair listed twice fails as sharing no triangle.
+pub fn split_interfaces(
+    mesh: &VolumeMesh,
+    pairs: &[[&str; 2]],
+) -> Result<(VolumeMesh, Vec<Interface>), Error> {
+    let mut split = mesh.clone();
+    let mut interfaces = Vec::with_capacity(pairs.len());
+    for [a, b] in pairs {
+        let (next, interface) = split_interface(&split, a, b)?;
+        split = next;
+        interfaces.push(interface);
+    }
+    Ok((split, interfaces))
+}
+
+/// One split, as a run's `interfaces.json` lists it (ADR-0067): the two regions, the id of its first copy and
+/// the node each copy copies (copy `first + i` copies `copied[i]`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SplitRecord {
+    /// Region a, which keeps the original nodes.
+    pub a: String,
+    /// Region b, which got the copies.
+    pub b: String,
+    /// The id of the split's first copy.
+    pub first: usize,
+    /// The node each copy copies, in copy order.
+    pub copied: Vec<usize>,
+}
+
+/// The records of `interfaces`, split in order from a mesh of `nodes` nodes ([`split_interfaces`]).
+pub fn split_records(nodes: usize, interfaces: &[Interface]) -> Vec<SplitRecord> {
+    let mut first = nodes;
+    interfaces
+        .iter()
+        .map(|i| {
+            let record = SplitRecord {
+                a: i.a.clone(),
+                b: i.b.clone(),
+                first,
+                copied: i.copied.clone(),
+            };
+            first += i.copied.len();
+            record
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     //! oracle: closed-form a box of two layers of Kuhn cells, `a` below `b`, shares the plane z = 1 mm of
@@ -487,6 +537,39 @@ mod tests {
             &promote(two_layer_box(n)),
             (n + 1) * (n + 1) + 3 * n * n + 2 * n,
         );
+    }
+
+    #[test]
+    fn splits_in_turn_and_records_each_split() {
+        // Three layers a | b | c: split a|b, then b|c; b's copies come first, c's after them.
+        let mut mesh = two_layer_box(2);
+        let three = mesh.clone();
+        // Make the upper layer of cells `c` and add nothing: two regions a|c, then rename to test the order.
+        for r in mesh.regions.iter_mut().filter(|r| *r == "b") {
+            *r = "c".into();
+        }
+        let (split, interfaces) = split_interfaces(&mesh, &[["a", "c"]]).expect("one split");
+        let records = split_records(mesh.nodes.len(), &interfaces);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].first, mesh.nodes.len());
+        assert_eq!(
+            records[0].first + records[0].copied.len(),
+            split.nodes.len()
+        );
+        assert_eq!((records[0].a.as_str(), records[0].b.as_str()), ("a", "c"));
+        // The same pair twice: the second split finds no shared triangle.
+        match split_interfaces(&three, &[["a", "b"], ["a", "b"]]) {
+            Err(Error::Interface { what }) => assert!(what.contains("share no triangle"), "{what}"),
+            other => panic!("want Error::Interface, got {other:?}"),
+        }
+        // Reversed order: the copies go to `a`.
+        let (split, interfaces) = split_interfaces(&three, &[["b", "a"]]).expect("reversed");
+        let first = interfaces[0].first(&split);
+        for (e, t) in split.tets.iter().enumerate() {
+            if split.regions[e] == "b" {
+                assert!(t.iter().all(|&n| n < first));
+            }
+        }
     }
 
     #[test]

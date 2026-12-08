@@ -109,6 +109,24 @@ let run = run_static_with(
   stiffness). `u_mm`, `stress.json`, `stress_nodal.json` and the export's `sigma_Pa` stay in the part's
   frame; `MaterialFrame::stress_in_frame` reads one along the material axes. `StaticInput` and
   `StaticOptions` gained no field, because both are built by struct literal at every call.
+- `run_static_bonded(thermal_run, &StaticInput, &StaticOptions, general, bonds: &[Bond], runs_root)` and
+  `run_static_on_mesh_bonded(mesh, thermal_run, .., bonds, runs_root)` (roadmap row `interface-layers`, ADR-0067):
+  the `_general` runs with a thin elastic bond between two regions. `Bond { between: [a, b], layer: BondLayer }`;
+  `BondLayer { k_n, k_s, thickness, alpha }` (`StiffnessPerArea` Pa/m, normal and shear; mm; 1/K) stores
+  ½∫[k_n (δ_n − α t ΔT)² + k_s |δ_t|²] dA, δ the jump from a to b and ΔT the mean of the two sides' temperatures
+  against `t_ref`. `BondLayer::disc(e, Compressibility, radius, thickness, alpha)` and `apparent_modulus` give
+  k_n and k_s for a bonded elastomer disc (Gent–Lindley; `rumi-fem`'s README). The run splits as the thermal run
+  split: each joint of the thermal run (its `interfaces.json`) must be a bond with the same `between` in the same
+  order, and the structural run splits those first, then the remaining bonds, and checks its splits equal the
+  thermal run's; a copy the thermal run did not make takes the temperature of the node it copies. A thermal run
+  with a joint and no bond there (by any `run_static*`), a `k_n` not positive and finite, a `k_s` negative or not
+  finite, a `thickness` negative or not finite, an `alpha` not finite, or a split refused is `Error::Failed`
+  (`bond`, naming the bond or the joint; `invalid_request` over MCP) before the run directory exists. `bonds` is
+  the run input `bonds` only when it is not empty, so with none this is the `_general` run, id and bytes
+  (`tests/bonds.rs::no_bond_is_the_run_as_before`). Every file is on the split mesh, original ids first and the
+  copies after; `interfaces.json` lists each split with its `bond` (`between`, `k_n_Pa_m`, `k_s_Pa_m`,
+  `thickness_mm`, `alpha_1_K`). The reactions include the bonds. `Bond`: defined here; `BondLayer`,
+  `Compressibility`, `apparent_modulus`: re-exports from `rumi-fem`.
 - `GeneralMaterial`, `EngineeringConstants`, `Expansion`, `ExpansionCurve`, `MaterialFrame`: re-exports from
   `rumi-fem` (its README says what each holds and checks).
 - `ElasticMaterial`: re-export of `rumi_fem::ElasticMaterial` (`e`, `nu`, `alpha`).
@@ -156,3 +174,9 @@ along the column, Tet10) and the `glass` isotropic the old way, then as a stiffn
 u, element stress and the export's face `sigma_Pa` against the compliance closed form; the whole column
 free in a frame turned 30 degrees expands as `R diag(α ΔT) Rᵀ`; an empty map is the run as before, id and
 bytes; and each refusal leaves no run directory.
+`tests/bonds.rs` (row `interface-layers`): on `two_slab.step`'s thermal run with a joint between `metal` and
+`glass`, a bond of thickness 0.1 mm and α 2e-4 /K between the stiff blocks of zero expansion, `metal`'s base held:
+`glass` moves rigidly by α t ΔT (ΔT the mean of the joint's two sides against `t_ref`, from the wall's closed
+form), Tet4 and Tet10, the structural run on the thermal run's split and temperatures; the same bond with no
+joint (the copies at their nodes' temperatures); a joint with no bond, or a bad bond, refused with no run
+directory; no bond is the run as before, id and bytes. Needs `gmsh`.
