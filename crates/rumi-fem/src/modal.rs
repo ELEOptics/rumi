@@ -22,6 +22,12 @@ use crate::tet4::Xyz;
 /// last wanted one and the one that sets its rate.
 const GUARD: usize = 8;
 
+/// A column that keeps less than this fraction of its M-norm through a second Gram–Schmidt pass lay in
+/// the span of the columns before it to round-off, and is reseeded: Kahan's criterion as Parlett gives it
+/// ("twice is enough", The Symmetric Eigenvalue Problem, 1998, section 6.9), with his 1/√2. A column
+/// that keeps more is orthogonal to working precision after the second pass.
+const KEEP_AFTER_SECOND_PASS: f64 = std::f64::consts::FRAC_1_SQRT_2;
+
 /// The seed of the starting block's SplitMix64 stream: any fixed value makes a run repeat; this one is
 /// the generator's own increment.
 const SEED: u64 = 0x9E37_79B9_7F4A_7C15;
@@ -194,6 +200,53 @@ fn next_uniform(state: &mut u64) -> f64 {
     ((z >> 11) as f64 + 0.5) / (1u64 << 53) as f64 * 2.0 - 1.0
 }
 
+/// Makes the block `y` M-orthonormal in place by Gram–Schmidt in the M inner product with one
+/// re-orthogonalisation, and returns `M y`. A column the earlier ones span to round-off (it keeps less
+/// than [`KEEP_AFTER_SECOND_PASS`] of its norm through the second pass, or has none) is replaced by the
+/// next vector of the seed stream and orthogonalised again, so the block keeps its size and
+/// `yᵀ M y = I`: the Rayleigh–Ritz step's `B` is then the identity to round-off whatever the block's
+/// conditioning (a block that reaches the top of the spectrum, where shift-and-invert shrinks the top
+/// modes' components below round-off of the bottom ones'). Fails only when no seed in a row of
+/// `q` tries gives an independent column, which `q ≤ n` rules out but for round-off.
+fn m_orthonormalise(
+    m: &Symmetric,
+    y: &mut [Vec<f64>],
+    state: &mut u64,
+) -> Result<Vec<Vec<f64>>, Error> {
+    let q = y.len();
+    let mut my: Vec<Vec<f64>> = Vec::with_capacity(q);
+    for j in 0..q {
+        let mut accepted = false;
+        for _attempt in 0..=q {
+            let mut size = [0.0; 2];
+            let (done, rest) = y.split_at_mut(j);
+            let column = &mut rest[0];
+            for pass_size in &mut size {
+                for (yk, myk) in done.iter().zip(&my) {
+                    let c = dot(myk, column);
+                    for (v, w) in column.iter_mut().zip(yk) {
+                        *v -= c * w;
+                    }
+                }
+                *pass_size = dot(column, &m.apply(column)).max(0.0).sqrt();
+            }
+            if size[1].is_finite() && size[1] > 0.0 && size[1] >= KEEP_AFTER_SECOND_PASS * size[0] {
+                y[j].iter_mut().for_each(|v| *v /= size[1]);
+                accepted = true;
+                break;
+            }
+            y[j] = (0..y[j].len()).map(|_| next_uniform(state)).collect();
+        }
+        if !accepted {
+            return Err(Error::Modes {
+                detail: format!("block vector {j} stays in the span of the ones before it"),
+            });
+        }
+        my.push(m.apply(&y[j]));
+    }
+    Ok(my)
+}
+
 /// What the iteration returns: the eigenvalues and M-orthonormal vectors of the wanted modes on the
 /// free components, the iteration count and each mode's residual.
 struct Converged {
@@ -229,25 +282,14 @@ fn iterate(k: &Symmetric, m: &Symmetric, scale: f64, count: usize) -> Result<Con
     let mut mx = m.apply_block(&x);
     let mut previous: Option<Vec<f64>> = None;
     for iteration in 1..=MODAL_MAX_ITERATIONS {
-        // Y = (K + μ M)⁻¹ M X, each column scaled to unit M-norm.
+        // Y = (K + μ M)⁻¹ M X, then M-orthonormalised.
         let mut rhs = Mat::<f64>::from_fn(n, q, |i, j| mx[j][i]);
         llt.solve_in_place(rhs.as_mut());
         let mut y: Vec<Vec<f64>> = (0..q)
             .map(|j| (0..n).map(|i| rhs[(i, j)]).collect())
             .collect();
-        let mut my = m.apply_block(&y);
-        for (yj, myj) in y.iter_mut().zip(&mut my) {
-            let size = dot(yj, myj).sqrt();
-            if !(size.is_finite() && size > 0.0) {
-                return Err(Error::Modes {
-                    detail: format!(
-                        "a block vector has the M-norm {size} at iteration {iteration}"
-                    ),
-                });
-            }
-            yj.iter_mut().for_each(|v| *v /= size);
-            myj.iter_mut().for_each(|v| *v /= size);
-        }
+        // M-orthonormal, so the Ritz step's B is the identity to round-off.
+        let my = m_orthonormalise(m, &mut y, &mut state)?;
         let ky = k.apply_block(&y);
         // Rayleigh–Ritz on the block's span with the unshifted K and M.
         let (lambda, c) = ritz(&gram(&y, &ky), &gram(&y, &my))?;

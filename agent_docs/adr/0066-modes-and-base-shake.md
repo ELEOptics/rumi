@@ -74,7 +74,12 @@ self-adjoint eigen-solver, already used for principal stresses):
 
 1. Assemble `K` and `M` (lower triangles) and factor `K + μ M = L Lᵀ` once.
 2. Start from a block `X` of `q = min(n + 8, free components)` vectors.
-3. Each iteration: `Y = (K + μ M)⁻¹ M X`; scale each column of `Y` to unit M-norm; form the `q × q`
+3. Each iteration: `Y = (K + μ M)⁻¹ M X`; make `Y` M-orthonormal by Gram–Schmidt in the M inner product
+   with one re-orthogonalisation, a column that keeps less than 1/√2 of its M-norm through the second
+   pass (Parlett's "twice is enough") being replaced by the next vector of the seed stream (found in
+   review: with only a per-column scaling, a block that reaches the top of the spectrum, a free body
+   asked for most of its modes, made `B` singular to round-off, since shift-and-invert shrinks the top
+   modes' components below the round-off of the bottom ones'); form the `q × q`
    matrices `A = Yᵀ K Y` and `B = Yᵀ M Y` with the actual `K` and `M` products (not `Yᵀ M X`, which would
    carry the solve's backward error into the Ritz values); factor `B = G Gᵀ` (dense Cholesky), solve
    `G⁻¹ A G⁻ᵀ w = λ w` with faer's dense self-adjoint eigen-solver, and take `X ← Y G⁻ᵀ W`. The new `X` is
