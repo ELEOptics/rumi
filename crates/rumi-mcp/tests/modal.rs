@@ -229,3 +229,22 @@ fn what_the_core_refuses_keeps_its_kind() {
     let e = call("modal", &not_mesh.to_string(), &runs).expect_err("a modal run as the mesh run");
     assert_eq!(e.kind, "run_not_found", "{}", e.detail);
 }
+
+/// Given the bar's mesh run; when `modal` runs with a base shake whose `damping_ratio` is left out, and
+/// with the same shake at `damping_ratio` 0.05; then both name one run.
+/// oracle: spec E8-01 (row `modal`, review): `damping_ratio` defaults to 0.05 (ADR-0066, Q = 10)
+#[test]
+fn an_absent_damping_ratio_is_0_05() {
+    let runs = fresh("mcp_modal_default_damping");
+    let mesh_run = bar_mesh(&runs);
+    let given = request(&mesh_run, true);
+    assert_eq!(given["base_shake"]["damping_ratio"], json!(0.05));
+    let mut absent = given.clone();
+    absent["base_shake"]
+        .as_object_mut()
+        .expect("base_shake")
+        .remove("damping_ratio");
+    let given = call("modal", &given.to_string(), &runs).expect("damping given");
+    let absent = call("modal", &absent.to_string(), &runs).expect("damping absent");
+    assert_eq!(absent.run_id, given.run_id);
+}

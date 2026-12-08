@@ -172,7 +172,8 @@ optionally its RMS displacement relative to the base under a random base shake. 
   `u_mm` is 0 (a non-zero one is `invalid_request`), and `null` leaves it free. Without supports the body
   is free and its rigid-body modes come first (at about 0 Hz).
 - `modes`: integer ≥ 1, how many of the lowest modes to compute (rigid-body modes included).
-- `base_shake`: optional `{"direction": [x, y, z], "damping_ratio": n, "spectrum": ...}`: the supports
+- `base_shake`: optional `{"direction": [x, y, z], "damping_ratio": n, "spectrum": ...}` (`damping_ratio`
+  optional, default 0.05, Q = 10; a request without it names the run of one with 0.05): the supports
   move together along `direction` (any non-zero vector; it is normalised) with the acceleration spectral
   density `spectrum`, every mode damped with the ratio `damping_ratio` in (0, 1). `spectrum` is
   `{"flat": {"from_hz": n, "to_hz": n, "asd_m2_per_s4_per_hz": n}}` or `{"table": [{"f_hz": n,

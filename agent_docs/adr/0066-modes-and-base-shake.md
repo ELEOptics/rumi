@@ -125,8 +125,9 @@ stiffness the static solve already builds.
 The supports move together along a direction `d` with an acceleration whose one-sided power spectral
 density `S(f)` is given in (m/s²)²/Hz: a flat level over a band, or a table of frequency against PSD
 (straight lines on log-log axes between points, as vibration specifications are drawn; nothing outside
-the table). Damping is modal, one ratio ζ for every mode; the run-level default is 0.05 (Q = 10), the
-usual assumption when nothing is measured.
+the table). Damping is modal, one ratio ζ for every mode. The library's `BaseShake::damping` is always given; the
+`modal` tool's request defaults it to 0.05 (Q = 10), the usual assumption when nothing is measured, so a
+request without it names the run of one with 0.05.
 
 The response is the **relative** motion `z = u − d u_b` by modal superposition (the mode-displacement
 method): with M-orthonormal modes, `z = Σ_i φ_i q_i`, `q̈_i + 2 ζ ω_i q̇_i + ω_i² q_i = −Γ_i ü_b`, so
