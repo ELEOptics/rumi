@@ -271,6 +271,21 @@ fn faces_of_one_surface_need_a_point() {
         at: Some(p(x, y, z)),
         solid: None,
     };
+    // A point off every face of the plane: the detail lists the faces on that plane, by their own surface.
+    let (what, detail) = refusal(&solids, &[at("m:back", Some(plane(8.0)), 0.0, 0.0, 50.0)]);
+    assert_eq!(what, "face match");
+    assert_eq!(
+        detail.matches("(plane through").count(),
+        2,
+        "the back and the pad: {detail}"
+    );
+    // A point alone, off every face: each face is described by its own surface, none as a B-spline.
+    let (what, detail) = refusal(&solids, &[at("m:back", None, 0.0, 0.0, 50.0)]);
+    assert_eq!(what, "face match");
+    assert!(
+        detail.contains("plane through") && !detail.contains("B-spline"),
+        "{detail}"
+    );
     let half = std::f64::consts::FRAC_1_SQRT_2 * 50.0;
     matches_back(
         &[&blank],

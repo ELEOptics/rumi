@@ -419,6 +419,8 @@ pub fn match_faces(
         let mut hits: Vec<(usize, FaceId)> = Vec::new();
         // Faces of the given kind that missed, with how far: for the error.
         let mut near: Vec<(f64, usize, FaceId, String)> = Vec::new();
+        // Faces that passed the surface (or all, with `at` alone) but lie off the point: listed first.
+        let mut off_point: Vec<(f64, usize, FaceId, String)> = Vec::new();
         for &k in &ks {
             let brep = solids[k].0;
             for f in faces_of(brep) {
@@ -442,9 +444,8 @@ pub fn match_faces(
                 if let Some(p) = q.at {
                     let cp = query::closest_point(brep, f, p)?;
                     if cp.distance.value() > probe {
-                        if q.surface.is_none() {
-                            near.push((cp.distance.value(), k, f, describe(None)));
-                        }
+                        let own = brep.surface(brep.face(f).surface).analytic();
+                        off_point.push((cp.distance.value(), k, f, describe(own)));
                         continue;
                     }
                 }
@@ -464,6 +465,9 @@ pub fn match_faces(
                 face: *f,
             }),
             [] => {
+                if !off_point.is_empty() {
+                    near = off_point;
+                }
                 near.sort_by(|a, b| a.0.total_cmp(&b.0));
                 let list: Vec<String> = near
                     .iter()
