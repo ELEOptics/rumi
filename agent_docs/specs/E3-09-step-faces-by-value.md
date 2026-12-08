@@ -2,6 +2,8 @@
 
 - Status: approved by the user 2026-12-08 (proposed 2026-12-07 with roadmap row `step-faces`), with the `faces`
   amendment of spec E8-01. Sibling of spec E4-18 (row `own-meshers`), whose Out of scope names this row.
+- Amended 2026-12-08 with branch `engines/bonded-parts`, decided by the user (bonded generated parts and Tet10 across
+  parts, decisions interview on PR #3039): the reason a Tet10 of more than one solid is refused ("Tet10").
 - Source: analytic geometry only (a plane, a sphere, a cylinder and a cone of revolution as a point set; the
   distance from a point to a line); ADR-0032, ADR-0054, ADR-0063, ADR-0064; `agent_docs/oracles/gmsh.md` (the
   `<stem>.faces.json` point map this request reuses as its point form). No code was read.
@@ -115,9 +117,10 @@ in one solid (two flats of one plane, the two caps of one sphere) are two candid
 `promote` finds each boundary tag's faces among `Part`s. A STEP's faces are found the same way once every face of
 the copy is tagged: a given tag, or the generated tag written onto the face (`brep:<i>`, `brep:<k>:<i>`).
 `rumi_mesh_inhouse::promote_solids(&VolumeMesh, &StepModel, &[FaceQuery])` does that and runs `promote`'s rules,
-for one solid only (more than one is `not_implemented`, as `promote` is for more than one part: a mid-edge node where
-two solids meet on a curved edge is not put on the edge yet); the `mesh` tool still refuses `order: quadratic` with `mesher: inhouse` and a `step_path` (`not_implemented`,
-asserted by an existing test), so a STEP's Tet10 is a library call until the user lifts that refusal.
+for one solid only: more than one is `not_implemented`, as `promote` is for more than one part, because it is not
+offered yet (ADR-0064, "One part only"); the rule that puts a mid-edge node where two solids meet on a curved edge is
+built, and immutable tests hold the refusal until the user lifts it. The `mesh` tool takes `order: quadratic` with
+`mesher: inhouse` and a `step_path` of one solid (ADR-0068).
 
 ## Conventions touched
 

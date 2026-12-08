@@ -2,6 +2,9 @@
 
 - Status: approved by the user 2026-12-08 (proposed 2026-12-07 with roadmap row `own-meshers`), with ADR-0063 and
   ADR-0064 and the `parts` amendment of spec E8-01. Covers backlog E4-18 and E4-10.
+- Amended 2026-12-08 with branch `engines/bonded-parts`, decided by the user (bonded generated parts and Tet10 across
+  parts, decisions interview on PR #3039): step 8's rule for an edge
+  with two or more tags (the parts it spans decide which curved edges are candidates, ADR-0064).
 - Source: Piegl and Tiller, The NURBS Book, 2nd ed., section 7.3 (a circle as a rational quadratic curve);
   Zienkiewicz, Taylor and Zhu, The Finite Element Method: Its Basis and Fundamentals, 7th ed., ch. 6 (the
   quadratic tetrahedron and its Jacobian); Keast 1986, rules 2 and 3 (the points `rumi-fem` integrates a Tet10
@@ -100,9 +103,14 @@ calls optical is a tag the caller gives (`opt:<n>`), which the crate never forma
    `BrepBuilder` with the caller's checker.
 7. Tet4. `mesh_parts` runs spec E4-09's pipeline on the parts' B-reps by name; the tags pass through.
 8. Tet10 (ADR-0064). For each edge of the Tet4 mesh, by the tags of the boundary triangles on it: none, the
-   midpoint; two or more, the point nearest the midpoint on the curved B-rep edge the faces share and both
-   end nodes lie on within `COINCIDENT` (16 samples a span, then Newton on `(C(t) - P) . C'(t) = 0`; the
-   parameter wraps on a closed curve), or the midpoint when they share none; one, the midpoint on a plane
+   midpoint; two or more, the point nearest the midpoint on a curved B-rep edge that both end nodes lie on
+   within `COINCIDENT` (16 samples a span, then Newton on `(C(t) - P) . C'(t) = 0`; the parameter wraps on a
+   closed curve), the nearest such edge when several are, or the midpoint when none is. The candidates: when
+   every tag names a face of one part, an edge two of the tags' faces share (a straight edge between two faces,
+   such as a D-cut's chord, keeps its midpoint even when both its ends are on a third edge's arc); when the
+   tags span two bonded parts, an edge of any tag's face in either part (the curve two parts meet along, a
+   capped disc's rim circle on a barrel's seat, is an edge of one part's faces and need not be of the other's);
+   one, the midpoint on a plane
    and `rumi_brep::query::closest_point` on a curved face. Degenerate case: an edge with one tag whose ends
    are both on a circle of the face (a chord across a planar face's corner) is inside the face and keeps its
    midpoint.

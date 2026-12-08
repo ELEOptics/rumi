@@ -39,3 +39,14 @@ pub const AREA_CHORD_FACTOR: f64 = 2.0;
 /// by it: 2e-9 mm (1.7e-9 mm measured on the lens at 0.5 mm). 1e-8 mm is five times that, and seven decades
 /// under the 0.1 mm or more of a mid-edge node put on a neighbouring node.
 pub const MID_EQUIDISTANT_MM: f64 = 1e-8;
+
+/// Difference between the distances of a mid-edge node on a B-rep edge's curve (a boundary edge between two faces)
+/// from its edge's two corners, in mm. `nearest_on_curve` (`src/tet10.rs`) keeps the Newton iterate nearest the
+/// chord's midpoint by distance, and near the arc's midpoint that distance is flat: a node `d` along the arc from it
+/// is `s + d^2 / (2 s)` away, `s` the chord's sag (at most `MESH_CHORD`, 0.01 mm), so a distance known to its
+/// round-off `e` (about 1e-14 mm on coordinates up to 100 mm) places the node only within `sqrt(2 s e)`, 1.4e-8 mm,
+/// and moves it twice that nearer one corner: 2.8e-8 mm. Measured 1.7e-8 mm on the rim circle (radius 12.43 mm) of
+/// a capped disc on a barrel's seat at 1 mm, 1.0e-8 mm on the circles of a retainer on a spacer. 1e-7 mm sits above that bound and six decades under the 0.1 mm or
+/// more of a mid-edge node put on a neighbouring node. `MID_EQUIDISTANT_MM` holds the nodes on faces and at
+/// midpoints.
+pub const MID_ON_CURVE_EQUIDISTANT_MM: f64 = 1e-7;

@@ -27,7 +27,9 @@ One or several solids per model. Several solids become one bonded mesh (below).
   opposite normals that overlap (axis-aligned ones within `COINCIDENT` after projection, see `interface::overlay`);
   curved faces, tilted near-coplanar pairs and faces that only touch do not bond, and stay boundary. On a bonded face
   the boundary check is strict: its triangles equal the overlaid surface's, no other diagonal; a swap is
-  `Error::Failed { what: "boundary", .. }`, never a wrong mesh.
+  `Error::Failed { what: "boundary", .. }`, never a wrong mesh. Two bonded faces whose common loop each solid's
+  surface mesher sampled differently (it splits the boundary pieces its own faces ask for: a spacer's end and a
+  retainer's end on one circle) first get the union of both samplings (below, `interface::overlay` step 2).
 - `mesh_step(step, &Spec, runs_root) -> Result<(Run, VolumeMesh), rumi_core::Error>`: reads `step` with the spec's
   import tolerance (a missing file is `Error::Failed { what: "io", .. }` naming the path), refuses a
   `<stem>.faces.json` or `<stem>.heal.json` beside it (`what: "sidecar"`, naming the file), meshes, and writes
@@ -41,12 +43,15 @@ One or several solids per model. Several solids become one bonded mesh (below).
   two parts give is `Failed { what: "parts", .. }`: two faces are never merged under one tag. No file, no sidecar.
 - `promote(&VolumeMesh, &[Part]) -> Result<VolumeMesh, rumi_core::Error>` (`src/tet10.rs`, ADR-0064): the Tet10 mesh of
   a Tet4 mesh of parts. One mid-edge node per edge after the corner nodes, `tet_mids` and `boundary_mids` in VTK
-  order (ADR-0024). A mid-edge node is the midpoint, except on the boundary: between two faces, the nearest point
-  of the curved B-rep edge they share; inside a curved face, the face's nearest point
+  order (ADR-0024). A mid-edge node is the midpoint, except on the boundary: between two faces of one part, the
+  nearest point of a curved B-rep edge they share and both end nodes are on; between faces of two bonded parts, of
+  a curved B-rep edge of any of those faces both end nodes are on; inside a curved face, the face's nearest point
   (`rumi_brep::query::closest_point`). A tet whose Jacobian determinant is not positive at one of the nine points
   `rumi-fem` integrates a Tet10 at is `Error::Failed { what: "tet10", .. }` naming it: nothing is straightened.
-  One part only: more than one is `Error::NotImplemented` (an edge where two parts meet is not yet put on its
-  curve; ADR-0064 says what remains).
+  An edge where two bonded parts meet carries a tag of each, and its node goes on the curved B-rep edge of either
+  part that both its end nodes lie on (crate-private `promote_bonded`, tested on lens 1 on its barrel seat and a
+  retainer on a spacer). One part only is offered: more than one is `Error::NotImplemented`, a refusal immutable
+  tests hold, so lifting it is the user's decision (ADR-0064, "One part only").
 - `mesh_parts_run(&[PartSpec], max_edge, Order, runs_root) -> Result<(Run, VolumeMesh), rumi_core::Error>`: builds the
   parts (`BrepChecks`; a refused parameter is `Failed { what: "parts", .. }` before the runs root is touched, a part the builder
   refused `Failed { what: "part build", .. }`),
@@ -79,7 +84,7 @@ One or several solids per model. Several solids become one bonded mesh (below).
 - `promote_solids(&VolumeMesh, &StepModel, &[FaceQuery]) -> Result<VolumeMesh, Error>`: `promote` for a Tet4 mesh of a
   STEP's solids made with the same queries: the faces are found on copies of the solids where every face carries its
   mesh tag (the query's, or the generated one written onto it). One solid only: more than one is
-  `Error::NotImplemented`, as for parts (a mid-edge node where two solids meet on a curved edge). The `mesh` tool's `order: quadratic` with
+  `Error::NotImplemented`, as for parts (not offered yet, ADR-0064). The `mesh` tool's `order: quadratic` with
   `mesher: inhouse` and a `step_path` runs it through `mesh_step_ordered` (ADR-0068).
 - `mesh_step_ordered(step, &Spec, &[FaceQuery], Order, runs_root) -> Result<(Run, VolumeMesh), Error>`:
   `mesh_step_with_faces` (which calls it with `Order::Linear`, same run and id) in an order; `Order::Quadratic`
@@ -103,6 +108,13 @@ One or several solids per model. Several solids become one bonded mesh (below).
   `NotImplemented`; an overlaid triangle under 20 degrees or the point budget run out is `Failed`, naming the faces.
   A projection or overlay that makes a mesh fail `Check::SURFACE` when it passed before is `Failed`
   (`what: "mesh-inhouse overlay"`), naming the mesh and the step; an input that never passed is not blamed.
+  Step 2, before the overlay: a pair whose loops meet at common nodes (exact coordinates) and where one runs from
+  `q` back to `p` through nodes the other's edge `[p, q]` skips, each strictly off the line `p q` (`orient3d`) and
+  within `MESH_CHORD` of the segment, in order along it (`orient3d` against the plane normal to `p q`), has those
+  nodes put into the other mesh's edge (the two triangles on it each split into a fan from their third node; a fan
+  triangle that turns over, on the planar face against its off-plane node or on the neighbour against a point off
+  the triangle along its normal, is `Failed`), so both loops are the union and bond as identical loops. A node exactly on the other's segment (a
+  straight edge's) is not matched: it stays step 3's `NotImplemented`.
   A pair of coplanar, opposite-normal faces whose interiors do not overlap (they only touch at common nodes or along
   identical edges, or only their bounding boxes meet) is not a bond: no triangles change and it is not in `bonds`.
   A node inside the other face's edge is still the `NotImplemented` above (a shared edge with different nodes).
@@ -116,6 +128,15 @@ sphere, the slabs, the mirror and the disc), the face matched, Gmsh's nodes on t
 (`<stem>.faces.json`), their worst distance from the matched face, the box gap and the areas; and the Cooke's faces by
 kind. `--test tagged_step -- --nocapture` prints the tagged triplet's `opt:` areas against the caps and lens 1's
 Tet4 and Tet10 volume errors.
+
+`--test bonded -- --nocapture` prints, for a retainer on a spacer, for the triplet's lens 1 on its barrel seat and
+for the whole triplet (its barrel and three lenses, `opt:0` to `opt:5`; 1 mm, from parameters), the nodes, tets, minimum dihedral, the worst tag area against its closed form and the
+bonded area against the overlap's.
+
+`--lib bonded_parts -- --nocapture` prints, for lens 1 on its barrel seat and a retainer on a spacer promoted to
+Tet10 as one bonded mesh (crate-private `promote_bonded`), the edges where the parts meet, how many left their
+midpoint, and the worst distance of a mid-edge node from its faces' closed forms and from equidistance;
+`--lib the_triplet_from_parameters -- --nocapture` the same for the whole triplet.
 
 `--test parts -- --nocapture` prints, for the fixture mirror's disc and the triplet barrel from parameters, the nodes, tets,
 minimum dihedral and the worst tag area against its closed form; `--test tet10 -- --nocapture` the Tet4 and Tet10
