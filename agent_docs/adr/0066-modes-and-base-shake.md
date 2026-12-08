@@ -89,10 +89,12 @@ self-adjoint eigen-solver, already used for principal stresses):
    M-orthonormal by construction every iteration, which is what keeps the block from collapsing onto the
    lowest mode, and its columns are the Ritz vectors with Ritz values `λ` of the unshifted pencil, so no
    `θ − μ` cancellation enters a small eigenvalue.
-4. Stop when, for each of the first `n` columns, the Ritz value moved by less than `EIGENVALUE_REL` of
-   `λ + μ` since the last iteration and the residual `‖K φ − λ M φ‖₂ / max(‖K φ‖₂, μ ‖M φ‖₂)` is below
-   `RESIDUAL_REL`. For an elastic mode the denominator is `‖K φ‖`; for a rigid-body mode `K φ` is zero and
-   the shifted scale `μ ‖M φ‖` stands in. No convergence in `MAX_ITERATIONS` is an error naming the
+4. Stop when, for each of the first `n` columns, the Ritz value moved by at most
+   `rumi_core::tolerance::MODAL_EIGENVALUE` of `|λ|` since the last iteration (a rigid-body mode, whose
+   value is round-off at or below `MODAL_RIGID` of `tr(K) / tr(M)`, is exempt) and the residual
+   `‖K φ − λ M φ‖₂ / max(‖K φ‖₂, μ ‖M φ‖₂)` is at most `MODAL_RESIDUAL`. For an elastic mode the
+   denominator is `‖K φ‖`; for a rigid-body mode `K φ` is zero and the shifted scale `μ ‖M φ‖` stands in.
+   No convergence in `MODAL_MAX_ITERATIONS` is an error naming the
    residual, never a silent result.
 
 **The shift.** `μ = √ε · tr(K) / tr(M)`, ε the `f64` machine epsilon. `tr(K) / tr(M)` is a mean of the

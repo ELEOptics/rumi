@@ -49,8 +49,8 @@ The run's input hashes cover `job.inp`, so the model is part of the run id.
   components, the measure of its mass rule. Densities are `*DENSITY` per region in kg/m³ (the
   gravity rule above still writes 1 for a static step). CalculiX's mass is integrated with the
   stiffness's rule (one point for `C3D4`, four for `C3D10`; ADR-0066), so the cross-check builds rumi's
-  mass with the same rule; its tolerance, `rumi-ccx/tests/tolerances.rs` `MODAL_XCHECK_REL` (1e-5), is two
-  decades above the seven-digit print.
+  mass with the same rule; its tolerance, `rumi-ccx/tests/tolerances.rs` `MODAL_XCHECK_REL` (1e-5), is twenty
+  times the seven-digit print's half-unit (5e-7).
 - Install: `brew install micromamba`, then
   `micromamba create -p tools/oracle-calculix/.conda -c conda-forge calculix=2.23`. A test that needs
   CalculiX fails, never skips, without it.
