@@ -45,15 +45,15 @@ fn read_json(path: &Path) -> Value {
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-/// The fixture mirror from parameters (`fixtures/mirror/README.md`): radius 100 mm, 10 mm thick, the optical
-/// face `opt:0` on z = 0 facing -z, three pads of radius 3 mm at 64.5 mm from the axis at 90, 210 and 330
+/// The fixture mirror from parameters, a disc (`fixtures/mirror/README.md`): radius 100 mm, 10 mm thick, the
+/// front face tagged `opt:0` on z = 0 facing -z, three pads of radius 3 mm at 64.5 mm from the axis at 90, 210 and 330
 /// degrees. Its faces are the fixture's: `opt:0`, `mirror:back`, `mirror:rim0` to `rim3`, `mirror:pad0` to `pad2`.
 fn mirror_parts() -> Value {
     let pad =
         |deg: f64| json!({"radial_mm": 64.5, "azimuth_rad": deg.to_radians(), "radius_mm": 3.0});
     json!([{
-        "kind": "mirror_blank", "name": "mirror", "radius_mm": A_MM, "thickness_mm": 10.0,
-        "optical_id": 0, "pads": [pad(90.0), pad(210.0), pad(330.0)]
+        "kind": "disc", "name": "mirror", "radius_mm": A_MM, "thickness_mm": 10.0,
+        "front_tag": "opt:0", "pads": [pad(90.0), pad(210.0), pad(330.0)]
     }])
 }
 

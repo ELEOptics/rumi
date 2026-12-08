@@ -1,7 +1,7 @@
 //! Roadmap row `own-meshers` (R17), backlog E4-10, ADR-0064: the in-house Tet10 mesh of a part from parameters.
 //!
 //! oracle: property `rumi-validate` checkers, ADR-0024's node order, mid-edge nodes on their closed-form surface
-//! oracle: closed-form volume of a lens (two sphere caps and a cylinder)
+//! oracle: closed-form volume of a capped disc (two sphere caps and a cylinder)
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
@@ -11,7 +11,7 @@ use rumi_core::Error;
 use rumi_core::units::{Length, Point3};
 use rumi_mesh::VolumeMesh;
 use rumi_mesh_inhouse::{Order, mesh_parts, mesh_parts_run, open_mesh, promote};
-use rumi_parts::{Lens, LensFace, Part, PartSpec, Profile, Ring, axis_frame};
+use rumi_parts::{CapFace, CappedDisc, Part, PartSpec, Profile, Ring, axis_frame};
 use rumi_validate::{BrepChecks, Check, Validate};
 
 mod tolerances;
@@ -25,41 +25,42 @@ fn xyz(p: Point3) -> [f64; 3] {
     [p.x.value(), p.y.value(), p.z.value()]
 }
 
-/// The lens of these tests, in mm: semi-diameter 2, 1 thick on the axis, both faces convex spheres of radius 5
+/// The capped disc of these tests, in mm: radius 2, 1 thick on the axis, both faces convex spheres of radius 5
 /// out to the rim. Small, so that the size asked for (0.5 mm and under), not the chord (0.01 mm: edges of
 /// `sqrt(8 R s)` = 0.63 mm on a radius of 5) or the angle (0.3 rad: 1.5 mm), sets the edges on its spheres.
-const SEMI_DIAMETER: f64 = 2.0;
+const RADIUS: f64 = 2.0;
 const THICKNESS: f64 = 1.0;
 const SPHERE_RADIUS: f64 = 5.0;
 
-fn lens() -> Part {
-    PartSpec::Lens(Lens {
-        name: "lens".into(),
+fn capped() -> Part {
+    PartSpec::CappedDisc(CappedDisc {
+        name: "capped".into(),
         frame: axis_frame(),
-        semi_diameter: mm(SEMI_DIAMETER),
-        centre_thickness: mm(THICKNESS),
-        front: LensFace {
+        radius: mm(RADIUS),
+        thickness: mm(THICKNESS),
+        front: CapFace {
             profile: Profile::Sphere {
                 radius: mm(SPHERE_RADIUS),
             },
-            aperture: None,
+            cap_radius: None,
         },
-        back: LensFace {
+        back: CapFace {
             profile: Profile::Sphere {
                 radius: mm(-SPHERE_RADIUS),
             },
-            aperture: None,
+            cap_radius: None,
         },
-        first_optical_id: 1,
+        front_tag: Some("opt:1".into()),
+        back_tag: Some("opt:2".into()),
     })
     .build(BrepChecks)
-    .expect("the lens builds")
+    .expect("the capped disc builds")
 }
 
-/// The lens's volume in closed form, mm^3: a cylinder of the rim's length and two sphere caps of height `s`
+/// The capped disc's volume in closed form, mm^3: a cylinder of the rim's length and two sphere caps of height `s`
 /// (the sag at the rim), each `pi s^2 (3 R - s) / 3`.
-fn lens_volume() -> f64 {
-    let (a, r) = (SEMI_DIAMETER, SPHERE_RADIUS);
+fn capped_volume() -> f64 {
+    let (a, r) = (RADIUS, SPHERE_RADIUS);
     let s = r - (r * r - a * a).sqrt();
     PI * a * a * (THICKNESS - 2.0 * s) + 2.0 * PI * s * s * (3.0 * r - s) / 3.0
 }
@@ -146,17 +147,17 @@ fn corner_volume(m: &VolumeMesh) -> f64 {
         .sum()
 }
 
-/// Given the lens meshed in-house at 0.5 mm; when promoted to Tet10; then every mesh checker passes, the
+/// Given the capped disc meshed in-house at 0.5 mm; when promoted to Tet10; then every mesh checker passes, the
 /// corner nodes and tets are the Tet4 mesh's, each edge has one mid-edge node shared by every tet and boundary
 /// triangle of that edge in VTK order, every mid-edge node is equidistant from its edge's two corners (`MID_EQUIDISTANT_MM`), and every
-/// mid-edge node of an optical face lies on its sphere and of the rim on its cylinder, within `ON_SURFACE_MM`.
+/// mid-edge node of a cap face lies on its sphere and of the rim on its cylinder, within `ON_SURFACE_MM`.
 /// oracle: property `rumi-validate` checkers and ADR-0024's order; closed form `|p - c| = R` of a sphere and
 /// `x^2 + y^2 = a^2` of a cylinder about `z`
 #[test]
-fn a_promoted_lens_has_its_mid_edge_nodes_on_its_faces() {
-    let part = lens();
-    let linear = mesh_parts(std::slice::from_ref(&part), mm(0.5)).expect("the lens meshes");
-    let m = promote(&linear, std::slice::from_ref(&part)).expect("the lens promotes");
+fn a_promoted_capped_disc_has_its_mid_edge_nodes_on_its_faces() {
+    let part = capped();
+    let linear = mesh_parts(std::slice::from_ref(&part), mm(0.5)).expect("the capped disc meshes");
+    let m = promote(&linear, std::slice::from_ref(&part)).expect("the capped disc promotes");
 
     let report = m.validate();
     assert!(report.is_pass(), "{report}");
@@ -222,7 +223,7 @@ fn a_promoted_lens_has_its_mid_edge_nodes_on_its_faces() {
             ((p[0] * p[0] + p[1] * p[1] + (p[2] - centre_z).powi(2)).sqrt() - SPHERE_RADIUS).abs()
         }
     };
-    let rim = |p: [f64; 3]| ((p[0] * p[0] + p[1] * p[1]).sqrt() - SEMI_DIAMETER).abs();
+    let rim = |p: [f64; 3]| ((p[0] * p[0] + p[1] * p[1]).sqrt() - RADIUS).abs();
     let mut worst = 0.0_f64;
     let mut count = 0;
     let mut check = |tag: &str, off: &dyn Fn([f64; 3]) -> f64| {
@@ -238,27 +239,29 @@ fn a_promoted_lens_has_its_mid_edge_nodes_on_its_faces() {
     };
     check("opt:1", &sphere(SPHERE_RADIUS));
     check("opt:2", &sphere(THICKNESS - SPHERE_RADIUS));
-    check("lens:rim", &rim);
+    check("capped:rim", &rim);
     println!(
-        "lens 0.5 mm: {} corner nodes, {} mid-edge nodes, {count} on curved faces, worst {worst:e} mm off",
+        "capped disc 0.5 mm: {} corner nodes, {} mid-edge nodes, {count} on curved faces, worst {worst:e} mm off",
         linear.nodes.len(),
         mid_of.len()
     );
 }
 
-/// Given the lens meshed at 0.5 mm and at 0.25 mm, each as Tet4 and promoted; when the enclosed volume is
+/// Given the capped disc meshed at 0.5 mm and at 0.25 mm, each as Tet4 and promoted; when the enclosed volume is
 /// compared with the closed form; then the Tet10 volume is nearer at both sizes, and the halving shrinks the
 /// Tet10 error by a larger factor than the Tet4 error (flat facets are second order in the edge, quadratic
 /// facets fourth). A Tet4 mesh's enclosed volume is the sum of its tets'.
 /// oracle: closed-form volume of two sphere caps and a cylinder
 #[test]
-fn a_promoted_lens_nears_its_volume_faster_than_tet4() {
-    let part = lens();
-    let exact = lens_volume();
+fn a_promoted_capped_disc_nears_its_volume_faster_than_tet4() {
+    let part = capped();
+    let exact = capped_volume();
     let mut errors = Vec::new();
     for h in [0.5, 0.25] {
-        let linear = mesh_parts(std::slice::from_ref(&part), mm(h)).expect("the lens meshes");
-        let quadratic = promote(&linear, std::slice::from_ref(&part)).expect("the lens promotes");
+        let linear =
+            mesh_parts(std::slice::from_ref(&part), mm(h)).expect("the capped disc meshes");
+        let quadratic =
+            promote(&linear, std::slice::from_ref(&part)).expect("the capped disc promotes");
         let v4 = enclosed_volume(&linear, false);
         assert!(
             (v4 - corner_volume(&linear)).abs() <= VOLUME_SUM_REL * exact,
@@ -268,7 +271,7 @@ fn a_promoted_lens_nears_its_volume_faster_than_tet4() {
         let v10 = enclosed_volume(&quadratic, true);
         let (e4, e10) = ((v4 - exact).abs() / exact, (v10 - exact).abs() / exact);
         println!(
-            "lens {h} mm: {} tets, closed form {exact:.9} mm^3, Tet4 {v4:.9} (relative error {e4:.3e}), Tet10 {v10:.9} ({e10:.3e})",
+            "capped disc {h} mm: {} tets, closed form {exact:.9} mm^3, Tet4 {v4:.9} (relative error {e4:.3e}), Tet10 {v10:.9} ({e10:.3e})",
             linear.tets.len()
         );
         assert!(
@@ -374,4 +377,53 @@ fn a_tet_its_curved_edge_folds_is_refused() {
         }) => assert!(detail.contains("det J"), "{detail}"),
         other => panic!("expected tet10, got {:?}", other.map(|m| m.nodes.len())),
     }
+}
+
+/// Given a spacer and a retainer (two rings, the retainer on the spacer's end); when `mesh_parts_run` runs them
+/// as Tet10, and when `promote` is given both parts; then `Error::NotImplemented` naming more than one part, and
+/// the runs root is not created: a mid-edge node on a curved edge where two parts meet is not yet put on it
+/// (ADR-0064), so no such mesh is made rather than one with straight nodes there.
+/// oracle: spec E4-18 and ADR-0064 (Tet10 of one part only; more is `NotImplemented`)
+#[test]
+fn a_quadratic_mesh_of_two_parts_is_not_implemented() {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("a_quadratic_mesh_of_two_parts_is_not_implemented");
+    let _ = std::fs::remove_dir_all(&root);
+    let ring = |name: &str, z: f64| Ring {
+        name: name.into(),
+        frame: rumi_parts::Frame {
+            origin: Point3 {
+                x: mm(0.0),
+                y: mm(0.0),
+                z: mm(z),
+            },
+            ..axis_frame()
+        },
+        inner_radius: mm(9.0),
+        outer_radius: mm(12.0),
+        length: mm(2.5),
+    };
+    let specs = [
+        PartSpec::Spacer(ring("spacer", 0.0)),
+        PartSpec::Retainer(ring("retainer", 2.5)),
+    ];
+    let not_implemented = |r: Result<VolumeMesh, Error>, what: &str| match r {
+        Err(Error::NotImplemented { what: text }) => {
+            assert!(text.contains("more than one part"), "{what}: {text}");
+        }
+        other => panic!(
+            "{what}: expected NotImplemented, got {:?}",
+            other.map(|m| m.nodes.len())
+        ),
+    };
+    not_implemented(
+        mesh_parts_run(&specs, mm(1.0), Order::Quadratic, &root).map(|(_, m)| m),
+        "mesh_parts_run",
+    );
+    assert!(!root.exists(), "a refused request made {}", root.display());
+    let parts: Vec<Part> = specs
+        .iter()
+        .map(|s| s.build(BrepChecks).expect("each ring builds"))
+        .collect();
+    not_implemented(promote(&VolumeMesh::default(), &parts), "promote");
 }

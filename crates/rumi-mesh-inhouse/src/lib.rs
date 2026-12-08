@@ -9,6 +9,7 @@ mod tet10;
 mod tolerances;
 
 pub use run::{open_mesh, read_run};
+use tet10::MORE_THAN_ONE;
 pub use tet10::promote;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,7 +23,7 @@ use rumi_jobs::Run;
 use rumi_mesh::{SurfaceMesh, VolumeMesh};
 use rumi_mesh_surf::{Params, Sizing};
 use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, TetError, improve, recover, refine_frozen};
-use rumi_parts::{Frame, LensFace, Part, PartSpec, Profile};
+use rumi_parts::{CapFace, Frame, Part, PartSpec, Profile};
 use rumi_step::StepModel;
 use rumi_validate::{BrepChecks, Check, Validate};
 
@@ -366,14 +367,38 @@ fn mesh_named(solids: &[(&Brep, &str)], max_edge: Length) -> Result<VolumeMesh, 
     }
 }
 
+/// `Failed` `parts` for a face tag two parts give (spec E4-18): two faces of one tag would be merged under one
+/// boundary key, so a load on it would load both. Tags are unique within a part already (`rumi-parts`).
+fn distinct_tags(parts: &[Part]) -> Result<(), Error> {
+    let mut owner: BTreeMap<&str, &str> = BTreeMap::new();
+    for part in parts {
+        for tag in part.tags() {
+            if let Some(first) = owner.insert(tag, &part.name)
+                && first != part.name
+            {
+                return Err(Error::Failed {
+                    what: "parts",
+                    detail: format!(
+                        "tag {tag:?} is given by part {first:?} and part {:?}: tags are unique across parts",
+                        part.name
+                    ),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Meshes parts built from parameters (`rumi-parts`, spec E4-18) into a `VolumeMesh`, as [`mesh_solids`] meshes
-/// a STEP's solids: the region of a part is its name and its boundary tags are its faces' tags, `opt:<n>` and
-/// `<name>:<face>`, as built. Several parts bond where `mesh_solids` bonds solids (coplanar planar faces that
+/// a STEP's solids: the region of a part is its name and its boundary tags are its faces' tags (the caller's
+/// cap tags and `<name>:<face>`), as built. Several parts bond where `mesh_solids` bonds solids (coplanar planar faces that
 /// overlap); a wholly bonded face has no tag.
 ///
 /// # Errors
-/// As [`mesh_solids`]; two parts of one name are `Error::NotImplemented`.
+/// As [`mesh_solids`]; a face tag two parts give is `Error::Failed` `parts`; two parts of one name are
+/// `Error::NotImplemented`.
 pub fn mesh_parts(parts: &[Part], max_edge: Length) -> Result<VolumeMesh, Error> {
+    distinct_tags(parts)?;
     let solids: Vec<(&Brep, &str)> = parts.iter().map(|p| (&p.brep, p.name.as_str())).collect();
     mesh_named(&solids, max_edge)
 }
@@ -493,10 +518,10 @@ fn profile_json(profile: Profile) -> serde_json::Value {
     }
 }
 
-fn lens_face_json(face: &LensFace) -> serde_json::Value {
+fn cap_face_json(face: &CapFace) -> serde_json::Value {
     serde_json::json!({
-        "radius_mm": profile_json(face.profile),
-        "aperture_mm": face.aperture.map(Length::value),
+        "curvature_radius_mm": profile_json(face.profile),
+        "cap_radius_mm": face.cap_radius.map(Length::value),
     })
 }
 
@@ -506,29 +531,30 @@ fn parts_json(specs: &[PartSpec]) -> String {
     let parts: Vec<serde_json::Value> = specs
         .iter()
         .map(|spec| match spec {
-            PartSpec::MirrorBlank(p) => serde_json::json!({
-                "kind": "mirror_blank",
+            PartSpec::Disc(p) => serde_json::json!({
+                "kind": "disc",
                 "name": p.name,
                 "frame": frame_json(&p.frame),
                 "radius_mm": p.radius.value(),
                 "thickness_mm": p.thickness.value(),
-                "optical_radius_mm": profile_json(p.optical),
-                "optical_id": p.optical_id,
+                "front_curvature_radius_mm": profile_json(p.front),
+                "front_tag": p.front_face_tag(),
                 "pads": p.pads.iter().map(|pad| serde_json::json!({
                     "radial_mm": pad.radial.value(),
                     "azimuth_rad": pad.azimuth.value(),
                     "radius_mm": pad.radius.value(),
                 })).collect::<Vec<_>>(),
             }),
-            PartSpec::Lens(p) => serde_json::json!({
-                "kind": "lens",
+            PartSpec::CappedDisc(p) => serde_json::json!({
+                "kind": "capped_disc",
                 "name": p.name,
                 "frame": frame_json(&p.frame),
-                "semi_diameter_mm": p.semi_diameter.value(),
-                "centre_thickness_mm": p.centre_thickness.value(),
-                "front": lens_face_json(&p.front),
-                "back": lens_face_json(&p.back),
-                "first_optical_id": p.first_optical_id,
+                "radius_mm": p.radius.value(),
+                "thickness_mm": p.thickness.value(),
+                "front": cap_face_json(&p.front),
+                "back": cap_face_json(&p.back),
+                "front_tag": p.front_face_tag(),
+                "back_tag": p.back_face_tag(),
             }),
             PartSpec::Barrel(p) => serde_json::json!({
                 "kind": "barrel",
@@ -557,11 +583,13 @@ fn parts_json(specs: &[PartSpec]) -> String {
 /// `order`, into a run under `runs_root` (tool `inhouse`), or reuses the complete run of the same arguments
 /// (`run.hit`). The run keeps `parts.json` (the parameters, every field written), `params.json`, `tags.json`
 /// and `mesh.vtk`; the parameters are the request, so no file is read (ADR-0010, ADR-0063). A Tet10 run's
-/// `tags.json` also holds `tet_mids` and `boundary_mids`.
+/// `tags.json` also holds `tet_mids` and `boundary_mids`. `Order::Quadratic` takes one part (ADR-0064).
 ///
 /// # Errors
-/// A part that does not build is its [`rumi_parts::PartError`] as `Error::Failed` with `what` `"parts"` (or
-/// `Error::NotImplemented`), before the runs root is touched; then [`mesh_parts`]'s, [`promote`]'s, and
+/// `Order::Quadratic` with more than one part is `Error::NotImplemented`, before anything is built. A part that
+/// does not build is its [`rumi_parts::PartError`] as `Error::Failed` with `what` `"parts"` (its
+/// parameters, or a face tag another part also gives), `"part build"` (the builder refused) or
+/// `Error::NotImplemented`, before the runs root is touched; then [`mesh_parts`]'s, [`promote`]'s, and
 /// `"io"`.
 pub fn mesh_parts_run(
     specs: &[PartSpec],
@@ -569,10 +597,16 @@ pub fn mesh_parts_run(
     order: Order,
     runs_root: &Path,
 ) -> Result<(Run, VolumeMesh), Error> {
+    if order == Order::Quadratic && specs.len() > 1 {
+        return Err(Error::NotImplemented {
+            what: MORE_THAN_ONE,
+        });
+    }
     let parts = specs
         .iter()
         .map(|s| s.build(BrepChecks).map_err(Error::from))
         .collect::<Result<Vec<Part>, Error>>()?;
+    distinct_tags(&parts)?;
     let record = parts_json(specs);
     let params = serde_json::json!({
         "max_edge_mm": max_edge.value(),

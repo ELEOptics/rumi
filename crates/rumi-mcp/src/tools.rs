@@ -116,7 +116,7 @@ struct FrameDto {
     /// The part's origin, in mm (default the global origin).
     #[serde(default)]
     origin_mm: [f64; 3],
-    /// The part's axis, a unit vector (default `+z`).
+    /// The part's axis, a unit vector (default `+z`); with `x_axis`, unit and orthogonal within 1e-9 (`rumi-core::tolerance::MATERIAL_TENSOR`), else `invalid_request`: never normalised.
     #[serde(default = "axis_z")]
     axis: [f64; 3],
     /// The direction angles are measured from, a unit vector normal to `axis` (default `+x`).
@@ -161,7 +161,7 @@ impl FrameDto {
     }
 }
 
-/// A flat disc on a mirror blank's back face (a mount pad).
+/// A flat disc on a disc's back face (a mount pad).
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "rmcp::schemars")]
@@ -174,30 +174,30 @@ struct PadDto {
     radius_mm: f64,
 }
 
-/// One face of a lens.
+/// One cap face of a capped disc.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "rmcp::schemars")]
-struct LensFaceDto {
+struct CapFaceDto {
     /// Radius of curvature, in mm, positive when the centre of curvature is on the `+axis` side of the face's vertex; absent or null, flat.
     #[serde(default)]
-    radius_mm: Option<f64>,
-    /// Radius at which the curved face stops and a flat seat goes on to the rim, in mm; absent or null, the face reaches the rim.
+    curvature_radius_mm: Option<f64>,
+    /// Radius from the axis at which the curved face stops and a flat seat goes on to the rim, in mm; absent or null, the face reaches the rim.
     #[serde(default)]
-    aperture_mm: Option<f64>,
+    cap_radius_mm: Option<f64>,
 }
 
-impl LensFaceDto {
-    fn face(&self) -> rumi_parts::LensFace {
-        rumi_parts::LensFace {
-            profile: profile(self.radius_mm),
-            aperture: self.aperture_mm.map(Length::new),
+impl CapFaceDto {
+    fn face(&self) -> rumi_parts::CapFace {
+        rumi_parts::CapFace {
+            profile: profile(self.curvature_radius_mm),
+            cap_radius: self.cap_radius_mm.map(Length::new),
         }
     }
 }
 
-fn profile(radius_mm: Option<f64>) -> rumi_parts::Profile {
-    match radius_mm {
+fn profile(curvature_radius_mm: Option<f64>) -> rumi_parts::Profile {
+    match curvature_radius_mm {
         None => rumi_parts::Profile::Flat,
         Some(r) => rumi_parts::Profile::Sphere {
             radius: Length::new(r),
@@ -221,47 +221,50 @@ struct BoreStepDto {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[schemars(crate = "rmcp::schemars")]
 enum PartDto {
-    /// A disc with an optical face at the origin facing `-axis`. Faces `opt:<optical_id>`, `<name>:back`, `<name>:rim0` to `rim3`, `<name>:pad<k>`.
-    MirrorBlank {
+    /// A disc whose front face, flat or spherical, has its vertex at the origin facing `-axis`, with a flat back and optional pads. Faces `front_tag`, `<name>:back`, `<name>:rim0` to `rim3`, `<name>:pad<k>`.
+    Disc {
         /// The part's name.
         name: String,
         /// Where the part sits (default the global frame).
         #[serde(default)]
         frame: FrameDto,
-        /// The blank's radius, in mm.
+        /// The disc's radius, in mm.
         radius_mm: f64,
         /// Thickness on the axis, in mm.
         thickness_mm: f64,
-        /// The optical face's radius of curvature, in mm (signed as a lens face's); absent or null, flat.
+        /// The front face's radius of curvature, in mm (signed as a cap face's); absent or null, flat.
         #[serde(default)]
-        optical_radius_mm: Option<f64>,
-        /// `n` of the optical face's tag `opt:<n>` (default 0).
+        front_curvature_radius_mm: Option<f64>,
+        /// The front face's tag, an opaque string (absent: `<name>:front`); it must not repeat another face's tag.
         #[serde(default)]
-        optical_id: u32,
+        front_tag: Option<String>,
         /// Mount pads on the back face (default none).
         #[serde(default)]
         pads: Vec<PadDto>,
     },
-    /// A lens: front face at the origin facing `-axis`. Faces `opt:<first_optical_id>` (front), `opt:<first_optical_id + 1>` (back), `<name>:rim`, `<name>:seat0`, `<name>:seat1`.
-    Lens {
+    /// A disc with a cap on each side: the front cap's vertex at the origin facing `-axis`, the back cap's at `thickness_mm`, a cylindrical rim. Faces `front_tag`, `back_tag`, `<name>:rim`, `<name>:seat0`, `<name>:seat1`.
+    CappedDisc {
         /// The part's name.
         name: String,
         /// Where the part sits (default the global frame).
         #[serde(default)]
         frame: FrameDto,
         /// The rim's radius, in mm.
-        semi_diameter_mm: f64,
-        /// Thickness on the axis, in mm.
-        centre_thickness_mm: f64,
-        /// The front face (default flat to the rim).
+        radius_mm: f64,
+        /// Thickness on the axis, between the two vertices, in mm.
+        thickness_mm: f64,
+        /// The front cap (default flat to the rim).
         #[serde(default)]
-        front: LensFaceDto,
-        /// The back face (default flat to the rim).
+        front: CapFaceDto,
+        /// The back cap (default flat to the rim).
         #[serde(default)]
-        back: LensFaceDto,
-        /// `n` of the front face's tag `opt:<n>`; the back is `opt:<n + 1>` (default 0).
+        back: CapFaceDto,
+        /// The front cap's tag, an opaque string (absent: `<name>:front`); it must not repeat another face's tag.
         #[serde(default)]
-        first_optical_id: u32,
+        front_tag: Option<String>,
+        /// The back cap's tag, an opaque string (absent: `<name>:back`); it must not repeat another face's tag.
+        #[serde(default)]
+        back_tag: Option<String>,
     },
     /// A tube with a stepped bore. Faces `<name>:outer`, `<name>:end0`, `<name>:end1`, `<name>:bore<k>`, `<name>:seat<k>` (the shoulder between steps `k` and `k + 1`).
     Barrel {
@@ -307,7 +310,7 @@ enum PartDto {
 
 impl PartDto {
     fn spec(&self) -> rumi_parts::PartSpec {
-        use rumi_parts::{Barrel, BoreStep, Lens, MirrorBlank, Pad, PartSpec, Ring};
+        use rumi_parts::{Barrel, BoreStep, CappedDisc, Disc, Pad, PartSpec, Ring};
         let ring = |name: &String, frame: &FrameDto, inner: f64, outer: f64, length: f64| Ring {
             name: name.clone(),
             frame: frame.frame(),
@@ -316,21 +319,21 @@ impl PartDto {
             length: Length::new(length),
         };
         match self {
-            PartDto::MirrorBlank {
+            PartDto::Disc {
                 name,
                 frame,
                 radius_mm,
                 thickness_mm,
-                optical_radius_mm,
-                optical_id,
+                front_curvature_radius_mm,
+                front_tag,
                 pads,
-            } => PartSpec::MirrorBlank(MirrorBlank {
+            } => PartSpec::Disc(Disc {
                 name: name.clone(),
                 frame: frame.frame(),
                 radius: Length::new(*radius_mm),
                 thickness: Length::new(*thickness_mm),
-                optical: profile(*optical_radius_mm),
-                optical_id: *optical_id,
+                front: profile(*front_curvature_radius_mm),
+                front_tag: front_tag.clone(),
                 pads: pads
                     .iter()
                     .map(|p| Pad {
@@ -340,22 +343,24 @@ impl PartDto {
                     })
                     .collect(),
             }),
-            PartDto::Lens {
+            PartDto::CappedDisc {
                 name,
                 frame,
-                semi_diameter_mm,
-                centre_thickness_mm,
+                radius_mm,
+                thickness_mm,
                 front,
                 back,
-                first_optical_id,
-            } => PartSpec::Lens(Lens {
+                front_tag,
+                back_tag,
+            } => PartSpec::CappedDisc(CappedDisc {
                 name: name.clone(),
                 frame: frame.frame(),
-                semi_diameter: Length::new(*semi_diameter_mm),
-                centre_thickness: Length::new(*centre_thickness_mm),
+                radius: Length::new(*radius_mm),
+                thickness: Length::new(*thickness_mm),
                 front: front.face(),
                 back: back.face(),
-                first_optical_id: *first_optical_id,
+                front_tag: front_tag.clone(),
+                back_tag: back_tag.clone(),
             }),
             PartDto::Barrel {
                 name,
@@ -434,7 +439,7 @@ pub(crate) struct MeshRequest {
     /// STEP file, read relative to the working directory; give this or `parts`, not both. With `mesher` `gmsh`, a `<stem>.faces.json` beside it names faces and a `<stem>.heal.json` drops or cuts solids; `inhouse` reads neither and refuses a STEP that has one (mesh a copy without it).
     #[serde(default)]
     step_path: Option<PathBuf>,
-    /// Parts built from parameters instead of a STEP (`mesher: inhouse` only; spec E4-18): each part's `name` is its region, its optical faces are `opt:<n>` and its other faces `<name>:<face>`. Give this or `step_path`, not both.
+    /// Parts built from parameters instead of a STEP (`mesher: inhouse` only; spec E4-18): each part's `name` is its region and the prefix of its faces `<name>:<face>`; a disc's front and a capped disc's caps take the caller's `front_tag` and `back_tag`. Give this or `step_path`, not both.
     #[serde(default)]
     parts: Option<Vec<PartDto>>,
     /// Element size at most, in mm (> 0).
@@ -1028,6 +1033,16 @@ fn inhouse_mesh_error(e: &rumi_core::Error) -> ToolError {
     mapped_error(e, "invalid_mesh")
 }
 
+/// An error of `rumi_mesh_inhouse::mesh_parts_run`: a part refused for its parameters (`Failed` `parts`) is
+/// `invalid_request`; anything else, a part the kernel would not build from valid parameters (`part build`)
+/// included, maps as [`inhouse_mesh_error`] maps it (`invalid_mesh` for a mesher's own failure).
+fn parts_mesh_error(e: &rumi_core::Error) -> ToolError {
+    match e {
+        rumi_core::Error::Failed { what: "parts", .. } => err("invalid_request", e.to_string()),
+        _ => inhouse_mesh_error(e),
+    }
+}
+
 /// Meshes `source` in-house at `spec`'s size; the one call of `mesh_step` and of `mesh_parts_run`, so every
 /// in-house failure maps alike. A part whose parameters are refused is `invalid_request`.
 fn inhouse_mesh(
@@ -1055,14 +1070,8 @@ fn inhouse_mesh(
                     ));
                 }
             };
-            rumi_mesh_inhouse::mesh_parts_run(&parts, spec.size, order, runs_root).map_err(|e| {
-                match &e {
-                    rumi_core::Error::Failed { what: "parts", .. } => {
-                        err("invalid_request", e.to_string())
-                    }
-                    _ => inhouse_mesh_error(&e),
-                }
-            })
+            rumi_mesh_inhouse::mesh_parts_run(&parts, spec.size, order, runs_root)
+                .map_err(|e| parts_mesh_error(&e))
         }
     }
 }
@@ -2113,6 +2122,24 @@ mod tests {
             assert_eq!(e.detail, failed(what, "boom").to_string(), "{what}");
         }
         assert_eq!(inhouse_mesh_error(&failed("io", "boom")).kind, "io");
+    }
+
+    /// Given a part refused for its parameters (`Failed` `parts`) and a part the kernel refused to build from
+    /// valid parameters (`Failed` `part build`); when `parts_mesh_error` maps them; then the first is the
+    /// request's fault, `invalid_request`, and the second is the mesher's, `invalid_mesh`, each with the error's
+    /// text as `detail`; other in-house failures map as `inhouse_mesh_error` maps them.
+    /// oracle: spec E8-01 Error kinds (`invalid_request`: the request; `invalid_mesh`: the in-house mesher fails)
+    #[test]
+    fn a_kernel_refusal_of_a_part_is_invalid_mesh() {
+        let e = parts_mesh_error(&failed("parts", "part \"p\": radius"));
+        assert_eq!(e.kind, "invalid_request");
+        let e = parts_mesh_error(&failed("part build", "part \"p\": a loop is open"));
+        assert_eq!(e.kind, "invalid_mesh");
+        assert_eq!(
+            e.detail,
+            failed("part build", "part \"p\": a loop is open").to_string()
+        );
+        assert_eq!(parts_mesh_error(&failed("io", "boom")).kind, "io");
     }
 
     /// Given `Error::Failed` with `what` `mesh-tet`, each `mesh-surf` tag (`edge`, `face`, `gap`, `params`,
