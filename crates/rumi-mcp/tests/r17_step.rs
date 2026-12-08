@@ -160,7 +160,9 @@ fn apex(faces: &Value, tag: &str, field: &str) -> (f64, usize) {
 /// (11-quirks.md), so its change under the size is small and its band narrow. A refinement by 2 is not available:
 /// the in-house mesher refuses the triplet at 2 mm. The user then floored the band at the Gmsh run's own change
 /// (roadmap R17, 2026-12-08), which is asserted whenever two sizes run. The refinement is by 1.5, not a halving,
-/// so the Gmsh change is scaled to a halving as the in-house change is: by `(2^p - 1) / (r^p - 1)`.
+/// so the Gmsh change is scaled to a halving as the in-house change is: by `(2^p - 1) / (r^p - 1)`. That scales the
+/// Gmsh 1.5 to 1 mm change to a halving by 2.4 at p = 2 (3 / 1.25), and the unscaled change would leave `opt:5`'s
+/// `T_K` outside (floor 4.07e-2 K against 4.75e-2 K off; scaled, 9.78e-2 K).
 ///
 /// The band was measured with `RUMI_STEP_SIZES=1`; the default run (1.5 mm only) asserts the tags and prints no
 /// band.
