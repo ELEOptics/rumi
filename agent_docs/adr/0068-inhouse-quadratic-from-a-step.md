@@ -43,9 +43,16 @@ because the old name would say the opposite of what it checks (as ADR-0055 reaso
 removal for the check, under the same label. Its first block (`boolean_tolerance_mm` refused with `mesher: inhouse`)
 and its third (Gmsh takes both) stay as they are.
 
-The refusal's case is held, as two cases, by new tests: one solid (a single-solid STEP of `fixtures/step/`, as
-`rumi-mesh-inhouse`'s `tests/tagged_step.rs` promotes) gives a Tet10 mesh run whose `tags.json` holds `tet_mids`;
-two solids (`two_slab.step`, as that file's refusal) are `not_implemented`, no run written.
+**A second assertion that changes** (the user, 2026-12-08, when it was found while building this): the
+integration test `inhouse_refuses_gmsh_only_inputs` (`crates/rumi-mcp/tests/tools.rs`) sends `hex_prism.step`
+(one solid) with `mesher: inhouse` and `order: quadratic` and asserts `expect_err("quadratic")` and
+`assert_eq!(err.kind, "not_implemented")`. That block and the doc comment's words on `quadratic` go; the test
+keeps its name and its other refusals. The same request is the new one-solid success case
+(`crates/rumi-mcp/tests/inhouse_quadratic_step.rs`).
+
+The refusal's case is held, as two cases, by new tests (`crates/rumi-mcp/tests/inhouse_quadratic_step.rs`):
+`hex_prism.step` (one solid) gives a Tet10 mesh run that passes every mesh check; `two_slab.step` (two solids) is
+`not_implemented`, no run written.
 
 ## Alternatives
 

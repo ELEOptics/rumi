@@ -716,10 +716,10 @@ fn inhouse_mesh_of_the_hex_prism() {
     assert_eq!(gmsh.run_id, again.run_id);
 }
 
-/// Given `mesher: inhouse`; when the request has `boolean_tolerance_mm`, or `order: quadratic`, or the STEP has a
+/// Given `mesher: inhouse`; when the request has `boolean_tolerance_mm`, or the STEP has a
 /// `<stem>.faces.json` or `<stem>.heal.json` beside it, or a `thermal_steady` convection names a `gmsh:<id>` face;
-/// then the tool returns `invalid_request` naming the field or file (`quadratic`: `not_implemented`), and no run
-/// is written.
+/// then the tool returns `invalid_request` naming the field or file, and no run is written. (`order: quadratic`
+/// is no longer refused for a STEP of one solid, ADR-0068: `tests/inhouse_quadratic_step.rs`.)
 /// oracle: property typed errors (roadmap `### AK`, finding 10)
 #[test]
 fn inhouse_refuses_gmsh_only_inputs() {
@@ -747,14 +747,6 @@ fn inhouse_refuses_gmsh_only_inputs() {
         "{}",
         err.detail
     );
-
-    let err = call(
-        "mesh",
-        &base(serde_json::json!({"order": "quadratic"})).to_string(),
-        &runs,
-    )
-    .expect_err("quadratic");
-    assert_eq!(err.kind, "not_implemented");
 
     // A face map beside the STEP: the sphere fixture has a `sphere.faces.json`.
     let sphere = serde_json::json!({

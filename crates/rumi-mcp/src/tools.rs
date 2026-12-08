@@ -621,20 +621,12 @@ impl MeshRequest {
             rumi_mesh_inhouse::faces::check_queries(&self.face_queries())
                 .map_err(|e| err("invalid_request", format!("faces: {e}")))?;
         }
-        if self.mesher == MesherDto::Inhouse {
-            if self.boolean_tolerance_mm.is_some() {
-                return Err(err(
-                    "invalid_request",
-                    "boolean_tolerance_mm: Gmsh's fragment tolerance; mesher inhouse takes none",
-                ));
-            }
-            // Tet10 in-house needs the faces by tag, which only parts have (ADR-0064).
-            if self.order == OrderDto::Quadratic && self.parts.is_none() {
-                return Err(err(
-                    "not_implemented",
-                    "order quadratic: mesher inhouse makes Tet4 only from a step_path; use order linear, parts, or mesher gmsh",
-                ));
-            }
+        // Tet10 of a STEP is the run's to refuse for more than one solid, once the STEP is read (ADR-0068).
+        if self.mesher == MesherDto::Inhouse && self.boolean_tolerance_mm.is_some() {
+            return Err(err(
+                "invalid_request",
+                "boolean_tolerance_mm: Gmsh's fragment tolerance; mesher inhouse takes none",
+            ));
         }
         let boolean_tolerance = match self.boolean_tolerance_mm {
             None => rumi_core::tolerance::IMPORT_BOOLEAN.length(),
@@ -1200,26 +1192,27 @@ fn inhouse_mesh(
     faces: &[FaceQuery],
     runs_root: &Path,
 ) -> Result<(Run, rumi_mesh::VolumeMesh), ToolError> {
+    let order = match spec.order {
+        ElementOrder::Linear => rumi_mesh_inhouse::Order::Linear,
+        ElementOrder::Quadratic => rumi_mesh_inhouse::Order::Quadratic,
+        other => {
+            return Err(err(
+                "not_implemented",
+                format!("order {other:?}: mesher inhouse makes Tet4 and Tet10"),
+            ));
+        }
+    };
     match source {
         MeshSource::Step(step) => {
             let inhouse = rumi_mesh_inhouse::Spec {
                 max_edge: spec.size,
                 import_tolerance: spec.boolean_tolerance,
             };
-            rumi_mesh_inhouse::mesh_step_with_faces(step, &inhouse, faces, runs_root)
+            // Tet10 of a STEP of one solid; more than one is `not_implemented` (ADR-0068).
+            rumi_mesh_inhouse::mesh_step_ordered(step, &inhouse, faces, order, runs_root)
                 .map_err(|e| inhouse_mesh_error(&e))
         }
         MeshSource::Parts(parts) => {
-            let order = match spec.order {
-                ElementOrder::Linear => rumi_mesh_inhouse::Order::Linear,
-                ElementOrder::Quadratic => rumi_mesh_inhouse::Order::Quadratic,
-                other => {
-                    return Err(err(
-                        "not_implemented",
-                        format!("order {other:?}: mesher inhouse makes Tet4 and Tet10"),
-                    ));
-                }
-            };
             rumi_mesh_inhouse::mesh_parts_run(&parts, spec.size, order, runs_root)
                 .map_err(|e| parts_mesh_error(&e))
         }
@@ -2147,10 +2140,11 @@ mod tests {
     }
 
     /// Given `mesher: inhouse` with `boolean_tolerance_mm` or `order: quadratic`; when the spec is built; then the
-    /// first is `invalid_request` with the issue's message and the second `not_implemented`; `gmsh` takes both.
-    /// oracle: property typed errors (roadmap `### AK`, finding 10)
+    /// first is `invalid_request` with the issue's message and the second builds, quadratic (a STEP of more than
+    /// one solid is refused by the run, ADR-0068); `gmsh` takes both.
+    /// oracle: property typed errors (roadmap `### AK`, finding 10); ADR-0068
     #[test]
-    fn inhouse_spec_refuses_boolean_tolerance_and_quadratic() {
+    fn inhouse_spec_refuses_boolean_tolerance_and_takes_quadratic() {
         let base = r#""step_path": "a.step", "size_mm": 5.0"#;
         let r: MeshRequest = parse(&format!(
             r#"{{{base}, "mesher": "inhouse", "boolean_tolerance_mm": 0.01}}"#
@@ -2166,9 +2160,7 @@ mod tests {
             r#"{{{base}, "mesher": "inhouse", "order": "quadratic"}}"#
         ))
         .unwrap();
-        let e = r.spec().unwrap_err();
-        assert_eq!(e.kind, "not_implemented");
-        assert!(e.detail.contains("Tet4"), "{}", e.detail);
+        assert_eq!(r.spec().unwrap().order, ElementOrder::Quadratic);
         let r: MeshRequest = parse(&format!(
             r#"{{{base}, "boolean_tolerance_mm": 0.01, "order": "quadratic"}}"#
         ))

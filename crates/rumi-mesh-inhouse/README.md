@@ -79,8 +79,13 @@ One or several solids per model. Several solids become one bonded mesh (below).
 - `promote_solids(&VolumeMesh, &StepModel, &[FaceQuery]) -> Result<VolumeMesh, Error>`: `promote` for a Tet4 mesh of a
   STEP's solids made with the same queries: the faces are found on copies of the solids where every face carries its
   mesh tag (the query's, or the generated one written onto it). One solid only: more than one is
-  `Error::NotImplemented`, as for parts (a mid-edge node where two solids meet on a curved edge). The `mesh` tool still refuses `order: quadratic` with
-  `mesher: inhouse` and a `step_path` (`not_implemented`); this is the core call for it.
+  `Error::NotImplemented`, as for parts (a mid-edge node where two solids meet on a curved edge). The `mesh` tool's `order: quadratic` with
+  `mesher: inhouse` and a `step_path` runs it through `mesh_step_ordered` (ADR-0068).
+- `mesh_step_ordered(step, &Spec, &[FaceQuery], Order, runs_root) -> Result<(Run, VolumeMesh), Error>`:
+  `mesh_step_with_faces` (which calls it with `Order::Linear`, same run and id) in an order; `Order::Quadratic`
+  promotes the Tet4 mesh of a STEP of one solid (`promote_solids`, then the mesh checks) and adds
+  `"order": "quadratic"` to `params.json`; a STEP of more than one solid is `Error::NotImplemented` once read,
+  before the runs root is touched (ADR-0068).
 - `read_run(run_dir) -> Result<VolumeMesh, rumi_core::Error>`: `mesh.vtk` (`rumi_mesh::vtk::read_vtk`) with the
   regions and boundary of `tags.json`, unvalidated (for `inspect`, which validates itself). A missing file is
   `Error::Failed { what: "io", .. }` naming the path (a missing `tags.json`: a run from before it was written, mesh

@@ -485,6 +485,25 @@ pub fn mesh_step_with_faces(
     queries: &[FaceQuery],
     runs_root: &Path,
 ) -> Result<(Run, VolumeMesh), Error> {
+    mesh_step_ordered(step, spec, queries, Order::Linear, runs_root)
+}
+
+/// [`mesh_step_with_faces`] in `order` (ADR-0068): `Order::Linear` is that run, with its id; `Order::Quadratic`
+/// promotes the Tet4 mesh of a STEP of one solid to Tet10 ([`promote_solids`], then the mesh checks), and its
+/// `params.json` also holds `"order": "quadratic"`, so it is a run of its own. A Tet10 run's `tags.json` also
+/// holds `tet_mids` and `boundary_mids`.
+///
+/// # Errors
+/// [`mesh_step_with_faces`]'; with `Order::Quadratic`, a STEP of more than one solid is `Error::NotImplemented`
+/// once the STEP is read, before the runs root is touched; then [`promote_solids`]' and the mesh checks'
+/// (`"invalid mesh"`).
+pub fn mesh_step_ordered(
+    step: &Path,
+    spec: &Spec,
+    queries: &[FaceQuery],
+    order: Order,
+    runs_root: &Path,
+) -> Result<(Run, VolumeMesh), Error> {
     faces::check_queries(queries)?;
     let io = |path: &Path, e: std::io::Error| Error::Failed {
         what: "io",
@@ -511,12 +530,21 @@ pub fn mesh_step_with_faces(
                 detail: format!("{}: {e}", step.display()),
             }
         })?;
-    let params = serde_json::json!({
+    if order == Order::Quadratic && model.solids.len() > 1 {
+        return Err(Error::NotImplemented {
+            what: MORE_THAN_ONE,
+        });
+    }
+    let mut params = serde_json::json!({
         "max_edge_mm": spec.max_edge.value(),
         "import_tolerance_mm": spec.import_tolerance.value(),
         "min_angle_deg": SURFACE_MIN_ANGLE_DEG,
-    })
-    .to_string();
+    });
+    // Only a quadratic run names its order, so a linear run keeps the bytes and the id it had.
+    if order == Order::Quadratic {
+        params["order"] = "quadratic".into();
+    }
+    let params = params.to_string();
     let surfaces = faces::surfaces_json(queries);
     let mut inputs: Vec<(&str, &[u8])> =
         vec![("input.step", &bytes), ("params.json", params.as_bytes())];
@@ -524,7 +552,11 @@ pub fn mesh_step_with_faces(
         inputs.push(("surfaces.json", surfaces.as_bytes()));
     }
     cached_run(runs_root, &inputs, || {
-        mesh_solids_with_faces(&model, spec, queries)
+        let mesh = mesh_solids_with_faces(&model, spec, queries)?;
+        match order {
+            Order::Linear => Ok(mesh),
+            Order::Quadratic => validated(promote_solids(&mesh, &model, queries)?),
+        }
     })
 }
 
