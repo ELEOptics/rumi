@@ -421,3 +421,27 @@ fn a_step_cone_matches_by_apex_axis_and_half_angle() {
     let (what, detail) = refusal(&solids, &[q("side", cone(-1.0))]);
     assert_eq!(what, "face match", "{detail}");
 }
+
+/// Given a B-rep whose one face lies on an analytic plane but has no loop (no edge, and a plane has no curved
+/// surface to sample), so `query::face_bbox` cannot bound it; when a plane query reaches it; then the kernel's own
+/// failure (`brep bbox`) comes back unchanged in kind, its detail naming the tag, the solid and the face: a
+/// geometry failure on a valid request is not a face the caller failed to name.
+#[test]
+fn a_kernel_failure_on_a_face_keeps_its_kind_and_names_the_face() {
+    let mut b = rumi_brep::BrepBuilder::new(rumi_brep::NoChecker);
+    let surface = rumi_nurbs::Surface::plane(&axis_frame(), (mm(0.0), mm(1.0)), (mm(0.0), mm(1.0)))
+        .expect("a plane patch");
+    let s = b.add_surface(surface);
+    let f = b.add_face(s, false, vec![], None);
+    let shell = b.add_shell(vec![f], 0);
+    b.add_solid(vec![shell]);
+    let brep = b.build().expect("a face with no loop builds unchecked");
+    let (what, detail) = refusal(&[(&brep, "loose")], &[q("loose:face", plane(0.0))]);
+    assert_eq!(what, "brep bbox", "{detail}");
+    assert!(
+        detail.contains("\"loose:face\"")
+            && detail.contains("\"loose\"")
+            && detail.contains("face 0"),
+        "{detail}"
+    );
+}

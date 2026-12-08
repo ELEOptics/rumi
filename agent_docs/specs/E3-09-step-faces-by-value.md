@@ -135,10 +135,12 @@ one `closest_point` per surviving candidate with `at`; milliseconds on the tripl
 - Unit (`rumi-mesh-inhouse`, `tests/faces.rs`): parts built by `rumi-parts` from parameters, matched back from
   the same parameters (each face of a capped disc, a barrel and a ring by plane, sphere or cylinder, and the capped
   disc's two sphere caps); a placed (tilted) part; a cone of `fixtures/step/apex.step` by apex, axis and half angle;
-  a STEP in inches matched in mm; the refusals: no match (with `at` off every face of the surface, the detail lists
-  the faces on it), two matches (two faces of one plane, two coincident faces of two solids), one face given by two
-  tags, one tag given twice, a generated tag, a bad value, an unknown solid. `rumi-brep`: `face_bbox` of a box's
-  faces and a cylinder wall against closed form.
+  the refusals: no match (with `at` off every face of the surface, the detail lists the faces on it), two matches
+  (two faces of one plane, two coincident faces of two solids), one face given by two tags, one tag given twice, a
+  generated tag, a bad value, an unknown solid; a kernel failure on a face (a loopless plane face whose box cannot
+  be bounded) keeps its own kind, the tag, solid and face in its detail. `rumi-brep`: `face_bbox` of a box's faces
+  and a cylinder wall against closed form; `set_face_tags` changes only the tags and panics on an index past the
+  faces.
 - Reference (`rumi-mesh-inhouse`, `tests/step_faces.rs`), every fixture with a face map that `rumi-step` reads:
   the triplet's six optical faces by their spheres (`fixtures/step/triplet.py`), the sphere, the slabs, the mirror
   and the disc by their planes, spheres and cylinders (with the map's point beside the surface where it holds
@@ -151,6 +153,22 @@ one `closest_point` per surviving candidate with `at`; milliseconds on the tripl
   form. The triplet's barrel cylinder and end plane and a lens seat (with `solid`) by value against their closed-form
   areas. The Cooke by its map points only: its four mapped optical faces are B-spline, so no surface by value
   names them.
+- Tagged mesh (`rumi-mesh-inhouse`, `tests/tagged_step.rs`): the slabs' mesh with two faces named is the unnamed
+  mesh with those two tags renamed, every `Check::ALL` passing; the run ids (no query is `mesh_step`'s run, the
+  order of the queries is not part of the run, `surfaces.json` only with a query, a bad query refused before the
+  file); the triplet's six optical faces named by their spheres reach the 1 mm mesh with their caps' areas within
+  the chord bound; lens 1 alone promoted by `promote_solids` encloses a volume nearer the closed form than its Tet4
+  mesh; `a_wholly_bonded_face_cannot_carry_a_tag` (the slabs' shared face named: `face match`);
+  `a_tet10_of_two_solids_is_not_implemented`; `a_step_in_inches_matches_in_mm` (the triplet with its length unit
+  declared as the inch, matched at 25.4 times the mm values, and the mm values matching nothing).
+- MCP (`rumi-mcp`): `tests/step_faces.rs`: a `mesh` request with `faces` names the run `mesh_step_with_faces`
+  names for the same typed queries, one without the field (or with an empty list) names `mesh_step`'s; bad values,
+  `faces` with `mesher: gmsh` or with `parts` are `invalid_request` before the STEP is looked up (never
+  `step_not_found`), on `mesh` and nested in `thermal_steady`; a plane no face lies on, a plane two faces lie on, an
+  unknown `solid` and a wholly bonded face are `unknown_face`. `tests/r17_step.rs`: the triplet with `opt:0` to
+  `opt:5` named by value through `thermal_steady` and `structural_static` in-house beside Gmsh at 1.5 mm; every
+  export's six tags and finite fields asserted; `RUMI_STEP_SIZES=1` adds the 1 mm pass by hand and prints R9's band
+  per face, not asserted.
 - Property: the tagged in-house mesh (Tet4) passes every `Check::ALL`; its boundary tags are the given tags and
   the generated tags of the other faces; a mesh with no query equals `mesh_solids`'.
 - Metamorphic: a run with no query has `mesh_step`'s run id; a request through `rumi-mcp` names the run the core

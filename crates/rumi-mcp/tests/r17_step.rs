@@ -2,28 +2,41 @@
 //! meshed in-house with its six optical faces named by their spheres (`faces`), through `thermal_steady` and
 //! `structural_static`, against the Gmsh run of the same file with the same tags from `triplet.faces.json`.
 //!
-//! oracle: property every export of the chain, both meshers and both sizes, carries `opt:0` to `opt:5` with a
+//! oracle: property every export of the chain, both meshers and every size run, carries `opt:0` to `opt:5` with a
 //! finite `T_K` or `u_mm` at each node (spec E3-09 v2: the tags given by value reach the fields)
 //!
-//! R9's band (the in-house value at the fine size within twice its own change under one halving of the Gmsh value
-//! Richardson-extrapolated from two sizes) is measured and printed per face, not asserted: it is not met as
-//! written on four of the twelve scalars (the test's doc comment has the numbers), and nothing was loosened.
+//! By default each mesher runs at 1.5 mm only. `RUMI_STEP_SIZES=1` (mm, comma-separated, as `RUMI_MIRROR_SIZES`
+//! for `rumi-structural`'s `mirror_under_load.rs`) adds sizes by hand: about an hour on a loaded machine for 1 mm,
+//! so the gate does not run it. With a second size, R9's band (the in-house value at the finer size within twice
+//! its own change under one halving of the Gmsh value Richardson-extrapolated from the two sizes) is measured and
+//! printed per face, not asserted: it is not met as written on four of the twelve scalars (the test's doc comment
+//! has the numbers), and nothing was loosened.
 
 use std::path::{Path, PathBuf};
 
 use rumi_mcp::call;
 use serde_json::{Value, json};
 
-/// The two sizes of each mesher, in mm. 1 mm is the size `rumi-mesh-inhouse`'s R6 test meshes the triplet at; its
-/// double does not mesh in-house (2 mm: `invalid_mesh`, "2 interior faces are not locally Delaunay", measured
-/// 2026-12-07), 1.5 mm does (11,034 nodes, 42,830 tets), so the refinement is by `RATIO`, not a halving.
-const SIZES_MM: [f64; 2] = [1.5, 1.0];
-/// The refinement ratio of `SIZES_MM`.
-const RATIO: f64 = 1.5;
+/// The sizes of each mesher, in mm: 1.5 mm, then any `RUMI_STEP_SIZES` adds (comma-separated, by hand: 1 mm, the
+/// size `rumi-mesh-inhouse`'s R6 test meshes the triplet at, makes the test about an hour on a loaded machine, so
+/// the gate does not run it). 1.5 mm is the coarsest that meshes in-house: 2 mm does not (`invalid_mesh`, "2
+/// interior faces are not locally Delaunay", measured 2026-12-07), 1.5 mm does (11,034 nodes, 42,830 tets), so the
+/// size study refines by the ratio of the first two sizes (1.5 with `RUMI_STEP_SIZES=1`), not by a halving.
+fn sizes_mm() -> Vec<f64> {
+    let mut sizes = vec![1.5];
+    if let Ok(more) = std::env::var("RUMI_STEP_SIZES") {
+        sizes.extend(more.split(',').map(|s| {
+            s.trim()
+                .parse::<f64>()
+                .expect("RUMI_STEP_SIZES: mm, comma-separated")
+        }));
+    }
+    sizes
+}
 /// The order of the Richardson extrapolation of the Gmsh Tet4 value: 2, the order of a Tet4 field's nodal error
 /// in a smooth solution (as `r17_mirror.rs`'s choice, made before the run). The same order scales the in-house
-/// change under `RATIO` to the change under a halving: with error `C h^p`, a halving from `2 h` changes the value
-/// by `C h^p (2^p - 1)`, a refinement from `RATIO h` by `C h^p (RATIO^p - 1)`.
+/// change under the refinement ratio `r` to the change under a halving: with error `C h^p`, a halving from `2 h`
+/// changes the value by `C h^p (2^p - 1)`, a refinement from `r h` by `C h^p (r^p - 1)`.
 const RICHARDSON_ORDER: i32 = 2;
 /// R9's band: the factor on the run's own change under one halving.
 const BAND_FACTOR: f64 = 2.0;
@@ -145,12 +158,16 @@ fn apex(faces: &Value, tag: &str, field: &str) -> (f64, usize) {
 /// the in-house mesher refuses the triplet at 2 mm. Whether R9's band should take the reference's own change as a
 /// floor, as on `r17_mirror.rs`'s free gradient, is the user's to decide.
 ///
+/// R9's band was measured with `RUMI_STEP_SIZES=1`; the default run (1.5 mm only) asserts the tags and prints no
+/// band.
+///
 /// Given `triplet.step` copied without its face map, meshed in-house (Tet4) with `opt:0` to `opt:5` given by their
 /// spheres, and the fixture itself meshed by Gmsh (Tet4) with the same tags from `triplet.faces.json`, each at 1.5 mm
-/// and 1 mm; when each runs the barrel held at 300 K and 310 K at its ends through `thermal_steady`, then
-/// `structural_static` free expansion from 300 K; then every export carries `opt:0` to `opt:5` with a finite `T_K`
-/// (thermal) or `u_mm` (structural) at each of its nodes; and per face the apex temperature and apex `u_z` of each
-/// run, Gmsh's extrapolated value and R9's band are printed.
+/// (and at each `RUMI_STEP_SIZES` size); when each runs the barrel held at 300 K and 310 K at its ends through
+/// `thermal_steady`, then `structural_static` free expansion from 300 K; then every export carries `opt:0` to
+/// `opt:5` with a finite `T_K` (thermal) or `u_mm` (structural) at each of its nodes; and, given a second size, per
+/// face the apex temperature and apex `u_z` of each run at the first two sizes, Gmsh's extrapolated value and R9's
+/// band are printed.
 #[test]
 fn the_tagged_triplet_runs_the_chain_inhouse_beside_gmsh() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("r17_step");
@@ -161,8 +178,12 @@ fn the_tagged_triplet_runs_the_chain_inhouse_beside_gmsh() {
     std::fs::copy(&fixture, &copy).expect("copy");
     let inhouse = |h: f64| json!({"step_path": copy, "size_mm": h, "mesher": "inhouse", "faces": optical_faces()});
     let gmsh = |h: f64| json!({"step_path": fixture, "size_mm": h});
-    let i = SIZES_MM.map(|h| run_chain(&inhouse(h), &runs));
-    let g = SIZES_MM.map(|h| run_chain(&gmsh(h), &runs));
+    let sizes = sizes_mm();
+    let i: Vec<_> = sizes
+        .iter()
+        .map(|&h| run_chain(&inhouse(h), &runs))
+        .collect();
+    let g: Vec<_> = sizes.iter().map(|&h| run_chain(&gmsh(h), &runs)).collect();
     for (name, runs) in [("in-house", &i), ("Gmsh", &g)] {
         for (s, (thermal, structural)) in runs.iter().enumerate() {
             for tag in (0..6).map(|k| format!("opt:{k}")) {
@@ -170,8 +191,8 @@ fn the_tagged_triplet_runs_the_chain_inhouse_beside_gmsh() {
                     let face = &faces[&tag];
                     let n = face["nodes"].as_array().map_or(0, Vec::len);
                     let values = face[field].as_array().map_or(&[][..], Vec::as_slice);
-                    assert!(n > 0, "{name} {} mm: no {tag}", SIZES_MM[s]);
-                    assert_eq!(values.len(), n, "{name} {} mm {tag}: {field}", SIZES_MM[s]);
+                    assert!(n > 0, "{name} {} mm: no {tag}", sizes[s]);
+                    assert_eq!(values.len(), n, "{name} {} mm {tag}: {field}", sizes[s]);
                     let finite = |v: &Value| match v.as_array() {
                         Some(u) => u.iter().all(|c| c.as_f64().is_some_and(f64::is_finite)),
                         None => v.as_f64().is_some_and(f64::is_finite),
@@ -179,16 +200,20 @@ fn the_tagged_triplet_runs_the_chain_inhouse_beside_gmsh() {
                     assert!(
                         values.iter().all(finite),
                         "{name} {} mm {tag}: a {field} that is not finite",
-                        SIZES_MM[s]
+                        sizes[s]
                     );
                 }
             }
         }
     }
+    if sizes.len() < 2 {
+        return;
+    }
+    let ratio = sizes[0] / sizes[1];
     let mut outside = 0;
     for tag in (0..6).map(|k| format!("opt:{k}")) {
         for (field, unit, which) in [("T_K", "K", 0), ("u_mm", "mm", 1)] {
-            let pick = |runs: &[(Value, Value); 2], s: usize| {
+            let pick = |runs: &[(Value, Value)], s: usize| {
                 let faces = if which == 0 { &runs[s].0 } else { &runs[s].1 };
                 apex(faces, &tag, field)
             };
@@ -196,9 +221,9 @@ fn the_tagged_triplet_runs_the_chain_inhouse_beside_gmsh() {
             let (ifine, inf) = pick(&i, 1);
             let (gc, gnc) = pick(&g, 0);
             let (gfine, gnf) = pick(&g, 1);
-            let extrapolated = gfine + (gfine - gc) / (RATIO.powi(RICHARDSON_ORDER) - 1.0);
+            let extrapolated = gfine + (gfine - gc) / (ratio.powi(RICHARDSON_ORDER) - 1.0);
             let change = (ifine - ic).abs() * (2.0_f64.powi(RICHARDSON_ORDER) - 1.0)
-                / (RATIO.powi(RICHARDSON_ORDER) - 1.0);
+                / (ratio.powi(RICHARDSON_ORDER) - 1.0);
             let off = (ifine - extrapolated).abs();
             println!(
                 "{tag} {field}: in-house {ic:.9e} ({inc} nodes) {ifine:.9e} ({inf}) {unit}, change scaled to a halving {change:.3e}; \
