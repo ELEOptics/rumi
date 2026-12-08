@@ -191,11 +191,13 @@ fn points(
 ) -> Result<Vec<Vec<Point>>, Error> {
     let n = xyz.len();
     let count = pairs.a_side.len();
-    if pairs.b_side.len() != count
-        || (quadratic && (pairs.a_mids.len() != count || pairs.b_mids.len() != count))
-    {
+    // The first list parallel to `a_side` whose length differs: b's corners, then on Tet10 the mid-edge
+    // nodes of a and of b.
+    let lists = [&pairs.b_side, &pairs.a_mids, &pairs.b_mids];
+    let parallel = if quadratic { &lists[..] } else { &lists[..1] };
+    if let Some(list) = parallel.iter().find(|l| l.len() != count) {
         return Err(Error::SourceLength {
-            len: pairs.b_side.len().min(pairs.a_mids.len()),
+            len: list.len(),
             nodes: count,
         });
     }
@@ -403,6 +405,8 @@ mod tests {
     //! oracle: closed-form a pair's matrices do not depend on which way its triangle is listed: the normal's
     //! side comes from a's owning tet (`outward_sign`), so a pair listed reversed (corners and mid-edge
     //! nodes) gives the same joint and bond matrices, node for node, its sign `-1` against `+1`.
+    //! oracle: spec ADR-0067: pairs whose lists are not parallel are `SourceLength` naming the length of the
+    //! first list (b's corners, a's mid-edge nodes, b's mid-edge nodes) that does not match `a_side`'s.
 
     use std::collections::BTreeMap;
 
@@ -583,5 +587,31 @@ mod tests {
     #[test]
     fn a_reversed_pair_gives_the_same_layer_tet10() {
         reversed_pair_gives_the_same_layer(true);
+    }
+
+    #[test]
+    fn lists_not_parallel_name_the_first_that_differs() {
+        let length = |mesh: &VolumeMesh, pairs: &Interface, quadratic: bool| match points(
+            mesh,
+            &nodes_m(mesh),
+            pairs,
+            quadratic,
+        ) {
+            Err(Error::SourceLength { len, nodes }) => (len, nodes),
+            Err(e) => panic!("want SourceLength, got {e}"),
+            Ok(_) => panic!("want SourceLength, got points"),
+        };
+        // Tet4: two pairs on a's side, one on b's.
+        let (mesh, mut pairs) =
+            rumi_mesh::split_interface(&two_tets(false), "a", "b").expect("split");
+        pairs.a_side.push(pairs.a_side[0]);
+        assert_eq!(length(&mesh, &pairs, false), (1, 2));
+        // Tet10: corners and a's mid-edge nodes for two pairs, b's mid-edge nodes for one.
+        let (mesh, mut pairs) =
+            rumi_mesh::split_interface(&two_tets(true), "a", "b").expect("split");
+        pairs.a_side.push(pairs.a_side[0]);
+        pairs.b_side.push(pairs.b_side[0]);
+        pairs.a_mids.push(pairs.a_mids[0]);
+        assert_eq!(length(&mesh, &pairs, true), (1, 2));
     }
 }
