@@ -16,7 +16,7 @@ use rumi_brep::{
     BrepBuilder, BrepChecker, EdgeId, FaceId, LoopId, LoopKind, SurfaceId, TrimId, TrimInput,
     VertexId,
 };
-use rumi_core::tolerance::BREP_DEFAULT;
+use rumi_core::tolerance::{BREP_DEFAULT, MATERIAL_TENSOR};
 use rumi_core::units::{Length, Param, Point2, Point3, Ratio, Vector3};
 use rumi_nurbs::{Curve2D, Curve3D, Frame, Surface};
 
@@ -86,27 +86,29 @@ pub(crate) struct Axes {
 }
 
 impl Axes {
-    /// `z` normalised, `x` made perpendicular to it and normalised, `y = z x x`; `None` for a zero, parallel or
-    /// non-finite axis.
-    pub(crate) fn new(frame: &Frame) -> Option<Self> {
+    /// The frame's origin and axes as given, `y = z x x`. Refused, never repaired: an error (what is wrong)
+    /// for a value that is not finite, or axes that are not unit and orthogonal within `MATERIAL_TENSOR` (each
+    /// dot product of two axes within it of 0, of an axis with itself within it of 1: the bound
+    /// `rumi-core::tolerance` gives a triad of unit axes, here the part's as a material frame's).
+    pub(crate) fn new(frame: &Frame) -> Result<Self, String> {
         let arr = |v: Vector3| [v.x.value(), v.y.value(), v.z.value()];
-        let unit = |a: V| {
-            let n = dot(a, a).sqrt();
-            (n.is_finite() && n > 0.0).then(|| [a[0] / n, a[1] / n, a[2] / n])
-        };
         let o = [
             frame.origin.x.value(),
             frame.origin.y.value(),
             frame.origin.z.value(),
         ];
-        if !o.iter().all(|c| c.is_finite()) {
-            return None;
+        let (x, z) = (arr(frame.x_axis), arr(frame.z_axis));
+        if !o.iter().chain(&x).chain(&z).all(|c| c.is_finite()) {
+            return Err("frame: the origin or an axis is not finite".to_string());
         }
-        let z = unit(arr(frame.z_axis))?;
-        let x0 = unit(arr(frame.x_axis))?;
-        let d = dot(x0, z);
-        let x = unit([x0[0] - d * z[0], x0[1] - d * z[1], x0[2] - d * z[2]])?;
-        Some(Self {
+        let tol = MATERIAL_TENSOR.ratio().value();
+        let (xx, zz, xz) = (dot(x, x), dot(z, z), dot(x, z));
+        if (xx - 1.0).abs() > tol || (zz - 1.0).abs() > tol || xz.abs() > tol {
+            return Err(format!(
+                "frame: x_axis and z_axis must be unit and orthogonal (x.x = {xx}, z.z = {zz}, x.z = {xz}; each within {tol} of 1, 1 and 0); a frame is refused, never normalised"
+            ));
+        }
+        Ok(Self {
             o,
             x,
             y: cross(z, x),

@@ -114,7 +114,7 @@ struct FrameDto {
     /// The part's origin, in mm (default the global origin).
     #[serde(default)]
     origin_mm: [f64; 3],
-    /// The part's axis, a unit vector (default `+z`).
+    /// The part's axis, a unit vector (default `+z`); with `x_axis`, unit and orthogonal within 1e-9 (`rumi-core::tolerance::MATERIAL_TENSOR`), else `invalid_request`: never normalised.
     #[serde(default = "axis_z")]
     axis: [f64; 3],
     /// The direction angles are measured from, a unit vector normal to `axis` (default `+x`).

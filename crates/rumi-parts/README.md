@@ -17,7 +17,8 @@ uses `rumi-validate` in its tests only.
   each parameter struct has the same `build`.
 - `Part { name, brep }`: one solid, every face tagged. `solid()`, `face_ids()`, `tags()`, `face(tag)`.
 - `Frame` (`rumi_nurbs::Frame`, re-exported) places a part: it is a solid of revolution about the frame's
-  `z`, from the frame's origin towards `+z`. `axis_frame()` is the global frame.
+  `z`, from the frame's origin towards `+z`. `x_axis` and `z_axis` must be unit and orthogonal within
+  `MATERIAL_TENSOR` (1e-9 on each dot product); otherwise `PartError::Parameter`, never normalised. `axis_frame()` is the global frame.
 - `Profile::{Flat, Sphere { radius }}`: a disc's front or a cap face. The radius is signed: positive when the centre of
   curvature is on the `+z` side of the face's vertex.
 - `PartError::{Parameter { part, detail }, NotImplemented { what }, Build { part, detail }}`; `From<PartError>

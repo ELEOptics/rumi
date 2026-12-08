@@ -430,28 +430,40 @@ fn a_spacer_and_a_retainer_are_rings() {
     }
 }
 
-/// Given the triplet's lens 1 in a frame moved off the origin and tilted; when built; then its volume and
-/// face areas are those of the same lens on the axis.
-#[test]
-fn a_placed_part_keeps_its_volume_and_areas() {
-    let mut lens = triplet_lens1();
-    lens.frame = Frame {
+fn vector(v: [f64; 3]) -> Vector3 {
+    Vector3 {
+        x: mm(v[0]),
+        y: mm(v[1]),
+        z: mm(v[2]),
+    }
+}
+
+/// A frame moved off the origin and tilted: `z` along (0.3, -0.4, 1), `x` the unit part of (1, 2, 0.5) normal
+/// to it, each normalised here in `f64`.
+fn tilted_frame() -> Frame {
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let unit = |a: [f64; 3]| a.map(|c| c / dot(a, a).sqrt());
+    let z = unit([0.3, -0.4, 1.0]);
+    let x0 = [1.0, 2.0, 0.5];
+    let d = dot(x0, z);
+    let x = unit([x0[0] - d * z[0], x0[1] - d * z[1], x0[2] - d * z[2]]);
+    Frame {
         origin: Point3 {
             x: mm(3.0),
             y: mm(-7.0),
             z: mm(11.0),
         },
-        x_axis: Vector3 {
-            x: mm(1.0),
-            y: mm(2.0),
-            z: mm(0.5),
-        },
-        z_axis: Vector3 {
-            x: mm(0.3),
-            y: mm(-0.4),
-            z: mm(1.0),
-        },
-    };
+        x_axis: vector(x),
+        z_axis: vector(z),
+    }
+}
+
+/// Given the triplet's lens 1 in a frame moved off the origin and tilted; when built; then its volume and
+/// face areas are those of the same lens on the axis.
+#[test]
+fn a_placed_part_keeps_its_volume_and_areas() {
+    let mut lens = triplet_lens1();
+    lens.frame = tilted_frame();
     let part = lens.build(BrepChecks).unwrap();
     let (rim, ct, rf, af, rb) = (12.43, 4.37, 60.0, 11.0, 40.0);
     let (hf, hb) = (cap_height(rf, af), cap_height(rb, rim));
@@ -647,4 +659,40 @@ fn a_tag_that_repeats_within_a_part_is_refused() {
     let mut c = triplet_lens1();
     c.back_tag = Some("brep:3".into());
     refused(c.build(BrepChecks), "brep:3");
+}
+
+/// Given a frame whose `z` is not a unit vector, whose `x` is not, whose `x` is not normal to `z`, or whose axis
+/// is not finite; when a part is built in it; then `PartError::Parameter` naming the frame: a frame is refused,
+/// never normalised or made orthogonal. A frame normalised in `f64` (off by round-off) is built.
+/// oracle: spec E4-18 (Inputs: `x_axis`, `z_axis` unit and orthogonal; Errors: refused, never repaired)
+#[test]
+fn a_frame_that_is_not_orthonormal_is_refused() {
+    let built = |frame: Frame| {
+        let mut part = triplet_lens1();
+        part.frame = frame;
+        part.build(BrepChecks)
+    };
+    let refused = |frame: Frame, what: &str| match built(frame) {
+        Err(PartError::Parameter { detail, .. }) => {
+            assert!(detail.contains("frame"), "{what}: {detail}")
+        }
+        other => panic!(
+            "{what}: expected a frame error, got {:?}",
+            other.map(|p| p.name)
+        ),
+    };
+    let mut f = axis_frame();
+    f.z_axis = vector([0.0, 0.0, 2.0]);
+    refused(f, "z of length 2");
+    let mut f = axis_frame();
+    f.x_axis = vector([0.5, 0.0, 0.0]);
+    refused(f, "x of length 1/2");
+    let mut f = axis_frame();
+    f.x_axis = vector([0.6, 0.0, 0.8]);
+    refused(f, "x at 37 degrees from z");
+    let mut f = axis_frame();
+    f.z_axis = vector([0.0, 0.0, f64::NAN]);
+    refused(f, "z not finite");
+    // A frame normalised in `f64`, off by round-off, is built.
+    built(tilted_frame()).expect("a frame normalised in f64 builds");
 }

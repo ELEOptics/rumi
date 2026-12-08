@@ -331,9 +331,7 @@ impl<'a> Checked<'a> {
     }
 
     fn axes(&self, frame: &Frame) -> Result<Axes, PartError> {
-        Axes::new(frame).ok_or_else(|| {
-            self.bad("frame: an axis is zero or not finite, or x is parallel to z".to_string())
-        })
+        Axes::new(frame).map_err(|detail| self.bad(detail))
     }
 
     /// The height, above its vertex, at which a sphere of signed `radius` meets the circle of radius `a`:

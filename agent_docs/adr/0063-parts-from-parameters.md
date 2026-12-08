@@ -49,7 +49,9 @@ and an imported one are the same kind of `Brep` to the mesher and the mass integ
 **Parameters are typed** (`Length`, `Angle`, `Frame`; a disc's front and a cap face are `Profile::Flat` or
 `Profile::Sphere { radius }`, the radius signed: positive when the centre of curvature is on the `+z` side of
 the face's vertex). Parameters are refused, never repaired: a value no part can have is
-`PartError::Parameter`, naming the part and the parameter.
+`PartError::Parameter`, naming the part and the parameter. A frame whose axes are not unit and orthogonal within `MATERIAL_TENSOR`
+(1e-9 on each dot product, the bound a material frame's triad meets) is refused, not normalised: a caller's
+frame off by more than round-off is a frame the caller did not mean.
 
 | Part | Parameters | Faces |
 | -- | -- | -- |

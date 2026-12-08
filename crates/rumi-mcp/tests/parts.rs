@@ -293,3 +293,23 @@ fn no_request_name_is_an_optics_word() {
         }
     }
 }
+
+/// Given a spacer whose frame's `axis` is (0, 0, 2), and one whose `x_axis` is not normal to `axis`; when `call`
+/// runs each; then `invalid_request` naming the frame (refused, not normalised), and no runs root is made.
+/// oracle: spec E4-18 (Errors: a frame that is not orthonormal is refused, never repaired)
+#[test]
+fn a_frame_that_is_not_orthonormal_is_invalid_request() {
+    let root = runs("a_frame_that_is_not_orthonormal_is_invalid_request");
+    for frame in [
+        serde_json::json!({"axis": [0.0, 0.0, 2.0]}),
+        serde_json::json!({"axis": [0.0, 0.0, 1.0], "x_axis": [0.6, 0.0, 0.8]}),
+    ] {
+        let mut part = spacer();
+        part["frame"] = frame.clone();
+        let request = serde_json::json!({"parts": [part], "size_mm": 1.0, "mesher": "inhouse"});
+        let e = call("mesh", &request.to_string(), &root).expect_err("the frame is refused");
+        assert_eq!(e.kind, "invalid_request", "{frame}: {}", e.detail);
+        assert!(e.detail.contains("frame"), "{frame}: {}", e.detail);
+    }
+    assert!(!root.exists(), "a refused request made {}", root.display());
+}

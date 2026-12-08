@@ -68,7 +68,8 @@ runs and hashes as before.
 - `parts`: array of parts built from parameters, `mesher: inhouse` only (`invalid_request` with `gmsh`). Each is
   an object with `kind` (`disc`, `capped_disc`, `barrel`, `spacer`, `retainer`), `name` (the region and the
   prefix of the part's datum faces) and an optional `frame` (`origin_mm`, `axis`, `x_axis`; default the global
-  frame, the part's axis along `+z`):
+  frame, the part's axis along `+z`; `axis` and `x_axis` unit and orthogonal within `MATERIAL_TENSOR`, 1e-9,
+  else `invalid_request`, never normalised):
   - `disc`: `radius_mm`, `thickness_mm`, optional `front_curvature_radius_mm` (absent or null: flat), optional
     `front_tag` (absent: `<name>:front`), `pads` (`radial_mm`, `azimuth_rad`, `radius_mm` each; default none).
   - `capped_disc`: `radius_mm`, `thickness_mm` (on the axis), optional `front` and `back` (each
