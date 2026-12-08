@@ -1,0 +1,172 @@
+# Plan #3052: MPC spike
+
+Status: draft
+Branch: `plan/3052-mpc-spike` PR: draft, opened at publish Depends on: none (plan #2980, row AP, merged) Roadmap: `agent_docs/roadmap.md`, row AR
+Course check: M1 — M1 is the first time an eliminated multi-point constraint meets rumi's assembly and CalculiX, on the simplest tie. Switch signal: on the tied two-block bar the prototype differs from CalculiX's `*EQUATION` run on the same constraint rows by more than `XCHECK_U_REL` (displacement, relative L2) or `XCHECK_T` (temperature) in any of M1's runs, or misses the uniform-strain or linear-temperature closed form by more than 1e-9 relative, or the pinned `ccx` refuses `*EQUATION`
+
+## Problem
+
+R9 (hex lenses tied to a tet barrel) and R10 (bolt pretension) both need multi-point constraints, and rumi has none:
+ADR-0019 eliminates single components only and rejected Lagrange multipliers (K indefinite, faer's Cholesky lost) and
+penalties. The user's `one MPC row serves both` (2026-12-05) proposes linear MPCs by master-slave elimination. Row AU
+(the solver code) waits on an ADR the user decides, and that ADR needs numbers: does elimination reproduce CalculiX on
+a tie and on a pretension section, which of CalculiX's cards the pinned 2.23 takes, and how far CalculiX's own
+hex-to-tet tie sits from an all-Tet10 answer.
+
+## Ground truth (2026-12-08, `1860c35`, MacMini2)
+
+| Where | Today | So the spike |
+| -- | -- | -- |
+| `rumi_fem::solve_elastic_with` (`crates/rumi-fem/src/elastic.rs:271`) | `fixed` prescribes `(node, axis, u)`; one `eq` map numbers the free dofs; one scatter writes each element's lower triangle into triplets and moves fixed columns to the right-hand side; `sp_cholesky` | eliminates a slave dof in that same scatter: a slave row and column become its master combination (`K_r = TᵀKT`, `f_r = Tᵀ(f − K u₀)`), so K stays SPD and the solver is unchanged |
+| `rumi_fem::solve_conduction_with` (`crates/rumi-fem/src/assemble.rs:70`) | scalar dof, `fixed: &BTreeMap<usize, Temperature>`, film faces | the same elimination on one dof per node |
+| Hex8, Wedge6 (`crates/rumi-fem/src/hex8.rs`, `wedge6.rs`; ADR-0058, ADR-0059) | merged with plan #2980 (row AP, done 2026-12-08); `Hex8::Incompatible` beside the default `Full` | the hex-tet case runs in CalculiX alone, as the row says; rumi's own hex-tet tie is AU's and AX's |
+| `rumi-ccx` (`crates/rumi-ccx/src/inp.rs`) | `write_model` and `write_step` write nodes, `C3D4`/`C3D10`/`C3D8`/`C3D6` cards, materials, `*BOUNDARY`, `*FILM` (triangle faces only until AX), `*STATIC`, `*NODE PRINT`; no `*EQUATION`, `*TIE`, `*SURFACE` or `*PRE-TENSION SECTION` | the probe appends those cards to the written deck in the scratch copy; `rumi-ccx`'s runner and `job.dat` reader are reused |
+| CalculiX oracle (`agent_docs/oracles/calculix.md`, `tools/oracle-calculix`) | pinned `ccx` 2.23 (`This is Version 2.23` on this Mac); SI in the deck; `*NODE PRINT` at 7 significant digits; `XCHECK_T` 1e-3 K, `XCHECK_U_REL` 1e-5 | the same pin and tolerances; the cards are read in the 2.23 manual (`ccx_2.23.pdf`, documentation only, ADR-0002) and probed on the binary |
+| Gmsh Tet10 (`rumi_mesh_gmsh::mesh_step_spec`, `ElementOrder::Tet10`) | meshes a STEP through the subprocess; `rumi-fem/tests/common::meshes` does it per size | meshes each block of the bars from a scratch box STEP |
+| `agent_docs/knowledge/12-cad-healing.md`, "Tied contact across non-matching faces" | paper only: the node-to-surface tie by elimination keeps K SPD but is not variationally consistent; mortar (Lagrange or dual), penalty; a projection search distance would be a new tolerance | the tie the spike runs is that table's first row; the ADR cites the others as alternatives |
+| AF's and the frozen-boundary spike's harness (`agent_docs/plans/2319-frozen-boundary-spike/run.sh`) | exports a pinned `BASE` with `git archive` into `$TMPDIR`, copies the folder's `*.rs` into a scratch tests directory, applies `<name>.deps`' patches, runs `<name>.cmd` | copied and re-pinned, the `*.rs` going to the scratch `crates/rumi-ccx/tests/` (it already reaches `rumi-fem`, `rumi-ccx` and `rumi-mesh-gmsh`) |
+
+## Outcomes
+
+A spike (`workflow.md`, Work items): no production code, no file under `crates/` changed, no test or
+`rumi-core::tolerance` constant changed. Each probe runs through `<folder>/run.sh <name>` on a scratch export of the
+pinned `BASE`; a re-run compares the printed tables at `BASE`. Records, not assertions: every number below is printed
+and judged in the Verdict.
+
+**The elimination, fixed before the run.** A constraint row is `u_s = Σ c_i u_i + c_g g + b`: a slave dof `u_s`
+(one displacement component, or a temperature) is a linear combination of retained dofs `u_i`, an optional extra
+retained dof `g` (the pretension gap, with its own generalized force) and a constant `b`. The patch eliminates slave
+dofs in the scatter (`u = T u_r + u₀`), so K stays symmetric positive definite and `sp_cholesky` is unchanged. A slave
+that is also fixed, or a slave of two rows, or a slave that is another row's master, is refused naming both rows (AU
+builds and tests that error; the patch only refuses). Slave displacements are recovered from `T` after the solve.
+
+**The tie, fixed before the run.** Node-to-face: each slave node on the interface is projected onto the master side's
+boundary faces; the face containing the projection (planar interface: point in triangle by `orient2d` of
+`rumi-predicates`, the face's own plane) gives the row `u_s = Σ N_i(ξ) u_i` with the face's shape functions (Tet10:
+the 6-node quadratic triangle). The slave side is the finer mesh. Slave nodes are not moved (the interfaces here are
+planar and coincident).
+
+**The pretension section, fixed before the run.** The bar's nodes on the cut plane are duplicated: elements on the
+`+z` side take the copy. Rows: `u_s = u_m + g n` per pair (all three components), `n` the cut's unit normal, `g` one
+extra dof per section carrying the generalized force F (the pretension). Closed form: axial stress `F/A` everywhere
+and `g = −F L / (E A)` with both ends held axially (L the bar length).
+
+**Inputs, fixed before the run.** Steel-like `E` 200 GPa, `ν` 0.3, `k` 50 W/(m·K).
+
+| Case | Mesh | Loads and supports |
+| -- | -- | -- |
+| `tie` | bar 10 x 10 x 100 mm as two blocks 10 x 10 x 50 mm, each meshed alone by Gmsh as Tet10, block A at size `s`, block B at `0.6 s` (non-matching at z = 50), `s` = 5 mm and 2.5 mm | (a) uniform strain: z = 0 held axially, z = 100 moved 0.01 mm axially, 3-2-1 lateral points; (b) linear temperature: 300 K at z = 0, 400 K at z = 100, sides adiabatic; (c) bending: z = 0 clamped, uniform lateral body force 1e6 N/m³ |
+| `pretension` | bar 10 x 10 x 100 mm, one Tet10 Gmsh mesh at 5 mm, cut at z = 50 | z = 0 and z = 100 held axially, 3-2-1 lateral points; F = 1000 N on `g` |
+| `hextet` (CalculiX alone) | bar 10 x 10 x 100 mm: z < 50 a structured hex brick (cells of size `s`), z > 50 a Gmsh Tet10 block at `s`; `s` = 5 and 2.5 mm; tet side slave. All-Tet10 comparison: the whole bar as one Gmsh Tet10 mesh at `s` = 5, 2.5 and 1.25 mm | structural: (c) above, elements `C3D8` (the row's) and `C3D8I` (ADR-0059's incompatible modes, what AX will run) beside; thermal: 400 K at z = 0, `*FILM` 10 W/(m²·K) to 300 K on the tet block's four sides (triangle faces only, `rumi-ccx`'s rule), `DC3D8` and `DC3D10` |
+
+**Judged quantities.** `tie` and `pretension`: relative L2 difference of nodal displacement (temperature: max
+absolute) between the prototype and each CalculiX run, and between the prototype and the closed form where one exists
+((a), (b), `pretension`'s stress and `g`). `tie` (c) and `hextet`: the mean `u_x` of the free end face (structural) and
+the mean temperature of the z = 100 face (thermal). R9's band, as the spike reads it: the finer hex-tet run's value
+differs from the all-Tet10 value Richardson-extrapolated from 2.5 and 1.25 mm (order observed over 5, 2.5 and 1.25 mm,
+printed) by at most twice the hex-tet run's own change between `s` = 5 and 2.5 mm. Judged on `C3D8` as the row says;
+`C3D8I` printed beside.
+
+Oracle: `closed-form` (uniform strain, linear temperature, `F/A` and the gap), `reference` CalculiX 2.23 through the
+subprocess (`*EQUATION` with the prototype's rows, `*TIE`, `*PRE-TENSION SECTION`, the all-Tet10 runs); never the
+patched code.
+
+| ID | Outcome | Acceptance test (given / when / then) | Oracle | Test |
+| -- | -- | -- | -- | -- |
+| O1 | Which cards the pinned `ccx` 2.23 takes is recorded: `*EQUATION` (structural and temperature dof 11), `*TIE` between `C3D10` faces, between a `C3D8` and a `C3D10` face and in `*HEAT TRANSFER` (`DC3D8`/`DC3D10`), `*PRE-TENSION SECTION`; per card the manual section read and what the binary did (ran, or its `*ERROR` line), and whether `*TIE` moves slave nodes | given the copy at `BASE`, when the orchestrator runs `run.sh cards`, then it prints one row per card, and the item's issue carries it | `reference` CalculiX 2.23 binary and manual | manual re-run, M1 acceptance (spike) |
+| O2 | The tied two-block bar is solved by the prototype and by CalculiX: per load (a), (b), (c) and size, the prototype against `*EQUATION` on the same rows and against `*TIE`; (a) and (b) also against the closed form; (c) the end-face mean beside each run's change under the halving | given `mpc.patch`, when the orchestrator runs `run.sh tie`, then it prints that table, and the patched copy's `cargo test -p rumi-fem` passes (the patch changes no merged path) | `closed-form` uniform strain and linear temperature; `reference` CalculiX 2.23 `*EQUATION` and `*TIE` | manual re-run, M1 acceptance |
+| O3 | The pretensioned bar is solved by the prototype and by CalculiX: the prototype's mean axial stress and `g` against `F/A` and `−FL/(EA)`; its displacements against `*EQUATION` with the same rows (`g` a reference node) and against `*PRE-TENSION SECTION` if O1 says the pinned `ccx` takes it | given O2's patch, when the orchestrator runs `run.sh pretension`, then it prints that table | `closed-form` `F/A`, `−FL/(EA)`; `reference` CalculiX 2.23 | manual re-run, M2 acceptance |
+| O4 | CalculiX's own hex-to-tet tie is measured against R9's band (as read above), structural and thermal, `C3D8` judged and `C3D8I` beside | given the copy at `BASE`, when the orchestrator runs `run.sh hextet`, then it prints per field and size the hex-tet value, the all-Tet10 values, the observed order, the extrapolated value, the band and `inside` or `outside` | `reference` CalculiX 2.23 (all-`C3D10` Richardson); `metamorphic` R9's halving band | manual re-run, M2 acceptance |
+| O5 | The user decides the ADR: a `proposed` ADR extending ADR-0019 to linear MPCs by elimination, with a Verdict giving O1 to O4's numbers per case, and a knowledge note on tie and pretension idealizations holding the records; one escalation asks accept, revise or Lagrange | given the PR, when the user reads the ADR's Verdict and the escalation, then each number cites an issue comment's table, and `git diff --stat` against the base shows only the plan file and folder, the ADR and its site entries, the knowledge note and its index, and the roadmap | `user` the ADR's verdict | M2 review and the escalation |
+
+## Non-goals
+
+- Any edit under `crates/`, any test or `rumi-core::tolerance` constant changed: a spike. AU builds the elimination.
+- rumi's own hex-to-tet tie (Hex8 master or slave faces): AU and AX; the row measures that tie in CalculiX alone.
+- Curved or gapped interfaces, a projection search distance (a new tolerance), moving slave nodes: AX's lens faces;
+  the spike's interfaces are planar and coincident.
+- Mortar ties (Lagrange or dual), penalty ties, Lagrange multipliers in the solver: alternatives in the ADR, not run.
+- A node constrained twice failing with both names as a tested behaviour: AU's acceptance test; the patch only refuses.
+- The bolted-joint fixture and a pretension tool input: AV.
+- `*EQUATION` and `*TIE` in `rumi-ccx` and the oracle protocol (`agent_docs/oracles/calculix.md`, Core): AU.
+- Wedge6 at the interface, pyramids: R9's kill row asks it if the band fails.
+
+## Existing issues
+
+| Issue | Bucket (absorb / supersede / related) | Where or why |
+| -- | -- | -- |
+| #3034 | related | `calculix.md` cites `C3D6`'s rule from the 2.20 manual; the cards item reads the 2.23 manual but changes no Core protocol |
+| #542 | related | `rumi-ccx`'s module doc attributes card facts to an unread manual; untouched (no `crates/` edit) |
+
+## Constraints and assumptions
+
+- `BASE` is `1860c35` (main, 2026-12-08, after plan #2980's merge); `run.sh` holds it.
+- Kill row AR, AU / R9, R10: after one CR the prototype differs from CalculiX on either case beyond the mesh's own
+  error, or CalculiX's own hex-tet tie is outside R9's band, or the row passes 16 items (sized 6 here); then the user
+  is asked: Lagrange multipliers (a solver change), pyramids at the interface, or continue. "Beyond the mesh's own
+  error": against `*EQUATION` on the same rows, beyond `XCHECK_U_REL`/`XCHECK_T` (the same equations, so only print
+  precision separates them); against `*TIE` or `*PRE-TENSION SECTION`, beyond the run's own change under one halving.
+- Assumption: CalculiX's `*TIE` generates node-to-face equations of the same kind, so on (a) and (b), whose exact
+  solution lies in both constrained spaces, both reproduce the closed form. If not, that is a finding, not a stop.
+- Assumption: `*PRE-TENSION SECTION` in 2.23 needs no duplicated nodes in the deck (CalculiX duplicates them itself).
+  The cards item reads the manual first; if it needs the prototype's mesh, O3 runs it on that.
+- Scratch and run directories live under `$TMPDIR` (#540: a cleanup in `/tmp` was refused).
+- No rumi-side decision here is topological beyond the point-in-triangle of the tie, which goes through `orient2d`
+  (ADR-0007) even in scratch, so AU can lift it.
+- Timebox: one worker session per item.
+
+## Decisions
+
+- ADR-0019 (eliminated components; its consequence "No multi-point constraints" is what the new ADR revisits),
+  ADR-0016 (faer Cholesky, CalculiX oracle), ADR-0002 (manual and binary only), ADR-0007, ADR-0058, ADR-0059, ADR-0011.
+- Writes ADR-0060 `proposed`: linear MPCs by master-slave elimination (the row form above), extending ADR-0019; its
+  Verdict carries the runs. Superseding ADR-0019's consequence is the user's (Decision rights), so it stays
+  `proposed` until the user's answer.
+- Core changes: one new file in `agent_docs/adr/` (ADR-0060). Its `dev_docs/adr/` symlink and `zensical.toml` nav line
+  are not Core.
+
+## Milestones
+
+`<folder>` is `agent_docs/plans/3052-mpc-spike/`. `run.sh <name>` is plan #2319's harness re-pinned (Ground truth). A
+probe's `.cmd` and `.deps` files and its README row ride with the item that adds it. Acceptance tests are manual
+re-runs, as in the earlier spikes (a spike is the TDD exemption).
+
+### M1: Cards and the tied two-block bar GitHub: `P3052 M1: Cards and the tied bar`
+
+Demo: `run.sh cards` and `run.sh tie` print O1's card table and O2's tie table at `BASE`. Proves: O1, O2
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| # | Harness and cards: `run.sh` (plan #2319's, re-pinned to `BASE`, `*.rs` into the scratch `crates/rumi-ccx/tests/`), `README.md`; the 2.23 manual's sections on `*EQUATION`, `*TIE`, `*SURFACE`, `*PRE-TENSION SECTION`, `C3D8I` read; one minimal deck per card in `cards/`, run on the pinned `ccx`; `run.sh cards` prints O1's table | the harness copied because its export, `.deps` and `.cmd` conventions already isolate the scratch from the tree; considered a fresh script, which re-solves the pinned export; the cards probed before any prototype because a refused card changes O3's and O4's runs; considered learning each card inside its case, which finds a refusal after the prototype is built | `<folder>/run.sh`, `<folder>/README.md`, `<folder>/cards/` (+ `cards.cmd`) | `run.sh cards` prints one row per card; stop: `ccx` refuses `*EQUATION` (the course check's switch signal) | |
+| # | The elimination: `mpc.patch` adds, beside the merged solves in the scratch `rumi-fem`, `solve_elastic_mpc` and `solve_conduction_mpc` taking constraint rows and extra retained dofs (the form above; added lines only); a probe check: two nodes tied by one row reproduce a hand-solved two-spring system | in the one scatter (slave rows and columns mapped through `T`) because it keeps K SPD and the Cholesky as ADR-0019 needs; considered forming `TᵀKT` as sparse products after assembly, which builds the full K first and doubles the peak | `<folder>/mpc.patch`, `<folder>/ar_probe.rs` | the two-spring check prints its error against the hand solution; `cargo test -p rumi-fem` passes on the patched copy; stop: the patch must delete a merged line | 1 |
+| # | The tied two-block bar: `blocks.py` writes the box STEPs; the probe meshes both blocks (Tet10, Gmsh), builds the node-to-face rows (finer side slave, `orient2d` point in triangle), solves (a), (b), (c) at both sizes, writes each CalculiX deck once with `*EQUATION` (the same rows) and once with `*TIE`, and `run.sh tie` prints O2's table | `*EQUATION` with the prototype's own rows because it separates the solve from the projection (same equations, so only print precision differs); considered `*TIE` alone, where a difference cannot say whether the elimination or the projection is off | `<folder>/ar_probe.rs`, `<folder>/blocks.py` (+ `tie.cmd`, `tie.deps`) | `run.sh tie` prints every row of O2; stop: any (a) or (b) closed-form miss above 1e-9 relative (switch signal) | 2 |
+
+### M2: Pretension, the hex-tet tie and the Verdict GitHub: `P3052 M2: Pretension, hex-tet and the Verdict`
+
+Demo: `run.sh pretension` and `run.sh hextet` print O3's and O4's tables; ADR-0060's Verdict, the knowledge note and
+the escalation. Proves: O3, O4, O5
+
+| Issue | Work item | Approach | Files | Test | After |
+| -- | -- | -- | -- | -- | -- |
+| # | The pretensioned bar: the probe meshes the bar, duplicates the cut plane's nodes, builds the section rows with the extra dof `g`, solves with F on `g`, and runs CalculiX with `*EQUATION` (`g` a reference node's dof) and with `*PRE-TENSION SECTION` as O1 found it; `run.sh pretension` prints O3's table | the gap as an extra retained dof because the force then enters as its generalized load and K stays SPD (the ADR's form); considered prescribing `g` as a displacement, which needs F's stiffness to set and is not how a bolt is specified | `<folder>/ar_probe.rs` (+ `pretension.cmd`, `pretension.deps`) | `run.sh pretension` prints O3's rows; stop: stress or `g` misses its closed form by more than 1e-9 relative | 3 |
+| # | The hex-tet tie in CalculiX alone: the probe builds the hex brick and the Tet10 block (the tet side slave), writes `*TIE` decks for `C3D8`, `C3D8I` and the thermal `DC3D8`/`DC3D10` at both sizes, and the all-Tet10 bar at three sizes; `run.sh hextet` prints O4's table | CalculiX alone as the row says (review 2026-12-05 finding 9), the band on `C3D8` with `C3D8I` beside because AX will run `Hex8::Incompatible` (ADR-0059) and a locking miss reads apart from a tie miss; considered `C3D8` alone, which cannot tell the two apart | `<folder>/ar_probe.rs` (+ `hextet.cmd`) | `run.sh hextet` prints each row with `inside` or `outside`; stop: any all-Tet10 observed order outside [1, 4] (a non-asymptotic band, named in the record) | 3 |
+| # | The Verdict: `agent_docs/knowledge/15-mpc-ties-and-pretension.md` (date, machine, `BASE`, ccx version, commands; O1 to O4's tables; the idealizations: node-to-face tie, mortar, penalty, the pretension section; what stays unrun) and its README row; ADR-0060 `proposed` (Context, Decision as fixed above, Alternatives, Consequences for AU and AV, Verdict from the tables) with its `dev_docs/adr/` symlink and `zensical.toml` nav line; one escalation: accept, revise, or Lagrange | the ADR written once, after the runs, because its Decision is fixed in this plan and its Verdict needs the numbers; considered drafting it in M1 and editing it after, two edits of one proposed file | `agent_docs/adr/0060-linear-mpcs-by-elimination.md`, `agent_docs/knowledge/15-mpc-ties-and-pretension.md` (+ `agent_docs/knowledge/README.md`, `dev_docs/adr/`, `zensical.toml`) | full `scripts/check.sh` green (the site build); every number cites an issue comment | 4, 5 |
+
+## Risks and spikes
+
+| Risk | Impact | Spike or mitigation |
+| -- | -- | -- |
+| The pinned `ccx` refuses a card (`*PRE-TENSION SECTION`, `*TIE` in heat transfer, `C3D8` to `C3D10`) | a case has no CalculiX column | O1 runs first; a refused card falls back to `*EQUATION` with the prototype's rows, and the Verdict says which |
+| `*TIE` moves slave nodes or picks the master side itself | `*TIE` and the prototype solve different problems | O1 records it; the `*EQUATION` column is the like-for-like comparison |
+| `C3D8` locks in (c) and puts the hex-tet run outside the band for a reason that is not the tie | the kill row fires on locking | `C3D8I` printed beside; the Verdict names the cause; the user answers the kill row |
+| Two sizes do not reach the asymptotic range for Richardson | the band is meaningless | the observed order over three all-Tet10 sizes is printed; outside [1, 4] stops the item |
+| Gmsh's blocks share no node at z = 50 by design, but a slave node may project outside every master face by round-off at the block edges | a row is missing | the probe prints unprojected slave nodes; any is a finding, fixed in the probe with `orient2d` on the edge, never a distance tolerance |
+
+## Change log
+
+One bullet per entry (bare lines render as one paragraph).
+
+- 2026-12-08 headless: rumi's own hex-to-tet tie stays out (AU's and AX's), though row AP has merged; the hex-tet case runs in CalculiX alone, as the row's exit says (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
+- 2026-12-08 headless: the hex-tet band is judged on `C3D8` as the row says, with `C3D8I` printed beside, so a locking miss reads apart from a tie miss (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
+- 2026-12-08 headless: ADR-0060 is written once, in M2, after the runs; the elimination, tie and pretension forms are fixed in this plan before the runs (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
+- 2026-12-08 headless: the plan critic (step 4, `claude-fable-5-2`) refused with a usage limit resetting 15:00 (America/Phoenix); the draft is published uncritiqued and not approved, and the stop is escalated.
