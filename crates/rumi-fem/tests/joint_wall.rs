@@ -10,7 +10,7 @@
 
 mod tolerances;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use rumi_core::{Conductivity, HeatGeneration, HeatTransferCoeff, Length, Temperature};
@@ -66,6 +66,18 @@ fn ends(mesh: &VolumeMesh) -> BTreeMap<usize, Temperature> {
     fixed
 }
 
+/// The nodes `region`'s tets use in `mesh`, corners and mid-edge nodes: a node's side of a split interface.
+fn region_nodes(mesh: &VolumeMesh, region: &str) -> BTreeSet<usize> {
+    let mut nodes = BTreeSet::new();
+    for (e, t) in mesh.tets.iter().enumerate() {
+        if mesh.regions[e] == region {
+            nodes.extend(t);
+            nodes.extend(mesh.tet_mids.get(e).into_iter().flatten());
+        }
+    }
+    nodes
+}
+
 fn wall_with_joint(order: ElementOrder) {
     let mesh = two_slab(order);
     let (split, iface) = split_interface(&mesh, "metal", "glass").expect("split");
@@ -87,11 +99,11 @@ fn wall_with_joint(order: ElementOrder) {
     .expect("joined solve");
     let (l1, l2) = (L1_MM / 1000.0, L2_MM / 1000.0);
     let q = (T1 - T0) / (l1 / K1 + 1.0 / h + l2 / K2); // W/m², from glass to metal
-    let first = iface.first;
+    let glass = region_nodes(&split, "glass");
     let mut worst: f64 = 0.0;
     for (n, p) in split.nodes.iter().enumerate() {
         let z = p.z.value() / 1000.0;
-        let on_b = n >= first || z > l1;
+        let on_b = glass.contains(&n);
         let want = if on_b {
             T1 - q * (l1 + l2 - z) / K2
         } else {

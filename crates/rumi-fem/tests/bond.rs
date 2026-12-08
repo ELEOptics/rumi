@@ -14,6 +14,7 @@
 mod blocks;
 mod tolerances;
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use rumi_core::{BodyForce, Cte, Force, Length, Ratio, StiffnessPerArea, Stress, Temperature};
@@ -117,9 +118,22 @@ fn base_held(mesh: &VolumeMesh, all: bool) -> Vec<(usize, Axis, Length)> {
     fixed
 }
 
+/// The nodes `region`'s tets use in `mesh`, corners and mid-edge nodes: a node's side of a split interface.
+fn region_nodes(mesh: &VolumeMesh, region: &str) -> BTreeSet<usize> {
+    let mut nodes = BTreeSet::new();
+    for (e, t) in mesh.tets.iter().enumerate() {
+        if mesh.regions[e] == region {
+            nodes.extend(t);
+            nodes.extend(mesh.tet_mids.get(e).into_iter().flatten());
+        }
+    }
+    nodes
+}
+
 struct Solved {
     mesh: VolumeMesh,
-    first: usize,
+    /// The nodes of `b`'s tets: side b of the split interface.
+    b_nodes: BTreeSet<usize>,
     u: Vec<[Length; 3]>,
     reaction: Vec<[Force; 3]>,
     sigma: Vec<[Stress; 6]>,
@@ -157,10 +171,10 @@ fn solve(
     let reaction =
         reactions_bonded(&mesh, &material, &loads, &extra, &bonds, &u).expect("reactions");
     let sigma = element_stress(&mesh, &material, &loads, &u).expect("stress");
-    let first = iface.first;
+    let b_nodes = region_nodes(&mesh, "b");
     Solved {
         mesh,
-        first,
+        b_nodes,
         u,
         reaction,
         sigma,
@@ -172,7 +186,7 @@ fn check_u(s: &Solved, scale: f64, want: impl Fn(usize, [f64; 3], bool) -> [f64;
     let mut worst: f64 = 0.0;
     for (n, p) in s.mesh.nodes.iter().enumerate() {
         let x = [p.x.m(), p.y.m(), p.z.m()];
-        let on_b = n >= s.first || x[2] > 0.005;
+        let on_b = s.b_nodes.contains(&n);
         let w = want(n, x, on_b);
         for (c, (got, want)) in s.u[n].iter().zip(w).enumerate() {
             let err = (got.m() - want).abs() / scale;
