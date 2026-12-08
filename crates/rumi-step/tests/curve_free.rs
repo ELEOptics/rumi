@@ -498,8 +498,9 @@ fn pole_trims_stay_on_known_rows() {
 /// the file's `.mass.json`. `<stem>#<k>` is the file's `k`th solid. `nist_ftc_07_asme1_rd#0`,
 /// `Cooke Triplet Barrel Demo#3` and `nist_ftc_10_asme1_rb#0` alone were re-measured after the lift removed the old
 /// fitted rim pcurves' fit error (ADR-0047): 1.6045e-6 (#2287), 1.2760e-4 (#2365) and 3.0916e-6 (#2287), rounded up.
-/// `hex_prism#0`, a fixture main added after `746581c`, was measured at main `72bad9fe` (ADR-0052).
-const BASE_RESIDUAL: [(&str, f64); 40] = [
+/// `hex_prism#0`, a fixture main added after `746581c`, was measured at main `72bad9fe` (ADR-0052). `cut_hole#0` and
+/// `cut_hole#1` (plan #2664, #2679) were measured at the commit that added the file.
+const BASE_RESIDUAL: [(&str, f64); 42] = [
     ("Cooke Triplet Barrel Demo#0", 4.199e-3),
     ("Cooke Triplet Barrel Demo#1", 3.615e-3),
     ("Cooke Triplet Barrel Demo#2", 7.974e-14),
@@ -513,6 +514,8 @@ const BASE_RESIDUAL: [(&str, f64); 40] = [
     ("beyond_far#0", 1.667e-4),
     ("boss#0", 1.139e-14),
     ("closure_gap#0", 5.073e-4),
+    ("cut_hole#0", 4.717e-6),
+    ("cut_hole#1", 3.676e-5),
     ("cutters#0", 4.873e-16),
     ("cutters#1", 3.553e-16),
     ("cutters#2", 1.913e-15),

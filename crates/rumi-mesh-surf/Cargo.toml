@@ -12,6 +12,7 @@ rust-version.workspace = true
 rumi-brep = { path = "../rumi-brep" }
 rumi-core = { path = "../rumi-core" }
 rumi-mesh = { path = "../rumi-mesh" }
+rumi-predicates = { path = "../rumi-predicates" }
 rumi-validate = { path = "../rumi-validate" }
 spade = { workspace = true }
 

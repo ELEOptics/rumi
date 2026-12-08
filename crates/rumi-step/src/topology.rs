@@ -11,8 +11,8 @@ use rumi_brep::{
     Brep, BrepBuilder, BrepChecker, EdgeId, HealReport, LoopKind, TrimInput, VertexId, Widened,
 };
 use rumi_core::tolerance::{BAND_SPLIT, COINCIDENT, DistTol, KNOT_ROUND_OFF, POLE_TIE};
-use rumi_core::units::{Length, Param, Point2, Point3, Vector3};
-use rumi_nurbs::{Curve2D, Curve3D, Frame, Surface, circle_arc_3d};
+use rumi_core::units::{Length, Param, Point2, Point3};
+use rumi_nurbs::{Curve2D, Curve3D, Surface};
 use rumi_predicates::{Orientation, orient3d};
 
 use crate::Error;
@@ -84,6 +84,9 @@ pub struct StepSolid {
     pub declared: Option<DistTol>,
     /// The tolerances `build()` widened (`BrepBuilder::widened`), largest `to` first.
     pub widened: Vec<Widened>,
+    /// Per full-turn cylinder face the reader gave no seam edge, the distinct seam edges the file gave there per
+    /// closed direction (`[u, v]`; zero when it gave none): what `SolidSummary::turns` counts (spec E3-06).
+    pub seam_pieces: Vec<(rumi_brep::FaceId, [usize; 2])>,
 }
 
 type Ix<'a> = &'a HashMap<u64, &'a Instance>;
@@ -299,7 +302,7 @@ fn read_with(
                 // Neither route has an edge ceiling (ADR-0041, ADR-0045); `bounded` is the loop-closure limit.
                 let bounded = declared.filter(|u| *u > tolerance).unwrap_or(tolerance);
                 let mut build = |tr: Option<&Placement>, occurrence| -> Result<(), Error> {
-                    let (brep, report, reversed_loops, widened) = match tr {
+                    let (brep, report, reversed_loops, widened, seam_pieces) = match tr {
                         Some(t) if !t.is_identity() => {
                             let moved = place(&file, t);
                             let g = Geometry::indexed(&moved).bound(units);
@@ -316,6 +319,7 @@ fn read_with(
                         reversed_loops,
                         declared,
                         widened,
+                        seam_pieces,
                     });
                     Ok(())
                 };
@@ -736,9 +740,6 @@ fn edge_use_scan(ix: Ix, faces: &[u64]) -> Result<(Vec<u64>, Option<u64>), Error
 /// The key of a face's synthesised seam in `Solid::edges`: no `EDGE_CURVE` has this instance number.
 const SYNTHESISED_SEAM: u64 = u64::MAX;
 
-/// Anchor intervals of the whole sphere's lifted seam (`Curve2D::new_lifted` takes at least 32).
-const LIFT_ANCHORS: usize = 32;
-
 /// The seam of a B-spline band: the iso-line with the closed direction's coordinate `at` (direction `axis`),
 /// from the other coordinate `from` at rim a's vertex to `to` at `end` on rim b, where rim b is `split` when
 /// its vertex is off the line.
@@ -764,7 +765,20 @@ const fn half_key(n: usize, k: usize) -> u64 {
     u64::MAX - 1 - 2 * n as u64 - k as u64
 }
 
+/// Where a cylinder face's period is cut and how its loops are placed there (spec E3-06, "Seam-free analytic faces").
+struct Cut {
+    /// The cut's angle: where the `Outer` rim starts.
+    anchor: f64,
+    /// Each bound's starting `u`: a rim that turns `-1` starts a period on.
+    starts: Vec<f64>,
+    /// The bound that is `Outer`.
+    outer: usize,
+    /// The bound that is the other rim.
+    other: usize,
+}
+
 /// A face bound as the file states it.
+#[derive(Clone)]
 struct Bound {
     declared_outer: bool,
     trims: Vec<RawTrim>,
@@ -860,7 +874,7 @@ enum Run {
     Horizontal,
     /// A seam: constant `u`.
     Vertical,
-    /// Neither: a rim that is not a uniform circle nor a seam, which `synthesised_off_analytic` reports.
+    /// Neither: a rim that is not a uniform circle nor a seam.
     Other,
 }
 
@@ -879,6 +893,9 @@ struct Solid<'a> {
     used_vertices: HashSet<usize>,
     used_edges: HashSet<usize>,
     inner_loops: usize,
+    /// Per cylinder face read with turning loops, the seam edges the file gave it, per closed direction.
+    /// Its length is the seam term of the genus count (spec E3-06): one seam edge per face its closing replaced.
+    seam_pieces: Vec<(rumi_brep::FaceId, [usize; 2])>,
     /// `FACE_BOUND`s whose loops the edge-use repair reverses.
     reversed: HashSet<u64>,
     /// Per closed `EDGE_CURVE` that a seamless periodic face splits (spec E3-06): the point it splits at. Every
@@ -889,6 +906,15 @@ struct Solid<'a> {
     halves: HashMap<u64, [u64; 2]>,
 }
 
+/// What `solid` returns: the brep, the heal report, the reversed loops, the widened tolerances, the seam pieces.
+type SolidParts = (
+    Brep,
+    HealReport,
+    Vec<u64>,
+    Vec<Widened>,
+    Vec<(rumi_brep::FaceId, [usize; 2])>,
+);
+
 fn solid(
     g: &Geometry,
     id: u64,
@@ -896,7 +922,7 @@ fn solid(
     bounded: DistTol,
     heal: Option<DistTol>,
     checker: impl BrepChecker + 'static,
-) -> Result<(Brep, HealReport, Vec<u64>, Vec<Widened>), Error> {
+) -> Result<SolidParts, Error> {
     let ix = g.instances();
     let ps = entity(ix, id, "MANIFOLD_SOLID_BREP")?;
     let shell = Geometry::reference(id, "MANIFOLD_SOLID_BREP", ps, 1)?;
@@ -913,6 +939,7 @@ fn solid(
         used_vertices: HashSet::new(),
         used_edges: HashSet::new(),
         inner_loops: 0,
+        seam_pieces: Vec::new(),
         reversed: HashSet::new(),
         split_at: HashMap::new(),
         halves: HashMap::new(),
@@ -941,7 +968,7 @@ fn solid(
     }
     let (v, e, f, r) = (
         s.used_vertices.len(),
-        s.used_edges.len(),
+        s.used_edges.len() + s.seam_pieces.len(),
         ids.len(),
         s.inner_loops,
     );
@@ -961,7 +988,8 @@ fn solid(
     if heal.is_some() {
         report.widened = widened.clone();
     }
-    Ok((s.b.build()?, report, reversed_loops, widened))
+    let seam_pieces = std::mem::take(&mut s.seam_pieces);
+    Ok((s.b.build()?, report, reversed_loops, widened, seam_pieces))
 }
 
 /// The pre-pass of `read_healed` (spec E3-10, CR #1328): per `VERTEX_POINT` of the shell's faces, the point the
@@ -1202,33 +1230,50 @@ impl Solid<'_> {
                 bounds.push(self.bound(b)?);
             }
         }
-        // A cone face of one single-edge bound that runs about the axis reaches the apex, which the file leaves implicit.
-        if apex.is_none()
-            && matches!(quadric.shape, Shape::Cone(..))
-            && let [Bound { trims, .. }] = bounds.as_slice()
-            && let [rim] = trims.as_slice()
-            && let Some((_, _, curve)) = self.closed_edge(rim.edge)?
-            && self.about_axis(&quadric, &curve)?
-        {
-            let at = quadric.at_apex().frame.origin;
-            apex = Some((self.b.add_vertex_tol(at, self.tol), at));
+        // A cone or sphere face whose one loop turns once about the axis is a cap: its rim and a pole loop.
+        if matches!(quadric.shape, Shape::Cone(..) | Shape::Sphere(_)) {
+            if let Some(face) = self.cap_face(id, sid, &quadric, same_sense, apex, &bounds)? {
+                return Ok(face);
+            }
+            // A `VERTEX_LOOP` apex with no rim to turn about it is no face this reader knows.
+            if apex.is_some() {
+                return Err(Error::Unsupported {
+                    entity: name_of(self.ix, sid)?.to_string(),
+                    id: sid,
+                });
+            }
         }
-        // A sphere face of one single-edge bound that runs about the axis is a cap, whose pole the file leaves implicit.
-        if apex.is_none()
-            && let Shape::Sphere(_) = quadric.shape
-            && let [Bound { trims, .. }] = bounds.as_slice()
-            && let [rim] = trims.as_slice()
-        {
-            apex = self.cap_pole(&quadric, *rim, same_sense)?;
+        // A cylinder face has no seam: its bounds relink into loops and the rims pair (spec E3-06, "Seam-free analytic faces").
+        // A cone whose edges reach the apex and is no cap (a half cone) keeps the rules of a partial face.
+        let mut at_apex = false;
+        if matches!(quadric.shape, Shape::Cone(..)) {
+            let tol = self.tol.length().value();
+            for t in bounds.iter().flat_map(|b| &b.trims) {
+                for p in sample_points(&self.edge(t.edge)?.curve)? {
+                    at_apex |= quadric.lateral(p) <= tol;
+                }
+            }
         }
-        let holes;
-        (bounds, holes) = self.split_holes(&quadric, bounds)?;
-        if let Some(apex) = apex {
-            bounds = vec![self.apex_seam(sid, &quadric, apex, &bounds)?];
-        } else if let Some(bound) = self.synthesise_seam(id, sid, &quadric, &bounds)? {
-            bounds = vec![bound];
+        let cylinder_face = !at_apex
+            && matches!(
+                quadric.shape,
+                Shape::Cylinder(_) | Shape::Cone(..) | Shape::Torus(..)
+            );
+        let mut dropped = 0;
+        if cylinder_face {
+            (bounds, dropped) = self.relink(id, bounds)?;
+            // A torus closed in both directions has only its two seams: nothing left to bound a patch.
+            if bounds.is_empty() && matches!(quadric.shape, Shape::Torus(..)) {
+                return Err(Error::Unsupported {
+                    entity: name_of(self.ix, sid)?.to_string(),
+                    id: sid,
+                });
+            }
+        } else {
+            let holes;
+            (bounds, holes) = self.split_holes(&quadric, bounds)?;
+            bounds.extend(holes);
         }
-        bounds.extend(holes);
         self.expand_splits(&mut bounds)?;
         self.set_tube_cut(&mut quadric, &bounds)?;
         let mut samples = Vec::new();
@@ -1255,6 +1300,7 @@ impl Solid<'_> {
                 }
             }
         }
+        let mut cut: Option<Cut> = None;
         let (surface, urange, vrange) = match quadric.shape {
             Shape::Plane => {
                 // The plane's uv box over every sample of the face's edges.
@@ -1278,40 +1324,49 @@ impl Solid<'_> {
                 };
                 (self.g.face_plane(id, r(0), r(1))?, (0.0, 0.0), (0.0, 0.0))
             }
-            _ => self.periodic_surface(id, sid, &quadric, &bounds, &samples)?,
+            _ => {
+                if cylinder_face {
+                    // The surface only carries the frame the loops are lifted on; the cut comes from the pairing.
+                    let provisional = quadric.patch(sid, (0.0, TAU), (0.0, 1.0))?;
+                    cut = self.pair_rims(
+                        id,
+                        sid,
+                        &quadric,
+                        &provisional,
+                        &mut bounds,
+                        !same_sense,
+                        dropped > 0,
+                    )?;
+                    if let Some(c) = &cut {
+                        self.tube_cut_between_rims(&mut quadric, &bounds, [c.outer, c.other])?;
+                    }
+                }
+                self.periodic_surface_at(
+                    id,
+                    sid,
+                    &quadric,
+                    &bounds,
+                    &samples,
+                    cut.as_ref().map(|c| c.anchor),
+                )?
+            }
         };
         // The face box of a periodic kind is rebuilt from the lifted pcurves; a bound that went through
         // `closed_seam_trims` keeps the patch from the edges' samples.
-        let cylinder = matches!(quadric.shape, Shape::Cylinder(_));
-        let mut rebuilt = quadric.shape != Shape::Plane;
+        let rebuilt = quadric.shape != Shape::Plane;
         // Every bound starts at the period nearest the range's start in `u` and, on a torus, nearest the middle
         // of the tube range `(tube_cut - 2 pi, tube_cut]`, so an inner loop lands in the outer loop's period.
         let start = [urange.0, quadric.tube_cut - PI];
 
         let mut loops = Vec::new();
         let mut all: Vec<Curve2D> = Vec::new();
-        for bound in &bounds {
+        for (i, bound) in bounds.iter().enumerate() {
+            let start = [cut.as_ref().map_or(start[0], |c| c.starts[i]), start[1]];
             let built = if quadric.shape == Shape::Plane {
                 self.plane_trims(id, &surface, bound)?
-            } else if self.synthesised_off_analytic(&quadric, bound)? {
-                // Rims that are fitted B-spline curves (the Cooke's) are not uniform in angle: a cylinder's are
-                // lifted, whatever their curve, and rims that do not meet on the seam are refused naming the
-                // surface; any other kind's are fitted as the closed B-spline annulus's are.
-                if cylinder {
-                    self.lifted_trims(id, &surface, start, bound, !same_sense)
-                        .map_err(|e| match e {
-                            Error::LoopNotClosed { .. } => Error::Unsupported {
-                                entity: name_of(self.ix, sid)
-                                    .unwrap_or("CYLINDRICAL_SURFACE")
-                                    .to_string(),
-                                id: sid,
-                            },
-                            e => e,
-                        })?
-                } else {
-                    rebuilt = false;
-                    self.closed_seam_trims(id, sid, &surface, bound, false)?
-                }
+            } else if cylinder_face {
+                self.lifted_trims(id, &surface, start, bound, !same_sense)?
+                    .0
             } else {
                 self.periodic_trims(id, &surface, start, bound, !same_sense)?
             };
@@ -1320,7 +1375,8 @@ impl Solid<'_> {
                 all.extend(built.iter().map(|b| b.pc.clone()));
             }
             let (ids, polygon) = self.commit(built)?;
-            loops.push((bound.declared_outer, signed_area(&polygon), ids));
+            let declared = cut.as_ref().map_or(bound.declared_outer, |c| c.outer == i);
+            loops.push((declared, signed_area(&polygon), ids));
         }
         let sface = if rebuilt {
             // A torus's `v` starts empty: the samples' range sweeps past 2 pi.
@@ -1338,28 +1394,210 @@ impl Solid<'_> {
         } else {
             self.b.add_surface(surface.clone())
         };
-        self.finish_face(id, sface, same_sense, loops)
+        let face = self.finish_face(id, sface, same_sense, loops)?;
+        if cut.is_some() {
+            // The second rim is a loop of the face, not a hole: the genus counts the seam it replaces instead.
+            self.inner_loops -= 1;
+            self.seam_pieces.push((face, [dropped, 0]));
+        }
+        Ok(face)
     }
 
-    /// True when `bound` holds a synthesised seam and a rim that is not a plain circle of constant height on
-    /// the quadric (`classify` says `Other`): `face` lifts such a cylinder's trims and fits any other kind's.
-    fn synthesised_off_analytic(&mut self, q: &Quadric, bound: &Bound) -> Result<bool, Error> {
-        // Only the four-trim loop of two whole rims (rim, seam, rim, seam); a split rim's halves, an apex cone's
-        // two halves and two seams go through `periodic_trims`' lifted trims.
-        if !matches!(bound.trims.as_slice(), [_, s, _, z] if s.edge == SYNTHESISED_SEAM && z.edge == SYNTHESISED_SEAM)
-        {
-            return Ok(false);
+    /// The bounds of a cylinder face as loops (spec E3-06, "Seam-free analytic faces", 1): an edge the face uses twice in
+    /// opposite senses is a seam and is dropped, whatever its place in its bound, and the oriented edges that
+    /// remain of the bounds that held one are relinked end vertex to start vertex, in the order the vertices
+    /// give, so a bound that starts mid-rim (#2080) and a hole across the seam, written as two open runs
+    /// (#1733), both come out as loops. The other bounds are loops already. Also how many distinct seam edges were dropped.
+    fn relink(&mut self, face: u64, bounds: Vec<Bound>) -> Result<(Vec<Bound>, usize), Error> {
+        let mut uses: HashMap<u64, Vec<bool>> = HashMap::new();
+        for t in bounds.iter().flat_map(|b| &b.trims) {
+            uses.entry(t.edge).or_default().push(t.forward);
         }
-        for t in &bound.trims {
-            let (_, _, reversed, _) = self.travel(t)?;
-            if matches!(
-                classify(q, &self.edges[&t.edge].curve, reversed, self.tol)?,
-                Run::Other
-            ) {
-                return Ok(true);
+        let seam = |t: &RawTrim| matches!(uses[&t.edge].as_slice(), [a, b] if a != b);
+        if !bounds.iter().flat_map(|b| &b.trims).any(seam) {
+            return Ok((bounds, 0));
+        }
+        let (mut pool, mut kept) = (Vec::new(), Vec::new());
+        let mut dropped = HashSet::new();
+        let mut at = None;
+        for (i, b) in bounds.into_iter().enumerate() {
+            if b.trims.iter().any(seam) {
+                at.get_or_insert(i);
+                for t in b.trims {
+                    if seam(&t) {
+                        dropped.insert(t.edge);
+                        // A seam that meets no rim leaves its vertices on no edge: the genus count refuses it.
+                        const E: &str = "EDGE_CURVE";
+                        let ps = entity(self.ix, t.edge, E)?;
+                        for at in [1, 2] {
+                            let v = self.vertex(Geometry::reference(t.edge, E, ps, at)?)?.0;
+                            self.used_vertices.insert(v.index());
+                        }
+                    } else {
+                        pool.push(t);
+                    }
+                }
+            } else {
+                kept.push((i, b));
             }
         }
-        Ok(false)
+        let mut pool = [Bound {
+            declared_outer: false,
+            trims: pool,
+        }];
+        self.expand_splits(&mut pool)?;
+        let [Bound { trims, .. }] = pool;
+        let mut rest = Vec::new();
+        for t in trims {
+            let vertices = self.travel(&t)?.1;
+            rest.push((t, vertices));
+        }
+        let unlinked = |detail: &str| Error::BadParameter {
+            id: face,
+            entity: "ADVANCED_FACE",
+            detail: detail.into(),
+        };
+        let mut loops = Vec::new();
+        while !rest.is_empty() {
+            let (first, [start, mut end]) = rest.remove(0);
+            let mut trims = vec![first];
+            while end != start {
+                let mut next = (0..rest.len()).filter(|&i| rest[i].1[0] == end);
+                let (Some(i), None) = (next.next(), next.next()) else {
+                    return Err(unlinked(
+                        "the edges left by the seam do not link end vertex to start vertex",
+                    ));
+                };
+                let (t, vertices) = rest.remove(i);
+                trims.push(t);
+                end = vertices[1];
+            }
+            loops.push(Bound {
+                declared_outer: false,
+                trims,
+            });
+        }
+        let at = at.unwrap_or(0);
+        let mut out = Vec::new();
+        let mut loops = Some(loops);
+        for (i, b) in kept {
+            if i > at
+                && let Some(l) = loops.take()
+            {
+                out.extend(l);
+            }
+            out.push(b);
+        }
+        out.extend(loops.into_iter().flatten());
+        Ok((out, dropped.len()))
+    }
+
+    /// The pairing rule of a cylinder face's loops (spec E3-06, "Seam-free analytic faces", 2 to 4 and 8): each loop
+    /// is lifted for its turns; none turning is a partial face and has no cut (`None`); two that turn by `+1` and
+    /// `-1` are the rims, at two heights, and the one that turns `+1` (`-1` on a reversed face) is `Outer`; any
+    /// other count of turning loops is refused. The cut is at the angle of the `Outer` rim's first vertex that
+    /// the other rim has a vertex at too, and both rims start there.
+    #[allow(clippy::too_many_arguments)]
+    fn pair_rims(
+        &mut self,
+        face: u64,
+        sid: u64,
+        q: &Quadric,
+        surface: &Surface,
+        bounds: &mut [Bound],
+        face_reversed: bool,
+        seamed: bool,
+    ) -> Result<Option<Cut>, Error> {
+        let unsupported = |id: u64, entity: &str| Error::Unsupported {
+            entity: entity.to_string(),
+            id,
+        };
+        let surface_id = |s: &Self| Ok::<Error, Error>(unsupported(sid, name_of(s.ix, sid)?));
+        let mut turning = Vec::new();
+        for (i, b) in bounds.iter().enumerate() {
+            let (_, turns) = self.lifted_trims(face, surface, [0.0, 0.0], b, face_reversed)?;
+            if turns[1] != 0 {
+                return Err(surface_id(self)?);
+            }
+            if turns[0] != 0 {
+                turning.push((i, turns[0]));
+            }
+        }
+        let (outer, other) = match turning.as_slice() {
+            [] => return Ok(None),
+            [(a, x), (b, y)] if x != y => {
+                if (*x > 0) != face_reversed {
+                    (*a, *b)
+                } else {
+                    (*b, *a)
+                }
+            }
+            [(_, _)] if !seamed => return Err(surface_id(self)?),
+            [_] | [_, _] => {
+                // A rim with no partner, or two that turn alike, is not closed: a whole turn of the surface.
+                // Fitted rims (the Cooke's B-splines, which `classify` finds no circle) are refused naming the surface.
+                for (b, _) in &turning {
+                    for t in bounds[*b].trims.clone() {
+                        if bounds[*b].trims.len() != 1 {
+                            continue;
+                        }
+                        let reversed = self.travel(&t)?.2;
+                        let curve = &self.edges[&t.edge].curve;
+                        if matches!(classify(q, curve, reversed, self.tol)?, Run::Other) {
+                            return Err(surface_id(self)?);
+                        }
+                    }
+                }
+                let Shape::Cylinder(r) = q.shape else {
+                    return Err(surface_id(self)?);
+                };
+                return Err(Error::LoopNotClosed {
+                    face,
+                    gap: Length::new(r.value() * TAU),
+                });
+            }
+            _ => return Err(surface_id(self)?),
+        };
+        let start = |s: &mut Self, b: &Bound, k: usize| -> Result<Point3, Error> {
+            Ok(s.travel(&b.trims[k])?.3[0])
+        };
+        // Two rims at one height are no band: the surface is not the one the edges lie on.
+        let (po, pt) = (
+            start(self, &bounds[outer], 0)?,
+            start(self, &bounds[other], 0)?,
+        );
+        if (q.coords(po)[1] - q.coords(pt)[1]).abs() <= COINCIDENT.length().value() {
+            return Err(unsupported(face, "ADVANCED_FACE"));
+        }
+        let tol = self.tol.length().value();
+        let mut found = None;
+        'outer: for i in 0..bounds[outer].trims.len() {
+            let p = start(self, &bounds[outer], i)?;
+            for j in 0..bounds[other].trims.len() {
+                let r = start(self, &bounds[other], j)?;
+                if q.lateral(p) * wrap(q.angle(p) - q.angle(r)).abs() <= tol {
+                    found = Some((i, j, q.angle(p)));
+                    break 'outer;
+                }
+            }
+        }
+        let Some((i, j, anchor)) = found else {
+            return Err(surface_id(self)?);
+        };
+        bounds[outer].trims.rotate_left(i);
+        bounds[other].trims.rotate_left(j);
+        let mut starts = vec![anchor; bounds.len()];
+        for (b, turns) in &turning {
+            if *turns < 0 {
+                starts[*b] = anchor + TAU;
+            }
+        }
+        Ok(Some(Cut {
+            anchor,
+            starts,
+            outer,
+            other,
+        }))
     }
 
     /// A `B_SPLINE_SURFACE_WITH_KNOTS` face: the surface as the file gives it, each bound fitted to it as a
@@ -1385,7 +1623,7 @@ impl Solid<'_> {
         let mut loops = Vec::new();
         for bound in &bounds {
             let built = if bound.trims.iter().any(|t| t.edge == SYNTHESISED_SEAM) {
-                self.closed_seam_trims(id, sid, &surface, bound, true)?
+                self.closed_seam_trims(id, sid, &surface, bound)?
             } else {
                 self.plane_trims(id, &surface, bound)?
             };
@@ -1451,9 +1689,9 @@ impl Solid<'_> {
     }
 
     /// A `VERTEX_LOOP` bound that is the whole `SPHERICAL_SURFACE` face, its vertex at a pole (spec E3-06,
-    /// "Poles, seams, the whole sphere"): the other pole's vertex, one seam edge from the south to the north
-    /// pole along the meridian at the frame's X axis, and a loop of the seam up, the north pole, the seam
-    /// down and the south pole. A `VERTEX_LOOP` anywhere else is [`Error::Unsupported`].
+    /// "Poles, seams, the whole sphere"): the other pole's vertex and two loops of one `Singular` trim each,
+    /// the south pole's the outer loop (it turns `+1`, `-1` on a reversed face), the north pole's the other, with no meridian and no edge. A
+    /// `VERTEX_LOOP` anywhere else is [`Error::Unsupported`].
     fn whole_sphere(
         &mut self,
         id: u64,
@@ -1486,64 +1724,10 @@ impl Solid<'_> {
         } else {
             (given, self.b.add_vertex_tol(pole(1.0), self.tol))
         };
-        // The meridian at X: a half circle about the frame's -Y axis, whose angle is the latitude.
-        let meridian = Frame {
-            origin: f.origin,
-            x_axis: f.x_axis,
-            z_axis: Vector3 {
-                x: Length::new(-q.y_axis()[0]),
-                y: Length::new(-q.y_axis()[1]),
-                z: Length::new(-q.y_axis()[2]),
-            },
-        };
-        let arc = circle_arc_3d(&meridian, r, Param::new(-FRAC_PI_2), Param::new(FRAC_PI_2))?;
-        let cid = self.b.add_curve3d(arc.clone());
-        let seam = self
-            .b
-            .add_edge_tol(cid, arc.domain(), [south, north], self.tol);
         let turn = full_turn_floor(0.0, TAU);
         let surface = q.patch(sid, (0.0, turn), (-FRAC_PI_2, FRAC_PI_2))?;
         let (ua, ub) = if same_sense { (turn, 0.0) } else { (0.0, turn) };
         let (s, n) = (pole(-1.0), pole(1.0));
-        let Some(analytic) = surface.analytic().cloned() else {
-            return Err(refused());
-        };
-        // The seam's pcurve: the lifted kind over the meridian, `u` the longitude `periods` turns from 0.
-        let seam_trim = |reversed: bool, periods: i32| -> Result<Built, Error> {
-            let anchors = (0..=LIFT_ANCHORS)
-                .map(|k| {
-                    let t = k as f64 / LIFT_ANCHORS as f64;
-                    let lat = FRAC_PI_2
-                        * if reversed {
-                            1.0 - 2.0 * t
-                        } else {
-                            2.0 * t - 1.0
-                        };
-                    (Param::new(0.0), Param::new(lat))
-                })
-                .collect();
-            let pc = Curve2D::new_lifted(
-                arc.clone(),
-                arc.domain(),
-                reversed,
-                analytic.clone(),
-                (periods, 0),
-                anchors,
-                COINCIDENT.length(),
-            )?;
-            let (vertices, points) = if reversed {
-                ([north, south], [n, s])
-            } else {
-                ([south, north], [s, n])
-            };
-            Ok(Built {
-                edge: Some(seam),
-                vertices,
-                points,
-                reversed,
-                pc,
-            })
-        };
         let pole_trim = |vertex, point, from, to| -> Result<Built, Error> {
             Ok(Built {
                 edge: None,
@@ -1554,19 +1738,24 @@ impl Solid<'_> {
             })
         };
         let sface = self.b.add_surface(surface);
-        let turns = |u: f64| i32::from(u != 0.0);
-        let built = vec![
-            seam_trim(false, turns(ua))?,
-            pole_trim(north, n, [ua, FRAC_PI_2], [ub, FRAC_PI_2])?,
-            seam_trim(true, turns(ub))?,
-            pole_trim(south, s, [ub, -FRAC_PI_2], [ua, -FRAC_PI_2])?,
-        ];
-        let (ids, polygon) = self.commit(built)?;
+        // No meridian: each pole is a loop of its own, the south one the face's outer loop.
+        let (north_ids, north_polygon) =
+            self.commit(vec![pole_trim(north, n, [ua, FRAC_PI_2], [ub, FRAC_PI_2])?])?;
+        let (south_ids, south_polygon) = self.commit(vec![pole_trim(
+            south,
+            s,
+            [ub, -FRAC_PI_2],
+            [ua, -FRAC_PI_2],
+        )?])?;
+        // The north loop counts as the one inner loop of the genus: V - E + F - R = 2 - 0 + 1 - 1.
         self.finish_face(
             id,
             sface,
             same_sense,
-            vec![(false, signed_area(&polygon), ids)],
+            vec![
+                (false, signed_area(&north_polygon), north_ids),
+                (true, signed_area(&south_polygon), south_ids),
+            ],
         )
     }
 
@@ -1595,159 +1784,132 @@ impl Solid<'_> {
         Ok((v, at))
     }
 
-    /// The pole a sphere cap reaches, as a new vertex: the cap bounded by `rim` alone (one closed edge about the
-    /// sphere's axis, as NIST FTC 6 rd's faces #304, #351 and #353) lies to the left of the rim's travel seen
-    /// from outside, so north when the rim runs towards increasing `u` on a face of the sphere's sense, south
-    /// otherwise. `None` when the rim is no closed circle about the axis (the face is read as before).
-    fn cap_pole(
+    /// A cap or an apex face (spec E3-06, "Poles, seams, the whole sphere"): a cone or sphere face whose one bound,
+    /// once the seam the file may give is dropped, is a loop that turns once about the axis. It reads as two loops,
+    /// the rim's lifted trims and one `Singular` trim along the pole row that turns back, with no seam. The pole is
+    /// the cone's apex, or the sphere's pole that the rim's turn says is inside: north when the rim turns towards
+    /// increasing `u` on a face of the sphere's sense. `None` when the face is no such cap.
+    fn cap_face(
         &mut self,
-        q: &Quadric,
-        rim: RawTrim,
-        same_sense: bool,
-    ) -> Result<Option<(VertexId, Point3)>, Error> {
-        let Shape::Sphere(r) = q.shape else {
-            return Ok(None);
-        };
-        let Some((_, _, curve)) = self.closed_edge(rim.edge)? else {
-            return Ok(None);
-        };
-        if !self.about_axis(q, &curve)? {
-            return Ok(None);
-        }
-        let (_, _, reversed, _) = self.travel(&rim)?;
-        let (a, b) = (
-            trim_point(&curve, reversed, 0.0)?,
-            trim_point(&curve, reversed, 0.25)?,
-        );
-        let north = (wrap(q.angle(b) - q.angle(a)) > 0.0) == same_sense;
-        let f = q.frame;
-        let sign = if north { 1.0 } else { -1.0 };
-        let at = Point3 {
-            x: Length::new(f.origin.x.value() + sign * r.value() * f.z_axis.x.value()),
-            y: Length::new(f.origin.y.value() + sign * r.value() * f.z_axis.y.value()),
-            z: Length::new(f.origin.z.value() + sign * r.value() * f.z_axis.z.value()),
-        };
-        Ok(Some((self.b.add_vertex_tol(at, self.tol), at)))
-    }
-
-    /// The meridian arc of sphere `q` from the pole `pole` to the point `to`, ascending in its own angle from the pole.
-    fn meridian(q: &Quadric, r: Length, pole: Point3, to: Point3) -> Result<Curve3D, Error> {
-        let f = q.frame;
-        let z = [f.z_axis.x.value(), f.z_axis.y.value(), f.z_axis.z.value()];
-        let o = [f.origin.x.value(), f.origin.y.value(), f.origin.z.value()];
-        let d = [
-            to.x.value() - o[0],
-            to.y.value() - o[1],
-            to.z.value() - o[2],
-        ];
-        let h = d[0] * z[0] + d[1] * z[1] + d[2] * z[2];
-        let lat = [d[0] - h * z[0], d[1] - h * z[1], d[2] - h * z[2]];
-        let l = lat[0].hypot(lat[1]).hypot(lat[2]);
-        // `s` is +1 for the north pole: the arc starts along `s z` and turns towards the rim's direction `e`.
-        let s = if (pole.x.value() - o[0]) * z[0]
-            + (pole.y.value() - o[1]) * z[1]
-            + (pole.z.value() - o[2]) * z[2]
-            > 0.0
-        {
-            1.0
-        } else {
-            -1.0
-        };
-        let e = lat.map(|c| c / l);
-        let axis = [s * z[0], s * z[1], s * z[2]];
-        let n = cross(axis, e);
-        let v = |a: [f64; 3]| Vector3 {
-            x: Length::new(a[0]),
-            y: Length::new(a[1]),
-            z: Length::new(a[2]),
-        };
-        let frame = Frame {
-            origin: f.origin,
-            x_axis: v(axis),
-            z_axis: v(n),
-        };
-        Ok(circle_arc_3d(
-            &frame,
-            r,
-            Param::new(0.0),
-            Param::new(l.atan2(s * h)),
-        )?)
-    }
-
-    /// The bound of a cone face given as its rim (one closed edge) and a `VERTEX_LOOP` at the apex, or the rim alone
-    /// with the apex implicit (NIST FTC 7 rd's drill-point cone): the rim,
-    /// a synthesised generator seam from the apex to the rim's vertex, and the seam back (the form of a
-    /// cone whose file holds the seam, e.g. Gmsh's `addCone`). A face with no rim is [`Error::Unsupported`].
-    fn apex_seam(
-        &mut self,
+        id: u64,
         sid: u64,
-        q: &Quadric,
-        (apex, pa): (VertexId, Point3),
-        rims: &[Bound],
-    ) -> Result<Bound, Error> {
-        let refused = || -> Result<Bound, Error> {
-            Err(Error::Unsupported {
-                entity: name_of(self.ix, sid)?.to_string(),
-                id: sid,
-            })
-        };
-        let [Bound { trims, .. }] = rims else {
-            return refused();
-        };
-        let [rim] = trims.as_slice() else {
-            return refused();
-        };
-        let e = self.edge(rim.edge)?;
-        if e.start != e.end {
-            return refused();
+        quadric: &Quadric,
+        same_sense: bool,
+        given: Option<(VertexId, Point3)>,
+        bounds: &[Bound],
+    ) -> Result<Option<rumi_brep::FaceId>, Error> {
+        let q = quadric.at_apex();
+        let tol = self.tol.length().value();
+        // The apex or pole vertex the file's own seam ends at, when it gives one.
+        let mut seam_end = None;
+        let mut uses: HashMap<u64, Vec<bool>> = HashMap::new();
+        for t in bounds.iter().flat_map(|b| &b.trims) {
+            uses.entry(t.edge).or_default().push(t.forward);
         }
-        let (mut vr, mut pr) = (e.start, e.points[0]);
-        // A rim split at the reference direction: the loop runs its halves from the split, and the seam ends there.
-        let mut parts = vec![*rim];
-        if let Some(w) = self.split_at.get(&rim.edge).copied() {
-            let mut halves = [Bound {
-                declared_outer: false,
-                trims: parts,
-            }];
-            self.expand_splits(&mut halves)?;
-            let [Bound { trims, .. }] = halves;
-            parts = trims;
-            parts.rotate_left(1);
-            let [h0, _] = self.halves[&rim.edge];
-            (vr, pr) = (self.edges[&h0].end, w);
-        }
-        let curve = match q.shape {
-            Shape::Sphere(r) => Self::meridian(q, r, pa, pr)?,
-            _ => {
-                let ks = [0.0, 0.0, 1.0, 1.0].map(Param::new).to_vec();
-                Curve3D::new(1, ks, vec![pa, pr], None)?
+        for t in bounds.iter().flat_map(|b| &b.trims) {
+            if matches!(uses[&t.edge].as_slice(), [a, b] if a != b) {
+                const E: &str = "EDGE_CURVE";
+                let ps = entity(self.ix, t.edge, E)?;
+                for at in [1, 2] {
+                    let (v, p) = self.vertex(Geometry::reference(t.edge, E, ps, at)?)?;
+                    if q.lateral(p) <= tol {
+                        seam_end = Some((v, p));
+                    }
+                }
             }
+        }
+        let (mut rest, _) = self.relink(id, bounds.to_vec())?;
+        self.expand_splits(&mut rest)?;
+        let [Bound { trims, .. }] = rest.as_slice() else {
+            return Ok(None);
         };
-        let cid = self.b.add_curve3d(curve.clone());
-        let eid = self
-            .b
-            .add_edge_tol(cid, curve.domain(), [apex, vr], self.tol);
-        // No file instance has this number, so the seam cannot clash with an `EDGE_CURVE`.
-        self.edges.insert(
-            SYNTHESISED_SEAM,
-            EdgeInfo {
-                id: eid,
-                curve,
-                start: apex,
-                end: vr,
-                same_sense: true,
-                points: [pa, pr],
-            },
-        );
-        let seam = |forward| RawTrim {
-            edge: SYNTHESISED_SEAM,
-            forward,
+        if !self.full_turn(&q, trims)? {
+            return Ok(None);
+        }
+        let bound = Bound {
+            declared_outer: true,
+            trims: trims.clone(),
         };
-        parts.extend([seam(false), seam(true)]);
-        Ok(Bound {
-            declared_outer: false,
-            trims: parts,
-        })
+        let mut samples = Vec::new();
+        for t in &bound.trims {
+            samples.extend(sample_points(&self.edge(t.edge)?.curve)?);
+        }
+        // A rim off the surface is no cap of it: the face is read as any other, and refused where it is.
+        let limit = self.closure_limit();
+        let off = |p: &Point3| match q.shape {
+            Shape::Cone(_, half) => {
+                (q.lateral(*p) * half.value().cos() - q.coords(*p)[1] * half.value().sin()).abs()
+            }
+            Shape::Sphere(r) => (dist(*p, q.frame.origin) - r.value()).abs(),
+            _ => f64::INFINITY,
+        };
+        if samples.iter().any(|p| off(p) > limit) {
+            return Ok(None);
+        }
+        let start = q.angle(self.travel(&bound.trims[0])?.3[0]);
+        // The turn comes from a provisional surface whose rows reach every pole the face might.
+        let ends = axis_ends(&q);
+        let all: Vec<Point3> = samples.iter().chain(&ends).copied().collect();
+        let (provisional, _, _) = self.periodic_surface_at(id, sid, &q, &[], &all, Some(start))?;
+        let (_, turns) = self.lifted_trims(id, &provisional, [start, 0.0], &bound, !same_sense)?;
+        if turns[1] != 0 || turns[0].abs() != 1 {
+            return Ok(None);
+        }
+        let known = given.or(seam_end);
+        let (pv, pp) = match (known, ends.as_slice()) {
+            (Some(known), _) => known,
+            (None, [at]) => (self.b.add_vertex_tol(*at, self.tol), *at),
+            // The pole inside a sphere cap: north when the rim turns towards increasing `u` on a face of the sense.
+            (None, [south, north]) => {
+                let at = if (turns[0] > 0) == same_sense {
+                    *north
+                } else {
+                    *south
+                };
+                (self.b.add_vertex_tol(at, self.tol), at)
+            }
+            _ => return Ok(None),
+        };
+        samples.push(pp);
+        let (surface, urange, vrange) =
+            self.periodic_surface_at(id, sid, &q, &[], &samples, Some(start))?;
+        let rows = PoleRows::Surface(pcurve::poles(&surface)?);
+        let Some((_, row)) = rows.at(pp, tol) else {
+            return Ok(None);
+        };
+        let from = if turns[0] < 0 { start + TAU } else { start };
+        let (rim, _) = self.lifted_trims(id, &surface, [from, 0.0], &bound, !same_sense)?;
+        let to = from + f64::from(turns[0]) * TAU;
+        let turn_back = Built {
+            edge: None,
+            vertices: [pv; 2],
+            points: [pp; 2],
+            reversed: false,
+            pc: segment([to, row], [from, row])?,
+        };
+        // The box grows to hold the lifted rim, which can sit a rounding past the samples' range.
+        let curves: Vec<Curve2D> = rim
+            .iter()
+            .chain([&turn_back])
+            .map(|b| b.pc.clone())
+            .collect();
+        let (u, v) = lifted_box(urange, vrange, &curves)?;
+        let surface = q.patch(sid, u, snap_to_poles(&q, v, tol))?;
+        let (rim_ids, rim_polygon) = self.commit(rim)?;
+        let (pole_ids, pole_polygon) = self.commit(vec![turn_back])?;
+        let sface = self.b.add_surface(surface);
+        // `Outer` is the loop that turns +1 (-1 on a reversed face), as `pair_rims` has it; the pole loop turns back.
+        let rim_outer = (turns[0] > 0) == same_sense;
+        self.finish_face(
+            id,
+            sface,
+            same_sense,
+            vec![
+                (rim_outer, signed_area(&rim_polygon), rim_ids),
+                (!rim_outer, signed_area(&pole_polygon), pole_ids),
+            ],
+        )
+        .map(Some)
     }
 
     /// The two closed circles of a seamless periodic face (spec E3-06, "The seamless periodic face"), read
@@ -1971,7 +2133,7 @@ impl Solid<'_> {
     }
 
     /// Where an apex cone's or a sphere cap's rim must split: its closed rim's point on the reference direction (angle 0,
-    /// where OCCT puts the seam), `None` when the rim's vertex is already there. The rim is the face's only
+    /// where OCCT splits it), `None` when the rim's vertex is already there. The rim is the face's only
     /// other bound, one closed edge; any other form is none. Reads the entity, so the rim is not yet built.
     fn apex_rim_split(
         &mut self,
@@ -2070,7 +2232,7 @@ impl Solid<'_> {
         }
         let (bounds, _) = self.split_holes(&q, bounds)?;
         if apex {
-            // An apex cone: its seam runs on the reference direction, so a rim vertex elsewhere splits the rim.
+            // An apex cone: OCCT splits its rim at the reference direction (angle 0), so a rim vertex elsewhere splits the rim.
             if let Some((edge, w)) = self.apex_rim_split(&q, &bounds)? {
                 self.split_at.entry(edge).or_insert(w);
             }
@@ -2210,130 +2372,6 @@ impl Solid<'_> {
         Ok(())
     }
 
-    /// A periodic face whose bounds are two closed circles and no seam edge (the form OCCT exports for a
-    /// cylinder): the one bound that joins them with a synthesised seam along the surface at the first
-    /// circle's vertex angle, as the loop circle, seam, circle, seam back (spec E3-06, "The seamless periodic
-    /// face"). When the second circle's vertex has another angle the seam ends on that circle at the first
-    /// angle and splits it there ([`Self::plan_split`]); the loop runs the second circle's two parts from
-    /// that point. Beside a seamless band the seam runs at the first arc's start angle instead, and it is the
-    /// closed circle (the loop's first part) that is split there. `None` when the face is not that form; circles at one height are [`Error::Unsupported`]
-    /// naming the face.
-    fn synthesise_seam(
-        &mut self,
-        face: u64,
-        sid: u64,
-        q: &Quadric,
-        bounds: &[Bound],
-    ) -> Result<Option<Bound>, Error> {
-        let (pair, arcs) = match self.band_beside_circle(sid, q, bounds)? {
-            Some((circle, first, arcs)) => (Some([circle, first]), Some(arcs)),
-            None => (self.two_circles(q, bounds)?, None),
-        };
-        let Some([(ta, va, pa), (tb, vb, pb)]) = pair else {
-            return Ok(None);
-        };
-        // The seam runs at the first circle's angle; beside a band it runs at the first arc's start angle, so
-        // it is the closed circle that is split, at the point of it on that angle.
-        let band = arcs.is_some();
-        let split = if band {
-            self.seam_point(face, q, pb, pa)?
-        } else {
-            self.seam_point(face, q, pa, pb)?
-        };
-        let (cut, cv, cp) = if band { (ta, va, pa) } else { (tb, vb, pb) };
-        let mut parts = vec![cut];
-        let (cv, cp) = match split {
-            None => (cv, cp),
-            Some(w) => {
-                // Another face may have split the edge elsewhere; the halves must meet this seam.
-                if self
-                    .split_at
-                    .get(&cut.edge)
-                    .is_none_or(|at| dist(*at, w) > self.tol.length().value())
-                {
-                    return Err(Error::Unsupported {
-                        entity: name_of(self.ix, sid)?.to_string(),
-                        id: sid,
-                    });
-                }
-                let [h0, _] = {
-                    self.edge(cut.edge)?;
-                    self.halves[&cut.edge]
-                };
-                let wv = self.edges[&h0].end;
-                // From the split point round the circle: the rest of it, then the part to the split point.
-                parts = self.parts_from_split(cut)?;
-                (wv, w)
-            }
-        };
-        let (first, second, (va, pa), (vb, pb)) = match arcs {
-            Some(arcs) => (parts, arcs, (cv, cp), (vb, pb)),
-            None => (vec![ta], parts, (va, pa), (cv, cp)),
-        };
-        let (curve, a_first) = self.seam_curve(q, pa, pb)?;
-        let (low, high) = if a_first { (va, vb) } else { (vb, va) };
-        let points = if a_first { [pa, pb] } else { [pb, pa] };
-        self.add_seam_edge(curve, [low, high], points);
-        let mut trims = first;
-        trims.push(seam_trim(a_first));
-        trims.extend(second);
-        trims.push(seam_trim(!a_first));
-        Ok(Some(Bound {
-            declared_outer: false,
-            trims,
-        }))
-    }
-
-    /// The seam between the two circles' points at one angle: a line along a cylinder or cone, the tube arc
-    /// on a torus (the shorter way round). Returns the curve, and whether it runs from `pa` to `pb`
-    /// (else from `pb` to `pa`: the lower height first, as the cylinder's `v` runs).
-    fn seam_curve(&self, q: &Quadric, pa: Point3, pb: Point3) -> Result<(Curve3D, bool), Error> {
-        let (ha, hb) = (q.coords(pa)[1], q.coords(pb)[1]);
-        if let Shape::Torus(major, minor) = q.shape {
-            let sweep = wrap(hb - ha);
-            let a_first = sweep > 0.0;
-            let u = q.angle(pa);
-            let (c, s) = (u.cos(), u.sin());
-            let (x, y) = (q.frame.x_axis, q.y_axis());
-            let xs = [x.x.value(), x.y.value(), x.z.value()];
-            let zs = [
-                q.frame.z_axis.x.value(),
-                q.frame.z_axis.y.value(),
-                q.frame.z_axis.z.value(),
-            ];
-            let radial: [f64; 3] = std::array::from_fn(|k| c * xs[k] + s * y[k]);
-            // The tube angle turns from the outward radial toward the axis: the tangent reversed.
-            let tube = cross(radial, zs);
-            let o = q.frame.origin;
-            let len = |a: [f64; 3]| Vector3 {
-                x: Length::new(a[0]),
-                y: Length::new(a[1]),
-                z: Length::new(a[2]),
-            };
-            let frame = Frame {
-                origin: Point3 {
-                    x: Length::new(o.x.value() + major.value() * radial[0]),
-                    y: Length::new(o.y.value() + major.value() * radial[1]),
-                    z: Length::new(o.z.value() + major.value() * radial[2]),
-                },
-                x_axis: len(radial),
-                z_axis: len(tube),
-            };
-            let start = if a_first { ha } else { hb };
-            let curve = circle_arc_3d(
-                &frame,
-                minor,
-                Param::new(start),
-                Param::new(start + sweep.abs()),
-            )?;
-            return Ok((curve, a_first));
-        }
-        let a_first = ha < hb;
-        let (plow, phigh) = if a_first { (pa, pb) } else { (pb, pa) };
-        let ks = [0.0, 0.0, 1.0, 1.0].map(Param::new).to_vec();
-        Ok((Curve3D::new(1, ks, vec![plow, phigh], None)?, a_first))
-    }
-
     /// A B-spline face closed in u or in v whose bounds are two closed edges and no seam edge (the Cooke's ruled
     /// annulus, a band closed in v): the one bound that joins them with a synthesised seam along the surface's
     /// iso-line of the closed direction through the first rim's vertex, as the first rim, seam, the second
@@ -2411,19 +2449,16 @@ impl Solid<'_> {
 
     /// Pcurves of the loop [`Self::synthesise_closed_seam`] made: the first rim from the end of the closed
     /// direction (u or v) it runs away from, the seam at the end it reaches, the second rim fitted from there
-    /// (it runs back), and the seam at the end it reaches. On a quadric face (`band` false) a rim not starting
-    /// at an end, or a seam the surface does not run straight along, is [`Error::Unsupported`] naming the
-    /// surface. On a B-spline band (`band` true) the seam is the iso-curve the loop's synthesiser fitted, so the
-    /// first rim may start anywhere in the closed direction, its pcurve unwrapped across the knot range's end,
-    /// and the second rim may be the two parts of a split. On either, a second rim that does not end where the
-    /// first started is refused too.
+    /// (it runs back), and the seam at the end it reaches. The seam is the iso-curve the loop's synthesiser
+    /// fitted, so the first rim may start anywhere in the closed direction, its pcurve unwrapped across the knot
+    /// range's end, and the second rim may be the two parts of a split. A second rim that does not end where the
+    /// first started is refused.
     fn closed_seam_trims(
         &mut self,
         face: u64,
         sid: u64,
         surface: &Surface,
         bound: &Bound,
-        band: bool,
     ) -> Result<Vec<Built>, Error> {
         let [ra, sf, rims @ .., sb] = bound.trims.as_slice() else {
             unreachable!("synthesise_closed_seam makes at least four trims")
@@ -2522,7 +2557,7 @@ impl Solid<'_> {
         let quarter = if k == 0 { q.x.value() } else { q.y.value() };
         let want = if quarter > su { lo } else { hi };
         // A band's first rim may start between the ends: its pcurve then starts there and runs a period.
-        let interior = band && !near(su, lo, sv)? && !near(su, hi, sv)?;
+        let interior = !near(su, lo, sv)? && !near(su, hi, sv)?;
         if !interior && !near(su, want, sv)? {
             a = fit(self, ra, Some(uv(want, sv)))?;
         }
@@ -2566,23 +2601,6 @@ impl Solid<'_> {
         // loop's closure widening would hide.
         if !near(a2, au, av)? {
             return Err(refused(self));
-        }
-        if !band {
-            // The seam is the surface's iso-curve at the u end: straight between the rims' vertices.
-            let [mu, mv] = uv(a1, 0.5 * (av + bv));
-            let mid = surface
-                .evaluate(Param::new(mu), Param::new(mv))
-                .map_err(nurbs)?;
-            let (pa, pb) = (a.points[0], bs[0].points[0]);
-            let half = |x: Length, y: Length| 0.5 * (x.value() + y.value());
-            let centre = Point3 {
-                x: Length::new(half(pa.x, pb.x)),
-                y: Length::new(half(pa.y, pb.y)),
-                z: Length::new(half(pa.z, pb.z)),
-            };
-            if dist(mid, centre) > self.tol.length().value() {
-                return Err(refused(self));
-            }
         }
         let seam = |this: &mut Self, t: &RawTrim, u: f64, from: f64, to: f64| {
             let (eid, vertices, reversed, points) = this.travel(t)?;
@@ -2682,50 +2700,60 @@ impl Solid<'_> {
         )
     }
 
-    /// Set a torus's tube cut opposite the midpoint of the seam's tube arc (with no seam, opposite the circular
-    /// mean of the samples' tube angles), so the face's `v` samples never straddle the cut. Other shapes are untouched.
+    /// Set a torus's tube cut opposite the circular mean of the samples' tube angles, so a rim on the default cut at
+    /// +-pi does not straddle it (a band's cut comes from its rims, `tube_cut_between_rims`). Other shapes are untouched.
     fn set_tube_cut(&mut self, q: &mut Quadric, bounds: &[Bound]) -> Result<(), Error> {
         if !matches!(q.shape, Shape::Torus(..)) {
             return Ok(());
         }
-        let mut seen = HashSet::new();
-        let seam = bounds
-            .iter()
-            .flat_map(|b| &b.trims)
-            .find(|t| !seen.insert(t.edge))
-            .map(|t| t.edge);
-        if let Some(e) = seam {
-            let mid = trim_point(&self.edge(e)?.curve, false, 0.5)?;
-            q.tube_cut = q.coords(mid)[1] + PI;
-        } else {
-            // No seam: a partial-turn face. The cut goes opposite the circular mean of the samples' tube
-            // angles, so a rim on the default cut at +-pi does not straddle it.
-            let (mut sin, mut cos) = (0.0_f64, 0.0_f64);
-            for t in bounds.iter().flat_map(|b| &b.trims) {
-                for p in sample_points(&self.edge(t.edge)?.curve)? {
-                    let (s, c) = q.coords(p)[1].sin_cos();
-                    sin += s;
-                    cos += c;
-                }
-            }
-            if sin.hypot(cos) > 0.0 {
-                q.tube_cut = sin.atan2(cos) + PI;
+        let (mut sin, mut cos) = (0.0_f64, 0.0_f64);
+        for t in bounds.iter().flat_map(|b| &b.trims) {
+            for p in sample_points(&self.edge(t.edge)?.curve)? {
+                let (s, c) = q.coords(p)[1].sin_cos();
+                sin += s;
+                cos += c;
             }
         }
+        if sin.hypot(cos) > 0.0 {
+            q.tube_cut = sin.atan2(cos) + PI;
+        }
+        Ok(())
+    }
+
+    /// Set a torus band's tube cut opposite the middle of its tube range: from the `Outer` rim's tube angle on to
+    /// the other rim's (the face lies on the side the `Outer` rim turns with, spec E3-06, "Seam-free analytic
+    /// faces"), so a band past half the tube reads on the side the rims say (#1648). Other shapes are untouched.
+    fn tube_cut_between_rims(
+        &mut self,
+        q: &mut Quadric,
+        bounds: &[Bound],
+        [outer, other]: [usize; 2],
+    ) -> Result<(), Error> {
+        if !matches!(q.shape, Shape::Torus(..)) {
+            return Ok(());
+        }
+        let mut at = [0.0; 2];
+        for (a, i) in at.iter_mut().zip([outer, other]) {
+            *a = q.coords(self.travel(&bounds[i].trims[0])?.3[0])[1];
+        }
+        q.tube_cut = at[0] + 0.5 * (at[1] - at[0]).rem_euclid(TAU) + PI;
         Ok(())
     }
 
     /// A cylinder or sphere patch for the face: the full turn from the seam's angle, over the range of
     /// heights or latitudes its edges reach (spec E3-06, "Surface extent"). Returns the surface and its
     /// `u` and `v` ranges.
+    /// Cut at `anchor` when the loops give one (a cylinder's rims, spec E3-06, "Seam-free analytic faces"),
+    /// at the seam's angle otherwise.
     #[allow(clippy::type_complexity)]
-    fn periodic_surface(
+    fn periodic_surface_at(
         &mut self,
         id: u64,
         surface: u64,
         q: &Quadric,
         bounds: &[Bound],
         samples: &[Point3],
+        anchor: Option<f64>,
     ) -> Result<(Surface, (f64, f64), (f64, f64)), Error> {
         let mut seen = HashSet::new();
         let mut seam = None;
@@ -2734,10 +2762,9 @@ impl Solid<'_> {
                 seam = Some(t.edge);
             }
         }
-        // No seam and a bound that is one closed edge or arcs round a whole turn, after `synthesise_seam` took
-        // the two-circle and band forms: a whole turn with no seam to anchor u0 (CR #918), so it is not read rather than read as u0 = 0. The
+        // No seam and a bound that is one closed edge or arcs round a whole turn: a whole turn with no seam to anchor u0 (CR #918), so it is not read rather than read as u0 = 0. The
         // error names the surface (the entity), not the face.
-        if seam.is_none() {
+        if seam.is_none() && anchor.is_none() {
             for b in bounds {
                 let whole = match b.trims.as_slice() {
                     [t] => {
@@ -2756,6 +2783,7 @@ impl Solid<'_> {
         }
         // The seam's angle; at a pole the angle means nothing, so the end farther from the axis gives it.
         let u0 = match seam {
+            _ if anchor.is_some() => anchor.unwrap_or(0.0),
             Some(e) => {
                 let [a, z] = self.edge(e)?.points;
                 if q.lateral(a) >= q.lateral(z) {
@@ -2813,7 +2841,7 @@ impl Solid<'_> {
         [u0, v0]: [f64; 2],
         bound: &Bound,
         face_reversed: bool,
-    ) -> Result<Vec<Built>, Error> {
+    ) -> Result<(Vec<Built>, [i32; 2]), Error> {
         let mut travelled = Vec::new();
         for t in &bound.trims {
             travelled.push((t.edge, self.travel(t)?));
@@ -2885,17 +2913,21 @@ impl Solid<'_> {
         {
             self.b.widen_edge(*eid, DistTol::new(Length::new(gap)));
         }
-        Ok(travelled
-            .into_iter()
-            .zip(lifted.curves)
-            .map(|((_, (eid, vertices, reversed, points)), pc)| Built {
-                edge: Some(eid),
-                vertices,
-                points,
-                reversed,
-                pc,
-            })
-            .collect())
+        let turns = lifted.turns;
+        Ok((
+            travelled
+                .into_iter()
+                .zip(lifted.curves)
+                .map(|((_, (eid, vertices, reversed, points)), pc)| Built {
+                    edge: Some(eid),
+                    vertices,
+                    points,
+                    reversed,
+                    pc,
+                })
+                .collect(),
+            turns,
+        ))
     }
 
     /// Trims of a loop on a cylinder, cone, sphere or torus: every trim is lifted (`lifted_trims`) and a `Singular`
@@ -2908,7 +2940,7 @@ impl Solid<'_> {
         bound: &Bound,
         face_reversed: bool,
     ) -> Result<Vec<Built>, Error> {
-        let lifted = self.lifted_trims(face, surface, start, bound, face_reversed)?;
+        let (lifted, _) = self.lifted_trims(face, surface, start, bound, face_reversed)?;
         insert_pole_trims(
             &PoleRows::Surface(pcurve::poles(surface)?),
             lifted,
@@ -3063,6 +3095,21 @@ fn closed_axis(surface: &Surface) -> Result<Option<usize>, Error> {
     Ok(None)
 }
 
+/// The points of the axis a cap may reach: a cone's apex, a sphere's south and north poles.
+fn axis_ends(q: &Quadric) -> Vec<Point3> {
+    let f = q.frame;
+    let at = |s: f64, r: f64| Point3 {
+        x: Length::new(f.origin.x.value() + s * r * f.z_axis.x.value()),
+        y: Length::new(f.origin.y.value() + s * r * f.z_axis.y.value()),
+        z: Length::new(f.origin.z.value() + s * r * f.z_axis.z.value()),
+    };
+    match q.shape {
+        Shape::Cone(..) => vec![at(0.0, 0.0)],
+        Shape::Sphere(r) => vec![at(-1.0, r.value()), at(1.0, r.value())],
+        _ => Vec::new(),
+    }
+}
+
 /// A degree-1 pcurve from `from` to `to` over `[0, 1]`.
 fn segment(from: [f64; 2], to: [f64; 2]) -> Result<Curve2D, Error> {
     let p = |a: [f64; 2]| Point2 {
@@ -3185,7 +3232,10 @@ fn lowered_apex(quadric: &Quadric, low: f64) -> Quadric {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rumi_brep::LoopKind;
     use rumi_core::tolerance::{COINCIDENT, IMPORT_BOOLEAN, IMPORT_COOKE, IMPORT_HEAL};
+    use rumi_core::units::Vector3;
+    use rumi_nurbs::circle_arc_3d;
     use rumi_validate::{BrepChecks, Check, Validate};
 
     #[test]
@@ -3558,7 +3608,7 @@ mod tests {
     #[test]
     fn a_cooke_barrel_cylinder_face_is_lifted() {
         // oracle: fixture Cooke Triplet Barrel Demo.step: a cylinder face of two whole rims that are fitted
-        // B-splines (not circles) and a synthesised seam each end; its trims are the lifted kind like any
+        // B-splines (not circles), lifted with no seam edge; its trims are the lifted kind like any
         // cylinder's (spec E3-06, "Pcurves"; CR #2349).
         let path = format!(
             "{}/../../fixtures/step/Cooke Triplet Barrel Demo.step",
@@ -3600,16 +3650,16 @@ mod tests {
     }
 
     #[test]
-    fn the_whole_sphere_seam_is_lifted() {
-        // oracle: spec E3-06 ("Poles, seams, the whole sphere": the whole sphere's seam is a lifted pcurve of
-        // the meridian); fixture sphere.step (R 10): the face is on `Surface::sphere` and each of its two seam
-        // trims is the lifted kind, the two pole trims `Singular`.
+    fn an_off_circle_cone_rim_is_lifted() {
+        // oracle: fixture Cooke Triplet Barrel Demo.step, solid 4's cone band: two whole rims that are fitted
+        // B-splines (not circles); read as the cylinder's are (spec E3-06, "Seam-free analytic faces" and
+        // "Pcurves"), every trim is the lifted kind and none is a seam.
         let path = format!(
-            "{}/../../fixtures/step/sphere.step",
+            "{}/../../fixtures/step/Cooke Triplet Barrel Demo.step",
             env!("CARGO_MANIFEST_DIR")
         );
-        let m = read(&std::fs::read(path).unwrap(), IMPORT_BOOLEAN, BrepChecks).unwrap();
-        let (mut seams, mut poles) = (0, 0);
+        let m = read(&std::fs::read(path).unwrap(), IMPORT_COOKE, BrepChecks).unwrap();
+        let mut seen = 0;
         for s in &m.solids {
             let b = &s.brep;
             for f in b
@@ -3620,27 +3670,32 @@ mod tests {
                 let face = b.face(f);
                 if !matches!(
                     b.surface(face.surface).analytic(),
-                    Some(rumi_nurbs::Analytic::Sphere { .. })
+                    Some(rumi_nurbs::Analytic::Cone { .. })
                 ) {
                     continue;
                 }
                 for &l in &face.loops {
                     for &t in &b.loop_(l).trims {
                         let trim = b.trim(t);
-                        if trim.kind == rumi_brep::TrimKind::Singular {
-                            poles += 1;
-                        } else {
-                            seams += 1;
+                        if trim.kind != rumi_brep::TrimKind::Singular {
+                            seen += 1;
                             assert!(
                                 b.curve2d(trim.curve).lifted().is_some(),
-                                "a sphere seam is a fitted curve, not the lifted kind"
+                                "{}: a cone trim is a fitted curve, not the lifted kind",
+                                s.product
+                            );
+                            assert_ne!(
+                                trim.kind,
+                                rumi_brep::TrimKind::Seam,
+                                "{}: a cone seam",
+                                s.product
                             );
                         }
                     }
                 }
             }
         }
-        assert_eq!((seams, poles), (2, 2));
+        assert!(seen > 0);
     }
 
     /// The trims of every face of `m` on an analytic surface of the kind `is`: (lifted, singular).
@@ -3675,21 +3730,229 @@ mod tests {
     #[test]
     fn an_apex_cone_rim_is_lifted() {
         // oracle: spec E3-06 ("Pcurves": a cone's trim is the lifted kind); fixture apex.step (cone of height 10,
-        // base radius 5, apex at the origin): the loop is the rim and the seam down to the apex and back, all
-        // three lifted, and the one `Singular` trim across the apex where the turn of the rim is taken back.
+        // base radius 5, apex at the origin): the cone face is the rim's own lifted trim and the one `Singular` trim
+        // of the pole loop, where the turn of the rim is taken back (ADR-0057 section C).
         let m = read_fixture("apex");
         let got = lifted_and_singular(&m, |a| matches!(a, rumi_nurbs::Analytic::Cone { .. }));
-        assert_eq!(got.0, 3, "a cone trim is not lifted");
+        assert_eq!(got.0, 1, "a cone trim is not lifted");
         assert_eq!(got.1, 1, "one Singular trim across the apex");
+    }
+
+    #[test]
+    fn the_outer_loop_of_a_sphere_and_a_cap_turns_plus_one() {
+        // oracle: CONVENTIONS.md (:15-18) and spec E1-06 ("Which loop is `Outer`"): the loop that turns +1 on a
+        // face that is not reversed is `Outer`, as `pair_rims` has it; fixtures sphere.step (the whole sphere)
+        // and apex.step (a cone cap), both faces of the surface's own sense.
+        for stem in ["sphere", "apex"] {
+            let m = read_fixture(stem);
+            let b = &m.solids[0].brep;
+            let mut seen = 0;
+            for f in b
+                .solid_ids()
+                .flat_map(|x| b.solid(x).shells.clone())
+                .flat_map(|sh| b.shell(sh).faces.clone())
+            {
+                let face = b.face(f);
+                if face.loops.len() != 2 {
+                    continue;
+                }
+                assert!(!face.reversed, "{stem}: a reversed face");
+                for &l in &face.loops {
+                    if b.loop_(l).kind == rumi_brep::LoopKind::Outer {
+                        seen += 1;
+                        let t = rumi_brep::query::turns(b, l).unwrap();
+                        assert_eq!(t, [1, 0], "{stem}: the Outer loop's turns");
+                    }
+                }
+            }
+            assert_eq!(seen, 1, "{stem}: one two-loop face");
+        }
+    }
+
+    #[test]
+    fn the_outer_loop_of_a_reversed_sphere_and_cap_turns_minus_one() {
+        // oracle: CONVENTIONS.md (:15-18) and spec E1-06 ("Which loop is `Outer`"): on a reversed face the loop
+        // that turns -1 is `Outer`; fixtures sphere.step and apex.step with each ADVANCED_FACE's same_sense set
+        // to `.F.` (no fixture has a reversed whole sphere or cap).
+        for stem in ["sphere", "apex"] {
+            let path = format!(
+                "{}/../../fixtures/step/{stem}.step",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let text = std::fs::read_to_string(path).unwrap();
+            let step = text.lines().map(|l| {
+                if l.contains("= ADVANCED_FACE(") {
+                    l.replace(",.T.);", ",.F.);")
+                } else {
+                    l.to_string()
+                }
+            });
+            let step = step.collect::<Vec<_>>().join("\n");
+            let m = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks)
+                .unwrap_or_else(|e| panic!("{stem}: {e}"));
+            let b = &m.solids[0].brep;
+            let mut seen = 0;
+            for f in b
+                .solid_ids()
+                .flat_map(|x| b.solid(x).shells.clone())
+                .flat_map(|sh| b.shell(sh).faces.clone())
+            {
+                let face = b.face(f);
+                if face.loops.len() != 2 {
+                    continue;
+                }
+                assert!(face.reversed, "{stem}: a face that is not reversed");
+                for &l in &face.loops {
+                    if b.loop_(l).kind == rumi_brep::LoopKind::Outer {
+                        seen += 1;
+                        let t = rumi_brep::query::turns(b, l).unwrap();
+                        assert_eq!(t, [-1, 0], "{stem}: the Outer loop's turns");
+                    }
+                }
+            }
+            assert_eq!(seen, 1, "{stem}: one two-loop face");
+        }
+    }
+
+    #[test]
+    fn a_cap_has_a_rim_and_a_pole_loop() {
+        // oracle: ADR-0057 section C and the plan's O1 (a full-turn analytic face reads with no seam); fixture
+        // apex.step (cone of height 10, base radius 5, apex at the origin, its file holding a seam to the apex):
+        // the cone face is two loops, the rim's one lifted trim turning once in `u`, and the apex's one `Singular`
+        // trim turning back; no trim is a seam and the solid's one edge is the rim.
+        let m = read_fixture("apex");
+        let b = &m.solids[0].brep;
+        assert_eq!(b.edges().len(), 1, "only the rim is an edge");
+        let mut cones = 0;
+        for f in b
+            .solid_ids()
+            .flat_map(|x| b.solid(x).shells.clone())
+            .flat_map(|sh| b.shell(sh).faces.clone())
+        {
+            let face = b.face(f);
+            if !matches!(
+                b.surface(face.surface).analytic(),
+                Some(rumi_nurbs::Analytic::Cone { .. })
+            ) {
+                continue;
+            }
+            cones += 1;
+            assert_eq!(face.loops.len(), 2, "a rim and a pole loop");
+            let mut turns = Vec::new();
+            for &l in &face.loops {
+                let trims = &b.loop_(l).trims;
+                assert_eq!(trims.len(), 1);
+                let t = b.trim(trims[0]);
+                assert_ne!(t.kind, rumi_brep::TrimKind::Seam);
+                turns.push((t.kind, rumi_brep::query::turns(b, l).unwrap()));
+            }
+            turns.sort_by_key(|(_, t)| t[0]);
+            assert_eq!(turns[0].1[1], 0);
+            assert_eq!(turns[0].1[0], -turns[1].1[0], "{turns:?}");
+            assert_eq!(turns[0].1[0].abs(), 1, "{turns:?}");
+            assert_eq!(
+                turns
+                    .iter()
+                    .filter(|(k, _)| *k == rumi_brep::TrimKind::Singular)
+                    .count(),
+                1
+            );
+        }
+        assert_eq!(cones, 1);
+    }
+
+    #[test]
+    fn an_oblique_apex_rim_reads() {
+        // oracle: closed form. A sphere of radius 10 about the origin cut by the plane through (3.6, 0, 4.8) with
+        // normal (0.6, 0, 0.8), 6 mm from the centre: the cap on the normal's side has height h = 4, so volume
+        // pi h^2 (3 R - h) / 3 and area 2 pi R h + pi (R^2 - 36). Its rim is a circle in a tilted plane, no circle
+        // about the sphere's axis, and it turns once about it, so the north pole (0, 0, 10) is inside.
+        let swap = |t: &str, from: &str, to: &str| {
+            assert!(t.contains(from), "apex.step lacks {from:?}");
+            t.replace(from, to)
+        };
+        let m = apex_step(|t| {
+            let t = swap(
+                &t,
+                "CONICAL_SURFACE('',#32,0.,0.463647609001)",
+                "SPHERICAL_SURFACE('',#32,10.)",
+            );
+            let t = swap(&t, "EDGE_LOOP('',(#20,#54,#77))", "EDGE_LOOP('',(#20))");
+            let t = swap(
+                &t,
+                "#23 = CARTESIAN_POINT('',(5.,-1.224646799147E-15,10.));",
+                "#23 = CARTESIAN_POINT('',(10.,0.,0.));",
+            );
+            let t = swap(&t, "#25 = CIRCLE('',#26,5.);", "#25 = CIRCLE('',#26,8.);");
+            let t = swap(
+                &t,
+                "#27 = CARTESIAN_POINT('',(0.,0.,10.));",
+                "#27 = CARTESIAN_POINT('',(3.6,0.,4.8));",
+            );
+            let t = swap(
+                &t,
+                "#28 = DIRECTION('',(0.,0.,1.));",
+                "#28 = DIRECTION('',(0.6,0.,0.8));",
+            );
+            let t = swap(
+                &t,
+                "#29 = DIRECTION('',(1.,0.,-0.));",
+                "#29 = DIRECTION('',(0.8,0.,-0.6));",
+            );
+            let t = swap(
+                &t,
+                "#45 = CARTESIAN_POINT('',(0.,0.,10.));",
+                "#45 = CARTESIAN_POINT('',(3.6,0.,4.8));",
+            );
+            let t = swap(
+                &t,
+                "#46 = DIRECTION('',(0.,0.,1.));",
+                "#46 = DIRECTION('',(-0.6,0.,-0.8));",
+            );
+            let t = swap(
+                &t,
+                "#47 = DIRECTION('',(1.,0.,-0.));",
+                "#47 = DIRECTION('',(0.8,0.,-0.6));",
+            );
+            let t = swap(
+                &t,
+                "#20 = ORIENTED_EDGE('',*,*,#21,.F.);",
+                "#20 = ORIENTED_EDGE('',*,*,#21,.T.);",
+            );
+            swap(
+                &t,
+                "#81 = ORIENTED_EDGE('',*,*,#21,.T.);",
+                "#81 = ORIENTED_EDGE('',*,*,#21,.F.);",
+            )
+        });
+        assert_eq!(m.solids.len(), 1);
+        let b = &m.solids[0].brep;
+        passes("oblique cap", b);
+        assert_eq!(b.faces().len(), 2);
+        let got = rumi_brep::mass::properties(b, b.solid_ids().next().unwrap()).unwrap();
+        let rel = rumi_core::tolerance::MASS_OCCT_BSPLINE_REL.ratio().value();
+        let volume = PI * 16.0 * 26.0 / 3.0;
+        let area = 2.0 * PI * 10.0 * 4.0 + PI * 64.0;
+        assert!(
+            (got.volume.value() - volume).abs() <= rel * volume,
+            "volume {} against {volume}",
+            got.volume.value()
+        );
+        assert!(
+            (got.area.value() - area).abs() <= rel * area,
+            "area {} against {area}",
+            got.area.value()
+        );
     }
 
     #[test]
     fn a_torus_fillet_lifts_across_its_tube_cut() {
         // oracle: spec E3-06 ("Pcurves"); fixture boss.step's two fillet faces #168 and #485 (torus R 6, r 1), each
-        // of two rims and two seams across the tube cut: every trim is the lifted kind (4 trims a face, 8 in all).
+        // of two rims and no seam (the tube cut is opposite the middle of the band): every trim is the lifted kind
+        // (2 trims a face, 4 in all).
         let m = read_fixture("boss");
         let got = lifted_and_singular(&m, |a| matches!(a, rumi_nurbs::Analytic::Torus { .. }));
-        assert_eq!(got.0, 8, "a torus trim is not lifted");
+        assert_eq!(got.0, 4, "a torus trim is not lifted");
     }
 
     #[test]
@@ -3725,6 +3988,46 @@ mod tests {
             matches!(&e, Error::Unsupported { entity, .. } if entity == "VERTEX_LOOP"),
             "{e:?}"
         );
+    }
+
+    #[test]
+    fn the_whole_sphere_has_no_seam_trim() {
+        // oracle: ADR-0057 section C and the plan's O1 (a full-turn analytic face reads with no seam); fixture
+        // sphere.step (R 10): the face is on `Surface::sphere` with two loops of one `Singular` pole trim each,
+        // no trim of it is an edge's, and the solid's brep has no edge at all.
+        let path = format!(
+            "{}/../../fixtures/step/sphere.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let m = read(&std::fs::read(path).unwrap(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+        let mut faces = 0;
+        for s in &m.solids {
+            let b = &s.brep;
+            assert_eq!(b.edges().len(), 0, "the whole sphere has an edge");
+            for f in b
+                .solid_ids()
+                .flat_map(|x| b.solid(x).shells.clone())
+                .flat_map(|sh| b.shell(sh).faces.clone())
+            {
+                let face = b.face(f);
+                if !matches!(
+                    b.surface(face.surface).analytic(),
+                    Some(rumi_nurbs::Analytic::Sphere { .. })
+                ) {
+                    continue;
+                }
+                faces += 1;
+                assert_eq!(face.loops.len(), 2, "a pole loop each");
+                for &l in &face.loops {
+                    let trims = &b.loop_(l).trims;
+                    assert_eq!(trims.len(), 1);
+                    let trim = b.trim(trims[0]);
+                    assert_eq!(trim.kind, rumi_brep::TrimKind::Singular);
+                    assert!(trim.edge.is_none());
+                }
+            }
+        }
+        assert_eq!(faces, 1);
     }
 
     #[test]
@@ -4436,18 +4739,18 @@ END-ISO-10303-21;
         passes("periodic seam loop", &m.solids[0].brep);
     }
 
-    /// The closed shell of `periodic_seam_first_loop_closes` whose top rim starts at angle pi and whose seam is a chord off the
-    /// cylinder: a periodic loop that cannot close mid-loop.
+    /// The closed shell of `periodic_seam_first_loop_closes` whose top rim is 0.01 mm off the cylinder: the seam is a
+    /// line on the cylinder and no part of the face once read (plan #2664), so the discontinuity sits in the rim
+    /// that stays. A periodic loop that cannot close.
     fn mid_loop_break_step() -> String {
         let base = seamless_cylinder_step();
         base
             .replace("#60 = CIRCLE('',#44,10.);", &exact_rim(200, 10.0, 0.0))
-            .replace("#61 = CIRCLE('',#45,10.);", &exact_rim_from(210, 10.0, 5.0, 1))
+            .replace("#61 = CIRCLE('',#45,10.);", &exact_rim(210, 10.01, 5.0))
             .replace("#62 = EDGE_CURVE('',#52,#52,#60,.T.);", "#62 = EDGE_CURVE('',#52,#52,#200,.T.);")
             .replace("#63 = EDGE_CURVE('',#53,#53,#61,.T.);", "#63 = EDGE_CURVE('',#53,#53,#210,.T.);\n\
                 #64 = EDGE_CURVE('',#52,#53,#65,.T.);\n#65 = LINE('',#50,#66);\n\
-                #66 = VECTOR('',#67,1.);\n#67 = DIRECTION('',(-0.9701425001453319,0.,0.24253562503633297));")
-            .replace("#51 = CARTESIAN_POINT('',(10.,0.,5.));", "#51 = CARTESIAN_POINT('',(-10.,0.,5.));")
+                #66 = VECTOR('',#42,5.);")
             .replace("(#121,#124),#72", "(#121),#72")
             .replace(
                 "#122 = EDGE_LOOP('',(#123));\n#123 = ORIENTED_EDGE('',*,*,#62,.T.);\n#124 = FACE_BOUND('',#125,.T.);\n#125 = EDGE_LOOP('',(#126));\n#126 = ORIENTED_EDGE('',*,*,#63,.F.);",
@@ -4486,9 +4789,10 @@ END-ISO-10303-21;
     #[test]
     fn a_mid_loop_discontinuity_widens_its_edge() {
         // oracle: ADR-0045 (plan #2051 O3, CR #2123): a fitted periodic loop that cannot close widens its edge
-        // and never panics the checker, wherever in the loop the discontinuity sits. Fixture: the closed shell of
-        // `periodic_seam_first_loop_closes` whose top rim starts at angle pi (its vertex at (-10, 0, 5)) and whose
-        // seam is the chord from (10, 0, 0) to it, off the cylinder: the break is mid-loop, not last-to-first.
+        // and never panics the checker. Fixture: `mid_loop_break_step`, the closed shell of
+        // `periodic_seam_first_loop_closes` whose top rim is 0.01 mm off the cylinder (radius 10.01 against 10).
+        // The seam is a line on the cylinder that `relink` drops (plan #2664), so what is left is a one-trim rim
+        // loop whose closing joint, its end to its start, is the break; CR #2849.
         let step = mid_loop_break_step();
         let m = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(m.solids.len(), 1);
@@ -4591,6 +4895,26 @@ END-ISO-10303-21;
         assert!(
             b.vertices().iter().any(|v| at(v.point, [x, y, z])),
             "no vertex at the seam's end on rim b"
+        );
+    }
+
+    #[test]
+    fn a_skew_band_loop_is_rim_seam_two_parts_seam() {
+        // oracle: closed-form from `a_skew_band_splits_its_second_rim_at_the_seam`: the band's one loop runs rim a,
+        // the seam, rim b's two parts, the seam back (five trims, `closed_seam_trims`), and the seam is the one
+        // edge both seam trims use, one in each direction; the two caps' loops are rim a (one trim) and rim b's
+        // two parts (two trims).
+        let m = read_fixture("band_skew");
+        let b = &m.solids[0].brep;
+        let mut sizes: Vec<usize> = b.loops().iter().map(|l| l.trims.len()).collect();
+        sizes.sort_unstable();
+        assert_eq!(sizes, [1, 2, 5]);
+        let band = b.loops().iter().find(|l| l.trims.len() == 5).unwrap();
+        let edge = |i: usize| b.trim(band.trims[i]).edge;
+        assert_eq!(edge(1), edge(4), "the seam edge is used twice");
+        assert_ne!(
+            b.trim(band.trims[1]).reversed,
+            b.trim(band.trims[4]).reversed
         );
     }
 
@@ -4809,9 +5133,9 @@ END-ISO-10303-21;
     }
 
     #[test]
-    fn seamless_cylinder_reads_with_a_synthesised_seam() {
-        // oracle: spec E3-06 as amended, "Poles, seams, the whole sphere"; fixture: the Cooke record's
-        // 3 faces and 3 edges per lens (two circles and the one synthesised seam).
+    fn seamless_cylinder_reads_with_no_seam() {
+        // oracle: spec E3-06, "Seam-free analytic faces" (plan #2664, ADR-0057 B): the Cooke record's 3 faces and
+        // 3 edges per lens are two circles and a seam OCCT counts; the reader has the two circles and one turn.
         let m = read(
             seamless_cylinder_step().as_bytes(),
             IMPORT_BOOLEAN,
@@ -4821,7 +5145,7 @@ END-ISO-10303-21;
         assert_eq!(m.solids.len(), 1);
         let b = &m.solids[0].brep;
         passes("seamless cylinder", b);
-        assert_eq!((b.faces().len(), b.edges().len()), (3, 3));
+        assert_eq!((b.faces().len(), b.edges().len()), (3, 2));
     }
 
     #[test]
@@ -4830,8 +5154,8 @@ END-ISO-10303-21;
         // closed B-spline loops that bound no turn (cross holes). Here the 10 mm cylinder of the seamless
         // fixture, 5 mm tall, gets one such hole: the cubic interpolant of a radius-1 cross hole whose axis is -X at
         // z = 2.5 (x = -sqrt(100 - y^2), y = cos t, z = 2.5 + sin t, 24 steps, 3e-5 mm off the cylinder), a
-        // single closed edge, away from the seam at u = 0. The face reads: the two circles take the synthesised
-        // seam as in the fixture above, the hole stays a loop of its own.
+        // single closed edge, away from the seam at u = 0. The face reads: the two circles are lifted with no
+        // seam edge, as in the fixture above, and the hole stays a loop of its own.
         let hole = "#700 = CARTESIAN_POINT('',(-9.9498743710662,1,2.5));\n\
 #701 = CARTESIAN_POINT('',(-9.94967797706223,1.00054316255148,2.67467387294719));\n\
 #702 = CARTESIAN_POINT('',(-9.95745230990333,0.929604278161092,2.9359284345157));\n\
@@ -4876,6 +5200,21 @@ END-ISO-10303-21;
         assert_eq!(s.inner_loops, 1);
     }
 
+    #[test]
+    fn a_seam_free_cylinder_face_counts_one_seam_piece_for_the_genus() {
+        // oracle: spec E3-06 genus count, V - E + F - (L - F) = 2 - 2G, on the seamless cylinder fixture: two
+        // rims (2 edges) plus the one seam the reader replaced (`seam_pieces.len()`) make the 3 edges of
+        // V = 2, F = 3 (Euler 2 - 3 + 3 = 2); the closing adds no inner loop.
+        let step = seamless_cylinder_step();
+        let file = part21::parse(step.as_bytes()).unwrap();
+        let g = Geometry::new(&file).unwrap();
+        let mut s = solid_over(&g);
+        s.face(120).unwrap();
+        assert_eq!(s.seam_pieces.len(), 1);
+        assert_eq!(s.inner_loops, 0);
+        assert_eq!(s.used_edges.len() + s.seam_pieces.len(), 3);
+    }
+
     /// A `Solid` over `g`, to run one face of it.
     fn solid_over<'a>(g: &'a Geometry) -> Solid<'a> {
         Solid {
@@ -4890,6 +5229,7 @@ END-ISO-10303-21;
             used_vertices: HashSet::new(),
             used_edges: HashSet::new(),
             inner_loops: 0,
+            seam_pieces: Vec::new(),
             reversed: HashSet::new(),
             split_at: HashMap::new(),
             halves: HashMap::new(),
@@ -4994,6 +5334,49 @@ END-ISO-10303-21;
     }
 
     #[test]
+    fn periodic_surface_at_starts_at_the_seam_or_the_anchor() {
+        // oracle: spec E3-06 ("Seam-free analytic faces"), closed form: boss.step's cylinder face #423 has its
+        // seam along the axis, so with no anchor the patch's u range is the full turn from that seam line's
+        // angle, and with an anchor it is the full turn from the anchor itself.
+        let path = format!(
+            "{}/../../fixtures/step/boss.step",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let file = part21::parse(&std::fs::read(path).unwrap()).unwrap();
+        let g = Geometry::new(&file).unwrap();
+        let (face, surf, bound) = (423, 211, 424);
+        let mut s = solid_over(&g);
+        let q = g.quadric(surf).unwrap();
+        let bounds = vec![s.bound(bound).unwrap()];
+        let mut samples = Vec::new();
+        let mut seen = HashSet::new();
+        let mut seam = None;
+        for t in &bounds[0].trims {
+            if !seen.insert(t.edge) {
+                seam = Some(t.edge);
+            }
+            samples.extend(sample_points(&s.edge(t.edge).unwrap().curve).unwrap());
+        }
+        let seam_angle = q.angle(s.edge(seam.unwrap()).unwrap().points[0]);
+        let tol = rumi_core::tolerance::KNOT_ROUND_OFF.param().value();
+        let (_, u, _) = s
+            .periodic_surface_at(face, surf, &q, &bounds, &samples, None)
+            .unwrap();
+        assert!(
+            (u.0 - seam_angle).abs() <= tol,
+            "{} vs seam {seam_angle}",
+            u.0
+        );
+        assert!((u.1 - u.0 - TAU).abs() <= tol);
+        let anchor = seam_angle + 1.0;
+        let (_, u, _) = s
+            .periodic_surface_at(face, surf, &q, &bounds, &samples, Some(anchor))
+            .unwrap();
+        assert!((u.0 - anchor).abs() <= tol, "{} vs anchor {anchor}", u.0);
+        assert!((u.1 - u.0 - TAU).abs() <= tol);
+    }
+
+    #[test]
     fn a_cylinder_rim_is_lifted_not_fitted() {
         // oracle: spec E3-06 ("Pcurves": a cylinder's trim is the lifted kind, never fitted); fixture boss.step's
         // cylinder face #423 (R 5, two rims and two seams): every trim `periodic_trims` writes is a lifted
@@ -5014,7 +5397,7 @@ END-ISO-10303-21;
             samples.extend(sample_points(&s.edge(t.edge).unwrap().curve).unwrap());
         }
         let (surface, urange, vrange) = s
-            .periodic_surface(face, surf, &q, &bounds, &samples)
+            .periodic_surface_at(face, surf, &q, &bounds, &samples, None)
             .unwrap();
         let built = s
             .periodic_trims(face, &surface, [urange.0, 0.0], &bounds[0], false)
@@ -5150,7 +5533,7 @@ END-ISO-10303-21;
 
     #[test]
     fn classify_tells_a_circle_a_generator_and_neither() {
-        // oracle: spec E3-06, "The rules kept and the rules gone" (`classify` stays for `synthesised_off_analytic`):
+        // oracle: spec E3-06, "The rules kept and the rules gone" (`classify` stays):
         // a full circle of constant height is Horizontal in both senses, a straight edge along the axis direction is
         // Vertical, and a half circle (its ends apart) is neither. Fixture: the seamless cylinder #72, radius 10 about +Z.
         let tol = IMPORT_BOOLEAN;
@@ -5184,52 +5567,11 @@ END-ISO-10303-21;
     }
 
     #[test]
-    fn seamless_cylinder_rims_are_not_off_analytic() {
-        // oracle: spec E3-06 amendment 2 of #943, "Periodic B-spline rims": a loop of two whole rims and
-        // synthesised seams whose rims are all plain circles of constant height is lifted; the seamless
-        // fixture's rims are not off-analytic.
-        let tol = IMPORT_BOOLEAN;
-        let text = seamless_cylinder_step();
-        let file = part21::parse(text.as_bytes()).unwrap();
-        let g = Geometry::new(&file).unwrap();
-        let q = g.quadric(72).unwrap();
-
-        let mut s = Solid {
-            g: &g,
-            ix: g.instances(),
-            b: BrepBuilder::new(BrepChecks),
-            tol,
-            bounded: tol,
-            healed: HashMap::new(),
-            vertices: HashMap::new(),
-            edges: HashMap::new(),
-            used_vertices: HashSet::new(),
-            used_edges: HashSet::new(),
-            inner_loops: 0,
-            reversed: HashSet::new(),
-            split_at: HashMap::new(),
-            halves: HashMap::new(),
-        };
-        // Building the face inserts the synthesised seam that `synthesised_off_analytic` looks for.
-        s.face(120).unwrap();
-        for b in [121, 124] {
-            let mut bound = s.bound(b).unwrap();
-            bound.trims.push(RawTrim {
-                edge: SYNTHESISED_SEAM,
-                forward: true,
-            });
-            assert!(
-                !s.synthesised_off_analytic(&q, &bound).unwrap(),
-                "bound #{b}"
-            );
-        }
-    }
-
-    #[test]
-    fn seamless_cone_reads_with_a_synthesised_seam() {
+    fn seamless_cone_reads_with_no_seam() {
         // oracle: spec E3-06 as #929 amended it, "Poles, seams, the whole sphere"; fixture: the Cooke record's
-        // 3 faces and 3 edges per seamless periodic face. The frustum grows 1 mm in radius over 5 mm of
-        // height, so the semi-angle is atan(0.2).
+        // 3 faces and 3 edges per seamless periodic face, which ADR-0057 B lowers by the seam edge: the cone
+        // reads with no seam, 3 faces and 2 edges (the edges plus one turn make OCCT's 3). The frustum grows
+        // 1 mm in radius over 5 mm of height, so the semi-angle is atan(0.2).
         let step = seamless_cylinder_step()
             .replace(
                 "#51 = CARTESIAN_POINT('',(10.,0.,5.));",
@@ -5244,7 +5586,7 @@ END-ISO-10303-21;
         assert_eq!(m.solids.len(), 1);
         let b = &m.solids[0].brep;
         passes("seamless cone", b);
-        assert_eq!((b.faces().len(), b.edges().len()), (3, 3));
+        assert_eq!((b.faces().len(), b.edges().len()), (3, 2));
     }
 
     /// `step` with each `(from, to)` applied, each asserted to change it.
@@ -5289,8 +5631,8 @@ END-ISO-10303-21;
     #[test]
     fn seamless_cylinder_circles_at_differing_angles_read_with_a_split() {
         // oracle: spec E3-06 as amended (plan #1569, #1581), "The seamless periodic face": circles 90 and 180
-        // degrees apart; the seam at the first circle's angle splits the second circle there, so the solid has
-        // 3 faces, 4 edges (2 halves, the first circle, the seam) and 3 vertices: V - E + F = 2.
+        // degrees apart; the cut at the first circle's angle splits the second circle there, so the solid has
+        // 3 faces, 3 edges (2 halves, the first circle) and 3 vertices, and one turn (ADR-0057 B, `keep-splits`).
         for top in ["(0.,10.,5.)", "(-10.,0.,5.)"] {
             let step = edited(
                 seamless_cylinder_step(),
@@ -5302,38 +5644,7 @@ END-ISO-10303-21;
             let m = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
             let b = &m.solids[0].brep;
             passes("cylinder at differing angles", b);
-            assert_eq!((b.faces().len(), b.edges().len()), (3, 4), "{top}");
-        }
-    }
-
-    #[test]
-    fn seamless_cylinder_split_bound_runs_circle_seam_halves_seam() {
-        // oracle: spec E3-06 as amended (plan #1569, #1581): the cylinder's bound is the first circle, the seam,
-        // the second circle's two halves from the split point round, the seam back; the loop is closed and the
-        // seam is one edge run both ways.
-        for top in ["(0.,10.,5.)", "(-10.,0.,5.)"] {
-            let step = edited(
-                seamless_cylinder_step(),
-                &[(
-                    "#51 = CARTESIAN_POINT('',(10.,0.,5.));",
-                    &format!("#51 = CARTESIAN_POINT('',{top});"),
-                )],
-            );
-            let m = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
-            let b = &m.solids[0].brep;
-            let bounds: Vec<_> = b.loops().iter().filter(|l| l.trims.len() == 5).collect();
-            assert_eq!(bounds.len(), 1, "{top}");
-            let t: Vec<_> = bounds[0].trims.iter().map(|&id| b.trim(id)).collect();
-            for i in 0..5 {
-                assert_eq!(t[i].vertices[1], t[(i + 1) % 5].vertices[0], "{top}: {i}");
-            }
-            assert_eq!(t[1].edge, t[4].edge, "{top}: one seam edge");
-            assert_ne!(t[1].reversed, t[4].reversed, "{top}: seam run both ways");
-            let edges: HashSet<_> = [0, 1, 2, 3].map(|i| t[i].edge).into_iter().collect();
-            assert_eq!(edges.len(), 4, "{top}: circle, seam and two halves");
-            // The halves start at the split point, where the seam ends.
-            assert_eq!(t[1].vertices[1], t[2].vertices[0], "{top}");
-            assert_eq!(t[2].reversed, t[3].reversed, "{top}: halves run alike");
+            assert_eq!((b.faces().len(), b.edges().len()), (3, 3), "{top}");
         }
     }
 
@@ -5341,7 +5652,8 @@ END-ISO-10303-21;
     fn seamless_torus_circles_at_differing_angles_read_with_a_split() {
         // oracle: spec E3-06 as amended (plan #1569, #1581): a torus band (major 10, minor 2) from the outer
         // equator at u = 0 to the tube top at u = 90 or 180 degrees, closed by a disk at each end; the seam is
-        // the tube arc at the first circle's angle. 3 faces, 4 edges: the same counts as the cylinder.
+        // the tube arc at the first circle's angle. ADR-0057 B: the face splits there, so it reads 3 faces and 3
+        // edges (the cylinder's 2 plus the split), with no seam edge; the edges plus one turn make OCCT's 4.
         for top in ["(0.,10.,2.)", "(-10.,0.,2.)"] {
             let step = edited(
                 seamless_cylinder_step(),
@@ -5368,7 +5680,175 @@ END-ISO-10303-21;
             let m = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
             let b = &m.solids[0].brep;
             passes("torus at differing angles", b);
-            assert_eq!((b.faces().len(), b.edges().len()), (3, 4), "{top}");
+            assert_eq!((b.faces().len(), b.edges().len()), (3, 3), "{top}");
+        }
+    }
+
+    #[test]
+    fn a_seamless_torus_band_with_a_hole_and_offset_rims_reads() {
+        // oracle: CR #2932 (review M2 round 1, finding 2): the torus band of the test above (major 10, minor 2,
+        // from the outer equator at u = 0 to the tube top at u = 180 degrees) gets one closed hole, a 0.1 mm
+        // circle in (u, v) about u = 90 degrees, tube angle 45 degrees, as a 48-segment polyline (2e-4 mm off
+        // the torus), a single closed edge. The rims sit at different angles, so the face splits; the hole
+        // stays a loop of its own.
+        let hole = "#700 = CARTESIAN_POINT('',(-0.099998720751,11.4137755148,1.41421356237));\n\
+#701 = CARTESIAN_POINT('',(-0.0990628106447,11.4045236796,1.42341297493));\n\
+#702 = CARTESIAN_POINT('',(-0.096435559651,11.3953863422,1.43239590547));\n\
+#703 = CARTESIAN_POINT('',(-0.0921658397057,11.3865235305,1.44101284066));\n\
+#704 = CARTESIAN_POINT('',(-0.0863301371322,11.3780924814,1.44912329998));\n\
+#705 = CARTESIAN_POINT('',(-0.0790309968551,11.3702445519,1.45659778228));\n\
+#706 = CARTESIAN_POINT('',(-0.0703950689612,11.3631221387,1.46331935495));\n\
+#707 = CARTESIAN_POINT('',(-0.0605708068818,11.3568556937,1.46918490068));\n\
+#708 = CARTESIAN_POINT('',(-0.049725867969,11.3515609232,1.47410605303));\n\
+#709 = CARTESIAN_POINT('',(-0.0380442667644,11.3473362548,1.47800986414));\n\
+#710 = CARTESIAN_POINT('',(-0.0257233292919,11.3442606491,1.48083925473));\n\
+#711 = CARTESIAN_POINT('',(-0.0129704937854,11.3423918238,1.48255329777));\n\
+#712 = CARTESIAN_POINT('',(6.94482806808e-16,11.3417649447,1.48312738269));\n\
+#713 = CARTESIAN_POINT('',(0.0129704937854,11.3423918238,1.48255329777));\n\
+#714 = CARTESIAN_POINT('',(0.0257233292919,11.3442606491,1.48083925473));\n\
+#715 = CARTESIAN_POINT('',(0.0380442667644,11.3473362548,1.47800986414));\n\
+#716 = CARTESIAN_POINT('',(0.049725867969,11.3515609232,1.47410605303));\n\
+#717 = CARTESIAN_POINT('',(0.0605708068818,11.3568556937,1.46918490068));\n\
+#718 = CARTESIAN_POINT('',(0.0703950689612,11.3631221387,1.46331935495));\n\
+#719 = CARTESIAN_POINT('',(0.0790309968551,11.3702445519,1.45659778228));\n\
+#720 = CARTESIAN_POINT('',(0.0863301371322,11.3780924814,1.44912329998));\n\
+#721 = CARTESIAN_POINT('',(0.0921658397057,11.3865235305,1.44101284066));\n\
+#722 = CARTESIAN_POINT('',(0.096435559651,11.3953863422,1.43239590547));\n\
+#723 = CARTESIAN_POINT('',(0.0990628106448,11.4045236796,1.42341297493));\n\
+#724 = CARTESIAN_POINT('',(0.099998720751,11.4137755148,1.41421356237));\n\
+#725 = CARTESIAN_POINT('',(0.0992231450387,11.4229820434,1.40495391484));\n\
+#726 = CARTESIAN_POINT('',(0.0967452956664,11.4319865503,1.39579438671));\n\
+#727 = CARTESIAN_POINT('',(0.0926038585223,11.4406380655,1.38689653293));\n\
+#728 = CARTESIAN_POINT('',(0.0868665759948,11.448793759,1.37841998733));\n\
+#729 = CARTESIAN_POINT('',(0.0796292875202,11.4563210465,1.37051920842));\n\
+#730 = CARTESIAN_POINT('',(0.0710144326613,11.4630993882,1.36334018698));\n\
+#731 = CARTESIAN_POINT('',(0.0611690350053,11.469021782,1.35701721714));\n\
+#732 = CARTESIAN_POINT('',(0.0502621985064,11.473995966,1.35166983558));\n\
+#733 = CARTESIAN_POINT('',(0.0384821604977,11.4779453547,1.34740003025));\n\
+#734 = CARTESIAN_POINT('',(0.026032956982,11.4808097397,1.34428981312));\n\
+#735 = CARTESIAN_POINT('',(0.0131307656377,11.48254579,1.3423992399));\n\
+#736 = CARTESIAN_POINT('',(7.03138759671e-16,11.4831273827,1.34176494466));\n\
+#737 = CARTESIAN_POINT('',(-0.0131307656377,11.48254579,1.3423992399));\n\
+#738 = CARTESIAN_POINT('',(-0.026032956982,11.4808097397,1.34428981312));\n\
+#739 = CARTESIAN_POINT('',(-0.0384821604977,11.4779453547,1.34740003025));\n\
+#740 = CARTESIAN_POINT('',(-0.0502621985064,11.473995966,1.35166983558));\n\
+#741 = CARTESIAN_POINT('',(-0.0611690350053,11.469021782,1.35701721714));\n\
+#742 = CARTESIAN_POINT('',(-0.0710144326613,11.4630993882,1.36334018698));\n\
+#743 = CARTESIAN_POINT('',(-0.0796292875202,11.4563210465,1.37051920842));\n\
+#744 = CARTESIAN_POINT('',(-0.0868665759948,11.448793759,1.37841998733));\n\
+#745 = CARTESIAN_POINT('',(-0.0926038585223,11.4406380655,1.38689653293));\n\
+#746 = CARTESIAN_POINT('',(-0.0967452956664,11.4319865503,1.39579438671));\n\
+#747 = CARTESIAN_POINT('',(-0.0992231450387,11.4229820434,1.40495391484));\n\
+#748 = CARTESIAN_POINT('',(-0.099998720751,11.4137755148,1.41421356237));\n\
+#690 = B_SPLINE_CURVE_WITH_KNOTS('',1,(#700,#701,#702,#703,#704,#705,#706,#707,#708,#709,#710,#711,#712,#713,#714,#715,#716,#717,#718,#719,#720,#721,#722,#723,#724,#725,#726,#727,#728,#729,#730,#731,#732,#733,#734,#735,#736,#737,#738,#739,#740,#741,#742,#743,#744,#745,#746,#747,#748),.POLYLINE_FORM.,.F.,.F.,(2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2),(0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48),.UNSPECIFIED.);";
+        let step = edited(
+            seamless_cylinder_step(),
+            &[
+                (
+                    "#41 = CARTESIAN_POINT('',(0.,0.,5.));",
+                    "#41 = CARTESIAN_POINT('',(0.,0.,2.));",
+                ),
+                (
+                    "#50 = CARTESIAN_POINT('',(10.,0.,0.));",
+                    "#50 = CARTESIAN_POINT('',(12.,0.,0.));",
+                ),
+                (
+                    "#51 = CARTESIAN_POINT('',(10.,0.,5.));",
+                    "#51 = CARTESIAN_POINT('',(-10.,0.,2.));",
+                ),
+                ("#60 = CIRCLE('',#44,10.);", "#60 = CIRCLE('',#44,12.);"),
+                (
+                    "#72 = CYLINDRICAL_SURFACE('',#44,10.);",
+                    "#72 = TOROIDAL_SURFACE('',#44,10.,2.);",
+                ),
+                (
+                    "#120 = ADVANCED_FACE('',(#121,#124),#72,.T.);",
+                    &format!(
+                        "#120 = ADVANCED_FACE('',(#121,#124,#130),#72,.T.);\n{hole}\n\
+#691 = VERTEX_POINT('',#700);\n#692 = EDGE_CURVE('',#691,#691,#690,.T.);\n\
+#693 = ORIENTED_EDGE('',*,*,#692,.T.);\n#694 = EDGE_LOOP('',(#693));\n#130 = FACE_BOUND('',#694,.T.);"
+                    ),
+                ),
+            ],
+        );
+        let file = part21::parse(step.as_bytes()).unwrap();
+        let g = Geometry::new(&file).unwrap();
+        let mut s = solid_over(&g);
+        s.plan_split(120).unwrap();
+        s.face(120).unwrap();
+        assert_eq!(s.inner_loops, 1);
+    }
+
+    #[test]
+    fn a_torus_band_past_half_the_tube_reads() {
+        // oracle: spec E3-06, "Seam-free analytic faces", the rims' direction; closed form: a torus band (major 10,
+        // minor 2) from the tube angle 0 (the outer equator, radius 12 at z = 0) to 270 degrees (radius 10 at
+        // z = -2), the `Outer` rim turning with the face, so its tube range is 3 pi / 2, past half of 2 pi. The face
+        // read reversed (`.F.`, both rims the other way) is the same band, so the same range.
+        for reversed in [false, true] {
+            let mut edits = vec![
+                (
+                    "#41 = CARTESIAN_POINT('',(0.,0.,5.));",
+                    "#41 = CARTESIAN_POINT('',(0.,0.,-2.));",
+                ),
+                (
+                    "#50 = CARTESIAN_POINT('',(10.,0.,0.));",
+                    "#50 = CARTESIAN_POINT('',(12.,0.,0.));",
+                ),
+                (
+                    "#51 = CARTESIAN_POINT('',(10.,0.,5.));",
+                    "#51 = CARTESIAN_POINT('',(10.,0.,-2.));",
+                ),
+                ("#60 = CIRCLE('',#44,10.);", "#60 = CIRCLE('',#44,12.);"),
+                (
+                    "#72 = CYLINDRICAL_SURFACE('',#44,10.);",
+                    "#72 = TOROIDAL_SURFACE('',#44,10.,2.);",
+                ),
+            ];
+            if reversed {
+                edits.extend([
+                    (
+                        "#120 = ADVANCED_FACE('',(#121,#124),#72,.T.);",
+                        "#120 = ADVANCED_FACE('',(#121,#124),#72,.F.);",
+                    ),
+                    (
+                        "#123 = ORIENTED_EDGE('',*,*,#62,.T.);",
+                        "#123 = ORIENTED_EDGE('',*,*,#62,.F.);",
+                    ),
+                    (
+                        "#126 = ORIENTED_EDGE('',*,*,#63,.F.);",
+                        "#126 = ORIENTED_EDGE('',*,*,#63,.T.);",
+                    ),
+                    (
+                        "#103 = ORIENTED_EDGE('',*,*,#62,.F.);",
+                        "#103 = ORIENTED_EDGE('',*,*,#62,.T.);",
+                    ),
+                    (
+                        "#113 = ORIENTED_EDGE('',*,*,#63,.T.);",
+                        "#113 = ORIENTED_EDGE('',*,*,#63,.F.);",
+                    ),
+                ]);
+            }
+            let step = edited(seamless_cylinder_step(), &edits);
+            let m = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+            let b = &m.solids[0].brep;
+            passes("torus band past half the tube", b);
+            let mut seen = 0;
+            for f in b.faces() {
+                let s = b.surface(f.surface);
+                if matches!(s.analytic(), Some(rumi_nurbs::Analytic::Torus { .. })) {
+                    seen += 1;
+                    let (_, (v0, v1)) = s.domains();
+                    assert!(
+                        (v1.value() - v0.value() - 1.5 * PI).abs()
+                            <= KNOT_ROUND_OFF.param().value() * 1.5 * PI,
+                        "reversed {reversed}: tube range {} to {}",
+                        v0.value(),
+                        v1.value()
+                    );
+                }
+            }
+            assert_eq!(seen, 1);
         }
     }
 
@@ -5450,10 +5930,10 @@ END-ISO-10303-21;
     }
 
     #[test]
-    fn seamless_band_of_arcs_beside_a_closed_circle_reads_with_a_synthesised_seam() {
+    fn seamless_band_of_arcs_beside_a_closed_circle_reads_with_no_seam() {
         // oracle: spec E3-06 as amended (plan #1569, #932), "The seamless band": 12 arcs summing to a full turn
-        // beside a closed circle, the seam at the first arc's start vertex (#53). The solid has 3 faces and
-        // 14 edges (12 arcs, the circle, the seam): V - E + F = 13 - 14 + 3 = 2.
+        // beside a closed circle, no seam (ADR-0057 B). The solid has 3 faces and 13 edges (12 arcs, the
+        // circle) and one turn: V - (E + 1) + F = 13 - 14 + 3 = 2.
         let m = read(
             banded_cylinder_step(12).as_bytes(),
             IMPORT_BOOLEAN,
@@ -5462,15 +5942,15 @@ END-ISO-10303-21;
         .unwrap();
         let b = &m.solids[0].brep;
         passes("seamless band", b);
-        assert_eq!((b.faces().len(), b.edges().len()), (3, 14));
+        assert_eq!((b.faces().len(), b.edges().len()), (3, 13));
     }
 
     #[test]
     fn seamless_band_beside_a_circle_at_another_angle_splits_the_circle_at_the_seam() {
         // oracle: spec E3-06 as amended (plan #1569, CR #1643), "The seamless band": the circle's vertex is 7
         // degrees from the first arc's start vertex (#53), so the seam at #53's angle splits the circle there.
-        // The solid has 3 faces and 12 arcs + the circle's 2 halves + the seam = 15 edges, 14 vertices (the 12
-        // arcs' starts, the circle's own and the split point): V - E + F = 14 - 15 + 3 = 2.
+        // The solid has 3 faces and 12 arcs + the circle's 2 halves = 14 edges, 14 vertices (the 12 arcs' starts,
+        // the circle's own and the split point), and one turn (ADR-0057 B, `keep-splits`): V - (E + 1) + F = 14 - 15 + 3 = 2.
         let a = 7f64.to_radians();
         let step = edited(
             banded_cylinder_step(12),
@@ -5486,7 +5966,7 @@ END-ISO-10303-21;
         let m = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
         let b = &m.solids[0].brep;
         passes("band beside a circle at another angle", b);
-        assert_eq!((b.faces().len(), b.edges().len()), (3, 15));
+        assert_eq!((b.faces().len(), b.edges().len()), (3, 14));
     }
 
     #[test]
@@ -5783,9 +6263,10 @@ END-ISO-10303-21;
     }
 
     #[test]
-    fn apex_cone_whose_rim_vertex_is_off_the_reference_direction_splits_the_rim_at_the_seam() {
+    fn apex_cone_whose_rim_vertex_is_off_the_reference_direction_reads_with_a_split_rim() {
         // oracle: reference OCCT through Gmsh `occ importShapes` on this file: 3 non-degenerate edges (the rim as two
-        // halves, split where the cone's reference direction meets it, and the generator seam). CTC 1 rd's cone
+        // halves, split where the cone's reference direction meets it, and the generator seam), of which the reader
+        // gives the two halves and the seam is a turn (ADR-0057 section B). CTC 1 rd's cone
         // #370 is this form: its rim vertex is a half turn from the cone's reference direction.
         let swap = |t: &str, from: &str, to: &str| {
             assert!(t.contains(from), "apex.step lacks {from:?}");
@@ -5816,7 +6297,7 @@ END-ISO-10303-21;
         });
         let b = &m.solids[0].brep;
         passes("apex cone, rim split", b);
-        assert_eq!((b.faces().len(), b.edges().len()), (2, 3));
+        assert_eq!((b.faces().len(), b.edges().len()), (2, 2));
     }
 
     #[test]
@@ -5979,9 +6460,9 @@ END-ISO-10303-21;
     #[test]
     fn hemisphere_bounded_by_its_equator_alone_reads_its_seam_on_the_edge() {
         // oracle: closed form. The cap test's re-cut with the sphere centred on the rim's plane (centre (0, 0, 10),
-        // radius 5): a hemisphere whose face holds its equator alone, as NIST STC 6 e3's face #1954. The seam
-        // `apex_seam` synthesises is a quarter-circle meridian, a rational quadratic, so a straight pcurve leaves
-        // it. Volume 2 pi R^3 / 3, area 3 pi R^2.
+        // radius 5): a hemisphere whose face holds its equator alone, as NIST STC 6 e3's face #1954. It
+        // reads as a cap (`cap_face`): two loops, the equator's lifted trims and one `Singular` trim along the pole
+        // row, with no seam and no meridian halves. Volume 2 pi R^3 / 3, area 3 pi R^2.
         let swap = |t: &str, from: &str, to: &str| {
             assert!(t.contains(from), "apex.step lacks {from:?}");
             t.replace(from, to)
@@ -6352,11 +6833,12 @@ END-ISO-10303-21;
     #[test]
     fn boss_reads_and_validates() {
         // oracle: spec E3-06, a trim's pcurve lies on its edge within the import tolerance; reference OCCT
-        // reads the same file to 10 faces and 19 edges (fixtures/step/boss.oracle.json).
+        // reads the same file to 10 faces and 19 edges (fixtures/step/boss.oracle.json), the one the reader
+        // counts as `turns` (plan #2664, ADR-0057 A) is a seam it no longer holds.
         let m = read_fixture("boss");
         let b = &m.solids[0].brep;
         passes("boss", b);
-        assert_eq!((b.faces().len(), b.edges().len()), (10, 19));
+        assert_eq!((b.faces().len(), b.edges().len()), (10, 16));
     }
 
     #[test]
@@ -7286,5 +7768,169 @@ END-ISO-10303-21;
                 "{x:?} vs {y:?}"
             );
         }
+    }
+
+    /// The loops of the one cylinder face of `m`'s first solid: each loop's kind, turns and trim count, and
+    /// the number of `Seam` trims on the face.
+    fn cylinder_loops(m: &StepModel) -> (Vec<(LoopKind, [i32; 2], usize)>, usize) {
+        let b = &m.solids[0].brep;
+        let (f, face) = b
+            .faces()
+            .iter()
+            .enumerate()
+            .find(|(_, f)| {
+                matches!(
+                    b.surface(f.surface).analytic(),
+                    Some(rumi_nurbs::Analytic::Cylinder { .. })
+                )
+            })
+            .expect("a cylinder face");
+        let _ = f;
+        let mut seams = 0;
+        let loops = face
+            .loops
+            .iter()
+            .map(|&l| {
+                seams += b
+                    .loop_(l)
+                    .trims
+                    .iter()
+                    .filter(|&&t| b.trim(t).kind == rumi_brep::TrimKind::Seam)
+                    .count();
+                (
+                    b.loop_(l).kind,
+                    rumi_brep::query::turns(b, l).unwrap(),
+                    b.loop_(l).trims.len(),
+                )
+            })
+            .collect();
+        (loops, seams)
+    }
+
+    /// `seamless_cylinder_step` with the cylinder's one bound written as OCCT writes it: rim, seam up, rim
+    /// back, seam down (the seam a `LINE` from the lower to the upper rim vertex).
+    fn seamed_cylinder_step() -> String {
+        edited(
+            seamless_cylinder_step(),
+            &[
+                (
+                    "#63 = EDGE_CURVE('',#53,#53,#61,.T.);",
+                    "#63 = EDGE_CURVE('',#53,#53,#61,.T.);\n\
+                     #64 = EDGE_CURVE('',#52,#53,#65,.T.);\n#65 = LINE('',#50,#66);\n#66 = VECTOR('',#42,5.);",
+                ),
+                ("(#121,#124),#72", "(#121),#72"),
+                (
+                    "#122 = EDGE_LOOP('',(#123));\n#123 = ORIENTED_EDGE('',*,*,#62,.T.);\n#124 = FACE_BOUND('',#125,.T.);\n#125 = EDGE_LOOP('',(#126));\n#126 = ORIENTED_EDGE('',*,*,#63,.F.);",
+                    "#122 = EDGE_LOOP('',(#123,#127,#126,#128));\n#123 = ORIENTED_EDGE('',*,*,#62,.T.);\n\
+                     #127 = ORIENTED_EDGE('',*,*,#64,.T.);\n#126 = ORIENTED_EDGE('',*,*,#63,.F.);\n\
+                     #128 = ORIENTED_EDGE('',*,*,#64,.F.);",
+                ),
+            ],
+        )
+    }
+
+    #[test]
+    fn a_seamed_bound_relinks_into_its_rims() {
+        // oracle: spec E3-06, "Seam-free analytic faces" 1 to 4: the bound rim, seam, rim back, seam loses the seam
+        // (an edge used twice in opposite senses) and its two rims relink end vertex to start vertex into two
+        // loops, one turning +1 (`Outer`), one -1; the solid has the two rims for its edges (V 2, E 2, F 3).
+        let m = read(
+            seamed_cylinder_step().as_bytes(),
+            IMPORT_BOOLEAN,
+            BrepChecks,
+        )
+        .unwrap();
+        let b = &m.solids[0].brep;
+        passes("seamed cylinder", b);
+        assert_eq!((b.faces().len(), b.edges().len()), (3, 2));
+        let (loops, seams) = cylinder_loops(&m);
+        assert_eq!(seams, 0);
+        assert_eq!(
+            loops,
+            vec![(LoopKind::Outer, [1, 0], 1), (LoopKind::Inner, [-1, 0], 1)]
+        );
+    }
+
+    #[test]
+    fn a_bound_that_starts_mid_rim_relinks() {
+        // oracle: spec E3-06, "Seam-free analytic faces" 1 (#2080): the first rim in two half circles, the bound
+        // starting at the second half, so the loop of the rim starts mid-circle and is closed only by relinking
+        // the first half after the rest: half 2, seam, rim back, seam, half 1.
+        let halves = |e: &str| {
+            e.replace(
+                "#62 = EDGE_CURVE('',#52,#52,#60,.T.);",
+                "#54 = CARTESIAN_POINT('',(-10.,0.,0.));\n#55 = VERTEX_POINT('',#54);\n\
+                 #56 = EDGE_CURVE('',#52,#55,#60,.T.);\n#57 = EDGE_CURVE('',#55,#52,#60,.T.);\n\
+                 #62 = EDGE_CURVE('',#52,#52,#60,.T.);",
+            )
+        };
+        let step = halves(&seamed_cylinder_step());
+        let step = edited(
+            step,
+            &[
+                (
+                    "#103 = ORIENTED_EDGE('',*,*,#62,.F.);",
+                    "#103 = ORIENTED_EDGE('',*,*,#57,.F.);\n#104 = ORIENTED_EDGE('',*,*,#56,.F.);",
+                ),
+                (
+                    "#102 = EDGE_LOOP('',(#103));",
+                    "#102 = EDGE_LOOP('',(#103,#104));",
+                ),
+                (
+                    "#122 = EDGE_LOOP('',(#123,#127,#126,#128));\n#123 = ORIENTED_EDGE('',*,*,#62,.T.);",
+                    "#122 = EDGE_LOOP('',(#129,#127,#126,#128,#123));\n#123 = ORIENTED_EDGE('',*,*,#56,.T.);\n\
+                     #129 = ORIENTED_EDGE('',*,*,#57,.T.);",
+                ),
+            ],
+        );
+        let m = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap();
+        let b = &m.solids[0].brep;
+        passes("mid-rim cylinder", b);
+        let (loops, seams) = cylinder_loops(&m);
+        assert_eq!(seams, 0);
+        assert_eq!(
+            loops,
+            vec![(LoopKind::Outer, [1, 0], 2), (LoopKind::Inner, [-1, 0], 1)]
+        );
+    }
+
+    #[test]
+    fn unpaired_rims_are_unsupported() {
+        // oracle: spec E3-06, "Seam-free analytic faces" 3: two rims that turn the same way pair with nothing,
+        // and a file with no seam to close them is refused naming the cylinder (#72), as `a_cylinder_whose_rims_do_not_meet_on_the_seam_is_refused`
+        // did; rims at one height are refused naming the face (the swap).
+        let same_way = edited(
+            seamless_cylinder_step(),
+            &[
+                ("#60 = CIRCLE('',#44,10.);", &exact_rim(200, 10.0, 0.0)),
+                ("#61 = CIRCLE('',#45,10.);", &exact_rim(210, 10.0, 5.0)),
+                (
+                    "#62 = EDGE_CURVE('',#52,#52,#60,.T.);",
+                    "#62 = EDGE_CURVE('',#52,#52,#200,.T.);",
+                ),
+                (
+                    "#63 = EDGE_CURVE('',#53,#53,#61,.T.);",
+                    "#63 = EDGE_CURVE('',#53,#53,#210,.T.);",
+                ),
+                (
+                    "#126 = ORIENTED_EDGE('',*,*,#63,.F.);",
+                    "#126 = ORIENTED_EDGE('',*,*,#63,.T.);",
+                ),
+            ],
+        );
+        let e = read(same_way.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+        assert!(matches!(&e, Error::Unsupported { id: 72, .. }), "{e:?}");
+        let one_height = edited(
+            seamless_cylinder_step(),
+            &[(
+                "#51 = CARTESIAN_POINT('',(10.,0.,5.));",
+                "#51 = CARTESIAN_POINT('',(10.,0.,0.));",
+            )],
+        );
+        let e = read(one_height.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+        assert!(
+            matches!(&e, Error::Unsupported { entity, id: 120 } if entity == "ADVANCED_FACE"),
+            "{e:?}"
+        );
     }
 }
