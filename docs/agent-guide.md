@@ -38,7 +38,7 @@ reads the request from stdin.
 
 | Tool | Request | Prints |
 | -- | -- | -- |
-| `mesh` | `step_path`, `size_mm`, `order` (`linear` default, or `quadratic`), optional `boolean_tolerance_mm` (default 0.001, the import boolean tolerance), optional `mesher` (`gmsh` default, or `inhouse`: one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`; `thermal_steady` takes it too, and the thermal run's upstream is the in-house mesh run) | the run id |
+| `mesh` | `step_path` or `parts` (parts built from parameters, `mesher: inhouse` only: `kind` `mirror_blank`, `lens`, `barrel`, `spacer` or `retainer`, a `name`, and the fields `rumi tools` lists; faces are `opt:<n>` and `<name>:<face>`, Tet4 or Tet10), `size_mm`, `order` (`linear` default, or `quadratic`), optional `boolean_tolerance_mm` (default 0.001, the import boolean tolerance), optional `mesher` (`gmsh` default, or `inhouse`: one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`; `thermal_steady` takes it too, and the thermal run's upstream is the in-house mesh run) | the run id |
 | `inspect` | `mesh_run_id`, `worst` (default 10) | the run id, then the report |
 | `thermal_steady` | `mesh` (the object above), `fixed`, `convection`, `conductivity_w_per_m_k`, `heat_generation_w_per_m3`, `export` | the run id |
 | `structural_static` | `thermal_run_id`, `t_ref_k`, `materials`, `rollers`, `mounts`, `body_force_n_per_m3`, `nodal_stress`, `export` | the run id |
@@ -76,7 +76,7 @@ Over MCP only, each server (`rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-struc
 | `solve_failed` | a singular or non-finite solve, often a rigid-body motion left free | add `rollers` or `mounts` until the body cannot move |
 | `stale_run` | a run an earlier run was built on (the mesh run of a thermal run) was rewritten since the earlier run read it | run the upstream tool and this one again |
 | `io` | any other file error | check the path and permissions |
-| `not_implemented` | that path has no implementation yet, e.g. `order: quadratic` under `mesher: inhouse` | do not retry; choose another path (`order: linear`, or `mesher: gmsh`) |
+| `not_implemented` | that path has no implementation yet, e.g. `order: quadratic` under `mesher: inhouse` with a `step_path` (with `parts` it is Tet10) | do not retry; choose another path (`order: linear`, or `mesher: gmsh`) |
 | `unknown_tool` | `submit` names a tool this server does not have (`submit` only; a direct call or the CLI gives `invalid_request`) | use a name from `tools/list` |
 | `unknown_job` | a `job_id` this server did not issue | use the id `submit` returned, from this process |
 | `job_not_done` | `result` on a running job | call `status` until it is `done` |

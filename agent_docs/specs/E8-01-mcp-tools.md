@@ -5,6 +5,8 @@
   `Summary` (#867), and the run-reuse sentences of Outputs and Out of scope; spec E2-04 holds the rule.
   Amended by roadmap row `export-fields` (2026-12-07; ADR-0062, proposed; the amendment is approved with it): the
   `export` field of `thermal_steady` and `structural_static`.
+  Amended by roadmap row `own-meshers` (2026-12-07; spec E4-18 and ADR-0063, ADR-0064, all proposed; this amendment is
+  proposed with them and needs the user's approval): the `parts` field of `mesh` (section "`parts`" below).
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
 - Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_jobs::JobTable::{submit, status, result, cancel}`
 
@@ -53,6 +55,27 @@ Long calls (each server has all four, over its own tools):
 - `order`: `"linear"` (Tet4, default) or `"quadratic"` (Tet10; with `mesher: inhouse` it is `not_implemented`).
 - `boolean_tolerance_mm`: optional number > 0, finite; the tolerance of the boolean fragment that bonds the import's solids. Absent, `IMPORT_BOOLEAN` (1 um). It is part of the run id. With `mesher: inhouse` it is `invalid_request` (Gmsh's fragment tolerance; the in-house mesher takes none).
 - `mesher`: optional, `gmsh` (default) or `inhouse` (`rumi_mesh_inhouse::mesh_step`, one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`). Any other value is `invalid_request`. `thermal_steady` takes `inhouse`, and its upstream is the in-house mesh run; `inspect` reads Gmsh and in-house mesh runs; `structural_static` reads a thermal run whose mesh run is Gmsh or in-house (`rumi_structural::run_static_on_mesh` for the latter).
+
+`parts` (proposed with roadmap row `own-meshers`; spec E4-18). Additive: a request without `parts` parses,
+runs and hashes as before.
+- `mesh` takes `step_path` or `parts`, exactly one; both, neither, or an empty `parts` is `invalid_request`.
+- `parts`: array of parts built from parameters, `mesher: inhouse` only (`invalid_request` with `gmsh`). Each is
+  an object with `kind` (`mirror_blank`, `lens`, `barrel`, `spacer`, `retainer`), `name` (the region and the
+  prefix of the part's datum faces) and an optional `frame` (`origin_mm`, `axis`, `x_axis`; default the global
+  frame, the part's axis along `+z`):
+  - `mirror_blank`: `radius_mm`, `thickness_mm`, optional `optical_radius_mm` (absent or null: flat),
+    `optical_id` (default 0), `pads` (`radial_mm`, `azimuth_rad`, `radius_mm` each; default none).
+  - `lens`: `semi_diameter_mm`, `centre_thickness_mm`, optional `front` and `back` (each `radius_mm` and
+    `aperture_mm`, absent or null: flat, and curved to the rim), `first_optical_id` (default 0).
+  - `barrel`: `outer_radius_mm`, `bore` (steps of `radius_mm`, `length_mm` from `end0`).
+  - `spacer`, `retainer`: `inner_radius_mm`, `outer_radius_mm`, `length_mm`.
+  A radius of curvature is positive when the centre of curvature is on the `+axis` side of the face's vertex.
+  The faces are `opt:<n>` and `<name>:<face>` (spec E4-18's table). A parameter no part can have is
+  `invalid_request` naming the part; a sphere cap of 45 degrees or more is `not_implemented`.
+- `order: quadratic` with `mesher: inhouse` and `parts` is Tet10 (ADR-0064); with a `step_path` it stays
+  `not_implemented`. A tet the curved boundary folds is `invalid_mesh` (mesh finer).
+- The run (tool `inhouse`) holds `parts.json` (every parameter, defaults written) in place of `input.step`;
+  the same parameters give the same run id. `thermal_steady` takes `parts` in its nested `mesh`.
 
 `inspect`:
 - `mesh_run_id`: 64-hex id of a gmsh or inhouse mesh run under the runs root.

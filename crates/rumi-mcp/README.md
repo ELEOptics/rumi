@@ -20,6 +20,8 @@ spec `agent_docs/specs/E8-01-mcp-tools.md`). Each tool wraps one typed core func
 
 `mesh` takes `mesher` `gmsh` (default) or `inhouse`. Under `inhouse`, `MeshRequest::spec` and the convection parse refuse before any run is created what only Gmsh reads: `boolean_tolerance_mm`, a `<stem>.faces.json` or `<stem>.heal.json` beside the STEP (from `rumi_mesh_inhouse::mesh_step`, mapped to `invalid_request`) and a `gmsh:<id>` convection face are `invalid_request`; `order: quadratic` is `not_implemented`. Each message names the accepted face forms (`brep:<i>`, `brep:<k>:<i>`, a face's own tag).
 
+`mesh` takes `step_path` or `parts`, exactly one (spec E4-18, proposed with roadmap row `own-meshers`). `parts` are parts built from parameters (`PartDto`: `mirror_blank`, `lens`, `barrel`, `spacer`, `retainer`; units in field names; an optional `frame`), converted to `rumi_parts::PartSpec` and meshed by `rumi_mesh_inhouse::mesh_parts_run`, `mesher: inhouse` only; faces are `opt:<n>` and `<name>:<face>`. `order: quadratic` with `inhouse` is Tet10 for `parts` (ADR-0064) and stays `not_implemented` for a `step_path`. A parameter no part can have is `invalid_request`. `MeshRequest::step` returns the `MeshSource` (`Step` or `Parts`); `inhouse_mesh` is the one call of both in-house entry points, so `thermal_steady` takes `parts` in its nested `mesh`.
+
 `inspect` takes `mesh_run_id` and `worst` (how many worst tets the report lists, default 10). `read_mesh_run` reads the mesh run by its manifest's tool (`gmsh` or `inhouse`; another tool is `run_not_found`), then it calls
 `rumi_validate::inspect`, and writes an inspect run (upstream the mesh run) with `report.txt` and `quality.vtk`
 (`min_dihedral_rad` and `aspect_ratio` cell data, via `rumi_mesh::vtk::write_vtk_cells`). It returns the run id and the report text. A repeated call of the same build reuses the complete run (`Run::start`, spec E2-04), writes nothing, and the result says `hit`. A mesh run rewritten since is `stale_run`.
@@ -30,4 +32,4 @@ Dependencies: `rumi-jobs`, `rumi-mesh`, `rumi-validate`, `rmcp` 3.5.1 (`server`,
 
 ## How to test
 
-`cargo test -p rumi-mcp` (`tests/stdio.rs::bar_over_mcp` drives the three servers over raw JSON-RPC; the tests that mesh need Gmsh on `PATH`, see `CLAUDE.md`).
+`cargo test -p rumi-mcp` (`tests/parts.rs`: a `parts` request against the core call, the Tet10 linear patch test through `rumi-fem`, typed refusals; `tests/stdio.rs::bar_over_mcp` drives the three servers over raw JSON-RPC; the tests that mesh need Gmsh on `PATH`, see `CLAUDE.md`).
