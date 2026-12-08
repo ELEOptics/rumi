@@ -49,8 +49,11 @@ refusal is a finer mesh.
 and id are what they were.
 
 **Scope.** `promote` takes the parts (`rumi_parts::Part`), so the faces are found by tag. A STEP meshed
-in-house has `brep:<i>` tags and no `Part`; `order: quadratic` with `mesher: inhouse` stays refused for a
-`step_path` and works for `parts` of one part (spec E4-18).
+in-house has `brep:<i>` tags and no `Part`; `rumi_mesh_inhouse::promote_solids` (row `step-faces`, spec E3-09 v2)
+promotes a Tet4 mesh of one STEP solid by tagging every face of a copy with its mesh tag (a tag given by value,
+or the generated `brep:<i>`) and running the same rules; more than one solid is `NotImplemented`, as for parts.
+Over MCP, `order: quadratic` with `mesher: inhouse` stays refused for a `step_path` (`not_implemented`, held by
+an existing test) and works for `parts` of one part (spec E4-18).
 
 **One part only.** `promote` and `mesh_parts_run` with `Order::Quadratic` refuse more than one part as
 `Error::NotImplemented` (`not_implemented` over MCP). An edge between faces of two parts (a capped disc's rim
@@ -88,8 +91,8 @@ Tet4 test that bonds generated parts at all (the overlay failure above comes fir
   determinant that is not positive, which `promote` has already checked at the same points.
 - A part too thin for its size is refused rather than meshed badly. No part measured (lens, spacer, mirror
   blank) was refused.
-- Tet10 for an imported STEP waits for a B-rep with named faces on the in-house path (row `step-faces`), and
-  then needs only the faces by tag.
+- Tet10 for an imported STEP of one solid is the library call `promote_solids` (row `step-faces`); the `mesh`
+  request still refuses it, so lifting that refusal is the user's decision (the test that holds it is immutable).
 - Revisit when a part is refused at a size the caller needs (interior smoothing), when the seam-free reader
   (row AI) changes which edges a cylinder has, or when an assembly of generated parts needs Tet10 (the
   several-parts fix above).
