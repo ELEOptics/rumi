@@ -280,6 +280,55 @@ fn mass_and_modes_refuse_hexes_and_wedges() {
     }
 }
 
+/// A per-tet body force on a mesh that also has hexes or wedges: the hexes and wedges would take none of
+/// it, so the solve refuses rather than load the tets alone. One tet on the brick's first corner (it overlaps
+/// the first cell; the refusal comes before any assembly) makes the list's tet length valid.
+#[test]
+fn tet_body_force_refuses_hexes_and_wedges() {
+    for (kind, mut mesh) in meshes() {
+        let corner = |i, j, k| hex::node(CELLS, i, j, k);
+        mesh.tets.push([
+            corner(0, 0, 0),
+            corner(1, 0, 0),
+            corner(0, 1, 0),
+            corner(0, 0, 1),
+        ]);
+        mesh.regions.insert(0, "block".into());
+        let (temperature, body_force) = rest(&mesh);
+        let loads = Loads {
+            temperature: &temperature,
+            t_ref: Temperature::new(T_REF),
+            body_force: &body_force,
+        };
+        let m = vec![material(); cells(&mesh)];
+        let weight = vec![[
+            BodyForce::new(0.0),
+            BodyForce::new(0.0),
+            BodyForce::new(-2.65e4),
+        ]];
+        let extra = ExtraLoads {
+            nodal_force: &[],
+            tet_body_force: &weight,
+        };
+        let fixed: Vec<_> = (0..mesh.nodes.len())
+            .flat_map(|i| [Axis::X, Axis::Y, Axis::Z].map(|a| (i, a, Length::new(0.0))))
+            .collect();
+        assert_refused(
+            kind,
+            "a per-tet body force",
+            solve_elastic_bonded(
+                &mesh,
+                &m,
+                &loads,
+                &extra,
+                &[],
+                &fixed,
+                &ElasticOptions::default(),
+            ),
+        );
+    }
+}
+
 #[test]
 fn pressure_face_refuses_hexes_and_wedges() {
     for (kind, mesh) in meshes() {

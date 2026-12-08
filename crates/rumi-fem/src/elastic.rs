@@ -284,14 +284,20 @@ pub struct ExtraLoads<'a> {
     /// [`crate::pressure_load`]'s consistent pressure forces), or empty.
     pub nodal_force: &'a [[Force; 3]],
     /// A body force `[x, y, z]` uniform in each tet, in N/m³, indexed like `mesh.tets` (e.g. a region's
-    /// density times gravity), or empty. It adds to `Loads::body_force`; a hex or wedge takes none.
+    /// density times gravity), or empty. It adds to `Loads::body_force`. A non-empty list on a mesh with
+    /// hexes or wedges is [`Error::NotImplemented`]: those cells would take none of it.
     pub tet_body_force: &'a [[BodyForce; 3]],
 }
 
 impl ExtraLoads<'_> {
     /// Checks each list is empty or has one entry per node (`nodal_force`) or per tet (`tet_body_force`,
-    /// then `nodes` is the tet count): [`Error::SourceLength`] otherwise.
+    /// then `nodes` is the tet count): [`Error::SourceLength`] otherwise. A non-empty `tet_body_force` on a
+    /// mesh with hexes or wedges is [`Error::NotImplemented`] first: it is per tet, and a hex or wedge that
+    /// took none of it would be a silently missing load.
     pub(crate) fn check(&self, mesh: &VolumeMesh) -> Result<(), Error> {
+        if !self.tet_body_force.is_empty() {
+            crate::tets_only(mesh, "a per-tet body force on a mesh with hexes or wedges")?;
+        }
         for (len, want) in [
             (self.nodal_force.len(), mesh.nodes.len()),
             (self.tet_body_force.len(), mesh.tets.len()),
