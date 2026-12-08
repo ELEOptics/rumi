@@ -7,6 +7,7 @@ use rumi_core::{Conductivity, Cte, Density, Error, Ratio, SpecificHeat, Stress, 
 
 mod glasses;
 mod mirror_substrates;
+mod mount_metals;
 
 /// The temperatures, inclusive, over which a record's constant values hold.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -95,6 +96,7 @@ const RECORDS: &[Material] = &[
     glasses::CORNING_7980,
     mirror_substrates::BOOSTEC_SIC,
     mirror_substrates::BERYLLIUM_I_220_H,
+    mount_metals::TI_6AL_4V_ANNEALED,
 ];
 
 /// 6061-T6 aluminium, MIL-HDBK-5J (31 January 2003, public domain), section 3.6.2.

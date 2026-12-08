@@ -28,7 +28,7 @@ passes glass properties by value), so it needs amending to match, which is the u
   and `citation` give the values, pages and conversions. Its bounds: E 0.5%, ν 1.5%, ρ 0.5% (half the last
   tabulated digit; the handbook gives typical values and no scatter); α 2.5%, k 5.8%, cp 6.7% (one minor
   division of the figure plus the curve's drift over the range).
-- Records from makers' data sheets (`src/glasses.rs`, `src/mirror_substrates.rs`; each value with its sheet, edition and URL in the
+- Records from makers' data sheets (`src/glasses.rs`, `src/mirror_substrates.rs`, `src/mount_metals.rs`; each value with its sheet, edition and URL in the
   record's rustdoc and `citation`). A sheet gives each value once, at one temperature or as a mean over one
   range. The record's range is the range its CTE is the mean over (as the sheet states it); its bound is
   half the last digit, plus the maker's stated accuracy where there is one, plus the spread between two
@@ -50,11 +50,22 @@ passes glass properties by value), so it needs amending to match, which is the u
     expansion 25–100 °C): E 290 GPa, ν 0.02 (25%, half its last digit; TB-HPP-319 reports 0.01 to 0.085,
     which the bound does not hold), ρ 1850 kg/m³, α 11.3e-6 /K, k 216 W/(m·K), cp 1950 J/(kg·K) (1.2%: the
     sheet's SI and US columns disagree).
+  - `Ti-6Al-4V annealed` (TIMET TMC-0150 Table 2; ATI's Grade 5 sheet of 1/31/2012 for ρ), 273.15 K to
+    373.15 K (mean CTE 0–100 °C): E 114.5 GPa, the middle of TIMET's 107–122 GPa "dependent on texture and
+    heat treatment" (7.0%), ν 0.31, ρ 4420 kg/m³ (1.5%: ATI says 4.47), α 9.0e-6 /K, k 6.6 W/(m·K) (17%:
+    k rises to 10.6 at 315 °C, about 1.1 W/(m·K) by 100 °C on a straight line), cp 580 J/(kg·K) (4.1%).
 - No record, and why (the record needs all six values with a relative bound below 1; `tests/uncertainty.rs`):
   - Zerodur (SCHOTT) and ULE (Corning 7972): the sheets give the mean CTE as 0 ± a class bound (Zerodur
     0 ± 0.020 ×10⁻⁶ /K over 0–50 °C for class 0; ULE 0 ± 30 ×10⁻⁹ /K over 5–35 °C), which no relative bound
     can state. Their expansion is a per-blank instantaneous curve (ADR-0065's `Expansion::Curve`), which
     the records cannot hold; the other five values are on the sheets.
+  - Invar 36, stainless 304 and stainless 416: no maker's sheet reached gives a Poisson's ratio
+    (Special Metals NILO alloy 36 SMC-031, Aperam Invar 2012, Cleveland-Cliffs 304/304L 2021, Deutsche
+    Edelstahlwerke 1.4301, Swiss Steel/Ugitech 416 2021, Ulbrich 416 2015; Carpenter's sheets sit behind a
+    sign-in). Cleveland-Cliffs gives 304's E (193 GPa) and torsion modulus (78 GPa), whose E/(2G) − 1 is
+    0.24 from its SI column and 0.25 from its ksi column, below the ~0.27–0.29 usually quoted: too
+    sensitive to the rounding to stand in for a stated value. The values found are in
+    `agent_docs/knowledge/07-references.md`.
 
 ## Test
 
@@ -69,4 +80,6 @@ uncertainty for each value, and the 6061-T6 bounds against the handbook's digits
 ranges SCHOTT TIE-31 gives for optical glass.
 `tests/mirror_substrates.rs` checks Boostec SiC and I-220-H against their sheets and that their values
 lie where light, stiff substrates lie (cp against the Dulong–Petit limit).
+`tests/mount_metals.rs` checks Ti-6Al-4V annealed against TIMET's sheet and that it lies where structural
+alloys lie.
 Tolerances: `tests/tolerances.rs`.
