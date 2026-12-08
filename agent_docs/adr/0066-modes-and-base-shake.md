@@ -139,9 +139,13 @@ never the sum of squares of the modes.
 `C` is integrated once on a frequency grid that is the union of the band's ends and the table's points,
 a geometric grid of 16 points per octave, and for each mode a grid about its resonance,
 `f_i (1 + ζ tan θ_k)` for 64 equal steps of θ across (−π/2, π/2) (the substitution that makes a
-resonance peak flat), with a 3-point Gauss–Legendre rule on every interval. Against the closed form of
-one oscillator under white noise the rule's error is measured in `rumi-fem/tests/base_shake.rs` and is
-far below the band-truncation terms of the test.
+resonance peak flat), and its skirts `f_i (1 ± ζ 2^(k/4))` from `ζ` until their spacing passes the
+geometric grid's, with a 3-point Gauss–Legendre rule on every interval. The skirts are needed: the θ grid
+ends at `±20 ζ f_i` and steps over the peak's outer parts by factors of two in offset, and the geometric
+grid's steps are fixed in `f`, so without them a light damping was missed (−4.1e-6 of Miles' RMS at
+ζ = 3e-3, −3.3e-5 at 1e-3, −2.1e-3 at 1e-4; found in review). With them the error against the closed
+form of one oscillator under white noise is about 4e-9 for ζ from 1e-4 to 0.2 (measured in
+`rumi-fem/tests/base_shake.rs`).
 
 Output per tagged face: each node's RMS relative displacement (three components) and the RMS of the
 face's mean displacement (three components; the mean is over the face's area: a third of each triangle's

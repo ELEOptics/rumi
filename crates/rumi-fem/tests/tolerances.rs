@@ -119,8 +119,10 @@ pub const AXIAL_SHAPE_MIN: f64 = 0.9;
 /// integral's quadrature (ADR-0066, Base shake): a 3-point Gauss–Legendre rule, exact to degree 5, on
 /// intervals no wider than 2^(1/16) in ratio (where the integrand is a power law of `f`, a relative error
 /// near 1e-12) and, about a resonance, no wider than π/64 in the angle θ of `f = f_n (1 + ζ tan θ)`, in
-/// which the resonance peak is flat: a relative error of order (π/64)⁶ ≈ 1e-8 per interval, the same
-/// over the peak. 1e-6 is two decades above that; a lost factor of 2 or 2π, the sum of squares in place
+/// which the resonance peak is flat, and on the peak's skirts no wider than 2^(1/4) in the offset from
+/// `f_n`, where the peak falls as a power law of the offset. (Corrected in review: the θ grid alone steps
+/// over the skirts by factors of two, and before the skirt grid the error grew below ζ ≈ 1e-2, to 3.3e-5
+/// at ζ = 1e-3.) Measured: about 4e-9 for ζ from 1e-4 to 0.2. 1e-6 is two decades above that; a lost factor of 2 or 2π, the sum of squares in place
 /// of the complete combination, or a grid that misses the peak is off by 1e-2 or more. Set before the
 /// first run (roadmap row `modal`).
 pub const SHAKE_QUADRATURE_REL: f64 = 1e-6;
