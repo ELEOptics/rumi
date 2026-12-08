@@ -3,12 +3,18 @@
 
 pub mod interface;
 mod run;
+mod tet10;
+#[cfg(test)]
+#[path = "../tests/tolerances.rs"]
+mod tolerances;
 
 pub use run::{open_mesh, read_run};
+pub use tet10::promote;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use rumi_brep::Brep;
 use rumi_core::tolerance::DistTol;
 use rumi_core::units::Angle;
 use rumi_core::{Error, Length};
@@ -16,6 +22,7 @@ use rumi_jobs::Run;
 use rumi_mesh::{SurfaceMesh, VolumeMesh};
 use rumi_mesh_surf::{Params, Sizing};
 use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, TetError, improve, recover, refine_frozen};
+use rumi_parts::{Frame, LensFace, Part, PartSpec, Profile};
 use rumi_step::StepModel;
 use rumi_validate::{BrepChecks, Check, Validate};
 
@@ -44,19 +51,25 @@ fn tet_error(e: TetError) -> Error {
 }
 
 /// The sized surface mesh of `solid` (`spec.max_edge`, minimum angle 20 degrees).
+#[cfg(test)]
 fn sized_surface(solid: &rumi_step::StepSolid, spec: &Spec) -> Result<SurfaceMesh, Error> {
-    let id = solid.brep.solid_ids().next().ok_or(Error::Failed {
+    sized_surface_of(&solid.brep, spec.max_edge)
+}
+
+/// The sized surface mesh of the first solid of `brep` (`max_edge`, minimum angle 20 degrees).
+fn sized_surface_of(brep: &Brep, max_edge: Length) -> Result<SurfaceMesh, Error> {
+    let id = brep.solid_ids().next().ok_or(Error::Failed {
         what: "inhouse",
         detail: "the solid has no shell".into(),
     })?;
     let params = Params {
         sizing: Some(Sizing {
-            max_edge: spec.max_edge,
+            max_edge,
             min_angle: Angle::new(SURFACE_MIN_ANGLE_DEG.to_radians()),
         }),
         ..Params::default()
     };
-    rumi_mesh_surf::mesh(&solid.brep, id, &params)
+    rumi_mesh_surf::mesh(brep, id, &params)
 }
 
 /// The bits of a node's coordinates, to compare nodes exactly.
@@ -236,19 +249,18 @@ fn assembly_tag(k: usize, tag: &str) -> String {
 /// Meshes several solids into one bonded mesh: the overlay, each solid frozen-meshed on its overlaid surface, the
 /// nodes merged through the overlay's shared ids (never by coordinates, ADR-0007), the shared triangles dropped
 /// from the boundary, tags by ADR-0054.
-fn mesh_assembly(model: &StepModel, spec: &Spec) -> Result<VolumeMesh, Error> {
+fn mesh_assembly(solids: &[(&Brep, &str)], max_edge: Length) -> Result<VolumeMesh, Error> {
     let mut products = BTreeSet::new();
-    if !model.solids.iter().all(|s| products.insert(&s.product)) {
+    if !solids.iter().all(|(_, product)| products.insert(*product)) {
         return Err(Error::NotImplemented {
             what: "rumi_mesh_inhouse::mesh_solids: two solids with one product",
         });
     }
-    let surfaces = model
-        .solids
+    let surfaces = solids
         .iter()
-        .map(|s| sized_surface(s, spec))
+        .map(|(brep, _)| sized_surface_of(brep, max_edge))
         .collect::<Result<Vec<_>, _>>()?;
-    let overlaid = interface::overlay(&surfaces, spec.max_edge)?;
+    let overlaid = interface::overlay(&surfaces, max_edge)?;
     let mut strict: Vec<BTreeSet<String>> = vec![BTreeSet::new(); surfaces.len()];
     for bond in &overlaid.bonds {
         strict[bond.a.0].insert(bond.a.1.clone());
@@ -258,8 +270,8 @@ fn mesh_assembly(model: &StepModel, spec: &Spec) -> Result<VolumeMesh, Error> {
         .meshes
         .iter()
         .zip(&strict)
-        .zip(&model.solids)
-        .map(|((surface, strict), solid)| volume_of(surface, strict, &solid.product))
+        .zip(solids)
+        .map(|((surface, strict), (_, product))| volume_of(surface, strict, product))
         .collect::<Result<Vec<_>, _>>()?;
 
     // Merge by the overlay's node ids: the corners of a shared triangle pair up (the second is reversed).
@@ -331,17 +343,39 @@ fn mesh_assembly(model: &StepModel, spec: &Spec) -> Result<VolumeMesh, Error> {
 /// mesh (`boundary`: other nodes than `recover`'s first, other tags, or other triangles per tag but for quads that
 /// carry their other diagonal, which a bonded face does not allow), or a mesh that fails a check (`invalid mesh`).
 pub fn mesh_solids(model: &StepModel, spec: &Spec) -> Result<VolumeMesh, Error> {
-    match model.solids.as_slice() {
+    let solids: Vec<(&Brep, &str)> = model
+        .solids
+        .iter()
+        .map(|s| (&s.brep, s.product.as_str()))
+        .collect();
+    mesh_named(&solids, spec.max_edge)
+}
+
+/// Meshes named solids: one alone, or several bonded ([`mesh_solids`]); the name is the region.
+fn mesh_named(solids: &[(&Brep, &str)], max_edge: Length) -> Result<VolumeMesh, Error> {
+    match solids {
         [] => Err(Error::Failed {
             what: "inhouse",
             detail: "the model has no solid".into(),
         }),
-        [solid] => {
-            let surface = sized_surface(solid, spec)?;
-            validated(volume_of(&surface, &BTreeSet::new(), &solid.product)?)
+        [(brep, product)] => {
+            let surface = sized_surface_of(brep, max_edge)?;
+            validated(volume_of(&surface, &BTreeSet::new(), product)?)
         }
-        _ => mesh_assembly(model, spec),
+        _ => mesh_assembly(solids, max_edge),
     }
+}
+
+/// Meshes parts built from parameters (`rumi-parts`, spec E4-18) into a `VolumeMesh`, as [`mesh_solids`] meshes
+/// a STEP's solids: the region of a part is its name and its boundary tags are its faces' tags, `opt:<n>` and
+/// `<name>:<face>`, as built. Several parts bond where `mesh_solids` bonds solids (coplanar planar faces that
+/// overlap); a wholly bonded face has no tag.
+///
+/// # Errors
+/// As [`mesh_solids`]; two parts of one name are `Error::NotImplemented`.
+pub fn mesh_parts(parts: &[Part], max_edge: Length) -> Result<VolumeMesh, Error> {
+    let solids: Vec<(&Brep, &str)> = parts.iter().map(|p| (&p.brep, p.name.as_str())).collect();
+    mesh_named(&solids, max_edge)
 }
 
 /// Meshes the STEP file `step` into a run under `runs_root` (tool `inhouse`), or reuses the complete run of
@@ -382,26 +416,39 @@ pub fn mesh_step(step: &Path, spec: &Spec, runs_root: &Path) -> Result<(Run, Vol
     })
     .to_string();
     let inputs: [(&str, &[u8]); 2] = [("input.step", &bytes), ("params.json", params.as_bytes())];
-    let run =
-        Run::start(runs_root, TOOL, env!("CARGO_PKG_VERSION"), &inputs, &[]).map_err(|e| {
-            io(
-                runs_root,
-                match e {
-                    rumi_jobs::StartError::Io(e) => e,
-                    // No upstream is passed, so this never happens.
-                    stale @ rumi_jobs::StartError::Stale { .. } => {
-                        std::io::Error::other(stale.to_string())
-                    }
-                },
-            )
-        })?;
+    cached_run(runs_root, &inputs, || mesh_solids(&model, spec))
+}
+
+/// The run of `inputs` under `runs_root` (tool `inhouse`): the complete run of the same inputs reused
+/// (`run.hit`, its mesh opened), else `build`'s mesh written with the inputs. A failed build leaves no run.
+fn cached_run(
+    runs_root: &Path,
+    inputs: &[(&str, &[u8])],
+    build: impl FnOnce() -> Result<VolumeMesh, Error>,
+) -> Result<(Run, VolumeMesh), Error> {
+    let io = |path: &Path, e: std::io::Error| Error::Failed {
+        what: "io",
+        detail: format!("{}: {e}", path.display()),
+    };
+    let run = Run::start(runs_root, TOOL, env!("CARGO_PKG_VERSION"), inputs, &[]).map_err(|e| {
+        io(
+            runs_root,
+            match e {
+                rumi_jobs::StartError::Io(e) => e,
+                // No upstream is passed, so this never happens.
+                stale @ rumi_jobs::StartError::Stale { .. } => {
+                    std::io::Error::other(stale.to_string())
+                }
+            },
+        )
+    })?;
     if run.hit {
         let mesh = open_mesh(&run.dir)?;
         return Ok((run, mesh));
     }
     // A miss builds in a temporary directory; a failed build removes it, so no partial run is visible.
     let built = (|| {
-        let mesh = mesh_solids(&model, spec)?;
+        let mesh = build()?;
         for (name, content) in inputs {
             let path = run.dir.join(name);
             std::fs::write(&path, content).map_err(|e| io(&path, e))?;
@@ -418,6 +465,135 @@ pub fn mesh_step(step: &Path, spec: &Spec, runs_root: &Path) -> Result<(Run, Vol
     };
     let run = run.finish().map_err(|e| io(runs_root, e))?;
     Ok((run, mesh))
+}
+
+/// The element order of a mesh of parts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Order {
+    /// Tet4.
+    Linear,
+    /// Tet10: [`promote`] of the Tet4 mesh.
+    Quadratic,
+}
+
+fn frame_json(frame: &Frame) -> serde_json::Value {
+    let p = frame.origin;
+    let v = |a: rumi_core::units::Vector3| [a.x.value(), a.y.value(), a.z.value()];
+    serde_json::json!({
+        "origin_mm": [p.x.value(), p.y.value(), p.z.value()],
+        "axis": v(frame.z_axis),
+        "x_axis": v(frame.x_axis),
+    })
+}
+
+fn profile_json(profile: Profile) -> serde_json::Value {
+    match profile {
+        Profile::Flat => serde_json::Value::Null,
+        Profile::Sphere { radius } => radius.value().into(),
+    }
+}
+
+fn lens_face_json(face: &LensFace) -> serde_json::Value {
+    serde_json::json!({
+        "radius_mm": profile_json(face.profile),
+        "aperture_mm": face.aperture.map(Length::value),
+    })
+}
+
+/// The parameters of `specs` as the run's `parts.json`: every field written, defaults included, with the
+/// field names of the `mesh` tool's `parts` (spec E4-18), so equal parts give equal bytes.
+fn parts_json(specs: &[PartSpec]) -> String {
+    let parts: Vec<serde_json::Value> = specs
+        .iter()
+        .map(|spec| match spec {
+            PartSpec::MirrorBlank(p) => serde_json::json!({
+                "kind": "mirror_blank",
+                "name": p.name,
+                "frame": frame_json(&p.frame),
+                "radius_mm": p.radius.value(),
+                "thickness_mm": p.thickness.value(),
+                "optical_radius_mm": profile_json(p.optical),
+                "optical_id": p.optical_id,
+                "pads": p.pads.iter().map(|pad| serde_json::json!({
+                    "radial_mm": pad.radial.value(),
+                    "azimuth_rad": pad.azimuth.value(),
+                    "radius_mm": pad.radius.value(),
+                })).collect::<Vec<_>>(),
+            }),
+            PartSpec::Lens(p) => serde_json::json!({
+                "kind": "lens",
+                "name": p.name,
+                "frame": frame_json(&p.frame),
+                "semi_diameter_mm": p.semi_diameter.value(),
+                "centre_thickness_mm": p.centre_thickness.value(),
+                "front": lens_face_json(&p.front),
+                "back": lens_face_json(&p.back),
+                "first_optical_id": p.first_optical_id,
+            }),
+            PartSpec::Barrel(p) => serde_json::json!({
+                "kind": "barrel",
+                "name": p.name,
+                "frame": frame_json(&p.frame),
+                "outer_radius_mm": p.outer_radius.value(),
+                "bore": p.bore.iter().map(|s| serde_json::json!({
+                    "radius_mm": s.radius.value(),
+                    "length_mm": s.length.value(),
+                })).collect::<Vec<_>>(),
+            }),
+            PartSpec::Spacer(p) | PartSpec::Retainer(p) => serde_json::json!({
+                "kind": if matches!(spec, PartSpec::Spacer(_)) { "spacer" } else { "retainer" },
+                "name": p.name,
+                "frame": frame_json(&p.frame),
+                "inner_radius_mm": p.inner_radius.value(),
+                "outer_radius_mm": p.outer_radius.value(),
+                "length_mm": p.length.value(),
+            }),
+        })
+        .collect();
+    serde_json::Value::Array(parts).to_string()
+}
+
+/// Builds `specs` (each through `rumi_validate::BrepChecks`), meshes them at `max_edge` ([`mesh_parts`]), in
+/// `order`, into a run under `runs_root` (tool `inhouse`), or reuses the complete run of the same arguments
+/// (`run.hit`). The run keeps `parts.json` (the parameters, every field written), `params.json`, `tags.json`
+/// and `mesh.vtk`; the parameters are the request, so no file is read (ADR-0010, ADR-0063). A Tet10 run's
+/// `tags.json` also holds `tet_mids` and `boundary_mids`.
+///
+/// # Errors
+/// A part that does not build is its [`rumi_parts::PartError`] as `Error::Failed` with `what` `"parts"` (or
+/// `Error::NotImplemented`), before the runs root is touched; then [`mesh_parts`]'s, [`promote`]'s, and
+/// `"io"`.
+pub fn mesh_parts_run(
+    specs: &[PartSpec],
+    max_edge: Length,
+    order: Order,
+    runs_root: &Path,
+) -> Result<(Run, VolumeMesh), Error> {
+    let parts = specs
+        .iter()
+        .map(|s| s.build(BrepChecks).map_err(Error::from))
+        .collect::<Result<Vec<Part>, Error>>()?;
+    let record = parts_json(specs);
+    let params = serde_json::json!({
+        "max_edge_mm": max_edge.value(),
+        "min_angle_deg": SURFACE_MIN_ANGLE_DEG,
+        "order": match order {
+            Order::Linear => "linear",
+            Order::Quadratic => "quadratic",
+        },
+    })
+    .to_string();
+    let inputs: [(&str, &[u8]); 2] = [
+        ("parts.json", record.as_bytes()),
+        ("params.json", params.as_bytes()),
+    ];
+    cached_run(runs_root, &inputs, || {
+        let mesh = mesh_parts(&parts, max_edge)?;
+        match order {
+            Order::Linear => Ok(mesh),
+            Order::Quadratic => validated(promote(&mesh, &parts)?),
+        }
+    })
 }
 
 #[cfg(test)]

@@ -106,16 +106,338 @@ impl From<ExportDto> for ExportDetail {
     }
 }
 
+/// Where a part sits (spec E4-18): it is a solid of revolution about `axis`, from `origin_mm` towards `axis`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct FrameDto {
+    /// The part's origin, in mm (default the global origin).
+    #[serde(default)]
+    origin_mm: [f64; 3],
+    /// The part's axis, a unit vector (default `+z`).
+    #[serde(default = "axis_z")]
+    axis: [f64; 3],
+    /// The direction angles are measured from, a unit vector normal to `axis` (default `+x`).
+    #[serde(default = "axis_x")]
+    x_axis: [f64; 3],
+}
+
+fn axis_z() -> [f64; 3] {
+    [0.0, 0.0, 1.0]
+}
+
+fn axis_x() -> [f64; 3] {
+    [1.0, 0.0, 0.0]
+}
+
+impl Default for FrameDto {
+    fn default() -> Self {
+        Self {
+            origin_mm: [0.0; 3],
+            axis: axis_z(),
+            x_axis: axis_x(),
+        }
+    }
+}
+
+impl FrameDto {
+    fn frame(&self) -> rumi_parts::Frame {
+        let v = |a: [f64; 3]| rumi_core::units::Vector3 {
+            x: Length::new(a[0]),
+            y: Length::new(a[1]),
+            z: Length::new(a[2]),
+        };
+        rumi_parts::Frame {
+            origin: Point3 {
+                x: Length::new(self.origin_mm[0]),
+                y: Length::new(self.origin_mm[1]),
+                z: Length::new(self.origin_mm[2]),
+            },
+            x_axis: v(self.x_axis),
+            z_axis: v(self.axis),
+        }
+    }
+}
+
+/// A flat disc on a mirror blank's back face (a mount pad).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct PadDto {
+    /// Distance of the pad's centre from the axis, in mm.
+    radial_mm: f64,
+    /// Angle of the pad's centre from the frame's `x_axis` about `axis`, in rad.
+    azimuth_rad: f64,
+    /// The pad's radius, in mm.
+    radius_mm: f64,
+}
+
+/// One face of a lens.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct LensFaceDto {
+    /// Radius of curvature, in mm, positive when the centre of curvature is on the `+axis` side of the face's vertex; absent or null, flat.
+    #[serde(default)]
+    radius_mm: Option<f64>,
+    /// Radius at which the curved face stops and a flat seat goes on to the rim, in mm; absent or null, the face reaches the rim.
+    #[serde(default)]
+    aperture_mm: Option<f64>,
+}
+
+impl LensFaceDto {
+    fn face(&self) -> rumi_parts::LensFace {
+        rumi_parts::LensFace {
+            profile: profile(self.radius_mm),
+            aperture: self.aperture_mm.map(Length::new),
+        }
+    }
+}
+
+fn profile(radius_mm: Option<f64>) -> rumi_parts::Profile {
+    match radius_mm {
+        None => rumi_parts::Profile::Flat,
+        Some(r) => rumi_parts::Profile::Sphere {
+            radius: Length::new(r),
+        },
+    }
+}
+
+/// One step of a barrel's bore.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct BoreStepDto {
+    /// The bore's radius over this step, in mm.
+    radius_mm: f64,
+    /// The step's length along the axis, in mm.
+    length_mm: f64,
+}
+
+/// A part built from parameters (spec E4-18, ADR-0063): `name` is its region and the prefix of its datum faces.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+enum PartDto {
+    /// A disc with an optical face at the origin facing `-axis`. Faces `opt:<optical_id>`, `<name>:back`, `<name>:rim0` to `rim3`, `<name>:pad<k>`.
+    MirrorBlank {
+        /// The part's name.
+        name: String,
+        /// Where the part sits (default the global frame).
+        #[serde(default)]
+        frame: FrameDto,
+        /// The blank's radius, in mm.
+        radius_mm: f64,
+        /// Thickness on the axis, in mm.
+        thickness_mm: f64,
+        /// The optical face's radius of curvature, in mm (signed as a lens face's); absent or null, flat.
+        #[serde(default)]
+        optical_radius_mm: Option<f64>,
+        /// `n` of the optical face's tag `opt:<n>` (default 0).
+        #[serde(default)]
+        optical_id: u32,
+        /// Mount pads on the back face (default none).
+        #[serde(default)]
+        pads: Vec<PadDto>,
+    },
+    /// A lens: front face at the origin facing `-axis`. Faces `opt:<first_optical_id>` (front), `opt:<first_optical_id + 1>` (back), `<name>:rim`, `<name>:seat0`, `<name>:seat1`.
+    Lens {
+        /// The part's name.
+        name: String,
+        /// Where the part sits (default the global frame).
+        #[serde(default)]
+        frame: FrameDto,
+        /// The rim's radius, in mm.
+        semi_diameter_mm: f64,
+        /// Thickness on the axis, in mm.
+        centre_thickness_mm: f64,
+        /// The front face (default flat to the rim).
+        #[serde(default)]
+        front: LensFaceDto,
+        /// The back face (default flat to the rim).
+        #[serde(default)]
+        back: LensFaceDto,
+        /// `n` of the front face's tag `opt:<n>`; the back is `opt:<n + 1>` (default 0).
+        #[serde(default)]
+        first_optical_id: u32,
+    },
+    /// A tube with a stepped bore. Faces `<name>:outer`, `<name>:end0`, `<name>:end1`, `<name>:bore<k>`, `<name>:seat<k>` (the shoulder between steps `k` and `k + 1`).
+    Barrel {
+        /// The part's name.
+        name: String,
+        /// Where the part sits (default the global frame).
+        #[serde(default)]
+        frame: FrameDto,
+        /// The outer radius, in mm.
+        outer_radius_mm: f64,
+        /// The bore's steps from `end0`, at least one.
+        bore: Vec<BoreStepDto>,
+    },
+    /// A ring. Faces `<name>:inner`, `<name>:outer`, `<name>:end0`, `<name>:end1`.
+    Spacer {
+        /// The part's name.
+        name: String,
+        /// Where the part sits (default the global frame).
+        #[serde(default)]
+        frame: FrameDto,
+        /// The inner radius, in mm.
+        inner_radius_mm: f64,
+        /// The outer radius, in mm.
+        outer_radius_mm: f64,
+        /// The length along the axis, in mm.
+        length_mm: f64,
+    },
+    /// A ring, as `spacer`.
+    Retainer {
+        /// The part's name.
+        name: String,
+        /// Where the part sits (default the global frame).
+        #[serde(default)]
+        frame: FrameDto,
+        /// The inner radius, in mm.
+        inner_radius_mm: f64,
+        /// The outer radius, in mm.
+        outer_radius_mm: f64,
+        /// The length along the axis, in mm.
+        length_mm: f64,
+    },
+}
+
+impl PartDto {
+    fn spec(&self) -> rumi_parts::PartSpec {
+        use rumi_parts::{Barrel, BoreStep, Lens, MirrorBlank, Pad, PartSpec, Ring};
+        let ring = |name: &String, frame: &FrameDto, inner: f64, outer: f64, length: f64| Ring {
+            name: name.clone(),
+            frame: frame.frame(),
+            inner_radius: Length::new(inner),
+            outer_radius: Length::new(outer),
+            length: Length::new(length),
+        };
+        match self {
+            PartDto::MirrorBlank {
+                name,
+                frame,
+                radius_mm,
+                thickness_mm,
+                optical_radius_mm,
+                optical_id,
+                pads,
+            } => PartSpec::MirrorBlank(MirrorBlank {
+                name: name.clone(),
+                frame: frame.frame(),
+                radius: Length::new(*radius_mm),
+                thickness: Length::new(*thickness_mm),
+                optical: profile(*optical_radius_mm),
+                optical_id: *optical_id,
+                pads: pads
+                    .iter()
+                    .map(|p| Pad {
+                        radial: Length::new(p.radial_mm),
+                        azimuth: rumi_core::units::Angle::new(p.azimuth_rad),
+                        radius: Length::new(p.radius_mm),
+                    })
+                    .collect(),
+            }),
+            PartDto::Lens {
+                name,
+                frame,
+                semi_diameter_mm,
+                centre_thickness_mm,
+                front,
+                back,
+                first_optical_id,
+            } => PartSpec::Lens(Lens {
+                name: name.clone(),
+                frame: frame.frame(),
+                semi_diameter: Length::new(*semi_diameter_mm),
+                centre_thickness: Length::new(*centre_thickness_mm),
+                front: front.face(),
+                back: back.face(),
+                first_optical_id: *first_optical_id,
+            }),
+            PartDto::Barrel {
+                name,
+                frame,
+                outer_radius_mm,
+                bore,
+            } => PartSpec::Barrel(Barrel {
+                name: name.clone(),
+                frame: frame.frame(),
+                outer_radius: Length::new(*outer_radius_mm),
+                bore: bore
+                    .iter()
+                    .map(|s| BoreStep {
+                        radius: Length::new(s.radius_mm),
+                        length: Length::new(s.length_mm),
+                    })
+                    .collect(),
+            }),
+            PartDto::Spacer {
+                name,
+                frame,
+                inner_radius_mm,
+                outer_radius_mm,
+                length_mm,
+            } => PartSpec::Spacer(ring(
+                name,
+                frame,
+                *inner_radius_mm,
+                *outer_radius_mm,
+                *length_mm,
+            )),
+            PartDto::Retainer {
+                name,
+                frame,
+                inner_radius_mm,
+                outer_radius_mm,
+                length_mm,
+            } => PartSpec::Retainer(ring(
+                name,
+                frame,
+                *inner_radius_mm,
+                *outer_radius_mm,
+                *length_mm,
+            )),
+        }
+    }
+}
+
+/// What a `mesh` request meshes: a STEP file, or parts built from parameters.
+pub(crate) enum MeshSource<'a> {
+    /// `step_path`, an existing file.
+    Step(&'a Path),
+    /// `parts`, converted.
+    Parts(Vec<rumi_parts::PartSpec>),
+}
+
+impl<'a> MeshSource<'a> {
+    /// The STEP file. `parts` is `invalid_request`: only `mesher: inhouse` takes them (`MeshRequest::spec`
+    /// has refused the request before this is reached).
+    fn path(&self) -> Result<&'a Path, ToolError> {
+        match self {
+            MeshSource::Step(path) => Ok(path),
+            MeshSource::Parts(_) => Err(err("invalid_request", PARTS_NEED_INHOUSE)),
+        }
+    }
+}
+
+const PARTS_NEED_INHOUSE: &str =
+    "parts: mesher gmsh reads a STEP; parts are built and meshed by mesher inhouse";
+
 /// `mesh` request (also nested in `thermal_steady`).
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "rmcp::schemars")]
 pub(crate) struct MeshRequest {
-    /// STEP file, read relative to the working directory. With `mesher` `gmsh`, a `<stem>.faces.json` beside it names faces and a `<stem>.heal.json` drops or cuts solids; `inhouse` reads neither and refuses a STEP that has one (mesh a copy without it).
-    step_path: PathBuf,
+    /// STEP file, read relative to the working directory; give this or `parts`, not both. With `mesher` `gmsh`, a `<stem>.faces.json` beside it names faces and a `<stem>.heal.json` drops or cuts solids; `inhouse` reads neither and refuses a STEP that has one (mesh a copy without it).
+    #[serde(default)]
+    step_path: Option<PathBuf>,
+    /// Parts built from parameters instead of a STEP (`mesher: inhouse` only; spec E4-18): each part's `name` is its region, its optical faces are `opt:<n>` and its other faces `<name>:<face>`. Give this or `step_path`, not both.
+    #[serde(default)]
+    parts: Option<Vec<PartDto>>,
     /// Element size at most, in mm (> 0).
     size_mm: f64,
-    /// `linear` (Tet4, default) or `quadratic` (Tet10; `gmsh` only, `inhouse` is `not_implemented`).
+    /// `linear` (Tet4, default) or `quadratic` (Tet10; `gmsh`, or `inhouse` with `parts`; `inhouse` with a `step_path` is `not_implemented`).
     #[serde(default)]
     order: OrderDto,
     /// `gmsh` only (`inhouse` refuses it). Tolerance of the boolean fragment that bonds the import's solids, in mm (> 0, finite); absent, `rumi-core::tolerance::IMPORT_BOOLEAN` (1 um). Raise it for a dirty export whose parts do not quite touch.
@@ -131,6 +453,24 @@ impl MeshRequest {
         if self.size_mm <= 0.0 {
             return Err(err("invalid_request", "size_mm must be > 0"));
         }
+        match (&self.step_path, &self.parts) {
+            (Some(_), Some(_)) => {
+                return Err(err(
+                    "invalid_request",
+                    "step_path and parts: give one, not both",
+                ));
+            }
+            (None, None) => {
+                return Err(err("invalid_request", "give step_path or parts"));
+            }
+            (None, Some(parts)) if parts.is_empty() => {
+                return Err(err("invalid_request", "parts: at least one part"));
+            }
+            (None, Some(_)) if self.mesher != MesherDto::Inhouse => {
+                return Err(err("invalid_request", PARTS_NEED_INHOUSE));
+            }
+            _ => {}
+        }
         if self.mesher == MesherDto::Inhouse {
             if self.boolean_tolerance_mm.is_some() {
                 return Err(err(
@@ -138,10 +478,11 @@ impl MeshRequest {
                     "boolean_tolerance_mm: Gmsh's fragment tolerance; mesher inhouse takes none",
                 ));
             }
-            if self.order == OrderDto::Quadratic {
+            // Tet10 in-house needs the faces by tag, which only parts have (ADR-0064).
+            if self.order == OrderDto::Quadratic && self.parts.is_none() {
                 return Err(err(
                     "not_implemented",
-                    "order quadratic: mesher inhouse makes Tet4 only; use order linear or mesher gmsh",
+                    "order quadratic: mesher inhouse makes Tet4 only from a step_path; use order linear, parts, or mesher gmsh",
                 ));
             }
         }
@@ -166,19 +507,19 @@ impl MeshRequest {
         })
     }
 
-    fn step(&self) -> Result<&Path, ToolError> {
-        let not_found = |e: String| {
-            err(
-                "step_not_found",
-                format!("{}: {e}", self.step_path.display()),
-            )
+    /// What to mesh: the STEP file, which must exist (`step_not_found`), or the parts.
+    fn step(&self) -> Result<MeshSource<'_>, ToolError> {
+        let Some(step_path) = &self.step_path else {
+            let parts = self.parts.as_deref().unwrap_or_default();
+            return Ok(MeshSource::Parts(parts.iter().map(PartDto::spec).collect()));
         };
-        let meta = std::fs::metadata(&self.step_path).map_err(|e| not_found(e.to_string()))?;
+        let not_found = |e: String| err("step_not_found", format!("{}: {e}", step_path.display()));
+        let meta = std::fs::metadata(step_path).map_err(|e| not_found(e.to_string()))?;
         if !meta.is_file() {
             return Err(not_found("not a file".to_string()));
         }
-        std::fs::File::open(&self.step_path).map_err(|e| not_found(e.to_string()))?;
-        Ok(&self.step_path)
+        std::fs::File::open(step_path).map_err(|e| not_found(e.to_string()))?;
+        Ok(MeshSource::Step(step_path))
     }
 }
 
@@ -676,17 +1017,43 @@ fn inhouse_mesh_error(e: &rumi_core::Error) -> ToolError {
     mapped_error(e, "invalid_mesh")
 }
 
-/// Meshes `step` in-house at `spec`'s size; the one call of `mesh_step`, so every in-house failure maps alike.
+/// Meshes `source` in-house at `spec`'s size; the one call of `mesh_step` and of `mesh_parts_run`, so every
+/// in-house failure maps alike. A part whose parameters are refused is `invalid_request`.
 fn inhouse_mesh(
-    step: &Path,
+    source: MeshSource<'_>,
     spec: &MeshSpec,
     runs_root: &Path,
 ) -> Result<(Run, rumi_mesh::VolumeMesh), ToolError> {
-    let inhouse = rumi_mesh_inhouse::Spec {
-        max_edge: spec.size,
-        import_tolerance: spec.boolean_tolerance,
-    };
-    rumi_mesh_inhouse::mesh_step(step, &inhouse, runs_root).map_err(|e| inhouse_mesh_error(&e))
+    match source {
+        MeshSource::Step(step) => {
+            let inhouse = rumi_mesh_inhouse::Spec {
+                max_edge: spec.size,
+                import_tolerance: spec.boolean_tolerance,
+            };
+            rumi_mesh_inhouse::mesh_step(step, &inhouse, runs_root)
+                .map_err(|e| inhouse_mesh_error(&e))
+        }
+        MeshSource::Parts(parts) => {
+            let order = match spec.order {
+                ElementOrder::Linear => rumi_mesh_inhouse::Order::Linear,
+                ElementOrder::Quadratic => rumi_mesh_inhouse::Order::Quadratic,
+                other => {
+                    return Err(err(
+                        "not_implemented",
+                        format!("order {other:?}: mesher inhouse makes Tet4 and Tet10"),
+                    ));
+                }
+            };
+            rumi_mesh_inhouse::mesh_parts_run(&parts, spec.size, order, runs_root).map_err(|e| {
+                match &e {
+                    rumi_core::Error::Failed { what: "parts", .. } => {
+                        err("invalid_request", e.to_string())
+                    }
+                    _ => inhouse_mesh_error(&e),
+                }
+            })
+        }
+    }
 }
 
 /// `mesh`.
@@ -695,7 +1062,7 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
     let spec = req.spec()?;
     let step = req.step()?;
     let (run, mesh) = match req.mesher {
-        MesherDto::Gmsh => rumi_mesh_gmsh::mesh_step_spec(step, &spec, runs_root)
+        MesherDto::Gmsh => rumi_mesh_gmsh::mesh_step_spec(step.path()?, &spec, runs_root)
             .map_err(|e| err(gmsh_error_kind(&e), e.to_string()))?,
         MesherDto::Inhouse => inhouse_mesh(step, &spec, runs_root)?,
     };
@@ -991,7 +1358,12 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
         // With no tensor these are `run_steady_meshed_exporting` and `run_steady_on_mesh_exporting`: the
         // tensors are a run input only when given.
         MesherDto::Gmsh => rumi_thermal::run_steady_meshed_general(
-            step, &spec, &loads, export, &tensors, runs_root,
+            step.path()?,
+            &spec,
+            &loads,
+            export,
+            &tensors,
+            runs_root,
         ),
         MesherDto::Inhouse => {
             let (mesh_run, mesh) = inhouse_mesh(step, &spec, runs_root)?;
