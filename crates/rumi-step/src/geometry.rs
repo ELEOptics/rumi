@@ -1075,11 +1075,6 @@ impl Quadric {
         }
     }
 
-    /// The frame's Y axis (Z x X), a unit vector.
-    pub(crate) fn y_axis(&self) -> V {
-        self.axes[1]
-    }
-
     /// Distance of `p` from the frame's Z axis, in mm.
     pub(crate) fn lateral(&self, p: Point3) -> f64 {
         let l = self.local(p);

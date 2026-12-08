@@ -3,6 +3,7 @@
 - Status: approved 2026-10-24 ([#1106])
 - Amended: plan [#2278] ([#2280]): step 3 reads a lifted pcurve as any other, and the analytic box; the user approves it on [#2280] (ADR-0012)
 - Amended: plan [#2051] ([#2054]): the `mesh-surf gap` error, the chord gate on a face's largest edge or vertex tolerance (ADR-0045); the user approves it on [#2054] (ADR-0012)
+- Amended: plan [#2664] ([#2667]): the cut of a face whose loops turn (step 3, step 6, "Why the mesh is closed"), `EdgeCache` holding it, and the wording of "The loop's end" (#2421, #2469); the user approves it on [#2667] (`keep-splits`, the user on [#2796], 2026-12-03) (ADR-0012)
 - Amended: plan [#2351] ([#2353]): `Params.sizing` (every edge cut into equal pieces of at most a maximum length, spade's maximum area, a step-6 3D-angle rule with a boundary-piece split, a chord-gated intrinsic flip pass, a projected chart for a face with a pole), step 4's scaling held beside the CDT on every path; the user approves it on [#2353] (ADR-0012)
 - Amended: plan [#2351] (CR [#2449]): a sized bad triangle (chord or normal) gets its circumcentre; the user accepts it on [#2449], 2026-11-25
 - Source: Chew, "Constrained Delaunay triangulations", Algorithmica 4 (1989); Ruppert, "A Delaunay refinement
@@ -108,7 +109,7 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      that polyline's accuracy; the acceptance tests measure the chord. The search for `n` stops at 64 times
      `ceil(L / h)`; a piece that is still refused there (a tangent break inside it) is bisected by the rule above, with
      the same depth limit of 24 and the same closed-piece rule. The cut is run once per edge and cached by `EdgeId`, so
-     every face of an edge still shares its nodes (the one face of a seam edge, ADR-0050). The pieces are not graded: an edge next to a feature much smaller
+     every face of an edge still shares its nodes (the one face of a seam edge, ADR-0050); a face's cut (step 3) is cached by `FaceId` the same way, fixed on first use. The pieces are not graded: an edge next to a feature much smaller
      than `h` keeps pieces of about `h` there (edge grading is out of scope). Reading of #2373: this cut puts barrel at
      8370 nodes against power-of-two bisection's 9341, and the chord, not `h`, sets most of a curved edge's piece length. Interior sample points get one node each; the end samples are the vertex nodes (step 1). The
      sample list is cached by `EdgeId`: its parameters, 3D points and node ids, in the edge's own direction. *Sized:* step 6's
@@ -127,8 +128,20 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      are always evaluated at `wrap_period(uv)`.
    - **A lifted pcurve** (E1-06's `Curve2D` row, plan [#2278]) is evaluated at `s` like any other: `evaluate` is the closed-form inversion of the edge at that parameter, so its `uv` is the one the edge's own point has on the surface, plus the whole periods of its loop. The mesher reads no part of it (no anchor, no period count) and its `spans()` and `degree()` play no role here. The check above passes by construction on an edge on its surface; the `invert` fallback is for a widened edge only.
    - **The analytic box.** An analytic surface is stored over a box that the reader sets from the face's lifted loops (E3-06 "Surface extent"), and `evaluate` refuses a parameter outside it. The unwrapped loop may leave the box by whole periods (the O1 sector), and the surface and its normal are evaluated at `wrap_period(uv)` as above, which brings an angle back into the box; a coordinate that is not periodic (a cylinder's height, a cone's, a sphere's latitude) is inside the box by the reader's construction, and one outside it by more than `KNOT_ROUND_OFF` is `Failed`, never clamped.
-   - **Seam.** The seam edge appears in two trims of one loop (`TrimKind::Seam`), at both ends of the period. Its samples
+   - **Seam.** (A face with a seam trim: a builder-made face, a B-spline face's seam.) The seam edge appears in two trims of one loop (`TrimKind::Seam`), at both ends of the period. Its samples
      are one list; each use has its own `(u, v)` point, and both points map to the same node id.
+   - **The cut** (plan [#2664]). A face whose loops turn (E1-06) has no seam trim, so the mesher closes its polygon itself. The cut is a
+     path on the surface from the **first node of the `Outer` loop** (the first sample of its first trim: where a seam ran) to a node of the
+     other turning loop, **fixed on first use and never recomputed**: its two end nodes and its `(u, v)` points, kept in `EdgeCache`
+     keyed by `FaceId`. Its end on the other loop is the sample of that loop nearest the start in `u` (modulo the period), which is
+     the rim's own vertex when the rim has one at that angle (the Cooke's); a pole loop's end is the pole's node. Its interior points
+     are sampled by step 2's rule, default and sized, and it splits like a seam edge in step 6 (below). The polygon of the face is the `Outer`
+     loop, the cut up, the other loop, the cut down: the cut has **two uses**, at the two ends of the period, one list of samples, the
+     same node ids, exactly as a seam edge's two trims; in the chart of a face with a pole the cut is the interior line a seam is. A hole
+     loop the cut would cross is a refusal of that start: the cut then starts at the **next node of the `Outer` loop** in order and the
+     test repeats, until one start crosses no hole (the hole across the closing line, #1733); when every start crosses one the face is
+     `Failed { what: "mesh-surf face", detail: "no free cut" }` and nothing is meshed, a typed error on a builder-made face
+     (a file's, spike [#2666], measured three of six stand-ins).
    - **Singular trim** (`TrimKind::Singular`, a pole): it has no edge. It is the constraint segment between the `uv` of
      the previous and the next trim at the pole; both endpoints, and any other CDT point at that `v`, map to the pole's
      vertex node. A triangle that then has two equal node ids is dropped (see step 6).
@@ -199,7 +212,8 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
    a. classify (step 5);
    b. for each kept triangle, let `G` be the mean of its three lifted corners and `c` the mean of its three `uv`
    corners; the triangle is *bad* when its sag (the Chord read below) exceeds `chord`, or the largest angle between the unit normals at
-   its three corners (`face_normal`, with `Face::reversed` applied) exceeds `angle`;
+   its three corners (`face_normal`, with `Face::reversed` applied) exceeds `angle`; a triangle whose longest lifted 3D edge is under `MESH_MIN_PIECE` is never bad by
+   normal angle, and the chord test still applies to it;
    c. with none bad, stop;
    d. for each bad triangle in index order, `locate(c)` in the CDT; insert it when the result is `OnFace`; skip it for
    `OnEdge` (a constraint edge: a point is never inserted on a boundary, which the neighbouring face shares; the sized
@@ -284,8 +298,8 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      with one boundary piece): 4 splits at 11.54 and 20 degrees clear both. The user's decision (plan #2351, 2026-11-23):
      spade's angle limit stays off, and step 6 splits.
    - **The loop's end.** The loop within one triangulation ends when no triangle is bad, or, in a round with no triangle bad by chord or
-     normal, when every triangle bad by angle only was skipped or refused, or their count under `min_angle` is no lower ("no lower", fired 55 times on barrel at 30 degrees, none
-     at 20); triangles left under `min_angle` are not an error. A face that asks for a split ends its loop at the ask (above).
+     normal, when every triangle bad by angle only was skipped or refused, or their count under `min_angle` is no lower than in the last round that had no triangle bad by chord or normal ("no lower", fired 55 times on barrel at 30 degrees, none
+     at 20; #2421, #2469: a round with a chord- or normal-bad triangle never ends the loop by this rule, so a chord miss is never left unrefined); triangles left under `min_angle` are not an error. A face that asks for a split ends its loop at the ask (above).
      The budget (e) counts these points too; a chart lift counts as a point.
    - **Flip pass.** After the loop and the drop below, on each face's triangles: an interior edge, one shared by two of
      the face's triangles that is not a boundary piece (a loop segment whose nodes occur an odd number of times among
@@ -320,7 +334,7 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
 Every interior edge of a face's triangulation is shared by two of its triangles. Every boundary segment of a face is a
 segment between consecutive samples of one edge, constrained in the CDT (`keep_constraint_edges`; spade never splits it),
 and the two faces that meet at the edge use the same sample list with the same node ids, in opposite directions. Step 6's
-piece split (sized only) changes that list, but in one place and for both faces (on a seam edge the one face, which reads the list in both
+piece split (sized only) changes that list, but in one place and for both faces (on a seam edge, or a face's cut, the one face, which reads the list in both
 directions: ADR-0050): the new node is in the list each reads, and the faces of the edge are triangulated again against the new list before any triangle is kept, so no face keeps a triangle against
 the old piece. A face never inserts a node on a boundary by itself (step 6d skips `OnEdge`). The pole sliver is the one
 place a segment is dropped, and its neighbours then share the surviving edge. Nodes that only a discarded triangulation
@@ -466,3 +480,7 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 [#2278]: https://github.com/ELEOptics/rumi/issues/2278
 [#2280]: https://github.com/ELEOptics/rumi/issues/2280
 [#2449]: https://github.com/ELEOptics/rumi/issues/2449
+[#2664]: https://github.com/ELEOptics/rumi/issues/2664
+[#2666]: https://github.com/ELEOptics/rumi/issues/2666
+[#2667]: https://github.com/ELEOptics/rumi/issues/2667
+[#2796]: https://github.com/ELEOptics/rumi/issues/2796 [#2796]: https://github.com/ELEOptics/rumi/issues/2796

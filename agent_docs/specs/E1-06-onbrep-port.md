@@ -5,6 +5,7 @@
   (ADR-0045), approved by the user on [#2054] (ADR-0012)
 - Amended: plan [#2278] ([#2280]): the `Curve2D` row, the lifted kind (spike [#2279]); the user approves it on [#2280] (ADR-0012)
 - Amended: plan [#2171] ([#2173]): the Surface row, the analytic kinds inside `Surface` in their own parameters (spike [#2172], [#2189]); the user approves it on [#2173] (ADR-0012)
+- Amended: plan [#2664] ([#2667]): turning loops (a full-turn analytic face has no seam trim), which turning loop is `Outer`, `LoopClosure` and `widen_loop_closure` at a turning loop's closing joint, the seam-free cylinder fixture; the user approves it on [#2667] (`keep-splits`, the user on [#2796], 2026-12-03) (ADR-0012)
 - Source: openNURBS `opennurbs_brep.h` (MIT; public data members and enums of `ON_BrepVertex`, `ON_BrepEdge`,
   `ON_BrepTrim`, `ON_BrepLoop`, `ON_BrepFace`, read 2020s `8.x` branch, 2026-10-15); Mäntylä, *An Introduction to Solid
   Modeling* (1988) ch. 2 (Euler–Poincaré); Jackson, *Local tolerances* (1995) via `CONVENTIONS.md`; truck-topology and
@@ -53,6 +54,26 @@ another trim of the same loop), `Singular` (no edge; collapsed to a point, e.g. 
 `crvonsrf`/`ptonsrf` and `unknown` are not ported. `LoopKind`: `Outer`, `Inner`, `Slit`. Trim and loop kinds are stored,
 as in ON_Brep, and `build()` derives `Mated`/`Seam`/`Boundary` when the caller passes `Auto`; the referential check
 rejects a stored kind that disagrees with the edge's trim count.
+
+**Turning loops** (plan [#2664]). A loop *turns* in a closed direction when its pcurves, followed from the first trim's
+start round to the last trim's end and the closing joint, travel a whole number of periods there: `rumi_brep::query::turns(&Brep,
+LoopId) -> Result<[i32; 2], Error>` is that number per direction `(u, v)`, minus the sum over every joint of the loop of the gap divided by the period and rounded
+(each trim's travel and each joint's gap cancel round the loop, so the whole periods are the ones the joints hold; the only
+`Failed` is the surface's, a pcurve it cannot evaluate). A loop that turns in no direction is an ordinary closed loop. A *full-turn* face of a
+periodic analytic surface (a cylinder, cone, sphere or torus that goes all the way round) has **no seam trim and no seam
+edge**: its boundary is turning loops, and `TrimKind::Seam` stays for a face that has a seam (a B-spline face's, a
+builder-made one). Its loops are
+
+- a rim: a loop of edges that turns by one period (`+1` or `-1`) in one closed direction and by none in the other; or
+- a pole loop: one `Singular` trim, with no edge, that turns by one period along a pole row (a sphere's pole, a cone's
+  apex): the whole sphere's two loops, a cap's or an apex's second loop.
+
+**Which loop is `Outer`.** A face with turning loops has exactly two, which turn in one closed direction by one period each, in opposite senses
+(the pairing rule, E3-06). The one that turns by `+1` is `Outer` and the one that turns by `-1` is `Inner` on a face that is not
+`reversed`; on a `reversed` face the roles swap (`CONVENTIONS.md` Orientation: the outer loop runs clockwise there). `loops` lists the
+`Outer` loop first, then the `Inner` one, then the face's hole loops (loops that turn in no direction, `Inner`). The pairing
+rule is the reader's (E3-06, "Seam-free analytic faces"); the checker holds what follows from it: `EulerPoincare` counts the
+face's `Inner` rim as one `R`, and `LoopClosure` accepts a period only at a loop's closing joint, only when the loop turns by it.
 
 Differences from ON_Brep, each deliberate: typed ids not `int`; `Option<EdgeId>` not `-1`; no `m_status`, `m_user`,
 `m_pbox`, `m_pline` (caches and user data; queries are a later row, E3-05); `tolerance` is a `DistTol`/`ParamTol` and
@@ -138,6 +159,9 @@ usually carry micrometre-scale defects; the 1 um default is adjustable at import
   parameter gap between its pcurve end and the next trim's start, where the two surface points are within the sum
   of the two edges' tolerances. A gap whose surface points are farther apart stays for the checker to refuse, and
   so does a gap of half a period or more in a closed direction (a whole period maps to the same 3D point).
+  *Turning loops (plan [#2664]).* At the closing joint of a loop that turns, the gap is measured modulo the period it turns by:
+  the joint's gap less the loop's whole turns, which is the remainder a rim of several arcs may leave (a single-edge rim closes
+  by its period exactly and needs no widening). Every other joint is measured as before.
 
 ## Operations that mutate, and when the checks run
 
@@ -159,7 +183,7 @@ files pin `ALL` to the six mesh checks, ADR-0021); `Check::BREP: [Check; 6]` lis
 | -- | -- | -- | -- |
 | `Referential` | every id resolves; a loop's trims are in one face and each trim's `loop_` names it; an edge's `trims` and a vertex's `edges` match the trims' and edges' fields; stored kinds agree with trim counts; a `Singular` trim has no edge and a non-`Singular` trim has one | none | `spec` this table |
 | `EulerPoincare` | per shell: `V - E + F - R = 2 (1 - genus)`, V, E, F distinct vertices, edges, faces reached from the shell's faces, `R` the inner loops (`L - F`), integer arithmetic | none (integers) | `property` Mäntylä ch. 2 on programmatic fixtures |
-| `LoopClosure` | for consecutive trims `i`, `i+1` (cyclic, the last back to the first): the end vertex of `i` is the start vertex of `i+1`; the parameter-space gap between the pcurve end of `i` and start of `i+1` has `abs(du) <= tol_u` and `abs(dv) <= tol_v` (the larger of the two trims' `ParamTol`); and the 3D gap from the edge curve's end (accounting for `reversed`) to the vertex point is `<= max(vertex.tolerance, edge.tolerance)` | trim `ParamTol` (u, v); vertex and edge `DistTol` | `property` loop closure within the entity tolerances (ON_Brep loop and trim invariants) |
+| `LoopClosure` | for consecutive trims `i`, `i+1` (cyclic, the last back to the first): the end vertex of `i` is the start vertex of `i+1`; the parameter-space gap between the pcurve end of `i` and start of `i+1` has `abs(du) <= tol_u` and `abs(dv) <= tol_v` (the larger of the two trims' `ParamTol`); and the 3D gap from the edge curve's end (accounting for `reversed`) to the vertex point is `<= max(vertex.tolerance, edge.tolerance)`. *Turning loops (plan [#2664]):* at the **closing joint only** (the last trim back to the first, where `lift_loop` always puts the step) the gap in a closed direction may be the loop's own whole period, `abs(du) = P` within the trims' `ParamTol`, when the loop turns by `+-1` there and the gap's sign is the turn's; at any other joint a period is a failure (a pcurve on the wrong branch), and a loop that turns by two or more periods, or in both directions, fails | trim `ParamTol` (u, v); vertex and edge `DistTol` | `property` loop closure within the entity tolerances (ON_Brep loop and trim invariants) |
 | `TrimSense` | every non-singular edge has exactly two trims in a closed shell, with opposite `reversed`; a `Seam` has both in one loop; a `Singular` trim has equal vertices (an edged `Singular` trim fails `Referential` first, and `validate` then skips `TrimSense`: [#832]) | none (flags) | `property` opposite senses on shared edges (`CONVENTIONS.md` Orientation) |
 | `VertexOnEdge` | each edge's end point (at `domain` ends) is within `max(vertex.tolerance, edge.tolerance)` of the vertex it names | vertex and edge `DistTol` | `property` vertex-on-edge within tolerance |
 | `PcurveOnEdge` | for each non-singular trim, at the sample parameters `s_k = k / N`, `k = 0..=N`, `N = 8` (`rumi_brep::PCURVE_EDGE_SAMPLES`, shared by the builder and the checker; not a tolerance): `dist(surface(pcurve(t_k)), edge_curve(e_k)) <= edge.tolerance`, with `t_k`, `e_k` from the map above; the pcurve's `uv` is evaluated wrapped into the surface domain by whole periods in each closed direction (`u mod P`, `rumi_brep::query::surface_periods` and `wrap_period`), never in an open one | edge `DistTol` | `property` pcurve mapped through its surface lies on the edge within tolerance |
@@ -225,6 +249,10 @@ Fixtures (test code, `crates/rumi-validate/tests/fixtures/mod.rs`, through the p
   `reversed` flags, kind `Seam`. Two planar caps (degree-1 surfaces; bottom `reversed`), one trim each: the rational
   quadratic circle as a `Curve2D`. Edges: bottom circle, top circle (closed, one vertex each), seam. V 2, E 3, F 3, L 3,
   6 trims. 2 - 3 + 3 - 0 = 2.
+- Seam-free cylinder (plan [#2664]; radius 1, height 1, axis +Z): the same side surface and caps as the seamed one, but the side face's
+  two loops are the two rims alone: the bottom circle, one trim turning `+1` in `u` (`Outer`), and the top circle reversed, one trim
+  turning `-1` (`Inner`); no seam trim, no seam edge. Edges: the two circles. V 2, E 2, F 3, L 4, 4 trims. 2 - 2 + 3 - 1 = 2
+  (`R` = 1, the side face's `Inner` loop). `turns` is `[1, 0]` and `[-1, 0]`. `LoopClosure` accepts each rim's period at its closing joint.
 - Broken fixtures: box without one face, its loop and trims (fails `EulerPoincare`, and `TrimSense` for the four
   edges left with one trim); box with one trim's pcurve end moved (fails `LoopClosure`); box with one trim's
   `reversed` flipped (fails `TrimSense`); box with a vertex moved by 10 x its edges' tolerance (fails `VertexOnEdge`).
@@ -264,3 +292,6 @@ to `rumi-brep`; curve-curve distance minimisation.
 [#2278]: https://github.com/ELEOptics/rumi/issues/2278
 [#2279]: https://github.com/ELEOptics/rumi/issues/2279
 [#2280]: https://github.com/ELEOptics/rumi/issues/2280
+[#2664]: https://github.com/ELEOptics/rumi/issues/2664
+[#2667]: https://github.com/ELEOptics/rumi/issues/2667
+[#2796]: https://github.com/ELEOptics/rumi/issues/2796 [#2796]: https://github.com/ELEOptics/rumi/issues/2796

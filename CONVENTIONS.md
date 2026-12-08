@@ -12,6 +12,10 @@ or solver code. Convention drift across sessions is a known failure mode.
   surface normal; the stored surface normal is never mutated.
 - Loop orientation: outer loop counter-clockwise in (u,v) when viewed with the outward
   normal toward the viewer; inner loops clockwise.
+  A full-turn face of a periodic analytic surface (a cylinder, cone, sphere or torus that goes all the way round) has no seam
+  edge. Its two boundary loops *turn*: each closes a whole period from where it starts. The loop that turns `+1` (increasing `u`
+  at the low-`v` side, increasing `v` at the high-`u` side) is the outer loop and the one that turns `-1` the inner loop; on a
+  `reversed` face the two swap. A hole is an inner loop that does not turn. (E1-06, E3-05, E3-06, plan #2664.)
 - Edge sense: each edge has exactly two coedges (trims) in a closed shell, with opposite
   sense. `rumi-validate` checks this.
 
