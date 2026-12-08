@@ -1022,6 +1022,16 @@ fn inhouse_mesh_error(e: &rumi_core::Error) -> ToolError {
     mapped_error(e, "invalid_mesh")
 }
 
+/// An error of `rumi_mesh_inhouse::mesh_parts_run`: a part refused for its parameters (`Failed` `parts`) is
+/// `invalid_request`; anything else, a part the kernel would not build from valid parameters (`part build`)
+/// included, maps as [`inhouse_mesh_error`] maps it (`invalid_mesh` for a mesher's own failure).
+fn parts_mesh_error(e: &rumi_core::Error) -> ToolError {
+    match e {
+        rumi_core::Error::Failed { what: "parts", .. } => err("invalid_request", e.to_string()),
+        _ => inhouse_mesh_error(e),
+    }
+}
+
 /// Meshes `source` in-house at `spec`'s size; the one call of `mesh_step` and of `mesh_parts_run`, so every
 /// in-house failure maps alike. A part whose parameters are refused is `invalid_request`.
 fn inhouse_mesh(
@@ -1049,14 +1059,8 @@ fn inhouse_mesh(
                     ));
                 }
             };
-            rumi_mesh_inhouse::mesh_parts_run(&parts, spec.size, order, runs_root).map_err(|e| {
-                match &e {
-                    rumi_core::Error::Failed { what: "parts", .. } => {
-                        err("invalid_request", e.to_string())
-                    }
-                    _ => inhouse_mesh_error(&e),
-                }
-            })
+            rumi_mesh_inhouse::mesh_parts_run(&parts, spec.size, order, runs_root)
+                .map_err(|e| parts_mesh_error(&e))
         }
     }
 }
@@ -1765,6 +1769,24 @@ mod tests {
             assert_eq!(e.detail, failed(what, "boom").to_string(), "{what}");
         }
         assert_eq!(inhouse_mesh_error(&failed("io", "boom")).kind, "io");
+    }
+
+    /// Given a part refused for its parameters (`Failed` `parts`) and a part the kernel refused to build from
+    /// valid parameters (`Failed` `part build`); when `parts_mesh_error` maps them; then the first is the
+    /// request's fault, `invalid_request`, and the second is the mesher's, `invalid_mesh`, each with the error's
+    /// text as `detail`; other in-house failures map as `inhouse_mesh_error` maps them.
+    /// oracle: spec E8-01 Error kinds (`invalid_request`: the request; `invalid_mesh`: the in-house mesher fails)
+    #[test]
+    fn a_kernel_refusal_of_a_part_is_invalid_mesh() {
+        let e = parts_mesh_error(&failed("parts", "part \"p\": radius"));
+        assert_eq!(e.kind, "invalid_request");
+        let e = parts_mesh_error(&failed("part build", "part \"p\": a loop is open"));
+        assert_eq!(e.kind, "invalid_mesh");
+        assert_eq!(
+            e.detail,
+            failed("part build", "part \"p\": a loop is open").to_string()
+        );
+        assert_eq!(parts_mesh_error(&failed("io", "boom")).kind, "io");
     }
 
     /// Given `Error::Failed` with `what` `mesh-tet`, each `mesh-surf` tag (`edge`, `face`, `gap`, `params`,

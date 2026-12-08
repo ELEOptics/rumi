@@ -63,13 +63,19 @@ pub enum PartError {
     },
 }
 
+/// `Parameter` is `Failed { what: "parts" }` (the caller's request), `Build` is `Failed { what: "part build" }`
+/// (the builder refused valid parameters: a bug, not the request's fault), `NotImplemented` stays itself.
 impl From<PartError> for rumi_core::Error {
     fn from(e: PartError) -> Self {
         match e {
             PartError::NotImplemented { what } => rumi_core::Error::NotImplemented { what },
-            other => rumi_core::Error::Failed {
+            PartError::Parameter { .. } => rumi_core::Error::Failed {
                 what: "parts",
-                detail: other.to_string(),
+                detail: e.to_string(),
+            },
+            PartError::Build { .. } => rumi_core::Error::Failed {
+                what: "part build",
+                detail: e.to_string(),
             },
         }
     }

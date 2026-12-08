@@ -561,8 +561,8 @@ fn parts_json(specs: &[PartSpec]) -> String {
 /// `tags.json` also holds `tet_mids` and `boundary_mids`.
 ///
 /// # Errors
-/// A part that does not build is its [`rumi_parts::PartError`] as `Error::Failed` with `what` `"parts"` (or
-/// `Error::NotImplemented`), before the runs root is touched; then [`mesh_parts`]'s, [`promote`]'s, and
+/// A part that does not build is its [`rumi_parts::PartError`] as `Error::Failed` with `what` `"parts"` (its
+/// parameters), `"part build"` (the builder refused) or `Error::NotImplemented`, before the runs root is touched; then [`mesh_parts`]'s, [`promote`]'s, and
 /// `"io"`.
 pub fn mesh_parts_run(
     specs: &[PartSpec],

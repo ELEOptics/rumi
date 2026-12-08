@@ -74,7 +74,9 @@ calls optical is a tag the caller gives (`opt:<n>`), which the crate never forma
   positive and finite, a frame that is not orthonormal, a bad name, a bad or repeated tag, a sphere that does
   not reach its edge, a pad off the back face or over another, a capped disc thinner than its sags). `PartError::NotImplemented`: a sphere
   cap of 45 degrees or more. `PartError::Build`: the builder refused (a bug: report it). As
-  `rumi_core::Error`: `Failed { what: "parts" }` or `NotImplemented`. `mesh_parts`: spec E4-09's errors.
+  `rumi_core::Error`: `Parameter` is `Failed { what: "parts" }` (`invalid_request` over MCP), `Build` is
+  `Failed { what: "part build" }` (`invalid_mesh`, the kind of a mesher's own failure: the request is not at
+  fault), `NotImplemented` stays itself. `mesh_parts`: spec E4-09's errors.
   `promote`: `Failed { what: "tet10" }` for a mesh that already has mid-edge nodes, a boundary tag no part
   has, or a tet whose Jacobian determinant is not positive at a quadrature point (the detail names the tet;
   mesh finer). Nothing is repaired or straightened. `mesh_parts_run` refuses parameters before the runs root

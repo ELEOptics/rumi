@@ -22,7 +22,8 @@ uses `rumi-validate` in its tests only.
 - `Profile::{Flat, Sphere { radius }}`: a disc's front or a cap face. The radius is signed: positive when the centre of
   curvature is on the `+z` side of the face's vertex.
 - `PartError::{Parameter { part, detail }, NotImplemented { what }, Build { part, detail }}`; `From<PartError>
-  for rumi_core::Error` (`Failed { what: "parts" }` or `NotImplemented`). Parameters are refused, never repaired.
+  for rumi_core::Error` (`Parameter` is `Failed { what: "parts" }`, `Build` is `Failed { what: "part build" }`:
+  the builder refused valid parameters, not the caller's fault; `NotImplemented` stays itself). Parameters are refused, never repaired.
 
 | Part | Parameters | Face tags |
 | -- | -- | -- |

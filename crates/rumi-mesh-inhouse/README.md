@@ -44,7 +44,8 @@ One or several solids per model. Several solids become one bonded mesh (below).
   (`rumi_brep::query::closest_point`). A tet whose Jacobian determinant is not positive at one of the nine points
   `rumi-fem` integrates a Tet10 at is `Error::Failed { what: "tet10", .. }` naming it: nothing is straightened.
 - `mesh_parts_run(&[PartSpec], max_edge, Order, runs_root) -> Result<(Run, VolumeMesh), rumi_core::Error>`: builds the
-  parts (`BrepChecks`; a refused parameter is `Failed { what: "parts", .. }` before the runs root is touched),
+  parts (`BrepChecks`; a refused parameter is `Failed { what: "parts", .. }` before the runs root is touched, a part the builder
+  refused `Failed { what: "part build", .. }`),
   meshes them, `Order::Quadratic` promotes and validates, and writes `parts.json` (every parameter, defaults
   included, in the `mesh` tool's field names), `params.json`, `tags.json` and `mesh.vtk` into a run of tool `inhouse`.
   A Tet10 run's `tags.json` also holds `tet_mids` and `boundary_mids`; a Tet4 run's does not, so its files are

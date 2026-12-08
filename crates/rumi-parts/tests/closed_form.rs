@@ -696,3 +696,28 @@ fn a_frame_that_is_not_orthonormal_is_refused() {
     // A frame normalised in `f64`, off by round-off, is built.
     built(tilted_frame()).expect("a frame normalised in f64 builds");
 }
+
+/// Given a part refused for its parameters and one the kernel refused to build; when each becomes a
+/// `rumi_core::Error`; then the first is `Failed` `parts` (the request's fault) and the second `Failed`
+/// `part build` (the builder's), each with the part's name in the detail.
+/// oracle: spec E4-18 (Errors: `Parameter` is the caller's, `Build` a bug to report)
+#[test]
+fn a_kernel_refusal_is_not_the_request_s_fault() {
+    let parameter = rumi_core::Error::from(PartError::Parameter {
+        part: "p".into(),
+        detail: "radius".into(),
+    });
+    let build = rumi_core::Error::from(PartError::Build {
+        part: "p".into(),
+        detail: "a loop is open".into(),
+    });
+    for (e, want) in [(parameter, "parts"), (build, "part build")] {
+        match e {
+            rumi_core::Error::Failed { what, detail } => {
+                assert_eq!(what, want);
+                assert!(detail.contains("\"p\""), "{detail}");
+            }
+            other => panic!("expected Failed {want}, got {other:?}"),
+        }
+    }
+}
