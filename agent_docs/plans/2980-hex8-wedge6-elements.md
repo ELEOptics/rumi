@@ -1,6 +1,6 @@
 # Plan #2980: Hex8 and Wedge6 elements
 
-Status: approved 2026-12-06
+Status: done 2026-12-08
 Branch: `plan/2980-hex8-wedge6-elements` PR: the draft PR from this branch Depends on: none Roadmap: `agent_docs/roadmap.md`, row AP
 Course check: M2 — M2 is the first milestone that bends a Hex8, and M4 (incompatible modes) rests on its locking ratio. Switch signal: M2's full-integration Hex8 cantilever tip over Euler–Bernoulli is within 2e-2 of 1 (M4's kernel is not needed), or it is more than 0.05 off the predicted 0.89 (a kernel bug, not locking)
 
@@ -187,3 +187,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-07 headless: backlog #3047 into M4, review M4 round 3 findings 1 and 2 on one doc line (row: milestone acceptance within the plan).
 - 2026-12-07 headless: review M4 round 4: 0 blocking, nothing pulled in, carried CRs #3037 and #3041 resolved, #3035's rejection holds; M4 ticked. O4 measured under `Hex8::Incompatible`: cantilever tip over Euler–Bernoulli 1.0015 (full integration 0.8906), patch worst 5.2e-18 mm, thermal bend worst 2.4e-11 mm of 0.46 mm. Every O4 oracle is a machine one, but ADR-0059 is `proposed` with its verdict due at this demo (Decisions), so the acceptance and the ADR wait on the user's go (row: milestone acceptance within the plan).
 - 2026-12-08 #3048 (user): go; M4 accepted, ADR-0059 accepted with a Verdict section
+- 2026-12-08 headless: plan-end catch-up merged origin/main (045c632f); `zensical.toml` nav conflict resolved keeping ADR-0057, 0058 and 0059; review M4 round 5 on the resolution: 0 blocking (row: milestone acceptance within the plan).
+- 2026-12-08 headless: `CLAUDE.md` commands re-verified: every `scripts/` and `tools/` path exists, `scripts/check.sh` and `scripts/push.sh` green on 045c632f, `rumi tools` lists the tools, the three `rumi-mcp-*` binaries are in `crates/rumi-mcp/src/bin/`, `docs/agent-guide.md` exists.
+- 2026-12-08 headless: plan done; roadmap row AP marked done.
+- 2026-12-08 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
