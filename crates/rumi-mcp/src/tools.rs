@@ -1682,34 +1682,7 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
     for (slot, v) in body_force.iter_mut().zip(req.body_force_n_per_m3) {
         *slot = BodyForce::new(v);
     }
-    let mut rollers = Vec::new();
-    for r in req.rollers {
-        rollers.push((
-            FacePlane {
-                axis: r.axis.into(),
-                at: Length::new(r.at_mm),
-            },
-            Axis::from(r.fix),
-        ));
-    }
-    let mut mounts = Vec::new();
-    for m in req.mounts {
-        let u_of = |u: [Option<f64>; 3]| u.map(|c| c.map(Length::new));
-        mounts.push(match m {
-            MountDto::Face(f) => Mount::Face {
-                name: f.face,
-                u: u_of(f.u_mm),
-            },
-            MountDto::Point(p) => Mount::Point {
-                at: Point3 {
-                    x: Length::new(p.at_mm[0]),
-                    y: Length::new(p.at_mm[1]),
-                    z: Length::new(p.at_mm[2]),
-                },
-                u: u_of(p.u_mm),
-            },
-        });
-    }
+    let (rollers, mounts) = supports(&req.rollers, &req.mounts);
     let input = StaticInput {
         t_ref,
         materials: &materials,
@@ -2128,6 +2101,49 @@ mod tests {
         assert_eq!(r.mesher, MesherDto::Inhouse);
         let e = parse::<MeshRequest>(&format!(r#"{{{base}, "mesher": "tetgen"}}"#)).unwrap_err();
         assert_eq!(e.kind, "invalid_request");
+    }
+
+    /// Given a `structural_static` request's roller on `z = -2` fixing `z`, a face mount holding x and a point
+    /// mount holding y; when converted by `supports`, which `structural_static` and `modal` share; then the
+    /// core's roller plane and axis and the two mounts, each component in mm as given and `null` free.
+    /// oracle: spec E8-01 `structural_static` `rollers` and `mounts` (ADR-0019)
+    #[test]
+    fn supports_converts_rollers_and_mounts_as_given() {
+        let req: StructuralRequest = parse(
+            r#"{"thermal_run_id": "t", "t_ref_k": 293.0, "materials": {},
+                "rollers": [{"axis": "z", "at_mm": -2.0, "fix": "z"}],
+                "mounts": [{"face": "opt:0", "u_mm": [0.0, null, null]},
+                           {"at_mm": [1.0, 2.0, 3.0], "u_mm": [null, 0.5, null]}]}"#,
+        )
+        .unwrap();
+        let (rollers, mounts) = supports(&req.rollers, &req.mounts);
+        assert_eq!(
+            rollers,
+            [(
+                FacePlane {
+                    axis: Axis::Z,
+                    at: Length::new(-2.0)
+                },
+                Axis::Z
+            )]
+        );
+        assert_eq!(
+            mounts,
+            [
+                Mount::Face {
+                    name: "opt:0".into(),
+                    u: [Some(Length::new(0.0)), None, None]
+                },
+                Mount::Point {
+                    at: Point3 {
+                        x: Length::new(1.0),
+                        y: Length::new(2.0),
+                        z: Length::new(3.0)
+                    },
+                    u: [None, Some(Length::new(0.5)), None]
+                }
+            ]
+        );
     }
 
     /// Given `mesher: inhouse` with `boolean_tolerance_mm` or `order: quadratic`; when the spec is built; then the
