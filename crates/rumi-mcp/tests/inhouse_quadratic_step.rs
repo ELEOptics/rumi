@@ -1,10 +1,10 @@
-//! ADR-0068: the `mesh` tool takes `order: quadratic` with `mesher: inhouse` and a `step_path`. A STEP of one
-//! solid is a Tet10 mesh run (the in-house Tet4 mesh promoted by `promote_solids`); a STEP of more than one solid
-//! is `not_implemented` and no run is written; a linear request names the run it named before.
+//! ADR-0068 and ADR-0070: the `mesh` tool takes `order: quadratic` with `mesher: inhouse` and a `step_path`. A STEP
+//! of one or several solids is a Tet10 mesh run (the in-house Tet4 mesh promoted by `promote_solids`); a linear
+//! request names the run it named before.
 //!
-//! oracle: property ADR-0068 and spec E8-01 (`order` with `mesher: inhouse`): one solid gives Tet10, its mid-edge
-//! nodes on their straight edges' midpoints (every face of the hex prism is planar, ADR-0064's rule for a plane),
-//! and it passes every mesh check; more than one solid is `not_implemented`
+//! oracle: property ADR-0068, ADR-0070 and spec E8-01 (`order` with `mesher: inhouse`): one or several solids give
+//! Tet10, its mid-edge nodes on their straight edges' midpoints (every face of the hex prism and of the two slabs is
+//! planar, ADR-0064's rule for a plane), and it passes every mesh check
 
 use std::path::PathBuf;
 

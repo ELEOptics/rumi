@@ -1,6 +1,7 @@
 # ADR-0064: An in-house Tet10 mesh puts boundary mid-edge nodes on the part's own geometry, and refuses a fold
 
-Status: accepted (2026-12-08, by the user)
+Status: accepted (2026-12-08, by the user); "One part only, as offered" and the Scope's refusals superseded by
+ADR-0070 (2026-12-08: Tet10 of several parts and solids)
 Date: 2026-12-07
 
 Roadmap row `own-meshers` (R17; backlog E4-10), spec `agent_docs/specs/E4-18-parts-from-parameters.md`.
@@ -51,9 +52,10 @@ and id are what they were.
 **Scope.** `promote` takes the parts (`rumi_parts::Part`), so the faces are found by tag. A STEP meshed
 in-house has `brep:<i>` tags and no `Part`; `rumi_mesh_inhouse::promote_solids` (row `step-faces`, spec E3-09 v2)
 promotes a Tet4 mesh of one STEP solid by tagging every face of a copy with its mesh tag (a tag given by value,
-or the generated `brep:<i>`) and running the same rules; more than one solid is `NotImplemented`, as for parts.
-Over MCP, `order: quadratic` with `mesher: inhouse` stays refused for a `step_path` (`not_implemented`, held by
-an existing test) and works for `parts` of one part (spec E4-18).
+or the generated `brep:<i>`) and running the same rules; more than one solid was `NotImplemented`, as for parts.
+Over MCP, `order: quadratic` with `mesher: inhouse` was refused for a `step_path` (`not_implemented`, held by
+an existing test) and worked for `parts` of one part (spec E4-18). Superseded (2026-12-08): ADR-0068 took a
+`step_path` of one solid, and ADR-0070 several parts and solids.
 
 **One part only, as offered.** `promote`, `promote_solids` and `mesh_parts_run` with `Order::Quadratic` refuse more
 than one part or solid as `Error::NotImplemented` (`not_implemented` over MCP). An edge between faces of two parts (a
@@ -83,8 +85,9 @@ refused because three immutable tests held the refusal (a fourth came with ADR-0
 `crates/rumi-mesh-inhouse/tests/tet10.rs` `a_quadratic_mesh_of_two_parts_is_not_implemented`,
 `crates/rumi-mcp/tests/parts.rs` `a_quadratic_mesh_of_two_parts_is_not_implemented` (both a spacer with a retainer on
 its end) and, for STEP solids, `crates/rumi-mesh-inhouse/tests/tagged_step.rs` `a_tet10_of_two_solids_is_not_implemented`.
-Offering it is the user's decision: drop the guard in `tet10::promote_breps` and in `mesh_parts_run`, and change those
-tests (this ADR and the human's `tests-changed-approved` label).
+Offering it was the user's decision: the guard in `tet10::promote_breps` and in `mesh_parts_run` was to be dropped
+and those tests changed (this ADR and the human's `tests-changed-approved` label). Superseded by ADR-0070
+(2026-12-08), which did so: the guards, `MORE_THAN_ONE` and `promote_breps` are gone.
 
 ## Alternatives
 

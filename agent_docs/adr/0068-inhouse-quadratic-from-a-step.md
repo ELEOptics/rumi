@@ -1,6 +1,6 @@
 # ADR-0068: `mesh` takes `order: quadratic` in-house from a STEP of one solid, so the test that pins its refusal changes
 
-Status: accepted (2026-12-08, by the user)
+Status: accepted (2026-12-08, by the user); amended by ADR-0070 (2026-12-08: several solids now give Tet10)
 Date: 2026-12-08
 
 Branch `engines/followups` of the engines programme (rumi v1.2, roadmap rows `own-meshers` and `step-faces`, R17).
@@ -23,10 +23,11 @@ that refusal. ADR-0064 left lifting it to the user, because the test is immutabl
 
 The `mesh` request takes `order: quadratic` with `mesher: inhouse` and a `step_path`: a STEP of one solid gives a
 Tet10 mesh (the in-house Tet4 mesh promoted by `promote_solids`, then validated), and a STEP of more than one solid
-stays `not_implemented` (a mid-edge node where two solids meet on a curved edge is not put on the edge yet, as for
-parts; ADR-0064). The solid count is known only once the STEP is read, so the refusal moves from the request check
-to the run, before anything is meshed or written. The run keeps `"order": "quadratic"` in its `params.json` only
-when quadratic, so a linear run of a STEP keeps its bytes and its id.
+stayed `not_implemented` (a mid-edge node where two solids meet on a curved edge was not put on the edge yet, as for
+parts; ADR-0064) until ADR-0070 (2026-12-08), since which it gives Tet10 too. The solid count is known only once
+the STEP is read, so the refusal moved from the request check to the run, before anything is meshed or written.
+The run keeps `"order": "quadratic"` in its `params.json` only when quadratic, so a linear run of a STEP keeps its
+bytes and its id.
 
 **The assertion that changes.** In `inhouse_spec_refuses_boolean_tolerance_and_quadratic`, the second block (a
 `step_path` request with `mesher: inhouse` and `order: quadratic`) asserts
@@ -66,9 +67,11 @@ The refusal's case is held, as two cases, by new tests (`crates/rumi-mcp/tests/i
 ## Consequences
 
 - One request that was `not_implemented` is now a run: a caller that relied on the refusal gets a Tet10 mesh.
-- A STEP of more than one solid with `order: quadratic` in-house is still `not_implemented`, now from the run
-  (with the same detail as for more than one part) rather than from the request check.
+- A STEP of more than one solid with `order: quadratic` in-house was still `not_implemented`, from the run (with
+  the same detail as for more than one part) rather than from the request check; amended by ADR-0070 (2026-12-08):
+  it gives Tet10.
 - A linear in-house STEP run's id does not change; a quadratic one is a new run (its `params.json` differs).
 - Spec E8-01's `order` line, the agent guide, `rumi-mcp`'s and `rumi-mesh-inhouse`'s READMEs say so with the
   change.
-- Revisit when an assembly gets Tet10 in-house (ADR-0064's revisit): the more-than-one refusal goes then.
+- Revisit when an assembly gets Tet10 in-house (ADR-0064's revisit): the more-than-one refusal goes then (done:
+  ADR-0070, 2026-12-08).
