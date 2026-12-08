@@ -39,5 +39,6 @@ nav = [
     { "ADR-0061 Kinematic level" = "adr/0061-kinematic-level.md" },
     { "ADR-0062 Export fields" = "adr/0062-export-fields.md" },
     { "ADR-0065 Anisotropic materials" = "adr/0065-anisotropic-materials.md" },
+    { "ADR-0066 Modes and base shake" = "adr/0066-modes-and-base-shake.md" },
   ] },
 ]
