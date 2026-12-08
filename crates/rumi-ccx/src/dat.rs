@@ -92,7 +92,8 @@ pub fn read(text: &str, node_count: usize) -> Result<Tables, Error> {
 /// `ccx` 2.23 on a column of Kuhn tets, 2026-12-07; `agent_docs/oracles/calculix.md`, "job.dat format").
 const EIGENVALUE_TITLE: &str = "E I G E N V A L U E   O U T P U T";
 
-/// Reads the eigenvalue table of a frequency step: after [`EIGENVALUE_TITLE`] and its header lines, one row
+/// Reads the eigenvalue table of a frequency step: after the title `E I G E N V A L U E   O U T P U T`
+/// and its header lines, one row
 /// per mode, `mode eigenvalue rad/time cycles/time imaginary`, each value `E` format with seven significant
 /// digits. Returns the `cycles/time` column (Hz for the SI deck) in mode order. No table, a mode out of
 /// order, a malformed row or a value that is not finite is `Error::Dat` naming it.
@@ -141,7 +142,8 @@ pub fn read_frequencies(text: &str) -> Result<Vec<Frequency>, Error> {
 
 const TOTAL_MASS_TITLE: &str = "T O T A L   E F F E C T I V E   M A S S";
 
-/// Reads the total effective mass of a frequency step: after [`TOTAL_MASS_TITLE`] and its header, one row
+/// Reads the total effective mass of a frequency step: after the title
+/// `T O T A L   E F F E C T I V E   M A S S` and its header, one row
 /// of six values (`E` format, seven significant digits), the translations along x, y and z, then the
 /// rotations. Returns the three translations, in kg for the SI deck. CalculiX sums the free components
 /// only: for a translation `r` it is `r_fᵀ M_ff r_f` of its own mass (ADR-0066). No block, a row of
