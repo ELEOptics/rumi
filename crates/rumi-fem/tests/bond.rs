@@ -18,8 +18,10 @@ use std::path::PathBuf;
 
 use rumi_core::{BodyForce, Cte, Force, Length, Ratio, StiffnessPerArea, Stress, Temperature};
 use rumi_fem::{
-    Bond, BondLayer, Compressibility, ElasticMaterial, ExtraLoads, Loads, apparent_modulus,
-    element_stress, reactions, reactions_bonded, solve_elastic, solve_elastic_bonded,
+    Bond, BondLayer, Compressibility, ElasticMaterial, ExtraLoads, GeneralMaterial, Loads,
+    apparent_modulus, element_stress, reactions, reactions_bonded, reactions_general,
+    reactions_general_bonded, solve_elastic, solve_elastic_bonded, solve_elastic_general,
+    solve_elastic_general_bonded,
 };
 use rumi_mesh::{Axis, VolumeMesh, split_interface};
 use rumi_mesh_gmsh::{ElementOrder, MeshSpec, mesh_step_spec};
@@ -326,6 +328,18 @@ fn no_bond_is_the_elastic_solve_to_the_bit() {
             &plain
         )
         .expect("r")
+    );
+    // And the general material's pair (review: the old entry points are their twins with no layer).
+    let general = GeneralMaterial::isotropic(material[0]);
+    let per_tet = vec![&general; mesh.tets.len()];
+    let extra = ExtraLoads::default();
+    let plain = solve_elastic_general(&mesh, &per_tet, &loads, &extra, &fixed).expect("general");
+    let bonded = solve_elastic_general_bonded(&mesh, &per_tet, &loads, &extra, &[], &fixed)
+        .expect("general bonded, no bond");
+    assert_eq!(plain, bonded);
+    assert_eq!(
+        reactions_general(&mesh, &per_tet, &loads, &extra, &plain).expect("r"),
+        reactions_general_bonded(&mesh, &per_tet, &loads, &extra, &[], &plain).expect("r")
     );
 }
 

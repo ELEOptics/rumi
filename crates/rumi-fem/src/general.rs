@@ -132,10 +132,7 @@ pub fn solve_elastic_general(
     extra: &ExtraLoads<'_>,
     fixed: &[(usize, Axis, Length)],
 ) -> Result<Vec<[Length; 3]>, Error> {
-    let (prepared, of_tet) = prepare(mesh, material, loads)?;
-    elastic::solve_system(mesh, loads, extra, fixed, |xyz, e| {
-        element_system(mesh, xyz, e, &prepared[of_tet[e]], loads, extra.body(e))
-    })
+    solve_elastic_general_bonded(mesh, material, loads, extra, &[], fixed)
 }
 
 /// [`crate::reactions_with`] for general materials: the force the supports apply to the body at every
@@ -148,11 +145,7 @@ pub fn reactions_general(
     extra: &ExtraLoads<'_>,
     u: &[[Length; 3]],
 ) -> Result<Vec<[Force; 3]>, Error> {
-    extra.check(mesh)?;
-    let (prepared, of_tet) = prepare(mesh, material, loads)?;
-    elastic::residual(mesh, material.len(), loads, extra, u, |xyz, e| {
-        element_system(mesh, xyz, e, &prepared[of_tet[e]], loads, extra.body(e))
-    })
+    reactions_general_bonded(mesh, material, loads, extra, &[], u)
 }
 
 /// [`solve_elastic_general`] with bonds, as [`crate::solve_elastic_bonded`] adds them (ADR-0067); with
@@ -166,7 +159,7 @@ pub fn solve_elastic_general_bonded(
     fixed: &[(usize, Axis, Length)],
 ) -> Result<Vec<[Length; 3]>, Error> {
     let (prepared, of_tet) = prepare(mesh, material, loads)?;
-    elastic::solve_system_layered(
+    elastic::solve_system(
         mesh,
         loads,
         extra,
@@ -188,7 +181,7 @@ pub fn reactions_general_bonded(
 ) -> Result<Vec<[Force; 3]>, Error> {
     extra.check(mesh)?;
     let (prepared, of_tet) = prepare(mesh, material, loads)?;
-    elastic::residual_layered(
+    elastic::residual(
         mesh,
         material.len(),
         loads,

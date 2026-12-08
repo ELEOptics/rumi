@@ -14,7 +14,10 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use rumi_core::{Conductivity, HeatGeneration, HeatTransferCoeff, Length, Temperature};
-use rumi_fem::{Joint, joint_heat_flow, solve_conduction, solve_conduction_joined};
+use rumi_fem::{
+    ConductivityTensor, Joint, joint_heat_flow, solve_conduction, solve_conduction_general,
+    solve_conduction_general_joined, solve_conduction_joined, solve_conduction_loaded,
+};
 use rumi_mesh::{VolumeMesh, split_interface};
 use rumi_mesh_gmsh::{ElementOrder, MeshSpec, mesh_step_spec};
 
@@ -197,4 +200,28 @@ fn stiff_joint_is_bonded_tet4() {
 #[test]
 fn stiff_joint_is_bonded_tet10() {
     stiff_joint_is_bonded(ElementOrder::Quadratic);
+}
+
+/// With no joint the joined solves are the solves they extend, to the bit: the isotropic one and the
+/// tensor one (review: the old entry points are their twins with no layer).
+#[test]
+fn no_joint_is_the_conduction_solve_to_the_bit() {
+    let mesh = two_slab(ElementOrder::Linear);
+    let k = conductivity(&mesh);
+    let source = vec![HeatGeneration::default(); mesh.nodes.len()];
+    let fixed = ends(&mesh);
+    let plain = solve_conduction_loaded(&mesh, &k, &source, &fixed, &[], &[]).expect("plain");
+    let joined =
+        solve_conduction_joined(&mesh, &k, &source, &fixed, &[], &[], &[]).expect("joined");
+    assert_eq!(plain, joined);
+    let tensors: Vec<ConductivityTensor> = k
+        .iter()
+        .map(|&c| ConductivityTensor::isotropic(c))
+        .collect();
+    let per_tet: Vec<&ConductivityTensor> = tensors.iter().collect();
+    let plain =
+        solve_conduction_general(&mesh, &per_tet, &source, &fixed, &[], &[]).expect("general");
+    let joined = solve_conduction_general_joined(&mesh, &per_tet, &source, &fixed, &[], &[], &[])
+        .expect("general joined");
+    assert_eq!(plain, joined);
 }

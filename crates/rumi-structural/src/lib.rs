@@ -511,10 +511,7 @@ pub fn run_static_general(
     general: &BTreeMap<String, GeneralMaterial>,
     runs_root: &Path,
 ) -> Result<RunId, Error> {
-    let mesh_run = mesh_run_of(&open_thermal(runs_root, thermal_run)?)?;
-    let mesh = rumi_mesh_gmsh::open_mesh(&runs_root.join(mesh_run.as_str()))
-        .map_err(|e| failed("mesh run", e.to_string()))?;
-    static_run(&mesh, thermal_run, input, options, general, &[], runs_root)
+    run_static_bonded(thermal_run, input, options, general, &[], runs_root)
 }
 
 /// [`run_static_general`] on a mesh the caller has opened by its mesher, as [`run_static_on_mesh`] is to
@@ -527,7 +524,7 @@ pub fn run_static_on_mesh_general(
     general: &BTreeMap<String, GeneralMaterial>,
     runs_root: &Path,
 ) -> Result<RunId, Error> {
-    static_run(mesh, thermal_run, input, options, general, &[], runs_root)
+    run_static_on_mesh_bonded(mesh, thermal_run, input, options, general, &[], runs_root)
 }
 
 /// A bond between two regions of a bonded mesh (roadmap row `interface-layers`, ADR-0067): the layer
@@ -968,13 +965,8 @@ fn static_run(
                 layer: bonds[b].layer,
             })
             .collect();
+        // With no bonds the bonded solves are `solve_elastic_with` and `solve_elastic_general`.
         let u = match &tet_material {
-            TetMaterials::Isotropic(m) if fem_bonds.is_empty() => {
-                rumi_fem::solve_elastic_with(mesh, m, &loads, &extra, &fixed)
-            }
-            TetMaterials::General(m) if fem_bonds.is_empty() => {
-                rumi_fem::solve_elastic_general(mesh, m, &loads, &extra, &fixed)
-            }
             TetMaterials::Isotropic(m) => {
                 rumi_fem::solve_elastic_bonded(mesh, m, &loads, &extra, &fem_bonds, &fixed)
             }
@@ -1018,12 +1010,6 @@ fn static_run(
             Vec::new()
         } else {
             let reaction = match &tet_material {
-                TetMaterials::Isotropic(m) if fem_bonds.is_empty() => {
-                    rumi_fem::reactions_with(mesh, m, &loads, &extra, &u)
-                }
-                TetMaterials::General(m) if fem_bonds.is_empty() => {
-                    rumi_fem::reactions_general(mesh, m, &loads, &extra, &u)
-                }
                 TetMaterials::Isotropic(m) => {
                     rumi_fem::reactions_bonded(mesh, m, &loads, &extra, &fem_bonds, &u)
                 }
