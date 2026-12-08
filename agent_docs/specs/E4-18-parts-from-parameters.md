@@ -79,8 +79,9 @@ calls optical is a tag the caller gives (`opt:<n>`), which the crate never forma
   fault), `NotImplemented` stays itself. `mesh_parts`: spec E4-09's errors.
   `promote`: `Failed { what: "tet10" }` for a mesh that already has mid-edge nodes, a boundary tag no part
   has, or a tet whose Jacobian determinant is not positive at a quadrature point (the detail names the tet;
-  mesh finer). Nothing is repaired or straightened. `mesh_parts_run` refuses parameters before the runs root
-  is touched; a failed build leaves no run.
+  mesh finer). Nothing is repaired or straightened. `mesh_parts` and `mesh_parts_run`: a face tag two parts
+  give is `Failed { what: "parts" }` (`invalid_request` over MCP), naming the tag and both parts.
+  `mesh_parts_run` refuses parameters and tags before the runs root is touched; a failed build leaves no run.
 
 ## Algorithm
 1. Profile. Each part is a closed chain in the `(r, z)` half-plane: planes (`z` constant), cylinders (`r`

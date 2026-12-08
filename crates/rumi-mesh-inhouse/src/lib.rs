@@ -366,14 +366,38 @@ fn mesh_named(solids: &[(&Brep, &str)], max_edge: Length) -> Result<VolumeMesh, 
     }
 }
 
+/// `Failed` `parts` for a face tag two parts give (spec E4-18): two faces of one tag would be merged under one
+/// boundary key, so a load on it would load both. Tags are unique within a part already (`rumi-parts`).
+fn distinct_tags(parts: &[Part]) -> Result<(), Error> {
+    let mut owner: BTreeMap<&str, &str> = BTreeMap::new();
+    for part in parts {
+        for tag in part.tags() {
+            if let Some(first) = owner.insert(tag, &part.name)
+                && first != part.name
+            {
+                return Err(Error::Failed {
+                    what: "parts",
+                    detail: format!(
+                        "tag {tag:?} is given by part {first:?} and part {:?}: tags are unique across parts",
+                        part.name
+                    ),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Meshes parts built from parameters (`rumi-parts`, spec E4-18) into a `VolumeMesh`, as [`mesh_solids`] meshes
 /// a STEP's solids: the region of a part is its name and its boundary tags are its faces' tags (the caller's
 /// cap tags and `<name>:<face>`), as built. Several parts bond where `mesh_solids` bonds solids (coplanar planar faces that
 /// overlap); a wholly bonded face has no tag.
 ///
 /// # Errors
-/// As [`mesh_solids`]; two parts of one name are `Error::NotImplemented`.
+/// As [`mesh_solids`]; a face tag two parts give is `Error::Failed` `parts`; two parts of one name are
+/// `Error::NotImplemented`.
 pub fn mesh_parts(parts: &[Part], max_edge: Length) -> Result<VolumeMesh, Error> {
+    distinct_tags(parts)?;
     let solids: Vec<(&Brep, &str)> = parts.iter().map(|p| (&p.brep, p.name.as_str())).collect();
     mesh_named(&solids, max_edge)
 }
@@ -562,7 +586,8 @@ fn parts_json(specs: &[PartSpec]) -> String {
 ///
 /// # Errors
 /// A part that does not build is its [`rumi_parts::PartError`] as `Error::Failed` with `what` `"parts"` (its
-/// parameters), `"part build"` (the builder refused) or `Error::NotImplemented`, before the runs root is touched; then [`mesh_parts`]'s, [`promote`]'s, and
+/// parameters, or a face tag another part also gives), `"part build"` (the builder refused) or
+/// `Error::NotImplemented`, before the runs root is touched; then [`mesh_parts`]'s, [`promote`]'s, and
 /// `"io"`.
 pub fn mesh_parts_run(
     specs: &[PartSpec],
@@ -574,6 +599,7 @@ pub fn mesh_parts_run(
         .iter()
         .map(|s| s.build(BrepChecks).map_err(Error::from))
         .collect::<Result<Vec<Part>, Error>>()?;
+    distinct_tags(&parts)?;
     let record = parts_json(specs);
     let params = serde_json::json!({
         "max_edge_mm": max_edge.value(),

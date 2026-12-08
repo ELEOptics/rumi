@@ -313,3 +313,21 @@ fn a_frame_that_is_not_orthonormal_is_invalid_request() {
     }
     assert!(!root.exists(), "a refused request made {}", root.display());
 }
+
+/// Given two spacers whose names differ and a disc given one spacer's face as its `front_tag`; when `call`
+/// meshes them; then `invalid_request` naming the tag, and no runs root is made.
+/// oracle: spec E4-18 (Errors: a tag given by two parts is refused); spec E8-01 (`invalid_request`)
+#[test]
+fn a_tag_two_parts_give_is_invalid_request() {
+    let root = runs("a_tag_two_parts_give_is_invalid_request");
+    let disc = serde_json::json!({
+        "kind": "disc", "name": "plate", "radius_mm": 20.0, "thickness_mm": 2.0,
+        "front_tag": "spacer:outer", "frame": {"origin_mm": [0.0, 0.0, 10.0]}
+    });
+    let request =
+        serde_json::json!({"parts": [spacer(), disc], "size_mm": 1.0, "mesher": "inhouse"});
+    let e = call("mesh", &request.to_string(), &root).expect_err("the tag is refused");
+    assert_eq!(e.kind, "invalid_request", "{}", e.detail);
+    assert!(e.detail.contains("spacer:outer"), "{}", e.detail);
+    assert!(!root.exists(), "a refused request made {}", root.display());
+}

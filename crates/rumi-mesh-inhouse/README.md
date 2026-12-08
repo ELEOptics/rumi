@@ -36,7 +36,8 @@ One or several solids per model. Several solids become one bonded mesh (below).
   default float parse is not guaranteed exact). `tags.json` is written before `mesh.vtk`; a run needs both.
 - `mesh_parts(&[Part], max_edge) -> Result<VolumeMesh, rumi_core::Error>`: the same pipeline on parts built from
   parameters (`rumi_parts::Part`, ADR-0063). The region of a part is its name and the boundary tags are its face
-  tags, unchanged (the caller's cap tags, `<name>:<face>`); several parts bond as several solids do. No file, no sidecar.
+  tags, unchanged (the caller's cap tags, `<name>:<face>`); several parts bond as several solids do. A face tag
+  two parts give is `Failed { what: "parts", .. }`: two faces are never merged under one tag. No file, no sidecar.
 - `promote(&VolumeMesh, &[Part]) -> Result<VolumeMesh, rumi_core::Error>` (`src/tet10.rs`, ADR-0064): the Tet10 mesh of
   a Tet4 mesh of parts. One mid-edge node per edge after the corner nodes, `tet_mids` and `boundary_mids` in VTK
   order (ADR-0024). A mid-edge node is the midpoint, except on the boundary: between two faces, the nearest point

@@ -353,3 +353,59 @@ fn bad_parameters_leave_no_run() {
     }
     assert!(!root.exists(), "a refused request made {}", root.display());
 }
+
+/// Given two discs, apart, that are both given the front tag `opt:0`; when `mesh_parts_run` runs them and
+/// `mesh_parts` meshes them built; then each is
+/// `Failed` `parts` naming the tag and both parts, and the runs root is not created: tags are unique across
+/// parts, never merged under one key.
+/// oracle: spec E4-18 (Errors: a tag given by two parts is refused before the runs root is touched)
+#[test]
+fn a_tag_two_parts_give_is_refused() {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("a_tag_two_parts_give_is_refused");
+    let _ = std::fs::remove_dir_all(&root);
+    let disc = |name: &str, z: f64| {
+        PartSpec::Disc(Disc {
+            name: name.into(),
+            frame: Frame {
+                origin: Point3 {
+                    x: mm(0.0),
+                    y: mm(0.0),
+                    z: mm(z),
+                },
+                ..axis_frame()
+            },
+            radius: mm(10.0),
+            thickness: mm(2.0),
+            front: Profile::Flat,
+            front_tag: Some("opt:0".into()),
+            pads: Vec::new(),
+        })
+    };
+    let twice = [disc("a", 0.0), disc("b", 10.0)];
+    let refused = |r: Result<VolumeMesh, rumi_core::Error>, what: &str| match r {
+        Err(rumi_core::Error::Failed {
+            what: "parts",
+            detail,
+        }) => {
+            assert!(detail.contains("opt:0"), "{what}: {detail}");
+            assert!(
+                detail.contains("\"a\"") && detail.contains("\"b\""),
+                "{what}: {detail}"
+            );
+        }
+        other => panic!(
+            "{what}: expected parts, got {:?}",
+            other.map(|m| m.nodes.len())
+        ),
+    };
+    refused(
+        mesh_parts_run(&twice, mm(1.0), Order::Linear, &root).map(|(_, m)| m),
+        "mesh_parts_run",
+    );
+    let built: Vec<_> = twice
+        .iter()
+        .map(|s| s.build(BrepChecks).expect("each disc builds"))
+        .collect();
+    refused(mesh_parts(&built, mm(1.0)), "mesh_parts");
+    assert!(!root.exists(), "a refused request made {}", root.display());
+}

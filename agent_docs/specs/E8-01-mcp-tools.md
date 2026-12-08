@@ -80,7 +80,7 @@ runs and hashes as before.
   A radius of curvature is positive when the centre of curvature is on the `+axis` side of the face's vertex.
   The faces are the given tags (opaque strings: a caller passes `opt:<n>` for phos-core's surface id) and
   `<name>:<face>` (spec E4-18's table). A parameter no part can have, a tag that repeats another face's of the
-  part, or an empty or `brep:` tag is `invalid_request` naming the part; a sphere cap of 45 degrees or more is
+  part or another part's, or an empty or `brep:` tag is `invalid_request` naming the part; a sphere cap of 45 degrees or more is
   `not_implemented`. No field or kind name is an optics word (rumi knows no optics).
 - `order: quadratic` with `mesher: inhouse` and `parts` is Tet10 (ADR-0064); with a `step_path` it stays
   `not_implemented`. A tet the curved boundary folds is `invalid_mesh` (mesh finer).

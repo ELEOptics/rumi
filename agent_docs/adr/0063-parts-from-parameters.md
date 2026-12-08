@@ -66,8 +66,10 @@ a capped disc's two caps take the tag the caller gives (`front_tag`, `back_tag`)
 are `<name>:front` and `<name>:back`. phos-core passes `opt:<n>` there (`CONVENTIONS.md`, Meshes: its surface
 id); the crate formats no `opt:` prefix and reserves no `opt` name. A name is not empty, holds no `:` and is
 not `brep`; a given tag is not empty and does not start with `brep:` (an untagged face's form). A tag given to
-two faces of one part is `PartError::Parameter`. In an assembly the caller keeps the names and the given tags
-distinct; the surface mesher puts two faces of one tag under one key (ADR-0032). The scheme is
+two faces of one part is `PartError::Parameter`. In an assembly a tag two parts give is refused
+(`rumi_mesh_inhouse::mesh_parts` and `mesh_parts_run`: `Failed` `parts`, `invalid_request` over MCP), because
+the surface mesher would put the two faces under one key (ADR-0032) and a load on it would load both; two
+parts of one name are `NotImplemented`, as two STEP solids of one product are. The scheme is
 `fixtures/mirror/`'s (`mirror:back`, `mirror:rim0`, `mirror:pad0`), so a request written for the Gmsh fixture
 names the same faces on a generated disc named `mirror` with `front_tag` `opt:0`.
 
