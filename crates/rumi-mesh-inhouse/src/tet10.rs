@@ -738,6 +738,157 @@ mod tests {
         }
     }
 
+    /// `fixtures/step/triplet.py`'s `LENSES`: rim radius, `z` of the front and back vertices, the front's radius of
+    /// curvature and cap radius, the back's radius of curvature, in mm.
+    const LENSES: [(f64, f64, f64, f64, f64, f64); 3] = [
+        (12.43, -0.091, 4.279, 60.0, 11.0, 40.0),
+        (6.526, 8.202, 11.507, 25.0, 5.5, 25.0),
+        (9.81, 14.789, 18.037, 50.0, 8.5, 50.0),
+    ];
+
+    /// The triplet from parameters as `tests/bonded.rs` builds it: the barrel (`BARREL_Z` -1.914 to 19.5 mm, outer
+    /// 14.5, `CEIL1` 6, `CEIL2` 12.5, `CLEARANCE` 0.5; per lens a hole of radius (cap radius + rim) / 2 up to its
+    /// seat, then the rim plus the clearance up to the next ceiling) and each lens a capped disc on its shoulder, caps
+    /// `opt:<2 k>` and `opt:<2 k + 1>`. Also the circles where the parts meet, as (radius, z): per lens its rim
+    /// on its seat plane and the barrel's hole on the same plane.
+    fn triplet() -> (Vec<PartSpec>, Vec<(f64, f64)>) {
+        let (z0, z1, ceil1, ceil2, clearance) = (-1.914, 19.5, 6.0, 12.5, 0.5);
+        let seat = |k: usize| LENSES[k].1 + sag(LENSES[k].3, LENSES[k].4);
+        let hole = |k: usize| (LENSES[k].4 + LENSES[k].0) / 2.0;
+        let bore = |k: usize| LENSES[k].0 + clearance;
+        let steps = [
+            (hole(0), z0, seat(0)),
+            (bore(0), seat(0), ceil1),
+            (hole(1), ceil1, seat(1)),
+            (bore(1), seat(1), ceil2),
+            (hole(2), ceil2, seat(2)),
+            (bore(2), seat(2), z1),
+        ];
+        let mut specs = vec![PartSpec::Barrel(Barrel {
+            name: "barrel".into(),
+            frame: at_z(z0),
+            outer_radius: mm(14.5),
+            bore: steps
+                .iter()
+                .map(|&(r, a, b)| BoreStep {
+                    radius: mm(r),
+                    length: mm(b - a),
+                })
+                .collect(),
+        })];
+        let mut circles = Vec::new();
+        for (k, &(rim, zb, zt, rb, ab, rt)) in LENSES.iter().enumerate() {
+            specs.push(PartSpec::CappedDisc(CappedDisc {
+                name: format!("lens{}", k + 1),
+                frame: at_z(zb),
+                radius: mm(rim),
+                thickness: mm(zt - zb),
+                front: CapFace {
+                    profile: Profile::Sphere { radius: mm(rb) },
+                    cap_radius: Some(mm(ab)),
+                },
+                back: CapFace {
+                    profile: Profile::Sphere { radius: mm(-rt) },
+                    cap_radius: None,
+                },
+                front_tag: Some(format!("opt:{}", 2 * k)),
+                back_tag: Some(format!("opt:{}", 2 * k + 1)),
+            }));
+            circles.push((rim, seat(k)));
+            circles.push((hole(k), seat(k)));
+        }
+        (specs, circles)
+    }
+
+    /// Given the triplet from parameters (`triplet`) meshed bonded at 1 mm; when promoted with its four parts
+    /// ([`promote_bonded`]); then every mesh checker passes (`det J` positive at the nine points first), every
+    /// mid-edge node of an `opt:` face is on its sphere and of a lens's rim on its cylinder within `ON_SURFACE_MM`,
+    /// and every edge where two parts meet has its mid-edge node off the straight midpoint and on one of the circles
+    /// where a lens's seat meets the barrel within `ON_SURFACE_MM`.
+    /// oracle: closed forms `|x - c| = R` of a sphere, `x^2 + y^2 = r^2` of a cylinder, a circle `(r, z)` about the
+    /// axis; property `rumi-validate` checkers
+    #[test]
+    fn the_triplet_from_parameters_promotes_bonded() {
+        use crate::tolerances::ON_SURFACE_MM;
+        let (specs, circles) = triplet();
+        let parts: Vec<Part> = specs
+            .iter()
+            .map(|s| s.build(BrepChecks).expect("the part builds"))
+            .collect();
+        let linear = crate::mesh_parts(&parts, mm(1.0)).expect("the triplet meshes bonded");
+        let breps: Vec<&Brep> = parts.iter().map(|p| &p.brep).collect();
+        let m = promote_bonded(&linear, &breps).expect("the triplet promotes");
+        let report = m.validate();
+        assert!(report.is_pass(), "{report}");
+        for check in Check::ALL {
+            assert!(report.ran().contains(&check), "{check} did not run");
+        }
+        let mut worst = 0.0_f64;
+        for (k, &(rim, zb, zt, rb, _, rt)) in LENSES.iter().enumerate() {
+            let faces: [(String, Off); 3] = [
+                (format!("opt:{}", 2 * k), sphere(zb + rb, rb)),
+                (format!("opt:{}", 2 * k + 1), sphere(zt - rt, rt)),
+                (format!("lens{}:rim", k + 1), cylinder(rim)),
+            ];
+            for (tag, off) in &faces {
+                for id in m.boundary_mids[tag].iter().flatten() {
+                    let d = off(xyz(m.nodes[*id]));
+                    worst = worst.max(d);
+                    assert!(
+                        d <= ON_SURFACE_MM,
+                        "{tag}: mid-edge node {id} is {d} mm off"
+                    );
+                }
+            }
+        }
+        let owner: BTreeMap<&str, usize> = parts
+            .iter()
+            .enumerate()
+            .flat_map(|(k, p)| p.tags().into_iter().map(move |t| (t, k)))
+            .collect();
+        let mut edge_parts: BTreeMap<(usize, usize), (BTreeSet<usize>, usize)> = BTreeMap::new();
+        for (tag, tris) in &m.boundary {
+            for (t, mids) in tris.iter().zip(&m.boundary_mids[tag]) {
+                for (k, [a, b]) in TRI_EDGES.into_iter().enumerate() {
+                    let e = edge_parts.entry(key(t[a], t[b])).or_default();
+                    e.0.insert(owner[tag.as_str()]);
+                    e.1 = mids[k];
+                }
+            }
+        }
+        let mut across = 0;
+        let mut worst_circle = 0.0_f64;
+        for (&(a, b), (owners, mid)) in &edge_parts {
+            if owners.len() < 2 {
+                continue;
+            }
+            across += 1;
+            let (pa, pb, x) = (xyz(m.nodes[a]), xyz(m.nodes[b]), xyz(m.nodes[*mid]));
+            assert_ne!(
+                x,
+                [0, 1, 2].map(|i| (pa[i] + pb[i]) / 2.0),
+                "edge {a}-{b} kept its midpoint"
+            );
+            let d = circles
+                .iter()
+                .map(|&(r, z)| (x[0].hypot(x[1]) - r).hypot(x[2] - z))
+                .fold(f64::INFINITY, f64::min);
+            worst_circle = worst_circle.max(d);
+            assert!(
+                d <= ON_SURFACE_MM,
+                "edge {a}-{b}: mid-edge node {mid} is {d} mm off every circle"
+            );
+        }
+        assert!(across > 0, "no edge where two parts meet");
+        println!(
+            "triplet from parameters Tet10 1 mm: {} corner nodes, {} nodes, {} tets, {across} edges across parts \
+             (worst {worst_circle:e} mm off its circle), worst {worst:e} mm off an opt: face or rim",
+            linear.nodes.len(),
+            m.nodes.len(),
+            m.tets.len()
+        );
+    }
+
     /// Given a Tet10 mesh, or a Tet4 mesh with a boundary tag no part has; when promoted; then `Failed` `tet10`.
     /// oracle: spec E4-18 (Errors of `promote`)
     #[test]

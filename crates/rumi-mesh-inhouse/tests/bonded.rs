@@ -341,3 +341,182 @@ fn a_capped_disc_on_a_barrel_seat_bonds_as_tet4() {
         &bonded,
     );
 }
+
+/// `fixtures/step/triplet.py`'s `LENSES`: per lens its rim radius, the `z` of its front (lower) and back (upper)
+/// vertices, the front's radius of curvature and cap radius (the seat runs from it to the rim) and the back's
+/// radius of curvature (to the rim), in mm.
+const LENSES: [(f64, f64, f64, f64, f64, f64); 3] = [
+    (12.43, -0.091, 4.279, 60.0, 11.0, 40.0),
+    (6.526, 8.202, 11.507, 25.0, 5.5, 25.0),
+    (9.81, 14.789, 18.037, 50.0, 8.5, 50.0),
+];
+
+/// Lens `k` of the triplet as a capped disc named `lens<k + 1>`, its front tagged `opt:<2 k>` and its back
+/// `opt:<2 k + 1>` (`fixtures/step/triplet.faces.json`'s numbering).
+fn triplet_lens(k: usize) -> CappedDisc {
+    let (rim, zb, zt, rb, ab, rt) = LENSES[k];
+    CappedDisc {
+        name: format!("lens{}", k + 1),
+        frame: at_z(zb),
+        radius: mm(rim),
+        thickness: mm(zt - zb),
+        front: CapFace {
+            profile: Profile::Sphere { radius: mm(rb) },
+            cap_radius: Some(mm(ab)),
+        },
+        back: CapFace {
+            profile: Profile::Sphere { radius: mm(-rt) },
+            cap_radius: None,
+        },
+        front_tag: Some(format!("opt:{}", 2 * k)),
+        back_tag: Some(format!("opt:{}", 2 * k + 1)),
+    }
+}
+
+/// The triplet's barrel steps as `tests/parts.rs` builds them from `triplet.py` (`BARREL_Z` -1.914 to 19.5 mm,
+/// `CEIL1` 6, `CEIL2` 12.5, `CLEARANCE` 0.5): per lens a hole of radius (cap radius + rim) / 2 up to its seat
+/// plane, then a bore of the rim plus the clearance up to the next ceiling. (radius, from z, to z), in mm.
+fn triplet_steps() -> Vec<(f64, f64, f64)> {
+    let (z0, z1, ceil1, ceil2, clearance) = (-1.914, 19.5, 6.0, 12.5, 0.5);
+    let seat = |k: usize| LENSES[k].1 + sag(LENSES[k].3, LENSES[k].4);
+    let hole = |k: usize| (LENSES[k].4 + LENSES[k].0) / 2.0;
+    let bore = |k: usize| LENSES[k].0 + clearance;
+    vec![
+        (hole(0), z0, seat(0)),
+        (bore(0), seat(0), ceil1),
+        (hole(1), ceil1, seat(1)),
+        (bore(1), seat(1), ceil2),
+        (hole(2), ceil2, seat(2)),
+        (bore(2), seat(2), z1),
+    ]
+}
+
+fn triplet_barrel() -> Barrel {
+    let steps = triplet_steps();
+    Barrel {
+        name: "barrel".into(),
+        frame: at_z(steps[0].1),
+        outer_radius: mm(14.5),
+        bore: steps
+            .iter()
+            .map(|&(r, a, b)| BoreStep {
+                radius: mm(r),
+                length: mm(b - a),
+            })
+            .collect(),
+    }
+}
+
+/// The triplet's exposed faces in closed form (each lens's seat and the barrel's three lens seats only where the
+/// other part does not cover them), and the bonded overlaps: per lens the annulus from the barrel's hole to the
+/// lens's rim.
+fn triplet_faces() -> (Vec<Face>, Face) {
+    let steps = triplet_steps();
+    let ro = 14.5;
+    let mut faces = vec![
+        face(
+            "barrel:outer",
+            2.0 * PI * ro * (steps[5].2 - steps[0].1),
+            2.0 * 2.0 * PI * ro,
+            Some(ro),
+        ),
+        face(
+            "barrel:end0",
+            annulus(ro, steps[0].0),
+            circles(ro, steps[0].0),
+            None,
+        ),
+        face(
+            "barrel:end1",
+            annulus(ro, steps[5].0),
+            circles(ro, steps[5].0),
+            None,
+        ),
+    ];
+    for (k, &(r, a, b)) in steps.iter().enumerate() {
+        faces.push(face(
+            &format!("barrel:bore{k}"),
+            2.0 * PI * r * (b - a),
+            2.0 * 2.0 * PI * r,
+            Some(r),
+        ));
+    }
+    let (mut bonded, mut bonded_arcs) = (0.0, 0.0);
+    for (k, &(rim, zb, zt, rb, ab, rt)) in LENSES.iter().enumerate() {
+        let (hole, bore) = (steps[2 * k].0, steps[2 * k + 1].0);
+        let name = format!("lens{}", k + 1);
+        let edge = zt - zb - sag(rb, ab) - sag(rt, rim);
+        faces.push(face(
+            &format!("opt:{}", 2 * k),
+            2.0 * PI * rb * sag(rb, ab),
+            2.0 * PI * ab,
+            Some(rb),
+        ));
+        faces.push(face(
+            &format!("opt:{}", 2 * k + 1),
+            2.0 * PI * rt * sag(rt, rim),
+            2.0 * PI * rim,
+            Some(rt),
+        ));
+        faces.push(face(
+            &format!("{name}:rim"),
+            2.0 * PI * rim * edge,
+            2.0 * 2.0 * PI * rim,
+            Some(rim),
+        ));
+        faces.push(face(
+            &format!("{name}:seat0"),
+            annulus(hole, ab),
+            circles(hole, ab),
+            None,
+        ));
+        faces.push(face(
+            &format!("barrel:seat{}", 2 * k),
+            annulus(bore, rim),
+            circles(bore, rim),
+            None,
+        ));
+        bonded += annulus(rim, hole);
+        bonded_arcs += circles(rim, hole);
+    }
+    // The two ceilings, whole: no part touches them.
+    for k in [1, 3] {
+        faces.push(face(
+            &format!("barrel:seat{k}"),
+            annulus(steps[k].0, steps[k + 1].0),
+            circles(steps[k].0, steps[k + 1].0),
+            None,
+        ));
+    }
+    (faces, face("bond", bonded, bonded_arcs, None))
+}
+
+/// The triplet's barrel and three lenses built from `triplet.py`'s numbers.
+fn triplet() -> Vec<PartSpec> {
+    let mut specs = vec![PartSpec::Barrel(triplet_barrel())];
+    specs.extend((0..3).map(|k| PartSpec::CappedDisc(triplet_lens(k))));
+    specs
+}
+
+/// Given the triplet from parameters (`triplet.py`'s barrel and its three lenses as capped discs, each seated on
+/// its shoulder, the caps tagged `opt:0` to `opt:5`); when `mesh_parts` meshes them at 1 mm; then one bonded mesh:
+/// every checker passes, the smallest dihedral is above R6's 15 degrees, the regions are the four names, every
+/// face keeps its tag with its closed-form area (each seat only where it is exposed), and the triangles between
+/// regions are the three seat overlaps.
+/// oracle: property `rumi-validate` checkers and R6's 15 degrees; closed-form annulus, cylinder and cap areas
+#[test]
+fn the_triplet_from_parameters_bonds_as_tet4() {
+    let parts: Vec<Part> = triplet()
+        .iter()
+        .map(|s| s.build(BrepChecks).expect("the part builds"))
+        .collect();
+    let m = mesh_parts(&parts, mm(1.0)).expect("the triplet meshes bonded");
+    let (faces, bonded) = triplet_faces();
+    bonded_meets_r6(
+        "triplet from parameters 1 mm",
+        &m,
+        &["barrel", "lens1", "lens2", "lens3"],
+        &faces,
+        &bonded,
+    );
+}

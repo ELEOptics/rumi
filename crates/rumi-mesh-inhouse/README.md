@@ -122,13 +122,14 @@ sphere, the slabs, the mirror and the disc), the face matched, Gmsh's nodes on t
 kind. `--test tagged_step -- --nocapture` prints the tagged triplet's `opt:` areas against the caps and lens 1's
 Tet4 and Tet10 volume errors.
 
-`--test bonded -- --nocapture` prints, for a retainer on a spacer and for the triplet's lens 1 on its barrel seat
-(1 mm, from parameters), the nodes, tets, minimum dihedral, the worst tag area against its closed form and the
+`--test bonded -- --nocapture` prints, for a retainer on a spacer, for the triplet's lens 1 on its barrel seat and
+for the whole triplet (its barrel and three lenses, `opt:0` to `opt:5`; 1 mm, from parameters), the nodes, tets, minimum dihedral, the worst tag area against its closed form and the
 bonded area against the overlap's.
 
 `--lib bonded_parts -- --nocapture` prints, for lens 1 on its barrel seat and a retainer on a spacer promoted to
 Tet10 as one bonded mesh (crate-private `promote_bonded`), the edges where the parts meet, how many left their
-midpoint, and the worst distance of a mid-edge node from its faces' closed forms and from equidistance.
+midpoint, and the worst distance of a mid-edge node from its faces' closed forms and from equidistance;
+`--lib the_triplet_from_parameters -- --nocapture` the same for the whole triplet.
 
 `--test parts -- --nocapture` prints, for the fixture mirror's disc and the triplet barrel from parameters, the nodes, tets,
 minimum dihedral and the worst tag area against its closed form; `--test tet10 -- --nocapture` the Tet4 and Tet10
