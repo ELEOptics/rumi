@@ -1,6 +1,6 @@
 # ADR-0063: Parts from parameters are solids of revolution built by rumi's kernel, tagged from construction
 
-Status: proposed
+Status: accepted (2026-12-08, by the user)
 Date: 2026-12-07
 
 Roadmap row `own-meshers` (R17; backlog E4-18), spec `agent_docs/specs/E4-18-parts-from-parameters.md`.

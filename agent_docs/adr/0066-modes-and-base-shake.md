@@ -1,6 +1,6 @@
 # ADR-0066: Modes and the base-shake response: an in-house eigen-solver on faer, a consistent mass
 
-Status: proposed
+Status: accepted (2026-12-08, by the user)
 Date: 2026-12-07
 
 Roadmap row `modal` (R16; backlog E6-12). Builds on ADR-0006 and ADR-0016 (in-house FEM on faer), ADR-0019
@@ -246,7 +246,7 @@ New keys of a face, index for index with its `nodes`:
   sparse products; the factorization dominates on the meshes of the tests.
 - `rumi-ccx` gains `*FREQUENCY` (written from the CalculiX manual's keyword description), a real
   `*DENSITY` per region and a reader of `job.dat`'s eigenvalue table (an additive amendment to the
-  CalculiX oracle protocol, proposed with this row); the cross-check compares frequencies on one mesh
+  CalculiX oracle protocol, amended with this row); the cross-check compares frequencies on one mesh
   with CalculiX's mass rule (Mass matrix) and prints the exact mass's difference.
 - The export contract gains the keys above (the other session's contract: listed for it).
 - A general material in a modal run needs only the stiffness assembly to take the general element

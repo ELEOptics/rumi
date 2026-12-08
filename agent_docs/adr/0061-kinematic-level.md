@@ -1,6 +1,6 @@
 # ADR-0061: The kinematic level: rigid parts on seats, clearances as unilateral gaps, margins in closed form
 
-Status: proposed
+Status: accepted (2026-12-08, by the user)
 Date: 2026-12-07
 
 Roadmap row `kinematic` (R15; E6-11), from the user's interview of 2026-12-07 (`roadmap-history.md`, Row notes,

@@ -1,6 +1,6 @@
 # ADR-0067: Interface layers on node-matched face pairs: a joint's conductance and a bond's stiffness
 
-Status: proposed
+Status: accepted (2026-12-08, by the user)
 Date: 2026-12-07
 
 Roadmap row `interface-layers` (R14; backlog E6-10). Builds on ADR-0006 (in-house FEM), ADR-0009 (typed
@@ -102,7 +102,7 @@ layer may also be named by two tagged faces; that is AU's request form, added be
   node, then by the remaining bonds in request order; a copy that the thermal run did not make takes the
   temperature of the node it copies. The files are written on that split mesh, as for the thermal run.
 - `rumi-mcp`: `joints` on `thermal_steady` and `bonds` on `structural_static`, additive, absent by default
-  (spec E8-01, amended, proposed with this row).
+  (spec E8-01, amended with this row).
 
 ## What a zero-thickness layer leaves out
 

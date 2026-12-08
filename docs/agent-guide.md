@@ -94,7 +94,7 @@ names the run it always did.
   is `solve_failed`, naming the node and the temperature: extend the table.
 
 Two regions that meet at a thin layer (a bondline, a thermal pad) take a joint and a bond on their shared
-interface (ADR-0067; proposed). A request without them names the run it always did.
+interface (ADR-0067). A request without them names the run it always did.
 
 - `joints` (`thermal_steady`): `[{"between": [a, b], "h_w_per_m2_k": h}]`, the layer's conductance (its
   conductivity over its thickness); the heat flux across it from a to b is `h (T_a - T_b)`, so the temperature

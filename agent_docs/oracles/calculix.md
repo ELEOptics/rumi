@@ -13,7 +13,7 @@ Protocol (v1), in a `rumi-jobs` run directory (tool `calculix`, version = the pi
 3. It runs `ccx -i job` with the run directory as the working directory. A non-zero exit, or an
    `*ERROR` line in its stdout, is an error carrying the status and the tail of stdout.
 4. It reads `job.dat`, the `*NODE PRINT` tables (below), and nothing else: not `.frd`. A `*FREQUENCY`
-   step (amendment proposed with roadmap row `modal`, ADR-0066) reads instead `job.dat`'s eigenvalue
+   step (amendment with roadmap row `modal`, ADR-0066; approved 2026-12-08) reads instead `job.dat`'s eigenvalue
    table (below).
 
 The run's input hashes cover `job.inp`, so the model is part of the run id.
@@ -37,7 +37,7 @@ The run's input hashes cover `job.inp`, so the model is part of the run id.
   from that: `rumi-core::tolerance::XCHECK_T` (1e-3 K) and `XCHECK_U_REL` (1e-5, relative L2), each a decade
   or more above the print resolution. A miss is a finding about the writer or a solver, never a reason to
   loosen a literal.
-- `job.dat` eigenvalue table (amendment proposed with row `modal`; probed with the pinned `ccx` on a
+- `job.dat` eigenvalue table (amendment with row `modal`, approved 2026-12-08; probed with the pinned `ccx` on a
   two-slab column, 2026-12-07). After `*FREQUENCY, SOLVER=SPOOLES` and the mode count, `job.dat` holds a
   title line `E I G E N V A L U E   O U T P U T`, three header lines, then one row per mode: the 1-based mode
   number, the eigenvalue (rad²/s²), the frequency's real part in rad/time and in cycles/time, and its

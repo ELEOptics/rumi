@@ -1,6 +1,6 @@
 # ADR-0065: Anisotropic materials in a material frame, and expansion as a curve
 
-Status: proposed
+Status: accepted (2026-12-08, by the user)
 Date: 2026-12-07
 
 Roadmap row `materials-2` (R14; backlog E2-07). Extends ADR-0020 (materials by value, per region) and
