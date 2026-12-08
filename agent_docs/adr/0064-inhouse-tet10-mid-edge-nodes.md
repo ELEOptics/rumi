@@ -30,7 +30,7 @@ the edge.
 | Edge | Mid-edge node |
 | -- | -- |
 | not on the boundary | the midpoint |
-| between two faces (two tags or more) | the point nearest the midpoint on the curved B-rep edge the faces share and both end nodes lie on (within `COINCIDENT`); the midpoint when they share none (a straight edge) |
+| between two faces (two tags or more) | the point nearest the midpoint on a curved B-rep edge both end nodes lie on (within `COINCIDENT`): of one part, an edge two of the faces share; across two bonded parts, an edge of any of the faces ("One part only, as offered" below); the midpoint when there is none (a straight edge) |
 | inside one face (one tag) | the midpoint on a plane; on a curved face the face's nearest point (`rumi_brep::query::closest_point`) |
 
 An edge with one tag is never matched to a B-rep edge by its end nodes alone. A chord across the corner of a
@@ -62,13 +62,18 @@ of one part share, so such a mid-edge node was the straight midpoint on a curved
 does not see.
 
 The rule across parts is built (row `own-meshers`, follow-up of 2026-12-08): in the two-tag branch of
-`Geometry::mid` every curved edge of every tag's faces, in every part, that both end nodes lie on within `COINCIDENT`
-is a candidate, the nearest to the midpoint taking the node. `tet10::promote_bonded` (crate-private) promotes a bonded
+`Geometry::mid`, when the tags span two parts, every curved edge of every tag's faces, in every part, that both end
+nodes lie on within `COINCIDENT` is a candidate, the nearest to the midpoint taking the node. When every tag is of
+one part the candidates stay the edges two of the tags' faces share, so one part's Tet10 is unchanged: a straight
+edge between two faces whose ends are both on a third edge's arc (a D-cut's chord) keeps its midpoint
+(`a_straight_edge_between_two_faces_of_one_part_keeps_its_midpoint`, `src/tet10.rs`). `tet10::promote_bonded` (crate-private) promotes a bonded
 mesh of several parts with it; its test (`src/tet10.rs`,
 `bonded_parts_promote_with_their_mid_edge_nodes_on_both_parts_faces`) promotes the triplet's lens 1 on its barrel's
 seat and a retainer on a spacer, both bonded at 1 mm, and finds every boundary mid-edge node on the closed form of its
 tags' faces within `ON_SURFACE_MM` (a node where the parts meet on both parts' faces), every mid-edge node equidistant
-from its corners within `MID_EQUIDISTANT_MM`, and `det J` positive at the nine points. The Tet4 bond it starts from was
+from its corners within `MID_EQUIDISTANT_MM`, except a node on a curve (an edge of two or more tags), within
+`MID_ON_CURVE_EQUIDISTANT_MM` (the flat distance minimum `nearest_on_curve` settles on), and `det J` positive at the
+nine points. The Tet4 bond it starts from was
 the first obstacle: a retainer on a spacer failed the overlay at 1 mm (an overlaid triangle of 1.17 degrees on
 `spacer:end1`/`retainer:end0`, measured 2026-12-07), because each solid's surface mesher samples a shared circle
 its own way; the overlay now gives both faces the union of the two samplings first (`interface::overlay`, step 2).
