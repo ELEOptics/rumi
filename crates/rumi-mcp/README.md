@@ -6,7 +6,7 @@ spec `agent_docs/specs/E8-01-mcp-tools.md`). Each tool wraps one typed core func
 ## Key types
 
 - `tools() -> Vec<Tool>`: name, description and JSON Schema (from `rmcp::schemars`) of each tool. Today
-  `mesh`, `inspect`, `thermal_steady` and `structural_static`.
+  `mesh`, `inspect`, `thermal_steady`, `structural_static` and `modal`.
 - `call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`: parses the request into a DTO
   (unknown fields rejected; units in field names), converts to core types (no core type gains a derive),
   calls the core function. `ToolOutput` holds the 64-hex `run_id` and the result object; `ToolError` holds a
@@ -29,6 +29,8 @@ spec `agent_docs/specs/E8-01-mcp-tools.md`). Each tool wraps one typed core func
 Roadmap row `loads-by-face` (R14) adds the optional request fields `fixed_faces`, `flux`, `power` and `heat_source` to `thermal_steady` (to `rumi_thermal::SteadyLoads`) and `pressure` and `gravity` to `structural_static` (to `rumi_structural::StaticOptions`, through `run_static_opts` and `run_static_on_mesh_opts`). Absent, the request is the run it was before. No new error kind: an unknown face is `unknown_face`, a missing density `unknown_region`, and the core's `flux`, `power`, `heat source`, `pressure` and `gravity` refusals are `invalid_request`; under `inhouse` a `gmsh:<id>` face in `fixed_faces`, `flux` or `power` is `invalid_request` before any mesh, as for convection. `tests/loads_by_face.rs` holds a request with every new field to the core call's run id.
 
 Roadmap row `materials-2` (R14, ADR-0065) adds the optional request fields `general_materials` to `structural_static` (region to a stiffness or nine engineering constants, an expansion tensor or table, and a material frame; to `rumi_structural::run_static_general` and `run_static_on_mesh_general`) and `conductivity_tensors` to `thermal_steady` (region to a tensor and a frame; to `rumi_thermal::run_steady_meshed_general` and `run_steady_on_mesh_general`). Absent or empty, the request is the run it was before. `GeneralMaterialDto::material` and `ConductivityTensorDto::tensor` build and check the core values, so a matrix that is not symmetric or not positive definite, a frame that is not orthonormal and right-handed, a table that is not increasing or does not hold `t_ref_k`, and a region in both maps are `invalid_request` naming the region before any run or file is looked for (`tests/general_materials.rs`). No new error kind: a region in neither map is `unknown_region`, a nodal temperature outside a table `solve_failed`.
+
+Roadmap row `modal` (R16, ADR-0066) adds the tool `modal` on `rumi-mcp-structural`: `mesh_run_id` (a Gmsh or in-house mesh run, opened with that mesher's `open_mesh`), `materials` (`{e_pa, nu}`), `density_kg_per_m3`, `rollers`, `mounts`, `modes` and an optional `base_shake` (`direction`, `damping_ratio`, `spectrum` `flat` or `table` in `_hz` and `_m2_per_s4_per_hz`), to `rumi_structural::run_modal_on_mesh`. `modes` 0, a density, `e_pa` or `nu` out of range, a mount that moves and a shake `BaseShake::check` refuses are `invalid_request` before the mesh run is looked up; the core's `modal solve` and `base shake` failures are `solve_failed`. `tests/modal.rs` checks that a request names `rumi_structural::run_modal`'s run, with and without a shake, the refusals before the lookup, and the core's refusals' kinds.
 
 Dependencies: `rumi-jobs`, `rumi-mesh`, `rumi-validate`, `rmcp` 3.5.1 (`server`, `macros`, `transport-io`), `tokio`, `serde`, `serde_json` and the core crates.
 

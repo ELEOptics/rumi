@@ -113,6 +113,19 @@ let run = run_static_with(
   `rumi-fem` (its README says what each holds and checks).
 - `ElasticMaterial`: re-export of `rumi_fem::ElasticMaterial` (`e`, `nu`, `alpha`).
 - `FacePlane`, `Axis`: re-exports from `rumi-mesh`. `RunId`: re-export of `rumi_jobs::RunId`.
+- Modes (roadmap row `modal`, ADR-0066): `run_modal(mesh_run, &ModalInput, runs_root) -> Result<RunId, Error>`
+  opens a Gmsh mesh run and calls `run_modal_on_mesh(mesh, mesh_run, &ModalInput, runs_root)`, a run of tool
+  `rumi-modal` whose upstream is the mesh run. `ModalInput { materials, density, rollers, mounts, modes,
+  base_shake: Option<&BaseShake> }`: the supports hold components (a mount that moves one is refused, `mount`);
+  run inputs `material` (e and ν only), `density`, `rollers`, `mounts`, `modes` and, when given, `base_shake`.
+  It writes `modes.json` (`total_mass_kg`, `rigid_modes`, `iterations`, per mode `frequency_Hz`,
+  `participation`, `effective_mass_kg` and the cumulative `effective_mass_fraction`, and with a shake
+  `base_shake`), `fields.json` (per boundary tag, mid-edge nodes included, `mode_shapes` and with a shake
+  `u_rms_mm` and the area-mean `u_mean_rms_mm`) and `export.json` (`rumi_mesh::write_export_modal`).
+  Refused before any run: `material` (a region with no material or density, or a density that is not
+  positive), `modes` (0), `base shake` (`BaseShake::check`), `mount`; refused with no run left:
+  `modal solve`, and `base shake` for a body with a rigid-body mode. `BaseShake`, `Spectrum`, `Modes`,
+  `MassQuadrature` and `solve_modes_with` are re-exports from `rumi-fem`.
 
 ## Test
 `cargo test -p rumi-structural`. The acceptance tests `tests/o2_free_expansion.rs` (plan #4) and
@@ -156,3 +169,9 @@ along the column, Tet10) and the `glass` isotropic the old way, then as a stiffn
 u, element stress and the export's face `sigma_Pa` against the compliance closed form; the whole column
 free in a frame turned 30 degrees expands as `R diag(α ΔT) Rᵀ`; an empty map is the run as before, id and
 bytes; and each refusal leaves no run directory.
+Roadmap row `modal` (R16, ADR-0066) adds `tests/modal_run.rs`: `bar.step` (Tet10 at 5 mm) clamped at its
+base, the two bending modes against Euler–Bernoulli within `MODAL_RUN_BENDING_REL`, the run's files
+read back, the free end's node RMS under a shake within `TIP_FACE_UNIFORM_REL` of the face's mean RMS, a
+repeated request reusing the run; the free bar's six rigid modes, and a shake of it refused with no run; and
+each refusal before the run. Its unit test `a_face_mean_is_exact_for_the_element_s_field` checks the face
+mean's weights on a rectangle.

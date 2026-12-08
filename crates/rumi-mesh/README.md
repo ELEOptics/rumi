@@ -61,6 +61,13 @@ IO and the mesh checkers are E4-02.
   given fields at those nodes. `FullExport`, `FullFace`, `RegionField` and `SupportReaction` are its wire types;
   `schema/export-fields.schema.json` is `schema_for!(FullExport)`, committed. `FieldExport` reads every file it
   writes (`version` stays 1). Panics as `write_export` does, and when `stress` lacks a region or a node.
+- `write_export_modal(mesh, run, upstream, &ModalFields) -> String` (roadmap row `modal`, ADR-0066):
+  `export.json` version 1 with the top-level `modes` (per mode `frequency_Hz`, `participation`,
+  `effective_mass_kg`) and, given `ModalFields::shake` (`ShakeFields`), `base_shake` (`direction`,
+  `damping_ratio`, `band_Hz`, `input_rms_m_s2`); per face (the corner nodes `write_export` lists)
+  `mode_shapes` and with a shake `u_rms_mm` and `u_mean_rms_mm`. `ModalExport`, `ModalFace`, `ModeRecord`
+  and `BaseShakeRecord` are its wire types; `schema/export-modal.schema.json` is `schema_for!(ModalExport)`,
+  committed. `FieldExport` and `FullExport` read every file it writes.
 
 ## Test
 `cargo test -p rumi-mesh`. `reads_one_tet10_msh41` hand-writes a Tet10, Tri6 and line `.msh` to the Gmsh manual's node ordering; `face_nodes_with_and_without_mids` checks the node sets. The other tests hand-write a one-tet `.msh` and a two-volume one to the Gmsh manual's MSH 4.1 section;
@@ -71,3 +78,6 @@ changing the type, regenerate the schema with `serde_json::to_string_pretty(&sch
 `tests/export_fields.rs` (roadmap row `export-fields`, R13) writes generated meshes and fields at every detail,
 reads each file back with both readers and compares every value exactly, and reads the exports recorded in
 `fixtures/mirror/export/` with both; `committed_fields_schema_matches_type` holds the second schema to `FullExport`.
+`tests/export_modal.rs` (row `modal`) round-trips a modal export with and without a shake, reads it with
+`FieldExport` and `FullExport` (version 1's fields as `write_export` writes them), and checks the committed
+modal schema.
