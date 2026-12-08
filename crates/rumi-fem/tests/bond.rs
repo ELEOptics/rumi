@@ -157,7 +157,7 @@ fn solve(
     let reaction =
         reactions_bonded(&mesh, &material, &loads, &extra, &bonds, &u).expect("reactions");
     let sigma = element_stress(&mesh, &material, &loads, &u).expect("stress");
-    let first = iface.first(&mesh);
+    let first = iface.first;
     Solved {
         mesh,
         first,

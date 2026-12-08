@@ -625,7 +625,6 @@ fn steady_run_general(
     let failed = |what, detail: String| Error::Failed { what, detail };
     // Joints (ADR-0067): the mesh split along each in request order, and everything below on the split
     // mesh. With none, the mesh as given: the run as before, to the bit.
-    let original_nodes = mesh.nodes.len();
     let split_mesh;
     let mut interfaces = Vec::new();
     let mut joints_bytes = Vec::new();
@@ -1008,7 +1007,7 @@ fn steady_run_general(
         // `interfaces.json` (ADR-0067), only with joints: each split's regions, its copies, h and the heat
         // flow through the joint from a to b.
         if !joints.is_empty() {
-            let records = rumi_mesh::split_records(original_nodes, &interfaces);
+            let records = rumi_mesh::split_records(&interfaces);
             let mut listed = Vec::with_capacity(records.len());
             for (record, joint) in records.iter().zip(&fem_joints) {
                 let flow = rumi_fem::joint_heat_flow(mesh, joint, &sol.temperature)

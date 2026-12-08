@@ -658,7 +658,7 @@ fn split_for_bonds(
         .collect();
     let (split, interfaces) =
         rumi_mesh::split_interfaces(mesh, &pairs).map_err(|e| failed("bond", e.to_string()))?;
-    let records = rumi_mesh::split_records(mesh.nodes.len(), &interfaces);
+    let records = rumi_mesh::split_records(&interfaces);
     if let Some((got, want)) = records.iter().zip(joints).find(|(got, want)| got != want) {
         let detail = format!(
             "splitting {}|{} gives copies from node {} ({} of them), the thermal run's from {} ({}): is this the thermal run's mesh?",
@@ -899,7 +899,6 @@ fn static_run(
         // thermal run's files, so a hit never splits and a stale `interfaces.json` is `stale run` (spec
         // E8-01). With neither, the mesh as given: the run as before, to the bit.
         let joints = thermal_joints(&thermal)?;
-        let original_nodes = mesh.nodes.len();
         let split_mesh;
         let (mut interfaces, mut layer_of) = (Vec::new(), Vec::new());
         let (mesh, owned, pushed) = if joints.is_empty() && bonds.is_empty() {
@@ -937,7 +936,7 @@ fn static_run(
         }
         // On a split mesh (ADR-0067): the thermal run's nodes are the first ones, a copy it did not make
         // takes the temperature of the node it copies, and a node it has beyond the mesh is an error.
-        let records = rumi_mesh::split_records(original_nodes, &interfaces);
+        let records = rumi_mesh::split_records(&interfaces);
         if !records.is_empty() {
             if let Some(n) = nodal_t
                 .as_array()

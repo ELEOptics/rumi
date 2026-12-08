@@ -87,7 +87,7 @@ fn wall_with_joint(order: ElementOrder) {
     .expect("joined solve");
     let (l1, l2) = (L1_MM / 1000.0, L2_MM / 1000.0);
     let q = (T1 - T0) / (l1 / K1 + 1.0 / h + l2 / K2); // W/m², from glass to metal
-    let first = iface.first(&split);
+    let first = iface.first;
     let mut worst: f64 = 0.0;
     for (n, p) in split.nodes.iter().enumerate() {
         let z = p.z.value() / 1000.0;
@@ -177,7 +177,7 @@ fn stiff_joint_is_bonded(order: ElementOrder) {
         &[joint],
     )
     .expect("joined solve");
-    let first = iface.first(&split);
+    let first = iface.first;
     let mut worst: f64 = 0.0;
     for n in 0..split.nodes.len() {
         let original = if n >= first {
