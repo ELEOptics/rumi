@@ -28,7 +28,7 @@ passes glass properties by value), so it needs amending to match, which is the u
   and `citation` give the values, pages and conversions. Its bounds: E 0.5%, ν 1.5%, ρ 0.5% (half the last
   tabulated digit; the handbook gives typical values and no scatter); α 2.5%, k 5.8%, cp 6.7% (one minor
   division of the figure plus the curve's drift over the range).
-- Records from makers' data sheets (`src/glasses.rs`; each value with its sheet, edition and URL in the
+- Records from makers' data sheets (`src/glasses.rs`, `src/mirror_substrates.rs`; each value with its sheet, edition and URL in the
   record's rustdoc and `citation`). A sheet gives each value once, at one temperature or as a mean over one
   range. The record's range is the range its CTE is the mean over (as the sheet states it); its bound is
   half the last digit, plus the maker's stated accuracy where there is one, plus the spread between two
@@ -41,6 +41,20 @@ passes glass properties by value), so it needs amending to match, which is the u
   - `Corning 7980` (Corning HPFS sheets of February 2014 and 30 September 2003), 278.15 K to 308.15 K
     (mean CTE 5–35 °C): E 73 GPa (1.1%), ν 0.16 (3.1%), ρ 2200 kg/m³, α 0.52e-6 /K (1.0%), k 1.38 W/(m·K)
     (6.2%: 2014 says 1.38, 2003 says 1.30), cp 770 J/(kg·K).
+  - `Boostec SiC` (Mersen Boostec® SiC brochure, p. 8, and its expansion and conductivity sheets of
+    December 2019), 283.15 K to 303.15 K: E 420 GPa, ν 0.16, ρ 3150 kg/m³, α 2.2e-6 /K (8.0%: the CTE is
+    instantaneous and rises 0.5% per kelvin), k 180 W/(m·K) (5.2%), cp 680 J/(kg·K) (3.2%); the curves are
+    read off the sheets' vector paths. Over a wider range SiC wants ADR-0065's `Expansion::Curve`, which a
+    record cannot hold.
+  - `I-220-H` (Materion DS-HPP-611 of 4.9.2024; ν from Materion TB-HPP-319), 298.15 K to 373.15 K (mean
+    expansion 25–100 °C): E 290 GPa, ν 0.02 (25%, half its last digit; TB-HPP-319 reports 0.01 to 0.085,
+    which the bound does not hold), ρ 1850 kg/m³, α 11.3e-6 /K, k 216 W/(m·K), cp 1950 J/(kg·K) (1.2%: the
+    sheet's SI and US columns disagree).
+- No record, and why (the record needs all six values with a relative bound below 1; `tests/uncertainty.rs`):
+  - Zerodur (SCHOTT) and ULE (Corning 7972): the sheets give the mean CTE as 0 ± a class bound (Zerodur
+    0 ± 0.020 ×10⁻⁶ /K over 0–50 °C for class 0; ULE 0 ± 30 ×10⁻⁹ /K over 5–35 °C), which no relative bound
+    can state. Their expansion is a per-blank instantaneous curve (ADR-0065's `Expansion::Curve`), which
+    the records cannot hold; the other five values are on the sheets.
 
 ## Test
 
@@ -53,4 +67,6 @@ non-empty.
 uncertainty for each value, and the 6061-T6 bounds against the handbook's digits and grid.
 `tests/glasses.rs` checks N-BK7 and Corning 7980 against their sheets and that their values lie in the
 ranges SCHOTT TIE-31 gives for optical glass.
+`tests/mirror_substrates.rs` checks Boostec SiC and I-220-H against their sheets and that their values
+lie where light, stiff substrates lie (cp against the Dulong–Petit limit).
 Tolerances: `tests/tolerances.rs`.

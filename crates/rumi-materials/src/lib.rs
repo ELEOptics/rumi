@@ -6,6 +6,7 @@
 use rumi_core::{Conductivity, Cte, Density, Error, Ratio, SpecificHeat, Stress, Temperature};
 
 mod glasses;
+mod mirror_substrates;
 
 /// The temperatures, inclusive, over which a record's constant values hold.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -88,7 +89,13 @@ const W_MK_PER_BTU_HR_FT_F: f64 = J_PER_BTU / (3600.0 * 0.3048 * K_PER_F);
 const J_KGK_PER_BTU_LB_F: f64 = J_PER_BTU / (0.453_592_37 * K_PER_F);
 
 /// Every record `lookup` knows, by name.
-const RECORDS: &[Material] = &[ALUMINIUM_6061_T6, glasses::N_BK7, glasses::CORNING_7980];
+const RECORDS: &[Material] = &[
+    ALUMINIUM_6061_T6,
+    glasses::N_BK7,
+    glasses::CORNING_7980,
+    mirror_substrates::BOOSTEC_SIC,
+    mirror_substrates::BERYLLIUM_I_220_H,
+];
 
 /// 6061-T6 aluminium, MIL-HDBK-5J (31 January 2003, public domain), section 3.6.2.
 ///
