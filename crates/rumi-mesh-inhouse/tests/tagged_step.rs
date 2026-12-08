@@ -362,3 +362,97 @@ fn a_tet10_of_two_solids_is_not_implemented() {
         other => panic!("expected not implemented, got {other:?}"),
     }
 }
+
+/// Given `two_slab.step`, whose slabs touch over the whole of the metal's top and the glass's bottom (z = 30 mm);
+/// when the metal's top is named by its plane and `solid`; then it matches one face, but meshing refuses it as
+/// `face match`: the face is bonded over its whole area, so no boundary triangle would carry its tag.
+#[test]
+fn a_wholly_bonded_face_cannot_carry_a_tag() {
+    let model = read(&fixture("two_slab"));
+    let mut top = plane("metal:top", 30.0);
+    top.solid = Some("metal".into());
+    match mesh_solids_with_faces(&model, &spec(5.0), &[top]) {
+        Err(Error::Failed {
+            what: "face match",
+            detail,
+        }) => assert!(detail.contains("bonded"), "{detail}"),
+        other => panic!("expected face match, got {other:?}"),
+    }
+}
+
+/// `triplet.step`'s text with every millimetre length unit declared as the inch instead (25.4 mm, as
+/// `rumi-step`'s own inch fixtures declare it), so every length in the file is read as inches.
+fn triplet_in_inches() -> String {
+    let text = std::fs::read_to_string(fixture("triplet")).expect("the fixture");
+    let mut n = 0;
+    let lines: Vec<String> = text
+        .lines()
+        .map(|line| {
+            let Some(id) =
+                line.strip_suffix(" = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );")
+            else {
+                return line.to_string();
+            };
+            n += 1;
+            let b = 90_000 + 10 * n;
+            format!(
+                "{id} = ( CONVERSION_BASED_UNIT('INCH',#{m}) LENGTH_UNIT() NAMED_UNIT(#{e}) );\n\
+                 #{m} = LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(25.4),#{u});\n\
+                 #{e} = DIMENSIONAL_EXPONENTS(1.,0.,0.,0.,0.,0.,0.);\n\
+                 #{u} = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );",
+                m = b + 1,
+                e = b + 2,
+                u = b + 3
+            )
+        })
+        .collect();
+    assert!(n > 0, "no millimetre length unit in the fixture");
+    lines.join("\n") + "\n"
+}
+
+/// Given `triplet.step` declared in inches (every length read as inches, so 25.4 times larger in mm); when the
+/// barrel's outer cylinder is given in mm at 14.5 x 25.4 mm and its end plane at z = -1.914 x 25.4 mm; then they
+/// name the faces the millimetre file names at 14.5 mm and -1.914 mm (`rumi-step` converts to mm before matching),
+/// and the millimetre values name nothing in the inch file.
+#[test]
+fn a_step_in_inches_matches_in_mm() {
+    let inch = rumi_step::read(triplet_in_inches().as_bytes(), IMPORT_BOOLEAN, BrepChecks)
+        .unwrap_or_else(|e| panic!("the inch triplet: {e}"));
+    let mm_model = read(&fixture("triplet"));
+    let queries = |scale: f64| {
+        [
+            FaceQuery {
+                tag: "barrel:outer".into(),
+                surface: Some(GivenSurface::Cylinder {
+                    axis_point: p(0.0, 0.0, 0.0),
+                    axis: Vector3 {
+                        x: mm(0.0),
+                        y: mm(0.0),
+                        z: mm(1.0),
+                    },
+                    radius: mm(14.5 * scale),
+                }),
+                at: None,
+                solid: None,
+            },
+            plane("barrel:end0", -1.914 * scale),
+        ]
+    };
+    fn by_name(model: &StepModel) -> Vec<(&Brep, &str)> {
+        model
+            .solids
+            .iter()
+            .map(|s| (&s.brep, s.product.as_str()))
+            .collect()
+    }
+    let (a, b) = (by_name(&mm_model), by_name(&inch));
+    let in_mm = match_faces(&a, &queries(1.0)).unwrap_or_else(|e| panic!("mm: {e}"));
+    let in_inch = match_faces(&b, &queries(25.4)).unwrap_or_else(|e| panic!("inch: {e}"));
+    assert_eq!(in_mm, in_inch);
+    match match_faces(&b, &queries(1.0)) {
+        Err(Error::Failed {
+            what: "face match", ..
+        }) => {}
+        other => panic!("expected no match for the mm values in the inch file, got {other:?}"),
+    }
+}
