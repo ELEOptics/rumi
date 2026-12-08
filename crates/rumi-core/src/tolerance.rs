@@ -447,7 +447,8 @@ pub const KINEMATIC_RANK: RelTol = RelTol(Ratio::new(1e-9));
 /// built from `sin` and `cos`, meet both to about 1e-15, so 1e-9 is six decades above round-off. An
 /// error δ in a frame or in a symmetric pair moves every strain by about δ, so whatever is accepted is
 /// four decades inside the cross-check tolerance `XCHECK_U_REL` (1e-5); a matrix or a triad typed to
-/// fewer than nine digits is refused, never silently used.
+/// fewer than nine digits is refused, never silently used. Also the bound on a part frame's axes
+/// (`rumi_parts`, spec E4-18): unit and orthogonal within it, else refused, never normalised.
 pub const MATERIAL_TENSOR: RelTol = RelTol(Ratio::new(1e-9));
 
 #[cfg(test)]
