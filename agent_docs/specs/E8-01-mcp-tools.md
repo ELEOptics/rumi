@@ -12,6 +12,9 @@
   `conductivity_tensors` field of `thermal_steady`, each optional; no new error kind.
   Amended by roadmap row `own-meshers` (2026-12-07; spec E4-18 and ADR-0063, ADR-0064, all proposed; this amendment is
   proposed with them and needs the user's approval): the `parts` field of `mesh` (section "`parts`" below).
+  Amended by roadmap row `interface-layers` (2026-12-07; ADR-0067, proposed; this amendment is proposed with this row
+  and waits for the user's approval): the `joints` field of `thermal_steady` and the `bonds` field of
+  `structural_static`, each optional; no new error kind (section "Interface layers" at the end).
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
 - Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_jobs::JobTable::{submit, status, result, cancel}`
 
@@ -287,3 +290,39 @@ re-solves in seconds. `status` and `cancel` are O(1).
 ## Out of scope
 Geometry tools (`rumi-mcp-geom`), a cache of anything but whole runs (spec E2-04), a `hit` field on `thermal_steady` and `structural_static`, deleting or collecting runs, HTTP or SSE transport, a CLI job queue, cancelling a solve
 mid-way, optics and STOP tools (phos-core, ADR-0014).
+
+## Interface layers
+
+Proposed with roadmap row `interface-layers` (ADR-0067); additive: a request without these fields, or with them
+empty, parses and names the run it named before this row.
+
+`thermal_steady` gains:
+- `joints`: array of `{"between": ["<a>", "<b>"], "h_w_per_m2_k": n}` (default `[]`): a thin conducting joint
+  on the conformal interface of regions `a` and `b` (region names as `conductivity_w_per_m_k`'s), carrying the
+  flux `h (T_b − T_a)`. The core call is `run_steady_meshed_joined` (`mesher: gmsh`) or
+  `run_steady_on_mesh_joined` (`mesher: inhouse`), which are the `_general` forms when there is none. The run
+  gives region b its own copy of every interface node (ids after the mesh's own, in `nodal.json`,
+  `result.vtk` and `export.json`) and writes `interfaces.json`: per joint `a`, `b`, `first`, `copied` (copy
+  `first + i` copies node `copied[i]`), `h_W_m2K` and `heat_flow_W` (from a to b). An `h` not positive and
+  finite, or `a == b`, is `invalid_request` naming `joints[i]`, refused before the STEP is looked for or
+  meshed. A region the mesh does not have, regions that share no triangle, a pair given twice, or a third
+  region touching the interface's rim is `invalid_request` (`Error::Failed` `joint`) after meshing, and no
+  thermal run is written. It is part of the run id only when not empty.
+
+`structural_static` gains:
+- `bonds`: array of `{"between": ["<a>", "<b>"], "k_n_pa_per_m": n, "k_s_pa_per_m": n, "thickness_mm": n,
+  "alpha_per_k": n}` (default `[]`): a thin elastic bond on the interface of regions `a` and `b`, storing
+  ½∫[k_n (δ_n − α t ΔT)² + k_s |δ_t|²] dA, δ the jump of u from a to b and ΔT the mean of the two sides'
+  temperatures minus `t_ref_k`. The core call is `run_static_bonded` (Gmsh mesh run) or
+  `run_static_on_mesh_bonded` (in-house), which are the `_general` forms when there is none. Every joint of
+  the thermal run must be a bond with the same `between` in the same order, and the structural run splits
+  the mesh as the thermal run did, so its files carry the same node ids. A `k_n_pa_per_m` not positive and
+  finite, a `k_s_pa_per_m` or `thickness_mm` negative or not finite, an `alpha_per_k` not finite, or
+  `a == b` is `invalid_request` naming `bonds[i]`, refused before the thermal run is looked for. A thermal
+  run with a joint that no bond names, a region the mesh does not have, and the other split refusals are
+  `invalid_request` (`Error::Failed` `bond`) after the lookup, and no run is written. It is part of the run
+  id only when not empty. `interfaces.json` lists each split with its `bond`.
+
+Error kinds: `Error::Failed` `joint` and `bond` map to `invalid_request`. Test:
+`rumi-mcp/tests/interface_layers.rs` (a request with the fields is the run of the core call; without them, or
+empty, the run of before; each bad value `invalid_request` before the lookups).
