@@ -1376,7 +1376,9 @@ mod tests {
             nodal_stress: false,
         };
         let thermal: RunId = serde_json::from_str("\"no-such-run\"").unwrap();
-        let runs_root = std::env::temp_dir().join("rumi-structural-no-runs");
+        // Never created: the refusal comes before the runs root is touched.
+        let runs_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/tmp/rumi-structural-no-runs");
         for mesh in [hex, wedge] {
             let r = run_static_on_mesh(&mesh, &thermal, &input, &runs_root);
             assert!(
