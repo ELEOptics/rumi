@@ -1,9 +1,11 @@
 # rumi-materials
 
-Cited thermo-mechanical records of non-optical materials (mount metals), each constant over a validity
-range, looked up by name and temperature (ADR-0020). A convenience for a caller building the per-region
-values a solver takes: no solver API takes a material name, rumi holds no glass record (phos-core passes
-glass properties by value), and a name is never a key shared with another repo. Plan #186, O7.
+Cited thermo-mechanical records of materials (mount metals, glasses and mirror substrates), each constant
+over a validity range, looked up by name and temperature (ADR-0020). A convenience for a caller building the
+per-region values a solver takes: no solver API takes a material name, and a name is never a key shared
+with another repo. Plan #186, O7. Glass records (user's follow-up of 2026-12-08) hold mechanical and thermal
+properties only, never a refractive index or dn/dT; ADR-0020 says "rumi holds no glass record" (phos-core
+passes glass properties by value), so it needs amending to match, which is the user's to decide.
 
 ## Key types
 
@@ -26,6 +28,19 @@ glass properties by value), and a name is never a key shared with another repo. 
   and `citation` give the values, pages and conversions. Its bounds: E 0.5%, ν 1.5%, ρ 0.5% (half the last
   tabulated digit; the handbook gives typical values and no scatter); α 2.5%, k 5.8%, cp 6.7% (one minor
   division of the figure plus the curve's drift over the range).
+- Records from makers' data sheets (`src/glasses.rs`; each value with its sheet, edition and URL in the
+  record's rustdoc and `citation`). A sheet gives each value once, at one temperature or as a mean over one
+  range. The record's range is the range its CTE is the mean over (as the sheet states it); its bound is
+  half the last digit, plus the maker's stated accuracy where there is one, plus the spread between two
+  editions or sources where there are two, plus a curve's drift over the range where the source gives one.
+  A value the sheet gives at one temperature may move across the range by more than its bound when the
+  sheet does not say how far; the `basis` says so wherever that is the case.
+  - `N-BK7` (SCHOTT data sheet of 01-Dec-2023, TIE-31 of October 2018), 243.15 K to 343.15 K
+    (α(−30/+70 °C)): E 82 GPa (bound 2.6%: TIE-31's ±2% plus the digit), ν 0.206, ρ 2510 kg/m³,
+    α 7.1e-6 /K, k 1.114 W/(m·K) (5.0%: TIE-31's ±5% at 90 °C), cp 858 J/(kg·K).
+  - `Corning 7980` (Corning HPFS sheets of February 2014 and 30 September 2003), 278.15 K to 308.15 K
+    (mean CTE 5–35 °C): E 73 GPa (1.1%), ν 0.16 (3.1%), ρ 2200 kg/m³, α 0.52e-6 /K (1.0%), k 1.38 W/(m·K)
+    (6.2%: 2014 says 1.38, 2003 says 1.30), cp 770 J/(kg·K).
 
 ## Test
 
@@ -36,4 +51,6 @@ that every record's values are physical (E, ρ, k, cp `> 0`; `0 <= ν < 0.5`; α
 non-empty.
 `tests/uncertainty.rs` (R14, row `materials-2`) checks that every record names its source, range and an
 uncertainty for each value, and the 6061-T6 bounds against the handbook's digits and grid.
+`tests/glasses.rs` checks N-BK7 and Corning 7980 against their sheets and that their values lie in the
+ranges SCHOTT TIE-31 gives for optical glass.
 Tolerances: `tests/tolerances.rs`.
