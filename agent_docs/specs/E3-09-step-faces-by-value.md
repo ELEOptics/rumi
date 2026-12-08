@@ -166,8 +166,9 @@ one `closest_point` per surviving candidate with `at`; milliseconds on the tripl
   `faces` with `mesher: gmsh` or with `parts` are `invalid_request` before the STEP is looked up (never
   `step_not_found`), on `mesh` and nested in `thermal_steady`; a plane no face lies on, a plane two faces lie on, an
   unknown `solid` and a wholly bonded face are `unknown_face`. `tests/r17_step.rs`: the triplet with `opt:0` to
-  `opt:5` named by value through `thermal_steady` and `structural_static` in-house beside Gmsh; every export's six
-  tags and finite fields asserted; R9's band per face printed only, not asserted.
+  `opt:5` named by value through `thermal_steady` and `structural_static` in-house beside Gmsh at 1.5 mm; every
+  export's six tags and finite fields asserted; `RUMI_STEP_SIZES=1` adds the 1 mm pass by hand and prints R9's band
+  per face, not asserted.
 - Property: the tagged in-house mesh (Tet4) passes every `Check::ALL`; its boundary tags are the given tags and
   the generated tags of the other faces; a mesh with no query equals `mesh_solids`'.
 - Metamorphic: a run with no query has `mesh_step`'s run id; a request through `rumi-mcp` names the run the core
