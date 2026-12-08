@@ -132,17 +132,25 @@ one `closest_point` per surviving candidate with `at`; milliseconds on the tripl
 
 ## Test plan
 
-- Unit (`rumi-mesh-inhouse`, `tests/faces.rs`): parts built by `rumi-parts` from parameters, their tags stripped,
-  matched back from the same parameters (each face of a lens, a barrel and a ring by plane, sphere or cylinder,
-  and the lens's two sphere caps); a placed (tilted) part; the refusals: no match, two matches (two flats of one
-  plane), one surface given twice, one tag given twice, a generated tag, a bad value, an unknown solid.
-  `rumi-brep`: `face_bbox` of a plane and a sphere cap against closed form.
-- Reference (`rumi-mesh-inhouse`, `tests/step_faces.rs`): the triplet's six optical faces by value (their spheres
-  from `fixtures/step/triplet.py`), and one cylinder and one plane of its barrel: the matched face is the face
-  OCCT picks through Gmsh for the same tag (`triplet.faces.json`, `rumi_mesh_gmsh::mesh_step`): every Gmsh node
-  of the tag lies on the matched face within `PROBE`, its node box is within `FACET_SAG` of the face's box, and
-  its triangle area within a chord bound of the face's exact area (`mass::face_area`), which is itself checked
-  against the sphere cap's closed form. The sphere fixture's one face by its sphere and by its face-map point.
+- Unit (`rumi-mesh-inhouse`, `tests/faces.rs`): parts built by `rumi-parts` from parameters, matched back from
+  the same parameters (each face of a capped disc, a barrel and a ring by plane, sphere or cylinder, and the capped
+  disc's two sphere caps); a placed (tilted) part; a cone of `fixtures/step/apex.step` by apex, axis and half angle;
+  a STEP in inches matched in mm; the refusals: no match (with `at` off every face of the surface, the detail lists
+  the faces on it), two matches (two faces of one plane, two coincident faces of two solids), one face given by two
+  tags, one tag given twice, a generated tag, a bad value, an unknown solid. `rumi-brep`: `face_bbox` of a box's
+  faces and a cylinder wall against closed form.
+- Reference (`rumi-mesh-inhouse`, `tests/step_faces.rs`), every fixture with a face map that `rumi-step` reads:
+  the triplet's six optical faces by their spheres (`fixtures/step/triplet.py`), the sphere, the slabs, the mirror
+  and the disc by their planes, spheres and cylinders (with the map's point beside the surface where it holds
+  several faces); each also by its map point alone, both naming the same face. The matched face is the face OCCT
+  names through Gmsh for the same tag (`<stem>.faces.json`, `rumi_mesh_gmsh::mesh_step`): every Gmsh node of the
+  tag lies on the matched face within `PROBE`; its node box is within `PROBE + e^2 / (8 min(R, r_edge))` of the
+  face's box, `e` Gmsh's longest edge on the face, `R` the face's radius and `r_edge` its smallest edge radius (a
+  box extreme falls between nodes by that sagitta); its triangle area is within `AREA_CHORD_FACTOR (PROBE +
+  sagitta) (P + A / R)` of the face's exact area (`mass::face_area`), which is itself checked against the closed
+  form. The triplet's barrel cylinder and end plane and a lens seat (with `solid`) by value against their closed-form
+  areas. The Cooke by its map points only: its four mapped optical faces are B-spline, so no surface by value
+  names them.
 - Property: the tagged in-house mesh (Tet4) passes every `Check::ALL`; its boundary tags are the given tags and
   the generated tags of the other faces; a mesh with no query equals `mesh_solids`'.
 - Metamorphic: a run with no query has `mesh_step`'s run id; a request through `rumi-mcp` names the run the core
