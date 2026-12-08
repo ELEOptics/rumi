@@ -10,6 +10,9 @@ use std::path::PathBuf;
 use rumi_mcp::call;
 use rumi_validate::Validate;
 
+mod tolerances;
+use tolerances::ON_SURFACE_MM;
+
 /// R6's bar: the smallest dihedral of every tet, in degrees, must be above this (as `rumi-mesh-inhouse`'s r6.rs).
 const R6_MIN_DIHEDRAL_DEG: f64 = 15.0;
 
@@ -152,9 +155,12 @@ fn the_triplet_from_parameters_meshes_and_runs_thermal() {
 
 /// Given the triplet from parameters as a `mesh` request (`parts`, 1 mm, `mesher: inhouse`, `order: quadratic`); when
 /// `call` meshes it; then a Tet10 run of the four regions that passes every mesh check (the Jacobian check of
-/// `promote` passed first), with ten nodes a tet and the boundary's Tri6 mid-edge nodes, and its corner mesh is the
-/// Tet4 bond's (R6's 15 degrees): a Tet10 of more than one part is offered through `mesh` (ADR-0070).
-/// oracle: property `rumi-validate` checkers and R6's 15 degrees; spec E4-18 (regions and tags)
+/// `promote` passed first), with ten nodes a tet, its corner tets above R6's 15 degrees, and every mid-edge node of
+/// a boundary triangle on the closed form of its face within `ON_SURFACE_MM`: each lens's caps on their spheres,
+/// its rim on its cylinder and its seat on its plane, the barrel's outside and bores on their cylinders and its
+/// ends and seats on their planes. A Tet10 of more than one part is offered through `mesh` (ADR-0070).
+/// oracle: closed forms `|x - c| = R` of a sphere, `x^2 + y^2 = r^2` of a cylinder about `z`, `z = c` of a plane;
+/// property `rumi-validate` checkers and R6's 15 degrees; spec E4-18 (regions and tags)
 #[test]
 fn the_triplet_from_parameters_meshes_as_tet10() {
     let root = runs("the_triplet_from_parameters_meshes_as_tet10");
@@ -187,9 +193,74 @@ fn the_triplet_from_parameters_meshes_as_tet10() {
         .radians()
         .to_degrees();
     assert!(min > R6_MIN_DIHEDRAL_DEG, "minimum dihedral {min} degrees");
+
+    // Each boundary face's closed form, as `triplet` builds it: a distance from the surface, in mm, of a point.
+    type Off = Box<dyn Fn([f64; 3]) -> f64>;
+    let sphere = |cz: f64, r: f64| -> Off {
+        Box::new(move |x: [f64; 3]| {
+            ((x[0] * x[0] + x[1] * x[1] + (x[2] - cz).powi(2)).sqrt() - r).abs()
+        })
+    };
+    let cylinder = |r: f64| -> Off { Box::new(move |x: [f64; 3]| (x[0].hypot(x[1]) - r).abs()) };
+    let plane = |z: f64| -> Off { Box::new(move |x: [f64; 3]| (x[2] - z).abs()) };
+    let (z0, z1, ceil1, ceil2, clearance) = (-1.914, 19.5, 6.0, 12.5, 0.5);
+    let seat = |k: usize| LENSES[k].1 + sag(LENSES[k].3, LENSES[k].4);
+    let hole = |k: usize| (LENSES[k].4 + LENSES[k].0) / 2.0;
+    let bore = |k: usize| LENSES[k].0 + clearance;
+    let steps = [
+        (hole(0), seat(0)),
+        (bore(0), ceil1),
+        (hole(1), seat(1)),
+        (bore(1), ceil2),
+        (hole(2), seat(2)),
+        (bore(2), z1),
+    ];
+    let mut faces: Vec<(String, Off)> = vec![
+        ("barrel:outer".into(), cylinder(14.5)),
+        ("barrel:end0".into(), plane(z0)),
+        ("barrel:end1".into(), plane(z1)),
+    ];
+    for (k, &(r, top)) in steps.iter().enumerate() {
+        faces.push((format!("barrel:bore{k}"), cylinder(r)));
+        if k + 1 < steps.len() {
+            faces.push((format!("barrel:seat{k}"), plane(top)));
+        }
+    }
+    for (k, &(rim, zb, zt, rb, ab, rt)) in LENSES.iter().enumerate() {
+        faces.push((format!("opt:{}", 2 * k), sphere(zb + rb, rb)));
+        faces.push((format!("opt:{}", 2 * k + 1), sphere(zt - rt, rt)));
+        faces.push((format!("lens{}:rim", k + 1), cylinder(rim)));
+        faces.push((format!("lens{}:seat0", k + 1), plane(zb + sag(rb, ab))));
+    }
+    let xyz = |n: usize| {
+        [
+            m.nodes[n].x.value(),
+            m.nodes[n].y.value(),
+            m.nodes[n].z.value(),
+        ]
+    };
+    let mut worst = 0.0_f64;
+    let mut checked = 0;
+    for (tag, mids) in &m.boundary_mids {
+        let (_, off) = faces
+            .iter()
+            .find(|(t, _)| t == tag)
+            .unwrap_or_else(|| panic!("no closed form for boundary face {tag}"));
+        for &id in mids.iter().flatten() {
+            let d = off(xyz(id));
+            worst = worst.max(d);
+            checked += 1;
+            assert!(
+                d <= ON_SURFACE_MM,
+                "{tag}: mid-edge node {id} is {d} mm off"
+            );
+        }
+    }
     println!(
-        "triplet from parameters Tet10 1 mm through `mesh`: {} nodes, {} tets, minimum corner dihedral {min:.2} degrees",
+        "triplet from parameters Tet10 1 mm through `mesh`: {} nodes, {} tets, minimum corner dihedral {min:.2} \
+         degrees, {} boundary faces, worst of {checked} boundary mid-edge nodes {worst:e} mm off its face",
         m.nodes.len(),
-        m.tets.len()
+        m.tets.len(),
+        m.boundary_mids.len()
     );
 }
