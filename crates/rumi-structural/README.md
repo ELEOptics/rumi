@@ -2,7 +2,8 @@
 
 Linear static thermo-elasticity on a Tet4 or Tet10 mesh: a thermal run's nodal temperatures in, nodal displacements
 on tagged faces out, written as a provenance run (ADR-0010) whose upstream is the thermal run. Walking
-skeleton of plan #4. Depends on `rumi-fem`, `rumi-mesh`, `rumi-mesh-gmsh`, `rumi-jobs`, `rumi-core`; never on `rumi-thermal`.
+skeleton of plan #4. Depends on `rumi-fem`, `rumi-mesh`, `rumi-mesh-gmsh`, `rumi-jobs`, `rumi-core`, and `rumi-validate` (debug
+builds check a split mesh, ADR-0067; the user approved the edge 2026-12-08); never on `rumi-thermal`.
 
 ## Key types
 - `run_static(thermal_run, t_ref, materials, body_force, rollers, runs_root) -> Result<RunId, Error>`: `materials`
@@ -121,7 +122,10 @@ let run = run_static_with(
   k_n and k_s for a bonded elastomer disc (Gent–Lindley; `rumi-fem`'s README). The run splits as the thermal run
   split: each joint of the thermal run (its `interfaces.json`) must be a bond with the same `between` in the same
   order, and the structural run splits those first, then the remaining bonds, and checks its splits equal the
-  thermal run's; a copy the thermal run did not make takes the temperature of the node it copies. A thermal run
+  thermal run's; a copy the thermal run did not make takes the temperature of the node it copies. In a debug build
+  each region of the split mesh then passes every `rumi-validate` mesh check on its own
+  (`rumi_validate::validate_regions`, ADR-0067), or the run is `Error::Failed` (`split mesh`) naming the region
+  and the report; a release build checks nothing there. A thermal run
   with a joint and no bond there (by any `run_static*`), a `k_n` not positive and finite, a `k_s` negative or not
   finite, a `thickness` negative or not finite, an `alpha` not finite, or a split refused is `Error::Failed`
   (`bond`, naming the bond or the joint; `invalid_request` over MCP), and no run is written. The bond's values

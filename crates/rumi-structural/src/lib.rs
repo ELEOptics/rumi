@@ -311,6 +311,28 @@ fn failed(what: &'static str, detail: String) -> Error {
     Error::Failed { what, detail }
 }
 
+/// Debug builds: each region of a split mesh, with its side of every interface as a face, passes every
+/// `rumi-validate` mesh check on its own (`rumi_validate::validate_regions`; ADR-0067: the whole split mesh has
+/// coincident nodes by design). The first region that fails is `Error::Failed` (`what: "split mesh"`) naming the
+/// region and the report. Release builds check nothing.
+fn check_split(split: &VolumeMesh) -> Result<(), Error> {
+    if !cfg!(debug_assertions) {
+        return Ok(());
+    }
+    for (region, report) in rumi_validate::validate_regions(split) {
+        let all = rumi_validate::Check::ALL
+            .iter()
+            .all(|c| report.ran().contains(c));
+        if !report.is_pass() || !all {
+            return Err(Error::Failed {
+                what: "split mesh",
+                detail: format!("region {region:?} of the split mesh: {report}"),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Opens the thermal run, refusing it as `Error::Failed` (`stale run`) when a file of its mesh run that it
 /// read has changed since (`rumi_jobs::check_upstream`), because its recorded mesh hashes are what the
 /// structural run is about to read.
@@ -665,6 +687,7 @@ fn split_for_bonds(
         .collect();
     let (split, interfaces) =
         rumi_mesh::split_interfaces(mesh, &pairs).map_err(|e| failed("bond", e.to_string()))?;
+    check_split(&split)?;
     let records = rumi_mesh::split_records(&interfaces);
     if let Some((got, want)) = records.iter().zip(joints).find(|(got, want)| got != want) {
         let detail = format!(
@@ -1220,6 +1243,58 @@ fn nodal_stress_entries(nodal: &rumi_fem::NodalStress) -> Result<Map<String, Val
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two tets sharing the face (0, 0, 0), (1, 0, 0), (0, 1, 0), region `a` above it and `b` below, both
+    /// positive, no boundary tag; with `invert_b` region b's tet has two corners swapped (negative).
+    fn split_two_tets(invert_b: bool) -> VolumeMesh {
+        let q = |x, y, z| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        let mesh = VolumeMesh {
+            nodes: vec![
+                q(0.0, 0.0, 0.0),
+                q(1.0, 0.0, 0.0),
+                q(0.0, 1.0, 0.0),
+                q(0.0, 0.0, 1.0),
+                q(0.0, 0.0, -1.0),
+            ],
+            tets: vec![[0, 1, 2, 3], [0, 2, 1, 4]],
+            regions: vec!["a".into(), "b".into()],
+            ..VolumeMesh::default()
+        };
+        let (mut split, _) = rumi_mesh::split_interfaces(&mesh, &[["a", "b"]]).expect("split");
+        if invert_b {
+            split.tets[1].swap(1, 2);
+        }
+        split
+    }
+
+    /// Given a split of two tets; when the split is checked; then it passes, and with region b's tet inverted
+    /// it is `Error::Failed` `split mesh` naming region b and the orientation check (in a debug build; a
+    /// release build checks nothing).
+    /// oracle: property ADR-0067's split passes the mesh checks region by region (CLAUDE.md: debug builds run
+    /// the `rumi-validate` checkers after every mutating operation)
+    #[test]
+    fn a_split_region_that_fails_a_mesh_check_is_a_named_error() {
+        check_split(&split_two_tets(false)).expect("a good split");
+        let result = check_split(&split_two_tets(true));
+        if cfg!(debug_assertions) {
+            match result {
+                Err(Error::Failed {
+                    what: "split mesh",
+                    detail,
+                }) => {
+                    assert!(detail.contains("region \"b\""), "{detail}");
+                    assert!(detail.contains("orientation"), "{detail}");
+                }
+                other => panic!("expected split mesh, got {other:?}"),
+            }
+        } else {
+            assert!(result.is_ok());
+        }
+    }
 
     #[test]
     fn constraints_list_roller_and_point_nodes() {

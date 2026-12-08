@@ -67,6 +67,13 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   `SurfaceEuler`, and `ConstrainedDelaunay`, run by `constrained_delaunay`), displayed lower-case (`orientation`, `euler-poincare`, `closed-manifold`); `Check::ALL`
   lists the six volume-mesh checks in check order and stays so (ADR-0021); `Check::BREP` lists the six B-rep
   checks; `Check::SURFACE` lists the four surface checks, not in `Check::ALL` (ADR-0021).
+- `region_mesh(&VolumeMesh, region) -> VolumeMesh` and `validate_regions(&VolumeMesh) -> Vec<(String, Report)>`
+  (`src/regions.rs`, ADR-0067): a region as a mesh of its own (its tets and the nodes they use, renumbered in
+  ascending order; the mesh's tagged triangles on its skin under their tags; every other skin triangle under
+  `INTERFACE_TAG`, `interface`, wound outward from its tet, with the tet's mid-edge nodes on a Tet10 mesh), and
+  `validate()` of each region in name order. A split mesh (`rumi_mesh::split_interfaces`) fails `Conformity` as a
+  whole by design; `rumi-thermal` and `rumi-structural` run `validate_regions` after a split in debug builds. An
+  index out of range cuts no region: one entry named `""` holding the whole mesh's `Index` check.
 - `constrained_delaunay(&VolumeMesh) -> Report` (`src/delaunay.rs`) runs `Check::ConstrainedDelaunay`, displayed
   `constrained-delaunay`: every face of two tets that is not a boundary face is locally Delaunay (`insphere`;
   cospherical passes). Not in `Check::ALL` and not run by `validate` (ADR-0021): Gmsh's meshes need not be Delaunay.
