@@ -4,8 +4,8 @@ Cited thermo-mechanical records of materials (mount metals, glasses and mirror s
 over a validity range, looked up by name and temperature (ADR-0020). A convenience for a caller building the
 per-region values a solver takes: no solver API takes a material name, and a name is never a key shared
 with another repo. Plan #186, O7. Glass records (user's follow-up of 2026-12-08) hold mechanical and thermal
-properties only, never a refractive index or dn/dT; ADR-0020 says "rumi holds no glass record" (phos-core
-passes glass properties by value), so it needs amending to match, which is the user's to decide.
+properties only, never a refractive index, dn/dT or stress-optic coefficient: ADR-0069 supersedes
+ADR-0020's "rumi holds no glass record" in part, and a caller still passes every material by value.
 
 ## Key types
 

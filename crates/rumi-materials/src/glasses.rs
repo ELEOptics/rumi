@@ -1,5 +1,5 @@
 //! Glass records: mechanical and thermal properties only, from the makers' data sheets (user's
-//! follow-up of 2026-12-08; see the crate README for how this sits with ADR-0020).
+//! follow-up of 2026-12-08; ADR-0069).
 //!
 //! The data sheets give each value once, at one temperature or as a mean over one range; they give no
 //! curve. A record's range is the range its CTE is the mean over, and its bound is made of the sheet's

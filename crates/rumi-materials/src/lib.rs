@@ -1,7 +1,7 @@
 //! Cited thermo-mechanical records of materials (mount metals, glasses and mirror substrates: mechanical
-//! and thermal properties only), looked up by name within a validity range (ADR-0020). A convenience for
-//! a caller building the per-region values a solver takes; no solver API takes a material name, and no
-//! name is a key shared with another repo.
+//! and thermal properties only), looked up by name within a validity range (ADR-0020, ADR-0069). A
+//! convenience for a caller building the per-region values a solver takes; no solver API takes a material
+//! name, and no name is a key shared with another repo.
 
 use rumi_core::{Conductivity, Cte, Density, Error, Ratio, SpecificHeat, Stress, Temperature};
 
