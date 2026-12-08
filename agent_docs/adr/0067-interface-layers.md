@@ -121,8 +121,9 @@ layer may also be named by two tagged faces; that is AU's request form, added be
 
 - **Mesh the layer as a solid** (a third region): exact within elasticity and needs no new kernel, but a layer
   25 µm to 1 mm thick between parts meshed at millimetres forces tiny, flat or numerous tets; a conductance
-  measured as a number per area has no thickness to mesh. It stays the reference the bond is validated against
-  (the bonded disc test).
+  measured as a number per area has no thickness to mesh. It stays the reference that validates the helper's
+  `k_n` (the bonded disc test meshes the disc as a solid and compares its apparent modulus with Gent and
+  Lindley's formula, which the helper computes); no test runs a bond against the solid.
 - **A penalty tie**: no new unknowns and K stays SPD, but its stiffness is a tolerance with no physical value
   (ADR-0019 rejected it for mounts). The bond is a penalty whose stiffness is physical; with `k_n`, `k_s` large
   it is the penalty tie, which is how the joint test recovers the bonded wall.
