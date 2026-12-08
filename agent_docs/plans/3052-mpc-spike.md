@@ -170,3 +170,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-08 headless: the hex-tet band is judged on `C3D8` as the row says, with `C3D8I` printed beside, so a locking miss reads apart from a tie miss (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
 - 2026-12-08 headless: ADR-0060 is written once, in M2, after the runs; the elimination, tie and pretension forms are fixed in this plan before the runs (row: Choose, add or reorder rows (`/roadmap next`), milestone acceptance within the plan).
 - 2026-12-08 headless: the plan critic (step 4, `claude-fable-5-2`) refused with a usage limit resetting 15:00 (America/Phoenix); the draft is published uncritiqued and not approved, and the stop is escalated.
+- 2026-12-08 #3053 (user): retry
