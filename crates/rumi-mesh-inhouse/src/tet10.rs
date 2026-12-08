@@ -45,6 +45,12 @@ const QUADRATURE_POINTS: [[f64; 4]; 9] = [
     [0.5, 1.0 / 6.0, 1.0 / 6.0, 1.0 / 6.0],
 ];
 
+/// Why a Tet10 of several parts is not made (ADR-0064): the mid-edge node of an edge between faces of two parts
+/// (a capped disc's rim circle on a barrel's seat) would be the straight midpoint even on a curved B-rep edge,
+/// because the shared-curve search only matches a curve two tags of one part share, and the Jacobian check
+/// does not see a node left off the curve.
+pub(crate) const MORE_THAN_ONE: &str = "rumi_mesh_inhouse: a Tet10 mesh of more than one part (a mid-edge node on a curved edge where two parts meet is not put on the edge yet; ADR-0064)";
+
 type V = [f64; 3];
 
 fn failed(detail: String) -> Error {
@@ -300,11 +306,17 @@ fn det_jacobian(x: &[V; 10], l: [f64; 4]) -> f64 {
 /// a curved face the face's (`rumi_brep::query::closest_point`).
 ///
 /// # Errors
-/// `Error::Failed` with `what` `"tet10"`: `mesh` is Tet10 already; a boundary tag names no face of `parts`; or a
+/// `Error::NotImplemented` for more than one part (the reason in its text). `Error::Failed` with `what` `"tet10"`:
+/// `mesh` is Tet10 already; a boundary tag names no face of `parts`; or a
 /// tet's Jacobian determinant is not above zero at a quadrature point once its mid-edge nodes are on the
 /// boundary (the detail names the tet: mesh finer, the boundary curves more than the element is thick).
 /// Nothing is straightened to pass.
 pub fn promote(mesh: &VolumeMesh, parts: &[Part]) -> Result<VolumeMesh, Error> {
+    if parts.len() > 1 {
+        return Err(Error::NotImplemented {
+            what: MORE_THAN_ONE,
+        });
+    }
     if !mesh.tet_mids.is_empty() || !mesh.boundary_mids.is_empty() {
         return Err(failed("the mesh has mid-edge nodes already".into()));
     }

@@ -331,3 +331,22 @@ fn a_tag_two_parts_give_is_invalid_request() {
     assert!(e.detail.contains("spacer:outer"), "{}", e.detail);
     assert!(!root.exists(), "a refused request made {}", root.display());
 }
+
+/// Given a spacer and a retainer on its end, `order: quadratic`, `mesher: inhouse`; when `call` meshes them; then
+/// `not_implemented` (Tet10 of one part only, ADR-0064), and no runs root is made.
+/// oracle: spec E4-18 and E8-01 (`order: quadratic` with more than one part is `not_implemented`)
+#[test]
+fn a_quadratic_mesh_of_two_parts_is_not_implemented() {
+    let root = runs("a_quadratic_mesh_of_two_parts_is_not_implemented");
+    let retainer = serde_json::json!({
+        "kind": "retainer", "name": "retainer", "frame": {"origin_mm": [0.0, 0.0, 2.5]},
+        "inner_radius_mm": 9.0, "outer_radius_mm": 12.0, "length_mm": 2.5
+    });
+    let request = serde_json::json!({
+        "parts": [spacer(), retainer], "size_mm": 1.0, "mesher": "inhouse", "order": "quadratic"
+    });
+    let e = call("mesh", &request.to_string(), &root).expect_err("two parts as Tet10");
+    assert_eq!(e.kind, "not_implemented", "{}", e.detail);
+    assert!(e.detail.contains("more than one part"), "{}", e.detail);
+    assert!(!root.exists(), "a refused request made {}", root.display());
+}

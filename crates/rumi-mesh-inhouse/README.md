@@ -1,7 +1,7 @@
 # rumi-mesh-inhouse
 
 STEP, or parts built from parameters (`rumi-parts`, spec E4-18), to a `VolumeMesh` with the in-house mesher (plan 2470,
-spec E4-09): Tet4, and Tet10 for parts (ADR-0064). It sits beside `rumi-mesh-gmsh`, the default
+spec E4-09): Tet4, and Tet10 for one part (ADR-0064). It sits beside `rumi-mesh-gmsh`, the default
 and fallback (ADR-0005). A separate crate because the pipeline needs `rumi-step`, `rumi-mesh-surf` and `rumi-jobs`,
 which the Delaunay core `rumi-mesh-tet` must not depend on.
 
@@ -44,10 +44,12 @@ One or several solids per model. Several solids become one bonded mesh (below).
   of the curved B-rep edge they share; inside a curved face, the face's nearest point
   (`rumi_brep::query::closest_point`). A tet whose Jacobian determinant is not positive at one of the nine points
   `rumi-fem` integrates a Tet10 at is `Error::Failed { what: "tet10", .. }` naming it: nothing is straightened.
+  One part only: more than one is `Error::NotImplemented` (an edge where two parts meet is not yet put on its
+  curve; ADR-0064 says what remains).
 - `mesh_parts_run(&[PartSpec], max_edge, Order, runs_root) -> Result<(Run, VolumeMesh), rumi_core::Error>`: builds the
   parts (`BrepChecks`; a refused parameter is `Failed { what: "parts", .. }` before the runs root is touched, a part the builder
   refused `Failed { what: "part build", .. }`),
-  meshes them, `Order::Quadratic` promotes and validates, and writes `parts.json` (every parameter, defaults
+  meshes them, `Order::Quadratic` (one part; more is `NotImplemented` before anything is built) promotes and validates, and writes `parts.json` (every parameter, defaults
   included, in the `mesh` tool's field names), `params.json`, `tags.json` and `mesh.vtk` into a run of tool `inhouse`.
   A Tet10 run's `tags.json` also holds `tet_mids` and `boundary_mids`; a Tet4 run's does not, so its files are
   what they were.

@@ -378,3 +378,52 @@ fn a_tet_its_curved_edge_folds_is_refused() {
         other => panic!("expected tet10, got {:?}", other.map(|m| m.nodes.len())),
     }
 }
+
+/// Given a spacer and a retainer (two rings, the retainer on the spacer's end); when `mesh_parts_run` runs them
+/// as Tet10, and when `promote` is given both parts; then `Error::NotImplemented` naming more than one part, and
+/// the runs root is not created: a mid-edge node on a curved edge where two parts meet is not yet put on it
+/// (ADR-0064), so no such mesh is made rather than one with straight nodes there.
+/// oracle: spec E4-18 and ADR-0064 (Tet10 of one part only; more is `NotImplemented`)
+#[test]
+fn a_quadratic_mesh_of_two_parts_is_not_implemented() {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("a_quadratic_mesh_of_two_parts_is_not_implemented");
+    let _ = std::fs::remove_dir_all(&root);
+    let ring = |name: &str, z: f64| Ring {
+        name: name.into(),
+        frame: rumi_parts::Frame {
+            origin: Point3 {
+                x: mm(0.0),
+                y: mm(0.0),
+                z: mm(z),
+            },
+            ..axis_frame()
+        },
+        inner_radius: mm(9.0),
+        outer_radius: mm(12.0),
+        length: mm(2.5),
+    };
+    let specs = [
+        PartSpec::Spacer(ring("spacer", 0.0)),
+        PartSpec::Retainer(ring("retainer", 2.5)),
+    ];
+    let not_implemented = |r: Result<VolumeMesh, Error>, what: &str| match r {
+        Err(Error::NotImplemented { what: text }) => {
+            assert!(text.contains("more than one part"), "{what}: {text}");
+        }
+        other => panic!(
+            "{what}: expected NotImplemented, got {:?}",
+            other.map(|m| m.nodes.len())
+        ),
+    };
+    not_implemented(
+        mesh_parts_run(&specs, mm(1.0), Order::Quadratic, &root).map(|(_, m)| m),
+        "mesh_parts_run",
+    );
+    assert!(!root.exists(), "a refused request made {}", root.display());
+    let parts: Vec<Part> = specs
+        .iter()
+        .map(|s| s.build(BrepChecks).expect("each ring builds"))
+        .collect();
+    not_implemented(promote(&VolumeMesh::default(), &parts), "promote");
+}

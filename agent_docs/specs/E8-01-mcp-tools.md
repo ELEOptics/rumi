@@ -82,8 +82,8 @@ runs and hashes as before.
   `<name>:<face>` (spec E4-18's table). A parameter no part can have, a tag that repeats another face's of the
   part or another part's, or an empty or `brep:` tag is `invalid_request` naming the part; a sphere cap of 45 degrees or more is
   `not_implemented`. No field or kind name is an optics word (rumi knows no optics).
-- `order: quadratic` with `mesher: inhouse` and `parts` is Tet10 (ADR-0064); with a `step_path` it stays
-  `not_implemented`. A tet the curved boundary folds is `invalid_mesh` (mesh finer).
+- `order: quadratic` with `mesher: inhouse` and `parts` of one part is Tet10 (ADR-0064); with more than one
+  part, or with a `step_path`, it is `not_implemented`. A tet the curved boundary folds is `invalid_mesh` (mesh finer).
 - The run (tool `inhouse`) holds `parts.json` (every parameter, defaults written) in place of `input.step`;
   the same parameters give the same run id. `thermal_steady` takes `parts` in its nested `mesh`.
 

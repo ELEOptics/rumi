@@ -9,6 +9,7 @@ mod tet10;
 mod tolerances;
 
 pub use run::{open_mesh, read_run};
+use tet10::MORE_THAN_ONE;
 pub use tet10::promote;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -582,10 +583,11 @@ fn parts_json(specs: &[PartSpec]) -> String {
 /// `order`, into a run under `runs_root` (tool `inhouse`), or reuses the complete run of the same arguments
 /// (`run.hit`). The run keeps `parts.json` (the parameters, every field written), `params.json`, `tags.json`
 /// and `mesh.vtk`; the parameters are the request, so no file is read (ADR-0010, ADR-0063). A Tet10 run's
-/// `tags.json` also holds `tet_mids` and `boundary_mids`.
+/// `tags.json` also holds `tet_mids` and `boundary_mids`. `Order::Quadratic` takes one part (ADR-0064).
 ///
 /// # Errors
-/// A part that does not build is its [`rumi_parts::PartError`] as `Error::Failed` with `what` `"parts"` (its
+/// `Order::Quadratic` with more than one part is `Error::NotImplemented`, before anything is built. A part that
+/// does not build is its [`rumi_parts::PartError`] as `Error::Failed` with `what` `"parts"` (its
 /// parameters, or a face tag another part also gives), `"part build"` (the builder refused) or
 /// `Error::NotImplemented`, before the runs root is touched; then [`mesh_parts`]'s, [`promote`]'s, and
 /// `"io"`.
@@ -595,6 +597,11 @@ pub fn mesh_parts_run(
     order: Order,
     runs_root: &Path,
 ) -> Result<(Run, VolumeMesh), Error> {
+    if order == Order::Quadratic && specs.len() > 1 {
+        return Err(Error::NotImplemented {
+            what: MORE_THAN_ONE,
+        });
+    }
     let parts = specs
         .iter()
         .map(|s| s.build(BrepChecks).map_err(Error::from))
