@@ -2,7 +2,7 @@
 //! follow-up of 2026-12-08; ADR-0069).
 //!
 //! The data sheets give each value once, at one temperature or as a mean over one range; they give no
-//! curve. A record's range is the range its CTE is the mean over, and its bound is made of the sheet's
+//! curve (TIE-31 draws one, for N-BK7's conductivity). A record's range is the range its CTE is the mean over, and its bound is made of the sheet's
 //! last digit, the maker's stated accuracy where there is one, and the spread between two editions of
 //! the same sheet where there are two. A value the sheet gives at one temperature (E, ν, k, cp) may move
 //! across the range by more than its bound; where the sheet does not give that change, the bound does
@@ -24,8 +24,12 @@ use rumi_core::{Conductivity, Cte, Density, Ratio, SpecificHeat, Stress, Tempera
 /// Uncertainty. E: TIE-31's ±2% plus half the last digit. ν, α, cp: half the last digit (TIE-31 gives
 /// no accuracy for them). ρ: half the last digit plus 3·α·50 K, the volume change from 20 °C to either
 /// end of the range (TIE-31 §1: density falls as the glass expands; the sheet states no temperature for
-/// ρ, so 20 °C is assumed). k: TIE-31's ±5% plus half the last digit; how far k moves from its 90 °C
-/// value down to −30 °C is drawn in TIE-31 Fig. 6 but not given as numbers, so it is not in the bound.
+/// ρ, so 20 °C is assumed). k: TIE-31's ±5% plus half the last digit, plus the drift TIE-31 Fig. 6 (p. 7)
+/// draws: its N-BK7 curve, read off the figure's vector paths against the 200 K, 300 K and 400 K and the
+/// 1.0 and 1.4 W/(m·K) grid lines, runs from 1.111 W/(m·K) at 243.15 K to 1.173 at its end, 317 K, a
+/// rise of 5.3% of its end value. The curve stops at 317 K: the further change up to 343.15 K, and on to
+/// the sheet's 90 °C (363.15 K), is not drawn and not in the bound. (The figure's level is not the
+/// sheet's: it is 5% above 1.114 at 317 K, though k rises with temperature; only its shape is used.)
 pub(crate) const N_BK7: Material = Material {
     name: "N-BK7",
     e: Stress::new(82.0e9),
@@ -59,9 +63,11 @@ pub(crate) const N_BK7: Material = Material {
                 record's range",
         },
         k: Uncertainty {
-            rel: Ratio::new(0.05 + 0.0005 / 1.114),
-            basis: "TIE-31 section 8: lambda at 90 C to +-5%, plus half the last digit of 1.114; its \
-                change from 90 C down to -30 C is not given as numbers and is not in the bound",
+            rel: Ratio::new(0.05 + 0.0005 / 1.114 + (1.173 - 1.111) / 1.173),
+            basis: "TIE-31 section 8: lambda at 90 C to +-5%, plus half the last digit of 1.114, plus \
+                5.3%, the rise of TIE-31 Fig. 6's N-BK7 curve (vector paths) from 1.111 W/(m K) at \
+                243.15 K to 1.173 at its end, 317 K; the change from 317 K to 343.15 K and on to 90 C \
+                is not drawn and not in the bound",
         },
         cp: Uncertainty {
             rel: Ratio::new(0.0005 / 0.858),
@@ -76,7 +82,8 @@ pub(crate) const N_BK7: Material = Material {
         optical glass, version October 2018 \
         (https://media.schott.com/api/public/content/9829e2cacc7b489bb82f9950f1ef4504, accessed \
         2026-12-08): E and mu at room temperature, E to +-1% to +-2% (section 2); alpha(-30; +70) the \
-        mean for room temperature (section 7); lambda at 90 C to +-5% (section 8); cp the mean over \
+        mean for room temperature (section 7); lambda at 90 C to +-5% (section 8), and Fig. 6, p. 7, the \
+        N-BK7 conductivity curve, 236 K to 317 K, read off its vector paths; cp the mean over \
         20 C to 100 C (section 9). Valid 243.15 K to 343.15 K, the range of alpha.",
 };
 

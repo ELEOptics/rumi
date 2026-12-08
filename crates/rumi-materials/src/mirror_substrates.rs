@@ -1,7 +1,7 @@
 //! Mirror-substrate records from the makers' data sheets (user's follow-up of 2026-12-08). The crate
 //! README says how the ranges and bounds are set, and which substrates have no record and why.
 
-use super::{Material, Uncertainties, Uncertainty, ValidRange};
+use super::{J_KGK_PER_BTU_LB_F, Material, Uncertainties, Uncertainty, ValidRange};
 use rumi_core::{Conductivity, Cte, Density, Ratio, SpecificHeat, Stress, Temperature};
 
 /// Boostec® SiC, Mersen's pressureless-sintered α-SiC, from Mersen's *Boostec® SiC Silicon Carbide
@@ -89,7 +89,10 @@ pub(crate) const BOOSTEC_SIC: Material = Material {
 /// (0.067 lb/in³), elastic modulus 290 GPa (42 msi), specific heat 1.95 J/g/°C (0.46 BTU/lb/°F),
 /// conductivity 216 W/(m·K) (125 BTU/hr·ft·°F) at 25 °C, and expansion 11.3 ppm/°C (6.3 ppm/°F) over
 /// 25 °C to 100 °C. It gives no Poisson's ratio. TB-HPP-319 says beryllium's reported values "range from
-/// 0.01 to 0.085" and that "the most commonly accepted value is 0.02"; the record takes 0.02.
+/// 0.01 to 0.085" and that "the most commonly accepted value is 0.02"; the record takes 0.02. It also
+/// gives beryllium's specific heat "at room temperature" as 0.46 gm calories/°C, the same 0.46 as the
+/// data sheet's US column (a calorie per gram per °C is a Btu per pound per °F), which dates the
+/// sheet's cp to room temperature.
 ///
 /// Valid 298.15 K to 373.15 K (25 °C to 100 °C), the range the expansion is the mean over.
 ///
@@ -138,10 +141,11 @@ pub(crate) const BERYLLIUM_I_220_H: Material = Material {
                 and not in the bound",
         },
         cp: Uncertainty {
-            rel: Ratio::new((1.95e3 - 0.46 * 4186.8) / 1.95e3),
+            rel: Ratio::new((1.95e3 - 0.46 * J_KGK_PER_BTU_LB_F) / 1.95e3),
             basis: "the sheet's own columns: 0.46 BTU/lb/F (x 4186.8 J/(kg K)) = 1926 J/(kg K) lies 1.2% \
-                below 1.95 J/(g C), more than half the last digit of either; no temperature stated, and \
-                its change across the range is not given and not in the bound",
+                below 1.95 J/(g C), more than half the last digit of either; at room temperature \
+                (TB-HPP-319: 0.46 cal/(g C)), and its change up to 100 C is not given and not in the \
+                bound",
         },
     },
     citation: "Materion, I-70-H and I-220-H Beryllium, data sheet DS-HPP-611, (c) 4.9.2024 \
@@ -151,6 +155,7 @@ pub(crate) const BERYLLIUM_I_220_H: Material = Material {
         expansion at 25-100 C 11.3 ppm/C. Poisson's ratio: Materion, Acoustic Properties of Beryllium, \
         tech brief TB-HPP-319, (c) 2.6.2024 \
         (https://hkvxni.files.cmp.optimizely.com/download/5c819640ed3111eeae6eca0979eb494a, accessed \
-        2026-12-08): reported values range from 0.01 to 0.085, the most commonly accepted value is 0.02. \
+        2026-12-08): reported values range from 0.01 to 0.085, the most commonly accepted value is 0.02; \
+        Miscellaneous, specific heat at room temperature 0.46 gm calories/C. \
         Valid 298.15 K to 373.15 K, the range of the expansion.",
 };

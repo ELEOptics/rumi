@@ -37,7 +37,8 @@ ADR-0020's "rumi holds no glass record" in part, and a caller still passes every
   sheet does not say how far; the `basis` says so wherever that is the case.
   - `N-BK7` (SCHOTT data sheet of 01-Dec-2023, TIE-31 of October 2018), 243.15 K to 343.15 K
     (α(−30/+70 °C)): E 82 GPa (bound 2.6%: TIE-31's ±2% plus the digit), ν 0.206, ρ 2510 kg/m³,
-    α 7.1e-6 /K, k 1.114 W/(m·K) (5.0%: TIE-31's ±5% at 90 °C), cp 858 J/(kg·K).
+    α 7.1e-6 /K, k 1.114 W/(m·K) (10.3%: TIE-31's ±5% at 90 °C plus the 5.3% its Fig. 6 curve rises
+    from 243.15 K to the curve's end at 317 K; the change above 317 K is not drawn), cp 858 J/(kg·K).
   - `Corning 7980` (Corning HPFS sheets of February 2014 and 30 September 2003), 278.15 K to 308.15 K
     (mean CTE 5–35 °C): E 73 GPa (1.1%), ν 0.16 (3.1%), ρ 2200 kg/m³, α 0.52e-6 /K (1.0%), k 1.38 W/(m·K)
     (6.2%: 2014 says 1.38, 2003 says 1.30), cp 770 J/(kg·K).
@@ -52,17 +53,17 @@ ADR-0020's "rumi holds no glass record" in part, and a caller still passes every
     sheet's SI and US columns disagree).
   - `Ti-6Al-4V annealed` (TIMET TMC-0150 Table 2; ATI's Grade 5 sheet of 1/31/2012 for ρ), 273.15 K to
     373.15 K (mean CTE 0–100 °C): E 114.5 GPa, the middle of TIMET's 107–122 GPa "dependent on texture and
-    heat treatment" (7.0%), ν 0.31, ρ 4420 kg/m³ (1.5%: ATI says 4.47), α 9.0e-6 /K, k 6.6 W/(m·K) (17%:
+    heat treatment" (7.0%), ν 0.31, ρ 4420 kg/m³ (0.55%: ATI's 0.160 lb/in³ is 4.43; it prints 4.47 beside it), α 9.0e-6 /K, k 6.6 W/(m·K) (17%:
     k rises to 10.6 at 315 °C, about 1.1 W/(m·K) by 100 °C on a straight line), cp 580 J/(kg·K) (4.1%).
   - `Invar 36` (Special Metals NILO alloy 36 SMC-031 and Aperam Invar 2012; ν from Ledbetter and Reed,
     J. Phys. Chem. Ref. Data 2, 531, 1973), 293.15 K to 373.15 K (mean CTE 20–100 °C): E 140 GPa (3.6%),
     ν 0.28 (20%: the annealed Fe-36Ni measurements the compilation gathers run from 0.24 to 0.33),
     ρ 8110 kg/m³, α 1.5e-6 /K (3.3%), k 10.0 W/(m·K) (5.5%), cp 510 J/(kg·K) (1.0%, Aperam only). Beyond
     this range Invar wants ADR-0065's `Expansion::Curve` (its mean CTE is 1.3 below 20 °C and 2.0 to 150 °C).
-  - `304` (Cleveland-Cliffs 304/304L product data, May 2021; Atlas Steels' handbook 2021 and DEW 1.4301 as
+  - `304 annealed` (Cleveland-Cliffs 304/304L product data, May 2021; Atlas Steels' handbook 2021 and DEW 1.4301 as
     second sources; ν from Euro Inox and SCI's *Design Manual for Structural Stainless Steel*, 3rd edition,
     2006), 273.15 K to 373.15 K (CTE and cp over 0–100 °C): E 193 GPa (3.9%: EN 10088-1 says 200), ν 0.3
-    (17%: a one-digit design value), ρ 8030 kg/m³ (2.1%), α 16.9e-6 /K (2.1%), k 16.2 W/(m·K) at 100 °C
+    (25%: SCI's design value; Cleveland-Cliffs' own E and G imply 0.237 to 0.250), ρ 8030 kg/m³ (2.1%), α 16.9e-6 /K (2.1%), k 16.2 W/(m·K) at 100 °C
     (9.6%: DEW gives 15 at 20 °C), cp 500 J/(kg·K) (1.0%).
 - No record, and why (the record needs all six values with a relative bound below 1; `tests/uncertainty.rs`):
   - Zerodur (SCHOTT) and ULE (Corning 7972): the sheets give the mean CTE as 0 ± a class bound (Zerodur
@@ -96,6 +97,8 @@ uncertainty for each value, and the 6061-T6 bounds against the handbook's digits
 ranges SCHOTT TIE-31 gives for optical glass.
 `tests/mirror_substrates.rs` checks Boostec SiC and I-220-H against their sheets and that their values
 lie where light, stiff substrates lie (cp against the Dulong–Petit limit).
-`tests/mount_metals.rs` checks Ti-6Al-4V annealed, Invar 36 and 304 against their sources and that they lie
-where structural alloys lie.
+`tests/mount_metals.rs` checks Ti-6Al-4V annealed, Invar 36 and 304 annealed against their sources and that
+they lie where structural alloys lie.
+`tests/record_bounds.rs` checks every bound of those seven records against its sources' digits, as
+`tests/uncertainty.rs` checks 6061-T6's.
 Tolerances: `tests/tolerances.rs`.

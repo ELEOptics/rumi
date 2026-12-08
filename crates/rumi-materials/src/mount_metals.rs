@@ -11,12 +11,14 @@ use rumi_core::{Conductivity, Cte, Density, Ratio, SpecificHeat, Stress, Tempera
 /// (3.8 Btu/(hr·ft·°F)) at 20 °C and 10.6 W/(m·K) at 315 °C; specific heat 0.580 J/(g·K)
 /// (0.140 Btu/(lb·°F)) at 20 °C and 0.670 at 425 °C; mean CTE 9.0 ×10⁻⁶ /°C over 0–100 °C; Young's
 /// modulus 107–122 GPa at 20 °C, "dependent on texture and heat treatment"; Poisson's ratio 0.31 (20 °C).
-/// ATI: density 4.47 g/cm³. The record's E is the middle of TIMET's range, 114.5 GPa.
+/// ATI: density "0.160 lbs/cu. in.; 4.47 gm/cc". The two columns disagree: 0.160 lb/in³ is 4.43 g/cm³
+/// (4.47 would be 0.1615 lb/in³), so the record takes ATI's US column, 4.43, as its second source. The
+/// record's E is the middle of TIMET's range, 114.5 GPa.
 ///
 /// Valid 273.15 K to 373.15 K (0 °C to 100 °C), the range the CTE is the mean over.
 ///
 /// Uncertainty. E: TIMET's half-range plus half the last digit of its ends. ν, α: half the last digit.
-/// ρ: the spread to ATI's value plus half the last digit, plus 3·α·78 K for the volume change from 22 °C
+/// ρ: the spread to ATI's 4.43 plus half the last digit, plus 3·α·78 K for the volume change from 22 °C
 /// to 100 °C. k and cp: the larger of half the last digit and the gap between the sheet's SI and US
 /// columns, plus the change from 20 °C to 100 °C on the straight line between the sheet's 20 °C value and
 /// its next one (315 °C for k, 425 °C for cp); the sheet gives no point in between, so the line is an
@@ -44,9 +46,11 @@ pub(crate) const TI_6AL_4V_ANNEALED: Material = Material {
             basis: "half the last digit of 0.31; a typical value, no scatter given",
         },
         rho: Uncertainty {
-            rel: Ratio::new((4.47 - 4.42 + 0.005) / 4.42 + 3.0 * 9.0e-6 * 78.0),
-            basis: "spread between TIMET's 4.42 g/cm^3 and ATI's 4.47, plus half the last digit, plus \
-                3 alpha 78 K for the volume change from 22 C to 100 C",
+            rel: Ratio::new((4.43 - 4.42 + 0.005) / 4.42 + 3.0 * 9.0e-6 * 78.0),
+            basis: "spread between TIMET's 4.42 g/cm^3 and ATI's 0.160 lb/in^3 = 4.43 g/cm^3 (ATI prints \
+                4.47 beside it, which is 0.1615 lb/in^3: its two columns disagree, and the record takes \
+                the US one), plus half the last digit, plus 3 alpha 78 K for the volume change from 22 C \
+                to 100 C",
         },
         alpha: Uncertainty {
             rel: Ratio::new(0.05 / 9.0),
@@ -76,7 +80,7 @@ pub(crate) const TI_6AL_4V_ANNEALED: Material = Material {
         (dependent on texture and heat treatment; the record takes the middle, 114.5 GPa); Poisson's \
         ratio 0.31 at 20 C. ATI, ATI Ti-6Al-4V, Grade 5 technical data sheet, version 1 (1/31/2012) \
         (https://www.atimaterials.com/Products/Documents/datasheets/titanium/alloyed/ati_6-4_tds_en_v1.pdf, \
-        accessed 2026-12-08): density 4.47 g/cm^3. Valid 273.15 K to 373.15 K, the range of the CTE.",
+        accessed 2026-12-08): density 0.160 lbs/cu. in. (= 4.43 g/cm^3); 4.47 gm/cc printed beside it. Valid 273.15 K to 373.15 K, the range of the CTE.",
 };
 
 /// Invar 36 (Fe-36Ni), from Special Metals' NILO® alloy 36 bulletin (SMC-031, Sept 2004) and Aperam's
@@ -176,11 +180,15 @@ pub(crate) const INVAR_36: Material = Material {
 ///
 /// Valid 273.15 K to 373.15 K (0 °C to 100 °C), the range of the CTE and cp the record takes.
 ///
-/// Uncertainty: the spread between the sources plus half the last digit; ν, given once as a design value
-/// to one digit, half that digit (17%). ρ adds 3·α·80 K. k is given at 100 °C; its fall to 0 °C is taken
+/// Cleveland-Cliffs' own moduli imply a lower ν than the SCI manual's: E/(2G) − 1 is 193/156 − 1 = 0.237
+/// in its SI column and 28.0/22.4 − 1 = 0.250 in its US column (28.0 and 11.2 ×10³ ksi).
+///
+/// Uncertainty: the spread between the sources plus half the last digit. ν: the spread from 0.3 down to
+/// the lowest ν Cleveland-Cliffs' E and G allow within half their last digits, 192.5/157 − 1 = 0.226
+/// (25%); it holds both implied values, 0.237 and 0.250. ρ adds 3·α·80 K. k is given at 100 °C; its fall to 0 °C is taken
 /// on the line through DEW's 15 W/(m·K) at 20 °C (an estimate: no source gives a point below 20 °C).
 pub(crate) const STAINLESS_304: Material = Material {
-    name: "304",
+    name: "304 annealed",
     e: Stress::new(193e9),
     nu: Ratio::new(0.3),
     rho: Density::new(8.03e3),
@@ -198,9 +206,11 @@ pub(crate) const STAINLESS_304: Material = Material {
                 manual 3.2.4) plus half the last digit",
         },
         nu: Uncertainty {
-            rel: Ratio::new(0.05 / 0.3),
-            basis: "half the one digit of 0,3, the SCI manual's design value for the standard \
-                austenitic grades; no measured value from a maker was found",
+            rel: Ratio::new((0.3 - (192.5 / (2.0 * 78.5) - 1.0)) / 0.3),
+            basis: "0.3 is the SCI manual's design value for the standard austenitic grades; \
+                Cleveland-Cliffs' E and G imply E/(2G) - 1 = 0.237 (193 and 78 GPa) to 0.250 (28.0 and \
+                11.2 x10^3 ksi); the bound reaches 0.226, the lowest those moduli allow within half their \
+                last digits (192.5/(2 x 78.5) - 1), so it holds both",
         },
         rho: Uncertainty {
             rel: Ratio::new((8.03 - 7.90 + 0.005) / 8.03 + 3.0 * 16.9e-6 * 80.0),
@@ -227,7 +237,8 @@ pub(crate) const STAINLESS_304: Material = Material {
     citation: "Cleveland-Cliffs, 304/304L Stainless Steel product data, May 2021, p. 4 \
         (https://d1io3yog0oux5.cloudfront.net/_7ce3a04c09e74bf31ff5f89fc888db25/clevelandcliffs/db/1190/10510/file/CLF_ProductData_304-304LSS_052021.pdf, \
         accessed 2026-12-08): density 8.03 g/cm^3; thermal conductivity 16.2 W/(m K) at 100 C; CTE \
-        0-100 C 16.9 um/m/K; modulus of elasticity 193 x10^3 MPa in tension; specific heat 0-100 C \
+        0-100 C 16.9 um/m/K; modulus of elasticity 28.0 x10^3 ksi (193 x10^3 MPa) in tension, 11.2 \
+        x10^3 ksi (78 x10^3 MPa) in torsion; specific heat 0-100 C \
         0.50 kJ/(kg K). Atlas Steels, Technical Handbook of Stainless Steels, revised 12/08/2021, \
         Appendix 3 Typical Physical Properties - Annealed Condition, p. 53 \
         (https://atlassteels.com.au/wp-content/uploads/2021/08/Atlas-Steels-Technical-Handbook-of-Stainless-Steels-12-08-21.pdf, \
