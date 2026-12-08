@@ -19,6 +19,13 @@ mod stress;
 mod tet10;
 mod tet4;
 
+// Interface layers (row `interface-layers`, ADR-0067).
+mod interface;
+pub use assemble::{solve_conduction_general_joined, solve_conduction_joined};
+pub use elastic::{reactions_bonded, solve_elastic_bonded};
+pub use general::{reactions_general_bonded, solve_elastic_general_bonded};
+pub use interface::{Bond, BondLayer, Compressibility, Joint, apparent_modulus, joint_heat_flow};
+
 #[cfg(test)]
 #[path = "../tests/tolerances.rs"]
 mod tolerances;

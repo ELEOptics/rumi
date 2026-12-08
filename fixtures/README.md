@@ -250,6 +250,12 @@ The constrained bar with `"export": "regions"`: requests and recorded exports ca
 fields, peak tensile stress and the supports' reactions (roadmap row `export-fields`, ADR-0062). Layout and
 closed forms in [`bar/README.md`](bar/README.md).
 
+## `bond/`
+
+A bonded elastomer disc (roadmap row `interface-layers`, ADR-0067): the scripted part, its face map, and the solid
+disc between rigid plates whose apparent modulus checks Gent and Lindley's formula and the bond layer's `k_n`. Its
+case, the formula and the measured refinement are in [`bond/README.md`](bond/README.md).
+
 ## `disc/`
 
 A disc in diametral compression (roadmap row `loads-by-face`; R13's disc, read back from the export): the

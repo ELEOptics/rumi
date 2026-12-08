@@ -8,6 +8,7 @@ use faer::{Mat, Side};
 use rumi_core::{Conductivity, HeatFlow, HeatGeneration, Temperature};
 use rumi_mesh::VolumeMesh;
 
+use crate::interface::{Joint, joint_matrices};
 use crate::{Conduction, ConductivityTensor, ConvectiveFace, Error, FluxFace, tet4};
 
 /// Solves steady conduction `K T = f` on `mesh` with the conductivity `k` (one value per tet, indexed like
@@ -107,6 +108,7 @@ pub fn solve_conduction_loaded(
         fixed,
         convection,
         flux,
+        joints: &[],
     };
     solve_elements(mesh, k.len(), source, &boundary, |e, x| {
         tet4::conduction(x, k[e].value())
@@ -148,6 +150,73 @@ pub fn solve_conduction_general(
         fixed,
         convection,
         flux,
+        joints: &[],
+    };
+    solve_elements(mesh, k.len(), source, &boundary, |e, x| {
+        tet4::conduction_tensor(x, &turned[&std::ptr::from_ref(k[e])])
+    })
+}
+
+/// [`solve_conduction_loaded`] with joints (roadmap row `interface-layers`, ADR-0067): across each
+/// [`Joint`]'s pairs of a split interface the heat flow per unit area `h (T_a − T_b)` passes from side a
+/// to side b, the energy `½ ∫ h (T_b − T_a)² dA`. Each pair adds the consistent term `h ∫ g gᵀ dA` on its
+/// six corners, `g = (−N_a, +N_b)` (on a Tri3, `h A / 12 (1 + δ)` on each side and its negative between
+/// them, as the convective film's), by the 6-point rule of `pressure_load`, exact here. On a Tet10 mesh a
+/// joint couples the corner triangles: conduction solves the corners and a mid-edge node takes its edge's
+/// mean (ADR-0024), so the mid-edge nodes of the pairs are not read.
+///
+/// A joint is inside the body: `reaction` keeps its meaning (the heat entering from outside), so at a
+/// fixed, convective or flux node on a joint it includes the joint's part of `K T` there and the
+/// reactions still sum to `-∫ q dV`. [`crate::joint_heat_flow`] gives a joint's own flow.
+///
+/// With no joints this is [`solve_conduction_loaded`], to the bit. A pair whose side-a triangle is not a
+/// face of exactly one tet is [`Error::NotBoundaryFace`]; a node outside the mesh,
+/// [`Error::NodeOutOfRange`]; the other errors are [`solve_conduction_loaded`]'s.
+pub fn solve_conduction_joined(
+    mesh: &VolumeMesh,
+    k: &[Conductivity],
+    source: &[HeatGeneration],
+    fixed: &BTreeMap<usize, Temperature>,
+    convection: &[ConvectiveFace],
+    flux: &[FluxFace],
+    joints: &[Joint<'_>],
+) -> Result<Conduction, Error> {
+    let boundary = Boundary {
+        fixed,
+        convection,
+        flux,
+        joints,
+    };
+    solve_elements(mesh, k.len(), source, &boundary, |e, x| {
+        tet4::conduction(x, k[e].value())
+    })
+}
+
+/// [`solve_conduction_general`] with joints, as [`solve_conduction_joined`] adds them; with no joints it
+/// is [`solve_conduction_general`], to the bit.
+pub fn solve_conduction_general_joined(
+    mesh: &VolumeMesh,
+    k: &[&ConductivityTensor],
+    source: &[HeatGeneration],
+    fixed: &BTreeMap<usize, Temperature>,
+    convection: &[ConvectiveFace],
+    flux: &[FluxFace],
+    joints: &[Joint<'_>],
+) -> Result<Conduction, Error> {
+    let mut turned: BTreeMap<*const ConductivityTensor, [[f64; 3]; 3]> = BTreeMap::new();
+    for &tensor in k {
+        if let std::collections::btree_map::Entry::Vacant(slot) =
+            turned.entry(std::ptr::from_ref(tensor))
+        {
+            tensor.check()?;
+            slot.insert(tensor.in_part());
+        }
+    }
+    let boundary = Boundary {
+        fixed,
+        convection,
+        flux,
+        joints,
     };
     solve_elements(mesh, k.len(), source, &boundary, |e, x| {
         tet4::conduction_tensor(x, &turned[&std::ptr::from_ref(k[e])])
@@ -160,6 +229,8 @@ struct Boundary<'a> {
     fixed: &'a BTreeMap<usize, Temperature>,
     convection: &'a [ConvectiveFace],
     flux: &'a [FluxFace],
+    /// Joints between the sides of split interfaces (ADR-0067); empty for every solve but the joined ones.
+    joints: &'a [Joint<'a>],
 }
 
 /// Assembles and solves steady conduction from each tet's volume and element matrix, which
@@ -178,6 +249,7 @@ fn solve_elements(
         fixed,
         convection,
         flux,
+        joints,
     } = boundary;
     let n = mesh.nodes.len();
     if source.len() != n {
@@ -281,6 +353,9 @@ fn solve_elements(
         })
         .collect();
 
+    // Each joint pair's conductance matrix on a's and b's corners (ADR-0067); none without joints.
+    let joined = joint_matrices(mesh, &xyz, joints)?;
+
     let mut triplets = Vec::new();
     let mut rhs = Mat::<f64>::zeros(n_free, 1);
     for (node, e) in eq.iter().enumerate() {
@@ -307,6 +382,10 @@ fn solve_elements(
     }
     for &(_, t, ha) in &robin {
         scatter(&t, &|a, b| robin_ab(ha, a, b));
+    }
+    for (nodes, ke) in &joined {
+        let m = nodes.len();
+        scatter(nodes, &|a, b| ke[a * m + b]);
     }
 
     let mut temperature: Vec<Temperature> = (0..n)
@@ -351,6 +430,18 @@ fn solve_elements(
             if let Some(r) = reaction.get_mut(&t[a]) {
                 *r += (0..4)
                     .map(|b| ke[a][b] * temperature[t[b]].value())
+                    .sum::<f64>();
+            }
+        }
+    }
+    // A joint is inside the body: its flow at a fixed, convective or flux node is part of what the
+    // outside supplies there, as the conduction matrix's is.
+    for (nodes, ke) in &joined {
+        let m = nodes.len();
+        for (a, na) in nodes.iter().enumerate() {
+            if let Some(r) = reaction.get_mut(na) {
+                *r += (0..m)
+                    .map(|b| ke[a * m + b] * temperature[nodes[b]].value())
                     .sum::<f64>();
             }
         }

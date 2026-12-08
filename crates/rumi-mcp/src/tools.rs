@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use rmcp::schemars::{self, JsonSchema};
+use rumi_core::StiffnessPerArea;
 use rumi_core::{
     Acceleration, BodyForce, Conductivity, Cte, Density, HeatFlow, HeatFlux, HeatGeneration,
     HeatTransferCoeff, Length, Point3, Ratio, Stress, Temperature,
@@ -686,6 +687,9 @@ pub(crate) struct ThermalRequest {
     /// How much `export.json` carries: `faces` (default), `stress` or `regions` (ADR-0062).
     #[serde(default)]
     export: ExportDto,
+    /// Thin conducting joints between two regions (default none; ADR-0067). The run splits each interface, so the temperature jumps across it.
+    #[serde(default)]
+    joints: Vec<JointDto>,
 }
 
 /// A roller: the `fix` component of u is zero on the faces in the plane `axis = at_mm`.
@@ -918,6 +922,9 @@ pub(crate) struct StructuralRequest {
     /// How much `export.json` carries: `faces` (default), `stress` or `regions` (ADR-0062).
     #[serde(default)]
     export: ExportDto,
+    /// Thin elastic bonds between two regions (default none; ADR-0067). Every joint of the thermal run must be a bond here, with the same `between` in the same order.
+    #[serde(default)]
+    bonds: Vec<BondDto>,
 }
 
 /// JSON Schema of a request type.
@@ -999,6 +1006,7 @@ fn mapped_error(e: &rumi_core::Error, fallback: &'static str) -> ToolError {
                 | "gravity"
                 | "general material"
                 | "conductivity tensor" => "invalid_request",
+                "joint" | "bond" => "invalid_request",
                 "cholesky" | "elastic solve" | "conduction solve" => "solve_failed",
                 _ => fallback,
             };
@@ -1297,6 +1305,7 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
         }
         tensors.insert(region.clone(), tensor.tensor(region)?);
     }
+    let joints = joints_of(&req.joints)?;
     let spec = req.mesh.spec()?;
     let mut fixed = Vec::new();
     for f in req.fixed {
@@ -1355,24 +1364,26 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
     };
     let export = ExportDetail::from(req.export);
     let id = match req.mesh.mesher {
-        // With no tensor these are `run_steady_meshed_exporting` and `run_steady_on_mesh_exporting`: the
-        // tensors are a run input only when given.
-        MesherDto::Gmsh => rumi_thermal::run_steady_meshed_general(
+        // With no tensor and no joint these are `run_steady_meshed_exporting` and
+        // `run_steady_on_mesh_exporting`: the tensors and the joints are run inputs only when given.
+        MesherDto::Gmsh => rumi_thermal::run_steady_meshed_joined(
             step.path()?,
             &spec,
             &loads,
             export,
             &tensors,
+            &joints,
             runs_root,
         ),
         MesherDto::Inhouse => {
             let (mesh_run, mesh) = inhouse_mesh(step, &spec, runs_root)?;
-            rumi_thermal::run_steady_on_mesh_general(
+            rumi_thermal::run_steady_on_mesh_joined(
                 &mesh,
                 &mesh_run.id,
                 &loads,
                 export,
                 &tensors,
+                &joints,
                 runs_root,
             )
         }
@@ -1474,6 +1485,7 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
         }
         general.insert(region.clone(), material.material(region, t_ref)?);
     }
+    let bonds = bonds_of(&req.bonds)?;
     let thermal = existing_run(
         "thermal_run_id",
         "rumi-thermal",
@@ -1571,17 +1583,26 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
     let run = if mesher == Some(Mesher::Inhouse) {
         let mesh_dir = runs_root.join(thermal.manifest.upstream[0].as_str());
         let mesh = rumi_mesh_inhouse::open_mesh(&mesh_dir).map_err(|e| core_error(&e))?;
-        rumi_structural::run_static_on_mesh_general(
+        rumi_structural::run_static_on_mesh_bonded(
             &mesh,
             &thermal.id,
             &input,
             &options,
             &general,
+            &bonds,
             runs_root,
         )
     } else {
-        // With no general material this is `run_static_opts`: they are a run input only when given.
-        rumi_structural::run_static_general(&thermal.id, &input, &options, &general, runs_root)
+        // With no general material and no bond this is `run_static_opts`: they are run inputs only when
+        // given.
+        rumi_structural::run_static_bonded(
+            &thermal.id,
+            &input,
+            &options,
+            &general,
+            &bonds,
+            runs_root,
+        )
     }
     .map_err(|e| core_error(&e))?;
     let run_id = run.as_str().to_string();
@@ -1589,6 +1610,97 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
         result: json!({ "run_id": run_id }),
         run_id,
     })
+}
+
+// Row interface-layers (ADR-0067): the `joints` of `thermal_steady` and the `bonds` of `structural_static`.
+
+/// A thin conducting joint between two regions: the heat flux across it is `h (T_b - T_a)`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct JointDto {
+    /// The two regions `[a, b]` whose shared interface the joint is (STEP product names, as `conductivity_w_per_m_k` names them). The run gives region b its own nodes there; their ids follow the mesh's own in `nodal.json` and `export.json`, and `interfaces.json` lists them.
+    between: [String; 2],
+    /// The joint's conductance, in W/(m²·K), > 0: a thin layer of conductivity k and thickness t is k / t.
+    h_w_per_m2_k: f64,
+}
+
+/// A thin elastic bond between two regions, with its stiffnesses per unit area, thickness and expansion.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct BondDto {
+    /// The two regions `[a, b]` whose shared interface the bond is (region names, as `materials` names them); the jump is b's displacement minus a's.
+    between: [String; 2],
+    /// The traction along the interface's normal per metre of opening, in Pa/m, > 0. For a layer of modulus E and thickness t, E / t; for a bonded elastomer disc, the apparent modulus over t (the crate `rumi-fem`'s `apparent_modulus`).
+    k_n_pa_per_m: f64,
+    /// The traction across the normal per metre of sliding, in Pa/m, >= 0: the layer's shear modulus over its thickness.
+    k_s_pa_per_m: f64,
+    /// The layer's thickness, in mm, >= 0: it grows by `alpha_per_k * thickness_mm * dT` across itself, dT the mean of its two sides' temperatures minus `t_ref_k`.
+    thickness_mm: f64,
+    /// The layer's coefficient of expansion, in 1/K.
+    alpha_per_k: f64,
+}
+
+/// The joints a request gives, their values checked before anything is looked up or meshed: an `h` not
+/// positive and finite, or a joint between a region and itself, is `invalid_request`. Whether each names a
+/// region is the core's to say.
+fn joints_of(joints: &[JointDto]) -> Result<Vec<rumi_thermal::Joint>, ToolError> {
+    joints
+        .iter()
+        .enumerate()
+        .map(|(i, j)| {
+            let [a, b] = &j.between;
+            if a == b {
+                return Err(err(
+                    "invalid_request",
+                    format!("joints[{i}]: between {a} and {b}: both are {a}"),
+                ));
+            }
+            let h = j.h_w_per_m2_k;
+            if !(h.is_finite() && h > 0.0) {
+                return Err(err(
+                    "invalid_request",
+                    format!("joints[{i}] {a}|{b}: h_w_per_m2_k must be > 0 and finite, got {h}"),
+                ));
+            }
+            Ok(rumi_thermal::Joint {
+                between: j.between.clone(),
+                h: HeatTransferCoeff::new(h),
+            })
+        })
+        .collect()
+}
+
+/// The bonds a request gives, their values checked (`rumi_structural::BondLayer::check`) before any run is
+/// looked up: a layer that is not one, or a bond between a region and itself, is `invalid_request`.
+fn bonds_of(bonds: &[BondDto]) -> Result<Vec<rumi_structural::Bond>, ToolError> {
+    bonds
+        .iter()
+        .enumerate()
+        .map(|(i, b)| {
+            let [ra, rb] = &b.between;
+            if ra == rb {
+                return Err(err(
+                    "invalid_request",
+                    format!("bonds[{i}]: between {ra} and {rb}: both are {ra}"),
+                ));
+            }
+            let layer = rumi_structural::BondLayer {
+                k_n: StiffnessPerArea::new(b.k_n_pa_per_m),
+                k_s: StiffnessPerArea::new(b.k_s_pa_per_m),
+                thickness: Length::new(b.thickness_mm),
+                alpha: Cte::new(b.alpha_per_k),
+            };
+            layer
+                .check()
+                .map_err(|e| err("invalid_request", format!("bonds[{i}] {ra}|{rb}: {e}")))?;
+            Ok(rumi_structural::Bond {
+                between: b.between.clone(),
+                layer,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

@@ -10,6 +10,8 @@ use rumi_core::{
     Acceleration, BodyForce, Density, Error, Force, Length, Point3, Stress, Temperature,
 };
 pub use rumi_fem::ElasticMaterial;
+// Row `interface-layers` (ADR-0067).
+pub use rumi_fem::{BondLayer, Compressibility, apparent_modulus};
 pub use rumi_fem::{
     EngineeringConstants, Expansion, ExpansionCurve, GeneralMaterial, MaterialFrame,
 };
@@ -480,6 +482,7 @@ pub fn run_static_on_mesh_opts(
         input,
         options,
         &BTreeMap::new(),
+        &[],
         runs_root,
     )
 }
@@ -511,7 +514,7 @@ pub fn run_static_general(
     let mesh_run = mesh_run_of(&open_thermal(runs_root, thermal_run)?)?;
     let mesh = rumi_mesh_gmsh::open_mesh(&runs_root.join(mesh_run.as_str()))
         .map_err(|e| failed("mesh run", e.to_string()))?;
-    static_run(&mesh, thermal_run, input, options, general, runs_root)
+    static_run(&mesh, thermal_run, input, options, general, &[], runs_root)
 }
 
 /// [`run_static_general`] on a mesh the caller has opened by its mesher, as [`run_static_on_mesh`] is to
@@ -524,7 +527,146 @@ pub fn run_static_on_mesh_general(
     general: &BTreeMap<String, GeneralMaterial>,
     runs_root: &Path,
 ) -> Result<RunId, Error> {
-    static_run(mesh, thermal_run, input, options, general, runs_root)
+    static_run(mesh, thermal_run, input, options, general, &[], runs_root)
+}
+
+/// A bond between two regions of a bonded mesh (roadmap row `interface-layers`, ADR-0067): the layer
+/// `layer` across their interface, its normal from `between[0]` (side a) to `between[1]` (side b).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bond {
+    /// The two regions, a then b: b's side of the interface gets the new node ids.
+    pub between: [String; 2],
+    /// The layer's stiffness per area, thickness and expansion (`BondLayer::disc` gives a bonded disc's).
+    pub layer: BondLayer,
+}
+
+/// [`run_static_general`] with bonds (roadmap row `interface-layers`, ADR-0067). The mesh is split first
+/// along the thermal run's joints, in its order (its `interfaces.json`; each joint must be a bond's
+/// `between`, same order of regions, or the run is refused as `bond` naming it, since a temperature that
+/// jumps across an interface held bonded has no one value at the shared node), then along the other bonds
+/// in request order (`rumi_mesh::split_interfaces`), and solved with each bond's layer
+/// (`rumi_fem::solve_elastic_bonded`). A copy the thermal run did not make takes the temperature of the node
+/// it copies. Every file is written on the split mesh, as the thermal run's are: original ids first, the
+/// copies after; `interfaces.json` lists each split (`rumi_mesh::SplitRecord`) with its `bond`. `bonds` is
+/// the run input `bonds` only when not empty, so with none, on a thermal run without joints, this is
+/// [`run_static_general`]'s run, id and files. A thermal run with joints and no bond there is refused, by
+/// every structural run.
+///
+/// Refused as `bond` before the run starts: a `k_n` not positive and finite, a `k_s`, thickness not
+/// zero or positive and finite, an `alpha` not finite, an interface that cannot be split (unknown region,
+/// regions that do not touch, a third region on its rim, a pair listed twice), or a split that does not
+/// give the thermal run's node ids.
+pub fn run_static_bonded(
+    thermal_run: &RunId,
+    input: &StaticInput,
+    options: &StaticOptions,
+    general: &BTreeMap<String, GeneralMaterial>,
+    bonds: &[Bond],
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    let mesh_run = mesh_run_of(&open_thermal(runs_root, thermal_run)?)?;
+    let mesh = rumi_mesh_gmsh::open_mesh(&runs_root.join(mesh_run.as_str()))
+        .map_err(|e| failed("mesh run", e.to_string()))?;
+    static_run(
+        &mesh,
+        thermal_run,
+        input,
+        options,
+        general,
+        bonds,
+        runs_root,
+    )
+}
+
+/// [`run_static_bonded`] on a mesh the caller has opened by its mesher, as [`run_static_on_mesh`] is to
+/// [`run_static_with`].
+pub fn run_static_on_mesh_bonded(
+    mesh: &VolumeMesh,
+    thermal_run: &RunId,
+    input: &StaticInput,
+    options: &StaticOptions,
+    general: &BTreeMap<String, GeneralMaterial>,
+    bonds: &[Bond],
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    static_run(mesh, thermal_run, input, options, general, bonds, runs_root)
+}
+
+/// A bond as its run input and `interfaces.json` give it.
+fn bond_json(bond: &Bond) -> Value {
+    let l = &bond.layer;
+    json!({
+        "between": bond.between,
+        "k_n_Pa_m": l.k_n.value(),
+        "k_s_Pa_m": l.k_s.value(),
+        "thickness_mm": l.thickness.value(),
+        "alpha_1_K": l.alpha.value(),
+    })
+}
+
+/// The thermal run's joints, from its `interfaces.json`; none when it has no such file.
+fn thermal_joints(thermal: &Run) -> Result<Vec<rumi_mesh::SplitRecord>, Error> {
+    let path = thermal.dir.join("interfaces.json");
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    serde_json::from_slice(&std::fs::read(&path)?)
+        .map_err(|e| failed("thermal interfaces.json", e.to_string()))
+}
+
+/// The mesh split for `bonds` after the thermal run's `joints` ([`run_static_bonded`]): the split mesh, its
+/// interfaces in split order, and the index into `bonds` of each interface's layer.
+fn split_for_bonds(
+    mesh: &VolumeMesh,
+    joints: &[rumi_mesh::SplitRecord],
+    bonds: &[Bond],
+) -> Result<(VolumeMesh, Vec<rumi_mesh::Interface>, Vec<usize>), Error> {
+    for b in bonds {
+        let [a, bb] = &b.between;
+        b.layer.check().map_err(|e| {
+            let why = match e {
+                rumi_fem::Error::Material { detail } => detail,
+                e => e.to_string(),
+            };
+            failed("bond", format!("bond {a}|{bb}: {why}"))
+        })?;
+    }
+    let mut order = Vec::with_capacity(bonds.len());
+    for j in joints {
+        let Some(b) = bonds
+            .iter()
+            .position(|b| b.between == [j.a.clone(), j.b.clone()])
+        else {
+            let detail = format!(
+                "the thermal run has a joint between {} and {}; name a bond between them, in that order (a temperature that jumps across a bonded interface has no one value at the shared node)",
+                j.a, j.b
+            );
+            return Err(failed("bond", detail));
+        };
+        order.push(b);
+    }
+    let rest: Vec<usize> = (0..bonds.len()).filter(|b| !order.contains(b)).collect();
+    order.extend(rest);
+    let pairs: Vec<[&str; 2]> = order
+        .iter()
+        .map(|&b| [bonds[b].between[0].as_str(), bonds[b].between[1].as_str()])
+        .collect();
+    let (split, interfaces) =
+        rumi_mesh::split_interfaces(mesh, &pairs).map_err(|e| failed("bond", e.to_string()))?;
+    let records = rumi_mesh::split_records(mesh.nodes.len(), &interfaces);
+    if let Some((got, want)) = records.iter().zip(joints).find(|(got, want)| got != want) {
+        let detail = format!(
+            "splitting {}|{} gives copies from node {} ({} of them), the thermal run's from {} ({}): is this the thermal run's mesh?",
+            got.a,
+            got.b,
+            got.first,
+            got.copied.len(),
+            want.first,
+            want.copied.len()
+        );
+        return Err(failed("bond", detail));
+    }
+    Ok((split, interfaces, order))
 }
 
 /// A 3 × 3 tensor's values, for a run input.
@@ -611,6 +753,7 @@ fn static_run(
     input: &StaticInput,
     options: &StaticOptions,
     general: &BTreeMap<String, GeneralMaterial>,
+    bonds: &[Bond],
     runs_root: &Path,
 ) -> Result<RunId, Error> {
     let &StaticOptions {
@@ -630,6 +773,26 @@ fn static_run(
 
     let thermal = open_thermal(runs_root, thermal_run)?;
     let mesh_run = mesh_run_of(&thermal)?;
+
+    // Bonds and the thermal run's joints (ADR-0067): the mesh split as the thermal run split it, then
+    // along the other bonds; everything below on the split mesh. With neither, the mesh as given: the run
+    // as before, to the bit.
+    let joints = thermal_joints(&thermal)?;
+    let original_nodes = mesh.nodes.len();
+    let split_mesh;
+    let (mut interfaces, mut layer_of) = (Vec::new(), Vec::new());
+    let mut bonds_bytes = Vec::new();
+    let mesh = if joints.is_empty() && bonds.is_empty() {
+        mesh
+    } else {
+        let (split, split_interfaces, order) = split_for_bonds(mesh, &joints, bonds)?;
+        split_mesh = split;
+        interfaces = split_interfaces;
+        layer_of = order;
+        let listed: Vec<Value> = bonds.iter().map(bond_json).collect();
+        bonds_bytes = serde_json::to_vec(&listed).map_err(json_err)?;
+        &split_mesh
+    };
 
     // With no general material this is the isotropic run, to the bit; with one, every region goes
     // through the general functions (ADR-0065).
@@ -721,6 +884,10 @@ fn static_run(
             .as_deref()
             .map(|bytes| ("general_material", bytes)),
     );
+    // And so for the bonds (row `interface-layers`), in request order: a run without them keeps its id.
+    if !bonds.is_empty() {
+        inputs.push(("bonds", &bonds_bytes));
+    }
     let run = Run::start(
         runs_root,
         "rumi-structural",
@@ -751,6 +918,31 @@ fn static_run(
                 *slot = Some(Temperature::new(t));
             }
         }
+        // On a split mesh (ADR-0067): the thermal run's nodes are the first ones, a copy it did not make
+        // takes the temperature of the node it copies, and a node it has beyond the mesh is an error.
+        let records = rumi_mesh::split_records(original_nodes, &interfaces);
+        if !records.is_empty() {
+            if let Some(n) = nodal_t
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|n| n["id"].as_u64())
+                .find(|&id| id as usize >= mesh.nodes.len())
+            {
+                let detail = format!(
+                    "node {n} is beyond the split mesh's {} nodes",
+                    mesh.nodes.len()
+                );
+                return Err(failed("thermal nodal.json", detail));
+            }
+            for record in &records[joints.len()..] {
+                for (i, &c) in record.copied.iter().enumerate() {
+                    if temperature[record.first + i].is_none() {
+                        temperature[record.first + i] = temperature[c];
+                    }
+                }
+            }
+        }
         let temperature: Vec<Temperature> = temperature
             .into_iter()
             .enumerate()
@@ -768,12 +960,26 @@ fn static_run(
             nodal_force: &pushed,
             tet_body_force: &weight,
         };
+        let fem_bonds: Vec<rumi_fem::Bond> = interfaces
+            .iter()
+            .zip(&layer_of)
+            .map(|(pairs, &b)| rumi_fem::Bond {
+                pairs,
+                layer: bonds[b].layer,
+            })
+            .collect();
         let u = match &tet_material {
-            TetMaterials::Isotropic(m) => {
+            TetMaterials::Isotropic(m) if fem_bonds.is_empty() => {
                 rumi_fem::solve_elastic_with(mesh, m, &loads, &extra, &fixed)
             }
-            TetMaterials::General(m) => {
+            TetMaterials::General(m) if fem_bonds.is_empty() => {
                 rumi_fem::solve_elastic_general(mesh, m, &loads, &extra, &fixed)
+            }
+            TetMaterials::Isotropic(m) => {
+                rumi_fem::solve_elastic_bonded(mesh, m, &loads, &extra, &fem_bonds, &fixed)
+            }
+            TetMaterials::General(m) => {
+                rumi_fem::solve_elastic_general_bonded(mesh, m, &loads, &extra, &fem_bonds, &fixed)
             }
         }
         .map_err(|e| failed("elastic solve", e.to_string()))?;
@@ -812,9 +1018,17 @@ fn static_run(
             Vec::new()
         } else {
             let reaction = match &tet_material {
-                TetMaterials::Isotropic(m) => rumi_fem::reactions_with(mesh, m, &loads, &extra, &u),
-                TetMaterials::General(m) => {
+                TetMaterials::Isotropic(m) if fem_bonds.is_empty() => {
+                    rumi_fem::reactions_with(mesh, m, &loads, &extra, &u)
+                }
+                TetMaterials::General(m) if fem_bonds.is_empty() => {
                     rumi_fem::reactions_general(mesh, m, &loads, &extra, &u)
+                }
+                TetMaterials::Isotropic(m) => {
+                    rumi_fem::reactions_bonded(mesh, m, &loads, &extra, &fem_bonds, &u)
+                }
+                TetMaterials::General(m) => {
+                    rumi_fem::reactions_general_bonded(mesh, m, &loads, &extra, &fem_bonds, &u)
                 }
             }
             .map_err(|e| failed("reactions", e.to_string()))?;
@@ -847,7 +1061,21 @@ fn static_run(
             })
             .collect();
 
+        // `interfaces.json` (ADR-0067), only on a split mesh: each split's regions and copies, and its
+        // bond's constants.
+        let interfaces_json = (!records.is_empty())
+            .then(|| -> Result<Value, Error> {
+                let mut listed = Vec::with_capacity(records.len());
+                for (record, &b) in records.iter().zip(&layer_of) {
+                    let mut value = serde_json::to_value(record).map_err(json_err)?;
+                    value["bond"] = bond_json(&bonds[b]);
+                    listed.push(value);
+                }
+                Ok(Value::from(listed))
+            })
+            .transpose()?;
         let files = [
+            ("interfaces.json", interfaces_json),
             ("nodal.json", Some(Value::from(nodal))),
             ("fields.json", Some(Value::from(fields))),
             ("stress.json", Some(Value::from(stress))),

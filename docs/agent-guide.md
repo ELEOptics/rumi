@@ -40,8 +40,8 @@ reads the request from stdin.
 | -- | -- | -- |
 | `mesh` | `step_path` or `parts` (parts built from parameters, `mesher: inhouse` only: `kind` `mirror_blank`, `lens`, `barrel`, `spacer` or `retainer`, a `name`, and the fields `rumi tools` lists; faces are `opt:<n>` and `<name>:<face>`, Tet4 or Tet10), `size_mm`, `order` (`linear` default, or `quadratic`), optional `boolean_tolerance_mm` (default 0.001, the import boolean tolerance), optional `mesher` (`gmsh` default, or `inhouse`: one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`; `thermal_steady` takes it too, and the thermal run's upstream is the in-house mesh run) | the run id |
 | `inspect` | `mesh_run_id`, `worst` (default 10) | the run id, then the report |
-| `thermal_steady` | `mesh` (the object above), `fixed`, `fixed_faces`, `convection`, `flux`, `power`, `conductivity_w_per_m_k`, `conductivity_tensors`, `heat_generation_w_per_m3`, `heat_source`, `export` | the run id |
-| `structural_static` | `thermal_run_id`, `t_ref_k`, `materials`, `general_materials`, `rollers`, `mounts`, `body_force_n_per_m3`, `pressure`, `gravity`, `nodal_stress`, `export` | the run id |
+| `thermal_steady` | `mesh` (the object above), `fixed`, `fixed_faces`, `convection`, `flux`, `power`, `conductivity_w_per_m_k`, `conductivity_tensors`, `heat_generation_w_per_m3`, `heat_source`, `export`, `joints` | the run id |
+| `structural_static` | `thermal_run_id`, `t_ref_k`, `materials`, `general_materials`, `rollers`, `mounts`, `body_force_n_per_m3`, `pressure`, `gravity`, `nodal_stress`, `export`, `bonds` | the run id |
 
 Over MCP the `mesh` and `inspect` results also carry `hit` (true when the run was reused).
 
@@ -82,6 +82,25 @@ names the run it always did.
   table whose temperatures do not increase or that does not hold `t_ref_k`, and a region in both maps are
   `invalid_request`, each naming the region, before anything is looked up. A nodal temperature outside a table
   is `solve_failed`, naming the node and the temperature: extend the table.
+
+Two regions that meet at a thin layer (a bondline, a thermal pad) take a joint and a bond on their shared
+interface (ADR-0067; proposed). A request without them names the run it always did.
+
+- `joints` (`thermal_steady`): `[{"between": [a, b], "h_w_per_m2_k": h}]`, the layer's conductance (its
+  conductivity over its thickness); the heat across it is `h (T_b - T_a)`, so the temperature jumps there.
+- `bonds` (`structural_static`): `[{"between": [a, b], "k_n_pa_per_m", "k_s_pa_per_m", "thickness_mm",
+  "alpha_per_k"}]`: stiffness per area along and across the interface's normal (a layer's modulus over its
+  thickness; for a bonded elastomer disc of radius r and thickness t, `k_n` is E (1 + 2 S²) / t with S = r / (2t)
+  when nearly incompressible, `k_s` is G / t), and the layer's own expansion: it grows by
+  `alpha_per_k * thickness_mm * dT` across itself, dT the mean of its two sides' temperatures minus `t_ref_k`.
+- `a` and `b` are region names; the two regions must share a face of the mesh. The run gives `b` its own nodes on
+  the interface: they follow the mesh's own node ids in `nodal.json` and `export.json`, and `interfaces.json` in
+  the run directory lists them (copy `first + i` sits on node `copied[i]`), with the joint's heat flow.
+- A thermal run with joints needs a bond on each, same `between` in the same order, in every `structural_static`
+  on it; `invalid_request` names the joint otherwise. A bond needs no joint.
+- A value that is not one (`h` or `k_n` not above 0, `k_s` or `thickness_mm` below 0, `a == b`) is
+  `invalid_request` naming `joints[i]` or `bonds[i]`, before anything is looked up; a region the mesh lacks, or
+  two that do not touch, is `invalid_request` after meshing.
 
 ## Long calls
 

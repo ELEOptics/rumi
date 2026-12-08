@@ -30,7 +30,7 @@ pub struct PressureFace {
 /// counter-clockwise seen from outside: on the unit tet, face `[1, 2, 3]` has the normal (1, 1, 1) and
 /// face `[0, 2, 1]` the normal −z. The mesh's orientation invariant (`CONVENTIONS.md`, Meshes: signed
 /// volume > 0) gives the outward side, so no sign is computed here.
-const OUTWARD: [[usize; 3]; 4] = [[1, 2, 3], [2, 0, 3], [0, 1, 3], [0, 2, 1]];
+pub(crate) const OUTWARD: [[usize; 3]; 4] = [[1, 2, 3], [2, 0, 3], [0, 1, 3], [0, 2, 1]];
 
 /// The index in `VolumeMesh::tet_mids` (edges 0-1, 1-2, 2-0, 0-3, 1-3, 2-3) of the edge between the
 /// local corners `a` and `b`.
@@ -51,7 +51,7 @@ fn edge_slot(a: usize, b: usize) -> usize {
 /// the triangle", Int. J. Numer. Methods Eng. 21 (1985) 1129–1148, table of degree 4. All weights are
 /// positive. A Tri6's `N_a (x_ξ × x_η)` has degree 2 on a straight-sided triangle and degree 4 on a curved
 /// one (N quadratic, each tangent linear), so the rule integrates both exactly.
-const POINTS: [[f64; 3]; 6] = [
+pub(crate) const POINTS: [[f64; 3]; 6] = [
     [B1, A1, A1],
     [A1, B1, A1],
     [A1, A1, B1],
@@ -59,7 +59,7 @@ const POINTS: [[f64; 3]; 6] = [
     [A2, B2, A2],
     [A2, A2, B2],
 ];
-const WEIGHTS: [f64; 6] = [W1 / 2.0, W1 / 2.0, W1 / 2.0, W2 / 2.0, W2 / 2.0, W2 / 2.0];
+pub(crate) const WEIGHTS: [f64; 6] = [W1 / 2.0, W1 / 2.0, W1 / 2.0, W2 / 2.0, W2 / 2.0, W2 / 2.0];
 const A1: f64 = 0.445_948_490_915_965;
 const B1: f64 = 0.108_103_018_168_070;
 const W1: f64 = 0.223_381_589_678_011;
@@ -68,7 +68,7 @@ const B2: f64 = 0.816_847_572_980_459;
 const W2: f64 = 0.109_951_743_655_322;
 
 /// The six Tri6 shape functions at area coordinates `l`.
-fn shape6(l: [f64; 3]) -> [f64; 6] {
+pub(crate) fn shape6(l: [f64; 3]) -> [f64; 6] {
     [
         l[0] * (2.0 * l[0] - 1.0),
         l[1] * (2.0 * l[1] - 1.0),
@@ -80,7 +80,7 @@ fn shape6(l: [f64; 3]) -> [f64; 6] {
 }
 
 /// `∂N_a/∂(ξ, η)` at `l`, with `ξ = L1`, `η = L2` and `L0 = 1 − ξ − η`.
-fn shape6_gradients(l: [f64; 3]) -> [[f64; 2]; 6] {
+pub(crate) fn shape6_gradients(l: [f64; 3]) -> [[f64; 2]; 6] {
     let d0 = 4.0 * l[0] - 1.0;
     [
         [-d0, -d0],
@@ -92,7 +92,7 @@ fn shape6_gradients(l: [f64; 3]) -> [[f64; 2]; 6] {
     ]
 }
 
-fn cross(a: Xyz, b: Xyz) -> Xyz {
+pub(crate) fn cross(a: Xyz, b: Xyz) -> Xyz {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],

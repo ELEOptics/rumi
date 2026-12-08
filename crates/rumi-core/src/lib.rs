@@ -165,6 +165,14 @@ pub mod units {
         "1 (dimensionless)"
     );
 
+    quantity!(
+        /// Stiffness per unit area of an interface layer (a bond's normal or shear stiffness: the traction
+        /// in Pa per metre of opening or sliding), stored in Pa/m (ADR-0067). A `StiffnessPerArea` times an
+        /// area in m² is a stiffness in N/m with no factor.
+        StiffnessPerArea,
+        "Pa/m"
+    );
+
     /// mm per m.
     const MM_PER_M: f64 = 1000.0;
     /// 0 °C in K.
@@ -332,6 +340,8 @@ pub use units::{
     HeatGeneration, HeatTransferCoeff, Length, Mass, Param, Point2, Point3, Ratio, SpecificHeat,
     Stress, Temperature, Vector2, Vector3, Volume,
 };
+// Row `interface-layers` (ADR-0067).
+pub use units::StiffnessPerArea;
 
 #[cfg(test)]
 mod tests {
