@@ -1,9 +1,9 @@
 //! Tet4 to Tet10 (backlog E4-10, ADR-0064): one mid-edge node per mesh edge, shared by every tet of the edge.
 //!
 //! A mid-edge node is the edge's straight midpoint, except on the boundary of a curved part: the mid node of an
-//! edge between two faces (its boundary triangles carry two tags) is the point nearest the midpoint of the
-//! curved B-rep edge the two share, and the mid node of an edge inside a curved face is the face's point nearest
-//! the midpoint (`rumi_brep::query::closest_point`).
+//! edge between two faces (its boundary triangles carry two tags, of one part or of two bonded parts) is the point
+//! nearest the midpoint of a curved B-rep edge of those faces that both end nodes lie on, and the mid node of an
+//! edge inside a curved face is the face's point nearest the midpoint (`rumi_brep::query::closest_point`).
 //! A tet whose curved edges make its Jacobian determinant zero or negative at a quadrature point is refused:
 //! nothing is straightened behind the caller's back.
 
@@ -47,11 +47,10 @@ const QUADRATURE_POINTS: [[f64; 4]; 9] = [
     [0.5, 1.0 / 6.0, 1.0 / 6.0, 1.0 / 6.0],
 ];
 
-/// Why a Tet10 of several parts is not made (ADR-0064): the mid-edge node of an edge between faces of two parts
-/// (a capped disc's rim circle on a barrel's seat) would be the straight midpoint even on a curved B-rep edge,
-/// because the shared-curve search only matches a curve two tags of one part share, and the Jacobian check
-/// does not see a node left off the curve.
-pub(crate) const MORE_THAN_ONE: &str = "rumi_mesh_inhouse: a Tet10 mesh of more than one part (a mid-edge node on a curved edge where two parts meet is not put on the edge yet; ADR-0064)";
+/// Why the public calls make no Tet10 of several parts (ADR-0064, "One part only"): the mid-edge rule across parts
+/// is built ([`promote_bonded`]) and tested in this crate, and offering it is the user's decision, since the tests
+/// that hold this refusal are immutable.
+pub(crate) const MORE_THAN_ONE: &str = "rumi_mesh_inhouse: a Tet10 mesh of more than one part (not offered yet; ADR-0064, \"One part only\")";
 
 type V = [f64; 3];
 
@@ -212,20 +211,18 @@ impl<'a> Geometry<'a> {
             (a[2] + b[2]) / 2.0,
         ];
         let on = COINCIDENT.length().value();
-        // Between two faces: the edge is a piece of a B-rep edge both have. A curved one takes the mid node;
-        // of several (a short edge near a vertex), the nearest. An edge with one tag is never taken for a
-        // piece of a B-rep edge, even with both ends on one: a chord across the corner of a planar face
-        // joins two nodes of its circle, and its mid node belongs inside the face.
+        // Between two faces: the edge is a piece of a B-rep edge of those faces, of one part or, where two bonded
+        // parts meet (a capped disc's rim circle on a barrel's seat), of one of them only: every curved edge of
+        // every tag's faces, in every part, that both end nodes lie on (within `COINCIDENT`) is a candidate, and
+        // of several (a short edge near a vertex) the nearest takes the mid node. An edge with one tag is never
+        // taken for a piece of a B-rep edge, even with both ends on one: a chord across the corner of a planar
+        // face joins two nodes of its circle, and its mid node belongs inside the face.
         if tags.len() >= 2 {
             let mut seen: Vec<(usize, EdgeId)> = Vec::new();
             let mut best: Option<(V, f64)> = None;
             for tag in tags {
                 for &(k, edge) in self.curves.get(tag).into_iter().flatten() {
-                    let shared = tags
-                        .iter()
-                        .filter(|t| self.curves.get(*t).is_some_and(|l| l.contains(&(k, edge))))
-                        .count();
-                    if shared < 2 || seen.contains(&(k, edge)) {
+                    if seen.contains(&(k, edge)) {
                         continue;
                     }
                     seen.push((k, edge));
@@ -326,6 +323,13 @@ pub(crate) fn promote_breps(mesh: &VolumeMesh, parts: &[&Brep]) -> Result<Volume
             what: MORE_THAN_ONE,
         });
     }
+    promote_bonded(mesh, parts)
+}
+
+/// [`promote_breps`] for any number of B-reps: the Tet10 of a bonded mesh of several parts (ADR-0064). An edge where
+/// two parts meet carries a tag of each, and its mid-edge node goes on the curved B-rep edge of either part that
+/// both its end nodes lie on. Not offered by the public calls yet ([`MORE_THAN_ONE`]).
+pub(crate) fn promote_bonded(mesh: &VolumeMesh, parts: &[&Brep]) -> Result<VolumeMesh, Error> {
     if !mesh.tet_mids.is_empty() || !mesh.boundary_mids.is_empty() {
         return Err(failed("the mesh has mid-edge nodes already".into()));
     }
@@ -487,6 +491,251 @@ mod tests {
             dist(got, on(-0.045)) <= crate::tolerances::ON_SURFACE_MM,
             "{got:?}"
         );
+    }
+
+    use rumi_parts::{
+        Barrel, BoreStep, CapFace, CappedDisc, Frame, PartSpec, Profile, Ring, axis_frame,
+    };
+    use rumi_validate::{BrepChecks, Check, Validate};
+
+    fn at_z(z: f64) -> Frame {
+        Frame {
+            origin: p(0.0, 0.0, z),
+            ..axis_frame()
+        }
+    }
+
+    fn mm(v: f64) -> Length {
+        Length::new(v)
+    }
+
+    fn sag(r: f64, a: f64) -> f64 {
+        r - (r * r - a * a).sqrt()
+    }
+
+    /// A face's distance from its closed form, in mm, for a point `x`.
+    type Off = Box<dyn Fn(V) -> f64>;
+
+    fn sphere(centre_z: f64, r: f64) -> Off {
+        Box::new(move |x: V| (dist(x, [0.0, 0.0, centre_z]) - r).abs())
+    }
+
+    fn cylinder(r: f64) -> Off {
+        Box::new(move |x: V| (x[0].hypot(x[1]) - r).abs())
+    }
+
+    fn plane(z: f64) -> Off {
+        Box::new(move |x: V| (x[2] - z).abs())
+    }
+
+    /// The triplet's lens 1 (`fixtures/step/triplet.py`, `LENSES[0]`) on the seat of the barrel's first cell, as
+    /// `tests/bonded.rs` has them, and every face's closed form by tag.
+    fn lens_on_seat() -> (Vec<PartSpec>, Vec<(&'static str, Off)>) {
+        let (zb, zt, rim, rf, af, rb) = (-0.091, 4.279, 12.43, 60.0, 11.0, 40.0);
+        let (z0, ceil, seat) = (-1.914, 6.0, zb + sag(rf, af));
+        let (hole, bore) = ((af + rim) / 2.0, rim + 0.5);
+        let lens = CappedDisc {
+            name: "lens1".into(),
+            frame: at_z(zb),
+            radius: mm(rim),
+            thickness: mm(zt - zb),
+            front: CapFace {
+                profile: Profile::Sphere { radius: mm(rf) },
+                cap_radius: Some(mm(af)),
+            },
+            back: CapFace {
+                profile: Profile::Sphere { radius: mm(-rb) },
+                cap_radius: None,
+            },
+            front_tag: Some("opt:0".into()),
+            back_tag: Some("opt:1".into()),
+        };
+        let barrel = Barrel {
+            name: "barrel".into(),
+            frame: at_z(z0),
+            outer_radius: mm(14.5),
+            bore: vec![
+                BoreStep {
+                    radius: mm(hole),
+                    length: mm(seat - z0),
+                },
+                BoreStep {
+                    radius: mm(bore),
+                    length: mm(ceil - seat),
+                },
+            ],
+        };
+        let faces: Vec<(&'static str, Off)> = vec![
+            ("opt:0", sphere(zb + rf, rf)),
+            ("opt:1", sphere(zt - rb, rb)),
+            ("lens1:rim", cylinder(rim)),
+            ("lens1:seat0", plane(seat)),
+            ("barrel:outer", cylinder(14.5)),
+            ("barrel:end0", plane(z0)),
+            ("barrel:end1", plane(ceil)),
+            ("barrel:bore0", cylinder(hole)),
+            ("barrel:bore1", cylinder(bore)),
+            ("barrel:seat0", plane(seat)),
+        ];
+        (
+            vec![PartSpec::CappedDisc(lens), PartSpec::Barrel(barrel)],
+            faces,
+        )
+    }
+
+    /// A retainer of radii 9 and 12 mm, 2.5 mm long, on the end of a spacer of the same section, and every exposed
+    /// face's closed form by tag.
+    fn retainer_on_spacer() -> (Vec<PartSpec>, Vec<(&'static str, Off)>) {
+        let ring = |name: &str, z: f64| Ring {
+            name: name.into(),
+            frame: at_z(z),
+            inner_radius: mm(9.0),
+            outer_radius: mm(12.0),
+            length: mm(2.5),
+        };
+        let faces: Vec<(&'static str, Off)> = vec![
+            ("spacer:inner", cylinder(9.0)),
+            ("spacer:outer", cylinder(12.0)),
+            ("spacer:end0", plane(0.0)),
+            ("retainer:inner", cylinder(9.0)),
+            ("retainer:outer", cylinder(12.0)),
+            ("retainer:end1", plane(5.0)),
+        ];
+        (
+            vec![
+                PartSpec::Spacer(ring("spacer", 0.0)),
+                PartSpec::Retainer(ring("retainer", 2.5)),
+            ],
+            faces,
+        )
+    }
+
+    /// Given the triplet's lens 1 on its barrel seat, and a retainer on a spacer, each meshed bonded at 1 mm
+    /// (`crate::mesh_parts`); when the Tet4 mesh is promoted with both parts ([`promote_bonded`]); then every mesh
+    /// checker passes (the Jacobian check of `promote` passed first), every mid-edge node of a boundary triangle is
+    /// on the closed form of its tag's face within `ON_SURFACE_MM` (a node on an edge where two parts meet is on
+    /// both parts' faces: the rim circle of the lens on the barrel's seat plane and the lens's rim cylinder, the
+    /// barrel's hole circle on its bore and the lens's seat), and every mid-edge node is equidistant from its
+    /// edge's corners within `MID_EQUIDISTANT_MM`. Some edges carry tags of both parts and their mid nodes left
+    /// the straight midpoint (the rule across parts is exercised).
+    /// oracle: closed forms `|x - c| = R` of a sphere, `x^2 + y^2 = r^2` of a cylinder about `z`, `z = c` of a
+    /// plane; property `rumi-validate` checkers
+    #[test]
+    fn bonded_parts_promote_with_their_mid_edge_nodes_on_both_parts_faces() {
+        use crate::tolerances::{MID_EQUIDISTANT_MM, MID_ON_CURVE_EQUIDISTANT_MM, ON_SURFACE_MM};
+        for (name, (specs, faces)) in [
+            ("lens 1 on the barrel's seat", lens_on_seat()),
+            ("retainer on spacer", retainer_on_spacer()),
+        ] {
+            let parts: Vec<Part> = specs
+                .iter()
+                .map(|s| s.build(BrepChecks).expect("the part builds"))
+                .collect();
+            let linear = crate::mesh_parts(&parts, mm(1.0)).expect("the parts mesh bonded");
+            let breps: Vec<&Brep> = parts.iter().map(|p| &p.brep).collect();
+            let m = promote_bonded(&linear, &breps).expect("the bonded mesh promotes");
+            let report = m.validate();
+            assert!(report.is_pass(), "{name}: {report}");
+            for check in Check::ALL {
+                assert!(report.ran().contains(&check), "{name}: {check} did not run");
+            }
+            assert_eq!(m.tets, linear.tets);
+            assert_eq!(m.boundary, linear.boundary);
+            let tags: BTreeSet<&str> = m.boundary.keys().map(String::as_str).collect();
+            assert_eq!(
+                tags,
+                faces.iter().map(|f| f.0).collect::<BTreeSet<_>>(),
+                "{name}: boundary tags"
+            );
+
+            let mut worst = 0.0_f64;
+            for (tag, off) in &faces {
+                for id in m.boundary_mids[*tag].iter().flatten() {
+                    let d = off(xyz(m.nodes[*id]));
+                    worst = worst.max(d);
+                    assert!(
+                        d <= ON_SURFACE_MM,
+                        "{name} {tag}: mid-edge node {id} is {d} mm off"
+                    );
+                }
+            }
+            let mut on_tags: BTreeMap<(usize, usize), BTreeSet<&str>> = BTreeMap::new();
+            for (tag, tris) in &m.boundary {
+                for t in tris {
+                    for [a, b] in TRI_EDGES {
+                        on_tags.entry(key(t[a], t[b])).or_default().insert(tag);
+                    }
+                }
+            }
+            // A node on a curve (an edge with two tags) is placed by distance on a flat minimum
+            // (`MID_ON_CURVE_EQUIDISTANT_MM`); every other one is a midpoint or a face's nearest point.
+            let (mut uneven, mut uneven_curve) = (0.0_f64, 0.0_f64);
+            for (t, mids) in m.tets.iter().zip(&m.tet_mids) {
+                for (k, [a, b]) in TET_EDGES.into_iter().enumerate() {
+                    let x = xyz(m.nodes[mids[k]]);
+                    let d = (dist(x, xyz(m.nodes[t[a]])) - dist(x, xyz(m.nodes[t[b]]))).abs();
+                    let on_curve = on_tags.get(&key(t[a], t[b])).is_some_and(|s| s.len() >= 2);
+                    let bound = if on_curve {
+                        uneven_curve = uneven_curve.max(d);
+                        MID_ON_CURVE_EQUIDISTANT_MM
+                    } else {
+                        uneven = uneven.max(d);
+                        MID_EQUIDISTANT_MM
+                    };
+                    assert!(
+                        d <= bound,
+                        "{name}: mid-edge node {} of edge {:?} on {:?} is {d} mm nearer one corner",
+                        mids[k],
+                        (t[a], t[b]),
+                        on_tags.get(&key(t[a], t[b]))
+                    );
+                }
+            }
+
+            // The edges where the two parts meet: boundary edges with a tag of each part.
+            let owner: BTreeMap<&str, usize> = parts
+                .iter()
+                .enumerate()
+                .flat_map(|(k, p)| p.tags().into_iter().map(move |t| (t, k)))
+                .collect();
+            let mut edge_parts: BTreeMap<(usize, usize), BTreeSet<usize>> = BTreeMap::new();
+            let mut edge_mid: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+            for (tag, tris) in &m.boundary {
+                for (t, mids) in tris.iter().zip(&m.boundary_mids[tag]) {
+                    for (k, [a, b]) in TRI_EDGES.into_iter().enumerate() {
+                        edge_parts
+                            .entry(key(t[a], t[b]))
+                            .or_default()
+                            .insert(owner[tag.as_str()]);
+                        edge_mid.insert(key(t[a], t[b]), mids[k]);
+                    }
+                }
+            }
+            let across: Vec<(usize, usize)> = edge_parts
+                .iter()
+                .filter(|(_, p)| p.len() == 2)
+                .map(|(e, _)| *e)
+                .collect();
+            let moved = across
+                .iter()
+                .filter(|e| {
+                    let (a, b) = (xyz(m.nodes[e.0]), xyz(m.nodes[e.1]));
+                    let straight = [0, 1, 2].map(|i| (a[i] + b[i]) / 2.0);
+                    xyz(m.nodes[edge_mid[*e]]) != straight
+                })
+                .count();
+            assert!(
+                moved > 0,
+                "{name}: no edge across the parts left its midpoint"
+            );
+            println!(
+                "{name} Tet10 1 mm: {} corner nodes, {} nodes, {} edges across the parts ({moved} off their midpoint), \
+                 worst {worst:e} mm off a face, worst {uneven:e} mm uneven ({uneven_curve:e} on a curve)",
+                linear.nodes.len(),
+                m.nodes.len(),
+                across.len()
+            );
+        }
     }
 
     /// Given a Tet10 mesh, or a Tet4 mesh with a boundary tag no part has; when promoted; then `Failed` `tet10`.

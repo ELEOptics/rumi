@@ -395,8 +395,8 @@ pub fn mesh_solids_with_faces(
 /// One solid only, as [`promote`] takes one part (ADR-0064).
 ///
 /// # Errors
-/// [`faces::match_faces`]'; `Error::NotImplemented` for more than one solid (a mid-edge node where two solids meet
-/// on a curved edge is not put on the edge yet); [`promote`]'s `"tet10"`.
+/// [`faces::match_faces`]'; `Error::NotImplemented` for more than one solid (not offered yet, as for parts:
+/// ADR-0064, "One part only"); [`promote`]'s `"tet10"`.
 pub fn promote_solids(
     mesh: &VolumeMesh,
     model: &StepModel,

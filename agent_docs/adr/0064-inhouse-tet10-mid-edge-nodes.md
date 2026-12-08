@@ -55,20 +55,30 @@ or the generated `brep:<i>`) and running the same rules; more than one solid is 
 Over MCP, `order: quadratic` with `mesher: inhouse` stays refused for a `step_path` (`not_implemented`, held by
 an existing test) and works for `parts` of one part (spec E4-18).
 
-**One part only.** `promote` and `mesh_parts_run` with `Order::Quadratic` refuse more than one part as
-`Error::NotImplemented` (`not_implemented` over MCP). An edge between faces of two parts (a capped disc's rim
-circle on a barrel's seat) carries tags of both, and the shared-curve search matches only a curve that two tags
-of one part share, so its mid-edge node would be the straight midpoint on a curved B-rep edge; the Jacobian
-check does not see a node left off the curve. No test meshed several parts as Tet10, and several generated
-parts bonded as one mesh had not been run: a spacer with a retainer on its end, both rings of 9 to 12 mm, fails
-the overlay at 1 mm as Tet4 (`mesh-inhouse overlay`: an overlaid triangle of 1.17 degrees on
-`spacer:end1`/`retainer:end0`, measured 2026-12-07).
+**One part only, as offered.** `promote`, `promote_solids` and `mesh_parts_run` with `Order::Quadratic` refuse more
+than one part or solid as `Error::NotImplemented` (`not_implemented` over MCP). An edge between faces of two parts (a
+capped disc's rim circle on a barrel's seat) carries tags of both. The rule first matched only a curve that two tags
+of one part share, so such a mid-edge node was the straight midpoint on a curved B-rep edge, which the Jacobian check
+does not see.
 
-What remains for several parts: in the two-tag branch of `Geometry::mid`, drop the requirement that the curve
-be shared by two tags of one part and keep only "both end nodes on the curve within `COINCIDENT`", searching
-the curved edges of every tag's faces in every part; then a Tet10 test of a capped disc on a barrel's seat
-(mid-edge nodes of the rim circle on the circle, equidistant from their corners, `det J` positive), after a
-Tet4 test that bonds generated parts at all (the overlay failure above comes first).
+The rule across parts is built (row `own-meshers`, follow-up of 2026-12-08): in the two-tag branch of
+`Geometry::mid` every curved edge of every tag's faces, in every part, that both end nodes lie on within `COINCIDENT`
+is a candidate, the nearest to the midpoint taking the node. `tet10::promote_bonded` (crate-private) promotes a bonded
+mesh of several parts with it; its test (`src/tet10.rs`,
+`bonded_parts_promote_with_their_mid_edge_nodes_on_both_parts_faces`) promotes the triplet's lens 1 on its barrel's
+seat and a retainer on a spacer, both bonded at 1 mm, and finds every boundary mid-edge node on the closed form of its
+tags' faces within `ON_SURFACE_MM` (a node where the parts meet on both parts' faces), every mid-edge node equidistant
+from its corners within `MID_EQUIDISTANT_MM`, and `det J` positive at the nine points. The Tet4 bond it starts from was
+the first obstacle: a retainer on a spacer failed the overlay at 1 mm (an overlaid triangle of 1.17 degrees on
+`spacer:end1`/`retainer:end0`, measured 2026-12-07), because each solid's surface mesher samples a shared circle
+its own way; the overlay now gives both faces the union of the two samplings first (`interface::overlay`, step 2).
+
+The public calls still refuse because three immutable tests hold the refusal:
+`crates/rumi-mesh-inhouse/tests/tet10.rs` `a_quadratic_mesh_of_two_parts_is_not_implemented`,
+`crates/rumi-mcp/tests/parts.rs` `a_quadratic_mesh_of_two_parts_is_not_implemented` (both a spacer with a retainer on
+its end) and, for STEP solids, `crates/rumi-mesh-inhouse/tests/tagged_step.rs` `a_tet10_of_two_solids_is_not_implemented`.
+Offering it is the user's decision: drop the guard in `tet10::promote_breps` and in `mesh_parts_run`, and change those
+tests (this ADR and the human's `tests-changed-approved` label).
 
 ## Alternatives
 
@@ -94,5 +104,5 @@ Tet4 test that bonds generated parts at all (the overlay failure above comes fir
 - Tet10 for an imported STEP of one solid is the library call `promote_solids` (row `step-faces`); the `mesh`
   request still refuses it, so lifting that refusal is the user's decision (the test that holds it is immutable).
 - Revisit when a part is refused at a size the caller needs (interior smoothing), when the seam-free reader
-  (row AI) changes which edges a cylinder has, or when an assembly of generated parts needs Tet10 (the
-  several-parts fix above).
+  (row AI) changes which edges a cylinder has, or when the user decides to offer Tet10 of several parts (the
+  refusal and the tests that hold it, above).

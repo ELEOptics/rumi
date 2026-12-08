@@ -47,8 +47,10 @@ One or several solids per model. Several solids become one bonded mesh (below).
   of the curved B-rep edge they share; inside a curved face, the face's nearest point
   (`rumi_brep::query::closest_point`). A tet whose Jacobian determinant is not positive at one of the nine points
   `rumi-fem` integrates a Tet10 at is `Error::Failed { what: "tet10", .. }` naming it: nothing is straightened.
-  One part only: more than one is `Error::NotImplemented` (an edge where two parts meet is not yet put on its
-  curve; ADR-0064 says what remains).
+  An edge where two bonded parts meet carries a tag of each, and its node goes on the curved B-rep edge of either
+  part that both its end nodes lie on (crate-private `promote_bonded`, tested on lens 1 on its barrel seat and a
+  retainer on a spacer). One part only is offered: more than one is `Error::NotImplemented`, a refusal immutable
+  tests hold, so lifting it is the user's decision (ADR-0064, "One part only").
 - `mesh_parts_run(&[PartSpec], max_edge, Order, runs_root) -> Result<(Run, VolumeMesh), rumi_core::Error>`: builds the
   parts (`BrepChecks`; a refused parameter is `Failed { what: "parts", .. }` before the runs root is touched, a part the builder
   refused `Failed { what: "part build", .. }`),
@@ -81,7 +83,7 @@ One or several solids per model. Several solids become one bonded mesh (below).
 - `promote_solids(&VolumeMesh, &StepModel, &[FaceQuery]) -> Result<VolumeMesh, Error>`: `promote` for a Tet4 mesh of a
   STEP's solids made with the same queries: the faces are found on copies of the solids where every face carries its
   mesh tag (the query's, or the generated one written onto it). One solid only: more than one is
-  `Error::NotImplemented`, as for parts (a mid-edge node where two solids meet on a curved edge). The `mesh` tool still refuses `order: quadratic` with
+  `Error::NotImplemented`, as for parts (not offered yet, ADR-0064). The `mesh` tool still refuses `order: quadratic` with
   `mesher: inhouse` and a `step_path` (`not_implemented`); this is the core call for it.
 - `read_run(run_dir) -> Result<VolumeMesh, rumi_core::Error>`: `mesh.vtk` (`rumi_mesh::vtk::read_vtk`) with the
   regions and boundary of `tags.json`, unvalidated (for `inspect`, which validates itself). A missing file is
@@ -123,6 +125,10 @@ Tet4 and Tet10 volume errors.
 `--test bonded -- --nocapture` prints, for a retainer on a spacer and for the triplet's lens 1 on its barrel seat
 (1 mm, from parameters), the nodes, tets, minimum dihedral, the worst tag area against its closed form and the
 bonded area against the overlap's.
+
+`--lib bonded_parts -- --nocapture` prints, for lens 1 on its barrel seat and a retainer on a spacer promoted to
+Tet10 as one bonded mesh (crate-private `promote_bonded`), the edges where the parts meet, how many left their
+midpoint, and the worst distance of a mid-edge node from its faces' closed forms and from equidistance.
 
 `--test parts -- --nocapture` prints, for the fixture mirror's disc and the triplet barrel from parameters, the nodes, tets,
 minimum dihedral and the worst tag area against its closed form; `--test tet10 -- --nocapture` the Tet4 and Tet10
