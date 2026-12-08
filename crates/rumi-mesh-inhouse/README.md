@@ -45,7 +45,7 @@ One or several solids per model. Several solids become one bonded mesh (below).
   a Tet4 mesh of parts. One mid-edge node per edge after the corner nodes, `tet_mids` and `boundary_mids` in VTK
   order (ADR-0024). A mid-edge node is the midpoint, except on the boundary: between two faces of one part, the
   nearest point of a curved B-rep edge they share and both end nodes are on; between faces of two bonded parts, of
-  a curved B-rep edge of any of those faces both end nodes are on; inside a curved face, the face's nearest point
+  a curved B-rep edge of any of those faces both end nodes are on, within `MESH_CHORD` of the midpoint; inside a curved face, the face's nearest point
   (`rumi_brep::query::closest_point`). A tet whose Jacobian determinant is not positive at one of the nine points
   `rumi-fem` integrates a Tet10 at is `Error::Failed { what: "tet10", .. }` naming it: nothing is straightened.
   An edge where two bonded parts meet carries a tag of each, and its node goes on the curved B-rep edge of either

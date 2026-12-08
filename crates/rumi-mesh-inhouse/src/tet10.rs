@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rumi_brep::{Brep, EdgeId, FaceId, query};
 use rumi_core::Error;
-use rumi_core::tolerance::COINCIDENT;
+use rumi_core::tolerance::{COINCIDENT, MESH_CHORD};
 use rumi_core::units::{Length, Param, Point3};
 use rumi_mesh::VolumeMesh;
 use rumi_nurbs::{Analytic, Curve3D};
@@ -213,19 +213,28 @@ impl<'a> Geometry<'a> {
         // curved edge of every tag's faces, in every part, is a candidate. A candidate both end nodes lie on
         // (within `COINCIDENT`) takes the mid node, the nearest of several (a short edge near a vertex). An edge
         // with one tag is never taken for a piece of a B-rep edge, even with both ends on one: a chord across the
-        // corner of a planar face joins two nodes of its circle, and its mid node belongs inside the face.
+        // corner of a planar face joins two nodes of its circle, and its mid node belongs inside the face. Across
+        // parts no shared edge says the curve is the edge's, so a candidate whose nearest point is farther from the
+        // midpoint than `MESH_CHORD` is not taken: the surface mesher holds every boundary chord within it of its
+        // curve, so a piece of a curved edge passes, and a straight edge whose two ends lie on one part's arc (a
+        // D-cut's chord on a mount) keeps its midpoint.
         if tags.len() >= 2 {
             let across = self.parts_of(tags).len() > 1;
             let mut seen: Vec<(usize, EdgeId)> = Vec::new();
             let mut best: Option<(V, f64)> = None;
             for tag in tags {
                 for &(k, edge) in self.curves.get(tag).into_iter().flatten() {
-                    let shared = tags
-                        .iter()
-                        .filter(|t| self.curves.get(*t).is_some_and(|l| l.contains(&(k, edge))))
-                        .count();
-                    if (!across && shared < 2) || seen.contains(&(k, edge)) {
+                    if seen.contains(&(k, edge)) {
                         continue;
+                    }
+                    if !across {
+                        let shared = tags
+                            .iter()
+                            .filter(|t| self.curves.get(*t).is_some_and(|l| l.contains(&(k, edge))))
+                            .count();
+                        if shared < 2 {
+                            continue;
+                        }
                     }
                     seen.push((k, edge));
                     let brep = self.parts[k];
@@ -238,6 +247,9 @@ impl<'a> Geometry<'a> {
                         continue;
                     }
                     let (p, d) = nearest_on_curve(curve, domain, straight)?;
+                    if across && d > MESH_CHORD.length().value() {
+                        continue;
+                    }
                     if best.is_none_or(|(_, bd)| d < bd) {
                         best = Some((p, d));
                     }
@@ -312,7 +324,7 @@ fn det_jacobian(x: &[V; 10], l: [f64; 4]) -> f64 {
 /// (ADR-0024). A mid-edge node is its edge's midpoint, except on the boundary of a curved part (ADR-0064): on an
 /// edge between two faces of one part it is the point nearest the midpoint of a curved B-rep edge they share and
 /// both end nodes are on; between faces of two bonded parts, of a curved B-rep edge of any of those faces both end
-/// nodes are on; inside a curved face, the face's (`rumi_brep::query::closest_point`).
+/// nodes are on, within `MESH_CHORD` of the midpoint; inside a curved face, the face's (`rumi_brep::query::closest_point`).
 ///
 /// # Errors
 /// `Error::Failed` with `what` `"tet10"`:
@@ -496,7 +508,7 @@ mod tests {
     /// A half disc of radius `r` in z = 0 (face `d:front`, its outer loop the arc from `(r, 0, 0)` round to
     /// `(-r, 0, 0)`, then the chord back along the diameter) and the flat face `d:flat` on the plane y = 0 that the
     /// chord bounds: a D-cut's chord between two faces of one part, both its ends on the arc.
-    fn half_disc(r: f64) -> Brep {
+    fn half_disc(r: f64, front_tag: Option<&str>, flat_tag: Option<&str>) -> Brep {
         use rumi_brep::{BrepBuilder, LoopKind, NoChecker, TrimInput};
         use rumi_core::units::{Point2, Vector3};
         use rumi_nurbs::{Curve2D, Surface, circle_arc_2d, circle_arc_3d};
@@ -564,8 +576,8 @@ mod tests {
         let t_flat = b.add_trim(trim(chord, [v0, v1], true, flat2, (q(0.), q(1.))));
         let l_front = b.add_loop(LoopKind::Outer, vec![t_arc, t_chord]);
         let l_flat = b.add_loop(LoopKind::Outer, vec![t_flat]);
-        let f_front = b.add_face(front, false, vec![l_front], Some("d:front".into()));
-        let f_flat = b.add_face(flat, false, vec![l_flat], Some("d:flat".into()));
+        let f_front = b.add_face(front, false, vec![l_front], front_tag.map(String::from));
+        let f_flat = b.add_face(flat, false, vec![l_flat], flat_tag.map(String::from));
         let sh = b.add_shell(vec![f_front, f_flat], 0);
         b.add_solid(vec![sh]);
         b.build().expect("the half disc")
@@ -579,7 +591,7 @@ mod tests {
     #[test]
     fn a_straight_edge_between_two_faces_of_one_part_keeps_its_midpoint() {
         let r = 5.0;
-        let brep = half_disc(r);
+        let brep = half_disc(r, Some("d:front"), Some("d:flat"));
         let parts = [&brep];
         let geometry = Geometry::new(&parts);
         let tags: BTreeSet<&str> = ["d:front", "d:flat"].into_iter().collect();
@@ -587,6 +599,41 @@ mod tests {
             .mid([-r, 0.0, 0.0], [r, 0.0, 0.0], &tags)
             .expect("a mid-edge node");
         assert_eq!(got, [0.0, 0.0, 0.0], "{got:?}");
+    }
+
+    /// Given the half disc's two faces as two parts (the D face `d:front` of one, the flat face `e:flat` of the
+    /// other, as a D-cut lens on a mount's flat); when the mid-edge node of a mesh edge along the whole chord (tags
+    /// of both parts, both ends on the arc of `d:front`) is placed, and of a short edge along the arc from angle 0
+    /// to 0.1 rad (tags of both parts, sag 6.2e-3 mm); then the chord's node is its midpoint (the arc is 5 mm from
+    /// it, beyond `MESH_CHORD`), and the short edge's is on the arc (its sag is within it).
+    /// oracle: closed-form the chord's midpoint is the origin; a circle's point nearest a chord's midpoint is the
+    /// arc's midpoint, at radius r
+    #[test]
+    fn across_parts_a_mid_node_moves_no_farther_than_the_chord_tolerance() {
+        let r = 5.0;
+        let (d, e) = (
+            half_disc(r, Some("d:front"), None),
+            half_disc(r, None, Some("e:flat")),
+        );
+        let parts = [&d, &e];
+        let geometry = Geometry::new(&parts);
+        let tags: BTreeSet<&str> = ["d:front", "e:flat"].into_iter().collect();
+        let chord = geometry
+            .mid([-r, 0.0, 0.0], [r, 0.0, 0.0], &tags)
+            .expect("a mid-edge node");
+        assert_eq!(chord, [0.0, 0.0, 0.0], "{chord:?}");
+        let short = geometry
+            .mid(
+                [r, 0.0, 0.0],
+                [r * 0.1_f64.cos(), r * 0.1_f64.sin(), 0.0],
+                &tags,
+            )
+            .expect("a mid-edge node");
+        let at = [r * 0.05_f64.cos(), r * 0.05_f64.sin(), 0.0];
+        assert!(
+            dist(short, at) <= crate::tolerances::ON_SURFACE_MM,
+            "{short:?}"
+        );
     }
 
     use rumi_parts::{
