@@ -1753,10 +1753,17 @@ enum SpectrumDto {
 struct BaseShakeDto {
     /// `[x, y, z]`, any non-zero vector; it is normalised.
     direction: [f64; 3],
-    /// Every mode's damping ratio, in (0, 1).
+    /// Every mode's damping ratio, in (0, 1) (default 0.05, Q = 10, ADR-0066).
+    #[serde(default = "default_damping_ratio")]
     damping_ratio: f64,
     /// The base's acceleration spectral density.
     spectrum: SpectrumDto,
+}
+
+/// The damping ratio a base shake takes when the request gives none: 0.05 (Q = 10), the usual
+/// assumption when nothing is measured (ADR-0066). The library's `BaseShake::damping` has no default.
+fn default_damping_ratio() -> f64 {
+    0.05
 }
 
 impl BaseShakeDto {
@@ -1812,7 +1819,7 @@ pub(crate) struct ModalRequest {
     /// Mounts, as `structural_static`'s, that only hold: each given component of `u_mm` is 0, `null` leaves it free (default none).
     #[serde(default)]
     mounts: Vec<MountDto>,
-    /// How many of the lowest modes to compute, rigid-body modes included; at least 1.
+    /// How many of the lowest modes to compute, rigid-body modes included; at least 1 and at most 100 (`rumi_core::tolerance::MODAL_MAX_MODES`).
     modes: usize,
     /// A random base shake; adds each face node's and each face's RMS displacement relative to the base (default none).
     #[serde(default)]
@@ -1861,6 +1868,10 @@ pub(crate) fn modal(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError
     let bad = |detail: String| Err(err("invalid_request", detail));
     if req.modes == 0 {
         return bad("modes must be at least 1".into());
+    }
+    let max = rumi_core::tolerance::MODAL_MAX_MODES;
+    if req.modes > max {
+        return bad(format!("modes must be at most {max}, got {}", req.modes));
     }
     if let Some((region, rho)) =
         (req.density_kg_per_m3.iter()).find(|(_, rho)| rho.is_nan() || **rho <= 0.0)

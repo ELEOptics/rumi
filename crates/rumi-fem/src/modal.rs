@@ -7,7 +7,8 @@ use faer::linalg::solvers::Solve;
 use faer::sparse::{SparseColMat, Triplet};
 use faer::{Mat, Side};
 use rumi_core::tolerance::{
-    MODAL_EIGENVALUE, MODAL_MAX_ITERATIONS, MODAL_RESIDUAL, MODAL_RIGID, MODAL_SHIFT,
+    MODAL_EIGENVALUE, MODAL_MAX_ITERATIONS, MODAL_MAX_MODES, MODAL_RESIDUAL, MODAL_RIGID,
+    MODAL_SHIFT,
 };
 use rumi_core::{BodyForce, Density, Frequency, Mass, Ratio, Temperature};
 use rumi_mesh::{Axis, VolumeMesh};
@@ -21,6 +22,12 @@ use crate::tet4::Xyz;
 /// the rate `(λ_i + μ) / (λ_{q+1} + μ)` for a block of `q`, so eight more put eight modes between the
 /// last wanted one and the one that sets its rate.
 const GUARD: usize = 8;
+
+/// A column that keeps less than this fraction of its M-norm through a second Gram–Schmidt pass lay in
+/// the span of the columns before it to round-off, and is reseeded: Kahan's criterion as Parlett gives it
+/// ("twice is enough", The Symmetric Eigenvalue Problem, 1998, section 6.9), with his 1/√2. A column
+/// that keeps more is orthogonal to working precision after the second pass.
+const KEEP_AFTER_SECOND_PASS: f64 = std::f64::consts::FRAC_1_SQRT_2;
 
 /// The seed of the starting block's SplitMix64 stream: any fixed value makes a run repeat; this one is
 /// the generator's own increment.
@@ -134,66 +141,25 @@ fn gram(a: &[Vec<f64>], b: &[Vec<f64>]) -> Vec<Vec<f64>> {
     g
 }
 
-/// The Cholesky factor `G` (lower, `B = G Gᵀ`) of a small dense symmetric matrix, or `None` when a
-/// pivot is not positive.
-fn cholesky(b: &[Vec<f64>]) -> Option<Vec<Vec<f64>>> {
-    let q = b.len();
-    let mut g = vec![vec![0.0; q]; q];
-    for i in 0..q {
-        for j in 0..=i {
-            let s: f64 = b[i][j] - (0..j).map(|k| g[i][k] * g[j][k]).sum::<f64>();
-            if i == j {
-                if s.is_nan() || s <= 0.0 {
-                    return None;
-                }
-                g[i][i] = s.sqrt();
-            } else {
-                g[i][j] = s / g[j][j];
-            }
-        }
-    }
-    Some(g)
-}
-
-/// `G⁻¹ v` for a lower-triangular `G`.
-fn forward(g: &[Vec<f64>], v: &[f64]) -> Vec<f64> {
-    let mut x = vec![0.0; v.len()];
-    for i in 0..v.len() {
-        let s: f64 = v[i] - (0..i).map(|k| g[i][k] * x[k]).sum::<f64>();
-        x[i] = s / g[i][i];
-    }
-    x
-}
-
-/// `G⁻ᵀ v` for a lower-triangular `G`.
-fn backward(g: &[Vec<f64>], v: &[f64]) -> Vec<f64> {
-    let q = v.len();
-    let mut x = vec![0.0; q];
-    for i in (0..q).rev() {
-        let s: f64 = v[i] - (i + 1..q).map(|k| g[k][i] * x[k]).sum::<f64>();
-        x[i] = s / g[i][i];
-    }
-    x
-}
-
 /// The Ritz pairs of the dense pencil `A c = λ B c` (`A` symmetric, `B` symmetric positive definite,
 /// both `q × q`): the eigenvalues ascending and the coefficient vectors `c_j` (as columns: `c[j]`),
-/// B-orthonormal. `B = G Gᵀ`, then faer's self-adjoint eigen-solver on `G⁻¹ A G⁻ᵀ`.
+/// B-orthonormal. `B = G Gᵀ` by faer's dense Cholesky, then faer's self-adjoint eigen-solver on
+/// `G⁻¹ A G⁻ᵀ`, and `c = G⁻ᵀ u` by faer's triangular solves.
 fn ritz(a: &[Vec<f64>], b: &[Vec<f64>]) -> Result<(Vec<f64>, Vec<Vec<f64>>), Error> {
     let q = a.len();
     let failed = |what: &str| Error::Modes {
         detail: format!("the Rayleigh–Ritz step failed: {what}"),
     };
-    let g = cholesky(b).ok_or_else(|| failed("the block's vectors are not independent"))?;
-    // Z = G⁻¹ A: column j of Z is G⁻¹ (column j of A); `z[j]` holds it.
-    let z: Vec<Vec<f64>> = (0..q)
-        .map(|j| forward(&g, &(0..q).map(|i| a[i][j]).collect::<Vec<_>>()))
-        .collect();
-    // C = Z G⁻ᵀ, so Cᵀ = G⁻¹ Zᵀ: row i of Z is (z[j][i])_j.
-    let c: Vec<Vec<f64>> = (0..q)
-        .map(|i| forward(&g, &(0..q).map(|j| z[j][i]).collect::<Vec<_>>()))
-        .collect();
-    let dense = Mat::from_fn(q, q, |i, j| 0.5 * (c[i][j] + c[j][i]));
+    let llt = Mat::from_fn(q, q, |i, j| b[i][j])
+        .llt(Side::Lower)
+        .map_err(|e| failed(&format!("the block's vectors are not independent ({e:?})")))?;
+    let g = llt.L();
+    // G⁻¹ A, then (G⁻¹ (G⁻¹ A)ᵀ)ᵀ = G⁻¹ A G⁻ᵀ (A is symmetric).
+    let mut z = Mat::from_fn(q, q, |i, j| a[i][j]);
+    g.solve_lower_triangular_in_place(z.as_mut());
+    let mut ct = z.transpose().to_owned();
+    g.solve_lower_triangular_in_place(ct.as_mut());
+    let dense = Mat::from_fn(q, q, |i, j| 0.5 * (ct[(i, j)] + ct[(j, i)]));
     let eig = dense
         .self_adjoint_eigen(Side::Lower)
         .map_err(|e| failed(&format!("{e:?}")))?;
@@ -201,8 +167,10 @@ fn ritz(a: &[Vec<f64>], b: &[Vec<f64>]) -> Result<(Vec<f64>, Vec<Vec<f64>>), Err
     if values.iter().any(|v| !v.is_finite()) {
         return Err(failed("a Ritz value is not finite"));
     }
+    let mut c = eig.U().to_owned();
+    g.transpose().solve_upper_triangular_in_place(c.as_mut());
     let vectors = (0..q)
-        .map(|j| backward(&g, &(0..q).map(|i| eig.U()[(i, j)]).collect::<Vec<_>>()))
+        .map(|j| (0..q).map(|i| c[(i, j)]).collect())
         .collect();
     Ok((values, vectors))
 }
@@ -231,6 +199,53 @@ fn next_uniform(state: &mut u64) -> f64 {
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     z ^= z >> 31;
     ((z >> 11) as f64 + 0.5) / (1u64 << 53) as f64 * 2.0 - 1.0
+}
+
+/// Makes the block `y` M-orthonormal in place by Gram–Schmidt in the M inner product with one
+/// re-orthogonalisation, and returns `M y`. A column the earlier ones span to round-off (it keeps less
+/// than [`KEEP_AFTER_SECOND_PASS`] of its norm through the second pass, or has none) is replaced by the
+/// next vector of the seed stream and orthogonalised again, so the block keeps its size and
+/// `yᵀ M y = I`: the Rayleigh–Ritz step's `B` is then the identity to round-off whatever the block's
+/// conditioning (a block that reaches the top of the spectrum, where shift-and-invert shrinks the top
+/// modes' components below round-off of the bottom ones'). Fails only when no seed in a row of
+/// `q` tries gives an independent column, which `q ≤ n` rules out but for round-off.
+fn m_orthonormalise(
+    m: &Symmetric,
+    y: &mut [Vec<f64>],
+    state: &mut u64,
+) -> Result<Vec<Vec<f64>>, Error> {
+    let q = y.len();
+    let mut my: Vec<Vec<f64>> = Vec::with_capacity(q);
+    for j in 0..q {
+        let mut accepted = false;
+        for _attempt in 0..=q {
+            let mut size = [0.0; 2];
+            let (done, rest) = y.split_at_mut(j);
+            let column = &mut rest[0];
+            for pass_size in &mut size {
+                for (yk, myk) in done.iter().zip(&my) {
+                    let c = dot(myk, column);
+                    for (v, w) in column.iter_mut().zip(yk) {
+                        *v -= c * w;
+                    }
+                }
+                *pass_size = dot(column, &m.apply(column)).max(0.0).sqrt();
+            }
+            if size[1].is_finite() && size[1] > 0.0 && size[1] >= KEEP_AFTER_SECOND_PASS * size[0] {
+                y[j].iter_mut().for_each(|v| *v /= size[1]);
+                accepted = true;
+                break;
+            }
+            y[j] = (0..y[j].len()).map(|_| next_uniform(state)).collect();
+        }
+        if !accepted {
+            return Err(Error::Modes {
+                detail: format!("block vector {j} stays in the span of the ones before it"),
+            });
+        }
+        my.push(m.apply(&y[j]));
+    }
+    Ok(my)
 }
 
 /// What the iteration returns: the eigenvalues and M-orthonormal vectors of the wanted modes on the
@@ -268,25 +283,14 @@ fn iterate(k: &Symmetric, m: &Symmetric, scale: f64, count: usize) -> Result<Con
     let mut mx = m.apply_block(&x);
     let mut previous: Option<Vec<f64>> = None;
     for iteration in 1..=MODAL_MAX_ITERATIONS {
-        // Y = (K + μ M)⁻¹ M X, each column scaled to unit M-norm.
+        // Y = (K + μ M)⁻¹ M X, then M-orthonormalised.
         let mut rhs = Mat::<f64>::from_fn(n, q, |i, j| mx[j][i]);
         llt.solve_in_place(rhs.as_mut());
         let mut y: Vec<Vec<f64>> = (0..q)
             .map(|j| (0..n).map(|i| rhs[(i, j)]).collect())
             .collect();
-        let mut my = m.apply_block(&y);
-        for (yj, myj) in y.iter_mut().zip(&mut my) {
-            let size = dot(yj, myj).sqrt();
-            if !(size.is_finite() && size > 0.0) {
-                return Err(Error::Modes {
-                    detail: format!(
-                        "a block vector has the M-norm {size} at iteration {iteration}"
-                    ),
-                });
-            }
-            yj.iter_mut().for_each(|v| *v /= size);
-            myj.iter_mut().for_each(|v| *v /= size);
-        }
+        // M-orthonormal, so the Ritz step's B is the identity to round-off.
+        let my = m_orthonormalise(m, &mut y, &mut state)?;
         let ky = k.apply_block(&y);
         // Rayleigh–Ritz on the block's span with the unshifted K and M.
         let (lambda, c) = ritz(&gram(&y, &ky), &gram(&y, &my))?;
@@ -353,7 +357,7 @@ type ElementStiffness = (Vec<usize>, Vec<f64>);
 /// A body, or a part of it, that the held components do not fix has rigid-body modes: they come first,
 /// at exactly 0 Hz ([`Modes::rigid`] counts them; `rumi_core::tolerance::MODAL_RIGID` judges them).
 ///
-/// `count` of zero or above the number of free components, a density that is not positive and finite
+/// `count` of zero, above the number of free components or above `rumi_core::tolerance::MODAL_MAX_MODES`, a density that is not positive and finite
 /// ([`Error::Material`]) and a solve that does not converge are refused ([`Error::Modes`] says why);
 /// `material` or `density` not one per tet is [`Error::SourceLength`]; a held node outside the mesh is
 /// [`Error::NodeOutOfRange`]; a free node in no tet, or a Tet10 with a non-positive Jacobian, is
@@ -410,6 +414,14 @@ fn modes_of(
     quadrature: MassQuadrature,
     stiffness: impl Fn(&[Xyz], usize) -> Result<ElementStiffness, Error>,
 ) -> Result<Modes, Error> {
+    if count > MODAL_MAX_MODES {
+        return Err(Error::Modes {
+            detail: format!(
+                "{count} modes asked; a modal solve computes at most {MODAL_MAX_MODES} \
+                 (rumi_core::tolerance::MODAL_MAX_MODES, ADR-0066)"
+            ),
+        });
+    }
     mass::check(mesh, density)?;
     let n = mesh.nodes.len();
     let mut is_held = vec![false; 3 * n];
@@ -536,4 +548,52 @@ fn modes_of(
         iterations: converged.iterations,
         residual: converged.residual.into_iter().map(Ratio::new).collect(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tolerances::MODE_M_ORTHO_REL;
+
+    /// Given the pencil `A = [[5, 2], [2, 2]]`, `B = [[2, 1], [1, 1]]`, whose characteristic polynomial
+    /// is `(2 − λ)(3 − λ)`; when `ritz` solves it; then the values are 2 and 3 ascending and the vectors
+    /// are B-orthonormal with `A c = λ B c`.
+    /// oracle: closed-form det(A − λ B) = (5 − 2λ)(2 − λ) − (2 − λ)² = (2 − λ)(3 − λ)
+    #[test]
+    fn ritz_solves_a_two_by_two_pencil() {
+        let a = vec![vec![5.0, 2.0], vec![2.0, 2.0]];
+        let b = vec![vec![2.0, 1.0], vec![1.0, 1.0]];
+        let (values, vectors) = ritz(&a, &b).expect("ritz");
+        for (got, want) in values.iter().zip([2.0, 3.0]) {
+            assert!((got - want).abs() <= MODE_M_ORTHO_REL * want, "{values:?}");
+        }
+        let times =
+            |m: &[Vec<f64>], c: &[f64]| -> Vec<f64> { m.iter().map(|r| dot(r, c)).collect() };
+        for (i, ci) in vectors.iter().enumerate() {
+            for (j, cj) in vectors.iter().enumerate() {
+                let want = if i == j { 1.0 } else { 0.0 };
+                let got = dot(ci, &times(&b, cj));
+                assert!(
+                    (got - want).abs() <= MODE_M_ORTHO_REL,
+                    "cᵢᵀ B cⱼ = {got} for {i}, {j}"
+                );
+            }
+            let (ac, bc) = (times(&a, ci), times(&b, ci));
+            for (x, y) in ac.iter().zip(&bc) {
+                assert!(
+                    (x - values[i] * y).abs() <= MODE_M_ORTHO_REL * values[i],
+                    "{ac:?} {bc:?}"
+                );
+            }
+        }
+    }
+
+    /// Given a `B` that is not positive definite; when `ritz` runs; then it is `Error::Modes`.
+    /// oracle: spec ADR-0066 (a block whose vectors are not independent fails the step, it is not solved)
+    #[test]
+    fn ritz_refuses_a_singular_b() {
+        let a = vec![vec![1.0, 0.0], vec![0.0, 1.0]];
+        let b = vec![vec![1.0, 1.0], vec![1.0, 1.0]];
+        assert!(matches!(ritz(&a, &b), Err(Error::Modes { .. })));
+    }
 }

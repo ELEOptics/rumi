@@ -126,6 +126,35 @@ fn one_mode_under_a_flat_spectrum_is_miles() {
     assert!(rel.abs() <= SHAKE_QUADRATURE_REL, "{got} m, want {want} m");
 }
 
+/// Given one mode at 100 Hz or 103 Hz with light damping (ζ = 3e-3, 1e-3 and 1e-4) under a flat spectrum;
+/// when the response is computed; then it is Miles' value within `SHAKE_QUADRATURE_REL`: the grid
+/// resolves the skirts of a narrow peak out to where the geometric grid takes over (review of row `modal`:
+/// before, ζ = 1e-3 missed by 3.3e-5 and 1e-4 by 2.1e-3).
+/// oracle: closed-form Miles' equation over the band (module comment)
+#[test]
+fn a_lightly_damped_mode_is_miles() {
+    let (w, f_a, f_b) = (0.04, 0.1, 1e5);
+    for f_n in [100.0, 103.0] {
+        for zeta in [3e-3, 1e-3, 1e-4] {
+            let modes = synthetic(&[f_n], &[[1.0, 0.0, 0.0]]);
+            let shake = BaseShake {
+                direction: X,
+                damping: Ratio::new(zeta),
+                spectrum: flat(f_a, f_b, w),
+            };
+            let response = base_shake(&modes, &shake).expect("response");
+            let got = rms_x(&response, &[1.0]);
+            let want = miles_band_ms(f_n, zeta, w, f_a, f_b).sqrt();
+            let rel = (got - want) / want;
+            println!("Miles at {f_n} Hz, ζ = {zeta}: {got} m, closed form {want} m, rel {rel:e}");
+            assert!(
+                rel.abs() <= SHAKE_QUADRATURE_REL,
+                "{f_n} Hz, ζ = {zeta}: {got} m, want {want} m (rel {rel:e})"
+            );
+        }
+    }
+}
+
 /// The stationary covariance of the state `(q₁, q̇₁, q₂, q̇₂)` of two oscillators driven by one white
 /// noise of intensity `W / 2` (module comment): `A P + P Aᵀ + (W / 2) b bᵀ = 0`, `b = (0, Γ₁, 0, Γ₂)`,
 /// solved as 16 linear equations by Gaussian elimination with partial pivoting.

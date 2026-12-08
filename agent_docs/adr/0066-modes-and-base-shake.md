@@ -56,7 +56,10 @@ a torsion mode). rumi keeps the exact consistent mass for its run (it is the Gal
 frequencies bound the continuum's from above with the stiffness, and its Tet10 corner masses are not
 negative as row-sum lumping's are). `rumi_fem::solve_modes_with(.., MassQuadrature::StiffnessRule)`
 builds CalculiX's mass instead, so the cross-check compares like with like (it agrees within 2.5e-7);
-it is for that comparison only, and no request selects it.
+it is for that comparison only, and no request selects it. The cross-check asserts the fact it rests on:
+CalculiX's printed total effective mass is rumi's `r_fᵀ M_ff r_f` with that rule within 1.6e-7 and is
+9.1e-4 (Tet10) and 3.3e-3 (Tet4) from the exact mass's; and it bounds rumi's run against CalculiX on Tet10
+by half the rules' mass difference rounded up, 5e-4 (`rumi-ccx/tests/tolerances.rs`).
 
 ### Supports
 
@@ -74,17 +77,24 @@ self-adjoint eigen-solver, already used for principal stresses):
 
 1. Assemble `K` and `M` (lower triangles) and factor `K + μ M = L Lᵀ` once.
 2. Start from a block `X` of `q = min(n + 8, free components)` vectors.
-3. Each iteration: `Y = (K + μ M)⁻¹ M X`; scale each column of `Y` to unit M-norm; form the `q × q`
+3. Each iteration: `Y = (K + μ M)⁻¹ M X`; make `Y` M-orthonormal by Gram–Schmidt in the M inner product
+   with one re-orthogonalisation, a column that keeps less than 1/√2 of its M-norm through the second
+   pass (Parlett's "twice is enough") being replaced by the next vector of the seed stream (found in
+   review: with only a per-column scaling, a block that reaches the top of the spectrum, a free body
+   asked for most of its modes, made `B` singular to round-off, since shift-and-invert shrinks the top
+   modes' components below the round-off of the bottom ones'); form the `q × q`
    matrices `A = Yᵀ K Y` and `B = Yᵀ M Y` with the actual `K` and `M` products (not `Yᵀ M X`, which would
    carry the solve's backward error into the Ritz values); factor `B = G Gᵀ` (dense Cholesky), solve
    `G⁻¹ A G⁻ᵀ w = λ w` with faer's dense self-adjoint eigen-solver, and take `X ← Y G⁻ᵀ W`. The new `X` is
    M-orthonormal by construction every iteration, which is what keeps the block from collapsing onto the
    lowest mode, and its columns are the Ritz vectors with Ritz values `λ` of the unshifted pencil, so no
    `θ − μ` cancellation enters a small eigenvalue.
-4. Stop when, for each of the first `n` columns, the Ritz value moved by less than `EIGENVALUE_REL` of
-   `λ + μ` since the last iteration and the residual `‖K φ − λ M φ‖₂ / max(‖K φ‖₂, μ ‖M φ‖₂)` is below
-   `RESIDUAL_REL`. For an elastic mode the denominator is `‖K φ‖`; for a rigid-body mode `K φ` is zero and
-   the shifted scale `μ ‖M φ‖` stands in. No convergence in `MAX_ITERATIONS` is an error naming the
+4. Stop when, for each of the first `n` columns, the Ritz value moved by at most
+   `rumi_core::tolerance::MODAL_EIGENVALUE` of `|λ|` since the last iteration (a rigid-body mode, whose
+   value is round-off at or below `MODAL_RIGID` of `tr(K) / tr(M)`, is exempt) and the residual
+   `‖K φ − λ M φ‖₂ / max(‖K φ‖₂, μ ‖M φ‖₂)` is at most `MODAL_RESIDUAL`. For an elastic mode the
+   denominator is `‖K φ‖`; for a rigid-body mode `K φ` is zero and the shifted scale `μ ‖M φ‖` stands in.
+   No convergence in `MODAL_MAX_ITERATIONS` is an error naming the
    residual, never a silent result.
 
 **The shift.** `μ = √ε · tr(K) / tr(M)`, ε the `f64` machine epsilon. `tr(K) / tr(M)` is a mean of the
@@ -95,6 +105,10 @@ the factorization keeps about half of double precision in the worst direction, a
 not to slow the iteration: mode `i` converges at the rate `(λ_i + μ) / (λ_{q+1} + μ)`, which is the
 unshifted rate unless `λ_i < μ`, that is unless the mode is more than seven decades below the mesh's own
 top frequency. Then the iteration is slower, not wrong.
+
+**The count.** At most `rumi_core::tolerance::MODAL_MAX_MODES` (100) modes per solve, refused before
+anything is assembled (added in review: nothing bounded the count but the free components, and the
+block's memory grows with it, about 48 bytes per free component and vector).
 
 **The guard.** Eight vectors beyond the wanted `n` (Bathe's `q = min(2n, n + 8)` without its `2n` branch,
 which for a small `n` leaves a degenerate pair or a cluster without a guard).
@@ -125,8 +139,9 @@ stiffness the static solve already builds.
 The supports move together along a direction `d` with an acceleration whose one-sided power spectral
 density `S(f)` is given in (m/s²)²/Hz: a flat level over a band, or a table of frequency against PSD
 (straight lines on log-log axes between points, as vibration specifications are drawn; nothing outside
-the table). Damping is modal, one ratio ζ for every mode; the run-level default is 0.05 (Q = 10), the
-usual assumption when nothing is measured.
+the table). Damping is modal, one ratio ζ for every mode. The library's `BaseShake::damping` is always given; the
+`modal` tool's request defaults it to 0.05 (Q = 10), the usual assumption when nothing is measured, so a
+request without it names the run of one with 0.05.
 
 The response is the **relative** motion `z = u − d u_b` by modal superposition (the mode-displacement
 method): with M-orthonormal modes, `z = Σ_i φ_i q_i`, `q̈_i + 2 ζ ω_i q̇_i + ω_i² q_i = −Γ_i ü_b`, so
@@ -138,9 +153,13 @@ never the sum of squares of the modes.
 `C` is integrated once on a frequency grid that is the union of the band's ends and the table's points,
 a geometric grid of 16 points per octave, and for each mode a grid about its resonance,
 `f_i (1 + ζ tan θ_k)` for 64 equal steps of θ across (−π/2, π/2) (the substitution that makes a
-resonance peak flat), with a 3-point Gauss–Legendre rule on every interval. Against the closed form of
-one oscillator under white noise the rule's error is measured in `rumi-fem/tests/base_shake.rs` and is
-far below the band-truncation terms of the test.
+resonance peak flat), and its skirts `f_i (1 ± ζ 2^(k/4))` from `ζ` until their spacing passes the
+geometric grid's, with a 3-point Gauss–Legendre rule on every interval. The skirts are needed: the θ grid
+ends at `±20 ζ f_i` and steps over the peak's outer parts by factors of two in offset, and the geometric
+grid's steps are fixed in `f`, so without them a light damping was missed (−4.1e-6 of Miles' RMS at
+ζ = 3e-3, −3.3e-5 at 1e-3, −2.1e-3 at 1e-4; found in review). With them the error against the closed
+form of one oscillator under white noise is about 4e-9 for ζ from 1e-4 to 0.2 (measured in
+`rumi-fem/tests/base_shake.rs`).
 
 Output per tagged face: each node's RMS relative displacement (three components) and the RMS of the
 face's mean displacement (three components; the mean is over the face's area: a third of each triangle's

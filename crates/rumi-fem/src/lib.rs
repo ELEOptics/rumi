@@ -43,7 +43,7 @@ pub use elastic::{
 pub use general::{
     element_stress_general, reactions_general, solve_elastic_general, stress_at_nodes_general,
 };
-pub use mass::{MassQuadrature, inertia_force};
+pub use mass::{MassQuadrature, inertia_force, inertia_force_with};
 pub use material::{
     ConductivityTensor, EngineeringConstants, Expansion, ExpansionCurve, GeneralMaterial,
     MaterialFrame,

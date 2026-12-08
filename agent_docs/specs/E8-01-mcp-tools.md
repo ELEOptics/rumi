@@ -198,15 +198,17 @@ optionally its RMS displacement relative to the base under a random base shake. 
 - `rollers`, `mounts`: as `structural_static`'s, except that a mount only holds: every given component of
   `u_mm` is 0 (a non-zero one is `invalid_request`), and `null` leaves it free. Without supports the body
   is free and its rigid-body modes come first (at about 0 Hz).
-- `modes`: integer ≥ 1, how many of the lowest modes to compute (rigid-body modes included).
-- `base_shake`: optional `{"direction": [x, y, z], "damping_ratio": n, "spectrum": ...}`: the supports
+- `modes`: integer from 1 to 100 (`rumi_core::tolerance::MODAL_MAX_MODES`), how many of the lowest modes
+  to compute (rigid-body modes included).
+- `base_shake`: optional `{"direction": [x, y, z], "damping_ratio": n, "spectrum": ...}` (`damping_ratio`
+  optional, default 0.05, Q = 10; a request without it names the run of one with 0.05): the supports
   move together along `direction` (any non-zero vector; it is normalised) with the acceleration spectral
   density `spectrum`, every mode damped with the ratio `damping_ratio` in (0, 1). `spectrum` is
   `{"flat": {"from_hz": n, "to_hz": n, "asd_m2_per_s4_per_hz": n}}` or `{"table": [{"f_hz": n,
   "asd_m2_per_s4_per_hz": n}, ...]}` of two or more points with `f_hz` strictly increasing, straight between
   points on log–log axes and zero outside; every frequency and level > 0. The response keeps every pair of
   modes' cross term (ADR-0066).
-- Every value above that the request alone shows to be bad (`modes` 0, a density, `e_pa` or `nu` out of
+- Every value above that the request alone shows to be bad (`modes` 0 or above the maximum, a density, `e_pa` or `nu` out of
   range, a moving mount, a shake ADR-0066's `BaseShake::check` refuses) is `invalid_request`, before the
   mesh run is looked up. A region with no material or density, or one for no region, is `unknown_region`;
   a support's face that no tag has, `unknown_face`; a shake of a body that keeps a rigid-body mode (too few

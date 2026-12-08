@@ -477,3 +477,73 @@ fn the_stiffness_rule_keeps_the_mass_and_the_rigid_modes() {
         );
     }
 }
+
+/// Given a free box of 2 × 2 × 3 nodes (36 components) and a request for 24 of its modes, so the block
+/// of 32 vectors reaches the top of the spectrum; when the modes are solved; then the solve succeeds with
+/// six rigid modes, M-orthonormal shapes and the lowest elastic modes the solve of 8 modes gives (review
+/// of row `modal`: the Rayleigh–Ritz step's `YᵀMY` was singular to round-off there).
+/// oracle: property the modes of one pencil do not depend on how many are asked (within the stopping
+/// rule's `MODAL_EIGENVALUE`); M-orthonormality and the rigid count of a free body (ADR-0066)
+#[test]
+fn a_block_that_reaches_the_top_of_the_spectrum_still_solves() {
+    for (name, mesh) in [
+        ("Tet4", kuhn_box([1, 1, 2], 5.0)),
+        ("Tet10", promote_tet10(kuhn_box([1, 1, 1], 5.0))),
+    ] {
+        let (m, rho) = (material(&mesh, 0.3), density(&mesh));
+        let free = 3 * mesh.nodes.len();
+        let count = free * 2 / 3;
+        let many = solve_modes(&mesh, &m, &rho, &[], count)
+            .unwrap_or_else(|e| panic!("{name}: {count} of {free} modes: {e}"));
+        let few = solve_modes(&mesh, &m, &rho, &[], 8).expect("8 modes");
+        assert_eq!(many.rigid, 6, "{name}: {:?}", hz(&many));
+        for i in 6..8 {
+            let (a, b) = (many.frequency[i].value(), few.frequency[i].value());
+            assert!(
+                (a - b).abs() <= rumi_core::tolerance::MODAL_EIGENVALUE.ratio().value() * b,
+                "{name}: mode {i}: {a} Hz with {count} asked, {b} Hz with 8"
+            );
+        }
+        for i in 0..count {
+            let mi = mass_times(&mesh, &many.shape[i]);
+            for j in 0..count {
+                let got: f64 = (many.shape[j].iter().zip(&mi))
+                    .map(|(s, v)| (0..3).map(|c| s[c].value() * v[c]).sum::<f64>())
+                    .sum();
+                let want = if i == j { 1.0 } else { 0.0 };
+                assert!(
+                    (got - want).abs() <= MODE_M_ORTHO_REL,
+                    "{name}: φ{i}ᵀ M φ{j} = {got}"
+                );
+            }
+        }
+        println!(
+            "{name}: {count} of {free} modes in {} iterations, highest {} Hz",
+            many.iterations,
+            many.frequency[count - 1].value()
+        );
+    }
+}
+
+/// Given a box with 243 free components; when more than `rumi_core::tolerance::MODAL_MAX_MODES` modes are
+/// asked (one more, and 100000); then the solve refuses with `Error::Modes` naming the maximum, and the
+/// maximum itself is solved.
+/// oracle: spec ADR-0066 (subspace iteration for tens of modes; review of row `modal`: nothing bounded
+/// the count but the free components, so 100000 modes would have tried to hold about 240 GB)
+#[test]
+fn more_modes_than_the_maximum_are_refused() {
+    use rumi_core::tolerance::MODAL_MAX_MODES;
+    let mesh = kuhn_box([2, 2, 8], 5.0);
+    let (m, rho) = (material(&mesh, 0.3), density(&mesh));
+    assert!(3 * mesh.nodes.len() > MODAL_MAX_MODES + 1);
+    for count in [MODAL_MAX_MODES + 1, 100_000] {
+        let err = solve_modes(&mesh, &m, &rho, &[], count).expect_err("too many modes");
+        match &err {
+            Error::Modes { detail } => assert!(
+                detail.contains(&MODAL_MAX_MODES.to_string()),
+                "{count}: {detail}"
+            ),
+            other => panic!("{count}: {other:?}"),
+        }
+    }
+}

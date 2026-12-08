@@ -110,10 +110,11 @@ mode's `frequency_Hz`, `participation`, `effective_mass_kg` and the cumulative `
 `export.json` (the same keys on the export's faces, and a top-level `modes`).
 
 - `materials` is `{"e_pa", "nu"}` per region and `density_kg_per_m3` a density per region; `modes` is how many
-  of the lowest modes to compute.
+  of the lowest modes to compute, at most 100.
 - `rollers` and `mounts` hold components as `structural_static`'s do, but a mount only holds: give 0 or
   `null`. A body with too few supports keeps its rigid-body modes at about 0 Hz, first in the list.
-- `base_shake` (`{"direction": [x, y, z], "damping_ratio", "spectrum"}`) shakes the supports along
+- `base_shake` (`{"direction": [x, y, z], "damping_ratio", "spectrum"}`; `damping_ratio` defaults to 0.05,
+  Q = 10) shakes the supports along
   `direction` with an acceleration spectral density in (m/s²)²/Hz (1 g²/Hz is 96.17 (m/s²)²/Hz):
   `{"flat": {"from_hz", "to_hz", "asd_m2_per_s4_per_hz"}}` or `{"table": [{"f_hz", "asd_m2_per_s4_per_hz"},
   ...]}`, straight between points on log-log axes. The run then adds each face node's `u_rms_mm` and each

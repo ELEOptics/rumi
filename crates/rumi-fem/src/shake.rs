@@ -17,6 +17,14 @@ const PER_OCTAVE: f64 = 16.0;
 /// (ADR-0066): the substitution in which a resonance peak is flat.
 const RESONANCE_STEPS: usize = 64;
 
+/// Points per octave of each mode's skirt grid (ADR-0066): offsets `f_i (1 ± ζ r^k)`, `r = 2^(1/4)`,
+/// from `ζ` out to where their own spacing passes the geometric grid's. Beyond about `10 ζ` the
+/// resonance falls off as the inverse square of the offset, which the θ grid steps over in factors of
+/// two and the geometric grid in steps fixed in `f`, too coarse for a narrow peak's skirts; a power law
+/// over a ratio of `2^(1/4)` is a 3-point rule's easy case (about 4e-9 of Miles' value for ζ from 1e-4
+/// to 0.2, `tests/base_shake.rs`).
+const SKIRT_PER_OCTAVE: f64 = 4.0;
+
 /// The 3-point Gauss–Legendre rule on (−1, 1): nodes and weights (exact to degree 5).
 const GAUSS_NODES: [f64; 3] = [-0.774_596_669_241_483_4, 0.0, 0.774_596_669_241_483_4];
 const GAUSS_WEIGHTS: [f64; 3] = [5.0 / 9.0, 8.0 / 9.0, 5.0 / 9.0];
@@ -224,6 +232,7 @@ pub fn base_shake(modes: &Modes, shake: &BaseShake) -> Result<ShakeResponse, Err
         grid.push(f);
         f *= step;
     }
+    let skirt = 2f64.powf(1.0 / SKIRT_PER_OCTAVE);
     for &fi in &f_n {
         for k in 1..RESONANCE_STEPS {
             let theta = -PI / 2.0 + k as f64 * PI / RESONANCE_STEPS as f64;
@@ -231,6 +240,17 @@ pub fn base_shake(modes: &Modes, shake: &BaseShake) -> Result<ShakeResponse, Err
             if f > band[0] && f < band[1] {
                 grid.push(f);
             }
+        }
+        // The skirts: relative offsets from ζ by factors of `skirt` until their spacing passes the
+        // geometric grid's (`step − 1` of f), and below 1 so the lower side stays above 0 Hz.
+        let mut offset = zeta;
+        while offset * (skirt - 1.0) < step - 1.0 && offset < 1.0 {
+            for f in [fi * (1.0 + offset), fi * (1.0 - offset)] {
+                if f > band[0] && f < band[1] {
+                    grid.push(f);
+                }
+            }
+            offset *= skirt;
         }
     }
     grid.sort_by(f64::total_cmp);

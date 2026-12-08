@@ -25,7 +25,9 @@ mod modal;
 mod mount;
 
 pub use modal::{ModalInput, run_modal, run_modal_on_mesh};
-pub use rumi_fem::{BaseShake, MassQuadrature, Modes, Spectrum, solve_modes_with};
+pub use rumi_fem::{
+    BaseShake, MassQuadrature, Modes, Spectrum, inertia_force_with, solve_modes_with,
+};
 
 /// A mount (ADR-0019): global displacement components, in mm, given at mesh nodes. `u` is `[x, y, z]`;
 /// `None` leaves that component free. Fixed is a `Face` with all three zero; kinematic 3-2-1 is three

@@ -3,7 +3,7 @@
 //! a blank line, then one row per node: the 1-based node id and the values. CalculiX node n is rumi node
 //! n - 1; displacements are in m and are returned in mm.
 
-use rumi_core::{Frequency, Length, Temperature};
+use rumi_core::{Frequency, Length, Mass, Temperature};
 
 use crate::Error;
 
@@ -92,7 +92,8 @@ pub fn read(text: &str, node_count: usize) -> Result<Tables, Error> {
 /// `ccx` 2.23 on a column of Kuhn tets, 2026-12-07; `agent_docs/oracles/calculix.md`, "job.dat format").
 const EIGENVALUE_TITLE: &str = "E I G E N V A L U E   O U T P U T";
 
-/// Reads the eigenvalue table of a frequency step: after [`EIGENVALUE_TITLE`] and its header lines, one row
+/// Reads the eigenvalue table of a frequency step: after the title `E I G E N V A L U E   O U T P U T`
+/// and its header lines, one row
 /// per mode, `mode eigenvalue rad/time cycles/time imaginary`, each value `E` format with seven significant
 /// digits. Returns the `cycles/time` column (Hz for the SI deck) in mode order. No table, a mode out of
 /// order, a malformed row or a value that is not finite is `Error::Dat` naming it.
@@ -137,6 +138,45 @@ pub fn read_frequencies(text: &str) -> Result<Vec<Frequency>, Error> {
         return Err(bad("job.dat's eigenvalue table has no row".into()));
     }
     Ok(out)
+}
+
+const TOTAL_MASS_TITLE: &str = "T O T A L   E F F E C T I V E   M A S S";
+
+/// Reads the total effective mass of a frequency step: after the title
+/// `T O T A L   E F F E C T I V E   M A S S` and its header, one row
+/// of six values (`E` format, seven significant digits), the translations along x, y and z, then the
+/// rotations. Returns the three translations, in kg for the SI deck. CalculiX sums the free components
+/// only: for a translation `r` it is `r_fᵀ M_ff r_f` of its own mass (ADR-0066). No block, a row of
+/// another length or a value that is not finite is `Error::Dat`.
+pub fn read_total_effective_mass(text: &str) -> Result<[Mass; 3], Error> {
+    let mut lines = text.lines().skip_while(|l| l.trim() != TOTAL_MASS_TITLE);
+    if lines.next().is_none() {
+        return Err(bad("job.dat has no total effective mass".into()));
+    }
+    // The header holds words; the first line that starts with a number is the row.
+    let row = lines
+        .map(str::trim)
+        .find(|l| {
+            l.split_whitespace()
+                .next()
+                .is_some_and(|t| t.parse::<f64>().is_ok())
+        })
+        .ok_or_else(|| bad("job.dat's total effective mass has no row".into()))?;
+    let values: Vec<f64> = row
+        .split_whitespace()
+        .map(|t| t.parse::<f64>())
+        .collect::<Result<_, _>>()
+        .map_err(|e| bad(format!("total effective mass `{row}`: {e}")))?;
+    let [x, y, z, _, _, _] = values[..] else {
+        return Err(bad(format!(
+            "total effective mass `{row}` has {} values, not 6",
+            values.len()
+        )));
+    };
+    if !values.iter().all(|v| v.is_finite()) {
+        return Err(bad(format!("total effective mass `{row}` is not finite")));
+    }
+    Ok([x, y, z].map(Mass::new))
 }
 
 fn finish(out: &mut Tables, block: Option<(Kind, Vec<Option<[f64; 3]>>)>) -> Result<(), Error> {
@@ -248,6 +288,38 @@ mod tests {
             f,
             vec![Frequency::new(0.8824762E+04), Frequency::new(0.1100540E+05)]
         );
+    }
+
+    // oracle: spec the total effective mass block as the pinned ccx 2.23 printed it after the
+    // eigenvalue table above (2026-12-07): kg for the SI deck, translations then rotations.
+    const TOTALS: &str = concat!(
+        "\n",
+        "     T O T A L   E F F E C T I V E   M A S S\n",
+        "\n",
+        "           X-COMPONENT     Y-COMPONENT     Z-COMPONENT     X-ROTATION      Y-ROTATION      Z-ROTATION\n",
+        "\n",
+        "          0.8887500E-02   0.8887500E-02   0.8887500E-02   0.5985000E-05   0.5985000E-05   0.5400000E-06\n",
+        "\n",
+        "\n",
+        "     F R A C T I O N   O F   T O T A L S\n",
+    );
+
+    #[test]
+    fn reads_the_total_effective_mass() {
+        let m = read_total_effective_mass(&format!("{EIGEN}{TOTALS}")).unwrap();
+        assert_eq!(m.map(Mass::value), [0.88875e-2, 0.88875e-2, 0.88875e-2]);
+    }
+
+    #[test]
+    fn a_missing_or_broken_total_effective_mass_is_an_error() {
+        let e = read_total_effective_mass(EIGEN).unwrap_err().to_string();
+        assert!(e.contains("no total effective mass"), "{e}");
+        let short = TOTALS.replace("   0.5985000E-05   0.5985000E-05   0.5400000E-06", "");
+        let e = read_total_effective_mass(&short).unwrap_err().to_string();
+        assert!(e.contains("not 6"), "{e}");
+        let nan = TOTALS.replacen("0.8887500E-02", "NaN", 1);
+        let e = read_total_effective_mass(&nan).unwrap_err().to_string();
+        assert!(e.contains("not finite"), "{e}");
     }
 
     #[test]

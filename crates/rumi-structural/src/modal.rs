@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use rumi_core::tolerance::MODAL_MAX_MODES;
 use rumi_core::{Density, Error, Length, Ratio};
 use rumi_fem::{BaseShake, Modes, ShakeResponse, Spectrum};
 use rumi_jobs::{Run, RunId};
@@ -43,6 +44,17 @@ pub fn run_modal(mesh_run: &RunId, input: &ModalInput, runs_root: &Path) -> Resu
 /// mesh, and at its mid-edge nodes on a Tet10 mesh (the rule exact for the quadratic field on a straight
 /// Tri6, whose corners then weigh nothing). Areas are the corners' flat triangles, in mm². Ascending by
 /// node.
+/// Every node a boundary tag holds, mid-edge nodes included, ascending: the nodes `fields.json` and the
+/// export read a nodal RMS at.
+fn tagged_nodes(mesh: &VolumeMesh) -> Vec<usize> {
+    let nodes: std::collections::BTreeSet<usize> = mesh
+        .boundary
+        .keys()
+        .flat_map(|tag| mesh.face_nodes(tag, true))
+        .collect();
+    nodes.into_iter().collect()
+}
+
 fn face_mean_weights(mesh: &VolumeMesh, tag: &str) -> BTreeMap<usize, f64> {
     let mut weights = BTreeMap::new();
     let tris = mesh.boundary.get(tag).map_or(&[][..], Vec::as_slice);
@@ -179,6 +191,15 @@ pub fn run_modal_on_mesh(
             "no mode asked: modes must be at least 1".into(),
         ));
     }
+    if count > MODAL_MAX_MODES {
+        return Err(failed(
+            "modes",
+            format!(
+                "{count} modes asked: a modal run computes at most {MODAL_MAX_MODES} \
+                 (rumi_core::tolerance::MODAL_MAX_MODES)"
+            ),
+        ));
+    }
     if let Some(shake) = base_shake {
         shake
             .check()
@@ -260,14 +281,16 @@ pub fn run_modal_on_mesh(
             r.rms(shape)
                 .map_err(|e| failed("base shake", e.to_string()))
         };
-        // Every node's RMS (the export and fields.json read the faces' ones), and each face's mean.
-        let u_rms: Vec<[Length; 3]> = if response.is_some() {
-            (0..mesh.nodes.len())
-                .map(|n| rms(&shapes_at(&modes, n)))
-                .collect::<Result<_, _>>()?
-        } else {
-            Vec::new()
-        };
+        // The RMS at every tagged node, the only ones fields.json and the export read (indexed like
+        // `mesh.nodes`, which the export takes; a node no tag holds keeps 0 and is never written), and
+        // each face's mean.
+        let mut u_rms: Vec<[Length; 3]> = Vec::new();
+        if response.is_some() {
+            u_rms = vec![[Length::new(0.0); 3]; mesh.nodes.len()];
+            for n in tagged_nodes(mesh) {
+                u_rms[n] = rms(&shapes_at(&modes, n))?;
+            }
+        }
         let mut u_mean_rms: BTreeMap<String, [Length; 3]> = BTreeMap::new();
         if response.is_some() {
             for tag in mesh.boundary.keys() {
@@ -400,6 +423,32 @@ mod tests {
             y: Length::new(y),
             z: Length::new(z),
         }
+    }
+
+    /// Given two tets sharing a face, with one boundary tag on three of the five nodes and one on a
+    /// triangle that adds a fourth; when the tagged nodes are listed; then they are those four, ascending,
+    /// and the node no tag holds is not among them (review of row `modal`: the RMS is computed only where
+    /// a file reads it).
+    /// oracle: spec ADR-0066 (output per tagged face)
+    #[test]
+    fn tagged_nodes_are_the_union_of_the_tags_nodes() {
+        let mesh = VolumeMesh {
+            nodes: vec![
+                p(0.0, 0.0, 0.0),
+                p(1.0, 0.0, 0.0),
+                p(0.0, 1.0, 0.0),
+                p(0.0, 0.0, 1.0),
+                p(1.0, 1.0, 1.0),
+            ],
+            tets: vec![[0, 1, 2, 3], [1, 2, 3, 4]],
+            regions: vec!["block".into(), "block".into()],
+            boundary: BTreeMap::from([
+                ("a".to_string(), vec![[0, 2, 1]]),
+                ("b".to_string(), vec![[1, 2, 4]]),
+            ]),
+            ..Default::default()
+        };
+        assert_eq!(tagged_nodes(&mesh), vec![0, 1, 2, 4]);
     }
 
     /// oracle: closed-form the area mean of a field over a face: a linear field's is its value at the
