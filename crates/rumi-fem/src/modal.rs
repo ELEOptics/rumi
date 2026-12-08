@@ -134,66 +134,25 @@ fn gram(a: &[Vec<f64>], b: &[Vec<f64>]) -> Vec<Vec<f64>> {
     g
 }
 
-/// The Cholesky factor `G` (lower, `B = G Gᵀ`) of a small dense symmetric matrix, or `None` when a
-/// pivot is not positive.
-fn cholesky(b: &[Vec<f64>]) -> Option<Vec<Vec<f64>>> {
-    let q = b.len();
-    let mut g = vec![vec![0.0; q]; q];
-    for i in 0..q {
-        for j in 0..=i {
-            let s: f64 = b[i][j] - (0..j).map(|k| g[i][k] * g[j][k]).sum::<f64>();
-            if i == j {
-                if s.is_nan() || s <= 0.0 {
-                    return None;
-                }
-                g[i][i] = s.sqrt();
-            } else {
-                g[i][j] = s / g[j][j];
-            }
-        }
-    }
-    Some(g)
-}
-
-/// `G⁻¹ v` for a lower-triangular `G`.
-fn forward(g: &[Vec<f64>], v: &[f64]) -> Vec<f64> {
-    let mut x = vec![0.0; v.len()];
-    for i in 0..v.len() {
-        let s: f64 = v[i] - (0..i).map(|k| g[i][k] * x[k]).sum::<f64>();
-        x[i] = s / g[i][i];
-    }
-    x
-}
-
-/// `G⁻ᵀ v` for a lower-triangular `G`.
-fn backward(g: &[Vec<f64>], v: &[f64]) -> Vec<f64> {
-    let q = v.len();
-    let mut x = vec![0.0; q];
-    for i in (0..q).rev() {
-        let s: f64 = v[i] - (i + 1..q).map(|k| g[k][i] * x[k]).sum::<f64>();
-        x[i] = s / g[i][i];
-    }
-    x
-}
-
 /// The Ritz pairs of the dense pencil `A c = λ B c` (`A` symmetric, `B` symmetric positive definite,
 /// both `q × q`): the eigenvalues ascending and the coefficient vectors `c_j` (as columns: `c[j]`),
-/// B-orthonormal. `B = G Gᵀ`, then faer's self-adjoint eigen-solver on `G⁻¹ A G⁻ᵀ`.
+/// B-orthonormal. `B = G Gᵀ` by faer's dense Cholesky, then faer's self-adjoint eigen-solver on
+/// `G⁻¹ A G⁻ᵀ`, and `c = G⁻ᵀ u` by faer's triangular solves.
 fn ritz(a: &[Vec<f64>], b: &[Vec<f64>]) -> Result<(Vec<f64>, Vec<Vec<f64>>), Error> {
     let q = a.len();
     let failed = |what: &str| Error::Modes {
         detail: format!("the Rayleigh–Ritz step failed: {what}"),
     };
-    let g = cholesky(b).ok_or_else(|| failed("the block's vectors are not independent"))?;
-    // Z = G⁻¹ A: column j of Z is G⁻¹ (column j of A); `z[j]` holds it.
-    let z: Vec<Vec<f64>> = (0..q)
-        .map(|j| forward(&g, &(0..q).map(|i| a[i][j]).collect::<Vec<_>>()))
-        .collect();
-    // C = Z G⁻ᵀ, so Cᵀ = G⁻¹ Zᵀ: row i of Z is (z[j][i])_j.
-    let c: Vec<Vec<f64>> = (0..q)
-        .map(|i| forward(&g, &(0..q).map(|j| z[j][i]).collect::<Vec<_>>()))
-        .collect();
-    let dense = Mat::from_fn(q, q, |i, j| 0.5 * (c[i][j] + c[j][i]));
+    let llt = Mat::from_fn(q, q, |i, j| b[i][j])
+        .llt(Side::Lower)
+        .map_err(|e| failed(&format!("the block's vectors are not independent ({e:?})")))?;
+    let g = llt.L();
+    // G⁻¹ A, then (G⁻¹ (G⁻¹ A)ᵀ)ᵀ = G⁻¹ A G⁻ᵀ (A is symmetric).
+    let mut z = Mat::from_fn(q, q, |i, j| a[i][j]);
+    g.solve_lower_triangular_in_place(z.as_mut());
+    let mut ct = z.transpose().to_owned();
+    g.solve_lower_triangular_in_place(ct.as_mut());
+    let dense = Mat::from_fn(q, q, |i, j| 0.5 * (ct[(i, j)] + ct[(j, i)]));
     let eig = dense
         .self_adjoint_eigen(Side::Lower)
         .map_err(|e| failed(&format!("{e:?}")))?;
@@ -201,8 +160,10 @@ fn ritz(a: &[Vec<f64>], b: &[Vec<f64>]) -> Result<(Vec<f64>, Vec<Vec<f64>>), Err
     if values.iter().any(|v| !v.is_finite()) {
         return Err(failed("a Ritz value is not finite"));
     }
+    let mut c = eig.U().to_owned();
+    g.transpose().solve_upper_triangular_in_place(c.as_mut());
     let vectors = (0..q)
-        .map(|j| backward(&g, &(0..q).map(|i| eig.U()[(i, j)]).collect::<Vec<_>>()))
+        .map(|j| (0..q).map(|i| c[(i, j)]).collect())
         .collect();
     Ok((values, vectors))
 }
@@ -536,4 +497,52 @@ fn modes_of(
         iterations: converged.iterations,
         residual: converged.residual.into_iter().map(Ratio::new).collect(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tolerances::MODE_M_ORTHO_REL;
+
+    /// Given the pencil `A = [[5, 2], [2, 2]]`, `B = [[2, 1], [1, 1]]`, whose characteristic polynomial
+    /// is `(2 − λ)(3 − λ)`; when `ritz` solves it; then the values are 2 and 3 ascending and the vectors
+    /// are B-orthonormal with `A c = λ B c`.
+    /// oracle: closed-form det(A − λ B) = (5 − 2λ)(2 − λ) − (2 − λ)² = (2 − λ)(3 − λ)
+    #[test]
+    fn ritz_solves_a_two_by_two_pencil() {
+        let a = vec![vec![5.0, 2.0], vec![2.0, 2.0]];
+        let b = vec![vec![2.0, 1.0], vec![1.0, 1.0]];
+        let (values, vectors) = ritz(&a, &b).expect("ritz");
+        for (got, want) in values.iter().zip([2.0, 3.0]) {
+            assert!((got - want).abs() <= MODE_M_ORTHO_REL * want, "{values:?}");
+        }
+        let times =
+            |m: &[Vec<f64>], c: &[f64]| -> Vec<f64> { m.iter().map(|r| dot(r, c)).collect() };
+        for (i, ci) in vectors.iter().enumerate() {
+            for (j, cj) in vectors.iter().enumerate() {
+                let want = if i == j { 1.0 } else { 0.0 };
+                let got = dot(ci, &times(&b, cj));
+                assert!(
+                    (got - want).abs() <= MODE_M_ORTHO_REL,
+                    "cᵢᵀ B cⱼ = {got} for {i}, {j}"
+                );
+            }
+            let (ac, bc) = (times(&a, ci), times(&b, ci));
+            for (x, y) in ac.iter().zip(&bc) {
+                assert!(
+                    (x - values[i] * y).abs() <= MODE_M_ORTHO_REL * values[i],
+                    "{ac:?} {bc:?}"
+                );
+            }
+        }
+    }
+
+    /// Given a `B` that is not positive definite; when `ritz` runs; then it is `Error::Modes`.
+    /// oracle: spec ADR-0066 (a block whose vectors are not independent fails the step, it is not solved)
+    #[test]
+    fn ritz_refuses_a_singular_b() {
+        let a = vec![vec![1.0, 0.0], vec![0.0, 1.0]];
+        let b = vec![vec![1.0, 1.0], vec![1.0, 1.0]];
+        assert!(matches!(ritz(&a, &b), Err(Error::Modes { .. })));
+    }
 }
