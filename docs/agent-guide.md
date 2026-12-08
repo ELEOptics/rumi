@@ -87,7 +87,8 @@ Two regions that meet at a thin layer (a bondline, a thermal pad) take a joint a
 interface (ADR-0067; proposed). A request without them names the run it always did.
 
 - `joints` (`thermal_steady`): `[{"between": [a, b], "h_w_per_m2_k": h}]`, the layer's conductance (its
-  conductivity over its thickness); the heat across it is `h (T_b - T_a)`, so the temperature jumps there.
+  conductivity over its thickness); the heat flux across it from a to b is `h (T_a - T_b)`, so the temperature
+  jumps there.
 - `bonds` (`structural_static`): `[{"between": [a, b], "k_n_pa_per_m", "k_s_pa_per_m", "thickness_mm",
   "alpha_per_k"}]`: stiffness per area along and across the interface's normal (a layer's modulus over its
   thickness; for a bonded elastomer disc of radius r and thickness t, `k_n` is E (1 + 2 S²) / t with S = r / (2t)

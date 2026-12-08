@@ -78,9 +78,9 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
 - `run_steady_meshed_joined(step, &MeshSpec, &SteadyLoads, ExportDetail, tensors, joints: &[Joint], runs_root)` and
   `run_steady_on_mesh_joined(&VolumeMesh, &RunId, .., joints, runs_root)` (roadmap row `interface-layers`,
   ADR-0067): the `_general` runs with a thin conducting joint between two regions. `Joint { between: [a, b], h }`
-  (`HeatTransferCoeff`, W/(m²·K)) carries the flux h (T_b − T_a) across the conformal interface of regions `a` and
-  `b`, which the run splits (`rumi_mesh::split_interfaces`, in the joints' order) before it solves: b's side gets
-  its own nodes, so the temperature jumps there. An h not positive and finite, an unknown region, `a == b`, two
+  (`HeatTransferCoeff`, W/(m²·K)) carries the flux h (T_a − T_b) from a to b across the conformal interface of
+  regions `a` and `b`, which the run splits (`rumi_mesh::split_interfaces`, in the joints' order) before it
+  solves: b's side gets its own nodes, so the temperature jumps there. An h not positive and finite, an unknown region, `a == b`, two
   regions that share no triangle (or a pair split already) is `Error::Failed` (`joint`; `invalid_request` over MCP)
   before the run directory exists. `joints` is the run input `joints` (`[{"between": [a, b], "h_W_m2K": h}]`, in
   the request's order) only when it is not empty, so with none this is the `_general` run, id and bytes
