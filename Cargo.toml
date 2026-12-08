@@ -21,7 +21,7 @@ thiserror = "2"
 nalgebra = "0.33"
 faer = { version = "0.24.4", default-features = false, features = ["std", "sparse-linalg"] }  # verified 2026-09-26: 0.24.4, MIT, rust-version 1.84
 robust = "1"
-spade = "2"          # verified 2026-10-24: 2.15.1, MIT OR Apache-2.0; rumi-mesh-surf's per-face CDT (spec E4-05, ADR-0031)
+spade = "2.15.1"     # verified 2026-10-24: 2.15.1; floor raised 2026-12-08 (an older resolve changes the in-house surface mesh), MIT OR Apache-2.0; rumi-mesh-surf's per-face CDT (spec E4-05, ADR-0031)
 proptest = "1"
 num-rational = "0.4"
 rmcp = "3.5.1"     # official Rust MCP SDK; verified 2026-10-13: 3.5.1, Apache-2.0, rust-version 1.88. Features per crate (transport-io is not a default)
