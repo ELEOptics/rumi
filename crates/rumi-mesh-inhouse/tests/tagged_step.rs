@@ -1,0 +1,458 @@
+//! Roadmap row `step-faces` (spec E3-09 v2): a STEP's faces given by value carry their tags into the in-house mesh,
+//! Tet4 and, by `promote_solids`, Tet10.
+//!
+//! oracle: metamorphic a mesh with faces named is the mesh without them, the matched faces' `brep:<k>:<i>` tags
+//! renamed (the names do not move a node); a run with no face named is `mesh_step`'s run
+//! oracle: closed-form the triplet's sphere caps `A = 2 pi R h` (`fixtures/step/triplet.py`) and lens 1's volume (two
+//! caps and a cylinder)
+
+mod tolerances;
+
+use std::collections::BTreeMap;
+use std::f64::consts::PI;
+use std::path::{Path, PathBuf};
+
+use rumi_brep::Brep;
+use rumi_core::Error;
+use rumi_core::tolerance::{IMPORT_BOOLEAN, MESH_CHORD};
+use rumi_core::units::{Length, Point3, Vector3};
+use rumi_mesh::VolumeMesh;
+use rumi_mesh_inhouse::faces::{FaceQuery, GivenSurface, match_faces};
+use rumi_mesh_inhouse::{
+    Spec, mesh_solids, mesh_solids_with_faces, mesh_step, mesh_step_with_faces, promote_solids,
+};
+use rumi_step::StepModel;
+use rumi_validate::{BrepChecks, Check, Validate};
+use tolerances::AREA_CHORD_FACTOR;
+
+fn mm(v: f64) -> Length {
+    Length::new(v)
+}
+
+fn p(x: f64, y: f64, z: f64) -> Point3 {
+    Point3 {
+        x: mm(x),
+        y: mm(y),
+        z: mm(z),
+    }
+}
+
+fn xyz(q: Point3) -> [f64; 3] {
+    [q.x.value(), q.y.value(), q.z.value()]
+}
+
+fn plane(tag: &str, z: f64) -> FaceQuery {
+    FaceQuery {
+        tag: tag.into(),
+        surface: Some(GivenSurface::Plane {
+            point: p(0.0, 0.0, z),
+            normal: Vector3 {
+                x: mm(0.0),
+                y: mm(0.0),
+                z: mm(1.0),
+            },
+        }),
+        at: None,
+        solid: None,
+    }
+}
+
+fn fixture(stem: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/step")
+        .join(format!("{stem}.step"))
+}
+
+fn read(path: &Path) -> StepModel {
+    let bytes = std::fs::read(path).expect("the fixture");
+    rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks).expect("the fixture reads")
+}
+
+/// A scratch directory holding a copy of the fixture `stem` without its face map, which the in-house mesher refuses.
+fn copy_without_sidecar(stem: &str, dir: &str) -> PathBuf {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(dir);
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("scratch");
+    let to = root.join(format!("{stem}.step"));
+    std::fs::copy(fixture(stem), &to).expect("copy");
+    to
+}
+
+fn spec(h: f64) -> Spec {
+    Spec {
+        max_edge: mm(h),
+        import_tolerance: IMPORT_BOOLEAN.length(),
+    }
+}
+
+/// Given `two_slab.step` (metal under glass) at 5 mm; when the glass top (z = 50) and the metal bottom (z = 0) are
+/// named by their planes; then the mesh is the unnamed mesh with exactly those two faces' `brep:<k>:<i>` tags
+/// renamed (same nodes, tets, regions and triangles); every check passes; a run with no face named has
+/// `mesh_step`'s id and is reused, a run with them is another run holding `surfaces.json`, whose id does not depend
+/// on the order the faces are given in; and a bad query is refused before the STEP is read.
+#[test]
+fn named_slab_faces_are_the_unnamed_mesh_renamed() {
+    let step = copy_without_sidecar("two_slab", "tagged_step_slab");
+    let runs = step.parent().unwrap().join("runs");
+    let model = read(&step);
+    let queries = [plane("glass:top", 50.0), plane("metal:bottom", 0.0)];
+    let solids: Vec<(&Brep, &str)> = model
+        .solids
+        .iter()
+        .map(|s| (&s.brep, s.product.as_str()))
+        .collect();
+    let matched = match_faces(&solids, &queries).expect("matched");
+    let rename: BTreeMap<String, String> = matched
+        .iter()
+        .map(|m| {
+            (
+                format!("brep:{}:{}", m.solid, m.face.index()),
+                m.tag.clone(),
+            )
+        })
+        .collect();
+
+    let plain = mesh_solids(&model, &spec(5.0)).expect("the unnamed mesh");
+    let named = mesh_solids_with_faces(&model, &spec(5.0), &queries).expect("the named mesh");
+    let report = named.validate();
+    assert!(report.is_pass(), "{report}");
+    for c in Check::ALL {
+        assert!(report.ran().contains(&c), "{c} did not run");
+    }
+    assert_eq!(named.nodes, plain.nodes);
+    assert_eq!(named.tets, plain.tets);
+    assert_eq!(named.regions, plain.regions);
+    let renamed: BTreeMap<String, Vec<[usize; 3]>> = plain
+        .boundary
+        .iter()
+        .map(|(t, tris)| (rename.get(t).cloned().unwrap_or(t.clone()), tris.clone()))
+        .collect();
+    assert_eq!(named.boundary, renamed);
+    for tag in ["glass:top", "metal:bottom"] {
+        println!("two_slab {tag}: {} triangles", named.boundary[tag].len());
+    }
+
+    let (r0, _) = mesh_step(&step, &spec(5.0), &runs).expect("mesh_step");
+    let (r1, _) = mesh_step_with_faces(&step, &spec(5.0), &[], &runs).expect("no faces");
+    assert_eq!(r1.id, r0.id, "no face named: mesh_step's run");
+    assert!(r1.hit);
+    let (r2, m2) = mesh_step_with_faces(&step, &spec(5.0), &queries, &runs).expect("faces");
+    assert_ne!(r2.id, r0.id);
+    assert!(r2.dir.join("surfaces.json").is_file());
+    assert!(!r0.dir.join("surfaces.json").exists());
+    assert_eq!(m2.boundary, named.boundary);
+    let swapped = [queries[1].clone(), queries[0].clone()];
+    let (r3, _) = mesh_step_with_faces(&step, &spec(5.0), &swapped, &runs).expect("swapped");
+    assert_eq!(
+        r3.id, r2.id,
+        "the order of the faces is not part of the run"
+    );
+    assert!(r3.hit);
+
+    let bad = [plane("brep:0", 0.0)];
+    let missing = Path::new("/nonexistent/rumi-step-faces/missing.step");
+    match mesh_step_with_faces(missing, &spec(5.0), &bad, &runs) {
+        Err(Error::Failed { what: "faces", .. }) => {}
+        other => panic!("expected the query refused before the file, got {other:?}"),
+    }
+}
+
+/// `(rim, z_bottom_apex, z_top_apex, R_bottom, a_bottom, R_top)` per lens, mm (`fixtures/step/triplet.py`, `LENSES`).
+const LENSES: [(f64, f64, f64, f64, f64, f64); 3] = [
+    (12.43, -0.091, 4.279, 60.0, 11.0, 40.0),
+    (6.526, 8.202, 11.507, 25.0, 5.5, 25.0),
+    (9.81, 14.789, 18.037, 50.0, 8.5, 50.0),
+];
+
+fn sag(r: f64, a: f64) -> f64 {
+    r - (r * r - a * a).sqrt()
+}
+
+/// The six optical faces of the triplet by their spheres, with each cap's closed-form area, rim length and radius.
+fn triplet_queries() -> Vec<(FaceQuery, [f64; 3])> {
+    let mut out = Vec::new();
+    for (k, &(rim, zb, zt, rb, ab, rt)) in LENSES.iter().enumerate() {
+        for (i, (centre, r, a)) in [(zb + rb, rb, ab), (zt - rt, rt, rim)]
+            .into_iter()
+            .enumerate()
+        {
+            out.push((
+                FaceQuery {
+                    tag: format!("opt:{}", 2 * k + i),
+                    surface: Some(GivenSurface::Sphere {
+                        centre: p(0.0, 0.0, centre),
+                        radius: mm(r),
+                    }),
+                    at: None,
+                    solid: None,
+                },
+                [2.0 * PI * r * sag(r, a), 2.0 * PI * a, r],
+            ));
+        }
+    }
+    out
+}
+
+fn tri_area(m: &VolumeMesh, tag: &str) -> f64 {
+    m.boundary[tag]
+        .iter()
+        .map(|t| {
+            let [a, b, c] = t.map(|i| xyz(m.nodes[i]));
+            let (u, v) = (
+                [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+                [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
+            );
+            let x = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
+            0.5 * (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt()
+        })
+        .sum()
+}
+
+/// Given `triplet.step` (a barrel and three lenses, bonded on the seat annuli) at 1 mm; when its six optical faces
+/// are named by their spheres; then the mesh passes every check, its boundary tags are `opt:0` to `opt:5` and the
+/// `brep:<k>:<i>` tags of the other exposed faces, and each `opt:` tag's triangle area is its cap's closed form
+/// within the chord bound `AREA_CHORD_FACTOR * MESH_CHORD * (P + A / R)`.
+#[test]
+fn triplet_optical_faces_reach_the_mesh() {
+    let model = read(&fixture("triplet"));
+    let queries: Vec<FaceQuery> = triplet_queries().into_iter().map(|(q, _)| q).collect();
+    let m = mesh_solids_with_faces(&model, &spec(1.0), &queries).expect("the triplet mesh");
+    let report = m.validate();
+    assert!(report.is_pass(), "{report}");
+    for tag in m.boundary.keys() {
+        assert!(
+            tag.starts_with("opt:") || tag.starts_with("brep:"),
+            "unexpected tag {tag}"
+        );
+    }
+    for (q, [area, rim, radius]) in triplet_queries() {
+        let got = tri_area(&m, &q.tag);
+        let bound = AREA_CHORD_FACTOR * MESH_CHORD.length().value() * (rim + area / radius);
+        println!(
+            "triplet in-house 1 mm {}: {} triangles, area {got:.6} mm^2, closed form {area:.6}, diff {:.3e} (bound {bound:.3e})",
+            q.tag,
+            m.boundary[&q.tag].len(),
+            (got - area).abs()
+        );
+        assert!(
+            (got - area).abs() <= bound,
+            "{}: {got} against {area}",
+            q.tag
+        );
+    }
+}
+
+/// The volume a mesh's boundary encloses, in mm^3: `1 / 3` of the integral of `x . n` over its triangles
+/// (divergence theorem), each a 6-node quadratic triangle when `quadratic` (its mid-edge nodes from
+/// `boundary_mids`) and flat otherwise. The integrand is a polynomial of degree 4 in the triangle's
+/// coordinates, which Dunavant's 6-point rule integrates exactly (Dunavant 1985, degree 4).
+fn enclosed_volume(m: &VolumeMesh, quadratic: bool) -> f64 {
+    const A1: f64 = 0.445_948_490_915_965;
+    const W1: f64 = 0.223_381_589_678_011;
+    const A2: f64 = 0.091_576_213_509_771;
+    const W2: f64 = 0.109_951_743_655_322;
+    let rule = [
+        (A1, A1, W1),
+        (A1, 1.0 - 2.0 * A1, W1),
+        (1.0 - 2.0 * A1, A1, W1),
+        (A2, A2, W2),
+        (A2, 1.0 - 2.0 * A2, W2),
+        (1.0 - 2.0 * A2, A2, W2),
+    ];
+    let mut volume = 0.0;
+    for (tag, tris) in &m.boundary {
+        for (k, t) in tris.iter().enumerate() {
+            let c = t.map(|i| xyz(m.nodes[i]));
+            let mid = |a: usize, b: usize| [0, 1, 2].map(|i| (c[a][i] + c[b][i]) / 2.0);
+            let e = if quadratic {
+                m.boundary_mids[tag][k].map(|i| xyz(m.nodes[i]))
+            } else {
+                [mid(0, 1), mid(1, 2), mid(2, 0)]
+            };
+            let x = [c[0], c[1], c[2], e[0], e[1], e[2]];
+            for (u, v, w) in rule {
+                let l = [1.0 - u - v, u, v];
+                // N and dN/dL of the six nodes: corners L (2 L - 1), mid-edge nodes 4 L_a L_b.
+                let n = [
+                    l[0] * (2.0 * l[0] - 1.0),
+                    l[1] * (2.0 * l[1] - 1.0),
+                    l[2] * (2.0 * l[2] - 1.0),
+                    4.0 * l[0] * l[1],
+                    4.0 * l[1] * l[2],
+                    4.0 * l[2] * l[0],
+                ];
+                let d = [
+                    [4.0 * l[0] - 1.0, 0.0, 0.0],
+                    [0.0, 4.0 * l[1] - 1.0, 0.0],
+                    [0.0, 0.0, 4.0 * l[2] - 1.0],
+                    [4.0 * l[1], 4.0 * l[0], 0.0],
+                    [0.0, 4.0 * l[2], 4.0 * l[1]],
+                    [4.0 * l[2], 0.0, 4.0 * l[0]],
+                ];
+                let (mut p, mut pu, mut pv) = ([0.0; 3], [0.0; 3], [0.0; 3]);
+                for i in 0..6 {
+                    for a in 0..3 {
+                        p[a] += n[i] * x[i][a];
+                        pu[a] += (d[i][1] - d[i][0]) * x[i][a];
+                        pv[a] += (d[i][2] - d[i][0]) * x[i][a];
+                    }
+                }
+                let normal = [
+                    pu[1] * pv[2] - pu[2] * pv[1],
+                    pu[2] * pv[0] - pu[0] * pv[2],
+                    pu[0] * pv[1] - pu[1] * pv[0],
+                ];
+                volume += w / 2.0 * (p[0] * normal[0] + p[1] * normal[1] + p[2] * normal[2]) / 3.0;
+            }
+        }
+    }
+    volume
+}
+
+/// Given lens 1 of `triplet.step` alone, its two optical faces named by their spheres, meshed at 1 mm; when the Tet4
+/// mesh is promoted by `promote_solids`; then the Tet10 mesh passes every check, keeps the Tet4 boundary tags, and
+/// encloses a volume nearer the closed form (two sphere caps and a cylinder) than the Tet4 mesh.
+#[test]
+fn a_tagged_step_lens_promotes_to_tet10() {
+    let mut model = read(&fixture("triplet"));
+    model.solids.retain(|s| s.product == "lens1");
+    assert_eq!(model.solids.len(), 1);
+    let queries: Vec<FaceQuery> = triplet_queries()
+        .into_iter()
+        .take(2)
+        .map(|(q, _)| q)
+        .collect();
+    let tet4 = mesh_solids_with_faces(&model, &spec(1.0), &queries).expect("Tet4");
+    let tet10 = promote_solids(&tet4, &model, &queries).unwrap_or_else(|e| panic!("{e}"));
+    let report = tet10.validate();
+    assert!(report.is_pass(), "{report}");
+    assert_eq!(
+        tet10.boundary.keys().collect::<Vec<_>>(),
+        tet4.boundary.keys().collect::<Vec<_>>()
+    );
+    let (rim, zb, zt, rb, ab, rt) = LENSES[0];
+    let (hb, ht) = (sag(rb, ab), sag(rt, rim));
+    let seat = zb + hb;
+    let edge = zt - ht;
+    let exact = PI * rim * rim * (edge - seat)
+        + PI * hb * hb * (3.0 * rb - hb) / 3.0
+        + PI * ht * ht * (3.0 * rt - ht) / 3.0;
+    let (v4, v10) = (enclosed_volume(&tet4, false), enclosed_volume(&tet10, true));
+    println!(
+        "triplet lens1 at 1 mm: exact {exact:.6} mm^3, Tet4 {v4:.6} (error {:.3e}), Tet10 {v10:.6} (error {:.3e})",
+        (v4 - exact).abs() / exact,
+        (v10 - exact).abs() / exact
+    );
+    assert!((v10 - exact).abs() < (v4 - exact).abs());
+}
+
+/// Given `two_slab.step` (two solids) meshed at 5 mm with the glass top named; when `promote_solids` promotes it;
+/// then `Error::NotImplemented`: a Tet10 of more than one solid is not made (ADR-0064), as of more than one part.
+#[test]
+fn a_tet10_of_two_solids_is_not_implemented() {
+    let model = read(&fixture("two_slab"));
+    let queries = [plane("glass:top", 50.0)];
+    let tet4 = mesh_solids_with_faces(&model, &spec(5.0), &queries).expect("Tet4");
+    match promote_solids(&tet4, &model, &queries) {
+        Err(Error::NotImplemented { .. }) => {}
+        other => panic!("expected not implemented, got {other:?}"),
+    }
+}
+
+/// Given `two_slab.step`, whose slabs touch over the whole of the metal's top and the glass's bottom (z = 30 mm);
+/// when the metal's top is named by its plane and `solid`; then it matches one face, but meshing refuses it as
+/// `face match`: the face is bonded over its whole area, so no boundary triangle would carry its tag.
+#[test]
+fn a_wholly_bonded_face_cannot_carry_a_tag() {
+    let model = read(&fixture("two_slab"));
+    let mut top = plane("metal:top", 30.0);
+    top.solid = Some("metal".into());
+    match mesh_solids_with_faces(&model, &spec(5.0), &[top]) {
+        Err(Error::Failed {
+            what: "face match",
+            detail,
+        }) => assert!(detail.contains("bonded"), "{detail}"),
+        other => panic!("expected face match, got {other:?}"),
+    }
+}
+
+/// `triplet.step`'s text with every millimetre length unit declared as the inch instead (25.4 mm, as
+/// `rumi-step`'s own inch fixtures declare it), so every length in the file is read as inches.
+fn triplet_in_inches() -> String {
+    let text = std::fs::read_to_string(fixture("triplet")).expect("the fixture");
+    let mut n = 0;
+    let lines: Vec<String> = text
+        .lines()
+        .map(|line| {
+            let Some(id) =
+                line.strip_suffix(" = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );")
+            else {
+                return line.to_string();
+            };
+            n += 1;
+            let b = 90_000 + 10 * n;
+            format!(
+                "{id} = ( CONVERSION_BASED_UNIT('INCH',#{m}) LENGTH_UNIT() NAMED_UNIT(#{e}) );\n\
+                 #{m} = LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(25.4),#{u});\n\
+                 #{e} = DIMENSIONAL_EXPONENTS(1.,0.,0.,0.,0.,0.,0.);\n\
+                 #{u} = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );",
+                m = b + 1,
+                e = b + 2,
+                u = b + 3
+            )
+        })
+        .collect();
+    assert!(n > 0, "no millimetre length unit in the fixture");
+    lines.join("\n") + "\n"
+}
+
+/// Given `triplet.step` declared in inches (every length read as inches, so 25.4 times larger in mm); when the
+/// barrel's outer cylinder is given in mm at 14.5 x 25.4 mm and its end plane at z = -1.914 x 25.4 mm; then they
+/// name the faces the millimetre file names at 14.5 mm and -1.914 mm (`rumi-step` converts to mm before matching),
+/// and the millimetre values name nothing in the inch file.
+#[test]
+fn a_step_in_inches_matches_in_mm() {
+    let inch = rumi_step::read(triplet_in_inches().as_bytes(), IMPORT_BOOLEAN, BrepChecks)
+        .unwrap_or_else(|e| panic!("the inch triplet: {e}"));
+    let mm_model = read(&fixture("triplet"));
+    let queries = |scale: f64| {
+        [
+            FaceQuery {
+                tag: "barrel:outer".into(),
+                surface: Some(GivenSurface::Cylinder {
+                    axis_point: p(0.0, 0.0, 0.0),
+                    axis: Vector3 {
+                        x: mm(0.0),
+                        y: mm(0.0),
+                        z: mm(1.0),
+                    },
+                    radius: mm(14.5 * scale),
+                }),
+                at: None,
+                solid: None,
+            },
+            plane("barrel:end0", -1.914 * scale),
+        ]
+    };
+    fn by_name(model: &StepModel) -> Vec<(&Brep, &str)> {
+        model
+            .solids
+            .iter()
+            .map(|s| (&s.brep, s.product.as_str()))
+            .collect()
+    }
+    let (a, b) = (by_name(&mm_model), by_name(&inch));
+    let in_mm = match_faces(&a, &queries(1.0)).unwrap_or_else(|e| panic!("mm: {e}"));
+    let in_inch = match_faces(&b, &queries(25.4)).unwrap_or_else(|e| panic!("inch: {e}"));
+    assert_eq!(in_mm, in_inch);
+    match match_faces(&b, &queries(1.0)) {
+        Err(Error::Failed {
+            what: "face match", ..
+        }) => {}
+        other => panic!("expected no match for the mm values in the inch file, got {other:?}"),
+    }
+}

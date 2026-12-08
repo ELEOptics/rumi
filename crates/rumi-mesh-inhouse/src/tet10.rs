@@ -17,6 +17,8 @@ use rumi_mesh::VolumeMesh;
 use rumi_nurbs::{Analytic, Curve3D};
 use rumi_parts::Part;
 
+use crate::faces::faces_of;
+
 /// The corner pair of each mid-edge node of a tet, in VTK_QUADRATIC_TETRA order (`CONVENTIONS.md`, Meshes).
 const TET_EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
 /// The corner pair of each mid-edge node of a boundary triangle (ADR-0024).
@@ -144,7 +146,7 @@ fn nearest_on_curve(curve: &Curve3D, domain: (f64, f64), target: V) -> Result<(V
     Ok((best.1, best_d))
 }
 
-/// A face of one of the parts, and whether its surface is a plane.
+/// A face of one of the solids, and whether its surface is a plane.
 struct FaceRef {
     part: usize,
     face: FaceId,
@@ -153,7 +155,7 @@ struct FaceRef {
 
 /// The parts' faces and curved edges by face tag.
 struct Geometry<'a> {
-    parts: &'a [Part],
+    parts: &'a [&'a Brep],
     faces: BTreeMap<&'a str, Vec<FaceRef>>,
     /// The curved edges of each tag's faces: `(part, edge)`, each once. A straight edge is left out: its
     /// midpoint is already on it.
@@ -161,12 +163,12 @@ struct Geometry<'a> {
 }
 
 impl<'a> Geometry<'a> {
-    fn new(parts: &'a [Part]) -> Self {
+    fn new(parts: &'a [&'a Brep]) -> Self {
         let mut faces: BTreeMap<&str, Vec<FaceRef>> = BTreeMap::new();
         let mut curves: BTreeMap<&str, Vec<(usize, EdgeId)>> = BTreeMap::new();
-        for (k, part) in parts.iter().enumerate() {
-            let brep: &Brep = &part.brep;
-            for face in part.face_ids() {
+        for (k, brep) in parts.iter().enumerate() {
+            let brep: &Brep = brep;
+            for face in faces_of(brep) {
                 let f = brep.face(face);
                 let Some(tag) = f.tag.as_deref() else {
                     continue;
@@ -227,7 +229,7 @@ impl<'a> Geometry<'a> {
                         continue;
                     }
                     seen.push((k, edge));
-                    let brep = &self.parts[k].brep;
+                    let brep = self.parts[k];
                     let e = brep.edge(edge);
                     let curve = brep.curve3d(e.curve);
                     let domain = (e.domain.0.value(), e.domain.1.value());
@@ -258,7 +260,7 @@ impl<'a> Geometry<'a> {
         }
         let mut best: Option<(V, f64)> = None;
         for f in faces {
-            let c = query::closest_point(&self.parts[f.part].brep, f.face, point(straight))?;
+            let c = query::closest_point(self.parts[f.part], f.face, point(straight))?;
             if best.is_none_or(|(_, d)| c.distance.value() < d) {
                 best = Some((xyz(c.point), c.distance.value()));
             }
@@ -312,6 +314,13 @@ fn det_jacobian(x: &[V; 10], l: [f64; 4]) -> f64 {
 /// boundary (the detail names the tet: mesh finer, the boundary curves more than the element is thick).
 /// Nothing is straightened to pass.
 pub fn promote(mesh: &VolumeMesh, parts: &[Part]) -> Result<VolumeMesh, Error> {
+    let breps: Vec<&Brep> = parts.iter().map(|p| &p.brep).collect();
+    promote_breps(mesh, &breps)
+}
+
+/// [`promote`] on B-reps whose faces carry the mesh's boundary tags (parts, or a STEP's solids tagged by
+/// `crate::faces::tag_copies`). More than one is `Error::NotImplemented` ([`MORE_THAN_ONE`]), for solids as for parts.
+pub(crate) fn promote_breps(mesh: &VolumeMesh, parts: &[&Brep]) -> Result<VolumeMesh, Error> {
     if parts.len() > 1 {
         return Err(Error::NotImplemented {
             what: MORE_THAN_ONE,

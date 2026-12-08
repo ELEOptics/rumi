@@ -12,6 +12,7 @@ use rumi_core::{
 };
 use rumi_jobs::Run;
 use rumi_mesh_gmsh::{ElementOrder, MeshSpec};
+use rumi_mesh_inhouse::faces::{FaceQuery, GivenSurface};
 use rumi_structural::{
     BaseShake, ElasticMaterial, EngineeringConstants, Expansion, ExpansionCurve, ExportDetail,
     GeneralMaterial, Gravity, MaterialFrame, ModalInput, Mount, Pressure, RunId, Spectrum,
@@ -409,6 +410,129 @@ impl PartDto {
     }
 }
 
+/// A surface given by value, in the STEP's frame in mm (spec E3-09 v2, row `step-faces`).
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+enum SurfaceDto {
+    /// The plane through `point_mm` normal to `normal` (its sign is not read).
+    Plane {
+        /// A point of the plane, in mm.
+        point_mm: [f64; 3],
+        /// A normal direction (any length but zero).
+        normal: [f64; 3],
+    },
+    /// The sphere of `radius_mm` about `centre_mm`.
+    Sphere {
+        /// The centre, in mm.
+        centre_mm: [f64; 3],
+        /// The radius, in mm (> 0).
+        radius_mm: f64,
+    },
+    /// The cylinder of `radius_mm` about the line through `axis_point_mm` along `axis`.
+    Cylinder {
+        /// A point of the axis, in mm.
+        axis_point_mm: [f64; 3],
+        /// The axis direction (any length but zero; its sign is not read).
+        axis: [f64; 3],
+        /// The radius, in mm (> 0).
+        radius_mm: f64,
+    },
+    /// The half-cone from `apex_mm` along `axis`, radius `t tan(half_angle_rad)` at distance `t` along it.
+    Cone {
+        /// The apex, in mm.
+        apex_mm: [f64; 3],
+        /// From the apex into the half-cone (any length but zero).
+        axis: [f64; 3],
+        /// Between the axis and a generator, in rad, in (0, pi/2).
+        half_angle_rad: f64,
+    },
+}
+
+fn point_mm(a: [f64; 3]) -> Point3 {
+    Point3 {
+        x: Length::new(a[0]),
+        y: Length::new(a[1]),
+        z: Length::new(a[2]),
+    }
+}
+
+fn direction(a: [f64; 3]) -> rumi_core::units::Vector3 {
+    rumi_core::units::Vector3 {
+        x: Length::new(a[0]),
+        y: Length::new(a[1]),
+        z: Length::new(a[2]),
+    }
+}
+
+impl SurfaceDto {
+    fn surface(self) -> GivenSurface {
+        match self {
+            SurfaceDto::Plane {
+                point_mm: p,
+                normal,
+            } => GivenSurface::Plane {
+                point: point_mm(p),
+                normal: direction(normal),
+            },
+            SurfaceDto::Sphere {
+                centre_mm,
+                radius_mm,
+            } => GivenSurface::Sphere {
+                centre: point_mm(centre_mm),
+                radius: Length::new(radius_mm),
+            },
+            SurfaceDto::Cylinder {
+                axis_point_mm,
+                axis,
+                radius_mm,
+            } => GivenSurface::Cylinder {
+                axis_point: point_mm(axis_point_mm),
+                axis: direction(axis),
+                radius: Length::new(radius_mm),
+            },
+            SurfaceDto::Cone {
+                apex_mm,
+                axis,
+                half_angle_rad,
+            } => GivenSurface::Cone {
+                apex: point_mm(apex_mm),
+                axis: direction(axis),
+                half_angle: rumi_core::units::Angle::new(half_angle_rad),
+            },
+        }
+    }
+}
+
+/// A face of a STEP named by geometry (spec E3-09 v2, row `step-faces`): its tag replaces `brep:<i>`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct FaceDto {
+    /// The face's tag in the mesh (not empty, not `brep:...` or `gmsh:...`, each tag once), e.g. `opt:0`.
+    tag: String,
+    /// The surface the face lies on; a face matches when its own surface is this one within 1e-3 mm.
+    #[serde(default)]
+    surface: Option<SurfaceDto>,
+    /// A point on the face, in mm (within 1e-3 mm of it): alone it names the face, as `<stem>.faces.json` does; with `surface` it picks among several faces on it.
+    #[serde(default)]
+    at_mm: Option<[f64; 3]>,
+    /// The product name (the in-house region) of the solid the face belongs to, for coincident faces of two solids.
+    #[serde(default)]
+    solid: Option<String>,
+}
+
+impl FaceDto {
+    fn query(&self) -> FaceQuery {
+        FaceQuery {
+            tag: self.tag.clone(),
+            surface: self.surface.map(SurfaceDto::surface),
+            at: self.at_mm.map(point_mm),
+            solid: self.solid.clone(),
+        }
+    }
+}
+
 /// What a `mesh` request meshes: a STEP file, or parts built from parameters.
 pub(crate) enum MeshSource<'a> {
     /// `step_path`, an existing file.
@@ -453,6 +577,9 @@ pub(crate) struct MeshRequest {
     /// `gmsh` (default) or `inhouse`.
     #[serde(default)]
     mesher: MesherDto,
+    /// `inhouse` with a `step_path` only (spec E3-09 v2): faces of the STEP named by geometry, each `{"tag", "surface", "at_mm", "solid"}` with a `surface` (`kind` `plane`, `sphere`, `cylinder` or `cone`), a point `at_mm` on the face, or both, in the STEP's frame in mm. The face's mesh tag is `tag` instead of `brep:<i>`. Default none.
+    #[serde(default)]
+    faces: Vec<FaceDto>,
 }
 
 impl MeshRequest {
@@ -477,6 +604,22 @@ impl MeshRequest {
                 return Err(err("invalid_request", PARTS_NEED_INHOUSE));
             }
             _ => {}
+        }
+        if !self.faces.is_empty() {
+            if self.mesher != MesherDto::Inhouse {
+                return Err(err(
+                    "invalid_request",
+                    "faces: mesher inhouse only; mesher gmsh names faces by <stem>.faces.json beside the STEP",
+                ));
+            }
+            if self.parts.is_some() {
+                return Err(err(
+                    "invalid_request",
+                    "faces: a STEP's faces; parts are tagged from construction (front_tag, back_tag, <name>:<face>)",
+                ));
+            }
+            rumi_mesh_inhouse::faces::check_queries(&self.face_queries())
+                .map_err(|e| err("invalid_request", format!("faces: {e}")))?;
         }
         if self.mesher == MesherDto::Inhouse {
             if self.boolean_tolerance_mm.is_some() {
@@ -512,6 +655,11 @@ impl MeshRequest {
             },
             boolean_tolerance,
         })
+    }
+
+    /// The `faces` entries as the in-house mesher's queries.
+    fn face_queries(&self) -> Vec<FaceQuery> {
+        self.faces.iter().map(FaceDto::query).collect()
     }
 
     /// What to mesh: the STEP file, which must exist (`step_not_found`), or the parts.
@@ -997,7 +1145,7 @@ fn mapped_error(e: &rumi_core::Error, fallback: &'static str) -> ToolError {
             }
             let kind = match *what {
                 "gmsh" => gmsh_kind(detail),
-                "face selection" | "convection" => "unknown_face",
+                "face selection" | "convection" | "face match" => "unknown_face",
                 "mount" if is_unknown_mount_face(detail) => "unknown_face",
                 "mount" => "bad_mount",
                 "material" => "unknown_region",
@@ -1011,7 +1159,8 @@ fn mapped_error(e: &rumi_core::Error, fallback: &'static str) -> ToolError {
                 | "pressure"
                 | "gravity"
                 | "general material"
-                | "conductivity tensor" => "invalid_request",
+                | "conductivity tensor"
+                | "faces" => "invalid_request",
                 "joint" | "bond" => "invalid_request",
                 "modes" => "invalid_request",
                 "cholesky" | "elastic solve" | "conduction solve" | "modal solve"
@@ -1048,6 +1197,7 @@ fn parts_mesh_error(e: &rumi_core::Error) -> ToolError {
 fn inhouse_mesh(
     source: MeshSource<'_>,
     spec: &MeshSpec,
+    faces: &[FaceQuery],
     runs_root: &Path,
 ) -> Result<(Run, rumi_mesh::VolumeMesh), ToolError> {
     match source {
@@ -1056,7 +1206,7 @@ fn inhouse_mesh(
                 max_edge: spec.size,
                 import_tolerance: spec.boolean_tolerance,
             };
-            rumi_mesh_inhouse::mesh_step(step, &inhouse, runs_root)
+            rumi_mesh_inhouse::mesh_step_with_faces(step, &inhouse, faces, runs_root)
                 .map_err(|e| inhouse_mesh_error(&e))
         }
         MeshSource::Parts(parts) => {
@@ -1084,7 +1234,7 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
     let (run, mesh) = match req.mesher {
         MesherDto::Gmsh => rumi_mesh_gmsh::mesh_step_spec(step.path()?, &spec, runs_root)
             .map_err(|e| err(gmsh_error_kind(&e), e.to_string()))?,
-        MesherDto::Inhouse => inhouse_mesh(step, &spec, runs_root)?,
+        MesherDto::Inhouse => inhouse_mesh(step, &spec, &req.face_queries(), runs_root)?,
     };
     let regions: std::collections::BTreeSet<&String> = mesh.regions.iter().collect();
     let run_id = run.id.as_str().to_string();
@@ -1388,7 +1538,7 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
             runs_root,
         ),
         MesherDto::Inhouse => {
-            let (mesh_run, mesh) = inhouse_mesh(step, &spec, runs_root)?;
+            let (mesh_run, mesh) = inhouse_mesh(step, &spec, &req.mesh.face_queries(), runs_root)?;
             rumi_thermal::run_steady_on_mesh_joined(
                 &mesh,
                 &mesh_run.id,

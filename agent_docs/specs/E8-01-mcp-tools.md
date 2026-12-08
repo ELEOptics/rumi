@@ -19,6 +19,9 @@
   waits for the user's approval): a ninth tool, `modal`, on `rumi-mcp-structural`, with its request fields, the
   unit suffixes `_hz` and `_m2_per_s4_per_hz`, and its rows in the error kinds `invalid_request` and
   `solve_failed`; no new error kind, and no existing tool, field or run id changes.
+  Amended by roadmap row `step-faces` (2026-12-07; spec E3-09 v2, `E3-09-step-faces-by-value.md`, proposed; this
+  amendment is proposed with it and needs the user's approval): the `faces` field of `mesh` (section "`faces`" below);
+  no new error kind.
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
 - Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_jobs::JobTable::{submit, status, result, cancel}`
 
@@ -95,6 +98,29 @@ runs and hashes as before.
   part, or with a `step_path`, it is `not_implemented`. A tet the curved boundary folds is `invalid_mesh` (mesh finer).
 - The run (tool `inhouse`) holds `parts.json` (every parameter, defaults written) in place of `input.step`;
   the same parameters give the same run id. `thermal_steady` takes `parts` in its nested `mesh`.
+
+`faces` (proposed with roadmap row `step-faces`; spec E3-09 v2). Additive: a request without `faces`, or with an
+empty one, parses, runs and hashes as before.
+- `faces`: array of `{"tag": "<tag>", "surface": {...}, "at_mm": [x, y, z], "solid": "<product>"}`, `mesher: inhouse`
+  and `step_path` only (`invalid_request` with `mesher: gmsh`, which names faces by `<stem>.faces.json`, and with
+  `parts`, whose faces are tagged from construction). Each names one face of the STEP by geometry, in the STEP's frame
+  in mm (after `rumi-step`'s unit conversion and assembly placements); the face's mesh tag is `tag` instead of
+  `brep:<i>` or `brep:<k>:<i>`. `surface` and `at_mm` are each optional, at least one given; `solid` is optional.
+  - `surface`, by `kind`: `plane` (`point_mm`, `normal`), `sphere` (`centre_mm`, `radius_mm`), `cylinder`
+    (`axis_point_mm`, `axis`, `radius_mm`), `cone` (`apex_mm`, `axis` from the apex into the half-cone,
+    `half_angle_rad` in `(0, pi/2)`). A face matches when its own surface is the same kind and the same within
+    `PROBE` (1e-3 mm) over the face; a B-spline face never matches a `surface` (give `at_mm`).
+  - `at_mm`: a point within `PROBE` of the face (the `<stem>.faces.json` form); alone it names the face, with a
+    `surface` it picks among several faces on it.
+  - `solid`: the product name (the in-house region) to look in, for coincident faces of two solids.
+  - A tag that is empty, starts with `brep:` or `gmsh:`, or is given twice, neither `surface` nor `at_mm`, a value
+    that is not finite, a zero direction, a radius not above zero or a half angle out of range is
+    `invalid_request`, refused before the STEP is looked for or meshed.
+  - A `solid` naming no solid, a face matching nothing, several faces matching (the detail lists them; add `at_mm`
+    or `solid`), one face matched by two entries, and a matched face bonded over its whole area are `unknown_face`.
+  - The run holds `surfaces.json` (the entries sorted by tag, every field written) beside `input.step` and
+    `params.json`; it is part of the run id only when `faces` is not empty. `thermal_steady` takes `faces` in its
+    nested `mesh`. `order: quadratic` with a `step_path` stays `not_implemented`.
 
 `inspect`:
 - `mesh_run_id`: 64-hex id of a gmsh or inhouse mesh run under the runs root.
@@ -243,13 +269,13 @@ Each core error maps to exactly one kind; a kind is stable, `detail` is free tex
 
 | Kind | When | Core source |
 | -- | -- | -- |
-| `invalid_request` | JSON that is not valid, an unknown or missing field, a wrong type, a non-finite number, `size_mm <= 0`, a `boolean_tolerance_mm` that is `<= 0` or not finite, a convection `h_w_per_m2_k < 0`, an unknown `tool` (a direct call or the CLI; `submit` gives `unknown_tool`); under `mesher: inhouse` a STEP that does not read, a `<stem>.faces.json` or `<stem>.heal.json` beside the STEP, a `boolean_tolerance_mm`, or a `gmsh:<id>` convection, `fixed_faces`, `flux` or `power` face; a `heat_source` grid that is malformed or does not cover the mesh, a negative density (row `loads-by-face`); a general material or conductivity tensor that is not one, or a region given both an isotropic and a general one (row `materials-2`); a `modal` request's `modes` 0, density, `e_pa` or `nu` out of range, moving mount or bad `base_shake` (row `modal`); `step_path` and `parts` both or neither, `parts` under `mesher: gmsh` or empty, a part parameter no part can have (a frame that is not orthonormal included), a tag repeated within a part or given by two parts (row `own-meshers`) | the DTO parse; `Error::Failed` `step`, `sidecar`, `flux`, `power`, `heat source`, `pressure`, `gravity`, `parts` |
+| `invalid_request` | JSON that is not valid, an unknown or missing field, a wrong type, a non-finite number, `size_mm <= 0`, a `boolean_tolerance_mm` that is `<= 0` or not finite, a convection `h_w_per_m2_k < 0`, an unknown `tool` (a direct call or the CLI; `submit` gives `unknown_tool`); under `mesher: inhouse` a STEP that does not read, a `<stem>.faces.json` or `<stem>.heal.json` beside the STEP, a `boolean_tolerance_mm`, or a `gmsh:<id>` convection, `fixed_faces`, `flux` or `power` face; a `heat_source` grid that is malformed or does not cover the mesh, a negative density (row `loads-by-face`); a general material or conductivity tensor that is not one, or a region given both an isotropic and a general one (row `materials-2`); a `modal` request's `modes` 0, density, `e_pa` or `nu` out of range, moving mount or bad `base_shake` (row `modal`); `step_path` and `parts` both or neither, `parts` under `mesher: gmsh` or empty, a part parameter no part can have (a frame that is not orthonormal included), a tag repeated within a part or given by two parts (row `own-meshers`); a `faces` entry with a bad tag or value, or `faces` with `mesher: gmsh` or `parts` (row `step-faces`) | the DTO parse; `Error::Failed` `step`, `sidecar`, `flux`, `power`, `heat source`, `pressure`, `gravity`, `parts`, `faces` |
 | `step_not_found` | `step_path` does not exist or cannot be read | `mesh_step_spec` `Error::Io` on the STEP |
 | `run_not_found` | `mesh_run_id` or `thermal_run_id` has no run under the runs root, or the run is of another tool (an `inspect` of a thermal run, which accepts only gmsh and inhouse mesh runs), or the thermal run's mesh run is missing or is of another tool | `Run::open` |
 | `gmsh_unavailable` | `python3` or `gmsh` missing, or the wrong version | `Error::GmshUnavailable` |
 | `gmsh_failed` | Gmsh ran and failed (a bad STEP, a face-map error, a heal-map error, a region name that does not parse) | `Error::GmshFailed`, `Error::FaceMap`, `Error::RegionName` |
 | `invalid_mesh` | the mesh fails a `rumi-validate` check, or the in-house mesher fails (`mesh`, `thermal_steady` under `mesher: inhouse`) | `Error::InvalidMesh`, `Error::Failed` `invalid mesh` (in-house), `Error::Failed` `mesh-tet`, `mesh-surf …`, `mesh-inhouse overlay`, `inhouse`, `boundary`, `part build` and `tet10` (row `own-meshers`: a part the builder refuses from valid parameters, a Tet10 the curved boundary folds) and any other in-house `Failed` with no row above |
-| `unknown_face` | a face name that no boundary tag has (convection `face`, mount `face`, and the `face` of `fixed_faces`, `flux`, `power` and `pressure`); a plane with no face | `Error::Failed` `face selection`, `mount` |
+| `unknown_face` | a `faces` entry that matches no face, several faces or a face another entry matches, or names no solid (row `step-faces`); a face name that no boundary tag has (convection `face`, mount `face`, and the `face` of `fixed_faces`, `flux`, `power` and `pressure`); a plane with no face | `Error::Failed` `face selection`, `mount`, `face match` |
 | `unknown_region` | a region with no material (isotropic or general), conductivity (or tensor) or (under `gravity`) density, or one of these for no region | `rumi_mesh::per_region` `Error::Failed` |
 | `bad_mount` | a point mount on no node, a mount with no component, conflicting constraints | `Error::Failed` `mount` |
 | `solve_failed` | a singular or non-finite solve, including constraints leaving a rigid-body motion; a nodal temperature outside an expansion table (row `materials-2`); a `modal` eigen-solve that fails, or a base shake of a body with a rigid-body mode (row `modal`) | `Error::Failed` `elastic solve`, `conduction solve`, `cholesky`, `modal solve`, `base shake` |

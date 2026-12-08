@@ -1402,6 +1402,40 @@ mod tests {
         }
     }
 
+    /// Given a box and a cylinder; when each face's box is taken (`query::face_bbox`); then a box face's box is its
+    /// rectangle and the cylinder wall's is `[c - r, c + r]` across and `[0, h]` along the axis.
+    /// oracle: closed-form (the box and the cylinder's extents, row `step-faces`)
+    #[test]
+    fn face_boxes_match_closed_form() {
+        let close = |got: Point3, want: [f64; 3]| {
+            let g = [got.x, got.y, got.z].map(|l| l.value());
+            (0..3).all(|k| {
+                (g[k] - want[k]).abs() <= NURBS_ORACLE.ratio().value() * want[k].abs().max(1.0)
+            })
+        };
+        let (b, s) = box_solid([1., 2., 3.], [10., 20., 30.], false);
+        let faces = b.shell(b.solid(s).shells[0]).faces.clone();
+        // Faces 0 and 1 are the bottom (z = 3) and top (z = 33) rectangles.
+        for (face, z) in [(faces[0], 3.), (faces[1], 33.)] {
+            let (lo, hi) = crate::query::face_bbox(&b, face).unwrap();
+            assert!(
+                close(lo, [1., 2., z]) && close(hi, [11., 22., z]),
+                "{lo:?} {hi:?}"
+            );
+        }
+        // Base at z0 = 0: the fixture's frame origin is at z0 and its heights run over [z0, z0 + h] from it.
+        let (b, s) = cylinder_solid([1., -1.], 5., 0., 12.);
+        let faces = b.shell(b.solid(s).shells[0]).faces.clone();
+        // The fixture builds the wall first, then the two caps (`cylinder_solid_at`); its wall is a NURBS patch
+        // (`cylinder_patch`) with no analytic tag, so it is picked by that order, not by an area compare.
+        let wall = faces[0];
+        let (lo, hi) = crate::query::face_bbox(&b, wall).unwrap();
+        assert!(
+            close(lo, [-4., -6., 0.]) && close(hi, [6., 4., 12.]),
+            "{lo:?} {hi:?}"
+        );
+    }
+
     /// A whole sphere of radius `r` about `c`: one face, seam and poles, the loop counter-clockwise in `(u, v)`.
     fn sphere_solid(c: [f64; 3], r: f64) -> (Brep, SolidId) {
         let mut b = BrepBuilder::new(NoChecker);

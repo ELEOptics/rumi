@@ -1,6 +1,7 @@
 //! STEP to a Tet4 `VolumeMesh` with the in-house mesher (plan 2470). `mesh_solids` runs the
 //! sized surface, `recover`, `refine_frozen` and `improve`; `mesh_step` reads the file and writes the run.
 
+pub mod faces;
 pub mod interface;
 mod run;
 mod tet10;
@@ -26,6 +27,8 @@ use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, TetError, improve, recover, refine_froz
 use rumi_parts::{CapFace, Frame, Part, PartSpec, Profile};
 use rumi_step::StepModel;
 use rumi_validate::{BrepChecks, Check, Validate};
+
+use faces::FaceQuery;
 
 /// What to mesh.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -352,6 +355,64 @@ pub fn mesh_solids(model: &StepModel, spec: &Spec) -> Result<VolumeMesh, Error> 
     mesh_named(&solids, spec.max_edge)
 }
 
+/// A model's solids with their product names, in `StepModel::solids`' order.
+fn named_solids(model: &StepModel) -> Vec<(&Brep, &str)> {
+    model
+        .solids
+        .iter()
+        .map(|s| (&s.brep, s.product.as_str()))
+        .collect()
+}
+
+/// [`mesh_solids`] with faces named by value (spec E3-09 v2, row `step-faces`): each query's face
+/// ([`faces::match_faces`]) carries the query's tag instead of `brep:<i>` or `brep:<k>:<i>`; every other face keeps
+/// its generated tag. With no query it is [`mesh_solids`].
+///
+/// # Errors
+/// [`faces::match_faces`]' (`"faces"`, `"face match"`); [`mesh_solids`]'; `Error::Failed` with `what` `"face match"`
+/// when a matched face is bonded to another solid over its whole area, so its tag would carry no triangle.
+pub fn mesh_solids_with_faces(
+    model: &StepModel,
+    spec: &Spec,
+    queries: &[FaceQuery],
+) -> Result<VolumeMesh, Error> {
+    if queries.is_empty() {
+        return mesh_solids(model, spec);
+    }
+    let solids = named_solids(model);
+    let matched = faces::match_faces(&solids, queries)?;
+    let tagged = faces::tag_copies(&solids, &matched, false);
+    let named: Vec<(&Brep, &str)> = tagged.iter().zip(&solids).map(|(b, s)| (b, s.1)).collect();
+    let mesh = mesh_named(&named, spec.max_edge)?;
+    faces::reached(&mesh, &matched, &solids)?;
+    Ok(mesh)
+}
+
+/// The Tet10 mesh of a Tet4 mesh of `model`'s solids made with `queries` ([`mesh_solids_with_faces`]): [`promote`]'s
+/// rules (ADR-0064), each boundary tag's faces found on a copy of the solids where every face carries its mesh tag:
+/// the query's, or the generated `brep:<i>` (one solid) or `brep:<k>:<i>` (several) written onto the face.
+///
+/// One solid only, as [`promote`] takes one part (ADR-0064).
+///
+/// # Errors
+/// [`faces::match_faces`]'; `Error::NotImplemented` for more than one solid (a mid-edge node where two solids meet
+/// on a curved edge is not put on the edge yet); [`promote`]'s `"tet10"`.
+pub fn promote_solids(
+    mesh: &VolumeMesh,
+    model: &StepModel,
+    queries: &[FaceQuery],
+) -> Result<VolumeMesh, Error> {
+    let solids = named_solids(model);
+    let matched = if queries.is_empty() {
+        Vec::new()
+    } else {
+        faces::match_faces(&solids, queries)?
+    };
+    let tagged = faces::tag_copies(&solids, &matched, true);
+    let breps: Vec<&Brep> = tagged.iter().collect();
+    tet10::promote_breps(mesh, &breps)
+}
+
 /// Meshes named solids: one alone, or several bonded ([`mesh_solids`]); the name is the region.
 fn mesh_named(solids: &[(&Brep, &str)], max_edge: Length) -> Result<VolumeMesh, Error> {
     match solids {
@@ -409,6 +470,22 @@ pub fn mesh_parts(parts: &[Part], max_edge: Length) -> Result<VolumeMesh, Error>
 /// `Error::Failed` with `what` `"io"`, naming the path; a `<stem>.faces.json` or `<stem>.heal.json` beside it is
 /// `Error::Failed` with `what` `"sidecar"`, naming the file (this mesher reads neither); the rest is [`mesh_solids`].
 pub fn mesh_step(step: &Path, spec: &Spec, runs_root: &Path) -> Result<(Run, VolumeMesh), Error> {
+    mesh_step_with_faces(step, spec, &[], runs_root)
+}
+
+/// [`mesh_step`] with faces named by value ([`mesh_solids_with_faces`], spec E3-09 v2). The queries are checked
+/// ([`faces::check_queries`]) before the STEP is read; when there is one, the run also keeps `surfaces.json` (the
+/// queries sorted by tag, every field written), so a run with none is [`mesh_step`]'s, with its id.
+///
+/// # Errors
+/// [`faces::check_queries`]' `"faces"` first, then [`mesh_step`]'s and [`mesh_solids_with_faces`]'.
+pub fn mesh_step_with_faces(
+    step: &Path,
+    spec: &Spec,
+    queries: &[FaceQuery],
+    runs_root: &Path,
+) -> Result<(Run, VolumeMesh), Error> {
+    faces::check_queries(queries)?;
     let io = |path: &Path, e: std::io::Error| Error::Failed {
         what: "io",
         detail: format!("{}: {e}", path.display()),
@@ -440,8 +517,15 @@ pub fn mesh_step(step: &Path, spec: &Spec, runs_root: &Path) -> Result<(Run, Vol
         "min_angle_deg": SURFACE_MIN_ANGLE_DEG,
     })
     .to_string();
-    let inputs: [(&str, &[u8]); 2] = [("input.step", &bytes), ("params.json", params.as_bytes())];
-    cached_run(runs_root, &inputs, || mesh_solids(&model, spec))
+    let surfaces = faces::surfaces_json(queries);
+    let mut inputs: Vec<(&str, &[u8])> =
+        vec![("input.step", &bytes), ("params.json", params.as_bytes())];
+    if !queries.is_empty() {
+        inputs.push(("surfaces.json", surfaces.as_bytes()));
+    }
+    cached_run(runs_root, &inputs, || {
+        mesh_solids_with_faces(&model, spec, queries)
+    })
 }
 
 /// The run of `inputs` under `runs_root` (tool `inhouse`): the complete run of the same inputs reused
