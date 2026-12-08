@@ -61,3 +61,11 @@ pub const L2_ORDER_MIN: f64 = 1.8;
 /// Lowest acceptable observed order of the H1-seminorm error (O1): O(h) for linear elements (Brenner and
 /// Scott, ch. 4–5, Céa's lemma with the interpolation estimate). 0.9 leaves the same 10% as `L2_ORDER_MIN`.
 pub const H1_ORDER_MIN: f64 = 0.9;
+
+/// Largest difference, in K, between the wall split with a joint of h = 1e8 W/(m²·K) and the bonded wall
+/// (`tests/joint_wall.rs`, row `interface-layers`). The joint adds the resistance 1/h = 1e-8 m²·K/W to the
+/// wall's 0.023, so the split solution sits within the joint's jump q/h = 4.3e-5 K (q = 100 K / 0.023) of the
+/// bonded one. Round-off: h A over a pair (about 1e3 W/K) against a tet's k L (about 1e-2 W/K) raises
+/// cond(K) by about 1e5, so about 1e-16 × 1e7 × 100 K = 1e-7 K. 1e-4 K is twice the jump; a joint that
+/// conducted nothing, or a pair coupled to the wrong node, is off by tens of kelvin.
+pub const JOINT_BONDED_K: f64 = 1e-4;

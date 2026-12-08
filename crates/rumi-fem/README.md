@@ -137,6 +137,17 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
     `solve_conduction_general(mesh, k: &[&ConductivityTensor], source, fixed, convection, flux)`:
     `q = −K ∇T` with `K' = R K Rᵀ` per tet; otherwise `solve_conduction_loaded`, which is unchanged to the bit.
 - Element kernels (`tet4`, `tet10`, `elastic`'s B and D) and matrices are crate-private.
+- Interface layers (roadmap row `interface-layers`, ADR-0067), on the node-matched pairs of a split interface
+  (`rumi_mesh::split_interface`, `rumi_mesh::Interface`). The pairs become interface points (each side's nodes
+  and shape values or weights, an area and the unit normal from a to b, its side from a's owning tet as
+  `pressure_load` takes it), and the layers are assembled from the points alone, so AU's interpolated pairs
+  would add a builder of points only.
+  - `Joint { pairs, h: HeatTransferCoeff }` with `solve_conduction_joined(mesh, k, source, fixed, convection,
+    flux, joints)` and `solve_conduction_general_joined` (the tensor twin): the heat flow `h (T_a − T_b)` per
+    unit area across each pair, the consistent `h ∫ g gᵀ dA` with `g = (−N_a, +N_b)` on the corner Tri3 (on a
+    Tet10 mesh too: conduction solves the corners, ADR-0024). `reaction` keeps its meaning (a joint is inside
+    the body). With no joints they are `solve_conduction_loaded` and `solve_conduction_general` to the bit.
+    `joint_heat_flow(mesh, joint, temperature)` is `∫ h (T_a − T_b) dA` (W, a to b).
 
 ## Test
 `cargo test -p rumi-fem`. The tests need `gmsh` on `PATH` (`tools/oracle-gmsh/README.md`); they fail, never
@@ -194,3 +205,8 @@ Tet10's load does the closed form's work and a Tet4's one-point rule is within i
 outside the table is an error naming it. `tests/conduction_tensor.rs`: a slab carries `K_zz` whatever the
 other two are; a held slab with turned axes carries `n·K·n`, an insulated rod `1/(n·K⁻¹·n)`; the frame
 property; an isotropic tensor is the isotropic solve to round-off.
+`tests/joint_wall.rs` (row `interface-layers`, R14's wall with a joint resistance): `two_slab.step` split between
+`metal` and `glass`, held at 300 K and 400 K at its ends, with a joint of 500 W/(m²·K): every node on the two
+lines of slope q/k with q = ΔT / (L₁/k₁ + 1/h + L₂/k₂), the jump q/h at every pair, and the end and joint flows
+q A, Tet4 and Tet10 (`TEMPERATURE_K`, `HEAT_FLOW_REL`); with h = 1e8 W/(m²·K) the split wall is the bonded one
+within `JOINT_BONDED_K`.
