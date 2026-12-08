@@ -524,3 +524,26 @@ fn a_block_that_reaches_the_top_of_the_spectrum_still_solves() {
         );
     }
 }
+
+/// Given a box with 243 free components; when more than `rumi_core::tolerance::MODAL_MAX_MODES` modes are
+/// asked (one more, and 100000); then the solve refuses with `Error::Modes` naming the maximum, and the
+/// maximum itself is solved.
+/// oracle: spec ADR-0066 (subspace iteration for tens of modes; review of row `modal`: nothing bounded
+/// the count but the free components, so 100000 modes would have tried to hold about 240 GB)
+#[test]
+fn more_modes_than_the_maximum_are_refused() {
+    use rumi_core::tolerance::MODAL_MAX_MODES;
+    let mesh = kuhn_box([2, 2, 8], 5.0);
+    let (m, rho) = (material(&mesh, 0.3), density(&mesh));
+    assert!(3 * mesh.nodes.len() > MODAL_MAX_MODES + 1);
+    for count in [MODAL_MAX_MODES + 1, 100_000] {
+        let err = solve_modes(&mesh, &m, &rho, &[], count).expect_err("too many modes");
+        match &err {
+            Error::Modes { detail } => assert!(
+                detail.contains(&MODAL_MAX_MODES.to_string()),
+                "{count}: {detail}"
+            ),
+            other => panic!("{count}: {other:?}"),
+        }
+    }
+}

@@ -7,7 +7,8 @@ use faer::linalg::solvers::Solve;
 use faer::sparse::{SparseColMat, Triplet};
 use faer::{Mat, Side};
 use rumi_core::tolerance::{
-    MODAL_EIGENVALUE, MODAL_MAX_ITERATIONS, MODAL_RESIDUAL, MODAL_RIGID, MODAL_SHIFT,
+    MODAL_EIGENVALUE, MODAL_MAX_ITERATIONS, MODAL_MAX_MODES, MODAL_RESIDUAL, MODAL_RIGID,
+    MODAL_SHIFT,
 };
 use rumi_core::{BodyForce, Density, Frequency, Mass, Ratio, Temperature};
 use rumi_mesh::{Axis, VolumeMesh};
@@ -356,7 +357,7 @@ type ElementStiffness = (Vec<usize>, Vec<f64>);
 /// A body, or a part of it, that the held components do not fix has rigid-body modes: they come first,
 /// at exactly 0 Hz ([`Modes::rigid`] counts them; `rumi_core::tolerance::MODAL_RIGID` judges them).
 ///
-/// `count` of zero or above the number of free components, a density that is not positive and finite
+/// `count` of zero, above the number of free components or above `rumi_core::tolerance::MODAL_MAX_MODES`, a density that is not positive and finite
 /// ([`Error::Material`]) and a solve that does not converge are refused ([`Error::Modes`] says why);
 /// `material` or `density` not one per tet is [`Error::SourceLength`]; a held node outside the mesh is
 /// [`Error::NodeOutOfRange`]; a free node in no tet, or a Tet10 with a non-positive Jacobian, is
@@ -413,6 +414,14 @@ fn modes_of(
     quadrature: MassQuadrature,
     stiffness: impl Fn(&[Xyz], usize) -> Result<ElementStiffness, Error>,
 ) -> Result<Modes, Error> {
+    if count > MODAL_MAX_MODES {
+        return Err(Error::Modes {
+            detail: format!(
+                "{count} modes asked; a modal solve computes at most {MODAL_MAX_MODES} \
+                 (rumi_core::tolerance::MODAL_MAX_MODES, ADR-0066)"
+            ),
+        });
+    }
     mass::check(mesh, density)?;
     let n = mesh.nodes.len();
     let mut is_held = vec![false; 3 * n];

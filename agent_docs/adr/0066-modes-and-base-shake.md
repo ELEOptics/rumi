@@ -101,6 +101,10 @@ not to slow the iteration: mode `i` converges at the rate `(λ_i + μ) / (λ_{q+
 unshifted rate unless `λ_i < μ`, that is unless the mode is more than seven decades below the mesh's own
 top frequency. Then the iteration is slower, not wrong.
 
+**The count.** At most `rumi_core::tolerance::MODAL_MAX_MODES` (100) modes per solve, refused before
+anything is assembled (added in review: nothing bounded the count but the free components, and the
+block's memory grows with it, about 48 bytes per free component and vector).
+
 **The guard.** Eight vectors beyond the wanted `n` (Bathe's `q = min(2n, n + 8)` without its `2n` branch,
 which for a small `n` leaves a degenerate pair or a cluster without a guard).
 

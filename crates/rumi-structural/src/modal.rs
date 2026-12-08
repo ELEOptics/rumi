@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use rumi_core::tolerance::MODAL_MAX_MODES;
 use rumi_core::{Density, Error, Length, Ratio};
 use rumi_fem::{BaseShake, Modes, ShakeResponse, Spectrum};
 use rumi_jobs::{Run, RunId};
@@ -177,6 +178,15 @@ pub fn run_modal_on_mesh(
         return Err(failed(
             "modes",
             "no mode asked: modes must be at least 1".into(),
+        ));
+    }
+    if count > MODAL_MAX_MODES {
+        return Err(failed(
+            "modes",
+            format!(
+                "{count} modes asked: a modal run computes at most {MODAL_MAX_MODES} \
+                 (rumi_core::tolerance::MODAL_MAX_MODES)"
+            ),
         ));
     }
     if let Some(shake) = base_shake {

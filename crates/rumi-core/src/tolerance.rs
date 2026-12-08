@@ -493,6 +493,15 @@ pub const MODAL_EIGENVALUE: RelTol = RelTol(Ratio::new(1e-9));
 /// wider than the guard) is at fault and the solve says so.
 pub const MODAL_MAX_ITERATIONS: usize = 300;
 
+/// The most modes one modal eigen-solve computes (`rumi_fem::solve_modes`, ADR-0066). A count. The
+/// subspace iteration keeps about six blocks of `count + 8` vectors over the free components, 48 bytes
+/// per component and vector: 100 modes on the 5e5 components of the largest mesh the gate's static runs
+/// use (the mirror of `fixtures/mirror/` at 2.5 mm) is 2.6 GB beside the factor's 8 GB, the most a laptop
+/// holds. The ADR scopes subspace iteration to the ten to thirty modes a mount study asks for and points
+/// to Lanczos past a hundred; 100 is three times the top of that scope. Past it the request is refused
+/// before anything is assembled (review of row `modal`: `modes: 100000` would have tried about 240 GB).
+pub const MODAL_MAX_MODES: usize = 100;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -516,6 +525,13 @@ mod tests {
         assert!(MODAL_RESIDUAL.ratio().value() > 10.0 * shift);
         assert!(MODAL_EIGENVALUE.ratio().value() < MODAL_RESIDUAL.ratio().value());
         const { assert!(MODAL_MAX_ITERATIONS >= 260) };
+    }
+
+    #[test]
+    fn modal_max_modes_covers_the_adr_s_scope() {
+        // oracle: spec ADR-0066 (subspace iteration for the ten to thirty modes of a mount study, Lanczos
+        // past a hundred): the maximum covers the scope and stays under the hundreds
+        const { assert!(MODAL_MAX_MODES >= 30 && MODAL_MAX_MODES <= 100) };
     }
 
     #[test]

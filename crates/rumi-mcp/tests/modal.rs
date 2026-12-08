@@ -248,3 +248,28 @@ fn an_absent_damping_ratio_is_0_05() {
     let absent = call("modal", &absent.to_string(), &runs).expect("damping absent");
     assert_eq!(absent.run_id, given.run_id);
 }
+
+/// Given requests whose `mesh_run_id` names no run and that ask for more modes than
+/// `rumi_core::tolerance::MODAL_MAX_MODES`; when `modal` runs; then each is `invalid_request` before the
+/// lookup.
+/// oracle: spec E8-01 (row `modal`, review): `modes` is at most `MODAL_MAX_MODES`
+#[test]
+fn too_many_modes_are_invalid_request_before_any_lookup() {
+    let runs = fresh("mcp_modal_too_many");
+    let max = rumi_core::tolerance::MODAL_MAX_MODES;
+    let mut at_max = request(&"0".repeat(64), false);
+    at_max["modes"] = json!(max);
+    let e = call("modal", &at_max.to_string(), &runs).expect_err("no such run");
+    assert_eq!(
+        e.kind, "run_not_found",
+        "the maximum reaches the lookup: {}",
+        e.detail
+    );
+    for modes in [max + 1, 100_000] {
+        let mut req = at_max.clone();
+        req["modes"] = json!(modes);
+        let e = call("modal", &req.to_string(), &runs).expect_err("too many modes");
+        assert_eq!(e.kind, "invalid_request", "{modes}: {}", e.detail);
+        assert!(e.detail.contains(&max.to_string()), "{}", e.detail);
+    }
+}

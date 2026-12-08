@@ -439,3 +439,27 @@ fn bad_requests_are_refused_before_the_run() {
     }
     assert_eq!(run_dirs(&runs_root), before, "no run was started");
 }
+
+/// Given the bar's mesh run; when a modal run asks for more modes than
+/// `rumi_core::tolerance::MODAL_MAX_MODES`; then it is refused as `modes` and no run directory is left.
+/// oracle: spec ADR-0066 (review of row `modal`: the mode count has a maximum)
+#[test]
+fn more_modes_than_the_maximum_are_refused_before_the_run() {
+    let (runs_root, mesh_run, _) = bar("modal_too_many");
+    let (materials, density, rollers) = (materials(), density(), clamp());
+    let input = ModalInput {
+        materials: &materials,
+        density: &density,
+        rollers: &rollers,
+        mounts: &[],
+        modes: rumi_core::tolerance::MODAL_MAX_MODES + 1,
+        base_shake: None,
+    };
+    let before = run_dirs(&runs_root);
+    let err = run_modal(&mesh_run, &input, &runs_root).expect_err("too many modes");
+    assert!(
+        matches!(err, rumi_core::Error::Failed { what: "modes", .. }),
+        "{err}"
+    );
+    assert_eq!(run_dirs(&runs_root), before, "no run left");
+}
