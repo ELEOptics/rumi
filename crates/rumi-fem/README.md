@@ -136,7 +136,52 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   - `ConductivityTensor { k: [[Conductivity; 3]; 3], frame }` (`isotropic`, `principal`, `check`) with
     `solve_conduction_general(mesh, k: &[&ConductivityTensor], source, fixed, convection, flux)`:
     `q = −K ∇T` with `K' = R K Rᵀ` per tet; otherwise `solve_conduction_loaded`, which is unchanged to the bit.
-- Element kernels (`tet4`, `tet10`, `elastic`'s B and D) and matrices are crate-private.
+- Modes and base shake (roadmap row `modal`, ADR-0066):
+  - `inertia_force(mesh, density: &[Density], acceleration: &[[Acceleration; 3]]) -> Result<Vec<[Force; 3]>, Error>`:
+    `M a` with the consistent mass `∫ ρ N_a N_b dV` (Tet4 closed form `ρV/20·(1 + δ_ab)`; Tet10 the 14-point
+    degree-5 rule, exact on a straight-sided tet). It is how the tests read M (a unit acceleration sums to ρV).
+  - `solve_modes(mesh, material, density, held: &[(usize, Axis)], count) -> Result<Modes, Error>`: the lowest
+    `count` modes of `K φ = ω² M φ` with the held components removed, by shift-and-invert subspace iteration
+    (one sparse Cholesky of `K + μM`, `μ` = `MODAL_SHIFT` of `tr(K)/tr(M)`) and a dense Rayleigh–Ritz step.
+    `Modes` holds `frequency` (Hz; a mode under `MODAL_RIGID` is a rigid-body mode at exactly 0),
+    `shape` (mass-normalised, per node, a held component 0), `participation` and `effective_mass` per axis
+    (with the free-held mass coupling), `total_mass`, `rigid`, `iterations` and each mode's `residual`.
+  - `solve_modes_with(.., quadrature: MassQuadrature)`: `MassQuadrature::Exact` is `solve_modes`;
+    `StiffnessRule` integrates the mass with one point (Tet4) or the 4-point degree-2 rule (Tet10), as
+    CalculiX 2.23 does; it exists for `rumi-ccx`'s cross-check only.
+  - `base_shake(&Modes, &BaseShake) -> Result<ShakeResponse, Error>`: the response relative to the base under
+    a random base acceleration along `direction` with a one-sided spectral density (`Spectrum::Flat` or
+    `Spectrum::Table`, straight on log–log axes) and one damping ratio, by modal superposition with every
+    pair's cross term `∫ Re(H_i H_j*) S df` on a grid that resolves each half-power band. `ShakeResponse::rms(shape)`
+    gives the RMS of any linear combination of the modes (a node, a face's mean); `input_rms` and `band` too.
+    `BaseShake::check` refuses a bad shake before any solve; a rigid mode is refused (`Error::BaseShake`).
+- Interface layers (roadmap row `interface-layers`, ADR-0067), on the node-matched pairs of a split interface
+  (`rumi_mesh::split_interface`, `rumi_mesh::Interface`). The pairs become interface points (each side's nodes
+  and shape values or weights, an area and the unit normal from a to b, its side from a's owning tet as
+  `pressure_load` takes it), and the layers are assembled from the points alone, so AU's interpolated pairs
+  would add a builder of points only.
+  - `Joint { pairs, h: HeatTransferCoeff }` with `solve_conduction_joined(mesh, k, source, fixed, convection,
+    flux, joints)` and `solve_conduction_general_joined` (the tensor twin): the heat flow `h (T_a − T_b)` per
+    unit area across each pair, the consistent `h ∫ g gᵀ dA` with `g = (−N_a, +N_b)` on the corner Tri3 (on a
+    Tet10 mesh too: conduction solves the corners, ADR-0024). `reaction` keeps its meaning (a joint is inside
+    the body). With no joints they are `solve_conduction_loaded` and `solve_conduction_general` to the bit.
+    `joint_heat_flow(mesh, joint, temperature)` is `∫ h (T_a − T_b) dA` (W, a to b).
+  - `Bond { pairs, layer: BondLayer { k_n, k_s, thickness, alpha } }` (`k_n`, `k_s` in `StiffnessPerArea`, Pa/m)
+    with `solve_elastic_bonded(mesh, material, loads, extra, bonds, fixed)` and `reactions_bonded`, and the general
+    material's `solve_elastic_general_bonded` and `reactions_general_bonded`: the energy
+    `½ ∫ [k_n (δ_n − α t ΔT)² + k_s |δ_t|²] dA`, `δ = u_b − u_a`, n from a to b, ΔT the mean of the two sides'
+    interpolated temperatures against `t_ref`; Tri3 on a Tet4 mesh, the (curved) Tri6 on a Tet10 mesh, by the
+    pressure load's 6-point degree-4 rule. With no bonds they are the solves and reactions without, to the bit.
+    `element_stress` and the nodal stresses are the tets' alone.
+  - `BondLayer::disc(e, Compressibility, radius, thickness, alpha)`: a bonded disc's `k_n = E_a' / t` and
+    `k_s = G / t`, with `apparent_modulus(e, Compressibility, radius, thickness)` Gent and Lindley's
+    `E_a = E (1 + 2 S²)`, `S = a / (2 t)`, `1 / E_a' = 1 / E_a + 1 / K` (`Compressibility::Bulk(K)` or
+    `Poisson(ν)`).
+  - `BondLayer::check()`: `k_n` positive and finite, `k_s` and `thickness` zero or positive and finite, `alpha`
+    finite; `Error::Material` naming what failed. Every bonded solve makes it; a caller makes it first to refuse
+    a request early.
+- Element kernels (`tet4`, `tet10`, `elastic`'s B and D) and matrices are crate-private; the scalar mass
+  kernels `scalar_tet4` and `scalar_tet10` are the ones row AS's capacity matrix will take.
 
 ## Test
 `cargo test -p rumi-fem`. The tests need `gmsh` on `PATH` (`tools/oracle-gmsh/README.md`); they fail, never
@@ -194,3 +239,24 @@ Tet10's load does the closed form's work and a Tet4's one-point rule is within i
 outside the table is an error naming it. `tests/conduction_tensor.rs`: a slab carries `K_zz` whatever the
 other two are; a held slab with turned axes carries `n·K·n`, an insulated rod `1/(n·K⁻¹·n)`; the frame
 property; an isotropic tensor is the isotropic solve to round-off.
+`tests/joint_wall.rs` (row `interface-layers`, R14's wall with a joint resistance): `two_slab.step` split between
+`metal` and `glass`, held at 300 K and 400 K at its ends, with a joint of 500 W/(m²·K): every node on the two
+lines of slope q/k with q = ΔT / (L₁/k₁ + 1/h + L₂/k₂), the jump q/h at every pair, and the end and joint flows
+q A, Tet4 and Tet10 (`TEMPERATURE_K`, `HEAT_FLOW_REL`); with h = 1e8 W/(m²·K) the split wall is the bonded one
+within `JOINT_BONDED_K`.
+`tests/bond.rs` (row `interface-layers`, R14's bonded layer): two stiff blocks (ν = 0, no expansion) of a split Kuhn
+box joined by a bond, Tet4 and Tet10: pulled by σ they open σ / k_n, sheared by τ (pure shear) they slide τ / k_s,
+heated by ΔT they separate α t ΔT with no stress and no reaction, every node to round-off; no bond is the elastic
+solve to the bit; the Gent and Lindley helper against hand values; and the solid disc of `fixtures/bond/` (Tet10,
+ν = 0.499, S = 2) between rigid plates against the formula within `BOND_SOLID_REL` at 0.8 mm (ratio 1.023; the
+fixture's README has the refinement).
+Row `modal` (ADR-0066): `tests/mass.rs` reads the consistent mass through `inertia_force` (a rigid translation
+carries ρV and a rigid rotation the box's moment of inertia, each tet its own density, a curved Tet10 keeps
+its mass, M is symmetric and positive definite, bad inputs are refused; `tet10`'s unit test checks the
+14-point rule on every monomial to degree 5); `tests/modes.rs` checks a
+free bar's six rigid modes and its axial modes against `(n/2L)√(E/ρ)`, a cantilever's bending modes against
+Euler–Bernoulli, the effective masses, M- and K-orthogonality, that frequencies fall under refinement, and
+that `MassQuadrature::StiffnessRule` keeps ρV and the rigid modes; `tests/base_shake.rs` checks one mode under
+a flat spectrum against Miles' equation, two close modes against the Lyapunov solution (the cross term kept,
+which the square root of the sum of squares misses by 15% and 29%), a table spectrum's input RMS against its
+closed form, and a cantilever tip against Miles times its participation.

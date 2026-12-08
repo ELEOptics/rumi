@@ -114,8 +114,9 @@ in one solid (two flats of one plane, the two caps of one sphere) are two candid
 
 `promote` finds each boundary tag's faces among `Part`s. A STEP's faces are found the same way once every face of
 the copy is tagged: a given tag, or the generated tag written onto the face (`brep:<i>`, `brep:<k>:<i>`).
-`rumi_mesh_inhouse::promote_solids(&VolumeMesh, &StepModel, &[FaceQuery])` does that and runs `promote`'s rules;
-the `mesh` tool still refuses `order: quadratic` with `mesher: inhouse` and a `step_path` (`not_implemented`,
+`rumi_mesh_inhouse::promote_solids(&VolumeMesh, &StepModel, &[FaceQuery])` does that and runs `promote`'s rules,
+for one solid only (more than one is `not_implemented`, as `promote` is for more than one part: a mid-edge node where
+two solids meet on a curved edge is not put on the edge yet); the `mesh` tool still refuses `order: quadratic` with `mesher: inhouse` and a `step_path` (`not_implemented`,
 asserted by an existing test), so a STEP's Tet10 is a library call until the user lifts that refusal.
 
 ## Conventions touched

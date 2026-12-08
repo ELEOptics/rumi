@@ -12,7 +12,7 @@ use rumi_brep::mass::{face_area, properties};
 use rumi_core::units::{Angle, Length, Point3, Vector3};
 use rumi_nurbs::Frame;
 use rumi_parts::{
-    Barrel, BoreStep, Lens, LensFace, MirrorBlank, Pad, Part, PartError, PartSpec, Profile, Ring,
+    Barrel, BoreStep, CapFace, CappedDisc, Disc, Pad, Part, PartError, PartSpec, Profile, Ring,
     axis_frame,
 };
 use rumi_validate::{BrepChecks, Check, Validate};
@@ -80,14 +80,14 @@ fn cap_area(r: f64, h: f64) -> f64 {
     2.0 * PI * r.abs() * h
 }
 
-fn flat_mirror(pads: Vec<Pad>) -> MirrorBlank {
-    MirrorBlank {
+fn flat_mirror(pads: Vec<Pad>) -> Disc {
+    Disc {
         name: "mirror".into(),
         frame: axis_frame(),
         radius: mm(100.0),
         thickness: mm(10.0),
-        optical: Profile::Flat,
-        optical_id: 0,
+        front: Profile::Flat,
+        front_tag: Some("opt:0".into()),
         pads,
     }
 }
@@ -104,10 +104,10 @@ fn fixture_pads() -> Vec<Pad> {
         .collect()
 }
 
-/// Given a flat mirror blank of radius 100 mm and thickness 10 mm; when built; then its volume is pi a^2 t,
-/// the optical face and the back are pi a^2 and each rim quarter is pi a t / 2.
+/// Given a flat disc of radius 100 mm and thickness 10 mm; when built; then its volume is pi a^2 t,
+/// the front and the back are pi a^2 and each rim quarter is pi a t / 2.
 #[test]
-fn a_flat_mirror_blank_is_a_disc() {
+fn a_flat_disc_is_a_cylinder() {
     let part = flat_mirror(Vec::new()).build(BrepChecks).unwrap();
     let (a, t) = (100.0, 10.0);
     let quarter = PI * a * t / 2.0;
@@ -149,11 +149,11 @@ fn the_fixture_mirror_has_its_pads() {
     );
 }
 
-/// Given a mirror blank whose optical face is a sphere, the centre of curvature inside the glass (convex) or
+/// Given a disc whose front face is a sphere, the centre of curvature inside the glass (convex) or
 /// outside it (concave); when built; then the volume is the disc less or plus what lies between the vertex
-/// plane and the sphere, the optical face is the cap 2 pi R h, and the rim is as long as the edge is thick.
+/// plane and the sphere, the front face is the cap 2 pi R h, and the rim is as long as the edge is thick.
 #[test]
-fn a_spherical_mirror_blank_has_a_cap() {
+fn a_disc_with_a_spherical_front_has_a_cap() {
     let (a, t, r) = (50.0, 12.0, 200.0);
     let h = cap_height(r, a);
     for (name, radius, volume, edge) in [
@@ -168,13 +168,13 @@ fn a_spherical_mirror_blank_has_a_cap() {
             t + h,
         ),
     ] {
-        let part = MirrorBlank {
+        let part = Disc {
             name: name.into(),
             frame: axis_frame(),
             radius: mm(a),
             thickness: mm(t),
-            optical: Profile::Sphere { radius: mm(radius) },
-            optical_id: 3,
+            front: Profile::Sphere { radius: mm(radius) },
+            front_tag: Some("opt:3".into()),
             pads: Vec::new(),
         }
         .build(BrepChecks)
@@ -198,30 +198,31 @@ fn a_spherical_mirror_blank_has_a_cap() {
 }
 
 /// The triplet's first lens (`fixtures/step/triplet.py`, `LENSES[0]`): rim 12.43 mm, apexes at z -0.091 and
-/// 4.279 mm, the seat-side sphere of radius 60 mm over an aperture of 11 mm, the other of radius 40 mm to the rim.
-fn triplet_lens1() -> Lens {
-    Lens {
+/// 4.279 mm, the seat-side sphere of radius 60 mm over a cap radius of 11 mm, the other of radius 40 mm to the rim.
+fn triplet_lens1() -> CappedDisc {
+    CappedDisc {
         name: "lens1".into(),
         frame: axis_frame(),
-        semi_diameter: mm(12.43),
-        centre_thickness: mm(4.279 + 0.091),
-        front: LensFace {
+        radius: mm(12.43),
+        thickness: mm(4.279 + 0.091),
+        front: CapFace {
             profile: Profile::Sphere { radius: mm(60.0) },
-            aperture: Some(mm(11.0)),
+            cap_radius: Some(mm(11.0)),
         },
-        back: LensFace {
+        back: CapFace {
             profile: Profile::Sphere { radius: mm(-40.0) },
-            aperture: None,
+            cap_radius: None,
         },
-        first_optical_id: 1,
+        front_tag: Some("opt:1".into()),
+        back_tag: Some("opt:2".into()),
     }
 }
 
-/// Given a biconvex lens with a seat flat on its front; when built; then the volume is the two caps and the
-/// cylinder between their aperture planes, the optical faces are the caps, the seat an annulus and the rim a
+/// Given a capped disc with two convex caps and a seat flat on its front; when built; then the volume is the
+/// two caps and the cylinder between their base planes, the cap faces are the caps, the seat an annulus and the rim a
 /// cylinder wall.
 #[test]
-fn a_biconvex_lens_is_two_caps_and_a_cylinder() {
+fn a_convex_capped_disc_is_two_caps_and_a_cylinder() {
     let part = triplet_lens1().build(BrepChecks).unwrap();
     let (rim, ct, rf, af, rb) = (12.43, 4.37, 60.0, 11.0, 40.0);
     let (hf, hb) = (cap_height(rf, af), cap_height(rb, rim));
@@ -238,25 +239,26 @@ fn a_biconvex_lens_is_two_caps_and_a_cylinder() {
     );
 }
 
-/// Given a biconcave lens with a flat on each face; when built; then each cap is taken out of the cylinder
-/// between the aperture planes.
+/// Given a capped disc with two concave caps and a seat on each side; when built; then each cap is taken out
+/// of the cylinder between the caps' base planes.
 #[test]
-fn a_biconcave_lens_loses_two_caps() {
+fn a_concave_capped_disc_loses_two_caps() {
     let (rim, ct, rf, af, rb, ab) = (10.0, 2.0, 30.0, 8.0, 45.0, 9.0);
-    let part = Lens {
+    let part = CappedDisc {
         name: "neg".into(),
         frame: axis_frame(),
-        semi_diameter: mm(rim),
-        centre_thickness: mm(ct),
-        front: LensFace {
+        radius: mm(rim),
+        thickness: mm(ct),
+        front: CapFace {
             profile: Profile::Sphere { radius: mm(-rf) },
-            aperture: Some(mm(af)),
+            cap_radius: Some(mm(af)),
         },
-        back: LensFace {
+        back: CapFace {
             profile: Profile::Sphere { radius: mm(rb) },
-            aperture: Some(mm(ab)),
+            cap_radius: Some(mm(ab)),
         },
-        first_optical_id: 7,
+        front_tag: Some("opt:7".into()),
+        back_tag: Some("opt:8".into()),
     }
     .build(BrepChecks)
     .unwrap();
@@ -275,25 +277,26 @@ fn a_biconcave_lens_loses_two_caps() {
     );
 }
 
-/// Given a plano-convex lens (flat front to the rim, convex back to the rim); when built; then it is a
+/// Given a capped disc with a flat front to the rim and a convex back to the rim; when built; then it is a
 /// cylinder and one cap, with no seat.
 #[test]
-fn a_plano_convex_lens_has_no_seat() {
+fn a_flat_fronted_capped_disc_has_no_seat() {
     let (rim, ct, rb) = (10.0, 5.0, 25.0);
-    let part = Lens {
+    let part = CappedDisc {
         name: "pcx".into(),
         frame: axis_frame(),
-        semi_diameter: mm(rim),
-        centre_thickness: mm(ct),
-        front: LensFace {
+        radius: mm(rim),
+        thickness: mm(ct),
+        front: CapFace {
             profile: Profile::Flat,
-            aperture: None,
+            cap_radius: None,
         },
-        back: LensFace {
+        back: CapFace {
             profile: Profile::Sphere { radius: mm(-rb) },
-            aperture: None,
+            cap_radius: None,
         },
-        first_optical_id: 0,
+        front_tag: Some("opt:0".into()),
+        back_tag: Some("opt:1".into()),
     }
     .build(BrepChecks)
     .unwrap();
@@ -427,28 +430,40 @@ fn a_spacer_and_a_retainer_are_rings() {
     }
 }
 
-/// Given the triplet's lens 1 in a frame moved off the origin and tilted; when built; then its volume and
-/// face areas are those of the same lens on the axis.
-#[test]
-fn a_placed_part_keeps_its_volume_and_areas() {
-    let mut lens = triplet_lens1();
-    lens.frame = Frame {
+fn vector(v: [f64; 3]) -> Vector3 {
+    Vector3 {
+        x: mm(v[0]),
+        y: mm(v[1]),
+        z: mm(v[2]),
+    }
+}
+
+/// A frame moved off the origin and tilted: `z` along (0.3, -0.4, 1), `x` the unit part of (1, 2, 0.5) normal
+/// to it, each normalised here in `f64`.
+fn tilted_frame() -> Frame {
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let unit = |a: [f64; 3]| a.map(|c| c / dot(a, a).sqrt());
+    let z = unit([0.3, -0.4, 1.0]);
+    let x0 = [1.0, 2.0, 0.5];
+    let d = dot(x0, z);
+    let x = unit([x0[0] - d * z[0], x0[1] - d * z[1], x0[2] - d * z[2]]);
+    Frame {
         origin: Point3 {
             x: mm(3.0),
             y: mm(-7.0),
             z: mm(11.0),
         },
-        x_axis: Vector3 {
-            x: mm(1.0),
-            y: mm(2.0),
-            z: mm(0.5),
-        },
-        z_axis: Vector3 {
-            x: mm(0.3),
-            y: mm(-0.4),
-            z: mm(1.0),
-        },
-    };
+        x_axis: vector(x),
+        z_axis: vector(z),
+    }
+}
+
+/// Given the triplet's lens 1 in a frame moved off the origin and tilted; when built; then its volume and
+/// face areas are those of the same lens on the axis.
+#[test]
+fn a_placed_part_keeps_its_volume_and_areas() {
+    let mut lens = triplet_lens1();
+    lens.frame = tilted_frame();
     let part = lens.build(BrepChecks).unwrap();
     let (rim, ct, rf, af, rb) = (12.43, 4.37, 60.0, 11.0, 40.0);
     let (hf, hb) = (cap_height(rf, af), cap_height(rb, rim));
@@ -467,18 +482,18 @@ fn a_placed_part_keeps_its_volume_and_areas() {
 
 fn every_part() -> Vec<PartSpec> {
     vec![
-        PartSpec::MirrorBlank(flat_mirror(Vec::new())),
-        PartSpec::MirrorBlank(flat_mirror(fixture_pads())),
-        PartSpec::Lens(triplet_lens1()),
+        PartSpec::Disc(flat_mirror(Vec::new())),
+        PartSpec::Disc(flat_mirror(fixture_pads())),
+        PartSpec::CappedDisc(triplet_lens1()),
         PartSpec::Barrel(triplet_barrel().0),
         PartSpec::Spacer(ring("spacer")),
         PartSpec::Retainer(ring("retainer")),
     ]
 }
 
-/// Given every kind of part; when built; then every face has a tag, no two faces share one, the optical faces
-/// are `opt:<n>` and every other tag starts with the part's name.
-/// oracle: property spec E4-18 (every face of a generated part is tagged once, `opt:<n>` or `<name>:<face>`)
+/// Given every kind of part, the cap faces tagged `opt:<n>` by the caller; when built; then every face has a
+/// tag, no two faces share one, and every tag is a caller's `opt:<n>` or starts with the part's name.
+/// oracle: property spec E4-18 (every face of a generated part is tagged once, a given tag or `<name>:<face>`)
 #[test]
 fn every_face_of_every_part_has_one_tag() {
     for spec in every_part() {
@@ -540,14 +555,14 @@ fn bad_parameters_are_refused() {
     parameter(m.build(BrepChecks), "pad");
     // A sphere that does not reach the rim.
     let mut m = flat_mirror(Vec::new());
-    m.optical = Profile::Sphere { radius: mm(80.0) };
+    m.front = Profile::Sphere { radius: mm(80.0) };
     parameter(m.build(BrepChecks), "radius");
 
     let mut l = triplet_lens1();
-    l.front.aperture = Some(mm(13.0));
-    parameter(l.build(BrepChecks), "aperture");
+    l.front.cap_radius = Some(mm(13.0));
+    parameter(l.build(BrepChecks), "cap radius");
     let mut l = triplet_lens1();
-    l.centre_thickness = mm(1.0);
+    l.thickness = mm(1.0);
     parameter(l.build(BrepChecks), "edge");
     let mut l = triplet_lens1();
     l.name = String::new();
@@ -569,18 +584,140 @@ fn bad_parameters_are_refused() {
 
     // A cap of half-angle asin(8 / 10) = 53 degrees.
     let mut l = triplet_lens1();
-    l.semi_diameter = mm(8.0);
-    l.front = LensFace {
+    l.radius = mm(8.0);
+    l.front = CapFace {
         profile: Profile::Sphere { radius: mm(10.0) },
-        aperture: None,
+        cap_radius: None,
     };
-    l.back = LensFace {
+    l.back = CapFace {
         profile: Profile::Flat,
-        aperture: None,
+        cap_radius: None,
     };
-    l.centre_thickness = mm(6.0);
+    l.thickness = mm(6.0);
     match l.build(BrepChecks) {
         Err(PartError::NotImplemented { what }) => assert!(what.contains("45"), "{what}"),
         other => panic!("expected NotImplemented, got {:?}", other.map(|p| p.name)),
+    }
+}
+
+/// Given a disc and a capped disc with no tag given for their caps, and a ring named `opt`; when built; then
+/// the front is `<name>:front` and the back `<name>:back`, as `front_face_tag` and `back_face_tag` say, and a
+/// part may be named `opt`: the crate gives the prefix no meaning.
+/// oracle: spec E4-18 (a cap face takes the caller's tag, else `<name>:front` or `<name>:back`)
+#[test]
+fn an_absent_tag_names_the_face_by_the_part() {
+    let mut disc = flat_mirror(Vec::new());
+    disc.front_tag = None;
+    assert_eq!(disc.front_face_tag(), "mirror:front");
+    let part = disc.build(BrepChecks).unwrap();
+    assert!(part.face("mirror:front").is_some(), "{:?}", part.tags());
+
+    let mut capped = triplet_lens1();
+    capped.front_tag = None;
+    capped.back_tag = None;
+    assert_eq!(capped.front_face_tag(), "lens1:front");
+    assert_eq!(capped.back_face_tag(), "lens1:back");
+    let part = capped.build(BrepChecks).unwrap();
+    let tags: BTreeSet<&str> = part.tags().into_iter().collect();
+    assert_eq!(
+        tags,
+        BTreeSet::from(["lens1:front", "lens1:back", "lens1:seat0", "lens1:rim"])
+    );
+
+    let part = PartSpec::Spacer(ring("opt")).build(BrepChecks).unwrap();
+    assert!(part.face("opt:inner").is_some(), "{:?}", part.tags());
+}
+
+/// Given a tag that repeats another face's of the same part (front and back alike, a cap tagged as the rim, a
+/// front tagged as the back or a pad), an empty tag, and a tag in the reserved `brep:` form; when built; then
+/// each is `PartError::Parameter` naming the tag.
+/// oracle: spec E4-18 (Errors: tags are unique within a part; a tag is refused, never renamed)
+#[test]
+fn a_tag_that_repeats_within_a_part_is_refused() {
+    let refused = |r: Result<Part, PartError>, word: &str| match r {
+        Err(PartError::Parameter { detail, .. }) => assert!(detail.contains(word), "{detail}"),
+        other => panic!(
+            "expected a parameter error about {word}, got {:?}",
+            other.map(|p| p.tags().join(" "))
+        ),
+    };
+    let mut c = triplet_lens1();
+    c.back_tag = c.front_tag.clone();
+    refused(c.build(BrepChecks), "opt:1");
+    let mut c = triplet_lens1();
+    c.front_tag = Some("lens1:rim".into());
+    refused(c.build(BrepChecks), "lens1:rim");
+    let mut d = flat_mirror(fixture_pads());
+    d.front_tag = Some("mirror:back".into());
+    refused(d.build(BrepChecks), "mirror:back");
+    let mut d = flat_mirror(fixture_pads());
+    d.front_tag = Some("mirror:pad2".into());
+    refused(d.build(BrepChecks), "mirror:pad2");
+    let mut d = flat_mirror(Vec::new());
+    d.front_tag = Some(String::new());
+    refused(d.build(BrepChecks), "front_tag");
+    let mut c = triplet_lens1();
+    c.back_tag = Some("brep:3".into());
+    refused(c.build(BrepChecks), "brep:3");
+}
+
+/// Given a frame whose `z` is not a unit vector, whose `x` is not, whose `x` is not normal to `z`, or whose axis
+/// is not finite; when a part is built in it; then `PartError::Parameter` naming the frame: a frame is refused,
+/// never normalised or made orthogonal. A frame normalised in `f64` (off by round-off) is built.
+/// oracle: spec E4-18 (Inputs: `x_axis`, `z_axis` unit and orthogonal; Errors: refused, never repaired)
+#[test]
+fn a_frame_that_is_not_orthonormal_is_refused() {
+    let built = |frame: Frame| {
+        let mut part = triplet_lens1();
+        part.frame = frame;
+        part.build(BrepChecks)
+    };
+    let refused = |frame: Frame, what: &str| match built(frame) {
+        Err(PartError::Parameter { detail, .. }) => {
+            assert!(detail.contains("frame"), "{what}: {detail}")
+        }
+        other => panic!(
+            "{what}: expected a frame error, got {:?}",
+            other.map(|p| p.name)
+        ),
+    };
+    let mut f = axis_frame();
+    f.z_axis = vector([0.0, 0.0, 2.0]);
+    refused(f, "z of length 2");
+    let mut f = axis_frame();
+    f.x_axis = vector([0.5, 0.0, 0.0]);
+    refused(f, "x of length 1/2");
+    let mut f = axis_frame();
+    f.x_axis = vector([0.6, 0.0, 0.8]);
+    refused(f, "x at 37 degrees from z");
+    let mut f = axis_frame();
+    f.z_axis = vector([0.0, 0.0, f64::NAN]);
+    refused(f, "z not finite");
+    // A frame normalised in `f64`, off by round-off, is built.
+    built(tilted_frame()).expect("a frame normalised in f64 builds");
+}
+
+/// Given a part refused for its parameters and one the kernel refused to build; when each becomes a
+/// `rumi_core::Error`; then the first is `Failed` `parts` (the request's fault) and the second `Failed`
+/// `part build` (the builder's), each with the part's name in the detail.
+/// oracle: spec E4-18 (Errors: `Parameter` is the caller's, `Build` a bug to report)
+#[test]
+fn a_kernel_refusal_is_not_the_request_s_fault() {
+    let parameter = rumi_core::Error::from(PartError::Parameter {
+        part: "p".into(),
+        detail: "radius".into(),
+    });
+    let build = rumi_core::Error::from(PartError::Build {
+        part: "p".into(),
+        detail: "a loop is open".into(),
+    });
+    for (e, want) in [(parameter, "parts"), (build, "part build")] {
+        match e {
+            rumi_core::Error::Failed { what, detail } => {
+                assert_eq!(what, want);
+                assert!(detail.contains("\"p\""), "{detail}");
+            }
+            other => panic!("expected Failed {want}, got {other:?}"),
+        }
     }
 }

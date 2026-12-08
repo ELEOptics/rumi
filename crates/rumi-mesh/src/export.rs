@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use rumi_core::{Force, Length, Stress, Temperature};
+use rumi_core::{Acceleration, Force, Frequency, Length, Mass, Ratio, Stress, Temperature};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -472,6 +472,238 @@ pub fn write_export_fields(
     };
     // Plain structs, string keys and finite numbers: serialising cannot fail.
     serde_json::to_string_pretty(&export).expect("FullExport serialises")
+}
+
+/// A modal run's `export.json` (ADR-0066): [`FieldExport`] with the modes and, after a base shake, the RMS
+/// response. `version` stays 1 and every addition is a new key, so a version 1 reader ([`FieldExport`])
+/// and the extended reader ([`FullExport`]) both read the file. A modal run's faces carry `nodes` and
+/// `xyz_mm` and no `T_K` or `u_mm`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ModalExport {
+    /// The export format's version: 1 (ADR-0018; ADR-0066 adds keys, not a version).
+    #[schemars(range(min = 1, max = 1))]
+    #[serde(deserialize_with = "known_version")]
+    pub version: u32,
+    /// The id of the run that wrote this file (its directory name).
+    pub run: String,
+    /// The run's upstream chain, nearest first, back to the mesh run.
+    pub upstream: Vec<String>,
+    /// The frame of every coordinate and shape: `step`.
+    pub frame: String,
+    /// Each boundary face tag to its fields.
+    pub faces: BTreeMap<String, ModalFace>,
+    /// The modes, ascending in frequency.
+    pub modes: Vec<ModeRecord>,
+    /// The base shake the RMS values answer; absent without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_shake: Option<BaseShakeRecord>,
+}
+
+/// One mode of a [`ModalExport`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ModeRecord {
+    /// The natural frequency in Hz; 0 for a rigid-body mode.
+    #[serde(rename = "frequency_Hz")]
+    pub frequency_hz: f64,
+    /// The participation factor along x, y and z, dimensionless (the shape is scaled to a modal mass of
+    /// 1 kg): `φᵀ M r / (1 kg)` for `r` the unit translation along the axis.
+    pub participation: [f64; 3],
+    /// The effective mass along x, y and z in kg: the participation squared times 1 kg.
+    pub effective_mass_kg: [f64; 3],
+}
+
+/// The base shake of a [`ModalExport`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct BaseShakeRecord {
+    /// The unit direction the supports move along, in `frame`.
+    pub direction: [f64; 3],
+    /// The damping ratio ζ of every mode.
+    pub damping_ratio: f64,
+    /// The spectrum's first and last frequency, Hz.
+    #[serde(rename = "band_Hz")]
+    pub band_hz: [f64; 2],
+    /// The RMS of the base acceleration over the band, m/s².
+    pub input_rms_m_s2: f64,
+}
+
+/// One boundary face of a [`ModalExport`]: its nodes and, index for index, the modes' shapes and the RMS
+/// response there.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ModalFace {
+    /// The face's node ids, ascending (its triangles' corners, as [`FieldExport`]'s faces).
+    pub nodes: Vec<u64>,
+    /// Each node's coordinates in mm, in `frame`.
+    pub xyz_mm: Vec<[f64; 3]>,
+    /// Per mode, each node's shape `[x, y, z]`, dimensionless, scaled to a modal mass of 1 kg.
+    pub mode_shapes: Vec<Vec<[f64; 3]>>,
+    /// Each node's RMS displacement relative to the base, per component, in mm; with a base shake.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub u_rms_mm: Option<Vec<[f64; 3]>>,
+    /// The RMS of the face's area-mean displacement relative to the base, per component, in mm; with a
+    /// base shake. Not derivable from `u_rms_mm`, which carries no phase.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub u_mean_rms_mm: Option<[f64; 3]>,
+}
+
+/// What [`write_export_modal`] writes: the modes (one entry per mode, each shape indexed like
+/// `mesh.nodes`) and, after a base shake, its response.
+#[derive(Debug, Clone, Copy)]
+pub struct ModalFields<'a> {
+    /// Each mode's natural frequency.
+    pub frequency: &'a [Frequency],
+    /// Each mode's participation along x, y, z.
+    pub participation: &'a [[Ratio; 3]],
+    /// Each mode's effective mass along x, y, z.
+    pub effective_mass: &'a [[Mass; 3]],
+    /// Each mode's shape at every node.
+    pub shapes: &'a [Vec<[Ratio; 3]>],
+    /// The base shake and its response, if any.
+    pub shake: Option<ShakeFields<'a>>,
+}
+
+/// A base shake and its RMS response, for [`ModalFields`].
+#[derive(Debug, Clone, Copy)]
+pub struct ShakeFields<'a> {
+    /// The unit direction of the shake.
+    pub direction: [Ratio; 3],
+    /// The damping ratio of every mode.
+    pub damping: Ratio,
+    /// The spectrum's first and last frequency.
+    pub band: [Frequency; 2],
+    /// The RMS of the base acceleration over the band.
+    pub input_rms: Acceleration,
+    /// Each node's RMS displacement relative to the base, indexed like `mesh.nodes`.
+    pub u_rms: &'a [[Length; 3]],
+    /// Each boundary tag's RMS area-mean displacement relative to the base.
+    pub u_mean_rms: &'a BTreeMap<String, [Length; 3]>,
+}
+
+/// A modal run's `export.json` text (ADR-0066): [`write_export`]'s faces (nodes and coordinates, no
+/// field), each with `mode_shapes` and, given `fields.shake`, `u_rms_mm` and `u_mean_rms_mm`, and the
+/// top-level `modes` and `base_shake`.
+///
+/// # Panics
+///
+/// As [`write_export`]: a per-mode list whose length is not the mode count, a shape or `u_rms` whose
+/// length is not the node count, a face with no `u_mean_rms` entry, or a non-finite value, naming the
+/// face (or `modes`, `base_shake`) and the field.
+pub fn write_export_modal(
+    mesh: &VolumeMesh,
+    run: &str,
+    upstream: &[&str],
+    fields: &ModalFields<'_>,
+) -> String {
+    let count = fields.frequency.len();
+    assert_eq!(
+        fields.participation.len(),
+        count,
+        "one participation per mode"
+    );
+    assert_eq!(
+        fields.effective_mass.len(),
+        count,
+        "one effective mass per mode"
+    );
+    assert_eq!(fields.shapes.len(), count, "one shape per mode");
+    let n = mesh.nodes.len();
+    for shape in fields.shapes {
+        assert_eq!(shape.len(), n, "one shape value per node");
+    }
+    if let Some(shake) = &fields.shake {
+        assert_eq!(shake.u_rms.len(), n, "one RMS displacement per node");
+    }
+    let base = build_export(mesh, run, upstream, None, None);
+    let faces = base
+        .faces
+        .into_iter()
+        .map(|(tag, face)| {
+            let at = |k: u64| k as usize;
+            let mode_shapes: Vec<Vec<[f64; 3]>> = fields
+                .shapes
+                .iter()
+                .map(|s| {
+                    face.nodes
+                        .iter()
+                        .map(|&k| s[at(k)].map(Ratio::value))
+                        .collect()
+                })
+                .collect();
+            assert_finite(&tag, "mode_shapes", mode_shapes.iter().flatten().flatten());
+            let (u_rms_mm, u_mean_rms_mm) = match &fields.shake {
+                Some(shake) => {
+                    let u: Vec<[f64; 3]> = face
+                        .nodes
+                        .iter()
+                        .map(|&k| shake.u_rms[at(k)].map(Length::value))
+                        .collect();
+                    assert_finite(&tag, "u_rms_mm", u.iter().flatten());
+                    let mean = shake
+                        .u_mean_rms
+                        .get(&tag)
+                        .unwrap_or_else(|| panic!("export.json: face {tag:?} has no u_mean_rms_mm"))
+                        .map(Length::value);
+                    assert_finite(&tag, "u_mean_rms_mm", mean.iter());
+                    (Some(u), Some(mean))
+                }
+                None => (None, None),
+            };
+            let modal = ModalFace {
+                nodes: face.nodes,
+                xyz_mm: face.xyz_mm,
+                mode_shapes,
+                u_rms_mm,
+                u_mean_rms_mm,
+            };
+            (tag, modal)
+        })
+        .collect();
+    let modes = (0..count)
+        .map(|i| {
+            let record = ModeRecord {
+                frequency_hz: fields.frequency[i].value(),
+                participation: fields.participation[i].map(Ratio::value),
+                effective_mass_kg: fields.effective_mass[i].map(Mass::value),
+            };
+            let values = [record.frequency_hz]
+                .into_iter()
+                .chain(record.participation)
+                .chain(record.effective_mass_kg)
+                .collect::<Vec<_>>();
+            assert_finite(
+                "modes",
+                "frequency_Hz, participation, effective_mass_kg",
+                values.iter(),
+            );
+            record
+        })
+        .collect();
+    let base_shake = fields.shake.as_ref().map(|shake| {
+        let record = BaseShakeRecord {
+            direction: shake.direction.map(Ratio::value),
+            damping_ratio: shake.damping.value(),
+            band_hz: shake.band.map(Frequency::value),
+            input_rms_m_s2: shake.input_rms.value(),
+        };
+        let values = record
+            .direction
+            .into_iter()
+            .chain([record.damping_ratio, record.input_rms_m_s2])
+            .chain(record.band_hz)
+            .collect::<Vec<_>>();
+        assert_finite("base_shake", "values", values.iter());
+        record
+    });
+    let export = ModalExport {
+        version: base.version,
+        run: base.run,
+        upstream: base.upstream,
+        frame: base.frame,
+        faces,
+        modes,
+        base_shake,
+    };
+    // Plain structs, string keys and finite numbers: serialising cannot fail.
+    serde_json::to_string_pretty(&export).expect("ModalExport serialises")
 }
 
 /// Panics naming `tag` (a face or a region) and `field` when a value in `values` is not finite.

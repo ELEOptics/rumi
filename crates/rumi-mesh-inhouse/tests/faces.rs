@@ -11,7 +11,7 @@ use rumi_core::tolerance::IMPORT_BOOLEAN;
 use rumi_core::units::{Angle, Length, Point3, Vector3};
 use rumi_mesh_inhouse::faces::{FaceQuery, GivenSurface, MatchedFace, match_faces};
 use rumi_parts::{
-    Barrel, BoreStep, Frame, Lens, LensFace, MirrorBlank, Pad, Part, Profile, Ring, axis_frame,
+    Barrel, BoreStep, CapFace, CappedDisc, Disc, Frame, Pad, Part, Profile, Ring, axis_frame,
 };
 use rumi_validate::BrepChecks;
 
@@ -99,20 +99,21 @@ fn refusal(solids: &[(&Brep, &str)], queries: &[FaceQuery]) -> (&'static str, St
 /// The triplet's first lens (`fixtures/step/triplet.py`, `LENSES[0]`): rim 12.43 mm, centre thickness 4.37 mm,
 /// front sphere 60 mm over an aperture of 11 mm with a seat to the rim, back sphere -40 mm to the rim.
 fn lens1(frame: Frame) -> Part {
-    Lens {
+    CappedDisc {
         name: "lens1".into(),
         frame,
-        semi_diameter: mm(12.43),
-        centre_thickness: mm(4.37),
-        front: LensFace {
+        radius: mm(12.43),
+        thickness: mm(4.37),
+        front: CapFace {
             profile: Profile::Sphere { radius: mm(60.0) },
-            aperture: Some(mm(11.0)),
+            cap_radius: Some(mm(11.0)),
         },
-        back: LensFace {
+        back: CapFace {
             profile: Profile::Sphere { radius: mm(-40.0) },
-            aperture: None,
+            cap_radius: None,
         },
-        first_optical_id: 0,
+        front_tag: Some("opt:0".into()),
+        back_tag: Some("opt:1".into()),
     }
     .build(BrepChecks)
     .expect("lens1")
@@ -242,13 +243,13 @@ fn a_placed_part_matches_in_the_global_frame() {
 /// with a point on one face, that face matches.
 #[test]
 fn faces_of_one_surface_need_a_point() {
-    let blank = MirrorBlank {
+    let blank = Disc {
         name: "m".into(),
         frame: axis_frame(),
         radius: mm(50.0),
         thickness: mm(8.0),
-        optical: Profile::Flat,
-        optical_id: 0,
+        front: Profile::Flat,
+        front_tag: Some("opt:0".into()),
         pads: vec![Pad {
             radial: mm(30.0),
             azimuth: Angle::new(0.0),

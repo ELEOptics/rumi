@@ -69,3 +69,8 @@ STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subproces
 
 Set up Gmsh (`tools/oracle-gmsh/README.md`), then `cargo test -p rumi-mesh-gmsh`. Without the venv's
 `python3` first on `PATH` the meshing tests fail with that setup hint; they never skip.
+
+`tests/interface_split.rs` (row `interface-layers`, ADR-0067): `rumi_mesh::split_interface` on a scripted two-region
+box and on `two_slab.step` (Tet4 and Tet10 at 5 mm): each region with its interface side as a tag passes every
+`rumi-validate` check, the nodes added are the nodes the two regions shared, pairs coincide, and merging the copies
+back gives the mesh.

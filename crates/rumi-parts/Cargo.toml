@@ -1,7 +1,7 @@
 [package]
 name = "rumi-parts"
 version = "0.1.0"
-description = "Optomechanical parts from parameters, built as tagged rumi-brep solids (spec E4-18, ADR-0063)"
+description = "Parts from parameters (discs, capped discs, barrels, rings), built as tagged rumi-brep solids (spec E4-18, ADR-0063)"
 edition.workspace = true
 license-file.workspace = true
 publish.workspace = true

@@ -32,7 +32,7 @@ subprocesses exchanging files.
  rumi-ccx         CalculiX client (subprocess oracle for the FEM cross-check; no solver depends on it)
  rumi-mesh        Mesh types, Mesher trait, sizing fields, IO (VTK, MSH, OBJ), JSON export (ADR-0018)
  ────────────────────────────────────────────────────────────────────────────────
- rumi-parts       parts from parameters (mirror blank, lens, barrel, ring) as tagged B-reps (ADR-0063)
+ rumi-parts       parts from parameters (disc, capped disc, barrel, ring) as tagged B-reps (ADR-0063)
  rumi-brep        ON_Brep port: topology, trims, pcurves, tolerances, queries
  rumi-step        STEP AP203/214/242 subset → rumi-brep (own Part 21 reader, ADR-0028)
  rumi-nurbs       NURBS curves/surfaces, evaluation, derivatives (moved from phos_tools)
@@ -91,7 +91,7 @@ let run = rumi_structural::run_static(&thermal, t_ref, &materials, body_force, &
 | Domain | v1 | v1.1 | Later |
 |---|---|---|---|
 | Thermal | Steady linear conduction; fixed T, flux, convection film, volumetric source | Transient (implicit Euler) | Radiation, orbit-driven loads |
-| Structural | Linear elastic static; thermal strain, gravity, point/pressure; fixed/pinned/prescribed; kinematic mount idealizations | Hex elements; bolt preload idealization | Modal, nonlinear |
+| Structural | Linear elastic static; thermal strain, gravity, point/pressure; fixed/pinned/prescribed; kinematic mount idealizations; modal (natural frequencies, mode shapes) and random base-shake response (ADR-0066) | Hex elements; bolt preload idealization | Nonlinear |
 | Coupling (phos-core) | One-way T→U→optics; RBM + Zernike + grid sag; bulk dn/dT | Per-element dn/dT ray-trace; stress birefringence flag | Two-way iteration; adjoint sensitivities |
 | Optics (phos-core) | Perturb surfaces, evaluate WFE/spot/focus/LOS | MTF, fiber coupling (FSOC) | Polarization |
 

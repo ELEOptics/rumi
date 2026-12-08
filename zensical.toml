@@ -41,5 +41,7 @@ nav = [
     { "ADR-0063 Parts from parameters" = "adr/0063-parts-from-parameters.md" },
     { "ADR-0064 In-house Tet10 mid-edge nodes" = "adr/0064-inhouse-tet10-mid-edge-nodes.md" },
     { "ADR-0065 Anisotropic materials" = "adr/0065-anisotropic-materials.md" },
+    { "ADR-0067 Interface layers" = "adr/0067-interface-layers.md" },
+    { "ADR-0066 Modes and base shake" = "adr/0066-modes-and-base-shake.md" },
   ] },
 ]

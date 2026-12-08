@@ -50,7 +50,22 @@ and id are what they were.
 
 **Scope.** `promote` takes the parts (`rumi_parts::Part`), so the faces are found by tag. A STEP meshed
 in-house has `brep:<i>` tags and no `Part`; `order: quadratic` with `mesher: inhouse` stays refused for a
-`step_path` and works for `parts` (spec E4-18).
+`step_path` and works for `parts` of one part (spec E4-18).
+
+**One part only.** `promote` and `mesh_parts_run` with `Order::Quadratic` refuse more than one part as
+`Error::NotImplemented` (`not_implemented` over MCP). An edge between faces of two parts (a capped disc's rim
+circle on a barrel's seat) carries tags of both, and the shared-curve search matches only a curve that two tags
+of one part share, so its mid-edge node would be the straight midpoint on a curved B-rep edge; the Jacobian
+check does not see a node left off the curve. No test meshed several parts as Tet10, and several generated
+parts bonded as one mesh had not been run: a spacer with a retainer on its end, both rings of 9 to 12 mm, fails
+the overlay at 1 mm as Tet4 (`mesh-inhouse overlay`: an overlaid triangle of 1.17 degrees on
+`spacer:end1`/`retainer:end0`, measured 2026-12-07).
+
+What remains for several parts: in the two-tag branch of `Geometry::mid`, drop the requirement that the curve
+be shared by two tags of one part and keep only "both end nodes on the curve within `COINCIDENT`", searching
+the curved edges of every tag's faces in every part; then a Tet10 test of a capped disc on a barrel's seat
+(mid-edge nodes of the rim circle on the circle, equidistant from their corners, `det J` positive), after a
+Tet4 test that bonds generated parts at all (the overlay failure above comes first).
 
 ## Alternatives
 
@@ -75,5 +90,6 @@ in-house has `brep:<i>` tags and no `Part`; `order: quadratic` with `mesher: inh
   blank) was refused.
 - Tet10 for an imported STEP waits for a B-rep with named faces on the in-house path (row `step-faces`), and
   then needs only the faces by tag.
-- Revisit when a part is refused at a size the caller needs (interior smoothing), or when the seam-free reader
-  (row AI) changes which edges a cylinder has.
+- Revisit when a part is refused at a size the caller needs (interior smoothing), when the seam-free reader
+  (row AI) changes which edges a cylinder has, or when an assembly of generated parts needs Tet10 (the
+  several-parts fix above).

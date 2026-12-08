@@ -61,7 +61,32 @@ IO and the mesh checkers are E4-02.
   given fields at those nodes. `FullExport`, `FullFace`, `RegionField` and `SupportReaction` are its wire types;
   `schema/export-fields.schema.json` is `schema_for!(FullExport)`, committed. `FieldExport` reads every file it
   writes (`version` stays 1). Panics as `write_export` does, and when `stress` lacks a region or a node.
+- `split_interface(mesh, a, b) -> Result<(VolumeMesh, Interface), Error>` (roadmap row `interface-layers`,
+  ADR-0067): the mesh with region `b`'s own copy of every node of the conformal interface between regions `a` and
+  `b` (corners and, on a Tet10 mesh, the interface triangles' mid-edge nodes), appended after the existing nodes in
+  ascending order of the node each copies; `b`'s tets, and the boundary triangles (with their `boundary_mids`) that
+  `b`'s tets own, use the copies; every other id, tet order, region and tag is unchanged. `Interface` holds the
+  node-matched pairs: `a_side[i]` wound counter-clockwise seen from b (right-hand normal from a to b),
+  `b_side[i]` its copies node for node, `a_mids`, `b_mids` (Tet10, edges 0-1, 1-2, 2-0; empty on Tet4) and
+  `first`, the id of its first copy (the node count it was split from), and `copied` (copy `first + i` copies
+  `copied[i]`). `Error::Interface` for an unknown region,
+  `a == b`, regions that share no triangle, a third region's tet on an interface node, or regions that also
+  touch outside their shared triangles (a node they would still share after the copy, along an edge or at a
+  point, where a layer would be pinned). The split mesh has
+  coincident nodes, so it passes the checkers region by region, not whole.
+- `write_export_modal(mesh, run, upstream, &ModalFields) -> String` (roadmap row `modal`, ADR-0066):
+  `export.json` version 1 with the top-level `modes` (per mode `frequency_Hz`, `participation`,
+  `effective_mass_kg`) and, given `ModalFields::shake` (`ShakeFields`), `base_shake` (`direction`,
+  `damping_ratio`, `band_Hz`, `input_rms_m_s2`); per face (the corner nodes `write_export` lists)
+  `mode_shapes` and with a shake `u_rms_mm` and `u_mean_rms_mm`. `ModalExport`, `ModalFace`, `ModeRecord`
+  and `BaseShakeRecord` are its wire types; `schema/export-modal.schema.json` is `schema_for!(ModalExport)`,
+  committed. `FieldExport` and `FullExport` read every file it writes.
 
+- `split_interfaces(mesh, pairs: &[[&str; 2]]) -> Result<(VolumeMesh, Vec<Interface>), Error>` (row
+  `interface-layers`): `split_interface` for each pair in turn, each on the mesh the one before left, so the
+  copies of a later split come after an earlier one's. `split_records(&interfaces) -> Vec<SplitRecord>`:
+  what a run writes of each split (`a`, `b`, `first`, `copied`; serde), and what a later run checks its own split
+  against.
 ## Test
 `cargo test -p rumi-mesh`. `reads_one_tet10_msh41` hand-writes a Tet10, Tri6 and line `.msh` to the Gmsh manual's node ordering; `face_nodes_with_and_without_mids` checks the node sets. The other tests hand-write a one-tet `.msh` and a two-volume one to the Gmsh manual's MSH 4.1 section;
 the VTK test compares a one-tet mesh against hand-written legacy VTK text. `per_region_names_every_missing_region` checks a map missing two regions, with two typo keys, fails naming all four. `per_region_names_each_missing_region_once` checks a region appearing twice is named once. `per_region_names_sorted_by_name` pins the whole message for regions not in name order: names come sorted, not in mesh order.
@@ -71,3 +96,9 @@ changing the type, regenerate the schema with `serde_json::to_string_pretty(&sch
 `tests/export_fields.rs` (roadmap row `export-fields`, R13) writes generated meshes and fields at every detail,
 reads each file back with both readers and compares every value exactly, and reads the exports recorded in
 `fixtures/mirror/export/` with both; `committed_fields_schema_matches_type` holds the second schema to `FullExport`.
+`src/interface.rs`'s unit tests (row `interface-layers`): a two-layer Kuhn box, Tet4 and Tet10, splits with exactly the
+interface's nodes added, coincident pairs wound from a to b, positive tets, a skin of the tags plus both sides, the
+rim tag on both sides, and merges back to the original; each refusal names its cause.
+`tests/export_modal.rs` (row `modal`) round-trips a modal export with and without a shake, reads it with
+`FieldExport` and `FullExport` (version 1's fields as `write_export` writes them), and checks the committed
+modal schema.

@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use rumi_core::{BodyForce, Conductivity, Length, Temperature};
+use rumi_core::{BodyForce, Conductivity, Density, Length, Temperature};
 use rumi_mesh::VolumeMesh;
 use rumi_structural::{Axis, ElasticMaterial, Expansion, GeneralMaterial, MaterialFrame};
 use rumi_thermal::{ConductivityTensor, Convection};
@@ -36,6 +36,10 @@ pub struct Model {
     /// Conductivity tensor by region name (ADR-0065): `*CONDUCTIVITY, TYPE=ORTHO` and `*ORIENTATION`. A
     /// region is in `k` or here, not both.
     pub tensors: BTreeMap<String, ConductivityTensor>,
+    /// Density by region name (`*DENSITY`), for a frequency step (roadmap row `modal`, ADR-0066). Empty, every
+    /// region's `*DENSITY` is 1, as a static deck's body force needs (`agent_docs/oracles/calculix.md`,
+    /// Constraints); given, every region needs one.
+    pub density: BTreeMap<String, Density>,
 }
 
 fn bad(detail: String) -> Error {
@@ -389,8 +393,23 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
             finite(k.value(), &format!("k of region {name}"))?;
             writeln!(out, "*CONDUCTIVITY\n{}", num(k.value())).unwrap();
         }
-        // The body force is written as the vector rho * g, so the density is 1 (calculix.md, Constraints).
-        out.push_str("*DENSITY\n1.\n");
+        // The body force is written as the vector rho * g, so the density is 1 (calculix.md, Constraints);
+        // a frequency step's mass needs the real one.
+        if model.density.is_empty() {
+            out.push_str("*DENSITY\n1.\n");
+        } else {
+            let rho = model
+                .density
+                .get(*name)
+                .ok_or_else(|| bad(format!("region {name} has no density")))?;
+            let rho = finite(rho.value(), &format!("density of region {name}"))?;
+            if rho <= 0.0 {
+                return Err(bad(format!(
+                    "the density of region {name} is {rho}, not positive"
+                )));
+            }
+            writeln!(out, "*DENSITY\n{}", num(rho)).unwrap();
+        }
         write!(
             out,
             "*SOLID SECTION, ELSET=REGION{0}, MATERIAL=MAT{0}",
@@ -457,6 +476,12 @@ pub enum Step<'a> {
         body_force: [BodyForce; 3],
         /// Nodal temperature by rumi node id.
         temperature: &'a [Temperature],
+    },
+    /// `*FREQUENCY, SOLVER=SPOOLES` for the lowest `modes` eigenfrequencies (roadmap row `modal`,
+    /// ADR-0066), which CalculiX prints to `job.dat` as its eigenvalue table; no `*NODE PRINT`.
+    Frequency {
+        /// How many eigenfrequencies, at least 1.
+        modes: usize,
     },
 }
 
@@ -551,6 +576,14 @@ pub fn write_step(mesh: &VolumeMesh, step: &Step) -> Result<String, Error> {
                 .unwrap();
             }
             out.push_str("*NODE PRINT, NSET=NALL\nU\n");
+        }
+        // The manual's `*FREQUENCY` (2.23): the data line's first entry is the number of eigenfrequencies
+        // wanted; the frequency range's bounds are left at their defaults (all).
+        Step::Frequency { modes } => {
+            if *modes == 0 {
+                return Err(bad("a frequency step asks for no mode".into()));
+            }
+            writeln!(out, "*FREQUENCY, SOLVER=SPOOLES\n{modes}").unwrap();
         }
     }
     out.push_str("*END STEP\n");

@@ -129,6 +129,18 @@ pub mod units {
         "1/K"
     );
     quantity!(
+        /// Frequency in cycles per second, stored in Hz (not rad/s).
+        Frequency,
+        "Hz"
+    );
+    quantity!(
+        /// Power spectral density of an acceleration (one-sided, per Hz of frequency), stored in
+        /// (m/s²)²/Hz: its integral over a band of `Frequency` is the mean square of an `Acceleration`
+        /// with no factor.
+        AccelerationPsd,
+        "(m/s²)²/Hz"
+    );
+    quantity!(
         /// Mass density, stored in kg/m³.
         Density,
         "kg/m³"
@@ -163,6 +175,14 @@ pub mod units {
         /// Curve or surface parameter, in the knot range (not normalised).
         Param,
         "1 (dimensionless)"
+    );
+
+    quantity!(
+        /// Stiffness per unit area of an interface layer (a bond's normal or shear stiffness: the traction
+        /// in Pa per metre of opening or sliding), stored in Pa/m (ADR-0067). A `StiffnessPerArea` times an
+        /// area in m² is a stiffness in N/m with no factor.
+        StiffnessPerArea,
+        "Pa/m"
     );
 
     /// mm per m.
@@ -292,6 +312,19 @@ pub mod units {
         }
 
         #[test]
+        fn frequency_and_acceleration_psd_round_trip() {
+            // ADR-0066: a frequency in Hz and a one-sided acceleration PSD in (m/s²)²/Hz, so that a
+            // flat PSD times a band in Hz is a mean-square acceleration in (m/s²)² with no factor.
+            let f = Frequency::new(120.0);
+            assert_eq!(f.value(), 120.0);
+            assert_eq!(Frequency::new(f.value()), f);
+            let w = AccelerationPsd::new(0.04);
+            assert_eq!(w.value(), 0.04);
+            assert_eq!(AccelerationPsd::new(w.value()), w);
+            assert_eq!(Frequency::default().value(), 0.0);
+        }
+
+        #[test]
         fn parameter_round_trips() {
             assert_eq!(Param::new(0.75).value(), 0.75);
             assert_eq!(Param::default().value(), 0.0);
@@ -328,10 +361,12 @@ pub mod units {
 }
 
 pub use units::{
-    Acceleration, Area, BodyForce, Conductivity, Cte, Density, Force, HeatFlow, HeatFlux,
-    HeatGeneration, HeatTransferCoeff, Length, Mass, Param, Point2, Point3, Ratio, SpecificHeat,
-    Stress, Temperature, Vector2, Vector3, Volume,
+    Acceleration, AccelerationPsd, Area, BodyForce, Conductivity, Cte, Density, Force, Frequency,
+    HeatFlow, HeatFlux, HeatGeneration, HeatTransferCoeff, Length, Mass, Param, Point2, Point3,
+    Ratio, SpecificHeat, Stress, Temperature, Vector2, Vector3, Volume,
 };
+// Row `interface-layers` (ADR-0067).
+pub use units::StiffnessPerArea;
 
 #[cfg(test)]
 mod tests {

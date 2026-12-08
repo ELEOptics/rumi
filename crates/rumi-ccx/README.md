@@ -22,6 +22,14 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
   tensor per region, as `rumi_structural::run_static_on_mesh_general` and
   `rumi_thermal::run_steady_on_mesh_general` take them. A region is in the case's isotropic map or in the
   general one, not both. With an empty map they are `run_static` and `run_thermal`, deck and run.
+- `ModalCase { materials, density, rollers, mounts, modes }` and `run_modal(&VolumeMesh, &ModalCase, runs_root)
+  -> Result<ModalResult, Error>` (roadmap row `modal`, ADR-0066): a `*FREQUENCY, SOLVER=SPOOLES` step with a
+  `*DENSITY` per region (kg/m³); `ModalResult` holds the run and the lowest `modes` frequencies (Hz) read from
+  `job.dat`'s eigenvalue table (`dat::read_frequencies`). A mount that moves a node, no mode, or a region with
+  no density is `Error::Model` before CalculiX runs. With an empty `density` a static or thermal model writes
+  `*DENSITY` 1 as before, so existing decks are unchanged. CalculiX integrates the mass with its stiffness's
+  rule (one point for `C3D4`, four for `C3D10`), not exactly as rumi's run does: compare with
+  `rumi_fem::solve_modes_with(.., MassQuadrature::StiffnessRule)`.
 - `inp::write_model(&VolumeMesh, &Model) -> Result<String, Error>`: the model blocks of `job.inp` both
   analyses share. `inp::Model` carries what one analysis uses: a thermal run fills `k` and `fixed`, a static
   run `materials` and `constraints` (and `t_ref`); `general` and `tensors` hold the general materials and
@@ -55,3 +63,7 @@ and for the same stiffness as 21 constants (the check of the constant order, the
 Tet4 and Tet10, and a conductivity tensor in a turned frame, Tet4. Same tolerances, same needs.
 `cargo test -p rumi-ccx --test mirror -- --nocapture` does the same for the flat mirror of `fixtures/mirror/` on its
 three pads under gravity and a gradient (roadmap row `mirror-under-load`, R12; Tet10 at 5 mm, u only).
+`cargo test -p rumi-ccx --test modal -- --nocapture` (row `modal`): the `two_slab.step` column held at its base,
+Tet10 and Tet4 at 5 mm, the six lowest frequencies of CalculiX against rumi with CalculiX's mass rule within
+`MODAL_XCHECK_REL` (`tests/tolerances.rs`), and rumi's run (the exact mass) printed beside them; and the modal
+cases the deck refuses. Same needs.

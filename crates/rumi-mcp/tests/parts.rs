@@ -1,6 +1,7 @@
 //! Spec E4-18 and E8-01's `parts` field: the `mesh` tool builds parts from parameters and meshes them in-house.
 //! oracle: property same inputs give the same run id (ADR-0010 content hash); spec E4-18 (tags and errors)
 //! oracle: closed-form 1D conduction (a linear field is exact on Tet4, and on Tet10 as the corners' mean)
+//! oracle: spec `CLAUDE.md` invariant "rumi knows no optics" (no optics word in a request's field or kind name)
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -174,7 +175,7 @@ fn a_quadratic_inhouse_mesh_of_parts_passes_the_linear_patch_test() {
 /// Given `mesh` requests that name both a STEP and parts, neither, parts with `mesher: gmsh`, no part, an
 /// unknown kind, an unknown field of a part, and a ring whose inner radius is over its outer; when `call`
 /// runs each; then each is `invalid_request` (the last naming the part), and no runs root is made. Given a
-/// lens whose face subtends 45 degrees or more; then `not_implemented`.
+/// capped disc whose cap subtends 45 degrees or more; then `not_implemented`.
 /// oracle: spec E4-18 (Errors) and spec E8-01 (error kinds)
 #[test]
 fn a_bad_parts_request_is_refused_typed() {
@@ -212,11 +213,140 @@ fn a_bad_parts_request_is_refused_typed() {
     // A face of radius 2.5 mm out to a rim of 2 mm subtends asin(2 / 2.5) = 53 degrees.
     let ball = refused(serde_json::json!({
         "parts": [{
-            "kind": "lens", "name": "ball", "semi_diameter_mm": 2.0, "centre_thickness_mm": 3.0,
-            "front": {"radius_mm": 2.5}
+            "kind": "capped_disc", "name": "ball", "radius_mm": 2.0, "thickness_mm": 3.0,
+            "front": {"curvature_radius_mm": 2.5}
         }],
         "size_mm": 1.0, "mesher": "inhouse"
     }));
     assert_eq!(ball.kind, "not_implemented", "{}", ball.detail);
+    assert!(!root.exists(), "a refused request made {}", root.display());
+}
+
+/// Words no field or kind name of a request may contain (as `crates/rumi-parts/tests/boundary.rs`).
+const OPTICS_WORDS: [&str; 7] = [
+    "lens",
+    "mirror",
+    "optic",
+    "zernike",
+    "wavefront",
+    "ray",
+    "aperture",
+];
+
+/// Every property name and every string `const` or `enum` value (a `kind`) in `schema`, recursively.
+fn schema_names(schema: &serde_json::Value, out: &mut BTreeSet<String>) {
+    match schema {
+        serde_json::Value::Object(map) => {
+            for (key, value) in map {
+                match key.as_str() {
+                    "properties" => {
+                        if let Some(props) = value.as_object() {
+                            out.extend(props.keys().cloned());
+                        }
+                    }
+                    "const" => out.extend(value.as_str().map(str::to_string)),
+                    "enum" => out.extend(
+                        value
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|v| v.as_str().map(str::to_string)),
+                    ),
+                    _ => {}
+                }
+                schema_names(value, out);
+            }
+        }
+        serde_json::Value::Array(items) => items.iter().for_each(|v| schema_names(v, out)),
+        _ => {}
+    }
+}
+
+/// Given the input schema of every tool (what `rumi tools` prints); when its field and kind names are read;
+/// then none holds an optics word, and the scan sees the parts' kinds and tags.
+#[test]
+fn no_request_name_is_an_optics_word() {
+    let mut names = BTreeSet::new();
+    for tool in rumi_mcp::tools() {
+        schema_names(&tool.input_schema, &mut names);
+    }
+    for want in [
+        "parts",
+        "disc",
+        "capped_disc",
+        "barrel",
+        "front_tag",
+        "back_tag",
+    ] {
+        assert!(
+            names.contains(want),
+            "the scan does not see {want}: {names:?}"
+        );
+    }
+    for name in &names {
+        let lower = name.to_lowercase();
+        for word in OPTICS_WORDS {
+            assert!(
+                !lower.contains(word),
+                "request name `{name}` contains `{word}`"
+            );
+        }
+    }
+}
+
+/// Given a spacer whose frame's `axis` is (0, 0, 2), and one whose `x_axis` is not normal to `axis`; when `call`
+/// runs each; then `invalid_request` naming the frame (refused, not normalised), and no runs root is made.
+/// oracle: spec E4-18 (Errors: a frame that is not orthonormal is refused, never repaired)
+#[test]
+fn a_frame_that_is_not_orthonormal_is_invalid_request() {
+    let root = runs("a_frame_that_is_not_orthonormal_is_invalid_request");
+    for frame in [
+        serde_json::json!({"axis": [0.0, 0.0, 2.0]}),
+        serde_json::json!({"axis": [0.0, 0.0, 1.0], "x_axis": [0.6, 0.0, 0.8]}),
+    ] {
+        let mut part = spacer();
+        part["frame"] = frame.clone();
+        let request = serde_json::json!({"parts": [part], "size_mm": 1.0, "mesher": "inhouse"});
+        let e = call("mesh", &request.to_string(), &root).expect_err("the frame is refused");
+        assert_eq!(e.kind, "invalid_request", "{frame}: {}", e.detail);
+        assert!(e.detail.contains("frame"), "{frame}: {}", e.detail);
+    }
+    assert!(!root.exists(), "a refused request made {}", root.display());
+}
+
+/// Given two spacers whose names differ and a disc given one spacer's face as its `front_tag`; when `call`
+/// meshes them; then `invalid_request` naming the tag, and no runs root is made.
+/// oracle: spec E4-18 (Errors: a tag given by two parts is refused); spec E8-01 (`invalid_request`)
+#[test]
+fn a_tag_two_parts_give_is_invalid_request() {
+    let root = runs("a_tag_two_parts_give_is_invalid_request");
+    let disc = serde_json::json!({
+        "kind": "disc", "name": "plate", "radius_mm": 20.0, "thickness_mm": 2.0,
+        "front_tag": "spacer:outer", "frame": {"origin_mm": [0.0, 0.0, 10.0]}
+    });
+    let request =
+        serde_json::json!({"parts": [spacer(), disc], "size_mm": 1.0, "mesher": "inhouse"});
+    let e = call("mesh", &request.to_string(), &root).expect_err("the tag is refused");
+    assert_eq!(e.kind, "invalid_request", "{}", e.detail);
+    assert!(e.detail.contains("spacer:outer"), "{}", e.detail);
+    assert!(!root.exists(), "a refused request made {}", root.display());
+}
+
+/// Given a spacer and a retainer on its end, `order: quadratic`, `mesher: inhouse`; when `call` meshes them; then
+/// `not_implemented` (Tet10 of one part only, ADR-0064), and no runs root is made.
+/// oracle: spec E4-18 and E8-01 (`order: quadratic` with more than one part is `not_implemented`)
+#[test]
+fn a_quadratic_mesh_of_two_parts_is_not_implemented() {
+    let root = runs("a_quadratic_mesh_of_two_parts_is_not_implemented");
+    let retainer = serde_json::json!({
+        "kind": "retainer", "name": "retainer", "frame": {"origin_mm": [0.0, 0.0, 2.5]},
+        "inner_radius_mm": 9.0, "outer_radius_mm": 12.0, "length_mm": 2.5
+    });
+    let request = serde_json::json!({
+        "parts": [spacer(), retainer], "size_mm": 1.0, "mesher": "inhouse", "order": "quadratic"
+    });
+    let e = call("mesh", &request.to_string(), &root).expect_err("two parts as Tet10");
+    assert_eq!(e.kind, "not_implemented", "{}", e.detail);
+    assert!(e.detail.contains("more than one part"), "{}", e.detail);
     assert!(!root.exists(), "a refused request made {}", root.display());
 }

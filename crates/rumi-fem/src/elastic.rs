@@ -12,6 +12,7 @@ use rumi_core::{BodyForce, Cte, Force, Length, Ratio, Stress, Temperature};
 use rumi_mesh::{Axis, VolumeMesh};
 
 use crate::Error;
+use crate::interface::{Bond, bond_systems};
 use crate::tet4::{self, Xyz};
 use crate::tet10;
 
@@ -265,26 +266,79 @@ pub fn solve_elastic_with(
     extra: &ExtraLoads<'_>,
     fixed: &[(usize, Axis, Length)],
 ) -> Result<Vec<[Length; 3]>, Error> {
+    solve_elastic_bonded(mesh, material, loads, extra, &[], fixed)
+}
+
+/// [`solve_elastic_with`] with bonds (roadmap row `interface-layers`, ADR-0067): across each [`Bond`]'s
+/// pairs of a split interface the layer adds the energy `½ ∫ [k_n (δ_n − α t ΔT)² + k_s |δ_t|²] dA`, with
+/// `δ = u_b − u_a`, n the unit normal from a to b (from a's owning tet) and ΔT the mean of the two sides'
+/// temperatures (`loads.temperature`, interpolated) against `loads.t_ref`. Each pair adds the stiffness
+/// `∫ (g gᵀ) ⊗ (k_n n nᵀ + k_s (I − n nᵀ)) dA` and the load `∫ g k_n α t ΔT n dA`, `g = (−N_a, +N_b)`, on
+/// the Tri3 of a Tet4 mesh or the (possibly curved) Tri6 of a Tet10 mesh, by the 6-point degree-4 rule of
+/// [`crate::pressure_load`] (exact on a straight face).
+///
+/// With no bonds this is [`solve_elastic_with`], to the bit. A pair whose side-a triangle is not a face of
+/// exactly one tet is [`Error::NotBoundaryFace`]; a pair node outside the mesh, [`Error::NodeOutOfRange`];
+/// pairs whose lists are not parallel, [`Error::SourceLength`]; the other errors are
+/// [`solve_elastic_with`]'s. A part held only through a bond with `k_s` = 0 can slide: [`Error::Singular`].
+pub fn solve_elastic_bonded(
+    mesh: &VolumeMesh,
+    material: &[ElasticMaterial],
+    loads: &Loads<'_>,
+    extra: &ExtraLoads<'_>,
+    bonds: &[Bond<'_>],
+    fixed: &[(usize, Axis, Length)],
+) -> Result<Vec<[Length; 3]>, Error> {
     if material.len() != mesh.tets.len() {
         return Err(Error::SourceLength {
             len: material.len(),
             nodes: mesh.tets.len(),
         });
     }
-    solve_system(mesh, loads, extra, fixed, |xyz, e| {
-        element_system(mesh, xyz, e, &material[e], loads, extra.body(e))
-    })
+    solve_system(
+        mesh,
+        loads,
+        extra,
+        fixed,
+        |xyz| bond_systems(mesh, xyz, bonds, loads.temperature, loads.t_ref),
+        |xyz, e| element_system(mesh, xyz, e, &material[e], loads, extra.body(e)),
+    )
+}
+
+/// [`reactions_with`] for a `u` that [`solve_elastic_bonded`] solved with `bonds`: `K u − f` with the
+/// bonds' stiffness and expansion load in K and f, so the supports' forces balance the loads with the
+/// layers carrying their part; with no bonds it is [`reactions_with`], to the bit. Errors as
+/// [`solve_elastic_bonded`] and [`reactions_with`].
+pub fn reactions_bonded(
+    mesh: &VolumeMesh,
+    material: &[ElasticMaterial],
+    loads: &Loads<'_>,
+    extra: &ExtraLoads<'_>,
+    bonds: &[Bond<'_>],
+    u: &[[Length; 3]],
+) -> Result<Vec<[Force; 3]>, Error> {
+    residual(
+        mesh,
+        material.len(),
+        loads,
+        extra,
+        u,
+        |xyz| bond_systems(mesh, xyz, bonds, loads.temperature, loads.t_ref),
+        |xyz, e| element_system(mesh, xyz, e, &material[e], loads, extra.body(e)),
+    )
 }
 
 /// Assembles and solves `K u = f` from each tet's [`ElementSystem`], which `system(xyz, e)` gives for tet
 /// `e` with `xyz` the node coordinates in m ([`nodes_m`]): the part of [`solve_elastic_with`] that does
 /// not know the material, shared with the general material's solve (ADR-0065). The caller has checked
-/// that there is one material per tet; the other input checks are here.
+/// that there is one material per tet; the other input checks are here. The element systems `layers(xyz)`
+/// gives (an interface layer's, ADR-0067) are assembled after the tets'.
 pub(crate) fn solve_system(
     mesh: &VolumeMesh,
     loads: &Loads<'_>,
     extra: &ExtraLoads<'_>,
     fixed: &[(usize, Axis, Length)],
+    layers: impl Fn(&[Xyz]) -> Result<Vec<ElementSystem>, Error>,
     system: impl Fn(&[Xyz], usize) -> Result<ElementSystem, Error>,
 ) -> Result<Vec<[Length; 3]>, Error> {
     let &Loads {
@@ -336,8 +390,7 @@ pub(crate) fn solve_system(
             rhs[(i, 0)] += f.value();
         }
     }
-    for e in 0..mesh.tets.len() {
-        let (nodes, ke, fe) = system(&xyz, e)?;
+    let mut scatter = |(nodes, ke, fe): ElementSystem| {
         let nd = 3 * nodes.len();
         let dofs: Vec<usize> = (0..nd).map(|p| 3 * nodes[p / 3] + p % 3).collect();
         for (p, &gp) in dofs.iter().enumerate() {
@@ -353,6 +406,12 @@ pub(crate) fn solve_system(
                 }
             }
         }
+    };
+    for e in 0..mesh.tets.len() {
+        scatter(system(&xyz, e)?);
+    }
+    for layer in layers(&xyz)? {
+        scatter(layer);
     }
 
     let mut u: Vec<f64> = prescribed.iter().map(|p| p.unwrap_or_default()).collect();
@@ -384,7 +443,7 @@ pub(crate) type ElementSystem = (Vec<usize>, Vec<f64>, Vec<f64>);
 /// added to each corner's nodal body force: a field linear from the corners plus a constant is the
 /// corner values each raised by it. A Tet10 with a non-positive Jacobian at a quadrature point is
 /// [`Error::Singular`].
-fn element_system(
+pub(crate) fn element_system(
     mesh: &VolumeMesh,
     xyz: &[Xyz],
     e: usize,
@@ -454,21 +513,21 @@ pub fn reactions_with(
     extra: &ExtraLoads<'_>,
     u: &[[Length; 3]],
 ) -> Result<Vec<[Force; 3]>, Error> {
-    residual(mesh, material.len(), loads, extra, u, |xyz, e| {
-        element_system(mesh, xyz, e, &material[e], loads, extra.body(e))
-    })
+    reactions_bonded(mesh, material, loads, extra, &[], u)
 }
 
 /// `K u − f` from each tet's [`ElementSystem`] (`system(xyz, e)`, as [`solve_system`] takes it): the part
 /// of [`reactions_with`] that does not know the material, shared with the general material's
 /// (ADR-0065). `materials` is how many materials the caller was given; one per tet is checked here, in
-/// the order [`reactions_with`] always checked its inputs.
+/// the order [`reactions_with`] always checked its inputs. The element systems `layers(xyz)` gives (ADR-0067)
+/// are multiplied back after the tets'.
 pub(crate) fn residual(
     mesh: &VolumeMesh,
     materials: usize,
     loads: &Loads<'_>,
     extra: &ExtraLoads<'_>,
     u: &[[Length; 3]],
+    layers: impl Fn(&[Xyz]) -> Result<Vec<ElementSystem>, Error>,
     system: impl Fn(&[Xyz], usize) -> Result<ElementSystem, Error>,
 ) -> Result<Vec<[Force; 3]>, Error> {
     extra.check(mesh)?;
@@ -498,14 +557,19 @@ pub(crate) fn residual(
     for (rn, f) in r.iter_mut().zip(extra.nodal_force) {
         *rn = f.map(|c| -c.value());
     }
-    for e in 0..mesh.tets.len() {
-        let (nodes, ke, fe) = system(&xyz, e)?;
+    let mut multiply = |(nodes, ke, fe): ElementSystem| {
         let nd = 3 * nodes.len();
         let ue: Vec<f64> = (0..nd).map(|q| u[nodes[q / 3]][q % 3].m()).collect();
         for p in 0..nd {
             let ku: f64 = (0..nd).map(|q| ke[p * nd + q] * ue[q]).sum();
             r[nodes[p / 3]][p % 3] += ku - fe[p];
         }
+    };
+    for e in 0..mesh.tets.len() {
+        multiply(system(&xyz, e)?);
+    }
+    for layer in layers(&xyz)? {
+        multiply(layer);
     }
     Ok(r.into_iter().map(|f| f.map(Force::new)).collect())
 }

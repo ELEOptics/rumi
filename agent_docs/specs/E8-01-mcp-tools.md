@@ -12,11 +12,18 @@
   `conductivity_tensors` field of `thermal_steady`, each optional; no new error kind.
   Amended by roadmap row `own-meshers` (2026-12-07; spec E4-18 and ADR-0063, ADR-0064, all proposed; this amendment is
   proposed with them and needs the user's approval): the `parts` field of `mesh` (section "`parts`" below).
+  Amended by roadmap row `interface-layers` (2026-12-07; ADR-0067, proposed; this amendment is proposed with this row
+  and waits for the user's approval): the `joints` field of `thermal_steady` and the `bonds` field of
+  `structural_static`, each optional; no new error kind (section "Interface layers" at the end).
+  Amended by roadmap row `modal` (R16, 2026-12-07; ADR-0066, proposed; this amendment is proposed with it and
+  waits for the user's approval): a ninth tool, `modal`, on `rumi-mcp-structural`, with its request fields, the
+  unit suffixes `_hz` and `_m2_per_s4_per_hz`, and its rows in the error kinds `invalid_request` and
+  `solve_failed`; no new error kind, and no existing tool, field or run id changes.
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
 - Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_jobs::JobTable::{submit, status, result, cancel}`
 
 ## Purpose
-Fix the contract an agent or a human sees: eight tool names, one JSON request per tool with units in field
+Fix the contract an agent or a human sees: eight tool names (nine from row `modal`), one JSON request per tool with units in field
 names, a fixed set of error kinds, the job lifecycle for long calls, and the `rumi` command line that takes
 the same JSON. The tools wrap the typed core functions (`mesh_step_spec`, `run_steady_meshed`,
 `run_static_with`, `inspect_mesh`) and add no numerics. Every result is a `rumi-jobs` run (ADR-0010).
@@ -26,7 +33,8 @@ the same JSON. The tools wrap the typed core functions (`mesh_step_spec`, `run_s
   types (no core type gains a derive). Unknown fields are an error (`deny_unknown_fields`). All numbers are
   finite `f64`; the unit is the field-name suffix (`_mm`, `_k`, `_pa`, `_w_per_m_k`, `_w_per_m2_k`,
   `_w_per_m3`, `_n_per_m3`, `_per_k`, and from row `loads-by-face` `_w_per_m2`, `_w`, `_m_per_s2`,
-  `_kg_per_m3`). Internal units are `CONVENTIONS.md`'s (mm, K, Pa); the suffix says
+  `_kg_per_m3`, and from row `modal` `_hz` and `_m2_per_s4_per_hz`, an acceleration spectral density in
+  (m/s²)²/Hz). Internal units are `CONVENTIONS.md`'s (mm, K, Pa); the suffix says
   which, so no conversion happens at the boundary.
 - Paths in a request (`step_path`) are read relative to the process's working directory.
 - The runs root is a directory: `--runs <dir>` for `rumi` and for each server (default `runs`), created if
@@ -38,10 +46,11 @@ Disciplines (each synchronous: it returns when the run is written):
 
 | Tool | Server | Wraps | Result |
 | -- | -- | -- | -- |
-| `mesh` | `rumi-mcp-mesh` | `rumi_mesh_gmsh::mesh_step_spec` (`mesher: gmsh`) or `rumi_mesh_inhouse::mesh_step` (`inhouse`) | `run_id` of the mesh run; `hit` (true when the run was reused, spec E2-04); `nodes`, `tets`, `regions` (names), `faces` (boundary tags) |
+| `mesh` | `rumi-mcp-mesh` | `rumi_mesh_gmsh::mesh_step_spec` (`mesher: gmsh`) or `rumi_mesh_inhouse::mesh_step` (`inhouse`, a `step_path`) or `rumi_mesh_inhouse::mesh_parts_run` (`inhouse`, `parts`; proposed with row `own-meshers`) | `run_id` of the mesh run; `hit` (true when the run was reused, spec E2-04); `nodes`, `tets`, `regions` (names), `faces` (boundary tags) |
 | `inspect` | `rumi-mcp-mesh` | `rumi_validate::inspect` over the unvalidated `read_run` of the mesh run's mesher (`rumi_mesh_gmsh` or `rumi_mesh_inhouse`) | `run_id` of an inspect run (upstream: the mesh run); `hit`; `report` text |
-| `thermal_steady` | `rumi-mcp-thermal` | `rumi_thermal::run_steady_meshed` (its `_exporting` form, which takes the loads by face; `mesher: gmsh`); with `mesher: inhouse`, `rumi_mesh_inhouse::mesh_step` then `rumi_thermal::run_steady_on_mesh` (its `_exporting` form, which takes the same loads by face); from row `materials-2` both through their `_general` form, which takes `conductivity_tensors` and is the `_exporting` form when there is none | `run_id` of the thermal run (upstream: its mesh run) |
+| `thermal_steady` | `rumi-mcp-thermal` | `rumi_thermal::run_steady_meshed` (its `_exporting` form, which takes the loads by face; `mesher: gmsh`); with `mesher: inhouse`, `rumi_mesh_inhouse::mesh_step` (or `mesh_parts_run` for `parts`) then `rumi_thermal::run_steady_on_mesh` (its `_exporting` form, which takes the same loads by face); from row `materials-2` both through their `_general` form, which takes `conductivity_tensors` and is the `_exporting` form when there is none | `run_id` of the thermal run (upstream: its mesh run) |
 | `structural_static` | `rumi-mcp-structural` | `rumi_structural::run_static_with` (as `run_static_opts`, which takes `pressure` and `gravity`; Gmsh mesh run); with an in-house mesh run, `rumi_mesh_inhouse::open_mesh` then `rumi_structural::run_static_on_mesh` (as `run_static_on_mesh_opts`, which takes `pressure` and `gravity` too); from row `materials-2` both through `run_static_general` and `run_static_on_mesh_general`, which take `general_materials` and are the `_opts` forms when there is none | `run_id` of the structural run (upstream: the thermal run) |
+| `modal` (row `modal`) | `rumi-mcp-structural` | `rumi_structural::run_modal_on_mesh` on the mesh run's mesh (`rumi_mesh_gmsh::open_mesh` or `rumi_mesh_inhouse::open_mesh`), which with a Gmsh mesh run is `rumi_structural::run_modal` | `run_id` of the modal run (upstream: the mesh run; tool `rumi-modal`, ADR-0066) |
 
 Long calls (each server has all four, over its own tools):
 
@@ -56,30 +65,34 @@ Long calls (each server has all four, over its own tools):
 
 ### Request fields
 `mesh` (also nested as `mesh` in `thermal_steady`):
-- `step_path`: string. A `<stem>.faces.json` beside it names faces and a `<stem>.heal.json` drops or cuts solids (`agent_docs/oracles/gmsh.md`). With `mesher: inhouse` neither is read, and a STEP that has one is `invalid_request` (mesh a copy without it).
+- `step_path`: string; give it or `parts` (with row `own-meshers`; exactly one of the two). A `<stem>.faces.json` beside it names faces and a `<stem>.heal.json` drops or cuts solids (`agent_docs/oracles/gmsh.md`). With `mesher: inhouse` neither is read, and a STEP that has one is `invalid_request` (mesh a copy without it).
 - `size_mm`: number > 0, the element size at most.
-- `order`: `"linear"` (Tet4, default) or `"quadratic"` (Tet10; with `mesher: inhouse` it is `not_implemented`).
+- `order`: `"linear"` (Tet4, default) or `"quadratic"` (Tet10; with `mesher: inhouse` and a `step_path` it is `not_implemented`; with `parts` of one part it is Tet10, of more than one `not_implemented`).
 - `boolean_tolerance_mm`: optional number > 0, finite; the tolerance of the boolean fragment that bonds the import's solids. Absent, `IMPORT_BOOLEAN` (1 um). It is part of the run id. With `mesher: inhouse` it is `invalid_request` (Gmsh's fragment tolerance; the in-house mesher takes none).
-- `mesher`: optional, `gmsh` (default) or `inhouse` (`rumi_mesh_inhouse::mesh_step`, one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`). Any other value is `invalid_request`. `thermal_steady` takes `inhouse`, and its upstream is the in-house mesh run; `inspect` reads Gmsh and in-house mesh runs; `structural_static` reads a thermal run whose mesh run is Gmsh or in-house (`rumi_structural::run_static_on_mesh`, as `run_static_on_mesh_opts`, for the latter). The loads by face, `heat_source`, `pressure` and `gravity` are taken on either mesher.
+- `mesher`: optional, `gmsh` (default) or `inhouse` (`rumi_mesh_inhouse::mesh_step`, one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`; or `rumi_mesh_inhouse::mesh_parts_run` for `parts`, Tet4, or Tet10 from `parts` of one part). Any other value is `invalid_request`. `thermal_steady` takes `inhouse`, and its upstream is the in-house mesh run; `inspect` reads Gmsh and in-house mesh runs; `structural_static` reads a thermal run whose mesh run is Gmsh or in-house (`rumi_structural::run_static_on_mesh`, as `run_static_on_mesh_opts`, for the latter). The loads by face, `heat_source`, `pressure` and `gravity` are taken on either mesher.
 
 `parts` (proposed with roadmap row `own-meshers`; spec E4-18). Additive: a request without `parts` parses,
 runs and hashes as before.
 - `mesh` takes `step_path` or `parts`, exactly one; both, neither, or an empty `parts` is `invalid_request`.
 - `parts`: array of parts built from parameters, `mesher: inhouse` only (`invalid_request` with `gmsh`). Each is
-  an object with `kind` (`mirror_blank`, `lens`, `barrel`, `spacer`, `retainer`), `name` (the region and the
+  an object with `kind` (`disc`, `capped_disc`, `barrel`, `spacer`, `retainer`), `name` (the region and the
   prefix of the part's datum faces) and an optional `frame` (`origin_mm`, `axis`, `x_axis`; default the global
-  frame, the part's axis along `+z`):
-  - `mirror_blank`: `radius_mm`, `thickness_mm`, optional `optical_radius_mm` (absent or null: flat),
-    `optical_id` (default 0), `pads` (`radial_mm`, `azimuth_rad`, `radius_mm` each; default none).
-  - `lens`: `semi_diameter_mm`, `centre_thickness_mm`, optional `front` and `back` (each `radius_mm` and
-    `aperture_mm`, absent or null: flat, and curved to the rim), `first_optical_id` (default 0).
+  frame, the part's axis along `+z`; `axis` and `x_axis` unit and orthogonal within `MATERIAL_TENSOR`, 1e-9,
+  else `invalid_request`, never normalised):
+  - `disc`: `radius_mm`, `thickness_mm`, optional `front_curvature_radius_mm` (absent or null: flat), optional
+    `front_tag` (absent: `<name>:front`), `pads` (`radial_mm`, `azimuth_rad`, `radius_mm` each; default none).
+  - `capped_disc`: `radius_mm`, `thickness_mm` (on the axis), optional `front` and `back` (each
+    `curvature_radius_mm` and `cap_radius_mm`, absent or null: flat, and curved to the rim), optional
+    `front_tag` and `back_tag` (absent: `<name>:front`, `<name>:back`).
   - `barrel`: `outer_radius_mm`, `bore` (steps of `radius_mm`, `length_mm` from `end0`).
   - `spacer`, `retainer`: `inner_radius_mm`, `outer_radius_mm`, `length_mm`.
   A radius of curvature is positive when the centre of curvature is on the `+axis` side of the face's vertex.
-  The faces are `opt:<n>` and `<name>:<face>` (spec E4-18's table). A parameter no part can have is
-  `invalid_request` naming the part; a sphere cap of 45 degrees or more is `not_implemented`.
-- `order: quadratic` with `mesher: inhouse` and `parts` is Tet10 (ADR-0064); with a `step_path` it stays
-  `not_implemented`. A tet the curved boundary folds is `invalid_mesh` (mesh finer).
+  The faces are the given tags (opaque strings: a caller passes `opt:<n>` for phos-core's surface id) and
+  `<name>:<face>` (spec E4-18's table). A parameter no part can have, a tag that repeats another face's of the
+  part or another part's, or an empty or `brep:` tag is `invalid_request` naming the part; a sphere cap of 45 degrees or more is
+  `not_implemented`. No field or kind name is an optics word (rumi knows no optics).
+- `order: quadratic` with `mesher: inhouse` and `parts` of one part is Tet10 (ADR-0064); with more than one
+  part, or with a `step_path`, it is `not_implemented`. A tet the curved boundary folds is `invalid_mesh` (mesh finer).
 - The run (tool `inhouse`) holds `parts.json` (every parameter, defaults written) in place of `input.step`;
   the same parameters give the same run id. `thermal_steady` takes `parts` in its nested `mesh`.
 
@@ -96,7 +109,8 @@ runs and hashes as before.
   face name from the face map or `gmsh:<id>`; with `mesher: inhouse`, `brep:<i>`, `brep:<k>:<i>` or a face's own tag, and `gmsh:<id>` is `invalid_request`.
 - `conductivity_w_per_m_k`: object, region name to number, one entry per region that is not in
   `conductivity_tensors` (required; `{}` when every region has a tensor) (`gmsh:<tag>` for an
-  unnamed solid under `mesher: gmsh`, else the solid's name; with `mesher: inhouse`, the product name).
+  unnamed solid under `mesher: gmsh`, else the solid's name; with `mesher: inhouse`, the product name, or a
+  part's `name` for `parts`).
 - `heat_generation_w_per_m3`: number (default 0).
 - `fixed_faces`: array of `{"face": "<name>", "t_k": n}` (default `[]`): every node of the named boundary face,
   of any shape, is held at `t_k`. `face` is named as `convection`'s is, here and in `flux` and `power`. A node
@@ -178,6 +192,34 @@ runs and hashes as before.
   `regions` each region's nodes, cells and fields (ADR-0062).
 - At least rigid-body motion must be removed by `rollers` and `mounts`, as `run_static_with` requires.
 
+`modal` (row `modal`, ADR-0066): the lowest natural frequencies and mode shapes of the meshed body, and
+optionally its RMS displacement relative to the base under a random base shake. The run writes `modes.json`,
+`fields.json` and `export.json` (ADR-0066 names their keys).
+- `mesh_run_id`: 64-hex id of a Gmsh or in-house mesh run under the runs root. Face and region names are
+  that run's, as for `structural_static`.
+- `materials`: object, region name to `{"e_pa": n, "nu": n}`, one entry per region (no expansion: a modal
+  run has no temperature). `e_pa` > 0 and `nu` in (−1, 0.5), else `invalid_request`.
+- `density_kg_per_m3`: object, region name to a density > 0, one entry per region.
+- `rollers`, `mounts`: as `structural_static`'s, except that a mount only holds: every given component of
+  `u_mm` is 0 (a non-zero one is `invalid_request`), and `null` leaves it free. Without supports the body
+  is free and its rigid-body modes come first (at about 0 Hz).
+- `modes`: integer from 1 to 100 (`rumi_core::tolerance::MODAL_MAX_MODES`), how many of the lowest modes
+  to compute (rigid-body modes included).
+- `base_shake`: optional `{"direction": [x, y, z], "damping_ratio": n, "spectrum": ...}` (`damping_ratio`
+  optional, default 0.05, Q = 10; a request without it names the run of one with 0.05): the supports
+  move together along `direction` (any non-zero vector; it is normalised) with the acceleration spectral
+  density `spectrum`, every mode damped with the ratio `damping_ratio` in (0, 1). `spectrum` is
+  `{"flat": {"from_hz": n, "to_hz": n, "asd_m2_per_s4_per_hz": n}}` or `{"table": [{"f_hz": n,
+  "asd_m2_per_s4_per_hz": n}, ...]}` of two or more points with `f_hz` strictly increasing, straight between
+  points on log–log axes and zero outside; every frequency and level > 0. The response keeps every pair of
+  modes' cross term (ADR-0066).
+- Every value above that the request alone shows to be bad (`modes` 0 or above the maximum, a density, `e_pa` or `nu` out of
+  range, a moving mount, a shake ADR-0066's `BaseShake::check` refuses) is `invalid_request`, before the
+  mesh run is looked up. A region with no material or density, or one for no region, is `unknown_region`;
+  a support's face that no tag has, `unknown_face`; a shake of a body that keeps a rigid-body mode (too few
+  supports) or more modes than free components, `solve_failed`, and no run is written.
+- `base_shake` is part of the run id only when given.
+
 ## Outputs and postconditions
 - A tool result is a JSON object. Over MCP it is the `structuredContent` of the call result and is also
   printed as text content. On the CLI a discipline tool prints the 64-hex `run_id` and a newline on stdout
@@ -201,16 +243,16 @@ Each core error maps to exactly one kind; a kind is stable, `detail` is free tex
 
 | Kind | When | Core source |
 | -- | -- | -- |
-| `invalid_request` | JSON that is not valid, an unknown or missing field, a wrong type, a non-finite number, `size_mm <= 0`, a `boolean_tolerance_mm` that is `<= 0` or not finite, a convection `h_w_per_m2_k < 0`, an unknown `tool` (a direct call or the CLI; `submit` gives `unknown_tool`); under `mesher: inhouse` a STEP that does not read, a `<stem>.faces.json` or `<stem>.heal.json` beside the STEP, a `boolean_tolerance_mm`, or a `gmsh:<id>` convection, `fixed_faces`, `flux` or `power` face; a `heat_source` grid that is malformed or does not cover the mesh, a negative density (row `loads-by-face`); a general material or conductivity tensor that is not one, or a region given both an isotropic and a general one (row `materials-2`) | the DTO parse; `Error::Failed` `step`, `sidecar`, `flux`, `power`, `heat source`, `pressure`, `gravity` |
+| `invalid_request` | JSON that is not valid, an unknown or missing field, a wrong type, a non-finite number, `size_mm <= 0`, a `boolean_tolerance_mm` that is `<= 0` or not finite, a convection `h_w_per_m2_k < 0`, an unknown `tool` (a direct call or the CLI; `submit` gives `unknown_tool`); under `mesher: inhouse` a STEP that does not read, a `<stem>.faces.json` or `<stem>.heal.json` beside the STEP, a `boolean_tolerance_mm`, or a `gmsh:<id>` convection, `fixed_faces`, `flux` or `power` face; a `heat_source` grid that is malformed or does not cover the mesh, a negative density (row `loads-by-face`); a general material or conductivity tensor that is not one, or a region given both an isotropic and a general one (row `materials-2`); a `modal` request's `modes` 0, density, `e_pa` or `nu` out of range, moving mount or bad `base_shake` (row `modal`); `step_path` and `parts` both or neither, `parts` under `mesher: gmsh` or empty, a part parameter no part can have (a frame that is not orthonormal included), a tag repeated within a part or given by two parts (row `own-meshers`) | the DTO parse; `Error::Failed` `step`, `sidecar`, `flux`, `power`, `heat source`, `pressure`, `gravity`, `parts` |
 | `step_not_found` | `step_path` does not exist or cannot be read | `mesh_step_spec` `Error::Io` on the STEP |
 | `run_not_found` | `mesh_run_id` or `thermal_run_id` has no run under the runs root, or the run is of another tool (an `inspect` of a thermal run, which accepts only gmsh and inhouse mesh runs), or the thermal run's mesh run is missing or is of another tool | `Run::open` |
 | `gmsh_unavailable` | `python3` or `gmsh` missing, or the wrong version | `Error::GmshUnavailable` |
 | `gmsh_failed` | Gmsh ran and failed (a bad STEP, a face-map error, a heal-map error, a region name that does not parse) | `Error::GmshFailed`, `Error::FaceMap`, `Error::RegionName` |
-| `invalid_mesh` | the mesh fails a `rumi-validate` check, or the in-house mesher fails (`mesh`, `thermal_steady` under `mesher: inhouse`) | `Error::InvalidMesh`, `Error::Failed` `invalid mesh` (in-house), `Error::Failed` `mesh-tet`, `mesh-surf …`, `mesh-inhouse overlay`, `inhouse`, `boundary` and any other in-house `Failed` with no row above |
+| `invalid_mesh` | the mesh fails a `rumi-validate` check, or the in-house mesher fails (`mesh`, `thermal_steady` under `mesher: inhouse`) | `Error::InvalidMesh`, `Error::Failed` `invalid mesh` (in-house), `Error::Failed` `mesh-tet`, `mesh-surf …`, `mesh-inhouse overlay`, `inhouse`, `boundary`, `part build` and `tet10` (row `own-meshers`: a part the builder refuses from valid parameters, a Tet10 the curved boundary folds) and any other in-house `Failed` with no row above |
 | `unknown_face` | a face name that no boundary tag has (convection `face`, mount `face`, and the `face` of `fixed_faces`, `flux`, `power` and `pressure`); a plane with no face | `Error::Failed` `face selection`, `mount` |
 | `unknown_region` | a region with no material (isotropic or general), conductivity (or tensor) or (under `gravity`) density, or one of these for no region | `rumi_mesh::per_region` `Error::Failed` |
 | `bad_mount` | a point mount on no node, a mount with no component, conflicting constraints | `Error::Failed` `mount` |
-| `solve_failed` | a singular or non-finite solve, including constraints leaving a rigid-body motion; a nodal temperature outside an expansion table (row `materials-2`) | `Error::Failed` `elastic solve`, `conduction solve`, `cholesky` |
+| `solve_failed` | a singular or non-finite solve, including constraints leaving a rigid-body motion; a nodal temperature outside an expansion table (row `materials-2`); a `modal` eigen-solve that fails, or a base shake of a body with a rigid-body mode (row `modal`) | `Error::Failed` `elastic solve`, `conduction solve`, `cholesky`, `modal solve`, `base shake` |
 | `stale_run` | a run to read has an upstream run whose output files no longer hash as the run recorded (rewritten since): a `structural_static` on a thermal run whose mesh run was rewritten, or a `thermal_steady` or `inspect` on a mesh run likewise. The check runs before the upstream's files are opened, so a rewritten file that no longer parses is `stale_run`, not `io`. `detail` names the run and the file: `thermal run <id>: mesh run <id>: mesh.msh changed since it was read`. Fix: run the upstream tool and this one again | `rumi_jobs::Stale` (`check_upstream`, `Run::start`), reaching a core function as `Error::Failed` `stale run` |
 | `io` | any other file error | `Error::Io`, `Error::Names`, `Error::Summary`, `Error::Failed` `io`, `run` (in-house) |
 | `not_implemented` | a path with no implementation | `Error::NotImplemented` |
@@ -248,11 +290,11 @@ submit --> running --> done        (run_id set)
 rumi <tool> <request.json> [--runs <dir>]
 rumi tools
 ```
-- `<tool>` is `mesh`, `inspect`, `thermal_steady` or `structural_static`. `<request.json>` is the request
+- `<tool>` is `mesh`, `inspect`, `thermal_steady`, `structural_static` or (row `modal`) `modal`. `<request.json>` is the request
   object above; `-` reads stdin. `--runs` defaults to `runs`.
 - Stdout is the `run_id` and a newline (for `inspect`, the `run_id` line, then the report text). Stderr is
   an error line as above. No other flag. Servers: `rumi-mcp-mesh`, `rumi-mcp-thermal`,
-  `rumi-mcp-structural` `[--runs <dir>]`, speaking MCP over stdin and stdout.
+  `rumi-mcp-structural` (which from row `modal` also has `modal`) `[--runs <dir>]`, speaking MCP over stdin and stdout.
 - The CLI and the servers dispatch over the one tool table in `rumi-mcp`, so a request file gives the same
   run id in both.
 
@@ -287,3 +329,39 @@ re-solves in seconds. `status` and `cancel` are O(1).
 ## Out of scope
 Geometry tools (`rumi-mcp-geom`), a cache of anything but whole runs (spec E2-04), a `hit` field on `thermal_steady` and `structural_static`, deleting or collecting runs, HTTP or SSE transport, a CLI job queue, cancelling a solve
 mid-way, optics and STOP tools (phos-core, ADR-0014).
+
+## Interface layers
+
+Proposed with roadmap row `interface-layers` (ADR-0067); additive: a request without these fields, or with them
+empty, parses and names the run it named before this row.
+
+`thermal_steady` gains:
+- `joints`: array of `{"between": ["<a>", "<b>"], "h_w_per_m2_k": n}` (default `[]`): a thin conducting joint
+  on the conformal interface of regions `a` and `b` (region names as `conductivity_w_per_m_k`'s), carrying the
+  flux `h (T_a − T_b)` from a to b. The core call is `run_steady_meshed_joined` (`mesher: gmsh`) or
+  `run_steady_on_mesh_joined` (`mesher: inhouse`), which are the `_general` forms when there is none. The run
+  gives region b its own copy of every interface node (ids after the mesh's own, in `nodal.json`,
+  `result.vtk` and `export.json`) and writes `interfaces.json`: per joint `a`, `b`, `first`, `copied` (copy
+  `first + i` copies node `copied[i]`), `h_W_m2K` and `heat_flow_W` (from a to b). An `h` not positive and
+  finite, or `a == b`, is `invalid_request` naming `joints[i]`, refused before the STEP is looked for or
+  meshed. A region the mesh does not have, regions that share no triangle, a pair given twice, or a third
+  region touching the interface's rim is `invalid_request` (`Error::Failed` `joint`) after meshing, and no
+  thermal run is written. It is part of the run id only when not empty.
+
+`structural_static` gains:
+- `bonds`: array of `{"between": ["<a>", "<b>"], "k_n_pa_per_m": n, "k_s_pa_per_m": n, "thickness_mm": n,
+  "alpha_per_k": n}` (default `[]`): a thin elastic bond on the interface of regions `a` and `b`, storing
+  ½∫[k_n (δ_n − α t ΔT)² + k_s |δ_t|²] dA, δ the jump of u from a to b and ΔT the mean of the two sides'
+  temperatures minus `t_ref_k`. The core call is `run_static_bonded` (Gmsh mesh run) or
+  `run_static_on_mesh_bonded` (in-house), which are the `_general` forms when there is none. Every joint of
+  the thermal run must be a bond with the same `between` in the same order, and the structural run splits
+  the mesh as the thermal run did, so its files carry the same node ids. A `k_n_pa_per_m` not positive and
+  finite, a `k_s_pa_per_m` or `thickness_mm` negative or not finite, an `alpha_per_k` not finite, or
+  `a == b` is `invalid_request` naming `bonds[i]`, refused before the thermal run is looked for. A thermal
+  run with a joint that no bond names, a region the mesh does not have, and the other split refusals are
+  `invalid_request` (`Error::Failed` `bond`) after the lookup, and no run is written. It is part of the run
+  id only when not empty. `interfaces.json` lists each split with its `bond`.
+
+Error kinds: `Error::Failed` `joint` and `bond` map to `invalid_request`. Test:
+`rumi-mcp/tests/interface_layers.rs` (a request with the fields is the run of the core call; without them, or
+empty, the run of before; each bad value `invalid_request` before the lookups).

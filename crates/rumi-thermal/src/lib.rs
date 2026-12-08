@@ -330,12 +330,7 @@ pub fn run_steady_meshed_general(
     tensors: &BTreeMap<String, ConductivityTensor>,
     runs_root: &Path,
 ) -> Result<RunId, Error> {
-    let (mesh_run, mesh) =
-        rumi_mesh_gmsh::mesh_step_spec(step, spec, runs_root).map_err(|e| Error::Failed {
-            what: "gmsh",
-            detail: e.to_string(),
-        })?;
-    steady_run_general(&mesh, &mesh_run.id, loads, export, tensors, runs_root)
+    run_steady_meshed_joined(step, spec, loads, export, tensors, &[], runs_root)
 }
 
 /// [`run_steady_meshed_general`] on a mesh already made by any mesher, as [`run_steady_on_mesh`] is to
@@ -348,7 +343,69 @@ pub fn run_steady_on_mesh_general(
     tensors: &BTreeMap<String, ConductivityTensor>,
     runs_root: &Path,
 ) -> Result<RunId, Error> {
-    steady_run_general(mesh, mesh_run, loads, export, tensors, runs_root)
+    run_steady_on_mesh_joined(mesh, mesh_run, loads, export, tensors, &[], runs_root)
+}
+
+/// A thermal joint between two regions of a bonded mesh (roadmap row `interface-layers`, ADR-0067): the
+/// conductance `h` across their interface, the heat flow per unit area `h (T_a − T_b)` from `between[0]`
+/// (side a) to `between[1]` (side b).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Joint {
+    /// The two regions, a then b: b's side of the interface gets the new node ids.
+    pub between: [String; 2],
+    /// The joint's conductance, W/(m²·K), positive and finite.
+    pub h: HeatTransferCoeff,
+}
+
+/// [`run_steady_meshed_general`] with joints (roadmap row `interface-layers`, ADR-0067): the mesh is split
+/// along each joint's interface in the order listed (`rumi_mesh::split_interfaces`; region b of each gets
+/// its own copy of the interface's nodes, appended), solved with each joint's conductance
+/// (`rumi_fem::solve_conduction_joined`), and every file is written on the split mesh: the original node
+/// ids keep their meaning and the copies follow them, so `nodal.json`, `result.vtk` and `export.json`
+/// hold more nodes and a face or region on a joint's side b names b's copies. `interfaces.json` lists
+/// each split (`rumi_mesh::SplitRecord`: `a`, `b`, `first`, `copied`) with `h_W_m2K` and `heat_flow_W`
+/// (through the joint from a to b). `joints` is the run input `joints` only when not empty, so with none
+/// this is [`run_steady_meshed_general`]'s run, id and files. A joint with an `h` that is not positive
+/// and finite, or whose interface cannot be split (an unknown region, two regions that do not touch, a
+/// third region on its rim, regions that also touch outside the interface, a pair listed twice), is
+/// `Error::Failed` (`joint`) before the run starts.
+pub fn run_steady_meshed_joined(
+    step: &Path,
+    spec: &MeshSpec,
+    loads: &SteadyLoads,
+    export: ExportDetail,
+    tensors: &BTreeMap<String, ConductivityTensor>,
+    joints: &[Joint],
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    let (mesh_run, mesh) =
+        rumi_mesh_gmsh::mesh_step_spec(step, spec, runs_root).map_err(|e| Error::Failed {
+            what: "gmsh",
+            detail: e.to_string(),
+        })?;
+    steady_run_general(
+        &mesh,
+        &mesh_run.id,
+        loads,
+        export,
+        tensors,
+        joints,
+        runs_root,
+    )
+}
+
+/// [`run_steady_meshed_joined`] on a mesh already made by any mesher, as [`run_steady_on_mesh`] is to
+/// [`run_steady_meshed`].
+pub fn run_steady_on_mesh_joined(
+    mesh: &VolumeMesh,
+    mesh_run: &RunId,
+    loads: &SteadyLoads,
+    export: ExportDetail,
+    tensors: &BTreeMap<String, ConductivityTensor>,
+    joints: &[Joint],
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    steady_run_general(mesh, mesh_run, loads, export, tensors, joints, runs_root)
 }
 
 /// Every region's conductivity as a tensor, and the run input `tensors` makes: the isotropic regions of
@@ -544,7 +601,15 @@ fn steady_run_exporting(
     export: ExportDetail,
     runs_root: &Path,
 ) -> Result<RunId, Error> {
-    steady_run_general(mesh, mesh_run, loads, export, &BTreeMap::new(), runs_root)
+    steady_run_general(
+        mesh,
+        mesh_run,
+        loads,
+        export,
+        &BTreeMap::new(),
+        &[],
+        runs_root,
+    )
 }
 
 /// Everything after meshing: select, solve, write the run. `tensors` empty is the isotropic run, to the
@@ -555,8 +620,41 @@ fn steady_run_general(
     loads: &SteadyLoads,
     export: ExportDetail,
     tensors: &BTreeMap<String, ConductivityTensor>,
+    joints: &[Joint],
     runs_root: &Path,
 ) -> Result<RunId, Error> {
+    let failed = |what, detail: String| Error::Failed { what, detail };
+    // Joints (ADR-0067): the mesh split along each in request order, and everything below on the split
+    // mesh. With none, the mesh as given: the run as before, to the bit.
+    let split_mesh;
+    let mut interfaces = Vec::new();
+    let mut joints_bytes = Vec::new();
+    let mesh = if joints.is_empty() {
+        mesh
+    } else {
+        for j in joints {
+            let h = j.h.value();
+            if !h.is_finite() || h <= 0.0 {
+                let [a, b] = &j.between;
+                let detail = format!("joint {a}|{b}: h = {h} W/(m²·K) is not positive and finite");
+                return Err(failed("joint", detail));
+            }
+        }
+        let pairs: Vec<[&str; 2]> = joints
+            .iter()
+            .map(|j| [j.between[0].as_str(), j.between[1].as_str()])
+            .collect();
+        let (split, split_interfaces) = rumi_mesh::split_interfaces(mesh, &pairs)
+            .map_err(|e| failed("joint", e.to_string()))?;
+        split_mesh = split;
+        interfaces = split_interfaces;
+        let listed: Vec<Value> = joints
+            .iter()
+            .map(|j| json!({"between": j.between, "h_W_m2K": j.h.value()}))
+            .collect();
+        joints_bytes = serde_json::to_vec(&listed).map_err(|e| failed("json", e.to_string()))?;
+        &split_mesh
+    };
     let &SteadyLoads {
         fixed,
         fixed_faces,
@@ -567,7 +665,6 @@ fn steady_run_general(
         q,
         source,
     } = loads;
-    let failed = |what, detail: String| Error::Failed { what, detail };
     let by_region;
     let (k_tet, tensor_tet, tensor_bytes) = if tensors.is_empty() {
         let k_tet = rumi_mesh::per_region(mesh, k, "conductivity")?;
@@ -781,6 +878,11 @@ fn steady_run_general(
     if let Some(bytes) = &tensor_bytes {
         inputs.push(("conductivity_tensor", bytes));
     }
+    // The joints, only when given (in request order: it numbers the copies), so a run without them keeps
+    // the id it had before `interface-layers`.
+    if !joints.is_empty() {
+        inputs.push(("joints", &joints_bytes));
+    }
     // Only when asked for more than ADR-0018's faces, so such a run keeps the id it had before ADR-0062.
     match export {
         ExportDetail::Faces => {}
@@ -803,23 +905,31 @@ fn steady_run_general(
     }
     // A failed build removes its temporary directory, so no partial run is visible.
     let built = (|| {
+        let fem_joints: Vec<rumi_fem::Joint> = joints
+            .iter()
+            .zip(&interfaces)
+            .map(|(j, pairs)| rumi_fem::Joint { pairs, h: j.h })
+            .collect();
+        // With no joints the joined solves are `solve_conduction_loaded` and `solve_conduction_general`.
         let sol = if tensor_tet.is_empty() {
-            rumi_fem::solve_conduction_loaded(
+            rumi_fem::solve_conduction_joined(
                 mesh,
                 &k_tet,
                 &source_at,
                 &fixed_t,
                 &faces,
                 &flux_faces,
+                &fem_joints,
             )
         } else {
-            rumi_fem::solve_conduction_general(
+            rumi_fem::solve_conduction_general_joined(
                 mesh,
                 &tensor_tet,
                 &source_at,
                 &fixed_t,
                 &faces,
                 &flux_faces,
+                &fem_joints,
             )
         }
         .map_err(|e| failed("conduction solve", e.to_string()))?;
@@ -894,6 +1004,24 @@ fn steady_run_general(
             let text =
                 serde_json::to_vec_pretty(&value).map_err(|e| failed("json", e.to_string()))?;
             std::fs::write(run.dir.join(name), text)?;
+        }
+        // `interfaces.json` (ADR-0067), only with joints: each split's regions, its copies, h and the heat
+        // flow through the joint from a to b.
+        if !joints.is_empty() {
+            let records = rumi_mesh::split_records(&interfaces);
+            let mut listed = Vec::with_capacity(records.len());
+            for (record, joint) in records.iter().zip(&fem_joints) {
+                let flow = rumi_fem::joint_heat_flow(mesh, joint, &sol.temperature)
+                    .map_err(|e| failed("conduction solve", e.to_string()))?;
+                let mut value =
+                    serde_json::to_value(record).map_err(|e| failed("json", e.to_string()))?;
+                value["h_W_m2K"] = json!(joint.h.value());
+                value["heat_flow_W"] = json!(flow.value());
+                listed.push(value);
+            }
+            let text = serde_json::to_vec_pretty(&Value::from(listed))
+                .map_err(|e| failed("json", e.to_string()))?;
+            std::fs::write(run.dir.join("interfaces.json"), text)?;
         }
         let text = rumi_mesh::write_export_fields(
             mesh,

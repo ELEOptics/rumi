@@ -1,13 +1,15 @@
-//! Optomechanical parts from parameters, built as tagged `rumi-brep` solids (spec E4-18, ADR-0063).
+//! Parts from parameters, built as tagged `rumi-brep` solids of revolution (spec E4-18, ADR-0063).
 //!
 //! Each part is a solid of revolution about the `z` axis of its own [`Frame`], with every face tagged from
-//! construction: an optical face is `opt:<n>` (the caller gives `n`; rumi reads no meaning into it), every other
-//! face is `<name>:<face>`, a datum the caller's loads and mounts name. A part's `name` is also its mesh region.
+//! construction: a face is `<name>:<face>`, a datum the caller's loads and mounts name, except a disc's front
+//! and a capped disc's two cap faces, which take the tag the caller gives (`front_tag`, `back_tag`; absent,
+//! `<name>:front` and `<name>:back`). The crate reads no meaning into a tag. A part's `name` is also its mesh
+//! region.
 //!
 //! | Part | Faces |
 //! | -- | -- |
-//! | [`MirrorBlank`] | `opt:<n>` (on `z = 0`, facing `-z`), `<name>:back`, `<name>:rim0` to `rim3` (rim `k` spans `90 k` to `90 (k + 1)` degrees from `x`), `<name>:pad<k>` |
-//! | [`Lens`] | `opt:<n>` (front, facing `-z`), `opt:<n + 1>` (back), `<name>:rim`, `<name>:seat0` and `<name>:seat1` (the flat around a front or back face that stops short of the rim) |
+//! | [`Disc`] | `front_tag` (on `z = 0`, facing `-z`), `<name>:back`, `<name>:rim0` to `rim3` (rim `k` spans `90 k` to `90 (k + 1)` degrees from `x`), `<name>:pad<k>` |
+//! | [`CappedDisc`] | `front_tag` (facing `-z`), `back_tag`, `<name>:rim`, `<name>:seat0` and `<name>:seat1` (the flat around a cap that stops short of the rim) |
 //! | [`Barrel`] | `<name>:outer`, `<name>:end0` (on `z = 0`), `<name>:end1`, `<name>:bore<k>` (step `k`, from `end0`), `<name>:seat<k>` (the shoulder between steps `k` and `k + 1`) |
 //! | [`Ring`] (a spacer or a retainer) | `<name>:inner`, `<name>:outer`, `<name>:end0`, `<name>:end1` |
 //!
@@ -24,11 +26,15 @@ use revolve::{Axes, Circle, Revolve};
 
 /// The half-angle a sphere cap must stay under, in degrees: the angle its rim subtends at the centre of
 /// curvature. Under it the cap's longitude and latitude box stays clear of the sphere's poles and the face
-/// is stretched by at most `1 / cos(45 deg) = 1.41` in its parameters.
-pub const CAP_HALF_ANGLE_LIMIT_DEG: f64 = 45.0;
+/// is stretched by at most `1 / cos(45 deg) = 1.41` in its parameters. Private: the error a cap at or over it
+/// gets, [`CAP_TOO_STEEP`], states the value.
+const CAP_HALF_ANGLE_LIMIT_DEG: f64 = 45.0;
 
-/// The arcs a mirror blank's rim is cut into, so that the mesh has nodes on `+x`, `+y`, `-x` and `-y`.
-const MIRROR_RIM_ARCS: usize = 4;
+/// What a sphere cap at or over [`CAP_HALF_ANGLE_LIMIT_DEG`] is: the `what` of its `NotImplemented`.
+const CAP_TOO_STEEP: &str = "rumi_parts: a sphere cap of half-angle 45 degrees or more";
+
+/// The arcs a disc's rim is cut into, so that the mesh has nodes on `+x`, `+y`, `-x` and `-y`.
+const DISC_RIM_ARCS: usize = 4;
 
 /// Why a part was not built.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -57,13 +63,19 @@ pub enum PartError {
     },
 }
 
+/// `Parameter` is `Failed { what: "parts" }` (the caller's request), `Build` is `Failed { what: "part build" }`
+/// (the builder refused valid parameters: a bug, not the request's fault), `NotImplemented` stays itself.
 impl From<PartError> for rumi_core::Error {
     fn from(e: PartError) -> Self {
         match e {
             PartError::NotImplemented { what } => rumi_core::Error::NotImplemented { what },
-            other => rumi_core::Error::Failed {
+            PartError::Parameter { .. } => rumi_core::Error::Failed {
                 what: "parts",
-                detail: other.to_string(),
+                detail: e.to_string(),
+            },
+            PartError::Build { .. } => rumi_core::Error::Failed {
+                what: "part build",
+                detail: e.to_string(),
             },
         }
     }
@@ -127,7 +139,7 @@ pub fn axis_frame() -> Frame {
     }
 }
 
-/// The shape of an optical face.
+/// The shape of a disc's front or of a capped disc's cap face.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Profile {
     /// A plane normal to the axis.
@@ -140,7 +152,7 @@ pub enum Profile {
     },
 }
 
-/// A small disc imprinted in a mirror blank's back, a face of its own for a mount to name.
+/// A small disc imprinted in a [`Disc`]'s back, a face of its own for a mount to name.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pad {
     /// The distance of the pad's centre from the axis.
@@ -151,54 +163,56 @@ pub struct Pad {
     pub radius: Length,
 }
 
-/// A mirror blank: a disc whose optical face has its vertex at the frame's origin and faces `-z`, with the
-/// back on `z = thickness`.
+/// A disc whose front face, flat or spherical, has its vertex at the frame's origin and faces `-z`, with a
+/// flat back on `z = thickness` and optional pads imprinted in the back.
 #[derive(Debug, Clone, PartialEq)]
-pub struct MirrorBlank {
+pub struct Disc {
     /// The part's name.
     pub name: String,
     /// Where the part is.
     pub frame: Frame,
-    /// The blank's radius.
+    /// The disc's radius.
     pub radius: Length,
     /// The thickness on the axis.
     pub thickness: Length,
-    /// The optical face.
-    pub optical: Profile,
-    /// `n` of the optical face's tag `opt:<n>`.
-    pub optical_id: u32,
+    /// The front face's shape.
+    pub front: Profile,
+    /// The front face's tag; `None` is `<name>:front`.
+    pub front_tag: Option<String>,
     /// Pads imprinted in the back, tagged `<name>:pad<k>` in this order.
     pub pads: Vec<Pad>,
 }
 
-/// One optical face of a lens.
+/// One cap face of a [`CappedDisc`].
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct LensFace {
+pub struct CapFace {
     /// The face's shape.
     pub profile: Profile,
-    /// The radius the sphere runs to; `None` runs it to the rim. Short of the rim, a flat annulus (a seat)
-    /// joins the sphere to the rim. A flat face takes `None`.
-    pub aperture: Option<Length>,
+    /// The radius from the axis the sphere runs to; `None` runs it to the rim. Short of the rim, a flat
+    /// annulus (a seat) joins the sphere to the rim. A flat face takes `None`.
+    pub cap_radius: Option<Length>,
 }
 
-/// A lens: the front face's vertex at the frame's origin, facing `-z`, the back face's vertex at
-/// `z = centre_thickness`, and a cylindrical rim.
+/// A disc with a cap on each side: the front cap's vertex at the frame's origin, facing `-z`, the back cap's
+/// vertex at `z = thickness`, and a cylindrical rim.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Lens {
+pub struct CappedDisc {
     /// The part's name.
     pub name: String,
     /// Where the part is.
     pub frame: Frame,
     /// The rim's radius.
-    pub semi_diameter: Length,
-    /// The distance between the two vertices.
-    pub centre_thickness: Length,
-    /// The face at `z = 0`, tagged `opt:<first_optical_id>`.
-    pub front: LensFace,
-    /// The face at `z = centre_thickness`, tagged `opt:<first_optical_id + 1>`.
-    pub back: LensFace,
-    /// `n` of the front face's tag.
-    pub first_optical_id: u32,
+    pub radius: Length,
+    /// The distance between the two vertices, on the axis.
+    pub thickness: Length,
+    /// The cap at `z = 0`.
+    pub front: CapFace,
+    /// The cap at `z = thickness`.
+    pub back: CapFace,
+    /// The front cap's tag; `None` is `<name>:front`.
+    pub front_tag: Option<String>,
+    /// The back cap's tag; `None` is `<name>:back`.
+    pub back_tag: Option<String>,
 }
 
 /// One step of a barrel's bore.
@@ -242,15 +256,15 @@ pub struct Ring {
 /// A part to build.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PartSpec {
-    /// A mirror blank.
-    MirrorBlank(MirrorBlank),
-    /// A lens.
-    Lens(Lens),
+    /// A disc.
+    Disc(Disc),
+    /// A disc with a cap on each side.
+    CappedDisc(CappedDisc),
     /// A barrel.
     Barrel(Barrel),
-    /// A spacer: a ring between two lenses' seats.
+    /// A spacer: a ring between two parts' seats.
     Spacer(Ring),
-    /// A retainer: a ring that holds a lens against its seat.
+    /// A retainer: a ring that holds a part against its seat.
     Retainer(Ring),
 }
 
@@ -258,8 +272,8 @@ impl PartSpec {
     /// The part's name.
     pub fn name(&self) -> &str {
         match self {
-            PartSpec::MirrorBlank(p) => &p.name,
-            PartSpec::Lens(p) => &p.name,
+            PartSpec::Disc(p) => &p.name,
+            PartSpec::CappedDisc(p) => &p.name,
             PartSpec::Barrel(p) => &p.name,
             PartSpec::Spacer(p) | PartSpec::Retainer(p) => &p.name,
         }
@@ -271,8 +285,8 @@ impl PartSpec {
     /// See [`PartError`].
     pub fn build(&self, checker: impl BrepChecker + 'static) -> Result<Part, PartError> {
         match self {
-            PartSpec::MirrorBlank(p) => p.build(checker),
-            PartSpec::Lens(p) => p.build(checker),
+            PartSpec::Disc(p) => p.build(checker),
+            PartSpec::CappedDisc(p) => p.build(checker),
             PartSpec::Barrel(p) => p.build(checker),
             PartSpec::Spacer(p) | PartSpec::Retainer(p) => p.build(checker),
         }
@@ -285,16 +299,28 @@ struct Checked<'a> {
 }
 
 impl<'a> Checked<'a> {
-    /// A name is the prefix of the part's tags: not empty, without `:`, and not `opt` or `brep`, whose tags
-    /// mean an optical face and an untagged one (`CONVENTIONS.md`, Meshes).
+    /// A name is the prefix of the part's tags: not empty, without `:`, and not `brep`, whose tags mean an
+    /// untagged face (`CONVENTIONS.md`, Meshes).
     fn new(name: &'a str) -> Result<Self, PartError> {
         let c = Self { name };
-        if name.is_empty() || name.contains(':') || name == "opt" || name == "brep" {
+        if name.is_empty() || name.contains(':') || name == "brep" {
             return Err(c.bad(format!(
-                "name {name:?} is empty, holds ':' or is one of the reserved 'opt' and 'brep'"
+                "name {name:?} is empty, holds ':' or is the reserved 'brep'"
             )));
         }
         Ok(c)
+    }
+
+    /// The tag the caller gave a face (`what`), or `<name>:<face>`: a given tag is not empty and does not
+    /// start with `brep:`, which names an untagged face.
+    fn tag(&self, what: &str, given: Option<&str>, face: &str) -> Result<String, PartError> {
+        match given {
+            None => Ok(format!("{}:{face}", self.name)),
+            Some(t) if t.is_empty() || t.starts_with("brep:") => Err(self.bad(format!(
+                "{what} {t:?} is empty or starts with the reserved 'brep:'"
+            ))),
+            Some(t) => Ok(t.to_string()),
+        }
     }
 
     fn bad(&self, detail: String) -> PartError {
@@ -315,9 +341,7 @@ impl<'a> Checked<'a> {
     }
 
     fn axes(&self, frame: &Frame) -> Result<Axes, PartError> {
-        Axes::new(frame).ok_or_else(|| {
-            self.bad("frame: an axis is zero or not finite, or x is parallel to z".to_string())
-        })
+        Axes::new(frame).map_err(|detail| self.bad(detail))
     }
 
     /// The height, above its vertex, at which a sphere of signed `radius` meets the circle of radius `a`:
@@ -331,40 +355,40 @@ impl<'a> Checked<'a> {
         }
         if a / r.abs() >= CAP_HALF_ANGLE_LIMIT_DEG.to_radians().sin() {
             return Err(PartError::NotImplemented {
-                what: "rumi_parts: a sphere cap of half-angle 45 degrees or more",
+                what: CAP_TOO_STEEP,
             });
         }
         Ok(r.signum() * (r.abs() - (r * r - a * a).sqrt()))
     }
 }
 
-/// One optical face ready to build: its rim circle's radius and height, and its sphere if it has one.
-struct Optical {
+/// One front, back or cap face ready to build: its rim circle's radius and height, and its sphere if it has one.
+struct Shaped {
     /// The radius the face runs to.
-    aperture: f64,
+    reach: f64,
     /// The height of the face's edge.
     edge: f64,
     /// The sphere's centre height and signed radius; `None` for a flat face.
     sphere: Option<(f64, f64)>,
 }
 
-impl Optical {
+impl Shaped {
     fn new(
         c: &Checked,
         what: &str,
         profile: Profile,
         vertex: f64,
-        aperture: f64,
+        reach: f64,
     ) -> Result<Self, PartError> {
         Ok(match profile {
             Profile::Flat => Self {
-                aperture,
+                reach,
                 edge: vertex,
                 sphere: None,
             },
             Profile::Sphere { radius } => Self {
-                aperture,
-                edge: vertex + c.sag(what, radius, aperture)?,
+                reach,
+                edge: vertex + c.sag(what, radius, reach)?,
                 sphere: Some((vertex + radius.value(), radius.value())),
             },
         })
@@ -388,17 +412,26 @@ impl Optical {
     }
 }
 
-impl MirrorBlank {
-    /// Builds the blank; `checker` goes to the `BrepBuilder`.
+impl Disc {
+    /// The front face's tag: `front_tag`, or `<name>:front`.
+    pub fn front_face_tag(&self) -> String {
+        self.front_tag
+            .clone()
+            .unwrap_or_else(|| format!("{}:front", self.name))
+    }
+
+    /// Builds the disc; `checker` goes to the `BrepBuilder`.
     ///
     /// # Errors
-    /// [`PartError::Parameter`] for a name, radius, thickness, sphere or pad no blank can have (a pad must lie
-    /// inside the rim and clear of every other pad); [`PartError::NotImplemented`] for a cap of 45 degrees or more.
+    /// [`PartError::Parameter`] for a name, radius, thickness, sphere, tag or pad no disc can have (a pad must
+    /// lie inside the rim and clear of every other pad; a tag must not repeat another face's);
+    /// [`PartError::NotImplemented`] for a cap of 45 degrees or more.
     pub fn build(&self, checker: impl BrepChecker + 'static) -> Result<Part, PartError> {
         let c = Checked::new(&self.name)?;
         let a = c.positive("radius", self.radius)?;
         let t = c.positive("thickness", self.thickness)?;
-        let front = Optical::new(&c, "optical face", self.optical, 0.0, a)?;
+        let front_tag = c.tag("front_tag", self.front_tag.as_deref(), "front")?;
+        let front = Shaped::new(&c, "front face", self.front, 0.0, a)?;
         if front.edge >= t {
             return Err(c.bad(format!(
                 "edge thickness {} mm is not above zero",
@@ -424,14 +457,9 @@ impl MirrorBlank {
             pads.push((centre, p));
         }
         let mut r = Revolve::new(&self.name, c.axes(&self.frame)?, checker);
-        let rim_front = r.circle([0.0; 2], a, front.edge, MIRROR_RIM_ARCS)?;
-        let rim_back = r.circle([0.0; 2], a, t, MIRROR_RIM_ARCS)?;
-        front.build(
-            &mut r,
-            &rim_front,
-            false,
-            format!("opt:{}", self.optical_id),
-        )?;
+        let rim_front = r.circle([0.0; 2], a, front.edge, DISC_RIM_ARCS)?;
+        let rim_back = r.circle([0.0; 2], a, t, DISC_RIM_ARCS)?;
+        front.build(&mut r, &rim_front, false, front_tag)?;
         r.cylinder(&rim_front, &rim_back, true, |k| {
             format!("{}:rim{k}", self.name)
         })?;
@@ -448,46 +476,63 @@ impl MirrorBlank {
     }
 }
 
-impl Lens {
-    /// Builds the lens; `checker` goes to the `BrepBuilder`.
+impl CappedDisc {
+    /// The front cap's tag: `front_tag`, or `<name>:front`.
+    pub fn front_face_tag(&self) -> String {
+        self.front_tag
+            .clone()
+            .unwrap_or_else(|| format!("{}:front", self.name))
+    }
+
+    /// The back cap's tag: `back_tag`, or `<name>:back`.
+    pub fn back_face_tag(&self) -> String {
+        self.back_tag
+            .clone()
+            .unwrap_or_else(|| format!("{}:back", self.name))
+    }
+
+    /// Builds the capped disc; `checker` goes to the `BrepBuilder`.
     ///
     /// # Errors
-    /// [`PartError::Parameter`] for a name, semi-diameter, thickness, aperture or sphere no lens can have, or
-    /// an edge thickness that is not above zero; [`PartError::NotImplemented`] for a cap of 45 degrees or more.
+    /// [`PartError::Parameter`] for a name, radius, thickness, cap radius, sphere or tag no capped disc can
+    /// have (a tag must not repeat another face's), or an edge thickness that is not above zero;
+    /// [`PartError::NotImplemented`] for a cap of 45 degrees or more.
     pub fn build(&self, checker: impl BrepChecker + 'static) -> Result<Part, PartError> {
         let c = Checked::new(&self.name)?;
-        let rim = c.positive("semi-diameter", self.semi_diameter)?;
-        let ct = c.positive("centre thickness", self.centre_thickness)?;
-        let aperture = |what: &str, face: &LensFace| -> Result<f64, PartError> {
-            let Some(a) = face.aperture else {
+        let rim = c.positive("radius", self.radius)?;
+        let ct = c.positive("thickness", self.thickness)?;
+        let front_tag = c.tag("front_tag", self.front_tag.as_deref(), "front")?;
+        let back_tag = c.tag("back_tag", self.back_tag.as_deref(), "back")?;
+        let cap_radius = |what: &str, face: &CapFace| -> Result<f64, PartError> {
+            let Some(a) = face.cap_radius else {
                 return Ok(rim);
             };
-            let a = c.positive(&format!("{what} aperture"), a)?;
+            let a = c.positive(&format!("{what} cap radius"), a)?;
             if a > rim {
                 return Err(c.bad(format!(
-                    "{what} aperture {a} mm is beyond the semi-diameter {rim} mm"
+                    "{what} cap radius {a} mm is beyond the radius {rim} mm"
                 )));
             }
             if face.profile == Profile::Flat && a < rim {
                 return Err(c.bad(format!(
-                    "{what} aperture {a} mm: a flat face runs to the rim and takes no aperture"
+                    "{what} cap radius {a} mm: a flat face runs to the rim and takes no cap radius"
                 )));
             }
             Ok(a)
         };
-        let front = Optical::new(
+        let front = Shaped::new(
             &c,
             "front",
             self.front.profile,
             0.0,
-            aperture("front", &self.front)?,
+            cap_radius("front", &self.front)?,
         )?;
-        let back = Optical::new(
+        let back = Shaped::new(
             &c,
             "back",
             self.back.profile,
             ct,
-            aperture("back", &self.back)?,
+            cap_radius("back", &self.back)?,
         )?;
         if front.edge >= back.edge {
             return Err(c.bad(format!(
@@ -496,11 +541,10 @@ impl Lens {
             )));
         }
         let mut r = Revolve::new(&self.name, c.axes(&self.frame)?, checker);
-        let n = self.first_optical_id;
-        // Front: the optical face, then its seat when the sphere stops short of the rim.
-        let front_edge = r.circle([0.0; 2], front.aperture, front.edge, 1)?;
-        front.build(&mut r, &front_edge, false, format!("opt:{n}"))?;
-        let front_rim = if front.aperture < rim {
+        // Front: the cap, then its seat when the sphere stops short of the rim.
+        let front_edge = r.circle([0.0; 2], front.reach, front.edge, 1)?;
+        front.build(&mut r, &front_edge, false, front_tag)?;
+        let front_rim = if front.reach < rim {
             let outer = r.circle([0.0; 2], rim, front.edge, 1)?;
             r.plane(
                 front.edge,
@@ -513,8 +557,8 @@ impl Lens {
         } else {
             front_edge
         };
-        let back_edge = r.circle([0.0; 2], back.aperture, back.edge, 1)?;
-        let back_rim = if back.aperture < rim {
+        let back_edge = r.circle([0.0; 2], back.reach, back.edge, 1)?;
+        let back_rim = if back.reach < rim {
             Some(r.circle([0.0; 2], rim, back.edge, 1)?)
         } else {
             None
@@ -534,12 +578,7 @@ impl Lens {
                 format!("{}:seat1", self.name),
             )?;
         }
-        back.build(
-            &mut r,
-            &back_edge,
-            true,
-            format!("opt:{}", n.wrapping_add(1)),
-        )?;
+        back.build(&mut r, &back_edge, true, back_tag)?;
         r.finish(0)
     }
 }
@@ -659,5 +698,21 @@ impl Ring {
             |_| format!("{name}:inner"),
             checker,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Given the cap limit; when its error text is read; then it states the limit's value, so the two cannot
+    /// drift apart.
+    /// oracle: spec E4-18 (Errors: a sphere cap of 45 degrees or more is `NotImplemented`)
+    #[test]
+    fn the_cap_error_states_the_limit() {
+        assert!(
+            CAP_TOO_STEEP.contains(&format!("half-angle {CAP_HALF_ANGLE_LIMIT_DEG} degrees")),
+            "{CAP_TOO_STEEP}"
+        );
     }
 }

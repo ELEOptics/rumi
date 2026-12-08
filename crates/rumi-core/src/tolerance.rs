@@ -447,8 +447,61 @@ pub const KINEMATIC_RANK: RelTol = RelTol(Ratio::new(1e-9));
 /// built from `sin` and `cos`, meet both to about 1e-15, so 1e-9 is six decades above round-off. An
 /// error δ in a frame or in a symmetric pair moves every strain by about δ, so whatever is accepted is
 /// four decades inside the cross-check tolerance `XCHECK_U_REL` (1e-5); a matrix or a triad typed to
-/// fewer than nine digits is refused, never silently used.
+/// fewer than nine digits is refused, never silently used. Also the bound on a part frame's axes
+/// (`rumi_parts`, spec E4-18): unit and orthogonal within it, else refused, never normalised.
 pub const MATERIAL_TENSOR: RelTol = RelTol(Ratio::new(1e-9));
+
+/// The shift of the modal eigen-solve (`rumi_fem::solve_modes`, ADR-0066), as a fraction of the scale
+/// `tr(K) / tr(M)`: `K + μ M` is factored with `μ` this times that scale. 2⁻²⁶, the square root of the
+/// `f64` machine epsilon (dimensionless, relative). The scale is a mean of the diagonal Rayleigh
+/// quotients, near the top of the spectrum, and round-off in `K x` is the machine epsilon times it; the
+/// square root balances the two things a shift costs: the factorization of a free body's `K + μ M` has a
+/// condition number of about the inverse of this (half of double precision kept in the rigid
+/// directions), and a mode converges at `(λ_i + μ) / (λ_{q+1} + μ)`, which is the unshifted rate for
+/// every mode less than seven decades in `λ` below the scale.
+pub const MODAL_SHIFT: RelTol = RelTol(Ratio::new(1.490_116_119_384_765_6e-8));
+
+/// A mode is a rigid-body mode, reported at exactly 0 Hz, when its eigenvalue is at most this times
+/// `tr(K) / tr(M)` (`rumi_fem::solve_modes`, ADR-0066). 2⁻³⁹, the machine epsilon to the power ¾
+/// (dimensionless, relative): the geometric mean of the round-off level of a computed eigenvalue (the
+/// machine epsilon times the scale, times a small count) and of [`MODAL_SHIFT`], four decades from
+/// each, so a round-off value is never read as a frequency and a real mode is read as rigid only when
+/// its frequency is under a millionth of the mesh's own top frequency.
+pub const MODAL_RIGID: RelTol = RelTol(Ratio::new(1.818_989_403_545_856_5e-12));
+
+/// The modal eigen-solve stops when each wanted mode's residual `‖K φ − λ M φ‖₂ / max(‖K φ‖₂, μ ‖M φ‖₂)`
+/// is at most this (`rumi_fem::solve_modes`, ADR-0066). 1e-6 (dimensionless, relative). An eigenvalue is
+/// then right to about the square of it, 1e-12, and a shape to about it over the relative gap to the
+/// next mode. The floor round-off leaves is the machine epsilon times `tr(K) / tr(M)` over the larger of
+/// `λ` and `μ`: [`MODAL_SHIFT`] itself, 1.5e-8, times a small count for a rigid-body mode, and less for an
+/// elastic mode within seven decades of the scale, so 1e-6 is more than a decade above the floor and five
+/// decades tighter than the 1e-1 a wrong mode leaves.
+pub const MODAL_RESIDUAL: RelTol = RelTol(Ratio::new(1e-6));
+
+/// The modal eigen-solve also wants each wanted elastic eigenvalue to have moved by at most this
+/// fraction of itself in the last iteration (`rumi_fem::solve_modes`, ADR-0066). 1e-9 (dimensionless,
+/// relative): 5e-10 in the frequency, two decades below the seven digits CalculiX prints
+/// (`XCHECK_U_REL`'s note). An eigenvalue converges with the square of the residual, so this is met
+/// before [`MODAL_RESIDUAL`] unless the iteration is slow, which is the case it guards: a small change
+/// with a large residual is a slow iteration, not a converged one. A rigid-body mode is exempt (its
+/// value is round-off and is reported as zero, [`MODAL_RIGID`]).
+pub const MODAL_EIGENVALUE: RelTol = RelTol(Ratio::new(1e-9));
+
+/// The most iterations the modal eigen-solve takes before it fails (`rumi_fem::solve_modes`,
+/// ADR-0066). A count. A mode converges by the factor `λ_n / λ_{n+9}` in its residual per iteration
+/// (eight guard vectors): 0.9, a dense cluster of nine modes within 10% in `λ`, needs 130 iterations
+/// for six decades. 300 is twice that; past it the request (too many modes for the mesh, a cluster
+/// wider than the guard) is at fault and the solve says so.
+pub const MODAL_MAX_ITERATIONS: usize = 300;
+
+/// The most modes one modal eigen-solve computes (`rumi_fem::solve_modes`, ADR-0066). A count. The
+/// subspace iteration keeps about six blocks of `count + 8` vectors over the free components, 48 bytes
+/// per component and vector: 100 modes on the 5e5 components of the largest mesh the gate's static runs
+/// use (the mirror of `fixtures/mirror/` at 2.5 mm) is 2.6 GB beside the factor's 8 GB, the most a laptop
+/// holds. The ADR scopes subspace iteration to the ten to thirty modes a mount study asks for and points
+/// to Lanczos past a hundred; 100 is three times the top of that scope. Past it the request is refused
+/// before anything is assembled (review of row `modal`: `modes: 100000` would have tried about 240 GB).
+pub const MODAL_MAX_MODES: usize = 100;
 
 #[cfg(test)]
 mod tests {
@@ -460,6 +513,26 @@ mod tests {
         assert!(split > 3.3e-6, "OCCT does not split a rim 3.3e-6 mm off");
         assert!(split < 8.6e-5, "OCCT splits a rim 8.6e-5 mm off");
         assert!(split < IMPORT_BOOLEAN.length().value());
+    }
+
+    #[test]
+    fn modal_shift_and_rigid_threshold_are_powers_of_the_machine_epsilon() {
+        // oracle: closed-form eps = 2^-52, so its square root is 2^-26 and its power 3/4 is 2^-39,
+        // both exact in f64; the rigid threshold is the geometric mean of eps and the shift
+        let shift = MODAL_SHIFT.ratio().value();
+        let rigid = MODAL_RIGID.ratio().value();
+        assert_eq!(shift * shift, f64::EPSILON);
+        assert_eq!(rigid * rigid, f64::EPSILON * shift);
+        assert!(MODAL_RESIDUAL.ratio().value() > 10.0 * shift);
+        assert!(MODAL_EIGENVALUE.ratio().value() < MODAL_RESIDUAL.ratio().value());
+        const { assert!(MODAL_MAX_ITERATIONS >= 260) };
+    }
+
+    #[test]
+    fn modal_max_modes_covers_the_adr_s_scope() {
+        // oracle: spec ADR-0066 (subspace iteration for the ten to thirty modes of a mount study, Lanczos
+        // past a hundred): the maximum covers the scope and stays under the hundreds
+        const { assert!(MODAL_MAX_MODES >= 30 && MODAL_MAX_MODES <= 100) };
     }
 
     #[test]
