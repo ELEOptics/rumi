@@ -1421,6 +1421,64 @@ mod tests {
         assert_eq!(out.bonds.len(), 1);
     }
 
+    /// The sized surface meshes (1 mm) of a spacer and a retainer of radii 9 and 12 mm, 2.5 mm long, the retainer on
+    /// the spacer's end (z = 2.5 mm).
+    fn rings() -> Vec<SurfaceMesh> {
+        let ring = |name: &str, z: f64| {
+            rumi_parts::Ring {
+                name: name.into(),
+                frame: rumi_parts::Frame {
+                    origin: pt(0.0, 0.0, z),
+                    ..rumi_parts::axis_frame()
+                },
+                inner_radius: h(9.0),
+                outer_radius: h(12.0),
+                length: h(2.5),
+            }
+            .build(rumi_validate::BrepChecks)
+            .expect("the ring builds")
+        };
+        [ring("spacer", 0.0), ring("retainer", 2.5)]
+            .iter()
+            .map(|p| crate::sized_surface_of(&p.brep, h(1.0)).expect("the ring's surface"))
+            .collect()
+    }
+
+    /// The boundary nodes of `tag` in `m`, as exact coordinate keys.
+    fn loop_keys(m: &SurfaceMesh, tag: &str) -> BTreeSet<Key> {
+        let tris = &m.boundary[tag];
+        let directed: BTreeSet<(usize, usize)> = tris
+            .iter()
+            .flat_map(|t| (0..3).map(move |k| (t[k], t[(k + 1) % 3])))
+            .collect();
+        directed
+            .iter()
+            .filter(|(a, b)| !directed.contains(&(*b, *a)))
+            .flat_map(|&(a, b)| [key(m.nodes[a]), key(m.nodes[b])])
+            .collect()
+    }
+
+    /// Given a spacer and a retainer on its end, meshed apart at 1 mm (the diagnosis of the overlay's 1.17 degree
+    /// triangle, `agent_docs/knowledge/11-quirks.md`, 2026-12-08); when the boundary nodes of the spacer's `end1`
+    /// and the retainer's `end0` (the same annulus) are compared; then they share the circles' first samples but
+    /// are not the same set: each solid's surface mesher split some boundary pieces of the circles the other did
+    /// not, so the two loops are two polylines through different nodes of one circle.
+    /// oracle: property (the same B-rep circle, sampled by two solids' edge caches)
+    #[test]
+    fn two_rings_sample_their_common_circles_differently() {
+        let m = rings();
+        let a = loop_keys(&m[0], "spacer:end1");
+        let b = loop_keys(&m[1], "retainer:end0");
+        let common = a.intersection(&b).count();
+        println!(
+            "spacer:end1 {} loop nodes, retainer:end0 {}, {common} in common",
+            a.len(),
+            b.len()
+        );
+        assert!(common > 0, "no node in common");
+        assert_ne!(a, b, "the loops are the same nodes");
+    }
+
     /// Given the triplet meshed at 1 mm, solid by solid; when overlaid; then three bonds, each lens with the barrel.
     /// oracle: ADR-0022 (each lens seats on the barrel), spec E4-09
     #[test]
