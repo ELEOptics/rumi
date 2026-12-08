@@ -67,6 +67,42 @@ pub fn bbox(brep: &Brep, solid: SolidId) -> Result<(Point3, Point3), Error> {
     Ok((pt(acc.lo), pt(acc.hi)))
 }
 
+/// The axis-aligned box of one face, `(min, max)`: [`bbox`]'s rule on the face's edges and, when it is not
+/// planar, its surface samples inside its loops (spec E3-09 v2, row `step-faces`, for the extent a face match
+/// derives its direction tolerance from).
+///
+/// # Errors
+/// `Failed` when a curve or surface cannot be evaluated, or the face has no edge and is planar.
+pub fn face_bbox(brep: &Brep, face: FaceId) -> Result<(Point3, Point3), Error> {
+    let f = brep.face(face);
+    let edges: BTreeSet<EdgeId> = f
+        .loops
+        .iter()
+        .flat_map(|l| brep.loop_(*l).trims.iter())
+        .filter_map(|t| brep.trim(*t).edge)
+        .collect();
+    let mut acc = Acc::default();
+    for e in edges {
+        edge_points(brep, e, &mut acc)?;
+    }
+    face_points(brep, f, &mut acc)?;
+    if acc.lo[0] > acc.hi[0] {
+        return Err(Error::Failed {
+            what: "brep bbox",
+            detail: format!(
+                "face {} has no edge or curved surface to bound",
+                face.index()
+            ),
+        });
+    }
+    let pt = |a: [f64; 3]| Point3 {
+        x: Length::new(a[0]),
+        y: Length::new(a[1]),
+        z: Length::new(a[2]),
+    };
+    Ok((pt(acc.lo), pt(acc.hi)))
+}
+
 /// Whether `point` is on the face (spec E3-05, "point_on_face").
 ///
 /// The point is inverted onto the surface by `Surface::invert` from the nearest sample of the knot grid

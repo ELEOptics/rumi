@@ -303,6 +303,18 @@ impl Brep {
         self.debug_check("move_vertex");
     }
 
+    /// Sets each listed face's tag (`CONVENTIONS.md`, Meshes; spec E3-09 v2, row `step-faces`), replacing any it
+    /// had; other faces keep theirs. Geometry and tolerances are untouched.
+    ///
+    /// # Panics
+    /// In a debug build, if the stored [`BrepChecker`] refuses the result (ADR-0026), as every mutator.
+    pub fn set_face_tags(&mut self, tags: &[(FaceId, String)]) {
+        for (face, tag) in tags {
+            self.faces[face.index()].tag = Some(tag.clone());
+        }
+        self.debug_check("set_face_tags");
+    }
+
     /// Runs the stored checker after a mutation, in debug builds only.
     pub(crate) fn debug_check(&self, op: &str) {
         if cfg!(debug_assertions)
@@ -370,5 +382,35 @@ mod tests {
         for (a, e) in brep.edges().iter().zip(before.edges()) {
             assert_eq!(a.tolerance, e.tolerance);
         }
+    }
+
+    /// Given a built `Brep` with one untagged face; when `set_face_tags` names it; then that face has the tag and
+    /// everything else is as built.
+    /// oracle: spec E3-09 v2 (a tag is opaque data on its face; the mutator changes nothing else)
+    #[test]
+    fn set_face_tags_changes_only_the_tags() {
+        let mut b = BrepBuilder::new(NoChecker);
+        let k = |a: f64, z: f64| vec![Param::new(a), Param::new(a), Param::new(z), Param::new(z)];
+        let surface = rumi_nurbs::Surface::new(
+            1,
+            1,
+            k(0., 1.),
+            k(0., 1.),
+            vec![
+                vec![p3(0., 0., 0.), p3(0., 1., 0.)],
+                vec![p3(1., 0., 0.), p3(1., 1., 0.)],
+            ],
+            None,
+        )
+        .unwrap();
+        let s = b.add_surface(surface);
+        let f = b.add_face(s, false, vec![], None);
+        let mut brep = b.build().expect("a face with no loop builds");
+        let before = brep.clone();
+        brep.set_face_tags(&[(f, "opt:0".to_string())]);
+        assert_eq!(brep.face(f).tag.as_deref(), Some("opt:0"));
+        let mut back = brep.clone();
+        back.faces[f.index()].tag = None;
+        assert_eq!(back, before);
     }
 }

@@ -1,6 +1,7 @@
 //! STEP to a Tet4 `VolumeMesh` with the in-house mesher (plan 2470). `mesh_solids` runs the
 //! sized surface, `recover`, `refine_frozen` and `improve`; `mesh_step` reads the file and writes the run.
 
+pub mod faces;
 pub mod interface;
 mod run;
 mod tet10;
