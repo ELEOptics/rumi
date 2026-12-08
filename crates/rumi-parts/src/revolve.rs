@@ -13,7 +13,8 @@
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 use rumi_brep::{
-    BrepBuilder, BrepChecker, EdgeId, FaceId, LoopId, LoopKind, TrimId, TrimInput, VertexId,
+    BrepBuilder, BrepChecker, EdgeId, FaceId, LoopId, LoopKind, SurfaceId, TrimId, TrimInput,
+    VertexId,
 };
 use rumi_core::tolerance::BREP_DEFAULT;
 use rumi_core::units::{Length, Param, Point2, Point3, Ratio, Vector3};
@@ -181,6 +182,8 @@ pub(crate) struct Revolve {
     b: BrepBuilder,
     ax: Axes,
     faces: Vec<FaceId>,
+    /// The tag of each of `faces`.
+    tags: Vec<String>,
 }
 
 impl Revolve {
@@ -190,6 +193,7 @@ impl Revolve {
             b: BrepBuilder::new(checker),
             ax,
             faces: Vec::new(),
+            tags: Vec::new(),
         }
     }
 
@@ -357,8 +361,7 @@ impl Revolve {
             })?;
             loops.push(self.b.add_loop(kind, trims));
         }
-        let face = self.b.add_face(surface, false, loops, Some(tag));
-        self.faces.push(face);
+        self.face(surface, false, loops, tag);
         Ok(())
     }
 
@@ -539,8 +542,7 @@ impl Revolve {
                 }));
             }
             let l = self.b.add_loop(LoopKind::Outer, trims);
-            let face = self.b.add_face(surface, !outward, vec![l], Some(tag(k)));
-            self.faces.push(face);
+            self.face(surface, !outward, vec![l], tag(k));
         }
         Ok(())
     }
@@ -579,15 +581,30 @@ impl Revolve {
         let surface = self.b.add_surface(surface);
         let l = self.b.add_loop(LoopKind::Outer, trims);
         // The sphere's own normal points away from its centre, which is up exactly when the apex is.
-        let face = self
-            .b
-            .add_face(surface, facing_up != apex_up, vec![l], Some(tag));
-        self.faces.push(face);
+        self.face(surface, facing_up != apex_up, vec![l], tag);
         Ok(())
     }
 
+    /// Adds a face tagged `tag`.
+    fn face(&mut self, surface: SurfaceId, reversed: bool, loops: Vec<LoopId>, tag: String) {
+        let face = self.b.add_face(surface, reversed, loops, Some(tag.clone()));
+        self.faces.push(face);
+        self.tags.push(tag);
+    }
+
     /// The part: one shell of the faces made, of `genus` (0 for a part that meets its axis, 1 for a ring).
+    /// A tag given to two faces is [`PartError::Parameter`]: tags are unique within a part.
     pub(crate) fn finish(mut self, genus: u32) -> Result<Part, PartError> {
+        for (k, tag) in self.tags.iter().enumerate() {
+            if self.tags[..k].contains(tag) {
+                return Err(PartError::Parameter {
+                    part: self.name.clone(),
+                    detail: format!(
+                        "tag {tag:?} is given to two faces: tags are unique within a part"
+                    ),
+                });
+            }
+        }
         let faces = std::mem::take(&mut self.faces);
         let shell = self.b.add_shell(faces, genus);
         self.b.add_solid(vec![shell]);

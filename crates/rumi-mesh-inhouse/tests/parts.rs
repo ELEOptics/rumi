@@ -10,7 +10,7 @@ use rumi_core::tolerance::MESH_CHORD;
 use rumi_core::units::{Angle, Length, Point3};
 use rumi_mesh::VolumeMesh;
 use rumi_mesh_inhouse::{Order, mesh_parts, mesh_parts_run, open_mesh};
-use rumi_parts::{Barrel, BoreStep, Frame, MirrorBlank, Pad, PartSpec, Profile, Ring, axis_frame};
+use rumi_parts::{Barrel, BoreStep, Disc, Frame, Pad, PartSpec, Profile, Ring, axis_frame};
 use rumi_validate::{BrepChecks, Check, Validate};
 
 mod tolerances;
@@ -103,16 +103,16 @@ fn meets_r6_with_tags(name: &str, m: &VolumeMesh, faces: &[Face]) {
     );
 }
 
-/// `fixtures/mirror/README.md`'s blank from parameters: radius 100 mm, 10 mm thick, the optical face at
+/// `fixtures/mirror/README.md`'s blank from parameters, a disc: radius 100 mm, 10 mm thick, the front `opt:0` at
 /// `z = 0` facing `-z`, three pads of radius 3 mm at 64.5 mm from the axis at 90, 210 and 330 degrees.
 fn mirror() -> PartSpec {
-    PartSpec::MirrorBlank(MirrorBlank {
+    PartSpec::Disc(Disc {
         name: "mirror".into(),
         frame: axis_frame(),
         radius: mm(100.0),
         thickness: mm(10.0),
-        optical: Profile::Flat,
-        optical_id: 0,
+        front: Profile::Flat,
+        front_tag: Some("opt:0".into()),
         pads: [90.0_f64, 210.0, 330.0]
             .into_iter()
             .map(|deg| Pad {
@@ -253,7 +253,7 @@ fn barrel_faces() -> Vec<Face> {
 /// `pad2`, each with its face's closed-form area within the chord bound.
 /// oracle: property `rumi-validate` checkers and R6's 15 degrees; closed-form areas of a disc and a cylinder
 #[test]
-fn the_mirror_blank_from_parameters_meets_r6_with_its_tags() {
+fn the_fixture_mirror_from_parameters_meets_r6_with_its_tags() {
     let part = mirror().build(BrepChecks).expect("the mirror builds");
     let m = mesh_parts(&[part], mm(10.0)).expect("the mirror meshes");
     assert_eq!(

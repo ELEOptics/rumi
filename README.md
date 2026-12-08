@@ -32,7 +32,7 @@ subprocesses exchanging files.
  rumi-ccx         CalculiX client (subprocess oracle for the FEM cross-check; no solver depends on it)
  rumi-mesh        Mesh types, Mesher trait, sizing fields, IO (VTK, MSH, OBJ), JSON export (ADR-0018)
  ────────────────────────────────────────────────────────────────────────────────
- rumi-parts       parts from parameters (mirror blank, lens, barrel, ring) as tagged B-reps (ADR-0063)
+ rumi-parts       parts from parameters (disc, capped disc, barrel, ring) as tagged B-reps (ADR-0063)
  rumi-brep        ON_Brep port: topology, trims, pcurves, tolerances, queries
  rumi-step        STEP AP203/214/242 subset → rumi-brep (own Part 21 reader, ADR-0028)
  rumi-nurbs       NURBS curves/surfaces, evaluation, derivatives (moved from phos_tools)

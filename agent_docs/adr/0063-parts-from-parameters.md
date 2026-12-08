@@ -24,7 +24,8 @@ called.
 ## Decision
 
 **A new crate, `rumi-parts`**, between `rumi-brep` and the meshers. It depends on `rumi-core`, `rumi-nurbs`
-and `rumi-brep` only, and builds through `BrepBuilder`: no mesher, no file format, no optics. Each builder
+and `rumi-brep` only, and builds through `BrepBuilder`: no mesher, no file format, no optics (no public name
+is an optics word: `rumi-parts/tests/boundary.rs`, as `rumi-kinematic`'s). Each builder
 takes a `BrepChecker` and gives it to the builder, so a caller above `rumi-validate` (the in-house mesher)
 runs the B-rep checks on every part while `rumi-parts` itself stays a data crate.
 
@@ -35,7 +36,7 @@ to a circle). Surfaces are the analytic kinds of `rumi-nurbs`; a pcurve on a pla
 of its edge, and on a cylinder or sphere the lifted kind, as the STEP reader builds them, so a generated part
 and an imported one are the same kind of `Brep` to the mesher and the mass integrals.
 
-- A cylinder of one face has a seam edge (as `rumi-validate`'s `unit_cylinder` fixture). A mirror blank's rim
+- A cylinder of one face has a seam edge (as `rumi-validate`'s `unit_cylinder` fixture). A disc's rim
   is four quarter cylinders with no seam, so the mesh has nodes on `+x`, `+y`, `-x` and `-y` at both ends of
   the rim: the points a kinematic support names (ADR-0019).
 - A sphere cap takes its sphere's poles off the part's axis (the sphere's own axis is the part's `x`). The cap
@@ -45,29 +46,36 @@ and an imported one are the same kind of `Brep` to the mesher and the mass integ
 - The seam-free reader is row AI's, not merged. When it lands, the seams of the one-face cylinders are
   rebuilt on it (one `Revolve::cylinder` function); nothing else in the builders changes.
 
-**Parameters are typed** (`Length`, `Angle`, `Frame`; an optical face is `Profile::Flat` or
+**Parameters are typed** (`Length`, `Angle`, `Frame`; a disc's front and a cap face are `Profile::Flat` or
 `Profile::Sphere { radius }`, the radius signed: positive when the centre of curvature is on the `+z` side of
 the face's vertex). Parameters are refused, never repaired: a value no part can have is
 `PartError::Parameter`, naming the part and the parameter.
 
 | Part | Parameters | Faces |
 | -- | -- | -- |
-| `MirrorBlank` | radius, thickness on the axis, the optical face's profile and id, pads (centre by distance and azimuth, radius) | `opt:<n>` (vertex at the origin, facing `-z`), `<name>:back`, `<name>:rim0` to `rim3` (rim `k` spans 90 `k` to 90 (`k` + 1) degrees from `x`), `<name>:pad<k>` |
-| `Lens` | semi-diameter, centre thickness, front and back profile, each with an optional aperture, the first optical id | `opt:<n>` (front, facing `-z`), `opt:<n + 1>` (back), `<name>:rim`, `<name>:seat0` and `<name>:seat1` (the flat annulus around a front or back face that stops at its aperture) |
+| `Disc` | radius, thickness on the axis, the front face's profile and optional tag, pads (centre by distance and azimuth, radius) | `front_tag` (default `<name>:front`; vertex at the origin, facing `-z`), `<name>:back`, `<name>:rim0` to `rim3` (rim `k` spans 90 `k` to 90 (`k` + 1) degrees from `x`), `<name>:pad<k>` |
+| `CappedDisc` | radius, thickness on the axis, front and back cap (`CapFace`: profile and an optional cap radius), optional front and back tags | `front_tag` (default `<name>:front`; facing `-z`), `back_tag` (default `<name>:back`), `<name>:rim`, `<name>:seat0` and `<name>:seat1` (the flat annulus around a cap that stops at its cap radius) |
 | `Barrel` | outer radius, bore steps (radius, length) from `end0` | `<name>:outer`, `<name>:end0`, `<name>:end1`, `<name>:bore<k>`, `<name>:seat<k>` (the shoulder between steps `k` and `k + 1`) |
 | `Ring` (a spacer or a retainer) | inner and outer radius, length | `<name>:inner`, `<name>:outer`, `<name>:end0`, `<name>:end1` |
 
-**Tags.** An optical face is `opt:<n>`, `n` given by the caller (`CONVENTIONS.md`, Meshes: phos-core's surface
-id; rumi reads nothing into it). Every other face is a datum, `<name>:<face>`: `<name>` is the part's name,
-which the caller gives and which is also the part's mesh region, and `<face>` is fixed per part kind by the
-table above. A name is not empty, holds no `:` and is not `opt` or `brep`. In an assembly the caller keeps
-the names and the optical ids distinct; the surface mesher puts two faces of one tag under one key (ADR-0032).
-The scheme is `fixtures/mirror/`'s (`mirror:back`, `mirror:rim0`, `mirror:pad0`), so a request written for
-the Gmsh fixture names the same faces on a generated mirror.
+**Tags.** Every face is a datum, `<name>:<face>`: `<name>` is the part's name, which the caller gives and
+which is also the part's mesh region, and `<face>` is fixed per part kind by the table above. A disc's front and
+a capped disc's two caps take the tag the caller gives (`front_tag`, `back_tag`), an opaque string; absent, they
+are `<name>:front` and `<name>:back`. phos-core passes `opt:<n>` there (`CONVENTIONS.md`, Meshes: its surface
+id); the crate formats no `opt:` prefix and reserves no `opt` name. A name is not empty, holds no `:` and is
+not `brep`; a given tag is not empty and does not start with `brep:` (an untagged face's form). A tag given to
+two faces of one part is `PartError::Parameter`. In an assembly the caller keeps the names and the given tags
+distinct; the surface mesher puts two faces of one tag under one key (ADR-0032). The scheme is
+`fixtures/mirror/`'s (`mirror:back`, `mirror:rim0`, `mirror:pad0`), so a request written for the Gmsh fixture
+names the same faces on a generated disc named `mirror` with `front_tag` `opt:0`.
+
+The parts are named by their geometry, not by an optical element (rumi knows no optics, ADR-0014): the row
+first named them `MirrorBlank` and `Lens`, with a numeric `optical_id` the crate formatted as `opt:<n>`; review
+renamed them before merge.
 
 ## Alternatives
 
-- A module in `rumi-brep`: no new crate, but the kernel crate would hold a catalogue of optomechanical parts,
+- A module in `rumi-brep`: no new crate, but the kernel crate would hold a catalogue of parts,
   and every consumer of `rumi-brep` would build them.
 - Write a STEP from the parameters and read it back: the tags would be lost in the file and matched again by
   geometry (row `step-faces`), and a seam-free cylinder would wait for row AI.
@@ -77,17 +85,20 @@ the Gmsh fixture names the same faces on a generated mirror.
 - A sphere cap with its pole on the axis, a meridian seam and a `Singular` trim, as an imported cap has: the
   surface mesher's chart path, limited to one pole and 45 degrees. Off-axis poles need neither.
 - Tags by index (`face:<i>`): shorter, and meaningless to a person reading a request.
+- Parts named as optical elements (`MirrorBlank`, `Lens`) with a numeric id the crate formats as `opt:<n>`: what
+  Phos calls them, but rumi would read optics into a part and own phos-core's tag form. The caller gives the tag.
 
 ## Consequences
 
 - A generated part needs no file and no face map; its tags reach the mesh unchanged
-  (`rumi_mesh_inhouse::mesh_parts`), so a request names `opt:0` or `barrel:seat1` on the in-house path.
-- `rumi_brep::mass::face_area` is new and public: the area of one face, for the closed-form check of an
-  optical face.
+  (`rumi_mesh_inhouse::mesh_parts`), so a request names the caller's `opt:0` or `barrel:seat1` on the in-house
+  path.
+- `rumi_brep::mass::face_area` is new and public: the area of one face, for the closed-form check of a
+  cap face.
 - The part kinds and their face names are a contract with Phos once it passes parameters (spec E4-18, the
   `parts` field of spec E8-01): a renamed face is a breaking change.
-- Shapes outside the table (a cone, a chamfer, a non-circular rim, a cell with threads, a lens of 45 degrees
+- Shapes outside the table (a cone, a chamfer, a non-circular rim, a cell with threads, a cap of 45 degrees
   or more) are `NotImplemented` or not expressible: they come as STEP (row `step-faces`) until a part needs
   them.
-- Revisit when row AI's seam-free faces merge (the seams go), when AW's hex lenses need a lens cross-section
+- Revisit when row AI's seam-free faces merge (the seams go), when AW's hex meshes need a capped disc's cross-section
   (the same parameters feed `rumi-mesh-axi`), or when a part needs a face this table does not have.

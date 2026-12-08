@@ -1,9 +1,11 @@
 # rumi-parts
 
-Optomechanical parts built from parameters as tagged `rumi_brep::Brep` solids (roadmap row `own-meshers`, R17;
-spec E4-18, ADR-0063): a mirror blank, a lens, a barrel, a spacer and a retainer. No file is read and no face
+Parts built from parameters as tagged `rumi_brep::Brep` solids of revolution (roadmap row `own-meshers`, R17;
+spec E4-18, ADR-0063): a disc, a capped disc, a barrel, a spacer and a retainer. No file is read and no face
 map is needed: every face has its tag from construction, and the tags reach the mesh unchanged
-(`rumi_mesh_inhouse::mesh_parts`). rumi reads no optics into a part (ADR-0014): an optical face is a tag.
+(`rumi_mesh_inhouse::mesh_parts`). rumi reads no optics into a part (ADR-0014): the parts are named by their
+geometry, a face Phos calls optical is a tag the caller gives (`front_tag`, `back_tag`, such as `opt:0`), and the
+crate formats no `opt:` tag and reserves no `opt` name (`tests/boundary.rs`).
 
 Depends on `rumi-core`, `rumi-nurbs` and `rumi-brep` only. A builder takes a `rumi_brep::BrepChecker` and
 passes it to `BrepBuilder`, so a caller above `rumi-validate` checks every part (`BrepChecks`), and this crate
@@ -11,24 +13,26 @@ uses `rumi-validate` in its tests only.
 
 ## Key types
 
-- `PartSpec::{MirrorBlank, Lens, Barrel, Spacer(Ring), Retainer(Ring)}`, `PartSpec::build(checker) -> Result<Part, PartError>`;
+- `PartSpec::{Disc, CappedDisc, Barrel, Spacer(Ring), Retainer(Ring)}`, `PartSpec::build(checker) -> Result<Part, PartError>`;
   each parameter struct has the same `build`.
 - `Part { name, brep }`: one solid, every face tagged. `solid()`, `face_ids()`, `tags()`, `face(tag)`.
 - `Frame` (`rumi_nurbs::Frame`, re-exported) places a part: it is a solid of revolution about the frame's
   `z`, from the frame's origin towards `+z`. `axis_frame()` is the global frame.
-- `Profile::{Flat, Sphere { radius }}`: an optical face. The radius is signed: positive when the centre of
+- `Profile::{Flat, Sphere { radius }}`: a disc's front or a cap face. The radius is signed: positive when the centre of
   curvature is on the `+z` side of the face's vertex.
 - `PartError::{Parameter { part, detail }, NotImplemented { what }, Build { part, detail }}`; `From<PartError>
   for rumi_core::Error` (`Failed { what: "parts" }` or `NotImplemented`). Parameters are refused, never repaired.
 
 | Part | Parameters | Face tags |
 | -- | -- | -- |
-| `MirrorBlank` | `radius`, `thickness` (on the axis), `optical`, `optical_id`, `pads: Vec<Pad { radial, azimuth, radius }>` | `opt:<n>` (vertex at the origin, facing `-z`), `<name>:back`, `<name>:rim0` to `rim3` (four quarter cylinders, rim `k` from 90 `k` degrees), `<name>:pad<k>` (discs on the back) |
-| `Lens` | `semi_diameter`, `centre_thickness`, `front` and `back: LensFace { profile, aperture }`, `first_optical_id` | `opt:<n>` (front), `opt:<n + 1>` (back), `<name>:rim`, `<name>:seat0`, `<name>:seat1` (the flat annulus around a face that stops at its aperture) |
+| `Disc` | `radius`, `thickness` (on the axis), `front: Profile`, `front_tag: Option<String>`, `pads: Vec<Pad { radial, azimuth, radius }>` | `front_tag`, default `<name>:front` (vertex at the origin, facing `-z`), `<name>:back`, `<name>:rim0` to `rim3` (four quarter cylinders, rim `k` from 90 `k` degrees), `<name>:pad<k>` (discs on the back) |
+| `CappedDisc` | `radius`, `thickness` (on the axis), `front` and `back: CapFace { profile, cap_radius }`, `front_tag`, `back_tag: Option<String>` | `front_tag`, default `<name>:front`; `back_tag`, default `<name>:back`; `<name>:rim`, `<name>:seat0`, `<name>:seat1` (the flat annulus around a cap that stops at its cap radius) |
 | `Barrel` | `outer_radius`, `bore: Vec<BoreStep { radius, length }>` from `end0` | `<name>:outer`, `<name>:end0`, `<name>:end1`, `<name>:bore<k>`, `<name>:seat<k>` (the shoulder between steps `k` and `k + 1`) |
 | `Ring` | `inner_radius`, `outer_radius`, `length` | `<name>:inner`, `<name>:outer`, `<name>:end0`, `<name>:end1` |
 
-A name is the part's mesh region and the prefix of its datum tags: not empty, no `:`, not `opt` or `brep`.
+A name is the part's mesh region and the prefix of its datum tags: not empty, no `:`, not `brep`. A given tag is
+not empty and does not start with `brep:`; a tag given to two faces of one part is `PartError::Parameter`.
+`Disc::front_face_tag`, `CappedDisc::{front_face_tag, back_face_tag}` give the tag a face gets.
 
 ## How it is built
 
@@ -37,7 +41,7 @@ A name is the part's mesh region and the prefix of its datum tags: not empty, no
 as its pcurve; cylinders and spheres carry lifted pcurves, as the STEP reader builds them.
 
 - A cylinder of one face has a seam edge, as `rumi-validate`'s `unit_cylinder`. When the seam-free reader (row
-  AI) lands, `Revolve::cylinder` is rebuilt on it and nothing else changes. A mirror's rim is four quarter
+  AI) lands, `Revolve::cylinder` is rebuilt on it and nothing else changes. A disc's rim is four quarter
   cylinders with no seam.
 - A sphere cap's sphere has its poles off the part's axis (the sphere's own axis is the part's `x`), so the cap
   has no pole and no seam. The half-angle its rim subtends at the centre of curvature must be under
@@ -47,4 +51,5 @@ as its pcurve; cylinders and spheres carry lifted pcurves, as the STEP reader bu
 
 `cargo test -p rumi-parts`: volumes and face areas against closed forms (`rumi_brep::mass::properties`,
 `mass::face_area`) to `MASS_REL` (`tests/tolerances.rs`), every part through `BrepChecks`, every face tagged
-once, bad parameters refused. `-- --nocapture` prints the measured numbers.
+once, bad parameters and repeated tags refused; `tests/boundary.rs`: no public name is an optics word.
+`-- --nocapture` prints the measured numbers.

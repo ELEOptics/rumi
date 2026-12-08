@@ -36,7 +36,7 @@ One or several solids per model. Several solids become one bonded mesh (below).
   default float parse is not guaranteed exact). `tags.json` is written before `mesh.vtk`; a run needs both.
 - `mesh_parts(&[Part], max_edge) -> Result<VolumeMesh, rumi_core::Error>`: the same pipeline on parts built from
   parameters (`rumi_parts::Part`, ADR-0063). The region of a part is its name and the boundary tags are its face
-  tags, unchanged (`opt:<n>`, `<name>:<face>`); several parts bond as several solids do. No file, no sidecar.
+  tags, unchanged (the caller's cap tags, `<name>:<face>`); several parts bond as several solids do. No file, no sidecar.
 - `promote(&VolumeMesh, &[Part]) -> Result<VolumeMesh, rumi_core::Error>` (`src/tet10.rs`, ADR-0064): the Tet10 mesh of
   a Tet4 mesh of parts. One mid-edge node per edge after the corner nodes, `tet_mids` and `boundary_mids` in VTK
   order (ADR-0024). A mid-edge node is the midpoint, except on the boundary: between two faces, the nearest point
@@ -74,9 +74,9 @@ One or several solids per model. Several solids become one bonded mesh (below).
 
 `cargo test -p rumi-mesh-inhouse`
 
-`--test parts -- --nocapture` prints, for the mirror blank and the triplet barrel from parameters, the nodes, tets,
+`--test parts -- --nocapture` prints, for the fixture mirror's disc and the triplet barrel from parameters, the nodes, tets,
 minimum dihedral and the worst tag area against its closed form; `--test tet10 -- --nocapture` the Tet4 and Tet10
-volume errors of a small lens at two sizes and the worst distance of a mid-edge node from its face.
+volume errors of a small capped disc at two sizes and the worst distance of a mid-edge node from its face.
 
 Demo (plan 2470, M2): `cargo test -p rumi-mesh-inhouse --test r6 -- --nocapture two_slabs triplet` prints each
 region's nodes, tets and minimum dihedral and the shared triangles, and writes `target/inhouse/triplet.vtk`

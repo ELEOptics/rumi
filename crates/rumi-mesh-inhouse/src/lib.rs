@@ -22,7 +22,7 @@ use rumi_jobs::Run;
 use rumi_mesh::{SurfaceMesh, VolumeMesh};
 use rumi_mesh_surf::{Params, Sizing};
 use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, TetError, improve, recover, refine_frozen};
-use rumi_parts::{Frame, LensFace, Part, PartSpec, Profile};
+use rumi_parts::{CapFace, Frame, Part, PartSpec, Profile};
 use rumi_step::StepModel;
 use rumi_validate::{BrepChecks, Check, Validate};
 
@@ -367,8 +367,8 @@ fn mesh_named(solids: &[(&Brep, &str)], max_edge: Length) -> Result<VolumeMesh, 
 }
 
 /// Meshes parts built from parameters (`rumi-parts`, spec E4-18) into a `VolumeMesh`, as [`mesh_solids`] meshes
-/// a STEP's solids: the region of a part is its name and its boundary tags are its faces' tags, `opt:<n>` and
-/// `<name>:<face>`, as built. Several parts bond where `mesh_solids` bonds solids (coplanar planar faces that
+/// a STEP's solids: the region of a part is its name and its boundary tags are its faces' tags (the caller's
+/// cap tags and `<name>:<face>`), as built. Several parts bond where `mesh_solids` bonds solids (coplanar planar faces that
 /// overlap); a wholly bonded face has no tag.
 ///
 /// # Errors
@@ -493,10 +493,10 @@ fn profile_json(profile: Profile) -> serde_json::Value {
     }
 }
 
-fn lens_face_json(face: &LensFace) -> serde_json::Value {
+fn cap_face_json(face: &CapFace) -> serde_json::Value {
     serde_json::json!({
-        "radius_mm": profile_json(face.profile),
-        "aperture_mm": face.aperture.map(Length::value),
+        "curvature_radius_mm": profile_json(face.profile),
+        "cap_radius_mm": face.cap_radius.map(Length::value),
     })
 }
 
@@ -506,29 +506,30 @@ fn parts_json(specs: &[PartSpec]) -> String {
     let parts: Vec<serde_json::Value> = specs
         .iter()
         .map(|spec| match spec {
-            PartSpec::MirrorBlank(p) => serde_json::json!({
-                "kind": "mirror_blank",
+            PartSpec::Disc(p) => serde_json::json!({
+                "kind": "disc",
                 "name": p.name,
                 "frame": frame_json(&p.frame),
                 "radius_mm": p.radius.value(),
                 "thickness_mm": p.thickness.value(),
-                "optical_radius_mm": profile_json(p.optical),
-                "optical_id": p.optical_id,
+                "front_curvature_radius_mm": profile_json(p.front),
+                "front_tag": p.front_face_tag(),
                 "pads": p.pads.iter().map(|pad| serde_json::json!({
                     "radial_mm": pad.radial.value(),
                     "azimuth_rad": pad.azimuth.value(),
                     "radius_mm": pad.radius.value(),
                 })).collect::<Vec<_>>(),
             }),
-            PartSpec::Lens(p) => serde_json::json!({
-                "kind": "lens",
+            PartSpec::CappedDisc(p) => serde_json::json!({
+                "kind": "capped_disc",
                 "name": p.name,
                 "frame": frame_json(&p.frame),
-                "semi_diameter_mm": p.semi_diameter.value(),
-                "centre_thickness_mm": p.centre_thickness.value(),
-                "front": lens_face_json(&p.front),
-                "back": lens_face_json(&p.back),
-                "first_optical_id": p.first_optical_id,
+                "radius_mm": p.radius.value(),
+                "thickness_mm": p.thickness.value(),
+                "front": cap_face_json(&p.front),
+                "back": cap_face_json(&p.back),
+                "front_tag": p.front_face_tag(),
+                "back_tag": p.back_face_tag(),
             }),
             PartSpec::Barrel(p) => serde_json::json!({
                 "kind": "barrel",

@@ -7,7 +7,7 @@
   quadratic tetrahedron and its Jacobian); Keast 1986, rules 2 and 3 (the points `rumi-fem` integrates a Tet10
   at); ADR-0024, ADR-0060, ADR-0063, ADR-0064. No code was read.
 - Crate: `rumi-parts`, `rumi-brep`, `rumi-mesh-inhouse`, `rumi-mcp`. Public entry points:
-  `rumi_parts::PartSpec::build(checker) -> Result<Part, PartError>` (and `MirrorBlank`, `Lens`, `Barrel`,
+  `rumi_parts::PartSpec::build(checker) -> Result<Part, PartError>` (and `Disc`, `CappedDisc`, `Barrel`,
   `Ring::build`); `rumi_brep::mass::face_area(&Brep, FaceId) -> Result<Area, Error>`;
   `rumi_mesh_inhouse::mesh_parts(&[Part], Length) -> Result<VolumeMesh, Error>`,
   `rumi_mesh_inhouse::promote(&VolumeMesh, &[Part]) -> Result<VolumeMesh, Error>`,
@@ -15,23 +15,27 @@
   the `parts` field of the `mesh` tool (spec E8-01).
 
 ## Purpose
-Phos generates its geometry before it imports any (a mirror blank, lenses, a barrel, spacers, a retainer) and
-must mesh it without Gmsh (R17). This spec fixes how a part is given by parameters, what its faces are
+Phos generates its geometry before it imports any (to rumi: discs, capped discs, a barrel, spacers, a retainer)
+and must mesh it without Gmsh (R17). This spec fixes how a part is given by parameters, what its faces are
 called, how the in-house mesher meshes it as Tet4 and Tet10 with the tags kept, and how a request asks for
-it. rumi reads no optics into a part (ADR-0014): an optical face is a tag `opt:<n>` the caller numbers.
+it. rumi reads no optics into a part (ADR-0014): the parts are named by their geometry, and a face Phos
+calls optical is a tag the caller gives (`opt:<n>`), which the crate never formats.
 
 ## Inputs and preconditions
 - Every part is a solid of revolution about the `z` axis of its `Frame` (`rumi_nurbs::Frame`: `origin`,
   `x_axis`, `z_axis`, unit and orthogonal), from the origin towards `+z`. Lengths are `Length` (mm), angles
   `Angle` (rad). A radius of curvature is signed: positive when the centre of curvature is on the `+z` side
   of the face's vertex.
-- `name`: the part's mesh region and the prefix of its datum tags. Not empty, no `:`, not `opt` or `brep`.
-- `MirrorBlank { name, frame, radius, thickness, optical: Profile, optical_id, pads: Vec<Pad { radial,
-  azimuth, radius }> }`: the optical face has its vertex at the origin and faces `-z`; `thickness` is on the
+- `name`: the part's mesh region and the prefix of its datum tags. Not empty, no `:`, not `brep`.
+- A given tag (`front_tag`, `back_tag`): an opaque string, not empty, not starting with `brep:`; absent, the
+  face is `<name>:front` or `<name>:back`. No two faces of a part have one tag.
+- `Disc { name, frame, radius, thickness, front: Profile, front_tag: Option<String>, pads: Vec<Pad { radial,
+  azimuth, radius }> }`: the front face has its vertex at the origin and faces `-z`; `thickness` is on the
   axis; a pad is a disc on the back face, inside the rim and clear of the other pads.
-- `Lens { name, frame, semi_diameter, centre_thickness, front, back: LensFace { profile, aperture },
-  first_optical_id }`: the front vertex is at the origin. A face with an `aperture` under the semi-diameter
-  is curved out to the aperture and a flat annulus (a seat) from there to the rim.
+- `CappedDisc { name, frame, radius, thickness, front, back: CapFace { profile, cap_radius }, front_tag,
+  back_tag: Option<String> }`: the front vertex is at the origin, the back vertex at `thickness`. A cap with a
+  `cap_radius` under the radius is curved out to the cap radius and a flat annulus (a seat) from there to the
+  rim.
 - `Barrel { name, frame, outer_radius, bore: Vec<BoreStep { radius, length }> }`: the bore's steps from
   `end0` at the origin, at least one, each radius under the outer radius, neighbours of different radius.
 - `Ring { name, frame, inner_radius, outer_radius, length }`: a spacer or a retainer.
@@ -48,8 +52,8 @@ it. rumi reads no optics into a part (ADR-0014): an optical face is a tag `opt:<
 
   | Part | Face tags |
   | -- | -- |
-  | `MirrorBlank` | `opt:<optical_id>`, `<name>:back`, `<name>:rim0` to `rim3` (rim `k` spans 90 `k` to 90 (`k` + 1) degrees from `x_axis`; no seam), `<name>:pad<k>` in the order given |
-  | `Lens` | `opt:<n>` (front), `opt:<n + 1>` (back), `<name>:rim`, `<name>:seat0` (front), `<name>:seat1` (back); a face without a seat has none |
+  | `Disc` | `front_tag` (default `<name>:front`), `<name>:back`, `<name>:rim0` to `rim3` (rim `k` spans 90 `k` to 90 (`k` + 1) degrees from `x_axis`; no seam), `<name>:pad<k>` in the order given |
+  | `CappedDisc` | `front_tag` (default `<name>:front`), `back_tag` (default `<name>:back`), `<name>:rim`, `<name>:seat0` (front), `<name>:seat1` (back); a face without a seat has none |
   | `Barrel` | `<name>:outer`, `<name>:end0`, `<name>:end1`, `<name>:bore<k>`, `<name>:seat<k>` (the shoulder between steps `k` and `k + 1`) |
   | `Ring` | `<name>:inner`, `<name>:outer`, `<name>:end0`, `<name>:end1` |
 
@@ -65,8 +69,8 @@ it. rumi reads no optics into a part (ADR-0014): an optical face is a tag `opt:<
   `tags.json` and `mesh.vtk`. A Tet10 run's `tags.json` also holds `tet_mids` and `boundary_mids`; a Tet4
   run's has neither. The same parameters give the same run id; a run of a STEP is unchanged.
 - Errors. `PartError::Parameter { part, detail }`: a parameter no part can have (a length that is not
-  positive and finite, a frame that is not orthonormal, a bad name, a sphere that does not reach its edge, a
-  pad off the back face or over another, a lens thinner than its sags). `PartError::NotImplemented`: a sphere
+  positive and finite, a frame that is not orthonormal, a bad name, a bad or repeated tag, a sphere that does
+  not reach its edge, a pad off the back face or over another, a capped disc thinner than its sags). `PartError::NotImplemented`: a sphere
   cap of 45 degrees or more. `PartError::Build`: the builder refused (a bug: report it). As
   `rumi_core::Error`: `Failed { what: "parts" }` or `NotImplemented`. `mesh_parts`: spec E4-09's errors.
   `promote`: `Failed { what: "tet10" }` for a mesh that already has mid-edge nodes, a boundary tag no part
@@ -78,7 +82,7 @@ it. rumi reads no optics into a part (ADR-0014): an optical face is a tag `opt:<
 1. Profile. Each part is a closed chain in the `(r, z)` half-plane: planes (`z` constant), cylinders (`r`
    constant) and sphere caps. Each corner of the chain is a circle about the axis.
 2. Circles. A circle is `n` edges, each a rational quadratic arc of four quarter spans at most (Piegl and
-   Tiller, 7.3). `n` is 1 for a seam cylinder and 4 for a mirror's rim.
+   Tiller, 7.3). `n` is 1 for a seam cylinder and 4 for a disc's rim.
 3. Planes. The surface is `Surface::plane`; an edge's pcurve is the exact affine image of its arc.
 4. Cylinders. `Surface::cylinder` about the part's axis. One face has a seam edge and four trims (as
    `rumi-validate`'s `unit_cylinder`); a quarter has four edges and no seam. Pcurves are lifted
@@ -86,7 +90,7 @@ it. rumi reads no optics into a part (ADR-0014): an optical face is a tag `opt:<
    on it.
 5. Sphere caps. `Surface::sphere` with its own axis along the part's `x`, so that the poles are off the cap:
    one loop, the rim circle, as a lifted pcurve; no pole, no seam. At 45 degrees or more: `NotImplemented`.
-6. Solid. One shell of genus 0 (a mirror blank, a lens) or 1 (a barrel, a ring), one solid, through
+6. Solid. One shell of genus 0 (a disc, a capped disc) or 1 (a barrel, a ring), one solid, through
    `BrepBuilder` with the caller's checker.
 7. Tet4. `mesh_parts` runs spec E4-09's pipeline on the parts' B-reps by name; the tags pass through.
 8. Tet10 (ADR-0064). For each edge of the Tet4 mesh, by the tags of the boundary triangles on it: none, the
@@ -101,34 +105,36 @@ it. rumi reads no optics into a part (ADR-0014): an optical face is a tag `opt:<
 
 ## Conventions touched
 `CONVENTIONS.md`, Meshes: VTK node order (Tet10 as `VTK_QUADRATIC_TETRA`); mesh face tags are `rumi-brep`
-face tags, never renumbered; `opt:<n>` is phos-core's surface id. Frames right-handed, outward normals, mm
+face tags, never renumbered; `opt:<n>` is phos-core's surface id, given by the caller as `front_tag` or
+`back_tag`. Frames right-handed, outward normals, mm
 and rad. New convention, in ADR-0063 (proposed): a datum face of a generated part is `<name>:<face>`.
 
 ## Complexity and performance budget
 Building a part is O(faces). Meshing is spec E4-09's. `promote` is O(edges) curve or surface inversions on
-the boundary and O(tets) determinants. Measured on a loaded machine (2026-12-07): the fixture mirror with pads
+the boundary and O(tets) determinants. Measured on a loaded machine (2026-12-07): the fixture mirror's disc with pads
 at 10 mm, 3333 nodes and 10,502 tets; at 5 mm, 6830 nodes and 26,813 tets.
 
 ## Test plan
 - Unit: `rumi-parts` `tests/closed_form.rs` (each part's volume and face areas against closed forms to
-  `MASS_REL`; a placed part; bad parameters); `rumi-brep` `face_areas_match_closed_form`; `rumi-mesh-inhouse`
+  `MASS_REL`; a placed part; bad parameters; default and repeated tags); `tests/boundary.rs` (no public name
+  is an optics word, no `opt:` formatted); `rumi-mcp` `tests/parts.rs` (no request field or kind is one); `rumi-brep` `face_areas_match_closed_form`; `rumi-mesh-inhouse`
   `src/tet10.rs` (`det J` of a straight and a folded tet; the nearest point of a closed circle).
 - Property: every face of every part has one tag, tags unique (`every_face_of_every_part_has_one_tag`); the
-  mesh checkers and R6's 15 degrees on the mirror blank and the triplet barrel (`tests/parts.rs`); on Tet10,
+  mesh checkers and R6's 15 degrees on the fixture mirror's disc and the triplet barrel (`tests/parts.rs`); on Tet10,
   the checkers, one mid-edge node per edge in VTK order, each equidistant from its edge's corners and on its
   face (`tests/tet10.rs`).
 - Closed form: each boundary tag's triangle area against its face's area within the chord bound
-  (`AREA_CHORD_FACTOR`); the Tet10 volume of a small lens nearer its closed form than Tet4 at two sizes and
+  (`AREA_CHORD_FACTOR`); the Tet10 volume of a small capped disc nearer its closed form than Tet4 at two sizes and
   converging faster; the linear patch test on a Tet10 spacer (`rumi-mcp` `tests/parts.rs`).
-- Metamorphic: a run written and read back is the mesh; a second call is a hit; R17's band on the mirror's
-  `opt:0` against Gmsh Tet10.
+- Metamorphic: a run written and read back is the mesh; a second call is a hit; R17's band on the fixture mirror's
+  `opt:0` (a disc with `front_tag` `opt:0`) against Gmsh Tet10.
 - Oracle: none external; Gmsh only as the comparison run of the R17 test.
 - Checkers run: `Check::BREP` on every part, `Check::ALL` on every mesh.
 - Corpus impact: none (the corpus is STEP).
 
 ## Out of scope
 - A STEP's faces matched to surfaces given by value, and Tet10 for a STEP in-house (row `step-faces`).
-- Seam-free cylinders (row AI); hex lenses from the same parameters (row AW); the corpus scoreboard (row AZ);
+- Seam-free cylinders (row AI); hex meshes from the same parameters (row AW); the corpus scoreboard (row AZ);
   the whole Cooke assembly in-house (#2964).
 - Cones, chamfers, threads, non-circular rims, aspheres, sphere caps of 45 degrees or more.
 - Interior smoothing of mid-edge nodes: a part too thin for its size is refused.

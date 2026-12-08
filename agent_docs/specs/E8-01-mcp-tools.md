@@ -66,18 +66,21 @@ Long calls (each server has all four, over its own tools):
 runs and hashes as before.
 - `mesh` takes `step_path` or `parts`, exactly one; both, neither, or an empty `parts` is `invalid_request`.
 - `parts`: array of parts built from parameters, `mesher: inhouse` only (`invalid_request` with `gmsh`). Each is
-  an object with `kind` (`mirror_blank`, `lens`, `barrel`, `spacer`, `retainer`), `name` (the region and the
+  an object with `kind` (`disc`, `capped_disc`, `barrel`, `spacer`, `retainer`), `name` (the region and the
   prefix of the part's datum faces) and an optional `frame` (`origin_mm`, `axis`, `x_axis`; default the global
   frame, the part's axis along `+z`):
-  - `mirror_blank`: `radius_mm`, `thickness_mm`, optional `optical_radius_mm` (absent or null: flat),
-    `optical_id` (default 0), `pads` (`radial_mm`, `azimuth_rad`, `radius_mm` each; default none).
-  - `lens`: `semi_diameter_mm`, `centre_thickness_mm`, optional `front` and `back` (each `radius_mm` and
-    `aperture_mm`, absent or null: flat, and curved to the rim), `first_optical_id` (default 0).
+  - `disc`: `radius_mm`, `thickness_mm`, optional `front_curvature_radius_mm` (absent or null: flat), optional
+    `front_tag` (absent: `<name>:front`), `pads` (`radial_mm`, `azimuth_rad`, `radius_mm` each; default none).
+  - `capped_disc`: `radius_mm`, `thickness_mm` (on the axis), optional `front` and `back` (each
+    `curvature_radius_mm` and `cap_radius_mm`, absent or null: flat, and curved to the rim), optional
+    `front_tag` and `back_tag` (absent: `<name>:front`, `<name>:back`).
   - `barrel`: `outer_radius_mm`, `bore` (steps of `radius_mm`, `length_mm` from `end0`).
   - `spacer`, `retainer`: `inner_radius_mm`, `outer_radius_mm`, `length_mm`.
   A radius of curvature is positive when the centre of curvature is on the `+axis` side of the face's vertex.
-  The faces are `opt:<n>` and `<name>:<face>` (spec E4-18's table). A parameter no part can have is
-  `invalid_request` naming the part; a sphere cap of 45 degrees or more is `not_implemented`.
+  The faces are the given tags (opaque strings: a caller passes `opt:<n>` for phos-core's surface id) and
+  `<name>:<face>` (spec E4-18's table). A parameter no part can have, a tag that repeats another face's of the
+  part, or an empty or `brep:` tag is `invalid_request` naming the part; a sphere cap of 45 degrees or more is
+  `not_implemented`. No field or kind name is an optics word (rumi knows no optics).
 - `order: quadratic` with `mesher: inhouse` and `parts` is Tet10 (ADR-0064); with a `step_path` it stays
   `not_implemented`. A tet the curved boundary folds is `invalid_mesh` (mesh finer).
 - The run (tool `inhouse`) holds `parts.json` (every parameter, defaults written) in place of `input.step`;
