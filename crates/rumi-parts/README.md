@@ -46,7 +46,7 @@ as its pcurve; cylinders and spheres carry lifted pcurves, as the STEP reader bu
   cylinders with no seam.
 - A sphere cap's sphere has its poles off the part's axis (the sphere's own axis is the part's `x`), so the cap
   has no pole and no seam. The half-angle its rim subtends at the centre of curvature must be under
-  `CAP_HALF_ANGLE_LIMIT_DEG` (45 degrees), else `NotImplemented`.
+  45 degrees (a private constant; the `NotImplemented` text states it), else `NotImplemented`.
 
 ## Test
 

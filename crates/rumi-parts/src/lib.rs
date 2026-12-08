@@ -26,8 +26,12 @@ use revolve::{Axes, Circle, Revolve};
 
 /// The half-angle a sphere cap must stay under, in degrees: the angle its rim subtends at the centre of
 /// curvature. Under it the cap's longitude and latitude box stays clear of the sphere's poles and the face
-/// is stretched by at most `1 / cos(45 deg) = 1.41` in its parameters.
-pub const CAP_HALF_ANGLE_LIMIT_DEG: f64 = 45.0;
+/// is stretched by at most `1 / cos(45 deg) = 1.41` in its parameters. Private: the error a cap at or over it
+/// gets, [`CAP_TOO_STEEP`], states the value.
+const CAP_HALF_ANGLE_LIMIT_DEG: f64 = 45.0;
+
+/// What a sphere cap at or over [`CAP_HALF_ANGLE_LIMIT_DEG`] is: the `what` of its `NotImplemented`.
+const CAP_TOO_STEEP: &str = "rumi_parts: a sphere cap of half-angle 45 degrees or more";
 
 /// The arcs a disc's rim is cut into, so that the mesh has nodes on `+x`, `+y`, `-x` and `-y`.
 const DISC_RIM_ARCS: usize = 4;
@@ -345,7 +349,7 @@ impl<'a> Checked<'a> {
         }
         if a / r.abs() >= CAP_HALF_ANGLE_LIMIT_DEG.to_radians().sin() {
             return Err(PartError::NotImplemented {
-                what: "rumi_parts: a sphere cap of half-angle 45 degrees or more",
+                what: CAP_TOO_STEEP,
             });
         }
         Ok(r.signum() * (r.abs() - (r * r - a * a).sqrt()))
@@ -688,5 +692,21 @@ impl Ring {
             |_| format!("{name}:inner"),
             checker,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Given the cap limit; when its error text is read; then it states the limit's value, so the two cannot
+    /// drift apart.
+    /// oracle: spec E4-18 (Errors: a sphere cap of 45 degrees or more is `NotImplemented`)
+    #[test]
+    fn the_cap_error_states_the_limit() {
+        assert!(
+            CAP_TOO_STEEP.contains(&format!("half-angle {CAP_HALF_ANGLE_LIMIT_DEG} degrees")),
+            "{CAP_TOO_STEEP}"
+        );
     }
 }

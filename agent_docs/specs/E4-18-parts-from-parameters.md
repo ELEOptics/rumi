@@ -40,7 +40,8 @@ calls optical is a tag the caller gives (`opt:<n>`), which the crate never forma
   `end0` at the origin, at least one, each radius under the outer radius, neighbours of different radius.
 - `Ring { name, frame, inner_radius, outer_radius, length }`: a spacer or a retainer.
 - `Profile::Flat` or `Profile::Sphere { radius }`. A sphere must reach the face's edge, and the half-angle the
-  edge subtends at the centre of curvature must be under `rumi_parts::CAP_HALF_ANGLE_LIMIT_DEG` (45 degrees).
+  edge subtends at the centre of curvature must be under 45 degrees (a private constant of `rumi-parts`; the
+  `NotImplemented` text states the value).
 - `mesh_parts`: parts built by this crate; `max_edge > 0`. `promote`: a Tet4 mesh from `mesh_parts` and the
   same parts.
 - Tolerances by name: `MESH_CHORD` (the surface mesher's chord), `COINCIDENT` (an end node is on a B-rep

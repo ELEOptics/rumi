@@ -41,7 +41,7 @@ and an imported one are the same kind of `Brep` to the mesher and the mass integ
   the rim: the points a kinematic support names (ADR-0019).
 - A sphere cap takes its sphere's poles off the part's axis (the sphere's own axis is the part's `x`). The cap
   then has no pole and no seam: one loop, the rim circle, meshed in `(u, v)` like any face. The half-angle the
-  rim subtends at the centre of curvature must be under 45 degrees (`CAP_HALF_ANGLE_LIMIT_DEG`); at or over it
+  rim subtends at the centre of curvature must be under 45 degrees (a private constant of `rumi-parts`, stated in the error); at or over it
   the builder returns `NotImplemented`.
 - The seam-free reader is row AI's, not merged. When it lands, the seams of the one-face cylinders are
   rebuilt on it (one `Revolve::cylinder` function); nothing else in the builders changes.
