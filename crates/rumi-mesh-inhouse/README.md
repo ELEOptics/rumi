@@ -110,9 +110,10 @@ One or several solids per model. Several solids become one bonded mesh (below).
   (`what: "mesh-inhouse overlay"`), naming the mesh and the step; an input that never passed is not blamed.
   Step 2, before the overlay: a pair whose loops meet at common nodes (exact coordinates) and where one runs from
   `q` back to `p` through nodes the other's edge `[p, q]` skips, each strictly off the line `p q` (`orient3d`) and
-  within `MESH_CHORD` of the segment, in order along it, has those nodes put into the other mesh's edge (the two
-  triangles on it each split into a fan from their third node; a fan triangle on the planar face that turns over is
-  `Failed`), so both loops are the union and bond as identical loops. A node exactly on the other's segment (a
+  within `MESH_CHORD` of the segment, in order along it (`orient3d` against the plane normal to `p q`), has those
+  nodes put into the other mesh's edge (the two triangles on it each split into a fan from their third node; a fan
+  triangle that turns over, on the planar face against its off-plane node or on the neighbour against a point off
+  the triangle along its normal, is `Failed`), so both loops are the union and bond as identical loops. A node exactly on the other's segment (a
   straight edge's) is not matched: it stays step 3's `NotImplemented`.
   A pair of coplanar, opposite-normal faces whose interiors do not overlap (they only touch at common nodes or along
   identical edges, or only their bounding boxes meet) is not a bond: no triangles change and it is not in `bonds`.

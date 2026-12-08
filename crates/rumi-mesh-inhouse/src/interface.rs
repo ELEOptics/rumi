@@ -575,14 +575,15 @@ fn opposite_coplanar(meshes: &[SurfaceMesh], fa: &Face, fb: &Face) -> Option<Poi
 /// to `p` through one or more nodes that are not on `fa`'s boundary, each strictly off the line `p q` (`orient3d`
 /// against `x`: a node on the line is a straight edge's, which step 3 refuses), within `MESH_CHORD` of the segment
 /// (the distance the surface mesher holds every curved edge's chords to, so two samplings of one curve are within it
-/// of each other's chords) and in order along it. Empty when the edge is `other`'s too, or the nodes are not such a
-/// run.
+/// of each other's chords) and in order along it ([`ahead`], exact, against the faces' plane `plane`). Empty when the
+/// edge is `other`'s too, or the nodes are not such a run.
 fn run_between(
     p: Point3,
     q: Point3,
     on_a: &HashSet<Key>,
     next_b: &HashMap<Key, Vec<Point3>>,
     x: Point3,
+    plane: [Point3; 3],
 ) -> Vec<Point3> {
     let mut path = Vec::new();
     let mut at = key(q);
@@ -608,23 +609,76 @@ fn run_between(
     let d: [f64; 3] = std::array::from_fn(|k| b[k] - a[k]);
     let len2: f64 = d.iter().map(|c| c * c).sum();
     let chord = MESH_CHORD.length().value();
-    let mut last = 0.0;
+    let mut last = p;
     for n in &path {
-        if orient3d(p, q, *n, x) == Orientation::Zero {
+        if orient3d(p, q, *n, x) == Orientation::Zero || !ahead(p, q, last, *n, plane) {
             return Vec::new();
         }
+        // The distance from the line, a tolerance decision (the order above is the topological one).
         let c = coords(*n);
         let t = (0..3).map(|k| (c[k] - a[k]) * d[k]).sum::<f64>() / len2;
         let off: f64 = (0..3)
             .map(|k| (c[k] - a[k] - t * d[k]).powi(2))
             .sum::<f64>()
             .sqrt();
-        if !(t > last && t < 1.0) || off > chord {
+        if off > chord {
             return Vec::new();
         }
-        last = t;
+        last = *n;
+    }
+    if !ahead(p, q, last, q, plane) {
+        return Vec::new();
     }
     path
+}
+
+/// The unit normal of the triangle `t` (right-handed, `(b - a) x (c - a)`), or zero for a triangle of no area.
+fn unit_normal(t: [Point3; 3]) -> [f64; 3] {
+    let [a, b, c] = t.map(coords);
+    let u: [f64; 3] = std::array::from_fn(|k| b[k] - a[k]);
+    let v: [f64; 3] = std::array::from_fn(|k| c[k] - a[k]);
+    let n = [
+        u[1] * v[2] - u[2] * v[1],
+        u[2] * v[0] - u[0] * v[2],
+        u[0] * v[1] - u[1] * v[0],
+    ];
+    let len = n.iter().map(|c| c * c).sum::<f64>().sqrt();
+    if len > 0.0 {
+        n.map(|c| c / len)
+    } else {
+        [0.0; 3]
+    }
+}
+
+/// `n` is strictly ahead of `m` going from `p` to `q`, `(n - m) . (q - p) > 0`, decided by `orient3d` (ADR-0007): the
+/// plane through `m` normal to `p q` is spanned at `m` by the unit normal `up` of `plane` (the face's, which holds
+/// `p q`) and by `up x (q - p)`, each `|q - p|` long, and `n` ahead of `m` is on its `Negative` side
+/// (`up x (up x d) = -d` for `up` normal to `d`).
+fn ahead(p: Point3, q: Point3, m: Point3, n: Point3, plane: [Point3; 3]) -> bool {
+    let (a, b, o) = (coords(p), coords(q), coords(m));
+    let d: [f64; 3] = std::array::from_fn(|k| b[k] - a[k]);
+    let len = d.iter().map(|c| c * c).sum::<f64>().sqrt();
+    let up = unit_normal(plane);
+    let side = [
+        up[1] * d[2] - up[2] * d[1],
+        up[2] * d[0] - up[0] * d[2],
+        up[0] * d[1] - up[1] * d[0],
+    ];
+    let along_up = point(std::array::from_fn(|k| o[k] + up[k] * len));
+    let along_side = point(std::array::from_fn(|k| o[k] + side[k]));
+    orient3d(m, along_up, along_side, n) == Orientation::Negative
+}
+
+/// A point off the triangle `t` on the side its normal points to, a longest edge from its centroid: `t`'s side of
+/// it, by `orient3d`, is `Positive` unless `t` has no area.
+fn above(t: [Point3; 3]) -> Point3 {
+    let [a, b, c] = t.map(coords);
+    let len = |u: [f64; 3], v: [f64; 3]| (0..3).map(|k| (u[k] - v[k]).powi(2)).sum::<f64>().sqrt();
+    let longest = len(a, b).max(len(b, c)).max(len(c, a));
+    let n = unit_normal(t);
+    point(std::array::from_fn(|k| {
+        (a[k] + b[k] + c[k]) / 3.0 + n[k] * longest
+    }))
 }
 
 /// Step 2: two coplanar faces of opposite normals whose boundaries are two samplings of one curve get the union of
@@ -633,15 +687,16 @@ fn run_between(
 /// retainer's end share is a different polyline in each: overlaid as nested loops, the strip between the two
 /// polylines is triangles of a degree or two. Each node of one face's run that the other's edge `[p, q]` skips
 /// ([`run_between`]) is put into that edge in the other mesh: the two triangles on the edge, the face's and its
-/// neighbour's, are each split into a fan from their third node. The loops are then identical and bond as
-/// identical loops do. Nodes are matched by exact coordinates (ADR-0007): the two runs meet at nodes both solids
+/// neighbour's, are each split into a fan from their third node, and a fan triangle that faces the other way from
+/// the triangle it replaces (`orient3d` against the planar face's off-plane node, or against a point off the
+/// neighbour's triangle along its normal) is `Failed`. The loops are then identical and bond as identical loops do. Nodes are matched by exact coordinates (ADR-0007): the two runs meet at nodes both solids
 /// have, the curve's first samples.
 fn conform(meshes: &[SurfaceMesh]) -> Result<Vec<SurfaceMesh>, Error> {
     let faces = faces_of(meshes);
-    // (mesh, the edge's two nodes as keys from `p` to `q`) -> the nodes to put between them, from `p`.
-    let mut inserts: Vec<HashMap<(Key, Key), Vec<Point3>>> = vec![HashMap::new(); meshes.len()];
-    // The face each insertion is for, and the off-plane point that orients it.
-    let mut planar: Vec<HashMap<(Key, Key), Point3>> = vec![HashMap::new(); meshes.len()];
+    // (mesh, the edge's two nodes as keys from `p` to `q`) -> the nodes to put between them, from `p`, and the
+    // off-plane point that orients the planar face the edge bounds.
+    type Inserts = HashMap<(Key, Key), (Vec<Point3>, Point3)>;
+    let mut inserts: Vec<Inserts> = vec![HashMap::new(); meshes.len()];
     for (ia, fa) in faces.iter().enumerate() {
         for fb in &faces[ia + 1..] {
             let Some(x) = opposite_coplanar(meshes, fa, fb) else {
@@ -658,17 +713,16 @@ fn conform(meshes: &[SurfaceMesh]) -> Result<Vec<SurfaceMesh>, Error> {
                     if !on_g.contains(&key(*p)) || !on_g.contains(&key(*q)) {
                         continue;
                     }
-                    let run = run_between(*p, *q, &on_f, &next_g, x);
+                    let run = run_between(*p, *q, &on_f, &next_g, x, f.plane);
                     if run.is_empty() {
                         continue;
                     }
                     let edge = (key(*p), key(*q));
-                    if inserts[f.mesh].insert(edge, run).is_some() {
+                    if inserts[f.mesh].insert(edge, (run, x)).is_some() {
                         return Err(not_impl(
                             "mesh-inhouse overlay: a face meets more than one face",
                         ));
                     }
-                    planar[f.mesh].insert(edge, x);
                 }
             }
         }
@@ -696,10 +750,10 @@ fn conform(meshes: &[SurfaceMesh]) -> Result<Vec<SurfaceMesh>, Error> {
                 let corners = t.map(|i| m.nodes[i]);
                 let hit = (0..3).find_map(|k| {
                     let (a, b) = (key(corners[k]), key(corners[(k + 1) % 3]));
-                    if let Some(run) = inserts[mi].get(&(a, b)) {
-                        Some((k, (a, b), run.clone(), planar[mi].get(&(a, b)).copied()))
+                    if let Some((run, x)) = inserts[mi].get(&(a, b)) {
+                        Some((k, (a, b), run.clone(), Some(*x)))
                     } else {
-                        inserts[mi].get(&(b, a)).map(|run| {
+                        inserts[mi].get(&(b, a)).map(|(run, _)| {
                             (
                                 k,
                                 (b, a),
@@ -724,18 +778,19 @@ fn conform(meshes: &[SurfaceMesh]) -> Result<Vec<SurfaceMesh>, Error> {
                     chain.push(id);
                 }
                 chain.push(b);
+                // Each fan triangle faces the way the triangle it replaces did, against an off-plane point: the
+                // planar face's own, or, on the neighbour (a curved face or another plane), a point off the
+                // triangle along its normal.
+                let off = x.unwrap_or_else(|| above(corners));
+                let own = orient3d(corners[0], corners[1], corners[2], off);
                 for w in chain.windows(2) {
                     let fan = [w[0], w[1], c];
-                    // On the planar face, each fan triangle faces the way the triangle it replaces did.
-                    if let Some(x) = x {
-                        let own = orient3d(corners[0], corners[1], corners[2], x);
-                        let new = orient3d(m.nodes[fan[0]], m.nodes[fan[1]], m.nodes[fan[2]], x);
-                        if new != own {
-                            return Err(failed(format!(
-                                "mesh {mi}: a node put into a boundary edge to match the other solid's sampling \
-                                 turns a triangle over"
-                            )));
-                        }
+                    let new = orient3d(m.nodes[fan[0]], m.nodes[fan[1]], m.nodes[fan[2]], off);
+                    if new != own {
+                        return Err(failed(format!(
+                            "mesh {mi}: a node put into a boundary edge to match the other solid's sampling \
+                             turns a triangle over"
+                        )));
                     }
                     work.push(fan);
                 }
@@ -1744,6 +1799,146 @@ mod tests {
             union.len(),
             bond.shared.len()
         );
+    }
+
+    /// A mesh of the nodes `pts` (mm) and the triangles of each tag.
+    fn tri_mesh(pts: &[[f64; 3]], faces: &[(&str, &[[usize; 3]])]) -> SurfaceMesh {
+        SurfaceMesh {
+            nodes: pts.iter().map(|q| pt(q[0], q[1], q[2])).collect(),
+            boundary: faces
+                .iter()
+                .map(|(tag, tris)| (tag.to_string(), tris.to_vec()))
+                .collect(),
+            ..SurfaceMesh::default()
+        }
+    }
+
+    /// The edge `P Q` from (0, 0, 0) to (2, 0, 0) of face `a` (mesh 0, z = 0, outward +z, its third node `c`, with
+    /// the triangles `more` of other tags, and a node below the plane); and face `b` (z = 0, outward -z), whose
+    /// boundary runs from `Q` back to `P` through `N` = (1, 0.005, 0), 0.005 mm off the chord, so `conform` puts `N`
+    /// into `a`'s edge `P Q`.
+    fn sampled_edge(
+        c: [f64; 3],
+        more: &[(&str, &[[usize; 3]])],
+        extra: &[[f64; 3]],
+    ) -> [SurfaceMesh; 2] {
+        let mut pts = vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], c];
+        pts.extend_from_slice(extra);
+        pts.push([0.0, 0.0, -1.0]);
+        let mut faces: Vec<(&str, &[[usize; 3]])> = vec![("a", &[[0, 1, 2]])];
+        faces.extend_from_slice(more);
+        let a = tri_mesh(&pts, &faces);
+        let b = tri_mesh(
+            &[
+                [0.0, 0.0, 0.0],
+                [2.0, 0.0, 0.0],
+                [1.0, 0.005, 0.0],
+                [1.0, 1.0, 0.0],
+            ],
+            &[("b", &[[1, 2, 3], [2, 0, 3]])],
+        );
+        [a, b]
+    }
+
+    /// Given a face `a` whose edge `P Q` the face `b` of another mesh samples with one more node, and a third mesh
+    /// with the same face as `b`; when the samplings are matched; then `Error::NotImplemented`: one edge would take
+    /// the nodes of two faces.
+    /// oracle: spec E4-09 step 2 (a face that meets more than one face is not implemented)
+    #[test]
+    fn an_edge_two_faces_sample_is_not_implemented() {
+        let [a, b] = sampled_edge([1.0, 0.5, 0.0], &[], &[]);
+        match conform(&[a, b.clone(), b]) {
+            Err(Error::NotImplemented { what }) => {
+                assert!(what.contains("more than one face"), "{what}");
+            }
+            other => panic!("expected NotImplemented, got {:?}", other.map(|m| m.len())),
+        }
+    }
+
+    /// Given a face `a` of one triangle, the edge `P Q` on no other triangle of its mesh (an open surface), which
+    /// `b` samples with one more node; when the samplings are matched; then `Error::Failed` naming the edge's one
+    /// triangle, not the two of a closed surface.
+    /// oracle: spec E4-09 step 2 (an edge of a closed surface is on two triangles)
+    #[test]
+    fn an_edge_of_one_triangle_is_not_split() {
+        let [a, b] = sampled_edge([1.0, 0.5, 0.0], &[], &[]);
+        match conform(&[a, b]) {
+            Err(Error::Failed { detail, .. }) => {
+                assert!(detail.contains("has 1 triangles"), "{detail}");
+            }
+            other => panic!("expected Failed, got {:?}", other.map(|m| m.len())),
+        }
+    }
+
+    /// Given a face `a` whose triangle on `P Q` has its third node 0.001 mm off the edge, under the 0.005 mm the node
+    /// `b` adds is off it; when the samplings are matched; then `Error::Failed`: the node would turn the planar
+    /// face's triangle over.
+    /// oracle: property `orient3d` of a fan triangle against the face's own
+    #[test]
+    fn a_node_past_the_third_corner_turns_the_face_over() {
+        let [a, b] = sampled_edge([1.0, 0.001, 0.0], &[], &[]);
+        match conform(&[a, b]) {
+            Err(Error::Failed { detail, .. }) => {
+                assert!(detail.contains("turns a triangle over"), "{detail}");
+            }
+            other => panic!("expected Failed, got {:?}", other.map(|m| m.len())),
+        }
+    }
+
+    /// Given a face `a` and, on the other side of `P Q`, a neighbour triangle `Q P D` of another face whose corner
+    /// `D` = (1, 0.001, -0.001) is nearer the edge than the node `b` adds (0.005 mm in the plane z = 0); when the
+    /// samplings are matched; then `Error::Failed`: the node would turn the neighbour's triangle over (checked
+    /// against a point off it along its normal, as the planar face's are against its off-plane node).
+    /// oracle: property `orient3d` of a fan triangle against the triangle it replaces
+    #[test]
+    fn a_node_that_turns_the_neighbour_over_is_failed() {
+        let [a, b] = sampled_edge(
+            [1.0, 0.5, 0.0],
+            &[("side", &[[1, 0, 3]])],
+            &[[1.0, 0.001, -0.001]],
+        );
+        match conform(&[a, b]) {
+            Err(Error::Failed { detail, .. }) => {
+                assert!(detail.contains("turns a triangle over"), "{detail}");
+            }
+            other => panic!("expected Failed, got {:?}", other.map(|m| m.len())),
+        }
+    }
+
+    /// Given the edge from P = (0, 0, 0) to Q = (2, 0, 0) of a face in z = 0 and another boundary from Q back to
+    /// P through two nodes 0.004 mm off the edge; when the run between P and Q is read; then it is the two nodes,
+    /// from P, when they go from P to Q (x = 0.5, then 1.5), and empty when they go back (1.5, then 0.5) or stand
+    /// level (1.0 twice: neither ahead of the other).
+    /// oracle: closed-form order of the nodes' x along P Q
+    #[test]
+    fn a_run_is_read_only_in_order_along_its_edge() {
+        let (p, q) = (pt(0.0, 0.0, 0.0), pt(2.0, 0.0, 0.0));
+        let plane = [p, q, pt(0.0, 1.0, 0.0)];
+        let x = pt(0.0, 0.0, -1.0);
+        let on_a: HashSet<Key> = [key(p), key(q)].into_iter().collect();
+        let run = |first: f64, second: f64| {
+            // The other boundary runs Q, then the node at `second`, then the one at `first`, then P.
+            let (m2, m1) = (pt(second, 0.004, 0.0), pt(first, 0.004, 0.0));
+            let next: HashMap<Key, Vec<Point3>> =
+                [(key(q), vec![m2]), (key(m2), vec![m1]), (key(m1), vec![p])]
+                    .into_iter()
+                    .collect();
+            run_between(p, q, &on_a, &next, x, plane)
+        };
+        assert_eq!(
+            run(0.5, 1.5),
+            vec![pt(0.5, 0.004, 0.0), pt(1.5, 0.004, 0.0)]
+        );
+        assert!(run(1.5, 0.5).is_empty());
+        let level = {
+            let (m2, m1) = (pt(1.0, 0.004, 0.0), pt(1.0, 0.002, 0.0));
+            let next: HashMap<Key, Vec<Point3>> =
+                [(key(q), vec![m2]), (key(m2), vec![m1]), (key(m1), vec![p])]
+                    .into_iter()
+                    .collect();
+            run_between(p, q, &on_a, &next, x, plane)
+        };
+        assert!(level.is_empty(), "{level:?}");
     }
 
     /// Given the triplet meshed at 1 mm, solid by solid; when overlaid; then three bonds, each lens with the barrel.
