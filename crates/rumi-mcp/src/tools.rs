@@ -1070,7 +1070,7 @@ pub(crate) struct StructuralRequest {
     /// Gravity with a density per region, added to `body_force_n_per_m3` (default none).
     #[serde(default)]
     gravity: Option<GravityDto>,
-    /// Also write per-region nodal stress (default false).
+    /// Also write per-region nodal stress, `stress_nodal.json` (default false). Deprecated: use `export: "regions"`, whose `sigma_Pa` is each element's stress taken at the node; this file's mean of centroid stresses reads low on a face under bending (0.56 of the face's stress on a two-element-deep plate).
     #[serde(default)]
     nodal_stress: bool,
     /// How much `export.json` carries: `faces` (default), `stress` or `regions` (ADR-0062).

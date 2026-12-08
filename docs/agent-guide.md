@@ -60,6 +60,12 @@ coordinates and `T_K` or `u_mm`; `stress` adds each face's `region`, and on a st
 at the face's nodes, `peak_tensile_Pa` and `peak_tensile_node` per region, and `reactions` (the force each roller
 and mount applies to the body, N); `regions` adds each region's `nodes`, `xyz_mm`, `cells` and fields.
 
+`nodal_stress` (`structural_static`) is deprecated: use `export: regions` instead. `nodal_stress: true` still
+writes `stress_nodal.json` (per region, each node's volume-weighted mean of its tets' centroid stresses) and
+nothing about it has changed, but that mean reads low on a face under bending: 0.56 of the face's stress at the
+centre of the window of `rumi-structural/tests/window_pressure.rs` (Tet10, two elements through the thickness),
+where the export's `sigma_Pa`, each element's stress taken at the node itself, reads 0.9999 (ADR-0062).
+
 Unknown request fields are refused (`invalid_request`). `fixed` holds every boundary face in the plane
 `axis = at_mm` at `t_k`. `rollers` zero the `fix` component of displacement on the plane `axis = at_mm`.
 Loads on a named face, each optional: `fixed_faces` (`{"face", "t_k"}`) holds every node of a face of any shape

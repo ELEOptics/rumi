@@ -22,6 +22,9 @@
   Amended by roadmap row `step-faces` (2026-12-07; spec E3-09 v2, `E3-09-step-faces-by-value.md`; approved by the
   user 2026-12-08): the `faces` field of `mesh` (section "`faces`" below);
   no new error kind.
+  Amended by branch `engines/followups` (2026-12-08; the user decided it that day; this text is proposed with the
+  branch for the user's approval): `structural_static`'s `nodal_stress` deprecated in favour of `export: "regions"`
+  (ADR-0062); no field, value, error kind or run id changes.
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
 - Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_jobs::JobTable::{submit, status, result, cancel}`
 
@@ -202,7 +205,11 @@ empty one, parses, runs and hashes as before.
   zero on the faces in the plane `axis = at_mm`.
 - `mounts`: array of either `{"face": "<name>", "u_mm": [a, b, c]}` or `{"at_mm": [x, y, z], "u_mm": [a, b, c]}`,
   each component a number or `null` (left free); ADR-0019.
-- `nodal_stress`: boolean (default false).
+- `nodal_stress`: boolean (default false). Deprecated (the user, 2026-12-08; ADR-0062): use `export: "regions"`
+  instead. `true` still writes `stress_nodal.json`, unchanged, but its value at a node is the volume-weighted
+  mean of its tets' centroid stresses, which reads low on a face under bending (0.56 of the face's stress at the
+  centre of `rumi-structural/tests/window_pressure.rs`'s window, Tet10), where the export's `sigma_Pa` is each
+  element's stress taken at the node (0.9999 there).
 - `pressure`: array of `{"face": "<name>", "p_pa": n}` (default `[]`): the pressure acts on the named boundary
   face, positive pushing into the body. `face` is named as a face mount's is; an unknown name or a face listed
   twice is `unknown_face`; a face with a triangle between two elements (it has no outward side) is

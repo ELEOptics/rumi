@@ -93,6 +93,9 @@ and the tests parse every extended file with them. The extended type is `rumi_me
   `rumi-structural/tests/window_pressure.rs` reads 0.9999 of the plate's face stress at its centre, where
   the mean of centroid stresses (`rumi_fem::nodal_stress`, which `stress_nodal.json` keeps) reads 0.56. On
   a Tet4 mesh the two are the same (one stress per tet).
+- `stress_nodal.json` (`structural_static`'s `nodal_stress: true`, `rumi_fem::nodal_stress`) is deprecated in
+  favour of the export's per-region stress (`export: regions`) for that reason (the user, 2026-12-08); it is
+  still written, value for value, when asked for.
 - The peak tensile stress is the peak of that averaged stress, not of the element stress: it can be
   below the largest single-element value near a stress concentration. A margin against an allowable belongs to the
   kinematic level's tables and to the caller (ADR-0061), not to this file.

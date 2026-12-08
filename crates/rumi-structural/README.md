@@ -34,7 +34,10 @@ skeleton of plan #4. Depends on `rumi-fem`, `rumi-mesh`, `rumi-mesh-gmsh`, `rumi
   `nodal_stress: true` also writes `stress_nodal.json` beside `stress.json` (per region: `nodes` ascending and,
   in the same order, `sigma_Pa`, `von_mises_Pa`, `principal_Pa`, each the volume-weighted mean of that region's
   tets at the node, `rumi_fem::nodal_stress`; an interface node has one value per region); a non-finite value is
-  `Error::Failed`, `nodal stress`. `export.json` is unchanged (ADR-0018).
+  `Error::Failed`, `nodal stress`. `export.json` is unchanged (ADR-0018). `stress_nodal.json` is deprecated
+  (the user, 2026-12-08; ADR-0062): use the export's regions (`ExportDetail::Regions`), whose `sigma_Pa` is each
+  element's stress taken at the node; the mean of centroid stresses reads low on a face under bending (0.56 of
+  the face's stress on the window of `tests/window_pressure.rs`). It is still written, unchanged, when asked for.
 - `run_static_on_mesh(mesh: &VolumeMesh, thermal_run, &StaticInput, runs_root) -> Result<RunId, Error>`: `run_static_with` after
   it opens the mesh. The caller opens the thermal run's one upstream mesh run by its mesher (`rumi_mesh_gmsh::open_mesh`,
   `rumi_mesh_inhouse::open_mesh`) and passes it; the run, files and refusals are `run_static_with`'s, which calls it.
