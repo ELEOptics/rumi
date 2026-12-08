@@ -14,8 +14,10 @@ pub mod msh;
 pub mod vtk;
 
 pub use export::{
-    ExportDetail, ExportFields, FaceField, FieldExport, FullExport, FullFace, RegionField,
-    RegionStress, SupportForce, SupportKind, SupportReaction, write_export, write_export_fields,
+    BaseShakeRecord, ExportDetail, ExportFields, FaceField, FieldExport, FullExport, FullFace,
+    ModalExport, ModalFace, ModalFields, ModeRecord, RegionField, RegionStress, ShakeFields,
+    SupportForce, SupportKind, SupportReaction, write_export, write_export_fields,
+    write_export_modal,
 };
 pub use interface::{Interface, SplitRecord, split_interface, split_interfaces, split_records};
 pub use msh::read_msh;

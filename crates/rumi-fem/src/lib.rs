@@ -13,8 +13,11 @@ use rumi_core::{HeatFlow, HeatFlux, HeatTransferCoeff, Temperature};
 mod assemble;
 mod elastic;
 mod general;
+mod mass;
 mod material;
+mod modal;
 mod pressure;
+mod shake;
 mod stress;
 mod tet10;
 mod tet4;
@@ -40,11 +43,14 @@ pub use elastic::{
 pub use general::{
     element_stress_general, reactions_general, solve_elastic_general, stress_at_nodes_general,
 };
+pub use mass::{MassQuadrature, inertia_force};
 pub use material::{
     ConductivityTensor, EngineeringConstants, Expansion, ExpansionCurve, GeneralMaterial,
     MaterialFrame,
 };
+pub use modal::{Modes, solve_modes, solve_modes_with};
 pub use pressure::{PressureFace, pressure_load};
+pub use shake::{BaseShake, ShakeResponse, Spectrum, base_shake};
 pub use stress::{NodalStress, nodal_stress, principal_stresses, von_mises};
 
 /// A steady conduction solution.
@@ -119,7 +125,8 @@ pub enum Error {
     },
     /// A general material, a conductivity tensor, a material frame or an expansion table fails a check
     /// of ADR-0065 (not finite, not symmetric, not positive definite, not orthonormal, not right-handed,
-    /// a table not increasing in temperature). [`GeneralMaterial::check`].
+    /// a table not increasing in temperature), [`GeneralMaterial::check`]; or a density is not positive
+    /// and finite ([`inertia_force`], ADR-0066).
     Material {
         /// What failed, with the values.
         detail: String,
@@ -135,6 +142,19 @@ pub enum Error {
         min: Temperature,
         /// The table's last temperature.
         max: Temperature,
+    },
+    /// A modal solve ([`solve_modes`]) was asked for no mode or for more modes than the model has free
+    /// displacement components, or its iteration did not converge (ADR-0066).
+    Modes {
+        /// What was wrong, with the numbers.
+        detail: String,
+    },
+    /// A base-shake response ([`base_shake`]) was asked of a body with a rigid-body mode or of no mode,
+    /// with a damping ratio outside (0, 1), a zero direction or a spectrum that is not positive and
+    /// increasing; or [`ShakeResponse::rms`] was given a combination of the wrong length (ADR-0066).
+    BaseShake {
+        /// What was wrong, with the numbers.
+        detail: String,
     },
     /// The free system is not symmetric positive definite: a connected part of the mesh is not held (no
     /// fixed temperature and no convective face, or displacement components that leave a rigid-body
@@ -167,6 +187,8 @@ impl std::fmt::Display for Error {
                  on boundary triangles (`VolumeMesh::boundary`)"
             ),
             Error::Material { detail } => write!(f, "not a material: {detail}"),
+            Error::Modes { detail } => write!(f, "modes: {detail}"),
+            Error::BaseShake { detail } => write!(f, "base shake: {detail}"),
             Error::OutsideCurve {
                 temperature,
                 node,

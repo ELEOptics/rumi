@@ -462,7 +462,7 @@ pub(crate) type ElementSystem = (Vec<usize>, Vec<f64>, Vec<f64>);
 /// added to each corner's nodal body force: a field linear from the corners plus a constant is the
 /// corner values each raised by it. A Tet10 with a non-positive Jacobian at a quadrature point is
 /// [`Error::Singular`].
-fn element_system(
+pub(crate) fn element_system(
     mesh: &VolumeMesh,
     xyz: &[Xyz],
     e: usize,

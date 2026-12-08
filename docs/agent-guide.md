@@ -42,6 +42,7 @@ reads the request from stdin.
 | `inspect` | `mesh_run_id`, `worst` (default 10) | the run id, then the report |
 | `thermal_steady` | `mesh` (the object above), `fixed`, `fixed_faces`, `convection`, `flux`, `power`, `conductivity_w_per_m_k`, `conductivity_tensors`, `heat_generation_w_per_m3`, `heat_source`, `export`, `joints` | the run id |
 | `structural_static` | `thermal_run_id`, `t_ref_k`, `materials`, `general_materials`, `rollers`, `mounts`, `body_force_n_per_m3`, `pressure`, `gravity`, `nodal_stress`, `export`, `bonds` | the run id |
+| `modal` | `mesh_run_id`, `materials` (`{"e_pa", "nu"}` per region), `density_kg_per_m3`, `rollers`, `mounts`, `modes`, optional `base_shake` | the run id |
 
 Over MCP the `mesh` and `inspect` results also carry `hit` (true when the run was reused).
 
@@ -101,6 +102,26 @@ interface (ADR-0067; proposed). A request without them names the run it always d
 - A value that is not one (`h` or `k_n` not above 0, `k_s` or `thickness_mm` below 0, `a == b`) is
   `invalid_request` naming `joints[i]` or `bonds[i]`, before anything is looked up; a region the mesh lacks, or
   two that do not touch, is `invalid_request` after meshing.
+## Modes and base shake
+
+`modal` (ADR-0066) takes a mesh run, not a thermal run: it needs no temperature. It writes `modes.json` (each
+mode's `frequency_Hz`, `participation`, `effective_mass_kg` and the cumulative `effective_mass_fraction`, plus
+`total_mass_kg` and `rigid_modes`), `fields.json` (per face its nodes' `mode_shapes`, mass-normalised) and
+`export.json` (the same keys on the export's faces, and a top-level `modes`).
+
+- `materials` is `{"e_pa", "nu"}` per region and `density_kg_per_m3` a density per region; `modes` is how many
+  of the lowest modes to compute.
+- `rollers` and `mounts` hold components as `structural_static`'s do, but a mount only holds: give 0 or
+  `null`. A body with too few supports keeps its rigid-body modes at about 0 Hz, first in the list.
+- `base_shake` (`{"direction": [x, y, z], "damping_ratio", "spectrum"}`) shakes the supports along
+  `direction` with an acceleration spectral density in (m/s²)²/Hz (1 g²/Hz is 96.17 (m/s²)²/Hz):
+  `{"flat": {"from_hz", "to_hz", "asd_m2_per_s4_per_hz"}}` or `{"table": [{"f_hz", "asd_m2_per_s4_per_hz"},
+  ...]}`, straight between points on log-log axes. The run then adds each face node's `u_rms_mm` and each
+  face's area-mean `u_mean_rms_mm` (relative to the base, every mode pair's cross term kept), and
+  `base_shake` in `modes.json` with the band and the input's RMS. Ask for enough modes that the cumulative
+  `effective_mass_fraction` along the shake is near 1 and the last frequency is above the band.
+- `modes` 0, a density, `e_pa` or `nu` out of range, a non-zero mount and a bad shake are
+  `invalid_request` before anything is looked up; a shake of a body that is not held is `solve_failed`.
 
 ## Long calls
 
@@ -121,7 +142,7 @@ Over MCP only, each server (`rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-struc
 | `unknown_face` | a face name (or plane) that no boundary face has | take names from the face map, or `gmsh:<id>`; under `mesher: inhouse`, `brep:<i>`, `brep:<k>:<i>` or a face's own tag |
 | `unknown_region` | a region with no conductivity or material, or one for no region | give every region of the mesh one entry, in the isotropic map (`conductivity_w_per_m_k`, `materials`) or the general one (`conductivity_tensors`, `general_materials`) |
 | `bad_mount` | a point mount on no node, a mount with no component, or conflicting constraints | fix the `mounts` |
-| `solve_failed` | a singular or non-finite solve, often a rigid-body motion left free; or a nodal temperature outside an `expansion_table` | add `rollers` or `mounts` until the body cannot move; extend the table |
+| `solve_failed` | a singular or non-finite solve, often a rigid-body motion left free; or a nodal temperature outside an `expansion_table`; or a `modal` base shake of a body that is not held | add `rollers` or `mounts` until the body cannot move; extend the table |
 | `stale_run` | a run an earlier run was built on (the mesh run of a thermal run) was rewritten since the earlier run read it | run the upstream tool and this one again |
 | `io` | any other file error | check the path and permissions |
 | `not_implemented` | that path has no implementation yet, e.g. `order: quadratic` under `mesher: inhouse` with a `step_path` (with `parts` it is Tet10) | do not retry; choose another path (`order: linear`, or `mesher: gmsh`) |

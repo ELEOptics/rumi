@@ -3,7 +3,7 @@
 //! a blank line, then one row per node: the 1-based node id and the values. CalculiX node n is rumi node
 //! n - 1; displacements are in m and are returned in mm.
 
-use rumi_core::{Length, Temperature};
+use rumi_core::{Frequency, Length, Temperature};
 
 use crate::Error;
 
@@ -88,6 +88,57 @@ pub fn read(text: &str, node_count: usize) -> Result<Tables, Error> {
     Ok(out)
 }
 
+/// The title line of the eigenvalue table a `*FREQUENCY` step prints to `job.dat` (probed with the pinned
+/// `ccx` 2.23 on a column of Kuhn tets, 2026-12-07; `agent_docs/oracles/calculix.md`, "job.dat format").
+const EIGENVALUE_TITLE: &str = "E I G E N V A L U E   O U T P U T";
+
+/// Reads the eigenvalue table of a frequency step: after [`EIGENVALUE_TITLE`] and its header lines, one row
+/// per mode, `mode eigenvalue rad/time cycles/time imaginary`, each value `E` format with seven significant
+/// digits. Returns the `cycles/time` column (Hz for the SI deck) in mode order. No table, a mode out of
+/// order, a malformed row or a value that is not finite is `Error::Dat` naming it.
+pub fn read_frequencies(text: &str) -> Result<Vec<Frequency>, Error> {
+    let mut lines = text.lines().skip_while(|l| l.trim() != EIGENVALUE_TITLE);
+    if lines.next().is_none() {
+        return Err(bad("job.dat has no eigenvalue table".into()));
+    }
+    let mut out = Vec::new();
+    for line in lines {
+        let trimmed = line.trim();
+        let mut parts = trimmed.split_whitespace();
+        let Some(mode) = parts.next().and_then(|t| t.parse::<usize>().ok()) else {
+            // Header lines come before the rows; the first other line after them ends the table.
+            if out.is_empty() {
+                continue;
+            }
+            break;
+        };
+        if mode != out.len() + 1 {
+            return Err(bad(format!(
+                "eigenvalue row `{trimmed}`: mode {mode} where {} was expected",
+                out.len() + 1
+            )));
+        }
+        let values: Vec<f64> = parts
+            .map(|t| t.parse::<f64>())
+            .collect::<Result<_, _>>()
+            .map_err(|e| bad(format!("eigenvalue row `{trimmed}`: {e}")))?;
+        let [_, _, hz, _] = values[..] else {
+            return Err(bad(format!(
+                "eigenvalue row `{trimmed}` has {} values, not 4",
+                values.len()
+            )));
+        };
+        if !values.iter().all(|v| v.is_finite()) {
+            return Err(bad(format!("eigenvalue row `{trimmed}` is not finite")));
+        }
+        out.push(Frequency::new(hz));
+    }
+    if out.is_empty() {
+        return Err(bad("job.dat's eigenvalue table has no row".into()));
+    }
+    Ok(out)
+}
+
 fn finish(out: &mut Tables, block: Option<(Kind, Vec<Option<[f64; 3]>>)>) -> Result<(), Error> {
     let Some((kind, rows)) = block else {
         return Ok(());
@@ -168,5 +219,46 @@ mod tests {
         let s = DISP.replace("-1.000000E-06", "NaN");
         let e = read(&s, 3).unwrap_err().to_string();
         assert!(e.contains("node 2") && e.contains("not finite"), "{e}");
+    }
+
+    // oracle: spec the eigenvalue table as the pinned ccx 2.23 printed it for a column of Kuhn tets held
+    // at its base (2026-12-07), cut to its first two rows.
+    const EIGEN: &str = concat!(
+        "\n",
+        "     E I G E N V A L U E   O U T P U T\n",
+        "\n",
+        " MODE NO    EIGENVALUE                       FREQUENCY   \n",
+        "                                     REAL PART            IMAGINARY PART\n",
+        "                           (RAD/TIME)      (CYCLES/TIME     (RAD/TIME)\n",
+        "\n",
+        "      1   0.3074438E+10   0.5544761E+05   0.8824762E+04   0.0000000E+00\n",
+        "      2   0.4781577E+10   0.6914895E+05   0.1100540E+05   0.0000000E+00\n",
+        "\n",
+        "     P A R T I C I P A T I O N   F A C T O R S\n",
+        "\n",
+        "MODE NO.   X-COMPONENT\n",
+        "\n",
+        "      1  -0.5877938E-01\n",
+    );
+
+    #[test]
+    fn reads_the_eigenvalue_table() {
+        let f = read_frequencies(EIGEN).unwrap();
+        assert_eq!(
+            f,
+            vec![Frequency::new(0.8824762E+04), Frequency::new(0.1100540E+05)]
+        );
+    }
+
+    #[test]
+    fn a_missing_or_broken_eigenvalue_table_is_an_error() {
+        let e = read_frequencies(DISP).unwrap_err().to_string();
+        assert!(e.contains("no eigenvalue table"), "{e}");
+        let skipped = EIGEN.replace("      2   0.47", "      3   0.47");
+        let e = read_frequencies(&skipped).unwrap_err().to_string();
+        assert!(e.contains("mode 3 where 2 was expected"), "{e}");
+        let nan = EIGEN.replace("0.1100540E+05", "NaN");
+        let e = read_frequencies(&nan).unwrap_err().to_string();
+        assert!(e.contains("not finite"), "{e}");
     }
 }

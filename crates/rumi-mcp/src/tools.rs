@@ -1,4 +1,4 @@
-//! The `mesh`, `inspect`, `thermal_steady` and `structural_static` tools: request DTOs that convert to the core types (no core type gains a
+//! The `mesh`, `inspect`, `thermal_steady`, `structural_static` and `modal` tools: request DTOs that convert to the core types (no core type gains a
 //! derive, ADR-0009), the calls, and the core-error to error-kind map (spec E8-01).
 
 use std::collections::BTreeMap;
@@ -7,14 +7,15 @@ use std::path::{Path, PathBuf};
 use rmcp::schemars::{self, JsonSchema};
 use rumi_core::StiffnessPerArea;
 use rumi_core::{
-    Acceleration, BodyForce, Conductivity, Cte, Density, HeatFlow, HeatFlux, HeatGeneration,
-    HeatTransferCoeff, Length, Point3, Ratio, Stress, Temperature,
+    Acceleration, AccelerationPsd, BodyForce, Conductivity, Cte, Density, Frequency, HeatFlow,
+    HeatFlux, HeatGeneration, HeatTransferCoeff, Length, Point3, Ratio, Stress, Temperature,
 };
 use rumi_jobs::Run;
 use rumi_mesh_gmsh::{ElementOrder, MeshSpec};
 use rumi_structural::{
-    ElasticMaterial, EngineeringConstants, Expansion, ExpansionCurve, ExportDetail,
-    GeneralMaterial, Gravity, MaterialFrame, Mount, Pressure, RunId, StaticInput, StaticOptions,
+    BaseShake, ElasticMaterial, EngineeringConstants, Expansion, ExpansionCurve, ExportDetail,
+    GeneralMaterial, Gravity, MaterialFrame, ModalInput, Mount, Pressure, RunId, Spectrum,
+    StaticInput, StaticOptions,
 };
 use rumi_thermal::{Axis, ConductivityTensor, Convection, FacePlane};
 use rumi_validate::{Check, WORST, inspect as inspect_mesh};
@@ -61,7 +62,7 @@ enum MesherDto {
 }
 
 /// A coordinate axis.
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 #[schemars(crate = "rmcp::schemars")]
 enum AxisDto {
@@ -1007,7 +1008,9 @@ fn mapped_error(e: &rumi_core::Error, fallback: &'static str) -> ToolError {
                 | "general material"
                 | "conductivity tensor" => "invalid_request",
                 "joint" | "bond" => "invalid_request",
-                "cholesky" | "elastic solve" | "conduction solve" => "solve_failed",
+                "modes" => "invalid_request",
+                "cholesky" | "elastic solve" | "conduction solve" | "modal solve"
+                | "base shake" => "solve_failed",
                 _ => fallback,
             };
             err(kind, e.to_string())
@@ -1701,6 +1704,233 @@ fn bonds_of(bonds: &[BondDto]) -> Result<Vec<rumi_structural::Bond>, ToolError> 
             })
         })
         .collect()
+}
+
+/// An isotropic elastic material for a modal run: no expansion, a modal run has no temperature.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct ElasticDto {
+    /// Young's modulus, in Pa, > 0.
+    e_pa: f64,
+    /// Poisson's ratio, in (-1, 0.5).
+    nu: f64,
+}
+
+/// One point of a tabulated spectrum.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct SpectrumPointDto {
+    /// The frequency, in Hz, > 0.
+    f_hz: f64,
+    /// The acceleration spectral density there, in (m/s²)²/Hz, > 0 (1 g²/Hz is 96.17).
+    asd_m2_per_s4_per_hz: f64,
+}
+
+/// The base's acceleration spectral density, zero outside its band.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase", deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+enum SpectrumDto {
+    /// One level between two frequencies.
+    Flat {
+        /// The band's lower end, in Hz, > 0.
+        from_hz: f64,
+        /// The band's upper end, in Hz, > `from_hz`.
+        to_hz: f64,
+        /// The level, in (m/s²)²/Hz, > 0.
+        asd_m2_per_s4_per_hz: f64,
+    },
+    /// Two or more points, frequencies strictly increasing, straight between them on log-log axes.
+    Table(Vec<SpectrumPointDto>),
+}
+
+/// A random base shake (ADR-0066): the supports move together along `direction`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct BaseShakeDto {
+    /// `[x, y, z]`, any non-zero vector; it is normalised.
+    direction: [f64; 3],
+    /// Every mode's damping ratio, in (0, 1).
+    damping_ratio: f64,
+    /// The base's acceleration spectral density.
+    spectrum: SpectrumDto,
+}
+
+impl BaseShakeDto {
+    /// The core's shake, checked by `BaseShake::check`; a refusal is `invalid_request`.
+    fn shake(&self) -> Result<BaseShake, ToolError> {
+        let spectrum = match &self.spectrum {
+            SpectrumDto::Flat {
+                from_hz,
+                to_hz,
+                asd_m2_per_s4_per_hz,
+            } => Spectrum::Flat {
+                from: Frequency::new(*from_hz),
+                to: Frequency::new(*to_hz),
+                level: AccelerationPsd::new(*asd_m2_per_s4_per_hz),
+            },
+            SpectrumDto::Table(points) => Spectrum::Table(
+                points
+                    .iter()
+                    .map(|p| {
+                        (
+                            Frequency::new(p.f_hz),
+                            AccelerationPsd::new(p.asd_m2_per_s4_per_hz),
+                        )
+                    })
+                    .collect(),
+            ),
+        };
+        let shake = BaseShake {
+            direction: self.direction.map(Ratio::new),
+            damping: Ratio::new(self.damping_ratio),
+            spectrum,
+        };
+        shake
+            .check()
+            .map_err(|e| err("invalid_request", e.to_string()))?;
+        Ok(shake)
+    }
+}
+
+/// `modal` request (row `modal`, ADR-0066).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+pub(crate) struct ModalRequest {
+    /// 64-hex id of a Gmsh or in-house mesh run. Face and region names are that run's (the `mesh` result's `faces` and `regions`).
+    mesh_run_id: String,
+    /// Region name to elastic material, one entry per region.
+    materials: BTreeMap<String, ElasticDto>,
+    /// Region name to density in kg/m³, > 0, one entry per region.
+    density_kg_per_m3: BTreeMap<String, f64>,
+    /// Rollers, as `structural_static`'s.
+    rollers: Vec<RollerDto>,
+    /// Mounts, as `structural_static`'s, that only hold: each given component of `u_mm` is 0, `null` leaves it free (default none).
+    #[serde(default)]
+    mounts: Vec<MountDto>,
+    /// How many of the lowest modes to compute, rigid-body modes included; at least 1.
+    modes: usize,
+    /// A random base shake; adds each face node's and each face's RMS displacement relative to the base (default none).
+    #[serde(default)]
+    base_shake: Option<BaseShakeDto>,
+}
+
+/// The roller and mount DTOs as the core's supports.
+fn supports(rollers: &[RollerDto], mounts: &[MountDto]) -> (Vec<(FacePlane, Axis)>, Vec<Mount>) {
+    let rollers = rollers
+        .iter()
+        .map(|r| {
+            (
+                FacePlane {
+                    axis: r.axis.into(),
+                    at: Length::new(r.at_mm),
+                },
+                Axis::from(r.fix),
+            )
+        })
+        .collect();
+    let u_of = |u: [Option<f64>; 3]| u.map(|c| c.map(Length::new));
+    let mounts = mounts
+        .iter()
+        .map(|m| match m {
+            MountDto::Face(f) => Mount::Face {
+                name: f.face.clone(),
+                u: u_of(f.u_mm),
+            },
+            MountDto::Point(p) => Mount::Point {
+                at: Point3 {
+                    x: Length::new(p.at_mm[0]),
+                    y: Length::new(p.at_mm[1]),
+                    z: Length::new(p.at_mm[2]),
+                },
+                u: u_of(p.u_mm),
+            },
+        })
+        .collect();
+    (rollers, mounts)
+}
+
+/// `modal`.
+pub(crate) fn modal(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
+    let req: ModalRequest = parse(req)?;
+    // Every value the request alone shows to be bad is `invalid_request`, before the mesh run is looked up.
+    let bad = |detail: String| Err(err("invalid_request", detail));
+    if req.modes == 0 {
+        return bad("modes must be at least 1".into());
+    }
+    if let Some((region, rho)) =
+        (req.density_kg_per_m3.iter()).find(|(_, rho)| rho.is_nan() || **rho <= 0.0)
+    {
+        return bad(format!(
+            "density_kg_per_m3 of {region} must be > 0, got {rho}"
+        ));
+    }
+    if let Some((region, m)) =
+        (req.materials.iter()).find(|(_, m)| !(m.e_pa > 0.0 && m.nu > -1.0 && m.nu < 0.5))
+    {
+        return bad(format!(
+            "materials of {region}: e_pa must be > 0 and nu in (-1, 0.5), got {} and {}",
+            m.e_pa, m.nu
+        ));
+    }
+    for (i, m) in req.mounts.iter().enumerate() {
+        let u = match m {
+            MountDto::Face(f) => f.u_mm,
+            MountDto::Point(p) => p.u_mm,
+        };
+        if let Some(v) = u.iter().flatten().find(|v| **v != 0.0) {
+            return bad(format!(
+                "mounts[{i}]: a modal run only holds a component: give 0 or null, not {v}"
+            ));
+        }
+    }
+    let shake = req
+        .base_shake
+        .as_ref()
+        .map(BaseShakeDto::shake)
+        .transpose()?;
+
+    let mesh_run = open_run("mesh_run_id", &req.mesh_run_id, runs_root)?;
+    let mesh = match mesher_of(&mesh_run, "mesh_run_id")? {
+        Mesher::Gmsh => rumi_mesh_gmsh::open_mesh(&mesh_run.dir)
+            .map_err(|e| err(gmsh_error_kind(&e), e.to_string()))?,
+        Mesher::Inhouse => {
+            rumi_mesh_inhouse::open_mesh(&mesh_run.dir).map_err(|e| core_error(&e))?
+        }
+    };
+    let materials: BTreeMap<String, ElasticMaterial> = (req.materials.iter())
+        .map(|(region, m)| {
+            let material = ElasticMaterial {
+                e: Stress::new(m.e_pa),
+                nu: Ratio::new(m.nu),
+                alpha: Cte::new(0.0),
+            };
+            (region.clone(), material)
+        })
+        .collect();
+    let density: BTreeMap<String, Density> = (req.density_kg_per_m3.iter())
+        .map(|(region, rho)| (region.clone(), Density::new(*rho)))
+        .collect();
+    let (rollers, mounts) = supports(&req.rollers, &req.mounts);
+    let input = ModalInput {
+        materials: &materials,
+        density: &density,
+        rollers: &rollers,
+        mounts: &mounts,
+        modes: req.modes,
+        base_shake: shake.as_ref(),
+    };
+    let run = rumi_structural::run_modal_on_mesh(&mesh, &mesh_run.id, &input, runs_root)
+        .map_err(|e| core_error(&e))?;
+    let run_id = run.as_str().to_string();
+    Ok(ToolOutput {
+        result: json!({ "run_id": run_id }),
+        run_id,
+    })
 }
 
 #[cfg(test)]

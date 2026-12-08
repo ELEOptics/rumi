@@ -136,7 +136,25 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   - `ConductivityTensor { k: [[Conductivity; 3]; 3], frame }` (`isotropic`, `principal`, `check`) with
     `solve_conduction_general(mesh, k: &[&ConductivityTensor], source, fixed, convection, flux)`:
     `q = −K ∇T` with `K' = R K Rᵀ` per tet; otherwise `solve_conduction_loaded`, which is unchanged to the bit.
-- Element kernels (`tet4`, `tet10`, `elastic`'s B and D) and matrices are crate-private.
+- Modes and base shake (roadmap row `modal`, ADR-0066):
+  - `inertia_force(mesh, density: &[Density], acceleration: &[[Acceleration; 3]]) -> Result<Vec<[Force; 3]>, Error>`:
+    `M a` with the consistent mass `∫ ρ N_a N_b dV` (Tet4 closed form `ρV/20·(1 + δ_ab)`; Tet10 the 14-point
+    degree-5 rule, exact on a straight-sided tet). It is how the tests read M (a unit acceleration sums to ρV).
+  - `solve_modes(mesh, material, density, held: &[(usize, Axis)], count) -> Result<Modes, Error>`: the lowest
+    `count` modes of `K φ = ω² M φ` with the held components removed, by shift-and-invert subspace iteration
+    (one sparse Cholesky of `K + μM`, `μ` = `MODAL_SHIFT` of `tr(K)/tr(M)`) and a dense Rayleigh–Ritz step.
+    `Modes` holds `frequency` (Hz; a mode under `MODAL_RIGID` is a rigid-body mode at exactly 0),
+    `shape` (mass-normalised, per node, a held component 0), `participation` and `effective_mass` per axis
+    (with the free-held mass coupling), `total_mass`, `rigid`, `iterations` and each mode's `residual`.
+  - `solve_modes_with(.., quadrature: MassQuadrature)`: `MassQuadrature::Exact` is `solve_modes`;
+    `StiffnessRule` integrates the mass with one point (Tet4) or the 4-point degree-2 rule (Tet10), as
+    CalculiX 2.23 does; it exists for `rumi-ccx`'s cross-check only.
+  - `base_shake(&Modes, &BaseShake) -> Result<ShakeResponse, Error>`: the response relative to the base under
+    a random base acceleration along `direction` with a one-sided spectral density (`Spectrum::Flat` or
+    `Spectrum::Table`, straight on log–log axes) and one damping ratio, by modal superposition with every
+    pair's cross term `∫ Re(H_i H_j*) S df` on a grid that resolves each half-power band. `ShakeResponse::rms(shape)`
+    gives the RMS of any linear combination of the modes (a node, a face's mean); `input_rms` and `band` too.
+    `BaseShake::check` refuses a bad shake before any solve; a rigid mode is refused (`Error::BaseShake`).
 - Interface layers (roadmap row `interface-layers`, ADR-0067), on the node-matched pairs of a split interface
   (`rumi_mesh::split_interface`, `rumi_mesh::Interface`). The pairs become interface points (each side's nodes
   and shape values or weights, an area and the unit normal from a to b, its side from a's owning tet as
@@ -162,6 +180,8 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   - `BondLayer::check()`: `k_n` positive and finite, `k_s` and `thickness` zero or positive and finite, `alpha`
     finite; `Error::Material` naming what failed. Every bonded solve makes it; a caller makes it first to refuse
     a request early.
+- Element kernels (`tet4`, `tet10`, `elastic`'s B and D) and matrices are crate-private; the scalar mass
+  kernels `scalar_tet4` and `scalar_tet10` are the ones row AS's capacity matrix will take.
 
 ## Test
 `cargo test -p rumi-fem`. The tests need `gmsh` on `PATH` (`tools/oracle-gmsh/README.md`); they fail, never
@@ -230,3 +250,13 @@ heated by ΔT they separate α t ΔT with no stress and no reaction, every node 
 solve to the bit; the Gent and Lindley helper against hand values; and the solid disc of `fixtures/bond/` (Tet10,
 ν = 0.499, S = 2) between rigid plates against the formula within `BOND_SOLID_REL` at 0.8 mm (ratio 1.023; the
 fixture's README has the refinement).
+Row `modal` (ADR-0066): `tests/mass.rs` reads the consistent mass through `inertia_force` (a rigid translation
+carries ρV and a rigid rotation the box's moment of inertia, each tet its own density, a curved Tet10 keeps
+its mass, M is symmetric and positive definite, bad inputs are refused; `tet10`'s unit test checks the
+14-point rule on every monomial to degree 5); `tests/modes.rs` checks a
+free bar's six rigid modes and its axial modes against `(n/2L)√(E/ρ)`, a cantilever's bending modes against
+Euler–Bernoulli, the effective masses, M- and K-orthogonality, that frequencies fall under refinement, and
+that `MassQuadrature::StiffnessRule` keeps ρV and the rigid modes; `tests/base_shake.rs` checks one mode under
+a flat spectrum against Miles' equation, two close modes against the Lyapunov solution (the cross term kept,
+which the square root of the sum of squares misses by 15% and 29%), a table spectrum's input RMS against its
+closed form, and a cantilever tip against Miles times its participation.

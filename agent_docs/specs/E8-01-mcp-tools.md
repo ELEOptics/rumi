@@ -15,11 +15,15 @@
   Amended by roadmap row `interface-layers` (2026-12-07; ADR-0067, proposed; this amendment is proposed with this row
   and waits for the user's approval): the `joints` field of `thermal_steady` and the `bonds` field of
   `structural_static`, each optional; no new error kind (section "Interface layers" at the end).
+  Amended by roadmap row `modal` (R16, 2026-12-07; ADR-0066, proposed; this amendment is proposed with it and
+  waits for the user's approval): a ninth tool, `modal`, on `rumi-mcp-structural`, with its request fields, the
+  unit suffixes `_hz` and `_m2_per_s4_per_hz`, and its rows in the error kinds `invalid_request` and
+  `solve_failed`; no new error kind, and no existing tool, field or run id changes.
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
 - Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_jobs::JobTable::{submit, status, result, cancel}`
 
 ## Purpose
-Fix the contract an agent or a human sees: eight tool names, one JSON request per tool with units in field
+Fix the contract an agent or a human sees: eight tool names (nine from row `modal`), one JSON request per tool with units in field
 names, a fixed set of error kinds, the job lifecycle for long calls, and the `rumi` command line that takes
 the same JSON. The tools wrap the typed core functions (`mesh_step_spec`, `run_steady_meshed`,
 `run_static_with`, `inspect_mesh`) and add no numerics. Every result is a `rumi-jobs` run (ADR-0010).
@@ -29,7 +33,8 @@ the same JSON. The tools wrap the typed core functions (`mesh_step_spec`, `run_s
   types (no core type gains a derive). Unknown fields are an error (`deny_unknown_fields`). All numbers are
   finite `f64`; the unit is the field-name suffix (`_mm`, `_k`, `_pa`, `_w_per_m_k`, `_w_per_m2_k`,
   `_w_per_m3`, `_n_per_m3`, `_per_k`, and from row `loads-by-face` `_w_per_m2`, `_w`, `_m_per_s2`,
-  `_kg_per_m3`). Internal units are `CONVENTIONS.md`'s (mm, K, Pa); the suffix says
+  `_kg_per_m3`, and from row `modal` `_hz` and `_m2_per_s4_per_hz`, an acceleration spectral density in
+  (m/s²)²/Hz). Internal units are `CONVENTIONS.md`'s (mm, K, Pa); the suffix says
   which, so no conversion happens at the boundary.
 - Paths in a request (`step_path`) are read relative to the process's working directory.
 - The runs root is a directory: `--runs <dir>` for `rumi` and for each server (default `runs`), created if
@@ -45,6 +50,7 @@ Disciplines (each synchronous: it returns when the run is written):
 | `inspect` | `rumi-mcp-mesh` | `rumi_validate::inspect` over the unvalidated `read_run` of the mesh run's mesher (`rumi_mesh_gmsh` or `rumi_mesh_inhouse`) | `run_id` of an inspect run (upstream: the mesh run); `hit`; `report` text |
 | `thermal_steady` | `rumi-mcp-thermal` | `rumi_thermal::run_steady_meshed` (its `_exporting` form, which takes the loads by face; `mesher: gmsh`); with `mesher: inhouse`, `rumi_mesh_inhouse::mesh_step` then `rumi_thermal::run_steady_on_mesh` (its `_exporting` form, which takes the same loads by face); from row `materials-2` both through their `_general` form, which takes `conductivity_tensors` and is the `_exporting` form when there is none | `run_id` of the thermal run (upstream: its mesh run) |
 | `structural_static` | `rumi-mcp-structural` | `rumi_structural::run_static_with` (as `run_static_opts`, which takes `pressure` and `gravity`; Gmsh mesh run); with an in-house mesh run, `rumi_mesh_inhouse::open_mesh` then `rumi_structural::run_static_on_mesh` (as `run_static_on_mesh_opts`, which takes `pressure` and `gravity` too); from row `materials-2` both through `run_static_general` and `run_static_on_mesh_general`, which take `general_materials` and are the `_opts` forms when there is none | `run_id` of the structural run (upstream: the thermal run) |
+| `modal` (row `modal`) | `rumi-mcp-structural` | `rumi_structural::run_modal_on_mesh` on the mesh run's mesh (`rumi_mesh_gmsh::open_mesh` or `rumi_mesh_inhouse::open_mesh`), which with a Gmsh mesh run is `rumi_structural::run_modal` | `run_id` of the modal run (upstream: the mesh run; tool `rumi-modal`, ADR-0066) |
 
 Long calls (each server has all four, over its own tools):
 
@@ -181,6 +187,32 @@ runs and hashes as before.
   `regions` each region's nodes, cells and fields (ADR-0062).
 - At least rigid-body motion must be removed by `rollers` and `mounts`, as `run_static_with` requires.
 
+`modal` (row `modal`, ADR-0066): the lowest natural frequencies and mode shapes of the meshed body, and
+optionally its RMS displacement relative to the base under a random base shake. The run writes `modes.json`,
+`fields.json` and `export.json` (ADR-0066 names their keys).
+- `mesh_run_id`: 64-hex id of a Gmsh or in-house mesh run under the runs root. Face and region names are
+  that run's, as for `structural_static`.
+- `materials`: object, region name to `{"e_pa": n, "nu": n}`, one entry per region (no expansion: a modal
+  run has no temperature). `e_pa` > 0 and `nu` in (−1, 0.5), else `invalid_request`.
+- `density_kg_per_m3`: object, region name to a density > 0, one entry per region.
+- `rollers`, `mounts`: as `structural_static`'s, except that a mount only holds: every given component of
+  `u_mm` is 0 (a non-zero one is `invalid_request`), and `null` leaves it free. Without supports the body
+  is free and its rigid-body modes come first (at about 0 Hz).
+- `modes`: integer ≥ 1, how many of the lowest modes to compute (rigid-body modes included).
+- `base_shake`: optional `{"direction": [x, y, z], "damping_ratio": n, "spectrum": ...}`: the supports
+  move together along `direction` (any non-zero vector; it is normalised) with the acceleration spectral
+  density `spectrum`, every mode damped with the ratio `damping_ratio` in (0, 1). `spectrum` is
+  `{"flat": {"from_hz": n, "to_hz": n, "asd_m2_per_s4_per_hz": n}}` or `{"table": [{"f_hz": n,
+  "asd_m2_per_s4_per_hz": n}, ...]}` of two or more points with `f_hz` strictly increasing, straight between
+  points on log–log axes and zero outside; every frequency and level > 0. The response keeps every pair of
+  modes' cross term (ADR-0066).
+- Every value above that the request alone shows to be bad (`modes` 0, a density, `e_pa` or `nu` out of
+  range, a moving mount, a shake ADR-0066's `BaseShake::check` refuses) is `invalid_request`, before the
+  mesh run is looked up. A region with no material or density, or one for no region, is `unknown_region`;
+  a support's face that no tag has, `unknown_face`; a shake of a body that keeps a rigid-body mode (too few
+  supports) or more modes than free components, `solve_failed`, and no run is written.
+- `base_shake` is part of the run id only when given.
+
 ## Outputs and postconditions
 - A tool result is a JSON object. Over MCP it is the `structuredContent` of the call result and is also
   printed as text content. On the CLI a discipline tool prints the 64-hex `run_id` and a newline on stdout
@@ -204,7 +236,7 @@ Each core error maps to exactly one kind; a kind is stable, `detail` is free tex
 
 | Kind | When | Core source |
 | -- | -- | -- |
-| `invalid_request` | JSON that is not valid, an unknown or missing field, a wrong type, a non-finite number, `size_mm <= 0`, a `boolean_tolerance_mm` that is `<= 0` or not finite, a convection `h_w_per_m2_k < 0`, an unknown `tool` (a direct call or the CLI; `submit` gives `unknown_tool`); under `mesher: inhouse` a STEP that does not read, a `<stem>.faces.json` or `<stem>.heal.json` beside the STEP, a `boolean_tolerance_mm`, or a `gmsh:<id>` convection, `fixed_faces`, `flux` or `power` face; a `heat_source` grid that is malformed or does not cover the mesh, a negative density (row `loads-by-face`); a general material or conductivity tensor that is not one, or a region given both an isotropic and a general one (row `materials-2`) | the DTO parse; `Error::Failed` `step`, `sidecar`, `flux`, `power`, `heat source`, `pressure`, `gravity` |
+| `invalid_request` | JSON that is not valid, an unknown or missing field, a wrong type, a non-finite number, `size_mm <= 0`, a `boolean_tolerance_mm` that is `<= 0` or not finite, a convection `h_w_per_m2_k < 0`, an unknown `tool` (a direct call or the CLI; `submit` gives `unknown_tool`); under `mesher: inhouse` a STEP that does not read, a `<stem>.faces.json` or `<stem>.heal.json` beside the STEP, a `boolean_tolerance_mm`, or a `gmsh:<id>` convection, `fixed_faces`, `flux` or `power` face; a `heat_source` grid that is malformed or does not cover the mesh, a negative density (row `loads-by-face`); a general material or conductivity tensor that is not one, or a region given both an isotropic and a general one (row `materials-2`); a `modal` request's `modes` 0, density, `e_pa` or `nu` out of range, moving mount or bad `base_shake` (row `modal`) | the DTO parse; `Error::Failed` `step`, `sidecar`, `flux`, `power`, `heat source`, `pressure`, `gravity` |
 | `step_not_found` | `step_path` does not exist or cannot be read | `mesh_step_spec` `Error::Io` on the STEP |
 | `run_not_found` | `mesh_run_id` or `thermal_run_id` has no run under the runs root, or the run is of another tool (an `inspect` of a thermal run, which accepts only gmsh and inhouse mesh runs), or the thermal run's mesh run is missing or is of another tool | `Run::open` |
 | `gmsh_unavailable` | `python3` or `gmsh` missing, or the wrong version | `Error::GmshUnavailable` |
@@ -213,7 +245,7 @@ Each core error maps to exactly one kind; a kind is stable, `detail` is free tex
 | `unknown_face` | a face name that no boundary tag has (convection `face`, mount `face`, and the `face` of `fixed_faces`, `flux`, `power` and `pressure`); a plane with no face | `Error::Failed` `face selection`, `mount` |
 | `unknown_region` | a region with no material (isotropic or general), conductivity (or tensor) or (under `gravity`) density, or one of these for no region | `rumi_mesh::per_region` `Error::Failed` |
 | `bad_mount` | a point mount on no node, a mount with no component, conflicting constraints | `Error::Failed` `mount` |
-| `solve_failed` | a singular or non-finite solve, including constraints leaving a rigid-body motion; a nodal temperature outside an expansion table (row `materials-2`) | `Error::Failed` `elastic solve`, `conduction solve`, `cholesky` |
+| `solve_failed` | a singular or non-finite solve, including constraints leaving a rigid-body motion; a nodal temperature outside an expansion table (row `materials-2`); a `modal` eigen-solve that fails, or a base shake of a body with a rigid-body mode (row `modal`) | `Error::Failed` `elastic solve`, `conduction solve`, `cholesky`, `modal solve`, `base shake` |
 | `stale_run` | a run to read has an upstream run whose output files no longer hash as the run recorded (rewritten since): a `structural_static` on a thermal run whose mesh run was rewritten, or a `thermal_steady` or `inspect` on a mesh run likewise. The check runs before the upstream's files are opened, so a rewritten file that no longer parses is `stale_run`, not `io`. `detail` names the run and the file: `thermal run <id>: mesh run <id>: mesh.msh changed since it was read`. Fix: run the upstream tool and this one again | `rumi_jobs::Stale` (`check_upstream`, `Run::start`), reaching a core function as `Error::Failed` `stale run` |
 | `io` | any other file error | `Error::Io`, `Error::Names`, `Error::Summary`, `Error::Failed` `io`, `run` (in-house) |
 | `not_implemented` | a path with no implementation | `Error::NotImplemented` |
@@ -251,11 +283,11 @@ submit --> running --> done        (run_id set)
 rumi <tool> <request.json> [--runs <dir>]
 rumi tools
 ```
-- `<tool>` is `mesh`, `inspect`, `thermal_steady` or `structural_static`. `<request.json>` is the request
+- `<tool>` is `mesh`, `inspect`, `thermal_steady`, `structural_static` or (row `modal`) `modal`. `<request.json>` is the request
   object above; `-` reads stdin. `--runs` defaults to `runs`.
 - Stdout is the `run_id` and a newline (for `inspect`, the `run_id` line, then the report text). Stderr is
   an error line as above. No other flag. Servers: `rumi-mcp-mesh`, `rumi-mcp-thermal`,
-  `rumi-mcp-structural` `[--runs <dir>]`, speaking MCP over stdin and stdout.
+  `rumi-mcp-structural` (which from row `modal` also has `modal`) `[--runs <dir>]`, speaking MCP over stdin and stdout.
 - The CLI and the servers dispatch over the one tool table in `rumi-mcp`, so a request file gives the same
   run id in both.
 

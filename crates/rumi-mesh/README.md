@@ -71,6 +71,13 @@ IO and the mesh checkers are E4-02.
   `copied` (copy `first + i` copies `copied[i]`, `Interface::first`). `Error::Interface` for an unknown region,
   `a == b`, regions that share no triangle, or a third region's tet on an interface node. The split mesh has
   coincident nodes, so it passes the checkers region by region, not whole.
+- `write_export_modal(mesh, run, upstream, &ModalFields) -> String` (roadmap row `modal`, ADR-0066):
+  `export.json` version 1 with the top-level `modes` (per mode `frequency_Hz`, `participation`,
+  `effective_mass_kg`) and, given `ModalFields::shake` (`ShakeFields`), `base_shake` (`direction`,
+  `damping_ratio`, `band_Hz`, `input_rms_m_s2`); per face (the corner nodes `write_export` lists)
+  `mode_shapes` and with a shake `u_rms_mm` and `u_mean_rms_mm`. `ModalExport`, `ModalFace`, `ModeRecord`
+  and `BaseShakeRecord` are its wire types; `schema/export-modal.schema.json` is `schema_for!(ModalExport)`,
+  committed. `FieldExport` and `FullExport` read every file it writes.
 
 - `split_interfaces(mesh, pairs: &[[&str; 2]]) -> Result<(VolumeMesh, Vec<Interface>), Error>` (row
   `interface-layers`): `split_interface` for each pair in turn, each on the mesh the one before left, so the
@@ -89,3 +96,6 @@ reads each file back with both readers and compares every value exactly, and rea
 `src/interface.rs`'s unit tests (row `interface-layers`): a two-layer Kuhn box, Tet4 and Tet10, splits with exactly the
 interface's nodes added, coincident pairs wound from a to b, positive tets, a skin of the tags plus both sides, the
 rim tag on both sides, and merges back to the original; each refusal names its cause.
+`tests/export_modal.rs` (row `modal`) round-trips a modal export with and without a shake, reads it with
+`FieldExport` and `FullExport` (version 1's fields as `write_export` writes them), and checks the committed
+modal schema.
