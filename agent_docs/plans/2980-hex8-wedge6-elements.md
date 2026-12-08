@@ -186,3 +186,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-07 headless: backlog #3046 into M4, review M4 round 2 findings 1 and 2 in one doc item (row: milestone acceptance within the plan).
 - 2026-12-07 headless: backlog #3047 into M4, review M4 round 3 findings 1 and 2 on one doc line (row: milestone acceptance within the plan).
 - 2026-12-07 headless: review M4 round 4: 0 blocking, nothing pulled in, carried CRs #3037 and #3041 resolved, #3035's rejection holds; M4 ticked. O4 measured under `Hex8::Incompatible`: cantilever tip over Euler–Bernoulli 1.0015 (full integration 0.8906), patch worst 5.2e-18 mm, thermal bend worst 2.4e-11 mm of 0.46 mm. Every O4 oracle is a machine one, but ADR-0059 is `proposed` with its verdict due at this demo (Decisions), so the acceptance and the ADR wait on the user's go (row: milestone acceptance within the plan).
+- 2026-12-08 #3048 (user): go; M4 accepted, ADR-0059 accepted with a Verdict section

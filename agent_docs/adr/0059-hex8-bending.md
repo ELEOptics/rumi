@@ -1,6 +1,6 @@
 # ADR-0059: Hex8 elasticity selects its formulation through `ElasticOptions`
 
-Status: proposed
+Status: accepted 2026-12-08 (decided by the user at plan #2980's M4 demo, [#3048])
 Date: 2026-12-06
 
 Plan: [#2980] (Hex8 and Wedge6 elements), milestone M2, work item [#2994]. Verdict at M4's demo.
@@ -41,5 +41,23 @@ kinds.
 - Wedge6 has no incompatible-mode variant planned; its ratio is recorded here, and a fix is a later row.
 - Revisit when M4 measures `Incompatible`, and when AX flips the default.
 
+## Verdict
+
+Go (the user, 2026-12-08, on [#3048], at the M4 demo of plan [#2980]). The Decision stands as built: `ElasticOptions
+{ hex8: Hex8::Full | Hex8::Incompatible }` selected through `solve_elastic_with`, `Full` the default until AX flips it.
+Measured at M4 ([#2999], [#3000], [#3001]) on the cantilever above
+(`cargo test -p rumi-fem --test hex_bending -- --nocapture`):
+
+- Tip u_x over Euler-Bernoulli: `Incompatible` 1.0015 (3.43357e-1 mm), against `Full` 0.8906 and the Timoshenko shear
+  term's about 1.002, inside `CANTILEVER_TIP_REL`.
+- Linear-u patch, worst nodal error: 2.2e-18 mm regular, 5.2e-18 mm with an interior node moved.
+- Linear-gradient thermal bend, worst nodal error: 2.4e-11 mm of 0.46 mm, against the full isotropic field (CR [#3037]).
+- Wedge6 keeps its 0.8906; its fix is a later row.
+
 [#2980]: https://github.com/ELEOptics/rumi/issues/2980
 [#2994]: https://github.com/ELEOptics/rumi/issues/2994
+[#2999]: https://github.com/ELEOptics/rumi/issues/2999
+[#3000]: https://github.com/ELEOptics/rumi/issues/3000
+[#3001]: https://github.com/ELEOptics/rumi/issues/3001
+[#3037]: https://github.com/ELEOptics/rumi/issues/3037
+[#3048]: https://github.com/ELEOptics/rumi/issues/3048
