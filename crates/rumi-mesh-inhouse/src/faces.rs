@@ -318,7 +318,7 @@ impl Boxes<'_> {
 }
 
 /// Every face of the solid `brep`, in shell order.
-fn faces_of(brep: &Brep) -> Vec<FaceId> {
+pub(crate) fn faces_of(brep: &Brep) -> Vec<FaceId> {
     brep.solid_ids()
         .flat_map(|s| brep.solid(s).shells.clone())
         .flat_map(|sh| brep.shell(sh).faces.clone())
@@ -528,4 +528,115 @@ pub fn match_faces(
         }
     }
     Ok(out)
+}
+
+/// Copies of `solids`' B-reps whose matched faces carry their tags (`Brep::set_face_tags`). With `every`, each
+/// other face carries its generated mesh tag too: `brep:<i>` for one solid, `brep:<k>:<i>` for several (ADR-0032,
+/// ADR-0054), so that every boundary tag of their mesh names a face.
+pub(crate) fn tag_copies(
+    solids: &[(&Brep, &str)],
+    matched: &[MatchedFace],
+    every: bool,
+) -> Vec<Brep> {
+    let several = solids.len() > 1;
+    solids
+        .iter()
+        .enumerate()
+        .map(|(k, (brep, _))| {
+            let mut copy = (*brep).clone();
+            let mut tags: Vec<(FaceId, String)> = matched
+                .iter()
+                .filter(|m| m.solid == k)
+                .map(|m| (m.face, m.tag.clone()))
+                .collect();
+            if every {
+                for f in faces_of(brep) {
+                    if brep.face(f).tag.is_none() && !tags.iter().any(|(g, _)| *g == f) {
+                        let tag = if several {
+                            format!("brep:{k}:{}", f.index())
+                        } else {
+                            format!("brep:{}", f.index())
+                        };
+                        tags.push((f, tag));
+                    }
+                }
+            }
+            if !tags.is_empty() {
+                copy.set_face_tags(&tags);
+            }
+            copy
+        })
+        .collect()
+}
+
+/// Refuses a matched face whose tag has no triangle in `mesh`: it is bonded to another solid over its whole area
+/// (ADR-0054), so a load or an export could never find it.
+pub(crate) fn reached(
+    mesh: &rumi_mesh::VolumeMesh,
+    matched: &[MatchedFace],
+    solids: &[(&Brep, &str)],
+) -> Result<(), Error> {
+    for m in matched {
+        if !mesh.boundary.contains_key(&m.tag) {
+            return Err(no_match(format!(
+                "tag {:?}: solid {:?} face {} is bonded to another solid over its whole area (ADR-0054), so it has \
+                 no boundary triangle to carry the tag",
+                m.tag,
+                solids[m.solid].1,
+                m.face.index()
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn point_json(p: Point3) -> serde_json::Value {
+    serde_json::json!(xyz(p))
+}
+
+fn vector_json(v: Vector3) -> serde_json::Value {
+    serde_json::json!(dir(v))
+}
+
+/// The queries as the run's `surfaces.json`: sorted by tag, every field written (`null` for an absent one), in
+/// the `mesh` tool's field names (spec E8-01, `faces`), so equal queries give equal bytes.
+pub(crate) fn surfaces_json(queries: &[FaceQuery]) -> String {
+    let mut sorted: Vec<&FaceQuery> = queries.iter().collect();
+    sorted.sort_by(|a, b| a.tag.cmp(&b.tag));
+    let list: Vec<serde_json::Value> = sorted
+        .into_iter()
+        .map(|q| {
+            let surface = q.surface.map(|s| match s {
+                GivenSurface::Plane { point, normal } => serde_json::json!({
+                    "kind": "plane", "point_mm": point_json(point), "normal": vector_json(normal),
+                }),
+                GivenSurface::Sphere { centre, radius } => serde_json::json!({
+                    "kind": "sphere", "centre_mm": point_json(centre), "radius_mm": radius.value(),
+                }),
+                GivenSurface::Cylinder {
+                    axis_point,
+                    axis,
+                    radius,
+                } => serde_json::json!({
+                    "kind": "cylinder", "axis_point_mm": point_json(axis_point),
+                    "axis": vector_json(axis), "radius_mm": radius.value(),
+                }),
+                GivenSurface::Cone {
+                    apex,
+                    axis,
+                    half_angle,
+                } => serde_json::json!({
+                    "kind": "cone", "apex_mm": point_json(apex), "axis": vector_json(axis),
+                    "half_angle_rad": half_angle.value(),
+                }),
+            });
+            serde_json::json!({
+                "tag": q.tag,
+                "solid": q.solid,
+                "at_mm": q.at.map(point_json),
+                "surface": surface,
+            })
+        })
+        .collect();
+    serde_json::Value::Array(list).to_string()
 }
