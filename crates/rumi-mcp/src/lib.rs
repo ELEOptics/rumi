@@ -59,6 +59,11 @@ pub fn tools() -> Vec<Tool> {
             description: "Solves linear static thermo-elasticity on a thermal run's mesh and temperatures; returns the structural run id.",
             input_schema: tools::schema::<tools::StructuralRequest>(),
         },
+        Tool {
+            name: "modal",
+            description: "Computes the lowest natural frequencies and mode shapes of a mesh run's body (optionally its RMS displacement under a random base shake) into a modal run; returns its run id.",
+            input_schema: tools::schema::<tools::ModalRequest>(),
+        },
     ]
 }
 
@@ -69,6 +74,7 @@ pub fn call(tool: &str, request: &str, runs_root: &Path) -> Result<ToolOutput, T
         "inspect" => tools::inspect(request, runs_root),
         "thermal_steady" => tools::thermal_steady(request, runs_root),
         "structural_static" => tools::structural_static(request, runs_root),
+        "modal" => tools::modal(request, runs_root),
         other => Err(tools::err(
             "invalid_request",
             format!("unknown tool: {other}"),
