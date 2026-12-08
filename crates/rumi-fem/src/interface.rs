@@ -15,6 +15,7 @@ use rumi_core::{
 use rumi_mesh::{Interface, VolumeMesh};
 
 use crate::Error;
+use crate::elastic::ElementSystem;
 use crate::pressure::{OUTWARD, POINTS, WEIGHTS, cross, shape6, shape6_gradients};
 use crate::tet4::Xyz;
 
@@ -64,7 +65,7 @@ impl BondLayer {
     /// The layer of a disc of radius `radius` and thickness `thickness` of an elastomer of Young's modulus
     /// `e` and compressibility `bulk`, bonded on both flat faces, with expansion `alpha`:
     /// `k_n = E_a' / t` and `k_s = G / t` ([`apparent_modulus`]; `G = E / (2 (1 + ν))`, ν from K as
-    /// `(3K − 2E) / (6K)` when K is given).
+    /// `(3K − E) / (6K)` when K is given).
     pub fn disc(
         e: Stress,
         bulk: Compressibility,
@@ -74,7 +75,7 @@ impl BondLayer {
     ) -> BondLayer {
         let nu = match bulk {
             Compressibility::Poisson(nu) => nu.value(),
-            Compressibility::Bulk(k) => (3.0 * k.value() - 2.0 * e.value()) / (6.0 * k.value()),
+            Compressibility::Bulk(k) => (3.0 * k.value() - e.value()) / (6.0 * k.value()),
         };
         let t = thickness.m();
         let g = e.value() / (2.0 * (1.0 + nu));
@@ -115,7 +116,6 @@ pub(crate) struct Point {
     a: Vec<(usize, f64)>,
     b: Vec<(usize, f64)>,
     da: f64,
-    #[allow(dead_code)] // the bond reads it
     n: Xyz,
 }
 
@@ -312,4 +312,63 @@ pub fn joint_heat_flow(
         }
     }
     Ok(HeatFlow::new(q))
+}
+
+/// The bonds' element systems on `mesh`, one per pair, as `elastic`'s assembly takes a tet's: the nodes
+/// (a's, then b's; Tri6 on a Tet10 mesh), the stiffness `∫ (g gᵀ) ⊗ (k_n n nᵀ + k_s (I − n nᵀ)) dA` (N/m,
+/// row-major, local dof `3 a + c`) and the expansion load `∫ g k_n α t ΔT n dA` (N), ΔT the mean of the two
+/// sides' interpolated temperatures against `t_ref` at each point.
+pub(crate) fn bond_systems(
+    mesh: &VolumeMesh,
+    xyz: &[Xyz],
+    bonds: &[Bond<'_>],
+    temperature: &[Temperature],
+    t_ref: Temperature,
+) -> Result<Vec<ElementSystem>, Error> {
+    let quadratic = !mesh.tet_mids.is_empty();
+    let mut out = Vec::new();
+    for bond in bonds {
+        let BondLayer {
+            k_n,
+            k_s,
+            thickness,
+            alpha,
+        } = bond.layer;
+        let (k_n, k_s) = (k_n.value(), k_s.value());
+        let growth = alpha.value() * thickness.m();
+        for pts in points(mesh, xyz, bond.pairs, quadratic)? {
+            let (nodes, g) = jump(&pts);
+            let m = nodes.len();
+            let nd = 3 * m;
+            let mut ke = vec![0.0; nd * nd];
+            let mut fe = vec![0.0; nd];
+            for (p, gp) in pts.iter().zip(&g) {
+                let d: [[f64; 3]; 3] = std::array::from_fn(|r| {
+                    std::array::from_fn(|c| {
+                        let id = if r == c { 1.0 } else { 0.0 };
+                        k_n * p.n[r] * p.n[c] + k_s * (id - p.n[r] * p.n[c])
+                    })
+                });
+                let mean_t = 0.5
+                    * p.a
+                        .iter()
+                        .chain(&p.b)
+                        .map(|&(i, v)| v * temperature[i].value())
+                        .sum::<f64>();
+                let open = k_n * growth * (mean_t - t_ref.value());
+                for i in 0..m {
+                    for c in 0..3 {
+                        fe[3 * i + c] += p.da * gp[i] * open * p.n[c];
+                        for j in 0..m {
+                            for e in 0..3 {
+                                ke[(3 * i + c) * nd + 3 * j + e] += p.da * gp[i] * gp[j] * d[c][e];
+                            }
+                        }
+                    }
+                }
+            }
+            out.push((nodes, ke, fe));
+        }
+    }
+    Ok(out)
 }

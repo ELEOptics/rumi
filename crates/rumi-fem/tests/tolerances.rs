@@ -69,3 +69,14 @@ pub const H1_ORDER_MIN: f64 = 0.9;
 /// cond(K) by about 1e5, so about 1e-16 × 1e7 × 100 K = 1e-7 K. 1e-4 K is twice the jump; a joint that
 /// conducted nothing, or a pair coupled to the wrong node, is off by tens of kelvin.
 pub const JOINT_BONDED_K: f64 = 1e-4;
+
+/// Relative difference allowed between the apparent compression modulus of a Tet10 solid disc held between
+/// rigid plates and Gent and Lindley's `E_a' = 1 / (1 / (E (1 + 2 S²)) + 1 / K)` (`tests/bond.rs`, row
+/// `interface-layers`), at S = 2 and ν = 0.499. Set before the first run, from three parts: the formula's own
+/// approximation, whose `1 +` (the unconstrained part, 1/9 of E_a at S = 2) is the term it does not derive (the
+/// `2 S²` is the thin-layer pressure solution), so of order 10 %; the form of the compressibility correction
+/// (`1 / K` here; a `4 / (3K)` form would move E_a' by 1.6 % at this ν); and the discretisation, mild Tet10
+/// locking at K / E = 167, which the test reports at two sizes. 0.10 holds the first and leaves the others to
+/// the refinement; a stiffness missing the shape factor (E alone) is off by 88 %, one without the
+/// compressibility correction by 5 %, which this does not resolve.
+pub const BOND_SOLID_REL: f64 = 0.10;

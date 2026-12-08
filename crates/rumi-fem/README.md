@@ -148,6 +148,17 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
     Tet10 mesh too: conduction solves the corners, ADR-0024). `reaction` keeps its meaning (a joint is inside
     the body). With no joints they are `solve_conduction_loaded` and `solve_conduction_general` to the bit.
     `joint_heat_flow(mesh, joint, temperature)` is `∫ h (T_a − T_b) dA` (W, a to b).
+  - `Bond { pairs, layer: BondLayer { k_n, k_s, thickness, alpha } }` (`k_n`, `k_s` in `StiffnessPerArea`, Pa/m)
+    with `solve_elastic_bonded(mesh, material, loads, extra, bonds, fixed)` and `reactions_bonded`, and the general
+    material's `solve_elastic_general_bonded` and `reactions_general_bonded`: the energy
+    `½ ∫ [k_n (δ_n − α t ΔT)² + k_s |δ_t|²] dA`, `δ = u_b − u_a`, n from a to b, ΔT the mean of the two sides'
+    interpolated temperatures against `t_ref`; Tri3 on a Tet4 mesh, the (curved) Tri6 on a Tet10 mesh, by the
+    pressure load's 6-point degree-4 rule. With no bonds they are the solves and reactions without, to the bit.
+    `element_stress` and the nodal stresses are the tets' alone.
+  - `BondLayer::disc(e, Compressibility, radius, thickness, alpha)`: a bonded disc's `k_n = E_a' / t` and
+    `k_s = G / t`, with `apparent_modulus(e, Compressibility, radius, thickness)` Gent and Lindley's
+    `E_a = E (1 + 2 S²)`, `S = a / (2 t)`, `1 / E_a' = 1 / E_a + 1 / K` (`Compressibility::Bulk(K)` or
+    `Poisson(ν)`).
 
 ## Test
 `cargo test -p rumi-fem`. The tests need `gmsh` on `PATH` (`tools/oracle-gmsh/README.md`); they fail, never
@@ -210,3 +221,9 @@ property; an isotropic tensor is the isotropic solve to round-off.
 lines of slope q/k with q = ΔT / (L₁/k₁ + 1/h + L₂/k₂), the jump q/h at every pair, and the end and joint flows
 q A, Tet4 and Tet10 (`TEMPERATURE_K`, `HEAT_FLOW_REL`); with h = 1e8 W/(m²·K) the split wall is the bonded one
 within `JOINT_BONDED_K`.
+`tests/bond.rs` (row `interface-layers`, R14's bonded layer): two stiff blocks (ν = 0, no expansion) of a split Kuhn
+box joined by a bond, Tet4 and Tet10: pulled by σ they open σ / k_n, sheared by τ (pure shear) they slide τ / k_s,
+heated by ΔT they separate α t ΔT with no stress and no reaction, every node to round-off; no bond is the elastic
+solve to the bit; the Gent and Lindley helper against hand values; and the solid disc of `fixtures/bond/` (Tet10,
+ν = 0.499, S = 2) between rigid plates against the formula within `BOND_SOLID_REL` at 0.8 mm (ratio 1.023; the
+fixture's README has the refinement).

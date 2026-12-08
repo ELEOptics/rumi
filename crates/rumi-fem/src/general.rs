@@ -13,6 +13,7 @@ use rumi_mesh::{Axis, VolumeMesh};
 
 use crate::Error;
 use crate::elastic::{self, ElementSystem, ExtraLoads, Loads, b, nodes_m};
+use crate::interface::{Bond, bond_systems};
 use crate::material::{GeneralMaterial, Prepared};
 use crate::tet4::{self, Xyz};
 use crate::tet10;
@@ -152,6 +153,50 @@ pub fn reactions_general(
     elastic::residual(mesh, material.len(), loads, extra, u, |xyz, e| {
         element_system(mesh, xyz, e, &prepared[of_tet[e]], loads, extra.body(e))
     })
+}
+
+/// [`solve_elastic_general`] with bonds, as [`crate::solve_elastic_bonded`] adds them (ADR-0067); with
+/// no bonds it is [`solve_elastic_general`], to the bit.
+pub fn solve_elastic_general_bonded(
+    mesh: &VolumeMesh,
+    material: &[&GeneralMaterial],
+    loads: &Loads<'_>,
+    extra: &ExtraLoads<'_>,
+    bonds: &[Bond<'_>],
+    fixed: &[(usize, Axis, Length)],
+) -> Result<Vec<[Length; 3]>, Error> {
+    let (prepared, of_tet) = prepare(mesh, material, loads)?;
+    elastic::solve_system_layered(
+        mesh,
+        loads,
+        extra,
+        fixed,
+        |xyz| bond_systems(mesh, xyz, bonds, loads.temperature, loads.t_ref),
+        |xyz, e| element_system(mesh, xyz, e, &prepared[of_tet[e]], loads, extra.body(e)),
+    )
+}
+
+/// [`reactions_general`] for a `u` that [`solve_elastic_general_bonded`] solved with `bonds`; with no
+/// bonds it is [`reactions_general`], to the bit.
+pub fn reactions_general_bonded(
+    mesh: &VolumeMesh,
+    material: &[&GeneralMaterial],
+    loads: &Loads<'_>,
+    extra: &ExtraLoads<'_>,
+    bonds: &[Bond<'_>],
+    u: &[[Length; 3]],
+) -> Result<Vec<[Force; 3]>, Error> {
+    extra.check(mesh)?;
+    let (prepared, of_tet) = prepare(mesh, material, loads)?;
+    elastic::residual_layered(
+        mesh,
+        material.len(),
+        loads,
+        extra,
+        u,
+        |xyz| bond_systems(mesh, xyz, bonds, loads.temperature, loads.t_ref),
+        |xyz, e| element_system(mesh, xyz, e, &prepared[of_tet[e]], loads, extra.body(e)),
+    )
 }
 
 /// The stress `C' (B u − ε_th)` of material `m` for the gradients `g` of `nodes`' shape functions at a
