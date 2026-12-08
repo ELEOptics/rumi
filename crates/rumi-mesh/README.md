@@ -61,6 +61,16 @@ IO and the mesh checkers are E4-02.
   given fields at those nodes. `FullExport`, `FullFace`, `RegionField` and `SupportReaction` are its wire types;
   `schema/export-fields.schema.json` is `schema_for!(FullExport)`, committed. `FieldExport` reads every file it
   writes (`version` stays 1). Panics as `write_export` does, and when `stress` lacks a region or a node.
+- `split_interface(mesh, a, b) -> Result<(VolumeMesh, Interface), Error>` (roadmap row `interface-layers`,
+  ADR-0067): the mesh with region `b`'s own copy of every node of the conformal interface between regions `a` and
+  `b` (corners and, on a Tet10 mesh, the interface triangles' mid-edge nodes), appended after the existing nodes in
+  ascending order of the node each copies; `b`'s tets, and the boundary triangles (with their `boundary_mids`) that
+  `b`'s tets own, use the copies; every other id, tet order, region and tag is unchanged. `Interface` holds the
+  node-matched pairs: `a_side[i]` wound counter-clockwise seen from b (right-hand normal from a to b),
+  `b_side[i]` its copies node for node, `a_mids`, `b_mids` (Tet10, edges 0-1, 1-2, 2-0; empty on Tet4) and
+  `copied` (copy `first + i` copies `copied[i]`, `Interface::first`). `Error::Interface` for an unknown region,
+  `a == b`, regions that share no triangle, or a third region's tet on an interface node. The split mesh has
+  coincident nodes, so it passes the checkers region by region, not whole.
 
 ## Test
 `cargo test -p rumi-mesh`. `reads_one_tet10_msh41` hand-writes a Tet10, Tri6 and line `.msh` to the Gmsh manual's node ordering; `face_nodes_with_and_without_mids` checks the node sets. The other tests hand-write a one-tet `.msh` and a two-volume one to the Gmsh manual's MSH 4.1 section;
@@ -71,3 +81,6 @@ changing the type, regenerate the schema with `serde_json::to_string_pretty(&sch
 `tests/export_fields.rs` (roadmap row `export-fields`, R13) writes generated meshes and fields at every detail,
 reads each file back with both readers and compares every value exactly, and reads the exports recorded in
 `fixtures/mirror/export/` with both; `committed_fields_schema_matches_type` holds the second schema to `FullExport`.
+`src/interface.rs`'s unit tests (row `interface-layers`): a two-layer Kuhn box, Tet4 and Tet10, splits with exactly the
+interface's nodes added, coincident pairs wound from a to b, positive tets, a skin of the tags plus both sides, the
+rim tag on both sides, and merges back to the original; each refusal names its cause.
