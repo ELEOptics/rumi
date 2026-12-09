@@ -566,9 +566,10 @@ pub(crate) struct MeshRequest {
     /// Parts built from parameters instead of a STEP (`mesher: inhouse` only; spec E4-18): each part's `name` is its region and the prefix of its faces `<name>:<face>`; a disc's front and a capped disc's caps take the caller's `front_tag` and `back_tag`. Give this or `step_path`, not both.
     #[serde(default)]
     parts: Option<Vec<PartDto>>,
-    /// The target edge length, in mm (> 0): Gmsh's `Mesh.MeshSizeMax`; in-house, curves cut into pieces of at most
-    /// it, surface triangles refined to 1.5 equilateral triangles' area on it, and the interior until no tet outside the
-    /// frozen driver's exception has an edge over sqrt 2 times it (ADR-0071).
+    /// The target edge length, in mm (> 0), not a bound on every edge: Gmsh's `Mesh.MeshSizeMax`; in-house, curves cut
+    /// into pieces of at most it, surface triangles refined to 1.5 equilateral triangles' area on it, and the interior
+    /// refined towards an edge of at most sqrt 2 times it before the improvement pass, which can lengthen some edges;
+    /// most edges end within it over sqrt 2 to sqrt 2 times it (ADR-0071).
     size_mm: f64,
     /// `linear` (Tet4, default) or `quadratic` (Tet10; `gmsh`, or `inhouse` with `parts` or a `step_path`, one or several parts or solids).
     #[serde(default)]

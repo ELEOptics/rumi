@@ -71,10 +71,15 @@ thousands of points go in (rule v2 inserted 0 to 149).
    the same tets in the same order, so the meshes do not change: the unsized runs above give the node and tet counts
    they gave before the change, and a debug-build check compares the kept index and flags with a scan at the end of
    every run. `refine` (the splitting driver) is unchanged. The sized slab's refinement fell from 442 s to 0.9 s.
-4. **`size_mm` is the target edge length**, documented as such for both meshers (`rumi-mcp` request schema,
-   `docs/agent-guide.md`): Gmsh's `Mesh.MeshSizeMax`; in-house, curves cut into pieces of at most `size_mm`, surface
-   triangles refined to an area of 1.5 equilateral triangles on it, and interior tets until none outside the driver's
-   exception has an edge over `sqrt 2 size_mm`.
+4. **`size_mm` is the target edge length, not a bound on every edge**, documented as such for both meshers (`rumi-mcp`
+   request schema, `docs/agent-guide.md`): Gmsh's `Mesh.MeshSizeMax`; in-house, curves cut into pieces of at most
+   `size_mm`, surface triangles refined to an area of 1.5 equilateral triangles on it, and the interior refined until no
+   tet outside the driver's exception has an edge over `sqrt 2 size_mm`. The driver's bound does not survive into the
+   delivered mesh: its exception (tets on longer surface edges, at acute input features, or whose circumcentre was
+   refused) keeps longer edges, and `improve`, which runs after it and is unchanged, can lengthen edges by its flips,
+   insertions and smoothing (3567 of the slab's 20986 final tets have an interior edge over sqrt 2 `h` and no surface
+   edge over it, the worst 2.12 `h`; review round 1). What is promised of the output is the band's share, held by the
+   test against Gmsh's.
 
 New tests, no changed one: `crates/rumi-mesh-tet/tests/frozen_sized.rs` (the driver's postconditions on the hex prism
 and the slab, a bound no edge reaches giving `refine_frozen`'s mesh bit for bit, `InvalidBound`) and
@@ -93,7 +98,8 @@ band, more edges at size than Gmsh's).
   than before only on paper: `improve` ignores it, and R6 holds over the whole mesh.
 - The node cap is unchanged (100 nodes per surface node). The interior's node count grows as the volume over `h^3` and
   the surface's as its area over `h^2`, so a thick solid meshed fine can now reach the cap where it did not: `NodeCap`,
-  reported as `invalid_mesh`; a larger `size_mm` or `mesher: gmsh` is the way round, as the guide already says.
+  reported as `invalid_mesh`; a larger `size_mm` or `mesher: gmsh` is the way round, which the guide's `invalid_mesh`
+  row now says (it said only "try a smaller `size_mm`").
 - Not measured: the triplet's barrel and lenses 2 and 3, the Cooke barrel, any `h` but those above, the debug profile.
 
 ## Alternatives

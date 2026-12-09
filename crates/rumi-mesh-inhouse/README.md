@@ -13,8 +13,9 @@ One or several solids per model. Several solids become one bonded mesh (below).
 - `Spec { max_edge, import_tolerance }`: what to mesh.
 - `mesh_solids(&StepModel, &Spec) -> Result<VolumeMesh, rumi_core::Error>`: meshes the solids: the sized surface
   (`max_edge` h, `min_angle` 20 degrees), `recover`, `refine_frozen_sized` at sqrt 2 h (`INTERIOR_SIZE_BAND`: no
-  tet outside its exception with a longer edge, so the interior is at size too, ADR-0071), `improve`, then every
-  `Check::ALL`. The region
+  tet outside the driver's exception with a longer edge), `improve` (whose flips, insertions and smoothing can lengthen
+  some edges again: the slab of `fixtures/heat_load` at 0.1 mm ends with interior edges to 2.12 h, median 1.00 h, 90%
+  of all edges within h / sqrt 2 to sqrt 2 h; ADR-0071), then every `Check::ALL`. The region
   is the product name, face tags of one solid are `brep:<i>` (several: below). Before the checks it
   compares the boundary with the surface: the mesh's first nodes must be `recover`'s, bit for bit (they may differ
   from the surface's by up to `PLANAR_SNAP`, which `recover` snaps by design), and each tag's triangles must be the

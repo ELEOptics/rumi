@@ -104,7 +104,7 @@ fn main() {
         args.first(),
         args.get(1).and_then(|s| s.parse::<f64>().ok()),
     ) else {
-        eprintln!("usage: solids <file.step> <h mm> [--only <product>] [--sized]");
+        eprintln!("usage: solids <file.step> <h mm> [--only <product>] [--sized | --band]");
         std::process::exit(2);
     };
     let only = args
