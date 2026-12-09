@@ -19,10 +19,10 @@
 //! (`PRETENSION_BAR`, set by `pretension.cmd`), duplicates the nodes of the cut plane z = 50, joins the pairs by rows with
 //! the gap dof `g`, solves with the prototype and with CalculiX (`*EQUATION`, `g` a reference node; and
 //! `*PRE-TENSION SECTION`), and prints O3's table. oracle: closed-form axial stress `F/A` and `g = -F L / (E A)`;
-//! reference CalculiX 2.23. Without `PRETENSION_BAR` (`run.sh mpc`) it prints a skip line and passes.
+//! reference CalculiX 2.23. It fails without `PRETENSION_BAR`, as `tie_table` does without `TIE_BLOCKS`.
 //!
-//! Run through the scratch copy that `mpc.patch` is applied to: `run.sh mpc` (the hand checks; `tie_table` needs
-//! `TIE_BLOCKS` and fails without it) and `run.sh tie` (`tie_table`).
+//! Run through the scratch copy that `mpc.patch` is applied to: `run.sh mpc` (the hand checks; it skips `tie_table`
+//! and `pretension_table`, which need `TIE_BLOCKS` and `PRETENSION_BAR`) and `run.sh tie` (`tie_table`).
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -1041,10 +1041,7 @@ fn stop_flag(name: &str, got: f64, want: f64, residual: f64) {
 
 #[test]
 fn pretension_table() {
-    let Ok(_) = std::env::var("PRETENSION_BAR") else {
-        println!("pretension_table: skipped, PRETENSION_BAR is unset (run.sh pretension sets it)");
-        return;
-    };
+    std::env::var("PRETENSION_BAR").expect("PRETENSION_BAR: run.sh pretension sets it");
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("pretension_table");
     let _ = std::fs::remove_dir_all(&root);
     println!(
