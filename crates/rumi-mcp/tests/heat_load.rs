@@ -11,6 +11,11 @@
 //! out through the held face is the face power plus the Tet4 consistent load of `q` at the nodes, the steady
 //! energy balance; and that load differs from the grid total by at most the Tet4 interpolation error of a field
 //! whose second derivatives the document bounds (`Grid::tet_bound`, summed over the tets).
+//! oracle: closed-form the exact integral of `q` over the mesh, each tet cut at the grid planes into pieces inside one
+//! cell, where `q` is a cubic (trilinear), each piece integrated by the 5-point rule exact for cubics on a tet
+//! (weights -4/5 at the centroid and 9/20 at the four points with barycentrics (1/2, 1/6, 1/6, 1/6); Zienkiewicz and
+//! Taylor, "The Finite Element Method", vol. 1, table of tetrahedron rules): the document's grid total to round-off,
+//! and the Tet4 load within the summed bound of that exact integral
 
 mod tolerances;
 
@@ -256,6 +261,111 @@ impl Grid {
     }
 }
 
+/// `t` cut by the plane where axis `c` is `at` into tets on either side (with `t` itself when the plane misses its
+/// inside): a lone vertex gives a tet and a prism, two against two give two prisms, a vertex on the plane gives a tet
+/// and a pyramid, two on it give two tets. Each prism is three tets, each pyramid two. Each piece's corners are `t`'s
+/// corners and points on its edges, with axis `c` set to `at` exactly.
+fn cut(t: [[f64; 3]; 4], c: usize, at: f64) -> Vec<[[f64; 3]; 4]> {
+    let s = t.map(|p| p[c] - at);
+    let (below, above): (Vec<usize>, Vec<usize>) = {
+        let b = (0..4).filter(|&i| s[i] < 0.0).collect();
+        let a = (0..4).filter(|&i| s[i] > 0.0).collect();
+        (b, a)
+    };
+    if below.is_empty() || above.is_empty() {
+        return vec![t];
+    }
+    let on: Vec<usize> = (0..4).filter(|&i| s[i] == 0.0).collect();
+    let x = |i: usize, j: usize| -> [f64; 3] {
+        let f = s[i] / (s[i] - s[j]);
+        let mut p: [f64; 3] = std::array::from_fn(|k| t[i][k] + f * (t[j][k] - t[i][k]));
+        p[c] = at;
+        p
+    };
+    // A prism with triangles `a` and `b`, `a[i]` joined to `b[i]`.
+    let prism = |a: [[f64; 3]; 3], b: [[f64; 3]; 3]| {
+        vec![
+            [a[0], a[1], a[2], b[2]],
+            [a[0], a[1], b[1], b[2]],
+            [a[0], b[0], b[1], b[2]],
+        ]
+    };
+    match (below.len(), above.len(), on.len()) {
+        (1, 3, 0) | (3, 1, 0) => {
+            let (lone, rest) = if below.len() == 1 {
+                (below[0], &above)
+            } else {
+                (above[0], &below)
+            };
+            let cuts = [0, 1, 2].map(|k| x(lone, rest[k]));
+            let mut pieces = vec![[t[lone], cuts[0], cuts[1], cuts[2]]];
+            pieces.extend(prism(cuts, [0, 1, 2].map(|k| t[rest[k]])));
+            pieces
+        }
+        (2, 2, 0) => {
+            let ([b0, b1], [a0, a1]) = ([below[0], below[1]], [above[0], above[1]]);
+            let (p00, p01, p10, p11) = (x(b0, a0), x(b0, a1), x(b1, a0), x(b1, a1));
+            let mut pieces = prism([t[b0], p00, p01], [t[b1], p10, p11]);
+            pieces.extend(prism([t[a0], p00, p10], [t[a1], p01, p11]));
+            pieces
+        }
+        (1, 2, 1) | (2, 1, 1) => {
+            let z = t[on[0]];
+            let (lone, pair) = if below.len() == 1 {
+                (below[0], &above)
+            } else {
+                (above[0], &below)
+            };
+            let (p0, p1) = (x(lone, pair[0]), x(lone, pair[1]));
+            let (a0, a1) = (t[pair[0]], t[pair[1]]);
+            vec![[t[lone], z, p0, p1], [z, p0, a0, a1], [z, p0, a1, p1]]
+        }
+        (1, 1, 2) => {
+            let p = x(below[0], above[0]);
+            let (z0, z1) = (t[on[0]], t[on[1]]);
+            vec![[t[below[0]], z0, z1, p], [t[above[0]], z0, z1, p]]
+        }
+        _ => unreachable!("four corners, at least one either side"),
+    }
+}
+
+fn tet_volume([a, b, c, d]: [[f64; 3]; 4]) -> f64 {
+    let sub = |p: [f64; 3], q: [f64; 3]| [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+    let (u, v, w) = (sub(b, a), sub(c, a), sub(d, a));
+    let det = u[0] * (v[1] * w[2] - v[2] * w[1]) - u[1] * (v[0] * w[2] - v[2] * w[0])
+        + u[2] * (v[0] * w[1] - v[1] * w[0]);
+    det.abs() / 6.0
+}
+
+impl Grid {
+    /// The exact integral of `q` over the tet `t` (mm), in W: `t` cut at every inner grid plane into pieces each
+    /// inside one cell, each piece by the 5-point rule exact for cubics (the oracle above).
+    fn exact_on(&self, t: [[f64; 3]; 4]) -> f64 {
+        let mut pieces = vec![t];
+        for c in 0..3 {
+            for p in 1..self.counts[c] - 1 {
+                let at = self.origin[c] + p as f64 * self.spacing[c];
+                pieces = pieces.into_iter().flat_map(|t| cut(t, c, at)).collect();
+            }
+        }
+        pieces
+            .into_iter()
+            .map(|t| {
+                let point = |w: [f64; 4]| -> [f64; 3] {
+                    std::array::from_fn(|k| (0..4).map(|i| w[i] * t[i][k]).sum())
+                };
+                let mut sum = -0.8 * self.sample(point([0.25; 4]));
+                for i in 0..4 {
+                    let mut w = [1.0 / 6.0; 4];
+                    w[i] = 0.5;
+                    sum += 0.45 * self.sample(point(w));
+                }
+                tet_volume(t) * sum
+            })
+            .sum()
+    }
+}
+
 /// Given the document's `power` and `heat_source` copied unchanged into a `thermal_steady` request on the slab it
 /// was written for; when `call` runs it; then every node is inside the grid, the lit face takes the document's
 /// face power, and the heat out through the held face is the face power plus the consistent load of `q` at the
@@ -319,7 +429,9 @@ fn the_documents_heat_load_runs_as_it_stands_and_balances() {
     let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     let q: Vec<f64> = xyz.iter().map(|&p| grid.sample(p)).collect();
     let (mut load, mut volume, mut bound, mut h) = (0.0, 0.0, 0.0, 0.0_f64);
+    let mut exact = 0.0;
     for tet in &mesh.tets {
+        exact += grid.exact_on(tet.map(|n| xyz[n]));
         let corners = tet.map(|n| xyz[n]);
         let [a, b, c, d] = corners;
         let (u, v, w) = (sub(b, a), sub(c, a), sub(d, a));
@@ -368,6 +480,25 @@ fn the_documents_heat_load_runs_as_it_stands_and_balances() {
     assert!(
         gap.abs() <= bound,
         "the load {load} W is {gap:e} W from the document's {grid_w} W, past the bound {bound:e} W"
+    );
+
+    // The exact integral of `q` over the mesh is the document's grid total to round-off (the mesh fills the grid's
+    // box, and the field rumi reads is the document's), and the Tet4 load is within the interpolation bound of it.
+    let tet4_bound = bound - (box_volume - volume).abs() * q_max;
+    println!(
+        "exact integral of q over the mesh {exact:.15} W (document {grid_w:.15} W, {:.3e} relative); load - exact \
+         {:.3e} W, bound {tet4_bound:.3e} W",
+        (exact - grid_w) / grid_w,
+        load - exact
+    );
+    assert!(
+        (exact - grid_w).abs() <= tolerances::EXACT_INTEGRAL_REL * grid_w,
+        "q integrates exactly to {exact} W over the mesh, the document's grid total is {grid_w} W"
+    );
+    assert!(
+        (load - exact).abs() <= tet4_bound,
+        "the load {load} W is {:e} W from the exact {exact} W, past the bound {tet4_bound:e} W",
+        load - exact
     );
 }
 

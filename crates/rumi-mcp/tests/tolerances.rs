@@ -33,3 +33,10 @@ pub const HEAT_FLOW_REL: f64 = 1e-6;
 /// clear of that and far below any real discrepancy: a value dropped or a cell volume wrong moves the sum by 1e-2 or
 /// more of the total.
 pub const DOCUMENT_SUM_REL: f64 = 1e-12;
+
+/// Relative error of the exact integral of a heat-load document's trilinear `q` over a mesh of the grid's box against
+/// the document's grid total (`tests/heat_load.rs`). Each tet is cut at the grid planes into pieces inside one cell,
+/// each integrated by a rule exact for the cell's cubic, so the sum is the grid total up to round-off: about 1e-16 per
+/// piece over some 1e5 pieces, about 1e-11 at worst, and the mesh's boundary nodes on the box's planes to round-off.
+/// 1e-9 sits clear of that and far below a real fault: one 0.1 mm tet missing from the 2 mm³ slab moves it by 5e-5.
+pub const EXACT_INTEGRAL_REL: f64 = 1e-9;
