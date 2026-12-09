@@ -6,8 +6,9 @@
 //!
 //! A record, not a gate: each check prints its error. The assertion bound `PROBE_REL` is the probe's own
 //! (relative, dimensionless): the hand solutions are rational numbers in the stiffnesses, and the
-//! elimination plus a sparse Cholesky of at most 3 unknowns is exact to a few ulp, so 1e-12 leaves two
-//! orders of margin and still fails on any wrong row, sign or missing term.
+//! elimination plus a sparse Cholesky of at most a few tens of unknowns (3 in the spring checks, 12 on the
+//! Tet4 cube, 69 on the Tet10 cube) is exact to a few ulp, so 1e-12 leaves two orders of
+//! margin and still fails on any wrong row, sign or missing term.
 //!
 //! `tie_table` (plan #3052, O2; `run.sh tie`) is a record too: it meshes the two blocks of `blocks.py`, builds the
 //! node-to-face rows, solves (a), (b), (c) with the prototype and with CalculiX (`*EQUATION` on the same rows,
