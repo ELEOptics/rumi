@@ -2,8 +2,13 @@
 //! line per solid.
 //!
 //! ```text
-//! cargo run --release -p rumi-mesh-inhouse --example solids -- fixtures/step/triplet.step 1.0 [--only "Lens 1"]
+//! cargo run --release -p rumi-mesh-inhouse --example solids -- fixtures/step/triplet.step 1.0 [--only "Lens 1"] [--sized | --band]
 //! ```
+//!
+//! `--sized` runs `refine_frozen_sized` with a size bound of `h`, `--band` with sqrt 2 `h` (what `mesh_solids` passes,
+//! ADR-0071); neither runs `refine_frozen`, rule v2's. Each solid first prints the seconds `recover` and the driver took,
+//! and the interior edges' (edges of no boundary triangle) maximum, p95 and median over `h` with the longest surface
+//! edge's.
 //!
 //! Each line: `<product>: Ok, nodes N, tets M, exception E of T, min dihedral D (outside the exception D', annuli A),
 //! under 15 deg U, boundary B, annulus min angle G, size share S, wall W s` (an error prints `<product>: <error>`).
@@ -27,7 +32,7 @@ use rumi_core::units::{Angle, Length, Point3};
 use rumi_mesh::SurfaceMesh;
 use rumi_mesh_inhouse::interface::overlay;
 use rumi_mesh_surf::{Params, Sizing};
-use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, improve, recover, refine_frozen};
+use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, improve, recover, refine_frozen, refine_frozen_sized};
 use rumi_validate::{BrepChecks, Check, Validate};
 
 type V3 = [f64; 3];
@@ -99,13 +104,20 @@ fn main() {
         args.first(),
         args.get(1).and_then(|s| s.parse::<f64>().ok()),
     ) else {
-        eprintln!("usage: solids <file.step> <h mm> [--only <product>]");
+        eprintln!("usage: solids <file.step> <h mm> [--only <product>] [--sized]");
         std::process::exit(2);
     };
     let only = args
         .iter()
         .position(|a| a == "--only")
         .and_then(|i| args.get(i + 1));
+    let sized = args.iter().any(|a| a == "--sized" || a == "--band");
+    // `--band`: the size bound is sqrt(2) h, the top of the unit-mesh band.
+    let bound = if args.iter().any(|a| a == "--band") {
+        Length::new(h * std::f64::consts::SQRT_2)
+    } else {
+        Length::new(h)
+    };
     let stem = Path::new(path)
         .file_stem()
         .and_then(|s| s.to_str())
@@ -183,8 +195,16 @@ fn main() {
         let max_nodes = surface.nodes.len().saturating_mul(100);
         let run = || -> Result<(rumi_mesh_tet::Frozen, rumi_mesh_tet::Improved), String> {
             let r = recover(surface, &[]).map_err(|e| format!("recover: {e}"))?;
-            let f = refine_frozen(&r, DEFAULT_RADIUS_EDGE, max_nodes)
-                .map_err(|e| format!("refine_frozen: {e}"))?;
+            let f = if sized {
+                refine_frozen_sized(&r, DEFAULT_RADIUS_EDGE, bound, max_nodes)
+            } else {
+                refine_frozen(&r, DEFAULT_RADIUS_EDGE, max_nodes)
+            }
+            .map_err(|e| format!("refine_frozen: {e}"))?;
+            println!(
+                "{name}: recover and refine_frozen {:.1} s",
+                start.elapsed().as_secs_f64()
+            );
             let i = improve(&f.refined, max_nodes).map_err(|e| format!("improve: {e}"))?;
             Ok((f, i))
         };
@@ -237,6 +257,42 @@ fn main() {
                 }
             }
         }
+        let on_surface: BTreeSet<[usize; 2]> = mesh
+            .boundary
+            .values()
+            .flatten()
+            .flat_map(|t| [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]])
+            .map(|[a, b]| [a.min(b), a.max(b)])
+            .collect();
+        let mut inner: Vec<f64> = Vec::new();
+        let mut seen: BTreeSet<[usize; 2]> = BTreeSet::new();
+        for t in &mesh.tets {
+            for a in 0..4 {
+                for b in a + 1..4 {
+                    let e = [t[a].min(t[b]), t[a].max(t[b])];
+                    if !on_surface.contains(&e) && seen.insert(e) {
+                        inner.push(norm(sub(v(mesh.nodes[e[0]]), v(mesh.nodes[e[1]]))) / h);
+                    }
+                }
+            }
+        }
+        inner.sort_by(f64::total_cmp);
+        let outer = on_surface
+            .iter()
+            .map(|e| norm(sub(v(mesh.nodes[e[0]]), v(mesh.nodes[e[1]]))) / h)
+            .fold(0.0, f64::max);
+        let pick = |q: f64| {
+            inner
+                .get(((inner.len() as f64 - 1.0) * q) as usize)
+                .copied()
+                .unwrap_or(f64::NAN)
+        };
+        println!(
+            "{name}: edges over h: interior max {:.2}, p95 {:.2}, median {:.2}; surface max {outer:.2}",
+            pick(1.0),
+            pick(0.95),
+            pick(0.5)
+        );
         let state = if ok { "Ok" } else { "Ok but fails a check" };
         println!(
             "{name}: {state}, nodes {}, tets {}, exception {} of {}, min dihedral {all:.1} (outside the exception {outside:.1}, annuli {}), under 15 deg {under15}, boundary {}, annulus min angle {}, size share {:.2}, wall {wall:.1} s",

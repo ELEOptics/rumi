@@ -1,5 +1,5 @@
 //! STEP to a Tet4 `VolumeMesh` with the in-house mesher (plan 2470). `mesh_solids` runs the
-//! sized surface, `recover`, `refine_frozen` and `improve`; `mesh_step` reads the file and writes the run.
+//! sized surface, `recover`, `refine_frozen_sized` and `improve`; `mesh_step` reads the file and writes the run.
 
 pub mod faces;
 pub mod interface;
@@ -22,7 +22,7 @@ use rumi_core::{Error, Length};
 use rumi_jobs::Run;
 use rumi_mesh::{SurfaceMesh, VolumeMesh};
 use rumi_mesh_surf::{Params, Sizing};
-use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, TetError, improve, recover, refine_frozen};
+use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, TetError, improve, recover, refine_frozen_sized};
 use rumi_parts::{CapFace, Frame, Part, PartSpec, Profile};
 use rumi_step::StepModel;
 use rumi_validate::{BrepChecks, Check, Validate};
@@ -40,6 +40,11 @@ pub struct Spec {
 
 /// The smallest triangle angle the surface mesh aims for, in degrees (spec E4-09).
 const SURFACE_MIN_ANGLE_DEG: f64 = 20.0;
+/// The frozen driver's size bound over `h` (ADR-0071): an interior tet is split while it has an edge longer than
+/// sqrt 2 times `h`, the top of the band `h / sqrt 2` to `sqrt 2 h` in which doc 14 counts an edge at size (its size
+/// share). A bound of `h` itself overshoots: on the slab of `fixtures/heat_load` at 0.1 mm it left the median interior
+/// edge at 0.71 `h` with 4.3 times Gmsh's nodes, where sqrt 2 `h` gives a median of 1.00 `h` and 1.8 times (ADR-0071).
+const INTERIOR_SIZE_BAND: f64 = std::f64::consts::SQRT_2;
 /// The node cap of the volume steps, per surface node (count): far above what the measured solids need (about
 /// 1.3 times Gmsh's count), so only a runaway reaches it.
 const NODES_PER_SURFACE_NODE: usize = 100;
@@ -201,16 +206,20 @@ fn check_boundary_strict(
     Ok(())
 }
 
-/// One solid's volume mesh on `surface`: `recover`, `refine_frozen`, `improve`, then the boundary check, the tags in
-/// `strict` held to the surface's exact triangles. The region is `product`.
+/// One solid's volume mesh on `surface`, sized at `max_edge`: `recover`, `refine_frozen_sized` (no tet outside its
+/// exception with an edge over [`INTERIOR_SIZE_BAND`] times `max_edge`, ADR-0071), `improve`, then the boundary check,
+/// the tags in `strict` held to the surface's exact triangles. The region is `product`.
 fn volume_of(
     surface: &SurfaceMesh,
     strict: &BTreeSet<String>,
     product: &str,
+    max_edge: Length,
 ) -> Result<VolumeMesh, Error> {
     let max_nodes = surface.nodes.len().saturating_mul(NODES_PER_SURFACE_NODE);
     let recovered = recover(surface, &[]).map_err(tet_error)?;
-    let frozen = refine_frozen(&recovered, DEFAULT_RADIUS_EDGE, max_nodes).map_err(tet_error)?;
+    let bound = Length::new(max_edge.value() * INTERIOR_SIZE_BAND);
+    let frozen = refine_frozen_sized(&recovered, DEFAULT_RADIUS_EDGE, bound, max_nodes)
+        .map_err(tet_error)?;
     let improved = improve(&frozen.refined, max_nodes).map_err(tet_error)?;
     let mut mesh = improved.refined.mesh;
     mesh.regions = vec![product.to_string(); mesh.tets.len()];
@@ -274,7 +283,7 @@ fn mesh_assembly(solids: &[(&Brep, &str)], max_edge: Length) -> Result<VolumeMes
         .iter()
         .zip(&strict)
         .zip(solids)
-        .map(|((surface, strict), (_, product))| volume_of(surface, strict, product))
+        .map(|((surface, strict), (_, product))| volume_of(surface, strict, product, max_edge))
         .collect::<Result<Vec<_>, _>>()?;
 
     // Merge by the overlay's node ids: the corners of a shared triangle pair up (the second is reversed).
@@ -335,7 +344,7 @@ fn mesh_assembly(solids: &[(&Brep, &str)], max_edge: Length) -> Result<VolumeMes
 }
 
 /// Meshes the solids of `model` into a `VolumeMesh`: the sized surface (`spec.max_edge`, minimum angle 20 degrees),
-/// `recover`, `refine_frozen`, `improve`, then every `rumi-validate` check. The region is the solid's product name;
+/// `recover`, `refine_frozen_sized` (the interior sized too, ADR-0071), `improve`, then every `rumi-validate` check. The region is the solid's product name;
 /// face tags of one solid are the surface mesh's (`brep:<i>`, ADR-0032). Several solids run the overlay first, mesh
 /// each on its overlaid surface, merge the nodes through the overlay's shared ids and drop the shared triangles from
 /// the boundary; their tags are `brep:<k>:<i>`, solid `k` and face `i`, and a wholly bonded face has none (ADR-0054).
@@ -420,7 +429,7 @@ fn mesh_named(solids: &[(&Brep, &str)], max_edge: Length) -> Result<VolumeMesh, 
         }),
         [(brep, product)] => {
             let surface = sized_surface_of(brep, max_edge)?;
-            validated(volume_of(&surface, &BTreeSet::new(), product)?)
+            validated(volume_of(&surface, &BTreeSet::new(), product, max_edge)?)
         }
         _ => mesh_assembly(solids, max_edge),
     }
