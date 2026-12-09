@@ -787,6 +787,12 @@ fn tie_table() {
         );
         switch("(b) prototype", rel_l2_t(&b.proto, &exact_t), b.residual);
         println!(
+            "    (b) max |dT| K vs closed form: proto {:.3e}, EQUATION {:.3e}, TIE {:.3e}",
+            max_dt(&b.proto, &exact_t),
+            max_dt(&b.eq, &exact_t),
+            max_dt(&b.tie, &exact_t)
+        );
+        println!(
             "    (b) CalculiX vs closed form (relative L2 T): EQUATION {:.3e}, TIE {:.3e}",
             rel_l2_t(&b.eq, &exact_t),
             rel_l2_t(&b.tie, &exact_t)
