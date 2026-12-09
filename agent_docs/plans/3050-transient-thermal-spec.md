@@ -159,3 +159,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-08 CR #3067 (user, #3078): accept; fix item #3092 in M1
 - 2026-12-08 #3079 (user): accept
 - 2026-12-08 CR #3068 (user, #3079): accept, drop `time_s` from the structural `export.json`; fix item #3093 in M1
+- 2026-12-08 headless: review M1 round 2, 1 blocking (CR #3097: check (2) lost its large-k condition with #3092; an edit to the approved spec, Core: escalated to the user on #3098); carried CRs #3067 and #3068 resolved; nothing pulled in (row: Split, CR triage, commit order, wave dispatch).
