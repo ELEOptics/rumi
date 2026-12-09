@@ -135,8 +135,8 @@ New optional request field `time_s`: number. `rumi_structural::StaticInput` gain
   (AT amends it).
 - The structural run's inputs gain the key of the time (the `{}` text) beside its other inputs, and its upstream
   stays `[thermal]` (the whole transient run, hashed as one), so a different time is a different run id and the
-  same time a hit. Its `export.json` gains an additive optional key `time_s` (a number) beside ADR-0018's keys; a
-  version-1 reader ignores it, and a steady run's export has none. `upstream` stays `[thermal, mesh]`.
+  same time a hit. Its `export.json` stays exactly ADR-0018's version 1, with no `time_s`: a reader finds the time
+  in the run's inputs and manifest. `upstream` stays `[thermal, mesh]`.
 Ruled out: a time picked by nearest match (a wrong time with no error); reading the time series file
 (the structural run needs the full node list, which `nodal.json` has and a face's export lacks).
 
