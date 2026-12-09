@@ -1,6 +1,6 @@
 # E5-06 (#3055): Transient thermal, implicit Euler at a fixed dt, output times as steady results
 
-- Status: draft (plan #3050; the user approves it on #3055, ADR-0012)
+- Status: approved 2026-12-08 (plan #3050; by the user's `approve` on #3066, the escalation of #3055, ADR-0012)
 - Source: Hughes, *The Finite Element Method* (Dover reprint of 1987, 2000), ch. 8 (the generalized trapezoidal
   family, the backward-Euler member alpha = 1; first-order accuracy); Zienkiewicz, Taylor and Zhu, *The Finite
   Element Method: Its Basis and Fundamentals*, 7th ed., ch. 3 (the Galerkin conduction and Robin terms
