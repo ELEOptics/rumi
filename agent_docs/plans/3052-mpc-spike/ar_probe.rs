@@ -174,6 +174,32 @@ fn cube() -> VolumeMesh {
     }
 }
 
+/// The Tet4 `cube()` with its mid-edge nodes appended (VTK_QUADRATIC_TETRA edge order), shared between tets.
+fn cube10() -> VolumeMesh {
+    let mut mesh = cube();
+    let mut mids: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+    for tet in mesh.tets.clone() {
+        let mut row = [0usize; 6];
+        for (slot, (a, b)) in [(0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3)]
+            .into_iter()
+            .enumerate()
+        {
+            let key = (tet[a].min(tet[b]), tet[a].max(tet[b]));
+            row[slot] = *mids.entry(key).or_insert_with(|| {
+                let (p, q) = (mesh.nodes[key.0], mesh.nodes[key.1]);
+                mesh.nodes.push(Point3 {
+                    x: Length::new((p.x.value() + q.x.value()) / 2.0),
+                    y: Length::new((p.y.value() + q.y.value()) / 2.0),
+                    z: Length::new((p.z.value() + q.z.value()) / 2.0),
+                });
+                mesh.nodes.len() - 1
+            });
+        }
+        mesh.tet_mids.push(row);
+    }
+    mesh
+}
+
 fn max_abs_diff(a: &[f64], b: &[f64]) -> f64 {
     a.iter()
         .zip(b)
@@ -182,10 +208,16 @@ fn max_abs_diff(a: &[f64], b: &[f64]) -> f64 {
 }
 
 /// With no constraint row the prototype's solves are the merged ones: the cube hanging from its z = 0 face
-/// under a body force, and conducting between 300 K and 400 K.
+/// under a body force, and conducting between 300 K and 400 K; on the Tet4 cube and on the Tet10 cube (the
+/// quadratic branch of the prototype's elastic solve; its conduction solve is Tet4 only, `NotImplemented`).
 #[test]
 fn with_no_rows_the_prototype_is_the_merged_solve() {
-    let mesh = cube();
+    for (label, mesh) in [("Tet4", cube()), ("Tet10", cube10())] {
+        no_rows_check(label, &mesh);
+    }
+}
+
+fn no_rows_check(label: &str, mesh: &VolumeMesh) {
     let n = mesh.nodes.len();
     let mat = ElasticMaterial {
         e: Stress::new(200e9),
@@ -210,14 +242,17 @@ fn with_no_rows_the_prototype_is_the_merged_solve() {
         .flat_map(|node| [Axis::X, Axis::Y, Axis::Z].map(|a| (node, a, Length::new(0.0))))
         .collect();
     let merged =
-        solve_elastic_with(&mesh, &[mat; 6], &loads, &fixed, &Default::default()).expect("merged");
-    let proto = solve_elastic_mpc(&mesh, &[mat; 6], &loads, &fixed, &[], &[]).expect("mpc");
+        solve_elastic_with(mesh, &[mat; 6], &loads, &fixed, &Default::default()).expect("merged");
+    let proto = solve_elastic_mpc(mesh, &[mat; 6], &loads, &fixed, &[], &[]).expect("mpc");
     let flat = |u: &[[Length; 3]]| u.iter().flatten().map(|l| l.m()).collect::<Vec<_>>();
     let scale = flat(&merged).iter().fold(0.0_f64, |m, x| m.max(x.abs()));
     let err = max_abs_diff(&flat(&merged), &flat(&proto.u)) / scale;
-    println!("elastic, no rows: max |u_mpc - u_merged| / max |u| = {err:.3e}");
+    println!("{label} elastic, no rows: max |u_mpc - u_merged| / max |u| = {err:.3e}");
     assert!(err < PROBE_REL);
 
+    if !mesh.tet_mids.is_empty() {
+        return;
+    }
     let k = vec![Conductivity::new(50.0); 6];
     let source = vec![HeatGeneration::new(0.0); n];
     // z = 0 nodes (0..4) at 300 K, two of the four z = 1 nodes (5, 6) at 400 K; nodes 4 and 7 are free.
@@ -232,14 +267,14 @@ fn with_no_rows_the_prototype_is_the_merged_solve() {
     .into_iter()
     .map(|(i, t)| (i, Temperature::new(t)))
     .collect();
-    let merged_t = solve_conduction_with(&mesh, &k, &source, &fixed_t, &[]).expect("merged");
-    let proto_t = solve_conduction_mpc(&mesh, &k, &source, &fixed_t, &[], &[]).expect("mpc");
+    let merged_t = solve_conduction_with(mesh, &k, &source, &fixed_t, &[]).expect("merged");
+    let proto_t = solve_conduction_mpc(mesh, &k, &source, &fixed_t, &[], &[]).expect("mpc");
     let flat_t = |t: &[Temperature]| t.iter().map(|t| t.value()).collect::<Vec<_>>();
     let err_t = max_abs_diff(
         &flat_t(&merged_t.temperature),
         &flat_t(&proto_t.temperature),
     );
-    println!("conduction, no rows: max |T_mpc - T_merged| = {err_t:.3e} K");
+    println!("{label} conduction, no rows: max |T_mpc - T_merged| = {err_t:.3e} K");
     assert!(err_t < PROBE_REL * 400.0);
 }
 
