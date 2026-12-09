@@ -3,8 +3,10 @@
 //! reaches leaves it the unsized driver's mesh, and a bound that is not finite and positive is refused.
 //!
 //! oracle: property spec E4-09 as ADR-0071 amends it (`refine_frozen_sized`: boundary equals `received`, no tet outside
-//! the exception over either bound, `InvalidBound`); edge lengths and the radius-edge ratio (Crelle's formula) computed
-//! here, sharing no code with the driver
+//! the exception over either bound, `InvalidBound`); edge lengths and the circumradius computed here, sharing no code
+//! with the driver but in the same arithmetic as the spec's (the circumcentre `(|a|^2 b x c + |b|^2 c x a + |c|^2 a x b)
+//! / (2 a . (b x c))` from the tet's first node, and `r > bound * shortest`), so a tet at the bound compares as the
+//! driver compared it, to the bit (Crelle's formula, used before, can differ in the last bit)
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
@@ -57,26 +59,34 @@ fn longest_edge(nodes: &[Point3], t: &[usize; 4]) -> f64 {
     longest
 }
 
-/// The circumradius over the shortest edge of the tet `p`, by Crelle's formula.
-fn radius_edge(p: [Point3; 4]) -> f64 {
-    let q = p.map(|q| [q.x.value(), q.y.value(), q.z.value()]);
-    let d = |i: usize, j: usize| {
-        let v = [0, 1, 2].map(|k| q[i][k] - q[j][k]);
-        (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+/// The circumradius of the tet `p` and its shortest edge: the circumcentre `(|a|^2 b x c + |b|^2 c x a + |c|^2 a x b)
+/// / (2 a . (b x c))` with `a`, `b`, `c` the edges from `p[0]`, each sum taken left to right, as spec E4-09's driver
+/// takes it.
+fn radius_and_shortest(p: [Point3; 4]) -> (f64, f64) {
+    type V = [f64; 3];
+    let q: [V; 4] = p.map(|q| [q.x.value(), q.y.value(), q.z.value()]);
+    let sub = |a: V, b: V| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let dot = |a: V, b: V| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cross = |a: V, b: V| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
     };
-    let (a, b, c) = (d(0, 1) * d(2, 3), d(0, 2) * d(1, 3), d(0, 3) * d(1, 2));
-    let u = [0, 1, 2].map(|k| q[1][k] - q[0][k]);
-    let v = [0, 1, 2].map(|k| q[2][k] - q[0][k]);
-    let w = [0, 1, 2].map(|k| q[3][k] - q[0][k]);
-    let det = u[0] * (v[1] * w[2] - v[2] * w[1]) - u[1] * (v[0] * w[2] - v[2] * w[0])
-        + u[2] * (v[0] * w[1] - v[1] * w[0]);
-    let volume = det.abs() / 6.0;
-    let radius = ((a + b + c) * (a + b - c) * (a - b + c) * (-a + b + c)).sqrt() / (24.0 * volume);
+    let (a, b, c) = (sub(q[1], q[0]), sub(q[2], q[0]), sub(q[3], q[0]));
+    let det = dot(a, cross(b, c));
+    let (bc, ca, ab) = (cross(b, c), cross(c, a), cross(a, b));
+    let (la, lb, lc) = (dot(a, a), dot(b, b), dot(c, c));
+    let to: V = [0, 1, 2].map(|d| (la * bc[d] + lb * ca[d] + lc * ab[d]) / (2.0 * det));
     let shortest = [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)]
         .iter()
-        .map(|&(i, j)| d(i, j))
+        .map(|&(i, j)| {
+            let d = sub(q[i], q[j]);
+            dot(d, d).sqrt()
+        })
         .fold(f64::INFINITY, f64::min);
-    radius / shortest
+    (dot(to, to).sqrt(), shortest)
 }
 
 /// Each tag's triangles as a sorted set, each rotated to start at its smallest node (the winding is kept).
@@ -153,8 +163,12 @@ fn the_sized_frozen_driver_keeps_the_surface_and_bounds_every_edge_outside_its_e
         let exception: HashSet<usize> = sized.refined.exception.iter().copied().collect();
         for (i, t) in m.tets.iter().enumerate() {
             if !exception.contains(&i) {
-                let re = radius_edge(t.map(|v| m.nodes[v]));
-                assert!(re <= ratio, "{file}: tet {i} radius-edge {re}");
+                let (r, shortest) = radius_and_shortest(t.map(|v| m.nodes[v]));
+                assert!(
+                    r <= ratio * shortest,
+                    "{file}: tet {i} radius-edge {}",
+                    r / shortest
+                );
             }
         }
         let long = over(&free, bound);
