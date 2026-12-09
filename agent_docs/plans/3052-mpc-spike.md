@@ -190,6 +190,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-08 headless: review M1 round 2: 0 blocking, carried CRs [#3065], [#3080], [#3081], [#3083] resolved; backlog [#3090] into M1 (one comment in a file the milestone changed) (row: milestone acceptance within the plan).
 - 2026-12-08 headless: review M1 round 3: 0 blocking, nothing pulled in, carried CRs [#3065], [#3080], [#3081], [#3083] resolved; M1 ticked.
 - 2026-12-08 headless: M1 accepted: O1 and O2 have machine oracles (`closed-form`, `reference` CalculiX 2.23) and M1 exercised no `proposed` ADR (row: milestone acceptance within the plan).
+- 2026-12-08 #3091 (user): amend
 
 [#540]: https://github.com/ELEOptics/rumi/issues/540
 [#542]: https://github.com/ELEOptics/rumi/issues/542
