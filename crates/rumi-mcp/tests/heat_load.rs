@@ -337,11 +337,14 @@ fn the_documents_heat_load_runs_as_it_stands_and_balances() {
 
     // The steady energy balance: the held face gives out the face power and the load.
     let r = read(&dir.join("reactions.json"));
-    let lit = number(&r["opt:0"]);
-    assert!(
-        (lit - faces_w).abs() <= tolerances::HEAT_FLOW_REL * faces_w,
-        "opt:0 takes {lit} W, the document puts {faces_w} W on it: {r}"
-    );
+    for p in doc["power"].as_array().expect("power") {
+        let (face, want) = (p["face"].as_str().expect("face"), number(&p["p_w"]));
+        let got = number(&r[face]);
+        assert!(
+            (got - want).abs() <= tolerances::HEAT_FLOW_REL * want.abs(),
+            "{face} takes {got} W, the document puts {want} W on it: {r}"
+        );
+    }
     let out_w = -number(&r["back"]);
     let put_in = faces_w + load;
     assert!(
