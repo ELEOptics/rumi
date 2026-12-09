@@ -350,11 +350,28 @@ fn a_tagged_step_lens_promotes_to_tet10() {
     assert!((v10 - exact).abs() < (v4 - exact).abs());
 }
 
+/// The sizes, in mm, the lens-on-barrel test meshes at: 1.5 mm, then any `RUMI_STEP_SIZES` adds (comma-separated, as
+/// `rumi-mcp`'s `r17_step.rs`). 1 mm made the test about 22 minutes of the default gate on a loaded machine (review
+/// round 3 of the Tet10 lift); the user chose, on 2026-12-09, to keep it as an opt-in (`RUMI_STEP_SIZES=1`).
+fn lens_on_barrel_sizes_mm() -> Vec<f64> {
+    let mut sizes = vec![1.5];
+    if let Ok(more) = std::env::var("RUMI_STEP_SIZES") {
+        sizes.extend(more.split(',').map(|s| {
+            s.trim()
+                .parse::<f64>()
+                .expect("RUMI_STEP_SIZES: mm, comma-separated")
+        }));
+    }
+    sizes
+}
+
 /// Given lens 1 and the barrel of `triplet.step` (two solids bonded where the lens's seat lies on the barrel's
-/// shoulder), lens 1's optical faces named by their spheres, meshed at 1 mm; when `promote_solids` promotes the
+/// shoulder), lens 1's optical faces named by their spheres, meshed at each of `lens_on_barrel_sizes_mm` (1.5 mm by
+/// default); when `promote_solids` promotes the
 /// Tet4 mesh; then the Tet10 mesh passes every check, every mid-edge node of `opt:0` and `opt:1` is on its sphere,
-/// every other boundary mid-edge node (tags `brep:<k>:<i>`) on one of the solids' closed-form faces (the barrel's
-/// cylinders and planes, the lens's rim cylinder and seat plane), and every edge whose triangles are of both solids
+/// every other boundary mid-edge node (tags `brep:<k>:<i>`) on its own face's closed-form surface (the barrel's
+/// cylinders and planes, the lens's rim cylinder and seat plane: the one every corner node of the tag's triangles is
+/// on), and every edge whose triangles are of both solids
 /// has its mid-edge node off the straight midpoint, on one of the two circles where they meet (the barrel's hole
 /// and the lens's rim, in the shoulder's plane), all within `ON_SURFACE_MM`: the rule across parts on a STEP's tags
 /// (ADR-0064, ADR-0070).
@@ -362,6 +379,12 @@ fn a_tagged_step_lens_promotes_to_tet10() {
 /// a circle `(r, z)` about the axis (`fixtures/step/triplet.py`); property `rumi-validate` checkers
 #[test]
 fn a_tagged_step_lens_on_its_barrel_promotes_with_its_bonded_edges_on_their_circles() {
+    for h in lens_on_barrel_sizes_mm() {
+        lens_on_barrel_at(h);
+    }
+}
+
+fn lens_on_barrel_at(h: f64) {
     use std::collections::BTreeSet;
     use tolerances::ON_SURFACE_MM;
     let mut model = read(&fixture("triplet"));
@@ -379,8 +402,8 @@ fn a_tagged_step_lens_on_its_barrel_promotes_with_its_bonded_edges_on_their_circ
         .take(2)
         .map(|(q, _)| q)
         .collect();
-    let tet4 = mesh_solids_with_faces(&model, &spec(1.0), &queries).expect("Tet4");
-    let m = promote_solids(&tet4, &model, &queries).unwrap_or_else(|e| panic!("{e}"));
+    let tet4 = mesh_solids_with_faces(&model, &spec(h), &queries).expect("Tet4");
+    let m = promote_solids(&tet4, &model, &queries).unwrap_or_else(|e| panic!("{h} mm: {e}"));
     let report = m.validate();
     assert!(
         report.is_pass() && Check::ALL.iter().all(|c| report.ran().contains(c)),
@@ -401,11 +424,38 @@ fn a_tagged_step_lens_on_its_barrel_promotes_with_its_bonded_edges_on_their_circ
     let sphere = |x: [f64; 3], cz: f64, r: f64| {
         ((x[0] * x[0] + x[1] * x[1] + (x[2] - cz).powi(2)).sqrt() - r).abs()
     };
-    let off_any = |x: [f64; 3]| {
-        let cylinders = radii.iter().map(|r| (x[0].hypot(x[1]) - r).abs());
-        let planes = heights.iter().map(|z| (x[2] - z).abs());
-        cylinders.chain(planes).fold(f64::INFINITY, f64::min)
-    };
+    // Each `brep:` tag's own closed-form surface: the one cylinder or plane every corner node of its triangles is on
+    // (exactly one is), so a mid-edge node is held to its own face's surface, not to whichever is nearest.
+    let off: Vec<Box<dyn Fn([f64; 3]) -> f64>> = radii
+        .iter()
+        .map(|&r| {
+            Box::new(move |x: [f64; 3]| (x[0].hypot(x[1]) - r).abs())
+                as Box<dyn Fn([f64; 3]) -> f64>
+        })
+        .chain(heights.iter().map(|&z| {
+            Box::new(move |x: [f64; 3]| (x[2] - z).abs()) as Box<dyn Fn([f64; 3]) -> f64>
+        }))
+        .collect();
+    let own: BTreeMap<&str, usize> = m
+        .boundary
+        .iter()
+        .filter(|(tag, _)| !tag.starts_with("opt:"))
+        .map(|(tag, tris)| {
+            let fits: Vec<usize> = (0..off.len())
+                .filter(|&s| {
+                    tris.iter()
+                        .flatten()
+                        .all(|&n| off[s](xyz(m.nodes[n])) <= ON_SURFACE_MM)
+                })
+                .collect();
+            assert_eq!(
+                fits.len(),
+                1,
+                "{h} mm: {tag}'s corner nodes fit surfaces {fits:?}"
+            );
+            (tag.as_str(), fits[0])
+        })
+        .collect();
     let mut worst = 0.0_f64;
     for (tag, mids) in &m.boundary_mids {
         for &id in mids.iter().flatten() {
@@ -413,7 +463,7 @@ fn a_tagged_step_lens_on_its_barrel_promotes_with_its_bonded_edges_on_their_circ
             let d = match tag.as_str() {
                 "opt:0" => sphere(x, zb + rb, rb),
                 "opt:1" => sphere(x, zt - rt, rt),
-                _ => off_any(x),
+                t => off[own[t]](x),
             };
             worst = worst.max(d);
             assert!(
@@ -468,7 +518,7 @@ fn a_tagged_step_lens_on_its_barrel_promotes_with_its_bonded_edges_on_their_circ
         );
     }
     println!(
-        "triplet.step lens1 on the barrel Tet10 1 mm: {} nodes, {} tets, worst boundary mid-edge node {worst:e} mm off \
+        "triplet.step lens1 on the barrel Tet10 {h} mm: {} nodes, {} tets, worst boundary mid-edge node {worst:e} mm off \
          its face, {across} edges across the solids, worst {worst_circle:e} mm off its circle",
         m.nodes.len(),
         m.tets.len()
