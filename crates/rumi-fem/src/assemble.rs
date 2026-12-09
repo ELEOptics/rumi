@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use faer::linalg::solvers::Solve;
 use faer::sparse::{SparseColMat, Triplet};
 use faer::{Mat, Side};
-use rumi_core::{Conductivity, HeatFlow, HeatGeneration, Temperature};
+use rumi_core::{Area, Conductivity, HeatFlow, HeatGeneration, Temperature};
 use rumi_mesh::VolumeMesh;
 
 use crate::interface::{Joint, joint_matrices};
@@ -566,7 +566,17 @@ fn quadrature_cell<const N: usize>(
     Ok(ke)
 }
 
-/// Area of the triangle `x` (m² for `x` in m).
+/// The area of `triangles`, corner node indices of `mesh`: the sum of each triangle's area, as the conduction
+/// assembly takes a face's area for convection and flux.
+pub fn face_area(mesh: &VolumeMesh, triangles: &[[usize; 3]]) -> Area {
+    let xyz = |n: usize| {
+        let p = mesh.nodes[n];
+        [p.x.value(), p.y.value(), p.z.value()]
+    };
+    Area::new(triangles.iter().map(|t| triangle_area(t.map(xyz))).sum())
+}
+
+/// Area of the triangle `x` (m² for `x` in m, mm² for `x` in mm).
 fn triangle_area(x: [tet4::Xyz; 3]) -> f64 {
     let [u, v] = [1, 2].map(|i| [0, 1, 2].map(|c| x[i][c] - x[0][c]));
     let w = [
@@ -585,6 +595,18 @@ mod tests {
 
     /// `nx` cubes of side `side` mm stacked along x from the origin, each split into the 6 Kuhn tets along its (0,0,0)-(1,1,1)
     /// diagonal and made positive. Node `(i, j, k)` is `(k · 2 + j) (nx + 1) + i`.
+    /// Given one cube of side 2 mm; when the area of its x = 0 end, as two triangles of nodes `(0, j, k)`, is taken;
+    /// then it is 4 mm², and that of no triangles is zero.
+    /// oracle: closed-form a square of side 2 mm has area 4 mm²
+    #[test]
+    fn face_area_is_the_sum_of_its_triangles() {
+        let mesh = stacked_cubes(1, 2.0);
+        // Node (i, j, k) is (2 k + j) 2 + i.
+        let end = [[0, 2, 6], [0, 6, 4]];
+        assert_eq!(face_area(&mesh, &end).value(), 4.0);
+        assert_eq!(face_area(&mesh, &[]).value(), 0.0);
+    }
+
     fn stacked_cubes(nx: usize, side: f64) -> VolumeMesh {
         let node = |i: usize, j: usize, k: usize| (k * 2 + j) * (nx + 1) + i;
         let mut nodes = Vec::new();

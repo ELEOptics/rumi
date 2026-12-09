@@ -39,7 +39,8 @@ pub use interface::{Bond, BondLayer, Compressibility, Joint, apparent_modulus, j
 mod tolerances;
 
 pub use assemble::{
-    solve_conduction, solve_conduction_general, solve_conduction_loaded, solve_conduction_with,
+    face_area, solve_conduction, solve_conduction_general, solve_conduction_loaded,
+    solve_conduction_with,
 };
 pub use elastic::{
     ElasticMaterial, ElasticOptions, ExtraLoads, Hex8, Loads, reactions, reactions_with,

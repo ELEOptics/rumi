@@ -54,14 +54,19 @@ const FIELD_WIDTH: usize = 20;
 /// A float as the `.inp` carries it: shortest exact `e` form, or when that is wider than ccx's
 /// [`FIELD_WIDTH`] the most significant digits that fit (at least 13, round-off for the oracle).
 fn num(x: f64) -> String {
+    num_within(x, FIELD_WIDTH)
+}
+
+/// `x` in the shortest exact `e` form, or when that is wider than `width` the most significant digits that fit.
+fn num_within(x: f64, width: usize) -> String {
     let s = format!("{x:e}");
-    if s.len() <= FIELD_WIDTH {
+    if s.len() <= width {
         return s;
     }
     (0..17)
         .rev()
         .map(|p| format!("{x:.p$e}"))
-        .find(|s| s.len() <= FIELD_WIDTH)
+        .find(|s| s.len() <= width)
         .expect("a one-digit mantissa and exponent fit")
 }
 
@@ -73,15 +78,7 @@ const FIELD_WIDTH_OF_EIGHT: usize = 15;
 /// [`FIELD_WIDTH_OF_EIGHT`] the most significant digits that fit (at least 9: `-1.23456789e-10`, far
 /// below the `.dat` print resolution the cross-check reads).
 fn num8(x: f64) -> String {
-    let s = format!("{x:e}");
-    if s.len() <= FIELD_WIDTH_OF_EIGHT {
-        return s;
-    }
-    (0..17)
-        .rev()
-        .map(|p| format!("{x:.p$e}"))
-        .find(|s| s.len() <= FIELD_WIDTH_OF_EIGHT)
-        .expect("a one-digit mantissa and exponent fit")
+    num_within(x, FIELD_WIDTH_OF_EIGHT)
 }
 
 /// The Voigt index of the tensor index pair `(i, j)`, 1-based as the manual writes `D1123`: rumi's order

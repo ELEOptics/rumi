@@ -485,30 +485,6 @@ fn known_tags(mesh: &VolumeMesh) -> String {
     tags.join(", ")
 }
 
-/// The area of `triangles` (corner node indices of `mesh`), in m².
-fn area_m2(mesh: &VolumeMesh, triangles: &[[usize; 3]]) -> f64 {
-    let m = |n: usize| {
-        let p = mesh.nodes[n];
-        [p.x.m(), p.y.m(), p.z.m()]
-    };
-    triangles
-        .iter()
-        .map(|t| {
-            let [a, b, c] = t.map(m);
-            let (u, v) = (
-                [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
-                [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
-            );
-            let w = [
-                u[1] * v[2] - u[2] * v[1],
-                u[2] * v[0] - u[0] * v[2],
-                u[0] * v[1] - u[1] * v[0],
-            ];
-            0.5 * (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]).sqrt()
-        })
-        .sum()
-}
-
 /// Each boundary tag's distinct nodes.
 fn tag_nodes(mesh: &VolumeMesh) -> BTreeMap<&str, BTreeSet<usize>> {
     mesh.boundary
@@ -758,7 +734,8 @@ fn steady_run_general(
         let q = if what == "flux" {
             value
         } else {
-            let area = area_m2(mesh, triangles);
+            // mm² to m².
+            let area = rumi_fem::face_area(mesh, triangles).value() * 1e-6;
             if area.is_nan() || area <= 0.0 {
                 let detail = format!("power on {face}, whose mesh area is {area} m²");
                 return Err(failed("face selection", detail));
