@@ -43,8 +43,13 @@ assertion replaced by the new behaviour on the same input:
 The fourth came with ADR-0068 on `engines/lane` after ADR-0064 named three.
 
 New, not a change: `the_triplet_from_parameters_meshes_as_tet10` (`crates/rumi-mcp/tests/bonded_parts.rs`) meshes the
-triplet from parameters through `mesh` with `order: quadratic` and finds every mesh check passed and every mid-edge
-node of a boundary triangle on its tags' faces.
+triplet from parameters through `mesh` with `order: quadratic` and finds every mesh check passed, its corner tets
+above R6's 15 degrees, and every mid-edge node of a boundary triangle on its face's closed form within `ON_SURFACE_MM`
+(the caps' spheres, the rims', bores' and outside's cylinders, the ends' and seats' planes; reviewed 2026-12-08: it
+checked structure only before). `a_tagged_step_lens_on_its_barrel_promotes_with_its_bonded_edges_on_their_circles`
+(`crates/rumi-mesh-inhouse/tests/tagged_step.rs`) checks the same on a STEP's `brep:<k>:<i>` tags: lens 1 and the
+barrel of `triplet.step` at 1 mm, every mid-edge node on a closed-form face and each of the 156 edges across the solids
+on the circle they meet along.
 
 ## Alternatives
 

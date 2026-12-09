@@ -621,7 +621,7 @@ impl MeshRequest {
             rumi_mesh_inhouse::faces::check_queries(&self.face_queries())
                 .map_err(|e| err("invalid_request", format!("faces: {e}")))?;
         }
-        // Tet10 of a STEP is the run's to refuse for more than one solid, once the STEP is read (ADR-0068).
+        // Tet10 of a STEP, of one or several solids, is the run's (ADR-0068, ADR-0070).
         if self.mesher == MesherDto::Inhouse && self.boolean_tolerance_mm.is_some() {
             return Err(err(
                 "invalid_request",

@@ -1,7 +1,7 @@
 # rumi-mesh-inhouse
 
 STEP, or parts built from parameters (`rumi-parts`, spec E4-18), to a `VolumeMesh` with the in-house mesher (plan 2470,
-spec E4-09): Tet4, and Tet10 for one part or one STEP solid (ADR-0064). A STEP's faces can be named by the
+spec E4-09): Tet4, and Tet10 for one or several parts or solids (ADR-0064, ADR-0070). A STEP's faces can be named by the
 surface they lie on, given by value (spec E3-09 v2, `faces` below). It sits beside `rumi-mesh-gmsh`, the default
 and fallback (ADR-0005). A separate crate because the pipeline needs `rumi-step`, `rumi-mesh-surf` and `rumi-jobs`,
 which the Delaunay core `rumi-mesh-tet` must not depend on.
@@ -45,7 +45,7 @@ One or several solids per model. Several solids become one bonded mesh (below).
   a Tet4 mesh of parts. One mid-edge node per edge after the corner nodes, `tet_mids` and `boundary_mids` in VTK
   order (ADR-0024). A mid-edge node is the midpoint, except on the boundary: between two faces of one part, the
   nearest point of a curved B-rep edge they share and both end nodes are on; between faces of two bonded parts, of
-  a curved B-rep edge of any of those faces both end nodes are on; inside a curved face, the face's nearest point
+  a curved B-rep edge of any of those faces both end nodes are on, within `MESH_CHORD` of the midpoint; inside a curved face, the face's nearest point
   (`rumi_brep::query::closest_point`). A tet whose Jacobian determinant is not positive at one of the nine points
   `rumi-fem` integrates a Tet10 at is `Error::Failed { what: "tet10", .. }` naming it: nothing is straightened.
   An edge where two bonded parts meet carries a tag of each, and its node goes on the curved B-rep edge of either
@@ -54,7 +54,7 @@ One or several solids per model. Several solids become one bonded mesh (below).
 - `mesh_parts_run(&[PartSpec], max_edge, Order, runs_root) -> Result<(Run, VolumeMesh), rumi_core::Error>`: builds the
   parts (`BrepChecks`; a refused parameter is `Failed { what: "parts", .. }` before the runs root is touched, a part the builder
   refused `Failed { what: "part build", .. }`),
-  meshes them, `Order::Quadratic` (one part; more is `NotImplemented` before anything is built) promotes and validates, and writes `parts.json` (every parameter, defaults
+  meshes them, `Order::Quadratic` (one or several parts, ADR-0070) promotes and validates, and writes `parts.json` (every parameter, defaults
   included, in the `mesh` tool's field names), `params.json`, `tags.json` and `mesh.vtk` into a run of tool `inhouse`.
   A Tet10 run's `tags.json` also holds `tet_mids` and `boundary_mids`; a Tet4 run's does not, so its files are
   what they were.

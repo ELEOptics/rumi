@@ -350,6 +350,132 @@ fn a_tagged_step_lens_promotes_to_tet10() {
     assert!((v10 - exact).abs() < (v4 - exact).abs());
 }
 
+/// Given lens 1 and the barrel of `triplet.step` (two solids bonded where the lens's seat lies on the barrel's
+/// shoulder), lens 1's optical faces named by their spheres, meshed at 1 mm; when `promote_solids` promotes the
+/// Tet4 mesh; then the Tet10 mesh passes every check, every mid-edge node of `opt:0` and `opt:1` is on its sphere,
+/// every other boundary mid-edge node (tags `brep:<k>:<i>`) on one of the solids' closed-form faces (the barrel's
+/// cylinders and planes, the lens's rim cylinder and seat plane), and every edge whose triangles are of both solids
+/// has its mid-edge node off the straight midpoint, on one of the two circles where they meet (the barrel's hole
+/// and the lens's rim, in the shoulder's plane), all within `ON_SURFACE_MM`: the rule across parts on a STEP's tags
+/// (ADR-0064, ADR-0070).
+/// oracle: closed forms `|x - c| = R` of a sphere, `x^2 + y^2 = r^2` of a cylinder about `z`, `z = c` of a plane and
+/// a circle `(r, z)` about the axis (`fixtures/step/triplet.py`); property `rumi-validate` checkers
+#[test]
+fn a_tagged_step_lens_on_its_barrel_promotes_with_its_bonded_edges_on_their_circles() {
+    use std::collections::BTreeSet;
+    use tolerances::ON_SURFACE_MM;
+    let mut model = read(&fixture("triplet"));
+    model
+        .solids
+        .retain(|s| s.product == "lens1" || s.product == "barrel");
+    assert_eq!(model.solids.len(), 2);
+    let lens = model
+        .solids
+        .iter()
+        .position(|s| s.product == "lens1")
+        .expect("lens 1");
+    let queries: Vec<FaceQuery> = triplet_queries()
+        .into_iter()
+        .take(2)
+        .map(|(q, _)| q)
+        .collect();
+    let tet4 = mesh_solids_with_faces(&model, &spec(1.0), &queries).expect("Tet4");
+    let m = promote_solids(&tet4, &model, &queries).unwrap_or_else(|e| panic!("{e}"));
+    let report = m.validate();
+    assert!(
+        report.is_pass() && Check::ALL.iter().all(|c| report.ran().contains(c)),
+        "{report}"
+    );
+
+    // `triplet.py`'s barrel (`OUTER` 14.5, `BARREL_Z`, `CEIL1`, `CEIL2`, `CLEARANCE`) and lens 1.
+    let (outer, z0, z1, ceil1, ceil2, clearance) = (14.5, -1.914, 19.5, 6.0, 12.5, 0.5);
+    let (rim, zb, zt, rb, ab, rt) = LENSES[0];
+    let seat0 = zb + sag(rb, ab);
+    let hole0 = (ab + rim) / 2.0;
+    let mut radii = vec![outer, rim];
+    let mut heights = vec![z0, z1, ceil1, ceil2];
+    for &(r, b, _, cb, a, _) in &LENSES {
+        radii.extend([(a + r) / 2.0, r + clearance]);
+        heights.push(b + sag(cb, a));
+    }
+    let sphere = |x: [f64; 3], cz: f64, r: f64| {
+        ((x[0] * x[0] + x[1] * x[1] + (x[2] - cz).powi(2)).sqrt() - r).abs()
+    };
+    let off_any = |x: [f64; 3]| {
+        let cylinders = radii.iter().map(|r| (x[0].hypot(x[1]) - r).abs());
+        let planes = heights.iter().map(|z| (x[2] - z).abs());
+        cylinders.chain(planes).fold(f64::INFINITY, f64::min)
+    };
+    let mut worst = 0.0_f64;
+    for (tag, mids) in &m.boundary_mids {
+        for &id in mids.iter().flatten() {
+            let x = xyz(m.nodes[id]);
+            let d = match tag.as_str() {
+                "opt:0" => sphere(x, zb + rb, rb),
+                "opt:1" => sphere(x, zt - rt, rt),
+                _ => off_any(x),
+            };
+            worst = worst.max(d);
+            assert!(
+                d <= ON_SURFACE_MM,
+                "{tag}: mid-edge node {id} is {d} mm off"
+            );
+        }
+    }
+
+    // The solid a tag is of: `opt:` names lens 1's faces, `brep:<k>:<i>` solid `k`'s.
+    let owner = |tag: &str| {
+        if tag.starts_with("opt:") {
+            lens
+        } else {
+            tag.split(':')
+                .nth(1)
+                .and_then(|k| k.parse().ok())
+                .expect("a brep:<k>:<i> tag")
+        }
+    };
+    let mut edges: BTreeMap<(usize, usize), (BTreeSet<usize>, usize)> = BTreeMap::new();
+    for (tag, tris) in &m.boundary {
+        for (t, mids) in tris.iter().zip(&m.boundary_mids[tag]) {
+            for (k, [a, b]) in [[0, 1], [1, 2], [2, 0]].into_iter().enumerate() {
+                let e = edges.entry((t[a].min(t[b]), t[a].max(t[b]))).or_default();
+                e.0.insert(owner(tag));
+                e.1 = mids[k];
+            }
+        }
+    }
+    let circles = [(hole0, seat0), (rim, seat0)];
+    let (mut across, mut worst_circle) = (0, 0.0_f64);
+    for (&(a, b), (owners, mid)) in &edges {
+        if owners.len() < 2 {
+            continue;
+        }
+        across += 1;
+        let (pa, pb, x) = (xyz(m.nodes[a]), xyz(m.nodes[b]), xyz(m.nodes[*mid]));
+        assert_ne!(
+            x,
+            [0, 1, 2].map(|i| (pa[i] + pb[i]) / 2.0),
+            "edge {a}-{b} kept its midpoint"
+        );
+        let d = circles
+            .iter()
+            .map(|&(r, z)| (x[0].hypot(x[1]) - r).hypot(x[2] - z))
+            .fold(f64::INFINITY, f64::min);
+        worst_circle = worst_circle.max(d);
+        assert!(
+            d <= ON_SURFACE_MM,
+            "edge {a}-{b}: mid-edge node {mid} is {d} mm off both circles"
+        );
+    }
+    println!(
+        "triplet.step lens1 on the barrel Tet10 1 mm: {} nodes, {} tets, worst boundary mid-edge node {worst:e} mm off \
+         its face, {across} edges across the solids, worst {worst_circle:e} mm off its circle",
+        m.nodes.len(),
+        m.tets.len()
+    );
+    assert!(across > 0, "no edge is of both solids");
+}
+
 /// Given `two_slab.step` (two solids) meshed at 5 mm with the glass top named; when `promote_solids` promotes it;
 /// then a Tet10 mesh that passes every mesh check, its corner nodes and tets the Tet4 mesh's, each mid-edge node at
 /// its edge's midpoint within `COINCIDENT` (every face of the two slabs is planar): a Tet10 of more than one solid is
