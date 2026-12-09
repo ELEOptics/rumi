@@ -191,6 +191,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-08 headless: review M1 round 3: 0 blocking, nothing pulled in, carried CRs [#3065], [#3080], [#3081], [#3083] resolved; M1 ticked.
 - 2026-12-08 headless: M1 accepted: O1 and O2 have machine oracles (`closed-form`, `reference` CalculiX 2.23) and M1 exercised no `proposed` ADR (row: milestone acceptance within the plan).
 - 2026-12-08 #3091 (user): amend
+- 2026-12-08 course check M1 planned (user, #3091): amend
+- 2026-12-08 headless: the bare `amend` on #3091 is read as the direction its recommended Options row quotes (M2 only, no new items) (row: milestone acceptance within the plan).
 
 [#540]: https://github.com/ELEOptics/rumi/issues/540
 [#542]: https://github.com/ELEOptics/rumi/issues/542
