@@ -9,11 +9,20 @@
 //! elimination plus a sparse Cholesky of at most 3 unknowns is exact to a few ulp, so 1e-12 leaves two
 //! orders of margin and still fails on any wrong row, sign or missing term.
 //!
+//! `tie_table` (plan #3052, O2; `run.sh tie`) is a record too: it meshes the two blocks of `blocks.py`, builds the
+//! node-to-face rows, solves (a), (b), (c) with the prototype and with CalculiX (`*EQUATION` on the same rows,
+//! and `*TIE`), and prints O2's table. oracle: closed-form uniform strain `u = (-nu e x, -nu e y, e z)` and linear
+//! temperature `T = 300 + z`; reference CalculiX 2.23 `*EQUATION` and `*TIE`.
+//!
 //! Run through the scratch copy that `mpc.patch` is applied to:
-//! `cargo test -p rumi-ccx --test ar_probe -- --nocapture`.
+//! `cargo test -p rumi-ccx --test ar_probe -- --nocapture` (`run.sh tie` runs `tie_table`).
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 
+use rumi_ccx::{dat, inp, run_deck};
+use rumi_core::tolerance::{COINCIDENT, IMPORT_BOOLEAN};
 use rumi_core::{
     BodyForce, Conductivity, Cte, HeatGeneration, Length, Point3, Ratio, Stress, Temperature,
 };
@@ -22,6 +31,8 @@ use rumi_fem::{
     solve_elastic_with, solve_reduced,
 };
 use rumi_mesh::{Axis, VolumeMesh};
+use rumi_mesh_gmsh::{ElementOrder, MeshSpec, mesh_step_spec};
+use rumi_predicates::{Orientation, orient3d};
 
 /// The probe's relative bound, see the file header.
 const PROBE_REL: f64 = 1e-12;
@@ -230,4 +241,567 @@ fn with_no_rows_the_prototype_is_the_merged_solve() {
     );
     println!("conduction, no rows: max |T_mpc - T_merged| = {err_t:.3e} K");
     assert!(err_t < PROBE_REL * 400.0);
+}
+
+// ---- O2: the tied two-block bar ------------------------------------------------------------------------------
+
+/// The interface plane, mm: block A is z 0..50 (master, coarser), block B z 50..100 (slave, finer).
+const Z_TIE: f64 = 50.0;
+/// The bar's length, mm.
+const Z_END: f64 = 100.0;
+/// Plan inputs: E 200 GPa, nu 0.3, k 50 W/(m K); strain stress-free temperature 293.15 K.
+const E_PA: f64 = 200e9;
+const NU: f64 = 0.3;
+const K_W: f64 = 50.0;
+const T_REF_K: f64 = 293.15;
+/// (a) z = 100 is moved by 0.01 mm over the 100 mm bar.
+const END_MOVE_MM: f64 = 0.01;
+/// (c) the uniform lateral body force, N/m^3.
+const BODY_X: f64 = 1e6;
+/// The stop condition of the issue: a closed-form miss above this with a smaller residual.
+const SWITCH_REL: f64 = 1e-9;
+
+type Tri = ([usize; 3], Option<[usize; 3]>);
+
+fn z_of(mesh: &VolumeMesh, n: usize) -> f64 {
+    mesh.nodes[n].z.value()
+}
+
+fn at(mesh: &VolumeMesh, n: usize, z: f64) -> bool {
+    (z_of(mesh, n) - z).abs() < COINCIDENT.length().value()
+}
+
+fn mesh_block(block: &str, size: f64, order: ElementOrder, root: &Path) -> VolumeMesh {
+    let blocks =
+        PathBuf::from(std::env::var("TIE_BLOCKS").expect("TIE_BLOCKS: run.sh tie sets it"));
+    let spec = MeshSpec {
+        size: Length::new(size),
+        order,
+        boolean_tolerance: IMPORT_BOOLEAN.length(),
+    };
+    let dir = root.join(format!("{block}_{size}_{order:?}"));
+    mesh_step_spec(&blocks.join(format!("{block}.step")), &spec, &dir)
+        .expect("mesh the block")
+        .1
+}
+
+/// The boundary triangles of `mesh` lying in the plane `z`, with their mid-edge nodes for a Tet10 mesh.
+fn plane_tris(mesh: &VolumeMesh, z: f64) -> Vec<Tri> {
+    let mut out = Vec::new();
+    for (tag, tris) in &mesh.boundary {
+        for (i, t) in tris.iter().enumerate() {
+            if t.iter().all(|&n| at(mesh, n, z)) {
+                out.push((*t, mesh.boundary_mids.get(tag).map(|m| m[i])));
+            }
+        }
+    }
+    out
+}
+
+/// Tet face numbers 1..4 as `rumi_ccx::inp` writes them (F1 = 1-2-3, F2 = 1-4-2, F3 = 2-4-3, F4 = 3-4-1).
+const TET_FACES: [[usize; 3]; 4] = [[0, 1, 2], [0, 3, 1], [1, 3, 2], [2, 3, 0]];
+
+/// `*SURFACE` data lines (1-based element, `S<face>`) for the triangles `tris` of the tets of `mesh`
+/// (cells numbered from `cell0`).
+fn surface_lines(mesh: &VolumeMesh, cell0: usize, tris: &[Tri]) -> String {
+    let mut faces: BTreeMap<[usize; 3], (usize, usize)> = BTreeMap::new();
+    for (t, tet) in mesh.tets.iter().enumerate() {
+        for (f, c) in TET_FACES.iter().enumerate() {
+            let mut key = c.map(|i| tet[i]);
+            key.sort_unstable();
+            faces.entry(key).or_insert((t, f + 1));
+        }
+    }
+    let mut out = String::new();
+    for (tri, _) in tris {
+        let mut key = *tri;
+        key.sort_unstable();
+        let (t, f) = faces[&key];
+        writeln!(out, "{}, S{f}", cell0 + t + 1).unwrap();
+    }
+    out
+}
+
+fn pt(x: f64, y: f64, z: f64) -> Point3 {
+    Point3 {
+        x: Length::new(x),
+        y: Length::new(y),
+        z: Length::new(z),
+    }
+}
+
+/// The exact sign of the 2D orientation of `a, b, c` in the plane `z`, through `orient3d` with an apex one
+/// unit above the plane (`rumi-predicates` has no `orient2d`).
+fn orient2d(a: [f64; 2], b: [f64; 2], c: [f64; 2], z: f64) -> Orientation {
+    orient3d(
+        pt(a[0], a[1], z),
+        pt(b[0], b[1], z),
+        pt(c[0], c[1], z),
+        pt(a[0], a[1], z + 1.0),
+    )
+}
+
+fn area2(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
+    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+}
+
+/// The node-level row of the point `p` in the master triangle `tri` (shape functions of the face the solve
+/// uses: Tri6 with mid-edge nodes, else Tri3), or `None` when `p` is outside it (boundary counts as inside).
+fn project(mesh: &VolumeMesh, p: [f64; 2], tri: &Tri) -> Option<Vec<(usize, f64)>> {
+    let xy = |n: usize| [mesh.nodes[n].x.value(), mesh.nodes[n].y.value()];
+    let [a, b, c] = tri.0.map(xy);
+    let whole = orient2d(a, b, c, Z_TIE);
+    let ok = |o: Orientation| o == whole || o == Orientation::Zero;
+    if whole == Orientation::Zero
+        || !(ok(orient2d(a, b, p, Z_TIE))
+            && ok(orient2d(b, c, p, Z_TIE))
+            && ok(orient2d(c, a, p, Z_TIE)))
+    {
+        return None;
+    }
+    let total = area2(a, b, c);
+    let l = [
+        area2(p, b, c) / total,
+        area2(a, p, c) / total,
+        area2(a, b, p) / total,
+    ];
+    Some(match tri.1 {
+        None => tri.0.iter().copied().zip(l).collect(),
+        Some(m) => {
+            let mut v: Vec<(usize, f64)> = (0..3)
+                .map(|i| (tri.0[i], l[i] * (2.0 * l[i] - 1.0)))
+                .collect();
+            v.extend((0..3).map(|i| (m[i], 4.0 * l[i] * l[(i + 1) % 3])));
+            v
+        }
+    })
+}
+
+/// The two blocks joined into one mesh (A's nodes first, B's after, regions `A` and `B`), the node-level
+/// rows of every B node on z = 50, and the surfaces for `*TIE`.
+struct Tied {
+    mesh: VolumeMesh,
+    /// `(slave node, [(master node, N)])`.
+    node_rows: Vec<(usize, Vec<(usize, f64)>)>,
+    slaves: usize,
+    unprojected: Vec<usize>,
+    master_surface: String,
+    slave_surface: String,
+}
+
+fn tied(size: f64, order: ElementOrder, root: &Path) -> Tied {
+    let a = mesh_block("block_a", size, order, root);
+    let b = mesh_block("block_b", 0.6 * size, order, root);
+    let n_a = a.nodes.len();
+    let master = plane_tris(&a, Z_TIE);
+    let slave_tris = plane_tris(&b, Z_TIE);
+    let master_surface = surface_lines(&a, 0, &master);
+    let slave_surface = surface_lines(&b, a.tets.len(), &slave_tris);
+    let mut used: Vec<usize> = b.tets.iter().flatten().copied().collect();
+    used.extend(b.tet_mids.iter().flatten());
+    used.sort_unstable();
+    used.dedup();
+    let slave_nodes: Vec<usize> = used.into_iter().filter(|&n| at(&b, n, Z_TIE)).collect();
+    let mut node_rows = Vec::new();
+    let mut unprojected = Vec::new();
+    for &s in &slave_nodes {
+        let p = [b.nodes[s].x.value(), b.nodes[s].y.value()];
+        match master.iter().find_map(|t| project(&a, p, t)) {
+            Some(terms) => node_rows.push((n_a + s, terms)),
+            None => unprojected.push(n_a + s),
+        }
+    }
+    let mut mesh = a.clone();
+    mesh.nodes.extend(&b.nodes);
+    mesh.tets.extend(b.tets.iter().map(|t| t.map(|i| i + n_a)));
+    mesh.tet_mids
+        .extend(b.tet_mids.iter().map(|t| t.map(|i| i + n_a)));
+    mesh.regions = [("A", a.tets.len()), ("B", b.tets.len())]
+        .iter()
+        .flat_map(|&(r, n)| std::iter::repeat_n(r.to_string(), n))
+        .collect();
+    mesh.boundary.clear();
+    mesh.boundary_mids.clear();
+    mesh.boundary_quads.clear();
+    Tied {
+        mesh,
+        node_rows,
+        slaves: slave_nodes.len(),
+        unprojected,
+        master_surface,
+        slave_surface,
+    }
+}
+
+impl Tied {
+    /// The rows in dof numbers: three per slave node (`3 node + axis`) or one (`node`, temperature).
+    fn rows(&self, per_node: usize) -> Vec<MpcRow> {
+        let mut rows = Vec::new();
+        for (s, terms) in &self.node_rows {
+            for axis in 0..per_node {
+                rows.push(MpcRow {
+                    slave: per_node * s + axis,
+                    terms: terms
+                        .iter()
+                        .map(|&(m, c)| (per_node * m + axis, c))
+                        .collect(),
+                    constant: 0.0,
+                });
+            }
+        }
+        rows
+    }
+
+    /// `*EQUATION` cards of `rows` (CalculiX node = rumi node + 1; `dof` is the CalculiX dof for a thermal
+    /// row, else the axis 1..3), the slave first with coefficient 1 and each master with `-c`.
+    fn equations(&self, rows: &[MpcRow], per_node: usize) -> String {
+        let mut out = String::from("*EQUATION\n");
+        for row in rows {
+            let id = |d: usize| (d / per_node + 1, if per_node == 1 { 11 } else { d % 3 + 1 });
+            let mut terms = vec![(row.slave, 1.0)];
+            terms.extend(row.terms.iter().map(|&(m, c)| (m, -c)));
+            writeln!(out, "{}", terms.len()).unwrap();
+            for line in terms.chunks(4) {
+                let cells: Vec<String> = line
+                    .iter()
+                    .map(|&(d, c)| {
+                        let (n, k) = id(d);
+                        format!("{n}, {k}, {}", num(c))
+                    })
+                    .collect();
+                writeln!(out, "{}", cells.join(", ")).unwrap();
+            }
+        }
+        out
+    }
+
+    fn tie_cards(&self) -> String {
+        format!(
+            "*SURFACE, NAME=SSLAVE, TYPE=ELEMENT\n{}*SURFACE, NAME=SMASTER, TYPE=ELEMENT\n{}*TIE, NAME=TIE1\nSSLAVE, SMASTER\n",
+            self.slave_surface, self.master_surface
+        )
+    }
+
+    fn nodes_at(&self, z: f64) -> Vec<usize> {
+        (0..self.mesh.nodes.len())
+            .filter(|&n| at(&self.mesh, n, z))
+            .collect()
+    }
+
+    fn node_near(&self, x: f64, y: f64, z: f64) -> usize {
+        (0..self.mesh.nodes.len())
+            .find(|&n| {
+                let p = self.mesh.nodes[n];
+                at(&self.mesh, n, z)
+                    && (p.x.value() - x).abs() < COINCIDENT.length().value()
+                    && (p.y.value() - y).abs() < COINCIDENT.length().value()
+            })
+            .expect("a corner node")
+    }
+}
+
+/// A float in CalculiX's 20-character data field (the shortest `e` form that fits, as `rumi_ccx::inp` does).
+fn num(x: f64) -> String {
+    (0..17)
+        .rev()
+        .map(|p| format!("{x:.p$e}"))
+        .find(|s| s.len() <= 20)
+        .expect("a short form fits")
+}
+
+fn rel_l2(a: &[[f64; 3]], b: &[[f64; 3]]) -> f64 {
+    let (mut d, mut n) = (0.0, 0.0);
+    for (a, b) in a.iter().zip(b) {
+        for i in 0..3 {
+            d += (a[i] - b[i]).powi(2);
+            n += b[i].powi(2);
+        }
+    }
+    (d / n).sqrt()
+}
+
+fn rel_l2_t(a: &[f64], b: &[f64]) -> f64 {
+    let d: f64 = a.iter().zip(b).map(|(a, b)| (a - b).powi(2)).sum();
+    let n: f64 = b.iter().map(|b| b.powi(2)).sum();
+    (d / n).sqrt()
+}
+
+fn max_dt(a: &[f64], b: &[f64]) -> f64 {
+    a.iter()
+        .zip(b)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0, f64::max)
+}
+
+fn mm(u: &[[Length; 3]]) -> Vec<[f64; 3]> {
+    u.iter().map(|u| u.map(Length::value)).collect()
+}
+
+fn steel() -> ElasticMaterial {
+    ElasticMaterial {
+        e: Stress::new(E_PA),
+        nu: Ratio::new(NU),
+        alpha: Cte::new(0.0),
+    }
+}
+
+/// The three structural loads: (a) uniform strain, (c) bending; both on the Tet10 `Tied`.
+#[derive(Clone, Copy, PartialEq)]
+enum Load {
+    Strain,
+    Bending,
+}
+
+fn structural_bcs(t: &Tied, load: Load) -> Vec<(usize, Axis, Length)> {
+    let zero = Length::new(0.0);
+    let mut fixed = Vec::new();
+    match load {
+        Load::Strain => {
+            for n in t.nodes_at(0.0) {
+                fixed.push((n, Axis::Z, zero));
+            }
+            for n in t.nodes_at(Z_END) {
+                fixed.push((n, Axis::Z, Length::new(END_MOVE_MM)));
+            }
+            let p1 = t.node_near(0.0, 0.0, 0.0);
+            let p2 = t.node_near(10.0, 0.0, 0.0);
+            fixed.extend([
+                (p1, Axis::X, zero),
+                (p1, Axis::Y, zero),
+                (p2, Axis::Y, zero),
+            ]);
+        }
+        Load::Bending => {
+            for n in t.nodes_at(0.0) {
+                fixed.extend([Axis::X, Axis::Y, Axis::Z].map(|a| (n, a, zero)));
+            }
+        }
+    }
+    fixed
+}
+
+struct Structural {
+    proto: Vec<[f64; 3]>,
+    residual: f64,
+    eq: Vec<[f64; 3]>,
+    tie: Vec<[f64; 3]>,
+}
+
+fn solve_structural(t: &Tied, load: Load, root: &Path) -> Structural {
+    let mesh = &t.mesh;
+    let n = mesh.nodes.len();
+    let fixed = structural_bcs(t, load);
+    let body = match load {
+        Load::Strain => [0.0; 3],
+        Load::Bending => [BODY_X, 0.0, 0.0],
+    };
+    let body_nodes = vec![body.map(BodyForce::new); n];
+    let temperature = vec![Temperature::new(T_REF_K); n];
+    let loads = Loads {
+        temperature: &temperature,
+        t_ref: Temperature::new(T_REF_K),
+        body_force: &body_nodes,
+    };
+    let rows = t.rows(3);
+    let proto = solve_elastic_mpc(
+        mesh,
+        &vec![steel(); mesh.tets.len()],
+        &loads,
+        &fixed,
+        &rows,
+        &[],
+    )
+    .expect("prototype elastic solve");
+    let model = inp::Model {
+        t_ref: Temperature::new(T_REF_K),
+        materials: BTreeMap::from([("A".to_string(), steel()), ("B".to_string(), steel())]),
+        constraints: fixed,
+        ..Default::default()
+    };
+    let step = inp::Step::Static {
+        body_force: body.map(BodyForce::new),
+        temperature: &temperature,
+    };
+    let run = |cards: &str, name: &str| {
+        let (_, text) = run_deck(mesh, &model, &step, cards, "", &root.join(name)).expect("ccx");
+        mm(&dat::read(&text, n).expect("job.dat").u.expect("U block"))
+    };
+    Structural {
+        proto: mm(&proto.u),
+        residual: proto.residual,
+        eq: run(&t.equations(&rows, 3), "eq"),
+        tie: run(&t.tie_cards(), "tie"),
+    }
+}
+
+struct Thermal {
+    proto: Vec<f64>,
+    residual: f64,
+    eq: Vec<f64>,
+    tie: Vec<f64>,
+}
+
+fn solve_thermal(t: &Tied, root: &Path) -> Thermal {
+    let mesh = &t.mesh;
+    let n = mesh.nodes.len();
+    let mut fixed: BTreeMap<usize, Temperature> = BTreeMap::new();
+    for node in t.nodes_at(0.0) {
+        fixed.insert(node, Temperature::new(300.0));
+    }
+    for node in t.nodes_at(Z_END) {
+        fixed.insert(node, Temperature::new(400.0));
+    }
+    let rows = t.rows(1);
+    let proto = solve_conduction_mpc(
+        mesh,
+        &vec![Conductivity::new(K_W); mesh.tets.len()],
+        &vec![HeatGeneration::new(0.0); n],
+        &fixed,
+        &rows,
+        &[],
+    )
+    .expect("prototype conduction solve");
+    let model = inp::Model {
+        t_ref: Temperature::new(300.0),
+        k: BTreeMap::from([
+            ("A".to_string(), Conductivity::new(K_W)),
+            ("B".to_string(), Conductivity::new(K_W)),
+        ]),
+        fixed,
+        ..Default::default()
+    };
+    let step = inp::Step::Thermal { convection: &[] };
+    let run = |cards: &str, name: &str| {
+        let (_, text) = run_deck(mesh, &model, &step, cards, "", &root.join(name)).expect("ccx");
+        dat::read(&text, n)
+            .expect("job.dat")
+            .temperature
+            .expect("NT block")
+            .iter()
+            .map(|t| t.value())
+            .collect::<Vec<_>>()
+    };
+    Thermal {
+        proto: proto.temperature.iter().map(|t| t.value()).collect(),
+        residual: proto.residual,
+        eq: run(&t.equations(&rows, 1), "eq"),
+        tie: run(&t.tie_cards(), "tie"),
+    }
+}
+
+/// The mean `u_x` (mm) over the nodes of the free end face z = 100.
+fn end_mean(t: &Tied, u: &[[f64; 3]]) -> f64 {
+    let nodes = t.nodes_at(Z_END);
+    nodes.iter().map(|&n| u[n][0]).sum::<f64>() / nodes.len() as f64
+}
+
+fn switch(name: &str, miss: f64, residual: f64) {
+    let flag = miss > SWITCH_REL && residual < miss;
+    println!(
+        "    {name}: closed-form miss {miss:.3e} beside residual {residual:.3e}{}",
+        if flag { "   <-- SWITCH SIGNAL" } else { "" }
+    );
+}
+
+#[test]
+fn tie_table() {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("tie_table");
+    let _ = std::fs::remove_dir_all(&root);
+    println!("O2: tied two-block bar, prototype vs CalculiX *EQUATION (same rows) vs *TIE");
+    println!(
+        "slave = block B (0.6 s), master = block A (s); rows u_s = sum N_i u_i on the master face's shape functions\n"
+    );
+    let eps = END_MOVE_MM / Z_END;
+    let mut means: Vec<(f64, f64, f64, f64)> = Vec::new();
+    for size in [5.0, 2.5] {
+        println!("s = {size} mm (block A), {} mm (block B)", 0.6 * size);
+        let dir = root.join(format!("s{size}"));
+
+        let t10 = tied(size, ElementOrder::Quadratic, &dir.join("tet10"));
+        println!(
+            "  Tet10: {} nodes, {} tets, {} slave nodes on z = 50, {} unprojected {:?}",
+            t10.mesh.nodes.len(),
+            t10.mesh.tets.len(),
+            t10.slaves,
+            t10.unprojected.len(),
+            t10.unprojected
+        );
+        let a = solve_structural(&t10, Load::Strain, &dir.join("a"));
+        let exact: Vec<[f64; 3]> = t10
+            .mesh
+            .nodes
+            .iter()
+            .map(|p| {
+                [
+                    -NU * eps * p.x.value(),
+                    -NU * eps * p.y.value(),
+                    eps * p.z.value(),
+                ]
+            })
+            .collect();
+        println!(
+            "  (a) uniform strain, relative L2 u: proto vs EQUATION {:.3e}, proto vs TIE {:.3e}",
+            rel_l2(&a.proto, &a.eq),
+            rel_l2(&a.proto, &a.tie)
+        );
+        switch("(a) prototype", rel_l2(&a.proto, &exact), a.residual);
+        println!(
+            "    (a) CalculiX vs closed form: EQUATION {:.3e}, TIE {:.3e}",
+            rel_l2(&a.eq, &exact),
+            rel_l2(&a.tie, &exact)
+        );
+
+        let c = solve_structural(&t10, Load::Bending, &dir.join("c"));
+        println!(
+            "  (c) bending, relative L2 u: proto vs EQUATION {:.3e}, proto vs TIE {:.3e}; residual {:.3e}",
+            rel_l2(&c.proto, &c.eq),
+            rel_l2(&c.proto, &c.tie),
+            c.residual
+        );
+        let m = (
+            end_mean(&t10, &c.proto),
+            end_mean(&t10, &c.eq),
+            end_mean(&t10, &c.tie),
+        );
+        println!(
+            "    (c) end-face mean u_x, mm: proto {:.9e}, EQUATION {:.9e}, TIE {:.9e}",
+            m.0, m.1, m.2
+        );
+        means.push((size, m.0, m.1, m.2));
+
+        let t4 = tied(size, ElementOrder::Linear, &dir.join("tet4"));
+        println!(
+            "  Tet4: {} nodes, {} tets, {} slave nodes on z = 50, {} unprojected {:?}",
+            t4.mesh.nodes.len(),
+            t4.mesh.tets.len(),
+            t4.slaves,
+            t4.unprojected.len(),
+            t4.unprojected
+        );
+        let b = solve_thermal(&t4, &dir.join("b"));
+        let exact_t: Vec<f64> = t4.mesh.nodes.iter().map(|p| 300.0 + p.z.value()).collect();
+        println!(
+            "  (b) linear temperature, max |dT| K: proto vs EQUATION {:.3e}, proto vs TIE {:.3e}",
+            max_dt(&b.proto, &b.eq),
+            max_dt(&b.proto, &b.tie)
+        );
+        switch("(b) prototype", rel_l2_t(&b.proto, &exact_t), b.residual);
+        println!(
+            "    (b) CalculiX vs closed form (relative L2 T): EQUATION {:.3e}, TIE {:.3e}",
+            rel_l2_t(&b.eq, &exact_t),
+            rel_l2_t(&b.tie, &exact_t)
+        );
+        println!();
+    }
+    println!(
+        "(c) change of the end-face mean u_x under the halving 5 -> 2.5 mm (relative to the 2.5 mm value)"
+    );
+    let (first, last) = (means[0], means[1]);
+    let change = |a: f64, b: f64| (b - a).abs() / b.abs();
+    println!(
+        "    proto {:.3e}, EQUATION {:.3e}, TIE {:.3e}",
+        change(first.1, last.1),
+        change(first.2, last.2),
+        change(first.3, last.3)
+    );
 }
