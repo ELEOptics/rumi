@@ -163,3 +163,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-08 headless: review M1 round 2, 1 blocking (CR #3097: check (2) lost its large-k condition with #3092; an edit to the approved spec, Core: escalated to the user on #3098); carried CRs #3067 and #3068 resolved; nothing pulled in (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-09 #3098 (user): accept
 - 2026-12-09 CR #3097 (user, #3098): accept; fix item #3100 in M1
+- 2026-12-09 headless: review M1 round 3, 1 blocking (CR #3102: check (2)'s Biot limit holds only at the lambda dt it was measured at, and the row fixes none; an edit to the approved spec, Core: escalated to the user on #3103); carried CRs #3067, #3068 and #3097 resolved; backlog #3101 (the 4.3 ratio's model) filed, not pulled in, offered in #3103's accept (row: Split, CR triage, commit order, wave dispatch).
