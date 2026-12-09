@@ -119,7 +119,11 @@ The bar 10 x 10 x 100 mm, one Gmsh mesh at 5 mm cut at z = 50 with the cut plane
 - `*PRE-TENSION SECTION` runs but is about 20 times off on Gmsh tets (cause not found; one unverified guess is the
   manual's warning about a surface touching edges or vertices of elements that have no face in it). Without a
   normal on the card it printed a NaN normal and segfaulted (exit 11) on Tet4. Its minimal deck ([#3056]) gives
-  −FL/(EA), so the card works on a structured bar and not on this mesh: `*EQUATION` is the comparison here.
+  −FL/(EA), so the card works on a structured bar (the `C3D8` bullet below) and not on this mesh: `*EQUATION` is the comparison here.
+- The hex bar ([#3106] comment): `*PRE-TENSION SECTION` on a structured `C3D8` bar (2 x 2 x 20, 5 mm cells) is exact. Mean
+  axial stress 1.000000000e7 Pa vs F/A, miss 0; opening +5.000000000e-6 m, magnitude miss 0 (the card reports tension
+  as a positive opening). So the tet bar's miss lies in the tet section surface, not in the card, and R10's
+  `*PRE-TENSION SECTION` reference cannot be used on tet meshes until the cause is known.
 
 ## O4: CalculiX's hex-to-tet tie against the all-Tet10 answer ([#3060])
 
@@ -144,7 +148,7 @@ table:
 | -- | -- |
 | `C3D8I` hex-tet (s = 2.5) vs the finest all-Tet10 value (s = 1.25) | 7.48478e-3 vs 7.50668e-3: 0.29% low (within 0.3%) |
 | `C3D8` hex-tet (s = 2.5) vs the finest all-Tet10 value | 7.24930e-3 vs 7.50668e-3: 3.43% low (locking) |
-| thermal hex-tet (s = 2.5) vs the converged all-Tet10 reference | 376.4345045 vs 376.4346760 K: 1.7e-4 K, within 3e-4 K |
+| thermal hex-tet (s = 2.5) vs the finest all-Tet10 value | 376.4345045 vs 376.4346760 K: 1.7e-4 K, within 3e-4 K; the values differ by less than the `.dat`'s 1e-4 K print resolution (`agent_docs/oracles/calculix.md`), so no order can be read and the hex-tet value cannot be told apart from all-Tet10 within `XCHECK_T` |
 
 The `C3D8` miss reads as locking (a full-integration brick in bending), which `C3D8I` removes; the tie's own error is
 at most the 0.3% that `C3D8I` leaves. The order miss has a likely cause, not a tested one: the cantilever's clamped
@@ -165,7 +169,7 @@ raised.
 | rumi's own hex-to-tet tie (Hex8 as master or slave) | not run; AU and AX |
 | Curved or gapped interfaces, a projection search distance | not run; AX's lens faces |
 | Wedge6 at the interface, pyramids | not run |
-| `*PRE-TENSION SECTION` on a Gmsh bar | run; 20 times off, cause not found |
+| `*PRE-TENSION SECTION` on a Gmsh bar | run; 20 times off, cause not found in the tet section surface; exact on a `C3D8` bar ([#3106] comment) |
 
 [#2980]: https://github.com/ELEOptics/rumi/issues/2980
 [#3052]: https://github.com/ELEOptics/rumi/issues/3052
@@ -177,3 +181,4 @@ raised.
 [#3085]: https://github.com/ELEOptics/rumi/issues/3085
 [#3091]: https://github.com/ELEOptics/rumi/issues/3091
 [#3099]: https://github.com/ELEOptics/rumi/issues/3099
+[#3106]: https://github.com/ELEOptics/rumi/issues/3106
