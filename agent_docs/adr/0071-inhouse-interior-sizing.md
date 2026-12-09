@@ -2,8 +2,8 @@
 
 Status: accepted (2026-12-09, by the user: "Size the interior", asked whether the in-house mesher should size the
 interior or the documentation should say `size_mm` sizes the surface only; the bound of sqrt 2 times `h`, proposed here
-on the record below, confirmed by the user the same day against a bound of `h`; decision 5, the mesher revision in the
-run id, the user's answer the same day)
+on the record below, confirmed by the user the same day against a bound of `h`; no mesher revision in the run id, the
+user's answer the same day, decision 5)
 Date: 2026-12-09
 
 Branch `engines/lane` of the engines programme (rumi v1.2, roadmap row `own-meshers`). Amends spec E4-09 (the frozen
@@ -82,18 +82,18 @@ thousands of points go in (rule v2 inserted 0 to 149).
    edge over it, the worst 2.12 `h`; review round 1). What is promised of the output is the band's share, held by the
    test against Gmsh's.
 
-5. **An in-house run's tool version is the crate's version and the mesher's revision** (`0.1.0+mesher.1`,
-   `TOOL_VERSION` in `crates/rumi-mesh-inhouse/src/lib.rs`), as a Gmsh run's is Gmsh's version. A run id hashes the
-   tool's version (ADR-0010), and the crate's version alone did not change when the mesher did, so a runs folder holding
-   an in-house run of the same request reused its old mesh after this change, as after every earlier change to the
-   mesher. The revision is raised with any change that can give a request another mesh. Every in-house run id, and the
-   id of every run downstream of one, changes once with this ADR (the user, 2026-12-09, against documenting the reuse).
+5. **No mesher revision in an in-house run's id.** A run is reused only by the build that made it (`complete()` in
+   `crates/rumi-jobs`, spec E2-04: HEAD, and a hash of the tree under `crates/` when it differs), so after any change to
+   the mesher the same request is meshed again under the same id and the old run is replaced. A revision in the tool
+   version (`0.1.0+mesher.1`, built and reverted, `7f37a8be` and its revert) would only have kept the old run beside the
+   new one, at the cost of every in-house run id changing once and a counter raised by hand. It was first chosen on the
+   premise that a runs folder reused an old mesh, which review round 2 showed false; on the corrected premise the user
+   chose to drop it (2026-12-09).
 
 New tests, no changed one: `crates/rumi-mesh-tet/tests/frozen_sized.rs` (the driver's postconditions on the hex prism
 and the slab, a bound no edge reaches giving `refine_frozen`'s mesh bit for bit, `InvalidBound`) and
 `crates/rumi-mesh-inhouse/tests/interior_size.rs` (the slab at 0.1 mm: every check, R6, the median interior edge in the
-band, more edges at size than Gmsh's) and `crates/rumi-mesh-inhouse/tests/revision.rs` (an in-house run's version is
-the crate's and more, and its id is not its inputs' id under the crate's version alone).
+band, more edges at size than Gmsh's).
 
 ## Consequences
 
