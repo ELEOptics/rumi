@@ -208,9 +208,10 @@ fn max_abs_diff(a: &[f64], b: &[f64]) -> f64 {
         .fold(0.0, f64::max)
 }
 
-/// With no constraint row the prototype's solves are the merged ones: the cube hanging from its z = 0 face
-/// under a body force, and conducting between 300 K and 400 K; on the Tet4 cube and on the Tet10 cube (the
-/// quadratic branch of the prototype's elastic solve; its conduction solve is Tet4 only, `NotImplemented`).
+/// With no constraint row the prototype's solves are the merged ones: the cube hanging from the corners of its z = 0
+/// face (on Tet10 that face's mid-edge nodes stay free) under a body force, and conducting between 300 K and 400 K;
+/// on the Tet4 cube and on the Tet10 cube (the quadratic branch of the prototype's elastic solve; its conduction
+/// solve is Tet4 only, `NotImplemented`).
 #[test]
 fn with_no_rows_the_prototype_is_the_merged_solve() {
     for (label, mesh) in [("Tet4", cube()), ("Tet10", cube10())] {
