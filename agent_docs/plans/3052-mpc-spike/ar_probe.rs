@@ -289,6 +289,12 @@ fn mesh_block(block: &str, size: f64, order: ElementOrder, root: &Path) -> Volum
 fn plane_tris(mesh: &VolumeMesh, z: f64) -> Vec<Tri> {
     let mut out = Vec::new();
     for (tag, tris) in &mesh.boundary {
+        // A Tet10 mesh must carry mids for every tag: fail loudly, never build linear rows silently.
+        assert_eq!(
+            mesh.tet_mids.is_empty(),
+            mesh.boundary_mids.get(tag).is_none(),
+            "face order must match mesh order for tag {tag:?}"
+        );
         for (i, t) in tris.iter().enumerate() {
             if t.iter().all(|&n| at(mesh, n, z)) {
                 out.push((*t, mesh.boundary_mids.get(tag).map(|m| m[i])));
