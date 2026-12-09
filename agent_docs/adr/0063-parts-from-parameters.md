@@ -36,7 +36,8 @@ to a circle). Surfaces are the analytic kinds of `rumi-nurbs`; a pcurve on a pla
 of its edge, and on a cylinder or sphere the lifted kind, as the STEP reader builds them, so a generated part
 and an imported one are the same kind of `Brep` to the mesher and the mass integrals.
 
-- A cylinder of one face has a seam edge (as `rumi-validate`'s `unit_cylinder` fixture). A disc's rim
+- A cylinder of one face has a seam edge (as `rumi-validate`'s `unit_cylinder` fixture; seam-free since the
+  amendment in Consequences). A disc's rim
   is four quarter cylinders with no seam, so the mesh has nodes on `+x`, `+y`, `-x` and `-y` at both ends of
   the rim: the points a kinematic support names (ADR-0019).
 - A sphere cap takes its sphere's poles off the part's axis (the sphere's own axis is the part's `x`). The cap
@@ -44,7 +45,8 @@ and an imported one are the same kind of `Brep` to the mesher and the mass integ
   rim subtends at the centre of curvature must be under 45 degrees (a private constant of `rumi-parts`, stated in the error); at or over it
   the builder returns `NotImplemented`.
 - The seam-free reader is row AI's, not merged. When it lands, the seams of the one-face cylinders are
-  rebuilt on it (one `Revolve::cylinder` function); nothing else in the builders changes.
+  rebuilt on it (one `Revolve::cylinder` function); nothing else in the builders changes. (Done: row AI
+  merged and the cylinders were rebuilt; see the 2026-12-08 amendment in Consequences.)
 
 **Parameters are typed** (`Length`, `Angle`, `Frame`; a disc's front and a cap face are `Profile::Flat` or
 `Profile::Sphere { radius }`, the radius signed: positive when the centre of curvature is on the `+z` side of
@@ -104,5 +106,16 @@ renamed them before merge.
 - Shapes outside the table (a cone, a chamfer, a non-circular rim, a cell with threads, a cap of 45 degrees
   or more) are `NotImplemented` or not expressible: they come as STEP (row `step-faces`) until a part needs
   them.
-- Revisit when row AI's seam-free faces merge (the seams go), when AW's hex meshes need a capped disc's cross-section
+- Amended 2026-12-08 with branch `engines/seam-free-parts`: the step row AI unblocked, as this spec said. A
+  one-face cylinder (a ring's and a barrel's walls and bores, a capped disc's rim) is built seam-free on row AI's
+  B-rep (plan [#2664]): a full-turn face over the angle's whole period whose two loops are its rims, each one
+  closed edge, the lower rim the outer loop (turning `+1`, `-1` on a reversed bore) and no seam edge or
+  generator line, as the STEP reader gives the same solid; only `Revolve::cylinder` changed. A disc's quarter
+  faces keep their four generator lines (the support nodes at `+x`, `+y`, `-x` and `-y`). A sphere cap keeps
+  this ADR's poles off the part's axis rather than row AI's rim loop and one-trim `Singular` pole loop: its
+  surface does not close on itself, its one rim loop does not turn, and row AI's checker accepts it
+  (`rumi-parts/tests/seam_free.rs`).
+- Revisit when row AI's seam-free faces merge (the seams go: done, above), when AW's hex meshes need a capped disc's cross-section
   (the same parameters feed `rumi-mesh-axi`), or when a part needs a face this table does not have.
+
+[#2664]: https://github.com/ELEOptics/rumi/issues/2664

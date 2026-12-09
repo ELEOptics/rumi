@@ -21,8 +21,7 @@ uses `rumi-validate` in its tests only.
   `MATERIAL_TENSOR` (1e-9 on each dot product); otherwise `PartError::Parameter`, never normalised. `axis_frame()` is the global frame.
 - `Profile::{Flat, Sphere { radius }}`: a disc's front or a cap face. The radius is signed: positive when the centre of
   curvature is on the `+z` side of the face's vertex.
-- `PartError::{Parameter { part, detail }, NotImplemented { what }, Build { part, detail }}`; `From<PartError>
-  for rumi_core::Error` (`Parameter` is `Failed { what: "parts" }`, `Build` is `Failed { what: "part build" }`:
+- `PartError::{Parameter { part, detail }, NotImplemented { what }, Build { part, detail }}`; `From<PartError> for rumi_core::Error` (`Parameter` is `Failed { what: "parts" }`, `Build` is `Failed { what: "part build" }`:
   the builder refused valid parameters, not the caller's fault; `NotImplemented` stays itself). Parameters are refused, never repaired.
 
 | Part | Parameters | Face tags |
@@ -42,9 +41,12 @@ not empty and does not start with `brep:`; a tag given to two faces of one part 
 `plane`, `cylinder` and `cap` (a sphere cap), then `finish`. Planes carry the exact affine image of each edge
 as its pcurve; cylinders and spheres carry lifted pcurves, as the STEP reader builds them.
 
-- A cylinder of one face has a seam edge, as `rumi-validate`'s `unit_cylinder`. When the seam-free reader (row
-  AI) lands, `Revolve::cylinder` is rebuilt on it and nothing else changes. A disc's rim is four quarter
-  cylinders with no seam.
+- A cylinder of one face (a ring's or a barrel's wall or bore, a capped disc's rim) is a full-turn face with no
+  seam edge, as the STEP reader gives it (row AI, plan #2664): its surface spans the whole turn and its two
+  loops are its rims, each one closed edge; the lower rim is the outer loop, turning `+1` in angle (`-1` on a
+  bore, a reversed face), and the upper the inner, turning the other way. A ring, a barrel or a capped disc has one
+  vertex and one edge per circle of its profile and no generator line (`Revolve::full_turn_cylinder`). A disc's rim is four quarter
+  cylinders with no seam, their four generator lines at `+x`, `+y`, `-x` and `-y`.
 - A sphere cap's sphere has its poles off the part's axis (the sphere's own axis is the part's `x`), so the cap
   has no pole and no seam. The half-angle its rim subtends at the centre of curvature must be under
   45 degrees (a private constant; the `NotImplemented` text states it), else `NotImplemented`.
@@ -53,5 +55,7 @@ as its pcurve; cylinders and spheres carry lifted pcurves, as the STEP reader bu
 
 `cargo test -p rumi-parts`: volumes and face areas against closed forms (`rumi_brep::mass::properties`,
 `mass::face_area`) to `MASS_REL` (`tests/tolerances.rs`), every part through `BrepChecks`, every face tagged
-once, bad parameters and repeated tags refused; `tests/boundary.rs`: no public name is an optics word.
+once, bad parameters and repeated tags refused; `tests/seam_free.rs`: no seam edge on a one-face cylinder (its
+loops' turns, one edge per circle), the ring's and barrel's volume, area, walls and centroid, the disc's quarter
+faces and the caps unchanged; `tests/boundary.rs`: no public name is an optics word.
 `-- --nocapture` prints the measured numbers.

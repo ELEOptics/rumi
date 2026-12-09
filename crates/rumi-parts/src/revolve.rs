@@ -3,7 +3,8 @@
 //! A part is a closed chain of profile segments in the `(r, z)` half-plane, walked with the material on the
 //! left. Each segment is one kind of face: a plane (`z` constant), a cylinder (`r` constant) or a sphere cap (an
 //! arc from the axis to a circle). Each profile point off the axis is a circle of `n` arcs and `n` vertices.
-//! With `n = 1` a cylinder is one face with a seam edge; with `n > 1` it is `n` faces and has no seam.
+//! With `n = 1` a cylinder is one full-turn face whose two loops are its rims, with no seam edge (the form the
+//! STEP reader gives it, plan #2664); with `n > 1` it is `n` faces, each a quarter or less, and has no seam.
 //!
 //! Surfaces are the analytic kinds of `rumi-nurbs`. A pcurve on a plane is the exact affine image of its edge
 //! (the same rational arc); on a cylinder or a sphere it is the lifted kind (the closed-form inversion of the
@@ -412,8 +413,8 @@ impl Revolve {
     }
 
     /// The cylinder between `lower` and `upper` (circles of one radius about the part's axis, cut alike), its
-    /// outward normal away from the axis (`outward`) or toward it (a bore). One face with a seam for a circle of
-    /// one arc, else one face per arc; `tag(k)` names face `k`.
+    /// outward normal away from the axis (`outward`) or toward it (a bore). One full-turn face with no seam for
+    /// a circle of one arc ([`Self::full_turn_cylinder`]), else one face per arc; `tag(k)` names face `k`.
     pub(crate) fn cylinder(
         &mut self,
         lower: &Circle,
@@ -422,6 +423,9 @@ impl Revolve {
         tag: impl Fn(usize) -> String,
     ) -> Result<(), PartError> {
         let n = lower.n();
+        if n == 1 {
+            return self.full_turn_cylinder(lower, upper, outward, tag(0));
+        }
         let r = lower.radius;
         // The generators: line `k` from the lower circle's vertex `k` up to the upper circle's.
         let mut lines = Vec::with_capacity(n);
@@ -546,6 +550,43 @@ impl Revolve {
             let l = self.b.add_loop(LoopKind::Outer, trims);
             self.face(surface, !outward, vec![l], tag(k));
         }
+        Ok(())
+    }
+
+    /// The full-turn cylinder between `lower` and `upper` (circles of one arc each, one radius, about the part's
+    /// axis): one face over the angle's whole period with the two rims as its loops and no seam edge, the form
+    /// the STEP reader gives a full-turn face (`CONVENTIONS.md`, Frames and orientation; plan #2664). The lower
+    /// rim is the outer loop: along its edge (turning `+1` in angle) for an outward face, against it (`-1`) for a
+    /// bore, which is a reversed face; the upper rim, the inner loop, turns the other way. Each pcurve is lifted
+    /// from angle 0, where the rims' vertices are.
+    fn full_turn_cylinder(
+        &mut self,
+        lower: &Circle,
+        upper: &Circle,
+        outward: bool,
+        tag: String,
+    ) -> Result<(), PartError> {
+        let surface = Surface::cylinder(
+            &self.ax.frame(),
+            Length::new(lower.radius),
+            (Param::new(0.0), Param::new(TAU)),
+            (Length::new(lower.z), Length::new(upper.z)),
+        )
+        .map_err(|e| self.build_error(e))?;
+        let mut loops = Vec::with_capacity(2);
+        for (kind, circle, ccw) in [
+            (LoopKind::Outer, lower, outward),
+            (LoopKind::Inner, upper, !outward),
+        ] {
+            let trims = self.ring(circle, ccw, |s, k, reversed| {
+                s.lifted(circle, k, reversed, &surface, Some(0.0), |p| {
+                    (p[1].atan2(p[0]), p[2])
+                })
+            })?;
+            loops.push(self.b.add_loop(kind, trims));
+        }
+        let surface = self.b.add_surface(surface);
+        self.face(surface, !outward, loops, tag);
         Ok(())
     }
 
