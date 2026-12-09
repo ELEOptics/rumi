@@ -50,10 +50,6 @@ const INTERIOR_SIZE_BAND: f64 = std::f64::consts::SQRT_2;
 const NODES_PER_SURFACE_NODE: usize = 100;
 /// The tool name of the run.
 const TOOL: &str = "inhouse";
-/// The tool version of the run, and so part of its id (ADR-0010): the crate's version, then `+mesher.<n>`, the
-/// mesher's revision (ADR-0071, decision 5). Raise `<n>` with any change that can give a request another mesh, so that
-/// a runs folder does not reuse a run the older mesher made. 1: the interior sized at sqrt 2 `h` (ADR-0071).
-const TOOL_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+mesher.1");
 
 fn tet_error(e: TetError) -> Error {
     Error::Failed {
@@ -577,7 +573,7 @@ fn cached_run(
         what: "io",
         detail: format!("{}: {e}", path.display()),
     };
-    let run = Run::start(runs_root, TOOL, TOOL_VERSION, inputs, &[]).map_err(|e| {
+    let run = Run::start(runs_root, TOOL, env!("CARGO_PKG_VERSION"), inputs, &[]).map_err(|e| {
         io(
             runs_root,
             match e {
