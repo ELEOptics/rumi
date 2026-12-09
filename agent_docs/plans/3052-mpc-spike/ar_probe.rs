@@ -15,6 +15,12 @@
 //! and `*TIE`), and prints O2's table. oracle: closed-form uniform strain `u = (-nu e x, -nu e y, e z)` and linear
 //! temperature `T = 300 + z`; reference CalculiX 2.23 `*EQUATION` and `*TIE`.
 //!
+//! `pretension_table` (plan #3052, O3; `run.sh pretension`) is a record too: it meshes the bar of one Gmsh Tet10 mesh
+//! (`PRETENSION_BAR`, set by `pretension.cmd`), duplicates the nodes of the cut plane z = 50, joins the pairs by rows with
+//! the gap dof `g`, solves with the prototype and with CalculiX (`*EQUATION`, `g` a reference node; and
+//! `*PRE-TENSION SECTION`), and prints O3's table. oracle: closed-form axial stress `F/A` and `g = -F L / (E A)`;
+//! reference CalculiX 2.23. Without `PRETENSION_BAR` (`run.sh mpc`) it prints a skip line and passes.
+//!
 //! Run through the scratch copy that `mpc.patch` is applied to: `run.sh mpc` (the hand checks; `tie_table` needs
 //! `TIE_BLOCKS` and fails without it) and `run.sh tie` (`tie_table`).
 
@@ -28,8 +34,8 @@ use rumi_core::{
     BodyForce, Conductivity, Cte, HeatGeneration, Length, Point3, Ratio, Stress, Temperature,
 };
 use rumi_fem::{
-    ElasticMaterial, Loads, MpcRow, solve_conduction_mpc, solve_conduction_with, solve_elastic_mpc,
-    solve_elastic_with, solve_reduced,
+    ElasticMaterial, Loads, MpcRow, element_stress, solve_conduction_mpc, solve_conduction_with,
+    solve_elastic_mpc, solve_elastic_with, solve_reduced,
 };
 use rumi_mesh::{Axis, VolumeMesh};
 use rumi_mesh_gmsh::{ElementOrder, MeshSpec, mesh_step_spec};
@@ -852,5 +858,345 @@ fn tie_table() {
         change(first.1, last.1),
         change(first.2, last.2),
         change(first.3, last.3)
+    );
+}
+
+// ---- O3: the pretensioned bar --------------------------------------------------------------------------------
+
+/// The pretension, N.
+const PRETENSION_N: f64 = 1000.0;
+/// The bar's cross-section, m^2 (10 mm x 10 mm), and length, m.
+const BAR_AREA_M2: f64 = 1e-4;
+const BAR_LEN_M: f64 = 0.1;
+
+/// The bar cut at z = 50: the mesh with the cut plane's nodes duplicated (copies appended, the upper elements
+/// renumbered onto them), the `(lower, upper)` node pairs, and the undivided mesh for `*PRE-TENSION SECTION`.
+struct Cut {
+    whole: VolumeMesh,
+    split: VolumeMesh,
+    pairs: Vec<(usize, usize)>,
+}
+
+fn upper(mesh: &VolumeMesh, tet: &[usize; 4]) -> bool {
+    tet.iter().map(|&n| z_of(mesh, n)).sum::<f64>() / 4.0 > Z_TIE
+}
+
+fn cut_bar(size: f64, order: ElementOrder, root: &Path) -> Cut {
+    let dir = PathBuf::from(std::env::var("PRETENSION_BAR").expect("PRETENSION_BAR"));
+    let spec = MeshSpec {
+        size: Length::new(size),
+        order,
+        boolean_tolerance: IMPORT_BOOLEAN.length(),
+    };
+    let (_, mut whole) = mesh_step_spec(&dir.join("bar.step"), &spec, root).expect("mesh the bar");
+    whole.regions = vec!["A".to_string(); whole.tets.len()];
+    whole.boundary.clear();
+    whole.boundary_mids.clear();
+    whole.boundary_quads.clear();
+    let n0 = whole.nodes.len();
+    let mut plane: Vec<usize> = Vec::new();
+    for (t, tet) in whole.tets.iter().enumerate() {
+        if upper(&whole, tet) {
+            plane.extend(tet.iter().copied());
+            plane.extend(whole.tet_mids.get(t).into_iter().flatten().copied());
+        }
+    }
+    plane.sort_unstable();
+    plane.dedup();
+    plane.retain(|&n| at(&whole, n, Z_TIE));
+    let copy: BTreeMap<usize, usize> = plane
+        .iter()
+        .enumerate()
+        .map(|(k, &n)| (n, n0 + k))
+        .collect();
+    let mut split = whole.clone();
+    split.nodes.extend(plane.iter().map(|&n| whole.nodes[n]));
+    for t in 0..split.tets.len() {
+        if upper(&whole, &whole.tets[t]) {
+            let remap = |n: usize| copy.get(&n).copied().unwrap_or(n);
+            split.tets[t] = whole.tets[t].map(remap);
+            if let Some(mids) = whole.tet_mids.get(t) {
+                split.tet_mids[t] = mids.map(remap);
+            }
+        }
+    }
+    Cut {
+        whole,
+        split,
+        pairs: plane.iter().map(|&n| (n, copy[&n])).collect(),
+    }
+}
+
+impl Cut {
+    /// `u_s = u_m + g n` per pair and axis, `n = +z`; `g` is the dof past the nodes.
+    fn rows(&self) -> Vec<MpcRow> {
+        let g = 3 * self.split.nodes.len();
+        let mut rows = Vec::new();
+        for &(m, s) in &self.pairs {
+            for axis in 0..3 {
+                let mut terms = vec![(3 * m + axis, 1.0)];
+                if axis == 2 {
+                    terms.push((g, 1.0));
+                }
+                rows.push(MpcRow {
+                    slave: 3 * s + axis,
+                    terms,
+                    constant: 0.0,
+                });
+            }
+        }
+        rows
+    }
+
+    /// `*EQUATION` cards of [`Cut::rows`]: `u_s - u_m - g = 0`, `g` the z dof of the reference node.
+    fn equations(&self, reference: usize) -> String {
+        let mut out = String::from("*EQUATION\n");
+        for &(m, s) in &self.pairs {
+            for axis in 0..3 {
+                let mut terms = vec![(s + 1, axis + 1, 1.0), (m + 1, axis + 1, -1.0)];
+                if axis == 2 {
+                    terms.push((reference, 3, -1.0));
+                }
+                writeln!(out, "{}", terms.len()).unwrap();
+                let cells: Vec<String> = terms
+                    .iter()
+                    .map(|&(n, d, c)| format!("{n}, {d}, {}", num(c)))
+                    .collect();
+                writeln!(out, "{}", cells.join(", ")).unwrap();
+            }
+        }
+        out
+    }
+
+    /// `*SURFACE` lines: the faces on the cut plane of the lower elements (as `surface_lines` numbers them).
+    fn section_surface(&self) -> String {
+        let mesh = &self.whole;
+        let mut out = String::new();
+        for (t, tet) in mesh.tets.iter().enumerate() {
+            if upper(mesh, tet) {
+                continue;
+            }
+            for (f, c) in TET_FACES.iter().enumerate() {
+                if c.iter().all(|&i| at(mesh, tet[i], Z_TIE)) {
+                    writeln!(out, "{}, S{}", t + 1, f + 1).unwrap();
+                }
+            }
+        }
+        out
+    }
+}
+
+/// The axial holds of the pretension case on `mesh`: z = 0 and z = 100 held axially, 3-2-1 lateral points.
+fn bar_bcs(mesh: &VolumeMesh) -> Vec<(usize, Axis, Length)> {
+    let zero = Length::new(0.0);
+    let corner = |x: f64| {
+        (0..mesh.nodes.len())
+            .find(|&n| {
+                at(mesh, n, 0.0)
+                    && (mesh.nodes[n].x.value() - x).abs() < COINCIDENT.length().value()
+                    && mesh.nodes[n].y.value().abs() < COINCIDENT.length().value()
+            })
+            .expect("a corner node")
+    };
+    let mut fixed = Vec::new();
+    for n in 0..mesh.nodes.len() {
+        if at(mesh, n, 0.0) || at(mesh, n, Z_END) {
+            fixed.push((n, Axis::Z, zero));
+        }
+    }
+    let (p1, p2) = (corner(0.0), corner(10.0));
+    fixed.extend([
+        (p1, Axis::X, zero),
+        (p1, Axis::Y, zero),
+        (p2, Axis::Y, zero),
+    ]);
+    fixed
+}
+
+fn tet_volume_mm3(mesh: &VolumeMesh, tet: &[usize; 4]) -> f64 {
+    let p = |i: usize| {
+        let n = mesh.nodes[tet[i]];
+        [n.x.value(), n.y.value(), n.z.value()]
+    };
+    let (a, b, c, d) = (p(0), p(1), p(2), p(3));
+    let v = |q: [f64; 3]| [q[0] - a[0], q[1] - a[1], q[2] - a[2]];
+    let (u, v2, w) = (v(b), v(c), v(d));
+    ((u[0] * (v2[1] * w[2] - v2[2] * w[1]) - u[1] * (v2[0] * w[2] - v2[2] * w[0])
+        + u[2] * (v2[0] * w[1] - v2[1] * w[0]))
+        / 6.0)
+        .abs()
+}
+
+fn stop_flag(name: &str, got: f64, want: f64, residual: f64) {
+    let miss = rel(got, want);
+    println!(
+        "    {name}: {got:.9e} vs closed form {want:.9e}: miss {miss:.3e} beside residual {residual:.3e}{}",
+        if miss > SWITCH_REL {
+            "   <-- STOP (> 1e-9)"
+        } else {
+            ""
+        }
+    );
+}
+
+#[test]
+fn pretension_table() {
+    let Ok(_) = std::env::var("PRETENSION_BAR") else {
+        println!("pretension_table: skipped, PRETENSION_BAR is unset (run.sh pretension sets it)");
+        return;
+    };
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("pretension_table");
+    let _ = std::fs::remove_dir_all(&root);
+    println!(
+        "O3: pretensioned bar 10 x 10 x 100 mm, one Gmsh mesh at 5 mm, cut at z = 50, F = {PRETENSION_N} N\n"
+    );
+    println!("== Tet10 (judged) ==");
+    pretension_case(ElementOrder::Quadratic, &root.join("tet10"));
+    println!("\n== Tet4 (beside: does *PRE-TENSION SECTION handle mid-edge nodes?) ==");
+    pretension_case(ElementOrder::Linear, &root.join("tet4"));
+}
+
+fn pretension_case(order: ElementOrder, root: &Path) {
+    let cut = cut_bar(5.0, order, &root.join("mesh"));
+    let (n0, n) = (cut.whole.nodes.len(), cut.split.nodes.len());
+    println!(
+        "  {n0} nodes, {} tets, {} node pairs on the cut ({n} nodes after duplicating); g = dof {}",
+        cut.split.tets.len(),
+        cut.pairs.len(),
+        3 * n
+    );
+    let temperature = vec![Temperature::new(T_REF_K); n];
+    let loads = Loads {
+        temperature: &temperature,
+        t_ref: Temperature::new(T_REF_K),
+        body_force: &vec![[BodyForce::new(0.0); 3]; n],
+    };
+    let fixed = bar_bcs(&cut.split);
+    let materials = vec![steel(); cut.split.tets.len()];
+    // The energy is U - Fg g, so the stationary stress is -Fg/A: the tension F/A needs Fg = -F (the gap g closes).
+    let proto = solve_elastic_mpc(
+        &cut.split,
+        &materials,
+        &loads,
+        &fixed,
+        &cut.rows(),
+        &[-PRETENSION_N],
+    )
+    .expect("prototype pretension solve");
+    let g = proto.g[0];
+    let stress = element_stress(&cut.split, &materials, &loads, &proto.u).expect("stress");
+    let (mut sum, mut vol, mut worst) = (0.0, 0.0, 0.0_f64);
+    let want_s = PRETENSION_N / BAR_AREA_M2;
+    for (t, s) in stress.iter().enumerate() {
+        let v = tet_volume_mm3(&cut.split, &cut.split.tets[t]);
+        sum += s[2].value() * v;
+        vol += v;
+        worst = worst.max((s[2].value() - want_s).abs() / want_s);
+    }
+    println!(
+        "prototype (generalized load on g = -F: the energy is U - Fg g, stationary at stress -Fg/A, so tension F/A needs Fg = -F and g closes, g < 0)"
+    );
+    stop_flag("mean axial stress, Pa", sum / vol, want_s, proto.residual);
+    println!("    worst element axial stress deviation from F/A: {worst:.3e} (relative)");
+    stop_flag(
+        "g, m",
+        g,
+        -PRETENSION_N * BAR_LEN_M / (E_PA * BAR_AREA_M2),
+        proto.residual,
+    );
+
+    // CalculiX *EQUATION: the same rows, g the z dof of a reference node (CalculiX id n + 1), job.dat read with n + 1.
+    let reference = n + 1;
+    let model = inp::Model {
+        t_ref: Temperature::new(T_REF_K),
+        materials: BTreeMap::from([("A".to_string(), steel())]),
+        constraints: fixed.clone(),
+        ..Default::default()
+    };
+    let step = inp::Step::Static {
+        body_force: [BodyForce::new(0.0); 3],
+        temperature: &temperature,
+    };
+    let node_card = |id: usize| format!("*NODE, NSET=NALL\n{id}, 0e0, 0e0, 0e0\n");
+    let eq_cards = format!(
+        "{}*BOUNDARY\n{reference}, 1, 2\n{}",
+        node_card(reference),
+        cut.equations(reference)
+    );
+    let (_, text) = run_deck(
+        &cut.split,
+        &model,
+        &step,
+        &eq_cards,
+        &format!("*CLOAD\n{reference}, 3, {}\n", num(-PRETENSION_N)),
+        &root.join("eq"),
+    )
+    .expect("ccx *EQUATION");
+    let eq = mm(&dat::read(&text, n + 1)
+        .expect("job.dat")
+        .u
+        .expect("U block"));
+    println!("CalculiX *EQUATION (same rows, g = z dof of node {reference}, CLOAD -F)");
+    let mine = mm(&proto.u);
+    println!(
+        "    relative L2 u, prototype vs EQUATION: {:.3e}; g: {:.9e} m vs prototype {:.9e} m",
+        rel_l2(&mine, &eq[..n]),
+        eq[n][2] * 1e-3,
+        g
+    );
+
+    // CalculiX *PRE-TENSION SECTION on the undivided mesh: the reference node's dof 1 carries F.
+    let reference = n0 + 1;
+    let model = inp::Model {
+        constraints: bar_bcs(&cut.whole),
+        ..model
+    };
+    let temperature = vec![Temperature::new(T_REF_K); n0];
+    let step = inp::Step::Static {
+        body_force: [BodyForce::new(0.0); 3],
+        temperature: &temperature,
+    };
+    let section_cards = format!(
+        "{}*SURFACE, NAME=SP, TYPE=ELEMENT\n{}*PRE-TENSION SECTION, SURFACE=SP, NODE={reference}\n0., 0., 1.\n",
+        node_card(reference),
+        cut.section_surface()
+    );
+    let (_, text) = run_deck(
+        &cut.whole,
+        &model,
+        &step,
+        &section_cards,
+        &format!("*CLOAD\n{reference}, 1, {}\n", num(PRETENSION_N)),
+        &root.join("section"),
+    )
+    .expect("ccx *PRE-TENSION SECTION");
+    let sec = mm(&dat::read(&text, n0 + 1)
+        .expect("job.dat")
+        .u
+        .expect("U block"));
+    println!(
+        "CalculiX *PRE-TENSION SECTION (undivided mesh, the lower elements' faces, normal +z away from them given, CLOAD +F on dof 1 of node {reference})"
+    );
+    // A section node prints once, so the prototype's lower and upper copies are each compared.
+    let side = |pick_upper: bool| -> Vec<[f64; 3]> {
+        let mut v = mine[..n0].to_vec();
+        if pick_upper {
+            for &(m, s) in &cut.pairs {
+                v[m] = mine[s];
+            }
+        }
+        v
+    };
+    println!(
+        "    relative L2 u over the {n0} mesh nodes: prototype lower copy {:.3e}, upper copy {:.3e}",
+        rel_l2(&side(false), &sec[..n0]),
+        rel_l2(&side(true), &sec[..n0])
+    );
+    println!(
+        "    reference node u (mm): {:.9e}, {:.9e}, {:.9e}; prototype g {:.9e} mm",
+        sec[n0][0],
+        sec[n0][1],
+        sec[n0][2],
+        g * 1e3
     );
 }
