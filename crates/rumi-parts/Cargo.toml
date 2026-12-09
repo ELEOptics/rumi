@@ -15,4 +15,5 @@ rumi-nurbs = { path = "../rumi-nurbs" }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+rumi-step = { path = "../rumi-step" }
 rumi-validate = { path = "../rumi-validate" }

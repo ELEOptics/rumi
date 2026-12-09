@@ -18,6 +18,7 @@ Every fixture records its source and how it was made (`agent_docs/testing/README
 | `gap.step` | 10 mm cube, mm units, 6 faces, 12 edges: the top face a bicubic `B_SPLINE_SURFACE_WITH_KNOTS`, its four rim edges `B_SPLINE_CURVE_WITH_KNOTS`, the rest planes and lines (the shape of `bspline_cap_step` in `crates/rumi-step/src/topology.rs`); the `VERTEX_POINT` at (0, 0, 10) moved 10 µm to z = 10.01, a 10 µm gap to the two B-spline edges that meet there. `rumi-step` `read` reads it and lists the moved corner in `widened` (ADR-0045); OCCT reads one closed cube of volume 1000 mm³ (O3, plan #1208) | `gap.py` | `python3 gap.py`, 2026-10-29 |
 | `boss.step` | 20 x 20 x 5 mm plate with a cylindrical boss (R = 5 mm, 10 mm tall) on its top face, mm units, one `PRODUCT` named `boss`; the boss's top rim filleted at 1 mm (convex, a `TOROIDAL_SURFACE` of major 4, minor 1) and its foot filleted at 1 mm (concave, major 6, minor 1). OCCT reads 10 faces, 19 edges, volume 2786.0005 mm³ (O1, plan #1366) | `boss.py` | `python3 boss.py`, Gmsh 4.15.2 Python API, 2026-10-29 |
 | `rational.step` | 10 x 10 x 10 mm box (z = 0 to 10) topped by a rational biquadratic patch over the 10 mm square, mm units, one `PRODUCT` named `rational`; the 3 x 3 net has the points at (5, 0) and (5, 5) lifted to z = 13, weights `[1,2,1, 1,2,1, 1,1,1]` (rows in y). The top face is a `RATIONAL_B_SPLINE_SURFACE`, its rim edges include a `RATIONAL_B_SPLINE_CURVE`. OCCT reads 6 faces, 12 edges, volume 1086.4861 mm³ (O3, plan #1366) | `rational.py` | `python3 rational.py`, Gmsh 4.15.2 Python API, 2026-10-30 |
+| `ring.step` | ring of inner radius 9 mm, outer 12 mm, 2.5 mm long about +z from z = 0, mm units, one `PRODUCT` named `ring`: 4 faces (2 planes, 2 cylinders with OCC's seam edges); the generated `rumi_parts::Ring` of the same size is compared with it as `rumi_step::read` gives it (`crates/rumi-parts/tests/seam_free.rs`) | `ring.py` | `python3 ring.py`, Gmsh 4.15.2 Python API, 2026-12-09 |
 | `Cooke Triplet Barrel Demo.step` | Onshape export of a Cooke triplet in its barrel (E1-07). Unhealed it does not mesh: Lens 2's rim fails with `PLC Error`, Lens 1 and Lens 3 overlap the barrel, and no lens shares a face with it (`agent_docs/knowledge/12-cad-healing.md`, Defect table). With its heal map it meshes Lens 1 and Lens 3 in the barrel (plan #659, ADR-0022); the STEP is kept as is | Onshape export, by hand | Onshape, before 2026-10 |
 | `Cooke Triplet Barrel Demo.heal.json` | heal map for the Cooke STEP: drop `Lens 2` and `Image Plane`, cut the barrel by `Lens 1` and by `Lens 3` | `agent_docs/knowledge/12-cad-healing.md` | by hand, 2026-10-13 |
 | `Cooke Triplet Barrel Demo.faces.json` | face map for the Cooke STEP: `opt:0`, `opt:1` (Lens 1) and `opt:4`, `opt:5` (Lens 3), ADR-0023's numbering along +Z, each at the mid-aperture point (table below) | the STEP's own faces | Gmsh 4.15.2 `getClosestPoint`, 2026-10-13 |
@@ -199,6 +200,15 @@ python3 hex_prism.py
 The hexagonal prism of `surf.py`'s `build_hex` (plan #2351, M1, O1): the hexagon (+-10, 0), (+-5, +-8.75) mm extruded 10 mm (z = 0 to 10), 8 planar faces, one `PRODUCT` named `hex_prism`; OCCT reads one volume of 2625 mm³. As `boss.py`: the script renames the lone `PRODUCT` and pins the `FILE_NAME` timestamp, so a regenerated file is identical byte for byte.
 Committed `hex_prism.step`: SHA-256 `bbf7f485df331f65c36f39bf19f334ea4eb6093d09cdb66b27b5e82469817d22`.
 `hex_prism.oracle.json` and `hex_prism.mass.json` are `summary.json` and `mass.json` of `step_import` run on it (`agent_docs/oracles/gmsh.md`, "step_import"), the Gmsh venv's `bin` on `PATH`.
+
+`ring.step`, from `fixtures/step/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+python3 ring.py
+```
+
+OCC's cut of a 9 mm cylinder from a 12 mm one, both 2.5 mm long from z = 0. As `hex_prism.py`: the script renames the lone `PRODUCT` and pins the `FILE_NAME` timestamp, so a regenerated file is identical byte for byte. It has no `oracle.json`: its oracle use is the generated ring's comparison.
+Committed `ring.step`: SHA-256 `4b028a7b41be8500419443f827e4b47ab30e4e33700a38551f4fb3c06c961026`.
 
 `cut_hole.step`, from `fixtures/step/` with the Gmsh venv's `bin` on `PATH`:
 

@@ -6,6 +6,8 @@
 //! loops turn, `+1` outer and `-1` inner, swapped on a reversed face) and the topology of a solid of revolution
 //! with no generator line (one vertex and one closed edge per circle); closed-form ring and stepped tube volume
 //! pi (b^2 - a^2) l summed, wall 2 pi r l, centroid on the axis at half the length
+//! oracle: reference OCCT through Gmsh (`fixtures/step/ring.py`) as `rumi_step::read` gives it: the generated ring's
+//! faces, their surfaces, outward sides, loops and turns, edges, vertices, areas and mass are the read ring's
 
 mod tolerances;
 
@@ -391,4 +393,135 @@ fn sphere_caps_keep_their_poles_off_the_axis() {
         }
     }
     assert_eq!(caps, 2);
+}
+
+/// One face of a ring, as compared: its surface kind and size (a cylinder's radius, a plane's height), which way
+/// its outward normal points (a cylinder's away from the axis `+1`; a plane's along `+z` `+1`), each loop's turns,
+/// and its area.
+#[derive(Debug)]
+struct FaceForm {
+    kind: &'static str,
+    size: f64,
+    outward: i32,
+    turns: Vec<[i32; 2]>,
+    area: f64,
+}
+
+/// `part`'s faces as compared, sorted by kind, size and side. A cylinder's surface is `o + r (cos u x + sin u y) +
+/// v z`, whose `u`-by-`v` normal points away from the axis for a right-handed frame, so its outward side is `+1`
+/// unless the face is reversed; a plane's normal is its frame's `z`, flipped on a reversed face. Every surface must
+/// be about, or across, the `z` axis through the origin.
+fn forms(part: &Part) -> Vec<FaceForm> {
+    let b = &part.brep;
+    let faces: Vec<FaceId> = b
+        .solid_ids()
+        .flat_map(|sid| b.solid(sid).shells.clone())
+        .flat_map(|sh| b.shell(sh).faces.clone())
+        .collect();
+    assert_eq!(
+        faces.len(),
+        b.faces().len(),
+        "{}: a face in no shell",
+        part.name
+    );
+    let mut out: Vec<FaceForm> = faces
+        .into_iter()
+        .map(|face| {
+            let (f, i) = (b.face(face), face.index());
+            let s = if f.reversed { -1 } else { 1 };
+            let (kind, size, outward) = match b.surface(f.surface).analytic() {
+                Some(Analytic::Cylinder { frame, radius }) => {
+                    let (o, z) = (frame.origin, frame.z_axis);
+                    assert!(
+                        o.x.value() == 0.0
+                            && o.y.value() == 0.0
+                            && z.x.value() == 0.0
+                            && z.y.value() == 0.0,
+                        "{}: a cylinder off the z axis: {frame:?}",
+                        part.name
+                    );
+                    ("cylinder", radius.value(), s)
+                }
+                Some(Analytic::Plane { frame }) => {
+                    let z = frame.z_axis;
+                    assert!(
+                        z.x.value() == 0.0 && z.y.value() == 0.0,
+                        "{}: a plane not across z: {frame:?}",
+                        part.name
+                    );
+                    (
+                        "plane",
+                        frame.origin.z.value(),
+                        s * z.z.value().signum() as i32,
+                    )
+                }
+                other => panic!("{}: face {i} is {other:?}", part.name),
+            };
+            let mut turns: Vec<[i32; 2]> = f.loops.iter().map(|l| turns(b, *l).unwrap()).collect();
+            turns.sort_unstable();
+            FaceForm {
+                kind,
+                size,
+                outward,
+                turns,
+                area: face_area(b, face).unwrap().value(),
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        (a.kind, a.size, a.outward)
+            .partial_cmp(&(b.kind, b.size, b.outward))
+            .unwrap()
+    });
+    out
+}
+
+/// Given `fixtures/step/ring.step` (OCC's ring of `ring()`'s radii and length, from z = 0, by `ring.py`) read by
+/// `rumi_step::read`, and `ring()` built; when their faces are set side by side; then they have the same faces (two
+/// planes facing out of the ends, the outer cylinder facing away from the axis and the inner towards it), the same
+/// loops with the same turns, the same numbers of edges and vertices, the same areas, volume and centroid: the
+/// generated ring is the form the STEP reader gives (the reviewer's backlog of the seam-free step; the user,
+/// 2026-12-09).
+#[test]
+fn a_generated_ring_is_the_ring_the_step_reader_gives() {
+    let path =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/ring.step");
+    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let model = rumi_step::read(&bytes, rumi_core::tolerance::IMPORT_BOOLEAN, BrepChecks)
+        .expect("ring.step reads");
+    assert_eq!(model.solids.len(), 1, "one solid");
+    let read = Part {
+        name: "ring.step".into(),
+        brep: model.solids[0].brep.clone(),
+    };
+    let made = built(&PartSpec::Spacer(ring()));
+
+    let (a, b) = (forms(&made), forms(&read));
+    println!("generated {a:?}\nread {b:?}");
+    assert_eq!(a.len(), b.len(), "face counts");
+    for (x, y) in a.iter().zip(&b) {
+        assert_eq!(
+            (x.kind, x.outward, &x.turns),
+            (y.kind, y.outward, &y.turns),
+            "{x:?} against {y:?}"
+        );
+        close(&format!("{} {} size", x.kind, x.size), x.size, y.size);
+        close(&format!("{} {} area", x.kind, x.size), x.area, y.area);
+    }
+    assert_eq!(
+        made.brep.edges().len(),
+        read.brep.edges().len(),
+        "edge counts"
+    );
+    assert_eq!(
+        made.brep.vertices().len(),
+        read.brep.vertices().len(),
+        "vertex counts"
+    );
+
+    let solid = |p: &Part| properties(&p.brep, p.brep.solid_ids().next().unwrap()).unwrap();
+    let (pm, pr) = (solid(&made), solid(&read));
+    close("volume", pm.volume.value(), pr.volume.value());
+    close("area", pm.area.value(), pr.area.value());
+    close("centroid z", pm.centroid.z.value(), pr.centroid.z.value());
 }

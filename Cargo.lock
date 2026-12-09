@@ -1429,6 +1429,7 @@ dependencies = [
  "rumi-brep",
  "rumi-core",
  "rumi-nurbs",
+ "rumi-step",
  "rumi-validate",
  "thiserror 2.0.21",
 ]
