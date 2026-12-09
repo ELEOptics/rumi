@@ -149,6 +149,7 @@ Demo: `run.sh cards` and `run.sh tie` print O1's card table and O2's tie table a
 | [#3086] | `plane_tris` asserts the face order matches the mesh order (review M1 round 1 finding 3) | an assertion because a silent Tri3 row on a Tet10 mesh would look like a tie error; considered a warning, which a table run does not stop on | `<folder>/ar_probe.rs` | `run.sh tie` unchanged | [#3058] |
 | [#3087] | the no-rows check also covers the Tet10 branch (review M1 round 1 finding 4) | a Tet10 cube beside the Tet4 one because the quadratic branch is otherwise checked only through O2's `*EQUATION` column; considered relying on that column, which cannot tell a scatter error from a projection one | `<folder>/ar_probe.rs` | the Tet10 case passes within `PROBE_REL` | [#3058] |
 | [#3088] | `PROBE_REL`'s comment covers the cube's 12 unknowns (review M1 round 1 finding 5) | the comment reworded because the bound holds; considered a second constant, which adds a tolerance for no reason | `<folder>/ar_probe.rs` (comment) | `scripts/check.sh --fast` green | [#3058] |
+| [#3090] | the no-rows comment says the Tet10 cube hangs from the corners of its z = 0 face, its mid-edge nodes free (review M1 round 2 finding 1) | the comment reworded because the header's counts (12, 69) are the corner-only fixing's; considered fixing every z = 0 node, which changes the 69 to 54 and the checked case for no gain | `<folder>/ar_probe.rs` (doc comment) | `scripts/check.sh --fast` green; `run.sh mpc` unchanged | [#3087] |
 
 ### M2: Pretension, the hex-tet tie and the Verdict GitHub: `P3052 M2: Pretension, hex-tet and the Verdict`
 
@@ -186,6 +187,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-08 headless: CR #3080 and CR #3081 (stale docs from #3058) accepted; both are fixed by M1 item #3082 (row: milestone acceptance within the plan).
 - 2026-12-08 headless: #3082's two `orient2d` sentences fixed by its worker; the #3058 row and the Risks row named it too, so the orchestrator rewords both to `orient3d` in the same commit (the plan is the orchestrator's); the #3082 row keeps the name as its own description (row: milestone acceptance within the plan).
 - 2026-12-08 headless: review M1 round 1: 1 blocking (CR [#3083], plan-folder only, accepted; fix item [#3084]); backlog findings 2 to 5 pulled into M1 as [#3085] to [#3088], each one file the milestone changed (row: milestone acceptance within the plan); finding 6 ([#3089]) fixed here by moving the three Change log bullets above the link references.
+- 2026-12-08 headless: review M1 round 2: 0 blocking, carried CRs [#3065], [#3080], [#3081], [#3083] resolved; backlog [#3090] into M1 (one comment in a file the milestone changed) (row: milestone acceptance within the plan).
 
 [#540]: https://github.com/ELEOptics/rumi/issues/540
 [#542]: https://github.com/ELEOptics/rumi/issues/542
@@ -200,6 +202,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#3059]: https://github.com/ELEOptics/rumi/issues/3059
 [#3060]: https://github.com/ELEOptics/rumi/issues/3060
 [#3061]: https://github.com/ELEOptics/rumi/issues/3061
+[#3065]: https://github.com/ELEOptics/rumi/issues/3065
 [#3080]: https://github.com/ELEOptics/rumi/issues/3080
 [#3081]: https://github.com/ELEOptics/rumi/issues/3081
 [#3082]: https://github.com/ELEOptics/rumi/issues/3082
@@ -210,3 +213,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#3087]: https://github.com/ELEOptics/rumi/issues/3087
 [#3088]: https://github.com/ELEOptics/rumi/issues/3088
 [#3089]: https://github.com/ELEOptics/rumi/issues/3089
+[#3090]: https://github.com/ELEOptics/rumi/issues/3090
