@@ -28,7 +28,7 @@ Rules for every call:
 - A failure prints `error: <kind>: <detail>` on stderr and exits 1; a bad command line is `error: usage: ...`
   and exits 2. Over MCP it is a tool result with `isError: true` and `{"kind", "detail"}`. Fix the request and
   call again; nothing is half-written for you to clean up.
-- A run of the same build and request is reused, never rewritten (`hit`). To recompute one, delete `<runs>/<id>` and call again. A runs root from before this reuse rule is rebuilt once: its runs are computed again on the first call.
+- A run of the same build and request is reused, never rewritten (`hit`). To recompute one, delete `<runs>/<id>` and call again. An in-house mesh run's build includes the mesher's revision (`0.1.0+mesher.1`, ADR-0071), so after a change to the in-house mesher the same request meshes again, under a new id. A runs root from before this reuse rule is rebuilt once: its runs are computed again on the first call.
 - Gmsh (`python3` with `gmsh` on `PATH`) is needed by `mesh` and `thermal_steady` with `mesher: gmsh` (the default) only; `mesher: inhouse` needs no Gmsh.
 
 ## Tools
