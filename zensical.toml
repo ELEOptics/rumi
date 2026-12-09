@@ -38,5 +38,6 @@ nav = [
     { "ADR-0057 Row AI test changes" = "adr/0057-ai-test-changes.md" },
     { "ADR-0058 Hex8 and Wedge6 cells in VolumeMesh" = "adr/0058-hex-wedge-cells.md" },
     { "ADR-0059 Hex8 bending formulation" = "adr/0059-hex8-bending.md" },
+    { "ADR-0060 Linear MPCs by elimination" = "adr/0060-linear-mpcs-by-elimination.md" },
   ] },
 ]
