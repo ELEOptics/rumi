@@ -1054,6 +1054,145 @@ fn pretension_table() {
     pretension_case(ElementOrder::Quadratic, &root.join("tet10"));
     println!("\n== Tet4 (beside: does *PRE-TENSION SECTION handle mid-edge nodes?) ==");
     pretension_case(ElementOrder::Linear, &root.join("tet4"));
+    println!(
+        "\n== C3D8 structured bar (beside: the card on a section with no edge- or vertex-touching cells) =="
+    );
+    hex_bar_case(&root.join("hex"));
+}
+
+/// The bar as a structured `C3D8` grid of 5 mm cells (2 x 2 x 20), nodes on z = 50, no Gmsh.
+fn hex_bar(size: f64) -> VolumeMesh {
+    let (nx, nz) = (
+        (10.0 / size).round() as usize,
+        (100.0 / size).round() as usize,
+    );
+    let node = |i: usize, j: usize, k: usize| (k * (nx + 1) + j) * (nx + 1) + i;
+    let mut mesh = VolumeMesh::default();
+    for k in 0..=nz {
+        for j in 0..=nx {
+            for i in 0..=nx {
+                mesh.nodes
+                    .push(pt(i as f64 * size, j as f64 * size, k as f64 * size));
+            }
+        }
+    }
+    for k in 0..nz {
+        for j in 0..nx {
+            for i in 0..nx {
+                mesh.hexes.push([
+                    node(i, j, k),
+                    node(i + 1, j, k),
+                    node(i + 1, j + 1, k),
+                    node(i, j + 1, k),
+                    node(i, j, k + 1),
+                    node(i + 1, j, k + 1),
+                    node(i + 1, j + 1, k + 1),
+                    node(i, j + 1, k + 1),
+                ]);
+            }
+        }
+    }
+    mesh.regions = vec!["A".to_string(); mesh.hexes.len()];
+    mesh
+}
+
+/// The `S` rows of an `*EL PRINT` block of `job.dat`: `(element, integration point, [sxx, syy, szz, sxy, sxz, syz])`, Pa.
+fn el_stresses(text: &str) -> Vec<(usize, usize, [f64; 6])> {
+    let mut out = Vec::new();
+    let mut in_block = false;
+    for line in text.lines() {
+        if line.contains("stresses (elem") {
+            in_block = true;
+            continue;
+        }
+        let cells: Vec<&str> = line.split_whitespace().collect();
+        if in_block && cells.len() == 8 {
+            let v: Vec<f64> = cells
+                .iter()
+                .map(|c| c.parse().expect("stress cell"))
+                .collect();
+            out.push((
+                v[0] as usize,
+                v[1] as usize,
+                [v[2], v[3], v[4], v[5], v[6], v[7]],
+            ));
+        } else if in_block && !cells.is_empty() {
+            in_block = false;
+        }
+    }
+    out
+}
+
+/// `*PRE-TENSION SECTION` on a structured hex bar cut at z = 50: the same holds, F, reference node and closed forms as
+/// [`pretension_case`], no prototype (no tets). Mean axial stress over the integration points (equal cells, equal weights).
+fn hex_bar_case(root: &Path) {
+    let mesh = hex_bar(5.0);
+    let n0 = mesh.nodes.len();
+    let layer = mesh.hexes.len() / 20;
+    println!(
+        "  {n0} nodes, {} C3D8, section = the top faces (S2) of the {layer} cells of z 45..50",
+        mesh.hexes.len()
+    );
+    let surface: String = ((9 * layer)..(10 * layer))
+        .map(|c| format!("{}, S2\n", c + 1))
+        .collect();
+    let reference = n0 + 1;
+    let model = inp::Model {
+        t_ref: Temperature::new(T_REF_K),
+        materials: BTreeMap::from([("A".to_string(), steel())]),
+        constraints: bar_bcs(&mesh),
+        ..Default::default()
+    };
+    let temperature = vec![Temperature::new(T_REF_K); n0];
+    let step = inp::Step::Static {
+        body_force: [BodyForce::new(0.0); 3],
+        temperature: &temperature,
+    };
+    let cards = format!(
+        "*NODE, NSET=NALL\n{reference}, 0e0, 0e0, 0e0\n*SURFACE, NAME=SP, TYPE=ELEMENT\n{surface}*PRE-TENSION SECTION, SURFACE=SP, NODE={reference}\n0., 0., 1.\n"
+    );
+    let (_, text) = run_deck(
+        &mesh,
+        &model,
+        &step,
+        &cards,
+        &format!(
+            "*CLOAD\n{reference}, 1, {}\n*EL PRINT, ELSET=REGION1\nS\n",
+            num(PRETENSION_N)
+        ),
+        &root.join("section"),
+    )
+    .expect("ccx *PRE-TENSION SECTION on C3D8");
+    let u = mm(&dat::read(&text, n0 + 1)
+        .expect("job.dat")
+        .u
+        .expect("U block"));
+    let s = el_stresses(&text);
+    assert_eq!(
+        s.len(),
+        8 * mesh.hexes.len(),
+        "8 integration points per C3D8"
+    );
+    let want_s = PRETENSION_N / BAR_AREA_M2;
+    let mean = s.iter().map(|r| r.2[2]).sum::<f64>() / s.len() as f64;
+    let worst = s
+        .iter()
+        .map(|r| (r.2[2] - want_s).abs() / want_s)
+        .fold(0.0_f64, f64::max);
+    let open = u[n0][0] * 1e-3;
+    let want_g = -PRETENSION_N * BAR_LEN_M / (E_PA * BAR_AREA_M2);
+    println!(
+        "CalculiX *PRE-TENSION SECTION (C3D8, undivided, normal +z, CLOAD +F on dof 1 of node {reference})"
+    );
+    println!(
+        "    mean axial stress, Pa: {mean:.9e} vs closed form {want_s:.9e}: miss {:.3e}; worst integration point {worst:.3e} (relative)",
+        rel(mean, want_s)
+    );
+    println!(
+        "    section opening (reference node dof 1), m: {open:.9e} vs closed form {want_g:.9e}: miss {:.3e}; magnitude miss {:.3e} (the card's opening is positive for tension)",
+        rel(open, want_g),
+        rel(open.abs(), want_g.abs())
+    );
 }
 
 fn pretension_case(order: ElementOrder, root: &Path) {
