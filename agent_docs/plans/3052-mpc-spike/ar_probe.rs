@@ -14,8 +14,8 @@
 //! and `*TIE`), and prints O2's table. oracle: closed-form uniform strain `u = (-nu e x, -nu e y, e z)` and linear
 //! temperature `T = 300 + z`; reference CalculiX 2.23 `*EQUATION` and `*TIE`.
 //!
-//! Run through the scratch copy that `mpc.patch` is applied to:
-//! `cargo test -p rumi-ccx --test ar_probe -- --nocapture` (`run.sh tie` runs `tie_table`).
+//! Run through the scratch copy that `mpc.patch` is applied to: `run.sh mpc` (the hand checks; `tie_table` needs
+//! `TIE_BLOCKS` and fails without it) and `run.sh tie` (`tie_table`).
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
