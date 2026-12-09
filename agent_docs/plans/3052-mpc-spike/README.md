@@ -14,7 +14,18 @@ Scratch probes of the MPC spike (plan `../3052-mpc-spike.md`). Nothing here is b
   `PATH` (`tools/oracle-calculix/.conda/bin`), because the scratch export has no `tools/`.
 - `run.sh mpc` (`mpc.cmd`; `run.sh` applies `mpc.patch` by default): re-runs #3057's hand checks on the patched scratch copy:
   `cargo test -p rumi-ccx --test ar_probe -- --skip tie_table --nocapture`, then `cargo test -p rumi-fem` and
-  `cargo test -p rumi-ccx --lib`. `mpc.cmd` puts the pinned `ccx` first on `PATH`.
+  `cargo test -p rumi-ccx --lib`. `mpc.cmd` puts the pinned `ccx` first on `PATH`. `pretension_table` prints a skip
+  line there (`PRETENSION_BAR` is unset).
+- `run.sh pretension` (`pretension.cmd`, `pretension.deps`): `pretension.cmd` writes the bar (two 10 x 10 x 50 mm boxes in one STEP,
+  through `python3 -I`) into a new `mktemp -d` under `$TMPDIR`; `ar_probe.rs`'s `pretension_table` meshes it (`PRETENSION_BAR` names
+  that directory, which `pretension.cmd` sets), duplicates the cut plane's nodes, solves with the prototype and with CalculiX
+  (`*EQUATION` with `g` a reference node, and `*PRE-TENSION SECTION`), and prints O3's table (Tet10 judged, Tet4 beside).
+  `pretension.cmd` puts the pinned `ccx` first on `PATH`.
+- `run.sh hextet` (`hextet.cmd`, `hextet.deps`, `hextet_probe.rs`): `hextet.cmd` writes `block_b.step` and `bar.step` into a new
+  `mktemp -d` under `$TMPDIR` (`HEXTET_STEPS` names it); `hextet_probe.rs`'s `hextet_table` writes the decks with `rumi_ccx::inp` and
+  calls `ccx` directly (first on `PATH`, set by `hextet.cmd`; `run_deck` cannot set `C3D8I`), and prints O4's table per field and size:
+  the all-Tet10 values, the observed order, the Richardson value, the band, and `inside` or `outside`, with a `STOP:` line when the
+  order is outside [1, 4].
 - `cards/gen.py`: writes the decks (`python3 -I cards/gen.py cards`); the generated `cards/*.inp` are committed.
 
 Manual: CalculiX 2.23 `ccx_2.23.pdf`, read as documentation only (ADR-0002): `*EQUATION` 7.56 (p. 504), `*TIE` 7.133 (p. 620),
