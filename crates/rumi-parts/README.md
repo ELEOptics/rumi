@@ -21,8 +21,7 @@ uses `rumi-validate` in its tests only.
   `MATERIAL_TENSOR` (1e-9 on each dot product); otherwise `PartError::Parameter`, never normalised. `axis_frame()` is the global frame.
 - `Profile::{Flat, Sphere { radius }}`: a disc's front or a cap face. The radius is signed: positive when the centre of
   curvature is on the `+z` side of the face's vertex.
-- `PartError::{Parameter { part, detail }, NotImplemented { what }, Build { part, detail }}`; `From<PartError>
-  for rumi_core::Error` (`Parameter` is `Failed { what: "parts" }`, `Build` is `Failed { what: "part build" }`:
+- `PartError::{Parameter { part, detail }, NotImplemented { what }, Build { part, detail }}`; `From<PartError> for rumi_core::Error` (`Parameter` is `Failed { what: "parts" }`, `Build` is `Failed { what: "part build" }`:
   the builder refused valid parameters, not the caller's fault; `NotImplemented` stays itself). Parameters are refused, never repaired.
 
 | Part | Parameters | Face tags |
@@ -45,8 +44,8 @@ as its pcurve; cylinders and spheres carry lifted pcurves, as the STEP reader bu
 - A cylinder of one face (a ring's or a barrel's wall or bore, a capped disc's rim) is a full-turn face with no
   seam edge, as the STEP reader gives it (row AI, plan #2664): its surface spans the whole turn and its two
   loops are its rims, each one closed edge; the lower rim is the outer loop, turning `+1` in angle (`-1` on a
-  bore, a reversed face), and the upper the inner, turning the other way. A part has one vertex and one edge
-  per circle of its profile and no generator line (`Revolve::full_turn_cylinder`). A disc's rim is four quarter
+  bore, a reversed face), and the upper the inner, turning the other way. A ring, a barrel or a capped disc has one
+  vertex and one edge per circle of its profile and no generator line (`Revolve::full_turn_cylinder`). A disc's rim is four quarter
   cylinders with no seam, their four generator lines at `+x`, `+y`, `-x` and `-y`.
 - A sphere cap's sphere has its poles off the part's axis (the sphere's own axis is the part's `x`), so the cap
   has no pole and no seam. The half-angle its rim subtends at the centre of curvature must be under
