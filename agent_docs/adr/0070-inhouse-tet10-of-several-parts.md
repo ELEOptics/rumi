@@ -15,7 +15,8 @@ ADR-0064 offered an in-house Tet10 of one part or one STEP solid only. An edge w
 (a capped disc's rim circle on a barrel's seat) carries a tag of each part, and the two-tag rule of `Geometry::mid`
 took only a curve two tags of one part share, so such a node would have been the straight midpoint on a curved
 B-rep edge. Branch `engines/bonded-parts` built the rule across parts (when an edge's tags span two parts, every curved
-edge of every tag's faces, in either part, that both end nodes lie on within `COINCIDENT` is a candidate; ADR-0064)
+edge of every tag's faces, in either part, that both end nodes lie on within `COINCIDENT`, and whose nearest point is within `MESH_CHORD` of the midpoint, is a
+candidate; ADR-0064)
 and the Tet4 bond it starts from (`interface::overlay` step 2 gives two solids' samplings of a shared curve their
 union). `tet10::promote_bonded` promotes the triplet's lens 1 on its barrel's seat, a retainer on a spacer and the
 whole triplet from parameters with every boundary mid-edge node on its faces' closed forms and `det J` positive.

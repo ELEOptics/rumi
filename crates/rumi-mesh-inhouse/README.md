@@ -49,7 +49,7 @@ One or several solids per model. Several solids become one bonded mesh (below).
   (`rumi_brep::query::closest_point`). A tet whose Jacobian determinant is not positive at one of the nine points
   `rumi-fem` integrates a Tet10 at is `Error::Failed { what: "tet10", .. }` naming it: nothing is straightened.
   An edge where two bonded parts meet carries a tag of each, and its node goes on the curved B-rep edge of either
-  part that both its end nodes lie on (`promote_bonded`, tested on lens 1 on its barrel seat, a retainer on a
+  part that both its end nodes lie on, within `MESH_CHORD` of the midpoint (`promote_bonded`, tested on lens 1 on its barrel seat, a retainer on a
   spacer and the triplet). Any number of parts (ADR-0070).
 - `mesh_parts_run(&[PartSpec], max_edge, Order, runs_root) -> Result<(Run, VolumeMesh), rumi_core::Error>`: builds the
   parts (`BrepChecks`; a refused parameter is `Failed { what: "parts", .. }` before the runs root is touched, a part the builder
