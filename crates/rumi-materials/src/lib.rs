@@ -6,8 +6,13 @@
 use rumi_core::{Conductivity, Cte, Density, Error, Ratio, SpecificHeat, Stress, Temperature};
 
 mod glasses;
+mod low_expansion;
 mod mirror_substrates;
 mod mount_metals;
+mod partial;
+mod record;
+
+pub use record::{CteBound, Record, RecordUncertainties, all_records, lookup_record};
 
 /// The temperatures, inclusive, over which a record's constant values hold.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -104,6 +109,20 @@ const RECORDS: &[Material] = &[
     mount_metals::STAINLESS_304,
 ];
 
+/// Every record a complete [`Material`] cannot hold (ADR-0073): values its sources do not give, or an expansion
+/// given as a band about zero.
+const PARTIAL: &[Record] = &[
+    low_expansion::ZERODUR_CLASS_2,
+    low_expansion::ZERODUR_CLASS_1,
+    low_expansion::ZERODUR_CLASS_0,
+    low_expansion::ZERODUR_CLASS_0_SPECIAL,
+    low_expansion::ZERODUR_CLASS_0_EXTREME,
+    low_expansion::ULE_7972,
+    partial::STAINLESS_416,
+    partial::SCOTCH_WELD_2216_GRAY,
+    partial::DOWSIL_93_500,
+];
+
 /// 6061-T6 aluminium, MIL-HDBK-5J (31 January 2003, public domain), section 3.6.2.
 ///
 /// E, μ and ω are tabulated in Table 3.6.2.0(b1), p. 3-264 (sheet; E and μ are given once for all its
@@ -183,29 +202,49 @@ pub fn records() -> &'static [Material] {
 
 /// The record named `name` (exact match) if `t` lies in its validity range, inclusive.
 ///
-/// Errors (`Error::Failed`, `material`): an unknown name, naming it and every known name; `t` outside
-/// the record's range, naming the material, `t` and the range in K.
+/// Errors (`Error::Failed`, `material`): an unknown name, naming it and every known name; a name of a record
+/// [`Material`] cannot hold (a value missing, or an expansion given as a band), naming it and [`lookup_record`];
+/// `t` outside the record's range, naming the material, `t` and the range in K.
 pub fn lookup(name: &str, t: Temperature) -> Result<Material, Error> {
     let Some(m) = RECORDS.iter().find(|m| m.name == name) else {
+        if let Some(r) = PARTIAL.iter().find(|r| r.name == name) {
+            return Err(Error::Failed {
+                what: "material",
+                detail: format!(
+                    "{name}'s record is not a complete Material (some value is missing or its expansion is a band \
+                     about zero: {}); read it with lookup_record",
+                    if r.missing.is_empty() {
+                        "an absolute bound on alpha"
+                    } else {
+                        r.missing
+                    }
+                ),
+            });
+        }
         let known: Vec<&str> = RECORDS.iter().map(|m| m.name).collect();
         return Err(Error::Failed {
             what: "material",
             detail: format!("no record named {name:?}; known: {}", known.join(", ")),
         });
     };
-    if !(m.valid.min <= t && t <= m.valid.max) {
-        return Err(Error::Failed {
-            what: "material",
-            detail: format!(
-                "{} at {} K is outside its record's range, {} K to {} K",
-                m.name,
-                t.value(),
-                m.valid.min.value(),
-                m.valid.max.value()
-            ),
-        });
-    }
+    in_range(m.name, m.valid, t)?;
     Ok(*m)
+}
+
+/// Whether `t` lies in `valid`, inclusive; else the error naming `name`, `t` and the range in K.
+fn in_range(name: &str, valid: ValidRange, t: Temperature) -> Result<(), Error> {
+    if valid.min <= t && t <= valid.max {
+        return Ok(());
+    }
+    Err(Error::Failed {
+        what: "material",
+        detail: format!(
+            "{name} at {} K is outside its record's range, {} K to {} K",
+            t.value(),
+            valid.min.value(),
+            valid.max.value()
+        ),
+    })
 }
 
 #[cfg(test)]

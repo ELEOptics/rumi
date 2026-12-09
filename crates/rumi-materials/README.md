@@ -65,24 +65,24 @@ ADR-0020's "rumi holds no glass record" in part, and a caller still passes every
     2006), 273.15 K to 373.15 K (CTE and cp over 0–100 °C): E 193 GPa (3.9%: EN 10088-1 says 200), ν 0.3
     (25%: SCI's design value; Cleveland-Cliffs' own E and G imply 0.237 to 0.250), ρ 8030 kg/m³ (2.1%), α 16.9e-6 /K (2.1%), k 16.2 W/(m·K) at 100 °C
     (9.6%: DEW gives 15 at 20 °C), cp 500 J/(kg·K) (1.0%).
-- No record, and why (the record needs all six values with a relative bound below 1; `tests/uncertainty.rs`):
-  - Zerodur (SCHOTT) and ULE (Corning 7972): the sheets give the mean CTE as 0 ± a class bound (Zerodur
-    0 ± 0.020 ×10⁻⁶ /K over 0–50 °C for class 0; ULE 0 ± 30 ×10⁻⁹ /K over 5–35 °C), which no relative bound
-    can state. Their expansion is a per-blank instantaneous curve (ADR-0065's `Expansion::Curve`), which
-    the records cannot hold; the other five values are on the sheets.
-  - Stainless 416: no maker's sheet (Swiss Steel/Ugitech 2021, Ulbrich 2015; Carpenter's sit behind a
-    sign-in) and no public handbook reached gives a Poisson's ratio for it. The SCI manual's 0,3 covers
-    the austenitic and duplex grades only, and 416 is martensitic; Atlas Steels' handbook gives no
-    Poisson's ratio. Its other values (Atlas: 7700 kg/m³, 200 GPa, 9.9 µm/m/°C over 0–100 °C,
-    24.9 W/(m·K) at 100 °C, 460 J/(kg·K)) are in `agent_docs/knowledge/07-references.md`.
-  - Adhesives and elastomers (3M Scotch-Weld 2216 B/A Gray, Momentive RTV566, Dow 93-500): their sheets
-    give no Young's modulus, Poisson's ratio or specific heat (2216: shear modulus, CTE by range and
-    conductivity; RTV566: specific gravity, durometer, tensile strength, elongation; 93-500: specific
-    gravity, durometer, CTE), and no public handbook or NASA report reached gives 2216's E and ν (a NASA
-    contractor report of 1972, NTRS 19730011888, measures RTV-560's tensile modulus and Poisson's ratio,
-    but is larger than the fetcher reads). Any later record of one holds room-temperature values for one stated cure
-    schedule, and says so: an adhesive's modulus and expansion change with its cure and through its glass
-    transition.
+- Records a complete `Material` cannot hold (ADR-0073; `Record`, `all_records`, `lookup_record`; `lookup` of their
+  names is an error pointing at `lookup_record`). A `Record` holds each value its source gives, `None` for the rest
+  with `missing` saying why; asking it for a missing value (`Record::nu()` and the rest) is `Error::Failed`
+  (`material`) naming the material, the value and the reason. Every complete `Material` is a `Record` too.
+  - `ZERODUR class 2`, `class 1`, `class 0`, `class 0 Special`, `class 0 Extreme` (SCHOTT, 08/2024), 273.15 K to
+    323.15 K: α 0 with an absolute bound of the class's band (0.100 to 0.007 ×10⁻⁶ /K, the mean over 0–50 °C);
+    E 90.3 GPa, ν 0.24, ρ 2530 kg/m³, k 1.46 W/(m·K), cp 800 J/(kg·K), each to half its last digit.
+  - `ULE 7972` (Corning, 16 August 2006), 278.15 K to 308.15 K: α 0 ± 30 ×10⁻⁹ /K over 5–35 °C (a 95% confidence
+    band); E 67.6 GPa, ν 0.17, ρ 2210 kg/m³, k 1.31 W/(m·K), cp 767 J/(kg·K).
+  - `416` (Ulbrich rev. 6.1.2015, Swiss Steel 2021), 273.15 K to 373.15 K: every value but ν, which no sheet or
+    handbook read gives for a martensitic grade.
+  - `2216 Gray` (3M, August 2005), 273.15 K to 313.15 K: α 102 ×10⁻⁶ /K and k 0.39 W/(m·K) only; the sheet's shear
+    modulus gives neither E nor ν, and its weights per gallon are of the uncured parts.
+  - `93-500` (Dow, 2017), 228.15 K to 473.15 K (the sheet's service range; it gives the CTE for no range): ρ 1030
+    kg/m³ and α 300 ×10⁻⁶ /K only.
+  - No record: Momentive RTV566, whose sheet (HCD-10320, 2015) gives no property of the cured rubber a record
+    holds. An adhesive's or elastomer's modulus and expansion change with its cure and through its glass
+    transition: a later record of one holds values for one stated cure schedule, and says so.
 
 ## Test
 
@@ -93,6 +93,8 @@ that every record's values are physical (E, ρ, k, cp `> 0`; `0 <= ν < 0.5`; α
 non-empty.
 `tests/uncertainty.rs` (R14, row `materials-2`) checks that every record names its source, range and an
 uncertainty for each value, and the 6061-T6 bounds against the handbook's digits and grid.
+`tests/records.rs` (ADR-0073) checks the records `Material` cannot hold against their sheets, that each holds a
+bound for each value and names why each missing one is missing, and that every `Material` is a `Record` unchanged.
 `tests/glasses.rs` checks N-BK7 and Corning 7980 against their sheets and that their values lie in the
 ranges SCHOTT TIE-31 gives for optical glass.
 `tests/mirror_substrates.rs` checks Boostec SiC and I-220-H against their sheets and that their values
