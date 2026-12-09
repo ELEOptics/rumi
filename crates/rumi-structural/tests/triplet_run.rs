@@ -207,7 +207,7 @@ fn triplet_uniform_heating_expands_freely() {
 }
 
 /// N-BK7 by value, Schott "Optical Glass Data Sheets" (N-BK7, 517642.251, datasheet of 2023): E = 82 GPa,
-/// nu = 0.206, alpha(-30 to 70 C) = 7.1e-6 /K, lambda (20 C) = 1.114 W/(m K).
+/// nu = 0.206, alpha(-30 to 70 C) = 7.1e-6 /K, lambda (90 C, SCHOTT TIE-31 section 8) = 1.114 W/(m K).
 fn n_bk7() -> (ElasticMaterial, Conductivity) {
     (
         ElasticMaterial {

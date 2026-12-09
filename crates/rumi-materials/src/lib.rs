@@ -118,7 +118,8 @@ const RECORDS: &[Material] = &[
 /// from the curves.
 ///
 /// Uncertainty. The table gives E, μ and ω as typical values to two digits and states no scatter: the
-/// bound is half a unit of the last digit. For α, K and C it is one minor division of the figure's grid
+/// bound is half a unit of the last digit, and ω's also takes 3·α·40 K for the volume change from 68 °F to the
+/// range's far end, as every other record's density does (ADR-0072). For α, K and C it is one minor division of the figure's grid
 /// (0.1e-6 /°F, 2 Btu/(hr·ft·°F), 0.005 Btu/(lb·°F): what two careful readings agree within) plus the
 /// curve's largest departure from its 68 °F value over the range.
 const ALUMINIUM_6061_T6: Material = Material {
@@ -145,9 +146,10 @@ const ALUMINIUM_6061_T6: Material = Material {
                 value and no scatter",
         },
         rho: Uncertainty {
-            rel: Ratio::new(0.0005 / 0.098),
+            rel: Ratio::new(0.0005 / 0.098 + 3.0 * (12.6e-6 / K_PER_F) * 40.0),
             basis: "half the last digit of 0.098 lb/in^3 (Table 3.6.2.0(b1)); the handbook gives a \
-                typical value and no scatter",
+                typical value and no scatter; plus 3 alpha 40 K for the volume change from 68 F (20 C) to \
+                the range's far end, 60 C (ADR-0072)",
         },
         alpha: Uncertainty {
             rel: Ratio::new((0.1 + (12.82 - 12.6)) / 12.6),

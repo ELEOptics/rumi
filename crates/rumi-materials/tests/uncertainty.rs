@@ -65,10 +65,12 @@ fn aluminium_6061_t6_bounds_come_from_the_handbook() {
     // Tabulated values: half a unit of the last digit given.
     // Figure values: one minor division of the grid (two careful readings agree within it) plus the
     // curve's largest departure from the 68 °F value over the record's range.
+    // Density also drifts with temperature by 3 alpha dT (ADR-0072): alpha 12.6e-6 /F is 12.6e-6 x 1.8 /K,
+    // and the range 0 C to 60 C lies at most 40 K from the 20 C (68 F) of the tabulated value.
     let want = [
         ("E", 0.05 / 9.9),
         ("nu", 0.005 / 0.33),
-        ("rho", 0.0005 / 0.098),
+        ("rho", 0.0005 / 0.098 + 3.0 * (12.6e-6 * 1.8) * 40.0),
         ("alpha", (0.1 + (12.82 - 12.6)) / 12.6),
         ("k", (2.0 + (90.6 - 87.5)) / 87.5),
         ("cp", (0.005 + (0.2174 - 0.2085)) / 0.2085),
