@@ -278,6 +278,12 @@ The flat mirror of the STOP chain's first run (roadmap row `mirror-under-load`, 
 requests of its three cases and their recorded exports, which phos-core and Phos read. Its table and commands are
 in [`mirror/README.md`](mirror/README.md).
 
+## `heat_load/`
+
+The heat load phos-core writes for rumi (phos-core ADR-0034, R96 plan 4): phos-core's hand-worked document, copied
+unchanged, and the slab it was written for, whose `thermal_steady` run takes the document's `power` and
+`heat_source` as they stand. Its table and case are in [`heat_load/README.md`](heat_load/README.md).
+
 ## `repro/`
 
 Frozen inputs that reproduce a defect bit for bit. Text format: `n <x> <y> <z>` a node, each coordinate the `f64`'s bits as 16 hex digits; `t <tag> <a> <b> <c>` a triangle of the tag; `s <genus> <tag>...` a shell. `crates/rumi-mesh-tet/tests/surface/mod.rs` reads them (`read_dump`).

@@ -73,6 +73,9 @@ at a temperature; `flux` (`{"face", "q_w_per_m2"}`) and `power` (`{"face", "p_w"
 (a power is spread over the face and puts in exactly `p_w`); `pressure` (`{"face", "p_pa"}`) pushes into the
 body where positive. `heat_source` (`{"origin_mm", "spacing_mm", "counts", "q_w_per_m3"}`) is a heat source on a
 regular grid in the STEP's frame, x fastest, interpolated at the mesh nodes; the grid must cover the part.
+phos-core's heat-load document (`heat_load.json`, its ADR-0034) holds a `power` and a `heat_source` in exactly
+these forms: copy the two values unchanged into the request, and leave its `version`, `frame` and `source` out
+(rumi refuses an unknown key).
 `gravity` (`{"g_m_per_s2": [x, y, z], "density_kg_per_m3": {region: n}}`) weighs each region by its own density.
 A face name comes from the `mesh` result's `faces`, or from the list `unknown_face` prints.
 `conductivity_w_per_m_k` and `materials` need one entry per region that is not in `conductivity_tensors` or `general_materials`; both fields are required even when empty (`{}`), and a region is in exactly one of the two maps. Take the region keys from the `mesh` result's `regions`, or from the list `unknown_region` prints; in-house, a region is the STEP product name.

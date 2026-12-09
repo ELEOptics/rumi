@@ -18,3 +18,16 @@ pub const PARTS_TEMPERATURE_K: f64 = 1e-6;
 /// `INVERT_POINT`), five decades above that and six below the sag a straight mid-edge node has on the triplet (an
 /// edge of 1 mm on a radius of 60 mm is 2e-3 mm off its sphere).
 pub const ON_SURFACE_MM: f64 = 1e-9;
+
+/// Relative error of a reaction heat flow out of a `thermal_steady` run against the heat put in (`tests/heat_load.rs`).
+/// The steady balance holds to the direct solve's round-off: the reactions are `K T − f` at the held nodes, and the
+/// free rows of `K T − f` are zero to about 1e-16 × cond(K), with cond(K) under 1e6 for a 0.1 mm mesh of a 2 mm part.
+/// 1e-6 is `rumi-thermal`'s `HEAT_FLOW_REL`, the same argument; a mm/m slip in the heat-flow units is off by 1e3 or more.
+pub const HEAT_FLOW_REL: f64 = 1e-6;
+
+/// Relative error of a sum of a heat-load document's printed values against the total it prints
+/// (`tests/heat_load.rs`). Each value is printed as the shortest decimal that reads back to its `f64`, so a sum of a
+/// dozen of them carries a few ulp (about 1e-15) of round-off, and the total was summed in another order. 1e-12 sits
+/// clear of that and far below any real discrepancy: a value dropped or a cell volume wrong moves the sum by 1e-2 or
+/// more of the total.
+pub const DOCUMENT_SUM_REL: f64 = 1e-12;
