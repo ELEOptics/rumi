@@ -134,7 +134,7 @@ patched code.
 probe's `.cmd` and `.deps` files and its README row ride with the item that adds it. Acceptance tests are manual
 re-runs, as in the earlier spikes (a spike is the TDD exemption).
 
-### M1: Cards and the tied two-block bar GitHub: `P3052 M1: Cards and the tied bar`
+### M1: Cards and the tied two-block bar ✅ done 2026-12-08 GitHub: `P3052 M1: Cards and the tied bar`
 
 Demo: `run.sh cards` and `run.sh tie` print O1's card table and O2's tie table at `BASE`. Proves: O1, O2
 
@@ -188,6 +188,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-08 headless: #3082's two `orient2d` sentences fixed by its worker; the #3058 row and the Risks row named it too, so the orchestrator rewords both to `orient3d` in the same commit (the plan is the orchestrator's); the #3082 row keeps the name as its own description (row: milestone acceptance within the plan).
 - 2026-12-08 headless: review M1 round 1: 1 blocking (CR [#3083], plan-folder only, accepted; fix item [#3084]); backlog findings 2 to 5 pulled into M1 as [#3085] to [#3088], each one file the milestone changed (row: milestone acceptance within the plan); finding 6 ([#3089]) fixed here by moving the three Change log bullets above the link references.
 - 2026-12-08 headless: review M1 round 2: 0 blocking, carried CRs [#3065], [#3080], [#3081], [#3083] resolved; backlog [#3090] into M1 (one comment in a file the milestone changed) (row: milestone acceptance within the plan).
+- 2026-12-08 headless: review M1 round 3: 0 blocking, nothing pulled in, carried CRs [#3065], [#3080], [#3081], [#3083] resolved; M1 ticked.
+- 2026-12-08 headless: M1 accepted: O1 and O2 have machine oracles (`closed-form`, `reference` CalculiX 2.23) and M1 exercised no `proposed` ADR (row: milestone acceptance within the plan).
 
 [#540]: https://github.com/ELEOptics/rumi/issues/540
 [#542]: https://github.com/ELEOptics/rumi/issues/542
