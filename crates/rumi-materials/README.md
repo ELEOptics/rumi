@@ -25,8 +25,8 @@ ADR-0020's "rumi holds no glass record" in part, and a caller still passes every
 - Records (a const table, no file loader): `6061-T6` from MIL-HDBK-5J, valid 273.15 K to 333.15 K. E, ν
   and ρ are Table 3.6.2.0(b1), p. 3-264, converted exactly; α, k and cp are read off Figure 3.6.2.0,
   p. 3-273, at 68 °F. Over the range the figure stays within 4.3% of those values. Each record's rustdoc
-  and `citation` give the values, pages and conversions. Its bounds: E 0.5%, ν 1.5%, ρ 0.5% (half the last
-  tabulated digit; the handbook gives typical values and no scatter); α 2.5%, k 5.8%, cp 6.7% (one minor
+  and `citation` give the values, pages and conversions. Its bounds: E 0.5%, ν 1.5%, ρ 0.78% (half the last
+  tabulated digit, the handbook giving typical values and no scatter, plus 3·α·40 K of drift, ADR-0072); α 2.5%, k 5.8%, cp 6.7% (one minor
   division of the figure plus the curve's drift over the range).
 - Records from makers' data sheets (`src/glasses.rs`, `src/mirror_substrates.rs`, `src/mount_metals.rs`; each value with its sheet, edition and URL in the
   record's rustdoc and `citation`). A sheet gives each value once, at one temperature or as a mean over one

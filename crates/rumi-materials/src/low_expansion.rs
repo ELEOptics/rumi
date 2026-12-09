@@ -97,8 +97,8 @@ pub(crate) const ZERODUR_CLASS_0_EXTREME: Record = zerodur(
 ///
 /// Valid 278.15 K to 308.15 K (5 °C to 35 °C), the range the CTE band holds over.
 ///
-/// Uncertainty: half the last digit of each; ρ also takes 3·30 ppb/K·10 K, the volume change from 25 °C to either
-/// end. The CTE band is at 95% confidence, so it is not a hard bound: the `basis` says so.
+/// Uncertainty: half the last digit of each; ρ also takes 3·30 ppb/K·20 K, the volume change from 25 °C to the
+/// range's far end, 5 °C. The CTE band is at 95% confidence, so it is not a hard bound: the `basis` says so.
 pub(crate) const ULE_7972: Record = Record {
     name: "ULE 7972",
     e: Some(Stress::new(67.6e9)),
@@ -121,9 +121,9 @@ pub(crate) const ULE_7972: Record = Record {
             basis: "half the last digit of 0.17",
         }),
         rho: Some(Uncertainty {
-            rel: Ratio::new(0.005 / 2.21 + 3.0 * 30.0e-9 * 10.0),
-            basis: "half the last digit of 2.21 g/cm^3 at 25 C, plus 3 alpha 10 K at 30 ppb/K for the volume change \
-                to either end of the range",
+            rel: Ratio::new(0.005 / 2.21 + 3.0 * 30.0e-9 * 20.0),
+            basis: "half the last digit of 2.21 g/cm^3 at 25 C, plus 3 alpha 20 K at 30 ppb/K for the volume change \
+                from 25 C to the range's far end, 5 C",
         }),
         alpha: Some(CteBound::Absolute {
             bound: Cte::new(30.0e-9),

@@ -117,6 +117,19 @@ fn every_record_bounds_each_value_it_holds_and_names_each_it_lacks() {
 }
 
 #[test]
+fn every_record_has_its_own_name() {
+    let all = all_records();
+    let mut names: Vec<&str> = all.iter().map(|r| r.name).collect();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(
+        names.len(),
+        all.len(),
+        "a name shared by two records: the first would hide the second"
+    );
+}
+
+#[test]
 fn every_complete_material_is_a_record_unchanged() {
     for m in records() {
         let r = lookup_record(m.name, m.valid.min).expect("a complete record is a record");

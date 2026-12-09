@@ -605,7 +605,7 @@ mod tests {
     /// other, as a D-cut lens on a mount's flat); when the mid-edge node of a mesh edge along the whole chord (tags
     /// of both parts, both ends on the arc of `d:front`) is placed, and of a short edge along the arc from angle 0
     /// to 0.1 rad (tags of both parts, sag 6.2e-3 mm); then the chord's node is its midpoint (the arc is 5 mm from
-    /// it, beyond `MESH_CHORD`), and the short edge's is on the arc (its sag is within it).
+    /// it, beyond `MESH_CHORD`, now `MID_NODE_SAG`), and the short edge's is on the arc (its sag is within it).
     /// oracle: closed-form the chord's midpoint is the origin; a circle's point nearest a chord's midpoint is the
     /// arc's midpoint, at radius r
     #[test]
@@ -666,6 +666,27 @@ mod tests {
             .expect("a mid-edge node");
         let at = [r * (theta / 2.0).cos(), r * (theta / 2.0).sin(), 0.0];
         assert!(dist(got, at) <= crate::tolerances::ON_SURFACE_MM, "{got:?}");
+    }
+
+    /// Given the same two parts; when the mid-edge node of a short edge along the arc from angle 0 to 0.22 rad is
+    /// placed (tags of both parts; its sag 5 (1 - cos 0.11) = 3.0e-2 mm, over `MID_NODE_SAG`); then it is the
+    /// edge's straight midpoint: the cutoff's upper side (review of the margin, 2026-12-09).
+    /// oracle: closed-form the chord's midpoint ((r + r cos t) / 2, r sin t / 2, 0)
+    #[test]
+    fn across_parts_a_mid_node_with_a_sag_over_the_cutoff_keeps_its_midpoint() {
+        let r = 5.0;
+        let (d, e) = (
+            half_disc(r, Some("d:front"), None),
+            half_disc(r, None, Some("e:flat")),
+        );
+        let parts = [&d, &e];
+        let geometry = Geometry::new(&parts);
+        let tags: BTreeSet<&str> = ["d:front", "e:flat"].into_iter().collect();
+        let theta = 0.22_f64;
+        assert!(r * (1.0 - (theta / 2.0).cos()) > MID_NODE_SAG.length().value());
+        let (a, b) = ([r, 0.0, 0.0], [r * theta.cos(), r * theta.sin(), 0.0]);
+        let got = geometry.mid(a, b, &tags).expect("a mid-edge node");
+        assert_eq!(got, [0, 1, 2].map(|i| (a[i] + b[i]) / 2.0), "{got:?}");
     }
 
     use rumi_parts::{
