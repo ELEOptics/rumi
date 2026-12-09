@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rumi_brep::{Brep, EdgeId, FaceId, query};
 use rumi_core::Error;
-use rumi_core::tolerance::{COINCIDENT, MESH_CHORD};
+use rumi_core::tolerance::{COINCIDENT, MID_NODE_SAG};
 use rumi_core::units::{Length, Param, Point3};
 use rumi_mesh::VolumeMesh;
 use rumi_nurbs::{Analytic, Curve3D};
@@ -215,9 +215,9 @@ impl<'a> Geometry<'a> {
         // with one tag is never taken for a piece of a B-rep edge, even with both ends on one: a chord across the
         // corner of a planar face joins two nodes of its circle, and its mid node belongs inside the face. Across
         // parts no shared edge says the curve is the edge's, so a candidate whose nearest point is farther from the
-        // midpoint than `MESH_CHORD` is not taken: the surface mesher holds every boundary chord within it of its
-        // curve, so a piece of a curved edge passes, and a straight edge whose two ends lie on one part's arc (a
-        // D-cut's chord on a mount) keeps its midpoint.
+        // midpoint than `MID_NODE_SAG` (twice `MESH_CHORD`) is not taken: the surface mesher holds every boundary
+        // chord within `MESH_CHORD` of its curve at its own parameters, so a piece of a curved edge passes, and a
+        // straight edge whose two ends lie on one part's arc (a D-cut's chord on a mount) keeps its midpoint.
         if tags.len() >= 2 {
             let across = self.parts_of(tags).len() > 1;
             let mut seen: Vec<(usize, EdgeId)> = Vec::new();
@@ -247,7 +247,7 @@ impl<'a> Geometry<'a> {
                         continue;
                     }
                     let (p, d) = nearest_on_curve(curve, domain, straight)?;
-                    if across && d > MESH_CHORD.length().value() {
+                    if across && d > MID_NODE_SAG.length().value() {
                         continue;
                     }
                     if best.is_none_or(|(_, bd)| d < bd) {
@@ -324,7 +324,7 @@ fn det_jacobian(x: &[V; 10], l: [f64; 4]) -> f64 {
 /// (ADR-0024). A mid-edge node is its edge's midpoint, except on the boundary of a curved part (ADR-0064): on an
 /// edge between two faces of one part it is the point nearest the midpoint of a curved B-rep edge they share and
 /// both end nodes are on; between faces of two bonded parts, of a curved B-rep edge of any of those faces both end
-/// nodes are on, within `MESH_CHORD` of the midpoint; inside a curved face, the face's (`rumi_brep::query::closest_point`).
+/// nodes are on, within `MID_NODE_SAG` of the midpoint; inside a curved face, the face's (`rumi_brep::query::closest_point`).
 ///
 /// # Errors
 /// `Error::Failed` with `what` `"tet10"`:
@@ -340,7 +340,7 @@ pub fn promote(mesh: &VolumeMesh, parts: &[Part]) -> Result<VolumeMesh, Error> {
 /// [`promote`] on B-reps whose faces carry the mesh's boundary tags (parts, or a STEP's solids tagged by
 /// `crate::faces::tag_copies`), any number of them: the Tet10 of a bonded mesh of several parts too (ADR-0064,
 /// ADR-0070). An edge where two parts meet carries a tag of each, and its mid-edge node goes on the curved B-rep edge
-/// of either part that both its end nodes lie on, within `MESH_CHORD` of the midpoint.
+/// of either part that both its end nodes lie on, within `MID_NODE_SAG` of the midpoint.
 pub(crate) fn promote_bonded(mesh: &VolumeMesh, parts: &[&Brep]) -> Result<VolumeMesh, Error> {
     if !mesh.tet_mids.is_empty() || !mesh.boundary_mids.is_empty() {
         return Err(failed("the mesh has mid-edge nodes already".into()));
@@ -634,6 +634,38 @@ mod tests {
             dist(short, at) <= crate::tolerances::ON_SURFACE_MM,
             "{short:?}"
         );
+    }
+
+    /// Given the same two parts; when the mid-edge node of a short edge along the arc from angle 0 to 0.155 rad is
+    /// placed (tags of both parts; its sag 5 (1 - cos 0.0775) = 1.5e-2 mm, over `MESH_CHORD` and within
+    /// `MID_NODE_SAG`); then it is on the arc: an edge whose sag the surface mesher measured just under `MESH_CHORD`
+    /// at other parameters is still a piece of the curve (review round 3 of the Tet10 lift; the user, 2026-12-09).
+    /// oracle: closed-form a circle's point nearest a chord's midpoint is the arc's midpoint, at radius r
+    #[test]
+    fn across_parts_a_mid_node_with_a_sag_over_the_mesh_chord_goes_on_the_arc() {
+        let r = 5.0;
+        let (d, e) = (
+            half_disc(r, Some("d:front"), None),
+            half_disc(r, None, Some("e:flat")),
+        );
+        let parts = [&d, &e];
+        let geometry = Geometry::new(&parts);
+        let tags: BTreeSet<&str> = ["d:front", "e:flat"].into_iter().collect();
+        let theta = 0.155_f64;
+        let sag = r * (1.0 - (theta / 2.0).cos());
+        assert!(
+            sag > rumi_core::tolerance::MESH_CHORD.length().value()
+                && sag <= rumi_core::tolerance::MID_NODE_SAG.length().value()
+        );
+        let got = geometry
+            .mid(
+                [r, 0.0, 0.0],
+                [r * theta.cos(), r * theta.sin(), 0.0],
+                &tags,
+            )
+            .expect("a mid-edge node");
+        let at = [r * (theta / 2.0).cos(), r * (theta / 2.0).sin(), 0.0];
+        assert!(dist(got, at) <= crate::tolerances::ON_SURFACE_MM, "{got:?}");
     }
 
     use rumi_parts::{

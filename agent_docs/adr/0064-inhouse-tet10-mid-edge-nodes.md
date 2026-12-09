@@ -68,7 +68,8 @@ The rule across parts is built (row `own-meshers`, follow-up of 2026-12-08): in 
 nodes lie on within `COINCIDENT` is a candidate, the nearest to the midpoint taking the node, unless it is farther
 from the midpoint than `MESH_CHORD` (review of ADR-0070, 2026-12-08: the surface mesher holds every boundary chord
 within it, so a straight edge whose ends lie on one part's arc, a D-cut's chord on a mount, keeps its midpoint;
-`across_parts_a_mid_node_moves_no_farther_than_the_chord_tolerance`). When every tag is of
+`across_parts_a_mid_node_moves_no_farther_than_the_chord_tolerance`; the cutoff is `MID_NODE_SAG`, twice
+`MESH_CHORD`, since 2026-12-09, ADR-0070's amendment). When every tag is of
 one part the candidates stay the edges two of the tags' faces share, so one part's Tet10 is unchanged: a straight
 edge between two faces whose ends are both on a third edge's arc (a D-cut's chord) keeps its midpoint
 (`a_straight_edge_between_two_faces_of_one_part_keeps_its_midpoint`, `src/tet10.rs`). `tet10::promote_bonded` (crate-private) promotes a bonded

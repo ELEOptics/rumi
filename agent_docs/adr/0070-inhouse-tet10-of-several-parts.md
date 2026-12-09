@@ -1,6 +1,7 @@
 # ADR-0070: In-house Tet10 of more than one part or solid, so the four tests that pin its refusal change
 
-Status: accepted (2026-12-08, by the user)
+Status: accepted (2026-12-08, by the user); amended 2026-12-09 by the user's choice: the cutoff across parts is
+`MID_NODE_SAG` (twice `MESH_CHORD`), not `MESH_CHORD` (below)
 Date: 2026-12-08
 
 Branch `engines/bonded-parts` of the engines programme (rumi v1.2, roadmap rows `own-meshers` and `step-faces`, R17),
@@ -16,7 +17,10 @@ ADR-0064 offered an in-house Tet10 of one part or one STEP solid only. An edge w
 took only a curve two tags of one part share, so such a node would have been the straight midpoint on a curved
 B-rep edge. Branch `engines/bonded-parts` built the rule across parts (when an edge's tags span two parts, every curved
 edge of every tag's faces, in either part, that both end nodes lie on within `COINCIDENT`, and whose nearest point is within `MESH_CHORD` of the midpoint, is a
-candidate; ADR-0064)
+candidate; ADR-0064; amended 2026-12-09 to `MID_NODE_SAG`, twice `MESH_CHORD`, since the surface mesher measures a
+piece's sag at its own parameters and a rational circle's middle parameter is not its arc's middle, so a piece just under
+`MESH_CHORD` there could be over it at the arc middle and fall back to its straight midpoint; review round 3 of the
+lift; `across_parts_a_mid_node_with_a_sag_over_the_mesh_chord_goes_on_the_arc`)
 and the Tet4 bond it starts from (`interface::overlay` step 2 gives two solids' samplings of a shared curve their
 union). `tet10::promote_bonded` promotes the triplet's lens 1 on its barrel's seat, a retainer on a spacer and the
 whole triplet from parameters with every boundary mid-edge node on its faces' closed forms and `det J` positive.
