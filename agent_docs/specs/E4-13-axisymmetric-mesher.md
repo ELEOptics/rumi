@@ -11,6 +11,9 @@
   caps and read their means, which are exact by construction, and a cap held next to the free seat meets it at about
   193 degrees, where the field is singular and Richardson's order 2 does not hold (measured: the hex and Tet4 runs
   approach different values). The rim is held instead, with a heat source; R9's band itself is unchanged.
+  Its reason corrected after review (`6663c19b`: the held rim meets the free back cap at about 105 degrees and the free
+  seat the free front cap at about 193, so the cap means converge at about order 1.7 and the band absorbs Richardson's
+  misplacement), accepted by the user 2026-12-09, "It stands" (to the director): no third mesh size.
 - 2026-12-09: R9's reference reworded by the user, "Reword R9 (Recommended)" (to the director; the roadmap edit is
   the director's, branch `roadmap/r9-tet-reference`): the all-tet value, Tet10 for displacement and Tet4 for
   temperature (ADR-0024), as this spec's test plan says since `13f7d8a1`; the band is unchanged.
