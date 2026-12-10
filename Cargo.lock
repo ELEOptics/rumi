@@ -1395,6 +1395,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "rumi-mesh-score"
+version = "0.1.0"
+dependencies = [
+ "rumi-brep",
+ "rumi-core",
+ "rumi-jobs",
+ "rumi-mesh",
+ "rumi-mesh-gmsh",
+ "rumi-mesh-inhouse",
+ "rumi-parts",
+ "rumi-step",
+ "rumi-validate",
+ "serde_json",
+]
+
+[[package]]
 name = "rumi-mesh-surf"
 version = "0.1.0"
 dependencies = [
