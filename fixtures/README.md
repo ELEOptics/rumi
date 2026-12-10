@@ -307,7 +307,7 @@ Lens 1 of `step/triplet.py` on the lower section of its barrel, from the barrel'
 default of `rumi-mesh-inhouse`'s lens-on-barrel Tet10 test (`tests/tagged_step.rs`; the user, 2026-12-09), the
 whole barrel of `triplet.step` being its opt-in. Every value is `triplet.py`'s, so the seat annulus and the two
 circles where the solids meet are the triplet's. Two `PRODUCT`s, `barrel` and `lens1`; the script renames them and
-pins the `FILE_NAME` timestamp, so a regenerated file is identical byte for byte. Outside `step/`, as `cooke_barrel/`.
+pins the `FILE_NAME` timestamp, so a regenerated file is identical byte for byte. Outside `step/`, so `step/`'s sweeps do not read it.
 From `fixtures/lens_seat/` with the Gmsh venv's `bin` on `PATH`:
 
 ```sh

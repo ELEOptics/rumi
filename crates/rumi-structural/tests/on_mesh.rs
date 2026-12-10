@@ -1,6 +1,6 @@
-//! #2726: `run_static_on_mesh` is `run_static_with` after the mesh is opened.
+//! #2726: `run_static` with `options.mesh` is `run_static` without it, after the mesh is opened (ADR-0074).
 //!
-//! oracle: metamorphic the two-slab Gmsh mesh through either entry gives the same run id and byte-equal `nodal.json`
+//! oracle: metamorphic the two-slab Gmsh mesh with or without `options.mesh` gives the same run id and byte-equal `nodal.json`
 
 mod common;
 
@@ -13,7 +13,7 @@ use rumi_structural::{Axis, ElasticMaterial, FacePlane, Mount, StaticInput, run_
 use common::upstream_of;
 
 #[test]
-fn run_static_on_mesh_is_run_static_with() {
+fn run_static_on_an_opened_mesh_is_the_run_without_it() {
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
     let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("on_mesh");
     let _ = std::fs::remove_dir_all(&runs_root);
@@ -73,7 +73,7 @@ fn run_static_on_mesh_is_run_static_with() {
         &rumi_structural::StaticOptions::default(),
         &runs_root,
     )
-    .expect("run_static_with");
+    .expect("run_static without a mesh");
     // Read, then delete, the first run's `nodal.json` so the run is incomplete and the second call
     // rebuilds it (spec E2-04).
     let nodal_path = |r: &rumi_jobs::RunId| runs_root.join(r.as_str()).join("nodal.json");

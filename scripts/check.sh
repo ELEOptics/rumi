@@ -1,7 +1,8 @@
 #!/usr/bin/env sh
 # Everything CI runs, in one place. Green here = green in CI (modulo OS).
-# --fast: per work item and per push (the user's widened fast gate, 2026-12-09): the change is the uncommitted one
-#         and the commits not yet on the upstream; scripts/fast-plan.sh picks the touched crates, their reverse
+# --fast: per work item and before a push that runs no gate of its own (the user's widened fast gate, 2026-12-09):
+#         the change is the uncommitted one and the commits not yet on the upstream (or on origin's default
+#         branch, before a first push); scripts/fast-plan.sh picks the touched crates, their reverse
 #         dependents and the crates naming a changed fixtures folder (fmt, clippy, test), and the touched crates'
 #         docs (warnings denied); a root manifest, the toolchain, cargo's config or a gate script tests the whole
 #         workspace (and the script tests). The immutable-test check above runs on every gate.
@@ -34,11 +35,15 @@ sh scripts/check-immutable.sh
 cargo deny check licenses
 
 if [ "${1:-}" = --fast ]; then
-  # The change: tracked changes, new files and the commits not yet on the upstream (so a push is covered).
+  # The change: tracked changes, new files and the commits not yet on the upstream, or on origin's default branch
+  # before a first push (the base docs-only.sh picks). A rename counts under both paths.
+  up=$(git rev-parse -q --verify '@{u}' 2>/dev/null) ||
+    up=$(git rev-parse -q --verify "$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || echo origin/main)" 2>/dev/null) ||
+    up=
   changed=$( {
-    git diff --name-only HEAD
+    git diff --no-renames --name-only HEAD
     git ls-files --others --exclude-standard
-    ! up=$(git rev-parse -q --verify '@{u}' 2>/dev/null) || git diff --name-only "$up" HEAD
+    [ -z "$up" ] || git diff --no-renames --name-only "$(git merge-base "$up" HEAD)" HEAD
   } | sort -u)
   [ -n "$changed" ] || { echo "check.sh --fast: nothing changed"; exit 0; }
   # Which crates, whether the whole workspace, which docs (scripts/fast-plan.sh; tested by its script test).

@@ -84,7 +84,10 @@ let thermal = rumi_thermal::run_steady_from_step(&step, Length::new(5.0), &fixed
 let aluminium = ElasticMaterial { e: Stress::new(70e9), nu: Ratio::new(0.33), alpha: Cte::new(23e-6) };
 let silica = ElasticMaterial { e: Stress::new(73e9), nu: Ratio::new(0.17), alpha: Cte::new(0.5e-6) };
 let materials = BTreeMap::from([("metal".to_string(), aluminium), ("glass".to_string(), silica)]);
-let run = rumi_structural::run_static(&thermal, t_ref, &materials, body_force, &rollers, &runs_root)?;
+let run = let input = rumi_structural::StaticInput {
+    t_ref, materials: &materials, body_force, rollers: &rollers, mounts: &[], nodal_stress: false,
+};
+let run = rumi_structural::run_static(&thermal, &input, &rumi_structural::StaticOptions::default(), &runs_root)?;
 ```
 
 ### Physics scope by version

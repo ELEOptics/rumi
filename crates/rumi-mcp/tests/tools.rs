@@ -82,7 +82,7 @@ fn requests_match_core_calls() {
 
 /// Given the thermal run of `bar.step` held at 350 K and a `structural_static` request with rollers on three
 /// planes, a point mount, a material, a body force and `nodal_stress`; when `call` runs it; then the run id
-/// is the one `run_static_with` gives for the same inputs, and the nodal stress file exists.
+/// is the one `run_static` with default options gives for the same inputs, and the nodal stress file exists.
 #[test]
 fn structural_request_matches_core_call() {
     let runs =

@@ -38,7 +38,7 @@ fn plane(axis: Axis, at: f64) -> FacePlane {
 }
 
 /// The bar of `constrained_bar.rs` (5 mm Tet10, both ends at 313.15 K, rollers on both ends and on x = 0 and
-/// y = 0), run with `detail`, or by `run_static_with` when `detail` is `None`. Returns the thermal and the
+/// y = 0), run with `detail`, or with default options when `detail` is `None`. Returns the thermal and the
 /// structural run.
 fn bar(detail: Option<ExportDetail>, runs_root: &Path) -> (RunId, RunId) {
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/bar.step");
@@ -228,7 +228,7 @@ fn constrained_bar_stress_reads_back_from_the_export() {
 
 #[test]
 fn an_export_nobody_asked_more_of_is_version_1_as_before() {
-    // oracle: spec ADR-0062: `ExportDetail::Faces` is ADR-0018's file and the run `run_static_with` gives;
+    // oracle: spec ADR-0062: `ExportDetail::Faces` is ADR-0018's file and the run `run_static` gives with default options;
     // `ExportDetail::Stress` adds `region`, `sigma_Pa` and the peak, and no region nodes or cells.
     let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("export_fields_default");
     let _ = std::fs::remove_dir_all(&runs_root);
@@ -236,7 +236,7 @@ fn an_export_nobody_asked_more_of_is_version_1_as_before() {
     let (_, faces) = bar(Some(ExportDetail::Faces), &runs_root);
     assert_eq!(
         plain, faces,
-        "the default detail is the run run_static_with gives"
+        "the default detail is the run run_static gives with default options"
     );
     let value = read_json(&runs_root.join(plain.as_str()).join("export.json"));
     let top: Vec<&str> = value

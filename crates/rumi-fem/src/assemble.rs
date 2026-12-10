@@ -593,8 +593,6 @@ mod tests {
     use rumi_core::{HeatFlux, HeatTransferCoeff, Length, Point3};
     use rumi_predicates::{Orientation, orient3d};
 
-    /// `nx` cubes of side `side` mm stacked along x from the origin, each split into the 6 Kuhn tets along its (0,0,0)-(1,1,1)
-    /// diagonal and made positive. Node `(i, j, k)` is `(k · 2 + j) (nx + 1) + i`.
     /// Given one cube of side 2 mm; when the area of its x = 0 end, as two triangles of nodes `(0, j, k)`, is taken;
     /// then it is 4 mm², and that of no triangles is zero.
     /// oracle: closed-form a square of side 2 mm has area 4 mm²
@@ -607,6 +605,8 @@ mod tests {
         assert_eq!(face_area(&mesh, &[]).value(), 0.0);
     }
 
+    /// `nx` cubes of side `side` mm stacked along x from the origin, each split into the 6 Kuhn tets along its (0,0,0)-(1,1,1)
+    /// diagonal and made positive. Node `(i, j, k)` is `(k · 2 + j) (nx + 1) + i`.
     fn stacked_cubes(nx: usize, side: f64) -> VolumeMesh {
         let node = |i: usize, j: usize, k: usize| (k * 2 + j) * (nx + 1) + i;
         let mut nodes = Vec::new();

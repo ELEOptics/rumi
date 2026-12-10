@@ -370,8 +370,8 @@ fn joint_without_bond_and_bad_bonds_are_refused() {
     );
 }
 
-/// No bond, on a thermal run without joints, is the run as before: `run_static_bonded` with no bonds gives
-/// `run_static_general`'s run id, and the files are the same bytes.
+/// No bond, on a thermal run without joints, is the run as before: `bonds: &[]` gives
+/// the run id of the run with no bonds field set, and the files are the same bytes.
 #[test]
 fn no_bond_is_the_run_as_before() {
     let runs_root = fresh("bonds-none");

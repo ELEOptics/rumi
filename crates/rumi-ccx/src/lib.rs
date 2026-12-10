@@ -286,7 +286,7 @@ pub fn run_static(
 }
 
 /// [`run_static`] with general materials by region name (ADR-0065), as
-/// `rumi_structural::run_static_on_mesh_general` takes them: each is written as `*ELASTIC, TYPE=ORTHO`
+/// `rumi_structural::run_static` takes them in `StaticOptions::general`: each is written as `*ELASTIC, TYPE=ORTHO`
 /// (`TYPE=ANISO` when its stiffness is not orthotropic in its frame) and `*EXPANSION, TYPE=ORTHO` in its
 /// frame's `*ORIENTATION`. A region is in `case.materials` or in `general`, not both; an expansion table
 /// and an expansion with shear terms in its frame are `Error::Model` (`inp::write_model` says why). With

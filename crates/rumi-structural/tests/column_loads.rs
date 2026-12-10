@@ -328,8 +328,8 @@ fn column_pressed_on_its_top_is_in_uniaxial_compression() {
 #[test]
 fn loads_not_given_are_not_run_inputs_and_bad_ones_are_refused() {
     // oracle: property ADR-0010: a run id is the hash of its inputs, and a pressure or gravity is an
-    // input only when given, so the default options are `run_static_with`'s run and an export detail
-    // alone is `run_static_exporting`'s. spec the refusals `run_static_opts` documents.
+    // input only when given, so the default options are the run with no options and an export detail
+    // alone is the run with only that option (ADR-0074). spec the refusals `run_static` documents.
     let runs_root = fresh("column_loads_options");
     let thermal = thermal(&runs_root);
     let (materials, rollers, density) = (materials(), rollers(), densities());

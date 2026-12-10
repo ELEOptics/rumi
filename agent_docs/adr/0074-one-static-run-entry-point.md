@@ -35,7 +35,7 @@ two ways to make one run stay); `mesh` as a separate argument (a second function
 ## Consequences
 
 - Callers outside the workspace move to `run_static` with a `StaticOptions`; none is known.
-- The docs that named the old functions (`crates/rumi-structural/README.md`, `docs/agent-guide.md`) name
+- The docs that named the old functions (`README.md`, the READMEs of `rumi-structural`, `rumi-mcp`, `rumi-fem` and `rumi-ccx`, spec E8-01, and the rustdoc and test comments) name
   `run_static` and the option; earlier ADRs keep the names they were written with.
 
 [#3039]: https://github.com/ELEOptics/rumi/issues/3039

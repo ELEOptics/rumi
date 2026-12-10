@@ -448,8 +448,8 @@ fn inputs_of(runs_root: &Path, run: &RunId) -> Value {
     read_json(&runs_root.join(run.as_str()).join("manifest.json"))["inputs"].clone()
 }
 
-/// No general material is the run as before: `run_static_general` with an empty map gives
-/// `run_static_with`'s run id, the same inputs in its manifest and the same bytes in every file it
+/// No general material is the run as before: `general: Some(&empty)` gives
+/// the run id of `general: None`, the same inputs in its manifest and the same bytes in every file it
 /// writes (the run is built twice, the first one removed in between, so both are written, not reused).
 /// A general material is an input: another run, and the same map the same run again.
 #[test]
