@@ -18,7 +18,8 @@
 //! `pretension_table` (plan #3052, O3; `run.sh pretension`) is a record too: it meshes the bar of one Gmsh Tet10 mesh
 //! (`PRETENSION_BAR`, set by `pretension.cmd`), duplicates the nodes of the cut plane z = 50, joins the pairs by rows with
 //! the gap dof `g`, solves with the prototype and with CalculiX (`*EQUATION`, `g` a reference node; and
-//! `*PRE-TENSION SECTION`), and prints O3's table. oracle: closed-form axial stress `F/A` and `g = -F L / (E A)`;
+//! `*PRE-TENSION SECTION`), and prints O3's table; then a `C3D8` row (`hex_bar_case`: a structured 2 x 2 x 20 hex bar, no Gmsh,
+//! `*PRE-TENSION SECTION`, `*EL PRINT` stresses). oracle: closed-form axial stress `F/A` and `g = -F L / (E A)`;
 //! reference CalculiX 2.23. It fails without `PRETENSION_BAR`, as `tie_table` does without `TIE_BLOCKS`.
 //!
 //! Run through the scratch copy that `mpc.patch` is applied to: `run.sh mpc` (the hand checks; it skips `tie_table`
