@@ -2,6 +2,9 @@
 
 - Status: approved by the user 2026-12-09, "Approve E4-13" (to the director, relayed on PR #3115; drafted the
   same day on row AW, `engines/lane-2`).
+- Amended 2026-12-09 (test plan, the area bound; raised on PR #3115 for the user): a curved face's area is held to
+  `2 s (P + A / rho)`, not `s P`, since a facet tilted on a curved surface also loses up to `s / rho` of its area
+  (rumi-mesh-inhouse's `AREA_CHORD_FACTOR` bound).
 - Source: Gordon and Hall, "Construction of curvilinear co-ordinate systems and applications to mesh generation",
   Int. J. Numer. Meth. Eng. 7 (1973) 461-477 (transfinite interpolation, the bilinearly blended Coons map);
   Thompson, Soni and Weatherill (eds.), Handbook of Grid Generation, CRC 1999, ch. 3 (algebraic grids; a
@@ -96,7 +99,9 @@ tags as the parts' (spec E4-18), never renumbered. No new convention.
 - Closed form (oracle `closed-form`): for each triplet lens as a `CappedDisc` (`triplet.py`'s `LENSES`) at two
   sizes, the mesh volume and each tag's area against the solid's closed forms (spherical caps, annuli, cylinder),
   within the chord bound: the polyhedron inscribed in the surface differs from it by at most the sagitta of its
-  largest edge, `l^2 / (8 R)`, times the face's perimeter for an area, and the volume by that times the area.
+  largest edge or diagonal, `s = l^2 / (8 rho)` (`rho` the smallest radius of curvature of the face or its edge
+  circles), at most `2 s (P + A / rho)` for an area (`P` its edge length, `A` its area; no `A / rho` on a plane),
+  and the volume by at most `2 s A` summed over the curved faces.
 - Property: every cell passes `Check::CellJacobian`, the mesh `Check::CellFaces`; every boundary node on its
   surface to `COINCIDENT`; the tags are the part's, and `faces()` is `mesh_parts`' set for the same part.
 - Metamorphic (R9's band, oracle `metamorphic`): one triplet lens, front cap held at 300 K and back cap at 310 K, a
