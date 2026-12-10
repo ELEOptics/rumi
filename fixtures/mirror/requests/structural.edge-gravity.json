@@ -1,0 +1,15 @@
+{
+  "t_ref_k": 293.15,
+  "materials": {"mirror": {"e_pa": 73000000000.0, "nu": 0.17, "alpha_per_k": 5.5e-7}},
+  "body_force_n_per_m3": [0.0, 0.0, -21582.0],
+  "rollers": [],
+  "mounts": [
+    {"face": "mirror:rim0", "u_mm": [null, null, 0.0]},
+    {"face": "mirror:rim1", "u_mm": [null, null, 0.0]},
+    {"face": "mirror:rim2", "u_mm": [null, null, 0.0]},
+    {"face": "mirror:rim3", "u_mm": [null, null, 0.0]},
+    {"at_mm": [100.0, 0.0, 0.0], "u_mm": [null, 0.0, null]},
+    {"at_mm": [-100.0, 0.0, 0.0], "u_mm": [null, 0.0, null]},
+    {"at_mm": [0.0, 100.0, 0.0], "u_mm": [0.0, null, null]}
+  ]
+}

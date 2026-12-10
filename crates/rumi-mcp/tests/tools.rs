@@ -9,9 +9,7 @@ use rumi_core::{
 };
 use rumi_mcp::{call, tools};
 use rumi_mesh_gmsh::{ElementOrder, MeshSpec, mesh_step_spec};
-use rumi_structural::{
-    Axis, ElasticMaterial, FacePlane, Mount, RunId, StaticInput, run_static_with,
-};
+use rumi_structural::{Axis, ElasticMaterial, FacePlane, Mount, RunId, StaticInput, run_static};
 use rumi_thermal::run_steady_meshed;
 
 fn bar() -> PathBuf {
@@ -84,7 +82,7 @@ fn requests_match_core_calls() {
 
 /// Given the thermal run of `bar.step` held at 350 K and a `structural_static` request with rollers on three
 /// planes, a point mount, a material, a body force and `nodal_stress`; when `call` runs it; then the run id
-/// is the one `run_static_with` gives for the same inputs, and the nodal stress file exists.
+/// is the one `run_static` with default options gives for the same inputs, and the nodal stress file exists.
 #[test]
 fn structural_request_matches_core_call() {
     let runs =
@@ -129,7 +127,7 @@ fn structural_request_matches_core_call() {
         },
     )]);
     let thermal_id: RunId = serde_json::from_value(thermal.run_id.clone().into()).unwrap();
-    let direct = run_static_with(
+    let direct = run_static(
         &thermal_id,
         &StaticInput {
             t_ref: Temperature::new(293.15),
@@ -154,6 +152,7 @@ fn structural_request_matches_core_call() {
             }],
             nodal_stress: true,
         },
+        &rumi_structural::StaticOptions::default(),
         &runs,
     )
     .expect("direct structural");
@@ -716,10 +715,10 @@ fn inhouse_mesh_of_the_hex_prism() {
     assert_eq!(gmsh.run_id, again.run_id);
 }
 
-/// Given `mesher: inhouse`; when the request has `boolean_tolerance_mm`, or `order: quadratic`, or the STEP has a
+/// Given `mesher: inhouse`; when the request has `boolean_tolerance_mm`, or the STEP has a
 /// `<stem>.faces.json` or `<stem>.heal.json` beside it, or a `thermal_steady` convection names a `gmsh:<id>` face;
-/// then the tool returns `invalid_request` naming the field or file (`quadratic`: `not_implemented`), and no run
-/// is written.
+/// then the tool returns `invalid_request` naming the field or file, and no run is written. (`order: quadratic`
+/// is no longer refused for a STEP of one solid, ADR-0068: `tests/inhouse_quadratic_step.rs`.)
 /// oracle: property typed errors (roadmap `### AK`, finding 10)
 #[test]
 fn inhouse_refuses_gmsh_only_inputs() {
@@ -747,14 +746,6 @@ fn inhouse_refuses_gmsh_only_inputs() {
         "{}",
         err.detail
     );
-
-    let err = call(
-        "mesh",
-        &base(serde_json::json!({"order": "quadratic"})).to_string(),
-        &runs,
-    )
-    .expect_err("quadratic");
-    assert_eq!(err.kind, "not_implemented");
 
     // A face map beside the STEP: the sphere fixture has a `sphere.faces.json`.
     let sphere = serde_json::json!({

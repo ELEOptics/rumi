@@ -8,7 +8,7 @@ rumi <tool> <request.json> [--runs <dir>]
 rumi tools
 ```
 
-- `<tool>` is `mesh`, `inspect`, `thermal_steady` or `structural_static`; `<request.json>` is the tool's request
+- `<tool>` is `mesh`, `inspect`, `thermal_steady`, `structural_static` or `modal`; `<request.json>` is the tool's request
   (`-` reads stdin); `--runs` defaults to `runs`.
   `rumi thermal_steady thermal.json --runs runs/` prints the 64-hex run id and a newline on stdout;
   `inspect` prints that line, then the report text.
@@ -27,3 +27,8 @@ it printed into the structural request through `rumi structural_static -` (stdin
 `docs/agent-guide.md` and holds them to `rumi-mcp`'s tool table and `rumi tools`, then runs each failure request
 `tests/fail/<tool>--<kind>.json` (missing STEP, unknown face name, unknown region) and matches the error kind the
 guide documents.
+`tests/disc_fixture.rs` (roadmap row `loads-by-face`, R13's disc) holds `fixtures/disc/`: the committed export's
+σ_xx − σ_yy near the disc's axis against the diametral-compression closed form (8P/(πDt) at the centre) and the
+held flat's reaction P, and the committed requests, run through `rumi`, give the committed export again.
+`tests/modal.rs` (roadmap row `modal`) runs `rumi modal` on the bar's mesh run twice (one id line, the same id,
+`modes.json` with the modes asked) and with no mode (`error: invalid_request: ...`, exit 1).

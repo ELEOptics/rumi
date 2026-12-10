@@ -25,7 +25,7 @@ pub enum Discipline {
     Mesh,
     /// `rumi-mcp-thermal`: `thermal_steady`.
     Thermal,
-    /// `rumi-mcp-structural`: `structural_static`.
+    /// `rumi-mcp-structural`: `structural_static` and `modal`.
     Structural,
 }
 
@@ -35,7 +35,7 @@ impl Discipline {
         match self {
             Discipline::Mesh => &["mesh", "inspect"],
             Discipline::Thermal => &["thermal_steady"],
-            Discipline::Structural => &["structural_static"],
+            Discipline::Structural => &["structural_static", "modal"],
         }
     }
 }

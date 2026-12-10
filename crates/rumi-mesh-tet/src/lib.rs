@@ -20,7 +20,7 @@ mod subdivide;
 pub use improve::{Improved, Ops, improve};
 pub use recover::{Flip, Recovered, RecoveredPatch, Steiner, recover};
 pub use refine::{DEFAULT_RADIUS_EDGE, RadiusEdge, Refined, refine};
-pub use refine::{Frozen, refine_frozen};
+pub use refine::{Frozen, refine_frozen, refine_frozen_sized};
 
 use std::collections::HashMap;
 

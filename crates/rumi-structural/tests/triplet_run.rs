@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use rumi_core::{
     BodyForce, Conductivity, Cte, HeatGeneration, Length, Point3, Ratio, Stress, Temperature,
 };
-use rumi_structural::{Axis, ElasticMaterial, FacePlane, Mount, StaticInput, run_static_with};
+use rumi_structural::{Axis, ElasticMaterial, FacePlane, Mount, StaticInput, run_static};
 use serde_json::Value;
 
 use common::{read_json, upstream_of};
@@ -97,7 +97,7 @@ fn triplet_uniform_heating_expands_freely() {
         },
     ];
     let rollers = [(plane(Z_BOTTOM), Axis::Z)];
-    let run = run_static_with(
+    let run = run_static(
         &thermal,
         &StaticInput {
             t_ref: Temperature::new(t_ref),
@@ -107,6 +107,7 @@ fn triplet_uniform_heating_expands_freely() {
             mounts: &mounts,
             nodal_stress: false,
         },
+        &rumi_structural::StaticOptions::default(),
         &runs_root,
     )
     .expect("structural run");
@@ -207,7 +208,7 @@ fn triplet_uniform_heating_expands_freely() {
 }
 
 /// N-BK7 by value, Schott "Optical Glass Data Sheets" (N-BK7, 517642.251, datasheet of 2023): E = 82 GPa,
-/// nu = 0.206, alpha(-30 to 70 C) = 7.1e-6 /K, lambda (20 C) = 1.114 W/(m K).
+/// nu = 0.206, alpha(-30 to 70 C) = 7.1e-6 /K, lambda (90 C, SCHOTT TIE-31 section 8) = 1.114 W/(m K).
 fn n_bk7() -> (ElasticMaterial, Conductivity) {
     (
         ElasticMaterial {
@@ -317,7 +318,7 @@ fn triplet_run_exports_fields_on_optical_faces() {
         },
     ];
     let rollers = [(plane(Z_BOTTOM), Axis::Z)];
-    let run = run_static_with(
+    let run = run_static(
         &thermal,
         &StaticInput {
             t_ref,
@@ -327,6 +328,7 @@ fn triplet_run_exports_fields_on_optical_faces() {
             mounts: &mounts,
             nodal_stress: false,
         },
+        &rumi_structural::StaticOptions::default(),
         &runs_root,
     )
     .expect("structural run");

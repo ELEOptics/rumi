@@ -169,6 +169,15 @@ pub const FACET_SAG: DistTol = DistTol(Length::new(0.04));
 /// `FACET_SAG` (0.04 mm), the Gmsh path's bound, because this mesher controls the sag and Gmsh only its edge size.
 pub const MESH_CHORD: DistTol = DistTol(Length::new(0.01));
 
+/// The farthest a quadratic (Tet10) mid-edge node on an edge between two bonded parts moves off the edge's straight
+/// midpoint onto a curved B-rep edge: 0.02 mm (distance), twice `MESH_CHORD`. Across parts no shared B-rep edge says
+/// the mesh edge is a piece of the curve, so the move is the test: a piece of a curved edge has a sag within
+/// `MESH_CHORD` by the surface mesher's bound, and a straight edge whose two ends lie on a curve (a chord across a
+/// circle) is much farther. The surface mesher measures a piece's sag at its own parameters (a rational circle's
+/// middle parameter is not its arc's middle), so the sag at the midpoint can be a little over `MESH_CHORD`: the factor
+/// 2 is that margin (ADR-0070; review round 3 of the Tet10 lift, the user's choice of 2026-12-09).
+pub const MID_NODE_SAG: DistTol = DistTol(Length::new(0.02));
+
 /// The smallest boundary piece the surface mesher's step 6 splits (spec E4-05, step 6, "Smallest piece"): a piece
 /// whose chord (the distance between its end nodes) is under this is refused, never asked for again. 1e-3 mm
 /// (distance). Ten times under `MESH_CHORD`, so a piece it spares is far under any sag the mesh is held to, and
@@ -450,6 +459,84 @@ pub const OVERLAY_TEST_AREA_ABS: f64 = 1e-9;
 /// four decades above rounding. The literal the test carried (ADR-0051), neither loosened nor tightened.
 pub const CONSTANT_ANGLE_CLOSE: AngTol = AngTol(1e-12);
 
+/// The kinematic level's one numerical floor (`rumi-kinematic`, ADR-0061). 1e-9 (dimensionless, relative).
+/// Its contact equations are scaled so that every entry is of order one (translations in mm, rotations
+/// times a characteristic length in mm), and every decision is this ratio times the natural scale of the
+/// quantity: a contact row whose part outside the rows already taken is below it times the largest row is
+/// dependent (the rank); a gap or a residual below it times the characteristic length is zero (a closed
+/// clearance, a consistent over-constraint); a force below it times the applied loads is zero (a balanced
+/// free motion, a reaction that is neither compressive nor tensile). Round-off of the dense elimination
+/// is about n * cond * eps: 1.3e-11 for 60 unknowns (ten parts) at a condition number of 1e3, so 1e-9 is
+/// about two decades above it. It is three decades below 1e-6, the smallest ratio a drawn mount holds
+/// (1 um on a 1 m lever arm, or two contact normals 1 urad from parallel), so no intended constraint is
+/// read as dependent.
+pub const KINEMATIC_RANK: RelTol = RelTol(Ratio::new(1e-9));
+
+/// How far a material's tensor inputs may be from what they must be exactly and still be accepted
+/// (`rumi_fem::GeneralMaterial::check`, `ConductivityTensor::check`; ADR-0065). 1e-9 (dimensionless,
+/// relative). A stiffness, an expansion or a conductivity matrix is symmetric when each pair of mirrored
+/// entries differs by at most this times the matrix's largest entry; a material frame is orthonormal when
+/// each dot product of two of its axes is within this of 0, or of 1 for an axis with itself (the axes are
+/// unit vectors, so the bound is already relative). A matrix rotated or inverted in `f64`, and a triad
+/// built from `sin` and `cos`, meet both to about 1e-15, so 1e-9 is six decades above round-off. An
+/// error δ in a frame or in a symmetric pair moves every strain by about δ, so whatever is accepted is
+/// four decades inside the cross-check tolerance `XCHECK_U_REL` (1e-5); a matrix or a triad typed to
+/// fewer than nine digits is refused, never silently used. Also the bound on a part frame's axes
+/// (`rumi_parts`, spec E4-18): unit and orthogonal within it, else refused, never normalised.
+pub const MATERIAL_TENSOR: RelTol = RelTol(Ratio::new(1e-9));
+
+/// The shift of the modal eigen-solve (`rumi_fem::solve_modes`, ADR-0066), as a fraction of the scale
+/// `tr(K) / tr(M)`: `K + μ M` is factored with `μ` this times that scale. 2⁻²⁶, the square root of the
+/// `f64` machine epsilon (dimensionless, relative). The scale is a mean of the diagonal Rayleigh
+/// quotients, near the top of the spectrum, and round-off in `K x` is the machine epsilon times it; the
+/// square root balances the two things a shift costs: the factorization of a free body's `K + μ M` has a
+/// condition number of about the inverse of this (half of double precision kept in the rigid
+/// directions), and a mode converges at `(λ_i + μ) / (λ_{q+1} + μ)`, which is the unshifted rate for
+/// every mode less than seven decades in `λ` below the scale.
+pub const MODAL_SHIFT: RelTol = RelTol(Ratio::new(1.490_116_119_384_765_6e-8));
+
+/// A mode is a rigid-body mode, reported at exactly 0 Hz, when its eigenvalue is at most this times
+/// `tr(K) / tr(M)` (`rumi_fem::solve_modes`, ADR-0066). 2⁻³⁹, the machine epsilon to the power ¾
+/// (dimensionless, relative): the geometric mean of the round-off level of a computed eigenvalue (the
+/// machine epsilon times the scale, times a small count) and of [`MODAL_SHIFT`], four decades from
+/// each, so a round-off value is never read as a frequency and a real mode is read as rigid only when
+/// its frequency is under a millionth of the mesh's own top frequency.
+pub const MODAL_RIGID: RelTol = RelTol(Ratio::new(1.818_989_403_545_856_5e-12));
+
+/// The modal eigen-solve stops when each wanted mode's residual `‖K φ − λ M φ‖₂ / max(‖K φ‖₂, μ ‖M φ‖₂)`
+/// is at most this (`rumi_fem::solve_modes`, ADR-0066). 1e-6 (dimensionless, relative). An eigenvalue is
+/// then right to about the square of it, 1e-12, and a shape to about it over the relative gap to the
+/// next mode. The floor round-off leaves is the machine epsilon times `tr(K) / tr(M)` over the larger of
+/// `λ` and `μ`: [`MODAL_SHIFT`] itself, 1.5e-8, times a small count for a rigid-body mode, and less for an
+/// elastic mode within seven decades of the scale, so 1e-6 is more than a decade above the floor and five
+/// decades tighter than the 1e-1 a wrong mode leaves.
+pub const MODAL_RESIDUAL: RelTol = RelTol(Ratio::new(1e-6));
+
+/// The modal eigen-solve also wants each wanted elastic eigenvalue to have moved by at most this
+/// fraction of itself in the last iteration (`rumi_fem::solve_modes`, ADR-0066). 1e-9 (dimensionless,
+/// relative): 5e-10 in the frequency, two decades below the seven digits CalculiX prints
+/// (`XCHECK_U_REL`'s note). An eigenvalue converges with the square of the residual, so this is met
+/// before [`MODAL_RESIDUAL`] unless the iteration is slow, which is the case it guards: a small change
+/// with a large residual is a slow iteration, not a converged one. A rigid-body mode is exempt (its
+/// value is round-off and is reported as zero, [`MODAL_RIGID`]).
+pub const MODAL_EIGENVALUE: RelTol = RelTol(Ratio::new(1e-9));
+
+/// The most iterations the modal eigen-solve takes before it fails (`rumi_fem::solve_modes`,
+/// ADR-0066). A count. A mode converges by the factor `λ_n / λ_{n+9}` in its residual per iteration
+/// (eight guard vectors): 0.9, a dense cluster of nine modes within 10% in `λ`, needs 130 iterations
+/// for six decades. 300 is twice that; past it the request (too many modes for the mesh, a cluster
+/// wider than the guard) is at fault and the solve says so.
+pub const MODAL_MAX_ITERATIONS: usize = 300;
+
+/// The most modes one modal eigen-solve computes (`rumi_fem::solve_modes`, ADR-0066). A count. The
+/// subspace iteration keeps about six blocks of `count + 8` vectors over the free components, 48 bytes
+/// per component and vector: 100 modes on the 5e5 components of the largest mesh the gate's static runs
+/// use (the mirror of `fixtures/mirror/` at 2.5 mm) is 2.6 GB beside the factor's 8 GB, the most a laptop
+/// holds. The ADR scopes subspace iteration to the ten to thirty modes a mount study asks for and points
+/// to Lanczos past a hundred; 100 is three times the top of that scope. Past it the request is refused
+/// before anything is assembled (review of row `modal`: `modes: 100000` would have tried about 240 GB).
+pub const MODAL_MAX_MODES: usize = 100;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -460,6 +547,45 @@ mod tests {
         assert!(split > 3.3e-6, "OCCT does not split a rim 3.3e-6 mm off");
         assert!(split < 8.6e-5, "OCCT splits a rim 8.6e-5 mm off");
         assert!(split < IMPORT_BOOLEAN.length().value());
+    }
+
+    #[test]
+    fn modal_shift_and_rigid_threshold_are_powers_of_the_machine_epsilon() {
+        // oracle: closed-form eps = 2^-52, so its square root is 2^-26 and its power 3/4 is 2^-39,
+        // both exact in f64; the rigid threshold is the geometric mean of eps and the shift
+        let shift = MODAL_SHIFT.ratio().value();
+        let rigid = MODAL_RIGID.ratio().value();
+        assert_eq!(shift * shift, f64::EPSILON);
+        assert_eq!(rigid * rigid, f64::EPSILON * shift);
+        assert!(MODAL_RESIDUAL.ratio().value() > 10.0 * shift);
+        assert!(MODAL_EIGENVALUE.ratio().value() < MODAL_RESIDUAL.ratio().value());
+        const { assert!(MODAL_MAX_ITERATIONS >= 260) };
+    }
+
+    #[test]
+    fn modal_max_modes_covers_the_adr_s_scope() {
+        // oracle: spec ADR-0066 (subspace iteration for the ten to thirty modes of a mount study, Lanczos
+        // past a hundred): the maximum covers the scope and stays under the hundreds
+        const { assert!(MODAL_MAX_MODES >= 30 && MODAL_MAX_MODES <= 100) };
+    }
+
+    #[test]
+    fn kinematic_rank_sits_between_round_off_and_a_real_lever_arm() {
+        // oracle: closed-form the round-off of a dense elimination, n * cond * eps, for the largest
+        // system the kinematic level is written for (60 unknowns, condition 1e3): a decade clear of it
+        let rank = KINEMATIC_RANK.ratio().value();
+        assert!(rank > 10.0 * 60.0 * 1e3 * f64::EPSILON);
+        // 1 um on a 1 m lever arm, the smallest ratio of lengths a mount is drawn with
+        assert!(rank < 1e-6);
+    }
+
+    #[test]
+    fn material_tensor_sits_between_round_off_and_the_cross_check() {
+        // oracle: closed-form a 6 x 6 congruence in f64 loses a few hundred ulps at most; the
+        // cross-check's relative bound is what an accepted error must stay well inside
+        let tol = MATERIAL_TENSOR.ratio().value();
+        assert!(tol > 1e3 * f64::EPSILON);
+        assert!(tol < 1e-3 * XCHECK_U_REL.ratio().value());
     }
 
     #[test]

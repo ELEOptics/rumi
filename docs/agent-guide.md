@@ -38,16 +38,110 @@ reads the request from stdin.
 
 | Tool | Request | Prints |
 | -- | -- | -- |
-| `mesh` | `step_path`, `size_mm`, `order` (`linear` default, or `quadratic`), optional `boolean_tolerance_mm` (default 0.001, the import boolean tolerance), optional `mesher` (`gmsh` default, or `inhouse`: one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`; `thermal_steady` takes it too, and the thermal run's upstream is the in-house mesh run) | the run id |
+| `mesh` | `step_path` or `parts` (parts built from parameters, `mesher: inhouse` only: `kind` `disc`, `capped_disc`, `barrel`, `spacer` or `retainer`, a `name`, and the fields `rumi tools` lists; a disc's front and a capped disc's caps are the `front_tag` and `back_tag` you give, such as `opt:0` (default `<name>:front`, `<name>:back`), every other face `<name>:<face>`; Tet4 or Tet10), `size_mm` (the target edge length, not a bound on every edge: Gmsh's `Mesh.MeshSizeMax`; in-house, curves are cut to at most it, and the surface and the interior are refined towards it, so most edges end within `size_mm / sqrt 2` to `sqrt 2 size_mm`, ADR-0071), `order` (`linear` default, or `quadratic`), optional `boolean_tolerance_mm` (default 0.001, the import boolean tolerance), optional `mesher` (`gmsh` default, or `inhouse`: one or several solids, Tet4 or Tet10; several become one bonded mesh, and two solids of one product are `not_implemented`; `thermal_steady` takes it too, and the thermal run's upstream is the in-house mesh run), optional `faces` (`inhouse` with a `step_path` only: names a STEP's faces by geometry, below) | the run id |
 | `inspect` | `mesh_run_id`, `worst` (default 10) | the run id, then the report |
-| `thermal_steady` | `mesh` (the object above), `fixed`, `convection`, `conductivity_w_per_m_k`, `heat_generation_w_per_m3` | the run id |
-| `structural_static` | `thermal_run_id`, `t_ref_k`, `materials`, `rollers`, `mounts`, `body_force_n_per_m3`, `nodal_stress` | the run id |
+| `thermal_steady` | `mesh` (the object above), `fixed`, `fixed_faces`, `convection`, `flux`, `power`, `conductivity_w_per_m_k`, `conductivity_tensors`, `heat_generation_w_per_m3`, `heat_source`, `export`, `joints` | the run id |
+| `structural_static` | `thermal_run_id`, `t_ref_k`, `materials`, `general_materials`, `rollers`, `mounts`, `body_force_n_per_m3`, `pressure`, `gravity`, `nodal_stress`, `export`, `bonds` | the run id |
+| `modal` | `mesh_run_id`, `materials` (`{"e_pa", "nu"}` per region), `density_kg_per_m3`, `rollers`, `mounts`, `modes`, optional `base_shake` | the run id |
 
 Over MCP the `mesh` and `inspect` results also carry `hit` (true when the run was reused).
 
+`faces` names a STEP's faces on the in-house path, where no `<stem>.faces.json` is read: each entry is
+`{"tag", "surface", "at_mm", "solid"}`, a `surface` (`{"kind": "plane", "point_mm", "normal"}`, `sphere`
+(`centre_mm`, `radius_mm`), `cylinder` (`axis_point_mm`, `axis`, `radius_mm`) or `cone` (`apex_mm`, `axis`,
+`half_angle_rad`)), a point on the face `at_mm` (the face map's form), or both, in the STEP's frame in mm; `solid`
+(a product name) picks between coincident faces of two solids. The face's tag is then `tag` instead of
+`brep:<i>`, so loads and the export name it (`opt:0`). A B-spline face is named by `at_mm`. A surface on no face,
+on several faces (the detail lists them: add `at_mm` or `solid`) or a face named twice is `unknown_face`; a bad
+tag (empty, `brep:...`, `gmsh:...`, repeated) or value is `invalid_request`.
+
+`export` says how much the run's `export.json` carries (ADR-0062): `faces` (default) is each face's nodes,
+coordinates and `T_K` or `u_mm`; `stress` adds each face's `region`, and on a structural run `T_K` and `sigma_Pa`
+at the face's nodes, `peak_tensile_Pa` and `peak_tensile_node` per region, and `reactions` (the force each roller
+and mount applies to the body, N); `regions` adds each region's `nodes`, `xyz_mm`, `cells` and fields.
+
+`nodal_stress` (`structural_static`) is deprecated: use `export: regions` instead. `nodal_stress: true` still
+writes `stress_nodal.json` (per region, each node's volume-weighted mean of its tets' centroid stresses) and
+nothing about it has changed, but that mean reads low on a face under bending: 0.56 of the face's stress at the
+centre of the window of `rumi-structural/tests/window_pressure.rs` (Tet10, two elements through the thickness),
+where the export's `sigma_Pa`, each element's stress taken at the node itself, reads 0.9999 (ADR-0062).
+
 Unknown request fields are refused (`invalid_request`). `fixed` holds every boundary face in the plane
 `axis = at_mm` at `t_k`. `rollers` zero the `fix` component of displacement on the plane `axis = at_mm`.
-`conductivity_w_per_m_k` and `materials` need one entry per region. Take the region keys from the `mesh` result's `regions`, or from the list `unknown_region` prints; in-house, a region is the STEP product name.
+Loads on a named face, each optional: `fixed_faces` (`{"face", "t_k"}`) holds every node of a face of any shape
+at a temperature; `flux` (`{"face", "q_w_per_m2"}`) and `power` (`{"face", "p_w"}`) put heat in through a face
+(a power is spread over the face and puts in exactly `p_w`); `pressure` (`{"face", "p_pa"}`) pushes into the
+body where positive. `heat_source` (`{"origin_mm", "spacing_mm", "counts", "q_w_per_m3"}`) is a heat source on a
+regular grid in the STEP's frame, x fastest, interpolated at the mesh nodes; the grid must cover the part.
+phos-core's heat-load document (`heat_load.json`, its ADR-0034) holds a `power` and a `heat_source` in exactly
+these forms: copy the two values unchanged into the request, and leave its `version`, `frame` and `source` out
+(rumi refuses an unknown key).
+`gravity` (`{"g_m_per_s2": [x, y, z], "density_kg_per_m3": {region: n}}`) weighs each region by its own density.
+A face name comes from the `mesh` result's `faces`, or from the list `unknown_face` prints.
+`conductivity_w_per_m_k` and `materials` need one entry per region that is not in `conductivity_tensors` or `general_materials`; both fields are required even when empty (`{}`), and a region is in exactly one of the two maps. Take the region keys from the `mesh` result's `regions`, or from the list `unknown_region` prints; in-house, a region is the STEP product name.
+
+A region that is not isotropic, or whose expansion changes with temperature, goes in `general_materials`
+(`structural_static`) or `conductivity_tensors` (`thermal_steady`) and not in `materials` or
+`conductivity_w_per_m_k`: every region is in exactly one of the two (ADR-0065). A request without these fields
+names the run it always did.
+
+- `general_materials`: region to `{"stiffness_pa" | "engineering", "expansion_per_k" | "expansion_table", "frame"}`.
+  `stiffness_pa` is the 6 by 6 stiffness in Pa along the material axes, stress = stiffness times strain in the
+  order xx, yy, zz, xy, yz, zx with engineering shear strain (so entry `[3][3]` is the shear modulus of the xy
+  plane); `engineering` is the nine constants of an orthotropic solid in its place,
+  `{"e_pa": [E1, E2, E3], "nu12", "nu13", "nu23", "g12_pa", "g23_pa", "g31_pa"}`. `expansion_per_k` is the 3 by 3
+  expansion along the material axes in 1/K; `expansion_table` is a table in its place,
+  `[{"t_k", "alpha_per_k": 3 by 3}, ...]`, of the instantaneous expansion at each temperature, linear between
+  points, and the thermal strain is its integral from `t_ref_k` to the temperature. Nothing is extrapolated:
+  `t_ref_k` and every nodal temperature must lie inside the table.
+- `conductivity_tensors`: region to `{"k_w_per_m_k": 3 by 3, "frame"}`, the conductivity along the material axes.
+- `frame` is the material axes `[x, y, z]`, each a unit vector in the STEP's frame, orthonormal and right-handed;
+  left out, the material axes are the STEP's. Results stay in the STEP's frame: `u_mm`, `sigma_Pa`, `T_K`.
+- A matrix that is not symmetric or not positive definite, a frame that is not orthonormal and right-handed, a
+  table whose temperatures do not increase or that does not hold `t_ref_k`, and a region in both maps are
+  `invalid_request`, each naming the region, before anything is looked up. A nodal temperature outside a table
+  is `solve_failed`, naming the node and the temperature: extend the table.
+
+Two regions that meet at a thin layer (a bondline, a thermal pad) take a joint and a bond on their shared
+interface (ADR-0067). A request without them names the run it always did.
+
+- `joints` (`thermal_steady`): `[{"between": [a, b], "h_w_per_m2_k": h}]`, the layer's conductance (its
+  conductivity over its thickness); the heat flux across it from a to b is `h (T_a - T_b)`, so the temperature
+  jumps there.
+- `bonds` (`structural_static`): `[{"between": [a, b], "k_n_pa_per_m", "k_s_pa_per_m", "thickness_mm",
+  "alpha_per_k"}]`: stiffness per area along and across the interface's normal (a layer's modulus over its
+  thickness; for a bonded elastomer disc of radius r and thickness t, `k_n` is E (1 + 2 S²) / t with S = r / (2t)
+  when nearly incompressible, `k_s` is G / t), and the layer's own expansion: it grows by
+  `alpha_per_k * thickness_mm * dT` across itself, dT the mean of its two sides' temperatures minus `t_ref_k`.
+- `a` and `b` are region names; the two regions must share a face of the mesh. The run gives `b` its own nodes on
+  the interface: they follow the mesh's own node ids in `nodal.json` and `export.json`, and `interfaces.json` in
+  the run directory lists them (copy `first + i` sits on node `copied[i]`), with the joint's heat flow.
+- A thermal run with joints needs a bond on each, same `between` in the same order, in every `structural_static`
+  on it; `invalid_request` names the joint otherwise. A bond needs no joint.
+- A value that is not one (`h` or `k_n` not above 0, `k_s` or `thickness_mm` below 0, `a == b`) is
+  `invalid_request` naming `joints[i]` or `bonds[i]`, before anything is looked up; a region the mesh lacks, or
+  two that do not touch, is `invalid_request` after meshing.
+## Modes and base shake
+
+`modal` (ADR-0066) takes a mesh run, not a thermal run: it needs no temperature. It writes `modes.json` (each
+mode's `frequency_Hz`, `participation`, `effective_mass_kg` and the cumulative `effective_mass_fraction`, plus
+`total_mass_kg` and `rigid_modes`), `fields.json` (per face its nodes' `mode_shapes`, mass-normalised) and
+`export.json` (the same keys on the export's faces, and a top-level `modes`).
+
+- `materials` is `{"e_pa", "nu"}` per region and `density_kg_per_m3` a density per region; `modes` is how many
+  of the lowest modes to compute, at most 100.
+- `rollers` and `mounts` hold components as `structural_static`'s do, but a mount only holds: give 0 or
+  `null`. A body with too few supports keeps its rigid-body modes at about 0 Hz, first in the list.
+- `base_shake` (`{"direction": [x, y, z], "damping_ratio", "spectrum"}`; `damping_ratio` defaults to 0.05,
+  Q = 10) shakes the supports along
+  `direction` with an acceleration spectral density in (m/s²)²/Hz (1 g²/Hz is 96.17 (m/s²)²/Hz):
+  `{"flat": {"from_hz", "to_hz", "asd_m2_per_s4_per_hz"}}` or `{"table": [{"f_hz", "asd_m2_per_s4_per_hz"},
+  ...]}`, straight between points on log-log axes. The run then adds each face node's `u_rms_mm` and each
+  face's area-mean `u_mean_rms_mm` (relative to the base, every mode pair's cross term kept), and
+  `base_shake` in `modes.json` with the band and the input's RMS. Ask for enough modes that the cumulative
+  `effective_mass_fraction` along the shake is near 1 and the last frequency is above the band.
+- `modes` 0, a density, `e_pa` or `nu` out of range, a non-zero mount and a bad shake are
+  `invalid_request` before anything is looked up; a shake of a body that is not held is `solve_failed`.
 
 ## Long calls
 
@@ -59,19 +153,19 @@ Over MCP only, each server (`rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-struc
 
 | Kind | Meaning | Fix |
 | -- | -- | -- |
-| `invalid_request` | the JSON does not parse, a field is unknown, missing or the wrong type, `size_mm <= 0`, a convection `h_w_per_m2_k < 0` or NaN, `boolean_tolerance_mm` not finite or `<= 0`, or the tool is unknown (CLI, or a direct MCP call); under `mesher: inhouse` also any `boolean_tolerance_mm`, a `faces.json` or `heal.json` beside the STEP, a `gmsh:<id>` convection face, or a STEP that does not read | read the schema in `rumi tools`; for `inhouse`, drop the field, mesh a copy of the STEP without the files, name faces `brep:<i>`, fix the STEP |
+| `invalid_request` | the JSON does not parse, a field is unknown, missing or the wrong type, `size_mm <= 0`, a convection `h_w_per_m2_k < 0` or NaN, `boolean_tolerance_mm` not finite or `<= 0`, or the tool is unknown (CLI, or a direct MCP call); under `mesher: inhouse` also any `boolean_tolerance_mm`, a `faces.json` or `heal.json` beside the STEP, a `gmsh:<id>` convection face, or a STEP that does not read; with `parts`, a parameter no part can have (a frame whose axes are not unit and orthogonal included), or a tag repeated within a part or given by two parts; a `faces` entry with a bad tag or value, or `faces` with `mesher: gmsh` or `parts` | read the schema in `rumi tools`; for `inhouse`, drop the field, mesh a copy of the STEP without the files, name faces `brep:<i>`, fix the STEP; for `parts`, fix the part the message names |
 | `step_not_found` | `step_path` does not exist | fix the path; it is relative to the working directory |
 | `run_not_found` | `mesh_run_id` or `thermal_run_id` has no run under `--runs`, or the run is of another tool (a thermal run as `mesh_run_id`), or the thermal run's mesh run is missing or is of another tool | use the same `--runs` as the call that made it; for a run of another tool, pass the id the `mesh` call (`mesh_run_id`) or `thermal_steady` call (`thermal_run_id`) returned; for a missing mesh run, run `mesh` and `thermal_steady` again |
 | `gmsh_unavailable` | `python3` or `gmsh` is missing, or the wrong version | put the Gmsh venv on `PATH` |
 | `gmsh_failed` | Gmsh ran and failed (a bad STEP, face map or heal map) | check the STEP and its `.faces.json` and `.heal.json` |
-| `invalid_mesh` | the mesh fails a validation check, or the in-house mesher fails | change `size_mm` or the geometry; under `mesher: inhouse`, try a smaller `size_mm`; if it still fails, `mesher: gmsh`, and report the `detail` |
-| `unknown_face` | a face name (or plane) that no boundary face has | take names from the face map, or `gmsh:<id>`; under `mesher: inhouse`, `brep:<i>`, `brep:<k>:<i>` or a face's own tag |
-| `unknown_region` | a region with no conductivity or material, or one for no region | give one entry per region of the mesh |
+| `invalid_mesh` | the mesh fails a validation check, or the in-house mesher fails | change `size_mm` or the geometry; under `mesher: inhouse`, try a smaller `size_mm` (a larger one when the `detail` names the node cap, `NodeCap`: the interior's nodes grow faster than the surface's as `size_mm` falls); if it still fails, `mesher: gmsh`, and report the `detail` |
+| `unknown_face` | a face name (or plane) that no boundary face has; a `faces` entry that matches no face or several, one face named by two entries, an unknown `solid`, or a wholly bonded face | take names from the face map, or `gmsh:<id>`; under `mesher: inhouse`, `brep:<i>`, `brep:<k>:<i>` or a face's own tag; for a `faces` entry, add `at_mm` or `solid`, or check the surface against the STEP in mm |
+| `unknown_region` | a region with no conductivity or material, or one for no region | give every region of the mesh one entry, in the isotropic map (`conductivity_w_per_m_k`, `materials`) or the general one (`conductivity_tensors`, `general_materials`) |
 | `bad_mount` | a point mount on no node, a mount with no component, or conflicting constraints | fix the `mounts` |
-| `solve_failed` | a singular or non-finite solve, often a rigid-body motion left free | add `rollers` or `mounts` until the body cannot move |
+| `solve_failed` | a singular or non-finite solve, often a rigid-body motion left free; or a nodal temperature outside an `expansion_table`; or a `modal` base shake of a body that is not held | add `rollers` or `mounts` until the body cannot move; extend the table |
 | `stale_run` | a run an earlier run was built on (the mesh run of a thermal run) was rewritten since the earlier run read it | run the upstream tool and this one again |
 | `io` | any other file error | check the path and permissions |
-| `not_implemented` | that path has no implementation yet, e.g. `order: quadratic` under `mesher: inhouse` | do not retry; choose another path (`order: linear`, or `mesher: gmsh`) |
+| `not_implemented` | that path has no implementation yet, e.g. two solids of one product under `mesher: inhouse` | do not retry; choose another path (`order: linear`, or `mesher: gmsh`) |
 | `unknown_tool` | `submit` names a tool this server does not have (`submit` only; a direct call or the CLI gives `invalid_request`) | use a name from `tools/list` |
 | `unknown_job` | a `job_id` this server did not issue | use the id `submit` returned, from this process |
 | `job_not_done` | `result` on a running job | call `status` until it is `done` |

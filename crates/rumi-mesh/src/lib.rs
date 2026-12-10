@@ -10,10 +10,17 @@ use rumi_core::{Length, Point3};
 use rumi_predicates::Orientation;
 
 pub mod export;
+pub mod interface;
 pub mod msh;
 pub mod vtk;
 
-pub use export::{FaceField, FieldExport, write_export};
+pub use export::{
+    BaseShakeRecord, ExportDetail, ExportFields, FaceField, FieldExport, FullExport, FullFace,
+    ModalExport, ModalFace, ModalFields, ModeRecord, RegionField, RegionStress, ShakeFields,
+    SupportForce, SupportKind, SupportReaction, write_export, write_export_fields,
+    write_export_modal,
+};
+pub use interface::{Interface, SplitRecord, split_interface, split_interfaces, split_records};
 pub use msh::read_msh;
 pub use vtk::{write_vtk, write_vtk_surface};
 
@@ -187,6 +194,12 @@ pub enum Error {
         /// Its exact orientation.
         orientation: Orientation,
     },
+    /// A conformal interface that cannot be split into face pairs ([`split_interface`], ADR-0067): an
+    /// unknown region, two equal regions, regions that share no triangle, or a third region on the rim.
+    Interface {
+        /// What is wrong, naming the regions and nodes.
+        what: String,
+    },
 }
 
 impl std::fmt::Display for Error {
@@ -205,6 +218,7 @@ impl std::fmt::Display for Error {
                 "tet {element_tag} is not positively oriented ({orientation:?}); \
                  check the node order is VTK_TETRA and the element is not degenerate"
             ),
+            Error::Interface { what } => write!(f, "cannot split the interface: {what}"),
         }
     }
 }

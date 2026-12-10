@@ -24,8 +24,11 @@ Before geometry, mesh or solver code, read `CONVENTIONS.md`. Before researching 
 - Everything CI runs: `scripts/check.sh` (bare-`#[ignore]` check, `scripts/lint-predicates.sh`, `scripts/check-immutable.sh`, `scripts/test-scripts.sh`, licenses, fmt, clippy `-D warnings`, `cargo check --release --workspace --all-targets`, test, rustdoc `-D warnings`, docs site build).
 - Run an analysis with `rumi`: `rumi <tool> <request.json> [--runs <dir>]` (`rumi tools` lists them); stdio MCP
   servers `rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-structural`; `docs/agent-guide.md`.
-- Fast gate, per work item: `scripts/check.sh --fast` (the crates the uncommitted change touches, and the
-  script tests when `scripts/` changed; the full gate when `Cargo.toml` or `Cargo.lock` changed)
+- Fast gate, per work item and before each `farm push` (which runs no check): `scripts/check.sh --fast` (the
+  uncommitted change and the commits not yet on the upstream: the touched crates, their reverse dependents in the workspace and the crates naming a changed
+  `fixtures/<dir>`, and the touched crates' docs with warnings denied; `scripts/fast-plan.sh` picks them; a root
+  manifest, the toolchain, cargo's config or `scripts/` tests the whole workspace). The full gate runs at each row's
+  end, and `scripts/push.sh` still runs it before its push; a PR is not marked ready until its head has passed one (the user, 2026-12-09)
 - Docs-only gate: with a clean tree, when the commits not yet on the upstream change only `DOCS_RE` paths
   (`scripts/workflow.env`: Markdown under `agent_docs/` and `dev_docs/`), `scripts/check.sh`, and so `scripts/push.sh`,
   runs the checks before `cargo fmt` and the docs site build, then stops (`scripts/docs-only.sh` decides). A pushed

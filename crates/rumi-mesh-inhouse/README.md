@@ -1,6 +1,8 @@
 # rumi-mesh-inhouse
 
-STEP to a Tet4 `VolumeMesh` with the in-house mesher (plan 2470, spec E4-09); it sits beside `rumi-mesh-gmsh`, the default
+STEP, or parts built from parameters (`rumi-parts`, spec E4-18), to a `VolumeMesh` with the in-house mesher (plan 2470,
+spec E4-09): Tet4, and Tet10 for one or several parts or solids (ADR-0064, ADR-0070). A STEP's faces can be named by the
+surface they lie on, given by value (spec E3-09 v2, `faces` below). It sits beside `rumi-mesh-gmsh`, the default
 and fallback (ADR-0005). A separate crate because the pipeline needs `rumi-step`, `rumi-mesh-surf` and `rumi-jobs`,
 which the Delaunay core `rumi-mesh-tet` must not depend on.
 
@@ -10,7 +12,10 @@ One or several solids per model. Several solids become one bonded mesh (below).
 
 - `Spec { max_edge, import_tolerance }`: what to mesh.
 - `mesh_solids(&StepModel, &Spec) -> Result<VolumeMesh, rumi_core::Error>`: meshes the solids: the sized surface
-  (`max_edge` h, `min_angle` 20 degrees), `recover`, `refine_frozen`, `improve`, then every `Check::ALL`. The region
+  (`max_edge` h, `min_angle` 20 degrees), `recover`, `refine_frozen_sized` at sqrt 2 h (`INTERIOR_SIZE_BAND`: no
+  tet outside the driver's exception with a longer edge), `improve` (whose flips, insertions and smoothing can lengthen
+  some edges again: the slab of `fixtures/heat_load` at 0.1 mm ends with interior edges to 2.12 h, median 1.00 h, 90%
+  of all edges within h / sqrt 2 to sqrt 2 h; ADR-0071), then every `Check::ALL`. The region
   is the product name, face tags of one solid are `brep:<i>` (several: below). Before the checks it
   compares the boundary with the surface: the mesh's first nodes must be `recover`'s, bit for bit (they may differ
   from the surface's by up to `PLANAR_SNAP`, which `recover` snaps by design), and each tag's triangles must be the
@@ -25,7 +30,9 @@ One or several solids per model. Several solids become one bonded mesh (below).
   opposite normals that overlap (axis-aligned ones within `COINCIDENT` after projection, see `interface::overlay`);
   curved faces, tilted near-coplanar pairs and faces that only touch do not bond, and stay boundary. On a bonded face
   the boundary check is strict: its triangles equal the overlaid surface's, no other diagonal; a swap is
-  `Error::Failed { what: "boundary", .. }`, never a wrong mesh.
+  `Error::Failed { what: "boundary", .. }`, never a wrong mesh. Two bonded faces whose common loop each solid's
+  surface mesher sampled differently (it splits the boundary pieces its own faces ask for: a spacer's end and a
+  retainer's end on one circle) first get the union of both samplings (below, `interface::overlay` step 2).
 - `mesh_step(step, &Spec, runs_root) -> Result<(Run, VolumeMesh), rumi_core::Error>`: reads `step` with the spec's
   import tolerance (a missing file is `Error::Failed { what: "io", .. }` naming the path), refuses a
   `<stem>.faces.json` or `<stem>.heal.json` beside it (`what: "sidecar"`, naming the file), meshes, and writes
@@ -33,6 +40,58 @@ One or several solids per model. Several solids become one bonded mesh (below).
   Tet4 geometry (`rumi_mesh::write_vtk`, no fields); `tags.json` is `{"regions": [<each tet's region, in tet order>],
   "boundary": {"<tag>": [[a, b, c], ...]}}`, integers and strings only (coordinates stay out of JSON: serde_json's
   default float parse is not guaranteed exact). `tags.json` is written before `mesh.vtk`; a run needs both.
+- `mesh_parts(&[Part], max_edge) -> Result<VolumeMesh, rumi_core::Error>`: the same pipeline on parts built from
+  parameters (`rumi_parts::Part`, ADR-0063). The region of a part is its name and the boundary tags are its face
+  tags, unchanged (the caller's cap tags, `<name>:<face>`); several parts bond as several solids do. A face tag
+  two parts give is `Failed { what: "parts", .. }`: two faces are never merged under one tag. No file, no sidecar.
+- `promote(&VolumeMesh, &[Part]) -> Result<VolumeMesh, rumi_core::Error>` (`src/tet10.rs`, ADR-0064): the Tet10 mesh of
+  a Tet4 mesh of parts. One mid-edge node per edge after the corner nodes, `tet_mids` and `boundary_mids` in VTK
+  order (ADR-0024). A mid-edge node is the midpoint, except on the boundary: between two faces of one part, the
+  nearest point of a curved B-rep edge they share and both end nodes are on; between faces of two bonded parts, of
+  a curved B-rep edge of any of those faces both end nodes are on, within `MID_NODE_SAG` (twice `MESH_CHORD`) of the midpoint; inside a curved face, the face's nearest point
+  (`rumi_brep::query::closest_point`). A tet whose Jacobian determinant is not positive at one of the nine points
+  `rumi-fem` integrates a Tet10 at is `Error::Failed { what: "tet10", .. }` naming it: nothing is straightened.
+  An edge where two bonded parts meet carries a tag of each, and its node goes on the curved B-rep edge of either
+  part that both its end nodes lie on, within `MID_NODE_SAG` (twice `MESH_CHORD`) of the midpoint (`promote_bonded`, tested on lens 1 on its barrel seat, a retainer on a
+  spacer and the triplet). Any number of parts (ADR-0070).
+- `mesh_parts_run(&[PartSpec], max_edge, Order, runs_root) -> Result<(Run, VolumeMesh), rumi_core::Error>`: builds the
+  parts (`BrepChecks`; a refused parameter is `Failed { what: "parts", .. }` before the runs root is touched, a part the builder
+  refused `Failed { what: "part build", .. }`),
+  meshes them, `Order::Quadratic` (one or several parts, ADR-0070) promotes and validates, and writes `parts.json` (every parameter, defaults
+  included, in the `mesh` tool's field names), `params.json`, `tags.json` and `mesh.vtk` into a run of tool `inhouse`.
+  A Tet10 run's `tags.json` also holds `tet_mids` and `boundary_mids`; a Tet4 run's does not, so its files are
+  what they were.
+- `faces` (`src/faces.rs`, spec E3-09 v2, row `step-faces`): a STEP's faces named by geometry. `FaceQuery { tag,
+  surface: Option<GivenSurface>, at: Option<Point3>, solid: Option<String> }`; `GivenSurface` is a `Plane { point,
+  normal }`, `Sphere { centre, radius }`, `Cylinder { axis_point, axis, radius }` or `Cone { apex, axis, half_angle }`
+  in the STEP's frame (mm after `rumi-step`'s unit conversion). `check_queries` refuses bad values before any file is
+  read (`Failed { what: "faces" }`: an empty tag or one starting `brep:` or `gmsh:`, a tag given twice, neither
+  `surface` nor `at`, a non-finite number, a zero direction, a radius not above zero, a half angle outside (0, pi/2),
+  an empty `solid`). `match_faces(&[(&Brep, &str)], &[FaceQuery]) -> Result<Vec<MatchedFace>, Error>` gives each
+  query its one face: a face matches a surface when its own analytic surface (`rumi_nurbs::Surface::analytic`) is the
+  given one within `PROBE`, compared as geometry at the centre of the face's box (`rumi_brep::query::face_bbox`),
+  never as parameters (a direction within `PROBE` over the box's diagonal; a plane's normal and an axis by line, a
+  cone by its apex and opening side); `at` keeps the faces within `PROBE` of the point (`query::closest_point`), and
+  `solid` the faces of that product. A B-spline or torus face never matches a surface by value: name it by `at`. No
+  face, several faces, two tags on one face, or an unknown `solid` is `Failed { what: "face match" }`, the detail
+  naming the nearest candidates or the several solids and faces and what to add.
+- `mesh_solids_with_faces(&StepModel, &Spec, &[FaceQuery]) -> Result<VolumeMesh, Error>`: `mesh_solids` with each
+  matched face carrying its query's tag instead of `brep:<i>` or `brep:<k>:<i>` (the B-rep copies are retagged with
+  `Brep::set_face_tags`, then meshed as named solids); every other face keeps its generated tag, and the nodes, tets
+  and triangles are `mesh_solids`' (the tags name, they do not move a node). A matched face bonded over its whole area
+  has no boundary triangle and is `Failed { what: "face match" }`. With no query it is `mesh_solids`.
+- `mesh_step_with_faces(step, &Spec, &[FaceQuery], runs_root)`: `check_queries` first, then `mesh_step` with the
+  queries; with one or more the run also holds `surfaces.json` (the queries sorted by tag, every field written, so the
+  order they are given in is not part of the run). `mesh_step` is it with no query, with the run id it always had.
+- `promote_solids(&VolumeMesh, &StepModel, &[FaceQuery]) -> Result<VolumeMesh, Error>`: `promote` for a Tet4 mesh of a
+  STEP's solids made with the same queries: the faces are found on copies of the solids where every face carries its
+  mesh tag (the query's, or the generated one written onto it). Any number of solids, as of parts (ADR-0070).
+  The `mesh` tool's `order: quadratic` with
+  `mesher: inhouse` and a `step_path` runs it through `mesh_step_ordered` (ADR-0068).
+- `mesh_step_ordered(step, &Spec, &[FaceQuery], Order, runs_root) -> Result<(Run, VolumeMesh), Error>`:
+  `mesh_step_with_faces` (which calls it with `Order::Linear`, same run and id) in an order; `Order::Quadratic`
+  promotes the Tet4 mesh of a STEP (`promote_solids`, then the mesh checks) and adds `"order": "quadratic"` to
+  `params.json` (ADR-0068; more than one solid, ADR-0070).
 - `read_run(run_dir) -> Result<VolumeMesh, rumi_core::Error>`: `mesh.vtk` (`rumi_mesh::vtk::read_vtk`) with the
   regions and boundary of `tags.json`, unvalidated (for `inspect`, which validates itself). A missing file is
   `Error::Failed { what: "io", .. }` naming the path (a missing `tags.json`: a run from before it was written, mesh
@@ -50,6 +109,13 @@ One or several solids per model. Several solids become one bonded mesh (below).
   `NotImplemented`; an overlaid triangle under 20 degrees or the point budget run out is `Failed`, naming the faces.
   A projection or overlay that makes a mesh fail `Check::SURFACE` when it passed before is `Failed`
   (`what: "mesh-inhouse overlay"`), naming the mesh and the step; an input that never passed is not blamed.
+  Step 2, before the overlay: a pair whose loops meet at common nodes (exact coordinates) and where one runs from
+  `q` back to `p` through nodes the other's edge `[p, q]` skips, each strictly off the line `p q` (`orient3d`) and
+  within `MESH_CHORD` of the segment, in order along it (`orient3d` against the plane normal to `p q`), has those
+  nodes put into the other mesh's edge (the two triangles on it each split into a fan from their third node; a fan
+  triangle that turns over, on the planar face against its off-plane node or on the neighbour against a point off
+  the triangle along its normal, is `Failed`), so both loops are the union and bond as identical loops. A node exactly on the other's segment (a
+  straight edge's) is not matched: it stays step 3's `NotImplemented`.
   A pair of coplanar, opposite-normal faces whose interiors do not overlap (they only touch at common nodes or along
   identical edges, or only their bounding boxes meet) is not a bond: no triangles change and it is not in `bonds`.
   A node inside the other face's edge is still the `NotImplemented` above (a shared edge with different nodes).
@@ -57,6 +123,25 @@ One or several solids per model. Several solids become one bonded mesh (below).
 ## Test
 
 `cargo test -p rumi-mesh-inhouse`
+
+`--test step_faces -- --nocapture` prints, per fixture face named by value (the triplet's six `opt:` faces, the
+sphere, the slabs, the mirror and the disc), the face matched, Gmsh's nodes on the face OCCT names for the same tag
+(`<stem>.faces.json`), their worst distance from the matched face, the box gap and the areas; and the Cooke's faces by
+kind. `--test tagged_step -- --nocapture` prints the tagged triplet's `opt:` areas against the caps and lens 1's
+Tet4 and Tet10 volume errors.
+
+`--test bonded -- --nocapture` prints, for a retainer on a spacer, for the triplet's lens 1 on its barrel seat and
+for the whole triplet (its barrel and three lenses, `opt:0` to `opt:5`; 1 mm, from parameters), the nodes, tets, minimum dihedral, the worst tag area against its closed form and the
+bonded area against the overlap's.
+
+`--lib bonded_parts -- --nocapture` prints, for lens 1 on its barrel seat and a retainer on a spacer promoted to
+Tet10 as one bonded mesh (`promote_bonded`), the edges where the parts meet, how many left their
+midpoint, and the worst distance of a mid-edge node from its faces' closed forms and from equidistance;
+`--lib the_triplet_from_parameters -- --nocapture` the same for the whole triplet.
+
+`--test parts -- --nocapture` prints, for the fixture mirror's disc and the triplet barrel from parameters, the nodes, tets,
+minimum dihedral and the worst tag area against its closed form; `--test tet10 -- --nocapture` the Tet4 and Tet10
+volume errors of a small capped disc at two sizes and the worst distance of a mid-edge node from its face.
 
 Demo (plan 2470, M2): `cargo test -p rumi-mesh-inhouse --test r6 -- --nocapture two_slabs triplet` prints each
 region's nodes, tets and minimum dihedral and the shared triangles, and writes `target/inhouse/triplet.vtk`

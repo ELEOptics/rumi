@@ -17,7 +17,7 @@ use std::path::PathBuf;
 use rumi_core::{
     BodyForce, Conductivity, Cte, Error, HeatGeneration, Length, Ratio, Stress, Temperature,
 };
-use rumi_structural::{Axis, ElasticMaterial, FacePlane, Mount, StaticInput, run_static_with};
+use rumi_structural::{Axis, ElasticMaterial, FacePlane, Mount, StaticInput, run_static};
 
 use common::{read_json, upstream_of};
 
@@ -79,7 +79,7 @@ fn fixed_and_prescribed_series_column() {
         ]
     };
     let run_with = |mounts: &[Mount]| {
-        run_static_with(
+        run_static(
             &thermal,
             &StaticInput {
                 t_ref: Temperature::new(t_ref),
@@ -89,6 +89,7 @@ fn fixed_and_prescribed_series_column() {
                 mounts,
                 nodal_stress: false,
             },
+            &rumi_structural::StaticOptions::default(),
             &runs_root,
         )
     };
@@ -199,7 +200,7 @@ fn no_constraint_is_an_elastic_solve_error() {
         ("glass".to_string(), material),
     ]
     .into();
-    let r = run_static_with(
+    let r = run_static(
         &thermal,
         &StaticInput {
             t_ref: t,
@@ -209,6 +210,7 @@ fn no_constraint_is_an_elastic_solve_error() {
             mounts: &[],
             nodal_stress: false,
         },
+        &rumi_structural::StaticOptions::default(),
         &runs_root,
     );
     println!("no constraint: {r:?}");

@@ -10,17 +10,17 @@
 //! The restoring step (`restore.rs`) runs first; `NotDelaunay` is what it cannot flip away. The input-derived exception
 //! (`input_exception`) is computed from the input alone; the queue and the final check skip its tets.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rumi_core::tolerance::{FACET_SEGMENT_RATIO, MESH_ANGLE, PLANAR_SNAP};
 use rumi_core::{Length, Point3, Ratio};
 use rumi_mesh::VolumeMesh;
 
-use crate::constrained::Walled;
+use crate::constrained::{Changed, Walled};
 use crate::recover::{REGION, Steiner, carve};
 use crate::restore::{flatten, restore};
 use crate::subdivide::{Complex, Refused, circumcircle};
-use crate::triangulation::TetId;
+use crate::triangulation::{INFINITE, TetId};
 use crate::{Recovered, TetError, within_coincident};
 
 /// The radius-edge bound: a tet whose circumradius over its shortest edge is above it is bad. Above 2, the spec's
@@ -270,6 +270,11 @@ struct Driver {
     coincident: HashSet<[u32; 4]>,
     /// Frozen: the interior points inserted.
     inserted: usize,
+    /// Frozen: every finite tet by its sorted vertices, kept from each insertion's [`Changed`] instead of a scan (the
+    /// frozen driver changes the store only by walled insertion). Empty when not frozen.
+    index: HashMap<[u32; 4], TetId>,
+    /// The last walled insertion's change.
+    changed: Changed,
 }
 
 impl Driver {
@@ -294,6 +299,8 @@ impl Driver {
             refused: HashSet::new(),
             coincident: HashSet::new(),
             inserted: 0,
+            index: HashMap::new(),
+            changed: Changed::default(),
         }
     }
 
@@ -653,17 +660,75 @@ impl Driver {
         Ok(())
     }
 
-    /// A bad tet (spec step 3): its circumcentre by the walled insertion; a refused one splits what it encroaches,
-    /// subsegments first, and the tet goes back on the queue.
-    fn take_tet(&mut self, key: [u32; 4]) -> Result<(), TetError> {
-        let Some(id) = self
+    /// Frozen: brings the index and the interior flags up to the last insertion ([`Changed`]) and queues its bad new
+    /// tets, as [`Driver::push_around`] does from a scan (the same tets, in the same ascending id order). Every new tet is
+    /// inside: the cavity floods from an interior tet across non-wall facets only, so it and its star are inside too.
+    fn track(&mut self) {
+        let Changed { gone, fresh, moved } = std::mem::take(&mut self.changed);
+        for v in &gone {
+            self.index.remove(&sorted4(*v));
+        }
+        let interior = self.interior.as_mut().expect("take_tet computed the flags");
+        // The moves replayed in order (a tet moved into a slot can move again, once that slot is the last), then each
+        // moved tet indexed where it ended.
+        for &(from, to) in &moved {
+            interior[to as usize] = interior[from as usize];
+        }
+        let len = self.c.store.tri.tets.len();
+        for &(_, to) in &moved {
+            if let Some(t) = self.c.store.tri.tets.get(to as usize)
+                && !t.is_ghost()
+            {
+                self.index.insert(sorted4(t.v), to);
+            }
+        }
+        interior.resize(len, false);
+        for &id in &fresh {
+            interior[id as usize] = true;
+            let v = self.c.store.tri.tets[id as usize].v;
+            debug_assert!(
+                !v.contains(&INFINITE),
+                "a walled insertion made a ghost tet"
+            );
+            self.index.insert(sorted4(v), id);
+        }
+        for &id in &fresh {
+            let v = self.c.store.tri.tets[id as usize].v;
+            if self.bad(v) {
+                self.tet_q.push(sorted4(v));
+            }
+        }
+        self.changed = Changed { gone, fresh, moved };
+    }
+
+    /// Frozen: the index of every finite tet, built once before the queue runs.
+    fn build_index(&mut self) {
+        self.index = self
             .c
             .store
             .tri
             .tets
             .iter()
-            .position(|t| !t.is_ghost() && sorted4(t.v) == key)
-        else {
+            .enumerate()
+            .filter(|(_, t)| !t.is_ghost())
+            .map(|(id, t)| (sorted4(t.v), id as TetId))
+            .collect();
+    }
+
+    /// A bad tet (spec step 3): its circumcentre by the walled insertion; a refused one splits what it encroaches,
+    /// subsegments first, and the tet goes back on the queue.
+    fn take_tet(&mut self, key: [u32; 4]) -> Result<(), TetError> {
+        let found = if self.frozen {
+            self.index.get(&key).map(|&id| id as usize)
+        } else {
+            self.c
+                .store
+                .tri
+                .tets
+                .iter()
+                .position(|t| !t.is_ghost() && sorted4(t.v) == key)
+        };
+        let Some(id) = found else {
             return Ok(());
         };
         if !self.interior()[id] || !self.bad(key) {
@@ -678,7 +743,20 @@ impl Driver {
             y: Length::new(centre[1]),
             z: Length::new(centre[2]),
         };
-        match self.c.store.insert_walled(at, id as TetId, &self.c.segs) {
+        match self.c.store.insert_walled_with(
+            at,
+            id as TetId,
+            &self.c.segs,
+            &self.c.walls,
+            &mut self.changed,
+        ) {
+            Walled::Inserted(_) if self.frozen => {
+                self.inserted += 1;
+                self.track();
+                if self.index.contains_key(&key) {
+                    self.tet_q.push(key);
+                }
+            }
             Walled::Inserted(x) => {
                 self.inserted += 1;
                 self.interior = None;
@@ -717,6 +795,26 @@ impl Driver {
     /// The queue's own correctness is the termination argument, so it must not fail silently: `InvalidSurface` when an
     /// interior tet is still bad (above the radius-edge or the size bound) after the queue is empty.
     fn finished(&mut self) -> Result<(), TetError> {
+        #[cfg(debug_assertions)]
+        if self.frozen {
+            // The kept index and flags equal the ones a scan gives (debug builds).
+            let (index, flags) = (self.index.clone(), self.interior.clone());
+            self.build_index();
+            self.interior = None;
+            let scanned = self.interior().to_vec();
+            assert!(
+                index == self.index,
+                "the frozen driver's tet index drifted: {} kept, {} scanned",
+                index.len(),
+                self.index.len()
+            );
+            if let Some(flags) = flags {
+                assert!(
+                    flags == scanned,
+                    "the frozen driver's interior flags drifted"
+                );
+            }
+        }
         let inside = self.interior().to_vec();
         let left = self
             .c
@@ -759,7 +857,9 @@ impl Driver {
 
     /// Queue every subsegment, subfacet and bad tet of the store.
     fn seed(&mut self) {
-        if !self.frozen {
+        if self.frozen {
+            self.build_index();
+        } else {
             self.seed_walls();
         }
         let bad: Vec<[u32; 4]> = self
@@ -871,6 +971,37 @@ pub fn refine_frozen(
     bound: RadiusEdge,
     max_nodes: usize,
 ) -> Result<Frozen, TetError> {
+    frozen_with(recovered, bound, None, max_nodes)
+}
+
+/// [`refine_frozen`] with a size bound: a tet with an edge longer than `max_edge` is bad too, as in [`refine`], and a
+/// size-bad tet whose circumcentre does not go in joins the exception as a radius-edge-bad one does. The boundary is
+/// still never split, so a tet with a boundary edge longer than `max_edge` ends in the exception. No tet outside the
+/// exception has a radius-edge ratio above `bound` or an edge longer than `max_edge`.
+///
+/// `InvalidBound` when `max_edge` is not finite and positive; otherwise as [`refine_frozen`].
+pub fn refine_frozen_sized(
+    recovered: &Recovered,
+    bound: RadiusEdge,
+    max_edge: Length,
+    max_nodes: usize,
+) -> Result<Frozen, TetError> {
+    let l = max_edge.value();
+    if !(l.is_finite() && l > 0.0) {
+        return Err(TetError::InvalidBound {
+            detail: format!("size bound {l} mm is not finite and positive"),
+        });
+    }
+    frozen_with(recovered, bound, Some(l), max_nodes)
+}
+
+/// The frozen driver, with the size bound `max_edge` in mm or none.
+fn frozen_with(
+    recovered: &Recovered,
+    bound: RadiusEdge,
+    max_edge: Option<f64>,
+    max_nodes: usize,
+) -> Result<Frozen, TetError> {
     let (input, restore_flips) = restored(recovered, max_nodes)?;
     let mut received: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
     for p in &input.patches {
@@ -879,7 +1010,7 @@ pub fn refine_frozen(
             .or_default()
             .extend(p.triangles.iter().copied());
     }
-    let mut d = Driver::new(&input, bound.value().value(), None, max_nodes);
+    let mut d = Driver::new(&input, bound.value().value(), max_edge, max_nodes);
     d.frozen = true;
     d.seed();
     d.run()?;

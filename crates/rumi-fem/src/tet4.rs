@@ -37,6 +37,14 @@ pub(crate) fn conduction(x: [Xyz; 4], k: f64) -> (f64, [[f64; 4]; 4]) {
     (v, g.map(|gi| g.map(|gj| k * v * dot(gi, gj))))
 }
 
+/// Volume (m³) and conduction stiffness `K_ij = V ∇N_i · k ∇N_j` for a conductivity tensor `k`
+/// (W/(m·K), symmetric, in the frame of `x`), in W/K: [`conduction`] for an anisotropic solid (ADR-0065).
+pub(crate) fn conduction_tensor(x: [Xyz; 4], k: &[[f64; 3]; 3]) -> (f64, [[f64; 4]; 4]) {
+    let (v, g) = volume_and_gradients(x);
+    let kg = g.map(|gj| [0, 1, 2].map(|c| dot(k[c], gj)));
+    (v, g.map(|gi| kg.map(|kgj| v * dot(gi, kgj))))
+}
+
 #[cfg(test)]
 mod tests {
     //! oracle: property the volume `conduction` returns is the one `volume_and_gradients` computes
