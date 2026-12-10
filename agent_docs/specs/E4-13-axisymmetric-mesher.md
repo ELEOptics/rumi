@@ -119,8 +119,11 @@ tags as the parts' (spec E4-18), never renumbered. No new convention.
   thermal run on a Tet10 mesh has Tet4's accuracy), so the thermal reference is in effect Tet4; the mean temperature on each cap tag differs from the Tet10 value
   extrapolated (Richardson, order 2) by at most twice the hex run's own change under the halving. The same with
   `rumi_fem::solve_elastic` (quadratic on the Tet10 mesh) from that field, the rim held in `z` and two nodes of the seat's outer circle held
-  statically determinately in `x`/`y`, on each cap's mean `u_z`. Every junction of a held face and a free one is at
-  90 degrees or less, so the fields are smooth enough for order 2. (`run_static` refuses hexes until row AX: this
+  statically determinately in `x`/`y`, on each cap's mean `u_z`. The held rim meets the free seat at 90 degrees
+  (no singular term) and the free back cap at about 105 degrees, where the field goes as `r^(pi / (2 omega))`, about
+  `r^0.86`; the free seat meets the free front cap at about 193 degrees (`r^0.93`). So a cap mean converges at about
+  order 1.7, not 2: Richardson at order 2 misplaces the Tet value by about a quarter of its change, which twice the
+  hex run's change covers (corrected 2026-12-09 after review; the first statement said 75 degrees and order 2). (`run_static` refuses hexes until row AX: this
   test calls `rumi-fem`, not the run.)
 - Checkers run: the new two on every mesh the tests build; `Check::CellJacobian` also on AP's scripted bricks.
 - Corpus impact: none (no STEP is read).

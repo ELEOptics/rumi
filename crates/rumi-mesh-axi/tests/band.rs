@@ -107,7 +107,8 @@ fn tri_area(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f64 {
 }
 
 /// The area-weighted mean of the nodal field `f` over `tag`: a Tri6 by its mid-edge values (the exact mean of a
-/// quadratic on a flat triangle), a Tri3 by its corners, a quad as its two triangles on the 0-2 diagonal.
+/// quadratic on a flat triangle), a Tri3 by its corners, a quad by its four corners' mean times its area (exact for a bilinear field on a
+/// parallelogram).
 fn mean(mesh: &VolumeMesh, tag: &str, f: &dyn Fn(usize) -> f64) -> f64 {
     let at = |i: usize| xyz(mesh.nodes[i]);
     let (mut sum, mut area) = (0.0, 0.0);
@@ -119,11 +120,9 @@ fn mean(mesh: &VolumeMesh, tag: &str, f: &dyn Fn(usize) -> f64) -> f64 {
         area += a;
     }
     for q in mesh.boundary_quads.get(tag).into_iter().flatten() {
-        for t in [[q[0], q[1], q[2]], [q[0], q[2], q[3]]] {
-            let a = tri_area(at(t[0]), at(t[1]), at(t[2]));
-            sum += a * t.iter().map(|&n| f(n)).sum::<f64>() / 3.0;
-            area += a;
-        }
+        let a = tri_area(at(q[0]), at(q[1]), at(q[2])) + tri_area(at(q[0]), at(q[2]), at(q[3]));
+        sum += a * q.iter().map(|&n| f(n)).sum::<f64>() / 4.0;
+        area += a;
     }
     sum / area
 }
@@ -131,10 +130,11 @@ fn mean(mesh: &VolumeMesh, tag: &str, f: &dyn Fn(usize) -> f64) -> f64 {
 /// The scalars of one run: the mean temperature on the two caps (the rim held at 310 K, a uniform source of
 /// 1 MW/m^3, every other face insulated), then the mean `u_z` on both from that field (aluminium-like,
 /// stress-free at 310 K, the rim held in `z`, the node of the seat's outer circle with the largest `x` held in `x`
-/// and `y` and the one with the smallest `x` in `y`: statically determinate, so no reaction from them). Every
-/// junction of a held face and a free one is at 90 degrees or less (the rim meets the seat at 90 and the back cap
-/// at about 75), so the fields are smooth enough for Richardson's order 2; a cap held next to the free seat meets
-/// it at about 193 degrees, where the field is singular.
+/// and `y` and the one with the smallest `x` in `y`: statically determinate, so no reaction from them). The held rim meets the
+/// free seat at 90 degrees and the free back cap at about 105, where the field goes as about `r^0.86`; the free seat
+/// meets the free front cap at about 193 degrees (`r^0.93`). A cap mean so converges at about order 1.7: Richardson at
+/// order 2 misplaces the Tet value by about a quarter of its change, which twice the hex run's change covers. A cap
+/// held next to the free seat (the first problem) is far worse: `r^0.47` at that 193-degree corner.
 fn scalars(mesh: &VolumeMesh) -> [f64; 4] {
     let cells = mesh.tets.len() + mesh.hexes.len() + mesh.wedges.len();
     let fixed: BTreeMap<usize, Temperature> = nodes_of(mesh, RIM)
