@@ -6,7 +6,8 @@
   relayed on PR #3115): a curved face's area is held to
   `2 s (P + A / rho)`, not `s P`, since a facet tilted on a curved surface also loses up to `s / rho` of its area
   (rumi-mesh-inhouse's `AREA_CHORD_FACTOR` bound).
-- Amended 2026-12-09 (test plan, the band's problem; raised on PR #3115 for the user): the approved problem held both
+- Amended 2026-12-09 (test plan, the band's problem), approved by the user 2026-12-09, "Approve it" (to the
+  director, relayed on PR #3115): the approved problem held both
   caps and read their means, which are exact by construction, and a cap held next to the free seat meets it at about
   193 degrees, where the field is singular and Richardson's order 2 does not hold (measured: the hex and Tet4 runs
   approach different values). The rim is held instead, with a heat source; R9's band itself is unchanged.
