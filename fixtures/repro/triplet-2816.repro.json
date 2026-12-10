@@ -1,0 +1,7 @@
+{
+  "source": "fixtures/step/triplet.step",
+  "size_mm": 5,
+  "solid": 0,
+  "kind": "refused:mesh-tet",
+  "detail": "interior faces are not locally Delaunay"
+}

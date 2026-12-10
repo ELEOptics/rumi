@@ -318,11 +318,12 @@ Committed `lens_seat.step`: SHA-256 `33cdb27a2295e0861f7771d0411b3a2c7b9e0952e1b
 
 ## `repro/`
 
-Frozen inputs that reproduce a defect bit for bit. Text format: `n <x> <y> <z>` a node, each coordinate the `f64`'s bits as 16 hex digits; `t <tag> <a> <b> <c>` a triangle of the tag; `s <genus> <tag>...` a shell. `crates/rumi-mesh-tet/tests/surface/mod.rs` reads them (`read_dump`).
+Frozen inputs that reproduce a defect bit for bit. Text format: `n <x> <y> <z>` a node, each coordinate the `f64`'s bits as 16 hex digits; `t <tag> <a> <b> <c>` a triangle of the tag; `s <genus> <tag>...` a shell. `crates/rumi-mesh-tet/tests/surface/mod.rs` reads them (`read_dump`). A shrunk repro (row AZ, `tools/shrink/README.md`) is a `.stp` with its failing solid's `.txt` and a `.repro.json` record.
 
 | File | What | Source | Made with |
 | -- | -- | -- | -- |
 | `cooke4-0.01.txt`, `cooke4-0.0105.txt`, `cooke4-0.011.txt` | the surface of solid 4 (the cone) of `step/Cooke Triplet Barrel Demo.step` at chord 0.01, 0.0105 and 0.011 mm, on which `rumi_mesh_tet::recover` ends in `NoProgress` on main 70517c21 (spike #2635, plan #2746 O1). sha1: `2c17d8a1057fb1b59f2f3f3220b46d3702a9d965`, `a7f5cd0c4b0d68b1e3d77bb19677f601cd6dbd44`, `e0a0d300fed79eb15af054ed62582bd3ff2fef2e` | `rumi_mesh_surf::mesh` on main 70517c21, `IMPORT_COOKE`, `Params::default()` with `chord` set | the dump of #2635's harness (`n`/`t`/`s` lines as above), 2026-12-02 |
+| `triplet-2816.stp`, `triplet-2816.txt`, `triplet-2816.repro.json` | #2816: the barrel of `step/triplet.step` cut to 12,239 of 59,628 bytes, one solid left; the in-house mesher refuses it at 5 mm with `refused:mesh-tet`, 4 interior faces not locally Delaunay, as it does the whole triplet. `.txt` is that solid's surface at 5 mm (the tet stage alone fails the same way, 139 s of CPU in release); `.repro.json` its record (`crates/rumi-mesh-score/tests/repro.rs`). sha1: `90aeee34c45a3f9d7a4e33cdbeecd98a7baf9e23`, `fb7dc7b7e52bbc9d6fddab079ca95ee69cad35ba`, `fd58d1086991958b09184d85f7bae5745a10005a` | `step/triplet.step` | `tools/shrink/shrink.sh` (shrinkray 26.9.13.0), stopped by hand at 12.2 kB after 14.7 h when each pass cut tens of bytes; `rumi-mesh-score dump <stp> 5 <prefix>`, 2026-12-10 |
 
 ## Cooke optical faces (before any heal)
 
