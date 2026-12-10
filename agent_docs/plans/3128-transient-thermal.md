@@ -1,7 +1,7 @@
 # Plan #3128: Transient thermal: implicit Euler, the `thermal_transient` tool and its oracles
 
 Status: approved 2026-12-10
-Branch: `plan/3128-transient-thermal` PR: #<pr> Depends on: plan #3050 (spec E5-06, done) Roadmap: `agent_docs/roadmap.md`, row AS
+Branch: `plan/3128-transient-thermal` PR: #3143 Depends on: plan #3050 (spec E5-06, done) Roadmap: `agent_docs/roadmap.md`, row AS
 Course check: M2 — the riskiest assumption is the lumped capacity matrix (spec E5-06 item 2), and its hardest test is CalculiX on every node of the bar at t = 10 s next to the stepped face, where lumped and consistent differ most; M1's closed form is exact for a lumped matrix and cannot show it. Switch signals: M2's measured largest rumi-to-CalculiX difference at dt = 1 s above 1 K (the spec's trigger for a CR to the consistent matrix), or above 0.5 K at dt = 0.25 s (the spatial part alone, since the temporal part shrinks with dt)
 
 ## Problem
