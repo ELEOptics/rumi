@@ -172,6 +172,7 @@ the escalation. Proves: O3, O4, O5
 | [#3111] | The pretension tet miss's cause stays open (CR [#3110], review M2 round 2 finding 2): ADR-0060's AV bullet and `*PRE-TENSION SECTION` row and note 15's hex bullet and unrun row say the card is exact on `C3D8`, so the miss is specific to the tet bar (the card on tet elements, or the tet section surface); cause not found | a reword because [#3106] changed element type and surface at once, so it cannot separate them; considered a second probe (the card on a Tet10 bar with a structured section), which the Verdict does not need to decide | `agent_docs/adr/0060-linear-mpcs-by-elimination.md`, `agent_docs/knowledge/15-mpc-ties-and-pretension.md` | full `scripts/check.sh` green; `grep 'not in the card'` finds nothing | [#3107] |
 | [#3112] | `ar_probe.rs`'s and `pretension.cmd`'s headers name the `C3D8` bar row (review M2 round 2 finding 3) | one clause in each header because the README already says it; considered leaving the README as the only place, which a reader of the probe does not see | `<folder>/ar_probe.rs` (header), `<folder>/pretension.cmd` (header) | `scripts/check.sh --fast` green | [#3108] |
 | [#3113] | `hex_bar_case` derives its section cells from `hex_bar`'s layout (review M2 round 2 finding 4) | derived from the layout because `size` is a parameter; considered dropping the parameter, which hides the same assumption | `<folder>/ar_probe.rs` | red: `hex_bar(2.5)` puts the section at the wrong z silently; green: `run.sh pretension` prints the same `C3D8` row | [#3112] |
+| [#3117] | O4's print-resolution sentence on the all-Tet10 steps (CR [#3104], still open after its fix, review M2 round 2; [#3114] `accept`): note 15's thermal row and non-asymptotic paragraph and ADR-0060's band row say the NaN thermal order is below the `.dat`'s 1e-4 K print step; the thermal plain comparison (note and ADR) says 1.7e-4 K is one to two print steps, inside `XCHECK_T` | a reword because the sentence holds for the all-Tet10 steps (1.33e-5 K, −5.7e-6 K) and not for the 1.7e-4 K gap; considered dropping the sentence, which leaves the NaN order unexplained | `agent_docs/adr/0060-linear-mpcs-by-elimination.md`, `agent_docs/knowledge/15-mpc-ties-and-pretension.md` | full `scripts/check.sh` green; `grep 'differ by less than'` finds nothing | [#3111] |
 
 ## Risks and spikes
 
@@ -213,6 +214,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-09 headless: review M2 round 1: 2 blocking, both accepted. CR [#3104] (O4's thermal order sits below `ccx`'s 1e-4 K print resolution) is fixed by [#3107]. CR [#3105] (the prototype is about 20 times off `*PRE-TENSION SECTION`, which meets the kill row's condition) is the one CR the kill row allows: [#3106] runs the card on a structured hex bar, and then [#3107] states the result. If the miss stands, the O5 escalation carries the kill row's options. Backlog finding 3 is pulled into M2 as [#3108], in files the milestone changed (row: Split, CR triage, commit order, wave dispatch; milestone acceptance within the plan).
 - 2026-12-09 headless: CR [#3109] (stale doc from [#3106]: the README's `run.sh pretension` row lacks the `C3D8` bar) accepted; folded into [#3108], which already edits the README and runs after [#3106] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-09 headless: review M2 round 2: 3 blocking. CR [#3104] is still open after its fix: the print-resolution sentence sits on the hex-tet gap (1.7e-4 K, above 1e-4 K) instead of the all-Tet10 steps. Part of that site is ADR-0060 (Core), so it is not a prose residual, and it is escalated as a dispute. CR [#3110] (the Verdict attributes the tet pretension miss to the section surface, which [#3106] does not isolate) is accepted, with fix item [#3111]. Backlog findings 3 and 4 are pulled into M2 as [#3112] and [#3113] (files the milestone changed) (row: Split, CR triage, commit order, wave dispatch; milestone acceptance within the plan).
+- 2026-12-09 [#3114] (user): accept
+- 2026-12-09 CR [#3104] (user, [#3114]): accept; fix item [#3117], After [#3111] (same two files)
 
 [#540]: https://github.com/ELEOptics/rumi/issues/540
 [#542]: https://github.com/ELEOptics/rumi/issues/542
@@ -254,3 +257,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#3111]: https://github.com/ELEOptics/rumi/issues/3111
 [#3112]: https://github.com/ELEOptics/rumi/issues/3112
 [#3113]: https://github.com/ELEOptics/rumi/issues/3113
+[#3114]: https://github.com/ELEOptics/rumi/issues/3114
+[#3117]: https://github.com/ELEOptics/rumi/issues/3117
