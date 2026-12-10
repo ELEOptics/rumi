@@ -1292,6 +1292,7 @@ dependencies = [
  "rumi-mesh",
  "rumi-mesh-gmsh",
  "rumi-predicates",
+ "rumi-validate",
 ]
 
 [[package]]
