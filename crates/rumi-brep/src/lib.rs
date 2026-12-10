@@ -303,6 +303,26 @@ impl Brep {
         self.debug_check("move_vertex");
     }
 
+    /// Sets each listed face's tag (`CONVENTIONS.md`, Meshes; spec E3-09 v2, row `step-faces`), replacing any it
+    /// had; other faces keep theirs. Geometry and tolerances are untouched.
+    ///
+    /// # Panics
+    /// If a `FaceId`'s index is past this B-rep's faces, in any build, naming the index and the count (a `FaceId`
+    /// of another B-rep whose index is smaller cannot be told from one of this B-rep's, and tags that face); in a
+    /// debug build, if the stored [`BrepChecker`] refuses the result (ADR-0026), as every mutator.
+    pub fn set_face_tags(&mut self, tags: &[(FaceId, String)]) {
+        for (face, tag) in tags {
+            assert!(
+                face.index() < self.faces.len(),
+                "set_face_tags: face {} is not of this B-rep (its index is past its {} faces)",
+                face.index(),
+                self.faces.len()
+            );
+            self.faces[face.index()].tag = Some(tag.clone());
+        }
+        self.debug_check("set_face_tags");
+    }
+
     /// Runs the stored checker after a mutation, in debug builds only.
     pub(crate) fn debug_check(&self, op: &str) {
         if cfg!(debug_assertions)
@@ -370,5 +390,108 @@ mod tests {
         for (a, e) in brep.edges().iter().zip(before.edges()) {
             assert_eq!(a.tolerance, e.tolerance);
         }
+    }
+
+    /// Given a built `Brep` with one untagged face; when `set_face_tags` names it; then that face has the tag and
+    /// everything else is as built.
+    /// oracle: spec E3-09 v2 (a tag is opaque data on its face; the mutator changes nothing else)
+    #[test]
+    fn set_face_tags_changes_only_the_tags() {
+        let mut b = BrepBuilder::new(NoChecker);
+        let k = |a: f64, z: f64| vec![Param::new(a), Param::new(a), Param::new(z), Param::new(z)];
+        let surface = rumi_nurbs::Surface::new(
+            1,
+            1,
+            k(0., 1.),
+            k(0., 1.),
+            vec![
+                vec![p3(0., 0., 0.), p3(0., 1., 0.)],
+                vec![p3(1., 0., 0.), p3(1., 1., 0.)],
+            ],
+            None,
+        )
+        .unwrap();
+        let s = b.add_surface(surface);
+        let f = b.add_face(s, false, vec![], None);
+        let mut brep = b.build().expect("a face with no loop builds");
+        let before = brep.clone();
+        brep.set_face_tags(&[(f, "opt:0".to_string())]);
+        assert_eq!(brep.face(f).tag.as_deref(), Some("opt:0"));
+        let mut back = brep.clone();
+        back.faces[f.index()].tag = None;
+        assert_eq!(back, before);
+    }
+
+    /// Given a B-rep of one face and a `FaceId` of another B-rep's second face; when `set_face_tags` is given it;
+    /// then it panics, in any build, naming the face and the count, rather than tagging a face it does not hold.
+    /// oracle: spec E3-09 v2 (`set_face_tags`' Panics)
+    #[test]
+    #[should_panic(expected = "is not of this B-rep")]
+    fn set_face_tags_refuses_a_foreign_face() {
+        let k = |a: f64, z: f64| vec![Param::new(a), Param::new(a), Param::new(z), Param::new(z)];
+        let one_face = |faces: usize| {
+            let mut b = BrepBuilder::new(NoChecker);
+            let surface = rumi_nurbs::Surface::new(
+                1,
+                1,
+                k(0., 1.),
+                k(0., 1.),
+                vec![
+                    vec![p3(0., 0., 0.), p3(0., 1., 0.)],
+                    vec![p3(1., 0., 0.), p3(1., 1., 0.)],
+                ],
+                None,
+            )
+            .unwrap();
+            let s = b.add_surface(surface);
+            let ids: Vec<FaceId> = (0..faces)
+                .map(|_| b.add_face(s, false, vec![], None))
+                .collect();
+            (b.build().expect("faces with no loop build"), ids)
+        };
+        let (mut brep, _) = one_face(1);
+        let (_, other) = one_face(2);
+        brep.set_face_tags(&[(other[1], "a".to_string())]);
+    }
+
+    /// Given a B-rep of one face and a `FaceId` of another B-rep's third face; when `set_face_tags` is given it;
+    /// then the panic names the index (2) and this B-rep's face count (1), in any build, and leaves no tag set.
+    /// oracle: spec E3-09 v2 (`set_face_tags`' Panics: an index past this B-rep's faces)
+    #[test]
+    fn set_face_tags_names_the_index_past_the_faces() {
+        let k = |a: f64, z: f64| vec![Param::new(a), Param::new(a), Param::new(z), Param::new(z)];
+        let faces = |n: usize| {
+            let mut b = BrepBuilder::new(NoChecker);
+            let surface = rumi_nurbs::Surface::new(
+                1,
+                1,
+                k(0., 1.),
+                k(0., 1.),
+                vec![
+                    vec![p3(0., 0., 0.), p3(0., 1., 0.)],
+                    vec![p3(1., 0., 0.), p3(1., 1., 0.)],
+                ],
+                None,
+            )
+            .unwrap();
+            let s = b.add_surface(surface);
+            let ids: Vec<FaceId> = (0..n).map(|_| b.add_face(s, false, vec![], None)).collect();
+            (b.build().expect("faces with no loop build"), ids)
+        };
+        let (mut brep, _) = faces(1);
+        let (_, other) = faces(3);
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            brep.set_face_tags(&[(other[2], "a".to_string())]);
+        }));
+        let payload = caught.expect_err("an index past the faces panics");
+        let message = payload
+            .downcast_ref::<String>()
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            message.contains("face 2") && message.contains("past its 1 faces"),
+            "{message}"
+        );
+        assert!(brep.faces().iter().all(|f| f.tag.is_none()));
     }
 }

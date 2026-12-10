@@ -59,7 +59,7 @@ pub type NodalStress = BTreeMap<String, Vec<(usize, [Stress; 6])>>;
 /// `mesh.regions`, `sigma` or a non-empty `mesh.tet_mids` without one entry per tet returns [`Error::SourceLength`] (`nodes` is the tet
 /// count). The weight is a tet's absolute corner volume, so orientation does not change a mean. A tet of
 /// zero volume is not an error: a node whose tet volumes sum to zero gets `0 / 0`, so its values are
-/// non-finite. Callers check for non-finite values, as `rumi_structural::run_static_with` does; there a
+/// non-finite. Callers check for non-finite values, as `rumi_structural::run_static` does; there a
 /// zero-volume tet's own element stress is already non-finite, and `stress.json`'s check fails first.
 ///
 /// On a Tet10 mesh (`mesh.tet_mids` non-empty) a tet's one centroid stress goes to its ten nodes, the six

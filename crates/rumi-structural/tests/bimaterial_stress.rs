@@ -67,16 +67,21 @@ fn bimaterial_column_stress() {
     // Rollers on the base (u_z) and on all four sides (u_x, u_y): lateral expansion is held.
     let run = run_static(
         &thermal,
-        Temperature::new(t_ref),
-        &materials,
-        [BodyForce::default(); 3],
-        &[
-            (plane(Axis::Z, 0.0), Axis::Z),
-            (plane(Axis::X, 0.0), Axis::X),
-            (plane(Axis::X, side), Axis::X),
-            (plane(Axis::Y, 0.0), Axis::Y),
-            (plane(Axis::Y, side), Axis::Y),
-        ],
+        &rumi_structural::StaticInput {
+            t_ref: Temperature::new(t_ref),
+            materials: &materials,
+            body_force: [BodyForce::default(); 3],
+            rollers: &[
+                (plane(Axis::Z, 0.0), Axis::Z),
+                (plane(Axis::X, 0.0), Axis::X),
+                (plane(Axis::X, side), Axis::X),
+                (plane(Axis::Y, 0.0), Axis::Y),
+                (plane(Axis::Y, side), Axis::Y),
+            ],
+            mounts: &[],
+            nodal_stress: false,
+        },
+        &rumi_structural::StaticOptions::default(),
         &runs_root,
     )
     .expect("structural run");

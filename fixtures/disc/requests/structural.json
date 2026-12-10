@@ -1,0 +1,12 @@
+{
+  "t_ref_k": 293.15,
+  "materials": {"disc": {"e_pa": 73000000000.0, "nu": 0.17, "alpha_per_k": 5.5e-7}},
+  "rollers": [],
+  "mounts": [
+    {"face": "disc:bottom", "u_mm": [null, 0.0, null]},
+    {"at_mm": [50.0, 0.0, 0.0], "u_mm": [0.0, null, 0.0]},
+    {"at_mm": [-50.0, 0.0, 0.0], "u_mm": [null, null, 0.0]}
+  ],
+  "pressure": [{"face": "disc:top", "p_pa": 10000000.0}],
+  "export": "stress"
+}

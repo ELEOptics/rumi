@@ -51,6 +51,43 @@ pub(crate) const DEGREE_3: Rule = Rule {
     ],
 };
 
+/// The 14-point rule of degree 5 with positive weights (tabulated by Walkington, "Quadrature on
+/// simplices of arbitrary dimension", 2000): the four permutations of `(a, a, a, 1 − 3a)` for two values
+/// of `a` and the six of `(b, b, ½ − b, ½ − b)`. Used for the consistent mass `∫ N_a N_b`, whose
+/// integrand has degree 4 (ADR-0066). The constants are checked, whatever their source, by
+/// `degree_5_rule_integrates_monomials_exactly`.
+pub(crate) const DEGREE_5: Rule = Rule {
+    points: &[
+        [A5, A5, A5, C5],
+        [A5, A5, C5, A5],
+        [A5, C5, A5, A5],
+        [C5, A5, A5, A5],
+        [D5, D5, D5, E5],
+        [D5, D5, E5, D5],
+        [D5, E5, D5, D5],
+        [E5, D5, D5, D5],
+        [B5, B5, F5, F5],
+        [B5, F5, B5, F5],
+        [B5, F5, F5, B5],
+        [F5, B5, B5, F5],
+        [F5, B5, F5, B5],
+        [F5, F5, B5, B5],
+    ],
+    weights: &[
+        W5A, W5A, W5A, W5A, W5D, W5D, W5D, W5D, W5B, W5B, W5B, W5B, W5B, W5B,
+    ],
+};
+const A5: f64 = 0.310_885_919_263_300_6;
+const C5: f64 = 1.0 - 3.0 * A5;
+const D5: f64 = 0.092_735_250_310_891_23;
+const E5: f64 = 1.0 - 3.0 * D5;
+const B5: f64 = 0.045_503_704_125_649_65;
+const F5: f64 = 0.5 - B5;
+/// Weights as fractions of the reference volume 1/6.
+const W5A: f64 = 0.112_687_925_718_015_85 / 6.0;
+const W5D: f64 = 0.073_493_043_116_361_95 / 6.0;
+const W5B: f64 = 0.042_546_020_777_081_47 / 6.0;
+
 /// The ten shape functions at barycentric point `l`.
 pub(crate) fn shape(l: [f64; 4]) -> [f64; 10] {
     std::array::from_fn(|i| match i {
@@ -104,20 +141,20 @@ pub(crate) fn jacobian_gradients(x: &[Xyz; 10], l: [f64; 4]) -> Option<(f64, [Xy
     Some((det, g))
 }
 
+/// The barycentric coordinates of node `i` (0..10, in node order).
+pub(crate) fn node_point(i: usize) -> [f64; 4] {
+    let mut l = [0.0; 4];
+    match i {
+        0..=3 => l[i] = 1.0,
+        _ => EDGES[i - 4].iter().for_each(|&c| l[c] = 0.5),
+    }
+    l
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tolerances::QUADRATURE_REL;
-
-    /// The barycentric coordinates of node `i`.
-    fn node_point(i: usize) -> [f64; 4] {
-        let mut l = [0.0; 4];
-        match i {
-            0..=3 => l[i] = 1.0,
-            _ => EDGES[i - 4].iter().for_each(|&c| l[c] = 0.5),
-        }
-        l
-    }
 
     /// Oracle: property. `N_i(node j) = δ_ij`, `Σ N_i = 1` and `Σ ∇N_i = 0` anywhere in the tet.
     #[test]
@@ -174,5 +211,49 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Oracle: closed form. `∫ xᵃyᵇzᶜ` over the unit tet is `a! b! c! / (a + b + c + 3)!`; the 14-point
+    /// rule gets every monomial to degree 5, its weights are positive and sum to the volume 1/6, and it
+    /// misses a monomial of degree 6 (so the test would see a rule of higher degree put in its place).
+    #[test]
+    fn degree_5_rule_integrates_monomials_exactly() {
+        let rule = &DEGREE_5;
+        assert_eq!(rule.points.len(), 14);
+        assert_eq!(rule.weights.len(), 14);
+        assert!(rule.weights.iter().all(|w| *w > 0.0));
+        let integral = |a: usize, b: usize, c: usize| -> f64 {
+            rule.points
+                .iter()
+                .zip(rule.weights)
+                .map(|(p, w)| w * p[1].powi(a as i32) * p[2].powi(b as i32) * p[3].powi(c as i32))
+                .sum()
+        };
+        let exact = |a: usize, b: usize, c: usize| {
+            factorial(a) * factorial(b) * factorial(c) / factorial(a + b + c + 3)
+        };
+        for p in rule.points {
+            let sum: f64 = p.iter().sum();
+            assert!(
+                (sum - 1.0).abs() <= QUADRATURE_REL,
+                "point {p:?} sums to {sum}"
+            );
+        }
+        for a in 0..=5 {
+            for b in 0..=5 - a {
+                for c in 0..=5 - a - b {
+                    let (got, want) = (integral(a, b, c), exact(a, b, c));
+                    assert!(
+                        (got - want).abs() <= QUADRATURE_REL * want,
+                        "x^{a} y^{b} z^{c} = {got}, want {want}"
+                    );
+                }
+            }
+        }
+        let (got, want) = (integral(6, 0, 0), exact(6, 0, 0));
+        assert!(
+            (got - want).abs() > QUADRATURE_REL * want,
+            "the rule is exact for x^6 too: {got}"
+        );
     }
 }

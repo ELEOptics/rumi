@@ -1,0 +1,1 @@
+../../agent_docs/adr/0069-mechanical-glass-records.md

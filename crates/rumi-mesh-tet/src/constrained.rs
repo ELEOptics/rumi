@@ -38,6 +38,19 @@ pub(crate) enum Walled {
     Coincident(u32),
 }
 
+/// The tets a walled insertion replaced and made ([`Store::insert_walled_with`]), so a caller can keep an index of the
+/// tets without scanning them.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Changed {
+    /// The vertex lists of the cavity's tets, all gone.
+    pub(crate) gone: Vec<[u32; 4]>,
+    /// The new tets' ids, ascending: every tet that holds the new node.
+    pub(crate) fresh: Vec<TetId>,
+    /// Old tets that changed id, `(from, to)`, in the order moved: a cavity slot the new tets did not need is filled
+    /// from the end of the list, and a tet moved into one may move again once that slot is the last.
+    pub(crate) moved: Vec<(TetId, TetId)>,
+}
+
 /// What [`Store::insert_on_walls`] did when the point went in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Fan {
@@ -57,6 +70,7 @@ impl Store {
     /// when any does, and with the cavity's walls that `p` does not see strictly (`orient3d` not `Positive`
     /// against the outward facet) when any does: `p` is then on or past that wall. A refusal changes nothing.
     // The kept store's tris are the walls; their set is rebuilt per call, which #1784's splits keep valid.
+    #[cfg(test)]
     pub(crate) fn insert_walled(
         &mut self,
         p: Point3,
@@ -64,9 +78,26 @@ impl Store {
         segments: &HashSet<[u32; 2]>,
     ) -> Walled {
         let walls: HashSet<[u32; 3]> = self.tris.iter().map(|&t| sorted(t)).collect();
+        self.insert_walled_with(p, from, segments, &walls, &mut Changed::default())
+    }
+
+    /// [`Store::insert_walled`] with `walls`, every triangle of `self.tris` as a set (sorted node ids), given instead of
+    /// rebuilt. When the point goes in, `changed` says which tets the insertion replaced and made ([`Changed`]); else it
+    /// is left empty.
+    pub(crate) fn insert_walled_with(
+        &mut self,
+        p: Point3,
+        from: TetId,
+        segments: &HashSet<[u32; 2]>,
+        walls: &HashSet<[u32; 3]>,
+        changed: &mut Changed,
+    ) -> Walled {
+        changed.gone.clear();
+        changed.fresh.clear();
+        changed.moved.clear();
         let tri = &mut self.tri;
         let x = tri.points.len() as u32;
-        let seed = match walk(tri, &walls, from, p) {
+        let seed = match walk(tri, walls, from, p) {
             Walk::Found(t) => t,
             Walk::Wall(f) => {
                 let mut e = Encroached::default();
@@ -162,7 +193,10 @@ impl Store {
             return Walled::Coincident(v);
         }
         tri.points.push(p);
-        retriangulate(tri, x, &cavity, &boundary);
+        changed
+            .gone
+            .extend(cavity.iter().map(|&t| tri.tets[t as usize].v));
+        retriangulate(tri, x, &cavity, &boundary, changed);
         Walled::Inserted(x)
     }
     /// Insert `p`, a point on the walls `open` (spec E4-08 steps 4 and 5): the walls it splits. Those walls pass: the
@@ -342,7 +376,7 @@ impl Store {
         }
         let backup = tri.clone();
         tri.points.push(p);
-        retriangulate(tri, x, &cavity, &boundary);
+        retriangulate(tri, x, &cavity, &boundary, &mut Changed::default());
         // The fan: the new faces `(x, a, b)` in the plane of an open wall, over nodes of the open walls.
         let old: Vec<[u32; 3]> = self
             .tris
@@ -609,6 +643,7 @@ fn retriangulate(
     x: u32,
     cavity: &[TetId],
     boundary: &[(TetId, usize, TetId, usize)],
+    changed: &mut Changed,
 ) {
     let mut slots = cavity.to_vec();
     slots.sort_unstable();
@@ -670,12 +705,14 @@ fn retriangulate(
         if f != last {
             let moved = tri.tets[last as usize];
             tri.tets[f as usize] = moved;
+            changed.moved.push((last, f));
             for n in moved.adj {
                 tri.tets[n as usize].replace_adj(last, f);
             }
         }
         tri.tets.pop();
     }
+    changed.fresh = fresh;
 }
 
 #[cfg(test)]

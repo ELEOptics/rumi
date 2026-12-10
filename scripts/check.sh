@@ -1,7 +1,11 @@
 #!/usr/bin/env sh
 # Everything CI runs, in one place. Green here = green in CI (modulo OS).
-# --fast: per work item, only the crates the uncommitted change touches (seconds, not minutes),
-#         and the script tests when scripts/ changed.
+# --fast: per work item and before a push that runs no gate of its own (the user's widened fast gate, 2026-12-09):
+#         the change is the uncommitted one and the commits not yet on the upstream (or on origin's default
+#         branch, before a first push); scripts/fast-plan.sh picks the touched crates, their reverse
+#         dependents and the crates naming a changed fixtures folder (fmt, clippy, test), and the touched crates'
+#         docs (warnings denied); a root manifest, the toolchain, cargo's config or a gate script tests the whole
+#         workspace (and the script tests). The immutable-test check above runs on every gate.
 #         The orchestrator runs the full gate after each wave (agent_docs/agents/workflow.md).
 # The full gate also runs the release-only brep_hook test (release_build_skips_the_checker),
 #         which a debug `cargo test --workspace` compiles out.
@@ -31,23 +35,38 @@ sh scripts/check-immutable.sh
 cargo deny check licenses
 
 if [ "${1:-}" = --fast ]; then
-  # What the worker touched: tracked changes plus new files.
-  changed=$( { git diff --name-only HEAD; git ls-files --others --exclude-standard; } | sort -u)
+  # The change: tracked changes, new files and the commits not yet on the upstream, or on origin's default branch
+  # before a first push (the base docs-only.sh picks). A rename counts under both paths.
+  up=$(git rev-parse -q --verify '@{u}' 2>/dev/null) ||
+    up=$(git rev-parse -q --verify "$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || echo origin/main)" 2>/dev/null) ||
+    up=
+  changed=$( {
+    git diff --no-renames --name-only HEAD
+    git ls-files --others --exclude-standard
+    [ -z "$up" ] || git diff --no-renames --name-only "$(git merge-base "$up" HEAD)" HEAD
+  } | sort -u)
   [ -n "$changed" ] || { echo "check.sh --fast: nothing changed"; exit 0; }
-  # A change under scripts/ can break a gate script: run their tests.
-  ! printf '%s\n' "$changed" | grep -q '^scripts/' || sh scripts/test-scripts.sh
-  # A workspace-level change can break any crate: fall through to the full gate.
-  if ! printf '%s\n' "$changed" | grep -qE '^Cargo\.(toml|lock)$'; then
-    pkgs=""
-    for c in $(printf '%s\n' "$changed" | sed -n 's#^crates/\([^/]*\)/.*#\1#p' | sort -u); do
-      [ -f "crates/$c/Cargo.toml" ] && pkgs="$pkgs -p $c"   # dir name = package name
-    done
-    [ -n "$pkgs" ] || { echo "check.sh --fast: no crate changed"; exit 0; }
-    cargo fmt --check $pkgs
-    cargo clippy $pkgs --all-targets -- -D warnings
-    cargo test $pkgs
+  # Which crates, whether the whole workspace, which docs (scripts/fast-plan.sh; tested by its script test).
+  plan=$(printf '%s\n' "$changed" | sh scripts/fast-plan.sh)
+  [ -n "$plan" ] || { echo "check.sh --fast: no crate changed"; exit 0; }
+  echo "check.sh --fast: $(printf '%s\n' "$plan" | tr '\n' ';')"
+  if printf '%s\n' "$plan" | grep -qx workspace; then
+    ! printf '%s\n' "$plan" | grep -qx scripts || sh scripts/test-scripts.sh
+    cargo fmt --all --check
+    cargo clippy --workspace --all-targets -- -D warnings
+    cargo test --workspace
+    RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
     exit 0
   fi
+  tests=$(printf '%s\n' "$plan" | sed -n 's/^test //p' | sed 's/\([^ ]*\)/-p \1/g')
+  docs=$(printf '%s\n' "$plan" | sed -n 's/^doc //p' | sed 's/\([^ ]*\)/-p \1/g')
+  if [ -n "$tests" ]; then
+    cargo fmt --check $tests
+    cargo clippy $tests --all-targets -- -D warnings
+    cargo test $tests
+  fi
+  [ -z "$docs" ] || RUSTDOCFLAGS="-D warnings" cargo doc --no-deps $docs
+  exit 0
 fi
 
 if [ -z "${1:-}" ] && why=$(sh scripts/docs-only.sh); then

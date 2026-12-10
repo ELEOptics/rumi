@@ -25,11 +25,18 @@ or solver code. Convention drift across sessions is a known failure mode.
 | Length | mm | `Length` |
 | Angle | rad | `Angle` |
 | Temperature | K | `Temperature` |
+| Temperature change (a difference, not absolute) | K | `TemperatureChange` |
 | Force | N | `Force` |
+| Mass | kg | `Mass` |
+| Acceleration | m/s² | `Acceleration` |
+| Frequency | Hz (cycles/s, not rad/s) | `Frequency` |
+| Acceleration spectral density | (m/s²)²/Hz | `AccelerationPsd` |
 | Stress, modulus, pressure | Pa | `Stress` |
+| Stiffness per area (a bond layer's k_n, k_s) | Pa/m | `StiffnessPerArea` |
 | Density | kg/m³ | `Density` |
 | Conductivity | W/(m·K) | `Conductivity` |
 | Heat flow | W | `HeatFlow` |
+| Heat flux | W/m² | `HeatFlux` |
 | Heat transfer coefficient | W/(m²·K) | `HeatTransferCoeff` |
 | Heat generation (volumetric) | W/m³ | `HeatGeneration` |
 | Body force (per volume) | N/m³ | `BodyForce` |

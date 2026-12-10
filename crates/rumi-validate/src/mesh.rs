@@ -56,7 +56,7 @@ pub(crate) fn validate(mesh: &VolumeMesh) -> Report {
 /// Every tet and triangle index, mid-edge nodes included, lies within `nodes`, and `regions`, `tet_mids` and
 /// `boundary_mids` are parallel to their corner arrays (`boundary_mids` is empty when `tet_mids` is). True when no
 /// violation was found.
-fn index(mesh: &VolumeMesh, report: &mut Report) -> bool {
+pub(crate) fn index(mesh: &VolumeMesh, report: &mut Report) -> bool {
     report.ran.push(Check::Index);
     let before = report.violations.len();
     let n = mesh.nodes.len();

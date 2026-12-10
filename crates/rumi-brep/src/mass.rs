@@ -917,6 +917,16 @@ pub fn properties(brep: &Brep, solid: SolidId) -> Result<MassProperties, Error> 
     })
 }
 
+/// The area of one face: its own term of [`properties`]'s area, by the same Gauss-Green integral (spec E3-05,
+/// Algorithm 4). For a tagged face (an optical face, a datum) whose area a caller checks against a formula.
+///
+/// # Errors
+/// As [`properties`], for this face: `Failed` when its loops do not enclose a positive `(u, v)` area, leave an
+/// open direction's domain, or a curve or the surface cannot be evaluated.
+pub fn face_area(brep: &Brep, face: FaceId) -> Result<Area, Error> {
+    Ok(Area::new(face_sums(brep, face)?[0]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1436,6 +1446,69 @@ mod tests {
             2. * PI * 5. * 17.,
             PI * 25. * 12.,
             [1., -1., 8.],
+        );
+    }
+
+    /// Given a box 10 x 20 x 30 and a cylinder of radius 5 and height 12; when each face's area is read; then
+    /// the box's faces are its three rectangles twice, the cylinder's its wall and two discs, and they sum to
+    /// the solid's area.
+    #[test]
+    fn face_areas_match_closed_form() {
+        // closed-form: a rectangle a x b has area ab; a cylinder wall 2 pi r h, a disc pi r^2
+        let (b, s) = box_solid([1., 2., 3.], [10., 20., 30.], false);
+        let faces = b.shell(b.solid(s).shells[0]).faces.clone();
+        let areas: Vec<f64> = faces
+            .iter()
+            .map(|f| face_area(&b, *f).unwrap().value())
+            .collect();
+        for (got, want) in areas.iter().zip([200., 200., 600., 600., 300., 300.]) {
+            assert!(near(*got, want), "box face area {got} vs {want}");
+        }
+        let (b, s) = cylinder_solid([1., -1.], 5., 2., 12.);
+        let faces = b.shell(b.solid(s).shells[0]).faces.clone();
+        let mut areas: Vec<f64> = faces
+            .iter()
+            .map(|f| face_area(&b, *f).unwrap().value())
+            .collect();
+        let total: f64 = areas.iter().sum();
+        assert!(near(total, properties(&b, s).unwrap().area.value()));
+        areas.sort_by(f64::total_cmp);
+        for (got, want) in areas.iter().zip([PI * 25., PI * 25., 2. * PI * 5. * 12.]) {
+            assert!(near(*got, want), "cylinder face area {got} vs {want}");
+        }
+    }
+
+    /// Given a box and a cylinder; when each face's box is taken (`query::face_bbox`); then a box face's box is its
+    /// rectangle and the cylinder wall's is `[c - r, c + r]` across and `[0, h]` along the axis.
+    /// oracle: closed-form (the box and the cylinder's extents, row `step-faces`)
+    #[test]
+    fn face_boxes_match_closed_form() {
+        let close = |got: Point3, want: [f64; 3]| {
+            let g = [got.x, got.y, got.z].map(|l| l.value());
+            (0..3).all(|k| {
+                (g[k] - want[k]).abs() <= NURBS_ORACLE.ratio().value() * want[k].abs().max(1.0)
+            })
+        };
+        let (b, s) = box_solid([1., 2., 3.], [10., 20., 30.], false);
+        let faces = b.shell(b.solid(s).shells[0]).faces.clone();
+        // Faces 0 and 1 are the bottom (z = 3) and top (z = 33) rectangles.
+        for (face, z) in [(faces[0], 3.), (faces[1], 33.)] {
+            let (lo, hi) = crate::query::face_bbox(&b, face).unwrap();
+            assert!(
+                close(lo, [1., 2., z]) && close(hi, [11., 22., z]),
+                "{lo:?} {hi:?}"
+            );
+        }
+        // Base at z0 = 0: the fixture's frame origin is at z0 and its heights run over [z0, z0 + h] from it.
+        let (b, s) = cylinder_solid([1., -1.], 5., 0., 12.);
+        let faces = b.shell(b.solid(s).shells[0]).faces.clone();
+        // The fixture builds the wall first, then the two caps (`cylinder_solid_at`); its wall is a NURBS patch
+        // (`cylinder_patch`) with no analytic tag, so it is picked by that order, not by an area compare.
+        let wall = faces[0];
+        let (lo, hi) = crate::query::face_bbox(&b, wall).unwrap();
+        assert!(
+            close(lo, [-4., -6., 0.]) && close(hi, [6., 4., 12.]),
+            "{lo:?} {hi:?}"
         );
     }
 

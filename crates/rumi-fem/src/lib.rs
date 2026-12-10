@@ -1,6 +1,9 @@
-//! In-house Tet4 finite elements (ADR-0006): steady conduction (fixed temperatures, convective faces;
-//! on tets, Hex8 and Wedge6 cells, ADR-0058) and linear thermo-elasticity on a `VolumeMesh` (tets, Hex8 and Wedge6 cells, ADR-0058), with the stress in each
-//! tet; stress on a mesh with hexes or wedges is `Error::NotImplemented`. `solve_elastic` also
+//! In-house Tet4 finite elements (ADR-0006): steady conduction (fixed temperatures, convective and flux
+//! faces; on tets, Hex8 and Wedge6 cells, ADR-0058) and linear thermo-elasticity on a `VolumeMesh` (tets,
+//! Hex8 and Wedge6 cells, ADR-0058; thermal strain, body forces per node and per tet, nodal forces, a
+//! pressure on boundary triangles), with the stress in each tet; stress on a mesh with hexes or wedges is
+//! `Error::NotImplemented`, as is every tet-only feature (general materials, conductivity tensors, joints
+//! and bonds, the mass matrix and modes, pressure faces, reactions) on such a mesh. `solve_elastic` also
 //! solves a Tet10 mesh (`VolumeMesh::tet_mids` non-empty, ADR-0024).
 //!
 //! Element kernels and matrices are crate-private; the public entry takes and returns typed quantities.
@@ -8,24 +11,52 @@
 
 use std::collections::BTreeMap;
 
-use rumi_core::{HeatFlow, HeatTransferCoeff, Temperature};
+use rumi_core::{HeatFlow, HeatFlux, HeatTransferCoeff, Temperature};
 
 mod assemble;
 mod elastic;
+mod general;
 mod hex8;
+mod mass;
+mod material;
+mod modal;
+mod pressure;
+mod shake;
 mod stress;
 mod tet10;
 mod tet4;
 mod wedge6;
 
+// Interface layers (row `interface-layers`, ADR-0067).
+mod interface;
+pub use assemble::{solve_conduction_general_joined, solve_conduction_joined};
+pub use elastic::{reactions_bonded, solve_elastic_bonded};
+pub use general::{reactions_general_bonded, solve_elastic_general_bonded};
+pub use interface::{Bond, BondLayer, Compressibility, Joint, apparent_modulus, joint_heat_flow};
+
 #[cfg(test)]
 #[path = "../tests/tolerances.rs"]
 mod tolerances;
 
-pub use assemble::{solve_conduction, solve_conduction_with};
-pub use elastic::{
-    ElasticMaterial, ElasticOptions, Hex8, Loads, solve_elastic, solve_elastic_with,
+pub use assemble::{
+    face_area, solve_conduction, solve_conduction_general, solve_conduction_loaded,
+    solve_conduction_with,
 };
+pub use elastic::{
+    ElasticMaterial, ElasticOptions, ExtraLoads, Hex8, Loads, reactions, reactions_with,
+    solve_elastic, solve_elastic_with, stress_at_nodes,
+};
+pub use general::{
+    element_stress_general, reactions_general, solve_elastic_general, stress_at_nodes_general,
+};
+pub use mass::{MassQuadrature, inertia_force, inertia_force_with};
+pub use material::{
+    ConductivityTensor, EngineeringConstants, Expansion, ExpansionCurve, GeneralMaterial,
+    MaterialFrame,
+};
+pub use modal::{Modes, solve_modes, solve_modes_with};
+pub use pressure::{PressureFace, pressure_load};
+pub use shake::{BaseShake, ShakeResponse, Spectrum, base_shake};
 pub use stress::{NodalStress, element_stress, nodal_stress, principal_stresses, von_mises};
 
 /// A steady conduction solution.
@@ -39,6 +70,10 @@ pub struct Conduction {
     /// Each [`ConvectiveFace`]'s heat flow into the body per node, in the order of `convection`
     /// ([`solve_conduction_with`]): at node `n`, the sum over the face's triangles of `(f_h − H T)_n`.
     pub convective: Vec<BTreeMap<usize, HeatFlow>>,
+    /// Each [`FluxFace`]'s heat flow into the body per node, in the order of `flux`
+    /// ([`solve_conduction_loaded`]): at node `n`, the sum over the face's triangles of `q·A/3`. Empty
+    /// when the solve had no flux face.
+    pub flux: Vec<BTreeMap<usize, HeatFlow>>,
 }
 
 /// A convective boundary: heat flow `h (T∞ − T)` into the body through `triangles` (see
@@ -53,6 +88,17 @@ pub struct ConvectiveFace {
     pub h: HeatTransferCoeff,
     /// Ambient temperature T∞.
     pub t_inf: Temperature,
+}
+
+/// A flux boundary: the heat flow `q` per unit area enters the body through `triangles` (see
+/// [`solve_conduction_loaded`]); a negative `q` takes heat out.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FluxFace {
+    /// The face's boundary triangles, as mesh corner node indices (`VolumeMesh::boundary`'s Tri3).
+    /// Orientation is not used.
+    pub triangles: Vec<[usize; 3]>,
+    /// Heat flux into the body.
+    pub q: HeatFlux,
 }
 
 /// Why a solve failed.
@@ -75,6 +121,47 @@ pub enum Error {
         /// How many nodes the mesh has.
         nodes: usize,
     },
+    /// A pressure triangle is not a boundary face of the mesh: no tet has it as a face, or two tets
+    /// share it (an interior face has no outward side). [`pressure_load`].
+    NotBoundaryFace {
+        /// The triangle, as given.
+        triangle: [usize; 3],
+        /// How many tets have it as a face: 0 or 2.
+        tets: usize,
+    },
+    /// A general material, a conductivity tensor, a material frame or an expansion table fails a check
+    /// of ADR-0065 (not finite, not symmetric, not positive definite, not orthonormal, not right-handed,
+    /// a table not increasing in temperature), [`GeneralMaterial::check`]; or a density is not positive
+    /// and finite ([`inertia_force`], ADR-0066).
+    Material {
+        /// What failed, with the values.
+        detail: String,
+    },
+    /// A temperature lies outside an expansion table ([`ExpansionCurve`]): the table gives no
+    /// coefficient there and nothing is extrapolated.
+    OutsideCurve {
+        /// The temperature.
+        temperature: Temperature,
+        /// The mesh node it is at; `None` for the stress-free temperature.
+        node: Option<usize>,
+        /// The table's first temperature.
+        min: Temperature,
+        /// The table's last temperature.
+        max: Temperature,
+    },
+    /// A modal solve ([`solve_modes`]) was asked for no mode or for more modes than the model has free
+    /// displacement components, or its iteration did not converge (ADR-0066).
+    Modes {
+        /// What was wrong, with the numbers.
+        detail: String,
+    },
+    /// A base-shake response ([`base_shake`]) was asked of a body with a rigid-body mode or of no mode,
+    /// with a damping ratio outside (0, 1), a zero direction or a spectrum that is not positive and
+    /// increasing; or [`ShakeResponse::rms`] was given a combination of the wrong length (ADR-0066).
+    BaseShake {
+        /// What was wrong, with the numbers.
+        detail: String,
+    },
     /// A hex or wedge has a Tet10 mid-edge node (`VolumeMesh::tet_mids`) as a corner (ADR-0058).
     MidNodeInCell {
         /// The mid-edge node.
@@ -82,7 +169,8 @@ pub enum Error {
     },
     /// The operation is not built for this input yet (a typed refusal, never a placeholder result).
     NotImplemented {
-        /// What is missing and where it comes (row AX for hex and wedge stress).
+        /// What is missing and where it comes (row AX for hex and wedge stress); a feature built on
+        /// tets alone names itself and "a mesh with hexes or wedges".
         what: &'static str,
     },
     /// The free system is not symmetric positive definite: a connected part of the mesh is not held (no
@@ -110,6 +198,34 @@ impl std::fmt::Display for Error {
                      input on a mesh of {nodes} cells)"
                 )
             }
+            Error::NotBoundaryFace { triangle, tets } => write!(
+                f,
+                "triangle {triangle:?} is a face of {tets} tets, not of exactly one: a pressure acts \
+                 on boundary triangles (`VolumeMesh::boundary`)"
+            ),
+            Error::Material { detail } => write!(f, "not a material: {detail}"),
+            Error::Modes { detail } => write!(f, "modes: {detail}"),
+            Error::BaseShake { detail } => write!(f, "base shake: {detail}"),
+            Error::OutsideCurve {
+                temperature,
+                node,
+                min,
+                max,
+            } => {
+                let at = match node {
+                    Some(node) => {
+                        format!("the temperature {} K of node {node}", temperature.value())
+                    }
+                    None => format!("the stress-free temperature {} K", temperature.value()),
+                };
+                write!(
+                    f,
+                    "{at} is outside the expansion table ({} K to {} K); extend the table: nothing is \
+                     extrapolated",
+                    min.value(),
+                    max.value()
+                )
+            }
             Error::MidNodeInCell { node } => write!(
                 f,
                 "node {node} is a Tet10 mid-edge node (tet_mids) and a hex or wedge uses it as a corner"
@@ -126,6 +242,18 @@ impl std::fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+/// The refusal of a feature built on tets alone (general materials, conductivity tensors, joints and
+/// bonds, the mass matrix and modes, pressure faces, reactions, stress at nodes) on a mesh with hexes or
+/// wedges (ADR-0058): [`Error::NotImplemented`] naming `what`, since a result that skipped those cells
+/// would be a fake number.
+pub(crate) fn tets_only(mesh: &rumi_mesh::VolumeMesh, what: &'static str) -> Result<(), Error> {
+    if mesh.hexes.is_empty() && mesh.wedges.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::NotImplemented { what })
+    }
+}
 
 /// The unit tet `(0,0,0), (1,0,0), (0,1,0), (0,0,1)` mm: the smallest mesh for input-length checks.
 #[cfg(test)]

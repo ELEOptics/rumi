@@ -37,6 +37,64 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
   nodes the steady runs hold at a temperature (every corner node of every face tag lying in a plane; a Tet10 mesh's
   mid-edge nodes take their edge's mean, ADR-0024), by node id; a plane with no face or a node given two temperatures is `Error::Failed`
   (`face selection`). The runs call it, so a cross-check (`rumi-ccx`) writes the nodes rumi constrained.
+- `run_steady_meshed_exporting(step, &MeshSpec, &SteadyLoads, ExportDetail, runs_root)` and
+  `run_steady_on_mesh_exporting(&VolumeMesh, &RunId, &SteadyLoads, ExportDetail, runs_root)`: `run_steady_meshed`
+  and `run_steady_on_mesh` with the loads as one `SteadyLoads` (below) and `export.json`
+  carrying as much as the `ExportDetail` asks (ADR-0062; re-exported from `rumi-mesh`): `Faces` is the same run,
+  id and bytes; `Stress` adds each face's `region`; `Regions` adds each region's `nodes`, `xyz_mm`, `cells` and
+  `T_K`. The detail is a run input unless `Faces`.
+- `SteadyLoads { fixed, fixed_faces, convection, flux, power, k, q, source }`: a steady run's loads. `fixed`,
+  `convection`, `k` and `q` are `run_steady_on_mesh`'s arguments; the rest are the loads by face name of
+  roadmap row `loads-by-face` (R14), each a run input only when given, so a run without them keeps
+  `run_steady_meshed`'s id:
+  - `fixed_faces: &[(String, Temperature)]`: every node of each named boundary tag, of any shape (a
+    cylinder's rim), is held; a node given two temperatures, by names or by a name and a plane, is
+    `Error::Failed` (`face selection`).
+  - `flux: &[Flux { face, q: HeatFlux }]`: `q` W/m² into the body through the tag (`rumi_fem::FluxFace`);
+    on a curved tag it acts on the mesh's flat triangles, so the heat put in is `q` times their area.
+  - `power: &[Power { face, p: HeatFlow }]`: exactly `p` W through the tag, as the uniform flux `p / A`
+    over the tag's mesh area.
+  - `source: Option<&HeatField>`: a heat source as a field, `HeatField { origin, spacing, counts, values }`,
+    a regular grid in the geometry's frame with `values` in W/m³, x fastest; sampled trilinearly at every
+    mesh node and added to `q`. A mesh node outside the grid (by more than `COINCIDENT`) is `Error::Failed`
+    (`heat source`) naming the node, never a silent zero. `HeatField::check()` is the grid's own check (counts,
+    spacing, origin, value count, finite values); the run makes it, and a caller makes it first to refuse a
+    request before meshing (`rumi-mcp` does).
+  A name no boundary tag has is `Error::Failed` (`face selection`) listing the known tags; so are a tag with
+  a flux (or a power) twice and a flux or power on a tag whose every node is fixed. A flux, a power and a
+  film may share a tag. `reactions.json` gains each flux or power tag's heat put in (W); a tag that is also
+  convective holds the sum, so the file's values still sum to minus the heat generated.
+- `run_steady_meshed_general(step, &MeshSpec, &SteadyLoads, ExportDetail, tensors: &BTreeMap<String, ConductivityTensor>, runs_root)`
+  and `run_steady_on_mesh_general(&VolumeMesh, &RunId, ..)` (roadmap row `materials-2`, ADR-0065): the
+  `_exporting` runs with a conductivity tensor per region, symmetric and positive definite in a material
+  frame (`rumi_fem::ConductivityTensor`, heat flux `q = −K ∇T`). A region is isotropic unless it is in
+  `tensors`: every region of the mesh is in exactly one of `loads.k` and `tensors`, and a
+  region in neither or a key naming no region is `Error::Failed` (`material`) naming it; a region in both, or a
+  tensor that fails `ConductivityTensor::check`, is `Error::Failed` (`conductivity tensor`; `invalid_request` over
+  MCP), before the run directory exists. `tensors` is the run input
+  `conductivity_tensor` only when it is not empty, so with an empty map this is the `_exporting` run, id and
+  bytes (`tests/conductivity_tensor.rs::no_conductivity_tensor_is_the_run_as_before`). `SteadyLoads` gained
+  no field, because it is built by struct literal at every call.
+- `run_steady_meshed_joined(step, &MeshSpec, &SteadyLoads, ExportDetail, tensors, joints: &[Joint], runs_root)` and
+  `run_steady_on_mesh_joined(&VolumeMesh, &RunId, .., joints, runs_root)` (roadmap row `interface-layers`,
+  ADR-0067): the `_general` runs with a thin conducting joint between two regions. `Joint { between: [a, b], h }`
+  (`HeatTransferCoeff`, W/(m²·K)) carries the flux h (T_a − T_b) from a to b across the conformal interface of
+  regions `a` and `b`, which the run splits (`rumi_mesh::split_interfaces`, in the joints' order) before it
+  solves: b's side gets its own nodes, so the temperature jumps there. In a debug build each region of the split
+  mesh, with its side of the interface as a face, then passes every `rumi-validate` mesh check on its own
+  (`rumi_validate::failing_region`; ADR-0067), or the run is `Error::Failed` (`split mesh`) naming the region
+  and the report, and no run is written; a release build checks nothing there. An h not positive and finite, an unknown region, `a == b`, two
+  regions that share no triangle (or a pair split already) is `Error::Failed` (`joint`; `invalid_request` over MCP)
+  before the run directory exists. `joints` is the run input `joints` (`[{"between": [a, b], "h_W_m2K": h}]`, in
+  the request's order) only when it is not empty, so with none this is the `_general` run, id and bytes
+  (`tests/joints.rs::no_joint_is_the_run_as_before`). With joints every file is on the split mesh: `nodal.json`,
+  `result.vtk` and `export.json` keep every original node id and add the copies after them (copy `first + i` at
+  the place of node `copied[i]`), and a face or region on side b names the copies. `interfaces.json`, written
+  only with joints, lists each split (`rumi_mesh::SplitRecord`) with its `h_W_m2K` and `heat_flow_W`, the heat
+  through the joint from a to b. The joint is integrated on the interface's corner triangles (Tri3), Tet10
+  included, since conduction solves on the corners (ADR-0024). `Joint`: defined here (region names are the
+  run's business); the kernel is `rumi_fem::Joint`.
+- `ConductivityTensor`, `MaterialFrame`: re-exports from `rumi-fem`.
 - `FacePlane { axis, at }`: the axis-aligned plane whose boundary faces are selected. `Axis`: X, Y, Z.
   Both are defined in `rumi-mesh` and re-exported here.
 - `RunId`: re-export of `rumi_jobs::RunId`, the run's directory name under `runs_root`.
@@ -48,4 +106,20 @@ and `tests/o2_rod_generation.rs` (plan #25 O2: uniform `q`, both ends at 300 K, 
 uniform `q` cooled by convection, against the radial closed form and the energy balance) and
 `tests/convective_flow.rs` (plan #186 O1: a convective tag sharing an edge with a fixed tag reports its Robin
 flux h·A·(T∞ − T̄), the fixed tag its negative),
+and `tests/export_fields.rs` (roadmap row `export-fields`, R13: the Tet10 bar's linear profile read back from the
+export's region at every node, mid-edge nodes included, and the default detail the run `run_steady_meshed` gives)
+and the row `loads-by-face` tests: `tests/face_loads.rs` (R14: the bar with one end held and a flux into the
+other, T0 + q″ z / k and the held end's −q″ A; a power as the flux P / A; no load by face is the run as
+before), `tests/source_field.rs` (R14: the bar with the source q0·exp(−a z) on a grid against the slab's closed
+form; a grid short of the part is an error) and `tests/curved_faces.rs` (the mirror blank's rim held by name
+under a uniform source, q (a² − r²) / (4k); a flux or a power with a film on the sphere, uniform at
+T∞ + q″ / h or T∞ + P / (h A))
 need `gmsh` on `PATH` (`tools/oracle-gmsh/requirements.txt`). Tolerances: `tests/tolerances.rs`.
+`tests/conductivity_tensor.rs` (row `materials-2`): the series wall of `two_slab.step` with the metal as a
+tensor of principal values 40, 15 and 4 W/(m·K) conducts with the value along the wall's normal (4 in the
+part's axes or turned about z, 40 with its axis 1 along z), node temperatures and end heat flows against the
+closed form; an empty map is the run as before, id and bytes; each refusal leaves no run directory.
+`tests/joints.rs` (row `interface-layers`): `two_slab.step` held at 300 K and 400 K with a joint of 500 W/(m²·K)
+between `metal` and `glass`, Tet4 and Tet10: every node of `nodal.json` (copies included) on the wall-with-a-joint
+profile, the joint's heat flow in `interfaces.json`, the regions of `export.json` sharing no node; no joint is the
+run as before, id and bytes; each refusal leaves no run directory.

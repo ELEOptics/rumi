@@ -5,10 +5,11 @@ use std::collections::BTreeMap;
 use faer::linalg::solvers::Solve;
 use faer::sparse::{SparseColMat, Triplet};
 use faer::{Mat, Side};
-use rumi_core::{Conductivity, HeatFlow, HeatGeneration, Temperature};
+use rumi_core::{Area, Conductivity, HeatFlow, HeatGeneration, Temperature};
 use rumi_mesh::VolumeMesh;
 
-use crate::{Conduction, ConvectiveFace, Error, hex8, tet4, wedge6};
+use crate::interface::{Joint, joint_matrices};
+use crate::{Conduction, ConductivityTensor, ConvectiveFace, Error, FluxFace, hex8, tet4, wedge6};
 
 /// Solves steady conduction `K T = f` on `mesh` with the conductivity `k` (one value per cell in ADR-0058's
 /// order, tets then hexes then wedges, constant in each cell), the heat source `source`
@@ -74,6 +75,187 @@ pub fn solve_conduction_with(
     fixed: &BTreeMap<usize, Temperature>,
     convection: &[ConvectiveFace],
 ) -> Result<Conduction, Error> {
+    solve_conduction_loaded(mesh, k, source, fixed, convection, &[])
+}
+
+/// [`solve_conduction_with`] with flux faces: through each [`FluxFace`] the heat flow `q` per unit area
+/// enters the body (a Neumann condition; a negative `q` takes heat out). `solve_conduction_with` is this
+/// with no flux face.
+///
+/// Each face triangle of area A (in m²) adds the consistent load `q·A/3` to each of its three nodes in f
+/// (`∫ N_a q dA` for a linear N_a and a uniform q; Zienkiewicz, Taylor and Zhu, 7th ed., ch. 3). A flux
+/// alone holds no temperature level: a part needs a fixed node or a convective face as before
+/// ([`Error::Singular`] otherwise).
+///
+/// How the flux is accounted: `reaction[n]` keeps its meaning, the heat flow entering the body at `n`
+/// from outside, `(K_c T − f_q)_n`, and now also holds every node of a flux triangle. At a free flux node
+/// it is the flux load there (plus the node's convective flow, if any); at a fixed node it is the flow
+/// that holds its temperature plus the node's convective and flux flows. `flux[i]` holds the `i`-th
+/// face's own part, `q·A/3` per triangle at each of its nodes, as `convective[i]` does for a convective
+/// face. So the reactions still sum to `-∫ q dV`, and with the fixed flow of a fixed node taken as
+/// `reaction − convective − flux` there, the steady balance reads: fixed flows + convective flows + flux
+/// in + heat generated = 0.
+///
+/// A flux triangle is a corner triangle (`VolumeMesh::boundary`'s Tri3), on a Tet10 mesh too, where
+/// conduction solves on the corners (ADR-0024); orientation is not used. A triangle listed in two faces,
+/// or twice in one, loads twice. A triangle node that is not a mesh node returns
+/// [`Error::NodeOutOfRange`]; the other errors are [`solve_conduction_with`]'s.
+pub fn solve_conduction_loaded(
+    mesh: &VolumeMesh,
+    k: &[Conductivity],
+    source: &[HeatGeneration],
+    fixed: &BTreeMap<usize, Temperature>,
+    convection: &[ConvectiveFace],
+    flux: &[FluxFace],
+) -> Result<Conduction, Error> {
+    solve_conduction_joined(mesh, k, source, fixed, convection, flux, &[])
+}
+
+/// [`solve_conduction_loaded`] for a conductivity tensor per tet (ADR-0065): `k[t]` is tet `t`'s
+/// [`ConductivityTensor`], one reference per tet (indexed like `mesh.tets`; tets of one region share
+/// one). The heat flux is `q = −K ∇T` with `K` the tensor turned into the part's frame, `R k Rᵀ`, and the
+/// element matrix `V ∇N_a · K ∇N_b`. Sources, fixed nodes, convective and flux faces, the Tet10 rule
+/// (corners solved, mid-edge nodes the mean of their edge) and every field of the [`Conduction`]
+/// returned are [`solve_conduction_loaded`]'s. A face that is neither fixed, convective nor a flux face
+/// is insulated: no heat crosses it, which in an anisotropic solid does not mean no temperature
+/// gradient along its normal.
+///
+/// Every distinct tensor is checked once ([`ConductivityTensor::check`]: [`Error::Material`]); the
+/// other errors are [`solve_conduction_loaded`]'s. An isotropic conductivity given here
+/// ([`ConductivityTensor::isotropic`]) gives [`solve_conduction_loaded`]'s result to round-off, not to
+/// the bit.
+pub fn solve_conduction_general(
+    mesh: &VolumeMesh,
+    k: &[&ConductivityTensor],
+    source: &[HeatGeneration],
+    fixed: &BTreeMap<usize, Temperature>,
+    convection: &[ConvectiveFace],
+    flux: &[FluxFace],
+) -> Result<Conduction, Error> {
+    solve_conduction_general_joined(mesh, k, source, fixed, convection, flux, &[])
+}
+
+/// [`solve_conduction_loaded`] with joints (roadmap row `interface-layers`, ADR-0067): across each
+/// [`Joint`]'s pairs of a split interface the heat flow per unit area `h (T_a − T_b)` passes from side a
+/// to side b, the energy `½ ∫ h (T_b − T_a)² dA`. Each pair adds the consistent term `h ∫ g gᵀ dA` on its
+/// six corners, `g = (−N_a, +N_b)` (on a Tri3, `h A / 12 (1 + δ)` on each side and its negative between
+/// them, as the convective film's), by the 6-point rule of `pressure_load`, exact here. On a Tet10 mesh a
+/// joint couples the corner triangles: conduction solves the corners and a mid-edge node takes its edge's
+/// mean (ADR-0024), so the mid-edge nodes of the pairs are not read.
+///
+/// A joint is inside the body: `reaction` keeps its meaning (the heat entering from outside), so at a
+/// fixed, convective or flux node on a joint it includes the joint's part of `K T` there and the
+/// reactions still sum to `-∫ q dV`. [`crate::joint_heat_flow`] gives a joint's own flow.
+///
+/// With no joints this is [`solve_conduction_loaded`], to the bit. A pair whose side-a triangle is not a
+/// face of exactly one tet is [`Error::NotBoundaryFace`]; a node outside the mesh,
+/// [`Error::NodeOutOfRange`]; the other errors are [`solve_conduction_loaded`]'s.
+///
+/// Joints are built on tets: a joint on a mesh with hexes or wedges is [`Error::NotImplemented`], before
+/// any other check; with no joints such a mesh is solved as [`solve_conduction_loaded`] solves it.
+pub fn solve_conduction_joined(
+    mesh: &VolumeMesh,
+    k: &[Conductivity],
+    source: &[HeatGeneration],
+    fixed: &BTreeMap<usize, Temperature>,
+    convection: &[ConvectiveFace],
+    flux: &[FluxFace],
+    joints: &[Joint<'_>],
+) -> Result<Conduction, Error> {
+    if !joints.is_empty() {
+        crate::tets_only(mesh, "a joint on a mesh with hexes or wedges")?;
+    }
+    let boundary = Boundary {
+        fixed,
+        convection,
+        flux,
+        joints,
+    };
+    // The hexes' and wedges' scalar k, after the tets' in ADR-0058's order; the count is checked in
+    // `solve_elements`.
+    let cell_k = k.get(mesh.tets.len()..).unwrap_or_default();
+    solve_elements(
+        mesh,
+        k.len(),
+        source,
+        &boundary,
+        |e, x| tet4::conduction(x, k[e].value()),
+        cell_k,
+    )
+}
+
+/// [`solve_conduction_general`] with joints, as [`solve_conduction_joined`] adds them; with no joints it
+/// is [`solve_conduction_general`], to the bit.
+///
+/// A conductivity tensor is built on tets: a mesh with hexes or wedges is [`Error::NotImplemented`],
+/// before any other check ([`solve_conduction_loaded`] solves one with a scalar k per cell).
+pub fn solve_conduction_general_joined(
+    mesh: &VolumeMesh,
+    k: &[&ConductivityTensor],
+    source: &[HeatGeneration],
+    fixed: &BTreeMap<usize, Temperature>,
+    convection: &[ConvectiveFace],
+    flux: &[FluxFace],
+    joints: &[Joint<'_>],
+) -> Result<Conduction, Error> {
+    crate::tets_only(mesh, "a conductivity tensor on a mesh with hexes or wedges")?;
+    // Each distinct tensor (by address) checked and turned into the part's frame once.
+    let mut turned: BTreeMap<*const ConductivityTensor, [[f64; 3]; 3]> = BTreeMap::new();
+    for &tensor in k {
+        if let std::collections::btree_map::Entry::Vacant(slot) =
+            turned.entry(std::ptr::from_ref(tensor))
+        {
+            tensor.check()?;
+            slot.insert(tensor.in_part());
+        }
+    }
+    let boundary = Boundary {
+        fixed,
+        convection,
+        flux,
+        joints,
+    };
+    solve_elements(
+        mesh,
+        k.len(),
+        source,
+        &boundary,
+        |e, x| tet4::conduction_tensor(x, &turned[&std::ptr::from_ref(k[e])]),
+        &[],
+    )
+}
+
+/// What holds and loads the boundary of a conduction solve: [`solve_conduction_loaded`]'s `fixed`,
+/// `convection` and `flux`.
+struct Boundary<'a> {
+    fixed: &'a BTreeMap<usize, Temperature>,
+    convection: &'a [ConvectiveFace],
+    flux: &'a [FluxFace],
+    /// Joints between the sides of split interfaces (ADR-0067); empty for a solve without joints.
+    joints: &'a [Joint<'a>],
+}
+
+/// Assembles and solves steady conduction from each tet's volume and element matrix, which
+/// `element(e, x)` gives for tet `e` with corner coordinates `x` in m, and from each hex's and wedge's
+/// scalar conductivity in `cell_k` (hexes then wedges, ADR-0058): the part of
+/// [`solve_conduction_loaded`] that does not know the tets' conductivity, shared with the tensor's solve
+/// (ADR-0065), which refuses hexes and wedges before it gets here. `conductivities` is how many the caller
+/// was given; one per cell is checked here, in the order [`solve_conduction_loaded`] always checked its
+/// inputs.
+fn solve_elements(
+    mesh: &VolumeMesh,
+    conductivities: usize,
+    source: &[HeatGeneration],
+    boundary: &Boundary<'_>,
+    element: impl Fn(usize, [tet4::Xyz; 4]) -> (f64, [[f64; 4]; 4]),
+    cell_k: &[Conductivity],
+) -> Result<Conduction, Error> {
+    let &Boundary {
+        fixed,
+        convection,
+        flux,
+        joints,
+    } = boundary;
     let n = mesh.nodes.len();
     if source.len() != n {
         return Err(Error::SourceLength {
@@ -82,9 +264,9 @@ pub fn solve_conduction_with(
         });
     }
     let cells = mesh.tets.len() + mesh.hexes.len() + mesh.wedges.len();
-    if k.len() != cells {
+    if conductivities != cells {
         return Err(Error::SourceLength {
-            len: k.len(),
+            len: conductivities,
             nodes: cells,
         });
     }
@@ -100,6 +282,7 @@ pub fn solve_conduction_with(
     if let Some(&node) = convection
         .iter()
         .flat_map(|c| c.triangles.iter().flatten())
+        .chain(flux.iter().flat_map(|f| f.triangles.iter().flatten()))
         .find(|&&node| node >= n)
     {
         return Err(Error::NodeOutOfRange { node, nodes: n });
@@ -141,12 +324,8 @@ pub fn solve_conduction_with(
     // Every cell as its nodes and its row-major element matrix, tets then hexes then wedges. The source
     // load goes straight into `load`.
     let mut elements: Vec<(Vec<usize>, Vec<f64>)> = Vec::with_capacity(cells);
-    let mut ks = k.iter();
-    for t in &mesh.tets {
-        let (v, ke) = tet4::conduction(
-            t.map(|i| xyz[i]),
-            ks.next().expect("one k per cell").value(),
-        );
+    for (e, t) in mesh.tets.iter().enumerate() {
+        let (v, ke) = element(e, t.map(|i| xyz[i]));
         let q = t.map(|i| source[i].value());
         let sum: f64 = q.iter().sum();
         for (a, &node) in t.iter().enumerate() {
@@ -154,6 +333,7 @@ pub fn solve_conduction_with(
         }
         elements.push((t.to_vec(), ke.concat()));
     }
+    let mut ks = cell_k.iter();
     for h in &mesh.hexes {
         let k = ks.next().expect("one k per cell").value();
         let ke = quadrature_cell(
@@ -200,12 +380,31 @@ pub fn solve_conduction_with(
         })
         .collect();
     let robin_ab = |ha: f64, a: usize, b: usize| ha / 12.0 * if a == b { 2.0 } else { 1.0 };
+    // The flux load f_s, per face (what `Conduction::flux` returns) and summed.
+    let mut load_s = vec![0.0; n];
+    let flux_in: Vec<BTreeMap<usize, f64>> = flux
+        .iter()
+        .map(|f| {
+            let mut per_node = BTreeMap::new();
+            for t in &f.triangles {
+                let third = f.q.value() * triangle_area(t.map(|i| xyz[i])) / 3.0;
+                for &node in t {
+                    load_s[node] += third;
+                    *per_node.entry(node).or_default() += third;
+                }
+            }
+            per_node
+        })
+        .collect();
+
+    // Each joint pair's conductance matrix on a's and b's corners (ADR-0067); none without joints.
+    let joined = joint_matrices(mesh, &xyz, joints)?;
 
     let mut triplets = Vec::new();
     let mut rhs = Mat::<f64>::zeros(n_free, 1);
     for (node, e) in eq.iter().enumerate() {
         if let &Some(i) = e {
-            rhs[(i, 0)] = load[node] + load_h[node];
+            rhs[(i, 0)] = load[node] + load_h[node] + load_s[node];
         }
     }
     // The one scatter: the lower triangle of `ke(a, b)` over `nodes` into the triplets, the fixed
@@ -230,6 +429,10 @@ pub fn solve_conduction_with(
     }
     for &(_, t, ha) in &robin {
         scatter(&t, &|a, b| robin_ab(ha, a, b));
+    }
+    for (nodes, ke) in &joined {
+        let m = nodes.len();
+        scatter(nodes, &|a, b| ke[a * m + b]);
     }
 
     let mut temperature: Vec<Temperature> = (0..n)
@@ -266,9 +469,22 @@ pub fn solve_conduction_with(
         .copied()
         .filter(|&node| !is_mid[node])
         .chain(robin.iter().flat_map(|&(_, t, _)| t))
+        .chain(flux_in.iter().flat_map(|per_node| per_node.keys().copied()))
         .map(|node| (node, -load[node]))
         .collect();
     for (nodes, ke) in &elements {
+        let m = nodes.len();
+        for (a, na) in nodes.iter().enumerate() {
+            if let Some(r) = reaction.get_mut(na) {
+                *r += (0..m)
+                    .map(|b| ke[a * m + b] * temperature[nodes[b]].value())
+                    .sum::<f64>();
+            }
+        }
+    }
+    // A joint is inside the body: its flow at a fixed, convective or flux node is part of what the
+    // outside supplies there, as the conduction matrix's is.
+    for (nodes, ke) in &joined {
         let m = nodes.len();
         for (a, na) in nodes.iter().enumerate() {
             if let Some(r) = reaction.get_mut(na) {
@@ -295,6 +511,14 @@ pub fn solve_conduction_with(
             .map(|(node, r)| (node, HeatFlow::new(r)))
             .collect(),
         convective: convective
+            .into_iter()
+            .map(|face| {
+                face.into_iter()
+                    .map(|(node, q)| (node, HeatFlow::new(q)))
+                    .collect()
+            })
+            .collect(),
+        flux: flux_in
             .into_iter()
             .map(|face| {
                 face.into_iter()
@@ -342,7 +566,17 @@ fn quadrature_cell<const N: usize>(
     Ok(ke)
 }
 
-/// Area of the triangle `x` (m² for `x` in m).
+/// The area of `triangles`, corner node indices of `mesh`: the sum of each triangle's area, as the conduction
+/// assembly takes a face's area for convection and flux.
+pub fn face_area(mesh: &VolumeMesh, triangles: &[[usize; 3]]) -> Area {
+    let xyz = |n: usize| {
+        let p = mesh.nodes[n];
+        [p.x.value(), p.y.value(), p.z.value()]
+    };
+    Area::new(triangles.iter().map(|t| triangle_area(t.map(xyz))).sum())
+}
+
+/// Area of the triangle `x` (m² for `x` in m, mm² for `x` in mm).
 fn triangle_area(x: [tet4::Xyz; 3]) -> f64 {
     let [u, v] = [1, 2].map(|i| [0, 1, 2].map(|c| x[i][c] - x[0][c]));
     let w = [
@@ -356,8 +590,20 @@ fn triangle_area(x: [tet4::Xyz; 3]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rumi_core::{HeatTransferCoeff, Length, Point3};
+    use rumi_core::{HeatFlux, HeatTransferCoeff, Length, Point3};
     use rumi_predicates::{Orientation, orient3d};
+
+    /// Given one cube of side 2 mm; when the area of its x = 0 end, as two triangles of nodes `(0, j, k)`, is taken;
+    /// then it is 4 mm², and that of no triangles is zero.
+    /// oracle: closed-form a square of side 2 mm has area 4 mm²
+    #[test]
+    fn face_area_is_the_sum_of_its_triangles() {
+        let mesh = stacked_cubes(1, 2.0);
+        // Node (i, j, k) is (2 k + j) 2 + i.
+        let end = [[0, 2, 6], [0, 6, 4]];
+        assert_eq!(face_area(&mesh, &end).value(), 4.0);
+        assert_eq!(face_area(&mesh, &[]).value(), 0.0);
+    }
 
     /// `nx` cubes of side `side` mm stacked along x from the origin, each split into the 6 Kuhn tets along its (0,0,0)-(1,1,1)
     /// diagonal and made positive. Node `(i, j, k)` is `(k · 2 + j) (nx + 1) + i`.
@@ -608,6 +854,178 @@ mod tests {
                 t.value()
             );
         }
+    }
+
+    #[test]
+    fn end_flux_gives_the_linear_profile_and_balances() {
+        // oracle: closed-form a wall of length L with T0 fixed on x = 0 and the flux q'' into x = L,
+        // insulated elsewhere: T = T0 + q'' x / k (Incropera and DeWitt, the plane wall). Linear, so Tet4
+        // holds it to round-off; all the heat leaves at x = 0, Q = −q'' A.
+        let side_mm = 0.5;
+        let mesh = stacked_cubes(2, side_mm);
+        let (k, q_flux, t0) = (2.0, 4.0e4, 300.0);
+        let l_mm = 1.0;
+        let on = |n: usize, x: f64| mesh.nodes[n].x.value() == x;
+        let fixed: BTreeMap<usize, Temperature> = (0..mesh.nodes.len())
+            .filter(|&n| on(n, 0.0))
+            .map(|n| (n, Temperature::new(t0)))
+            .collect();
+        let face = FluxFace {
+            triangles: boundary_triangles(&mesh)
+                .into_iter()
+                .filter(|f| f.iter().all(|&n| on(n, l_mm)))
+                .collect(),
+            q: HeatFlux::new(q_flux),
+        };
+        assert_eq!(face.triangles.len(), 2);
+        let sol = solve_conduction_loaded(
+            &mesh,
+            &vec![Conductivity::new(k); mesh.tets.len()],
+            &vec![HeatGeneration::default(); mesh.nodes.len()],
+            &fixed,
+            &[],
+            std::slice::from_ref(&face),
+        )
+        .expect("solve");
+        for (n, (t, p)) in sol.temperature.iter().zip(&mesh.nodes).enumerate() {
+            let want = t0 + q_flux * p.x.m() / k;
+            assert!(
+                (t.value() - want).abs() <= crate::tolerances::TEMPERATURE_K,
+                "node {n}: T = {} K, want {want} K",
+                t.value()
+            );
+        }
+        let want_q = q_flux * Length::new(side_mm).m().powi(2);
+        let rel = crate::tolerances::HEAT_FLOW_REL;
+        let at = |x: f64| -> f64 {
+            sol.reaction
+                .iter()
+                .filter(|&(&n, _)| on(n, x))
+                .map(|(_, r)| r.value())
+                .sum()
+        };
+        assert!(
+            (at(0.0) + want_q).abs() <= rel * want_q,
+            "Q at x = 0: {} W, want {} W",
+            at(0.0),
+            -want_q
+        );
+        // The flux nodes are in `reaction` with the heat the flux puts in, and `flux` holds the same.
+        assert!(
+            (at(l_mm) - want_q).abs() <= rel * want_q,
+            "Q at x = L: {} W",
+            at(l_mm)
+        );
+        assert_eq!(sol.flux.len(), 1);
+        let put_in: f64 = sol.flux[0].values().map(|q| q.value()).sum();
+        assert!(
+            (put_in - want_q).abs() <= rel * want_q,
+            "flux in {put_in} W"
+        );
+        let total: f64 = sol.reaction.values().map(|r| r.value()).sum();
+        assert!(total.abs() <= rel * want_q, "reactions sum to {total} W");
+    }
+
+    #[test]
+    fn fixed_convective_flux_and_source_balance() {
+        // oracle: property the steady energy balance. With the fixed flow of a fixed node taken as its
+        // reaction less the convective and flux flows there: fixed flows + convective flows + flux in +
+        // heat generated = 0, and the reactions alone sum to minus the heat generated. Node 0 is fixed and
+        // lies on both the convective triangle [0, 1, 2] and the flux triangle [0, 1, 3]; the source is
+        // uniform, so the heat generated is q V with V = 1/6 mm³.
+        let mesh = crate::one_tet();
+        let (q_gen, q_flux) = (1.0e8, -3.0e4);
+        let convective = ConvectiveFace {
+            triangles: vec![[0, 1, 2]],
+            h: HeatTransferCoeff::new(1000.0),
+            t_inf: Temperature::new(300.0),
+        };
+        let flux = FluxFace {
+            triangles: vec![[0, 1, 3]],
+            q: HeatFlux::new(q_flux),
+        };
+        let sol = solve_conduction_loaded(
+            &mesh,
+            &[Conductivity::new(1.0)],
+            &[HeatGeneration::new(q_gen); 4],
+            &BTreeMap::from([(0, Temperature::new(400.0))]),
+            std::slice::from_ref(&convective),
+            std::slice::from_ref(&flux),
+        )
+        .expect("solve");
+        let generated = q_gen * Length::new(1.0).m().powi(3) / 6.0;
+        let area = Length::new(1.0).m().powi(2) / 2.0;
+        let rel = crate::tolerances::HEAT_FLOW_REL;
+        let flux_in: f64 = sol.flux[0].values().map(|q| q.value()).sum();
+        assert!(
+            (flux_in - q_flux * area).abs() <= rel * (q_flux * area).abs(),
+            "flux in {flux_in} W, want {} W",
+            q_flux * area
+        );
+        for n in [0, 1, 3] {
+            let got = sol.flux[0][&n].value();
+            let want = q_flux * area / 3.0;
+            assert!((got - want).abs() <= rel * want.abs(), "node {n}: {got} W");
+        }
+        let reactions: f64 = sol.reaction.values().map(|r| r.value()).sum();
+        assert!(
+            (reactions + generated).abs() <= rel * generated,
+            "reactions sum to {reactions} W, want {} W",
+            -generated
+        );
+        let convective_in: f64 = sol.convective[0].values().map(|q| q.value()).sum();
+        let fixed_flow =
+            sol.reaction[&0].value() - sol.convective[0][&0].value() - sol.flux[0][&0].value();
+        let balance = fixed_flow + convective_in + flux_in + generated;
+        assert!(
+            balance.abs() <= rel * generated,
+            "fixed {fixed_flow} + convective {convective_in} + flux {flux_in} + generated \
+             {generated} = {balance} W"
+        );
+        // A free node of the flux triangle that is not convective: its reaction is its flux load.
+        let (got, want) = (sol.reaction[&3].value(), q_flux * area / 3.0);
+        assert!(
+            (got - want).abs() <= rel * want.abs(),
+            "node 3: reaction {got} W, its flux load {want} W"
+        );
+    }
+
+    #[test]
+    fn flux_alone_holds_no_level() {
+        // oracle: property a Neumann condition fixes the temperature up to a constant, so a part with a
+        // flux and neither a fixed node nor a convective face is singular.
+        let mesh = crate::one_tet();
+        let flux = FluxFace {
+            triangles: vec![[0, 1, 2]],
+            q: HeatFlux::new(1.0),
+        };
+        let r = solve_conduction_loaded(
+            &mesh,
+            &[Conductivity::new(1.0)],
+            &[HeatGeneration::default(); 4],
+            &BTreeMap::new(),
+            &[],
+            &[flux],
+        );
+        assert!(matches!(r, Err(Error::Singular { .. })), "{r:?}");
+    }
+
+    #[test]
+    fn flux_triangle_off_the_mesh_is_an_error() {
+        let mesh = crate::one_tet();
+        let flux = FluxFace {
+            triangles: vec![[0, 1, 4]],
+            q: HeatFlux::new(1.0),
+        };
+        let r = solve_conduction_loaded(
+            &mesh,
+            &[Conductivity::new(1.0)],
+            &[HeatGeneration::default(); 4],
+            &BTreeMap::from([(0, Temperature::new(300.0))]),
+            &[],
+            &[flux],
+        );
+        assert_eq!(r, Err(Error::NodeOutOfRange { node: 4, nodes: 4 }));
     }
 
     #[test]

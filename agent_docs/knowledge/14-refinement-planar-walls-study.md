@@ -1162,3 +1162,17 @@ same directed outline edges, traded for the quad's other diagonal (spec E4-09). 
 | Cooke Image Plane | Ok | 9780 | 36640 | 5.28° | 174.9 s |
 
 Barrel, Lens 2 and Image Plane all mesh. This is a narrower form of option 3 above: the check accepts a diagonal per quad, not whatever `received` holds. Image Plane's 5.28° is the figure #2534 noted; it is under R6's 15° (it is outside `heal.json`).
+
+## Sizing the interior (ADR-0071, rule v3)
+
+Run 2026-12-09 on a MacBook Pro, release, `examples/solids.rs` with `--sized` (bound `h`) and `--band` (bound sqrt 2 `h`),
+Gmsh 4.15.2 for the reference. The table and the choice are ADR-0071's; in short: with no size bound (rule v2) the slab of
+`fixtures/heat_load` at 0.1 mm has interior edges (edges of no boundary triangle) to 6.72 `h`, median 1.45 `h`, and 54% of
+all edges at size (h / sqrt 2 to sqrt 2 h); a bound of `h` gives a median of 0.71 `h`, 4.3 times Gmsh's nodes and 50% at
+size; a bound of sqrt 2 `h` gives a median of 1.00 `h`, 1.8 times Gmsh's nodes and 90% at size (Gmsh's own: 67%), minimum
+dihedral 25.9°, in 7.7 s against rule v2's 22.3 s. Cooke lens 1 at 1 mm, the solid whose size-only exception ended rule v1
+(above): sqrt 2 `h` gives 1517 nodes (rule v2 1806), 91% at size, minimum dihedral 29.9°, 6.7 s against 38.9 s. The
+exception grows with size-only refusals at the surface (840 of 22087 tets on the slab, 411 of 6692 on lens 1); `improve`
+ignores it, as CR #2535 made it, so it is no longer where a bad tet is left. Not run: the triplet's barrel, lenses 2 and
+3, the Cooke barrel, the disc and mirror fixtures at 1 mm (`fixtures/disc/disc.step` at 1 mm did not end in 900 s under rule
+v2 either).
