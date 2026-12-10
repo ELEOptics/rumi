@@ -76,7 +76,7 @@ Independent plans: AP (Hex8 and Wedge6, plan [#2980]) and AR (the MPC spike) sha
 
 ## Milestones
 
-### M1: Spec E5-06 approved GitHub: `P3050 M1: Spec E5-06 approved`
+### M1: Spec E5-06 approved ✅ done 2026-12-09 GitHub: `P3050 M1: Spec E5-06 approved`
 
 Demo: open `agent_docs/specs/E5-06-thermal-transient.md` on the PR and the spike's comment; the spec's Test plan
 table lists R8's oracles, each with its test, row and bound; the spike's table shows CalculiX's error at dt, dt/2,
@@ -167,3 +167,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-09 headless: review M1 round 3, 1 blocking (CR #3102: check (2)'s Biot limit holds only at the lambda dt it was measured at, and the row fixes none; an edit to the approved spec, Core: escalated to the user on #3103); carried CRs #3067, #3068 and #3097 resolved; backlog #3101 (the 4.3 ratio's model) filed, not pulled in, offered in #3103's accept (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-09 #3103 (user): accept
 - 2026-12-09 CR #3102 (user, #3103): accept; fix item #3116 in M1, absorbing backlog #3101
+- 2026-12-09 headless: review M1 round 4, 0 blocking; carried CRs #3067, #3068, #3097 and #3102 resolved; backlog #3118 (check (2)'s "as check (1) does" wording) filed, not pulled in, because it edits the approved spec (Core, ADR-0012), as #3069 to #3077 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-12-09 headless: M1 ticked; its O1 oracle is `user` (the spec's approval on #3055), so the demo goes to the user (row: milestone acceptance within the plan).
