@@ -11,6 +11,9 @@
   caps and read their means, which are exact by construction, and a cap held next to the free seat meets it at about
   193 degrees, where the field is singular and Richardson's order 2 does not hold (measured: the hex and Tet4 runs
   approach different values). The rim is held instead, with a heat source; R9's band itself is unchanged.
+- 2026-12-09: R9's reference reworded by the user, "Reword R9 (Recommended)" (to the director; the roadmap edit is
+  the director's, branch `roadmap/r9-tet-reference`): the all-tet value, Tet10 for displacement and Tet4 for
+  temperature (ADR-0024), as this spec's test plan says since `13f7d8a1`; the band is unchanged.
 - Source: Gordon and Hall, "Construction of curvilinear co-ordinate systems and applications to mesh generation",
   Int. J. Numer. Meth. Eng. 7 (1973) 461-477 (transfinite interpolation, the bilinearly blended Coons map);
   Thompson, Soni and Weatherill (eds.), Handbook of Grid Generation, CRC 1999, ch. 3 (algebraic grids; a
