@@ -12,3 +12,5 @@ cells and quads on the axis become Wedge6 cells, in ADR-0058's layout. No triang
 
 Test: `cargo test -p rumi-mesh-axi`. `tests/capped_disc.rs` covers a flat disc's counts and its exact inscribed
 prism, and the triplet's three lenses against their closed forms within the chord bound.
+`tests/band.rs` holds R9's band on one lens against `mesh_parts` + `promote` (Tet10 displacement, Tet4
+temperature, ADR-0024): about a minute of CPU, the Tet10 runs most of it.
