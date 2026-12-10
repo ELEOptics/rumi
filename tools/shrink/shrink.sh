@@ -22,6 +22,8 @@ SHRINK_CPU_S="${SHRINK_CPU_S:-120}" \
 export RUMI_MESH_SCORE="$root/target/release/rumi-mesh-score" SHRINK_SIZE_MM="$2" SHRINK_KIND="$3" SHRINK_DETAIL="$4"
 export SHRINK_CPU_S="${SHRINK_CPU_S:-120}"
 # --timeout 0: shrinkray's own wall timeout off (its adaptive one killed a 288 s try under load 90 and so refused
-# the source); same-failure.sh's CPU budget bounds each try instead.
+# the source); same-failure.sh's CPU budget bounds each try instead. Run from <out.stp>'s directory, where shrinkray
+# leaves its .shrinkray/ work folder, not in the tree.
+cd "$(dirname "$5")"
 uvx --exclude-newer "$RESOLVED_BEFORE" --from "$SHRINKRAY" shrinkray --ui basic --input-type arg --timeout 0 \
-    --parallelism "${SHRINK_JOBS:-2}" "$here/same-failure.sh" "$5"
+    --parallelism "${SHRINK_JOBS:-2}" "$here/same-failure.sh" "$(basename "$5")"
