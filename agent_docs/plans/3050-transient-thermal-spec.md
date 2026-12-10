@@ -169,3 +169,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-09 CR #3102 (user, #3103): accept; fix item #3116 in M1, absorbing backlog #3101
 - 2026-12-09 headless: review M1 round 4, 0 blocking; carried CRs #3067, #3068, #3097 and #3102 resolved; backlog #3118 (check (2)'s "as check (1) does" wording) filed, not pulled in, because it edits the approved spec (Core, ADR-0012), as #3069 to #3077 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-09 headless: M1 ticked; its O1 oracle is `user` (the spec's approval on #3055), so the demo goes to the user (row: milestone acceptance within the plan).
+- 2026-12-09 #3119 (user): continue
+- 2026-12-09 course check M1 triggered (user, #3119): continue; M1 accepted as built (the demo's go)
