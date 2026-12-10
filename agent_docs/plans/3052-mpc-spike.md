@@ -1,6 +1,6 @@
 # Plan [#3052]: MPC spike
 
-Status: approved 2026-12-08
+Status: done 2026-12-10
 Branch: `plan/3052-mpc-spike` PR: the draft PR from this branch Depends on: none (plan [#2980], row AP, merged) Roadmap: `agent_docs/roadmap.md`, row AR
 Course check: M1 — M1 is the first time an eliminated multi-point constraint meets rumi's assembly and CalculiX, on the simplest tie. Switch signal: on the tied two-block bar the prototype differs from CalculiX's `*EQUATION` run on the same constraint rows by more than `XCHECK_U_REL` (displacement, relative L2) or `XCHECK_T` (temperature) in any of M1's runs, or misses the uniform-strain or linear-temperature closed form by more than 1e-9 relative with the solve's own relative residual below that miss, or the extra retained dof `g` misses the hand-solved two-spring-and-gap system, or the pinned `ccx` refuses `*EQUATION`
 
@@ -124,6 +124,8 @@ patched code.
 
 ## Decisions
 
+- Numbering: this plan's ADR is ADR-0075, `agent_docs/adr/0075-linear-mpcs-by-elimination.md` ([#3124]). Wherever the
+  body below says ADR-0060 or `0060-linear-mpcs-by-elimination.md`, read ADR-0075; on main, ADR-0060 is a different ADR.
 - ADR-0019 (eliminated components; its consequence "No multi-point constraints" is what the new ADR revisits),
   ADR-0016 (faer Cholesky, CalculiX oracle), ADR-0002 (manual and binary only), ADR-0007, ADR-0058, ADR-0059, ADR-0011.
 - Writes ADR-0060 `proposed`: linear MPCs by master-slave elimination (the row form above), extending ADR-0019; its
@@ -222,6 +224,11 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-10 headless: [#3122] `go` applied: M2 accepted as built and ADR-0060 accepted (Status, and the user's go in its Verdict); the kill row continues, R10's tet reference stays `*EQUATION`.
 - 2026-12-10 [#3123] (user): renumber
 - 2026-12-10 headless: [#3123] `renumber` applied: work item [#3124] in M2 renames this plan's ADR-0060 (accepted on [#3122]) to ADR-0075, the next free number after main's ADR-0074; Change log lines above keep the old number as history.
+- 2026-12-10 headless: review M2 round 4 (the [#3124] delta): 0 blocking, nothing pulled in. Its one backlog finding is filed as plain issue [#3125] and not pulled in, because it edits ADR-0075 (Core) (row: milestone acceptance within the plan).
+- 2026-12-10 headless: plan-end catch-up merged main. The one conflict was `zensical.toml`'s ADR nav, resolved by keeping main's lines and then this plan's ADR-0075 line. Review M2 round 5 on the resolution: 0 blocking, nothing pulled in. Its backlog finding (the plan body still says ADR-0060) is fixed here with the numbering note under Decisions; the history is left as written.
+- 2026-12-10 headless: `CLAUDE.md` commands re-verified at plan end. `scripts/setup.sh` parses; `scripts/check.sh` (full) is green and takes `--fast`/`--full`; `rumi tools` lists the tools; the `rumi-mcp-mesh`, `-thermal` and `-structural` binaries exist; the Gmsh and Onshape paths and `docs/agent-guide.md` exist.
+- 2026-12-10 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
+- 2026-12-10 headless: plan done; roadmap row AR marked done.
 
 [#540]: https://github.com/ELEOptics/rumi/issues/540
 [#542]: https://github.com/ELEOptics/rumi/issues/542
@@ -268,3 +275,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#3122]: https://github.com/ELEOptics/rumi/issues/3122
 [#3123]: https://github.com/ELEOptics/rumi/issues/3123
 [#3124]: https://github.com/ELEOptics/rumi/issues/3124
+[#3125]: https://github.com/ELEOptics/rumi/issues/3125
