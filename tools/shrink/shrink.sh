@@ -21,4 +21,7 @@ SHRINK_CPU_S="${SHRINK_CPU_S:-120}" \
     sh "$here/same-failure.sh" "$5" || { echo "$1 does not fail with $3 / $4 at $2 mm" >&2; exit 1; }
 export RUMI_MESH_SCORE="$root/target/release/rumi-mesh-score" SHRINK_SIZE_MM="$2" SHRINK_KIND="$3" SHRINK_DETAIL="$4"
 export SHRINK_CPU_S="${SHRINK_CPU_S:-120}"
-uvx --exclude-newer "$RESOLVED_BEFORE" --from "$SHRINKRAY" shrinkray --ui basic --input-type arg --parallelism "${SHRINK_JOBS:-2}" "$here/same-failure.sh" "$5"
+# --timeout 0: shrinkray's own wall timeout off (its adaptive one killed a 288 s try under load 90 and so refused
+# the source); same-failure.sh's CPU budget bounds each try instead.
+uvx --exclude-newer "$RESOLVED_BEFORE" --from "$SHRINKRAY" shrinkray --ui basic --input-type arg --timeout 0 \
+    --parallelism "${SHRINK_JOBS:-2}" "$here/same-failure.sh" "$5"
