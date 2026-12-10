@@ -1126,14 +1126,25 @@ fn el_stresses(text: &str) -> Vec<(usize, usize, [f64; 6])> {
 fn hex_bar_case(root: &Path) {
     let mesh = hex_bar(5.0);
     let n0 = mesh.nodes.len();
-    let layer = mesh.hexes.len() / 20;
-    println!(
-        "  {n0} nodes, {} C3D8, section = the top faces (S2) of the {layer} cells of z 45..50",
-        mesh.hexes.len()
-    );
-    let surface: String = ((9 * layer)..(10 * layer))
-        .map(|c| format!("{}, S2\n", c + 1))
+    // The section's cells: those whose top face (the max node z, grid values exact in binary) lies on z = Z_TIE.
+    let top = |h: &[usize; 8]| {
+        h.iter()
+            .map(|&n| mesh.nodes[n].z.value())
+            .fold(f64::MIN, f64::max)
+    };
+    let cells: Vec<usize> = (0..mesh.hexes.len())
+        .filter(|&c| top(&mesh.hexes[c]) == Z_TIE)
         .collect();
+    assert!(
+        !cells.is_empty(),
+        "no C3D8 cell has its top face on z = {Z_TIE}"
+    );
+    println!(
+        "  {n0} nodes, {} C3D8, section = the top faces (S2) of the {} cells whose top z is {Z_TIE}",
+        mesh.hexes.len(),
+        cells.len()
+    );
+    let surface: String = cells.iter().map(|c| format!("{}, S2\n", c + 1)).collect();
     let reference = n0 + 1;
     let model = inp::Model {
         t_ref: Temperature::new(T_REF_K),
