@@ -1,1 +1,0 @@
-../../agent_docs/adr/0060-linear-mpcs-by-elimination.md

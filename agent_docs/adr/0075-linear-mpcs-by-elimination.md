@@ -1,4 +1,4 @@
-# ADR-0060: Linear multi-point constraints by elimination
+# ADR-0075: Linear multi-point constraints by elimination
 
 Status: accepted 2026-12-10 (decided by the user at plan #3052's M2 demo, [#3122])
 Date: 2026-12-09

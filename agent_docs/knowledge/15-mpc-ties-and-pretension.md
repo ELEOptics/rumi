@@ -4,7 +4,7 @@ Last verified: 2026-12-09. Machine MacMini2, `BASE` `1860c35` (main after plan [
 prints `This is Version 2.23`). Source: the issue comments of plan [#3052]'s items, cited per table as `#<item>`; each
 number below is copied from that comment's table. Re-run any table with `agent_docs/plans/3052-mpc-spike/run.sh <name>`
 (`cards`, `tie`, `mpc`, `pretension`, `hextet`), which exports `BASE` into `$TMPDIR` and applies `mpc.patch` to the
-scratch copy. No file under `crates/` changed. ADR-0060 draws the Verdict from these records.
+scratch copy. No file under `crates/` changed. ADR-0075 draws the Verdict from these records.
 
 ## The question
 
