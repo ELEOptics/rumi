@@ -136,10 +136,10 @@ z = 100. The cantilever closed form q L⁴/(8EI) is 7.5e-3 mm.
 | -- | -- | -- | -- | -- | -- | -- |
 | structural u_x, mm, `C3D8` (judged) | 7.48534e-3 / 7.49866e-3 / 7.50668e-3 | 0.731 | 7.51885e-3 | 6.62010e-3 / 7.24930e-3 | 1.258e-3 | 2.695e-4, inside |
 | structural u_x, mm, `C3D8I` (beside) | same |  |  | 7.45283e-3 / 7.48478e-3 | 6.389e-5 | 3.407e-5, inside |
-| thermal T, K, `DC3D8`/`DC3D10` | 376.4346836 / 376.4346703 / 376.4346760 | NaN (not monotone at 1e-5 K) | NaN | 376.4343880 / 376.4345045 | 2.329e-4 | NaN, printed outside |
+| thermal T, K, `DC3D8`/`DC3D10` | 376.4346836 / 376.4346703 / 376.4346760 | NaN (steps 1.33e-5 K, −5.7e-6 K, below the 1e-4 K print step) | NaN | 376.4343880 / 376.4345045 | 2.329e-4 | NaN, printed outside |
 
 **The band is non-asymptotic.** The item's own stop fired: the all-Tet10 observed order is outside [1, 4] in both fields
-(0.731 structural; NaN thermal, whose three values differ by 1e-5 K and are not monotone). R9's halving band, defined
+(0.731 structural; NaN thermal: the all-Tet10 steps, 1.33e-5 K and −5.7e-6 K, are below `ccx`'s 1e-4 K print step (`agent_docs/oracles/calculix.md`), so that order is print noise and none is read). R9's halving band, defined
 through the Richardson value, is therefore meaningless, and the `inside` of the structural rows is not evidence. The
 user recorded the run as it stands ([#3099], applied in [#3060]'s second comment). The plain comparisons, from the same
 table:
@@ -148,7 +148,7 @@ table:
 | -- | -- |
 | `C3D8I` hex-tet (s = 2.5) vs the finest all-Tet10 value (s = 1.25) | 7.48478e-3 vs 7.50668e-3: 0.29% low (within 0.3%) |
 | `C3D8` hex-tet (s = 2.5) vs the finest all-Tet10 value | 7.24930e-3 vs 7.50668e-3: 3.43% low (locking) |
-| thermal hex-tet (s = 2.5) vs the finest all-Tet10 value | 376.4345045 vs 376.4346760 K: 1.7e-4 K, within 3e-4 K; the values differ by less than the `.dat`'s 1e-4 K print resolution (`agent_docs/oracles/calculix.md`), so no order can be read and the hex-tet value cannot be told apart from all-Tet10 within `XCHECK_T` |
+| thermal hex-tet (s = 2.5) vs the finest all-Tet10 value | 376.4345045 vs 376.4346760 K: 1.715e-4 K, within 3e-4 K: one to two print steps (1e-4 K, `agent_docs/oracles/calculix.md`), inside `XCHECK_T` (1e-3 K) |
 
 The `C3D8` miss reads as locking (a full-integration brick in bending), which `C3D8I` removes; the tie's own error is
 at most the 0.3% that `C3D8I` leaves. The order miss has a likely cause, not a tested one: the cantilever's clamped
