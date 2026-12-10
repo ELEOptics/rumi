@@ -528,13 +528,13 @@ fn size_of(model: &rumi_step::StepModel, per_diagonal: Ratio) -> Result<Length, 
 
 /// Scores one model in this process (the work of `rumi-mesh-score one`): reads it, meshes it with Gmsh first when
 /// `options.reference` (so a model the in-house mesher never finishes still has its reference), then in house, and
-/// judges each mesh. `scratch` holds Gmsh's runs. Before the in-house mesh starts, `provisional` gets the entry as it
+/// judges each mesh. `runs_root` holds Gmsh's runs. Before the in-house mesh starts, `provisional` gets the entry as it
 /// stands, over budget (the size and the reference known): a child prints it, so a model killed while meshing keeps
 /// them.
 pub fn score_here(
     model: &Model,
     options: &Options,
-    scratch: &Path,
+    runs_root: &Path,
     provisional: &mut dyn FnMut(&Entry),
 ) -> Entry {
     let name = model.name();
@@ -662,7 +662,7 @@ pub fn score_here(
             };
             let reference = options.reference.then(|| {
                 let start = Instant::now();
-                let (outcome, quality) = match rumi_mesh_gmsh::mesh_step(path, size, scratch) {
+                let (outcome, quality) = match rumi_mesh_gmsh::mesh_step(path, size, runs_root) {
                     Ok((_, mesh)) => {
                         let (o, q) = judge(&mesh);
                         (o, Some(q))
@@ -711,8 +711,8 @@ pub fn score_here(
     }
 }
 
-/// The arguments of `rumi-mesh-score one` for a model.
-fn child_args(model: &Model, options: &Options) -> Vec<String> {
+/// The arguments of `rumi-mesh-score one` for a model: with a reference, `runs_root` last, where Gmsh's runs go.
+fn child_args(model: &Model, options: &Options, runs_root: &Path) -> Vec<String> {
     let mut args = vec!["one".to_string()];
     match (model, options.size) {
         (Model::Step(path), None) => {
@@ -741,6 +741,9 @@ fn child_args(model: &Model, options: &Options) -> Vec<String> {
         }
         .into(),
     );
+    if options.reference {
+        args.push(runs_root.display().to_string());
+    }
     args
 }
 
@@ -784,13 +787,13 @@ pub fn parse_child(args: &[String]) -> Option<(Model, Options)> {
 }
 
 /// One model in a child process of `exe` (this crate's binary) under `options.cpu` of CPU time and
-/// [`Options::wall`] of wall time.
-fn score_child(model: &Model, options: &Options, exe: &Path) -> Entry {
+/// [`Options::wall`] of wall time; Gmsh's reference runs go under `runs_root`.
+fn score_child(model: &Model, options: &Options, exe: &Path, runs_root: &Path) -> Entry {
     let name = model.name();
     let start = Instant::now();
     if matches!(model, Model::Dump(_)) && options.size.is_none() {
         // The child's own refusal, without a child: its arguments could not carry the missing size.
-        return score_here(model, options, Path::new(""), &mut |_| {});
+        return score_here(model, options, runs_root, &mut |_| {});
     }
     // The child's last JSON line: its provisional entry when it was killed while meshing.
     let last_json = |stdout: &str| {
@@ -819,7 +822,7 @@ fn score_child(model: &Model, options: &Options, exe: &Path) -> Entry {
         .arg("ulimit -t \"$0\" && exec \"$@\"")
         .arg(&cpu)
         .arg(exe)
-        .args(child_args(model, options))
+        .args(child_args(model, options, runs_root))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -904,8 +907,8 @@ fn score_child(model: &Model, options: &Options, exe: &Path) -> Entry {
 }
 
 /// Scores `models`, each in a child process of `exe` (this crate's binary), `options.jobs` at a time; the entries in
-/// `models`' order.
-pub fn score(models: &[Model], options: &Options, exe: &Path) -> Vec<Entry> {
+/// `models`' order. With `options.reference`, Gmsh's runs (provenance, ADR-0010) are kept under `runs_root`.
+pub fn score(models: &[Model], options: &Options, exe: &Path, runs_root: &Path) -> Vec<Entry> {
     let next = AtomicUsize::new(0);
     let done: Mutex<Vec<Option<Entry>>> = Mutex::new(vec![None; models.len()]);
     std::thread::scope(|s| {
@@ -914,7 +917,7 @@ pub fn score(models: &[Model], options: &Options, exe: &Path) -> Vec<Entry> {
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(model) = models.get(i) else { break };
-                    let entry = score_child(model, options, exe);
+                    let entry = score_child(model, options, exe, runs_root);
                     if let Ok(mut d) = done.lock() {
                         d[i] = Some(entry);
                     }

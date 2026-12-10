@@ -28,6 +28,8 @@ fn a_model_past_its_budget_is_over_budget() {
         &models,
         &options,
         env!("CARGO_BIN_EXE_rumi-mesh-score").as_ref(),
+        // No reference: nothing is written under it.
+        &PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("rumi-mesh-score-budget"),
     );
     let outcomes: Vec<(&str, &Outcome)> = entries
         .iter()

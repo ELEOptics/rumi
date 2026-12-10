@@ -37,13 +37,16 @@ fn the_committed_tier_has_not_regressed() {
         jobs: 3,
         ..base.options()
     };
+    // Gmsh's reference runs and the board's run, under cargo's target tmp dir; a fixed name, emptied first.
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("rumi-mesh-score-committed");
+    let _ = std::fs::remove_dir_all(&runs);
     let entries = score(
         &models,
         &options,
         env!("CARGO_BIN_EXE_rumi-mesh-score").as_ref(),
+        &runs,
     );
 
-    let runs = std::env::temp_dir().join(format!("rumi-mesh-score-{}", std::process::id()));
     let run = write_board(&entries, &options, &runs).expect("the board's run");
     let back = read_board(&run.dir).expect("the board");
     assert_eq!(back, entries, "the board reads back");

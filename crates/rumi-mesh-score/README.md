@@ -19,7 +19,8 @@ no more, a panic is an outcome, and the outcome does not depend on the machine's
   then the first word of its detail when that word ends in a colon; never its numbers.
 - `Entry`: one model's outcome, size, time, `Quality` (nodes, tets, min dihedral, max aspect = 1 / the smallest
   normalised radius ratio) and, with `reference`, Gmsh's mesh at the same size (`Reference`).
-- `score(models, options, exe)`: each model in a child of `exe` (this crate's binary), `jobs` at a time.
+- `score(models, options, exe, runs_root)`: each model in a child of `exe` (this crate's binary), `jobs` at a time;
+  with `reference`, Gmsh's runs are kept under `runs_root` (nothing goes in the system temp dir).
   `score_here` is one model in this process (the child's work). `write_board` / `read_board`: the run.
 - `Baseline` (`{"per_diagonal", "cpu_s", "models": {name: kind}}`) and `regressions`: a model regresses when its
   outcome is later in R11's order than its baseline's, or it has no entry. A refusal of another kind, or any
@@ -36,7 +37,8 @@ rumi-mesh-score dump <file.step> <size_mm> <prefix>
 
 `score` prints a line per model and the run's directory; exits 1 when a model regressed against `--baseline`.
 `dump` writes each solid's surface at that size (`rumi_mesh_inhouse::solid_surfaces`) as `<prefix>-<k>.txt`.
-`one` is the child's command (`step`, `step-at`, `tube`, `dump-at`); `tools/shrink/` runs it.
+`one` is the child's command (`step`, `step-at`, `tube`, `dump-at`), ending `alone` or `reference <runs dir>`;
+`tools/shrink/` runs it alone.
 
 ## Test
 

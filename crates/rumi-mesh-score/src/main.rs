@@ -3,16 +3,16 @@
 //! ```text
 //! rumi-mesh-score score --runs <dir> [--baseline <file>] [--per-diagonal <r>] [--cpu-s <s>] [--jobs <n>]
 //!                       [--reference] [--tube <length_mm>]... <model.step>...
-//! rumi-mesh-score one step <file> <per_diagonal> reference|alone
-//! rumi-mesh-score one tube <length_mm> <per_diagonal> reference|alone
-//! rumi-mesh-score one step-at <file> <size_mm> reference|alone
+//! rumi-mesh-score one step <file> <per_diagonal> alone|reference <runs dir>
+//! rumi-mesh-score one tube <length_mm> <per_diagonal> alone|reference <runs dir>
+//! rumi-mesh-score one step-at <file> <size_mm> alone|reference <runs dir>
 //! rumi-mesh-score one dump-at <file.txt> <size_mm> alone
 //! rumi-mesh-score dump <file.step> <size_mm> <prefix>
 //! ```
 //!
-//! `score` scores each model in a child `one` process, writes the scoreboard in a run under `--runs`, prints one line
-//! per model and the run's directory, and exits 1 when a model regressed against `--baseline` (whose size and budget
-//! it then uses unless given). `one` prints the entry as it stands before the in-house mesh starts (provisionally over
+//! `score` scores each model in a child `one` process (keeping Gmsh's reference runs under `--runs`), writes the
+//! scoreboard in a run under `--runs`, prints one line per model and the run's directory, and exits 1 when a model
+//! regressed against `--baseline` (whose size and budget it then uses unless given). `one` prints the entry as it stands before the in-house mesh starts (provisionally over
 //! budget), then the entry, each a JSON line; `step-at` meshes at a fixed size (a repro at its source's size), `dump-at` a
 //! surface dump alone. `dump` writes the surface each solid is volume-meshed from at that size
 //! (`rumi_mesh_inhouse::solid_surfaces`) as `<prefix>-<k>.txt`, solid `k` from 0, in `fixtures/repro/`'s dump format.
@@ -30,7 +30,7 @@ use rumi_validate::BrepChecks;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: rumi-mesh-score score --runs <dir> [--baseline <file>] [--per-diagonal <r>] [--cpu-s <s>] [--jobs <n>] [--reference] [--tube <length_mm>]... <model.step>...\n       rumi-mesh-score dump <file.step> <size_mm> <prefix>"
+        "usage: rumi-mesh-score score --runs <dir> [--baseline <file>] [--per-diagonal <r>] [--cpu-s <s>] [--jobs <n>] [--reference] [--tube <length_mm>]... <model.step>...\n       rumi-mesh-score one <step|tube|step-at|dump-at> <what> <n> alone|reference <runs dir>\n       rumi-mesh-score dump <file.step> <size_mm> <prefix>"
     );
     ExitCode::from(2)
 }
@@ -39,15 +39,22 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("one") => {
-            let Some((model, options)) = parse_child(&args[1..]) else {
+            // With a reference, the runs root where Gmsh's runs go comes last.
+            let (child, runs) = match &args[1..] {
+                [child @ .., runs] if child.len() == 4 => (child, Some(PathBuf::from(runs))),
+                child => (child, None),
+            };
+            let Some((model, options)) = parse_child(child) else {
                 return usage();
             };
-            let scratch =
-                std::env::temp_dir().join(format!("rumi-mesh-score-one-{}", std::process::id()));
-            let entry = score_here(&model, &options, &scratch, &mut |e| {
+            let runs = match (options.reference, runs) {
+                (true, Some(r)) => r,
+                (false, None) => PathBuf::new(),
+                _ => return usage(),
+            };
+            let entry = score_here(&model, &options, &runs, &mut |e| {
                 println!("{}", e.to_json())
             });
-            let _ = std::fs::remove_dir_all(&scratch);
             println!("{}", entry.to_json());
             ExitCode::SUCCESS
         }
@@ -117,7 +124,7 @@ fn run_score(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let entries = score(&models, &options, &exe);
+    let entries = score(&models, &options, &exe, &runs);
     for e in &entries {
         println!("{}", e.line());
     }
