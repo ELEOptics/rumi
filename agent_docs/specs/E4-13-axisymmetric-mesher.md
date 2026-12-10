@@ -2,7 +2,8 @@
 
 - Status: approved by the user 2026-12-09, "Approve E4-13" (to the director, relayed on PR #3115; drafted the
   same day on row AW, `engines/lane-2`).
-- Amended 2026-12-09 (test plan, the area bound; raised on PR #3115 for the user): a curved face's area is held to
+- Amended 2026-12-09 (test plan, the area bound), approved by the user 2026-12-09, "Approve it" (to the director,
+  relayed on PR #3115): a curved face's area is held to
   `2 s (P + A / rho)`, not `s P`, since a facet tilted on a curved surface also loses up to `s / rho` of its area
   (rumi-mesh-inhouse's `AREA_CHORD_FACTOR` bound).
 - Source: Gordon and Hall, "Construction of curvilinear co-ordinate systems and applications to mesh generation",
