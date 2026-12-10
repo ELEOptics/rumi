@@ -3,7 +3,8 @@
 //! oracle: metamorphic R9's band (roadmap R9): on each face the hex run at `h / 2` differs from the Tet10 value
 //! extrapolated from `h` and `h / 2` (Richardson, order 2) by at most twice the hex run's own change under the
 //! halving. The Tet10 runs are `rumi_mesh_inhouse::mesh_parts` then `promote` on the same `CappedDisc`; both are
-//! solved with `rumi_fem` (`run_static` refuses hexes until row AX).
+//! solved with `rumi_fem` (`run_static` refuses hexes until row AX). `solve_conduction` solves a Tet10 mesh as Tet4
+//! on its corners (ADR-0024), so the thermal reference is in effect Tet4; the elastic one is Tet10.
 
 mod tolerances;
 

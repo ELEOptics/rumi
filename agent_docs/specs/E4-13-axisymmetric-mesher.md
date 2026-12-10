@@ -112,9 +112,10 @@ tags as the parts' (spec E4-18), never renumbered. No new convention.
   surface to `COINCIDENT`; the tags are the part's, and `faces()` is `mesh_parts`' set for the same part.
 - Metamorphic (R9's band, oracle `metamorphic`): one triplet lens, the rim held at 310 K and a uniform heat source,
   every other face insulated, solved with `rumi_fem::solve_conduction` on the hex mesh at `h` and `h / 2` and on
-  `mesh_parts`' Tet10 at the same two sizes; the mean temperature on each cap tag differs from the Tet10 value
+  `mesh_parts`' Tet10 at the same two sizes, which `solve_conduction` solves as Tet4 on its corners (ADR-0024: a
+  thermal run on a Tet10 mesh has Tet4's accuracy), so the thermal reference is in effect Tet4; the mean temperature on each cap tag differs from the Tet10 value
   extrapolated (Richardson, order 2) by at most twice the hex run's own change under the halving. The same with
-  `rumi_fem::solve_elastic` from that field, the rim held in `z` and two nodes of the seat's outer circle held
+  `rumi_fem::solve_elastic` (quadratic on the Tet10 mesh) from that field, the rim held in `z` and two nodes of the seat's outer circle held
   statically determinately in `x`/`y`, on each cap's mean `u_z`. Every junction of a held face and a free one is at
   90 degrees or less, so the fields are smooth enough for order 2. (`run_static` refuses hexes until row AX: this
   test calls `rumi-fem`, not the run.)
