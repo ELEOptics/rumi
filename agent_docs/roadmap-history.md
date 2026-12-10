@@ -87,6 +87,7 @@
 
 ## Change log
 
+- 2026-12-08 (`/orchestrate` headless on MacMini2): Hex8 and Wedge6 elements done (plan #2980, PR #3002). `VolumeMesh` carries Hex8 and Wedge6 cells beside the tets (ADR-0058); conduction and thermo-elasticity are patch-exact with R2's MMS orders; rumi matches CalculiX `C3D8`/`C3D6`; full-integration Hex8 locks as predicted (tip 0.8906 of Euler–Bernoulli), and `Hex8::Incompatible` (opt-in, ADR-0059) reaches 1.0015. `Full` stays the default; Wedge6 locking is measured, not fixed.
 - 2026-12-07: review (roadmap-reviewer, claude-opus-5-5)
   - 1: accepted in part: matching a STEP's faces leaves `own-meshers` for a row of its own, `step-faces`; R17 stays one outcome and keeps its OCCT oracle
   - 2: rejected: a source, a validity range and an uncertainty on each value is the user's interview answer, and Phos's R43 reads the uncertainty; R14 gains a `property` that every record names them
