@@ -33,7 +33,7 @@ commit cites its issue, an issue its plan milestone or CR, a plan item its outco
 | Work item | GitHub issue, label `work-item`, template `work-item.md`, GitHub milestone `P<n> M<k>: <title>` |
 | Change request | GitHub issue, label `cr`, template `cr.md` |
 | ADR | `agent_docs/adr/NNNN-slug.md`, from `0000-template.md` |
-| Gate | `scripts/check.sh`: the full gate. `scripts/push.sh`: the one way to push, it runs the full gate and pushes only when it is green. It also scans the outgoing commits with gitleaks (a merge's resolution included) and refuses on a finding; without gitleaks it refuses any repo `gh` doesn't call PRIVATE. `scripts/check.sh --fast`: only what the uncommitted change affects. `check.sh` (both forms) is repo-specific; `push.sh` is the same everywhere. CI workflows are off (`workflow_dispatch`) until you turn them on. CI is read where it ran (`<running copy>/director/issue-context.sh pr <n> --jq .statusCheckRollup`, `gh run view`), never started: a headless run does not rerun or dispatch a workflow |
+| Gate | `scripts/check.sh`: the full gate. `scripts/push.sh`: the one way to push, it runs the full gate and pushes only when it is green. It also scans the outgoing commits with gitleaks (a merge's resolution included) and refuses on a finding; without gitleaks it refuses any repo `gh` doesn't call PRIVATE. `scripts/check.sh --fast`: what the change affects, the uncommitted change and the commits not yet pushed: the code they touch, the code that depends on it, and the repo's cheap whole-repo checks; a change to a root manifest or a gate script runs everything (each repo's `check.sh` header says what its `--fast` runs; a `--fast` that reads only the uncommitted change is widened, test-first: every defect the full gate caught in 57 runs was a fast test that form skipped, 2026-12-09). `check.sh` (both forms) is repo-specific; `push.sh` is the same everywhere. CI workflows are off (`workflow_dispatch`) until you turn them on. CI is read where it ran (`<running copy>/director/issue-context.sh pr <n> --jq .statusCheckRollup`, `gh run view`), never started: a headless run does not rerun or dispatch a workflow |
 | Issue and PR reader | `<running copy>/director/issue-context.sh` (`issue <n>`, `issues`, `pr <n>`, `prs`): the one way the agents read issues and PRs, on every repo. Skills and workers never read an issue or PR any other way. On a public repo it is also the only reader a headless run is allowed (see Headless runs, Public repos) |
 | Agent entry | `CLAUDE.md`: commands, invariants, core paths |
 
@@ -98,6 +98,11 @@ Resume at any time with `/orchestrate`. State lives in the plan file and the iss
   Mac, with nothing to merge inside a plan. The planner says which plans are independent.
 - **Fast gate per item, full gate per wave.** Workers and the orchestrator's per-item check run
   `check.sh --fast`. The orchestrator pushes after each wave with `scripts/push.sh`, which runs the full `check.sh` first.
+- **Row-end gates, where the roadmap says so.** A roadmap may put its rows on row-end gates (the user, 2026-12-09):
+  each push passes `check.sh --fast` instead of the full gate, the full `check.sh` runs at each row's end (on
+  another Mac when that is faster), and a PR is never marked ready before its head passed a full gate. A newer
+  full gate on a branch supersedes the older ones still queued or running there. Without that line, the wave rule
+  above holds.
 - **Waves.** A wave is the items of a milestone not yet `done` whose `After` items are all `done`. By default a wave
   runs one item at a time in the main tree. Items run in parallel, each in an isolated worktree, only
   when `CLAUDE.md` says `Parallel waves: max <N>` (N ≤ 3) and the items' files and tests are pairwise
@@ -259,7 +264,7 @@ flowchart TD
 
 1. Write the failing test first and run it. Its failure goes into the issue comment.
 2. Write the minimum code that passes.
-3. Run `scripts/check.sh --fast`. Green or not done. The full gate runs at the end of the wave.
+3. Run `scripts/check.sh --fast`. Green or not done. The full gate runs at the end of the wave (at the row's end under row-end gates, Speed).
 
 - Acceptance tests: the first item of each milestone writes them skipped, citing the issue
   (`#[ignore = "#14"]`, `it.skip`). The last item unskips them. A milestone with a skipped acceptance test is not done.
@@ -391,7 +396,7 @@ Agents never apply `wontfix`: only the user does, and closes that issue at the s
 ## Done
 
 - Work item: its test was red, then green. `check.sh --fast` is green. Only its files changed. The docs that describe what it changed are true; a stale one outside its Files is reported. Committed, labelled `done`, the red and green output on the issue, and listed in the PR body.
-- Wave: its items committed, full `check.sh` green, pushed.
+- Wave: its items committed, full `check.sh` green, pushed (under row-end gates, Speed: `--fast` green, pushed; the row's end adds a full `check.sh` green on the PR's head before it is ready).
 - Milestone: all its items `done`, acceptance tests unskipped and green, full `check.sh` green on the pushed head (run by the orchestrator), `Review M<k>: 0 blocking` on the PR, demoed.
 - Plan: every milestone done, full `check.sh` green on the pushed head, docs updated where behaviour changed, `CLAUDE.md` commands re-verified
   and logged in the plan's Change log, Status: done, `Closes #<n>` in the PR body for the plan issue, every work item and every accepted CR, PR ready (or merged by `director/merge.sh`).
