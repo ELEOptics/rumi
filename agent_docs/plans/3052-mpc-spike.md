@@ -173,6 +173,7 @@ the escalation. Proves: O3, O4, O5
 | [#3112] | `ar_probe.rs`'s and `pretension.cmd`'s headers name the `C3D8` bar row (review M2 round 2 finding 3) | one clause in each header because the README already says it; considered leaving the README as the only place, which a reader of the probe does not see | `<folder>/ar_probe.rs` (header), `<folder>/pretension.cmd` (header) | `scripts/check.sh --fast` green | [#3108] |
 | [#3113] | `hex_bar_case` derives its section cells from `hex_bar`'s layout (review M2 round 2 finding 4) | derived from the layout because `size` is a parameter; considered dropping the parameter, which hides the same assumption | `<folder>/ar_probe.rs` | red: `hex_bar(2.5)` puts the section at the wrong z silently; green: `run.sh pretension` prints the same `C3D8` row | [#3112] |
 | [#3117] | O4's print-resolution sentence on the all-Tet10 steps (CR [#3104], still open after its fix, review M2 round 2; [#3114] `accept`): note 15's thermal row and non-asymptotic paragraph and ADR-0060's band row say the NaN thermal order is below the `.dat`'s 1e-4 K print step; the thermal plain comparison (note and ADR) says 1.7e-4 K is one to two print steps, inside `XCHECK_T` | a reword because the sentence holds for the all-Tet10 steps (1.33e-5 K, −5.7e-6 K) and not for the 1.7e-4 K gap; considered dropping the sentence, which leaves the NaN order unexplained | `agent_docs/adr/0060-linear-mpcs-by-elimination.md`, `agent_docs/knowledge/15-mpc-ties-and-pretension.md` | full `scripts/check.sh` green; `grep 'differ by less than'` finds nothing | [#3111] |
+| [#3124] | This plan's ADR-0060 renumbered to ADR-0075 ([#3123] `renumber`: main took ADR-0060 and runs to ADR-0074): the file and its H1, the `dev_docs/adr/` symlink, note 15, the knowledge README row and `zensical.toml`'s nav line; no content change | a rename because the number is all that clashes, so the catch-up merge then keeps both sides' `zensical.toml` entries; considered two ADR-0060 files, which makes every later citation ambiguous | `agent_docs/adr/0060-linear-mpcs-by-elimination.md` → `agent_docs/adr/0075-linear-mpcs-by-elimination.md`, `dev_docs/adr/` (symlink), `agent_docs/knowledge/15-mpc-ties-and-pretension.md`, `agent_docs/knowledge/README.md`, `zensical.toml` | full `scripts/check.sh` green; `git grep 'ADR-0060'` outside `agent_docs/plans/` finds nothing | [#3117] |
 
 ## Risks and spikes
 
@@ -219,6 +220,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-10 headless: review M2 round 3: 0 blocking, nothing pulled in, carried CRs [#3094], [#3096], [#3104], [#3105], [#3109], [#3110] resolved; M2 ticked.
 - 2026-12-10 [#3122] (user): go
 - 2026-12-10 headless: [#3122] `go` applied: M2 accepted as built and ADR-0060 accepted (Status, and the user's go in its Verdict); the kill row continues, R10's tet reference stays `*EQUATION`.
+- 2026-12-10 [#3123] (user): renumber
+- 2026-12-10 headless: [#3123] `renumber` applied: work item [#3124] in M2 renames this plan's ADR-0060 (accepted on [#3122]) to ADR-0075, the next free number after main's ADR-0074; Change log lines above keep the old number as history.
 
 [#540]: https://github.com/ELEOptics/rumi/issues/540
 [#542]: https://github.com/ELEOptics/rumi/issues/542
@@ -263,3 +266,5 @@ One bullet per entry (bare lines render as one paragraph).
 [#3114]: https://github.com/ELEOptics/rumi/issues/3114
 [#3117]: https://github.com/ELEOptics/rumi/issues/3117
 [#3122]: https://github.com/ELEOptics/rumi/issues/3122
+[#3123]: https://github.com/ELEOptics/rumi/issues/3123
+[#3124]: https://github.com/ELEOptics/rumi/issues/3124
