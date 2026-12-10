@@ -3,15 +3,16 @@
 //! temperature, the `NALL` set, and the fixed temperatures and displacement constraints rumi applied.
 //! SI units: coordinates in m (rumi's mm / 1000), ids from 1. Cards and node order are the CalculiX 2.23
 //! manual's: a `C3D10` lists its four corners, then the mid-edge nodes of edges 1-2, 2-3, 3-1, 1-4, 2-4, 3-4,
-//! which is the order of `VolumeMesh::tet_mids` (VTK_QUADRATIC_TETRA, ADR-0024).
+//! which is the order of `VolumeMesh::tet_mids` (VTK_QUADRATIC_TETRA, ADR-0024). Hexes and wedges are `C3D8`
+//! and `C3D6` in their VTK order unchanged (probes, `calculix.md`), numbered after the tets (ADR-0058).
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use rumi_core::{BodyForce, Conductivity, Length, Temperature};
+use rumi_core::{BodyForce, Conductivity, Density, Length, Temperature};
 use rumi_mesh::VolumeMesh;
-use rumi_structural::{Axis, ElasticMaterial};
-use rumi_thermal::Convection;
+use rumi_structural::{Axis, ElasticMaterial, Expansion, GeneralMaterial, MaterialFrame};
+use rumi_thermal::{ConductivityTensor, Convection};
 
 use crate::Error;
 
@@ -29,6 +30,17 @@ pub struct Model {
     pub fixed: BTreeMap<usize, Temperature>,
     /// Eliminated displacement components `(node, axis, u)` (`rumi_structural::constraints`).
     pub constraints: Vec<(usize, Axis, Length)>,
+    /// General elastic material by region name (ADR-0065): `*ELASTIC, TYPE=ORTHO` (`TYPE=ANISO` when the
+    /// stiffness is not orthotropic in its frame), `*EXPANSION, TYPE=ORTHO` and `*ORIENTATION`. A region
+    /// is in `materials` or here, not both.
+    pub general: BTreeMap<String, GeneralMaterial>,
+    /// Conductivity tensor by region name (ADR-0065): `*CONDUCTIVITY, TYPE=ORTHO` and `*ORIENTATION`. A
+    /// region is in `k` or here, not both.
+    pub tensors: BTreeMap<String, ConductivityTensor>,
+    /// Density by region name (`*DENSITY`), for a frequency step (roadmap row `modal`, ADR-0066). Empty, every
+    /// region's `*DENSITY` is 1, as a static deck's body force needs (`agent_docs/oracles/calculix.md`,
+    /// Constraints); given, every region needs one.
+    pub density: BTreeMap<String, Density>,
 }
 
 fn bad(detail: String) -> Error {
@@ -42,15 +54,212 @@ const FIELD_WIDTH: usize = 20;
 /// A float as the `.inp` carries it: shortest exact `e` form, or when that is wider than ccx's
 /// [`FIELD_WIDTH`] the most significant digits that fit (at least 13, round-off for the oracle).
 fn num(x: f64) -> String {
+    num_within(x, FIELD_WIDTH)
+}
+
+/// `x` in the shortest exact `e` form, or when that is wider than `width` the most significant digits that fit.
+fn num_within(x: f64, width: usize) -> String {
     let s = format!("{x:e}");
-    if s.len() <= FIELD_WIDTH {
+    if s.len() <= width {
         return s;
     }
     (0..17)
         .rev()
         .map(|p| format!("{x:.p$e}"))
-        .find(|s| s.len() <= FIELD_WIDTH)
+        .find(|s| s.len() <= width)
         .expect("a one-digit mantissa and exponent fit")
+}
+
+/// The widest field of a data line holding eight values: the manual (2.23, section 7, input deck format)
+/// caps a line at 132 columns, and eight fields of 15 with seven commas are 127.
+const FIELD_WIDTH_OF_EIGHT: usize = 15;
+
+/// [`num`] for a line of eight values: the shortest exact `e` form, or when that is wider than
+/// [`FIELD_WIDTH_OF_EIGHT`] the most significant digits that fit (at least 9: `-1.23456789e-10`, far
+/// below the `.dat` print resolution the cross-check reads).
+fn num8(x: f64) -> String {
+    num_within(x, FIELD_WIDTH_OF_EIGHT)
+}
+
+/// The Voigt index of the tensor index pair `(i, j)`, 1-based as the manual writes `D1123`: rumi's order
+/// is xx, yy, zz, xy, yz, zx.
+fn voigt(i: usize, j: usize) -> usize {
+    match (i.min(j), i.max(j)) {
+        (1, 1) => 0,
+        (2, 2) => 1,
+        (3, 3) => 2,
+        (1, 2) => 3,
+        (2, 3) => 4,
+        (1, 3) => 5,
+        _ => unreachable!("tensor indices are 1, 2, 3"),
+    }
+}
+
+/// `D1111, D1122, D2222, D1133, D2233, D3333, D1212, D1313`, then `D2323`: the manual's `TYPE=ORTHO`
+/// pair of lines (2.23, `*ELASTIC`).
+const ORTHO: [[usize; 4]; 9] = [
+    [1, 1, 1, 1],
+    [1, 1, 2, 2],
+    [2, 2, 2, 2],
+    [1, 1, 3, 3],
+    [2, 2, 3, 3],
+    [3, 3, 3, 3],
+    [1, 2, 1, 2],
+    [1, 3, 1, 3],
+    [2, 3, 2, 3],
+];
+
+/// The manual's `TYPE=ANISO` set of three lines (2.23, `*ELASTIC`): eight, eight and five constants.
+const ANISO: [[usize; 4]; 21] = [
+    [1, 1, 1, 1],
+    [1, 1, 2, 2],
+    [2, 2, 2, 2],
+    [1, 1, 3, 3],
+    [2, 2, 3, 3],
+    [3, 3, 3, 3],
+    [1, 1, 1, 2],
+    [2, 2, 1, 2],
+    [3, 3, 1, 2],
+    [1, 2, 1, 2],
+    [1, 1, 1, 3],
+    [2, 2, 1, 3],
+    [3, 3, 1, 3],
+    [1, 2, 1, 3],
+    [1, 3, 1, 3],
+    [1, 1, 2, 3],
+    [2, 2, 2, 3],
+    [3, 3, 2, 3],
+    [1, 2, 2, 3],
+    [1, 3, 2, 3],
+    [2, 3, 2, 3],
+];
+
+/// The `*ELASTIC` and `*EXPANSION` cards of a general material, in its material frame (the section's
+/// `*ORIENTATION` carries the frame).
+///
+/// The constants, derived from the manual's definition (2.23, `*ELASTIC`, equation 892), not from
+/// memory: `S_IJ = D_IJKL E_KL` summed over all nine `K, L`. With `D_IJKL = D_IJLK` and the engineering
+/// shear `γ_KL = E_KL + E_LK`, that is `S_IJ = Σ_K D_IJKK E_KK + Σ_{K<L} D_IJKL γ_KL`, so rumi's
+/// stiffness `C` (`σ = C ε`, engineering shear, order xx, yy, zz, xy, yz, zx) is
+/// `C[voigt(I, J)][voigt(K, L)] = D_IJKL` with no factor of two anywhere. In particular
+/// `D1212 = C[3][3] = G₁₂`, `D2323 = C[4][4] = G₂₃`, `D1313 = C[5][5] = G₃₁`, as the manual's isotropic
+/// case says (`D1212 = D1313 = D2323 = µ`). `TYPE=ORTHO` lists nine of them and takes the other twelve
+/// as zero, so it is written only when they are exactly zero; otherwise all 21 go out as `TYPE=ANISO`.
+/// `tests/anisotropic.rs` checks the order, the shear convention and the frame on one element by hand.
+///
+/// `*EXPANSION` holds total coefficients about `ZERO` (the manual's equation 894:
+/// `ε = α(T)(T − T_ref) − α(T₀)(T₀ − T_ref)`), so a constant coefficient with `ZERO` and the initial
+/// temperature both at `t_ref` is rumi's `α (T − t_ref)`. A table of instantaneous coefficients
+/// (ADR-0065) is not that: its strain, the area under the table, is not a total coefficient linear
+/// between the same points, so it is refused, as is an expansion with shear terms in its frame (the
+/// manual does not say whether `TYPE=ANISO`'s `α12` is the tensor or the engineering shear term).
+fn general_cards(
+    out: &mut String,
+    name: &str,
+    m: &GeneralMaterial,
+    t_ref: Temperature,
+) -> Result<(), Error> {
+    m.check()
+        .map_err(|e| bad(format!("general material of region {name}: {e}")))?;
+    // The symmetric part, as the solver uses it.
+    let c = |[i, j, k, l]: [usize; 4]| {
+        let (a, b) = (voigt(i, j), voigt(k, l));
+        0.5 * (m.stiffness[a][b].value() + m.stiffness[b][a].value())
+    };
+    let orthotropic = ANISO
+        .iter()
+        .filter(|d| !ORTHO.contains(d))
+        .all(|&d| c(d) == 0.0);
+    let (kind, constants): (&str, &[[usize; 4]]) = if orthotropic {
+        ("ORTHO", &ORTHO)
+    } else {
+        ("ANISO", &ANISO)
+    };
+    writeln!(out, "*ELASTIC, TYPE={kind}").unwrap();
+    let lines: Vec<String> = constants
+        .chunks(8)
+        .map(|line| {
+            line.iter()
+                .map(|&d| num8(c(d)))
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+        .collect();
+    // A line that is not the last of its set ends in a comma, as the manual's example does.
+    writeln!(out, "{}", lines.join(",\n")).unwrap();
+    let a = match &m.expansion {
+        Expansion::Constant(a) => a,
+        Expansion::Curve(_) => {
+            return Err(bad(format!(
+                "region {name} has an expansion table: CalculiX's *EXPANSION holds total coefficients, \
+                 not the instantaneous ones of the table, so it is not written"
+            )));
+        }
+    };
+    for (i, j) in [(0, 1), (1, 2), (0, 2)] {
+        if a[i][j].value() != 0.0 || a[j][i].value() != 0.0 {
+            return Err(bad(format!(
+                "region {name} has an expansion with shear terms in its material frame: turn the frame \
+                 to the expansion's principal axes"
+            )));
+        }
+    }
+    writeln!(
+        out,
+        "*EXPANSION, TYPE=ORTHO, ZERO={}\n{}, {}, {}",
+        num(t_ref.value()),
+        num(a[0][0].value()),
+        num(a[1][1].value()),
+        num(a[2][2].value())
+    )
+    .unwrap();
+    Ok(())
+}
+
+/// The `*CONDUCTIVITY, TYPE=ORTHO` card of a conductivity tensor, in its material frame: `κ11, κ22, κ33`
+/// (manual 2.23, `*CONDUCTIVITY`). A tensor with off-diagonal terms in its frame is refused: give it in
+/// its principal axes.
+fn tensor_cards(out: &mut String, name: &str, t: &ConductivityTensor) -> Result<(), Error> {
+    t.check()
+        .map_err(|e| bad(format!("conductivity tensor of region {name}: {e}")))?;
+    for (i, j) in [(0, 1), (1, 2), (0, 2)] {
+        if t.k[i][j].value() != 0.0 || t.k[j][i].value() != 0.0 {
+            return Err(bad(format!(
+                "region {name} has a conductivity tensor with off-diagonal terms in its material frame: \
+                 turn the frame to the tensor's principal axes"
+            )));
+        }
+    }
+    writeln!(
+        out,
+        "*CONDUCTIVITY, TYPE=ORTHO\n{}, {}, {}",
+        num(t.k[0][0].value()),
+        num(t.k[1][1].value()),
+        num(t.k[2][2].value())
+    )
+    .unwrap();
+    Ok(())
+}
+
+/// The frame of a region's section: its general material's and its conductivity tensor's, which must be
+/// one frame (a section has one `*ORIENTATION`), or `None` when it is the part's frame or the region has
+/// neither.
+fn section_frame(
+    name: &str,
+    general: Option<&GeneralMaterial>,
+    tensor: Option<&ConductivityTensor>,
+) -> Result<Option<MaterialFrame>, Error> {
+    let frame = match (general.map(|g| g.frame), tensor.map(|t| t.frame)) {
+        (Some(a), Some(b)) if a != b => {
+            return Err(bad(format!(
+                "region {name} has a general material and a conductivity tensor in different frames: a \
+                 section has one orientation"
+            )));
+        }
+        (Some(a), _) | (None, Some(a)) => a,
+        (None, None) => return Ok(None),
+    };
+    Ok((frame != MaterialFrame::PART).then_some(frame))
 }
 
 /// Appends `ids` (rumi ids, written 1-based) as data lines of at most 16 per line, as the manual allows.
@@ -71,15 +280,22 @@ fn dof(axis: Axis) -> u8 {
 }
 
 /// The shared model blocks of `job.inp` for `mesh` and `model`. A node id outside the mesh, a region with
-/// neither an elastic material nor a conductivity, or a non-finite value is `Error::Model`.
+/// neither an elastic material nor a conductivity, or a non-finite value is `Error::Model`. So is a
+/// region with both an isotropic and a general material (or conductivity and tensor), a general material
+/// or tensor that fails its `check`, one the deck cannot hold (an expansion table, an expansion or a
+/// conductivity with off-diagonal terms in its frame), and a region whose general material and
+/// conductivity tensor are in different frames.
 pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
     let n = mesh.nodes.len();
     let tet10 = !mesh.tet_mids.is_empty();
     if tet10 && mesh.tet_mids.len() != mesh.tets.len() {
         return Err(bad("tet_mids is not parallel to tets".into()));
     }
-    if mesh.regions.len() != mesh.tets.len() {
-        return Err(bad("regions is not parallel to tets".into()));
+    let (nt, nh) = (mesh.tets.len(), mesh.hexes.len());
+    if mesh.regions.len() != nt + nh + mesh.wedges.len() {
+        return Err(bad(
+            "regions is not parallel to the cells (tets, hexes, wedges)".into(),
+        ));
     }
     let check = |id: usize, what: &str| {
         if id < n {
@@ -108,35 +324,75 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
         writeln!(out, "{}, {}, {}, {}", i + 1, num(x), num(y), num(z)).unwrap();
     }
 
-    // Regions in name order, each with its tets.
+    // Regions in name order, each with its cells in ADR-0058's cell order: tets, then hexes, then wedges.
     let mut regions: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
-    for (t, r) in mesh.regions.iter().enumerate() {
-        regions.entry(r.as_str()).or_default().push(t);
+    for (c, r) in mesh.regions.iter().enumerate() {
+        regions.entry(r.as_str()).or_default().push(c);
     }
-    let kind = if tet10 { "C3D10" } else { "C3D4" };
-    for (i, (name, tets)) in regions.iter().enumerate() {
+    let tet_kind = if tet10 { "C3D10" } else { "C3D4" };
+    for (i, (name, cells)) in regions.iter().enumerate() {
         writeln!(out, "** region {}", name.escape_debug()).unwrap();
-        writeln!(out, "*ELEMENT, TYPE={kind}, ELSET=REGION{}", i + 1).unwrap();
-        for &t in tets {
-            let mut ids = mesh.tets[t].to_vec();
-            if tet10 {
-                ids.extend(mesh.tet_mids[t]);
+        // One card per kind present, all under the region's ELSET. VTK_HEXAHEDRON and VTK_WEDGE order are
+        // the manual's `C3D8` and `C3D6` order (probes of the pinned ccx, calculix.md, Element cards).
+        for (kind, lo, hi) in [
+            (tet_kind, 0, nt),
+            ("C3D8", nt, nt + nh),
+            ("C3D6", nt + nh, usize::MAX),
+        ] {
+            let mut first = true;
+            for &c in cells.iter().filter(|&&c| c >= lo && c < hi) {
+                let mut ids = match kind {
+                    "C3D8" => mesh.hexes[c - nt].to_vec(),
+                    "C3D6" => mesh.wedges[c - nt - nh].to_vec(),
+                    _ => mesh.tets[c].to_vec(),
+                };
+                if kind == tet_kind && tet10 {
+                    ids.extend(mesh.tet_mids[c]);
+                }
+                for &id in &ids {
+                    check(id, "element")?;
+                }
+                if first {
+                    writeln!(out, "*ELEMENT, TYPE={kind}, ELSET=REGION{}", i + 1).unwrap();
+                    first = false;
+                }
+                write!(out, "{}, ", c + 1).unwrap();
+                push_ids(&mut out, ids);
             }
-            for &id in &ids {
-                check(id, "element")?;
-            }
-            write!(out, "{}, ", t + 1).unwrap();
-            push_ids(&mut out, ids);
         }
     }
     for (i, (name, _)) in regions.iter().enumerate() {
         let (m, k) = (model.materials.get(*name), model.k.get(*name));
-        if m.is_none() && k.is_none() {
+        let (general, tensor) = (model.general.get(*name), model.tensors.get(*name));
+        if m.is_none() && k.is_none() && general.is_none() && tensor.is_none() {
             return Err(bad(format!(
                 "region {name} has neither an elastic material nor a conductivity"
             )));
         }
+        if m.is_some() && general.is_some() {
+            return Err(bad(format!(
+                "region {name} has both an elastic material and a general material"
+            )));
+        }
+        if k.is_some() && tensor.is_some() {
+            return Err(bad(format!(
+                "region {name} has both a conductivity and a conductivity tensor"
+            )));
+        }
+        // `*ORIENTATION` (manual 2.23): a rectangular system is given by a point `a` on the local X' axis
+        // and a point `b` in the X'-Y' plane, right-handed. The frame's x and y axes are such points.
+        let frame = section_frame(name, general, tensor)?;
+        if let Some(frame) = frame {
+            let [a, b] = [frame.x, frame.y].map(|axis| axis.map(|c| num(c.value())).join(", "));
+            writeln!(out, "*ORIENTATION, NAME=OR{}\n{a}, {b}", i + 1).unwrap();
+        }
         writeln!(out, "*MATERIAL, NAME=MAT{}", i + 1).unwrap();
+        if let Some(general) = general {
+            general_cards(&mut out, name, general, model.t_ref)?;
+        }
+        if let Some(tensor) = tensor {
+            tensor_cards(&mut out, name, tensor)?;
+        }
         if let Some(m) = m {
             finite(m.e.value(), &format!("e of region {name}"))?;
             finite(m.nu.value(), &format!("nu of region {name}"))?;
@@ -154,14 +410,33 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
             finite(k.value(), &format!("k of region {name}"))?;
             writeln!(out, "*CONDUCTIVITY\n{}", num(k.value())).unwrap();
         }
-        // The body force is written as the vector rho * g, so the density is 1 (calculix.md, Constraints).
-        out.push_str("*DENSITY\n1.\n");
-        writeln!(
+        // The body force is written as the vector rho * g, so the density is 1 (calculix.md, Constraints);
+        // a frequency step's mass needs the real one.
+        if model.density.is_empty() {
+            out.push_str("*DENSITY\n1.\n");
+        } else {
+            let rho = model
+                .density
+                .get(*name)
+                .ok_or_else(|| bad(format!("region {name} has no density")))?;
+            let rho = finite(rho.value(), &format!("density of region {name}"))?;
+            if rho <= 0.0 {
+                return Err(bad(format!(
+                    "the density of region {name} is {rho}, not positive"
+                )));
+            }
+            writeln!(out, "*DENSITY\n{}", num(rho)).unwrap();
+        }
+        write!(
             out,
             "*SOLID SECTION, ELSET=REGION{0}, MATERIAL=MAT{0}",
             i + 1
         )
         .unwrap();
+        if frame.is_some() {
+            write!(out, ", ORIENTATION=OR{}", i + 1).unwrap();
+        }
+        out.push('\n');
     }
     writeln!(
         out,
@@ -219,6 +494,12 @@ pub enum Step<'a> {
         /// Nodal temperature by rumi node id.
         temperature: &'a [Temperature],
     },
+    /// `*FREQUENCY, SOLVER=SPOOLES` for the lowest `modes` eigenfrequencies (roadmap row `modal`,
+    /// ADR-0066), which CalculiX prints to `job.dat` as its eigenvalue table; no `*NODE PRINT`.
+    Frequency {
+        /// How many eigenfrequencies, at least 1.
+        modes: usize,
+    },
 }
 
 /// Corner indices of a tet's faces F1..F4 (F1 = 1-2-3, F2 = 1-4-2, F3 = 2-4-3, F4 = 3-4-1), the same for
@@ -227,7 +508,7 @@ const TET_FACES: [[usize; 3]; 4] = [[0, 1, 2], [0, 3, 1], [1, 3, 2], [2, 3, 0]];
 
 /// The step block of `job.inp` for `mesh`: it follows [`write_model`]'s blocks. The `*BOUNDARY` blocks
 /// there stay in force through the step (a model-level boundary persists), so none is repeated here.
-/// A convection tag the mesh does not have or a face of no tet, a temperature list not one per node, or a
+/// A convection tag the mesh does not have, one with quad faces (row AX) or a face of no tet, a temperature list not one per node, or a
 /// non-finite value is `Error::Model`.
 pub fn write_step(mesh: &VolumeMesh, step: &Step) -> Result<String, Error> {
     let finite = |x: f64, what: &str| {
@@ -250,6 +531,16 @@ pub fn write_step(mesh: &VolumeMesh, step: &Step) -> Result<String, Error> {
                 }
             }
             for c in *convection {
+                if mesh
+                    .boundary_quads
+                    .get(&c.face)
+                    .is_some_and(|q| !q.is_empty())
+                {
+                    return Err(bad(format!(
+                        "convection tag {} has quad faces: *FILM on quad faces is refused until row AX (ADR-0058)",
+                        c.face
+                    )));
+                }
                 let tris = mesh.boundary.get(&c.face).ok_or_else(|| {
                     bad(format!("convection tag {} is not a boundary tag", c.face))
                 })?;
@@ -313,6 +604,14 @@ pub fn write_step(mesh: &VolumeMesh, step: &Step) -> Result<String, Error> {
             }
             out.push_str("*NODE PRINT, NSET=NALL\nU\n");
         }
+        // The manual's `*FREQUENCY` (2.23): the data line's first entry is the number of eigenfrequencies
+        // wanted; the frequency range's bounds are left at their defaults (all).
+        Step::Frequency { modes } => {
+            if *modes == 0 {
+                return Err(bad("a frequency step asks for no mode".into()));
+            }
+            writeln!(out, "*FREQUENCY, SOLVER=SPOOLES\n{modes}").unwrap();
+        }
     }
     out.push_str("*END STEP\n");
     Ok(out)
@@ -367,6 +666,7 @@ mod tests {
             boundary: BTreeMap::new(),
             tet_mids: vec![[4, 5, 6, 7, 8, 9]],
             boundary_mids: BTreeMap::new(),
+            ..Default::default()
         }
     }
 
@@ -470,6 +770,55 @@ mod tests {
         assert!(!inp.contains("C3D4"));
     }
 
+    fn cells_mesh(tets: usize, hexes: usize, wedges: usize, regions: &[&str]) -> VolumeMesh {
+        VolumeMesh {
+            nodes: (0..12).map(|i| pt(i as f64 * 100.0, 0.0, 0.0)).collect(),
+            tets: vec![[0, 1, 2, 3]; tets],
+            hexes: vec![[0, 1, 2, 3, 4, 5, 6, 7]; hexes],
+            wedges: vec![[0, 1, 2, 3, 4, 5]; wedges],
+            regions: regions.iter().map(|r| r.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
+    /// oracle: reference probes of the pinned `ccx` 2.23 (2026-12-07): one `C3D8` with the VTK_HEXAHEDRON
+    /// order of the unit cube ran, the same with nodes 2 and 4 swapped (a negative volume) gave "nonpositive jacobian".
+    #[test]
+    fn hex_card_order() {
+        let inp = write_model(&cells_mesh(0, 1, 0, &["a"]), &model()).unwrap();
+        assert!(inp.contains("*ELEMENT, TYPE=C3D8, ELSET=REGION1\n1, 1, 2, 3, 4, 5, 6, 7, 8\n"));
+    }
+
+    /// oracle: reference probes of the pinned `ccx` 2.23 (2026-12-07): one `C3D6` in VTK_WEDGE order (nodes
+    /// 1-2-3 counter-clockwise seen from 4-5-6, as rumi's rule) ran; with 2/3 and 5/6 swapped it gave
+    /// "nonpositive jacobian". So no swap is needed.
+    #[test]
+    fn wedge_card_order() {
+        let inp = write_model(&cells_mesh(0, 0, 1, &["a"]), &model()).unwrap();
+        assert!(inp.contains("*ELEMENT, TYPE=C3D6, ELSET=REGION1\n1, 1, 2, 3, 4, 5, 6\n"));
+    }
+
+    /// oracle: ADR-0058's cell order (tets, hexes, wedges): ids run over it, and one region's cells of every
+    /// kind share its `ELSET`, one card per kind.
+    #[test]
+    fn mixed_cells_share_the_region_elset() {
+        let inp = write_model(&cells_mesh(1, 2, 1, &["a", "b", "a", "a"]), &model_ab()).unwrap();
+        assert!(inp.contains(
+            "*ELEMENT, TYPE=C3D4, ELSET=REGION1\n1, 1, 2, 3, 4\n\
+             *ELEMENT, TYPE=C3D8, ELSET=REGION1\n3, 1, 2, 3, 4, 5, 6, 7, 8\n\
+             *ELEMENT, TYPE=C3D6, ELSET=REGION1\n4, 1, 2, 3, 4, 5, 6\n"
+        ));
+        assert!(inp.contains("*ELEMENT, TYPE=C3D8, ELSET=REGION2\n2, 1, 2, 3, 4, 5, 6, 7, 8\n"));
+        assert_eq!(inp.matches("*SOLID SECTION, ELSET=REGION1").count(), 1);
+    }
+
+    fn model_ab() -> Model {
+        let mut m = model();
+        let a = m.materials["a"];
+        m.materials.insert("b".to_string(), a);
+        m
+    }
+
     #[test]
     fn units_and_material_cards() {
         let mut mesh = one_tet10();
@@ -493,6 +842,168 @@ mod tests {
         // 2 mm = 0.002 m on x; z fixed at 0.
         assert!(inp.contains("*BOUNDARY\nCON1, 1, 1, 2e-3\n"));
         assert!(inp.contains("*BOUNDARY\nCON2, 3, 3, 0e0\n"));
+    }
+
+    /// The manual's own `*ELASTIC, TYPE=ORTHO` example (2.23, section 7.47): `500000., 157200., 400000.,
+    /// 157200., 157200., 300000., 126200., 126200.,` then `126200.`, as rumi's 6 × 6.
+    fn manual_ortho() -> GeneralMaterial {
+        let mut c = [[0.0; 6]; 6];
+        (c[0][0], c[1][1], c[2][2]) = (5e5, 4e5, 3e5);
+        for (i, j) in [(0, 1), (0, 2), (1, 2)] {
+            c[i][j] = 1.572e5;
+            c[j][i] = 1.572e5;
+        }
+        (c[3][3], c[4][4], c[5][5]) = (1.262e5, 1.262e5, 1.262e5);
+        GeneralMaterial {
+            stiffness: c.map(|row| row.map(Stress::new)),
+            expansion: Expansion::principal([1e-6, 2e-6, 3e-6].map(Cte::new)),
+            frame: MaterialFrame::PART,
+        }
+    }
+
+    fn general_model(material: GeneralMaterial) -> Model {
+        Model {
+            t_ref: Temperature::new(293.15),
+            general: BTreeMap::from([("a".to_string(), material)]),
+            ..Model::default()
+        }
+    }
+
+    /// oracle: spec CalculiX 2.23 manual, `*ELASTIC` (`TYPE=ORTHO`: `D1111, D1122, D2222, D1133, D2233,
+    /// D3333, D1212, D1313,` then `D2323`), `*EXPANSION` (`TYPE=ORTHO`: `α11, α22, α33`), `*ORIENTATION`
+    /// (a point on the local X' axis, then a point in the X'-Y' plane) and `*SOLID SECTION`
+    /// (`ORIENTATION=`). Each constant here is distinct, so the card shows which entry went where.
+    #[test]
+    fn general_material_cards() {
+        let mut mesh = one_tet10();
+        mesh.tet_mids.clear();
+        let inp = write_model(&mesh, &general_model(manual_ortho())).unwrap();
+        assert!(inp.contains(
+            "*MATERIAL, NAME=MAT1\n*ELASTIC, TYPE=ORTHO\n\
+             5e5,1.572e5,4e5,1.572e5,1.572e5,3e5,1.262e5,1.262e5,\n1.262e5\n\
+             *EXPANSION, TYPE=ORTHO, ZERO=2.9315e2\n1e-6, 2e-6, 3e-6\n*DENSITY\n1.\n\
+             *SOLID SECTION, ELSET=REGION1, MATERIAL=MAT1\n"
+        ));
+        assert!(!inp.contains("*ORIENTATION"), "the part's frame needs none");
+
+        // Nine distinct constants: D1212 is C[3][3], D1313 is C[5][5] (zx) and D2323 is C[4][4] (yz).
+        let mut m = manual_ortho();
+        let set = |m: &mut GeneralMaterial, i: usize, j: usize, v: f64| {
+            m.stiffness[i][j] = Stress::new(v);
+            m.stiffness[j][i] = Stress::new(v);
+        };
+        set(&mut m, 0, 1, 1.1e5);
+        set(&mut m, 0, 2, 1.2e5);
+        set(&mut m, 1, 2, 1.3e5);
+        set(&mut m, 3, 3, 7e4);
+        set(&mut m, 4, 4, 8e4);
+        set(&mut m, 5, 5, 9e4);
+        // The frame's x axis along the part's y, its y along the part's z.
+        m.frame = MaterialFrame {
+            x: [0.0, 1.0, 0.0].map(Ratio::new),
+            y: [0.0, 0.0, 1.0].map(Ratio::new),
+            z: [1.0, 0.0, 0.0].map(Ratio::new),
+        };
+        let inp = write_model(&mesh, &general_model(m.clone())).unwrap();
+        assert!(inp.contains(
+            "*ORIENTATION, NAME=OR1\n0e0, 1e0, 0e0, 0e0, 0e0, 1e0\n*MATERIAL, NAME=MAT1\n\
+             *ELASTIC, TYPE=ORTHO\n5e5,1.1e5,4e5,1.2e5,1.3e5,3e5,7e4,9e4,\n8e4\n"
+        ));
+        assert!(
+            inp.contains("*SOLID SECTION, ELSET=REGION1, MATERIAL=MAT1, ORIENTATION=OR1\n"),
+            "{inp}"
+        );
+
+        // One coupling term more and all 21 go out, in the manual's `TYPE=ANISO` order: D1112 is
+        // C[0][3], the seventh.
+        set(&mut m, 0, 3, 1e3);
+        let inp = write_model(&mesh, &general_model(m)).unwrap();
+        assert!(inp.contains(
+            "*ELASTIC, TYPE=ANISO\n5e5,1.1e5,4e5,1.2e5,1.3e5,3e5,1e3,0e0,\n\
+             0e0,7e4,0e0,0e0,0e0,0e0,9e4,0e0,\n0e0,0e0,0e0,0e0,8e4\n"
+        ));
+    }
+
+    /// oracle: spec CalculiX 2.23 manual, section 7 (input deck format): a line must not exceed 132
+    /// columns. Eight constants of the widest form stay inside it, each with nine significant digits; a
+    /// short one is written as its shortest form.
+    #[test]
+    fn eight_constants_fit_a_line() {
+        let widest = num8(-5e-10 / 3.0);
+        assert_eq!(widest, "-1.66666667e-10");
+        assert_eq!(widest.len(), FIELD_WIDTH_OF_EIGHT);
+        let line = vec![widest; 8].join(",");
+        assert!(line.len() <= 132, "{} columns", line.len());
+        assert_eq!(num8(0.1), "1e-1");
+        assert_eq!(num8(1.572e5), "1.572e5");
+        assert_eq!(num8(1.0e11 / 3.0), "3.3333333333e10");
+    }
+
+    /// oracle: spec `write_model`'s doc: what the deck cannot hold is `Error::Model` naming the region and
+    /// the reason.
+    #[test]
+    fn what_the_deck_cannot_hold_is_a_model_error() {
+        let mut mesh = one_tet10();
+        mesh.tet_mids.clear();
+        let refused = |model: &Model| match write_model(&mesh, model) {
+            Err(Error::Model { detail }) => detail,
+            other => panic!("{other:?}"),
+        };
+        // A region in both maps.
+        let mut both = model();
+        both.general.insert("a".to_string(), manual_ortho());
+        assert!(refused(&both).contains("both an elastic material and a general material"));
+        let mut both = model();
+        both.tensors.insert(
+            "a".to_string(),
+            ConductivityTensor::isotropic(Conductivity::new(1.0)),
+        );
+        assert!(refused(&both).contains("both a conductivity and a conductivity tensor"));
+        // A material that is not one.
+        let mut m = manual_ortho();
+        m.stiffness[0][1] = Stress::new(1.0);
+        let detail = refused(&general_model(m));
+        assert!(
+            detail.contains("region a") && detail.contains("not symmetric"),
+            "{detail}"
+        );
+        // An expansion table, and an expansion with shear terms in its frame.
+        let mut m = manual_ortho();
+        m.expansion = Expansion::Curve(rumi_structural::ExpansionCurve::isotropic(&[
+            (Temperature::new(280.0), Cte::new(1e-6)),
+            (Temperature::new(320.0), Cte::new(2e-6)),
+        ]));
+        assert!(refused(&general_model(m)).contains("expansion table"));
+        let mut m = manual_ortho();
+        let mut a = [[Cte::new(0.0); 3]; 3];
+        (a[0][0], a[1][1], a[2][2]) = (Cte::new(1e-6), Cte::new(1e-6), Cte::new(1e-6));
+        (a[0][1], a[1][0]) = (Cte::new(1e-7), Cte::new(1e-7));
+        m.expansion = Expansion::Constant(a);
+        assert!(refused(&general_model(m)).contains("shear terms"));
+        // A conductivity tensor with off-diagonal terms, and one in another frame than the elastic
+        // material's.
+        let mut t = ConductivityTensor::principal(
+            [4.0, 5.0, 6.0].map(Conductivity::new),
+            MaterialFrame::PART,
+        );
+        let mut with = general_model(manual_ortho());
+        with.tensors.insert("a".to_string(), t);
+        let inp = write_model(&mesh, &with).unwrap();
+        assert!(
+            inp.contains("*CONDUCTIVITY, TYPE=ORTHO\n4e0, 5e0, 6e0\n"),
+            "{inp}"
+        );
+        t.frame = MaterialFrame {
+            x: [0.0, 1.0, 0.0].map(Ratio::new),
+            y: [0.0, 0.0, 1.0].map(Ratio::new),
+            z: [1.0, 0.0, 0.0].map(Ratio::new),
+        };
+        with.tensors.insert("a".to_string(), t);
+        assert!(refused(&with).contains("different frames"));
+        t.frame = MaterialFrame::PART;
+        (t.k[0][2], t.k[2][0]) = (Conductivity::new(0.5), Conductivity::new(0.5));
+        with.tensors.insert("a".to_string(), t);
+        assert!(refused(&with).contains("off-diagonal"));
     }
 
     /// One Tet4 whose four faces carry tags f1..f4, each triangle's corners in a scrambled order.
@@ -537,6 +1048,28 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.to_string().contains("nope"), "{e}");
+    }
+
+    /// oracle: spec ADR-0058 ("`*FILM` on quad faces refused until AX"): a quad-only tag and a mixed tag
+    /// both give the typed refusal naming AX.
+    #[test]
+    fn film_on_quad_faces_is_refused() {
+        let mut mesh = tagged_tet4();
+        mesh.boundary_quads.insert("q".into(), vec![[0, 1, 2, 3]]);
+        mesh.boundary_quads.insert("f1".into(), vec![[0, 1, 2, 3]]);
+        for tag in ["q", "f1"] {
+            let e = write_step(
+                &mesh,
+                &Step::Thermal {
+                    convection: &[film(tag)],
+                },
+            )
+            .unwrap_err();
+            assert!(matches!(e, Error::Model { .. }), "{e:?}");
+            let m = e.to_string();
+            assert!(m.contains("AX") && m.contains(tag), "{m}");
+            assert!(!m.contains("not a boundary tag"), "{m}");
+        }
     }
 
     #[test]

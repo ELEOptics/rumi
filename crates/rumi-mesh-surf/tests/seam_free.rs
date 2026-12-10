@@ -78,8 +78,11 @@ fn bands(b: &Brep, solid: rumi_brep::SolidId) -> Vec<FaceId> {
 /// (rounded to 1e-6 mm^2), recorded by `cargo test` at `5f0dcc85` (a comment only). `nist_ctc_01`, `ftc_06`,
 /// `ftc_07` and `ftc_10` did not mesh at the base `cc6a3c00`: `nist_cylinder_areas_match_closed_form` checks them
 /// against closed form.
-/// `boss` (M2) is not in it.
+/// `boss` (M2) is not in it. `ring` (`fixtures/step/ring.step`, added 2026-12-09 for `rumi-parts`' ring comparison) was
+/// recorded on its addition; its closed forms are 2 pi r l = 141.371669 and 188.495559 mm^2, which the recorded
+/// areas undershoot by the chord's sag (1.6e-4 and 1.0e-4 of them).
 const AREAS: &[(&str, usize, &[f64])] = &[
+    ("ring", 0, &[141.348762, 188.476511]),
     ("Cooke Triplet Barrel Demo", 2, &[11.417064]),
     ("Cooke Triplet Barrel Demo", 3, &[68.939169]),
     (

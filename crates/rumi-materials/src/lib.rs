@@ -1,8 +1,18 @@
-//! Cited thermo-mechanical records of non-optical materials (mount metals), looked up by name within a
-//! validity range (ADR-0020). A convenience for a caller building the per-region values a solver takes;
-//! no solver API takes a material name, and no name is a key shared with another repo.
+//! Cited thermo-mechanical records of materials (mount metals, glasses and mirror substrates: mechanical
+//! and thermal properties only), looked up by name within a validity range (ADR-0020, ADR-0069). A
+//! convenience for a caller building the per-region values a solver takes; no solver API takes a material
+//! name, and no name is a key shared with another repo.
 
 use rumi_core::{Conductivity, Cte, Density, Error, Ratio, SpecificHeat, Stress, Temperature};
+
+mod glasses;
+mod low_expansion;
+mod mirror_substrates;
+mod mount_metals;
+mod partial;
+mod record;
+
+pub use record::{CteBound, Record, RecordUncertainties, all_records, lookup_record};
 
 /// The temperatures, inclusive, over which a record's constant values hold.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -11,6 +21,37 @@ pub struct ValidRange {
     pub min: Temperature,
     /// Highest temperature the record holds at.
     pub max: Temperature,
+}
+
+/// How far a record's constant may lie from its source's value anywhere in the record's range: a relative
+/// bound, not a standard deviation, with what it is made of. It is half the source's last digit (or one
+/// division of a figure read off), plus the maker's stated accuracy, plus the spread between sources or
+/// editions, plus a curve's drift over the range where the source gives the curve. Where the source gives
+/// no drift, or the record only estimates it, `basis` names the drift left out or estimated. Scatter
+/// between lots or products is not in it unless `basis` says the source gives it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Uncertainty {
+    /// The bound, as a fraction of the value.
+    pub rel: Ratio,
+    /// What the bound is made of, with the source's numbers.
+    pub basis: &'static str,
+}
+
+/// The [`Uncertainty`] of each value of a [`Material`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Uncertainties {
+    /// Of Young's modulus.
+    pub e: Uncertainty,
+    /// Of Poisson's ratio.
+    pub nu: Uncertainty,
+    /// Of the density.
+    pub rho: Uncertainty,
+    /// Of the coefficient of thermal expansion.
+    pub alpha: Uncertainty,
+    /// Of the conductivity.
+    pub k: Uncertainty,
+    /// Of the specific heat capacity.
+    pub cp: Uncertainty,
 }
 
 /// One material's thermo-mechanical properties, constant over `valid`, with the source of every value.
@@ -32,6 +73,9 @@ pub struct Material {
     pub cp: SpecificHeat,
     /// Where the values hold.
     pub valid: ValidRange,
+    /// How far each value may lie from its source's over `valid`: drift included where the source gives it,
+    /// and any drift left out or only estimated named in its `basis`.
+    pub uncertainty: Uncertainties,
     /// The source of every value: document, table or figure, and page.
     pub citation: &'static str,
 }
@@ -54,7 +98,30 @@ const W_MK_PER_BTU_HR_FT_F: f64 = J_PER_BTU / (3600.0 * 0.3048 * K_PER_F);
 const J_KGK_PER_BTU_LB_F: f64 = J_PER_BTU / (0.453_592_37 * K_PER_F);
 
 /// Every record `lookup` knows, by name.
-const RECORDS: &[Material] = &[ALUMINIUM_6061_T6];
+const RECORDS: &[Material] = &[
+    ALUMINIUM_6061_T6,
+    glasses::N_BK7,
+    glasses::CORNING_7980,
+    mirror_substrates::BOOSTEC_SIC,
+    mirror_substrates::BERYLLIUM_I_220_H,
+    mount_metals::TI_6AL_4V_ANNEALED,
+    mount_metals::INVAR_36,
+    mount_metals::STAINLESS_304,
+];
+
+/// Every record a complete [`Material`] cannot hold (ADR-0073): values its sources do not give, or an expansion
+/// given as a band about zero.
+const PARTIAL: &[Record] = &[
+    low_expansion::ZERODUR_CLASS_2,
+    low_expansion::ZERODUR_CLASS_1,
+    low_expansion::ZERODUR_CLASS_0,
+    low_expansion::ZERODUR_CLASS_0_SPECIAL,
+    low_expansion::ZERODUR_CLASS_0_EXTREME,
+    low_expansion::ULE_7972,
+    partial::STAINLESS_416,
+    partial::SCOTCH_WELD_2216_GRAY,
+    partial::DOWSIL_93_500,
+];
 
 /// 6061-T6 aluminium, MIL-HDBK-5J (31 January 2003, public domain), section 3.6.2.
 ///
@@ -68,6 +135,12 @@ const RECORDS: &[Material] = &[ALUMINIUM_6061_T6];
 /// every figure value stays within 4.3% of its 68 °F value (C 0.2029 to 0.2174, K 85.7 to 90.6, α
 /// 12.50e-6 to 12.82e-6 /°F); C's +4.3% at 140 °F is the largest. Beyond, the constants drift further
 /// from the curves.
+///
+/// Uncertainty. The table gives E, μ and ω as typical values to two digits and states no scatter: the
+/// bound is half a unit of the last digit, and ω's also takes 3·α·40 K for the volume change from 68 °F to the
+/// range's far end, as every other record's density does (ADR-0072). For α, K and C it is one minor division of the figure's grid
+/// (0.1e-6 /°F, 2 Btu/(hr·ft·°F), 0.005 Btu/(lb·°F): what two careful readings agree within) plus the
+/// curve's largest departure from its 68 °F value over the range.
 const ALUMINIUM_6061_T6: Material = Material {
     name: "6061-T6",
     e: Stress::new(9.9e3 * PA_PER_KSI),
@@ -80,6 +153,39 @@ const ALUMINIUM_6061_T6: Material = Material {
         min: Temperature::new(273.15),
         max: Temperature::new(333.15),
     },
+    uncertainty: Uncertainties {
+        e: Uncertainty {
+            rel: Ratio::new(0.05 / 9.9),
+            basis: "half the last digit of 9.9e3 ksi (Table 3.6.2.0(b1)); the handbook gives a typical \
+                value and no scatter",
+        },
+        nu: Uncertainty {
+            rel: Ratio::new(0.005 / 0.33),
+            basis: "half the last digit of 0.33 (Table 3.6.2.0(b1)); the handbook gives a typical \
+                value and no scatter",
+        },
+        rho: Uncertainty {
+            rel: Ratio::new(0.0005 / 0.098 + 3.0 * (12.6e-6 / K_PER_F) * 40.0),
+            basis: "half the last digit of 0.098 lb/in^3 (Table 3.6.2.0(b1)); the handbook gives a \
+                typical value and no scatter; plus 3 alpha 40 K for the volume change from 68 F (20 C) to \
+                the range's far end, 60 C (ADR-0072)",
+        },
+        alpha: Uncertainty {
+            rel: Ratio::new((0.1 + (12.82 - 12.6)) / 12.6),
+            basis: "one minor division of Figure 3.6.2.0 (0.1e-6 /F) plus the curve's largest \
+                departure from 12.6e-6 /F between 32 F and 140 F (12.82e-6 /F at 140 F)",
+        },
+        k: Uncertainty {
+            rel: Ratio::new((2.0 + (90.6 - 87.5)) / 87.5),
+            basis: "one minor division of Figure 3.6.2.0 (2 Btu/(hr ft F)) plus the curve's largest \
+                departure from 87.5 between 32 F and 140 F (90.6 at 140 F)",
+        },
+        cp: Uncertainty {
+            rel: Ratio::new((0.005 + (0.2174 - 0.2085)) / 0.2085),
+            basis: "one minor division of Figure 3.6.2.0 (0.005 Btu/(lb F)) plus the curve's largest \
+                departure from 0.2085 between 32 F and 140 F (0.2174 at 140 F)",
+        },
+    },
     citation: "MIL-HDBK-5J (31 January 2003), section 3.6.2, 6061 alloy. \
         Table 3.6.2.0(b1), p. 3-264 (sheet, T6): E = 9.9e3 ksi (x 6.894757e6 Pa/ksi), \
         mu = 0.33, omega = 0.098 lb/in^3 (x 27679.9 kg/m^3 per lb/in^3). \
@@ -88,31 +194,57 @@ const ALUMINIUM_6061_T6: Material = Material {
         IT Btu assumed. Valid 273.15 K to 333.15 K, where the figure stays within 4.3% of the 68 F values.",
 };
 
+/// Every record, in no particular order: each names its source (`citation`), its validity range and the
+/// uncertainty of each value.
+pub fn records() -> &'static [Material] {
+    RECORDS
+}
+
 /// The record named `name` (exact match) if `t` lies in its validity range, inclusive.
 ///
-/// Errors (`Error::Failed`, `material`): an unknown name, naming it and every known name; `t` outside
-/// the record's range, naming the material, `t` and the range in K.
+/// Errors (`Error::Failed`, `material`): an unknown name, naming it and every known name; a name of a record
+/// [`Material`] cannot hold (a value missing, or an expansion given as a band), naming it and [`lookup_record`];
+/// `t` outside the record's range, naming the material, `t` and the range in K.
 pub fn lookup(name: &str, t: Temperature) -> Result<Material, Error> {
     let Some(m) = RECORDS.iter().find(|m| m.name == name) else {
+        if let Some(r) = PARTIAL.iter().find(|r| r.name == name) {
+            return Err(Error::Failed {
+                what: "material",
+                detail: format!(
+                    "{name}'s record is not a complete Material (some value is missing or its expansion is a band \
+                     about zero: {}); read it with lookup_record",
+                    if r.missing.is_empty() {
+                        "an absolute bound on alpha"
+                    } else {
+                        r.missing
+                    }
+                ),
+            });
+        }
         let known: Vec<&str> = RECORDS.iter().map(|m| m.name).collect();
         return Err(Error::Failed {
             what: "material",
             detail: format!("no record named {name:?}; known: {}", known.join(", ")),
         });
     };
-    if !(m.valid.min <= t && t <= m.valid.max) {
-        return Err(Error::Failed {
-            what: "material",
-            detail: format!(
-                "{} at {} K is outside its record's range, {} K to {} K",
-                m.name,
-                t.value(),
-                m.valid.min.value(),
-                m.valid.max.value()
-            ),
-        });
-    }
+    in_range(m.name, m.valid, t)?;
     Ok(*m)
+}
+
+/// Whether `t` lies in `valid`, inclusive; else the error naming `name`, `t` and the range in K.
+fn in_range(name: &str, valid: ValidRange, t: Temperature) -> Result<(), Error> {
+    if valid.min <= t && t <= valid.max {
+        return Ok(());
+    }
+    Err(Error::Failed {
+        what: "material",
+        detail: format!(
+            "{name} at {} K is outside its record's range, {} K to {} K",
+            t.value(),
+            valid.min.value(),
+            valid.max.value()
+        ),
+    })
 }
 
 #[cfg(test)]

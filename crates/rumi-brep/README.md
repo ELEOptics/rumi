@@ -9,6 +9,7 @@ loops, faces, shells and solids in one `Vec` arena per kind, over `rumi-nurbs` c
 - `Brep`: the arenas, read by slice (`vertices()`, ...) or id (`vertex(id)`, ...). Built only through `BrepBuilder`. `move_vertex(id, point)` sets a vertex's point and leaves every tolerance (no widening) and, in a debug build, runs the stored checker and panics naming the failed check (release builds do not). The `BrepChecker` the builder was given is kept out of `PartialEq` and `Debug`; there is no `Default`.
 - `VertexId`, `EdgeId`, `TrimId`, `LoopId`, `FaceId`, `ShellId`, `SolidId`, `Curve3DId`, `Curve2DId`, `SurfaceId`:
   `Copy` index newtypes. Geometry is stored once and referenced by id.
+- `Brep::set_face_tags(&[(FaceId, String)])`: sets the listed faces' tags (the in-house mesher tags a STEP's faces matched by value with it, row `step-faces`); geometry and tolerances unchanged.
 - `BrepChecker` (`check(&Brep) -> Result<(), CheckFailure>`), `CheckFailure { check, site, detail }` and `NoChecker`, the visible no-op (ADR-0026). `rumi-validate::BrepChecks` implements the trait; `build()` and every mutator (today `move_vertex`) call it under `cfg(debug_assertions)`.
 - `BrepBuilder::new(checker)`: takes the checker in every build profile and `build()` stores it on the `Brep`; in a debug build `build()` then runs it and panics naming the failed check. `add_*` returns ids (an id may name an entity added later); `build()` resolves every id, derives
   `Vertex::edges`, `Edge::trims`, `Trim::loop_`, `Loop::face` and, for `TrimInput { kind: None, .. }`, the trim kind
@@ -28,6 +29,8 @@ loops, faces, shells and solids in one `Vec` arena per kind, over `rumi-nurbs` c
   chart, face, edges and refine; `wrap_period` by the builder and `rumi-mesh-surf`'s chart, face,
   edges and refine.
 - `query::turns(&Brep, LoopId) -> Result<[i32; 2], Error>` (spec E3-05, plan #2664): the whole periods a loop's pcurves travel in `u` and `v`: minus the sum over every joint, the closing one included, of the joint's gap over the surface's period, rounded (0 where the surface does not close). `Failed` only when a pcurve cannot be evaluated. The one answer for the builder, checker, mass, queries and mesher.
+- `query::face_bbox(&Brep, FaceId) -> Result<(Point3, Point3), rumi_core::Error>` (spec E3-09 v2, row `step-faces`): `bbox`'s rule on one
+  face (its edges and, when not planar, its surface samples inside its loops); the extent a face match derives its direction tolerance from.
 - `query::point_on_face(&Brep, FaceId, Point3) -> Result<bool, rumi_core::Error>` (spec E3-05): `Surface::invert` from the nearest
   knot-grid sample, then the distance within the face tolerance (largest `Edge.tolerance` on its loops, `BREP_DEFAULT` with
   none) and the same loop winding test as `bbox`; a point on a loop is on the face.
@@ -36,6 +39,8 @@ loops, faces, shells and solids in one `Vec` arena per kind, over `rumi-nurbs` c
   interior candidate (`Surface::invert` from the nearest in-loop grid sample) and a boundary candidate (1D Newton on every
   loop edge, `on_edge` set; an edge wins a tie); `face_normal` is `S_u x S_v` unit, negated by `Face.reversed`, `Failed` at a
   pole or apex (parallel tangents, or one tangent much shorter than the other); `edge_tangent` is the unit `C'(t)` in increasing `t` of the edge's curve.
+- `mass::face_area(&Brep, FaceId) -> Result<Area, rumi_core::Error>`: the area of one face, by the face integral of
+  `mass::properties` below (same rules, same errors); for the closed-form check of a tagged face (ADR-0063).
 - `mass::properties(&Brep, SolidId) -> Result<MassProperties, rumi_core::Error>` (`src/mass.rs`, spec E3-05 Algorithm 4):
   `MassProperties { area: Area, volume: Volume, centroid: Point3, closure: Ratio }` of a solid (every face of every shell,
   voids subtracted by their outward-from-material normals) by Gauss-Green: each face integral becomes
@@ -54,7 +59,7 @@ Tolerances (ADR-0027, spec E1-06 "Tolerances"): `add_vertex` and `add_edge` take
 above the ceiling (`with_ceiling`, default `IMPORT_BOOLEAN`; `ToleranceAboveCeiling`). `BrepBuilder::widen_edge(edge, to)` records a widening the caller measured (a loop that closes only within `to`): `build()` keeps it when it is in `[BREP_FLOOR, ceiling]` (else `ToleranceBelowFloor` or `ToleranceAboveCeiling`), never tightens, and the trims' `ParamTol` derive from it as from any edge tolerance. `BrepBuilder::widened()` lists
 what would be widened, the recorded ones included, largest `to` first (call it before `build()`, which consumes the builder); it is empty while an id is unresolved and when an edge's gap to a face cannot be measured (no sample evaluates), where `build()` returns `Mismatch`. A trim's `ParamTol` is its edge's (a
 singular trim: its vertex's) tolerance over the maximum `|S_u|`, `|S_v|` on a 5 x 5 grid, not below `KNOT_ROUND_OFF`; `build()` then raises a trim's to its pcurve end's gap to the next trim's start in its loop when the surface points there lie within the two edges' tolerances together (the surface's scale is smaller where they meet than its maximum), and leaves a gap past that, or one of half a period or more in a closed direction (a pcurve on the wrong branch), to the loop-closure check.
-`BrepBuilder::heal(heal)` (spec E3-10, before `build()`) moves each vertex whose edges' ends lie within `heal` of each other, but outside the vertex's tolerance, to the midpoint of their farthest pair. It keeps the vertex tolerance, moves no curve, pcurve or surface, and returns a `HealReport` (`moved`: one `Moved` per vertex, in vertex order; `widened`: left empty for the caller to fill from `build()`). `move_vertex` is the only mutator on a built `Brep`.
+`BrepBuilder::heal(heal)` (spec E3-10, before `build()`) moves each vertex whose edges' ends lie within `heal` of each other, but outside the vertex's tolerance, to the midpoint of their farthest pair. It keeps the vertex tolerance, moves no curve, pcurve or surface, and returns a `HealReport` (`moved`: one `Moved` per vertex, in vertex order; `widened`: left empty for the caller to fill from `build()`). `move_vertex` and `set_face_tags` (a face's tag only, spec E3-09 v2; the stored checker runs after it in a debug build) are the only mutators on a built `Brep`.
 
 ## Test
 

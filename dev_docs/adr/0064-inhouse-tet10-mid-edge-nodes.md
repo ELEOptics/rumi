@@ -1,0 +1,1 @@
+../../agent_docs/adr/0064-inhouse-tet10-mid-edge-nodes.md

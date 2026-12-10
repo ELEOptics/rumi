@@ -14,6 +14,8 @@ rumi-fem = { path = "../rumi-fem" }
 rumi-jobs = { path = "../rumi-jobs" }
 rumi-mesh = { path = "../rumi-mesh" }
 rumi-mesh-gmsh = { path = "../rumi-mesh-gmsh" }
+# Debug builds check each region of a split mesh (ADR-0067); the user approved the edge 2026-12-08.
+rumi-validate = { path = "../rumi-validate" }
 serde_json = { workspace = true }
 
 [dev-dependencies]

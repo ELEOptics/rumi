@@ -6,15 +6,28 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use rumi_core::{BodyForce, Error, Length, Point3, Stress, Temperature};
+use rumi_core::{
+    Acceleration, BodyForce, Density, Error, Force, Length, Point3, Stress, Temperature,
+};
 pub use rumi_fem::ElasticMaterial;
+// Row `interface-layers` (ADR-0067).
+pub use rumi_fem::{BondLayer, Compressibility, apparent_modulus};
+pub use rumi_fem::{
+    EngineeringConstants, Expansion, ExpansionCurve, GeneralMaterial, MaterialFrame,
+};
 use rumi_jobs::Run;
 pub use rumi_jobs::RunId;
-use rumi_mesh::VolumeMesh;
-pub use rumi_mesh::{Axis, FacePlane};
+pub use rumi_mesh::{Axis, ExportDetail, FacePlane};
+use rumi_mesh::{SupportForce, SupportKind, VolumeMesh};
 use serde_json::{Map, Value, json};
 
+mod modal;
 mod mount;
+
+pub use modal::{ModalInput, run_modal, run_modal_on_mesh};
+pub use rumi_fem::{
+    BaseShake, MassQuadrature, Modes, Spectrum, inertia_force_with, solve_modes_with,
+};
 
 /// A mount (ADR-0019): global displacement components, in mm, given at mesh nodes. `u` is `[x, y, z]`;
 /// `None` leaves that component free. Fixed is a `Face` with all three zero; kinematic 3-2-1 is three
@@ -30,8 +43,8 @@ pub enum Mount {
     Point { at: Point3, u: [Option<Length>; 3] },
 }
 
-/// The inputs of [`run_static_with`]: `t_ref`, `materials`, `body_force` and `rollers` as
-/// [`run_static`] takes them, the `mounts` (ADR-0019), and whether to write nodal stresses.
+/// The inputs every [`run_static`] takes: `t_ref`, `materials`, `body_force`, `rollers`, the `mounts` (ADR-0019), and
+/// whether to write nodal stresses.
 #[derive(Debug, Clone, Copy)]
 pub struct StaticInput<'a> {
     pub t_ref: Temperature,
@@ -42,34 +55,87 @@ pub struct StaticInput<'a> {
     pub nodal_stress: bool,
 }
 
+/// A pressure on one boundary face (roadmap row `loads-by-face`): `p` acts on every triangle of the
+/// tag, along the inward normal.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pressure {
+    /// The boundary tag it acts on, as in `fields.json` (e.g. `mirror:back`).
+    pub face: String,
+    /// The pressure, positive pushing into the body; negative pulls outward.
+    pub p: Stress,
+}
+
+/// Gravity with a density per region: every tet of a region carries the body force `density × g`, added
+/// to [`StaticInput::body_force`].
+#[derive(Debug, Clone, Copy)]
+pub struct Gravity<'a> {
+    /// The acceleration `[x, y, z]` in the mesh's frame (e.g. `(0, 0, −9.80665)` m/s²).
+    pub g: [Acceleration; 3],
+    /// Region name to density, as [`StaticInput::materials`] is keyed: a region with no density, or a
+    /// density for no region, is `Error::Failed` (`material`; `rumi_mesh::per_region`).
+    pub density: &'a BTreeMap<String, Density>,
+}
+
+/// What [`run_static`] takes beside a [`StaticInput`], every field optional (ADR-0074): the export's detail, the loads
+/// of roadmap row `loads-by-face`, general materials, bonds, and the mesh when the caller has opened it. The default
+/// is the plain run: no pressure, no gravity, every region isotropic, no bond, [`ExportDetail::Faces`], the mesh read
+/// from the thermal run's upstream.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct StaticOptions<'a> {
+    /// How much `export.json` carries (ADR-0062).
+    pub export: ExportDetail,
+    /// Pressures on named boundary faces.
+    pub pressure: &'a [Pressure],
+    /// Gravity with a density per region.
+    pub gravity: Option<Gravity<'a>>,
+    /// General materials by region (ADR-0065); `None` or an empty map: every region isotropic.
+    pub general: Option<&'a BTreeMap<String, GeneralMaterial>>,
+    /// Bonds between regions (ADR-0067).
+    pub bonds: &'a [Bond],
+    /// The mesh of the thermal run's one upstream mesh run, when the caller has opened it by its mesher (the
+    /// caller's contract; it is not compared); `None` reads it with `rumi_mesh_gmsh::open_mesh`.
+    pub mesh: Option<&'a VolumeMesh>,
+}
+
 /// Each boundary tag's distinct nodes, mid-edge nodes of a Tet10 mesh included.
 fn tag_nodes(mesh: &VolumeMesh) -> BTreeMap<&str, BTreeSet<usize>> {
-    mesh.boundary
-        .keys()
-        .map(|tag| {
-            (
-                tag.as_str(),
-                mesh.face_nodes(tag, true).into_iter().collect(),
-            )
-        })
+    mesh.face_tags()
+        .into_iter()
+        .map(|tag| (tag, mesh.face_nodes(tag, true).into_iter().collect()))
         .collect()
 }
 
 /// The displacement constraints `rollers` and `mounts` eliminate on `mesh`, as `(node, axis, u)` in mm,
 /// rollers first (every node of every face tag in `plane`, mid-edge nodes of a Tet10 mesh included, with
-/// `u` zero), then mounts in order, each component once (`mount::resolve`). This is the list
-/// [`run_static_with`] solves with. A roller plane with no face is `Error::Failed` (`face selection`);
-/// a bad or conflicting mount is `Error::Failed` (`mount`), as [`run_static_with`] lists.
+/// `u` zero), then mounts in order, each component once (`mount::resolve_owned`). This is the list
+/// [`run_static`] solves with. A roller plane with no face is `Error::Failed` (`face selection`);
+/// a bad or conflicting mount is `Error::Failed` (`mount`), as [`run_static`] lists.
 pub fn constraints(
     mesh: &VolumeMesh,
     rollers: &[(FacePlane, Axis)],
     mounts: &[Mount],
 ) -> Result<Vec<(usize, Axis, Length)>, Error> {
+    Ok(owned_constraints(mesh, rollers, mounts)?
+        .into_iter()
+        .map(|(constraint, _)| constraint)
+        .collect())
+}
+
+/// A constraint of [`constraints`] with the roller or mount that set it: the first to give that component.
+type Owned = ((usize, Axis, Length), (SupportKind, usize));
+
+/// [`constraints`], each with its support.
+fn owned_constraints(
+    mesh: &VolumeMesh,
+    rollers: &[(FacePlane, Axis)],
+    mounts: &[Mount],
+) -> Result<Vec<Owned>, Error> {
     let failed = |what, detail: String| Error::Failed { what, detail };
-    // Rollers fix one component on the tags in their plane.
+    // Rollers fix one component on the tags in their plane. `roller_of[i]` is the roller of `fixed[i]`.
     let tag_nodes = tag_nodes(mesh);
     let mut fixed = Vec::new();
-    for (plane, axis) in rollers {
+    let mut roller_of = Vec::new();
+    for (k, (plane, axis)) in rollers.iter().enumerate() {
         let before = fixed.len();
         for nodes in tag_nodes.values() {
             if nodes.iter().all(|&n| plane.contains(&mesh.nodes[n])) {
@@ -82,75 +148,196 @@ pub fn constraints(
                 format!("no face lies in {plane:?}"),
             ));
         }
+        roller_of.resize(fixed.len(), k);
     }
-    mount::resolve(mesh, &fixed, mounts)
+    Ok(mount::resolve_owned(mesh, &fixed, mounts)?
+        .into_iter()
+        .map(|(constraint, owner)| {
+            let support = match owner {
+                mount::Owner::Roller(i) => (SupportKind::Roller, roller_of[i]),
+                mount::Owner::Mount(i) => (SupportKind::Mount, i),
+            };
+            (constraint, support)
+        })
+        .collect())
+}
+
+/// The force each roller and each mount applies to the body, the `rollers` rollers first, then the `mounts`
+/// mounts, each list in order: the sum of `reaction` (`rumi_fem::reactions`) over the displacement
+/// components that support holds. A support whose every component an earlier one already holds carries zero.
+fn support_forces(
+    owned: &[Owned],
+    rollers: usize,
+    mounts: usize,
+    reaction: &[[Force; 3]],
+) -> Vec<SupportForce> {
+    let list = |kind, count: usize| {
+        (0..count).map(move |index| SupportForce {
+            kind,
+            index,
+            force: [Force::default(); 3],
+        })
+    };
+    let mut forces: Vec<SupportForce> = list(SupportKind::Roller, rollers)
+        .chain(list(SupportKind::Mount, mounts))
+        .collect();
+    for &((node, axis, _), (kind, index)) in owned {
+        let at = match kind {
+            SupportKind::Roller => index,
+            SupportKind::Mount => rollers + index,
+        };
+        let c = axis as usize;
+        let sum = forces[at].force[c].value() + reaction[node][c].value();
+        forces[at].force[c] = Force::new(sum);
+    }
+    forces
 }
 
 /// Solves `K u = f` for the thermal strain `alpha (T - t_ref)` and the uniform body force, with `T` read
-/// from `thermal_run` under `runs_root` and its mesh from the thermal run's upstream mesh run.
-/// `materials` maps each region name of the mesh (`names.json`'s, or `gmsh:<tag>` for an unnamed volume)
+/// from `thermal_run` under `runs_root` and its mesh from the thermal run's upstream mesh run (or
+/// `options.mesh`). The one static entry point (ADR-0074): every optional input is in `options`, and a run's
+/// inputs, id and files depend on the values given, not on how they were given.
+///
+/// `input.materials` maps each region name of the mesh (`names.json`'s, or `gmsh:<tag>` for an unnamed volume)
 /// to its material; a region with no material, or a material for no region, is `Error::Failed`
-/// (`rumi_mesh::per_region`: one error naming every one). Each `(plane, axis)` of `rollers` fixes the
+/// (`rumi_mesh::per_region`: one error naming every one). Each `(plane, axis)` of `input.rollers` fixes the
 /// `axis` component of u to zero on the faces in `plane`. Writes `nodal.json`, `fields.json`,
 /// `stress.json` (per tet, in tet id order: `id`, `region`, `sigma_Pa` Voigt `[xx, yy, zz, xy, yz, zx]`,
 /// `von_mises_Pa`, `principal_Pa` ascending; `rumi_fem::element_stress`), `export.json` (ADR-0018,
 /// `u_mm` per face) and `result.vtk` (legacy VTK, point data `T_K` and `u_mm`) in a run under
 /// `runs_root` whose upstream is `thermal_run`. A non-finite u component is `Error::Failed`
 /// (`elastic solve`, naming its node and component); a non-finite stress value is `Error::Failed`
-/// (`element stress`).
+/// (`element stress`). A face tag is in a plane when all its boundary triangle nodes are. Every static run
+/// on a mesh with hexes or wedges (plan 2980, ADR-0058) is `Error::NotImplemented` naming row AX, before any
+/// run is opened: their stress is not built yet.
 ///
-/// A face tag is in a plane when all its boundary triangle nodes are. The thermal run's upstream must be a
-/// Gmsh mesh run, read with `rumi_mesh_gmsh::open_mesh`.
-///
-/// `body_force` is a uniform body force `[x, y, z]` in N/m³ (ρg for gravity), applied at every node as a
+/// `input.body_force` is a uniform body force `[x, y, z]` in N/m³ (ρg for gravity), applied at every node as a
 /// consistent load (`rumi_fem::solve_elastic`); it is a run input, so a different body force is a different run.
+///
+/// **Mounts** (ADR-0019): `input.rollers` and `input.mounts` become displacement constraints (rollers first, then
+/// mounts in order; `mount::resolve_owned`). A mount naming no face tag (the error lists the known ones), a face
+/// mount whose tag has no node (the error names the mount), a point mount on no mesh node within
+/// `rumi_core::tolerance::COINCIDENT`, a point mount with a non-finite coordinate (the error names the mount), a
+/// point mount within `COINCIDENT` of more than one node (the error names the node ids), a mount whose `u` gives
+/// none of x, y, z ("no component given"), a mount whose `u` gives a non-finite value (the error names the mount,
+/// the axis and the value), or a component two constraints give different values is `Error::Failed` (`mount`).
+/// Constraints that leave a rigid-body motion, none at all included, are `Error::Failed` (`elastic solve`).
+/// `mounts` and `nodal_stress` are run inputs beside `rollers`, `material` and `body_force`. `nodal_stress: true`
+/// also writes `stress_nodal.json` beside `stress.json`: per region, `nodes` ascending and, in the same order,
+/// `sigma_Pa`, `von_mises_Pa` and `principal_Pa` as `stress.json` has them, each the volume-weighted mean of that
+/// region's tets at the node (`rumi_fem::nodal_stress`), so an interface node has one value per region; a
+/// non-finite value is `Error::Failed` (`nodal stress`).
+///
+/// **Export** (`options.export`, ADR-0062): [`ExportDetail::Faces`] is the plain export; from
+/// [`ExportDetail::Stress`] up each face also carries its `region`, the `T_K` the run was solved with and
+/// `sigma_Pa` at its nodes (each element's stress evaluated at the node itself, the volume-weighted mean over the
+/// region's elements there, `rumi_fem::stress_at_nodes`: on a face, the stress on the face; `stress_nodal.json`
+/// keeps the mean of centroid stresses), and each region its `peak_tensile_Pa` (the largest principal stress of
+/// that stress over its nodes) and `peak_tensile_node`, and `reactions` holds the force each roller and each mount
+/// applies to the body (`rumi_fem::reactions` summed over the components it holds; a component two supports hold
+/// is the first one's); [`ExportDetail::Regions`] adds each region's `nodes`, `xyz_mm`, `cells`, `T_K`, `u_mm` and
+/// `sigma_Pa`. `export` is a run input when it is not `Faces`. A non-finite nodal stress is `Error::Failed`
+/// (`nodal stress`).
+///
+/// **Loads by face** (roadmap row `loads-by-face`, R14):
+///
+/// - `options.pressure`: each [`Pressure`] acts on every boundary triangle of its tag as a consistent load
+///   (`rumi_fem::pressure_load`: on a Tet10 mesh the curved Tri6, so a curved face is loaded on its
+///   quadratic surface). A name no boundary tag has (the error lists the known ones) or a tag listed
+///   twice is `Error::Failed` (`face selection`); a non-finite `p`, or a tag with a triangle that is not
+///   a face of exactly one tet (a face between two elements has no outward side), is `Error::Failed`
+///   (`pressure`) naming the tag. Each is refused before the run starts.
+/// - `options.gravity`: each tet carries its region's `density × g` as a body force uniform in the tet
+///   (`rumi_fem::ExtraLoads::tet_body_force`), on top of `input.body_force`. A region with no density, or
+///   a density for no region, is `Error::Failed` (`material`); a non-finite `g` or a negative or
+///   non-finite density is `Error::Failed` (`gravity`).
+///
+/// Each is a run input (`pressure`, `gravity`) only when given. The stress and the export's `reactions` are those
+/// of the solve with the loads: a support's reaction balances the pressure and the weight it carries
+/// (`rumi_fem::reactions_with`).
+///
+/// **General materials** (`options.general`, roadmap row `materials-2`, R14; ADR-0065) map a region name to its
+/// [`GeneralMaterial`], a 6 × 6 stiffness and an expansion tensor (a constant or a curve over temperature) in a
+/// material frame. A region is isotropic unless it is in `general`: every region of the mesh is in exactly one of
+/// `input.materials` and `general`. A region in neither, or a key of either naming no region, is `Error::Failed`
+/// (`material`) naming it. A region in both is `Error::Failed` (`general material`), and so is a material that
+/// fails [`GeneralMaterial::check`] (an asymmetric or indefinite stiffness, a frame that is not orthonormal and
+/// right-handed, a table not increasing in temperature) and an expansion table that does not hold `input.t_ref`,
+/// each naming the region and refused before the run starts. A nodal temperature outside a region's expansion
+/// table is `Error::Failed` (`elastic solve`) naming the temperature and the node: nothing is extrapolated.
+/// `general` is a run input (`general_material`) only when it is not empty. With a general material every region
+/// is solved through `rumi_fem::solve_elastic_general` (an isotropic region as its isotropic stiffness), and the
+/// stress files and the export's `sigma_Pa` stay in the part's frame (ADR-0062); `MaterialFrame::stress_in_frame`
+/// reads a stress along a material's axes.
+///
+/// **Bonds** (`options.bonds`, roadmap row `interface-layers`, ADR-0067). The mesh is split first along the thermal
+/// run's joints, in its order (its `interfaces.json`; each joint must be a bond's `between`, same order of regions,
+/// or the run is refused as `bond` naming it, since a temperature that jumps across an interface held bonded has
+/// no one value at the shared node), then along the other bonds in request order (`rumi_mesh::split_interfaces`),
+/// and solved with each bond's layer (`rumi_fem::solve_elastic_bonded`). A copy the thermal run did not make takes
+/// the temperature of the node it copies. Every file is written on the split mesh, as the thermal run's are:
+/// original ids first, the copies after; `interfaces.json` lists each split (`rumi_mesh::SplitRecord`) with its
+/// `bond`. `bonds` is the run input `bonds` only when not empty. A thermal run with joints and no bond there is
+/// refused. Refused as `bond` before the run starts: a `k_n` not positive and finite, a `k_s`, thickness not zero
+/// or positive and finite, an `alpha` not finite. Refused as `bond` on a miss, after the stale check (the thermal
+/// run's `interfaces.json` is read, and the mesh split, only then; spec E8-01), with no run written: a joint of the
+/// thermal run that no bond names, an interface that cannot be split (unknown region, regions that do not touch, a
+/// third region on its rim, regions that also touch outside the interface, a pair listed twice), or a split that
+/// does not give the thermal run's node ids.
 pub fn run_static(
     thermal_run: &RunId,
-    t_ref: Temperature,
-    materials: &BTreeMap<String, ElasticMaterial>,
-    body_force: [BodyForce; 3],
-    rollers: &[(FacePlane, Axis)],
-    runs_root: &Path,
-) -> Result<RunId, Error> {
-    let input = StaticInput {
-        t_ref,
-        materials,
-        body_force,
-        rollers,
-        mounts: &[],
-        nodal_stress: false,
-    };
-    run_static_with(thermal_run, &input, runs_root)
-}
-
-/// [`run_static`] with mounts (ADR-0019): `input.rollers` and `input.mounts` become displacement
-/// constraints (rollers first, then mounts in order; `mount::resolve`), then the run solves and writes as
-/// [`run_static`] does. A mount naming no face tag (the error lists the known ones), a face mount whose tag
-/// has no node (the error names the mount), a point mount on no mesh node within
-/// `rumi_core::tolerance::COINCIDENT`, a point mount with a non-finite coordinate (the error names the
-/// mount), a point mount within `COINCIDENT` of more than one node (the error
-/// names the node ids), a mount whose `u` gives none of x, y, z ("no component given"), a mount whose `u`
-/// gives a non-finite value (the error names the mount, the axis and the value), or a component two
-/// constraints give different values is `Error::Failed` (`mount`). Constraints that leave a rigid-body
-/// motion, none at all included, are `Error::Failed` (`elastic solve`). `mounts` and `nodal_stress` are run
-/// inputs beside `rollers`, `material` and `body_force`. `nodal_stress: true` also writes
-/// `stress_nodal.json` beside `stress.json`: per region, `nodes` ascending and, in the same order,
-/// `sigma_Pa`, `von_mises_Pa` and `principal_Pa` as `stress.json` has them, each the volume-weighted mean of
-/// that region's tets at the node (`rumi_fem::nodal_stress`), so an interface node has one value per region;
-/// a non-finite value is `Error::Failed` (`nodal stress`). `export.json` is unchanged (ADR-0018).
-pub fn run_static_with(
-    thermal_run: &RunId,
     input: &StaticInput,
+    options: &StaticOptions,
     runs_root: &Path,
 ) -> Result<RunId, Error> {
-    let mesh_run = mesh_run_of(&open_thermal(runs_root, thermal_run)?)?;
-    let mesh = rumi_mesh_gmsh::open_mesh(&runs_root.join(mesh_run.as_str()))
-        .map_err(|e| failed("mesh run", e.to_string()))?;
-    run_static_on_mesh(&mesh, thermal_run, input, runs_root)
+    let none = BTreeMap::new();
+    let general = options.general.unwrap_or(&none);
+    match options.mesh {
+        Some(mesh) => static_run(
+            mesh,
+            thermal_run,
+            input,
+            options,
+            general,
+            options.bonds,
+            runs_root,
+        ),
+        None => {
+            let mesh_run = mesh_run_of(&open_thermal(runs_root, thermal_run)?)?;
+            let mesh = rumi_mesh_gmsh::open_mesh(&runs_root.join(mesh_run.as_str()))
+                .map_err(|e| failed("mesh run", e.to_string()))?;
+            static_run(
+                &mesh,
+                thermal_run,
+                input,
+                options,
+                general,
+                options.bonds,
+                runs_root,
+            )
+        }
+    }
 }
 
 fn failed(what: &'static str, detail: String) -> Error {
     Error::Failed { what, detail }
+}
+
+/// Debug builds: each region of a split mesh, with its side of each of `interfaces` as a face, passes every
+/// `rumi-validate` mesh check on its own (`rumi_validate::failing_region`; ADR-0067: the whole split mesh has
+/// coincident nodes by design). The first region that fails is `Error::Failed` (`what: "split mesh"`) naming the
+/// region and the report. Release builds check nothing.
+fn check_split(split: &VolumeMesh, interfaces: &[rumi_mesh::Interface]) -> Result<(), Error> {
+    if !cfg!(debug_assertions) {
+        return Ok(());
+    }
+    match rumi_validate::failing_region(split, interfaces) {
+        Some((region, report)) => Err(Error::Failed {
+            what: "split mesh",
+            detail: format!("region {region:?} of the split mesh: {report}"),
+        }),
+        None => Ok(()),
+    }
 }
 
 /// Opens the thermal run, refusing it as `Error::Failed` (`stale run`) when a file of its mesh run that it
@@ -174,15 +361,305 @@ fn mesh_run_of(thermal: &Run) -> Result<RunId, Error> {
     }
 }
 
-/// [`run_static_with`] on a mesh the caller has opened by its mesher: `mesh` is the mesh of
-/// `thermal_run`'s one upstream mesh run (the caller's contract; it is not compared). Every run,
-/// refusal and file is [`run_static_with`]'s, which calls this after it opens the mesh.
-pub fn run_static_on_mesh(
+/// The run input `export` adds: none for [`ExportDetail::Faces`], so a run that asks nothing more keeps the
+/// id it had before ADR-0062.
+fn export_input(export: ExportDetail) -> Option<&'static [u8]> {
+    match export {
+        ExportDetail::Faces => None,
+        ExportDetail::Stress => Some(b"stress"),
+        ExportDetail::Regions => Some(b"regions"),
+    }
+}
+
+/// Each region's node of largest principal stress and that stress, from its nodal stress; the first such
+/// node when several tie. A non-finite stress value is `Error::Failed` (`nodal stress`).
+fn peak_tensile(nodal: &rumi_fem::NodalStress) -> Result<BTreeMap<String, (usize, Stress)>, Error> {
+    let mut peaks = BTreeMap::new();
+    for (region, entries) in nodal {
+        let mut peak: Option<(usize, f64)> = None;
+        for &(n, s) in entries {
+            let (_, _, principal) = stress_values(s).map_err(|v| Error::Failed {
+                what: "nodal stress",
+                detail: format!("node {n} ({region}) has a non-finite stress value {v}"),
+            })?;
+            if peak.is_none_or(|(_, p)| principal[2] > p) {
+                peak = Some((n, principal[2]));
+            }
+        }
+        if let Some((n, p)) = peak {
+            peaks.insert(region.clone(), (n, Stress::new(p)));
+        }
+    }
+    Ok(peaks)
+}
+
+/// The pressures as `rumi_fem` takes them, in the order given, and the run input they make (sorted by
+/// face, so the order given does not change the run); `None` when there is none. The refusals are
+/// [`run_static`]'s.
+fn pressure_faces(
+    mesh: &VolumeMesh,
+    pressure: &[Pressure],
+) -> Result<(Vec<rumi_fem::PressureFace>, Option<Vec<u8>>), Error> {
+    let mut seen = BTreeSet::new();
+    let mut faces = Vec::new();
+    for Pressure { face, p } in pressure {
+        let Some(triangles) = mesh.boundary.get(face) else {
+            let known: Vec<&str> = mesh.boundary.keys().map(String::as_str).collect();
+            let detail = format!(
+                "pressure on {face}, which no boundary face has; known: {}",
+                known.join(", ")
+            );
+            return Err(failed("face selection", detail));
+        };
+        if !seen.insert(face.as_str()) {
+            return Err(failed(
+                "face selection",
+                format!("{face} has a pressure twice"),
+            ));
+        }
+        if !p.value().is_finite() {
+            return Err(failed(
+                "pressure",
+                format!("{face} has the pressure {} Pa", p.value()),
+            ));
+        }
+        faces.push(rumi_fem::PressureFace {
+            triangles: triangles.clone(),
+            p: *p,
+        });
+    }
+    if pressure.is_empty() {
+        return Ok((faces, None));
+    }
+    let mut sorted: Vec<&Pressure> = pressure.iter().collect();
+    sorted.sort_by(|a, b| a.face.cmp(&b.face));
+    let json: Vec<Value> = sorted
+        .iter()
+        .map(|l| json!({"face": l.face, "p_Pa": l.p.value()}))
+        .collect();
+    let bytes = serde_json::to_vec(&json).map_err(|e| failed("json", e.to_string()))?;
+    Ok((faces, Some(bytes)))
+}
+
+/// Each tet's body force `density × g` in N/m³, parallel to `mesh.tets`, and the run input gravity
+/// makes. The refusals are [`run_static`]'s.
+fn gravity_load(
+    mesh: &VolumeMesh,
+    gravity: &Gravity,
+) -> Result<(Vec<[BodyForce; 3]>, Vec<u8>), Error> {
+    let Gravity { g, density } = *gravity;
+    if let Some(c) = g.iter().find(|c| !c.value().is_finite()) {
+        return Err(failed("gravity", format!("g has the component {c:?}")));
+    }
+    if let Some((region, rho)) = density
+        .iter()
+        .find(|(_, rho)| rho.value().is_nan() || rho.value() < 0.0 || rho.value().is_infinite())
+    {
+        let detail = format!("{region} has the density {} kg/m³", rho.value());
+        return Err(failed("gravity", detail));
+    }
+    let rho_tet = rumi_mesh::per_region(mesh, density, "density")?;
+    let load = rho_tet
+        .iter()
+        .map(|rho| g.map(|c| BodyForce::new(rho.value() * c.value())))
+        .collect();
+    let json = json!({
+        "g_m_s2": g.map(|c| c.value()),
+        "density_kg_m3": density
+            .iter()
+            .map(|(region, rho)| (region.clone(), json!(rho.value())))
+            .collect::<Map<String, Value>>(),
+    });
+    let bytes = serde_json::to_vec(&json).map_err(|e| failed("json", e.to_string()))?;
+    Ok((load, bytes))
+}
+
+/// A bond between two regions of a bonded mesh (roadmap row `interface-layers`, ADR-0067): the layer
+/// `layer` across their interface, its normal from `between[0]` (side a) to `between[1]` (side b).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bond {
+    /// The two regions, a then b: b's side of the interface gets the new node ids.
+    pub between: [String; 2],
+    /// The layer's stiffness per area, thickness and expansion (`BondLayer::disc` gives a bonded disc's).
+    pub layer: BondLayer,
+}
+
+/// A bond as its run input and `interfaces.json` give it.
+fn bond_json(bond: &Bond) -> Value {
+    let l = &bond.layer;
+    json!({
+        "between": bond.between,
+        "k_n_Pa_m": l.k_n.value(),
+        "k_s_Pa_m": l.k_s.value(),
+        "thickness_mm": l.thickness.value(),
+        "alpha_1_K": l.alpha.value(),
+    })
+}
+
+/// The thermal run's joints, from its `interfaces.json`; none when it has no such file.
+fn thermal_joints(thermal: &Run) -> Result<Vec<rumi_mesh::SplitRecord>, Error> {
+    let path = thermal.dir.join("interfaces.json");
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    serde_json::from_slice(&std::fs::read(&path)?)
+        .map_err(|e| failed("thermal interfaces.json", e.to_string()))
+}
+
+/// Each bond's layer checked ([`BondLayer::check`]), refused as `bond` naming it: the request's values alone,
+/// so before the run starts.
+fn check_bonds(bonds: &[Bond]) -> Result<(), Error> {
+    for b in bonds {
+        let [a, bb] = &b.between;
+        b.layer.check().map_err(|e| {
+            let why = match e {
+                rumi_fem::Error::Material { detail } => detail,
+                e => e.to_string(),
+            };
+            failed("bond", format!("bond {a}|{bb}: {why}"))
+        })?;
+    }
+    Ok(())
+}
+
+/// The mesh split for `bonds` after the thermal run's `joints` ([`run_static`]): the split mesh, its
+/// interfaces in split order, and the index into `bonds` of each interface's layer.
+fn split_for_bonds(
+    mesh: &VolumeMesh,
+    joints: &[rumi_mesh::SplitRecord],
+    bonds: &[Bond],
+) -> Result<(VolumeMesh, Vec<rumi_mesh::Interface>, Vec<usize>), Error> {
+    let mut order = Vec::with_capacity(bonds.len());
+    for j in joints {
+        let Some(b) = bonds
+            .iter()
+            .position(|b| b.between == [j.a.clone(), j.b.clone()])
+        else {
+            let detail = format!(
+                "the thermal run has a joint between {} and {}; name a bond between them, in that order (a temperature that jumps across a bonded interface has no one value at the shared node)",
+                j.a, j.b
+            );
+            return Err(failed("bond", detail));
+        };
+        order.push(b);
+    }
+    let rest: Vec<usize> = (0..bonds.len()).filter(|b| !order.contains(b)).collect();
+    order.extend(rest);
+    let pairs: Vec<[&str; 2]> = order
+        .iter()
+        .map(|&b| [bonds[b].between[0].as_str(), bonds[b].between[1].as_str()])
+        .collect();
+    let (split, interfaces) =
+        rumi_mesh::split_interfaces(mesh, &pairs).map_err(|e| failed("bond", e.to_string()))?;
+    check_split(&split, &interfaces)?;
+    let records = rumi_mesh::split_records(&interfaces);
+    if let Some((got, want)) = records.iter().zip(joints).find(|(got, want)| got != want) {
+        let detail = format!(
+            "splitting {}|{} gives copies from node {} ({} of them), the thermal run's from {} ({}): is this the thermal run's mesh?",
+            got.a,
+            got.b,
+            got.first,
+            got.copied.len(),
+            want.first,
+            want.copied.len()
+        );
+        return Err(failed("bond", detail));
+    }
+    Ok((split, interfaces, order))
+}
+
+/// A 3 × 3 tensor's values, for a run input.
+fn tensor_json<T: Copy>(t: &[[T; 3]; 3], value: impl Fn(T) -> f64) -> Value {
+    json!(t.map(|row| row.map(&value)))
+}
+
+/// Every region's material as a general one, and the run input `general` makes: the isotropic regions
+/// of `materials` as their isotropic stiffness beside the regions of `general`. The refusals are
+/// [`run_static`]'s. Called only with a non-empty `general`.
+fn general_by_region(
+    mesh: &VolumeMesh,
+    materials: &BTreeMap<String, ElasticMaterial>,
+    general: &BTreeMap<String, GeneralMaterial>,
+    t_ref: Temperature,
+) -> Result<(BTreeMap<String, GeneralMaterial>, Vec<u8>), Error> {
+    let both: Vec<&str> = general
+        .keys()
+        .filter(|region| materials.contains_key(*region))
+        .map(String::as_str)
+        .collect();
+    if !both.is_empty() {
+        let detail = format!(
+            "regions with both an elastic material and a general material: {}",
+            both.join(", ")
+        );
+        return Err(failed("general material", detail));
+    }
+    let mut by_region: BTreeMap<String, GeneralMaterial> = materials
+        .iter()
+        .map(|(region, m)| (region.clone(), GeneralMaterial::isotropic(*m)))
+        .collect();
+    by_region.extend(
+        general
+            .iter()
+            .map(|(region, m)| (region.clone(), m.clone())),
+    );
+    // One error naming every region with no material and every key naming no region.
+    rumi_mesh::per_region(mesh, &by_region, "elastic or general material")?;
+    let mut input = Map::new();
+    for (region, m) in general {
+        let named = |e: rumi_fem::Error| failed("general material", format!("{region}: {e}"));
+        m.check().map_err(named)?;
+        let expansion = match &m.expansion {
+            Expansion::Constant(alpha) => ("expansion_per_K", tensor_json(alpha, |a| a.value())),
+            Expansion::Curve(curve) => {
+                // The table holds the stress-free temperature, or the run is refused before it starts.
+                curve.strain(t_ref, t_ref).map_err(named)?;
+                let table: Vec<Value> = curve
+                    .points
+                    .iter()
+                    .map(|(t, alpha)| {
+                        json!({"T_K": t.value(), "alpha_per_K": tensor_json(alpha, |a| a.value())})
+                    })
+                    .collect();
+                ("expansion_table", Value::from(table))
+            }
+        };
+        let frame = [m.frame.x, m.frame.y, m.frame.z].map(|axis| axis.map(|c| c.value()));
+        input.insert(
+            region.clone(),
+            json!({
+                "stiffness_Pa": m.stiffness.map(|row| row.map(|c| c.value())),
+                expansion.0: expansion.1,
+                "frame": frame,
+            }),
+        );
+    }
+    let bytes = serde_json::to_vec(&input).map_err(|e| failed("json", e.to_string()))?;
+    Ok((by_region, bytes))
+}
+
+/// The material of every tet, for the isotropic functions of `rumi-fem` or for the general ones.
+enum TetMaterials<'a> {
+    Isotropic(Vec<ElasticMaterial>),
+    General(Vec<&'a GeneralMaterial>),
+}
+
+/// Every static run ([`run_static`]), on its mesh, with `general` empty for every region isotropic.
+fn static_run(
     mesh: &VolumeMesh,
     thermal_run: &RunId,
     input: &StaticInput,
+    options: &StaticOptions,
+    general: &BTreeMap<String, GeneralMaterial>,
+    bonds: &[Bond],
     runs_root: &Path,
 ) -> Result<RunId, Error> {
+    let &StaticOptions {
+        export,
+        pressure,
+        gravity,
+        ..
+    } = options;
     let &StaticInput {
         t_ref,
         materials,
@@ -193,13 +670,64 @@ pub fn run_static_on_mesh(
     } = input;
     let json_err = |e: serde_json::Error| failed("json", e.to_string());
 
+    // Stress on hexes and wedges is row AX's (`rumi_fem::element_stress` refuses them), and the per-tet
+    // gravity load has no hex or wedge entries: refuse before any run is opened or solved, as
+    // `rumi_thermal`'s fixed selection refuses quad faces.
+    if !mesh.hexes.is_empty() || !mesh.wedges.is_empty() {
+        return Err(Error::NotImplemented {
+            what: "static run on a mesh with hexes or wedges (plan 2980, row AX: stress on hexes and wedges)",
+        });
+    }
+
     let thermal = open_thermal(runs_root, thermal_run)?;
     let mesh_run = mesh_run_of(&thermal)?;
 
-    let material_tet = rumi_mesh::per_region(mesh, materials, "elastic material")?;
+    // Bonds (ADR-0067): their values checked and their run input made from the request alone. The thermal
+    // run's joints and the split are on a miss only, after `Run::start` (below).
+    check_bonds(bonds)?;
+    let listed: Vec<Value> = bonds.iter().map(bond_json).collect();
+    let bonds_bytes = serde_json::to_vec(&listed).map_err(json_err)?;
 
-    let fixed = constraints(mesh, rollers, mounts)?;
-    let tag_nodes = tag_nodes(mesh);
+    // With no general material this is the isotropic run, to the bit; with one, every region goes
+    // through the general functions (ADR-0065).
+    let by_region;
+    let (tet_material, general_bytes) = if general.is_empty() {
+        let per_tet = rumi_mesh::per_region(mesh, materials, "elastic material")?;
+        (TetMaterials::Isotropic(per_tet), None)
+    } else {
+        let (all, bytes) = general_by_region(mesh, materials, general, t_ref)?;
+        by_region = all;
+        let per_tet = mesh.regions.iter().map(|r| &by_region[r]).collect();
+        (TetMaterials::General(per_tet), Some(bytes))
+    };
+
+    let owned = owned_constraints(mesh, rollers, mounts)?;
+    let (pressure_faces, pressure_bytes) = pressure_faces(mesh, pressure)?;
+    // The pressure's load, before the run starts: a tag whose triangle is not a face of exactly one tet
+    // is the request's fault, refused with the tag's name and no run. With no pressure the list stays
+    // empty, which is no extra load (`rumi_fem::ExtraLoads`).
+    let pushed = if pressure_faces.is_empty() {
+        Vec::new()
+    } else {
+        rumi_fem::pressure_load(mesh, &pressure_faces).map_err(|e| {
+            let on = match &e {
+                rumi_fem::Error::NotBoundaryFace { triangle, .. } => pressure
+                    .iter()
+                    .zip(&pressure_faces)
+                    .find(|(_, face)| face.triangles.contains(triangle))
+                    .map(|(named, _)| format!("{}: ", named.face)),
+                _ => None,
+            };
+            failed("pressure", format!("{}{e}", on.unwrap_or_default()))
+        })?
+    };
+    let (weight, gravity_bytes) = match &gravity {
+        Some(gravity) => {
+            let (load, bytes) = gravity_load(mesh, gravity)?;
+            (load, Some(bytes))
+        }
+        None => (Vec::new(), None),
+    };
 
     let rollers_json: Vec<Value> = rollers
         .iter()
@@ -231,17 +759,32 @@ pub fn run_static_on_mesh(
         .collect();
     material.push_str(&format!("t_ref={}", t_ref.value()));
     let body_force_bytes = serde_json::to_vec(&body_force.map(|b| b.value())).map_err(json_err)?;
+    let mut inputs: Vec<(&str, &[u8])> = vec![
+        ("rollers", &rollers_bytes),
+        ("material", material.as_bytes()),
+        ("body_force", &body_force_bytes),
+        ("mounts", &mounts_bytes),
+        ("nodal_stress", &nodal_stress_bytes),
+    ];
+    inputs.extend(export_input(export).map(|detail| ("export", detail)));
+    // Run inputs only when given, so a run without them keeps the id it had before `loads-by-face`.
+    inputs.extend(pressure_bytes.as_deref().map(|bytes| ("pressure", bytes)));
+    inputs.extend(gravity_bytes.as_deref().map(|bytes| ("gravity", bytes)));
+    // And so for the general materials: a run without them keeps the id it had before `materials-2`.
+    inputs.extend(
+        general_bytes
+            .as_deref()
+            .map(|bytes| ("general_material", bytes)),
+    );
+    // And so for the bonds (row `interface-layers`), in request order: a run without them keeps its id.
+    if !bonds.is_empty() {
+        inputs.push(("bonds", &bonds_bytes));
+    }
     let run = Run::start(
         runs_root,
         "rumi-structural",
         env!("CARGO_PKG_VERSION"),
-        &[
-            ("rollers", &rollers_bytes),
-            ("material", material.as_bytes()),
-            ("body_force", &body_force_bytes),
-            ("mounts", &mounts_bytes),
-            ("nodal_stress", &nodal_stress_bytes),
-        ],
+        &inputs,
         std::slice::from_ref(thermal_run),
     )
     .map_err(|e| match e {
@@ -253,6 +796,33 @@ pub fn run_static_on_mesh(
     }
     // A failed build removes its temporary directory, so no partial run is visible.
     let built = (|| {
+        // Bonds and the thermal run's joints (ADR-0067): the mesh split as the thermal run split it, then
+        // along the other bonds, and everything below on the split mesh, whose node ids the supports and
+        // the pressure's load are taken again on. Only on a miss, after `Run::start` has checked the
+        // thermal run's files, so a hit never splits and a stale `interfaces.json` is `stale run` (spec
+        // E8-01). With neither, the mesh as given: the run as before, to the bit.
+        let joints = thermal_joints(&thermal)?;
+        let split_mesh;
+        let (mut interfaces, mut layer_of) = (Vec::new(), Vec::new());
+        let (mesh, owned, pushed) = if joints.is_empty() && bonds.is_empty() {
+            (mesh, owned, pushed)
+        } else {
+            let (split, split_interfaces, order) = split_for_bonds(mesh, &joints, bonds)?;
+            split_mesh = split;
+            interfaces = split_interfaces;
+            layer_of = order;
+            let owned = owned_constraints(&split_mesh, rollers, mounts)?;
+            let pushed = if pressure_faces.is_empty() {
+                Vec::new()
+            } else {
+                let (faces, _) = self::pressure_faces(&split_mesh, pressure)?;
+                rumi_fem::pressure_load(&split_mesh, &faces)
+                    .map_err(|e| failed("pressure", e.to_string()))?
+            };
+            (&split_mesh, owned, pushed)
+        };
+        let fixed: Vec<(usize, Axis, Length)> = owned.iter().map(|(c, _)| *c).collect();
+        let tag_nodes = tag_nodes(mesh);
         // Nodal temperatures, by node id. Read only on a miss, after `Run::start` has checked the thermal
         // run's files, so a hit and a stale run never open them (spec E8-01).
         let nodal_t: Value =
@@ -265,6 +835,31 @@ pub fn run_static_on_mesh(
             };
             if let Some(slot) = temperature.get_mut(id as usize) {
                 *slot = Some(Temperature::new(t));
+            }
+        }
+        // On a split mesh (ADR-0067): the thermal run's nodes are the first ones, a copy it did not make
+        // takes the temperature of the node it copies, and a node it has beyond the mesh is an error.
+        let records = rumi_mesh::split_records(&interfaces);
+        if !records.is_empty() {
+            if let Some(n) = nodal_t
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|n| n["id"].as_u64())
+                .find(|&id| id as usize >= mesh.nodes.len())
+            {
+                let detail = format!(
+                    "node {n} is beyond the split mesh's {} nodes",
+                    mesh.nodes.len()
+                );
+                return Err(failed("thermal nodal.json", detail));
+            }
+            for record in &records[joints.len()..] {
+                for (i, &c) in record.copied.iter().enumerate() {
+                    if temperature[record.first + i].is_none() {
+                        temperature[record.first + i] = temperature[c];
+                    }
+                }
             }
         }
         let temperature: Vec<Temperature> = temperature
@@ -280,20 +875,85 @@ pub fn run_static_on_mesh(
             t_ref,
             body_force: &vec![body_force; mesh.nodes.len()],
         };
-        let u = rumi_fem::solve_elastic(mesh, &material_tet, &loads, &fixed)
-            .map_err(|e| failed("elastic solve", e.to_string()))?;
+        let extra = rumi_fem::ExtraLoads {
+            nodal_force: &pushed,
+            tet_body_force: &weight,
+        };
+        let fem_bonds: Vec<rumi_fem::Bond> = interfaces
+            .iter()
+            .zip(&layer_of)
+            .map(|(pairs, &b)| rumi_fem::Bond {
+                pairs,
+                layer: bonds[b].layer,
+            })
+            .collect();
+        // With no bonds the bonded solves are `solve_elastic_general` and the isotropic solve with the
+        // extra loads alone; the default options are Hex8's full integration, which a tet mesh never reads.
+        let u = match &tet_material {
+            TetMaterials::Isotropic(m) => rumi_fem::solve_elastic_bonded(
+                mesh,
+                m,
+                &loads,
+                &extra,
+                &fem_bonds,
+                &fixed,
+                &rumi_fem::ElasticOptions::default(),
+            ),
+            TetMaterials::General(m) => {
+                rumi_fem::solve_elastic_general_bonded(mesh, m, &loads, &extra, &fem_bonds, &fixed)
+            }
+        }
+        .map_err(|e| failed("elastic solve", e.to_string()))?;
         finite_displacement(&u)?;
         // One entry per tet, in tet id order: Tet4 stress is constant per tet; on a Tet10 mesh it is
         // the stress at the tet's centroid (ADR-0024).
-        let sigma = rumi_fem::element_stress(mesh, &material_tet, &loads, &u)
-            .map_err(|e| failed("element stress", e.to_string()))?;
+        let sigma = match &tet_material {
+            TetMaterials::Isotropic(m) => rumi_fem::element_stress(mesh, m, &loads, &u),
+            TetMaterials::General(m) => rumi_fem::element_stress_general(mesh, m, &loads, &u),
+        }
+        .map_err(|e| failed("element stress", e.to_string()))?;
         let stress = stress_entries(&sigma, &mesh.regions)?;
+        // `stress_nodal.json`: the mean, at each node, of its tets' centroid stresses.
         let stress_nodal = if nodal_stress {
             let nodal = rumi_fem::nodal_stress(mesh, &sigma)
                 .map_err(|e| failed("nodal stress", e.to_string()))?;
             Some(nodal_stress_entries(&nodal)?)
         } else {
             None
+        };
+        // The export's stress (ADR-0062): each tet's stress at the node itself, so a stress that varies
+        // across an element (bending) is followed to the face. The peak is taken from it, which also
+        // checks it is finite.
+        let export_sigma = if export == ExportDetail::Faces {
+            None
+        } else {
+            let at_nodes = match &tet_material {
+                TetMaterials::Isotropic(m) => rumi_fem::stress_at_nodes(mesh, m, &loads, &u),
+                TetMaterials::General(m) => rumi_fem::stress_at_nodes_general(mesh, m, &loads, &u),
+            }
+            .map_err(|e| failed("nodal stress", e.to_string()))?;
+            Some(at_nodes)
+        };
+        let peaks = export_sigma.as_ref().map(peak_tensile).transpose()?;
+        let supports = if export == ExportDetail::Faces {
+            Vec::new()
+        } else {
+            let reaction = match &tet_material {
+                TetMaterials::Isotropic(m) => {
+                    rumi_fem::reactions_bonded(mesh, m, &loads, &extra, &fem_bonds, &u)
+                }
+                TetMaterials::General(m) => {
+                    rumi_fem::reactions_general_bonded(mesh, m, &loads, &extra, &fem_bonds, &u)
+                }
+            }
+            .map_err(|e| failed("reactions", e.to_string()))?;
+            let forces = support_forces(&owned, rollers.len(), mounts.len(), &reaction);
+            let finite = |s: &&SupportForce| s.force.iter().any(|c| !c.value().is_finite());
+            if let Some(s) = forces.iter().find(finite) {
+                let detail = format!("{:?} {} carries a non-finite force", s.kind, s.index);
+                return Err(failed("reactions", detail));
+            }
+            forces
         };
 
         let xyz = |n: usize| {
@@ -316,7 +976,21 @@ pub fn run_static_on_mesh(
             })
             .collect();
 
+        // `interfaces.json` (ADR-0067), only on a split mesh: each split's regions and copies, and its
+        // bond's constants.
+        let interfaces_json = (!records.is_empty())
+            .then(|| -> Result<Value, Error> {
+                let mut listed = Vec::with_capacity(records.len());
+                for (record, &b) in records.iter().zip(&layer_of) {
+                    let mut value = serde_json::to_value(record).map_err(json_err)?;
+                    value["bond"] = bond_json(&bonds[b]);
+                    listed.push(value);
+                }
+                Ok(Value::from(listed))
+            })
+            .transpose()?;
         let files = [
+            ("interfaces.json", interfaces_json),
             ("nodal.json", Some(Value::from(nodal))),
             ("fields.json", Some(Value::from(fields))),
             ("stress.json", Some(Value::from(stress))),
@@ -326,14 +1000,23 @@ pub fn run_static_on_mesh(
             let text = serde_json::to_vec_pretty(&value).map_err(json_err)?;
             std::fs::write(run.dir.join(name), text)?;
         }
-        let export = rumi_mesh::write_export(
+        // ADR-0018's faces carry `u_mm` alone; an export asked for more also carries the temperature the
+        // run was solved with, so one file holds the state (ADR-0062).
+        let more = export != ExportDetail::Faces;
+        let text = rumi_mesh::write_export_fields(
             mesh,
             run.id.as_str(),
             &[thermal_run.as_str(), mesh_run.as_str()],
-            None,
-            Some(&u),
+            &rumi_mesh::ExportFields {
+                temperature: more.then_some(temperature.as_slice()),
+                displacement: Some(&u),
+                stress: export_sigma.as_ref(),
+                peak_tensile: peaks.as_ref(),
+                reactions: &supports,
+                detail: export,
+            },
         );
-        std::fs::write(run.dir.join("export.json"), export)?;
+        std::fs::write(run.dir.join("export.json"), text)?;
         let vtk = rumi_mesh::write_vtk(mesh, Some(&temperature), Some(&u));
         std::fs::write(run.dir.join("result.vtk"), vtk)?;
         Ok(())
@@ -441,6 +1124,36 @@ fn nodal_stress_entries(nodal: &rumi_fem::NodalStress) -> Result<Map<String, Val
 mod tests {
     use super::*;
 
+    /// Given a mesh whose one tet names a node it does not have; when it is checked as a split mesh; then it
+    /// is `Error::Failed` `split mesh` naming the region `""` (an index out of range cuts no region) and the
+    /// index check (in a debug build; a release build checks nothing). The regions themselves are
+    /// `rumi_validate::failing_region`'s tests.
+    /// oracle: property ADR-0067's split passes the mesh checks region by region (CLAUDE.md: debug builds run
+    /// the `rumi-validate` checkers after every mutating operation)
+    #[test]
+    fn a_split_region_that_fails_a_mesh_check_is_a_named_error() {
+        let mesh = VolumeMesh {
+            tets: vec![[0, 1, 2, 3]],
+            regions: vec!["a".into()],
+            ..VolumeMesh::default()
+        };
+        let result = check_split(&mesh, &[]);
+        if cfg!(debug_assertions) {
+            match result {
+                Err(Error::Failed {
+                    what: "split mesh",
+                    detail,
+                }) => {
+                    assert!(detail.contains("region \"\""), "{detail}");
+                    assert!(detail.contains("index"), "{detail}");
+                }
+                other => panic!("expected split mesh, got {other:?}"),
+            }
+        } else {
+            assert!(result.is_ok());
+        }
+    }
+
     #[test]
     fn constraints_list_roller_and_point_nodes() {
         // oracle: spec ADR-0019: a z roller on z = 0 lists every node on that plane with axis z and
@@ -483,6 +1196,110 @@ mod tests {
             (2, Axis::Z, zero),
             (4, Axis::X, zero),
         ];
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn static_run_refuses_hexes_and_wedges() {
+        // oracle: property, ADR-0058 and row AX: a mesh with a hex (or a wedge) is refused with
+        // `NotImplemented` naming row AX before any run is opened or solved, since its stress is not built;
+        // the thermal run named does not exist, so a refusal that came later would be a different error.
+        use rumi_core::{Cte, Ratio};
+        let p = |x, y, z| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        let hex = VolumeMesh {
+            nodes: vec![
+                p(0.0, 0.0, 0.0),
+                p(1.0, 0.0, 0.0),
+                p(1.0, 1.0, 0.0),
+                p(0.0, 1.0, 0.0),
+                p(0.0, 0.0, 1.0),
+                p(1.0, 0.0, 1.0),
+                p(1.0, 1.0, 1.0),
+                p(0.0, 1.0, 1.0),
+            ],
+            hexes: vec![[0, 1, 2, 3, 4, 5, 6, 7]],
+            regions: vec!["metal".into()],
+            ..Default::default()
+        };
+        let wedge = VolumeMesh {
+            nodes: hex.nodes[..6].to_vec(),
+            hexes: Vec::new(),
+            wedges: vec![[0, 1, 2, 3, 4, 5]],
+            ..hex.clone()
+        };
+        let materials = BTreeMap::from([(
+            "metal".to_string(),
+            ElasticMaterial {
+                e: Stress::new(70e9),
+                nu: Ratio::new(0.3),
+                alpha: Cte::new(23e-6),
+            },
+        )]);
+        let input = StaticInput {
+            t_ref: Temperature::new(293.15),
+            materials: &materials,
+            body_force: [BodyForce::new(0.0); 3],
+            rollers: &[],
+            mounts: &[],
+            nodal_stress: false,
+        };
+        let thermal: RunId = serde_json::from_str("\"no-such-run\"").unwrap();
+        // Never created: the refusal comes before the runs root is touched.
+        let runs_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/tmp/rumi-structural-no-runs");
+        for mesh in [hex, wedge] {
+            let r = run_static(
+                &thermal,
+                &input,
+                &crate::StaticOptions {
+                    mesh: Some(&mesh),
+                    ..Default::default()
+                },
+                &runs_root,
+            );
+            assert!(
+                matches!(r, Err(Error::NotImplemented { what }) if what.contains("AX")),
+                "{r:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rollers_select_quad_faces() {
+        // oracle: closed-form, ADR-0058: one hex's z = 0 face is a quad-only tag `bottom`; a z roller on
+        // z = 0 lists its four corners with axis z and value 0, as it would for a triangle face.
+        let p = |x, y, z| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        let mesh = VolumeMesh {
+            nodes: vec![
+                p(0.0, 0.0, 0.0),
+                p(1.0, 0.0, 0.0),
+                p(1.0, 1.0, 0.0),
+                p(0.0, 1.0, 0.0),
+                p(0.0, 0.0, 1.0),
+                p(1.0, 0.0, 1.0),
+                p(1.0, 1.0, 1.0),
+                p(0.0, 1.0, 1.0),
+            ],
+            hexes: vec![[0, 1, 2, 3, 4, 5, 6, 7]],
+            regions: vec!["metal".into()],
+            boundary_quads: BTreeMap::from([("bottom".to_string(), vec![[0, 3, 2, 1]])]),
+            ..Default::default()
+        };
+        let roller = FacePlane {
+            axis: Axis::Z,
+            at: Length::new(0.0),
+        };
+        let got = constraints(&mesh, &[(roller, Axis::Z)], &[]).unwrap();
+        let zero = Length::new(0.0);
+        let want: Vec<_> = (0..4).map(|n| (n, Axis::Z, zero)).collect();
         assert_eq!(got, want);
     }
 
@@ -584,5 +1401,61 @@ mod tests {
                     && detail.contains("for no region of the mesh: glas")),
             "{r:?}"
         );
+    }
+
+    #[test]
+    fn a_component_two_supports_hold_is_the_first_ones() {
+        // oracle: spec ADR-0062 (Consequences) and ADR-0019: a component a roller and a mount both hold
+        // counts for the roller, so a face mount on the roller's own plane and axis carries nothing and the
+        // roller carries the sum of the reactions there; the mount's other component is its own.
+        let p = |x, y, z| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        let mesh = VolumeMesh {
+            nodes: vec![
+                p(0.0, 0.0, 0.0),
+                p(1.0, 0.0, 0.0),
+                p(0.0, 1.0, 0.0),
+                p(0.0, 0.0, 1.0),
+            ],
+            tets: vec![[0, 1, 2, 3]],
+            regions: vec!["metal".into()],
+            boundary: BTreeMap::from([("bottom".to_string(), vec![[0, 1, 2]])]),
+            ..Default::default()
+        };
+        let roller = FacePlane {
+            axis: Axis::Z,
+            at: Length::new(0.0),
+        };
+        let zero = Some(Length::new(0.0));
+        let mounts = [Mount::Face {
+            name: "bottom".into(),
+            u: [zero, None, zero],
+        }];
+        let owned = owned_constraints(&mesh, &[(roller, Axis::Z)], &mounts).unwrap();
+        // Reactions in N at nodes 0 to 3: sums a binary float holds exactly.
+        let n = |x, y, z| [Force::new(x), Force::new(y), Force::new(z)];
+        let reaction = [
+            n(1.0, 8.0, 0.5),
+            n(2.0, 8.0, 0.25),
+            n(4.0, 8.0, 0.125),
+            n(64.0, 8.0, 32.0),
+        ];
+        let got = support_forces(&owned, 1, 1, &reaction);
+        let want = vec![
+            SupportForce {
+                kind: SupportKind::Roller,
+                index: 0,
+                force: n(0.0, 0.0, 0.875),
+            },
+            SupportForce {
+                kind: SupportKind::Mount,
+                index: 0,
+                force: n(7.0, 0.0, 0.0),
+            },
+        ];
+        assert_eq!(got, want);
     }
 }

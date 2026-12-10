@@ -20,11 +20,36 @@ use crate::Mount;
 /// says "no component given"); a mount whose `u` gives a non-finite value (the detail names the mount,
 /// the axis and the value); a component two constraints give different values (the detail names both).
 /// Two equal values are one constraint.
+#[cfg(test)]
 pub(crate) fn resolve(
     mesh: &VolumeMesh,
     rollers: &[(usize, Axis, Length)],
     mounts: &[Mount],
 ) -> Result<Vec<(usize, Axis, Length)>, Error> {
+    Ok(resolve_owned(mesh, rollers, mounts)?
+        .into_iter()
+        .map(|(constraint, _)| constraint)
+        .collect())
+}
+
+/// What set a constrained component: the first constraint to give it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Owner {
+    /// The entry of `rollers` at this position.
+    Roller(usize),
+    /// The mount at this index.
+    Mount(usize),
+}
+
+/// A constraint `(node, axis, u)` with what set it.
+pub(crate) type Owned = ((usize, Axis, Length), Owner);
+
+/// [`resolve`], each constraint with its [`Owner`].
+pub(crate) fn resolve_owned(
+    mesh: &VolumeMesh,
+    rollers: &[(usize, Axis, Length)],
+    mounts: &[Mount],
+) -> Result<Vec<Owned>, Error> {
     let failed = |detail: String| Error::Failed {
         what: "mount",
         detail,
@@ -36,35 +61,39 @@ pub(crate) fn resolve(
         Some((i, Mount::Point { at, .. })) => format!("mount {i} (point {})", xyz(at)),
     };
     // Each constrained (node, axis) once, with the constraint that set it, in insertion order.
-    let mut out: Vec<(usize, Axis, Length)> = Vec::new();
+    let mut out: Vec<Owned> = Vec::new();
     let mut by_component: BTreeMap<(usize, usize), (usize, Option<usize>)> = BTreeMap::new();
-    let mut add = |node: usize, axis: Axis, u: Length, source: Option<usize>| match by_component
-        .get(&(node, axis as usize))
-    {
-        Some(&(i, first)) if out[i].2 != u => Err(failed(format!(
-            "node {node} {axis:?}: {} gives {} mm, {} gives {} mm",
-            label(first),
-            out[i].2.value(),
-            label(source),
-            u.value()
-        ))),
-        Some(_) => Ok(()),
-        None => {
-            by_component.insert((node, axis as usize), (out.len(), source));
-            out.push((node, axis, u));
-            Ok(())
+    let mut add = |node: usize, axis: Axis, u: Length, owner: Owner| {
+        let source = match owner {
+            Owner::Roller(_) => None,
+            Owner::Mount(i) => Some(i),
+        };
+        match by_component.get(&(node, axis as usize)) {
+            Some(&(i, first)) if out[i].0.2 != u => Err(failed(format!(
+                "node {node} {axis:?}: {} gives {} mm, {} gives {} mm",
+                label(first),
+                out[i].0.2.value(),
+                label(source),
+                u.value()
+            ))),
+            Some(_) => Ok(()),
+            None => {
+                by_component.insert((node, axis as usize), (out.len(), source));
+                out.push(((node, axis, u), owner));
+                Ok(())
+            }
         }
     };
 
-    for &(node, axis, u) in rollers {
-        add(node, axis, u, None)?;
+    for (k, &(node, axis, u)) in rollers.iter().enumerate() {
+        add(node, axis, u, Owner::Roller(k))?;
     }
     let axes = [Axis::X, Axis::Y, Axis::Z];
     for (i, mount) in mounts.iter().enumerate() {
         let (nodes, u): (BTreeSet<usize>, _) = match mount {
             Mount::Face { name, u } => {
-                if !mesh.boundary.contains_key(name) {
-                    let known: Vec<&str> = mesh.boundary.keys().map(String::as_str).collect();
+                let known = mesh.face_tags();
+                if !known.contains(&name.as_str()) {
                     return Err(failed(format!(
                         "mount {i}: no face tag \"{name}\"; known: {}",
                         known.join(", ")
@@ -140,7 +169,7 @@ pub(crate) fn resolve(
         for node in nodes {
             for (axis, c) in axes.iter().zip(u) {
                 if let Some(c) = c {
-                    add(node, *axis, *c, Some(i))?;
+                    add(node, *axis, *c, Owner::Mount(i))?;
                 }
             }
         }
@@ -314,6 +343,23 @@ mod tests {
             detail.contains("(1, 1, 1)") && detail.contains("4, 5"),
             "{detail}"
         );
+    }
+
+    #[test]
+    fn face_mount_on_a_quad_tag() {
+        // oracle: closed-form, ADR-0058: a `Face` on a tag held only in `boundary_quads` fixes the
+        // quad's four corners instead of failing "no face tag".
+        let mut mesh = two_tets();
+        mesh.boundary_quads
+            .insert("quad".to_string(), vec![[0, 1, 4, 3]]);
+        let mounts = [Mount::Face {
+            name: "quad".into(),
+            u: [mm(0.0); 3],
+        }];
+        let got = resolve(&mesh, &[], &mounts).unwrap();
+        let nodes: BTreeSet<usize> = got.iter().map(|c| c.0).collect();
+        assert_eq!(nodes, BTreeSet::from([0, 1, 3, 4]));
+        assert_eq!(got.len(), 12);
     }
 
     #[test]

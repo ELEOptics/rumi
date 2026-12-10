@@ -18,12 +18,13 @@ Every fixture records its source and how it was made (`agent_docs/testing/README
 | `gap.step` | 10 mm cube, mm units, 6 faces, 12 edges: the top face a bicubic `B_SPLINE_SURFACE_WITH_KNOTS`, its four rim edges `B_SPLINE_CURVE_WITH_KNOTS`, the rest planes and lines (the shape of `bspline_cap_step` in `crates/rumi-step/src/topology.rs`); the `VERTEX_POINT` at (0, 0, 10) moved 10 µm to z = 10.01, a 10 µm gap to the two B-spline edges that meet there. `rumi-step` `read` reads it and lists the moved corner in `widened` (ADR-0045); OCCT reads one closed cube of volume 1000 mm³ (O3, plan #1208) | `gap.py` | `python3 gap.py`, 2026-10-29 |
 | `boss.step` | 20 x 20 x 5 mm plate with a cylindrical boss (R = 5 mm, 10 mm tall) on its top face, mm units, one `PRODUCT` named `boss`; the boss's top rim filleted at 1 mm (convex, a `TOROIDAL_SURFACE` of major 4, minor 1) and its foot filleted at 1 mm (concave, major 6, minor 1). OCCT reads 10 faces, 19 edges, volume 2786.0005 mm³ (O1, plan #1366) | `boss.py` | `python3 boss.py`, Gmsh 4.15.2 Python API, 2026-10-29 |
 | `rational.step` | 10 x 10 x 10 mm box (z = 0 to 10) topped by a rational biquadratic patch over the 10 mm square, mm units, one `PRODUCT` named `rational`; the 3 x 3 net has the points at (5, 0) and (5, 5) lifted to z = 13, weights `[1,2,1, 1,2,1, 1,1,1]` (rows in y). The top face is a `RATIONAL_B_SPLINE_SURFACE`, its rim edges include a `RATIONAL_B_SPLINE_CURVE`. OCCT reads 6 faces, 12 edges, volume 1086.4861 mm³ (O3, plan #1366) | `rational.py` | `python3 rational.py`, Gmsh 4.15.2 Python API, 2026-10-30 |
+| `ring.step` | ring of inner radius 9 mm, outer 12 mm, 2.5 mm long about +z from z = 0, mm units, one `PRODUCT` named `ring`: 4 faces (2 planes, 2 cylinders with OCC's seam edges); the generated `rumi_parts::Ring` of the same size is compared with it as `rumi_step::read` gives it (`crates/rumi-parts/tests/seam_free.rs`) | `ring.py` | `python3 ring.py`, Gmsh 4.15.2 Python API, 2026-12-09 |
 | `Cooke Triplet Barrel Demo.step` | Onshape export of a Cooke triplet in its barrel (E1-07). Unhealed it does not mesh: Lens 2's rim fails with `PLC Error`, Lens 1 and Lens 3 overlap the barrel, and no lens shares a face with it (`agent_docs/knowledge/12-cad-healing.md`, Defect table). With its heal map it meshes Lens 1 and Lens 3 in the barrel (plan #659, ADR-0022); the STEP is kept as is | Onshape export, by hand | Onshape, before 2026-10 |
 | `Cooke Triplet Barrel Demo.heal.json` | heal map for the Cooke STEP: drop `Lens 2` and `Image Plane`, cut the barrel by `Lens 1` and by `Lens 3` | `agent_docs/knowledge/12-cad-healing.md` | by hand, 2026-10-13 |
 | `Cooke Triplet Barrel Demo.faces.json` | face map for the Cooke STEP: `opt:0`, `opt:1` (Lens 1) and `opt:4`, `opt:5` (Lens 3), ADR-0023's numbering along +Z, each at the mid-aperture point (table below) | the STEP's own faces | Gmsh 4.15.2 `getClosestPoint`, 2026-10-13 |
-| `<stem>.oracle.json` (`bar`, `two_slab`, `sphere`, `triplet`, `overlap3`, `cutters`, `gap`, `boss`, `rational`, `apex`, `octant`, `seam_fillet`, `closure_gap`, `band`, `band_skew`, `beyond`, `beyond_far`, `pole_row`, `hex_prism`, `cut_hole`, `Cooke Triplet Barrel Demo`) | what `rumi_mesh_gmsh::step_import` recorded for the matching `.step`: per volume its faces, edges, degenerate edges, `bbox` and `tessellation_bbox`; the free curves; the Gmsh and OCCT versions. `rumi-step`'s tests read them | Gmsh 4.15.2's `occ` kernel, `summary.json` as recorded | `step_import`; re-recording: `agent_docs/oracles/gmsh.md`, "step_import" |
+| `<stem>.oracle.json` (`bar`, `two_slab`, `sphere`, `triplet`, `overlap3`, `cutters`, `gap`, `boss`, `rational`, `apex`, `octant`, `seam_fillet`, `closure_gap`, `band`, `band_skew`, `beyond`, `beyond_far`, `pole_row`, `hex_prism`, `cut_hole`, `ring`, `Cooke Triplet Barrel Demo`) | what `rumi_mesh_gmsh::step_import` recorded for the matching `.step`: per volume its faces, edges, degenerate edges, `bbox` and `tessellation_bbox`; the free curves; the Gmsh and OCCT versions. `rumi-step`'s tests read them | Gmsh 4.15.2's `occ` kernel, `summary.json` as recorded | `step_import`; re-recording: `agent_docs/oracles/gmsh.md`, "step_import" |
 | `<stem>.mass.json` (the same stems) | OCCT's mass properties per volume from `step_import`: `area` (mm², the sum over its faces), `volume` (mm³), `centroid` (mm). A sibling of `.oracle.json`, which stays untouched | Gmsh 4.15.2's `occ` kernel (`getMass`, `getCenterOfMass`), `mass.json` as recorded | `step_import`; re-recording as for `.oracle.json`, copying `mass.json` |
-| `<stem>.props.json` (the `.oracle.json` stems except `gap`, `boss`, `rational`, `apex`, `octant`, `seam_fillet`, `closure_gap`, `band`, `band_skew`, `beyond`, `beyond_far`, `pole_row`, `hex_prism` and `cut_hole`, which have no Onshape part) | Onshape's mass properties per part, keyed by STEP product name: `volume_mm3`, `area_mm2`, `centroid_mm`. The oracle of O5 (plan #965); `rumi-step`'s `mass_properties_match_onshape` reads them | [the comment on plan issue #965](https://github.com/ELEOptics/rumi/issues/965#issuecomment-6387889158), values as posted | Onshape API via `tools/oracle-onshape/mass.py` (#1026, #1035), transcribed 2026-10-24 |
+| `<stem>.props.json` (the `.oracle.json` stems except `gap`, `boss`, `rational`, `apex`, `octant`, `seam_fillet`, `closure_gap`, `band`, `band_skew`, `beyond`, `beyond_far`, `pole_row`, `hex_prism`, `cut_hole` and `ring`, which have no Onshape part) | Onshape's mass properties per part, keyed by STEP product name: `volume_mm3`, `area_mm2`, `centroid_mm`. The oracle of O5 (plan #965); `rumi-step`'s `mass_properties_match_onshape` reads them | [the comment on plan issue #965](https://github.com/ELEOptics/rumi/issues/965#issuecomment-6387889158), values as posted | Onshape API via `tools/oracle-onshape/mass.py` (#1026, #1035), transcribed 2026-10-24 |
 
 Regenerate, from `fixtures/step/` with the Gmsh venv's `bin` on `PATH`:
 
@@ -200,6 +201,22 @@ The hexagonal prism of `surf.py`'s `build_hex` (plan #2351, M1, O1): the hexagon
 Committed `hex_prism.step`: SHA-256 `bbf7f485df331f65c36f39bf19f334ea4eb6093d09cdb66b27b5e82469817d22`.
 `hex_prism.oracle.json` and `hex_prism.mass.json` are `summary.json` and `mass.json` of `step_import` run on it (`agent_docs/oracles/gmsh.md`, "step_import"), the Gmsh venv's `bin` on `PATH`.
 
+`ring.step`, from `fixtures/step/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+python3 ring.py
+```
+
+OCC's cut of a 9 mm cylinder from a 12 mm one, both 2.5 mm long from z = 0. As `hex_prism.py`: the script renames the lone `PRODUCT` and pins the `FILE_NAME` timestamp, so a regenerated file is identical byte for byte. OCCT reads one volume of 4 faces and 6 edges, 494.8008 mm³ (π (12² − 9²) 2.5).
+`ring.oracle.json` and `ring.mass.json` are `summary.json` and `mass.json` of `step_import` run on it alone (`agent_docs/oracles/gmsh.md`, "step_import"), the Gmsh venv's `bin` on `PATH`.
+Committed `ring.step`: SHA-256 `4b028a7b41be8500419443f827e4b47ab30e4e33700a38551f4fb3c06c961026`.
+
+A new `fixtures/step/*.step` is read by every test that sweeps the folder, and three need a line for it: `rumi-step`'s
+`counts_follow_the_rule` reads its `<stem>.oracle.json` (record it alone: copy the file to an empty directory and run
+`record_oracle` there, so no other record is rewritten), `rumi-step`'s `curve_free.rs` `BASE_RESIDUAL` wants each
+solid's mass residual against `<stem>.mass.json`, and `rumi-mesh-surf`'s `seam_free.rs` `AREAS` wants each full-turn
+cylinder face's area. Run `cargo test -p rumi-step -p rumi-mesh-surf` before pushing it.
+
 `cut_hole.step`, from `fixtures/step/` with the Gmsh venv's `bin` on `PATH`:
 
 ```sh
@@ -253,6 +270,51 @@ Eight geometry-only AP203 files of the NIST MBE PMI test cases (ADR-0034), each 
 | File | What | Source | Terms |
 | -- | -- | -- | -- |
 | `nist_ctc_01_asme1_rd.stp`, `nist_ctc_03_asme1_rc.stp`, `nist_ctc_05_asme1_rd.stp`, `nist_ftc_06_asme1_rd.stp`, `nist_ftc_07_asme1_rd.stp`, `nist_ftc_09_asme1_rd.stp`, `nist_ftc_10_asme1_rb.stp`, `nist_ftc_11_asme1_rb.stp` (2,034,597 bytes together) | NIST's CTC and FTC test parts, geometry only | `NIST-PMI-STEP-Files.zip` from https://www.nist.gov/document/nist-pmi-step-files, 13,976,599 bytes, sha256 `8fa78429e6d8d9b0d7681d223b6aa9ec98c3772185c55b1a0e3679b21c181911` (downloaded 2026-10-30) | Published for use without any restrictions. Acknowledgement (the archive's `README.txt`): "The STEP AP203 and AP242 files were generated from the CTC and FTC CAD models used in the NIST MBE PMI Validation and Conformance Testing project." Not reference-quality STEP: NIST says they may carry syntax errors. |
+
+## `bar/`
+
+The constrained bar with `"export": "regions"`: requests and recorded exports carrying a region's nodes, cells,
+fields, peak tensile stress and the supports' reactions (roadmap row `export-fields`, ADR-0062). Layout and
+closed forms in [`bar/README.md`](bar/README.md).
+
+## `bond/`
+
+A bonded elastomer disc (roadmap row `interface-layers`, ADR-0067): the scripted part, its face map, and the solid
+disc between rigid plates whose apparent modulus checks Gent and Lindley's formula and the bond layer's `k_n`. Its
+case, the formula and the measured refinement are in [`bond/README.md`](bond/README.md).
+
+## `disc/`
+
+A disc in diametral compression (roadmap row `loads-by-face`; R13's disc, read back from the export): the
+scripted part with two flats, the requests (a pressure on one flat, the other held) and the recorded export with
+`sigma_Pa` on every face. Its table, closed form and commands are in [`disc/README.md`](disc/README.md).
+
+## `mirror/`
+
+The flat mirror of the STOP chain's first run (roadmap row `mirror-under-load`, ADR-0060): the scripted part, the
+requests of its three cases and their recorded exports, which phos-core and Phos read. Its table and commands are
+in [`mirror/README.md`](mirror/README.md).
+
+## `heat_load/`
+
+The heat load phos-core writes for rumi (phos-core ADR-0034, R96 plan 4): phos-core's hand-worked document, copied
+unchanged, and the slab it was written for, whose `thermal_steady` run takes the document's `power` and
+`heat_source` as they stand. Its table and case are in [`heat_load/README.md`](heat_load/README.md).
+
+## `lens_seat/`
+
+Lens 1 of `step/triplet.py` on the lower section of its barrel, from the barrel's bottom to `CEIL1` (6 mm): the
+default of `rumi-mesh-inhouse`'s lens-on-barrel Tet10 test (`tests/tagged_step.rs`; the user, 2026-12-09), the
+whole barrel of `triplet.step` being its opt-in. Every value is `triplet.py`'s, so the seat annulus and the two
+circles where the solids meet are the triplet's. Two `PRODUCT`s, `barrel` and `lens1`; the script renames them and
+pins the `FILE_NAME` timestamp, so a regenerated file is identical byte for byte. Outside `step/`, so `step/`'s sweeps do not read it.
+From `fixtures/lens_seat/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+python3 lens_seat.py
+```
+
+Committed `lens_seat.step`: SHA-256 `33cdb27a2295e0861f7771d0411b3a2c7b9e0952e1bf3985f085bb7efb21809f`.
 
 ## `repro/`
 

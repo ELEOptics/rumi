@@ -16,9 +16,36 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
   `*ERROR` line in stdout is `Error::CcxFailed` with the tail of stdout. `run_thermal` rejects a Tet10 mesh
   (`tet_mids` non-empty) as `Error::Model` before any run is created: rumi's conduction is Tet4 on the
   corners (ADR-0024), so a cross-check would compare elements, not round-off.
+- `run_static_general(&VolumeMesh, &StaticCase, &BTreeMap<String, GeneralMaterial>, &[Temperature], runs_root)`
+  and `run_thermal_general(&VolumeMesh, &ThermalCase, &BTreeMap<String, ConductivityTensor>, runs_root)`
+  (roadmap row `materials-2`, ADR-0065): the same runs with a general elastic material or a conductivity
+  tensor per region, as `rumi_structural::run_static` (with `options.general`) and
+  `rumi_thermal::run_steady_on_mesh_general` take them. A region is in the case's isotropic map or in the
+  general one, not both. With an empty map they are `run_static` and `run_thermal`, deck and run.
+- `ModalCase { materials, density, rollers, mounts, modes }` and `run_modal(&VolumeMesh, &ModalCase, runs_root)
+  -> Result<ModalResult, Error>` (roadmap row `modal`, ADR-0066): a `*FREQUENCY, SOLVER=SPOOLES` step with a
+  `*DENSITY` per region (kg/m³); `ModalResult` holds the run and the lowest `modes` frequencies (Hz) read from
+  `job.dat`'s eigenvalue table (`dat::read_frequencies`). A mount that moves a node, no mode, or a region with
+  no density is `Error::Model` before CalculiX runs. With an empty `density` a static or thermal model writes
+  `*DENSITY` 1 as before, so existing decks are unchanged. CalculiX integrates the mass with its stiffness's
+  rule (one point for `C3D4`, four for `C3D10`), not exactly as rumi's run does: compare with
+  `rumi_fem::solve_modes_with(.., MassQuadrature::StiffnessRule)`.
 - `inp::write_model(&VolumeMesh, &Model) -> Result<String, Error>`: the model blocks of `job.inp` both
   analyses share. `inp::Model` carries what one analysis uses: a thermal run fills `k` and `fixed`, a static
-  run `materials` and `constraints` (and `t_ref`).
+  run `materials` and `constraints` (and `t_ref`); `general` and `tensors` hold the general materials and
+  conductivity tensors. It writes `C3D4` or `C3D10`, `C3D8` for `hexes` and `C3D6`
+  for `wedges` (VTK order unchanged), ids over ADR-0058's cell order, one card per kind under the region's `ELSET`.
+- The anisotropic cards, each from the CalculiX 2.23 manual's keyword description (never its source):
+  `*ELASTIC, TYPE=ORTHO` (`D1111, D1122, D2222, D1133, D2233, D3333, D1212, D1313,` then `D2323`) when the
+  stiffness is orthotropic in its material frame, else all 21 constants as `TYPE=ANISO`;
+  `*EXPANSION, TYPE=ORTHO, ZERO=<t_ref>`; `*CONDUCTIVITY, TYPE=ORTHO`; and one `*ORIENTATION` per region
+  whose frame is not the part's (the frame's x axis as the point on the local X' axis, its y axis as the
+  point in the X'-Y' plane), named on `*SOLID SECTION`. rumi's 6 × 6 stiffness (engineering shear, order
+  xx, yy, zz, xy, yz, zx) holds CalculiX's `D_IJKL` with no factor: `inp::general_cards` derives it from
+  the manual's `S_IJ = D_IJKL E_KL`. Not written, as `Error::Model`: an expansion table (CalculiX's
+  `*EXPANSION` holds total coefficients about `ZERO`, not the table's instantaneous ones), an expansion
+  or a conductivity with off-diagonal terms in its frame, and a region whose general material and
+  conductivity tensor are in different frames (a section has one orientation).
 - `inp::write_step(&VolumeMesh, &Step) -> Result<String, Error>`: the thermal or static step block
   (`inp::Step::Thermal` or `Step::Static`). It follows `write_model`'s blocks and repeats no `*BOUNDARY`.
 - `Error`: `CcxUnavailable`, `CcxFailed { status, tail }`, `Dat`, `Model` (a mesh or case that cannot be
@@ -30,3 +57,18 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
 `cargo test -p rumi-ccx --test cross_check -- --nocapture`: O4 (the bar) and O5 (the triplet) run
 rumi and CalculiX on one mesh and compare T and u within `XCHECK_T` and `XCHECK_U_REL`. They need Gmsh on `PATH`
 and the CalculiX `.conda` env (`CLAUDE.md`, Commands), and fail, never skip, without them.
+`cargo test -p rumi-ccx --test anisotropic -- --nocapture` (row `materials-2`): one tetrahedron held on a
+coordinate plane and heated, CalculiX against a hand calculation for the nine constants in seven frames
+and for the same stiffness as 21 constants (the check of the constant order, the shear convention and
+`*ORIENTATION`); then rumi against CalculiX on `two_slab.step` with an orthotropic part in a turned frame,
+Tet4 and Tet10, and a conductivity tensor in a turned frame, Tet4. Same tolerances, same needs.
+`cargo test -p rumi-ccx --test mirror -- --nocapture` does the same for the flat mirror of `fixtures/mirror/` on its
+three pads under gravity and a gradient (roadmap row `mirror-under-load`, R12; Tet10 at 5 mm, u only).
+`cargo test -p rumi-ccx --test modal -- --nocapture` (row `modal`): the `two_slab.step` column held at its base,
+Tet10 and Tet4 at 5 mm, the six lowest frequencies of CalculiX against rumi with CalculiX's mass rule within
+`MODAL_XCHECK_REL` (`tests/tolerances.rs`), and rumi's run (the exact mass) printed beside them; and the modal
+cases the deck refuses. Same needs.
+
+`cargo test -p rumi-ccx --test hex_cross_check -- --nocapture`: O3 runs rumi and CalculiX on a Hex8 (`C3D8`) and a
+Wedge6 (`C3D6`) mesh and compares u within `XCHECK_U_REL`. It needs the CalculiX `.conda` env but not Gmsh, and
+fails, never skips, without it.

@@ -11,11 +11,14 @@ pub mod inp;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use rumi_core::{BodyForce, Conductivity, Length, Temperature};
+use rumi_core::{BodyForce, Conductivity, Density, Frequency, Length, Mass, Temperature};
 pub use rumi_jobs::RunId;
 use rumi_mesh::VolumeMesh;
-pub use rumi_structural::{Axis, ElasticMaterial, FacePlane, Mount};
-pub use rumi_thermal::Convection;
+pub use rumi_structural::{
+    Axis, ElasticMaterial, EngineeringConstants, Expansion, ExpansionCurve, FacePlane,
+    GeneralMaterial, MaterialFrame, Mount,
+};
+pub use rumi_thermal::{ConductivityTensor, Convection};
 
 /// Why a CalculiX run failed.
 #[derive(Debug)]
@@ -95,6 +98,34 @@ pub struct StaticCase {
     pub rollers: Vec<(FacePlane, Axis)>,
     /// Mounts (ADR-0019).
     pub mounts: Vec<Mount>,
+}
+
+/// The inputs of a modal run, as `rumi_structural::ModalInput` holds them, owned (roadmap row `modal`).
+#[derive(Debug, Clone)]
+pub struct ModalCase {
+    /// Elastic material by region name (`alpha` is not used).
+    pub materials: BTreeMap<String, ElasticMaterial>,
+    /// Density by region name, one per region.
+    pub density: BTreeMap<String, Density>,
+    /// Rollers: the component `axis` is held on the faces in `plane`.
+    pub rollers: Vec<(FacePlane, Axis)>,
+    /// Mounts (ADR-0019); every given value must be zero.
+    pub mounts: Vec<Mount>,
+    /// How many of the lowest modes.
+    pub modes: usize,
+}
+
+/// What [`run_modal`] returns: the `rumi-jobs` run holding `job.inp` and `job.dat`, and the lowest natural
+/// frequencies, ascending.
+#[derive(Debug, Clone)]
+pub struct ModalResult {
+    /// The CalculiX run.
+    pub run: RunId,
+    /// The natural frequencies CalculiX prints (seven significant digits).
+    pub frequency: Vec<Frequency>,
+    /// The total effective mass along x, y and z CalculiX prints: `r_fᵀ M_ff r_f` of its own mass for the
+    /// unit translation `r`, the free components only (`dat::read_total_effective_mass`).
+    pub total_effective_mass: [Mass; 3],
 }
 
 /// What [`run_thermal`] returns: the `rumi-jobs` run holding `job.inp` and `job.dat`, and T by node id.
@@ -197,6 +228,20 @@ pub fn run_thermal(
     case: &ThermalCase,
     runs_root: &Path,
 ) -> Result<ThermalResult, Error> {
+    run_thermal_general(mesh, case, &BTreeMap::new(), runs_root)
+}
+
+/// [`run_thermal`] with conductivity tensors by region name (ADR-0065), as
+/// `rumi_thermal::run_steady_on_mesh_general` takes them: each is written as `*CONDUCTIVITY, TYPE=ORTHO`
+/// in its frame's `*ORIENTATION`. A region is in `case.k` or in `tensors`, not both; a tensor with
+/// off-diagonal terms in its frame is `Error::Model` (`inp::write_model`). With an empty map this is
+/// [`run_thermal`], deck and run.
+pub fn run_thermal_general(
+    mesh: &VolumeMesh,
+    case: &ThermalCase,
+    tensors: &BTreeMap<String, ConductivityTensor>,
+    runs_root: &Path,
+) -> Result<ThermalResult, Error> {
     if !mesh.tet_mids.is_empty() {
         return Err(Error::Model {
             detail: "Tet10 conduction is not cross-checked, ADR-0024".into(),
@@ -208,6 +253,7 @@ pub fn run_thermal(
     let model = inp::Model {
         k: case.k.clone(),
         fixed,
+        tensors: tensors.clone(),
         ..inp::Model::default()
     };
     let step = inp::Step::Thermal {
@@ -236,6 +282,22 @@ pub fn run_static(
     temperature: &[Temperature],
     runs_root: &Path,
 ) -> Result<StaticResult, Error> {
+    run_static_general(mesh, case, &BTreeMap::new(), temperature, runs_root)
+}
+
+/// [`run_static`] with general materials by region name (ADR-0065), as
+/// `rumi_structural::run_static` takes them in `StaticOptions::general`: each is written as `*ELASTIC, TYPE=ORTHO`
+/// (`TYPE=ANISO` when its stiffness is not orthotropic in its frame) and `*EXPANSION, TYPE=ORTHO` in its
+/// frame's `*ORIENTATION`. A region is in `case.materials` or in `general`, not both; an expansion table
+/// and an expansion with shear terms in its frame are `Error::Model` (`inp::write_model` says why). With
+/// an empty map this is [`run_static`], deck and run.
+pub fn run_static_general(
+    mesh: &VolumeMesh,
+    case: &StaticCase,
+    general: &BTreeMap<String, GeneralMaterial>,
+    temperature: &[Temperature],
+    runs_root: &Path,
+) -> Result<StaticResult, Error> {
     let constraints =
         rumi_structural::constraints(mesh, &case.rollers, &case.mounts).map_err(|e| {
             Error::Model {
@@ -246,6 +308,7 @@ pub fn run_static(
         t_ref: case.t_ref,
         materials: case.materials.clone(),
         constraints,
+        general: general.clone(),
         ..inp::Model::default()
     };
     let step = inp::Step::Static {
@@ -259,6 +322,56 @@ pub fn run_static(
             detail: "job.dat has no displacements block".into(),
         })?;
     Ok(StaticResult { run: run.id, u })
+}
+
+/// Runs CalculiX's frequency analysis (`*FREQUENCY`, ADR-0066) on `mesh` under `runs_root`: the lowest
+/// `case.modes` natural frequencies with `case.density` per region (`*DENSITY`) and the components
+/// `case.rollers` and `case.mounts` hold (`rumi_structural::constraints`, as rumi's modal run takes them).
+/// The run and the `ccx` lookup are [`run_thermal`]'s, and so are its `CcxUnavailable`, `CcxFailed` and
+/// `Dat` errors. `Model` here is a support rumi cannot resolve, a mount with a non-zero value (a modal
+/// run holds components, it does not move them), no mode asked, a region with no density or a density
+/// that is not positive, or a model the `.inp` writer refuses. Tet4 and Tet10.
+pub fn run_modal(
+    mesh: &VolumeMesh,
+    case: &ModalCase,
+    runs_root: &Path,
+) -> Result<ModalResult, Error> {
+    let model_error = |detail: String| Error::Model { detail };
+    let constraints = rumi_structural::constraints(mesh, &case.rollers, &case.mounts)
+        .map_err(|e| model_error(e.to_string()))?;
+    if let Some((node, axis, u)) = constraints.iter().find(|(_, _, u)| u.value() != 0.0) {
+        return Err(model_error(format!(
+            "a mount moves node {node} by {} mm along {axis:?}: a modal run only holds components",
+            u.value()
+        )));
+    }
+    if case.density.is_empty() {
+        return Err(model_error("a modal run needs a density per region".into()));
+    }
+    let model = inp::Model {
+        materials: case.materials.clone(),
+        constraints,
+        density: case.density.clone(),
+        ..inp::Model::default()
+    };
+    let step = inp::Step::Frequency { modes: case.modes };
+    let (run, dat) = run_job(mesh, &model, &step, runs_root)?;
+    let frequency = dat::read_frequencies(&dat)?;
+    if frequency.len() != case.modes {
+        return Err(Error::Dat {
+            detail: format!(
+                "job.dat lists {} eigenfrequencies, {} were asked",
+                frequency.len(),
+                case.modes
+            ),
+        });
+    }
+    let total_effective_mass = dat::read_total_effective_mass(&dat)?;
+    Ok(ModalResult {
+        run: run.id,
+        frequency,
+        total_effective_mass,
+    })
 }
 
 #[cfg(test)]
@@ -330,6 +443,7 @@ mod tests {
             ]),
             tet_mids: Vec::new(),
             boundary_mids: BTreeMap::new(),
+            ..Default::default()
         }
     }
 

@@ -1,18 +1,24 @@
-//! The `mesh`, `inspect`, `thermal_steady` and `structural_static` tools: request DTOs that convert to the core types (no core type gains a
+//! The `mesh`, `inspect`, `thermal_steady`, `structural_static` and `modal` tools: request DTOs that convert to the core types (no core type gains a
 //! derive, ADR-0009), the calls, and the core-error to error-kind map (spec E8-01).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use rmcp::schemars::{self, JsonSchema};
+use rumi_core::StiffnessPerArea;
 use rumi_core::{
-    BodyForce, Conductivity, Cte, HeatGeneration, HeatTransferCoeff, Length, Point3, Ratio, Stress,
-    Temperature,
+    Acceleration, AccelerationPsd, BodyForce, Conductivity, Cte, Density, Frequency, HeatFlow,
+    HeatFlux, HeatGeneration, HeatTransferCoeff, Length, Point3, Ratio, Stress, Temperature,
 };
 use rumi_jobs::Run;
 use rumi_mesh_gmsh::{ElementOrder, MeshSpec};
-use rumi_structural::{ElasticMaterial, Mount, RunId, StaticInput};
-use rumi_thermal::{Axis, Convection, FacePlane};
+use rumi_mesh_inhouse::faces::{FaceQuery, GivenSurface};
+use rumi_structural::{
+    BaseShake, ElasticMaterial, EngineeringConstants, Expansion, ExpansionCurve, ExportDetail,
+    GeneralMaterial, Gravity, MaterialFrame, ModalInput, Mount, Pressure, RunId, Spectrum,
+    StaticInput, StaticOptions,
+};
+use rumi_thermal::{Axis, ConductivityTensor, Convection, FacePlane};
 use rumi_validate::{Check, WORST, inspect as inspect_mesh};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -57,7 +63,7 @@ enum MesherDto {
 }
 
 /// A coordinate axis.
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 #[schemars(crate = "rmcp::schemars")]
 enum AxisDto {
@@ -79,16 +85,493 @@ impl From<AxisDto> for Axis {
     }
 }
 
+/// How much a run's `export.json` carries (ADR-0062).
+#[derive(Debug, Clone, Copy, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+#[schemars(crate = "rmcp::schemars")]
+enum ExportDto {
+    /// ADR-0018's version 1: each face's nodes, coordinates and `T_K` or `u_mm`.
+    #[default]
+    Faces,
+    /// Also each face's `region`; a structural run adds `T_K` and `sigma_Pa` at each face's nodes, each region's `peak_tensile_Pa` and `peak_tensile_node`, and `reactions`, the force in N each roller and mount applies to the body.
+    Stress,
+    /// Also each region's `nodes`, `xyz_mm`, `cells` and its fields at those nodes.
+    Regions,
+}
+
+impl From<ExportDto> for ExportDetail {
+    fn from(e: ExportDto) -> ExportDetail {
+        match e {
+            ExportDto::Faces => ExportDetail::Faces,
+            ExportDto::Stress => ExportDetail::Stress,
+            ExportDto::Regions => ExportDetail::Regions,
+        }
+    }
+}
+
+/// Where a part sits (spec E4-18): it is a solid of revolution about `axis`, from `origin_mm` towards `axis`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct FrameDto {
+    /// The part's origin, in mm (default the global origin).
+    #[serde(default)]
+    origin_mm: [f64; 3],
+    /// The part's axis, a unit vector (default `+z`); with `x_axis`, unit and orthogonal within 1e-9 (`rumi-core::tolerance::MATERIAL_TENSOR`), else `invalid_request`: never normalised.
+    #[serde(default = "axis_z")]
+    axis: [f64; 3],
+    /// The direction angles are measured from, a unit vector normal to `axis` (default `+x`).
+    #[serde(default = "axis_x")]
+    x_axis: [f64; 3],
+}
+
+fn axis_z() -> [f64; 3] {
+    [0.0, 0.0, 1.0]
+}
+
+fn axis_x() -> [f64; 3] {
+    [1.0, 0.0, 0.0]
+}
+
+impl Default for FrameDto {
+    fn default() -> Self {
+        Self {
+            origin_mm: [0.0; 3],
+            axis: axis_z(),
+            x_axis: axis_x(),
+        }
+    }
+}
+
+impl FrameDto {
+    fn frame(&self) -> rumi_parts::Frame {
+        let v = |a: [f64; 3]| rumi_core::units::Vector3 {
+            x: Length::new(a[0]),
+            y: Length::new(a[1]),
+            z: Length::new(a[2]),
+        };
+        rumi_parts::Frame {
+            origin: Point3 {
+                x: Length::new(self.origin_mm[0]),
+                y: Length::new(self.origin_mm[1]),
+                z: Length::new(self.origin_mm[2]),
+            },
+            x_axis: v(self.x_axis),
+            z_axis: v(self.axis),
+        }
+    }
+}
+
+/// A flat disc on a disc's back face (a mount pad).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct PadDto {
+    /// Distance of the pad's centre from the axis, in mm.
+    radial_mm: f64,
+    /// Angle of the pad's centre from the frame's `x_axis` about `axis`, in rad.
+    azimuth_rad: f64,
+    /// The pad's radius, in mm.
+    radius_mm: f64,
+}
+
+/// One cap face of a capped disc.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct CapFaceDto {
+    /// Radius of curvature, in mm, positive when the centre of curvature is on the `+axis` side of the face's vertex; absent or null, flat.
+    #[serde(default)]
+    curvature_radius_mm: Option<f64>,
+    /// Radius from the axis at which the curved face stops and a flat seat goes on to the rim, in mm; absent or null, the face reaches the rim.
+    #[serde(default)]
+    cap_radius_mm: Option<f64>,
+}
+
+impl CapFaceDto {
+    fn face(&self) -> rumi_parts::CapFace {
+        rumi_parts::CapFace {
+            profile: profile(self.curvature_radius_mm),
+            cap_radius: self.cap_radius_mm.map(Length::new),
+        }
+    }
+}
+
+fn profile(curvature_radius_mm: Option<f64>) -> rumi_parts::Profile {
+    match curvature_radius_mm {
+        None => rumi_parts::Profile::Flat,
+        Some(r) => rumi_parts::Profile::Sphere {
+            radius: Length::new(r),
+        },
+    }
+}
+
+/// One step of a barrel's bore.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct BoreStepDto {
+    /// The bore's radius over this step, in mm.
+    radius_mm: f64,
+    /// The step's length along the axis, in mm.
+    length_mm: f64,
+}
+
+/// A part built from parameters (spec E4-18, ADR-0063): `name` is its region and the prefix of its datum faces.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+enum PartDto {
+    /// A disc whose front face, flat or spherical, has its vertex at the origin facing `-axis`, with a flat back and optional pads. Faces `front_tag`, `<name>:back`, `<name>:rim0` to `rim3`, `<name>:pad<k>`.
+    Disc {
+        /// The part's name.
+        name: String,
+        /// Where the part sits (default the global frame).
+        #[serde(default)]
+        frame: FrameDto,
+        /// The disc's radius, in mm.
+        radius_mm: f64,
+        /// Thickness on the axis, in mm.
+        thickness_mm: f64,
+        /// The front face's radius of curvature, in mm (signed as a cap face's); absent or null, flat.
+        #[serde(default)]
+        front_curvature_radius_mm: Option<f64>,
+        /// The front face's tag, an opaque string (absent: `<name>:front`); it must not repeat another face's tag.
+        #[serde(default)]
+        front_tag: Option<String>,
+        /// Mount pads on the back face (default none).
+        #[serde(default)]
+        pads: Vec<PadDto>,
+    },
+    /// A disc with a cap on each side: the front cap's vertex at the origin facing `-axis`, the back cap's at `thickness_mm`, a cylindrical rim. Faces `front_tag`, `back_tag`, `<name>:rim`, `<name>:seat0`, `<name>:seat1`.
+    CappedDisc {
+        /// The part's name.
+        name: String,
+        /// Where the part sits (default the global frame).
+        #[serde(default)]
+        frame: FrameDto,
+        /// The rim's radius, in mm.
+        radius_mm: f64,
+        /// Thickness on the axis, between the two vertices, in mm.
+        thickness_mm: f64,
+        /// The front cap (default flat to the rim).
+        #[serde(default)]
+        front: CapFaceDto,
+        /// The back cap (default flat to the rim).
+        #[serde(default)]
+        back: CapFaceDto,
+        /// The front cap's tag, an opaque string (absent: `<name>:front`); it must not repeat another face's tag.
+        #[serde(default)]
+        front_tag: Option<String>,
+        /// The back cap's tag, an opaque string (absent: `<name>:back`); it must not repeat another face's tag.
+        #[serde(default)]
+        back_tag: Option<String>,
+    },
+    /// A tube with a stepped bore. Faces `<name>:outer`, `<name>:end0`, `<name>:end1`, `<name>:bore<k>`, `<name>:seat<k>` (the shoulder between steps `k` and `k + 1`).
+    Barrel {
+        /// The part's name.
+        name: String,
+        /// Where the part sits (default the global frame).
+        #[serde(default)]
+        frame: FrameDto,
+        /// The outer radius, in mm.
+        outer_radius_mm: f64,
+        /// The bore's steps from `end0`, at least one.
+        bore: Vec<BoreStepDto>,
+    },
+    /// A ring. Faces `<name>:inner`, `<name>:outer`, `<name>:end0`, `<name>:end1`.
+    Spacer {
+        /// The part's name.
+        name: String,
+        /// Where the part sits (default the global frame).
+        #[serde(default)]
+        frame: FrameDto,
+        /// The inner radius, in mm.
+        inner_radius_mm: f64,
+        /// The outer radius, in mm.
+        outer_radius_mm: f64,
+        /// The length along the axis, in mm.
+        length_mm: f64,
+    },
+    /// A ring, as `spacer`.
+    Retainer {
+        /// The part's name.
+        name: String,
+        /// Where the part sits (default the global frame).
+        #[serde(default)]
+        frame: FrameDto,
+        /// The inner radius, in mm.
+        inner_radius_mm: f64,
+        /// The outer radius, in mm.
+        outer_radius_mm: f64,
+        /// The length along the axis, in mm.
+        length_mm: f64,
+    },
+}
+
+impl PartDto {
+    fn spec(&self) -> rumi_parts::PartSpec {
+        use rumi_parts::{Barrel, BoreStep, CappedDisc, Disc, Pad, PartSpec, Ring};
+        let ring = |name: &String, frame: &FrameDto, inner: f64, outer: f64, length: f64| Ring {
+            name: name.clone(),
+            frame: frame.frame(),
+            inner_radius: Length::new(inner),
+            outer_radius: Length::new(outer),
+            length: Length::new(length),
+        };
+        match self {
+            PartDto::Disc {
+                name,
+                frame,
+                radius_mm,
+                thickness_mm,
+                front_curvature_radius_mm,
+                front_tag,
+                pads,
+            } => PartSpec::Disc(Disc {
+                name: name.clone(),
+                frame: frame.frame(),
+                radius: Length::new(*radius_mm),
+                thickness: Length::new(*thickness_mm),
+                front: profile(*front_curvature_radius_mm),
+                front_tag: front_tag.clone(),
+                pads: pads
+                    .iter()
+                    .map(|p| Pad {
+                        radial: Length::new(p.radial_mm),
+                        azimuth: rumi_core::units::Angle::new(p.azimuth_rad),
+                        radius: Length::new(p.radius_mm),
+                    })
+                    .collect(),
+            }),
+            PartDto::CappedDisc {
+                name,
+                frame,
+                radius_mm,
+                thickness_mm,
+                front,
+                back,
+                front_tag,
+                back_tag,
+            } => PartSpec::CappedDisc(CappedDisc {
+                name: name.clone(),
+                frame: frame.frame(),
+                radius: Length::new(*radius_mm),
+                thickness: Length::new(*thickness_mm),
+                front: front.face(),
+                back: back.face(),
+                front_tag: front_tag.clone(),
+                back_tag: back_tag.clone(),
+            }),
+            PartDto::Barrel {
+                name,
+                frame,
+                outer_radius_mm,
+                bore,
+            } => PartSpec::Barrel(Barrel {
+                name: name.clone(),
+                frame: frame.frame(),
+                outer_radius: Length::new(*outer_radius_mm),
+                bore: bore
+                    .iter()
+                    .map(|s| BoreStep {
+                        radius: Length::new(s.radius_mm),
+                        length: Length::new(s.length_mm),
+                    })
+                    .collect(),
+            }),
+            PartDto::Spacer {
+                name,
+                frame,
+                inner_radius_mm,
+                outer_radius_mm,
+                length_mm,
+            } => PartSpec::Spacer(ring(
+                name,
+                frame,
+                *inner_radius_mm,
+                *outer_radius_mm,
+                *length_mm,
+            )),
+            PartDto::Retainer {
+                name,
+                frame,
+                inner_radius_mm,
+                outer_radius_mm,
+                length_mm,
+            } => PartSpec::Retainer(ring(
+                name,
+                frame,
+                *inner_radius_mm,
+                *outer_radius_mm,
+                *length_mm,
+            )),
+        }
+    }
+}
+
+/// A surface given by value, in the STEP's frame in mm (spec E3-09 v2, row `step-faces`).
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+enum SurfaceDto {
+    /// The plane through `point_mm` normal to `normal` (its sign is not read).
+    Plane {
+        /// A point of the plane, in mm.
+        point_mm: [f64; 3],
+        /// A normal direction (any length but zero).
+        normal: [f64; 3],
+    },
+    /// The sphere of `radius_mm` about `centre_mm`.
+    Sphere {
+        /// The centre, in mm.
+        centre_mm: [f64; 3],
+        /// The radius, in mm (> 0).
+        radius_mm: f64,
+    },
+    /// The cylinder of `radius_mm` about the line through `axis_point_mm` along `axis`.
+    Cylinder {
+        /// A point of the axis, in mm.
+        axis_point_mm: [f64; 3],
+        /// The axis direction (any length but zero; its sign is not read).
+        axis: [f64; 3],
+        /// The radius, in mm (> 0).
+        radius_mm: f64,
+    },
+    /// The half-cone from `apex_mm` along `axis`, radius `t tan(half_angle_rad)` at distance `t` along it.
+    Cone {
+        /// The apex, in mm.
+        apex_mm: [f64; 3],
+        /// From the apex into the half-cone (any length but zero).
+        axis: [f64; 3],
+        /// Between the axis and a generator, in rad, in (0, pi/2).
+        half_angle_rad: f64,
+    },
+}
+
+fn point_mm(a: [f64; 3]) -> Point3 {
+    Point3 {
+        x: Length::new(a[0]),
+        y: Length::new(a[1]),
+        z: Length::new(a[2]),
+    }
+}
+
+fn direction(a: [f64; 3]) -> rumi_core::units::Vector3 {
+    rumi_core::units::Vector3 {
+        x: Length::new(a[0]),
+        y: Length::new(a[1]),
+        z: Length::new(a[2]),
+    }
+}
+
+impl SurfaceDto {
+    fn surface(self) -> GivenSurface {
+        match self {
+            SurfaceDto::Plane {
+                point_mm: p,
+                normal,
+            } => GivenSurface::Plane {
+                point: point_mm(p),
+                normal: direction(normal),
+            },
+            SurfaceDto::Sphere {
+                centre_mm,
+                radius_mm,
+            } => GivenSurface::Sphere {
+                centre: point_mm(centre_mm),
+                radius: Length::new(radius_mm),
+            },
+            SurfaceDto::Cylinder {
+                axis_point_mm,
+                axis,
+                radius_mm,
+            } => GivenSurface::Cylinder {
+                axis_point: point_mm(axis_point_mm),
+                axis: direction(axis),
+                radius: Length::new(radius_mm),
+            },
+            SurfaceDto::Cone {
+                apex_mm,
+                axis,
+                half_angle_rad,
+            } => GivenSurface::Cone {
+                apex: point_mm(apex_mm),
+                axis: direction(axis),
+                half_angle: rumi_core::units::Angle::new(half_angle_rad),
+            },
+        }
+    }
+}
+
+/// A face of a STEP named by geometry (spec E3-09 v2, row `step-faces`): its tag replaces `brep:<i>`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct FaceDto {
+    /// The face's tag in the mesh (not empty, not `brep:...` or `gmsh:...`, each tag once), e.g. `opt:0`.
+    tag: String,
+    /// The surface the face lies on; a face matches when its own surface is this one within 1e-3 mm.
+    #[serde(default)]
+    surface: Option<SurfaceDto>,
+    /// A point on the face, in mm (within 1e-3 mm of it): alone it names the face, as `<stem>.faces.json` does; with `surface` it picks among several faces on it.
+    #[serde(default)]
+    at_mm: Option<[f64; 3]>,
+    /// The product name (the in-house region) of the solid the face belongs to, for coincident faces of two solids.
+    #[serde(default)]
+    solid: Option<String>,
+}
+
+impl FaceDto {
+    fn query(&self) -> FaceQuery {
+        FaceQuery {
+            tag: self.tag.clone(),
+            surface: self.surface.map(SurfaceDto::surface),
+            at: self.at_mm.map(point_mm),
+            solid: self.solid.clone(),
+        }
+    }
+}
+
+/// What a `mesh` request meshes: a STEP file, or parts built from parameters.
+pub(crate) enum MeshSource<'a> {
+    /// `step_path`, an existing file.
+    Step(&'a Path),
+    /// `parts`, converted.
+    Parts(Vec<rumi_parts::PartSpec>),
+}
+
+impl<'a> MeshSource<'a> {
+    /// The STEP file. `parts` is `invalid_request`: only `mesher: inhouse` takes them (`MeshRequest::spec`
+    /// has refused the request before this is reached).
+    fn path(&self) -> Result<&'a Path, ToolError> {
+        match self {
+            MeshSource::Step(path) => Ok(path),
+            MeshSource::Parts(_) => Err(err("invalid_request", PARTS_NEED_INHOUSE)),
+        }
+    }
+}
+
+const PARTS_NEED_INHOUSE: &str =
+    "parts: mesher gmsh reads a STEP; parts are built and meshed by mesher inhouse";
+
 /// `mesh` request (also nested in `thermal_steady`).
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "rmcp::schemars")]
 pub(crate) struct MeshRequest {
-    /// STEP file, read relative to the working directory. With `mesher` `gmsh`, a `<stem>.faces.json` beside it names faces and a `<stem>.heal.json` drops or cuts solids; `inhouse` reads neither and refuses a STEP that has one (mesh a copy without it).
-    step_path: PathBuf,
-    /// Element size at most, in mm (> 0).
+    /// STEP file, read relative to the working directory; give this or `parts`, not both. With `mesher` `gmsh`, a `<stem>.faces.json` beside it names faces and a `<stem>.heal.json` drops or cuts solids; `inhouse` reads neither and refuses a STEP that has one (mesh a copy without it).
+    #[serde(default)]
+    step_path: Option<PathBuf>,
+    /// Parts built from parameters instead of a STEP (`mesher: inhouse` only; spec E4-18): each part's `name` is its region and the prefix of its faces `<name>:<face>`; a disc's front and a capped disc's caps take the caller's `front_tag` and `back_tag`. Give this or `step_path`, not both.
+    #[serde(default)]
+    parts: Option<Vec<PartDto>>,
+    /// The target edge length, in mm (> 0), not a bound on every edge: Gmsh's `Mesh.MeshSizeMax`; in-house, curves cut
+    /// into pieces of at most it, surface triangles refined to 1.5 equilateral triangles' area on it, and the interior
+    /// refined towards an edge of at most sqrt 2 times it before the improvement pass, which can lengthen some edges;
+    /// most edges end within it over sqrt 2 to sqrt 2 times it (ADR-0071).
     size_mm: f64,
-    /// `linear` (Tet4, default) or `quadratic` (Tet10; `gmsh` only, `inhouse` is `not_implemented`).
+    /// `linear` (Tet4, default) or `quadratic` (Tet10; `gmsh`, or `inhouse` with `parts` or a `step_path`, one or several parts or solids).
     #[serde(default)]
     order: OrderDto,
     /// `gmsh` only (`inhouse` refuses it). Tolerance of the boolean fragment that bonds the import's solids, in mm (> 0, finite); absent, `rumi-core::tolerance::IMPORT_BOOLEAN` (1 um). Raise it for a dirty export whose parts do not quite touch.
@@ -97,6 +580,9 @@ pub(crate) struct MeshRequest {
     /// `gmsh` (default) or `inhouse`.
     #[serde(default)]
     mesher: MesherDto,
+    /// `inhouse` with a `step_path` only (spec E3-09 v2): faces of the STEP named by geometry, each `{"tag", "surface", "at_mm", "solid"}` with a `surface` (`kind` `plane`, `sphere`, `cylinder` or `cone`), a point `at_mm` on the face, or both, in the STEP's frame in mm. The face's mesh tag is `tag` instead of `brep:<i>`. Default none.
+    #[serde(default)]
+    faces: Vec<FaceDto>,
 }
 
 impl MeshRequest {
@@ -104,19 +590,46 @@ impl MeshRequest {
         if self.size_mm <= 0.0 {
             return Err(err("invalid_request", "size_mm must be > 0"));
         }
-        if self.mesher == MesherDto::Inhouse {
-            if self.boolean_tolerance_mm.is_some() {
+        match (&self.step_path, &self.parts) {
+            (Some(_), Some(_)) => {
                 return Err(err(
                     "invalid_request",
-                    "boolean_tolerance_mm: Gmsh's fragment tolerance; mesher inhouse takes none",
+                    "step_path and parts: give one, not both",
                 ));
             }
-            if self.order == OrderDto::Quadratic {
+            (None, None) => {
+                return Err(err("invalid_request", "give step_path or parts"));
+            }
+            (None, Some(parts)) if parts.is_empty() => {
+                return Err(err("invalid_request", "parts: at least one part"));
+            }
+            (None, Some(_)) if self.mesher != MesherDto::Inhouse => {
+                return Err(err("invalid_request", PARTS_NEED_INHOUSE));
+            }
+            _ => {}
+        }
+        if !self.faces.is_empty() {
+            if self.mesher != MesherDto::Inhouse {
                 return Err(err(
-                    "not_implemented",
-                    "order quadratic: mesher inhouse makes Tet4 only; use order linear or mesher gmsh",
+                    "invalid_request",
+                    "faces: mesher inhouse only; mesher gmsh names faces by <stem>.faces.json beside the STEP",
                 ));
             }
+            if self.parts.is_some() {
+                return Err(err(
+                    "invalid_request",
+                    "faces: a STEP's faces; parts are tagged from construction (front_tag, back_tag, <name>:<face>)",
+                ));
+            }
+            rumi_mesh_inhouse::faces::check_queries(&self.face_queries())
+                .map_err(|e| err("invalid_request", format!("faces: {e}")))?;
+        }
+        // Tet10 of a STEP, of one or several solids, is the run's (ADR-0068, ADR-0070).
+        if self.mesher == MesherDto::Inhouse && self.boolean_tolerance_mm.is_some() {
+            return Err(err(
+                "invalid_request",
+                "boolean_tolerance_mm: Gmsh's fragment tolerance; mesher inhouse takes none",
+            ));
         }
         let boolean_tolerance = match self.boolean_tolerance_mm {
             None => rumi_core::tolerance::IMPORT_BOOLEAN.length(),
@@ -139,19 +652,24 @@ impl MeshRequest {
         })
     }
 
-    fn step(&self) -> Result<&Path, ToolError> {
-        let not_found = |e: String| {
-            err(
-                "step_not_found",
-                format!("{}: {e}", self.step_path.display()),
-            )
+    /// The `faces` entries as the in-house mesher's queries.
+    fn face_queries(&self) -> Vec<FaceQuery> {
+        self.faces.iter().map(FaceDto::query).collect()
+    }
+
+    /// What to mesh: the STEP file, which must exist (`step_not_found`), or the parts.
+    fn step(&self) -> Result<MeshSource<'_>, ToolError> {
+        let Some(step_path) = &self.step_path else {
+            let parts = self.parts.as_deref().unwrap_or_default();
+            return Ok(MeshSource::Parts(parts.iter().map(PartDto::spec).collect()));
         };
-        let meta = std::fs::metadata(&self.step_path).map_err(|e| not_found(e.to_string()))?;
+        let not_found = |e: String| err("step_not_found", format!("{}: {e}", step_path.display()));
+        let meta = std::fs::metadata(step_path).map_err(|e| not_found(e.to_string()))?;
         if !meta.is_file() {
             return Err(not_found("not a file".to_string()));
         }
-        std::fs::File::open(&self.step_path).map_err(|e| not_found(e.to_string()))?;
-        Ok(&self.step_path)
+        std::fs::File::open(step_path).map_err(|e| not_found(e.to_string()))?;
+        Ok(MeshSource::Step(step_path))
     }
 }
 
@@ -197,6 +715,92 @@ struct ConvectionDto {
     ambient_k: f64,
 }
 
+/// A named face held at a temperature.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct FixedFaceDto {
+    /// A boundary face, named as `convection`'s `face` is; of any shape.
+    face: String,
+    /// The temperature, in K.
+    t_k: f64,
+}
+
+/// A heat flux on a named face.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct FluxDto {
+    /// A boundary face, named as `convection`'s `face` is.
+    face: String,
+    /// Heat flux into the body, in W/m²; negative takes heat out.
+    q_w_per_m2: f64,
+}
+
+/// A power on a named face.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct PowerDto {
+    /// A boundary face, named as `convection`'s `face` is.
+    face: String,
+    /// Heat flow into the body through the whole face, in W, spread uniformly over its area.
+    p_w: f64,
+}
+
+/// A heat source given as a field on a regular grid in the geometry's frame.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct HeatSourceDto {
+    /// The grid's first point `[x, y, z]`, in mm.
+    origin_mm: [f64; 3],
+    /// The distance between grid points along x, y and z, in mm; each > 0.
+    spacing_mm: [f64; 3],
+    /// How many grid points along x, y and z; each 2 or more.
+    counts: [usize; 3],
+    /// The source at each grid point, in W/m³, x fastest, then y, then z: `counts[0] * counts[1] * counts[2]` values. It is interpolated trilinearly at the mesh nodes and added to `heat_generation_w_per_m3`; the grid must cover every mesh node.
+    q_w_per_m3: Vec<f64>,
+}
+
+/// The material frame a request gives, or the part's own when it gives none.
+fn frame_of(frame: Option<[[f64; 3]; 3]>) -> MaterialFrame {
+    frame.map_or(MaterialFrame::PART, |[x, y, z]| MaterialFrame {
+        x: x.map(Ratio::new),
+        y: y.map(Ratio::new),
+        z: z.map(Ratio::new),
+    })
+}
+
+/// A conductivity tensor in a material frame (ADR-0065).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct ConductivityTensorDto {
+    /// The conductivity along the material axes, 3 × 3 in W/(m·K), symmetric and positive definite: heat flux `q = -K grad T`.
+    k_w_per_m_k: [[f64; 3]; 3],
+    /// The material axes `[x, y, z]`, each a unit vector in the geometry's frame, orthonormal and right-handed (default: the geometry's own axes).
+    #[serde(default)]
+    frame: Option<[[f64; 3]; 3]>,
+}
+
+impl ConductivityTensorDto {
+    /// The core tensor, checked: a tensor that is not one is `invalid_request` naming `region`.
+    fn tensor(&self, region: &str) -> Result<ConductivityTensor, ToolError> {
+        let tensor = ConductivityTensor {
+            k: self.k_w_per_m_k.map(|row| row.map(Conductivity::new)),
+            frame: frame_of(self.frame),
+        };
+        tensor.check().map_err(|e| {
+            err(
+                "invalid_request",
+                format!("conductivity_tensors {region}: {e}"),
+            )
+        })?;
+        Ok(tensor)
+    }
+}
+
 /// `thermal_steady` request.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -206,14 +810,35 @@ pub(crate) struct ThermalRequest {
     mesh: MeshRequest,
     /// Every boundary face in each plane is held at its temperature.
     fixed: Vec<FixedDto>,
+    /// Named faces held at a temperature, of any shape (default none).
+    #[serde(default)]
+    fixed_faces: Vec<FixedFaceDto>,
     /// Convective faces (default none).
     #[serde(default)]
     convection: Vec<ConvectionDto>,
-    /// Region name to conductivity in W/(m·K), one entry per region.
+    /// Heat fluxes on named faces (default none).
+    #[serde(default)]
+    flux: Vec<FluxDto>,
+    /// Powers on named faces (default none).
+    #[serde(default)]
+    power: Vec<PowerDto>,
+    /// Region name to conductivity in W/(m·K), one entry per region that is not in `conductivity_tensors`.
     conductivity_w_per_m_k: BTreeMap<String, f64>,
+    /// Region name to a conductivity tensor in a material frame, for the regions that are not isotropic (default none). A region is in this or in `conductivity_w_per_m_k`, not both.
+    #[serde(default)]
+    conductivity_tensors: BTreeMap<String, ConductivityTensorDto>,
     /// Uniform heat generation in W/m³ (default 0).
     #[serde(default)]
     heat_generation_w_per_m3: f64,
+    /// A heat source given as a field, added to `heat_generation_w_per_m3` (default none).
+    #[serde(default)]
+    heat_source: Option<HeatSourceDto>,
+    /// How much `export.json` carries: `faces` (default), `stress` or `regions` (ADR-0062).
+    #[serde(default)]
+    export: ExportDto,
+    /// Thin conducting joints between two regions (default none; ADR-0067). The run splits each interface, so the temperature jumps across it.
+    #[serde(default)]
+    joints: Vec<JointDto>,
 }
 
 /// A roller: the `fix` component of u is zero on the faces in the plane `axis = at_mm`.
@@ -275,6 +900,143 @@ struct MaterialDto {
     alpha_per_k: f64,
 }
 
+/// The nine engineering constants of an orthotropic solid along its material axes 1, 2, 3.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct EngineeringDto {
+    /// Young's moduli `[E1, E2, E3]`, in Pa.
+    e_pa: [f64; 3],
+    /// Poisson's ratio ν12: the strain along 2 over minus the strain along 1 under a pull along 1.
+    nu12: f64,
+    /// Poisson's ratio ν13.
+    nu13: f64,
+    /// Poisson's ratio ν23.
+    nu23: f64,
+    /// Shear modulus of the 1-2 plane, in Pa.
+    g12_pa: f64,
+    /// Shear modulus of the 2-3 plane, in Pa.
+    g23_pa: f64,
+    /// Shear modulus of the 3-1 plane, in Pa.
+    g31_pa: f64,
+}
+
+/// One point of an expansion table.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct ExpansionPointDto {
+    /// The temperature, in K.
+    t_k: f64,
+    /// The instantaneous (tangent) expansion at `t_k` along the material axes, 3 × 3 in 1/K, symmetric.
+    alpha_per_k: [[f64; 3]; 3],
+}
+
+/// A general thermo-elastic material in a material frame (ADR-0065).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct GeneralMaterialDto {
+    /// The stiffness along the material axes, 6 × 6 in Pa, symmetric and positive definite: stress = stiffness × strain in the order xx, yy, zz, xy, yz, zx with engineering shear strain, so entry [3][3] is the shear modulus of the xy plane. Give this or `engineering`.
+    #[serde(default)]
+    stiffness_pa: Option<[[f64; 6]; 6]>,
+    /// The nine engineering constants of an orthotropic solid, in place of `stiffness_pa`.
+    #[serde(default)]
+    engineering: Option<EngineeringDto>,
+    /// The expansion along the material axes, 3 × 3 in 1/K, symmetric, the same at every temperature. Give this or `expansion_table`.
+    #[serde(default)]
+    expansion_per_k: Option<[[f64; 3]; 3]>,
+    /// The expansion as a table against temperature, in place of `expansion_per_k`: two or more points, temperatures strictly increasing, linear between points. The thermal strain is the integral of the expansion from `t_ref_k` to the temperature; `t_ref_k` and every nodal temperature must lie inside the table.
+    #[serde(default)]
+    expansion_table: Option<Vec<ExpansionPointDto>>,
+    /// The material axes `[x, y, z]`, each a unit vector in the geometry's frame, orthonormal and right-handed (default: the geometry's own axes).
+    #[serde(default)]
+    frame: Option<[[f64; 3]; 3]>,
+}
+
+impl GeneralMaterialDto {
+    /// The core material, checked: a material that is not one, or a table that does not hold `t_ref`,
+    /// is `invalid_request` naming `region`.
+    fn material(&self, region: &str, t_ref: Temperature) -> Result<GeneralMaterial, ToolError> {
+        let bad = |detail: String| {
+            err(
+                "invalid_request",
+                format!("general_materials {region}: {detail}"),
+            )
+        };
+        let stiffness = match (&self.stiffness_pa, &self.engineering) {
+            (Some(c), None) => c.map(|row| row.map(Stress::new)),
+            (None, Some(e)) => EngineeringConstants {
+                e: e.e_pa.map(Stress::new),
+                nu12: Ratio::new(e.nu12),
+                nu13: Ratio::new(e.nu13),
+                nu23: Ratio::new(e.nu23),
+                g12: Stress::new(e.g12_pa),
+                g23: Stress::new(e.g23_pa),
+                g31: Stress::new(e.g31_pa),
+            }
+            .stiffness()
+            .map_err(|e| bad(e.to_string()))?,
+            _ => {
+                return Err(bad(
+                    "give exactly one of stiffness_pa and engineering".to_string()
+                ));
+            }
+        };
+        let expansion = match (&self.expansion_per_k, &self.expansion_table) {
+            (Some(a), None) => Expansion::Constant(a.map(|row| row.map(Cte::new))),
+            (None, Some(table)) => Expansion::Curve(ExpansionCurve {
+                points: table
+                    .iter()
+                    .map(|p| {
+                        (
+                            Temperature::new(p.t_k),
+                            p.alpha_per_k.map(|row| row.map(Cte::new)),
+                        )
+                    })
+                    .collect(),
+            }),
+            _ => {
+                return Err(bad(
+                    "give exactly one of expansion_per_k and expansion_table".to_string(),
+                ));
+            }
+        };
+        let material = GeneralMaterial {
+            stiffness,
+            expansion,
+            frame: frame_of(self.frame),
+        };
+        material.check().map_err(|e| bad(e.to_string()))?;
+        if let Expansion::Curve(curve) = &material.expansion {
+            curve.strain(t_ref, t_ref).map_err(|e| bad(e.to_string()))?;
+        }
+        Ok(material)
+    }
+}
+
+/// A pressure on a named face.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct PressureDto {
+    /// A boundary face, named as a face mount's `face` is.
+    face: String,
+    /// The pressure, in Pa, positive pushing into the body.
+    p_pa: f64,
+}
+
+/// Gravity with a density per region.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct GravityDto {
+    /// The acceleration `[x, y, z]`, in m/s², in the mesh's frame.
+    g_m_per_s2: [f64; 3],
+    /// Region name to density in kg/m³, one entry per region.
+    density_kg_per_m3: BTreeMap<String, f64>,
+}
+
 /// `structural_static` request.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -284,8 +1046,11 @@ pub(crate) struct StructuralRequest {
     thermal_run_id: String,
     /// The stress-free temperature, in K.
     t_ref_k: f64,
-    /// Region name to material, one entry per region.
+    /// Region name to isotropic material, one entry per region that is not in `general_materials`.
     materials: BTreeMap<String, MaterialDto>,
+    /// Region name to a general material (a stiffness, an expansion and a material frame), for the regions that are not isotropic or whose expansion is a table (default none). A region is in this or in `materials`, not both. The export's `sigma_Pa` stays in the geometry's frame.
+    #[serde(default)]
+    general_materials: BTreeMap<String, GeneralMaterialDto>,
     /// Body force `[x, y, z]` in N/m³ (default zeros).
     #[serde(default)]
     body_force_n_per_m3: [f64; 3],
@@ -294,9 +1059,21 @@ pub(crate) struct StructuralRequest {
     /// Mounts (default none).
     #[serde(default)]
     mounts: Vec<MountDto>,
-    /// Also write per-region nodal stress (default false).
+    /// Pressures on named faces (default none).
+    #[serde(default)]
+    pressure: Vec<PressureDto>,
+    /// Gravity with a density per region, added to `body_force_n_per_m3` (default none).
+    #[serde(default)]
+    gravity: Option<GravityDto>,
+    /// Also write per-region nodal stress, `stress_nodal.json` (default false). Deprecated: use `export: "regions"`, whose `sigma_Pa` is each element's stress taken at the node; this file's mean of centroid stresses reads low on a face under bending (0.56 of the face's stress on a two-element-deep plate).
     #[serde(default)]
     nodal_stress: bool,
+    /// How much `export.json` carries: `faces` (default), `stress` or `regions` (ADR-0062).
+    #[serde(default)]
+    export: ExportDto,
+    /// Thin elastic bonds between two regions (default none; ADR-0067). Every joint of the thermal run must be a bond here, with the same `between` in the same order.
+    #[serde(default)]
+    bonds: Vec<BondDto>,
 }
 
 /// JSON Schema of a request type.
@@ -363,15 +1140,26 @@ fn mapped_error(e: &rumi_core::Error, fallback: &'static str) -> ToolError {
             }
             let kind = match *what {
                 "gmsh" => gmsh_kind(detail),
-                "face selection" | "convection" => "unknown_face",
+                "face selection" | "convection" | "face match" => "unknown_face",
                 "mount" if is_unknown_mount_face(detail) => "unknown_face",
                 "mount" => "bad_mount",
                 "material" => "unknown_region",
                 "io" | "run" => "io",
                 "invalid mesh" => "invalid_mesh",
                 "stale run" => "stale_run",
-                "step" => "invalid_request",
-                "cholesky" | "elastic solve" | "conduction solve" => "solve_failed",
+                "step"
+                | "flux"
+                | "power"
+                | "heat source"
+                | "pressure"
+                | "gravity"
+                | "general material"
+                | "conductivity tensor"
+                | "faces" => "invalid_request",
+                "joint" | "bond" => "invalid_request",
+                "modes" => "invalid_request",
+                "cholesky" | "elastic solve" | "conduction solve" | "modal solve"
+                | "base shake" => "solve_failed",
                 _ => fallback,
             };
             err(kind, e.to_string())
@@ -389,17 +1177,49 @@ fn inhouse_mesh_error(e: &rumi_core::Error) -> ToolError {
     mapped_error(e, "invalid_mesh")
 }
 
-/// Meshes `step` in-house at `spec`'s size; the one call of `mesh_step`, so every in-house failure maps alike.
+/// An error of `rumi_mesh_inhouse::mesh_parts_run`: a part refused for its parameters (`Failed` `parts`) is
+/// `invalid_request`; anything else, a part the kernel would not build from valid parameters (`part build`)
+/// included, maps as [`inhouse_mesh_error`] maps it (`invalid_mesh` for a mesher's own failure).
+fn parts_mesh_error(e: &rumi_core::Error) -> ToolError {
+    match e {
+        rumi_core::Error::Failed { what: "parts", .. } => err("invalid_request", e.to_string()),
+        _ => inhouse_mesh_error(e),
+    }
+}
+
+/// Meshes `source` in-house at `spec`'s size; the one call of `mesh_step` and of `mesh_parts_run`, so every
+/// in-house failure maps alike. A part whose parameters are refused is `invalid_request`.
 fn inhouse_mesh(
-    step: &Path,
+    source: MeshSource<'_>,
     spec: &MeshSpec,
+    faces: &[FaceQuery],
     runs_root: &Path,
 ) -> Result<(Run, rumi_mesh::VolumeMesh), ToolError> {
-    let inhouse = rumi_mesh_inhouse::Spec {
-        max_edge: spec.size,
-        import_tolerance: spec.boolean_tolerance,
+    let order = match spec.order {
+        ElementOrder::Linear => rumi_mesh_inhouse::Order::Linear,
+        ElementOrder::Quadratic => rumi_mesh_inhouse::Order::Quadratic,
+        other => {
+            return Err(err(
+                "not_implemented",
+                format!("order {other:?}: mesher inhouse makes Tet4 and Tet10"),
+            ));
+        }
     };
-    rumi_mesh_inhouse::mesh_step(step, &inhouse, runs_root).map_err(|e| inhouse_mesh_error(&e))
+    match source {
+        MeshSource::Step(step) => {
+            let inhouse = rumi_mesh_inhouse::Spec {
+                max_edge: spec.size,
+                import_tolerance: spec.boolean_tolerance,
+            };
+            // Tet10 of a STEP of one solid or several (ADR-0068, ADR-0070).
+            rumi_mesh_inhouse::mesh_step_ordered(step, &inhouse, faces, order, runs_root)
+                .map_err(|e| inhouse_mesh_error(&e))
+        }
+        MeshSource::Parts(parts) => {
+            rumi_mesh_inhouse::mesh_parts_run(&parts, spec.size, order, runs_root)
+                .map_err(|e| parts_mesh_error(&e))
+        }
+    }
 }
 
 /// `mesh`.
@@ -408,9 +1228,9 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
     let spec = req.spec()?;
     let step = req.step()?;
     let (run, mesh) = match req.mesher {
-        MesherDto::Gmsh => rumi_mesh_gmsh::mesh_step_spec(step, &spec, runs_root)
+        MesherDto::Gmsh => rumi_mesh_gmsh::mesh_step_spec(step.path()?, &spec, runs_root)
             .map_err(|e| err(gmsh_error_kind(&e), e.to_string()))?,
-        MesherDto::Inhouse => inhouse_mesh(step, &spec, runs_root)?,
+        MesherDto::Inhouse => inhouse_mesh(step, &spec, &req.face_queries(), runs_root)?,
     };
     let regions: std::collections::BTreeSet<&String> = mesh.regions.iter().collect();
     let run_id = run.id.as_str().to_string();
@@ -599,6 +1419,51 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
             ),
         ));
     }
+    if req.mesh.mesher == MesherDto::Inhouse {
+        let named = (req.fixed_faces.iter().map(|f| ("fixed_faces", &f.face)))
+            .chain(req.flux.iter().map(|f| ("flux", &f.face)))
+            .chain(req.power.iter().map(|f| ("power", &f.face)));
+        for (field, face) in named {
+            if face.starts_with("gmsh:") {
+                return Err(err(
+                    "invalid_request",
+                    format!(
+                        "{field} face {face}: Gmsh's face id; mesher inhouse names faces `brep:<i>`, `brep:<k>:<i>` or a face's own tag"
+                    ),
+                ));
+            }
+        }
+    }
+    // The heat source's own shape (counts, spacing, value count), before anything is looked up or meshed;
+    // whether it covers the mesh is the core's to say.
+    let source = req.heat_source.map(|s| rumi_thermal::HeatField {
+        origin: Point3 {
+            x: Length::new(s.origin_mm[0]),
+            y: Length::new(s.origin_mm[1]),
+            z: Length::new(s.origin_mm[2]),
+        },
+        spacing: s.spacing_mm.map(Length::new),
+        counts: s.counts,
+        values: s.q_w_per_m3.into_iter().map(HeatGeneration::new).collect(),
+    });
+    if let Some(source) = &source {
+        source.check().map_err(|e| core_error(&e))?;
+    }
+    // The conductivity tensors' own values, before anything is looked up or meshed; whether each names
+    // a region is the core's to say.
+    let mut tensors = BTreeMap::new();
+    for (region, tensor) in &req.conductivity_tensors {
+        if req.conductivity_w_per_m_k.contains_key(region) {
+            return Err(err(
+                "invalid_request",
+                format!(
+                    "{region} is in both conductivity_w_per_m_k and conductivity_tensors: a region has one"
+                ),
+            ));
+        }
+        tensors.insert(region.clone(), tensor.tensor(region)?);
+    }
+    let joints = joints_of(&req.joints)?;
     let spec = req.mesh.spec()?;
     let mut fixed = Vec::new();
     for f in req.fixed {
@@ -623,26 +1488,60 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
         k.insert(region, Conductivity::new(v));
     }
     let q = req.heat_generation_w_per_m3;
+    let fixed_faces: Vec<(String, Temperature)> = req
+        .fixed_faces
+        .into_iter()
+        .map(|f| (f.face, Temperature::new(f.t_k)))
+        .collect();
+    let flux: Vec<rumi_thermal::Flux> = req
+        .flux
+        .into_iter()
+        .map(|f| rumi_thermal::Flux {
+            face: f.face,
+            q: HeatFlux::new(f.q_w_per_m2),
+        })
+        .collect();
+    let power: Vec<rumi_thermal::Power> = req
+        .power
+        .into_iter()
+        .map(|f| rumi_thermal::Power {
+            face: f.face,
+            p: HeatFlow::new(f.p_w),
+        })
+        .collect();
     let step = req.mesh.step()?;
+    let loads = rumi_thermal::SteadyLoads {
+        fixed: &fixed,
+        fixed_faces: &fixed_faces,
+        convection: &convection,
+        flux: &flux,
+        power: &power,
+        k: &k,
+        q: HeatGeneration::new(q),
+        source: source.as_ref(),
+    };
+    let export = ExportDetail::from(req.export);
     let id = match req.mesh.mesher {
-        MesherDto::Gmsh => rumi_thermal::run_steady_meshed(
-            step,
+        // With no tensor and no joint these are `run_steady_meshed_exporting` and
+        // `run_steady_on_mesh_exporting`: the tensors and the joints are run inputs only when given.
+        MesherDto::Gmsh => rumi_thermal::run_steady_meshed_joined(
+            step.path()?,
             &spec,
-            &fixed,
-            &convection,
-            &k,
-            HeatGeneration::new(q),
+            &loads,
+            export,
+            &tensors,
+            &joints,
             runs_root,
         ),
         MesherDto::Inhouse => {
-            let (mesh_run, mesh) = inhouse_mesh(step, &spec, runs_root)?;
-            rumi_thermal::run_steady_on_mesh(
+            let (mesh_run, mesh) = inhouse_mesh(step, &spec, &req.mesh.face_queries(), runs_root)?;
+            rumi_thermal::run_steady_on_mesh_joined(
                 &mesh,
                 &mesh_run.id,
-                &fixed,
-                &convection,
-                &k,
-                HeatGeneration::new(q),
+                &loads,
+                export,
+                &tensors,
+                &joints,
                 runs_root,
             )
         }
@@ -721,6 +1620,30 @@ fn check_upstream(run: &Run, runs_root: &Path) -> Result<(), ToolError> {
 /// `structural_static`.
 pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     let req: StructuralRequest = parse(req)?;
+    // `invalid_request` before the run lookups: a density that is not >= 0.
+    if let Some((region, rho)) = (req.gravity.iter())
+        .flat_map(|g| &g.density_kg_per_m3)
+        .find(|(_, rho)| rho.is_nan() || **rho < 0.0)
+    {
+        return Err(err(
+            "invalid_request",
+            format!("gravity density_kg_per_m3 of {region} must be >= 0, got {rho}"),
+        ));
+    }
+    // The general materials' own values, before the run lookups; whether each names a region is the
+    // core's to say.
+    let t_ref = Temperature::new(req.t_ref_k);
+    let mut general = BTreeMap::new();
+    for (region, material) in &req.general_materials {
+        if req.materials.contains_key(region) {
+            return Err(err(
+                "invalid_request",
+                format!("{region} is in both materials and general_materials: a region has one"),
+            ));
+        }
+        general.insert(region.clone(), material.material(region, t_ref)?);
+    }
+    let bonds = bonds_of(&req.bonds)?;
     let thermal = existing_run(
         "thermal_run_id",
         "rumi-thermal",
@@ -740,7 +1663,6 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
         _ => None,
     };
     check_upstream(&thermal, runs_root)?;
-    let t_ref = Temperature::new(req.t_ref_k);
     let mut materials = BTreeMap::new();
     for (region, m) in req.materials {
         materials.insert(
@@ -756,22 +1678,294 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
     for (slot, v) in body_force.iter_mut().zip(req.body_force_n_per_m3) {
         *slot = BodyForce::new(v);
     }
-    let mut rollers = Vec::new();
-    for r in req.rollers {
-        rollers.push((
-            FacePlane {
-                axis: r.axis.into(),
-                at: Length::new(r.at_mm),
+    let (rollers, mounts) = supports(&req.rollers, &req.mounts);
+    let input = StaticInput {
+        t_ref,
+        materials: &materials,
+        body_force,
+        rollers: &rollers,
+        mounts: &mounts,
+        nodal_stress: req.nodal_stress,
+    };
+    let pressure: Vec<Pressure> = req
+        .pressure
+        .into_iter()
+        .map(|p| Pressure {
+            face: p.face,
+            p: Stress::new(p.p_pa),
+        })
+        .collect();
+    let density: Option<([Acceleration; 3], BTreeMap<String, Density>)> = req.gravity.map(|g| {
+        let density = g.density_kg_per_m3.into_iter();
+        (
+            g.g_m_per_s2.map(Acceleration::new),
+            density
+                .map(|(region, rho)| (region, Density::new(rho)))
+                .collect(),
+        )
+    });
+    let options = StaticOptions {
+        export: ExportDetail::from(req.export),
+        pressure: &pressure,
+        gravity: density
+            .as_ref()
+            .map(|(g, density)| Gravity { g: *g, density }),
+        ..Default::default()
+    };
+    // An in-house mesh is opened here; a Gmsh mesh by `run_static`. General materials and bonds are run inputs only
+    // when given.
+    let inhouse = if mesher == Some(Mesher::Inhouse) {
+        let mesh_dir = runs_root.join(thermal.manifest.upstream[0].as_str());
+        Some(rumi_mesh_inhouse::open_mesh(&mesh_dir).map_err(|e| core_error(&e))?)
+    } else {
+        None
+    };
+    let options = rumi_structural::StaticOptions {
+        mesh: inhouse.as_ref(),
+        general: Some(&general),
+        bonds: &bonds,
+        ..options
+    };
+    let run = rumi_structural::run_static(&thermal.id, &input, &options, runs_root)
+        .map_err(|e| core_error(&e))?;
+    let run_id = run.as_str().to_string();
+    Ok(ToolOutput {
+        result: json!({ "run_id": run_id }),
+        run_id,
+    })
+}
+
+// Row interface-layers (ADR-0067): the `joints` of `thermal_steady` and the `bonds` of `structural_static`.
+
+/// A thin conducting joint between two regions: the heat flux across it from a to b is `h (T_a - T_b)`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct JointDto {
+    /// The two regions `[a, b]` whose shared interface the joint is (STEP product names, as `conductivity_w_per_m_k` names them). The run gives region b its own nodes there; their ids follow the mesh's own in `nodal.json` and `export.json`, and `interfaces.json` lists them.
+    between: [String; 2],
+    /// The joint's conductance, in W/(m²·K), > 0: a thin layer of conductivity k and thickness t is k / t.
+    h_w_per_m2_k: f64,
+}
+
+/// A thin elastic bond between two regions, with its stiffnesses per unit area, thickness and expansion.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct BondDto {
+    /// The two regions `[a, b]` whose shared interface the bond is (region names, as `materials` names them); the jump is b's displacement minus a's.
+    between: [String; 2],
+    /// The traction along the interface's normal per metre of opening, in Pa/m, > 0. For a layer of modulus E and thickness t, E / t; for a bonded elastomer disc, the apparent modulus over t (the crate `rumi-fem`'s `apparent_modulus`).
+    k_n_pa_per_m: f64,
+    /// The traction across the normal per metre of sliding, in Pa/m, >= 0: the layer's shear modulus over its thickness.
+    k_s_pa_per_m: f64,
+    /// The layer's thickness, in mm, >= 0: it grows by `alpha_per_k * thickness_mm * dT` across itself, dT the mean of its two sides' temperatures minus `t_ref_k`.
+    thickness_mm: f64,
+    /// The layer's coefficient of expansion, in 1/K.
+    alpha_per_k: f64,
+}
+
+/// The joints a request gives, their values checked before anything is looked up or meshed: an `h` not
+/// positive and finite, or a joint between a region and itself, is `invalid_request`. Whether each names a
+/// region is the core's to say.
+fn joints_of(joints: &[JointDto]) -> Result<Vec<rumi_thermal::Joint>, ToolError> {
+    joints
+        .iter()
+        .enumerate()
+        .map(|(i, j)| {
+            let [a, b] = &j.between;
+            if a == b {
+                return Err(err(
+                    "invalid_request",
+                    format!("joints[{i}]: between {a} and {b}: both are {a}"),
+                ));
+            }
+            let h = j.h_w_per_m2_k;
+            if !(h.is_finite() && h > 0.0) {
+                return Err(err(
+                    "invalid_request",
+                    format!("joints[{i}] {a}|{b}: h_w_per_m2_k must be > 0 and finite, got {h}"),
+                ));
+            }
+            Ok(rumi_thermal::Joint {
+                between: j.between.clone(),
+                h: HeatTransferCoeff::new(h),
+            })
+        })
+        .collect()
+}
+
+/// The bonds a request gives, their values checked (`rumi_structural::BondLayer::check`) before any run is
+/// looked up: a layer that is not one, or a bond between a region and itself, is `invalid_request`.
+fn bonds_of(bonds: &[BondDto]) -> Result<Vec<rumi_structural::Bond>, ToolError> {
+    bonds
+        .iter()
+        .enumerate()
+        .map(|(i, b)| {
+            let [ra, rb] = &b.between;
+            if ra == rb {
+                return Err(err(
+                    "invalid_request",
+                    format!("bonds[{i}]: between {ra} and {rb}: both are {ra}"),
+                ));
+            }
+            let layer = rumi_structural::BondLayer {
+                k_n: StiffnessPerArea::new(b.k_n_pa_per_m),
+                k_s: StiffnessPerArea::new(b.k_s_pa_per_m),
+                thickness: Length::new(b.thickness_mm),
+                alpha: Cte::new(b.alpha_per_k),
+            };
+            layer
+                .check()
+                .map_err(|e| err("invalid_request", format!("bonds[{i}] {ra}|{rb}: {e}")))?;
+            Ok(rumi_structural::Bond {
+                between: b.between.clone(),
+                layer,
+            })
+        })
+        .collect()
+}
+
+/// An isotropic elastic material for a modal run: no expansion, a modal run has no temperature.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct ElasticDto {
+    /// Young's modulus, in Pa, > 0.
+    e_pa: f64,
+    /// Poisson's ratio, in (-1, 0.5).
+    nu: f64,
+}
+
+/// One point of a tabulated spectrum.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct SpectrumPointDto {
+    /// The frequency, in Hz, > 0.
+    f_hz: f64,
+    /// The acceleration spectral density there, in (m/s²)²/Hz, > 0 (1 g²/Hz is 96.17).
+    asd_m2_per_s4_per_hz: f64,
+}
+
+/// The base's acceleration spectral density, zero outside its band.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase", deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+enum SpectrumDto {
+    /// One level between two frequencies.
+    Flat {
+        /// The band's lower end, in Hz, > 0.
+        from_hz: f64,
+        /// The band's upper end, in Hz, > `from_hz`.
+        to_hz: f64,
+        /// The level, in (m/s²)²/Hz, > 0.
+        asd_m2_per_s4_per_hz: f64,
+    },
+    /// Two or more points, frequencies strictly increasing, straight between them on log-log axes.
+    Table(Vec<SpectrumPointDto>),
+}
+
+/// A random base shake (ADR-0066): the supports move together along `direction`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct BaseShakeDto {
+    /// `[x, y, z]`, any non-zero vector; it is normalised.
+    direction: [f64; 3],
+    /// Every mode's damping ratio, in (0, 1) (default 0.05, Q = 10, ADR-0066).
+    #[serde(default = "default_damping_ratio")]
+    damping_ratio: f64,
+    /// The base's acceleration spectral density.
+    spectrum: SpectrumDto,
+}
+
+/// The damping ratio a base shake takes when the request gives none: 0.05 (Q = 10), the usual
+/// assumption when nothing is measured (ADR-0066). The library's `BaseShake::damping` has no default.
+fn default_damping_ratio() -> f64 {
+    0.05
+}
+
+impl BaseShakeDto {
+    /// The core's shake, checked by `BaseShake::check`; a refusal is `invalid_request`.
+    fn shake(&self) -> Result<BaseShake, ToolError> {
+        let spectrum = match &self.spectrum {
+            SpectrumDto::Flat {
+                from_hz,
+                to_hz,
+                asd_m2_per_s4_per_hz,
+            } => Spectrum::Flat {
+                from: Frequency::new(*from_hz),
+                to: Frequency::new(*to_hz),
+                level: AccelerationPsd::new(*asd_m2_per_s4_per_hz),
             },
-            Axis::from(r.fix),
-        ));
+            SpectrumDto::Table(points) => Spectrum::Table(
+                points
+                    .iter()
+                    .map(|p| {
+                        (
+                            Frequency::new(p.f_hz),
+                            AccelerationPsd::new(p.asd_m2_per_s4_per_hz),
+                        )
+                    })
+                    .collect(),
+            ),
+        };
+        let shake = BaseShake {
+            direction: self.direction.map(Ratio::new),
+            damping: Ratio::new(self.damping_ratio),
+            spectrum,
+        };
+        shake
+            .check()
+            .map_err(|e| err("invalid_request", e.to_string()))?;
+        Ok(shake)
     }
-    let mut mounts = Vec::new();
-    for m in req.mounts {
-        let u_of = |u: [Option<f64>; 3]| u.map(|c| c.map(Length::new));
-        mounts.push(match m {
+}
+
+/// `modal` request (row `modal`, ADR-0066).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+pub(crate) struct ModalRequest {
+    /// 64-hex id of a Gmsh or in-house mesh run. Face and region names are that run's (the `mesh` result's `faces` and `regions`).
+    mesh_run_id: String,
+    /// Region name to elastic material, one entry per region.
+    materials: BTreeMap<String, ElasticDto>,
+    /// Region name to density in kg/m³, > 0, one entry per region.
+    density_kg_per_m3: BTreeMap<String, f64>,
+    /// Rollers, as `structural_static`'s.
+    rollers: Vec<RollerDto>,
+    /// Mounts, as `structural_static`'s, that only hold: each given component of `u_mm` is 0, `null` leaves it free (default none).
+    #[serde(default)]
+    mounts: Vec<MountDto>,
+    /// How many of the lowest modes to compute, rigid-body modes included; at least 1 and at most 100 (`rumi_core::tolerance::MODAL_MAX_MODES`).
+    modes: usize,
+    /// A random base shake; adds each face node's and each face's RMS displacement relative to the base (default none).
+    #[serde(default)]
+    base_shake: Option<BaseShakeDto>,
+}
+
+/// The roller and mount DTOs as the core's supports.
+fn supports(rollers: &[RollerDto], mounts: &[MountDto]) -> (Vec<(FacePlane, Axis)>, Vec<Mount>) {
+    let rollers = rollers
+        .iter()
+        .map(|r| {
+            (
+                FacePlane {
+                    axis: r.axis.into(),
+                    at: Length::new(r.at_mm),
+                },
+                Axis::from(r.fix),
+            )
+        })
+        .collect();
+    let u_of = |u: [Option<f64>; 3]| u.map(|c| c.map(Length::new));
+    let mounts = mounts
+        .iter()
+        .map(|m| match m {
             MountDto::Face(f) => Mount::Face {
-                name: f.face,
+                name: f.face.clone(),
                 u: u_of(f.u_mm),
             },
             MountDto::Point(p) => Mount::Point {
@@ -782,24 +1976,87 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
                 },
                 u: u_of(p.u_mm),
             },
-        });
+        })
+        .collect();
+    (rollers, mounts)
+}
+
+/// `modal`.
+pub(crate) fn modal(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
+    let req: ModalRequest = parse(req)?;
+    // Every value the request alone shows to be bad is `invalid_request`, before the mesh run is looked up.
+    let bad = |detail: String| Err(err("invalid_request", detail));
+    if req.modes == 0 {
+        return bad("modes must be at least 1".into());
     }
-    let input = StaticInput {
-        t_ref,
+    let max = rumi_core::tolerance::MODAL_MAX_MODES;
+    if req.modes > max {
+        return bad(format!("modes must be at most {max}, got {}", req.modes));
+    }
+    if let Some((region, rho)) =
+        (req.density_kg_per_m3.iter()).find(|(_, rho)| rho.is_nan() || **rho <= 0.0)
+    {
+        return bad(format!(
+            "density_kg_per_m3 of {region} must be > 0, got {rho}"
+        ));
+    }
+    if let Some((region, m)) =
+        (req.materials.iter()).find(|(_, m)| !(m.e_pa > 0.0 && m.nu > -1.0 && m.nu < 0.5))
+    {
+        return bad(format!(
+            "materials of {region}: e_pa must be > 0 and nu in (-1, 0.5), got {} and {}",
+            m.e_pa, m.nu
+        ));
+    }
+    for (i, m) in req.mounts.iter().enumerate() {
+        let u = match m {
+            MountDto::Face(f) => f.u_mm,
+            MountDto::Point(p) => p.u_mm,
+        };
+        if let Some(v) = u.iter().flatten().find(|v| **v != 0.0) {
+            return bad(format!(
+                "mounts[{i}]: a modal run only holds a component: give 0 or null, not {v}"
+            ));
+        }
+    }
+    let shake = req
+        .base_shake
+        .as_ref()
+        .map(BaseShakeDto::shake)
+        .transpose()?;
+
+    let mesh_run = open_run("mesh_run_id", &req.mesh_run_id, runs_root)?;
+    let mesh = match mesher_of(&mesh_run, "mesh_run_id")? {
+        Mesher::Gmsh => rumi_mesh_gmsh::open_mesh(&mesh_run.dir)
+            .map_err(|e| err(gmsh_error_kind(&e), e.to_string()))?,
+        Mesher::Inhouse => {
+            rumi_mesh_inhouse::open_mesh(&mesh_run.dir).map_err(|e| core_error(&e))?
+        }
+    };
+    let materials: BTreeMap<String, ElasticMaterial> = (req.materials.iter())
+        .map(|(region, m)| {
+            let material = ElasticMaterial {
+                e: Stress::new(m.e_pa),
+                nu: Ratio::new(m.nu),
+                alpha: Cte::new(0.0),
+            };
+            (region.clone(), material)
+        })
+        .collect();
+    let density: BTreeMap<String, Density> = (req.density_kg_per_m3.iter())
+        .map(|(region, rho)| (region.clone(), Density::new(*rho)))
+        .collect();
+    let (rollers, mounts) = supports(&req.rollers, &req.mounts);
+    let input = ModalInput {
         materials: &materials,
-        body_force,
+        density: &density,
         rollers: &rollers,
         mounts: &mounts,
-        nodal_stress: req.nodal_stress,
+        modes: req.modes,
+        base_shake: shake.as_ref(),
     };
-    let run = if mesher == Some(Mesher::Inhouse) {
-        let mesh_dir = runs_root.join(thermal.manifest.upstream[0].as_str());
-        let mesh = rumi_mesh_inhouse::open_mesh(&mesh_dir).map_err(|e| core_error(&e))?;
-        rumi_structural::run_static_on_mesh(&mesh, &thermal.id, &input, runs_root)
-    } else {
-        rumi_structural::run_static_with(&thermal.id, &input, runs_root)
-    }
-    .map_err(|e| core_error(&e))?;
+    let run = rumi_structural::run_modal_on_mesh(&mesh, &mesh_run.id, &input, runs_root)
+        .map_err(|e| core_error(&e))?;
     let run_id = run.as_str().to_string();
     Ok(ToolOutput {
         result: json!({ "run_id": run_id }),
@@ -834,11 +2091,55 @@ mod tests {
         assert_eq!(e.kind, "invalid_request");
     }
 
-    /// Given `mesher: inhouse` with `boolean_tolerance_mm` or `order: quadratic`; when the spec is built; then the
-    /// first is `invalid_request` with the issue's message and the second `not_implemented`; `gmsh` takes both.
-    /// oracle: property typed errors (roadmap `### AK`, finding 10)
+    /// Given a `structural_static` request's roller on `z = -2` fixing `z`, a face mount holding x and a point
+    /// mount holding y; when converted by `supports`, which `structural_static` and `modal` share; then the
+    /// core's roller plane and axis and the two mounts, each component in mm as given and `null` free.
+    /// oracle: spec E8-01 `structural_static` `rollers` and `mounts` (ADR-0019)
     #[test]
-    fn inhouse_spec_refuses_boolean_tolerance_and_quadratic() {
+    fn supports_converts_rollers_and_mounts_as_given() {
+        let req: StructuralRequest = parse(
+            r#"{"thermal_run_id": "t", "t_ref_k": 293.0, "materials": {},
+                "rollers": [{"axis": "z", "at_mm": -2.0, "fix": "z"}],
+                "mounts": [{"face": "opt:0", "u_mm": [0.0, null, null]},
+                           {"at_mm": [1.0, 2.0, 3.0], "u_mm": [null, 0.5, null]}]}"#,
+        )
+        .unwrap();
+        let (rollers, mounts) = supports(&req.rollers, &req.mounts);
+        assert_eq!(
+            rollers,
+            [(
+                FacePlane {
+                    axis: Axis::Z,
+                    at: Length::new(-2.0)
+                },
+                Axis::Z
+            )]
+        );
+        assert_eq!(
+            mounts,
+            [
+                Mount::Face {
+                    name: "opt:0".into(),
+                    u: [Some(Length::new(0.0)), None, None]
+                },
+                Mount::Point {
+                    at: Point3 {
+                        x: Length::new(1.0),
+                        y: Length::new(2.0),
+                        z: Length::new(3.0)
+                    },
+                    u: [None, Some(Length::new(0.5)), None]
+                }
+            ]
+        );
+    }
+
+    /// Given `mesher: inhouse` with `boolean_tolerance_mm` or `order: quadratic`; when the spec is built; then the
+    /// first is `invalid_request` with the issue's message and the second builds, quadratic (a STEP of more than
+    /// one solid is refused by the run, ADR-0068); `gmsh` takes both.
+    /// oracle: property typed errors (roadmap `### AK`, finding 10); ADR-0068
+    #[test]
+    fn inhouse_spec_refuses_boolean_tolerance_and_takes_quadratic() {
         let base = r#""step_path": "a.step", "size_mm": 5.0"#;
         let r: MeshRequest = parse(&format!(
             r#"{{{base}, "mesher": "inhouse", "boolean_tolerance_mm": 0.01}}"#
@@ -854,9 +2155,7 @@ mod tests {
             r#"{{{base}, "mesher": "inhouse", "order": "quadratic"}}"#
         ))
         .unwrap();
-        let e = r.spec().unwrap_err();
-        assert_eq!(e.kind, "not_implemented");
-        assert!(e.detail.contains("Tet4"), "{}", e.detail);
+        assert_eq!(r.spec().unwrap().order, ElementOrder::Quadratic);
         let r: MeshRequest = parse(&format!(
             r#"{{{base}, "boolean_tolerance_mm": 0.01, "order": "quadratic"}}"#
         ))
@@ -902,6 +2201,39 @@ mod tests {
         assert!(e.detail.contains("brep:<i>"), "{}", e.detail);
     }
 
+    /// Given an in-house `thermal_steady` whose `fixed_faces`, `flux` or `power` names `gmsh:1`; when
+    /// called; then `invalid_request` naming the field and the accepted forms, before any mesh is made.
+    /// oracle: spec E8-01 as amended by row `loads-by-face`: a face is named as `convection`'s is
+    #[test]
+    fn inhouse_thermal_refuses_gmsh_face_in_a_load_by_face() {
+        for (field, entry) in [
+            ("fixed_faces", r#"{"face": "gmsh:1", "t_k": 300.0}"#),
+            ("flux", r#"{"face": "gmsh:1", "q_w_per_m2": 1.0}"#),
+            ("power", r#"{"face": "gmsh:1", "p_w": 1.0}"#),
+        ] {
+            let req = format!(
+                r#"{{"mesh": {{"step_path": "a.step", "size_mm": 5.0, "mesher": "inhouse"}},
+                "fixed": [], "{field}": [{entry}], "conductivity_w_per_m_k": {{}}}}"#
+            );
+            let e = thermal_steady(&req, Path::new("/nonexistent-runs")).unwrap_err();
+            assert_eq!(e.kind, "invalid_request", "{field}: {}", e.detail);
+            assert!(e.detail.contains(field), "{}", e.detail);
+            assert!(e.detail.contains("brep:<i>"), "{}", e.detail);
+        }
+    }
+
+    /// Given the core's refusals of a load by face (`flux`, `power`, `heat source`, `pressure`,
+    /// `gravity`); when `core_error` maps each; then `invalid_request`, an existing kind.
+    /// oracle: spec E8-01 Error kinds as amended by row `loads-by-face` (no new kind)
+    #[test]
+    fn load_refusals_are_invalid_request() {
+        for what in ["flux", "power", "heat source", "pressure", "gravity"] {
+            let e = core_error(&failed(what, "boom"));
+            assert_eq!(e.kind, "invalid_request", "{what}");
+            assert!(e.detail.contains("boom"), "{}", e.detail);
+        }
+    }
+
     /// Given an in-house `thermal_steady` with `boolean_tolerance_mm`, or with `size_mm` -5; when called; then
     /// `invalid_request` from the mesh fields, before any mesh is made.
     /// oracle: spec E8-01 `invalid_request` first
@@ -943,6 +2275,24 @@ mod tests {
             assert_eq!(e.detail, failed(what, "boom").to_string(), "{what}");
         }
         assert_eq!(inhouse_mesh_error(&failed("io", "boom")).kind, "io");
+    }
+
+    /// Given a part refused for its parameters (`Failed` `parts`) and a part the kernel refused to build from
+    /// valid parameters (`Failed` `part build`); when `parts_mesh_error` maps them; then the first is the
+    /// request's fault, `invalid_request`, and the second is the mesher's, `invalid_mesh`, each with the error's
+    /// text as `detail`; other in-house failures map as `inhouse_mesh_error` maps them.
+    /// oracle: spec E8-01 Error kinds (`invalid_request`: the request; `invalid_mesh`: the in-house mesher fails)
+    #[test]
+    fn a_kernel_refusal_of_a_part_is_invalid_mesh() {
+        let e = parts_mesh_error(&failed("parts", "part \"p\": radius"));
+        assert_eq!(e.kind, "invalid_request");
+        let e = parts_mesh_error(&failed("part build", "part \"p\": a loop is open"));
+        assert_eq!(e.kind, "invalid_mesh");
+        assert_eq!(
+            e.detail,
+            failed("part build", "part \"p\": a loop is open").to_string()
+        );
+        assert_eq!(parts_mesh_error(&failed("io", "boom")).kind, "io");
     }
 
     /// Given `Error::Failed` with `what` `mesh-tet`, each `mesh-surf` tag (`edge`, `face`, `gap`, `params`,

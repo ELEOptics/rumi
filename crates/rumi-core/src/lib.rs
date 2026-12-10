@@ -72,6 +72,13 @@ pub mod units {
         "K"
     );
     quantity!(
+        /// A temperature difference (a change, or one temperature less another), stored in K: not an
+        /// absolute temperature, so 0 is no change and `from_celsius` has no counterpart. A
+        /// `Temperature` less a `Temperature` is one.
+        TemperatureChange,
+        "K"
+    );
+    quantity!(
         /// Thermal conductivity, stored in W/(m·K).
         Conductivity,
         "W/(m·K)"
@@ -92,6 +99,12 @@ pub mod units {
         "W/m³"
     );
     quantity!(
+        /// Heat flux through a surface (power per unit area), stored in W/m². A `HeatFlux` times an
+        /// area in m² is a `HeatFlow` in W with no factor.
+        HeatFlux,
+        "W/m²"
+    );
+    quantity!(
         /// Body force per unit volume (one component), stored in N/m³.
         BodyForce,
         "N/m³"
@@ -102,9 +115,37 @@ pub mod units {
         "Pa"
     );
     quantity!(
+        /// Force, stored in N.
+        Force,
+        "N"
+    );
+    quantity!(
+        /// Mass, stored in kg.
+        Mass,
+        "kg"
+    );
+    quantity!(
+        /// Acceleration (one component), stored in m/s². A `Mass` times an `Acceleration` is a
+        /// `Force` in N with no factor.
+        Acceleration,
+        "m/s²"
+    );
+    quantity!(
         /// Coefficient of thermal expansion, stored in 1/K.
         Cte,
         "1/K"
+    );
+    quantity!(
+        /// Frequency in cycles per second, stored in Hz (not rad/s).
+        Frequency,
+        "Hz"
+    );
+    quantity!(
+        /// Power spectral density of an acceleration (one-sided, per Hz of frequency), stored in
+        /// (m/s²)²/Hz: its integral over a band of `Frequency` is the mean square of an `Acceleration`
+        /// with no factor.
+        AccelerationPsd,
+        "(m/s²)²/Hz"
     );
     quantity!(
         /// Mass density, stored in kg/m³.
@@ -143,6 +184,14 @@ pub mod units {
         "1 (dimensionless)"
     );
 
+    quantity!(
+        /// Stiffness per unit area of an interface layer (a bond's normal or shear stiffness: the traction
+        /// in Pa per metre of opening or sliding), stored in Pa/m (ADR-0067). A `StiffnessPerArea` times an
+        /// area in m² is a stiffness in N/m with no factor.
+        StiffnessPerArea,
+        "Pa/m"
+    );
+
     /// mm per m.
     const MM_PER_M: f64 = 1000.0;
     /// 0 °C in K.
@@ -167,6 +216,14 @@ pub mod units {
         /// The value in °C.
         pub fn celsius(self) -> f64 {
             self.0 - ZERO_CELSIUS_K
+        }
+    }
+
+    /// `a - b` is how far `a` is above `b`, a [`TemperatureChange`] in K (below zero when `a` is colder).
+    impl std::ops::Sub for Temperature {
+        type Output = TemperatureChange;
+        fn sub(self, other: Temperature) -> TemperatureChange {
+            TemperatureChange(self.0 - other.0)
         }
     }
 
@@ -235,6 +292,15 @@ pub mod units {
         }
 
         #[test]
+        fn heat_flux_stores_watts_per_square_metre() {
+            // Roadmap row `loads-by-face`: a flux on a face, W/m², stored as given.
+            let q = HeatFlux::new(1.5e3);
+            assert_eq!(q.value(), 1.5e3);
+            assert_eq!(HeatFlux::new(q.value()), q);
+            assert_eq!(HeatFlux::default().value(), 0.0);
+        }
+
+        #[test]
         fn heat_transfer_coeff_stores_watts_per_square_metre_kelvin() {
             assert_eq!(HeatTransferCoeff::new(100.0).value(), 100.0);
         }
@@ -242,6 +308,35 @@ pub mod units {
         #[test]
         fn body_force_stores_newtons_per_cubic_metre() {
             assert_eq!(BodyForce::new(-9.81e3).value(), -9.81e3);
+        }
+
+        #[test]
+        fn force_mass_and_acceleration_round_trip() {
+            // CONVENTIONS.md, Units: force in N; mass in kg and acceleration in m/s², so that their
+            // product is a force in N with no factor.
+            let f = Force::new(-125.5);
+            assert_eq!(f.value(), -125.5);
+            assert_eq!(Force::new(f.value()), f);
+            let m = Mass::new(0.75);
+            assert_eq!(m.value(), 0.75);
+            assert_eq!(Mass::new(m.value()), m);
+            let g = Acceleration::new(9.806_65);
+            assert_eq!(g.value(), 9.806_65);
+            assert_eq!(Acceleration::new(g.value()), g);
+            assert_eq!(Force::default().value(), 0.0);
+        }
+
+        #[test]
+        fn frequency_and_acceleration_psd_round_trip() {
+            // ADR-0066: a frequency in Hz and a one-sided acceleration PSD in (m/s²)²/Hz, so that a
+            // flat PSD times a band in Hz is a mean-square acceleration in (m/s²)² with no factor.
+            let f = Frequency::new(120.0);
+            assert_eq!(f.value(), 120.0);
+            assert_eq!(Frequency::new(f.value()), f);
+            let w = AccelerationPsd::new(0.04);
+            assert_eq!(w.value(), 0.04);
+            assert_eq!(AccelerationPsd::new(w.value()), w);
+            assert_eq!(Frequency::default().value(), 0.0);
         }
 
         #[test]
@@ -272,6 +367,21 @@ pub mod units {
         }
 
         #[test]
+        fn temperature_change_is_a_difference_in_kelvin() {
+            // CONVENTIONS.md, Units: a temperature difference in K. 20 °C to -40 °C is a fall of 60 K
+            // whatever the zero of the scale; 0 K of change is no change.
+            let fall = Temperature::from_celsius(-40.0) - Temperature::from_celsius(20.0);
+            assert_eq!(fall.value(), -60.0);
+            assert_eq!(fall, TemperatureChange::new(-60.0));
+            assert_eq!(
+                Temperature::new(300.0) - Temperature::new(250.0),
+                TemperatureChange::new(50.0)
+            );
+            assert_eq!(TemperatureChange::new(fall.value()), fall);
+            assert_eq!(TemperatureChange::default().value(), 0.0);
+        }
+
+        #[test]
         fn temperature_round_trips_through_celsius() {
             assert_eq!(Temperature::from_celsius(0.0).value(), 273.15);
             let t = Temperature::new(1000.0);
@@ -281,10 +391,14 @@ pub mod units {
 }
 
 pub use units::{
-    Area, BodyForce, Conductivity, Cte, Density, HeatFlow, HeatGeneration, HeatTransferCoeff,
-    Length, Param, Point2, Point3, Ratio, SpecificHeat, Stress, Temperature, Vector2, Vector3,
-    Volume,
+    Acceleration, AccelerationPsd, Area, BodyForce, Conductivity, Cte, Density, Force, Frequency,
+    HeatFlow, HeatFlux, HeatGeneration, HeatTransferCoeff, Length, Mass, Param, Point2, Point3,
+    Ratio, SpecificHeat, Stress, Temperature, Vector2, Vector3, Volume,
 };
+// Roadmap row `kinematic`'s follow-up (ADR-0061): a temperature change, not an absolute temperature.
+pub use units::TemperatureChange;
+// Row `interface-layers` (ADR-0067).
+pub use units::StiffnessPerArea;
 
 #[cfg(test)]
 mod tests {

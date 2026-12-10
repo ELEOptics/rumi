@@ -1261,6 +1261,7 @@ name = "rumi-ccx"
 version = "0.1.0"
 dependencies = [
  "rumi-core",
+ "rumi-fem",
  "rumi-jobs",
  "rumi-materials",
  "rumi-mesh",
@@ -1303,6 +1304,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rumi-kinematic"
+version = "0.1.0"
+dependencies = [
+ "rumi-core",
+]
+
+[[package]]
 name = "rumi-materials"
 version = "0.1.0"
 dependencies = [
@@ -1315,10 +1323,12 @@ version = "0.1.0"
 dependencies = [
  "rmcp",
  "rumi-core",
+ "rumi-fem",
  "rumi-jobs",
  "rumi-mesh",
  "rumi-mesh-gmsh",
  "rumi-mesh-inhouse",
+ "rumi-parts",
  "rumi-structural",
  "rumi-thermal",
  "rumi-validate",
@@ -1354,12 +1364,15 @@ dependencies = [
 name = "rumi-mesh-inhouse"
 version = "0.1.0"
 dependencies = [
+ "rumi-brep",
  "rumi-core",
  "rumi-jobs",
  "rumi-mesh",
  "rumi-mesh-gmsh",
  "rumi-mesh-surf",
  "rumi-mesh-tet",
+ "rumi-nurbs",
+ "rumi-parts",
  "rumi-predicates",
  "rumi-step",
  "rumi-validate",
@@ -1410,6 +1423,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rumi-parts"
+version = "0.1.0"
+dependencies = [
+ "rumi-brep",
+ "rumi-core",
+ "rumi-nurbs",
+ "rumi-step",
+ "rumi-validate",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "rumi-predicates"
 version = "0.1.0"
 dependencies = [
@@ -1444,6 +1469,7 @@ dependencies = [
  "rumi-mesh",
  "rumi-mesh-gmsh",
  "rumi-thermal",
+ "rumi-validate",
  "serde_json",
 ]
 
@@ -1457,6 +1483,7 @@ dependencies = [
  "rumi-mesh",
  "rumi-mesh-gmsh",
  "rumi-predicates",
+ "rumi-validate",
  "serde_json",
 ]
 

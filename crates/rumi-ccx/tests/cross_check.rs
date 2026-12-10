@@ -221,7 +221,17 @@ fn bar_agrees_with_calculix() {
     ];
     let t_ref = Temperature::new(t_cold);
     let structural = rumi_structural::run_static(
-        &thermal10, t_ref, &materials, body_force, &clamp, &runs_root,
+        &thermal10,
+        &rumi_structural::StaticInput {
+            t_ref,
+            materials: &materials,
+            body_force,
+            rollers: &clamp,
+            mounts: &[],
+            nodal_stress: false,
+        },
+        &rumi_structural::StaticOptions::default(),
+        &runs_root,
     )
     .expect("rumi structural run");
     let u_rumi = rumi_u(&structural, &runs_root, mesh10.nodes.len());
@@ -316,7 +326,7 @@ fn triplet_agrees_with_calculix() {
         },
     ];
     let rollers = vec![(plane(Axis::Z, Z_BOTTOM), Axis::Z)];
-    let structural = rumi_structural::run_static_with(
+    let structural = rumi_structural::run_static(
         &thermal,
         &rumi_structural::StaticInput {
             t_ref,
@@ -326,6 +336,7 @@ fn triplet_agrees_with_calculix() {
             mounts: &mounts,
             nodal_stress: false,
         },
+        &rumi_structural::StaticOptions::default(),
         &runs_root,
     )
     .expect("rumi structural run");

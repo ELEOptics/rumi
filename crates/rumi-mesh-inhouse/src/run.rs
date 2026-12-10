@@ -26,7 +26,13 @@ fn run_error(path: &Path, detail: &str) -> Error {
 
 /// Writes `tags.json`, then `mesh.vtk`, into `dir` (the order keeps a torn write from pairing old tags with a new mesh).
 pub(crate) fn write_mesh_files(dir: &Path, mesh: &VolumeMesh) -> Result<(), Error> {
-    let tags = serde_json::json!({"regions": mesh.regions, "boundary": mesh.boundary}).to_string();
+    let mut tags = serde_json::json!({"regions": mesh.regions, "boundary": mesh.boundary});
+    // A Tet4 mesh writes neither key, so its file is what it was before Tet10 (ADR-0064).
+    if !mesh.tet_mids.is_empty() {
+        tags["tet_mids"] = serde_json::json!(mesh.tet_mids);
+        tags["boundary_mids"] = serde_json::json!(mesh.boundary_mids);
+    }
+    let tags = tags.to_string();
     let path = dir.join("tags.json");
     std::fs::write(&path, tags).map_err(|e| io(&path, &e))?;
     let path = dir.join("mesh.vtk");
@@ -113,6 +119,53 @@ pub fn read_run(run_dir: &Path) -> Result<VolumeMesh, Error> {
             out.push(t);
         }
         mesh.boundary.insert(tag.clone(), out);
+    }
+    // A Tet10 run: the mid-edge nodes of each tet and of each boundary triangle (ADR-0024, ADR-0064).
+    if let Some(mids) = doc.get("tet_mids") {
+        let mids = mids
+            .as_array()
+            .ok_or_else(|| run_error(&path, "tet_mids is not a list"))?;
+        if mids.len() != mesh.tets.len() {
+            return Err(run_error(
+                &path,
+                &format!(
+                    "{} tet_mids for {} tets in mesh.vtk",
+                    mids.len(),
+                    mesh.tets.len()
+                ),
+            ));
+        }
+        for m in mids {
+            let m = index_list::<6>(&path, m, "a tet's mid-edge nodes")?;
+            if m.iter().any(|&i| i >= n) {
+                return Err(run_error(
+                    &path,
+                    &format!("a tet's mid-edge node indexes past {n} nodes"),
+                ));
+            }
+            mesh.tet_mids.push(m);
+        }
+        let boundary_mids = doc["boundary_mids"]
+            .as_object()
+            .ok_or_else(|| run_error(&path, "tet_mids without a boundary_mids map"))?;
+        for (tag, tris) in boundary_mids {
+            let tris = tris
+                .as_array()
+                .ok_or_else(|| run_error(&path, &format!("boundary_mids {tag:?} is not a list")))?;
+            let mut out = Vec::with_capacity(tris.len());
+            for t in tris {
+                let t =
+                    index_list::<3>(&path, t, &format!("a triangle's mid-edge nodes of {tag:?}"))?;
+                if t.iter().any(|&i| i >= n) {
+                    return Err(run_error(
+                        &path,
+                        &format!("a mid-edge node of {tag:?} indexes past {n} nodes"),
+                    ));
+                }
+                out.push(t);
+            }
+            mesh.boundary_mids.insert(tag.clone(), out);
+        }
     }
     Ok(mesh)
 }
