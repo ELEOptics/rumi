@@ -6,25 +6,31 @@
 //! rumi-mesh-score one step <file> <per_diagonal> reference|alone
 //! rumi-mesh-score one tube <length_mm> <per_diagonal> reference|alone
 //! rumi-mesh-score one step-at <file> <size_mm> reference|alone
+//! rumi-mesh-score one dump-at <file.txt> <size_mm> alone
+//! rumi-mesh-score dump <file.step> <size_mm> <prefix>
 //! ```
 //!
 //! `score` scores each model in a child `one` process, writes the scoreboard in a run under `--runs`, prints one line
 //! per model and the run's directory, and exits 1 when a model regressed against `--baseline` (whose size and budget
 //! it then uses unless given). `one` prints the entry as it stands before the in-house mesh starts (provisionally over
-//! budget), then the entry, each a JSON line; `step-at` meshes at a fixed size (a repro at its source's size).
+//! budget), then the entry, each a JSON line; `step-at` meshes at a fixed size (a repro at its source's size), `dump-at` a
+//! surface dump alone. `dump` writes the surface each solid is volume-meshed from at that size
+//! (`rumi_mesh_inhouse::solid_surfaces`) as `<prefix>-<k>.txt`, solid `k` from 0, in `fixtures/repro/`'s dump format.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use rumi_core::tolerance::IMPORT_BOOLEAN;
 use rumi_core::{Length, Ratio};
 use rumi_mesh_score::{
-    Baseline, Model, Options, parse_child, regressions, score, score_here, write_board,
+    Baseline, Model, Options, parse_child, regressions, score, score_here, to_dump, write_board,
 };
+use rumi_validate::BrepChecks;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: rumi-mesh-score score --runs <dir> [--baseline <file>] [--per-diagonal <r>] [--cpu-s <s>] [--jobs <n>] [--reference] [--tube <length_mm>]... <model.step>..."
+        "usage: rumi-mesh-score score --runs <dir> [--baseline <file>] [--per-diagonal <r>] [--cpu-s <s>] [--jobs <n>] [--reference] [--tube <length_mm>]... <model.step>...\n       rumi-mesh-score dump <file.step> <size_mm> <prefix>"
     );
     ExitCode::from(2)
 }
@@ -46,6 +52,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("score") => run_score(&args[1..]),
+        Some("dump") => run_dump(&args[1..]),
         _ => usage(),
     }
 }
@@ -134,5 +141,55 @@ fn run_score(args: &[String]) -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    }
+}
+
+/// `dump <file.step> <size_mm> <prefix>`: each solid's surface as `<prefix>-<k>.txt`.
+fn run_dump(args: &[String]) -> ExitCode {
+    let [step, size, prefix] = args else {
+        return usage();
+    };
+    let Some(size) = size
+        .parse::<f64>()
+        .ok()
+        .filter(|v| *v > 0.0 && v.is_finite())
+    else {
+        return usage();
+    };
+    let written = std::fs::read(step)
+        .map_err(|e| format!("{step}: {e}"))
+        .and_then(|bytes| {
+            rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks).map_err(|e| format!("{step}: {e}"))
+        })
+        .and_then(|model| {
+            let spec = rumi_mesh_inhouse::Spec {
+                max_edge: Length::new(size),
+                import_tolerance: IMPORT_BOOLEAN.length(),
+            };
+            rumi_mesh_inhouse::solid_surfaces(&model, &spec).map_err(|e| e.to_string())
+        })
+        .and_then(|surfaces| {
+            surfaces
+                .iter()
+                .enumerate()
+                .map(|(k, s)| {
+                    let out = format!("{prefix}-{k}.txt");
+                    std::fs::write(&out, to_dump(s))
+                        .map(|()| out.clone())
+                        .map_err(|e| format!("{out}: {e}"))
+                })
+                .collect::<Result<Vec<_>, _>>()
+        });
+    match written {
+        Ok(files) => {
+            for f in files {
+                println!("{f}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::from(2)
+        }
     }
 }

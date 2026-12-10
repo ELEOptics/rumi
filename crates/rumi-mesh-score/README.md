@@ -8,8 +8,11 @@ no more, a panic is an outcome, and the outcome does not depend on the machine's
 ## Key types
 
 - `Model`: a STEP file (meshed at its bounding box's diagonal times `Options::per_diagonal`), or the thin tube of
-  the `own-meshers` follow-up (`Tube { length }`: outer radius 4 mm, bore 2 mm, a `rumi_parts` ring at 2 mm).
-- `Options { per_diagonal, cpu, jobs, reference }`; `wall()` is the wall cap, ten times the CPU budget and a minute.
+  the `own-meshers` follow-up (`Tube { length }`: outer radius 4 mm, bore 2 mm, a `rumi_parts` ring at 2 mm), or a
+  surface dump (`Dump(path)`, meshed alone by `rumi_mesh_inhouse::mesh_surface` at `Options::size`, which it needs).
+- `from_dump` / `to_dump`: a `SurfaceMesh` in `fixtures/repro/`'s dump format (`n`/`t`/`s` lines, coordinates as
+  their bits; `fixtures/README.md`), byte for byte.
+- `Options { per_diagonal, cpu, jobs, reference, size }` (`size`: a fixed mesh size in place of `per_diagonal`); `wall()` is the wall cap, ten times the CPU budget and a minute.
 - `Outcome`, best first (R11's order): `Pass` (every `rumi-validate` check and R6's 15 degree bar),
   `UnderBar`, `Checks(names)`, `Refused(kind)`, `OverBudget`, `Crashed(how)`. `kind()` writes it
   (`refused:mesh-surf/face`), `parse` reads it back. `kind_of(&Error)` is a refusal's kind: the error's `what`,
@@ -28,13 +31,18 @@ no more, a panic is an outcome, and the outcome does not depend on the machine's
 ```text
 rumi-mesh-score score --runs <dir> [--baseline <file>] [--per-diagonal <r>] [--cpu-s <s>] [--jobs <n>]
                       [--reference] [--tube <length_mm>]... <model.step>...
+rumi-mesh-score dump <file.step> <size_mm> <prefix>
 ```
 
-Prints a line per model and the run's directory; exits 1 when a model regressed against `--baseline`.
+`score` prints a line per model and the run's directory; exits 1 when a model regressed against `--baseline`.
+`dump` writes each solid's surface at that size (`rumi_mesh_inhouse::solid_surfaces`) as `<prefix>-<k>.txt`.
+`one` is the child's command (`step`, `step-at`, `tube`, `dump-at`); `tools/shrink/` runs it.
 
 ## Test
 
 `cargo test -p rumi-mesh-score` (Gmsh on `PATH`: `tools/oracle-gmsh/README.md`). `tests/committed.rs` scores the
 committed tier (`fixtures/step/nist/`) against `fixtures/step/nist/inhouse.baseline.json`, with Gmsh as reference,
 in the gate: a few minutes, most of it the models that run out of their CPU budget. `tests/regression.rs` seeds
-regressions; `tests/budget.rs` checks the CPU limit.
+regressions; `tests/budget.rs` checks the CPU limit; `tests/dump.rs` round-trips the committed dumps;
+`tests/repro.rs` checks each repro of `fixtures/repro/` (`<name>.repro.json`): its dump alone fails with the recorded
+kind and words in a child, it is its shrunk STEP file's surface byte for byte, and that file is smaller than its source.

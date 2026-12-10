@@ -16,6 +16,10 @@ kind (`refused:mesh-tet`) and the detail, digits removed, contains the same word
 or the budget is not interesting, so the reducer cannot drift to another bug. `SHRINK_JOBS` (default 2) is how
 many candidates run at once.
 
-A repro is committed as `fixtures/repro/<name>.stp` with `<name>.repro.json` (`source`, `size_mm`, `kind`,
-`detail`); `crates/rumi-mesh-score/tests/repro.rs` checks each fails that way in a fresh process and is smaller
-than its source.
+A repro is committed as three files in `fixtures/repro/`: `<name>.stp`, the shrunk STEP file; `<name>.txt`, the surface
+of its failing solid in the directory's dump format (`rumi-mesh-score dump <name>.stp <size_mm> <prefix>` writes one per
+solid; the failing one is the one `rumi-mesh-score one dump-at <file> <size_mm> alone` refuses with the same kind); and
+`<name>.repro.json` (`source`, `size_mm`, `solid`, `kind`, `detail`). `crates/rumi-mesh-score/tests/repro.rs` checks
+that the dump alone fails that way in a fresh process, that it is the STEP file's surface byte for byte, and that the
+STEP file is smaller than its source. The dump reruns only the tet stage, so the gate does not pay for the surface
+mesher on every repro.

@@ -20,10 +20,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use rumi_core::tolerance::{IMPORT_BOOLEAN, R6_MIN_DIHEDRAL};
-use rumi_core::units::Angle;
+use rumi_core::units::{Angle, Point3};
 use rumi_core::{Error, Length, Ratio};
 use rumi_jobs::Run;
-use rumi_mesh::VolumeMesh;
+use rumi_mesh::{SurfaceMesh, VolumeMesh};
 use rumi_validate::BrepChecks;
 use serde_json::{Value, json};
 
@@ -52,13 +52,16 @@ pub enum Model {
         /// Its length along the axis.
         length: Length,
     },
+    /// A closed surface in the dump format of `fixtures/repro/` ([`from_dump`]), volume-meshed alone
+    /// (`rumi_mesh_inhouse::mesh_surface`) at [`Options::size`], which it needs: a repro of the tet stage.
+    Dump(PathBuf),
 }
 
 impl Model {
-    /// The model's name in the scoreboard: a STEP file's stem, or `tube_<length>mm`.
+    /// The model's name in the scoreboard: a STEP file's or a dump's stem, or `tube_<length>mm`.
     pub fn name(&self) -> String {
         match self {
-            Model::Step(path) => path.file_stem().map_or_else(
+            Model::Step(path) | Model::Dump(path) => path.file_stem().map_or_else(
                 || path.display().to_string(),
                 |s| s.to_string_lossy().into_owned(),
             ),
@@ -396,6 +399,99 @@ pub fn judge(mesh: &VolumeMesh) -> (Outcome, Quality) {
     (outcome, quality)
 }
 
+/// A surface dump's error: `what` `dump`, the 1-based line named.
+fn dump_error(line: usize, why: &str) -> Error {
+    Error::Failed {
+        what: "dump",
+        detail: format!("line {line}: {why}"),
+    }
+}
+
+/// Reads a surface in the dump format of `fixtures/repro/` (`fixtures/README.md`): `n <x> <y> <z>` a node, each
+/// coordinate an `f64`'s bits as 16 hex digits; `t <tag> <a> <b> <c>` a triangle of the tag, its corners node indices
+/// from 0; `s <genus> <tag>...` a shell, in order.
+///
+/// # Errors
+/// `Error::Failed` `dump`, naming the line: a line of another kind, a coordinate that is not 16 hex digits, a
+/// corner that is not a node read before it, or a field missing or extra.
+pub fn from_dump(text: &str) -> Result<SurfaceMesh, Error> {
+    let mut s = SurfaceMesh::default();
+    for (k, line) in text.lines().enumerate() {
+        let n = k + 1;
+        let w: Vec<&str> = line.split(' ').collect();
+        match (w[0], w.len()) {
+            ("n", 4) => {
+                let mut c = [0.0; 3];
+                for (i, x) in w[1..].iter().enumerate() {
+                    if x.len() != 16 {
+                        return Err(dump_error(n, "a coordinate is not 16 hex digits"));
+                    }
+                    c[i] = f64::from_bits(
+                        u64::from_str_radix(x, 16)
+                            .map_err(|_| dump_error(n, "a coordinate is not 16 hex digits"))?,
+                    );
+                }
+                s.nodes.push(Point3 {
+                    x: Length::new(c[0]),
+                    y: Length::new(c[1]),
+                    z: Length::new(c[2]),
+                });
+            }
+            ("t", 5) => {
+                let mut t = [0; 3];
+                for (i, x) in w[2..].iter().enumerate() {
+                    t[i] = x
+                        .parse()
+                        .ok()
+                        .filter(|&v: &usize| v < s.nodes.len())
+                        .ok_or_else(|| dump_error(n, "a corner is not a node read before it"))?;
+                }
+                s.boundary.entry(w[1].to_string()).or_default().push(t);
+            }
+            ("s", m) if m >= 2 => {
+                s.genus.push(
+                    w[1].parse()
+                        .map_err(|_| dump_error(n, "the genus is not a count"))?,
+                );
+                s.shells
+                    .push(w[2..].iter().map(|t| (*t).to_string()).collect());
+            }
+            _ => return Err(dump_error(n, "not an n, t or s line with its fields")),
+        }
+    }
+    Ok(s)
+}
+
+/// Writes `surface` in the dump format [`from_dump`] reads: the nodes in order, the triangles tag by tag in the
+/// map's order, then the shells (a shell with no genus entry written as genus 0), each line ending in a newline.
+pub fn to_dump(surface: &SurfaceMesh) -> String {
+    let mut out = String::new();
+    for p in &surface.nodes {
+        out += &format!(
+            "n {:016x} {:016x} {:016x}\n",
+            p.x.value().to_bits(),
+            p.y.value().to_bits(),
+            p.z.value().to_bits()
+        );
+    }
+    for (tag, tris) in &surface.boundary {
+        for [a, b, c] in tris {
+            out += &format!("t {tag} {a} {b} {c}\n");
+        }
+    }
+    for (k, shell) in surface.shells.iter().enumerate() {
+        let genus = surface.genus.get(k).copied().unwrap_or(0);
+        let mut line = format!("s {genus}");
+        for tag in shell {
+            line += " ";
+            line += tag;
+        }
+        out += &line;
+        out += "\n";
+    }
+    out
+}
+
 fn refused(model: String, size: Length, e: &Error, elapsed: Duration) -> Entry {
     Entry {
         model,
@@ -474,6 +570,52 @@ pub fn score_here(
             });
             let start = Instant::now();
             match rumi_mesh_inhouse::mesh_parts(&[part], size) {
+                Ok(mesh) => {
+                    let elapsed = start.elapsed();
+                    let (outcome, quality) = judge(&mesh);
+                    Entry {
+                        model: name,
+                        size,
+                        outcome,
+                        detail: String::new(),
+                        elapsed,
+                        quality: Some(quality),
+                        reference: None,
+                    }
+                }
+                Err(e) => refused(name, size, &e, start.elapsed()),
+            }
+        }
+        Model::Dump(path) => {
+            let zero = Length::new(0.0);
+            let Some(size) = options.size else {
+                let e = Error::Failed {
+                    what: "size",
+                    detail: "a dump is meshed at a given size".into(),
+                };
+                return refused(name, zero, &e, start.elapsed());
+            };
+            let read = std::fs::read_to_string(path)
+                .map_err(|e| Error::Failed {
+                    what: "io",
+                    detail: format!("{}: {e}", path.display()),
+                })
+                .and_then(|text| from_dump(&text));
+            let surface = match read {
+                Ok(s) => s,
+                Err(e) => return refused(name, size, &e, start.elapsed()),
+            };
+            provisional(&Entry {
+                model: name.clone(),
+                size,
+                outcome: Outcome::OverBudget,
+                detail: String::new(),
+                elapsed: Duration::ZERO,
+                quality: None,
+                reference: None,
+            });
+            let start = Instant::now();
+            match rumi_mesh_inhouse::mesh_surface(&surface, size) {
                 Ok(mesh) => {
                     let elapsed = start.elapsed();
                     let (outcome, quality) = judge(&mesh);
@@ -581,6 +723,11 @@ fn child_args(model: &Model, options: &Options) -> Vec<String> {
             args.extend(["step-at".into(), path.display().to_string()]);
             args.push(size.value().to_string());
         }
+        (Model::Dump(path), size) => {
+            args.extend(["dump-at".into(), path.display().to_string()]);
+            // No size: 0, which `parse_child` refuses, so the child says so (`score_child` refuses it first).
+            args.push(size.map_or(0.0, |s| s.value()).to_string());
+        }
         (Model::Tube { length }, _) => {
             args.extend(["tube".into(), length.value().to_string()]);
             args.push(options.per_diagonal.value().to_string());
@@ -609,6 +756,7 @@ pub fn parse_child(args: &[String]) -> Option<(Model, Options)> {
     let (model, size) = match kind.as_str() {
         "step" => (Model::Step(PathBuf::from(what)), None),
         "step-at" => (Model::Step(PathBuf::from(what)), Some(Length::new(number))),
+        "dump-at" => (Model::Dump(PathBuf::from(what)), Some(Length::new(number))),
         "tube" => (
             Model::Tube {
                 length: Length::new(what.parse().ok()?),
@@ -640,6 +788,10 @@ pub fn parse_child(args: &[String]) -> Option<(Model, Options)> {
 fn score_child(model: &Model, options: &Options, exe: &Path) -> Entry {
     let name = model.name();
     let start = Instant::now();
+    if matches!(model, Model::Dump(_)) && options.size.is_none() {
+        // The child's own refusal, without a child: its arguments could not carry the missing size.
+        return score_here(model, options, Path::new(""), &mut |_| {});
+    }
     // The child's last JSON line: its provisional entry when it was killed while meshing.
     let last_json = |stdout: &str| {
         stdout
