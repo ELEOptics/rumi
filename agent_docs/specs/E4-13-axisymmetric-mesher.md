@@ -6,6 +6,10 @@
   relayed on PR #3115): a curved face's area is held to
   `2 s (P + A / rho)`, not `s P`, since a facet tilted on a curved surface also loses up to `s / rho` of its area
   (rumi-mesh-inhouse's `AREA_CHORD_FACTOR` bound).
+- Amended 2026-12-09 (test plan, the band's problem; raised on PR #3115 for the user): the approved problem held both
+  caps and read their means, which are exact by construction, and a cap held next to the free seat meets it at about
+  193 degrees, where the field is singular and Richardson's order 2 does not hold (measured: the hex and Tet4 runs
+  approach different values). The rim is held instead, with a heat source; R9's band itself is unchanged.
 - Source: Gordon and Hall, "Construction of curvilinear co-ordinate systems and applications to mesh generation",
   Int. J. Numer. Meth. Eng. 7 (1973) 461-477 (transfinite interpolation, the bilinearly blended Coons map);
   Thompson, Soni and Weatherill (eds.), Handbook of Grid Generation, CRC 1999, ch. 3 (algebraic grids; a
@@ -105,12 +109,14 @@ tags as the parts' (spec E4-18), never renumbered. No new convention.
   and the volume by at most `2 s A` summed over the curved faces.
 - Property: every cell passes `Check::CellJacobian`, the mesh `Check::CellFaces`; every boundary node on its
   surface to `COINCIDENT`; the tags are the part's, and `faces()` is `mesh_parts`' set for the same part.
-- Metamorphic (R9's band, oracle `metamorphic`): one triplet lens, front cap held at 300 K and back cap at 310 K, a
-  conductivity, solved with `rumi_fem::solve_conduction` on the hex mesh at `h` and `h / 2` and on `mesh_parts`'
-  Tet10 at two sizes; the mean temperature on each cap tag differs from the Tet10 value extrapolated (Richardson,
-  order 2) by at most twice the hex run's own change under the halving. The same with `rumi_fem::solve_elastic`,
-  a uniform temperature rise, rollers on the front cap's `z` and two rim nodes held in `x`/`y`, on each cap's mean
-  `u_z`. (`run_static` refuses hexes until row AX: this test calls `rumi-fem`, not the run.)
+- Metamorphic (R9's band, oracle `metamorphic`): one triplet lens, the rim held at 310 K and a uniform heat source,
+  every other face insulated, solved with `rumi_fem::solve_conduction` on the hex mesh at `h` and `h / 2` and on
+  `mesh_parts`' Tet10 at the same two sizes; the mean temperature on each cap tag differs from the Tet10 value
+  extrapolated (Richardson, order 2) by at most twice the hex run's own change under the halving. The same with
+  `rumi_fem::solve_elastic` from that field, the rim held in `z` and two nodes of the seat's outer circle held
+  statically determinately in `x`/`y`, on each cap's mean `u_z`. Every junction of a held face and a free one is at
+  90 degrees or less, so the fields are smooth enough for order 2. (`run_static` refuses hexes until row AX: this
+  test calls `rumi-fem`, not the run.)
 - Checkers run: the new two on every mesh the tests build; `Check::CellJacobian` also on AP's scripted bricks.
 - Corpus impact: none (no STEP is read).
 

@@ -14,3 +14,7 @@ rumi-mesh = { path = "../rumi-mesh" }
 rumi-parts = { path = "../rumi-parts" }
 rumi-validate = { path = "../rumi-validate" }
 thiserror = { workspace = true }
+
+[dev-dependencies]
+rumi-fem = { path = "../rumi-fem" }
+rumi-mesh-inhouse = { path = "../rumi-mesh-inhouse" }

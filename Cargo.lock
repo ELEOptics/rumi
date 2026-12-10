@@ -1353,7 +1353,9 @@ name = "rumi-mesh-axi"
 version = "0.1.0"
 dependencies = [
  "rumi-core",
+ "rumi-fem",
  "rumi-mesh",
+ "rumi-mesh-inhouse",
  "rumi-parts",
  "rumi-validate",
  "thiserror 2.0.21",

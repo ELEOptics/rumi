@@ -22,3 +22,6 @@ pub const CHORD_FACTOR: f64 = 2.0;
 /// few dozen products of coordinates of order 1 rounded to about 1e-16; 1e-12 sits four decades clear, and a face
 /// wound inward changes the volume by its whole share.
 pub const VOLUME_SUM_REL: f64 = 1e-12;
+
+/// R9's band (roadmap R9): the factor on the hex run's own change under one halving of its size, dimensionless.
+pub const BAND_FACTOR: f64 = 2.0;
