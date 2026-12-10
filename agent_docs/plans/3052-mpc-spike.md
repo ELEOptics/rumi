@@ -155,7 +155,7 @@ Demo: `run.sh cards` and `run.sh tie` print O1's card table and O2's tie table a
 | [#3088] | `PROBE_REL`'s comment covers the cube's 12 unknowns (review M1 round 1 finding 5) | the comment reworded because the bound holds; considered a second constant, which adds a tolerance for no reason | `<folder>/ar_probe.rs` (comment) | `scripts/check.sh --fast` green | [#3058] |
 | [#3090] | the no-rows comment says the Tet10 cube hangs from the corners of its z = 0 face, its mid-edge nodes free (review M1 round 2 finding 1) | the comment reworded because the header's counts (12, 69) are the corner-only fixing's; considered fixing every z = 0 node, which changes the 69 to 54 and the checked case for no gain | `<folder>/ar_probe.rs` (doc comment) | `scripts/check.sh --fast` green; `run.sh mpc` unchanged | [#3087] |
 
-### M2: Pretension, the hex-tet tie and the Verdict GitHub: `P3052 M2: Pretension, hex-tet and the Verdict`
+### M2: Pretension, the hex-tet tie and the Verdict ✅ done 2026-12-10 GitHub: `P3052 M2: Pretension, hex-tet and the Verdict`
 
 Demo: `run.sh pretension` and `run.sh hextet` print O3's and O4's tables; ADR-0060's Verdict, the knowledge note and
 the escalation. Proves: O3, O4, O5
@@ -216,6 +216,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-09 headless: review M2 round 2: 3 blocking. CR [#3104] is still open after its fix: the print-resolution sentence sits on the hex-tet gap (1.7e-4 K, above 1e-4 K) instead of the all-Tet10 steps. Part of that site is ADR-0060 (Core), so it is not a prose residual, and it is escalated as a dispute. CR [#3110] (the Verdict attributes the tet pretension miss to the section surface, which [#3106] does not isolate) is accepted, with fix item [#3111]. Backlog findings 3 and 4 are pulled into M2 as [#3112] and [#3113] (files the milestone changed) (row: Split, CR triage, commit order, wave dispatch; milestone acceptance within the plan).
 - 2026-12-09 [#3114] (user): accept
 - 2026-12-09 CR [#3104] (user, [#3114]): accept; fix item [#3117], After [#3111] (same two files)
+- 2026-12-10 headless: review M2 round 3: 0 blocking, nothing pulled in, carried CRs [#3094], [#3096], [#3104], [#3105], [#3109], [#3110] resolved; M2 ticked.
 
 [#540]: https://github.com/ELEOptics/rumi/issues/540
 [#542]: https://github.com/ELEOptics/rumi/issues/542
