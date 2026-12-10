@@ -15,8 +15,7 @@ use rumi_mcp::call;
 use rumi_mesh_gmsh::{ElementOrder, MeshSpec};
 use rumi_structural::{
     Axis, ElasticMaterial, EngineeringConstants, Expansion, ExpansionCurve, ExportDetail,
-    FacePlane, GeneralMaterial, MaterialFrame, RunId, StaticInput, StaticOptions,
-    run_static_general,
+    FacePlane, GeneralMaterial, MaterialFrame, RunId, StaticInput, StaticOptions, run_static,
 };
 use rumi_thermal::{ConductivityTensor, SteadyLoads, run_steady_meshed_general};
 use serde_json::{Value, json};
@@ -234,11 +233,13 @@ fn requests_with_general_materials_give_the_core_runs() {
         mounts: &[],
         nodal_stress: false,
     };
-    let core = run_static_general(
+    let core = run_static(
         &direct,
         &input,
-        &StaticOptions::default(),
-        &general(),
+        &rumi_structural::StaticOptions {
+            general: Some(&general()),
+            ..StaticOptions::default()
+        },
         &runs,
     )
     .expect("direct structural");
@@ -264,14 +265,16 @@ fn requests_with_general_materials_give_the_core_runs() {
     )]);
     let mut metal = general();
     metal.remove("glass");
-    let core = run_static_general(
+    let core = run_static(
         &direct,
         &StaticInput {
             materials: &glass,
             ..input
         },
-        &StaticOptions::default(),
-        &metal,
+        &rumi_structural::StaticOptions {
+            general: Some(&metal),
+            ..StaticOptions::default()
+        },
         &runs,
     )
     .expect("direct structural");
@@ -333,7 +336,7 @@ fn requests_without_general_materials_name_the_runs_they_did() {
     ]);
     let rollers = rollers();
     let thermal: RunId = serde_json::from_value(json!(plain.run_id)).expect("run id");
-    let core = rumi_structural::run_static_with(
+    let core = rumi_structural::run_static(
         &thermal,
         &StaticInput {
             t_ref: Temperature::new(300.0),
@@ -343,6 +346,7 @@ fn requests_without_general_materials_name_the_runs_they_did() {
             mounts: &[],
             nodal_stress: false,
         },
+        &rumi_structural::StaticOptions::default(),
         &runs,
     )
     .expect("direct structural");

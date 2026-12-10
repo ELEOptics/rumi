@@ -496,11 +496,13 @@ fn orthotropic_part_in_a_turned_frame_agrees_with_calculix() {
                 mounts: &[],
                 nodal_stress: false,
             };
-            let structural = rumi_structural::run_static_general(
+            let structural = rumi_structural::run_static(
                 &thermal,
                 &input,
-                &StaticOptions::default(),
-                &general,
+                &rumi_structural::StaticOptions {
+                    general: Some(&general),
+                    ..StaticOptions::default()
+                },
                 &runs_root,
             )
             .expect("rumi structural run");

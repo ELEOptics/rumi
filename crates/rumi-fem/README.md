@@ -99,7 +99,7 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   region's mean, never a blend. `regions`, `sigma` or a non-empty `mesh.tet_mids` without one entry per tet is `SourceLength`. The weight
   is a tet's absolute corner volume, so orientation does not change a mean. A tet of zero volume is not an
   error: a node whose tet volumes sum to zero gets non-finite values; callers check for non-finite values, as
-  `rumi_structural::run_static_with` does. On a Tet10 mesh a tet's centroid stress goes to all ten of its
+  `rumi_structural::run_static` does. On a Tet10 mesh a tet's centroid stress goes to all ten of its
   nodes, mid-edge nodes included. A mesh with hexes or wedges returns `Error::NotImplemented` (row AX),
   before any length check.
   The file it fills, `rumi-structural`'s `stress_nodal.json`, is deprecated in

@@ -150,7 +150,7 @@ fn shake_json(shake: &BaseShake) -> Value {
 ///
 /// Refused before the run starts: a region with no material or no density, or a key naming no region
 /// (`material`); a density that is not positive and finite (`material`); no mode (`modes`); a mount with
-/// a non-zero value, or the cases [`crate::run_static_with`] refuses for a support (`mount`, `face
+/// a non-zero value, or the cases [`crate::run_static`] refuses for a support (`mount`, `face
 /// selection`); a shake [`BaseShake::check`] refuses (`base shake`). Refused with no run left: a solve
 /// that fails or more modes than free components (`modal solve`), and a shake of a body with a
 /// rigid-body mode (`base shake`). Run inputs `material`, `density`, `rollers`, `mounts`, `modes` and,

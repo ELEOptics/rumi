@@ -22,7 +22,7 @@ use rumi_core::{
 };
 use rumi_structural::{
     Axis, Bond, BondLayer, ElasticMaterial, ExportDetail, FacePlane, Mount, RunId, StaticInput,
-    StaticOptions, run_static_bonded, run_static_general, run_static_opts,
+    StaticOptions, run_static,
 };
 use rumi_thermal::{ElementOrder, Joint, MeshSpec, SteadyLoads};
 
@@ -126,7 +126,7 @@ fn bond(a: &str, b: &str, layer: BondLayer) -> Bond {
 
 fn structural(thermal: &RunId, bonds: &[Bond], runs_root: &Path) -> Result<RunId, Error> {
     let (materials, mounts) = (materials(), clamp());
-    run_static_bonded(
+    run_static(
         thermal,
         &StaticInput {
             t_ref: Temperature::new(T_REF),
@@ -136,12 +136,14 @@ fn structural(thermal: &RunId, bonds: &[Bond], runs_root: &Path) -> Result<RunId
             mounts: &mounts,
             nodal_stress: false,
         },
-        &StaticOptions {
-            export: ExportDetail::Regions,
-            ..StaticOptions::default()
+        &rumi_structural::StaticOptions {
+            general: Some(&BTreeMap::new()),
+            bonds,
+            ..StaticOptions {
+                export: ExportDetail::Regions,
+                ..StaticOptions::default()
+            }
         },
-        &BTreeMap::new(),
-        bonds,
         runs_root,
     )
 }
@@ -306,7 +308,7 @@ fn joint_without_bond_and_bad_bonds_are_refused() {
     let runs_root = fresh("bonds-refused");
     let thermal_run = thermal(ElementOrder::Linear, true, &runs_root);
     let (materials, mounts) = (materials(), clamp());
-    match run_static_opts(
+    match run_static(
         &thermal_run,
         &static_input(&materials, &mounts),
         &StaticOptions::default(),
@@ -393,14 +395,16 @@ fn no_bond_is_the_run_as_before() {
     assert!(!written.contains_key("interfaces.json"));
     std::fs::remove_dir_all(&dir).unwrap();
     let (materials, mounts) = (materials(), clamp());
-    let before = run_static_general(
+    let before = run_static(
         &thermal_run,
         &static_input(&materials, &mounts),
-        &StaticOptions {
-            export: ExportDetail::Regions,
-            ..StaticOptions::default()
+        &rumi_structural::StaticOptions {
+            general: Some(&BTreeMap::new()),
+            ..StaticOptions {
+                export: ExportDetail::Regions,
+                ..StaticOptions::default()
+            }
         },
-        &BTreeMap::new(),
         &runs_root,
     )
     .expect("run");

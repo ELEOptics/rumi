@@ -24,7 +24,7 @@ use rumi_mesh::FullExport;
 use rumi_structural::{
     Axis, ElasticMaterial, EngineeringConstants, Expansion, ExpansionCurve, ExportDetail,
     FacePlane, GeneralMaterial, MaterialFrame, Mount, RunId, StaticInput, StaticOptions,
-    run_static_general, run_static_opts, run_static_with,
+    run_static,
 };
 use rumi_thermal::{ElementOrder, MeshSpec};
 use serde_json::Value;
@@ -268,8 +268,16 @@ fn held_column_with_an_orthotropic_part_and_an_expansion_table() {
         mounts: &[],
         nodal_stress: false,
     };
-    let run = run_static_general(&thermal4, &input, &options, &general, &runs_root)
-        .expect("structural run");
+    let run = run_static(
+        &thermal4,
+        &input,
+        &rumi_structural::StaticOptions {
+            general: Some(&general),
+            ..options
+        },
+        &runs_root,
+    )
+    .expect("structural run");
     assert_column(
         "Tet4, metal along the part's axes, glass isotropic",
         &runs_root.join(run.as_str()),
@@ -301,8 +309,16 @@ fn held_column_with_an_orthotropic_part_and_an_expansion_table() {
         materials: &none,
         ..input
     };
-    let run = run_static_general(&thermal10, &input, &options, &general, &runs_root)
-        .expect("structural run");
+    let run = run_static(
+        &thermal10,
+        &input,
+        &rumi_structural::StaticOptions {
+            general: Some(&general),
+            ..options
+        },
+        &runs_root,
+    )
+    .expect("structural run");
     let reads = [1, 2, 0];
     assert_column(
         "Tet10, metal's axis 1 along the column, glass with an expansion table",
@@ -365,11 +381,13 @@ fn free_expansion_in_a_frame_turned_30_degrees() {
         mounts: &mounts,
         nodal_stress: false,
     };
-    let run = run_static_general(
+    let run = run_static(
         &thermal,
         &input,
-        &StaticOptions::default(),
-        &general,
+        &rumi_structural::StaticOptions {
+            general: Some(&general),
+            ..StaticOptions::default()
+        },
         &runs_root,
     )
     .expect("structural run");
@@ -460,15 +478,28 @@ fn no_general_material_is_the_run_as_before() {
             ..StaticOptions::default()
         },
     ] {
-        let by_general = run_static_general(&thermal, &input, &options, &empty, &runs_root)
-            .expect("structural run");
+        let by_general = run_static(
+            &thermal,
+            &input,
+            &rumi_structural::StaticOptions {
+                general: Some(&empty),
+                ..options
+            },
+            &runs_root,
+        )
+        .expect("structural run");
         let dir = runs_root.join(by_general.as_str());
         let (written, inputs) = (files(&dir), inputs_of(&runs_root, &by_general));
         std::fs::remove_dir_all(&dir).expect("remove the run");
         let before = if options.export == ExportDetail::Faces {
-            run_static_with(&thermal, &input, &runs_root)
+            run_static(
+                &thermal,
+                &input,
+                &rumi_structural::StaticOptions::default(),
+                &runs_root,
+            )
         } else {
-            run_static_opts(&thermal, &input, &options, &runs_root)
+            run_static(&thermal, &input, &options, &runs_root)
         }
         .expect("structural run");
         assert_eq!(by_general, before, "the run id");
@@ -503,17 +534,26 @@ fn no_general_material_is_the_run_as_before() {
         ..input
     };
     let options = StaticOptions::default();
-    let plain = run_static_with(
+    let plain = run_static(
         &thermal,
         &StaticInput {
             materials: &both,
             ..input
         },
+        &rumi_structural::StaticOptions::default(),
         &runs_root,
     )
     .expect("structural run");
-    let general = run_static_general(&thermal, &input, &options, &metal_as_general, &runs_root)
-        .expect("structural run");
+    let general = run_static(
+        &thermal,
+        &input,
+        &rumi_structural::StaticOptions {
+            general: Some(&metal_as_general),
+            ..options
+        },
+        &runs_root,
+    )
+    .expect("structural run");
     assert_ne!(general, plain);
     assert!(inputs_of(&runs_root, &general)["general_material"].is_string());
     let manifest = read_json(&runs_root.join(general.as_str()).join("manifest.json"));
@@ -522,15 +562,41 @@ fn no_general_material_is_the_run_as_before() {
         thermal.as_str(),
         "upstream is the thermal run"
     );
-    let again = run_static_general(&thermal, &input, &options, &metal_as_general, &runs_root)
-        .expect("structural run");
+    let again = run_static(
+        &thermal,
+        &input,
+        &rumi_structural::StaticOptions {
+            general: Some(&metal_as_general),
+            ..options
+        },
+        &runs_root,
+    )
+    .expect("structural run");
     assert_eq!(again, general);
     let other: BTreeMap<String, GeneralMaterial> =
         [("metal".to_string(), orthotropic(MaterialFrame::PART))].into();
     let turned: BTreeMap<String, GeneralMaterial> =
         [("metal".to_string(), orthotropic(frame_along([2, 0, 1])))].into();
-    let a = run_static_general(&thermal, &input, &options, &other, &runs_root).expect("run");
-    let b = run_static_general(&thermal, &input, &options, &turned, &runs_root).expect("run");
+    let a = run_static(
+        &thermal,
+        &input,
+        &rumi_structural::StaticOptions {
+            general: Some(&other),
+            ..options
+        },
+        &runs_root,
+    )
+    .expect("run");
+    let b = run_static(
+        &thermal,
+        &input,
+        &rumi_structural::StaticOptions {
+            general: Some(&turned),
+            ..options
+        },
+        &runs_root,
+    )
+    .expect("run");
     assert_ne!(a, general);
     assert_ne!(a, b, "the frame is part of the input");
 
@@ -584,11 +650,13 @@ fn bad_general_materials_are_refused_before_the_run_starts() {
             .iter()
             .map(|(region, m)| (region.to_string(), m.clone()))
             .collect();
-        match run_static_general(
+        match run_static(
             &thermal,
             input,
-            &StaticOptions::default(),
-            &general,
+            &rumi_structural::StaticOptions {
+                general: Some(&general),
+                ..StaticOptions::default()
+            },
             &runs_root,
         ) {
             Err(Error::Failed { what: got, detail }) if got == what => detail,

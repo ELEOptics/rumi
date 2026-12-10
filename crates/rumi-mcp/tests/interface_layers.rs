@@ -18,7 +18,7 @@ use rumi_mcp::call;
 use rumi_mesh_gmsh::{ElementOrder, MeshSpec};
 use rumi_structural::{
     Axis, Bond, BondLayer, ElasticMaterial, ExportDetail, FacePlane, Mount, RunId, StaticInput,
-    StaticOptions, run_static_bonded,
+    StaticOptions, run_static,
 };
 use rumi_thermal::{Joint, SteadyLoads, run_steady_meshed_joined};
 use serde_json::{Value, json};
@@ -130,7 +130,7 @@ fn structural_direct(runs: &Path, thermal: &RunId, bonds: &[Bond]) -> RunId {
         name: "metal:bottom".into(),
         u: [Some(Length::new(0.0)); 3],
     }];
-    run_static_bonded(
+    run_static(
         thermal,
         &StaticInput {
             t_ref: Temperature::new(300.0),
@@ -140,9 +140,11 @@ fn structural_direct(runs: &Path, thermal: &RunId, bonds: &[Bond]) -> RunId {
             mounts: &mounts,
             nodal_stress: false,
         },
-        &StaticOptions::default(),
-        &BTreeMap::new(),
-        bonds,
+        &rumi_structural::StaticOptions {
+            general: Some(&BTreeMap::new()),
+            bonds,
+            ..StaticOptions::default()
+        },
         runs,
     )
     .expect("direct structural")

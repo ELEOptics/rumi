@@ -14,7 +14,7 @@ use rumi_core::{
 };
 use rumi_structural::{
     Axis, ElasticMaterial, ExportDetail, FacePlane, Pressure, StaticInput, StaticOptions,
-    run_static_on_mesh_opts,
+    run_static,
 };
 
 use common::upstream_of;
@@ -109,9 +109,18 @@ fn a_pressure_on_a_face_between_two_elements_is_refused_before_the_run() {
         export: ExportDetail::Faces,
         pressure: &pressure,
         gravity: None,
+        ..Default::default()
     };
     let runs_before = std::fs::read_dir(&runs_root).expect("runs root").count();
-    let refused = run_static_on_mesh_opts(&mesh, &thermal, &input, &options, &runs_root);
+    let refused = run_static(
+        &thermal,
+        &input,
+        &rumi_structural::StaticOptions {
+            mesh: Some(&mesh),
+            ..options
+        },
+        &runs_root,
+    );
     match refused {
         Err(Error::Failed { what, detail }) => {
             assert_eq!(what, "pressure", "{detail}");

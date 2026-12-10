@@ -1710,32 +1710,24 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
         gravity: density
             .as_ref()
             .map(|(g, density)| Gravity { g: *g, density }),
+        ..Default::default()
     };
-    let run = if mesher == Some(Mesher::Inhouse) {
+    // An in-house mesh is opened here; a Gmsh mesh by `run_static`. General materials and bonds are run inputs only
+    // when given.
+    let inhouse = if mesher == Some(Mesher::Inhouse) {
         let mesh_dir = runs_root.join(thermal.manifest.upstream[0].as_str());
-        let mesh = rumi_mesh_inhouse::open_mesh(&mesh_dir).map_err(|e| core_error(&e))?;
-        rumi_structural::run_static_on_mesh_bonded(
-            &mesh,
-            &thermal.id,
-            &input,
-            &options,
-            &general,
-            &bonds,
-            runs_root,
-        )
+        Some(rumi_mesh_inhouse::open_mesh(&mesh_dir).map_err(|e| core_error(&e))?)
     } else {
-        // With no general material and no bond this is `run_static_opts`: they are run inputs only when
-        // given.
-        rumi_structural::run_static_bonded(
-            &thermal.id,
-            &input,
-            &options,
-            &general,
-            &bonds,
-            runs_root,
-        )
-    }
-    .map_err(|e| core_error(&e))?;
+        None
+    };
+    let options = rumi_structural::StaticOptions {
+        mesh: inhouse.as_ref(),
+        general: Some(&general),
+        bonds: &bonds,
+        ..options
+    };
+    let run = rumi_structural::run_static(&thermal.id, &input, &options, runs_root)
+        .map_err(|e| core_error(&e))?;
     let run_id = run.as_str().to_string();
     Ok(ToolOutput {
         result: json!({ "run_id": run_id }),

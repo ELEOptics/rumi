@@ -12,7 +12,7 @@ use rumi_mcp::call;
 use rumi_mesh::{FieldExport, FullExport};
 use rumi_mesh_gmsh::{ElementOrder, MeshSpec};
 use rumi_structural::{
-    Axis, ElasticMaterial, ExportDetail, FacePlane, RunId, StaticInput, run_static_exporting,
+    Axis, ElasticMaterial, ExportDetail, FacePlane, RunId, StaticInput, run_static,
 };
 use rumi_thermal::{SteadyLoads, run_steady_meshed_exporting};
 use serde_json::json;
@@ -113,7 +113,7 @@ fn the_export_field_gives_the_core_runs() {
         },
     )]);
     let thermal_id: RunId = serde_json::from_value(thermal.run_id.clone().into()).unwrap();
-    let direct = run_static_exporting(
+    let direct = run_static(
         &thermal_id,
         &StaticInput {
             t_ref: Temperature::new(293.15),
@@ -127,7 +127,10 @@ fn the_export_field_gives_the_core_runs() {
             mounts: &[],
             nodal_stress: false,
         },
-        ExportDetail::Stress,
+        &rumi_structural::StaticOptions {
+            export: ExportDetail::Stress,
+            ..Default::default()
+        },
         &runs,
     )
     .expect("direct structural");

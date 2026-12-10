@@ -18,7 +18,7 @@ use rumi_mcp::call;
 use rumi_mesh_gmsh::{ElementOrder, MeshSpec};
 use rumi_structural::{
     Axis, ElasticMaterial, ExportDetail, FacePlane, Gravity, Pressure, RunId, StaticInput,
-    StaticOptions, run_static_opts,
+    StaticOptions, run_static,
 };
 use rumi_thermal::{Flux, HeatField, Power, SteadyLoads, run_steady_meshed_exporting};
 use serde_json::{Value, json};
@@ -155,7 +155,7 @@ fn requests_with_loads_by_face_give_the_core_runs() {
         axis,
         at: Length::new(at),
     };
-    let direct = run_static_opts(
+    let direct = run_static(
         &direct,
         &StaticInput {
             t_ref: Temperature::new(300.0),
@@ -179,6 +179,7 @@ fn requests_with_loads_by_face_give_the_core_runs() {
                 g: [0.0, 0.0, -9.81].map(Acceleration::new),
                 density: &density,
             }),
+            ..Default::default()
         },
         &runs,
     )

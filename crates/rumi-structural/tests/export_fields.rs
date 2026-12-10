@@ -17,8 +17,7 @@ use std::path::{Path, PathBuf};
 use rumi_core::{BodyForce, Conductivity, Cte, HeatGeneration, Length, Ratio, Stress, Temperature};
 use rumi_mesh::{FieldExport, FullExport, SupportKind};
 use rumi_structural::{
-    Axis, ElasticMaterial, ExportDetail, FacePlane, RunId, StaticInput, run_static_exporting,
-    run_static_with,
+    Axis, ElasticMaterial, ExportDetail, FacePlane, RunId, StaticInput, run_static,
 };
 use rumi_thermal::{ElementOrder, MeshSpec};
 
@@ -81,8 +80,21 @@ fn bar(detail: Option<ExportDetail>, runs_root: &Path) -> (RunId, RunId) {
         nodal_stress: false,
     };
     let run = match detail {
-        Some(detail) => run_static_exporting(&thermal, &input, detail, runs_root),
-        None => run_static_with(&thermal, &input, runs_root),
+        Some(detail) => run_static(
+            &thermal,
+            &input,
+            &rumi_structural::StaticOptions {
+                export: detail,
+                ..Default::default()
+            },
+            runs_root,
+        ),
+        None => run_static(
+            &thermal,
+            &input,
+            &rumi_structural::StaticOptions::default(),
+            runs_root,
+        ),
     }
     .expect("structural run");
     (thermal, run)

@@ -89,10 +89,15 @@ fn bimaterial_column() {
     let material_error =
         |materials: &BTreeMap<String, ElasticMaterial>, name: &str| match run_static(
             &thermal,
-            Temperature::new(t_ref),
-            materials,
-            [BodyForce::default(); 3],
-            &rollers,
+            &rumi_structural::StaticInput {
+                t_ref: Temperature::new(t_ref),
+                materials,
+                body_force: [BodyForce::default(); 3],
+                rollers: &rollers,
+                mounts: &[],
+                nodal_stress: false,
+            },
+            &rumi_structural::StaticOptions::default(),
             &runs_root,
         ) {
             Err(Error::Failed { what, detail }) => {
@@ -115,10 +120,15 @@ fn bimaterial_column() {
 
     let run = run_static(
         &thermal,
-        Temperature::new(t_ref),
-        &materials,
-        [BodyForce::default(); 3],
-        &rollers,
+        &rumi_structural::StaticInput {
+            t_ref: Temperature::new(t_ref),
+            materials: &materials,
+            body_force: [BodyForce::default(); 3],
+            rollers: &rollers,
+            mounts: &[],
+            nodal_stress: false,
+        },
+        &rumi_structural::StaticOptions::default(),
         &runs_root,
     )
     .expect("structural run");
@@ -233,16 +243,21 @@ fn export_matches_nodal() {
     .into();
     let run = run_static(
         &thermal,
-        Temperature::new(300.0),
-        &materials,
-        [BodyForce::default(); 3],
-        &[
-            (plane(Axis::Z, 0.0), Axis::Z),
-            (plane(Axis::X, 0.0), Axis::X),
-            (plane(Axis::X, 10.0), Axis::X),
-            (plane(Axis::Y, 0.0), Axis::Y),
-            (plane(Axis::Y, 10.0), Axis::Y),
-        ],
+        &rumi_structural::StaticInput {
+            t_ref: Temperature::new(300.0),
+            materials: &materials,
+            body_force: [BodyForce::default(); 3],
+            rollers: &[
+                (plane(Axis::Z, 0.0), Axis::Z),
+                (plane(Axis::X, 0.0), Axis::X),
+                (plane(Axis::X, 10.0), Axis::X),
+                (plane(Axis::Y, 0.0), Axis::Y),
+                (plane(Axis::Y, 10.0), Axis::Y),
+            ],
+            mounts: &[],
+            nodal_stress: false,
+        },
+        &rumi_structural::StaticOptions::default(),
         &runs_root,
     )
     .expect("structural run");

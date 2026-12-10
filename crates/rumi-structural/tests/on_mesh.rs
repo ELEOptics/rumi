@@ -8,9 +8,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use rumi_core::{BodyForce, Conductivity, Cte, HeatGeneration, Length, Ratio, Stress, Temperature};
-use rumi_structural::{
-    Axis, ElasticMaterial, FacePlane, Mount, StaticInput, run_static_on_mesh, run_static_with,
-};
+use rumi_structural::{Axis, ElasticMaterial, FacePlane, Mount, StaticInput, run_static};
 
 use common::upstream_of;
 
@@ -69,7 +67,13 @@ fn run_static_on_mesh_is_run_static_with() {
         nodal_stress: true,
     };
 
-    let via_with = run_static_with(&thermal, &input, &runs_root).expect("run_static_with");
+    let via_with = run_static(
+        &thermal,
+        &input,
+        &rumi_structural::StaticOptions::default(),
+        &runs_root,
+    )
+    .expect("run_static_with");
     // Read, then delete, the first run's `nodal.json` so the run is incomplete and the second call
     // rebuilds it (spec E2-04).
     let nodal_path = |r: &rumi_jobs::RunId| runs_root.join(r.as_str()).join("nodal.json");
@@ -80,7 +84,16 @@ fn run_static_on_mesh_is_run_static_with() {
         common::read_json(&runs_root.join(thermal.as_str()).join("manifest.json"));
     let mesh_run = upstream_of(&thermal_manifest);
     let mesh = rumi_mesh_gmsh::open_mesh(&runs_root.join(mesh_run)).expect("open mesh");
-    let via_mesh = run_static_on_mesh(&mesh, &thermal, &input, &runs_root).expect("on_mesh");
+    let via_mesh = run_static(
+        &thermal,
+        &input,
+        &rumi_structural::StaticOptions {
+            mesh: Some(&mesh),
+            ..Default::default()
+        },
+        &runs_root,
+    )
+    .expect("on_mesh");
 
     assert_eq!(via_with, via_mesh, "same run id");
     let mesh_bytes = std::fs::read(nodal_path(&via_mesh)).expect("nodal.json rewritten");
@@ -156,11 +169,24 @@ fn a_rewritten_mesh_under_a_thermal_run_is_stale() {
         )
     };
     assert!(
-        is_stale(run_static_with(&thermal, &input, &runs_root)),
+        is_stale(run_static(
+            &thermal,
+            &input,
+            &rumi_structural::StaticOptions::default(),
+            &runs_root
+        )),
         "with"
     );
     assert!(
-        is_stale(run_static_on_mesh(&mesh, &thermal, &input, &runs_root)),
+        is_stale(run_static(
+            &thermal,
+            &input,
+            &rumi_structural::StaticOptions {
+                mesh: Some(&mesh),
+                ..Default::default()
+            },
+            &runs_root
+        )),
         "on_mesh"
     );
 }
@@ -234,11 +260,24 @@ fn an_unparseable_nodal_json_under_a_thermal_run_is_stale() {
         )
     };
     assert!(
-        is_stale(run_static_with(&thermal, &input, &runs_root)),
+        is_stale(run_static(
+            &thermal,
+            &input,
+            &rumi_structural::StaticOptions::default(),
+            &runs_root
+        )),
         "with"
     );
     assert!(
-        is_stale(run_static_on_mesh(&mesh, &thermal, &input, &runs_root)),
+        is_stale(run_static(
+            &thermal,
+            &input,
+            &rumi_structural::StaticOptions {
+                mesh: Some(&mesh),
+                ..Default::default()
+            },
+            &runs_root
+        )),
         "on_mesh"
     );
 }

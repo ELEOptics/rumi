@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use rumi_core::{BodyForce, Conductivity, Cte, HeatGeneration, Length, Ratio, Stress, Temperature};
-use rumi_structural::{Axis, ElasticMaterial, FacePlane, StaticInput, run_static, run_static_with};
+use rumi_structural::{Axis, ElasticMaterial, FacePlane, StaticInput, run_static};
 use rumi_thermal::{ElementOrder, MeshSpec};
 
 use common::{read_json, upstream_of};
@@ -50,22 +50,27 @@ fn tet10_constrained_bar_under_uniform_heating() {
     // Rollers z on both ends, x on x = 0 and y on y = 0: the lateral faces are free to expand.
     let run = run_static(
         &thermal,
-        Temperature::new(t_ref),
-        &BTreeMap::from([(
-            "gmsh:1".to_string(),
-            ElasticMaterial {
-                e: Stress::new(e),
-                nu: Ratio::new(nu),
-                alpha: Cte::new(alpha),
-            },
-        )]),
-        [BodyForce::default(); 3],
-        &[
-            (plane(Axis::Z, 0.0), Axis::Z),
-            (plane(Axis::Z, length_mm), Axis::Z),
-            (plane(Axis::X, 0.0), Axis::X),
-            (plane(Axis::Y, 0.0), Axis::Y),
-        ],
+        &rumi_structural::StaticInput {
+            t_ref: Temperature::new(t_ref),
+            materials: &BTreeMap::from([(
+                "gmsh:1".to_string(),
+                ElasticMaterial {
+                    e: Stress::new(e),
+                    nu: Ratio::new(nu),
+                    alpha: Cte::new(alpha),
+                },
+            )]),
+            body_force: [BodyForce::default(); 3],
+            rollers: &[
+                (plane(Axis::Z, 0.0), Axis::Z),
+                (plane(Axis::Z, length_mm), Axis::Z),
+                (plane(Axis::X, 0.0), Axis::X),
+                (plane(Axis::Y, 0.0), Axis::Y),
+            ],
+            mounts: &[],
+            nodal_stress: false,
+        },
+        &rumi_structural::StaticOptions::default(),
         &runs_root,
     )
     .expect("structural run");
@@ -161,7 +166,7 @@ fn tet10_nodal_stress_covers_every_node() {
         (plane(Axis::X, 0.0), Axis::X),
         (plane(Axis::Y, 0.0), Axis::Y),
     ];
-    let run = run_static_with(
+    let run = run_static(
         &thermal,
         &StaticInput {
             t_ref: Temperature::new(t_ref),
@@ -171,6 +176,7 @@ fn tet10_nodal_stress_covers_every_node() {
             mounts: &[],
             nodal_stress: true,
         },
+        &rumi_structural::StaticOptions::default(),
         &runs_root,
     )
     .expect("structural run");

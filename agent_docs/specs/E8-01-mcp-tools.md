@@ -37,7 +37,7 @@
 Fix the contract an agent or a human sees: eight tool names (nine from row `modal`), one JSON request per tool with units in field
 names, a fixed set of error kinds, the job lifecycle for long calls, and the `rumi` command line that takes
 the same JSON. The tools wrap the typed core functions (`mesh_step_spec`, `run_steady_meshed`,
-`run_static_with`, `inspect_mesh`) and add no numerics. Every result is a `rumi-jobs` run (ADR-0010).
+`run_static`, `inspect_mesh`) and add no numerics. Every result is a `rumi-jobs` run (ADR-0010).
 
 ## Inputs and preconditions
 - Request: one JSON object per tool, parsed with `serde` into a DTO in `rumi-mcp` that converts to the core
@@ -60,7 +60,7 @@ Disciplines (each synchronous: it returns when the run is written):
 | `mesh` | `rumi-mcp-mesh` | `rumi_mesh_gmsh::mesh_step_spec` (`mesher: gmsh`) or `rumi_mesh_inhouse::mesh_step` (`inhouse`, a `step_path`) or `rumi_mesh_inhouse::mesh_parts_run` (`inhouse`, `parts`; row `own-meshers`) | `run_id` of the mesh run; `hit` (true when the run was reused, spec E2-04); `nodes`, `tets`, `regions` (names), `faces` (boundary tags) |
 | `inspect` | `rumi-mcp-mesh` | `rumi_validate::inspect` over the unvalidated `read_run` of the mesh run's mesher (`rumi_mesh_gmsh` or `rumi_mesh_inhouse`) | `run_id` of an inspect run (upstream: the mesh run); `hit`; `report` text |
 | `thermal_steady` | `rumi-mcp-thermal` | `rumi_thermal::run_steady_meshed` (its `_exporting` form, which takes the loads by face; `mesher: gmsh`); with `mesher: inhouse`, `rumi_mesh_inhouse::mesh_step` (or `mesh_parts_run` for `parts`) then `rumi_thermal::run_steady_on_mesh` (its `_exporting` form, which takes the same loads by face); from row `materials-2` both through their `_general` form, which takes `conductivity_tensors` and is the `_exporting` form when there is none | `run_id` of the thermal run (upstream: its mesh run) |
-| `structural_static` | `rumi-mcp-structural` | `rumi_structural::run_static_with` (as `run_static_opts`, which takes `pressure` and `gravity`; Gmsh mesh run); with an in-house mesh run, `rumi_mesh_inhouse::open_mesh` then `rumi_structural::run_static_on_mesh` (as `run_static_on_mesh_opts`, which takes `pressure` and `gravity` too); from row `materials-2` both through `run_static_general` and `run_static_on_mesh_general`, which take `general_materials` and are the `_opts` forms when there is none | `run_id` of the structural run (upstream: the thermal run) |
+| `structural_static` | `rumi-mcp-structural` | `rumi_structural::run_static` with its `StaticOptions` (ADR-0074): `pressure` and `gravity`, `general` from row `materials-2`, `bonds` from row `interface-layers`, and, with an in-house mesh run, the mesh `rumi_mesh_inhouse::open_mesh` opened | `run_id` of the structural run (upstream: the thermal run) |
 | `modal` (row `modal`) | `rumi-mcp-structural` | `rumi_structural::run_modal_on_mesh` on the mesh run's mesh (`rumi_mesh_gmsh::open_mesh` or `rumi_mesh_inhouse::open_mesh`), which with a Gmsh mesh run is `rumi_structural::run_modal` | `run_id` of the modal run (upstream: the mesh run; tool `rumi-modal`, ADR-0066) |
 
 Long calls (each server has all four, over its own tools):
@@ -80,7 +80,7 @@ Long calls (each server has all four, over its own tools):
 - `size_mm`: number > 0, the element size at most.
 - `order`: `"linear"` (Tet4, default) or `"quadratic"` (Tet10; with `mesher: inhouse`, a `step_path` or `parts`, of one solid or part or several, is Tet10: ADR-0068, ADR-0070).
 - `boolean_tolerance_mm`: optional number > 0, finite; the tolerance of the boolean fragment that bonds the import's solids. Absent, `IMPORT_BOOLEAN` (1 um). It is part of the run id. With `mesher: inhouse` it is `invalid_request` (Gmsh's fragment tolerance; the in-house mesher takes none).
-- `mesher`: optional, `gmsh` (default) or `inhouse` (`rumi_mesh_inhouse::mesh_step`, one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`; or `rumi_mesh_inhouse::mesh_parts_run` for `parts`, Tet4 or Tet10). Any other value is `invalid_request`. `thermal_steady` takes `inhouse`, and its upstream is the in-house mesh run; `inspect` reads Gmsh and in-house mesh runs; `structural_static` reads a thermal run whose mesh run is Gmsh or in-house (`rumi_structural::run_static_on_mesh`, as `run_static_on_mesh_opts`, for the latter). The loads by face, `heat_source`, `pressure` and `gravity` are taken on either mesher.
+- `mesher`: optional, `gmsh` (default) or `inhouse` (`rumi_mesh_inhouse::mesh_step`, one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`; or `rumi_mesh_inhouse::mesh_parts_run` for `parts`, Tet4 or Tet10). Any other value is `invalid_request`. `thermal_steady` takes `inhouse`, and its upstream is the in-house mesh run; `inspect` reads Gmsh and in-house mesh runs; `structural_static` reads a thermal run whose mesh run is Gmsh or in-house (`rumi_structural::run_static` with `options.mesh` for the latter, ADR-0074). The loads by face, `heat_source`, `pressure` and `gravity` are taken on either mesher.
 
 `parts` (roadmap row `own-meshers`; spec E4-18; approved 2026-12-08). Additive: a request without `parts` parses,
 runs and hashes as before.
@@ -228,7 +228,7 @@ empty one, parses, runs and hashes as before.
 - `export`: as `thermal_steady`'s; `stress` adds `T_K` and `sigma_Pa` on faces, `peak_tensile_Pa` and
   `peak_tensile_node` per region and `reactions` (the force each roller and mount applies to the body),
   `regions` each region's nodes, cells and fields (ADR-0062).
-- At least rigid-body motion must be removed by `rollers` and `mounts`, as `run_static_with` requires.
+- At least rigid-body motion must be removed by `rollers` and `mounts`, as `run_static` requires.
 
 `modal` (row `modal`, ADR-0066): the lowest natural frequencies and mode shapes of the meshed body, and
 optionally its RMS displacement relative to the base under a random base shake. The run writes `modes.json`,
@@ -390,8 +390,7 @@ empty, parses and names the run it named before this row.
 - `bonds`: array of `{"between": ["<a>", "<b>"], "k_n_pa_per_m": n, "k_s_pa_per_m": n, "thickness_mm": n,
   "alpha_per_k": n}` (default `[]`): a thin elastic bond on the interface of regions `a` and `b`, storing
   ½∫[k_n (δ_n − α t ΔT)² + k_s |δ_t|²] dA, δ the jump of u from a to b and ΔT the mean of the two sides'
-  temperatures minus `t_ref_k`. The core call is `run_static_bonded` (Gmsh mesh run) or
-  `run_static_on_mesh_bonded` (in-house), which are the `_general` forms when there is none. Every joint of
+  temperatures minus `t_ref_k`. The core call is `run_static` with `options.bonds` (ADR-0074). Every joint of
   the thermal run must be a bond with the same `between` in the same order, and the structural run splits
   the mesh as the thermal run did, so its files carry the same node ids. A `k_n_pa_per_m` not positive and
   finite, a `k_s_pa_per_m` or `thickness_mm` negative or not finite, an `alpha_per_k` not finite, or

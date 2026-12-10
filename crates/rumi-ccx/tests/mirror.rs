@@ -103,7 +103,7 @@ fn mirror_on_three_pads_agrees_with_calculix() {
     mounts.push(rim_point(-A_MM, 0.0, [None, zero, None]));
     mounts.push(rim_point(0.0, A_MM, [zero, None, None]));
 
-    let structural = rumi_structural::run_static_with(
+    let structural = rumi_structural::run_static(
         &thermal,
         &StaticInput {
             t_ref,
@@ -113,6 +113,7 @@ fn mirror_on_three_pads_agrees_with_calculix() {
             mounts: &mounts,
             nodal_stress: false,
         },
+        &rumi_structural::StaticOptions::default(),
         &runs_root,
     )
     .expect("rumi structural run");

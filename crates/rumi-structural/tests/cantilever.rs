@@ -48,21 +48,26 @@ fn tip_ux_mm(spec: &MeshSpec, length_mm: f64, runs_root: &Path) -> f64 {
     ];
     let run = run_static(
         &thermal,
-        Temperature::new(t0),
-        &BTreeMap::from([(
-            "gmsh:1".to_string(),
-            ElasticMaterial {
-                e: Stress::new(e),
-                nu: Ratio::new(0.0),
-                alpha: Cte::new(alpha),
-            },
-        )]),
-        [
-            BodyForce::new(-rho_g),
-            BodyForce::new(0.0),
-            BodyForce::new(0.0),
-        ],
-        &clamp,
+        &rumi_structural::StaticInput {
+            t_ref: Temperature::new(t0),
+            materials: &BTreeMap::from([(
+                "gmsh:1".to_string(),
+                ElasticMaterial {
+                    e: Stress::new(e),
+                    nu: Ratio::new(0.0),
+                    alpha: Cte::new(alpha),
+                },
+            )]),
+            body_force: [
+                BodyForce::new(-rho_g),
+                BodyForce::new(0.0),
+                BodyForce::new(0.0),
+            ],
+            rollers: &clamp,
+            mounts: &[],
+            nodal_stress: false,
+        },
+        &rumi_structural::StaticOptions::default(),
         runs_root,
     )
     .expect("structural run");

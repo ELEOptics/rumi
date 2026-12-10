@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use rumi_core::{
     BodyForce, Conductivity, Cte, HeatGeneration, Length, Point3, Ratio, Stress, Temperature,
 };
-use rumi_structural::{Axis, ElasticMaterial, FacePlane, Mount, StaticInput, run_static_with};
+use rumi_structural::{Axis, ElasticMaterial, FacePlane, Mount, StaticInput, run_static};
 use rumi_thermal::{ElementOrder, MeshSpec};
 use serde_json::Value;
 
@@ -85,7 +85,7 @@ fn run_mirror(
             alpha: Cte::new(ALPHA),
         },
     )]);
-    let run = run_static_with(
+    let run = run_static(
         &thermal,
         &StaticInput {
             t_ref: Temperature::new(T_REF),
@@ -99,6 +99,7 @@ fn run_mirror(
             mounts,
             nodal_stress: false,
         },
+        &rumi_structural::StaticOptions::default(),
         runs_root,
     )
     .expect("structural run");

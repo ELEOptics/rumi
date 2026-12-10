@@ -18,7 +18,7 @@ use std::path::PathBuf;
 
 use rumi_core::tolerance::COINCIDENT;
 use rumi_core::{BodyForce, Conductivity, Cte, HeatGeneration, Length, Ratio, Stress, Temperature};
-use rumi_structural::{Axis, ElasticMaterial, FacePlane, StaticInput, run_static_with};
+use rumi_structural::{Axis, ElasticMaterial, FacePlane, StaticInput, run_static};
 
 use common::{read_json, upstream_of};
 
@@ -84,7 +84,13 @@ fn nodal_stress_per_region() {
         nodal_stress,
     };
 
-    let run = run_static_with(&thermal, &input(true), &runs_root).expect("structural run");
+    let run = run_static(
+        &thermal,
+        &input(true),
+        &rumi_structural::StaticOptions::default(),
+        &runs_root,
+    )
+    .expect("structural run");
     let dir = runs_root.join(run.as_str());
     println!("structural run: {}", dir.display());
     // stress_nodal.json belongs to this run, whose one upstream is the thermal run.
@@ -225,7 +231,13 @@ fn nodal_stress_per_region() {
     );
 
     // With nodal_stress: false, the run writes no stress_nodal.json.
-    let run = run_static_with(&thermal, &input(false), &runs_root).expect("structural run");
+    let run = run_static(
+        &thermal,
+        &input(false),
+        &rumi_structural::StaticOptions::default(),
+        &runs_root,
+    )
+    .expect("structural run");
     let dir = runs_root.join(run.as_str());
     assert!(dir.join("stress.json").is_file(), "stress.json is written");
     assert!(

@@ -36,7 +36,7 @@ use rumi_core::{
 use rumi_mesh::FullExport;
 use rumi_structural::{
     Axis, ElasticMaterial, ExportDetail, FacePlane, Mount, Pressure, StaticInput, StaticOptions,
-    run_static_opts,
+    run_static,
 };
 use rumi_thermal::{ElementOrder, MeshSpec};
 
@@ -137,8 +137,9 @@ fn window(pressure: &[Pressure], runs_root: &Path) -> PathBuf {
         export: ExportDetail::Regions,
         pressure,
         gravity: None,
+        ..Default::default()
     };
-    let run = run_static_opts(&thermal, &input, &options, runs_root).expect("structural run");
+    let run = run_static(&thermal, &input, &options, runs_root).expect("structural run");
     let dir = runs_root.join(run.as_str());
     // Provenance: the structural run's one upstream is the thermal run (ADR-0010).
     let manifest = read_json(&dir.join("manifest.json"));

@@ -9,9 +9,7 @@ use rumi_core::{
 };
 use rumi_mcp::{call, tools};
 use rumi_mesh_gmsh::{ElementOrder, MeshSpec, mesh_step_spec};
-use rumi_structural::{
-    Axis, ElasticMaterial, FacePlane, Mount, RunId, StaticInput, run_static_with,
-};
+use rumi_structural::{Axis, ElasticMaterial, FacePlane, Mount, RunId, StaticInput, run_static};
 use rumi_thermal::run_steady_meshed;
 
 fn bar() -> PathBuf {
@@ -129,7 +127,7 @@ fn structural_request_matches_core_call() {
         },
     )]);
     let thermal_id: RunId = serde_json::from_value(thermal.run_id.clone().into()).unwrap();
-    let direct = run_static_with(
+    let direct = run_static(
         &thermal_id,
         &StaticInput {
             t_ref: Temperature::new(293.15),
@@ -154,6 +152,7 @@ fn structural_request_matches_core_call() {
             }],
             nodal_stress: true,
         },
+        &rumi_structural::StaticOptions::default(),
         &runs,
     )
     .expect("direct structural");

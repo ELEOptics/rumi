@@ -24,7 +24,7 @@ use rumi_core::{
 use rumi_mesh::FullExport;
 use rumi_structural::{
     Axis, ElasticMaterial, ExportDetail, FacePlane, Mount, Pressure, StaticInput, StaticOptions,
-    run_static_opts,
+    run_static,
 };
 use rumi_thermal::{ElementOrder, MeshSpec};
 
@@ -114,8 +114,9 @@ fn disc_in_diametral_compression_has_the_centre_stress_difference() {
         export: ExportDetail::Stress,
         pressure: &pressure,
         gravity: None,
+        ..Default::default()
     };
-    let run = run_static_opts(&thermal, &input, &options, &runs_root).expect("structural run");
+    let run = run_static(&thermal, &input, &options, &runs_root).expect("structural run");
     let dir = runs_root.join(run.as_str());
     println!("structural run: {}", dir.display());
     let manifest = read_json(&dir.join("manifest.json"));

@@ -19,7 +19,7 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
 - `run_static_general(&VolumeMesh, &StaticCase, &BTreeMap<String, GeneralMaterial>, &[Temperature], runs_root)`
   and `run_thermal_general(&VolumeMesh, &ThermalCase, &BTreeMap<String, ConductivityTensor>, runs_root)`
   (roadmap row `materials-2`, ADR-0065): the same runs with a general elastic material or a conductivity
-  tensor per region, as `rumi_structural::run_static_on_mesh_general` and
+  tensor per region, as `rumi_structural::run_static` (with `options.general`) and
   `rumi_thermal::run_steady_on_mesh_general` take them. A region is in the case's isotropic map or in the
   general one, not both. With an empty map they are `run_static` and `run_thermal`, deck and run.
 - `ModalCase { materials, density, rollers, mounts, modes }` and `run_modal(&VolumeMesh, &ModalCase, runs_root)

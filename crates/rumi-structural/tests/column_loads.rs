@@ -25,7 +25,7 @@ use rumi_core::{
 use rumi_mesh::FullExport;
 use rumi_structural::{
     Axis, ElasticMaterial, ExportDetail, FacePlane, Gravity, Pressure, RunId, StaticInput,
-    StaticOptions, run_static_exporting, run_static_opts, run_static_with,
+    StaticOptions, run_static,
 };
 
 use common::{read_json, upstream_of};
@@ -149,8 +149,9 @@ fn column_with_a_density_per_region_weighs_on_its_base() {
             g: down(),
             density: &density,
         }),
+        ..Default::default()
     };
-    let run = run_static_opts(&thermal, &input, &options, &runs_root).expect("structural run");
+    let run = run_static(&thermal, &input, &options, &runs_root).expect("structural run");
     let dir = runs_root.join(run.as_str());
     println!("structural run: {}", dir.display());
     // Provenance: the structural run's one upstream is the thermal run (ADR-0010).
@@ -222,7 +223,7 @@ fn column_with_a_density_per_region_weighs_on_its_base() {
         }),
         ..options
     };
-    let run = run_static_opts(&thermal, &both, &options, &runs_root).expect("structural run");
+    let run = run_static(&thermal, &both, &options, &runs_root).expect("structural run");
     let export: FullExport =
         serde_json::from_value(read_json(&runs_root.join(run.as_str()).join("export.json")))
             .expect("export.json");
@@ -252,8 +253,9 @@ fn column_pressed_on_its_top_is_in_uniaxial_compression() {
         export: ExportDetail::Stress,
         pressure: &pressure,
         gravity: None,
+        ..Default::default()
     };
-    let run = run_static_opts(&thermal, &input, &options, &runs_root).expect("structural run");
+    let run = run_static(&thermal, &input, &options, &runs_root).expect("structural run");
     let dir = runs_root.join(run.as_str());
     println!("structural run: {}", dir.display());
 
@@ -312,7 +314,7 @@ fn column_pressed_on_its_top_is_in_uniaxial_compression() {
         pressure: &pull,
         ..options
     };
-    let run = run_static_opts(&thermal, &input, &options, &runs_root).expect("structural run");
+    let run = run_static(&thermal, &input, &options, &runs_root).expect("structural run");
     let export: FullExport =
         serde_json::from_value(read_json(&runs_root.join(run.as_str()).join("export.json")))
             .expect("export.json");
@@ -339,18 +341,31 @@ fn loads_not_given_are_not_run_inputs_and_bad_ones_are_refused() {
         mounts: &[],
         nodal_stress: false,
     };
-    let plain = run_static_with(&thermal, &input, &runs_root).expect("structural run");
-    let default = run_static_opts(&thermal, &input, &StaticOptions::default(), &runs_root)
+    let plain = run_static(
+        &thermal,
+        &input,
+        &rumi_structural::StaticOptions::default(),
+        &runs_root,
+    )
+    .expect("structural run");
+    let default = run_static(&thermal, &input, &StaticOptions::default(), &runs_root)
         .expect("structural run");
     assert_eq!(default, plain);
-    let exporting = run_static_exporting(&thermal, &input, ExportDetail::Stress, &runs_root)
-        .expect("structural run");
+    let exporting = run_static(
+        &thermal,
+        &input,
+        &rumi_structural::StaticOptions {
+            export: ExportDetail::Stress,
+            ..Default::default()
+        },
+        &runs_root,
+    )
+    .expect("structural run");
     let stress_only = StaticOptions {
         export: ExportDetail::Stress,
         ..StaticOptions::default()
     };
-    let by_opts =
-        run_static_opts(&thermal, &input, &stress_only, &runs_root).expect("structural run");
+    let by_opts = run_static(&thermal, &input, &stress_only, &runs_root).expect("structural run");
     assert_eq!(by_opts, exporting);
     assert_ne!(exporting, plain);
     for id in [&plain, &exporting] {
@@ -373,8 +388,9 @@ fn loads_not_given_are_not_run_inputs_and_bad_ones_are_refused() {
             export: ExportDetail::Faces,
             pressure,
             gravity,
+            ..Default::default()
         };
-        run_static_opts(&thermal, &input, &options, &runs_root)
+        run_static(&thermal, &input, &options, &runs_root)
     };
     let two = [press("glass:top", 1e5), press("metal:bottom", 2e5)];
     let swapped = [two[1].clone(), two[0].clone()];

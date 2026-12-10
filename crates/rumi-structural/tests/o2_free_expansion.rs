@@ -45,17 +45,22 @@ fn bar_free_expansion() {
     ];
     let run = run_static(
         &thermal,
-        Temperature::new(t0),
-        &BTreeMap::from([(
-            "gmsh:1".to_string(),
-            ElasticMaterial {
-                e: Stress::new(e),
-                nu: Ratio::new(nu),
-                alpha: Cte::new(alpha),
-            },
-        )]),
-        [BodyForce::default(); 3],
-        &rollers,
+        &rumi_structural::StaticInput {
+            t_ref: Temperature::new(t0),
+            materials: &BTreeMap::from([(
+                "gmsh:1".to_string(),
+                ElasticMaterial {
+                    e: Stress::new(e),
+                    nu: Ratio::new(nu),
+                    alpha: Cte::new(alpha),
+                },
+            )]),
+            body_force: [BodyForce::default(); 3],
+            rollers: &rollers,
+            mounts: &[],
+            nodal_stress: false,
+        },
+        &rumi_structural::StaticOptions::default(),
         &runs_root,
     )
     .expect("structural run");
