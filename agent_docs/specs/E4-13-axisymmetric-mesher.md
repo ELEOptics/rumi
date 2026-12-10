@@ -1,6 +1,7 @@
 # E4-13 (roadmap row AW, R9): Axisymmetric mesher, a capped disc as Hex8 with Wedge6 on the axis
 
-- Status: draft 2026-12-09 (row AW, `engines/lane-2`); needs the user's approval before any code (`[SPEC]`, ADR-0012).
+- Status: approved by the user 2026-12-09, "Approve E4-13" (to the director, relayed on PR #3115; drafted the
+  same day on row AW, `engines/lane-2`).
 - Source: Gordon and Hall, "Construction of curvilinear co-ordinate systems and applications to mesh generation",
   Int. J. Numer. Meth. Eng. 7 (1973) 461-477 (transfinite interpolation, the bilinearly blended Coons map);
   Thompson, Soni and Weatherill (eds.), Handbook of Grid Generation, CRC 1999, ch. 3 (algebraic grids; a
