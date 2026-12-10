@@ -1,0 +1,113 @@
+# E4-13 (roadmap row AW, R9): Axisymmetric mesher, a capped disc as Hex8 with Wedge6 on the axis
+
+- Status: draft 2026-12-09 (row AW, `engines/lane-2`); needs the user's approval before any code (`[SPEC]`, ADR-0012).
+- Source: Gordon and Hall, "Construction of curvilinear co-ordinate systems and applications to mesh generation",
+  Int. J. Numer. Meth. Eng. 7 (1973) 461-477 (transfinite interpolation, the bilinearly blended Coons map);
+  Thompson, Soni and Weatherill (eds.), Handbook of Grid Generation, CRC 1999, ch. 3 (algebraic grids; a
+  transfinite map folds when a side is far from its opposite, checked by the cell Jacobian); Zienkiewicz, Taylor
+  and Zhu, 7th ed., ch. 6 (the Hex8 and Wedge6 Jacobians); ADR-0058 (cell layout), spec E4-18 (the parts and their
+  tags). No code was read.
+- Crate: `rumi-mesh-axi` (new; depends on `rumi-core`, `rumi-mesh`, `rumi-parts`, `rumi-validate`). Public entry point:
+  `rumi_mesh_axi::mesh_capped_disc(&CappedDisc, &Sizes) -> Result<VolumeMesh, Error>`, with
+  `Sizes { max_edge: Length, sectors: Option<usize> }`. Checkers in `rumi-validate`: `Check::CellJacobian`,
+  `Check::CellFaces` (below).
+
+## Purpose
+
+R9 puts hexahedral lenses in a tetrahedral barrel. This spec covers the lens alone: a lens Phos generates is a
+`rumi_parts::CappedDisc`, a solid of revolution, so its mesh is its half-section in `(r, z)` mapped onto structured
+quads and revolved. Quads revolve into Hex8; the quads on the axis revolve into Wedge6, because their axis edge
+collapses to a line. No triangulation, no Delaunay step: a structured map has no CDT to fail (the defect the
+Cooke barrel found in `rumi-mesh-tet`, 2026-12-09, cannot occur here). Ties to the barrel are row AX's.
+
+## Inputs and preconditions
+
+- `disc: &CappedDisc` that `CappedDisc::build` accepts (spec E4-18): radius `a`, thickness `t`, each cap a
+  `Profile` (`Flat` or `Sphere { radius }`) with an optional `cap_radius` `c < a` (a seat annulus from `c` to `a`).
+  Its frame places the mesh; the section is built in the frame and every node mapped out through it.
+- `sizes.max_edge = h > 0`, finite: the target edge, in the section and along the rim's circumference.
+- `sizes.sectors`: the number of sectors about the axis; `None` is `4 ceil(2 pi a / (4 h))`, at least 8; given, a
+  multiple of 4 and at least 8 (so a sector boundary falls on each quarter plane, where a mount or a symmetry plane
+  goes).
+- Tolerances by name: `COINCIDENT` (a node on the axis has `r` exactly 0, set, not computed).
+
+## Outputs and postconditions
+
+- A `VolumeMesh` of `hexes` and `wedges` only (`tets` empty), every cell's region the disc's `name`, nodes in mm.
+- Boundary faces on the part's tags, as `mesh_parts` writes them (spec E4-18): `front_tag`, `back_tag`,
+  `<name>:rim`, `<name>:seat0`, `<name>:seat1`. A hex's boundary face is a quad in `boundary_quads`. A
+  wedge (a section quad with one side on the axis, revolved) has its two triangles where the quad's two sides that
+  leave the axis sweep one sector: on a cap those triangles are boundary, in `boundary`; its three quads (two in
+  sector planes, one swept by the side opposite the axis) are interior or, for the outer one, on the rim. Each cap
+  tag thus has triangles (its innermost ring) in `boundary` and quads in `boundary_quads`, as ADR-0058 allows.
+- Every node on a cap or the rim lies on its closed-form surface (sphere, plane or cylinder) to round-off: the
+  section's boundary nodes are placed on the curves, and a revolved node keeps `r` and `z`.
+- Each cell passes `Check::CellJacobian` (the Jacobian determinant positive at every corner, with each cell's own
+  corner rule: Hex8 at its 8 corners, Wedge6 at its 6) and the mesh passes `Check::CellFaces` (every cell face shared
+  by at most two cells, a face of one cell is on exactly one boundary tag, and the boundary is closed: each boundary
+  edge on exactly two boundary faces).
+- Errors (`rumi_mesh_axi::Error`): `InvalidInput` for `h` not positive and finite, `sectors` not a multiple of 4 or
+  under 8; `Failed { what: "map", .. }` when a cell's Jacobian is not positive after the map (a section the
+  transfinite map folds; the caller may lower `h` or none helps), naming the cell; the part's own `PartError` passed
+  through.
+
+## Algorithm
+
+1. Section. In the frame's `(r, z)`, the region is bounded by the axis `r = 0` from `0` to `t`, the front cap from
+   `(0, 0)` to `(c_f, z_f)` (its sphere or plane), the front seat from `(c_f, z_f)` to `(a, z_f)` when `c_f < a`,
+   the rim from `(a, z_f)` to `(a, z_b)`, the back seat and the back cap back to `(0, t)`.
+2. Blocks. One four-sided block with no seat: sides axis, front cap, rim, back cap. With a seat on either side, cut
+   the section by the vertical line `r = c` at the smaller seat radius `c`, from cap to cap: block A (axis, front
+   cap to `c`, the cut, back cap to `c`) and block B (the cut, the rest of the front boundary, the rim, the rest of
+   the back boundary), each four-sided with its corners where the sides meet. With seats of two radii, block B's
+   long side carries the corner of the larger seat as an interior node of that side.
+3. Counts. Along each side, `n = max(1, ceil(L / h))` segments, `L` the side's arc length; opposite sides of a
+   block take the larger of their two counts, and the cut is shared by A and B, so the blocks conform.
+4. Side nodes: equal arc length along each side's curve, on the closed-form curve (a sphere side by angle about its
+   centre, a line by length).
+5. Interior nodes: the transfinite map of Gordon and Hall over the block's four sides, at the side nodes' parameters
+   (bilinearly blended Coons: the sum of the two linear blends of opposite sides less the bilinear blend of the
+   corners). Each block's map gives a structured grid of `n_r x n_z` quads.
+6. Revolve. `s = sectors`; node `(r, z)` with `r > 0` becomes `s` nodes at `theta = 2 pi k / s`; a node with `r = 0`
+   becomes one node. A quad with no axis node becomes `s` Hex8 (VTK_HEXAHEDRON order, the bottom quad in sector `k`,
+   the top in sector `k + 1`, ordered so the volume is positive); a quad with its edge on the axis becomes `s` Wedge6
+   (VTK_WEDGE: the triangle swept by the quad's lower side leaving the axis, then the one swept by its upper
+   side, the axis node first in each).
+7. Tags. A section side on a cap, seat or rim gives its revolved faces that tag: quads, or the triangles of the
+   wedges' cap faces next to the axis.
+8. Check every cell's Jacobian at its corners (exact sign through `rumi-predicates::orient3d` on the corner's three
+   edge vectors, ADR-0007); a non-positive one is step 5's fold, an error.
+
+## Conventions touched
+
+Right-handed frames, `+z` the axis (CONVENTIONS.md); VTK node order for Hex8, Wedge6, Quad4, Tri3 (ADR-0058); face
+tags as the parts' (spec E4-18), never renumbered. No new convention.
+
+## Complexity and performance budget
+
+`O(n_r n_z s)` nodes and cells, built in one pass; the checkers are linear. A triplet lens at `h` = 1 mm is about
+`12 x 4 x 80` cells: well under a second in a debug build.
+
+## Test plan
+
+- Unit: a flat disc (no curvature, no seat) at `h = t`: `s` wedges and `0` hexes on one ring, then hexes on the next;
+  the counts are the closed form `n_r n_z s`; every node on its plane or cylinder.
+- Closed form (oracle `closed-form`): for each triplet lens as a `CappedDisc` (`triplet.py`'s `LENSES`) at two
+  sizes, the mesh volume and each tag's area against the solid's closed forms (spherical caps, annuli, cylinder),
+  within the chord bound: the polyhedron inscribed in the surface differs from it by at most the sagitta of its
+  largest edge, `l^2 / (8 R)`, times the face's perimeter for an area, and the volume by that times the area.
+- Property: every cell passes `Check::CellJacobian`, the mesh `Check::CellFaces`; every boundary node on its
+  surface to `COINCIDENT`; the tags are the part's, and `faces()` is `mesh_parts`' set for the same part.
+- Metamorphic (R9's band, oracle `metamorphic`): one triplet lens, front cap held at 300 K and back cap at 310 K, a
+  conductivity, solved with `rumi_fem::solve_conduction` on the hex mesh at `h` and `h / 2` and on `mesh_parts`'
+  Tet10 at two sizes; the mean temperature on each cap tag differs from the Tet10 value extrapolated (Richardson,
+  order 2) by at most twice the hex run's own change under the halving. The same with `rumi_fem::solve_elastic`,
+  a uniform temperature rise, rollers on the front cap's `z` and two rim nodes held in `x`/`y`, on each cap's mean
+  `u_z`. (`run_static` refuses hexes until row AX: this test calls `rumi-fem`, not the run.)
+- Checkers run: the new two on every mesh the tests build; `Check::CellJacobian` also on AP's scripted bricks.
+- Corpus impact: none (no STEP is read).
+
+## Out of scope
+
+A `Disc` with pads (not axisymmetric: refused as `InvalidInput`), a `Barrel`, any STEP input, Hex20 or Wedge15,
+butterfly (O-grid) axis blocks, ties to a tet mesh (row AX), the MCP `mesh` tool (row AX), stress on hexes (row AX).
