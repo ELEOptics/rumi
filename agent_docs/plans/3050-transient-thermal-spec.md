@@ -1,7 +1,7 @@
 # Plan [#3050]: Spec E5-06, transient thermal
 
-Status: approved 2026-12-08
-Branch: `plan/3050-transient-thermal-spec` PR: #<pr> Depends on: none Roadmap: `agent_docs/roadmap.md`, row AQ
+Status: done 2026-12-10
+Branch: `plan/3050-transient-thermal-spec` PR: #3062 Depends on: none Roadmap: `agent_docs/roadmap.md`, row AQ
 Course check: none — one milestone, and its only product is a spec the user approves on its issue (ADR-0012). Switch signals: the spike's order ratio outside 1.7 to 2.3, or a verbatim `*ERROR` from `ccx` on the transient cards; either stops the spec item, as does the row's kill criterion (a breaking change to ADR-0018's export or spec E2-04's run layout)
 
 ## Problem
@@ -173,3 +173,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-09 course check M1 triggered (user, #3119): continue; M1 accepted as built (the demo's go)
 - 2026-12-10 #3121 (user): retry and rewrite those two loops
 - 2026-12-10 headless: per #3121, the next run's Plan end, after the catch-up merge, rewrites `crates/rumi-fem/tests/modes.rs:260` (`for axis in 0..2`) and `:509` (`for j in 0..count`) with `.iter().enumerate()`, no assertion, tolerance or expected value changed, in its own commit before the gate; `origin/main` (8d3f2da8) still has both loops (row: not listed, user's answer on #3121).
+- 2026-12-10 headless: Plan end; catch-up merge a08175dc (`catchup.sh`: roadmap), then 310b8305 rewrote the two `modes.rs` loops per #3121, assertions unchanged.
+- 2026-12-10 headless: `CLAUDE.md` commands re-verified: full `scripts/check.sh` green (with the Gmsh venv on `PATH`), `rumi tools` lists the tools, `scripts/setup.sh`, `tools/oracle-onshape/mass.py` and `docs/agent-guide.md` exist.
+- 2026-12-10 headless: Status done; roadmap row AQ done.
+- 2026-12-10 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
