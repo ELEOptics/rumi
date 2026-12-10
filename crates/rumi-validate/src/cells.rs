@@ -57,9 +57,11 @@ const WEDGE_FACES: [&[usize]; 5] = [
 ///
 /// - `CellJacobian`: at every corner of every cell, the corner's three edges are right-handed, decided exactly by
 ///   `orient3d` (ADR-0007); a negative or zero one names the cell.
-/// - `CellFaces`: no face (as a node set) is in more than two cells, tets included; the faces of exactly one cell
-///   are exactly the tagged boundary faces (`boundary` and `boundary_quads`), each once; and every edge of the
-///   tagged boundary is in exactly two tagged faces.
+/// - `CellFaces`: no hex or wedge repeats another's nodes; no face (as a node set) is in more than two cells, tets
+///   included; the faces of exactly one cell are exactly the tagged boundary faces (`boundary` and
+///   `boundary_quads`), each once, a hex's or wedge's wound outward unless `CellJacobian` failed its cell (a node of its cell off the face is below the
+///   plane of its first three corners, by `orient3d`); and every edge of the tagged boundary is in exactly two
+///   tagged faces.
 pub fn validate_cells(mesh: &VolumeMesh) -> Report {
     let mut report = Report::default();
     if mesh.hexes.is_empty() && mesh.wedges.is_empty() {
@@ -71,6 +73,8 @@ pub fn validate_cells(mesh: &VolumeMesh) -> Report {
     let first_wedge = first_hex + mesh.hexes.len();
 
     report.ran.push(Check::CellJacobian);
+    // Cells with a corner that is not positive: their faces' winding is not checked (their inside is undefined).
+    let mut inverted = BTreeSet::new();
     let cells = mesh
         .hexes
         .iter()
@@ -91,6 +95,7 @@ pub fn validate_cells(mesh: &VolumeMesh) -> Report {
             .iter()
             .find(|[c, a, b, d]| orient3d(at(*c), at(*a), at(*b), at(*d)) != Orientation::Positive);
         if let Some([c, ..]) = bad {
+            inverted.insert(id);
             report.violations.push(Violation {
                 check: Check::CellJacobian,
                 site: Site::Cell(id),
@@ -113,13 +118,28 @@ pub fn validate_cells(mesh: &VolumeMesh) -> Report {
         .iter()
         .map(|c| (&c[..], &HEX_FACES[..]))
         .chain(mesh.wedges.iter().map(|c| (&c[..], &WEDGE_FACES[..])));
-    for (cell, faces) in local {
+    // A node of the hex or wedge each face belongs to that is not on the face: on the cell's side of it.
+    let mut inner: BTreeMap<BTreeSet<usize>, usize> = BTreeMap::new();
+    let mut cell_sets: BTreeMap<BTreeSet<usize>, usize> = BTreeMap::new();
+    let mut repeated = Vec::new();
+    for (id, (cell, faces)) in local.enumerate() {
         if !in_range(cell) {
             continue;
         }
+        if let Some(first) = cell_sets.insert(key(cell), first_hex + id) {
+            repeated.push((first_hex + id, first));
+        }
         for face in faces {
             let nodes: Vec<usize> = face.iter().map(|&k| cell[k]).collect();
-            *uses.entry(key(&nodes)).or_default() += 1;
+            let set = key(&nodes);
+            if inverted.contains(&(first_hex + id)) {
+                *uses.entry(set).or_default() += 1;
+                continue;
+            }
+            if let Some(&off) = cell.iter().find(|v| !set.contains(v)) {
+                inner.insert(set.clone(), off);
+            }
+            *uses.entry(set).or_default() += 1;
         }
     }
     let mut violate = |site: Site, why: String| {
@@ -129,6 +149,12 @@ pub fn validate_cells(mesh: &VolumeMesh) -> Report {
             why,
         });
     };
+    for (cell, first) in repeated {
+        violate(
+            Site::Cell(cell),
+            format!("repeats the nodes of cell {first}"),
+        );
+    }
     for (face, &count) in &uses {
         if count > 2 {
             violate(Site::Mesh, format!("has face {face:?} in {count} cells"));
@@ -158,6 +184,14 @@ pub fn validate_cells(mesh: &VolumeMesh) -> Report {
                 Site::Mesh,
                 format!("tags face {set:?} ({tag:?}), which is not the face of exactly one cell"),
             );
+        } else if let Some(&off) = inner.get(&set) {
+            // Outward (CONVENTIONS.md): the cell's own node off the face is below its first three corners.
+            let at = |i: usize| mesh.nodes[i];
+            if face.iter().all(|&v| v < n)
+                && orient3d(at(face[0]), at(face[1]), at(face[2]), at(off)) != Orientation::Negative
+            {
+                violate(Site::Mesh, format!("winds face {set:?} ({tag:?}) inward"));
+            }
         }
         for k in 0..face.len() {
             let (a, b) = (face[k], face[(k + 1) % face.len()]);

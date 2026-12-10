@@ -175,3 +175,39 @@ fn no_cells_run_no_check() {
     assert!(report.ran().is_empty());
     assert!(!report.is_pass());
 }
+
+/// Given the cube with its `bottom` quad wound inward, or the wedge with one end triangle wound inward; when
+/// `validate_cells` runs; then `CellFaces` fails (CONVENTIONS.md: boundary faces are wound with the outward normal).
+#[test]
+fn an_inward_face_fails_cell_faces() {
+    let mut cube_in = cube();
+    cube_in
+        .boundary_quads
+        .insert("bottom".to_string(), vec![[0, 1, 2, 3]]);
+    let mut wedge_in = wedge();
+    wedge_in
+        .boundary
+        .insert("ends".to_string(), vec![[0, 1, 2], [3, 4, 5]]);
+    for mesh in [cube_in, wedge_in] {
+        let found = checks_with_violations(&mesh);
+        assert!(
+            !found.is_empty() && found.iter().all(|(c, _)| *c == Check::CellFaces),
+            "{found:?}"
+        );
+    }
+}
+
+/// Given the cube's hex listed twice, its skin untagged; when `validate_cells` runs; then `CellFaces` fails on the
+/// repeated cell (every face is then in two cells, so no skin check would see it).
+#[test]
+fn a_repeated_cell_fails_cell_faces() {
+    let mut twice = cube();
+    twice.hexes.push(twice.hexes[0]);
+    twice.regions.push("cube".to_string());
+    twice.boundary_quads.clear();
+    let found = checks_with_violations(&twice);
+    assert!(
+        found.contains(&(Check::CellFaces, Site::Cell(1))),
+        "{found:?}"
+    );
+}
