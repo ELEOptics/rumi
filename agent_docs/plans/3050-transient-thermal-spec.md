@@ -171,3 +171,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-09 headless: M1 ticked; its O1 oracle is `user` (the spec's approval on #3055), so the demo goes to the user (row: milestone acceptance within the plan).
 - 2026-12-09 #3119 (user): continue
 - 2026-12-09 course check M1 triggered (user, #3119): continue; M1 accepted as built (the demo's go)
+- 2026-12-10 #3121 (user): retry and rewrite those two loops
+- 2026-12-10 headless: per #3121, the next run's Plan end, after the catch-up merge, rewrites `crates/rumi-fem/tests/modes.rs:260` (`for axis in 0..2`) and `:509` (`for j in 0..count`) with `.iter().enumerate()`, no assertion, tolerance or expected value changed, in its own commit before the gate; `origin/main` (8d3f2da8) still has both loops (row: not listed, user's answer on #3121).
