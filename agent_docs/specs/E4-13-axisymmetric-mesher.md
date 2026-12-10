@@ -17,6 +17,11 @@
 - 2026-12-09: R9's reference reworded by the user, "Reword R9 (Recommended)" (to the director; the roadmap edit is
   the director's, branch `roadmap/r9-tet-reference`): the all-tet value, Tet10 for displacement and Tet4 for
   temperature (ADR-0024), as this spec's test plan says since `13f7d8a1`; the band is unchanged.
+- 2026-12-10: R9's band given R17's floor by the user, "Your R17 rule (Recommended)" (to the director; the
+  roadmap edit is the director's, PR #3120): the band is the larger of twice the hex run's own change under one
+  halving and the all-tet run's own change under its last halving, not twice the hex change alone. With the exact
+  quad mean the hex run converges faster than the Tet10 run, and twice its change (0.71e-6 mm on the back cap's
+  `u_z`) fell under the Tet10 run's own change; the back cap's `u_z` is 1.17e-6 mm off, against 2.0e-6 mm.
 - Source: Gordon and Hall, "Construction of curvilinear co-ordinate systems and applications to mesh generation",
   Int. J. Numer. Meth. Eng. 7 (1973) 461-477 (transfinite interpolation, the bilinearly blended Coons map);
   Thompson, Soni and Weatherill (eds.), Handbook of Grid Generation, CRC 1999, ch. 3 (algebraic grids; a
@@ -120,13 +125,16 @@ tags as the parts' (spec E4-18), never renumbered. No new convention.
   every other face insulated, solved with `rumi_fem::solve_conduction` on the hex mesh at `h` and `h / 2` and on
   `mesh_parts`' Tet10 at the same two sizes, which `solve_conduction` solves as Tet4 on its corners (ADR-0024: a
   thermal run on a Tet10 mesh has Tet4's accuracy), so the thermal reference is in effect Tet4; the mean temperature on each cap tag differs from the Tet10 value
-  extrapolated (Richardson, order 2) by at most twice the hex run's own change under the halving. The same with
+  extrapolated (Richardson, order 2) by at most the band: the larger of twice the hex run's own change under the
+  halving and the Tet10 run's own change under its last halving (R17's rule, the user 2026-12-08: "a run that barely
+  changes otherwise gets a band below the reference's own error"). A cap's mean is area-weighted, a quad's value the
+  mean of its four corners (exact for a bilinear field). The same with
   `rumi_fem::solve_elastic` (quadratic on the Tet10 mesh) from that field, the rim held in `z` and two nodes of the seat's outer circle held
   statically determinately in `x`/`y`, on each cap's mean `u_z`. The held rim meets the free seat at 90 degrees
   (no singular term) and the free back cap at about 105 degrees, where the field goes as `r^(pi / (2 omega))`, about
   `r^0.86`; the free seat meets the free front cap at about 193 degrees (`r^0.93`). So a cap mean converges at about
-  order 1.7, not 2: Richardson at order 2 misplaces the Tet value by about a quarter of its change, which twice the
-  hex run's change covers (corrected 2026-12-09 after review; the first statement said 75 degrees and order 2). (`run_static` refuses hexes until row AX: this
+  order 1.7, not 2: Richardson at order 2 misplaces the Tet value by about a quarter of its change, which the band,
+  no narrower than that change, covers (corrected 2026-12-09 after review; the first statement said 75 degrees and order 2). (`run_static` refuses hexes until row AX: this
   test calls `rumi-fem`, not the run.)
 - Checkers run: the new two on every mesh the tests build; `Check::CellJacobian` also on AP's scripted bricks.
 - Corpus impact: none (no STEP is read).

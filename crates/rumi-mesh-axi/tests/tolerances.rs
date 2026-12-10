@@ -23,5 +23,6 @@ pub const CHORD_FACTOR: f64 = 2.0;
 /// wound inward changes the volume by its whole share.
 pub const VOLUME_SUM_REL: f64 = 1e-12;
 
-/// R9's band (roadmap R9): the factor on the hex run's own change under one halving of its size, dimensionless.
+/// R9's band (roadmap R9): the factor on the hex run's own change under one halving of its size, dimensionless. The
+/// band is no narrower than the all-tet run's own change under its last halving (R17's rule; the user 2026-12-10).
 pub const BAND_FACTOR: f64 = 2.0;
