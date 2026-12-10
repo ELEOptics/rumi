@@ -2,7 +2,8 @@
 
 Shrinks a STEP file on which the in-house mesher fails to a smaller one that fails the same way (row AZ, E4-12),
 for `fixtures/repro/`. The reducer is shrinkray (MIT, run as a separate process), pinned in `shrink.sh` and run
-through `uvx`, so nothing is installed system-wide. The user chose it on 2026-12-09 ("shrinkray (Recommended)", to
+through `uvx`, so nothing is installed system-wide. Its dependencies resolve as of its release day (`uvx --exclude-newer`), because a
+newer `tree-sitter-language-pack` (2.x) breaks it. The user chose it on 2026-12-09 ("shrinkray (Recommended)", to
 the director, on PR #3115).
 
 ```sh

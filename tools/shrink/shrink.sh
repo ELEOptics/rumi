@@ -9,6 +9,8 @@
 # The user chose shrinkray on 2026-12-09 ("shrinkray (Recommended)", to the director, on PR #3115).
 set -eu
 SHRINKRAY="shrinkray==26.9.13.0"
+# Its dependencies as of its release day: tree-sitter-language-pack 2.x (2026-12) dropped an API this shrinkray calls.
+RESOLVED_BEFORE="2026-09-14T00:00:00Z"
 [ $# -eq 5 ] || { echo "usage: $0 <source.step> <size_mm> <kind> <detail words> <out.stp>" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -19,4 +21,4 @@ SHRINK_CPU_S="${SHRINK_CPU_S:-120}" \
     sh "$here/same-failure.sh" "$5" || { echo "$1 does not fail with $3 / $4 at $2 mm" >&2; exit 1; }
 export RUMI_MESH_SCORE="$root/target/release/rumi-mesh-score" SHRINK_SIZE_MM="$2" SHRINK_KIND="$3" SHRINK_DETAIL="$4"
 export SHRINK_CPU_S="${SHRINK_CPU_S:-120}"
-uvx --from "$SHRINKRAY" shrinkray --ui basic --input-type arg --parallelism "${SHRINK_JOBS:-2}" "$here/same-failure.sh" "$5"
+uvx --exclude-newer "$RESOLVED_BEFORE" --from "$SHRINKRAY" shrinkray --ui basic --input-type arg --parallelism "${SHRINK_JOBS:-2}" "$here/same-failure.sh" "$5"
