@@ -1,12 +1,12 @@
 # ADR-0060: Linear multi-point constraints by elimination
 
-Status: proposed
+Status: accepted 2026-12-10 (decided by the user at plan #3052's M2 demo, [#3122])
 Date: 2026-12-09
 
 Plan: [#3052], milestone M2, outcome O5. Extends ADR-0019 (mounts by elimination of global components) and revisits its
 consequence "No multi-point constraints". Builds on ADR-0016 (faer Cholesky, CalculiX oracle), ADR-0024 (conduction on
-Tet4 corners), ADR-0058 and ADR-0059 (hex cells). Superseding ADR-0019's consequence is the user's decision, so this
-stays `proposed` until the escalation on [#3052] is answered. The numbers are in
+Tet4 corners), ADR-0058 and ADR-0059 (hex cells). Superseding ADR-0019's consequence is the user's decision: they
+accepted it as written on [#3122]. The numbers are in
 `agent_docs/knowledge/15-mpc-ties-and-pretension.md`; each cites an issue comment.
 
 ## Context
@@ -91,10 +91,12 @@ From plan [#3052]'s runs on MacMini2, `BASE` `1860c35`, `ccx` 2.23. Tables are i
 
 Go for elimination: it reproduces CalculiX where both solve the same rows, keeps K SPD, and costs no solver change. The
 tie's own error is the finding: node-to-face collocation is first order or less against a linear closed form, which no
-elimination, Lagrange or penalty on the same rows removes, and which AU's tests must not hold to 1e-9. The user decides
-(escalation on [#3052]): accept this Decision, revise it, change the tie formulation to mortar, or Lagrange multipliers;
-and, because the prototype misses `*PRE-TENSION SECTION` on tets while the card is exact on a hex bar ([#3106] comment),
-the kill row's options: continue, Lagrange multipliers, or pyramids at the interface.
+elimination, Lagrange or penalty on the same rows removes, and which AU's tests must not hold to 1e-9.
+
+Go (the user, 2026-12-10, on [#3122], at the M2 demo of plan [#3052]). The Decision stands as built: elimination, the
+node-to-face collocation tie, and pretension by an extra retained gap dof `g`. The kill row continues: the prototype's
+miss is against `*PRE-TENSION SECTION` on tets only, so R10's tet reference stays `*EQUATION` until that card's miss is
+explained. Rejected at the same demo: a mortar tie, Lagrange multipliers, and pyramids at the interface.
 
 [#3052]: https://github.com/ELEOptics/rumi/issues/3052
 [#3056]: https://github.com/ELEOptics/rumi/issues/3056
@@ -105,3 +107,4 @@ the kill row's options: continue, Lagrange multipliers, or pyramids at the inter
 [#3091]: https://github.com/ELEOptics/rumi/issues/3091
 [#3099]: https://github.com/ELEOptics/rumi/issues/3099
 [#3106]: https://github.com/ELEOptics/rumi/issues/3106
+[#3122]: https://github.com/ELEOptics/rumi/issues/3122

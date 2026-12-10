@@ -217,6 +217,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-09 [#3114] (user): accept
 - 2026-12-09 CR [#3104] (user, [#3114]): accept; fix item [#3117], After [#3111] (same two files)
 - 2026-12-10 headless: review M2 round 3: 0 blocking, nothing pulled in, carried CRs [#3094], [#3096], [#3104], [#3105], [#3109], [#3110] resolved; M2 ticked.
+- 2026-12-10 [#3122] (user): go
+- 2026-12-10 headless: [#3122] `go` applied: M2 accepted as built and ADR-0060 accepted (Status, and the user's go in its Verdict); the kill row continues, R10's tet reference stays `*EQUATION`.
 
 [#540]: https://github.com/ELEOptics/rumi/issues/540
 [#542]: https://github.com/ELEOptics/rumi/issues/542
@@ -260,3 +262,4 @@ One bullet per entry (bare lines render as one paragraph).
 [#3113]: https://github.com/ELEOptics/rumi/issues/3113
 [#3114]: https://github.com/ELEOptics/rumi/issues/3114
 [#3117]: https://github.com/ELEOptics/rumi/issues/3117
+[#3122]: https://github.com/ELEOptics/rumi/issues/3122
