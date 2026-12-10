@@ -122,7 +122,7 @@ The bar 10 x 10 x 100 mm, one Gmsh mesh at 5 mm cut at z = 50 with the cut plane
   −FL/(EA), so the card works on a structured bar (the `C3D8` bullet below) and not on this mesh: `*EQUATION` is the comparison here.
 - The hex bar ([#3106] comment): `*PRE-TENSION SECTION` on a structured `C3D8` bar (2 x 2 x 20, 5 mm cells) is exact. Mean
   axial stress 1.000000000e7 Pa vs F/A, miss 0; opening +5.000000000e-6 m, magnitude miss 0 (the card reports tension
-  as a positive opening). So the tet bar's miss lies in the tet section surface, not in the card, and R10's
+  as a positive opening). So the miss is specific to the tet bar (the card on tet elements, or the tet section surface); cause not found. R10's
   `*PRE-TENSION SECTION` reference cannot be used on tet meshes until the cause is known.
 
 ## O4: CalculiX's hex-to-tet tie against the all-Tet10 answer ([#3060])
@@ -169,7 +169,7 @@ raised.
 | rumi's own hex-to-tet tie (Hex8 as master or slave) | not run; AU and AX |
 | Curved or gapped interfaces, a projection search distance | not run; AX's lens faces |
 | Wedge6 at the interface, pyramids | not run |
-| `*PRE-TENSION SECTION` on a Gmsh bar | run; 20 times off, cause not found in the tet section surface; exact on a `C3D8` bar ([#3106] comment) |
+| `*PRE-TENSION SECTION` on a Gmsh bar | run; 20 times off, cause not found; exact on a `C3D8` bar, so the miss is specific to the tet bar (the card on tet elements, or the tet section surface) ([#3106] comment) |
 
 [#2980]: https://github.com/ELEOptics/rumi/issues/2980
 [#3052]: https://github.com/ELEOptics/rumi/issues/3052

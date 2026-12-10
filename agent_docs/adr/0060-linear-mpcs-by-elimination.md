@@ -63,7 +63,7 @@ slave that is another row's master is refused naming both rows.
   against `*TIE`; a closed form on a matching-node row (the pretension section) holds to round-off (1e-14).
 - AV's bolt is the pretension section's rows with `g` and F_g = −F; the sign is part of its contract. R10's
   `*PRE-TENSION SECTION` reference cannot be used on tet meshes until the cause of the miss is known: the card is exact
-  on a structured `C3D8` bar ([#3106] comment), so the miss lies in the tet section surface, not in the card.
+  on a structured `C3D8` bar ([#3106] comment), so the miss is specific to the tet bar (the card on tet elements, or the tet section surface); cause not found.
 - Not variationally consistent on non-matching meshes: the tie is collocation at slave nodes, so the interface does not
   transmit even a uniform stress exactly. If R9's band needs better, the answer is a mortar row builder, which keeps
   this Decision's solver.
@@ -85,7 +85,7 @@ From plan [#3052]'s runs on MacMini2, `BASE` `1860c35`, `ccx` 2.23. Tables are i
 | Does the tie reproduce a closed form? | No, and not by a solver error: (a) misses by 1.4e-4 / 8.9e-5, (b) by 3.7e-5 / 2.0e-5 (max 9.3e-2 K / 7.9e-2 K), residuals 1e-15 to 1e-14, and `*EQUATION` and `*TIE` miss by the same amounts; ratios per halving about 1.6 (structural) and 1.9 (thermal) | [#3058] comment, [#3091] |
 | Cause of that miss | The rows' collocation, not the elimination, meshes (0 unprojected slaves) or the solve; the argument is in the note and is a reading, not a run: it needs a probe change to confirm (a matching-mesh tie, or the interface force mismatch printed) and no CR was raised | knowledge note, O2 |
 | Does the pretension section reproduce the closed form? | Yes: stress vs F/A 5.4e-15 (Tet10), `g` vs −FL/(EA) 7.1e-15; `*EQUATION` agrees to 9.1e-8 and `g` equal | [#3059] comment |
-| Does `*PRE-TENSION SECTION` agree? | On Gmsh tets no: about 20 times off (relative L2 19.8); cause not found in the tet section surface; `*EQUATION` is the comparison. On a structured `C3D8` bar yes: mean axial stress 1.000000000e7 Pa vs F/A, miss 0; opening +5.000000000e-6 m, magnitude miss 0 (the card reports tension as a positive opening) | [#3059] comment, [#3106] comment |
+| Does `*PRE-TENSION SECTION` agree? | On Gmsh tets no: about 20 times off (relative L2 19.8); cause not found; exact on a structured `C3D8` bar, so the miss is specific to the tet bar (the card on tet elements, or the tet section surface); `*EQUATION` is the comparison. On a structured `C3D8` bar yes: mean axial stress 1.000000000e7 Pa vs F/A, miss 0; opening +5.000000000e-6 m, magnitude miss 0 (the card reports tension as a positive opening) | [#3059] comment, [#3106] comment |
 | Is CalculiX's hex-to-tet tie inside R9's band? | Not decidable: the band is non-asymptotic (all-Tet10 observed order 0.731 structural, NaN thermal, both outside [1, 4]), so "inside" means nothing | [#3060] comment, [#3099] |
 | Plain comparison, hex-tet vs the finest all-Tet10 value | `C3D8I` 0.29% low (within 0.3%); `C3D8` 3.43% low (locking); thermal values differ by less than the `.dat`'s 1e-4 K print resolution, so no order is read and the hex-tet value cannot be told apart from all-Tet10 within `XCHECK_T` | [#3060] comment, `agent_docs/oracles/calculix.md` |
 
