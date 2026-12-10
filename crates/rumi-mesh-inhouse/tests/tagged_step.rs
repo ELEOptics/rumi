@@ -350,24 +350,32 @@ fn a_tagged_step_lens_promotes_to_tet10() {
     assert!((v10 - exact).abs() < (v4 - exact).abs());
 }
 
-/// The sizes, in mm, the lens-on-barrel test meshes at: 1.5 mm, then any `RUMI_STEP_SIZES` adds (comma-separated, as
-/// `rumi-mcp`'s `r17_step.rs`). 1 mm made the test about 22 minutes of the default gate on a loaded machine (review
-/// round 3 of the Tet10 lift); the user chose, on 2026-12-09, to keep it as an opt-in (`RUMI_STEP_SIZES=1`).
-fn lens_on_barrel_sizes_mm() -> Vec<f64> {
-    let mut sizes = vec![1.5];
-    if let Ok(more) = std::env::var("RUMI_STEP_SIZES") {
-        sizes.extend(more.split(',').map(|s| {
-            s.trim()
-                .parse::<f64>()
-                .expect("RUMI_STEP_SIZES: mm, comma-separated")
-        }));
+/// The models and sizes, in mm, the lens-on-barrel test meshes: by default lens 1 on the lower section of its
+/// barrel (`fixtures/lens_seat/lens_seat.step`, the same seat, hole and bore) at 1.5 mm; with `RUMI_STEP_SIZES` set
+/// (comma-separated, as `rumi-mcp`'s `r17_step.rs`), lens 1 on the whole barrel of `triplet.step` at 1.5 mm and each
+/// size it adds. The whole barrel at 1.5 mm was about 9.6 minutes of a debug gate (review of 2026-12-09) and 1 mm
+/// about 22 (review round 3 of the Tet10 lift); the user chose, on 2026-12-09, the smaller default with the whole
+/// barrel opt-in.
+fn lens_on_barrel_runs() -> Vec<(PathBuf, f64)> {
+    let seat =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/lens_seat/lens_seat.step");
+    match std::env::var("RUMI_STEP_SIZES") {
+        Err(_) => vec![(seat, 1.5)],
+        Ok(more) => std::iter::once(1.5)
+            .chain(more.split(',').map(|s| {
+                s.trim()
+                    .parse::<f64>()
+                    .expect("RUMI_STEP_SIZES: mm, comma-separated")
+            }))
+            .map(|h| (fixture("triplet"), h))
+            .collect(),
     }
-    sizes
 }
 
-/// Given lens 1 and the barrel of `triplet.step` (two solids bonded where the lens's seat lies on the barrel's
-/// shoulder), lens 1's optical faces named by their spheres, meshed at each of `lens_on_barrel_sizes_mm` (1.5 mm by
-/// default); when `promote_solids` promotes the
+/// Given lens 1 and the barrel (two solids bonded where the lens's seat lies on the barrel's shoulder), lens 1's
+/// optical faces named by their spheres, each of `lens_on_barrel_runs` (by default `lens_seat.step`, the lower
+/// section of the barrel, at 1.5 mm; with `RUMI_STEP_SIZES`, `triplet.step`'s whole barrel); when `promote_solids`
+/// promotes the
 /// Tet4 mesh; then the Tet10 mesh passes every check, every mid-edge node of `opt:0` and `opt:1` is on its sphere,
 /// every other boundary mid-edge node (tags `brep:<k>:<i>`) on its own face's closed-form surface (the barrel's
 /// cylinders and planes, the lens's rim cylinder and seat plane: the one every corner node of the tag's triangles is
@@ -376,18 +384,19 @@ fn lens_on_barrel_sizes_mm() -> Vec<f64> {
 /// and the lens's rim, in the shoulder's plane), all within `ON_SURFACE_MM`: the rule across parts on a STEP's tags
 /// (ADR-0064, ADR-0070).
 /// oracle: closed forms `|x - c| = R` of a sphere, `x^2 + y^2 = r^2` of a cylinder about `z`, `z = c` of a plane and
-/// a circle `(r, z)` about the axis (`fixtures/step/triplet.py`); property `rumi-validate` checkers
+/// a circle `(r, z)` about the axis (`fixtures/step/triplet.py`, `fixtures/lens_seat/lens_seat.py`); property
+/// `rumi-validate` checkers
 #[test]
 fn a_tagged_step_lens_on_its_barrel_promotes_with_its_bonded_edges_on_their_circles() {
-    for h in lens_on_barrel_sizes_mm() {
-        lens_on_barrel_at(h);
+    for (path, h) in lens_on_barrel_runs() {
+        lens_on_barrel_at(&path, h);
     }
 }
 
-fn lens_on_barrel_at(h: f64) {
+fn lens_on_barrel_at(path: &Path, h: f64) {
     use std::collections::BTreeSet;
     use tolerances::ON_SURFACE_MM;
-    let mut model = read(&fixture("triplet"));
+    let mut model = read(path);
     model
         .solids
         .retain(|s| s.product == "lens1" || s.product == "barrel");
@@ -410,7 +419,8 @@ fn lens_on_barrel_at(h: f64) {
         "{report}"
     );
 
-    // `triplet.py`'s barrel (`OUTER` 14.5, `BARREL_Z`, `CEIL1`, `CEIL2`, `CLEARANCE`) and lens 1.
+    // `triplet.py`'s barrel (`OUTER` 14.5, `BARREL_Z`, `CEIL1`, `CEIL2`, `CLEARANCE`) and lens 1; `lens_seat.py`'s
+    // section of it ends at `CEIL1`.
     let (outer, z0, z1, ceil1, ceil2, clearance) = (14.5, -1.914, 19.5, 6.0, 12.5, 0.5);
     let (rim, zb, zt, rb, ab, rt) = LENSES[0];
     let seat0 = zb + sag(rb, ab);
@@ -518,8 +528,10 @@ fn lens_on_barrel_at(h: f64) {
         );
     }
     println!(
-        "triplet.step lens1 on the barrel Tet10 {h} mm: {} nodes, {} tets, worst boundary mid-edge node {worst:e} mm off \
+        "{} lens1 on the barrel Tet10 {h} mm: {} nodes, {} tets, worst boundary mid-edge node {worst:e} mm off \
          its face, {across} edges across the solids, worst {worst_circle:e} mm off its circle",
+        path.file_name()
+            .map_or_else(Default::default, |n| n.to_string_lossy()),
         m.nodes.len(),
         m.tets.len()
     );

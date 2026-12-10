@@ -54,7 +54,9 @@ above R6's 15 degrees, and every mid-edge node of a boundary triangle on its fac
 checked structure only before). `a_tagged_step_lens_on_its_barrel_promotes_with_its_bonded_edges_on_their_circles`
 (`crates/rumi-mesh-inhouse/tests/tagged_step.rs`) checks the same on a STEP's `brep:<k>:<i>` tags: lens 1 and the
 barrel of `triplet.step` at 1.5 mm (1 mm with `RUMI_STEP_SIZES=1`, the user's choice of 2026-12-09), every mid-edge node
-on its own tag's closed-form face and each of the 156 edges across the solids on the circle they meet along.
+on its own tag's closed-form face. Amended 2026-12-09 (the user's second answer on its gate time): by default lens 1 on the
+barrel's lower section, `fixtures/lens_seat/lens_seat.step` (the same seat and circles; 12,027 tets against 35,380), the
+whole barrel when `RUMI_STEP_SIZES` is set, and each of the 156 edges across the solids on the circle they meet along.
 
 ## Alternatives
 

@@ -301,6 +301,21 @@ The heat load phos-core writes for rumi (phos-core ADR-0034, R96 plan 4): phos-c
 unchanged, and the slab it was written for, whose `thermal_steady` run takes the document's `power` and
 `heat_source` as they stand. Its table and case are in [`heat_load/README.md`](heat_load/README.md).
 
+## `lens_seat/`
+
+Lens 1 of `step/triplet.py` on the lower section of its barrel, from the barrel's bottom to `CEIL1` (6 mm): the
+default of `rumi-mesh-inhouse`'s lens-on-barrel Tet10 test (`tests/tagged_step.rs`; the user, 2026-12-09), the
+whole barrel of `triplet.step` being its opt-in. Every value is `triplet.py`'s, so the seat annulus and the two
+circles where the solids meet are the triplet's. Two `PRODUCT`s, `barrel` and `lens1`; the script renames them and
+pins the `FILE_NAME` timestamp, so a regenerated file is identical byte for byte. Outside `step/`, as `cooke_barrel/`.
+From `fixtures/lens_seat/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+python3 lens_seat.py
+```
+
+Committed `lens_seat.step`: SHA-256 `33cdb27a2295e0861f7771d0411b3a2c7b9e0952e1bf3985f085bb7efb21809f`.
+
 ## `repro/`
 
 Frozen inputs that reproduce a defect bit for bit. Text format: `n <x> <y> <z>` a node, each coordinate the `f64`'s bits as 16 hex digits; `t <tag> <a> <b> <c>` a triangle of the tag; `s <genus> <tag>...` a shell. `crates/rumi-mesh-tet/tests/surface/mod.rs` reads them (`read_dump`).
