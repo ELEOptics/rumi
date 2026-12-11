@@ -227,29 +227,47 @@ pub fn solve_conduction_general_joined(
 
 /// What holds and loads the boundary of a conduction solve: [`solve_conduction_loaded`]'s `fixed`,
 /// `convection` and `flux`.
-struct Boundary<'a> {
-    fixed: &'a BTreeMap<usize, Temperature>,
-    convection: &'a [ConvectiveFace],
-    flux: &'a [FluxFace],
+pub(crate) struct Boundary<'a> {
+    pub(crate) fixed: &'a BTreeMap<usize, Temperature>,
+    pub(crate) convection: &'a [ConvectiveFace],
+    pub(crate) flux: &'a [FluxFace],
     /// Joints between the sides of split interfaces (ADR-0067); empty for a solve without joints.
-    joints: &'a [Joint<'a>],
+    pub(crate) joints: &'a [Joint<'a>],
 }
 
-/// Assembles and solves steady conduction from each tet's volume and element matrix, which
-/// `element(e, x)` gives for tet `e` with corner coordinates `x` in m, and from each hex's and wedge's
-/// scalar conductivity in `cell_k` (hexes then wedges, ADR-0058): the part of
-/// [`solve_conduction_loaded`] that does not know the tets' conductivity, shared with the tensor's solve
-/// (ADR-0065), which refuses hexes and wedges before it gets here. `conductivities` is how many the caller
-/// was given; one per cell is checked here, in the order [`solve_conduction_loaded`] always checked its
-/// inputs.
-fn solve_elements(
+/// Entry `(a, b)` of a triangle's consistent Robin matrix `h·A/12·(1 + δ_ab)`, given `ha = h·A`.
+fn robin_ab(ha: f64, a: usize, b: usize) -> f64 {
+    ha / 12.0 * if a == b { 2.0 } else { 1.0 }
+}
+
+/// The assembled conduction system of [`solve_elements`], shared with the transient solve.
+pub(crate) struct System {
+    pub(crate) n: usize,
+    pub(crate) is_mid: Vec<bool>,
+    /// Node → equation number; `None` for a fixed node or a Tet10 mid-edge node.
+    pub(crate) eq: Vec<Option<usize>>,
+    pub(crate) n_free: usize,
+    /// Lower triangle of `K + H` (and joints) over the free nodes.
+    pub(crate) triplets: Vec<Triplet<usize, usize, f64>>,
+    /// `f` over the free nodes, less the fixed columns of `K + H`.
+    pub(crate) rhs: Mat<f64>,
+    elements: Vec<(Vec<usize>, Vec<f64>)>,
+    joined: Vec<(Vec<usize>, Vec<f64>)>,
+    robin: Vec<(usize, [usize; 3], f64)>,
+    flux_in: Vec<BTreeMap<usize, f64>>,
+    load: Vec<f64>,
+}
+
+/// Checks the inputs and assembles `K`, `H`, the joints and `f` with the fixed nodes eliminated: the part of
+/// [`solve_elements`] before the solve, which the transient solve calls too.
+pub(crate) fn assemble_system(
     mesh: &VolumeMesh,
     conductivities: usize,
     source: &[HeatGeneration],
     boundary: &Boundary<'_>,
     element: impl Fn(usize, [tet4::Xyz; 4]) -> (f64, [[f64; 4]; 4]),
     cell_k: &[Conductivity],
-) -> Result<Conduction, Error> {
+) -> Result<System, Error> {
     let &Boundary {
         fixed,
         convection,
@@ -379,7 +397,6 @@ fn solve_elements(
             (i, t, ha)
         })
         .collect();
-    let robin_ab = |ha: f64, a: usize, b: usize| ha / 12.0 * if a == b { 2.0 } else { 1.0 };
     // The flux load f_s, per face (what `Conduction::flux` returns) and summed.
     let mut load_s = vec![0.0; n];
     let flux_in: Vec<BTreeMap<usize, f64>> = flux
@@ -435,6 +452,51 @@ fn solve_elements(
         scatter(nodes, &|a, b| ke[a * m + b]);
     }
 
+    Ok(System {
+        n,
+        is_mid,
+        eq,
+        n_free,
+        triplets,
+        rhs,
+        elements,
+        joined,
+        robin,
+        flux_in,
+        load,
+    })
+}
+
+/// Assembles and solves steady conduction from each tet's volume and element matrix, which
+/// `element(e, x)` gives for tet `e` with corner coordinates `x` in m, and from each hex's and wedge's
+/// scalar conductivity in `cell_k` (hexes then wedges, ADR-0058): the part of
+/// [`solve_conduction_loaded`] that does not know the tets' conductivity, shared with the tensor's solve
+/// (ADR-0065), which refuses hexes and wedges before it gets here. `conductivities` is how many the caller
+/// was given; one per cell is checked here, in the order [`solve_conduction_loaded`] always checked its
+/// inputs.
+fn solve_elements(
+    mesh: &VolumeMesh,
+    conductivities: usize,
+    source: &[HeatGeneration],
+    boundary: &Boundary<'_>,
+    element: impl Fn(usize, [tet4::Xyz; 4]) -> (f64, [[f64; 4]; 4]),
+    cell_k: &[Conductivity],
+) -> Result<Conduction, Error> {
+    let System {
+        n,
+        is_mid,
+        eq,
+        n_free,
+        triplets,
+        mut rhs,
+        elements,
+        joined,
+        robin,
+        flux_in,
+        load,
+    } = assemble_system(mesh, conductivities, source, boundary, element, cell_k)?;
+    let fixed = boundary.fixed;
+    let convection = boundary.convection;
     let mut temperature: Vec<Temperature> = (0..n)
         .map(|node| fixed.get(&node).copied().unwrap_or_default())
         .collect();

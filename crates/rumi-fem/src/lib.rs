@@ -25,6 +25,7 @@ mod shake;
 mod stress;
 mod tet10;
 mod tet4;
+mod transient;
 mod wedge6;
 
 // Interface layers (row `interface-layers`, ADR-0067).
@@ -58,6 +59,7 @@ pub use modal::{Modes, solve_modes, solve_modes_with};
 pub use pressure::{PressureFace, pressure_load};
 pub use shake::{BaseShake, ShakeResponse, Spectrum, base_shake};
 pub use stress::{NodalStress, element_stress, nodal_stress, principal_stresses, von_mises};
+pub use transient::{Transient, TransientInput, solve_transient};
 
 /// A steady conduction solution.
 #[derive(Debug, Clone, PartialEq)]
