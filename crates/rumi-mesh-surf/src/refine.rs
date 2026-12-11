@@ -513,11 +513,14 @@ pub(crate) fn refine<P: Plane + ?Sized>(
         let mut chord_circum: Vec<Option<[f64; 2]>> = vec![None; bad.len()];
         for (i, a) in &chord_cc {
             let near = FixedVertexHandle::from_index(a.t[0]);
-            let outside = !in_live_face_near(cdt, Point2::new(a.at[0], a.at[1]), &live, near);
+            let at = Point2::new(a.at[0], a.at[1]);
+            let outside = !in_kept_triangle(cdt, at, &live, near);
             let sides = piece_sides(cdt, a.t, &a.corners, node_of);
             match choose_piece(&sides, a.centre, outside) {
                 None => {
-                    if !outside {
+                    // In a kept triangle but on a side of one (not `OnFace`), it is not inserted (step 6d): the
+                    // centroid is, as where it is off the face.
+                    if in_live_face_near(cdt, at, &live, near) {
                         chord_circum[*i] = Some(a.at);
                     }
                 }
@@ -528,7 +531,7 @@ pub(crate) fn refine<P: Plane + ?Sized>(
         }
         for a in &angle_only {
             let near = FixedVertexHandle::from_index(a.t[0]);
-            let outside = !in_live_face_near(cdt, Point2::new(a.at[0], a.at[1]), &live, near);
+            let outside = !in_kept_triangle(cdt, Point2::new(a.at[0], a.at[1]), &live, near);
             let sides = piece_sides(cdt, a.t, &a.corners, node_of);
             match choose_piece(&sides, a.centre, outside) {
                 None => circumcentres.push(a.at),
@@ -932,6 +935,29 @@ fn in_live_face_near(
     near: FixedVertexHandle,
 ) -> bool {
     live_at(cdt, cdt.locate_with_hint(at, near), live)
+}
+
+/// True when `at` is in a kept triangle of `cdt` taken as closed, one of `live`: inside one, or on a side that is not
+/// a boundary piece and that a kept triangle has; spade's walk starts at `near`, as in [`in_live_face_near`]. This is
+/// the boundary-piece split's "outside the face" test, negated (spec E4-05 step 6: `c` "is in no kept triangle";
+/// ADR-0075): a right triangle's circumcentre is on its hypotenuse, inside the face, and is not read as off it. On a
+/// boundary piece or a vertex it is. Which way spade names the edge does not matter: both of its sides are read.
+fn in_kept_triangle(
+    cdt: &Cdt,
+    at: Point2<f64>,
+    live: &HashSet<[usize; 3]>,
+    near: FixedVertexHandle,
+) -> bool {
+    match cdt.locate_with_hint(at, near) {
+        PositionInTriangulation::OnEdge(e) if !cdt.is_constraint_edge(e.as_undirected()) => {
+            let d = cdt.directed_edge(e);
+            [d.face(), d.rev().face()].into_iter().any(|f| {
+                f.as_inner()
+                    .is_some_and(|f| live.contains(&sorted(f.vertices().map(|v| v.fix().index()))))
+            })
+        }
+        position => live_at(cdt, position, live),
+    }
 }
 
 fn live_at(cdt: &Cdt, position: PositionInTriangulation, live: &HashSet<[usize; 3]>) -> bool {
@@ -1646,6 +1672,54 @@ mod tests {
             "{err:?}"
         );
     }
+    #[test]
+    fn a_point_on_an_edge_between_two_kept_triangles_is_in_the_face() {
+        // oracle: closed form, spec E4-05 step 6 ("is in no kept triangle"). Row hypotenuse (ADR-0075): a right
+        // triangle's circumcentre is the midpoint of its hypotenuse. Where that side is not a boundary piece it is
+        // shared with another kept triangle, so the point is in a kept (closed) triangle and in the face. Read as
+        // outside, the triangle asked for its nearest piece round after round (NIST ftc_08's cylinder faces, at the
+        // round cap). The unit square's centre is on its one diagonal; the answer is the same from every start vertex.
+        let mut cdt = Cdt::new();
+        let h: Vec<_> = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]]
+            .iter()
+            .map(|p| cdt.insert(Point2::new(p[0], p[1])).unwrap())
+            .collect();
+        for k in 0..4 {
+            cdt.add_constraint(h[k], h[(k + 1) % 4]);
+        }
+        let live: HashSet<[usize; 3]> = kept(&mut cdt).into_iter().map(sorted).collect();
+        assert_eq!(live.len(), 2);
+        let centre = Point2::new(0.5, 0.5);
+        assert!(matches!(
+            cdt.locate(centre),
+            PositionInTriangulation::OnEdge(_)
+        ));
+        let one: HashSet<[usize; 3]> = live.iter().take(1).copied().collect();
+        for v in 0..cdt.num_vertices() {
+            let near = FixedVertexHandle::from_index(v);
+            assert!(in_kept_triangle(&cdt, centre, &live, near), "from {v}");
+            assert!(
+                in_kept_triangle(&cdt, centre, &one, near),
+                "one kept side is enough, from {v}"
+            );
+            assert!(
+                !in_kept_triangle(&cdt, centre, &HashSet::new(), near),
+                "from {v}"
+            );
+            // On a boundary piece, or off the square, it is not.
+            assert!(
+                !in_kept_triangle(&cdt, Point2::new(0.5, 0.0), &live, near),
+                "from {v}"
+            );
+            assert!(
+                !in_kept_triangle(&cdt, Point2::new(2.0, 0.5), &live, near),
+                "from {v}"
+            );
+        }
+        // No point is inserted off `OnFace` (step 6d): the insertion test is unchanged.
+        assert!(!in_live_face(&cdt, centre, &live));
+    }
+
     #[test]
     fn the_inside_test_seeded_at_any_vertex_agrees_with_the_unseeded_one() {
         // oracle: property. Row step6-speed: the inside test of a bad triangle's circumcentre walks spade's CDT from a
