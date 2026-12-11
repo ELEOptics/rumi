@@ -33,6 +33,19 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
   nodes it shares with a fixed tag; a fixed tag gets only the fixed part of its nodes' reactions, a node on
   several fixed tags split equally among them. `convection` is a run input only when given, so with none it is `run_steady_from_step`'s run,
   same id.
+- `run_transient_on_mesh(&VolumeMesh, &RunId, &TransientRunInput, runs_root)` and `run_transient_meshed(step,
+  &MeshSpec, &TransientRunInput, runs_root)` (spec E5-06): implicit Euler with a lumped capacity matrix
+  (`rumi_fem::solve_transient`) from the uniform `t0` at step `dt`, stored as one run (tool
+  `rumi-thermal-transient`, upstream the mesh run) with `t/<key>/{nodal,fields,export}.json` and `result.vtk`
+  per output time, each as the steady run writes them (`<key>` is the time's `{}` text, e.g. `40`, `0.5`), and
+  `times.json` (`times_s`, `keys`). No `reactions.json` and no top-level field file. `TransientRunInput { fixed,
+  convection, k, q, t0, dt, times, rho, cp }` takes the steady run's fixed planes, films, `k` and `q`, so a face
+  is checked exactly as a steady one; no flux, power, fixed faces, heat source, tensors or joints. The run id
+  hashes `dt` and each time as the `f64`'s `{}` text with `t0`, `rho`, `cp` and the steady inputs.
+  `TransientRunInput::check()` refuses, without a mesh, a `dt`, `t0`, `rho` or `cp` not finite and positive,
+  `times` empty, unordered or not positive, a time off the `dt` grid beyond `TRANSIENT_STEP_REL` (the error
+  names the nearest multiples), a key over 64 bytes, and a `rho` or `cp` region missing or extra against `k`
+  (`Error::Failed` `material`); the run calls it first. A mesh with hexes or wedges is `Error::NotImplemented`.
 - `fixed_nodes(&VolumeMesh, &[(FacePlane, Temperature)]) -> Result<BTreeMap<usize, Temperature>, Error>`: the
   nodes the steady runs hold at a temperature (every corner node of every face tag lying in a plane; a Tet10 mesh's
   mid-edge nodes take their edge's mean, ADR-0024), by node id; a plane with no face or a node given two temperatures is `Error::Failed`

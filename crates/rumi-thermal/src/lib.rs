@@ -15,6 +15,9 @@ pub use rumi_mesh::{Axis, ExportDetail, FacePlane};
 pub use rumi_mesh_gmsh::{ElementOrder, MeshSpec};
 use serde_json::{Map, Value, json};
 
+mod transient;
+pub use transient::{TransientRunInput, run_transient_meshed, run_transient_on_mesh};
+
 /// Meshes `step` with Gmsh at `mesh_size`, fixes the temperature on the faces in each plane of `fixed`,
 /// solves steady conduction with the conductivity `k[region]` in each region's tets and the uniform heat
 /// source `q`, and writes `nodal.json`, `fields.json`, `export.json` (ADR-0018, `T_K` per face),
@@ -553,6 +556,95 @@ fn fixed_selection<'a>(
     Ok((fixed_t, fixed_tags))
 }
 
+/// The films of `convection` as solver faces: each tag must exist, appear once, have a finite non-negative
+/// `h` and a node `fixed_t` does not hold. Shared by the steady and the transient run, so a face is checked
+/// exactly the same in both.
+fn convective_faces(
+    mesh: &VolumeMesh,
+    convection: &[Convection],
+    fixed_t: &BTreeMap<usize, Temperature>,
+) -> Result<Vec<rumi_fem::ConvectiveFace>, Error> {
+    let failed = |what, detail: String| Error::Failed { what, detail };
+    let mut faces = Vec::with_capacity(convection.len());
+    let mut convective: BTreeSet<&str> = BTreeSet::new();
+    for c in convection {
+        if !convective.insert(c.face.as_str()) {
+            return Err(failed(
+                "face selection",
+                format!("{} is convective twice", c.face),
+            ));
+        }
+        let Some(triangles) = mesh.boundary.get(&c.face) else {
+            let detail = format!("convection on {}, which no boundary face has", c.face);
+            return Err(failed("face selection", detail));
+        };
+        // A negative h moves heat from cold to hot; rumi-fem would solve it (or fail as Singular).
+        let h = c.h.value();
+        let bad_h = if !h.is_finite() {
+            Some("is not finite")
+        } else if h < 0.0 {
+            Some("is negative")
+        } else {
+            None
+        };
+        if let Some(why) = bad_h {
+            let detail = format!("face {}: h = {h} W/(m²·K) {why}", c.face);
+            return Err(failed("convection", detail));
+        }
+        // A tag whose every node is fixed (by name or by other tags' planes): h and T∞ never enter the
+        // solve.
+        if triangles.iter().flatten().all(|n| fixed_t.contains_key(n)) {
+            let detail = format!("{} is both fixed and convective", c.face);
+            return Err(failed("face selection", detail));
+        }
+        faces.push(rumi_fem::ConvectiveFace {
+            triangles: triangles.clone(),
+            h: c.h,
+            t_inf: c.ambient,
+        });
+    }
+    Ok(faces)
+}
+
+/// The `fixed` planes as the run hashes them.
+fn fixed_input(fixed: &[(FacePlane, Temperature)]) -> Result<Vec<u8>, Error> {
+    let list: Vec<Value> = fixed
+        .iter()
+        .map(|(p, t)| json!({"axis": format!("{:?}", p.axis), "at_mm": p.at.value(), "T_K": t.value()}))
+        .collect();
+    serde_json::to_vec(&list).map_err(|e| Error::Failed {
+        what: "json",
+        detail: e.to_string(),
+    })
+}
+
+/// The conductivity by region as the run hashes it.
+fn k_input(k: &BTreeMap<String, Conductivity>) -> Result<Vec<u8>, Error> {
+    let map: Map<String, Value> = k
+        .iter()
+        .map(|(r, c)| (r.clone(), json!(c.value())))
+        .collect();
+    serde_json::to_vec(&map).map_err(|e| Error::Failed {
+        what: "json",
+        detail: e.to_string(),
+    })
+}
+
+/// The films as the run hashes them: in face order, so the order a caller lists them in does not change the
+/// run id (names are distinct, so the order is total; one convection hashes as before).
+fn convection_input(convection: &[Convection]) -> Result<Vec<u8>, Error> {
+    let mut by_face: Vec<&Convection> = convection.iter().collect();
+    by_face.sort_by(|a, b| a.face.cmp(&b.face));
+    let list: Vec<Value> = by_face
+        .iter()
+        .map(|c| json!({"face": c.face, "h_W_m2K": c.h.value(), "ambient_K": c.ambient.value()}))
+        .collect();
+    serde_json::to_vec(&list).map_err(|e| Error::Failed {
+        what: "json",
+        detail: e.to_string(),
+    })
+}
+
 /// Everything after meshing, with ADR-0018's export.
 fn steady_run_with(
     mesh: &VolumeMesh,
@@ -663,44 +755,7 @@ fn steady_run_general(
     let tag_nodes = tag_nodes(mesh);
     let (fixed_t, fixed_tags) = fixed_selection(mesh, fixed, fixed_faces)?;
 
-    let mut faces = Vec::with_capacity(convection.len());
-    let mut convective: BTreeSet<&str> = BTreeSet::new();
-    for c in convection {
-        if !convective.insert(c.face.as_str()) {
-            return Err(failed(
-                "face selection",
-                format!("{} is convective twice", c.face),
-            ));
-        }
-        let Some(triangles) = mesh.boundary.get(&c.face) else {
-            let detail = format!("convection on {}, which no boundary face has", c.face);
-            return Err(failed("face selection", detail));
-        };
-        // A negative h moves heat from cold to hot; rumi-fem would solve it (or fail as Singular).
-        let h = c.h.value();
-        let bad_h = if !h.is_finite() {
-            Some("is not finite")
-        } else if h < 0.0 {
-            Some("is negative")
-        } else {
-            None
-        };
-        if let Some(why) = bad_h {
-            let detail = format!("face {}: h = {h} W/(m²·K) {why}", c.face);
-            return Err(failed("convection", detail));
-        }
-        // A tag whose every node is fixed (by name or by other tags' planes): h and T∞ never enter the
-        // solve.
-        if triangles.iter().flatten().all(|n| fixed_t.contains_key(n)) {
-            let detail = format!("{} is both fixed and convective", c.face);
-            return Err(failed("face selection", detail));
-        }
-        faces.push(rumi_fem::ConvectiveFace {
-            triangles: triangles.clone(),
-            h: c.h,
-            t_inf: c.ambient,
-        });
-    }
+    let faces = convective_faces(mesh, convection, &fixed_t)?;
 
     // Flux faces, then power faces as the uniform flux p / A: `Conduction::flux` is in this order.
     let mut flux_faces = Vec::with_capacity(flux.len() + power.len());
@@ -775,27 +830,10 @@ fn steady_run_general(
         }
     }
 
-    let fixed_json: Vec<Value> = fixed
-        .iter()
-        .map(|(p, t)| json!({"axis": format!("{:?}", p.axis), "at_mm": p.at.value(), "T_K": t.value()}))
-        .collect();
-    let fixed_bytes = serde_json::to_vec(&fixed_json).map_err(|e| failed("json", e.to_string()))?;
-    let k_json: Map<String, Value> = k
-        .iter()
-        .map(|(r, c)| (r.clone(), json!(c.value())))
-        .collect();
-    let k_bytes = serde_json::to_vec(&k_json).map_err(|e| failed("json", e.to_string()))?;
+    let fixed_bytes = fixed_input(fixed)?;
+    let k_bytes = k_input(k)?;
     let q_bytes = q.value().to_string();
-    // Hashed in face order, so the order a caller lists them in does not change the run id (names are
-    // distinct, so the order is total; one convection hashes as before).
-    let mut by_face: Vec<&Convection> = convection.iter().collect();
-    by_face.sort_by(|a, b| a.face.cmp(&b.face));
-    let convection_json: Vec<Value> = by_face
-        .iter()
-        .map(|c| json!({"face": c.face, "h_W_m2K": c.h.value(), "ambient_K": c.ambient.value()}))
-        .collect();
-    let convection_bytes =
-        serde_json::to_vec(&convection_json).map_err(|e| failed("json", e.to_string()))?;
+    let convection_bytes = convection_input(convection)?;
     let mut inputs: Vec<(&str, &[u8])> = vec![
         ("fixed", &fixed_bytes),
         ("k", &k_bytes),
@@ -919,24 +957,6 @@ fn steady_run_general(
         }
         .map_err(|e| failed("conduction solve", e.to_string()))?;
 
-        let xyz = |n: usize| {
-            let p = mesh.nodes[n];
-            [p.x.value(), p.y.value(), p.z.value()]
-        };
-        let nodal: Vec<Value> = (0..mesh.nodes.len())
-            .map(|n| json!({"id": n, "xyz_mm": xyz(n), "T_K": sol.temperature[n].value()}))
-            .collect();
-        let fields: Map<String, Value> = tag_nodes
-            .iter()
-            .map(|(tag, nodes)| {
-                let field = json!({
-                    "nodes": nodes,
-                    "xyz_mm": nodes.iter().map(|&n| xyz(n)).collect::<Vec<_>>(),
-                    "T_K": nodes.iter().map(|&n| sol.temperature[n].value()).collect::<Vec<_>>(),
-                });
-                (tag.to_string(), field)
-            })
-            .collect();
         // A convective tag's flow is its own convective flow (`Conduction::convective`, in `convection`'s
         // order). A fixed node's fixed flow is its reaction less the convective flows there, split equally
         // among the fixed tags it lies on (an edge).
@@ -981,15 +1001,9 @@ fn steady_run_general(
             reactions.insert(face.clone(), json!(so_far + q));
         }
 
-        for (name, value) in [
-            ("nodal.json", Value::from(nodal)),
-            ("fields.json", Value::from(fields)),
-            ("reactions.json", Value::from(reactions)),
-        ] {
-            let text =
-                serde_json::to_vec_pretty(&value).map_err(|e| failed("json", e.to_string()))?;
-            std::fs::write(run.dir.join(name), text)?;
-        }
+        let text = serde_json::to_vec_pretty(&Value::from(reactions))
+            .map_err(|e| failed("json", e.to_string()))?;
+        std::fs::write(run.dir.join("reactions.json"), text)?;
         // `interfaces.json` (ADR-0067), only with joints: each split's regions, its copies, h and the heat
         // flow through the joint from a to b.
         if !joints.is_empty() {
@@ -1008,22 +1022,14 @@ fn steady_run_general(
                 .map_err(|e| failed("json", e.to_string()))?;
             std::fs::write(run.dir.join("interfaces.json"), text)?;
         }
-        let text = rumi_mesh::write_export_fields(
+        write_field(
+            &run.dir,
             mesh,
-            run.id.as_str(),
-            &[mesh_run.as_str()],
-            &rumi_mesh::ExportFields {
-                temperature: Some(&sol.temperature),
-                displacement: None,
-                stress: None,
-                peak_tensile: None,
-                reactions: &[],
-                detail: export,
-            },
-        );
-        std::fs::write(run.dir.join("export.json"), text)?;
-        let vtk = rumi_mesh::write_vtk(mesh, Some(&sol.temperature), None);
-        std::fs::write(run.dir.join("result.vtk"), vtk)?;
+            &tag_nodes,
+            &sol.temperature,
+            (&run.id, mesh_run),
+            export,
+        )?;
         Ok(())
     })();
     if let Err(e) = built {
@@ -1031,6 +1037,64 @@ fn steady_run_general(
         return Err(e);
     }
     Ok(run.finish()?.id)
+}
+
+/// Writes one temperature field in the steady form into `dir`: `nodal.json`, `fields.json` (each boundary
+/// tag's nodes), `export.json` (ADR-0018, whose `run` is `ids.0` and `upstream` `[ids.1]`) and `result.vtk`.
+/// The steady run writes it at its top level, the transient run in each `t/<key>/`.
+fn write_field(
+    dir: &Path,
+    mesh: &VolumeMesh,
+    tag_nodes: &BTreeMap<&str, BTreeSet<usize>>,
+    temperature: &[Temperature],
+    ids: (&RunId, &RunId),
+    export: ExportDetail,
+) -> Result<(), Error> {
+    let failed = |what, detail: String| Error::Failed { what, detail };
+    let xyz = |n: usize| {
+        let p = mesh.nodes[n];
+        [p.x.value(), p.y.value(), p.z.value()]
+    };
+    let nodal: Vec<Value> = (0..mesh.nodes.len())
+        .map(|n| json!({"id": n, "xyz_mm": xyz(n), "T_K": temperature[n].value()}))
+        .collect();
+    let fields: Map<String, Value> = tag_nodes
+        .iter()
+        .map(|(tag, nodes)| {
+            let field = json!({
+                "nodes": nodes,
+                "xyz_mm": nodes.iter().map(|&n| xyz(n)).collect::<Vec<_>>(),
+                "T_K": nodes.iter().map(|&n| temperature[n].value()).collect::<Vec<_>>(),
+            });
+            (tag.to_string(), field)
+        })
+        .collect();
+    for (name, value) in [
+        ("nodal.json", Value::from(nodal)),
+        ("fields.json", Value::from(fields)),
+    ] {
+        let text = serde_json::to_vec_pretty(&value).map_err(|e| failed("json", e.to_string()))?;
+        std::fs::write(dir.join(name), text)?;
+    }
+    let text = rumi_mesh::write_export_fields(
+        mesh,
+        ids.0.as_str(),
+        &[ids.1.as_str()],
+        &rumi_mesh::ExportFields {
+            temperature: Some(temperature),
+            displacement: None,
+            stress: None,
+            peak_tensile: None,
+            reactions: &[],
+            detail: export,
+        },
+    );
+    std::fs::write(dir.join("export.json"), text)?;
+    std::fs::write(
+        dir.join("result.vtk"),
+        rumi_mesh::write_vtk(mesh, Some(temperature), None),
+    )?;
+    Ok(())
 }
 
 /// Debug builds: each region of a split mesh, with its side of each of `interfaces` as a face, passes every
