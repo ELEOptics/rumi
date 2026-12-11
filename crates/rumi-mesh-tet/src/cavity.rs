@@ -675,6 +675,51 @@ mod tests {
         }
     }
 
+    // oracle: property a patch of one triangle that is a facet of the store, with its own nodes as the plane, has no
+    // crossed tet (`recover` skips such a patch, row tube-refine): every finite facet of the crossed quad's store, before
+    // and after its recovery, and of the cocircular square's.
+    #[test]
+    fn a_patch_of_one_stored_facet_crosses_no_tet() {
+        let quad = || {
+            bipyramid(
+                [(0., 0.), (2., 0.), (2., 2.), (0., 2.5)],
+                p(1., 1., 0.5),
+                p(1., 1., -0.5),
+                [[0, 1, 2], [0, 2, 3]],
+            )
+        };
+        let (before, _) = quad();
+        let (mut after, patch) = quad();
+        assert_eq!(recover(&mut after, &patch), Ok(Path::Delaunay));
+        let (square, _) = bipyramid(
+            [(0., 0.), (2., 0.), (2., 2.), (0., 2.)],
+            p(1., 1., 0.5),
+            p(1., 1., -0.5),
+            [[0, 1, 3], [1, 2, 3]],
+        );
+        let mut seen = 0;
+        for t in [&before, &after, &square] {
+            for tet in t.tets.iter().filter(|x| !x.is_ghost()) {
+                for i in 0..4 {
+                    let f = outward(tet.v, i);
+                    let one = Patch {
+                        tag: "one".into(),
+                        triangles: vec![f.map(|n| n as usize)],
+                        plane: f.map(|n| n as usize),
+                        outline: vec![],
+                    };
+                    let plane = Plane {
+                        tri: f,
+                        own: f.into_iter().collect(),
+                    };
+                    assert!(crossed(t, &one, &plane).is_empty(), "{f:?}");
+                    seen += 1;
+                }
+            }
+        }
+        assert!(seen > 0);
+    }
+
     // oracle: spec E4-07 step 6.2 step 5, "a constructed cavity whose half-cavities overlap": a cocircular
     // square, so each half's Delaunay breaks the tie of its diagonal by node id; the halves disagree.
     #[test]
