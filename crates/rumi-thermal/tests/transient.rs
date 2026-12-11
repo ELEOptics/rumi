@@ -192,6 +192,18 @@ fn a_time_off_the_step_grid_is_refused() {
     assert!(!runs.join("times.json").exists());
 }
 
+/// Given dt 1 s and output times 1 s and 1.0000000001 s (one step); when the request is checked; then it is
+/// refused as invalid, naming both times.
+#[test]
+fn two_times_on_one_step_are_refused() {
+    let mut req = Request::new();
+    req.times = vec![1.0, 1.000_000_000_1];
+    let text = req.check().expect_err("check").to_string();
+    for needle in ["1 s", "1.0000000001 s", "one step"] {
+        assert!(text.contains(needle), "{needle} not in {text}");
+    }
+}
+
 /// Given dt 1e-9 s and an output time 1e9 s (1e18 steps); when the request is checked and run; then it is
 /// refused before any solve, the message naming the step count and the 1e8 cap (spec E5-06 item 3).
 #[test]

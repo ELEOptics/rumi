@@ -132,6 +132,7 @@ impl TransientRunInput<'_> {
             return Err(failed("output_times_s is empty".into()));
         }
         let mut last = 0.0_f64;
+        let mut last_step = 0.0_f64;
         for (i, t) in self.times.iter().enumerate() {
             let t = t.value();
             if !positive(t) {
@@ -144,6 +145,7 @@ impl TransientRunInput<'_> {
                     "output_times_s[{i}] = {t} s is not after the one before ({last} s): want strictly ascending"
                 )));
             }
+            let last_t = last;
             last = t;
             let ratio = t / dt;
             let steps = ratio.round();
@@ -156,6 +158,12 @@ impl TransientRunInput<'_> {
                     "output_times_s[{i}] = {t} s is not a multiple of dt_s = {dt} s (nearest: {low} s, {high} s)"
                 )));
             }
+            if steps == last_step {
+                return Err(failed(format!(
+                    "output_times_s[{i}] = {t} s and the one before ({last_t} s) fall on one step of dt_s = {dt} s"
+                )));
+            }
+            last_step = steps;
             if steps > STEP_CAP {
                 return Err(failed(format!(
                     "output_times_s[{i}] = {t} s needs {steps} steps of dt_s = {dt} s, over the cap of {STEP_CAP}"
