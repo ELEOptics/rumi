@@ -33,7 +33,7 @@ const TOOL: &str = "mesh-score";
 pub const BOARD: &str = "scoreboard.json";
 /// `SIGXCPU`: the signal a process past its soft CPU limit gets (24 on Linux and macOS).
 const SIGXCPU: i32 = 24;
-/// `SIGKILL`: past the hard CPU limit, or killed by the wall cap.
+/// `SIGKILL`: past the hard CPU limit, or killed from outside (crashed when it comes before the budget's wall time).
 const SIGKILL: i32 = 9;
 /// The thin tube of the `own-meshers` follow-up (the Phos lane, 2026-12-09): outer radius 4 mm, bore 2 mm, meshed at
 /// 2 mm (the wall sets the mesh: a 2 mm size gives the same mesh as finer).
@@ -882,7 +882,10 @@ fn score_child(model: &Model, options: &Options, exe: &Path, runs_root: &Path) -
         );
     };
     if let Some(sig) = status.signal() {
-        return if sig == SIGXCPU || sig == SIGKILL {
+        // The child meshes on one thread, so its CPU time is at most its wall time: a `SIGKILL` before the wall
+        // clock reaches the budget came from outside (the out-of-memory killer, a `kill -9`), not the CPU limit.
+        let past_limit = sig == SIGXCPU || (sig == SIGKILL && start.elapsed() >= options.cpu);
+        return if past_limit {
             lost(
                 Outcome::OverBudget,
                 format!("past {cpu} CPU seconds"),
