@@ -951,8 +951,6 @@ impl BrepBuilder {
                 }
             };
         }
-        // A query run while building may have kept sweeps of faces, loops or trims built since.
-        brep.sweeps = crate::query::Sweeps::default();
         brep.debug_check("build");
         Ok(brep)
     }

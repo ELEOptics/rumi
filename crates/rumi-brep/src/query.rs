@@ -249,8 +249,9 @@ thread_local! {
     static EDGES_SAMPLED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// A `Brep`'s [`Sweep`] per face, each built at the face's first [`closest_point`] and kept: a `Brep` is not
-/// changed after `build()` except by `move_vertex` and `set_face_tags`, which clear it. A sweep that fails to
+/// A `Brep`'s [`Sweep`] per face, each built at the face's first [`closest_point`] and kept: a `Brep` starts with
+/// none (`BrepBuilder` queries none while building), and changes after `build()` only by `move_vertex` and
+/// `set_face_tags`, which clear it. A sweep that fails to
 /// build is not kept, so each query fails as it did.
 #[derive(Clone, Default)]
 pub(crate) struct Sweeps(std::sync::OnceLock<Box<[std::sync::OnceLock<Sweep>]>>);
@@ -263,6 +264,11 @@ impl Sweeps {
                 .map(|_| std::sync::OnceLock::new())
                 .collect()
         });
+        debug_assert_eq!(
+            all.len(),
+            brep.faces.len(),
+            "a Brep's faces changed after a query"
+        );
         let slot = &all[face.index()];
         if let Some(s) = slot.get() {
             return Ok(s);
@@ -359,7 +365,9 @@ pub fn closest_point(brep: &Brep, face: FaceId, point: Point3) -> Result<Closest
             let e = brep.edge(eid);
             let curve = brep.curve3d(e.curve);
             let (a, z) = (e.domain.0.value(), e.domain.1.value());
-            let edge = sampled.next().expect("a sample run per loop edge");
+            let edge = sampled.next().ok_or_else(|| {
+                fail("the kept sweep has fewer edges than the face's loops".to_string())
+            })?;
             let edge = edge.as_ref().map_err(|detail| fail(detail.clone()))?;
             let t = nearest_on_sampled_edge(curve, (a, z), edge, target)?;
             let cat = |t: f64| {
@@ -418,10 +426,7 @@ pub fn closest_point(brep: &Brep, face: FaceId, point: Point3) -> Result<Closest
     best.ok_or_else(|| fail("the face has no point to measure".to_string()))
 }
 
-/// The edge parameter nearest `target`: from each of the (at most) `START_MINIMA` best local minima of the
-/// sampled distance, the sample refined by at most `NEWTON_STEPS` Newton steps (the sample itself when Newton
-/// ends farther than it); the nearest result. Several starts because the ends of a closed edge sample alike
-/// and Newton, clamped to the domain, cannot cross the seam from the wrong end.
+/// [`nearest_on_sampled_edge`] on the edge's own [`edge_samples`] (for the tests).
 #[cfg(test)]
 fn nearest_on_edge(curve: &Curve3D, (a, z): (f64, f64), target: [f64; 3]) -> Result<f64, Error> {
     let sampled = edge_samples(curve, (a, z)).map_err(|detail| Error::Failed {
@@ -431,7 +436,7 @@ fn nearest_on_edge(curve: &Curve3D, (a, z): (f64, f64), target: [f64; 3]) -> Res
     nearest_on_sampled_edge(curve, (a, z), &sampled, target)
 }
 
-/// The edge's samples for [`nearest_on_edge`], each parameter with its curve point: the knots of `(a, z)`
+/// The edge's samples for [`nearest_on_sampled_edge`], each parameter with its curve point: the knots of `(a, z)`
 /// subdivided, 16 per span. `Err` is the failure's detail.
 fn edge_samples(curve: &Curve3D, (a, z): (f64, f64)) -> Result<EdgeSamples, String> {
     #[cfg(test)]
@@ -447,7 +452,10 @@ fn edge_samples(curve: &Curve3D, (a, z): (f64, f64)) -> Result<EdgeSamples, Stri
         .collect()
 }
 
-/// [`nearest_on_edge`] from the edge's [`edge_samples`].
+/// The edge parameter nearest `target`, from the edge's [`edge_samples`]: from each of the (at most)
+/// `START_MINIMA` best local minima of the sampled distance, the sample refined by at most `NEWTON_STEPS` Newton
+/// steps (the sample itself when Newton ends farther than it); the nearest result. Several starts because the
+/// ends of a closed edge sample alike and Newton, clamped to the domain, cannot cross the seam from the wrong end.
 fn nearest_on_sampled_edge(
     curve: &Curve3D,
     (a, z): (f64, f64),
@@ -2032,6 +2040,32 @@ mod tests {
                 closest_point(&fresh, f, p).unwrap(),
                 "{p:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_built_brep_keeps_no_sweep_and_a_sweep_short_of_its_loops_is_an_error() {
+        // oracle: the invariant and the guard, row chart-speed review (findings 1 and 2). A `Brep` from `build()`
+        // has kept no sweep. A sweep kept across a change no public path makes (a loop given one more edged trim
+        // inside the crate, its last loop's) answers `Failed`, named, and does not panic or pair one edge with another's samples.
+        let mut b = cylinder_band(Some((5., 7.)));
+        assert!(b.sweeps.0.get().is_none());
+        let f = b.shells()[0].faces[0];
+        closest_point(&b, f, pt3(4., 0., 5.)).unwrap();
+        let l = *b.face(f).loops.last().expect("a loop");
+        let extra = *b
+            .loop_(l)
+            .trims
+            .iter()
+            .find(|t| b.trim(**t).edge.is_some())
+            .expect("an edged trim");
+        b.loops[l.index()].trims.push(extra);
+        match closest_point(&b, f, pt3(4., 0., 5.)) {
+            Err(Error::Failed { what, detail }) => {
+                assert_eq!(what, "brep closest_point");
+                assert!(detail.contains("fewer edges"), "{detail}");
+            }
+            other => panic!("expected Failed, got {other:?}"),
         }
     }
 
