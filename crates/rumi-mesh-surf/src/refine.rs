@@ -518,14 +518,14 @@ pub(crate) fn refine<P: Plane + ?Sized>(
         let mut asking = vec![false; bad.len()];
         for (i, a) in &chord_cc {
             let near = FixedVertexHandle::from_index(a.t[0]);
-            let at = Point2::new(a.at[0], a.at[1]);
-            let outside = !in_kept_triangle(cdt, at, &live, near);
+            let position = cdt.locate_with_hint(Point2::new(a.at[0], a.at[1]), near);
+            let outside = !kept_at(cdt, position, &live);
             let sides = piece_sides(cdt, a.t, &a.corners, node_of);
             match choose_piece(&sides, a.centre, outside) {
                 None => {
                     // In a kept triangle but on a side of one (not `OnFace`), it is not inserted (step 6d): the
                     // centroid is, as where it is off the face.
-                    if in_live_face_near(cdt, at, &live, near) {
+                    if live_at(cdt, position, &live) {
                         chord_circum[*i] = Some(a.at);
                     }
                 }
@@ -950,7 +950,9 @@ fn in_live_face(cdt: &Cdt, at: Point2<f64>, live: &HashSet<[usize; 3]>) -> bool 
 }
 
 /// [`in_live_face`], with spade's walk started at `near`, a vertex close to `at` (a corner of the triangle whose
-/// circumcentre `at` is): the same answer, from fewer steps than spade's last-used vertex in a large face.
+/// circumcentre `at` is): the same answer, from fewer steps than spade's last-used vertex in a large face. `refine`
+/// does this inline (`locate_with_hint`, then [`live_at`] and [`kept_at`] on the one position); the tests ask it here.
+#[cfg(test)]
 fn in_live_face_near(
     cdt: &Cdt,
     at: Point2<f64>,
@@ -971,7 +973,12 @@ fn in_kept_triangle(
     live: &HashSet<[usize; 3]>,
     near: FixedVertexHandle,
 ) -> bool {
-    match cdt.locate_with_hint(at, near) {
+    kept_at(cdt, cdt.locate_with_hint(at, near), live)
+}
+
+/// [`in_kept_triangle`] at a position spade has already located, so a caller that also needs [`live_at`] walks once.
+fn kept_at(cdt: &Cdt, position: PositionInTriangulation, live: &HashSet<[usize; 3]>) -> bool {
+    match position {
         PositionInTriangulation::OnEdge(e) if !cdt.is_constraint_edge(e.as_undirected()) => {
             let d = cdt.directed_edge(e);
             [d.face(), d.rev().face()].into_iter().any(|f| {

@@ -177,11 +177,13 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
    holds where the surface normal stays well inside 90 degrees of `n`; the condition is checked, not assumed:
    - a face with more than one singular trim (a whole sphere's two poles) is
      `NotImplemented { what: "rumi_mesh_surf::mesh: sized face with more than one pole" }`;
-   - a face whose normal at any boundary vertex makes 90 degrees or more with `n` is
+   - a face whose boundary normals' mean is no longer than `cos` 75 degrees (0.26; a hemisphere, whose equator's normals
+     cancel) is `NotImplemented { what: "rumi_mesh_surf::mesh: sized pole face wider than its chart" }`: `n` is not
+     taken from so short a mean;
+   - otherwise, a face whose normal at any boundary vertex makes 90 degrees or more with `n` is
      `NotImplemented { what: "rumi_mesh_surf::mesh: sized pole face past a hemisphere" }`: no plane is a chart for it;
    - otherwise, a face whose normal at any boundary vertex makes 75 degrees or more with `n` (a cap wider than about 75
-     degrees of half-width; a hemisphere, whose mean normal is short, at once) is
-     `NotImplemented { what: "rumi_mesh_surf::mesh: sized pole face wider than its chart" }`.
+     degrees of half-width) is `NotImplemented { what: "rumi_mesh_surf::mesh: sized pole face wider than its chart" }`.
      The 75 degrees is a choice (CR [#3147]; 45 until then): the radial direction is foreshortened by `cos` of the tilt,
      0.26 there. The widest pole face of the NIST parts the limit decides tilts 62.3 degrees after step 6's splits, and
      lens 1's caps about 18. The boundary vertices include the seam's, so `n` leans toward the seam and a cap's widest
@@ -265,7 +267,8 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      consecutive samples of one edge (step 2). A bad triangle (by chord, normal or angle: CR [#2449]) that has a 3D
      circumcentre `c` (inverted
      as above) asks for a piece to be split instead of inserting `c` when `c` is outside the face (the `(u, v)` or chart
-     point of `c` is in no kept triangle: step (d)'s "since marked excluded" test) or inside the diametral sphere of one of
+     point of `c` is in no kept triangle, each taken as closed, so a point on a side two kept triangles share is in the
+     face, and a point on a boundary piece or on a vertex counts as outside: ADR-0075) or inside the diametral sphere of one of
      the triangle's own boundary pieces (the sphere whose diameter is the piece's chord; the triangle's three sides are
      the only pieces tested). The piece is:
      1. when `c` is in one or more of those spheres: the piece in whose sphere `c` is deepest (least squared distance from
@@ -314,7 +317,7 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      spade's angle limit stays off, and step 6 splits.
    - **The loop's end.** The loop within one triangulation ends when no triangle is bad, or, in a round with no triangle bad by chord or
      normal, when every triangle bad by angle only was skipped or refused, or their count under `min_angle` is no lower than in the last round that had no triangle bad by chord or normal ("no lower", fired 55 times on barrel at 30 degrees, none
-     at 20; #2421, #2469: a round with a chord- or normal-bad triangle never ends the loop by this rule, so a chord miss is never left unrefined); triangles left under `min_angle` are not an error. A face that asks for a split ends its loop at the ask (above).
+     at 20; #2421, #2469: a round with a chord- or normal-bad triangle never ends the loop by this rule, so a chord miss is never left unrefined, unless every such triangle asks for a split); triangles left under `min_angle` are not an error. A face that asks for a split keeps its loop until a pass inserts nothing, or by "no lower" counted on the triangles under the floor that do not ask (above, CR [#3150]).
      The budget (e) counts these points too; a chart lift counts as a point.
    - **Flip pass.** After the loop and the drop below, on each face's triangles: an interior edge, one shared by two of
      the face's triangles that is not a boundary piece (a loop segment whose nodes occur an odd number of times among

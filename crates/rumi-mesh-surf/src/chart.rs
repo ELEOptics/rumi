@@ -288,7 +288,9 @@ impl<'a> Lifter<'a> {
 /// order, wound by the loops: a segment whose two nodes occur an odd number of times among them is a constraint.
 ///
 /// # Errors
-/// `Error::NotImplemented` for a face with more than one pole or one wider than its chart; `Error::Failed` when
+/// `Error::NotImplemented` for a face with more than one pole, one whose boundary normals' mean is short or one of
+/// them is 75 degrees or more from the chart's normal (wider than its chart), or one of them is 90 degrees or more
+/// from it (past a hemisphere); `Error::Failed` when
 /// a lift misses, the face is over its insertion budget, or a chart triangle faces away from the chart's normal.
 pub(crate) fn triangulate(
     brep: &Brep,
