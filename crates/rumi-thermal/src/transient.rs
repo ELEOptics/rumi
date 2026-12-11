@@ -154,8 +154,13 @@ impl TransientRunInput<'_> {
             {
                 let low = ratio.floor().max(1.0) * dt;
                 let high = ratio.ceil().max(1.0) * dt;
+                let nearest = if low == high {
+                    format!("{low} s")
+                } else {
+                    format!("{low} s, {high} s")
+                };
                 return Err(failed(format!(
-                    "output_times_s[{i}] = {t} s is not a multiple of dt_s = {dt} s (nearest: {low} s, {high} s)"
+                    "output_times_s[{i}] = {t} s is not a multiple of dt_s = {dt} s (nearest: {nearest})"
                 )));
             }
             if steps == last_step {

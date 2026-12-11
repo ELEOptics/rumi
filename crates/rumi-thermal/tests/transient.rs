@@ -192,6 +192,16 @@ fn a_time_off_the_step_grid_is_refused() {
     assert!(!runs.join("times.json").exists());
 }
 
+/// Given dt 1 s and an output time 0.3 s (below half a step); when the request is checked; then the refusal
+/// names the one nearest multiple once.
+#[test]
+fn a_time_below_half_a_step_names_one_multiple() {
+    let mut req = Request::new();
+    req.times = vec![0.3];
+    let text = req.check().expect_err("check").to_string();
+    assert!(text.contains("(nearest: 1 s)"), "{text}");
+}
+
 /// Given dt 1 s and output times 1 s and 1.0000000001 s (one step); when the request is checked; then it is
 /// refused as invalid, naming both times.
 #[test]
