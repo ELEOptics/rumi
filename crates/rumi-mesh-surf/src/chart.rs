@@ -252,14 +252,17 @@ impl<'a> Lifter<'a> {
         }
         let dm = xy[0].hypot(xy[1]) / reach;
         let (lo, hi) = (self.lo[k].value(), self.hi[k].value());
+        // The seeds are laid out from the pole itself: `w` may be a step past it that the domain clamped back
+        // (row pole-lift), and from there the nearer seed would sit short of `dm`.
+        let pole = self.wrap(w).map(Param::value);
         let mut best: Option<(f64, [f64; 2])> = None;
         for i in 0..POLE_RING {
             for sign in [1.0, -1.0] {
-                let mut c = w;
+                let mut c = pole;
                 c[k] = lo + (hi - lo) * (i as f64 + 0.5) / POLE_RING as f64;
-                c[m] = w[m] + sign * dm;
+                c[m] = pole[m] + sign * dm;
                 let q = self.wrap(c);
-                if q[m].value() == self.wrap(w)[m].value() {
+                if q[m].value() == pole[m] {
                     continue; // clamped back onto the pole
                 }
                 let Ok(s) = surface.evaluate(q[0], q[1]) else {
@@ -1133,6 +1136,53 @@ mod tests {
         let l = b.add_loop(LoopKind::Outer, ids);
         let f = b.add_face(s, false, vec![l], None);
         (b.build().unwrap(), f)
+    }
+
+    #[test]
+    fn the_pole_restart_seeds_from_the_pole_when_newton_stepped_past_it() {
+        // oracle: closed form, spec E4-05 step 4 (CR #3147): the restart's seeds are "`|(x, y)|` out along the other
+        // parameter" from the pole. Row pole-lift: on NIST ctc_04 rd's face 115 (a cone) Newton's first step from a seed
+        // on the far generator ran through the apex to v = -0.000358 (clamped onto the apex, v = 0), and the seeds were
+        // laid out from that unclamped v, so the nearer sat at v = 5e-6 instead of 0.00036 and the lift failed at a
+        // chart point 0.6 um from the apex. On the cone z = rho / tan(50 degrees) (v is the height, the apex at v = 0)
+        // with the chart at the apex along -Z, the seed for a chart point at |(x, y)| = 0.6 um from a step that ended at
+        // v = -0.000358 is |(x, y)| over the v column's chart length out from the apex, at whichever angle is best.
+        let ha = 50f64.to_radians();
+        let (brep, f) = apex_cone(ha, 5.0);
+        let frame = super::Frame::new([0., 0., 0.], [0., 0., -1.]);
+        let lifter = Lifter::new(&brep, f).unwrap();
+        let surface = brep.surface(brep.face(f).surface);
+        let past = [std::f64::consts::PI, -0.000_358];
+        let q = lifter.wrap(past);
+        assert_eq!(
+            q[1].value(),
+            0.0,
+            "the step past the apex is clamped onto it"
+        );
+        let d = surface.partials(q[0], q[1], 1).unwrap();
+        let (su, sv) = (xyz_v(&d[1]), xyz_v(&d[2]));
+        let j = [
+            [dot(frame.e1, su), dot(frame.e1, sv)],
+            [dot(frame.e2, su), dot(frame.e2, sv)],
+        ];
+        let xy = [-0.000_158_705_579_429_339_26, -0.000_577_196_353_953_884_4];
+        let seed = lifter.off_pole(&frame, xy, past, j).expect("a seed");
+        let want = xy[0].hypot(xy[1]) / j[0][1].hypot(j[1][1]);
+        let coincident = rumi_core::tolerance::COINCIDENT.length().value();
+        assert!(
+            (seed[1] - want).abs() <= coincident * want,
+            "seed v {} vs {want}",
+            seed[1]
+        );
+        // And the lift seeded there reaches the chart point.
+        let s = surface
+            .evaluate(Param::new(seed[0]), Param::new(seed[1]))
+            .unwrap();
+        let p = frame.project(xyz(s));
+        assert!(
+            (p[0] - xy[0]).hypot(p[1] - xy[1]) < xy[0].hypot(xy[1]),
+            "{p:?}"
+        );
     }
 
     #[test]
