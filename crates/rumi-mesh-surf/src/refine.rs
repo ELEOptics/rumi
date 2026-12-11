@@ -395,6 +395,9 @@ pub(crate) fn refine<P: Plane + ?Sized>(
     let floor = params.sizing.map(|s| s.min_angle.value());
     // The number of triangles under the floor in the last round that left no chord- or normal-bad triangle ("no lower").
     let mut last_under = usize::MAX;
+    // Each triangle's chord-or-normal verdict, by its corners as `kept` gives them: a function of those corners, which
+    // no insertion moves, so it is read once and kept while the triangle stays (a chart face's read is `closest_point`).
+    let mut verdict: HashMap<[usize; 3], bool> = HashMap::new();
     loop {
         let tris = kept(cdt);
         let live: HashSet<[usize; 3]> = tris.iter().map(|t| sorted(*t)).collect();
@@ -411,17 +414,27 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             let pos = cache.positions();
             let corners = t.map(|i| xyz(pos[node_of[i]]));
             let g = [0, 1, 2].map(|k| corners.iter().map(|c| c[k]).sum::<f64>() / 3.0);
-            let miss = plane.miss(brep, face, &uv, g)?;
-            // A triangle whose longest 3D edge is under `MESH_MIN_PIECE` sags under the chord anyway; its normal test
-            // is skipped, as a cone's normal depends on u only and the apex fan would be bad at any size (#2776).
-            let longest = (0..3)
-                .map(|k| {
-                    let (a, b) = (corners[k], corners[(k + 1) % 3]);
-                    (0..3).map(|d| (a[d] - b[d]).powi(2)).sum::<f64>().sqrt()
-                })
-                .fold(0.0, f64::max);
-            let tiny_3d = longest < rumi_core::tolerance::MESH_MIN_PIECE.length().value();
-            if miss > chord || (!tiny_3d && normals_differ(brep, face, &uv.map(wrap), angle)) {
+            let chord_or_normal = match verdict.get(t) {
+                Some(&v) => v,
+                None => {
+                    let miss = plane.miss(brep, face, &uv, g)?;
+                    // A triangle whose longest 3D edge is under `MESH_MIN_PIECE` sags under the chord anyway; its
+                    // normal test is skipped, as a cone's normal depends on u only and the apex fan would be bad at any
+                    // size (#2776).
+                    let longest = (0..3)
+                        .map(|k| {
+                            let (a, b) = (corners[k], corners[(k + 1) % 3]);
+                            (0..3).map(|d| (a[d] - b[d]).powi(2)).sum::<f64>().sqrt()
+                        })
+                        .fold(0.0, f64::max);
+                    let tiny_3d = longest < rumi_core::tolerance::MESH_MIN_PIECE.length().value();
+                    let v = miss > chord
+                        || (!tiny_3d && normals_differ(brep, face, &uv.map(wrap), angle));
+                    verdict.insert(*t, v);
+                    v
+                }
+            };
+            if chord_or_normal {
                 bad.push(plane.centroid(cdt, *t, &uv));
                 bad_tris.push((*t, corners));
                 // Sized, the circumcentre goes in first (CR #2449); the centroid stays as its fallback.
@@ -1616,6 +1629,111 @@ mod tests {
             "{err:?}"
         );
     }
+    #[test]
+    fn each_triangle_is_read_against_the_chord_once() {
+        // oracle: property. Row step6-speed: a triangle's chord read is a function of its three corners, which no later
+        // insertion moves, so `refine` reads each triangle once and keeps the answer while the triangle stays; a chart
+        // face's read is `closest_point` (about 1 ms), and re-reading every kept triangle on each pass was most of NIST
+        // ctc_04's time. A stand-in plane (the mm plane z = 0) whose miss is a triangle's area over 20, against a chord
+        // of 1, refines the 20 mm square for several passes; each (uv, centroid) it is asked about is asked once.
+        use std::cell::RefCell;
+        let (brep, f) = cylinder_face();
+        struct Counting(RefCell<HashMap<Vec<u64>, usize>>);
+        impl Plane for Counting {
+            fn corner_uv(&self, cdt: &Cdt, i: usize) -> [f64; 2] {
+                let p = cdt.vertex(FixedVertexHandle::from_index(i)).position();
+                [p.x, p.y]
+            }
+            fn centroid(&self, _: &Cdt, _: [usize; 3], uv: &[[f64; 2]; 3]) -> [f64; 2] {
+                [0, 1].map(|k| (uv[0][k] + uv[1][k] + uv[2][k]) / 3.0)
+            }
+            fn miss(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                uv: &[[f64; 2]; 3],
+                g: [f64; 3],
+            ) -> Result<f64, Error> {
+                let key = uv.iter().flatten().chain(&g).map(|x| x.to_bits()).collect();
+                *self.0.borrow_mut().entry(key).or_default() += 1;
+                let (a, b, c) = (uv[0], uv[1], uv[2]);
+                let area =
+                    ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).abs() / 2.0;
+                Ok(area / 20.0)
+            }
+            fn place(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                _: &[[f64; 2]; 3],
+                c: [f64; 3],
+            ) -> Option<[f64; 2]> {
+                Some([c[0], c[1]])
+            }
+            fn tiny(&self, _: &Cdt, _: [usize; 3], _: f64) -> bool {
+                false
+            }
+            fn lift_new(
+                &mut self,
+                _: &Brep,
+                _: FaceId,
+                cdt: &Cdt,
+                node_of: &mut Vec<usize>,
+                cache: &mut EdgeCache<'_>,
+            ) -> Result<(), Error> {
+                for i in node_of.len()..cdt.num_vertices() {
+                    let [x, y] = self.corner_uv(cdt, i);
+                    node_of.push(cache.add_node(pt(x, y, 0.0)));
+                }
+                Ok(())
+            }
+        }
+        let p = Params {
+            chord: DistTol::new(Length::new(1.0)),
+            angle: rumi_core::tolerance::AngTol::new(1.0).unwrap(),
+            max_points_per_face: 100_000,
+            sizing: None,
+        };
+        let mut cache = EdgeCache::new(&brep, Vec::<VertexId>::new(), &p);
+        let mut cdt = Cdt::new();
+        let mut node_of = Vec::new();
+        let hs: Vec<_> = [[0., 0.], [20., 0.], [20., 20.], [0., 20.]]
+            .iter()
+            .map(|c| {
+                node_of.push(cache.add_node(pt(c[0], c[1], 0.0)));
+                insert_uv(&mut cdt, c[0], c[1]).unwrap()
+            })
+            .collect();
+        for k in 0..4 {
+            cdt.add_constraint(hs[k], hs[(k + 1) % 4]);
+        }
+        let mut plane = Counting(RefCell::new(HashMap::new()));
+        refine(
+            &brep,
+            f,
+            &mut cdt,
+            &mut plane,
+            &mut node_of,
+            4,
+            &mut cache,
+            &p,
+        )
+        .unwrap();
+        assert!(
+            cdt.num_vertices() > 20,
+            "{} vertices: the square was not refined over several passes",
+            cdt.num_vertices()
+        );
+        let reads = plane.0.into_inner();
+        let twice = reads.values().filter(|&&n| n > 1).count();
+        assert_eq!(
+            twice,
+            0,
+            "{twice} of {} triangles read more than once",
+            reads.len()
+        );
+    }
+
     #[test]
     fn bad_by_angle_inserts_the_circumcentre() {
         // oracle: closed form. On the cylinder r 100 the foot of a 3D point (x, y, z) is (100 (x, y) / |(x, y)|, z).
