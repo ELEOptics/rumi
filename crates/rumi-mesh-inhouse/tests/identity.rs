@@ -3,8 +3,8 @@
 //! coordinate bits, every tet, region and boundary triangle, in order); the digest is the one the code before the
 //! speed-up gave.
 //!
-//! oracle: metamorphic the code before and after the speed-up give one mesh: the digests recorded on f2ccd59a (before the speed-up; the same in two processes, so hash order
-//! does not reach the mesh), bit for bit: the same mesh
+//! oracle: metamorphic the code before and after the speed-up give one mesh, bit for bit: the digests recorded on
+//! f2ccd59a, before the speed-up (the same in two processes, so hash order does not reach the mesh)
 
 use rumi_core::units::Length;
 use rumi_mesh::VolumeMesh;
