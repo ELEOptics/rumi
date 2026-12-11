@@ -149,6 +149,8 @@ Lane-5's fetched-tier scoreboard (PR #3151, 2026-12-11 on Isaacs-MacBook-Pro at 
 
 Row tube-refine's 200 mm line (PR #3145, 2026-12-10 on Isaacs-MacBook-Pro at load 15 to 68; `rumi-mesh-score score --tube 200 --cpu-s 18000`, release, head af0e3b90): pass at 2 mm, 68505 nodes, 262338 tets, smallest dihedral 23.6 degrees, max aspect 20.6, 2237 s wall. Before: on 843253c5 refused in the frozen driver after 1547 s (a sliver judged bad in the store's node order and not in its sorted key's); before #3115's `recover` speed-up, not finished in 4.5 h (the Phos lane). The 60 mm tube, which failed the same way, passes at 21.8 degrees.
 
+Lane-5's 200 mm line (PR #3151, 2026-12-11 on Isaacs-MacBook-Pro at load 44 to 76; `rumi-mesh-score score --tube 200 --cpu-s 18000`, release, head a3566cea, after ADR-0075 and ADR-0076 moved the 2 mm and 5 mm tubes): pass at 2 mm, 68528 nodes, 262141 tets, smallest dihedral 25.0 degrees, max aspect 19.3, 934 s wall (512 CPU s). The mesh changed from tube-refine's line (68505 nodes, 262338 tets, 23.6 degrees, 20.6, 2237 s wall). Phos #1228 pins d25bac81, so it is not affected until a later pin bump.
+
 `gh` colours its JSON output under `GH_FORCE_TTY`, and `CLICOLOR_FORCE` overrides `NO_COLOR`, so a `scripts/` row
 that parses `gh` output sets both `CLICOLOR_FORCE=0` and `NO_COLOR=1`, as `scripts/check-immutable.sh`'s label check
 does (plan #422: three review rounds, #450, #451).
