@@ -55,6 +55,11 @@ pub fn tools() -> Vec<Tool> {
             input_schema: tools::schema::<tools::ThermalRequest>(),
         },
         Tool {
+            name: "thermal_transient",
+            description: "Meshes a STEP file and solves transient heat conduction (implicit Euler at a fixed step from a uniform start); returns the thermal run id, whose t/<time>/ directories each hold one output time's field.",
+            input_schema: tools::schema::<tools::ThermalTransientRequest>(),
+        },
+        Tool {
             name: "structural_static",
             description: "Solves linear static thermo-elasticity on a thermal run's mesh and temperatures; returns the structural run id.",
             input_schema: tools::schema::<tools::StructuralRequest>(),
@@ -73,6 +78,7 @@ pub fn call(tool: &str, request: &str, runs_root: &Path) -> Result<ToolOutput, T
         "mesh" => tools::mesh(request, runs_root),
         "inspect" => tools::inspect(request, runs_root),
         "thermal_steady" => tools::thermal_steady(request, runs_root),
+        "thermal_transient" => tools::thermal_transient(request, runs_root),
         "structural_static" => tools::structural_static(request, runs_root),
         "modal" => tools::modal(request, runs_root),
         other => Err(tools::err(

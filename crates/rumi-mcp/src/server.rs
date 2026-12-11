@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 pub enum Discipline {
     /// `rumi-mcp-mesh`: `mesh` and `inspect`.
     Mesh,
-    /// `rumi-mcp-thermal`: `thermal_steady`.
+    /// `rumi-mcp-thermal`: `thermal_steady` and `thermal_transient`.
     Thermal,
     /// `rumi-mcp-structural`: `structural_static` and `modal`.
     Structural,
@@ -34,7 +34,7 @@ impl Discipline {
     fn tool_names(self) -> &'static [&'static str] {
         match self {
             Discipline::Mesh => &["mesh", "inspect"],
-            Discipline::Thermal => &["thermal_steady"],
+            Discipline::Thermal => &["thermal_steady", "thermal_transient"],
             Discipline::Structural => &["structural_static", "modal"],
         }
     }
