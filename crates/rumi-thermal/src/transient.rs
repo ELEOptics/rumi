@@ -19,6 +19,10 @@ use crate::{
 /// The longest time key a run directory takes (spec E5-06 item 3).
 const KEY_MAX_BYTES: usize = 64;
 
+/// The most steps a run takes to its last output time: the range `TRANSIENT_STEP_REL` is justified for
+/// (spec E5-06 item 3). A count, not a tolerance.
+const STEP_CAP: f64 = 1e8;
+
 /// What a transient run takes: the steady run's fixed planes, films, conductivity and source; the uniform
 /// initial temperature, the step and the output times; the density and specific heat of each region.
 #[derive(Debug, Clone, Copy)]
@@ -150,6 +154,11 @@ impl TransientRunInput<'_> {
                 let high = ratio.ceil().max(1.0) * dt;
                 return Err(failed(format!(
                     "output_times_s[{i}] = {t} s is not a multiple of dt_s = {dt} s (nearest: {low} s, {high} s)"
+                )));
+            }
+            if steps > STEP_CAP {
+                return Err(failed(format!(
+                    "output_times_s[{i}] = {t} s needs {steps} steps of dt_s = {dt} s, over the cap of {STEP_CAP}"
                 )));
             }
             let key = key_of(Time::new(t));

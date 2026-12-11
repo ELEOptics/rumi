@@ -192,6 +192,26 @@ fn a_time_off_the_step_grid_is_refused() {
     assert!(!runs.join("times.json").exists());
 }
 
+/// Given dt 1e-9 s and an output time 1e9 s (1e18 steps); when the request is checked and run; then it is
+/// refused before any solve, the message naming the step count and the 1e8 cap (spec E5-06 item 3).
+#[test]
+fn a_run_over_the_step_cap_is_refused() {
+    let (mesh, mesh_run, runs) = bar("transient_a_run_over_the_step_cap");
+    let mut req = Request::new();
+    req.dt = 1e-9;
+    req.times = vec![1e9];
+    for err in [
+        req.check().expect_err("check"),
+        req.run(&mesh, &mesh_run, &runs).expect_err("run"),
+    ] {
+        let text = err.to_string();
+        for needle in ["1000000000000000000", "100000000"] {
+            assert!(text.contains(needle), "{needle} not in {text}");
+        }
+    }
+    assert!(!runs.join("times.json").exists());
+}
+
 /// A change to a good request.
 type Change = Box<dyn Fn(&mut Request)>;
 

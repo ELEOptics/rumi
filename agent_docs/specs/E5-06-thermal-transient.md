@@ -82,7 +82,7 @@ Uniform `t0_k` only. The transient run then keeps `[mesh]` as its one upstream (
 `dt` is finite and > 0. `output_times` is non-empty, finite, strictly ascending and every entry > 0 (time 0 is the
 caller's own `t0_k`; storing it would copy the request). Each output time must be an integer multiple of `dt`:
 `|t/dt - round(t/dt)| <= TRANSIENT_STEP_REL * round(t/dt)`; the run takes `round(t/dt)` steps to it. Otherwise
-the request is `invalid_request`, its detail naming the time and the nearest multiples. A time whose key (item 5)
+the request is `invalid_request`, its detail naming the time and the nearest multiples. A last time over 1e8 steps (`round(t/dt) > 1e8`) is also `invalid_request`, its detail naming the step count and the cap. A time whose key (item 5)
 is longer than 64 bytes is also `invalid_request`: Rust's `{}` text of `1e-300` is 302 characters, over a file
 system's 255-byte name limit, and `t/<key>/` would fail with an io error. 64 bytes holds every time a run can
 reach (a 17-digit mantissa and a point), so the rule bites only on absurd inputs.
