@@ -121,6 +121,15 @@ A solid cone with radius 0 at its placement (the apex at the origin) growing to 
 Committed `apex.step`: SHA-256 `4e63191892a1e4a3e82514d98169fbdaef8646f9b4e6da8abdec20d55572cdb4`.
 `apex.oracle.json` and `apex.mass.json` are `summary.json` and `mass.json` of `step_import` run on it (`agent_docs/oracles/gmsh.md`, "step_import"), the Gmsh venv's `bin` on `PATH`.
 
+`cone/apex_wide.step`, from `fixtures/step/cone/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+python3 apex_wide.py
+```
+
+As `apex.step`, a solid cone with its apex at the origin, but growing to 10 tan(60 degrees) mm (17.32 mm) at z = 10 mm (`addCone(0, 0, 0, 0, 0, 10, 0, 10 * tan(60 degrees))`), so its half-angle is 60 degrees and its outward normals tilt 30 degrees from its axis: a cone's apex inside E4-05 step 4's 45-degree chart limit (row pole-face, `crates/rumi-mesh-surf/tests/cone_apex.rs`). In its own directory because the tests that read every file of `fixtures/step/` count them. The script renames the lone `PRODUCT` to `apex_wide` and pins the `FILE_NAME` timestamp, so a regenerated file is identical byte for byte.
+Committed `cone/apex_wide.step`: SHA-256 `1d38f2165ce7f32f32b594c66549dc5440251fc04412ae79f77b99e82071a1a0`.
+
 `octant.step`, from `fixtures/step/` with the Gmsh venv's `bin` on `PATH`:
 
 ```sh
