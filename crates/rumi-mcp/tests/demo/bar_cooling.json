@@ -1,0 +1,18 @@
+{
+  "mesh": {"step_path": "../../fixtures/step/bar.step", "size_mm": 5.0, "order": "linear"},
+  "fixed": [],
+  "convection": [
+    {"face": "gmsh:1", "h_w_per_m2_k": 10.0, "ambient_k": 300.0},
+    {"face": "gmsh:2", "h_w_per_m2_k": 10.0, "ambient_k": 300.0},
+    {"face": "gmsh:3", "h_w_per_m2_k": 10.0, "ambient_k": 300.0},
+    {"face": "gmsh:4", "h_w_per_m2_k": 10.0, "ambient_k": 300.0},
+    {"face": "gmsh:5", "h_w_per_m2_k": 10.0, "ambient_k": 300.0},
+    {"face": "gmsh:6", "h_w_per_m2_k": 10.0, "ambient_k": 300.0}
+  ],
+  "conductivity_w_per_m_k": {"gmsh:1": 1000000.0},
+  "density_kg_per_m3": {"gmsh:1": 1000.0},
+  "specific_heat_j_per_kg_k": {"gmsh:1": 420.0},
+  "t0_k": 400.0,
+  "dt_s": 1.0,
+  "output_times_s": [25.0, 50.0, 100.0]
+}
