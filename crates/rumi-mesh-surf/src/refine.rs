@@ -512,7 +512,8 @@ pub(crate) fn refine<P: Plane + ?Sized>(
         };
         let mut chord_circum: Vec<Option<[f64; 2]>> = vec![None; bad.len()];
         for (i, a) in &chord_cc {
-            let outside = !in_live_face(cdt, Point2::new(a.at[0], a.at[1]), &live);
+            let near = FixedVertexHandle::from_index(a.t[0]);
+            let outside = !in_live_face_near(cdt, Point2::new(a.at[0], a.at[1]), &live, near);
             let sides = piece_sides(cdt, a.t, &a.corners, node_of);
             match choose_piece(&sides, a.centre, outside) {
                 None => {
@@ -526,7 +527,8 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             }
         }
         for a in &angle_only {
-            let outside = !in_live_face(cdt, Point2::new(a.at[0], a.at[1]), &live);
+            let near = FixedVertexHandle::from_index(a.t[0]);
+            let outside = !in_live_face_near(cdt, Point2::new(a.at[0], a.at[1]), &live, near);
             let sides = piece_sides(cdt, a.t, &a.corners, node_of);
             match choose_piece(&sides, a.centre, outside) {
                 None => circumcentres.push(a.at),
@@ -918,7 +920,22 @@ fn flip_loop(
 /// `live`, the kept triangles as sorted vertex indices. An earlier insertion may have re-cut a triangle, or
 /// the point may fall into an excluded face; either way it is not inserted.
 fn in_live_face(cdt: &Cdt, at: Point2<f64>, live: &HashSet<[usize; 3]>) -> bool {
-    let PositionInTriangulation::OnFace(h) = cdt.locate(at) else {
+    live_at(cdt, cdt.locate(at), live)
+}
+
+/// [`in_live_face`], with spade's walk started at `near`, a vertex close to `at` (a corner of the triangle whose
+/// circumcentre `at` is): the same answer, from fewer steps than spade's last-used vertex in a large face.
+fn in_live_face_near(
+    cdt: &Cdt,
+    at: Point2<f64>,
+    live: &HashSet<[usize; 3]>,
+    near: FixedVertexHandle,
+) -> bool {
+    live_at(cdt, cdt.locate_with_hint(at, near), live)
+}
+
+fn live_at(cdt: &Cdt, position: PositionInTriangulation, live: &HashSet<[usize; 3]>) -> bool {
+    let PositionInTriangulation::OnFace(h) = position else {
         return false;
     };
     live.contains(&sorted(cdt.face(h).vertices().map(|v| v.fix().index())))
@@ -1629,6 +1646,58 @@ mod tests {
             "{err:?}"
         );
     }
+    #[test]
+    fn the_inside_test_seeded_at_any_vertex_agrees_with_the_unseeded_one() {
+        // oracle: property. Row step6-speed: the inside test of a bad triangle's circumcentre walks spade's CDT from a
+        // corner of that triangle (`in_live_face_near`) instead of from spade's last-used vertex; a point's position in
+        // the CDT does not depend on where the walk starts, so the answer is the same. On NIST ctc_04 the unseeded walk
+        // was most of step 6's time on its large cylinder faces. A constrained 10 by 10 square with 60 scattered points
+        // (a fixed linear congruential sequence), queried at 400 points from every vertex.
+        let mut cdt = Cdt::new();
+        let hs: Vec<_> = [[0., 0.], [10., 0.], [10., 10.], [0., 10.]]
+            .iter()
+            .map(|p| cdt.insert(Point2::new(p[0], p[1])).unwrap())
+            .collect();
+        for k in 0..4 {
+            cdt.add_constraint(hs[k], hs[(k + 1) % 4]);
+        }
+        let mut state = 12_345u64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for _ in 0..60 {
+            let (x, y) = (0.5 + 9.0 * next(), 0.5 + 9.0 * next());
+            cdt.insert(Point2::new(x, y)).unwrap();
+        }
+        let tris = kept(&mut cdt);
+        // Every other kept triangle is live, so both answers occur.
+        let live: HashSet<[usize; 3]> = tris.iter().step_by(2).map(|t| sorted(*t)).collect();
+        let (mut inside, mut outside) = (0, 0);
+        for _ in 0..400 {
+            let at = Point2::new(-1.0 + 12.0 * next(), -1.0 + 12.0 * next());
+            let want = in_live_face(&cdt, at, &live);
+            if want {
+                inside += 1;
+            } else {
+                outside += 1;
+            }
+            for v in 0..cdt.num_vertices() {
+                assert_eq!(
+                    in_live_face_near(&cdt, at, &live, FixedVertexHandle::from_index(v)),
+                    want,
+                    "{at:?} seeded at vertex {v}"
+                );
+            }
+        }
+        assert!(
+            inside > 50 && outside > 50,
+            "{inside} inside, {outside} outside"
+        );
+    }
+
     #[test]
     fn each_triangle_is_read_against_the_chord_once() {
         // oracle: property. Row step6-speed: a triangle's chord read is a function of its three corners, which no later
