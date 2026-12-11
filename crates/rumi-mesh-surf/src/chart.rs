@@ -30,6 +30,10 @@ const LIFT_ITERATIONS: usize = 30;
 /// (where the Jacobian is nearly singular) cannot throw the point across the surface.
 const LIFT_STEP: f64 = 0.25;
 
+/// The seeds a lift tries about a pole where Newton's Jacobian is singular (`Lifter::off_pole`): a choice, not a
+/// derived value: 16 values of the angle parameter, 22.5 degrees apart in parameter, and Newton corrects the rest.
+const POLE_RING: usize = 16;
+
 /// One boundary point of a face: its unwrapped uv (for the normal there), its mesh node, and whether it is
 /// the point of the face's singular trim.
 pub(crate) struct Boundary {
@@ -158,7 +162,9 @@ impl<'a> Lifter<'a> {
 
     /// The surface point at the chart point `xy`, seeded at height `z` above the tangent plane: the surface
     /// point nearest the 3D target is the start of Newton's iteration on "the chart point of `S(u, v)` is
-    /// `xy`" (Jacobian `(e_i . S_u, e_i . S_v)`). Returns the unwrapped `uv` and the surface point.
+    /// `xy`" (Jacobian `(e_i . S_u, e_i . S_v)`). Where that Jacobian is singular (a seed on a pole, such as a cone's
+    /// apex) the iteration restarts once from [`Lifter::off_pole`]'s seed. Returns the unwrapped `uv` and the surface
+    /// point.
     ///
     /// # Errors
     /// `Error::Failed` when the lift ends more than `COINCIDENT` from `xy`, or the surface cannot be evaluated.
@@ -168,6 +174,7 @@ impl<'a> Lifter<'a> {
         let mut w = [seed.uv.0.value(), seed.uv.1.value()];
         let tol = COINCIDENT.length().value();
         let mut miss = f64::INFINITY;
+        let mut restarted = false;
         for step in 0..=LIFT_ITERATIONS {
             let q = self.wrap(w);
             let d = surface
@@ -184,7 +191,19 @@ impl<'a> Lifter<'a> {
             let j = [[dot(e1, su), dot(e1, sv)], [dot(e2, su), dot(e2, sv)]];
             let det = j[0][0] * j[1][1] - j[0][1] * j[1][0];
             if det == 0.0 || !det.is_finite() {
-                break;
+                // A pole (a cone's apex, row pole-face): one parameter's chart column vanishes. Restart once from
+                // the ring of seeds about it, else give up.
+                match (!restarted)
+                    .then(|| self.off_pole(frame, xy, w, j))
+                    .flatten()
+                {
+                    Some(seed) => {
+                        restarted = true;
+                        w = seed;
+                        continue;
+                    }
+                    None => break,
+                }
             }
             let dw = [
                 (j[1][1] * r[0] - j[0][1] * r[1]) / det,
@@ -206,6 +225,54 @@ impl<'a> Lifter<'a> {
             .evaluate(q[0], q[1])
             .map_err(|e| self.fail(format!("surface: {e}")))?;
         Ok((w, s))
+    }
+
+    /// A seed off the pole at `w` for the chart point `xy`, where the Jacobian `j` is singular: the parameter
+    /// whose chart column is shorter (`k`, the angle about the pole) moves nothing, so Newton cannot choose it.
+    /// The other (`m`) steps by `|xy|` over its column's length, to first order out to `xy`'s distance from the
+    /// pole, either way; of `POLE_RING` values of `k` over its domain, the seed is the surface point whose chart
+    /// point is nearest `xy`. `None` when both columns vanish or no seed is off the pole.
+    fn off_pole(
+        &self,
+        frame: &Frame,
+        xy: [f64; 2],
+        w: [f64; 2],
+        j: [[f64; 2]; 2],
+    ) -> Option<[f64; 2]> {
+        let surface = self.brep.surface(self.brep.face(self.face).surface);
+        let column = |c: usize| j[0][c].hypot(j[1][c]);
+        let (k, m) = if column(0) <= column(1) {
+            (0, 1)
+        } else {
+            (1, 0)
+        };
+        let reach = column(m);
+        if reach == 0.0 || !reach.is_finite() {
+            return None;
+        }
+        let dm = xy[0].hypot(xy[1]) / reach;
+        let (lo, hi) = (self.lo[k].value(), self.hi[k].value());
+        let mut best: Option<(f64, [f64; 2])> = None;
+        for i in 0..POLE_RING {
+            for sign in [1.0, -1.0] {
+                let mut c = w;
+                c[k] = lo + (hi - lo) * (i as f64 + 0.5) / POLE_RING as f64;
+                c[m] = w[m] + sign * dm;
+                let q = self.wrap(c);
+                if q[m].value() == self.wrap(w)[m].value() {
+                    continue; // clamped back onto the pole
+                }
+                let Ok(s) = surface.evaluate(q[0], q[1]) else {
+                    continue;
+                };
+                let p = frame.project(xyz(s));
+                let off = (p[0] - xy[0]).hypot(p[1] - xy[1]);
+                if best.is_none_or(|(b, _)| off < b) {
+                    best = Some((off, q.map(Param::value)));
+                }
+            }
+        }
+        best.map(|(_, c)| c)
     }
 
     /// The face's outward unit normal at an unwrapped `uv`, `None` at a pole.
@@ -913,6 +980,134 @@ mod tests {
                 "lat {deg}: area {area} vs {exact}, rel {} over bound {bound}",
                 (area - exact).abs() / exact
             );
+        }
+    }
+
+    /// The cone with its apex at the origin, opening up `+Z` at `half_angle` from the axis, up to height `h`: one
+    /// face, its apex a singular trim (a pole), its rim a circle, a seam along the `x` axis's generator.
+    fn apex_cone(half_angle: f64, h: f64) -> (Brep, FaceId) {
+        let mut b = BrepBuilder::new(NoChecker);
+        let z = vec3(0., 0., 1.);
+        let axis = Frame {
+            origin: pt(0., 0., 0.),
+            x_axis: vec3(1., 0., 0.),
+            z_axis: z,
+        };
+        let s = b.add_surface(
+            rumi_nurbs::apex_cone_patch(
+                &axis,
+                Param::new(half_angle),
+                (Param::new(0.0), Param::new(TAU)),
+                (Length::new(0.0), Length::new(h)),
+            )
+            .unwrap(),
+        );
+        let rho = h * half_angle.tan();
+        let (apex, rim) = (b.add_vertex(pt(0., 0., 0.)), b.add_vertex(pt(rho, 0., h)));
+        let knots: Vec<Param> = [0., 0., 1., 1.].map(Param::new).to_vec();
+        let uv = |u: f64, v: f64| Point2 {
+            x: Length::new(u),
+            y: Length::new(v),
+        };
+        let mut line = |from: (f64, f64), to: (f64, f64)| {
+            b.add_curve2d(
+                Curve2D::new(
+                    1,
+                    knots.clone(),
+                    vec![uv(from.0, from.1), uv(to.0, to.1)],
+                    None,
+                )
+                .unwrap(),
+            )
+        };
+        let (c_bottom, c_right, c_top, c_left) = (
+            line((0., 0.), (TAU, 0.)),
+            line((TAU, 0.), (TAU, h)),
+            line((TAU, h), (0., h)),
+            line((0., h), (0., 0.)),
+        );
+        let top = Frame {
+            origin: pt(0., 0., h),
+            x_axis: vec3(1., 0., 0.),
+            z_axis: z,
+        };
+        let circle =
+            circle_arc_3d(&top, Length::new(rho), Param::new(0.0), Param::new(TAU)).unwrap();
+        let dom = circle.domain();
+        let c3 = b.add_curve3d(circle);
+        let rim_edge = b.add_edge(c3, dom, [rim, rim]);
+        let generator =
+            rumi_nurbs::Curve3D::new(1, knots.clone(), vec![pt(0., 0., 0.), pt(rho, 0., h)], None)
+                .unwrap();
+        let dom = generator.domain();
+        let c3 = b.add_curve3d(generator);
+        let seam = b.add_edge(c3, dom, [apex, rim]);
+        let unit = (Param::new(0.0), Param::new(1.0));
+        let order = [
+            (
+                None,
+                [apex, apex],
+                false,
+                Some(TrimKind::Singular),
+                c_bottom,
+            ),
+            (Some(seam), [apex, rim], false, None, c_right),
+            (Some(rim_edge), [rim, rim], true, None, c_top),
+            (Some(seam), [rim, apex], true, None, c_left),
+        ];
+        let ids: Vec<_> = order
+            .into_iter()
+            .map(|(edge, vertices, reversed, kind, curve)| {
+                b.add_trim(TrimInput {
+                    edge,
+                    vertices,
+                    reversed,
+                    kind,
+                    curve,
+                    domain: unit,
+                })
+            })
+            .collect();
+        let l = b.add_loop(LoopKind::Outer, ids);
+        let f = b.add_face(s, false, vec![l], None);
+        (b.build().unwrap(), f)
+    }
+
+    #[test]
+    fn a_chart_point_beside_a_cones_apex_lifts_to_the_surface() {
+        // oracle: closed form. On the cone z = rho / tan(50 degrees) about +Z with its apex at the origin, the chart
+        // at the apex with n = -Z (the outward side) takes (x, y) to (x, -y) seen along n, and lifts it to the cone
+        // point above it: rho = |(x, y)|, z = rho / tan(50 degrees). The points are within 0.1 mm of the apex, where
+        // the NIST cones' lifts missed by exactly their distance from it (ctc_02 face 433, ctc_04_rd face 65; row
+        // pole-face); heights on the outward side put `closest_point`'s seed on the apex, where `S_u` is zero and
+        // Newton's Jacobian singular.
+        let ha = 50f64.to_radians();
+        let (brep, f) = apex_cone(ha, 5.0);
+        let frame = super::Frame::new([0., 0., 0.], [0., 0., -1.]);
+        let lifter = Lifter::new(&brep, f).unwrap();
+        let coincident = rumi_core::tolerance::COINCIDENT.length().value();
+        for xy in [
+            [-0.008_470_041_793_682_465, 0.005_832_509_647_093_574_5],
+            [-0.063_040_621_863_653_33, 0.037_937_082_443_505_62],
+            [1e-3, 0.0],
+            [0.0, -2e-5],
+            [0.05, 0.05],
+        ] {
+            for height in [0.0, 0.5, 2.0] {
+                let (_, s) = lifter.lift(&frame, xy, height).unwrap();
+                let p = frame.project(xyz(s));
+                assert!(
+                    (p[0] - xy[0]).hypot(p[1] - xy[1]) <= coincident,
+                    "{xy:?} at {height}: {p:?}"
+                );
+                let rho = xy[0].hypot(xy[1]);
+                assert!(
+                    (s.z.value() - rho / ha.tan()).abs() <= coincident,
+                    "{xy:?} at {height}: z {} vs {}",
+                    s.z.value(),
+                    rho / ha.tan()
+                );
+            }
         }
     }
 
