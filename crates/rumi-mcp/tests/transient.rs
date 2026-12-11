@@ -54,7 +54,6 @@ fn snapshot(dir: &Path) -> BTreeMap<PathBuf, (Vec<u8>, SystemTime)> {
 /// (spec E5-06 check (2): lambda dt = 0.01, 100 steps), `times.json` lists the keys, and the run has no top-level
 /// `nodal.json`.
 #[test]
-#[ignore = "#3131: thermal_transient does not exist yet (the tool item, then the unskip item)"]
 fn thermal_transient_cools_the_bar_as_the_closed_form() {
     let runs = root("thermal_transient_cools_the_bar");
     let req = request();
@@ -97,7 +96,6 @@ fn thermal_transient_cools_the_bar_as_the_closed_form() {
 /// Given a `thermal_transient` run; when the same request runs again; then it is the same run id and every file
 /// of the run directory has the same bytes and mtime (spec E2-04's hit rule).
 #[test]
-#[ignore = "#3131: thermal_transient does not exist yet (the tool item, then the unskip item)"]
 fn a_repeated_thermal_transient_is_a_hit() {
     let runs = root("a_repeated_thermal_transient_is_a_hit");
     let req = request().to_string();
@@ -114,7 +112,6 @@ fn a_repeated_thermal_transient_is_a_hit() {
 /// Given an output time of 1.5 dt; when `thermal_transient` runs; then it is `invalid_request` and the detail names
 /// the time and the nearest multiples of dt (spec E5-06 item 3).
 #[test]
-#[ignore = "#3131: thermal_transient does not exist yet (the tool item, then the unskip item)"]
 fn an_output_time_off_the_step_grid_is_refused() {
     let runs = root("an_output_time_off_the_step_grid");
     let mut req = request();
