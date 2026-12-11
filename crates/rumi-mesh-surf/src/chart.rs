@@ -31,7 +31,7 @@ const LIFT_ITERATIONS: usize = 30;
 const LIFT_STEP: f64 = 0.25;
 
 /// The seeds a lift tries about a pole where Newton's Jacobian is singular (`Lifter::off_pole`): a choice, not a
-/// derived value; 16 puts the nearest within 11.25 degrees of the chart point's direction, where Newton converges.
+/// derived value: 16 values of the angle parameter, 22.5 degrees apart in parameter, and Newton corrects the rest.
 const POLE_RING: usize = 16;
 
 /// One boundary point of a face: its unwrapped uv (for the normal there), its mesh node, and whether it is
@@ -162,7 +162,9 @@ impl<'a> Lifter<'a> {
 
     /// The surface point at the chart point `xy`, seeded at height `z` above the tangent plane: the surface
     /// point nearest the 3D target is the start of Newton's iteration on "the chart point of `S(u, v)` is
-    /// `xy`" (Jacobian `(e_i . S_u, e_i . S_v)`). Returns the unwrapped `uv` and the surface point.
+    /// `xy`" (Jacobian `(e_i . S_u, e_i . S_v)`). Where that Jacobian is singular (a seed on a pole, such as a cone's
+    /// apex) the iteration restarts once from [`Lifter::off_pole`]'s seed. Returns the unwrapped `uv` and the surface
+    /// point.
     ///
     /// # Errors
     /// `Error::Failed` when the lift ends more than `COINCIDENT` from `xy`, or the surface cannot be evaluated.
