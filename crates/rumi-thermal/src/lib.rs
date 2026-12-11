@@ -618,11 +618,11 @@ fn fixed_input(fixed: &[(FacePlane, Temperature)]) -> Result<Vec<u8>, Error> {
     })
 }
 
-/// The conductivity by region as the run hashes it.
-fn k_input(k: &BTreeMap<String, Conductivity>) -> Result<Vec<u8>, Error> {
-    let map: Map<String, Value> = k
+/// A per-region property (conductivity, density, specific heat) as the run hashes it.
+fn region_input<T: Copy>(m: &BTreeMap<String, T>, value: fn(T) -> f64) -> Result<Vec<u8>, Error> {
+    let map: Map<String, Value> = m
         .iter()
-        .map(|(r, c)| (r.clone(), json!(c.value())))
+        .map(|(r, &c)| (r.clone(), json!(value(c))))
         .collect();
     serde_json::to_vec(&map).map_err(|e| Error::Failed {
         what: "json",
@@ -831,7 +831,7 @@ fn steady_run_general(
     }
 
     let fixed_bytes = fixed_input(fixed)?;
-    let k_bytes = k_input(k)?;
+    let k_bytes = region_input(k, Conductivity::value)?;
     let q_bytes = q.value().to_string();
     let convection_bytes = convection_input(convection)?;
     let mut inputs: Vec<(&str, &[u8])> = vec![
@@ -2237,5 +2237,22 @@ mod tests {
                 other => panic!("want Error::Failed on convection naming t:x0, got {other:?}"),
             }
         }
+    }
+
+    /// Given two regions' conductivities; when `region_input` writes them; then the bytes are the JSON object
+    /// the old `k_input` wrote, regions in name order, each value serde_json's `f64` form.
+    /// oracle: property the hash input bytes are unchanged by the `region_input` refactor, so no run id
+    /// changes (#3156)
+    #[test]
+    fn region_input_writes_each_region_as_a_json_number() {
+        let k = BTreeMap::from([
+            ("gmsh:2".to_string(), Conductivity::new(0.5)),
+            ("gmsh:1".to_string(), Conductivity::new(167.0)),
+        ]);
+        let bytes = region_input(&k, Conductivity::value).expect("json");
+        assert_eq!(
+            String::from_utf8(bytes).expect("utf8"),
+            r#"{"gmsh:1":167.0,"gmsh:2":0.5}"#
+        );
     }
 }

@@ -9,11 +9,11 @@ use rumi_core::{Conductivity, Density, Error, HeatGeneration, SpecificHeat, Temp
 use rumi_fem::{TransientInput, solve_transient};
 use rumi_jobs::{Run, RunId};
 use rumi_mesh::{ExportDetail, VolumeMesh};
-use serde_json::{Map, Value, json};
+use serde_json::json;
 
 use crate::{
     Convection, FacePlane, MeshSpec, convection_input, convective_faces, fixed_input,
-    fixed_selection, k_input, tag_nodes, write_field,
+    fixed_selection, region_input, tag_nodes, write_field,
 };
 
 /// The longest time key a run directory takes (spec E5-06 item 3).
@@ -214,39 +214,19 @@ pub fn run_transient_on_mesh(
     let tag_nodes = tag_nodes(mesh);
 
     let keys: Vec<String> = input.times.iter().map(|&t| key_of(t)).collect();
-    let by_region = |what: &str, map: Map<String, Value>| -> Result<Vec<u8>, Error> {
-        serde_json::to_vec(&map).map_err(|e| Error::Failed {
-            what: "json",
-            detail: format!("{what}: {e}"),
-        })
-    };
     let json_error = |e: serde_json::Error| Error::Failed {
         what: "json",
         detail: e.to_string(),
     };
     let fixed_bytes = fixed_input(input.fixed)?;
-    let k_bytes = k_input(input.k)?;
+    let k_bytes = region_input(input.k, Conductivity::value)?;
     let q_bytes = input.q.value().to_string();
     let convection_bytes = convection_input(input.convection)?;
     let t0_bytes = input.t0.value().to_string();
     let dt_bytes = key_of(input.dt);
     let times_bytes = serde_json::to_vec(&keys).map_err(json_error)?;
-    let rho_bytes = by_region(
-        "density",
-        input
-            .rho
-            .iter()
-            .map(|(r, v)| (r.clone(), json!(v.value())))
-            .collect(),
-    )?;
-    let cp_bytes = by_region(
-        "specific heat",
-        input
-            .cp
-            .iter()
-            .map(|(r, v)| (r.clone(), json!(v.value())))
-            .collect(),
-    )?;
+    let rho_bytes = region_input(input.rho, Density::value)?;
+    let cp_bytes = region_input(input.cp, SpecificHeat::value)?;
     let mut inputs: Vec<(&str, &[u8])> = vec![
         ("fixed", &fixed_bytes),
         ("k", &k_bytes),
