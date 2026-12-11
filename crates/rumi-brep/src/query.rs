@@ -186,6 +186,68 @@ pub struct ClosestPoint {
     pub on_edge: Option<(EdgeId, Param)>,
 }
 
+/// What [`closest_point`] reads of a face whatever the query point: its loop polygons, and its knot-grid
+/// samples (16 per span), each with its surface point and whether it is inside the loops.
+#[derive(Clone)]
+pub(crate) struct Sweep {
+    region: Region,
+    samples: Vec<([f64; 2], [f64; 3], bool)>,
+}
+
+impl Sweep {
+    fn new(brep: &Brep, f: &Face) -> Result<Self, Error> {
+        let surface = brep.surface(f.surface);
+        let region = Region::new(brep, f, "brep closest_point")?;
+        let ((u0, u1), (v0, v1)) = surface.domains();
+        let (su, sv) = surface.spans();
+        let mut samples = Vec::new();
+        for &u in &grid(&su, u0, u1) {
+            for &v in &grid(&sv, v0, v1) {
+                let q = surface
+                    .evaluate(Param::new(u), Param::new(v))
+                    .map(xyz)
+                    .map_err(|e| Error::Failed {
+                        what: "brep closest_point",
+                        detail: format!("surface: {e}"),
+                    })?;
+                samples.push(([u, v], q, region.contains([u, v])));
+            }
+        }
+        #[cfg(test)]
+        SWEEPS_BUILT.with(|n| n.set(n.get() + 1));
+        Ok(Self { region, samples })
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The sweeps this thread has built, for the tests that the `Brep` keeps them.
+    static SWEEPS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A `Brep`'s [`Sweep`] per face, each built at the face's first [`closest_point`] and kept: a `Brep` is not
+/// changed after `build()` except by `move_vertex` and `set_face_tags`, which clear it. A sweep that fails to
+/// build is not kept, so each query fails as it did.
+#[derive(Clone, Default)]
+pub(crate) struct Sweeps(std::sync::OnceLock<Box<[std::sync::OnceLock<Sweep>]>>);
+
+impl Sweeps {
+    fn of(brep: &Brep, face: FaceId) -> Result<&Sweep, Error> {
+        let all = brep.sweeps.0.get_or_init(|| {
+            brep.faces
+                .iter()
+                .map(|_| std::sync::OnceLock::new())
+                .collect()
+        });
+        let slot = &all[face.index()];
+        if let Some(s) = slot.get() {
+            return Ok(s);
+        }
+        let s = Sweep::new(brep, brep.face(face))?;
+        Ok(slot.get_or_init(|| s))
+    }
+}
+
 /// The nearest point of the trimmed face to `point` (spec E3-05, "closest_point").
 ///
 /// Interior candidate: the knot-grid sample (16 per span) nearest the point among those inside the loops,
@@ -204,7 +266,8 @@ pub fn closest_point(brep: &Brep, face: FaceId, point: Point3) -> Result<Closest
     };
     let f = brep.face(face);
     let surface = brep.surface(f.surface);
-    let region = Region::new(brep, f, "brep closest_point")?;
+    let sweep = Sweeps::of(brep, face)?;
+    let region = &sweep.region;
     let target = xyz(point);
     let dist = |q: [f64; 3]| dist3(q, target);
     let pt = |q: [f64; 3]| Point3 {
@@ -227,7 +290,6 @@ pub fn closest_point(brep: &Brep, face: FaceId, point: Point3) -> Result<Closest
 
     // Interior candidate.
     let ((u0, u1), (v0, v1)) = surface.domains();
-    let (su, sv) = surface.spans();
     let at = |u: f64, v: f64| {
         surface
             .evaluate(Param::new(u), Param::new(v))
@@ -235,12 +297,10 @@ pub fn closest_point(brep: &Brep, face: FaceId, point: Point3) -> Result<Closest
             .map_err(|e| fail(format!("surface: {e}")))
     };
     let mut start: Option<([f64; 2], f64)> = None;
-    for &u in &grid(&su, u0, u1) {
-        for &v in &grid(&sv, v0, v1) {
-            let d = dist(at(u, v)?);
-            if start.is_none_or(|s| d < s.1) && region.contains([u, v]) {
-                start = Some(([u, v], d));
-            }
+    for &(uv, q, inside) in &sweep.samples {
+        let d = dist(q);
+        if start.is_none_or(|s| d < s.1) && inside {
+            start = Some((uv, d));
         }
     }
     if let Some((s, d)) = start {
@@ -606,6 +666,7 @@ fn edge_points(brep: &Brep, id: EdgeId, acc: &mut Acc) -> Result<(), Error> {
 }
 
 /// One loop's pcurve polygon and its uv box.
+#[derive(Clone)]
 struct Polygon {
     points: Vec<[f64; 2]>,
     lo: [f64; 2],
@@ -613,6 +674,7 @@ struct Polygon {
 }
 
 /// A face's loops and the periods of its closed surface directions.
+#[derive(Clone)]
 struct Region {
     polygons: Vec<Polygon>,
     period: [Option<f64>; 2],
@@ -1880,6 +1942,68 @@ mod tests {
                 (k - k.round()).abs() * TAU <= tol && (v - raw.y.value()).abs() <= tol
             });
         assert!(whole_periods, "{c:?}");
+    }
+
+    /// Query points about a cylinder band of radius 10 and height 10 with a hole: inside, outside, on the axis,
+    /// past its ends and beside the hole.
+    fn band_queries() -> Vec<Point3> {
+        let mut q = Vec::new();
+        for i in 0..12 {
+            let a = std::f64::consts::TAU * (i as f64 + 0.25) / 12.0;
+            for (r, z) in [
+                (4.0, 5.0),
+                (10.5, 6.0),
+                (13.0, -2.0),
+                (9.0, 12.0),
+                (0.0, 3.0),
+            ] {
+                q.push(pt3(r * a.cos(), r * a.sin(), z));
+            }
+        }
+        q
+    }
+
+    #[test]
+    fn closest_point_answers_from_a_kept_sweep_as_from_a_fresh_brep() {
+        // oracle: equality with the cold path, row chart-speed. A `Brep` keeps each face's loop polygons and
+        // knot-grid samples between `closest_point` calls; every answer must be bit for bit the one a freshly
+        // built `Brep`, which has none kept, gives for the same point.
+        let warm = cylinder_band(Some((5., 7.)));
+        let f = warm.shells()[0].faces[0];
+        for p in band_queries() {
+            let fresh = cylinder_band(Some((5., 7.)));
+            assert_eq!(
+                closest_point(&warm, f, p).unwrap(),
+                closest_point(&fresh, f, p).unwrap(),
+                "{p:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn closest_point_builds_a_faces_sweep_once_and_again_after_a_change() {
+        // oracle: count, row chart-speed (ctc_04 rd spent about 22% of its chart face's step 6 rebuilding the
+        // face's loop polygons on every `closest_point`). Sixty queries of one face build its sweep once; a clone
+        // keeps it; `set_face_tags` and `move_vertex` clear it, and the next query builds it again.
+        let built = || SWEEPS_BUILT.with(|n| n.get());
+        let mut b = cylinder_band(Some((5., 7.)));
+        let f = b.shells()[0].faces[0];
+        let n0 = built();
+        for p in band_queries() {
+            closest_point(&b, f, p).unwrap();
+        }
+        assert_eq!(built() - n0, 1);
+        let c = b.clone();
+        closest_point(&c, f, pt3(4., 0., 5.)).unwrap();
+        assert_eq!(built() - n0, 1, "a clone keeps the sweep");
+        b.set_face_tags(&[(f, "tagged".to_string())]);
+        closest_point(&b, f, pt3(4., 0., 5.)).unwrap();
+        assert_eq!(built() - n0, 2, "set_face_tags clears it");
+        let v = crate::VertexId(0);
+        let at = b.vertex(v).point;
+        b.move_vertex(v, at);
+        closest_point(&b, f, pt3(4., 0., 5.)).unwrap();
+        assert_eq!(built() - n0, 3, "move_vertex clears it");
     }
 
     #[test]
