@@ -150,7 +150,8 @@ pub const ORACLE_BBOX_REL: RelTol = RelTol(Ratio::new(1e-8));
 /// agree when every coordinate is within this distance. 1e-2 mm. The tessellation box is an inscribed
 /// polyhedron's, so it sits inside the true box: 3.05e-4 mm on the sphere, the largest gap measured between
 /// the two records on an analytic solid (`Mesh.StlAngularDeflection` 0.02 rad, #1702, #1705), and 2.85e-3 mm on
-/// the Cooke's Lens 1 rim. This is 3.5 times the larger and ten times `ORACLE_BBOX`. If a B-spline lens exceeds it, that is a finding, not a reason to widen it.
+/// the Cooke's Lens 1 rim. This is 3.5 times the larger and ten times `ORACLE_BBOX`. If a B-spline lens exceeds it,
+/// that is a finding, not a reason to widen it.
 pub const ORACLE_BBOX_TESS: DistTol = DistTol(Length::new(1e-2));
 
 /// A meshed curved face may sit this far inside its true surface: the sag of a flat facet of edge L on a
@@ -212,7 +213,8 @@ pub const MESH_ANGLE: AngTol = AngTol(0.3);
 pub const MESH_OCCT_REL: RelTol = RelTol(Ratio::new(5e-3));
 
 /// A meshed curved face's area against its closed form, for `radius`, the smallest of the face's and its
-/// boundary's curvature radii (CR #2952, #2957): `|mesh - closed form| <= mesh_area_rel(radius) * closed form`. Dimensionless, a relative bound that grows as the face shrinks.
+/// boundary's curvature radii (CR #2952, #2957): `|mesh - closed form| <= mesh_area_rel(radius) * closed form`.
+/// Dimensionless, a relative bound that grows as the face shrinks.
 /// Derived from the surface mesher's rules, never from a measured deficit. A facet is inscribed, so the
 /// surface normal differs from the facet's by at most the angle `theta` between the normals at two corners, and
 /// the facet's area is at least `cos(theta)` of the surface patch's: the relative deficit is at most
@@ -503,10 +505,11 @@ pub const MODAL_SHIFT: RelTol = RelTol(Ratio::new(1.490_116_119_384_765_6e-8));
 /// its frequency is under a millionth of the mesh's own top frequency.
 pub const MODAL_RIGID: RelTol = RelTol(Ratio::new(1.818_989_403_545_856_5e-12));
 
-/// The modal eigen-solve stops when each wanted mode's residual `‖K φ − λ M φ‖₂ / max(‖K φ‖₂, μ ‖M φ‖₂)`
-/// is at most this (`rumi_fem::solve_modes`, ADR-0066). 1e-6 (dimensionless, relative). An eigenvalue is
-/// then right to about the square of it, 1e-12, and a shape to about it over the relative gap to the
-/// next mode. The floor round-off leaves is the machine epsilon times `tr(K) / tr(M)` over the larger of
+/// The modal eigen-solve stops when each wanted mode's residual
+/// `‖K φ − λ M φ‖₂ / max(‖K φ‖₂, μ ‖M φ‖₂)` is at most this (`rumi_fem::solve_modes`, ADR-0066). 1e-6
+/// (dimensionless, relative). An eigenvalue is then right to about the square of it, 1e-12, and a shape to about it
+/// over the relative gap to the next mode. The floor round-off leaves is the machine epsilon times `tr(K) / tr(M)`
+/// over the larger of
 /// `λ` and `μ`: [`MODAL_SHIFT`] itself, 1.5e-8, times a small count for a rigid-body mode, and less for an
 /// elastic mode within seven decades of the scale, so 1e-6 is more than a decade above the floor and five
 /// decades tighter than the 1e-1 a wrong mode leaves.
