@@ -6,6 +6,7 @@
 - Amended: plan [#2664] ([#2667]): the cut of a face whose loops turn (step 3, step 6, "Why the mesh is closed"), `EdgeCache` holding it, and the wording of "The loop's end" (#2421, #2469); the user approves it on [#2667] (`keep-splits`, the user on [#2796], 2026-12-03) (ADR-0012)
 - Amended: plan [#2351] ([#2353]): `Params.sizing` (every edge cut into equal pieces of at most a maximum length, spade's maximum area, a step-6 3D-angle rule with a boundary-piece split, a chord-gated intrinsic flip pass, a projected chart for a face with a pole), step 4's scaling held beside the CDT on every path; the user approves it on [#2353] (ADR-0012)
 - Amended: plan [#2351] (CR [#2449]): a sized bad triangle (chord or normal) gets its circumcentre; the user accepts it on [#2449], 2026-11-25
+- Amended: CR [#3147] (engines lane-5, [#3151]): step 4's chart limit at 75 degrees, the "past a hemisphere" refusal and the lift's pole restart; the user approves it on 2026-12-11 ("Approve (Recommended)", in the director's session)
 - Source: Chew, "Constrained Delaunay triangulations", Algorithmica 4 (1989); Ruppert, "A Delaunay refinement
   algorithm for quality 2-dimensional mesh generation", J. Algorithms 18 (1995); Shewchuk, "Delaunay refinement
   algorithms for triangular mesh generation", Comput. Geom. 22 (2002); the sag of a chord on a circle of radius R,
@@ -167,16 +168,23 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
    are ordinary vertices. Steps 5 and 6 run on this CDT. A point the chart adds is lifted: a height above the tangent
    plane from the mean of its already-lifted neighbours, the 3D target `o + x e1 + y e2 + z n`, `query::closest_point`
    to that target for the seed, then Newton on the two equations "the chart point of `S(u, v)` is `(x, y)`" (the
-   Jacobian is `(e_i . S_u, e_i . S_v)`), at most 30 iterations; the node is `S(wrap(u, v))`, and a lift that ends more
+   Jacobian is `(e_i . S_u, e_i . S_v)`), at most 30 iterations. Where that Jacobian is singular (a seed on a pole, such
+   as a cone's apex) the iteration restarts once from the best of 16 seeds about the pole, `|(x, y)|` out along the
+   other parameter (CR [#3147]); the node is `S(wrap(u, v))`, and a lift that ends more
    than `COINCIDENT` from `(x, y)` is `Failed`. Chart triangles are counter-clockwise seen along `n`, which is outward,
    so step 7 does not swap for `Face::reversed` on a chart face. The chart is a graph over the tangent plane, which
    holds where the surface normal stays well inside 90 degrees of `n`; the condition is checked, not assumed:
    - a face with more than one singular trim (a whole sphere's two poles) is
      `NotImplemented { what: "rumi_mesh_surf::mesh: sized face with more than one pole" }`;
-   - a face whose normal at any boundary vertex makes 45 degrees or more with `n` (a cap wider than 45 degrees of
-     half-width, a hemisphere) is `NotImplemented { what: "rumi_mesh_surf::mesh: sized pole face wider than its chart" }`.
-     The 45 degrees is a choice: the radial direction is foreshortened by `cos` of the tilt, 0.71 there, and lens 1's
-     caps, the only ones run (#2371), are about 18 degrees (0.95);
+   - a face whose normal at any boundary vertex makes 90 degrees or more with `n` is
+     `NotImplemented { what: "rumi_mesh_surf::mesh: sized pole face past a hemisphere" }`: no plane is a chart for it;
+   - otherwise, a face whose normal at any boundary vertex makes 75 degrees or more with `n` (a cap wider than about 75
+     degrees of half-width; a hemisphere, whose mean normal is short, at once) is
+     `NotImplemented { what: "rumi_mesh_surf::mesh: sized pole face wider than its chart" }`.
+     The 75 degrees is a choice (CR [#3147]; 45 until then): the radial direction is foreshortened by `cos` of the tilt,
+     0.26 there. The widest pole face of the NIST parts the limit decides tilts 62.3 degrees after step 6's splits, and
+     lens 1's caps about 18. The boundary vertices include the seam's, so `n` leans toward the seam and a cap's widest
+     tilt is its half-width plus that lean (about 8 degrees on a 60-degree sphere cap);
    - after step 6, a chart triangle whose lifted 3D normal has a non-positive component along `n` is `Failed`.
    A non-spherical pole (a cone's apex) is not refused: the chart reads normals, not the surface kind, but none has
    run. With `sizing: None` a face with a pole is triangulated in `(u, v)` as before, and this paragraph does not apply.
@@ -461,9 +469,9 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
   circumcentre is skipped (`invert` does not converge, it lands in a face not live, in no kept triangle), where its
   boundary piece is refused as too short, and where the "no lower" stop fires. Grading and a full
   Ruppert split (every encroached piece, whether or not a bad triangle asks) are out of scope.
-- Sized faces with a pole that the chart does not cover: more than one pole on a face, and a cap of 45 degrees or more
-  (a hemisphere, a whole sphere). They are `NotImplemented`; an atlas of charts is a later item. A non-spherical pole
-  and a cap between 18 and 45 degrees are accepted and untested.
+- Sized faces with a pole that the chart does not cover: more than one pole on a face, a cap of 75 degrees or more,
+  and a face past a hemisphere (CR [#3147]). They are `NotImplemented`; an atlas of charts is a later item. A cap
+  between 18 and 75 degrees is accepted; a 60-degree cap and a cone's apex have tests.
 - Edge grading and a size that varies over the solid (one `h` per call); a triangle count or wall-time bar.
 - Curved-edge midpoints, higher-order elements, anisotropic sizing and a size field.
 - A `rumi` CLI or MCP tool and its `rumi-jobs` run (the volume mesher adds them, ADR-0010).
@@ -484,3 +492,5 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 [#2666]: https://github.com/ELEOptics/rumi/issues/2666
 [#2667]: https://github.com/ELEOptics/rumi/issues/2667
 [#2796]: https://github.com/ELEOptics/rumi/issues/2796 [#2796]: https://github.com/ELEOptics/rumi/issues/2796
+[#3147]: https://github.com/ELEOptics/rumi/issues/3147
+[#3151]: https://github.com/ELEOptics/rumi/pull/3151
