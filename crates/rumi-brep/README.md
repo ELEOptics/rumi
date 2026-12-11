@@ -39,7 +39,7 @@ loops, faces, shells and solids in one `Vec` arena per kind, over `rumi-nurbs` c
   interior candidate (`Surface::invert` from the nearest in-loop grid sample) and a boundary candidate (1D Newton on every
   loop edge, `on_edge` set; an edge wins a tie); `face_normal` is `S_u x S_v` unit, negated by `Face.reversed`, `Failed` at a
   pole or apex (parallel tangents, or one tangent much shorter than the other); `edge_tangent` is the unit `C'(t)` in increasing `t` of the edge's curve.
-  The `Brep` keeps each face's loop polygons and knot-grid samples (point, in-loop flag) from its first `closest_point`
+  The `Brep` keeps each face's loop polygons, knot-grid samples (point, in-loop flag) and loop-edge samples from its first `closest_point`
   (`query::Sweeps`, private): every later query of the face reads them, bit for bit as if rebuilt. `build()`,
   `move_vertex` and `set_face_tags` clear them (row chart-speed).
 - `mass::face_area(&Brep, FaceId) -> Result<Area, rumi_core::Error>`: the area of one face, by the face integral of

@@ -192,7 +192,13 @@ pub struct ClosestPoint {
 pub(crate) struct Sweep {
     region: Region,
     samples: Vec<([f64; 2], [f64; 3], bool)>,
+    /// Each loop edge's [`edge_samples`], in loop and trim order; `Err` is the failure's detail, raised where
+    /// the query reaches the edge, as when it sampled the edge itself.
+    edges: Vec<Result<EdgeSamples, String>>,
 }
+
+/// An edge's samples: each parameter with its curve point.
+type EdgeSamples = Vec<(f64, [f64; 3])>;
 
 impl Sweep {
     fn new(brep: &Brep, f: &Face) -> Result<Self, Error> {
@@ -213,9 +219,25 @@ impl Sweep {
                 samples.push(([u, v], q, region.contains([u, v])));
             }
         }
+        let mut edges = Vec::new();
+        for l in &f.loops {
+            for t in &brep.loop_(*l).trims {
+                if let Some(eid) = brep.trim(*t).edge {
+                    let e = brep.edge(eid);
+                    edges.push(edge_samples(
+                        brep.curve3d(e.curve),
+                        (e.domain.0.value(), e.domain.1.value()),
+                    ));
+                }
+            }
+        }
         #[cfg(test)]
         SWEEPS_BUILT.with(|n| n.set(n.get() + 1));
-        Ok(Self { region, samples })
+        Ok(Self {
+            region,
+            samples,
+            edges,
+        })
     }
 }
 
@@ -223,6 +245,8 @@ impl Sweep {
 thread_local! {
     /// The sweeps this thread has built, for the tests that the `Brep` keeps them.
     static SWEEPS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The edges this thread has sampled for `nearest_on_edge`.
+    static EDGES_SAMPLED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A `Brep`'s [`Sweep`] per face, each built at the face's first [`closest_point`] and kept: a `Brep` is not
@@ -327,6 +351,7 @@ pub fn closest_point(brep: &Brep, face: FaceId, point: Point3) -> Result<Closest
     }
 
     // Boundary candidates.
+    let mut sampled = sweep.edges.iter();
     for l in &f.loops {
         for t in &brep.loop_(*l).trims {
             let trim = brep.trim(*t);
@@ -334,7 +359,9 @@ pub fn closest_point(brep: &Brep, face: FaceId, point: Point3) -> Result<Closest
             let e = brep.edge(eid);
             let curve = brep.curve3d(e.curve);
             let (a, z) = (e.domain.0.value(), e.domain.1.value());
-            let t = nearest_on_edge(curve, (a, z), target)?;
+            let edge = sampled.next().expect("a sample run per loop edge");
+            let edge = edge.as_ref().map_err(|detail| fail(detail.clone()))?;
+            let t = nearest_on_sampled_edge(curve, (a, z), edge, target)?;
             let cat = |t: f64| {
                 curve
                     .evaluate(Param::new(t))
@@ -395,7 +422,38 @@ pub fn closest_point(brep: &Brep, face: FaceId, point: Point3) -> Result<Closest
 /// sampled distance, the sample refined by at most `NEWTON_STEPS` Newton steps (the sample itself when Newton
 /// ends farther than it); the nearest result. Several starts because the ends of a closed edge sample alike
 /// and Newton, clamped to the domain, cannot cross the seam from the wrong end.
+#[cfg(test)]
 fn nearest_on_edge(curve: &Curve3D, (a, z): (f64, f64), target: [f64; 3]) -> Result<f64, Error> {
+    let sampled = edge_samples(curve, (a, z)).map_err(|detail| Error::Failed {
+        what: "brep closest_point",
+        detail,
+    })?;
+    nearest_on_sampled_edge(curve, (a, z), &sampled, target)
+}
+
+/// The edge's samples for [`nearest_on_edge`], each parameter with its curve point: the knots of `(a, z)`
+/// subdivided, 16 per span. `Err` is the failure's detail.
+fn edge_samples(curve: &Curve3D, (a, z): (f64, f64)) -> Result<EdgeSamples, String> {
+    #[cfg(test)]
+    EDGES_SAMPLED.with(|n| n.set(n.get() + 1));
+    subdivide(&edge_knots(&curve.spans(), a, z))
+        .into_iter()
+        .map(|t| {
+            curve
+                .evaluate(Param::new(t))
+                .map(|c| (t, xyz(c)))
+                .map_err(|err| format!("edge curve: {err}"))
+        })
+        .collect()
+}
+
+/// [`nearest_on_edge`] from the edge's [`edge_samples`].
+fn nearest_on_sampled_edge(
+    curve: &Curve3D,
+    (a, z): (f64, f64),
+    sampled: &[(f64, [f64; 3])],
+    target: [f64; 3],
+) -> Result<f64, Error> {
     let dist = |c: [f64; 3]| dist3(c, target);
     let cat = |t: f64| {
         curve
@@ -406,10 +464,7 @@ fn nearest_on_edge(curve: &Curve3D, (a, z): (f64, f64), target: [f64; 3]) -> Res
                 detail: format!("edge curve: {err}"),
             })
     };
-    let mut samples = Vec::new();
-    for t in subdivide(&edge_knots(&curve.spans(), a, z)) {
-        samples.push((t, dist(cat(t)?)));
-    }
+    let samples: Vec<(f64, f64)> = sampled.iter().map(|&(t, c)| (t, dist(c))).collect();
     let mut starts: Vec<(f64, f64)> = (0..samples.len())
         .filter(|&i| {
             (i == 0 || samples[i].1 <= samples[i - 1].1)
@@ -1978,6 +2033,27 @@ mod tests {
                 "{p:?}"
             );
         }
+    }
+
+    #[test]
+    fn closest_point_samples_each_edge_of_a_face_once() {
+        // oracle: count, row chart-speed (with the kept sweep, about 90% of ctc_04 rd's `closest_point` time was
+        // the edge curves' evaluations, every edge sampled again on every query). Sixty queries of the band
+        // sample each of its loops' edges once: the band's edges, counted from its loops.
+        let b = cylinder_band(Some((5., 7.)));
+        let f = b.shells()[0].faces[0];
+        let edges = b
+            .face(f)
+            .loops
+            .iter()
+            .flat_map(|l| b.loop_(*l).trims.iter())
+            .filter(|t| b.trim(**t).edge.is_some())
+            .count();
+        let n0 = EDGES_SAMPLED.with(|n| n.get());
+        for p in band_queries() {
+            closest_point(&b, f, p).unwrap();
+        }
+        assert_eq!(EDGES_SAMPLED.with(|n| n.get()) - n0, edges);
     }
 
     #[test]
