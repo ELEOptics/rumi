@@ -474,6 +474,24 @@ pub const CONSTANT_ANGLE_CLOSE: AngTol = AngTol(1e-12);
 /// read as dependent.
 pub const KINEMATIC_RANK: RelTol = RelTol(Ratio::new(1e-9));
 
+/// Transient thermal (spec E5-06, as revised): two ways of computing one implicit-Euler algebra agree
+/// when they differ by at most this fraction of the field. 1e-10 (RelTol, dimensionless). The difference
+/// is round-off, bounded by steps x eps x the condition number of `A = C/dt + K + H`: 100 x 2.2e-16 x
+/// 4e3, about 1e-10 at that condition number; the one-tet system is far below it (2e-11 measured at
+/// k = 1e6, CR 3067), so the bound has margin.
+pub const TRANSIENT_ALGEBRA_REL: RelTol = RelTol(Ratio::new(1e-10));
+
+/// The fields agree after `(rho cp, dt, times)` become `(2 rho cp, 2 dt, 2 times)` when they differ by at
+/// most this fraction (spec E5-06). 1e-10 (RelTol, dimensionless). `C/dt` is the same matrix, so only
+/// round-off differs, the same bound as `TRANSIENT_ALGEBRA_REL`.
+pub const TRANSIENT_SCALE_REL: RelTol = RelTol(Ratio::new(1e-10));
+
+/// An output time is on the step grid when `|t/dt - round(t/dt)| <= this * round(t/dt)` (spec E5-06
+/// item 3). 1e-9 (RelTol, dimensionless). `t/dt` of two f64s differs from an integer by round-off near
+/// 1e-16 relative, and 1e-9 still tells consecutive multiples apart up to 1e8 steps; a looser bound would
+/// accept an off-grid request.
+pub const TRANSIENT_STEP_REL: RelTol = RelTol(Ratio::new(1e-9));
+
 /// How far a material's tensor inputs may be from what they must be exactly and still be accepted
 /// (`rumi_fem::GeneralMaterial::check`, `ConductivityTensor::check`; ADR-0065). 1e-9 (dimensionless,
 /// relative). A stiffness, an expansion or a conductivity matrix is symmetric when each pair of mirrored
