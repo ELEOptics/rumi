@@ -166,7 +166,8 @@ impl Outcome {
 }
 
 /// The kind of a `rumi` error: `not-implemented/<what>`, or `<what>` of a failure, followed by `/<word>` when its
-/// detail starts with a word and a colon (`mesh-surf/face`, `mesh-surf/gap`): the error variant, never its numbers.
+/// detail starts with a word and a colon: the error variant, never its numbers. `rumi-mesh-surf`'s `what` holds a
+/// space (`mesh-surf face`, `mesh-surf gap`, as `fixtures/step/nist/inhouse.baseline.json` records them).
 pub fn kind_of(e: &Error) -> String {
     match e {
         Error::NotImplemented { what } => format!("not-implemented/{what}"),

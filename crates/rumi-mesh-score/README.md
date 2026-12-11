@@ -15,7 +15,7 @@ no more, a panic is an outcome, and the outcome does not depend on the machine's
 - `Options { per_diagonal, cpu, jobs, reference, size }` (`size`: a fixed mesh size in place of `per_diagonal`); `wall()` is the wall cap, ten times the CPU budget and a minute.
 - `Outcome`, best first (R11's order): `Pass` (every `rumi-validate` check and R6's 15 degree bar),
   `UnderBar`, `Checks(names)`, `Refused(kind)`, `OverBudget`, `Crashed(how)`. `kind()` writes it
-  (`refused:mesh-surf/face`), `parse` reads it back. `kind_of(&Error)` is a refusal's kind: the error's `what`,
+  (`refused:mesh-surf face`: `rumi-mesh-surf`'s `what` holds a space), `parse` reads it back. `kind_of(&Error)` is a refusal's kind: the error's `what`,
   then the first word of its detail when that word ends in a colon; never its numbers.
 - `Entry`: one model's outcome, size, time, `Quality` (nodes, tets, min dihedral, max aspect = 1 / the smallest
   normalised radius ratio) and, with `reference`, Gmsh's mesh at the same size (`Reference`).
@@ -47,4 +47,5 @@ committed tier (`fixtures/step/nist/`) against `fixtures/step/nist/inhouse.basel
 in the gate: a few minutes, most of it the models that run out of their CPU budget. `tests/regression.rs` seeds
 regressions; `tests/budget.rs` checks the CPU limit; `tests/dump.rs` round-trips the committed dumps;
 `tests/repro.rs` checks each repro of `fixtures/repro/` (`<name>.repro.json`): its dump alone fails with the recorded
-kind and words in a child, it is its shrunk STEP file's surface byte for byte, and that file is smaller than its source.
+kind and words in a child, and its shrunk STEP file is smaller than its source (that the dump is that file's surface
+is its provenance in `fixtures/README.md`, not a gate check).

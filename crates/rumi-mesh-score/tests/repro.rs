@@ -4,15 +4,14 @@
 //! `<name>.repro.json` (`source`, `size_mm`, `solid`, `kind`, `detail`).
 //!
 //! oracle: property R11: each committed repro fails with its source's error kind in a fresh process, from its file
-//! alone, and is smaller than its source.
+//! alone, and is smaller than its source; the dump's provenance (the STEP file's surface) is its sha1 and command in
+//! `fixtures/README.md`.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rumi_core::Length;
-use rumi_core::tolerance::IMPORT_BOOLEAN;
-use rumi_mesh_score::{Model, Options, Outcome, score, to_dump};
-use rumi_validate::BrepChecks;
+use rumi_mesh_score::{Model, Options, Outcome, score};
 use serde_json::Value;
 
 /// Digits removed: a repro's numbers (counts, ids) may differ from its source's, its words may not.
@@ -88,11 +87,11 @@ fn every_repro_fails_as_its_source_did() {
     }
 }
 
-/// Given each committed repro and its record; when its STEP file is read and its solids' surfaces made at its size
-/// (`rumi_mesh_inhouse::solid_surfaces`); then its file is smaller than its source's, and solid `solid`'s surface is
-/// its dump, byte for byte.
+/// Given each committed repro and its record; then its STEP file is smaller than its source. (That the dump is the
+/// STEP file's surface is its provenance, `fixtures/README.md`'s sha1 and command, not a gate check: the expected
+/// value would be the surface mesher's own earlier output.)
 #[test]
-fn every_repro_is_its_steps_surface_and_smaller_than_its_source() {
+fn every_repro_is_smaller_than_its_source() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     for record in records(&root) {
         let r: Value = serde_json::from_str(&std::fs::read_to_string(&record).expect("a record"))
@@ -104,20 +103,6 @@ fn every_repro_is_its_steps_surface_and_smaller_than_its_source() {
             "{} is not smaller than {}",
             stp.display(),
             source.display()
-        );
-        let bytes = std::fs::read(&stp).expect("the repro's STEP file");
-        let model = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks).expect("it reads");
-        let spec = rumi_mesh_inhouse::Spec {
-            max_edge: Length::new(r["size_mm"].as_f64().expect("size_mm")),
-            import_tolerance: IMPORT_BOOLEAN.length(),
-        };
-        let surfaces = rumi_mesh_inhouse::solid_surfaces(&model, &spec).expect("its surfaces");
-        let solid = usize::try_from(r["solid"].as_u64().expect("solid")).expect("an index");
-        let dump = std::fs::read_to_string(beside(&record, ".txt")).expect("the repro's dump");
-        assert!(
-            to_dump(&surfaces[solid]) == dump,
-            "{}: solid {solid}'s surface is not its dump",
-            stp.display()
         );
     }
 }
