@@ -53,7 +53,7 @@ the same JSON. The tools wrap the typed core functions (`mesh_step_spec`, `run_s
 - Paths in a request (`step_path`) are read relative to the process's working directory.
 - The runs root is a directory: `--runs <dir>` for `rumi` and for each server (default `runs`), created if
   missing. Not a request field, so one request file gives one run id wherever it is run.
-- `python3` with `gmsh` `GMSH_VERSION` on `PATH` for `mesh` and `thermal_steady` (it meshes) with `mesher: gmsh`, and nothing else; `mesher: inhouse` needs no Gmsh.
+- `python3` with `gmsh` `GMSH_VERSION` on `PATH` for `mesh`, `thermal_steady` and `thermal_transient` (they mesh) with `mesher: gmsh`, and nothing else; `mesher: inhouse` needs no Gmsh.
 
 ### Tools
 Disciplines (each synchronous: it returns when the run is written):
