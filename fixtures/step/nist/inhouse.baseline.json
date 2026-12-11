@@ -9,6 +9,6 @@
     "nist_ftc_07_asme1_rd": "refused:mesh-surf face",
     "nist_ftc_09_asme1_rd": "over-budget",
     "nist_ftc_10_asme1_rb": "over-budget",
-    "nist_ftc_11_asme1_rb": "refused:mesh-surf face"
+    "nist_ftc_11_asme1_rb": "over-budget"
   }
 }

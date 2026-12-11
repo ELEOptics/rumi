@@ -69,7 +69,7 @@ fn tube(length: f64) -> VolumeMesh {
 fn thin_tubes_mesh_as_before_the_speed_up() {
     for (length, nodes, tets, want) in [
         (2.0, 652, 2064, 0x9362_1088_75b3_0eec),
-        (5.0, 1771, 6457, 0xa0fe_9d4f_6992_6a8b),
+        (5.0, 1756, 6327, 0xfb72_bd6f_bd4e_89f2),
     ] {
         let mesh = tube(length);
         let got = digest(&mesh);

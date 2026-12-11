@@ -6,6 +6,7 @@
 - Amended: plan [#2664] ([#2667]): the cut of a face whose loops turn (step 3, step 6, "Why the mesh is closed"), `EdgeCache` holding it, and the wording of "The loop's end" (#2421, #2469); the user approves it on [#2667] (`keep-splits`, the user on [#2796], 2026-12-03) (ADR-0012)
 - Amended: plan [#2351] ([#2353]): `Params.sizing` (every edge cut into equal pieces of at most a maximum length, spade's maximum area, a step-6 3D-angle rule with a boundary-piece split, a chord-gated intrinsic flip pass, a projected chart for a face with a pole), step 4's scaling held beside the CDT on every path; the user approves it on [#2353] (ADR-0012)
 - Amended: plan [#2351] (CR [#2449]): a sized bad triangle (chord or normal) gets its circumcentre; the user accepts it on [#2449], 2026-11-25
+- Amended: CR [#3150] (engines lane-5, [#3151]): a face that asks collects its asks across its passes, and `SPLIT_ROUND_CAP` at 120; the user approves it on 2026-12-11 ("Both (Recommended)", then "Both halves + ADR (Recommended)", ADR-0076)
 - Amended: CR [#3147] (engines lane-5, [#3151]): step 4's chart limit at 75 degrees, the "past a hemisphere" refusal and the lift's pole restart; the user approves it on 2026-12-11 ("Approve (Recommended)", in the director's session)
 - Source: Chew, "Constrained Delaunay triangulations", Algorithmica 4 (1989); Ruppert, "A Delaunay refinement
   algorithm for quality 2-dimensional mesh generation", J. Algorithms 18 (1995); Shewchuk, "Delaunay refinement
@@ -276,9 +277,13 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      midpoint on the edge's curve (read off a polyline of 200 chords between its two parameters); the new parameter, point
      and node join the edge's list (step 2) and so the node is shared by both faces of a mated edge, in opposite directions
      as before, or is in the one face of a seam edge (ADR-0050); the faces of the edge are triangulated again from scratch, and so is any face of any other piece asked for in the same
-     round. Rounds: all faces run steps 4 to 6 on the node lists as they stand; a face that asked is abandoned for the
-     round (its triangles discarded, no circumcentre of it inserted) and the asks of the round, read against each face's
-     CDT as it stood when it asked, are applied together after the last face; a piece asked by several faces or triangles
+     round. Rounds: all faces run steps 4 to 6 on the node lists as they stand. A face that asks keeps running steps 5
+     and 6: it inserts the points of the triangles that do not ask, skips the ones that do (a chord-bad one that asks
+     gets no centroid), and stops when a pass inserts nothing, or by the angle rule's "no lower" end counted on the
+     triangles under the floor that do not ask; then it gives all its asks to the round and is abandoned for it (its
+     triangles discarded) (CR [#3150]: before, a face was abandoned at its first asking pass, so each round settled only
+     that pass's asks and the tail was serial). The asks of the round, read against each face's CDT as it stood when it
+     asked, are applied together after the last face; a piece asked by several faces or triangles
      is split once. The faces of the split pieces' edges, and the faces that asked, run again; the rounds end when no
      face asks. The new node is an ordinary boundary node: a later round can split either half.
      - **Smallest piece.** A piece whose chord (the distance between its end nodes) is under `MESH_MIN_PIECE` is not split:
@@ -290,10 +295,12 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
        mm) cannot put two nodes within `COINCIDENT` of each other (`Check::SURFACE`). #2377 measured it with no piece
        refused on any of the four inputs (hex, barrel, lens 1, Cooke Lens 1); it is a guard, not a tuned value.
      - **Termination.** Each round's splits add nodes to a finite set of edges, and a piece under `MESH_MIN_PIECE` is
-       refused, so the rounds are finite; the cap is `SPLIT_ROUND_CAP` = 60 rounds (a count, in `rumi-mesh-surf` like
-       `DEFAULT_FACE_BUDGET`; #2377's worst was 31 rounds and 250 splits, barrel at 30 degrees, none under 20). When the
-       60th round still has asks, the call is
-       `Failed { what: "mesh-surf face", detail: "face <i> still asks to split a boundary piece after the round cap of 60" }`,
+       refused, so the rounds are finite; the cap is `SPLIT_ROUND_CAP` = 120 rounds (a count, in `rumi-mesh-surf` like
+       `DEFAULT_FACE_BUDGET`; CR [#3150], 60 until then). With asks collected across a face's passes the worst measured is
+       19 rounds (NIST stc_08 at a twentieth of its diagonal, with ftc_08 ap242-e2 and rc at 18; 2026-12-11); without
+       that the same parts needed 100 to 107, and #2377's worst was 31. 120 is over six times the worst and past the old
+       serial tail. When the 120th round still has asks, the call is
+       `Failed { what: "mesh-surf face", detail: "face <i> still asks to split a boundary piece after the round cap of 120" }`,
        naming a face that asked and the cap, like the flip pass's 200th pass: no fallback to an unsplit mesh, and no
        partial mesh. The cap is a kill signal, not an expected stop: #2377 reached it on no input. A face's insertion
        budget (e) is per triangulation and is spent again on each retriangulation; a face over it is `Failed` as before,

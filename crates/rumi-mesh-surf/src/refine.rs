@@ -322,10 +322,8 @@ pub(crate) fn run<P: Plane + ?Sized>(
         size(brep, face, cdt, plane, node_of, boundary, cache, params)?;
         loop {
             refine(brep, face, cdt, plane, node_of, boundary, cache, params)?;
-            // A face that asked for a boundary piece to be split is abandoned for the round (spec E4-05, step 6).
-            if cache.has_asks() {
-                return Ok(());
-            }
+            // A face that asked for a boundary piece to be split runs steps 5 and 6 on, collecting its asks, and is
+            // abandoned for the round when they add nothing (spec E4-05, step 6; CR #3150).
             let added = size(brep, face, cdt, plane, node_of, boundary, cache, params)?;
             if added == 0 {
                 return Ok(());
@@ -351,8 +349,10 @@ pub(crate) fn run<P: Plane + ?Sized>(
 ///
 /// A circumcentre outside the face, or inside the diametral sphere of one of its triangle's boundary pieces, asks for
 /// that piece to be split instead ([`choose_piece`], spec E4-05, step 6, "Boundary-piece split"): the piece is recorded
-/// in `cache` ([`EdgeCache::ask`]), nothing is inserted and `refine` returns with the face abandoned for the round; the
-/// caller (`mesh`) splits the asked pieces and triangulates the faces again. A piece under `MESH_MIN_PIECE` is refused
+/// in `cache` ([`EdgeCache::ask`]) and that triangle takes no point. The face keeps refining: the triangles that do not
+/// ask take their points, until a pass inserts nothing (or the angle rule's "no lower" end, counted on the triangles that
+/// do not ask), and `refine` returns with the face's asks held for the round (CR #3150); the caller (`mesh`) splits the
+/// asked pieces and triangulates the faces again. A piece under `MESH_MIN_PIECE` is refused
 /// instead ([`EdgeCache::refuse`]): its triangle is left as it is, except that one bad by chord or normal gets its
 /// centroid. A round where a chord- or normal-bad triangle exists but no node can be inserted asks for the longest
 /// boundary side of each bad triangle instead, and returns the same way.
@@ -398,6 +398,9 @@ pub(crate) fn refine<P: Plane + ?Sized>(
     // Each triangle's chord-or-normal verdict, by its corners as `kept` gives them: a function of those corners, which
     // no insertion moves, so it is read once and kept while the triangle stays (a chart face's read is `closest_point`).
     let mut verdict: HashMap<[usize; 3], bool> = HashMap::new();
+    // Whether the face has asked for a piece in any pass (CR #3150): it keeps refining, and returns when nothing more
+    // can be inserted.
+    let mut face_asked = false;
     loop {
         let tris = kept(cdt);
         let live: HashSet<[usize; 3]> = tris.iter().map(|t| sorted(*t)).collect();
@@ -481,7 +484,7 @@ pub(crate) fn refine<P: Plane + ?Sized>(
         if bad.is_empty() && under == 0 {
             return Ok(());
         }
-        if bad.is_empty() {
+        if bad.is_empty() && !face_asked {
             // Only the angle rule is left: a round that leaves no fewer triangles under the floor ends the loop.
             if under >= last_under {
                 return Ok(());
@@ -511,6 +514,8 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             true
         };
         let mut chord_circum: Vec<Option<[f64; 2]>> = vec![None; bad.len()];
+        // The chord-bad triangles that asked: they take no point this pass (CR #3150).
+        let mut asking = vec![false; bad.len()];
         for (i, a) in &chord_cc {
             let near = FixedVertexHandle::from_index(a.t[0]);
             let at = Point2::new(a.at[0], a.at[1]);
@@ -525,10 +530,12 @@ pub(crate) fn refine<P: Plane + ?Sized>(
                     }
                 }
                 Some(piece) => {
-                    ask_piece(cache, piece, &mut asked);
+                    asking[*i] = ask_piece(cache, piece, &mut asked);
                 }
             }
         }
+        // The triangles bad by angle only that asked: the "no lower" end counts the others.
+        let mut angle_asking = 0usize;
         for a in &angle_only {
             let near = FixedVertexHandle::from_index(a.t[0]);
             let outside = !in_kept_triangle(cdt, Point2::new(a.at[0], a.at[1]), &live, near);
@@ -536,20 +543,32 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             match choose_piece(&sides, a.centre, outside) {
                 None => circumcentres.push(a.at),
                 Some(piece) => {
-                    ask_piece(cache, piece, &mut asked);
+                    if ask_piece(cache, piece, &mut asked) {
+                        angle_asking += 1;
+                    }
                 }
             }
         }
-        if asked {
-            return Ok(());
+        let free = asking.iter().filter(|&&a| !a).count();
+        if face_asked && free == 0 {
+            // A face that has asked, with no chord-bad triangle left but those that ask: the angle rule's "no lower"
+            // end, on the triangles under the floor that do not ask (CR #3150).
+            let under_free = under - angle_asking;
+            if under_free >= last_under {
+                return Ok(());
+            }
+            last_under = under_free;
         }
+        face_asked |= asked;
         let before = cdt.num_vertices();
-        let chord_bad = !bad.is_empty();
-        // A chord-bad triangle gives its circumcentre where it has one, else its centroid.
+        let chord_bad = free > 0;
+        // A chord-bad triangle that did not ask gives its circumcentre where it has one, else its centroid.
         let chord_points = bad
             .iter()
             .zip(&chord_circum)
-            .map(|(centroid, cc)| cc.unwrap_or(*centroid));
+            .zip(&asking)
+            .filter(|(_, a)| !**a)
+            .map(|((centroid, cc), _)| cc.unwrap_or(*centroid));
         for [x, y] in chord_points.chain(circumcentres) {
             if !in_live_face(cdt, Point2::new(x, y), &live) {
                 continue;
@@ -567,6 +586,10 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             }
         }
         if cdt.num_vertices() == before {
+            // A face that asked and can insert nothing more gives its asks to the round (CR #3150).
+            if face_asked {
+                return Ok(());
+            }
             if chord_bad {
                 // No bad triangle can take a node (a sliver of three nearly collinear boundary samples, its centroid
                 // on a constraint edge): ask the longest boundary side of each, and the caller redoes the face
@@ -1874,6 +1897,139 @@ mod tests {
             0,
             "{twice} of {} triangles read more than once",
             reads.len()
+        );
+    }
+
+    #[test]
+    fn a_face_that_asks_keeps_refining_and_asks_for_the_pieces_of_later_passes() {
+        // oracle: property, spec E4-05 step 6, "Boundary-piece split" as CR #3150 amends it. A face that asks keeps
+        // running step 6: it inserts the points of the triangles that do not ask and skips the ones that do, until no
+        // more can be inserted; then it gives all its asks to the round. So the round's asks hold the first pass's and
+        // more (pieces that only a later pass's triangles reach), and points were inserted after the first ask. On a stand-in plane (the mm plane z = 0, exact circumcentres) a 60 by 20 mm
+        // rectangle with the point (11, 10) near its bottom-left (four triangles under a 40-degree floor, whose
+        // circumcentres encroach the pieces) and a skinny fan of interior points on the right (triangles whose
+        // circumcentres are inside the face, in no piece's sphere).
+        let (brep, f) = cylinder_face();
+        let p = Params {
+            chord: DistTol::new(Length::new(10.0)),
+            angle: rumi_core::tolerance::AngTol::new(1.0).unwrap(),
+            max_points_per_face: 100_000,
+            sizing: Some(crate::Sizing {
+                max_edge: Length::new(100.0),
+                min_angle: rumi_core::units::Angle::new(40f64.to_radians()),
+            }),
+        };
+        struct Flat;
+        impl Plane for Flat {
+            fn corner_uv(&self, cdt: &Cdt, i: usize) -> [f64; 2] {
+                let p = cdt.vertex(FixedVertexHandle::from_index(i)).position();
+                [p.x, p.y]
+            }
+            fn centroid(&self, _: &Cdt, _: [usize; 3], uv: &[[f64; 2]; 3]) -> [f64; 2] {
+                [0, 1].map(|k| (uv[0][k] + uv[1][k] + uv[2][k]) / 3.0)
+            }
+            fn miss(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                _: &[[f64; 2]; 3],
+                _: [f64; 3],
+            ) -> Result<f64, Error> {
+                Ok(0.0)
+            }
+            fn place(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                _: &[[f64; 2]; 3],
+                c: [f64; 3],
+            ) -> Option<[f64; 2]> {
+                Some([c[0], c[1]])
+            }
+            fn tiny(&self, _: &Cdt, _: [usize; 3], _: f64) -> bool {
+                false
+            }
+            fn lift_new(
+                &mut self,
+                _: &Brep,
+                _: FaceId,
+                cdt: &Cdt,
+                node_of: &mut Vec<usize>,
+                cache: &mut EdgeCache<'_>,
+            ) -> Result<(), Error> {
+                for i in node_of.len()..cdt.num_vertices() {
+                    let [x, y] = self.corner_uv(cdt, i);
+                    node_of.push(cache.add_node(pt(x, y, 0.0)));
+                }
+                Ok(())
+            }
+        }
+        // The boundary in 10 mm pieces, counter-clockwise, then the interior points.
+        let ring: Vec<[f64; 2]> = (0..6)
+            .map(|k| [10. * k as f64, 0.])
+            .chain((0..2).map(|k| [60., 10. * k as f64]))
+            .chain((0..6).map(|k| [60. - 10. * k as f64, 20.]))
+            .chain((0..2).map(|k| [0., 20. - 10. * k as f64]))
+            .collect();
+        let interior = [[11., 10.], [40., 10.], [44., 10.6], [48., 9.5], [52., 10.4]];
+        let mut cache = EdgeCache::new(&brep, Vec::<VertexId>::new(), &p);
+        let mut cdt = Cdt::new();
+        let mut node_of = Vec::new();
+        let hs: Vec<_> = ring
+            .iter()
+            .chain(&interior)
+            .map(|c| {
+                node_of.push(cache.add_node(pt(c[0], c[1], 0.0)));
+                insert_uv(&mut cdt, c[0], c[1]).unwrap()
+            })
+            .collect();
+        for k in 0..ring.len() {
+            cdt.add_constraint(hs[k], hs[(k + 1) % ring.len()]);
+        }
+        // The pieces the first pass asks for: those of the triangles under the floor in the CDT as given.
+        let floor = 40f64.to_radians();
+        let asks_of = |cdt: &mut Cdt, cache: &EdgeCache<'_>, node_of: &[usize]| {
+            let tris = kept(cdt);
+            let live: HashSet<[usize; 3]> = tris.iter().map(|t| sorted(*t)).collect();
+            let mut asks = std::collections::BTreeSet::new();
+            for t in &tris {
+                let corners = t.map(|i| xyz(cache.positions()[node_of[i]]));
+                let Some((smallest, centre)) = triangle_angle_and_circumcentre(corners) else {
+                    continue;
+                };
+                if smallest >= floor {
+                    continue;
+                }
+                let near = FixedVertexHandle::from_index(t[0]);
+                let outside =
+                    !in_kept_triangle(cdt, Point2::new(centre[0], centre[1]), &live, near);
+                let sides = piece_sides(cdt, *t, &corners, node_of);
+                asks.extend(choose_piece(&sides, centre, outside));
+            }
+            asks
+        };
+        let first = asks_of(&mut cdt, &cache, &node_of);
+        assert!(!first.is_empty(), "the first pass asks for nothing");
+        let start = cdt.num_vertices();
+        refine(
+            &brep,
+            f,
+            &mut cdt,
+            &mut Flat,
+            &mut node_of,
+            ring.len(),
+            &mut cache,
+            &p,
+        )
+        .unwrap();
+        assert!(
+            cdt.num_vertices() > start,
+            "nothing was inserted: the face stopped at its first ask"
+        );
+        let all = cache.take_asks();
+        assert!(
+            all.is_superset(&first) && all.len() > first.len(),
+            "the round's asks {all:?} are not more than the first pass's {first:?}"
         );
     }
 
