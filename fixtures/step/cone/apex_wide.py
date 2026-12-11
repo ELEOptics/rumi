@@ -8,12 +8,11 @@ by rewriting its lone PRODUCT's id and name fields after `gmsh.write`. The FILE_
 regenerates byte for byte. Gmsh writes a `CONICAL_SURFACE` of radius 0 at the placement.
 """
 
+import math
 import os
 import re
 import sys
 import tempfile
-
-import math
 
 import gmsh
 

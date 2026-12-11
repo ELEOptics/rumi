@@ -8,6 +8,7 @@
 use std::f64::consts::PI;
 use std::path::PathBuf;
 
+use rumi_brep::TrimKind;
 use rumi_core::tolerance::{IMPORT_BOOLEAN, MESH_OCCT_REL, mesh_area_rel};
 use rumi_core::units::{Angle, Length};
 use rumi_mesh_surf::{Params, Sizing, mesh};
@@ -46,6 +47,18 @@ fn a_cones_apex_meshes_in_the_sized_chart() {
     assert_eq!(model.solids.len(), 1);
     let b = &model.solids[0].brep;
     let solid = b.solid_ids().next().expect("one solid");
+    // The chart is chosen for a sized face whose ring holds a pole, which a `Singular` trim gives (spec E4-05 step 4):
+    // without one this face would mesh in (u, v) and the test would not be about the chart.
+    let singular = b
+        .solid(solid)
+        .shells
+        .iter()
+        .flat_map(|&sh| b.shell(sh).faces.clone())
+        .flat_map(|f| b.face(f).loops.clone())
+        .flat_map(|l| b.loop_(l).trims.clone())
+        .filter(|&t| b.trim(t).kind == TrimKind::Singular)
+        .count();
+    assert_eq!(singular, 1, "one Singular trim, at the apex");
     let params = Params {
         sizing: Some(Sizing {
             max_edge: Length::new(2.0),
