@@ -495,9 +495,9 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             }
             last_under = under;
         }
-        // The circumcentres to insert, each with a vertex near it for the insertion test's walk; a triangle that asks for
-        // a piece, or whose piece is refused, has none.
-        let mut circumcentres: Vec<([f64; 2], FixedVertexHandle)> = Vec::new();
+        // The circumcentres to insert, each with the kept triangle it was found strictly inside before this pass's
+        // insertions, if any ([`found_in_kept`]); a triangle that asks for a piece, or whose piece is refused, has none.
+        let mut circumcentres: Vec<([f64; 2], Test)> = Vec::new();
         let mut asked = false;
         // A chord-bad triangle's circumcentre is placed, skipped and split as an angle-bad one's; where it is skipped
         // (or its piece is refused) the centroid stays.
@@ -518,7 +518,7 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             *asked = true;
             true
         };
-        let mut chord_circum: Vec<Option<([f64; 2], FixedVertexHandle)>> = vec![None; bad.len()];
+        let mut chord_circum: Vec<Option<([f64; 2], Test)>> = vec![None; bad.len()];
         // The chord-bad triangles that asked: they take no point this pass (CR #3150).
         let mut asking = vec![false; bad.len()];
         for (i, a) in &chord_cc {
@@ -535,8 +535,8 @@ pub(crate) fn refine<P: Plane + ?Sized>(
                 None => {
                     // In a kept triangle but on a side of one (not `OnFace`), it is not inserted (step 6d): the
                     // centroid is, as where it is off the face.
-                    if live_at(cdt, position, &live) {
-                        chord_circum[*i] = Some((a.at, near));
+                    if let Some(t) = found_in_kept(cdt, position, &live) {
+                        chord_circum[*i] = Some((a.at, Test::Found(Some(t))));
                     }
                 }
                 Some(piece) => {
@@ -552,7 +552,9 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             let outside = !kept_at(cdt, position, &live);
             let sides = piece_sides(cdt, a.t, &a.corners, node_of);
             match choose_piece(&sides, a.centre, outside) {
-                None => circumcentres.push((a.at, near_of(cdt, position).unwrap_or(near))),
+                None => {
+                    circumcentres.push((a.at, Test::Found(found_in_kept(cdt, position, &live))))
+                }
                 Some(piece) => {
                     if ask_piece(cache, piece, &mut asked) {
                         angle_asking += 1;
@@ -573,8 +575,8 @@ pub(crate) fn refine<P: Plane + ?Sized>(
         face_asked |= asked;
         let before = cdt.num_vertices();
         let chord_bad = free > 0;
-        // A chord-bad triangle that did not ask gives its circumcentre where it has one, else its centroid (inside the
-        // triangle, so the walk starts at a corner of it).
+        // A chord-bad triangle that did not ask gives its circumcentre where it has one, else its centroid (not found
+        // yet; inside the triangle, so its walk starts at a corner of it).
         let chord_points = bad
             .iter()
             .zip(&bad_tris)
@@ -582,13 +584,18 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             .zip(&asking)
             .filter(|(_, a)| !**a)
             .map(|(((centroid, (t, _)), cc), _)| {
-                cc.unwrap_or((*centroid, FixedVertexHandle::from_index(t[0])))
+                cc.unwrap_or((*centroid, Test::Walk(FixedVertexHandle::from_index(t[0]))))
             });
-        // Each point's walk starts at a vertex near it, not at spade's last-used vertex (row uv-step6-speed): the
-        // answer is the same (`in_live_face_near`), and a point goes in only strictly inside a face, so the insertion
-        // is the same whatever vertex spade's own walk starts from.
-        for ([x, y], near) in chord_points.chain(circumcentres) {
-            if !in_live_face_near(cdt, Point2::new(x, y), &live, near) {
+        // Row uv-step6-speed: a point found before the insertions is in a kept triangle now exactly when the kept
+        // triangle it was found strictly inside is still a face ([`still_a_face`]), with no second walk; a centroid's walk
+        // starts at a vertex near it, not at spade's last-used vertex (the answer is the same, `in_live_face_near`). A
+        // point goes in only strictly inside a face, so the insertion is the same whatever vertex spade's walk starts from.
+        for ([x, y], test) in chord_points.chain(circumcentres) {
+            let in_face = match test {
+                Test::Found(t) => t.is_some_and(|t| still_a_face(cdt, t)),
+                Test::Walk(near) => in_live_face_near(cdt, Point2::new(x, y), &live, near),
+            };
+            if !in_face {
                 continue;
             }
             let expected = cdt.num_vertices();
@@ -1007,6 +1014,41 @@ fn near_of(cdt: &Cdt, position: PositionInTriangulation) -> Option<FixedVertexHa
         PositionInTriangulation::OnVertex(v) => Some(v),
         PositionInTriangulation::NoTriangulation => None,
     }
+}
+
+/// How `refine`'s insertion test reads a point: from the kept triangle (sorted) it was found strictly inside before the
+/// pass's insertions (`None`: in none), or by a walk from this vertex.
+#[derive(Clone, Copy)]
+enum Test {
+    Found(Option<[usize; 3]>),
+    Walk(FixedVertexHandle),
+}
+
+/// The kept triangle (one of `live`, sorted) that `position` is strictly inside, or `None` (on a side or a vertex, off
+/// the face, or in a triangle not kept): [`live_at`]'s answer, with the triangle.
+fn found_in_kept(
+    cdt: &Cdt,
+    position: PositionInTriangulation,
+    live: &HashSet<[usize; 3]>,
+) -> Option<[usize; 3]> {
+    let PositionInTriangulation::OnFace(h) = position else {
+        return None;
+    };
+    let t = sorted(cdt.face(h).vertices().map(|v| v.fix().index()));
+    live.contains(&t).then_some(t)
+}
+
+/// True when the vertices `t` are a face of `cdt`: the face on one side of the edge `t[0]` to `t[1]` has `t[2]` as its
+/// third vertex. Kept triangles do not overlap and a triangle is its region, so a point found strictly inside kept
+/// triangle `t` before some insertions is strictly inside a kept triangle after them exactly when this holds.
+fn still_a_face(cdt: &Cdt, t: [usize; 3]) -> bool {
+    let v = |i: usize| FixedVertexHandle::from_index(i);
+    cdt.get_edge_from_neighbors(v(t[0]), v(t[1]))
+        .is_some_and(|e| {
+            [e, e.rev()]
+                .iter()
+                .any(|d| d.opposite_vertex().is_some_and(|o| o.fix().index() == t[2]))
+        })
 }
 
 /// [`in_kept_triangle`] at a position spade has already located, so a caller that also needs [`live_at`] walks once.
@@ -3203,5 +3245,78 @@ mod tests {
         for start in 1..given.len() {
             assert_eq!(run(start), first, "from vertex {start}");
         }
+    }
+
+    #[test]
+    fn a_point_found_in_a_kept_triangle_is_in_the_face_after_insertions_iff_that_triangle_is_still_a_face()
+     {
+        // oracle: property. Row uv-step6-speed: the kept triangles at a pass's start do not overlap, and a triangle is
+        // its region whatever else changes, so a point found before the pass's insertions is in a kept triangle after
+        // them exactly when it was found strictly inside one (`OnFace`) and that triangle's three vertices are still a
+        // face; a point found anywhere else (on a side, a vertex, off the face, in a triangle not kept) is in none.
+        // `refine` then tests a circumcentre without a second walk (on NIST ctc_04 ap203 the second walk was about a
+        // quarter of the surface stage). A constrained 10 by 10 square with 60 scattered points (a fixed linear
+        // congruential sequence), every other kept triangle taken as kept, 400 points found, then 40 points
+        // inserted, some on sides of triangles; each point's answer is the one the walk gives.
+        let mut cdt = Cdt::new();
+        let hs: Vec<_> = [[0., 0.], [10., 0.], [10., 10.], [0., 10.]]
+            .iter()
+            .map(|p| cdt.insert(Point2::new(p[0], p[1])).unwrap())
+            .collect();
+        for k in 0..4 {
+            cdt.add_constraint(hs[k], hs[(k + 1) % 4]);
+        }
+        let mut state = 54_321u64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for _ in 0..60 {
+            let (x, y) = (0.5 + 9.0 * next(), 0.5 + 9.0 * next());
+            cdt.insert(Point2::new(x, y)).unwrap();
+        }
+        let tris = kept(&mut cdt);
+        let live: HashSet<[usize; 3]> = tris.iter().step_by(2).map(|t| sorted(*t)).collect();
+        // The points: scattered, and the midpoints of some kept triangles' sides (on an edge).
+        let mut points: Vec<Point2<f64>> = (0..400)
+            .map(|_| Point2::new(-1.0 + 12.0 * next(), -1.0 + 12.0 * next()))
+            .collect();
+        for t in tris.iter().take(20) {
+            let [a, b] =
+                [t[0], t[1]].map(|i| cdt.vertex(FixedVertexHandle::from_index(i)).position());
+            points.push(Point2::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0));
+        }
+        let found: Vec<Option<[usize; 3]>> = points
+            .iter()
+            .map(|&at| found_in_kept(&cdt, cdt.locate(at), &live))
+            .collect();
+        // Insertions: scattered points and the midpoints of other kept triangles' sides.
+        for _ in 0..30 {
+            let (x, y) = (0.5 + 9.0 * next(), 0.5 + 9.0 * next());
+            cdt.insert(Point2::new(x, y)).unwrap();
+        }
+        for t in tris.iter().skip(20).take(10) {
+            let [a, b] =
+                [t[1], t[2]].map(|i| cdt.vertex(FixedVertexHandle::from_index(i)).position());
+            cdt.insert(Point2::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0))
+                .unwrap();
+        }
+        let (mut kept_still, mut gone) = (0, 0);
+        for (at, f) in points.iter().zip(&found) {
+            let want = in_live_face(&cdt, *at, &live);
+            let got = f.is_some_and(|t| still_a_face(&cdt, t));
+            assert_eq!(got, want, "{at:?} found in {f:?}");
+            match (f, want) {
+                (Some(_), true) => kept_still += 1,
+                (Some(_), false) => gone += 1,
+                _ => {}
+            }
+        }
+        assert!(
+            kept_still > 20 && gone > 20,
+            "{kept_still} still in their kept triangle, {gone} whose triangle went"
+        );
     }
 }
