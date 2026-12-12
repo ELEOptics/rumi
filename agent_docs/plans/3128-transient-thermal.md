@@ -129,7 +129,7 @@ error against the closed form beside its bound. Proves: O1
 | #3168 | CR #3167 (review M1 round 3): the rustdoc of `TransientRunInput::check`, spec E5-06 item 6 and the guide's rows :44 and :162 name the 1e8-step cap and the one-step rule; a grep finds no other list on the old wording | the named sites plus a repo grep because two rounds found the same omission site by site; considered fixing only the named sites, ruled out since a fourth round would find the next one | `crates/rumi-thermal/src/transient.rs` (doc comments), `agent_docs/specs/E5-06-thermal-transient.md`, `docs/agent-guide.md` | none (docs); rustdoc `-D warnings` | |
 | #3170 | CR #3169 (review M1 round 4): `output_times_s`'s field docs (the `rumi tools` schema at `tools.rs:866`, `TransientRunInput::times`) name the 1e8-step cap and the one-step rule | doc comments only, in the guide's :44 wording, because the schema is what the guide's `invalid_request` fix sends the user to; considered a schema-level `maximum`, ruled out since the cap is on t/dt, not on one number | `crates/rumi-mcp/src/tools.rs`, `crates/rumi-thermal/src/transient.rs` | none (doc comments); `cargo test -p rumi-cli --test contract` | |
 
-### M2: CalculiX's transient step on the same mesh GitHub: `P3128 M2: CalculiX transient reference`
+### M2: CalculiX's transient step on the same mesh ✅ done 2026-12-12 GitHub: `P3128 M2: CalculiX transient reference`
 
 Demo: `cargo test -p rumi-ccx --test cross_check bar_transient -- --nocapture` prints, per dt and time, the largest node
 difference between rumi and CalculiX beside `TRANSIENT_XCHECK_T`; the job directory's `job.inp` shows the spike's cards. Proves: O2
@@ -174,6 +174,7 @@ at dt = 1, 0.5 s is printed as a table beside them. Proves: O3
 
 One bullet per entry (bare lines render as one paragraph).
 
+- 2026-12-12 headless: review M2 round 3, 0 blocking, nothing pulled in; carried CRs #3172, #3174, #3175 and #3181 resolved; backlog #3177 and #3182 left open; no CI checks on the head. O2's oracle is reference CalculiX 2.23 (a machine oracle) and M2 exercised no `proposed` ADR, so no demo stop of its own; the planned course check follows (row: milestone acceptance within the plan)
 - 2026-12-12 headless: review M2 round 2: 1 blocking filed as CR #3181, accepted by the orchestrator (a doc comment, keeps every invariant), fix item #3183; backlog #3182 left open (it changes a Core tolerance reason and an assertion); carried CRs #3172, #3174, #3175 resolved (row: milestone acceptance within the plan)
 - 2026-12-12 headless: review M2 round 1: 2 blocking filed as CR #3174 and CR #3175, accepted by the orchestrator (docs only, keep every invariant), fix items #3179 and #3180 (row: milestone acceptance within the plan)
 - 2026-12-12 headless: backlog #3176 and #3178 into M2 (row: milestone acceptance within the plan); #3177 left in the backlog (not strictly smaller)
