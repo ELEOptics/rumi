@@ -62,13 +62,14 @@ fn key_of(t: Time) -> String {
 impl TransientRunInput<'_> {
     /// Checks everything that needs no mesh (spec E5-06 items 3 and 4): `dt`, `t0`, each density and specific
     /// heat finite and positive; `times` non-empty, finite, strictly ascending, each positive, each a multiple
-    /// of `dt` within `TRANSIENT_STEP_REL` and with a key of at most 64 bytes; `rho` and `cp` naming the
-    /// regions `k` names. The run makes this check itself; a caller makes it first to refuse a request
-    /// before it meshes anything.
+    /// of `dt` within `TRANSIENT_STEP_REL`, no two on one step, the last at most 1e8 steps of `dt`, each with
+    /// a key of at most 64 bytes; `rho` and `cp` naming the regions `k` names. The run makes this check itself;
+    /// a caller makes it first to refuse a request before it meshes anything.
     ///
     /// # Errors
     ///
-    /// `Error::Failed` (`transient`) naming the field and the nearest multiples of `dt` for an off-grid time;
+    /// `Error::Failed` (`transient`) naming the field and the nearest multiples of `dt` for an off-grid
+    /// time, both times for two on one step, and the step count and the cap for a time over 1e8 steps;
     /// `Error::Failed` (`material`) for a missing or an extra region.
     pub fn check(&self) -> Result<(), Error> {
         let positive = |x: f64| x.is_finite() && x > 0.0;

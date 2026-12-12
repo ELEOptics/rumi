@@ -103,7 +103,7 @@ E8-01) and, new:
 - `specific_heat_j_per_kg_k`: object, region name to number > 0, one entry per region.
   Unknown fields are an error (E8-01). A missing or extra region is `unknown_region`; a non-positive or non-finite
   `dt_s`, time, `t0_k`, density or specific heat, an empty or unordered `output_times_s`, or a time that is not a
-  multiple of `dt_s`, or a time whose key is over 64 bytes, is `invalid_request`. The request takes the five steady
+  multiple of `dt_s`, two times on one step, a last time over 1e8 steps, or a time whose key is over 64 bytes, is `invalid_request`. The request takes the five steady
   fields above and the five new ones, and no other: `fixed_faces`, `flux`, `power`, `heat_source`,
   `conductivity_tensors`, `joints` and `export` of a steady run are refused as unknown fields (E8-01). Every other error kind is E8-01's (`stale_run`, `solve_failed`, `unknown_face`).
   The time unit is seconds, suffix `_s`, a new entry in E8-01's suffix list. In public signatures it is

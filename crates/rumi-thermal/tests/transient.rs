@@ -237,9 +237,10 @@ fn a_run_over_the_step_cap_is_refused() {
 /// A change to a good request.
 type Change = Box<dyn Fn(&mut Request)>;
 
-/// One table over every refusal of `TransientRunInput::check` (spec E5-06 items 3 and 4): dt, t0, rho and cp
+/// One table over the refusals of `TransientRunInput::check` (spec E5-06 items 3 and 4): dt, t0, rho and cp
 /// not finite or not positive; times empty, unordered or not positive; a key over 64 bytes; a missing or an
-/// extra region.
+/// extra region. Two times on one step and the 1e8-step cap have their own tests,
+/// `two_times_on_one_step_are_refused` and `a_run_over_the_step_cap_is_refused`.
 #[test]
 fn each_bad_transient_request_is_refused() {
     Request::new().check().expect("the base request is good");
