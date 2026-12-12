@@ -103,7 +103,7 @@ Core changes approved with this plan:
 
 ## Milestones
 
-### M1: `rumi thermal_transient` end to end, on lumped cooling GitHub: `P3128 M1: thermal_transient end to end`
+### M1: `rumi thermal_transient` end to end, on lumped cooling ✅ done 2026-12-11 GitHub: `P3128 M1: thermal_transient end to end`
 
 Demo: from `crates/rumi-mcp`, `cargo run -q -p rumi-cli --bin rumi -- thermal_transient tests/demo/bar_cooling.json --runs "$TMPDIR/as-demo"` prints the run id; `ls "$TMPDIR/as-demo/<id>/t"` shows the three output
 times; opening `t/<key>/result.vtk` of each in ParaView shows the bar cooling uniformly; the test prints each time's largest
@@ -168,6 +168,8 @@ at dt = 1, 0.5 s is printed as a table beside them. Proves: O3
 
 One bullet per entry (bare lines render as one paragraph).
 
+- 2026-12-11 headless: M1 accepted: its acceptance tests (O1) have machine oracles (closed-form lumped cooling and its backward-Euler error rule; spec E2-04) and M1 exercised no `proposed` ADR, so no demo stop (row: milestone acceptance within the plan)
+- 2026-12-11 headless: review M1 round 5, 0 blocking, nothing pulled in; carried CRs #3153, #3154, #3162, #3167 and #3169 resolved, #3148 holds; backlog #3160 and #3165 left open; no CI checks on the head (row: milestone acceptance within the plan)
 - 2026-12-11 headless: review M1 round 4: 1 blocking filed as CR #3169, accepted by the orchestrator (keeps every invariant), fix item #3170; a repo grep finds no other site on the old wording (row: milestone acceptance within the plan)
 - 2026-12-11 headless: review M1 round 3: 1 blocking filed as CR #3167, accepted by the orchestrator (keeps every invariant; the spec revisions are approved with this plan), fix item #3168 with a repo grep for the remaining refusal lists (row: milestone acceptance within the plan)
 - 2026-12-11 headless: review M1 round 2: 1 blocking filed as CR #3162, accepted by the orchestrator (keeps every invariant; the spec revisions are approved with this plan), fix item #3163; backlog #3164 into M1; #3165 left in the backlog because its fix changes an existing assertion (ADR-0011) (row: milestone acceptance within the plan)
