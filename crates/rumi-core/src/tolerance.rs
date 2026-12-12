@@ -499,11 +499,12 @@ pub const TRANSIENT_STEP_REL: RelTol = RelTol(Ratio::new(1e-9));
 pub const TRANSIENT_CCX_TIME_REL: RelTol = RelTol(Ratio::new(1e-7));
 
 /// rumi's transient field and CalculiX's `*HEAT TRANSFER, DIRECT` agree on one mesh when every node differs
-/// by at most this, in K (spec E5-06, O2 of plan #3128). 1 K (TempTol, kelvin), provisional: the spec's stop
-/// threshold, above which rumi's lumped capacity matrix is a CR to the consistent one. Plan #3128's item
-/// #3140 replaces it with 3 times the measured largest difference at dt = 1 s, rounded up to 1, 2 or 5
-/// times a power of ten.
-pub const TRANSIENT_XCHECK_T: TempTol = TempTol(Temperature::new(1.0));
+/// by at most this, in K (spec E5-06, O2 of plan #3128). 5e-2 K (TempTol, kelvin): 3 times the largest
+/// difference measured at dt = 1 s, 1.651e-2 K (at 10 s; 5.169e-3 K at 20 s and 5.237e-3 K at 40 s), on the
+/// bar (Tet4, 5 mm; `bar_transient_matches_calculix`), 4.953e-2 K rounded up to 5 times a power of ten.
+/// At dt = 0.25 s the largest are 1.777e-2, 4.602e-3 and 5.435e-3 K. The gap is the lumped capacity matrix
+/// against CalculiX's consistent one, and peaks early, while the front crosses the mesh.
+pub const TRANSIENT_XCHECK_T: TempTol = TempTol(Temperature::new(5e-2));
 
 /// How far a material's tensor inputs may be from what they must be exactly and still be accepted
 /// (`rumi_fem::GeneralMaterial::check`, `ConductivityTensor::check`; ADR-0065). 1e-9 (dimensionless,

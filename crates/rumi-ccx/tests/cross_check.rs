@@ -379,7 +379,6 @@ fn triplet_agrees_with_calculix() {
 ///
 /// oracle: reference CalculiX 2.23 (ADR-0016), plan #3128 O2.
 #[test]
-#[ignore = "#3140: TRANSIENT_XCHECK_T is provisional at 1 K until the measured gap sets it"]
 fn bar_transient_matches_calculix() {
     let step = fixture("bar.step");
     let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cross_check_bar_transient");
