@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
-use rumi_core::tolerance::{TRANSIENT_ALGEBRA_REL, TRANSIENT_SCALE_REL, TRANSIENT_STEADY_T};
+use rumi_core::tolerance::{TRANSIENT_ALGEBRA_REL, TRANSIENT_BOUND_T, TRANSIENT_SCALE_REL};
 use rumi_core::{
     Conductivity, Density, HeatGeneration, HeatTransferCoeff, Length, Point3, SpecificHeat,
     Temperature, Time,
@@ -295,9 +295,8 @@ fn a_run_factorizes_once() {
 
 /// Given the 10 x 10 x 100 mm bar (5 mm Tet4) at 300 K with z = 0 held at 400 K and the rest insulated; when
 /// it is stepped at dt = 0.01 s; then no node at any stored step leaves [300 K, 400 K] by more than
-/// `TRANSIENT_STEADY_T` (the lumped capacity does not undershoot, spec E5-06 item 2).
+/// `TRANSIENT_BOUND_T`, the excursion measured on this mesh (spec E5-06 item 2).
 #[test]
-#[ignore = "#3141: unskipped by #3142, which measures the bar's K for a positive off-diagonal first"]
 fn lumped_field_stays_between_its_extremes() {
     let (lo, hi) = (300.0, 400.0);
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/bar.step");
@@ -331,7 +330,7 @@ fn lumped_field_stays_between_its_extremes() {
     };
     let steps = [1, 2, 3, 5, 10, 20, 50, 100];
     let out = solve_transient(&mesh, &input, &steps).expect("transient solve");
-    let tol = TRANSIENT_STEADY_T.kelvin().value();
+    let tol = TRANSIENT_BOUND_T.kelvin().value();
     let mut excursion = 0.0_f64;
     for (s, field) in steps.iter().zip(&out.temperature) {
         for t in field {

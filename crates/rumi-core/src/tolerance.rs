@@ -508,11 +508,12 @@ pub const TRANSIENT_XCHECK_T: TempTol = TempTol(Temperature::new(5e-2));
 
 /// The Richardson value `2 T_{dt/2} - T_dt` of the transient bar and the 400-term Carslaw and Jaeger
 /// slab series agree when they differ by at most this, in K (spec E5-06, O3 of plan #3128;
-/// `bar_matches_the_slab_series_after_richardson`). 5e-2 K (TempTol, kelvin), provisional: 3 times the
-/// 0.0154 K Richardson residual spike #3054 measured on CalculiX for the same dt pair, 0.03 percent of the
-/// 100 K step. rumi's lumped matrix has its own spatial error, so the measure item (#3142) sets it to 3
-/// times rumi's measured residual and puts the measurement here.
-pub const TRANSIENT_SLAB_T: TempTol = TempTol(Temperature::new(5e-2));
+/// `bar_matches_the_slab_series_after_richardson`). 1e-2 K (TempTol, kelvin): 3 times rumi's measured
+/// Richardson residual at the insulated end at 40 s, 3.22e-3 K (dt = 1 and 0.5 s, the lumped matrix on the
+/// bar, Tet4 at 5 mm; Richardson 353.65372 K, series 353.65694 K), 9.66e-3 K rounded up to 1 times a power
+/// of ten. CalculiX's residual on the same pair was 0.0154 K (spike #3054): the lumped matrix's spatial
+/// error is smaller here than CalculiX's consistent one.
+pub const TRANSIENT_SLAB_T: TempTol = TempTol(Temperature::new(1e-2));
 
 /// The open interval the ratio `(T_dt - T_dt/2) / (T_dt/2 - T_dt/4)` of successive differences must lie in
 /// for a first-order scheme (spec E5-06, O3; `error_is_first_order_in_dt`). (1.7, 2.3), dimensionless:
@@ -525,13 +526,20 @@ pub const TRANSIENT_ORDER_RATIO: (Ratio, Ratio) = (Ratio::new(1.7), Ratio::new(2
 /// print resolution of `nodal.json` and `job.dat`; the spike's differences were 5600 times it.
 pub const TRANSIENT_ORDER_SIGNAL_T: TempTol = TempTol(Temperature::new(1e-2));
 
-/// The transient field after 30 slowest time constants equals `thermal_steady`'s, and a lumped field stays
-/// inside its extremes, when each node differs or leaves the range by at most this, in K (spec E5-06, O3;
-/// `long_time_limit_equals_thermal_steady`, `lumped_field_stays_between_its_extremes`). 1e-9 K (TempTol,
+/// The transient field after 30 slowest time constants equals `thermal_steady`'s when each node differs by
+/// at most this, in K (spec E5-06, O3; `long_time_limit_equals_thermal_steady`). 1e-9 K (TempTol,
 /// kelvin): backward Euler decays as `(1 + dt/tau)^-N`, at dt = tau/10 and 30 tau `1.1^-300` is 4e-13 of
 /// the 100 K step, 4e-11 K; two Cholesky solves of one K differ by round-off near 1e-12 of the step,
 /// 1e-10 K, one decade under the bound.
 pub const TRANSIENT_STEADY_T: TempTol = TempTol(Temperature::new(1e-9));
+
+/// A lumped transient field leaves `[T0, T1]` by at most this, in K (spec E5-06 item 2, O3;
+/// `lumped_field_stays_between_its_extremes`). 3e-2 K (TempTol, kelvin): the measured excursion, 2.844e-2 K
+/// at step 2 of dt = 0.01 s on the bar (Tet4, 5 mm; z = 0 held at 400 K, 300 K initial, insulated; 1.907e-2 K
+/// at step 1), rounded up to one digit. A nonzero excursion means the bar's K has a positive off-diagonal
+/// (no M-matrix), the case spec E5-06 item 2 replaces the 1e-9 K bound for; it is 0.03 percent of the
+/// 100 K step, under the rule's 0.1 K limit.
+pub const TRANSIENT_BOUND_T: TempTol = TempTol(Temperature::new(3e-2));
 
 /// How far a material's tensor inputs may be from what they must be exactly and still be accepted
 /// (`rumi_fem::GeneralMaterial::check`, `ConductivityTensor::check`; ADR-0065). 1e-9 (dimensionless,

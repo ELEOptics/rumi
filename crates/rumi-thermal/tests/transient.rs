@@ -454,7 +454,6 @@ fn end_series(
 /// Given the bar with z = 0 stepped by 100 K; when it runs at dt = 1 s and 0.5 s; then the Richardson value
 /// `2 T_{dt/2} - T_dt` at the insulated end at 40 s is within `TRANSIENT_SLAB_T` of the 400-term series.
 #[test]
-#[ignore = "#3141: unskipped by #3142, which measures the residual and sets TRANSIENT_SLAB_T"]
 fn bar_matches_the_slab_series_after_richardson() {
     let bar = bar("transient_slab_series");
     let times = [10.0, 20.0, 30.0, 40.0];
@@ -486,7 +485,6 @@ fn bar_matches_the_slab_series_after_richardson() {
 /// successive differences is inside `TRANSIENT_ORDER_RATIO` (first order in dt) and each difference is at
 /// least 100 times the 1e-4 K print resolution.
 #[test]
-#[ignore = "#3141: unskipped by #3142, which measures the ratio"]
 fn error_is_first_order_in_dt() {
     let bar = bar("transient_first_order");
     let t: Vec<f64> = [4.0, 2.0, 1.0]
@@ -517,7 +515,6 @@ fn error_is_first_order_in_dt() {
 /// Given the bar with z = 0 fixed, a film on one face and a source; when it runs 30 slowest time constants at
 /// dt <= tau/10; then every node is within `TRANSIENT_STEADY_T` of `run_steady_on_mesh`'s `nodal.json`.
 #[test]
-#[ignore = "#3141: unskipped by #3142, which runs it"]
 fn long_time_limit_equals_thermal_steady() {
     let (mesh, mesh_run, runs) = bar("transient_steady_limit");
     let mut req = Request::new();
