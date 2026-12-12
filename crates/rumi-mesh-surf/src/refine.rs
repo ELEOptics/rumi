@@ -12,6 +12,42 @@ use spade::{
     PositionInTriangulation, RefinementParameters, Triangulation,
 };
 use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasher, BuildHasherDefault, Hasher};
+
+/// A multiply-rotate hasher for `refine`'s maps and sets of node-index keys (row uv-step6-speed): none of them is
+/// iterated, so the hasher changes no answer, and the std hasher's keyed SipHash was a tenth of the surface stage on
+/// NIST ctc_04 ap203. Each word is folded in as `(h rotl 5 xor w) * K`, `K` an odd 64-bit constant (the golden ratio's
+/// fraction).
+#[derive(Default, Clone, Copy)]
+struct Fold(u64);
+
+impl Fold {
+    const K: u64 = 0x9e37_79b9_7f4a_7c15;
+
+    fn add(&mut self, w: u64) {
+        self.0 = (self.0.rotate_left(5) ^ w).wrapping_mul(Self::K);
+    }
+}
+
+impl Hasher for Fold {
+    fn write(&mut self, bytes: &[u8]) {
+        for chunk in bytes.chunks(8) {
+            let mut w = [0u8; 8];
+            w[..chunk.len()].copy_from_slice(chunk);
+            self.add(u64::from_le_bytes(w));
+        }
+    }
+
+    fn write_usize(&mut self, n: usize) {
+        self.add(n as u64);
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+type Fast = BuildHasherDefault<Fold>;
 
 pub(crate) type Cdt = ConstrainedDelaunayTriangulation<Point2<f64>>;
 
@@ -449,21 +485,21 @@ pub(crate) fn refine<P: Plane + ?Sized>(
     let mut last_under = usize::MAX;
     // Each triangle's chord-or-normal verdict, by its corners as `kept` gives them: a function of those corners, which
     // no insertion moves, so it is read once and kept while the triangle stays (a chart face's read is `closest_point`).
-    let mut verdict: HashMap<[usize; 3], bool> = HashMap::new();
+    let mut verdict: HashMap<[usize; 3], bool, Fast> = HashMap::default();
     // Each triangle's circumcentre's CDT position ([`Plane::place`]), by its corners as `kept` gives them: a function of
     // those corners too, so it is placed once while the triangle stays (a uv face's place is `Surface::invert`; row
     // uv-step6-speed).
-    let mut placed: HashMap<[usize; 3], Option<[f64; 2]>> = HashMap::new();
+    let mut placed: HashMap<[usize; 3], Option<[f64; 2]>, Fast> = HashMap::default();
     // Whether the face has asked for a piece in any pass (CR #3150): it keeps refining, and returns when nothing more
     // can be inserted.
     let mut face_asked = false;
     // Where each chord-bad triangle's circumcentre was last found, by its corners: a vertex of the face, edge or vertex
     // spade's walk ended on, from which the next pass's walk to the same point starts (row uv-step6-speed). The
     // circumcentre is a function of the corners, and a point's position does not depend on where the walk starts.
-    let mut found: HashMap<[usize; 3], FixedVertexHandle> = HashMap::new();
+    let mut found: HashMap<[usize; 3], FixedVertexHandle, Fast> = HashMap::default();
     loop {
         let tris = kept(cdt);
-        let live: HashSet<[usize; 3]> = tris.iter().map(|t| sorted(*t)).collect();
+        let live: HashSet<[usize; 3], Fast> = tris.iter().map(|t| sorted(*t)).collect();
         // Each chord- or normal-bad triangle's centroid, and (sized) its circumcentre with a CDT position.
         let mut bad: Vec<[f64; 2]> = Vec::new();
         // The same triangles, with their corners, for the boundary-piece split when none takes a node.
@@ -1032,17 +1068,17 @@ fn flip_loop(
 /// `live`, the kept triangles as sorted vertex indices. An earlier insertion may have re-cut a triangle, or
 /// the point may fall into an excluded face; either way it is not inserted.
 #[cfg(test)]
-fn in_live_face(cdt: &Cdt, at: Point2<f64>, live: &HashSet<[usize; 3]>) -> bool {
+fn in_live_face<S: BuildHasher>(cdt: &Cdt, at: Point2<f64>, live: &HashSet<[usize; 3], S>) -> bool {
     live_at(cdt, cdt.locate(at), live)
 }
 
 /// [`in_live_face`], with spade's walk started at `near`, a vertex close to `at` (where `at` was found before this pass's
 /// insertions, or a corner of the triangle whose centroid it is): the same answer, from fewer steps than spade's
 /// last-used vertex in a large face. `refine`'s insertion test.
-fn in_live_face_near(
+fn in_live_face_near<S: BuildHasher>(
     cdt: &Cdt,
     at: Point2<f64>,
-    live: &HashSet<[usize; 3]>,
+    live: &HashSet<[usize; 3], S>,
     near: FixedVertexHandle,
 ) -> bool {
     live_at(cdt, cdt.locate_with_hint(at, near), live)
@@ -1055,10 +1091,10 @@ fn in_live_face_near(
 /// boundary piece or a vertex it is. Which way spade names the edge does not matter: both of its sides are read.
 /// `refine` does this inline (`locate_with_hint`, then [`kept_at`] on the position, whose vertex starts the next walk).
 #[cfg(test)]
-fn in_kept_triangle(
+fn in_kept_triangle<S: BuildHasher>(
     cdt: &Cdt,
     at: Point2<f64>,
-    live: &HashSet<[usize; 3]>,
+    live: &HashSet<[usize; 3], S>,
     near: FixedVertexHandle,
 ) -> bool {
     kept_at(cdt, cdt.locate_with_hint(at, near), live)
@@ -1087,10 +1123,10 @@ enum Test {
 
 /// The kept triangle (one of `live`, sorted) that `position` is strictly inside, or `None` (on a side or a vertex, off
 /// the face, or in a triangle not kept): [`live_at`]'s answer, with the triangle.
-fn found_in_kept(
+fn found_in_kept<S: BuildHasher>(
     cdt: &Cdt,
     position: PositionInTriangulation,
-    live: &HashSet<[usize; 3]>,
+    live: &HashSet<[usize; 3], S>,
 ) -> Option<[usize; 3]> {
     let PositionInTriangulation::OnFace(h) = position else {
         return None;
@@ -1113,7 +1149,11 @@ fn still_a_face(cdt: &Cdt, t: [usize; 3]) -> bool {
 }
 
 /// [`in_kept_triangle`] at a position spade has already located, so a caller that also needs [`live_at`] walks once.
-fn kept_at(cdt: &Cdt, position: PositionInTriangulation, live: &HashSet<[usize; 3]>) -> bool {
+fn kept_at<S: BuildHasher>(
+    cdt: &Cdt,
+    position: PositionInTriangulation,
+    live: &HashSet<[usize; 3], S>,
+) -> bool {
     match position {
         PositionInTriangulation::OnEdge(e) if !cdt.is_constraint_edge(e.as_undirected()) => {
             let d = cdt.directed_edge(e);
@@ -1126,7 +1166,11 @@ fn kept_at(cdt: &Cdt, position: PositionInTriangulation, live: &HashSet<[usize; 
     }
 }
 
-fn live_at(cdt: &Cdt, position: PositionInTriangulation, live: &HashSet<[usize; 3]>) -> bool {
+fn live_at<S: BuildHasher>(
+    cdt: &Cdt,
+    position: PositionInTriangulation,
+    live: &HashSet<[usize; 3], S>,
+) -> bool {
     let PositionInTriangulation::OnFace(h) = position else {
         return false;
     };
@@ -3558,5 +3602,28 @@ mod tests {
             );
             assert_eq!(got, want, "{name}");
         }
+    }
+
+    #[test]
+    fn the_fold_hasher_spreads_the_triangles_of_a_grid() {
+        // oracle: property. Row uv-step6-speed: `refine`'s maps and sets hash sorted node-index triples with `Fold`;
+        // none is iterated, so the hasher changes no answer, only the time, which needs the keys spread over the
+        // table. The two triangles of each cell of a 100 by 100 vertex grid (19,602 triples) give as many distinct
+        // hashes, and so do their low 16 bits within a few percent of a uniform draw's (19,602 keys over 65,536
+        // buckets leave about 16,780 occupied).
+        let n = 100usize;
+        let mut keys = Vec::new();
+        for i in 0..n - 1 {
+            for j in 0..n - 1 {
+                let v = |a: usize, b: usize| a * n + b;
+                keys.push(sorted([v(i, j), v(i + 1, j), v(i + 1, j + 1)]));
+                keys.push(sorted([v(i, j), v(i + 1, j + 1), v(i, j + 1)]));
+            }
+        }
+        let hash = |k: &[usize; 3]| Fast::default().hash_one(k);
+        let full: HashSet<u64> = keys.iter().map(hash).collect();
+        assert_eq!(full.len(), keys.len());
+        let low: HashSet<u64> = keys.iter().map(|k| hash(k) & 0xffff).collect();
+        assert!(low.len() > 16_000, "{} of 65,536 buckets", low.len());
     }
 }
