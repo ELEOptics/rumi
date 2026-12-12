@@ -618,7 +618,15 @@ pub fn write_step(mesh: &VolumeMesh, step: &Step) -> Result<String, Error> {
             }
             // ccx caps a step at 100 increments unless INC says more; +1 covers the
             // floating-point remainder increment (spike #3054).
-            let inc = (total / dt).ceil() + 1.0;
+            // The cast saturates, so an infinite ratio is u64::MAX and is refused below.
+            const MAX_STEPS: u64 = 10_000_000;
+            let steps = (total / dt).ceil() as u64;
+            if steps > MAX_STEPS {
+                return Err(bad(format!(
+                    "a transient step of {steps} increments is over the cap of {MAX_STEPS}"
+                )));
+            }
+            let inc = steps + 1;
             out = format!("*STEP, INC={inc}\n");
             writeln!(
                 out,
@@ -1134,6 +1142,31 @@ mod tests {
         )
         .unwrap();
         assert!(step.starts_with("*STEP, INC=161\n"), "{step}");
+    }
+
+    #[test]
+    fn transient_step_over_the_step_cap_is_refused() {
+        // Oracle: TRANSIENT_CCX_TIME_REL's reason covers up to 1e7 steps.
+        let conv = [film("f1")];
+        let mesh = tagged_tet4();
+        let run = |dt: f64, total: f64| {
+            write_step(
+                &mesh,
+                &Step::Transient {
+                    convection: &conv,
+                    dt: Time::new(dt),
+                    total: Time::new(total),
+                },
+            )
+        };
+        let err = run(1.0, 1e7 + 1.0).unwrap_err().to_string();
+        assert!(
+            err.contains("10000001") && err.contains("10000000"),
+            "{err}"
+        );
+        let err = run(1e-300, 1e10).unwrap_err().to_string();
+        assert!(err.contains("10000000"), "{err}");
+        assert!(run(1.0, 1e7).is_ok());
     }
 
     #[test]
