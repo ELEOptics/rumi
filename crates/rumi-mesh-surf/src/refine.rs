@@ -1,4 +1,23 @@
 //! The insertion loop of a face (spec E4-05, algorithm step 6).
+//!
+//! [`outer_faces`] is ported from spade 2.15.1 (`delaunay_core/refinement.rs`, `calculate_outer_faces`), under the
+//! MIT license (spade is MIT OR Apache-2.0); its notice, as ADR-0013 asks of a port:
+//!
+//! Copyright (c) 2017 The Spade Developers
+//!
+//! Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+//! documentation files (the "Software"), to deal in the Software without restriction, including without limitation
+//! the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and
+//! to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+//!
+//! The above copyright notice and this permission notice shall be included in all copies or substantial portions of
+//! the Software.
+//!
+//! THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+//! THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+//! AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
+//! CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+//! DEALINGS IN THE SOFTWARE.
 
 use crate::Params;
 use crate::edges::EdgeCache;
@@ -202,7 +221,8 @@ pub(crate) fn kept(cdt: &mut Cdt) -> Vec<[usize; 3]> {
         .collect()
 }
 
-/// spade's outer faces of `cdt`, by face index: the peeling of [`kept`], step for step.
+/// spade's outer faces of `cdt`, by face index: the peeling of [`kept`], step for step. Ported from spade 2.15.1's
+/// `calculate_outer_faces` (notice in this file's header).
 fn outer_faces(cdt: &Cdt) -> Vec<bool> {
     let n = cdt.num_all_faces();
     if cdt.all_vertices_on_line() {
@@ -1089,7 +1109,8 @@ fn in_live_face_near<S: BuildHasher>(
 /// the boundary-piece split's "outside the face" test, negated (spec E4-05 step 6: `c` "is in no kept triangle";
 /// ADR-0075): a right triangle's circumcentre is on its hypotenuse, inside the face, and is not read as off it. On a
 /// boundary piece or a vertex it is. Which way spade names the edge does not matter: both of its sides are read.
-/// `refine` does this inline (`locate_with_hint`, then [`kept_at`] on the position, whose vertex starts the next walk).
+/// `refine` does this inline (`locate_with_hint`, then [`kept_at`] on the position; for a chord-bad triangle's
+/// circumcentre, that vertex starts the next pass's walk).
 #[cfg(test)]
 fn in_kept_triangle<S: BuildHasher>(
     cdt: &Cdt,
