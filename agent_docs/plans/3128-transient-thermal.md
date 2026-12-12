@@ -174,6 +174,7 @@ at dt = 1, 0.5 s is printed as a table beside them. Proves: O3
 
 One bullet per entry (bare lines render as one paragraph).
 
+- 2026-12-12 course check M2 planned (user, #3184): continue
 - 2026-12-12 headless: review M2 round 3, 0 blocking, nothing pulled in; carried CRs #3172, #3174, #3175 and #3181 resolved; backlog #3177 and #3182 left open; no CI checks on the head. O2's oracle is reference CalculiX 2.23 (a machine oracle) and M2 exercised no `proposed` ADR, so no demo stop of its own; the planned course check follows (row: milestone acceptance within the plan)
 - 2026-12-12 headless: review M2 round 2: 1 blocking filed as CR #3181, accepted by the orchestrator (a doc comment, keeps every invariant), fix item #3183; backlog #3182 left open (it changes a Core tolerance reason and an assertion); carried CRs #3172, #3174, #3175 resolved (row: milestone acceptance within the plan)
 - 2026-12-12 headless: review M2 round 1: 2 blocking filed as CR #3174 and CR #3175, accepted by the orchestrator (docs only, keep every invariant), fix items #3179 and #3180 (row: milestone acceptance within the plan)
