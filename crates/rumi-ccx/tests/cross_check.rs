@@ -1,10 +1,12 @@
-//! O4 and O5 (plan #472): rumi and the pinned CalculiX 2.23 agree on one mesh, for the bar (Tet4 thermal,
-//! Tet10 static) and the lens assembly (Tet4, both). Each test meshes first, runs rumi, and gives CalculiX
-//! the mesh rumi's run read, with rumi's selections and its nodal T.
+//! O4 and O5 (plan #472) and O2 (plan #3128): rumi and the pinned CalculiX 2.23 agree on one mesh, for the bar
+//! (Tet4 thermal, Tet10 static) and the lens assembly (Tet4, both). Each test meshes first, runs rumi, and gives
+//! CalculiX the mesh rumi's run read, with rumi's selections and its nodal T.
 //!
 //! oracle: reference CalculiX 2.23 (ADR-0016), a subprocess exchanging files
 //! (`agent_docs/oracles/calculix.md`); both codes integrate every term here exactly, so they differ by
-//! round-off and `.dat` print precision (`rumi_core::tolerance::XCHECK_T`, `XCHECK_U_REL`).
+//! round-off and `.dat` print precision (`rumi_core::tolerance::XCHECK_T`, `XCHECK_U_REL`). The transient test
+//! (O2) differs: its gap is rumi's lumped capacity matrix against CalculiX's consistent one, bounded by
+//! `TRANSIENT_XCHECK_T`, not round-off.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

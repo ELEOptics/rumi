@@ -63,7 +63,9 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
 
 `cargo test -p rumi-ccx --test cross_check -- --nocapture`: O4 (the bar) and O5 (the triplet) run
 rumi and CalculiX on one mesh and compare T and u within `XCHECK_T` and `XCHECK_U_REL`. They need Gmsh on `PATH`
-and the CalculiX `.conda` env (`CLAUDE.md`, Commands), and fail, never skip, without them.
+and the CalculiX `.conda` env (`CLAUDE.md`, Commands), and fail, never skip, without them. The same file's
+`bar_transient_matches_calculix` (O2, plan #3128) compares the bar's transient T within `TRANSIENT_XCHECK_T`: the
+gap is rumi's lumped capacity matrix against CalculiX's consistent one, not round-off.
 `cargo test -p rumi-ccx --test anisotropic -- --nocapture` (row `materials-2`): one tetrahedron held on a
 coordinate plane and heated, CalculiX against a hand calculation for the nine constants in seven frames
 and for the same stiffness as 21 constants (the check of the constant order, the shear convention and
