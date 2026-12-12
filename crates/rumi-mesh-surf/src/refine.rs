@@ -401,6 +401,10 @@ pub(crate) fn refine<P: Plane + ?Sized>(
     // Whether the face has asked for a piece in any pass (CR #3150): it keeps refining, and returns when nothing more
     // can be inserted.
     let mut face_asked = false;
+    // Where each chord-bad triangle's circumcentre was last found, by its corners: a vertex of the face, edge or vertex
+    // spade's walk ended on, from which the next pass's walk to the same point starts (row uv-step6-speed). The
+    // circumcentre is a function of the corners, and a point's position does not depend on where the walk starts.
+    let mut found: HashMap<[usize; 3], FixedVertexHandle> = HashMap::new();
     loop {
         let tris = kept(cdt);
         let live: HashSet<[usize; 3]> = tris.iter().map(|t| sorted(*t)).collect();
@@ -491,8 +495,9 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             }
             last_under = under;
         }
-        // The circumcentres to insert; a triangle that asks for a piece, or whose piece is refused, has none.
-        let mut circumcentres: Vec<[f64; 2]> = Vec::new();
+        // The circumcentres to insert, each with a vertex near it for the insertion test's walk; a triangle that asks for
+        // a piece, or whose piece is refused, has none.
+        let mut circumcentres: Vec<([f64; 2], FixedVertexHandle)> = Vec::new();
         let mut asked = false;
         // A chord-bad triangle's circumcentre is placed, skipped and split as an angle-bad one's; where it is skipped
         // (or its piece is refused) the centroid stays.
@@ -513,12 +518,17 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             *asked = true;
             true
         };
-        let mut chord_circum: Vec<Option<[f64; 2]>> = vec![None; bad.len()];
+        let mut chord_circum: Vec<Option<([f64; 2], FixedVertexHandle)>> = vec![None; bad.len()];
         // The chord-bad triangles that asked: they take no point this pass (CR #3150).
         let mut asking = vec![false; bad.len()];
         for (i, a) in &chord_cc {
-            let near = FixedVertexHandle::from_index(a.t[0]);
+            let near = found
+                .get(&a.t)
+                .copied()
+                .unwrap_or(FixedVertexHandle::from_index(a.t[0]));
             let position = cdt.locate_with_hint(Point2::new(a.at[0], a.at[1]), near);
+            let near = near_of(cdt, position).unwrap_or(near);
+            found.insert(a.t, near);
             let outside = !kept_at(cdt, position, &live);
             let sides = piece_sides(cdt, a.t, &a.corners, node_of);
             match choose_piece(&sides, a.centre, outside) {
@@ -526,7 +536,7 @@ pub(crate) fn refine<P: Plane + ?Sized>(
                     // In a kept triangle but on a side of one (not `OnFace`), it is not inserted (step 6d): the
                     // centroid is, as where it is off the face.
                     if live_at(cdt, position, &live) {
-                        chord_circum[*i] = Some(a.at);
+                        chord_circum[*i] = Some((a.at, near));
                     }
                 }
                 Some(piece) => {
@@ -538,10 +548,11 @@ pub(crate) fn refine<P: Plane + ?Sized>(
         let mut angle_asking = 0usize;
         for a in &angle_only {
             let near = FixedVertexHandle::from_index(a.t[0]);
-            let outside = !in_kept_triangle(cdt, Point2::new(a.at[0], a.at[1]), &live, near);
+            let position = cdt.locate_with_hint(Point2::new(a.at[0], a.at[1]), near);
+            let outside = !kept_at(cdt, position, &live);
             let sides = piece_sides(cdt, a.t, &a.corners, node_of);
             match choose_piece(&sides, a.centre, outside) {
-                None => circumcentres.push(a.at),
+                None => circumcentres.push((a.at, near_of(cdt, position).unwrap_or(near))),
                 Some(piece) => {
                     if ask_piece(cache, piece, &mut asked) {
                         angle_asking += 1;
@@ -562,15 +573,22 @@ pub(crate) fn refine<P: Plane + ?Sized>(
         face_asked |= asked;
         let before = cdt.num_vertices();
         let chord_bad = free > 0;
-        // A chord-bad triangle that did not ask gives its circumcentre where it has one, else its centroid.
+        // A chord-bad triangle that did not ask gives its circumcentre where it has one, else its centroid (inside the
+        // triangle, so the walk starts at a corner of it).
         let chord_points = bad
             .iter()
+            .zip(&bad_tris)
             .zip(&chord_circum)
             .zip(&asking)
             .filter(|(_, a)| !**a)
-            .map(|((centroid, cc), _)| cc.unwrap_or(*centroid));
-        for [x, y] in chord_points.chain(circumcentres) {
-            if !in_live_face(cdt, Point2::new(x, y), &live) {
+            .map(|(((centroid, (t, _)), cc), _)| {
+                cc.unwrap_or((*centroid, FixedVertexHandle::from_index(t[0])))
+            });
+        // Each point's walk starts at a vertex near it, not at spade's last-used vertex (row uv-step6-speed): the
+        // answer is the same (`in_live_face_near`), and a point goes in only strictly inside a face, so the insertion
+        // is the same whatever vertex spade's own walk starts from.
+        for ([x, y], near) in chord_points.chain(circumcentres) {
+            if !in_live_face_near(cdt, Point2::new(x, y), &live, near) {
                 continue;
             }
             let expected = cdt.num_vertices();
@@ -945,14 +963,14 @@ fn flip_loop(
 /// True when `at` is inside a face of `cdt` (not on an edge, a constraint included, or a vertex) that is one of
 /// `live`, the kept triangles as sorted vertex indices. An earlier insertion may have re-cut a triangle, or
 /// the point may fall into an excluded face; either way it is not inserted.
+#[cfg(test)]
 fn in_live_face(cdt: &Cdt, at: Point2<f64>, live: &HashSet<[usize; 3]>) -> bool {
     live_at(cdt, cdt.locate(at), live)
 }
 
-/// [`in_live_face`], with spade's walk started at `near`, a vertex close to `at` (a corner of the triangle whose
-/// circumcentre `at` is): the same answer, from fewer steps than spade's last-used vertex in a large face. `refine`
-/// does this inline (`locate_with_hint`, then [`live_at`] and [`kept_at`] on the one position); the tests ask it here.
-#[cfg(test)]
+/// [`in_live_face`], with spade's walk started at `near`, a vertex close to `at` (where `at` was found before this pass's
+/// insertions, or a corner of the triangle whose centroid it is): the same answer, from fewer steps than spade's
+/// last-used vertex in a large face. `refine`'s insertion test.
 fn in_live_face_near(
     cdt: &Cdt,
     at: Point2<f64>,
@@ -967,6 +985,8 @@ fn in_live_face_near(
 /// the boundary-piece split's "outside the face" test, negated (spec E4-05 step 6: `c` "is in no kept triangle";
 /// ADR-0075): a right triangle's circumcentre is on its hypotenuse, inside the face, and is not read as off it. On a
 /// boundary piece or a vertex it is. Which way spade names the edge does not matter: both of its sides are read.
+/// `refine` does this inline (`locate_with_hint`, then [`kept_at`] on the position, whose vertex starts the next walk).
+#[cfg(test)]
 fn in_kept_triangle(
     cdt: &Cdt,
     at: Point2<f64>,
@@ -974,6 +994,19 @@ fn in_kept_triangle(
     near: FixedVertexHandle,
 ) -> bool {
     kept_at(cdt, cdt.locate_with_hint(at, near), live)
+}
+
+/// A vertex of where spade's walk ended (the face, the edge's start or the vertex), from which a later walk to a point
+/// nearby starts; `None` for an empty triangulation.
+fn near_of(cdt: &Cdt, position: PositionInTriangulation) -> Option<FixedVertexHandle> {
+    match position {
+        PositionInTriangulation::OnFace(f) => Some(cdt.face(f).vertices()[0].fix()),
+        PositionInTriangulation::OnEdge(e) | PositionInTriangulation::OutsideOfConvexHull(e) => {
+            Some(cdt.directed_edge(e).from().fix())
+        }
+        PositionInTriangulation::OnVertex(v) => Some(v),
+        PositionInTriangulation::NoTriangulation => None,
+    }
 }
 
 /// [`in_kept_triangle`] at a position spade has already located, so a caller that also needs [`live_at`] walks once.
@@ -3048,5 +3081,127 @@ mod tests {
         let report = m.validate();
         assert!(report.is_pass(), "{report}");
         assert_eq!(report.ran(), Check::SURFACE);
+    }
+
+    #[test]
+    fn refine_inserts_the_same_points_whatever_vertex_spades_walk_starts_from() {
+        // oracle: property. Row uv-step6-speed: a point's position in spade's CDT does not depend on where the walk
+        // starts, and `refine` inserts a point only strictly inside a face (step 6d), so the points `refine` inserts,
+        // and their order, do not depend on spade's last-used vertex; the insertion test may then walk from a vertex
+        // near each point instead (on NIST ctc_04 ap203 the walk from the last-used vertex was about a quarter of the
+        // surface stage). A stand-in plane (the mm plane z = 0, exact circumcentres) whose miss is a triangle's area
+        // over 20 against a chord of 0.1, sized at a 25-degree floor, refines a 20 mm square with four interior points from each of its
+        // eight vertices as spade's last-used one; each run inserts the same coordinates, bit for bit.
+        use spade::HintGenerator;
+        struct Area;
+        impl Plane for Area {
+            fn corner_uv(&self, cdt: &Cdt, i: usize) -> [f64; 2] {
+                let p = cdt.vertex(FixedVertexHandle::from_index(i)).position();
+                [p.x, p.y]
+            }
+            fn centroid(&self, _: &Cdt, _: [usize; 3], uv: &[[f64; 2]; 3]) -> [f64; 2] {
+                [0, 1].map(|k| (uv[0][k] + uv[1][k] + uv[2][k]) / 3.0)
+            }
+            fn miss(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                uv: &[[f64; 2]; 3],
+                _: [f64; 3],
+            ) -> Result<f64, Error> {
+                let (a, b, c) = (uv[0], uv[1], uv[2]);
+                let area =
+                    ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).abs() / 2.0;
+                Ok(area / 20.0)
+            }
+            fn place(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                _: &[[f64; 2]; 3],
+                c: [f64; 3],
+            ) -> Option<[f64; 2]> {
+                Some([c[0], c[1]])
+            }
+            fn tiny(&self, _: &Cdt, _: [usize; 3], _: f64) -> bool {
+                false
+            }
+            fn lift_new(
+                &mut self,
+                _: &Brep,
+                _: FaceId,
+                cdt: &Cdt,
+                node_of: &mut Vec<usize>,
+                cache: &mut EdgeCache<'_>,
+            ) -> Result<(), Error> {
+                for i in node_of.len()..cdt.num_vertices() {
+                    let [x, y] = self.corner_uv(cdt, i);
+                    node_of.push(cache.add_node(pt(x, y, 0.0)));
+                }
+                Ok(())
+            }
+        }
+        let (brep, f) = cylinder_face();
+        let p = Params {
+            chord: DistTol::new(Length::new(0.1)),
+            angle: rumi_core::tolerance::AngTol::new(1.0).unwrap(),
+            max_points_per_face: 100_000,
+            sizing: Some(crate::Sizing {
+                max_edge: Length::new(100.0),
+                min_angle: rumi_core::units::Angle::new(25f64.to_radians()),
+            }),
+        };
+        let given = [
+            [0., 0.],
+            [20., 0.],
+            [20., 20.],
+            [0., 20.],
+            [3., 4.],
+            [15., 2.5],
+            [11., 17.],
+            [6., 13.],
+        ];
+        let run = |start: usize| {
+            let mut cache = EdgeCache::new(&brep, Vec::<VertexId>::new(), &p);
+            let mut cdt = Cdt::new();
+            let mut node_of = Vec::new();
+            let hs: Vec<_> = given
+                .iter()
+                .map(|c| {
+                    node_of.push(cache.add_node(pt(c[0], c[1], 0.0)));
+                    insert_uv(&mut cdt, c[0], c[1]).unwrap()
+                })
+                .collect();
+            for k in 0..4 {
+                cdt.add_constraint(hs[k], hs[(k + 1) % 4]);
+            }
+            <spade::LastUsedVertexHintGenerator as HintGenerator<f64>>::notify_vertex_lookup(
+                cdt.hint_generator(),
+                FixedVertexHandle::from_index(start),
+            );
+            refine(
+                &brep,
+                f,
+                &mut cdt,
+                &mut Area,
+                &mut node_of,
+                given.len(),
+                &mut cache,
+                &p,
+            )
+            .unwrap();
+            cdt.vertices()
+                .map(|v| [v.position().x.to_bits(), v.position().y.to_bits()])
+                .collect::<Vec<_>>()
+        };
+        let first = run(0);
+        assert!(
+            first.len() > given.len() + 20,
+            "{} vertices: the square was not refined over several passes",
+            first.len()
+        );
+        for start in 1..given.len() {
+            assert_eq!(run(start), first, "from vertex {start}");
+        }
     }
 }
