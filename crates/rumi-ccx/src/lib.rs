@@ -88,7 +88,7 @@ pub struct ThermalCase {
 }
 
 /// The inputs of a transient thermal run, as `rumi_thermal::TransientRunInput` holds them (without the
-/// source, which the steady cross-check does not use), owned.
+/// source, which the transient cross-check does not use), owned.
 #[derive(Debug, Clone)]
 pub struct TransientCase {
     /// Fixed temperatures by plane, held from the first step on.
