@@ -15,9 +15,15 @@ use crate::recover::{
     EdgeState, Steiner, edge_tags, midpoint, missing_edge, recover_edges_marked, split_triangle,
     surface_edges, unprotected,
 };
-use crate::triangulation::Triangulation;
+use crate::triangulation::{INFINITE, TetId, Triangulation};
+use rumi_predicates::Orientation;
 
 type V3 = [f64; 3];
+
+/// The `f64` steps per coordinate (`next_up` / `next_down`) the crossing split searches around the rounded crossing
+/// (spec E4-07 step 6.1, CR #3185): a search bound, like `MAX_RING`, not a tolerance. On NIST ctc_04 ap203 the valid
+/// point was one step away.
+const CROSSING_STEPS: i32 = 4;
 
 fn xyz(p: &Point3) -> V3 {
     [p.x.value(), p.y.value(), p.z.value()]
@@ -243,6 +249,29 @@ pub(crate) fn recover_segments(
         let node = tri.points.len();
         let (t, place) = tri.place(at);
         // Within `COINCIDENT` of a node of the tet holding the point: no progress (step 6.1c).
+        // Rumi's crossing split (CR #3185): Si's point on a facet holding an in-plane edge that crosses the segment
+        // would keep that edge; the point goes on the edge at the crossing instead, when its n-2n is valid.
+        if let Some((v, e, n)) = crossing_split(tri, a, b, place)
+            && !tri.tets[e as usize]
+                .v
+                .iter()
+                .any(|&w| w != INFINITE && crate::within_coincident(&v, &tri.points[w as usize]))
+            && !surface_edges(work).contains(&n)
+            && tri.split(e, Place::Edge(n), v)
+        {
+            commit(
+                work,
+                &mut found,
+                &mut kinds,
+                steiner,
+                st,
+                [a, b],
+                node,
+                v,
+                tag,
+            );
+            continue;
+        }
         let near = tri.tets[t as usize].v.iter().any(|&v| {
             (v as usize) < tri.points.len()
                 && crate::within_coincident(&at, &tri.points[v as usize])
@@ -273,20 +302,151 @@ pub(crate) fn recover_segments(
                 ),
             });
         }
-        st.marked.remove(&[a, b]);
-        st.stuck.remove(&[a, b]);
-        st.split();
-        work.nodes.push(at);
-        for tris in work.boundary.values_mut() {
-            *tris = tris
-                .iter()
-                .flat_map(|t| split_triangle(*t, a as usize, b as usize, node))
-                .collect();
-        }
-        found.split(a as usize, b as usize, node);
-        kinds.split(seg, node);
-        steiner.push(Steiner { at, tag });
+        commit(
+            work,
+            &mut found,
+            &mut kinds,
+            steiner,
+            st,
+            [a, b],
+            node,
+            at,
+            tag,
+        );
     }
+}
+
+/// The bookkeeping after the point `at` went into the store as `node`, splitting segment `a`-`b` (step 6.1d).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the loop's state, passed as it is"
+)]
+fn commit(
+    work: &mut SurfaceMesh,
+    found: &mut Patches,
+    kinds: &mut Kinds,
+    steiner: &mut Vec<Steiner>,
+    st: &mut EdgeState,
+    [a, b]: [u32; 2],
+    node: usize,
+    at: Point3,
+    tag: String,
+) {
+    st.marked.remove(&[a, b]);
+    st.stuck.remove(&[a, b]);
+    st.split();
+    work.nodes.push(at);
+    for tris in work.boundary.values_mut() {
+        *tris = tris
+            .iter()
+            .flat_map(|t| split_triangle(*t, a as usize, b as usize, node))
+            .collect();
+    }
+    found.split(a as usize, b as usize, node);
+    kinds.split([a as usize, b as usize], node);
+    steiner.push(Steiner { at, tag });
+}
+
+/// The crossing of the lines `a`-`b` and `d`-`e` (spec E4-07 step 6.1, crossing split): `d + (e - d) * t` per
+/// coordinate, `t = (((a - d) x (b - a)) . ((e - d) x (b - a))) / |(e - d) x (b - a)|^2` (cross products and dots in
+/// the order x, y, z, no fused multiply-add). `None` unless `0 < t < 1`.
+fn crossing_point(pts: &[Point3], a: u32, b: u32, d: u32, e: u32) -> Option<Point3> {
+    let at = |i: u32| xyz(&pts[i as usize]);
+    let (pa, pb, pd, pe) = (at(a), at(b), at(d), at(e));
+    let cross = |u: V3, w: V3| {
+        [
+            u[1] * w[2] - u[2] * w[1],
+            u[2] * w[0] - u[0] * w[2],
+            u[0] * w[1] - u[1] * w[0],
+        ]
+    };
+    let ba = sub(pb, pa);
+    let (n1, n2) = (cross(sub(pa, pd), ba), cross(sub(pe, pd), ba));
+    let t = dot(n1, n2) / dot(n2, n2);
+    if !(t > 0.0 && t < 1.0) {
+        return None;
+    }
+    let ed = sub(pe, pd);
+    Some(Point3 {
+        x: rumi_core::Length::new(pd[0] + ed[0] * t),
+        y: rumi_core::Length::new(pd[1] + ed[1] * t),
+        z: rumi_core::Length::new(pd[2] + ed[2] * t),
+    })
+}
+
+/// Rumi's crossing split (spec E4-07 step 6.1, CR #3185): when Si's point for the missing segment `a`-`b` lands at
+/// `place` on a facet holding an edge `d`-`e` that crosses the segment in its own plane (`orient3d(a, b, d, e)` zero,
+/// no facet crossed), a split there keeps that edge, so the point goes on `d`-`e` at the crossing
+/// ([`crossing_point`]); if the n-2n on `d`-`e` there makes a finite tet that is not `Positive` (a near-flat tet
+/// around the edge), the first point of the `f64` lattice within [`CROSSING_STEPS`] steps per coordinate, ordered by
+/// largest step, then sum of squared steps, then the steps, at which every new finite tet is `Positive`. The point, a
+/// tet holding `d`-`e`, and the edge; `None` when the rule does not apply or no point is valid.
+fn crossing_split(
+    tri: &mut Triangulation,
+    a: u32,
+    b: u32,
+    place: Place,
+) -> Option<(Point3, TetId, [u32; 2])> {
+    let Place::Facet(f) = place else {
+        return None;
+    };
+    let (facets, edges) = tri.crossings(a, b);
+    if !facets.is_empty() {
+        return None;
+    }
+    let [d, e] = edges.into_iter().find(|&[d, e]| {
+        d != INFINITE
+            && e != INFINITE
+            && f.contains(&d)
+            && f.contains(&e)
+            && tri.orientation([a, b, d, e]) == Orientation::Zero
+    })?;
+    let at = crossing_point(&tri.points, a, b, d, e)?;
+    let t = tri.find_edge(d, e)?;
+    let (ring, _) = tri.edge_ring(t, d, e)?;
+    let finite: Vec<[u32; 4]> = ring
+        .iter()
+        .map(|&w| tri.tets[w as usize].v)
+        .filter(|v| !v.contains(&INFINITE))
+        .collect();
+    let mut steps: Vec<[i32; 3]> = Vec::new();
+    for i in -CROSSING_STEPS..=CROSSING_STEPS {
+        for j in -CROSSING_STEPS..=CROSSING_STEPS {
+            for k in -CROSSING_STEPS..=CROSSING_STEPS {
+                steps.push([i, j, k]);
+            }
+        }
+    }
+    steps.sort_by_key(|s| {
+        (
+            s.iter().map(|x| x.abs()).max(),
+            s.iter().map(|x| x * x).sum::<i32>(),
+            *s,
+        )
+    });
+    let step = |x: f64, n: i32| {
+        (0..n.abs()).fold(x, |y, _| if n > 0 { y.next_up() } else { y.next_down() })
+    };
+    let x = tri.points.len() as u32;
+    for s in steps {
+        let p = Point3 {
+            x: rumi_core::Length::new(step(at.x.value(), s[0])),
+            y: rumi_core::Length::new(step(at.y.value(), s[1])),
+            z: rumi_core::Length::new(step(at.z.value(), s[2])),
+        };
+        // Each finite tet of the ring becomes two, `x` in place of `d` and in place of `e` (6.1c's n-2n).
+        tri.points.push(p);
+        let valid = finite.iter().all(|v| {
+            [d, e].iter().all(|&from| {
+                tri.orientation(v.map(|y| if y == from { x } else { y })) == Orientation::Positive
+            })
+        });
+        tri.points.pop();
+        if valid {
+            return Some((p, t, [d, e]));
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -479,5 +639,97 @@ mod tests {
         assert_eq!(acute.into_iter().collect::<Vec<_>>(), vec![0]);
         let acute = acute_vertices(&[p(0., 0., 0.), p(1., 0., 0.), at(70.)], &[[0, 1], [0, 2]]);
         assert!(acute.is_empty());
+    }
+
+    /// The store of `pts` and the place of `at` in it.
+    fn store_and_place(pts: &[Point3], at: Point3) -> (Triangulation, Place) {
+        let tri = crate::delaunay(pts).unwrap();
+        let (_, place) = tri.place(at);
+        (tri, place)
+    }
+
+    /// Whether every finite tet of `tri` is `Positive`.
+    fn all_positive(tri: &Triangulation) -> bool {
+        tri.tets
+            .iter()
+            .filter(|t| !t.is_ghost())
+            .all(|t| tri.orientation(t.v) == rumi_predicates::Orientation::Positive)
+    }
+
+    // oracle: closed form, spec E4-07 step 6.1 "crossing split" (CR #3185). The segment (0,0,0)-(0,0,4) lies in the
+    // hull plane y = 0 and the hull edge (-1,0,2)-(1,0,2.1) crosses it at (0, 0, 2.05) (the plane's 2D Delaunay
+    // keeps that edge: the angles opposite it sum to about 108 degrees). The segment's midpoint lands on a hull facet
+    // holding the crossing edge, so the point goes on that edge at the crossing, within `COINCIDENT` of
+    // (0, 0, 2.05); its n-2n removes the edge and makes both halves of the segment edges.
+    #[test]
+    fn a_segment_crossed_by_an_in_plane_hull_edge_is_split_on_that_edge_at_the_crossing() {
+        let pts = [
+            p(0., 0., 0.),
+            p(0., 0., 4.),
+            p(-1., 0., 2.),
+            p(1., 0., 2.1),
+            p(0.2, 2., 1.),
+            p(-0.3, 2.5, 3.),
+            p(0., 3., 2.),
+        ];
+        let (mut tri, place) = store_and_place(&pts, midpoint(pts[0], pts[1]));
+        let (facets, edges) = tri.crossings(0, 1);
+        assert!(
+            facets.is_empty() && edges == vec![[2, 3]],
+            "{facets:?} {edges:?}"
+        );
+        assert!(
+            matches!(place, Place::Facet(f) if f.contains(&2) && f.contains(&3)),
+            "{place:?}"
+        );
+        let (v, t, edge) = crossing_split(&mut tri, 0, 1, place).expect("a crossing split");
+        assert_eq!(edge, [2, 3]);
+        assert!(near(v, p(0., 0., 2.05)), "{v:?}");
+        assert!(tri.split(t, Place::Edge(edge), v));
+        let node = (tri.points.len() - 1) as u32;
+        assert!(tri.find_edge(2, 3).is_none(), "the crossing edge is gone");
+        assert!(tri.find_edge(0, node).is_some() && tri.find_edge(node, 1).is_some());
+        assert!(all_positive(&tri));
+    }
+
+    // oracle: property, from NIST ctc_04 ap203's notch (CR #3185). The crossing edge d-e (y = 0) and its mirror
+    // d'-e' (y = 2) are one ulp off a planar rectangle (e'.z is one ulp below e.z), so the store holds a near-flat
+    // tet on the four. The n-2n on d-e at the rounded crossing with the segment (x = 158.218901500028) makes that tet
+    // negative; the crossing split takes instead a point a few `f64` steps from it at which the n-2n keeps every
+    // tet `Positive`.
+    #[test]
+    fn a_crossing_edge_in_a_near_flat_tet_is_split_at_a_nearby_point_that_keeps_every_tet_positive()
+    {
+        let x = 158.218901500028;
+        let pts = [
+            p(x, 0., 7.5),
+            p(x, 0., 12.90213115280805),
+            p(155.086636628073, 0., 10.201065576404025),
+            p(160.23008041978, 0., 10.370714531959027),
+            p(155.086636628073, 2., 10.201065576404025),
+            p(160.23008041978, 2., 10.370714531959026),
+            p(x, 2., 7.5),
+            p(x, 2., 12.90213115280805),
+        ];
+        let (mut tri, place) = store_and_place(&pts, midpoint(pts[0], pts[1]));
+        let sliver = tri.tets.iter().any(|t| {
+            let mut v = t.v;
+            v.sort_unstable();
+            v == [2, 3, 4, 5]
+        });
+        assert!(sliver, "the store holds the near-flat tet");
+        let plain = crossing_point(&tri.points, 0, 1, 2, 3).expect("the lines cross");
+        let mut refused = tri.clone();
+        let t = refused.find_edge(2, 3).unwrap();
+        assert!(
+            !refused.split(t, Place::Edge([2, 3]), plain),
+            "the rounded crossing makes a tet that is not Positive"
+        );
+        let (v, t, edge) = crossing_split(&mut tri, 0, 1, place).expect("a crossing split");
+        assert_eq!(edge, [2, 3]);
+        assert_ne!(v, plain);
+        assert!(near(v, plain), "{v:?}");
+        assert!(tri.split(t, Place::Edge(edge), v));
+        assert!(all_positive(&tri));
     }
 }
