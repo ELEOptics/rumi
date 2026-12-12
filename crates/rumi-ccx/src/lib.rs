@@ -310,8 +310,9 @@ pub fn run_thermal_general(
 /// `case.dt` to the last output time, a table at every increment. The tables whose time is an output time
 /// within `TRANSIENT_CCX_TIME_REL` are kept, in the order of `case.times`; any other (the floating-point
 /// remainder increment) is ignored. The run and the `ccx` lookup are [`run_thermal`]'s, and so are its
-/// errors, a Tet10 mesh included; `Model` also covers an empty or unsorted `times`, a non-positive `dt`, a
-/// region with no property, and an output time with no table (`Dat`).
+/// errors, a Tet10 mesh included; `Model` also covers an empty or unsorted `times`, `0 < dt <=` the last
+/// output time not held, more than 1e7 steps (`inp::write_step`), and a region with no property; an output
+/// time with no table is `Dat`.
 pub fn run_thermal_transient(
     mesh: &VolumeMesh,
     case: &TransientCase,
