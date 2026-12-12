@@ -257,8 +257,8 @@ control (E4-08 onward).
      point within 4 steps (`next_up` / `next_down`) per coordinate of it, ordered by largest step, then sum of squared
      steps, then the steps, at which every new finite tet is `Positive`. It is inserted by 6.1c's n-2n on `de` (its
      `COINCIDENT` check and the surface-edge check as for any point), so `de` leaves the store; the point rounds off
-     `ab` (allowed, below), and the halves are new segments as for any split point. With no such point, or an n-2n
-     refused, Si's point is inserted as above.
+     `ab` (allowed, below), and the halves are new segments as for any split point. With no such point, a point
+     failing those checks, or an n-2n refused, Si's point is inserted as above.
    *Termination:* the subsegment lengths are bounded below by a constant that depends on the input (Si and Gaertner
    2005, via Si 2015 section 4.1); the count has no polynomial bound (Si 2015 section 4.4), so the point cap is the
    guard and the typed error its outcome.

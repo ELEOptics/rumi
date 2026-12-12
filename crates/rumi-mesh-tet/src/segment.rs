@@ -1,7 +1,9 @@
 //! Spec E4-07 step 6.1 (ADR-0040): segment recovery by Si's reference-point rule (Si 2015 section 4.1), on the
 //! Delaunay store of the working surface. A segment that is not an edge of the store (and that flips of
 //! steps 4 and 5 cannot make one) gets a Steiner point at its split point by a located split, unprotected
-//! segments first (ADR-0038). Points go on segments only, never inside a patch or the volume.
+//! segments first (ADR-0038), or, crossed by an in-plane edge Si's point would keep, at the crossing on that edge
+//! (the crossing split, CR #3185). Points go on segments, or on such an edge at the segment, never inside a patch or
+//! the volume.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -197,7 +199,7 @@ impl Kinds {
 
 /// Spec E4-07 step 6.1: until every segment of `work` is an edge of `tri`, recover it by flips (spec steps 4, the
 /// recovered ones marked in `st`) and, when flips cannot, split the first missing one by [`split_point`] with the
-/// located split, on the first segment with no protected tag, else the first of any tag (ADR-0038). The halves
+/// located split (or by [`crossing_split`] on an in-plane crossing edge), on the first segment with no protected tag, else the first of any tag (ADR-0038). The halves
 /// are new segments and every other segment is looked at again, so a segment the point encroaches is requeued
 /// by being missing. `work` gets the point as node and its triangles split; `steiner` gets the point under the
 /// segment's least tag. At `4 * triangles` points: `UnrecoverableEdge`. Returns the patches of step 6.0, computed
@@ -248,7 +250,6 @@ pub(crate) fn recover_segments(
             .ok_or_else(no_progress)?;
         let node = tri.points.len();
         let (t, place) = tri.place(at);
-        // Within `COINCIDENT` of a node of the tet holding the point: no progress (step 6.1c).
         // Rumi's crossing split (CR #3185): Si's point on a facet holding an in-plane edge that crosses the segment
         // would keep that edge; the point goes on the edge at the crossing instead, when its n-2n is valid.
         if let Some((v, e, n)) = crossing_split(tri, a, b, place)
@@ -272,6 +273,7 @@ pub(crate) fn recover_segments(
             );
             continue;
         }
+        // Within `COINCIDENT` of a node of the tet holding the point: no progress (step 6.1c).
         let near = tri.tets[t as usize].v.iter().any(|&v| {
             (v as usize) < tri.points.len()
                 && crate::within_coincident(&at, &tri.points[v as usize])
@@ -656,11 +658,13 @@ mod tests {
             .all(|t| tri.orientation(t.v) == rumi_predicates::Orientation::Positive)
     }
 
-    // oracle: closed form, spec E4-07 step 6.1 "crossing split" (CR #3185). The segment (0,0,0)-(0,0,4) lies in the
-    // hull plane y = 0 and the hull edge (-1,0,2)-(1,0,2.1) crosses it at (0, 0, 2.05) (the plane's 2D Delaunay
-    // keeps that edge: the angles opposite it sum to about 108 degrees). The segment's midpoint lands on a hull facet
-    // holding the crossing edge, so the point goes on that edge at the crossing, within `COINCIDENT` of
-    // (0, 0, 2.05); its n-2n removes the edge and makes both halves of the segment edges.
+    // oracle: closed form, spec E4-07 step 6.1 "crossing split" (CR #3185), the rule alone (`crossing_split` and its
+    // n-2n; step 4's edge removal would clear this store, so `recover_segments` never reaches it: the notch test
+    // below runs the rule through step 6.1). The segment (0,0,0)-(0,0,4) lies in the hull plane y = 0 and the hull
+    // edge (-1,0,2)-(1,0,2.1) crosses it at (0, 0, 2.05) (the plane's 2D Delaunay keeps that edge: the angles opposite
+    // it sum to about 108 degrees). A point at the segment's midpoint lands on a hull facet holding the crossing edge,
+    // so the rule puts it on that edge at the crossing, within `COINCIDENT` of (0, 0, 2.05); its n-2n removes the edge
+    // and makes both halves of the segment edges.
     #[test]
     fn a_segment_crossed_by_an_in_plane_hull_edge_is_split_on_that_edge_at_the_crossing() {
         let pts = [
@@ -730,6 +734,78 @@ mod tests {
         assert_ne!(v, plain);
         assert!(near(v, plain), "{v:?}");
         assert!(tri.split(t, Place::Edge(edge), v));
+        let node = (tri.points.len() - 1) as u32;
+        assert!(tri.find_edge(0, node).is_some() && tri.find_edge(node, 1).is_some());
         assert!(all_positive(&tri));
+    }
+
+    // oracle: property, from NIST ctc_04 ap203's notch (CR #3185, E4-07 step 6.1's crossing split). A prism on the
+    // diamond a, e, b, d (y = 0) and its copy at y = 2 (e'.z one ulp below e.z, as on ap203), the front split along
+    // a-b into two tags so a-b is a segment, and the store's hull edge d-e crosses it. Flips cannot recover a-b (the
+    // near-flat tet on d, e, e', d'), and before the crossing split Si's points converged on the crossing into
+    // `NoProgress`; with it, step 6.1 recovers every segment, its first point within `COINCIDENT` of the crossing
+    // (x = 158.218901500028, y = 0, z = 10.304378742750972).
+    #[test]
+    fn a_notch_segment_crossed_by_a_hull_edge_in_a_near_flat_tet_is_recovered_by_the_crossing_split()
+     {
+        let x = 158.218901500028;
+        let nodes = vec![
+            p(x, 0., 7.5),
+            p(x, 0., 12.90213115280805),
+            p(155.086636628073, 0., 10.201065576404025),
+            p(160.23008041978, 0., 10.370714531959027),
+            p(155.086636628073, 2., 10.201065576404025),
+            p(160.23008041978, 2., 10.370714531959026),
+            p(x, 2., 7.5),
+            p(x, 2., 12.90213115280805),
+        ];
+        let tags: [(&str, Vec<[usize; 3]>); 7] = [
+            ("f1", vec![[0, 3, 1]]),
+            ("f2", vec![[0, 1, 2]]),
+            ("g", vec![[6, 5, 7], [6, 7, 4]]),
+            ("s1", vec![[0, 3, 5], [0, 5, 6]]),
+            ("s2", vec![[3, 1, 7], [3, 7, 5]]),
+            ("s3", vec![[1, 2, 4], [1, 4, 7]]),
+            ("s4", vec![[2, 0, 6], [2, 6, 4]]),
+        ];
+        // Wound outward: the prism is convex, so a triangle faces away from the centroid.
+        let v = |i: usize| xyz(&nodes[i]);
+        let c = (0..8).fold([0.; 3], |s, i| {
+            [
+                s[0] + v(i)[0] / 8.,
+                s[1] + v(i)[1] / 8.,
+                s[2] + v(i)[2] / 8.,
+            ]
+        });
+        let out = |t: [usize; 3]| {
+            let (u, w) = (sub(v(t[1]), v(t[0])), sub(v(t[2]), v(t[0])));
+            let n = [
+                u[1] * w[2] - u[2] * w[1],
+                u[2] * w[0] - u[0] * w[2],
+                u[0] * w[1] - u[1] * w[0],
+            ];
+            if dot(n, sub(v(t[0]), c)) > 0. {
+                t
+            } else {
+                [t[0], t[2], t[1]]
+            }
+        };
+        let boundary: BTreeMap<String, Vec<[usize; 3]>> = tags
+            .into_iter()
+            .map(|(k, ts)| (k.to_string(), ts.into_iter().map(out).collect()))
+            .collect();
+        let s = SurfaceMesh {
+            nodes,
+            shells: vec![boundary.keys().cloned().collect()],
+            boundary,
+            genus: vec![0],
+        };
+        let (_, steiner) = run(&s, &[]);
+        assert!(!steiner.is_empty());
+        assert!(
+            near(steiner[0].at, p(x, 0., 10.304378742750972)),
+            "{:?}",
+            steiner[0]
+        );
     }
 }
