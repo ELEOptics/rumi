@@ -51,6 +51,17 @@ The run's input hashes cover `job.inp`, so the model is part of the run id.
   from that: `rumi-core::tolerance::XCHECK_T` (1e-3 K) and `XCHECK_U_REL` (1e-5, relative L2), each a decade
   or more above the print resolution. A miss is a finding about the writer or a solver, never a reason to
   loosen a literal.
+- Transient step (amendment with plan #3128, spec E5-06; probed by spike #3054 with the pinned `ccx`). A transient
+  deck writes the real `*DENSITY` rho and `*SPECIFIC HEAT` cp per region (kg/m^3, J/(kg K)); the steady, static
+  and frequency decks keep `*DENSITY` 1 as above, since a transient step has no gravity, so no existing deck
+  changes. `*INITIAL CONDITIONS` is `t_ref` = the initial temperature t0, and the fixed `*BOUNDARY` blocks hold
+  from the first increment. The step is `*HEAT TRANSFER, DIRECT, SOLVER=SPOOLES` with `dt, total` (fixed
+  increments, `total` the last output time), the `*FILM` cards as the steady step writes them, and
+  `*NODE PRINT, NSET=NALL, FREQUENCY=1` of `NT`. `job.dat` then holds one `temperatures for set NALL and time
+  <t>` table per increment (the time to 8 significant digits), blocks ascending in one file; the floating-point
+  remainder increment (`4.4e-15`, spike) prints none. The client (`dat::read_series`) reads every table and
+  `run_thermal_transient` keeps those whose time is an output time within
+  `rumi-core::tolerance::TRANSIENT_CCX_TIME_REL` (1e-7 relative); an output time with no table is an error.
 - `job.dat` eigenvalue table (amendment with row `modal`, approved 2026-12-08; probed with the pinned `ccx` on a
   two-slab column, 2026-12-07). After `*FREQUENCY, SOLVER=SPOOLES` and the mode count, `job.dat` holds a
   title line `E I G E N V A L U E   O U T P U T`, three header lines, then one row per mode: the 1-based mode

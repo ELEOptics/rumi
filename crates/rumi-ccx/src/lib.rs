@@ -11,7 +11,9 @@ pub mod inp;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use rumi_core::{BodyForce, Conductivity, Density, Frequency, Length, Mass, Temperature};
+use rumi_core::{
+    BodyForce, Conductivity, Density, Frequency, Length, Mass, SpecificHeat, Temperature, Time,
+};
 pub use rumi_jobs::RunId;
 use rumi_mesh::VolumeMesh;
 pub use rumi_structural::{
@@ -83,6 +85,37 @@ pub struct ThermalCase {
     pub convection: Vec<Convection>,
     /// Conductivity by region name.
     pub k: BTreeMap<String, Conductivity>,
+}
+
+/// The inputs of a transient thermal run, as `rumi_thermal::TransientRunInput` holds them (without the
+/// source, which the steady cross-check does not use), owned.
+#[derive(Debug, Clone)]
+pub struct TransientCase {
+    /// Fixed temperatures by plane, held from the first step on.
+    pub fixed: Vec<(FacePlane, Temperature)>,
+    /// Convection by boundary tag.
+    pub convection: Vec<Convection>,
+    /// Conductivity by region name.
+    pub k: BTreeMap<String, Conductivity>,
+    /// Density by region name, one per region.
+    pub density: BTreeMap<String, Density>,
+    /// Specific heat by region name, one per region.
+    pub specific_heat: BTreeMap<String, SpecificHeat>,
+    /// The initial temperature of every node.
+    pub t0: Temperature,
+    /// The fixed increment.
+    pub dt: Time,
+    /// The output times, strictly ascending and not empty; the step runs to the last.
+    pub times: Vec<Time>,
+}
+
+/// What [`run_thermal_transient`] returns: the run and one nodal field per output time.
+#[derive(Debug, Clone)]
+pub struct TransientResult {
+    /// The CalculiX run.
+    pub run: RunId,
+    /// `(output time, nodal temperature by rumi node id)`, one per entry of `TransientCase::times`, in order.
+    pub series: Vec<(Time, Vec<Temperature>)>,
 }
 
 /// The inputs of a static run, as `rumi_structural::StaticInput` holds them, owned.
@@ -268,6 +301,69 @@ pub fn run_thermal_general(
     Ok(ThermalResult {
         run: run.id,
         temperature,
+    })
+}
+
+/// Runs CalculiX's transient heat transfer (`*HEAT TRANSFER, DIRECT`, spec E5-06) on `mesh` under
+/// `runs_root`: the real density and specific heat per region, `t_ref` = `case.t0`, fixed increments of
+/// `case.dt` to the last output time, a table at every increment. The tables whose time is an output time
+/// within `TRANSIENT_CCX_TIME_REL` are kept, in the order of `case.times`; any other (the floating-point
+/// remainder increment) is ignored. The run and the `ccx` lookup are [`run_thermal`]'s, and so are its
+/// errors, a Tet10 mesh included; `Model` also covers an empty or unsorted `times`, a non-positive `dt`, a
+/// region with no property, and an output time with no table (`Dat`).
+pub fn run_thermal_transient(
+    mesh: &VolumeMesh,
+    case: &TransientCase,
+    runs_root: &Path,
+) -> Result<TransientResult, Error> {
+    if !mesh.tet_mids.is_empty() {
+        return Err(Error::Model {
+            detail: "Tet10 conduction is not cross-checked, ADR-0024".into(),
+        });
+    }
+    let total = *case.times.last().ok_or_else(|| Error::Model {
+        detail: "a transient run needs an output time".into(),
+    })?;
+    if case.times.windows(2).any(|w| w[0].value() >= w[1].value()) {
+        return Err(Error::Model {
+            detail: "the output times must be strictly ascending".into(),
+        });
+    }
+    let fixed = rumi_thermal::fixed_nodes(mesh, &case.fixed).map_err(|e| Error::Model {
+        detail: e.to_string(),
+    })?;
+    let model = inp::Model {
+        t_ref: case.t0,
+        k: case.k.clone(),
+        fixed,
+        density: case.density.clone(),
+        specific_heat: case.specific_heat.clone(),
+        ..inp::Model::default()
+    };
+    let step = inp::Step::Transient {
+        convection: &case.convection,
+        dt: case.dt,
+        total,
+    };
+    let (run, dat) = run_job(mesh, &model, &step, runs_root)?;
+    let tables = dat::read_series(&dat, mesh.nodes.len())?;
+    let tol = rumi_core::tolerance::TRANSIENT_CCX_TIME_REL.ratio().value();
+    let series = case
+        .times
+        .iter()
+        .map(|t| {
+            tables
+                .iter()
+                .find(|(printed, _)| (printed.value() - t.value()).abs() <= tol * t.value().abs())
+                .map(|(_, table)| (*t, table.clone()))
+                .ok_or_else(|| Error::Dat {
+                    detail: format!("job.dat has no table at time {}", t.value()),
+                })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(TransientResult {
+        run: run.id,
+        series,
     })
 }
 

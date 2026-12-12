@@ -492,6 +492,12 @@ pub const TRANSIENT_SCALE_REL: RelTol = RelTol(Ratio::new(1e-10));
 /// accept an off-grid request.
 pub const TRANSIENT_STEP_REL: RelTol = RelTol(Ratio::new(1e-9));
 
+/// A `job.dat` table belongs to an output time when its printed time differs from the output time by at
+/// most this fraction of it (spec E5-06). 1e-7 (RelTol, dimensionless). ccx prints the time to 8
+/// significant digits, up to 5e-8 relative, so 1e-7 holds with a factor 2; consecutive tables differ by
+/// 1/n relative, above 1e-7 up to 1e7 steps. `TRANSIENT_STEP_REL` (1e-9) would reject a valid table.
+pub const TRANSIENT_CCX_TIME_REL: RelTol = RelTol(Ratio::new(1e-7));
+
 /// How far a material's tensor inputs may be from what they must be exactly and still be accepted
 /// (`rumi_fem::GeneralMaterial::check`, `ConductivityTensor::check`; ADR-0065). 1e-9 (dimensionless,
 /// relative). A stiffness, an expansion or a conductivity matrix is symmetric when each pair of mirrored

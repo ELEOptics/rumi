@@ -30,6 +30,13 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
   `*DENSITY` 1 as before, so existing decks are unchanged. CalculiX integrates the mass with its stiffness's
   rule (one point for `C3D4`, four for `C3D10`), not exactly as rumi's run does: compare with
   `rumi_fem::solve_modes_with(.., MassQuadrature::StiffnessRule)`.
+- `TransientCase { fixed, convection, k, density, specific_heat, t0, dt, times }` and
+  `run_thermal_transient(&VolumeMesh, &TransientCase, runs_root) -> Result<TransientResult, Error>` (plan #3128,
+  spec E5-06): a `*HEAT TRANSFER, DIRECT` step at `dt` to the last output time with the real density and
+  specific heat per region and `t_ref` = `t0`; `TransientResult { run, series }` holds one nodal field per
+  output time, the tables of `job.dat` matched to the times within `TRANSIENT_CCX_TIME_REL` (others, such as
+  the remainder increment, ignored). A Tet10 mesh is `Error::Model`, as for `run_thermal`; test:
+  `cargo test -p rumi-ccx --test transient`.
 - `inp::write_model(&VolumeMesh, &Model) -> Result<String, Error>`: the model blocks of `job.inp` both
   analyses share. `inp::Model` carries what one analysis uses: a thermal run fills `k` and `fixed`, a static
   run `materials` and `constraints` (and `t_ref`); `general` and `tensors` hold the general materials and
