@@ -244,7 +244,7 @@ From the spike ([#3054]), accepted by `ccx` 2.23 with no `*ERROR` and no warning
 *INITIAL CONDITIONS, TYPE=TEMPERATURE
 NALL, <t0>
 *BOUNDARY            (fixed faces at 11, as the steady deck)
-*STEP
+*STEP, INC=<n>       (n = ceil(total / dt) + 1: the +1 covers the floating-point remainder increment)
 *HEAT TRANSFER, DIRECT, SOLVER=SPOOLES
 <dt>, <total>
 *NODE PRINT, NSET=NALL, FREQUENCY=1

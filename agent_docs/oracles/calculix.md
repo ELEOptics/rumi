@@ -55,7 +55,9 @@ The run's input hashes cover `job.inp`, so the model is part of the run id.
   deck writes the real `*DENSITY` rho and `*SPECIFIC HEAT` cp per region (kg/m^3, J/(kg K)); the steady, static
   and frequency decks keep `*DENSITY` 1 as above, since a transient step has no gravity, so no existing deck
   changes. `*INITIAL CONDITIONS` is `t_ref` = the initial temperature t0, and the fixed `*BOUNDARY` blocks hold
-  from the first increment. The step is `*HEAT TRANSFER, DIRECT, SOLVER=SPOOLES` with `dt, total` (fixed
+  from the first increment. The step opens `*STEP, INC=<n>`, n = ceil(total / dt) + 1 (ccx stops at 100
+  increments by default; the +1 covers the floating-point remainder increment), then
+  `*HEAT TRANSFER, DIRECT, SOLVER=SPOOLES` with `dt, total` (fixed
   increments, `total` the last output time), the `*FILM` cards as the steady step writes them, and
   `*NODE PRINT, NSET=NALL, FREQUENCY=1` of `NT`. `job.dat` then holds one `temperatures for set NALL and time
   <t>` table per increment (the time to 8 significant digits), blocks ascending in one file; the floating-point

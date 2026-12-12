@@ -616,6 +616,10 @@ pub fn write_step(mesh: &VolumeMesh, step: &Step) -> Result<String, Error> {
                     "a transient step needs 0 < dt <= total, got dt {dt} and total {total}"
                 )));
             }
+            // ccx caps a step at 100 increments unless INC says more; +1 covers the
+            // floating-point remainder increment (spike #3054).
+            let inc = (total / dt).ceil() + 1.0;
+            out = format!("*STEP, INC={inc}\n");
             writeln!(
                 out,
                 "*HEAT TRANSFER, DIRECT, SOLVER=SPOOLES\n{}, {}",
@@ -1111,9 +1115,25 @@ mod tests {
         .unwrap();
         assert_eq!(
             step,
-            "*STEP\n*HEAT TRANSFER, DIRECT, SOLVER=SPOOLES\n1e0, 4e1\n*FILM\n1, F1, 3e2, 5e0\n\
+            "*STEP, INC=41\n*HEAT TRANSFER, DIRECT, SOLVER=SPOOLES\n1e0, 4e1\n*FILM\n1, F1, 3e2, 5e0\n\
              *NODE PRINT, NSET=NALL, FREQUENCY=1\nNT\n*END STEP\n"
         );
+    }
+
+    #[test]
+    fn transient_step_caps_increments_above_the_default() {
+        // Oracle: spike #3054 (ccx stops at 100 increments by default; the remainder adds one).
+        let conv = [film("f1")];
+        let step = write_step(
+            &tagged_tet4(),
+            &Step::Transient {
+                convection: &conv,
+                dt: Time::new(0.25),
+                total: Time::new(40.0),
+            },
+        )
+        .unwrap();
+        assert!(step.starts_with("*STEP, INC=161\n"), "{step}");
     }
 
     #[test]
