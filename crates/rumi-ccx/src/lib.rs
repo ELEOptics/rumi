@@ -44,7 +44,8 @@ pub enum Error {
         detail: String,
     },
     /// The mesh or case cannot be written as a model: a node outside the mesh, a region with no material,
-    /// a non-finite value, or a Tet10 mesh for `run_thermal`.
+    /// a non-finite value, no or unsorted output times for a transient run, `0 < dt <= total` not held, a
+    /// transient step of more than 1e7 increments, or a Tet10 mesh for `run_thermal` or `run_thermal_transient`.
     Model {
         /// What was wrong with it.
         detail: String,

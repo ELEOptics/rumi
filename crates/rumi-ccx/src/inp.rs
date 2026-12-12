@@ -586,7 +586,8 @@ fn write_films(
 /// The step block of `job.inp` for `mesh`: it follows [`write_model`]'s blocks. The `*BOUNDARY` blocks
 /// there stay in force through the step (a model-level boundary persists), so none is repeated here.
 /// A convection tag the mesh does not have, one with quad faces (row AX) or a face of no tet, a temperature list not one per node, or a
-/// non-finite value is `Error::Model`.
+/// non-finite value is `Error::Model`. So is a `Step::Transient` unless `0 < dt <= total` holds, or when
+/// `ceil(total / dt)` is over 1e7 increments (the step's `INC` is that count plus one).
 pub fn write_step(mesh: &VolumeMesh, step: &Step) -> Result<String, Error> {
     let finite = |x: f64, what: &str| {
         if x.is_finite() {

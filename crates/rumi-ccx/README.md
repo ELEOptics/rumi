@@ -53,11 +53,13 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
   `*EXPANSION` holds total coefficients about `ZERO`, not the table's instantaneous ones), an expansion
   or a conductivity with off-diagonal terms in its frame, and a region whose general material and
   conductivity tensor are in different frames (a section has one orientation).
-- `inp::write_step(&VolumeMesh, &Step) -> Result<String, Error>`: the thermal or static step block
-  (`inp::Step::Thermal` or `Step::Static`). It follows `write_model`'s blocks and repeats no `*BOUNDARY`.
+- `inp::write_step(&VolumeMesh, &Step) -> Result<String, Error>`: the thermal, transient, static or frequency step block
+  (`inp::Step::Thermal`, `Step::Transient`, `Step::Static` or `Step::Frequency`). It follows `write_model`'s blocks
+  and repeats no `*BOUNDARY`.
 - `Error`: `CcxUnavailable`, `CcxFailed { status, tail }`, `Dat`, `Model` (a mesh or case that cannot be
-  written as a model: a node outside the mesh, a region with no material, a non-finite value, or a Tet10
-  mesh for `run_thermal`), `Io`.
+  written as a model: a node outside the mesh, a region with no material, a non-finite value, no or
+  unsorted output times for a transient run, `0 < dt <= total` not held, more than 1e7 transient steps, or a
+  Tet10 mesh for `run_thermal` or `run_thermal_transient`), `Io`.
 
 ## Test
 
