@@ -398,6 +398,10 @@ pub(crate) fn refine<P: Plane + ?Sized>(
     // Each triangle's chord-or-normal verdict, by its corners as `kept` gives them: a function of those corners, which
     // no insertion moves, so it is read once and kept while the triangle stays (a chart face's read is `closest_point`).
     let mut verdict: HashMap<[usize; 3], bool> = HashMap::new();
+    // Each triangle's circumcentre's CDT position ([`Plane::place`]), by its corners as `kept` gives them: a function of
+    // those corners too, so it is placed once while the triangle stays (a uv face's place is `Surface::invert`; row
+    // uv-step6-speed).
+    let mut placed: HashMap<[usize; 3], Option<[f64; 2]>> = HashMap::new();
     // Whether the face has asked for a piece in any pass (CR #3150): it keeps refining, and returns when nothing more
     // can be inserted.
     let mut face_asked = false;
@@ -447,7 +451,9 @@ pub(crate) fn refine<P: Plane + ?Sized>(
                 // Sized, the circumcentre goes in first (CR #2449); the centroid stays as its fallback.
                 if floor.is_some()
                     && let Some((_, centre)) = triangle_angle_and_circumcentre(corners)
-                    && let Some(at) = plane.place(brep, face, &uv, centre)
+                    && let Some(at) = *placed
+                        .entry(*t)
+                        .or_insert_with(|| plane.place(brep, face, &uv, centre))
                 {
                     chord_cc.push((
                         bad.len() - 1,
@@ -475,7 +481,10 @@ pub(crate) fn refine<P: Plane + ?Sized>(
                 && smallest < floor
             {
                 under += 1;
-                if let Some(at) = plane.place(brep, face, &uv, centre) {
+                if let Some(at) = *placed
+                    .entry(*t)
+                    .or_insert_with(|| plane.place(brep, face, &uv, centre))
+                {
                     angle_only.push(AngleBad {
                         t: *t,
                         corners,
@@ -3317,6 +3326,127 @@ mod tests {
         assert!(
             kept_still > 20 && gone > 20,
             "{kept_still} still in their kept triangle, {gone} whose triangle went"
+        );
+    }
+
+    #[test]
+    fn each_triangles_circumcentre_is_placed_once() {
+        // oracle: property. Row uv-step6-speed: a triangle's circumcentre and its CDT position (`Plane::place`, a
+        // uv face's `Surface::invert`) are functions of its three corners, which no later insertion moves, so `refine`
+        // places each triangle's circumcentre once and keeps the answer while the triangle stays (as its chord verdict);
+        // re-placing every bad triangle on each pass was about a fifth of NIST ctc_02 ap242-e2's surface stage. A
+        // stand-in plane (the mm plane z = 0) whose miss is a triangle's area over 20 against a chord of 0.1, sized at
+        // a 25-degree floor, refines a 20 mm square with four interior points over several passes; each (uv, centre)
+        // it is asked to place is asked once.
+        use std::cell::RefCell;
+        struct Counting(RefCell<HashMap<Vec<u64>, usize>>);
+        impl Plane for Counting {
+            fn corner_uv(&self, cdt: &Cdt, i: usize) -> [f64; 2] {
+                let p = cdt.vertex(FixedVertexHandle::from_index(i)).position();
+                [p.x, p.y]
+            }
+            fn centroid(&self, _: &Cdt, _: [usize; 3], uv: &[[f64; 2]; 3]) -> [f64; 2] {
+                [0, 1].map(|k| (uv[0][k] + uv[1][k] + uv[2][k]) / 3.0)
+            }
+            fn miss(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                uv: &[[f64; 2]; 3],
+                _: [f64; 3],
+            ) -> Result<f64, Error> {
+                let (a, b, c) = (uv[0], uv[1], uv[2]);
+                let area =
+                    ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).abs() / 2.0;
+                Ok(area / 20.0)
+            }
+            fn place(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                uv: &[[f64; 2]; 3],
+                c: [f64; 3],
+            ) -> Option<[f64; 2]> {
+                let key = uv.iter().flatten().chain(&c).map(|x| x.to_bits()).collect();
+                *self.0.borrow_mut().entry(key).or_default() += 1;
+                Some([c[0], c[1]])
+            }
+            fn tiny(&self, _: &Cdt, _: [usize; 3], _: f64) -> bool {
+                false
+            }
+            fn lift_new(
+                &mut self,
+                _: &Brep,
+                _: FaceId,
+                cdt: &Cdt,
+                node_of: &mut Vec<usize>,
+                cache: &mut EdgeCache<'_>,
+            ) -> Result<(), Error> {
+                for i in node_of.len()..cdt.num_vertices() {
+                    let [x, y] = self.corner_uv(cdt, i);
+                    node_of.push(cache.add_node(pt(x, y, 0.0)));
+                }
+                Ok(())
+            }
+        }
+        let (brep, f) = cylinder_face();
+        let p = Params {
+            chord: DistTol::new(Length::new(0.1)),
+            angle: rumi_core::tolerance::AngTol::new(1.0).unwrap(),
+            max_points_per_face: 100_000,
+            sizing: Some(crate::Sizing {
+                max_edge: Length::new(100.0),
+                min_angle: rumi_core::units::Angle::new(25f64.to_radians()),
+            }),
+        };
+        let given = [
+            [0., 0.],
+            [20., 0.],
+            [20., 20.],
+            [0., 20.],
+            [3., 4.],
+            [15., 2.5],
+            [11., 17.],
+            [6., 13.],
+        ];
+        let mut cache = EdgeCache::new(&brep, Vec::<VertexId>::new(), &p);
+        let mut cdt = Cdt::new();
+        let mut node_of = Vec::new();
+        let hs: Vec<_> = given
+            .iter()
+            .map(|c| {
+                node_of.push(cache.add_node(pt(c[0], c[1], 0.0)));
+                insert_uv(&mut cdt, c[0], c[1]).unwrap()
+            })
+            .collect();
+        for k in 0..4 {
+            cdt.add_constraint(hs[k], hs[(k + 1) % 4]);
+        }
+        let mut plane = Counting(RefCell::new(HashMap::new()));
+        refine(
+            &brep,
+            f,
+            &mut cdt,
+            &mut plane,
+            &mut node_of,
+            given.len(),
+            &mut cache,
+            &p,
+        )
+        .unwrap();
+        assert!(
+            cdt.num_vertices() > given.len() + 20,
+            "{} vertices: the square was not refined over several passes",
+            cdt.num_vertices()
+        );
+        let placed = plane.0.into_inner();
+        let twice = placed.values().filter(|&&n| n > 1).count();
+        assert!(placed.len() > 20, "{} circumcentres placed", placed.len());
+        assert_eq!(
+            twice,
+            0,
+            "{twice} of {} circumcentres placed more than once",
+            placed.len()
         );
     }
 }
