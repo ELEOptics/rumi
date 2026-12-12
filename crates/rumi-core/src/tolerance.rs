@@ -498,6 +498,13 @@ pub const TRANSIENT_STEP_REL: RelTol = RelTol(Ratio::new(1e-9));
 /// 1/n relative, above 1e-7 up to 1e7 steps. `TRANSIENT_STEP_REL` (1e-9) would reject a valid table.
 pub const TRANSIENT_CCX_TIME_REL: RelTol = RelTol(Ratio::new(1e-7));
 
+/// rumi's transient field and CalculiX's `*HEAT TRANSFER, DIRECT` agree on one mesh when every node differs
+/// by at most this, in K (spec E5-06, O2 of plan #3128). 1 K (TempTol, kelvin), provisional: the spec's stop
+/// threshold, above which rumi's lumped capacity matrix is a CR to the consistent one. Plan #3128's item
+/// #3140 replaces it with 3 times the measured largest difference at dt = 1 s, rounded up to 1, 2 or 5
+/// times a power of ten.
+pub const TRANSIENT_XCHECK_T: TempTol = TempTol(Temperature::new(1.0));
+
 /// How far a material's tensor inputs may be from what they must be exactly and still be accepted
 /// (`rumi_fem::GeneralMaterial::check`, `ConductivityTensor::check`; ADR-0065). 1e-9 (dimensionless,
 /// relative). A stiffness, an expansion or a conductivity matrix is symmetric when each pair of mirrored

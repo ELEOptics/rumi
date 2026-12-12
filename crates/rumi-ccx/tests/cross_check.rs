@@ -10,13 +10,13 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use rumi_ccx::{
-    Axis, Convection, ElasticMaterial, FacePlane, Mount, StaticCase, ThermalCase, run_static,
-    run_thermal,
+    Axis, Convection, ElasticMaterial, FacePlane, Mount, StaticCase, ThermalCase, TransientCase,
+    run_static, run_thermal, run_thermal_transient,
 };
-use rumi_core::tolerance::{XCHECK_T, XCHECK_U_REL};
+use rumi_core::tolerance::{TRANSIENT_XCHECK_T, XCHECK_T, XCHECK_U_REL};
 use rumi_core::{
-    BodyForce, Conductivity, Cte, HeatGeneration, HeatTransferCoeff, Length, Point3, Ratio, Stress,
-    Temperature,
+    BodyForce, Conductivity, Cte, Density, HeatGeneration, HeatTransferCoeff, Length, Point3,
+    Ratio, SpecificHeat, Stress, Temperature, Time,
 };
 use rumi_mesh::VolumeMesh;
 use rumi_mesh_gmsh::{ElementOrder, MeshSpec};
@@ -371,4 +371,111 @@ fn triplet_agrees_with_calculix() {
     let dt = max_dt(&t_rumi, &ccx_t.temperature);
     let du = rel_du(&u_rumi, &ccx_u(&ccx_s.u));
     check("triplet", mesh.nodes.len(), dt, mesh.nodes.len(), du);
+}
+
+/// The bar's transient: rumi's `run_transient_on_mesh` against CalculiX's `*HEAT TRANSFER, DIRECT` on the
+/// same Tet4 mesh (5 mm), from 293.15 K with z = 0 stepped to 313.15 K and the four lateral faces under a
+/// film, at dt = 1 s and 0.25 s, every node at 10, 20 and 40 s. Prints the largest |dT| per dt and time.
+///
+/// oracle: reference CalculiX 2.23 (ADR-0016), plan #3128 O2.
+#[test]
+#[ignore = "#3140: TRANSIENT_XCHECK_T is provisional at 1 K until the measured gap sets it"]
+fn bar_transient_matches_calculix() {
+    let step = fixture("bar.step");
+    let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cross_check_bar_transient");
+    let _ = std::fs::remove_dir_all(&runs_root);
+    let (t_hot, t_amb) = (313.15, 293.15);
+    let region = "gmsh:1".to_string();
+    let k = BTreeMap::from([(region.clone(), Conductivity::new(167.0))]);
+    let rho = BTreeMap::from([(region.clone(), Density::new(2330.0))]);
+    let cp = BTreeMap::from([(region, SpecificHeat::new(700.0))]);
+    let fixed = vec![(plane(Axis::Z, 0.0), Temperature::new(t_hot))];
+    let spec = MeshSpec {
+        size: Length::new(5.0),
+        order: ElementOrder::Linear,
+        boolean_tolerance: rumi_core::tolerance::IMPORT_BOOLEAN.length(),
+    };
+    let (mesh_run, mesh) = rumi_mesh_gmsh::mesh_step_spec(&step, &spec, &runs_root).expect("mesh");
+    let laterals = [
+        plane(Axis::X, 0.0),
+        plane(Axis::X, 10.0),
+        plane(Axis::Y, 0.0),
+        plane(Axis::Y, 10.0),
+    ];
+    let convection: Vec<Convection> = mesh
+        .boundary
+        .iter()
+        .filter(|(_, tris)| {
+            laterals
+                .iter()
+                .any(|p| tris.iter().flatten().all(|&n| p.contains(&mesh.nodes[n])))
+        })
+        .map(|(tag, _)| Convection {
+            face: tag.clone(),
+            h: HeatTransferCoeff::new(10.0),
+            ambient: Temperature::new(t_amb),
+        })
+        .collect();
+    assert_eq!(convection.len(), 4, "four lateral faces: {convection:?}");
+    let tol = TRANSIENT_XCHECK_T.kelvin().value();
+    let times: Vec<Time> = [10.0, 20.0, 40.0].map(Time::new).to_vec();
+    for dt in [1.0, 0.25] {
+        let input = rumi_thermal::TransientRunInput {
+            fixed: &fixed,
+            convection: &convection,
+            k: &k,
+            q: HeatGeneration::default(),
+            t0: Temperature::new(t_amb),
+            dt: Time::new(dt),
+            times: &times,
+            rho: &rho,
+            cp: &cp,
+        };
+        let rumi = rumi_thermal::run_transient_on_mesh(&mesh, &mesh_run.id, &input, &runs_root)
+            .expect("rumi transient run");
+        let case = TransientCase {
+            fixed: fixed.clone(),
+            convection: convection.clone(),
+            k: k.clone(),
+            density: rho.clone(),
+            specific_heat: cp.clone(),
+            t0: Temperature::new(t_amb),
+            dt: Time::new(dt),
+            times: times.clone(),
+        };
+        let ccx = run_thermal_transient(&mesh, &case, &runs_root).expect("ccx transient run");
+        println!(
+            "calculix transient run: {}",
+            runs_root.join(ccx.run.as_str()).display()
+        );
+        assert_eq!(ccx.series.len(), times.len(), "one field per output time");
+        for (time, (_, ccx_t)) in times.iter().zip(&ccx.series) {
+            let nodal = read_json(
+                &runs_root
+                    .join(rumi.as_str())
+                    .join("t")
+                    .join(format!("{}", time.value()))
+                    .join("nodal.json"),
+            );
+            let mut t_rumi = vec![None; mesh.nodes.len()];
+            for node in nodal.as_array().expect("nodal.json is an array") {
+                let id = node["id"].as_u64().expect("id") as usize;
+                t_rumi[id] = Some(Temperature::new(node["T_K"].as_f64().expect("T_K")));
+            }
+            let t_rumi: Vec<Temperature> = t_rumi
+                .into_iter()
+                .map(|t| t.expect("every node has T"))
+                .collect();
+            let d = max_dt(&t_rumi, ccx_t);
+            println!(
+                "bar transient: dt {dt} s, t {} s: max |dT| {d:.3e} K (tolerance {tol:e})",
+                time.value()
+            );
+            assert!(
+                d <= tol,
+                "dt {dt} s, t {} s: max |dT| {d} K > {tol} K",
+                time.value()
+            );
+        }
+    }
 }
