@@ -44,7 +44,8 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
   hashes `dt` and each time as the `f64`'s `{}` text with `t0`, `rho`, `cp` and the steady inputs.
   `TransientRunInput::check()` refuses, without a mesh, a `dt`, `t0`, `rho` or `cp` not finite and positive,
   `times` empty, unordered or not positive, a time off the `dt` grid beyond `TRANSIENT_STEP_REL` (the error
-  names the nearest multiples), a key over 64 bytes, and a `rho` or `cp` region missing or extra against `k`
+  names the nearest multiples), two times on one step (naming both), a last time over 1e8 steps (naming the count
+  and the cap), a key over 64 bytes, and a `rho` or `cp` region missing or extra against `k`
   (`Error::Failed` `material`); the run calls it first. A mesh with hexes or wedges is `Error::NotImplemented`.
 - `fixed_nodes(&VolumeMesh, &[(FacePlane, Temperature)]) -> Result<BTreeMap<usize, Temperature>, Error>`: the
   nodes the steady runs hold at a temperature (every corner node of every face tag lying in a plane; a Tet10 mesh's
