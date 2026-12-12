@@ -134,9 +134,9 @@ pub(crate) fn insert_uv(
     cdt.insert(Point2::new(snap(u), snap(v)))
 }
 
-/// The faces of `cdt` inside the constraints (outer faces and holes excluded: spade's odd winding), as the
-/// three vertex indices of each, counter-clockwise in uv (spec E4-05, step 5).
-pub(crate) fn kept(cdt: &mut Cdt) -> Vec<[usize; 3]> {
+/// [`kept`] as spade gives it: a refinement allowed no vertex, which only classifies the faces.
+#[cfg(test)]
+fn kept_by_refine(cdt: &mut Cdt) -> Vec<[usize; 3]> {
     let refined = cdt.refine(
         RefinementParameters::new()
             .exclude_outer_faces(true)
@@ -149,6 +149,58 @@ pub(crate) fn kept(cdt: &mut Cdt) -> Vec<[usize; 3]> {
         .filter(|tri| !excluded.contains(&tri.fix().index()))
         .map(|tri| tri.vertices().map(|v| v.fix().index()))
         .collect()
+}
+
+/// The faces of `cdt` inside the constraints (outer faces and holes excluded: spade's odd winding), as the
+/// three vertex indices of each, counter-clockwise in uv (spec E4-05, step 5), in face order.
+///
+/// The classification is spade's (`calculate_outer_faces`, which its refinement runs first; [`kept_by_refine`]): from
+/// the convex hull, peel a layer of faces reached without crossing a constraint edge, the faces across one starting the
+/// next layer, the two kinds swapping sets each layer; the set of the last layer's kind is excluded. Done here on face
+/// indices, it skips the refinement's set-up of every hull edge and face (row uv-step6-speed).
+pub(crate) fn kept(cdt: &mut Cdt) -> Vec<[usize; 3]> {
+    let excluded = outer_faces(cdt);
+    cdt.inner_faces()
+        .filter(|tri| !excluded[tri.fix().index()])
+        .map(|tri| tri.vertices().map(|v| v.fix().index()))
+        .collect()
+}
+
+/// spade's outer faces of `cdt`, by face index: the peeling of [`kept`], step for step.
+fn outer_faces(cdt: &Cdt) -> Vec<bool> {
+    let n = cdt.num_all_faces();
+    if cdt.all_vertices_on_line() {
+        return vec![false; n];
+    }
+    let mut inner = vec![false; n];
+    let mut outer = vec![false; n];
+    let mut current: Vec<_> = cdt.convex_hull().map(|edge| edge.rev()).collect();
+    let mut next = Vec::new();
+    let mut return_outer = true;
+    loop {
+        while let Some(edge) = current.pop() {
+            let (list, set) = if edge.is_constraint_edge() {
+                (&mut next, &mut inner)
+            } else {
+                (&mut current, &mut outer)
+            };
+            if let Some(face) = edge.face().as_inner() {
+                let i = face.fix().index();
+                if !set[i] {
+                    set[i] = true;
+                    list.push(edge.prev().rev());
+                    list.push(edge.next().rev());
+                }
+            }
+        }
+        if next.is_empty() {
+            break;
+        }
+        std::mem::swap(&mut inner, &mut outer);
+        std::mem::swap(&mut next, &mut current);
+        return_outer = !return_outer;
+    }
+    if return_outer { outer } else { inner }
 }
 
 /// The plane a face's CDT lives in, for steps 5 and 6: how a CDT point is read as a uv, how a triangle's chord is
@@ -3448,5 +3500,63 @@ mod tests {
             "{twice} of {} circumcentres placed more than once",
             placed.len()
         );
+    }
+
+    #[test]
+    fn kept_is_spades_classification_of_the_faces() {
+        // oracle: property. Row uv-step6-speed: `kept` peels the CDT's faces in layers from its convex hull, crossing a
+        // constraint edge into the next layer, as spade's own refinement does before it inserts anything (its
+        // `calculate_outer_faces`, run by a `refine` allowed no vertex), and keeps the faces spade keeps, in face
+        // order; without spade's set-up of every hull edge and face, which a refinement allowed no vertex never reads.
+        // Four constrained regions with scattered interior points (a fixed linear congruential sequence): an L shape
+        // (concave, so faces between it and its hull are out), a square with a square hole, the same hole with an
+        // island in it, and an island touching nothing; each gives spade's list exactly.
+        let mut state = 777u64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let l_shape = vec![vec![
+            [0., 0.],
+            [10., 0.],
+            [10., 4.],
+            [4., 4.],
+            [4., 10.],
+            [0., 10.],
+        ]];
+        let square = |a: f64, b: f64| vec![[a, a], [b, a], [b, b], [a, b]];
+        let holed = vec![square(0., 10.), square(3., 7.)];
+        let island = vec![square(0., 10.), square(3., 7.), square(4., 6.)];
+        let apart = vec![square(0., 4.), square(6., 10.)];
+        for (name, rings) in [
+            ("L shape", l_shape),
+            ("holed", holed),
+            ("island", island),
+            ("apart", apart),
+        ] {
+            let mut cdt = Cdt::new();
+            for ring in &rings {
+                let hs: Vec<_> = ring
+                    .iter()
+                    .map(|p| cdt.insert(Point2::new(p[0], p[1])).unwrap())
+                    .collect();
+                for k in 0..hs.len() {
+                    cdt.add_constraint(hs[k], hs[(k + 1) % hs.len()]);
+                }
+            }
+            for _ in 0..80 {
+                cdt.insert(Point2::new(0.2 + 9.6 * next(), 0.2 + 9.6 * next()))
+                    .unwrap();
+            }
+            let want = kept_by_refine(&mut cdt);
+            let got = kept(&mut cdt);
+            assert!(
+                !want.is_empty() && want.len() < cdt.num_inner_faces(),
+                "{name}"
+            );
+            assert_eq!(got, want, "{name}");
+        }
     }
 }
