@@ -1,8 +1,10 @@
 //! The transient run (plan #3128 row AS, spec E5-06 items 3-5): one run per request, each output time a
 //! steady-form result under `t/<key>/`.
 //!
+//! O3 (same plan): the bar against the slab series, first order in dt, and the steady limit.
+//!
 //! oracle: spec E2-04 (reuse); spec E5-06 items 3-5; each stored field is compared with `solve_transient`'s
-//! at the same step.
+//! at the same step; closed-form slab series (Carslaw and Jaeger 1959 section 3.3); property: long-time limit.
 
 mod common;
 
@@ -18,10 +20,14 @@ use rumi_fem::{ConvectiveFace, TransientInput, solve_transient};
 use rumi_mesh::VolumeMesh;
 use rumi_thermal::{
     Axis, Convection, ElementOrder, FacePlane, MeshSpec, RunId, TransientRunInput, fixed_nodes,
-    run_transient_on_mesh,
+    run_steady_on_mesh, run_transient_on_mesh,
 };
 
 use common::read_json;
+use rumi_core::tolerance::{
+    COINCIDENT, TRANSIENT_ORDER_RATIO, TRANSIENT_ORDER_SIGNAL_T, TRANSIENT_SLAB_T,
+    TRANSIENT_STEADY_T,
+};
 
 /// The 10 x 10 x 100 mm bar (`fixtures/README.md`) at 5 mm Tet4, meshed into a fresh runs root.
 fn bar(name: &str) -> (VolumeMesh, RunId, PathBuf) {
@@ -384,4 +390,173 @@ fn each_output_time_is_a_steady_form_result() {
         assert_eq!(export["run"], id.as_str());
         assert_eq!(export["upstream"], serde_json::json!([mesh_run.as_str()]));
     }
+}
+
+/// The `T_K` of every node of the run's `nodal.json` at `rel` (`t/<key>/nodal.json`, or `nodal.json`).
+fn nodal_t(dir: &Path, rel: &str) -> Vec<f64> {
+    let text = std::fs::read_to_string(dir.join(rel).join("nodal.json")).expect("nodal.json");
+    text.lines()
+        .filter_map(|l| l.trim().strip_prefix("\"T_K\": "))
+        .map(|v| v.trim_end_matches(',').parse().expect("T_K"))
+        .collect()
+}
+
+const BAR_L_M: f64 = 0.1;
+const BAR_K: f64 = 167.0;
+const BAR_RHO: f64 = 2330.0;
+const BAR_CP: f64 = 700.0;
+
+/// Carslaw and Jaeger 1959 section 3.3: a slab of length `BAR_L_M`, initially at `t0`, its z = 0 face held at
+/// `t1` and its z = L face insulated, at the insulated end and time `t` (s), 400 terms.
+fn slab_end(t0: f64, t1: f64, t: f64) -> f64 {
+    let alpha = BAR_K / (BAR_RHO * BAR_CP);
+    let sum: f64 = (0..400)
+        .map(|n| {
+            let m = (2 * n + 1) as f64 * std::f64::consts::PI / (2.0 * BAR_L_M);
+            let sign = if n % 2 == 0 { 1.0 } else { -1.0 };
+            4.0 / ((2 * n + 1) as f64 * std::f64::consts::PI) * sign * (-alpha * m * m * t).exp()
+        })
+        .sum();
+    t1 - (t1 - t0) * sum
+}
+
+/// The mean temperature of the nodes on the insulated end (z = 100 mm).
+fn insulated_end(mesh: &VolumeMesh, field: &[f64]) -> f64 {
+    let ends: Vec<f64> = mesh
+        .nodes
+        .iter()
+        .zip(field)
+        .filter(|(p, _)| (p.z.value() - 100.0).abs() <= COINCIDENT.length().value())
+        .map(|(_, t)| *t)
+        .collect();
+    assert!(!ends.is_empty(), "the z = 100 mm end has nodes");
+    ends.iter().sum::<f64>() / ends.len() as f64
+}
+
+/// The bar's z = 0 face stepped from 300 K to 400 K, the other faces insulated, run at `dt` with outputs at
+/// `times`; the insulated end's mean temperature at each time.
+fn end_series(
+    (mesh, mesh_run, runs): &(VolumeMesh, RunId, PathBuf),
+    dt: f64,
+    times: &[f64],
+) -> Vec<f64> {
+    let mut req = Request::new();
+    req.dt = dt;
+    req.times = times.to_vec();
+    let id = req.run(mesh, mesh_run, runs).expect("transient run");
+    let dir = runs.join(id.as_str());
+    times
+        .iter()
+        .map(|t| insulated_end(mesh, &nodal_t(&dir, &format!("t/{t}"))))
+        .collect()
+}
+
+/// Given the bar with z = 0 stepped by 100 K; when it runs at dt = 1 s and 0.5 s; then the Richardson value
+/// `2 T_{dt/2} - T_dt` at the insulated end at 40 s is within `TRANSIENT_SLAB_T` of the 400-term series.
+#[test]
+#[ignore = "#3141: unskipped by #3142, which measures the residual and sets TRANSIENT_SLAB_T"]
+fn bar_matches_the_slab_series_after_richardson() {
+    let bar = bar("transient_slab_series");
+    let times = [10.0, 20.0, 30.0, 40.0];
+    let coarse = end_series(&bar, 1.0, &times);
+    let fine = end_series(&bar, 0.5, &times);
+    println!("t (s)   T(dt=1)     T(dt=0.5)   series");
+    for (i, t) in times.iter().enumerate() {
+        println!(
+            "{t:5}   {:.5}   {:.5}   {:.5}",
+            coarse[i],
+            fine[i],
+            slab_end(300.0, 400.0, *t)
+        );
+    }
+    let richardson = 2.0 * fine[3] - coarse[3];
+    let series = slab_end(300.0, 400.0, 40.0);
+    let tol = TRANSIENT_SLAB_T.kelvin().value();
+    println!(
+        "Richardson {richardson:.5} K, series {series:.5} K, residual {:.5} K beside {tol} K",
+        (richardson - series).abs()
+    );
+    assert!(
+        (richardson - series).abs() <= tol,
+        "Richardson {richardson} vs series {series} within {tol}"
+    );
+}
+
+/// Given the bar run at dt = 4, 2 and 1 s; when the insulated end at 40 s is compared; then the ratio of
+/// successive differences is inside `TRANSIENT_ORDER_RATIO` (first order in dt) and each difference is at
+/// least 100 times the 1e-4 K print resolution.
+#[test]
+#[ignore = "#3141: unskipped by #3142, which measures the ratio"]
+fn error_is_first_order_in_dt() {
+    let bar = bar("transient_first_order");
+    let t: Vec<f64> = [4.0, 2.0, 1.0]
+        .iter()
+        .map(|&dt| end_series(&bar, dt, &[40.0])[0])
+        .collect();
+    let (d1, d2) = (t[0] - t[1], t[1] - t[2]);
+    let ratio = d1 / d2;
+    let (lo, hi) = TRANSIENT_ORDER_RATIO;
+    let signal = TRANSIENT_ORDER_SIGNAL_T.kelvin().value();
+    println!(
+        "T = {t:?}, differences {d1:e}, {d2:e}, ratio {ratio} in ({}, {})",
+        lo.value(),
+        hi.value()
+    );
+    assert!(
+        d1.abs() >= signal && d2.abs() >= signal,
+        "differences {d1}, {d2} too small to be signal"
+    );
+    assert!(
+        ratio > lo.value() && ratio < hi.value(),
+        "ratio {ratio} outside ({}, {})",
+        lo.value(),
+        hi.value()
+    );
+}
+
+/// Given the bar with z = 0 fixed, a film on one face and a source; when it runs 30 slowest time constants at
+/// dt <= tau/10; then every node is within `TRANSIENT_STEADY_T` of `run_steady_on_mesh`'s `nodal.json`.
+#[test]
+#[ignore = "#3141: unskipped by #3142, which runs it"]
+fn long_time_limit_equals_thermal_steady() {
+    let (mesh, mesh_run, runs) = bar("transient_steady_limit");
+    let mut req = Request::new();
+    req.q = 1e5;
+    req.convection = vec![Convection {
+        face: mesh.boundary.keys().next().expect("a boundary tag").clone(),
+        h: HeatTransferCoeff::new(25.0),
+        ambient: Temperature::new(293.0),
+    }];
+    // The slowest time constant of the bar with z = 0 fixed: 4 rho cp L^2 / (pi^2 k).
+    let tau = 4.0 * BAR_RHO * BAR_CP * BAR_L_M * BAR_L_M / (std::f64::consts::PI.powi(2) * BAR_K);
+    let dt = 3.0;
+    assert!(dt <= tau / 10.0, "dt {dt} s over tau/10 = {} s", tau / 10.0);
+    let steps = (30.0 * tau / dt).ceil();
+    let t_end = steps * dt;
+    req.dt = dt;
+    req.times = vec![t_end];
+    let id = req.run(&mesh, &mesh_run, &runs).expect("transient run");
+    let steady = run_steady_on_mesh(
+        &mesh,
+        &mesh_run,
+        &req.fixed,
+        &req.convection,
+        &req.k,
+        HeatGeneration::new(req.q),
+        &runs,
+    )
+    .expect("steady run");
+    let got = nodal_t(&runs.join(id.as_str()), &format!("t/{t_end}"));
+    let want = nodal_t(&runs.join(steady.as_str()), "");
+    assert_eq!(got.len(), want.len());
+    let tol = TRANSIENT_STEADY_T.kelvin().value();
+    let worst = got
+        .iter()
+        .zip(&want)
+        .map(|(g, w)| (g - w).abs())
+        .fold(0.0, f64::max);
+    println!(
+        "tau {tau:.2} s, {steps} steps to {t_end} s; largest gap to thermal_steady {worst:e} K beside {tol:e} K"
+    );
+    assert!(worst <= tol, "gap {worst} K over {tol} K");
 }

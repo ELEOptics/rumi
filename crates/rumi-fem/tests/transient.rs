@@ -1,17 +1,22 @@
 //! O1 (plan #3128): implicit-Euler transient conduction with a lumped capacity matrix steps the closed-form
 //! lumped cooling, is unchanged when the capacity and the time double together, and factorizes once.
 //!
-//! oracle: closed-form lumped cooling, spec E5-06 Test plan; metamorphic time scaling; spec cost rule
+//! O3 (same plan): the lumped field on the bar stays between its extremes.
+//!
+//! oracle: closed-form lumped cooling, spec E5-06 Test plan; metamorphic time scaling; spec cost rule;
+//! property: bounded field
 
 use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
 
-use rumi_core::tolerance::{TRANSIENT_ALGEBRA_REL, TRANSIENT_SCALE_REL};
+use rumi_core::tolerance::{TRANSIENT_ALGEBRA_REL, TRANSIENT_SCALE_REL, TRANSIENT_STEADY_T};
 use rumi_core::{
     Conductivity, Density, HeatGeneration, HeatTransferCoeff, Length, Point3, SpecificHeat,
     Temperature, Time,
 };
 use rumi_fem::{ConvectiveFace, TransientInput, solve_transient};
 use rumi_mesh::VolumeMesh;
+use rumi_mesh_gmsh::{ElementOrder, MeshSpec, mesh_step_spec};
 
 const T0: f64 = 400.0;
 const T_INF: f64 = 300.0;
@@ -286,4 +291,54 @@ fn a_run_factorizes_once() {
     let out = solve_transient(&mesh, &input, &[10, STEPS]).expect("transient solve");
     assert_eq!(out.factorizations, 1);
     assert_eq!(out.temperature.len(), 2);
+}
+
+/// Given the 10 x 10 x 100 mm bar (5 mm Tet4) at 300 K with z = 0 held at 400 K and the rest insulated; when
+/// it is stepped at dt = 0.01 s; then no node at any stored step leaves [300 K, 400 K] by more than
+/// `TRANSIENT_STEADY_T` (the lumped capacity does not undershoot, spec E5-06 item 2).
+#[test]
+#[ignore = "#3141: unskipped by #3142, which measures the bar's K for a positive off-diagonal first"]
+fn lumped_field_stays_between_its_extremes() {
+    let (lo, hi) = (300.0, 400.0);
+    let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/bar.step");
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("transient-bounded-bar");
+    let _ = std::fs::remove_dir_all(&root);
+    let spec = MeshSpec {
+        size: Length::new(5.0),
+        order: ElementOrder::Linear,
+        boolean_tolerance: rumi_core::tolerance::IMPORT_BOOLEAN.length(),
+    };
+    let mesh = mesh_step_spec(&step, &spec, &root).expect("mesh the bar").1;
+    let n = mesh.tets.len();
+    let fixed: BTreeMap<usize, Temperature> = mesh
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.z.value().abs() <= rumi_core::tolerance::COINCIDENT.length().value())
+        .map(|(i, _)| (i, Temperature::new(hi)))
+        .collect();
+    assert!(!fixed.is_empty(), "the z = 0 face has nodes");
+    let source = vec![HeatGeneration::new(0.0); mesh.nodes.len()];
+    let input = TransientInput {
+        k: &vec![Conductivity::new(167.0); n],
+        rho: &vec![Density::new(RHO); n],
+        cp: &vec![SpecificHeat::new(CP); n],
+        source: &source,
+        fixed: &fixed,
+        convection: &[],
+        t0: Temperature::new(lo),
+        dt: Time::new(0.01),
+    };
+    let steps = [1, 2, 3, 5, 10, 20, 50, 100];
+    let out = solve_transient(&mesh, &input, &steps).expect("transient solve");
+    let tol = TRANSIENT_STEADY_T.kelvin().value();
+    let mut excursion = 0.0_f64;
+    for (s, field) in steps.iter().zip(&out.temperature) {
+        for t in field {
+            excursion = excursion.max(lo - t.value()).max(t.value() - hi);
+        }
+        println!("step {s}: excursion so far {excursion:e} K");
+    }
+    println!("largest excursion {excursion:e} K beside {tol:e} K");
+    assert!(excursion <= tol, "excursion {excursion} K over {tol} K");
 }

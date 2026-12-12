@@ -506,6 +506,33 @@ pub const TRANSIENT_CCX_TIME_REL: RelTol = RelTol(Ratio::new(1e-7));
 /// against CalculiX's consistent one, and peaks early, while the front crosses the mesh.
 pub const TRANSIENT_XCHECK_T: TempTol = TempTol(Temperature::new(5e-2));
 
+/// The Richardson value `2 T_{dt/2} - T_dt` of the transient bar and the 400-term Carslaw and Jaeger
+/// slab series agree when they differ by at most this, in K (spec E5-06, O3 of plan #3128;
+/// `bar_matches_the_slab_series_after_richardson`). 5e-2 K (TempTol, kelvin), provisional: 3 times the
+/// 0.0154 K Richardson residual spike #3054 measured on CalculiX for the same dt pair, 0.03 percent of the
+/// 100 K step. rumi's lumped matrix has its own spatial error, so the measure item (#3142) sets it to 3
+/// times rumi's measured residual and puts the measurement here.
+pub const TRANSIENT_SLAB_T: TempTol = TempTol(Temperature::new(5e-2));
+
+/// The open interval the ratio `(T_dt - T_dt/2) / (T_dt/2 - T_dt/4)` of successive differences must lie in
+/// for a first-order scheme (spec E5-06, O3; `error_is_first_order_in_dt`). (1.7, 2.3), dimensionless:
+/// halving dt halves the error, so first order gives 2; CalculiX on the same mesh measured 1.907 (spike
+/// #3054), inside by 0.2, and a second-order scheme gives 4, a zeroth-order one 1.
+pub const TRANSIENT_ORDER_RATIO: (Ratio, Ratio) = (Ratio::new(1.7), Ratio::new(2.3));
+
+/// Each difference of the order test must be at least this, in K (spec E5-06, O3;
+/// `error_is_first_order_in_dt`), or the ratio is noise. 1e-2 K (TempTol, kelvin): 100 times the 1e-4 K
+/// print resolution of `nodal.json` and `job.dat`; the spike's differences were 5600 times it.
+pub const TRANSIENT_ORDER_SIGNAL_T: TempTol = TempTol(Temperature::new(1e-2));
+
+/// The transient field after 30 slowest time constants equals `thermal_steady`'s, and a lumped field stays
+/// inside its extremes, when each node differs or leaves the range by at most this, in K (spec E5-06, O3;
+/// `long_time_limit_equals_thermal_steady`, `lumped_field_stays_between_its_extremes`). 1e-9 K (TempTol,
+/// kelvin): backward Euler decays as `(1 + dt/tau)^-N`, at dt = tau/10 and 30 tau `1.1^-300` is 4e-13 of
+/// the 100 K step, 4e-11 K; two Cholesky solves of one K differ by round-off near 1e-12 of the step,
+/// 1e-10 K, one decade under the bound.
+pub const TRANSIENT_STEADY_T: TempTol = TempTol(Temperature::new(1e-9));
+
 /// How far a material's tensor inputs may be from what they must be exactly and still be accepted
 /// (`rumi_fem::GeneralMaterial::check`, `ConductivityTensor::check`; ADR-0065). 1e-9 (dimensionless,
 /// relative). A stiffness, an expansion or a conductivity matrix is symmetric when each pair of mirrored
