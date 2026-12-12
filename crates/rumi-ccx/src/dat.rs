@@ -3,7 +3,7 @@
 //! a blank line, then one row per node: the 1-based node id and the values. CalculiX node n is rumi node
 //! n - 1; displacements are in m and are returned in mm.
 
-use rumi_core::{Frequency, Length, Mass, Temperature};
+use rumi_core::{Frequency, Length, Mass, Temperature, Time};
 
 use crate::Error;
 
@@ -86,6 +86,50 @@ pub fn read(text: &str, node_count: usize) -> Result<Tables, Error> {
     }
     finish(&mut out, current.take())?;
     Ok(out)
+}
+
+/// Reads every `temperatures for set NALL and time <t>` table of `text`, a mesh of `node_count` nodes: the
+/// text is split at each such header and each block is read by [`read`]. Returns one `(time, temperatures)`
+/// entry per table, in file order (ascending). A header whose time does not parse as a finite number, or a
+/// block `read` refuses, is `Error::Dat`.
+pub fn read_series(text: &str, node_count: usize) -> Result<Vec<(Time, Vec<Temperature>)>, Error> {
+    let is_header = |l: &str| {
+        l.trim_start()
+            .to_ascii_lowercase()
+            .starts_with("temperatures")
+    };
+    let mut blocks: Vec<Vec<&str>> = Vec::new();
+    for line in text.lines() {
+        if is_header(line) {
+            blocks.push(Vec::new());
+        }
+        if let Some(b) = blocks.last_mut() {
+            b.push(line);
+        }
+    }
+    blocks
+        .into_iter()
+        .map(|b| {
+            let header = b[0].trim();
+            let tok = header
+                .rsplit_once("time")
+                .map(|(_, t)| t.trim())
+                .unwrap_or("");
+            let t = tok
+                .parse::<f64>()
+                .ok()
+                .filter(|t| t.is_finite())
+                .ok_or_else(|| {
+                    bad(format!(
+                        "header `{header}`: time `{tok}` is not a finite number"
+                    ))
+                })?;
+            let table = read(&b.join("\n"), node_count)?
+                .temperature
+                .ok_or_else(|| bad(format!("header `{header}` has no table")))?;
+            Ok((Time::new(t), table))
+        })
+        .collect()
 }
 
 /// The title line of the eigenvalue table a `*FREQUENCY` step prints to `job.dat` (probed with the pinned
@@ -238,6 +282,33 @@ mod tests {
         let t = read(s, 2).unwrap().temperature.unwrap();
         assert_eq!(t[0].value(), 300.0);
         assert_eq!(t[1].value(), 310.0);
+    }
+
+    // oracle: spec E5-06, "Protocol changes": one `temperatures for set NALL and time <t>` table per kept
+    // increment, the time in the header, blocks ascending in one file.
+    #[test]
+    fn read_series_returns_each_table_with_its_time() {
+        let s = concat!(
+            "\n temperatures for set NALL and time  0.1000000E+01\n\n 1 3.000000E+02\n 2 3.100000E+02\n",
+            "\n temperatures for set NALL and time  0.2500000E+01\n\n 1 3.200000E+02\n 2 3.300000E+02\n",
+        );
+        let r = read_series(s, 2).unwrap();
+        assert_eq!(
+            r,
+            vec![
+                (
+                    Time::new(1.0),
+                    vec![Temperature::new(300.0), Temperature::new(310.0)]
+                ),
+                (
+                    Time::new(2.5),
+                    vec![Temperature::new(320.0), Temperature::new(330.0)]
+                ),
+            ]
+        );
+        let bad = s.replacen("0.1000000E+01", "soon", 1);
+        let e = read_series(&bad, 2).unwrap_err();
+        assert!(matches!(e, Error::Dat { .. }), "{e}");
     }
 
     #[test]
