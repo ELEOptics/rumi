@@ -39,7 +39,8 @@ pub struct TransientRunInput<'a> {
     pub t0: Temperature,
     /// The step.
     pub dt: Time,
-    /// The output times, strictly ascending, each a multiple of `dt`.
+    /// The output times, strictly ascending, each a multiple of `dt`, no two on one step, the last at most 1e8 steps
+    /// of `dt`.
     pub times: &'a [Time],
     /// Density by region.
     pub rho: &'a BTreeMap<String, Density>,

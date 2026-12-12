@@ -863,7 +863,7 @@ pub(crate) struct ThermalTransientRequest {
     t0_k: f64,
     /// The step, in s.
     dt_s: f64,
-    /// The output times in s: strictly ascending, each a multiple of `dt_s`.
+    /// The output times in s: strictly ascending, each a multiple of `dt_s`, no two on one step, the last at most 1e8 steps of `dt_s`.
     output_times_s: Vec<f64>,
     /// Region name to density in kg/m³, one entry per region.
     density_kg_per_m3: BTreeMap<String, f64>,
