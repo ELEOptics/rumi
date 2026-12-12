@@ -14,7 +14,7 @@ use rumi_mesh_score::{Model, Options, Outcome, score};
 /// twentieth of its diagonal with CPU time enough to reach the tet stage; then each is refused by the tet stage with
 /// `NoProgress` on `brep:0`, not meshed, crashed or killed over budget.
 #[test]
-#[ignore = "#3166: the fetched tier runs by hand (ADR-0034): RUMI_CORPUS=fixtures/fetched/nist cargo test --release -p rumi-mesh-score --test limits -- --ignored, about 15 CPU min; row coplanar-crossing meshes these parts"]
+#[ignore = "#3166: the limit's CR; the fetched tier runs by hand for good (ADR-0034): from the repo root, RUMI_CORPUS=$PWD/fixtures/fetched/nist cargo test --release -p rumi-mesh-score --test limits -- --ignored, about 15 CPU min"]
 fn the_coplanar_crossing_parts_are_refused_with_no_progress() {
     let corpus = PathBuf::from(
         std::env::var_os("RUMI_CORPUS")
