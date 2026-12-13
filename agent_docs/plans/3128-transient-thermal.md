@@ -1,6 +1,6 @@
 # Plan #3128: Transient thermal: implicit Euler, the `thermal_transient` tool and its oracles
 
-Status: approved 2026-12-10
+Status: done 2026-12-12
 Branch: `plan/3128-transient-thermal` PR: #3143 Depends on: plan #3050 (spec E5-06, done) Roadmap: `agent_docs/roadmap.md`, row AS
 Course check: M2 — the riskiest assumption is the lumped capacity matrix (spec E5-06 item 2), and its hardest test is CalculiX on every node of the bar at t = 10 s next to the stepped face, where lumped and consistent differ most; M1's closed form is exact for a lumped matrix and cannot show it. Switch signals: M2's measured largest rumi-to-CalculiX difference at dt = 1 s above 1 K (the spec's trigger for a CR to the consistent matrix), or above 0.5 K at dt = 0.25 s (the spatial part alone, since the temporal part shrinks with dt)
 
@@ -180,6 +180,8 @@ at dt = 1, 0.5 s is printed as a table beside them. Proves: O3
 
 One bullet per entry (bare lines render as one paragraph).
 
+- 2026-12-12 headless: plan end: every work item done, M1-M3 accepted, the branch holds origin/main (no catch-up); re-verified CLAUDE.md's commands: every script it names exists (`setup.sh`, `check.sh`, `lint-predicates.sh`, `check-immutable.sh`, `test-scripts.sh`, `fast-plan.sh`, `push.sh`, `docs-only.sh`, `workflow.env`), so do `tools/oracle-onshape/mass.py`, `tools/oracle-gmsh/README.md` and `docs/agent-guide.md`, the three `rumi-mcp-*` servers are binaries of `rumi-mcp`, and `rumi tools` lists mesh, inspect, thermal_steady and thermal_transient; Status done, roadmap row AS done (row: milestone acceptance within the plan)
+- 2026-12-12 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts)
 - 2026-12-12 headless: M3 accepted: its acceptance tests (O3) have machine oracles (the Carslaw and Jaeger slab series; first order in dt, the `thermal_steady` limit and the bounded field as properties) and M3 exercised no `proposed` ADR, so no demo stop (row: milestone acceptance within the plan)
 - 2026-12-12 headless: review M3 round 2, 0 blocking, nothing pulled in; #3188-#3191 done; backlog #3193 (approved spec E5-06's wording, Core) and #3192 left open; no CI checks on the head (row: milestone acceptance within the plan)
 - 2026-12-12 headless: review M3 round 1: 0 blocking, 6 backlog; #3187, #3188, #3189, #3190 and #3191 pulled into M3 (#3187, the plan's O3 row and Core list, applied in this commit); #3192 left in the backlog (it edits an M1 test's body for no behaviour change, ADR-0011); no CI checks on the head (row: milestone acceptance within the plan)
