@@ -111,7 +111,7 @@ and oracles are spec E5-06's Test plan rows for AT (`agent_docs/specs/E5-06-ther
 
 ## Milestones
 
-### M1: `structural_static` at a time GitHub: `P3194 M1: structural_static at a time`
+### M1: `structural_static` at a time ✅ done 2026-12-13 GitHub: `P3194 M1: structural_static at a time`
 
 Demo: `rumi thermal_transient` on the triplet, then `rumi structural_static` with `"time_s": 5` and `"time_s": 20` on
 its run id: two run ids whose `export.json` `u_mm` on `opt:0` differ; the same request without `time_s` prints
@@ -124,7 +124,7 @@ its run id: two run ids whose `export.json` `u_mm` on `opt:0` differ; the same r
 | #3197 | Unskip O1 acceptance tests | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-structural/tests/at_time.rs` | O1's four tests green | 2 |
 | #3205 | `rumi-mcp` README: a row-AT paragraph on `structural_static`'s `time_s` (review M1 round 1, finding 1) | forced (CLAUDE.md: a crate's README is updated in the item that changes it; the row-AT paragraph beside `loads-by-face`, `materials-2`, `interface-layers`) | `crates/rumi-mcp/README.md` | none (doc only); `scripts/check.sh --fast` | 3 |
 | #3206 | The guide's `run_not_found` Fix and spec E8-01's `invalid_request` Core source name the transient run and `stored_time` (review M1 round 1, findings 2 and 3) | forced (the two cells #3196 left; within the plan's approved Core change to spec E8-01, item 2) | `docs/agent-guide.md`, `agent_docs/specs/E8-01-mcp-tools.md` | none (doc only); `scripts/check.sh --fast` | 3 |
-| #3207 | `rumi-mcp` README: the blank line before #3205's row-AT paragraph (review M1 round 2, finding 1) | forced (Markdown joins two paragraphs with no blank line between them) | `crates/rumi-mcp/README.md` | none (doc only); `scripts/check.sh --fast` | 3205 |
+| #3207 | `rumi-mcp` README: the blank line before #3205's row-AT paragraph (review M1 round 2, finding 1) | forced (Markdown joins two paragraphs with no blank line between them) | `crates/rumi-mcp/README.md` | none (doc only); `scripts/check.sh --fast` | 4 |
 
 ### M2: The time-series export and phos-core's follow-up GitHub: `P3194 M2: time-series export and phos-core follow-up`
 
@@ -161,3 +161,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-13 headless: backlog #3205 into M1 (row: milestone acceptance within the plan)
 - 2026-12-13 headless: backlog #3206 into M1 (row: milestone acceptance within the plan)
 - 2026-12-13 headless: backlog #3207 into M1 (row: milestone acceptance within the plan)
+- 2026-12-13 headless: M1 accepted: every O1 oracle is a machine oracle (spec E5-06), no `proposed` ADR (row: milestone acceptance within the plan)
+- 2026-12-13 headless: review M1 round 3 backlog #3208 (row #3207's `After` cell named an issue): fixed here, the plan file is the orchestrator's (row: milestone acceptance within the plan)
