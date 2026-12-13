@@ -137,7 +137,20 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
         .collect();
     recover_facets(&mut tri, &singles, &segments);
     let mut found = found;
+    let mut stars: Option<Stars> = None;
     for patch in &mut found.patches {
+        // A patch of one triangle that is a facet of the store, its own nodes the plane, crosses no tet (the plane is
+        // exactly the facet's, and no edge of a triangulation crosses a facet), so `recover_facet` changes nothing and
+        // `represent` returns it: skipped, asked of the stars rather than of every tet.
+        if let [t] = patch.triangles[..]
+            && sorted3(t) == sorted3(patch.plane)
+            && stars
+                .get_or_insert_with(|| Stars::of(&tri))
+                .has_facet(&tri, t.map(|n| n as u32))
+        {
+            continue;
+        }
+        stars = None;
         recover_facet(&mut tri, patch)?;
         // Step 6.3: a patch the store represents by other triangles than the input's is reported by those.
         let now = represent(&tri, patch);
@@ -963,6 +976,12 @@ pub(crate) fn recover_edges_marked(
             return missing;
         }
     }
+}
+
+/// `t` sorted.
+fn sorted3(mut t: [usize; 3]) -> [usize; 3] {
+    t.sort_unstable();
+    t
 }
 
 /// Every tet slot of the store around each vertex, as it stood when built: whether an edge is in the store by
