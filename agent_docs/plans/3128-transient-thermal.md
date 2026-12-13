@@ -149,7 +149,7 @@ difference between rumi and CalculiX beside `TRANSIENT_XCHECK_T`; the job direct
 | #3178 | Review M2 round 1 finding 5 (backlog, pulled in): `TransientCase`'s doc says "the transient cross-check" | the one word, because the doc names the wrong test; considered nothing else | `crates/rumi-ccx/src/lib.rs` (doc) | none (doc); rustdoc `-D warnings` | |
 | #3183 | CR #3181 (review M2 round 2): `run_thermal_transient`'s doc names `0 < dt <=` the last output time and the 1e7-step cap among its `Model` refusals | doc edit at the one site plus a crate grep because #3180's grep missed this list; considered nothing wider, the reviewer found no other | `crates/rumi-ccx/src/lib.rs` (doc) | none (doc); rustdoc `-D warnings` | |
 
-### M3: the lumped scheme against the slab series, order in dt, steady limit and bounds GitHub: `P3128 M3: transient accuracy on the bar`
+### M3: the lumped scheme against the slab series, order in dt, steady limit and bounds ✅ done 2026-12-12 GitHub: `P3128 M3: transient accuracy on the bar`
 
 Demo: `cargo test -p rumi-thermal --test transient -- --nocapture` and `cargo test -p rumi-fem --test transient
 lumped_field -- --nocapture` print the Richardson value against the series, the three order differences and their ratio, the
@@ -180,6 +180,8 @@ at dt = 1, 0.5 s is printed as a table beside them. Proves: O3
 
 One bullet per entry (bare lines render as one paragraph).
 
+- 2026-12-12 headless: M3 accepted: its acceptance tests (O3) have machine oracles (the Carslaw and Jaeger slab series; first order in dt, the `thermal_steady` limit and the bounded field as properties) and M3 exercised no `proposed` ADR, so no demo stop (row: milestone acceptance within the plan)
+- 2026-12-12 headless: review M3 round 2, 0 blocking, nothing pulled in; #3188-#3191 done; backlog #3193 (approved spec E5-06's wording, Core) and #3192 left open; no CI checks on the head (row: milestone acceptance within the plan)
 - 2026-12-12 headless: review M3 round 1: 0 blocking, 6 backlog; #3187, #3188, #3189, #3190 and #3191 pulled into M3 (#3187, the plan's O3 row and Core list, applied in this commit); #3192 left in the backlog (it edits an M1 test's body for no behaviour change, ADR-0011); no CI checks on the head (row: milestone acceptance within the plan)
 - 2026-12-12 course check M2 planned (user, #3184): continue
 - 2026-12-12 headless: review M2 round 3, 0 blocking, nothing pulled in; carried CRs #3172, #3174, #3175 and #3181 resolved; backlog #3177 and #3182 left open; no CI checks on the head. O2's oracle is reference CalculiX 2.23 (a machine oracle) and M2 exercised no `proposed` ADR, so no demo stop of its own; the planned course check follows (row: milestone acceptance within the plan)
