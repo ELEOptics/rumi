@@ -8,7 +8,7 @@ rumi <tool> <request.json> [--runs <dir>]
 rumi tools
 ```
 
-- `<tool>` is `mesh`, `inspect`, `thermal_steady`, `structural_static` or `modal`; `<request.json>` is the tool's request
+- `<tool>` is `mesh`, `inspect`, `thermal_steady`, `thermal_transient`, `structural_static` or `modal`; `<request.json>` is the tool's request
   (`-` reads stdin); `--runs` defaults to `runs`.
   `rumi thermal_steady thermal.json --runs runs/` prints the 64-hex run id and a newline on stdout;
   `inspect` prints that line, then the report text.

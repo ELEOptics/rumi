@@ -30,6 +30,13 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
   `*DENSITY` 1 as before, so existing decks are unchanged. CalculiX integrates the mass with its stiffness's
   rule (one point for `C3D4`, four for `C3D10`), not exactly as rumi's run does: compare with
   `rumi_fem::solve_modes_with(.., MassQuadrature::StiffnessRule)`.
+- `TransientCase { fixed, convection, k, density, specific_heat, t0, dt, times }` and
+  `run_thermal_transient(&VolumeMesh, &TransientCase, runs_root) -> Result<TransientResult, Error>` (plan #3128,
+  spec E5-06): a `*HEAT TRANSFER, DIRECT` step at `dt` to the last output time with the real density and
+  specific heat per region and `t_ref` = `t0`; `TransientResult { run, series }` holds one nodal field per
+  output time, the tables of `job.dat` matched to the times within `TRANSIENT_CCX_TIME_REL` (others, such as
+  the remainder increment, ignored). A Tet10 mesh is `Error::Model`, as for `run_thermal`; test:
+  `cargo test -p rumi-ccx --test transient`.
 - `inp::write_model(&VolumeMesh, &Model) -> Result<String, Error>`: the model blocks of `job.inp` both
   analyses share. `inp::Model` carries what one analysis uses: a thermal run fills `k` and `fixed`, a static
   run `materials` and `constraints` (and `t_ref`); `general` and `tensors` hold the general materials and
@@ -46,17 +53,21 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
   `*EXPANSION` holds total coefficients about `ZERO`, not the table's instantaneous ones), an expansion
   or a conductivity with off-diagonal terms in its frame, and a region whose general material and
   conductivity tensor are in different frames (a section has one orientation).
-- `inp::write_step(&VolumeMesh, &Step) -> Result<String, Error>`: the thermal or static step block
-  (`inp::Step::Thermal` or `Step::Static`). It follows `write_model`'s blocks and repeats no `*BOUNDARY`.
+- `inp::write_step(&VolumeMesh, &Step) -> Result<String, Error>`: the thermal, transient, static or frequency step block
+  (`inp::Step::Thermal`, `Step::Transient`, `Step::Static` or `Step::Frequency`). It follows `write_model`'s blocks
+  and repeats no `*BOUNDARY`.
 - `Error`: `CcxUnavailable`, `CcxFailed { status, tail }`, `Dat`, `Model` (a mesh or case that cannot be
-  written as a model: a node outside the mesh, a region with no material, a non-finite value, or a Tet10
-  mesh for `run_thermal`), `Io`.
+  written as a model: a node outside the mesh, a region with no material, a non-finite value, no or
+  unsorted output times for a transient run, `0 < dt <= total` not held, more than 1e7 transient steps, or a
+  Tet10 mesh for `run_thermal` or `run_thermal_transient`), `Io`.
 
 ## Test
 
 `cargo test -p rumi-ccx --test cross_check -- --nocapture`: O4 (the bar) and O5 (the triplet) run
 rumi and CalculiX on one mesh and compare T and u within `XCHECK_T` and `XCHECK_U_REL`. They need Gmsh on `PATH`
-and the CalculiX `.conda` env (`CLAUDE.md`, Commands), and fail, never skip, without them.
+and the CalculiX `.conda` env (`CLAUDE.md`, Commands), and fail, never skip, without them. The same file's
+`bar_transient_matches_calculix` (O2, plan #3128) compares the bar's transient T within `TRANSIENT_XCHECK_T`: the
+gap is rumi's lumped capacity matrix against CalculiX's consistent one, not round-off.
 `cargo test -p rumi-ccx --test anisotropic -- --nocapture` (row `materials-2`): one tetrahedron held on a
 coordinate plane and heated, CalculiX against a hand calculation for the nine constants in seven frames
 and for the same stiffness as 21 constants (the check of the constant order, the shear convention and

@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use rumi_core::{BodyForce, Conductivity, Density, Length, Temperature};
+use rumi_core::{BodyForce, Conductivity, Density, Length, SpecificHeat, Temperature, Time};
 use rumi_mesh::VolumeMesh;
 use rumi_structural::{Axis, ElasticMaterial, Expansion, GeneralMaterial, MaterialFrame};
 use rumi_thermal::{ConductivityTensor, Convection};
@@ -41,6 +41,9 @@ pub struct Model {
     /// region's `*DENSITY` is 1, as a static deck's body force needs (`agent_docs/oracles/calculix.md`,
     /// Constraints); given, every region needs one.
     pub density: BTreeMap<String, Density>,
+    /// Specific heat by region name (`*SPECIFIC HEAT`, after `*DENSITY`), for a transient step (spec E5-06).
+    /// Empty, no card is written; given, every region needs one.
+    pub specific_heat: BTreeMap<String, SpecificHeat>,
 }
 
 fn bad(detail: String) -> Error {
@@ -427,6 +430,19 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
             }
             writeln!(out, "*DENSITY\n{}", num(rho)).unwrap();
         }
+        if !model.specific_heat.is_empty() {
+            let cp = model
+                .specific_heat
+                .get(*name)
+                .ok_or_else(|| bad(format!("region {name} has no specific heat")))?;
+            let cp = finite(cp.value(), &format!("specific heat of region {name}"))?;
+            if cp <= 0.0 {
+                return Err(bad(format!(
+                    "the specific heat of region {name} is {cp}, not positive"
+                )));
+            }
+            writeln!(out, "*SPECIFIC HEAT\n{}", num(cp)).unwrap();
+        }
         write!(
             out,
             "*SOLID SECTION, ELSET=REGION{0}, MATERIAL=MAT{0}",
@@ -487,6 +503,16 @@ pub enum Step<'a> {
         /// Convection by boundary tag.
         convection: &'a [Convection],
     },
+    /// `*HEAT TRANSFER, DIRECT` for `total` in fixed increments of `dt`, the films as `Thermal` writes them,
+    /// printing `NT` at every increment (spec E5-06, The CalculiX deck).
+    Transient {
+        /// Convection by boundary tag.
+        convection: &'a [Convection],
+        /// The fixed increment.
+        dt: Time,
+        /// The step's length.
+        total: Time,
+    },
     /// `*STATIC` with the body force and the nodal temperatures, printing `U`.
     Static {
         /// Body force `[x, y, z]`, N/m^3.
@@ -506,10 +532,62 @@ pub enum Step<'a> {
 /// `C3D4` and `C3D10`. Source: probes of the pinned `ccx` 2.23 (see `inp::tests::film_face_numbers`).
 const TET_FACES: [[usize; 3]; 4] = [[0, 1, 2], [0, 3, 1], [1, 3, 2], [2, 3, 0]];
 
+/// The `*FILM` block of a thermal step: one card per face of each convection tag.
+fn write_films(
+    out: &mut String,
+    mesh: &VolumeMesh,
+    convection: &[Convection],
+) -> Result<(), Error> {
+    let finite = |x: f64, what: &str| {
+        if x.is_finite() {
+            Ok(x)
+        } else {
+            Err(bad(format!("{what} is not finite")))
+        }
+    };
+    out.push_str("*FILM\n");
+    let mut faces: BTreeMap<[usize; 3], (usize, usize)> = BTreeMap::new();
+    for (t, tet) in mesh.tets.iter().enumerate() {
+        for (f, c) in TET_FACES.iter().enumerate() {
+            let mut key = c.map(|i| tet[i]);
+            key.sort_unstable();
+            faces.entry(key).or_insert((t, f + 1));
+        }
+    }
+    for c in convection {
+        if mesh
+            .boundary_quads
+            .get(&c.face)
+            .is_some_and(|q| !q.is_empty())
+        {
+            return Err(bad(format!(
+                "convection tag {} has quad faces: *FILM on quad faces is refused until row AX (ADR-0058)",
+                c.face
+            )));
+        }
+        let tris = mesh
+            .boundary
+            .get(&c.face)
+            .ok_or_else(|| bad(format!("convection tag {} is not a boundary tag", c.face)))?;
+        let h = finite(c.h.value(), &format!("h of tag {}", c.face))?;
+        let amb = finite(c.ambient.value(), &format!("ambient of tag {}", c.face))?;
+        for tri in tris {
+            let mut key = *tri;
+            key.sort_unstable();
+            let (t, f) = faces
+                .get(&key)
+                .ok_or_else(|| bad(format!("a face of tag {} belongs to no tet", c.face)))?;
+            writeln!(out, "{}, F{f}, {}, {}", t + 1, num(amb), num(h)).unwrap();
+        }
+    }
+    Ok(())
+}
+
 /// The step block of `job.inp` for `mesh`: it follows [`write_model`]'s blocks. The `*BOUNDARY` blocks
 /// there stay in force through the step (a model-level boundary persists), so none is repeated here.
 /// A convection tag the mesh does not have, one with quad faces (row AX) or a face of no tet, a temperature list not one per node, or a
-/// non-finite value is `Error::Model`.
+/// non-finite value is `Error::Model`. So is a `Step::Transient` unless `0 < dt <= total` holds, or when
+/// `ceil(total / dt)` is over 1e7 increments (the step's `INC` is that count plus one).
 pub fn write_step(mesh: &VolumeMesh, step: &Step) -> Result<String, Error> {
     let finite = |x: f64, what: &str| {
         if x.is_finite() {
@@ -521,41 +599,45 @@ pub fn write_step(mesh: &VolumeMesh, step: &Step) -> Result<String, Error> {
     let mut out = String::from("*STEP\n");
     match step {
         Step::Thermal { convection } => {
-            out.push_str("*HEAT TRANSFER, STEADY STATE, SOLVER=SPOOLES\n*FILM\n");
-            let mut faces: BTreeMap<[usize; 3], (usize, usize)> = BTreeMap::new();
-            for (t, tet) in mesh.tets.iter().enumerate() {
-                for (f, c) in TET_FACES.iter().enumerate() {
-                    let mut key = c.map(|i| tet[i]);
-                    key.sort_unstable();
-                    faces.entry(key).or_insert((t, f + 1));
-                }
-            }
-            for c in *convection {
-                if mesh
-                    .boundary_quads
-                    .get(&c.face)
-                    .is_some_and(|q| !q.is_empty())
-                {
-                    return Err(bad(format!(
-                        "convection tag {} has quad faces: *FILM on quad faces is refused until row AX (ADR-0058)",
-                        c.face
-                    )));
-                }
-                let tris = mesh.boundary.get(&c.face).ok_or_else(|| {
-                    bad(format!("convection tag {} is not a boundary tag", c.face))
-                })?;
-                let h = finite(c.h.value(), &format!("h of tag {}", c.face))?;
-                let amb = finite(c.ambient.value(), &format!("ambient of tag {}", c.face))?;
-                for tri in tris {
-                    let mut key = *tri;
-                    key.sort_unstable();
-                    let (t, f) = faces.get(&key).ok_or_else(|| {
-                        bad(format!("a face of tag {} belongs to no tet", c.face))
-                    })?;
-                    writeln!(out, "{}, F{f}, {}, {}", t + 1, num(amb), num(h)).unwrap();
-                }
-            }
+            out.push_str("*HEAT TRANSFER, STEADY STATE, SOLVER=SPOOLES\n");
+            write_films(&mut out, mesh, convection)?;
             out.push_str("*NODE PRINT, NSET=NALL\nNT\n");
+        }
+        Step::Transient {
+            convection,
+            dt,
+            total,
+        } => {
+            let (dt, total) = (
+                finite(dt.value(), "dt")?,
+                finite(total.value(), "total time")?,
+            );
+            if dt <= 0.0 || total < dt {
+                return Err(bad(format!(
+                    "a transient step needs 0 < dt <= total, got dt {dt} and total {total}"
+                )));
+            }
+            // ccx caps a step at 100 increments unless INC says more; +1 covers the
+            // floating-point remainder increment (spike #3054).
+            // The cast saturates, so an infinite ratio is u64::MAX and is refused below.
+            const MAX_STEPS: u64 = 10_000_000;
+            let steps = (total / dt).ceil() as u64;
+            if steps > MAX_STEPS {
+                return Err(bad(format!(
+                    "a transient step of {steps} increments is over the cap of {MAX_STEPS}"
+                )));
+            }
+            let inc = steps + 1;
+            out = format!("*STEP, INC={inc}\n");
+            writeln!(
+                out,
+                "*HEAT TRANSFER, DIRECT, SOLVER=SPOOLES\n{}, {}",
+                num(dt),
+                num(total)
+            )
+            .unwrap();
+            write_films(&mut out, mesh, convection)?;
+            out.push_str("*NODE PRINT, NSET=NALL, FREQUENCY=1\nNT\n");
         }
         Step::Static {
             body_force,
@@ -620,8 +702,8 @@ pub fn write_step(mesh: &VolumeMesh, step: &Step) -> Result<String, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rumi_core::HeatTransferCoeff;
     use rumi_core::units::{Cte, Point3, Ratio, Stress};
+    use rumi_core::{HeatTransferCoeff, SpecificHeat, Time};
 
     /// oracle: property. A value whose shortest form is wider than ccx's field is written with the most
     /// digits that fit it; a short one is written as its shortest form, which parses back bit-exact.
@@ -1025,6 +1107,87 @@ mod tests {
             h: HeatTransferCoeff::new(5.0),
             ambient: Temperature::new(300.0),
         }
+    }
+
+    #[test]
+    fn transient_step_writes_the_spikes_cards() {
+        // Oracle: spec E5-06, The CalculiX deck (spike #3054).
+        let conv = [film("f1")];
+        let step = write_step(
+            &tagged_tet4(),
+            &Step::Transient {
+                convection: &conv,
+                dt: Time::new(1.0),
+                total: Time::new(40.0),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            step,
+            "*STEP, INC=41\n*HEAT TRANSFER, DIRECT, SOLVER=SPOOLES\n1e0, 4e1\n*FILM\n1, F1, 3e2, 5e0\n\
+             *NODE PRINT, NSET=NALL, FREQUENCY=1\nNT\n*END STEP\n"
+        );
+    }
+
+    #[test]
+    fn transient_step_caps_increments_above_the_default() {
+        // Oracle: spike #3054 (ccx stops at 100 increments by default; the remainder adds one).
+        let conv = [film("f1")];
+        let step = write_step(
+            &tagged_tet4(),
+            &Step::Transient {
+                convection: &conv,
+                dt: Time::new(0.25),
+                total: Time::new(40.0),
+            },
+        )
+        .unwrap();
+        assert!(step.starts_with("*STEP, INC=161\n"), "{step}");
+    }
+
+    #[test]
+    fn transient_step_over_the_step_cap_is_refused() {
+        // Oracle: TRANSIENT_CCX_TIME_REL's reason covers up to 1e7 steps.
+        let conv = [film("f1")];
+        let mesh = tagged_tet4();
+        let run = |dt: f64, total: f64| {
+            write_step(
+                &mesh,
+                &Step::Transient {
+                    convection: &conv,
+                    dt: Time::new(dt),
+                    total: Time::new(total),
+                },
+            )
+        };
+        let err = run(1.0, 1e7 + 1.0).unwrap_err().to_string();
+        assert!(
+            err.contains("10000001") && err.contains("10000000"),
+            "{err}"
+        );
+        let err = run(1e-300, 1e10).unwrap_err().to_string();
+        assert!(err.contains("10000000"), "{err}");
+        assert!(run(1.0, 1e7).is_ok());
+    }
+
+    #[test]
+    fn specific_heat_is_written_per_region() {
+        let mut mesh = one_tet10();
+        mesh.tet_mids.clear();
+        let mut m = model();
+        m.density.insert("a".into(), Density::new(2330.0));
+        m.specific_heat.insert("a".into(), SpecificHeat::new(700.0));
+        let inp = write_model(&mesh, &m).unwrap();
+        assert!(
+            inp.contains("*DENSITY\n2.33e3\n*SPECIFIC HEAT\n7e2\n*SOLID SECTION"),
+            "{inp}"
+        );
+        m.specific_heat.clear();
+        assert!(!write_model(&mesh, &m).unwrap().contains("SPECIFIC"));
+        // Every region needs one once any is given.
+        m.specific_heat.insert("b".into(), SpecificHeat::new(700.0));
+        let e = write_model(&mesh, &m).unwrap_err();
+        assert!(e.to_string().contains("no specific heat"), "{e}");
     }
 
     #[test]
