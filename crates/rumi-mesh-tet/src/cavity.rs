@@ -1,14 +1,19 @@
 //! Spec E4-07 step 6.2 (ADR-0040): recover one patch's facet with no Steiner point.
 //!
-//! The tets the patch crosses are the cavity. It is split by the patch plane into two half-cavities, each
-//! retetrahedralized by the Delaunay tetrahedralization of its vertices (`insphere_sos`, so ties follow node
-//! ids). A half-cavity boundary triangle the Delaunay misses expands the cavity by the tet across it; the
-//! gift-wrapping fallback (Diazzi et al. 2023 sections 3.5 and 4.4) runs when the halves disagree on the
-//! patch, an expansion is not possible, or the `8 * k + 32` round bound is reached.
+//! The tets the patch crosses are the cavity. A store edge in the plane that bounds the cavity (a *rim* edge) and is
+//! no edge of a missing triangle is the store's own diagonal inside the missing region: the tets around it join
+//! the cavity (rule 1, CR #3210). The cut, the face the halves share, is the missing triangles' regions, split at
+//! rim edges, whose outline is all rim; a missing region the cavity does not reach stays the store's own in-plane
+//! triangles (rule 2). The cavity is split by the patch plane into two half-cavities, each retetrahedralized by the
+//! Delaunay tetrahedralization of its vertices (`insphere_sos`, so ties follow node ids). A half-cavity boundary
+//! triangle the Delaunay misses expands the cavity by the tet across it; the gift-wrapping fallback (Diazzi et al.
+//! 2023 sections 3.5 and 4.4) runs when the halves disagree on the patch, an expansion is not possible, or the
+//! `8 * k + 32` round bound is reached. A convex half gift-wrap cannot fill is coned (rule 3); a closed half that
+//! nothing fills takes the tets around its reflex edges, and the fallback repeats (rule 4).
 //!
-//! The patch's own triangles are the cut between the halves, so both halves agree on the triangulation inside
-//! the patch by construction and the recovered facet is the input's (spec 6.3 allows the algorithm's choice;
-//! this keeps the input's). Precondition: every outline edge of the patch is an edge of the store (step 6.1).
+//! The cut's triangles are the patch's own, so both halves agree on the triangulation inside the cut by
+//! construction and the recovered facet there is the input's (spec 6.3 allows the algorithm's choice; this keeps
+//! the input's). Precondition: every outline edge of the patch is an edge of the store (step 6.1).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -18,6 +23,7 @@ use rumi_predicates::{Orientation, insphere_sos, orient3d};
 use crate::TetError;
 use crate::flip::facet;
 use crate::patch::Patch;
+use crate::recover::Stars;
 use crate::triangulation::{Tet, TetId, Triangulation};
 
 type Tri = [u32; 3];
@@ -62,12 +68,23 @@ fn outward(v: [u32; 4], i: usize) -> Tri {
     }
 }
 
-/// Recover the facet of `patch` in `tri` with no Steiner point (spec E4-07 step 6.2).
-pub(crate) fn recover_facet(tri: &mut Triangulation, patch: &Patch) -> Result<(), TetError> {
-    recover(tri, patch).map(|_| ())
+/// Recover the facet of `patch` in `tri` with no Steiner point (spec E4-07 step 6.2), reading the store from `stars`
+/// (its tets per vertex as it stands); `true` when the store changed.
+pub(crate) fn recover_facet(
+    tri: &mut Triangulation,
+    patch: &Patch,
+    stars: &Stars,
+) -> Result<bool, TetError> {
+    recover_with(tri, patch, stars).map(|p| p != Path::Represented)
 }
 
+#[cfg(test)]
 fn recover(tri: &mut Triangulation, patch: &Patch) -> Result<Path, TetError> {
+    let stars = Stars::of(tri);
+    recover_with(tri, patch, &stars)
+}
+
+fn recover_with(tri: &mut Triangulation, patch: &Patch, stars: &Stars) -> Result<Path, TetError> {
     let plane = Plane {
         tri: patch.plane.map(|n| n as u32),
         own: patch
@@ -88,43 +105,38 @@ fn recover(tri: &mut Triangulation, patch: &Patch) -> Result<Path, TetError> {
             .map(|n| n as usize),
         tag: patch.tag.clone(),
     };
-    let mut cavity = crossed(tri, patch, plane);
-    if cavity.is_empty() {
+    let mut cavity = Cavity::new(crossed_from(tri, patch, plane, stars));
+    if cavity.tets.is_empty() {
         return Ok(Path::Represented);
     }
-    let stored: HashSet<Tri> = tri
-        .tets
-        .iter()
-        .filter(|t| !t.is_ghost())
-        .flat_map(|t| (0..4).map(|i| facet(t.v, i)))
-        .collect();
-    let cut: Vec<Tri> = patch
+    let missing: Vec<Tri> = patch
         .triangles
         .iter()
         .map(|&t| t.map(|n| n as u32))
-        .filter(|&t| !stored.contains(&sorted(t)))
+        .filter(|&t| !stars.has_facet(tri, t))
         .collect();
-    let bound = 8 * cavity.len() + 32;
+    let bound = 8 * cavity.tets.len() + 32;
+    let mut cut = settle(tri, &mut cavity, plane, &missing, stars);
     for _ in 0..=bound {
         let (upper, lower, outside) =
-            halves(tri, &cavity, plane, &cut).ok_or_else(unrecoverable)?;
+            halves(tri, &cavity.tets, plane, &cut).ok_or_else(unrecoverable)?;
         let fills = [&upper, &lower].map(|h| delaunay_fill(&tri.points, h));
         if let [Ok(u), Ok(l)] = &fills {
             let news: Vec<[u32; 4]> = u.iter().chain(l).copied().collect();
-            if assemble(tri, &cavity, &news) {
+            if assemble(tri, &cavity.tets, &news) {
                 return Ok(Path::Delaunay);
             }
             break;
         }
         // A missing triangle of the cavity's own boundary expands the cavity by the tet across it; a missing
         // cut triangle (the halves disagree on the patch) or an impossible expansion goes to the fallback.
-        let missing: Vec<Tri> = fills
+        let missed: Vec<Tri> = fills
             .iter()
             .filter_map(|f| f.as_ref().err())
             .flatten()
             .copied()
             .collect();
-        let across: Option<Vec<TetId>> = missing
+        let across: Option<Vec<TetId>> = missed
             .iter()
             .map(|k| {
                 outside
@@ -136,27 +148,243 @@ fn recover(tri: &mut Triangulation, patch: &Patch) -> Result<Path, TetError> {
         match across {
             Some(add) if !add.is_empty() => {
                 for n in add {
-                    if !cavity.contains(&n) {
-                        cavity.push(n);
-                    }
+                    cavity.add(n);
                 }
+                cut = settle(tri, &mut cavity, plane, &missing, stars);
             }
             _ => break,
         }
     }
-    let (upper, lower, _) = halves(tri, &cavity, plane, &cut).ok_or_else(unrecoverable)?;
-    let (Some(u), Some(l)) = (
-        gift_wrap(&tri.points, &upper),
-        gift_wrap(&tri.points, &lower),
-    ) else {
-        return Err(unrecoverable());
-    };
-    let news: Vec<[u32; 4]> = u.into_iter().chain(l).collect();
-    if assemble(tri, &cavity, &news) {
-        Ok(Path::GiftWrap)
-    } else {
-        Err(unrecoverable())
+    // The fallback: each half gift-wrapped, or coned when convex (rule 3); a closed half neither fills takes the
+    // tets around its reflex edges (rule 4), rules 1 and 2 run again, and the fallback repeats, under the bound.
+    for _ in 0..=bound {
+        let (upper, lower, _) = halves(tri, &cavity.tets, plane, &cut).ok_or_else(unrecoverable)?;
+        let fill = |h: &Half| gift_wrap(&tri.points, h).or_else(|| cone(&tri.points, h));
+        let fills = [fill(&upper), fill(&lower)];
+        if let [Some(u), Some(l)] = &fills {
+            let news: Vec<[u32; 4]> = u.iter().chain(l).copied().collect();
+            return if assemble(tri, &cavity.tets, &news) {
+                Ok(Path::GiftWrap)
+            } else {
+                Err(unrecoverable())
+            };
+        }
+        let mut reflex = Vec::new();
+        for (h, f) in [&upper, &lower].into_iter().zip(&fills) {
+            if f.is_none() {
+                if !closed(h) {
+                    return Err(unrecoverable());
+                }
+                reflex.extend(reflex_edges(&tri.points, h));
+            }
+        }
+        let before = cavity.tets.len();
+        for [a, b] in reflex {
+            for &n in stars.star(a) {
+                if tri.tets[n as usize].v.contains(&b) && expandable(tri, n, plane) {
+                    cavity.add(n);
+                }
+            }
+        }
+        if cavity.tets.len() == before {
+            return Err(unrecoverable());
+        }
+        cut = settle(tri, &mut cavity, plane, &missing, stars);
     }
+    Err(unrecoverable())
+}
+
+/// The cavity's tets, in the order they joined, and their set.
+struct Cavity {
+    tets: Vec<TetId>,
+    set: HashSet<TetId>,
+}
+
+impl Cavity {
+    fn new(tets: Vec<TetId>) -> Self {
+        let set = tets.iter().copied().collect();
+        Cavity { tets, set }
+    }
+
+    fn add(&mut self, n: TetId) {
+        if self.set.insert(n) {
+            self.tets.push(n);
+        }
+    }
+}
+
+fn key2(a: u32, b: u32) -> [u32; 2] {
+    [a.min(b), a.max(b)]
+}
+
+/// The cavity's rim: the edges in the plane that its outside facets above the plane use an odd number of times.
+fn rim(tri: &Triangulation, cavity: &Cavity, plane: &Plane) -> HashSet<[u32; 2]> {
+    let mut uses: HashMap<[u32; 2], usize> = HashMap::new();
+    for &id in &cavity.tets {
+        let t = tri.tets[id as usize];
+        for i in 0..4 {
+            if cavity.set.contains(&t.adj[i]) {
+                continue;
+            }
+            let f = outward(t.v, i);
+            let signs = f.map(|v| side(tri, plane, v));
+            if !signs.contains(&Orientation::Positive) {
+                continue;
+            }
+            for j in 0..3 {
+                let k = (j + 1) % 3;
+                if signs[j] == Orientation::Zero && signs[k] == Orientation::Zero {
+                    *uses.entry(key2(f[j], f[k])).or_default() += 1;
+                }
+            }
+        }
+    }
+    uses.into_iter()
+        .filter(|&(_, n)| n % 2 == 1)
+        .map(|(e, _)| e)
+        .collect()
+}
+
+/// Rules 1 and 2 (CR #3210): while a rim edge is no edge of a missing triangle, every finite tet around it joins the
+/// cavity; then the cut, the missing triangles' regions (split at rim edges) whose outline is all rim.
+fn settle(
+    tri: &Triangulation,
+    cavity: &mut Cavity,
+    plane: &Plane,
+    missing: &[Tri],
+    stars: &Stars,
+) -> Vec<Tri> {
+    let edges: HashSet<[u32; 2]> = missing
+        .iter()
+        .flat_map(|f| (0..3).map(move |j| key2(f[j], f[(j + 1) % 3])))
+        .collect();
+    let rim = loop {
+        let rim = rim(tri, cavity, plane);
+        let mut across: Vec<[u32; 2]> = rim
+            .iter()
+            .filter(|e| !edges.contains(*e))
+            .copied()
+            .collect();
+        across.sort_unstable();
+        let before = cavity.tets.len();
+        for [a, b] in across {
+            for &n in stars.star(a) {
+                let t = tri.tets[n as usize];
+                if !t.is_ghost() && t.v.contains(&b) {
+                    cavity.add(n);
+                }
+            }
+        }
+        if cavity.tets.len() == before {
+            break rim;
+        }
+    };
+    // Regions of the missing triangles across their shared edges that are not rim, by union-find.
+    let mut parent: Vec<usize> = (0..missing.len()).collect();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    let mut by_edge: BTreeMap<[u32; 2], Vec<usize>> = BTreeMap::new();
+    for (i, f) in missing.iter().enumerate() {
+        for j in 0..3 {
+            by_edge
+                .entry(key2(f[j], f[(j + 1) % 3]))
+                .or_default()
+                .push(i);
+        }
+    }
+    for (e, ts) in &by_edge {
+        if !rim.contains(e) {
+            for w in ts.windows(2) {
+                let (a, b) = (root(&mut parent, w[0]), root(&mut parent, w[1]));
+                parent[a] = b;
+            }
+        }
+    }
+    // A region with an outline edge (one of its triangles on it) that is not rim is not in the cut.
+    let mut out: HashSet<usize> = HashSet::new();
+    for (e, ts) in &by_edge {
+        if rim.contains(e) {
+            continue;
+        }
+        let mut per: HashMap<usize, usize> = HashMap::new();
+        for &t in ts {
+            *per.entry(root(&mut parent, t)).or_default() += 1;
+        }
+        out.extend(per.into_iter().filter(|&(_, n)| n == 1).map(|(r, _)| r));
+    }
+    (0..missing.len())
+        .filter(|&i| !out.contains(&root(&mut parent, i)))
+        .map(|i| missing[i])
+        .collect()
+}
+
+/// Whether every edge of the half's boundary is in exactly two of its triangles.
+fn closed(half: &Half) -> bool {
+    let mut uses: HashMap<[u32; 2], usize> = HashMap::new();
+    for f in &half.boundary {
+        for j in 0..3 {
+            *uses.entry(key2(f[j], f[(j + 1) % 3])).or_default() += 1;
+        }
+    }
+    uses.values().all(|&n| n == 2)
+}
+
+/// The boundary edges of a closed half where it folds inward: the far vertex of one triangle on the edge is on the
+/// positive (outer) side of the other. Sorted.
+fn reflex_edges(points: &[Point3], half: &Half) -> Vec<[u32; 2]> {
+    let p = |n: u32| points[n as usize];
+    let mut by: BTreeMap<[u32; 2], Vec<Tri>> = BTreeMap::new();
+    for &f in &half.boundary {
+        for j in 0..3 {
+            by.entry(key2(f[j], f[(j + 1) % 3])).or_default().push(f);
+        }
+    }
+    by.into_iter()
+        .filter(|(e, fs)| {
+            let [f, g] = fs[..] else {
+                return false;
+            };
+            let d = g
+                .into_iter()
+                .find(|v| !e.contains(v))
+                .expect("a triangle has a third vertex");
+            orient3d(p(f[0]), p(f[1]), p(f[2]), p(d)) == Orientation::Positive
+        })
+        .map(|(e, _)| e)
+        .collect()
+}
+
+/// Rule 3 (CR #3210): a convex half (no vertex strictly outside a boundary triangle's plane) coned from its least
+/// vertex off the plane of every boundary triangle not incident to it; `None` for a half that is not convex or has
+/// no such vertex.
+fn cone(points: &[Point3], half: &Half) -> Option<Vec<[u32; 4]>> {
+    let p = |n: u32| points[n as usize];
+    let o = |f: Tri, d: u32| orient3d(p(f[0]), p(f[1]), p(f[2]), p(d));
+    let convex = half.boundary.iter().all(|&f| {
+        half.verts
+            .iter()
+            .all(|&d| f.contains(&d) || o(f, d) != Orientation::Positive)
+    });
+    if !convex {
+        return None;
+    }
+    let v = *half.verts.iter().find(|&&v| {
+        half.boundary
+            .iter()
+            .all(|&f| f.contains(&v) || o(f, v) == Orientation::Negative)
+    })?;
+    Some(
+        half.boundary
+            .iter()
+            .filter(|f| !f.contains(&v))
+            .map(|&f| [f[0], f[2], f[1], v])
+            .collect(),
+    )
 }
 
 /// The patch plane: its seed triangle's three input nodes (`Patch.plane`, spec E4-07 step 6.0), and the
@@ -174,41 +402,77 @@ fn side(tri: &Triangulation, plane: &Plane, n: u32) -> Orientation {
     orient3d(a, b, c, tri.points[n as usize])
 }
 
-/// The finite tets with vertices strictly on both sides of the patch plane whose crossing edge pierces the
-/// patch. Every outline edge is a store edge, so no section of a tet straddles the outline: one crossing point
-/// (never on a store edge) decides the whole section.
-fn crossed(tri: &Triangulation, patch: &Patch, plane: &Plane) -> Vec<TetId> {
+/// Whether the finite tet `id` has vertices strictly on both sides of the patch plane and its crossing edge pierces
+/// the patch. Every outline edge is a store edge, so no section of a tet straddles the outline: one crossing point
+/// (never on a store edge) decides the whole section. `sides` caches each vertex's side.
+fn crosses(
+    tri: &Triangulation,
+    patch: &Patch,
+    plane: &Plane,
+    sides: &mut HashMap<u32, Orientation>,
+    id: TetId,
+) -> bool {
     let p = |n: u32| tri.points[n as usize];
-    // Each vertex's side once: a vertex is in about twenty tets, and `side` depends on the vertex alone.
-    let mut sides: Vec<Option<Orientation>> = vec![None; tri.points.len()];
-    let mut out = Vec::new();
-    for (id, t) in tri.tets.iter().enumerate() {
-        if t.is_ghost() {
-            continue;
-        }
-        let signs =
-            t.v.map(|n| *sides[n as usize].get_or_insert_with(|| side(tri, plane, n)));
-        let (Some(u), Some(w)) = (
-            signs.iter().position(|&s| s == Orientation::Positive),
-            signs.iter().position(|&s| s == Orientation::Negative),
-        ) else {
-            continue;
-        };
-        let (pu, pw) = (p(t.v[u]), p(t.v[w]));
-        let inside = patch.triangles.iter().any(|tr| {
-            let [a, b, c] = tr.map(|n| p(n as u32));
-            let o = [
-                orient3d(pu, pw, a, b),
-                orient3d(pu, pw, b, c),
-                orient3d(pu, pw, c, a),
-            ];
-            !(o.contains(&Orientation::Positive) && o.contains(&Orientation::Negative))
-        });
-        if inside {
-            out.push(id as TetId);
+    let t = tri.tets[id as usize];
+    if t.is_ghost() {
+        return false;
+    }
+    let signs =
+        t.v.map(|n| *sides.entry(n).or_insert_with(|| side(tri, plane, n)));
+    let (Some(u), Some(w)) = (
+        signs.iter().position(|&s| s == Orientation::Positive),
+        signs.iter().position(|&s| s == Orientation::Negative),
+    ) else {
+        return false;
+    };
+    let (pu, pw) = (p(t.v[u]), p(t.v[w]));
+    patch.triangles.iter().any(|tr| {
+        let [a, b, c] = tr.map(|n| p(n as u32));
+        let o = [
+            orient3d(pu, pw, a, b),
+            orient3d(pu, pw, b, c),
+            orient3d(pu, pw, c, a),
+        ];
+        !(o.contains(&Orientation::Positive) && o.contains(&Orientation::Negative))
+    })
+}
+
+/// The finite tets that cross the patch (`crosses`), in id order, found from the stars of the patch's own vertices
+/// across facets to crossing neighbours. A region of crossing tets is bounded in the plane by store edges between
+/// the patch's own vertices (its outline is store edges, and no other node is in the plane inside it), and each
+/// such edge is in a crossing tet of the region, so every region is reached.
+fn crossed_from(tri: &Triangulation, patch: &Patch, plane: &Plane, stars: &Stars) -> Vec<TetId> {
+    let mut sides: HashMap<u32, Orientation> = HashMap::new();
+    let mut seen: HashSet<TetId> = HashSet::new();
+    let mut out: Vec<TetId> = Vec::new();
+    let mut queue: Vec<TetId> = Vec::new();
+    for &v in &plane.own {
+        for &id in stars.star(v) {
+            if seen.insert(id) && crosses(tri, patch, plane, &mut sides, id) {
+                out.push(id);
+                queue.push(id);
+            }
         }
     }
+    while let Some(id) = queue.pop() {
+        for n in tri.tets[id as usize].adj {
+            if seen.insert(n) && crosses(tri, patch, plane, &mut sides, n) {
+                out.push(n);
+                queue.push(n);
+            }
+        }
+    }
+    out.sort_unstable();
     out
+}
+
+/// Every finite tet that crosses the patch, by a scan of the store: the oracle for `crossed_from`.
+#[cfg(test)]
+fn crossed(tri: &Triangulation, patch: &Patch, plane: &Plane) -> Vec<TetId> {
+    let mut sides: HashMap<u32, Orientation> = HashMap::new();
+    (0..tri.tets.len() as TetId)
+        .filter(|&id| crosses(tri, patch, plane, &mut sides, id))
+        .collect()
 }
 
 /// Whether the tet `n` may join the cavity: finite, on one side of the plane, with no facet in the plane.
@@ -737,5 +1001,272 @@ mod tests {
         assert_eq!(recover(&mut t, &patch), Ok(Path::GiftWrap));
         assert!(has_facet(&t, [0, 1, 3]) && has_facet(&t, [1, 2, 3]));
         assert_valid(&t);
+    }
+
+    fn pb(x: u64, y: u64, z: u64) -> Point3 {
+        Point3 {
+            x: Length::new(f64::from_bits(x)),
+            y: Length::new(f64::from_bits(y)),
+            z: Length::new(f64::from_bits(z)),
+        }
+    }
+
+    fn quad_patch(tag: &str, triangles: Vec<[usize; 3]>) -> Patch {
+        let mut uses: BTreeMap<[usize; 2], usize> = BTreeMap::new();
+        for t in &triangles {
+            for j in 0..3 {
+                let (a, b) = (t[j], t[(j + 1) % 3]);
+                *uses.entry([a.min(b), a.max(b)]).or_default() += 1;
+            }
+        }
+        Patch {
+            tag: tag.into(),
+            plane: triangles[0],
+            outline: uses
+                .into_iter()
+                .filter(|&(_, n)| n == 1)
+                .map(|(e, _)| e)
+                .collect(),
+            triangles,
+        }
+    }
+
+    // oracle: spec E4-07 step 6.2 rule 1 (CR #3210): the kite 0-1-2-3 on z = 0, whose 2D Delaunay diagonal 1-3 the
+    // store keeps, and the patch split along 0-2. The apex edge 4-5 crosses only the store's triangle 0-1-3, so the
+    // crossed tets alone have the rim 0-1, 1-3, 3-0, and 1-3 is no edge of a missing triangle: the tets around it
+    // (those on the in-plane facet 1-2-3) join the cavity, and the patch's diagonal replaces the store's.
+    #[test]
+    fn a_store_diagonal_across_the_missing_region_brings_its_tets_into_the_cavity() {
+        let pts = vec![
+            p(0., 0., 0.),
+            p(2., -1., 0.),
+            p(4., 0., 0.),
+            p(2., 1., 0.),
+            p(4. / 3., 0., 0.5),
+            p(4. / 3., 0., -0.5),
+        ];
+        let mut t = Triangulation::from_seed(&pts, [0, 1, 2, 4]).expect("not flat");
+        t.insert_at(3);
+        t.insert_at(5);
+        assert!(
+            has_facet(&t, [1, 2, 3]) && t.find_edge(4, 5).is_some(),
+            "setup: the store's diagonal 1-3, one of its triangles crossed by 4-5"
+        );
+        let patch = quad_patch("kite", vec![[0, 1, 2], [0, 2, 3]]);
+        let points = t.points.len();
+        assert!(recover(&mut t, &patch).is_ok());
+        assert_eq!(t.points.len(), points, "no Steiner point");
+        assert!(has_facet(&t, [0, 1, 2]) && has_facet(&t, [0, 2, 3]));
+        assert!(t.find_edge(1, 3).is_none(), "the store's diagonal is gone");
+        assert_valid(&t);
+    }
+
+    // oracle: spec E4-07 step 6.2 rule 2 (CR #3210): the patch is two quads on z = 0. The square 0-1-2-3 is crossed
+    // by the apex edge 4-5; the quad 1-6-7-2 is crossed by nothing and the store keeps its own diagonal 2-6, the patch
+    // having 1-7. The cut is the crossed square alone; the other quad stays the store's in-plane triangles (step 6.3
+    // reports them).
+    #[test]
+    fn a_missing_region_the_cavity_never_reaches_stays_the_stores_own() {
+        let pts = vec![
+            p(0., 0., 0.),
+            p(2., 0., 0.),
+            p(2., 2., 0.),
+            p(0., 2.5, 0.),
+            p(1., 1., 0.5),
+            p(1., 1., -0.5),
+            p(4., 0., 0.),
+            p(4.2, 2.6, 0.),
+        ];
+        let mut t = Triangulation::from_seed(&pts, [0, 1, 2, 4]).expect("not flat");
+        for v in [3, 5, 6, 7] {
+            t.insert_at(v);
+        }
+        assert!(
+            has_facet(&t, [1, 2, 6]) && has_facet(&t, [2, 6, 7]) && t.find_edge(4, 5).is_some(),
+            "setup: the store's diagonal 2-6 in the second quad, the first crossed by 4-5"
+        );
+        let patch = quad_patch(
+            "two-quads",
+            vec![[0, 1, 2], [0, 2, 3], [1, 6, 7], [1, 7, 2]],
+        );
+        assert!(recover(&mut t, &patch).is_ok());
+        assert!(has_facet(&t, [0, 1, 2]) && has_facet(&t, [0, 2, 3]));
+        assert!(
+            has_facet(&t, [1, 2, 6]) && has_facet(&t, [2, 6, 7]),
+            "the second quad is the store's"
+        );
+        assert_valid(&t);
+    }
+
+    // oracle: spec E4-07 step 6.2 rule 3 (CR #3210), from NIST stc_10 ap242-e2's patch `brep:237` (its six cavity
+    // tets, node ids in their order): the upper half is convex with two planar quad faces, and the insphere apex
+    // takes the other diagonal of one, so gift-wrap leaves a face nothing closes; the half is coned instead.
+    #[test]
+    fn a_convex_half_gift_wrap_cannot_close_is_coned() {
+        // 0 122, 1 379, 2 381, 3 384, 4 9212, 5 106416, 6 404102
+        let pts = vec![
+            pb(0x4061b00000000000, 0x4031dcb972e5af9c, 0x403c8b64aee11e6b),
+            pb(0x4061700000000000, 0x4031dcb972e5af9c, 0x403c8b64aee11e6b),
+            pb(0x4061700000000000, 0x4030ddda34d05172, 0x403e902c684a91ef),
+            pb(0x4061700000000000, 0x4030ddda34d05172, 0x403f8a53c29343c1),
+            pb(0x4061700000000000, 0x4031dcb972e5af9c, 0x404049cb3d5ab362),
+            pb(0x4061b00000000000, 0x40330f7dc5305342, 0x403e7e794eb88eee),
+            pb(0x4061b00000000000, 0x4031dcb972e5af9c, 0x403e8824311d4994),
+        ];
+        let tets = vec![
+            [2, 5, 1, 4],
+            [3, 5, 2, 4],
+            [2, 0, 1, 5],
+            [5, 6, 4, 3],
+            [3, 6, 2, 5],
+            [6, 0, 2, 5],
+        ];
+        let mut t = Triangulation::from_tets(&pts, &tets);
+        let patch = quad_patch("brep:237", vec![[0, 6, 4], [1, 0, 4]]);
+        assert!(recover(&mut t, &patch).is_ok());
+        assert!(has_facet(&t, [0, 6, 4]) && has_facet(&t, [1, 0, 4]));
+        assert_valid(&t);
+    }
+
+    // oracle: spec E4-07 step 6.2 rules 1, 4 and 3 (CR #3210), from NIST ftc_08 ap242-e2's patch `brep:224` (the
+    // store's tets there, node ids in their order): the store's diagonal 4-6 crosses the patch's quad (rule 1), and
+    // the upper half then has the reflex edge 1-6 and no tetrahedralization at all (an exact search over every tet
+    // set on its six vertices finds none); the tet around 1-6 joins the cavity (rule 4) and the half is coned.
+    #[test]
+    fn a_half_with_no_tetrahedralization_takes_the_tets_around_its_reflex_edge() {
+        // 0 71, 1 374, 2 5006, 3 5161, 4 5635, 5 113962, 6 179931
+        let pts = vec![
+            pb(0x406240c985f06f69, 0x40336a65c0bcdfd6, 0x40429e9733d7aa78),
+            pb(0x4061ef81d7dbf488, 0x40336a65c0bcdfd6, 0x40429e9733d7aa78),
+            pb(0x4061ef81d7dbf488, 0x40302031eb507d81, 0x404433333333332b),
+            pb(0x406240c985f06f69, 0x403686cdc54b1685, 0x404433333333332b),
+            pb(0x4061ef81d7dbf488, 0x403686cdc54b1685, 0x404433333333332b),
+            pb(0x406240c985f06f69, 0x40325c76f1946572, 0x404583b1ea32eefd),
+            pb(0x406240c985f06f69, 0x4032d706c0b0397d, 0x404433333333332b),
+        ];
+        let tets = vec![
+            [1, 4, 2, 5],
+            [1, 4, 5, 6],
+            [1, 5, 2, 6],
+            [4, 3, 5, 6],
+            [4, 3, 6, 0],
+            [1, 4, 6, 0],
+            [1, 6, 2, 0],
+        ];
+        let mut t = Triangulation::from_tets(&pts, &tets);
+        let patch = quad_patch("brep:224", vec![[3, 6, 2], [2, 4, 3]]);
+        assert!(recover(&mut t, &patch).is_ok());
+        assert!(has_facet(&t, [3, 6, 2]) && has_facet(&t, [2, 4, 3]));
+        assert_valid(&t);
+    }
+
+    /// The outside facets of `tets`, wound outward, and their vertices.
+    fn hull(tets: &[[u32; 4]]) -> Half {
+        let mut uses: HashMap<Tri, usize> = HashMap::new();
+        for &v in tets {
+            for i in 0..4 {
+                *uses.entry(facet(v, i)).or_default() += 1;
+            }
+        }
+        let uses = &uses;
+        let boundary: Vec<Tri> = tets
+            .iter()
+            .flat_map(|&v| {
+                (0..4)
+                    .filter(move |&i| uses[&facet(v, i)] == 1)
+                    .map(move |i| outward(v, i))
+            })
+            .collect();
+        Half {
+            verts: boundary.iter().flatten().copied().collect(),
+            boundary,
+        }
+    }
+
+    // oracle: closed form, spec E4-07 step 6.2 rules 3 and 4 (CR #3210): a tet dented from below (the three tets
+    // around the edge 3-4, vertex 4 inside the hull of 0, 1, 2, 3) is closed, its reflex edges are the three at the
+    // dent's apex 4, and it is no convex half to cone; without one of its triangles it is not closed.
+    #[test]
+    fn a_dented_tet_has_three_reflex_edges_and_no_cone() {
+        let pts = vec![
+            p(0., 0., 0.),
+            p(4., 0., 0.),
+            p(0., 4., 0.),
+            p(1., 1., 3.),
+            p(1., 1., 1.),
+        ];
+        let t = Triangulation::from_tets(&pts, &[[0, 1, 3, 4], [1, 2, 3, 4], [2, 0, 3, 4]]);
+        let tets: Vec<[u32; 4]> = t
+            .tets
+            .iter()
+            .filter(|x| !x.is_ghost())
+            .map(|x| x.v)
+            .collect();
+        let mut half = hull(&tets);
+        assert!(closed(&half));
+        assert_eq!(reflex_edges(&t.points, &half), vec![[0, 4], [1, 4], [2, 4]]);
+        assert_eq!(cone(&t.points, &half), None);
+        half.boundary.pop();
+        assert!(!closed(&half));
+    }
+
+    // oracle: the scan itself (CR #3210's local scans): `crossed_from`, flooding from the stars of the patch's own
+    // vertices, finds what `crossed` finds by scanning every tet, on each store of these tests (before recovery).
+    #[test]
+    fn crossed_from_finds_what_the_scan_of_every_tet_finds() {
+        let plane = |patch: &Patch| Plane {
+            tri: patch.plane.map(|n| n as u32),
+            own: patch
+                .triangles
+                .iter()
+                .flatten()
+                .map(|&n| n as u32)
+                .collect(),
+        };
+        let mut cases: Vec<(Triangulation, Patch)> = vec![bipyramid(
+            [(0., 0.), (2., 0.), (2., 2.), (0., 2.5)],
+            p(1., 1., 0.5),
+            p(1., 1., -0.5),
+            [[0, 1, 2], [0, 2, 3]],
+        )];
+        let kite = [
+            p(0., 0., 0.),
+            p(2., -1., 0.),
+            p(4., 0., 0.),
+            p(2., 1., 0.),
+            p(4. / 3., 0., 0.5),
+            p(4. / 3., 0., -0.5),
+        ];
+        let mut t = Triangulation::from_seed(&kite, [0, 1, 2, 4]).expect("not flat");
+        t.insert_at(3);
+        t.insert_at(5);
+        cases.push((t, quad_patch("kite", vec![[0, 1, 2], [0, 2, 3]])));
+        let two = [
+            p(0., 0., 0.),
+            p(2., 0., 0.),
+            p(2., 2., 0.),
+            p(0., 2.5, 0.),
+            p(1., 1., 0.5),
+            p(1., 1., -0.5),
+            p(4., 0., 0.),
+            p(4.2, 2.6, 0.),
+        ];
+        let mut t = Triangulation::from_seed(&two, [0, 1, 2, 4]).expect("not flat");
+        for v in [3, 5, 6, 7] {
+            t.insert_at(v);
+        }
+        cases.push((
+            t,
+            quad_patch(
+                "two-quads",
+                vec![[0, 1, 2], [0, 2, 3], [1, 6, 7], [1, 7, 2]],
+            ),
+        ));
+        for (t, patch) in &cases {
+            let plane = plane(patch);
+            let got = crossed_from(t, patch, &plane, &Stars::of(t));
+            assert!(!got.is_empty(), "setup: {} crosses the store", patch.tag);
+            assert_eq!(got, crossed(t, patch, &plane), "{}", patch.tag);
+        }
     }
 }

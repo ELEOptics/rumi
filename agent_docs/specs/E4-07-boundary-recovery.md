@@ -26,6 +26,9 @@
   decided by the user, "Name the limit, fix later"; the split at the crossing point is row `coplanar-crossing`).
   Amended 2026-12-12: step 6.1 gains rumi's crossing split, and the named limit narrows to a crossing edge no point near
   the crossing can split, a near-flat tet around it (CR [#3185], decided by the user, "Land fix, narrow limit").
+  Amended 2026-12-13: step 6.2's cavity takes the tets around a store diagonal inside the missing region, its cut is
+  the part of the patch the cavity crosses, and its fallback cones a convex half and expands a closed half across a
+  reflex edge (CR [#3210], decided by the user, "Approve the amendment").
 - Source: Si, "TetGen, a Delaunay-Based Quality Tetrahedral Mesh Generator", ACM Trans. Math. Softw. 41(2) (2015), the
   paper only: its boundary recovery by flips and by Steiner points (edge recovery, then facet recovery); Cheng, Dey,
   Shewchuk, *Delaunay Mesh Generation* (2012), ch. 5, the flips (2-3, 3-2, 4-4) and the Schönhardt polyhedron (a
@@ -279,11 +282,20 @@ control (E4-08 onward).
    by Si 2015 Theorem 4.3 (Shewchuk's CDT theorem). For each patch not yet represented in the store (its outline
    polygon, with holes, is not a union of faces of the store), in the order of 6.0, with no Steiner point:
    1. Collect the missing region of the patch: the tets crossed by the patch polygon, found by `orient3d` signs of
-      their vertices against the patch's carried plane (6.0). A vertex that is one of the patch's own (a node of its
+      their vertices against the patch's carried plane (6.0) (rumi finds them from the tets of the patch's own
+      vertices, across facets to crossed neighbours: a region of crossed tets is bounded in the plane by store edges
+      between the patch's vertices, so each is reached; CR [#3210]). A vertex that is one of the patch's own (a node of its
       triangles, a rounded Steiner point among them) is on the plane by definition: its side is `Zero` and `orient3d`
       is not called for it. This is a combinatorial rule, not a tolerance (ADR-0056, narrowing ADR-0007 for this one
       decision); every other vertex is classified by `orient3d` against the carried plane, and every other
       orientation and insphere decision stays an exact predicate.
+      *Rim edges (rumi's, CR [#3210]).* A *rim edge* is an edge in the plane (both ends on it) that the cavity's
+      outside facets above the plane use an odd number of times. While a rim edge is no edge of a missing triangle
+      of the patch, every finite tet around it joins the cavity: such an edge is the store's own diagonal inside the
+      missing region, crossed by the patch's, so part of that region is an in-plane store facet that no tet crosses.
+      *The cut.* The face the two halves share is the missing triangles' regions (split at rim edges) whose outline
+      is all rim edges. A missing region the cavity does not reach is left as the store's own in-plane triangles
+      (another triangulation of that region; step 6.3 reports it).
    2. Remove those tets. Split the cavity by the patch plane into two half-cavities (nodes on the plane are on both).
    3. Retetrahedralize each half-cavity with the Delaunay tetrahedralization of its vertices, with `insphere_sos` by node
       index standing in for Si's Assumption 4.2 (symbolic perturbation). The patch's polygon is a face of both.
@@ -292,7 +304,15 @@ control (E4-08 onward).
    5. *Fallback*: when a half-cavity's tetrahedralization overlaps the other across the patch, or the bound is
       reached, gift-wrap the cavity (Diazzi et al. 2023 sections 3.5 and 4.4): from each boundary triangle, in sorted
       node-triple order, add the apex that makes a positive tet with no other cavity vertex strictly inside its
-      circumsphere under `insphere_sos`, until the cavity is closed. If none exists the patch is `UnrecoverableFacet`.
+      circumsphere under `insphere_sos`, until the cavity is closed. A half gift-wrapping cannot close that is
+      convex (no vertex strictly outside a boundary triangle's plane) is coned from its least vertex off the plane of
+      every boundary triangle not incident to it (rumi's, CR [#3210]: on planar quad faces the insphere apex can take
+      the quad's other diagonal and leave a face nothing closes). A closed half (each boundary edge in two of its
+      triangles) that neither fills, with a reflex boundary edge (one triangle's far vertex on the outer side of the
+      other's plane), takes the tets around each reflex edge that may join the cavity (finite, on one side, no facet
+      in the plane); the rim edges and the cut are taken again and step 5 repeats, under the same bound (a half with
+      no tetrahedralization, as on NIST ftc_08 ap242-e2; an open half, as on ctc_03 rc, is not expanded). If no fill
+      and no expansion exists the patch is `UnrecoverableFacet`.
    The patch's triangles in the store are now the patch's recovered triangles (6.3). No point is inserted.
    *Termination:* Si 2015 Lemmas 4.4 and 4.5, Theorem 4.6, given that after 6.1 every subsegment is strongly Delaunay
    and symbolic perturbation stands in for Assumption 4.2, and given that a patch's own vertices are on its plane
@@ -345,6 +365,7 @@ Degenerate cases, once each:
 | a missing in-plane edge on an exactly planar face crossing an in-plane tet edge, no facet crossed, ring of 5 to 8 (or 4 with a non-planar link), as on triplet solid 0 (CR [#1413]) | steps 3, 4, 5 | edge removal of the crossing edge; 3-2 and 4-4 cannot remove it and 2-3 has no facet to cross. Only if no link triangulation is valid does the segment stay missing, and then the Steiner point (step 6.1); an in-plane edge inside a patch is no segment, so step 6.2 recovers it |
 | a missing in-plane edge on an exactly planar face crossing an in-plane hull edge, no facet crossed (a hull ring of 5, 817 of the 851 stuck crossings on triplet solid 0; CR [#1419]) | steps 3, 4, 5 | edge removal of the hull edge, the ghost tets in the ring and the infinite vertex in the link; 4-4 stays for a planar-link ring of 4, hull rings of 4 included. The new ghost facets must be `Negative`, so a triangulation that would make the hull non-convex is skipped; if none is valid the item stays missing, and then the Steiner point (step 6.1) |
 | a missing segment crossed by an in-plane edge that edge removal cannot remove (no triangulation of its ring is valid: step 3, CR [#1419]), no facet crossed (CR [#3166]) | steps 4, 6.1, 6.1c | the crossing split (step 6.1, CR [#3185]) puts the point on the crossing edge at the crossing, as on NIST stc_10 ap242-e2 (the plane x = 141.5) and ctc_04 ap203 (the notch mouth at y = 0). A known limit remains: when no point within the crossing split's steps gives a valid n-2n, Si's points converge on the crossing until one falls within `COINCIDENT` of a node, `NoProgress { a, b, tag }`. On ctc_04 ap203 the crossing edge and its mirror (y = 0 and y = 2) are one ulp off a planar rectangle (a z of the surface mesh one ulp off its mirror's), so a near-flat tet lies on the four; after the y = 0 split, the y = 2 edge sits between two such tets and no point within 12 steps is valid: `NoProgress` on `brep:380` |
+| a patch the store covers in part by its own in-plane triangles, the other diagonal of a quad (NIST stc_08 ap242-e3, ftc_08 rc and ap242-e2, stc_10 ap242-e2; CR [#3210]) | step 6.2 | a store diagonal across the missing region brings the tets around it into the cavity; a missing region the cavity never reaches is left to the store and reported by 6.3; before CR #3210 the halves were open and the patch `UnrecoverableFacet` |
 | flips cycle or fail | steps 4, 5 | the bound; the item is missing; step 6 decides: a segment gets a point (6.1) or a typed error, a patch goes to 6.2 |
 | Schönhardt-like configuration | steps 1, 6.1 | a prism whose side quads each carry one protected tag is pre-flipped at step 1 to the hull's diagonals and needs no Steiner point; one tag per triangle reaches step 6 as patches of one, the three diagonals are segments (each side quad is two triangles of different tags), and with every tag protected: step 6.1 puts one Steiner point on a protected diagonal by Si's splitting rules (step 6.1) (lowest sorted node pair first), reported with its tag; no typed error (ADR-0038) |
 | a missing segment on a protected tag that crosses many facets and no edge, no unprotected segment left (triplet solid 1's `opt:0` edge (0, 5): 68 facets crossed, no flip clears it; CR [#1443]) | step 6.1 | the last resort: a Steiner point by Si's splitting rules (step 6.1), reported with its tag; steps 4 and 5 repeat |
@@ -399,7 +420,11 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
 - Unit, step 6.1 (`segment.rs`, [#1695]): the fan 16-gon slab (every segment an edge, 0 rim points); Schönhardt's prism
   (one point on a segment); the acute test (an angle just under and just over 60 degrees); a Rule 1, a Rule 2 and a Rule 3 split in closed form (Si's Fig. 9; Rule 3 after Rule 2's rejection); `disc-fan-N128`'s rim point count in release.
 - Unit, step 6.2 (`cavity.rs`, [#1696]): a square patch recovered as one facet with no point; a constructed cavity whose
-  half-cavities overlap, recovered by the gift-wrap fallback.
+  half-cavities overlap, recovered by the gift-wrap fallback; CR [#3210]: a store diagonal across the missing region
+  brings its tets into the cavity, a missing region the cavity never reaches stays the store's, a convex half
+  gift-wrap cannot close is coned (NIST stc_10 `brep:237`'s cavity), a half with no tetrahedralization takes the tets
+  around its reflex edge (ftc_08 ap242-e2 `brep:224`'s), a dented tet's reflex edges and closedness, and the local
+  scans (`crossed_from`, `represent_near`) equal the scans of every tet.
 - Checkers run: `VolumeMesh::validate` on every result; the boundary tag-map comparison above, in
   `tests/recovery.rs`.
 - Corpus impact: none.
@@ -476,4 +501,5 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
 [#2766]: https://github.com/ELEOptics/rumi/issues/2766
 [#3166]: https://github.com/ELEOptics/rumi/issues/3166
 [#3185]: https://github.com/ELEOptics/rumi/issues/3185
+[#3210]: https://github.com/ELEOptics/rumi/issues/3210
 [#1720]: https://github.com/ELEOptics/rumi/issues/1720
