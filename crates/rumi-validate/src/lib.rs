@@ -11,11 +11,13 @@ use rumi_mesh::{SurfaceMesh, VolumeMesh};
 
 /// The [`rumi_brep::BrepChecker`] that runs `Check::BREP` (ADR-0026); pass it to `BrepBuilder::new`.
 pub use brep::BrepChecks;
+pub use cells::validate_cells;
 pub use delaunay::constrained_delaunay;
 pub use inspect::{AspectRatio, Inspection, TetQuality, WORST, inspect};
 pub use regions::{INTERFACE_TAG, failing_region, region_mesh, validate_regions};
 
 mod brep;
+mod cells;
 mod delaunay;
 mod inspect;
 mod mesh;
@@ -67,6 +69,13 @@ pub enum Check {
     /// Volume mesh: every face of two tets that is not a boundary face is locally Delaunay (`insphere`, E4-02).
     /// Not in [`Check::ALL`] (ADR-0021): Gmsh's meshes need not be Delaunay. Run by [`constrained_delaunay`].
     ConstrainedDelaunay,
+    /// Volume mesh: every Hex8 and Wedge6 corner has a positive Jacobian, decided exactly (spec E4-13). Not in
+    /// [`Check::ALL`] (ADR-0021). Run by [`validate_cells`].
+    CellJacobian,
+    /// Volume mesh: no face is in more than two cells, the faces of one cell are exactly the tagged boundary
+    /// triangles and quads, and the tagged boundary is closed (spec E4-13). Not in [`Check::ALL`]. Run by
+    /// [`validate_cells`].
+    CellFaces,
 }
 
 impl Check {
@@ -121,6 +130,8 @@ impl fmt::Display for Check {
             Check::SurfaceCoincident => "surface-coincident",
             Check::SurfaceEuler => "surface-euler",
             Check::ConstrainedDelaunay => "constrained-delaunay",
+            Check::CellJacobian => "cell-jacobian",
+            Check::CellFaces => "cell-faces",
         })
     }
 }
@@ -161,6 +172,8 @@ pub enum Site {
     BrepShell(usize),
     /// The B-rep as a whole.
     Brep,
+    /// The cell at this index in ADR-0058's cell order: tets, then hexes, then wedges.
+    Cell(usize),
 }
 
 impl fmt::Display for Site {
@@ -179,6 +192,7 @@ impl fmt::Display for Site {
             Site::BrepFace(i) => write!(f, "brep face {i}"),
             Site::BrepShell(i) => write!(f, "brep shell {i}"),
             Site::Brep => f.write_str("brep"),
+            Site::Cell(i) => write!(f, "cell {i}"),
         }
     }
 }

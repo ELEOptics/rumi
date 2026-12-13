@@ -194,6 +194,18 @@ fn circumsphere([p0, p1, p2, p3]: [V3; 4]) -> Option<(V3, f64)> {
     Some(([0, 1, 2].map(|d| p0[d] + to[d]), dot(to, to).sqrt()))
 }
 
+/// Whether the tet of nodes `v` (at `pt`) has a radius-edge ratio above `bound` or an edge over `max_edge`, judged
+/// with its nodes in ascending order: on a sliver the `f64` circumsphere depends on the corner it is taken from, and
+/// the queue (a tet's sorted key) and `finished` (the store's order) must judge a tet alike.
+fn bad_shape(v: [u32; 4], pt: impl Fn(u32) -> V3, bound: f64, max_edge: Option<f64>) -> bool {
+    let p = sorted4(v).map(pt);
+    let (shortest, longest) = edge_range(p);
+    if max_edge.is_some_and(|l| longest > l) {
+        return true;
+    }
+    circumsphere(p).is_some_and(|(_, r)| r > bound * shortest)
+}
+
 /// The tet `p`'s shortest and longest edge.
 fn edge_range(p: [V3; 4]) -> (f64, f64) {
     let mut range = (f64::INFINITY, 0.0_f64);
@@ -326,12 +338,7 @@ impl Driver {
         if v.iter().any(|x| self.exc_nodes.contains(x)) || self.refused.contains(&sorted4(v)) {
             return false;
         }
-        let p = v.map(|i| self.pt(i));
-        let (shortest, longest) = edge_range(p);
-        if self.max_edge.is_some_and(|l| longest > l) {
-            return true;
-        }
-        circumsphere(p).is_some_and(|(_, r)| r > self.bound * shortest)
+        bad_shape(v, |i| self.pt(i), self.bound, self.max_edge)
     }
 
     /// Queue what the new node `x` changed: the new tets if bad, and the walls and subsegments they hold, whose
@@ -1102,6 +1109,37 @@ pub fn refine(
 
 #[cfg(test)]
 mod tests {
+    // oracle: property a tet is bad or not whatever the order of its nodes: the queue judges a tet by its sorted key and
+    // `finished` by the store's order, so the two must agree. The sliver is the one the 60 mm thin tube's frozen
+    // refinement ended with (AZ's 200 mm line, row tube-refine): four bore nodes on two lines 6 degrees apart, two of
+    // them 5 ulps apart in y, whose floating circumsphere is (2.0, 0.258, 7.62) mm from one corner and (6.65, 0.50, 7.62)
+    // mm from another.
+    #[test]
+    fn a_slivers_badness_does_not_depend_on_its_node_order() {
+        let pt = |i: u32| -> V3 {
+            let bits: [u64; 3] = match i {
+                239 => [0x4000000000000000, 0, 0x401ef7bdef7bdef8],
+                6398 => [0x4000000000000000, 0, 0x401e000000000000],
+                7307 => [0x3fffd2a2c9aa24d3, 0x3fcae7616f5d5660, 0x401f739ce739ce74],
+                _ => [0x3fffd2a2c9aa24d3, 0x3fcae7616f5d5665, 0x401d842108421084],
+            };
+            bits.map(f64::from_bits)
+        };
+        let ids = [239, 6398, 7307, 8062];
+        let max_edge = Some(2.0 * std::f64::consts::SQRT_2);
+        let bound = DEFAULT_RADIUS_EDGE.0.value();
+        let want = bad_shape(ids, pt, bound, max_edge);
+        for a in 0..4 {
+            for b in (0..4).filter(|&b| b != a) {
+                for c in (0..4).filter(|&c| c != a && c != b) {
+                    let d = 6 - a - b - c;
+                    let v = [ids[a], ids[b], ids[c], ids[d]];
+                    assert_eq!(bad_shape(v, pt, bound, max_edge), want, "{v:?}");
+                }
+            }
+        }
+    }
+
     use super::*;
     use crate::recover::recover;
     use rumi_mesh::SurfaceMesh;

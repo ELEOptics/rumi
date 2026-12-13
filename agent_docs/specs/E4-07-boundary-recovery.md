@@ -21,7 +21,11 @@
   seed's plane; a patch's own vertices are on that plane in step 6.2; step 6.3 winds from the outline; Cooke solid 4
   is no exception to O3
   ([ADR-0056](../adr/0056-patch-membership-across-splits.md), accepted by the user at the M1 demo; plan [#2746], spec item [#2750]; also closes
-  [#2647] and [#2696]).
+  [#2647] and [#2696]). Amended 2026-12-11: the Errors and degenerate table names a known limit, a segment crossed by an
+  in-plane hull edge that edge removal cannot remove with no vertex encroaching, which ends in `NoProgress` (CR [#3166],
+  decided by the user, "Name the limit, fix later"; the split at the crossing point is row `coplanar-crossing`).
+  Amended 2026-12-12: step 6.1 gains rumi's crossing split, and the named limit narrows to a crossing edge no point near
+  the crossing can split, a near-flat tet around it (CR [#3185], decided by the user, "Land fix, narrow limit").
 - Source: Si, "TetGen, a Delaunay-Based Quality Tetrahedral Mesh Generator", ACM Trans. Math. Softw. 41(2) (2015), the
   paper only: its boundary recovery by flips and by Steiner points (edge recovery, then facet recovery); Cheng, Dey,
   Shewchuk, *Delaunay Mesh Generation* (2012), ch. 5, the flips (2-3, 3-2, 4-4) and the Schönhardt polyhedron (a
@@ -244,6 +248,17 @@ control (E4-08 onward).
      `d` zero is `NoProgress` before this; so is a `v` with `r >= L` (the paper's analysis excludes it) or one that lies
      within `COINCIDENT` of an endpoint (step 6.1c). The point is on `ek ej`, which contains the missing subsegment,
      so it splits that subsegment; it is reported with the least tag of the triangles incident to it.
+   - *Crossing split (rumi's, CR [#3185]).* Si's point keeps an in-plane crossing edge (CR [#3166]): when it lands
+     (6.1c's locate) on a facet of the store that holds an edge `de` crossing the missing segment `ab` in its own plane
+     (`orient3d(a, b, d, e)` zero, no facet crossed), the point goes on `de` instead. It is the crossing of the lines,
+     `d + (e - d) * t` per coordinate with `t = (((a - d) x (b - a)) . ((e - d) x (b - a))) / |(e - d) x (b - a)|^2`
+     (cross products and dots in the order x, y, z, no fused multiply-add), used only for `0 < t < 1`. If the n-2n on
+     `de` there makes a finite tet that is not `Positive` (a near-flat tet around `de`), the point is the first `f64`
+     point within 4 steps (`next_up` / `next_down`) per coordinate of it, ordered by largest step, then sum of squared
+     steps, then the steps, at which every new finite tet is `Positive`. It is inserted by 6.1c's n-2n on `de` (its
+     `COINCIDENT` check and the surface-edge check as for any point), so `de` leaves the store; the point rounds off
+     `ab` (allowed, below), and the halves are new segments as for any split point. With no such point, a point
+     failing those checks, or an n-2n refused, Si's point is inserted as above.
    *Termination:* the subsegment lengths are bounded below by a constant that depends on the input (Si and Gaertner
    2005, via Si 2015 section 4.1); the count has no polynomial bound (Si 2015 section 4.4), so the point cap is the
    guard and the typed error its outcome.
@@ -329,6 +344,7 @@ Degenerate cases, once each:
 | coplanar quad around a crossed edge | step 3 | 4-4, not 2-3 then 3-2 (the flat middle tet is `Zero`) |
 | a missing in-plane edge on an exactly planar face crossing an in-plane tet edge, no facet crossed, ring of 5 to 8 (or 4 with a non-planar link), as on triplet solid 0 (CR [#1413]) | steps 3, 4, 5 | edge removal of the crossing edge; 3-2 and 4-4 cannot remove it and 2-3 has no facet to cross. Only if no link triangulation is valid does the segment stay missing, and then the Steiner point (step 6.1); an in-plane edge inside a patch is no segment, so step 6.2 recovers it |
 | a missing in-plane edge on an exactly planar face crossing an in-plane hull edge, no facet crossed (a hull ring of 5, 817 of the 851 stuck crossings on triplet solid 0; CR [#1419]) | steps 3, 4, 5 | edge removal of the hull edge, the ghost tets in the ring and the infinite vertex in the link; 4-4 stays for a planar-link ring of 4, hull rings of 4 included. The new ghost facets must be `Negative`, so a triangulation that would make the hull non-convex is skipped; if none is valid the item stays missing, and then the Steiner point (step 6.1) |
+| a missing segment crossed by an in-plane edge that edge removal cannot remove (no triangulation of its ring is valid: step 3, CR [#1419]), no facet crossed (CR [#3166]) | steps 4, 6.1, 6.1c | the crossing split (step 6.1, CR [#3185]) puts the point on the crossing edge at the crossing, as on NIST stc_10 ap242-e2 (the plane x = 141.5) and ctc_04 ap203 (the notch mouth at y = 0). A known limit remains: when no point within the crossing split's steps gives a valid n-2n, Si's points converge on the crossing until one falls within `COINCIDENT` of a node, `NoProgress { a, b, tag }`. On ctc_04 ap203 the crossing edge and its mirror (y = 0 and y = 2) are one ulp off a planar rectangle (a z of the surface mesh one ulp off its mirror's), so a near-flat tet lies on the four; after the y = 0 split, the y = 2 edge sits between two such tets and no point within 12 steps is valid: `NoProgress` on `brep:380` |
 | flips cycle or fail | steps 4, 5 | the bound; the item is missing; step 6 decides: a segment gets a point (6.1) or a typed error, a patch goes to 6.2 |
 | Schönhardt-like configuration | steps 1, 6.1 | a prism whose side quads each carry one protected tag is pre-flipped at step 1 to the hull's diagonals and needs no Steiner point; one tag per triangle reaches step 6 as patches of one, the three diagonals are segments (each side quad is two triangles of different tags), and with every tag protected: step 6.1 puts one Steiner point on a protected diagonal by Si's splitting rules (step 6.1) (lowest sorted node pair first), reported with its tag; no typed error (ADR-0038) |
 | a missing segment on a protected tag that crosses many facets and no edge, no unprotected segment left (triplet solid 1's `opt:0` edge (0, 5): 68 facets crossed, no flip clears it; CR [#1443]) | step 6.1 | the last resort: a Steiner point by Si's splitting rules (step 6.1), reported with its tag; steps 4 and 5 repeat |
@@ -458,4 +474,6 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
 [#2746]: https://github.com/ELEOptics/rumi/issues/2746
 [#2750]: https://github.com/ELEOptics/rumi/issues/2750
 [#2766]: https://github.com/ELEOptics/rumi/issues/2766
+[#3166]: https://github.com/ELEOptics/rumi/issues/3166
+[#3185]: https://github.com/ELEOptics/rumi/issues/3185
 [#1720]: https://github.com/ELEOptics/rumi/issues/1720

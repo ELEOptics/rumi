@@ -16,3 +16,4 @@ rumi-mesh = { path = "../rumi-mesh" }
 [dev-dependencies]
 rumi-mesh-gmsh = { path = "../rumi-mesh-gmsh" }
 rumi-predicates = { path = "../rumi-predicates" }
+rumi-validate = { path = "../rumi-validate" }

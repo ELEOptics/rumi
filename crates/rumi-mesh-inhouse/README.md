@@ -22,6 +22,10 @@ One or several solids per model. Several solids become one bonded mesh (below).
   surface's, by node id and winding, with one exception: the triangles lost and gained of a tag may pair off two for two,
   each pair the same four nodes and the same directed outline edges, as a wall quad carrying its other diagonal (spec
   E4-09); else `Error::Failed { what: "boundary", .. }`.
+- `solid_surfaces(&StepModel, &Spec) -> Result<Vec<SurfaceMesh>, Error>`: the surface each solid is volume-meshed
+  from in `mesh_solids` (sized, overlaid when there are several); `mesh_surface(&SurfaceMesh, max_edge)` volume-meshes
+  one of them alone, region `surface`, with `mesh_solids`' stages and checks. A failing solid's surface, dumped, is a
+  repro of the tet stage alone (row AZ, `rumi-mesh-score dump`).
 - Several solids (`mesh_solids`): `interface::overlay` of the sized surfaces, each solid frozen-meshed on its overlaid
   surface, nodes merged through the overlay's shared node ids (never by coordinates, ADR-0007; the lower mesh's copy
   of a node's coordinates is kept), the shared triangles dropped from the boundary, regions named by product (two

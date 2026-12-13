@@ -1,0 +1,14 @@
+{
+  "per_diagonal": 0.05,
+  "cpu_s": 90,
+  "models": {
+    "nist_ctc_01_asme1_rd": "over-budget",
+    "nist_ctc_03_asme1_rc": "refused:mesh-surf face",
+    "nist_ctc_05_asme1_rd": "refused:mesh-surf gap",
+    "nist_ftc_06_asme1_rd": "refused:not-implemented/rumi_mesh_surf::mesh: sized pole face wider than its chart",
+    "nist_ftc_07_asme1_rd": "refused:mesh-surf face",
+    "nist_ftc_09_asme1_rd": "over-budget",
+    "nist_ftc_10_asme1_rb": "over-budget",
+    "nist_ftc_11_asme1_rb": "over-budget"
+  }
+}
