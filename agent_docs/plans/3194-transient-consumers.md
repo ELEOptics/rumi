@@ -139,6 +139,8 @@ Demo: `rumi thermal_transient` on the triplet; `jq '.times_s, (.faces["opt:0"].T
 | [#3201] | Unskip O2's acceptance test | forced (`workflow.md`, TDD: the last test item unskips them) | `crates/rumi-mesh/tests/export_series.rs` | `time_series_round_trips_every_output_time` green | 5, 6 |
 | [#3202] | phos-core's follow-up issue: its body committed in the plan folder from spec E5-06 item 7 (title, the format, the schema path, the fixture path, `T_K_series[i]` per time, each `t/<key>/export.json` as the fallback, no rumi crate linked), then filed by the orchestrator in `ELEOptics/phos-core`, its URL in the Change log | forced (spec E5-06 item 7 and the row's exit: "phos-core's issue filed"); committed first so the filed text is reviewable and a refused filing leaves the user a ready body; last, so a refusal leaves no test skipped | `agent_docs/plans/3194-transient-consumers/phos-core-issue.md` | `test -f` on the schema and fixture the body names; the issue's URL in the Change log | 7 |
 | [#3213] | `rumi-mesh` README: the series test runs, and the fixture test is named (stale-doc CR [#3212]) | forced (CLAUDE.md: a crate's README is updated in the item that changes it; [#3201] left `:111` saying the test is ignored) | `crates/rumi-mesh/README.md` | none (doc only); `grep -n "ignored until"` prints nothing; `scripts/check.sh --fast` | 7 |
+| #3217 | `run_transient_on_mesh`'s rustdoc and the `rumi-mcp` README name `export_series.json` (review M2 round 1, CRs #3214 and #3215) | forced (CLAUDE.md: a crate's README is updated in the item that changes it; #3199 left both lists of the run's files) | `crates/rumi-thermal/src/transient.rs` (doc comment), `crates/rumi-mcp/README.md` | none (doc only); `scripts/check.sh --fast` | 8 |
+| #3216 | `rumi_mesh`: `export_series.json`'s version has its own `SERIES_VERSION` and check (review M2 round 1, finding 3) | its own constant because the series and `export.json` are separate formats (spec E5-06 item 7) and one shared check would refuse every series once `export.json` moves on; considered a const-generic `known_version` (one function for two formats, an error naming neither) | `crates/rumi-mesh/src/export.rs` | `export.rs` unit: `a_series_version_error_names_export_series_json` | 8 |
 
 ## Risks and spikes
 
@@ -167,6 +169,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-13 course check M1 planned (user, [#3209]): continue
 - 2026-12-13 headless: stale-doc CR [#3212] (`crates/rumi-mesh/README.md:111`, left by [#3201]) accepted as [#3213] in M2; not Core (row: milestone acceptance within the plan)
 - 2026-12-13 headless: phos-core's follow-up filed from `3194-transient-consumers/phos-core-issue.md` (#3202): https://github.com/ELEOptics/phos-core/issues/5726 (row: milestone acceptance within the plan)
+- 2026-12-13 headless: review M2 round 1 CRs #3214 and #3215 (stale docs, not Core) accepted as #3217 (row: milestone acceptance within the plan)
+- 2026-12-13 headless: backlog #3216 into M2 (row: milestone acceptance within the plan)
 
 [#2765]: https://github.com/ELEOptics/rumi/issues/2765
 [#3074]: https://github.com/ELEOptics/rumi/issues/3074
