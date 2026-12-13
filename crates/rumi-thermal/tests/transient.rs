@@ -483,7 +483,7 @@ fn bar_matches_the_slab_series_after_richardson() {
 
 /// Given the bar run at dt = 4, 2 and 1 s; when the insulated end at 40 s is compared; then the ratio of
 /// successive differences is inside `TRANSIENT_ORDER_RATIO` (first order in dt) and each difference is at
-/// least 100 times the 1e-4 K print resolution.
+/// least 100 times the 1e-4 K print resolution of CalculiX's `job.dat` (`nodal.json` is full precision).
 #[test]
 fn error_is_first_order_in_dt() {
     let bar = bar("transient_first_order");

@@ -523,7 +523,8 @@ pub const TRANSIENT_ORDER_RATIO: (Ratio, Ratio) = (Ratio::new(1.7), Ratio::new(2
 
 /// Each difference of the order test must be at least this, in K (spec E5-06, O3;
 /// `error_is_first_order_in_dt`), or the ratio is noise. 1e-2 K (TempTol, kelvin): 100 times the 1e-4 K
-/// print resolution of `nodal.json` and `job.dat`; the spike's differences were 5600 times it.
+/// print resolution of CalculiX's `job.dat` (spike #3054). `nodal.json` prints full f64, so for rumi this
+/// is a margin against noise, not a resolution; the spike's differences were 5600 times the resolution.
 pub const TRANSIENT_ORDER_SIGNAL_T: TempTol = TempTol(Temperature::new(1e-2));
 
 /// The transient field after 30 slowest time constants equals `thermal_steady`'s when each node differs by
