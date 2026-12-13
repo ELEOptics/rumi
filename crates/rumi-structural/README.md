@@ -44,8 +44,15 @@ builds check a split mesh, ADR-0067; the user approved the edge 2026-12-08); nev
   (`rumi_mesh_gmsh::open_mesh`, `rumi_mesh_inhouse::open_mesh`) and passes it; the run, files and refusals are
   those of the run without it, which opens the mesh with `rumi_mesh_gmsh::open_mesh`.
 - `StaticInput`: `t_ref`, `materials`, `body_force`, `rollers`, `mounts: &[Mount]`, `nodal_stress: bool`.
-- `StaticOptions`: `export`, `pressure`, `gravity`, `general`, `bonds`, `mesh`, each below; `StaticOptions::default()`
+- `StaticOptions`: `export`, `pressure`, `gravity`, `general`, `bonds`, `mesh`, `time`, each below; `StaticOptions::default()`
   is none of them.
+- `time: Option<Time>` and `stored_time(&Run, Option<Time>) -> Result<Option<String>, Error>`: a thermal run made by
+  `rumi-thermal-transient` needs a `time` whose key (Rust's `{}` text of the `f64`) is in its `times.json` `keys`, and the
+  structural run reads `t/<key>/nodal.json` and adds the run input `time` (the key); any other thermal run refuses a
+  time. Each refusal is `Error::Failed { what: "time" }` (`thermal run <id> is transient: time_s is required;
+  stored: 5, 20`, `time_s 7 is not stored; stored: 5, 20`, `time_s given to a steady thermal run`), checked after the
+  run is opened and before the `stale run` check; a `times.json` that does not read or parse is `io`. With no time,
+  a steady run keeps its id.
 - `Mount`: `Face { name, u }` (every node of the boundary tag `name`, mid-edge nodes of a Tet10 mesh included, Gmsh: `names.json`'s name or `gmsh:<id>`; in-house: `brep:<i>`, `brep:<k>:<i>` or a face's own tag) or
   `Point { at, u }` (the mesh node at `at`, a Tet10 mid-edge node included); `u: [Option<Length>; 3]` gives the x, y, z components in mm, `None`
   leaving one free. Fixed is a `Face` with all three zero; kinematic 3-2-1 is three `Point`s.

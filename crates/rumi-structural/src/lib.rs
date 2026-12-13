@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use rumi_core::{
-    Acceleration, BodyForce, Density, Error, Force, Length, Point3, Stress, Temperature,
+    Acceleration, BodyForce, Density, Error, Force, Length, Point3, Stress, Temperature, Time,
 };
 pub use rumi_fem::ElasticMaterial;
 // Row `interface-layers` (ADR-0067).
@@ -95,6 +95,9 @@ pub struct StaticOptions<'a> {
     /// The mesh of the thermal run's one upstream mesh run, when the caller has opened it by its mesher (the
     /// caller's contract; it is not compared); `None` reads it with `rumi_mesh_gmsh::open_mesh`.
     pub mesh: Option<&'a VolumeMesh>,
+    /// The output time to read, for a `rumi-thermal-transient` run (required there, refused on any other run;
+    /// spec E5-06 item 6): the run reads `t/<key>/nodal.json`. See [`stored_time`].
+    pub time: Option<Time>,
 }
 
 /// Each boundary tag's distinct nodes, mid-edge nodes of a Tet10 mesh included.
@@ -303,7 +306,7 @@ pub fn run_static(
             runs_root,
         ),
         None => {
-            let mesh_run = mesh_run_of(&open_thermal(runs_root, thermal_run)?)?;
+            let mesh_run = mesh_run_of(&open_thermal(runs_root, thermal_run, options.time)?)?;
             let mesh = rumi_mesh_gmsh::open_mesh(&runs_root.join(mesh_run.as_str()))
                 .map_err(|e| failed("mesh run", e.to_string()))?;
             static_run(
@@ -340,14 +343,67 @@ fn check_split(split: &VolumeMesh, interfaces: &[rumi_mesh::Interface]) -> Resul
     }
 }
 
-/// Opens the thermal run, refusing it as `Error::Failed` (`stale run`) when a file of its mesh run that it
-/// read has changed since (`rumi_jobs::check_upstream`), because its recorded mesh hashes are what the
-/// structural run is about to read.
-fn open_thermal(runs_root: &Path, thermal_run: &RunId) -> Result<Run, Error> {
+/// Opens the thermal run, refusing a bad `time` ([`stored_time`]) and then, as `Error::Failed` (`stale run`), a
+/// run when a file of its mesh run that it read has changed since (`rumi_jobs::check_upstream`), because its
+/// recorded mesh hashes are what the structural run is about to read.
+fn open_thermal(runs_root: &Path, thermal_run: &RunId, time: Option<Time>) -> Result<Run, Error> {
     let thermal = Run::open(runs_root, thermal_run)?;
+    stored_time(&thermal, time)?;
     rumi_jobs::check_upstream(runs_root, &thermal)
         .map_err(|s| failed("stale run", s.to_string()))?;
     Ok(thermal)
+}
+
+/// The key (`{}` text of the `f64`, spec E5-06 item 5) of the output time `time` of a `rumi-thermal-transient`
+/// run, found in its `times.json` `keys`, or `None` for a steady run with no time. A transient run with no
+/// time, a time it did not store, or a steady run with a time is `Error::Failed` (`time`), with the texts of
+/// spec E5-06 item 6 (`stored: ...` lists the stored keys); a `times.json` that does not read or parse is
+/// `Error::Failed` (`io`).
+///
+/// # Errors
+///
+/// As above.
+pub fn stored_time(thermal: &Run, time: Option<Time>) -> Result<Option<String>, Error> {
+    if thermal.manifest.tool != "rumi-thermal-transient" {
+        return match time {
+            None => Ok(None),
+            Some(_) => Err(failed(
+                "time",
+                "time_s given to a steady thermal run".to_string(),
+            )),
+        };
+    }
+    let io = |e: String| {
+        failed(
+            "io",
+            format!("times.json of run {}: {e}", thermal.id.as_str()),
+        )
+    };
+    let bytes = std::fs::read(thermal.dir.join("times.json")).map_err(|e| io(e.to_string()))?;
+    let times: Value = serde_json::from_slice(&bytes).map_err(|e| io(e.to_string()))?;
+    let keys: Vec<&str> = times["keys"]
+        .as_array()
+        .ok_or_else(|| io("no keys array".to_string()))?
+        .iter()
+        .map(|k| k.as_str().ok_or_else(|| io(format!("bad key {k}"))))
+        .collect::<Result<_, _>>()?;
+    let stored = keys.join(", ");
+    let id = thermal.id.as_str();
+    let Some(time) = time else {
+        return Err(failed(
+            "time",
+            format!("thermal run {id} is transient: time_s is required; stored: {stored}"),
+        ));
+    };
+    let key = format!("{}", time.value());
+    if keys.contains(&key.as_str()) {
+        Ok(Some(key))
+    } else {
+        Err(failed(
+            "time",
+            format!("time_s {key} is not stored; stored: {stored}"),
+        ))
+    }
 }
 
 /// The one mesh run upstream of a thermal run, or `Error::Failed` (`thermal run`).
@@ -658,6 +714,7 @@ fn static_run(
         export,
         pressure,
         gravity,
+        time,
         ..
     } = options;
     let &StaticInput {
@@ -679,7 +736,8 @@ fn static_run(
         });
     }
 
-    let thermal = open_thermal(runs_root, thermal_run)?;
+    let thermal = open_thermal(runs_root, thermal_run, time)?;
+    let time_key = stored_time(&thermal, time)?;
     let mesh_run = mesh_run_of(&thermal)?;
 
     // Bonds (ADR-0067): their values checked and their run input made from the request alone. The thermal
@@ -776,6 +834,8 @@ fn static_run(
             .as_deref()
             .map(|bytes| ("general_material", bytes)),
     );
+    // And so for a transient run's output time (plan 3194): the key, so a different time is a different run.
+    inputs.extend(time_key.as_deref().map(|key| ("time", key.as_bytes())));
     // And so for the bonds (row `interface-layers`), in request order: a run without them keeps its id.
     if !bonds.is_empty() {
         inputs.push(("bonds", &bonds_bytes));
@@ -825,9 +885,12 @@ fn static_run(
         let tag_nodes = tag_nodes(mesh);
         // Nodal temperatures, by node id. Read only on a miss, after `Run::start` has checked the thermal
         // run's files, so a hit and a stale run never open them (spec E8-01).
+        let nodal_path = match &time_key {
+            Some(key) => thermal.dir.join("t").join(key).join("nodal.json"),
+            None => thermal.dir.join("nodal.json"),
+        };
         let nodal_t: Value =
-            serde_json::from_slice(&std::fs::read(thermal.dir.join("nodal.json"))?)
-                .map_err(json_err)?;
+            serde_json::from_slice(&std::fs::read(nodal_path)?).map_err(json_err)?;
         let mut temperature = vec![None; mesh.nodes.len()];
         for n in nodal_t.as_array().into_iter().flatten() {
             let (Some(id), Some(t)) = (n["id"].as_u64(), n["T_K"].as_f64()) else {
@@ -1152,6 +1215,50 @@ mod tests {
         } else {
             assert!(result.is_ok());
         }
+    }
+
+    /// A transient-tool run with a `times.json` holding `text`, in a fresh directory.
+    fn transient_run(name: &str, text: &str) -> Run {
+        let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp")).join(name);
+        let _ = std::fs::remove_dir_all(&root);
+        let run = Run::create(&root, "rumi-thermal-transient", "0", &[], &[]).expect("run");
+        std::fs::write(run.dir.join("times.json"), text).expect("times.json");
+        run
+    }
+
+    /// Given a transient run that stored 0.5 s and 2 s; when `stored_time` gets 0.5 s; then the key is `0.5`.
+    /// oracle: spec E5-06 item 5 (the key is Rust's `{}` text of the `f64`) and item 6
+    #[test]
+    fn stored_time_keys_a_half_second() {
+        let run = transient_run(
+            "stored_time_half",
+            r#"{"times_s":[0.5,2.0],"keys":["0.5","2"]}"#,
+        );
+        assert_eq!(
+            stored_time(&run, Some(Time::new(0.5))).expect("stored"),
+            Some("0.5".to_string())
+        );
+        assert_eq!(
+            stored_time(&run, Some(Time::new(2.0))).expect("stored"),
+            Some("2".to_string())
+        );
+    }
+
+    /// Given a transient run whose `times.json` is missing or is not JSON; when `stored_time` reads it; then
+    /// the error is `io`, not `time`.
+    /// oracle: spec E5-06 item 6 (the stored times come from `times.json`); property: a file that does not read is `io`
+    #[test]
+    fn a_bad_times_json_is_io() {
+        let run = transient_run("stored_time_bad", "not json");
+        assert!(matches!(
+            stored_time(&run, Some(Time::new(1.0))),
+            Err(Error::Failed { what: "io", .. })
+        ));
+        std::fs::remove_file(run.dir.join("times.json")).expect("remove");
+        assert!(matches!(
+            stored_time(&run, None),
+            Err(Error::Failed { what: "io", .. })
+        ));
     }
 
     #[test]
