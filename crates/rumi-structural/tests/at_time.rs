@@ -230,7 +230,6 @@ fn as_read(x: f64) -> f64 {
 
 // oracle: spec E5-06 Test plan "structural at a time": `solve_elastic` fed the stored `T_K`, exact
 #[test]
-#[ignore = "#3195: unskipped by #3197, after the MCP tool"]
 fn structural_at_a_time_equals_the_run_on_its_stored_result() {
     let r = runs();
     let mesh = rumi_mesh_gmsh::open_mesh(&r.root.join(r.mesh_run.as_str())).expect("mesh");
@@ -291,7 +290,6 @@ fn structural_at_a_time_equals_the_run_on_its_stored_result() {
 
 // oracle: spec E5-06 item 6 (text)
 #[test]
-#[ignore = "#3195: unskipped by #3197, after the MCP tool"]
 fn a_transient_run_needs_a_time() {
     let r = runs();
     let detail = time_error(run_at(&r.transient, None));
@@ -307,7 +305,6 @@ fn a_transient_run_needs_a_time() {
 
 // oracle: spec E5-06 item 6 (text and order: the time error comes before `stale run`)
 #[test]
-#[ignore = "#3195: unskipped by #3197, after the MCP tool"]
 fn a_time_not_stored_is_refused() {
     let r = runs();
     let detail = time_error(run_at(&r.transient, Some(7.0)));
@@ -339,7 +336,6 @@ fn first_file(dir: &Path) -> PathBuf {
 
 // oracle: spec E5-06 item 6 (text)
 #[test]
-#[ignore = "#3195: unskipped by #3197, after the MCP tool"]
 fn a_time_on_a_steady_run_is_refused() {
     let r = runs();
     let detail = time_error(run_at(&r.steady, Some(5.0)));
