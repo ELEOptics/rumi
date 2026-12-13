@@ -18,10 +18,10 @@ use spade::Triangulation;
 use spade::handles::FixedVertexHandle;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The widest a boundary normal may tilt from the chart's normal, in rad: the radial direction is foreshortened
-/// by its cosine, 0.71 there (spec E4-05, step 4). A choice, not a derived value; lens 1's caps tilt about 18
-/// degrees.
-const MAX_TILT: f64 = std::f64::consts::FRAC_PI_4;
+/// The widest a boundary normal may tilt from the chart's normal, in rad: 75 degrees, where the radial direction is
+/// foreshortened by its cosine, 0.26 (spec E4-05, step 4; CR #3147). A choice, not a derived value: the widest pole
+/// face of the NIST parts that meshes at all tilts 62.3 degrees after its splits, and lens 1's caps about 18.
+const MAX_TILT: f64 = 5.0 * std::f64::consts::PI / 12.0;
 
 /// Newton's iteration limit for a lift (spec E4-05, step 4).
 const LIFT_ITERATIONS: usize = 30;
@@ -29,6 +29,10 @@ const LIFT_ITERATIONS: usize = 30;
 /// A Newton step is at most this fraction of the surface's domain in each direction, so a step near a pole
 /// (where the Jacobian is nearly singular) cannot throw the point across the surface.
 const LIFT_STEP: f64 = 0.25;
+
+/// The seeds a lift tries about a pole where Newton's Jacobian is singular (`Lifter::off_pole`): a choice, not a
+/// derived value: 16 values of the angle parameter, 22.5 degrees apart in parameter, and Newton corrects the rest.
+const POLE_RING: usize = 16;
 
 /// One boundary point of a face: its unwrapped uv (for the normal there), its mesh node, and whether it is
 /// the point of the face's singular trim.
@@ -158,7 +162,9 @@ impl<'a> Lifter<'a> {
 
     /// The surface point at the chart point `xy`, seeded at height `z` above the tangent plane: the surface
     /// point nearest the 3D target is the start of Newton's iteration on "the chart point of `S(u, v)` is
-    /// `xy`" (Jacobian `(e_i . S_u, e_i . S_v)`). Returns the unwrapped `uv` and the surface point.
+    /// `xy`" (Jacobian `(e_i . S_u, e_i . S_v)`). Where that Jacobian is singular (a seed on a pole, such as a cone's
+    /// apex) the iteration restarts once from [`Lifter::off_pole`]'s seed. Returns the unwrapped `uv` and the surface
+    /// point.
     ///
     /// # Errors
     /// `Error::Failed` when the lift ends more than `COINCIDENT` from `xy`, or the surface cannot be evaluated.
@@ -168,6 +174,7 @@ impl<'a> Lifter<'a> {
         let mut w = [seed.uv.0.value(), seed.uv.1.value()];
         let tol = COINCIDENT.length().value();
         let mut miss = f64::INFINITY;
+        let mut restarted = false;
         for step in 0..=LIFT_ITERATIONS {
             let q = self.wrap(w);
             let d = surface
@@ -184,7 +191,19 @@ impl<'a> Lifter<'a> {
             let j = [[dot(e1, su), dot(e1, sv)], [dot(e2, su), dot(e2, sv)]];
             let det = j[0][0] * j[1][1] - j[0][1] * j[1][0];
             if det == 0.0 || !det.is_finite() {
-                break;
+                // A pole (a cone's apex, row pole-face): one parameter's chart column vanishes. Restart once from
+                // the ring of seeds about it, else give up.
+                match (!restarted)
+                    .then(|| self.off_pole(frame, xy, w, j))
+                    .flatten()
+                {
+                    Some(seed) => {
+                        restarted = true;
+                        w = seed;
+                        continue;
+                    }
+                    None => break,
+                }
             }
             let dw = [
                 (j[1][1] * r[0] - j[0][1] * r[1]) / det,
@@ -208,6 +227,54 @@ impl<'a> Lifter<'a> {
         Ok((w, s))
     }
 
+    /// A seed off the pole at `w` for the chart point `xy`, where the Jacobian `j` is singular: the parameter
+    /// whose chart column is shorter (`k`, the angle about the pole) moves nothing, so Newton cannot choose it.
+    /// The other (`m`) steps by `|xy|` over its column's length, to first order out to `xy`'s distance from the
+    /// pole, either way; of `POLE_RING` values of `k` over its domain, the seed is the surface point whose chart
+    /// point is nearest `xy`. `None` when both columns vanish or no seed is off the pole.
+    fn off_pole(
+        &self,
+        frame: &Frame,
+        xy: [f64; 2],
+        w: [f64; 2],
+        j: [[f64; 2]; 2],
+    ) -> Option<[f64; 2]> {
+        let surface = self.brep.surface(self.brep.face(self.face).surface);
+        let column = |c: usize| j[0][c].hypot(j[1][c]);
+        let (k, m) = if column(0) <= column(1) {
+            (0, 1)
+        } else {
+            (1, 0)
+        };
+        let reach = column(m);
+        if reach == 0.0 || !reach.is_finite() {
+            return None;
+        }
+        let dm = xy[0].hypot(xy[1]) / reach;
+        let (lo, hi) = (self.lo[k].value(), self.hi[k].value());
+        let mut best: Option<(f64, [f64; 2])> = None;
+        for i in 0..POLE_RING {
+            for sign in [1.0, -1.0] {
+                let mut c = w;
+                c[k] = lo + (hi - lo) * (i as f64 + 0.5) / POLE_RING as f64;
+                c[m] = w[m] + sign * dm;
+                let q = self.wrap(c);
+                if q[m].value() == self.wrap(w)[m].value() {
+                    continue; // clamped back onto the pole
+                }
+                let Ok(s) = surface.evaluate(q[0], q[1]) else {
+                    continue;
+                };
+                let p = frame.project(xyz(s));
+                let off = (p[0] - xy[0]).hypot(p[1] - xy[1]);
+                if best.is_none_or(|(b, _)| off < b) {
+                    best = Some((off, q.map(Param::value)));
+                }
+            }
+        }
+        best.map(|(_, c)| c)
+    }
+
     /// The face's outward unit normal at an unwrapped `uv`, `None` at a pole.
     fn normal(&self, uv: [f64; 2]) -> Option<V3> {
         let q = self.wrap(uv);
@@ -221,7 +288,9 @@ impl<'a> Lifter<'a> {
 /// order, wound by the loops: a segment whose two nodes occur an odd number of times among them is a constraint.
 ///
 /// # Errors
-/// `Error::NotImplemented` for a face with more than one pole or one wider than its chart; `Error::Failed` when
+/// `Error::NotImplemented` for a face with more than one pole, one whose boundary normals' mean is short or one of
+/// them is 75 degrees or more from the chart's normal (wider than its chart), or one of them is 90 degrees or more
+/// from it (past a hemisphere); `Error::Failed` when
 /// a lift misses, the face is over its insertion budget, or a chart triangle faces away from the chart's normal.
 pub(crate) fn triangulate(
     brep: &Brep,
@@ -272,6 +341,12 @@ pub(crate) fn triangulate(
         return Err(wide);
     }
     let n = unit(mean);
+    // A boundary normal at 90 degrees or more from `n`: no plane is a chart for the face (CR #3147).
+    if normals.iter().any(|v| dot(*v, n) <= 0.0) {
+        return Err(Error::NotImplemented {
+            what: "rumi_mesh_surf::mesh: sized pole face past a hemisphere",
+        });
+    }
     if normals.iter().any(|v| dot(*v, n) <= cos) {
         return Err(wide);
     }
@@ -871,6 +946,60 @@ mod tests {
     }
 
     #[test]
+    fn a_cap_60_degrees_wide_meshes_in_the_chart() {
+        // oracle: closed form, CR #3147. The cap above latitude 30 degrees of the sphere r 10: its rim normals are 60
+        // degrees from the axis, and the mean normal `n` leans about 8 degrees toward the seam whose nodes `face.rs`
+        // samples (normals up to the pole), so the widest rim normal is about 68 degrees from `n`: past the old
+        // 45-degree limit, inside the 75-degree one. Its area is 2 pi R^2 (1 - sin 30), within the rim polygon's
+        // shortfall (as `a_cap_with_no_seam_meshes_in_the_chart`).
+        let lat0 = 30f64.to_radians();
+        let (brep, f, vs) = seam_free_cap(lat0);
+        let p = sized(100_000);
+        let mut cache = EdgeCache::new(&brep, vs, &p);
+        let tris = crate::face::triangulate(&brep, f, &mut cache, &p).unwrap();
+        let pos = cache.positions();
+        assert!(!tris.is_empty());
+        let area: f64 = tris
+            .iter()
+            .map(|t| {
+                let [a, b, c] = t.map(|i| xyz(pos[i]));
+                0.5 * dot(cross(sub(b, a), sub(c, a)), cross(sub(b, a), sub(c, a))).sqrt()
+            })
+            .sum();
+        let exact = TAU * R * R * (1.0 - lat0.sin());
+        assert!(
+            (area - exact).abs() <= 2.0 * p.chord.length().value() / (R * lat0.cos()) * exact,
+            "area {area} vs {exact}"
+        );
+    }
+
+    #[test]
+    fn a_cap_past_the_limit_is_wider_than_its_chart_and_one_past_a_hemisphere_is_named() {
+        // oracle: the spec's two refusals, CR #3147. The cap above latitude 20 degrees has rim normals 70 degrees from
+        // the axis, and about 82 from the mean normal `n`, which leans toward the sampled seam: past the 75-degree
+        // limit, short of 90. The cap above latitude -30 degrees is past a hemisphere: its rim normals point below
+        // the equator, and some is 90 degrees or more from `n` (about 137), so no plane is a chart for it.
+        let refusal = |deg: f64| {
+            let (brep, f, vs) = seam_free_cap(deg.to_radians());
+            let p = sized(100_000);
+            let mut cache = EdgeCache::new(&brep, vs, &p);
+            crate::face::triangulate(&brep, f, &mut cache, &p).unwrap_err()
+        };
+        let wide = refusal(20.0);
+        assert!(
+            matches!(&wide, Error::NotImplemented { what }
+                if *what == "rumi_mesh_surf::mesh: sized pole face wider than its chart"),
+            "{wide:?}"
+        );
+        let past = refusal(-30.0);
+        assert!(
+            matches!(&past, Error::NotImplemented { what }
+                if *what == "rumi_mesh_surf::mesh: sized pole face past a hemisphere"),
+            "{past:?}"
+        );
+    }
+
+    #[test]
     fn a_small_sphere_cap_meets_the_rim_radius_bound() {
         // oracle: closed form. The cap above latitude lat0 of the sphere r 10, meshed at the default chord: area
         // 2 pi R^2 (1 - sin lat0) within max(MESH_OCCT_REL, mesh_area_rel(R cos lat0)), the rim polygon's radius
@@ -913,6 +1042,134 @@ mod tests {
                 "lat {deg}: area {area} vs {exact}, rel {} over bound {bound}",
                 (area - exact).abs() / exact
             );
+        }
+    }
+
+    /// The cone with its apex at the origin, opening up `+Z` at `half_angle` from the axis, up to height `h`: one
+    /// face, its apex a singular trim (a pole), its rim a circle, a seam along the `x` axis's generator.
+    fn apex_cone(half_angle: f64, h: f64) -> (Brep, FaceId) {
+        let mut b = BrepBuilder::new(NoChecker);
+        let z = vec3(0., 0., 1.);
+        let axis = Frame {
+            origin: pt(0., 0., 0.),
+            x_axis: vec3(1., 0., 0.),
+            z_axis: z,
+        };
+        let s = b.add_surface(
+            rumi_nurbs::apex_cone_patch(
+                &axis,
+                Param::new(half_angle),
+                (Param::new(0.0), Param::new(TAU)),
+                (Length::new(0.0), Length::new(h)),
+            )
+            .unwrap(),
+        );
+        let rho = h * half_angle.tan();
+        let (apex, rim) = (b.add_vertex(pt(0., 0., 0.)), b.add_vertex(pt(rho, 0., h)));
+        let knots: Vec<Param> = [0., 0., 1., 1.].map(Param::new).to_vec();
+        let uv = |u: f64, v: f64| Point2 {
+            x: Length::new(u),
+            y: Length::new(v),
+        };
+        let mut line = |from: (f64, f64), to: (f64, f64)| {
+            b.add_curve2d(
+                Curve2D::new(
+                    1,
+                    knots.clone(),
+                    vec![uv(from.0, from.1), uv(to.0, to.1)],
+                    None,
+                )
+                .unwrap(),
+            )
+        };
+        let (c_bottom, c_right, c_top, c_left) = (
+            line((0., 0.), (TAU, 0.)),
+            line((TAU, 0.), (TAU, h)),
+            line((TAU, h), (0., h)),
+            line((0., h), (0., 0.)),
+        );
+        let top = Frame {
+            origin: pt(0., 0., h),
+            x_axis: vec3(1., 0., 0.),
+            z_axis: z,
+        };
+        let circle =
+            circle_arc_3d(&top, Length::new(rho), Param::new(0.0), Param::new(TAU)).unwrap();
+        let dom = circle.domain();
+        let c3 = b.add_curve3d(circle);
+        let rim_edge = b.add_edge(c3, dom, [rim, rim]);
+        let generator =
+            rumi_nurbs::Curve3D::new(1, knots.clone(), vec![pt(0., 0., 0.), pt(rho, 0., h)], None)
+                .unwrap();
+        let dom = generator.domain();
+        let c3 = b.add_curve3d(generator);
+        let seam = b.add_edge(c3, dom, [apex, rim]);
+        let unit = (Param::new(0.0), Param::new(1.0));
+        let order = [
+            (
+                None,
+                [apex, apex],
+                false,
+                Some(TrimKind::Singular),
+                c_bottom,
+            ),
+            (Some(seam), [apex, rim], false, None, c_right),
+            (Some(rim_edge), [rim, rim], true, None, c_top),
+            (Some(seam), [rim, apex], true, None, c_left),
+        ];
+        let ids: Vec<_> = order
+            .into_iter()
+            .map(|(edge, vertices, reversed, kind, curve)| {
+                b.add_trim(TrimInput {
+                    edge,
+                    vertices,
+                    reversed,
+                    kind,
+                    curve,
+                    domain: unit,
+                })
+            })
+            .collect();
+        let l = b.add_loop(LoopKind::Outer, ids);
+        let f = b.add_face(s, false, vec![l], None);
+        (b.build().unwrap(), f)
+    }
+
+    #[test]
+    fn a_chart_point_beside_a_cones_apex_lifts_to_the_surface() {
+        // oracle: closed form. On the cone z = rho / tan(50 degrees) about +Z with its apex at the origin, the chart
+        // at the apex with n = -Z (the outward side) takes (x, y) to (x, -y) seen along n, and lifts it to the cone
+        // point above it: rho = |(x, y)|, z = rho / tan(50 degrees). The points are within 0.1 mm of the apex, where
+        // the NIST cones' lifts missed by exactly their distance from it (ctc_02 face 433, ctc_04_rd face 65; row
+        // pole-face); heights on the outward side put `closest_point`'s seed on the apex, where `S_u` is zero and
+        // Newton's Jacobian singular.
+        let ha = 50f64.to_radians();
+        let (brep, f) = apex_cone(ha, 5.0);
+        let frame = super::Frame::new([0., 0., 0.], [0., 0., -1.]);
+        let lifter = Lifter::new(&brep, f).unwrap();
+        let coincident = rumi_core::tolerance::COINCIDENT.length().value();
+        for xy in [
+            [-0.008_470_041_793_682_465, 0.005_832_509_647_093_574_5],
+            [-0.063_040_621_863_653_33, 0.037_937_082_443_505_62],
+            [1e-3, 0.0],
+            [0.0, -2e-5],
+            [0.05, 0.05],
+        ] {
+            for height in [0.0, 0.5, 2.0] {
+                let (_, s) = lifter.lift(&frame, xy, height).unwrap();
+                let p = frame.project(xyz(s));
+                assert!(
+                    (p[0] - xy[0]).hypot(p[1] - xy[1]) <= coincident,
+                    "{xy:?} at {height}: {p:?}"
+                );
+                let rho = xy[0].hypot(xy[1]);
+                assert!(
+                    (s.z.value() - rho / ha.tan()).abs() <= coincident,
+                    "{xy:?} at {height}: z {} vs {}",
+                    s.z.value(),
+                    rho / ha.tan()
+                );
+            }
         }
     }
 

@@ -322,10 +322,8 @@ pub(crate) fn run<P: Plane + ?Sized>(
         size(brep, face, cdt, plane, node_of, boundary, cache, params)?;
         loop {
             refine(brep, face, cdt, plane, node_of, boundary, cache, params)?;
-            // A face that asked for a boundary piece to be split is abandoned for the round (spec E4-05, step 6).
-            if cache.has_asks() {
-                return Ok(());
-            }
+            // A face that asked for a boundary piece to be split runs steps 5 and 6 on, collecting its asks, and is
+            // abandoned for the round when they add nothing (spec E4-05, step 6; CR #3150).
             let added = size(brep, face, cdt, plane, node_of, boundary, cache, params)?;
             if added == 0 {
                 return Ok(());
@@ -351,8 +349,10 @@ pub(crate) fn run<P: Plane + ?Sized>(
 ///
 /// A circumcentre outside the face, or inside the diametral sphere of one of its triangle's boundary pieces, asks for
 /// that piece to be split instead ([`choose_piece`], spec E4-05, step 6, "Boundary-piece split"): the piece is recorded
-/// in `cache` ([`EdgeCache::ask`]), nothing is inserted and `refine` returns with the face abandoned for the round; the
-/// caller (`mesh`) splits the asked pieces and triangulates the faces again. A piece under `MESH_MIN_PIECE` is refused
+/// in `cache` ([`EdgeCache::ask`]) and that triangle takes no point. The face keeps refining: the triangles that do not
+/// ask take their points, until a pass inserts nothing (or the angle rule's "no lower" end, counted on the triangles that
+/// do not ask), and `refine` returns with the face's asks held for the round (CR #3150); the caller (`mesh`) splits the
+/// asked pieces and triangulates the faces again. A piece under `MESH_MIN_PIECE` is refused
 /// instead ([`EdgeCache::refuse`]): its triangle is left as it is, except that one bad by chord or normal gets its
 /// centroid. A round where a chord- or normal-bad triangle exists but no node can be inserted asks for the longest
 /// boundary side of each bad triangle instead, and returns the same way.
@@ -395,6 +395,12 @@ pub(crate) fn refine<P: Plane + ?Sized>(
     let floor = params.sizing.map(|s| s.min_angle.value());
     // The number of triangles under the floor in the last round that left no chord- or normal-bad triangle ("no lower").
     let mut last_under = usize::MAX;
+    // Each triangle's chord-or-normal verdict, by its corners as `kept` gives them: a function of those corners, which
+    // no insertion moves, so it is read once and kept while the triangle stays (a chart face's read is `closest_point`).
+    let mut verdict: HashMap<[usize; 3], bool> = HashMap::new();
+    // Whether the face has asked for a piece in any pass (CR #3150): it keeps refining, and returns when nothing more
+    // can be inserted.
+    let mut face_asked = false;
     loop {
         let tris = kept(cdt);
         let live: HashSet<[usize; 3]> = tris.iter().map(|t| sorted(*t)).collect();
@@ -411,17 +417,27 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             let pos = cache.positions();
             let corners = t.map(|i| xyz(pos[node_of[i]]));
             let g = [0, 1, 2].map(|k| corners.iter().map(|c| c[k]).sum::<f64>() / 3.0);
-            let miss = plane.miss(brep, face, &uv, g)?;
-            // A triangle whose longest 3D edge is under `MESH_MIN_PIECE` sags under the chord anyway; its normal test
-            // is skipped, as a cone's normal depends on u only and the apex fan would be bad at any size (#2776).
-            let longest = (0..3)
-                .map(|k| {
-                    let (a, b) = (corners[k], corners[(k + 1) % 3]);
-                    (0..3).map(|d| (a[d] - b[d]).powi(2)).sum::<f64>().sqrt()
-                })
-                .fold(0.0, f64::max);
-            let tiny_3d = longest < rumi_core::tolerance::MESH_MIN_PIECE.length().value();
-            if miss > chord || (!tiny_3d && normals_differ(brep, face, &uv.map(wrap), angle)) {
+            let chord_or_normal = match verdict.get(t) {
+                Some(&v) => v,
+                None => {
+                    let miss = plane.miss(brep, face, &uv, g)?;
+                    // A triangle whose longest 3D edge is under `MESH_MIN_PIECE` sags under the chord anyway; its
+                    // normal test is skipped, as a cone's normal depends on u only and the apex fan would be bad at any
+                    // size (#2776).
+                    let longest = (0..3)
+                        .map(|k| {
+                            let (a, b) = (corners[k], corners[(k + 1) % 3]);
+                            (0..3).map(|d| (a[d] - b[d]).powi(2)).sum::<f64>().sqrt()
+                        })
+                        .fold(0.0, f64::max);
+                    let tiny_3d = longest < rumi_core::tolerance::MESH_MIN_PIECE.length().value();
+                    let v = miss > chord
+                        || (!tiny_3d && normals_differ(brep, face, &uv.map(wrap), angle));
+                    verdict.insert(*t, v);
+                    v
+                }
+            };
+            if chord_or_normal {
                 bad.push(plane.centroid(cdt, *t, &uv));
                 bad_tris.push((*t, corners));
                 // Sized, the circumcentre goes in first (CR #2449); the centroid stays as its fallback.
@@ -468,7 +484,7 @@ pub(crate) fn refine<P: Plane + ?Sized>(
         if bad.is_empty() && under == 0 {
             return Ok(());
         }
-        if bad.is_empty() {
+        if bad.is_empty() && !face_asked {
             // Only the angle rule is left: a round that leaves no fewer triangles under the floor ends the loop.
             if under >= last_under {
                 return Ok(());
@@ -498,40 +514,61 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             true
         };
         let mut chord_circum: Vec<Option<[f64; 2]>> = vec![None; bad.len()];
+        // The chord-bad triangles that asked: they take no point this pass (CR #3150).
+        let mut asking = vec![false; bad.len()];
         for (i, a) in &chord_cc {
-            let outside = !in_live_face(cdt, Point2::new(a.at[0], a.at[1]), &live);
+            let near = FixedVertexHandle::from_index(a.t[0]);
+            let position = cdt.locate_with_hint(Point2::new(a.at[0], a.at[1]), near);
+            let outside = !kept_at(cdt, position, &live);
             let sides = piece_sides(cdt, a.t, &a.corners, node_of);
             match choose_piece(&sides, a.centre, outside) {
                 None => {
-                    if !outside {
+                    // In a kept triangle but on a side of one (not `OnFace`), it is not inserted (step 6d): the
+                    // centroid is, as where it is off the face.
+                    if live_at(cdt, position, &live) {
                         chord_circum[*i] = Some(a.at);
                     }
                 }
                 Some(piece) => {
-                    ask_piece(cache, piece, &mut asked);
+                    asking[*i] = ask_piece(cache, piece, &mut asked);
                 }
             }
         }
+        // The triangles bad by angle only that asked: the "no lower" end counts the others.
+        let mut angle_asking = 0usize;
         for a in &angle_only {
-            let outside = !in_live_face(cdt, Point2::new(a.at[0], a.at[1]), &live);
+            let near = FixedVertexHandle::from_index(a.t[0]);
+            let outside = !in_kept_triangle(cdt, Point2::new(a.at[0], a.at[1]), &live, near);
             let sides = piece_sides(cdt, a.t, &a.corners, node_of);
             match choose_piece(&sides, a.centre, outside) {
                 None => circumcentres.push(a.at),
                 Some(piece) => {
-                    ask_piece(cache, piece, &mut asked);
+                    if ask_piece(cache, piece, &mut asked) {
+                        angle_asking += 1;
+                    }
                 }
             }
         }
-        if asked {
-            return Ok(());
+        let free = asking.iter().filter(|&&a| !a).count();
+        if face_asked && free == 0 {
+            // A face that has asked, with no chord-bad triangle left but those that ask: the angle rule's "no lower"
+            // end, on the triangles under the floor that do not ask (CR #3150).
+            let under_free = under - angle_asking;
+            if under_free >= last_under {
+                return Ok(());
+            }
+            last_under = under_free;
         }
+        face_asked |= asked;
         let before = cdt.num_vertices();
-        let chord_bad = !bad.is_empty();
-        // A chord-bad triangle gives its circumcentre where it has one, else its centroid.
+        let chord_bad = free > 0;
+        // A chord-bad triangle that did not ask gives its circumcentre where it has one, else its centroid.
         let chord_points = bad
             .iter()
             .zip(&chord_circum)
-            .map(|(centroid, cc)| cc.unwrap_or(*centroid));
+            .zip(&asking)
+            .filter(|(_, a)| !**a)
+            .map(|((centroid, cc), _)| cc.unwrap_or(*centroid));
         for [x, y] in chord_points.chain(circumcentres) {
             if !in_live_face(cdt, Point2::new(x, y), &live) {
                 continue;
@@ -549,6 +586,10 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             }
         }
         if cdt.num_vertices() == before {
+            // A face that asked and can insert nothing more gives its asks to the round (CR #3150).
+            if face_asked {
+                return Ok(());
+            }
             if chord_bad {
                 // No bad triangle can take a node (a sliver of three nearly collinear boundary samples, its centroid
                 // on a constraint edge): ask the longest boundary side of each, and the caller redoes the face
@@ -905,7 +946,52 @@ fn flip_loop(
 /// `live`, the kept triangles as sorted vertex indices. An earlier insertion may have re-cut a triangle, or
 /// the point may fall into an excluded face; either way it is not inserted.
 fn in_live_face(cdt: &Cdt, at: Point2<f64>, live: &HashSet<[usize; 3]>) -> bool {
-    let PositionInTriangulation::OnFace(h) = cdt.locate(at) else {
+    live_at(cdt, cdt.locate(at), live)
+}
+
+/// [`in_live_face`], with spade's walk started at `near`, a vertex close to `at` (a corner of the triangle whose
+/// circumcentre `at` is): the same answer, from fewer steps than spade's last-used vertex in a large face. `refine`
+/// does this inline (`locate_with_hint`, then [`live_at`] and [`kept_at`] on the one position); the tests ask it here.
+#[cfg(test)]
+fn in_live_face_near(
+    cdt: &Cdt,
+    at: Point2<f64>,
+    live: &HashSet<[usize; 3]>,
+    near: FixedVertexHandle,
+) -> bool {
+    live_at(cdt, cdt.locate_with_hint(at, near), live)
+}
+
+/// True when `at` is in a kept triangle of `cdt` taken as closed, one of `live`: inside one, or on a side that is not
+/// a boundary piece and that a kept triangle has; spade's walk starts at `near`, as in [`in_live_face_near`]. This is
+/// the boundary-piece split's "outside the face" test, negated (spec E4-05 step 6: `c` "is in no kept triangle";
+/// ADR-0075): a right triangle's circumcentre is on its hypotenuse, inside the face, and is not read as off it. On a
+/// boundary piece or a vertex it is. Which way spade names the edge does not matter: both of its sides are read.
+fn in_kept_triangle(
+    cdt: &Cdt,
+    at: Point2<f64>,
+    live: &HashSet<[usize; 3]>,
+    near: FixedVertexHandle,
+) -> bool {
+    kept_at(cdt, cdt.locate_with_hint(at, near), live)
+}
+
+/// [`in_kept_triangle`] at a position spade has already located, so a caller that also needs [`live_at`] walks once.
+fn kept_at(cdt: &Cdt, position: PositionInTriangulation, live: &HashSet<[usize; 3]>) -> bool {
+    match position {
+        PositionInTriangulation::OnEdge(e) if !cdt.is_constraint_edge(e.as_undirected()) => {
+            let d = cdt.directed_edge(e);
+            [d.face(), d.rev().face()].into_iter().any(|f| {
+                f.as_inner()
+                    .is_some_and(|f| live.contains(&sorted(f.vertices().map(|v| v.fix().index()))))
+            })
+        }
+        position => live_at(cdt, position, live),
+    }
+}
+
+fn live_at(cdt: &Cdt, position: PositionInTriangulation, live: &HashSet<[usize; 3]>) -> bool {
+    let PositionInTriangulation::OnFace(h) = position else {
         return false;
     };
     live.contains(&sorted(cdt.face(h).vertices().map(|v| v.fix().index())))
@@ -1616,6 +1702,344 @@ mod tests {
             "{err:?}"
         );
     }
+    #[test]
+    fn a_point_on_an_edge_between_two_kept_triangles_is_in_the_face() {
+        // oracle: closed form, spec E4-05 step 6 ("is in no kept triangle"). Row hypotenuse (ADR-0075): a right
+        // triangle's circumcentre is the midpoint of its hypotenuse. Where that side is not a boundary piece it is
+        // shared with another kept triangle, so the point is in a kept (closed) triangle and in the face. Read as
+        // outside, the triangle asked for its nearest piece round after round (NIST ftc_08's cylinder faces, at the
+        // round cap). The unit square's centre is on its one diagonal; the answer is the same from every start vertex.
+        let mut cdt = Cdt::new();
+        let h: Vec<_> = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]]
+            .iter()
+            .map(|p| cdt.insert(Point2::new(p[0], p[1])).unwrap())
+            .collect();
+        for k in 0..4 {
+            cdt.add_constraint(h[k], h[(k + 1) % 4]);
+        }
+        let live: HashSet<[usize; 3]> = kept(&mut cdt).into_iter().map(sorted).collect();
+        assert_eq!(live.len(), 2);
+        let centre = Point2::new(0.5, 0.5);
+        assert!(matches!(
+            cdt.locate(centre),
+            PositionInTriangulation::OnEdge(_)
+        ));
+        let one: HashSet<[usize; 3]> = live.iter().take(1).copied().collect();
+        for v in 0..cdt.num_vertices() {
+            let near = FixedVertexHandle::from_index(v);
+            assert!(in_kept_triangle(&cdt, centre, &live, near), "from {v}");
+            assert!(
+                in_kept_triangle(&cdt, centre, &one, near),
+                "one kept side is enough, from {v}"
+            );
+            assert!(
+                !in_kept_triangle(&cdt, centre, &HashSet::new(), near),
+                "from {v}"
+            );
+            // On a boundary piece, or off the square, it is not.
+            assert!(
+                !in_kept_triangle(&cdt, Point2::new(0.5, 0.0), &live, near),
+                "from {v}"
+            );
+            assert!(
+                !in_kept_triangle(&cdt, Point2::new(2.0, 0.5), &live, near),
+                "from {v}"
+            );
+        }
+        // No point is inserted off `OnFace` (step 6d): the insertion test is unchanged.
+        assert!(!in_live_face(&cdt, centre, &live));
+    }
+
+    #[test]
+    fn the_inside_test_seeded_at_any_vertex_agrees_with_the_unseeded_one() {
+        // oracle: property. Row step6-speed: the inside test of a bad triangle's circumcentre walks spade's CDT from a
+        // corner of that triangle (`in_live_face_near`) instead of from spade's last-used vertex; a point's position in
+        // the CDT does not depend on where the walk starts, so the answer is the same. On NIST ctc_04 the unseeded walk
+        // was most of step 6's time on its large cylinder faces. A constrained 10 by 10 square with 60 scattered points
+        // (a fixed linear congruential sequence), queried at 400 points from every vertex.
+        let mut cdt = Cdt::new();
+        let hs: Vec<_> = [[0., 0.], [10., 0.], [10., 10.], [0., 10.]]
+            .iter()
+            .map(|p| cdt.insert(Point2::new(p[0], p[1])).unwrap())
+            .collect();
+        for k in 0..4 {
+            cdt.add_constraint(hs[k], hs[(k + 1) % 4]);
+        }
+        let mut state = 12_345u64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for _ in 0..60 {
+            let (x, y) = (0.5 + 9.0 * next(), 0.5 + 9.0 * next());
+            cdt.insert(Point2::new(x, y)).unwrap();
+        }
+        let tris = kept(&mut cdt);
+        // Every other kept triangle is live, so both answers occur.
+        let live: HashSet<[usize; 3]> = tris.iter().step_by(2).map(|t| sorted(*t)).collect();
+        let (mut inside, mut outside) = (0, 0);
+        for _ in 0..400 {
+            let at = Point2::new(-1.0 + 12.0 * next(), -1.0 + 12.0 * next());
+            let want = in_live_face(&cdt, at, &live);
+            if want {
+                inside += 1;
+            } else {
+                outside += 1;
+            }
+            for v in 0..cdt.num_vertices() {
+                assert_eq!(
+                    in_live_face_near(&cdt, at, &live, FixedVertexHandle::from_index(v)),
+                    want,
+                    "{at:?} seeded at vertex {v}"
+                );
+            }
+        }
+        assert!(
+            inside > 50 && outside > 50,
+            "{inside} inside, {outside} outside"
+        );
+    }
+
+    #[test]
+    fn each_triangle_is_read_against_the_chord_once() {
+        // oracle: property. Row step6-speed: a triangle's chord read is a function of its three corners, which no later
+        // insertion moves, so `refine` reads each triangle once and keeps the answer while the triangle stays; a chart
+        // face's read is `closest_point` (about 1 ms), and re-reading every kept triangle on each pass was most of NIST
+        // ctc_04's time. A stand-in plane (the mm plane z = 0) whose miss is a triangle's area over 20, against a chord
+        // of 1, refines the 20 mm square for several passes; each (uv, centroid) it is asked about is asked once.
+        use std::cell::RefCell;
+        let (brep, f) = cylinder_face();
+        struct Counting(RefCell<HashMap<Vec<u64>, usize>>);
+        impl Plane for Counting {
+            fn corner_uv(&self, cdt: &Cdt, i: usize) -> [f64; 2] {
+                let p = cdt.vertex(FixedVertexHandle::from_index(i)).position();
+                [p.x, p.y]
+            }
+            fn centroid(&self, _: &Cdt, _: [usize; 3], uv: &[[f64; 2]; 3]) -> [f64; 2] {
+                [0, 1].map(|k| (uv[0][k] + uv[1][k] + uv[2][k]) / 3.0)
+            }
+            fn miss(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                uv: &[[f64; 2]; 3],
+                g: [f64; 3],
+            ) -> Result<f64, Error> {
+                let key = uv.iter().flatten().chain(&g).map(|x| x.to_bits()).collect();
+                *self.0.borrow_mut().entry(key).or_default() += 1;
+                let (a, b, c) = (uv[0], uv[1], uv[2]);
+                let area =
+                    ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).abs() / 2.0;
+                Ok(area / 20.0)
+            }
+            fn place(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                _: &[[f64; 2]; 3],
+                c: [f64; 3],
+            ) -> Option<[f64; 2]> {
+                Some([c[0], c[1]])
+            }
+            fn tiny(&self, _: &Cdt, _: [usize; 3], _: f64) -> bool {
+                false
+            }
+            fn lift_new(
+                &mut self,
+                _: &Brep,
+                _: FaceId,
+                cdt: &Cdt,
+                node_of: &mut Vec<usize>,
+                cache: &mut EdgeCache<'_>,
+            ) -> Result<(), Error> {
+                for i in node_of.len()..cdt.num_vertices() {
+                    let [x, y] = self.corner_uv(cdt, i);
+                    node_of.push(cache.add_node(pt(x, y, 0.0)));
+                }
+                Ok(())
+            }
+        }
+        let p = Params {
+            chord: DistTol::new(Length::new(1.0)),
+            angle: rumi_core::tolerance::AngTol::new(1.0).unwrap(),
+            max_points_per_face: 100_000,
+            sizing: None,
+        };
+        let mut cache = EdgeCache::new(&brep, Vec::<VertexId>::new(), &p);
+        let mut cdt = Cdt::new();
+        let mut node_of = Vec::new();
+        let hs: Vec<_> = [[0., 0.], [20., 0.], [20., 20.], [0., 20.]]
+            .iter()
+            .map(|c| {
+                node_of.push(cache.add_node(pt(c[0], c[1], 0.0)));
+                insert_uv(&mut cdt, c[0], c[1]).unwrap()
+            })
+            .collect();
+        for k in 0..4 {
+            cdt.add_constraint(hs[k], hs[(k + 1) % 4]);
+        }
+        let mut plane = Counting(RefCell::new(HashMap::new()));
+        refine(
+            &brep,
+            f,
+            &mut cdt,
+            &mut plane,
+            &mut node_of,
+            4,
+            &mut cache,
+            &p,
+        )
+        .unwrap();
+        assert!(
+            cdt.num_vertices() > 20,
+            "{} vertices: the square was not refined over several passes",
+            cdt.num_vertices()
+        );
+        let reads = plane.0.into_inner();
+        let twice = reads.values().filter(|&&n| n > 1).count();
+        assert_eq!(
+            twice,
+            0,
+            "{twice} of {} triangles read more than once",
+            reads.len()
+        );
+    }
+
+    #[test]
+    fn a_face_that_asks_keeps_refining_and_asks_for_the_pieces_of_later_passes() {
+        // oracle: property, spec E4-05 step 6, "Boundary-piece split" as CR #3150 amends it. A face that asks keeps
+        // running step 6: it inserts the points of the triangles that do not ask and skips the ones that do, until no
+        // more can be inserted; then it gives all its asks to the round. So the round's asks hold the first pass's and
+        // more (pieces that only a later pass's triangles reach), and points were inserted after the first ask. On a stand-in plane (the mm plane z = 0, exact circumcentres) a 60 by 20 mm
+        // rectangle with the point (11, 10) near its bottom-left (four triangles under a 40-degree floor, whose
+        // circumcentres encroach the pieces) and a skinny fan of interior points on the right (triangles whose
+        // circumcentres are inside the face, in no piece's sphere).
+        let (brep, f) = cylinder_face();
+        let p = Params {
+            chord: DistTol::new(Length::new(10.0)),
+            angle: rumi_core::tolerance::AngTol::new(1.0).unwrap(),
+            max_points_per_face: 100_000,
+            sizing: Some(crate::Sizing {
+                max_edge: Length::new(100.0),
+                min_angle: rumi_core::units::Angle::new(40f64.to_radians()),
+            }),
+        };
+        struct Flat;
+        impl Plane for Flat {
+            fn corner_uv(&self, cdt: &Cdt, i: usize) -> [f64; 2] {
+                let p = cdt.vertex(FixedVertexHandle::from_index(i)).position();
+                [p.x, p.y]
+            }
+            fn centroid(&self, _: &Cdt, _: [usize; 3], uv: &[[f64; 2]; 3]) -> [f64; 2] {
+                [0, 1].map(|k| (uv[0][k] + uv[1][k] + uv[2][k]) / 3.0)
+            }
+            fn miss(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                _: &[[f64; 2]; 3],
+                _: [f64; 3],
+            ) -> Result<f64, Error> {
+                Ok(0.0)
+            }
+            fn place(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                _: &[[f64; 2]; 3],
+                c: [f64; 3],
+            ) -> Option<[f64; 2]> {
+                Some([c[0], c[1]])
+            }
+            fn tiny(&self, _: &Cdt, _: [usize; 3], _: f64) -> bool {
+                false
+            }
+            fn lift_new(
+                &mut self,
+                _: &Brep,
+                _: FaceId,
+                cdt: &Cdt,
+                node_of: &mut Vec<usize>,
+                cache: &mut EdgeCache<'_>,
+            ) -> Result<(), Error> {
+                for i in node_of.len()..cdt.num_vertices() {
+                    let [x, y] = self.corner_uv(cdt, i);
+                    node_of.push(cache.add_node(pt(x, y, 0.0)));
+                }
+                Ok(())
+            }
+        }
+        // The boundary in 10 mm pieces, counter-clockwise, then the interior points.
+        let ring: Vec<[f64; 2]> = (0..6)
+            .map(|k| [10. * k as f64, 0.])
+            .chain((0..2).map(|k| [60., 10. * k as f64]))
+            .chain((0..6).map(|k| [60. - 10. * k as f64, 20.]))
+            .chain((0..2).map(|k| [0., 20. - 10. * k as f64]))
+            .collect();
+        let interior = [[11., 10.], [40., 10.], [44., 10.6], [48., 9.5], [52., 10.4]];
+        let mut cache = EdgeCache::new(&brep, Vec::<VertexId>::new(), &p);
+        let mut cdt = Cdt::new();
+        let mut node_of = Vec::new();
+        let hs: Vec<_> = ring
+            .iter()
+            .chain(&interior)
+            .map(|c| {
+                node_of.push(cache.add_node(pt(c[0], c[1], 0.0)));
+                insert_uv(&mut cdt, c[0], c[1]).unwrap()
+            })
+            .collect();
+        for k in 0..ring.len() {
+            cdt.add_constraint(hs[k], hs[(k + 1) % ring.len()]);
+        }
+        // The pieces the first pass asks for: those of the triangles under the floor in the CDT as given.
+        let floor = 40f64.to_radians();
+        let asks_of = |cdt: &mut Cdt, cache: &EdgeCache<'_>, node_of: &[usize]| {
+            let tris = kept(cdt);
+            let live: HashSet<[usize; 3]> = tris.iter().map(|t| sorted(*t)).collect();
+            let mut asks = std::collections::BTreeSet::new();
+            for t in &tris {
+                let corners = t.map(|i| xyz(cache.positions()[node_of[i]]));
+                let Some((smallest, centre)) = triangle_angle_and_circumcentre(corners) else {
+                    continue;
+                };
+                if smallest >= floor {
+                    continue;
+                }
+                let near = FixedVertexHandle::from_index(t[0]);
+                let outside =
+                    !in_kept_triangle(cdt, Point2::new(centre[0], centre[1]), &live, near);
+                let sides = piece_sides(cdt, *t, &corners, node_of);
+                asks.extend(choose_piece(&sides, centre, outside));
+            }
+            asks
+        };
+        let first = asks_of(&mut cdt, &cache, &node_of);
+        assert!(!first.is_empty(), "the first pass asks for nothing");
+        let start = cdt.num_vertices();
+        refine(
+            &brep,
+            f,
+            &mut cdt,
+            &mut Flat,
+            &mut node_of,
+            ring.len(),
+            &mut cache,
+            &p,
+        )
+        .unwrap();
+        assert!(
+            cdt.num_vertices() > start,
+            "nothing was inserted: the face stopped at its first ask"
+        );
+        let all = cache.take_asks();
+        assert!(
+            all.is_superset(&first) && all.len() > first.len(),
+            "the round's asks {all:?} are not more than the first pass's {first:?}"
+        );
+    }
+
     #[test]
     fn bad_by_angle_inserts_the_circumcentre() {
         // oracle: closed form. On the cylinder r 100 the foot of a 3D point (x, y, z) is (100 (x, y) / |(x, y)|, z).
