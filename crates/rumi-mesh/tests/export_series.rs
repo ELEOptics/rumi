@@ -88,3 +88,18 @@ fn time_series_round_trips_every_output_time() {
     .expect("the committed fixture (#3200)");
     assert_eq!(text, committed, "the committed fixture is this text");
 }
+
+#[test]
+fn the_fixture_is_the_writers_text() {
+    let mesh = mesh();
+    let times = [Time::new(5.0), Time::new(20.0)];
+    let owned: Vec<Vec<Temperature>> = (0..2).map(|i| field(i, mesh.nodes.len())).collect();
+    let fields: Vec<&[Temperature]> = owned.iter().map(Vec::as_slice).collect();
+    let text = write_export_series(&mesh, "run-t", &["run-mesh"], &times, &fields);
+    let committed = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/export_series.json"
+    ))
+    .expect("the committed fixture (#3200)");
+    assert_eq!(text, committed, "the committed fixture is this text");
+}
