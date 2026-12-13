@@ -166,6 +166,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-13 headless: review M1 round 3 backlog [#3208] (row [#3207]'s `After` cell named an issue): fixed here, the plan file is the orchestrator's (row: milestone acceptance within the plan)
 - 2026-12-13 course check M1 planned (user, [#3209]): continue
 - 2026-12-13 headless: stale-doc CR [#3212] (`crates/rumi-mesh/README.md:111`, left by [#3201]) accepted as [#3213] in M2; not Core (row: milestone acceptance within the plan)
+- 2026-12-13 headless: phos-core's follow-up filed from `3194-transient-consumers/phos-core-issue.md` (#3202): https://github.com/ELEOptics/phos-core/issues/5726 (row: milestone acceptance within the plan)
 
 [#2765]: https://github.com/ELEOptics/rumi/issues/2765
 [#3074]: https://github.com/ELEOptics/rumi/issues/3074
