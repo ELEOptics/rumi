@@ -328,15 +328,22 @@ fn lumped_field_stays_between_its_extremes() {
         t0: Temperature::new(lo),
         dt: Time::new(0.01),
     };
-    let steps = [1, 2, 3, 5, 10, 20, 50, 100];
+    let steps: Vec<usize> = (1..=100).collect();
     let out = solve_transient(&mesh, &input, &steps).expect("transient solve");
     let tol = TRANSIENT_BOUND_T.kelvin().value();
     let mut excursion = 0.0_f64;
     for (s, field) in steps.iter().zip(&out.temperature) {
         for t in field {
+            assert!(
+                t.value().is_finite(),
+                "step {s}: non-finite temperature {}",
+                t.value()
+            );
             excursion = excursion.max(lo - t.value()).max(t.value() - hi);
         }
-        println!("step {s}: excursion so far {excursion:e} K");
+        if [1, 2, 3, 5, 10, 20, 50, 100].contains(s) {
+            println!("step {s}: excursion so far {excursion:e} K");
+        }
     }
     println!("largest excursion {excursion:e} K beside {tol:e} K");
     assert!(excursion <= tol, "excursion {excursion} K over {tol} K");
