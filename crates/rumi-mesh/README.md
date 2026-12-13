@@ -108,7 +108,7 @@ reads each file back with both readers and compares every value exactly, and rea
 `src/interface.rs`'s unit tests (row `interface-layers`): a two-layer Kuhn box, Tet4 and Tet10, splits with exactly the
 interface's nodes added, coincident pairs wound from a to b, positive tets, a skin of the tags plus both sides, the
 rim tag on both sides, and merges back to the original; each refusal names its cause.
-`tests/export_series.rs::time_series_round_trips_every_output_time` (spec E5-06 item 7; ignored until its fixture `tests/export_series.json` is committed, #3201) writes a series from a hand mesh and checks each time against `write_export`; `committed_series_schema_matches_type` holds the schema to `ExportSeries`.
+`tests/export_series.rs::time_series_round_trips_every_output_time` (spec E5-06 item 7) writes a series from a hand mesh and checks each time against `write_export`; `the_fixture_is_the_writers_text` holds the committed `tests/export_series.json` (the file phos-core reads) to `write_export_series`'s text; `committed_series_schema_matches_type` holds the schema to `ExportSeries`.
 `tests/export_modal.rs` (row `modal`) round-trips a modal export with and without a shake, reads it with
 `FieldExport` and `FullExport` (version 1's fields as `write_export` writes them), and checks the committed
 modal schema.
