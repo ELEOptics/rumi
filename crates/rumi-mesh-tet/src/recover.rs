@@ -688,7 +688,7 @@ impl Triangulation {
     /// What the segment `a`-`b` crosses in the finite tets: facets it passes through (`(tet, slot)`) and
     /// edges it meets, found by `orient3d` signs. An edge is met properly (the segment is not an end of
     /// it and is not through a vertex of it).
-    fn crossings(&self, a: u32, b: u32) -> (Vec<(TetId, usize)>, Vec<[u32; 2]>) {
+    pub(crate) fn crossings(&self, a: u32, b: u32) -> (Vec<(TetId, usize)>, Vec<[u32; 2]>) {
         let (mut facets, mut edges) = (Vec::new(), Vec::new());
         // The tets the segment passes through form a chain from the star of `a`: start there and go on
         // across the facets of every tet that has a crossing, rather than testing every tet of the store.

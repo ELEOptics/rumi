@@ -1,21 +1,24 @@
-//! Row steiner-node (CR #3166): the fetched tier's parts that end at a named limit of boundary recovery.
+//! Rows steiner-node (CR #3166) and coplanar-crossing (CR #3185): the fetched tier's parts that ended at the named
+//! limit of boundary recovery, a segment crossed by an in-plane edge that edge removal cannot remove.
 //!
-//! oracle: spec E4-07, Errors and degenerate table, the row of a segment crossed by an in-plane hull edge that edge
-//! removal cannot remove, with no vertex encroaching (CR #3166, decided by the user 2026-12-11: "Name the limit, fix
-//! later"): such a part is refused with `NoProgress` on the hull face's tag, from the diagnosis of NIST ctc_04 ap203
-//! (the notch's mouth in `brep:0`) and stc_10 ap242-e2 (the plane x = 141.5, `brep:0`).
+//! oracle: spec E4-07, step 6.1's crossing split and the Errors and degenerate table's row for that limit (CR #3185,
+//! decided by the user 2026-12-12: "Land fix, narrow limit"; it replaces CR #3166's "Name the limit, fix later"):
+//! stc_10 ap242-e2's crossings (the plane x = 141.5) split at the crossing, its segments recover, and step 6.2 refuses
+//! `brep:231` as one facet (row facet-recovery's ground); ctc_04 ap203's y = 0 crossing splits, and its y = 2 crossing,
+//! in a near-flat tet from a one-ulp mismatch of the surface mesh, stays the named limit, `NoProgress` on `brep:380`.
 
 use std::path::PathBuf;
 use std::time::Duration;
 
 use rumi_mesh_score::{Model, Options, Outcome, score};
 
-/// Given the fetched tier (`RUMI_CORPUS`, ADR-0034) and the two parts the limit names; when each is scored at a
-/// twentieth of its diagonal with CPU time enough to reach the tet stage; then each is refused by the tet stage with
-/// `NoProgress` on `brep:0`, not meshed, crashed or killed over budget.
+/// Given the fetched tier (`RUMI_CORPUS`, ADR-0034) and the two parts the limit named; when each is scored at a
+/// twentieth of its diagonal with CPU time enough to reach the tet stage; then each is refused by the tet stage, not
+/// meshed, crashed or killed over budget: ctc_04 ap203 with `NoProgress` on `brep:380` (the named limit), stc_10
+/// ap242-e2 in step 6.2 on `brep:231`.
 #[test]
-#[ignore = "#3166: the limit's CR; the fetched tier runs by hand for good (ADR-0034): from the repo root, RUMI_CORPUS=$PWD/fixtures/fetched/nist cargo test --release -p rumi-mesh-score --test limits -- --ignored, about 15 CPU min"]
-fn the_coplanar_crossing_parts_are_refused_with_no_progress() {
+#[ignore = "#3185: the crossing split's CR; the fetched tier runs by hand for good (ADR-0034): from the repo root, RUMI_CORPUS=$PWD/fixtures/fetched/nist cargo test --release -p rumi-mesh-score --test limits -- --ignored, about 15 CPU min"]
+fn the_coplanar_crossing_parts_are_refused_where_the_crossing_split_leaves_them() {
     let corpus = PathBuf::from(
         std::env::var_os("RUMI_CORPUS")
             .expect("RUMI_CORPUS names the fetched tier's nist directory"),
@@ -43,7 +46,15 @@ fn the_coplanar_crossing_parts_are_refused_with_no_progress() {
     let _ = std::fs::remove_dir_all(&runs);
 
     assert_eq!(entries.len(), 2, "one entry per part");
-    for e in &entries {
+    // Each part's refusal: the detail's start and its tag.
+    let want = [
+        ("mesh-tet: no progress: ", "(tag brep:380)"),
+        (
+            "mesh-tet: patch with least triangle ",
+            "(tag brep:231) cannot be recovered as one facet",
+        ),
+    ];
+    for (e, (start, tag)) in entries.iter().zip(want) {
         println!("{}", e.line());
         assert_eq!(
             e.outcome,
@@ -53,7 +64,7 @@ fn the_coplanar_crossing_parts_are_refused_with_no_progress() {
             e.detail
         );
         assert!(
-            e.detail.starts_with("mesh-tet: no progress: ") && e.detail.contains("(tag brep:0)"),
+            e.detail.starts_with(start) && e.detail.contains(tag),
             "{}: {}",
             e.model,
             e.detail
