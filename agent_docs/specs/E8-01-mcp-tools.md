@@ -15,6 +15,8 @@
   Amended by roadmap row `interface-layers` (2026-12-07; ADR-0067; approved by the user
   2026-12-08): the `joints` field of `thermal_steady` and the `bonds` field of
   `structural_static`, each optional; no new error kind (section "Interface layers" at the end).
+  Amended by plan #3194 (spec E5-06 item 6): the `time_s` field of `structural_static` and its three time errors,
+  all `invalid_request`; no new error kind.
   Amended by roadmap row `modal` (R16, 2026-12-07; ADR-0066; approved by the user
   2026-12-08): a ninth tool, `modal`, on `rumi-mcp-structural`, with its request fields, the
   unit suffixes `_hz` and `_m2_per_s4_per_hz`, and its rows in the error kinds `invalid_request` and
@@ -198,7 +200,8 @@ export.json, result.vtk}` per output time and `times.json`; there is no top-leve
 gives the same run id (spec E2-04).
 
 `structural_static`:
-- `thermal_run_id`: 64-hex id of a thermal run whose mesh run is a Gmsh or an in-house run.
+- `thermal_run_id`: 64-hex id of a `rumi-thermal` or `rumi-thermal-transient` run whose mesh run is a Gmsh or an in-house run (any other tool is `run_not_found`).
+- `time_s` (plan #3194, spec E5-06 item 6): optional number, seconds; the output time to read from a transient thermal run. Required there and one of its stored times; given with a steady run it is refused. All three are `invalid_request` (`Error::Failed` `time`, from `rumi_structural::stored_time`) with the texts of E5-06 item 6, e.g. `time: thermal run <id> is transient: time_s is required; stored: 5, 20`. A structural run at one time is stale when any file of the transient run changes.
 - `t_ref_k`: number, the stress-free temperature.
 - `materials`: object, region name to `{"e_pa": n, "nu": n, "alpha_per_k": n}`, one entry per region that is
   not in `general_materials`.
@@ -301,9 +304,9 @@ Each core error maps to exactly one kind; a kind is stable, `detail` is free tex
 
 | Kind | When | Core source |
 | -- | -- | -- |
-| `invalid_request` | JSON that is not valid, an unknown or missing field, a wrong type, a non-finite number, `size_mm <= 0`, a `boolean_tolerance_mm` that is `<= 0` or not finite, a convection `h_w_per_m2_k < 0`, an unknown `tool` (a direct call or the CLI; `submit` gives `unknown_tool`); under `mesher: inhouse` a STEP that does not read, a `<stem>.faces.json` or `<stem>.heal.json` beside the STEP, a `boolean_tolerance_mm`, or a `gmsh:<id>` convection, `fixed_faces`, `flux` or `power` face; a `heat_source` grid that is malformed or does not cover the mesh, a negative density (row `loads-by-face`); a general material or conductivity tensor that is not one, or a region given both an isotropic and a general one (row `materials-2`); a `modal` request's `modes` 0, density, `e_pa` or `nu` out of range, moving mount or bad `base_shake` (row `modal`); `step_path` and `parts` both or neither, `parts` under `mesher: gmsh` or empty, a part parameter no part can have (a frame that is not orthonormal included), a tag repeated within a part or given by two parts (row `own-meshers`); a `faces` entry with a bad tag or value, or `faces` with `mesher: gmsh` or `parts` (row `step-faces`); a `thermal_transient` `dt_s`, `t0_k`, density or specific heat that is not positive and finite, or an `output_times_s` that is empty, unordered, off the `dt_s` grid, has two times on one step, has a last time over 1e8 steps or has a key over 64 bytes (row `thermal-transient`) | the DTO parse; `Error::Failed` `step`, `sidecar`, `flux`, `power`, `heat source`, `pressure`, `gravity`, `parts`, `faces`, and `transient` (from `TransientRunInput::check`) |
+| `invalid_request` | JSON that is not valid, an unknown or missing field, a wrong type, a non-finite number, `size_mm <= 0`, a `boolean_tolerance_mm` that is `<= 0` or not finite, a convection `h_w_per_m2_k < 0`, an unknown `tool` (a direct call or the CLI; `submit` gives `unknown_tool`); under `mesher: inhouse` a STEP that does not read, a `<stem>.faces.json` or `<stem>.heal.json` beside the STEP, a `boolean_tolerance_mm`, or a `gmsh:<id>` convection, `fixed_faces`, `flux` or `power` face; a `heat_source` grid that is malformed or does not cover the mesh, a negative density (row `loads-by-face`); a general material or conductivity tensor that is not one, or a region given both an isotropic and a general one (row `materials-2`); a `modal` request's `modes` 0, density, `e_pa` or `nu` out of range, moving mount or bad `base_shake` (row `modal`); `step_path` and `parts` both or neither, `parts` under `mesher: gmsh` or empty, a part parameter no part can have (a frame that is not orthonormal included), a tag repeated within a part or given by two parts (row `own-meshers`); a `faces` entry with a bad tag or value, or `faces` with `mesher: gmsh` or `parts` (row `step-faces`); a `thermal_transient` `dt_s`, `t0_k`, density or specific heat that is not positive and finite, or an `output_times_s` that is empty, unordered, off the `dt_s` grid, has two times on one step, has a last time over 1e8 steps or has a key over 64 bytes (row `thermal-transient`); a `structural_static` `time_s` that is missing for a transient thermal run, not stored by it, or given for a steady one (`Error::Failed` `time`) | the DTO parse; `Error::Failed` `step`, `sidecar`, `flux`, `power`, `heat source`, `pressure`, `gravity`, `parts`, `faces`, and `transient` (from `TransientRunInput::check`) |
 | `step_not_found` | `step_path` does not exist or cannot be read | `mesh_step_spec` `Error::Io` on the STEP |
-| `run_not_found` | `mesh_run_id` or `thermal_run_id` has no run under the runs root, or the run is of another tool (an `inspect` of a thermal run, which accepts only gmsh and inhouse mesh runs), or the thermal run's mesh run is missing or is of another tool | `Run::open` |
+| `run_not_found` | `mesh_run_id` or `thermal_run_id` has no run under the runs root, or the run is of another tool (an `inspect` of a thermal run, which accepts only gmsh and inhouse mesh runs; a `structural_static` of a mesh run, which accepts only thermal runs, steady or transient), or the thermal run's mesh run is missing or is of another tool | `Run::open` |
 | `gmsh_unavailable` | `python3` or `gmsh` missing, or the wrong version | `Error::GmshUnavailable` |
 | `gmsh_failed` | Gmsh ran and failed (a bad STEP, a face-map error, a heal-map error, a region name that does not parse) | `Error::GmshFailed`, `Error::FaceMap`, `Error::RegionName` |
 | `invalid_mesh` | the mesh fails a `rumi-validate` check, or the in-house mesher fails (`mesh`, `thermal_steady` under `mesher: inhouse`) | `Error::InvalidMesh`, `Error::Failed` `invalid mesh` (in-house), `Error::Failed` `mesh-tet`, `mesh-surf …`, `mesh-inhouse overlay`, `inhouse`, `boundary`, `part build` and `tet10` (row `own-meshers`: a part the builder refuses from valid parameters, a Tet10 the curved boundary folds) and any other in-house `Failed` with no row above |
@@ -320,7 +323,7 @@ Each core error maps to exactly one kind; a kind is stable, `detail` is free tex
 | `job_cancelled` | `result` on a `cancelled` job | job table |
 | `internal` | anything else (a panic in a job thread, a failure with no row above) | catch-all |
 
-Ordering when several apply: `invalid_request` first, then the run and file lookups, then `stale_run`, then the core error.
+Ordering when several apply: `invalid_request` first, then the run and file lookups, then (for `structural_static`) the time check on the thermal run, then `stale_run`, then the core error.
 `docs/agent-guide.md` (E8-06) lists `step_not_found`, `unknown_face` and `unknown_region` as the three
 failures an agent meets first; the contract test runs one request for each.
 
