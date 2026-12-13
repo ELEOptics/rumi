@@ -77,6 +77,12 @@ IO and the mesh checkers are E4-02.
   touch outside their shared triangles (a node they would still share after the copy, along an edge or at a
   point, where a layer would be pinned). The split mesh has
   coincident nodes, so it passes the checkers region by region, not whole.
+- `write_export_series(mesh, run, upstream, times: &[Time], fields: &[&[Temperature]]) -> String`: a transient
+  run's `export_series.json` (spec E5-06 item 7): `version` 1, `run`, `upstream`, `frame`, `times_s` and per face
+  `{nodes, xyz_mm, T_K_series}`, `T_K_series[i]` the `T_K` `write_export` writes for `fields[i]` (same builder, bit
+  for bit). `ExportSeries` and `SeriesFace` are the wire types; `schema/export_series.schema.json` is
+  `schema_for!(ExportSeries)`, committed; a `version` other than 1 is rejected on deserialise. Panics as
+  `write_export` does, and when `times` and `fields` differ in length.
 - `write_export_modal(mesh, run, upstream, &ModalFields) -> String` (roadmap row `modal`, ADR-0066):
   `export.json` version 1 with the top-level `modes` (per mode `frequency_Hz`, `participation`,
   `effective_mass_kg`) and, given `ModalFields::shake` (`ShakeFields`), `base_shake` (`direction`,
@@ -102,6 +108,7 @@ reads each file back with both readers and compares every value exactly, and rea
 `src/interface.rs`'s unit tests (row `interface-layers`): a two-layer Kuhn box, Tet4 and Tet10, splits with exactly the
 interface's nodes added, coincident pairs wound from a to b, positive tets, a skin of the tags plus both sides, the
 rim tag on both sides, and merges back to the original; each refusal names its cause.
+`tests/export_series.rs::time_series_round_trips_every_output_time` (spec E5-06 item 7; ignored until its fixture `tests/export_series.json` is committed, #3201) writes a series from a hand mesh and checks each time against `write_export`; `committed_series_schema_matches_type` holds the schema to `ExportSeries`.
 `tests/export_modal.rs` (row `modal`) round-trips a modal export with and without a shake, reads it with
 `FieldExport` and `FullExport` (version 1's fields as `write_export` writes them), and checks the committed
 modal schema.
