@@ -64,7 +64,8 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
 - `Check`: one invariant check (`Index`, `Orientation`, `Conformity`, `Watertightness`, `Manifoldness`,
   `Euler`, and the B-rep `Referential`, `EulerPoincare`, `LoopClosure`, `TrimSense`, `VertexOnEdge`,
   `PcurveOnEdge`, and the surface-mesh `ClosedManifold`, `SurfaceOrientation`, `SurfaceCoincident`,
-  `SurfaceEuler`, and `ConstrainedDelaunay`, run by `constrained_delaunay`), displayed lower-case (`orientation`, `euler-poincare`, `closed-manifold`); `Check::ALL`
+  `SurfaceEuler`, `ConstrainedDelaunay`, run by `constrained_delaunay`, and the hex and wedge `CellJacobian` and
+  `CellFaces`, run by `validate_cells`), displayed lower-case (`orientation`, `euler-poincare`, `closed-manifold`); `Check::ALL`
   lists the six volume-mesh checks in check order and stays so (ADR-0021); `Check::BREP` lists the six B-rep
   checks; `Check::SURFACE` lists the four surface checks, not in `Check::ALL` (ADR-0021).
 - `region_mesh(&VolumeMesh, &[Interface], region) -> VolumeMesh` and
@@ -83,7 +84,12 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
 - `constrained_delaunay(&VolumeMesh) -> Report` (`src/delaunay.rs`) runs `Check::ConstrainedDelaunay`, displayed
   `constrained-delaunay`: every face of two tets that is not a boundary face is locally Delaunay (`insphere`;
   cospherical passes). Not in `Check::ALL` and not run by `validate` (ADR-0021): Gmsh's meshes need not be Delaunay.
-- `Violation { check, site, why }`, `Site` (`Node`, `Tet`, `Edge`, `Triangle`, `Mesh`, `Face { tag, triangle }`, and `BrepVertex`, `BrepEdge`, `BrepTrim`, `BrepLoop`, `BrepFace`,
+- `validate_cells(&VolumeMesh) -> Report` (`src/cells.rs`, spec E4-13) runs `Check::CellJacobian`
+  (`cell-jacobian`: every Hex8 and Wedge6 corner right-handed, decided by `orient3d`) and `Check::CellFaces`
+  (`cell-faces`: no repeated cell, no face in more than two cells, the one-cell faces exactly the tagged triangles
+  and quads, each once and a hex's or wedge's wound outward, and the tagged boundary closed). Not in `Check::ALL`;
+  a mesh with no hex and no wedge runs neither (not a pass). Sites name cells in ADR-0058's order (`Site::Cell`).
+- `Violation { check, site, why }`, `Site` (`Node`, `Tet`, `Edge`, `Triangle`, `Mesh`, `Face { tag, triangle }`, `Cell` (ADR-0058's cell order), and `BrepVertex`, `BrepEdge`, `BrepTrim`, `BrepLoop`, `BrepFace`,
   `BrepShell` by arena index, `Brep`; `#[non_exhaustive]`):
   displayed as `orientation: face "gmsh:1" triangle 0 is wound inward`.
 - `Dihedral`: an angle in radians (`radians()`); `DIHEDRAL_BINS` (18) bins of 10° in the histogram.

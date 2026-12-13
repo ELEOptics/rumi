@@ -179,12 +179,15 @@ fn side(tri: &Triangulation, plane: &Plane, n: u32) -> Orientation {
 /// (never on a store edge) decides the whole section.
 fn crossed(tri: &Triangulation, patch: &Patch, plane: &Plane) -> Vec<TetId> {
     let p = |n: u32| tri.points[n as usize];
+    // Each vertex's side once: a vertex is in about twenty tets, and `side` depends on the vertex alone.
+    let mut sides: Vec<Option<Orientation>> = vec![None; tri.points.len()];
     let mut out = Vec::new();
     for (id, t) in tri.tets.iter().enumerate() {
         if t.is_ghost() {
             continue;
         }
-        let signs = t.v.map(|n| side(tri, plane, n));
+        let signs =
+            t.v.map(|n| *sides[n as usize].get_or_insert_with(|| side(tri, plane, n)));
         let (Some(u), Some(w)) = (
             signs.iter().position(|&s| s == Orientation::Positive),
             signs.iter().position(|&s| s == Orientation::Negative),
@@ -594,6 +597,78 @@ mod tests {
         assert_eq!(recover(&mut t, &patch), Ok(Path::Delaunay));
         assert!(has_facet(&t, [0, 1, 2]) && has_facet(&t, [0, 2, 3]));
         assert_valid(&t);
+    }
+
+    // oracle: metamorphic `crossed` takes each vertex's side once (own-meshers): it equals the tets found by taking
+    // the side of every tet corner anew, on the crossed quad, the one-ulp quad (a patch vertex off the seed plane)
+    // and the cocircular square.
+    #[test]
+    fn crossed_with_each_vertex_side_once_is_crossed_per_corner() {
+        let per_corner = |t: &Triangulation, patch: &Patch, plane: &Plane| -> Vec<TetId> {
+            let p = |n: u32| t.points[n as usize];
+            let mut out = Vec::new();
+            for (id, tet) in t.tets.iter().enumerate().filter(|(_, x)| !x.is_ghost()) {
+                let signs = tet.v.map(|n| side(t, plane, n));
+                let (Some(u), Some(w)) = (
+                    signs.iter().position(|&s| s == Orientation::Positive),
+                    signs.iter().position(|&s| s == Orientation::Negative),
+                ) else {
+                    continue;
+                };
+                let (pu, pw) = (p(tet.v[u]), p(tet.v[w]));
+                if patch.triangles.iter().any(|tr| {
+                    let [a, b, c] = tr.map(|n| p(n as u32));
+                    let o = [
+                        orient3d(pu, pw, a, b),
+                        orient3d(pu, pw, b, c),
+                        orient3d(pu, pw, c, a),
+                    ];
+                    !(o.contains(&Orientation::Positive) && o.contains(&Orientation::Negative))
+                }) {
+                    out.push(id as TetId);
+                }
+            }
+            out
+        };
+        let ulp = f64::from_bits(0.0f64.to_bits() + 1);
+        let cases = [
+            bipyramid(
+                [(0., 0.), (2., 0.), (2., 2.), (0., 2.5)],
+                p(1., 1., 0.5),
+                p(1., 1., -0.5),
+                [[0, 1, 2], [0, 2, 3]],
+            ),
+            {
+                let (mut t, patch) = bipyramid(
+                    [(0., 0.), (2., 0.), (2., 2.), (0., 2.5)],
+                    p(1., 1., 0.5),
+                    p(1., 1., -0.5),
+                    [[0, 1, 2], [0, 2, 3]],
+                );
+                t.points[3].z = Length::new(ulp);
+                (t, patch)
+            },
+            bipyramid(
+                [(0., 0.), (2., 0.), (2., 2.), (0., 2.)],
+                p(1., 1., 0.5),
+                p(1., 1., -0.5),
+                [[0, 1, 3], [1, 2, 3]],
+            ),
+        ];
+        for (t, patch) in &cases {
+            let plane = Plane {
+                tri: patch.plane.map(|n| n as u32),
+                own: patch
+                    .triangles
+                    .iter()
+                    .flatten()
+                    .map(|&n| n as u32)
+                    .collect(),
+            };
+            let got = crossed(t, patch, &plane);
+            assert!(!got.is_empty(), "setup: the apex edge crosses the patch");
+            assert_eq!(got, per_corner(t, patch, &plane));
+        }
     }
 
     // oracle: spec E4-07 step 6.2 step 5, "a constructed cavity whose half-cavities overlap": a cocircular
