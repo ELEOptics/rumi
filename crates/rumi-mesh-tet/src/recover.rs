@@ -142,7 +142,7 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
     for patch in &mut found.patches {
         // A patch of one triangle that is a facet of the store, its own nodes the plane, crosses no tet (the plane is
         // exactly the facet's, and no edge of a triangulation crosses a facet), so `recover_facet` changes nothing and
-        // `represent` returns it: skipped, asked of the stars rather than of every tet.
+        // `represent_near` returns it: skipped, asked of the stars rather than of every tet.
         if let [t] = patch.triangles[..]
             && sorted3(t) == sorted3(patch.plane)
             && stars

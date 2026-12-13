@@ -172,10 +172,7 @@ fn recover_with(tri: &mut Triangulation, patch: &Patch, stars: &Stars) -> Result
         let mut reflex = Vec::new();
         for (h, f) in [&upper, &lower].into_iter().zip(&fills) {
             if f.is_none() {
-                if !closed(h) {
-                    return Err(unrecoverable());
-                }
-                reflex.extend(reflex_edges(&tri.points, h));
+                reflex.extend(reflex_growth(&tri.points, h).ok_or_else(unrecoverable)?);
             }
         }
         let before = cavity.tets.len();
@@ -357,6 +354,12 @@ fn reflex_edges(points: &[Point3], half: &Half) -> Vec<[u32; 2]> {
         })
         .map(|(e, _)| e)
         .collect()
+}
+
+/// Rule 4 (CR #3210): the edges a half nothing fills grows the cavity around, its reflex edges; `None` for a half
+/// that is not closed, which is refused rather than grown (an open half grows without end, as on ctc_03 rc).
+fn reflex_growth(points: &[Point3], half: &Half) -> Option<Vec<[u32; 2]>> {
+    closed(half).then(|| reflex_edges(points, half))
 }
 
 /// Rule 3 (CR #3210): a convex half (no vertex strictly outside a boundary triangle's plane) coned from its least
@@ -1208,6 +1211,38 @@ mod tests {
         assert_eq!(cone(&t.points, &half), None);
         half.boundary.pop();
         assert!(!closed(&half));
+    }
+
+    // oracle: spec E4-07 step 6.2 rule 4 and its closed-half guard (CR #3210, decided by the user 2026-12-13): the
+    // closed dented tet grows the cavity around its three reflex edges at the apex 4; the same half without one of its
+    // triangles is open and is refused, not grown.
+    #[test]
+    fn a_closed_half_grows_around_its_reflex_edges_and_an_open_half_is_refused() {
+        let pts = vec![
+            p(0., 0., 0.),
+            p(4., 0., 0.),
+            p(0., 4., 0.),
+            p(1., 1., 3.),
+            p(1., 1., 1.),
+        ];
+        let t = Triangulation::from_tets(&pts, &[[0, 1, 3, 4], [1, 2, 3, 4], [2, 0, 3, 4]]);
+        let tets: Vec<[u32; 4]> = t
+            .tets
+            .iter()
+            .filter(|x| !x.is_ghost())
+            .map(|x| x.v)
+            .collect();
+        let mut half = hull(&tets);
+        assert_eq!(
+            reflex_growth(&t.points, &half),
+            Some(vec![[0, 4], [1, 4], [2, 4]])
+        );
+        half.boundary.pop();
+        assert_eq!(
+            reflex_growth(&t.points, &half),
+            None,
+            "an open half is refused, not grown"
+        );
     }
 
     // oracle: the scan itself (CR #3210's local scans): `crossed_from`, flooding from the stars of the patch's own
