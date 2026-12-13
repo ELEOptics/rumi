@@ -47,7 +47,9 @@ reads the request from stdin.
 
 A `thermal_transient` run is not one field but one per output time: `<run>/t/<key>/` holds `nodal.json`,
 `fields.json`, `export.json` and `result.vtk` as a steady run does, `<key>` the time in seconds as a number (`25`,
-`0.5`), and `times.json` lists the times and their keys in ascending order. It has no top-level `nodal.json`. An
+`0.5`), `times.json` lists the times and their keys in ascending order, and `export_series.json` holds each face's
+nodes once and its temperature at every output time (`T_K_series[i]` is time `i`'s `t/<key>/export.json` `T_K`).
+It has no top-level `nodal.json`. An
 output time that is not a multiple of `dt_s` is `invalid_request`, and the message names the nearest multiples.
 
 Over MCP the `mesh` and `inspect` results also carry `hit` (true when the run was reused).
@@ -114,8 +116,7 @@ interface (ADR-0067). A request without them names the run it always did.
 - `joints` (`thermal_steady`): `[{"between": [a, b], "h_w_per_m2_k": h}]`, the layer's conductance (its
   conductivity over its thickness); the heat flux across it from a to b is `h (T_a - T_b)`, so the temperature
   jumps there.
-- `bonds` (`structural_static`): `[{"between": [a, b], "k_n_pa_per_m", "k_s_pa_per_m", "thickness_mm",
-  "alpha_per_k"}]`: stiffness per area along and across the interface's normal (a layer's modulus over its
+- `bonds` (`structural_static`): `[{"between": [a, b], "k_n_pa_per_m", "k_s_pa_per_m", "thickness_mm", "alpha_per_k"}]`: stiffness per area along and across the interface's normal (a layer's modulus over its
   thickness; for a bonded elastomer disc of radius r and thickness t, `k_n` is E (1 + 2 S²) / t with S = r / (2t)
   when nearly incompressible, `k_s` is G / t), and the layer's own expansion: it grows by
   `alpha_per_k * thickness_mm * dT` across itself, dT the mean of its two sides' temperatures minus `t_ref_k`.
@@ -127,6 +128,7 @@ interface (ADR-0067). A request without them names the run it always did.
 - A value that is not one (`h` or `k_n` not above 0, `k_s` or `thickness_mm` below 0, `a == b`) is
   `invalid_request` naming `joints[i]` or `bonds[i]`, before anything is looked up; a region the mesh lacks, or
   two that do not touch, is `invalid_request` after meshing.
+
 ## Modes and base shake
 
 `modal` (ADR-0066) takes a mesh run, not a thermal run: it needs no temperature. It writes `modes.json` (each
@@ -141,8 +143,7 @@ mode's `frequency_Hz`, `participation`, `effective_mass_kg` and the cumulative `
 - `base_shake` (`{"direction": [x, y, z], "damping_ratio", "spectrum"}`; `damping_ratio` defaults to 0.05,
   Q = 10) shakes the supports along
   `direction` with an acceleration spectral density in (m/s²)²/Hz (1 g²/Hz is 96.17 (m/s²)²/Hz):
-  `{"flat": {"from_hz", "to_hz", "asd_m2_per_s4_per_hz"}}` or `{"table": [{"f_hz", "asd_m2_per_s4_per_hz"},
-  ...]}`, straight between points on log-log axes. The run then adds each face node's `u_rms_mm` and each
+  `{"flat": {"from_hz", "to_hz", "asd_m2_per_s4_per_hz"}}` or `{"table": [{"f_hz", "asd_m2_per_s4_per_hz"}, ...]}`, straight between points on log-log axes. The run then adds each face node's `u_rms_mm` and each
   face's area-mean `u_mean_rms_mm` (relative to the base, every mode pair's cross term kept), and
   `base_shake` in `modes.json` with the band and the input's RMS. Ask for enough modes that the cumulative
   `effective_mass_fraction` along the shake is near 1 and the last frequency is above the band.

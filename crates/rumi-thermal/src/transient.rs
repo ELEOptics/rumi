@@ -8,7 +8,7 @@ use rumi_core::tolerance::TRANSIENT_STEP_REL;
 use rumi_core::{Conductivity, Density, Error, HeatGeneration, SpecificHeat, Temperature, Time};
 use rumi_fem::{TransientInput, solve_transient};
 use rumi_jobs::{Run, RunId};
-use rumi_mesh::{ExportDetail, VolumeMesh};
+use rumi_mesh::{ExportDetail, VolumeMesh, write_export_series};
 use serde_json::json;
 
 use crate::{
@@ -325,6 +325,15 @@ pub fn run_transient_on_mesh(
         });
         let text = serde_json::to_vec_pretty(&times).map_err(json_error)?;
         std::fs::write(run.dir.join("times.json"), text)?;
+        let fields: Vec<&[Temperature]> = solved.temperature.iter().map(Vec::as_slice).collect();
+        let series = write_export_series(
+            mesh,
+            run.id.as_str(),
+            &[mesh_run.as_str()],
+            input.times,
+            &fields,
+        );
+        std::fs::write(run.dir.join("export_series.json"), series)?;
         Ok(())
     })();
     if let Err(e) = built {
