@@ -21,7 +21,9 @@
   seed's plane; a patch's own vertices are on that plane in step 6.2; step 6.3 winds from the outline; Cooke solid 4
   is no exception to O3
   ([ADR-0056](../adr/0056-patch-membership-across-splits.md), accepted by the user at the M1 demo; plan [#2746], spec item [#2750]; also closes
-  [#2647] and [#2696]).
+  [#2647] and [#2696]). Amended 2026-12-11: the Errors and degenerate table names a known limit, a segment crossed by an
+  in-plane hull edge that edge removal cannot remove with no vertex encroaching, which ends in `NoProgress` (CR [#3166],
+  decided by the user, "Name the limit, fix later"; the split at the crossing point is row `coplanar-crossing`).
 - Source: Si, "TetGen, a Delaunay-Based Quality Tetrahedral Mesh Generator", ACM Trans. Math. Softw. 41(2) (2015), the
   paper only: its boundary recovery by flips and by Steiner points (edge recovery, then facet recovery); Cheng, Dey,
   Shewchuk, *Delaunay Mesh Generation* (2012), ch. 5, the flips (2-3, 3-2, 4-4) and the Schönhardt polyhedron (a
@@ -329,6 +331,7 @@ Degenerate cases, once each:
 | coplanar quad around a crossed edge | step 3 | 4-4, not 2-3 then 3-2 (the flat middle tet is `Zero`) |
 | a missing in-plane edge on an exactly planar face crossing an in-plane tet edge, no facet crossed, ring of 5 to 8 (or 4 with a non-planar link), as on triplet solid 0 (CR [#1413]) | steps 3, 4, 5 | edge removal of the crossing edge; 3-2 and 4-4 cannot remove it and 2-3 has no facet to cross. Only if no link triangulation is valid does the segment stay missing, and then the Steiner point (step 6.1); an in-plane edge inside a patch is no segment, so step 6.2 recovers it |
 | a missing in-plane edge on an exactly planar face crossing an in-plane hull edge, no facet crossed (a hull ring of 5, 817 of the 851 stuck crossings on triplet solid 0; CR [#1419]) | steps 3, 4, 5 | edge removal of the hull edge, the ghost tets in the ring and the infinite vertex in the link; 4-4 stays for a planar-link ring of 4, hull rings of 4 included. The new ghost facets must be `Negative`, so a triangulation that would make the hull non-convex is skipped; if none is valid the item stays missing, and then the Steiner point (step 6.1) |
+| a missing segment crossed by an in-plane hull edge that edge removal cannot remove (no triangulation of its hull ring is valid: step 3, CR [#1419]), no facet crossed and no vertex encroaching the segment (`P` empty, outside Si's general position), as on NIST ctc_04 ap203 (a notch whose mouth lies in a hull face, ring of 5) and stc_10 ap242-e2 (CR [#3166]) | steps 4, 6.1, 6.1c | a known limit: step 6.1 takes the rounded midpoint and 6.1c's located split never removes the crossing edge, so the halves holding the crossing point stay missing and the splits converge on it until one falls within `COINCIDENT` of a node: `NoProgress { a, b, tag }`, the segment's least tag (on both parts `brep:0`, the hull face's). A split at the crossing point is row `coplanar-crossing` |
 | flips cycle or fail | steps 4, 5 | the bound; the item is missing; step 6 decides: a segment gets a point (6.1) or a typed error, a patch goes to 6.2 |
 | Schönhardt-like configuration | steps 1, 6.1 | a prism whose side quads each carry one protected tag is pre-flipped at step 1 to the hull's diagonals and needs no Steiner point; one tag per triangle reaches step 6 as patches of one, the three diagonals are segments (each side quad is two triangles of different tags), and with every tag protected: step 6.1 puts one Steiner point on a protected diagonal by Si's splitting rules (step 6.1) (lowest sorted node pair first), reported with its tag; no typed error (ADR-0038) |
 | a missing segment on a protected tag that crosses many facets and no edge, no unprotected segment left (triplet solid 1's `opt:0` edge (0, 5): 68 facets crossed, no flip clears it; CR [#1443]) | step 6.1 | the last resort: a Steiner point by Si's splitting rules (step 6.1), reported with its tag; steps 4 and 5 repeat |
@@ -458,4 +461,5 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
 [#2746]: https://github.com/ELEOptics/rumi/issues/2746
 [#2750]: https://github.com/ELEOptics/rumi/issues/2750
 [#2766]: https://github.com/ELEOptics/rumi/issues/2766
+[#3166]: https://github.com/ELEOptics/rumi/issues/3166
 [#1720]: https://github.com/ELEOptics/rumi/issues/1720

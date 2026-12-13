@@ -98,6 +98,106 @@ pub(crate) fn derivatives(
 ) -> Result<Vec<Vec<f64>>, Error> {
     let max_derivative = derivative_order.unwrap_or(degree).min(degree);
 
+    // The book's `ndu`, `left` and `right`, indexed as the book does; `ndu` flat, row by row (`nd(j, r)` its row `j`,
+    // column `r`), so the tables are two allocations, not `degree + 3` (row uv-step6-speed: the allocations were about
+    // a fifth of a surface stage); every value is computed as before, in the same order.
+    let n = degree + 1;
+    let mut diff_store = vec![1.0; n * n];
+    let nd = |j: usize, r: usize| j * n + r;
+    let mut left_right = vec![1.0; 2 * n];
+    let (left, right) = left_right.split_at_mut(n);
+    for j in 1..degree + 1 {
+        left[j] = knot_pt - knots[span_index + 1 - j];
+        right[j] = knots[span_index + j] - knot_pt;
+        let mut saved = 0.0;
+        for r in 0..j {
+            // Lower triangle of the diff matrix.
+            diff_store[nd(j, r)] = right[r + 1] + left[j - r];
+            let temp = diff_store[nd(r, j - 1)] / diff_store[nd(j, r)];
+
+            // Upper triangle of the diff matrix.
+            diff_store[nd(r, j)] = saved + right[r + 1] * temp;
+            saved = left[j - r] * temp;
+        }
+        diff_store[nd(j, j)] = saved;
+    }
+    let mut derivatives = vec![vec![0.0; degree + 1]; max_derivative + 1];
+    for (j, derivative) in derivatives[0].iter_mut().enumerate() {
+        *derivative = diff_store[nd(j, degree)];
+    }
+    // Eq. 2.9, `r` the function index; `row_store` is the book's `a`, its two rows flat (`a(s, j)`).
+    let mut row_store = vec![1.0; 2 * n];
+    let a = |s: usize, j: usize| s * n + j;
+    for r in 0..degree + 1 {
+        let mut s1 = 0;
+        let mut s2 = 1;
+        row_store[a(0, 0)] = 1.0;
+        for (k, ders) in derivatives
+            .iter_mut()
+            .enumerate()
+            .skip(1)
+            .take(max_derivative)
+        {
+            let mut derivative = 0.0;
+            let r_minus_k = r as i64 - k as i64;
+            let p_minus_k = degree as i64 - k as i64;
+            if r >= k {
+                row_store[a(s2, 0)] = row_store[a(s1, 0)]
+                    / diff_store[nd((p_minus_k + 1) as usize, r_minus_k as usize)];
+                derivative =
+                    row_store[a(s2, 0)] * diff_store[nd(r_minus_k as usize, p_minus_k as usize)];
+            }
+            let j1 = if r_minus_k >= -1 {
+                1
+            } else {
+                (-r_minus_k) as usize
+            };
+            let j2 = if r as i64 <= p_minus_k + 1 {
+                k - 1
+            } else {
+                degree - r
+            };
+            for j in j1..j2 + 1 {
+                let index = (r_minus_k + j as i64) as usize;
+                row_store[a(s2, j)] = (row_store[a(s1, j)] - row_store[a(s1, j - 1)])
+                    / diff_store[nd((p_minus_k + 1) as usize, index)];
+                derivative += row_store[a(s2, j)] * diff_store[nd(index, p_minus_k as usize)];
+            }
+            if r as i64 <= p_minus_k {
+                row_store[a(s2, k)] =
+                    -row_store[a(s1, k - 1)] / diff_store[nd((p_minus_k + 1) as usize, r)];
+                derivative += row_store[a(s2, k)] * diff_store[nd(r, p_minus_k as usize)];
+            }
+            ders[r] = derivative;
+            std::mem::swap(&mut s1, &mut s2);
+        }
+    }
+
+    // Multiply through by the factors of Eq. 2.9.
+    let mut scale = degree as f64;
+    for (k, derivative_vec) in derivatives.iter_mut().enumerate().skip(1) {
+        for derivative in derivative_vec {
+            *derivative *= scale;
+        }
+        scale *= degree as f64 - k as f64;
+    }
+    Ok(derivatives)
+}
+
+#[cfg(test)]
+/// [`derivatives`] as it was before row uv-step6-speed, with the book's tables as nested `Vec`s: the test's reference.
+/// The derivatives of the non-zero basis functions up to `derivative_order` (clamped to `degree`;
+/// `None` is `degree`), A2.3, `span_index` the span of `knot_pt` the caller found with [`span_index`].
+/// `out[k][j]` is the `k`th derivative of `N_{i-p+j,p}`.
+fn derivatives_nested(
+    degree: usize,
+    knots: &[f64],
+    knot_pt: f64,
+    span_index: usize,
+    derivative_order: Option<usize>,
+) -> Result<Vec<Vec<f64>>, Error> {
+    let max_derivative = derivative_order.unwrap_or(degree).min(degree);
+
     // The book's `ndu`, `left` and `right`, indexed as the book does.
     let mut diff_store = vec![vec![1.0; degree + 1]; degree + 1];
     let mut left = vec![1.0; degree + 1];
@@ -715,5 +815,39 @@ mod tests {
         assert_eq!(above.len(), 4);
         assert_eq!(above[..3], at_degree[..]);
         assert_eq!(above[3], 0.0);
+    }
+
+    #[test]
+    fn the_flat_tables_give_the_nested_tables_derivatives_bit_for_bit() {
+        // oracle: property. Row uv-step6-speed: `derivatives` keeps A2.3's tables flat (two allocations instead of
+        // `degree + 3`) and computes every value as before, in the same order, so each derivative is the same `f64`.
+        // Degrees 1 to 5 on clamped knot vectors with interior knots (one repeated), at 101 points across the
+        // domain (the knots themselves included), every derivative order: equal bits to `derivatives_nested`.
+        for degree in 1..=5usize {
+            let mut knots = vec![0.0; degree + 1];
+            knots.extend([0.7, 1.3, 1.3, 2.9, 3.1]);
+            knots.extend(vec![4.0; degree + 1]);
+            let at: Vec<f64> = (0..=100)
+                .map(|k| 4.0 * k as f64 / 100.0)
+                .chain([0.7, 1.3, 2.9, 3.1])
+                .collect();
+            for &u in &at {
+                let span = span_index(degree, &knots, u).unwrap();
+                for order in 0..=degree + 1 {
+                    let flat = derivatives(degree, &knots, u, span, Some(order)).unwrap();
+                    let nested = derivatives_nested(degree, &knots, u, span, Some(order)).unwrap();
+                    let bits = |d: &[Vec<f64>]| {
+                        d.iter()
+                            .map(|r| r.iter().map(|x| x.to_bits()).collect::<Vec<_>>())
+                            .collect::<Vec<_>>()
+                    };
+                    assert_eq!(
+                        bits(&flat),
+                        bits(&nested),
+                        "degree {degree}, u {u}, order {order}"
+                    );
+                }
+            }
+        }
     }
 }
