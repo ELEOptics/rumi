@@ -57,7 +57,7 @@ struct Request {
 }
 
 impl Request {
-    /// z = 0 held at 400 K and a film on the z = 100 mm end, from 300 K, dt = 1 s, outputs at 2 and 5 s.
+    /// z = 0 held at 400 K, the other faces insulated, from 300 K, dt = 1 s, outputs at 2 and 5 s.
     fn new() -> Self {
         let at = |z: f64| FacePlane {
             axis: Axis::Z,
