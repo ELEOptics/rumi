@@ -713,13 +713,29 @@ fn assert_finite<'a>(tag: &str, field: &str, mut values: impl Iterator<Item = &'
     }
 }
 
+/// The one `version` of `export_series.json` this reader knows; separate from export.json's [`KNOWN_VERSION`].
+const SERIES_VERSION: u32 = 1;
+
+/// Deserialises `ExportSeries::version`, rejecting any but [`SERIES_VERSION`].
+fn series_version<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let v = u32::deserialize(d)?;
+    if v == SERIES_VERSION {
+        Ok(v)
+    } else {
+        Err(serde::de::Error::custom(format!(
+            "export_series.json version {v}; this reader knows {SERIES_VERSION}"
+        )))
+    }
+}
+
 /// `export_series.json` (spec E5-06 item 7): a transient run's output times and, on each boundary face, the
 /// temperature at every one of them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ExportSeries {
     /// The format's version: 1. The schema pins it, and deserialising rejects any other.
+    // The range is literal because schemars needs one: keep it equal to `SERIES_VERSION`.
     #[schemars(range(min = 1, max = 1))]
-    #[serde(deserialize_with = "known_version")]
+    #[serde(deserialize_with = "series_version")]
     pub version: u32,
     /// The id of the transient run that wrote this file.
     pub run: String,
@@ -784,7 +800,7 @@ pub fn write_export_series(
         }
     }
     let series = ExportSeries {
-        version: 1,
+        version: SERIES_VERSION,
         run: run.to_string(),
         upstream: upstream.iter().map(|s| s.to_string()).collect(),
         frame: "step".to_string(),
@@ -1019,6 +1035,17 @@ mod tests {
                 .expect("version 1")
                 .version,
             1
+        );
+    }
+
+    // oracle: spec E5-06 item 7: the series format has its own version, apart from export.json's.
+    #[test]
+    fn a_series_version_error_names_export_series_json() {
+        let doc = r#"{"version":2,"run":"r","upstream":[],"frame":"step","times_s":[],"faces":{}}"#;
+        let err = serde_json::from_str::<ExportSeries>(doc).expect_err("version 2 parsed");
+        assert!(
+            err.to_string().contains("export_series.json version 2"),
+            "{err}"
         );
     }
 }
