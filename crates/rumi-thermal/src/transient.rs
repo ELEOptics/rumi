@@ -211,8 +211,8 @@ pub fn run_transient_meshed(
 /// Implicit Euler (`rumi_fem::solve_transient`) from the uniform `t0` at step `dt`, stored as one run under
 /// `runs_root` whose tool is `rumi-thermal-transient` and whose upstream is `[mesh_run]` (spec E5-06 item 5):
 /// `t/<key>/{nodal.json, fields.json, export.json, result.vtk}` per output time, each as the steady run
-/// writes them, and `times.json` (`times_s` and `keys`). There is no `reactions.json` and no top-level field
-/// file. The run id hashes `dt` and each time as the `f64`'s `{}` text, `t0`, density, specific heat and the
+/// writes them, `times.json` (`times_s` and `keys`), and `export_series.json` (`rumi_mesh::write_export_series`,
+/// spec E5-06 item 7). There is no `reactions.json` and no top-level field file. The run id hashes `dt` and each time as the `f64`'s `{}` text, `t0`, density, specific heat and the
 /// steady run's inputs, so the same request on the same mesh is a hit.
 ///
 /// The face rules are the steady run's (`fixed` planes, films by tag name); the fixed faces hold their
