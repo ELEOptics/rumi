@@ -30,8 +30,9 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   factorized once (`Transient::factorizations` counts the `sp_cholesky` calls) and each step is one
   back-substitution; fixed nodes hold their value from step 1. `Transient::temperature` has one field per entry
   of `steps` (ascending; 0 is the initial field); on Tet10 a mid-edge node is the edge mean. A mesh with hexes or
-  wedges is `NotImplemented`. `tests/transient.rs` checks the closed-form lumped cooling, time scaling and the
-  factorization count.
+  wedges is `NotImplemented`. `tests/transient.rs` checks the closed-form lumped cooling, time scaling, the
+  factorization count and the bounded field: the lumped field leaves [T0, T1] by up to 2.844e-2 K on the bar's
+  Tet4 mesh (within `TRANSIENT_BOUND_T`; the bar's K has a positive off-diagonal).
 - `Conduction`: `temperature` per node; `reaction` per fixed or convective node as `HeatFlow` (W), the heat
   entering the body there from outside (`(K_c T − f_q)_n`, conduction matrix and source load only: positive
   on the hot side, negative on the cold side, summing to minus the heat generated). At a free convective
