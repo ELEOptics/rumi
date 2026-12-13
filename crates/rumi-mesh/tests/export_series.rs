@@ -46,7 +46,6 @@ fn field(time: usize, n: usize) -> Vec<Temperature> {
 }
 
 #[test]
-#[ignore = "#3201: unskipped once the fixture (#3200) is committed"]
 fn time_series_round_trips_every_output_time() {
     let mesh = mesh();
     let times = [Time::new(5.0), Time::new(20.0)];
