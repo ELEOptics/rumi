@@ -1,7 +1,7 @@
-# Plan #3194: Transient consumers: `structural_static` at a time, the time-series export, phos-core's follow-up
+# Plan [#3194]: Transient consumers: `structural_static` at a time, the time-series export, phos-core's follow-up
 
 Status: approved 2026-12-12
-Branch: `plan/3194-transient-consumers` PR: the draft PR from `plan/3194-transient-consumers` Depends on: plan #3128 (row AS, done) Roadmap: `agent_docs/roadmap.md`, row AT
+Branch: `plan/3194-transient-consumers` PR: the draft PR from `plan/3194-transient-consumers` Depends on: plan [#3128] (row AS, done) Roadmap: `agent_docs/roadmap.md`, row AT
 Course check: M1 — M1 is the first code that reads a transient run from outside `rumi-thermal`: the time lookup sits between the run lookup and the stale check (spec E5-06 item 6), an ordering spec E8-01 fixes for every tool, and M1's triplet transient is the plan's costliest test. Switch signals: M1 needs a change to `rumi-jobs` or to spec E2-04's run layout to read `t/<key>/nodal.json` (row AQ, AS, AT's kill signal); M1's review raises more than 2 blocking findings on the time lookup or its error order; or `at_time.rs` takes over 120 s in a debug `cargo test` on the triplet
 
 ## Problem
@@ -27,33 +27,33 @@ and oracles are spec E5-06's Test plan rows for AT (`agent_docs/specs/E5-06-ther
 
 ## Non-goals
 
-- ADR-0018's note on per-time `export.json` (#3074): adding a note to an accepted ADR is an amendment, the user's
-  (`workflow.md`: an accepted ADR is never edited; roadmap-history Deferred, #2765, the same kind). Spec E5-06 item 5
+- ADR-0018's note on per-time `export.json` ([#3074]): adding a note to an accepted ADR is an amendment, the user's
+  (`workflow.md`: an accepted ADR is never edited; roadmap-history Deferred, [#2765], the same kind). Spec E5-06 item 5
   already states how ADR-0018's sentence reads for a transient run, and the agent guide and `rumi-mesh`'s docs name
-  `export_series.json`. #3074 stays open beside #2765 for the user's ADR batch.
-- #3160 (`thermal_transient` and `thermal_steady` share their `fixed` and `convection` conversions): the issue's own
+  `export_series.json`. [#3074] stays open beside [#2765] for the user's ADR batch.
+- [#3160] (`thermal_transient` and `thermal_steady` share their `fixed` and `convection` conversions): the issue's own
   trigger is "the next time either tool's conversions change", and AT changes neither; today the extraction adds two
   functions to remove one copy (the issue's words).
 - `time_s` on `modal`, or a transient run as `thermal_steady`'s input: spec E5-06 names only `structural_static`.
 - Loads by face, tensors, joints and hexes on a transient run: AS's run carries spec E5-06's five steady fields only
-  (PR #3143's For the roadmap). Next plan if a v1.2 row asks.
+  (PR [#3143]'s For the roadmap). Next plan if a v1.2 row asks.
 - A `time_s` key in the structural run's `export.json`: spec E5-06 item 6 keeps it ADR-0018's version 1; the time is in
   the run's inputs and manifest.
 - phos-core's reader: phos-core's issue, filed here, not built here (ADR-0014).
-- A CLI fail-file for the new errors: `guide_matches_tools` counts the fail files (CR #3148, rejected); the core and MCP
+- A CLI fail-file for the new errors: `guide_matches_tools` counts the fail files (CR [#3148], rejected); the core and MCP
   tests cover the errors.
 
 ## Existing issues
 
 | Issue | Bucket (absorb / supersede / related) | Where or why |
 | -- | -- | -- |
-| #3074 | related | ADR-0018 note: an ADR amendment is the user's (Non-goals; Decisions) |
-| #3160 | related | its trigger (a change to either tool's conversions) is not met by AT (Non-goals; Decisions) |
-| #2765 | related | ADR-0018's faces row: the user's ADR, as #3074 |
-| #3165 | related | AS's step-cap test needle: `rumi-thermal` tests, not a consumer |
-| #3182 | related | `rumi-ccx`'s transient step cap: not a consumer |
-| #3192 | related | AS's `nodal_t` test helper: not a consumer |
-| #3193 | related | spec E5-06's first-order row wording: AS's Test plan, not items 6 and 7 |
+| [#3074] | related | ADR-0018 note: an ADR amendment is the user's (Non-goals; Decisions) |
+| [#3160] | related | its trigger (a change to either tool's conversions) is not met by AT (Non-goals; Decisions) |
+| [#2765] | related | ADR-0018's faces row: the user's ADR, as [#3074] |
+| [#3165] | related | AS's step-cap test needle: `rumi-thermal` tests, not a consumer |
+| [#3182] | related | `rumi-ccx`'s transient step cap: not a consumer |
+| [#3192] | related | AS's `nodal_t` test helper: not a consumer |
+| [#3193] | related | spec E5-06's first-order row wording: AS's Test plan, not items 6 and 7 |
 
 ## Constraints and assumptions
 
@@ -96,8 +96,8 @@ and oracles are spec E5-06's Test plan rows for AT (`agent_docs/specs/E5-06-ther
   static run entry point, `StaticOptions`). No new ADR: the export's form, an addition, is the director's (Decision
   rights), and spec E5-06 item 7 fixes it with the user's approval.
 - Roadmap deviation, the director's (scope inside the row, Decision rights `Choose, add or reorder rows`): row AT's
-  Scope says "Takes #3074 and #3160"; this plan takes neither (Non-goals). The publish commit drops that sentence from
-  row AT and adds both to `roadmap-history.md`'s Deferred, #3074 beside #2765 (the user's ADR batch), #3160 on its own
+  Scope says "Takes [#3074] and [#3160]"; this plan takes neither (Non-goals). The publish commit drops that sentence from
+  row AT and adds both to `roadmap-history.md`'s Deferred, [#3074] beside [#2765] (the user's ADR batch), [#3160] on its own
   trigger. The plan PR's Summary says so.
 - Core changes, approved with this plan:
   - Spec E5-06 (approved spec): `StaticOptions::time` for `StaticInput::time` in the Crate bullet (`:24`) and item 6
@@ -119,12 +119,12 @@ its run id: two run ids whose `export.json` `u_mm` on `opt:0` differ; the same r
 
 | Issue | Work item | Approach | Files | Test | After |
 | -- | -- | -- | -- | -- | -- |
-| #3195 | `rumi_structural`: `StaticOptions::time: Option<Time>`; `pub fn stored_time(thermal: &Run, time: Option<Time>) -> Result<Option<String>, Error>` (a `rumi-thermal-transient` run needs a time whose `{}` key is in `times.json`'s `keys`; any other run refuses one; each `Error::Failed { what: "time" }` with spec E5-06 item 6's texts; a `times.json` that does not read or parse is `Error::Failed { what: "io" }`); `open_thermal` takes the time and calls it between `Run::open` and `check_upstream`; `static_run` reads `t/<key>/nodal.json` and adds the run input `time` (the key) only when given; O1's acceptance tests written skipped in the same item (they set the new field, so they cannot compile before it) | one checked function because the MCP tool must call it between its own lookup and `check_upstream` and a library caller must get the same errors in the same order; considered the stored keys from `thermal.manifest.outputs` (already in memory, no parse error path), ruled out by spec E5-06 `:157` ("the stored times from `times.json`", the index AS wrote for this reader) | `crates/rumi-structural/src/lib.rs`, `crates/rumi-structural/README.md`, `agent_docs/specs/E5-06-thermal-transient.md` (`:24`, `:151`), `crates/rumi-structural/tests/at_time.rs` (spec E5-06 Test plan's file: `structural_at_a_time_equals_the_run_on_its_stored_result`, `a_transient_run_needs_a_time`, `a_time_not_stored_is_refused`, `a_time_on_a_steady_run_is_refused`, each `#[ignore = "#3195: ..."]`) | `lib.rs` unit: `stored_time_keys_a_half_second` (a 0.5 s key), `a_bad_times_json_is_io` (runs made with `rumi_jobs::Run`) | |
-| #3196 | `structural_static`: request field `time_s` (seconds, optional); the thermal lookup takes `rumi-thermal` or `rumi-thermal-transient` (any other tool stays `run_not_found`); `stored_time` between the lookup and `check_upstream`; `what: "time"` maps to `invalid_request`. Invocation: `rumi structural_static req.json` with `"time_s": 5` prints the run id; without it on a transient run, `invalid_request: time: thermal run <id> is transient: time_s is required; stored: 5, 20` | forced (spec E5-06 item 6 and spec E8-01's ordering paragraph, which AT amends: `invalid_request` for the time, after the run lookup, before `stale_run`) | `crates/rumi-mcp/src/tools.rs`, `docs/agent-guide.md` (the `structural_static` row with `time_s` and its staleness on any file of the transient run, the `invalid_request` row), `agent_docs/specs/E8-01-mcp-tools.md` (the field, the ordering paragraph, the error row) | `tools.rs` unit (runs made with `Run::create`, as `tools.rs:2541`): `a_transient_thermal_run_needs_time_s`, `time_s_on_a_steady_run_is_invalid`, `a_time_error_comes_before_stale_run`, `a_mesh_run_as_thermal_run_id_is_run_not_found` | 1 |
-| #3197 | Unskip O1 acceptance tests | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-structural/tests/at_time.rs` | O1's four tests green | 2 |
-| #3205 | `rumi-mcp` README: a row-AT paragraph on `structural_static`'s `time_s` (review M1 round 1, finding 1) | forced (CLAUDE.md: a crate's README is updated in the item that changes it; the row-AT paragraph beside `loads-by-face`, `materials-2`, `interface-layers`) | `crates/rumi-mcp/README.md` | none (doc only); `scripts/check.sh --fast` | 3 |
-| #3206 | The guide's `run_not_found` Fix and spec E8-01's `invalid_request` Core source name the transient run and `stored_time` (review M1 round 1, findings 2 and 3) | forced (the two cells #3196 left; within the plan's approved Core change to spec E8-01, item 2) | `docs/agent-guide.md`, `agent_docs/specs/E8-01-mcp-tools.md` | none (doc only); `scripts/check.sh --fast` | 3 |
-| #3207 | `rumi-mcp` README: the blank line before #3205's row-AT paragraph (review M1 round 2, finding 1) | forced (Markdown joins two paragraphs with no blank line between them) | `crates/rumi-mcp/README.md` | none (doc only); `scripts/check.sh --fast` | 4 |
+| [#3195] | `rumi_structural`: `StaticOptions::time: Option<Time>`; `pub fn stored_time(thermal: &Run, time: Option<Time>) -> Result<Option<String>, Error>` (a `rumi-thermal-transient` run needs a time whose `{}` key is in `times.json`'s `keys`; any other run refuses one; each `Error::Failed { what: "time" }` with spec E5-06 item 6's texts; a `times.json` that does not read or parse is `Error::Failed { what: "io" }`); `open_thermal` takes the time and calls it between `Run::open` and `check_upstream`; `static_run` reads `t/<key>/nodal.json` and adds the run input `time` (the key) only when given; O1's acceptance tests written skipped in the same item (they set the new field, so they cannot compile before it) | one checked function because the MCP tool must call it between its own lookup and `check_upstream` and a library caller must get the same errors in the same order; considered the stored keys from `thermal.manifest.outputs` (already in memory, no parse error path), ruled out by spec E5-06 `:157` ("the stored times from `times.json`", the index AS wrote for this reader) | `crates/rumi-structural/src/lib.rs`, `crates/rumi-structural/README.md`, `agent_docs/specs/E5-06-thermal-transient.md` (`:24`, `:151`), `crates/rumi-structural/tests/at_time.rs` (spec E5-06 Test plan's file: `structural_at_a_time_equals_the_run_on_its_stored_result`, `a_transient_run_needs_a_time`, `a_time_not_stored_is_refused`, `a_time_on_a_steady_run_is_refused`, each `#[ignore = "#3195: ..."]`) | `lib.rs` unit: `stored_time_keys_a_half_second` (a 0.5 s key), `a_bad_times_json_is_io` (runs made with `rumi_jobs::Run`) |  |
+| [#3196] | `structural_static`: request field `time_s` (seconds, optional); the thermal lookup takes `rumi-thermal` or `rumi-thermal-transient` (any other tool stays `run_not_found`); `stored_time` between the lookup and `check_upstream`; `what: "time"` maps to `invalid_request`. Invocation: `rumi structural_static req.json` with `"time_s": 5` prints the run id; without it on a transient run, `invalid_request: time: thermal run <id> is transient: time_s is required; stored: 5, 20` | forced (spec E5-06 item 6 and spec E8-01's ordering paragraph, which AT amends: `invalid_request` for the time, after the run lookup, before `stale_run`) | `crates/rumi-mcp/src/tools.rs`, `docs/agent-guide.md` (the `structural_static` row with `time_s` and its staleness on any file of the transient run, the `invalid_request` row), `agent_docs/specs/E8-01-mcp-tools.md` (the field, the ordering paragraph, the error row) | `tools.rs` unit (runs made with `Run::create`, as `tools.rs:2541`): `a_transient_thermal_run_needs_time_s`, `time_s_on_a_steady_run_is_invalid`, `a_time_error_comes_before_stale_run`, `a_mesh_run_as_thermal_run_id_is_run_not_found` | 1 |
+| [#3197] | Unskip O1 acceptance tests | forced (`workflow.md`, TDD: the last item unskips them) | `crates/rumi-structural/tests/at_time.rs` | O1's four tests green | 2 |
+| [#3205] | `rumi-mcp` README: a row-AT paragraph on `structural_static`'s `time_s` (review M1 round 1, finding 1) | forced (CLAUDE.md: a crate's README is updated in the item that changes it; the row-AT paragraph beside `loads-by-face`, `materials-2`, `interface-layers`) | `crates/rumi-mcp/README.md` | none (doc only); `scripts/check.sh --fast` | 3 |
+| [#3206] | The guide's `run_not_found` Fix and spec E8-01's `invalid_request` Core source name the transient run and `stored_time` (review M1 round 1, findings 2 and 3) | forced (the two cells [#3196] left; within the plan's approved Core change to spec E8-01, item 2) | `docs/agent-guide.md`, `agent_docs/specs/E8-01-mcp-tools.md` | none (doc only); `scripts/check.sh --fast` | 3 |
+| [#3207] | `rumi-mcp` README: the blank line before [#3205]'s row-AT paragraph (review M1 round 2, finding 1) | forced (Markdown joins two paragraphs with no blank line between them) | `crates/rumi-mcp/README.md` | none (doc only); `scripts/check.sh --fast` | 4 |
 
 ### M2: The time-series export and phos-core's follow-up GitHub: `P3194 M2: time-series export and phos-core follow-up`
 
@@ -133,11 +133,12 @@ Demo: `rumi thermal_transient` on the triplet; `jq '.times_s, (.faces["opt:0"].T
 
 | Issue | Work item | Approach | Files | Test | After |
 | -- | -- | -- | -- | -- | -- |
-| #3198 | `rumi_mesh`: `ExportSeries` and `SeriesFace` (wire types, `version` checked as `FieldExport`'s), `write_export_series(mesh, run, upstream, times: &[Time], fields: &[&[Temperature]]) -> String`, each time's `T_K` taken from `build_export`; the schema generated and committed; O2's acceptance test written skipped in the same item (it calls the new function, so it cannot compile before it) | one source because spec E5-06 item 7 wants `T_K_series[i]` bit for bit each time's `T_K`, and `build_export` is what `write_export` and `write_export_fields` with `Faces` serialise (`export.rs:88`, `:362`); considered a second gather of each face's nodes (two orderings to keep equal, the bug the spec rules out) | `crates/rumi-mesh/src/export.rs` (and its `lib.rs` re-export), `crates/rumi-mesh/schema/export_series.schema.json`, `crates/rumi-mesh/README.md`, `crates/rumi-mesh/tests/export_series.rs` (skipped) | `export.rs` unit: `committed_series_schema_matches_type`, `series_schema_pins_version_1`, `a_series_of_version_2_is_refused` | 3 |
-| #3199 | `rumi_thermal::run_transient_on_mesh` writes `export_series.json` from the solved fields (spec E5-06 algorithm step 5); the guide's transient paragraph and spec E8-01's file list name it | forced (spec E5-06 items 5 and 7 and algorithm step 5: the transient run writes its own top-level export; writing it in `rumi-mcp` would leave a library caller's run without it) | `crates/rumi-thermal/src/transient.rs`, `docs/agent-guide.md` (the `thermal_transient` paragraph), `agent_docs/specs/E8-01-mcp-tools.md` (the run's files), `crates/rumi-thermal/README.md` | `crates/rumi-thermal/tests/transient.rs::the_series_export_holds_every_output_time` (bar: each time's `T_K` on every face equals its `t/<key>/export.json`'s) | 4 |
-| #3200 | The fixture phos-core reads: `crates/rumi-mesh/tests/export_series.json`, the text O2's test writes from its hand mesh, committed | forced (spec E5-06 item 7: "a fixture AT commits under `crates/rumi-mesh/tests/`" that AT's round-trip test writes; phos-core's acceptance test reads it); the values short exact decimals as `export_fields.rs`' generator | `crates/rumi-mesh/tests/export_series.json` | `crates/rumi-mesh/tests/export_series.rs::the_fixture_is_the_writers_text` (oracle: fixture, recorded from `write_export_series` at this item's commit; the values the test gives) | 4 |
-| #3201 | Unskip O2's acceptance test | forced (`workflow.md`, TDD: the last test item unskips them) | `crates/rumi-mesh/tests/export_series.rs` | `time_series_round_trips_every_output_time` green | 5, 6 |
-| #3202 | phos-core's follow-up issue: its body committed in the plan folder from spec E5-06 item 7 (title, the format, the schema path, the fixture path, `T_K_series[i]` per time, each `t/<key>/export.json` as the fallback, no rumi crate linked), then filed by the orchestrator in `ELEOptics/phos-core`, its URL in the Change log | forced (spec E5-06 item 7 and the row's exit: "phos-core's issue filed"); committed first so the filed text is reviewable and a refused filing leaves the user a ready body; last, so a refusal leaves no test skipped | `agent_docs/plans/3194-transient-consumers/phos-core-issue.md` | `test -f` on the schema and fixture the body names; the issue's URL in the Change log | 7 |
+| [#3198] | `rumi_mesh`: `ExportSeries` and `SeriesFace` (wire types, `version` checked as `FieldExport`'s), `write_export_series(mesh, run, upstream, times: &[Time], fields: &[&[Temperature]]) -> String`, each time's `T_K` taken from `build_export`; the schema generated and committed; O2's acceptance test written skipped in the same item (it calls the new function, so it cannot compile before it) | one source because spec E5-06 item 7 wants `T_K_series[i]` bit for bit each time's `T_K`, and `build_export` is what `write_export` and `write_export_fields` with `Faces` serialise (`export.rs:88`, `:362`); considered a second gather of each face's nodes (two orderings to keep equal, the bug the spec rules out) | `crates/rumi-mesh/src/export.rs` (and its `lib.rs` re-export), `crates/rumi-mesh/schema/export_series.schema.json`, `crates/rumi-mesh/README.md`, `crates/rumi-mesh/tests/export_series.rs` (skipped) | `export.rs` unit: `committed_series_schema_matches_type`, `series_schema_pins_version_1`, `a_series_of_version_2_is_refused` | 3 |
+| [#3199] | `rumi_thermal::run_transient_on_mesh` writes `export_series.json` from the solved fields (spec E5-06 algorithm step 5); the guide's transient paragraph and spec E8-01's file list name it | forced (spec E5-06 items 5 and 7 and algorithm step 5: the transient run writes its own top-level export; writing it in `rumi-mcp` would leave a library caller's run without it) | `crates/rumi-thermal/src/transient.rs`, `docs/agent-guide.md` (the `thermal_transient` paragraph), `agent_docs/specs/E8-01-mcp-tools.md` (the run's files), `crates/rumi-thermal/README.md` | `crates/rumi-thermal/tests/transient.rs::the_series_export_holds_every_output_time` (bar: each time's `T_K` on every face equals its `t/<key>/export.json`'s) | 4 |
+| [#3200] | The fixture phos-core reads: `crates/rumi-mesh/tests/export_series.json`, the text O2's test writes from its hand mesh, committed | forced (spec E5-06 item 7: "a fixture AT commits under `crates/rumi-mesh/tests/`" that AT's round-trip test writes; phos-core's acceptance test reads it); the values short exact decimals as `export_fields.rs`' generator | `crates/rumi-mesh/tests/export_series.json` | `crates/rumi-mesh/tests/export_series.rs::the_fixture_is_the_writers_text` (oracle: fixture, recorded from `write_export_series` at this item's commit; the values the test gives) | 4 |
+| [#3201] | Unskip O2's acceptance test | forced (`workflow.md`, TDD: the last test item unskips them) | `crates/rumi-mesh/tests/export_series.rs` | `time_series_round_trips_every_output_time` green | 5, 6 |
+| [#3202] | phos-core's follow-up issue: its body committed in the plan folder from spec E5-06 item 7 (title, the format, the schema path, the fixture path, `T_K_series[i]` per time, each `t/<key>/export.json` as the fallback, no rumi crate linked), then filed by the orchestrator in `ELEOptics/phos-core`, its URL in the Change log | forced (spec E5-06 item 7 and the row's exit: "phos-core's issue filed"); committed first so the filed text is reviewable and a refused filing leaves the user a ready body; last, so a refusal leaves no test skipped | `agent_docs/plans/3194-transient-consumers/phos-core-issue.md` | `test -f` on the schema and fixture the body names; the issue's URL in the Change log | 7 |
+| [#3213] | `rumi-mesh` README: the series test runs, and the fixture test is named (stale-doc CR [#3212]) | forced (CLAUDE.md: a crate's README is updated in the item that changes it; [#3201] left `:111` saying the test is ignored) | `crates/rumi-mesh/README.md` | none (doc only); `grep -n "ignored until"` prints nothing; `scripts/check.sh --fast` | 7 |
 
 ## Risks and spikes
 
@@ -156,11 +157,39 @@ One bullet per entry (bare lines render as one paragraph).
   caller's time error also precedes `stale run`; error texts carry the `time: ` prefix `Error::Failed` displays; the
   phos-core filing moved last; a `run_not_found` test for a non-thermal run; the `times.json` read cited to spec `:157`;
   a wall-time switch signal; the staleness note in the guide row. (row: Choose, add or reorder rows)
-- 2026-12-12 headless: #3074 and #3160 left out of row AT (Decisions, roadmap deviation). (row: Choose, add or reorder rows)
+- 2026-12-12 headless: [#3074] and [#3160] left out of row AT (Decisions, roadmap deviation). (row: Choose, add or reorder rows)
 - 2026-12-12 headless: approved (step 5); no contested Approach cell. (row: Choose, add or reorder rows)
-- 2026-12-13 headless: backlog #3205 into M1 (row: milestone acceptance within the plan)
-- 2026-12-13 headless: backlog #3206 into M1 (row: milestone acceptance within the plan)
-- 2026-12-13 headless: backlog #3207 into M1 (row: milestone acceptance within the plan)
+- 2026-12-13 headless: backlog [#3205] into M1 (row: milestone acceptance within the plan)
+- 2026-12-13 headless: backlog [#3206] into M1 (row: milestone acceptance within the plan)
+- 2026-12-13 headless: backlog [#3207] into M1 (row: milestone acceptance within the plan)
 - 2026-12-13 headless: M1 accepted: every O1 oracle is a machine oracle (spec E5-06), no `proposed` ADR (row: milestone acceptance within the plan)
-- 2026-12-13 headless: review M1 round 3 backlog #3208 (row #3207's `After` cell named an issue): fixed here, the plan file is the orchestrator's (row: milestone acceptance within the plan)
-- 2026-12-13 course check M1 planned (user, #3209): continue
+- 2026-12-13 headless: review M1 round 3 backlog [#3208] (row [#3207]'s `After` cell named an issue): fixed here, the plan file is the orchestrator's (row: milestone acceptance within the plan)
+- 2026-12-13 course check M1 planned (user, [#3209]): continue
+- 2026-12-13 headless: stale-doc CR [#3212] (`crates/rumi-mesh/README.md:111`, left by [#3201]) accepted as [#3213] in M2; not Core (row: milestone acceptance within the plan)
+
+[#2765]: https://github.com/ELEOptics/rumi/issues/2765
+[#3074]: https://github.com/ELEOptics/rumi/issues/3074
+[#3128]: https://github.com/ELEOptics/rumi/issues/3128
+[#3143]: https://github.com/ELEOptics/rumi/issues/3143
+[#3148]: https://github.com/ELEOptics/rumi/issues/3148
+[#3160]: https://github.com/ELEOptics/rumi/issues/3160
+[#3165]: https://github.com/ELEOptics/rumi/issues/3165
+[#3182]: https://github.com/ELEOptics/rumi/issues/3182
+[#3192]: https://github.com/ELEOptics/rumi/issues/3192
+[#3193]: https://github.com/ELEOptics/rumi/issues/3193
+[#3194]: https://github.com/ELEOptics/rumi/issues/3194
+[#3195]: https://github.com/ELEOptics/rumi/issues/3195
+[#3196]: https://github.com/ELEOptics/rumi/issues/3196
+[#3197]: https://github.com/ELEOptics/rumi/issues/3197
+[#3198]: https://github.com/ELEOptics/rumi/issues/3198
+[#3199]: https://github.com/ELEOptics/rumi/issues/3199
+[#3200]: https://github.com/ELEOptics/rumi/issues/3200
+[#3201]: https://github.com/ELEOptics/rumi/issues/3201
+[#3202]: https://github.com/ELEOptics/rumi/issues/3202
+[#3205]: https://github.com/ELEOptics/rumi/issues/3205
+[#3206]: https://github.com/ELEOptics/rumi/issues/3206
+[#3207]: https://github.com/ELEOptics/rumi/issues/3207
+[#3208]: https://github.com/ELEOptics/rumi/issues/3208
+[#3209]: https://github.com/ELEOptics/rumi/issues/3209
+[#3212]: https://github.com/ELEOptics/rumi/issues/3212
+[#3213]: https://github.com/ELEOptics/rumi/issues/3213
