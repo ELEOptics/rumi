@@ -334,6 +334,22 @@ Frozen inputs that reproduce a defect bit for bit. Text format: `n <x> <y> <z>` 
 | `cooke4-0.01.txt`, `cooke4-0.0105.txt`, `cooke4-0.011.txt` | the surface of solid 4 (the cone) of `step/Cooke Triplet Barrel Demo.step` at chord 0.01, 0.0105 and 0.011 mm, on which `rumi_mesh_tet::recover` ends in `NoProgress` on main 70517c21 (spike #2635, plan #2746 O1). sha1: `2c17d8a1057fb1b59f2f3f3220b46d3702a9d965`, `a7f5cd0c4b0d68b1e3d77bb19677f601cd6dbd44`, `e0a0d300fed79eb15af054ed62582bd3ff2fef2e` | `rumi_mesh_surf::mesh` on main 70517c21, `IMPORT_COOKE`, `Params::default()` with `chord` set | the dump of #2635's harness (`n`/`t`/`s` lines as above), 2026-12-02 |
 | `triplet-2816.stp`, `triplet-2816.txt`, `triplet-2816.repro.json` | #2816: the barrel of `step/triplet.step` cut to 12,239 of 59,628 bytes, one solid left; the in-house mesher refuses it at 5 mm with `refused:mesh-tet`, 4 interior faces not locally Delaunay, as it does the whole triplet. `.txt` is that solid's surface at 5 mm (the tet stage alone fails the same way, 139 s of CPU in release); `.repro.json` its record (`crates/rumi-mesh-score/tests/repro.rs`). sha1: `90aeee34c45a3f9d7a4e33cdbeecd98a7baf9e23`, `fb7dc7b7e52bbc9d6fddab079ca95ee69cad35ba`, `fd58d1086991958b09184d85f7bae5745a10005a` | `step/triplet.step` | `tools/shrink/shrink.sh` (shrinkray 26.9.13.0), stopped by hand at 12.2 kB after 14.7 h when each pass cut tens of bytes; `rumi-mesh-score dump <stp> 5 <prefix>`, 2026-12-10 |
 
+## `tie/`
+
+| File | What | Source | Made with |
+| -- | -- | -- | -- |
+| `block_a.step` | box 10 × 10 × 50 mm, z 0..50, mm units, one solid; block A of the tied bar (plan #3227), the master side | `blocks.py` | Gmsh 4.15.2 Python API (`pip install gmsh==4.15.2`), 2026-12-14 |
+| `block_b.step` | box 10 × 10 × 50 mm, z 50..100, mm units, one solid; block B of the tied bar, the slave side. Meshed apart from A, so their z = 50 faces do not match | `blocks.py` | Gmsh 4.15.2 Python API, 2026-12-14 |
+
+Regenerate, from the repository root (the script pins the `FILE_NAME` timestamp: a regenerated file is identical byte for byte):
+
+```sh
+tools/oracle-gmsh/.venv/bin/python3 -I fixtures/tie/blocks.py fixtures/tie
+```
+
+Committed `block_a.step`: SHA-256 `9ebb1e0ab4dcd27d28f5a84a32fec248c5c9abe63f6e40ce679a76b54a6a7383`.
+Committed `block_b.step`: SHA-256 `d497b8187791825b4cc14ca5d63c9010dbdf58ed33938920e290041a8f71c080`.
+
 ## Cooke optical faces (before any heal)
 
 Read from the unhealed STEP with Gmsh 4.15.2 by the script below (run it from a directory outside the repo as
