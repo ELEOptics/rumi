@@ -381,6 +381,9 @@ impl Triangulation {
                 if let Some(&(n, j)) = outside.get(&k) {
                     self.tets[id as usize].adj[i] = n;
                     self.tets[n as usize].adj[j] = id;
+                    if let Some(c) = self.changes.as_mut() {
+                        c.touched.push(n);
+                    }
                 } else if let Some((other, j)) = open.remove(&k) {
                     self.tets[id as usize].adj[i] = other;
                     self.tets[other as usize].adj[j] = id;
@@ -388,6 +391,9 @@ impl Triangulation {
                     open.insert(k, (id, i));
                 }
             }
+        }
+        if let Some(c) = self.changes.as_mut() {
+            c.touched.extend_from_slice(&ids);
         }
         // Keep `last` on a finite tet of the cluster; follow it through the compaction below.
         let mut keep = ids
@@ -397,11 +403,18 @@ impl Triangulation {
         // Slots beyond the new tets are dead: fill each from the end of the list.
         for &f in slots.iter().skip(news.len()).rev() {
             let last = (self.tets.len() - 1) as TetId;
+            if let Some(c) = self.changes.as_mut() {
+                c.touched.extend([f, last]);
+            }
             if f != last {
                 let moved = self.tets[last as usize];
                 self.tets[f as usize] = moved;
                 for n in moved.adj {
                     self.tets[n as usize].replace_adj(last, f);
+                }
+                if let Some(c) = self.changes.as_mut() {
+                    c.moved.push((last, f));
+                    c.touched.extend(moved.adj);
                 }
                 if keep == Some(last) {
                     keep = Some(f);
