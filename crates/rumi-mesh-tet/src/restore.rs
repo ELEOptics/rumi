@@ -673,7 +673,7 @@ pub(crate) fn restore(store: &mut Store, patches: &mut [RecoveredPatch]) -> Rest
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::{BTreeMap, HashMap};
 
     use rumi_core::{Length, Point3};
@@ -812,7 +812,7 @@ mod tests {
     /// fixed sequence of dyadic steps (so no four in-plane nodes are cocircular and the face stays exactly planar), cut
     /// into triangles along alternating diagonals. Each face is one tag. With `dent`, the top's inner nodes go 1.5 mm down
     /// as well (no longer planar, so a patch per triangle there), so the hull holds finite tets outside the solid.
-    fn grid_box(n: usize, dent: bool) -> SurfaceMesh {
+    pub(crate) fn grid_box(n: usize, dent: bool) -> SurfaceMesh {
         let size = [10., 8., 6.];
         let mut nodes: Vec<Point3> = Vec::new();
         let mut index: HashMap<[i64; 3], usize> = HashMap::new();
