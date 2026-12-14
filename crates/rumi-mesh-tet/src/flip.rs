@@ -401,11 +401,7 @@ impl Triangulation {
                 let moved = self.tets[last as usize];
                 self.tets[f as usize] = moved;
                 for n in moved.adj {
-                    for j in 0..4 {
-                        if self.tets[n as usize].adj[j] == last {
-                            self.tets[n as usize].adj[j] = f;
-                        }
-                    }
+                    self.tets[n as usize].replace_adj(last, f);
                 }
                 if keep == Some(last) {
                     keep = Some(f);

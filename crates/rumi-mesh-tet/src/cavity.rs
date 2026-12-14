@@ -748,11 +748,7 @@ fn assemble(tri: &mut Triangulation, cavity: &[TetId], news: &[[u32; 4]]) -> boo
             let moved = tri.tets[last as usize];
             tri.tets[f as usize] = moved;
             for n in moved.adj {
-                for j in 0..4 {
-                    if tri.tets[n as usize].adj[j] == last {
-                        tri.tets[n as usize].adj[j] = f;
-                    }
-                }
+                tri.tets[n as usize].replace_adj(last, f);
             }
             if keep == Some(last) {
                 keep = Some(f);

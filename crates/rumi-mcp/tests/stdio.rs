@@ -333,3 +333,19 @@ fn guide_direct_unknown_tool() {
         "row does not name a direct call: {line}"
     );
 }
+
+/// Given `rumi-mcp-thermal`; when a client lists its tools; then `thermal_transient` is among them beside
+/// `thermal_steady`.
+/// oracle: spec E8-01 Disciplines table (row `thermal-transient`)
+#[test]
+fn the_thermal_server_lists_thermal_transient() {
+    let runs =
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("the_thermal_server_lists_transient");
+    let _ = std::fs::remove_dir_all(&runs);
+    let mut thermal = Server::start(env!("CARGO_BIN_EXE_rumi-mcp-thermal"), &runs);
+    let names = thermal.tool_names();
+    assert!(
+        names.iter().any(|n| n == "thermal_transient"),
+        "thermal_transient in {names:?}"
+    );
+}

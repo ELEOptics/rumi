@@ -150,7 +150,8 @@ pub const ORACLE_BBOX_REL: RelTol = RelTol(Ratio::new(1e-8));
 /// agree when every coordinate is within this distance. 1e-2 mm. The tessellation box is an inscribed
 /// polyhedron's, so it sits inside the true box: 3.05e-4 mm on the sphere, the largest gap measured between
 /// the two records on an analytic solid (`Mesh.StlAngularDeflection` 0.02 rad, #1702, #1705), and 2.85e-3 mm on
-/// the Cooke's Lens 1 rim. This is 3.5 times the larger and ten times `ORACLE_BBOX`. If a B-spline lens exceeds it, that is a finding, not a reason to widen it.
+/// the Cooke's Lens 1 rim. This is 3.5 times the larger and ten times `ORACLE_BBOX`. If a B-spline lens exceeds it,
+/// that is a finding, not a reason to widen it.
 pub const ORACLE_BBOX_TESS: DistTol = DistTol(Length::new(1e-2));
 
 /// A meshed curved face may sit this far inside its true surface: the sag of a flat facet of edge L on a
@@ -212,7 +213,8 @@ pub const MESH_ANGLE: AngTol = AngTol(0.3);
 pub const MESH_OCCT_REL: RelTol = RelTol(Ratio::new(5e-3));
 
 /// A meshed curved face's area against its closed form, for `radius`, the smallest of the face's and its
-/// boundary's curvature radii (CR #2952, #2957): `|mesh - closed form| <= mesh_area_rel(radius) * closed form`. Dimensionless, a relative bound that grows as the face shrinks.
+/// boundary's curvature radii (CR #2952, #2957): `|mesh - closed form| <= mesh_area_rel(radius) * closed form`.
+/// Dimensionless, a relative bound that grows as the face shrinks.
 /// Derived from the surface mesher's rules, never from a measured deficit. A facet is inscribed, so the
 /// surface normal differs from the facet's by at most the angle `theta` between the normals at two corners, and
 /// the facet's area is at least `cos(theta)` of the surface patch's: the relative deficit is at most
@@ -472,6 +474,74 @@ pub const CONSTANT_ANGLE_CLOSE: AngTol = AngTol(1e-12);
 /// read as dependent.
 pub const KINEMATIC_RANK: RelTol = RelTol(Ratio::new(1e-9));
 
+/// Transient thermal (spec E5-06, as revised): two ways of computing one implicit-Euler algebra agree
+/// when they differ by at most this fraction of the field. 1e-10 (RelTol, dimensionless). The difference
+/// is round-off, bounded by steps x eps x the condition number of `A = C/dt + K + H`: 100 x 2.2e-16 x
+/// 4e3, about 1e-10 at that condition number; the one-tet system is far below it (2e-11 measured at
+/// k = 1e6, CR 3067), so the bound has margin.
+pub const TRANSIENT_ALGEBRA_REL: RelTol = RelTol(Ratio::new(1e-10));
+
+/// The fields agree after `(rho cp, dt, times)` become `(2 rho cp, 2 dt, 2 times)` when they differ by at
+/// most this fraction (spec E5-06). 1e-10 (RelTol, dimensionless). `C/dt` is the same matrix, so only
+/// round-off differs, the same bound as `TRANSIENT_ALGEBRA_REL`.
+pub const TRANSIENT_SCALE_REL: RelTol = RelTol(Ratio::new(1e-10));
+
+/// An output time is on the step grid when `|t/dt - round(t/dt)| <= this * round(t/dt)` (spec E5-06
+/// item 3). 1e-9 (RelTol, dimensionless). `t/dt` of two f64s differs from an integer by round-off near
+/// 1e-16 relative, and 1e-9 still tells consecutive multiples apart up to 1e8 steps; a looser bound would
+/// accept an off-grid request.
+pub const TRANSIENT_STEP_REL: RelTol = RelTol(Ratio::new(1e-9));
+
+/// A `job.dat` table belongs to an output time when its printed time differs from the output time by at
+/// most this fraction of it (spec E5-06). 1e-7 (RelTol, dimensionless). ccx prints the time to 8
+/// significant digits, up to 5e-8 relative, so 1e-7 holds with a factor 2; consecutive tables differ by
+/// 1/n relative, above 1e-7 up to 1e7 steps. `TRANSIENT_STEP_REL` (1e-9) would reject a valid table.
+pub const TRANSIENT_CCX_TIME_REL: RelTol = RelTol(Ratio::new(1e-7));
+
+/// rumi's transient field and CalculiX's `*HEAT TRANSFER, DIRECT` agree on one mesh when every node differs
+/// by at most this, in K (spec E5-06, O2 of plan #3128). 5e-2 K (TempTol, kelvin): 3 times the largest
+/// difference measured at dt = 1 s, 1.651e-2 K (at 10 s; 5.169e-3 K at 20 s and 5.237e-3 K at 40 s), on the
+/// bar (Tet4, 5 mm; `bar_transient_matches_calculix`), 4.953e-2 K rounded up to 5 times a power of ten.
+/// At dt = 0.25 s the largest are 1.777e-2, 4.602e-3 and 5.435e-3 K. The gap is the lumped capacity matrix
+/// against CalculiX's consistent one, and peaks early, while the front crosses the mesh.
+pub const TRANSIENT_XCHECK_T: TempTol = TempTol(Temperature::new(5e-2));
+
+/// The Richardson value `2 T_{dt/2} - T_dt` of the transient bar and the 400-term Carslaw and Jaeger
+/// slab series agree when they differ by at most this, in K (spec E5-06, O3 of plan #3128;
+/// `bar_matches_the_slab_series_after_richardson`). 1e-2 K (TempTol, kelvin): 3 times rumi's measured
+/// Richardson residual at the insulated end at 40 s, 3.22e-3 K (dt = 1 and 0.5 s, the lumped matrix on the
+/// bar, Tet4 at 5 mm; Richardson 353.65372 K, series 353.65694 K), 9.66e-3 K rounded up to 1 times a power
+/// of ten. CalculiX's residual on the same pair was 0.0154 K (spike #3054): the lumped matrix's spatial
+/// error is smaller here than CalculiX's consistent one.
+pub const TRANSIENT_SLAB_T: TempTol = TempTol(Temperature::new(1e-2));
+
+/// The open interval the ratio `(T_dt - T_dt/2) / (T_dt/2 - T_dt/4)` of successive differences must lie in
+/// for a first-order scheme (spec E5-06, O3; `error_is_first_order_in_dt`). (1.7, 2.3), dimensionless:
+/// halving dt halves the error, so first order gives 2; CalculiX on the same mesh measured 1.907 (spike
+/// #3054), inside by 0.2, and a second-order scheme gives 4, a zeroth-order one 1.
+pub const TRANSIENT_ORDER_RATIO: (Ratio, Ratio) = (Ratio::new(1.7), Ratio::new(2.3));
+
+/// Each difference of the order test must be at least this, in K (spec E5-06, O3;
+/// `error_is_first_order_in_dt`), or the ratio is noise. 1e-2 K (TempTol, kelvin): 100 times the 1e-4 K
+/// print resolution of CalculiX's `job.dat` (spike #3054). `nodal.json` prints full f64, so for rumi this
+/// is a margin against noise, not a resolution; the spike's differences were 5600 times the resolution.
+pub const TRANSIENT_ORDER_SIGNAL_T: TempTol = TempTol(Temperature::new(1e-2));
+
+/// The transient field after 30 slowest time constants equals `thermal_steady`'s when each node differs by
+/// at most this, in K (spec E5-06, O3; `long_time_limit_equals_thermal_steady`). 1e-9 K (TempTol,
+/// kelvin): backward Euler decays as `(1 + dt/tau)^-N`, at dt = tau/10 and 30 tau `1.1^-300` is 4e-13 of
+/// the 100 K step, 4e-11 K; two Cholesky solves of one K differ by round-off near 1e-12 of the step,
+/// 1e-10 K, one decade under the bound.
+pub const TRANSIENT_STEADY_T: TempTol = TempTol(Temperature::new(1e-9));
+
+/// A lumped transient field leaves `[T0, T1]` by at most this, in K (spec E5-06 item 2, O3;
+/// `lumped_field_stays_between_its_extremes`). 3e-2 K (TempTol, kelvin): the measured excursion, 2.844e-2 K
+/// at step 2 of dt = 0.01 s on the bar (Tet4, 5 mm; z = 0 held at 400 K, 300 K initial, insulated; 1.907e-2 K
+/// at step 1), rounded up to one digit. A nonzero excursion means the bar's K has a positive off-diagonal
+/// (no M-matrix), the case spec E5-06 item 2 replaces the 1e-9 K bound for; it is 0.03 percent of the
+/// 100 K step, under the rule's 0.1 K limit.
+pub const TRANSIENT_BOUND_T: TempTol = TempTol(Temperature::new(3e-2));
+
 /// How far a material's tensor inputs may be from what they must be exactly and still be accepted
 /// (`rumi_fem::GeneralMaterial::check`, `ConductivityTensor::check`; ADR-0065). 1e-9 (dimensionless,
 /// relative). A stiffness, an expansion or a conductivity matrix is symmetric when each pair of mirrored
@@ -503,10 +573,11 @@ pub const MODAL_SHIFT: RelTol = RelTol(Ratio::new(1.490_116_119_384_765_6e-8));
 /// its frequency is under a millionth of the mesh's own top frequency.
 pub const MODAL_RIGID: RelTol = RelTol(Ratio::new(1.818_989_403_545_856_5e-12));
 
-/// The modal eigen-solve stops when each wanted mode's residual `‖K φ − λ M φ‖₂ / max(‖K φ‖₂, μ ‖M φ‖₂)`
-/// is at most this (`rumi_fem::solve_modes`, ADR-0066). 1e-6 (dimensionless, relative). An eigenvalue is
-/// then right to about the square of it, 1e-12, and a shape to about it over the relative gap to the
-/// next mode. The floor round-off leaves is the machine epsilon times `tr(K) / tr(M)` over the larger of
+/// The modal eigen-solve stops when each wanted mode's residual
+/// `‖K φ − λ M φ‖₂ / max(‖K φ‖₂, μ ‖M φ‖₂)` is at most this (`rumi_fem::solve_modes`, ADR-0066). 1e-6
+/// (dimensionless, relative). An eigenvalue is then right to about the square of it, 1e-12, and a shape to about it
+/// over the relative gap to the next mode. The floor round-off leaves is the machine epsilon times `tr(K) / tr(M)`
+/// over the larger of
 /// `λ` and `μ`: [`MODAL_SHIFT`] itself, 1.5e-8, times a small count for a rigid-body mode, and less for an
 /// elastic mode within seven decades of the scale, so 1e-6 is more than a decade above the floor and five
 /// decades tighter than the 1e-1 a wrong mode leaves.

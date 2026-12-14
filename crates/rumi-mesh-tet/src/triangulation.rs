@@ -35,6 +35,15 @@ impl Tet {
         self.v.contains(&INFINITE)
     }
 
+    /// Repoints every neighbour slot equal to `old` at `new`: the tet that was `old` now lives at `new`.
+    pub(crate) fn replace_adj(&mut self, old: TetId, new: TetId) {
+        for a in &mut self.adj {
+            if *a == old {
+                *a = new;
+            }
+        }
+    }
+
     /// The facet opposite slot `i`, as a sorted key.
     fn facet_key(&self, i: usize) -> [u32; 3] {
         let mut k = [0; 3];
@@ -313,11 +322,7 @@ impl Triangulation {
                 let moved = self.tets[last as usize];
                 self.tets[f as usize] = moved;
                 for n in moved.adj {
-                    for j in 0..4 {
-                        if self.tets[n as usize].adj[j] == last {
-                            self.tets[n as usize].adj[j] = f;
-                        }
-                    }
+                    self.tets[n as usize].replace_adj(last, f);
                 }
             }
             self.tets.pop();
@@ -385,6 +390,20 @@ mod tests {
             y: Length::new(y),
             z: Length::new(z),
         }
+    }
+
+    // oracle: spec the doc comment of `Tet::replace_adj` (every slot equal to `old`, and only those)
+    #[test]
+    fn replace_adj_repoints_every_matching_slot_and_no_other() {
+        let mut t = Tet {
+            v: [0, 1, 2, 3],
+            adj: [5, 7, 5, 9],
+        };
+        t.replace_adj(5, 2);
+        assert_eq!(t.adj, [2, 7, 2, 9]);
+        t.replace_adj(4, 8);
+        assert_eq!(t.adj, [2, 7, 2, 9]);
+        assert_eq!(t.v, [0, 1, 2, 3]);
     }
 
     #[test]

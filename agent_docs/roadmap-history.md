@@ -44,10 +44,13 @@
 | AK | [#2470] | rumi v2: in-house kernel and mesher | Surface-source | R6: E4-09 (plan [#2319]'s improvement pass) on `Surface-source`'s surface, boundary frozen ([#2341]); `mesher: gmsh \| inhouse` on `MeshRequest`, Gmsh-only inputs refused ([#2233]); shape first, size a soft penalty (user 2026-11-21); Gmsh compared by quality and volume ([#1290]); interface conformity first. | E4 exit criterion as written (OQ-13 `keep`, [#2471]); ADR-0005 verdict | done 2026-12-01 |
 | AL | [#2718] | rumi v2: in-house kernel and mesher | AK | R1 on the in-house mesh (PR [#2492]'s condition): `inspect` and `structural_static` read a `mesher: inhouse` run as they read a Gmsh one, the run gaining its regions and face tags; `run_static_on_mesh` beside `run_static_with`; `README.md`'s "Not yet met" and the guide's Gmsh-only clauses go. [#646] | An in-house run read back equals the mesh it wrote (`opened == mesh`, as `rumi-mesh-gmsh`'s run test does), regions and `brep:` tags included, and `inspect` of it reports `no violation` first; `rumi-cli`'s `bar_session` runs the guide's steps over an `inhouse` copy of its three request files beside the Gmsh set, Gmsh off `PATH`, `u` within R1's free expansion (u = αΔT·x, history's Done outcomes) at `DISPLACEMENT_MM` (1e-8 mm), the region keys taken from `mesh`'s `regions` output (the in-house bar's region is its STEP product name), `structural_static` reaching `rumi_structural::run_static_on_mesh` (additive to its API); `structural_on_an_inhouse_run_is_run_not_found` (`rumi-mcp`), the one existing test that changes, changed under an ADR with the user's `tests-changed-approved` label (ADR-0011); spec E8-01's `mesh_run_id`, `thermal_run_id` and `run_not_found` lines amended by CR; `README.md`'s swappable-backends rule reads met and `docs/agent-guide.md` names no Gmsh-only step | done 2026-12-02 |
 | Boundary-recovery-2 | [#2746] | rumi v2: in-house kernel and mesher | AK | Boundary recovery 2 ([#2635], [#1720], [#2647]): `recover` ends `NoProgress` on Cooke solid 4's cone. A one-session spike, then the fix its verdict picks. Core: spec E4-07, probably ADR-0040. Unignores a test; AK's `mesh_solids` still refuses boundary Steiner points. | The three surfaces spike [#2630] failed on (solid 4 at 0.01, 0.0105 and 0.011 mm), committed bit for bit as `rumi-mesh-tet` fixtures, recover and pass `validate` and `replay_patches`, with a test seen red on them before the fix; `cooke_solid_4_recovers_under_the_policy` passes unignored, no assertion changed; each of [#2630]'s 11 settings, as one test on the live surface, passes the same checks; every other `rumi-mesh-tet` test and AK's `r6.rs` green unchanged; spec E4-07 amended and approved, [#2647] settled in it | done 2026-12-03 on Isaacs-MacBook-Pro |
-| AM | #2794 | rumi v1 | AL | Reproducible runs (E2-04, ADR-0010): `rumi-jobs` reuses a complete run of the same build, never rewrites it; a downstream run records what it read of each upstream, one check refuses a stale one; in-house determinism measured; the guide's "meshes again" and "nothing is cached" go. #740, #867 | `Run::create` on an existing run whose manifest lists its outputs and whose `git_commit` equals this build's (baked at compile time; a dirty tree is never a hit) returns it unchanged (the directory's bytes equal before and after; the tool's result says `hit`) and rebuilds any other, so a runs root from before AM is rebuilt once and the guide says so; `manifest.json` lists each output file's SHA-256, written when the tool ends, and each upstream's output hashes as the tool read them; one `rumi-jobs` check, called where a tool opens an upstream, refuses one whose outputs no longer hash as the downstream recorded, with a kind named in spec E8-01 (amended by CR; #740's and #867's kind sources settled in the same table) and one `rumi-jobs` test; the guide's step 3 is a hit (the step-1 run reused, nothing meshed again), its "same id, anywhere" kept (the id carries no build), and it says how to recompute (delete `<runs>/<id>`); every test that takes a runs root starts from an empty directory (`rumi-cli`'s `session.rs` included); two `mesher: inhouse` runs of `bar.step` and of `triplet.step`, and two Gmsh runs of the bar, compared byte for byte (`mesh.vtk`, `tags.json`) once, recorded in Facts, not asserted, a difference filed as an issue (AI's when its cause is in `rumi-mesh-surf` or `rumi-step`); every `rumi-jobs`, `rumi-mcp`, `rumi-thermal`, `rumi-structural` and `rumi-cli` test green unchanged (one that changes needs ADR-0011 and the label); spec E2-04 approved on its issue (ADR-0012) or ADR-0010 amended, its planner's call; `docs/agent-guide.md` and `README.md`'s `rumi-jobs` line read as built | done 2026-12-04 |
-| AN | #2913 | rumi v1 | AM | In-house failures have a kind (#2816's second defect, spec E8-01): `rumi-mcp`'s `Inhouse` arm maps every `Failed` of the in-house path to `invalid_mesh`, the error text in `detail`; E8-01's row names the sources by CR; the guide's fix: a smaller `size_mm`, or `mesher: gmsh` | A unit test in `tools.rs`'s test module builds `Error::Failed { what: "mesh-tet", .. }` and each other in-house tag and asserts `invalid_mesh`, never `internal`; spec E8-01's `invalid_mesh` row names them; `docs/agent-guide.md`'s fix for `invalid_mesh` on `mesher: inhouse` says a smaller `size_mm` or `mesher: gmsh`, read by a `rumi-cli` contract test | done 2026-12-04 |
-| AO | #2921 | rumi v1 | AN | `rumi-jobs` hardening (AM's leftovers, the user's 2026-12-05): `publish` leaves no `<id>.old-` after a failed second rename; `build.rs` watches `refs/heads`; #2903's hash passes measured on the Cooke, fixed only over 1% of the call. #2844, #2845, #2903 | After a failed second rename `publish` leaves no `<id>.old-`, whether or not another job published, held by one `rumi-jobs` test whose private seam plants a complete run at the target (#2844), and spec E2-04's step 5 amended by CR; `build.rs`'s output names the `refs/heads` directory, one more assertion in `build_script.rs` (#2845); one item times `structural_static`'s hash passes against a release call on the Cooke: under 1% of the call, #2903 closes with the figure in an issue comment and no code; over it, `run_static_with` and `run_static_on_mesh` share one `open_thermal` (Gmsh path: three hash passes to two); no existing test changes | done 2026-12-06 |
-| AI | #2664 | rumi v2: in-house kernel and mesher | AG | Seam-free faces (ADR-0042 question 3): `rumi-step` reads a full-turn face with no seam edge, `rumi-mesh-surf` cuts it (AF's cut), `mass` integrates the cut; `boss.step` meshes (#2064); the seam rules out of `topology.rs`; seam edge-count tests change under the label. #2080, #2081 | Each full-turn face of `sphere.step`, `boss.step`, the Cooke and the committed tier reads with no seam edge and meshes watertight (`rumi-validate`), its area within the mesher's chord bound of today's, `boss.step` held by a `rumi-mesh-surf` test (#2064); on each file rumi's face count equals OCCT's and its edge count plus one per closed direction of each full-turn face equals OCCT's (AF's count rule; Cooke solid 3's known +1 excepted); each solid's `mass` residual at most its figure as ADR-0047 names it, floored at `MASS_OCCT_REL` (PR #2298's note; Cooke solid 3's at most AF's 3.562e-4); a hole across the cut (#1733's case) is meshed or refused with a typed error on a scripted fixture, and `mass` returns its typed `Failed` on a builder-made face with one or three turning loops (a unit test: no valid solid carries one, review 2026-11-17 finding 7); `query`'s `closest_point` and box tested on a seam-free face; the seam rules of rows Y to AA and the fitted `closed_seam_trims` branch spec E3-06 kept for this row (CR #2574) gone from `topology.rs`; ADR-0042 accepted, and the edge-count assertions that carry the seam (`crates/rumi-step/tests/fixtures.rs`, `coverage.rs`, `corpus.rs`'s scorer, `topology.rs`'s inline tests) changed under it with the user's `tests-changed-approved` label (ADR-0011; finding 8); the scoreboard re-run at the row's end stands in Facts at 32 of 32; except a sphere zone (a band between two parallels), which keeps its file seam (the user on #2945; backlog #2947) | done 2026-12-06 |
+| AM | [#2794] | rumi v1 | AL | Reproducible runs (E2-04, ADR-0010): `rumi-jobs` reuses a complete run of the same build, never rewrites it; a downstream run records what it read of each upstream, one check refuses a stale one; in-house determinism measured; the guide's "meshes again" and "nothing is cached" go. [#740], [#867] | `Run::create` on an existing run whose manifest lists its outputs and whose `git_commit` equals this build's (baked at compile time; a dirty tree is never a hit) returns it unchanged (the directory's bytes equal before and after; the tool's result says `hit`) and rebuilds any other, so a runs root from before AM is rebuilt once and the guide says so; `manifest.json` lists each output file's SHA-256, written when the tool ends, and each upstream's output hashes as the tool read them; one `rumi-jobs` check, called where a tool opens an upstream, refuses one whose outputs no longer hash as the downstream recorded, with a kind named in spec E8-01 (amended by CR; [#740]'s and [#867]'s kind sources settled in the same table) and one `rumi-jobs` test; the guide's step 3 is a hit (the step-1 run reused, nothing meshed again), its "same id, anywhere" kept (the id carries no build), and it says how to recompute (delete `<runs>/<id>`); every test that takes a runs root starts from an empty directory (`rumi-cli`'s `session.rs` included); two `mesher: inhouse` runs of `bar.step` and of `triplet.step`, and two Gmsh runs of the bar, compared byte for byte (`mesh.vtk`, `tags.json`) once, recorded in Facts, not asserted, a difference filed as an issue (AI's when its cause is in `rumi-mesh-surf` or `rumi-step`); every `rumi-jobs`, `rumi-mcp`, `rumi-thermal`, `rumi-structural` and `rumi-cli` test green unchanged (one that changes needs ADR-0011 and the label); spec E2-04 approved on its issue (ADR-0012) or ADR-0010 amended, its planner's call; `docs/agent-guide.md` and `README.md`'s `rumi-jobs` line read as built | done 2026-12-04 |
+| AN | [#2913] | rumi v1 | AM | In-house failures have a kind ([#2816]'s second defect, spec E8-01): `rumi-mcp`'s `Inhouse` arm maps every `Failed` of the in-house path to `invalid_mesh`, the error text in `detail`; E8-01's row names the sources by CR; the guide's fix: a smaller `size_mm`, or `mesher: gmsh` | A unit test in `tools.rs`'s test module builds `Error::Failed { what: "mesh-tet", .. }` and each other in-house tag and asserts `invalid_mesh`, never `internal`; spec E8-01's `invalid_mesh` row names them; `docs/agent-guide.md`'s fix for `invalid_mesh` on `mesher: inhouse` says a smaller `size_mm` or `mesher: gmsh`, read by a `rumi-cli` contract test | done 2026-12-04 |
+| AO | [#2921] | rumi v1 | AN | `rumi-jobs` hardening (AM's leftovers, the user's 2026-12-05): `publish` leaves no `<id>.old-` after a failed second rename; `build.rs` watches `refs/heads`; [#2903]'s hash passes measured on the Cooke, fixed only over 1% of the call. [#2844], [#2845], [#2903] | After a failed second rename `publish` leaves no `<id>.old-`, whether or not another job published, held by one `rumi-jobs` test whose private seam plants a complete run at the target ([#2844]), and spec E2-04's step 5 amended by CR; `build.rs`'s output names the `refs/heads` directory, one more assertion in `build_script.rs` ([#2845]); one item times `structural_static`'s hash passes against a release call on the Cooke: under 1% of the call, [#2903] closes with the figure in an issue comment and no code; over it, `run_static_with` and `run_static_on_mesh` share one `open_thermal` (Gmsh path: three hash passes to two); no existing test changes | done 2026-12-06 |
+| AI | [#2664] | rumi v2: in-house kernel and mesher | AG | Seam-free faces (ADR-0042 question 3): `rumi-step` reads a full-turn face with no seam edge, `rumi-mesh-surf` cuts it (AF's cut), `mass` integrates the cut; `boss.step` meshes ([#2064]); the seam rules out of `topology.rs`; seam edge-count tests change under the label. [#2080], [#2081] | Each full-turn face of `sphere.step`, `boss.step`, the Cooke and the committed tier reads with no seam edge and meshes watertight (`rumi-validate`), its area within the mesher's chord bound of today's, `boss.step` held by a `rumi-mesh-surf` test ([#2064]); on each file rumi's face count equals OCCT's and its edge count plus one per closed direction of each full-turn face equals OCCT's (AF's count rule; Cooke solid 3's known +1 excepted); each solid's `mass` residual at most its figure as ADR-0047 names it, floored at `MASS_OCCT_REL` (PR [#2298]'s note; Cooke solid 3's at most AF's 3.562e-4); a hole across the cut ([#1733]'s case) is meshed or refused with a typed error on a scripted fixture, and `mass` returns its typed `Failed` on a builder-made face with one or three turning loops (a unit test: no valid solid carries one, review 2026-11-17 finding 7); `query`'s `closest_point` and box tested on a seam-free face; the seam rules of rows Y to AA and the fitted `closed_seam_trims` branch spec E3-06 kept for this row (CR [#2574]) gone from `topology.rs`; ADR-0042 accepted, and the edge-count assertions that carry the seam (`crates/rumi-step/tests/fixtures.rs`, `coverage.rs`, `corpus.rs`'s scorer, `topology.rs`'s inline tests) changed under it with the user's `tests-changed-approved` label (ADR-0011; finding 8); the scoreboard re-run at the row's end stands in Facts at 32 of 32; except a sphere zone (a band between two parallels), which keeps its file seam (the user on [#2945]; backlog [#2947]) | done 2026-12-06 |
+| AP | [#2980] | rumi v1.1 |  | Hex8 and Wedge6 elements (R9; E5-07): `rumi-mesh` cells and quad boundary faces beside the tets (an ADR; phos-core's use of `VolumeMesh` checked first), `rumi-fem` shape functions, quadrature and both element matrices, `rumi-ccx` `C3D8`/`C3D6`. Scripted bricks only, no mesher. | Patch tests exact and R2's MMS orders on a scripted brick and a wedge column, thermal and elastic; a slender cantilever's tip deflection against Euler–Bernoulli at a stated element count through the thickness (locking measured; the ADR decides incompatible modes if it fails) and against CalculiX `C3D8` on the same mesh; no tet test changes; the ADR accepted | done 2026-12-08 |
+| AQ | [#3050] | rumi v1.1 |  | Spec E5-06 (R8), spec only: implicit Euler at a fixed dt, the capacity matrix, output times stored as steady results (no restart), `structural_static` at a time, the time-series export (E7-09; Core, phos-core follow-up named). | `agent_docs/specs/E5-06-thermal-transient.md` approved by the user on its issue (ADR-0012), R8's acceptance tests named in it with their oracles; no code | done 2026-12-10 |
+| AS | #3128 | rumi v1.1 | AQ, AO, AP | Transient thermal (R8; E5-06): `rumi-fem` capacity matrix, `rumi-thermal` implicit Euler, the `thermal_transient` tool with output times in the run dir, a `rumi-ccx` transient step, the guide. Takes the spec's backlog #3069, #3070, #3071, #3072, #3073, #3075, #3076, #3077, #3118, and #2968. | Spec E5-06's solver tests pass: lumped cooling and the slab series within the spec's bounds, first order in dt, the long-time limit equal to `thermal_steady`, CalculiX on the bar; a second call reproduces the run id | done 2026-12-12 |
 
 ## Done outcomes
 
@@ -59,7 +62,7 @@
 | R4 | Harness: exact predicates pass adversarial suites; mesh checkers run in the local gate | `reference` arbitrary-precision evaluation, named `rug` at approval; `rug` is LGPL-3.0+, so OQ-11 asks the user for the reference (default `num-rational`); answered `num-rational` on [#1221] (V, 2026-10-28); `property` mesh checker invariants (Euler, conformity, orientation) | F (checkers, gate), R (toolchain pin), S (immutable-test gate), V (predicates, E2-06) |
 | R7 | A fresh agent completes a thermal-structural run from `docs/agent-guide.md` alone (E8 exit) | `user` the human watches a fresh-agent run | L |
 | R6 | In-house tet mesh of the sample assembly: min dihedral > 15°, every optical face tagged, all checkers pass (E4 exit); ADR-0005 verdict | `property` mesh checkers and quality thresholds; `reference` Gmsh on the same geometry | T (Surface mesher), U (B-rep healing), V (Delaunay core), W (Boundary recovery), AB (Delaunay refinement), Frozen-boundary-spike (Frozen-boundary spike), Surface-source (In-house surface source), AK (Volume mesher) |
-| R5 | In-house STEP → `rumi-brep` round trip matches OCCT on the fixtures and 90% of the corpus (E3 exit: 29 of the 32 models OCCT reads); since 2026-11-13 the rate counts every file `read` matches with no gap ceiling (the user's `count-healed` on AD's Verdict: ADR-0041's healed column folds into the read on row AE); ADR-0003 and ADR-0004 verdicts | `reference` OCCT through Gmsh's `occ` kernel (`rumi_mesh_gmsh::step_import`, ADR-0004) (face and edge count, bbox, area, volume); `fixture` Onshape tessellations (E3-11); N's NURBS evaluator oracle is proposed by its planner and approved by the user with the E1-05 spec (approved on #741: `reference` truck-geometry 0.5, `closed-form` the circle and cylinder); O's B-rep checker oracle likewise, with the E1-06 spec | N (NURBS core), O (B-rep core), P (STEP reader), Q (B-rep queries), U (B-rep healing), X (Corpus: E1-08, the 90%), Z (Reader coverage 2), AA (Reader coverage 3), AC (Reader coverage 4), AD (Import redesign spike), AE (Gaps measured), AF (Seam-free mesh spike), AG (Analytic surfaces 1), AH (Analytic surfaces 2), AI (Seam-free faces) |
+| R5 | In-house STEP → `rumi-brep` round trip matches OCCT on the fixtures and 90% of the corpus (E3 exit: 29 of the 32 models OCCT reads); since 2026-11-13 the rate counts every file `read` matches with no gap ceiling (the user's `count-healed` on AD's Verdict: ADR-0041's healed column folds into the read on row AE); ADR-0003 and ADR-0004 verdicts | `reference` OCCT through Gmsh's `occ` kernel (`rumi_mesh_gmsh::step_import`, ADR-0004) (face and edge count, bbox, area, volume); `fixture` Onshape tessellations (E3-11); N's NURBS evaluator oracle is proposed by its planner and approved by the user with the E1-05 spec (approved on [#741]: `reference` truck-geometry 0.5, `closed-form` the circle and cylinder); O's B-rep checker oracle likewise, with the E1-06 spec | N (NURBS core), O (B-rep core), P (STEP reader), Q (B-rep queries), U (B-rep healing), X (Corpus: E1-08, the 90%), Z (Reader coverage 2), AA (Reader coverage 3), AC (Reader coverage 4), AD (Import redesign spike), AE (Gaps measured), AF (Seam-free mesh spike), AG (Analytic surfaces 1), AH (Analytic surfaces 2), AI (Seam-free faces) |
 
 ## Done kill criteria
 
@@ -82,10 +85,37 @@
 | AN | After one CR, the mapping needs a change in `rumi-mesh-surf` or `rumi-mesh-tet` (AI's files), or a new E8-01 kind, or the row passes four times its planned items | wait for AI's merge, add the kind (the user's: a Core spec), or continue? |
 | AO | The row passes four times its planned items, or a fix needs a new public item in `rumi-jobs` or `rumi-structural` (Core) | drop that issue from the row, or continue? |
 | AI / R5 | After one CR on the cut, a full-turn face meshed with no seam edge fails `rumi-validate`'s watertightness or `mass` fails a face (one or three turning loops, two turning the same way: AF's untested cases), or a file's counts break AF's count rule beyond Cooke solid 3's known +1, or the row passes four times its planned items | keep the seam edge (AF's option: parts 1 and 2 with seams), keep the cut for the mesher only, or continue? |
+| AP / R9 | After one CR, Hex8 or Wedge6 fails a patch test or R2's MMS order, or the cells need a breaking change to a `rumi-mesh` signature phos-core reads | a separate hex mesh type, drop hex (R9 cut), or continue? |
 
 ## Change log
 
-- 2026-12-06 (`/orchestrate`, headless): AO done: plan #2921 (PR #2925) at plan end; #2844 and #2845 fixed, #2903 measured at 0.59% on the Gmsh path (under 1%, no code), the in-house whole-Cooke mesh is backlog #2964.
+- 2026-12-10 (headless, plan #3050): row AQ done; spec E5-06 (`agent_docs/specs/E5-06-thermal-transient.md`) approved by the user on #3055, R8's tests named in it; rows AS and AT can be planned from it.
+- 2026-12-10 (the user, to the director, PR #3115): R9's band is the larger of twice the hex run's change under one halving and the all-tet run's own change under its last halving, R17's rule of 2026-12-08. Row AW's back-cap mean u_z missed twice the hex change by 1.65x (off 1.17e-6, band 0.71e-6) while the hex converged about 5x faster than the Tet4-temperature reference (changes 3.6e-7 and 2.0e-6); with the reference's change as the floor it is 0.59x and all four scalars pass. The user chose "Your R17 rule (Recommended)" over twice the larger change, a third reference size, or the diagonal-split face mean.
+- 2026-12-09 (the user, to the director, PR [#3115]): R9's reference reads "the all-tet value: Tet10 for displacement, Tet4 for temperature", in place of "the all-Tet10 value", in R9, AX and the R9 kill row. ADR-0024 solves conduction on a Tet10 mesh as Tet4 on the corners (quadratic conduction would need Tri6 convection), so rumi cannot produce an all-Tet10 temperature; row AW found it. The user chose "Reword R9 (Recommended)" over adding quadratic conduction. R9's band is unchanged.
+- 2026-12-09 (the user's second interview, engines lane, PR [#3039]): `interface-layers` is done for v1.2 on conformal interfaces split into node-matched face pairs, AU's tie being v1.1 and not merged; when AU lands its tie is a second source of pairs and the row's "AU's tie tests unchanged" is checked then. R17 on the Cooke barrel alone (the user's choice): the barrel cut out of the Cooke STEP as text reads, and Gmsh meshes it, but the in-house mesher's refinement fails its Delaunay check on it at 1.5 mm (`rumi-mesh-tet` `refine.rs`, a debug-build panic, 2026-12-09), so R17 still rests on the mirror and `triplet.step`; the fixture and the test wait for that defect's fix.
+- 2026-12-08 (`/orchestrate` headless on MacMini2): Hex8 and Wedge6 elements done (plan [#2980], PR [#3002]). `VolumeMesh` carries Hex8 and Wedge6 cells beside the tets (ADR-0058); conduction and thermo-elasticity are patch-exact with R2's MMS orders; rumi matches CalculiX `C3D8`/`C3D6`; full-integration Hex8 locks as predicted (tip 0.8906 of Euler–Bernoulli), and `Hex8::Incompatible` (opt-in, ADR-0059) reaches 1.0015. `Full` stays the default; Wedge6 locking is measured, not fixed.
+- 2026-12-07: review (roadmap-reviewer, claude-opus-5-5)
+  - 1: accepted in part: matching a STEP's faces leaves `own-meshers` for a row of its own, `step-faces`; R17 stays one outcome and keeps its OCCT oracle
+  - 2: rejected: a source, a validity range and an uncertainty on each value is the user's interview answer, and Phos's R43 reads the uncertainty; R14 gains a `property` that every record names them
+  - 3: accepted in part: gravity's direction is free today, so the row adds only a density per region; the source given as a field stays (Phos's absorbed power) and gains a closed form, the slab with a decaying source
+  - 4: accepted in part: nothing cut; `export-fields` cites R15 for the peak stress it writes
+  - 5: accepted in part: the base-shake spectrum is the user's scope (Phos's R42) and stays; R16 gains Miles' equation as its closed form
+  - 6: rejected: the size is the user's choice (2026-12-07: completeness before the cap)
+  - 7: rejected: an ADR is Core and needs a plan; `mirror-under-load` is the first v1.2 row, and a row for the ADR alone would be a plan of one item
+  - 8: accepted: `mirror-under-load`'s three points are small tagged pads on `Mount::Face`; one fixed node is singular in a solid
+  - 9: accepted: the 120-degree turn is gone; it was the draft's, not in the approved batch
+  - 10: accepted in part: `mirror-under-load` states its diameter-to-thickness ratio and support line; this roadmap's kill row reads the centre sag and Phos's reads the defocus and spherical terms; the 2% is the user's
+  - 11: accepted: R13's disc needs a load on a face, so it is `loads-by-face`'s, after `export-fields`
+  - 12: accepted: the row leaves this roadmap; the criterion is the user's, read on Phos's dogfood barrel (Phos's `stop / R40`)
+  - 13: accepted: the row leaves this roadmap; the 15-minute load case is run in Phos (its `stop / R15`)
+  - 14: accepted in part: the director decides the export's form (the user, 2026-12-07); a break still takes its change request, and an export test it changes stays the user's
+  - 15: accepted: `materials-2`, `modal` and `interface-layers` name every row that edits their crates, and the four rows that share crates run one at a time
+  - 16: rejected: the user's choice is SSH from one Mac on the Tailscale net, not self-hosted runners; `git bisect` is named
+  - 17: accepted: Phos passes the parameters and rumi's kernel builds the tagged B-rep; `mirror-under-load`'s ADR states what Phos passes and gets back
+  - 18: accepted: a plan pushed under the exception says in its PR body that its pushes are not gated in full
+- 2026-12-07 (`/roadmap`, interactive, update, from Phos's session): v1.2, STOP for Phos, added as R12 to R17, rows `mirror-under-load` (first) and `export-fields`, `loads-by-face`, `interface-layers`, `materials-2`, `kinematic`, `modal`, `own-meshers`, `step-faces`. All nine are pinned to Isaacs-MacBook-Pro and worked there in sessions the user drives (the user at approval: "everything here"; the minis run the milestone gates), so each keeps its short name. The user's answers: Phos runs the chain and calls rumi (`mirror-under-load`'s ADR supersedes ADR-0014 in part); the field export's form is the director's; OQ-9's kill criterion restated to breaking changes; Phos ships rumi's own meshers only (no GPL program in its installer); every oracle and kill criterion approved in one batch. Not chosen: radiation between surfaces, cryogenic data, imported FEA results. On Isaacs-MacBook-Pro only, a session the user drives pushes these rows without the full gate inside a milestone and runs it at the milestone's end (Plans, Order). The file is over the size cap by the user's choice: completeness first. The interview and what the code holds today: Row notes `### STOP for Phos`.
+- 2026-12-06 (`/orchestrate` headless on MacMini1): Seam-free faces done (plan [#2664], PR [#2692]). A full-turn cylinder, cone, torus, a whole sphere and a cap read with no seam edge, the mesher cuts them, and `boss.step` meshes ([#2064]). Row Y to AA's seam rules and E3-06's gone list have left `topology.rs`. ADR-0042 is accepted as built, and the scoreboard stands at 32 of 32. Exception: a sphere zone keeps its file seam (the user on [#2945], backlog [#2947]), named in row AI's exit on the user's note on [#2969]. Two milestones: M1 took 3 review rounds, M2 took 4 (the last on the catch-up merge), with 14 M2 CRs accepted. The course check triggered mid-M2 and the user answered `continue`. Kill row AI / R5 not met.
+- 2026-12-06 (`/orchestrate`, headless): AO done: plan [#2921] (PR [#2925]) at plan end; [#2844] and [#2845] fixed, [#2903] measured at 0.59% on the Gmsh path (under 1%, no code), the in-house whole-Cooke mesh is backlog [#2964].
 - 2026-12-05: review (roadmap-reviewer, claude-opus-5-5); long form under `### v1.1 interview` in history
   - 1: accepted (user): no restart
   - 2: rejected (user): AT stays
@@ -103,20 +133,20 @@
   - 14: accepted: moot, BA out
   - 15: accepted: Gmsh Tet10 barrel
 - 2026-12-05 (`/roadmap`, interactive, update): v1.1 added as R8–R11, rows AP to AZ (transient thermal, hex lenses in a tet barrel, MPCs and bolt pretension, the mesher corpus), from `README.md`'s scope table and the Backlog; AP, AQ and AR `next`, beside AI and AO. The user's answers and the review's cuts: `### v1.1 interview`, Row notes in `roadmap-history.md`.
-- 2026-12-05 (`/roadmap next`, interactive): AO = `rumi-jobs` hardening next, beside AI (plan #2664 on MacMini1), on the user's "add the row". MacMini2's headless pick at 8054ad3a (2026-12-04 20:25) drafted a row from AM's leftovers with `hit` on `thermal_steady` and `structural_static`; its review cut it to #2844 alone and it picked none; the user asked for the row after reading that. Out: `hit` on the solver results (specs E2-04:127 and E8-01:90-91 put it out of scope; a CR on both first) and #2904 (review finding 1: the helper fits three of the five miss arms). In: #2844, #2845 (watch `refs/heads`, finding 5) and #2903 measured before any fix (finding 2). Files: `rumi-jobs`, `rumi-structural`, spec E2-04; AI's diff touches none, no Core path in common. Runner-up: none (#2816 waits for AI's merge). 148 issues deferred: #2844, #2845 and #2903 leave the table, #2816 joins it, #867 (closed by PR #2815) leaves it.
+- 2026-12-05 (`/roadmap next`, interactive): AO = `rumi-jobs` hardening next, beside AI (plan [#2664] on MacMini1), on the user's "add the row". MacMini2's headless pick at 8054ad3a (2026-12-04 20:25) drafted a row from AM's leftovers with `hit` on `thermal_steady` and `structural_static`; its review cut it to [#2844] alone and it picked none; the user asked for the row after reading that. Out: `hit` on the solver results (specs E2-04:127 and E8-01:90-91 put it out of scope; a CR on both first) and [#2904] (review finding 1: the helper fits three of the five miss arms). In: [#2844], [#2845] (watch `refs/heads`, finding 5) and [#2903] measured before any fix (finding 2). Files: `rumi-jobs`, `rumi-structural`, spec E2-04; AI's diff touches none, no Core path in common. Runner-up: none ([#2816] waits for AI's merge). 148 issues deferred: [#2844], [#2845] and [#2903] leave the table, [#2816] joins it, [#867] (closed by PR [#2815]) leaves it.
 - 2026-12-05: review (roadmap-reviewer, claude-fable-5-1)
-  - 1: accepted: #2904 back to Deferred under its old condition; no Core API in the row
-  - 2: accepted: #2903 measured first, fixed only over 1% of a release call on the Cooke, else closed with the figure
+  - 1: accepted: [#2904] back to Deferred under its old condition; no Core API in the row
+  - 2: accepted: [#2903] measured first, fixed only over 1% of a release call on the Cooke, else closed with the figure
   - 3: accepted: the exit asks for no `<id>.old-` left whether or not another job published, one test with a planted complete run
   - 4: accepted: the fix clause worded as the issue's (one shared `open_thermal`, Gmsh path three hash passes to two)
   - 5: accepted: `build.rs` watches the `refs/heads` directory, held by one assertion in `build_script.rs`
   - 6: accepted: the kill row keeps the item count and a new public item
   - 7: accepted: spec E2-04's step 5 amended by CR in the exit
-- 2026-12-04 (`/roadmap next`, headless on MacMini2): AN = In-house failures have a kind next, beside AI (plan #2664 on MacMini1). From #2816, the one verified bug among the 11 open issues no row cites (spike #2799's run log on e77cacfc: `rumi mesh` with `mesher: inhouse` on `triplet.step` at `size_mm` 5 fails `internal: mesh-tet: 4 interior faces are not locally Delaunay`; checked on main ae4d418f: `Error::NotDelaunay` at `crates/rumi-mesh-tet/src/lib.rs:119`, mapped by `crates/rumi-mcp/src/tools.rs:374`'s `_ => "internal"`, which also swallows `mesh-surf face` and `mesh-inhouse overlay`). The review cut the row's meshing half (findings 1, 5, 7): no outcome asks for the triplet at 5 mm (R6 met at 1 mm), and AI rewrites the triplet's full-turn faces, so the four faces are re-measured on AI's surface after plan #2664 merges, then a spike on why they remain (stuck against a frozen wall, or the flips of spec E4-08 step 1 stall) before any fix row; #2816 stays open for it. What is left touches `rumi-mcp`'s `tools.rs`, spec E8-01 and the guide: no file of AI's, no Core path in common. Runner-up: a `rumi-jobs` hardening row from AM's leftovers (#2844 a `.old-` directory left when `publish`'s second rename fails, #2845 a stale `build` with reflogs off, #2903, #2904): hardening, none fails open (#2845's reuse stays correct). 151 issues deferred, 10 new (the Deferred table in `roadmap-history.md`). Since the last pick: AM done (bullet below); PR #2815's "For the roadmap": `hit` is reported by `mesh` and `inspect` only (`thermal_steady` and `structural_static` reuse silently: a later row), a test that damages a finished run meets `stale_run` first (a row adding output hashes elsewhere budgets for it), an uncommitted build hits runs of the same source (#2795). AI's review backlog (#2831, #2864, #2865, #2866, #2893) is its orchestrator's while plan #2664 is open.
+- 2026-12-04 (`/roadmap next`, headless on MacMini2): AN = In-house failures have a kind next, beside AI (plan [#2664] on MacMini1). From [#2816], the one verified bug among the 11 open issues no row cites (spike [#2799]'s run log on e77cacfc: `rumi mesh` with `mesher: inhouse` on `triplet.step` at `size_mm` 5 fails `internal: mesh-tet: 4 interior faces are not locally Delaunay`; checked on main ae4d418f: `Error::NotDelaunay` at `crates/rumi-mesh-tet/src/lib.rs:119`, mapped by `crates/rumi-mcp/src/tools.rs:374`'s `_ => "internal"`, which also swallows `mesh-surf face` and `mesh-inhouse overlay`). The review cut the row's meshing half (findings 1, 5, 7): no outcome asks for the triplet at 5 mm (R6 met at 1 mm), and AI rewrites the triplet's full-turn faces, so the four faces are re-measured on AI's surface after plan [#2664] merges, then a spike on why they remain (stuck against a frozen wall, or the flips of spec E4-08 step 1 stall) before any fix row; [#2816] stays open for it. What is left touches `rumi-mcp`'s `tools.rs`, spec E8-01 and the guide: no file of AI's, no Core path in common. Runner-up: a `rumi-jobs` hardening row from AM's leftovers ([#2844] a `.old-` directory left when `publish`'s second rename fails, [#2845] a stale `build` with reflogs off, [#2903], [#2904]): hardening, none fails open ([#2845]'s reuse stays correct). 151 issues deferred, 10 new (the Deferred table in `roadmap-history.md`). Since the last pick: AM done (bullet below); PR [#2815]'s "For the roadmap": `hit` is reported by `mesh` and `inspect` only (`thermal_steady` and `structural_static` reuse silently: a later row), a test that damages a finished run meets `stale_run` first (a row adding output hashes elsewhere budgets for it), an uncommitted build hits runs of the same source ([#2795]). AI's review backlog ([#2831], [#2864], [#2865], [#2866], [#2893]) is its orchestrator's while plan [#2664] is open.
 - 2026-12-04: review (roadmap-reviewer, claude-opus-5-5)
-  - 1: accepted: the meshing half of #2816 leaves the row; re-measured on AI's surface after plan #2664 merges
+  - 1: accepted: the meshing half of [#2816] leaves the row; re-measured on AI's surface after plan [#2664] merges
   - 2: accepted: the dihedral clause is gone with 1
-  - 3: accepted: #1830 stays in Deferred (its cited lines are older code: `refine.rs:800-808` counts on the store after a flip)
+  - 3: accepted: [#1830] stays in Deferred (its cited lines are older code: `refine.rs:800-808` counts on the store after a flip)
   - 4: accepted: the prose points at the row notes for the files
   - 5: accepted: AN's input was AI's output; the kind fix alone runs beside AI
   - 6: accepted: moot by 1; `detail` keeps the error text, the guide's fix says a smaller `size_mm` or `mesher: gmsh`
@@ -124,9 +154,9 @@
   - 8: accepted: a unit test in `tools.rs`'s test module, no fixture
   - 9: accepted: `invalid_mesh`, its E8-01 row amended by CR; no new kind
   - 10: accepted: one arm for every in-house `Failed` tag, `rumi-mesh-surf` untouched
-- 2026-12-04 (`/orchestrate` headless on MacMini2): Reproducible runs done (plan #2794, PR #2815). A repeated `mesh`, `inspect` or `thermal_steady` of the same build reuses its run untouched; a downstream records each upstream's output hashes, and one `rumi-jobs` check refuses a rewritten upstream as `stale_run` (thermal, structural, `inspect`). Both meshers measured deterministic. M2 took four review rounds; four existing tests that edit a finished run needed their manifests rehashed (CRs #2873, #2879, #2885, #2905, user-approved).
-- 2026-12-04 (`/orchestrate` headless on MacMini2): In-house failures have a kind done (plan #2913, PR #2918). An in-house mesher `Failed` with no row (`mesh-tet`, `mesh-surf …`, `mesh-inhouse overlay`, `inhouse`, `boundary`, any new tag) reaches the agent as `invalid_mesh`, not `internal`; spec E8-01's row and the guide's fix name it (smaller `size_mm`, then `mesher: gmsh`). The triplet at 5 mm now prints `invalid_mesh`; #2816 stays open for the mesh itself. One review CR (#2919, a needless helper), two rounds; kill row AN not met.
-- 2026-12-03 (`/roadmap next`, headless on MacMini2): AM = Reproducible runs next, beside AI (plan #2664 on MacMini1); the one unplanned row independent of AI, judged from plan #2664's Files (`rumi-step`, `rumi-brep`, `rumi-mesh-surf`, `rumi-validate`'s B-rep checks, specs E1-06, E3-05, E3-06, E3-10 and E4-05, `CONVENTIONS.md`, ADR-0042) against AM's (`rumi-jobs`, `rumi-mcp`'s `tools.rs`, the run writers of `rumi-mesh-inhouse` and `rumi-mesh-gmsh`, `rumi-thermal`, `rumi-structural`, `rumi-cli`'s tests, spec E8-01, ADR-0010, `docs/agent-guide.md`, `README.md`): no file and no Core path in common. Triggered by PR #2730's "For the roadmap" (AL): a `mesh` call between `thermal_steady` and `structural_static` can rewrite the mesh under a thermal run, unrefused. Verified on main 1362c348: `Run::create` (`crates/rumi-jobs/src/lib.rs:90`) overwrites an existing run ("cache hits are E2-04"); `docs/agent-guide.md` step 3 has `thermal_steady` mesh again under the same id, so every guided pipeline rewrites the run `inspect` judged; ADR-0010's "Cache hits skip recomputation" is built nowhere; the in-house mesh's determinism is untested (`refine.rs` and `improve.rs` hold `HashSet` and `HashMap` state). A hardening that fails open when it fires (a wrong field, no refusal), and the Goal's "every result reproducible": first by the Weighing order among what is left. Since the last pick: AL and `Boundary-recovery-2` done (bullets below); #2696 closed (its two spec lines amended by #2750 in PR #2754); #2739 (AL's rejected CR), #2765 (ADR-0018's `faces` row, the user's ADR) and #2766 (tilted input under MSW: spec E4-07 puts it out of scope and the user shipped, so no row) into Deferred, #740 and #867 out of it (AM's spec E8-01 table), #2662's and #1723's conditions reworded. Runner-up: E4-10 (Tet10 promotion in-house: `order: quadratic` is refused for `mesher: inhouse`; no outcome asks for it, and R2's bending stands on the Gmsh path), then PR #2730's Gmsh-reader move out of the solvers (a refactor with no behaviour: a nit until an item touches those files; AM's planner may take it). Deferred: 141.
+- 2026-12-04 (`/orchestrate` headless on MacMini2): Reproducible runs done (plan [#2794], PR [#2815]). A repeated `mesh`, `inspect` or `thermal_steady` of the same build reuses its run untouched; a downstream records each upstream's output hashes, and one `rumi-jobs` check refuses a rewritten upstream as `stale_run` (thermal, structural, `inspect`). Both meshers measured deterministic. M2 took four review rounds; four existing tests that edit a finished run needed their manifests rehashed (CRs [#2873], [#2879], [#2885], [#2905], user-approved).
+- 2026-12-04 (`/orchestrate` headless on MacMini2): In-house failures have a kind done (plan [#2913], PR [#2918]). An in-house mesher `Failed` with no row (`mesh-tet`, `mesh-surf …`, `mesh-inhouse overlay`, `inhouse`, `boundary`, any new tag) reaches the agent as `invalid_mesh`, not `internal`; spec E8-01's row and the guide's fix name it (smaller `size_mm`, then `mesher: gmsh`). The triplet at 5 mm now prints `invalid_mesh`; [#2816] stays open for the mesh itself. One review CR ([#2919], a needless helper), two rounds; kill row AN not met.
+- 2026-12-03 (`/roadmap next`, headless on MacMini2): AM = Reproducible runs next, beside AI (plan [#2664] on MacMini1); the one unplanned row independent of AI, judged from plan [#2664]'s Files (`rumi-step`, `rumi-brep`, `rumi-mesh-surf`, `rumi-validate`'s B-rep checks, specs E1-06, E3-05, E3-06, E3-10 and E4-05, `CONVENTIONS.md`, ADR-0042) against AM's (`rumi-jobs`, `rumi-mcp`'s `tools.rs`, the run writers of `rumi-mesh-inhouse` and `rumi-mesh-gmsh`, `rumi-thermal`, `rumi-structural`, `rumi-cli`'s tests, spec E8-01, ADR-0010, `docs/agent-guide.md`, `README.md`): no file and no Core path in common. Triggered by PR [#2730]'s "For the roadmap" (AL): a `mesh` call between `thermal_steady` and `structural_static` can rewrite the mesh under a thermal run, unrefused. Verified on main 1362c348: `Run::create` (`crates/rumi-jobs/src/lib.rs:90`) overwrites an existing run ("cache hits are E2-04"); `docs/agent-guide.md` step 3 has `thermal_steady` mesh again under the same id, so every guided pipeline rewrites the run `inspect` judged; ADR-0010's "Cache hits skip recomputation" is built nowhere; the in-house mesh's determinism is untested (`refine.rs` and `improve.rs` hold `HashSet` and `HashMap` state). A hardening that fails open when it fires (a wrong field, no refusal), and the Goal's "every result reproducible": first by the Weighing order among what is left. Since the last pick: AL and `Boundary-recovery-2` done (bullets below); [#2696] closed (its two spec lines amended by [#2750] in PR [#2754]); [#2739] (AL's rejected CR), [#2765] (ADR-0018's `faces` row, the user's ADR) and [#2766] (tilted input under MSW: spec E4-07 puts it out of scope and the user shipped, so no row) into Deferred, [#740] and [#867] out of it (AM's spec E8-01 table), [#2662]'s and [#1723]'s conditions reworded. Runner-up: E4-10 (Tet10 promotion in-house: `order: quadratic` is refused for `mesher: inhouse`; no outcome asks for it, and R2's bending stands on the Gmsh path), then PR [#2730]'s Gmsh-reader move out of the solvers (a refactor with no behaviour: a nit until an item touches those files; AM's planner may take it). Deferred: 141.
 - 2026-12-03: review (roadmap-reviewer, claude-opus-5-5)
   - 1: accepted: a hit needs the existing manifest's `git_commit` to equal this build's (baked at compile time; a dirty tree never a hit); the kill clause the rule would trip is gone
   - 2: accepted: every test that takes a runs root starts from an empty directory
@@ -137,7 +167,7 @@
   - 7: accepted: "and release" dropped with the test
   - 8: accepted: the clause is gone with 4
   - 9: accepted: the guide says delete `<runs>/<id>` to recompute and that a runs root from before AM is rebuilt once
-- 2026-12-03 (`/orchestrate` interactive on Isaacs-MacBook-Pro): Boundary-recovery-2 done (plan #2746, PR #2754). Cooke solid 4 recovers: its three frozen surfaces (3 of 3) and all 11 chord settings (main 8), `cooke_solid_4_recovers_under_the_policy` unignored with no assertion changed. A patch is computed once and carried across splits with its seed's plane, its own vertices on that plane in the cavity step, and `represent` winds from the outline (ADR-0056 accepted at the M1 demo; spec E4-07 amended, #2647 settled in it). Rotated copies of the STEP recover 41 of 66 against main's 42 (spike #2748, the user shipped it; backlog #2766). 11 items against 7 planned (two spec CRs, the seed-plane CR #2771, one review fix), under the kill clause's four times.
+- 2026-12-03 (`/orchestrate` interactive on Isaacs-MacBook-Pro): Boundary-recovery-2 done (plan [#2746], PR [#2754]). Cooke solid 4 recovers: its three frozen surfaces (3 of 3) and all 11 chord settings (main 8), `cooke_solid_4_recovers_under_the_policy` unignored with no assertion changed. A patch is computed once and carried across splits with its seed's plane, its own vertices on that plane in the cavity step, and `represent` winds from the outline (ADR-0056 accepted at the M1 demo; spec E4-07 amended, [#2647] settled in it). Rotated copies of the STEP recover 41 of 66 against main's 42 (spike [#2748], the user shipped it; backlog [#2766]). 11 items against 7 planned (two spec CRs, the seed-plane CR [#2771], one review fix), under the kill clause's four times.
 - 2026-12-02 (`/orchestrate headless` on MacMini2): AL done (plan [#2718], PR [#2730]). `inspect` and `structural_static` read a `mesher: inhouse` run as they read a Gmsh one: the in-house run writes `tags.json` beside `mesh.vtk` (`rumi_mesh::vtk::read_vtk`, `rumi_mesh_inhouse::{read_run, open_mesh}`), `rumi_structural::run_static_on_mesh` sits beside `run_static_with`, and `bar_session_inhouse` gives R1's free expansion with Gmsh off `PATH`; `README.md`'s swappable-backends rule reads met. ADR-0055 accepted (one test removed, `tests-changed-approved` on [#2730]). 23 items against 12 planned, under the kill row's 48. Left as plain issues: [#2765] (ADR-0018's `faces` row names only `gmsh:` tags, the user's).
 - 2026-12-01 (`/roadmap next`, headless on MacMini2): AL = In-house path end to end next, beside AI (plan [#2664] on MacMini1, blocked on [#2695]) and `Boundary-recovery-2` (pinned to Isaacs-MacBook-Pro: its queue, never picked). From PR [#2492]'s "For the roadmap": `structural_static` and `inspect` read Gmsh runs only, so a structural run on an in-house mesh needs a row of its own; AL is that row, R1's walking skeleton on `mesher: inhouse` with R1's closed form (free expansion on the bar, history's Done outcomes) as its oracle, no new oracle and no new outcome. Independence judged from plan [#2664]'s Files (`rumi-step`, `rumi-brep`, `rumi-mesh-surf`, `rumi-validate`'s B-rep checks, specs E1-06, E3-05, E3-06 and E4-05, `CONVENTIONS.md`, ADR-0042) and `Boundary-recovery-2`'s text (`rumi-mesh-tet`, spec E4-07, ADR-0040) against AL's (`rumi-mcp`, `rumi-mesh-inhouse`'s run writer and reader, `rumi-structural`'s `run_static_on_mesh`, `rumi-cli`'s `bar_session`, spec E8-01, `README.md`, `docs/agent-guide.md`): no file and no Core path in common. Since the last pick (2026-12-01, AI): AK done (bullet below), R6 to Done outcomes (every row its Plan cell names is done); AK's related issues ([#1294], [#1723], [#1829], [#1830], [#1878], [#1900], [#1901], [#1912], [#2222], [#2233], [#2234], [#2241], [#2242], [#2249], [#2462]), its rejected CR [#2662] and its backlog [#2696] back in Deferred with their old dates; plan [#2664]'s absorbed and superseded issues ([#2064], [#2080], [#2081], [#1733], [#1648], [#1745], [#2503], [#2421], [#2469], [#2082], [#2391], [#2611]) out of it, as is [#646] (AL's); E4-04's "behind `Mesher`; temporary" rewritten ([#2696]'s roadmap half: ADR-0005 accepted, Gmsh the default and fallback). Runner-up: E4-10 (Tet10 promotion in-house: `order: quadratic` returns `NotImplemented`; no outcome asks for it, and a Tet4 solve already reproduces R1's linear field exactly). Deferred: 140.
 - 2026-12-01: review (roadmap-reviewer, claude-opus-5-5)
@@ -324,12 +354,36 @@ rewrites it on every pick. A CR on an open plan is that plan's (its orchestrator
 
 | Issue | Waits for | Since |
 | -- | -- | -- |
-| [#2816] | row AI's merge (plan [#2664]): the four faces of `triplet.step` at `size_mm` 5 re-measured on AI's surface, then a spike on why they remain (stuck against a frozen wall, or spec E4-08 step 1's flips stall) before any fix row; re-read \[#1830\] with it. Its kind half is done (AN, PR [#2918]) | 2026-12-04 |
-| [#2831] | row AI's (plan [#2664] open; CR [#2832] took `rational.step` out of `seam_free_faces_mesh_watertight`): the insertion budget on its rational patch in `rumi-mesh-surf`'s `refine.rs`; its orchestrator's while open, then the next item editing `refine.rs` with behaviour | 2026-12-04 |
-| [#2864] | row AI's review M1 backlog (plan [#2664] open): `pair_rims`' turn probe can widen an edge that is not the failing joint; its orchestrator's while open, then the next item editing `pair_rims` with behaviour | 2026-12-04 |
+| [#3182] | hardening (plan [#3128]'s backlog, PR [#3143]): near `rumi-ccx`'s 1e7 transient step cap the `job.dat` time match can pick the previous table; its fix changes a Core tolerance reason and an assertion (ADR-0011), so the next item editing the transient ccx step with the label (row AU's `rumi-ccx` equations, or a later transient deck) | 2026-12-12 |
+| [#3193] | nit (Core, plan [#3128]'s backlog): spec E5-06's first-order row states a 1e-4 K print resolution that is `job.dat`'s, not the solver's; the next CR on spec E5-06 (row AT reads it first) | 2026-12-12 |
+| [#3192] | nit (plan [#3128]'s M1 backlog): `each_output_time_is_a_steady_form_result` in `rumi-thermal`'s transient tests rebuilds `nodal_t` per time; the next item editing that test (ADR-0011, with the label), with [#3165] | 2026-12-12 |
+| [#3165] | nit (plan [#3128]'s M1 backlog): `rumi-thermal`'s step-cap test needle is a substring of the step count; the next item editing that test (ADR-0011, with the label), with [#3192] | 2026-12-12 |
+| [#3177] | nit (plan [#3128]'s backlog): `rumi-ccx`'s `inp.rs` keeps three `finite` closures where one module-level function serves; the next item editing `inp.rs` with behaviour (row AU's equations or AV's `*PRE-TENSION SECTION`), with [#565] | 2026-12-12 |
+| [#3125] | nit (plan [#3052]'s review M2 round 4 backlog): ADR-0075 does not record its former number ADR-0060 (renumbered by [#3124] after [#3123]); plan [#3052]'s orchestrator's while open, then the next CR on ADR-0075 (row AU reads it first) | 2026-12-10 |
+| [#3034] | nit (Core, `agent_docs/oracles/calculix.md`): the C3D6 rule cites the 2.20 manual, not the pinned 2.23; AS (PR [#3143]) merged without amending the protocol, so the next CR on it (row AU's equations) | 2026-12-10 |
+| [#3027] | nit (plan [#2980]'s review M2 round 2 backlog, performance): `rumi-fem`'s `elastic.rs` keeps its element triplets once `k_ff` is built; the next item editing that assembly with behaviour (row AU's elimination) | 2026-12-10 |
+| [#3028] | nit (plan [#2980]'s review M2 round 2 backlog): `solve_unloaded` in `rumi-fem`'s elastic tests reuses aluminium's material; the next item editing those tests (additive, ADR-0011), row AU's | 2026-12-10 |
+| [#3012] | hardening (plan [#2980]'s review M1 backlog): `rumi-fem`'s `assemble.rs` conduction loop allocates twice per tet; AS (PR [#3143]) merged without it, so the next item editing that loop with a mesh that shows the cost (row AU's elimination) | 2026-12-10 |
+| [#3011] | hardening (plan [#2980]'s review M1 backlog): `rumi-mcp`'s `mesh` tool lists faces from `boundary` only, so quad tags are missing; unreachable until a hex mesh runs through `mesh` (row AX), whose planner takes it | 2026-12-10 |
+| [#3003] | a rejected CR of plan [#2980] (`write_vtk`'s wedge winding against `VTK_WEDGE`, ADR-0058), kept open so the question is not asked twice (workflow.md, Core, CRs, ADRs); closing it is the user's | 2026-12-10 |
+| [#3035] | a rejected CR of plan [#2980] (a worker's literal `/tmp` scratch path, refused by the headless hook: `$TMPDIR`, ADR-0027), kept open so the question is not asked twice (workflow.md, Core, CRs, ADRs); closing it is the user's | 2026-12-10 |
+| [#2694] | a rejected CR of plan [#2664] (O3 asked five NIST files to mesh that did not mesh on main), kept open so the question is not asked twice (workflow.md, Core, CRs, ADRs); closing it is the user's | 2026-12-10 |
+| [#2781] | a rejected CR of plan [#2664] (the gap error's `read_healed` advice does not help `nist_ctc_05`, a stale doc), kept open so the question is not asked twice (workflow.md, Core, CRs, ADRs); closing it is the user's | 2026-12-10 |
+| [#2787] | a rejected CR of plan [#2664] (no synthetic face reproduces a sample a round-off past its edge's tolerance, [#2779]), kept open so the question is not asked twice (workflow.md, Core, CRs, ADRs); closing it is the user's | 2026-12-10 |
+| [#2974] | nit: `drop_orphan_nodes`' `mids` needs no `mut` (`rumi-mesh-gmsh`); the next item editing it, with [#2972] | 2026-12-10 |
+| [#2972] | hardening: `rumi-mesh-gmsh`'s `drop_orphan_nodes` reports nothing and has no Tet10 test; the next item editing that reader with behaviour (row AX's barrel in Gmsh Tet10) | 2026-12-10 |
+| [#2971] | nit (Core): spec E2-04's incremental-build line omits `refs/heads`, `HEAD` and reftable, which AO's `build.rs` watches (plan [#2921]); the next CR on spec E2-04 | 2026-12-10 |
+| [#2967] | nit (plan [#2664]'s review M2 round 3 backlog): `closed_form` in `rumi-mesh-surf`'s `tests/seam_free.rs` drops a sphere rim on an exact float zero; the next item editing that test, with [#2866] and [#2939] | 2026-12-10 |
+| [#2964] | a hang found by spike [#2903] (row AO): `mesher: inhouse` never returns on the whole Cooke; row AZ's scoreboard (PR [#3115], the user's lane) times it and shrinks it, and R17's Cooke barrel case (`own-meshers`, the user's) fails refinement at 1.5 mm (Change log 2026-12-09): the fix row follows that repro | 2026-12-10 |
+| [#2947] | hardening: `rumi-step` reads a sphere zone (a sphere face between two rims) with its file seam, not seam-free as AI reads full-turn faces (merged 2026-12-06); the next item editing the seam-free read with behaviour, or `step-faces` | 2026-12-10 |
+| [#2939] | nit (plan [#2664]'s review M2 backlog): the test name `hemisphere_bounded_by_its_equator_alone_reads_its_seam_on_the_edge` describes the seam AI removed; the next item editing that test (a rename, ADR-0011), with [#2866] | 2026-12-10 |
+| [#2938] | nit (plan [#2664]'s review M2 backlog, Core): spec E4-05:174 still says more than one singular trim is `NotImplemented` while the chart counts distinct poles since [#2683]; the next CR on spec E4-05, with [#2893] | 2026-12-10 |
+| [#2816] | AI merged 2026-12-06 (plan [#2664]): the four faces of `triplet.step` at `size_mm` 5 re-measured on AI's surface, row AZ's (its exit shrinks the case to a repro if it still fails; the user's lane PR [#3115]), then a spike on why they remain (stuck against a frozen wall, or spec E4-08 step 1's flips stall) before any fix row; re-read [#1830] with it. Its kind half is done (AN, PR [#2918]) | 2026-12-04 |
+| [#2831] | AI merged 2026-12-06 without it (CR [#2832] took `rational.step` out of `seam_free_faces_mesh_watertight`): the insertion budget on its rational patch in `rumi-mesh-surf`'s `refine.rs`; the next item editing `refine.rs` with behaviour, or row AZ's scoreboard (PR [#3115]) if it counts the file | 2026-12-04 |
+| [#2864] | hardening (AI's review M1 backlog, plan [#2664], merged 2026-12-06 without it): `pair_rims`' turn probe can widen an edge that is not the failing joint; the next item editing `pair_rims` with behaviour | 2026-12-04 |
 | [#2865] | as \[#2864\]: the mesher's cut is not checked against the rims, hole seeds assume a near-vertical cut; the next item editing `rumi-mesh-surf`'s cut with behaviour | 2026-12-04 |
-| [#2866] | as \[#2864\]: `seam_free.rs`'s Cooke exception is keyed on the instance id alone; the next item editing that test (AI's planner while open) | 2026-12-04 |
-| [#2893] | nit (plan [#2664]'s review M1 round 2 backlog, Core): spec E4-05's cut omits the mesher's turning-loop Failed; the next CR on spec E4-05, AI's orchestrator's while open | 2026-12-04 |
+| [#2866] | as \[#2864\]: `seam_free.rs`'s Cooke exception is keyed on the instance id alone; the next item editing that test (AI merged 2026-12-06 without it), with [#2939] and [#2967] | 2026-12-04 |
+| [#2893] | nit (plan [#2664]'s review M1 round 2 backlog, Core): spec E4-05's cut omits the mesher's turning-loop Failed; the next CR on spec E4-05 (AI merged 2026-12-06 without it), with [#2938] | 2026-12-04 |
 | [#2904] | a new public `rumi-jobs` function (Core: phos-core may consume it): `Run::build` for the miss clean-up five writers repeat; it fits three of the five arms (`rumi-mesh-inhouse` and `inspect` map `finish`'s error themselves: review 2026-12-05 finding 1, row AO); the next plan listing `rumi-jobs`'s public API | 2026-12-04 |
 | [#2840] | hardening: the `test-dirs-fixed` lint misses test modules in their own file, benches and examples (`scripts/`, Core); the next plan listing `scripts/`, or batched with the other `scripts/` nits ([#2277]) | 2026-12-04 |
 | [#2766] | a row that meshes tilted flat faces (rotated input: spec E4-07 puts making a tilted flat face coplanar out of scope, no fixture is tilted, and the user shipped MSW on 2026-12-02, plan [#2746]), or the next item editing `recover.rs`'s patch membership across splits with behaviour; exact Steiner points (`BigRational`) are ruled out by spike [#2748] (27 of 66) | 2026-12-03 |
@@ -351,8 +405,8 @@ rewrites it on every pick. A CR on an open plan is that plan's (its orchestrator
 | [#1901] | as \[#1900\]: a clone of the triangulation per on-wall insertion; the next item editing `insert_on_walls` with a mesh that shows the cost | 2026-11-10 |
 | [#1723] | the next item editing `recover.rs`'s planarize with an exactly flat face it moves a node off (W's M2 review backlog; AK's `improve` did not edit it: plan [#2470] related); `Boundary-recovery-2` edited `recover` (PR [#2754], 2026-12-03) without it | 2026-11-06 |
 | [#1294] | the next plan listing `rumi-core::tolerance` with `crates/rumi-mesh-tet/src/lib.rs` (the 1e9 mm coordinate bound is a new Core constant; W, AB and AK merged without it: plan [#2470] related); a NaN ends in a panic, not a wrong mesh | 2026-10-29 |
-| [#2392] | nit (plan [#2278]'s review M1 backlog): `lifted_box` returns its `urange` unchanged; `a_cylinder_rim_is_lifted_not_fitted` asserts on it, so the next plan listing `topology.rs`'s tests with the user's `tests-changed-approved` label (ADR-0011), row AI's planner | 2026-12-01 |
-| [#2575] | nit (plan [#2278]'s review M3 backlog): `PoleRows` is a one-variant enum; spec E3-06:234 (Core) names `PoleRows::at` and three test constructor sites change: the next CR on spec E3-06 with the label, row AI's planner | 2026-12-01 |
+| [#2392] | nit (plan [#2278]'s review M1 backlog): `lifted_box` returns its `urange` unchanged; `a_cylinder_rim_is_lifted_not_fitted` asserts on it, so the next plan listing `topology.rs`'s tests with the user's `tests-changed-approved` label (ADR-0011); AI merged 2026-12-06 without it | 2026-12-01 |
+| [#2575] | nit (plan [#2278]'s review M3 backlog): `PoleRows` is a one-variant enum; spec E3-06:234 (Core) names `PoleRows::at` and three test constructor sites change: the next CR on spec E3-06 with the label; AI merged 2026-12-06 without it | 2026-12-01 |
 | [#2434] | a rejected CR of plan [#2278] (plan O2's `Surface::poles()` wording), kept open so the question is not asked twice (workflow.md, Core, CRs, ADRs); closing it is the user's | 2026-12-01 |
 | [#2452] | a rejected CR of plan [#2278] (`11-quirks.md:152` after [#1933]), kept open so the question is not asked twice (workflow.md, Core, CRs, ADRs); closing it is the user's | 2026-12-01 |
 | [#2453] | a rejected CR of plan [#2278] (three `BASE_RESIDUAL` figures exceeded by rounding noise; the user restated the bound on [#2493]), kept open so the question is not asked twice (workflow.md, Core, CRs, ADRs); closing it is the user's | 2026-12-01 |
@@ -373,8 +427,8 @@ rewrites it on every pick. A CR on an open plan is that plan's (its orchestrator
 | [#2465] | nit (plan [#2351]'s review M3 backlog; labelled `done`, but `refine.rs:2097` still reads "of both faces of its edge" on main): the oracle comment of `encroached_piece_splits_in_both_faces` predates ADR-0050; the next item editing that test | 2026-11-26 |
 | [#2468] | nit (plan [#2351]'s review M3 round 6 backlog): the refused-piece tests copy the `Flat` plane and the triangle builder; pairs with [#2464] | 2026-11-26 |
 | [#2277] | hardening (AJ's review backlog, P3): `scripts/tests/no-temp-dir-roots.test.sh` traps only EXIT, so an interrupted run leaves `target/tmp-guard-case.*` behind; the next plan listing `scripts/tests/` (Core; [#2276] made the same fix in `release-check.test.sh`), or batched with the other `scripts/` nits | 2026-11-19 |
-| [#1804] | a committed reproducer (plan [#2051] left it related, none committed: PR [#2062]), or the next item editing `rumi-brep`'s `build()` loop-closure check with behaviour; AH's integer closure test (merged 2026-11-30) replaced the fitted loop's distance check without it; row AI's planner re-reads it (the seam-free read reaches `build()`'s loop closure) | 2026-11-17 |
-| [#2092] | nit: the next item editing `topology.rs`'s closure limits with behaviour (AH's trim rewrite merged without it; row AI edits `topology.rs` next: its planner's) | 2026-11-17 |
+| [#1804] | a committed reproducer (plan [#2051] left it related, none committed: PR [#2062]), or the next item editing `rumi-brep`'s `build()` loop-closure check with behaviour; AH's integer closure test (merged 2026-11-30) replaced the fitted loop's distance check without it; AI (the seam-free read reaches `build()`'s loop closure) merged 2026-12-06 without it | 2026-11-17 |
+| [#2092] | nit: the next item editing `topology.rs`'s closure limits with behaviour (AH's trim rewrite and AI, 2026-12-06, merged without it) | 2026-11-17 |
 | [#1973] | AC's review backlog (plan [#1914] merged without it): the next item editing `closed_seam_trims` in `topology.rs` with behaviour: row AI removes the seam rules from `topology.rs`, its planner's (AF dropped the seam in a scratch copy only) | 2026-11-13 |
 | [#1975] | nit, as \[#1973\]: the next item editing `plan_band_split` in `topology.rs` with behaviour (AH removed the case rules and left `plan_band_split`; row AI's planner, who removes the seam rules beside it) | 2026-11-13 |
 | [#1974] | an inline epsilon in an existing `topology.rs` test (the Tolerances invariant): the next plan listing that test with the user's `tests-changed-approved` label (ADR-0011); nothing fails open | 2026-11-13 |
@@ -565,7 +619,7 @@ What the code held when the rows were written (rumi 47fbc276, 2026-12-05; read, 
 - `interface-layers`: parts bond through conformal meshes; there is no contact; AR and AU bring linear MPCs.
 - `materials-2`: `rumi-materials` holds one record (6061-T6); every solver takes isotropic constants per region by value; nothing depends on temperature.
 - `modal`: no mass matrix (AS brings the capacity matrix); the solver is faer's sparse Cholesky (ADR-0016); there is no eigen-solver.
-- `own-meshers`: `opt:` tags come from a hand-written `<stem>.faces.json` on the Gmsh path; `mesher: inhouse` is Tet4, names no `opt:` tag and refuses `order: quadratic`; the in-house whole-Cooke mesh is #2964.
+- `own-meshers`: `opt:` tags come from a hand-written `<stem>.faces.json` on the Gmsh path; `mesher: inhouse` is Tet4, names no `opt:` tag and refuses `order: quadratic`; the in-house whole-Cooke mesh is [#2964].
 
 ### X
 
@@ -677,17 +731,90 @@ Scope as first written after the review (309 characters, over the 300 cap, short
 
 ### AO
 
-`rumi-jobs` hardening (`/roadmap next` 2026-12-05, interactive, on the user's "add the row"; the weighing is the Change log's). AM's review leftovers from plan [#2794]: [#2844] (`Run::publish`, `crates/rumi-jobs/src/lib.rs`: the reachable case is another job publishing between the two renames, `publish` returning `Ok` and leaving `.old-`), [#2845] (`crates/rumi-jobs/build.rs`: watch the `refs/heads` directory, which exists after `git pack-refs` too; `crates/rumi-jobs/tests/build_script.rs`), [#2903] (`rumi-structural`'s `open_thermal`, measured first). Files: `crates/rumi-jobs/`, `crates/rumi-structural/src/lib.rs` (only if #2903 measures over 1%), spec E2-04 (step 5, by CR), the crates' READMEs; no file of AI's (plan [#2664]'s diff touches `rumi-step`, `rumi-brep`, `rumi-mesh-surf`, `rumi-validate` and specs E1-06, E3-05, E3-06, E3-10, E4-05). Out: [#2904] (Deferred: its helper fits three of the five miss arms) and `hit` on `thermal_steady` and `structural_static` (specs E2-04:127, E8-01:90-91; a CR first).
+`rumi-jobs` hardening (`/roadmap next` 2026-12-05, interactive, on the user's "add the row"; the weighing is the Change log's). AM's review leftovers from plan [#2794]: [#2844] (`Run::publish`, `crates/rumi-jobs/src/lib.rs`: the reachable case is another job publishing between the two renames, `publish` returning `Ok` and leaving `.old-`), [#2845] (`crates/rumi-jobs/build.rs`: watch the `refs/heads` directory, which exists after `git pack-refs` too; `crates/rumi-jobs/tests/build_script.rs`), [#2903] (`rumi-structural`'s `open_thermal`, measured first). Files: `crates/rumi-jobs/`, `crates/rumi-structural/src/lib.rs` (only if [#2903] measures over 1%), spec E2-04 (step 5, by CR), the crates' READMEs; no file of AI's (plan [#2664]'s diff touches `rumi-step`, `rumi-brep`, `rumi-mesh-surf`, `rumi-validate` and specs E1-06, E3-05, E3-06, E3-10, E4-05). Out: [#2904] (Deferred: its helper fits three of the five miss arms) and `hit` on `thermal_steady` and `structural_static` (specs E2-04:127, E8-01:90-91; a CR first).
 
-As first drafted, before the review of 2026-12-05: "`rumi-jobs` hardening (AM's leftovers, the user's 2026-12-05): `publish` restores or drops `<id>.old-` when its second rename fails; `build.rs` reruns on a commit with reflogs off; `structural_static` opens its thermal run once; one `rumi-jobs` helper for the miss cleanup. #2844, #2845, #2903, #2904"
+As first drafted, before the review of 2026-12-05: "`rumi-jobs` hardening (AM's leftovers, the user's 2026-12-05): `publish` restores or drops `<id>.old-` when its second rename fails; `build.rs` reruns on a commit with reflogs off; `structural_static` opens its thermal run once; one `rumi-jobs` helper for the miss cleanup. [#2844], [#2845], [#2903], [#2904]"
 
 ### AN
 
 In-house failures have a kind (`/roadmap next` 2026-12-04, headless on MacMini2; the weighing is the Change log's). Files: `crates/rumi-mcp/src/tools.rs`, spec E8-01 (its `invalid_mesh` row, by CR), `docs/agent-guide.md`, `crates/rumi-cli/tests/contract.rs`; no file of AI's (plan [#2664]). The in-house `Failed` tags the one arm maps: `mesh-tet`, `mesh-surf face`, `mesh-inhouse overlay`, and any the match does not list.
 
-As first drafted, before the review of 2026-12-04, the row also made `triplet.step` mesh in-house at 5 mm ([#2816]'s first defect): "In-house triplet at 5 mm (#2816, R6's mesher): `rumi-mesh-tet`'s restoring step (spec E4-08 step 1) leaves four interior faces of `triplet.step` not locally Delaunay at `max_edge` 5 mm (1 mm meshes), and `NotDelaunay` reaches the agent as `internal`, the kind spec E8-01 reserves for panics. The triplet meshes at 5 mm, or refuses under a kind of its own, and every `rumi-mesh-tet` error has an E8-01 kind. #1830 re-read: the check reads `recovered.mesh`, the flips run on the store". Cut by findings 1, 5 and 7: AI rewrites the triplet's full-turn faces, so the four faces are re-measured on AI's surface after plan [#2664] merges; a spike on why they remain (stuck against a frozen wall, or the flips stall) comes before any fix row.
+As first drafted, before the review of 2026-12-04, the row also made `triplet.step` mesh in-house at 5 mm ([#2816]'s first defect): "In-house triplet at 5 mm ([#2816], R6's mesher): `rumi-mesh-tet`'s restoring step (spec E4-08 step 1) leaves four interior faces of `triplet.step` not locally Delaunay at `max_edge` 5 mm (1 mm meshes), and `NotDelaunay` reaches the agent as `internal`, the kind spec E8-01 reserves for panics. The triplet meshes at 5 mm, or refuses under a kind of its own, and every `rumi-mesh-tet` error has an E8-01 kind. [#1830] re-read: the check reads `recovered.mesh`, the flips run on the store". Cut by findings 1, 5 and 7: AI rewrites the triplet's full-turn faces, so the four faces are re-measured on AI's surface after plan [#2664] merges; a spike on why they remain (stuck against a frozen wall, or the flips stall) comes before any fix row.
 
+### AP
 
+Hex8 and Wedge6 elements (`/roadmap` 2026-12-05, interactive; R9's first row, backlog id E5-07). Files: `crates/rumi-mesh/` (hex and wedge cells beside `tets`, an ADR as ADR-0024 was for Tet10; `VolumeMesh` has public fields and `boundary` holds triangles only, so the ADR decides how quad faces are stored and the first item checks phos-core's use of the struct: review 2026-12-05 finding 13; the MSH and VTK readers and writers), `crates/rumi-fem/` (new element files, quadrature, the assembly's cell loop), `crates/rumi-ccx/` (`C3D8`, `C3D6`). No file of AI's (`rumi-step`, `rumi-brep`, `rumi-mesh-surf`, `rumi-validate`) or AO's (`rumi-jobs`, `rumi-structural`): the hex checkers in `rumi-validate` are AW's, after AI. Meshes are scripted in tests (a brick, a wedge column); nothing produces a hex mesh until AW.
+
+### AQ
+
+Spec E5-06 (`/roadmap` 2026-12-05; R8's first row). Files: `agent_docs/specs/E5-06-thermal-transient.md` only. The user's answers it starts from: fixed dt with the caller's output times (adaptive stepping is no v1.1 row); each output time stored so `structural_static` reads it as a steady result; no checkpoints and no restart (review finding 1, the user's `drop restart`: one factorization, then two triangular solves a step, so a killed run is rerun); one time-series field export (E7-09), a new public form phos-core consumes, so the spec names the phos-core follow-up. It reads spec E2-04's run layout (AO amends its step 5 only) and ADR-0018; it changes neither.
+
+### AR
+
+MPC spike (`/roadmap` 2026-12-05; R9 and R10, backlog id E6-07). ADR-0019 has no multi-point constraint and rejected Lagrange multipliers (K indefinite, faer's Cholesky lost) and penalties; the user's `one MPC row serves both`: linear MPCs by master-slave elimination serve bolt pretension and the hex-tet tie. Files: `agent_docs/knowledge/` (a note on pretension and tie idealizations), `agent_docs/adr/` (one `proposed` ADR), the plan folder (prototype patches and CalculiX decks; no file under `crates/`). Sized 4 items; its kill row counts 16.
+
+### AS
+
+Transient thermal (R8; E5-06), after AQ's spec is approved, AO (its `rumi-jobs` and spec E2-04 changes) and AP (both edit `rumi-fem`'s assembly). Files: `crates/rumi-fem/` (capacity matrix), `crates/rumi-thermal/`, `crates/rumi-ccx/` (a transient step), `crates/rumi-mcp/`, `crates/rumi-cli/`, `docs/agent-guide.md`, spec E8-01 (the new tool, by CR).
+
+### AT
+
+Transient consumers (R8; E7-09), after AS. Files: `crates/rumi-structural/` (a transient run and a time), `crates/rumi-mesh/src/export.rs` (the time-series form, additive to ADR-0018), `crates/rumi-mcp/`, the guide; an issue in phos-core for its reader.
+
+### AU
+
+MPCs in the solvers (R9, R10; E6-07), after AR's ADR is decided by the user, AO and AP. Files: `crates/rumi-fem/` (elimination in both solves), `crates/rumi-structural/`, `crates/rumi-thermal/` (a tie of two tagged faces), `crates/rumi-ccx/` (equations).
+
+### AV
+
+Bolt pretension (R10; E6-08), after AU. The user's `bolt pretension section` and `scripted bolted joint`: a scripted STEP (as `triplet.py`) of two plates clamped by one bolt whose shank a tagged cut face splits. Files: `fixtures/step/`, `crates/rumi-structural/`, `crates/rumi-ccx/`, `crates/rumi-mcp/`, the guide.
+
+### AW
+
+Axisymmetric mesher (R9; E4-13), after AP and AI (it adds hex checkers to `rumi-validate` and reads `rumi-brep`). Files: spec E4-13, a new crate `crates/rumi-mesh-axi/`, `crates/rumi-validate/`. No CDT and no `incircle`: a lens half-section is four-sided (axis, front surface, rim, back surface), so a transfinite quad map fits it (review 2026-12-05 findings 5 and 12). The spec says how the barrel is meshed without its lenses (finding 15). The user's hex demo is the assembly (AX); this row ends at one lens alone.
+
+### AX
+
+Hex lenses in the tet barrel on the triplet (R9; E4-17), after AW and AU. The user's `hex lenses in a tet barrel`: lenses from `rumi-mesh-axi`, the barrel in tets, tied at the lens-barrel faces by AU's tie. The barrel is Gmsh Tet10, the all-Tet10 comparison run's mesher, so R9's band holds no mesher difference (review finding 15). Files: `crates/rumi-mesh-gmsh/`, `crates/rumi-mcp/`, the guide.
+
+### AY
+
+Hex lenses on the Cooke (R9), after AX (the user's `triplet first, Cooke as the last row`). Cross-sections from the B-spline optical surfaces through `rumi-brep`; only the solids `heal.json` keeps.
+
+### AZ
+
+Mesher corpus (R11; E4-11, E4-12), after AI (it reads AI's surface). [#2816] (the triplet at `size_mm` 5) is a candidate repro, not a fix in this row.
+
+### E3-09 v2 (no row)
+
+Drafted as row BA and outcome R12 on 2026-12-05, taken out on review finding 4 (the user's `[HUMAN] check first, no row`): the Cooke's Onshape AP242 export has an empty name on all 26 `ADVANCED_FACE`s. When a row is added: an empty or repeated name falls back to `brep:<index>` (ADR-0032; corpus files repeat one name on hundreds of faces, finding 14), and only a name that conflicts with `.faces.json` is an error.
+
+### v1.1 interview
+
+The Change log bullet of 2026-12-05 as first written (shortened for the size cap):
+
+- 2026-12-05 (`/roadmap`, interactive, update): v1.1 added as R8–R11, rows AP to AZ, from `README.md`'s scope table and the Backlog. The user, round 1: hex `through to a hex lens`; preload `bolt pretension section`; backlog picks E4-11 + E4-12 and E3-09 v2 (not E4-10, not `hit` on the solver results); Later column `none`. Round 2: transient `fixed dt + output times`; results `time series export too`; hex demo `hex lenses in a tet barrel`; preload demo `scripted bolted joint`. Round 3: `one MPC row serves both` (ADR-0019 extended); fixture `triplet first, Cooke as the last row`; minis `no pins, order by independence`; pre-mortem `hex and tet answers disagree` (R9's band, its kill row). AP, AQ and AR `next`: no file of AI's (plan [#2664]) or AO's (plan [#2921]), none shared. Round 4: the oracles and kill rows approved as drafted; Decision rights `no change`; `all three next`. After the review, the user on its cuts: finding 1 `drop restart`; finding 2 `keep the time-series export` (AT stays); finding 3 `keep AY last`; finding 4 `[HUMAN] check first, no row` (R12 and row BA out: the user exports one Onshape part with named faces, and `/roadmap next` adds the row if the names reach the file).
+
+The review bullet of 2026-12-05 as first written:
+
+- 2026-12-05: review (roadmap-reviewer, claude-opus-5-5)
+  - 1: accepted (user): no checkpoints or restart in R8, AQ, AS
+  - 2: rejected (user): the time-series export and AT stay
+  - 3: rejected (user): AY stays, last
+  - 4: accepted (user): no BA row until the named-face export
+  - 5: accepted: a structured quad map of the half-section, no CDT
+  - 6: accepted: R9's band is against the Richardson-extrapolated Tet10 value, sized by the hex run's own halving change
+  - 7: accepted: AP adds the Euler–Bernoulli tip deflection; its ADR decides incompatible modes
+  - 8: accepted: the SPD clauses out of AR's exit and kill row
+  - 9: accepted: AR measures the hex-tet tie in CalculiX alone
+  - 10: accepted: R11's repro oracle is a fresh-process check and a size bound
+  - 11: accepted: AZ reuses `corpus.rs`'s tiers and the dump format, an existing shrinker first
+  - 12: accepted: no `incircle` in AW
+  - 13: accepted: AP's ADR decides quad boundary storage, phos-core's use checked first
+  - 14: accepted: moot with BA out; kept in E3-09's history note
+  - 15: accepted: AX's barrel is Gmsh Tet10
+
+The Order paragraph's clause as first written: "AP, AQ and AR share no file with AI, AO or each other (`rumi-fem`, `rumi-mesh`, `rumi-ccx`; a spec; an ADR and a note), so a free Mac takes one now; AP, AS and AU all edit `rumi-fem`, never two side by side."
 
 [#1003]: https://github.com/ELEOptics/rumi/issues/1003
 [#1006]: https://github.com/ELEOptics/rumi/issues/1006
@@ -969,6 +1096,9 @@ As first drafted, before the review of 2026-12-04, the row also made `triplet.st
 [#2663]: https://github.com/ELEOptics/rumi/issues/2663
 [#2664]: https://github.com/ELEOptics/rumi/issues/2664
 [#2668]: https://github.com/ELEOptics/rumi/issues/2668
+[#2683]: https://github.com/ELEOptics/rumi/issues/2683
+[#2692]: https://github.com/ELEOptics/rumi/issues/2692
+[#2694]: https://github.com/ELEOptics/rumi/issues/2694
 [#2695]: https://github.com/ELEOptics/rumi/issues/2695
 [#2696]: https://github.com/ELEOptics/rumi/issues/2696
 [#2718]: https://github.com/ELEOptics/rumi/issues/2718
@@ -977,26 +1107,76 @@ As first drafted, before the review of 2026-12-04, the row also made `triplet.st
 [#2739]: https://github.com/ELEOptics/rumi/issues/2739
 [#2746]: https://github.com/ELEOptics/rumi/issues/2746
 [#2748]: https://github.com/ELEOptics/rumi/issues/2748
+[#2750]: https://github.com/ELEOptics/rumi/issues/2750
 [#2754]: https://github.com/ELEOptics/rumi/issues/2754
 [#2759]: https://github.com/ELEOptics/rumi/issues/2759
 [#2765]: https://github.com/ELEOptics/rumi/issues/2765
 [#2766]: https://github.com/ELEOptics/rumi/issues/2766
+[#2771]: https://github.com/ELEOptics/rumi/issues/2771
+[#2779]: https://github.com/ELEOptics/rumi/issues/2779
+[#2781]: https://github.com/ELEOptics/rumi/issues/2781
+[#2787]: https://github.com/ELEOptics/rumi/issues/2787
 [#2794]: https://github.com/ELEOptics/rumi/issues/2794
+[#2795]: https://github.com/ELEOptics/rumi/issues/2795
+[#2799]: https://github.com/ELEOptics/rumi/issues/2799
+[#2815]: https://github.com/ELEOptics/rumi/issues/2815
+[#2816]: https://github.com/ELEOptics/rumi/issues/2816
 [#2831]: https://github.com/ELEOptics/rumi/issues/2831
 [#2832]: https://github.com/ELEOptics/rumi/issues/2832
 [#2840]: https://github.com/ELEOptics/rumi/issues/2840
-[#2816]: https://github.com/ELEOptics/rumi/issues/2816
 [#2844]: https://github.com/ELEOptics/rumi/issues/2844
 [#2845]: https://github.com/ELEOptics/rumi/issues/2845
 [#2864]: https://github.com/ELEOptics/rumi/issues/2864
 [#2865]: https://github.com/ELEOptics/rumi/issues/2865
 [#2866]: https://github.com/ELEOptics/rumi/issues/2866
 [#287]: https://github.com/ELEOptics/rumi/issues/287
+[#2873]: https://github.com/ELEOptics/rumi/issues/2873
+[#2879]: https://github.com/ELEOptics/rumi/issues/2879
+[#2885]: https://github.com/ELEOptics/rumi/issues/2885
 [#2891]: https://github.com/ELEOptics/rumi/issues/2891
 [#2893]: https://github.com/ELEOptics/rumi/issues/2893
 [#2903]: https://github.com/ELEOptics/rumi/issues/2903
 [#2904]: https://github.com/ELEOptics/rumi/issues/2904
+[#2905]: https://github.com/ELEOptics/rumi/issues/2905
+[#2913]: https://github.com/ELEOptics/rumi/issues/2913
+[#2918]: https://github.com/ELEOptics/rumi/pull/2918
+[#2919]: https://github.com/ELEOptics/rumi/issues/2919
+[#2921]: https://github.com/ELEOptics/rumi/issues/2921
+[#2925]: https://github.com/ELEOptics/rumi/issues/2925
+[#2938]: https://github.com/ELEOptics/rumi/issues/2938
+[#2939]: https://github.com/ELEOptics/rumi/issues/2939
+[#2945]: https://github.com/ELEOptics/rumi/issues/2945
+[#2947]: https://github.com/ELEOptics/rumi/issues/2947
+[#2964]: https://github.com/ELEOptics/rumi/issues/2964
+[#2967]: https://github.com/ELEOptics/rumi/issues/2967
+[#2969]: https://github.com/ELEOptics/rumi/issues/2969
+[#2971]: https://github.com/ELEOptics/rumi/issues/2971
+[#2972]: https://github.com/ELEOptics/rumi/issues/2972
+[#2974]: https://github.com/ELEOptics/rumi/issues/2974
+[#2980]: https://github.com/ELEOptics/rumi/issues/2980
+[#3002]: https://github.com/ELEOptics/rumi/issues/3002
+[#3003]: https://github.com/ELEOptics/rumi/issues/3003
+[#3011]: https://github.com/ELEOptics/rumi/issues/3011
+[#3012]: https://github.com/ELEOptics/rumi/issues/3012
 [#302]: https://github.com/ELEOptics/rumi/issues/302
+[#3027]: https://github.com/ELEOptics/rumi/issues/3027
+[#3028]: https://github.com/ELEOptics/rumi/issues/3028
+[#3034]: https://github.com/ELEOptics/rumi/issues/3034
+[#3035]: https://github.com/ELEOptics/rumi/issues/3035
+[#3039]: https://github.com/ELEOptics/rumi/issues/3039
+[#3050]: https://github.com/ELEOptics/rumi/issues/3050
+[#3052]: https://github.com/ELEOptics/rumi/issues/3052
+[#3115]: https://github.com/ELEOptics/rumi/issues/3115
+[#3123]: https://github.com/ELEOptics/rumi/issues/3123
+[#3124]: https://github.com/ELEOptics/rumi/issues/3124
+[#3125]: https://github.com/ELEOptics/rumi/issues/3125
+[#3128]: https://github.com/ELEOptics/rumi/issues/3128
+[#3143]: https://github.com/ELEOptics/rumi/issues/3143
+[#3165]: https://github.com/ELEOptics/rumi/issues/3165
+[#3177]: https://github.com/ELEOptics/rumi/issues/3177
+[#3182]: https://github.com/ELEOptics/rumi/issues/3182
+[#3192]: https://github.com/ELEOptics/rumi/issues/3192
+[#3193]: https://github.com/ELEOptics/rumi/issues/3193
 [#324]: https://github.com/ELEOptics/rumi/issues/324
 [#335]: https://github.com/ELEOptics/rumi/issues/335
 [#336]: https://github.com/ELEOptics/rumi/issues/336
@@ -1049,6 +1229,7 @@ As first drafted, before the review of 2026-12-04, the row also made `triplet.st
 [#729]: https://github.com/ELEOptics/rumi/issues/729
 [#737]: https://github.com/ELEOptics/rumi/pull/737
 [#740]: https://github.com/ELEOptics/rumi/issues/740
+[#741]: https://github.com/ELEOptics/rumi/issues/741
 [#774]: https://github.com/ELEOptics/rumi/issues/774
 [#786]: https://github.com/ELEOptics/rumi/issues/786
 [#79]: https://github.com/ELEOptics/rumi/issues/79
@@ -1078,79 +1259,3 @@ As first drafted, before the review of 2026-12-04, the row also made `triplet.st
 [#980]: https://github.com/ELEOptics/rumi/issues/980
 [#987]: https://github.com/ELEOptics/rumi/issues/987
 [#988]: https://github.com/ELEOptics/rumi/issues/988
-[#2918]: https://github.com/ELEOptics/rumi/pull/2918
-
-### AP
-
-Hex8 and Wedge6 elements (`/roadmap` 2026-12-05, interactive; R9's first row, backlog id E5-07). Files: `crates/rumi-mesh/` (hex and wedge cells beside `tets`, an ADR as ADR-0024 was for Tet10; `VolumeMesh` has public fields and `boundary` holds triangles only, so the ADR decides how quad faces are stored and the first item checks phos-core's use of the struct: review 2026-12-05 finding 13; the MSH and VTK readers and writers), `crates/rumi-fem/` (new element files, quadrature, the assembly's cell loop), `crates/rumi-ccx/` (`C3D8`, `C3D6`). No file of AI's (`rumi-step`, `rumi-brep`, `rumi-mesh-surf`, `rumi-validate`) or AO's (`rumi-jobs`, `rumi-structural`): the hex checkers in `rumi-validate` are AW's, after AI. Meshes are scripted in tests (a brick, a wedge column); nothing produces a hex mesh until AW.
-
-### AQ
-
-Spec E5-06 (`/roadmap` 2026-12-05; R8's first row). Files: `agent_docs/specs/E5-06-thermal-transient.md` only. The user's answers it starts from: fixed dt with the caller's output times (adaptive stepping is no v1.1 row); each output time stored so `structural_static` reads it as a steady result; no checkpoints and no restart (review finding 1, the user's `drop restart`: one factorization, then two triangular solves a step, so a killed run is rerun); one time-series field export (E7-09), a new public form phos-core consumes, so the spec names the phos-core follow-up. It reads spec E2-04's run layout (AO amends its step 5 only) and ADR-0018; it changes neither.
-
-### AR
-
-MPC spike (`/roadmap` 2026-12-05; R9 and R10, backlog id E6-07). ADR-0019 has no multi-point constraint and rejected Lagrange multipliers (K indefinite, faer's Cholesky lost) and penalties; the user's `one MPC row serves both`: linear MPCs by master-slave elimination serve bolt pretension and the hex-tet tie. Files: `agent_docs/knowledge/` (a note on pretension and tie idealizations), `agent_docs/adr/` (one `proposed` ADR), the plan folder (prototype patches and CalculiX decks; no file under `crates/`). Sized 4 items; its kill row counts 16.
-
-### AS
-
-Transient thermal (R8; E5-06), after AQ's spec is approved, AO (its `rumi-jobs` and spec E2-04 changes) and AP (both edit `rumi-fem`'s assembly). Files: `crates/rumi-fem/` (capacity matrix), `crates/rumi-thermal/`, `crates/rumi-ccx/` (a transient step), `crates/rumi-mcp/`, `crates/rumi-cli/`, `docs/agent-guide.md`, spec E8-01 (the new tool, by CR).
-
-### AT
-
-Transient consumers (R8; E7-09), after AS. Files: `crates/rumi-structural/` (a transient run and a time), `crates/rumi-mesh/src/export.rs` (the time-series form, additive to ADR-0018), `crates/rumi-mcp/`, the guide; an issue in phos-core for its reader.
-
-### AU
-
-MPCs in the solvers (R9, R10; E6-07), after AR's ADR is decided by the user, AO and AP. Files: `crates/rumi-fem/` (elimination in both solves), `crates/rumi-structural/`, `crates/rumi-thermal/` (a tie of two tagged faces), `crates/rumi-ccx/` (equations).
-
-### AV
-
-Bolt pretension (R10; E6-08), after AU. The user's `bolt pretension section` and `scripted bolted joint`: a scripted STEP (as `triplet.py`) of two plates clamped by one bolt whose shank a tagged cut face splits. Files: `fixtures/step/`, `crates/rumi-structural/`, `crates/rumi-ccx/`, `crates/rumi-mcp/`, the guide.
-
-### AW
-
-Axisymmetric mesher (R9; E4-13), after AP and AI (it adds hex checkers to `rumi-validate` and reads `rumi-brep`). Files: spec E4-13, a new crate `crates/rumi-mesh-axi/`, `crates/rumi-validate/`. No CDT and no `incircle`: a lens half-section is four-sided (axis, front surface, rim, back surface), so a transfinite quad map fits it (review 2026-12-05 findings 5 and 12). The spec says how the barrel is meshed without its lenses (finding 15). The user's hex demo is the assembly (AX); this row ends at one lens alone.
-
-### AX
-
-Hex lenses in the tet barrel on the triplet (R9; E4-17), after AW and AU. The user's `hex lenses in a tet barrel`: lenses from `rumi-mesh-axi`, the barrel in tets, tied at the lens-barrel faces by AU's tie. The barrel is Gmsh Tet10, the all-Tet10 comparison run's mesher, so R9's band holds no mesher difference (review finding 15). Files: `crates/rumi-mesh-gmsh/`, `crates/rumi-mcp/`, the guide.
-
-### AY
-
-Hex lenses on the Cooke (R9), after AX (the user's `triplet first, Cooke as the last row`). Cross-sections from the B-spline optical surfaces through `rumi-brep`; only the solids `heal.json` keeps.
-
-### AZ
-
-Mesher corpus (R11; E4-11, E4-12), after AI (it reads AI's surface). #2816 (the triplet at `size_mm` 5) is a candidate repro, not a fix in this row.
-
-### E3-09 v2 (no row)
-
-Drafted as row BA and outcome R12 on 2026-12-05, taken out on review finding 4 (the user's `[HUMAN] check first, no row`): the Cooke's Onshape AP242 export has an empty name on all 26 `ADVANCED_FACE`s. When a row is added: an empty or repeated name falls back to `brep:<index>` (ADR-0032; corpus files repeat one name on hundreds of faces, finding 14), and only a name that conflicts with `.faces.json` is an error.
-
-### v1.1 interview
-
-The Change log bullet of 2026-12-05 as first written (shortened for the size cap):
-
-- 2026-12-05 (`/roadmap`, interactive, update): v1.1 added as R8–R11, rows AP to AZ, from `README.md`'s scope table and the Backlog. The user, round 1: hex `through to a hex lens`; preload `bolt pretension section`; backlog picks E4-11 + E4-12 and E3-09 v2 (not E4-10, not `hit` on the solver results); Later column `none`. Round 2: transient `fixed dt + output times`; results `time series export too`; hex demo `hex lenses in a tet barrel`; preload demo `scripted bolted joint`. Round 3: `one MPC row serves both` (ADR-0019 extended); fixture `triplet first, Cooke as the last row`; minis `no pins, order by independence`; pre-mortem `hex and tet answers disagree` (R9's band, its kill row). AP, AQ and AR `next`: no file of AI's (plan #2664) or AO's (plan #2921), none shared. Round 4: the oracles and kill rows approved as drafted; Decision rights `no change`; `all three next`. After the review, the user on its cuts: finding 1 `drop restart`; finding 2 `keep the time-series export` (AT stays); finding 3 `keep AY last`; finding 4 `[HUMAN] check first, no row` (R12 and row BA out: the user exports one Onshape part with named faces, and `/roadmap next` adds the row if the names reach the file).
-
-The review bullet of 2026-12-05 as first written:
-
-- 2026-12-05: review (roadmap-reviewer, claude-opus-5-5)
-  - 1: accepted (user): no checkpoints or restart in R8, AQ, AS
-  - 2: rejected (user): the time-series export and AT stay
-  - 3: rejected (user): AY stays, last
-  - 4: accepted (user): no BA row until the named-face export
-  - 5: accepted: a structured quad map of the half-section, no CDT
-  - 6: accepted: R9's band is against the Richardson-extrapolated Tet10 value, sized by the hex run's own halving change
-  - 7: accepted: AP adds the Euler–Bernoulli tip deflection; its ADR decides incompatible modes
-  - 8: accepted: the SPD clauses out of AR's exit and kill row
-  - 9: accepted: AR measures the hex-tet tie in CalculiX alone
-  - 10: accepted: R11's repro oracle is a fresh-process check and a size bound
-  - 11: accepted: AZ reuses `corpus.rs`'s tiers and the dump format, an existing shrinker first
-  - 12: accepted: no `incircle` in AW
-  - 13: accepted: AP's ADR decides quad boundary storage, phos-core's use checked first
-  - 14: accepted: moot with BA out; kept in E3-09's history note
-  - 15: accepted: AX's barrel is Gmsh Tet10
-
-The Order paragraph's clause as first written: "AP, AQ and AR share no file with AI, AO or each other (`rumi-fem`, `rumi-mesh`, `rumi-ccx`; a spec; an ADR and a note), so a free Mac takes one now; AP, AS and AU all edit `rumi-fem`, never two side by side."

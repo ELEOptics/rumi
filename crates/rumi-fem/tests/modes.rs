@@ -257,11 +257,12 @@ fn a_cantilever_mode_carries_its_effective_mass() {
     for (pair, beta_l) in [1.8751_f64, 4.6941].into_iter().enumerate() {
         let sigma = (beta_l.sinh() - beta_l.sin()) / (beta_l.cosh() + beta_l.cos());
         let want = 4.0 * sigma * sigma / (beta_l * beta_l) * mass;
-        for axis in 0..2 {
-            let got: f64 = [2 * pair, 2 * pair + 1]
-                .iter()
-                .map(|&i| modes.effective_mass[i][axis].value())
-                .sum();
+        let (even, odd) = (
+            &modes.effective_mass[2 * pair],
+            &modes.effective_mass[2 * pair + 1],
+        );
+        for (axis, (a, b)) in even.iter().zip(odd.iter()).enumerate().take(2) {
+            let got: f64 = a.value() + b.value();
             println!(
                 "cantilever: pair {pair} carries {got} kg along axis {axis}, closed form {want} kg"
             );
@@ -506,8 +507,8 @@ fn a_block_that_reaches_the_top_of_the_spectrum_still_solves() {
         }
         for i in 0..count {
             let mi = mass_times(&mesh, &many.shape[i]);
-            for j in 0..count {
-                let got: f64 = (many.shape[j].iter().zip(&mi))
+            for (j, shape_j) in many.shape.iter().enumerate().take(count) {
+                let got: f64 = (shape_j.iter().zip(&mi))
                     .map(|(s, v)| (0..3).map(|c| s[c].value() * v[c]).sum::<f64>())
                     .sum();
                 let want = if i == j { 1.0 } else { 0.0 };
