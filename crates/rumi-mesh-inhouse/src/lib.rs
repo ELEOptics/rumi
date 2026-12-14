@@ -418,8 +418,9 @@ fn outline(ts: &[[usize; 3]]) -> Option<Vec<(usize, usize)>> {
 ///    not change a sign).
 ///
 /// Together these tile the polygon of the chains once: the winding number of the outline cycle is each point's count
-/// of covering triangles, all wound one way. No tolerance. That a point lies on the edge its chain replaces is not
-/// tested: it is `recover`'s, bit for bit (#3249). The outline chains when it tiles, `None` when not.
+/// of covering triangles, all wound one way, in the projection. No tolerance. Not tested, the points being `recover`'s,
+/// bit for bit (#3249): that a point on a chain lies on the edge it replaces, and that a point inside lies on the
+/// patch's plane (only its projection is read). The outline chains when it tiles, `None` when not.
 fn tiles_patch(
     want: &[[usize; 3]],
     got: &[[usize; 3]],
@@ -587,6 +588,10 @@ fn check_boundary_strict(
     // On a non-strict tag each flat patch of two or more triangles is compared as a whole (CR #3223 decision 4); the
     // rest, the strict tags and the patches of one triangle, by the splits undone (CR #3223).
     let mut chains = Chains::default();
+    // The reported points inside a flat patch, and how many patches or rests use each reported point: one inside a
+    // patch is that patch's alone (CR #3223 decision 5).
+    let mut inside: BTreeSet<usize> = BTreeSet::new();
+    let mut uses: BTreeMap<usize, usize> = BTreeMap::new();
     let mut rest_got: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
     let mut rest_want: BTreeMap<&String, Vec<[usize; 3]>> = BTreeMap::new();
     for (tag, want) in &surface.boundary {
@@ -644,6 +649,19 @@ fn check_boundary_strict(
                     p[0]
                 )));
             };
+            let on_chain: BTreeSet<usize> = found.iter().flatten().copied().collect();
+            let points: BTreeSet<usize> = mine[k]
+                .iter()
+                .flatten()
+                .copied()
+                .filter(|&v| v >= first)
+                .collect();
+            for v in points {
+                *uses.entry(v).or_default() += 1;
+                if !on_chain.contains(&v) {
+                    inside.insert(v);
+                }
+            }
             for chain in found {
                 for (k, &v) in chain.iter().enumerate().filter(|&(_, &v)| v >= first) {
                     match chains.at.get(&v) {
@@ -666,6 +684,15 @@ fn check_boundary_strict(
                 chains.list.push(chain);
             }
         }
+        let points: BTreeSet<usize> = rest
+            .iter()
+            .flatten()
+            .copied()
+            .filter(|&v| v >= first)
+            .collect();
+        for v in points {
+            *uses.entry(v).or_default() += 1;
+        }
         rest_got.insert(tag.clone(), rest);
         rest_want.insert(
             tag,
@@ -675,6 +702,11 @@ fn check_boundary_strict(
                 .map(|p| want[p[0]])
                 .collect(),
         );
+    }
+    if let Some(v) = inside.iter().find(|v| uses.get(v) != Some(&1)) {
+        return Err(fail(format!(
+            "the reported point {v} is inside a flat patch and on another face too"
+        )));
     }
     let unsplit = unsplit(&rest_got, &mesh.nodes, first, n, &chains).ok_or_else(|| {
         fail("the volume mesh's boundary triangles are not the surface mesh's split at recover's points".into())
@@ -2152,5 +2184,37 @@ mod tests {
         surface.nodes.push(pt(5., 0., 5.));
         let (nodes, mesh) = split_of(a_box(), &[([4, 1], [5., 0., 5.])]);
         boundary_failed(check_boundary(&surface, &nodes, &mesh));
+    }
+
+    /// Given the box with a reported point at the middle of its top, the top a fan of four triangles around it (a
+    /// point inside the flat patch); when the point is also on the front's outline, or also the middle of a fan in the
+    /// bottom; then each is `Failed` `boundary`: a point inside one patch belongs to that patch alone.
+    /// oracle: property spec E4-09 as amended by CR #3223 decision 5 (a reported point inside a flat patch is that
+    /// patch's); metamorphic the passing fan with the point used again (code-review round 3 on #3224)
+    #[test]
+    fn a_point_inside_a_patch_used_elsewhere_is_failed() {
+        let surface = a_box();
+        let mut nodes = surface.nodes.clone();
+        nodes.push(pt(5., 5., 10.));
+        let mut fan = surface.boundary.clone();
+        fan.insert(
+            "top".into(),
+            vec![[0, 1, 8], [1, 2, 8], [2, 3, 8], [3, 0, 8]],
+        );
+        let mesh = |boundary: BTreeMap<String, Vec<[usize; 3]>>| VolumeMesh {
+            nodes: nodes.clone(),
+            boundary,
+            ..Default::default()
+        };
+        check_boundary(&surface, &nodes, &mesh(fan.clone())).expect("the fan alone passes");
+        let mut front = fan.clone();
+        front.insert("front".into(), vec![[4, 5, 1], [4, 1, 8], [4, 8, 0]]);
+        boundary_failed(check_boundary(&surface, &nodes, &mesh(front)));
+        let mut bottom = fan.clone();
+        bottom.insert(
+            "bottom".into(),
+            vec![[4, 8, 5], [5, 8, 6], [6, 8, 7], [7, 8, 4]],
+        );
+        boundary_failed(check_boundary(&surface, &nodes, &mesh(bottom)));
     }
 }

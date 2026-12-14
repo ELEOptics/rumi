@@ -133,8 +133,11 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
   each edge replaced by a chain through reported points, each on it once, the other reported points not on the outline
   at all; (3) every other edge is used twice, in opposite directions; (4) every
   triangle is wound as the patch's seed by exact orientation in its plane (projected along the seed normal's largest
-  axis). Together they tile the polygon of the chains once, with no tolerance; that each point lies on the edge its
-  chain replaces is not tested, the points being `recover`'s own, bit for bit ([#3249]). Which patch a triangle is
+  axis). Together they tile the polygon of the chains once, in the patch's projection, with no tolerance. Two things
+  are not tested, the points being `recover`'s own, bit for bit ([#3249]): that a point on a chain lies on the edge
+  it replaces, and that a point inside lies on the patch's plane (only its projection is read; a point well off the
+  plane would make a tent the check accepts). A point inside a patch is that patch's alone: on no other patch's
+  triangles and on no triangle the undo compares. Which patch a triangle is
   compared with is decided by its surface nodes among all the tag's patches, flat or of one triangle, and where they
   are on more than one (a crease, a corner) by the plane nearer its centroid in `f64`, which the exact tests then
   check, so a wrong choice is a refusal ([#3248]). A point on two flat patches' chains must be on the same edge from
