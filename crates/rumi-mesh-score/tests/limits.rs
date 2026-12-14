@@ -6,7 +6,7 @@
 //! stc_10 ap242-e2's crossings (the plane x = 141.5) split at the crossing and its segments recover; ctc_04 ap203's
 //! y = 0 crossing splits, and its y = 2 crossing, in a near-flat tet from a one-ulp mismatch of the surface mesh, stays
 //! the named limit, `NoProgress` on `brep:380`. Row facet-recovery (CR #3210, decided by the user 2026-12-13, "Not
-//! refused at 6.2"): step 6.2 no longer refuses stc_10 (it refused `brep:231` as one facet before); what comes after
+//! refused at 6.2 (Recommended)", recorded by ADR-0077): step 6.2 no longer refuses stc_10 (it refused `brep:231` as one facet before); what comes after
 //! it, E4-08's restore, is the next row's, so stc_10 may end over the cap or refused later.
 
 use std::path::PathBuf;
@@ -18,8 +18,8 @@ use rumi_mesh_score::{Model, Options, Outcome, score};
 /// twentieth of its diagonal with CPU time enough to reach the tet stage; then ctc_04 ap203 is refused by the tet
 /// stage with `NoProgress` on `brep:380` (the named limit), and stc_10 ap242-e2 is not refused by step 6.2.
 #[test]
-#[ignore = "#3210: facet recovery's CR (after #3185's crossing split); the fetched tier runs by hand for good (ADR-0034): from the repo root, RUMI_CORPUS=$PWD/fixtures/fetched/nist cargo test --release -p rumi-mesh-score --test limits -- --ignored, about 65 CPU min (stc_10 runs to its 3600 s cap)"]
-fn the_coplanar_crossing_parts_end_where_the_crossing_split_and_facet_recovery_leave_them() {
+#[ignore = "#3210: facet recovery's CR and ADR-0077 (after #3185's crossing split); the fetched tier runs by hand for good (ADR-0034): from the repo root, RUMI_CORPUS=$PWD/fixtures/fetched/nist cargo test --release -p rumi-mesh-score --test limits -- --ignored, about 65 CPU min (stc_10 runs to its 3600 s cap)"]
+fn the_coplanar_crossing_parts_are_refused_where_the_crossing_split_leaves_them() {
     let corpus = PathBuf::from(
         std::env::var_os("RUMI_CORPUS")
             .expect("RUMI_CORPUS names the fetched tier's nist directory"),
