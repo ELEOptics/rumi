@@ -229,6 +229,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-10 headless: `CLAUDE.md` commands re-verified at plan end. `scripts/setup.sh` parses; `scripts/check.sh` (full) is green and takes `--fast`/`--full`; `rumi tools` lists the tools; the `rumi-mcp-mesh`, `-thermal` and `-structural` binaries exist; the Gmsh and Onshape paths and `docs/agent-guide.md` exist.
 - 2026-12-10 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
 - 2026-12-10 headless: plan done; roadmap row AR marked done.
+- 2026-12-14 #3126 (user): retry
 
 [#540]: https://github.com/ELEOptics/rumi/issues/540
 [#542]: https://github.com/ELEOptics/rumi/issues/542
