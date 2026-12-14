@@ -4,6 +4,7 @@ Steady heat conduction on a Tet4 mesh: a STEP part in, nodal temperatures on tag
 a provenance run (ADR-0010). Walking skeleton of plan #4.
 
 ## Key types
+
 - `run_steady_from_step(step, mesh_size, fixed, k, q, runs_root) -> Result<RunId, Error>`: mesh with Gmsh,
   fix T on faces picked by plane, solve, write `nodal.json`, `fields.json`, `reactions.json` (provisional
   formats, plan #4 Decisions), `export.json` (ADR-0018: per face tag `nodes`, `xyz_mm`, `T_K`, with `run`,
@@ -33,13 +34,12 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
   nodes it shares with a fixed tag; a fixed tag gets only the fixed part of its nodes' reactions, a node on
   several fixed tags split equally among them. `convection` is a run input only when given, so with none it is `run_steady_from_step`'s run,
   same id.
-- `run_transient_on_mesh(&VolumeMesh, &RunId, &TransientRunInput, runs_root)` and `run_transient_meshed(step,
-  &MeshSpec, &TransientRunInput, runs_root)` (spec E5-06): implicit Euler with a lumped capacity matrix
+- `run_transient_on_mesh(&VolumeMesh, &RunId, &TransientRunInput, runs_root)` and `run_transient_meshed(step, &MeshSpec, &TransientRunInput, runs_root)` (spec E5-06): implicit Euler with a lumped capacity matrix
   (`rumi_fem::solve_transient`) from the uniform `t0` at step `dt`, stored as one run (tool
   `rumi-thermal-transient`, upstream the mesh run) with `t/<key>/{nodal,fields,export}.json` and `result.vtk`
   per output time, each as the steady run writes them (`<key>` is the time's `{}` text, e.g. `40`, `0.5`), and
-  `times.json` (`times_s`, `keys`). No `reactions.json` and no top-level field file. `TransientRunInput { fixed,
-  convection, k, q, t0, dt, times, rho, cp }` takes the steady run's fixed planes, films, `k` and `q`, so a face
+  `times.json` (`times_s`, `keys`) and `export_series.json` (`rumi_mesh::write_export_series`: each face's
+  `T_K_series[i]` is time `i`'s `t/<key>/export.json` `T_K`). No `reactions.json` and no top-level field file. `TransientRunInput { fixed, convection, k, q, t0, dt, times, rho, cp }` takes the steady run's fixed planes, films, `k` and `q`, so a face
   is checked exactly as a steady one; no flux, power, fixed faces, heat source, tensors or joints. The run id
   hashes `dt` and each time as the `f64`'s `{}` text with `t0`, `rho`, `cp` and the steady inputs.
   `TransientRunInput::check()` refuses, without a mesh, a `dt`, `t0`, `rho` or `cp` not finite and positive,
@@ -74,10 +74,10 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
     (`heat source`) naming the node, never a silent zero. `HeatField::check()` is the grid's own check (counts,
     spacing, origin, value count, finite values); the run makes it, and a caller makes it first to refuse a
     request before meshing (`rumi-mcp` does).
-  A name no boundary tag has is `Error::Failed` (`face selection`) listing the known tags; so are a tag with
-  a flux (or a power) twice and a flux or power on a tag whose every node is fixed. A flux, a power and a
-  film may share a tag. `reactions.json` gains each flux or power tag's heat put in (W); a tag that is also
-  convective holds the sum, so the file's values still sum to minus the heat generated.
+    A name no boundary tag has is `Error::Failed` (`face selection`) listing the known tags; so are a tag with
+    a flux (or a power) twice and a flux or power on a tag whose every node is fixed. A flux, a power and a
+    film may share a tag. `reactions.json` gains each flux or power tag's heat put in (W); a tag that is also
+    convective holds the sum, so the file's values still sum to minus the heat generated.
 - `run_steady_meshed_general(step, &MeshSpec, &SteadyLoads, ExportDetail, tensors: &BTreeMap<String, ConductivityTensor>, runs_root)`
   and `run_steady_on_mesh_general(&VolumeMesh, &RunId, ..)` (roadmap row `materials-2`, ADR-0065): the
   `_exporting` runs with a conductivity tensor per region, symmetric and positive definite in a material
@@ -114,6 +114,7 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
 - `RunId`: re-export of `rumi_jobs::RunId`, the run's directory name under `runs_root`.
 
 ## Test
+
 `cargo test -p rumi-thermal`. Unit tests use a hand-built cube (no Gmsh). The acceptance tests `tests/o1_bar_steady.rs` (plan #4)
 and `tests/o2_rod_generation.rs` (plan #25 O2: uniform `q`, both ends at 300 K, the parabola q·z·(L − z)/(2k)),
 `tests/two_slab.rs` (plan #60 O1: `metal` under `glass`, series conduction through a composite wall) and `tests/sphere_convection.rs` (plan #133 O3: a sphere with

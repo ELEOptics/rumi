@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use rumi_core::{Acceleration, Force, Frequency, Length, Mass, Ratio, Stress, Temperature};
+use rumi_core::{Acceleration, Force, Frequency, Length, Mass, Ratio, Stress, Temperature, Time};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -713,6 +713,104 @@ fn assert_finite<'a>(tag: &str, field: &str, mut values: impl Iterator<Item = &'
     }
 }
 
+/// The one `version` of `export_series.json` this reader knows; separate from export.json's [`KNOWN_VERSION`].
+const SERIES_VERSION: u32 = 1;
+
+/// Deserialises `ExportSeries::version`, rejecting any but [`SERIES_VERSION`].
+fn series_version<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let v = u32::deserialize(d)?;
+    if v == SERIES_VERSION {
+        Ok(v)
+    } else {
+        Err(serde::de::Error::custom(format!(
+            "export_series.json version {v}; this reader knows {SERIES_VERSION}"
+        )))
+    }
+}
+
+/// `export_series.json` (spec E5-06 item 7): a transient run's output times and, on each boundary face, the
+/// temperature at every one of them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ExportSeries {
+    /// The format's version: 1. The schema pins it, and deserialising rejects any other.
+    // The range is literal because schemars needs one: keep it equal to `SERIES_VERSION`.
+    #[schemars(range(min = 1, max = 1))]
+    #[serde(deserialize_with = "series_version")]
+    pub version: u32,
+    /// The id of the transient run that wrote this file.
+    pub run: String,
+    /// The run's upstream chain, nearest first, as in ADR-0018.
+    pub upstream: Vec<String>,
+    /// The frame of `xyz_mm`: `step`.
+    pub frame: String,
+    /// The output times in s, ascending.
+    pub times_s: Vec<f64>,
+    /// Each boundary face tag to its nodes and temperatures.
+    pub faces: BTreeMap<String, SeriesFace>,
+}
+
+/// One face of an [`ExportSeries`]: nodes that do not change with time, and the temperature at each time.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SeriesFace {
+    /// The face's node ids, ascending, as in `export.json`.
+    pub nodes: Vec<u64>,
+    /// Each node's coordinates in mm, in `frame`.
+    pub xyz_mm: Vec<[f64; 3]>,
+    /// One entry per `times_s` element: each node's temperature in K at that time, over `nodes`.
+    #[serde(rename = "T_K_series")]
+    pub t_k_series: Vec<Vec<f64>>,
+}
+
+/// `export_series.json` text for `mesh`'s boundary faces: `fields[i]` is the nodal temperature at `times[i]`.
+/// Each time's `T_K` comes from [`write_export`]'s own builder, so it is bit for bit that time's `export.json`.
+///
+/// # Panics
+///
+/// As [`write_export`], for each time's field; and when `times` and `fields` differ in length.
+pub fn write_export_series(
+    mesh: &VolumeMesh,
+    run: &str,
+    upstream: &[&str],
+    times: &[Time],
+    fields: &[&[Temperature]],
+) -> String {
+    assert_eq!(times.len(), fields.len(), "one temperature field per time");
+    // With no time, the faces still list their nodes: build once without a field.
+    let mut faces: BTreeMap<String, SeriesFace> = build_export(mesh, run, upstream, None, None)
+        .faces
+        .into_iter()
+        .map(|(tag, face)| {
+            let face = SeriesFace {
+                nodes: face.nodes,
+                xyz_mm: face.xyz_mm,
+                t_k_series: Vec::new(),
+            };
+            (tag, face)
+        })
+        .collect();
+    for field in fields {
+        let at = build_export(mesh, run, upstream, Some(field), None);
+        for (tag, face) in at.faces {
+            let t = face.t_k.expect("temperature was given");
+            faces
+                .get_mut(&tag)
+                .expect("the same faces at every time")
+                .t_k_series
+                .push(t);
+        }
+    }
+    let series = ExportSeries {
+        version: SERIES_VERSION,
+        run: run.to_string(),
+        upstream: upstream.iter().map(|s| s.to_string()).collect(),
+        frame: "step".to_string(),
+        times_s: times.iter().map(|t| t.value()).collect(),
+        faces,
+    };
+    // Plain structs, string keys and numbers: serialising cannot fail.
+    serde_json::to_string_pretty(&series).expect("ExportSeries serialises")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -895,6 +993,59 @@ mod tests {
         assert_eq!(
             generated, committed,
             "regenerate crates/rumi-mesh/schema/export-fields.schema.json from FullExport (ADR-0062)"
+        );
+    }
+
+    // oracle: spec E5-06 item 7: the series schema is `schema_for!(ExportSeries)`.
+    #[test]
+    fn committed_series_schema_matches_type() {
+        let committed: serde_json::Value =
+            serde_json::from_str(include_str!("../schema/export_series.schema.json"))
+                .expect("committed schema is JSON");
+        let generated =
+            serde_json::to_value(schemars::schema_for!(ExportSeries)).expect("schema serialises");
+        assert_eq!(
+            generated, committed,
+            "regenerate crates/rumi-mesh/schema/export_series.schema.json from ExportSeries (spec E5-06 item 7)"
+        );
+    }
+
+    // oracle: spec E5-06 item 7: a reader validating against the schema alone rejects any other version.
+    #[test]
+    fn series_schema_pins_version_1() {
+        let schema =
+            serde_json::to_value(schemars::schema_for!(ExportSeries)).expect("schema serialises");
+        let version = &schema["properties"]["version"];
+        assert_eq!(version["minimum"].as_f64(), Some(1.0), "{version}");
+        assert_eq!(version["maximum"].as_f64(), Some(1.0), "{version}");
+    }
+
+    // oracle: spec E5-06 item 7: "a reader rejects an unknown version".
+    #[test]
+    fn a_series_of_version_2_is_refused() {
+        let doc = |v: u32| {
+            format!(
+                r#"{{"version":{v},"run":"r","upstream":[],"frame":"step","times_s":[],"faces":{{}}}}"#
+            )
+        };
+        let err = serde_json::from_str::<ExportSeries>(&doc(2)).expect_err("version 2 parsed");
+        assert!(err.to_string().contains("version 2"), "{err}");
+        assert_eq!(
+            serde_json::from_str::<ExportSeries>(&doc(1))
+                .expect("version 1")
+                .version,
+            1
+        );
+    }
+
+    // oracle: spec E5-06 item 7: the series format has its own version, apart from export.json's.
+    #[test]
+    fn a_series_version_error_names_export_series_json() {
+        let doc = r#"{"version":2,"run":"r","upstream":[],"frame":"step","times_s":[],"faces":{}}"#;
+        let err = serde_json::from_str::<ExportSeries>(doc).expect_err("version 2 parsed");
+        assert!(
+            err.to_string().contains("export_series.json version 2"),
+            "{err}"
         );
     }
 }
