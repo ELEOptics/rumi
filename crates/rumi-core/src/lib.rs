@@ -79,6 +79,11 @@ pub mod units {
         "K"
     );
     quantity!(
+        /// Time, stored in s.
+        Time,
+        "s"
+    );
+    quantity!(
         /// Thermal conductivity, stored in W/(m·K).
         Conductivity,
         "W/(m·K)"
@@ -367,6 +372,12 @@ pub mod units {
         }
 
         #[test]
+        fn time_is_stored_in_seconds() {
+            // oracle: spec E5-06 item 4 (Time, stored in s)
+            assert_eq!(Time::new(2.5).value(), 2.5);
+        }
+
+        #[test]
         fn temperature_change_is_a_difference_in_kelvin() {
             // CONVENTIONS.md, Units: a temperature difference in K. 20 °C to -40 °C is a fall of 60 K
             // whatever the zero of the scale; 0 K of change is no change.
@@ -393,7 +404,7 @@ pub mod units {
 pub use units::{
     Acceleration, AccelerationPsd, Area, BodyForce, Conductivity, Cte, Density, Force, Frequency,
     HeatFlow, HeatFlux, HeatGeneration, HeatTransferCoeff, Length, Mass, Param, Point2, Point3,
-    Ratio, SpecificHeat, Stress, Temperature, Vector2, Vector3, Volume,
+    Ratio, SpecificHeat, Stress, Temperature, Time, Vector2, Vector3, Volume,
 };
 // Roadmap row `kinematic`'s follow-up (ADR-0061): a temperature change, not an absolute temperature.
 pub use units::TemperatureChange;

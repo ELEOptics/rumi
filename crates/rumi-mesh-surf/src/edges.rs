@@ -33,8 +33,9 @@ struct Cut {
     samples: EdgeSamples,
 }
 
-/// What [`EdgeCache::split_piece`] split: an edge's piece, or a face's cut's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What [`EdgeCache::split_piece`] split: an edge's piece, or a face's cut's. Ordered edges first, each kind by id, as
+/// `split_piece` visits them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Split {
     Edge(EdgeId),
     Cut(FaceId),
@@ -68,6 +69,10 @@ pub struct EdgeCache<'a> {
     asks: BTreeSet<[usize; 2]>,
     /// The boundary pieces too short to split (`MESH_MIN_PIECE`): never asked for again.
     refused: BTreeSet<[usize; 2]>,
+    /// Each piece of every sample list (edges' and cuts'), by key: the lists that hold it and how many times, kept by
+    /// the sampling and the splits, so [`Self::split_piece`] reads a piece's lists without scanning all of them (row
+    /// uv-step6-speed).
+    holders: BTreeMap<[usize; 2], BTreeMap<Split, usize>>,
 }
 
 /// The chords of the polyline a piece's arc-length midpoint is read off (spec E4-05, step 6, "Boundary-piece split").
@@ -104,7 +109,53 @@ impl<'a> EdgeCache<'a> {
             cuts: BTreeMap::new(),
             asks: BTreeSet::new(),
             refused: BTreeSet::new(),
+            holders: BTreeMap::new(),
         }
+    }
+
+    /// Counts the pieces of `nodes` as held by `what`.
+    fn hold(&mut self, what: Split, nodes: &[usize]) {
+        for w in nodes.windows(2) {
+            *self
+                .holders
+                .entry(piece_key(w[0], w[1]))
+                .or_default()
+                .entry(what)
+                .or_default() += 1;
+        }
+    }
+
+    /// Takes one count of piece `key` off `what`.
+    fn release(&mut self, what: Split, key: [usize; 2]) {
+        let by = self.holders.get_mut(&key).expect("a held piece");
+        let n = by.get_mut(&what).expect("held by this list");
+        *n -= 1;
+        if *n == 0 {
+            by.remove(&what);
+            if by.is_empty() {
+                self.holders.remove(&key);
+            }
+        }
+    }
+
+    /// The index [`Self::holders`] keeps, rebuilt by scanning every sample list.
+    #[cfg(test)]
+    fn holders_scanned(&self) -> BTreeMap<[usize; 2], BTreeMap<Split, usize>> {
+        let mut out: BTreeMap<[usize; 2], BTreeMap<Split, usize>> = BTreeMap::new();
+        let lists = self
+            .samples
+            .iter()
+            .map(|(&e, s)| (Split::Edge(e), s))
+            .chain(self.cuts.iter().map(|(&f, c)| (Split::Cut(f), &c.samples)));
+        for (what, s) in lists {
+            for w in s.nodes.windows(2) {
+                *out.entry(piece_key(w[0], w[1]))
+                    .or_default()
+                    .entry(what)
+                    .or_default() += 1;
+            }
+        }
+        out
     }
 
     /// The node of `vertex`, if the cache was given it.
@@ -170,11 +221,19 @@ impl<'a> EdgeCache<'a> {
                 .filter(|&i| piece_key(s.nodes[i], s.nodes[i + 1]) == piece)
                 .collect()
         };
-        for (&e, s) in &self.samples {
-            found.extend(pieces(s).into_iter().map(|i| (Split::Edge(e), i)));
-        }
-        for (&f, c) in &self.cuts {
-            found.extend(pieces(&c.samples).into_iter().map(|i| (Split::Cut(f), i)));
+        // The lists that hold the piece, edges first, each kind by id: the order a scan of the edges then the cuts
+        // finds them in.
+        let holders: Vec<Split> = self
+            .holders
+            .get(&piece)
+            .map(|by| by.keys().copied().collect())
+            .unwrap_or_default();
+        for what in holders {
+            let s = match what {
+                Split::Edge(e) => &self.samples[&e],
+                Split::Cut(f) => &self.cuts[&f].samples,
+            };
+            found.extend(pieces(s).into_iter().map(|i| (what, i)));
         }
         if found.is_empty() {
             return Err(Error::Failed {
@@ -204,7 +263,10 @@ impl<'a> EdgeCache<'a> {
         let (t, p) = midpoint(&path, s.params[i].value(), s.params[i + 1].value())?;
         let node = self.add_node(p);
         let s = self.samples.get_mut(&edge).expect("the edge was sampled");
+        let [a, b] = [s.nodes[i], s.nodes[i + 1]];
         insert_sample(s, i, t, p, node);
+        self.release(Split::Edge(edge), piece_key(a, b));
+        self.hold(Split::Edge(edge), &[a, node, b]);
         Ok(node)
     }
 
@@ -216,7 +278,10 @@ impl<'a> EdgeCache<'a> {
         let (t, p) = midpoint(&path, s.params[i].value(), s.params[i + 1].value())?;
         let node = self.add_node(p);
         let s = &mut self.cuts.get_mut(&face).expect("the cut exists").samples;
+        let [a, b] = [s.nodes[i], s.nodes[i + 1]];
         insert_sample(s, i, t, p, node);
+        self.release(Split::Cut(face), piece_key(a, b));
+        self.hold(Split::Cut(face), &[a, node, b]);
         Ok(node)
     }
 
@@ -231,6 +296,7 @@ impl<'a> EdgeCache<'a> {
         if !self.cuts.contains_key(&face) {
             let path = cut_path(self.brep, face, ends)?;
             let samples = self.sample_path(&path, ends[0].node, ends[1].node)?;
+            self.hold(Split::Cut(face), &samples.nodes);
             self.cuts.insert(face, Cut { ends, samples });
         }
         Ok(&self.cuts[&face].samples)
@@ -249,6 +315,7 @@ impl<'a> EdgeCache<'a> {
     pub fn samples(&mut self, edge: EdgeId) -> Result<&EdgeSamples, Error> {
         if !self.samples.contains_key(&edge) {
             let made = self.sample(edge)?;
+            self.hold(Split::Edge(edge), &made.nodes);
             self.samples.insert(edge, made);
         }
         Ok(&self.samples[&edge])
@@ -967,5 +1034,44 @@ mod tests {
             },
         ];
         assert_eq!(cache.cut(face, moved).unwrap(), &before);
+    }
+
+    #[test]
+    fn the_piece_index_is_the_samples_scanned_after_every_split() {
+        // oracle: property. Row uv-step6-speed: `split_piece` finds a piece's edges and cuts from an index of every
+        // sample list's pieces (with counts, an edge may hold one piece twice) instead of scanning every list; the
+        // index is kept by the sampling and the splits, so after each of them it is the scan's. A line edge at a 1 mm
+        // size (five pieces) and a face's cut at 10 mm, then 12 splits taken in turn from the edge's and the cut's
+        // current pieces; the index equals a fresh scan at every step, and each split reports what the scan finds.
+        let line =
+            Curve3D::new(1, line_knots(), vec![p3(0., 0., 0.), p3(5., 0., 0.)], None).unwrap();
+        let (brep, e, vs) = one_edge(line, p3(0., 0., 0.), p3(5., 0., 0.));
+        let face = first_face(&brep);
+        let mut cache = EdgeCache::new(&brep, vs, &sized(1.0));
+        assert_eq!(cache.samples(e).unwrap().nodes.len(), 6);
+        assert_eq!(cache.holders, cache.holders_scanned());
+        let ends = diagonal(&mut cache);
+        cache.cut(face, ends).unwrap();
+        assert_eq!(cache.holders, cache.holders_scanned());
+        for k in 0..12 {
+            let (what, s) = if k % 2 == 0 {
+                (Split::Edge(e), cache.samples(e).unwrap().clone())
+            } else {
+                (Split::Cut(face), cache.held_cut(face).unwrap().clone())
+            };
+            let i = k % (s.nodes.len() - 1);
+            let key = piece_key(s.nodes[i], s.nodes[i + 1]);
+            let split = cache.split_piece(key).unwrap();
+            assert_eq!(
+                split.iter().map(|x| x.0).collect::<Vec<_>>(),
+                vec![what],
+                "split {k}"
+            );
+            assert_eq!(cache.holders, cache.holders_scanned(), "after split {k}");
+            assert!(
+                !cache.holders.contains_key(&key),
+                "split {k}: its piece is gone"
+            );
+        }
     }
 }

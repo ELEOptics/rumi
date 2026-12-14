@@ -72,7 +72,87 @@ pub(crate) struct Triangulation {
     insertions: u32,
 }
 
+#[cfg(test)]
+fn other3(v: [u32; 4], i: usize) -> [u32; 3] {
+    let r: Vec<u32> = (0..4).filter(|&j| j != i).map(|j| v[j]).collect();
+    [r[0], r[1], r[2]]
+}
+
 impl Triangulation {
+    /// A store over `points` from finite tets (each made `Positive`), closed by a ghost on every facet used once.
+    #[cfg(test)]
+    pub(crate) fn from_tets(points: &[Point3], finite: &[[u32; 4]]) -> Self {
+        let mut tets: Vec<Tet> = Vec::new();
+        for &v in finite {
+            let v = match orient3d(
+                points[v[0] as usize],
+                points[v[1] as usize],
+                points[v[2] as usize],
+                points[v[3] as usize],
+            ) {
+                Orientation::Negative => [v[0], v[2], v[1], v[3]],
+                _ => v,
+            };
+            tets.push(Tet {
+                v,
+                adj: [TetId::MAX; 4],
+            });
+        }
+        let key = |mut f: [u32; 3]| {
+            f.sort_unstable();
+            f
+        };
+        let mut uses: HashMap<[u32; 3], usize> = HashMap::new();
+        for t in &tets {
+            for i in 0..4 {
+                *uses.entry(key(other3(t.v, i))).or_default() += 1;
+            }
+        }
+        let mut ghosts = Vec::new();
+        for t in &tets {
+            for i in 0..4 {
+                if uses[&key(other3(t.v, i))] == 1 {
+                    // Wound outward: v[i] on the negative side.
+                    let r = other3(t.v, i);
+                    let p = |n: u32| points[n as usize];
+                    let f = if orient3d(p(r[0]), p(r[1]), p(r[2]), p(t.v[i]))
+                        == Orientation::Negative
+                    {
+                        r
+                    } else {
+                        [r[0], r[2], r[1]]
+                    };
+                    ghosts.push(Tet {
+                        v: [f[0], f[1], f[2], INFINITE],
+                        adj: [TetId::MAX; 4],
+                    });
+                }
+            }
+        }
+        tets.extend(ghosts);
+        let mut open: HashMap<[u32; 3], (usize, usize)> = HashMap::new();
+        for id in 0..tets.len() {
+            for i in 0..4 {
+                let k = key(other3(tets[id].v, i));
+                if let Some((o, j)) = open.remove(&k) {
+                    tets[id].adj[i] = o as TetId;
+                    tets[o].adj[j] = id as TetId;
+                } else {
+                    open.insert(k, (id, i));
+                }
+            }
+        }
+        assert!(open.is_empty(), "the tets close up");
+        let n = tets.len();
+        Triangulation {
+            points: points.to_vec(),
+            tets,
+            last: 0,
+            stamp: vec![0; n],
+            insertions: 0,
+        }
+    }
+
     /// The triangulation of the first four points: one live tet and four ghost tets.
     ///
     /// `None` if there are not exactly four points, or they are coplanar (`orient3d` `Zero`).

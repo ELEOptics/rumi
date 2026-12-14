@@ -137,10 +137,29 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
         .collect();
     recover_facets(&mut tri, &singles, &segments);
     let mut found = found;
+    // The store's tets per vertex, read by every patch below and rebuilt only after a patch changed the store.
+    let mut stars: Option<Stars> = None;
     for patch in &mut found.patches {
-        recover_facet(&mut tri, patch)?;
+        // A patch of one triangle that is a facet of the store, its own nodes the plane, crosses no tet (the plane is
+        // exactly the facet's, and no edge of a triangulation crosses a facet), so `recover_facet` changes nothing and
+        // `represent_near` returns it: skipped, asked of the stars rather than of every tet.
+        if let [t] = patch.triangles[..]
+            && sorted3(t) == sorted3(patch.plane)
+            && stars
+                .get_or_insert_with(|| Stars::of(&tri))
+                .has_facet(&tri, t.map(|n| n as u32))
+        {
+            continue;
+        }
+        if stars.is_none() {
+            stars = Some(Stars::of(&tri));
+        }
+        let changed = recover_facet(&mut tri, patch, stars.as_ref().expect("built above"))?;
+        if changed {
+            stars = None;
+        }
         // Step 6.3: a patch the store represents by other triangles than the input's is reported by those.
-        let now = represent(&tri, patch);
+        let now = represent_near(&tri, patch, stars.get_or_insert_with(|| Stars::of(&tri)));
         if now != patch.triangles {
             let tris = work.boundary.get_mut(&patch.tag).expect("a patch's tag");
             tris.retain(|t| !patch.triangles.contains(t));
@@ -336,32 +355,60 @@ fn preflip(work: &mut SurfaceMesh, protected: &[&str]) -> Vec<Flip> {
 /// Nothing here depends on a hash order or on the sign of a point against an off-plane patch vertex (ADR-0056):
 /// the seed side of an outline edge is told by a witness vertex that is not a patch vertex, the least id among
 /// the tets of the facet, and each triangle is wound from the outline edge direction of the input.
+fn represent_near(tri: &Triangulation, patch: &Patch, stars: &Stars) -> Vec<[usize; 3]> {
+    // The tets that can hold a facet on three of the patch's vertices are in those vertices' stars.
+    let mut near: Vec<TetId> = patch
+        .triangles
+        .iter()
+        .flatten()
+        .flat_map(|&v| stars.star(v as u32).iter().copied())
+        .collect();
+    near.sort_unstable();
+    near.dedup();
+    represent_over(tri, patch, &near)
+}
+
+/// `represent` over every tet of the store: the oracle for `represent_near`.
+#[cfg(test)]
 fn represent(tri: &Triangulation, patch: &Patch) -> Vec<[usize; 3]> {
+    let all: Vec<TetId> = (0..tri.tets.len() as TetId).collect();
+    represent_over(tri, patch, &all)
+}
+
+/// `represent` reading the tets `ids` (ascending), which hold every facet on three of the patch's vertices.
+fn represent_over(tri: &Triangulation, patch: &Patch, ids: &[TetId]) -> Vec<[usize; 3]> {
     let sorted = |mut f: [u32; 3]| {
         f.sort_unstable();
         f
     };
-    // Each facet of a finite tet, with the vertices opposite it.
-    let mut stored: BTreeMap<[u32; 3], BTreeSet<u32>> = BTreeMap::new();
-    for t in tri.tets.iter().filter(|t| !t.is_ghost()) {
-        for i in 0..4 {
-            stored.entry(facet(t.v, i)).or_default().insert(t.v[i]);
-        }
-    }
     let input: Vec<[u32; 3]> = patch
         .triangles
         .iter()
         .map(|t| t.map(|i| i as u32))
         .collect();
+    let verts: BTreeSet<u32> = input.iter().flatten().copied().collect();
+    // Each facet of a finite tet whose three vertices are the patch's, with the vertices opposite it: the only
+    // facets read below (a tet with fewer than three patch vertices has none, so it is skipped unmapped).
+    let mut stored: BTreeMap<[u32; 3], BTreeSet<u32>> = BTreeMap::new();
+    for t in ids
+        .iter()
+        .map(|&id| &tri.tets[id as usize])
+        .filter(|t| !t.is_ghost())
+    {
+        if t.v.iter().filter(|v| verts.contains(v)).count() < 3 {
+            continue;
+        }
+        for i in 0..4 {
+            let f = facet(t.v, i);
+            if f.iter().all(|v| verts.contains(v)) {
+                stored.entry(f).or_default().insert(t.v[i]);
+            }
+        }
+    }
     if input.iter().all(|&t| stored.contains_key(&sorted(t))) {
         return patch.triangles.clone();
     }
-    let verts: BTreeSet<u32> = input.iter().flatten().copied().collect();
-    let plane: BTreeMap<[u32; 3], &BTreeSet<u32>> = stored
-        .iter()
-        .filter(|(f, _)| f.iter().all(|v| verts.contains(v)))
-        .map(|(&f, w)| (f, w))
-        .collect();
+    let plane: BTreeMap<[u32; 3], &BTreeSet<u32>> = stored.iter().map(|(&f, w)| (f, w)).collect();
     let key = |a: u32, b: u32| [a.min(b), a.max(b)];
     let outline: BTreeSet<[u32; 2]> = patch
         .outline
@@ -672,7 +719,7 @@ impl Triangulation {
     /// What the segment `a`-`b` crosses in the finite tets: facets it passes through (`(tet, slot)`) and
     /// edges it meets, found by `orient3d` signs. An edge is met properly (the segment is not an end of
     /// it and is not through a vertex of it).
-    fn crossings(&self, a: u32, b: u32) -> (Vec<(TetId, usize)>, Vec<[u32; 2]>) {
+    pub(crate) fn crossings(&self, a: u32, b: u32) -> (Vec<(TetId, usize)>, Vec<[u32; 2]>) {
         let (mut facets, mut edges) = (Vec::new(), Vec::new());
         // The tets the segment passes through form a chain from the star of `a`: start there and go on
         // across the facets of every tet that has a crossing, rather than testing every tet of the store.
@@ -924,6 +971,7 @@ pub(crate) fn recover_edges_marked(
     st: &mut EdgeState,
 ) -> Vec<[u32; 2]> {
     let mut missing: Vec<[u32; 2]> = edges.to_vec();
+    let mut stars: Option<Stars> = None;
     // A flip that recovers one edge can unblock an earlier one (a 4-4 shortens another edge's ring), so the
     // missing edges are retried in order until a pass recovers none.
     loop {
@@ -933,7 +981,17 @@ pub(crate) fn recover_edges_marked(
             if st.unchanged(tri, e) {
                 return true;
             }
-            let ok = tri.recover_edge(a, b, &st.marked, &mut st.version);
+            // An edge already present is what `recover_edge` would find first, without a flip; the stars answer
+            // that without scanning the store, and are rebuilt only after `recover_edge` may have flipped.
+            let ok = if stars
+                .get_or_insert_with(|| Stars::of(tri))
+                .has_edge(tri, a, b)
+            {
+                true
+            } else {
+                stars = None;
+                tri.recover_edge(a, b, &st.marked, &mut st.version)
+            };
             if ok {
                 st.marked.insert(e);
                 st.stuck.remove(&e);
@@ -948,6 +1006,77 @@ pub(crate) fn recover_edges_marked(
         if missing.is_empty() || missing.len() == before {
             return missing;
         }
+    }
+}
+
+/// `t` sorted.
+fn sorted3(mut t: [usize; 3]) -> [usize; 3] {
+    t.sort_unstable();
+    t
+}
+
+/// Every tet slot of the store around each vertex, as it stood when built: whether an edge is in the store by
+/// looking at one vertex's tets, where [`Triangulation::find_edge`] scans them all. Ghost tets are in it
+/// (`find_edge` counts them); the infinite vertex has no star.
+pub(crate) struct Stars {
+    /// Per vertex `v`, its tets are `tets[start[v]..start[v + 1]]`.
+    start: Vec<usize>,
+    tets: Vec<TetId>,
+}
+
+impl Stars {
+    /// The tets (ghosts included) holding `v` as built.
+    pub(crate) fn star(&self, v: u32) -> &[TetId] {
+        match self.start.get(v as usize..v as usize + 2) {
+            Some(r) => &self.tets[r[0]..r[1]],
+            None => &[],
+        }
+    }
+
+    pub(crate) fn of(tri: &Triangulation) -> Self {
+        let n = tri.points.len();
+        let mut start = vec![0_usize; n + 1];
+        for t in &tri.tets {
+            for &v in &t.v {
+                if v != INFINITE {
+                    start[v as usize + 1] += 1;
+                }
+            }
+        }
+        for v in 0..n {
+            start[v + 1] += start[v];
+        }
+        let mut next = start.clone();
+        let mut tets = vec![0; start[n]];
+        for (id, t) in tri.tets.iter().enumerate() {
+            for &v in &t.v {
+                if v != INFINITE {
+                    tets[next[v as usize]] = id as TetId;
+                    next[v as usize] += 1;
+                }
+            }
+        }
+        Stars { start, tets }
+    }
+
+    /// Whether some tet of the store as built holds all three of `t`: `has_facet(t)`.
+    pub(crate) fn has_facet(&self, tri: &Triangulation, t: [u32; 3]) -> bool {
+        let Some(range) = self.start.get(t[0] as usize..t[0] as usize + 2) else {
+            return tri.has_facet(t);
+        };
+        self.tets[range[0]..range[1]]
+            .iter()
+            .any(|&id| t.iter().all(|x| tri.tets[id as usize].v.contains(x)))
+    }
+
+    /// Whether some tet of the store as built holds both `a` and `b`: `find_edge(a, b).is_some()`.
+    fn has_edge(&self, tri: &Triangulation, a: u32, b: u32) -> bool {
+        let Some(range) = self.start.get(a as usize..a as usize + 2) else {
+            return tri.find_edge(a, b).is_some();
+        };
+        self.tets[range[0]..range[1]]
+            .iter()
+            .any(|&t| tri.tets[t as usize].v.contains(&b))
     }
 }
 
@@ -1046,10 +1175,21 @@ pub(crate) fn recover_facets(
 ) -> Vec<[u32; 3]> {
     let marked: HashSet<[u32; 2]> = edges.iter().map(|&[a, b]| [a.min(b), a.max(b)]).collect();
     let mut missing: Vec<[u32; 3]> = triangles.to_vec();
+    let mut stars: Option<Stars> = None;
     // Retried like the edges: a recovered facet can unblock an earlier one.
     loop {
         let before = missing.len();
-        missing.retain(|&t| !tri.recover_facet(t, &marked));
+        missing.retain(|&t| {
+            // A facet already present is what `recover_facet` would find first, without a flip (as for edges).
+            if stars
+                .get_or_insert_with(|| Stars::of(tri))
+                .has_facet(tri, t)
+            {
+                return false;
+            }
+            stars = None;
+            !tri.recover_facet(t, &marked)
+        });
         if missing.is_empty() || missing.len() == before {
             return missing;
         }
@@ -1189,6 +1329,41 @@ mod tests {
         assert!((0..3).any(|k| !tri.has_facet(patch.triangles[k].map(|i| i as u32))));
         let got = represent(&tri, &patch);
         assert_eq!(got.len(), patch.triangles.len(), "{got:?}");
+    }
+
+    // oracle: the scan itself (CR #3210's local scans): `represent_near`, reading only the stars of the patch's
+    // vertices, returns what `represent` returns over every tet, on the folded patch, the patch with a tet of four
+    // patch vertices, and a patch the store already holds.
+    #[test]
+    fn represent_near_reads_what_the_scan_of_every_tet_reads() {
+        let fold = [
+            p(-1., 0., 1.),
+            p(0., -1., 0.),
+            p(1., 0., 1.),
+            p(0., 1., 0.),
+            p(0., 0.25, 1.25),
+        ];
+        let pent = [
+            p(0., 0., 0.),
+            p(2., 0., 0.3),
+            p(3., 1.5, 0.),
+            p(1., 3., 0.3),
+            p(-1., 1.5, 0.),
+            p(-0.5, 1., -1.2),
+        ];
+        let cases = [
+            patch_in_store(&fold, 4, &[[0, 1, 2], [0, 2, 3]]),
+            patch_in_store(&fold, 4, &[[0, 1, 3], [1, 2, 3]]),
+            patch_in_store(&pent, 5, &[[0, 1, 2], [0, 2, 3], [0, 3, 4]]),
+        ];
+        for (tri, patch) in &cases {
+            assert_eq!(
+                represent_near(tri, patch, &Stars::of(tri)),
+                represent(tri, patch),
+                "{:?}",
+                patch.triangles
+            );
+        }
     }
 
     // oracle: study section 2.3 and 5 (disc-fan-N16 fails today at the point cap after 19.84 s). A fan-triangulated

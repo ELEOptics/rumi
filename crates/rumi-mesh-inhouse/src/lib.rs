@@ -258,6 +258,19 @@ fn assembly_tag(k: usize, tag: &str) -> String {
     }
 }
 
+/// The sized surfaces of several solids, overlaid ([`interface::overlay`]): the surfaces their volume meshes start
+/// from.
+fn overlaid_surfaces(
+    solids: &[(&Brep, &str)],
+    max_edge: Length,
+) -> Result<interface::Overlaid, Error> {
+    let surfaces = solids
+        .iter()
+        .map(|(brep, _)| sized_surface_of(brep, max_edge))
+        .collect::<Result<Vec<_>, _>>()?;
+    interface::overlay(&surfaces, max_edge)
+}
+
 /// Meshes several solids into one bonded mesh: the overlay, each solid frozen-meshed on its overlaid surface, the
 /// nodes merged through the overlay's shared ids (never by coordinates, ADR-0007), the shared triangles dropped
 /// from the boundary, tags by ADR-0054.
@@ -268,12 +281,8 @@ fn mesh_assembly(solids: &[(&Brep, &str)], max_edge: Length) -> Result<VolumeMes
             what: "rumi_mesh_inhouse::mesh_solids: two solids with one product",
         });
     }
-    let surfaces = solids
-        .iter()
-        .map(|(brep, _)| sized_surface_of(brep, max_edge))
-        .collect::<Result<Vec<_>, _>>()?;
-    let overlaid = interface::overlay(&surfaces, max_edge)?;
-    let mut strict: Vec<BTreeSet<String>> = vec![BTreeSet::new(); surfaces.len()];
+    let overlaid = overlaid_surfaces(solids, max_edge)?;
+    let mut strict: Vec<BTreeSet<String>> = vec![BTreeSet::new(); overlaid.meshes.len()];
     for bond in &overlaid.bonds {
         strict[bond.a.0].insert(bond.a.1.clone());
         strict[bond.b.0].insert(bond.b.1.clone());
@@ -361,6 +370,33 @@ pub fn mesh_solids(model: &StepModel, spec: &Spec) -> Result<VolumeMesh, Error> 
         .map(|s| (&s.brep, s.product.as_str()))
         .collect();
     mesh_named(&solids, spec.max_edge)
+}
+
+/// The surface each solid of `model` is volume-meshed from in [`mesh_solids`], in `StepModel::solids`' order: its
+/// sized surface (`spec.max_edge`, minimum angle 20 degrees), overlaid when there are several solids. A failing
+/// solid's surface, written out, is a repro of the tet stage alone (row AZ, E4-12); [`mesh_surface`] meshes it.
+///
+/// # Errors
+/// `Error::Failed` `inhouse` for no solid; the surface mesher's and the overlay's, as in [`mesh_solids`].
+pub fn solid_surfaces(model: &StepModel, spec: &Spec) -> Result<Vec<SurfaceMesh>, Error> {
+    match named_solids(model).as_slice() {
+        [] => Err(Error::Failed {
+            what: "inhouse",
+            detail: "the model has no solid".into(),
+        }),
+        [(brep, _)] => Ok(vec![sized_surface_of(brep, spec.max_edge)?]),
+        solids => Ok(overlaid_surfaces(solids, spec.max_edge)?.meshes),
+    }
+}
+
+/// The volume mesh of one closed surface, sized at `max_edge`, as [`mesh_solids`] meshes a solid's surface:
+/// `recover`, `refine_frozen_sized`, `improve`, the boundary check, then every `rumi-validate` check. The region is
+/// `surface`.
+///
+/// # Errors
+/// `Error::Failed` `mesh-tet`, `boundary` or `invalid mesh`, as in [`mesh_solids`].
+pub fn mesh_surface(surface: &SurfaceMesh, max_edge: Length) -> Result<VolumeMesh, Error> {
+    validated(volume_of(surface, &BTreeSet::new(), "surface", max_edge)?)
 }
 
 /// A model's solids with their product names, in `StepModel::solids`' order.

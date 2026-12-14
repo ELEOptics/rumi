@@ -1,4 +1,4 @@
-//! The `mesh`, `inspect`, `thermal_steady`, `structural_static` and `modal` tools: request DTOs that convert to the core types (no core type gains a
+//! The `mesh`, `inspect`, `thermal_steady`, `thermal_transient`, `structural_static` and `modal` tools: request DTOs that convert to the core types (no core type gains a
 //! derive, ADR-0009), the calls, and the core-error to error-kind map (spec E8-01).
 
 use std::collections::BTreeMap;
@@ -8,7 +8,8 @@ use rmcp::schemars::{self, JsonSchema};
 use rumi_core::StiffnessPerArea;
 use rumi_core::{
     Acceleration, AccelerationPsd, BodyForce, Conductivity, Cte, Density, Frequency, HeatFlow,
-    HeatFlux, HeatGeneration, HeatTransferCoeff, Length, Point3, Ratio, Stress, Temperature,
+    HeatFlux, HeatGeneration, HeatTransferCoeff, Length, Point3, Ratio, SpecificHeat, Stress,
+    Temperature, Time,
 };
 use rumi_jobs::Run;
 use rumi_mesh_gmsh::{ElementOrder, MeshSpec};
@@ -841,6 +842,35 @@ pub(crate) struct ThermalRequest {
     joints: Vec<JointDto>,
 }
 
+/// `thermal_transient` request: the steady fields that spec E5-06 item 4 takes, and the time stepping.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+pub(crate) struct ThermalTransientRequest {
+    /// The mesh to solve on.
+    mesh: MeshRequest,
+    /// Every boundary face in each plane is held at its temperature from the first step on.
+    fixed: Vec<FixedDto>,
+    /// Convective faces (default none).
+    #[serde(default)]
+    convection: Vec<ConvectionDto>,
+    /// Region name to conductivity in W/(m·K), one entry per region.
+    conductivity_w_per_m_k: BTreeMap<String, f64>,
+    /// Uniform heat generation in W/m³ (default 0).
+    #[serde(default)]
+    heat_generation_w_per_m3: f64,
+    /// The uniform initial temperature, in K.
+    t0_k: f64,
+    /// The step, in s.
+    dt_s: f64,
+    /// The output times in s: strictly ascending, each a multiple of `dt_s`, no two on one step, the last at most 1e8 steps of `dt_s`.
+    output_times_s: Vec<f64>,
+    /// Region name to density in kg/m³, one entry per region.
+    density_kg_per_m3: BTreeMap<String, f64>,
+    /// Region name to specific heat in J/(kg·K), one entry per region.
+    specific_heat_j_per_kg_k: BTreeMap<String, f64>,
+}
+
 /// A roller: the `fix` component of u is zero on the faces in the plane `axis = at_mm`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1074,6 +1104,9 @@ pub(crate) struct StructuralRequest {
     /// Thin elastic bonds between two regions (default none; ADR-0067). Every joint of the thermal run must be a bond here, with the same `between` in the same order.
     #[serde(default)]
     bonds: Vec<BondDto>,
+    /// The output time, in s, to read from a transient thermal run (`rumi-thermal-transient`): required there, one of its `output_times_s`; refused for a steady run (default none).
+    #[serde(default)]
+    time_s: Option<f64>,
 }
 
 /// JSON Schema of a request type.
@@ -1393,11 +1426,10 @@ pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolErr
     })
 }
 
-/// `thermal_steady`.
-pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
-    let req: ThermalRequest = parse(req)?;
-    // Every `invalid_request` comes before any `not_implemented` (quadratic in `spec`).
-    for c in &req.convection {
+/// The films' own values and face names, before anything is looked up or meshed: `h_w_per_m2_k` >= 0, and no
+/// `gmsh:<id>` face under `mesher: inhouse`.
+fn check_convection(convection: &[ConvectionDto], mesh: &MeshRequest) -> Result<(), ToolError> {
+    for c in convection {
         if c.h_w_per_m2_k.is_nan() || c.h_w_per_m2_k < 0.0 {
             return Err(err(
                 "invalid_request",
@@ -1408,8 +1440,8 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
             ));
         }
     }
-    if req.mesh.mesher == MesherDto::Inhouse
-        && let Some(c) = req.convection.iter().find(|c| c.face.starts_with("gmsh:"))
+    if mesh.mesher == MesherDto::Inhouse
+        && let Some(c) = convection.iter().find(|c| c.face.starts_with("gmsh:"))
     {
         return Err(err(
             "invalid_request",
@@ -1419,6 +1451,14 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
             ),
         ));
     }
+    Ok(())
+}
+
+/// `thermal_steady`.
+pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
+    let req: ThermalRequest = parse(req)?;
+    // Every `invalid_request` comes before any `not_implemented` (quadratic in `spec`).
+    check_convection(&req.convection, &req.mesh)?;
     if req.mesh.mesher == MesherDto::Inhouse {
         let named = (req.fixed_faces.iter().map(|f| ("fixed_faces", &f.face)))
             .chain(req.flux.iter().map(|f| ("flux", &f.face)))
@@ -1554,21 +1594,74 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
     })
 }
 
-/// The opened run `id` names under `runs_root`: `id` must be 64 lowercase hex digits and have a manifest.
-/// `field` is the request field `id` came from; the errors name it. The manifest's tool must be `tool`
-/// (`run_not_found` otherwise); a manifest that does not parse is `io`.
-fn existing_run(field: &str, tool: &str, id: &str, runs_root: &Path) -> Result<Run, ToolError> {
-    let opened = open_run(field, id, runs_root)?;
-    if opened.manifest.tool != tool {
-        return Err(err(
-            "run_not_found",
-            format!(
-                "{field}: run {id} is a {} run, not a {tool} run",
-                opened.manifest.tool
-            ),
-        ));
+/// A map of region name to number as a map of region name to quantity.
+fn by_region<T>(m: BTreeMap<String, f64>, f: fn(f64) -> T) -> BTreeMap<String, T> {
+    m.into_iter().map(|(r, v)| (r, f(v))).collect()
+}
+
+/// `thermal_transient`.
+pub(crate) fn thermal_transient(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
+    let req: ThermalTransientRequest = parse(req)?;
+    check_convection(&req.convection, &req.mesh)?;
+    let fixed: Vec<(FacePlane, Temperature)> = (req.fixed.iter())
+        .map(|f| {
+            (
+                FacePlane {
+                    axis: f.axis.into(),
+                    at: Length::new(f.at_mm),
+                },
+                Temperature::new(f.t_k),
+            )
+        })
+        .collect();
+    let convection: Vec<Convection> = (req.convection.into_iter())
+        .map(|c| Convection {
+            face: c.face,
+            h: HeatTransferCoeff::new(c.h_w_per_m2_k),
+            ambient: Temperature::new(c.ambient_k),
+        })
+        .collect();
+    let k = by_region(req.conductivity_w_per_m_k, Conductivity::new);
+    let rho = by_region(req.density_kg_per_m3, Density::new);
+    let cp = by_region(req.specific_heat_j_per_kg_k, SpecificHeat::new);
+    let times: Vec<Time> = req.output_times_s.iter().map(|&t| Time::new(t)).collect();
+    let input = rumi_thermal::TransientRunInput {
+        fixed: &fixed,
+        convection: &convection,
+        k: &k,
+        q: HeatGeneration::new(req.heat_generation_w_per_m3),
+        t0: Temperature::new(req.t0_k),
+        dt: Time::new(req.dt_s),
+        times: &times,
+        rho: &rho,
+        cp: &cp,
+    };
+    // Everything that needs no mesh, before the STEP is looked for or meshed. A bad time or step is the
+    // request's, `invalid_request` with the check's own text; a region error is `unknown_region`.
+    input.check().map_err(|e| match &e {
+        rumi_core::Error::Failed {
+            what: "transient",
+            detail,
+        } => err("invalid_request", detail.clone()),
+        _ => core_error(&e),
+    })?;
+    let spec = req.mesh.spec()?;
+    let step = req.mesh.step()?;
+    let id = match req.mesh.mesher {
+        MesherDto::Gmsh => {
+            rumi_thermal::run_transient_meshed(step.path()?, &spec, &input, runs_root)
+        }
+        MesherDto::Inhouse => {
+            let (mesh_run, mesh) = inhouse_mesh(step, &spec, &req.mesh.face_queries(), runs_root)?;
+            rumi_thermal::run_transient_on_mesh(&mesh, &mesh_run.id, &input, runs_root)
+        }
     }
-    Ok(opened)
+    .map_err(|e| core_error(&e))?;
+    let run_id = id.as_str().to_string();
+    Ok(ToolOutput {
+        result: json!({ "run_id": run_id }),
+        run_id,
+    })
 }
 
 /// The opened run `id` names under `runs_root`, whatever its tool: `id` must be 64 lowercase hex digits and have a
@@ -1644,12 +1737,25 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
         general.insert(region.clone(), material.material(region, t_ref)?);
     }
     let bonds = bonds_of(&req.bonds)?;
-    let thermal = existing_run(
-        "thermal_run_id",
-        "rumi-thermal",
-        &req.thermal_run_id,
-        runs_root,
-    )?;
+    let thermal = open_run("thermal_run_id", &req.thermal_run_id, runs_root)?;
+    if !matches!(
+        thermal.manifest.tool.as_str(),
+        "rumi-thermal" | "rumi-thermal-transient"
+    ) {
+        return Err(err(
+            "run_not_found",
+            format!(
+                "thermal_run_id: run {} is a {} run, not a rumi-thermal or rumi-thermal-transient run",
+                req.thermal_run_id, thermal.manifest.tool
+            ),
+        ));
+    }
+    let time = req.time_s.map(Time::new);
+    // A bad time is the request's, before the stale check.
+    rumi_structural::stored_time(&thermal, time).map_err(|e| match &e {
+        rumi_core::Error::Failed { what: "time", .. } => err("invalid_request", e.to_string()),
+        _ => core_error(&e),
+    })?;
     // The thermal run's mesh run must exist (`run_not_found` otherwise) and be a Gmsh or in-house run; an
     // upstream that is not exactly one run is left to the core.
     let mesher = match thermal.manifest.upstream.as_slice() {
@@ -1724,6 +1830,7 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
         mesh: inhouse.as_ref(),
         general: Some(&general),
         bonds: &bonds,
+        time,
         ..options
     };
     let run = rumi_structural::run_static(&thermal.id, &input, &options, runs_root)
@@ -2201,6 +2308,33 @@ mod tests {
         assert!(e.detail.contains("brep:<i>"), "{}", e.detail);
     }
 
+    /// Given a `thermal_transient` with an output time of 1.5 dt, and one whose density names no region the
+    /// conductivity names, over a STEP that does not exist; when called; then `invalid_request` naming the time
+    /// and the nearest multiples, and `unknown_region`, each before the STEP is looked for or meshed.
+    /// oracle: spec E5-06 items 3 and 4 (the checks need no mesh); spec E8-01 Error kinds
+    #[test]
+    fn a_bad_transient_request_is_refused_before_meshing() {
+        let req = |times: &str, rho: &str| {
+            format!(
+                r#"{{"mesh": {{"step_path": "/nonexistent.step", "size_mm": 5.0}}, "fixed": [],
+                "conductivity_w_per_m_k": {{"gmsh:1": 1.0}}, "density_kg_per_m3": {rho},
+                "specific_heat_j_per_kg_k": {{"gmsh:1": 1.0}}, "t0_k": 300.0, "dt_s": 1.0,
+                "output_times_s": {times}}}"#
+            )
+        };
+        let e = thermal_transient(
+            &req("[1.5]", r#"{"gmsh:1": 1.0}"#),
+            Path::new("/nonexistent-runs"),
+        )
+        .unwrap_err();
+        assert_eq!(e.kind, "invalid_request", "{}", e.detail);
+        for needle in ["1.5", "1 s", "2 s"] {
+            assert!(e.detail.contains(needle), "{needle} in {}", e.detail);
+        }
+        let e = thermal_transient(&req("[1.0]", "{}"), Path::new("/nonexistent-runs")).unwrap_err();
+        assert_eq!(e.kind, "unknown_region", "{}", e.detail);
+    }
+
     /// Given an in-house `thermal_steady` whose `fixed_faces`, `flux` or `power` names `gmsh:1`; when
     /// called; then `invalid_request` naming the field and the accepted forms, before any mesh is made.
     /// oracle: spec E8-01 as amended by row `loads-by-face`: a face is named as `convection`'s is
@@ -2394,6 +2528,86 @@ mod tests {
             status: std::process::ExitStatus::from_raw(1 << 8),
             stderr: stderr.to_string(),
         }
+    }
+
+    fn static_req(thermal_run_id: &str, extra: &str) -> String {
+        format!(
+            r#"{{"thermal_run_id": "{thermal_run_id}", "t_ref_k": 293.0, "materials": {{}}, "rollers": []{extra}}}"#
+        )
+    }
+
+    fn time_root(name: &str) -> std::path::PathBuf {
+        let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp")).join(name);
+        let _ = std::fs::remove_dir_all(&root);
+        root
+    }
+
+    /// Given a `rumi-thermal-transient` run that stored 5 and 20; when `structural_static` runs without `time_s`;
+    /// then it is `invalid_request` with the spec's text.
+    /// oracle: spec E5-06 item 6, E8-01 `structural_static`
+    #[test]
+    fn a_transient_thermal_run_needs_time_s() {
+        let root = time_root("a_transient_thermal_run_needs_time_s");
+        let run = Run::create(&root, "rumi-thermal-transient", "0", &[], &[]).unwrap();
+        std::fs::write(run.dir.join("times.json"), r#"{"keys": ["5", "20"]}"#).unwrap();
+        let e = structural_static(&static_req(run.id.as_str(), ""), &root).unwrap_err();
+        assert_eq!(e.kind, "invalid_request", "{}", e.detail);
+        assert_eq!(
+            e.detail,
+            format!(
+                "time: thermal run {} is transient: time_s is required; stored: 5, 20",
+                run.id.as_str()
+            )
+        );
+    }
+
+    /// Given a steady `rumi-thermal` run; when `structural_static` runs with `time_s`; then it is `invalid_request`.
+    /// oracle: spec E5-06 item 6 (a steady run with a time is refused)
+    #[test]
+    fn time_s_on_a_steady_run_is_invalid() {
+        let root = time_root("time_s_on_a_steady_run_is_invalid");
+        let run = Run::create(&root, "rumi-thermal", "0", &[], &[]).unwrap();
+        let e =
+            structural_static(&static_req(run.id.as_str(), r#", "time_s": 5"#), &root).unwrap_err();
+        assert_eq!(e.kind, "invalid_request", "{}", e.detail);
+        assert!(e.detail.starts_with("time:"), "{}", e.detail);
+    }
+
+    /// Given a transient run whose mesh run's file changed since it was read; when `structural_static` runs
+    /// without `time_s`; then the time error comes, not `stale_run`.
+    /// oracle: spec E8-01's ordering paragraph (the time check after the run lookup, before `stale_run`)
+    #[test]
+    fn a_time_error_comes_before_stale_run() {
+        let root = time_root("a_time_error_comes_before_stale_run");
+        let mesh = Run::start(&root, "gmsh", "0", &[], &[]).unwrap();
+        std::fs::write(mesh.dir.join("mesh.bin"), b"a").unwrap();
+        let mesh = mesh.finish().unwrap();
+        let run = Run::start(
+            &root,
+            "rumi-thermal-transient",
+            "0",
+            &[],
+            std::slice::from_ref(&mesh.id),
+        )
+        .unwrap();
+        std::fs::write(run.dir.join("times.json"), r#"{"keys": ["5"]}"#).unwrap();
+        let run = run.finish().unwrap();
+        std::fs::write(mesh.dir.join("mesh.bin"), b"b").unwrap();
+        let e = structural_static(&static_req(run.id.as_str(), ""), &root).unwrap_err();
+        assert_eq!(e.kind, "invalid_request", "{}", e.detail);
+        let e =
+            structural_static(&static_req(run.id.as_str(), r#", "time_s": 5"#), &root).unwrap_err();
+        assert_eq!(e.kind, "stale_run", "{}", e.detail);
+    }
+
+    /// Given a mesh run's id as `thermal_run_id`; when `structural_static` runs; then it is `run_not_found`.
+    /// oracle: spec E8-01 Error kinds: a run of another tool is `run_not_found`
+    #[test]
+    fn a_mesh_run_as_thermal_run_id_is_run_not_found() {
+        let root = time_root("a_mesh_run_as_thermal_run_id_is_run_not_found");
+        let run = Run::create(&root, "gmsh", "0", &[], &[]).unwrap();
+        let e = structural_static(&static_req(run.id.as_str(), ""), &root).unwrap_err();
+        assert_eq!(e.kind, "run_not_found", "{}", e.detail);
     }
 
     /// Given a run whose manifest tool is `rumi-thermal`; when `read_mesh_run` reads it; then it is `run_not_found`,

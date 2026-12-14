@@ -1292,6 +1292,7 @@ dependencies = [
  "rumi-mesh",
  "rumi-mesh-gmsh",
  "rumi-predicates",
+ "rumi-validate",
 ]
 
 [[package]]
@@ -1349,6 +1350,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rumi-mesh-axi"
+version = "0.1.0"
+dependencies = [
+ "rumi-core",
+ "rumi-fem",
+ "rumi-mesh",
+ "rumi-mesh-inhouse",
+ "rumi-parts",
+ "rumi-validate",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "rumi-mesh-gmsh"
 version = "0.1.0"
 dependencies = [
@@ -1378,6 +1392,22 @@ dependencies = [
  "rumi-validate",
  "serde_json",
  "spade",
+]
+
+[[package]]
+name = "rumi-mesh-score"
+version = "0.1.0"
+dependencies = [
+ "rumi-brep",
+ "rumi-core",
+ "rumi-jobs",
+ "rumi-mesh",
+ "rumi-mesh-gmsh",
+ "rumi-mesh-inhouse",
+ "rumi-parts",
+ "rumi-step",
+ "rumi-validate",
+ "serde_json",
 ]
 
 [[package]]

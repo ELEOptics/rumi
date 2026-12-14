@@ -1,0 +1,99 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ExportSeries",
+  "description": "`export_series.json` (spec E5-06 item 7): a transient run's output times and, on each boundary face, the temperature at every one of them.",
+  "type": "object",
+  "required": [
+    "faces",
+    "frame",
+    "run",
+    "times_s",
+    "upstream",
+    "version"
+  ],
+  "properties": {
+    "faces": {
+      "description": "Each boundary face tag to its nodes and temperatures.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/SeriesFace"
+      }
+    },
+    "frame": {
+      "description": "The frame of `xyz_mm`: `step`.",
+      "type": "string"
+    },
+    "run": {
+      "description": "The id of the transient run that wrote this file.",
+      "type": "string"
+    },
+    "times_s": {
+      "description": "The output times in s, ascending.",
+      "type": "array",
+      "items": {
+        "type": "number",
+        "format": "double"
+      }
+    },
+    "upstream": {
+      "description": "The run's upstream chain, nearest first, as in ADR-0018.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "version": {
+      "description": "The format's version: 1. The schema pins it, and deserialising rejects any other.",
+      "type": "integer",
+      "format": "uint32",
+      "maximum": 1.0,
+      "minimum": 1.0
+    }
+  },
+  "definitions": {
+    "SeriesFace": {
+      "description": "One face of an [`ExportSeries`]: nodes that do not change with time, and the temperature at each time.",
+      "type": "object",
+      "required": [
+        "T_K_series",
+        "nodes",
+        "xyz_mm"
+      ],
+      "properties": {
+        "T_K_series": {
+          "description": "One entry per `times_s` element: each node's temperature in K at that time, over `nodes`.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            }
+          }
+        },
+        "nodes": {
+          "description": "The face's node ids, ascending, as in `export.json`.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0.0
+          }
+        },
+        "xyz_mm": {
+          "description": "Each node's coordinates in mm, in `frame`.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "maxItems": 3,
+            "minItems": 3
+          }
+        }
+      }
+    }
+  }
+}

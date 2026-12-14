@@ -57,9 +57,11 @@ impl Default for Params {
 }
 
 /// The most rounds of boundary-piece splitting before a face still asking is `Failed` (spec E4-05, step 6,
-/// "Termination"; a count, not a tolerance). 60: #2377's worst was 31 rounds and 250 splits (barrel at 30 degrees, none
-/// under 20), so a mesh that reaches it is not settling.
-pub const SPLIT_ROUND_CAP: usize = 60;
+/// "Termination"; a count, not a tolerance). 120 (CR #3150; 60 until then): with a face's asks collected across its passes
+/// the worst measured is 19 rounds (NIST stc_08 at a twentieth of the diagonal, 2026-12-11), and without that the same
+/// parts needed 100 to 107, so 120 is over six times the worst and past the old serial tail: a mesh that reaches it is
+/// not settling.
+pub const SPLIT_ROUND_CAP: usize = 120;
 
 const SLIT: Error = Error::NotImplemented {
     what: "rumi_mesh_surf::mesh: slit loop or trim",
