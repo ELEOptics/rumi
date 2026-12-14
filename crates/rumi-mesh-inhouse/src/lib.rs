@@ -151,9 +151,11 @@ fn same_but_swapped_quads(want: &[[usize; 3]], got: &[[usize; 3]]) -> bool {
 /// Refuses a volume mesh whose boundary is not the surface mesh: its first `recovered.len()` nodes are `recover`'s,
 /// bit for bit (so a later merge by node id holds; they may differ from the surface's by up to `PLANAR_SNAP`, which
 /// `recover` snaps by design), the face tags are the surface's, and every tag has the surface's triangles by id, with
-/// the same winding, except for wall quads that carry their other diagonal (spec E4-09, `same_but_swapped_quads`), and
-/// for the splits at `recover`'s reported Steiner points (the recovered nodes past the surface's), which are undone first
-/// ([`unsplit`], CR #3223). Any other boundary change of `recover` shows up in the triangles.
+/// the same winding, except (spec E4-09): on a tag not in `strict`, each flat patch of two or more triangles is
+/// compared as a whole, any triangulation of it with `recover`'s reported Steiner points (the recovered nodes past the
+/// surface's) on its outline ([`tiles_patch`], CR #3223 decision 4); a triangle of its own may be split at reported
+/// points on its edges, undone first ([`unsplit`], CR #3223), and two such triangles may carry their quad's other
+/// diagonal (`same_but_swapped_quads`). Any other boundary change of `recover` shows up in the triangles.
 #[cfg(test)]
 fn check_boundary(
     surface: &SurfaceMesh,
@@ -845,8 +847,9 @@ fn mesh_assembly(solids: &[(&Brep, &str)], max_edge: Length) -> Result<VolumeMes
 /// # Errors
 /// `Error::NotImplemented` for several solids of one product, and the overlay's; `Error::Failed` for no solid, a
 /// failing stage (`what` `mesh-surf` stages as they come, `mesh-tet`), a boundary that is not the (overlaid) surface
-/// mesh (`boundary`: other nodes than `recover`'s first, other tags, or other triangles per tag but for quads that
-/// carry their other diagonal, which a bonded face does not allow), or a mesh that fails a check (`invalid mesh`).
+/// mesh (`boundary`: other nodes than `recover`'s first, other tags, or other triangles per tag than spec E4-09 allows:
+/// a flat patch retriangulated at reported points, a triangle split at them, a quad's other diagonal, none of which a
+/// bonded face allows), or a mesh that fails a check (`invalid mesh`).
 pub fn mesh_solids(model: &StepModel, spec: &Spec) -> Result<VolumeMesh, Error> {
     let solids: Vec<(&Brep, &str)> = model
         .solids

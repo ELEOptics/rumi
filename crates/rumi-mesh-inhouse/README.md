@@ -12,16 +12,19 @@ One or several solids per model. Several solids become one bonded mesh (below).
 
 - `Spec { max_edge, import_tolerance }`: what to mesh.
 - `mesh_solids(&StepModel, &Spec) -> Result<VolumeMesh, rumi_core::Error>`: meshes the solids: the sized surface
-  (`max_edge` h, `min_angle` 20 degrees), `recover`, `refine_frozen_sized` at sqrt 2 h (`INTERIOR_SIZE_BAND`: no
+  (`max_edge` h, `min_angle` 20 degrees), `recover_split` (`recover` with E4-08 step 1's split rounds, CR #3223), `refine_frozen_sized` at sqrt 2 h (`INTERIOR_SIZE_BAND`: no
   tet outside the driver's exception with a longer edge), `improve` (whose flips, insertions and smoothing can lengthen
   some edges again: the slab of `fixtures/heat_load` at 0.1 mm ends with interior edges to 2.12 h, median 1.00 h, 90%
   of all edges within h / sqrt 2 to sqrt 2 h; ADR-0071), then every `Check::ALL`. The region
   is the product name, face tags of one solid are `brep:<i>` (several: below). Before the checks it
   compares the boundary with the surface: the mesh's first nodes must be `recover`'s, bit for bit (they may differ
   from the surface's by up to `PLANAR_SNAP`, which `recover` snaps by design), and each tag's triangles must be the
-  surface's, by node id and winding, with one exception: the triangles lost and gained of a tag may pair off two for two,
-  each pair the same four nodes and the same directed outline edges, as a wall quad carrying its other diagonal (spec
-  E4-09); else `Error::Failed { what: "boundary", .. }`.
+  surface's, by node id and winding, but for these (spec E4-09): on a tag the overlay did not bond, each flat patch of
+  two or more triangles (E4-07 step 6.0's rule, computed by the check) may be any triangulation of it whose extra
+  nodes are `recover`'s reported points on its outline, by four exact conditions (CR #3223 decision 4); a triangle of its
+  own may be split at reported points on its edges (CR #3223), and two such triangles may carry their quad's other
+  diagonal; a bonded tag must hold the surface's triangles exactly, with no reported point; else
+  `Error::Failed { what: "boundary", .. }`.
 - `solid_surfaces(&StepModel, &Spec) -> Result<Vec<SurfaceMesh>, Error>`: the surface each solid is volume-meshed
   from in `mesh_solids` (sized, overlaid when there are several); `mesh_surface(&SurfaceMesh, max_edge)` volume-meshes
   one of them alone, region `surface`, with `mesh_solids`' stages and checks. A failing solid's surface, dumped, is a
