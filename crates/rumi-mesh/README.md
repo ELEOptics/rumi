@@ -17,6 +17,9 @@ IO and the mesh checkers are E4-02.
 - `VolumeMesh::face_nodes(tag, with_mids) -> Vec<usize>`: the distinct nodes of a boundary tag (triangles and quads), ascending; the
   mid-edge nodes too when `with_mids`. Empty for an unknown tag.
 - `VolumeMesh::face_tags() -> Vec<&str>`: the union of `boundary`'s and `boundary_quads`' tags, sorted.
+- `merge(a, b) -> Result<VolumeMesh, rumi_core::Error>`: `b`'s nodes, cells, regions, boundary tags (`boundary`, `boundary_quads`, `boundary_mids`) and
+  mid-edge nodes appended after `a`'s, `b`'s node ids offset by `a`'s node count; `regions` is rebuilt in ADR-0058's cell order. A boundary
+  tag or region name in both meshes is `Error::Failed { what: "merge" }` naming it.
 - `read_msh(text) -> Result<VolumeMesh, Error>`: parses MSH 4.1 ASCII (`$MeshFormat`, `$Entities`, `$Nodes`,
   `$Elements`; other sections skipped). Coordinates are taken as mm. A surface that `$Entities` lists as
   bounding two volumes (a bonded interface) is interior: its triangles are not in `boundary`. Points and lines are skipped; types 2
