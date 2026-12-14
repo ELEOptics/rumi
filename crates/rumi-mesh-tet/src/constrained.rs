@@ -574,8 +574,6 @@ fn sorted(mut t: [u32; 3]) -> [u32; 3] {
     t
 }
 
-/// Whether the finite tet or ghost `t` conflicts with `p`, the new vertex `x`: `insphere_sos` `Positive` (ids are the
-/// vertex ids, so ties break as `Triangulation::insert` breaks them). Called on finite tets only.
 /// Whether a new face of the insertion of `p` (`p` and an edge two boundary facets of the cavity share) would not be
 /// locally Delaunay: the far node of one facet strictly inside the circumsphere of the new tet on the other (CR #3223).
 /// `boundary` is the cavity's (cavity tet, slot, outside tet, slot back); a facet `p` does not see strictly is skipped
@@ -611,6 +609,8 @@ fn breaks_a_new_face(
     })
 }
 
+/// Whether the finite tet or ghost `t` conflicts with `p`, the new vertex `x`: `insphere_sos` `Positive` (ids are the
+/// vertex ids, so ties break as `Triangulation::insert` breaks them). Called on finite tets only.
 fn conflicts(tri: &Triangulation, t: TetId, p: Point3, x: u32) -> bool {
     let tet = &tri.tets[t as usize];
     let q = tet.v.map(|i| tri.points[i as usize]);

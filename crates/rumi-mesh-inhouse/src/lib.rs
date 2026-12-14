@@ -1,5 +1,5 @@
 //! STEP to a Tet4 `VolumeMesh` with the in-house mesher (plan 2470). `mesh_solids` runs the
-//! sized surface, `recover`, `refine_frozen_sized` and `improve`; `mesh_step` reads the file and writes the run.
+//! sized surface, `recover_split` (`recover` with E4-08 step 1's split rounds), `refine_frozen_sized` and `improve`; `mesh_step` reads the file and writes the run.
 
 pub mod faces;
 pub mod interface;
@@ -347,7 +347,7 @@ fn check_boundary_strict(
     Ok(())
 }
 
-/// One solid's volume mesh on `surface`, sized at `max_edge`: `recover`, `refine_frozen_sized` (no tet outside its
+/// One solid's volume mesh on `surface`, sized at `max_edge`: `recover_split`, `refine_frozen_sized` (no tet outside its
 /// exception with an edge over [`INTERIOR_SIZE_BAND`] times `max_edge`, ADR-0071), `improve`, then the boundary check,
 /// the tags in `strict` held to the surface's exact triangles. The region is `product`.
 fn volume_of(
@@ -494,7 +494,7 @@ fn mesh_assembly(solids: &[(&Brep, &str)], max_edge: Length) -> Result<VolumeMes
 }
 
 /// Meshes the solids of `model` into a `VolumeMesh`: the sized surface (`spec.max_edge`, minimum angle 20 degrees),
-/// `recover`, `refine_frozen_sized` (the interior sized too, ADR-0071), `improve`, then every `rumi-validate` check. The region is the solid's product name;
+/// `recover_split`, `refine_frozen_sized` (the interior sized too, ADR-0071), `improve`, then every `rumi-validate` check. The region is the solid's product name;
 /// face tags of one solid are the surface mesh's (`brep:<i>`, ADR-0032). Several solids run the overlay first, mesh
 /// each on its overlaid surface, merge the nodes through the overlay's shared ids and drop the shared triangles from
 /// the boundary; their tags are `brep:<k>:<i>`, solid `k` and face `i`, and a wholly bonded face has none (ADR-0054).
@@ -531,7 +531,7 @@ pub fn solid_surfaces(model: &StepModel, spec: &Spec) -> Result<Vec<SurfaceMesh>
 }
 
 /// The volume mesh of one closed surface, sized at `max_edge`, as [`mesh_solids`] meshes a solid's surface:
-/// `recover`, `refine_frozen_sized`, `improve`, the boundary check, then every `rumi-validate` check. The region is
+/// `recover_split`, `refine_frozen_sized`, `improve`, the boundary check, then every `rumi-validate` check. The region is
 /// `surface`.
 ///
 /// # Errors

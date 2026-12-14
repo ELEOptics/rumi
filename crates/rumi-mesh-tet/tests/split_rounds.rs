@@ -66,7 +66,8 @@ fn reported(surface: &SurfaceMesh, plain: &Recovered, r: &Recovered) {
 
 #[test]
 fn triplet_2816_restores_after_split_rounds() {
-    // oracle: property as the file's; the prototype measured 3 splits in 2 rounds and no recovery point (CR #3223)
+    // oracle: property as the file's for `left`; measurement the point count, 3, is the scratch prototype's on #3223
+    // (hyp10/hyp11, an earlier implementation of the same rounds: 3 splits in 2 rounds, no recovery point)
     let surface = surface::read_dump("triplet-2816");
     let plain = recover(&surface, &[]).expect("recovers");
     assert_eq!(left(&plain), Some(4), "the fixture: recover leaves 4 faces");
@@ -89,7 +90,8 @@ fn with_no_round_it_is_recover() {
 #[test]
 fn the_round_cap_refuses_with_its_count() {
     // oracle: property spec E4-08 step 1 (CR #3223): faces still left after the last allowed round are refused with
-    // the count of faces and of rounds; triplet-2816 needs 2 rounds and leaves 1 face after the first
+    // the count of faces and of rounds; measurement the counts (2 rounds, 1 face after the first) are the scratch
+    // prototype's on #3223
     let surface = surface::read_dump("triplet-2816");
     let e = recover_split(&surface, &[], 1).unwrap_err();
     assert_eq!(
