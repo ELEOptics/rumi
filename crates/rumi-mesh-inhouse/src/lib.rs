@@ -169,15 +169,16 @@ fn check_boundary(
 /// possible (all four under one tag) the point is taken to split the diagonal it lies nearer to, in `f64`: the other
 /// pairing gives the same two triangles' quad on its other diagonal, which the comparison after it accepts on a
 /// non-strict tag. A point on the outline of a flat patch, which is compared as a whole ([`tiles_patch`], CR #3223
-/// decision 4), has only this side's two triangles here: they merge back into one when the patch side holds their two
-/// open edges the other way (`flat`, the directed edges of the patches' triangles). `None` when a triangle has a node
-/// at or past `end`, or a point is not such a split.
+/// decision 4), has only this side's two triangles here: they merge back into one when the patch's chain runs the
+/// other way between the same two nodes, the points newer than this one skipped (they are undone already: `chains`,
+/// each patch outline chain's nodes in order, and where each reported point is on one). `None` when a triangle has a
+/// node at or past `end`, or a point is not such a split.
 fn unsplit(
     boundary: &BTreeMap<String, Vec<[usize; 3]>>,
     nodes: &[rumi_core::units::Point3],
     first: usize,
     end: usize,
-    flat: &BTreeSet<(usize, usize)>,
+    chains: &Chains,
 ) -> Option<BTreeMap<String, Vec<[usize; 3]>>> {
     if first == end {
         return Some(boundary.clone());
@@ -241,7 +242,12 @@ fn unsplit(
             } else {
                 return None;
             };
-            if g != h || u == w || !flat.contains(&(u, s)) || !flat.contains(&(s, w)) {
+            // The patch side runs u -> s -> w along its chain, older points and surface nodes only.
+            let &(c, k) = chains.at.get(&s)?;
+            let chain = &chains.list[c];
+            let prev = chain[..k].iter().rev().find(|&&x| x < s)?;
+            let next = chain[k + 1..].iter().find(|&&x| x < s)?;
+            if g != h || u == w || *prev != u || *next != w {
                 return None;
             }
             tris[i] = None;
@@ -310,6 +316,14 @@ fn unsplit(
         out.get_mut(tags[g])?.push(t);
     }
     Some(out)
+}
+
+/// The outline chains of the flat patches (nodes in order, surface node to surface node through reported points) and,
+/// for each reported point on one, its chain and position.
+#[derive(Default)]
+struct Chains {
+    list: Vec<Vec<usize>>,
+    at: BTreeMap<usize, (usize, usize)>,
 }
 
 /// The flat patches of one tag's triangles `tris` (spec E4-07 step 6.0, computed here rather than read from `recover`):
@@ -400,14 +414,14 @@ fn outline(ts: &[[usize; 3]]) -> Option<Vec<(usize, usize)>> {
 ///    not change a sign).
 ///
 /// Together these tile the polygon of the chains once: the winding number of the outline cycle is each point's count
-/// of covering triangles, all wound one way. No tolerance.
+/// of covering triangles, all wound one way. No tolerance. The outline chains when it tiles, `None` when not.
 fn tiles_patch(
     want: &[[usize; 3]],
     got: &[[usize; 3]],
     nodes: &[rumi_core::units::Point3],
     first: usize,
     end: usize,
-) -> bool {
+) -> Option<Vec<Vec<usize>>> {
     let own: BTreeSet<usize> = want.iter().flatten().copied().collect();
     let used: BTreeSet<usize> = got.iter().flatten().copied().collect();
     if !own.is_subset(&used)
@@ -415,11 +429,10 @@ fn tiles_patch(
             .iter()
             .any(|&v| v >= end || (v < first && !own.contains(&v)))
     {
-        return false;
+        return None;
     }
-    let (Some(mut want_outline), Some(got_outline)) = (outline(want), outline(got)) else {
-        return false;
-    };
+    let mut want_outline = outline(want)?;
+    let got_outline = outline(got)?;
     let mut next: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     let mut into: BTreeMap<usize, usize> = BTreeMap::new();
     for &(a, b) in &got_outline {
@@ -430,29 +443,31 @@ fn tiles_patch(
         .iter()
         .any(|&v| v >= first && (next.get(&v).map_or(0, Vec::len) != 1 || into.get(&v) != Some(&1)))
     {
-        return false;
+        return None;
     }
     let mut traced = Vec::new();
+    let mut chains = Vec::new();
     let mut walked = 0;
     for &(a, b) in &got_outline {
         if a >= first {
             continue;
         }
-        let mut cur = b;
+        let mut chain = vec![a, b];
         walked += 1;
-        while cur >= first {
-            cur = next[&cur][0];
+        while chain[chain.len() - 1] >= first {
+            chain.push(next[&chain[chain.len() - 1]][0]);
             walked += 1;
             if walked > got_outline.len() {
-                return false;
+                return None;
             }
         }
-        traced.push((a, cur));
+        traced.push((a, chain[chain.len() - 1]));
+        chains.push(chain);
     }
     traced.sort_unstable();
     want_outline.sort_unstable();
     if walked != got_outline.len() || traced != want_outline {
-        return false;
+        return None;
     }
     let xyz = |v: usize| [nodes[v].x.value(), nodes[v].y.value(), nodes[v].z.value()];
     let [a, b, c] = want[0].map(xyz);
@@ -483,12 +498,12 @@ fn tiles_patch(
     };
     let wound = |t: &[usize; 3]| orient3d(flat(t[0]), flat(t[1]), flat(t[2]), apex);
     let seed = wound(&want[0]);
-    seed != Orientation::Zero && got.iter().all(|t| wound(t) == seed)
+    (seed != Orientation::Zero && got.iter().all(|t| wound(t) == seed)).then_some(chains)
 }
 
-/// The flat patch among `ks` (of `patches`, seeds in `want`) whose plane the triangle `t`'s centroid is nearest, in
-/// `f64`: only to choose which patch `t` is compared with when its surface nodes are on more than one (a crease);
-/// [`tiles_patch`] then decides exactly, so a wrong choice is a refusal, never a pass.
+/// The patch among `ks` (of `patches`, flat or of one triangle, seeds in `want`) whose plane the triangle `t`'s centroid is nearest, in
+/// `f64`: only to choose which patch `t` is compared with when its surface nodes are on more than one (a crease, or a
+/// corner); [`tiles_patch`] and the undo then decide exactly, so a wrong choice is a refusal, never a pass.
 fn nearest_patch(
     ks: &[usize],
     patches: &[&Vec<usize>],
@@ -563,7 +578,7 @@ fn check_boundary_strict(
     }
     // On a non-strict tag each flat patch of two or more triangles is compared as a whole (CR #3223 decision 4); the
     // rest, the strict tags and the patches of one triangle, by the splits undone (CR #3223).
-    let mut flat_edges: BTreeSet<(usize, usize)> = BTreeSet::new();
+    let mut chains = Chains::default();
     let mut rest_got: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
     let mut rest_want: BTreeMap<&String, Vec<[usize; 3]>> = BTreeMap::new();
     for (tag, want) in &surface.boundary {
@@ -574,9 +589,17 @@ fn check_boundary_strict(
             continue;
         }
         let patches = flat_patches(want, &mesh.nodes);
+        let all: Vec<&Vec<usize>> = patches.iter().collect();
         let flat: Vec<&Vec<usize>> = patches.iter().filter(|p| p.len() > 1).collect();
+        // Each patch's place among the flat ones, `None` for a patch of one triangle.
+        let mut place = Vec::with_capacity(patches.len());
+        let mut flats = 0;
         let mut of_node: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-        for (k, p) in flat.iter().enumerate() {
+        for (k, p) in patches.iter().enumerate() {
+            place.push((p.len() > 1).then(|| {
+                flats += 1;
+                flats - 1
+            }));
             let vs: BTreeSet<usize> = p.iter().flat_map(|&i| want[i]).collect();
             for v in vs {
                 of_node.entry(v).or_default().push(k);
@@ -585,30 +608,54 @@ fn check_boundary_strict(
         let mut mine: Vec<Vec<[usize; 3]>> = vec![Vec::new(); flat.len()];
         let mut rest = Vec::new();
         for &t in got {
-            // The patches holding all of `t`'s surface nodes (any, when it has none).
-            let mut ks: Vec<usize> = (0..flat.len()).collect();
-            for &v in t.iter().filter(|&&v| v < first) {
+            // The patches, flat or of one triangle, holding all of `t`'s surface nodes (any, when it has none).
+            let mut surface_nodes = t.iter().filter(|&&v| v < first);
+            let mut ks: Vec<usize> = match surface_nodes.next() {
+                Some(v) => of_node.get(v).cloned().unwrap_or_default(),
+                None => (0..patches.len()).collect(),
+            };
+            for &v in surface_nodes {
                 let on = of_node.get(&v).map_or(&[][..], Vec::as_slice);
                 ks.retain(|k| on.contains(k));
             }
-            match ks.as_slice() {
-                [] => rest.push(t),
-                [k] => mine[*k].push(t),
-                _ => mine[nearest_patch(&ks, &flat, want, t, &mesh.nodes)].push(t),
+            let k = match ks.as_slice() {
+                [] => None,
+                [k] => Some(*k),
+                _ => Some(nearest_patch(&ks, &all, want, t, &mesh.nodes)),
+            };
+            match k.and_then(|k| place[k]) {
+                Some(f) => mine[f].push(t),
+                None => rest.push(t),
             }
         }
         for (k, p) in flat.iter().enumerate() {
             let want_p: Vec<[usize; 3]> = p.iter().map(|&i| want[i]).collect();
-            if !tiles_patch(&want_p, &mine[k], &mesh.nodes, first, n) {
+            let Some(found) = tiles_patch(&want_p, &mine[k], &mesh.nodes, first, n) else {
                 return Err(fail(format!(
                     "the volume mesh's triangles on a flat patch of {tag} (seed triangle {}) do not tile it",
                     p[0]
                 )));
-            }
-            for t in &mine[k] {
-                for e in 0..3 {
-                    flat_edges.insert((t[e], t[(e + 1) % 3]));
+            };
+            for chain in found {
+                for (k, &v) in chain.iter().enumerate().filter(|&(_, &v)| v >= first) {
+                    match chains.at.get(&v) {
+                        None => {
+                            chains.at.insert(v, (chains.list.len(), k));
+                        }
+                        // On two flat patches' chains: the same segment from both sides, the other way.
+                        Some(&(c, _)) => {
+                            let other = &chains.list[c];
+                            if (other[0], other[other.len() - 1])
+                                != (chain[chain.len() - 1], chain[0])
+                            {
+                                return Err(fail(format!(
+                                    "the reported point {v} is on two flat patches' outlines at different edges"
+                                )));
+                            }
+                        }
+                    }
                 }
+                chains.list.push(chain);
             }
         }
         rest_got.insert(tag.clone(), rest);
@@ -621,7 +668,7 @@ fn check_boundary_strict(
                 .collect(),
         );
     }
-    let unsplit = unsplit(&rest_got, &mesh.nodes, first, n, &flat_edges).ok_or_else(|| {
+    let unsplit = unsplit(&rest_got, &mesh.nodes, first, n, &chains).ok_or_else(|| {
         fail("the volume mesh's boundary triangles are not the surface mesh's split at recover's points".into())
     })?;
     for (tag, want) in &rest_want {
@@ -1719,7 +1766,14 @@ mod tests {
     fn split_corner(
         splits: &[([usize; 2], [f64; 3])],
     ) -> (Vec<rumi_core::units::Point3>, VolumeMesh) {
-        let s = corner();
+        split_of(corner(), splits)
+    }
+
+    /// [`split_corner`] on any surface.
+    fn split_of(
+        s: SurfaceMesh,
+        splits: &[([usize; 2], [f64; 3])],
+    ) -> (Vec<rumi_core::units::Point3>, VolumeMesh) {
         let mut nodes = s.nodes.clone();
         let mut boundary = s.boundary.clone();
         for &([a, b], [x, y, z]) in splits {
@@ -1983,5 +2037,59 @@ mod tests {
         };
         check_boundary(&surface, &nodes, &mesh(ring)).expect("the ring passes");
         boundary_failed(check_boundary(&surface, &nodes, &mesh(filled)));
+    }
+
+    /// Given a square pyramid whose base is one flat patch of two triangles and whose sides are a triangle each; when
+    /// the base edge 0-1 is split at its midpoint and the new edge 0-5 split again (as `recover` splits, the halves
+    /// of each triangle on the edge), or, with the side 0-1-4 under the base's tag, the side edge 1-4 split after 0-1;
+    /// then the boundary passes: the base as a whole, each side by undoing its points, newest first, against the
+    /// base's chain.
+    /// oracle: property spec E4-09 as amended by CR #3223 decision 4 (a point between a flat patch and a triangle of
+    /// its own); the splits written by hand
+    #[test]
+    fn a_split_of_a_split_between_a_flat_patch_and_a_triangle_passes() {
+        let pyramid = SurfaceMesh {
+            nodes: vec![
+                pt(0., 0., 0.),
+                pt(10., 0., 0.),
+                pt(10., 10., 0.),
+                pt(0., 10., 0.),
+                pt(5., 5., 8.),
+            ],
+            boundary: BTreeMap::from([
+                ("base".to_string(), vec![[0, 2, 1], [0, 3, 2]]),
+                ("s0".to_string(), vec![[0, 1, 4]]),
+                ("s1".to_string(), vec![[1, 2, 4]]),
+                ("s2".to_string(), vec![[2, 3, 4]]),
+                ("s3".to_string(), vec![[3, 0, 4]]),
+            ]),
+            shells: vec![vec![
+                "base".into(),
+                "s0".into(),
+                "s1".into(),
+                "s2".into(),
+                "s3".into(),
+            ]],
+            genus: vec![0],
+        };
+        let (nodes, mesh) = split_of(pyramid.clone(), &[([0, 1], [5., 0., 0.])]);
+        check_boundary(&pyramid, &nodes, &mesh).expect("one split passes");
+        let (nodes, mesh) = split_of(
+            pyramid.clone(),
+            &[([0, 1], [5., 0., 0.]), ([0, 5], [2.5, 0., 0.])],
+        );
+        check_boundary(&pyramid, &nodes, &mesh).expect("a split of a split passes");
+        // The side 0-1-4 under the base's tag, a patch of one triangle beside the flat one, and the side edge 1-4
+        // split after 0-1: the side's triangle (5, 1, 6) has one surface node, 1, a corner of the flat patch.
+        let mut one_tag = pyramid.clone();
+        let side = one_tag.boundary.remove("s0").unwrap();
+        one_tag.boundary.get_mut("base").unwrap().extend(side);
+        one_tag.shells = vec![vec!["base".into(), "s1".into(), "s2".into(), "s3".into()]];
+        let (nodes, mesh) = split_of(
+            one_tag.clone(),
+            &[([0, 1], [5., 0., 0.]), ([1, 4], [7.5, 2.5, 4.])],
+        );
+        check_boundary(&one_tag, &nodes, &mesh)
+            .expect("a triangle on a flat patch's corner passes");
     }
 }
