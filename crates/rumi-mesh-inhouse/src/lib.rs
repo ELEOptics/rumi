@@ -153,7 +153,7 @@ fn same_but_swapped_quads(want: &[[usize; 3]], got: &[[usize; 3]]) -> bool {
 /// `recover` snaps by design), the face tags are the surface's, and every tag has the surface's triangles by id, with
 /// the same winding, except (spec E4-09): on a tag not in `strict`, each flat patch of two or more triangles is
 /// compared as a whole, any triangulation of it with `recover`'s reported Steiner points (the recovered nodes past the
-/// surface's) on its outline ([`tiles_patch`], CR #3223 decision 4); a triangle of its own may be split at reported
+/// surface's) on its outline or inside it ([`tiles_patch`], CR #3223 decisions 4 and 5); a triangle of its own may be split at reported
 /// points on its edges, undone first ([`unsplit`], CR #3223), and two such triangles may carry their quad's other
 /// diagonal (`same_but_swapped_quads`). Any other boundary change of `recover` shows up in the triangles.
 #[cfg(test)]
@@ -406,17 +406,20 @@ fn outline(ts: &[[usize; 3]]) -> Option<Vec<(usize, usize)>> {
 }
 
 /// Whether the volume's triangles `got` tile the flat patch `want` (its triangles, seed first) exactly once, with the
-/// reported points (nodes `first..end`) on its outline (spec E4-09 as amended by CR #3223 decision 4):
+/// reported points (nodes `first..end`) on its outline or inside it (spec E4-09 as amended by CR #3223 decisions 4
+/// and 5):
 /// 1. their nodes are the patch's, every one of them, and reported points;
 /// 2. their outline, directed, is the patch's with each edge replaced by a chain through reported points, each such
-///    point on the chain once (one edge in, one out);
+///    point on the chain once (one edge in, one out) or not on the outline at all (inside: `recover`'s second round
+///    can split a diagonal of a patch the first round's rounded point divided);
 /// 3. every other edge is used twice, in opposite directions;
 /// 4. every triangle is wound as the seed, by exact orientation in the patch's plane (projected along the seed
 ///    normal's largest axis, which drops a coordinate and so is exact; a rounded point a few ulps off the plane does
 ///    not change a sign).
 ///
 /// Together these tile the polygon of the chains once: the winding number of the outline cycle is each point's count
-/// of covering triangles, all wound one way. No tolerance. The outline chains when it tiles, `None` when not.
+/// of covering triangles, all wound one way. No tolerance. That a point lies on the edge its chain replaces is not
+/// tested: it is `recover`'s, bit for bit (#3249). The outline chains when it tiles, `None` when not.
 fn tiles_patch(
     want: &[[usize; 3]],
     got: &[[usize; 3]],
@@ -441,10 +444,13 @@ fn tiles_patch(
         next.entry(a).or_default().push(b);
         *into.entry(b).or_default() += 1;
     }
-    if used
-        .iter()
-        .any(|&v| v >= first && (next.get(&v).map_or(0, Vec::len) != 1 || into.get(&v) != Some(&1)))
-    {
+    if used.iter().any(|&v| {
+        let edges = (
+            next.get(&v).map_or(0, Vec::len),
+            into.get(&v).copied().unwrap_or(0),
+        );
+        v >= first && edges != (1, 1) && edges != (0, 0)
+    }) {
         return None;
     }
     let mut traced = Vec::new();
@@ -2094,5 +2100,57 @@ mod tests {
         );
         check_boundary(&one_tag, &nodes, &mesh)
             .expect("a triangle on a flat patch's corner passes");
+    }
+
+    /// The box turned 0.3 rad about z and moved off the origin, so no side is axis-aligned.
+    fn rotated_box(theta: f64) -> SurfaceMesh {
+        let mut b = a_box();
+        let (s, c) = theta.sin_cos();
+        for q in &mut b.nodes {
+            let (x, y) = (q.x.value(), q.y.value());
+            *q = pt(c * x - s * y + 3.1, s * x + c * y + 1.7, q.z.value());
+        }
+        b
+    }
+
+    /// Given the box turned so no side is axis-aligned; when its front's bottom edge 4-5 is split at its rounded
+    /// midpoint, then the front's diagonal 4-1 (as `recover_split`'s second round can: the first point, rounded off the
+    /// front's plane, splits the front into patches there), by hand or by `recover` on the twice-split surface; then
+    /// the boundary passes: the diagonal's point is inside the original flat patch.
+    /// oracle: property spec E4-09 as amended by CR #3223 decision 5 (reported points on a flat patch's outline or
+    /// inside it); measurement recover's own boundary on the twice-split surface (code-review round 2 on #3224)
+    #[test]
+    fn a_reported_point_inside_a_tilted_flat_patch_passes() {
+        let b = rotated_box(0.3);
+        let mid = |i: usize, j: usize| {
+            let (p, q) = (b.nodes[i], b.nodes[j]);
+            [
+                (p.x.value() + q.x.value()) / 2.0,
+                (p.y.value() + q.y.value()) / 2.0,
+                (p.z.value() + q.z.value()) / 2.0,
+            ]
+        };
+        let (nodes, mesh) = split_of(b.clone(), &[([4, 5], mid(4, 5)), ([4, 1], mid(4, 1))]);
+        check_boundary(&b, &nodes, &mesh).expect("the split by hand passes");
+        let split = SurfaceMesh {
+            nodes: nodes.clone(),
+            boundary: mesh.boundary.clone(),
+            shells: b.shells.clone(),
+            genus: b.genus.clone(),
+        };
+        let r = recover(&split, &[]).expect("recovers");
+        check_boundary(&b, &r.mesh.nodes, &r.mesh).expect("recover's boundary passes");
+    }
+
+    /// Given the box with a node at the middle of its front that is a surface node of no triangle; when the front's
+    /// diagonal 4-1 is split at that node; then it is `Failed` `boundary`: only a reported point may be inside a patch.
+    /// oracle: property spec E4-09 as amended by CR #3223 decisions 4 and 5 (a flat patch's nodes and reported points
+    /// only)
+    #[test]
+    fn an_unreported_node_inside_a_flat_patch_is_failed() {
+        let mut surface = a_box();
+        surface.nodes.push(pt(5., 0., 5.));
+        let (nodes, mesh) = split_of(a_box(), &[([4, 1], [5., 0., 5.])]);
+        boundary_failed(check_boundary(&surface, &nodes, &mesh));
     }
 }

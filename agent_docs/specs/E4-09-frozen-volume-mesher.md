@@ -11,7 +11,8 @@
   `recover`'s Steiner points by CR [#3223] (the user's "Amend E4-09 with (A') (Recommended)", 2026-12-14): the in-house
   mesher recovers with `recover_split` (E4-08 step 1's split rounds), and on a non-strict tag a surface triangle may be
   tiled at `recover`'s reported points on its edges (Outputs, `Frozen`); a flat patch compared as a whole by CR [#3223]'s
-  decision 4 (the user's "Amend E4-09 for flat faces (Recommended)", 2026-12-14; Outputs, `Frozen`)
+  decision 4 (the user's "Amend E4-09 for flat faces (Recommended)", 2026-12-14; Outputs, `Frozen`), reported points
+  inside one by decision 5 (the user's "Allow points inside (Recommended)", 2026-12-14)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
@@ -125,15 +126,21 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
   its outline, so the point's star may have any number of triangles and diagonals move. On a non-strict tag, the
   volume's triangles over each flat patch of two or more triangles (E4-07 step 6.0's rule: one tag, connected through
   edges, every vertex on the seed triangle's plane by exact `orient3d`; computed by the check from the surface, not
-  read from `recover`) may be any triangulation of it with reported points on its outline: (1) their nodes are the
-  patch's, all of them, and reported points; (2) their directed outline is the patch's, each edge replaced by a chain
-  through reported points, each on it once; (3) every other edge is used twice, in opposite directions; (4) every
+  read from `recover`) may be any triangulation of it with reported points on its outline or inside it (decision 5,
+  the user's "Allow points inside (Recommended)", 2026-12-14: on a flat face that is not axis-aligned, a round-1 split
+  point is rounded off the plane, so round 2 sees the face as several patches and may split a diagonal of the original
+  one): (1) their nodes are the patch's, all of them, and reported points; (2) their directed outline is the patch's,
+  each edge replaced by a chain through reported points, each on it once, the other reported points not on the outline
+  at all; (3) every other edge is used twice, in opposite directions; (4) every
   triangle is wound as the patch's seed by exact orientation in its plane (projected along the seed normal's largest
-  axis). Together they tile the polygon once, with no tolerance. Which patch a triangle is compared with is decided by
-  its surface nodes, and on a crease (nodes on two patches) by the plane nearer its centroid in `f64`, which the exact
-  test then checks, so a wrong choice is a refusal. A patch of one triangle (a curved face's) keeps the undo above; a
-  point on the outline between a flat patch and such a triangle has two triangles on that side, which merge back into
-  one when the patch holds their two open edges the other way. Any other extra vertex, a point with another star, or
+  axis). Together they tile the polygon of the chains once, with no tolerance; that each point lies on the edge its
+  chain replaces is not tested, the points being `recover`'s own, bit for bit ([#3249]). Which patch a triangle is
+  compared with is decided by its surface nodes among all the tag's patches, flat or of one triangle, and where they
+  are on more than one (a crease, a corner) by the plane nearer its centroid in `f64`, which the exact tests then
+  check, so a wrong choice is a refusal ([#3248]). A point on two flat patches' chains must be on the same edge from
+  both sides. A patch of one triangle (a curved face's) keeps the undo above; a point on the outline between a flat
+  patch and such a triangle has two triangles on that side, which merge back into one when the patch's chain runs
+  the other way between the same two nodes, points newer than it skipped. Any other extra vertex, a point with another star, or
   a winding that breaks the merge or the tiling is refused. `mesh_solids`' boundary check accepts exactly that
   difference and refuses any other (`Failed "boundary"`). A triangle on a face the overlay bonded stays strict: it must equal the overlaid surface's, and a swap there
   is refused (`Failed "boundary"`; the assembly item [#2485]), because two solids must hold the same triangles there. A
@@ -479,3 +486,5 @@ edges.
 [#2617]: https://github.com/ELEOptics/rumi/issues/2617
 [#2605]: https://github.com/ELEOptics/rumi/issues/2605
 [#3223]: https://github.com/ELEOptics/rumi/issues/3223
+[#3248]: https://github.com/ELEOptics/rumi/issues/3248
+[#3249]: https://github.com/ELEOptics/rumi/issues/3249
