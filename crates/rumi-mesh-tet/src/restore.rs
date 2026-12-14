@@ -287,12 +287,6 @@ fn flatten_edge(
     let (Some(b), Some(c)) = (apex(at[0]), apex(at[1])) else {
         return false;
     };
-    // The flip is only of a strictly convex quad (d, b, e, c): a reflex or degenerate one would write a triangle over its
-    // neighbour (#2141). Decided by `orient3d` against the node farthest off the plane of d, b, c (the farthest only so
-    // the choice is well away from the plane; any off-plane node gives the same signs for a planar quad).
-    if !quad_is_strictly_convex(&store.tri.points, [d, e, b, c]) {
-        return false;
-    }
     // The test: `b` strictly inside the circle of d, e, c. Any node off the plane gives the sphere through the circle
     // that `insphere` needs; the plane cuts every such sphere in the same circle.
     let pts = &store.tri.points;
@@ -308,6 +302,14 @@ fn flatten_edge(
         [e, d, c, off]
     };
     if insphere(p(tet[0]), p(tet[1]), p(tet[2]), p(tet[3]), p(b)) != Orientation::Positive {
+        return false;
+    }
+    // The flip is only of a strictly convex quad (d, b, e, c): a reflex or degenerate one would write a triangle over its
+    // neighbour (#2141). Decided by `orient3d` against the node farthest off the plane of d, b, c (the farthest only so
+    // the choice is well away from the plane; any off-plane node gives the same signs for a planar quad). Asked after
+    // `insphere` because it reads every node and both must hold, so the order decides nothing (row restore-flatten:
+    // asked first, it was over 99.9% of the restoring step on NIST stc_08 and ftc_08 ap242-e2).
+    if !quad_is_strictly_convex(&store.tri.points, [d, e, b, c]) {
         return false;
     }
     // The flip is kept when the interior faces are as Delaunay after it as before: the 3D flips that its 2-3 flips call for
@@ -327,6 +329,8 @@ fn flatten_edge(
 /// and `c` strictly on opposite sides of line `d`-`e`, each side read by exact `orient3d` against the node farthest off the
 /// plane of `d`, `b`, `c` (ADR-0007). `false` when `d`, `b`, `c` are collinear or no node is off their plane.
 fn quad_is_strictly_convex(pts: &[rumi_core::Point3], [d, e, b, c]: [u32; 4]) -> bool {
+    #[cfg(test)]
+    CONVEX_CALLS.with(|n| n.set(n.get() + 1));
     let p = |v: u32| pts[v as usize];
     let xyz = |v: u32| {
         let q = p(v);
@@ -362,6 +366,12 @@ fn quad_is_strictly_convex(pts: &[rumi_core::Point3], [d, e, b, c]: [u32; 4]) ->
         sx != Orientation::Zero && sy != Orientation::Zero && sx != sy
     };
     opposite([b, c], d, e) && opposite([d, e], b, c)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The calls of `quad_is_strictly_convex` on this thread: each reads every node.
+    static CONVEX_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Replace the edge `d`-`e` by `b`-`c` in the tets around it, `b` and `c` being the apexes of the two wall triangles on
@@ -654,5 +664,22 @@ mod tests {
         assert_eq!(new.tag, old.tag);
         assert_eq!(new.triangles.len(), old.triangles.len());
         assert_eq!(outline(new), outline(old));
+    }
+
+    // oracle: the cost (row restore-flatten): `quad_is_strictly_convex` reads every node of the store (the node farthest
+    // off the quad's plane), so it is asked only of a quad whose far apex `insphere` puts strictly inside the near
+    // triangle's circle, the one test that can lead to a flip. On the fan box `recover` leaves every patch Delaunay in its
+    // plane (the closed form of the test above), so `flatten` asks it of no quad and flips nothing.
+    #[test]
+    fn flatten_asks_convexity_only_of_a_quad_insphere_would_flip() {
+        let r = recover(&fan_box((8., 2.)), &[]).expect("the box recovers");
+        let (mut store, mut patches) = (r.store.clone(), r.patches.clone());
+        assert!(
+            !interior_edges(&patches).is_empty(),
+            "setup: the patches have interior edges"
+        );
+        CONVEX_CALLS.with(|n| n.set(0));
+        assert_eq!(flatten(&mut store, &mut patches, None), 0);
+        assert_eq!(CONVEX_CALLS.with(|n| n.get()), 0);
     }
 }
