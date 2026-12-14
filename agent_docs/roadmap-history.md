@@ -388,6 +388,8 @@ rewrites it on every pick. A CR on an open plan is that plan's (its orchestrator
 | [#2840] | hardening: the `test-dirs-fixed` lint misses test modules in their own file, benches and examples (`scripts/`, Core); the next plan listing `scripts/`, or batched with the other `scripts/` nits ([#2277]) | 2026-12-04 |
 | [#2766] | a row that meshes tilted flat faces (rotated input: spec E4-07 puts making a tilted flat face coplanar out of scope, no fixture is tilted, and the user shipped MSW on 2026-12-02, plan [#2746]), or the next item editing `recover.rs`'s patch membership across splits with behaviour; exact Steiner points (`BigRational`) are ruled out by spike [#2748] (27 of 66) | 2026-12-03 |
 | [#2765] | the user's ADR (plan [#2718]'s review M2 round 2 backlog): ADR-0018's `faces` row names only `gmsh:<id>` tags while `export.json` from an in-house run carries `brep:` tags since [#2759]; a Notes line on ADR-0018 or ADR-0054 naming `export.json`'s `faces` keys; amending an ADR is the user's (Decision rights) | 2026-12-03 |
+| [#3074] | the user's ADR, beside [#2765]: a note in ADR-0018 that a transient run's `export.json` is per output time and its own export is `export_series.json`; an accepted ADR is never edited (workflow.md), and spec E5-06 item 5 already says how ADR-0018 reads for a transient run; left out of row AT by plan [#3194] | 2026-12-12 |
+| [#3160] | its own trigger: the next change to `thermal_transient`'s or `thermal_steady`'s `fixed` or `convection` conversions (row AT changes neither; plan [#3194]) | 2026-12-12 |
 | [#2739] | a rejected CR of plan [#2718] (`README.md`'s "Not yet met" line, rewritten whole by [#2728]), kept open so the question is not asked twice (workflow.md, Core, CRs, ADRs); closing it is the user's | 2026-12-03 |
 | [#2662] | a rejected CR of plan [#2470] (`README.md`'s Core rule names no mesher or solver trait: the user's wording on [#2663]), kept open so the question is not asked twice (workflow.md, Core, CRs, ADRs); closing it is the user's; row AL rewrote that rule's "Not yet met" clause ([#2728], PR [#2730], 2026-12-02) and left it open | 2026-12-01 |
 | [#2233] | `fixture_solids_refine` tests the splitting `refine` (kill AB / R6, [#2229]); AK met R6 on the triplet and Cooke solids by the frozen path (`r6.rs`; plan [#2470] related), so the ignore is settled only by the user: unignore against the frozen path (an ADR-0011 change with the label) or close it as moot with `r6.rs` as the evidence | 2026-11-26 |
@@ -1111,6 +1113,8 @@ The Order paragraph's clause as first written: "AP, AQ and AR share no file with
 [#2754]: https://github.com/ELEOptics/rumi/issues/2754
 [#2759]: https://github.com/ELEOptics/rumi/issues/2759
 [#2765]: https://github.com/ELEOptics/rumi/issues/2765
+[#3074]: https://github.com/ELEOptics/rumi/issues/3074
+[#3160]: https://github.com/ELEOptics/rumi/issues/3160
 [#2766]: https://github.com/ELEOptics/rumi/issues/2766
 [#2771]: https://github.com/ELEOptics/rumi/issues/2771
 [#2779]: https://github.com/ELEOptics/rumi/issues/2779
@@ -1259,3 +1263,4 @@ The Order paragraph's clause as first written: "AP, AQ and AR share no file with
 [#980]: https://github.com/ELEOptics/rumi/issues/980
 [#987]: https://github.com/ELEOptics/rumi/issues/987
 [#988]: https://github.com/ELEOptics/rumi/issues/988
+[#3194]: https://github.com/ELEOptics/rumi/issues/3194
