@@ -1104,6 +1104,9 @@ pub(crate) struct StructuralRequest {
     /// Thin elastic bonds between two regions (default none; ADR-0067). Every joint of the thermal run must be a bond here, with the same `between` in the same order.
     #[serde(default)]
     bonds: Vec<BondDto>,
+    /// The output time, in s, to read from a transient thermal run (`rumi-thermal-transient`): required there, one of its `output_times_s`; refused for a steady run (default none).
+    #[serde(default)]
+    time_s: Option<f64>,
 }
 
 /// JSON Schema of a request type.
@@ -1661,23 +1664,6 @@ pub(crate) fn thermal_transient(req: &str, runs_root: &Path) -> Result<ToolOutpu
     })
 }
 
-/// The opened run `id` names under `runs_root`: `id` must be 64 lowercase hex digits and have a manifest.
-/// `field` is the request field `id` came from; the errors name it. The manifest's tool must be `tool`
-/// (`run_not_found` otherwise); a manifest that does not parse is `io`.
-fn existing_run(field: &str, tool: &str, id: &str, runs_root: &Path) -> Result<Run, ToolError> {
-    let opened = open_run(field, id, runs_root)?;
-    if opened.manifest.tool != tool {
-        return Err(err(
-            "run_not_found",
-            format!(
-                "{field}: run {id} is a {} run, not a {tool} run",
-                opened.manifest.tool
-            ),
-        ));
-    }
-    Ok(opened)
-}
-
 /// The opened run `id` names under `runs_root`, whatever its tool: `id` must be 64 lowercase hex digits and have a
 /// manifest (`run_not_found` otherwise); a manifest that does not parse is `io`.
 fn open_run(field: &str, id: &str, runs_root: &Path) -> Result<Run, ToolError> {
@@ -1751,12 +1737,25 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
         general.insert(region.clone(), material.material(region, t_ref)?);
     }
     let bonds = bonds_of(&req.bonds)?;
-    let thermal = existing_run(
-        "thermal_run_id",
-        "rumi-thermal",
-        &req.thermal_run_id,
-        runs_root,
-    )?;
+    let thermal = open_run("thermal_run_id", &req.thermal_run_id, runs_root)?;
+    if !matches!(
+        thermal.manifest.tool.as_str(),
+        "rumi-thermal" | "rumi-thermal-transient"
+    ) {
+        return Err(err(
+            "run_not_found",
+            format!(
+                "thermal_run_id: run {} is a {} run, not a rumi-thermal or rumi-thermal-transient run",
+                req.thermal_run_id, thermal.manifest.tool
+            ),
+        ));
+    }
+    let time = req.time_s.map(Time::new);
+    // A bad time is the request's, before the stale check.
+    rumi_structural::stored_time(&thermal, time).map_err(|e| match &e {
+        rumi_core::Error::Failed { what: "time", .. } => err("invalid_request", e.to_string()),
+        _ => core_error(&e),
+    })?;
     // The thermal run's mesh run must exist (`run_not_found` otherwise) and be a Gmsh or in-house run; an
     // upstream that is not exactly one run is left to the core.
     let mesher = match thermal.manifest.upstream.as_slice() {
@@ -1831,6 +1830,7 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
         mesh: inhouse.as_ref(),
         general: Some(&general),
         bonds: &bonds,
+        time,
         ..options
     };
     let run = rumi_structural::run_static(&thermal.id, &input, &options, runs_root)
@@ -2528,6 +2528,86 @@ mod tests {
             status: std::process::ExitStatus::from_raw(1 << 8),
             stderr: stderr.to_string(),
         }
+    }
+
+    fn static_req(thermal_run_id: &str, extra: &str) -> String {
+        format!(
+            r#"{{"thermal_run_id": "{thermal_run_id}", "t_ref_k": 293.0, "materials": {{}}, "rollers": []{extra}}}"#
+        )
+    }
+
+    fn time_root(name: &str) -> std::path::PathBuf {
+        let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp")).join(name);
+        let _ = std::fs::remove_dir_all(&root);
+        root
+    }
+
+    /// Given a `rumi-thermal-transient` run that stored 5 and 20; when `structural_static` runs without `time_s`;
+    /// then it is `invalid_request` with the spec's text.
+    /// oracle: spec E5-06 item 6, E8-01 `structural_static`
+    #[test]
+    fn a_transient_thermal_run_needs_time_s() {
+        let root = time_root("a_transient_thermal_run_needs_time_s");
+        let run = Run::create(&root, "rumi-thermal-transient", "0", &[], &[]).unwrap();
+        std::fs::write(run.dir.join("times.json"), r#"{"keys": ["5", "20"]}"#).unwrap();
+        let e = structural_static(&static_req(run.id.as_str(), ""), &root).unwrap_err();
+        assert_eq!(e.kind, "invalid_request", "{}", e.detail);
+        assert_eq!(
+            e.detail,
+            format!(
+                "time: thermal run {} is transient: time_s is required; stored: 5, 20",
+                run.id.as_str()
+            )
+        );
+    }
+
+    /// Given a steady `rumi-thermal` run; when `structural_static` runs with `time_s`; then it is `invalid_request`.
+    /// oracle: spec E5-06 item 6 (a steady run with a time is refused)
+    #[test]
+    fn time_s_on_a_steady_run_is_invalid() {
+        let root = time_root("time_s_on_a_steady_run_is_invalid");
+        let run = Run::create(&root, "rumi-thermal", "0", &[], &[]).unwrap();
+        let e =
+            structural_static(&static_req(run.id.as_str(), r#", "time_s": 5"#), &root).unwrap_err();
+        assert_eq!(e.kind, "invalid_request", "{}", e.detail);
+        assert!(e.detail.starts_with("time:"), "{}", e.detail);
+    }
+
+    /// Given a transient run whose mesh run's file changed since it was read; when `structural_static` runs
+    /// without `time_s`; then the time error comes, not `stale_run`.
+    /// oracle: spec E8-01's ordering paragraph (the time check after the run lookup, before `stale_run`)
+    #[test]
+    fn a_time_error_comes_before_stale_run() {
+        let root = time_root("a_time_error_comes_before_stale_run");
+        let mesh = Run::start(&root, "gmsh", "0", &[], &[]).unwrap();
+        std::fs::write(mesh.dir.join("mesh.bin"), b"a").unwrap();
+        let mesh = mesh.finish().unwrap();
+        let run = Run::start(
+            &root,
+            "rumi-thermal-transient",
+            "0",
+            &[],
+            std::slice::from_ref(&mesh.id),
+        )
+        .unwrap();
+        std::fs::write(run.dir.join("times.json"), r#"{"keys": ["5"]}"#).unwrap();
+        let run = run.finish().unwrap();
+        std::fs::write(mesh.dir.join("mesh.bin"), b"b").unwrap();
+        let e = structural_static(&static_req(run.id.as_str(), ""), &root).unwrap_err();
+        assert_eq!(e.kind, "invalid_request", "{}", e.detail);
+        let e =
+            structural_static(&static_req(run.id.as_str(), r#", "time_s": 5"#), &root).unwrap_err();
+        assert_eq!(e.kind, "stale_run", "{}", e.detail);
+    }
+
+    /// Given a mesh run's id as `thermal_run_id`; when `structural_static` runs; then it is `run_not_found`.
+    /// oracle: spec E8-01 Error kinds: a run of another tool is `run_not_found`
+    #[test]
+    fn a_mesh_run_as_thermal_run_id_is_run_not_found() {
+        let root = time_root("a_mesh_run_as_thermal_run_id_is_run_not_found");
+        let run = Run::create(&root, "gmsh", "0", &[], &[]).unwrap();
+        let e = structural_static(&static_req(run.id.as_str(), ""), &root).unwrap_err();
+        assert_eq!(e.kind, "run_not_found", "{}", e.detail);
     }
 
     /// Given a run whose manifest tool is `rumi-thermal`; when `read_mesh_run` reads it; then it is `run_not_found`,

@@ -557,3 +557,29 @@ fn long_time_limit_equals_thermal_steady() {
     );
     assert!(worst <= tol, "gap {worst} K over {tol} K");
 }
+
+/// Spec E5-06 item 7 (one source): the run's `export_series.json` has the run's output times, and on every
+/// face each time's `T_K_series[i]` is that time's `t/<key>/export.json` `T_K`.
+///
+/// oracle: property spec E5-06 item 7 (the series is the per-time exports gathered, with no second source).
+#[test]
+fn the_series_export_holds_every_output_time() {
+    let (mesh, mesh_run, runs) = bar("transient_series_export");
+    let id = Request::new().run(&mesh, &mesh_run, &runs).expect("run");
+    let dir = runs.join(id.as_str());
+    let times = read_json(&dir.join("times.json"));
+    let series = read_json(&dir.join("export_series.json"));
+    assert_eq!(series["times_s"], times["times_s"]);
+    assert_eq!(series["run"], id.as_str());
+    let faces = series["faces"].as_object().expect("faces");
+    assert!(!faces.is_empty());
+    for (tag, face) in faces {
+        let got = face["T_K_series"].as_array().expect("T_K_series");
+        assert_eq!(got.len(), 2, "{tag}");
+        for (i, key) in times["keys"].as_array().expect("keys").iter().enumerate() {
+            let key = key.as_str().expect("key");
+            let export = read_json(&dir.join("t").join(key).join("export.json"));
+            assert_eq!(got[i], export["faces"][tag]["T_K"], "{tag} at t = {key}");
+        }
+    }
+}

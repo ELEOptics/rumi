@@ -21,7 +21,7 @@
     (`k`, `rho`, `cp` one per tet; `steps` ascending step counts; one temperature field per entry of `steps`).
   - `rumi-thermal`: `run_transient_on_mesh(mesh: &VolumeMesh, mesh_run: &RunId, input: &TransientRunInput<'_>, runs_root: &Path) -> Result<RunId, Error>`
     and `run_transient_meshed(...)` beside it, as `run_steady_on_mesh` and `run_steady_meshed` are.
-  - `rumi-structural`: `StaticInput` gains `time: Option<Time>`; `run_static_with` and `run_static_on_mesh` keep their
+  - `rumi-structural`: `StaticOptions` gains `time: Option<Time>` (ADR-0074: every optional input is an options field); `run_static_with` and `run_static_on_mesh` keep their
     signatures.
   - `rumi-mesh`: `write_export_series(...)`, beside `write_export` (ADR-0018), and a committed schema
     `schema/export_series.schema.json` generated like `export.schema.json`.
@@ -148,7 +148,7 @@ the transient run's own top-level export is `export_series.json`.
 
 ### 6. `structural_static` at a time
 
-New optional request field `time_s`: number. `rumi_structural::StaticInput` gains `time: Option<Time>`.
+New optional request field `time_s`: number. `rumi_structural::StaticOptions` gains `time: Option<Time>` (ADR-0074).
 
 - `thermal_run_id` names a `thermal_transient` run (its manifest's tool): `time_s` is required, and the run reads
   `<thermal run>/t/<key>/nodal.json` with the steady read's parser (`crates/rumi-structural/src/lib.rs:259`, one
