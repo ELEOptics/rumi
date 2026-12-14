@@ -230,6 +230,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-10 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
 - 2026-12-10 headless: plan done; roadmap row AR marked done.
 - 2026-12-14 #3126 (user): retry
+- 2026-12-14 #3225 (user): retry
 
 [#540]: https://github.com/ELEOptics/rumi/issues/540
 [#542]: https://github.com/ELEOptics/rumi/issues/542
