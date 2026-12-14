@@ -126,7 +126,7 @@ its run id: two run ids whose `export.json` `u_mm` on `opt:0` differ; the same r
 | [#3206] | The guide's `run_not_found` Fix and spec E8-01's `invalid_request` Core source name the transient run and `stored_time` (review M1 round 1, findings 2 and 3) | forced (the two cells [#3196] left; within the plan's approved Core change to spec E8-01, item 2) | `docs/agent-guide.md`, `agent_docs/specs/E8-01-mcp-tools.md` | none (doc only); `scripts/check.sh --fast` | 3 |
 | [#3207] | `rumi-mcp` README: the blank line before [#3205]'s row-AT paragraph (review M1 round 2, finding 1) | forced (Markdown joins two paragraphs with no blank line between them) | `crates/rumi-mcp/README.md` | none (doc only); `scripts/check.sh --fast` | 4 |
 
-### M2: The time-series export and phos-core's follow-up GitHub: `P3194 M2: time-series export and phos-core follow-up`
+### M2: The time-series export and phos-core's follow-up ✅ done 2026-12-13 GitHub: `P3194 M2: time-series export and phos-core follow-up`
 
 Demo: `rumi thermal_transient` on the triplet; `jq '.times_s, (.faces["opt:0"].T_K_series | map(.[0]))' <run>/export_series.json` prints `[5, 20]` and the first `opt:0` node's temperature at each time, equal to
 `jq '.faces["opt:0"].T_K[0]' <run>/t/5/export.json` and `t/20/`; phos-core's issue linked. Proves: O2, O3
