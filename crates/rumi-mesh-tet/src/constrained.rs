@@ -10,7 +10,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rumi_core::Point3;
-use rumi_predicates::{Orientation, insphere_sos, orient3d};
+use rumi_predicates::{Orientation, insphere, insphere_sos, orient3d};
 
 use crate::flip::facet;
 use crate::recover::Store;
@@ -78,12 +78,18 @@ impl Store {
         segments: &HashSet<[u32; 2]>,
     ) -> Walled {
         let walls: HashSet<[u32; 3]> = self.tris.iter().map(|&t| sorted(t)).collect();
-        self.insert_walled_with(p, from, segments, &walls, &mut Changed::default())
+        self.insert_walled_with(p, from, segments, &walls, &mut Changed::default(), false)
     }
 
     /// [`Store::insert_walled`] with `walls`, every triangle of `self.tris` as a set (sorted node ids), given instead of
     /// rebuilt. When the point goes in, `changed` says which tets the insertion replaced and made ([`Changed`]); else it
     /// is left empty.
+    ///
+    /// With `keep_delaunay` (the frozen driver, spec E4-09 as amended by CR #3223), the point is also refused, with no
+    /// wall named, when a new face would not be locally Delaunay: `p` and an edge that two boundary facets of the cavity
+    /// share, with the far node of one facet strictly inside the circumsphere (`insphere`) of `p`'s new tet on the
+    /// other. That happens only across a reflex wedge of walls, where Bowyer-Watson's lemma does not hold; elsewhere
+    /// the new faces are locally Delaunay and the test never refuses.
     pub(crate) fn insert_walled_with(
         &mut self,
         p: Point3,
@@ -91,6 +97,7 @@ impl Store {
         segments: &HashSet<[u32; 2]>,
         walls: &HashSet<[u32; 3]>,
         changed: &mut Changed,
+        keep_delaunay: bool,
     ) -> Walled {
         changed.gone.clear();
         changed.fresh.clear();
@@ -184,6 +191,9 @@ impl Store {
         e.subfacets.dedup();
         if !e.subfacets.is_empty() || !e.subsegments.is_empty() {
             return Walled::Refused(e);
+        }
+        if keep_delaunay && breaks_a_new_face(tri, p, &boundary) {
+            return Walled::Refused(Encroached::default());
         }
         if let Some(v) = cavity
             .iter()
@@ -566,6 +576,41 @@ fn sorted(mut t: [u32; 3]) -> [u32; 3] {
 
 /// Whether the finite tet or ghost `t` conflicts with `p`, the new vertex `x`: `insphere_sos` `Positive` (ids are the
 /// vertex ids, so ties break as `Triangulation::insert` breaks them). Called on finite tets only.
+/// Whether a new face of the insertion of `p` (`p` and an edge two boundary facets of the cavity share) would not be
+/// locally Delaunay: the far node of one facet strictly inside the circumsphere of the new tet on the other (CR #3223).
+/// `boundary` is the cavity's (cavity tet, slot, outside tet, slot back); a facet `p` does not see strictly is skipped
+/// (the caller refuses those).
+fn breaks_a_new_face(
+    tri: &Triangulation,
+    p: Point3,
+    boundary: &[(TetId, usize, TetId, usize)],
+) -> bool {
+    let mut by_edge: HashMap<[u32; 2], Vec<([Point3; 4], u32)>> = HashMap::new();
+    for &(t, i, _, _) in boundary {
+        let tet = tri.tets[t as usize];
+        let mut q = tet.v.map(|j| tri.points[j as usize]);
+        q[i] = p;
+        if orient3d(q[0], q[1], q[2], q[3]) != Orientation::Positive {
+            continue;
+        }
+        let f: Vec<u32> = (0..4).filter(|&k| k != i).map(|k| tet.v[k]).collect();
+        for a in 0..3 {
+            let (u, w) = (f[a], f[(a + 1) % 3]);
+            by_edge
+                .entry([u.min(w), u.max(w)])
+                .or_default()
+                .push((q, f[(a + 2) % 3]));
+        }
+    }
+    by_edge.values().filter(|l| l.len() == 2).any(|l| {
+        [(0, 1), (1, 0)].iter().any(|&(x, y)| {
+            let (q, b) = (l[x].0, l[y].1);
+            b != INFINITE
+                && insphere(q[0], q[1], q[2], q[3], tri.points[b as usize]) == Orientation::Positive
+        })
+    })
+}
+
 fn conflicts(tri: &Triangulation, t: TetId, p: Point3, x: u32) -> bool {
     let tet = &tri.tets[t as usize];
     let q = tet.v.map(|i| tri.points[i as usize]);

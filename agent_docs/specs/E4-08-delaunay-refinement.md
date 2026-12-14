@@ -3,6 +3,8 @@
 - Status: approved 2026-11-06 (the user's `cap2x` on [#1801], the escalation of [#1779], ADR-0012; plan [#1772], row AB). The user's `split` on [#1774] is the
   scope: the boundary is not frozen.
 - Amended: plan [#2351] (CR [#2455]): an acute dihedral segment is also convex; the user accepts it on [#2455], 2026-11-25
+- Amended 2026-12-14: step 3 names the frozen driver's new-face refusal (E4-09, CR [#3223], the user's "Add the
+  refusal (Recommended)")
 - Amended 2026-12-14: step 1 gains the split rounds before its refusal, `recover_split` and
   `TetError::NotDelaunayAfterSplits` (CR [#3223], decided by the user, "(A') split and recover (Recommended)")
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
@@ -146,6 +148,8 @@ does).
      star facet is `orient3d`-tested, and a wall it is not strictly beyond diverts the split to that wall, ADR-0044.)
      A point within `COINCIDENT` of an existing node is refused, and the tet is dropped from the queue (never a
      duplicate node). A point that would exceed `max_nodes` is `NodeCap`.
+     The frozen driver (E4-09) also refuses a point a new face of whose star would not be locally Delaunay (E4-09 part 1
+     step 5, CR [#3223]); this driver does not, since it splits the encroached subsegment that makes such a face.
 4. **A subsegment split** (Shewchuk 1998; CDS ch. 8) puts the new point `m` on the subsegment `[a, b]`, by the point's
    own insertion, not by flooding through the ball:
    - **midpoint** when neither end is an *acute vertex* (below) or both are;

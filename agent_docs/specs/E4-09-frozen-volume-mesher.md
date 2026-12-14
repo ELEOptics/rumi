@@ -2,7 +2,8 @@
 
 - Status: approved 2026-11-26 (the user's `accept` on [#2494], the escalation of [#2472], ADR-0012; plan [#2470], row AK); the overlay's
   coplanarity amended by CR [#2529] (the user's `continue` on [#2527], 2026-11-29): axis-aligned faces within `COINCIDENT`
-  are coplanar (part 3 step 1); `improve` amended by CR [#2535] (the user's accept on [#2536], 2026-11-29): it locks the
+  are coplanar (part 3 step 1); the frozen driver's new-face test by CR [#3223] (the user's "Add the refusal
+  (Recommended)", 2026-12-14; part 1 step 5); `improve` amended by CR [#2535] (the user's accept on [#2536], 2026-11-29): it locks the
   boundary only, not the exception (part 2, Outputs); the boundary's wall-quad diagonals by CR [#2614] (the user's `accept` on
   [#2615], 2026-11-30, item [#2617]): a quad of two triangles may carry its other diagonal (Outputs, `Frozen`); the size
   bound by ADR-0071 (the user's "Size the interior", 2026-12-09): `refine_frozen_sized`, the frozen driver with a size
@@ -199,8 +200,16 @@ copy of them, [#2330]); `refine`'s own behaviour and tests are unchanged.
 5. A bad tet's circumcentre goes in by the walled insertion of E4-08 step 3 (`insert_walled`). Its three outcomes:
    `Inserted`: the node is added, the tets around it that are bad are queued, the original tet is requeued if it survived;
    `Coincident` (the point is within `COINCIDENT` of a node) or `Refused` (it lies beyond a wall or inside a subsegment's or
-   subfacet's ball): the tet is added to `refused` (and, for `Coincident`, to `coincident`), **and nothing is split**.
-   A refused tet is the exception's, by its vertices.
+   subfacet's ball, or, CR [#3223], a new face of its star would not be locally Delaunay): the tet is added to `refused`
+   (and, for `Coincident`, to `coincident`), **and nothing is split**. A refused tet is the exception's, by its vertices.
+   **The new-face test** (CR [#3223], the user's "Add the refusal (Recommended)", 2026-12-14; the frozen driver only):
+   before the cavity is retriangulated, each new face (`c` and an edge that two boundary facets of the cavity share)
+   is checked: the far node of one facet must not be strictly inside the circumsphere (`insphere`) of `c`'s new tet on
+   the other. Bowyer-Watson's lemma makes every new face locally Delaunay except across a reflex wedge of walls, where a
+   subsegment that a vertex encroaches can leave one that is not; E4-08 step 1's split points make such wedges (a
+   split point inside the diametral ball of a subsegment on the barrel of `fixtures/repro/triplet-2816`). A refused
+   insertion changes nothing, so the output stays constrained Delaunay (the debug check below) and, where the test
+   never refuses, is the same mesh bit for bit.
    The driver finds a queued tet, and the tets around a new node, from an index of the tets by their sorted vertices and
    the interior flags it keeps from each insertion (the cavity's tets go, the new ones come in ascending id order, a tet
    moved into a freed slot is re-indexed), not by a scan; debug builds compare both with a scan when the queue is empty

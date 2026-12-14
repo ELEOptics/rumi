@@ -16,13 +16,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use rumi_brep::Brep;
-use rumi_core::tolerance::DistTol;
+use rumi_core::tolerance::{DistTol, RESTORE_SPLIT_ROUNDS};
 use rumi_core::units::Angle;
 use rumi_core::{Error, Length};
 use rumi_jobs::Run;
 use rumi_mesh::{SurfaceMesh, VolumeMesh};
 use rumi_mesh_surf::{Params, Sizing};
-use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, TetError, improve, recover, refine_frozen_sized};
+#[cfg(test)]
+use rumi_mesh_tet::recover;
+use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, TetError, improve, recover_split, refine_frozen_sized};
 use rumi_parts::{CapFace, Frame, Part, PartSpec, Profile};
 use rumi_step::StepModel;
 use rumi_validate::{BrepChecks, Check, Validate};
@@ -355,7 +357,7 @@ fn volume_of(
     max_edge: Length,
 ) -> Result<VolumeMesh, Error> {
     let max_nodes = surface.nodes.len().saturating_mul(NODES_PER_SURFACE_NODE);
-    let recovered = recover(surface, &[]).map_err(tet_error)?;
+    let recovered = recover_split(surface, &[], RESTORE_SPLIT_ROUNDS).map_err(tet_error)?;
     let bound = Length::new(max_edge.value() * INTERIOR_SIZE_BAND);
     let frozen = refine_frozen_sized(&recovered, DEFAULT_RADIUS_EDGE, bound, max_nodes)
         .map_err(tet_error)?;
