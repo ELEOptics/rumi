@@ -136,10 +136,10 @@ fn read_harness_dump(path: &str) -> SurfaceMesh {
     s
 }
 
+/// By hand, in release: nist ftc_08 ap242-e2's surface, a fetched-tier part (ADR-0034) whose dump is 20 MB and not
+/// committed: `RUMI_FTC08_E2_SURF=<dump> cargo test --release -p rumi-mesh-tet --test split_rounds -- --ignored`.
 #[test]
-#[ignore = "#3223: by hand, in release: nist ftc_08 ap242-e2's surface (a fetched-tier part, ADR-0034; the dump is \
-            20 MB, not committed), RUMI_FTC08_E2_SURF=<dump> cargo test --release -p rumi-mesh-tet --test split_rounds \
-            -- --ignored"]
+#[ignore = "#3223: by hand in release, on a fetched part's surface dump (RUMI_FTC08_E2_SURF)"]
 fn ftc_08_e2_restores_after_split_rounds() {
     // oracle: property as the file's; on lane-10, recover leaves 1 face with 1 recovery point; the prototype measured 2 splits in
     // 1 round and no new recovery point (CR #3223), so 3 points in all (round 0's point stays a node of round 1's surface)
