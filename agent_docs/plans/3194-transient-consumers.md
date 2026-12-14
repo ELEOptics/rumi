@@ -1,6 +1,6 @@
 # Plan [#3194]: Transient consumers: `structural_static` at a time, the time-series export, phos-core's follow-up
 
-Status: approved 2026-12-12
+Status: done 2026-12-13
 Branch: `plan/3194-transient-consumers` PR: the draft PR from `plan/3194-transient-consumers` Depends on: plan [#3128] (row AS, done) Roadmap: `agent_docs/roadmap.md`, row AT
 Course check: M1 — M1 is the first code that reads a transient run from outside `rumi-thermal`: the time lookup sits between the run lookup and the stale check (spec E5-06 item 6), an ordering spec E8-01 fixes for every tool, and M1's triplet transient is the plan's costliest test. Switch signals: M1 needs a change to `rumi-jobs` or to spec E2-04's run layout to read `t/<key>/nodal.json` (row AQ, AS, AT's kill signal); M1's review raises more than 2 blocking findings on the time lookup or its error order; or `at_time.rs` takes over 120 s in a debug `cargo test` on the triplet
 
@@ -174,6 +174,10 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-13 headless: backlog #3216 into M2 (row: milestone acceptance within the plan)
 - 2026-12-13 headless: backlog #3220 into M2 (row: milestone acceptance within the plan)
 - 2026-12-13 #3222 (user): go
+- 2026-12-13 headless: Plan end catch-up with `origin/main`: `catchup.sh` printed `clean` (merge e59c66e3).
+- 2026-12-13 headless: re-verified `CLAUDE.md`'s commands: every script and path it names exists, `scripts/check.sh` takes `--fast` and `--full`, `DOCS_RE` is in `scripts/workflow.env`, `rumi tools` lists the tools (`thermal_transient` among them), the three `rumi-mcp-*` binaries are declared, Gmsh is in `tools/oracle-gmsh/.venv/bin`; the full `scripts/check.sh` was green at the start of this run.
+- 2026-12-13 headless: Status done; roadmap row AT done. (row: milestone acceptance within the plan)
+- 2026-12-13 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts)
 
 [#2765]: https://github.com/ELEOptics/rumi/issues/2765
 [#3074]: https://github.com/ELEOptics/rumi/issues/3074
