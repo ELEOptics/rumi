@@ -10,7 +10,8 @@
   bound, which the in-house mesher calls with sqrt 2 `h` (rule v3; Inputs, Outputs, Algorithm part 1); the boundary with
   `recover`'s Steiner points by CR [#3223] (the user's "Amend E4-09 with (A') (Recommended)", 2026-12-14): the in-house
   mesher recovers with `recover_split` (E4-08 step 1's split rounds), and on a non-strict tag a surface triangle may be
-  tiled at `recover`'s reported points on its edges (Outputs, `Frozen`)
+  tiled at `recover`'s reported points on its edges (Outputs, `Frozen`); a flat patch compared as a whole by CR [#3223]'s
+  decision 4 (the user's "Amend E4-09 for flat faces (Recommended)", 2026-12-14; Outputs, `Frozen`)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
@@ -118,8 +119,22 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
   E4-08 step 1's split rounds through `recover_split`, CR [#3223]), each surface triangle of a non-strict tag may instead
   be tiled by triangles of its tag whose extra vertices are those reported points on its edges, wound as it is: undoing
   each point's split, newest first (its four triangles, wound one way around it, merge pairwise into the two triangles of
-  the edge it split), gives the surface's triangles up to the quad diagonals above. Any other extra vertex, a point with
-  another star, or a winding that breaks the merge is refused. `mesh_solids`' boundary check accepts exactly that
+  the edge it split), gives the surface's triangles up to the quad diagonals above. **A flat patch is compared as a
+  whole** (CR [#3223] decision 4, the user's "Amend E4-09 for flat faces (Recommended)", 2026-12-14): from round 1 of
+  the split rounds a split point is an ordinary node of `recover`'s input, and E4-07 step 6.3 rebuilds a flat patch from
+  its outline, so the point's star may have any number of triangles and diagonals move. On a non-strict tag, the
+  volume's triangles over each flat patch of two or more triangles (E4-07 step 6.0's rule: one tag, connected through
+  edges, every vertex on the seed triangle's plane by exact `orient3d`; computed by the check from the surface, not
+  read from `recover`) may be any triangulation of it with reported points on its outline: (1) their nodes are the
+  patch's, all of them, and reported points; (2) their directed outline is the patch's, each edge replaced by a chain
+  through reported points, each on it once; (3) every other edge is used twice, in opposite directions; (4) every
+  triangle is wound as the patch's seed by exact orientation in its plane (projected along the seed normal's largest
+  axis). Together they tile the polygon once, with no tolerance. Which patch a triangle is compared with is decided by
+  its surface nodes, and on a crease (nodes on two patches) by the plane nearer its centroid in `f64`, which the exact
+  test then checks, so a wrong choice is a refusal. A patch of one triangle (a curved face's) keeps the undo above; a
+  point on the outline between a flat patch and such a triangle has two triangles on that side, which merge back into
+  one when the patch holds their two open edges the other way. Any other extra vertex, a point with another star, or
+  a winding that breaks the merge or the tiling is refused. `mesh_solids`' boundary check accepts exactly that
   difference and refuses any other (`Failed "boundary"`). A triangle on a face the overlay bonded stays strict: it must equal the overlaid surface's, and a swap there
   is refused (`Failed "boundary"`; the assembly item [#2485]), because two solids must hold the same triangles there. A
   Steiner point on a bonded face is refused too (`Failed "boundary"`, CR [#3223]): the other solid would not share it.
