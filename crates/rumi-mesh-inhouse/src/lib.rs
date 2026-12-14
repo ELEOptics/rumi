@@ -148,8 +148,9 @@ fn same_but_swapped_quads(want: &[[usize; 3]], got: &[[usize; 3]]) -> bool {
 /// Refuses a volume mesh whose boundary is not the surface mesh: its first `recovered.len()` nodes are `recover`'s,
 /// bit for bit (so a later merge by node id holds; they may differ from the surface's by up to `PLANAR_SNAP`, which
 /// `recover` snaps by design), the face tags are the surface's, and every tag has the surface's triangles by id, with
-/// the same winding, except for wall quads that carry their other diagonal (spec E4-09, `same_but_swapped_quads`).
-/// Steiner points and any other boundary change of `recover` show up in the triangles.
+/// the same winding, except for wall quads that carry their other diagonal (spec E4-09, `same_but_swapped_quads`), and
+/// for the splits at `recover`'s reported Steiner points (the recovered nodes past the surface's), which are undone first
+/// ([`unsplit`], CR #3223). Any other boundary change of `recover` shows up in the triangles.
 #[cfg(test)]
 fn check_boundary(
     surface: &SurfaceMesh,
@@ -157,6 +158,128 @@ fn check_boundary(
     mesh: &VolumeMesh,
 ) -> Result<(), Error> {
     check_boundary_strict(surface, recovered, mesh, &BTreeSet::new())
+}
+
+/// `boundary` with the splits at the reported Steiner points (nodes `first..end`) undone, newest first (spec E4-09 as
+/// amended by CR #3223): each point has exactly four triangles, wound one way around it, and two neighbouring pairs of
+/// them, each pair under one tag, merge back into the two triangles of the edge it split. Where both pairings are
+/// possible (all four under one tag) the point is taken to split the diagonal it lies nearer to, in `f64`: the other
+/// pairing gives the same two triangles' quad on its other diagonal, which the comparison after it accepts on a
+/// non-strict tag. `None` when a triangle has a node at or past `end`, or a point is not such a split.
+fn unsplit(
+    boundary: &BTreeMap<String, Vec<[usize; 3]>>,
+    nodes: &[rumi_core::units::Point3],
+    first: usize,
+    end: usize,
+) -> Option<BTreeMap<String, Vec<[usize; 3]>>> {
+    if first == end {
+        return Some(boundary.clone());
+    }
+    let tags: Vec<&String> = boundary.keys().collect();
+    let mut tris: Vec<Option<(usize, [usize; 3])>> = Vec::new();
+    let mut at: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    type Tris = Vec<Option<(usize, [usize; 3])>>;
+    let add = |tris: &mut Tris,
+               at: &mut BTreeMap<usize, Vec<usize>>,
+               tag: usize,
+               t: [usize; 3]|
+     -> Option<()> {
+        let id = tris.len();
+        for &v in &t {
+            if v >= end {
+                return None;
+            }
+            if v >= first {
+                at.entry(v).or_default().push(id);
+            }
+        }
+        tris.push(Some((tag, t)));
+        Some(())
+    };
+    for (k, ts) in boundary.values().enumerate() {
+        for &t in ts {
+            add(&mut tris, &mut at, k, t)?;
+        }
+    }
+    let gap = |s: usize, a: usize, b: usize| {
+        let d = |u: usize, v: usize| {
+            let (p, q) = (&nodes[u], &nodes[v]);
+            ((p.x.value() - q.x.value()).powi(2)
+                + (p.y.value() - q.y.value()).powi(2)
+                + (p.z.value() - q.z.value()).powi(2))
+            .sqrt()
+        };
+        d(a, s) + d(s, b) - d(a, b)
+    };
+    for s in (first..end).rev() {
+        let ids: Vec<usize> = at
+            .get(&s)
+            .map(|v| v.iter().copied().filter(|&i| tris[i].is_some()).collect())
+            .unwrap_or_default();
+        if ids.is_empty() {
+            continue;
+        }
+        if ids.len() != 4 {
+            return None;
+        }
+        // Each triangle as (s, u, v): the fan's step u -> v.
+        let mut step: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
+        for &i in &ids {
+            let (_, t) = tris[i]?;
+            let k = t.iter().position(|&v| v == s)?;
+            let (u, v) = (t[(k + 1) % 3], t[(k + 2) % 3]);
+            if step.insert(u, (v, i)).is_some() {
+                return None;
+            }
+        }
+        let p0 = *step.keys().next()?;
+        let (mut p, mut f) = ([0usize; 4], [0usize; 4]);
+        let mut cur = p0;
+        for k in 0..4 {
+            let &(next, i) = step.get(&cur)?;
+            (p[k], f[k]) = (cur, i);
+            cur = next;
+        }
+        if cur != p0 {
+            return None;
+        }
+        let tag = |i: usize| tris[i].map(|(g, _)| g);
+        let pairs = |i: usize| {
+            tag(f[i]) == tag(f[(i + 1) % 4]) && tag(f[(i + 2) % 4]) == tag(f[(i + 3) % 4])
+        };
+        let i = match (pairs(0), pairs(1)) {
+            (true, false) => 0,
+            (false, true) => 1,
+            (true, true) if gap(s, p[1], p[3]) < gap(s, p[0], p[2]) => 1,
+            (true, true) => 0,
+            (false, false) => return None,
+        };
+        let (ga, gb) = (tag(f[i])?, tag(f[(i + 2) % 4])?);
+        for &j in &f {
+            tris[j] = None;
+        }
+        add(
+            &mut tris,
+            &mut at,
+            ga,
+            [p[i], p[(i + 1) % 4], p[(i + 2) % 4]],
+        )?;
+        add(
+            &mut tris,
+            &mut at,
+            gb,
+            [p[(i + 2) % 4], p[(i + 3) % 4], p[i]],
+        )?;
+    }
+    let mut out: BTreeMap<String, Vec<[usize; 3]>> =
+        tags.iter().map(|t| ((*t).clone(), Vec::new())).collect();
+    for (g, t) in tris.into_iter().flatten() {
+        if t.iter().any(|&v| v >= first) {
+            return None;
+        }
+        out.get_mut(tags[g])?.push(t);
+    }
+    Some(out)
 }
 
 /// As [`check_boundary`], except that the tags in `strict` (the faces the overlay bonded) must have exactly the
@@ -187,8 +310,24 @@ fn check_boundary_strict(
             "the volume mesh's face tags are not the surface mesh's".into(),
         ));
     }
+    // The reported Steiner points are the recovered nodes past the surface's (CR #3223).
+    let first = surface.nodes.len();
+    for tag in strict {
+        if let Some(v) = mesh
+            .boundary
+            .get(tag)
+            .and_then(|ts| ts.iter().flatten().find(|&&v| v >= first))
+        {
+            return Err(fail(format!(
+                "a Steiner point (node {v}) on the bonded face {tag}"
+            )));
+        }
+    }
+    let unsplit = unsplit(&mesh.boundary, &mesh.nodes, first, n).ok_or_else(|| {
+        fail("the volume mesh's boundary triangles are not the surface mesh's split at recover's points".into())
+    })?;
     for (tag, want) in &surface.boundary {
-        let got = &mesh.boundary[tag];
+        let got = &unsplit[tag];
         let same = if strict.contains(tag) {
             let set = |ts: &[[usize; 3]]| -> BTreeSet<[usize; 3]> {
                 ts.iter().map(|&t| canonical(t)).collect()
@@ -1256,5 +1395,134 @@ mod tests {
         }
         check_boundary_strict(&surface, &nodes, &mesh, &strict)
             .expect("the unswapped mesh passes strict");
+    }
+    /// A tetrahedron's surface, one tag per face, wound outward: the unit corner at the origin.
+    fn corner() -> SurfaceMesh {
+        let p = |x: f64, y: f64, z: f64| rumi_core::units::Point3 {
+            x: rumi_core::Length::new(x),
+            y: rumi_core::Length::new(y),
+            z: rumi_core::Length::new(z),
+        };
+        SurfaceMesh {
+            nodes: vec![p(0., 0., 0.), p(1., 0., 0.), p(0., 1., 0.), p(0., 0., 1.)],
+            boundary: BTreeMap::from([
+                ("brep:0".to_string(), vec![[0, 2, 1]]),
+                ("brep:1".to_string(), vec![[0, 1, 3]]),
+                ("brep:2".to_string(), vec![[0, 3, 2]]),
+                ("brep:3".to_string(), vec![[1, 2, 3]]),
+            ]),
+            shells: vec![(0..4).map(|i| format!("brep:{i}")).collect()],
+            genus: vec![0],
+        }
+    }
+
+    /// `surface` with each of `splits` (an edge and the point's coordinates) made in order: the point appended as the
+    /// next node and every triangle on the edge cut in two, as `recover` splits a segment (E4-07 step 6.1).
+    fn split_corner(
+        splits: &[([usize; 2], [f64; 3])],
+    ) -> (Vec<rumi_core::units::Point3>, VolumeMesh) {
+        let s = corner();
+        let mut nodes = s.nodes.clone();
+        let mut boundary = s.boundary.clone();
+        for &([a, b], [x, y, z]) in splits {
+            let m = nodes.len();
+            nodes.push(rumi_core::units::Point3 {
+                x: rumi_core::Length::new(x),
+                y: rumi_core::Length::new(y),
+                z: rumi_core::Length::new(z),
+            });
+            for tris in boundary.values_mut() {
+                *tris = tris
+                    .iter()
+                    .flat_map(|t| {
+                        if t.contains(&a) && t.contains(&b) {
+                            vec![
+                                t.map(|v| if v == b { m } else { v }),
+                                t.map(|v| if v == a { m } else { v }),
+                            ]
+                        } else {
+                            vec![*t]
+                        }
+                    })
+                    .collect();
+            }
+        }
+        let mesh = VolumeMesh {
+            nodes: nodes.clone(),
+            boundary,
+            ..Default::default()
+        };
+        (nodes, mesh)
+    }
+
+    fn boundary_failed(r: Result<(), rumi_core::Error>) {
+        match r {
+            Err(rumi_core::Error::Failed {
+                what: "boundary", ..
+            }) => {}
+            other => panic!("expected boundary, got {other:?}"),
+        }
+    }
+
+    /// Given a tetrahedron's surface whose edge 0-1 (between two tags) recover split at its midpoint, then the new
+    /// edge 0-4 split again; when the boundary is checked with the points reported (the recovered nodes); then it
+    /// passes, and so does an edge inside one tag's two triangles.
+    /// oracle: property spec E4-09 as amended by CR #3223 (a surface triangle tiled by the volume's triangles whose
+    /// extra vertices are reported Steiner points on its edges, same tag and winding); the splits written by hand
+    #[test]
+    fn a_reported_split_on_an_unbonded_face_passes() {
+        let surface = corner();
+        let (nodes, mesh) = split_corner(&[([0, 1], [0.5, 0., 0.])]);
+        check_boundary(&surface, &nodes, &mesh).expect("one split passes");
+        let (nodes, mesh) = split_corner(&[([0, 1], [0.5, 0., 0.]), ([0, 4], [0.25, 0., 0.])]);
+        check_boundary(&surface, &nodes, &mesh).expect("a split of a split passes");
+        // Both of the edge's triangles under one tag: brep:1 and brep:3 merged into one face of two triangles.
+        let mut one = corner();
+        let t = one.boundary.remove("brep:3").unwrap();
+        one.boundary.get_mut("brep:1").unwrap().extend(t);
+        one.shells = vec![vec!["brep:0".into(), "brep:1".into(), "brep:2".into()]];
+        let (nodes, mut mesh) = split_corner(&[([1, 3], [0.5, 0., 0.5])]);
+        let t = mesh.boundary.remove("brep:3").unwrap();
+        mesh.boundary.get_mut("brep:1").unwrap().extend(t);
+        check_boundary(&one, &nodes, &mesh).expect("a split inside one tag passes");
+    }
+
+    /// Given the split tetrahedron; when a tag that holds the point is strict; then it is `Failed` `boundary`, and a tag
+    /// that does not hold it may be strict.
+    /// oracle: property spec E4-09 as amended by CR #3223 (a strict, bonded tag stays exact: the other solid would not
+    /// share the split)
+    #[test]
+    fn a_split_on_a_strict_tag_is_failed() {
+        let surface = corner();
+        let (nodes, mesh) = split_corner(&[([0, 1], [0.5, 0., 0.])]);
+        boundary_failed(check_boundary_strict(
+            &surface,
+            &nodes,
+            &mesh,
+            &BTreeSet::from(["brep:0".to_string()]),
+        ));
+        check_boundary_strict(
+            &surface,
+            &nodes,
+            &mesh,
+            &BTreeSet::from(["brep:3".to_string()]),
+        )
+        .expect("the point is not on brep:3");
+    }
+
+    /// Given the split tetrahedron; when the point is not among the recovered nodes, when one of its triangles is wound
+    /// the other way, or when a split triangle is left whole beside its halves; then each is `Failed` `boundary`.
+    /// oracle: metamorphic each edit of the passing split breaks the amended contract (CR #3223)
+    #[test]
+    fn an_unreported_point_or_a_flipped_half_is_failed() {
+        let surface = corner();
+        let (nodes, mesh) = split_corner(&[([0, 1], [0.5, 0., 0.])]);
+        boundary_failed(check_boundary(&surface, &nodes[..4], &mesh));
+        let mut flipped = mesh.clone();
+        flipped.boundary.get_mut("brep:0").unwrap()[0].swap(1, 2);
+        boundary_failed(check_boundary(&surface, &nodes, &flipped));
+        let mut doubled = mesh.clone();
+        doubled.boundary.get_mut("brep:1").unwrap().push([0, 1, 3]);
+        boundary_failed(check_boundary(&surface, &nodes, &doubled));
     }
 }

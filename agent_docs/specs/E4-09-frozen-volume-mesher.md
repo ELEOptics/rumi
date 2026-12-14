@@ -6,7 +6,10 @@
   boundary only, not the exception (part 2, Outputs); the boundary's wall-quad diagonals by CR [#2614] (the user's `accept` on
   [#2615], 2026-11-30, item [#2617]): a quad of two triangles may carry its other diagonal (Outputs, `Frozen`); the size
   bound by ADR-0071 (the user's "Size the interior", 2026-12-09): `refine_frozen_sized`, the frozen driver with a size
-  bound, which the in-house mesher calls with sqrt 2 `h` (rule v3; Inputs, Outputs, Algorithm part 1)
+  bound, which the in-house mesher calls with sqrt 2 `h` (rule v3; Inputs, Outputs, Algorithm part 1); the boundary with
+  `recover`'s Steiner points by CR [#3223] (the user's "Amend E4-09 with (A') (Recommended)", 2026-12-14): the in-house
+  mesher recovers with `recover_split` (E4-08 step 1's split rounds), and on a non-strict tag a surface triangle may be
+  tiled at `recover`'s reported points on its edges (Outputs, `Frozen`)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
@@ -110,9 +113,15 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
   wall quad) **and, with no Steiner point from `recover`, has per tag `recovered`'s nodes and the surface's triangles, except
   that a quad of two triangles may carry its other diagonal** (same tag, same four nodes, same outline edges; `recover` may
   represent a two-triangle patch by its other diagonal, and the wall swap changes one, doc 14, [#2605]): no node is added, moved
-  or removed, and no tag changes. `refined.steiner` is empty. `mesh_solids`' boundary check accepts exactly that difference
-  and refuses any other (`Failed "boundary"`). A triangle on a face the overlay bonded stays strict: it must equal the overlaid surface's, and a swap there
-  is refused (`Failed "boundary"`; the assembly item [#2485]), because two solids must hold the same triangles there.
+  or removed, and no tag changes. `refined.steiner` is empty. **With Steiner points from `recover`** (E4-07 step 6.1's, and
+  E4-08 step 1's split rounds through `recover_split`, CR [#3223]), each surface triangle of a non-strict tag may instead
+  be tiled by triangles of its tag whose extra vertices are those reported points on its edges, wound as it is: undoing
+  each point's split, newest first (its four triangles, wound one way around it, merge pairwise into the two triangles of
+  the edge it split), gives the surface's triangles up to the quad diagonals above. Any other extra vertex, a point with
+  another star, or a winding that breaks the merge is refused. `mesh_solids`' boundary check accepts exactly that
+  difference and refuses any other (`Failed "boundary"`). A triangle on a face the overlay bonded stays strict: it must equal the overlaid surface's, and a swap there
+  is refused (`Failed "boundary"`; the assembly item [#2485]), because two solids must hold the same triangles there. A
+  Steiner point on a bonded face is refused too (`Failed "boundary"`, CR [#3223]): the other solid would not share it.
 - `refined.exception`: the ascending indices of the tets the driver does not promise (the exception, below).
 - Outside the exception no tet has a radius-edge ratio above `bound`. **Nothing is promised about the dihedral**, and no
   edge length is promised (rule v2); the improvement pass is what lifts the dihedral. `refine_frozen_sized` also
@@ -445,3 +454,4 @@ edges.
 [#2615]: https://github.com/ELEOptics/rumi/issues/2615
 [#2617]: https://github.com/ELEOptics/rumi/issues/2617
 [#2605]: https://github.com/ELEOptics/rumi/issues/2605
+[#3223]: https://github.com/ELEOptics/rumi/issues/3223
