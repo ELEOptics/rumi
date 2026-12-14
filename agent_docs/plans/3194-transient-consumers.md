@@ -173,6 +173,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-13 headless: review M2 round 1 CRs #3214 and #3215 (stale docs, not Core) accepted as #3217 (row: milestone acceptance within the plan)
 - 2026-12-13 headless: backlog #3216 into M2 (row: milestone acceptance within the plan)
 - 2026-12-13 headless: backlog #3220 into M2 (row: milestone acceptance within the plan)
+- 2026-12-13 #3222 (user): go
 
 [#2765]: https://github.com/ELEOptics/rumi/issues/2765
 [#3074]: https://github.com/ELEOptics/rumi/issues/3074
