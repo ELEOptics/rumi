@@ -34,7 +34,9 @@ One or several solids per model. Several solids become one bonded mesh (below).
   opposite normals that overlap (axis-aligned ones within `COINCIDENT` after projection, see `interface::overlay`);
   curved faces, tilted near-coplanar pairs and faces that only touch do not bond, and stay boundary. On a bonded face
   the boundary check is strict: its triangles equal the overlaid surface's, no other diagonal; a swap is
-  `Error::Failed { what: "boundary", .. }`, never a wrong mesh. Two bonded faces whose common loop each solid's
+  `Error::Failed { what: "boundary", .. }`, never a wrong mesh. Each solid is recovered with `recover_split` (E4-08
+  step 1's split rounds, CR #3223); on a face that is not bonded, a surface triangle may come back split at
+  `recover`'s reported Steiner points on its edges, and a Steiner point on a bonded face is `Failed` `boundary`. Two bonded faces whose common loop each solid's
   surface mesher sampled differently (it splits the boundary pieces its own faces ask for: a spacer's end and a
   retainer's end on one circle) first get the union of both samplings (below, `interface::overlay` step 2).
 - `mesh_step(step, &Spec, runs_root) -> Result<(Run, VolumeMesh), rumi_core::Error>`: reads `step` with the spec's
