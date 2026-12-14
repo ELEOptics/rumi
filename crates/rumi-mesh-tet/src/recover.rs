@@ -137,11 +137,12 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
         .collect();
     recover_facets(&mut tri, &singles, &segments);
     let mut found = found;
+    // The store's tets per vertex, read by every patch below and rebuilt only after a patch changed the store.
     let mut stars: Option<Stars> = None;
     for patch in &mut found.patches {
         // A patch of one triangle that is a facet of the store, its own nodes the plane, crosses no tet (the plane is
         // exactly the facet's, and no edge of a triangulation crosses a facet), so `recover_facet` changes nothing and
-        // `represent` returns it: skipped, asked of the stars rather than of every tet.
+        // `represent_near` returns it: skipped, asked of the stars rather than of every tet.
         if let [t] = patch.triangles[..]
             && sorted3(t) == sorted3(patch.plane)
             && stars
@@ -150,10 +151,15 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
         {
             continue;
         }
-        stars = None;
-        recover_facet(&mut tri, patch)?;
+        if stars.is_none() {
+            stars = Some(Stars::of(&tri));
+        }
+        let changed = recover_facet(&mut tri, patch, stars.as_ref().expect("built above"))?;
+        if changed {
+            stars = None;
+        }
         // Step 6.3: a patch the store represents by other triangles than the input's is reported by those.
-        let now = represent(&tri, patch);
+        let now = represent_near(&tri, patch, stars.get_or_insert_with(|| Stars::of(&tri)));
         if now != patch.triangles {
             let tris = work.boundary.get_mut(&patch.tag).expect("a patch's tag");
             tris.retain(|t| !patch.triangles.contains(t));
@@ -349,7 +355,28 @@ fn preflip(work: &mut SurfaceMesh, protected: &[&str]) -> Vec<Flip> {
 /// Nothing here depends on a hash order or on the sign of a point against an off-plane patch vertex (ADR-0056):
 /// the seed side of an outline edge is told by a witness vertex that is not a patch vertex, the least id among
 /// the tets of the facet, and each triangle is wound from the outline edge direction of the input.
+fn represent_near(tri: &Triangulation, patch: &Patch, stars: &Stars) -> Vec<[usize; 3]> {
+    // The tets that can hold a facet on three of the patch's vertices are in those vertices' stars.
+    let mut near: Vec<TetId> = patch
+        .triangles
+        .iter()
+        .flatten()
+        .flat_map(|&v| stars.star(v as u32).iter().copied())
+        .collect();
+    near.sort_unstable();
+    near.dedup();
+    represent_over(tri, patch, &near)
+}
+
+/// `represent` over every tet of the store: the oracle for `represent_near`.
+#[cfg(test)]
 fn represent(tri: &Triangulation, patch: &Patch) -> Vec<[usize; 3]> {
+    let all: Vec<TetId> = (0..tri.tets.len() as TetId).collect();
+    represent_over(tri, patch, &all)
+}
+
+/// `represent` reading the tets `ids` (ascending), which hold every facet on three of the patch's vertices.
+fn represent_over(tri: &Triangulation, patch: &Patch, ids: &[TetId]) -> Vec<[usize; 3]> {
     let sorted = |mut f: [u32; 3]| {
         f.sort_unstable();
         f
@@ -363,7 +390,11 @@ fn represent(tri: &Triangulation, patch: &Patch) -> Vec<[usize; 3]> {
     // Each facet of a finite tet whose three vertices are the patch's, with the vertices opposite it: the only
     // facets read below (a tet with fewer than three patch vertices has none, so it is skipped unmapped).
     let mut stored: BTreeMap<[u32; 3], BTreeSet<u32>> = BTreeMap::new();
-    for t in tri.tets.iter().filter(|t| !t.is_ghost()) {
+    for t in ids
+        .iter()
+        .map(|&id| &tri.tets[id as usize])
+        .filter(|t| !t.is_ghost())
+    {
         if t.v.iter().filter(|v| verts.contains(v)).count() < 3 {
             continue;
         }
@@ -987,14 +1018,22 @@ fn sorted3(mut t: [usize; 3]) -> [usize; 3] {
 /// Every tet slot of the store around each vertex, as it stood when built: whether an edge is in the store by
 /// looking at one vertex's tets, where [`Triangulation::find_edge`] scans them all. Ghost tets are in it
 /// (`find_edge` counts them); the infinite vertex has no star.
-struct Stars {
+pub(crate) struct Stars {
     /// Per vertex `v`, its tets are `tets[start[v]..start[v + 1]]`.
     start: Vec<usize>,
     tets: Vec<TetId>,
 }
 
 impl Stars {
-    fn of(tri: &Triangulation) -> Self {
+    /// The tets (ghosts included) holding `v` as built.
+    pub(crate) fn star(&self, v: u32) -> &[TetId] {
+        match self.start.get(v as usize..v as usize + 2) {
+            Some(r) => &self.tets[r[0]..r[1]],
+            None => &[],
+        }
+    }
+
+    pub(crate) fn of(tri: &Triangulation) -> Self {
         let n = tri.points.len();
         let mut start = vec![0_usize; n + 1];
         for t in &tri.tets {
@@ -1021,7 +1060,7 @@ impl Stars {
     }
 
     /// Whether some tet of the store as built holds all three of `t`: `has_facet(t)`.
-    fn has_facet(&self, tri: &Triangulation, t: [u32; 3]) -> bool {
+    pub(crate) fn has_facet(&self, tri: &Triangulation, t: [u32; 3]) -> bool {
         let Some(range) = self.start.get(t[0] as usize..t[0] as usize + 2) else {
             return tri.has_facet(t);
         };
@@ -1290,6 +1329,41 @@ mod tests {
         assert!((0..3).any(|k| !tri.has_facet(patch.triangles[k].map(|i| i as u32))));
         let got = represent(&tri, &patch);
         assert_eq!(got.len(), patch.triangles.len(), "{got:?}");
+    }
+
+    // oracle: the scan itself (CR #3210's local scans): `represent_near`, reading only the stars of the patch's
+    // vertices, returns what `represent` returns over every tet, on the folded patch, the patch with a tet of four
+    // patch vertices, and a patch the store already holds.
+    #[test]
+    fn represent_near_reads_what_the_scan_of_every_tet_reads() {
+        let fold = [
+            p(-1., 0., 1.),
+            p(0., -1., 0.),
+            p(1., 0., 1.),
+            p(0., 1., 0.),
+            p(0., 0.25, 1.25),
+        ];
+        let pent = [
+            p(0., 0., 0.),
+            p(2., 0., 0.3),
+            p(3., 1.5, 0.),
+            p(1., 3., 0.3),
+            p(-1., 1.5, 0.),
+            p(-0.5, 1., -1.2),
+        ];
+        let cases = [
+            patch_in_store(&fold, 4, &[[0, 1, 2], [0, 2, 3]]),
+            patch_in_store(&fold, 4, &[[0, 1, 3], [1, 2, 3]]),
+            patch_in_store(&pent, 5, &[[0, 1, 2], [0, 2, 3], [0, 3, 4]]),
+        ];
+        for (tri, patch) in &cases {
+            assert_eq!(
+                represent_near(tri, patch, &Stars::of(tri)),
+                represent(tri, patch),
+                "{:?}",
+                patch.triangles
+            );
+        }
     }
 
     // oracle: study section 2.3 and 5 (disc-fan-N16 fails today at the point cap after 19.84 s). A fan-triangulated
