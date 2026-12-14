@@ -404,6 +404,11 @@ pub const IMPROVE_MAX_ROUNDS: usize = 40;
 /// Rounds in a row without `IMPROVE_ROUND_GAIN` that end the pass. 3 (count), as measured.
 pub const IMPROVE_PATIENCE: usize = 3;
 
+/// Split rounds before the restoring step's refusal (spec E4-08 step 1, CR #3223): each round splits the encroached
+/// subsegments at the faces the restoring step leaves and recovers again. 6 (count), the user's choice on #3223: a
+/// termination guard; the measured parts need 1 round (four NIST parts) or 2 (`fixtures/repro/triplet-2816`).
+pub const RESTORE_SPLIT_ROUNDS: usize = 6;
+
 /// Step lengths of the 26-direction local smoothing search, each a fraction of the shortest edge of the vertex's
 /// link (dimensionless). As measured; a geometric ladder, strictly decreasing.
 pub const SMOOTH_STEPS: [f64; 6] = [0.4, 0.2, 0.1, 0.05, 0.02, 0.01];
@@ -848,6 +853,12 @@ mod tests {
         assert_eq!(BISECTOR_DIR_FLOOR.ratio().value(), 1e-6);
         assert_eq!(BISECTOR_DEN_FLOOR, 1e-12);
         assert_eq!(OVERLAY_AREA_FACTOR.ratio().value(), 1.5);
+    }
+
+    #[test]
+    fn the_restoring_step_has_six_split_rounds() {
+        // oracle: the user's answer on #3223 (CR (A'), E4-08 step 1): `RESTORE_SPLIT_ROUNDS` = 6
+        assert_eq!(RESTORE_SPLIT_ROUNDS, 6);
     }
 
     #[test]
