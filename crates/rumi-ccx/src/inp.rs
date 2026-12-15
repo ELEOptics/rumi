@@ -515,6 +515,12 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
                     "equation row {r} has a constant or a gap: not implemented until row AV"
                 )));
             }
+            let limit = if thermal { 1 } else { 3 };
+            if row.slave.1 >= limit || row.terms.iter().any(|&((_, comp), _)| comp >= limit) {
+                return Err(bad(format!(
+                    "equation row {r} has a component outside 0..{limit}"
+                )));
+            }
             let mut terms = vec![(row.slave, 1.0)];
             terms.extend(row.terms.iter().map(|&(d, c)| (d, -c)));
             writeln!(out, "{}", terms.len()).unwrap();
@@ -1009,6 +1015,37 @@ mod tests {
             m.equations = vec![bad_row];
             assert!(
                 matches!(write_model(&mesh, &m), Err(Error::Model { detail }) if detail.contains("not implemented"))
+            );
+        }
+    }
+
+    /// A component outside the model's dofs (structural 0-2, thermal 0) is refused, naming the row.
+    #[test]
+    fn equation_component_out_of_range_is_refused() {
+        let mut mesh = one_tet10();
+        mesh.tet_mids.clear();
+        let row = |slave, terms: &[((usize, usize), f64)]| rumi_fem::Constraint {
+            slave,
+            terms: terms.to_vec(),
+            gap: None,
+            b: 0.0,
+        };
+        let mut m = model();
+        let mut th = Model::default();
+        th.k.insert("a".to_string(), Conductivity::new(1.0));
+        let cases = [
+            (row((3, 2), &[((0, 3), 1.0)]), false),
+            (row((3, 3), &[((0, 2), 1.0)]), false),
+            (row((3, 0), &[((0, 1), 1.0)]), true),
+        ];
+        for (r, thermal) in cases {
+            let model = if thermal { &mut th } else { &mut m };
+            model.equations = vec![r];
+            let got = write_model(&mesh, model);
+            assert!(
+                matches!(&got, Err(Error::Model { detail })
+                    if detail.contains("equation row 0") && detail.contains("component")),
+                "{got:?}"
             );
         }
     }
