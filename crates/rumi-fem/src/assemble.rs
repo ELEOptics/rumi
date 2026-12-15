@@ -178,7 +178,7 @@ pub fn solve_conduction_joined(
 /// `convective` and `flux` are the faces' own parts as before, slave nodes included.
 ///
 /// A slave that is fixed, the slave of two rows or another row's master, or a row naming a node outside
-/// the mesh, is [`Error::Constraint`] naming both rows; the other errors are [`solve_conduction_joined`]'s.
+/// the mesh, or naming a Tet10 mid-edge node (slave or master), is [`Error::Constraint`] naming both rows; the other errors are [`solve_conduction_joined`]'s.
 /// With no rows it is [`solve_conduction_joined`], to the bit.
 #[allow(clippy::too_many_arguments)]
 pub fn solve_conduction_constrained(
@@ -359,6 +359,17 @@ pub(crate) fn assemble_system(
         .find(|&&node| node < n && is_mid[node])
     {
         return Err(Error::MidNodeInCell { node });
+    }
+    // Conduction rows are Tri3 on corners: a row naming a mid-edge node is refused, not folded in as 0 K.
+    for (r, row) in rows.iter().enumerate() {
+        let named = std::iter::once(row.slave.0).chain(row.terms.iter().map(|t| t.0.0));
+        if let Some(node) = named.into_iter().find(|&node| node < n && is_mid[node]) {
+            return Err(Error::Constraint {
+                first: r,
+                second: None,
+                detail: format!("mid-edge node {node}: conduction rows are Tri3 on corners"),
+            });
+        }
     }
     // The rows' elimination, over the nodes' temperatures (one dof each): a mid-edge node has no
     // equation, so it reads as held. A bad row is refused here, before any index is used.
@@ -1441,6 +1452,41 @@ mod tests {
             solve_conduction(&mesh, &[Conductivity::new(1.0); 2], &source, &fixed),
             Err(Error::MidNodeInCell { node: 4 })
         );
+    }
+
+    #[test]
+    fn a_mid_edge_row_is_refused() {
+        let mesh = crate::promote_tet10(crate::one_tet());
+        let source = vec![HeatGeneration::default(); mesh.nodes.len()];
+        let fixed = BTreeMap::from([(1, Temperature::new(300.0))]);
+        let row = |slave: usize, master: usize| Constraint {
+            slave: (slave, 0),
+            terms: vec![((master, 0), 1.0)],
+            gap: None,
+            b: 0.0,
+        };
+        // Node 4 is the first tet's first mid-edge node: once as the master, once as the slave.
+        for (rows, first) in [(vec![row(0, 4)], 0), (vec![row(2, 1), row(4, 3)], 1)] {
+            let got = solve_conduction_constrained(
+                &mesh,
+                &[Conductivity::new(1.0)],
+                &source,
+                &fixed,
+                &[],
+                &[],
+                &[],
+                &rows,
+            );
+            match got {
+                Err(Error::Constraint {
+                    first: f, detail, ..
+                }) => {
+                    assert_eq!(f, first);
+                    assert!(detail.contains("mid-edge node"), "{detail}");
+                }
+                other => panic!("want a mid-edge refusal, got {other:?}"),
+            }
+        }
     }
 
     /// The two-cube bar of the constraint tests, merged: x = 0 fixed at 400 K and node 1 (the middle
