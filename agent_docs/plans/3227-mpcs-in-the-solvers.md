@@ -133,6 +133,12 @@ rumi against `*EQUATION` and `*TIE` beside their bounds. Proves: O2, O3, O4 (the
 | [#3258] | rumi-ccx README: the tied entries | stale-doc CR [#3257]: the README lists `run_static_tied` and `run_thermal_tied` beside the plain entries, because `CLAUDE.md` asks each crate README to list its entries and #3242's Files left it out; considered folding it into #3243 (an oracle doc, another file) | `crates/rumi-ccx/README.md` | docs site build | [#3242] |
 | [#3243] | Oracle protocol: `*EQUATION`, `*TIE`; [#3034] | forced (`CLAUDE.md`, Core: the oracle protocols; `calculix.md` says rules come from the 2.23 manual or a probe). The cards' sections and pages from AR's reading (\[#3056\]: 7.56 p. 504, 7.133 p. 620, 7.129); `C3D6`'s rule re-cited from the 2.23 manual, fetched as documentation (ADR-0002) | `agent_docs/oracles/calculix.md` | docs site build | [#3242] |
 | [#3244] | Unskip M2 acceptance tests; the production numbers recorded | forced (`workflow.md`, TDD: the last item unskips them); the misses and timings go in the knowledge note (`CLAUDE.md`, capture learning) | `crates/rumi-thermal/tests/tied_bar.rs`, `crates/rumi-ccx/tests/tie.rs`, `crates/rumi-structural/tests/tied_bar.rs`, `agent_docs/knowledge/15-mpc-ties-and-pretension.md` | all green | [#3237], [#3238], [#3239], [#3240], [#3241], [#3242], [#3243] |
+| [#3263] | Tied thermal fixed flow: a slave's convective and flux share (CR [#3259]) | each fixed master's `fixed_flow` also subtracts `c · (convective + flux at the slave)` per row, because the hub moves the slave's whole residual onto the master while `Conduction` still reports its convective and flux parts at the slave; considered moving those entries in the hub (changes `Conduction`, which phos-core reads) | `crates/rumi-thermal/src/lib.rs` | inline `a_convective_slave_next_to_a_fixed_master_balances` | [#3244] |
+| [#3264] | `tie.rs`: block B at 0.6 s (CR [#3260]) | `tied_bar` meshes B at `0.6 × master_size`, because O3's bar has the slave B finer and the halving refines both blocks; considered keeping B at 3 mm (slave coarser at s = 2.5, against the plan's constraint) | `crates/rumi-ccx/tests/tie.rs` | `tie.rs` green, 2.5 mm wall time reported | [#3244] |
+| [#3265] | `inp.rs` docs: equation and tie blocks (CR [#3261]) | the module header and `write_model`'s doc list the new blocks and refusals, because both docs enumerate them; considered a README-only note (the rustdoc would stay wrong) | `crates/rumi-ccx/src/inp.rs` | rustdoc `-D warnings` | [#3244] |
+| [#3266] | `write_films` through `tag_faces` (CR [#3262]) | `write_films` calls `tag_faces`, because #3241 split the helper and left the copy; considered leaving both (two copies of the quad and tag checks) | `crates/rumi-ccx/src/inp.rs` | `inp::tests` unchanged | [#3244] |
+| [#3267] | Conduction rows: refuse a mid-edge node | `solve_conduction_constrained` refuses a row naming a mid-edge node with `Error::Constraint`, because mid-edge nodes enter `Reduction::new` as held at 0 K and a mid-edge master would fold in silently; considered allowing Tri6 rows in conduction (the Tet4 solve has no mid-edge equations) | `crates/rumi-fem/src/assemble.rs` | `assemble::tests::a_mid_edge_row_is_refused` | [#3244] |
+| [#3268] | `*EQUATION`: refuse an out-of-range component | a term with component ≥ 3 (structural) or ≠ 0 (thermal) is `Error::Model`, because the writer maps `comp + 1` and 11 unchecked; considered clamping (a silently wrong deck) | `crates/rumi-ccx/src/inp.rs` | `inp::tests::equation_component_out_of_range_is_refused` | [#3244] |
 
 ## Risks and spikes
 
@@ -167,6 +173,9 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-14 headless: [#3252] made an M2 item after [#3238]: #3238 reads masters from `rows`, not `Reduction::map`, so `map` stays dead and its `expect` reason is stale (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-14 headless: CR [#3256] accepted: #3240 carries `rumi-ccx/Cargo.toml`'s move of `rumi-fem` to dependencies (its `Model::equations` needs it), #3242 drops it (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-14 headless: stale-doc CR [#3257] (`rumi-ccx/README.md` lacks #3242's tied entries) accepted as item [#3258] in M2 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-12-14 headless: review M2 round 1 blocking findings filed as CRs [#3259], [#3260], [#3261], [#3262], all accepted as items [#3263], [#3264], [#3265], [#3266] ([#3260] brings the `tie.rs` fixture to O3's bar; no assertion, tolerance or expected value changes) (row: Split, CR triage, commit order, wave dispatch).
+- 2026-12-14 headless: backlog [#3267] into M2 (review M2 round 1, finding 5: mid-edge rows in conduction) (row: milestone acceptance within the plan).
+- 2026-12-14 headless: backlog [#3268] into M2 (review M2 round 1, finding 6: `*EQUATION` component range) (row: milestone acceptance within the plan).
 
 [#3012]: https://github.com/ELEOptics/rumi/issues/3012
 [#3027]: https://github.com/ELEOptics/rumi/issues/3027
@@ -204,6 +213,16 @@ One bullet per entry (bare lines render as one paragraph).
 [#3256]: https://github.com/ELEOptics/rumi/issues/3256
 [#3257]: https://github.com/ELEOptics/rumi/issues/3257
 [#3258]: https://github.com/ELEOptics/rumi/issues/3258
+[#3259]: https://github.com/ELEOptics/rumi/issues/3259
+[#3260]: https://github.com/ELEOptics/rumi/issues/3260
+[#3261]: https://github.com/ELEOptics/rumi/issues/3261
+[#3262]: https://github.com/ELEOptics/rumi/issues/3262
+[#3263]: https://github.com/ELEOptics/rumi/issues/3263
+[#3264]: https://github.com/ELEOptics/rumi/issues/3264
+[#3265]: https://github.com/ELEOptics/rumi/issues/3265
+[#3266]: https://github.com/ELEOptics/rumi/issues/3266
+[#3267]: https://github.com/ELEOptics/rumi/issues/3267
+[#3268]: https://github.com/ELEOptics/rumi/issues/3268
 [#3255]: https://github.com/ELEOptics/rumi/issues/3255
 [#3246]: https://github.com/ELEOptics/rumi/issues/3246
 [#3247]: https://github.com/ELEOptics/rumi/issues/3247
