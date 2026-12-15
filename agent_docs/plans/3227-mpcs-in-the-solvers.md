@@ -140,6 +140,7 @@ rumi against `*EQUATION` and `*TIE` beside their bounds. Proves: O2, O3, O4 (the
 | [#3267] | Conduction rows: refuse a mid-edge node | `solve_conduction_constrained` refuses a row naming a mid-edge node with `Error::Constraint`, because mid-edge nodes enter `Reduction::new` as held at 0 K and a mid-edge master would fold in silently; considered allowing Tri6 rows in conduction (the Tet4 solve has no mid-edge equations) | `crates/rumi-fem/src/assemble.rs` | `assemble::tests::a_mid_edge_row_is_refused` | [#3244] |
 | [#3268] | `*EQUATION`: refuse an out-of-range component | a term with component ≥ 3 (structural) or ≠ 0 (thermal) is `Error::Model`, because the writer maps `comp + 1` and 11 unchecked; considered clamping (a silently wrong deck) | `crates/rumi-ccx/src/inp.rs` | `inp::tests::equation_component_out_of_range_is_refused` | [#3244] |
 | [#3270] | Knowledge note: ccx tie numbers at B = 0.6 s (CR [#3269]) | rerun `tie.rs` and record its numbers, because #3264 changed block B's mesh and the recorded ones predate it; considered dropping the rows (loses the measured margins) | `agent_docs/knowledge/15-mpc-ties-and-pretension.md` | `tie.rs` rerun | [#3264] |
+| [#3271] | `solve_conduction_constrained` rustdoc: the mid-edge refusal names one row | the refusal gets its own clause, because the check returns `second: None` and the doc said "naming both rows"; considered leaving it (the doc would misstate the error) | `crates/rumi-fem/src/assemble.rs` | rustdoc `-D warnings` | [#3267] |
 
 ## Risks and spikes
 
@@ -178,6 +179,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-14 headless: backlog [#3267] into M2 (review M2 round 1, finding 5: mid-edge rows in conduction) (row: milestone acceptance within the plan).
 - 2026-12-14 headless: backlog [#3268] into M2 (review M2 round 1, finding 6: `*EQUATION` component range) (row: milestone acceptance within the plan).
 - 2026-12-14 headless: stale-doc CR [#3269] (the knowledge note's ccx tie numbers predate #3264) accepted as item [#3270] in M2 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-12-14 headless: backlog [#3271] into M2 (review M2 round 2, finding 1: the mid-edge refusal's rustdoc) (row: milestone acceptance within the plan).
+- 2026-12-14 headless: review M2 round 2, finding 2 filed as [#3272] and closed as kept (dropping a test needs an ADR, `CLAUDE.md` Tests are immutable) (row: Split, CR triage, commit order, wave dispatch).
 
 [#3012]: https://github.com/ELEOptics/rumi/issues/3012
 [#3027]: https://github.com/ELEOptics/rumi/issues/3027
@@ -227,6 +230,8 @@ One bullet per entry (bare lines render as one paragraph).
 [#3268]: https://github.com/ELEOptics/rumi/issues/3268
 [#3269]: https://github.com/ELEOptics/rumi/issues/3269
 [#3270]: https://github.com/ELEOptics/rumi/issues/3270
+[#3271]: https://github.com/ELEOptics/rumi/issues/3271
+[#3272]: https://github.com/ELEOptics/rumi/issues/3272
 [#3255]: https://github.com/ELEOptics/rumi/issues/3255
 [#3246]: https://github.com/ELEOptics/rumi/issues/3246
 [#3247]: https://github.com/ELEOptics/rumi/issues/3247
