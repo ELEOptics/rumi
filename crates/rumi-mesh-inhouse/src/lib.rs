@@ -2217,4 +2217,66 @@ mod tests {
         );
         boundary_failed(check_boundary(&surface, &nodes, &mesh(bottom)));
     }
+
+    /// Given the box with its top a fan of four triangles around a reported point; when the point is 3 mm above the
+    /// top's plane (a tent) or 6 mm below it (a dent); then each is `Failed` `boundary`, and the point on the plane
+    /// passes, as does a point half of `PLANAR_SNAP` off it; twice `PLANAR_SNAP` off is `Failed` `boundary`.
+    /// oracle: property spec E4-09 as amended by CR #3249 (a reported point inside a flat patch within `PLANAR_SNAP` of
+    /// its plane); the tent and dent of code-review round 3 on #3224
+    #[test]
+    fn a_tent_or_a_dent_inside_a_flat_patch_is_failed() {
+        let surface = a_box();
+        let fan = |z: f64| {
+            let mut nodes = surface.nodes.clone();
+            nodes.push(pt(5., 5., z));
+            let mut boundary = surface.boundary.clone();
+            boundary.insert(
+                "top".into(),
+                vec![[0, 1, 8], [1, 2, 8], [2, 3, 8], [3, 0, 8]],
+            );
+            let mesh = VolumeMesh {
+                nodes: nodes.clone(),
+                boundary,
+                ..Default::default()
+            };
+            check_boundary(&surface, &nodes, &mesh)
+        };
+        let snap = rumi_core::tolerance::PLANAR_SNAP.length().value();
+        fan(10.).expect("the point on the plane passes");
+        fan(10. + snap / 2.).expect("half the tolerance above passes");
+        fan(10. - snap / 2.).expect("half the tolerance below passes");
+        boundary_failed(fan(10. + 2. * snap));
+        boundary_failed(fan(10. - 2. * snap));
+        boundary_failed(fan(13.));
+        boundary_failed(fan(4.));
+    }
+
+    /// Given the box's top edge 0-1 (between the flat top and front) and the corner's edge 0-1 (between two triangles
+    /// of their own) split at a reported point moved off the edge, in the top's plane or off both faces' planes; when
+    /// it is half of `PLANAR_SNAP` off, then it passes; when twice `PLANAR_SNAP` or 0.5 mm off, then it is `Failed`
+    /// `boundary`.
+    /// oracle: property spec E4-09 as amended by CR #3249 (a reported point within `PLANAR_SNAP` of the edge it
+    /// splits); closed-form the offsets
+    #[test]
+    fn a_point_off_its_edge_is_failed_past_the_tolerance() {
+        let snap = rumi_core::tolerance::PLANAR_SNAP.length().value();
+        let surface = a_box();
+        let box_at = |at: [f64; 3]| {
+            let (nodes, mesh) = split_of(a_box(), &[([0, 1], at)]);
+            check_boundary(&surface, &nodes, &mesh)
+        };
+        box_at([5., snap / 2., 10.]).expect("half the tolerance in the top's plane passes");
+        box_at([5., 0., 10. + snap / 2.]).expect("half the tolerance off the top passes");
+        boundary_failed(box_at([5., 2. * snap, 10.]));
+        boundary_failed(box_at([5., 0., 10. + 2. * snap]));
+        boundary_failed(box_at([5., 0.5, 10.]));
+        let corner_at = |at: [f64; 3]| {
+            let (nodes, mesh) = split_corner(&[([0, 1], at)]);
+            check_boundary(&corner(), &nodes, &mesh)
+        };
+        corner_at([0.5, snap / 2., snap / 2.])
+            .expect("half the tolerance off the corner's edge passes");
+        boundary_failed(corner_at([0.5, 2. * snap, 2. * snap]));
+        boundary_failed(corner_at([0.5, 0.5, 0.]));
+    }
 }
