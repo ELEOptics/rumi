@@ -12,7 +12,9 @@
   mesher recovers with `recover_split` (E4-08 step 1's split rounds), and on a non-strict tag a surface triangle may be
   tiled at `recover`'s reported points on its edges (Outputs, `Frozen`); a flat patch compared as a whole by CR [#3223]'s
   decision 4 (the user's "Amend E4-09 for flat faces (Recommended)", 2026-12-14; Outputs, `Frozen`), reported points
-  inside one by decision 5 (the user's "Allow points inside (Recommended)", 2026-12-14)
+  inside one by decision 5 (the user's "Allow points inside (Recommended)", 2026-12-14); reported points within
+  `PLANAR_SNAP` of their edge or plane by CR [#3249] (the user's "Accept 1e-9 mm, reuse it (Recommended)", 2026-12-14;
+  Outputs, `Frozen`)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
@@ -133,10 +135,15 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
   each edge replaced by a chain through reported points, each on it once, the other reported points not on the outline
   at all; (3) every other edge is used twice, in opposite directions; (4) every
   triangle is wound as the patch's seed by exact orientation in its plane (projected along the seed normal's largest
-  axis). Together they tile the polygon of the chains once, in the patch's projection, with no tolerance. Two things
-  are not tested, the points being `recover`'s own, bit for bit ([#3249]): that a point on a chain lies on the edge
-  it replaces, and that a point inside lies on the patch's plane (only its projection is read; a point well off the
-  plane would make a tent the check accepts). A point inside a patch is that patch's alone: on no other patch's
+  axis). Together they tile the polygon of the chains once, in the patch's projection, with no tolerance. Each
+  reported point lies within `PLANAR_SNAP` (1e-9 mm, `rumi-core::tolerance`) of where it belongs (CR [#3249], the
+  user's "Tolerance inside #3224" and "Accept 1e-9 mm, reuse it (Recommended)", 2026-12-14): a point on a chain, or
+  one the undo merges back, of the closed segment it splits, by its `f64` distance; a point inside a flat patch, of the
+  patch's plane, decided by exact `orient3d` on the point moved `PLANAR_SNAP` along the plane's unit normal each way.
+  Both differ from `recover`'s exact points only by `f64` rounding, a few ulps of the coordinates; a point farther off
+  is refused (`Failed "boundary"`), so a tent or a dent is. Measured on `recover`'s own points (triplet-2816, a rotated
+  box and four NIST parts) the worst was 1.6e-14 mm off its edge; the inside case was measured on the rotated box
+  only, as no NIST part has a point inside a flat patch: a limit of that evidence, not of the check. A point inside a patch is that patch's alone: on no other patch's
   triangles and on no triangle the undo compares. Which patch a triangle is
   compared with is decided by its surface nodes among all the tag's patches, flat or of one triangle, and where they
   are on more than one (a crease, a corner) by the plane nearer its centroid in `f64`, which the exact tests then

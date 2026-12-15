@@ -154,7 +154,8 @@ fn same_but_swapped_quads(want: &[[usize; 3]], got: &[[usize; 3]]) -> bool {
 /// the same winding, except (spec E4-09): on a tag not in `strict`, each flat patch of two or more triangles is
 /// compared as a whole, any triangulation of it with `recover`'s reported Steiner points (the recovered nodes past the
 /// surface's) on its outline or inside it ([`tiles_patch`], CR #3223 decisions 4 and 5); a triangle of its own may be split at reported
-/// points on its edges, undone first ([`unsplit`], CR #3223), and two such triangles may carry their quad's other
+/// points on its edges, undone first ([`unsplit`], CR #3223), each reported point within `PLANAR_SNAP` of its edge
+/// or, inside a flat patch, of its plane (CR #3249), and two such triangles may carry their quad's other
 /// diagonal (`same_but_swapped_quads`). Any other boundary change of `recover` shows up in the triangles.
 #[cfg(test)]
 fn check_boundary(
@@ -487,9 +488,10 @@ fn outline(ts: &[[usize; 3]]) -> Option<Vec<(usize, usize)>> {
 ///    not change a sign).
 ///
 /// Together these tile the polygon of the chains once: the winding number of the outline cycle is each point's count
-/// of covering triangles, all wound one way, in the projection. No tolerance. Not tested, the points being `recover`'s,
-/// bit for bit (#3249): that a point on a chain lies on the edge it replaces, and that a point inside lies on the
-/// patch's plane (only its projection is read). The outline chains when it tiles, `None` when not.
+/// of covering triangles, all wound one way, in the projection, with no tolerance. Then each reported point must lie
+/// within `PLANAR_SNAP` of where it belongs (CR #3249): a point on a chain, of the edge the chain replaces
+/// ([`off_segment`]); a point inside, of the patch's plane ([`off_plane`], exact), so a tent or a dent is refused. The
+/// outline chains when it tiles, `None` when not.
 fn tiles_patch(
     want: &[[usize; 3]],
     got: &[[usize; 3]],

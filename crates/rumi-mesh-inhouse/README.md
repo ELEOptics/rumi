@@ -23,7 +23,9 @@ One or several solids per model. Several solids become one bonded mesh (below).
   two or more triangles (E4-07 step 6.0's rule, computed by the check) may be any triangulation of it whose extra
   nodes are `recover`'s reported points on its outline or inside it, by four exact conditions (CR #3223 decisions 4
   and 5); a triangle of its
-  own may be split at reported points on its edges (CR #3223), and two such triangles may carry their quad's other
+  own may be split at reported points on its edges (CR #3223); every reported point must lie within `PLANAR_SNAP` of
+  the edge it splits or, inside a flat patch, of the patch's plane (exact `orient3d`; CR #3249), so a tent or a dent is
+  refused; two such triangles may carry their quad's other
   diagonal; a bonded tag must hold the surface's triangles exactly, with no reported point; else
   `Error::Failed { what: "boundary", .. }`.
 - `solid_surfaces(&StepModel, &Spec) -> Result<Vec<SurfaceMesh>, Error>`: the surface each solid is volume-meshed

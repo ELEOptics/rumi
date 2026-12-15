@@ -191,7 +191,9 @@ pub const MESH_MIN_PIECE: DistTol = DistTol(Length::new(1e-3));
 /// nodes of a face for which that face is taken as an axis-aligned plane and its nodes are set to one exact value.
 /// 1e-9 mm (distance): a few decades above the `f64` round-off of a coordinate on a part of 1 m or less (about
 /// 1e-13 mm, so an ulp-flat face is caught), and far below `COINCIDENT` (1e-6 mm) and `MESH_CHORD` (0.01 mm), so
-/// no real feature is flattened.
+/// no real feature is flattened. Also how far one of `recover`'s reported points may be from the edge it splits or the
+/// flat patch it is inside, in `rumi-mesh-inhouse`'s boundary check (spec E4-09, CR #3249): the same rounding, and
+/// `recover`'s own points measured at most 1.6e-14 mm off.
 pub const PLANAR_SNAP: DistTol = DistTol(Length::new(1e-9));
 
 /// The surface mesher's default angle (spec E4-05): the largest angle between the face normals at two corners
