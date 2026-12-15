@@ -130,6 +130,7 @@ rumi against `*EQUATION` and `*TIE` beside their bounds. Proves: O2, O3, O4 (the
 | [#3240] | `*EQUATION` cards from rows; [#3177], [#565] | `Model::equations: Vec<Constraint>` written after the element cards as `*EQUATION` (structural dofs 1–3, temperature dof 11; the slave term first, coefficient 1, then `−c_i`; a row with `b` ≠ 0 or a gap refused `NotImplemented`, AV's), because O3 compares the same rows; considered writing `*TIE` only (it projects on its own, so it cannot separate a solve error from a row error). One module-level `finite` ([#3177], [#565]). `rumi-fem` from dev-dependencies to dependencies (for `Constraint`, CR [#3256]) | `crates/rumi-ccx/src/inp.rs`, `crates/rumi-ccx/README.md`, `crates/rumi-ccx/Cargo.toml` | `inp::tests::equation_cards` (a two-row model's text against the 2.23 manual's `*EQUATION` form, [#3056]); `non_finite_material_is_a_model_error`, `static_step_block`, `film_face_numbers` unchanged | [#3237] |
 | [#3241] | `*SURFACE` and `*TIE, ADJUST=NO` from two tags | `Model::ties` written as two element-face `*SURFACE`s (tet face labels as `*FILM` uses) and `*TIE, ADJUST=NO` (slave first), because `ADJUST=NO` keeps the slave nodes where rumi has them (\[#3056\]: the default moves them); considered the default `ADJUST` (moves nodes, so the meshes differ). A quad face refused as `*FILM` does | `crates/rumi-ccx/src/inp.rs`, `crates/rumi-ccx/README.md` | `inp::tests::tie_cards` | [#3240] |
 | [#3242] | `run_static_tied`, `run_thermal_tied` in `rumi-ccx` | two pub entries: today's `run_static` / `run_thermal` model plus equations and ties, through the private `run_job`, because O3 must run a deck with the new cards and the existing entries build their `Model` inside; considered the spike's pub `run_deck` taking text (smaller, but every caller then splices cards by hand). | `crates/rumi-ccx/src/lib.rs` | inline: with no equation and no tie the deck equals `run_static`'s / `run_thermal`'s text | [#3241] |
+| [#3258] | rumi-ccx README: the tied entries | stale-doc CR [#3257]: the README lists `run_static_tied` and `run_thermal_tied` beside the plain entries, because `CLAUDE.md` asks each crate README to list its entries and #3242's Files left it out; considered folding it into #3243 (an oracle doc, another file) | `crates/rumi-ccx/README.md` | docs site build | [#3242] |
 | [#3243] | Oracle protocol: `*EQUATION`, `*TIE`; [#3034] | forced (`CLAUDE.md`, Core: the oracle protocols; `calculix.md` says rules come from the 2.23 manual or a probe). The cards' sections and pages from AR's reading (\[#3056\]: 7.56 p. 504, 7.133 p. 620, 7.129); `C3D6`'s rule re-cited from the 2.23 manual, fetched as documentation (ADR-0002) | `agent_docs/oracles/calculix.md` | docs site build | [#3242] |
 | [#3244] | Unskip M2 acceptance tests; the production numbers recorded | forced (`workflow.md`, TDD: the last item unskips them); the misses and timings go in the knowledge note (`CLAUDE.md`, capture learning) | `crates/rumi-thermal/tests/tied_bar.rs`, `crates/rumi-ccx/tests/tie.rs`, `crates/rumi-structural/tests/tied_bar.rs`, `agent_docs/knowledge/15-mpc-ties-and-pretension.md` | all green | [#3237], [#3238], [#3239], [#3240], [#3241], [#3242], [#3243] |
 
@@ -165,6 +166,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-14 headless: `crates/rumi-fem/src/lib.rs` added to [#3239]'s Files (re-export of #3238's `solve_conduction_constrained`, which #3238's Files left out) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-14 headless: [#3252] made an M2 item after [#3238]: #3238 reads masters from `rows`, not `Reduction::map`, so `map` stays dead and its `expect` reason is stale (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-14 headless: CR [#3256] accepted: #3240 carries `rumi-ccx/Cargo.toml`'s move of `rumi-fem` to dependencies (its `Model::equations` needs it), #3242 drops it (row: Split, CR triage, commit order, wave dispatch).
+- 2026-12-14 headless: stale-doc CR [#3257] (`rumi-ccx/README.md` lacks #3242's tied entries) accepted as item [#3258] in M2 (row: Split, CR triage, commit order, wave dispatch).
 
 [#3012]: https://github.com/ELEOptics/rumi/issues/3012
 [#3027]: https://github.com/ELEOptics/rumi/issues/3027
@@ -200,6 +202,8 @@ One bullet per entry (bare lines render as one paragraph).
 [#3244]: https://github.com/ELEOptics/rumi/issues/3244
 [#3252]: https://github.com/ELEOptics/rumi/issues/3252
 [#3256]: https://github.com/ELEOptics/rumi/issues/3256
+[#3257]: https://github.com/ELEOptics/rumi/issues/3257
+[#3258]: https://github.com/ELEOptics/rumi/issues/3258
 [#3255]: https://github.com/ELEOptics/rumi/issues/3255
 [#3246]: https://github.com/ELEOptics/rumi/issues/3246
 [#3247]: https://github.com/ELEOptics/rumi/issues/3247
