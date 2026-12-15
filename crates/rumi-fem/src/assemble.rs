@@ -178,7 +178,8 @@ pub fn solve_conduction_joined(
 /// `convective` and `flux` are the faces' own parts as before, slave nodes included.
 ///
 /// A slave that is fixed, the slave of two rows or another row's master, or a row naming a node outside
-/// the mesh, or naming a Tet10 mid-edge node (slave or master), is [`Error::Constraint`] naming both rows; the other errors are [`solve_conduction_joined`]'s.
+/// the mesh, is [`Error::Constraint`] naming both rows. A row naming a Tet10 mid-edge node (slave or
+/// master) is [`Error::Constraint`] naming that row. The other errors are [`solve_conduction_joined`]'s.
 /// With no rows it is [`solve_conduction_joined`], to the bit.
 #[allow(clippy::too_many_arguments)]
 pub fn solve_conduction_constrained(
