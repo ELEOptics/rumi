@@ -42,10 +42,6 @@ pub(crate) struct Reduction {
 
 /// `K_r`'s lower triangle and `f_r`, from [`Reduction::scatter`].
 #[derive(Debug, Clone)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the elastic hub calls it from #3233")
-)]
 pub(crate) struct Scatter {
     /// Lower-triangle entries of `K_r`; duplicates add.
     pub(crate) triplets: Vec<Triplet<usize, usize, f64>>,
@@ -53,7 +49,6 @@ pub(crate) struct Scatter {
     pub(crate) rhs: Vec<f64>,
 }
 
-#[expect(dead_code, reason = "the elastic hub calls it from #3233")]
 impl Reduction {
     /// Eliminates `rows` over `prescribed.len()` dofs (`None` = free, `Some` = fixed value): `ncomp`
     /// components per node, the last `extras` dofs the retained extras. A slave that is fixed, a slave
@@ -160,6 +155,7 @@ impl Reduction {
 
     /// Dof `d` as `u0 + Σ c x_i`: its free-equation terms and `u0`. A fixed dof has no terms and its
     /// value as `u0`.
+    #[expect(dead_code, reason = "the conduction hub calls it from #3238")]
     pub(crate) fn map(&self, d: usize) -> (&[(usize, f64)], f64) {
         (&self.maps[d].0, self.maps[d].1)
     }

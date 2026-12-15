@@ -168,9 +168,12 @@ pub fn solve_elastic_general_bonded(
         loads,
         extra,
         fixed,
+        &[],
+        &[],
         |xyz| bond_systems(mesh, xyz, bonds, loads.temperature, loads.t_ref),
         |xyz, e| element_system(mesh, xyz, e, &prepared[of_tet[e]], loads, extra.body(e)),
     )
+    .map(|c| c.u)
 }
 
 /// [`reactions_general`] for a `u` that [`solve_elastic_general_bonded`] solved with `bonds`; with no
@@ -194,6 +197,7 @@ pub fn reactions_general_bonded(
         u,
         |xyz| bond_systems(mesh, xyz, bonds, loads.temperature, loads.t_ref),
         |xyz, e| element_system(mesh, xyz, e, &prepared[of_tet[e]], loads, extra.body(e)),
+        &[],
     )
 }
 
