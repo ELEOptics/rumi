@@ -93,6 +93,12 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   `solve_elastic_bonded` is it with no rows and no gap, to the bit (that case keeps the direct scatter, whose order of additions a committed export depends on). A bad row is `Error::Constraint`. The
   reactions of a constrained solve are `reactions_constrained(mesh, material, loads, extra, bonds, rows, u)`
   (`reactions_bonded` plus rows): a slave's `K u − f` moves to its masters and the slave reads zero.
+- `tie_rows(mesh, &Tie { slave, master }, Interp::{Tri6, Tri3}, components) -> Result<Vec<Constraint>, Error>`
+  (ADR-0079): node-to-face tie rows, `components` per slave node (3 displacement, 1 temperature with `Tri3`), the
+  slave's corners (plus mid-edge nodes for `Tri6`) projected onto the master tag's triangles, the point in
+  triangle by `rumi_predicates::orient3d`, the face's `N_i` as terms. Refused: a slave off every master triangle
+  by more than `COINCIDENT`, a node on both tags, `components` 0 (all `Error::Constraint`, whose `first` is the
+  index the node's first row would have had), a master tag with quads (`NotImplemented`, row AX).
 - `pressure_load(mesh, faces: &[PressureFace]) -> Result<Vec<[Force; 3]>, Error>` with
   `PressureFace { triangles, p: Stress }`: the consistent nodal forces `−p ∫ N_a n dA` of a pressure pushing
   into the body, to pass as `ExtraLoads::nodal_force`. Each triangle must be a face of exactly one tet

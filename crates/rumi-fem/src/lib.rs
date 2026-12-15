@@ -26,6 +26,7 @@ mod shake;
 mod stress;
 mod tet10;
 mod tet4;
+mod tie;
 mod transient;
 mod wedge6;
 
@@ -64,6 +65,7 @@ pub use mpc::Constraint;
 pub use pressure::{PressureFace, pressure_load};
 pub use shake::{BaseShake, ShakeResponse, Spectrum, base_shake};
 pub use stress::{NodalStress, element_stress, nodal_stress, principal_stresses, von_mises};
+pub use tie::{Interp, Tie, tie_rows};
 pub use transient::{Transient, TransientInput, solve_transient};
 
 /// A steady conduction solution.
