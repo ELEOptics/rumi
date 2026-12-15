@@ -139,6 +139,7 @@ rumi against `*EQUATION` and `*TIE` beside their bounds. Proves: O2, O3, O4 (the
 | [#3266] | `write_films` through `tag_faces` (CR [#3262]) | `write_films` calls `tag_faces`, because #3241 split the helper and left the copy; considered leaving both (two copies of the quad and tag checks) | `crates/rumi-ccx/src/inp.rs` | `inp::tests` unchanged | [#3244] |
 | [#3267] | Conduction rows: refuse a mid-edge node | `solve_conduction_constrained` refuses a row naming a mid-edge node with `Error::Constraint`, because mid-edge nodes enter `Reduction::new` as held at 0 K and a mid-edge master would fold in silently; considered allowing Tri6 rows in conduction (the Tet4 solve has no mid-edge equations) | `crates/rumi-fem/src/assemble.rs` | `assemble::tests::a_mid_edge_row_is_refused` | [#3244] |
 | [#3268] | `*EQUATION`: refuse an out-of-range component | a term with component ≥ 3 (structural) or ≠ 0 (thermal) is `Error::Model`, because the writer maps `comp + 1` and 11 unchecked; considered clamping (a silently wrong deck) | `crates/rumi-ccx/src/inp.rs` | `inp::tests::equation_component_out_of_range_is_refused` | [#3244] |
+| [#3270] | Knowledge note: ccx tie numbers at B = 0.6 s (CR [#3269]) | rerun `tie.rs` and record its numbers, because #3264 changed block B's mesh and the recorded ones predate it; considered dropping the rows (loses the measured margins) | `agent_docs/knowledge/15-mpc-ties-and-pretension.md` | `tie.rs` rerun | [#3264] |
 
 ## Risks and spikes
 
@@ -176,6 +177,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-14 headless: review M2 round 1 blocking findings filed as CRs [#3259], [#3260], [#3261], [#3262], all accepted as items [#3263], [#3264], [#3265], [#3266] ([#3260] brings the `tie.rs` fixture to O3's bar; no assertion, tolerance or expected value changes) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-14 headless: backlog [#3267] into M2 (review M2 round 1, finding 5: mid-edge rows in conduction) (row: milestone acceptance within the plan).
 - 2026-12-14 headless: backlog [#3268] into M2 (review M2 round 1, finding 6: `*EQUATION` component range) (row: milestone acceptance within the plan).
+- 2026-12-14 headless: stale-doc CR [#3269] (the knowledge note's ccx tie numbers predate #3264) accepted as item [#3270] in M2 (row: Split, CR triage, commit order, wave dispatch).
 
 [#3012]: https://github.com/ELEOptics/rumi/issues/3012
 [#3027]: https://github.com/ELEOptics/rumi/issues/3027
@@ -223,6 +225,8 @@ One bullet per entry (bare lines render as one paragraph).
 [#3266]: https://github.com/ELEOptics/rumi/issues/3266
 [#3267]: https://github.com/ELEOptics/rumi/issues/3267
 [#3268]: https://github.com/ELEOptics/rumi/issues/3268
+[#3269]: https://github.com/ELEOptics/rumi/issues/3269
+[#3270]: https://github.com/ELEOptics/rumi/issues/3270
 [#3255]: https://github.com/ELEOptics/rumi/issues/3255
 [#3246]: https://github.com/ELEOptics/rumi/issues/3246
 [#3247]: https://github.com/ELEOptics/rumi/issues/3247
