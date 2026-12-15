@@ -44,10 +44,22 @@ pub struct Model {
     /// Specific heat by region name (`*SPECIFIC HEAT`, after `*DENSITY`), for a transient step (spec E5-06).
     /// Empty, no card is written; given, every region needs one.
     pub specific_heat: BTreeMap<String, SpecificHeat>,
+    /// Constraint rows written as `*EQUATION` after everything else (plan #3227, ADR-0079): structural dofs
+    /// 1-3, or temperature dof 11 when the model has no elastic material. A row with `b` != 0 or a gap is
+    /// `Error::Model` (not implemented until row AV).
+    pub equations: Vec<rumi_fem::Constraint>,
 }
 
 fn bad(detail: String) -> Error {
     Error::Model { detail }
+}
+
+fn finite(x: f64, what: &str) -> Result<f64, Error> {
+    if x.is_finite() {
+        Ok(x)
+    } else {
+        Err(bad(format!("{what} is not finite")))
+    }
 }
 
 /// The widest data field ccx 2.23 reads: a longer one fails the card (`*ERROR reading *NODE`), found by
@@ -309,13 +321,6 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
             )))
         }
     };
-    let finite = |x: f64, what: &str| {
-        if x.is_finite() {
-            Ok(x)
-        } else {
-            Err(bad(format!("{what} is not finite")))
-        }
-    };
     finite(model.t_ref.value(), "t_ref")?;
     let mut out = String::new();
     out.push_str("*NODE, NSET=NALL\n");
@@ -492,6 +497,32 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
         push_ids(&mut out, nodes.iter().copied());
         writeln!(out, "*BOUNDARY\nCON{}, {d}, {d}, {}", i + 1, num(*m)).unwrap();
     }
+
+    // Constraint rows: `slave - Σ c_i master_i = 0`, four `node, dof, coefficient` triples to a line.
+    if !model.equations.is_empty() {
+        let thermal = model.materials.is_empty() && model.general.is_empty();
+        out.push_str("*EQUATION\n");
+        for (r, row) in model.equations.iter().enumerate() {
+            if row.b != 0.0 || row.gap.is_some() {
+                return Err(bad(format!(
+                    "equation row {r} has a constant or a gap: not implemented until row AV"
+                )));
+            }
+            let mut terms = vec![(row.slave, 1.0)];
+            terms.extend(row.terms.iter().map(|&(d, c)| (d, -c)));
+            writeln!(out, "{}", terms.len()).unwrap();
+            for line in terms.chunks(4) {
+                let mut cells = Vec::with_capacity(line.len());
+                for &((node, comp), c) in line {
+                    check(node, "equation")?;
+                    let c = finite(c, &format!("coefficient of equation row {r}"))?;
+                    let d = if thermal { 11 } else { comp + 1 };
+                    cells.push(format!("{}, {d}, {}", node + 1, num(c)));
+                }
+                writeln!(out, "{}", cells.join(", ")).unwrap();
+            }
+        }
+    }
     Ok(out)
 }
 
@@ -538,13 +569,6 @@ fn write_films(
     mesh: &VolumeMesh,
     convection: &[Convection],
 ) -> Result<(), Error> {
-    let finite = |x: f64, what: &str| {
-        if x.is_finite() {
-            Ok(x)
-        } else {
-            Err(bad(format!("{what} is not finite")))
-        }
-    };
     out.push_str("*FILM\n");
     let mut faces: BTreeMap<[usize; 3], (usize, usize)> = BTreeMap::new();
     for (t, tet) in mesh.tets.iter().enumerate() {
@@ -589,13 +613,6 @@ fn write_films(
 /// non-finite value is `Error::Model`. So is a `Step::Transient` unless `0 < dt <= total` holds, or when
 /// `ceil(total / dt)` is over 1e7 increments (the step's `INC` is that count plus one).
 pub fn write_step(mesh: &VolumeMesh, step: &Step) -> Result<String, Error> {
-    let finite = |x: f64, what: &str| {
-        if x.is_finite() {
-            Ok(x)
-        } else {
-            Err(bad(format!("{what} is not finite")))
-        }
-    };
     let mut out = String::from("*STEP\n");
     match step {
         Step::Thermal { convection } => {
@@ -892,6 +909,62 @@ mod tests {
         ));
         assert!(inp.contains("*ELEMENT, TYPE=C3D8, ELSET=REGION2\n2, 1, 2, 3, 4, 5, 6, 7, 8\n"));
         assert_eq!(inp.matches("*SOLID SECTION, ELSET=REGION1").count(), 1);
+    }
+
+    /// oracle: spec CalculiX 2.23 manual, `*EQUATION` (7.56): the card, then per equation a line with its
+    /// term count and lines of up to four `node, dof, coefficient` triples; the equation sums to zero, so
+    /// the slave is first with 1 and a master `i` follows with `-c_i`. Structural dofs are 1-3, temperature 11.
+    #[test]
+    fn equation_cards() {
+        let mut mesh = one_tet10();
+        mesh.tet_mids.clear();
+        let row = |slave, terms: &[((usize, usize), f64)]| rumi_fem::Constraint {
+            slave,
+            terms: terms.to_vec(),
+            gap: None,
+            b: 0.0,
+        };
+        let mut m = model();
+        m.equations = vec![
+            row((3, 2), &[((0, 2), 0.25), ((1, 2), 0.75)]),
+            row(
+                (2, 0),
+                &[((0, 0), 0.5), ((1, 0), 0.5), ((0, 1), 0.5), ((1, 1), 0.5)],
+            ),
+        ];
+        let inp = write_model(&mesh, &m).unwrap();
+        assert!(
+            inp.ends_with(
+                "*EQUATION\n3\n4, 3, 1e0, 1, 3, -2.5e-1, 2, 3, -7.5e-1\n\
+             5\n3, 1, 1e0, 1, 1, -5e-1, 2, 1, -5e-1, 1, 2, -5e-1\n2, 2, -5e-1\n"
+            ),
+            "{inp}"
+        );
+        // A thermal model (no elastic material) writes dof 11.
+        let mut th = Model::default();
+        th.k.insert("a".to_string(), Conductivity::new(1.0));
+        th.equations = vec![row((3, 0), &[((0, 0), 1.0)])];
+        let inp = write_model(&mesh, &th).unwrap();
+        assert!(
+            inp.ends_with("*EQUATION\n2\n4, 11, 1e0, 1, 11, -1e0\n"),
+            "{inp}"
+        );
+        // A constant or a gap is row AV's.
+        for bad_row in [
+            rumi_fem::Constraint {
+                b: 1.0,
+                ..row((3, 2), &[])
+            },
+            rumi_fem::Constraint {
+                gap: Some((0, 1.0)),
+                ..row((3, 2), &[])
+            },
+        ] {
+            m.equations = vec![bad_row];
+            assert!(
+                matches!(write_model(&mesh, &m), Err(Error::Model { detail }) if detail.contains("not implemented"))
+            );
+        }
     }
 
     fn model_ab() -> Model {

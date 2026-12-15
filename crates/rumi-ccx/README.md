@@ -42,6 +42,10 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
   run `materials` and `constraints` (and `t_ref`); `general` and `tensors` hold the general materials and
   conductivity tensors. It writes `C3D4` or `C3D10`, `C3D8` for `hexes` and `C3D6`
   for `wedges` (VTK order unchanged), ids over ADR-0058's cell order, one card per kind under the region's `ELSET`.
+- `Model::equations` (`rumi_fem::Constraint` rows, ADR-0079) are written last as `*EQUATION`: the slave with
+  coefficient 1, then each master with `-c`, four `node, dof, coefficient` triples to a line; dofs 1-3, or 11
+  when the model has no elastic material. A row with `b` != 0 or a gap is `Error::Model` until row AV; test:
+  `inp::tests::equation_cards`.
 - The anisotropic cards, each from the CalculiX 2.23 manual's keyword description (never its source):
   `*ELASTIC, TYPE=ORTHO` (`D1111, D1122, D2222, D1133, D2233, D3333, D1212, D1313,` then `D2323`) when the
   stiffness is orthotropic in its material frame, else all 21 constants as `TYPE=ANISO`;
