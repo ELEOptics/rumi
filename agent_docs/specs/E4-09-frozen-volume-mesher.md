@@ -2,11 +2,19 @@
 
 - Status: approved 2026-11-26 (the user's `accept` on [#2494], the escalation of [#2472], ADR-0012; plan [#2470], row AK); the overlay's
   coplanarity amended by CR [#2529] (the user's `continue` on [#2527], 2026-11-29): axis-aligned faces within `COINCIDENT`
-  are coplanar (part 3 step 1); `improve` amended by CR [#2535] (the user's accept on [#2536], 2026-11-29): it locks the
+  are coplanar (part 3 step 1); the frozen driver's new-face test by CR [#3223] (the user's "Add the refusal
+  (Recommended)", 2026-12-14; part 1 step 5); `improve` amended by CR [#2535] (the user's accept on [#2536], 2026-11-29): it locks the
   boundary only, not the exception (part 2, Outputs); the boundary's wall-quad diagonals by CR [#2614] (the user's `accept` on
   [#2615], 2026-11-30, item [#2617]): a quad of two triangles may carry its other diagonal (Outputs, `Frozen`); the size
   bound by ADR-0071 (the user's "Size the interior", 2026-12-09): `refine_frozen_sized`, the frozen driver with a size
-  bound, which the in-house mesher calls with sqrt 2 `h` (rule v3; Inputs, Outputs, Algorithm part 1)
+  bound, which the in-house mesher calls with sqrt 2 `h` (rule v3; Inputs, Outputs, Algorithm part 1); the boundary with
+  `recover`'s Steiner points by CR [#3223] (the user's "Amend E4-09 with (A') (Recommended)", 2026-12-14): the in-house
+  mesher recovers with `recover_split` (E4-08 step 1's split rounds), and on a non-strict tag a surface triangle may be
+  tiled at `recover`'s reported points on its edges (Outputs, `Frozen`); a flat patch compared as a whole by CR [#3223]'s
+  decision 4 (the user's "Amend E4-09 for flat faces (Recommended)", 2026-12-14; Outputs, `Frozen`), reported points
+  inside one by decision 5 (the user's "Allow points inside (Recommended)", 2026-12-14); reported points within
+  `PLANAR_SNAP` of their edge or plane by CR [#3249] (the user's "Accept 1e-9 mm, reuse it (Recommended)", 2026-12-14;
+  Outputs, `Frozen`)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
@@ -61,12 +69,16 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
   surface meshes, the area bound of step 4 below.
 - Tolerances, all in `rumi-core::tolerance` under one new section, "Volume mesher (spec E4-09)", beside plan [#2278]'s
   `POLE_TIE` (the constants table below). `PLANAR_SNAP` and `MESH_ANGLE` are E4-08's for the input-derived exception; the
-  overlay also reads the existing `COINCIDENT` (part 3 step 1, CR [#2529]); no other tolerance is read, and no new one is added. Every decision that is a topological decision is a predicate sign (`orient3d`, `insphere_sos`,
+  overlay also reads the existing `COINCIDENT` (part 3 step 1, CR [#2529]); the boundary check (Outputs, `Frozen`)
+  reads `PLANAR_SNAP` again, for how far a reported point may be from its edge or plane (CR [#3249]); no other
+  tolerance is read, and no new one is added. Every decision that is a topological decision is a predicate sign (`orient3d`, `insphere_sos`,
   `rumi-predicates`, ADR-0007); a float comparison appears only where the text below says it is a quality measure
   (dihedral, angle, radius-edge), never to decide an orientation or a coincidence, with one exception: the overlay's
   `COINCIDENT` test of part 3 step 1 (CR [#2529]) is a float comparison of coordinates on one axis. It only decides which
   faces are projected onto one plane; every sign after the projection is an exact predicate, so ADR-0007's rule on
-  topological decisions holds for the overlay.
+  topological decisions holds for the overlay. A second exception is the boundary check's: a reported point's `f64`
+  distance to the segment it splits, compared with `PLANAR_SNAP` (CR [#3249]). It decides no orientation: it only
+  refuses a point the exact tests would otherwise read through its projection; its plane side is an exact `orient3d`.
 
 ### The constants
 
@@ -110,9 +122,45 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
   wall quad) **and, with no Steiner point from `recover`, has per tag `recovered`'s nodes and the surface's triangles, except
   that a quad of two triangles may carry its other diagonal** (same tag, same four nodes, same outline edges; `recover` may
   represent a two-triangle patch by its other diagonal, and the wall swap changes one, doc 14, [#2605]): no node is added, moved
-  or removed, and no tag changes. `refined.steiner` is empty. `mesh_solids`' boundary check accepts exactly that difference
-  and refuses any other (`Failed "boundary"`). A triangle on a face the overlay bonded stays strict: it must equal the overlaid surface's, and a swap there
-  is refused (`Failed "boundary"`; the assembly item [#2485]), because two solids must hold the same triangles there.
+  or removed, and no tag changes. `refined.steiner` is empty. **With Steiner points from `recover`** (E4-07 step 6.1's, and
+  E4-08 step 1's split rounds through `recover_split`, CR [#3223]), each surface triangle of a non-strict tag may instead
+  be tiled by triangles of its tag whose extra vertices are those reported points on its edges, wound as it is: undoing
+  each point's split, newest first (its four triangles, wound one way around it, merge pairwise into the two triangles of
+  the edge it split), gives the surface's triangles up to the quad diagonals above. **A flat patch is compared as a
+  whole** (CR [#3223] decision 4, the user's "Amend E4-09 for flat faces (Recommended)", 2026-12-14): from round 1 of
+  the split rounds a split point is an ordinary node of `recover`'s input, and E4-07 step 6.3 rebuilds a flat patch from
+  its outline, so the point's star may have any number of triangles and diagonals move. On a non-strict tag, the
+  volume's triangles over each flat patch of two or more triangles (E4-07 step 6.0's rule: one tag, connected through
+  edges, every vertex on the seed triangle's plane by exact `orient3d`; computed by the check from the surface, not
+  read from `recover`) may be any triangulation of it with reported points on its outline or inside it (decision 5,
+  the user's "Allow points inside (Recommended)", 2026-12-14: on a flat face that is not axis-aligned, a round-1 split
+  point is rounded off the plane, so round 2 sees the face as several patches and may split a diagonal of the original
+  one): (1) their nodes are the patch's, all of them, and reported points; (2) their directed outline is the patch's,
+  each edge replaced by a chain through reported points, each on it once, the other reported points not on the outline
+  at all; (3) every other edge is used twice, in opposite directions; (4) every
+  triangle is wound as the patch's seed by exact orientation in its plane (projected along the seed normal's largest
+  axis). Together they tile the polygon of the chains once, in the patch's projection, with no tolerance. Each
+  reported point lies within `PLANAR_SNAP` (1e-9 mm, `rumi-core::tolerance`) of where it belongs (CR [#3249], the
+  user's "Tolerance inside #3224" and "Accept 1e-9 mm, reuse it (Recommended)", 2026-12-14): a point on a chain, of the
+  closed segment of the outline edge the chain replaces, and a point the undo merges back from its four triangles, of
+  the closed segment of the edge it split, each by its `f64` distance; a point inside a flat patch, of the patch's
+  plane (its seed triangle's), decided by exact `orient3d` on the point moved `PLANAR_SNAP` along the seed's unit
+  normal each way (a seed with no usable normal, or a NaN coordinate, is refused).
+  Both differ from `recover`'s exact points only by `f64` rounding, a few ulps of the coordinates; a point farther off
+  is refused (`Failed "boundary"`), so a tent or a dent is. Measured on `recover`'s own points (triplet-2816, a rotated
+  box and four NIST parts) the worst was 1.6e-14 mm off its edge; the inside case was measured on the rotated box
+  only, as no NIST part has a point inside a flat patch: a limit of that evidence, not of the check. A point inside a patch is that patch's alone: on no other patch's
+  triangles and on no triangle the undo compares. Which patch a triangle is
+  compared with is decided by its surface nodes among all the tag's patches, flat or of one triangle, and where they
+  are on more than one (a crease, a corner) by the plane nearer its centroid in `f64`, which the exact tests then
+  check, so a wrong choice is a refusal ([#3248]). A point on two flat patches' chains must be on the same edge from
+  both sides. A patch of one triangle (a curved face's) keeps the undo above; a point on the outline between a flat
+  patch and such a triangle has two triangles on that side, which merge back into one when the patch's chain runs
+  the other way between the same two nodes, points newer than it skipped. Any other extra vertex, a point with another star, or
+  a winding that breaks the merge or the tiling is refused. `mesh_solids`' boundary check accepts exactly that
+  difference and refuses any other (`Failed "boundary"`). A triangle on a face the overlay bonded stays strict: it must equal the overlaid surface's, and a swap there
+  is refused (`Failed "boundary"`; the assembly item [#2485]), because two solids must hold the same triangles there. A
+  Steiner point on a bonded face is refused too (`Failed "boundary"`, CR [#3223]): the other solid would not share it.
 - `refined.exception`: the ascending indices of the tets the driver does not promise (the exception, below).
 - Outside the exception no tet has a radius-edge ratio above `bound`. **Nothing is promised about the dihedral**, and no
   edge length is promised (rule v2); the improvement pass is what lifts the dihedral. `refine_frozen_sized` also
@@ -190,8 +238,16 @@ copy of them, [#2330]); `refine`'s own behaviour and tests are unchanged.
 5. A bad tet's circumcentre goes in by the walled insertion of E4-08 step 3 (`insert_walled`). Its three outcomes:
    `Inserted`: the node is added, the tets around it that are bad are queued, the original tet is requeued if it survived;
    `Coincident` (the point is within `COINCIDENT` of a node) or `Refused` (it lies beyond a wall or inside a subsegment's or
-   subfacet's ball): the tet is added to `refused` (and, for `Coincident`, to `coincident`), **and nothing is split**.
-   A refused tet is the exception's, by its vertices.
+   subfacet's ball, or, CR [#3223], a new face of its star would not be locally Delaunay): the tet is added to `refused`
+   (and, for `Coincident`, to `coincident`), **and nothing is split**. A refused tet is the exception's, by its vertices.
+   **The new-face test** (CR [#3223], the user's "Add the refusal (Recommended)", 2026-12-14; the frozen driver only):
+   before the cavity is retriangulated, each new face (`c` and an edge that two boundary facets of the cavity share)
+   is checked: the far node of one facet must not be strictly inside the circumsphere (`insphere`) of `c`'s new tet on
+   the other. Bowyer-Watson's lemma makes every new face locally Delaunay except across a reflex wedge of walls, where a
+   subsegment that a vertex encroaches can leave one that is not; E4-08 step 1's split points make such wedges (a
+   split point inside the diametral ball of a subsegment on the barrel of `fixtures/repro/triplet-2816`). A refused
+   insertion changes nothing, so the output stays constrained Delaunay (the debug check below) and, where the test
+   never refuses, is the same mesh bit for bit.
    The driver finds a queued tet, and the tets around a new node, from an index of the tets by their sorted vertices and
    the interior flags it keeps from each insertion (the cavity's tets go, the new ones come in ascending id order, a tet
    moved into a freed slot is re-indexed), not by a scan; debug builds compare both with a scan when the queue is empty
@@ -445,3 +501,6 @@ edges.
 [#2615]: https://github.com/ELEOptics/rumi/issues/2615
 [#2617]: https://github.com/ELEOptics/rumi/issues/2617
 [#2605]: https://github.com/ELEOptics/rumi/issues/2605
+[#3223]: https://github.com/ELEOptics/rumi/issues/3223
+[#3248]: https://github.com/ELEOptics/rumi/issues/3248
+[#3249]: https://github.com/ELEOptics/rumi/issues/3249

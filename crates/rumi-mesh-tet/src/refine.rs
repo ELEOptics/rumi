@@ -756,6 +756,7 @@ impl Driver {
             &self.c.segs,
             &self.c.walls,
             &mut self.changed,
+            self.frozen,
         ) {
             Walled::Inserted(_) if self.frozen => {
                 self.inserted += 1;
@@ -1914,5 +1915,106 @@ mod tests {
             assert!(d.exc_segs.is_subset(&d.c.segs), "step {steps}");
         }
         assert!(steps > 0);
+    }
+
+    /// The surface in `fixtures/repro/<name>.txt` (`n`, `t` and `s` lines; `tests/surface/mod.rs`' `read_dump`).
+    fn repro_dump(name: &str) -> SurfaceMesh {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/repro")
+            .join(format!("{name}.txt"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut s = SurfaceMesh::default();
+        for line in text.lines() {
+            let w: Vec<&str> = line.split(' ').collect();
+            let bits =
+                |i: usize| Length::new(f64::from_bits(u64::from_str_radix(w[i], 16).unwrap()));
+            match w[0] {
+                "n" => s.nodes.push(Point3 {
+                    x: bits(1),
+                    y: bits(2),
+                    z: bits(3),
+                }),
+                "t" => s
+                    .boundary
+                    .entry(w[1].to_string())
+                    .or_default()
+                    .push([2, 3, 4].map(|i| w[i].parse().unwrap())),
+                "s" => {
+                    s.genus.push(w[1].parse().unwrap());
+                    s.shells
+                        .push(w[2..].iter().map(|t| t.to_string()).collect());
+                }
+                other => panic!("{name}: line kind {other:?}"),
+            }
+        }
+        s
+    }
+
+    /// Given triplet-2816 recovered with its split rounds and restored, and the circumcentre of its tet
+    /// [1228, 3293, 3580, 4723] (the frozen driver's first point at 5 mm sqrt 2), whose cavity spans the reflex wedge
+    /// of walls on the subsegment 6-4721; when it is inserted with `keep_delaunay`, then it is refused with no wall
+    /// named and the store is unchanged bit for bit; when it is inserted without, then it goes in and the mesh is not
+    /// constrained Delaunay (split point 4722 strictly inside the circumsphere across the new face 6-4721-p).
+    /// oracle: fixture fixtures/repro/triplet-2816.txt; property spec E4-09 as amended by CR #3223 (a refused insertion
+    /// changes nothing; the refusal keeps the frozen driver's output constrained Delaunay, `rumi_validate`)
+    #[test]
+    fn an_insertion_that_breaks_a_new_face_is_refused_and_changes_nothing() {
+        let surface = repro_dump("triplet-2816");
+        let r = crate::recover_split(&surface, &[], rumi_core::tolerance::RESTORE_SPLIT_ROUNDS)
+            .unwrap();
+        let (input, _) = restored(&r, usize::MAX).unwrap();
+        let c = Complex::new(&input);
+        let key = [1228, 3293, 3580, 4723];
+        let id = c
+            .store
+            .tri
+            .tets
+            .iter()
+            .position(|t| !t.is_ghost() && sorted4(t.v) == key)
+            .expect("the tet") as TetId;
+        let (centre, _) = circumsphere(key.map(|v| xyz(&c.store.tri.points[v as usize]))).unwrap();
+        let at = point(centre);
+
+        let mut kept = c.clone();
+        let before = format!("{:?}", kept.store);
+        let got = kept.store.insert_walled_with(
+            at,
+            id,
+            &kept.segs,
+            &kept.walls,
+            &mut Changed::default(),
+            true,
+        );
+        assert_eq!(
+            got,
+            Walled::Refused(crate::constrained::Encroached::default())
+        );
+        assert!(
+            format!("{:?}", kept.store) == before,
+            "a refused insertion changed the store"
+        );
+
+        let mut plain = c.clone();
+        let got = plain.store.insert_walled_with(
+            at,
+            id,
+            &plain.segs,
+            &plain.walls,
+            &mut Changed::default(),
+            false,
+        );
+        assert!(matches!(got, Walled::Inserted(_)), "{got:?}");
+        let mut d = Driver::new(
+            &input,
+            DEFAULT_RADIUS_EDGE.value().value(),
+            None,
+            usize::MAX,
+        );
+        d.c = plain;
+        let mesh = carved(&d).unwrap();
+        assert!(
+            !rumi_validate::constrained_delaunay(&mesh).is_pass(),
+            "the plain insertion kept the mesh Delaunay"
+        );
     }
 }

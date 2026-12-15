@@ -70,6 +70,18 @@ pub(crate) struct Triangulation {
     stamp: Vec<u32>,
     /// The latest insertion's number; 0 is no insertion, so a fresh stamp never matches.
     insertions: u32,
+    /// When set, every flip's writes are logged here (row restore-flatten: the restoring step reads the tets a flip
+    /// changed instead of scanning every tet).
+    pub(crate) changes: Option<Changes>,
+}
+
+/// The tet slots the flips wrote since the log was set: a slot whose vertices or neighbours were written (a new tet, an
+/// outside neighbour relinked, a slot a compaction filled, a neighbour of a moved tet) or that a compaction freed, and
+/// each compaction move `(from, to)` in order.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Changes {
+    pub(crate) touched: Vec<TetId>,
+    pub(crate) moved: Vec<(TetId, TetId)>,
 }
 
 #[cfg(test)]
@@ -150,6 +162,7 @@ impl Triangulation {
             last: 0,
             stamp: vec![0; n],
             insertions: 0,
+            changes: None,
         }
     }
 
@@ -196,6 +209,7 @@ impl Triangulation {
             last: 0,
             stamp: Vec::new(),
             insertions: 0,
+            changes: None,
         };
         let ids: Vec<TetId> = (0..t.tets.len() as TetId).collect();
         t.link(&ids, None);
@@ -416,6 +430,7 @@ mod tests {
             last: 0,
             stamp: Vec::new(),
             insertions: 0,
+            changes: None,
         };
         // They share the facet {1,2,3}, opposite slot 0 in both: no skip pairs it both ways.
         let mut t = make();
@@ -446,6 +461,7 @@ mod tests {
             last: 0,
             stamp: Vec::new(),
             insertions: 0,
+            changes: None,
         };
         t.link(&[0, 1], Some(1));
         assert_eq!(t.tets[0].adj, [1, none, none, none]);

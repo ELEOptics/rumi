@@ -12,16 +12,22 @@ One or several solids per model. Several solids become one bonded mesh (below).
 
 - `Spec { max_edge, import_tolerance }`: what to mesh.
 - `mesh_solids(&StepModel, &Spec) -> Result<VolumeMesh, rumi_core::Error>`: meshes the solids: the sized surface
-  (`max_edge` h, `min_angle` 20 degrees), `recover`, `refine_frozen_sized` at sqrt 2 h (`INTERIOR_SIZE_BAND`: no
+  (`max_edge` h, `min_angle` 20 degrees), `recover_split` (`recover` with E4-08 step 1's split rounds, CR #3223), `refine_frozen_sized` at sqrt 2 h (`INTERIOR_SIZE_BAND`: no
   tet outside the driver's exception with a longer edge), `improve` (whose flips, insertions and smoothing can lengthen
   some edges again: the slab of `fixtures/heat_load` at 0.1 mm ends with interior edges to 2.12 h, median 1.00 h, 90%
   of all edges within h / sqrt 2 to sqrt 2 h; ADR-0071), then every `Check::ALL`. The region
   is the product name, face tags of one solid are `brep:<i>` (several: below). Before the checks it
   compares the boundary with the surface: the mesh's first nodes must be `recover`'s, bit for bit (they may differ
   from the surface's by up to `PLANAR_SNAP`, which `recover` snaps by design), and each tag's triangles must be the
-  surface's, by node id and winding, with one exception: the triangles lost and gained of a tag may pair off two for two,
-  each pair the same four nodes and the same directed outline edges, as a wall quad carrying its other diagonal (spec
-  E4-09); else `Error::Failed { what: "boundary", .. }`.
+  surface's, by node id and winding, but for these (spec E4-09): on a tag the overlay did not bond, each flat patch of
+  two or more triangles (E4-07 step 6.0's rule, computed by the check) may be any triangulation of it whose extra
+  nodes are `recover`'s reported points on its outline or inside it, by four exact conditions (CR #3223 decisions 4
+  and 5); a triangle of its
+  own may be split at reported points on its edges (CR #3223); every reported point must lie within `PLANAR_SNAP` of
+  the edge it splits or, inside a flat patch, of the patch's plane (exact `orient3d`; CR #3249), so a tent or a dent is
+  refused; two such triangles may carry their quad's other
+  diagonal; a bonded tag must hold the surface's triangles exactly, with no reported point; else
+  `Error::Failed { what: "boundary", .. }`.
 - `solid_surfaces(&StepModel, &Spec) -> Result<Vec<SurfaceMesh>, Error>`: the surface each solid is volume-meshed
   from in `mesh_solids` (sized, overlaid when there are several); `mesh_surface(&SurfaceMesh, max_edge)` volume-meshes
   one of them alone, region `surface`, with `mesh_solids`' stages and checks. A failing solid's surface, dumped, is a
@@ -34,7 +40,9 @@ One or several solids per model. Several solids become one bonded mesh (below).
   opposite normals that overlap (axis-aligned ones within `COINCIDENT` after projection, see `interface::overlay`);
   curved faces, tilted near-coplanar pairs and faces that only touch do not bond, and stay boundary. On a bonded face
   the boundary check is strict: its triangles equal the overlaid surface's, no other diagonal; a swap is
-  `Error::Failed { what: "boundary", .. }`, never a wrong mesh. Two bonded faces whose common loop each solid's
+  `Error::Failed { what: "boundary", .. }`, never a wrong mesh. Each solid is recovered with `recover_split` (E4-08
+  step 1's split rounds, CR #3223); on a face that is not bonded, a surface triangle may come back split at
+  `recover`'s reported Steiner points on its edges, and a Steiner point on a bonded face is `Failed` `boundary`. Two bonded faces whose common loop each solid's
   surface mesher sampled differently (it splits the boundary pieces its own faces ask for: a spacer's end and a
   retainer's end on one circle) first get the union of both samplings (below, `interface::overlay` step 2).
 - `mesh_step(step, &Spec, runs_root) -> Result<(Run, VolumeMesh), rumi_core::Error>`: reads `step` with the spec's

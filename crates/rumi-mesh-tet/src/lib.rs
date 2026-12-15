@@ -15,12 +15,14 @@ mod recover;
 mod refine;
 mod restore;
 mod segment;
+mod split;
 mod subdivide;
 
 pub use improve::{Improved, Ops, improve};
 pub use recover::{Flip, Recovered, RecoveredPatch, Steiner, recover};
 pub use refine::{DEFAULT_RADIUS_EDGE, RadiusEdge, Refined, refine};
 pub use refine::{Frozen, refine_frozen, refine_frozen_sized};
+pub use split::recover_split;
 
 use std::collections::HashMap;
 
@@ -120,6 +122,17 @@ pub enum TetError {
     NotDelaunay {
         /// How many interior faces still fail the constrained Delaunay check after the restoring step.
         faces: usize,
+    },
+    /// [`recover_split`]'s cap: after `rounds` subsegment-split rounds (spec E4-08 step 1, CR #3223) the restoring
+    /// step still leaves `faces` interior faces that are not locally Delaunay.
+    #[error(
+        "{faces} interior faces are not locally Delaunay after {rounds} subsegment-split rounds"
+    )]
+    NotDelaunayAfterSplits {
+        /// How many interior faces still fail the constrained Delaunay check after the last round's restoring step.
+        faces: usize,
+        /// The rounds made, each a set of subsegment splits and a new recovery.
+        rounds: usize,
     },
     /// The surface is not one closed outward shell, or the carve or a Steiner point found it inconsistent;
     /// `refine` returns it when an interior tet is still bad once the queue is empty.
