@@ -38,7 +38,7 @@ Keep this section to commands. No counts or dated measurements: they rot.
 
 ## Workflow
 
-Parallel waves: off
+Parallel waves: max 2
 
 Director: on MacMini2 MacMini1
 
