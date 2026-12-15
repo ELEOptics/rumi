@@ -1183,6 +1183,8 @@ fn tie_constraints<'a>(
     for (t, tie) in ties.iter().enumerate() {
         let rows = rumi_fem::tie_rows(mesh, tie, interp, 3).map_err(|e| match e {
             rumi_fem::Error::NotImplemented { what } => Error::NotImplemented { what },
+            // `tie_rows` puts the tie's name in `detail`; its `first` is no row the user gave.
+            rumi_fem::Error::Constraint { detail, .. } => failed("tie", detail),
             e => failed("tie", e.to_string()),
         })?;
         for row in rows {
@@ -1493,6 +1495,19 @@ mod tests {
             }) => detail,
             other => panic!("want Error::Failed {{ what: \"tie\" }}, got {other:?}"),
         }
+    }
+
+    /// Given a tie whose master no slave node lies on; when it is run; then `tie` is refused with the tie's
+    /// own text (`tie m→s: ...`), without the `constraint row N` prefix of an index no user gave.
+    /// oracle: property ADR-0079: a refusal names the tie and the node, never an internal row index
+    #[test]
+    fn a_tie_refusal_has_no_row_prefix() {
+        let mesh = tied_pair();
+        let held = fix_nodes(&mesh, &[4, 5, 6, 7]);
+        let (_, r) = run_with("ties_off", &held, &mesh, &[tie("m", "s")], None);
+        let d = tie_refusal(r);
+        assert!(d.starts_with("tie "), "{d}");
+        assert!(!d.contains("constraint row"), "{d}");
     }
 
     /// Given a mount on a slave node; then `tie` names the node, the tie and the mount; given two ties with
