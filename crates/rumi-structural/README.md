@@ -143,7 +143,7 @@ let run = run_static(
   carries no reaction (`reactions_constrained`). `ties` is the run input `ties` only when not empty, so with none the
   run keeps its id (`src/lib.rs` tests `no_ties_keeps_the_run_id_and_writes_no_input`). `Error::Failed` (`tie`): a
   slave node component a roller or mount also holds (`slave node <i> of tie <slave>→<master> is also held by mount
-  <name or index> (component <c>)`), a slave node two ties share (names both), a row clash the solve finds, and what `tie_rows` refuses (a
+  <name or index> or roller <index> (component <c>)`), a slave node two ties share (names both), a row clash the solve finds, and what `tie_rows` refuses (a
   slave off every master triangle, an unknown tag). `Error::NotImplemented`: a tie with a non-empty `general`, and a
   master tag with quads (row AX). `tests/tied_bar.rs` is the Tet10 bar of two blocks (O1, O4).
 - `GeneralMaterial`, `EngineeringConstants`, `Expansion`, `ExpansionCurve`, `MaterialFrame`: re-exports from
