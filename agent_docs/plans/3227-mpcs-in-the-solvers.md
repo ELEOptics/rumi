@@ -160,6 +160,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-14 headless: backlog #3253 into M1 (review M1 round 2, finding 1: README roller wording) (row: milestone acceptance within the plan).
 - 2026-12-14 headless: backlog #3254 into M1 (review M1 round 3, finding 1: `run_static` rustdoc roller wording) (row: milestone acceptance within the plan).
 - 2026-12-14 headless: M1 reviewed in 4 rounds (0 blocking each; 4 backlog findings pulled in as #3250, #3251, #3253, #3254, #3252 left to #3238); O1's miss 1.415e-4 against AR's 1.415e-4 (bound 2e-4); M1 ticked (row: milestone acceptance within the plan).
+- 2026-12-14 course check M1 planned (user, [#3255]): continue
 
 [#3012]: https://github.com/ELEOptics/rumi/issues/3012
 [#3027]: https://github.com/ELEOptics/rumi/issues/3027
@@ -193,6 +194,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#3242]: https://github.com/ELEOptics/rumi/issues/3242
 [#3243]: https://github.com/ELEOptics/rumi/issues/3243
 [#3244]: https://github.com/ELEOptics/rumi/issues/3244
+[#3255]: https://github.com/ELEOptics/rumi/issues/3255
 [#3246]: https://github.com/ELEOptics/rumi/issues/3246
 [#3247]: https://github.com/ELEOptics/rumi/issues/3247
 [#542]: https://github.com/ELEOptics/rumi/issues/542
