@@ -153,13 +153,6 @@ impl Reduction {
         self.n_free
     }
 
-    /// Dof `d` as `u0 + Σ c x_i`: its free-equation terms and `u0`. A fixed dof has no terms and its
-    /// value as `u0`.
-    #[expect(dead_code, reason = "the conduction hub calls it from #3238")]
-    pub(crate) fn map(&self, d: usize) -> (&[(usize, f64)], f64) {
-        (&self.maps[d].0, self.maps[d].1)
-    }
-
     /// The one reduced scatter: each element's lower triangle into `K_r` through the slaves' terms,
     /// `f_r = Tᵀ (f_e − K_e u0)` per element plus `load` (one value per dof, `Tᵀ load`).
     pub(crate) fn scatter(&self, elements: &[Element], load: &[f64]) -> Scatter {
