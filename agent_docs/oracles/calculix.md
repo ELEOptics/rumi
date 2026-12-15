@@ -36,13 +36,40 @@ The run's input hashes cover `job.inp`, so the model is part of the run id.
   (2026-12-07), one unit cube and one unit wedge (z up) under gravity: `C3D8` as VTK ran and with nodes 2 and 4 swapped
   gave `nonpositive jacobian`; `C3D6` as VTK ran and with nodes 2/3 and 5/6 swapped gave `nonpositive jacobian`
   (`inp::tests::{hex_card_order, wedge_card_order}`). `*FILM` on quad faces stays refused until row AX.
-  `C3D6`'s rule: the CalculiX manual (ccx_2.20.pdf, section 6.2.9, "Six-node wedge element") says "a general
-  purpose wedge element (2 integration points)". It gives no layout; read as one in-plane point (the triangle
+  `C3D6`'s rule: the CalculiX 2.23 manual (ccx_2.23.pdf, section 6.2.9, "Six-node wedge element", p. 102;
+  fetched as documentation only, ADR-0002; re-cited from 2.20, #3034) says "a general purpose wedge
+  element (2 integration points)", and that it "is probably not very well suited for structural calculations
+  unless a lot of them are used". It gives no layout; read as one in-plane point (the triangle
   centroid) times 2 Gauss points through the thickness. That is not rumi's `Wedge6` rule (degree-2 three-point
   triangle times 2-point Gauss: 6 points), and a probe of a quadrature layout was not run, so the layout is
   unsettled. They agree only where the integrand is constant (a uniform strain state, such as a uniform
   dT on a statically determinate bar, O3's wedge leg); any comparison with a varying strain is a finding about
-  the rules, not the writer. The manual's section on `C3D8` was not re-read here.
+  the rules, not the writer. Section 6.2.1 ("Eight-node brick element", p. 94) says `C3D8` is fully integrated,
+  2x2x2 points.
+- Constraint cards (amendment with plan #3227, row AU, ADR-0079; rules from the 2.23 manual and AR's probe,
+  spike #3056, `agent_docs/knowledge/15-mpc-ties-and-pretension.md`). Written after everything else in the
+  deck, equations first.
+  - `*EQUATION` (7.56, p. 504). One card; per equation a line with the term count, then the terms as
+    `node, dof, coefficient`, four terms to a line at most. The first term is the dependent one, written with
+    coefficient 1; the others are the masters, written with `-c`, so the equation is homogeneous and its
+    left-hand side is zero. The manual: a dof is the dependent term of one equation or one SPC, not two. Dofs
+    1-3 are the structural displacements, 11 the temperature in `*HEAT TRANSFER`. Probed with the pinned
+    `ccx`: both run (`ux` and `T` of node 11 tied to node 2).
+  - `*SURFACE` (7.129, p. 611-613). `*SURFACE, NAME=<n>` with `TYPE=ELEMENT` the default, then one
+    `<element>, S<face>` line per face. Face numbers (p. 612): hexahedron 1: 1-2-3-4, 2: 5-8-7-6, 3: 1-5-6-2,
+    4: 2-6-7-3, 5: 3-7-8-4, 6: 4-8-5-1; tetrahedron 1: 1-2-3, 2: 1-4-2, 3: 2-4-3, 4: 3-4-1; wedge 1: 1-2-3,
+    2: 4-5-6, 3: 1-2-5-4, 4: 2-3-6-5, 5: 3-1-4-6. The client writes `TIES<n>` (slave) and `TIEM<n>` (master).
+  - `*TIE` (7.133, p. 620). `*TIE, NAME=TIE<n>, ADJUST=NO`, then `<slave surface>, <master surface>`. Slave
+    nodes cannot be dependent in another SPC or MPC. By default CalculiX moves slave nodes onto the master
+    surface (in heat transfer too); `ADJUST=NO` stops that, and the client always writes it, so the tie
+    acts on the nodes where rumi's mesh puts them. The tie needs the slave node within the position
+    tolerance (default 2.5% of the typical element size) of a master face. Probed: a hexahedron face `S1`
+    (z-min) as master of a face it does not touch gives "no tied MPC" and nothing tied; a tie works in
+    `*STATIC` and in `*HEAT TRANSFER`, between `C3D8` and `C3D10` and between `DC3D8`/`DC3D10`.
+  - Entry points: `run_static_tied` and `run_thermal_tied` take `equations: &[rumi_fem::Constraint]` and
+    `ties: &[rumi_fem::Tie]`; with both empty they are `run_static` and `run_thermal`, deck and run.
+    A `*EQUATION` and a `*TIE` agree with rumi's elimination to `XCHECK_U_REL` and `XCHECK_T` on the same
+    rows; against the closed form, a non-matching tie has a discretisation miss that is not the writer's.
 - `job.dat` format. `*NODE PRINT, NSET=<set>` (keys `U` and `NT`) prints a header line
   (`displacements (vx,vy,vz) for set NALL and time  0.1000000E+01`, or `temperatures ...`), a blank line, then one
   row per node: the 1-based node id, then the values, each `E` format with seven significant digits
