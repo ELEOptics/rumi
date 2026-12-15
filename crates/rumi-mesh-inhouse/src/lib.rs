@@ -185,6 +185,7 @@ fn unsplit(
     if first == end {
         return Some(boundary.clone());
     }
+    let snap = rumi_core::tolerance::PLANAR_SNAP.length().value();
     let tags: Vec<&String> = boundary.keys().collect();
     let mut tris: Vec<Option<(usize, [usize; 3])>> = Vec::new();
     let mut at: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
@@ -249,7 +250,7 @@ fn unsplit(
             let chain = &chains.list[c];
             let prev = chain[..k].iter().rev().find(|&&x| x < s)?;
             let next = chain[k + 1..].iter().find(|&&x| x < s)?;
-            if g != h || u == w || *prev != u || *next != w {
+            if g != h || u == w || *prev != u || *next != w || off_segment(nodes, u, w, s) > snap {
                 return None;
             }
             tris[i] = None;
@@ -292,6 +293,10 @@ fn unsplit(
             (true, true) => 0,
             (false, false) => return None,
         };
+        // The merge restores the edge p[i] p[i + 2], which `s` split.
+        if off_segment(nodes, p[i], p[(i + 2) % 4], s) > snap {
+            return None;
+        }
         let (ga, gb) = (tag(f[i])?, tag(f[(i + 2) % 4])?);
         for &j in &f {
             tris[j] = None;
@@ -318,6 +323,70 @@ fn unsplit(
         out.get_mut(tags[g])?.push(t);
     }
     Some(out)
+}
+
+/// How far `s` is from the closed segment `a b`, in `f64` (CR #3249): for a reported point, the rounding of
+/// `recover`'s split point, a few ulps of its coordinates; the evaluation's own error is of the same order, far
+/// under `PLANAR_SNAP`.
+fn off_segment(nodes: &[rumi_core::units::Point3], a: usize, b: usize, s: usize) -> f64 {
+    let xyz = |v: usize| [nodes[v].x.value(), nodes[v].y.value(), nodes[v].z.value()];
+    let (pa, pb, ps) = (xyz(a), xyz(b), xyz(s));
+    let e = [0, 1, 2].map(|i| pb[i] - pa[i]);
+    let w = [0, 1, 2].map(|i| ps[i] - pa[i]);
+    let ee = e[0] * e[0] + e[1] * e[1] + e[2] * e[2];
+    let t = if ee > 0.0 {
+        ((w[0] * e[0] + w[1] * e[1] + w[2] * e[2]) / ee).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let d = [0, 1, 2].map(|i| w[i] - t * e[i]);
+    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+}
+
+/// Whether `s` is more than `tol` from the plane of the patch whose triangles are `tris` (CR #3249). The patch's nodes
+/// are exactly coplanar (E4-07 6.0), so the plane is exact; the triangle with the largest normal gives its direction.
+/// The decision is exact `orient3d` on `s` moved `tol` along the unit normal each way: `s` is within when the two
+/// sides differ or one is zero. Rounding the moved points shifts the realized bound by at most a few ulps of the
+/// coordinates (about 1e-13 mm on a part of 1 m), whatever the triangles' shape.
+fn off_plane(nodes: &[rumi_core::units::Point3], tris: &[[usize; 3]], s: usize, tol: f64) -> bool {
+    let xyz = |v: usize| [nodes[v].x.value(), nodes[v].y.value(), nodes[v].z.value()];
+    let normal = |t: &[usize; 3]| {
+        let [a, b, c] = t.map(xyz);
+        let (u, w) = (
+            [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+            [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
+        );
+        [
+            u[1] * w[2] - u[2] * w[1],
+            u[2] * w[0] - u[0] * w[2],
+            u[0] * w[1] - u[1] * w[0],
+        ]
+    };
+    let len = |n: [f64; 3]| (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+    let Some(t) = tris
+        .iter()
+        .max_by(|x, y| len(normal(x)).total_cmp(&len(normal(y))))
+    else {
+        return true;
+    };
+    let n = normal(t);
+    // A patch with no triangle of a usable normal (zero, subnormal, infinite or NaN length) has no plane to be on;
+    // E4-07 6.0's patches always have one.
+    if !len(n).is_normal() {
+        return true;
+    }
+    let p = xyz(s);
+    let moved = |k: f64| {
+        let q = [0, 1, 2].map(|i| p[i] + k * tol * n[i] / len(n));
+        rumi_core::units::Point3 {
+            x: rumi_core::Length::new(q[0]),
+            y: rumi_core::Length::new(q[1]),
+            z: rumi_core::Length::new(q[2]),
+        }
+    };
+    let side = |q| orient3d(nodes[t[0]], nodes[t[1]], nodes[t[2]], q);
+    let (up, down) = (side(moved(1.0)), side(moved(-1.0)));
+    up == down && up != Orientation::Zero
 }
 
 /// The outline chains of the flat patches (nodes in order, surface node to surface node through reported points) and,
@@ -476,6 +545,24 @@ fn tiles_patch(
     traced.sort_unstable();
     want_outline.sort_unstable();
     if walked != got_outline.len() || traced != want_outline {
+        return None;
+    }
+    // Each point within `PLANAR_SNAP` of the edge its chain replaces, or, inside, of the patch's plane (CR #3249).
+    let snap = rumi_core::tolerance::PLANAR_SNAP.length().value();
+    let mut on_chain = BTreeSet::new();
+    for chain in &chains {
+        let (a, b) = (chain[0], chain[chain.len() - 1]);
+        for &v in &chain[1..chain.len() - 1] {
+            on_chain.insert(v);
+            if off_segment(nodes, a, b, v) > snap {
+                return None;
+            }
+        }
+    }
+    if used
+        .iter()
+        .any(|&v| v >= first && !on_chain.contains(&v) && off_plane(nodes, want, v, snap))
+    {
         return None;
     }
     let xyz = |v: usize| [nodes[v].x.value(), nodes[v].y.value(), nodes[v].z.value()];
@@ -2278,5 +2365,49 @@ mod tests {
             .expect("half the tolerance off the corner's edge passes");
         boundary_failed(corner_at([0.5, 2. * snap, 2. * snap]));
         boundary_failed(corner_at([0.5, 0.5, 0.]));
+    }
+
+    /// Given the box's top as a fan around a surface node 1e-6 mm off edge 0-1, so its first triangle (the patch's seed) is
+    /// a sliver, and one other triangle split at a reported point inside it; when the point is half of `PLANAR_SNAP`
+    /// off the plane, then it passes; when twice `PLANAR_SNAP` off, then it is `Failed` `boundary`: the bound does not
+    /// move with the triangles' shape.
+    /// oracle: property spec E4-09 as amended by CR #3249 (a point inside a flat patch within `PLANAR_SNAP` of its
+    /// plane, decided by exact `orient3d`); closed-form the offsets
+    #[test]
+    fn a_sliver_in_a_flat_patch_does_not_move_the_bound() {
+        let mut surface = a_box();
+        surface.nodes.push(pt(5., 1e-6, 10.));
+        surface.boundary.insert(
+            "top".into(),
+            vec![[0, 1, 8], [1, 2, 8], [2, 3, 8], [3, 0, 8]],
+        );
+        let split = |z: f64| {
+            let mut nodes = surface.nodes.clone();
+            nodes.push(pt(8.5, 4., z));
+            let mut boundary = surface.boundary.clone();
+            boundary.insert(
+                "top".into(),
+                vec![
+                    [0, 1, 8],
+                    [1, 2, 9],
+                    [2, 8, 9],
+                    [8, 1, 9],
+                    [2, 3, 8],
+                    [3, 0, 8],
+                ],
+            );
+            let mesh = VolumeMesh {
+                nodes: nodes.clone(),
+                boundary,
+                ..Default::default()
+            };
+            check_boundary(&surface, &nodes, &mesh)
+        };
+        let snap = rumi_core::tolerance::PLANAR_SNAP.length().value();
+        split(10.).expect("the point on the plane passes");
+        split(10. + snap / 2.).expect("half the tolerance above passes");
+        split(10. - snap / 2.).expect("half the tolerance below passes");
+        boundary_failed(split(10. + 2. * snap));
+        boundary_failed(split(10. - 2. * snap));
     }
 }
