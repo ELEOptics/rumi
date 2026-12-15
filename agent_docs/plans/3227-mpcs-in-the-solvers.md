@@ -143,6 +143,8 @@ rumi against `*EQUATION` and `*TIE` beside their bounds. Proves: O2, O3, O4 (the
 | [#3271] | `solve_conduction_constrained` rustdoc: the mid-edge refusal names one row | the refusal gets its own clause, because the check returns `second: None` and the doc said "naming both rows"; considered leaving it (the doc would misstate the error) | `crates/rumi-fem/src/assemble.rs` | rustdoc `-D warnings` | [#3267] |
 | [#3274] | rumi-fem rustdoc: one-row and two-row refusals (CR [#3273]) | the docs of `solve_conduction_constrained` and `Reduction::new` say which refusals name one row and which both, as `Reduction::new` returns them, because #3271 fixed only the mid-edge clause; considered fixing `assemble.rs` only (`mpc.rs` states the same error) | `crates/rumi-fem/src/assemble.rs`, `crates/rumi-fem/src/mpc.rs` | rustdoc `-D warnings` | [#3271] |
 | [#3275] | Knowledge note: a fixed slave names one row | the note keeps #3057's record and adds the HEAD behaviour, because it is the record of a past check; considered rewriting the line (loses the record) | `agent_docs/knowledge/15-mpc-ties-and-pretension.md` | docs only | [#3271] |
+| [#3277] | `Error::Constraint` rustdoc: the mid-edge refusal (CR [#3276]) | the variant's doc lists the mid-edge cause and when `second` is one row or two, because #3267 added a cause and #3274 updated only the two function docs; considered pointing to the function docs (the variant is what callers match on) | `crates/rumi-fem/src/lib.rs` | rustdoc `-D warnings` | [#3274] |
+| [#3278] | `Reduction::new`: own slave as master names one row | a row naming its own slave dof as a master is `second: None` with its own detail, because `second: Some(r)` prints "rows r and r"; considered only documenting it | `crates/rumi-fem/src/mpc.rs` | `mpc::tests::a_row_taking_its_own_slave_as_master_names_one_row` | [#3274] |
 
 ## Risks and spikes
 
@@ -185,6 +187,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-14 headless: review M2 round 2, finding 2 filed as [#3272] and closed as kept (dropping a test needs an ADR, `CLAUDE.md` Tests are immutable) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-15 headless: review M2 round 3, finding 1 filed as CR [#3273], accepted as item [#3274] (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-15 headless: backlog [#3275] into M2 (review M2 round 3, finding 2: the knowledge note's fixed-slave line) (row: milestone acceptance within the plan).
+- 2026-12-15 headless: review M2 round 4, finding 1 filed as CR [#3276], accepted as item [#3277]; backlog [#3278] into M2 (finding 2) (row: Split, CR triage, commit order, wave dispatch).
+- 2026-12-15 headless: review breaker tripped at M2 round 4 (blocking + pulled in: 6, 1, 2, 2; no fall for two rounds), escalated to the user (row: not listed, one level up: user).
 
 [#3012]: https://github.com/ELEOptics/rumi/issues/3012
 [#3027]: https://github.com/ELEOptics/rumi/issues/3027
@@ -239,6 +243,9 @@ One bullet per entry (bare lines render as one paragraph).
 [#3273]: https://github.com/ELEOptics/rumi/issues/3273
 [#3274]: https://github.com/ELEOptics/rumi/issues/3274
 [#3275]: https://github.com/ELEOptics/rumi/issues/3275
+[#3276]: https://github.com/ELEOptics/rumi/issues/3276
+[#3277]: https://github.com/ELEOptics/rumi/issues/3277
+[#3278]: https://github.com/ELEOptics/rumi/issues/3278
 [#3255]: https://github.com/ELEOptics/rumi/issues/3255
 [#3246]: https://github.com/ELEOptics/rumi/issues/3246
 [#3247]: https://github.com/ELEOptics/rumi/issues/3247
