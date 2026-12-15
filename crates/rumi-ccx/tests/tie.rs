@@ -4,8 +4,8 @@
 //! tie (`*TIE`). rumi's thermal side is `run_steady_on_mesh_tied`.
 //!
 //! The bar (`rumi-structural/tests/tied_bar.rs`): 10 x 10 x 100 mm, block A (z 0..50, master mesh `s`) and
-//! block B (z 50..100, 3 mm), each meshed alone from `fixtures/tie/` and joined by `rumi_mesh::merge`. B's
-//! z = 50 face is the slave, A's the master.
+//! block B (z 50..100, 0.6 s, so the slave is the finer side), each meshed alone from `fixtures/tie/` and
+//! joined by `rumi_mesh::merge`. B's z = 50 face is the slave, A's the master.
 //!
 //! oracle: reference CalculiX 2.23 `*EQUATION` and `*TIE` (ADR-0016, `agent_docs/oracles/calculix.md`); the
 //! rows agree to round-off and print precision (`XCHECK_U_REL`, `XCHECK_T`), while CalculiX's own `*TIE`
@@ -76,7 +76,7 @@ fn tag_at(mesh: &VolumeMesh, z: f64) -> String {
     tags[0].to_string()
 }
 
-/// The tied bar with block A at `master_size` mm and block B at 3 mm.
+/// The tied bar with block A at `master_size` mm and block B at 0.6 × `master_size` mm (the finer, slave side).
 fn tied_bar(order: ElementOrder, master_size: f64, runs_root: &Path) -> Bar {
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/tie");
     let block = |step: &str, size: f64| {
@@ -88,7 +88,7 @@ fn tied_bar(order: ElementOrder, master_size: f64, runs_root: &Path) -> Bar {
         rumi_mesh_gmsh::mesh_step_spec(&fixtures.join(step), &spec, runs_root).expect("mesh block")
     };
     let (run_a, mut a) = block("block_a.step", master_size);
-    let (_, mut b) = block("block_b.step", 3.0);
+    let (_, mut b) = block("block_b.step", 0.6 * master_size);
     relabel(&mut a, "A");
     relabel(&mut b, "B");
     let (bottom, master) = (tag_at(&a, 0.0), tag_at(&a, LENGTH_MM / 2.0));
