@@ -1,8 +1,7 @@
 //! Plan #3227, M2, O3: the tie matches CalculiX, on the same rows (`*EQUATION`) and against CalculiX's own
-//! `*TIE`. Written first and ignored; #3244 unskips them once `run_static_tied` and `run_thermal_tied`
-//! (#3242) exist. Until then the CalculiX side is the untied `run_static` / `run_thermal`, which #3244
-//! swaps for the tied entries passing rumi's rows (and, for the last test, the tie), and rumi's thermal
-//! side is the untied run.
+//! `*TIE`. The CalculiX side is `run_static_tied` / `run_thermal_tied`: the two `equation_rows_*` tests pass
+//! the rows `rumi_fem::tie_rows` gives for the same tie (`*EQUATION` cards, no tie), `tie_card_*` passes the
+//! tie (`*TIE`). rumi's thermal side is `run_steady_on_mesh_tied`.
 //!
 //! The bar (`rumi-structural/tests/tied_bar.rs`): 10 x 10 x 100 mm, block A (z 0..50, master mesh `s`) and
 //! block B (z 50..100, 3 mm), each meshed alone from `fixtures/tie/` and joined by `rumi_mesh::merge`. B's
@@ -16,7 +15,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use rumi_ccx::{
-    Axis, ElasticMaterial, FacePlane, Mount, StaticCase, ThermalCase, run_static, run_thermal,
+    Axis, ElasticMaterial, FacePlane, Mount, StaticCase, ThermalCase, run_static_tied,
+    run_thermal_tied,
 };
 use rumi_core::tolerance::{COINCIDENT, IMPORT_BOOLEAN, XCHECK_T, XCHECK_U_REL};
 use rumi_core::{
@@ -212,12 +212,20 @@ fn rel_du(a: &[[f64; 3]], b: &[[f64; 3]]) -> f64 {
     (diff / norm).sqrt()
 }
 
+/// How CalculiX is given the tie: as rumi's rows (`*EQUATION`) or as the tie (`*TIE`).
+#[derive(Clone, Copy)]
+enum Card {
+    Equation,
+    Tie,
+}
+
 /// rumi's tied static run of `bar` under `mounts` and `body_force`, and CalculiX's on the same model: both
-/// nodal u in mm. The CalculiX run is the untied stand-in (see the module note).
+/// nodal u in mm. The CalculiX run writes the tie as `*SURFACE` and `*TIE`.
 fn static_pair(
     bar: &Bar,
     mounts: &[Mount],
     body_force: [BodyForce; 3],
+    card: Card,
     runs_root: &Path,
 ) -> (Vec<[f64; 3]>, Vec<[f64; 3]>) {
     let thermal = uniform_thermal(bar, runs_root);
@@ -253,13 +261,28 @@ fn static_pair(
         rollers: vec![],
         mounts: mounts.to_vec(),
     };
-    let ccx = run_static(&bar.mesh, &case, &vec![t_ref; n], runs_root).expect("ccx static run");
+    let rows = match card {
+        Card::Equation => {
+            let interp = if bar.mesh.tet_mids.is_empty() {
+                rumi_fem::Interp::Tri3
+            } else {
+                rumi_fem::Interp::Tri6
+            };
+            rumi_fem::tie_rows(&bar.mesh, &tie, interp, 3).expect("tie rows")
+        }
+        Card::Tie => vec![],
+    };
+    let ties = match card {
+        Card::Equation => &[],
+        Card::Tie => std::slice::from_ref(&tie),
+    };
+    let ccx = run_static_tied(&bar.mesh, &case, &vec![t_ref; n], &rows, ties, runs_root)
+        .expect("ccx static run");
     let ccx_u = ccx.u.iter().map(|u| u.map(Length::value)).collect();
     (rumi_u(&run, runs_root, n), ccx_u)
 }
 
 #[test]
-#[ignore = "#3237: run_static_tied does not exist until #3242; unskipped by #3244"]
 fn equation_rows_match_structural() {
     // oracle: reference CalculiX 2.23 *EQUATION cards written from rumi's rows; both integrate every term
     // exactly, so they differ by round-off and .dat print precision (XCHECK_U_REL)
@@ -275,7 +298,7 @@ fn equation_rows_match_structural() {
             body
         }),
     ] {
-        let (u_rumi, u_ccx) = static_pair(&bar, &mounts, force, &runs_root);
+        let (u_rumi, u_ccx) = static_pair(&bar, &mounts, force, Card::Equation, &runs_root);
         let du = rel_du(&u_rumi, &u_ccx);
         println!("{name}: relative L2 |du| {du:.3e} (tolerance {tol:e})");
         assert!(du <= tol, "{name}: relative L2 du {du} > {tol}");
@@ -283,7 +306,6 @@ fn equation_rows_match_structural() {
 }
 
 #[test]
-#[ignore = "#3237: run_thermal_tied does not exist until #3242; unskipped by #3244"]
 fn equation_rows_match_thermal() {
     // oracle: reference CalculiX 2.23 *EQUATION cards (temperature, dof 11) written from rumi's rows; the
     // temperatures differ by round-off and .dat print precision (XCHECK_T)
@@ -295,25 +317,42 @@ fn equation_rows_match_thermal() {
         (plane(LENGTH_MM), Temperature::new(400.0)),
     ];
     let k = conductivity();
-    // rumi's side: the tied thermal run (untied until #3244)
-    let run = rumi_thermal::run_steady_on_mesh(
+    let tie = Tie {
+        slave: bar.slave.clone(),
+        master: bar.master.clone(),
+    };
+    // rumi's side: the tied thermal run
+    let loads = rumi_thermal::SteadyLoads {
+        fixed: &ends,
+        fixed_faces: &[],
+        convection: &[],
+        flux: &[],
+        power: &[],
+        k: &k,
+        q: HeatGeneration::default(),
+        source: None,
+    };
+    let run = rumi_thermal::run_steady_on_mesh_tied(
         &bar.mesh,
         &bar.mesh_run,
-        &ends,
+        &loads,
+        rumi_thermal::ExportDetail::Faces,
+        &BTreeMap::new(),
         &[],
-        &k,
-        HeatGeneration::default(),
+        std::slice::from_ref(&tie),
         &runs_root,
     )
     .expect("rumi thermal run");
     let n = bar.mesh.nodes.len();
     let t_rumi = rumi_t(&run, &runs_root, n);
+    // the rows rumi's thermal run uses: one component on the corner nodes (`Tri3`)
+    let rows = rumi_fem::tie_rows(&bar.mesh, &tie, rumi_fem::Interp::Tri3, 1).expect("tie rows");
     let case = ThermalCase {
         fixed: ends,
         convection: vec![],
         k,
     };
-    let ccx = run_thermal(&bar.mesh, &case, &runs_root).expect("ccx thermal run");
+    let ccx = run_thermal_tied(&bar.mesh, &case, &rows, &[], &runs_root).expect("ccx thermal run");
     let dt = t_rumi
         .iter()
         .zip(&ccx.temperature)
@@ -339,7 +378,6 @@ fn free_end_mean_ux(bar: &Bar, u: &[[f64; 3]]) -> f64 {
 }
 
 #[test]
-#[ignore = "#3237: run_static_tied does not exist until #3242; unskipped by #3244"]
 fn tie_card_within_the_halving() {
     // oracle: reference CalculiX 2.23 *TIE, ADJUST=NO, at s = 2.5 mm under load (c): its free-end mean u_x
     // differs from rumi's by at most rumi's own change of that mean between s = 5 and 2.5 mm (ADR-0079,
@@ -351,7 +389,7 @@ fn tie_card_within_the_halving() {
     let mean_at = |s: f64| {
         let bar = tied_bar(ElementOrder::Quadratic, s, &runs_root);
         let mounts = lateral_body_force_mounts(&bar);
-        let (u_rumi, u_ccx) = static_pair(&bar, &mounts, force, &runs_root);
+        let (u_rumi, u_ccx) = static_pair(&bar, &mounts, force, Card::Tie, &runs_root);
         (
             free_end_mean_ux(&bar, &u_rumi),
             free_end_mean_ux(&bar, &u_ccx),

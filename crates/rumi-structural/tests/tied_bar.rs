@@ -5,7 +5,7 @@
 //! `fixtures/tie/` as Tet10 and joined by `rumi_mesh::merge`, so their z = 50 faces do not match. B's face
 //! (the finer) is the slave, A's the master.
 //!
-//! O2's chained case (`tied_thermal_feeds_tied_static`, plan #3227 M2) is ignored until #3244.
+//! O2's chained case is `tied_thermal_feeds_tied_static` (plan #3227 M2).
 //!
 //! oracle: closed-form uniform strain, free thermal expansion; spec ADR-0079
 
@@ -381,9 +381,7 @@ fn a_slave_off_every_master_triangle_names_node_and_tie() {
     println!("{detail}");
 }
 
-/// The thermal run of O2: 300 K on z = 0 and 400 K on z = 100. Plan #3227, M2: written against the untied
-/// `run_steady_on_mesh` and ignored with its test, because `run_steady_on_mesh_tied` does not exist until
-/// #3239; #3244 passes the tie.
+/// The thermal run of O2: 300 K on z = 0 and 400 K on z = 100. Plan #3227, M2: through `run_steady_on_mesh_tied`.
 fn gradient_thermal_run(bar: &Bar, runs_root: &Path) -> rumi_jobs::RunId {
     let plane = |at: f64| FacePlane {
         axis: Axis::Z,
@@ -393,23 +391,35 @@ fn gradient_thermal_run(bar: &Bar, runs_root: &Path) -> rumi_jobs::RunId {
         ("A".to_string(), Conductivity::new(50.0)),
         ("B".to_string(), Conductivity::new(50.0)),
     ]);
-    rumi_thermal::run_steady_on_mesh(
+    let ends = [
+        (plane(0.0), Temperature::new(T_REF)),
+        (plane(LENGTH_MM), Temperature::new(T_REF + LENGTH_MM)),
+    ];
+    let loads = rumi_thermal::SteadyLoads {
+        fixed: &ends,
+        fixed_faces: &[],
+        convection: &[],
+        flux: &[],
+        power: &[],
+        k: &k,
+        q: HeatGeneration::default(),
+        source: None,
+    };
+    let tie = tie_of(bar);
+    rumi_thermal::run_steady_on_mesh_tied(
         &bar.mesh,
         &bar.mesh_run,
-        &[
-            (plane(0.0), Temperature::new(T_REF)),
-            (plane(LENGTH_MM), Temperature::new(T_REF + LENGTH_MM)),
-        ],
+        &loads,
+        rumi_thermal::ExportDetail::Faces,
+        &BTreeMap::new(),
         &[],
-        &k,
-        HeatGeneration::default(),
+        std::slice::from_ref(&tie),
         runs_root,
     )
     .expect("thermal run")
 }
 
 #[test]
-#[ignore = "#3237: run_steady_on_mesh_tied does not exist until #3239; unskipped by #3244"]
 fn tied_thermal_feeds_tied_static() {
     // oracle: closed-form free thermal expansion, eps = alpha (T - t_ref) with T = t_ref + z K: the compatible
     // field u = alpha (z x, z y, (z^2 - x^2 - y^2) / 2), whose strain is alpha z I and whose stress is zero.

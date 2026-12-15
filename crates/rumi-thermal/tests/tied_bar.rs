@@ -1,8 +1,5 @@
 //! Plan #3227, M2: a tied bar through `rumi_thermal::run_steady_on_mesh_tied` (ADR-0079). O2 (a linear
 //! temperature on Tet4 and on Tet10) and O4 (a fixed temperature on a slave face is refused naming both).
-//! Written first and ignored; #3244 unskips them once `run_steady_on_mesh_tied` (#3239) exists. Until then
-//! `Tie` below stands in for `rumi_structural::Tie` (this crate does not depend on it) and is only named in
-//! the messages, and the runs are the untied ones, which #3244 swaps for the tied entry.
 //!
 //! The bar: 10 x 10 x 100 mm, block A (z 0..50, 5 mm) and block B (z 50..100, 3 mm), each meshed alone from
 //! `fixtures/tie/` and joined by `rumi_mesh::merge`, so their z = 50 faces do not match. B's face (the
@@ -20,8 +17,8 @@ use rumi_core::tolerance::{COINCIDENT, IMPORT_BOOLEAN, MPC_ROUND_OFF_REL, TIE_CO
 use rumi_core::{Conductivity, HeatGeneration, Length, Temperature};
 use rumi_mesh::VolumeMesh;
 use rumi_thermal::{
-    Axis, ElementOrder, ExportDetail, FacePlane, MeshSpec, RunId, SteadyLoads,
-    run_steady_on_mesh_exporting,
+    Axis, ElementOrder, ExportDetail, FacePlane, MeshSpec, RunId, SteadyLoads, Tie,
+    run_steady_on_mesh_tied,
 };
 
 use common::read_json;
@@ -30,16 +27,8 @@ const LENGTH_MM: f64 = 100.0;
 const T_COLD: f64 = 300.0;
 const T_HOT: f64 = 400.0;
 
-/// Stands in for `rumi_structural::Tie`, named only in messages.
-struct Tie<'a> {
-    slave: &'a str,
-    master: &'a str,
-}
-
-impl Tie<'_> {
-    fn arrow(&self) -> String {
-        format!("{}→{}", self.slave, self.master)
-    }
+fn arrow(tie: &Tie) -> String {
+    format!("{}→{}", tie.slave, tie.master)
 }
 
 struct Bar {
@@ -123,6 +112,7 @@ fn conductivity() -> BTreeMap<String, Conductivity> {
 fn thermal_run(
     bar: &Bar,
     fixed_faces: &[(String, Temperature)],
+    tie: &Tie,
     runs_root: &Path,
 ) -> Result<RunId, rumi_core::Error> {
     let ends = [
@@ -140,11 +130,14 @@ fn thermal_run(
         q: HeatGeneration::default(),
         source: None,
     };
-    run_steady_on_mesh_exporting(
+    run_steady_on_mesh_tied(
         &bar.mesh,
         &bar.mesh_run,
         &loads,
         ExportDetail::Faces,
+        &BTreeMap::new(),
+        &[],
+        std::slice::from_ref(tie),
         runs_root,
     )
 }
@@ -155,10 +148,10 @@ fn linear_temperature(order: ElementOrder, name: &str) {
     let _ = std::fs::remove_dir_all(&runs_root);
     let bar = tied_bar(order, &runs_root);
     let tie = Tie {
-        slave: &bar.slave,
-        master: &bar.master,
+        slave: bar.slave.clone(),
+        master: bar.master.clone(),
     };
-    let run = thermal_run(&bar, &[], &runs_root).expect("tied thermal run");
+    let run = thermal_run(&bar, &[], &tie, &runs_root).expect("tied thermal run");
     let dir = runs_root.join(run.as_str());
 
     let nodal = read_json(&dir.join("nodal.json"));
@@ -175,7 +168,7 @@ fn linear_temperature(order: ElementOrder, name: &str) {
     let miss = (diff2 / norm2).sqrt();
     println!(
         "tie {} ({order:?}): relative L2 miss of T {miss:.3e}, bound {:.3e}",
-        tie.arrow(),
+        arrow(&tie),
         TIE_COLLOCATION_REL.ratio().value()
     );
     assert!(
@@ -206,7 +199,6 @@ fn linear_temperature(order: ElementOrder, name: &str) {
 }
 
 #[test]
-#[ignore = "#3237: run_steady_on_mesh_tied does not exist until #3239; unskipped by #3244"]
 fn tied_bar_carries_a_linear_temperature() {
     // oracle: closed-form T(z) = 300 + z K on the Tet4 bar; the bound is TIE_COLLOCATION_REL, from row AR's
     // 3.72e-5 on Tet4 (#3058)
@@ -214,14 +206,12 @@ fn tied_bar_carries_a_linear_temperature() {
 }
 
 #[test]
-#[ignore = "#3237: run_steady_on_mesh_tied does not exist until #3239; unskipped by #3244"]
 fn tied_tet10_bar() {
     // oracle: closed-form T(z) = 300 + z K on the Tet10 bar, the run O2's tied static run reads
     linear_temperature(ElementOrder::Quadratic, "tied_bar_tet10");
 }
 
 #[test]
-#[ignore = "#3237: run_steady_on_mesh_tied does not exist until #3239; unskipped by #3244"]
 fn a_fixed_slave_names_both() {
     // oracle: spec ADR-0079, Decision: a node two constraints would fix is refused naming both. A fixed
     // temperature on the slave tag is refused naming the face and the tie.
@@ -229,11 +219,11 @@ fn a_fixed_slave_names_both() {
     let _ = std::fs::remove_dir_all(&runs_root);
     let bar = tied_bar(ElementOrder::Linear, &runs_root);
     let tie = Tie {
-        slave: &bar.slave,
-        master: &bar.master,
+        slave: bar.slave.clone(),
+        master: bar.master.clone(),
     };
     let fixed = [(bar.slave.clone(), Temperature::new(350.0))];
-    let detail = match thermal_run(&bar, &fixed, &runs_root) {
+    let detail = match thermal_run(&bar, &fixed, &tie, &runs_root) {
         Err(rumi_core::Error::Failed {
             what: "tie",
             detail,
@@ -241,7 +231,7 @@ fn a_fixed_slave_names_both() {
         other => panic!("want Error::Failed {{ what: \"tie\" }}, got {other:?}"),
     };
     assert!(
-        detail.contains(&format!("of tie {}", tie.arrow()))
+        detail.contains(&format!("of tie {}", arrow(&tie)))
             && detail.contains(&format!("is also held by fixed face {}", bar.slave)),
         "{detail}"
     );
