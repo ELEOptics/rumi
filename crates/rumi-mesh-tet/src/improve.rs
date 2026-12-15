@@ -107,8 +107,9 @@ fn point(q: V3) -> Point3 {
 /// The edges of a tet as corner index pairs; edge `e` is opposite edge `5 - e`.
 const EDGES: [(usize, usize); 6] = [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)];
 
-/// The six dihedral angles (radians) of the positively oriented tet `p`, per `EDGES`; 0 for a degenerate tet.
-fn dihedrals(p: [V3; 4]) -> [f64; 6] {
+/// The cosines of the six dihedral angles' supplements (`dihedral = PI - acos(cos)`) of the positively oriented tet
+/// `p`, per `EDGES`; `None` for a degenerate tet.
+fn dihedral_cosines(p: [V3; 4]) -> Option<[f64; 6]> {
     const OPP: [[usize; 3]; 4] = [[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]];
     let mut n = [[0.0; 3]; 4];
     for k in 0..4 {
@@ -119,22 +120,36 @@ fn dihedrals(p: [V3; 4]) -> [f64; 6] {
         }
         let l = norm(v);
         if l <= 0.0 || l.is_nan() {
-            return [0.0; 6];
+            return None;
         }
         n[k] = [v[0] / l, v[1] / l, v[2] / l];
     }
     // The dihedral at edge (i, j) lies between the faces opposite the other two corners.
-    EDGES.map(|(i, j)| {
+    Some(EDGES.map(|(i, j)| {
         let mut other = (0..4).filter(|&k| k != i && k != j);
         let (k, l) = (other.next().expect("k"), other.next().expect("l"));
-        PI - dot(n[k], n[l]).clamp(-1.0, 1.0).acos()
-    })
+        dot(n[k], n[l]).clamp(-1.0, 1.0)
+    }))
+}
+
+/// The six dihedral angles (radians) of the positively oriented tet `p`, per `EDGES`; 0 for a degenerate tet.
+fn dihedrals(p: [V3; 4]) -> [f64; 6] {
+    match dihedral_cosines(p) {
+        Some(c) => c.map(|c| PI - c.acos()),
+        None => [0.0; 6],
+    }
+}
+
+/// The smallest of six dihedrals given by their cosines, with one `acos`: `acos` is monotone, so the smallest
+/// dihedral belongs to the smallest cosine. The fold starts at cosine 1 (dihedral PI); `f64::min` skips a NaN.
+fn min_dihedral_of_cosines(c: [f64; 6]) -> f64 {
+    PI - c.into_iter().fold(1.0, f64::min).clamp(-1.0, 1.0).acos()
 }
 
 fn min_dihedral(p: [V3; 4]) -> f64 {
     #[cfg(test)]
     DIHEDRALS.with(|c| c.set(c.get() + 1));
-    dihedrals(p).into_iter().fold(PI, f64::min)
+    dihedral_cosines(p).map_or(0.0, min_dihedral_of_cosines)
 }
 
 fn sorted3(a: usize, b: usize, c: usize) -> [usize; 3] {
@@ -928,5 +943,54 @@ mod tests {
         for f in faces {
             assert!(m.face[&f].contains(&id), "face {f:?} lacks the tet");
         }
+    }
+
+    #[test]
+    fn one_acos_gives_the_six_acos_minimum() {
+        // oracle: metamorphic, the minimum of `dihedrals` (six `acos`) against `min_dihedral` (one), bit for bit
+        let six = |c: [f64; 6]| {
+            c.map(|c| PI - c.clamp(-1.0, 1.0).acos())
+                .into_iter()
+                .fold(PI, f64::min)
+        };
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+        };
+        let mut tets: Vec<[V3; 4]> = (0..2000)
+            .map(|_| [0; 4].map(|_| [next(), next(), next()]))
+            .collect();
+        let o = [0., 0., 0.];
+        let (x, y, z) = ([1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
+        tets.push([o; 4]); // degenerate
+        tets.push([o, x, y, [1., 1., 0.]]); // flat
+        tets.push([o, x, y, z]); // grid
+        tets.push([o, x, [1., 1., 0.], z]);
+        tets.push([o, x, y, [0.5, 0.5, 1e-9]]); // near flat
+        for t in &tets {
+            assert_eq!(
+                min_dihedral(*t).to_bits(),
+                dihedrals(*t).into_iter().fold(PI, f64::min).to_bits()
+            );
+        }
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        let around = [0.0, 1.0 / 3.0, 0.5, h, 1.0];
+        for a in around.into_iter().flat_map(|a| [a, -a]) {
+            let (lo, hi) = (a.next_down(), a.next_up());
+            for pair in [[lo, a], [a, hi], [lo, hi], [a, a]] {
+                for other in [1.0, a, f64::NAN, -1.0] {
+                    let c = [pair[0], pair[1], other, pair[1], pair[0], a];
+                    assert_eq!(
+                        min_dihedral_of_cosines(c).to_bits(),
+                        six(c).to_bits(),
+                        "{c:?}"
+                    );
+                }
+            }
+        }
+        assert_eq!(min_dihedral_of_cosines([f64::NAN; 6]), PI);
     }
 }
