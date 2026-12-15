@@ -48,6 +48,10 @@ pub struct Model {
     /// 1-3, or temperature dof 11 when the model has no elastic material. A row with `b` != 0 or a gap is
     /// `Error::Model` (not implemented until row AV).
     pub equations: Vec<rumi_fem::Constraint>,
+    /// Ties written as two element-face `*SURFACE`s and `*TIE, ADJUST=NO` after the equations (plan #3227):
+    /// the slave surface first, so CalculiX keeps the slave nodes where rumi has them (#3056). A tag that
+    /// is not a boundary tag, has quad faces (row AX) or has a face of no tet is `Error::Model`.
+    pub ties: Vec<rumi_fem::Tie>,
 }
 
 fn bad(detail: String) -> Error {
@@ -523,6 +527,7 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
             }
         }
     }
+    write_ties(&mut out, mesh, &model.ties)?;
     Ok(out)
 }
 
@@ -563,14 +568,9 @@ pub enum Step<'a> {
 /// `C3D4` and `C3D10`. Source: probes of the pinned `ccx` 2.23 (see `inp::tests::film_face_numbers`).
 const TET_FACES: [[usize; 3]; 4] = [[0, 1, 2], [0, 3, 1], [1, 3, 2], [2, 3, 0]];
 
-/// The `*FILM` block of a thermal step: one card per face of each convection tag.
-fn write_films(
-    out: &mut String,
-    mesh: &VolumeMesh,
-    convection: &[Convection],
-) -> Result<(), Error> {
-    out.push_str("*FILM\n");
-    let mut faces: BTreeMap<[usize; 3], (usize, usize)> = BTreeMap::new();
+/// Each tet face by its sorted corners: the tet and its face number 1-4, the first tet that has it.
+fn tet_faces(mesh: &VolumeMesh) -> BTreeMap<[usize; 3], (usize, usize)> {
+    let mut faces = BTreeMap::new();
     for (t, tet) in mesh.tets.iter().enumerate() {
         for (f, c) in TET_FACES.iter().enumerate() {
             let mut key = c.map(|i| tet[i]);
@@ -578,6 +578,67 @@ fn write_films(
             faces.entry(key).or_insert((t, f + 1));
         }
     }
+    faces
+}
+
+/// The triangles of boundary tag `tag` as `(tet, face)` pairs; quad faces (row AX) and unknown tags are refused.
+fn tag_faces(
+    mesh: &VolumeMesh,
+    faces: &BTreeMap<[usize; 3], (usize, usize)>,
+    tag: &str,
+    what: &str,
+) -> Result<Vec<(usize, usize)>, Error> {
+    if mesh.boundary_quads.get(tag).is_some_and(|q| !q.is_empty()) {
+        return Err(bad(format!(
+            "{what} tag {tag} has quad faces: refused until row AX (ADR-0058)"
+        )));
+    }
+    let tris = mesh
+        .boundary
+        .get(tag)
+        .ok_or_else(|| bad(format!("{what} tag {tag} is not a boundary tag")))?;
+    tris.iter()
+        .map(|tri| {
+            let mut key = *tri;
+            key.sort_unstable();
+            faces
+                .get(&key)
+                .copied()
+                .ok_or_else(|| bad(format!("a face of tag {tag} belongs to no tet")))
+        })
+        .collect()
+}
+
+/// The `*SURFACE` pairs and `*TIE, ADJUST=NO` of each tie, slave surface first.
+fn write_ties(out: &mut String, mesh: &VolumeMesh, ties: &[rumi_fem::Tie]) -> Result<(), Error> {
+    if ties.is_empty() {
+        return Ok(());
+    }
+    let faces = tet_faces(mesh);
+    for (i, tie) in ties.iter().enumerate() {
+        let i = i + 1;
+        for (name, tag) in [
+            (format!("TIES{i}"), &tie.slave),
+            (format!("TIEM{i}"), &tie.master),
+        ] {
+            writeln!(out, "*SURFACE, NAME={name}").unwrap();
+            for (t, f) in tag_faces(mesh, &faces, tag, "tie")? {
+                writeln!(out, "{}, S{f}", t + 1).unwrap();
+            }
+        }
+        writeln!(out, "*TIE, NAME=TIE{i}, ADJUST=NO\nTIES{i}, TIEM{i}").unwrap();
+    }
+    Ok(())
+}
+
+/// The `*FILM` block of a thermal step: one card per face of each convection tag.
+fn write_films(
+    out: &mut String,
+    mesh: &VolumeMesh,
+    convection: &[Convection],
+) -> Result<(), Error> {
+    out.push_str("*FILM\n");
+    let faces = tet_faces(mesh);
     for c in convection {
         if mesh
             .boundary_quads
@@ -1306,6 +1367,33 @@ mod tests {
             assert!(m.contains("AX") && m.contains(tag), "{m}");
             assert!(!m.contains("not a boundary tag"), "{m}");
         }
+    }
+
+    /// oracle: CalculiX 2.23 manual, `*SURFACE` (element faces `Sn`) and `*TIE` (`ADJUST=NO`, dependent surface
+    /// first); the face numbers are `film_face_numbers`'.
+    #[test]
+    fn tie_cards() {
+        let mut mesh = tagged_tet4();
+        let mut m = model();
+        m.ties = vec![rumi_fem::Tie {
+            slave: "f1".into(),
+            master: "f2".into(),
+        }];
+        let inp = write_model(&mesh, &m).unwrap();
+        assert!(
+            inp.ends_with(
+                "*SURFACE, NAME=TIES1\n1, S1\n*SURFACE, NAME=TIEM1\n1, S2\n\
+                 *TIE, NAME=TIE1, ADJUST=NO\nTIES1, TIEM1\n"
+            ),
+            "{inp}"
+        );
+        // A quad face on either tag (row AX) or an unknown tag is a model error naming the tag.
+        mesh.boundary_quads.insert("f2".into(), vec![[0, 1, 2, 3]]);
+        let e = write_model(&mesh, &m).unwrap_err().to_string();
+        assert!(e.contains("AX") && e.contains("f2"), "{e}");
+        m.ties[0].master = "nope".into();
+        let e = write_model(&tagged_tet4(), &m).unwrap_err().to_string();
+        assert!(e.contains("nope"), "{e}");
     }
 
     #[test]

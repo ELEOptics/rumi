@@ -46,6 +46,10 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
   coefficient 1, then each master with `-c`, four `node, dof, coefficient` triples to a line; dofs 1-3, or 11
   when the model has no elastic material. A row with `b` != 0 or a gap is `Error::Model` until row AV; test:
   `inp::tests::equation_cards`.
+- `Model::ties` (`rumi_fem::Tie`, ADR-0079) are written after the equations as two element-face `*SURFACE`s
+  (`TIES<n>` slave, `TIEM<n>` master; tet face numbers as `*FILM` uses, `Sn`) and `*TIE, NAME=TIE<n>, ADJUST=NO`
+  with the slave first, so CalculiX keeps the slave nodes where rumi has them. A quad face on either tag
+  (row AX), an unknown tag or a face of no tet is `Error::Model`; test: `inp::tests::tie_cards`.
 - The anisotropic cards, each from the CalculiX 2.23 manual's keyword description (never its source):
   `*ELASTIC, TYPE=ORTHO` (`D1111, D1122, D2222, D1133, D2233, D3333, D1212, D1313,` then `D2323`) when the
   stiffness is orthotropic in its material frame, else all 21 constants as `TYPE=ANISO`;
