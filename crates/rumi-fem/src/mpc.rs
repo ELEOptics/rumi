@@ -111,6 +111,13 @@ impl Reduction {
             }
             for &(d, _) in &m {
                 if let Some(q) = slave_of[d] {
+                    if q == r {
+                        return Err(Error::Constraint {
+                            first: r,
+                            second: None,
+                            detail: format!("row {r} takes its own slave dof {d} as a master"),
+                        });
+                    }
                     return Err(Error::Constraint {
                         first: r,
                         second: Some(q),
@@ -341,5 +348,16 @@ mod tests {
         assert!(e.contains("rows 0 and 1"), "{e}");
         let e = red(&[row(2, 1), row(1, 2)]);
         assert!(e.contains("rows 0 and 1"), "{e}");
+    }
+
+    /// A row taking its own slave as a master names one row, not "rows r and r".
+    #[test]
+    fn a_row_taking_its_own_slave_as_master_names_one_row() {
+        let prescribed = [Some(0.0), None, None];
+        let e = Reduction::new(1, 0, &prescribed, &[row(2, 2)])
+            .expect_err("refused")
+            .to_string();
+        assert!(e.contains("row 0") && !e.contains("rows 0 and 0"), "{e}");
+        assert!(e.contains("its own slave dof 2"), "{e}");
     }
 }
