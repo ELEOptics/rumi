@@ -18,7 +18,7 @@ use rumi_mesh::VolumeMesh;
 
 use crate::constrained::{Changed, Walled};
 use crate::recover::{REGION, Steiner, carve};
-use crate::restore::{flatten, restore};
+use crate::restore::flatten;
 use crate::subdivide::{Complex, Refused, circumcircle};
 use crate::triangulation::{INFINITE, TetId};
 use crate::{Recovered, TetError, within_coincident};
@@ -905,20 +905,29 @@ fn restored(recovered: &Recovered, max_nodes: usize) -> Result<(Recovered, usize
         return Err(TetError::NodeCap { nodes, max_nodes });
     }
     let mut input = recovered.clone();
-    // The restoring step (spec E4-08 step 1) rewrites the store, `tris` and the patches. When it flipped nothing the
-    // input mesh's own count stands: the store has nothing to say about a mesh that disagrees with it.
-    let restored = restore(&mut input.store, &mut input.patches);
-    let faces = if restored.flips == 0 {
+    // The restoring step (spec E4-08 step 1) rewrites the store, `tris` and the patches: `recover_split` carries its
+    // result, which is the one a second step gives (deterministic), so it is taken, not made again.
+    let (flips, faces) = if let Some(c) = input.restored.take() {
+        input.store = c.store;
+        input.patches = c.patches;
+        (c.flips, c.faces)
+    } else {
+        let done = crate::split::restoring(&mut input.store, &mut input.patches);
+        (done.flips, done.faces)
+    };
+    // When it flipped nothing the input mesh's own count stands: the store has nothing to say about a mesh that
+    // disagrees with it.
+    let faces = if flips == 0 {
         rumi_validate::constrained_delaunay(&recovered.mesh)
             .violations()
             .len()
     } else {
-        restored.faces
+        faces
     };
     if faces > 0 {
         return Err(TetError::NotDelaunay { faces });
     }
-    Ok((input, restored.flips))
+    Ok((input, flips))
 }
 
 /// The refined mesh of a finished driver: the carved tets, the nodes and the patches as the boundary.
@@ -1143,6 +1152,7 @@ mod tests {
 
     use super::*;
     use crate::recover::recover;
+    use crate::restore::restore;
     use rumi_mesh::SurfaceMesh;
     use rumi_predicates::{Orientation, orient3d};
 
@@ -1948,6 +1958,157 @@ mod tests {
             }
         }
         s
+    }
+
+    /// `refine_frozen_sized` of `r` with its carry and with the carry cleared, with the restoring steps each run made:
+    /// the two results are equal bit for bit (nodes as bits, tets, regions, boundary, exception, refused, coincident,
+    /// received, restore flips, inserted), the carried run restores none (the cleared one, once) and its count and flips are returned.
+    fn frozen_both(name: &str, r: &Recovered, h: f64) -> (usize, usize) {
+        use crate::split::RESTORES;
+        let mut plain = r.clone();
+        plain.restored = None;
+        RESTORES.with(|c| c.set(0));
+        let a =
+            crate::refine_frozen_sized(r, DEFAULT_RADIUS_EDGE, Length::new(h), 100_000).unwrap();
+        let carried = RESTORES.with(|c| c.replace(0));
+        let b = crate::refine_frozen_sized(&plain, DEFAULT_RADIUS_EDGE, Length::new(h), 100_000)
+            .unwrap();
+        let cleared = RESTORES.with(|c| c.replace(0));
+        assert_eq!(carried + 1, cleared, "{name}: restoring steps");
+        let bits = |f: &Frozen| {
+            f.refined
+                .mesh
+                .nodes
+                .iter()
+                .flat_map(|p| [p.x, p.y, p.z].map(|v| v.value().to_bits()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(bits(&a), bits(&b), "{name}: nodes");
+        assert_eq!(a.refined.mesh.tets, b.refined.mesh.tets, "{name}: tets");
+        assert_eq!(
+            a.refined.mesh.regions, b.refined.mesh.regions,
+            "{name}: regions"
+        );
+        assert_eq!(
+            a.refined.mesh.boundary, b.refined.mesh.boundary,
+            "{name}: boundary"
+        );
+        assert_eq!(
+            a.refined.exception, b.refined.exception,
+            "{name}: exception"
+        );
+        assert_eq!(a.refused, b.refused, "{name}: refused");
+        assert_eq!(a.coincident, b.coincident, "{name}: coincident");
+        assert_eq!(a.received, b.received, "{name}: received");
+        assert_eq!(a.restore_flips, b.restore_flips, "{name}: restore flips");
+        assert_eq!(a.inserted, b.inserted, "{name}: inserted");
+        assert_eq!(
+            format!("{:?}", a.refined.steiner),
+            format!("{:?}", b.refined.steiner)
+        );
+        (carried, a.restore_flips)
+    }
+
+    /// Given `recover_split` of (a) the jittered grid box, whose restoring step flips nothing, (b) the same box whose
+    /// recovered store is made non-Delaunay by 2-3 flips of inside faces that are no walls (carrying the result of
+    /// `stuck` as `recover_split` does), whose restoring step flips, and (c) triplet-2816, whose split round ran;
+    /// when `refine_frozen_sized` runs with the carry and with it cleared, then the two results are equal bit for bit
+    /// (`restored`'s `flips == 0` branch for (a), the other for (b) and (c)), the restoring step runs once per solid
+    /// on the carried path (for (a) and (b), no split round) and once more on the cleared one; the box's carry is not
+    /// its unrestored store; the carry is gone from the input `restored` returns; triplet's carry is what `stuck` makes
+    /// of it; and `recover`'s is `None`.
+    /// oracle: property: `restore` is deterministic, so a second restore of the same store is the first; fixture
+    /// fixtures/repro/triplet-2816.txt
+    #[test]
+    fn the_carried_restore_refines_as_a_second_restore() {
+        use crate::split::RESTORES;
+        let h = 3.0;
+        let box_surface = crate::restore::tests::grid_box(4, false);
+        assert!(recover(&box_surface, &[]).unwrap().restored.is_none());
+
+        // (a) flips == 0, carried by recover_split.
+        RESTORES.with(|c| c.set(0));
+        let a = crate::recover_split(
+            &box_surface,
+            &[],
+            rumi_core::tolerance::RESTORE_SPLIT_ROUNDS,
+        )
+        .unwrap();
+        assert_eq!(
+            RESTORES.with(|c| c.get()),
+            1,
+            "a: recover_split restores once"
+        );
+        assert!(a.restored.as_ref().expect("a: carried").flips == 0);
+        let (carried_runs, flips) = frozen_both("a", &a, h);
+        assert_eq!((carried_runs, flips), (0, 0), "a: refine adds no restore");
+
+        // (b) flips > 0: the box with valid 2-3 flips made.
+        let mut r = recover(&box_surface, &[]).unwrap();
+        let walls: HashSet<[u32; 3]> = r.store.tris.iter().map(|&t| sorted3(t)).collect();
+        let mut made = 0;
+        'flip: for t in 0..r.store.tri.tets.len() {
+            for i in 0..4 {
+                let tet = r.store.tri.tets[t];
+                if made == 8 {
+                    break 'flip;
+                }
+                let n = tet.adj[i] as usize;
+                if tet.is_ghost()
+                    || r.store.tri.tets[n].is_ghost()
+                    || walls.contains(&sorted3(crate::flip::facet(tet.v, i)))
+                {
+                    continue;
+                }
+                if r.store.tri.flip23(t as TetId, i) {
+                    made += 1;
+                    continue 'flip;
+                }
+            }
+        }
+        assert!(made > 0, "setup: no flip made");
+        let unrestored = format!("{:?}", r.store);
+        let (carry, _) = crate::split::stuck(&r);
+        assert!(carry.flips > 0, "the restoring step flips nothing here");
+        assert_ne!(format!("{:?}", carry.store), unrestored);
+        r.restored = Some(carry);
+        let mut plain = r.clone();
+        plain.restored = None;
+        let (carried, cf) = restored(&r, usize::MAX).unwrap();
+        let (again, pf) = restored(&plain, usize::MAX).unwrap();
+        assert_eq!(cf, pf);
+        assert!(cf > 0);
+        assert_eq!(format!("{:?}", carried.store), format!("{:?}", again.store));
+        assert_eq!(carried.patches, again.patches);
+        assert!(carried.restored.is_none());
+        // The carry's restore was counted by `stuck` above; the driver adds none.
+        let (carried_runs, flips) = frozen_both("b", &r, h);
+        assert_eq!(carried_runs, 0, "b: the carry is taken");
+        assert!(flips > 0, "b: flips");
+
+        // (c) triplet-2816 after its split round.
+        let surface = repro_dump("triplet-2816");
+        let plain_recovery = crate::recover(&surface, &[]).unwrap();
+        assert!(plain_recovery.restored.is_none());
+        RESTORES.with(|c| c.set(0));
+        let t = crate::recover_split(&surface, &[], rumi_core::tolerance::RESTORE_SPLIT_ROUNDS)
+            .unwrap();
+        let rounds = RESTORES.with(|c| c.get());
+        assert!(
+            rounds > 1,
+            "c: no split round ran ({rounds} restoring steps)"
+        );
+        assert!(
+            t.steiner.len() > plain_recovery.steiner.len(),
+            "c: no split point"
+        );
+        let c = t.restored.as_ref().expect("recover_split carried nothing");
+        let (want, _) = crate::split::stuck(&t);
+        assert_eq!(format!("{:?}", c.store), format!("{:?}", want.store));
+        assert_eq!((c.flips, c.faces), (want.flips, want.faces));
+        assert_eq!(c.patches, want.patches);
+        let (carried_runs, _) = frozen_both("c", &t, 5.0 * 2f64.sqrt());
+        assert_eq!(carried_runs, 0, "c: the carry is taken");
     }
 
     /// Given triplet-2816 recovered with its split rounds and restored, and the circumcentre of its tet

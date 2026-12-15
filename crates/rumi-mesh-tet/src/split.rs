@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rumi_mesh::SurfaceMesh;
 
-use crate::recover::{edge_tags, split_triangle};
+use crate::recover::{Carried, Store, edge_tags, split_triangle};
 use crate::segment::split_point;
 use crate::{Recovered, Steiner, TetError, recover, restore};
 
@@ -38,7 +38,8 @@ pub fn recover_split(
     loop {
         let mut r = recover(&work, protected)?;
         added.extend(r.steiner.iter().cloned());
-        let (faces, segs) = stuck(&r);
+        let (carried, segs) = stuck(&r);
+        let faces = carried.faces;
         let next = if faces == 0 || round == max_rounds {
             None
         } else {
@@ -57,23 +58,56 @@ pub fn recover_split(
             }
             None => {
                 r.steiner = added;
+                // `stuck` restored this exact store on a copy; the restoring step is deterministic.
+                r.restored = Some(carried);
                 return Ok(r);
             }
         }
     }
 }
 
-/// The faces the restoring step leaves on `r` (on a copy) and the encroached subsegments at their nodes, sorted.
-fn stuck(r: &Recovered) -> (usize, BTreeSet<[u32; 2]>) {
+#[cfg(test)]
+thread_local! {
+    /// The restoring steps run on this thread (a test counts them).
+    pub(crate) static RESTORES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The restoring step (spec E4-08 step 1); every call of it goes through here so that a test can count them.
+pub(crate) fn restoring(
+    store: &mut Store,
+    patches: &mut [crate::RecoveredPatch],
+) -> restore::Restored {
+    #[cfg(test)]
+    RESTORES.with(|c| c.set(c.get() + 1));
+    restore::restore(store, patches)
+}
+
+/// The restoring step on a copy of `r`'s store and patches (the copy, with its counts, is the first result: its `faces`
+/// are those the step leaves) and the encroached subsegments at the nodes of those faces, sorted.
+pub(crate) fn stuck(r: &Recovered) -> (Carried, BTreeSet<[u32; 2]>) {
     let (mut store, mut patches) = (r.store.clone(), r.patches.clone());
-    let faces = restore::restore(&mut store, &mut patches).faces;
-    if faces == 0 {
-        return (0, BTreeSet::new());
-    }
+    let done = restoring(&mut store, &mut patches);
+    let faces = done.faces;
+    let segs = if faces == 0 {
+        BTreeSet::new()
+    } else {
+        encroached(&store, &patches)
+    };
+    let carried = Carried {
+        store,
+        patches,
+        flips: done.flips,
+        faces,
+    };
+    (carried, segs)
+}
+
+/// The encroached subsegments at the nodes of the faces a restored `store` still has not locally Delaunay.
+fn encroached(store: &Store, patches: &[crate::RecoveredPatch]) -> BTreeSet<[u32; 2]> {
     let tri = &store.tri;
     // The subsegments: per patch, the edges one of its triangles uses.
     let mut segs: HashSet<[u32; 2]> = HashSet::new();
-    for p in &patches {
+    for p in patches {
         let mut uses: HashMap<[u32; 2], usize> = HashMap::new();
         for t in &p.triangles {
             for k in 0..3 {
@@ -84,7 +118,7 @@ fn stuck(r: &Recovered) -> (usize, BTreeSet<[u32; 2]>) {
         segs.extend(uses.into_iter().filter(|&(_, n)| n == 1).map(|(e, _)| e));
     }
     // The five nodes of each stuck face pair.
-    let bad = restore::violations(&store);
+    let bad = restore::violations(store);
     let mut five: HashSet<u32> = HashSet::new();
     for &(t, i) in &bad {
         let tv = tri.tets[t as usize].v;
@@ -116,16 +150,14 @@ fn stuck(r: &Recovered) -> (usize, BTreeSet<[u32; 2]>) {
             .sum::<f64>()
             < 0.0
     };
-    let out = near
-        .into_iter()
+    near.into_iter()
         .filter(|e| {
             e.iter()
                 .filter_map(|v| around.get(v))
                 .flatten()
                 .any(|&q| !e.contains(&q) && encroaches(*e, q))
         })
-        .collect();
-    (faces, out)
+        .collect()
 }
 
 /// The surface of `r` (its nodes, its patches per tag, `input`'s shells and genus) with each of `segs` split at E4-07

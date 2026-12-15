@@ -71,6 +71,19 @@ pub struct Recovered {
     /// The store before the carve (ghost shell and exterior tets) and the working surface's triangles; `carve`
     /// of it gives `mesh.tets`.
     pub(crate) store: Store,
+    /// The store and patches after the restoring step, with its flip and face counts, when `recover_split`'s last
+    /// `stuck` already ran it on this exact store (`None` from `recover`). `refine` and `refine_frozen` take it instead
+    /// of restoring again. Stale if `mesh` or `patches` are changed after `recover_split` returns: it is not tied to them.
+    pub(crate) restored: Option<Carried>,
+}
+
+/// A restored store, its patches and the restoring step's counts: what `restore` gave on a copy of a [`Recovered`].
+#[derive(Debug, Clone)]
+pub(crate) struct Carried {
+    pub(crate) store: Store,
+    pub(crate) patches: Vec<RecoveredPatch>,
+    pub(crate) flips: usize,
+    pub(crate) faces: usize,
 }
 
 /// The pre-carve triangulation and the working surface's triangles of a [`Recovered`].
@@ -202,6 +215,7 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
         steiner,
         patches,
         store: Store { tri, tris },
+        restored: None,
     })
 }
 
