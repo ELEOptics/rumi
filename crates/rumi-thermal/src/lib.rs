@@ -1032,6 +1032,22 @@ fn steady_run_general(
                 }
             }
         }
+        // The hub moved each slave's whole residual onto its masters, its convective and flux parts too, and
+        // `Conduction` still reports those at the slave: the masters' share of them is not fixed flow.
+        for row in &tie_rows.rows {
+            let at_slave: f64 = sol
+                .convective
+                .iter()
+                .chain(&sol.flux)
+                .filter_map(|per_node| per_node.get(&row.slave.0))
+                .map(|q| q.value())
+                .sum();
+            for &((master, _), c) in &row.terms {
+                if let Some(f) = fixed_flow.get_mut(&master) {
+                    *f -= c * at_slave;
+                }
+            }
+        }
         let mut shares: BTreeMap<usize, f64> = BTreeMap::new();
         for tag in &fixed_tags {
             for &n in &tag_nodes[tag] {
@@ -2040,6 +2056,58 @@ mod tests {
             "{detail}"
         );
         assert!(!root.join("rumi-thermal").exists(), "no run left");
+    }
+
+    #[test]
+    fn a_convective_slave_next_to_a_fixed_master_balances() {
+        // oracle: property ADR-0079, Decision: the tied run's flows are the shared-node run's. The slave
+        // t:z0a (held at 300 K through the fixed master m) shares nodes 0 and 3 with the convective t:z0b;
+        // the shared-node run fixes t:z0a itself. The master's flow is t:z0a's, the tags sum to zero.
+        let root = fresh_dir("rumi-thermal-tied-convective");
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        let k = k_t(1.0);
+        let fixed = [(z_plane(1.0), Temperature::new(400.0))];
+        let conv = [Convection {
+            ambient: Temperature::new(200.0),
+            ..convect("t:z0b")
+        }];
+        let (mesh, ties) = tied_cube();
+        let flows = |named: &[(String, Temperature)], ties: &[Tie]| {
+            let l = SteadyLoads {
+                fixed_faces: named,
+                convection: &conv,
+                ..loads(&fixed, &k)
+            };
+            let id = run_steady_on_mesh_tied(
+                &mesh,
+                &mesh_run.id,
+                &l,
+                ExportDetail::Faces,
+                &BTreeMap::new(),
+                &[],
+                ties,
+                &root,
+            )
+            .expect("thermal run");
+            let r = read(&root.join(id.as_str()).join("reactions.json"));
+            r.as_object()
+                .unwrap()
+                .iter()
+                .map(|(t, q)| (t.clone(), q.as_f64().unwrap()))
+                .collect::<BTreeMap<String, f64>>()
+        };
+        // The master's nodes belong to no tet, so the shared-node run holds them too (no flow).
+        let held = |t: &str| (t.to_string(), Temperature::new(300.0));
+        let tied = flows(&[held("m")], &ties);
+        let shared = flows(&[held("t:z0a"), held("m")], &[]);
+        let scale = shared.values().fold(0.0_f64, |m, q| m.max(q.abs()));
+        let tol = rumi_core::tolerance::MPC_ROUND_OFF_REL.ratio().value() * scale;
+        for (tied_tag, shared_tag) in [("m", "t:z0a"), ("t:z1", "t:z1"), ("t:z0b", "t:z0b")] {
+            let (a, b) = (tied[tied_tag], shared[shared_tag]);
+            assert!((a - b).abs() <= tol, "{tied_tag}: {a} W, shared {b} W");
+        }
+        let sum: f64 = tied.values().sum();
+        assert!(sum.abs() <= tol, "tags sum to {sum} W: {tied:?}");
     }
 
     #[test]
