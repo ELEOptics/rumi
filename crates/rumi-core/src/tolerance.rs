@@ -253,6 +253,22 @@ pub const XCHECK_T: TempTol = TempTol(Temperature::new(1e-3));
 /// u by 1e-3 or more.
 pub const XCHECK_U_REL: RelTol = RelTol(Ratio::new(1e-5));
 
+/// A tied bar (two blocks meshed apart, a node-to-face tie between their faces, ADR-0079) carries a
+/// closed-form field when the relative L2 difference of nodal values from it is at most this (dimensionless,
+/// relative). 2e-4: row AR's measured uniform-strain miss of the Tet10 bar at a 5 mm master mesh
+/// was 1.415e-4 (#3058), and 2e-4 is about 1.4 times that. It bounds this collocation tie on this bar at that
+/// mesh size, not a solver: a tie that only collocates the slave nodes on the master's faces is
+/// not exact for a field the two meshes resolve differently, so it is looser than [`XCHECK_U_REL`], which
+/// compares two solvers on one mesh.
+pub const TIE_COLLOCATION_REL: RelTol = RelTol(Ratio::new(2e-4));
+
+/// A solve with multi-point constraints equals the hand or shared-node solution of the same system when
+/// the relative difference is at most this (dimensionless, relative). 1e-12: row AR's hand checks and
+/// residuals sat at 7.6e-16 to 1e-14 (#3057, #3058), the round-off of a sparse Cholesky solve of a reduced
+/// system, so 1e-12 is two decades above the largest and well below any wrong row, which moves a
+/// result by its own coefficient error (1e-6 or more).
+pub const MPC_ROUND_OFF_REL: RelTol = RelTol(Ratio::new(1e-12));
+
 /// An evaluation parameter within this fraction of the knot scale, `max(|first|, |last|, last - first)`
 /// of the span range, outside `[first, last]` is round-off, taken as the end knot; farther is an error.
 /// 1e-12 (fraction of the knot scale). It is thousands of ULP at unit scale and far below any step a
@@ -648,6 +664,22 @@ mod tests {
         assert!(rank > 10.0 * 60.0 * 1e3 * f64::EPSILON);
         // 1 um on a 1 m lever arm, the smallest ratio of lengths a mount is drawn with
         assert!(rank < 1e-6);
+    }
+
+    #[test]
+    fn tie_constants_sit_between_round_off_and_the_cross_check() {
+        // oracle: reference row AR's measurements (#3057, #3058): hand checks 7.6e-16 to 1e-14, the tied
+        // Tet10 bar's uniform-strain miss at 5 mm 1.415e-4
+        let (tie, round_off) = (
+            TIE_COLLOCATION_REL.ratio().value(),
+            MPC_ROUND_OFF_REL.ratio().value(),
+        );
+        assert_eq!(tie, 2e-4);
+        assert_eq!(round_off, 1e-12);
+        assert!(tie > 1.415e-4);
+        assert!(round_off > 1e-14);
+        assert!(round_off < XCHECK_U_REL.ratio().value());
+        assert!(XCHECK_U_REL.ratio().value() < tie);
     }
 
     #[test]
