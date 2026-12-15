@@ -6,8 +6,21 @@ use crate::VolumeMesh;
 
 /// `a` with `b`'s nodes, cells, regions, boundary tags and mid-edge nodes appended; `b`'s node ids are offset by
 /// `a`'s node count. Cells keep ADR-0058's order (tets, then hexes, then wedges), so `regions` is rebuilt to
-/// match. A boundary tag or region name in both meshes is `Error::Failed { what: "merge" }` naming it.
+/// match. A boundary tag or region name in both meshes, or a mesh whose `regions` is not one per cell, is
+/// `Error::Failed { what: "merge" }` naming it.
 pub fn merge(a: &VolumeMesh, b: &VolumeMesh) -> Result<VolumeMesh, rumi_core::Error> {
+    for (name, m) in [("a", a), ("b", b)] {
+        let cells = m.tets.len() + m.hexes.len() + m.wedges.len();
+        if m.regions.len() != cells {
+            return Err(rumi_core::Error::Failed {
+                what: "merge",
+                detail: format!(
+                    "mesh {name} has {} regions for {cells} cells; regions must be one per cell",
+                    m.regions.len()
+                ),
+            });
+        }
+    }
     let shared_tags: Vec<&str> = a
         .face_tags()
         .into_iter()
@@ -59,12 +72,13 @@ pub fn merge(a: &VolumeMesh, b: &VolumeMesh) -> Result<VolumeMesh, rumi_core::Er
     let (at, ah) = (a.tets.len(), a.hexes.len());
     let (bt, bh) = (b.tets.len(), b.hexes.len());
     let mut regions = Vec::new();
-    regions.extend_from_slice(&a.regions[..at.min(a.regions.len())]);
-    regions.extend_from_slice(&b.regions[..bt.min(b.regions.len())]);
-    regions.extend_from_slice(&a.regions[at.min(a.regions.len())..(at + ah).min(a.regions.len())]);
-    regions.extend_from_slice(&b.regions[bt.min(b.regions.len())..(bt + bh).min(b.regions.len())]);
-    regions.extend_from_slice(&a.regions[(at + ah).min(a.regions.len())..]);
-    regions.extend_from_slice(&b.regions[(bt + bh).min(b.regions.len())..]);
+    let (ra, rb) = (&a.regions, &b.regions);
+    regions.extend_from_slice(&ra[..at]);
+    regions.extend_from_slice(&rb[..bt]);
+    regions.extend_from_slice(&ra[at..at + ah]);
+    regions.extend_from_slice(&rb[bt..bt + bh]);
+    regions.extend_from_slice(&ra[at + ah..]);
+    regions.extend_from_slice(&rb[bt + bh..]);
 
     Ok(VolumeMesh {
         nodes: a.nodes.iter().chain(&b.nodes).copied().collect(),
@@ -163,5 +177,25 @@ mod tests {
         // tets: a's one; hexes: a's then b's
         assert_eq!(m.regions, ["ta", "ha", "hb"]);
         assert_eq!(m.hexes[1], [4, 5, 6, 7, 8, 9, 10, 11]);
+    }
+
+    #[test]
+    fn regions_not_one_per_cell_is_refused() {
+        // oracle: the item's behaviour (regions.len() must equal the cell count; the error names the mesh and counts)
+        let mut a = one_tet(0., "a", "ta");
+        a.regions.clear();
+        let e = merge(&a, &one_tet(2., "b", "tb")).unwrap_err().to_string();
+        assert!(e.contains("merge"), "{e}");
+        assert!(
+            e.contains("mesh a") && e.contains("0 regions") && e.contains("1 cell"),
+            "{e}"
+        );
+        let mut b = one_tet(2., "b", "tb");
+        b.regions.push("extra".into());
+        let e = merge(&one_tet(0., "a", "ta"), &b).unwrap_err().to_string();
+        assert!(
+            e.contains("mesh b") && e.contains("2 regions") && e.contains("1 cell"),
+            "{e}"
+        );
     }
 }
