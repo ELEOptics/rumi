@@ -643,28 +643,10 @@ fn write_films(
     out.push_str("*FILM\n");
     let faces = tet_faces(mesh);
     for c in convection {
-        if mesh
-            .boundary_quads
-            .get(&c.face)
-            .is_some_and(|q| !q.is_empty())
-        {
-            return Err(bad(format!(
-                "convection tag {} has quad faces: *FILM on quad faces is refused until row AX (ADR-0058)",
-                c.face
-            )));
-        }
-        let tris = mesh
-            .boundary
-            .get(&c.face)
-            .ok_or_else(|| bad(format!("convection tag {} is not a boundary tag", c.face)))?;
+        let tag_faces = tag_faces(mesh, &faces, &c.face, "convection")?;
         let h = finite(c.h.value(), &format!("h of tag {}", c.face))?;
         let amb = finite(c.ambient.value(), &format!("ambient of tag {}", c.face))?;
-        for tri in tris {
-            let mut key = *tri;
-            key.sort_unstable();
-            let (t, f) = faces
-                .get(&key)
-                .ok_or_else(|| bad(format!("a face of tag {} belongs to no tet", c.face)))?;
+        for (t, f) in tag_faces {
             writeln!(out, "{}, F{f}, {}, {}", t + 1, num(amb), num(h)).unwrap();
         }
     }
@@ -1370,6 +1352,26 @@ mod tests {
             assert!(m.contains("AX") && m.contains(tag), "{m}");
             assert!(!m.contains("not a boundary tag"), "{m}");
         }
+    }
+
+    /// oracle: spec ADR-0058: a `*FILM` on a quad-faced tag is refused with `tag_faces`' wording (tag, "quad faces", row AX).
+    #[test]
+    fn film_quad_refusal_goes_through_tag_faces() {
+        let mut mesh = tagged_tet4();
+        mesh.boundary_quads.insert("f1".into(), vec![[0, 1, 2, 3]]);
+        let e = write_step(
+            &mesh,
+            &Step::Thermal {
+                convection: &[film("f1")],
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(e, Error::Model { .. }), "{e:?}");
+        let m = e.to_string();
+        assert!(
+            m.contains("f1") && m.contains("quad faces") && m.contains("row AX"),
+            "{m}"
+        );
     }
 
     /// oracle: CalculiX 2.23 manual, `*SURFACE` (element faces `Sn`) and `*TIE` (`ADJUST=NO`, dependent surface
