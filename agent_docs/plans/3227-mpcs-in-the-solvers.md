@@ -189,6 +189,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-15 headless: backlog [#3275] into M2 (review M2 round 3, finding 2: the knowledge note's fixed-slave line) (row: milestone acceptance within the plan).
 - 2026-12-15 headless: review M2 round 4, finding 1 filed as CR [#3276], accepted as item [#3277]; backlog [#3278] into M2 (finding 2) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-15 headless: review breaker tripped at M2 round 4 (blocking + pulled in: 6, 1, 2, 2; no fall for two rounds), escalated to the user (row: not listed, one level up: user).
+- 2026-12-15 #3279 (user): continue
 
 [#3012]: https://github.com/ELEOptics/rumi/issues/3012
 [#3027]: https://github.com/ELEOptics/rumi/issues/3027
