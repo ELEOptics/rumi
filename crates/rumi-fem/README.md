@@ -99,6 +99,14 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   triangle by `rumi_predicates::orient3d`, the face's `N_i` as terms. Refused: a slave off every master triangle
   by more than `COINCIDENT`, a node on both tags, `components` 0 (all `Error::Constraint`, whose `first` is the
   index the node's first row would have had), a master tag with quads (`NotImplemented`, row AX).
+- `solve_conduction_constrained(mesh, k, source, fixed, convection, flux, joints, rows: &[Constraint])`
+  (ADR-0079, plan #3227): `solve_conduction_joined` plus temperature rows `T_s = Σ c T_i + b` (`tie_rows` with
+  `components` 1), eliminated in `mpc.rs`'s one reduced scatter inside `assemble_system`, so steady, general,
+  joined and transient conduction share the hub (the transient solve passes no rows). A slave's heat residual
+  `(K T − f_q)_s` moves to its masters that hold a reaction (fixed, convective or flux), and the slave reads no
+  reaction, so a tag's reactions sum as the shared-node solve's. A bad row is `Error::Constraint`; a row with a
+  gap too (conduction has no extra dofs). With no rows it is `solve_conduction_joined`, to the bit (that case
+  keeps the direct scatter).
 - `pressure_load(mesh, faces: &[PressureFace]) -> Result<Vec<[Force; 3]>, Error>` with
   `PressureFace { triangles, p: Stress }`: the consistent nodal forces `−p ∫ N_a n dA` of a pressure pushing
   into the body, to pass as `ExtraLoads::nodal_force`. Each triangle must be a face of exactly one tet
