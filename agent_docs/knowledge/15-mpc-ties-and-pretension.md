@@ -48,8 +48,9 @@ Every card ran. Manual sections are from the 2.23 manual, read as documentation 
 | no rows: elastic vs merged `solve_elastic_with` | 0 |  |
 | no rows: conduction vs merged `solve_conduction_with` | 0 K |  |
 
-A fixed slave, a dof in two rows and a slave used as another row's master are each refused, naming both rows; the
-refusal reuses `Error::Singular`, so its text ends with the singular-matrix hint (AU needs its own variant). The patch
+A fixed slave, a dof in two rows and a slave used as another row's master are each refused (#3057's hand checks; at
+HEAD a fixed slave names its one row, `second: None` in `crates/rumi-fem/src/mpc.rs`, and only the latter two name both
+rows); the refusal reuses `Error::Singular`, so its text ends with the singular-matrix hint (AU needs its own variant). The patch
 adds 416 lines and deletes none. `solve_conduction_mpc` is Tet4 only (ADR-0024: conduction solves Tet10 as Tet4).
 
 ### The tie ([#3058])
