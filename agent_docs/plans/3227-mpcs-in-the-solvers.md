@@ -92,7 +92,7 @@ W/(m·K), as AR.
 
 ## Milestones
 
-### M1: a tied Tet10 bar through `run_static` GitHub: `P3227 M1: a tied Tet10 bar through run_static`
+### M1: a tied Tet10 bar through `run_static` ✅ done 2026-12-14 GitHub: `P3227 M1: a tied Tet10 bar through run_static`
 
 Demo: `export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"; cargo test -p rumi-structural --test tied_bar -- --nocapture`
 prints the slave count, the miss against the uniform strain beside `TIE_COLLOCATION_REL` (expected near AR's 1.415e-4), and the
@@ -159,6 +159,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-14 headless: review M1 round 1 finding 4 filed as #3252, closed by #3238 (it removes `Reduction::map`'s `expect`) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-14 headless: backlog #3253 into M1 (review M1 round 2, finding 1: README roller wording) (row: milestone acceptance within the plan).
 - 2026-12-14 headless: backlog #3254 into M1 (review M1 round 3, finding 1: `run_static` rustdoc roller wording) (row: milestone acceptance within the plan).
+- 2026-12-14 headless: M1 reviewed in 4 rounds (0 blocking each; 4 backlog findings pulled in as #3250, #3251, #3253, #3254, #3252 left to #3238); O1's miss 1.415e-4 against AR's 1.415e-4 (bound 2e-4); M1 ticked (row: milestone acceptance within the plan).
 
 [#3012]: https://github.com/ELEOptics/rumi/issues/3012
 [#3027]: https://github.com/ELEOptics/rumi/issues/3027
