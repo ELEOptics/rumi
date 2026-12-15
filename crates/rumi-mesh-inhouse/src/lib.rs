@@ -175,7 +175,9 @@ fn check_boundary(
 /// decision 4), has only this side's two triangles here: they merge back into one when the patch's chain runs the
 /// other way between the same two nodes, the points newer than this one skipped (they are undone already: `chains`,
 /// each patch outline chain's nodes in order, and where each reported point is on one). `None` when a triangle has a
-/// node at or past `end`, or a point is not such a split.
+/// node at or past `end`, or a point is not such a split, or a point of four triangles is more than `PLANAR_SNAP` from
+/// the edge it split (CR #3249; a point on a patch's chain is measured in [`tiles_patch`], against the edge the chain
+/// replaces).
 fn unsplit(
     boundary: &BTreeMap<String, Vec<[usize; 3]>>,
     nodes: &[rumi_core::units::Point3],
@@ -251,7 +253,7 @@ fn unsplit(
             let chain = &chains.list[c];
             let prev = chain[..k].iter().rev().find(|&&x| x < s)?;
             let next = chain[k + 1..].iter().find(|&&x| x < s)?;
-            if g != h || u == w || *prev != u || *next != w || off_segment(nodes, u, w, s) > snap {
+            if g != h || u == w || *prev != u || *next != w {
                 return None;
             }
             tris[i] = None;
@@ -295,7 +297,7 @@ fn unsplit(
             (false, false) => return None,
         };
         // The merge restores the edge p[i] p[i + 2], which `s` split.
-        if off_segment(nodes, p[i], p[(i + 2) % 4], s) > snap {
+        if off_segment(nodes, p[i], p[(i + 2) % 4], s, snap) {
             return None;
         }
         let (ga, gb) = (tag(f[i])?, tag(f[(i + 2) % 4])?);
@@ -326,10 +328,10 @@ fn unsplit(
     Some(out)
 }
 
-/// How far `s` is from the closed segment `a b`, in `f64` (CR #3249): for a reported point, the rounding of
-/// `recover`'s split point, a few ulps of its coordinates; the evaluation's own error is of the same order, far
-/// under `PLANAR_SNAP`.
-fn off_segment(nodes: &[rumi_core::units::Point3], a: usize, b: usize, s: usize) -> f64 {
+/// Whether `s` is more than `tol` from the closed segment `a b`, by its `f64` distance (CR #3249): for a reported
+/// point, the rounding of `recover`'s split point, a few ulps of its coordinates; the evaluation's own error is of the
+/// same order, far under `PLANAR_SNAP`. A NaN distance (a NaN coordinate) is off.
+fn off_segment(nodes: &[rumi_core::units::Point3], a: usize, b: usize, s: usize, tol: f64) -> bool {
     let xyz = |v: usize| [nodes[v].x.value(), nodes[v].y.value(), nodes[v].z.value()];
     let (pa, pb, ps) = (xyz(a), xyz(b), xyz(s));
     let e = [0, 1, 2].map(|i| pb[i] - pa[i]);
@@ -341,53 +343,45 @@ fn off_segment(nodes: &[rumi_core::units::Point3], a: usize, b: usize, s: usize)
         0.0
     };
     let d = [0, 1, 2].map(|i| w[i] - t * e[i]);
-    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+    let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    dist.is_nan() || dist > tol
 }
 
-/// Whether `s` is more than `tol` from the plane of the patch whose triangles are `tris` (CR #3249). The patch's nodes
-/// are exactly coplanar (E4-07 6.0), so the plane is exact; the triangle with the largest normal gives its direction.
-/// The decision is exact `orient3d` on `s` moved `tol` along the unit normal each way: `s` is within when the two
-/// sides differ or one is zero. Rounding the moved points shifts the realized bound by at most a few ulps of the
-/// coordinates (about 1e-13 mm on a part of 1 m), whatever the triangles' shape.
-fn off_plane(nodes: &[rumi_core::units::Point3], tris: &[[usize; 3]], s: usize, tol: f64) -> bool {
+/// Whether `s` is more than `tol` from the plane of the patch whose seed triangle is `seed` (CR #3249). The patch's
+/// nodes are exactly coplanar with the seed (E4-07 6.0), so the plane is exact; the seed's `f64` normal gives the
+/// direction in which `s` is moved. The decision is exact `orient3d` on `s` moved `tol` along that unit normal each
+/// way: `s` is within when the two sides differ or exactly one is zero. Rounding the moved points shifts the realized
+/// bound by at most a few ulps of the coordinates (about 1e-13 mm on a part of 1 m); an error in the normal's
+/// direction moves the points less far from the plane, so it can only tighten the bound. Refused when the seed has
+/// no usable normal (zero, subnormal, infinite or NaN length) or both moved points are on its plane (a seed whose
+/// vertices are exactly collinear, though rounding gave it a nonzero normal), or a coordinate is NaN.
+fn off_plane(nodes: &[rumi_core::units::Point3], seed: [usize; 3], s: usize, tol: f64) -> bool {
     let xyz = |v: usize| [nodes[v].x.value(), nodes[v].y.value(), nodes[v].z.value()];
-    let normal = |t: &[usize; 3]| {
-        let [a, b, c] = t.map(xyz);
-        let (u, w) = (
-            [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
-            [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
-        );
-        [
-            u[1] * w[2] - u[2] * w[1],
-            u[2] * w[0] - u[0] * w[2],
-            u[0] * w[1] - u[1] * w[0],
-        ]
-    };
-    let len = |n: [f64; 3]| (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-    let Some(t) = tris
-        .iter()
-        .max_by(|x, y| len(normal(x)).total_cmp(&len(normal(y))))
-    else {
-        return true;
-    };
-    let n = normal(t);
-    // A patch with no triangle of a usable normal (zero, subnormal, infinite or NaN length) has no plane to be on;
-    // E4-07 6.0's patches always have one.
-    if !len(n).is_normal() {
+    let [a, b, c] = seed.map(xyz);
+    let (u, w) = (
+        [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+        [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
+    );
+    let n = [
+        u[1] * w[2] - u[2] * w[1],
+        u[2] * w[0] - u[0] * w[2],
+        u[0] * w[1] - u[1] * w[0],
+    ];
+    let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+    let p = xyz(s);
+    if !len.is_normal() || p.iter().any(|x| x.is_nan()) {
         return true;
     }
-    let p = xyz(s);
     let moved = |k: f64| {
-        let q = [0, 1, 2].map(|i| p[i] + k * tol * n[i] / len(n));
+        let q = [0, 1, 2].map(|i| p[i] + k * tol * n[i] / len);
         rumi_core::units::Point3 {
             x: rumi_core::Length::new(q[0]),
             y: rumi_core::Length::new(q[1]),
             z: rumi_core::Length::new(q[2]),
         }
     };
-    let side = |q| orient3d(nodes[t[0]], nodes[t[1]], nodes[t[2]], q);
-    let (up, down) = (side(moved(1.0)), side(moved(-1.0)));
-    up == down && up != Orientation::Zero
+    let side = |q| orient3d(nodes[seed[0]], nodes[seed[1]], nodes[seed[2]], q);
+    side(moved(1.0)) == side(moved(-1.0))
 }
 
 /// The outline chains of the flat patches (nodes in order, surface node to surface node through reported points) and,
@@ -556,14 +550,14 @@ fn tiles_patch(
         let (a, b) = (chain[0], chain[chain.len() - 1]);
         for &v in &chain[1..chain.len() - 1] {
             on_chain.insert(v);
-            if off_segment(nodes, a, b, v) > snap {
+            if off_segment(nodes, a, b, v, snap) {
                 return None;
             }
         }
     }
     if used
         .iter()
-        .any(|&v| v >= first && !on_chain.contains(&v) && off_plane(nodes, want, v, snap))
+        .any(|&v| v >= first && !on_chain.contains(&v) && off_plane(nodes, want[0], v, snap))
     {
         return None;
     }
@@ -2342,8 +2336,8 @@ mod tests {
 
     /// Given the box's top edge 0-1 (between the flat top and front) and the corner's edge 0-1 (between two triangles
     /// of their own) split at a reported point moved off the edge, in the top's plane or off both faces' planes; when
-    /// it is half of `PLANAR_SNAP` off, then it passes; when twice `PLANAR_SNAP` or 0.5 mm off, then it is `Failed`
-    /// `boundary`.
+    /// it is half of `PLANAR_SNAP` off (on the corner, half of it along each of two axes, 0.71 of it), then it passes;
+    /// when twice `PLANAR_SNAP` (on the corner 2.83 of it) or 0.5 mm off, then it is `Failed` `boundary`.
     /// oracle: property spec E4-09 as amended by CR #3249 (a reported point within `PLANAR_SNAP` of the edge it
     /// splits); closed-form the offsets
     #[test]
@@ -2411,5 +2405,51 @@ mod tests {
         split(10. - snap / 2.).expect("half the tolerance below passes");
         boundary_failed(split(10. + 2. * snap));
         boundary_failed(split(10. - 2. * snap));
+    }
+
+    /// Given a reported point with a NaN coordinate splitting the box's top edge 0-1 (a flat patch's chain) or the
+    /// corner's edge 0-1 (the undo's four triangles), or inside the box's top; when checked, then each is `Failed`
+    /// `boundary`: a NaN distance is not within `PLANAR_SNAP`.
+    /// oracle: property spec E4-09 as amended by CR #3249 (every reported point within `PLANAR_SNAP`; a NaN point is
+    /// within nothing); the case of code-review round 4 on #3224
+    #[test]
+    fn a_reported_point_with_a_nan_coordinate_is_failed() {
+        let (nodes, mesh) = split_of(a_box(), &[([0, 1], [f64::NAN, 0., 10.])]);
+        boundary_failed(check_boundary(&a_box(), &nodes, &mesh));
+        let (nodes, mesh) = split_corner(&[([0, 1], [f64::NAN, 0., 0.])]);
+        boundary_failed(check_boundary(&corner(), &nodes, &mesh));
+        let surface = a_box();
+        let mut nodes = surface.nodes.clone();
+        nodes.push(pt(5., 5., f64::NAN));
+        let mut boundary = surface.boundary.clone();
+        boundary.insert(
+            "top".into(),
+            vec![[0, 1, 8], [1, 2, 8], [2, 3, 8], [3, 0, 8]],
+        );
+        let mesh = VolumeMesh {
+            nodes: nodes.clone(),
+            boundary,
+            ..Default::default()
+        };
+        boundary_failed(check_boundary(&surface, &nodes, &mesh));
+    }
+
+    /// Given a seed whose three vertices are exactly collinear, though rounding gives its `f64` cross product a nonzero
+    /// length, and a point 5 mm off its line; when `off_plane` decides it, then the point is off: both moved points are
+    /// on the seed's (degenerate) plane, which places nothing.
+    /// oracle: property spec E4-09 as amended by CR #3249 (a point inside within `PLANAR_SNAP` of an exact plane;
+    /// with no plane, nothing is within); the vertices of code-review round 4 on #3224, collinear by closed form
+    /// (b - a = (8 + 3 2^-50, 2^-50, 0), c - a = 3 (b - a))
+    #[test]
+    fn a_collinear_seed_places_no_point_on_its_plane() {
+        let snap = rumi_core::tolerance::PLANAR_SNAP.length().value();
+        let e = 2f64.powi(-50);
+        let nodes = vec![
+            pt(-e, 0., 0.),
+            pt(8. + 2. * e, e, 0.),
+            pt(24. + 8. * e, 3. * e, 0.),
+            pt(3., 4., 5.),
+        ];
+        assert!(off_plane(&nodes, [0, 1, 2], 3, snap));
     }
 }

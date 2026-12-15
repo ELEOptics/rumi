@@ -69,12 +69,16 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
   surface meshes, the area bound of step 4 below.
 - Tolerances, all in `rumi-core::tolerance` under one new section, "Volume mesher (spec E4-09)", beside plan [#2278]'s
   `POLE_TIE` (the constants table below). `PLANAR_SNAP` and `MESH_ANGLE` are E4-08's for the input-derived exception; the
-  overlay also reads the existing `COINCIDENT` (part 3 step 1, CR [#2529]); no other tolerance is read, and no new one is added. Every decision that is a topological decision is a predicate sign (`orient3d`, `insphere_sos`,
+  overlay also reads the existing `COINCIDENT` (part 3 step 1, CR [#2529]); the boundary check (Outputs, `Frozen`)
+  reads `PLANAR_SNAP` again, for how far a reported point may be from its edge or plane (CR [#3249]); no other
+  tolerance is read, and no new one is added. Every decision that is a topological decision is a predicate sign (`orient3d`, `insphere_sos`,
   `rumi-predicates`, ADR-0007); a float comparison appears only where the text below says it is a quality measure
   (dihedral, angle, radius-edge), never to decide an orientation or a coincidence, with one exception: the overlay's
   `COINCIDENT` test of part 3 step 1 (CR [#2529]) is a float comparison of coordinates on one axis. It only decides which
   faces are projected onto one plane; every sign after the projection is an exact predicate, so ADR-0007's rule on
-  topological decisions holds for the overlay.
+  topological decisions holds for the overlay. A second exception is the boundary check's: a reported point's `f64`
+  distance to the segment it splits, compared with `PLANAR_SNAP` (CR [#3249]). It decides no orientation: it only
+  refuses a point the exact tests would otherwise read through its projection; its plane side is an exact `orient3d`.
 
 ### The constants
 
@@ -137,9 +141,11 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
   triangle is wound as the patch's seed by exact orientation in its plane (projected along the seed normal's largest
   axis). Together they tile the polygon of the chains once, in the patch's projection, with no tolerance. Each
   reported point lies within `PLANAR_SNAP` (1e-9 mm, `rumi-core::tolerance`) of where it belongs (CR [#3249], the
-  user's "Tolerance inside #3224" and "Accept 1e-9 mm, reuse it (Recommended)", 2026-12-14): a point on a chain, or
-  one the undo merges back, of the closed segment it splits, by its `f64` distance; a point inside a flat patch, of the
-  patch's plane, decided by exact `orient3d` on the point moved `PLANAR_SNAP` along the plane's unit normal each way.
+  user's "Tolerance inside #3224" and "Accept 1e-9 mm, reuse it (Recommended)", 2026-12-14): a point on a chain, of the
+  closed segment of the outline edge the chain replaces, and a point the undo merges back from its four triangles, of
+  the closed segment of the edge it split, each by its `f64` distance; a point inside a flat patch, of the patch's
+  plane (its seed triangle's), decided by exact `orient3d` on the point moved `PLANAR_SNAP` along the seed's unit
+  normal each way (a seed with no usable normal, or a NaN coordinate, is refused).
   Both differ from `recover`'s exact points only by `f64` rounding, a few ulps of the coordinates; a point farther off
   is refused (`Failed "boundary"`), so a tent or a dent is. Measured on `recover`'s own points (triplet-2816, a rotated
   box and four NIST parts) the worst was 1.6e-14 mm off its edge; the inside case was measured on the rotated box
