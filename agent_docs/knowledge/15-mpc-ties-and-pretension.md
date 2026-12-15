@@ -1,0 +1,184 @@
+# Multi-point constraints: ties and pretension (spike [#3052])
+
+Last verified: 2026-12-09. Machine MacMini2, `BASE` `1860c35` (main after plan [#2980]), CalculiX `ccx` 2.23 (`ccx -v`
+prints `This is Version 2.23`). Source: the issue comments of plan [#3052]'s items, cited per table as `#<item>`; each
+number below is copied from that comment's table. Re-run any table with `agent_docs/plans/3052-mpc-spike/run.sh <name>`
+(`cards`, `tie`, `mpc`, `pretension`, `hextet`), which exports `BASE` into `$TMPDIR` and applies `mpc.patch` to the
+scratch copy. No file under `crates/` changed. ADR-0075 draws the Verdict from these records.
+
+## The question
+
+Row AR asks whether linear multi-point constraints (MPCs) by master-slave elimination reproduce CalculiX on a tie and
+on a pretension section, which cards the pinned `ccx` takes, and how far CalculiX's own hex-to-tet tie sits from an
+all-Tet10 answer. The constraint row is `u_s = Σ c_i u_i + c_g g + b`: a slave dof is a combination of retained dofs,
+an optional extra retained dof `g` and a constant. The spike's patch eliminates slave dofs in the assembly scatter
+(`K_r = TᵀKT`, `f_r = Tᵀ(f − K u₀)`), so K stays symmetric positive definite and `sp_cholesky` is unchanged.
+
+## O1: which cards `ccx` 2.23 takes ([#3056])
+
+Every card ran. Manual sections are from the 2.23 manual, read as documentation only (ADR-0002).
+
+| Deck | Manual section | Binary | Detail |
+| -- | -- | -- | -- |
+| `*EQUATION`, structural | 7.56 p. 504, dofs 1 to 3 | ran | ux node 11 − node 2 = 0 |
+| `*EQUATION`, temperature | 7.56, dof 11 | ran | T node 11 − node 2 = 0 |
+| `*TIE`, `C3D10` to `C3D10` | 7.133 p. 620, `*SURFACE` 7.129 | ran | uz node 104 = 7.801300E-03 |
+| `*TIE`, `C3D8` to `C3D10` | 7.133 | ran | the brick's z-max face is `S2`; uz node 104 = 7.647913E-03 |
+| `*TIE`, `C3D8` face `S1` (z-min, contrast) | 7.129 | ran, "no tied MPC" | nothing tied (uz = −1.3e12) |
+| `*TIE` in `*HEAT TRANSFER`, `DC3D8` to `DC3D10` | 7.133 | ran | T node 101 = 9.631992 |
+| `*TIE` in `*HEAT TRANSFER`, `DC3D10` to `DC3D10` | 7.133 | ran | T node 101 = 6.634452 |
+| `*TIE`, default `ADJUST`, gap 0.01 | 7.133 | ran | slave moved, z 0.01 to 0 |
+| `*TIE`, `ADJUST=NO`, gap 0.01 | 7.133 | ran | slave stays at z 0.01 |
+| `*TIE` in heat transfer, default `ADJUST`, gap 0.01 | 7.133 | ran | slave moved, z 0.01 to 0 |
+| `*PRE-TENSION SECTION` | 7.107 p. 577 | ran | uz at the section = −4.761905E-04 = −FL/(EA) (F 100, L 1, E 210000, A 1); no duplicated nodes in the deck |
+
+- `rumi-ccx` knows tet face numbers only; a brick's face label is `S1` (z-min) to `S2` (z-max) for the z faces.
+- `*TIE` moves the slave nodes onto the master surface by default, in heat transfer too; `ADJUST=NO` stops that.
+- The first decks failed on the decks, not on `ccx`: a "nonpositive jacobian" from a reversed tet, `*CLOAD` placed before
+  `*STEP`, a singular z mode in the pretension deck.
+
+## O2: the elimination and the tied two-block bar
+
+### The hand checks ([#3057])
+
+| Check | Max relative error vs hand solution | Solve residual |
+| -- | -- | -- |
+| two nodes tied by one row (two springs in series) | 7.613e-16 | 5.674e-16 |
+| two springs across a gap row, F on `g` | 7.613e-16 | 5.674e-16 |
+| no rows: elastic vs merged `solve_elastic_with` | 0 |  |
+| no rows: conduction vs merged `solve_conduction_with` | 0 K |  |
+
+A fixed slave, a dof in two rows and a slave used as another row's master are each refused, naming both rows; the
+refusal reuses `Error::Singular`, so its text ends with the singular-matrix hint (AU needs its own variant). The patch
+adds 416 lines and deletes none. `solve_conduction_mpc` is Tet4 only (ADR-0024: conduction solves Tet10 as Tet4).
+
+### The tie ([#3058])
+
+The bar 10 x 10 x 100 mm is two blocks of 10 x 10 x 50 mm, block A at size `s`, block B at `0.6 s`, non-matching at
+z = 50. Tet10 for (a) and (c), Tet4 for (b). Each slave node (the finer side) gets the row `u_s = Σ N_i(ξ) u_i` of the
+master face containing its projection. Every mesh had 0 unprojected slave nodes.
+
+| Load | s (mm) | Mesh | Slaves | Proto vs `*EQUATION` | Proto vs `*TIE` | Proto vs closed form | Residual | `*EQUATION` / `*TIE` vs closed form |
+| -- | -- | -- | -- | -- | -- | -- | -- | -- |
+| (a) uniform strain, rel L2 u | 5 | Tet10 | 105 | 4.00e-8 | 4.00e-8 | 1.415e-4 | 3.5e-15 | 1.415e-4 / 1.415e-4 |
+| (a) | 2.5 | Tet10 | 265 | 4.05e-8 | 1.13e-7 | 8.935e-5 | 5.1e-15 | 8.935e-5 / 8.938e-5 |
+| (b) linear T | 5 | Tet4 | 31 | max dT 5.0e-5 K | 5.0e-5 K | rel L2 3.72e-5 | 5.2e-15 | 3.72e-5 / 3.72e-5 |
+| (b) | 2.5 | Tet4 | 74 | 4.99e-5 K | 4.99e-5 K | rel L2 1.968e-5 | 9.8e-15 | 1.968e-5 / 1.968e-5 |
+| (c) bending, rel L2 u | 5 | Tet10 | 105 | 5.74e-8 | 5.74e-8 | none | 2.2e-10 | none |
+| (c) | 2.5 | Tet10 | 265 | 5.71e-8 | 9.41e-8 | none | 7.9e-10 | none |
+
+(b)'s miss is also 9.3e-2 K and 7.9e-2 K at its maximum ([#3085]; the course check's record, [#3091]). Mean `u_x` of the free
+end face under (c), in mm:
+
+| s (mm) | Prototype | `*EQUATION` | `*TIE` |
+| -- | -- | -- | -- |
+| 5 | 7.486029444e-3 | 7.486029467e-3 | 7.486029467e-3 |
+| 2.5 | 7.498855987e-3 | 7.498855992e-3 | 7.498856106e-3 |
+
+The mean changes by 1.710e-3 relative under the halving, the same for all three runs.
+
+**What the table says.** The elimination solve is right: the prototype matches `*EQUATION` on the same rows to 4e-8 to
+1.1e-7 (structural; 5e-5 K thermal, print precision of the `.dat`), and its residual is 1e-15 or below on (a) and (b).
+The tie is not: (a) and (b) have exact solutions that are linear, and all three runs miss them by the same amounts.
+The misses fall by 1.415e-4 / 8.935e-5 = 1.58 (structural) and 3.72e-5 / 1.968e-5 = 1.89 (thermal) per halving of `s`
+(the plan said about 1.6 and 1.85): first order or less, not round-off.
+
+**Cause (a reading, not a run).** Not the elimination (residual 1e-15, and `*EQUATION` agrees to 4e-8). Not the meshes
+(0 unprojected nodes, and the same miss from CalculiX's own projection in `*TIE`) and unlikely the closed form or
+the boundary conditions (both a linear field with 3-2-1 points and a prescribed end face, which that field satisfies;
+not re-derived by a run). It lies in the rows' formulation, which prototype and CalculiX share. A linear field satisfies
+every row exactly, so it lies in the constrained space; but a pointwise (collocation) tie does not make it the
+Galerkin solution. The slave nodes' consistent force from a uniform traction is lumped through `Nᵀ` onto the master
+nodes, and that is not the master face's own consistent force, so the interface does not transmit a uniform stress
+exactly (the node-to-surface patch-test failure on non-matching meshes of the contact literature; the "not
+variationally consistent" row of `12-cad-healing.md`). Rows that join matching nodes (`N_i = 1`) have no such
+mismatch: [#3059]'s pretension section hits its closed forms to 1e-14. The one probe that would confirm the reading
+(a matching-mesh tie reproducing (a) to round-off, or the interface force mismatch printed) was not run; it needs a
+probe change.
+
+**What a tie can be held to.** Against `*EQUATION` on the same rows: `XCHECK_U_REL` (1e-5) and `XCHECK_T` (1e-3 K);
+the measured 4e-8 and 5e-5 K are inside both. Against a closed form: not 1e-9. On this bar the miss is 1e-4
+structural and 4e-5 thermal at 5 mm, and falls by about 1.6 to 1.9 per halving. Against CalculiX's `*TIE` or its own
+change under one halving: the rows' own change under a halving (1.7e-3 on (c)'s mean) is larger than the prototype's
+distance to either CalculiX run.
+
+## O3: the pretensioned bar ([#3059])
+
+The bar 10 x 10 x 100 mm, one Gmsh mesh at 5 mm cut at z = 50 with the cut plane's nodes duplicated; rows
+`u_s = u_m + g n` per pair, `g` one extra retained dof. z = 0 and z = 100 held axially, 3-2-1 lateral points, F = 1000 N.
+
+| Run | Tet10 | Tet4 |
+| -- | -- | -- |
+| prototype mean axial stress vs F/A | miss 5.4e-15 (residual 2.6e-14) | miss 4.0e-14 |
+| prototype `g` vs −FL/(EA) = −5e-6 m | miss 7.1e-15 | miss 4.1e-14 |
+| CalculiX `*EQUATION` (same rows, `g` a reference node) vs prototype, rel L2 u | 9.1e-8, `g` equal | 3.3e-8, `g` equal |
+| CalculiX `*PRE-TENSION SECTION` vs prototype, rel L2 u | 19.8 / 19.6 | 18.3 / 18.0 |
+| `*PRE-TENSION SECTION` reference node u vs \|g\| = 5e-3 mm | 3.56e-4 mm | 6.81e-4 mm |
+
+- The generalized load on `g` is −F (energy U − F_g·g, so tension needs F_g = −F and `g` < 0).
+- `*PRE-TENSION SECTION` runs but is about 20 times off on Gmsh tets (cause not found; one unverified guess is the
+  manual's warning about a surface touching edges or vertices of elements that have no face in it). Without a
+  normal on the card it printed a NaN normal and segfaulted (exit 11) on Tet4. Its minimal deck ([#3056]) gives
+  −FL/(EA), so the card works on a structured bar (the `C3D8` bullet below) and not on this mesh: `*EQUATION` is the comparison here.
+- The hex bar ([#3106] comment): `*PRE-TENSION SECTION` on a structured `C3D8` bar (2 x 2 x 20, 5 mm cells) is exact. Mean
+  axial stress 1.000000000e7 Pa vs F/A, miss 0; opening +5.000000000e-6 m, magnitude miss 0 (the card reports tension
+  as a positive opening). So the miss is specific to the tet bar (the card on tet elements, or the tet section surface); cause not found. R10's
+  `*PRE-TENSION SECTION` reference cannot be used on tet meshes until the cause is known.
+
+## O4: CalculiX's hex-to-tet tie against the all-Tet10 answer ([#3060])
+
+Bar 10 x 10 x 100 mm: z < 50 a structured hex brick of cells of size `s`, z > 50 a Gmsh Tet10 block at `s`, tet side
+slave, `*TIE`; `s` = 5 and 2.5 mm. All-Tet10 bars at 5, 2.5 and 1.25 mm. Structural: load (c) of the tie bar, mean `u_x`
+of the free end. Thermal: 400 K at z = 0, `*FILM` 10 W/(m²·K) to 300 K on the tet block's four sides, mean T of
+z = 100. The cantilever closed form q L⁴/(8EI) is 7.5e-3 mm.
+
+| Field (mean over the z = 100 face) | all-Tet10 s = 5 / 2.5 / 1.25 mm | observed order | Richardson | hex-tet s = 5 / 2.5 | band (2 × change) | \|s=2.5 − Richardson\| |
+| -- | -- | -- | -- | -- | -- | -- |
+| structural u_x, mm, `C3D8` (judged) | 7.48534e-3 / 7.49866e-3 / 7.50668e-3 | 0.731 | 7.51885e-3 | 6.62010e-3 / 7.24930e-3 | 1.258e-3 | 2.695e-4, inside |
+| structural u_x, mm, `C3D8I` (beside) | same |  |  | 7.45283e-3 / 7.48478e-3 | 6.389e-5 | 3.407e-5, inside |
+| thermal T, K, `DC3D8`/`DC3D10` | 376.4346836 / 376.4346703 / 376.4346760 | NaN (steps 1.33e-5 K, −5.7e-6 K, below the 1e-4 K print step) | NaN | 376.4343880 / 376.4345045 | 2.329e-4 | NaN, printed outside |
+
+**The band is non-asymptotic.** The item's own stop fired: the all-Tet10 observed order is outside [1, 4] in both fields
+(0.731 structural; NaN thermal: the all-Tet10 steps, 1.33e-5 K and −5.7e-6 K, are below `ccx`'s 1e-4 K print step (`agent_docs/oracles/calculix.md`), so that order is print noise and none is read). R9's halving band, defined
+through the Richardson value, is therefore meaningless, and the `inside` of the structural rows is not evidence. The
+user recorded the run as it stands ([#3099], applied in [#3060]'s second comment). The plain comparisons, from the same
+table:
+
+| Comparison | Value |
+| -- | -- |
+| `C3D8I` hex-tet (s = 2.5) vs the finest all-Tet10 value (s = 1.25) | 7.48478e-3 vs 7.50668e-3: 0.29% low (within 0.3%) |
+| `C3D8` hex-tet (s = 2.5) vs the finest all-Tet10 value | 7.24930e-3 vs 7.50668e-3: 3.43% low (locking) |
+| thermal hex-tet (s = 2.5) vs the finest all-Tet10 value | 376.4345045 vs 376.4346760 K: 1.715e-4 K, within 3e-4 K: one to two print steps (1e-4 K, `agent_docs/oracles/calculix.md`), inside `XCHECK_T` (1e-3 K) |
+
+The `C3D8` miss reads as locking (a full-integration brick in bending), which `C3D8I` removes; the tie's own error is
+at most the 0.3% that `C3D8I` leaves. The order miss has a likely cause, not a tested one: the cantilever's clamped
+end is a stress singularity (the clamped face with a Poisson contraction), so a mean displacement converges slowly in `s`
+at order below 1 (0.731) however the interior is meshed. A cause that needs a probe change returns a CR; none was
+raised.
+
+## Idealizations the spike chose, and what it left unrun
+
+| Formulation | Status |
+| -- | -- |
+| Node-to-face tie by elimination (the finer side slave, shape functions of the solve's own face) | run (O2); first order or less on the patch test; K stays SPD |
+| Elimination for the pretension section (a pair row with `g`) | run (O3); exact on the closed forms; matching nodes |
+| CalculiX `*TIE` | run (O1, O2, O4); moves slave nodes by default (`ADJUST=NO` stops it) |
+| Mortar, Lagrange or dual | paper only (`12-cad-healing.md`); not run |
+| Penalty tie | paper only; not run (its stiffness is a tolerance with no physical value) |
+| Lagrange multipliers in the solver | not run (indefinite K; faer's Cholesky does not apply, ADR-0016, ADR-0019) |
+| rumi's own hex-to-tet tie (Hex8 as master or slave) | not run; AU and AX |
+| Curved or gapped interfaces, a projection search distance | not run; AX's lens faces |
+| Wedge6 at the interface, pyramids | not run |
+| `*PRE-TENSION SECTION` on a Gmsh bar | run; 20 times off, cause not found; exact on a `C3D8` bar, so the miss is specific to the tet bar (the card on tet elements, or the tet section surface) ([#3106] comment) |
+
+[#2980]: https://github.com/ELEOptics/rumi/issues/2980
+[#3052]: https://github.com/ELEOptics/rumi/issues/3052
+[#3056]: https://github.com/ELEOptics/rumi/issues/3056
+[#3057]: https://github.com/ELEOptics/rumi/issues/3057
+[#3058]: https://github.com/ELEOptics/rumi/issues/3058
+[#3059]: https://github.com/ELEOptics/rumi/issues/3059
+[#3060]: https://github.com/ELEOptics/rumi/issues/3060
+[#3085]: https://github.com/ELEOptics/rumi/issues/3085
+[#3091]: https://github.com/ELEOptics/rumi/issues/3091
+[#3099]: https://github.com/ELEOptics/rumi/issues/3099
+[#3106]: https://github.com/ELEOptics/rumi/issues/3106

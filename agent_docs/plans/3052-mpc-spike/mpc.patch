@@ -1,0 +1,497 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 796ef97..c1de959 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1266,6 +1266,7 @@ dependencies = [
+  "rumi-materials",
+  "rumi-mesh",
+  "rumi-mesh-gmsh",
++ "rumi-predicates",
+  "rumi-structural",
+  "rumi-thermal",
+  "serde_json",
+diff --git a/crates/rumi-ccx/Cargo.toml b/crates/rumi-ccx/Cargo.toml
+index c26f3c4..8ff4571 100644
+--- a/crates/rumi-ccx/Cargo.toml
++++ b/crates/rumi-ccx/Cargo.toml
+@@ -19,4 +19,5 @@ rumi-thermal = { path = "../rumi-thermal" }
+ rumi-fem = { path = "../rumi-fem" }
+ rumi-materials = { path = "../rumi-materials" }
+ rumi-mesh-gmsh = { path = "../rumi-mesh-gmsh" }
++rumi-predicates = { path = "../rumi-predicates" }
+ serde_json = { workspace = true }
+diff --git a/crates/rumi-ccx/src/lib.rs b/crates/rumi-ccx/src/lib.rs
+index 3da1a41..746e943 100644
+--- a/crates/rumi-ccx/src/lib.rs
++++ b/crates/rumi-ccx/src/lib.rs
+@@ -261,6 +261,53 @@ pub fn run_static(
+     Ok(StaticResult { run: run.id, u })
+ }
+ 
++/// Spike prototype (plan #3052): [`run_job`] with extra cards. `model_cards` go after [`inp::write_model`]'s
++/// blocks (`*EQUATION`, `*SURFACE`, `*TIE`, extra `*NODE`s), `step_cards` inside the step before `*END STEP`
++/// (`*CLOAD`). Returns the run and the text of `job.dat`.
++pub fn run_deck(
++    mesh: &VolumeMesh,
++    model: &inp::Model,
++    step: &inp::Step,
++    model_cards: &str,
++    step_cards: &str,
++    runs_root: &Path,
++) -> Result<(RunId, String), Error> {
++    let ccx = find_ccx()?;
++    let mut job = inp::write_model(mesh, model)?;
++    job.push_str(model_cards);
++    let step_text = inp::write_step(mesh, step)?;
++    let end = step_text.rfind("*END STEP").ok_or_else(|| Error::Model {
++        detail: "the step has no *END STEP".into(),
++    })?;
++    job.push_str(&step_text[..end]);
++    job.push_str(step_cards);
++    job.push_str(&step_text[end..]);
++    let run = rumi_jobs::Run::create(
++        runs_root,
++        "calculix",
++        CCX_VERSION,
++        &[("job.inp", job.as_bytes())],
++        &[],
++    )?;
++    std::fs::write(run.dir.join("job.inp"), &job)?;
++    let _ = std::fs::remove_file(run.dir.join("job.dat"));
++    let out = std::process::Command::new(&ccx)
++        .args(["-i", "job"])
++        .current_dir(&run.dir)
++        .output()?;
++    let stdout = String::from_utf8_lossy(&out.stdout);
++    if !out.status.success() || stdout.lines().any(|l| l.contains("*ERROR")) {
++        let lines: Vec<&str> = stdout.lines().collect();
++        let tail = lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n");
++        return Err(Error::CcxFailed {
++            status: out.status,
++            tail,
++        });
++    }
++    let dat = std::fs::read_to_string(run.dir.join("job.dat"))?;
++    Ok((run.id, dat))
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/crates/rumi-fem/src/assemble.rs b/crates/rumi-fem/src/assemble.rs
+index 2837697..56003bd 100644
+--- a/crates/rumi-fem/src/assemble.rs
++++ b/crates/rumi-fem/src/assemble.rs
+@@ -305,6 +305,67 @@ pub fn solve_conduction_with(
+     })
+ }
+ 
++/// Spike prototype (plan #3052): [`solve_conduction_with`] on a Tet4 mesh (no convection) with constraint rows
++/// ([`crate::MpcRow`], dof `node`, K) and `extra_load.len()` extra retained dofs numbered from `nodes`, each
++/// carrying its generalized load. Eliminated in [`crate::solve_reduced`]'s one scatter.
++pub fn solve_conduction_mpc(
++    mesh: &VolumeMesh,
++    k: &[Conductivity],
++    source: &[HeatGeneration],
++    fixed: &BTreeMap<usize, Temperature>,
++    rows: &[crate::MpcRow],
++    extra_load: &[f64],
++) -> Result<crate::ConductionMpc, Error> {
++    if !mesh.hexes.is_empty() || !mesh.wedges.is_empty() || !mesh.tet_mids.is_empty() {
++        return Err(Error::NotImplemented {
++            what: "the MPC prototype solves Tet4 conduction only",
++        });
++    }
++    let n = mesh.nodes.len();
++    if source.len() != n {
++        return Err(Error::SourceLength {
++            len: source.len(),
++            nodes: n,
++        });
++    }
++    if k.len() != mesh.tets.len() {
++        return Err(Error::SourceLength {
++            len: k.len(),
++            nodes: mesh.tets.len(),
++        });
++    }
++    if let Some((&node, _)) = fixed.range(n..).next() {
++        return Err(Error::NodeOutOfRange { node, nodes: n });
++    }
++    let xyz: Vec<tet4::Xyz> = mesh
++        .nodes
++        .iter()
++        .map(|p| [p.x.m(), p.y.m(), p.z.m()])
++        .collect();
++    let mut load = vec![0.0; n];
++    let mut elements = Vec::with_capacity(mesh.tets.len());
++    for (t, k) in mesh.tets.iter().zip(k) {
++        let (v, ke) = tet4::conduction(t.map(|i| xyz[i]), k.value());
++        let q = t.map(|i| source[i].value());
++        let sum: f64 = q.iter().sum();
++        for (a, &node) in t.iter().enumerate() {
++            load[node] += v / 20.0 * (q[a] + sum);
++        }
++        elements.push((t.to_vec(), ke.concat(), vec![0.0; 4]));
++    }
++    let mut prescribed: Vec<Option<f64>> = (0..n)
++        .map(|node| fixed.get(&node).map(|t| t.value()))
++        .collect();
++    prescribed.resize(n + extra_load.len(), None);
++    load.extend_from_slice(extra_load);
++    let r = crate::solve_reduced(&elements, &load, &prescribed, rows)?;
++    Ok(crate::ConductionMpc {
++        temperature: r.u[..n].iter().map(|&t| Temperature::new(t)).collect(),
++        g: r.u[n..].to_vec(),
++        residual: r.residual,
++    })
++}
++
+ /// A hex or wedge by quadrature: returns its row-major `k ∫ ∇Nᵀ ∇N dV` (`N × N`, k in W/(m·K), coordinates in
+ /// m) and adds the consistent source load `∫ N_i q dV` to `load`. `points` and `weights` are the element's
+ /// rule on its reference cell (weights summing to the reference volume), `shape` and `dshape` its shape
+diff --git a/crates/rumi-fem/src/elastic.rs b/crates/rumi-fem/src/elastic.rs
+index d32b947..b7d2fe6 100644
+--- a/crates/rumi-fem/src/elastic.rs
++++ b/crates/rumi-fem/src/elastic.rs
+@@ -457,6 +457,99 @@ pub fn solve_elastic_with(
+     Ok(per_node(u))
+ }
+ 
++/// Spike prototype (plan #3052): [`solve_elastic_with`] on tets (Tet4 or Tet10) with constraint rows
++/// ([`crate::MpcRow`], dof `3 node + axis`, m) and `extra_load.len()` extra retained dofs numbered from
++/// `3 · nodes`, each carrying its generalized force. Eliminated in [`crate::solve_reduced`]'s one scatter.
++pub fn solve_elastic_mpc(
++    mesh: &VolumeMesh,
++    material: &[ElasticMaterial],
++    loads: &Loads<'_>,
++    fixed: &[(usize, Axis, Length)],
++    rows: &[crate::MpcRow],
++    extra_load: &[f64],
++) -> Result<crate::ElasticMpc, Error> {
++    if !mesh.hexes.is_empty() || !mesh.wedges.is_empty() {
++        return Err(Error::NotImplemented {
++            what: "the MPC prototype solves tets only",
++        });
++    }
++    let &Loads {
++        temperature,
++        t_ref,
++        body_force,
++    } = loads;
++    if material.len() != mesh.tets.len() {
++        return Err(Error::SourceLength {
++            len: material.len(),
++            nodes: mesh.tets.len(),
++        });
++    }
++    let n = mesh.nodes.len();
++    for len in [temperature.len(), body_force.len()] {
++        if len != n {
++            return Err(Error::SourceLength { len, nodes: n });
++        }
++    }
++    let quadratic = !mesh.tet_mids.is_empty();
++    if quadratic && mesh.tet_mids.len() != mesh.tets.len() {
++        return Err(Error::SourceLength {
++            len: mesh.tet_mids.len(),
++            nodes: mesh.tets.len(),
++        });
++    }
++    let mut prescribed = vec![None; 3 * n + extra_load.len()];
++    for &(node, axis, u) in fixed {
++        if node >= n {
++            return Err(Error::NodeOutOfRange { node, nodes: n });
++        }
++        prescribed[3 * node + component(axis)] = Some(u.m());
++    }
++    let xyz = nodes_m(mesh);
++    let dt_at = |i: usize| temperature[i].value() - t_ref.value();
++    let mut elements = Vec::with_capacity(mesh.tets.len());
++    for (e, (t, m)) in mesh.tets.iter().zip(material).enumerate() {
++        let dm = d(m.e.value(), m.nu.value());
++        let (nodes, ke, fe) = if quadratic {
++            let nodes: Vec<usize> = t.iter().chain(&mesh.tet_mids[e]).copied().collect();
++            if let Some(&node) = nodes.iter().find(|&&i| i >= n) {
++                return Err(Error::NodeOutOfRange { node, nodes: n });
++            }
++            let (ke, fe) = element10(
++                &std::array::from_fn(|i| xyz[nodes[i]]),
++                &dm,
++                m.alpha.value(),
++                &std::array::from_fn(|i| dt_at(nodes[i])),
++                &std::array::from_fn(|i| body_force[nodes[i]].map(|b| b.value())),
++            )
++            .ok_or_else(|| Error::Singular {
++                detail: format!("tet {e} has a non-positive Jacobian at a quadrature point"),
++            })?;
++            (nodes, ke, fe)
++        } else {
++            let dt = mean_dt(t, temperature, t_ref);
++            let body = t.map(|i| body_force[i].map(|b| b.value()));
++            let (ke, fe) = element(t.map(|i| xyz[i]), &dm, m.alpha.value() * dt, body);
++            (
++                t.to_vec(),
++                ke.iter().flatten().copied().collect(),
++                fe.to_vec(),
++            )
++        };
++        let dofs = (0..3 * nodes.len())
++            .map(|p| 3 * nodes[p / 3] + p % 3)
++            .collect();
++        elements.push((dofs, ke, fe));
++    }
++    let mut load = vec![0.0; 3 * n];
++    load.extend_from_slice(extra_load);
++    let r = crate::solve_reduced(&elements, &load, &prescribed, rows)?;
++    Ok(crate::ElasticMpc {
++        u: per_node(r.u[..3 * n].to_vec()),
++        g: r.u[3 * n..].to_vec(),
++        residual: r.residual,
++    })
++}
++
+ /// Groups the displacement vector `u` (m, three DOFs per node in DOF order) into one `[x, y, z]` per node.
+ fn per_node(u: Vec<f64>) -> Vec<[Length; 3]> {
+     u.as_chunks::<3>()
+diff --git a/crates/rumi-fem/src/lib.rs b/crates/rumi-fem/src/lib.rs
+index e6aca87..80b9e76 100644
+--- a/crates/rumi-fem/src/lib.rs
++++ b/crates/rumi-fem/src/lib.rs
+@@ -13,6 +13,7 @@
+ mod assemble;
+ mod elastic;
+ mod hex8;
++mod mpc;
+ mod stress;
+ mod tet10;
+ mod tet4;
+@@ -22,10 +23,13 @@
+ #[path = "../tests/tolerances.rs"]
+ mod tolerances;
+ 
++pub use assemble::solve_conduction_mpc;
+ pub use assemble::{solve_conduction, solve_conduction_with};
++pub use elastic::solve_elastic_mpc;
+ pub use elastic::{
+     ElasticMaterial, ElasticOptions, Hex8, Loads, solve_elastic, solve_elastic_with,
+ };
++pub use mpc::{ConductionMpc, ElasticMpc, MpcRow, Reduced, solve_reduced};
+ pub use stress::{NodalStress, element_stress, nodal_stress, principal_stresses, von_mises};
+ 
+ /// A steady conduction solution.
+diff --git a/crates/rumi-fem/src/mpc.rs b/crates/rumi-fem/src/mpc.rs
+new file mode 100644
+index 0000000..64148cb
+--- /dev/null
++++ b/crates/rumi-fem/src/mpc.rs
+@@ -0,0 +1,209 @@
++//! Spike prototype (plan #3052, scratch only): linear multi-point constraints by master-slave elimination.
++//!
++//! A constraint row is `u_s = Σ c_i u_i + b`: one slave dof `s` as a combination of other dofs `i` (one of them
++//! may be an extra retained dof `g` past the mesh's own) and a constant. The slave is eliminated in the
++//! scatter, `u = T u_r + u0`: `K_r = Tᵀ K T`, `f_r = Tᵀ (f - K u0)`, so `K_r` stays symmetric positive
++//! definite and the Cholesky of the merged solves is unchanged. SI inside (m, N, K).
++
++use faer::linalg::solvers::Solve;
++use faer::sparse::{SparseColMat, Triplet};
++use faer::{Mat, Side};
++use rumi_core::{Length, Temperature};
++
++use crate::Error;
++
++/// One constraint row `u_slave = Σ coefficient · u_master + constant`, in dof numbers: node dof `3 n + axis`
++/// (displacement, m) or `n` (temperature, K); extra dofs follow the node dofs.
++#[derive(Debug, Clone, PartialEq)]
++pub struct MpcRow {
++    /// The eliminated dof.
++    pub slave: usize,
++    /// Master dofs and their coefficients.
++    pub terms: Vec<(usize, f64)>,
++    /// The constant `b`.
++    pub constant: f64,
++}
++
++/// The solution of [`solve_reduced`].
++#[derive(Debug, Clone, PartialEq)]
++pub struct Reduced {
++    /// Every dof's value (fixed, free, slave, extra).
++    pub u: Vec<f64>,
++    /// The solve's relative residual `‖K_r u_r − f_r‖ / ‖f_r‖` (0 when `f_r` is 0).
++    pub residual: f64,
++}
++
++/// [`crate::solve_elastic_mpc`]'s result.
++#[derive(Debug, Clone, PartialEq)]
++pub struct ElasticMpc {
++    /// Displacement per mesh node.
++    pub u: Vec<[Length; 3]>,
++    /// The extra dofs' values, m.
++    pub g: Vec<f64>,
++    /// [`Reduced::residual`].
++    pub residual: f64,
++}
++
++/// [`crate::solve_conduction_mpc`]'s result.
++#[derive(Debug, Clone, PartialEq)]
++pub struct ConductionMpc {
++    /// Temperature per mesh node.
++    pub temperature: Vec<Temperature>,
++    /// The extra dofs' values, K.
++    pub g: Vec<f64>,
++    /// [`Reduced::residual`].
++    pub residual: f64,
++}
++
++/// `u_d = u0 + Σ c x_i` for one dof: its free-equation terms and constant.
++type Map = (Vec<(usize, f64)>, f64);
++
++/// The shared reduced scatter and solve. `elements` are `(dofs, row-major ke, fe)` over global dofs, `load`
++/// an extra nodal load per dof, `prescribed` the fixed values (`None` = free); `prescribed.len()` is the dof
++/// count. A slave that is fixed, in two rows, or another row's master is refused naming both rows.
++pub fn solve_reduced(
++    elements: &[(Vec<usize>, Vec<f64>, Vec<f64>)],
++    load: &[f64],
++    prescribed: &[Option<f64>],
++    rows: &[MpcRow],
++) -> Result<Reduced, Error> {
++    let n = prescribed.len();
++    let refuse = |detail: String| Error::Singular { detail };
++    if load.len() != n {
++        return Err(Error::SourceLength {
++            len: load.len(),
++            nodes: n,
++        });
++    }
++    let mut slave_of: Vec<Option<usize>> = vec![None; n];
++    for (r, row) in rows.iter().enumerate() {
++        if row.slave >= n {
++            return Err(Error::NodeOutOfRange {
++                node: row.slave,
++                nodes: n,
++            });
++        }
++        if prescribed[row.slave].is_some() {
++            return Err(refuse(format!(
++                "row {r}: slave dof {} is also fixed",
++                row.slave
++            )));
++        }
++        if let Some(q) = slave_of[row.slave] {
++            return Err(refuse(format!(
++                "rows {q} and {r} both eliminate dof {}",
++                row.slave
++            )));
++        }
++        slave_of[row.slave] = Some(r);
++    }
++    for (r, row) in rows.iter().enumerate() {
++        for &(m, _) in &row.terms {
++            if m >= n {
++                return Err(Error::NodeOutOfRange { node: m, nodes: n });
++            }
++            if let Some(q) = slave_of[m] {
++                return Err(refuse(format!(
++                    "row {r} takes dof {m} as a master, the slave of row {q}"
++                )));
++            }
++        }
++    }
++    // Free dof (neither fixed nor slave) → equation number.
++    let mut n_free = 0;
++    let eq: Vec<Option<usize>> = (0..n)
++        .map(|d| {
++            (prescribed[d].is_none() && slave_of[d].is_none()).then(|| {
++                n_free += 1;
++                n_free - 1
++            })
++        })
++        .collect();
++    // T and u0 per dof.
++    let maps: Vec<Map> = (0..n)
++        .map(|d| match (prescribed[d], slave_of[d]) {
++            (Some(u), _) => (vec![], u),
++            (None, Some(r)) => {
++                let row = &rows[r];
++                let mut c0 = row.constant;
++                let mut terms = Vec::new();
++                for &(m, c) in &row.terms {
++                    match (eq[m], prescribed[m]) {
++                        (Some(i), _) => terms.push((i, c)),
++                        (None, Some(u)) => c0 += c * u,
++                        (None, None) => unreachable!("a master is free or fixed"),
++                    }
++                }
++                (terms, c0)
++            }
++            (None, None) => (vec![(eq[d].expect("free dof"), 1.0)], 0.0),
++        })
++        .collect();
++
++    let mut triplets = Vec::new();
++    let mut rhs = Mat::<f64>::zeros(n_free, 1);
++    for (dofs, ke, fe) in elements {
++        let nd = dofs.len();
++        for p in 0..nd {
++            let tp = &maps[dofs[p]].0;
++            if tp.is_empty() {
++                continue;
++            }
++            let r = fe[p]
++                - (0..nd)
++                    .map(|q| ke[p * nd + q] * maps[dofs[q]].1)
++                    .sum::<f64>();
++            for &(i, ci) in tp {
++                rhs[(i, 0)] += ci * r;
++                for q in 0..nd {
++                    for &(j, cj) in &maps[dofs[q]].0 {
++                        // Lower triangle only: that is the side the Cholesky reads.
++                        if j <= i {
++                            triplets.push(Triplet::new(i, j, ci * ke[p * nd + q] * cj));
++                        }
++                    }
++                }
++            }
++        }
++    }
++    for (d, &l) in load.iter().enumerate() {
++        for &(i, c) in &maps[d].0 {
++            rhs[(i, 0)] += c * l;
++        }
++    }
++    let f_r: Vec<f64> = (0..n_free).map(|i| rhs[(i, 0)]).collect();
++    let mut x = vec![0.0; n_free];
++    if n_free > 0 {
++        let k_ff = SparseColMat::<usize, f64>::try_new_from_triplets(n_free, n_free, &triplets)
++            .map_err(|e| Error::Singular {
++                detail: format!("{e:?}"),
++            })?;
++        let llt = k_ff.sp_cholesky(Side::Lower).map_err(|e| Error::Singular {
++            detail: format!("{e:?}"),
++        })?;
++        llt.solve_in_place(rhs.as_mut());
++        for (i, xi) in x.iter_mut().enumerate() {
++            *xi = rhs[(i, 0)];
++        }
++    }
++    // ‖K_r x − f_r‖ / ‖f_r‖ from the lower-triangle triplets (duplicates add, as the matrix does).
++    let mut kx = vec![0.0; n_free];
++    for t in &triplets {
++        kx[t.row] += t.val * x[t.col];
++        if t.row != t.col {
++            kx[t.col] += t.val * x[t.row];
++        }
++    }
++    let norm = |v: &[f64]| v.iter().map(|a| a * a).sum::<f64>().sqrt();
++    let diff: Vec<f64> = kx.iter().zip(&f_r).map(|(a, b)| a - b).collect();
++    let residual = if norm(&f_r) > 0.0 {
++        norm(&diff) / norm(&f_r)
++    } else {
++        0.0
++    };
++    let u = maps
++        .iter()
++        .map(|(terms, c0)| c0 + terms.iter().map(|&(i, c)| c * x[i]).sum::<f64>())
++        .collect();
++    Ok(Reduced { u, residual })
++}

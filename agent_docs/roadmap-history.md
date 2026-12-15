@@ -51,9 +51,10 @@
 | AP | [#2980] | rumi v1.1 |  | Hex8 and Wedge6 elements (R9; E5-07): `rumi-mesh` cells and quad boundary faces beside the tets (an ADR; phos-core's use of `VolumeMesh` checked first), `rumi-fem` shape functions, quadrature and both element matrices, `rumi-ccx` `C3D8`/`C3D6`. Scripted bricks only, no mesher. | Patch tests exact and R2's MMS orders on a scripted brick and a wedge column, thermal and elastic; a slender cantilever's tip deflection against Euler–Bernoulli at a stated element count through the thickness (locking measured; the ADR decides incompatible modes if it fails) and against CalculiX `C3D8` on the same mesh; no tet test changes; the ADR accepted | done 2026-12-08 |
 | AQ | [#3050] | rumi v1.1 |  | Spec E5-06 (R8), spec only: implicit Euler at a fixed dt, the capacity matrix, output times stored as steady results (no restart), `structural_static` at a time, the time-series export (E7-09; Core, phos-core follow-up named). | `agent_docs/specs/E5-06-thermal-transient.md` approved by the user on its issue (ADR-0012), R8's acceptance tests named in it with their oracles; no code | done 2026-12-10 |
 | AS | [#3128] | rumi v1.1 | AQ, AO, AP | Transient thermal (R8; E5-06): `rumi-fem` capacity matrix, `rumi-thermal` implicit Euler, the `thermal_transient` tool with output times in the run dir, a `rumi-ccx` transient step, the guide. Takes the spec's backlog [#3069], [#3070], [#3071], [#3072], [#3073], [#3075], [#3076], [#3077], [#3118], and [#2968]. | Spec E5-06's solver tests pass: lumped cooling and the slab series within the spec's bounds, first order in dt, the long-time limit equal to `thermal_steady`, CalculiX on the bar; a second call reproduces the run id | done 2026-12-12 |
-| AT | #3194 | rumi v1.1 | AS | Transient consumers (R8; E7-09): `structural_static` reads a transient run at a time; one time-series field export of every output time; the phos-core follow-up issue. | On the triplet, `structural_static` at an output time equals the run on that time's stored result; the time-series export round-trips every output time's `opt:` fields, additive to ADR-0018's form (no export test changes); phos-core's issue filed | done 2026-12-13 |
+| AT | [#3194] | rumi v1.1 | AS | Transient consumers (R8; E7-09): `structural_static` reads a transient run at a time; one time-series field export of every output time; the phos-core follow-up issue. | On the triplet, `structural_static` at an output time equals the run on that time's stored result; the time-series export round-trips every output time's `opt:` fields, additive to ADR-0018's form (no export test changes); phos-core's issue filed | done 2026-12-13 |
 | AW |  | rumi v1.1 | AP, AI | Axisymmetric mesher (R9; E4-13): spec E4-13, then `rumi-mesh-axi`: a lens half-section mapped to structured quads (transfinite; no CDT) and revolved into Hex8, Wedge6 on the axis, `opt:` tags kept, hex checkers in `rumi-validate`. One triplet lens alone. | Spec E4-13 approved; each triplet lens meshes Hex8 with Wedge6 on the axis and passes the checkers, its volume and `opt:` areas within the chord bound of the closed forms; thermal and structural on one lens within R9's band of its Tet10 value | done 2026-12-13 |
-| AZ |  | rumi v1.1 | AI | Mesher corpus (R11; E4-11, E4-12): a scoreboard of `mesher: inhouse` over `corpus.rs`'s tiers as JSON in the run dir, a regression check in the gate on the committed tier, a minimizer writing `fixtures/repro/`'s existing dump format (an existing shrinker first: a new tool is the user's). | The committed tier's scoreboard runs in the gate and fails on a regression seeded in a test; the fetched tier's run stands in Facts; one failing input (the triplet at `size_mm` 5, #2816, if it still fails) is shrunk to a repro failing with the same kind | done 2026-12-13 |
+| AZ |  | rumi v1.1 | AI | Mesher corpus (R11; E4-11, E4-12): a scoreboard of `mesher: inhouse` over `corpus.rs`'s tiers as JSON in the run dir, a regression check in the gate on the committed tier, a minimizer writing `fixtures/repro/`'s existing dump format (an existing shrinker first: a new tool is the user's). | The committed tier's scoreboard runs in the gate and fails on a regression seeded in a test; the fetched tier's run stands in Facts; one failing input (the triplet at `size_mm` 5, [#2816], if it still fails) is shrunk to a repro failing with the same kind | done 2026-12-13 |
+| AR | [#3052] | rumi v1.1 |  | MPC spike (R9, R10; E6-07): a knowledge note and a `proposed` ADR extending ADR-0019 to linear MPCs by master-slave elimination; a plan-folder prototype against CalculiX on a tied two-block mesh and a pretensioned bar. No production code. | The ADR's Verdict records, per case, the prototype's difference from CalculiX, which cards the pinned `ccx` takes (`*EQUATION`, `*TIE`, `*PRE-TENSION SECTION`), and a `C3D8`-to-`C3D10` tie's error in CalculiX alone (rumi has no Hex8 until AP); the user decides the ADR | done 2026-12-10 |
 
 ## Done outcomes
 
@@ -94,8 +95,10 @@
 
 ## Change log
 
-- 2026-12-12 (headless, plan #3128): row AS done; `rumi thermal_transient` (implicit Euler, lumped capacity) matches lumped cooling, the slab series, first order in dt, the `thermal_steady` limit and CalculiX 2.23 on the bar (PR #3143). Row AT can start.
-- 2026-12-10 (`/roadmap next`, headless on MacMini1): AS = Transient thermal next, beside AR (plan #3052 on MacMini2, blocked on #3126, its plan-end gate; its kill condition, the pretension prototype 20x off `*PRE-TENSION SECTION` (CR #3105), was decided inside the plan: #3122 `go`, ADR-0075 accepted) and the user's lane PR #3115 (AW and AZ by hand). Weighed: AS is the one unpinned row whose After cells are done (AQ 2026-12-10, AO, AP) and that no open PR works; no file shared with AR (an ADR, a note, its plan folder) or #3115 (`rumi-fem`: it adds a test and a dev-dependency, AS a capacity matrix). Runner-up: none (AW and AZ pass their After cells but sit on #3115; AU waits on AR, AT on AS). From PR #3062's For the roadmap: AS takes spec E5-06's backlog #3069–#3073, #3075–#3077, #3118 (and #2968, `tolerance.rs`), AT takes #3074; the lumped-cooling check (2) holds at Biot ≤ 1e-5 and λ dt = 0.01 over 100 steps; AW's R9 band question was settled on #3115 (the two bullets below). No verified bug outranks AS: #2964 (the in-house mesher's hang on the whole Cooke) is AZ's scoreboard's and `own-meshers`' (both the user's). Deferred: 19 issues added (the AP and AR reviews' backlog, AI's review leftovers, five rejected CRs, #2964), 9 rows reworded for AI's merge (2026-12-06), 167 in all. Over caps: 2 lines, run /roadmap (the file size, the user's choice; `interface-layers`' Scope at 360, the user's row).
+- 2026-12-10 (plan [#3052], row AR done): ADR-0075 (linear MPCs by elimination; numbered ADR-0060 when the user accepted it on [#3122], renumbered on [#3123]) is accepted. The kill row continues, and R10's tet reference stays `*EQUATION`, because CalculiX's `*PRE-TENSION SECTION` misses on the tet bar while it is exact on a `C3D8` bar (cause not found).
+- 2026-12-12 (`/roadmap next`, headless on MacMini1): AT = Transient consumers next, beside AR (plan [#3052] on MacMini2, at Plan end with both milestones accepted, blocked on [#3126], its plan-end gate) and the user's lane PRs ([#3115], [#3144], [#3145], [#3146], [#3151], [#3152], [#3161], [#3186]: AW, AZ and R17's meshers by hand). Weighed: AT is the one unpinned row whose After cell is done (AS, 2026-12-12) and that no open PR works; its files (`rumi-structural`, `rumi-mesh/src/export.rs`, `rumi-mcp`, the guide) are shared with none of them (AR: an ADR, a note, its plan folder; the lanes: `rumi-mesh-*`, `rumi-brep`, `rumi-nurbs`, `rumi-validate`, two `rumi-fem` test files) nor with the MacBook's queue head `mirror-under-load` (a fixture, closed-form tests, an ADR). Runner-up: AU, once AR merges (its After); none pickable now (AW and AZ sit on [#3115], AV on AU, AX on AW and AU). From PR [#3143]'s For the roadmap: `times.json` stays the index AT's reader uses ([#3075]); a transient run carries only spec E5-06's five steady fields, so loads by face, tensors, joints and hexes on a transient run are a later plan if a v1.2 row asks; a fine-dt CalculiX reference needs `*STEP, INC=<n>` (CR [#3172]; every later transient deck inherits it); the bar's Tet4 lumped field undershoots by up to 0.028 K ([#3142], `11-quirks.md`). AT takes [#3160] (`rumi-mcp`'s repeated conversions: it edits that file). AR's count signal (22 work items against its kill row's 16) has no remainder to cut, both milestones being accepted and the plan at its end on [#3126], so no ask. No verified bug outranks AT: the issues new since 2026-12-10 are AS's review backlog (nits and hardening) and the lanes' CRs. Deferred: 5 issues added ([#3182], [#3193], [#3192], [#3165], [#3177]); [#3012] and [#3034] re-conditioned (AS merged without them: AU's); the lane PRs' CRs ([#3147], [#3150], [#3166], [#3171], [#3185]; [#3148] rejected) are those lanes' and not listed. The size line is the user's standing choice; over caps: 1 lines, run /roadmap (`interface-layers`' Scope, a pinned row).
+- 2026-12-12 (headless, plan [#3128]): row AS done; `rumi thermal_transient` (implicit Euler, lumped capacity) matches lumped cooling, the slab series, first order in dt, the `thermal_steady` limit and CalculiX 2.23 on the bar (PR [#3143]). Row AT can start.
+- 2026-12-10 (`/roadmap next`, headless on MacMini1): AS = Transient thermal next, beside AR (plan [#3052] on MacMini2, blocked on [#3126], its plan-end gate; its kill condition, the pretension prototype 20x off `*PRE-TENSION SECTION` (CR [#3105]), was decided inside the plan: [#3122] `go`, ADR-0075 accepted) and the user's lane PR [#3115] (AW and AZ by hand). Weighed: AS is the one unpinned row whose After cells are done (AQ 2026-12-10, AO, AP) and that no open PR works; no file shared with AR (an ADR, a note, its plan folder) or [#3115] (`rumi-fem`: it adds a test and a dev-dependency, AS a capacity matrix). Runner-up: none (AW and AZ pass their After cells but sit on [#3115]; AU waits on AR, AT on AS). From PR [#3062]'s For the roadmap: AS takes spec E5-06's backlog [#3069]–[#3073], [#3075]–[#3077], [#3118] (and [#2968], `tolerance.rs`), AT takes [#3074]; the lumped-cooling check (2) holds at Biot ≤ 1e-5 and λ dt = 0.01 over 100 steps; AW's R9 band question was settled on [#3115] (the two bullets below). No verified bug outranks AS: [#2964] (the in-house mesher's hang on the whole Cooke) is AZ's scoreboard's and `own-meshers`' (both the user's). Deferred: 19 issues added (the AP and AR reviews' backlog, AI's review leftovers, five rejected CRs, [#2964]), 9 rows reworded for AI's merge (2026-12-06), 167 in all. Over caps: 2 lines, run /roadmap (the file size, the user's choice; `interface-layers`' Scope at 360, the user's row).
 - 2026-12-10 (headless, plan [#3050]): row AQ done; spec E5-06 (`agent_docs/specs/E5-06-thermal-transient.md`) approved by the user on [#3055], R8's tests named in it; rows AS and AT can be planned from it.
 - 2026-12-10 (the user, to the director, PR [#3115]): R9's band is the larger of twice the hex run's change under one halving and the all-tet run's own change under its last halving, R17's rule of 2026-12-08. Row AW's back-cap mean u_z missed twice the hex change by 1.65x (off 1.17e-6, band 0.71e-6) while the hex converged about 5x faster than the Tet4-temperature reference (changes 3.6e-7 and 2.0e-6); with the reference's change as the floor it is 0.59x and all four scalars pass. The user chose "Your R17 rule (Recommended)" over twice the larger change, a third reference size, or the diagonal-split face mean.
 - 2026-12-09 (the user, to the director, PR [#3115]): R9's reference reads "the all-tet value: Tet10 for displacement, Tet4 for temperature", in place of "the all-Tet10 value", in R9, AX and the R9 kill row. ADR-0024 solves conduction on a Tet10 mesh as Tet4 on the corners (quadratic conduction would need Tri6 convection), so rumi cannot produce an all-Tet10 temperature; row AW found it. The user chose "Reword R9 (Recommended)" over adding quadratic conduction. R9's band is unchanged.
@@ -361,17 +364,12 @@ rewrites it on every pick. A CR on an open plan is that plan's (its orchestrator
 
 | Issue | Waits for | Since |
 | -- | -- | -- |
+| [#3226] | backlog of the user's lane-10 (PR [#3224], row restore-flatten, CR [#3223]): run the boundary check before refinement, keeping the final check; the next item editing E4-08's boundary check with behaviour, once [#3224] merges | 2026-12-14 |
 | [#3148] | a rejected CR of the user's engines lane ([#3134]'s CLI fail file against `guide_matches_tools`' count; the lane merged to main in [#3219], 2026-12-13), kept open so the question is not asked twice (workflow.md, Core, CRs, ADRs); closing it is the user's | 2026-12-13 |
 | [#3182] | hardening (plan [#3128]'s backlog, PR [#3143]): near `rumi-ccx`'s 1e7 transient step cap the `job.dat` time match can pick the previous table; its fix changes a Core tolerance reason and an assertion (ADR-0011), so the next item editing the transient ccx step with the label (row AU's `rumi-ccx` equations, or a later transient deck) | 2026-12-12 |
 | [#3193] | nit (Core, plan [#3128]'s backlog): spec E5-06's first-order row states a 1e-4 K print resolution that is `job.dat`'s, not the solver's; the next CR on spec E5-06 (row AT reads it first) | 2026-12-12 |
 | [#3192] | nit (plan [#3128]'s M1 backlog): `each_output_time_is_a_steady_form_result` in `rumi-thermal`'s transient tests rebuilds `nodal_t` per time; the next item editing that test (ADR-0011, with the label), with [#3165] | 2026-12-12 |
 | [#3165] | nit (plan [#3128]'s M1 backlog): `rumi-thermal`'s step-cap test needle is a substring of the step count; the next item editing that test (ADR-0011, with the label), with [#3192] | 2026-12-12 |
-| [#3177] | nit (plan [#3128]'s backlog): `rumi-ccx`'s `inp.rs` keeps three `finite` closures where one module-level function serves; the next item editing `inp.rs` with behaviour (row AU's equations or AV's `*PRE-TENSION SECTION`), with [#565] | 2026-12-12 |
-| [#3125] | nit (plan [#3052]'s review M2 round 4 backlog): ADR-0075 does not record its former number ADR-0060 (renumbered by [#3124] after [#3123]); plan [#3052]'s orchestrator's while open, then the next CR on ADR-0075 (row AU reads it first) | 2026-12-10 |
-| [#3034] | nit (Core, `agent_docs/oracles/calculix.md`): the C3D6 rule cites the 2.20 manual, not the pinned 2.23; AS (PR [#3143]) merged without amending the protocol, so the next CR on it (row AU's equations) | 2026-12-10 |
-| [#3027] | nit (plan [#2980]'s review M2 round 2 backlog, performance): `rumi-fem`'s `elastic.rs` keeps its element triplets once `k_ff` is built; the next item editing that assembly with behaviour (row AU's elimination) | 2026-12-10 |
-| [#3028] | nit (plan [#2980]'s review M2 round 2 backlog): `solve_unloaded` in `rumi-fem`'s elastic tests reuses aluminium's material; the next item editing those tests (additive, ADR-0011), row AU's | 2026-12-10 |
-| [#3012] | hardening (plan [#2980]'s review M1 backlog): `rumi-fem`'s `assemble.rs` conduction loop allocates twice per tet; AS (PR [#3143]) merged without it, so the next item editing that loop with a mesh that shows the cost (row AU's elimination) | 2026-12-10 |
 | [#3011] | hardening (plan [#2980]'s review M1 backlog): `rumi-mcp`'s `mesh` tool lists faces from `boundary` only, so quad tags are missing; unreachable until a hex mesh runs through `mesh` (row AX), whose planner takes it | 2026-12-10 |
 | [#3003] | a rejected CR of plan [#2980] (`write_vtk`'s wedge winding against `VTK_WEDGE`, ADR-0058), kept open so the question is not asked twice (workflow.md, Core, CRs, ADRs); closing it is the user's | 2026-12-10 |
 | [#3035] | a rejected CR of plan [#2980] (a worker's literal `/tmp` scratch path, refused by the headless hook: `$TMPDIR`, ADR-0027), kept open so the question is not asked twice (workflow.md, Core, CRs, ADRs); closing it is the user's | 2026-12-10 |
@@ -512,7 +510,6 @@ rewrites it on every pick. A CR on an open plan is that plan's (its orchestrator
 | [#630] | the next item editing `rumi-mcp/tests/stdio.rs` | 2026-10-13 |
 | [#623] | a row that runs many jobs per server | 2026-10-13 |
 | [#567] | the next item editing `rumi-ccx`; no row lists it | 2026-10-12 |
-| [#565] | the next item editing `rumi-ccx`; no row lists it | 2026-10-12 |
 | [#563] | the next item with a test that changes `steady_run_with`, `fixed_selection` or `constraints` | 2026-10-12 |
 | [#542] | the next item editing `rumi-ccx`; no row lists it | 2026-10-12 |
 | [#540] | a rejected CR, kept open so the question is not asked twice (workflow.md, Core, CRs, ADRs); closing it is the user's | 2026-10-12 |
@@ -774,6 +771,8 @@ Transient consumers (R8; E7-09), after AS. Files: `crates/rumi-structural/` (a t
 ### AU
 
 MPCs in the solvers (R9, R10; E6-07), after AR's ADR is decided by the user, AO and AP. Files: `crates/rumi-fem/` (elimination in both solves), `crates/rumi-structural/`, `crates/rumi-thermal/` (a tie of two tagged faces), `crates/rumi-ccx/` (equations).
+
+Cut from the Scope cell by `/roadmap next` on 2026-12-14 (the cap): The tie tests take the tie's own 1e-4 relative error (AR, PR [#3063]) as their bound; elimination as written (the user rejected mortar, Lagrange multipliers and pyramids, [#3122]). Its first CR renumbers one of the two files numbered ADR-0075 (`0075-linear-mpcs-by-elimination.md`, `0075-step6-circumcentre-on-a-side-is-in-the-face.md`), taking [#3125]; takes [#3177] (with [#565]), [#3027], [#3028], [#3012] and [#3034] where it edits their files.
 
 ### AV
 
@@ -1178,6 +1177,8 @@ The Order paragraph's clause as first written: "AP, AQ and AR share no file with
 [#3050]: https://github.com/ELEOptics/rumi/issues/3050
 [#3052]: https://github.com/ELEOptics/rumi/issues/3052
 [#3055]: https://github.com/ELEOptics/rumi/issues/3055
+[#3062]: https://github.com/ELEOptics/rumi/issues/3062
+[#3063]: https://github.com/ELEOptics/rumi/issues/3063
 [#3069]: https://github.com/ELEOptics/rumi/issues/3069
 [#3070]: https://github.com/ELEOptics/rumi/issues/3070
 [#3071]: https://github.com/ELEOptics/rumi/issues/3071
@@ -1187,23 +1188,42 @@ The Order paragraph's clause as first written: "AP, AQ and AR share no file with
 [#3075]: https://github.com/ELEOptics/rumi/issues/3075
 [#3076]: https://github.com/ELEOptics/rumi/issues/3076
 [#3077]: https://github.com/ELEOptics/rumi/issues/3077
+[#3105]: https://github.com/ELEOptics/rumi/issues/3105
 [#3115]: https://github.com/ELEOptics/rumi/issues/3115
 [#3118]: https://github.com/ELEOptics/rumi/issues/3118
+[#3122]: https://github.com/ELEOptics/rumi/issues/3122
 [#3123]: https://github.com/ELEOptics/rumi/issues/3123
-[#3124]: https://github.com/ELEOptics/rumi/issues/3124
 [#3125]: https://github.com/ELEOptics/rumi/issues/3125
+[#3126]: https://github.com/ELEOptics/rumi/issues/3126
 [#3128]: https://github.com/ELEOptics/rumi/issues/3128
 [#3134]: https://github.com/ELEOptics/rumi/issues/3134
+[#3142]: https://github.com/ELEOptics/rumi/issues/3142
 [#3143]: https://github.com/ELEOptics/rumi/issues/3143
+[#3144]: https://github.com/ELEOptics/rumi/issues/3144
+[#3145]: https://github.com/ELEOptics/rumi/issues/3145
+[#3146]: https://github.com/ELEOptics/rumi/issues/3146
+[#3147]: https://github.com/ELEOptics/rumi/issues/3147
 [#3148]: https://github.com/ELEOptics/rumi/issues/3148
+[#3150]: https://github.com/ELEOptics/rumi/issues/3150
+[#3151]: https://github.com/ELEOptics/rumi/issues/3151
+[#3152]: https://github.com/ELEOptics/rumi/issues/3152
 [#3160]: https://github.com/ELEOptics/rumi/issues/3160
+[#3161]: https://github.com/ELEOptics/rumi/issues/3161
 [#3165]: https://github.com/ELEOptics/rumi/issues/3165
+[#3166]: https://github.com/ELEOptics/rumi/issues/3166
+[#3171]: https://github.com/ELEOptics/rumi/issues/3171
+[#3172]: https://github.com/ELEOptics/rumi/issues/3172
 [#3177]: https://github.com/ELEOptics/rumi/issues/3177
 [#3182]: https://github.com/ELEOptics/rumi/issues/3182
+[#3185]: https://github.com/ELEOptics/rumi/issues/3185
+[#3186]: https://github.com/ELEOptics/rumi/issues/3186
 [#3192]: https://github.com/ELEOptics/rumi/issues/3192
 [#3193]: https://github.com/ELEOptics/rumi/issues/3193
 [#3194]: https://github.com/ELEOptics/rumi/issues/3194
 [#3219]: https://github.com/ELEOptics/rumi/issues/3219
+[#3223]: https://github.com/ELEOptics/rumi/issues/3223
+[#3224]: https://github.com/ELEOptics/rumi/issues/3224
+[#3226]: https://github.com/ELEOptics/rumi/issues/3226
 [#324]: https://github.com/ELEOptics/rumi/issues/324
 [#335]: https://github.com/ELEOptics/rumi/issues/335
 [#336]: https://github.com/ELEOptics/rumi/issues/336
