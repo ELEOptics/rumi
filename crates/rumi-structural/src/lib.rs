@@ -298,7 +298,8 @@ fn support_forces(
 /// `rumi_fem::solve_elastic_constrained`, so a slave node follows its master face and carries no reaction. `ties`
 /// is the run input `ties` (slave and master names, in order) only when not empty, so with none the run keeps its
 /// id. Refused as `Error::Failed` (`tie`), after the run starts and with no run left: a slave node component a
-/// roller or mount also holds (`slave node <i> of tie <slave>→<master> is also held by mount <name>`), a slave node
+/// roller or mount also holds (`slave node <i> of tie <slave>→<master> is also held by mount <name or index> or
+/// roller <index> (component <c>)`), a slave node
 /// two ties share (naming both ties), a row clash the solve finds (naming the ties of both rows), and what
 /// `tie_rows` refuses (a slave off every master triangle, a tag the mesh lacks, a node on both tags).
 /// `Error::NotImplemented`: a tie with `options.general`, and a master tag with quads (row AX).
