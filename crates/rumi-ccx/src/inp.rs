@@ -1,6 +1,7 @@
 //! Writes the model blocks of CalculiX's `job.inp` that both analyses share (`agent_docs/oracles/calculix.md`,
 //! Constraints): nodes, elements, one element set and solid section per region, materials, the initial
-//! temperature, the `NALL` set, and the fixed temperatures and displacement constraints rumi applied.
+//! temperature, the `NALL` set, and the fixed temperatures and displacement constraints rumi applied, then
+//! the `*EQUATION` rows and the `*SURFACE` pairs and `*TIE, ADJUST=NO` of the ties (plan #3227, ADR-0079).
 //! SI units: coordinates in m (rumi's mm / 1000), ids from 1. Cards and node order are the CalculiX 2.23
 //! manual's: a `C3D10` lists its four corners, then the mid-edge nodes of edges 1-2, 2-3, 3-1, 1-4, 2-4, 3-4,
 //! which is the order of `VolumeMesh::tet_mids` (VTK_QUADRATIC_TETRA, ADR-0024). Hexes and wedges are `C3D8`
@@ -303,7 +304,9 @@ fn dof(axis: Axis) -> u8 {
 /// region with both an isotropic and a general material (or conductivity and tensor), a general material
 /// or tensor that fails its `check`, one the deck cannot hold (an expansion table, an expansion or a
 /// conductivity with off-diagonal terms in its frame), and a region whose general material and
-/// conductivity tensor are in different frames.
+/// conductivity tensor are in different frames. Also `Error::Model`: an equation row with `b` != 0 or a
+/// gap (not implemented until row AV), a tie tag with quad faces (refused until row AX), a tie tag that is
+/// not a boundary tag, and a tie face that belongs to no tet.
 pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
     let n = mesh.nodes.len();
     let tet10 = !mesh.tet_mids.is_empty();
