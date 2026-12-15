@@ -32,7 +32,9 @@ mod wedge6;
 
 // Interface layers (row `interface-layers`, ADR-0067).
 mod interface;
-pub use assemble::{solve_conduction_general_joined, solve_conduction_joined};
+pub use assemble::{
+    solve_conduction_constrained, solve_conduction_general_joined, solve_conduction_joined,
+};
 pub use elastic::{
     Constrained, reactions_bonded, reactions_constrained, solve_elastic_bonded,
     solve_elastic_constrained,

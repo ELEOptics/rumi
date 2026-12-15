@@ -7,7 +7,7 @@ use rumi_core::{
     Conductivity, Error, HeatFlow, HeatFlux, HeatGeneration, HeatTransferCoeff, Length, Point3,
     Temperature,
 };
-pub use rumi_fem::{ConductivityTensor, MaterialFrame};
+pub use rumi_fem::{ConductivityTensor, MaterialFrame, Tie};
 use rumi_jobs::Run;
 pub use rumi_jobs::RunId;
 use rumi_mesh::VolumeMesh;
@@ -393,6 +393,7 @@ pub fn run_steady_meshed_joined(
         export,
         tensors,
         joints,
+        &[],
         runs_root,
     )
 }
@@ -408,7 +409,45 @@ pub fn run_steady_on_mesh_joined(
     joints: &[Joint],
     runs_root: &Path,
 ) -> Result<RunId, Error> {
-    steady_run_general(mesh, mesh_run, loads, export, tensors, joints, runs_root)
+    steady_run_general(
+        mesh,
+        mesh_run,
+        loads,
+        export,
+        tensors,
+        joints,
+        &[],
+        runs_root,
+    )
+}
+
+/// [`run_steady_on_mesh_joined`] plus ties (plan 3227, ADR-0079): each [`Tie`] becomes
+/// `rumi_fem::tie_rows` (one component, `Tri3`: conduction solves on the corner nodes, a Tet10 mesh's
+/// included), so each node of a tie's slave tag takes the temperature interpolated on the master tag's
+/// triangles and carries no reaction of its own: its heat residual moves to the masters that hold a
+/// reaction (`rumi_fem::solve_conduction_constrained`). The ties are looked up on the mesh as split by
+/// `joints`. `ties` is the run input `ties` (slave and master names, in order) only when not empty, so
+/// with none this is [`run_steady_on_mesh_joined`]'s run, id and files.
+///
+/// Refused as `Error::Failed` (`tie`) before the run starts, with no run left: a slave node a fixed face or
+/// plane also holds (`slave node <i> of tie <slave>→<master> is also held by fixed face <tag>`), a node
+/// the slave of two ties (naming both), and what `rumi_fem::tie_rows` refuses (a slave off every master
+/// triangle, a tag the mesh lacks, a node on both tags); a row clash the solve finds names the ties of both
+/// rows. `Error::NotImplemented`: ties with `tensors`, and a master tag with quads (row AX).
+#[allow(clippy::too_many_arguments)] // the issue's signature: the joined run's arguments plus `ties`
+pub fn run_steady_on_mesh_tied(
+    mesh: &VolumeMesh,
+    mesh_run: &RunId,
+    loads: &SteadyLoads,
+    export: ExportDetail,
+    tensors: &BTreeMap<String, ConductivityTensor>,
+    joints: &[Joint],
+    ties: &[Tie],
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    steady_run_general(
+        mesh, mesh_run, loads, export, tensors, joints, ties, runs_root,
+    )
 }
 
 /// Every region's conductivity as a tensor, and the run input `tensors` makes: the isotropic regions of
@@ -683,12 +722,14 @@ fn steady_run_exporting(
         export,
         &BTreeMap::new(),
         &[],
+        &[],
         runs_root,
     )
 }
 
 /// Everything after meshing: select, solve, write the run. `tensors` empty is the isotropic run, to the
 /// bit; otherwise every region is solved as a tensor (ADR-0065).
+#[allow(clippy::too_many_arguments)]
 fn steady_run_general(
     mesh: &VolumeMesh,
     mesh_run: &RunId,
@@ -696,9 +737,15 @@ fn steady_run_general(
     export: ExportDetail,
     tensors: &BTreeMap<String, ConductivityTensor>,
     joints: &[Joint],
+    ties: &[Tie],
     runs_root: &Path,
 ) -> Result<RunId, Error> {
     let failed = |what, detail: String| Error::Failed { what, detail };
+    if !ties.is_empty() && !tensors.is_empty() {
+        return Err(Error::NotImplemented {
+            what: "a tie with a conductivity tensor (plan 3227: the tensor hub carries no rows)",
+        });
+    }
     // Joints (ADR-0067): the mesh split along each in request order, and everything below on the split
     // mesh. With none, the mesh as given: the run as before, to the bit.
     let split_mesh;
@@ -754,6 +801,8 @@ fn steady_run_general(
     };
     let tag_nodes = tag_nodes(mesh);
     let (fixed_t, fixed_tags) = fixed_selection(mesh, fixed, fixed_faces)?;
+
+    let tie_rows = tie_constraints(mesh, ties, &fixed_t, &fixed_tags, &tag_nodes)?;
 
     let faces = convective_faces(mesh, convection, &fixed_t)?;
 
@@ -906,6 +955,15 @@ fn steady_run_general(
     if !joints.is_empty() {
         inputs.push(("joints", &joints_bytes));
     }
+    // The ties, only when given (in order), so a run without them keeps its id.
+    let ties_list: Vec<Value> = ties
+        .iter()
+        .map(|t| json!({"slave": t.slave, "master": t.master}))
+        .collect();
+    let ties_bytes = serde_json::to_vec(&ties_list).map_err(|e| failed("json", e.to_string()))?;
+    if !ties.is_empty() {
+        inputs.push(("ties", &ties_bytes));
+    }
     // Only when asked for more than ADR-0018's faces, so such a run keeps the id it had before ADR-0062.
     match export {
         ExportDetail::Faces => {}
@@ -933,9 +991,10 @@ fn steady_run_general(
             .zip(&interfaces)
             .map(|(j, pairs)| rumi_fem::Joint { pairs, h: j.h })
             .collect();
-        // With no joints the joined solves are `solve_conduction_loaded` and `solve_conduction_general`.
+        // With no joints and no ties the joined solves are `solve_conduction_loaded` and
+        // `solve_conduction_general`.
         let sol = if tensor_tet.is_empty() {
-            rumi_fem::solve_conduction_joined(
+            rumi_fem::solve_conduction_constrained(
                 mesh,
                 &k_tet,
                 &source_at,
@@ -943,7 +1002,9 @@ fn steady_run_general(
                 &faces,
                 &flux_faces,
                 &fem_joints,
+                &tie_rows.rows,
             )
+            .map_err(|e| tie_rows.refusal(e))?
         } else {
             rumi_fem::solve_conduction_general_joined(
                 mesh,
@@ -954,8 +1015,8 @@ fn steady_run_general(
                 &flux_faces,
                 &fem_joints,
             )
-        }
-        .map_err(|e| failed("conduction solve", e.to_string()))?;
+            .map_err(|e| failed("conduction solve", e.to_string()))?
+        };
 
         // A convective tag's flow is its own convective flow (`Conduction::convective`, in `convection`'s
         // order). A fixed node's fixed flow is its reaction less the convective flows there, split equally
@@ -1037,6 +1098,103 @@ fn steady_run_general(
         return Err(e);
     }
     Ok(run.finish()?.id)
+}
+
+/// The rows of a run's ties, and which tie each came from, to name ties in a refusal.
+struct TieRows<'a> {
+    rows: Vec<rumi_fem::Constraint>,
+    /// The tie of each row, as an index of `ties`.
+    tie_of: Vec<usize>,
+    ties: &'a [Tie],
+}
+
+impl TieRows<'_> {
+    fn arrow(&self, tie: usize) -> String {
+        format!("{}→{}", self.ties[tie].slave, self.ties[tie].master)
+    }
+
+    /// `e` from the solve: a row clash is `Error::Failed` (`tie`) naming the ties of its rows, any other
+    /// error `conduction solve`.
+    fn refusal(&self, e: rumi_fem::Error) -> Error {
+        match e {
+            rumi_fem::Error::Constraint {
+                first,
+                second,
+                detail,
+            } if first < self.tie_of.len() => {
+                let names: Vec<String> = [Some(first), second]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|r| self.tie_of.get(r))
+                    .map(|&t| format!("tie {}", self.arrow(t)))
+                    .collect();
+                Error::Failed {
+                    what: "tie",
+                    detail: format!("{}: {detail}", names.join(" and ")),
+                }
+            }
+            e => Error::Failed {
+                what: "conduction solve",
+                detail: e.to_string(),
+            },
+        }
+    }
+}
+
+/// The rows of `ties` on `mesh` (one component, `Tri3`), refused before the solve when a slave node is
+/// also held by a fixed face in `fixed_tags` or is the slave of two ties.
+fn tie_constraints<'a>(
+    mesh: &VolumeMesh,
+    ties: &'a [Tie],
+    fixed_t: &BTreeMap<usize, Temperature>,
+    fixed_tags: &[&str],
+    tag_nodes: &BTreeMap<&str, BTreeSet<usize>>,
+) -> Result<TieRows<'a>, Error> {
+    let failed = |detail: String| Error::Failed {
+        what: "tie",
+        detail,
+    };
+    let mut out = TieRows {
+        rows: Vec::new(),
+        tie_of: Vec::new(),
+        ties,
+    };
+    let mut slave_of: BTreeMap<usize, usize> = BTreeMap::new();
+    for (t, tie) in ties.iter().enumerate() {
+        let rows =
+            rumi_fem::tie_rows(mesh, tie, rumi_fem::Interp::Tri3, 1).map_err(|e| match e {
+                rumi_fem::Error::NotImplemented { what } => Error::NotImplemented { what },
+                // `tie_rows` puts the tie's name in `detail`; its `first` is no row the user gave.
+                rumi_fem::Error::Constraint { detail, .. } => failed(detail),
+                e => failed(e.to_string()),
+            })?;
+        for row in rows {
+            let node = row.slave.0;
+            if let Some(&other) = slave_of.get(&node)
+                && other != t
+            {
+                return Err(failed(format!(
+                    "slave node {node} is the slave of tie {} and of tie {}",
+                    out.arrow(other),
+                    out.arrow(t)
+                )));
+            }
+            slave_of.insert(node, t);
+            if fixed_t.contains_key(&node) {
+                let holder = fixed_tags
+                    .iter()
+                    .find(|tag| tag_nodes[*tag].contains(&node))
+                    .map_or_else(|| format!("node {node}"), |tag| format!("face {tag}"));
+                return Err(failed(format!(
+                    "slave node {node} of tie {} is also held by fixed {holder}",
+                    out.arrow(t)
+                )));
+            }
+            out.rows.push(row);
+            out.tie_of.push(t);
+        }
+    }
+    Ok(out)
 }
 
 /// Writes one temperature field in the steady form into `dir`: `nodal.json`, `fields.json` (each boundary
@@ -1774,6 +1932,114 @@ mod tests {
             Err(Error::Failed { what: got, detail }) if got == what => detail,
             other => panic!("want Error::Failed {{ what: {what:?} }}, got {other:?}"),
         }
+    }
+
+    /// The cube with a master tag `m` of one big triangle in the z = 0 plane, on three nodes of its own
+    /// that no tet uses, and the tie of `t:z0a` (nodes 0, 1, 3) to it.
+    fn tied_cube() -> (VolumeMesh, [Tie; 1]) {
+        let mut mesh = cube();
+        mesh.nodes
+            .extend([p(-1.0, -1.0, 0.0), p(3.0, -1.0, 0.0), p(-1.0, 3.0, 0.0)]);
+        mesh.boundary.insert("m".to_string(), vec![[8, 9, 10]]);
+        let tie = Tie {
+            slave: "t:z0a".to_string(),
+            master: "m".to_string(),
+        };
+        (mesh, [tie])
+    }
+
+    #[test]
+    fn no_ties_is_the_joined_run_with_no_ties_input() {
+        // oracle: property ADR-0010: a run id is the hash of its inputs, and `ties` is an input only when
+        // not empty, so a tied run with none is the joined run.
+        let root = fresh_dir("rumi-thermal-tied-empty");
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        let fixed = [(z_plane(1.0), Temperature::new(400.0))];
+        let k = k_t(1.0);
+        let l = loads(&fixed, &k);
+        let no = BTreeMap::new();
+        let faces = ExportDetail::Faces;
+        let joined =
+            run_steady_on_mesh_joined(&cube(), &mesh_run.id, &l, faces, &no, &[], &root).unwrap();
+        let tied = run_steady_on_mesh_tied(&cube(), &mesh_run.id, &l, faces, &no, &[], &[], &root)
+            .unwrap();
+        assert_eq!(tied, joined);
+        assert!(
+            !Run::open(&root, &tied)
+                .unwrap()
+                .manifest
+                .inputs
+                .contains_key("ties")
+        );
+    }
+
+    #[test]
+    fn a_tie_is_a_run_input_and_ties_refuse_tensors() {
+        // oracle: property ADR-0010: a tie changes the run id; ADR-0079 plan 3227: ties with conductivity
+        // tensors are not implemented, not silently dropped.
+        let root = fresh_dir("rumi-thermal-tied-input");
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        let fixed = [(z_plane(1.0), Temperature::new(400.0))];
+        let k = k_t(1.0);
+        // The master's own nodes are held, so no node is left free.
+        let master = [("m".to_string(), Temperature::new(300.0))];
+        let l = SteadyLoads {
+            fixed_faces: &master,
+            ..loads(&fixed, &k)
+        };
+        let (mesh, ties) = tied_cube();
+        let faces = ExportDetail::Faces;
+        let no = BTreeMap::new();
+        let plain =
+            run_steady_on_mesh_joined(&mesh, &mesh_run.id, &l, faces, &no, &[], &root).unwrap();
+        let tied = run_steady_on_mesh_tied(&mesh, &mesh_run.id, &l, faces, &no, &[], &ties, &root)
+            .unwrap();
+        assert_ne!(tied, plain);
+        let m = Run::open(&root, &tied).unwrap().manifest;
+        assert!(m.inputs.contains_key("ties"));
+        let tensors = BTreeMap::from([(
+            "t".to_string(),
+            ConductivityTensor::isotropic(Conductivity::new(1.0)),
+        )]);
+        let none = BTreeMap::new();
+        let l = SteadyLoads {
+            fixed_faces: &master,
+            ..loads(&fixed, &none)
+        };
+        let r =
+            run_steady_on_mesh_tied(&mesh, &mesh_run.id, &l, faces, &tensors, &[], &ties, &root);
+        assert!(matches!(r, Err(Error::NotImplemented { .. })), "{r:?}");
+    }
+
+    #[test]
+    fn a_fixed_slave_names_the_tie_and_the_face() {
+        // oracle: property ADR-0079, Decision: a node two constraints would fix is refused naming both.
+        let root = fresh_dir("rumi-thermal-tied-fixed");
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        let k = k_t(1.0);
+        let named = [("t:z0a".to_string(), Temperature::new(350.0))];
+        let l = SteadyLoads {
+            fixed_faces: &named,
+            ..loads(&[], &k)
+        };
+        let (mesh, ties) = tied_cube();
+        let r = run_steady_on_mesh_tied(
+            &mesh,
+            &mesh_run.id,
+            &l,
+            ExportDetail::Faces,
+            &BTreeMap::new(),
+            &[],
+            &ties,
+            &root,
+        );
+        let detail = refused("tie", r);
+        assert!(
+            detail.contains("of tie t:z0a→m")
+                && detail.contains("is also held by fixed face t:z0a"),
+            "{detail}"
+        );
+        assert!(!root.join("rumi-thermal").exists(), "no run left");
     }
 
     #[test]
