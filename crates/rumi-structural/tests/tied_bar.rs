@@ -5,7 +5,9 @@
 //! `fixtures/tie/` as Tet10 and joined by `rumi_mesh::merge`, so their z = 50 faces do not match. B's face
 //! (the finer) is the slave, A's the master.
 //!
-//! oracle: closed-form uniform strain; spec ADR-0079
+//! O2's chained case (`tied_thermal_feeds_tied_static`, plan #3227 M2) is ignored until #3244.
+//!
+//! oracle: closed-form uniform strain, free thermal expansion; spec ADR-0079
 
 mod common;
 
@@ -377,4 +379,104 @@ fn a_slave_off_every_master_triangle_names_node_and_tie() {
         "{detail}"
     );
     println!("{detail}");
+}
+
+/// The thermal run of O2: 300 K on z = 0 and 400 K on z = 100. Plan #3227, M2: written against the untied
+/// `run_steady_on_mesh` and ignored with its test, because `run_steady_on_mesh_tied` does not exist until
+/// #3239; #3244 passes the tie.
+fn gradient_thermal_run(bar: &Bar, runs_root: &Path) -> rumi_jobs::RunId {
+    let plane = |at: f64| FacePlane {
+        axis: Axis::Z,
+        at: Length::new(at),
+    };
+    let k = BTreeMap::from([
+        ("A".to_string(), Conductivity::new(50.0)),
+        ("B".to_string(), Conductivity::new(50.0)),
+    ]);
+    rumi_thermal::run_steady_on_mesh(
+        &bar.mesh,
+        &bar.mesh_run,
+        &[
+            (plane(0.0), Temperature::new(T_REF)),
+            (plane(LENGTH_MM), Temperature::new(T_REF + LENGTH_MM)),
+        ],
+        &[],
+        &k,
+        HeatGeneration::default(),
+        runs_root,
+    )
+    .expect("thermal run")
+}
+
+#[test]
+#[ignore = "#3237: run_steady_on_mesh_tied does not exist until #3239; unskipped by #3244"]
+fn tied_thermal_feeds_tied_static() {
+    // oracle: closed-form free thermal expansion, eps = alpha (T - t_ref) with T = t_ref + z K: the compatible
+    // field u = alpha (z x, z y, (z^2 - x^2 - y^2) / 2), whose strain is alpha z I and whose stress is zero.
+    // Held at three points with its own values (3-2-1), the bar is free to expand; the bound is
+    // TIE_COLLOCATION_REL.
+    let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("tied_bar_o2_chain");
+    let _ = std::fs::remove_dir_all(&runs_root);
+    let bar = tied_bar(&runs_root);
+    let thermal = gradient_thermal_run(&bar, &runs_root);
+    let materials = steel();
+    let alpha = materials["A"].alpha.value();
+    let point = |x: f64, y: f64, u: [Option<f64>; 3]| Mount::Point {
+        at: Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(0.0),
+        },
+        u: u.map(|c| c.map(Length::new)),
+    };
+    let held = alpha * 50.0;
+    let mounts = vec![
+        point(0.0, 0.0, [Some(0.0), Some(0.0), Some(0.0)]),
+        point(10.0, 0.0, [None, Some(0.0), Some(-held)]),
+        point(0.0, 10.0, [None, None, Some(-held)]),
+    ];
+    let tie = tie_of(&bar);
+    let run = run_static(
+        &thermal,
+        &static_input(&materials, &mounts),
+        &StaticOptions {
+            mesh: Some(&bar.mesh),
+            ties: std::slice::from_ref(&tie),
+            ..Default::default()
+        },
+        &runs_root,
+    )
+    .expect("tied static run");
+
+    let manifest = read_json(&runs_root.join(run.as_str()).join("manifest.json"));
+    assert_eq!(upstream_of(&manifest), thermal.as_str());
+    let nodal = read_json(&runs_root.join(run.as_str()).join("nodal.json"));
+    let nodes = nodal.as_array().expect("nodal.json is an array");
+    assert!(!nodes.is_empty());
+    let (mut diff2, mut norm2) = (0.0_f64, 0.0_f64);
+    for n in nodes {
+        let xyz = |k: usize| n["xyz_mm"][k].as_f64().expect("xyz_mm");
+        let (x, y, z) = (xyz(0), xyz(1), xyz(2));
+        let want = [
+            alpha * z * x,
+            alpha * z * y,
+            alpha * (z * z - x * x - y * y) / 2.0,
+        ];
+        for (k, w) in want.iter().enumerate() {
+            let u = n["u_mm"][k].as_f64().expect("u_mm");
+            diff2 += (u - w).powi(2);
+            norm2 += w * w;
+        }
+    }
+    let miss = (diff2 / norm2).sqrt();
+    println!(
+        "tie {}: free thermal expansion, relative L2 miss {miss:.3e}, bound {:.3e}",
+        arrow(&tie),
+        TIE_COLLOCATION_REL.ratio().value()
+    );
+    assert!(
+        miss <= TIE_COLLOCATION_REL.ratio().value(),
+        "miss {miss:e} against {:e}",
+        TIE_COLLOCATION_REL.ratio().value()
+    );
 }
