@@ -265,6 +265,19 @@ pub fn run_thermal(
     run_thermal_general(mesh, case, &BTreeMap::new(), runs_root)
 }
 
+/// [`run_thermal`] plus constraint rows as `*EQUATION` cards and ties as `*SURFACE` and `*TIE, ADJUST=NO`
+/// (plan #3227; `inp::Model::equations` and `ties` say what each refuses, as `Error::Model`). With no
+/// equation and no tie this is [`run_thermal`], deck and run.
+pub fn run_thermal_tied(
+    mesh: &VolumeMesh,
+    case: &ThermalCase,
+    equations: &[rumi_fem::Constraint],
+    ties: &[rumi_fem::Tie],
+    runs_root: &Path,
+) -> Result<ThermalResult, Error> {
+    thermal_job(mesh, case, &BTreeMap::new(), equations, ties, runs_root)
+}
+
 /// [`run_thermal`] with conductivity tensors by region name (ADR-0065), as
 /// `rumi_thermal::run_steady_on_mesh_general` takes them: each is written as `*CONDUCTIVITY, TYPE=ORTHO`
 /// in its frame's `*ORIENTATION`. A region is in `case.k` or in `tensors`, not both; a tensor with
@@ -274,6 +287,17 @@ pub fn run_thermal_general(
     mesh: &VolumeMesh,
     case: &ThermalCase,
     tensors: &BTreeMap<String, ConductivityTensor>,
+    runs_root: &Path,
+) -> Result<ThermalResult, Error> {
+    thermal_job(mesh, case, tensors, &[], &[], runs_root)
+}
+
+fn thermal_job(
+    mesh: &VolumeMesh,
+    case: &ThermalCase,
+    tensors: &BTreeMap<String, ConductivityTensor>,
+    equations: &[rumi_fem::Constraint],
+    ties: &[rumi_fem::Tie],
     runs_root: &Path,
 ) -> Result<ThermalResult, Error> {
     if !mesh.tet_mids.is_empty() {
@@ -288,6 +312,8 @@ pub fn run_thermal_general(
         k: case.k.clone(),
         fixed,
         tensors: tensors.clone(),
+        equations: equations.to_vec(),
+        ties: ties.to_vec(),
         ..inp::Model::default()
     };
     let step = inp::Step::Thermal {
@@ -383,6 +409,28 @@ pub fn run_static(
     run_static_general(mesh, case, &BTreeMap::new(), temperature, runs_root)
 }
 
+/// [`run_static`] plus constraint rows as `*EQUATION` cards and ties as `*SURFACE` and `*TIE, ADJUST=NO`
+/// (plan #3227; `inp::Model::equations` and `ties` say what each refuses, as `Error::Model`). With no
+/// equation and no tie this is [`run_static`], deck and run.
+pub fn run_static_tied(
+    mesh: &VolumeMesh,
+    case: &StaticCase,
+    temperature: &[Temperature],
+    equations: &[rumi_fem::Constraint],
+    ties: &[rumi_fem::Tie],
+    runs_root: &Path,
+) -> Result<StaticResult, Error> {
+    static_job(
+        mesh,
+        case,
+        &BTreeMap::new(),
+        temperature,
+        equations,
+        ties,
+        runs_root,
+    )
+}
+
 /// [`run_static`] with general materials by region name (ADR-0065), as
 /// `rumi_structural::run_static` takes them in `StaticOptions::general`: each is written as `*ELASTIC, TYPE=ORTHO`
 /// (`TYPE=ANISO` when its stiffness is not orthotropic in its frame) and `*EXPANSION, TYPE=ORTHO` in its
@@ -396,6 +444,18 @@ pub fn run_static_general(
     temperature: &[Temperature],
     runs_root: &Path,
 ) -> Result<StaticResult, Error> {
+    static_job(mesh, case, general, temperature, &[], &[], runs_root)
+}
+
+fn static_job(
+    mesh: &VolumeMesh,
+    case: &StaticCase,
+    general: &BTreeMap<String, GeneralMaterial>,
+    temperature: &[Temperature],
+    equations: &[rumi_fem::Constraint],
+    ties: &[rumi_fem::Tie],
+    runs_root: &Path,
+) -> Result<StaticResult, Error> {
     let constraints =
         rumi_structural::constraints(mesh, &case.rollers, &case.mounts).map_err(|e| {
             Error::Model {
@@ -407,6 +467,8 @@ pub fn run_static_general(
         materials: case.materials.clone(),
         constraints,
         general: general.clone(),
+        equations: equations.to_vec(),
+        ties: ties.to_vec(),
         ..inp::Model::default()
     };
     let step = inp::Step::Static {
@@ -608,5 +670,53 @@ mod tests {
             0,
             "a run was created"
         );
+    }
+
+    /// With no equation and no tie the tied entries write the deck the plain ones do: the run id is the
+    /// hash of `job.inp`, so equal ids and equal texts.
+    #[test]
+    fn tied_entries_without_rows_write_the_plain_deck() {
+        use rumi_core::{BodyForce, Cte, Ratio, Stress};
+        let mesh = prism();
+        let root = fresh_dir("rumi-ccx-tied-plain");
+        let deck =
+            |id: &RunId| std::fs::read_to_string(root.join(id.as_str()).join("job.inp")).unwrap();
+
+        let plane = |at| FacePlane {
+            axis: Axis::Z,
+            at: Length::new(at),
+        };
+        let thermal = ThermalCase {
+            fixed: vec![
+                (plane(0.0), Temperature::new(300.0)),
+                (plane(100.0), Temperature::new(400.0)),
+            ],
+            convection: Vec::new(),
+            k: BTreeMap::from([("bar".to_string(), K::new(100.0))]),
+        };
+        let plain = run_thermal(&mesh, &thermal, &root).expect("run_thermal");
+        let tied = run_thermal_tied(&mesh, &thermal, &[], &[], &root).expect("run_thermal_tied");
+        assert_eq!(plain.run, tied.run);
+        assert_eq!(deck(&plain.run), deck(&tied.run));
+
+        let case = StaticCase {
+            t_ref: Temperature::new(293.15),
+            materials: BTreeMap::from([(
+                "bar".to_string(),
+                ElasticMaterial {
+                    e: Stress::new(70e9),
+                    nu: Ratio::new(0.3),
+                    alpha: Cte::new(2e-6),
+                },
+            )]),
+            body_force: [BodyForce::new(0.0); 3],
+            rollers: vec![(plane(0.0), Axis::Z)],
+            mounts: Vec::new(),
+        };
+        let t = vec![Temperature::new(293.15); mesh.nodes.len()];
+        let plain = run_static(&mesh, &case, &t, &root).expect("run_static");
+        let tied = run_static_tied(&mesh, &case, &t, &[], &[], &root).expect("run_static_tied");
+        assert_eq!(plain.run, tied.run);
+        assert_eq!(deck(&plain.run), deck(&tied.run));
     }
 }
