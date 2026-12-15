@@ -4,7 +4,7 @@ Last verified: 2026-12-09. Machine MacMini2, `BASE` `1860c35` (main after plan [
 prints `This is Version 2.23`). Source: the issue comments of plan [#3052]'s items, cited per table as `#<item>`; each
 number below is copied from that comment's table. Re-run any table with `agent_docs/plans/3052-mpc-spike/run.sh <name>`
 (`cards`, `tie`, `mpc`, `pretension`, `hextet`), which exports `BASE` into `$TMPDIR` and applies `mpc.patch` to the
-scratch copy. No file under `crates/` changed. ADR-0079 (ADR-0075 until #3228, ADR-0060 until #3123) draws the Verdict from these records.
+scratch copy. No file under `crates/` changed. ADR-0079 (ADR-0075 until [#3228], ADR-0060 until [#3123]) draws the Verdict from these records.
 
 ## The question
 
@@ -156,7 +156,7 @@ end is a stress singularity (the clamped face with a Poisson contraction), so a 
 at order below 1 (0.731) however the interior is meshed. A cause that needs a probe change returns a CR; none was
 raised.
 
-## Plan #3227 M2: the production numbers ([#3244])
+## Plan [#3227] M2: the production numbers ([#3244])
 
 The same bar through the production entries (`run_steady_on_mesh_tied`, `run_static_tied`, `run_thermal_tied`),
 each test unignored and green. Test wall time is the whole file, debug profile, meshing included.
@@ -164,16 +164,16 @@ each test unignored and green. Test wall time is the whole file, debug profile, 
 | Test | Measure | Value | Bound | Wall |
 | -- | -- | -- | -- | -- |
 | `rumi-thermal` `tied_bar_carries_a_linear_temperature` (Tet4) | relative L2 miss of T; reactions sum | 3.720e-5; 1.4e-13 W of 5 W | `TIE_COLLOCATION_REL` 2e-4; `MPC_ROUND_OFF_REL` | 0.23 s (3 tests) |
-| `rumi-thermal` `tied_tet10_bar` | relative L2 miss of T | 2.690e-5 | 2e-4 | |
-| `rumi-thermal` `a_fixed_slave_names_both` | refusal | `slave node 110 of tie B:gmsh:5→A:gmsh:6 is also held by fixed face B:gmsh:5` | | |
+| `rumi-thermal` `tied_tet10_bar` | relative L2 miss of T | 2.690e-5 | 2e-4 |  |
+| `rumi-thermal` `a_fixed_slave_names_both` | refusal | `slave node 110 of tie B:gmsh:5→A:gmsh:6 is also held by fixed face B:gmsh:5` |  |  |
 | `rumi-structural` `tied_bar_carries_a_uniform_strain` | relative L2 miss of u | 1.415e-4 | 2e-4 | 0.39 s (5 tests) |
-| `rumi-structural` `tied_thermal_feeds_tied_static` | relative L2 miss of free thermal expansion | 7.655e-5 | 2e-4 | |
-| `rumi-ccx` `equation_rows_match_thermal` (`*EQUATION` from `tie_rows`) | max abs dT, rumi vs CalculiX (505 Tet4 nodes) | 4.998e-5 K | `XCHECK_T` 1e-3 K | 1.25 s (3 tests) |
-| `rumi-ccx` `equation_rows_match_structural` (`*EQUATION` from `tie_rows`) | relative L2 du: O1 uniform strain; load (c) | 4.004e-8; 5.737e-8 | `XCHECK_U_REL` 1e-5 | |
-| `rumi-ccx` `tie_card_within_the_halving` | free-end mean u_x gap, CalculiX `*TIE` vs rumi at s = 2.5 | 1.803e-11 mm | the halving 1.260e-5 mm | |
+| `rumi-structural` `tied_thermal_feeds_tied_static` | relative L2 miss of free thermal expansion | 7.655e-5 | 2e-4 |  |
+| `rumi-ccx` `equation_rows_match_thermal` (`*EQUATION` from `tie_rows`) | max abs dT, rumi vs CalculiX (505 Tet4 nodes) | 4.998e-5 K | `XCHECK_T` 1e-3 K | 3.54 s (3 tests) |
+| `rumi-ccx` `equation_rows_match_structural` (`*EQUATION` from `tie_rows`) | relative L2 du: O1 uniform strain; load (c) | 4.004e-8; 5.737e-8 | `XCHECK_U_REL` 1e-5 |  |
+| `rumi-ccx` `tie_card_within_the_halving` | free-end mean u_x gap, CalculiX `*TIE` vs rumi at s = 2.5 | 9.040e-9 mm | the halving 1.283e-5 mm |  |
 
 The tie's `*SURFACE` cards use `S<face>` labels on tets (`F1`..`F4` is `*FILM`'s numbering); CalculiX accepted them and
-the `*TIE` result matches rumi's to 1.8e-11 mm, as row AR's `*TIE` did (1.1e-10 mm).
+the `*TIE` result matches rumi's to 9.0e-9 mm with block B at 0.6 s (1.8e-11 mm before), as row AR's `*TIE` did (1.1e-10 mm).
 
 ## Idealizations the spike chose, and what it left unrun
 
@@ -201,4 +201,7 @@ the `*TIE` result matches rumi's to 1.8e-11 mm, as row AR's `*TIE` did (1.1e-10 
 [#3091]: https://github.com/ELEOptics/rumi/issues/3091
 [#3099]: https://github.com/ELEOptics/rumi/issues/3099
 [#3106]: https://github.com/ELEOptics/rumi/issues/3106
+[#3123]: https://github.com/ELEOptics/rumi/issues/3123
+[#3227]: https://github.com/ELEOptics/rumi/issues/3227
+[#3228]: https://github.com/ELEOptics/rumi/issues/3228
 [#3244]: https://github.com/ELEOptics/rumi/issues/3244
