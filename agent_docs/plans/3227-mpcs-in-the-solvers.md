@@ -111,6 +111,7 @@ refusal texts. Proves: O1, O4 (structural), O5 (elastic)
 | [#3247] | Roadmap Facts: the MPC ADR is ADR-0079 (CR [#3246]) | replace the row AR Facts sentence that says two ADRs carry 0075 because it states the present and [#3228] changed it; considered leaving it to `/roadmap` (the Facts paragraph would mislead AX and AV's planners until then). Dated Change log entries and done plans stay: records, true when written | `agent_docs/roadmap.md` | docs site build in the gate |  |
 | #3250 | Tie refusals without a row prefix; README template (review M1 r1, findings 1, 2) | map a `tie_rows` `Error::Constraint` to `failed("tie", detail)` in `tie_constraints` because its row index names no row the user gave; considered giving `tie_rows` a tie-level variant (a second Error variant for one message) | `crates/rumi-structural/src/lib.rs`, `crates/rumi-structural/README.md` | inline: an off-master tie's detail starts `tie ` with no `constraint row` | |
 | #3251 | `merge` refuses `regions` not one per cell (review M1 r1, finding 3) | refuse `Error::Failed { what: "merge" }` naming the mesh and both counts because the `.min(len)` clamps misalign silently; considered leaving it to the consumers' checks (they fail later under another name) | `crates/rumi-mesh/src/merge.rs`, `crates/rumi-mesh/README.md` | `merge::tests::regions_not_one_per_cell_is_refused` | |
+| #3253 | Structural README: the slave-held refusal for rollers (review M1 r2, finding 1) | quote the holder as the code builds it, `mount <name or index> or roller <index>`, because the README is the run's contract for its texts; considered leaving rollers implicit (the reviewer's gap) | `crates/rumi-structural/README.md` | docs build in the gate | |
 | [#3236] | Unskip M1 acceptance tests | forced (`workflow.md`, TDD: the last item unskips them); the local `Tie` stand-in swapped for `rumi_structural::Tie` and the ties passed; O4's two-ties and off-master cases added here, because they need #3235's API to compile | `crates/rumi-structural/tests/tied_bar.rs` | `tied_bar.rs` green, with O4's two added cases | [#3228], [#3229], [#3230], [#3231], [#3232], [#3233], [#3234], [#3235] |
 
 ### M2: the tie in conduction and against CalculiX GitHub: `P3227 M2: the tie in conduction and against CalculiX`
@@ -155,6 +156,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-14 headless: backlog #3250 into M1 (review M1 round 1, findings 1 and 2: tie refusal text, README template) (row: milestone acceptance within the plan).
 - 2026-12-14 headless: backlog #3251 into M1 (review M1 round 1, finding 3: `merge` regions per cell) (row: milestone acceptance within the plan).
 - 2026-12-14 headless: review M1 round 1 finding 4 filed as #3252, closed by #3238 (it removes `Reduction::map`'s `expect`) (row: Split, CR triage, commit order, wave dispatch).
+- 2026-12-14 headless: backlog #3253 into M1 (review M1 round 2, finding 1: README roller wording) (row: milestone acceptance within the plan).
 
 [#3012]: https://github.com/ELEOptics/rumi/issues/3012
 [#3027]: https://github.com/ELEOptics/rumi/issues/3027
