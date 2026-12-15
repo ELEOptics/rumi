@@ -5,14 +5,15 @@
 //! cargo run --release -p rumi-mesh-inhouse --example solids -- fixtures/step/triplet.step 1.0 [--only "Lens 1"] [--sized | --band]
 //! ```
 //!
-//! `--sized` runs `refine_frozen_sized` with a size bound of `h`, `--band` with sqrt 2 `h` (what `mesh_solids` passes,
-//! ADR-0071); neither runs `refine_frozen`, rule v2's. Each solid first prints the seconds `recover` and the driver took,
-//! and the interior edges' (edges of no boundary triangle) maximum, p95 and median over `h` with the longest surface
-//! edge's.
+//! The production path, each stage timed on its own line as it ends: `recover_split` with `RESTORE_SPLIT_ROUNDS`
+//! (`<name>: recover_split 12.3 s`), then `refine_frozen_sized` (`<name>: refine_frozen_sized 45.6 s`), then `improve`
+//! (`<name>: improve 789.0 s`), then the interior edges' (edges of no boundary triangle) maximum, p95 and median over `h`
+//! with the longest surface edge's. `--sized` sizes the interior with a bound of `h`, `--band` with sqrt 2 `h` (what
+//! `mesh_solids` passes, ADR-0071); with neither the stage is rule v2's `refine_frozen` and prints under that name.
 //!
 //! Each line: `<product>: Ok, nodes N, tets M, exception E of T, min dihedral D (outside the exception D', annuli A),
 //! under 15 deg U, boundary B, annulus min angle G, size share S, wall W s` (an error prints `<product>: <error>`).
-//! `M` is the improved mesh's tet count. `E` is the number of tets of `refine_frozen`'s exception (`improve` leaves
+//! `W` is the wall seconds of the three stages together. `M` is the improved mesh's tet count. `E` is the number of tets of `refine_frozen`'s exception (`improve` leaves
 //! none) and `T` the frozen mesh's tet count; `D'` is the minimum over the improved tets with no vertex among that exception's vertices (node ids are
 //! kept by `improve`); `U` is the number of improved tets under 15 degrees; `B` is `same` when the improved mesh's
 //! boundary triangles and their nodes equal the frozen mesh's bit for bit, else `differs`. Degrees; `S` is the share of
@@ -27,12 +28,14 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Instant;
 
-use rumi_core::tolerance::{IMPORT_BOOLEAN, IMPORT_COOKE};
+use rumi_core::tolerance::{IMPORT_BOOLEAN, IMPORT_COOKE, RESTORE_SPLIT_ROUNDS};
 use rumi_core::units::{Angle, Length, Point3};
 use rumi_mesh::SurfaceMesh;
 use rumi_mesh_inhouse::interface::overlay;
 use rumi_mesh_surf::{Params, Sizing};
-use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, improve, recover, refine_frozen, refine_frozen_sized};
+use rumi_mesh_tet::{
+    DEFAULT_RADIUS_EDGE, improve, recover_split, refine_frozen, refine_frozen_sized,
+};
 use rumi_validate::{BrepChecks, Check, Validate};
 
 type V3 = [f64; 3];
@@ -194,18 +197,27 @@ fn main() {
         let start = Instant::now();
         let max_nodes = surface.nodes.len().saturating_mul(100);
         let run = || -> Result<(rumi_mesh_tet::Frozen, rumi_mesh_tet::Improved), String> {
-            let r = recover(surface, &[]).map_err(|e| format!("recover: {e}"))?;
-            let f = if sized {
-                refine_frozen_sized(&r, DEFAULT_RADIUS_EDGE, bound, max_nodes)
+            let t = Instant::now();
+            let r = recover_split(surface, &[], RESTORE_SPLIT_ROUNDS)
+                .map_err(|e| format!("recover_split: {e}"))?;
+            println!("{name}: recover_split {:.1} s", t.elapsed().as_secs_f64());
+            let t = Instant::now();
+            let (stage, f) = if sized {
+                (
+                    "refine_frozen_sized",
+                    refine_frozen_sized(&r, DEFAULT_RADIUS_EDGE, bound, max_nodes),
+                )
             } else {
-                refine_frozen(&r, DEFAULT_RADIUS_EDGE, max_nodes)
-            }
-            .map_err(|e| format!("refine_frozen: {e}"))?;
-            println!(
-                "{name}: recover and refine_frozen {:.1} s",
-                start.elapsed().as_secs_f64()
-            );
+                (
+                    "refine_frozen",
+                    refine_frozen(&r, DEFAULT_RADIUS_EDGE, max_nodes),
+                )
+            };
+            let f = f.map_err(|e| format!("{stage}: {e}"))?;
+            println!("{name}: {stage} {:.1} s", t.elapsed().as_secs_f64());
+            let t = Instant::now();
             let i = improve(&f.refined, max_nodes).map_err(|e| format!("improve: {e}"))?;
+            println!("{name}: improve {:.1} s", t.elapsed().as_secs_f64());
             Ok((f, i))
         };
         let (frozen, improved) = match run() {
