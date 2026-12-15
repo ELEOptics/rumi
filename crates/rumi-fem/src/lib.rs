@@ -20,6 +20,7 @@ mod hex8;
 mod mass;
 mod material;
 mod modal;
+mod mpc;
 mod pressure;
 mod shake;
 mod stress;
@@ -56,6 +57,7 @@ pub use material::{
     MaterialFrame,
 };
 pub use modal::{Modes, solve_modes, solve_modes_with};
+pub use mpc::Constraint;
 pub use pressure::{PressureFace, pressure_load};
 pub use shake::{BaseShake, ShakeResponse, Spectrum, base_shake};
 pub use stress::{NodalStress, element_stress, nodal_stress, principal_stresses, von_mises};
@@ -175,6 +177,16 @@ pub enum Error {
         /// tets alone names itself and "a mesh with hexes or wedges".
         what: &'static str,
     },
+    /// A constraint row (ADR-0079, [`Constraint`]) is refused: its slave is fixed, is the slave of two rows,
+    /// or is another row's master, or a dof or gap index is not in the model.
+    Constraint {
+        /// The (first) row, by index.
+        first: usize,
+        /// The other row involved, when there is one.
+        second: Option<usize>,
+        /// What is wrong, with the dofs.
+        detail: String,
+    },
     /// The free system is not symmetric positive definite: a connected part of the mesh is not held (no
     /// fixed temperature and no convective face, or displacement components that leave a rigid-body
     /// motion free), a free node is in no cell, or a cell is degenerate.
@@ -233,6 +245,16 @@ impl std::fmt::Display for Error {
                 "node {node} is a Tet10 mid-edge node (tet_mids) and a hex or wedge uses it as a corner"
             ),
             Error::NotImplemented { what } => write!(f, "not implemented: {what}"),
+            Error::Constraint {
+                first,
+                second: Some(second),
+                detail,
+            } => write!(f, "constraint rows {first} and {second}: {detail}"),
+            Error::Constraint {
+                first,
+                second: None,
+                detail,
+            } => write!(f, "constraint row {first}: {detail}"),
             Error::Singular { detail } => write!(
                 f,
                 "system is singular ({detail}); fix a temperature or add a convective face \
