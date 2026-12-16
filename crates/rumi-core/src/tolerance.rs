@@ -422,6 +422,14 @@ pub const IMPROVE_MAX_ROUNDS: usize = 40;
 /// Rounds in a row without `IMPROVE_ROUND_GAIN` that end the pass. 3 (count), as measured.
 pub const IMPROVE_PATIENCE: usize = 3;
 
+/// A round that leaves more tets under `IMPROVE_INSERT_BELOW` than there were before it, and raises the worst tet by
+/// less than this over the best worst before it, ends the improvement pass (spec E4-09, CR #3299: the user's
+/// "Approve as written (Recommended)", 2026-12-15). 1 degree in rad (angle): stated before any run, not tuned; about
+/// 175 times `IMPROVE_ROUND_GAIN`, so it judges rounds that grow the mesh's bad set, not rounds that merely crawl.
+/// Measured: it ends nist stc_08 and ftc_09 after one or two rounds, where stc_08 hit the 4 h cap and ftc_09 ran 11
+/// rounds and about 19 minutes of `improve` before its refusal, and fires on no part that passes.
+pub const IMPROVE_STALL_GAIN: AngTol = AngTol(std::f64::consts::PI / 180.0);
+
 /// Split rounds before the restoring step's refusal (spec E4-08 step 1, CR #3223): each round splits the encroached
 /// subsegments at the faces the restoring step leaves and recovers again. 6 (count), the user's choice on #3223: a
 /// termination guard; the measured parts need 1 round (four NIST parts) or 2 (`fixtures/repro/triplet-2816`).
@@ -873,6 +881,8 @@ mod tests {
         assert_eq!(IMPROVE_MAX_RING_SPLIT, 24);
         assert_eq!(IMPROVE_MAX_ROUNDS, 40);
         assert_eq!(IMPROVE_PATIENCE, 3);
+        assert!(close(IMPROVE_STALL_GAIN.radians(), deg));
+        assert!(IMPROVE_ROUND_GAIN < IMPROVE_STALL_GAIN);
         assert_eq!(SMOOTH_ITERATIONS, 6);
         assert_eq!(OVERLAY_POINT_BUDGET, 10_000);
         // dimensionless ladders: strictly decreasing, in (0, 1]

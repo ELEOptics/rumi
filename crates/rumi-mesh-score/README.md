@@ -45,7 +45,8 @@ rumi-mesh-score dump <file.step> <size_mm> <prefix>
 `cargo test -p rumi-mesh-score` (Gmsh on `PATH`: `tools/oracle-gmsh/README.md`). `tests/committed.rs` scores the
 committed tier (`fixtures/step/nist/`) against `fixtures/step/nist/inhouse.baseline.json`, with Gmsh as reference,
 in the gate: a few minutes, most of it the models that run out of their CPU budget. `tests/regression.rs` seeds
-regressions; `tests/budget.rs` checks the CPU limit; `tests/dump.rs` round-trips the committed dumps;
+regressions; `tests/budget.rs` checks the CPU limit; `tests/stall.rs` scores nist ftc_09 alone under the baseline's
+size and budget and checks it is not killed over budget (CR #3299, `improve`'s stall end test); `tests/dump.rs` round-trips the committed dumps;
 `tests/repro.rs` checks each repro of `fixtures/repro/` (`<name>.repro.json`): its dump alone fails with the recorded
 kind and words in a child, and its shrunk STEP file is smaller than its source (that the dump is that file's surface
 is its provenance in `fixtures/README.md`, not a gate check).
