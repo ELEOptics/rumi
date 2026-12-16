@@ -260,6 +260,30 @@ fn a_bonded_pair_names_the_bond() {
     assert!(detail.contains("bonds[0]"), "{detail}");
 }
 
+/// Given the bar and a pretension on `metal` and `metal`; or `metal`/`glass` followed by `glass`/`metal`; then
+/// the first is refused naming `pretension[0]` and "two regions", the second naming `pretension[1]` and
+/// `pretension[0]`.
+/// oracle: review M1 round 1, finding 4 (#3349)
+#[test]
+fn a_self_or_repeated_pair_is_named() {
+    let root = fresh("pretension-self-repeat");
+    let t = thermal(&root);
+    let same = Pretension {
+        between: ["metal".into(), "metal".into()],
+        force: Force::new(FORCE_N),
+    };
+    let detail = failed(run(&t, &[same], &[], &[], &root));
+    assert!(detail.contains("pretension[0]"), "{detail}");
+    assert!(detail.contains("two regions"), "{detail}");
+    let back = Pretension {
+        between: ["glass".into(), "metal".into()],
+        force: Force::new(FORCE_N),
+    };
+    let detail = failed(run(&t, &[pretension(FORCE_N), back], &[], &[], &root));
+    assert!(detail.contains("pretension[1]"), "{detail}");
+    assert!(detail.contains("pretension[0]"), "{detail}");
+}
+
 /// The face tag of the thermal run's mesh that lies on `glass` alone and reaches the cut at z = 30: a side
 /// face, whose cut nodes are the glass copies after the split.
 fn glass_side_tag(thermal: &RunId, runs_root: &Path) -> String {
