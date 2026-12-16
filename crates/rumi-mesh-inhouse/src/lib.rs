@@ -2476,6 +2476,48 @@ mod tests {
             .expect("a triangle on a flat patch's corner passes");
     }
 
+    /// Given five triangles of one tag from nist ctc_03 rc's brep:17 under CR #3332, at `recover`'s nodes bit for bit:
+    /// a flat patch of two (0-2-6, 0-6-3, flat because E4-07 step 1 snapped 0, 2 and 3 onto one line) and three
+    /// triangles of one, one of them (3-6-5) a few ulps off the patch's plane across their shared edge 3-6; when the
+    /// patch's outline edge 2-6 is split and the single triangle's edge 3-5 is split, as `recover` split them; then the
+    /// boundary passes: the half 3-6-8 is on both patches' nodes and nearer the flat patch's plane in `f64`, but its
+    /// directed edge 3-6 is the single triangle's, so it is compared with that one.
+    /// oracle: property spec E4-09 (the boundary check accepts `recover`'s splits on a flat patch's outline and of a
+    /// triangle beside it); measurement ctc_03 rc's dumped surface under CR #3332, refused at this patch (#3336)
+    #[test]
+    fn a_split_beside_a_flat_patch_is_compared_with_the_triangle_whose_edge_it_holds() {
+        let at = |x: u64, y: u64, z: u64| [f64::from_bits(x), f64::from_bits(y), f64::from_bits(z)];
+        let surface_nodes = [
+            at(0xc0520382d82d825e, 0x407b0bcbd1244a61, 0x402083dc486ad2dc),
+            at(0xc051cde38e38e311, 0x407b0bcbd1244a61, 0x402083dc486ad2dc),
+            at(0xc0521e527d27d204, 0x407b0bcbd1244a61, 0x402083dc486ad2dc),
+            at(0xc051e8b3333332b8, 0x407b0bcbd1244a61, 0x402083dc486ad2dc),
+            at(0xc0522bba4fa4f9d6, 0x407b0c83cd21bac3, 0x401d96f517a1483a),
+            at(0xc051c07bbbbbbb3e, 0x407b0c18c0040618, 0x401ecdba3ffcdbef),
+            at(0xc051f61b05b05a8a, 0x407b0c18c0040618, 0x401ecdba3ffcdbce),
+        ];
+        let mut surface = SurfaceMesh::default();
+        surface.nodes = surface_nodes.iter().map(|&[x, y, z]| pt(x, y, z)).collect();
+        surface.boundary.insert(
+            "f".into(),
+            vec![[1, 3, 5], [0, 2, 6], [3, 6, 5], [0, 6, 3], [4, 6, 2]],
+        );
+        let (nodes, mesh) = split_of(
+            surface.clone(),
+            &[
+                (
+                    [2, 6],
+                    at(0xc0520a41fdf9a032, 0x407b0bf23315690d, 0x401feb58a9fb4254),
+                ),
+                (
+                    [3, 5],
+                    at(0xc051d4a2b40500e4, 0x407b0bf23315690d, 0x401feb58a9fb4253),
+                ),
+            ],
+        );
+        check_boundary(&surface, &nodes, &mesh).expect("the split beside the flat patch passes");
+    }
+
     /// The box turned 0.3 rad about z and moved off the origin, so no side is axis-aligned.
     fn rotated_box(theta: f64) -> SurfaceMesh {
         let mut b = a_box();
