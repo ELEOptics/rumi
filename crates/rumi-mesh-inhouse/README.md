@@ -26,7 +26,8 @@ One or several solids per model. Several solids become one bonded mesh (below).
   own may be split at reported points on its edges (CR #3223); every reported point must lie within `PLANAR_SNAP` of
   the edge it splits or, inside a flat patch, of the patch's plane (exact `orient3d`; CR #3249), so a tent or a dent is
   refused; two such triangles may carry their quad's other
-  diagonal; a quad at a reported point may come back on its other diagonal (E4-08's wall swap), put back first if its
+  diagonal when the quad's two surface triangles are within `MESH_ANGLE` (any swapped quad bent past it is refused,
+  CR #3324); a quad at a reported point may come back on its other diagonal (E4-08's wall swap), put back first if its
   two triangles are within `MESH_ANGLE`, and what it gives back must then be the surface's or half of a quad E4-08
   may swap (its two surface triangles within `MESH_ANGLE`; CR #3300); a bonded tag must hold the surface's triangles exactly, with no reported point; else
   `Error::Failed { what: "boundary", .. }`.
