@@ -86,6 +86,27 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   with no extra load and no bond, `reactions` is `reactions_with` with no extra load. `Loads` and
   `ElasticOptions` gained no field, because both are built by struct literal where a solve is called (main's
   `solve_elastic_with` kept its signature in the merge of plan #2980).
+- `solve_elastic_constrained(mesh, material, loads, extra, bonds, fixed, rows: &[Constraint], gap_force: &[Force],
+  &ElasticOptions) -> Result<Constrained, Error>` (ADR-0079, plan #3227): `solve_elastic_bonded` plus linear
+  constraint rows `u_s = Σ c u_i + c_g g + b`, eliminated in `mpc.rs`'s one reduced scatter, and a force on each
+  extra dof `g`; `Constrained { u, gap }` returns the nodal displacements (slaves included) and each `g`.
+  `solve_elastic_bonded` is it with no rows and no gap, to the bit (that case keeps the direct scatter, whose order of additions a committed export depends on). A bad row is `Error::Constraint`. The
+  reactions of a constrained solve are `reactions_constrained(mesh, material, loads, extra, bonds, rows, u)`
+  (`reactions_bonded` plus rows): a slave's `K u − f` moves to its masters and the slave reads zero.
+- `tie_rows(mesh, &Tie { slave, master }, Interp::{Tri6, Tri3}, components) -> Result<Vec<Constraint>, Error>`
+  (ADR-0079): node-to-face tie rows, `components` per slave node (3 displacement, 1 temperature with `Tri3`), the
+  slave's corners (plus mid-edge nodes for `Tri6`) projected onto the master tag's triangles, the point in
+  triangle by `rumi_predicates::orient3d`, the face's `N_i` as terms. Refused: a slave off every master triangle
+  by more than `COINCIDENT`, a node on both tags, `components` 0 (all `Error::Constraint`, whose `first` is the
+  index the node's first row would have had), a master tag with quads (`NotImplemented`, row AX).
+- `solve_conduction_constrained(mesh, k, source, fixed, convection, flux, joints, rows: &[Constraint])`
+  (ADR-0079, plan #3227): `solve_conduction_joined` plus temperature rows `T_s = Σ c T_i + b` (`tie_rows` with
+  `components` 1), eliminated in `mpc.rs`'s one reduced scatter inside `assemble_system`, so steady, general,
+  joined and transient conduction share the hub (the transient solve passes no rows). A slave's heat residual
+  `(K T − f_q)_s` moves to its masters that hold a reaction (fixed, convective or flux), and the slave reads no
+  reaction, so a tag's reactions sum as the shared-node solve's. A bad row is `Error::Constraint`; a row with a
+  gap too (conduction has no extra dofs). With no rows it is `solve_conduction_joined`, to the bit (that case
+  keeps the direct scatter).
 - `pressure_load(mesh, faces: &[PressureFace]) -> Result<Vec<[Force; 3]>, Error>` with
   `PressureFace { triangles, p: Stress }`: the consistent nodal forces `−p ∫ N_a n dA` of a pressure pushing
   into the body, to pass as `ExtraLoads::nodal_force`. Each triangle must be a face of exactly one tet

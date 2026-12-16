@@ -22,6 +22,12 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
   tensor per region, as `rumi_structural::run_static` (with `options.general`) and
   `rumi_thermal::run_steady_on_mesh_general` take them. A region is in the case's isotropic map or in the
   general one, not both. With an empty map they are `run_static` and `run_thermal`, deck and run.
+- `run_static_tied(&VolumeMesh, &StaticCase, &[Temperature], equations, ties, runs_root)` and
+  `run_thermal_tied(&VolumeMesh, &ThermalCase, equations, ties, runs_root)` (plan #3227): `run_static` and
+  `run_thermal` plus `*EQUATION` cards (`&[rumi_fem::Constraint]`) and `*SURFACE`/`*TIE` cards
+  (`&[rumi_fem::Tie]`). With both slices empty the deck and run id are the plain ones (test
+  `tied_entries_without_rows_write_the_plain_deck`). Refusals are those of `Model::equations` and
+  `Model::ties`.
 - `ModalCase { materials, density, rollers, mounts, modes }` and `run_modal(&VolumeMesh, &ModalCase, runs_root)
   -> Result<ModalResult, Error>` (roadmap row `modal`, ADR-0066): a `*FREQUENCY, SOLVER=SPOOLES` step with a
   `*DENSITY` per region (kg/m³); `ModalResult` holds the run and the lowest `modes` frequencies (Hz) read from
@@ -42,6 +48,14 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
   run `materials` and `constraints` (and `t_ref`); `general` and `tensors` hold the general materials and
   conductivity tensors. It writes `C3D4` or `C3D10`, `C3D8` for `hexes` and `C3D6`
   for `wedges` (VTK order unchanged), ids over ADR-0058's cell order, one card per kind under the region's `ELSET`.
+- `Model::equations` (`rumi_fem::Constraint` rows, ADR-0079) are written last as `*EQUATION`: the slave with
+  coefficient 1, then each master with `-c`, four `node, dof, coefficient` triples to a line; dofs 1-3, or 11
+  when the model has no elastic material. A row with `b` != 0 or a gap is `Error::Model` until row AV; test:
+  `inp::tests::equation_cards`.
+- `Model::ties` (`rumi_fem::Tie`, ADR-0079) are written after the equations as two element-face `*SURFACE`s
+  (`TIES<n>` slave, `TIEM<n>` master; tet face numbers as `*FILM` uses, `Sn`) and `*TIE, NAME=TIE<n>, ADJUST=NO`
+  with the slave first, so CalculiX keeps the slave nodes where rumi has them. A quad face on either tag
+  (row AX), an unknown tag or a face of no tet is `Error::Model`; test: `inp::tests::tie_cards`.
 - The anisotropic cards, each from the CalculiX 2.23 manual's keyword description (never its source):
   `*ELASTIC, TYPE=ORTHO` (`D1111, D1122, D2222, D1133, D2233, D3333, D1212, D1313,` then `D2323`) when the
   stiffness is orthotropic in its material frame, else all 21 constants as `TYPE=ANISO`;

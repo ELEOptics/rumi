@@ -10,6 +10,7 @@ use rumi_core::{
     Acceleration, BodyForce, Density, Error, Force, Length, Point3, Stress, Temperature, Time,
 };
 pub use rumi_fem::ElasticMaterial;
+pub use rumi_fem::Tie;
 // Row `interface-layers` (ADR-0067).
 pub use rumi_fem::{BondLayer, Compressibility, apparent_modulus};
 pub use rumi_fem::{
@@ -92,6 +93,10 @@ pub struct StaticOptions<'a> {
     pub general: Option<&'a BTreeMap<String, GeneralMaterial>>,
     /// Bonds between regions (ADR-0067).
     pub bonds: &'a [Bond],
+    /// Ties of two boundary face tags of the run's mesh (ADR-0079): each node of a tie's slave tag is held to the
+    /// master tag's faces (Tri6 on a Tet10 mesh, Tri3 on Tet4). The same `rumi_fem::Tie` (owned tag names), not a
+    /// borrowed twin: the rows are built from it here. Empty is the run without ties.
+    pub ties: &'a [Tie],
     /// The mesh of the thermal run's one upstream mesh run, when the caller has opened it by its mesher (the
     /// caller's contract; it is not compared); `None` reads it with `rumi_mesh_gmsh::open_mesh`.
     pub mesh: Option<&'a VolumeMesh>,
@@ -287,6 +292,17 @@ fn support_forces(
 /// thermal run that no bond names, an interface that cannot be split (unknown region, regions that do not touch, a
 /// third region on its rim, regions that also touch outside the interface, a pair listed twice), or a split that
 /// does not give the thermal run's node ids.
+///
+/// **Ties** (`options.ties`, plan 3227, ADR-0079): each [`Tie`] becomes `rumi_fem::tie_rows` (3 components; `Tri6`
+/// on a Tet10 mesh, `Tri3` on Tet4) on the run's mesh (the split mesh with bonds), solved with
+/// `rumi_fem::solve_elastic_constrained`, so a slave node follows its master face and carries no reaction. `ties`
+/// is the run input `ties` (slave and master names, in order) only when not empty, so with none the run keeps its
+/// id. Refused as `Error::Failed` (`tie`), after the run starts and with no run left: a slave node component a
+/// roller or mount also holds (`slave node <i> of tie <slave>→<master> is also held by mount <name or index> or
+/// roller <index> (component <c>)`), a slave node
+/// two ties share (naming both ties), a row clash the solve finds (naming the ties of both rows), and what
+/// `tie_rows` refuses (a slave off every master triangle, a tag the mesh lacks, a node on both tags).
+/// `Error::NotImplemented`: a tie with `options.general`, and a master tag with quads (row AX).
 pub fn run_static(
     thermal_run: &RunId,
     input: &StaticInput,
@@ -714,6 +730,7 @@ fn static_run(
         export,
         pressure,
         gravity,
+        ties,
         time,
         ..
     } = options;
@@ -733,6 +750,12 @@ fn static_run(
     if !mesh.hexes.is_empty() || !mesh.wedges.is_empty() {
         return Err(Error::NotImplemented {
             what: "static run on a mesh with hexes or wedges (plan 2980, row AX: stress on hexes and wedges)",
+        });
+    }
+
+    if !options.ties.is_empty() && !general.is_empty() {
+        return Err(Error::NotImplemented {
+            what: "a tie with a general material (plan 3227: the hubs carry the rows, one wiring item)",
         });
     }
 
@@ -817,6 +840,11 @@ fn static_run(
         .collect();
     material.push_str(&format!("t_ref={}", t_ref.value()));
     let body_force_bytes = serde_json::to_vec(&body_force.map(|b| b.value())).map_err(json_err)?;
+    let ties_json: Vec<Value> = ties
+        .iter()
+        .map(|t| json!({"slave": t.slave, "master": t.master}))
+        .collect();
+    let ties_bytes = serde_json::to_vec(&ties_json).map_err(json_err)?;
     let mut inputs: Vec<(&str, &[u8])> = vec![
         ("rollers", &rollers_bytes),
         ("material", material.as_bytes()),
@@ -839,6 +867,10 @@ fn static_run(
     // And so for the bonds (row `interface-layers`), in request order: a run without them keeps its id.
     if !bonds.is_empty() {
         inputs.push(("bonds", &bonds_bytes));
+    }
+    // And so for the ties (plan 3227): a run without them keeps its id.
+    if !ties.is_empty() {
+        inputs.push(("ties", &ties_bytes));
     }
     let run = Run::start(
         runs_root,
@@ -882,6 +914,7 @@ fn static_run(
             (&split_mesh, owned, pushed)
         };
         let fixed: Vec<(usize, Axis, Length)> = owned.iter().map(|(c, _)| *c).collect();
+        let rows = tie_constraints(mesh, ties, &owned, mounts)?;
         let tag_nodes = tag_nodes(mesh);
         // Nodal temperatures, by node id. Read only on a miss, after `Run::start` has checked the thermal
         // run's files, so a hit and a stale run never open them (spec E8-01).
@@ -953,20 +986,23 @@ fn static_run(
         // With no bonds the bonded solves are `solve_elastic_general` and the isotropic solve with the
         // extra loads alone; the default options are Hex8's full integration, which a tet mesh never reads.
         let u = match &tet_material {
-            TetMaterials::Isotropic(m) => rumi_fem::solve_elastic_bonded(
+            TetMaterials::Isotropic(m) => rumi_fem::solve_elastic_constrained(
                 mesh,
                 m,
                 &loads,
                 &extra,
                 &fem_bonds,
                 &fixed,
+                &rows.rows,
+                &[],
                 &rumi_fem::ElasticOptions::default(),
-            ),
+            )
+            .map(|c| c.u),
             TetMaterials::General(m) => {
                 rumi_fem::solve_elastic_general_bonded(mesh, m, &loads, &extra, &fem_bonds, &fixed)
             }
         }
-        .map_err(|e| failed("elastic solve", e.to_string()))?;
+        .map_err(|e| rows.refusal(e, "elastic solve"))?;
         finite_displacement(&u)?;
         // One entry per tet, in tet id order: Tet4 stress is constant per tet; on a Tet10 mesh it is
         // the stress at the tet's centroid (ADR-0024).
@@ -1002,9 +1038,9 @@ fn static_run(
             Vec::new()
         } else {
             let reaction = match &tet_material {
-                TetMaterials::Isotropic(m) => {
-                    rumi_fem::reactions_bonded(mesh, m, &loads, &extra, &fem_bonds, &u)
-                }
+                TetMaterials::Isotropic(m) => rumi_fem::reactions_constrained(
+                    mesh, m, &loads, &extra, &fem_bonds, &rows.rows, &u,
+                ),
                 TetMaterials::General(m) => {
                     rumi_fem::reactions_general_bonded(mesh, m, &loads, &extra, &fem_bonds, &u)
                 }
@@ -1089,6 +1125,108 @@ fn static_run(
         return Err(e);
     }
     Ok(run.finish()?.id)
+}
+
+/// The rows of a run's ties, and which tie each came from, to name ties in a refusal.
+struct TieRows<'a> {
+    rows: Vec<rumi_fem::Constraint>,
+    /// The tie of each row, as an index of `ties`.
+    tie_of: Vec<usize>,
+    ties: &'a [Tie],
+}
+
+impl TieRows<'_> {
+    fn arrow(&self, tie: usize) -> String {
+        format!("{}→{}", self.ties[tie].slave, self.ties[tie].master)
+    }
+
+    /// `e` from the solve: a row clash is `Error::Failed` (`tie`) naming the ties of its rows, any other
+    /// error `what`.
+    fn refusal(&self, e: rumi_fem::Error, what: &'static str) -> Error {
+        match e {
+            rumi_fem::Error::Constraint {
+                first,
+                second,
+                detail,
+            } if first < self.tie_of.len() => {
+                let names: Vec<String> = [Some(first), second]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|r| self.tie_of.get(r))
+                    .map(|&t| format!("tie {}", self.arrow(t)))
+                    .collect();
+                failed("tie", format!("{}: {detail}", names.join(" and ")))
+            }
+            e => failed(what, e.to_string()),
+        }
+    }
+}
+
+/// The rows of `ties` on `mesh` (3 components; `Tri6` on a Tet10 mesh, `Tri3` on Tet4), refused before the solve
+/// when a slave component is also held by a roller or mount in `owned`, or is the slave of two ties.
+fn tie_constraints<'a>(
+    mesh: &VolumeMesh,
+    ties: &'a [Tie],
+    owned: &[Owned],
+    mounts: &[Mount],
+) -> Result<TieRows<'a>, Error> {
+    let interp = if mesh.tet_mids.is_empty() {
+        rumi_fem::Interp::Tri3
+    } else {
+        rumi_fem::Interp::Tri6
+    };
+    let mut out = TieRows {
+        rows: Vec::new(),
+        tie_of: Vec::new(),
+        ties,
+    };
+    let mut slave_of: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+    for (t, tie) in ties.iter().enumerate() {
+        let rows = rumi_fem::tie_rows(mesh, tie, interp, 3).map_err(|e| match e {
+            rumi_fem::Error::NotImplemented { what } => Error::NotImplemented { what },
+            // `tie_rows` puts the tie's name in `detail`; its `first` is no row the user gave.
+            rumi_fem::Error::Constraint { detail, .. } => failed("tie", detail),
+            e => failed("tie", e.to_string()),
+        })?;
+        for row in rows {
+            let (node, c) = row.slave;
+            if let Some(&other) = slave_of.get(&row.slave)
+                && other != t
+            {
+                return Err(failed(
+                    "tie",
+                    format!(
+                        "slave node {node} is the slave of tie {} and of tie {}",
+                        out.arrow(other),
+                        out.arrow(t)
+                    ),
+                ));
+            }
+            slave_of.insert(row.slave, t);
+            if let Some(&(_, (kind, index))) = owned
+                .iter()
+                .find(|((n, axis, _), _)| (*n, *axis as usize) == (node, c))
+            {
+                let holder = match (kind, mounts.get(index)) {
+                    (SupportKind::Mount, Some(Mount::Face { name, .. })) => {
+                        format!("mount {name}")
+                    }
+                    (SupportKind::Mount, _) => format!("mount {index}"),
+                    (SupportKind::Roller, _) => format!("roller {index}"),
+                };
+                return Err(failed(
+                    "tie",
+                    format!(
+                        "slave node {node} of tie {} is also held by {holder} (component {c})",
+                        out.arrow(t)
+                    ),
+                ));
+            }
+            out.rows.push(row);
+            out.tie_of.push(t);
+        }
+    }
+    Ok(out)
 }
 
 /// Checks the solved displacement: a non-finite component is `Error::Failed` (`elastic solve`) naming
@@ -1215,6 +1353,230 @@ mod tests {
         } else {
             assert!(result.is_ok());
         }
+    }
+
+    /// Two tets: A (nodes 0..4) under z = 0 with its top face `m`, B (nodes 4..8) above it with its z = 0 face
+    /// `s` (nodes 4, 5, 6) lying inside `m`.
+    fn tied_pair() -> VolumeMesh {
+        let p = |x, y, z| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        VolumeMesh {
+            nodes: vec![
+                p(0.0, 0.0, 0.0),
+                p(2.0, 0.0, 0.0),
+                p(0.0, 2.0, 0.0),
+                p(0.0, 0.0, -2.0),
+                p(0.25, 0.25, 0.0),
+                p(1.0, 0.25, 0.0),
+                p(0.25, 1.0, 0.0),
+                p(0.25, 0.25, 2.0),
+            ],
+            tets: vec![[0, 1, 2, 3], [4, 5, 6, 7]],
+            regions: vec!["metal".into(); 2],
+            boundary: BTreeMap::from([
+                ("m".to_string(), vec![[0, 1, 2]]),
+                ("s".to_string(), vec![[4, 5, 6]]),
+            ]),
+            ..Default::default()
+        }
+    }
+
+    /// A hand-made thermal run (no Gmsh): one upstream mesh run and a `nodal.json` at `t` K for `nodes`.
+    fn thermal_for(name: &str, nodes: usize, t: f64) -> (std::path::PathBuf, RunId) {
+        let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp")).join(name);
+        let _ = std::fs::remove_dir_all(&root);
+        let mesh = Run::create(&root, "gmsh", "0", &[], &[]).expect("mesh run");
+        let thermal = Run::create(&root, "rumi-thermal", "0", &[], &[mesh.id]).expect("thermal");
+        let nodal: Vec<Value> = (0..nodes).map(|id| json!({"id": id, "T_K": t})).collect();
+        std::fs::write(
+            thermal.dir.join("nodal.json"),
+            serde_json::to_vec(&nodal).unwrap(),
+        )
+        .expect("nodal.json");
+        (root, thermal.id)
+    }
+
+    fn fix_nodes(mesh: &VolumeMesh, nodes: &[usize]) -> Vec<Mount> {
+        let zero = Some(Length::new(0.0));
+        nodes
+            .iter()
+            .map(|&n| Mount::Point {
+                at: mesh.nodes[n],
+                u: [zero, zero, zero],
+            })
+            .collect()
+    }
+
+    fn run_with(
+        name: &str,
+        mounts: &[Mount],
+        mesh: &VolumeMesh,
+        ties: &[Tie],
+        general: Option<&BTreeMap<String, GeneralMaterial>>,
+    ) -> (std::path::PathBuf, Result<RunId, Error>) {
+        use rumi_core::{Cte, Ratio};
+        let (root, thermal) = thermal_for(name, mesh.nodes.len(), 300.0);
+        let materials = BTreeMap::from([(
+            "metal".to_string(),
+            ElasticMaterial {
+                e: Stress::new(70e9),
+                nu: Ratio::new(0.3),
+                alpha: Cte::new(23e-6),
+            },
+        )]);
+        let input = StaticInput {
+            t_ref: Temperature::new(300.0),
+            materials: &materials,
+            body_force: [BodyForce::new(0.0); 3],
+            rollers: &[],
+            mounts,
+            nodal_stress: false,
+        };
+        let r = run_static(
+            &thermal,
+            &input,
+            &StaticOptions {
+                mesh: Some(mesh),
+                ties,
+                general,
+                ..Default::default()
+            },
+            &root,
+        );
+        (root, r)
+    }
+
+    fn tie(slave: &str, master: &str) -> Tie {
+        Tie {
+            slave: slave.into(),
+            master: master.into(),
+        }
+    }
+
+    /// Given a mesh with no ties; when `ties` is `&[]` and when it is left to default; then both are the
+    /// same run and neither writes a `ties` input; and with a tie the run has a different id and the input.
+    /// oracle: property ADR-0074: a run input is written only when given, so existing run ids hold
+    #[test]
+    fn no_ties_keeps_the_run_id_and_writes_no_input() {
+        let mesh = tied_pair();
+        let all = fix_nodes(&mesh, &[0, 1, 2, 3, 4, 5, 6, 7]);
+        let (root, a) = run_with("ties_none_a", &all, &mesh, &[], None);
+        let a = a.expect("run");
+        let manifest = Run::open(&root, &a).expect("open").manifest;
+        assert!(
+            !manifest.inputs.contains_key("ties"),
+            "{:?}",
+            manifest.inputs
+        );
+        let (root, b) = run_with("ties_none_b", &all, &mesh, &[], None);
+        assert_eq!(a, b.expect("run"));
+        let _ = root;
+
+        // A is held, B is free but for its slave face tied to it.
+        let held = fix_nodes(&mesh, &[0, 1, 2, 3]);
+        let (root, c) = run_with("ties_one", &held, &mesh, &[tie("s", "m")], None);
+        let c = c.expect("tied run");
+        let manifest = Run::open(&root, &c).expect("open").manifest;
+        assert!(
+            manifest.inputs.contains_key("ties"),
+            "{:?}",
+            manifest.inputs
+        );
+        assert_ne!(a, c);
+    }
+
+    fn tie_refusal(r: Result<RunId, Error>) -> String {
+        match r {
+            Err(Error::Failed {
+                what: "tie",
+                detail,
+            }) => detail,
+            other => panic!("want Error::Failed {{ what: \"tie\" }}, got {other:?}"),
+        }
+    }
+
+    /// Given a tie whose master no slave node lies on; when it is run; then `tie` is refused with the tie's
+    /// own text (`tie m→s: ...`), without the `constraint row N` prefix of an index no user gave.
+    /// oracle: property ADR-0079: a refusal names the tie and the node, never an internal row index
+    #[test]
+    fn a_tie_refusal_has_no_row_prefix() {
+        let mesh = tied_pair();
+        let held = fix_nodes(&mesh, &[4, 5, 6, 7]);
+        let (_, r) = run_with("ties_off", &held, &mesh, &[tie("m", "s")], None);
+        let d = tie_refusal(r);
+        assert!(d.starts_with("tie "), "{d}");
+        assert!(!d.contains("constraint row"), "{d}");
+    }
+
+    /// Given a mount on a slave node; then `tie` names the node, the tie and the mount; given two ties with
+    /// one slave tag, it names both; given a tie to a tag the mesh lacks, it is `tie`.
+    /// oracle: spec ADR-0079, Decision: a dof two constraints would fix is refused naming both
+    #[test]
+    fn a_clashing_tie_is_refused_naming_both() {
+        let mesh = tied_pair();
+        let all = fix_nodes(&mesh, &[0, 1, 2, 3, 4, 5, 6, 7]);
+        let (_, r) = run_with("ties_mount", &all, &mesh, &[tie("s", "m")], None);
+        let d = tie_refusal(r);
+        assert!(
+            d.contains("slave node 4 of tie s→m is also held by mount"),
+            "{d}"
+        );
+
+        let held = fix_nodes(&mesh, &[0, 1, 2, 3]);
+        let (_, r) = run_with(
+            "ties_two",
+            &held,
+            &mesh,
+            &[tie("s", "m"), tie("s", "m")],
+            None,
+        );
+        let d = tie_refusal(r);
+        assert!(
+            d.contains("slave node 4 is the slave of tie s→m and of tie s→m"),
+            "{d}"
+        );
+
+        let (_, r) = run_with("ties_missing", &held, &mesh, &[tie("s", "nope")], None);
+        let d = tie_refusal(r);
+        assert!(d.contains("tie s→nope"), "{d}");
+    }
+
+    /// Given a tie and a general material; then `NotImplemented`.
+    /// oracle: spec plan 3227, Out of scope: ties with general materials are refused
+    #[test]
+    fn a_tie_with_a_general_material_is_not_implemented() {
+        let mesh = tied_pair();
+        let held = fix_nodes(&mesh, &[0, 1, 2, 3]);
+        let general = BTreeMap::new();
+        let (_, r) = run_with(
+            "ties_general_empty",
+            &held,
+            &mesh,
+            &[tie("s", "m")],
+            Some(&general),
+        );
+        assert!(
+            r.is_ok(),
+            "an empty general map is no general material: {r:?}"
+        );
+        let mut general = BTreeMap::new();
+        let m = ElasticMaterial {
+            e: Stress::new(70e9),
+            nu: rumi_core::Ratio::new(0.3),
+            alpha: rumi_core::Cte::new(23e-6),
+        };
+        general.insert("metal".to_string(), GeneralMaterial::isotropic(m));
+        let (_, r) = run_with(
+            "ties_general",
+            &held,
+            &mesh,
+            &[tie("s", "m")],
+            Some(&general),
+        );
+        assert!(matches!(r, Err(Error::NotImplemented { .. })), "{r:?}");
     }
 
     /// A transient-tool run with a `times.json` holding `text`, in a fresh directory.
