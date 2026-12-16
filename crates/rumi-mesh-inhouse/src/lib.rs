@@ -2748,6 +2748,41 @@ mod tests {
         }
     }
 
+    /// Given the saddle at h = 3 split at reported point 5 on edge 0-1, then two swaps at 5: quad 5, 0, 2, 3 onto
+    /// diagonal 5-2 and quad 5, 2, 3, 1 onto diagonal 2-1, so that undoing the point leaves the surface's quad 0, 2, 3,
+    /// 1 on its other diagonal 2-1, its two surface triangles 1.4706 rad apart; when the boundary is checked; then it is
+    /// `Failed` `boundary` (#3324).
+    /// oracle: property spec E4-09 as amended by CR #3324 (a quad may carry its other diagonal only when its two
+    /// surface triangles are within `MESH_ANGLE`); closed-form the angle: cos = 1 / (1 + h^2) = 0.1, 1.4706 rad at h = 3
+    #[test]
+    fn a_quad_folded_past_mesh_angle_at_a_reported_point_is_refused() {
+        let (nodes, mut mesh) = saddle_swapped(3.0, [0., 0.5, 0.]);
+        let t = mesh.boundary.get_mut("brep:0").unwrap();
+        assert!(t.contains(&[5, 2, 3]) && t.contains(&[5, 3, 1]), "{t:?}");
+        t.retain(|x| *x != [5, 2, 3] && *x != [5, 3, 1]);
+        t.extend([[5, 2, 1], [2, 3, 1]]);
+        boundary_failed(check_boundary(&saddle(3.0), &nodes, &mesh));
+    }
+
+    /// Given the saddle at h = 3 with no reported point, its quad 0, 2, 3, 1 given on its other diagonal 2-1 (the
+    /// surface's two triangles 1.4706 rad apart), and at h = 0.2 the same (0.2783 rad); when the boundary is checked;
+    /// then h = 3 is `Failed` `boundary` and h = 0.2 passes (#3324).
+    /// oracle: property spec E4-09 as amended by CR #3324 (every swapped quad within `MESH_ANGLE`, whatever made it);
+    /// closed-form the angles: cos = 1 / (1 + h^2)
+    #[test]
+    fn a_two_triangle_quad_folded_past_mesh_angle_is_refused() {
+        for (h, pass) in [(3.0, false), (0.2, true)] {
+            let (nodes, mut mesh) = split_of(saddle(h), &[]);
+            *mesh.boundary.get_mut("brep:0").unwrap() = vec![[0, 2, 1], [2, 3, 1]];
+            let r = check_boundary(&saddle(h), &nodes, &mesh);
+            if pass {
+                r.expect("a swap within MESH_ANGLE passes");
+            } else {
+                boundary_failed(r);
+            }
+        }
+    }
+
     /// Given the swapped saddle; when the quad is bent past `MESH_ANGLE` (normals 0.32 rad apart), when the reported
     /// point is twice `PLANAR_SNAP` off its edge, or when the swap is across the two tags instead; then each is
     /// `Failed` `boundary`.
