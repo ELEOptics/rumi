@@ -80,7 +80,20 @@ fn sized_surface_of(brep: &Brep, max_edge: Length) -> Result<SurfaceMesh, Error>
         }),
         ..Params::default()
     };
-    rumi_mesh_surf::mesh(brep, id, &params)
+    // SCRATCH (#3332): `RUMI_STAGE_LOG` prints the surface's time.
+    let t = std::time::Instant::now();
+    let r = rumi_mesh_surf::mesh(brep, id, &params);
+    if std::env::var_os("RUMI_STAGE_LOG").is_some() {
+        eprintln!(
+            "STAGE surface: {:.1} s, {}",
+            t.elapsed().as_secs_f64(),
+            match &r {
+                Ok(_) => "ok".to_string(),
+                Err(e) => format!("error {e}"),
+            }
+        );
+    }
+    r
 }
 
 /// The bits of a node's coordinates, to compare nodes exactly.
@@ -1081,15 +1094,65 @@ fn volume_of(
     product: &str,
     max_edge: Length,
 ) -> Result<VolumeMesh, Error> {
+    // SCRATCH (#3325): `RUMI_STAGE_LOG` prints each volume stage's time and size.
+    let log = std::env::var_os("RUMI_STAGE_LOG").is_some();
+    let t0 = std::time::Instant::now();
+    let stage = |name: &str, t: std::time::Instant, what: String| {
+        if log {
+            eprintln!("STAGE {name}: {:.1} s, {what}", t.elapsed().as_secs_f64());
+        }
+    };
     let max_nodes = surface.nodes.len().saturating_mul(NODES_PER_SURFACE_NODE);
+    stage(
+        "surface in",
+        t0,
+        format!(
+            "{} nodes, {} triangles",
+            surface.nodes.len(),
+            surface.boundary.values().map(Vec::len).sum::<usize>()
+        ),
+    );
+    let t = std::time::Instant::now();
     let recovered = recover_split(surface, &[], RESTORE_SPLIT_ROUNDS).map_err(tet_error)?;
+    stage(
+        "recover",
+        t,
+        format!(
+            "{} nodes, {} tets",
+            recovered.mesh.nodes.len(),
+            recovered.mesh.tets.len()
+        ),
+    );
     let bound = Length::new(max_edge.value() * INTERIOR_SIZE_BAND);
+    let t = std::time::Instant::now();
     let frozen = refine_frozen_sized(&recovered, DEFAULT_RADIUS_EDGE, bound, max_nodes)
         .map_err(tet_error)?;
+    stage(
+        "refine",
+        t,
+        format!(
+            "{} nodes, {} tets",
+            frozen.refined.mesh.nodes.len(),
+            frozen.refined.mesh.tets.len()
+        ),
+    );
+    let t = std::time::Instant::now();
     let improved = improve(&frozen.refined, max_nodes).map_err(tet_error)?;
+    stage(
+        "improve",
+        t,
+        format!(
+            "{} nodes, {} tets",
+            improved.refined.mesh.nodes.len(),
+            improved.refined.mesh.tets.len()
+        ),
+    );
     let mut mesh = improved.refined.mesh;
     mesh.regions = vec![product.to_string(); mesh.tets.len()];
+    let t = std::time::Instant::now();
     check_boundary_strict(surface, &recovered.mesh.nodes, &mesh, strict)?;
+    stage("boundary check", t, String::new());
+    stage("volume total", t0, String::new());
     Ok(mesh)
 }
 
