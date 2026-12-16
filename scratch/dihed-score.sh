@@ -10,15 +10,18 @@ R=$(mktemp -d)
 N=fixtures/step/nist
 one() { # one <label> <cpu s> <args...>
   label=$1; cpu=$2; shift 2
-  out=$( (ulimit -t "$cpu"; "$B" one "$@" alone) 2>&1)
-  o=$(printf '%s\n' "$out" | grep -o '"outcome":"[^"]*"' | head -1)
+  t=$(mktemp)
+  out=$( (ulimit -t "$cpu"; /usr/bin/time -p -o "$t" "$B" one "$@" alone) 2>&1)
+  c=$(awk '/^(user|sys)/ { s += $2 } END { printf "%.1f CPU s", s }' "$t")
+  # The last entry: `one` prints a provisional over-budget entry first.
+  o=$(printf '%s\n' "$out" | grep -o '"outcome":"[^"]*"' | tail -1)
   q=$(printf '%s\n' "$out" | grep -o '"min_dihedral_rad":[^,]*' | head -1)
   d=$(printf '%s\n' "$out" | grep '^DIHEDFIX' | head -1)
-  echo "$label | ${o:-no outcome (killed at $cpu CPU s?)} | $q | ${d:-no DIHEDFIX: never judged}"
+  echo "$label | ${o:-no outcome} | $c | $q | ${d:-no DIHEDFIX: never judged}"
 }
 case "${1:-listed}" in
 listed)
-  for s in 3.79 3.54 3.04 3.0 2.5 1.90 1.76784; do echo "one 'ftc_09 at $s mm' 600 step-at $N/nist_ftc_09_asme1_rd.stp $s"; done > $R/jobs
+  for s in 3.79 3.54 3.53568 3.04 3.0 2.5 1.90 1.76784; do echo "one 'ftc_09 at $s mm' 600 step-at $N/nist_ftc_09_asme1_rd.stp $s"; done > $R/jobs
   for f in $N/*.stp; do echo "one 'tier $(basename $f .stp) at 0.05 of the diagonal' 600 step $f 0.05"; done >> $R/jobs
   echo "one 'triplet-2816 at 5 mm' 600 step-at fixtures/repro/triplet-2816.stp 5" >> $R/jobs
   echo "one 'triplet-2816 at 1 mm' 600 step-at fixtures/repro/triplet-2816.stp 1" >> $R/jobs
@@ -40,5 +43,5 @@ while read -r line; do
 done < $R/jobs
 wait
 cat $R/out.* | sort
-echo "== judged differently:"; cat $R/out.* | awk -F'|' '/DIHEDFIX/ { split($4, a, " "); if (a[4] != a[9]) print }' | sort
+echo "== judged differently:"; grep -E "DIHEDFIX old [0-9.]+ deg [a-z-]+ \| new [0-9.]+ deg" $R/out.* | awk '{ for (i = 1; i <= NF; i++) { if ($i == "old") o = $(i + 3); if ($i == "new") n = $(i + 3) } if (o != n) print }' | sort || true
 exit 0
