@@ -20,8 +20,8 @@ use std::f64::consts::PI;
 use rumi_core::tolerance::{
     BISECTOR_DEN_FLOOR, BISECTOR_DIR_FLOOR, IMPROVE_INSERT_BELOW, IMPROVE_MAX_RING_REMOVE,
     IMPROVE_MAX_RING_SPLIT, IMPROVE_MAX_ROUNDS, IMPROVE_MIN_GAIN, IMPROVE_PATIENCE,
-    IMPROVE_ROUND_GAIN, IMPROVE_SMOOTH_BELOW, IMPROVE_TOPO_BELOW, SMOOTH_ITERATIONS, SMOOTH_PULLS,
-    SMOOTH_STEPS, SPLIT_WINDOW,
+    IMPROVE_ROUND_GAIN, IMPROVE_SMOOTH_BELOW, IMPROVE_STALL_GAIN, IMPROVE_TOPO_BELOW,
+    SMOOTH_ITERATIONS, SMOOTH_PULLS, SMOOTH_STEPS, SPLIT_WINDOW,
 };
 use rumi_core::{Length, Point3};
 use rumi_mesh::VolumeMesh;
@@ -50,6 +50,8 @@ const TOPO_BELOW: f64 = IMPROVE_TOPO_BELOW.radians();
 const INSERT_BELOW: f64 = IMPROVE_INSERT_BELOW.radians();
 /// A round raised the worst tet if it gained more than this (radians).
 const GAIN: f64 = IMPROVE_ROUND_GAIN.radians();
+/// A round that grew the bad set ended the pass if it gained less than this (radians).
+const STALL_GAIN: f64 = IMPROVE_STALL_GAIN.radians();
 
 /// The operations the pass applied, by kind.
 #[derive(Debug, Clone, Default)]
@@ -701,10 +703,19 @@ impl Mesh {
     }
 }
 
+/// Rule B (spec E4-09, the rule B CR): whether a round that left `bad_now` tets under `IMPROVE_INSERT_BELOW`, against
+/// `bad_prev` before it, and a worst tet of `now` (radians), against the best worst `worst_before` before it, ends the
+/// pass: it grew the bad set and gained less than `IMPROVE_STALL_GAIN`.
+fn stalled(bad_prev: usize, bad_now: usize, worst_before: f64, now: f64) -> bool {
+    bad_now > bad_prev && now - worst_before < STALL_GAIN
+}
+
 /// Improve the interior of `refined` without touching its boundary (spec E4-09): rounds of smoothing, edge removal and
 /// 2-3 flips on the tets under `IMPROVE_TOPO_BELOW`, then insertion on those under `IMPROVE_INSERT_BELOW`, until a
 /// round changes nothing, `IMPROVE_PATIENCE` rounds in a row have not raised the worst tet by
-/// `IMPROVE_ROUND_GAIN`, or `IMPROVE_MAX_ROUNDS` rounds have run. An insertion never takes the node count past
+/// `IMPROVE_ROUND_GAIN`, a round has left more tets under `IMPROVE_INSERT_BELOW` than there were before it (before
+/// round 0: the refined mesh) while raising the worst tet by less than `IMPROVE_STALL_GAIN` (the rule B CR), or
+/// `IMPROVE_MAX_ROUNDS` rounds have run. An insertion never takes the node count past
 /// `max_nodes` (`Ops::capped`).
 ///
 /// Every boundary node is bit for bit the input's and so is the boundary; `refined.exception` is ignored and the
@@ -725,6 +736,13 @@ pub fn improve(refined: &Refined, max_nodes: usize) -> Result<Improved, TetError
     let mut ops = Ops::default();
     let mut worst = m.worst();
     let mut stale = 0;
+    // The tets under the insertion bar: before round 0, then after each round the other end tests let through.
+    let count_bad = |m: &Mesh| {
+        (0..m.t.len())
+            .filter(|&id| m.alive[id] && m.q(m.t[id]) < INSERT_BELOW)
+            .count()
+    };
+    let mut bad_prev = count_bad(&m);
     for round in 0..IMPROVE_MAX_ROUNDS {
         ops.rounds = round + 1;
         let s = m.smooth_sweep();
@@ -734,11 +752,17 @@ pub fn improve(refined: &Refined, max_nodes: usize) -> Result<Improved, TetError
         ops.smooth += s2;
         let ins = m.insert_pass(&mut ops, max_nodes);
         let now = m.worst();
+        let worst_before = worst;
         stale = if now > worst + GAIN { 0 } else { stale + 1 };
         worst = worst.max(now);
         if s + tp + s2 + ins == 0 || stale >= IMPROVE_PATIENCE {
             break;
         }
+        let bad_now = count_bad(&m);
+        if stalled(bad_prev, bad_now, worst_before, now) {
+            break;
+        }
+        bad_prev = bad_now;
     }
     // Compact: the live tets in id order.
     let tets: Vec<[usize; 4]> = (0..m.t.len())
@@ -771,6 +795,23 @@ pub fn improve(refined: &Refined, max_nodes: usize) -> Result<Improved, TetError
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // oracle: spec E4-09's end tests as amended by the rule B CR (2026-12-15): a round ends the pass when it grew the
+    // count of tets under the insertion bar and gained less than `IMPROVE_STALL_GAIN` (1 degree) on the worst.
+    #[test]
+    fn a_round_that_grows_the_bad_set_and_gains_under_a_degree_ends_the_pass() {
+        let deg = PI / 180.0;
+        let w = 5.0 * deg;
+        // grew the bad set, gained half a degree, none, or lost ground: ends
+        assert!(stalled(100, 101, w, w + 0.5 * deg));
+        assert!(stalled(100, 200, w, w));
+        assert!(stalled(100, 200, w, w - deg));
+        // grew it, but gained two degrees: goes on
+        assert!(!stalled(100, 200, w, w + 2.0 * deg));
+        // the same count or fewer, whatever the gain: goes on
+        assert!(!stalled(100, 100, w, w));
+        assert!(!stalled(100, 50, w, w));
+    }
 
     fn p(x: f64, y: f64, z: f64) -> Point3 {
         point([x, y, z])
