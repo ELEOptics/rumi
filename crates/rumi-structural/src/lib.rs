@@ -717,13 +717,14 @@ fn split_for_bonds(
     let mut layers: Vec<Layer> = order.into_iter().map(Layer::Bond).collect();
     for (i, p) in pretension.iter().enumerate() {
         let [a, b] = &p.between;
-        let apart = if share_a_face(&split, a, b) {
-            String::new()
-        } else {
-            "the regions share no face: ".to_string()
-        };
-        let (next, interface) = rumi_mesh::split_interface(&split, a, b)
-            .map_err(|e| failed("pretension", format!("pretension[{i}] {a}|{b}: {apart}{e}")))?;
+        let (next, interface) = rumi_mesh::split_interface(&split, a, b).map_err(|e| {
+            let apart = if share_a_face(&split, a, b) {
+                ""
+            } else {
+                "the regions share no face: "
+            };
+            failed("pretension", format!("pretension[{i}] {a}|{b}: {apart}{e}"))
+        })?;
         split = next;
         interfaces.push(interface);
         layers.push(Layer::Pretension(i));
@@ -1615,6 +1616,35 @@ mod tests {
         } else {
             assert!(result.is_ok());
         }
+    }
+
+    /// Given a pretension whose split fails, once on two regions that share a face (a pair named twice) and once on
+    /// two that share none; when `split_for_bonds` refuses it; then only the second says "share no face".
+    /// oracle: property the refusal text is unchanged by running `share_a_face` only on failure (#3350)
+    #[test]
+    fn only_a_split_of_regions_sharing_no_face_says_so() {
+        let refuse = |tets: Vec<[usize; 4]>, between: [&str; 2]| {
+            let mesh = VolumeMesh {
+                tets,
+                regions: vec!["a".into(), "b".into()],
+                ..VolumeMesh::default()
+            };
+            let p = Pretension {
+                between: between.map(String::from),
+                force: Force::new(1.0),
+            };
+            match split_for_bonds(&mesh, &[], &[], &[p]) {
+                Err(Error::Failed {
+                    what: "pretension",
+                    detail,
+                }) => detail,
+                other => panic!("expected pretension refusal, got {other:?}"),
+            }
+        };
+        let sharing = refuse(vec![[0, 1, 2, 3], [0, 1, 2, 4]], ["a", "a"]);
+        assert!(!sharing.contains("share no face"), "{sharing}");
+        let apart = refuse(vec![[0, 1, 2, 3], [4, 5, 6, 7]], ["a", "b"]);
+        assert!(apart.contains("the regions share no face: "), "{apart}");
     }
 
     /// Given one Tri6 cut face, corners (0,0,0), (2,0,0), (0,2,0), whose edge 0-1 mid node is moved outward by
