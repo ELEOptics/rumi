@@ -187,6 +187,14 @@ pub const MID_NODE_SAG: DistTol = DistTol(Length::new(0.02));
 /// on hex, barrel, lens 1 or Cooke Lens 1.
 pub const MESH_MIN_PIECE: DistTol = DistTol(Length::new(1e-3));
 
+/// Passes in a row that each leave no fewer triangles under the sized angle floor (`Sizing::min_angle`) than the last
+/// such pass, which end a face's angle loop (spec E4-05 step 6, "no lower", CR #3332: the user's "P", 2026-12-16).
+/// 3 (count): the same patience as `IMPROVE_PATIENCE`, a constant of its own because it judges another loop. Measured on
+/// the ring 17.5 x 40 x 100: its planar ends reach the 20 degree floor at 20 and 10 mm (and at 46.5 mm with #3296's seam
+/// rule), where at 20 mm one such pass ended them with 238 of 268 triangles under it. Each end counts 234, 234, 237
+/// before it falls, so 3 is the least patience that gets it through (2 leaves 238 under).
+pub const MESH_FLOOR_PATIENCE: usize = 3;
+
 /// The planarize snap of boundary recovery (spec E4-07, step 1): the largest spread of one coordinate over the
 /// nodes of a face for which that face is taken as an axis-aligned plane and its nodes are set to one exact value.
 /// 1e-9 mm (distance): a few decades above the `f64` round-off of a coordinate on a part of 1 m or less (about
@@ -421,13 +429,6 @@ pub const IMPROVE_MAX_ROUNDS: usize = 40;
 
 /// Rounds in a row without `IMPROVE_ROUND_GAIN` that end the pass. 3 (count), as measured.
 pub const IMPROVE_PATIENCE: usize = 3;
-
-/// Passes in a row that each leave no fewer triangles under the angle floor than the pass before them, which end a
-/// face's angle loop (spec E4-05 step 6, "no lower", CR #3332: the user's "P", 2026-12-16). 3 (count): the same patience
-/// as `IMPROVE_PATIENCE`, a constant of its own because it judges another loop. Measured: a ring's planar ends, whose
-/// first passes drop most of their placed points and so count as many slivers as before, reach the 20 degree floor at
-/// 46.5, 20 and 10 mm, where one such pass ended them with about 238 triangles under it.
-pub const MESH_ANGLE_PATIENCE: usize = 3;
 
 /// A round that leaves more tets under `IMPROVE_INSERT_BELOW` than there were before it, and raises the worst tet by
 /// less than this over the best worst before it, ends the improvement pass (spec E4-09, CR #3299: the user's

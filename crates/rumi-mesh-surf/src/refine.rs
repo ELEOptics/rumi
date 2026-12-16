@@ -453,13 +453,14 @@ pub(crate) fn run<P: Plane + ?Sized>(
 /// Sized (`params.sizing`), a triangle not bad by those whose smallest 3D angle is under `min_angle` is bad by angle
 /// only and gets its 3D circumcentre ([`Plane::place`]), inserted under the same rules; a skipped one, or one whose
 /// piece is refused, is left as it is. The loop ends when no triangle is bad, or, in a round with no chord- or
-/// normal-bad triangle, when every one bad by angle only was skipped or refused, or their count is no lower.
+/// normal-bad triangle, when every one bad by angle only was skipped or refused, or their count has been no lower in
+/// `MESH_FLOOR_PATIENCE` such rounds in a row ([`angle_loop_ends`], CR #3332).
 ///
 /// A circumcentre outside the face, or inside the diametral sphere of one of its triangle's boundary pieces, asks for
 /// that piece to be split instead ([`choose_piece`], spec E4-05, step 6, "Boundary-piece split"): the piece is recorded
 /// in `cache` ([`EdgeCache::ask`]) and that triangle takes no point. The face keeps refining: the triangles that do not
-/// ask take their points, until a pass inserts nothing (or the angle rule's "no lower" end, counted on the triangles that
-/// do not ask), and `refine` returns with the face's asks held for the round (CR #3150); the caller (`mesh`) splits the
+/// ask take their points, until a pass inserts nothing (or one round of the angle rule's "no lower", counted on the
+/// triangles that do not ask; CR #3332's patience is not applied there), and `refine` returns with the face's asks held for the round (CR #3150); the caller (`mesh`) splits the
 /// asked pieces and triangulates the faces again. A piece under `MESH_MIN_PIECE` is refused
 /// instead ([`EdgeCache::refuse`]): its triangle is left as it is, except that one bad by chord or normal gets its
 /// centroid. A round where a chord- or normal-bad triangle exists but no node can be inserted asks for the longest
@@ -608,7 +609,7 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             return Ok(());
         }
         if bad.is_empty() && !face_asked {
-            // Only the angle rule is left: `MESH_ANGLE_PATIENCE` rounds in a row that each leave no fewer triangles under
+            // Only the angle rule is left: `MESH_FLOOR_PATIENCE` rounds in a row that each leave no fewer triangles under
             // the floor than the round before end the loop (CR #3332).
             if angle_loop_ends(&mut flat, under, last_under) {
                 return Ok(());
@@ -684,8 +685,8 @@ pub(crate) fn refine<P: Plane + ?Sized>(
         }
         let free = asking.iter().filter(|&&a| !a).count();
         if face_asked && free == 0 {
-            // A face that has asked, with no chord-bad triangle left but those that ask: the angle rule's "no lower"
-            // end, on the triangles under the floor that do not ask (CR #3150).
+            // A face that has asked, with no chord-bad triangle left but those that ask: one round of the angle rule's
+            // "no lower", on the triangles under the floor that do not ask (CR #3150; CR #3332's patience is not applied).
             let under_free = under - angle_asking;
             if under_free >= last_under {
                 return Ok(());
@@ -1147,14 +1148,14 @@ enum Test {
 
 /// Whether the angle loop's "no lower" end is reached (spec E4-05 step 6, CR #3332): `flat` counts the passes in a row
 /// whose count under the floor, `under`, is no lower than the pass before's, `last_under`; a lower count resets it, and
-/// the end is the `MESH_ANGLE_PATIENCE`th such pass in a row.
+/// the end is the `MESH_FLOOR_PATIENCE`th such pass in a row.
 fn angle_loop_ends(flat: &mut usize, under: usize, last_under: usize) -> bool {
     if under >= last_under {
         *flat += 1;
     } else {
         *flat = 0;
     }
-    *flat >= rumi_core::tolerance::MESH_ANGLE_PATIENCE
+    *flat >= rumi_core::tolerance::MESH_FLOOR_PATIENCE
 }
 
 /// The kept triangle (one of `live`, sorted) that `position` is strictly inside, or `None` (on a side or a vertex, off
@@ -2911,6 +2912,7 @@ mod tests {
     fn the_angle_loop_ends_on_the_third_pass_in_a_row_with_no_fewer_under() {
         // oracle: spec E4-05 step 6 as amended by CR #3332 ("P"): three passes in a row, each with no fewer triangles
         // under the floor than the pass before, end the loop; a pass with fewer starts the count again.
+        assert_eq!(rumi_core::tolerance::MESH_FLOOR_PATIENCE, 3);
         let mut flat = 0;
         let mut ends = |under, last| angle_loop_ends(&mut flat, under, last);
         assert!(!ends(10, usize::MAX));
@@ -2923,7 +2925,6 @@ mod tests {
         assert!(!ends(9, 9));
         assert!(!ends(9, 9));
         assert!(ends(11, 9), "the third in a row ends it");
-        assert_eq!(rumi_core::tolerance::MESH_ANGLE_PATIENCE, 3);
     }
 
     #[test]

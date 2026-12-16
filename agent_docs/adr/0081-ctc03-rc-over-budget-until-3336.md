@@ -11,19 +11,19 @@ for one entry of one fixture that `crates/rumi-mesh-score/tests/committed.rs` re
 
 ## Context
 
-CR [#3332] ("P") changes spec E4-05 step 6's angle loop: its "no lower" end needs `MESH_ANGLE_PATIENCE` (3) rounds in a
+CR [#3332] ("P") changes spec E4-05 step 6's angle loop: its "no lower" end needs `MESH_FLOOR_PATIENCE` (3) rounds in a
 row with no fewer triangles under the floor, not one. On main, ctc_03 rc's planar face brep:7 left the loop with 3,091
 of its 6,422 triangles under 20 degrees, and `recover` refused that patch ("cannot be recovered as one facet"), so the
 committed tier records it refused (rank 3).
 
 Under P, brep:7 reaches the floor and `recover` gets past it. It then changes the flat patch of brep:17 without
 refusing ([#3336]), and the boundary check refuses the mesh at the end, after refine and improve. Measured on the
-release scorer, alone, with no budget:
+release scorer, `one step-at`, alone on one machine with no budget:
 
-|  | outcome | time |
+| | outcome | time |
 | -- | -- | -- |
-| main | refused:mesh-tet, brep:7 | about 30 s |
-| P | refused:boundary, brep:17 ([#3336]), failing the check right after `recover` | 136 to 166 s |
+| main | refused:mesh-tet, brep:7 | 58.6 s |
+| P | refused:boundary, brep:17 (#3336), failing the check right after `recover` | 165.9 s |
 
 So under the tier's 90 CPU s, ctc_03 rc is over-budget (rank 4), and `the_committed_tier_has_not_regressed` fails on it
 (farm rumi-87b8256-1216-084321: 1,861 passed, 1 failed). With no budget it is refused in both, at a later stage under P.

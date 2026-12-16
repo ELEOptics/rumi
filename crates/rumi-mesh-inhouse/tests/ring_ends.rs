@@ -2,7 +2,7 @@
 //! a row with no fewer triangles under the floor, so the ends' first passes of slivers do not end it.
 //!
 //! oracle: property spec E4-05 step 6 (the angle rule's floor, the user's 20 degrees) as amended by CR #3332; the ring
-//! of #3332, whose ends stopped after one pass with about 238 of 265 triangles under the floor
+//! of #3332, whose ends stopped after one pass at 20 mm with 238 of 268 triangles under the floor
 
 use rumi_core::units::{Angle, Length};
 use rumi_mesh_surf::{Params, Sizing};
