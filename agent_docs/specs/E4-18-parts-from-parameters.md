@@ -115,7 +115,9 @@ calls optical is a tag the caller gives (`opt:<n>`), which the crate never forma
    such as a D-cut's chord, keeps its midpoint even when both its ends are on a third edge's arc); when the
    tags span two bonded parts, an edge of any tag's face in either part (the curve two parts meet along, a
    capped disc's rim circle on a barrel's seat, is an edge of one part's faces and need not be of the other's),
-   whose nearest point is within `MESH_CHORD` of the midpoint (a D-cut's chord on a mount keeps its midpoint);
+   whose nearest point is within twice the chord the surface was meshed at of the midpoint (`MID_NODE_SAG`, twice
+   `MESH_CHORD`, at the default chord, ADR-0070; twice max(`MESH_CHORD`, `MESH_CHORD_PER_SIZE` x size) on a sized
+   mesh, B1 of #3325, (the user's "Approve all four", 2026-12-16)) (a D-cut's chord on a mount keeps its midpoint);
    one, the midpoint on a plane
    and `rumi_brep::query::closest_point` on a curved face. Degenerate case: an edge with one tag whose ends
    are both on a circle of the face (a chord across a planar face's corner) is inside the face and keeps its

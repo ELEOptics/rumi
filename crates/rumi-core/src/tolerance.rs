@@ -185,7 +185,9 @@ pub const MESH_CHORD_PER_SIZE: Ratio = Ratio::new(0.001);
 /// `MESH_CHORD` by the surface mesher's bound, and a straight edge whose two ends lie on a curve (a chord across a
 /// circle) is much farther. The surface mesher measures a piece's sag at its own parameters (a rational circle's
 /// middle parameter is not its arc's middle), so the sag at the midpoint can be a little over `MESH_CHORD`: the factor
-/// 2 is that margin (ADR-0070; review round 3 of the Tet10 lift, the user's choice of 2026-12-09).
+/// 2 is that margin (ADR-0070; review round 3 of the Tet10 lift, the user's choice of 2026-12-09). On a sized mesh the
+/// bound is the same factor of the chord it was meshed at (`MESH_CHORD_PER_SIZE`, B1 of #3325, the user's "Approve all
+/// four", 2026-12-16); this constant is the default chord's.
 pub const MID_NODE_SAG: DistTol = DistTol(Length::new(0.02));
 
 /// The smallest boundary piece the surface mesher's step 6 splits (spec E4-05, step 6, "Smallest piece"): a piece
