@@ -116,7 +116,8 @@ fn dihedrals(p: [V3; 4]) -> [f64; 6] {
     for k in 0..4 {
         let [a, b, c] = OPP[k];
         let mut v = cross(sub(p[b], p[a]), sub(p[c], p[a]));
-        if dot(v, sub(p[k], p[a])) > 0.0 {
+        // SCRATCH (#3318): one orientation per tet (faces opposite 1 and 3 negated), as the scratch validator.
+        if k % 2 == 1 {
             v = [-v[0], -v[1], -v[2]];
         }
         let l = norm(v);
@@ -795,6 +796,18 @@ pub fn improve(refined: &Refined, max_nodes: usize) -> Result<Improved, TetError
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SCRATCH (#3318): ftc_09's flat tet 42889 has a dihedral under R6's bar in `improve`'s own measure.
+    #[test]
+    fn scratch_improve_sees_a_flat_tets_small_dihedral() {
+        let m = min_dihedral([
+            [85.51180425914444, 1.2801600000000017, -107.70646197316678],
+            [85.47532384288341, 0.7112000000000012, -107.42647764684034],
+            [85.47532384288341, 1.2801599999999986, -107.42647764684035],
+            [85.51180425914444, 0.7112000000000012, -107.70646197316677],
+        ]);
+        assert!(m < rumi_core::tolerance::R6_MIN_DIHEDRAL.radians(), "{m}");
+    }
 
     // oracle: spec E4-09's end tests as amended by CR #3299 (2026-12-15): a round ends the pass when it grew the
     // count of tets under the insertion bar and gained less than `IMPROVE_STALL_GAIN` (1 degree) on the worst.
