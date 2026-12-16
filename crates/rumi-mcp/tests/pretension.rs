@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 
 use rumi_core::Length;
-use rumi_core::tolerance::{COINCIDENT, IMPORT_BOOLEAN, MPC_ROUND_OFF_REL};
+use rumi_core::tolerance::{COINCIDENT, IMPORT_BOOLEAN, MPC_ROUND_OFF_REL, PRETENSION_SHANK_REL};
 use rumi_mcp::call;
 use rumi_mesh::split_interface;
 use rumi_mesh_gmsh::{ElementOrder, MeshSpec, mesh_step_spec};
@@ -303,10 +303,11 @@ fn joint_shank_carries_f_over_a() {
     assert!(total > 0.0, "no cut triangle found in bolt_head");
     let shank_pa = weighted / total;
     let want_pa = FORCE_N / (area * 1e-6);
-    // The miss is printed for #3310's measurement; its bound is `PRETENSION_SHANK_REL`.
-    println!(
-        "shank stress {shank_pa} Pa against F/A {want_pa} Pa: miss {}",
-        (shank_pa - want_pa).abs() / want_pa
+    let miss = (shank_pa - want_pa).abs() / want_pa;
+    println!("shank stress {shank_pa} Pa against F/A {want_pa} Pa: miss {miss}");
+    assert!(
+        miss <= PRETENSION_SHANK_REL.ratio().value(),
+        "shank stress {shank_pa} Pa against F/A {want_pa} Pa: miss {miss}"
     );
 
     let tol = MPC_ROUND_OFF_REL.ratio().value() * FORCE_N;
