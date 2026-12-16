@@ -42,7 +42,9 @@ One or several solids per model. Several solids become one bonded mesh (below).
   the boundary check is strict: its triangles equal the overlaid surface's, no other diagonal; a swap is
   `Error::Failed { what: "boundary", .. }`, never a wrong mesh. Each solid is recovered with `recover_split` (E4-08
   step 1's split rounds, CR #3223); on a face that is not bonded, a surface triangle may come back split at
-  `recover`'s reported Steiner points on its edges, and a Steiner point on a bonded face is `Failed` `boundary`. Two bonded faces whose common loop each solid's
+  `recover`'s reported Steiner points on its edges, and a Steiner point on a bonded face is `Failed` `boundary`; where
+  the restoring step's wall swap changed a quad at such a point, the check puts that quad back first, if its two
+  triangles are within `MESH_ANGLE` (CR #3300). Two bonded faces whose common loop each solid's
   surface mesher sampled differently (it splits the boundary pieces its own faces ask for: a spacer's end and a
   retainer's end on one circle) first get the union of both samplings (below, `interface::overlay` step 2).
 - `mesh_step(step, &Spec, runs_root) -> Result<(Run, VolumeMesh), rumi_core::Error>`: reads `step` with the spec's
