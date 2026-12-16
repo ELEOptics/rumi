@@ -822,8 +822,35 @@ pub fn improve(refined: &Refined, max_nodes: usize) -> Result<Improved, TetError
             .count()
     };
     let mut bad_prev = count_bad(&m);
+    // SCRATCH (W, never for review): `RUMI_WORK_LOG` = a file each round's node count, the node-rounds so far, the
+    // worst dihedral and the seconds since the pass began are appended to.
+    let scratch_log = std::env::var_os("RUMI_WORK_LOG");
+    let scratch_t = std::time::Instant::now();
+    let mut scratch_cum: u64 = 0;
+    let scratch_label = {
+        let t = std::thread::current();
+        match t.name() {
+            Some(n) if n != "main" => n.to_string(),
+            _ => std::env::args().skip(1).collect::<Vec<_>>().join(" "),
+        }
+    };
+    let scratch_write = |line: String| {
+        if let Some(p) = &scratch_log {
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
+                let _ = f.write_all(format!("{line}\n").as_bytes());
+            }
+        }
+    };
+    scratch_write(format!(
+        "WORK\t{scratch_label}\t0\t{}\t0\t{:.4}\t{:.3}",
+        m.pt.len(),
+        worst.to_degrees(),
+        scratch_t.elapsed().as_secs_f64()
+    ));
     for round in 0..IMPROVE_MAX_ROUNDS {
         ops.rounds = round + 1;
+        scratch_cum += m.pt.len() as u64;
         let s = m.smooth_sweep();
         ops.smooth += s;
         let tp = m.topo_pass(&mut ops);
@@ -834,6 +861,13 @@ pub fn improve(refined: &Refined, max_nodes: usize) -> Result<Improved, TetError
         let worst_before = worst;
         stale = if now > worst + GAIN { 0 } else { stale + 1 };
         worst = worst.max(now);
+        scratch_write(format!(
+            "WORK\t{scratch_label}\t{}\t{}\t{scratch_cum}\t{:.4}\t{:.3}",
+            round + 1,
+            m.pt.len(),
+            now.to_degrees(),
+            scratch_t.elapsed().as_secs_f64()
+        ));
         if s + tp + s2 + ins == 0 || stale >= IMPROVE_PATIENCE {
             break;
         }
@@ -843,6 +877,12 @@ pub fn improve(refined: &Refined, max_nodes: usize) -> Result<Improved, TetError
         }
         bad_prev = bad_now;
     }
+    scratch_write(format!(
+        "WORKEND\t{scratch_label}\t{}\t{scratch_cum}\t{:.4}\t{:.3}",
+        ops.rounds,
+        worst.to_degrees(),
+        scratch_t.elapsed().as_secs_f64()
+    ));
     // Compact: the live tets in id order.
     let tets: Vec<[usize; 4]> = (0..m.t.len())
         .filter(|&id| m.alive[id])

@@ -48,7 +48,10 @@ impl Default for Params {
     /// `MESH_CHORD`, `MESH_ANGLE`, `DEFAULT_FACE_BUDGET` and no sizing.
     fn default() -> Self {
         Self {
-            chord: MESH_CHORD,
+            // SCRATCH (W): `RUMI_SCRATCH_CHORD` (mm) replaces the default chord.
+            chord: std::env::var("RUMI_SCRATCH_CHORD").map_or(MESH_CHORD, |c| {
+                DistTol::new(rumi_core::Length::new(c.parse().unwrap()))
+            }),
             angle: MESH_ANGLE,
             max_points_per_face: DEFAULT_FACE_BUDGET,
             sizing: None,
