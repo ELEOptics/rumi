@@ -2595,6 +2595,67 @@ mod tests {
         (surface, nodes, mesh)
     }
 
+    /// NIST ftc_08 ap242-e2's brep:148 under B1's chord (#3342), as recover and refine left it: the flat patch
+    /// 0-1-3, 1-2-3 (one tag, exactly coplanar), the triangle T = 2-4-3 beside it on the edge 2-3, and T's neighbour
+    /// 5-3-4 across 3-4, all of the tag `f`; recover split 2-3 at node 6 (ftc_08's 113107, 1.4e-14 mm off T's plane) and
+    /// 3-4 at node 7 (113109, 5e-18 mm off), and refine swapped the quad 2-4-7-6 inside T to its other diagonal 2-7.
+    /// Surface node ids 22778, 4802, 22779, 54261, 54319, 54061 in the dump, as recover's snap left them: 22779's x one
+    /// ulp up onto the plane x = 155.8036 of the other two (E4-07 step 1), which makes 0-1-3, 1-2-3 one flat patch.
+    fn ftc08_brep148() -> (SurfaceMesh, Vec<rumi_core::units::Point3>, VolumeMesh) {
+        let at = |x: u64, y: u64, z: u64| [f64::from_bits(x), f64::from_bits(y), f64::from_bits(z)];
+        let surface_nodes = [
+            at(0x406379b71758e219, 0x40542a91228afda0, 0x401c72b020c49ba6),
+            at(0x406379b71758e219, 0x40544eab367a0f84, 0x401c72b020c49ba6),
+            at(0x406379b71758e219, 0x405472c54a692166, 0x401c72b020c49ba6),
+            at(0x4063773472080973, 0x40543c9e2c828692, 0x401f323f5217edb6),
+            at(0x4063773472080973, 0x405484d25460aa57, 0x401f323f5217edd9),
+            at(0x40637283da89ad5c, 0x405460b840719873, 0x402085cf685bd52d),
+        ];
+        let surface = SurfaceMesh {
+            nodes: surface_nodes.iter().map(|&[x, y, z]| pt(x, y, z)).collect(),
+            boundary: [(
+                "f".to_string(),
+                vec![[0, 1, 3], [1, 2, 3], [2, 4, 3], [5, 3, 4]],
+            )]
+            .into_iter()
+            .collect(),
+            ..SurfaceMesh::default()
+        };
+        let (nodes, mut mesh) = split_of(
+            surface.clone(),
+            &[
+                (
+                    [2, 3],
+                    at(0x40637875c4b075c6, 0x405457b1bb75d3fc, 0x401dd277b96e44ae),
+                ),
+                (
+                    [3, 4],
+                    at(0x4063773472080973, 0x40545f9639a8eda2, 0x401f323f5217edc7),
+                ),
+            ],
+        );
+        let tris = mesh.boundary.get_mut("f").expect("the tag f");
+        for (old, new) in [([2, 4, 6], [2, 4, 7]), ([6, 4, 7], [7, 6, 2])] {
+            let i = tris
+                .iter()
+                .position(|t| *t == old)
+                .expect("recover's split of T");
+            tris[i] = new;
+        }
+        (surface, nodes, mesh)
+    }
+
+    /// Given [`ftc08_brep148`]; when its boundary is checked; then it passes: the swapped triangle 7-6-2 has one surface
+    /// node and no directed surface edge, but its edge 6 -> 2 runs along T's directed edge 3 -> 2 (6 split 2-3), so it
+    /// is compared with T, not with the flat patch whose plane is nearer it in `f64`.
+    /// oracle: property spec E4-09 (refine's wall swap within `MESH_ANGLE` of recover's split triangle is accepted, CR
+    /// #3300); measurement ftc_08 ap242-e2's B1 surface dump, refused here after refine (#3342)
+    #[test]
+    fn a_swap_inside_a_split_triangle_beside_a_flat_patch_is_compared_with_that_triangle() {
+        let (surface, nodes, mesh) = ftc08_brep148();
+        check_boundary(&surface, &nodes, &mesh).expect("the swap inside T passes");
+    }
+
     /// Given [`ctc03_brep17`]; when its boundary is checked; then it passes: the half 3-6-8 is on both patches' nodes and
     /// nearer the flat patch's plane in `f64`, but its directed edge 3-6 is the single triangle's, so it is compared
     /// with that one.
