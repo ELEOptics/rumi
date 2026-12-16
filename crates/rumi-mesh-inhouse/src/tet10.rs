@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rumi_brep::{Brep, EdgeId, FaceId, query};
 use rumi_core::Error;
-use rumi_core::tolerance::{COINCIDENT, MID_NODE_SAG};
+use rumi_core::tolerance::{COINCIDENT, DistTol, MESH_CHORD, MID_NODE_SAG};
 use rumi_core::units::{Length, Param, Point3};
 use rumi_mesh::VolumeMesh;
 use rumi_nurbs::{Analytic, Curve3D};
@@ -154,10 +154,21 @@ struct Geometry<'a> {
     /// The curved edges of each tag's faces: `(part, edge)`, each once. A straight edge is left out: its
     /// midpoint is already on it.
     curves: BTreeMap<&'a str, Vec<(usize, EdgeId)>>,
+    /// How far across parts a mid node may move off its edge's midpoint onto a curve: `MID_NODE_SAG` at
+    /// `MESH_CHORD`, and the same factor (2) of the chord the surface was meshed at (B1, #3325).
+    sag: f64,
 }
 
 impl<'a> Geometry<'a> {
+    #[cfg(test)]
     fn new(parts: &'a [&'a Brep]) -> Self {
+        Self::new_at(parts, MESH_CHORD)
+    }
+
+    /// [`Geometry::new`] for a surface meshed at `chord`.
+    fn new_at(parts: &'a [&'a Brep], chord: DistTol) -> Self {
+        let sag =
+            MID_NODE_SAG.length().value() / MESH_CHORD.length().value() * chord.length().value();
         let mut faces: BTreeMap<&str, Vec<FaceRef>> = BTreeMap::new();
         let mut curves: BTreeMap<&str, Vec<(usize, EdgeId)>> = BTreeMap::new();
         for (k, brep) in parts.iter().enumerate() {
@@ -195,6 +206,7 @@ impl<'a> Geometry<'a> {
             parts,
             faces,
             curves,
+            sag,
         }
     }
 
@@ -247,7 +259,7 @@ impl<'a> Geometry<'a> {
                         continue;
                     }
                     let (p, d) = nearest_on_curve(curve, domain, straight)?;
-                    if across && d > MID_NODE_SAG.length().value() {
+                    if across && d > self.sag {
                         continue;
                     }
                     if best.is_none_or(|(_, bd)| d < bd) {
@@ -325,6 +337,8 @@ fn det_jacobian(x: &[V; 10], l: [f64; 4]) -> f64 {
 /// edge between two faces of one part it is the point nearest the midpoint of a curved B-rep edge they share and
 /// both end nodes are on; between faces of two bonded parts, of a curved B-rep edge of any of those faces both end
 /// nodes are on, within `MID_NODE_SAG` of the midpoint; inside a curved face, the face's (`rumi_brep::query::closest_point`).
+/// That bound is for a mesh at the default chord; `mesh_parts_run` promotes a sized mesh at its own chord, twice it
+/// (B1, #3325).
 ///
 /// # Errors
 /// `Error::Failed` with `what` `"tet10"`:
@@ -333,19 +347,41 @@ fn det_jacobian(x: &[V; 10], l: [f64; 4]) -> f64 {
 /// boundary (the detail names the tet: mesh finer, the boundary curves more than the element is thick).
 /// Nothing is straightened to pass.
 pub fn promote(mesh: &VolumeMesh, parts: &[Part]) -> Result<VolumeMesh, Error> {
+    promote_at(mesh, parts, MESH_CHORD)
+}
+
+/// [`promote`] of a mesh whose surface was meshed at `chord` (a sized mesh's, `crate::sized_chord`; B1, #3325): across
+/// parts a mid node goes on a curve within twice `chord` of the midpoint (ADR-0070's factor; `MID_NODE_SAG` at
+/// `MESH_CHORD`).
+pub(crate) fn promote_at(
+    mesh: &VolumeMesh,
+    parts: &[Part],
+    chord: DistTol,
+) -> Result<VolumeMesh, Error> {
     let breps: Vec<&Brep> = parts.iter().map(|p| &p.brep).collect();
-    promote_bonded(mesh, &breps)
+    promote_bonded_at(mesh, &breps, chord)
 }
 
 /// [`promote`] on B-reps whose faces carry the mesh's boundary tags (parts, or a STEP's solids tagged by
 /// `crate::faces::tag_copies`), any number of them: the Tet10 of a bonded mesh of several parts too (ADR-0064,
 /// ADR-0070). An edge where two parts meet carries a tag of each, and its mid-edge node goes on the curved B-rep edge
 /// of either part that both its end nodes lie on, within `MID_NODE_SAG` of the midpoint.
+#[cfg(test)]
 pub(crate) fn promote_bonded(mesh: &VolumeMesh, parts: &[&Brep]) -> Result<VolumeMesh, Error> {
+    promote_bonded_at(mesh, parts, MESH_CHORD)
+}
+
+/// [`promote_bonded`] of a mesh whose surface was meshed at `chord` (B1, #3325): across parts a mid node goes on a
+/// curve within twice `chord` of the midpoint.
+pub(crate) fn promote_bonded_at(
+    mesh: &VolumeMesh,
+    parts: &[&Brep],
+    chord: DistTol,
+) -> Result<VolumeMesh, Error> {
     if !mesh.tet_mids.is_empty() || !mesh.boundary_mids.is_empty() {
         return Err(failed("the mesh has mid-edge nodes already".into()));
     }
-    let geometry = Geometry::new(parts);
+    let geometry = Geometry::new_at(parts, chord);
     if let Some(tag) = mesh.boundary.keys().find(|t| !geometry.has(t)) {
         return Err(failed(format!(
             "boundary tag {tag:?} names no face of the parts: the mid-edge nodes of its triangles have no surface"

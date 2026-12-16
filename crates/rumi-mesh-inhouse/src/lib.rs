@@ -1375,6 +1375,16 @@ pub fn promote_solids(
     model: &StepModel,
     queries: &[FaceQuery],
 ) -> Result<VolumeMesh, Error> {
+    promote_solids_at(mesh, model, queries, MESH_CHORD)
+}
+
+/// [`promote_solids`] of a mesh whose surface was meshed at `chord` (a sized mesh's, [`sized_chord`]; B1, #3325).
+fn promote_solids_at(
+    mesh: &VolumeMesh,
+    model: &StepModel,
+    queries: &[FaceQuery],
+    chord: DistTol,
+) -> Result<VolumeMesh, Error> {
     let solids = named_solids(model);
     let matched = if queries.is_empty() {
         Vec::new()
@@ -1383,7 +1393,7 @@ pub fn promote_solids(
     };
     let tagged = faces::tag_copies(&solids, &matched, true);
     let breps: Vec<&Brep> = tagged.iter().collect();
-    tet10::promote_bonded(mesh, &breps)
+    tet10::promote_bonded_at(mesh, &breps, chord)
 }
 
 /// Meshes named solids: one alone, or several bonded ([`mesh_solids`]); the name is the region.
@@ -1523,7 +1533,12 @@ pub fn mesh_step_ordered(
         let mesh = mesh_solids_with_faces(&model, spec, queries)?;
         match order {
             Order::Linear => Ok(mesh),
-            Order::Quadratic => validated(promote_solids(&mesh, &model, queries)?),
+            Order::Quadratic => validated(promote_solids_at(
+                &mesh,
+                &model,
+                queries,
+                sized_chord(spec.max_edge),
+            )?),
         }
     })
 }
@@ -1704,7 +1719,7 @@ pub fn mesh_parts_run(
         let mesh = mesh_parts(&parts, max_edge)?;
         match order {
             Order::Linear => Ok(mesh),
-            Order::Quadratic => validated(promote(&mesh, &parts)?),
+            Order::Quadratic => validated(tet10::promote_at(&mesh, &parts, sized_chord(max_edge))?),
         }
     })
 }

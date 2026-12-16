@@ -19,7 +19,10 @@
   "I approve rumi's two CRs", 2026-12-15, and "Yes, I accept" for the revised sentence, 2026-12-15; Outputs, `Frozen`);
   every swapped wall quad within `MESH_ANGLE` by CR [#3324] (the user's "all", 2026-12-16; Outputs, `Frozen`); the
   patch a triangle on several is compared with, by its directed surface edge first, by CR [#3336] (the user's "Approve as
-  written", 2026-12-16; Outputs, `Frozen`)
+  written", 2026-12-16; Outputs, `Frozen`);
+  a sized mesh's chord, max(`MESH_CHORD`, `MESH_CHORD_PER_SIZE` x `max_edge`), and Tet10's mid-node sag across parts at
+  twice that chord, by [#3325]'s B1 (the user's "Both: B1 default, B2 override", "k = 0.001" and "Land B1; fix #3342
+  alongside", 2026-12-16; Inputs, Tet10)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
@@ -65,6 +68,10 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
   removes the parameter.
 - `max_edge` (for `refine_frozen_sized`, ADR-0071, rule v3): the size bound in mm, finite and above zero (else
   `InvalidBound`). `mesh_solids` passes sqrt 2 times its `h` (`INTERIOR_SIZE_BAND`).
+- The sized surface (`mesh_solids`, `mesh_parts`, B1 of [#3325]): `rumi_mesh_surf::mesh` with the size `h`, minimum
+  angle 20 degrees and the chord max(`MESH_CHORD`, `MESH_CHORD_PER_SIZE` x `h`), so `MESH_CHORD` exactly up to 10 mm
+  and 0.001 `h` above it; a Tet10 mesh made of it (`mesh_parts_run`, `mesh_step_ordered`) moves a mid node across parts
+  onto a curve within twice that chord, where `MID_NODE_SAG` (twice `MESH_CHORD`) is that bound at the default chord.
 - `max_nodes`: the cap on the node count, input nodes included, no default (E4-08). `refine_frozen` and `improve` return
   `NodeCap` at once for an input already over it.
 - `refined` (for `improve`): any `Refined` whose mesh passes `Check::ALL`; `exception` is accepted and ignored (`improve`
@@ -549,4 +556,5 @@ edges.
 [#3299]: https://github.com/ELEOptics/rumi/issues/3299
 [#3300]: https://github.com/ELEOptics/rumi/issues/3300
 [#3324]: https://github.com/ELEOptics/rumi/issues/3324
+[#3325]: https://github.com/ELEOptics/rumi/issues/3325
 [#3336]: https://github.com/ELEOptics/rumi/issues/3336
