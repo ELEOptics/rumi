@@ -118,3 +118,26 @@ fn a_flat_tet_has_dihedrals_near_0_and_180() {
         "{tet:?}"
     );
 }
+
+/// #3318: the closed-form flat tet. Given the unit square's corners in order around it, (0,0,0), (1,0,0), (1,1,0),
+/// (0,1,0), taken as a tet; when its dihedrals are measured; then the four sides' are exactly 0 and the two
+/// diagonals' exactly 180 degrees: so the rule does not rest on one part's tet. The orientation check refuses this tet
+/// (`orient3d` is exactly zero); the measure is asked of it all the same.
+///
+/// oracle: closed form. The faces' normals are exactly (0, 0, +1) or (0, 0, -1), so each angle is the `acos` of exactly
+/// 1 or -1: 0 at a side, where both faces lie on one side of the edge, and pi at a diagonal, where they lie on opposite
+/// sides.
+#[test]
+fn the_unit_square_as_a_tet_has_dihedrals_0_and_180() {
+    let square = mesh_of([[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.]]);
+    let report = square.validate();
+    let hist = report.dihedral_histogram();
+    println!("{report}\n{hist:?}");
+    assert_eq!(hist[0], 4, "the four sides: {hist:?}");
+    assert_eq!(hist[17], 2, "the two diagonals: {hist:?}");
+    assert_eq!(report.min_dihedral().unwrap().radians(), 0.0);
+    assert_eq!(
+        report.max_dihedral().unwrap().radians(),
+        std::f64::consts::PI
+    );
+}
