@@ -707,6 +707,9 @@ pub(crate) fn refine<P: Plane + ?Sized>(
     let floor = params.sizing.map(|s| s.min_angle.value());
     // The number of triangles under the floor in the last round that left no chord- or normal-bad triangle ("no lower").
     let mut last_under = usize::MAX;
+    // SCRATCH (#3332): the points the last pass placed but dropped, and the angle passes in a row with no fewer under.
+    let mut scratch_dropped = 0usize;
+    let mut scratch_flat = 0usize;
     // Each triangle's chord-or-normal verdict, by its corners as `kept` gives them: a function of those corners, which
     // no insertion moves, so it is read once and kept while the triangle stays (a chart face's read is `closest_point`).
     let mut verdict: HashMap<[usize; 3], bool, Fast> = HashMap::default();
@@ -852,7 +855,18 @@ pub(crate) fn refine<P: Plane + ?Sized>(
                 );
             }
             // Only the angle rule is left: a round that leaves no fewer triangles under the floor ends the loop.
+            // SCRATCH (#3332, R: requeue): a pass that dropped placed points does not count toward the stop; (P:
+            // patience) three such passes in a row end it.
+            let scratch_requeue =
+                std::env::var_os("RUMI_ANGLE_REQUEUE").is_some() && scratch_dropped > 0;
             if under >= last_under {
+                scratch_flat += 1;
+            } else {
+                scratch_flat = 0;
+            }
+            let scratch_patience =
+                std::env::var_os("RUMI_ANGLE_PATIENCE").is_some() && scratch_flat < 3;
+            if under >= last_under && !scratch_requeue && !scratch_patience {
                 return Ok(());
             }
             last_under = under;
@@ -1156,11 +1170,25 @@ pub(crate) fn refine<P: Plane + ?Sized>(
         // triangle it was found strictly inside is still a face ([`still_a_face`]), with no second walk; a centroid's walk
         // starts at a vertex near it, not at spade's last-used vertex (the answer is the same, `in_live_face_near`). A
         // point goes in only strictly inside a face, so the insertion is the same whatever vertex spade's walk starts from.
+        scratch_dropped = 0;
         for ([x, y], test) in chord_points.chain(circumcentres) {
-            let in_face = match test {
+            let mut in_face = match test {
                 Test::Found(t) => t.is_some_and(|t| still_a_face(cdt, t)),
                 Test::Walk(near) => in_live_face_near(cdt, Point2::new(x, y), &live, near),
             };
+            // SCRATCH (#3332, L: relocate): a point found strictly inside a kept triangle that is no longer a face is
+            // still inside the face (insertions do not move its boundary); it goes in where it is strictly inside a
+            // face of the triangulation now.
+            if !in_face && let Test::Found(Some(t)) = test {
+                if std::env::var_os("RUMI_ANGLE_RELOCATE").is_some() {
+                    let pos = cdt
+                        .locate_with_hint(Point2::new(x, y), FixedVertexHandle::from_index(t[0]));
+                    in_face = matches!(pos, PositionInTriangulation::OnFace(_));
+                }
+                if !in_face {
+                    scratch_dropped += 1;
+                }
+            }
             if !in_face {
                 continue;
             }
