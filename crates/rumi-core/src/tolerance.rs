@@ -410,8 +410,8 @@ pub const IMPROVE_PATIENCE: usize = 3;
 /// less than this over the best worst before it, ends the improvement pass (spec E4-09, CR #3299: the user's
 /// "Approve as written (Recommended)", 2026-12-15). 1 degree in rad (angle): stated before any run, not tuned; about
 /// 175 times `IMPROVE_ROUND_GAIN`, so it judges rounds that grow the mesh's bad set, not rounds that merely crawl.
-/// Measured: it ends nist stc_08 and ftc_09 after one or two rounds, where they ran for hours, and fires on no part
-/// that passes.
+/// Measured: it ends nist stc_08 and ftc_09 after one or two rounds, where stc_08 hit the 4 h cap and ftc_09 ran 11
+/// rounds and about 19 minutes of `improve` before its refusal, and fires on no part that passes.
 pub const IMPROVE_STALL_GAIN: AngTol = AngTol(std::f64::consts::PI / 180.0);
 
 /// Split rounds before the restoring step's refusal (spec E4-08 step 1, CR #3223): each round splits the encroached
