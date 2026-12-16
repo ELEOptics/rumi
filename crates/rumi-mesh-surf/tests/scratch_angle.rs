@@ -1,0 +1,5 @@
+//! SCRATCH (#3332, never pushed): the angle loop's switches `RUMI_ANGLE_PATIENCE`, `RUMI_ANGLE_REQUEUE` and the log
+//! `RUMI_ANGLE_LOG` live in `refine`; this file only marks the scratch commit as touching a test.
+// oracle: measurement none, the file asserts nothing
+#[test]
+fn scratch_angle() {}
