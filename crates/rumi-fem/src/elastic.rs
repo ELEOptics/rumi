@@ -422,7 +422,8 @@ pub struct Constrained {
 /// gap. Each row eliminates its slave displacement component, `u_s = Σ c u_i + c_g g + b` (m); `gap_force`
 /// is the generalized force on each extra dof `g` (its index is the row's `gap.0`), N, and its length is
 /// the number of extras. The result's [`Constrained::gap`] is each `g`. A row whose slave is fixed, is
-/// the slave of two rows or is another row's master, or that names a dof or gap outside the model, is
+/// the slave of two rows or is another row's master, that takes its own slave as a master, or that names a
+/// dof or gap outside the model, is
 /// [`Error::Constraint`]. With no rows and no gap it is [`solve_elastic_bonded`], to the bit. The other
 /// errors are [`solve_elastic_bonded`]'s.
 #[allow(clippy::too_many_arguments)]
