@@ -271,7 +271,9 @@ type Live = Vec<Option<(usize, [usize; 3])>>;
 /// triangles of one tag that share an edge, wound one way, whose quad has four distinct nodes and has `s` on one of its
 /// diagonals; undoing it puts the quad's other diagonal back. It is undone only if the two triangles it gives back
 /// have outward normals within `MESH_ANGLE` of each other (the restoring step's own condition, checked here), each
-/// undo moves the count one step toward `target`, and at most `|count - target|` undos are made. The point's new
+/// undo moves the count one step toward `target`, and at most `|count - target|` undos are made; where several qualify,
+/// the orders are searched depth-first in triangle order and an undo after which the point cannot reach a split is
+/// backed out (#3342: the first one found may be a legal swap that no second one completes). The point's new
 /// triangle ids when it reaches `target` with a fan `unsplit` then undoes; `None` (refused) otherwise. The ids of the
 /// triangles it gives back go into `put_back`: they, and what they merge into, must pass [`surface_or_legal_swap`].
 #[allow(clippy::too_many_arguments)]
@@ -345,14 +347,18 @@ fn unswap_at(
     };
     let ids = live(tris, at);
     let swaps = ids.len().abs_diff(target);
-    for _ in 0..swaps {
+    let grow = ids.len() < target;
+    if swaps == 0 {
+        return undoable(tris, &ids).then_some(ids);
+    }
+    // The put-backs that move the count one step toward `target`, within `MESH_ANGLE`, in triangle order: (i, j, the
+    // tag, the two triangles given back).
+    let put_backs = |tris: &Live, at: &BTreeMap<usize, Vec<usize>>| -> Vec<PutBack> {
         let ids = live(tris, at);
-        let grow = ids.len() < target;
-        // Candidates, in id order: (i, j, the two triangles given back).
-        let mut cands: Vec<(usize, usize, usize, [[usize; 3]; 2])> = Vec::new();
+        let mut cands: Vec<PutBack> = Vec::new();
         for &i in &ids {
-            let (g, t) = tris[i]?;
-            let (a, b) = after(t, s)?;
+            let Some((g, t)) = tris[i] else { continue };
+            let Some((a, b)) = after(t, s) else { continue };
             if grow {
                 // (s, a, b) and (b, a, y): diagonal a-b goes back to s-y, giving (s, a, y) and (s, y, b).
                 for (k, e) in tris.iter().enumerate() {
@@ -380,39 +386,70 @@ fn unswap_at(
                 }
             }
         }
-        let mut done = false;
-        for (i, j, g, [n1, n2]) in cands {
-            if !near_planar(n1, n2) {
-                continue;
+        cands.retain(|&(_, _, _, [n1, n2])| near_planar(n1, n2));
+        cands
+    };
+    // Depth-first over the orders of the put-backs (#3342): the first sequence of `swaps` of them after which the point
+    // undoes. Each frame is a step's candidates and the next to try; `made` holds each step's put-back (i, j, their
+    // triangles before it, the triangle count before it) to back it out.
+    let mut frames: Vec<(Vec<PutBack>, usize)> = vec![(put_backs(tris, at), 0)];
+    let mut made: Vec<Made> = Vec::new();
+    while let Some(top) = frames.last_mut() {
+        let Some(&(i, j, g, [n1, n2])) = top.0.get(top.1) else {
+            frames.pop();
+            if let Some(m) = made.pop() {
+                back_out(tris, at, put_back, m);
             }
-            let (ti, tj) = (tris[i], tris[j]);
-            tris[i] = None;
-            tris[j] = None;
-            put_back.extend([tris.len(), tris.len() + 1]);
-            push(tris, at, g, n1);
-            push(tris, at, g, n2);
-            let now = live(tris, at);
-            if now.len() != target || undoable(tris, &now) {
-                done = true;
-                break;
-            }
-            let n = tris.len();
-            put_back.retain(|&k| k < n - 2);
-            tris.truncate(n - 2);
-            for v in n1.iter().chain(n2.iter()) {
-                if let Some(l) = at.get_mut(v) {
-                    l.retain(|&k| k < n - 2);
-                }
-            }
-            tris[i] = ti;
-            tris[j] = tj;
+            continue;
+        };
+        top.1 += 1;
+        made.push((i, j, tris[i], tris[j], tris.len()));
+        tris[i] = None;
+        tris[j] = None;
+        put_back.extend([tris.len(), tris.len() + 1]);
+        push(tris, at, g, n1);
+        push(tris, at, g, n2);
+        if made.len() < swaps {
+            frames.push((put_backs(tris, at), 0));
+            continue;
         }
-        if !done {
-            return None;
+        let now = live(tris, at);
+        if undoable(tris, &now) {
+            return Some(now);
+        }
+        if let Some(m) = made.pop() {
+            back_out(tris, at, put_back, m);
         }
     }
-    let ids = live(tris, at);
-    undoable(tris, &ids).then_some(ids)
+    None
+}
+
+/// A put-back of [`unswap_at`]: the two triangles' ids, their tag and the two triangles it gives back.
+type PutBack = (usize, usize, usize, [[usize; 3]; 2]);
+
+/// A put-back [`unswap_at`] made: the two triangles' ids, what they were, and the triangle count before it.
+type Made = (
+    usize,
+    usize,
+    Option<(usize, [usize; 3])>,
+    Option<(usize, [usize; 3])>,
+    usize,
+);
+
+/// Backs out the put-back `m` (the last made): the two triangles it gave back go, the two it took return.
+fn back_out(
+    tris: &mut Live,
+    at: &mut BTreeMap<usize, Vec<usize>>,
+    put_back: &mut BTreeSet<usize>,
+    (i, j, ti, tj, n): Made,
+) {
+    put_back.retain(|&k| k < n);
+    tris.truncate(n);
+    for l in at.values_mut() {
+        l.retain(|&k| k < n);
+    }
+    tris[i] = ti;
+    tris[j] = tj;
 }
 
 /// Each tag's triangles once the splits are undone, and those of them a put-back gave back ([`unswap_at`]).
@@ -2630,7 +2667,7 @@ mod tests {
     }
 
     /// NIST ftc_08 ap242-e2's brep:148 under B1's chord (#3342), as recover and refine left it: the flat patch
-    /// 0-1-3, 1-2-3 (one tag, exactly coplanar), the triangle T = 2-4-3 beside it on the edge 2-3, and T's neighbour
+    /// 0-1-3, 1-2-3 (one tag, exactly coplanar), the triangle T = 2-4-3 beside it on the edge 2-3, and T's neighbor
     /// 5-3-4 across 3-4, all of the tag `f`; recover split 2-3 at node 6 (ftc_08's 113107, 1.4e-14 mm off T's plane) and
     /// 3-4 at node 7 (113109, 5e-18 mm off), and refine swapped the quad 2-4-7-6 inside T to its other diagonal 2-7.
     /// Surface node ids 22778, 4802, 22779, 54261, 54319, 54061 in the dump, as recover's snap left them: 22779's x one
@@ -2809,6 +2846,21 @@ mod tests {
         let (surface, nodes, mesh) = ftc08_brep17();
         check_boundary(&surface, &nodes, &mesh)
             .expect("the two swaps inside the split triangle are put back");
+    }
+
+    /// Given [`ftc08_brep17`] with the split point 9 moved ten times `PLANAR_SNAP` off its edge 0-2; when its boundary
+    /// is checked; then it is `Failed` `boundary`: the search over put-backs ends only in a split the undo accepts, so
+    /// no point farther off its edge passes.
+    /// oracle: property spec E4-09 as amended by CR #3249 (a point of four triangles lies within `PLANAR_SNAP` of the
+    /// edge it split)
+    #[test]
+    fn a_split_triangle_with_two_swaps_and_its_point_off_the_edge_is_failed() {
+        let (surface, nodes, mut mesh) = ftc08_brep17();
+        let off = 10.0 * rumi_core::tolerance::PLANAR_SNAP.length().value();
+        mesh.nodes[9].x = rumi_core::Length::new(mesh.nodes[9].x.value() + off);
+        let mut moved = nodes;
+        moved[9] = mesh.nodes[9];
+        boundary_failed(check_boundary(&surface, &moved, &mesh));
     }
 
     /// Given [`ctc03_brep17`]; when its boundary is checked; then it passes: the half 3-6-8 is on both patches' nodes and
