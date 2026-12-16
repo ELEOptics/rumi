@@ -635,6 +635,12 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             *asked = true;
             true
         };
+        // The face's two-use pieces this pass (CR #3296).
+        let two_use = two_use_pieces(cdt, node_of);
+        let on_two_use = |position, at: [f64; 2]| {
+            found_in_kept(cdt, position, &live)
+                .is_some_and(|t| on_two_use_side(cdt, t, node_of, &two_use, at))
+        };
         let mut chord_circum: Vec<Option<([f64; 2], Test)>> = vec![None; bad.len()];
         // The chord-bad triangles that asked: they take no point this pass (CR #3150).
         let mut asking = vec![false; bad.len()];
@@ -648,7 +654,13 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             found.insert(a.t, near);
             let outside = !kept_at(cdt, position, &live);
             let sides = piece_sides(cdt, a.t, &a.corners, node_of);
-            match choose_piece(&sides, a.centre, outside) {
+            match ask_for(
+                &sides,
+                a.centre,
+                outside,
+                on_two_use(position, a.at),
+                &two_use,
+            ) {
                 None => {
                     // In a kept triangle but on a side of one (not `OnFace`), it is not inserted (step 6d): the
                     // centroid is, as where it is off the face.
@@ -668,7 +680,13 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             let position = cdt.locate_with_hint(Point2::new(a.at[0], a.at[1]), near);
             let outside = !kept_at(cdt, position, &live);
             let sides = piece_sides(cdt, a.t, &a.corners, node_of);
-            match choose_piece(&sides, a.centre, outside) {
+            match ask_for(
+                &sides,
+                a.centre,
+                outside,
+                on_two_use(position, a.at),
+                &two_use,
+            ) {
                 None => {
                     circumcentres.push((a.at, Test::Found(found_in_kept(cdt, position, &live))))
                 }
@@ -1140,6 +1158,84 @@ fn near_of(cdt: &Cdt, position: PositionInTriangulation) -> Option<FixedVertexHa
 enum Test {
     Found(Option<[usize; 3]>),
     Walk(FixedVertexHandle),
+}
+
+/// The face's two-use pieces: the pieces two or more constraint edges of `cdt` carry, one at each end of the face's
+/// period (its cut, or a seam edge's two trims; spec E4-05 step 3), as node keys ([`crate::edges::piece_key`]).
+fn two_use_pieces(cdt: &Cdt, node_of: &[usize]) -> HashSet<[usize; 2]> {
+    let mut seen: HashMap<[usize; 2], usize> = HashMap::new();
+    for e in cdt.undirected_edges() {
+        if !cdt.is_constraint_edge(e.fix()) {
+            continue;
+        }
+        let [a, b] = e.vertices().map(|v| v.fix().index());
+        let (Some(&na), Some(&nb)) = (node_of.get(a), node_of.get(b)) else {
+            continue;
+        };
+        if na != nb {
+            *seen.entry(crate::edges::piece_key(na, nb)).or_default() += 1;
+        }
+    }
+    seen.into_iter()
+        .filter(|&(_, n)| n >= 2)
+        .map(|(k, _)| k)
+        .collect()
+}
+
+/// Whether `at` is on a two-use piece (CR #3296's G): within `COINCIDENT`, in the CDT's plane (the face's step-4 plane,
+/// mm on a cylinder and mm on average elsewhere), of a side of the kept triangle `t` that is a constraint edge carrying
+/// one of `two_use`. A tolerance test on a point the exact walk already put inside `t`, not a topological decision.
+fn on_two_use_side(
+    cdt: &Cdt,
+    t: [usize; 3],
+    node_of: &[usize],
+    two_use: &HashSet<[usize; 2]>,
+    at: [f64; 2],
+) -> bool {
+    let v = |i: usize| FixedVertexHandle::from_index(i);
+    let coincident = rumi_core::tolerance::COINCIDENT.length().value();
+    (0..3).any(|j| {
+        let (a, b) = (t[j], t[(j + 1) % 3]);
+        let Some(e) = cdt.get_edge_from_neighbors(v(a), v(b)) else {
+            return false;
+        };
+        let (Some(&na), Some(&nb)) = (node_of.get(a), node_of.get(b)) else {
+            return false;
+        };
+        if !cdt.is_constraint_edge(e.fix().as_undirected())
+            || !two_use.contains(&crate::edges::piece_key(na, nb))
+        {
+            return false;
+        }
+        let (p, q) = (cdt.vertex(v(a)).position(), cdt.vertex(v(b)).position());
+        let (dx, dy) = (q.x - p.x, q.y - p.y);
+        let len2 = dx * dx + dy * dy;
+        let s = if len2 > 0.0 {
+            (((at[0] - p.x) * dx + (at[1] - p.y) * dy) / len2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (at[0] - p.x - s * dx).hypot(at[1] - p.y - s * dy) < coincident
+    })
+}
+
+/// The piece a bad triangle asks for (spec E4-05 step 6 as amended by CR #3296): [`choose_piece`] with `c` outside the
+/// face when it is off it or on a two-use piece (G); and none when `c` is off the face, in no diametral sphere, and the
+/// nearest piece is a two-use piece `c` is not on (B: a point across the cut is the face's own one period over, and no
+/// split of the cut brings it into the strip).
+fn ask_for(
+    sides: &[Side],
+    centre: [f64; 3],
+    outside: bool,
+    on_two_use: bool,
+    two_use: &HashSet<[usize; 2]>,
+) -> Option<[usize; 2]> {
+    let chosen = choose_piece(sides, centre, outside || on_two_use);
+    let across = outside
+        && !on_two_use
+        && choose_piece(sides, centre, false).is_none()
+        && chosen.is_some_and(|p| two_use.contains(&p));
+    if across { None } else { chosen }
 }
 
 /// The kept triangle (one of `live`, sorted) that `position` is strictly inside, or `None` (on a side or a vertex, off
@@ -2910,6 +3006,38 @@ mod tests {
         assert_eq!(choose_piece(&sides, [1., -3., 0.], false), None);
         // A triangle with no boundary side asks for nothing.
         assert_eq!(choose_piece(&[], [1., 0., 0.], true), None);
+    }
+
+    #[test]
+    fn a_two_use_piece_is_asked_for_a_point_on_it_or_in_its_sphere_never_for_one_across_it() {
+        // oracle: closed form (spec E4-05, step 6, "Boundary-piece split", as amended by CR #3296), on the sides of the
+        // test above with A, piece [0, 1], a two-use piece: (1, -3, 0) is in no sphere and A is its nearest piece.
+        let a = side([0, 1], [0., 0., 0.], [2., 0., 0.]);
+        let b = side([1, 2], [2., 0., 0.], [2., 2., 0.]);
+        let sides = [a, b];
+        let two: HashSet<[usize; 2]> = HashSet::from([[0, 1]]);
+        let none: HashSet<[usize; 2]> = HashSet::new();
+        // Off the face across A: A is not asked for when it is a two-use piece (B), as before when it is not.
+        assert_eq!(ask_for(&sides, [1., -3., 0.], true, false, &two), None);
+        assert_eq!(
+            ask_for(&sides, [1., -3., 0.], true, false, &none),
+            Some([0, 1])
+        );
+        // In the face but on A (G): it is asked for, as a point off the face.
+        assert_eq!(
+            ask_for(&sides, [1., -3., 0.], false, true, &two),
+            Some([0, 1])
+        );
+        // In the face, not on A, in no sphere: nothing, as before.
+        assert_eq!(ask_for(&sides, [1., -3., 0.], false, false, &two), None);
+        // In a sphere: the deepest piece, two-use or not, in the face or off it (rule 1 is unchanged).
+        let deep_in_a = [1., -0.1, 0.];
+        for outside in [false, true] {
+            assert_eq!(
+                ask_for(&sides, deep_in_a, outside, false, &two),
+                Some([0, 1])
+            );
+        }
     }
 
     #[test]
