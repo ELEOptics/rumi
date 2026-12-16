@@ -26,7 +26,9 @@ One or several solids per model. Several solids become one bonded mesh (below).
   own may be split at reported points on its edges (CR #3223); every reported point must lie within `PLANAR_SNAP` of
   the edge it splits or, inside a flat patch, of the patch's plane (exact `orient3d`; CR #3249), so a tent or a dent is
   refused; two such triangles may carry their quad's other
-  diagonal; a bonded tag must hold the surface's triangles exactly, with no reported point; else
+  diagonal; a quad at a reported point may come back on its other diagonal (E4-08's wall swap), put back first if its
+  two triangles are within `MESH_ANGLE`, and what it gives back must then be the surface's or half of a quad E4-08
+  may swap (its two surface triangles within `MESH_ANGLE`; CR #3300); a bonded tag must hold the surface's triangles exactly, with no reported point; else
   `Error::Failed { what: "boundary", .. }`.
 - `solid_surfaces(&StepModel, &Spec) -> Result<Vec<SurfaceMesh>, Error>`: the surface each solid is volume-meshed
   from in `mesh_solids` (sized, overlaid when there are several); `mesh_surface(&SurfaceMesh, max_edge)` volume-meshes
@@ -43,8 +45,7 @@ One or several solids per model. Several solids become one bonded mesh (below).
   `Error::Failed { what: "boundary", .. }`, never a wrong mesh. Each solid is recovered with `recover_split` (E4-08
   step 1's split rounds, CR #3223); on a face that is not bonded, a surface triangle may come back split at
   `recover`'s reported Steiner points on its edges, and a Steiner point on a bonded face is `Failed` `boundary`; where
-  the restoring step's wall swap changed a quad at such a point, the check puts that quad back first, if its two
-  triangles are within `MESH_ANGLE` (CR #3300). Two bonded faces whose common loop each solid's
+  the restoring step's wall swap changed a quad at such a point, the check puts that quad back first (above, CR #3300). Two bonded faces whose common loop each solid's
   surface mesher sampled differently (it splits the boundary pieces its own faces ask for: a spacer's end and a
   retainer's end on one circle) first get the union of both samplings (below, `interface::overlay` step 2).
 - `mesh_step(step, &Spec, runs_root) -> Result<(Run, VolumeMesh), rumi_core::Error>`: reads `step` with the spec's

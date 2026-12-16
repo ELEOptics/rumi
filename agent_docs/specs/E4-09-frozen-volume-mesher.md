@@ -135,8 +135,10 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
   chain), the quads of two triangles of one tag that have the point on a diagonal are put back on their other
   diagonal first, one at a time, each only if the two triangles it gives back have outward normals within
   `MESH_ANGLE` (0.3 rad, E4-08's own bound on the swap) of each other and it moves the point's count of triangles one
-  step toward four (two), at most as many as the count is off; the point then undoes as above. No node moves, and no
-  other difference is accepted. **A flat patch is compared as a
+  step toward four (two), at most as many as the count is off; the point then undoes as above, and the triangles the
+  put-backs gave back, or that they merge into, must each be one of the surface's or half of a quad of two surface
+  triangles within `MESH_ANGLE` on its other diagonal (a swap E4-08 may make; the quad rule above has no angle bound).
+  No node moves, and no other difference is accepted. **A flat patch is compared as a
   whole** (CR [#3223] decision 4, the user's "Amend E4-09 for flat faces (Recommended)", 2026-12-14): from round 1 of
   the split rounds a split point is an ordinary node of `recover`'s input, and E4-07 step 6.3 rebuilds a flat patch from
   its outline, so the point's star may have any number of triangles and diagonals move. On a non-strict tag, the
@@ -439,7 +441,12 @@ edges.
   the input's, `Check::ALL`); `improve.rs::tests::an_undone_split_keeps_its_ring` (a refused insertion leaves every tet id and
   `alive` as before); for CR [#3300], `rumi-mesh-inhouse`'s `a_wall_swap_at_a_reported_point_passes` and
   `a_bent_an_off_or_a_cross_tag_swap_at_a_reported_point_is_failed` (a saddle patch split at a reported point, its quad
-  on the other diagonal within `MESH_ANGLE`; bent past it, the point off its edge, or across two tags is refused);
+  on the other diagonal within `MESH_ANGLE`; bent past it, the point off its edge, or across two tags is refused),
+  `a_wall_swap_at_a_point_on_a_flat_patch_outline_passes` (two triangles on a chain),
+  `a_wall_swap_that_removed_a_diagonal_through_the_point_passes_within_mesh_angle` (three triangles at the point) and
+  `a_bent_wall_swap_hidden_by_another_put_back_is_failed` and
+  `a_put_back_next_to_a_swapped_surface_quad_passes_only_within_mesh_angle` (a put-back's triangles are the surface's,
+  or half of a quad E4-08 may swap);
   for CR [#3299], `improve.rs::tests::a_round_that_grows_the_bad_set_and_gains_under_a_degree_ends_the_pass`
   (the stall end test on hand-picked counts and angles) and `rumi-mesh-score`'s `tests/stall.rs` (nist ftc_09 under the
   committed baseline's size and budget ends `refused` or better, not `over-budget`); `interface.rs::tests::identical_faces_share_triangles` (`two_slab`: the z = 30 faces, shared triangles

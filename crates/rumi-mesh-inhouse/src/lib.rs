@@ -157,7 +157,9 @@ fn same_but_swapped_quads(want: &[[usize; 3]], got: &[[usize; 3]]) -> bool {
 /// points on its edges, undone first ([`unsplit`], CR #3223), each reported point within `PLANAR_SNAP` of its edge
 /// or, inside a flat patch, of its plane (CR #3249), and two such triangles may carry their quad's other
 /// diagonal (`same_but_swapped_quads`); a quad that holds a reported point may carry its other diagonal too, when the
-/// two triangles it gives back are within `MESH_ANGLE` (the restoring step's wall swap, [`unswap_at`], CR #3300). Any
+/// two triangles it gives back are within `MESH_ANGLE` and they, once the point is undone, are each the surface's or
+/// half of a quad of two surface triangles within `MESH_ANGLE` on its other diagonal (the restoring step's wall swap,
+/// [`unswap_at`], [`surface_or_legal_swap`], CR #3300). Any
 /// other boundary change of `recover` shows up in the triangles.
 #[cfg(test)]
 fn check_boundary(
@@ -168,38 +170,10 @@ fn check_boundary(
     check_boundary_strict(surface, recovered, mesh, &BTreeSet::new())
 }
 
-/// The live triangles of a split's triangle list, by their index (`unsplit`'s working set).
-type Live = Vec<Option<(usize, [usize; 3])>>;
-
-/// At reported point `s`, whose live triangles are not the `target` count a split leaves (4, or 2 for a
-/// point on a flat patch's chain), undo wall swaps (E4-08 step 1's `swap_diagonal`; spec E4-09 as amended by CR #3300) one at a time. A swap is two live
-/// triangles of one tag that share an edge, wound one way, whose quad has four distinct nodes and has `s` on one of its
-/// diagonals; undoing it puts the quad's other diagonal back. It is undone only if the two triangles it gives back
-/// have outward normals within `MESH_ANGLE` of each other (the restoring step's own condition, checked here), each
-/// undo moves the count one step toward `target`, and at most `|count - target|` undos are made. The point's new
-/// triangle ids when it reaches `target` with a fan `unsplit` then undoes; `None` (refused) otherwise.
-#[allow(clippy::too_many_arguments)]
-fn unswap_at(
-    tris: &mut Live,
-    at: &mut BTreeMap<usize, Vec<usize>>,
-    s: usize,
-    target: usize,
-    first: usize,
-    end: usize,
-    nodes: &[rumi_core::units::Point3],
-    snap: f64,
-) -> Option<Vec<usize>> {
-    let cos_max = rumi_core::tolerance::MESH_ANGLE.radians().cos();
-    let live = |tris: &Live, at: &BTreeMap<usize, Vec<usize>>| -> Vec<usize> {
-        at.get(&s)
-            .map(|v| v.iter().copied().filter(|&i| tris[i].is_some()).collect())
-            .unwrap_or_default()
-    };
-    // `t` rotated to start at `v`: the two nodes after it.
-    let after = |t: [usize; 3], v: usize| -> Option<(usize, usize)> {
-        let k = t.iter().position(|&x| x == v)?;
-        Some((t[(k + 1) % 3], t[(k + 2) % 3]))
-    };
+/// Whether triangles `p` and `q` have outward normals within `MESH_ANGLE` of each other, in `f64` as E4-08 step 1's
+/// wall swap tests the two triangles it swaps (`rumi_mesh_tet::restore`'s `swap_diagonal`; CR #3300). A tolerance
+/// test, not a topological decision; a degenerate triangle (NaN) is not within.
+fn within_mesh_angle(nodes: &[rumi_core::units::Point3], p: [usize; 3], q: [usize; 3]) -> bool {
     let xyz = |v: usize| [nodes[v].x.value(), nodes[v].y.value(), nodes[v].z.value()];
     let normal = |t: [usize; 3]| {
         let (a, b, c) = (xyz(t[0]), xyz(t[1]), xyz(t[2]));
@@ -213,12 +187,74 @@ fn unswap_at(
             u[0] * w[1] - u[1] * w[0],
         ]
     };
-    let near_planar = |p: [usize; 3], q: [usize; 3]| {
-        let (np, nq) = (normal(p), normal(q));
-        let d = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-        let cos = d(np, nq) / (d(np, np) * d(nq, nq)).sqrt();
-        !cos.is_nan() && cos >= cos_max
+    let (np, nq) = (normal(p), normal(q));
+    let d = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cos = d(np, nq) / (d(np, np) * d(nq, nq)).sqrt();
+    !cos.is_nan() && cos >= rumi_core::tolerance::MESH_ANGLE.radians().cos()
+}
+
+/// Whether `t` is a triangle of `surface`, or one of the two triangles of a quad of two `surface` triangles (`lost`
+/// from the mesh) on its other diagonal, those two within `MESH_ANGLE`: a wall swap E4-08 may make (CR #3300).
+fn surface_or_legal_swap(
+    nodes: &[rumi_core::units::Point3],
+    surface: &BTreeSet<[usize; 3]>,
+    lost: &[[usize; 3]],
+    t: [usize; 3],
+) -> bool {
+    let t = canonical(t);
+    if surface.contains(&t) {
+        return true;
+    }
+    lost.iter().any(|&a| {
+        lost.iter().any(|&b| {
+            (0..3).any(|k| {
+                let (u, v, w) = (a[k], a[(k + 1) % 3], a[(k + 2) % 3]);
+                (0..3).any(|l| {
+                    b[l] == v && b[(l + 1) % 3] == u && {
+                        let x = b[(l + 2) % 3];
+                        (t == canonical([x, v, w]) || t == canonical([w, u, x]))
+                            && within_mesh_angle(nodes, a, b)
+                    }
+                })
+            })
+        })
+    })
+}
+
+/// The live triangles of a split's triangle list, by their index (`unsplit`'s working set).
+type Live = Vec<Option<(usize, [usize; 3])>>;
+
+/// At reported point `s`, whose live triangles are not the `target` count a split leaves (4, or 2 for a
+/// point on a flat patch's chain), undo wall swaps (E4-08 step 1's `swap_diagonal`; spec E4-09 as amended by CR #3300) one at a time. A swap is two live
+/// triangles of one tag that share an edge, wound one way, whose quad has four distinct nodes and has `s` on one of its
+/// diagonals; undoing it puts the quad's other diagonal back. It is undone only if the two triangles it gives back
+/// have outward normals within `MESH_ANGLE` of each other (the restoring step's own condition, checked here), each
+/// undo moves the count one step toward `target`, and at most `|count - target|` undos are made. The point's new
+/// triangle ids when it reaches `target` with a fan `unsplit` then undoes; `None` (refused) otherwise. The ids of the
+/// triangles it gives back go into `put_back`: they, and what they merge into, must pass [`surface_or_legal_swap`].
+#[allow(clippy::too_many_arguments)]
+fn unswap_at(
+    tris: &mut Live,
+    at: &mut BTreeMap<usize, Vec<usize>>,
+    put_back: &mut BTreeSet<usize>,
+    s: usize,
+    target: usize,
+    first: usize,
+    end: usize,
+    nodes: &[rumi_core::units::Point3],
+    snap: f64,
+) -> Option<Vec<usize>> {
+    let live = |tris: &Live, at: &BTreeMap<usize, Vec<usize>>| -> Vec<usize> {
+        at.get(&s)
+            .map(|v| v.iter().copied().filter(|&i| tris[i].is_some()).collect())
+            .unwrap_or_default()
     };
+    // `t` rotated to start at `v`: the two nodes after it.
+    let after = |t: [usize; 3], v: usize| -> Option<(usize, usize)> {
+        let k = t.iter().position(|&x| x == v)?;
+        Some((t[(k + 1) % 3], t[(k + 2) % 3]))
+    };
+    let near_planar = |p: [usize; 3], q: [usize; 3]| within_mesh_angle(nodes, p, q);
     let push = |tris: &mut Live, at: &mut BTreeMap<usize, Vec<usize>>, g: usize, t: [usize; 3]| {
         let id = tris.len();
         for &v in &t {
@@ -310,6 +346,7 @@ fn unswap_at(
             let (ti, tj) = (tris[i], tris[j]);
             tris[i] = None;
             tris[j] = None;
+            put_back.extend([tris.len(), tris.len() + 1]);
             push(tris, at, g, n1);
             push(tris, at, g, n2);
             let now = live(tris, at);
@@ -318,6 +355,7 @@ fn unswap_at(
                 break;
             }
             let n = tris.len();
+            put_back.retain(|&k| k < n - 2);
             tris.truncate(n - 2);
             for v in n1.iter().chain(n2.iter()) {
                 if let Some(l) = at.get_mut(v) {
@@ -335,6 +373,12 @@ fn unswap_at(
     undoable(tris, &ids).then_some(ids)
 }
 
+/// Each tag's triangles once the splits are undone, and those of them a put-back gave back ([`unswap_at`]).
+type Unsplit = (
+    BTreeMap<String, Vec<[usize; 3]>>,
+    BTreeMap<String, Vec<[usize; 3]>>,
+);
+
 /// `boundary` with the splits at the reported Steiner points (nodes `first..end`) undone, newest first (spec E4-09 as
 /// amended by CR #3223), each point's wall swaps put back first ([`unswap_at`], CR #3300): each point has exactly four triangles, wound one way around it, and two neighbouring pairs of
 /// them, each pair under one tag, merge back into the two triangles of the edge it split. Where both pairings are
@@ -346,21 +390,25 @@ fn unswap_at(
 /// each patch outline chain's nodes in order, and where each reported point is on one). `None` when a triangle has a
 /// node at or past `end`, or a point is not such a split, or a point of four triangles is more than `PLANAR_SNAP` from
 /// the edge it split (CR #3249; a point on a patch's chain is measured in [`tiles_patch`], against the edge the chain
-/// replaces).
+/// replaces). With them, the triangles that a wall swap's put-back gave back, or that they merged into: each must pass
+/// [`surface_or_legal_swap`] (CR #3300).
 fn unsplit(
     boundary: &BTreeMap<String, Vec<[usize; 3]>>,
     nodes: &[rumi_core::units::Point3],
     first: usize,
     end: usize,
     chains: &Chains,
-) -> Option<BTreeMap<String, Vec<[usize; 3]>>> {
+) -> Option<Unsplit> {
     if first == end {
-        return Some(boundary.clone());
+        let none = boundary.keys().map(|t| (t.clone(), Vec::new())).collect();
+        return Some((boundary.clone(), none));
     }
     let snap = rumi_core::tolerance::PLANAR_SNAP.length().value();
     let tags: Vec<&String> = boundary.keys().collect();
     let mut tris: Vec<Option<(usize, [usize; 3])>> = Vec::new();
     let mut at: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    // The triangles a put-back gave back, and those they merged into (CR #3300).
+    let mut put_back: BTreeSet<usize> = BTreeSet::new();
     type Tris = Vec<Option<(usize, [usize; 3])>>;
     let add = |tris: &mut Tris,
                at: &mut BTreeMap<usize, Vec<usize>>,
@@ -407,7 +455,17 @@ fn unsplit(
         let ids = if ids.len() == target {
             ids
         } else {
-            unswap_at(&mut tris, &mut at, s, target, first, end, nodes, snap)?
+            unswap_at(
+                &mut tris,
+                &mut at,
+                &mut put_back,
+                s,
+                target,
+                first,
+                end,
+                nodes,
+                snap,
+            )?
         };
         if let [i, j] = ids[..] {
             // (s, u, v) and (s, v, w), one tag: the triangle (u, v, w) split at s on its edge w u.
@@ -434,6 +492,9 @@ fn unsplit(
             }
             tris[i] = None;
             tris[j] = None;
+            if put_back.contains(&i) || put_back.contains(&j) {
+                put_back.insert(tris.len());
+            }
             add(&mut tris, &mut at, g, [u, v, w])?;
             continue;
         }
@@ -480,6 +541,15 @@ fn unsplit(
         for &j in &f {
             tris[j] = None;
         }
+        let from =
+            |a: usize, b: usize| put_back.contains(&f[a % 4]) || put_back.contains(&f[b % 4]);
+        let (ka, kb) = (from(i, i + 1), from(i + 2, i + 3));
+        if ka {
+            put_back.insert(tris.len());
+        }
+        if kb {
+            put_back.insert(tris.len() + 1);
+        }
         add(
             &mut tris,
             &mut at,
@@ -495,13 +565,18 @@ fn unsplit(
     }
     let mut out: BTreeMap<String, Vec<[usize; 3]>> =
         tags.iter().map(|t| ((*t).clone(), Vec::new())).collect();
-    for (g, t) in tris.into_iter().flatten() {
+    let mut exact = out.clone();
+    for (k, e) in tris.into_iter().enumerate() {
+        let Some((g, t)) = e else { continue };
         if t.iter().any(|&v| v >= first) {
             return None;
         }
         out.get_mut(tags[g])?.push(t);
+        if put_back.contains(&k) {
+            exact.get_mut(tags[g])?.push(t);
+        }
     }
-    Some(out)
+    Some((out, exact))
 }
 
 /// Whether `s` is more than `tol` from the closed segment `a b`, by its `f64` distance (CR #3249): for a reported
@@ -967,7 +1042,7 @@ fn check_boundary_strict(
             "the reported point {v} is inside a flat patch and on another face too"
         )));
     }
-    let unsplit = unsplit(&rest_got, &mesh.nodes, first, n, &chains).ok_or_else(|| {
+    let (unsplit, put_back) = unsplit(&rest_got, &mesh.nodes, first, n, &chains).ok_or_else(|| {
         fail("the volume mesh's boundary triangles are not the surface mesh's split at recover's points".into())
     })?;
     for (tag, want) in &rest_want {
@@ -980,7 +1055,15 @@ fn check_boundary_strict(
         } else {
             same_but_swapped_quads(want, got)
         };
-        if !same {
+        // A put-back's triangles are the surface's, or half of a quad on its other diagonal that E4-08 may swap, its
+        // two surface triangles within `MESH_ANGLE` (CR #3300).
+        let surface: BTreeSet<[usize; 3]> = want.iter().map(|&t| canonical(t)).collect();
+        let kept: BTreeSet<[usize; 3]> = got.iter().map(|&t| canonical(t)).collect();
+        let lost: Vec<[usize; 3]> = surface.difference(&kept).copied().collect();
+        let legal = put_back[*tag]
+            .iter()
+            .all(|&t| surface_or_legal_swap(&mesh.nodes, &surface, &lost, t));
+        if !same || !legal {
             return Err(fail(
                 "the volume mesh's boundary triangles are not the surface mesh's".into(),
             ));
@@ -1145,8 +1228,8 @@ fn mesh_assembly(solids: &[(&Brep, &str)], max_edge: Length) -> Result<VolumeMes
 /// `Error::NotImplemented` for several solids of one product, and the overlay's; `Error::Failed` for no solid, a
 /// failing stage (`what` `mesh-surf` stages as they come, `mesh-tet`), a boundary that is not the (overlaid) surface
 /// mesh (`boundary`: other nodes than `recover`'s first, other tags, or other triangles per tag than spec E4-09 allows:
-/// a flat patch retriangulated at reported points, a triangle split at them, a quad's other diagonal, none of which a
-/// bonded face allows), or a mesh that fails a check (`invalid mesh`).
+/// a flat patch retriangulated at reported points, a triangle split at them, a quad's other diagonal, a wall swap at a
+/// reported point within `MESH_ANGLE` (CR #3300), none of which a bonded face allows), or a mesh that fails a check (`invalid mesh`).
 pub fn mesh_solids(model: &StepModel, spec: &Spec) -> Result<VolumeMesh, Error> {
     let solids: Vec<(&Brep, &str)> = model
         .solids
@@ -2614,6 +2697,51 @@ mod tests {
             let r = check_boundary(&s, &nodes, &mesh);
             if pass {
                 r.expect("within MESH_ANGLE");
+            } else {
+                boundary_failed(r);
+            }
+        }
+    }
+
+    /// Given a quad 0, 2, 3, 1 of the saddle's tag on its other diagonal 2-1, split at reported point 5 at that
+    /// diagonal's middle, then a swap at 5 that removes its diagonal 5-2 (quad 0, 2, 3, 5 on 0-3); when the boundary
+    /// is checked; then it passes on the saddle at h = 0.2 (the put-back leaves the surface's quad on diagonal 2-1, its
+    /// two surface triangles 0.2783 rad apart, a swap E4-08 may make), and is `Failed` `boundary` with node 3 at
+    /// (1.5, 2, 0) and node 1 at (0, 1, 0.2): the put-back's own pair is 0.2229 rad apart, but the surface quad it
+    /// leaves on its other diagonal is 0.3218 rad, which E4-08 may not swap (the quad rule alone has no angle bound).
+    /// oracle: property spec E4-09 as amended by CR #3300 (a put-back's triangles are the surface's, or half of a quad
+    /// E4-08 may swap); the shape of nist ftc_09's point 15306 at the committed tier's size (0.0275 rad there); the
+    /// angles by hand from the normals
+    #[test]
+    fn a_put_back_next_to_a_swapped_surface_quad_passes_only_within_mesh_angle() {
+        let bent = |mut s: SurfaceMesh| {
+            s.nodes[3] = pt(1.5, 2., 0.);
+            s.nodes[1] = pt(0., 1., 0.2);
+            s
+        };
+        for (s, pass) in [(saddle(0.2), true), (bent(saddle(0.2)), false)] {
+            let mut swapped = s.clone();
+            *swapped.boundary.get_mut("brep:0").unwrap() = vec![[0, 2, 1], [2, 3, 1]];
+            let mid = |a: usize, b: usize, i: usize| {
+                let c = |v: usize| {
+                    [
+                        s.nodes[v].x.value(),
+                        s.nodes[v].y.value(),
+                        s.nodes[v].z.value(),
+                    ][i]
+                };
+                (c(a) + c(b)) / 2.
+            };
+            let at = [mid(2, 1, 0), mid(2, 1, 1), mid(2, 1, 2)];
+            let (nodes, mut mesh) = split_of(swapped, &[([2, 1], at)]);
+            let t = mesh.boundary.get_mut("brep:0").unwrap();
+            let before = t.len();
+            t.retain(|x| canonical(*x) != [0, 2, 5] && canonical(*x) != [2, 3, 5]);
+            assert_eq!(t.len(), before - 2, "{t:?}");
+            t.extend([[0, 2, 3], [0, 3, 5]]);
+            let r = check_boundary(&s, &nodes, &mesh);
+            if pass {
+                r.expect("a swap E4-08 may make");
             } else {
                 boundary_failed(r);
             }
