@@ -384,6 +384,45 @@ pub fn judge(mesh: &VolumeMesh) -> (Outcome, Quality) {
             .then(|| Ratio::new(1.0 / worst_ratio)),
     };
     let report = inspection.report();
+    // SCRATCH (#3318): the same mesh judged with main's per-face side test, and the tets whose minimum differs.
+    {
+        let old = rumi_validate::scratch_inspect(mesh, true);
+        let ot = old.tets();
+        let old_min = ot
+            .iter()
+            .map(|t| t.min_dihedral.radians())
+            .fold(f64::INFINITY, f64::min);
+        let mut moved = 0usize;
+        let mut worst: Option<(f64, f64, usize)> = None;
+        for (k, (a, b)) in ot.iter().zip(tets.iter()).enumerate() {
+            let (o, n) = (a.min_dihedral.radians(), b.min_dihedral.radians());
+            if o.to_bits() != n.to_bits() {
+                moved += 1;
+                if worst.is_none_or(|w| n < w.1) {
+                    worst = Some((o, n, k));
+                }
+            }
+        }
+        let verdict = |m: f64| {
+            if !old.report().is_pass() {
+                "checks"
+            } else if m <= R6_MIN_DIHEDRAL.radians() {
+                "under-bar"
+            } else {
+                "pass"
+            }
+        };
+        eprintln!(
+            "DIHEDFIX old {:.4} deg {} | new {:.4} deg {} | tets whose min moved {} of {}; worst moved {:?}",
+            old_min.to_degrees(),
+            verdict(old_min),
+            min_dihedral.to_degrees(),
+            verdict(min_dihedral),
+            moved,
+            tets.len(),
+            worst.map(|(o, n, k)| (k, o.to_degrees(), n.to_degrees(), mesh.tets[k]))
+        );
+    }
     let outcome = if !report.is_pass() {
         let mut failed: Vec<String> = report
             .violations()

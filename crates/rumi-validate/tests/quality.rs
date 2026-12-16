@@ -82,3 +82,24 @@ fn dihedrals_of_regular_and_corner_tets() {
         "max {max:?}"
     );
 }
+
+/// SCRATCH (#3318): nist ftc_09's tet 42889 at 3.79 mm, four nodes of a 0.036 x 0.57 mm rectangle coplanar to an
+/// ulp; its sides fold its faces together (0 deg) and its diagonals open them flat (180 deg).
+#[test]
+fn scratch_a_flat_tet_has_dihedrals_near_0_and_180() {
+    let flat = mesh_of([
+        [85.51180425914444, 1.2801600000000017, -107.70646197316678],
+        [85.47532384288341, 0.7112000000000012, -107.42647764684034],
+        [85.47532384288341, 1.2801599999999986, -107.42647764684035],
+        [85.51180425914444, 0.7112000000000012, -107.70646197316677],
+    ]);
+    let report = flat.validate();
+    let hist = report.dihedral_histogram();
+    println!(
+        "{hist:?} {:?} {:?}",
+        report.min_dihedral(),
+        report.max_dihedral()
+    );
+    assert_eq!(hist[0], 4, "{hist:?}");
+    assert_eq!(hist[17], 2, "{hist:?}");
+}

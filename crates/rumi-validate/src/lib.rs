@@ -17,6 +17,14 @@ pub use inspect::{AspectRatio, Inspection, TetQuality, WORST, inspect};
 pub use regions::{INTERFACE_TAG, failing_region, region_mesh, validate_regions};
 
 mod brep;
+
+/// SCRATCH (#3318): `inspect` with main's per-face side test (`old`) or the tet's one orientation.
+pub fn scratch_inspect(mesh: &rumi_mesh::VolumeMesh, old: bool) -> Inspection {
+    quality::SCRATCH_OLD.with(|c| c.set(old));
+    let i = inspect(mesh);
+    quality::SCRATCH_OLD.with(|c| c.set(false));
+    i
+}
 mod cells;
 mod delaunay;
 mod inspect;

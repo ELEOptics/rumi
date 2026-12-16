@@ -26,6 +26,33 @@ pub(crate) fn dot(a: V3, b: V3) -> f64 {
 /// The unit normal of the face of `p` opposite vertex `k`, pointing away from vertex `k`. `None` when the
 /// face has no area or a coordinate is not finite.
 fn outward_normal(p: &[V3; 4], k: usize) -> Option<V3> {
+    if SCRATCH_OLD.with(|c| c.get()) {
+        return outward_normal_old(p, k);
+    }
+    let [i, j, l] = match k {
+        0 => [1, 2, 3],
+        1 => [0, 2, 3],
+        2 => [0, 1, 3],
+        _ => [0, 1, 2],
+    };
+    // SCRATCH (#3318): one orientation for the whole tet. For a positive tet the faces opposite 0 and 2, so
+    // ordered, wind outward and those opposite 1 and 3 inward; a negative tet has all four the other way, which
+    // leaves every acos(-n_k . n_l) the same. No per-face side test.
+    let mut n = cross(sub(p[j], p[i]), sub(p[l], p[i]));
+    if k % 2 == 1 {
+        n = [-n[0], -n[1], -n[2]];
+    }
+    let len = dot(n, n).sqrt();
+    (len > 0.0 && len.is_finite()).then(|| [n[0] / len, n[1] / len, n[2] / len])
+}
+
+thread_local! {
+    /// SCRATCH (#3318): measure with the per-face side test, as on main.
+    pub(crate) static SCRATCH_OLD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// SCRATCH (#3318): main's normal, oriented per face by an `f64` side test.
+fn outward_normal_old(p: &[V3; 4], k: usize) -> Option<V3> {
     let [i, j, l] = match k {
         0 => [1, 2, 3],
         1 => [0, 2, 3],
