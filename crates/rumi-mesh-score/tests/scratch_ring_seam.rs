@@ -1,5 +1,7 @@
 //! SCRATCH (#3296): one ring (a bore and an outer cylinder, two circle loops each) meshed at a size, from
 //! `SCRATCH_RING` = "inner,outer,length,size" in mm. Run under `ulimit -t` with `RUMI_FACE_LOG` set.
+//! The seam-runaway prototypes in mesh-surf's `refine` are switched on by `RUMI_SEAM_WRAP` (A), `RUMI_SEAM_ENC` (A2),
+//! `RUMI_SEAM_B` (B), `RUMI_SEAM_FLOOR` (F) and `RUMI_SEAM_GUARD` (C).
 // oracle: measurement a printout of the run, asserting nothing
 use rumi_core::Length;
 use rumi_validate::BrepChecks;

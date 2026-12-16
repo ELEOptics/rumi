@@ -263,6 +263,11 @@ fn outer_faces(cdt: &Cdt) -> Vec<bool> {
 /// read, and how a CDT vertex is lifted to a node. [`UvScale`] is the uv plane (step 4's scaled `(u, v)`); a
 /// face with a pole runs in a projected chart (`chart.rs`).
 pub(crate) trait Plane {
+    /// SCRATCH (#3296, A): the CDT shifts of one period in each closed direction, both signs; none for a chart face.
+    fn period_shifts(&self) -> Vec<[f64; 2]> {
+        Vec::new()
+    }
+
     /// The (unwrapped) uv of CDT vertex `i`, for the normals at a triangle's corners.
     fn corner_uv(&self, cdt: &Cdt, i: usize) -> [f64; 2];
 
@@ -309,6 +314,17 @@ pub(crate) trait Plane {
 }
 
 impl Plane for UvScale {
+    fn period_shifts(&self) -> Vec<[f64; 2]> {
+        let mut out = Vec::new();
+        if let Some(p) = self.periods[0] {
+            out.extend([[p.value() * self.su, 0.0], [-p.value() * self.su, 0.0]]);
+        }
+        if let Some(p) = self.periods[1] {
+            out.extend([[0.0, p.value() * self.sv], [0.0, -p.value() * self.sv]]);
+        }
+        out
+    }
+
     fn corner_uv(&self, cdt: &Cdt, i: usize) -> [f64; 2] {
         self.to_uv(cdt.vertex(FixedVertexHandle::from_index(i)).position())
     }
@@ -475,6 +491,64 @@ pub(crate) fn run<P: Plane + ?Sized>(
 /// `Error::Failed` when more than `params.max_points_per_face` points are inserted (the kill signal of plan
 /// #1077), when a bad triangle cannot be split and has no boundary piece to ask for, or when a surface or the CDT fails.
 #[allow(clippy::too_many_arguments)] // the face's CDT, its nodes and the budget's origin travel together
+/// SCRATCH (#3296, A): `RUMI_SEAM_WRAP` set wraps a circumcentre off the strip by a period before asking.
+pub(crate) fn scratch_wrap() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("RUMI_SEAM_WRAP").is_some())
+}
+
+/// SCRATCH (#3296, A2): `RUMI_SEAM_ENC` set also tests the circumcentre against the pieces of the kept triangle it
+/// lands in (Ruppert's encroachment by the new point), not only the bad triangle's own.
+pub(crate) fn scratch_enc() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("RUMI_SEAM_ENC").is_some())
+}
+
+/// SCRATCH (#3296, A2): the piece sides of the kept triangle at `position`, when it is not `own`.
+fn scratch_landing_sides<S: BuildHasher>(
+    cdt: &Cdt,
+    position: PositionInTriangulation,
+    live: &HashSet<[usize; 3], S>,
+    own: [usize; 3],
+    node_of: &[usize],
+    pos: &[rumi_core::units::Point3],
+) -> Vec<Side> {
+    match found_in_kept(cdt, position, live) {
+        Some(t) if t != sorted(own) => {
+            let corners = t.map(|i| xyz(pos[node_of[i]]));
+            piece_sides(cdt, t, &corners, node_of)
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// SCRATCH (#3296, B): `RUMI_SEAM_B` set never asks a face's cut piece for a circumcentre off the face.
+pub(crate) fn scratch_b() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("RUMI_SEAM_B").is_some())
+}
+
+/// SCRATCH (#3296, B): true when `piece` is a piece of `face`'s cut.
+fn scratch_is_cut_piece(cache: &EdgeCache<'_>, face: FaceId, piece: [usize; 2]) -> bool {
+    cache.held_cut(face).is_some_and(|c| {
+        c.nodes
+            .windows(2)
+            .any(|w| crate::edges::piece_key(w[0], w[1]) == piece)
+    })
+}
+
+/// SCRATCH (#3296, F): `RUMI_SEAM_FLOOR` set refuses a cut piece shorter than the face's shortest other piece.
+pub(crate) fn scratch_floor() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("RUMI_SEAM_FLOOR").is_some())
+}
+
+/// SCRATCH (#3296, C): `RUMI_SEAM_GUARD` set refuses a face whose boundary holds more nodes than its budget.
+pub(crate) fn scratch_guard() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("RUMI_SEAM_GUARD").is_some())
+}
+
 /// SCRATCH (#3296): `RUMI_FACE_LOG` set prints each face's progress.
 pub(crate) fn scratch_face_log() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -523,6 +597,13 @@ pub(crate) fn refine<P: Plane + ?Sized>(
     // spade's walk ended on, from which the next pass's walk to the same point starts (row uv-step6-speed). The
     // circumcentre is a function of the corners, and a point's position does not depend on where the walk starts.
     let mut found: HashMap<[usize; 3], FixedVertexHandle, Fast> = HashMap::default();
+    // SCRATCH (#3296, C): a face whose boundary alone holds more nodes than its insertion budget is refused.
+    if scratch_guard() && boundary > params.max_points_per_face {
+        return Err(fail(format!(
+            "its boundary holds {boundary} nodes, over its insertion budget of {}",
+            params.max_points_per_face
+        )));
+    }
     // SCRATCH (#3296): the pass count and the last progress line's time.
     let (scratch_t0, mut scratch_pass, mut scratch_last) =
         (std::time::Instant::now(), 0usize, 0.0f64);
@@ -642,6 +723,25 @@ pub(crate) fn refine<P: Plane + ?Sized>(
         let mut asked = false;
         // A chord-bad triangle's circumcentre is placed, skipped and split as an angle-bad one's; where it is skipped
         // (or its piece is refused) the centroid stays.
+        // SCRATCH (#3296, F): the face's shortest boundary piece that is not a piece of its cut.
+        let scratch_least = if scratch_floor() {
+            let pos = cache.positions();
+            cdt.undirected_edges()
+                .filter(|e| cdt.is_constraint_edge(e.fix()))
+                .filter_map(|e| {
+                    let [a, b] = e.vertices().map(|v| node_of[v.fix().index()]);
+                    let key = crate::edges::piece_key(a, b);
+                    (a != b && !scratch_is_cut_piece(cache, face, key)).then(|| {
+                        (0..3)
+                            .map(|k| (xyz(pos[a])[k] - xyz(pos[b])[k]).powi(2))
+                            .sum::<f64>()
+                            .sqrt()
+                    })
+                })
+                .fold(f64::INFINITY, f64::min)
+        } else {
+            0.0
+        };
         let ask_piece = |cache: &mut EdgeCache<'_>, piece: [usize; 2], asked: &mut bool| {
             let pos = cache.positions();
             let len = (0..3)
@@ -649,6 +749,10 @@ pub(crate) fn refine<P: Plane + ?Sized>(
                 .sum::<f64>()
                 .sqrt();
             if cache.is_refused(piece) {
+                return false;
+            }
+            if scratch_floor() && len < scratch_least && scratch_is_cut_piece(cache, face, piece) {
+                cache.refuse(piece);
                 return false;
             }
             if len < rumi_core::tolerance::MESH_MIN_PIECE.length().value() {
@@ -670,17 +774,47 @@ pub(crate) fn refine<P: Plane + ?Sized>(
                 .get(&a.t)
                 .copied()
                 .unwrap_or(FixedVertexHandle::from_index(a.t[0]));
-            let position = cdt.locate_with_hint(Point2::new(a.at[0], a.at[1]), near);
+            let mut position = cdt.locate_with_hint(Point2::new(a.at[0], a.at[1]), near);
             let near = near_of(cdt, position).unwrap_or(near);
             found.insert(a.t, near);
-            let outside = !kept_at(cdt, position, &live);
-            let sides = piece_sides(cdt, a.t, &a.corners, node_of);
-            match choose_piece(&sides, a.centre, outside) {
+            let mut outside = !kept_at(cdt, position, &live);
+            let mut at = a.at;
+            // SCRATCH (#3296, A): off the strip only across a seam: the copy one period over, when it is on the face.
+            if outside && scratch_wrap() {
+                for sh in plane.period_shifts() {
+                    let at2 = [at[0] + sh[0], at[1] + sh[1]];
+                    let pos2 = cdt.locate(Point2::new(at2[0], at2[1]));
+                    if kept_at(cdt, pos2, &live) {
+                        (at, position, outside) = (at2, pos2, false);
+                        break;
+                    }
+                }
+            }
+            let mut sides = piece_sides(cdt, a.t, &a.corners, node_of);
+            if !outside && scratch_enc() {
+                sides.extend(scratch_landing_sides(
+                    cdt,
+                    position,
+                    &live,
+                    a.t,
+                    node_of,
+                    cache.positions(),
+                ));
+            }
+            let mut chosen = choose_piece(&sides, a.centre, outside);
+            if scratch_b()
+                && outside
+                && choose_piece(&sides, a.centre, false).is_none()
+                && chosen.is_some_and(|p| scratch_is_cut_piece(cache, face, p))
+            {
+                chosen = None;
+            }
+            match chosen {
                 None => {
                     // In a kept triangle but on a side of one (not `OnFace`), it is not inserted (step 6d): the
                     // centroid is, as where it is off the face.
                     if let Some(t) = found_in_kept(cdt, position, &live) {
-                        chord_circum[*i] = Some((a.at, Test::Found(Some(t))));
+                        chord_circum[*i] = Some((at, Test::Found(Some(t))));
                     }
                 }
                 Some(piece) => {
@@ -705,13 +839,41 @@ pub(crate) fn refine<P: Plane + ?Sized>(
         let mut angle_asking = 0usize;
         for a in &angle_only {
             let near = FixedVertexHandle::from_index(a.t[0]);
-            let position = cdt.locate_with_hint(Point2::new(a.at[0], a.at[1]), near);
-            let outside = !kept_at(cdt, position, &live);
-            let sides = piece_sides(cdt, a.t, &a.corners, node_of);
-            match choose_piece(&sides, a.centre, outside) {
-                None => {
-                    circumcentres.push((a.at, Test::Found(found_in_kept(cdt, position, &live))))
+            let mut position = cdt.locate_with_hint(Point2::new(a.at[0], a.at[1]), near);
+            let mut outside = !kept_at(cdt, position, &live);
+            let mut at = a.at;
+            // SCRATCH (#3296, A): as for a chord-bad triangle.
+            if outside && scratch_wrap() {
+                for sh in plane.period_shifts() {
+                    let at2 = [at[0] + sh[0], at[1] + sh[1]];
+                    let pos2 = cdt.locate(Point2::new(at2[0], at2[1]));
+                    if kept_at(cdt, pos2, &live) {
+                        (at, position, outside) = (at2, pos2, false);
+                        break;
+                    }
                 }
+            }
+            let mut sides = piece_sides(cdt, a.t, &a.corners, node_of);
+            if !outside && scratch_enc() {
+                sides.extend(scratch_landing_sides(
+                    cdt,
+                    position,
+                    &live,
+                    a.t,
+                    node_of,
+                    cache.positions(),
+                ));
+            }
+            let mut chosen = choose_piece(&sides, a.centre, outside);
+            if scratch_b()
+                && outside
+                && choose_piece(&sides, a.centre, false).is_none()
+                && chosen.is_some_and(|p| scratch_is_cut_piece(cache, face, p))
+            {
+                chosen = None;
+            }
+            match chosen {
+                None => circumcentres.push((at, Test::Found(found_in_kept(cdt, position, &live)))),
                 Some(piece) => {
                     if ask_piece(cache, piece, &mut asked) {
                         angle_asking += 1;
