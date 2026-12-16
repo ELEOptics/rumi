@@ -14,7 +14,7 @@
   decision 4 (the user's "Amend E4-09 for flat faces (Recommended)", 2026-12-14; Outputs, `Frozen`), reported points
   inside one by decision 5 (the user's "Allow points inside (Recommended)", 2026-12-14); reported points within
   `PLANAR_SNAP` of their edge or plane by CR [#3249] (the user's "Accept 1e-9 mm, reuse it (Recommended)", 2026-12-14;
-  Outputs, `Frozen`); `improve`'s stall end test and `IMPROVE_STALL_GAIN` by the rule B CR (the user's "Approve as
+  Outputs, `Frozen`); `improve`'s stall end test and `IMPROVE_STALL_GAIN` by CR [#3299] (the user's "Approve as
   written (Recommended)", 2026-12-15; part 2, Constants)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
@@ -98,7 +98,7 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
 | `IMPROVE_MAX_RING_SPLIT` | 24 | count | the longest ring an edge split (insertion) retriangulates | bounds an insertion's work |
 | `IMPROVE_MAX_ROUNDS` | 40 | count | rounds of the pass | termination guard; the spike's longest run is in doc 14 |
 | `IMPROVE_PATIENCE` | 3 | count | rounds in a row without `IMPROVE_ROUND_GAIN` that end the pass | as measured |
-| `IMPROVE_STALL_GAIN` | 1° (π/180) | rad, angle | a round that raises the count of tets under `IMPROVE_INSERT_BELOW` and gains less than this on the worst tet ends the pass | stated before any run (1°, not tuned); about 10,000 times `IMPROVE_ROUND_GAIN`, so it judges rounds that are growing the mesh's bad set, not rounds that merely crawl (the rule B CR, 2026-12-15) |
+| `IMPROVE_STALL_GAIN` | 1° (π/180) | rad, angle | a round that raises the count of tets under `IMPROVE_INSERT_BELOW` and gains less than this on the worst tet ends the pass | stated before any run (1°, not tuned); about 175 times `IMPROVE_ROUND_GAIN`, so it judges rounds that are growing the mesh's bad set, not rounds that merely crawl (CR [#3299], 2026-12-15) |
 | `SMOOTH_STEPS` | 0.4, 0.2, 0.1, 0.05, 0.02, 0.01 | fraction of the shortest edge of the vertex's link, dimensionless | step lengths of the 26-direction local search | as measured; a geometric ladder |
 | `SMOOTH_PULLS` | 1, 0.5, 0.25 | fraction of the way to the link's centroid, dimensionless | the Laplacian candidates | as measured |
 | `SMOOTH_ITERATIONS` | 6 | count | search rounds per vertex per call | as measured |
@@ -302,7 +302,7 @@ The pass ends when:
 - a round changes nothing;
 - `IMPROVE_PATIENCE` rounds in a row have not raised the worst `q` over every tet by `IMPROVE_ROUND_GAIN`;
 - a round has left more tets with `q` under `IMPROVE_INSERT_BELOW` than were there before it (before round 0: the refined
-  mesh), while raising the worst `q` by less than `IMPROVE_STALL_GAIN` (the rule B CR, 2026-12-15); or
+  mesh), while raising the worst `q` by less than `IMPROVE_STALL_GAIN` (CR [#3299], 2026-12-15); or
 - `IMPROVE_MAX_ROUNDS` rounds have run.
 
 It then compacts the live tets and returns.
@@ -429,7 +429,9 @@ edges.
   for CR [#2535], `frozen.rs::improve_ignores_the_exception` (a frozen mesh whose `exception` is set to every tet: the
   minimum dihedral over the whole mesh rises, the returned exception is empty, the boundary and its nodes are bit for bit
   the input's, `Check::ALL`); `improve.rs::tests::an_undone_split_keeps_its_ring` (a refused insertion leaves every tet id and
-  `alive` as before); `interface.rs::tests::identical_faces_share_triangles` (`two_slab`: the z = 30 faces, shared triangles
+  `alive` as before); for CR [#3299], `improve.rs::tests::a_round_that_grows_the_bad_set_and_gains_under_a_degree_ends_the_pass`
+  (the stall end test on hand-picked counts and angles) and `rumi-mesh-score`'s `tests/stall.rs` (nist ftc_09 under the
+  committed baseline's size and budget ends `refused` or better, not `over-budget`); `interface.rs::tests::identical_faces_share_triangles` (`two_slab`: the z = 30 faces, shared triangles
   are `a`'s reversed, `Check::SURFACE`), `::nested_annuli_cover_each_face_once` (two concentric annuli: each face's area, the
   shared triangles' area and the exposed triangles' area sum as the closed-form areas, every triangle at or above
   `OVERLAY_MIN_ANGLE`), `::a_shared_edge_with_different_nodes_is_not_implemented`, `::crossing_boundaries_are_not_implemented`;
@@ -513,3 +515,4 @@ edges.
 [#3223]: https://github.com/ELEOptics/rumi/issues/3223
 [#3248]: https://github.com/ELEOptics/rumi/issues/3248
 [#3249]: https://github.com/ELEOptics/rumi/issues/3249
+[#3299]: https://github.com/ELEOptics/rumi/issues/3299

@@ -1,12 +1,12 @@
-//! CR rule B (spec E4-09, `improve`'s end tests; `IMPROVE_STALL_GAIN`, the user's "Approve as written
+//! CR #3299 (spec E4-09, `improve`'s end tests; `IMPROVE_STALL_GAIN`, the user's "Approve as written
 //! (Recommended)", 2026-12-15): a part whose `improve` adds bad tets every round while its worst tet barely moves
 //! ends inside the committed tier's budget instead of running it out.
 //!
-//! oracle: measurement the rule B CR's table (2026-12-15): nist_ftc_09_asme1_rd at the committed baseline's size
+//! oracle: measurement CR #3299's table (2026-12-15): nist_ftc_09_asme1_rd at the committed baseline's size
 //! (0.05 of the diagonal) and CPU budget, through the scorer as `committed.rs` runs it: without the rule `improve`
-//! runs 11 rounds (1,131 s of release CPU) and the scorer kills it `over-budget` (97.9 s, debug); with it the pass
-//! ends after round 0 and the run returns `refused:boundary` (#3293) after 12.3 s (debug). The assertion is R11's
-//! order, so it stays true when #3293 is fixed and ftc_09 meshes.
+//! runs 11 rounds and the scorer kills it `over-budget`; with it the pass ends after round 0 and the run returns
+//! `refused:boundary` (#3293), well inside the budget (the CR states the times). The assertion is R11's order, so it
+//! holds whatever outcome ftc_09 reaches inside the budget.
 
 use std::path::PathBuf;
 

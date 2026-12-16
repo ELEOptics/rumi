@@ -703,7 +703,7 @@ impl Mesh {
     }
 }
 
-/// Rule B (spec E4-09, the rule B CR): whether a round that left `bad_now` tets under `IMPROVE_INSERT_BELOW`, against
+/// The stall end test (spec E4-09, CR #3299): whether a round that left `bad_now` tets under `IMPROVE_INSERT_BELOW`, against
 /// `bad_prev` before it, and a worst tet of `now` (radians), against the best worst `worst_before` before it, ends the
 /// pass: it grew the bad set and gained less than `IMPROVE_STALL_GAIN`.
 fn stalled(bad_prev: usize, bad_now: usize, worst_before: f64, now: f64) -> bool {
@@ -714,7 +714,7 @@ fn stalled(bad_prev: usize, bad_now: usize, worst_before: f64, now: f64) -> bool
 /// 2-3 flips on the tets under `IMPROVE_TOPO_BELOW`, then insertion on those under `IMPROVE_INSERT_BELOW`, until a
 /// round changes nothing, `IMPROVE_PATIENCE` rounds in a row have not raised the worst tet by
 /// `IMPROVE_ROUND_GAIN`, a round has left more tets under `IMPROVE_INSERT_BELOW` than there were before it (before
-/// round 0: the refined mesh) while raising the worst tet by less than `IMPROVE_STALL_GAIN` (the rule B CR), or
+/// round 0: the refined mesh) while raising the worst tet by less than `IMPROVE_STALL_GAIN` (CR #3299), or
 /// `IMPROVE_MAX_ROUNDS` rounds have run. An insertion never takes the node count past
 /// `max_nodes` (`Ops::capped`).
 ///
@@ -796,7 +796,7 @@ pub fn improve(refined: &Refined, max_nodes: usize) -> Result<Improved, TetError
 mod tests {
     use super::*;
 
-    // oracle: spec E4-09's end tests as amended by the rule B CR (2026-12-15): a round ends the pass when it grew the
+    // oracle: spec E4-09's end tests as amended by CR #3299 (2026-12-15): a round ends the pass when it grew the
     // count of tets under the insertion bar and gained less than `IMPROVE_STALL_GAIN` (1 degree) on the worst.
     #[test]
     fn a_round_that_grows_the_bad_set_and_gains_under_a_degree_ends_the_pass() {

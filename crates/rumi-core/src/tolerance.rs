@@ -407,9 +407,9 @@ pub const IMPROVE_MAX_ROUNDS: usize = 40;
 pub const IMPROVE_PATIENCE: usize = 3;
 
 /// A round that leaves more tets under `IMPROVE_INSERT_BELOW` than there were before it, and raises the worst tet by
-/// less than this over the best worst before it, ends the improvement pass (spec E4-09, the rule B CR: the user's
+/// less than this over the best worst before it, ends the improvement pass (spec E4-09, CR #3299: the user's
 /// "Approve as written (Recommended)", 2026-12-15). 1 degree in rad (angle): stated before any run, not tuned; about
-/// 10,000 times `IMPROVE_ROUND_GAIN`, so it judges rounds that grow the mesh's bad set, not rounds that merely crawl.
+/// 175 times `IMPROVE_ROUND_GAIN`, so it judges rounds that grow the mesh's bad set, not rounds that merely crawl.
 /// Measured: it ends nist stc_08 and ftc_09 after one or two rounds, where they ran for hours, and fires on no part
 /// that passes.
 pub const IMPROVE_STALL_GAIN: AngTol = AngTol(std::f64::consts::PI / 180.0);
