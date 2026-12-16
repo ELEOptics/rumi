@@ -2334,6 +2334,77 @@ mod tests {
         boundary_failed(fan(4.));
     }
 
+    /// A saddle patch z = h x y over the unit square, two triangles of `brep:0` on diagonal 0-3, and one triangle of
+    /// `brep:1` on its edge 0-1, wound outward (+z), with `recover`'s point 5 at the middle of edge 0-1.
+    fn saddle(h: f64) -> SurfaceMesh {
+        SurfaceMesh {
+            nodes: vec![
+                pt(0., 0., 0.),
+                pt(0., 1., 0.),
+                pt(1., 0., 0.),
+                pt(1., 1., h),
+                pt(-1., 0.5, 0.),
+            ],
+            boundary: BTreeMap::from([
+                ("brep:0".to_string(), vec![[0, 2, 3], [0, 3, 1]]),
+                ("brep:1".to_string(), vec![[0, 1, 4]]),
+            ]),
+            shells: vec![vec!["brep:0".into(), "brep:1".into()]],
+            genus: vec![0],
+        }
+    }
+
+    /// The saddle split at reported point 5 (`at`), then the restoring step's wall swap at it: `brep:0`'s quad 5, 0, 2, 3
+    /// carries diagonal 5-2 instead of 0-3, so point 5 has five triangles.
+    fn saddle_swapped(h: f64, at: [f64; 3]) -> (Vec<rumi_core::units::Point3>, VolumeMesh) {
+        let (nodes, mut mesh) = split_of(saddle(h), &[([0, 1], at)]);
+        let t = mesh.boundary.get_mut("brep:0").unwrap();
+        assert!(t.contains(&[0, 3, 5]) && t.contains(&[0, 2, 3]), "{t:?}");
+        t.retain(|x| *x != [0, 3, 5] && *x != [0, 2, 3]);
+        t.extend([[5, 0, 2], [5, 2, 3]]);
+        (nodes, mesh)
+    }
+
+    /// Given a curved patch split at a reported point, whose quad at that point then carries its other diagonal (an
+    /// E4-08 wall swap of two single-triangle patches of one tag, their normals 0.28 rad apart); when the boundary is
+    /// checked; then it passes.
+    /// oracle: property spec E4-09 as amended by CR #3300 (a quad of two triangles of one tag may carry its other diagonal
+    /// where it holds a reported point, when the two triangles it gives back are within `MESH_ANGLE`; E4-08 step 1's
+    /// wall swap); the swap written by hand, the angle closed-form: cos = 1 / (1 + h^2)
+    #[test]
+    fn a_wall_swap_at_a_reported_point_passes() {
+        let (nodes, mesh) = saddle_swapped(0.2, [0., 0.5, 0.]);
+        check_boundary(&saddle(0.2), &nodes, &mesh)
+            .expect("a swap within MESH_ANGLE at the point passes");
+        let (nodes, mesh) = split_of(saddle(0.2), &[([0, 1], [0., 0.5, 0.])]);
+        check_boundary(&saddle(0.2), &nodes, &mesh).expect("the split alone passes");
+    }
+
+    /// Given the swapped saddle; when the quad is bent past `MESH_ANGLE` (normals 0.32 rad apart), when the reported
+    /// point is twice `PLANAR_SNAP` off its edge, or when the swap is across the two tags instead; then each is
+    /// `Failed` `boundary`.
+    /// oracle: metamorphic each edit breaks one of CR #3300's conditions (one tag, within `MESH_ANGLE`) or CR #3249's
+    /// (`PLANAR_SNAP`); closed-form the angles: cos = 1 / (1 + h^2), 0.2783 rad at h = 0.20, 0.3192 rad at h = 0.23
+    #[test]
+    fn a_bent_an_off_or_a_cross_tag_swap_at_a_reported_point_is_failed() {
+        let snap = rumi_core::tolerance::PLANAR_SNAP.length().value();
+        let (nodes, mesh) = saddle_swapped(0.23, [0., 0.5, 0.]);
+        boundary_failed(check_boundary(&saddle(0.23), &nodes, &mesh));
+        let (nodes, mesh) = saddle_swapped(0.2, [2. * snap, 0.5, 0.]);
+        boundary_failed(check_boundary(&saddle(0.2), &nodes, &mesh));
+        // The quad 0, 3, 5, 4 across the split edge 0-5: `brep:0`'s (0, 3, 5) and `brep:1`'s (0, 5, 4) become
+        // (3, 5, 4) and (3, 4, 0), one in each tag.
+        let (nodes, mut mesh) = split_of(saddle(0.2), &[([0, 1], [0., 0.5, 0.])]);
+        let b0 = mesh.boundary.get_mut("brep:0").unwrap();
+        b0.retain(|x| *x != [0, 3, 5]);
+        b0.push([3, 5, 4]);
+        let b1 = mesh.boundary.get_mut("brep:1").unwrap();
+        assert!(b1.contains(&[0, 5, 4]), "{b1:?}");
+        b1.retain(|x| *x != [0, 5, 4]);
+        b1.push([3, 4, 0]);
+        boundary_failed(check_boundary(&saddle(0.2), &nodes, &mesh));
+    }
+
     /// Given the box's top edge 0-1 (between the flat top and front) and the corner's edge 0-1 (between two triangles
     /// of their own) split at a reported point moved off the edge, in the top's plane or off both faces' planes; when
     /// it is half of `PLANAR_SNAP` off (on the corner, half of it along each of two axes, 0.71 of it), then it passes;
