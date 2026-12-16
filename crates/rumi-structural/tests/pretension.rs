@@ -239,6 +239,27 @@ fn a_bonded_pair_is_refused() {
     );
 }
 
+/// Given a bond on `glass` and `metal` at index 0 and a pretension on `metal` and `glass`; then the refusal
+/// names `pretension[0]` and `bonds[0]`.
+/// oracle: spec CR #3329 (the refusal names the bond)
+#[test]
+fn a_bonded_pair_names_the_bond() {
+    let root = fresh("pretension-bond-index");
+    let t = thermal(&root);
+    let bond = Bond {
+        between: ["glass".into(), "metal".into()],
+        layer: BondLayer {
+            k_n: StiffnessPerArea::new(2e12),
+            k_s: StiffnessPerArea::new(5e11),
+            thickness: Length::new(0.1),
+            alpha: Cte::new(0.0),
+        },
+    };
+    let detail = failed(run(&t, &[pretension(FORCE_N)], &[bond], &[], &root));
+    assert!(detail.contains("pretension[0]"), "{detail}");
+    assert!(detail.contains("bonds[0]"), "{detail}");
+}
+
 /// The face tag of the thermal run's mesh that lies on `glass` alone and reaches the cut at z = 30: a side
 /// face, whose cut nodes are the glass copies after the split.
 fn glass_side_tag(thermal: &RunId, runs_root: &Path) -> String {

@@ -590,7 +590,7 @@ fn pretension_json(p: &Pretension) -> Value {
 }
 
 /// Each pretension's request values checked, refused as `pretension` naming `pretension[i]` and its pair: a
-/// force not positive and finite, a pair a bond names (either order). Request values alone, so before the run
+/// force not positive and finite, a pair a bond names (either order), naming `bonds[j]`. Request values alone, so before the run
 /// starts.
 fn check_pretension(pretension: &[Pretension], bonds: &[Bond]) -> Result<(), Error> {
     for (i, p) in pretension.iter().enumerate() {
@@ -600,11 +600,11 @@ fn check_pretension(pretension: &[Pretension], bonds: &[Bond]) -> Result<(), Err
             let detail = format!("pretension[{i}] {a}|{b}: force_n must be positive and finite");
             return Err(failed("pretension", detail));
         }
-        if bonds
+        if let Some(j) = bonds
             .iter()
-            .any(|bond| bond.between.contains(a) && bond.between.contains(b))
+            .position(|bond| bond.between.contains(a) && bond.between.contains(b))
         {
-            let detail = format!("pretension[{i}] {a}|{b}: a bond also names this pair");
+            let detail = format!("pretension[{i}] {a}|{b}: bonds[{j}] also names this pair");
             return Err(failed("pretension", detail));
         }
     }
