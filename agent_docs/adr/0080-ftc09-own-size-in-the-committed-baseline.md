@@ -34,7 +34,10 @@ Measured in the debug scorer under 90 CPU s, rule B and CR #3300 in:
    - `Baseline::options()` carries the sizes. `committed.rs` is unchanged.
 2. **ftc_09's size** is 1.76784 mm, 1 × its thinnest wall, read from the B-rep (the pocket floors over the bottom face).
 3. **ftc_09's entry** goes from `over-budget` (recorded before rule B) to `pass`, so a later change that makes it fail
-   at that size fails `committed.rs`.
+   at that size fails `committed.rs`. That is the one test of ftc_09's pass, run once per gate. It was red before
+   the size existed: with the entry at `pass` and no size, ftc_09 is meshed at the tier's 16.909 mm and is `under-bar`,
+   which ranks after `pass`. A separate ftc_09 test in `tests/sized.rs` was dropped, because it repeated this and doubled
+   the gate's exposure to the load below. `tests/sized.rs` tests the field itself.
 4. **ftc_11 gets no size** until the user decides. Every other model keeps `per_diagonal`.
 
 ## Consequences

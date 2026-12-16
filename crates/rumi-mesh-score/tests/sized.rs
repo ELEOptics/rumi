@@ -1,15 +1,14 @@
 //! CR #3319 (#3293's option (c), the user's "I accept c for ftc_09", 2026-12-15): the committed baseline may give a
-//! model its own size, with the rule it was set by, in place of `per_diagonal`; nist ftc_09 gets 1 × its thinnest wall.
+//! model its own size, with the rule it was set by, in place of `per_diagonal`. That nist ftc_09 passes at its own size
+//! (1 × its thinnest wall) is `committed.rs`'s assertion on the baseline's entry, red before the size and the entry.
 //!
 //! oracle: spec CR #3319 (the field's shape: `"sizes": {"<model>": {"mm": <size>, "rule": "<the rule>"}}`, every other
-//! key or a missing rule refused); measurement CR #3319's timing (ftc_09 at 1.76784 mm in the debug scorer under the
-//! tier's 90 CPU s, on a 12-core mini: pass, 273,910 tets, 21.3 deg, 41.1 s alone and 59.9 to 60.4 s with eight copies
-//! at once).
+//! key or a missing rule refused); closed form for `bar`'s sizes (a 10 x 10 x 100 mm box, diagonal 101.0 mm).
 
 use std::path::PathBuf;
 
 use rumi_core::units::Length;
-use rumi_mesh_score::{Baseline, Model, Options, Outcome, score};
+use rumi_mesh_score::{Baseline, Model, Options, score};
 
 fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step")
@@ -113,26 +112,4 @@ fn the_per_diagonal_flag_sets_aside_the_baselines_own_sizes() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     println!("{stdout}");
     assert!(stdout.contains("bar: pass at 10.100 mm"), "{stdout}");
-}
-
-/// Given the committed baseline; when nist ftc_09 is scored under its options, as `committed.rs` scores the tier;
-/// then it passes R6's bar. `committed.rs` asserts the same through the baseline's entry; this test is CR #3319's
-/// red test, which `committed.rs` could not be before the entry changed, and it names the model when it fails.
-#[test]
-fn ftc_09_passes_under_the_committed_baseline() {
-    let nist = fixtures().join("nist");
-    let base = Baseline::from_json(
-        &std::fs::read_to_string(nist.join("inhouse.baseline.json")).expect("the baseline"),
-    )
-    .expect("a baseline");
-    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("rumi-mesh-score-sized-ftc09");
-    let entry = score(
-        &[Model::Step(nist.join("nist_ftc_09_asme1_rd.stp"))],
-        &base.options(),
-        env!("CARGO_BIN_EXE_rumi-mesh-score").as_ref(),
-        &runs,
-    )
-    .remove(0);
-    println!("{}", entry.line());
-    assert_eq!(entry.outcome, Outcome::Pass, "{}", entry.line());
 }
