@@ -144,6 +144,63 @@ fn min_dihedral(p: [V3; 4]) -> f64 {
     dihedrals(p).into_iter().fold(PI, f64::min)
 }
 
+/// [`min_dihedral`], except that the first dihedral at or under `floor` (in `EDGES` order) is returned at once, with the
+/// rest not computed. Above `floor` it is [`min_dihedral`] bit for bit: the same angles, folded in the same order. At or
+/// under it the value is one of the tet's dihedrals, so also at or under `floor`, which a caller that keeps only a value
+/// above `floor` discards as it would the minimum. A degenerate tet is 0, as there.
+fn min_dihedral_over(p: [V3; 4], floor: f64) -> f64 {
+    #[cfg(test)]
+    DIHEDRALS.with(|c| c.set(c.get() + 1));
+    const OPP: [[usize; 3]; 4] = [[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]];
+    let mut n = [[0.0; 3]; 4];
+    for k in 0..4 {
+        let [a, b, c] = OPP[k];
+        let mut v = cross(sub(p[b], p[a]), sub(p[c], p[a]));
+        if k % 2 == 1 {
+            v = [-v[0], -v[1], -v[2]];
+        }
+        let l = norm(v);
+        if l <= 0.0 || l.is_nan() {
+            return 0.0;
+        }
+        n[k] = [v[0] / l, v[1] / l, v[2] / l];
+    }
+    let mut m = PI;
+    for (i, j) in EDGES {
+        let mut other = (0..4).filter(|&k| k != i && k != j);
+        let (k, l) = (other.next().expect("k"), other.next().expect("l"));
+        let angle = PI - dot(n[k], n[l]).clamp(-1.0, 1.0).acos();
+        if angle <= floor {
+            return angle;
+        }
+        m = f64::min(m, angle);
+    }
+    m
+}
+
+/// The 26 unit directions of the smooth search, the coordinate and diagonal ones, in the order of `x`, then `y`, then
+/// `z` from -1 to 1. Built once; each is `d / |d|` as the search built it on every call before.
+fn search_dirs() -> &'static [V3; 26] {
+    static DIRS: std::sync::OnceLock<[V3; 26]> = std::sync::OnceLock::new();
+    DIRS.get_or_init(|| {
+        let mut dirs = [[0.0; 3]; 26];
+        let mut i = 0;
+        for x in -1..=1 {
+            for y in -1..=1 {
+                for z in -1..=1 {
+                    if (x, y, z) != (0, 0, 0) {
+                        let d = [x as f64, y as f64, z as f64];
+                        let l = norm(d);
+                        dirs[i] = [d[0] / l, d[1] / l, d[2] / l];
+                        i += 1;
+                    }
+                }
+            }
+        }
+        dirs
+    })
+}
+
 fn sorted3(a: usize, b: usize, c: usize) -> [usize; 3] {
     let mut k = [a, b, c];
     k.sort_unstable();
@@ -266,22 +323,34 @@ impl Mesh {
     /// The smallest dihedral over the star of `v` with `v` at `pos`; `-inf` if any tet of the star is not positively
     /// oriented there (exact). Once the smallest so far is at or under `floor` the rest of the star is not read and that
     /// value is returned: a caller that keeps only a value above `floor` decides as it would on the whole star.
+    #[cfg(test)]
     fn star_q_at(&self, v: usize, pos: V3, floor: f64) -> f64 {
+        self.star_q_in(v, &self.star[v], pos, floor)
+    }
+
+    /// [`Self::star_q_at`] over the tets `ids` of `v`'s star, read in that order. A value above `floor` is the star's
+    /// smallest dihedral whatever the order (`f64::min` is exact), and a value at or under it, or `-inf`, is one the
+    /// caller discards whatever tet gave it, so the order changes only how much of the star is read. A tet is read
+    /// only up to its first dihedral at or under `floor` ([`min_dihedral_over`]).
+    fn star_q_in(&self, v: usize, ids: &[usize], pos: V3, floor: f64) -> f64 {
+        #[cfg(test)]
+        let full = FULL.with(|f| f.get());
+        #[cfg(not(test))]
+        let full = false;
         let pp = point(pos);
         let mut m = PI;
-        for &id in &self.star[v] {
+        for &id in ids {
             let t = self.t[id];
             let tp = t.map(|u| if u == v { pp } else { self.pt[u] });
             if orient3d(tp[0], tp[1], tp[2], tp[3]) != Orientation::Positive {
                 return f64::NEG_INFINITY;
             }
-            m = m.min(min_dihedral(
-                t.map(|u| if u == v { pos } else { self.p[u] }),
-            ));
-            #[cfg(test)]
-            if FULL.with(|f| f.get()) {
+            let at = t.map(|u| if u == v { pos } else { self.p[u] });
+            if full {
+                m = m.min(min_dihedral(at));
                 continue;
             }
+            m = m.min(min_dihedral_over(at, floor));
             if m <= floor {
                 return m;
             }
@@ -309,27 +378,29 @@ impl Mesh {
                 *c += x / link.len() as f64;
             }
         }
-        let mut dirs: Vec<V3> = Vec::new();
-        for x in -1..=1 {
-            for y in -1..=1 {
-                for z in -1..=1 {
-                    if (x, y, z) != (0, 0, 0) {
-                        let d = [x as f64, y as f64, z as f64];
-                        let l = norm(d);
-                        dirs.push([d[0] / l, d[1] / l, d[2] / l]);
-                    }
-                }
-            }
+        let dirs = search_dirs();
+        // The star worst first, at `v`'s position on entry (ties by tet id): a candidate the search rejects is most often
+        // rejected by the tet that is worst now, so it is read first (the stored order under the test switch `FULL`).
+        #[cfg(test)]
+        let full = FULL.with(|f| f.get());
+        #[cfg(not(test))]
+        let full = false;
+        let mut ids = self.star[v].clone();
+        if !full {
+            let mut keyed: Vec<(f64, usize)> =
+                ids.iter().map(|&id| (self.q(self.t[id]), id)).collect();
+            keyed.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            ids = keyed.into_iter().map(|(_, id)| id).collect();
         }
-        let mut cur = self.star_q_at(v, self.p[v], f64::NEG_INFINITY);
+        let mut cur = self.star_q_in(v, &ids, self.p[v], f64::NEG_INFINITY);
         let mut moved = false;
         for _ in 0..SMOOTH_ITERATIONS {
             let at = self.p[v];
             let mut best = (cur, at);
             for step in SMOOTH_STEPS {
-                for d in &dirs {
+                for d in dirs {
                     let c = [0, 1, 2].map(|i| at[i] + d[i] * step * scale);
-                    let q = self.star_q_at(v, c, best.0 + EPS);
+                    let q = self.star_q_in(v, &ids, c, best.0 + EPS);
                     if q > best.0 + EPS {
                         best = (q, c);
                     }
@@ -337,7 +408,7 @@ impl Mesh {
             }
             for s in SMOOTH_PULLS {
                 let c = lerp(at, centroid, s);
-                let q = self.star_q_at(v, c, best.0 + EPS);
+                let q = self.star_q_in(v, &ids, c, best.0 + EPS);
                 if q > best.0 + EPS {
                     best = (q, c);
                 }
@@ -1014,6 +1085,57 @@ mod tests {
             "a floor of -inf reads the star"
         );
         assert!(full <= PI);
+    }
+
+    #[test]
+    fn the_in_tet_stop_is_the_minimum_above_the_floor() {
+        // oracle: property `min_dihedral_over` folds the same angles in the same order as `min_dihedral`, so above the
+        // floor it is that minimum bit for bit, and at or under it the value it returns is at or under the floor too; a
+        // regular, a skewed and a nearly flat tet (dihedrals near 0 and 180 degrees), at floors from -inf to past the
+        // largest dihedral
+        let tets: [[V3; 4]; 3] = [
+            [
+                [0., 0., 0.],
+                [1., 0., 0.],
+                [0.5, 0.8660254, 0.],
+                [0.5, 0.2886751, 0.8164966],
+            ],
+            [[0., 0., 0.], [3., 0., 0.], [0.2, 1., 0.], [0.4, 0.3, 0.05]],
+            [[0., 0., 0.], [2., 0., 0.], [0., 2., 0.], [1., 1., 1e-9]],
+        ];
+        for p in tets {
+            let min = min_dihedral(p);
+            for floor in [f64::NEG_INFINITY, 0.0, min / 2.0, min, min * 2.0, 3.0, PI] {
+                let got = min_dihedral_over(p, floor);
+                if min > floor {
+                    assert_eq!(got.to_bits(), min.to_bits(), "above the floor {floor}");
+                } else {
+                    assert!(got <= floor, "{got} is over the floor {floor}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_search_directions_are_the_unit_coordinate_and_diagonal_ones() {
+        // oracle: closed form the 26 directions are (x, y, z) / |(x, y, z)| for x, y, z in -1..=1, not all 0, in that
+        // order, each built as the search built it inline before the table
+        let dirs = search_dirs();
+        let mut i = 0;
+        for x in -1..=1 {
+            for y in -1..=1 {
+                for z in -1..=1 {
+                    if (x, y, z) == (0, 0, 0) {
+                        continue;
+                    }
+                    let d = [x as f64, y as f64, z as f64];
+                    let l = norm(d);
+                    assert_eq!(dirs[i], [d[0] / l, d[1] / l, d[2] / l]);
+                    i += 1;
+                }
+            }
+        }
+        assert_eq!(i, 26);
     }
 
     /// The improved mesh's node bits, tets and operation counts.

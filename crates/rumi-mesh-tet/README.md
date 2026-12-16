@@ -63,6 +63,9 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
   insertion restores its ring's tets under their own ids (#2342). The probe of the spike (`fb_probe.rs`) is not ported. Tested by
   `tests/frozen.rs::improve_lifts_the_hex_prism`, `improve_ignores_the_exception` and `improve.rs::tests::an_undone_split_keeps_its_ring`,
   `a_flat_tet_has_dihedrals_near_0_and_180` and `improve_removes_a_flat_tet`.
+  The smooth search reads a node's star worst tet first and stops a tet at its first dihedral under the search's floor;
+  neither changes a decision or a kept value, so the result is the full read's bit for bit
+  (`improve_with_the_floor_does_what_it_does_without`, `the_in_tet_stop_is_the_minimum_above_the_floor`).
 
 Measured line for O3 (plan #1772; MacMini2, 2026-11-18, release build; `agent_docs/knowledge/14-refinement-planar-walls-study.md`, #2219 and #2220): `refine` ends on none of the three solids under its cap.
 Cooke Lens 1 (1 mm, cap 5328): `NodeCap`, 5329 nodes against 5328, 13 to 18 s (15 s in #2220's base run).
