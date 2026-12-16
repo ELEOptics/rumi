@@ -148,6 +148,38 @@ fn same_but_swapped_quads(want: &[[usize; 3]], got: &[[usize; 3]]) -> bool {
     used.len() == gained.len()
 }
 
+/// Whether every quad of two `want` triangles that `got` carries on its other diagonal (`same_but_swapped_quads`'s
+/// pairs) has its two `want` triangles within `MESH_ANGLE` ([`within_mesh_angle`]): a swap E4-08 may make, whatever
+/// made it (spec E4-09, CR #3324). A lost triangle with no such pair is left to `same_but_swapped_quads`.
+fn swapped_quads_within_mesh_angle(
+    nodes: &[rumi_core::units::Point3],
+    want: &[[usize; 3]],
+    got: &[[usize; 3]],
+) -> bool {
+    let want_set: BTreeSet<[usize; 3]> = want.iter().map(|&t| canonical(t)).collect();
+    let got_set: BTreeSet<[usize; 3]> = got.iter().map(|&t| canonical(t)).collect();
+    let lost: Vec<[usize; 3]> = want_set.difference(&got_set).copied().collect();
+    let gained: BTreeSet<[usize; 3]> = got_set.difference(&want_set).copied().collect();
+    for (i, a) in lost.iter().enumerate() {
+        for b in &lost[i + 1..] {
+            for k in 0..3 {
+                let (u, v, w) = (a[k], a[(k + 1) % 3], a[(k + 2) % 3]);
+                for l in 0..3 {
+                    if b[l] == v && b[(l + 1) % 3] == u {
+                        let x = b[(l + 2) % 3];
+                        let swapped = gained.contains(&canonical([x, v, w]))
+                            && gained.contains(&canonical([w, u, x]));
+                        if swapped && !within_mesh_angle(nodes, *a, *b) {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
 /// Refuses a volume mesh whose boundary is not the surface mesh: its first `recovered.len()` nodes are `recover`'s,
 /// bit for bit (so a later merge by node id holds; they may differ from the surface's by up to `PLANAR_SNAP`, which
 /// `recover` snaps by design), the face tags are the surface's, and every tag has the surface's triangles by id, with
@@ -156,7 +188,8 @@ fn same_but_swapped_quads(want: &[[usize; 3]], got: &[[usize; 3]]) -> bool {
 /// surface's) on its outline or inside it ([`tiles_patch`], CR #3223 decisions 4 and 5); a triangle of its own may be split at reported
 /// points on its edges, undone first ([`unsplit`], CR #3223), each reported point within `PLANAR_SNAP` of its edge
 /// or, inside a flat patch, of its plane (CR #3249), and two such triangles may carry their quad's other
-/// diagonal (`same_but_swapped_quads`); a quad that holds a reported point may carry its other diagonal too, when the
+/// diagonal (`same_but_swapped_quads`) when the quad's two surface triangles are within `MESH_ANGLE`
+/// ([`swapped_quads_within_mesh_angle`], CR #3324); a quad that holds a reported point may carry its other diagonal too, when the
 /// two triangles it gives back are within `MESH_ANGLE` and they, once the point is undone, are each the surface's or
 /// half of a quad of two surface triangles within `MESH_ANGLE` on its other diagonal (the restoring step's wall swap,
 /// [`unswap_at`], [`surface_or_legal_swap`], CR #3300). Any
@@ -1054,6 +1087,7 @@ fn check_boundary_strict(
             want.len() == got.len() && set(want) == set(got)
         } else {
             same_but_swapped_quads(want, got)
+                && swapped_quads_within_mesh_angle(&mesh.nodes, want, got)
         };
         // A put-back's triangles are the surface's, or half of a quad on its other diagonal that E4-08 may swap, its
         // two surface triangles within `MESH_ANGLE` (CR #3300).
@@ -2762,6 +2796,38 @@ mod tests {
         t.retain(|x| *x != [5, 2, 3] && *x != [5, 3, 1]);
         t.extend([[5, 2, 1], [2, 3, 1]]);
         boundary_failed(check_boundary(&saddle(3.0), &nodes, &mesh));
+    }
+
+    /// Given the saddle's quad 0, 2, 3, 1 on its own diagonal, on its other diagonal at h = 0.2 and at h = 3, and on its
+    /// other diagonal with a third, unswapped triangle beside it; when `swapped_quads_within_mesh_angle` reads them;
+    /// then only the swap at h = 3 is out (#3324).
+    /// oracle: closed-form the angles: cos = 1 / (1 + h^2), 0.2783 rad at h = 0.2 and 1.4706 rad at h = 3, against
+    /// `MESH_ANGLE`'s 0.3 rad
+    #[test]
+    fn a_swapped_quad_is_within_mesh_angle_by_its_surface_triangles() {
+        let want = [[0, 2, 3], [0, 3, 1]];
+        let swapped = [[0, 2, 1], [2, 3, 1]];
+        for (h, within) in [(0.2, true), (3.0, false)] {
+            let nodes = saddle(h).nodes;
+            assert!(
+                swapped_quads_within_mesh_angle(&nodes, &want, &want),
+                "unswapped at h = {h}"
+            );
+            assert_eq!(
+                swapped_quads_within_mesh_angle(&nodes, &want, &swapped),
+                within,
+                "h = {h}"
+            );
+            let mut want3 = want.to_vec();
+            want3.push([0, 1, 4]);
+            let mut got3 = swapped.to_vec();
+            got3.push([0, 1, 4]);
+            assert_eq!(
+                swapped_quads_within_mesh_angle(&nodes, &want3, &got3),
+                within,
+                "with a third, h = {h}"
+            );
+        }
     }
 
     /// Given the saddle at h = 3 with no reported point, its quad 0, 2, 3, 1 given on its other diagonal 2-1 (the
