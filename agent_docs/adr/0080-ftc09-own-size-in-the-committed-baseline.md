@@ -1,0 +1,51 @@
+# ADR-0080: nist ftc_09 is scored at its own size in the committed baseline, and records a pass
+
+Status: proposed (2026-12-15). The user chose option (c), "I accept c for ftc_09", 2026-12-15, relayed by the
+director; CR [#3319]. The `tests-changed-approved` label on the PR is the user's to grant.
+Date: 2026-12-15
+
+ADR-0011 says an expected value of a test on `main` changes only with an ADR and the user's label. This is that ADR,
+for one fixture that `crates/rumi-mesh-score/tests/committed.rs` reads: `fixtures/step/nist/inhouse.baseline.json`.
+
+## Context
+
+The committed tier meshes each part at 0.05 of its bounding box's diagonal, under 90 CPU s in the debug scorer.
+- **nist ftc_09** is a 190 × 279 × 3.04 mm plate. Its pocket floors (brep:144, brep:145) are planar at y = 1.76784 mm,
+  over its bottom face (brep:0) at y = 0. At the tier's 16.909 mm the surface is too coarse for those walls, so it
+  meshes under R6's bar (0.9°), with rule B (CR [#3299]) and CR [#3300] in.
+- The user approved changing the rule so that ftc_09 meshes ("I approve rumi's two CRs", 2026-12-15). From the option
+  table in [#3293] they chose (c): a per-part size in the baseline.
+
+Measured in the debug scorer under 90 CPU s, rule B and CR #3300 in:
+
+| size | outcome |
+| -- | -- |
+| 16.909 mm (the tier) | under-bar, 58,352 tets, 7.9 s |
+| 1.77 mm | pass, 273,667 tets, 21.3°, max aspect 11.4, 49.6 s (mini) |
+| 1.90 mm | pass, 246,640 tets, 21.4°, 48.4 s (mini) |
+
+## Decision
+
+1. **The field.** The baseline may carry `"sizes": {"<model>": {"mm": <size>, "rule": "<the rule>"}}`.
+   - A model named there is scored at that size, in place of `per_diagonal`.
+   - The rule is required, so a size reads as a rule applied, not a number chosen. Any other key, or a model the
+     baseline does not list, is refused.
+   - `Baseline::options()` carries the sizes. `committed.rs` is unchanged.
+2. **ftc_09's size** is 1.76784 mm, 1 × its thinnest wall, read from the B-rep (the pocket floors over the bottom face).
+3. **ftc_09's entry** goes from `over-budget` (recorded before rule B) to `pass`, so a later change that makes it fail
+   at that size fails `committed.rs`.
+4. **ftc_11 gets no size** until the user decides. Every other model keeps `per_diagonal`.
+
+## Consequences
+
+- **`tests/stall.rs`** (CR #3299) keeps the tier's size for ftc_09 explicitly. At 1.76784 mm `improve` converges and
+  rule B never fires, so only the tier's size tests the rule.
+- **The scorer** records each model's size in the board, as before, and the board's options list `sizes`.
+- **Gate time:** ftc_09 now runs about 50 s in the debug scorer instead of about 8 s.
+- **A sized model's result** says nothing about the tier's size. The option table's other choices stay in [#3293]:
+  (a) a size rule for every part, (b) grading by local feature size.
+
+[#3293]: https://github.com/ELEOptics/rumi/issues/3293
+[#3299]: https://github.com/ELEOptics/rumi/issues/3299
+[#3300]: https://github.com/ELEOptics/rumi/issues/3300
+[#3319]: https://github.com/ELEOptics/rumi/issues/3319

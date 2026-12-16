@@ -71,7 +71,7 @@ impl Model {
 }
 
 /// How models are scored.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Options {
     /// A STEP model's mesh size over its bounding box's diagonal.
     pub per_diagonal: Ratio,
@@ -83,6 +83,9 @@ pub struct Options {
     pub reference: bool,
     /// A STEP model's mesh size, in place of `per_diagonal` (a repro is meshed at its source's size).
     pub size: Option<Length>,
+    /// A STEP model's own mesh size, by [`Model::name`], in place of `per_diagonal` when `size` is not set: a committed
+    /// baseline's `sizes` (CR #3319).
+    pub sizes: BTreeMap<String, Length>,
 }
 
 impl Default for Options {
@@ -94,6 +97,7 @@ impl Default for Options {
             jobs: 1,
             reference: false,
             size: None,
+            sizes: BTreeMap::new(),
         }
     }
 }
@@ -923,7 +927,17 @@ pub fn score(models: &[Model], options: &Options, exe: &Path, runs_root: &Path) 
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(model) = models.get(i) else { break };
-                    let entry = score_child(model, options, exe, runs_root);
+                    // A STEP model with its own size in `sizes` is meshed at it (CR #3319).
+                    let own = match (model, options.size) {
+                        (Model::Step(_), None) => options.sizes.get(&model.name()).copied(),
+                        _ => None,
+                    };
+                    let sized = own.map(|size| Options {
+                        size: Some(size),
+                        ..options.clone()
+                    });
+                    let entry =
+                        score_child(model, sized.as_ref().unwrap_or(options), exe, runs_root);
                     if let Ok(mut d) = done.lock() {
                         d[i] = Some(entry);
                     }
@@ -952,6 +966,7 @@ pub fn score(models: &[Model], options: &Options, exe: &Path, runs_root: &Path) 
 fn options_json(options: &Options) -> Value {
     json!({
         "per_diagonal": options.per_diagonal.value(),
+        "sizes": options.sizes.iter().map(|(m, s)| (m.clone(), json!(s.value()))).collect::<serde_json::Map<_, _>>(),
         "cpu_s": options.cpu.as_secs(),
         "reference": options.reference,
         "r6_min_dihedral_deg": R6_MIN_DIHEDRAL.radians().to_degrees(),
@@ -1025,10 +1040,14 @@ pub struct Baseline {
     pub cpu: Duration,
     /// Each model's outcome, by [`Model::name`].
     pub models: BTreeMap<String, Outcome>,
+    /// A model's own size, in place of `per_diagonal`, each set by a stated rule (CR #3319).
+    pub sizes: BTreeMap<String, Length>,
 }
 
 impl Baseline {
-    /// Reads `{"per_diagonal": <ratio>, "cpu_s": <seconds>, "models": {"<model>": "<outcome kind>", ...}}`.
+    /// Reads `{"per_diagonal": <ratio>, "cpu_s": <seconds>, "models": {"<model>": "<outcome kind>", ...}}`, and
+    /// optionally `"sizes": {"<model>": {"mm": <size>, "rule": "<the rule that sets it>"}, ...}` (CR #3319): a model of
+    /// `models` meshed at its own size, never without the rule, and no other key.
     ///
     /// # Errors
     /// `Failed` with `what` `"baseline"`, naming what is missing or wrong.
@@ -1057,18 +1076,50 @@ impl Baseline {
                 .ok_or_else(|| fail(format!("{name}: {kind}")))?;
             models.insert(name.clone(), outcome);
         }
+        let mut sizes = BTreeMap::new();
+        if let Some(given) = v.get("sizes") {
+            let given = given
+                .as_object()
+                .ok_or_else(|| fail("sizes is not an object".into()))?;
+            for (name, size) in given {
+                if !models.contains_key(name) {
+                    return Err(fail(format!(
+                        "sizes: {name} is not a model of the baseline"
+                    )));
+                }
+                let entry = size
+                    .as_object()
+                    .ok_or_else(|| fail(format!("sizes: {name}: not an object")))?;
+                if let Some(key) = entry.keys().find(|k| *k != "mm" && *k != "rule") {
+                    return Err(fail(format!("sizes: {name}: unknown key {key}")));
+                }
+                let mm = entry
+                    .get("mm")
+                    .and_then(Value::as_f64)
+                    .filter(|m| *m > 0.0 && m.is_finite())
+                    .ok_or_else(|| fail(format!("sizes: {name}: mm is not a positive number")))?;
+                entry
+                    .get("rule")
+                    .and_then(Value::as_str)
+                    .filter(|r| !r.trim().is_empty())
+                    .ok_or_else(|| fail(format!("sizes: {name}: no rule")))?;
+                sizes.insert(name.clone(), Length::new(mm));
+            }
+        }
         Ok(Baseline {
             per_diagonal: Ratio::new(per),
             cpu: Duration::from_secs(cpu),
             models,
+            sizes,
         })
     }
 
-    /// The default options with this baseline's size and budget.
+    /// The default options with this baseline's size, its models' own sizes and its budget.
     pub fn options(&self) -> Options {
         Options {
             per_diagonal: self.per_diagonal,
             cpu: self.cpu,
+            sizes: self.sizes.clone(),
             ..Options::default()
         }
     }

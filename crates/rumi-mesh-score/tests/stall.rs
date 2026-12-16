@@ -6,13 +6,16 @@
 //! (0.05 of the diagonal) and CPU budget, through the scorer as `committed.rs` runs it: without the rule `improve`
 //! runs 11 rounds and the scorer kills it `over-budget`; with it the pass ends after round 0 and the run returns
 //! `refused:boundary` (#3293), well inside the budget (the CR's table gives `improve`'s release times). The assertion is R11's order, so it
-//! holds whatever outcome ftc_09 reaches inside the budget.
+//! holds whatever outcome ftc_09 reaches inside the budget. It keeps that size even though the baseline now gives ftc_09
+//! its own (CR #3319): at 1.76784 mm `improve` converges and the rule never fires, so only the tier's size tests it.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use rumi_mesh_score::{Baseline, Model, Outcome, score};
+use rumi_mesh_score::{Baseline, Model, Options, Outcome, score};
 
-/// Given ftc_09 and the committed baseline's options (its size and its `cpu_s`); when it is scored alone in its own
+/// Given ftc_09 and the committed baseline's options (its size over the diagonal, not ftc_09's own, and its `cpu_s`);
+/// when it is scored alone in its own
 /// process; then it is not killed over budget: its outcome is `refused` or better in R11's order.
 #[test]
 fn a_stalled_improve_ends_inside_the_committed_budget() {
@@ -23,7 +26,10 @@ fn a_stalled_improve_ends_inside_the_committed_budget() {
     .expect("a baseline");
     let entry = score(
         &[Model::Step(nist.join("nist_ftc_09_asme1_rd.stp"))],
-        &base.options(),
+        &Options {
+            sizes: BTreeMap::new(),
+            ..base.options()
+        },
         env!("CARGO_BIN_EXE_rumi-mesh-score").as_ref(),
         // Alone, so nothing is written under it.
         &PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("rumi-mesh-score-stall"),

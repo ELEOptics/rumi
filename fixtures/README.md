@@ -274,7 +274,7 @@ The FILE_NAME timestamp is pinned, so the files regenerate byte for byte.
 ### `step/nist/`
 
 Eight geometry-only AP203 files of the NIST MBE PMI test cases (ADR-0034), each with `<stem>.oracle.json` and
-`<stem>.mass.json` recorded by `record_oracle` (Gmsh 4.15.2, OCCT 7.8.1): `cargo run -p rumi-mesh-gmsh --example record_oracle -- fixtures/step/nist` with the Gmsh venv on `PATH`. Unmodified copies from the archive's `AP203 geometry only/` directory. `inhouse.baseline.json`: each model's outcome on the in-house mesher at a twentieth of its bounding box's diagonal under 90 CPU seconds, the baseline of `crates/rumi-mesh-score/tests/committed.rs` (row AZ, R11); raise a model's outcome when it improves, never lower one (ADR-0011).
+`<stem>.mass.json` recorded by `record_oracle` (Gmsh 4.15.2, OCCT 7.8.1): `cargo run -p rumi-mesh-gmsh --example record_oracle -- fixtures/step/nist` with the Gmsh venv on `PATH`. Unmodified copies from the archive's `AP203 geometry only/` directory. `inhouse.baseline.json`: each model's outcome on the in-house mesher at a twentieth of its bounding box's diagonal under 90 CPU seconds, or at its own size under `sizes` with the rule that sets it (ftc_09 at 1 × its thinnest wall, 1.76784 mm: CR #3319, ADR-0080), the baseline of `crates/rumi-mesh-score/tests/committed.rs` (row AZ, R11); raise a model's outcome when it improves, never lower one (ADR-0011).
 
 | File | What | Source | Terms |
 | -- | -- | -- | -- |
