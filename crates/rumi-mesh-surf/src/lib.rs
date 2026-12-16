@@ -48,7 +48,10 @@ impl Default for Params {
     /// `MESH_CHORD`, `MESH_ANGLE`, `DEFAULT_FACE_BUDGET` and no sizing.
     fn default() -> Self {
         Self {
-            chord: MESH_CHORD,
+            // SCRATCH (#3325): `RUMI_SCRATCH_CHORD` (mm) replaces the default chord, to measure what it costs.
+            chord: std::env::var("RUMI_SCRATCH_CHORD").map_or(MESH_CHORD, |c| {
+                DistTol::new(rumi_core::Length::new(c.parse().unwrap()))
+            }),
             angle: MESH_ANGLE,
             max_points_per_face: DEFAULT_FACE_BUDGET,
             sizing: None,
@@ -776,6 +779,9 @@ mod scratch_seam {
                 max_edge: rumi_core::Length::new(v[3]),
                 min_angle: rumi_core::units::Angle::new(20f64.to_radians()),
             }),
+            chord: std::env::var("SCRATCH_CHORD").map_or(Params::default().chord, |c| {
+                rumi_core::tolerance::DistTol::new(rumi_core::Length::new(c.parse().unwrap()))
+            }),
             ..Params::default()
         };
         let t = std::time::Instant::now();
@@ -823,6 +829,44 @@ mod scratch_seam {
         eprintln!(
             "SURF {spec}: nodes within COINCIDENT of the cut and off it: {near}; node pairs within COINCIDENT: {dup}"
         );
+        // SCRATCH (#3325): each face's triangles' mean extent around the axis (r times the angle) and along it.
+        for (tag, tris) in &m.boundary {
+            let (mut arc, mut ax, mut n) = (0.0, 0.0, 0.0);
+            for t in tris {
+                let q = t.map(p);
+                let rr = q.iter().map(|x| x[0].hypot(x[1])).sum::<f64>() / 3.0;
+                if (q[0][2] - q[1][2]).abs().max((q[1][2] - q[2][2]).abs()) < 1e-9
+                    && rr > 0.0
+                    && q.iter().all(|x| (x[0].hypot(x[1]) - rr).abs() > 1e-6)
+                {
+                    continue;
+                }
+                let a: Vec<f64> = q.iter().map(|x| x[1].atan2(x[0])).collect();
+                let mut span = 0.0f64;
+                for i in 0..3 {
+                    for j in 0..3 {
+                        let mut d = (a[i] - a[j]).abs();
+                        if d > std::f64::consts::PI {
+                            d = 2.0 * std::f64::consts::PI - d;
+                        }
+                        span = span.max(d);
+                    }
+                }
+                let zs = q.iter().map(|x| x[2]);
+                let dz = zs.clone().fold(f64::MIN, f64::max) - zs.fold(f64::MAX, f64::min);
+                arc += rr * span;
+                ax += dz;
+                n += 1.0;
+            }
+            if n > 0.0 {
+                eprintln!(
+                    "SHAPE {tag}: {} triangles, mean arc {:.3} mm, mean axial {:.3} mm",
+                    tris.len(),
+                    arc / n,
+                    ax / n
+                );
+            }
+        }
         for (tag, tris) in &m.boundary {
             let (mut worst, mut under, mut under_cut, mut worst_cut) = (180.0f64, 0, 0, 180.0f64);
             for t in tris {

@@ -3,7 +3,7 @@
 //! The seam-runaway prototypes in mesh-surf's `refine` are switched on by `RUMI_SEAM_WRAP` (A), `RUMI_SEAM_ENC` (A2),
 //! `RUMI_SEAM_B` (B), `RUMI_SEAM_FLOOR` (F), `RUMI_SEAM_GUARD` (C) and `RUMI_SEAM_SNAP` (G,
 //! a placed point within `COINCIDENT` of the cut is on it; with B, the candidate), and `RUMI_SEAM_V2` (B and G on
-//! every two-use piece: the cut or a seam edge).
+//! every two-use piece: the cut or a seam edge). `RUMI_SCRATCH_CHORD` (mm) replaces mesh-surf's default chord (#3325).
 // oracle: measurement a printout of the run, asserting nothing
 use rumi_core::Length;
 use rumi_validate::BrepChecks;
