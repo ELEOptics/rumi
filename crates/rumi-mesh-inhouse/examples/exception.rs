@@ -62,7 +62,10 @@ fn dihedrals(p: [V3; 4]) -> [f64; 6] {
     for (i, ni) in n.iter_mut().enumerate() {
         let f: Vec<V3> = (0..4).filter(|&j| j != i).map(|j| p[j]).collect();
         let mut c = cross(sub(f[1], f[0]), sub(f[2], f[0]));
-        if dot(c, sub(f[0], p[i])) < 0.0 {
+        // One convention for the whole tet, as `rumi-validate`'s: in this order the faces opposite 1 and 3 wind toward
+        // their corner on a positive tet (all four are then outward; on a negative tet all inward, the same angles).
+        // A side test per face is rounding noise on a flat tet and reads it as 180 degrees everywhere (#3318).
+        if i % 2 == 1 {
             c = [-c[0], -c[1], -c[2]];
         }
         let len = norm(c);

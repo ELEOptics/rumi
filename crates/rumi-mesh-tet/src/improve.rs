@@ -111,7 +111,8 @@ const EDGES: [(usize, usize); 6] = [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 
 ///
 /// The faces are oriented by one convention for the whole tet, as `rumi-validate`'s `face_normal`: taken in the order
 /// of `OPP`, the faces opposite 0 and 2 wind away from their corner on a positive tet and those opposite 1 and 3 toward
-/// it, so those two are negated and all four normals point outward. No face is oriented by its own side test: on a
+/// it, so those two are negated and all four normals point outward (on a negative tet all four point inward, and the
+/// angles are the same). No face is oriented by its own side test: on a
 /// nearly flat tet such a test is rounding noise and can turn all four normals one way, so that every dihedral reads
 /// 180 degrees and the tet looks perfect (#3318).
 fn dihedrals(p: [V3; 4]) -> [f64; 6] {
