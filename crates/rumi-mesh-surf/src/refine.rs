@@ -475,6 +475,12 @@ pub(crate) fn run<P: Plane + ?Sized>(
 /// `Error::Failed` when more than `params.max_points_per_face` points are inserted (the kill signal of plan
 /// #1077), when a bad triangle cannot be split and has no boundary piece to ask for, or when a surface or the CDT fails.
 #[allow(clippy::too_many_arguments)] // the face's CDT, its nodes and the budget's origin travel together
+/// SCRATCH (#3296): `RUMI_FACE_LOG` set prints each face's progress.
+pub(crate) fn scratch_face_log() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("RUMI_FACE_LOG").is_some())
+}
+
 pub(crate) fn refine<P: Plane + ?Sized>(
     brep: &Brep,
     face: FaceId,
@@ -517,7 +523,25 @@ pub(crate) fn refine<P: Plane + ?Sized>(
     // spade's walk ended on, from which the next pass's walk to the same point starts (row uv-step6-speed). The
     // circumcentre is a function of the corners, and a point's position does not depend on where the walk starts.
     let mut found: HashMap<[usize; 3], FixedVertexHandle, Fast> = HashMap::default();
+    // SCRATCH (#3296): the pass count and the last progress line's time.
+    let (scratch_t0, mut scratch_pass, mut scratch_last) =
+        (std::time::Instant::now(), 0usize, 0.0f64);
     loop {
+        scratch_pass += 1;
+        if scratch_face_log() {
+            let t = scratch_t0.elapsed().as_secs_f64();
+            if t - scratch_last >= 10.0 || scratch_pass <= 3 {
+                scratch_last = t;
+                eprintln!(
+                    "FACELOG refine face {} pass {scratch_pass}: {} points inserted of a budget of {}, {} vertices, {:.1} s",
+                    face.index(),
+                    cdt.num_vertices() - boundary,
+                    params.max_points_per_face,
+                    cdt.num_vertices(),
+                    t
+                );
+            }
+        }
         let tris = kept(cdt);
         let live: HashSet<[usize; 3], Fast> = tris.iter().map(|t| sorted(*t)).collect();
         // Each chord- or normal-bad triangle's centroid, and (sized) its circumcentre with a CDT position.
@@ -1261,6 +1285,15 @@ fn triangle_angle_and_circumcentre(p: [[f64; 3]; 3]) -> Option<(f64, [f64; 3])> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SCRATCH (#3296): the face log is off unless `RUMI_FACE_LOG` is set.
+    #[test]
+    fn scratch_face_log_follows_the_env() {
+        assert_eq!(
+            scratch_face_log(),
+            std::env::var_os("RUMI_FACE_LOG").is_some()
+        );
+    }
     use rumi_brep::{BrepBuilder, LoopKind, NoChecker, TrimInput, VertexId};
     use rumi_core::tolerance::{DistTol, MESH_ANGLE};
     use rumi_core::units::{Length, Param, Point2 as P2, Point3, Vector3};

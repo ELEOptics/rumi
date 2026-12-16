@@ -260,7 +260,20 @@ pub(crate) fn mesh_capped(
         let mut want: BTreeSet<[usize; 2]> = BTreeSet::new();
         let mut asking: Vec<FaceId> = Vec::new();
         for &f in &todo {
+            // SCRATCH (#3296): each face's triangulation time and size, per round.
+            let t0 = std::time::Instant::now();
+            if refine::scratch_face_log() {
+                eprintln!("FACELOG start face {} round {rounds}", f.index());
+            }
             let tris = face::triangulate(brep, f, &mut cache, params)?;
+            if refine::scratch_face_log() {
+                eprintln!(
+                    "FACELOG done face {} round {rounds}: {} triangles in {:.2} s",
+                    f.index(),
+                    tris.len(),
+                    t0.elapsed().as_secs_f64()
+                );
+            }
             let asks = cache.take_asks();
             if asks.is_empty() {
                 results.insert(f, tris);
