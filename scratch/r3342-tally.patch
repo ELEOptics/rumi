@@ -1,0 +1,58 @@
+diff --git a/crates/rumi-mesh-inhouse/src/lib.rs b/crates/rumi-mesh-inhouse/src/lib.rs
+index b244bfd8..315d5f4e 100644
+--- a/crates/rumi-mesh-inhouse/src/lib.rs
++++ b/crates/rumi-mesh-inhouse/src/lib.rs
+@@ -394,11 +394,13 @@ fn unswap_at(
+     // triangles before it, the triangle count before it) to back it out.
+     let mut frames: Vec<(Vec<PutBack>, usize)> = vec![(put_backs(tris, at), 0)];
+     let mut made: Vec<Made> = Vec::new();
++    let (mut backed, mut leaf) = (0usize, 0usize); // SCRATCH tally: back-outs of a step with no way on (new), last-step retries (as before)
+     while let Some(top) = frames.last_mut() {
+         let Some(&(i, j, g, [n1, n2])) = top.0.get(top.1) else {
+             frames.pop();
+             if let Some(m) = made.pop() {
+                 back_out(tris, at, put_back, m);
++                backed += 1;
+             }
+             continue;
+         };
+@@ -415,12 +417,19 @@ fn unswap_at(
+         }
+         let now = live(tris, at);
+         if undoable(tris, &now) {
++            if backed > 0 {
++                eprintln!("UNSWAP-TALLY point {s} interior {backed} leaf {leaf} found");
++            }
+             return Some(now);
+         }
+         if let Some(m) = made.pop() {
+             back_out(tris, at, put_back, m);
++            leaf += 1;
+         }
+     }
++    if backed > 0 {
++        eprintln!("UNSWAP-TALLY point {s} interior {backed} leaf {leaf} refused");
++    }
+     None
+ }
+ 
+diff --git a/crates/rumi-mesh-score/src/lib.rs b/crates/rumi-mesh-score/src/lib.rs
+index f0290f8b..0888d1ff 100644
+--- a/crates/rumi-mesh-score/src/lib.rs
++++ b/crates/rumi-mesh-score/src/lib.rs
+@@ -882,6 +882,15 @@ fn score_child(model: &Model, options: &Options, exe: &Path, runs_root: &Path) -
+     };
+     let stdout = out.join().unwrap_or_default();
+     let stderr = err.join().unwrap_or_default();
++    // SCRATCH tally of the undo's backtracks, per part.
++    if let Some(path) = std::env::var_os("RUMI_UNSWAP_TALLY") {
++        use std::io::Write as _;
++        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
++            for l in stderr.lines().filter(|l| l.starts_with("UNSWAP-TALLY")) {
++                let _ = writeln!(f, "{} {l}", model.name());
++            }
++        }
++    }
+     let last_err = stderr
+         .lines()
+         .rev()
