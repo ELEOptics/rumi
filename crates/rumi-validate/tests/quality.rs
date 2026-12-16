@@ -84,7 +84,7 @@ fn dihedrals_of_regular_and_corner_tets() {
 }
 
 /// #3318: a nearly flat tet's dihedrals are near 0 and 180 degrees, not all 180. Given nist ftc_09's tet 42889 as
-/// the in-house mesher made it at 3.79 mm: four nodes of a 0.036 x 0.57 mm rectangle (y = 0.7112 and 1.28016 mm,
+/// the in-house mesher made it at 3.79 mm: four nodes of a 0.28 x 0.57 mm rectangle (y = 0.7112 and 1.28016 mm,
 /// two (x, z) pairs), coplanar to an ulp but not exactly, so `orient3d` is not zero and the orientation check keeps
 /// it; when the mesh is validated and inspected; then its four rectangle sides fold their two faces onto each other
 /// (the 0-10 degree bin) and its two diagonals open theirs flat (the 170-180 degree bin), so its minimum dihedral is
