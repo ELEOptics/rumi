@@ -273,11 +273,12 @@ pub const MPC_ROUND_OFF_REL: RelTol = RelTol(Ratio::new(1e-12));
 
 /// The mean stress normal to a bolt's pretension cut (each cut triangle's mean of its corners' nodal stress,
 /// area-weighted) equals `F / A`, A the cut's mesh area, when the relative miss is at most this
-/// (dimensionless, relative). 0.163: the scripted joint (`fixtures/step/bolt/bolted_joint.step`, shank radius
-/// 4 mm) at 3 mm missed by 0.0811 (#3310), and 0.163 is twice that; at 1.5 mm it missed by 0.0229, so the miss
+/// (dimensionless, relative). 0.00493: the scripted joint (`fixtures/step/bolt/bolted_joint.step`, shank radius
+/// 4 mm) at 3 mm missed by 0.002462 (#3347; `A` integrates the Tet10 cut, so the earlier 0.0811 was an area
+/// error, not a stress one), and 0.00493 is twice that; at 1.5 mm it missed by 0.000346, so the miss
 /// is a discretization one that shrinks with the mesh. It bounds a nodal stress at the cut of a tet mesh at the
 /// fixture size, not a solver or the pretension section (exact on the bar, [`MPC_ROUND_OFF_REL`]).
-pub const PRETENSION_SHANK_REL: RelTol = RelTol(Ratio::new(0.163));
+pub const PRETENSION_SHANK_REL: RelTol = RelTol(Ratio::new(0.00493));
 
 /// An evaluation parameter within this fraction of the knot scale, `max(|first|, |last|, last - first)`
 /// of the span range, outside `[first, last]` is round-off, taken as the end knot; farther is an error.
@@ -683,11 +684,11 @@ mod tests {
 
     #[test]
     fn pretension_shank_bound_is_twice_the_joints_miss_and_above_the_halved_miss() {
-        // oracle: reference #3310's measurement: the joint's shank-stress miss 0.0811 at 3 mm, 0.0229 at 1.5 mm
+        // oracle: reference #3347's measurement: the joint's shank-stress miss 0.002462 at 3 mm, 0.000346 at 1.5 mm
         let shank = PRETENSION_SHANK_REL.ratio().value();
-        assert_eq!(shank, 0.163);
-        assert!(shank >= 2.0 * 0.0811);
-        assert!(shank > 0.0229);
+        assert_eq!(shank, 0.00493);
+        assert!(shank >= 2.0 * 0.002462);
+        assert!(shank > 0.000346);
         assert!(shank > TIE_COLLOCATION_REL.ratio().value());
     }
 

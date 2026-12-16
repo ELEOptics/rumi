@@ -750,25 +750,63 @@ fn share_a_face(mesh: &VolumeMesh, a: &str, b: &str) -> bool {
     faces_of(b).iter().any(|f| in_a.contains(f))
 }
 
-/// The area of an interface's cut, mm^2: a's triangles.
+/// The area of an interface's cut, mm^2: a's triangles as Tri6 faces (corners `a_side`, mid-edge nodes
+/// `a_mids`; the edge midpoints on Tet4), integrated with a 3-point degree-2 rule on |J|, exact for a planar cut.
 fn cut_area(mesh: &VolumeMesh, interface: &rumi_mesh::Interface) -> f64 {
     let xyz = |n: usize| {
         let p = &mesh.nodes[n];
         [p.x.value(), p.y.value(), p.z.value()]
     };
+    // Gauss points (L1, L2) of the degree-2 rule on the reference triangle, each of weight 1/6.
+    const GAUSS: [(f64, f64); 3] = [
+        (1.0 / 6.0, 1.0 / 6.0),
+        (2.0 / 3.0, 1.0 / 6.0),
+        (1.0 / 6.0, 2.0 / 3.0),
+    ];
     interface
         .a_side
         .iter()
-        .map(|&[p, q, r]| {
-            let (p, q, r) = (xyz(p), xyz(q), xyz(r));
-            let u: [f64; 3] = std::array::from_fn(|c| q[c] - p[c]);
-            let v: [f64; 3] = std::array::from_fn(|c| r[c] - p[c]);
-            let w = [
-                u[1] * v[2] - u[2] * v[1],
-                u[2] * v[0] - u[0] * v[2],
-                u[0] * v[1] - u[1] * v[0],
-            ];
-            0.5 * w.iter().map(|c| c * c).sum::<f64>().sqrt()
+        .enumerate()
+        .map(|(i, &[p, q, r])| {
+            let c = [xyz(p), xyz(q), xyz(r)];
+            let mids: [[f64; 3]; 3] = match interface.a_mids.get(i) {
+                Some(m) => m.map(xyz),
+                None => [[0, 1], [1, 2], [2, 0]]
+                    .map(|[i, j]| std::array::from_fn(|k| 0.5 * (c[i][k] + c[j][k]))),
+            };
+            let x = [c[0], c[1], c[2], mids[0], mids[1], mids[2]];
+            GAUSS
+                .iter()
+                .map(|&(l1, l2)| {
+                    let l0 = 1.0 - l1 - l2;
+                    let d_xi = [
+                        -(4.0 * l0 - 1.0),
+                        4.0 * l1 - 1.0,
+                        0.0,
+                        4.0 * (l0 - l1),
+                        4.0 * l2,
+                        -4.0 * l2,
+                    ];
+                    let d_eta = [
+                        -(4.0 * l0 - 1.0),
+                        0.0,
+                        4.0 * l2 - 1.0,
+                        -4.0 * l1,
+                        4.0 * l1,
+                        4.0 * (l0 - l2),
+                    ];
+                    let u: [f64; 3] =
+                        std::array::from_fn(|k| (0..6).map(|n| d_xi[n] * x[n][k]).sum());
+                    let v: [f64; 3] =
+                        std::array::from_fn(|k| (0..6).map(|n| d_eta[n] * x[n][k]).sum());
+                    let w = [
+                        u[1] * v[2] - u[2] * v[1],
+                        u[2] * v[0] - u[0] * v[2],
+                        u[0] * v[1] - u[1] * v[0],
+                    ];
+                    w.iter().map(|c| c * c).sum::<f64>().sqrt() / 6.0
+                })
+                .sum::<f64>()
         })
         .sum()
 }
@@ -1566,6 +1604,42 @@ mod tests {
         } else {
             assert!(result.is_ok());
         }
+    }
+
+    /// Given one Tri6 cut face, corners (0,0,0), (2,0,0), (0,2,0), whose edge 0-1 mid node is moved outward by
+    /// d = 0.3 in the plane; when `cut_area` integrates it; then it is the straight triangle's 2 plus
+    /// (2/3) d (edge length 2) within `MPC_ROUND_OFF_REL`.
+    /// oracle: closed-form area between a chord and a parabolic arc, (2/3) * chord * sagitta
+    #[test]
+    fn cut_area_counts_curved_edges() {
+        let p = |x, y| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(0.0),
+        };
+        let d = 0.3;
+        let mesh = VolumeMesh {
+            nodes: vec![
+                p(0.0, 0.0),
+                p(2.0, 0.0),
+                p(0.0, 2.0),
+                p(1.0, -d),
+                p(1.0, 1.0),
+                p(0.0, 1.0),
+            ],
+            ..Default::default()
+        };
+        let interface = rumi_mesh::Interface {
+            a_side: vec![[0, 1, 2]],
+            a_mids: vec![[3, 4, 5]],
+            ..Default::default()
+        };
+        let want = 2.0 + 2.0 / 3.0 * d * 2.0;
+        let got = cut_area(&mesh, &interface);
+        assert!(
+            (got - want).abs() <= rumi_core::tolerance::MPC_ROUND_OFF_REL.ratio().value() * want,
+            "{got} against {want}"
+        );
     }
 
     /// Two tets: A (nodes 0..4) under z = 0 with its top face `m`, B (nodes 4..8) above it with its z = 0 face
