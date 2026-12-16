@@ -454,7 +454,8 @@ edges.
   for CR [#3324], `rumi-mesh-inhouse`'s `a_quad_folded_past_mesh_angle_at_a_reported_point_is_refused` (the saddle at
   h = 3, its quad left on the other diagonal, 1.4706 rad, by two swaps at a reported point) and
   `a_two_triangle_quad_folded_past_mesh_angle_is_refused` (the same quad with no point, refused at h = 3 and passed at
-  h = 0.2);
+  h = 0.2), `a_swapped_quad_is_within_mesh_angle_by_its_surface_triangles` and
+  `a_swapped_quad_is_judged_by_its_own_pair_not_by_a_lost_neighbour` (the bound on the swapped pair alone);
   for CR [#3299], `improve.rs::tests::a_round_that_grows_the_bad_set_and_gains_under_a_degree_ends_the_pass`
   (the stall end test on hand-picked counts and angles) and `rumi-mesh-score`'s `tests/stall.rs` (nist ftc_09 under the
   committed baseline's size and budget ends `refused` or better, not `over-budget`); `interface.rs::tests::identical_faces_share_triangles` (`two_slab`: the z = 30 faces, shared triangles

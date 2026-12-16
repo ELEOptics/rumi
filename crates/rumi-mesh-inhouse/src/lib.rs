@@ -417,7 +417,7 @@ type Unsplit = (
 /// them, each pair under one tag, merge back into the two triangles of the edge it split. Where both pairings are
 /// possible (all four under one tag) the point is taken to split the diagonal it lies nearer to, in `f64`: the other
 /// pairing gives the same two triangles' quad on its other diagonal, which the comparison after it accepts on a
-/// non-strict tag. A point on the outline of a flat patch, which is compared as a whole ([`tiles_patch`], CR #3223
+/// non-strict tag when its two surface triangles are within `MESH_ANGLE` (CR #3324). A point on the outline of a flat patch, which is compared as a whole ([`tiles_patch`], CR #3223
 /// decision 4), has only this side's two triangles here: they merge back into one when the patch's chain runs the
 /// other way between the same two nodes, the points newer than this one skipped (they are undone already: `chains`,
 /// each patch outline chain's nodes in order, and where each reported point is on one). `None` when a triangle has a
@@ -2742,7 +2742,7 @@ mod tests {
     /// is checked; then it passes on the saddle at h = 0.2 (the put-back leaves the surface's quad on diagonal 2-1, its
     /// two surface triangles 0.2783 rad apart, a swap E4-08 may make), and is `Failed` `boundary` with node 3 at
     /// (1.5, 2, 0) and node 1 at (0, 1, 0.2): the put-back's own pair is 0.2229 rad apart, but the surface quad it
-    /// leaves on its other diagonal is 0.3218 rad, which E4-08 may not swap (the quad rule alone has no angle bound).
+    /// leaves on its other diagonal is 0.3218 rad, which E4-08 may not swap.
     /// oracle: property spec E4-09 as amended by CR #3300 (a put-back's triangles are the surface's, or half of a quad
     /// E4-08 may swap); the shape of nist ftc_09's point 15306 at the committed tier's size (0.0275 rad there); the
     /// angles by hand from the normals
@@ -2826,6 +2826,34 @@ mod tests {
                 swapped_quads_within_mesh_angle(&nodes, &want3, &got3),
                 within,
                 "with a third, h = {h}"
+            );
+        }
+    }
+
+    /// Given two quads that share an edge, 0, 1, 2, 3 flat in z = 0 and 3, 2, 4, 5 beyond its side 2-3, both left on
+    /// their other diagonals; when `swapped_quads_within_mesh_angle` reads them; then with the second quad flat in the
+    /// plane z = 3 (y - 1), 1.2490 rad from the first, they pass (that bent pair, 0, 2, 3 against 3, 2, 4, shares an
+    /// edge but is not a swapped pair), and with node 5 lowered to z = 0, which folds the second quad 1.4706 rad on its
+    /// own diagonal, they do not (#3324).
+    /// oracle: closed-form the normals: the first quad's (0, 0, 1); the second's (0, -3, 1) flat, and (0, -3, 1) against
+    /// (-3, 0, 1) folded, cos = 1 / 10; the angles against `MESH_ANGLE`'s 0.3 rad
+    #[test]
+    fn a_swapped_quad_is_judged_by_its_own_pair_not_by_a_lost_neighbour() {
+        let want = [[0, 1, 2], [0, 2, 3], [3, 2, 4], [3, 4, 5]];
+        let got = [[0, 1, 3], [1, 2, 3], [3, 2, 5], [2, 4, 5]];
+        for (z5, within) in [(3.0, true), (0.0, false)] {
+            let nodes = vec![
+                pt(0., 0., 0.),
+                pt(1., 0., 0.),
+                pt(1., 1., 0.),
+                pt(0., 1., 0.),
+                pt(1., 2., 3.),
+                pt(0., 2., z5),
+            ];
+            assert_eq!(
+                swapped_quads_within_mesh_angle(&nodes, &want, &got),
+                within,
+                "node 5 at z = {z5}"
             );
         }
     }
