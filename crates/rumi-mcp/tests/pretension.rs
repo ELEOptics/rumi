@@ -9,8 +9,11 @@
 
 use std::path::{Path, PathBuf};
 
-use rumi_core::tolerance::{COINCIDENT, MPC_ROUND_OFF_REL};
+use rumi_core::Length;
+use rumi_core::tolerance::{COINCIDENT, IMPORT_BOOLEAN, MPC_ROUND_OFF_REL};
 use rumi_mcp::call;
+use rumi_mesh::split_interface;
+use rumi_mesh_gmsh::{ElementOrder, MeshSpec, mesh_step_spec};
 use serde_json::{Value, json};
 
 /// The pretension, in N.
@@ -24,9 +27,11 @@ const BAR_AREA_MM2: f64 = 100.0;
 /// The z of the cut between `metal` and `glass`, in mm.
 const BAR_CUT_Z_MM: f64 = 30.0;
 
-/// The joint's STEP (#3309) and, until that item fixes the geometry, the plane of the cut between `bolt_head`
-/// and `bolt_nut`, the face the thermal run holds, the mesh size and the three plate corners the mounts hold.
-const JOINT_CUT_Z_MM: f64 = 20.0;
+/// The joint's STEP (#3309, `bolted_joint.py`): the plane of the cut between `bolt_head` and `bolt_nut`, the
+/// face the thermal run holds, the mesh size and the three plate corners the mounts hold.
+const JOINT_CUT_Z_MM: f64 = 5.0;
+/// The z of the plates' interface, in mm.
+const JOINT_PLATE_INTERFACE_Z_MM: f64 = 10.0;
 const JOINT_SIZE_MM: f64 = 3.0;
 const JOINT_HELD_FACE: &str = "plate_bottom:bottom";
 const JOINT_CORNERS_MM: [[f64; 3]; 3] = [[0.0, 0.0, 0.0], [40.0, 0.0, 0.0], [0.0, 40.0, 0.0]];
@@ -411,4 +416,52 @@ fn a_cut_that_does_not_split_is_refused() {
         "{detail}"
     );
     let _ = BAR_CUT_Z_MM;
+}
+
+/// Given the scripted joint (`bolted_joint.step`) meshed by Gmsh as Tet10; when `bolt_head` and `bolt_nut` are
+/// split; then the mesh has the regions `plate_top`, `plate_bottom`, `bolt_head` and `bolt_nut`, the split
+/// succeeds, and every node of every shared triangle lies on the cut plane within `COINCIDENT`.
+/// oracle: property the cut is the plane `z = JOINT_CUT_Z_MM`
+#[test]
+fn bolted_joint_meshes_with_its_cut() {
+    let root = runs("bolted_joint_meshes_with_its_cut");
+    let spec = MeshSpec {
+        size: Length::new(JOINT_SIZE_MM),
+        order: ElementOrder::Quadratic,
+        boolean_tolerance: IMPORT_BOOLEAN.length(),
+    };
+    let (_, mesh) = mesh_step_spec(&joint_step(), &spec, &root).expect("the joint meshes");
+    let regions: std::collections::BTreeSet<&str> =
+        mesh.regions.iter().map(String::as_str).collect();
+    assert_eq!(
+        regions.into_iter().collect::<Vec<_>>(),
+        ["bolt_head", "bolt_nut", "plate_bottom", "plate_top"]
+    );
+    let (_, interface) = split_interface(&mesh, "bolt_head", "bolt_nut").expect("the cut splits");
+    assert!(!interface.a_side.is_empty());
+    // The head is the side above the cut, the nut the side below.
+    let tol = COINCIDENT.length().value();
+    for (tet, region) in mesh.tets.iter().zip(&mesh.regions) {
+        let z = mesh.nodes[tet[0]].z.value();
+        match region.as_str() {
+            "bolt_head" => assert!(z >= JOINT_CUT_Z_MM - tol, "head tet at z = {z}"),
+            "bolt_nut" => assert!(z <= JOINT_CUT_Z_MM + tol, "nut tet at z = {z}"),
+            "plate_top" => assert!(
+                z >= JOINT_PLATE_INTERFACE_Z_MM - tol,
+                "top plate tet at z = {z}"
+            ),
+            "plate_bottom" => assert!(
+                z <= JOINT_PLATE_INTERFACE_Z_MM + tol,
+                "bottom plate tet at z = {z}"
+            ),
+            other => panic!("{other}"),
+        }
+    }
+    for tri in interface.a_side.iter().chain(&interface.a_mids).flatten() {
+        let z = mesh.nodes[*tri].z.value();
+        assert!(
+            (z - JOINT_CUT_Z_MM).abs() <= COINCIDENT.length().value(),
+            "node {tri} at z = {z}"
+        );
+    }
 }
