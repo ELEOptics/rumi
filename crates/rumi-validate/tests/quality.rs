@@ -82,3 +82,39 @@ fn dihedrals_of_regular_and_corner_tets() {
         "max {max:?}"
     );
 }
+
+/// #3318: a nearly flat tet's dihedrals are near 0 and 180 degrees, not all 180. Given nist ftc_09's tet 42889 as
+/// the in-house mesher made it at 3.79 mm: four nodes of a 0.036 x 0.57 mm rectangle (y = 0.7112 and 1.28016 mm,
+/// two (x, z) pairs), coplanar to an ulp but not exactly, so `orient3d` is not zero and the orientation check keeps
+/// it; when the mesh is validated and inspected; then its four rectangle sides fold their two faces onto each other
+/// (the 0-10 degree bin) and its two diagonals open theirs flat (the 170-180 degree bin), so its minimum dihedral is
+/// under R6's bar, in the report and in the tet's own quality.
+///
+/// oracle: closed form. A tet's dihedral at an edge is the interior angle between its two faces there (E4-09's
+/// R6, "every minimum dihedral above 15 degrees"); for four coplanar corners of a convex quadrilateral the two
+/// triangles on a side of it lie on the same side of that edge (angle 0) and the two on a diagonal on opposite
+/// sides (angle 180). The bins are 10 degrees wide (`DIHEDRAL_BINS`), so no tolerance is needed.
+#[test]
+fn a_flat_tet_has_dihedrals_near_0_and_180() {
+    let flat = mesh_of([
+        [85.51180425914444, 1.2801600000000017, -107.70646197316678],
+        [85.47532384288341, 0.7112000000000012, -107.42647764684034],
+        [85.47532384288341, 1.2801599999999986, -107.42647764684035],
+        [85.51180425914444, 0.7112000000000012, -107.70646197316677],
+    ]);
+    let report = flat.validate();
+    let hist = report.dihedral_histogram();
+    println!("{report}\n{hist:?}");
+    assert_eq!(hist[0], 4, "the four sides: {hist:?}");
+    assert_eq!(hist[17], 2, "the two diagonals: {hist:?}");
+    assert!(
+        report.min_dihedral().unwrap().radians() < rumi_core::tolerance::R6_MIN_DIHEDRAL.radians(),
+        "{hist:?}"
+    );
+    let inspection = rumi_validate::inspect(&flat);
+    let tet = inspection.tets()[0];
+    assert!(
+        tet.min_dihedral.radians() < rumi_core::tolerance::R6_MIN_DIHEDRAL.radians(),
+        "{tet:?}"
+    );
+}
