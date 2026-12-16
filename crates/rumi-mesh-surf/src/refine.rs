@@ -662,6 +662,9 @@ pub(crate) fn refine<P: Plane + ?Sized>(
         let mut chord_circum: Vec<Option<([f64; 2], Test)>> = vec![None; bad.len()];
         // The chord-bad triangles that asked: they take no point this pass (CR #3150).
         let mut asking = vec![false; bad.len()];
+        // SCRATCH (#3296): asks by site (chord, angle) and reason (encroached, off the face), and one sample.
+        let mut scratch_n = [[0usize; 2]; 2];
+        let mut scratch_sample: Option<String> = None;
         for (i, a) in &chord_cc {
             let near = found
                 .get(&a.t)
@@ -682,6 +685,19 @@ pub(crate) fn refine<P: Plane + ?Sized>(
                 }
                 Some(piece) => {
                     asking[*i] = ask_piece(cache, piece, &mut asked);
+                    if scratch_face_log() {
+                        let w = scratch_why(&sides, a.centre);
+                        scratch_n[0][w] += 1;
+                        if scratch_sample.is_none() {
+                            scratch_sample = Some(format!(
+                                "chord {} corners {:?} centre {:?} sides {:?}",
+                                ["encroached", "off the face"][w],
+                                a.corners,
+                                a.centre,
+                                sides.iter().map(|s| (s.p, s.q)).collect::<Vec<_>>()
+                            ));
+                        }
+                    }
                 }
             }
         }
@@ -700,8 +716,39 @@ pub(crate) fn refine<P: Plane + ?Sized>(
                     if ask_piece(cache, piece, &mut asked) {
                         angle_asking += 1;
                     }
+                    if scratch_face_log() {
+                        let w = scratch_why(&sides, a.centre);
+                        scratch_n[1][w] += 1;
+                        if scratch_sample.is_none() {
+                            scratch_sample = Some(format!(
+                                "angle {} corners {:?} centre {:?} sides {:?}",
+                                ["encroached", "off the face"][w],
+                                a.corners,
+                                a.centre,
+                                sides.iter().map(|s| (s.p, s.q)).collect::<Vec<_>>()
+                            ));
+                        }
+                    }
                 }
             }
+        }
+        if scratch_face_log()
+            && (scratch_n[0][0] + scratch_n[0][1] + scratch_n[1][0] + scratch_n[1][1]) > 0
+        {
+            eprintln!(
+                "FACEASK face {} pass {scratch_pass}: chord-bad {} (encroached {}, off {}), angle-only {} (encroached {}, off {}); chord-bad total {}, angle-only total {}, vertices {}; {}",
+                face.index(),
+                scratch_n[0][0] + scratch_n[0][1],
+                scratch_n[0][0],
+                scratch_n[0][1],
+                scratch_n[1][0] + scratch_n[1][1],
+                scratch_n[1][0],
+                scratch_n[1][1],
+                chord_cc.len(),
+                angle_only.len(),
+                cdt.num_vertices(),
+                scratch_sample.clone().unwrap_or_default()
+            );
         }
         let free = asking.iter().filter(|&&a| !a).count();
         if face_asked && free == 0 {
@@ -760,6 +807,13 @@ pub(crate) fn refine<P: Plane + ?Sized>(
                 // No bad triangle can take a node (a sliver of three nearly collinear boundary samples, its centroid
                 // on a constraint edge): ask the longest boundary side of each, and the caller redoes the face
                 // (spec E4-05, step 6).
+                if scratch_face_log() {
+                    eprintln!(
+                        "FACEASK face {} pass {scratch_pass}: fallback, {} bad triangles take no node",
+                        face.index(),
+                        bad_tris.len()
+                    );
+                }
                 for (t, corners) in &bad_tris {
                     let mut sides = piece_sides(cdt, *t, corners, node_of);
                     let len = |s: &Side| (0..3).map(|k| (s.p[k] - s.q[k]).powi(2)).sum::<f64>();
@@ -895,6 +949,16 @@ fn piece_sides(cdt: &Cdt, t: [usize; 3], corners: &[[f64; 3]; 3], node_of: &[usi
 ///
 /// Both tests are metric ones on `c`, itself a rounded point of `Surface::invert` or a chart lift, not topological
 /// decisions on exact input, and `rumi-predicates` has no diametral-sphere predicate: they are plain float tests.
+/// SCRATCH (#3296): why `choose_piece` picks a piece: 0 encroached (inside a diametral sphere), 1 off the face.
+pub(crate) fn scratch_why(sides: &[Side], c: [f64; 3]) -> usize {
+    let enc = sides.iter().any(|s| {
+        let mid = [0, 1, 2].map(|k| 0.5 * (s.p[k] + s.q[k]));
+        let r2 = (0..3).map(|k| (s.p[k] - s.q[k]).powi(2)).sum::<f64>() / 4.0;
+        (0..3).map(|k| (c[k] - mid[k]).powi(2)).sum::<f64>() < r2
+    });
+    if enc { 0 } else { 1 }
+}
+
 pub(crate) fn choose_piece(sides: &[Side], c: [f64; 3], outside: bool) -> Option<[usize; 2]> {
     let mut deepest: Option<(f64, [usize; 2])> = None;
     let mut nearest: Option<(f64, [usize; 2])> = None;

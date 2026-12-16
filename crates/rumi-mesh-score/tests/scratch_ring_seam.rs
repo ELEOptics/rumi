@@ -1,0 +1,36 @@
+//! SCRATCH (#3296): one ring (a bore and an outer cylinder, two circle loops each) meshed at a size, from
+//! `SCRATCH_RING` = "inner,outer,length,size" in mm. Run under `ulimit -t` with `RUMI_FACE_LOG` set.
+// oracle: measurement a printout of the run, asserting nothing
+use rumi_core::Length;
+use rumi_validate::BrepChecks;
+
+#[test]
+fn scratch_ring_seam() {
+    let Ok(spec) = std::env::var("SCRATCH_RING") else {
+        return;
+    };
+    let v: Vec<f64> = spec.split(',').map(|x| x.parse().unwrap()).collect();
+    let ring = rumi_parts::Ring {
+        name: "ring".into(),
+        frame: rumi_parts::axis_frame(),
+        inner_radius: Length::new(v[0]),
+        outer_radius: Length::new(v[1]),
+        length: Length::new(v[2]),
+    };
+    let part = rumi_parts::PartSpec::Spacer(ring)
+        .build(BrepChecks)
+        .unwrap();
+    for id in part.face_ids() {
+        eprintln!("RING face {} tag {:?}", id.index(), part.brep.face(id).tag);
+    }
+    let t = std::time::Instant::now();
+    let r = rumi_mesh_inhouse::mesh_parts(&[part], Length::new(v[3]));
+    eprintln!(
+        "RING {spec}: {} in {:.1} s",
+        match &r {
+            Ok(m) => format!("meshed, {} nodes", m.nodes.len()),
+            Err(e) => format!("error {e}"),
+        },
+        t.elapsed().as_secs_f64()
+    );
+}
