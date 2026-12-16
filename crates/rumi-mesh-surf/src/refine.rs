@@ -564,6 +564,41 @@ fn scratch_on_cut(shifts: &[[f64; 2]], at: [f64; 2]) -> bool {
     })
 }
 
+/// SCRATCH (#3325, C1): `RUMI_CHORD_MID` set gives a chord-bad triangle the 3D midpoint of its side that sags most
+/// (from the surface at the side's uv midpoint) in place of its circumcentre, when that side is not a constraint edge.
+fn scratch_mid_split<P: Plane + ?Sized>(
+    plane: &P,
+    brep: &Brep,
+    face: FaceId,
+    cdt: &Cdt,
+    t: [usize; 3],
+    uv: &[[f64; 2]; 3],
+    corners: [[f64; 3]; 3],
+) -> Option<[f64; 3]> {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("RUMI_CHORD_MID").is_some()) {
+        return None;
+    }
+    let mut best: Option<(f64, usize)> = None;
+    for k in 0..3 {
+        let j = (k + 1) % 3;
+        let m = [(uv[k][0] + uv[j][0]) / 2.0, (uv[k][1] + uv[j][1]) / 2.0];
+        let g = [0, 1, 2].map(|d| (corners[k][d] + corners[j][d]) / 2.0);
+        let sag = plane.miss(brep, face, &[uv[k], uv[j], m], g).ok()?;
+        if best.is_none_or(|(b, _)| sag > b) {
+            best = Some((sag, k));
+        }
+    }
+    let (_, k) = best?;
+    let j = (k + 1) % 3;
+    let v = |i: usize| FixedVertexHandle::from_index(i);
+    let e = cdt.get_edge_from_neighbors(v(t[k]), v(t[j]))?;
+    if cdt.is_constraint_edge(e.fix().as_undirected()) {
+        return None;
+    }
+    Some([0, 1, 2].map(|d| (corners[k][d] + corners[j][d]) / 2.0))
+}
+
 /// SCRATCH (#3296, V2): `RUMI_SEAM_V2` set runs B and G on every two-use piece (a face's cut or a seam edge: a piece
 /// two constraint edges of the face's CDT carry, one at each end of the period), G measured to the landing triangle's
 /// two-use sides.
@@ -753,6 +788,8 @@ pub(crate) fn refine<P: Plane + ?Sized>(
                 // Sized, the circumcentre goes in first (CR #2449); the centroid stays as its fallback.
                 if floor.is_some()
                     && let Some((_, centre)) = triangle_angle_and_circumcentre(corners)
+                    && let centre = scratch_mid_split(plane, brep, face, cdt, *t, &uv, corners)
+                        .unwrap_or(centre)
                     && let Some(at) = *placed
                         .entry(*t)
                         .or_insert_with(|| plane.place(brep, face, &uv, centre))
