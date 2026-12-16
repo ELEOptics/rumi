@@ -108,13 +108,19 @@ fn point(q: V3) -> Point3 {
 const EDGES: [(usize, usize); 6] = [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)];
 
 /// The six dihedral angles (radians) of the positively oriented tet `p`, per `EDGES`; 0 for a degenerate tet.
+///
+/// The faces are oriented by one convention for the whole tet, as `rumi-validate`'s `face_normal`: taken in the order
+/// of `OPP`, the faces opposite 0 and 2 wind away from their corner on a positive tet and those opposite 1 and 3 toward
+/// it, so those two are negated and all four normals point outward. No face is oriented by its own side test: on a
+/// nearly flat tet such a test is rounding noise and can turn all four normals one way, so that every dihedral reads
+/// 180 degrees and the tet looks perfect (#3318).
 fn dihedrals(p: [V3; 4]) -> [f64; 6] {
     const OPP: [[usize; 3]; 4] = [[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]];
     let mut n = [[0.0; 3]; 4];
     for k in 0..4 {
         let [a, b, c] = OPP[k];
         let mut v = cross(sub(p[b], p[a]), sub(p[c], p[a]));
-        if dot(v, sub(p[k], p[a])) > 0.0 {
+        if k % 2 == 1 {
             v = [-v[0], -v[1], -v[2]];
         }
         let l = norm(v);
