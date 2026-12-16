@@ -727,13 +727,29 @@ pub fn improve(refined: &Refined, max_nodes: usize) -> Result<Improved, TetError
     let mut stale = 0;
     for round in 0..IMPROVE_MAX_ROUNDS {
         ops.rounds = round + 1;
+        // SCRATCH (#3325): `RUMI_STAGE_LOG` prints each round's parts.
+        let log = std::env::var_os("RUMI_STAGE_LOG").is_some();
+        let t = std::time::Instant::now();
         let s = m.smooth_sweep();
         ops.smooth += s;
+        let t1 = t.elapsed().as_secs_f64();
         let tp = m.topo_pass(&mut ops);
+        let t2 = t.elapsed().as_secs_f64();
         let s2 = m.smooth_sweep();
         ops.smooth += s2;
+        let t3 = t.elapsed().as_secs_f64();
         let ins = m.insert_pass(&mut ops, max_nodes);
+        let t4 = t.elapsed().as_secs_f64();
         let now = m.worst();
+        if log {
+            eprintln!(
+                "IMPROVE round {}: smooth {s} in {t1:.1} s, topo {tp} in {:.1} s, smooth {s2} in {:.1} s, insert {ins} in {:.1} s; worst {now:.4} (best {worst:.4}), stale {stale}",
+                round + 1,
+                t2 - t1,
+                t3 - t2,
+                t4 - t3
+            );
+        }
         stale = if now > worst + GAIN { 0 } else { stale + 1 };
         worst = worst.max(now);
         if s + tp + s2 + ins == 0 || stale >= IMPROVE_PATIENCE {
