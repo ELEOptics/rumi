@@ -634,10 +634,77 @@ fn apex(points: &[Point3], verts: &BTreeSet<u32>, f: Tri) -> Option<u32> {
     best
 }
 
-/// The fallback's fill of a half (steps 5's rules): gift-wrapped, else coned when convex (rule 3). `None` when neither
-/// fills it.
+/// The fallback's fill of a half (step 5's rules): gift-wrapped, else coned when convex (rule 3), else, for a half of
+/// several closed pieces that meet only at vertices, each piece coned alone (#3342: two convex pieces pinched at a
+/// vertex have no reflex edge, yet their union is not convex). `None` when none fills it.
 fn fill(points: &[Point3], half: &Half) -> Option<Vec<[u32; 4]>> {
-    gift_wrap(points, half).or_else(|| cone(points, half))
+    gift_wrap(points, half)
+        .or_else(|| cone(points, half))
+        .or_else(|| cone_pieces(points, half))
+}
+
+/// The pieces of a half: its boundary triangles grouped by shared edges (a piece meets another at vertices only), each
+/// with its vertices, in the order of their first triangle.
+fn pieces(half: &Half) -> Vec<Half> {
+    let n = half.boundary.len();
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    let mut first_of: BTreeMap<[u32; 2], usize> = BTreeMap::new();
+    for (i, f) in half.boundary.iter().enumerate() {
+        for j in 0..3 {
+            let e = key2(f[j], f[(j + 1) % 3]);
+            match first_of.get(&e) {
+                Some(&o) => {
+                    let (a, b) = (root(&mut parent, i), root(&mut parent, o));
+                    parent[a] = b;
+                }
+                None => {
+                    first_of.insert(e, i);
+                }
+            }
+        }
+    }
+    let mut order: Vec<usize> = Vec::new();
+    let mut of_root: BTreeMap<usize, Half> = BTreeMap::new();
+    for (i, &f) in half.boundary.iter().enumerate() {
+        let r = root(&mut parent, i);
+        let piece = of_root.entry(r).or_insert_with(|| {
+            order.push(r);
+            Half {
+                boundary: Vec::new(),
+                verts: BTreeSet::new(),
+            }
+        });
+        piece.boundary.push(f);
+        piece.verts.extend(f);
+    }
+    order
+        .into_iter()
+        .filter_map(|r| of_root.remove(&r))
+        .collect()
+}
+
+/// A half of two or more closed pieces, each coned alone (rule 3 per piece, #3342); `None` for a half of one piece, or
+/// when a piece is not closed or does not cone.
+fn cone_pieces(points: &[Point3], half: &Half) -> Option<Vec<[u32; 4]>> {
+    let pieces = pieces(half);
+    if pieces.len() < 2 {
+        return None;
+    }
+    let mut out = Vec::new();
+    for piece in &pieces {
+        if !closed(piece) {
+            return None;
+        }
+        out.extend(cone(points, piece)?);
+    }
+    Some(out)
 }
 
 /// Gift-wrap the half-cavity: from each front triangle, in sorted order, the apex of an empty circumsphere.
