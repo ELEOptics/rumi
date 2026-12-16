@@ -5,10 +5,10 @@
 //! oracle: closed-form the sag of a chord of a circle of radius R is R - |midpoint|, and B1's chord at a size is
 //! max(0.01, 0.001 x size) mm
 
-use rumi_core::tolerance::{MESH_CHORD, MESH_CHORD_PER_SIZE, MID_NODE_SAG};
+use rumi_core::tolerance::{COINCIDENT, MESH_CHORD, MESH_CHORD_PER_SIZE, MID_NODE_SAG};
 use rumi_core::units::{Length, Point3};
 use rumi_mesh::VolumeMesh;
-use rumi_mesh_inhouse::mesh_parts;
+use rumi_mesh_inhouse::{Order, mesh_parts, mesh_parts_run};
 use rumi_parts::{Disc, Frame, PartSpec, Profile, axis_frame};
 use rumi_validate::BrepChecks;
 
@@ -111,4 +111,46 @@ fn two_bonded_discs_at_40_mm_mesh_at_the_chord_of_their_size() {
             "{part}: rim sag {sag} mm, still meshed at MESH_CHORD"
         );
     }
+}
+
+/// Given a disc of radius 20 mm bonded on a disc of radius 30 mm (its rim circle at z = 10 mm on the larger disc's
+/// back) in Tet10 at 80 mm, where B1's chord is 0.08 mm; then every mid node of an edge between two nodes on that
+/// circle is on the circle (within `COINCIDENT`): the mid-node rule across parts accepts the sag of the chord the
+/// surface was meshed at, as ADR-0070's `MID_NODE_SAG` (twice `MESH_CHORD`) does at the default chord.
+#[test]
+fn a_bonded_circle_keeps_its_tet10_mid_nodes_at_the_chord_of_its_size() {
+    let small = match disc("b", 10.0) {
+        PartSpec::Disc(d) => PartSpec::Disc(Disc {
+            radius: mm(20.0),
+            ..d
+        }),
+        _ => unreachable!("disc gives a disc"),
+    };
+    let root = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("a_bonded_circle_keeps_its_tet10_mid_nodes_at_the_chord_of_its_size");
+    let _ = std::fs::remove_dir_all(&root);
+    let (_, m) = mesh_parts_run(&[disc("a", 0.0), small], mm(80.0), Order::Quadratic, &root)
+        .expect("Tet10 of two bonded discs");
+    let on = COINCIDENT.length().value();
+    let off = |v: usize| {
+        let p = m.nodes[v];
+        ((p.x.value().hypot(p.y.value()) - 20.0).abs()).max((p.z.value() - 10.0).abs())
+    };
+    const EDGES: [(usize, usize); 6] = [(0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3)];
+    let mut edges = 0;
+    for (t, mids) in m.tets.iter().zip(&m.tet_mids) {
+        for (k, &(i, j)) in EDGES.iter().enumerate() {
+            if off(t[i]) <= on && off(t[j]) <= on {
+                edges += 1;
+                assert!(
+                    off(mids[k]) <= on,
+                    "the mid node of ({}, {}) is {} mm off the circle",
+                    t[i],
+                    t[j],
+                    off(mids[k])
+                );
+            }
+        }
+    }
+    assert!(edges > 0, "no edge on the bonded circle");
 }
