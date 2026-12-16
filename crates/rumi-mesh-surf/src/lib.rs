@@ -788,7 +788,7 @@ mod two_use_tests {
     /// three nodes a hair off the cut, which the tet mesher then read as coincident points; when it is meshed; then no
     /// node is within `COINCIDENT` of the cut and off it.
     /// oracle: property spec E4-05 step 6 as amended by CR #3296 (a point within `COINCIDENT` of a two-use piece is on
-    /// it, so asks for it, never goes in beside it); the case measured for the CR, (15, 1.22e-11, 34.115) against the cut
+    /// it, so asks as a point off the face rather than going in beside it); the case measured for the CR, (15, 1.22e-11, 34.115) against the cut
     /// node (15, 0, 34.115)
     #[test]
     fn no_node_lands_a_hair_off_a_ring_cut() {

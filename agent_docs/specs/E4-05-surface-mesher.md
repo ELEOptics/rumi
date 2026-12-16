@@ -7,8 +7,8 @@
 - Amended: plan [#2351] ([#2353]): `Params.sizing` (every edge cut into equal pieces of at most a maximum length, spade's maximum area, a step-6 3D-angle rule with a boundary-piece split, a chord-gated intrinsic flip pass, a projected chart for a face with a pole), step 4's scaling held beside the CDT on every path; the user approves it on [#2353] (ADR-0012)
 - Amended: plan [#2351] (CR [#2449]): a sized bad triangle (chord or normal) gets its circumcentre; the user accepts it on [#2449], 2026-11-25
 - Amended: CR [#3150] (engines lane-5, [#3151]): a face that asks collects its asks across its passes, and `SPLIT_ROUND_CAP` at 120; the user approves it on 2026-12-11 ("Both (Recommended)", then "Both halves + ADR (Recommended)", ADR-0076)
-- Amended: CR [#3296]: step 6's boundary-piece split on a two-use piece (a piece of the face's cut or of a seam edge): a point within `COINCIDENT` of one is on it, and one is not asked for a point across it; the user approves it on 2026-12-16 ("Accept, with the dependency")
 - Amended: CR [#3147] (engines lane-5, [#3151]): step 4's chart limit at 75 degrees, the "past a hemisphere" refusal and the lift's pole restart; the user approves it on 2026-12-11 ("Approve (Recommended)", in the director's session)
+- Amended: CR [#3296]: step 6's boundary-piece split on a two-use piece (a piece of the face's cut or of a seam edge): a point within `COINCIDENT` of one is on it, and one is not asked for a point across it; the user approves it on 2026-12-16 ("Accept, with the dependency")
 - Source: Chew, "Constrained Delaunay triangulations", Algorithmica 4 (1989); Ruppert, "A Delaunay refinement
   algorithm for quality 2-dimensional mesh generation", J. Algorithms 18 (1995); Shewchuk, "Delaunay refinement
   algorithms for triangular mesh generation", Comput. Geom. 22 (2002); the sag of a chord on a circle of radius R,
@@ -449,7 +449,10 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
   the chord); a triangle under the floor whose circumcentre is in a boundary piece's diametral sphere splits that piece
   at its arc-length midpoint, the new node is in both faces' triangulations (the one face's on a seam edge, ADR-0050),
   and no triangle uses the old piece; a
-  circumcentre outside the face in no sphere splits the nearest piece; a piece under `MESH_MIN_PIECE` is refused and
+  circumcentre outside the face in no sphere splits the nearest piece, unless that piece is a two-use piece the
+  circumcentre is across, and a circumcentre within `COINCIDENT` of a two-use piece counts as off the face (CR [#3296]:
+  `refine.rs`'s `a_two_use_piece_is_asked_for_a_point_on_it_or_in_its_sphere_never_for_one_across_it`, and `lib.rs`'s
+  `a_ring_bore_settles_within_twelve_split_rounds` and `no_node_lands_a_hair_off_a_ring_cut`); a piece under `MESH_MIN_PIECE` is refused and
   the mesh still returns; the round cap is `Failed` and names the face and the cap (a test with the cap set to 1 on barrel at 20 degrees, where
   more than one round is needed).
   The acceptance tests are plan [#2351]'s O1 and O2 (`rumi-mesh-tet/tests/surface_source.rs`), at `min_angle` 20 degrees

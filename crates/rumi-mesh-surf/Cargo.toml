@@ -17,8 +17,8 @@ rumi-validate = { path = "../rumi-validate" }
 spade = { workspace = true }
 
 [dev-dependencies]
-rumi-parts = { path = "../rumi-parts" }
 rumi-nurbs = { path = "../rumi-nurbs" }
+rumi-parts = { path = "../rumi-parts" }
 rumi-step = { path = "../rumi-step" }
 serde = { workspace = true }
 serde_json = { workspace = true }
