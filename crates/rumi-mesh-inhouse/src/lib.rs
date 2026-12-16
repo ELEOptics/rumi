@@ -2575,11 +2575,56 @@ mod tests {
         check_boundary(&s, &nodes, &mesh).expect("the swap at the chain point passes");
     }
 
+    /// Given the saddle with node 3 moved to (2, 2, 0.45), so that its quad 0, 2, 3, 1 is bent 0.3117 rad, past
+    /// `MESH_ANGLE` (E4-08 may not swap it), split at reported point 5 on edge 0-1 and then on diagonal 5-2 as
+    /// `saddle_swapped`; when the boundary is checked; then it is `Failed` `boundary`, though putting back the quad
+    /// 5, 2, 3, 1 instead gives two triangles 0.2090 rad apart and leaves the surface up to a swapped quad.
+    /// oracle: property spec E4-09 as amended by CR #3300 (a put-back's triangles are the surface's, or half of a quad E4-08 may swap); the
+    /// case found by PR #3301's review round 1
+    #[test]
+    fn a_bent_wall_swap_hidden_by_another_put_back_is_failed() {
+        let mut s = saddle(0.2);
+        s.nodes[3] = pt(2., 2., 0.45);
+        let (nodes, mut mesh) = split_of(s.clone(), &[([0, 1], [0., 0.5, 0.])]);
+        check_boundary(&s, &nodes, &mesh).expect("the split alone passes");
+        let t = mesh.boundary.get_mut("brep:0").unwrap();
+        assert!(t.contains(&[0, 3, 5]) && t.contains(&[0, 2, 3]), "{t:?}");
+        t.retain(|x| *x != [0, 3, 5] && *x != [0, 2, 3]);
+        t.extend([[5, 0, 2], [5, 2, 3]]);
+        boundary_failed(check_boundary(&s, &nodes, &mesh));
+    }
+
+    /// Given the saddle split at reported point 5 at the middle of its diagonal 0-3, then a swap that removes the
+    /// diagonal 5-0 (three triangles at 5: (5, 1, 2) and (1, 0, 2) for (0, 2, 5) and (0, 5, 1)); when the boundary is
+    /// checked; then it passes at h = 0.2 (the given-back pair 0.2783 rad apart) and is `Failed` `boundary` at h = 0.23
+    /// (0.3183 rad).
+    /// oracle: property spec E4-09 as amended by CR #3300 (the count one step toward four, within `MESH_ANGLE`); the
+    /// case of PR #3301's review round 1
+    #[test]
+    fn a_wall_swap_that_removed_a_diagonal_through_the_point_passes_within_mesh_angle() {
+        for (h, pass) in [(0.2, true), (0.23, false)] {
+            let s = saddle(h);
+            let (nodes, mut mesh) = split_of(s.clone(), &[([0, 3], [0.5, 0.5, h / 2.])]);
+            check_boundary(&s, &nodes, &mesh).expect("the split alone passes");
+            let t = mesh.boundary.get_mut("brep:0").unwrap();
+            let before = t.len();
+            t.retain(|x| canonical(*x) != [0, 2, 5] && canonical(*x) != [0, 5, 1]);
+            assert_eq!(t.len(), before - 2, "{t:?}");
+            t.extend([[5, 1, 2], [1, 0, 2]]);
+            let r = check_boundary(&s, &nodes, &mesh);
+            if pass {
+                r.expect("within MESH_ANGLE");
+            } else {
+                boundary_failed(r);
+            }
+        }
+    }
+
     /// Given the swapped saddle; when the quad is bent past `MESH_ANGLE` (normals 0.32 rad apart), when the reported
     /// point is twice `PLANAR_SNAP` off its edge, or when the swap is across the two tags instead; then each is
     /// `Failed` `boundary`.
     /// oracle: metamorphic each edit breaks one of CR #3300's conditions (one tag, within `MESH_ANGLE`) or CR #3249's
-    /// (`PLANAR_SNAP`); closed-form the angles: cos = 1 / (1 + h^2), 0.2783 rad at h = 0.20, 0.3192 rad at h = 0.23
+    /// (`PLANAR_SNAP`); closed-form the angles: cos = 1 / (1 + h^2), 0.2783 rad at h = 0.20, 0.3183 rad at h = 0.23
     #[test]
     fn a_bent_an_off_or_a_cross_tag_swap_at_a_reported_point_is_failed() {
         let snap = rumi_core::tolerance::PLANAR_SNAP.length().value();
