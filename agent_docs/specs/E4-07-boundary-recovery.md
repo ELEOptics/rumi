@@ -32,6 +32,8 @@
   Amended 2026-12-14: step 6.1's split point also places the points of E4-08 step 1's split rounds, on a subsegment of a
   face the restoring step leaves, by the type-0 rule, and `recover_split` reports them in `steiner` with recovery's own,
   in node order (CR [#3223], decided by the user, "(A') split and recover (Recommended)").
+  Amended 2026-12-16: step 6.2's fallback cones a closed half of several pieces meeting only at vertices piece by piece
+  (CR [#3342], decided by the user, "Approve both").
 - Source: Si, "TetGen, a Delaunay-Based Quality Tetrahedral Mesh Generator", ACM Trans. Math. Softw. 41(2) (2015), the
   paper only: its boundary recovery by flips and by Steiner points (edge recovery, then facet recovery); Cheng, Dey,
   Shewchuk, *Delaunay Mesh Generation* (2012), ch. 5, the flips (2-3, 3-2, 4-4) and the Schönhardt polyhedron (a
@@ -312,7 +314,11 @@ control (E4-08 onward).
       circumsphere under `insphere_sos`, until the cavity is closed. A half gift-wrapping cannot close that is
       convex (no vertex strictly outside a boundary triangle's plane) is coned from its least vertex off the plane of
       every boundary triangle not incident to it (rumi's, CR [#3210]: on planar quad faces the insphere apex can take
-      the quad's other diagonal and leave a face nothing closes). A closed half (each boundary edge in two of its
+      the quad's other diagonal and leave a face nothing closes). A closed half of two or more pieces that meet
+      only at vertices (its boundary triangles grouped by shared edges), none of which gift-wraps or cones as a whole,
+      is coned piece by piece, each piece closed and convex (rumi's, CR [#3342], the user's "Approve both", 2026-12-16: two convex pieces
+      pinched at one vertex have no reflex edge, yet their union is not convex, as on NIST ftc_08 ap242-e2
+      `brep:224` under B1's chord). A closed half (each boundary edge in two of its
       triangles) that neither fills, with a reflex boundary edge (one triangle's far vertex on the outer side of the
       other's plane), takes the tets around each reflex edge that may join the cavity (finite, on one side, no facet
       in the plane); the rim edges and the cut are taken again and step 5 repeats, under the same bound (a half with
@@ -509,3 +515,4 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
 [#3210]: https://github.com/ELEOptics/rumi/issues/3210
 [#1720]: https://github.com/ELEOptics/rumi/issues/1720
 [#3223]: https://github.com/ELEOptics/rumi/issues/3223
+[#3342]: https://github.com/ELEOptics/rumi/issues/3342
