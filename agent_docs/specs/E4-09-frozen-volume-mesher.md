@@ -24,7 +24,8 @@
   twice that chord, by [#3325]'s B1 (the user's "Both: B1 default, B2 override", "k = 0.001" and "Land B1; fix #3342
   alongside", 2026-12-16; Inputs, Tet10); the patch a triangle with no surface edge is compared with, by the surface
   edge one of its edges runs along from a reported point, by CR [#3342] (the user's "Approve both", 2026-12-16;
-  Outputs, `Frozen`)
+  Outputs, `Frozen`); the wall-swap undo's choice among put-backs, the first sequence after which the point undoes, by
+  CR [#3342] (the user's "Add the sentence", 2026-12-16; Outputs, `Frozen`)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
@@ -150,7 +151,9 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
   chain), the quads of two triangles of one tag that have the point on a diagonal are put back on their other
   diagonal first, one at a time, each only if the two triangles it gives back have outward normals within
   `MESH_ANGLE` (0.3 rad, E4-08's own bound on the swap) of each other and it moves the point's count of triangles one
-  step toward four (two), at most as many as the count is off; the point then undoes as above, and the triangles the
+  step toward four (two), at most as many as the count is off; where several put-backs qualify, those taken are the
+  first sequence of them, in triangle order, after which the point undoes (each order is tried, and one that cannot
+  end in a split is backed out; CR [#3342], the user's "Add the sentence", 2026-12-16); the point then undoes as above, and the triangles the
   put-backs gave back, or that they merge into, must each be one of the surface's or half of a quad of two surface
   triangles within `MESH_ANGLE` on its other diagonal (a swap E4-08 may make).
   No node moves, and no other difference is accepted. **A flat patch is compared as a
