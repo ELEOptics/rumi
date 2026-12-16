@@ -1,7 +1,8 @@
 # ADR-0080: nist ftc_09 is scored at its own size in the committed baseline, and records a pass
 
-Status: proposed (2026-12-15). The user chose option (c), "I accept c for ftc_09", 2026-12-15, relayed by the
-director; CR [#3319]. The `tests-changed-approved` label on the PR is the user's to grant.
+Status: accepted (2026-12-15, by the user: "I accept c for ftc_09" for the option, and "Tests changed approved" for
+this fixture change, shown the exact baseline diff, the 1.76784 mm rule, this ADR and the laptop kill under load; relayed
+by the director; CR [#3319]; the `tests-changed-approved` label is on PR #3320)
 Date: 2026-12-15
 
 ADR-0011 says an expected value of a test on `main` changes only with an ADR and the user's label. This is that ADR,
