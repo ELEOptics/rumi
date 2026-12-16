@@ -1084,7 +1084,19 @@ fn structural_static_schema_lists_pretension() {
         tool.input_schema["properties"]["pretension"].is_object(),
         "{text}"
     );
+    let mut item = &tool.input_schema["properties"]["pretension"]["items"];
+    if let Some(r) = item["$ref"].as_str() {
+        let name = r.rsplit('/').next().expect("ref name");
+        item = tool
+            .input_schema
+            .pointer(&format!("/$defs/{name}"))
+            .or_else(|| tool.input_schema.pointer(&format!("/definitions/{name}")))
+            .unwrap_or_else(|| panic!("unresolved {r} in: {text}"));
+    }
     for part in ["between", "force_n"] {
-        assert!(text.contains(part), "{part} missing from: {text}");
+        assert!(
+            item["properties"][part].is_object(),
+            "{part} missing from pretension item: {item}"
+        );
     }
 }
