@@ -23,9 +23,15 @@ pub(crate) fn dot(a: V3, b: V3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-/// The unit normal of the face of `p` opposite vertex `k`, pointing away from vertex `k`. `None` when the
-/// face has no area or a coordinate is not finite.
-fn outward_normal(p: &[V3; 4], k: usize) -> Option<V3> {
+/// The unit normal of the face of `p` opposite vertex `k`, oriented by one convention for the whole tet: away from
+/// vertex `k` when `p` is a positive tet, toward it on every face when `p` is negative. Either way each
+/// `acos(-n_k . n_l)` is the dihedral. `None` when the face has no area or a coordinate is not finite.
+///
+/// The face opposite `k` is taken in the order below; for a positive tet the faces opposite 0 and 2 so ordered wind
+/// away from their vertex, and those opposite 1 and 3 toward it (an odd and an even permutation of 0, 1, 2, 3), so
+/// those two are negated. No face is oriented on its own by a side test: on a nearly flat tet such a test is rounding
+/// noise and can turn all four normals one way, reading every dihedral as 180 degrees (#3318).
+fn face_normal(p: &[V3; 4], k: usize) -> Option<V3> {
     let [i, j, l] = match k {
         0 => [1, 2, 3],
         1 => [0, 2, 3],
@@ -33,7 +39,7 @@ fn outward_normal(p: &[V3; 4], k: usize) -> Option<V3> {
         _ => [0, 1, 2],
     };
     let mut n = cross(sub(p[j], p[i]), sub(p[l], p[i]));
-    if dot(n, sub(p[k], p[i])) > 0.0 {
+    if k % 2 == 1 {
         n = [-n[0], -n[1], -n[2]];
     }
     let len = dot(n, n).sqrt();
@@ -41,14 +47,14 @@ fn outward_normal(p: &[V3; 4], k: usize) -> Option<V3> {
 }
 
 /// The six interior dihedral angles of a tet, in radians, one per edge; `None` when a face is degenerate.
-/// The angle at the edge shared by the faces opposite `k` and `l` is `pi - angle(n_k, n_l)` for outward
-/// normals, i.e. `acos(-n_k . n_l)`.
+/// The angle at the edge shared by the faces opposite `k` and `l` is `pi - angle(n_k, n_l)` for normals oriented all
+/// outward or all inward ([`face_normal`]), i.e. `acos(-n_k . n_l)`.
 pub(crate) fn tet_dihedrals(p: &[V3; 4]) -> Option<[f64; 6]> {
     let n = [
-        outward_normal(p, 0)?,
-        outward_normal(p, 1)?,
-        outward_normal(p, 2)?,
-        outward_normal(p, 3)?,
+        face_normal(p, 0)?,
+        face_normal(p, 1)?,
+        face_normal(p, 2)?,
+        face_normal(p, 3)?,
     ];
     let mut out = [0.0; 6];
     let mut slot = 0;
@@ -92,6 +98,23 @@ mod tests {
     use rumi_core::{Length, Point3};
 
     use super::*;
+
+    /// #3318: the convention orients a negative tet's four faces all inward, which leaves every dihedral as it is.
+    /// oracle: closed form. Swapping two corners of the trirectangular corner tet makes it negative and permutes its
+    /// edges; the multiset of its six dihedrals (three 90 deg, three arccos(1/sqrt(3))) is the same, and each face's
+    /// normal is computed from the same integer components in both tets, so the sorted angles are equal bit for bit.
+    #[test]
+    fn a_negative_tet_has_its_positive_twins_dihedrals() {
+        let positive = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+        let negative = [[1., 0., 0.], [0., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+        let sorted = |p: &[V3; 4]| {
+            let mut a = tet_dihedrals(p).expect("faces with area");
+            a.sort_by(f64::total_cmp);
+            a
+        };
+        assert_eq!(sorted(&positive), sorted(&negative));
+        assert_eq!(sorted(&positive)[5], std::f64::consts::FRAC_PI_2);
+    }
 
     #[test]
     fn right_angle_dihedral_bin() {

@@ -108,13 +108,20 @@ fn point(q: V3) -> Point3 {
 const EDGES: [(usize, usize); 6] = [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)];
 
 /// The six dihedral angles (radians) of the positively oriented tet `p`, per `EDGES`; 0 for a degenerate tet.
+///
+/// The faces are oriented by one convention for the whole tet, as `rumi-validate`'s `face_normal`: taken in the order
+/// of `OPP`, the faces opposite 0 and 2 wind away from their corner on a positive tet and those opposite 1 and 3 toward
+/// it, so those two are negated and all four normals point outward (on a negative tet all four point inward, and the
+/// angles are the same). No face is oriented by its own side test: on a
+/// nearly flat tet such a test is rounding noise and can turn all four normals one way, so that every dihedral reads
+/// 180 degrees and the tet looks perfect (#3318).
 fn dihedrals(p: [V3; 4]) -> [f64; 6] {
     const OPP: [[usize; 3]; 4] = [[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]];
     let mut n = [[0.0; 3]; 4];
     for k in 0..4 {
         let [a, b, c] = OPP[k];
         let mut v = cross(sub(p[b], p[a]), sub(p[c], p[a]));
-        if dot(v, sub(p[k], p[a])) > 0.0 {
+        if k % 2 == 1 {
             v = [-v[0], -v[1], -v[2]];
         }
         let l = norm(v);
@@ -790,6 +797,151 @@ mod tests {
 
     fn p(x: f64, y: f64, z: f64) -> Point3 {
         point([x, y, z])
+    }
+
+    /// nist ftc_09's tet 42889 as the in-house mesher made it at 3.79 mm (#3318): four corners of a 0.28 x 0.57 mm
+    /// rectangle, coplanar to an ulp but positive by `orient3d`. Its diagonals are 0-1 and 2-3.
+    const FLAT: [V3; 4] = [
+        [85.51180425914444, 1.2801600000000017, -107.70646197316678],
+        [85.47532384288341, 0.7112000000000012, -107.42647764684034],
+        [85.47532384288341, 1.2801599999999986, -107.42647764684035],
+        [85.51180425914444, 0.7112000000000012, -107.70646197316677],
+    ];
+
+    #[test]
+    fn a_flat_tet_has_dihedrals_near_0_and_180() {
+        // oracle: closed form. For four coplanar corners of a convex quadrilateral, the two triangles on a side lie
+        // on the same side of it (dihedral 0) and the two on a diagonal on opposite sides (180 degrees); `FLAT` is
+        // coplanar to rounding, so its four sides are under 10 degrees and its two diagonals over 170. `improve`
+        // must see its minimum as under R6's bar, or it never works on it (#3318).
+        let p = |i: usize| point(FLAT[i]);
+        assert_eq!(
+            orient3d(p(0), p(1), p(2), p(3)),
+            Orientation::Positive,
+            "the fixture is positive"
+        );
+        let d = dihedrals(FLAT).map(f64::to_degrees);
+        let small = d.iter().filter(|&&a| a < 10.0).count();
+        let large = d.iter().filter(|&&a| a > 170.0).count();
+        assert_eq!((small, large), (4, 2), "{d:?}");
+        assert!(
+            min_dihedral(FLAT) < rumi_core::tolerance::R6_MIN_DIHEDRAL.radians(),
+            "{d:?}"
+        );
+    }
+
+    /// An octahedron whose middle is `FLAT`: an apex 0.3 mm off the rectangle over each pair of its faces that share a
+    /// diagonal, one tet from each face to its apex, and the eight outer triangles as the boundary (tag `"wall"`), wound
+    /// outward. Nodes 0-3 are `FLAT`'s, 4 and 5 the apexes; tet 0 is the flat one.
+    fn flat_octahedron() -> Refined {
+        let unit = |v: V3| {
+            let l = norm(v);
+            [v[0] / l, v[1] / l, v[2] / l]
+        };
+        // The faces of a positive tet, each wound away from the corner it is opposite (the order `rumi-validate`'s
+        // `face_normal` documents).
+        let out: [[usize; 3]; 4] = [[1, 2, 3], [0, 3, 2], [0, 1, 3], [0, 2, 1]];
+        let centre = [0, 1, 2].map(|i| FLAT.iter().map(|q| q[i]).sum::<f64>() / 4.0);
+        let normal = |f: [usize; 3]| {
+            unit(cross(
+                sub(FLAT[f[1]], FLAT[f[0]]),
+                sub(FLAT[f[2]], FLAT[f[0]]),
+            ))
+        };
+        // Faces opposite 2 and 3 share diagonal 0-1; faces opposite 0 and 1 share 2-3.
+        let apex = |k: usize| {
+            let n = normal(out[k]);
+            [0, 1, 2].map(|i| centre[i] + 0.3 * n[i])
+        };
+        let mut nodes: Vec<V3> = FLAT.to_vec();
+        nodes.push(apex(3));
+        nodes.push(apex(0));
+        let apex_of = |k: usize| if k >= 2 { 4 } else { 5 };
+        let mut tets = vec![[0, 1, 2, 3]];
+        let mut wall = Vec::new();
+        let positive = |t: [usize; 4]| {
+            let q = |i: usize| point(nodes[t[i]]);
+            orient3d(q(0), q(1), q(2), q(3)) == Orientation::Positive
+        };
+        let diagonal = |u: usize, v: usize| matches!([u.min(v), u.max(v)], [0, 1] | [2, 3]);
+        for (k, f) in out.iter().enumerate() {
+            let a = apex_of(k);
+            let mut t = [f[0], f[1], f[2], a];
+            if !positive(t) {
+                t.swap(0, 1);
+            }
+            tets.push(t);
+            // The new tet's own outward faces (as `out` winds a positive tet's) through the apex, but for the one on
+            // the diagonal, which the pair's other tet shares.
+            for g in out {
+                let tri = g.map(|i| t[i]);
+                let (others, has_apex): (Vec<usize>, bool) = (
+                    tri.iter().copied().filter(|&v| v != a).collect(),
+                    tri.contains(&a),
+                );
+                if has_apex && !diagonal(others[0], others[1]) {
+                    wall.push(tri);
+                }
+            }
+        }
+        let mesh = VolumeMesh {
+            nodes: nodes.into_iter().map(point).collect(),
+            regions: vec!["solid".to_string(); tets.len()],
+            tets,
+            boundary: BTreeMap::from([("wall".to_string(), wall)]),
+            ..Default::default()
+        };
+        Refined {
+            mesh,
+            steiner: Vec::new(),
+            exception: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn improve_removes_a_flat_tet() {
+        // oracle: property spec E4-09 (`improve` works on the worst tets until R6's bar or no operation gains). The
+        // octahedron around `FLAT` has every node on the boundary and two interior edges, the diagonals; removing
+        // either (a 3-2 flip) leaves four tets of a half rectangle and an apex, so a pass that sees the flat tet's
+        // dihedral near 0 removes it and the worst angle rises above the bar. One that reads it as fine leaves it.
+        let r = flat_octahedron();
+        let m = Mesh::new(&r.mesh);
+        assert!(
+            (0..m.t.len()).all(|id| m.positive(m.t[id])),
+            "the fixture is positive: {:?}",
+            m.t
+        );
+        {
+            use rumi_validate::Validate;
+            let report = r.mesh.validate();
+            assert!(report.is_pass(), "the fixture is a valid mesh: {report}");
+        }
+        let i = improve(&r, 1_000).expect("improves");
+        let tets = &i.refined.mesh.tets;
+        let flat = |t: &[usize; 4]| {
+            let mut s = *t;
+            s.sort_unstable();
+            s == [0, 1, 2, 3]
+        };
+        assert!(
+            !tets.iter().any(flat),
+            "the flat tet is still there: {tets:?}, {:?}",
+            i.ops
+        );
+        use rumi_validate::Validate;
+        let worst = i
+            .refined
+            .mesh
+            .validate()
+            .min_dihedral()
+            .expect("tets")
+            .radians();
+        assert!(
+            worst > rumi_core::tolerance::R6_MIN_DIHEDRAL.radians(),
+            "worst {} deg, {:?}",
+            worst.to_degrees(),
+            i.ops
+        );
     }
 
     /// The pass's structure over a bipyramid: the edge `0`-`1` along z, closed by a ring of three tets around it.
