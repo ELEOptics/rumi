@@ -543,6 +543,27 @@ pub(crate) fn scratch_floor() -> bool {
     *ON.get_or_init(|| std::env::var_os("RUMI_SEAM_FLOOR").is_some())
 }
 
+/// SCRATCH (#3296, G): `RUMI_SEAM_SNAP` set reads a placed point within `COINCIDENT` of the cut as on it.
+pub(crate) fn scratch_snap() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("RUMI_SEAM_SNAP").is_some())
+}
+
+/// SCRATCH (#3296, G): true when the CDT point `at` is within `COINCIDENT` of a closed direction's cut line.
+fn scratch_on_cut(shifts: &[[f64; 2]], at: [f64; 2]) -> bool {
+    let tol = rumi_core::tolerance::COINCIDENT.length().value();
+    shifts.iter().any(|sh| {
+        let (p, c) = if sh[0] > 0.0 {
+            (sh[0], at[0])
+        } else if sh[1] > 0.0 {
+            (sh[1], at[1])
+        } else {
+            return false;
+        };
+        c.abs() < tol || (c - p).abs() < tol
+    })
+}
+
 /// SCRATCH (#3296, C): `RUMI_SEAM_GUARD` set refuses a face whose boundary holds more nodes than its budget.
 pub(crate) fn scratch_guard() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -786,9 +807,22 @@ pub(crate) fn refine<P: Plane + ?Sized>(
                     let pos2 = cdt.locate(Point2::new(at2[0], at2[1]));
                     if kept_at(cdt, pos2, &live) {
                         (at, position, outside) = (at2, pos2, false);
+                        if scratch_face_log() {
+                            let kind =
+                                format!("{:?}", brep.surface(brep.face(face).surface).analytic());
+                            let kind: String = kind
+                                .chars()
+                                .filter(|c| c.is_alphabetic())
+                                .take(16)
+                                .collect();
+                            eprintln!("SEAMWRAP face {} {kind}", face.index());
+                        }
                         break;
                     }
                 }
+            }
+            if scratch_snap() && !outside && scratch_on_cut(&plane.period_shifts(), at) {
+                outside = true;
             }
             let mut sides = piece_sides(cdt, a.t, &a.corners, node_of);
             if !outside && scratch_enc() {
@@ -804,6 +838,7 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             let mut chosen = choose_piece(&sides, a.centre, outside);
             if scratch_b()
                 && outside
+                && !(scratch_snap() && scratch_on_cut(&plane.period_shifts(), at))
                 && choose_piece(&sides, a.centre, false).is_none()
                 && chosen.is_some_and(|p| scratch_is_cut_piece(cache, face, p))
             {
@@ -849,9 +884,22 @@ pub(crate) fn refine<P: Plane + ?Sized>(
                     let pos2 = cdt.locate(Point2::new(at2[0], at2[1]));
                     if kept_at(cdt, pos2, &live) {
                         (at, position, outside) = (at2, pos2, false);
+                        if scratch_face_log() {
+                            let kind =
+                                format!("{:?}", brep.surface(brep.face(face).surface).analytic());
+                            let kind: String = kind
+                                .chars()
+                                .filter(|c| c.is_alphabetic())
+                                .take(16)
+                                .collect();
+                            eprintln!("SEAMWRAP face {} {kind}", face.index());
+                        }
                         break;
                     }
                 }
+            }
+            if scratch_snap() && !outside && scratch_on_cut(&plane.period_shifts(), at) {
+                outside = true;
             }
             let mut sides = piece_sides(cdt, a.t, &a.corners, node_of);
             if !outside && scratch_enc() {
@@ -867,6 +915,7 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             let mut chosen = choose_piece(&sides, a.centre, outside);
             if scratch_b()
                 && outside
+                && !(scratch_snap() && scratch_on_cut(&plane.period_shifts(), at))
                 && choose_piece(&sides, a.centre, false).is_none()
                 && chosen.is_some_and(|p| scratch_is_cut_piece(cache, face, p))
             {
@@ -947,6 +996,25 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             };
             if !in_face {
                 continue;
+            }
+            // SCRATCH (#3296): an interior point inserted within 1e-6 of a closed direction's cut line.
+            if scratch_face_log() {
+                for sh in plane.period_shifts() {
+                    let (p, c) = if sh[0] > 0.0 {
+                        (sh[0], x)
+                    } else if sh[1] > 0.0 {
+                        (sh[1], y)
+                    } else {
+                        continue;
+                    };
+                    if c.abs() < 1e-6 || (c - p).abs() < 1e-6 {
+                        let how = match test {
+                            Test::Found(_) => "found",
+                            Test::Walk(_) => "walk (a centroid)",
+                        };
+                        eprintln!("NEARCUT face {} at ({x}, {y}) by {how}", face.index());
+                    }
+                }
             }
             let expected = cdt.num_vertices();
             let v = insert_uv(cdt, x, y).map_err(|e| fail(format!("insert: {e}")))?;

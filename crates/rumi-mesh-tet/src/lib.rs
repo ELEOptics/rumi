@@ -162,6 +162,10 @@ pub(crate) fn delaunay(points: &[Point3]) -> Result<Triangulation, TetError> {
         return Err(TetError::TooFewPoints);
     }
     if let Some((a, b)) = find_coincident(points) {
+        // SCRATCH (#3296): where the two points are.
+        if std::env::var_os("RUMI_FACE_LOG").is_some() {
+            eprintln!("COINCIDENT {a} {:?} {b} {:?}", points[a], points[b]);
+        }
         return Err(TetError::Coincident { a, b });
     }
     let seed = seed(points).ok_or(TetError::Coplanar)?;
