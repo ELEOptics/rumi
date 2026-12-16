@@ -191,7 +191,9 @@ pub const MESH_MIN_PIECE: DistTol = DistTol(Length::new(1e-3));
 /// nodes of a face for which that face is taken as an axis-aligned plane and its nodes are set to one exact value.
 /// 1e-9 mm (distance): a few decades above the `f64` round-off of a coordinate on a part of 1 m or less (about
 /// 1e-13 mm, so an ulp-flat face is caught), and far below `COINCIDENT` (1e-6 mm) and `MESH_CHORD` (0.01 mm), so
-/// no real feature is flattened.
+/// no real feature is flattened. Also how far one of `recover`'s reported points may be from the edge it splits or the
+/// flat patch it is inside, in `rumi-mesh-inhouse`'s boundary check (spec E4-09, CR #3249): the same rounding, and
+/// `recover`'s own points measured at most 1.6e-14 mm off.
 pub const PLANAR_SNAP: DistTol = DistTol(Length::new(1e-9));
 
 /// The surface mesher's default angle (spec E4-05): the largest angle between the face normals at two corners
@@ -419,6 +421,11 @@ pub const IMPROVE_MAX_ROUNDS: usize = 40;
 
 /// Rounds in a row without `IMPROVE_ROUND_GAIN` that end the pass. 3 (count), as measured.
 pub const IMPROVE_PATIENCE: usize = 3;
+
+/// Split rounds before the restoring step's refusal (spec E4-08 step 1, CR #3223): each round splits the encroached
+/// subsegments at the faces the restoring step leaves and recovers again. 6 (count), the user's choice on #3223: a
+/// termination guard; the measured parts need 1 round (four NIST parts) or 2 (`fixtures/repro/triplet-2816`).
+pub const RESTORE_SPLIT_ROUNDS: usize = 6;
 
 /// Step lengths of the 26-direction local smoothing search, each a fraction of the shortest edge of the vertex's
 /// link (dimensionless). As measured; a geometric ladder, strictly decreasing.
@@ -880,6 +887,12 @@ mod tests {
         assert_eq!(BISECTOR_DIR_FLOOR.ratio().value(), 1e-6);
         assert_eq!(BISECTOR_DEN_FLOOR, 1e-12);
         assert_eq!(OVERLAY_AREA_FACTOR.ratio().value(), 1.5);
+    }
+
+    #[test]
+    fn the_restoring_step_has_six_split_rounds() {
+        // oracle: the user's answer on #3223 (CR (A'), E4-08 step 1): `RESTORE_SPLIT_ROUNDS` = 6
+        assert_eq!(RESTORE_SPLIT_ROUNDS, 6);
     }
 
     #[test]

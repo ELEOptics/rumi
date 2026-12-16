@@ -29,6 +29,9 @@
   Amended 2026-12-13: step 6.2's cavity takes the tets around a store diagonal inside the missing region, its cut is
   the part of the patch the cavity crosses, and its fallback cones a convex half and expands a closed half across a
   reflex edge (CR [#3210], decided by the user, "Approve the amendment").
+  Amended 2026-12-14: step 6.1's split point also places the points of E4-08 step 1's split rounds, on a subsegment of a
+  face the restoring step leaves, by the type-0 rule, and `recover_split` reports them in `steiner` with recovery's own,
+  in node order (CR [#3223], decided by the user, "(A') split and recover (Recommended)").
 - Source: Si, "TetGen, a Delaunay-Based Quality Tetrahedral Mesh Generator", ACM Trans. Math. Softw. 41(2) (2015), the
   paper only: its boundary recovery by flips and by Steiner points (edge recovery, then facet recovery); Cheng, Dey,
   Shewchuk, *Delaunay Mesh Generation* (2012), ch. 5, the flips (2-3, 3-2, 4-4) and the Schönhardt polyhedron (a
@@ -100,7 +103,9 @@ control (E4-08 onward).
   it (step 6.3). Their union is `boundary`, each patch replaced by its triangles.
 - `steiner`: every Steiner point in insertion order, with its coordinates and the tag it lies on. A point splits a
   segment; the tag is the least, by string order, of the tags of the triangles incident to that segment (a protected tag
-  only in step 6.1's last resort); its coordinates are step 6.1's split point. The caller mirrors the point onto a neighbouring solid or projects it (E4-10); this item neither.
+  only in step 6.1's last resort); its coordinates are step 6.1's split point. `recover_split` (E4-08 step 1, CR [#3223]) reports every
+  point past the input's nodes the same way: its rounds' recovery points and its split points, each split point at step
+  6.1's point for its subsegment (type-0 rule) under the least tag of the subsegment's triangles. The caller mirrors the point onto a neighbouring solid or projects it (E4-10); this item neither.
 - Errors, all returned with no partial mesh:
   - `TooFewPoints`, `Coincident`, `Coplanar`: from the Delaunay store of the surface nodes (E4-06 semantics).
   - `InvalidSurface { detail }`: not one closed shell; a boundary edge that does not have two triangles; the carve
@@ -503,3 +508,4 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
 [#3185]: https://github.com/ELEOptics/rumi/issues/3185
 [#3210]: https://github.com/ELEOptics/rumi/issues/3210
 [#1720]: https://github.com/ELEOptics/rumi/issues/1720
+[#3223]: https://github.com/ELEOptics/rumi/issues/3223

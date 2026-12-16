@@ -32,6 +32,14 @@ use crate::refine::Refined;
 
 type V3 = [f64; 3];
 
+#[cfg(test)]
+thread_local! {
+    /// Test only: `min_dihedral`'s calls.
+    static DIHEDRALS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Test only: `star_q_at` reads every star in full, as before the early stop.
+    static FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// A change smaller than this is no improvement (radians).
 const EPS: f64 = IMPROVE_MIN_GAIN.radians();
 /// Vertices whose star has a dihedral below this are smoothed (radians).
@@ -124,6 +132,8 @@ fn dihedrals(p: [V3; 4]) -> [f64; 6] {
 }
 
 fn min_dihedral(p: [V3; 4]) -> f64 {
+    #[cfg(test)]
+    DIHEDRALS.with(|c| c.set(c.get() + 1));
     dihedrals(p).into_iter().fold(PI, f64::min)
 }
 
@@ -247,8 +257,9 @@ impl Mesh {
     }
 
     /// The smallest dihedral over the star of `v` with `v` at `pos`; `-inf` if any tet of the star is not positively
-    /// oriented there (exact).
-    fn star_q_at(&self, v: usize, pos: V3) -> f64 {
+    /// oriented there (exact). Once the smallest so far is at or under `floor` the rest of the star is not read and that
+    /// value is returned: a caller that keeps only a value above `floor` decides as it would on the whole star.
+    fn star_q_at(&self, v: usize, pos: V3, floor: f64) -> f64 {
         let pp = point(pos);
         let mut m = PI;
         for &id in &self.star[v] {
@@ -260,6 +271,13 @@ impl Mesh {
             m = m.min(min_dihedral(
                 t.map(|u| if u == v { pos } else { self.p[u] }),
             ));
+            #[cfg(test)]
+            if FULL.with(|f| f.get()) {
+                continue;
+            }
+            if m <= floor {
+                return m;
+            }
         }
         m
     }
@@ -296,7 +314,7 @@ impl Mesh {
                 }
             }
         }
-        let mut cur = self.star_q_at(v, self.p[v]);
+        let mut cur = self.star_q_at(v, self.p[v], f64::NEG_INFINITY);
         let mut moved = false;
         for _ in 0..SMOOTH_ITERATIONS {
             let at = self.p[v];
@@ -304,7 +322,7 @@ impl Mesh {
             for step in SMOOTH_STEPS {
                 for d in &dirs {
                     let c = [0, 1, 2].map(|i| at[i] + d[i] * step * scale);
-                    let q = self.star_q_at(v, c);
+                    let q = self.star_q_at(v, c, best.0 + EPS);
                     if q > best.0 + EPS {
                         best = (q, c);
                     }
@@ -312,7 +330,7 @@ impl Mesh {
             }
             for s in SMOOTH_PULLS {
                 let c = lerp(at, centroid, s);
-                let q = self.star_q_at(v, c);
+                let q = self.star_q_at(v, c, best.0 + EPS);
                 if q > best.0 + EPS {
                     best = (q, c);
                 }
@@ -822,6 +840,74 @@ mod tests {
         );
         assert_eq!(m.p.len(), nodes, "the node stayed");
         assert_eq!(snapshot(&m), before, "the ring's tet ids changed");
+    }
+
+    #[test]
+    fn a_candidate_under_the_floor_stops_reading_the_star() {
+        // oracle: property the smooth search keeps a candidate only when its star's worst dihedral is above the floor
+        // (the best so far plus `IMPROVE_MIN_GAIN`), so once one tet of the star is at or under the floor the rest
+        // cannot change the decision; node 0's star in the bipyramid is its three tets
+        let m = bipyramid();
+        assert_eq!(m.star[0].len(), 3, "the fixture");
+        let at = m.p[0];
+        DIHEDRALS.with(|c| c.set(0));
+        let q = m.star_q_at(0, at, PI);
+        assert!(q <= PI);
+        assert_eq!(DIHEDRALS.with(|c| c.get()), 1, "tets read past the first");
+        DIHEDRALS.with(|c| c.set(0));
+        let full = m.star_q_at(0, at, f64::NEG_INFINITY);
+        assert_eq!(
+            DIHEDRALS.with(|c| c.get()),
+            3,
+            "a floor of -inf reads the star"
+        );
+        assert!(full <= PI);
+    }
+
+    /// The improved mesh's node bits, tets and operation counts.
+    fn improved_bits(r: &Refined) -> (Vec<[u64; 3]>, Vec<[usize; 4]>, String) {
+        let i = improve(r, 100_000).expect("improves");
+        let m = &i.refined.mesh;
+        (
+            m.nodes
+                .iter()
+                .map(|q| {
+                    [
+                        q.x.value().to_bits(),
+                        q.y.value().to_bits(),
+                        q.z.value().to_bits(),
+                    ]
+                })
+                .collect(),
+            m.tets.clone(),
+            format!("{:?}", i.ops),
+        )
+    }
+
+    #[test]
+    fn improve_with_the_floor_does_what_it_does_without() {
+        // oracle: metamorphic `improve` with the smooth search's early stop and with every star read in full (the code
+        // before the speed-up) give one mesh, bit for bit, and the same operation counts; a refined jittered box, whose
+        // sliver tets make the smooth, topology and insertion passes all run
+        let surface = crate::restore::tests::grid_box(4, false);
+        let recovered = crate::recover(&surface, &[]).expect("recovers");
+        let frozen = crate::refine::refine_frozen_sized(
+            &recovered,
+            crate::DEFAULT_RADIUS_EDGE,
+            Length::new(1.5),
+            100_000,
+        )
+        .expect("refines");
+        let fast = improved_bits(&frozen.refined);
+        FULL.with(|f| f.set(true));
+        let slow = improved_bits(&frozen.refined);
+        FULL.with(|f| f.set(false));
+        assert!(
+            fast.2.contains("inserted") && !fast.2.contains("inserted: 0"),
+            "no insertion ran: {}",
+            fast.2
+        );
+        assert_eq!(fast, slow);
     }
 
     #[test]
