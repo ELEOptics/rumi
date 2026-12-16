@@ -422,6 +422,13 @@ pub const IMPROVE_MAX_ROUNDS: usize = 40;
 /// Rounds in a row without `IMPROVE_ROUND_GAIN` that end the pass. 3 (count), as measured.
 pub const IMPROVE_PATIENCE: usize = 3;
 
+/// Passes in a row that each leave no fewer triangles under the angle floor than the pass before them, which end a
+/// face's angle loop (spec E4-05 step 6, "no lower", CR #3332: the user's "P", 2026-12-16). 3 (count): the same patience
+/// as `IMPROVE_PATIENCE`, a constant of its own because it judges another loop. Measured: a ring's planar ends, whose
+/// first passes drop most of their placed points and so count as many slivers as before, reach the 20 degree floor at
+/// 46.5, 20 and 10 mm, where one such pass ended them with about 238 triangles under it.
+pub const MESH_ANGLE_PATIENCE: usize = 3;
+
 /// A round that leaves more tets under `IMPROVE_INSERT_BELOW` than there were before it, and raises the worst tet by
 /// less than this over the best worst before it, ends the improvement pass (spec E4-09, CR #3299: the user's
 /// "Approve as written (Recommended)", 2026-12-15). 1 degree in rad (angle): stated before any run, not tuned; about

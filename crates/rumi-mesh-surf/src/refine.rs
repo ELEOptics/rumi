@@ -503,6 +503,8 @@ pub(crate) fn refine<P: Plane + ?Sized>(
     let floor = params.sizing.map(|s| s.min_angle.value());
     // The number of triangles under the floor in the last round that left no chord- or normal-bad triangle ("no lower").
     let mut last_under = usize::MAX;
+    // The angle passes in a row that left no fewer triangles under the floor than the pass before (CR #3332).
+    let mut flat = 0usize;
     // Each triangle's chord-or-normal verdict, by its corners as `kept` gives them: a function of those corners, which
     // no insertion moves, so it is read once and kept while the triangle stays (a chart face's read is `closest_point`).
     let mut verdict: HashMap<[usize; 3], bool, Fast> = HashMap::default();
@@ -606,8 +608,9 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             return Ok(());
         }
         if bad.is_empty() && !face_asked {
-            // Only the angle rule is left: a round that leaves no fewer triangles under the floor ends the loop.
-            if under >= last_under {
+            // Only the angle rule is left: `MESH_ANGLE_PATIENCE` rounds in a row that each leave no fewer triangles under
+            // the floor than the round before end the loop (CR #3332).
+            if angle_loop_ends(&mut flat, under, last_under) {
                 return Ok(());
             }
             last_under = under;
@@ -1140,6 +1143,18 @@ fn near_of(cdt: &Cdt, position: PositionInTriangulation) -> Option<FixedVertexHa
 enum Test {
     Found(Option<[usize; 3]>),
     Walk(FixedVertexHandle),
+}
+
+/// Whether the angle loop's "no lower" end is reached (spec E4-05 step 6, CR #3332): `flat` counts the passes in a row
+/// whose count under the floor, `under`, is no lower than the pass before's, `last_under`; a lower count resets it, and
+/// the end is the `MESH_ANGLE_PATIENCE`th such pass in a row.
+fn angle_loop_ends(flat: &mut usize, under: usize, last_under: usize) -> bool {
+    if under >= last_under {
+        *flat += 1;
+    } else {
+        *flat = 0;
+    }
+    *flat >= rumi_core::tolerance::MESH_ANGLE_PATIENCE
 }
 
 /// The kept triangle (one of `live`, sorted) that `position` is strictly inside, or `None` (on a side or a vertex, off
@@ -2890,6 +2905,25 @@ mod tests {
 
     fn side(piece: [usize; 2], p: [f64; 3], q: [f64; 3]) -> super::Side {
         super::Side { piece, p, q }
+    }
+
+    #[test]
+    fn the_angle_loop_ends_on_the_third_pass_in_a_row_with_no_fewer_under() {
+        // oracle: spec E4-05 step 6 as amended by CR #3332 ("P"): three passes in a row, each with no fewer triangles
+        // under the floor than the pass before, end the loop; a pass with fewer starts the count again.
+        let mut flat = 0;
+        let mut ends = |under, last| angle_loop_ends(&mut flat, under, last);
+        assert!(!ends(10, usize::MAX));
+        assert!(
+            !ends(10, 10),
+            "one flat pass, as main ended on, no longer ends it"
+        );
+        assert!(!ends(12, 10), "two");
+        assert!(!ends(9, 12), "a lower count starts again");
+        assert!(!ends(9, 9));
+        assert!(!ends(9, 9));
+        assert!(ends(11, 9), "the third in a row ends it");
+        assert_eq!(rumi_core::tolerance::MESH_ANGLE_PATIENCE, 3);
     }
 
     #[test]
