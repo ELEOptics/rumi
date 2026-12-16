@@ -988,6 +988,9 @@ fn check_boundary_strict(
         // The patch of each directed edge of the tag's triangles: the surface is closed and wound outward, so a directed
         // edge is one triangle's (#3336).
         let mut of_edge: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+        // The same directed edges by their start and by their end node, with their patch (#3342).
+        let mut from: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
+        let mut into: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
         for (k, p) in patches.iter().enumerate() {
             place.push((p.len() > 1).then(|| {
                 flats += 1;
@@ -1000,7 +1003,10 @@ fn check_boundary_strict(
             for &i in p {
                 let w = want[i];
                 for j in 0..3 {
-                    of_edge.insert((w[j], w[(j + 1) % 3]), k);
+                    let (a, b) = (w[j], w[(j + 1) % 3]);
+                    of_edge.insert((a, b), k);
+                    from.entry(a).or_default().push((b, k));
+                    into.entry(b).or_default().push((a, k));
                 }
             }
         }
@@ -1018,7 +1024,8 @@ fn check_boundary_strict(
                 ks.retain(|k| on.contains(k));
             }
             // Among several, the patch whose triangle holds one of `t`'s directed edges (the same side of that edge,
-            // exact), else the nearer plane in `f64` (#3336).
+            // exact, #3336), else the one whose directed edge an edge of `t` runs along from or to a reported point
+            // (#3342), else the nearer plane in `f64`.
             let by_edge = || {
                 (0..3).find_map(|i| {
                     of_edge
@@ -1027,10 +1034,37 @@ fn check_boundary_strict(
                         .filter(|k| ks.contains(k))
                 })
             };
+            // Else, an edge with one reported end m: the patch whose triangle's directed edge it runs along, from m to
+            // its end b on a surface edge (a, b), or from its start a to m on (a, b), m within `PLANAR_SNAP` of that
+            // edge (a swap inside a split triangle leaves a triangle with no surface edge, #3342).
+            let snap = rumi_core::tolerance::PLANAR_SNAP.length().value();
+            let by_split = || {
+                (0..3).find_map(|i| {
+                    let (u, v) = (t[i], t[(i + 1) % 3]);
+                    let along = |a: usize, b: usize, m: usize, k: usize| {
+                        ks.contains(&k) && !off_segment(&mesh.nodes, a, b, m, snap)
+                    };
+                    if u >= first && v < first {
+                        into.get(&v)?
+                            .iter()
+                            .find(|&&(a, k)| along(a, v, u, k))
+                            .map(|&(_, k)| k)
+                    } else if u < first && v >= first {
+                        from.get(&u)?
+                            .iter()
+                            .find(|&&(b, k)| along(u, b, v, k))
+                            .map(|&(_, k)| k)
+                    } else {
+                        None
+                    }
+                })
+            };
             let k = match ks.as_slice() {
                 [] => None,
                 [k] => Some(*k),
-                _ => by_edge().or_else(|| Some(nearest_patch(&ks, &all, want, t, &mesh.nodes))),
+                _ => by_edge()
+                    .or_else(by_split)
+                    .or_else(|| Some(nearest_patch(&ks, &all, want, t, &mesh.nodes))),
             };
             match k.and_then(|k| place[k]) {
                 Some(f) => mine[f].push(t),
@@ -2654,6 +2688,21 @@ mod tests {
     fn a_swap_inside_a_split_triangle_beside_a_flat_patch_is_compared_with_that_triangle() {
         let (surface, nodes, mesh) = ftc08_brep148();
         check_boundary(&surface, &nodes, &mesh).expect("the swap inside T passes");
+    }
+
+    /// Given [`ftc08_brep148`] with the split point 6 moved ten times `PLANAR_SNAP` off its edge 2-3, across T's plane;
+    /// when its boundary is checked; then it is `Failed` `boundary`: an edge runs along a surface edge only from a
+    /// point on it, so the rule makes no point farther off its edge pass.
+    /// oracle: property spec E4-09 as amended by CR #3249 (a reported point lies within `PLANAR_SNAP` of the edge it
+    /// split)
+    #[test]
+    fn a_swap_inside_a_split_triangle_with_its_point_off_the_edge_is_failed() {
+        let (surface, nodes, mut mesh) = ftc08_brep148();
+        let off = 10.0 * rumi_core::tolerance::PLANAR_SNAP.length().value();
+        mesh.nodes[6].x = rumi_core::Length::new(mesh.nodes[6].x.value() + off);
+        let mut moved = nodes;
+        moved[6] = mesh.nodes[6];
+        boundary_failed(check_boundary(&surface, &moved, &mesh));
     }
 
     /// Given [`ctc03_brep17`]; when its boundary is checked; then it passes: the half 3-6-8 is on both patches' nodes and
