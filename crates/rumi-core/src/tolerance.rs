@@ -170,6 +170,15 @@ pub const FACET_SAG: DistTol = DistTol(Length::new(0.04));
 /// `FACET_SAG` (0.04 mm), the Gmsh path's bound, because this mesher controls the sag and Gmsh only its edge size.
 pub const MESH_CHORD: DistTol = DistTol(Length::new(0.01));
 
+/// B1's chord per unit of size (#3325, the user's "Both: B1 default, B2 override" and "k = 0.001", 2026-12-16): a sized
+/// mesh's chord is max(`MESH_CHORD`, this x the size), so its sag grows with the part. 0.001 (ratio). Up to
+/// `MESH_CHORD` / 0.001 = 10 mm the chord is `MESH_CHORD` exactly, so nothing meshed at 10 mm or under moves; above it a
+/// part lambda times larger at lambda times the size meshes the same, scaled; where the chord binds, an edge of length
+/// L on a radius R has L^2 / (8 R) = 0.001 h, about 0.008 rad per edge on a radius of the size, far finer than
+/// `MESH_ANGLE` (0.3 rad). A smaller ratio does less for the large parts it is for; a larger one moves the 5 to 10 mm
+/// tests.
+pub const MESH_CHORD_PER_SIZE: Ratio = Ratio::new(0.001);
+
 /// The farthest a quadratic (Tet10) mid-edge node on an edge between two bonded parts moves off the edge's straight
 /// midpoint onto a curved B-rep edge: 0.02 mm (distance), twice `MESH_CHORD`. Across parts no shared B-rep edge says
 /// the mesh edge is a piece of the curve, so the move is the test: a piece of a curved edge has a sag within
