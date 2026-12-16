@@ -22,7 +22,9 @@
   written", 2026-12-16; Outputs, `Frozen`);
   a sized mesh's chord, max(`MESH_CHORD`, `MESH_CHORD_PER_SIZE` x `max_edge`), and Tet10's mid-node sag across parts at
   twice that chord, by [#3325]'s B1 (the user's "Both: B1 default, B2 override", "k = 0.001" and "Land B1; fix #3342
-  alongside", 2026-12-16; Inputs, Tet10)
+  alongside", 2026-12-16; Inputs, Tet10); the patch a triangle with no surface edge is compared with, by the surface
+  edge one of its edges runs along from a reported point, by CR [#3342] (the user's "Approve both", 2026-12-16;
+  Outputs, `Frozen`)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
@@ -179,7 +181,10 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
   compared with is decided by its surface nodes among all the tag's patches, flat or of one triangle, and where they
   are on more than one (a crease, a corner) by the patch whose surface triangle holds one of its directed edges (the
   surface is closed and wound outward, so a directed edge is one triangle's: exact, CR [#3336], the user's "Approve as
-  written", 2026-12-16), and where none does by the plane nearer its centroid in `f64`, which the exact tests then
+  written", 2026-12-16), and where none does by the patch whose surface triangle's directed edge one of its edges runs
+  along, from a reported point to that edge's end or from its start to the point, the point within `PLANAR_SNAP` of
+  the edge (CR [#3342], the user's "Approve both", 2026-12-16: a wall swap inside a split triangle leaves a triangle with one surface node and no
+  surface edge), and where none does by the plane nearer its centroid in `f64`, which the exact tests then
   check, so a wrong choice is a refusal ([#3248]). A point on two flat patches' chains must be on the same edge from
   both sides. A patch of one triangle (a curved face's) keeps the undo above; a point on the outline between a flat
   patch and such a triangle has two triangles on that side, which merge back into one when the patch's chain runs
@@ -558,3 +563,4 @@ edges.
 [#3324]: https://github.com/ELEOptics/rumi/issues/3324
 [#3325]: https://github.com/ELEOptics/rumi/issues/3325
 [#3336]: https://github.com/ELEOptics/rumi/issues/3336
+[#3342]: https://github.com/ELEOptics/rumi/issues/3342
