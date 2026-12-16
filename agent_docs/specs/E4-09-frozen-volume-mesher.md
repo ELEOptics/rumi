@@ -15,7 +15,8 @@
   inside one by decision 5 (the user's "Allow points inside (Recommended)", 2026-12-14); reported points within
   `PLANAR_SNAP` of their edge or plane by CR [#3249] (the user's "Accept 1e-9 mm, reuse it (Recommended)", 2026-12-14;
   Outputs, `Frozen`); `improve`'s stall end test and `IMPROVE_STALL_GAIN` by CR [#3299] (the user's "Approve as
-  written (Recommended)", 2026-12-15; part 2, Constants)
+  written (Recommended)", 2026-12-15; part 2, Constants); a wall swap at a reported point by CR [#3300] (the user's
+  "I approve rumi's two CRs", 2026-12-15, and "Yes, I accept" for the revised sentence, 2026-12-15; Outputs, `Frozen`)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
@@ -128,7 +129,17 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
   E4-08 step 1's split rounds through `recover_split`, CR [#3223]), each surface triangle of a non-strict tag may instead
   be tiled by triangles of its tag whose extra vertices are those reported points on its edges, wound as it is: undoing
   each point's split, newest first (its four triangles, wound one way around it, merge pairwise into the two triangles of
-  the edge it split), gives the surface's triangles up to the quad diagonals above. **A flat patch is compared as a
+  the edge it split), gives the surface's triangles up to the quad diagonals above. **A wall swap at a reported point**
+  (CR [#3300], the user's "I approve rumi's two CRs", 2026-12-15, and for this sentence as revised "Yes, I accept",
+  2026-12-15): E4-08 step 1's wall swap may change the diagonal of
+  a quad that holds a reported point, so where a point has not the four triangles of a split (two, on a flat patch's
+  chain), the quads of two triangles of one tag that have the point on a diagonal are put back on their other
+  diagonal first, one at a time, each only if the two triangles it gives back have outward normals within
+  `MESH_ANGLE` (0.3 rad, E4-08's own bound on the swap) of each other and it moves the point's count of triangles one
+  step toward four (two), at most as many as the count is off; the point then undoes as above, and the triangles the
+  put-backs gave back, or that they merge into, must each be one of the surface's or half of a quad of two surface
+  triangles within `MESH_ANGLE` on its other diagonal (a swap E4-08 may make; the quad rule above has no angle bound).
+  No node moves, and no other difference is accepted. **A flat patch is compared as a
   whole** (CR [#3223] decision 4, the user's "Amend E4-09 for flat faces (Recommended)", 2026-12-14): from round 1 of
   the split rounds a split point is an ordinary node of `recover`'s input, and E4-07 step 6.3 rebuilds a flat patch from
   its outline, so the point's star may have any number of triangles and diagonals move. On a non-strict tag, the
@@ -429,7 +440,15 @@ edges.
   for CR [#2535], `frozen.rs::improve_ignores_the_exception` (a frozen mesh whose `exception` is set to every tet: the
   minimum dihedral over the whole mesh rises, the returned exception is empty, the boundary and its nodes are bit for bit
   the input's, `Check::ALL`); `improve.rs::tests::an_undone_split_keeps_its_ring` (a refused insertion leaves every tet id and
-  `alive` as before); for CR [#3299], `improve.rs::tests::a_round_that_grows_the_bad_set_and_gains_under_a_degree_ends_the_pass`
+  `alive` as before); for CR [#3300], `rumi-mesh-inhouse`'s `a_wall_swap_at_a_reported_point_passes` and
+  `a_bent_an_off_or_a_cross_tag_swap_at_a_reported_point_is_failed` (a saddle patch split at a reported point, its quad
+  on the other diagonal within `MESH_ANGLE`; bent past it, the point off its edge, or across two tags is refused),
+  `a_wall_swap_at_a_point_on_a_flat_patch_outline_passes` (two triangles on a chain),
+  `a_wall_swap_that_removed_a_diagonal_through_the_point_passes_within_mesh_angle` (three triangles at the point) and
+  `a_bent_wall_swap_hidden_by_another_put_back_is_failed` and
+  `a_put_back_next_to_a_swapped_surface_quad_passes_only_within_mesh_angle` (a put-back's triangles are the surface's,
+  or half of a quad E4-08 may swap);
+  for CR [#3299], `improve.rs::tests::a_round_that_grows_the_bad_set_and_gains_under_a_degree_ends_the_pass`
   (the stall end test on hand-picked counts and angles) and `rumi-mesh-score`'s `tests/stall.rs` (nist ftc_09 under the
   committed baseline's size and budget ends `refused` or better, not `over-budget`); `interface.rs::tests::identical_faces_share_triangles` (`two_slab`: the z = 30 faces, shared triangles
   are `a`'s reversed, `Check::SURFACE`), `::nested_annuli_cover_each_face_once` (two concentric annuli: each face's area, the
@@ -516,3 +535,4 @@ edges.
 [#3248]: https://github.com/ELEOptics/rumi/issues/3248
 [#3249]: https://github.com/ELEOptics/rumi/issues/3249
 [#3299]: https://github.com/ELEOptics/rumi/issues/3299
+[#3300]: https://github.com/ELEOptics/rumi/issues/3300
