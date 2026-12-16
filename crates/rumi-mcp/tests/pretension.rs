@@ -1,7 +1,6 @@
 //! R10 (roadmap row AV, plan #3304): a bolt's pretension through `structural_static`: a tension `F` on a cut
 //! through a solid, the cut named by its two regions (`pretension: [{"between": [a, b], "force_n": F}]`).
-//! These tests are written ignored (#3305) and call the entry as the request will name it; they run at the
-//! unskip (#3311), when the joint's fixture (#3309) and the field (#3308) exist.
+//! They call the entry as the request names it, against the joint's fixture (#3309).
 //!
 //! oracle: closed-form the pretensioned bar (ADR-0079: `g = -F L / (E A)`, uniform `F / A`, each end's reaction
 //! `F`) and the shank's mean section stress `F / A`; property a pretension is self-equilibrated (the supports
@@ -24,8 +23,6 @@ const BAR_E_PA: f64 = 200e9;
 const BAR_NU: f64 = 0.3;
 const BAR_LENGTH_MM: f64 = 50.0;
 const BAR_AREA_MM2: f64 = 100.0;
-/// The z of the cut between `metal` and `glass`, in mm.
-const BAR_CUT_Z_MM: f64 = 30.0;
 
 /// The joint's STEP (#3309, `bolted_joint.py`): the plane of the cut between `bolt_head` and `bolt_nut`, the
 /// face the thermal run holds, the mesh size and the three plate corners the mounts hold.
@@ -135,7 +132,6 @@ fn f(v: &Value) -> f64 {
 /// `-F` and `+F`, each within `MPC_ROUND_OFF_REL`.
 /// oracle: closed-form the pretensioned bar (ADR-0079, Decision; #3059: 7.1e-15)
 #[test]
-#[ignore = "#3305: the `pretension` request field arrives with #3308 and is unskipped by #3311"]
 fn pretensioned_bar_matches_the_closed_form() {
     let root = runs("pretensioned_bar_matches_the_closed_form");
     let step = bar_step("pretensioned_bar_matches_the_closed_form");
@@ -215,7 +211,6 @@ fn pretensioned_bar_matches_the_closed_form() {
 /// comes with `PRETENSION_SHANK_REL` (#3310).
 /// oracle: closed-form section stress `F / A` (equilibrium of the cut); property self-equilibrium
 #[test]
-#[ignore = "#3305: needs the joint fixture (#3309), the `pretension` field (#3308) and the bound (#3310); unskipped by #3311"]
 fn joint_shank_carries_f_over_a() {
     let root = runs("joint_shank_carries_f_over_a");
     let held = json!({"fixed_faces": [{"face": JOINT_HELD_FACE, "t_k": 300.0}]});
@@ -342,7 +337,6 @@ fn refused(request: &Value, root: &Path) -> String {
 /// mount), a bad force before anything is read.
 /// oracle: spec `split_interface`'s refusals (`rumi-mesh/src/interface.rs`) and ADR-0079's fixed-slave rule
 #[test]
-#[ignore = "#3305: needs the joint fixture (#3309) and the `pretension` field (#3307, #3308); unskipped by #3311"]
 fn a_cut_that_does_not_split_is_refused() {
     let root = runs("a_cut_that_does_not_split_is_refused");
     let held = json!({"fixed_faces": [{"face": JOINT_HELD_FACE, "t_k": 300.0}]});
@@ -416,7 +410,6 @@ fn a_cut_that_does_not_split_is_refused() {
         detail.contains("pretension[0]") && detail.contains("glass:side"),
         "{detail}"
     );
-    let _ = BAR_CUT_Z_MM;
 }
 
 /// Given the scripted joint (`bolted_joint.step`) meshed by Gmsh as Tet10; when `bolt_head` and `bolt_nut` are
