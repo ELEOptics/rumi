@@ -131,6 +131,23 @@ pub(crate) fn mesh_capped(
     params: &Params,
     cap: usize,
 ) -> Result<(SurfaceMesh, SplitReport), Error> {
+    // SCRATCH (#3325, B1): `RUMI_CHORD_PER_SIZE` = k makes a sized mesh's chord max(chord, k * max_edge).
+    let scratch_params;
+    let params = match (std::env::var("RUMI_CHORD_PER_SIZE"), params.sizing) {
+        (Ok(k), Some(sz)) => {
+            let c = params
+                .chord
+                .length()
+                .value()
+                .max(k.parse::<f64>().unwrap() * sz.max_edge.value());
+            scratch_params = Params {
+                chord: DistTol::new(rumi_core::Length::new(c)),
+                ..params.clone()
+            };
+            &scratch_params
+        }
+        _ => params,
+    };
     let chord = params.chord.length().value();
     let angle = params.angle.radians();
     if !(chord.is_finite() && chord > 0.0 && angle.is_finite() && angle > 0.0) {
