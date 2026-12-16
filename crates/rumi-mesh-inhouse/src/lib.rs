@@ -846,7 +846,8 @@ fn tiles_patch(
 
 /// The patch among `ks` (of `patches`, flat or of one triangle, seeds in `want`) whose plane the triangle `t`'s centroid is nearest, in
 /// `f64`: only to choose which patch `t` is compared with when its surface nodes are on more than one (a crease, or a
-/// corner); [`tiles_patch`] and the undo then decide exactly, so a wrong choice is a refusal, never a pass.
+/// corner) and none of its directed edges is a surface triangle's (#3336); [`tiles_patch`] and the undo then decide
+/// exactly, so a wrong choice is a refusal, never a pass.
 fn nearest_patch(
     ks: &[usize],
     patches: &[&Vec<usize>],
@@ -942,6 +943,9 @@ fn check_boundary_strict(
         let mut place = Vec::with_capacity(patches.len());
         let mut flats = 0;
         let mut of_node: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        // The patch of each directed edge of the tag's triangles: the surface is closed and wound outward, so a directed
+        // edge is one triangle's (#3336).
+        let mut of_edge: BTreeMap<(usize, usize), usize> = BTreeMap::new();
         for (k, p) in patches.iter().enumerate() {
             place.push((p.len() > 1).then(|| {
                 flats += 1;
@@ -950,6 +954,12 @@ fn check_boundary_strict(
             let vs: BTreeSet<usize> = p.iter().flat_map(|&i| want[i]).collect();
             for v in vs {
                 of_node.entry(v).or_default().push(k);
+            }
+            for &i in p {
+                let w = want[i];
+                for j in 0..3 {
+                    of_edge.insert((w[j], w[(j + 1) % 3]), k);
+                }
             }
         }
         let mut mine: Vec<Vec<[usize; 3]>> = vec![Vec::new(); flat.len()];
@@ -965,10 +975,20 @@ fn check_boundary_strict(
                 let on = of_node.get(&v).map_or(&[][..], Vec::as_slice);
                 ks.retain(|k| on.contains(k));
             }
+            // Among several, the patch whose triangle holds one of `t`'s directed edges (the same side of that edge,
+            // exact), else the nearer plane in `f64` (#3336).
+            let by_edge = || {
+                (0..3).find_map(|i| {
+                    of_edge
+                        .get(&(t[i], t[(i + 1) % 3]))
+                        .copied()
+                        .filter(|k| ks.contains(k))
+                })
+            };
             let k = match ks.as_slice() {
                 [] => None,
                 [k] => Some(*k),
-                _ => Some(nearest_patch(&ks, &all, want, t, &mesh.nodes)),
+                _ => by_edge().or_else(|| Some(nearest_patch(&ks, &all, want, t, &mesh.nodes))),
             };
             match k.and_then(|k| place[k]) {
                 Some(f) => mine[f].push(t),
@@ -2476,16 +2496,11 @@ mod tests {
             .expect("a triangle on a flat patch's corner passes");
     }
 
-    /// Given five triangles of one tag from nist ctc_03 rc's brep:17 under CR #3332, at `recover`'s nodes bit for bit:
+    /// Five triangles of one tag from nist ctc_03 rc's brep:17 under CR #3332, at `recover`'s nodes bit for bit (#3336):
     /// a flat patch of two (0-2-6, 0-6-3, flat because E4-07 step 1 snapped 0, 2 and 3 onto one line) and three
-    /// triangles of one, one of them (3-6-5) a few ulps off the patch's plane across their shared edge 3-6; when the
-    /// patch's outline edge 2-6 is split and the single triangle's edge 3-5 is split, as `recover` split them; then the
-    /// boundary passes: the half 3-6-8 is on both patches' nodes and nearer the flat patch's plane in `f64`, but its
-    /// directed edge 3-6 is the single triangle's, so it is compared with that one.
-    /// oracle: property spec E4-09 (the boundary check accepts `recover`'s splits on a flat patch's outline and of a
-    /// triangle beside it); measurement ctc_03 rc's dumped surface under CR #3332, refused at this patch (#3336)
-    #[test]
-    fn a_split_beside_a_flat_patch_is_compared_with_the_triangle_whose_edge_it_holds() {
+    /// triangles of one, one of them (3-6-5) a few ulps off the patch's plane across their shared edge 3-6; the
+    /// patch's outline edge 2-6 split at node 7 and the single triangle's edge 3-5 at node 8, as `recover` split them.
+    fn ctc03_brep17() -> (SurfaceMesh, Vec<rumi_core::units::Point3>, VolumeMesh) {
         let at = |x: u64, y: u64, z: u64| [f64::from_bits(x), f64::from_bits(y), f64::from_bits(z)];
         let surface_nodes = [
             at(0xc0520382d82d825e, 0x407b0bcbd1244a61, 0x402083dc486ad2dc),
@@ -2496,12 +2511,16 @@ mod tests {
             at(0xc051c07bbbbbbb3e, 0x407b0c18c0040618, 0x401ecdba3ffcdbef),
             at(0xc051f61b05b05a8a, 0x407b0c18c0040618, 0x401ecdba3ffcdbce),
         ];
-        let mut surface = SurfaceMesh::default();
-        surface.nodes = surface_nodes.iter().map(|&[x, y, z]| pt(x, y, z)).collect();
-        surface.boundary.insert(
-            "f".into(),
-            vec![[1, 3, 5], [0, 2, 6], [3, 6, 5], [0, 6, 3], [4, 6, 2]],
-        );
+        let surface = SurfaceMesh {
+            nodes: surface_nodes.iter().map(|&[x, y, z]| pt(x, y, z)).collect(),
+            boundary: [(
+                "f".to_string(),
+                vec![[1, 3, 5], [0, 2, 6], [3, 6, 5], [0, 6, 3], [4, 6, 2]],
+            )]
+            .into_iter()
+            .collect(),
+            ..SurfaceMesh::default()
+        };
         let (nodes, mesh) = split_of(
             surface.clone(),
             &[
@@ -2515,7 +2534,39 @@ mod tests {
                 ),
             ],
         );
+        (surface, nodes, mesh)
+    }
+
+    /// Given [`ctc03_brep17`]; when its boundary is checked; then it passes: the half 3-6-8 is on both patches' nodes and
+    /// nearer the flat patch's plane in `f64`, but its directed edge 3-6 is the single triangle's, so it is compared
+    /// with that one.
+    /// oracle: property spec E4-09 (the boundary check accepts `recover`'s splits on a flat patch's outline and of a
+    /// triangle beside it); measurement ctc_03 rc's dumped surface under CR #3332, refused at this patch (#3336)
+    #[test]
+    fn a_split_beside_a_flat_patch_is_compared_with_the_triangle_whose_edge_it_holds() {
+        let (surface, nodes, mesh) = ctc03_brep17();
         check_boundary(&surface, &nodes, &mesh).expect("the split beside the flat patch passes");
+    }
+
+    /// Given [`ctc03_brep17`] with the single triangle's split point 8 moved ten times `PLANAR_SNAP` off its edge 3-5;
+    /// when its boundary is checked; then it is `Failed` `boundary`: choosing the patch by the directed edge makes no
+    /// point farther off its edge pass.
+    /// oracle: property spec E4-09 as amended by CR #3249 (a point the undo merges back lies within `PLANAR_SNAP` of
+    /// the edge it split)
+    #[test]
+    fn a_split_point_off_its_edge_beside_a_flat_patch_is_failed() {
+        let (surface, nodes, mut mesh) = ctc03_brep17();
+        let off = 10.0 * rumi_core::tolerance::PLANAR_SNAP.length().value();
+        mesh.nodes[8].y = rumi_core::Length::new(mesh.nodes[8].y.value() + off);
+        let mut moved = nodes;
+        moved[8] = mesh.nodes[8];
+        assert!(matches!(
+            check_boundary(&surface, &moved, &mesh),
+            Err(Error::Failed {
+                what: "boundary",
+                ..
+            })
+        ));
     }
 
     /// The box turned 0.3 rad about z and moved off the origin, so no side is axis-aligned.
