@@ -44,7 +44,7 @@ builds check a split mesh, ADR-0067; the user approved the edge 2026-12-08); nev
   (`rumi_mesh_gmsh::open_mesh`, `rumi_mesh_inhouse::open_mesh`) and passes it; the run, files and refusals are
   those of the run without it, which opens the mesh with `rumi_mesh_gmsh::open_mesh`.
 - `StaticInput`: `t_ref`, `materials`, `body_force`, `rollers`, `mounts: &[Mount]`, `nodal_stress: bool`.
-- `StaticOptions`: `export`, `pressure`, `gravity`, `general`, `bonds`, `ties`, `mesh`, `time`, each below; `StaticOptions::default()`
+- `StaticOptions`: `export`, `pressure`, `gravity`, `general`, `bonds`, `pretension`, `ties`, `mesh`, `time`, each below; `StaticOptions::default()`
   is none of them.
 - `time: Option<Time>` and `stored_time(&Run, Option<Time>) -> Result<Option<String>, Error>`: a thermal run made by
   `rumi-thermal-transient` needs a `time` whose key (Rust's `{}` text of the `f64`) is in its `times.json` `keys`, and the
@@ -146,6 +146,16 @@ let run = run_static(
   <name or index> or roller <index> (component <c>)`), a slave node two ties share (names both), a row clash the solve finds, and what `tie_rows` refuses (a
   slave off every master triangle, an unknown tag). `Error::NotImplemented`: a tie with a non-empty `general`, and a
   master tag with quads (row AX). `tests/tied_bar.rs` is the Tet10 bar of two blocks (O1, O4).
+- `options.pretension: &[Pretension]` (plan 3304, ADR-0079): `Pretension { between: [a, b], force: Force }`, a bolt's
+  tension through the cut between two regions. Each cut splits after the bonds in the one ordered split list
+  (b's side gets the copies; a support on b's side fixes them: hold a's side or swap `between`), its copies are held
+  to their originals by `rumi_fem::pretension_rows` and the cut's gap force is -F (`g_mm` < 0 under tension). The run
+  writes `pretension.json` (`[{between, force_n, normal, area_mm2, g_mm}]`); `interfaces.json` lists the split with
+  a `pretension` index and no `bond`. `pretension` is the run input `pretension` only when not empty, so with none the
+  run keeps its id (`tests/pretension.rs::no_pretension_keeps_the_run_id`). `Error::Failed` (`pretension`, naming
+  `pretension[i]` and the pair): a force not positive and finite, a pair a bond or a thermal joint names, a split that
+  fails, a support holding a copy (checked before the solve). `Error::NotImplemented`: a pretension with a non-empty
+  `general`. `tests/pretension.rs` is the bar of two regions (`g` = -FL/(EA), uniform F/A).
 - `GeneralMaterial`, `EngineeringConstants`, `Expansion`, `ExpansionCurve`, `MaterialFrame`: re-exports from
   `rumi-fem` (its README says what each holds and checks).
 - `ElasticMaterial`: re-export of `rumi_fem::ElasticMaterial` (`e`, `nu`, `alpha`).
