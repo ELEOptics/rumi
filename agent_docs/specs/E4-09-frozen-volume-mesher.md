@@ -17,7 +17,9 @@
   Outputs, `Frozen`); `improve`'s stall end test and `IMPROVE_STALL_GAIN` by CR [#3299] (the user's "Approve as
   written (Recommended)", 2026-12-15; part 2, Constants); a wall swap at a reported point by CR [#3300] (the user's
   "I approve rumi's two CRs", 2026-12-15, and "Yes, I accept" for the revised sentence, 2026-12-15; Outputs, `Frozen`);
-  every swapped wall quad within `MESH_ANGLE` by CR [#3324] (the user's "all", 2026-12-16; Outputs, `Frozen`)
+  every swapped wall quad within `MESH_ANGLE` by CR [#3324] (the user's "all", 2026-12-16; Outputs, `Frozen`); the
+  patch a triangle on several is compared with, by its directed surface edge first, by CR [#3336] (the user's "Approve as
+  written", 2026-12-16; Outputs, `Frozen`)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
@@ -168,7 +170,9 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
   only, as no NIST part has a point inside a flat patch: a limit of that evidence, not of the check. A point inside a patch is that patch's alone: on no other patch's
   triangles and on no triangle the undo compares. Which patch a triangle is
   compared with is decided by its surface nodes among all the tag's patches, flat or of one triangle, and where they
-  are on more than one (a crease, a corner) by the plane nearer its centroid in `f64`, which the exact tests then
+  are on more than one (a crease, a corner) by the patch whose surface triangle holds one of its directed edges (the
+  surface is closed and wound outward, so a directed edge is one triangle's: exact, CR [#3336], the user's "Approve as
+  written", 2026-12-16), and where none does by the plane nearer its centroid in `f64`, which the exact tests then
   check, so a wrong choice is a refusal ([#3248]). A point on two flat patches' chains must be on the same edge from
   both sides. A patch of one triangle (a curved face's) keeps the undo above; a point on the outline between a flat
   patch and such a triangle has two triangles on that side, which merge back into one when the patch's chain runs
@@ -545,3 +549,4 @@ edges.
 [#3299]: https://github.com/ELEOptics/rumi/issues/3299
 [#3300]: https://github.com/ELEOptics/rumi/issues/3300
 [#3324]: https://github.com/ELEOptics/rumi/issues/3324
+[#3336]: https://github.com/ELEOptics/rumi/issues/3336
