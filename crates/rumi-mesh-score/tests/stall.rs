@@ -5,7 +5,7 @@
 //! oracle: measurement CR #3299's table (2026-12-15): nist_ftc_09_asme1_rd at the committed baseline's size
 //! (0.05 of the diagonal) and CPU budget, through the scorer as `committed.rs` runs it: without the rule `improve`
 //! runs 11 rounds and the scorer kills it `over-budget`; with it the pass ends after round 0 and the run returns
-//! `refused:boundary` (#3293), well inside the budget (the CR states the times). The assertion is R11's order, so it
+//! `refused:boundary` (#3293), well inside the budget (the CR's table gives `improve`'s release times). The assertion is R11's order, so it
 //! holds whatever outcome ftc_09 reaches inside the budget.
 
 use std::path::PathBuf;
