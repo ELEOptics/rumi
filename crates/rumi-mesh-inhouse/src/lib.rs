@@ -1123,6 +1123,13 @@ fn volume_of(
             recovered.mesh.tets.len()
         ),
     );
+    let scratch_check = |name: &str, m: &VolumeMesh| {
+        if std::env::var_os("RUMI_STAGE_CHECK").is_some() {
+            let r = check_boundary_strict(surface, &recovered.mesh.nodes, m, strict);
+            eprintln!("STAGECHECK {name}: {}", match r { Ok(()) => "ok".to_string(), Err(e) => format!("{e}") });
+        }
+    };
+    scratch_check("recover", &recovered.mesh);
     let bound = Length::new(max_edge.value() * INTERIOR_SIZE_BAND);
     let t = std::time::Instant::now();
     let frozen = refine_frozen_sized(&recovered, DEFAULT_RADIUS_EDGE, bound, max_nodes)
@@ -1136,6 +1143,7 @@ fn volume_of(
             frozen.refined.mesh.tets.len()
         ),
     );
+    scratch_check("refine", &frozen.refined.mesh);
     let t = std::time::Instant::now();
     let improved = improve(&frozen.refined, max_nodes).map_err(tet_error)?;
     stage(
