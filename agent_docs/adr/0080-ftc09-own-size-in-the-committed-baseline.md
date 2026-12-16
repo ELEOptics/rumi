@@ -22,7 +22,8 @@ Measured in the debug scorer under 90 CPU s, rule B and CR #3300 in:
 | -- | -- |
 | 16.909 mm (the tier) | under-bar, 58,352 tets, 7.9 s |
 | 1.77 mm | pass, 273,667 tets, 21.3°, max aspect 11.4, 49.6 s (mini) |
-| 1.90 mm | pass, 246,640 tets, 21.4°, 48.4 s (mini) |
+| 1.90 mm | pass, 246,296 tets, 21.7°, max aspect 14.6: 40.0 s alone, 58.4 to 59.0 s with eight copies at once (12-core mini) |
+| **1.76784 mm** | pass, 273,910 tets, 21.3°, max aspect 18.7: 41.1 s alone, 59.9 to 60.4 s with eight copies at once (12-core mini); on a 12-core laptop at load average 95 to 96, 94.9 s CPU (pass) and once over budget (killed at 90 s) |
 
 ## Decision
 
@@ -41,7 +42,9 @@ Measured in the debug scorer under 90 CPU s, rule B and CR #3300 in:
 - **`tests/stall.rs`** (CR #3299) keeps the tier's size for ftc_09 explicitly. At 1.76784 mm `improve` converges and
   rule B never fires, so only the tier's size tests the rule.
 - **The scorer** records each model's size in the board, as before, and the board's options list `sizes`.
-- **Gate time:** ftc_09 now runs about 50 s in the debug scorer instead of about 8 s.
+- **Gate time:** ftc_09 now runs about 41 s alone in the debug scorer on a mini instead of about 8 s, and about
+  60 s with eight copies at once. On a laptop with efficiency cores at load average near 95 its CPU time reaches the
+  90 s budget, so there `committed.rs` can report it over budget.
 - **A sized model's result** says nothing about the tier's size. The option table's other choices stay in [#3293]:
   (a) a size rule for every part, (b) grading by local feature size.
 

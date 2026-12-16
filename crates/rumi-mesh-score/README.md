@@ -12,7 +12,9 @@ no more, a panic is an outcome, and the outcome does not depend on the machine's
   surface dump (`Dump(path)`, meshed alone by `rumi_mesh_inhouse::mesh_surface` at `Options::size`, which it needs).
 - `from_dump` / `to_dump`: a `SurfaceMesh` in `fixtures/repro/`'s dump format (`n`/`t`/`s` lines, coordinates as
   their bits; `fixtures/README.md`), byte for byte.
-- `Options { per_diagonal, cpu, jobs, reference, size }` (`size`: a fixed mesh size in place of `per_diagonal`); `wall()` is the wall cap, ten times the CPU budget and a minute.
+- `Options { per_diagonal, cpu, jobs, reference, size, sizes }` (`size`: one fixed mesh size in place of
+  `per_diagonal`; `sizes`: a STEP model's own size, by name, from a baseline; `step_size` resolves them: `size`, then
+  the model's own, then `per_diagonal` of its diagonal); `wall()` is the wall cap, ten times the CPU budget and a minute.
 - `Outcome`, best first (R11's order): `Pass` (every `rumi-validate` check and R6's 15 degree bar),
   `UnderBar`, `Checks(names)`, `Refused(kind)`, `OverBudget`, `Crashed(how)`. `kind()` writes it
   (`refused:mesh-surf face`: `rumi-mesh-surf`'s `what` holds a space), `parse` reads it back. `kind_of(&Error)` is a refusal's kind: the error's `what`,
@@ -36,7 +38,8 @@ rumi-mesh-score score --runs <dir> [--baseline <file>] [--per-diagonal <r>] [--c
 rumi-mesh-score dump <file.step> <size_mm> <prefix>
 ```
 
-`score` prints a line per model and the run's directory; exits 1 when a model regressed against `--baseline`.
+`score` prints a line per model and the run's directory; exits 1 when a model regressed against `--baseline`, whose
+size, own sizes and budget it uses unless given (`--per-diagonal` sets the baseline's own sizes aside too).
 `dump` writes each solid's surface at that size (`rumi_mesh_inhouse::solid_surfaces`) as `<prefix>-<k>.txt`.
 `one` is the child's command (`step`, `step-at`, `tube`, `dump-at`), ending `alone` or `reference <runs dir>`;
 `tools/shrink/` runs it alone.

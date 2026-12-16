@@ -2,13 +2,14 @@
 //! model its own size, with the rule it was set by, in place of `per_diagonal`; nist ftc_09 gets 1 × its thinnest wall.
 //!
 //! oracle: spec CR #3319 (the field's shape: `"sizes": {"<model>": {"mm": <size>, "rule": "<the rule>"}}`, every other
-//! key or a missing rule refused); measurement #3293's option table (ftc_09 passes at 1.77 mm in the debug scorer
-//! under the tier's 90 CPU s: 49.6 s, 273,667 tets, 21.3 deg).
+//! key or a missing rule refused); measurement CR #3319's timing (ftc_09 at 1.76784 mm in the debug scorer under the
+//! tier's 90 CPU s, on a 12-core mini: pass, 273,910 tets, 21.3 deg, 41.1 s alone and 59.9 to 60.4 s with eight copies
+//! at once).
 
 use std::path::PathBuf;
 
 use rumi_core::units::Length;
-use rumi_mesh_score::{Baseline, Model, Outcome, score};
+use rumi_mesh_score::{Baseline, Model, Options, Outcome, score};
 
 fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step")
@@ -54,6 +55,12 @@ fn a_size_without_its_rule_or_with_another_key_is_refused() {
         serde_json::json!({"bar": {"mm": 20.0, "rule": "r", "per_diagonal": 0.1}}),
         serde_json::json!({"bar": {"mm": 0.0, "rule": "r"}}),
         serde_json::json!({"other": {"mm": 20.0, "rule": "r"}}),
+        serde_json::json!({"bar": {"rule": "r"}}),
+        serde_json::json!({"bar": {"mm": "20", "rule": "r"}}),
+        serde_json::json!({"bar": {"mm": -20.0, "rule": "r"}}),
+        serde_json::json!({"bar": {"mm": 20.0, "rule": 7}}),
+        serde_json::json!({"bar": 20.0}),
+        serde_json::json!([20.0]),
     ] {
         match Baseline::from_json(&baseline(sizes.clone())) {
             Err(rumi_core::Error::Failed {
@@ -64,8 +71,53 @@ fn a_size_without_its_rule_or_with_another_key_is_refused() {
     }
 }
 
+/// Given a baseline that sizes `bar` at 20 mm, and options that also set one size for every model (a repro's
+/// `Options::size`) at 10 mm; when `bar`'s size is resolved; then the one size wins, and without it the model's own.
+#[test]
+fn a_fixed_size_wins_over_the_baselines_own() {
+    let base = Baseline::from_json(&baseline(
+        serde_json::json!({"bar": {"mm": 20.0, "rule": "a size for the test"}}),
+    ))
+    .expect("a baseline");
+    let own = base.options();
+    assert_eq!(own.step_size("bar"), Some(Length::new(20.0)));
+    assert_eq!(own.step_size("other"), None);
+    let fixed = Options {
+        size: Some(Length::new(10.0)),
+        ..base.options()
+    };
+    assert_eq!(fixed.step_size("bar"), Some(Length::new(10.0)));
+}
+
+/// Given a baseline file that sizes `bar` at 20 mm; when the binary scores `bar` against it with `--per-diagonal 0.1`
+/// (the flag given); then `bar` is meshed at 0.1 of its 101.0 mm diagonal, 10.100 mm, not at its baseline size.
+#[test]
+fn the_per_diagonal_flag_sets_aside_the_baselines_own_sizes() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("rumi-mesh-score-sized-flag");
+    std::fs::create_dir_all(&dir).expect("the dir");
+    let file = dir.join("baseline.json");
+    std::fs::write(
+        &file,
+        baseline(serde_json::json!({"bar": {"mm": 20.0, "rule": "a size for the test"}})),
+    )
+    .expect("the baseline file");
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_rumi-mesh-score"))
+        .args(["score", "--runs"])
+        .arg(dir.join("runs"))
+        .arg("--baseline")
+        .arg(&file)
+        .args(["--per-diagonal", "0.1"])
+        .arg(fixtures().join("bar.step"))
+        .output()
+        .expect("the binary runs");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    println!("{stdout}");
+    assert!(stdout.contains("bar: pass at 10.100 mm"), "{stdout}");
+}
+
 /// Given the committed baseline; when nist ftc_09 is scored under its options, as `committed.rs` scores the tier;
-/// then it passes R6's bar.
+/// then it passes R6's bar. `committed.rs` asserts the same through the baseline's entry; this test is CR #3319's
+/// red test, which `committed.rs` could not be before the entry changed, and it names the model when it fails.
 #[test]
 fn ftc_09_passes_under_the_committed_baseline() {
     let nist = fixtures().join("nist");

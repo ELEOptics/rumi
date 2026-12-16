@@ -84,8 +84,16 @@ pub struct Options {
     /// A STEP model's mesh size, in place of `per_diagonal` (a repro is meshed at its source's size).
     pub size: Option<Length>,
     /// A STEP model's own mesh size, by [`Model::name`], in place of `per_diagonal` when `size` is not set: a committed
-    /// baseline's `sizes` (CR #3319).
+    /// baseline's `sizes` (CR #3319). `score` and `score_here` both resolve it ([`Options::step_size`]).
     pub sizes: BTreeMap<String, Length>,
+}
+
+impl Options {
+    /// The fixed size a STEP model named `model` is meshed at, if any: `size`, else its own size in `sizes` (CR #3319).
+    /// `None` means `per_diagonal` of its diagonal.
+    pub fn step_size(&self, model: &str) -> Option<Length> {
+        self.size.or_else(|| self.sizes.get(model).copied())
+    }
 }
 
 impl Default for Options {
@@ -659,7 +667,7 @@ pub fn score_here(
                 Err(e) => return refused(name, zero, &e, start.elapsed()),
             };
             let size = match options
-                .size
+                .step_size(&name)
                 .map_or_else(|| size_of(&step, options.per_diagonal), Ok)
             {
                 Ok(s) => s,
@@ -719,7 +727,7 @@ pub fn score_here(
 /// The arguments of `rumi-mesh-score one` for a model: with a reference, `runs_root` last, where Gmsh's runs go.
 fn child_args(model: &Model, options: &Options, runs_root: &Path) -> Vec<String> {
     let mut args = vec!["one".to_string()];
-    match (model, options.size) {
+    match (model, options.step_size(&model.name())) {
         (Model::Step(path), None) => {
             args.extend(["step".into(), path.display().to_string()]);
             args.push(options.per_diagonal.value().to_string());
@@ -927,17 +935,7 @@ pub fn score(models: &[Model], options: &Options, exe: &Path, runs_root: &Path) 
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(model) = models.get(i) else { break };
-                    // A STEP model with its own size in `sizes` is meshed at it (CR #3319).
-                    let own = match (model, options.size) {
-                        (Model::Step(_), None) => options.sizes.get(&model.name()).copied(),
-                        _ => None,
-                    };
-                    let sized = own.map(|size| Options {
-                        size: Some(size),
-                        ..options.clone()
-                    });
-                    let entry =
-                        score_child(model, sized.as_ref().unwrap_or(options), exe, runs_root);
+                    let entry = score_child(model, options, exe, runs_root);
                     if let Ok(mut d) = done.lock() {
                         d[i] = Some(entry);
                     }

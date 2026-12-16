@@ -4,10 +4,11 @@
 //!
 //! oracle: measurement CR #3299's table (2026-12-15): nist_ftc_09_asme1_rd at the committed baseline's size
 //! (0.05 of the diagonal) and CPU budget, through the scorer as `committed.rs` runs it: without the rule `improve`
-//! runs 11 rounds and the scorer kills it `over-budget`; with it the pass ends after round 0 and the run returns
-//! `refused:boundary` (#3293), well inside the budget (the CR's table gives `improve`'s release times). The assertion is R11's order, so it
-//! holds whatever outcome ftc_09 reaches inside the budget. It keeps that size even though the baseline now gives ftc_09
-//! its own (CR #3319): at 1.76784 mm `improve` converges and the rule never fires, so only the tier's size tests it.
+//! runs 11 rounds and the scorer kills it `over-budget`; with it the pass ends after round 0, well inside the budget,
+//! and the run returns `refused:boundary` (#3293), or `under-bar` with CR #3300's boundary check (the CR's table gives `improve`'s release times). The assertion is R11's order, so it
+//! holds whatever outcome ftc_09 reaches inside the budget. It keeps that size explicitly although the baseline now gives
+//! ftc_09 its own (CR #3319), because that is what keeps it a test of rule B: measured with a fire marker, the rule
+//! fires after round 0 at 16.909 mm and never at 1.76784 mm, where `improve` converges.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
