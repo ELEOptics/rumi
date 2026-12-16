@@ -465,3 +465,22 @@ fn bolted_joint_meshes_with_its_cut() {
         );
     }
 }
+
+/// Given a request whose `pretension` has a `force_n` of 0, then -1000, on a thermal run that does not exist; when
+/// `structural_static` runs; then it fails `invalid_request` with the detail `pretension[0]: force_n must be
+/// positive and finite`, before the run is looked up.
+/// oracle: spec the plan's #3308 invocation (`"force_n": 0` prints that error)
+#[test]
+fn force_must_be_positive() {
+    let root = runs("force_must_be_positive");
+    for force in [0.0, -FORCE_N] {
+        let request = bar_request(
+            "no-such-run",
+            json!([{"between": ["metal", "glass"], "force_n": force}]),
+        );
+        assert_eq!(
+            refused(&request, &root),
+            "pretension[0]: force_n must be positive and finite"
+        );
+    }
+}

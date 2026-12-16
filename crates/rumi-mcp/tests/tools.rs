@@ -1069,3 +1069,22 @@ fn stale_inhouse_mesh_is_stale_run() {
     let err = call("structural_static", &request, &runs).expect_err("stale mesh run");
     assert_eq!(err.kind, "stale_run", "{}", err.detail);
 }
+
+/// Given the tool list; when `structural_static`'s schema is read; then it lists `pretension`, an array whose
+/// items name `between` and `force_n`.
+/// oracle: spec the plan's #3308 request field (`"pretension": [{"between": [a, b], "force_n": F}]`)
+#[test]
+fn structural_static_schema_lists_pretension() {
+    let tool = tools()
+        .into_iter()
+        .find(|t| t.name == "structural_static")
+        .expect("structural_static");
+    let text = tool.input_schema.to_string();
+    assert!(
+        tool.input_schema["properties"]["pretension"].is_object(),
+        "{text}"
+    );
+    for part in ["between", "force_n"] {
+        assert!(text.contains(part), "{part} missing from: {text}");
+    }
+}

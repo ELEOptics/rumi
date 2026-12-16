@@ -42,7 +42,7 @@ reads the request from stdin.
 | `inspect` | `mesh_run_id`, `worst` (default 10) | the run id, then the report |
 | `thermal_steady` | `mesh` (the object above), `fixed`, `fixed_faces`, `convection`, `flux`, `power`, `conductivity_w_per_m_k`, `conductivity_tensors`, `heat_generation_w_per_m3`, `heat_source`, `export`, `joints` | the run id |
 | `thermal_transient` | `mesh` (the object above), `fixed`, `convection`, `conductivity_w_per_m_k`, `heat_generation_w_per_m3` (as `thermal_steady`; no other steady field), `t0_k` (the uniform start), `dt_s` (the step), `output_times_s` (ascending, each a multiple of `dt_s`, no two on one step, the last at most 1e8 steps of `dt_s`), `density_kg_per_m3`, `specific_heat_j_per_kg_k` (one entry per region) | the run id |
-| `structural_static` | `thermal_run_id`, `t_ref_k`, `materials`, `general_materials`, `rollers`, `mounts`, `body_force_n_per_m3`, `pressure`, `gravity`, `nodal_stress`, `export`, `bonds`, `time_s` | the run id. `thermal_run_id` may be a `thermal_steady` or a `thermal_transient` run; a transient run needs `time_s`, one of its stored output times (a steady run takes none). A run made at one time is stale when any file of the transient run changes |
+| `structural_static` | `thermal_run_id`, `t_ref_k`, `materials`, `general_materials`, `rollers`, `mounts`, `body_force_n_per_m3`, `pressure`, `gravity`, `nodal_stress`, `export`, `bonds`, `pretension`, `time_s` | the run id. `thermal_run_id` may be a `thermal_steady` or a `thermal_transient` run; a transient run needs `time_s`, one of its stored output times (a steady run takes none). A run made at one time is stale when any file of the transient run changes |
 | `modal` | `mesh_run_id`, `materials` (`{"e_pa", "nu"}` per region), `density_kg_per_m3`, `rollers`, `mounts`, `modes`, optional `base_shake` | the run id |
 
 A `thermal_transient` run is not one field but one per output time: `<run>/t/<key>/` holds `nodal.json`,
@@ -129,6 +129,23 @@ interface (ADR-0067). A request without them names the run it always did.
   `invalid_request` naming `joints[i]` or `bonds[i]`, before anything is looked up; a region the mesh lacks, or
   two that do not touch, is `invalid_request` after meshing.
 
+## Pretension
+
+`pretension` (`structural_static`, ADR-0079): `[{"between": [a, b], "force_n": F}]` holds a bolt's tension `F`
+(N, positive and finite) through the cut between regions `a` and `b`, which must share a face (a bolt's head and
+nut, or a shank cut in two regions). The run splits the cut as a bond's interface is split, ties the copies to
+their originals and puts the tension through it; the bolt is self-equilibrated, so the supports carry nothing of it.
+
+- `pretension.json` in the run directory lists each cut: `between`, `force_n`, `normal` (from a to b),
+  `area_mm2` and `g_mm`, the opening that makes the tension: negative, `-F L / (E A)` for a bar of length `L`,
+  modulus `E` and section `A` (a bar of 10 x 10 x 50 mm in steel at 1000 N gives -2.5e-3 mm). `interfaces.json`
+  lists the split with its `pretension` index and no `bond`.
+- The copies are on `b`'s side of the cut. A mount or roller that holds a node on `b`'s side of the cut fixes a
+  copy and is refused (`invalid_request`, naming `pretension[i]`): hold side `a`, or swap `between`.
+- A pair a bond also names, a pair of regions that share no face, the same region twice and a region the mesh
+  lacks are `invalid_request` naming `pretension[i]`; a `force_n` that is not positive and finite is refused
+  before anything is looked up (`pretension[0]: force_n must be positive and finite`).
+
 ## Modes and base shake
 
 `modal` (ADR-0066) takes a mesh run, not a thermal run: it needs no temperature. It writes `modes.json` (each
@@ -160,7 +177,7 @@ Over MCP only, each server (`rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-struc
 
 | Kind | Meaning | Fix |
 | -- | -- | -- |
-| `invalid_request` | the JSON does not parse, a field is unknown, missing or the wrong type, `size_mm <= 0`, a convection `h_w_per_m2_k < 0` or NaN, a `thermal_transient` step, start, density, specific heat or output time that is not positive and finite, or an `output_times_s` that is empty, unordered, off the `dt_s` grid, with two times on one step or with a time over 1e8 steps, `boolean_tolerance_mm` not finite or `<= 0`, a `structural_static` `time_s` that is missing for a transient thermal run (`time: thermal run <id> is transient: time_s is required; stored: 5, 20`), not one of its stored times (`time: time_s 7 is not stored; stored: 5, 20`) or given for a steady one (`time: time_s given to a steady thermal run`), or the tool is unknown (CLI, or a direct MCP call); under `mesher: inhouse` also any `boolean_tolerance_mm`, a `faces.json` or `heal.json` beside the STEP, a `gmsh:<id>` convection face, or a STEP that does not read; with `parts`, a parameter no part can have (a frame whose axes are not unit and orthogonal included), or a tag repeated within a part or given by two parts; a `faces` entry with a bad tag or value, or `faces` with `mesher: gmsh` or `parts` | read the schema in `rumi tools`; for `inhouse`, drop the field, mesh a copy of the STEP without the files, name faces `brep:<i>`, fix the STEP; for `parts`, fix the part the message names |
+| `invalid_request` | the JSON does not parse, a field is unknown, missing or the wrong type, `size_mm <= 0`, a convection `h_w_per_m2_k < 0` or NaN, a `thermal_transient` step, start, density, specific heat or output time that is not positive and finite, or an `output_times_s` that is empty, unordered, off the `dt_s` grid, with two times on one step or with a time over 1e8 steps, `boolean_tolerance_mm` not finite or `<= 0`, a `structural_static` `time_s` that is missing for a transient thermal run (`time: thermal run <id> is transient: time_s is required; stored: 5, 20`), not one of its stored times (`time: time_s 7 is not stored; stored: 5, 20`) or given for a steady one (`time: time_s given to a steady thermal run`), or the tool is unknown (CLI, or a direct MCP call); under `mesher: inhouse` also any `boolean_tolerance_mm`, a `faces.json` or `heal.json` beside the STEP, a `gmsh:<id>` convection face, or a STEP that does not read; with `parts`, a parameter no part can have (a frame whose axes are not unit and orthogonal included), or a tag repeated within a part or given by two parts; a `faces` entry with a bad tag or value, or `faces` with `mesher: gmsh` or `parts`, or a `structural_static` `pretension` with a force that is not positive and finite, a pair no face joins or a bond also names, or a support on `b`'s side of the cut | read the schema in `rumi tools`; for `inhouse`, drop the field, mesh a copy of the STEP without the files, name faces `brep:<i>`, fix the STEP; for `parts`, fix the part the message names |
 | `step_not_found` | `step_path` does not exist | fix the path; it is relative to the working directory |
 | `run_not_found` | `mesh_run_id` or `thermal_run_id` has no run under `--runs`, or the run is of another tool (a thermal run as `mesh_run_id`), or the thermal run's mesh run is missing or is of another tool | use the same `--runs` as the call that made it; for a run of another tool, pass the id the `mesh` call (`mesh_run_id`) or the `thermal_steady` or `thermal_transient` call (`thermal_run_id`) returned; for a missing mesh run, run `mesh` and the thermal call again |
 | `gmsh_unavailable` | `python3` or `gmsh` is missing, or the wrong version | put the Gmsh venv on `PATH` |
