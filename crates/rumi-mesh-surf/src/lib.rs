@@ -734,3 +734,65 @@ mod tests {
         assert_eq!(redo, BTreeSet::from([face]));
     }
 }
+
+/// The two-use pieces of a full-turn face (its cut, or a seam edge), spec E4-05 step 6 as amended by CR #3296.
+#[cfg(test)]
+mod two_use_tests {
+    use super::*;
+    use rumi_core::Length;
+
+    /// A `rumi_parts::Ring` (inner and outer radius, length, mm) meshed by `mesh_capped` at `mesh_parts`' params (the
+    /// size 46.5 mm, 20 degrees) under a round cap, and the number of its nodes within `COINCIDENT` of the cylinders'
+    /// cut (y = 0, x > 0) and off it.
+    fn ring(inner: f64, outer: f64, length: f64, cap: usize) -> Result<(usize, usize), Error> {
+        let part = rumi_parts::PartSpec::Spacer(rumi_parts::Ring {
+            name: "ring".into(),
+            frame: rumi_parts::axis_frame(),
+            inner_radius: Length::new(inner),
+            outer_radius: Length::new(outer),
+            length: Length::new(length),
+        })
+        .build(rumi_brep::NoChecker)
+        .expect("the ring builds");
+        let params = Params {
+            sizing: Some(Sizing {
+                max_edge: Length::new(46.5),
+                min_angle: rumi_core::units::Angle::new(20f64.to_radians()),
+            }),
+            ..Params::default()
+        };
+        let (m, report) = mesh_capped(&part.brep, part.solid(), &params, cap)?;
+        let coincident = rumi_core::tolerance::COINCIDENT.length().value();
+        let near = m
+            .nodes
+            .iter()
+            .filter(|n| n.x.value() > 0.0 && n.y.value() != 0.0 && n.y.value().abs() < coincident)
+            .count();
+        Ok((report.rounds, near))
+    }
+
+    /// Given the ring 17.5 x 40 x 100 at 46.5 mm, whose bore asked for its cut to be split round after round (#3296);
+    /// when it is meshed under a cap of 12 split rounds; then it finishes, with no node within `COINCIDENT` of the cut
+    /// off it.
+    /// oracle: property spec E4-05 step 6's termination as amended by CR #3296 (a two-use piece is not asked for a
+    /// point across it, and a point within `COINCIDENT` of one is on it); the ring reproduction of #3296
+    #[test]
+    fn a_ring_bore_settles_within_twelve_split_rounds() {
+        let (rounds, near) =
+            ring(17.5, 40.0, 100.0, 12).expect("the ring meshes within 12 split rounds");
+        assert!(rounds <= 12, "{rounds} rounds");
+        assert_eq!(near, 0, "nodes within COINCIDENT of the cut and off it");
+    }
+
+    /// Given the ring 15 x 40 x 100 at 46.5 mm, where refusing a two-use piece's asks without the on-piece rule left
+    /// three nodes a hair off the cut, which the tet mesher then read as coincident points; when it is meshed; then no
+    /// node is within `COINCIDENT` of the cut and off it.
+    /// oracle: property spec E4-05 step 6 as amended by CR #3296 (a point within `COINCIDENT` of a two-use piece is on
+    /// it, so asks for it, never goes in beside it); the case measured for the CR, (15, 1.22e-11, 34.115) against the cut
+    /// node (15, 0, 34.115)
+    #[test]
+    fn no_node_lands_a_hair_off_a_ring_cut() {
+        let (_, near) = ring(15.0, 40.0, 100.0, SPLIT_ROUND_CAP).expect("the ring meshes");
+        assert_eq!(near, 0, "nodes within COINCIDENT of the cut and off it");
+    }
+}
