@@ -13,7 +13,8 @@ for one fixture that `crates/rumi-mesh-score/tests/committed.rs` reads: `fixture
 The committed tier meshes each part at 0.05 of its bounding box's diagonal, under 90 CPU s in the debug scorer.
 - **nist ftc_09** is a 190 × 279 × 3.04 mm plate. Its pocket floors (brep:144, brep:145) are planar at y = 1.76784 mm,
   over its bottom face (brep:0) at y = 0. At the tier's 16.909 mm the surface is too coarse for those walls, so it
-  meshes under R6's bar (0.9°), with rule B (CR [#3299]) and CR [#3300] in.
+  meshes under R6's bar: its worst dihedral is 0.0° (one nearly flat tet, read as 0.9° by `rumi-validate` before
+  [#3318]), with rule B (CR [#3299]) and CR [#3300] in.
 - The user approved changing the rule so that ftc_09 meshes ("I approve rumi's two CRs", 2026-12-15). From the option
   table in [#3293] they chose (c): a per-part size in the baseline.
 
@@ -55,4 +56,5 @@ Measured in the debug scorer under 90 CPU s, rule B and CR #3300 in:
 [#3293]: https://github.com/ELEOptics/rumi/issues/3293
 [#3299]: https://github.com/ELEOptics/rumi/issues/3299
 [#3300]: https://github.com/ELEOptics/rumi/issues/3300
+[#3318]: https://github.com/ELEOptics/rumi/issues/3318
 [#3319]: https://github.com/ELEOptics/rumi/issues/3319
