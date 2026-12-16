@@ -7,6 +7,7 @@
 - Amended: plan [#2351] ([#2353]): `Params.sizing` (every edge cut into equal pieces of at most a maximum length, spade's maximum area, a step-6 3D-angle rule with a boundary-piece split, a chord-gated intrinsic flip pass, a projected chart for a face with a pole), step 4's scaling held beside the CDT on every path; the user approves it on [#2353] (ADR-0012)
 - Amended: plan [#2351] (CR [#2449]): a sized bad triangle (chord or normal) gets its circumcentre; the user accepts it on [#2449], 2026-11-25
 - Amended: CR [#3150] (engines lane-5, [#3151]): a face that asks collects its asks across its passes, and `SPLIT_ROUND_CAP` at 120; the user approves it on 2026-12-11 ("Both (Recommended)", then "Both halves + ADR (Recommended)", ADR-0076)
+- Amended: CR [#3296]: step 6's boundary-piece split on a two-use piece (a piece of the face's cut or of a seam edge): a point within `COINCIDENT` of one is on it, and one is not asked for a point across it; the user approves it on 2026-12-16 ("Accept, with the dependency")
 - Amended: CR [#3147] (engines lane-5, [#3151]): step 4's chart limit at 75 degrees, the "past a hemisphere" refusal and the lift's pole restart; the user approves it on 2026-12-11 ("Approve (Recommended)", in the director's session)
 - Source: Chew, "Constrained Delaunay triangulations", Algorithmica 4 (1989); Ruppert, "A Delaunay refinement
   algorithm for quality 2-dimensional mesh generation", J. Algorithms 18 (1995); Shewchuk, "Delaunay refinement
@@ -268,13 +269,17 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      circumcentre `c` (inverted
      as above) asks for a piece to be split instead of inserting `c` when `c` is outside the face (the `(u, v)` or chart
      point of `c` is in no kept triangle, each taken as closed, so a point on a side two kept triangles share is in the
-     face, and a point on a boundary piece or on a vertex counts as outside: ADR-0075) or inside the diametral sphere of one of
+     face, and a point on a boundary piece or on a vertex counts as outside: ADR-0075; a point within `COINCIDENT`, in the
+     face's step-4 plane, of a side of its kept triangle that is a two-use piece (a piece of the face's cut or of a seam
+     edge, which the face uses at both ends of its period, step 3) is on that piece, CR [#3296]) or inside the diametral sphere of one of
      the triangle's own boundary pieces (the sphere whose diameter is the piece's chord; the triangle's three sides are
      the only pieces tested). The piece is:
      1. when `c` is in one or more of those spheres: the piece in whose sphere `c` is deepest (least squared distance from
         the sphere's centre over its squared radius), whether `c` lands in the face or outside it;
      2. when `c` is outside the face and in no sphere: the piece of the triangle nearest `c` (3D distance to the segment),
-        as #2377 measured it;
+        as #2377 measured it, unless that piece is a two-use piece and `c` is not on it: then none, and the triangle is
+        one whose piece is refused (a point across the cut is on the face one period over, and no split of the cut brings
+        it into the strip; CR [#3296]);
      3. when `c` is inside the face and in no sphere: none; `c` is inserted as above.
      A piece with equal end nodes (a pole's singular segment) is never asked for. The piece is split at its arc-length
      midpoint on the edge's curve (read off a polyline of 200 chords between its two parameters); the new parameter, point
@@ -503,4 +508,5 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 [#2667]: https://github.com/ELEOptics/rumi/issues/2667
 [#2796]: https://github.com/ELEOptics/rumi/issues/2796 [#2796]: https://github.com/ELEOptics/rumi/issues/2796
 [#3147]: https://github.com/ELEOptics/rumi/issues/3147
+[#3296]: https://github.com/ELEOptics/rumi/issues/3296
 [#3151]: https://github.com/ELEOptics/rumi/pull/3151
