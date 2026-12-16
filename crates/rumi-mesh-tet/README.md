@@ -65,7 +65,9 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
   `a_flat_tet_has_dihedrals_near_0_and_180` and `improve_removes_a_flat_tet`.
   The smooth search reads a node's star worst tet first and stops a tet at its first dihedral under the search's floor;
   neither changes a decision or a kept value, so the result is the full read's bit for bit
-  (`improve_with_the_floor_does_what_it_does_without`, `the_in_tet_stop_is_the_minimum_above_the_floor`).
+  (`improve_with_the_floor_does_what_it_does_without`, `the_in_tet_stop_is_the_minimum_above_the_floor`,
+  `a_star_with_a_nan_reading_tet_decides_as_the_full_read_in_any_order`). A NaN dihedral (a face normal overflowed)
+  is dropped by `f64::min` and stops no read, so a tet's quality is never NaN.
 
 Measured line for O3 (plan #1772; MacMini2, 2026-11-18, release build; `agent_docs/knowledge/14-refinement-planar-walls-study.md`, #2219 and #2220): `refine` ends on none of the three solids under its cap.
 Cooke Lens 1 (1 mm, cap 5328): `NodeCap`, 5329 nodes against 5328, 13 to 18 s (15 s in #2220's base run).

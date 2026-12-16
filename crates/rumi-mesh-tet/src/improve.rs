@@ -1116,6 +1116,111 @@ mod tests {
         }
     }
 
+    /// Every order of `0..n`.
+    fn orders(n: usize) -> Vec<Vec<usize>> {
+        if n == 0 {
+            return vec![vec![]];
+        }
+        let mut out = Vec::new();
+        for rest in orders(n - 1) {
+            for at in 0..=rest.len() {
+                let mut o = rest.clone();
+                o.insert(at, n - 1);
+                out.push(o);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_star_with_a_nan_reading_tet_decides_as_the_full_read_in_any_order() {
+        // oracle: metamorphic the star read in full in stored order (the code before the speed-up, `FULL`) against the
+        // read with both early stops, in every order of the star: above the floor the same value bit for bit, at or
+        // under it a value at or under it too. Node 0's star is five tets around the axis from node 0 to node 1 over
+        // an uneven ring (nodes 2 to 6), so its tets read different values; ring nodes 2 and 3 are pushed to 1e200 in
+        // the float positions only (the exact ones keep every tet positive), so two face normals of tet 0 overflow to
+        // NaN and some of its dihedrals read NaN: `f64::min` drops a NaN and `NaN <= floor` is false, so a NaN is never
+        // returned and never stops a read
+        let ring = [
+            (0.0f64, 1.0, 0.0),
+            (70.0, 1.4, 0.1),
+            (150.0, 0.8, -0.2),
+            (220.0, 1.2, 0.05),
+            (290.0, 0.9, 0.0),
+        ];
+        let mut nodes = vec![p(0., 0., -1.), p(0., 0., 1.)];
+        for (deg, r, z) in ring {
+            let a = deg.to_radians();
+            nodes.push(p(r * a.cos(), r * a.sin(), z));
+        }
+        let tets: Vec<[usize; 4]> = (0..5).map(|i| [0, 1, 2 + i, 2 + (i + 1) % 5]).collect();
+        let mut m = Mesh::new(&VolumeMesh {
+            regions: vec!["solid".to_string(); 5],
+            nodes,
+            tets,
+            ..Default::default()
+        });
+        assert!(
+            m.t.iter().all(|t| {
+                orient3d(m.pt[t[0]], m.pt[t[1]], m.pt[t[2]], m.pt[t[3]]) == Orientation::Positive
+            }),
+            "the fixture: every tet positive"
+        );
+        m.p[2] = [1e200, 0., 0.];
+        m.p[3] = [0., 1e200, 0.];
+        let tet0 = m.t[0].map(|u| m.p[u]);
+        assert!(
+            dihedrals(tet0).iter().any(|d| d.is_nan()),
+            "the fixture: tet 0 reads NaN"
+        );
+        assert!(!min_dihedral(tet0).is_nan(), "a tet's q is never NaN");
+        let star = m.star[0].clone();
+        assert_eq!(star.len(), 5, "the fixture");
+        let mut checked = 0;
+        for pos in [m.p[0], [0.1, 0.05, -0.9], [-0.2, 0.1, -0.5]] {
+            let qs: Vec<f64> = star
+                .iter()
+                .map(|&id| min_dihedral(m.t[id].map(|u| if u == 0 { pos } else { m.p[u] })))
+                .collect();
+            let mut distinct = qs.clone();
+            distinct.sort_by(f64::total_cmp);
+            distinct.dedup();
+            assert!(
+                distinct.len() >= 3,
+                "the fixture: the star's tets read alike {qs:?}"
+            );
+            FULL.with(|f| f.set(true));
+            let full = m.star_q_in(0, &star, pos, f64::NEG_INFINITY);
+            FULL.with(|f| f.set(false));
+            assert!(!full.is_nan());
+            let mut floors = vec![f64::NEG_INFINITY, 0.0, PI];
+            for q in &qs {
+                floors.extend([q * 0.5, *q, q.next_down(), q.next_up(), q * 1.5]);
+            }
+            for floor in floors {
+                for order in orders(5) {
+                    let ids: Vec<usize> = order.iter().map(|&k| star[k]).collect();
+                    let got = m.star_q_in(0, &ids, pos, floor);
+                    assert!(!got.is_nan());
+                    if full > floor {
+                        assert_eq!(
+                            got.to_bits(),
+                            full.to_bits(),
+                            "kept at {pos:?}, floor {floor}, {order:?}"
+                        );
+                    } else {
+                        assert!(
+                            got <= floor,
+                            "{got} kept at {pos:?}, floor {floor}, {order:?}"
+                        );
+                    }
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 0);
+    }
+
     #[test]
     fn the_search_directions_are_the_unit_coordinate_and_diagonal_ones() {
         // oracle: closed form the 26 directions are (x, y, z) / |(x, y, z)| for x, y, z in -1..=1, not all 0, in that
