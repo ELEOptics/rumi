@@ -63,7 +63,7 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
   insertion restores its ring's tets under their own ids (#2342). The probe of the spike (`fb_probe.rs`) is not ported. Tested by
   `tests/frozen.rs::improve_lifts_the_hex_prism`, `improve_ignores_the_exception` and `improve.rs::tests::an_undone_split_keeps_its_ring`,
   `a_flat_tet_has_dihedrals_near_0_and_180` and `improve_removes_a_flat_tet`.
-  The smooth search reads a node's star worst tet first and stops a tet at its first dihedral under the search's floor;
+  The smooth search reads a node's star worst tet first and stops a tet at its first dihedral at or under the search's floor;
   neither changes a decision or a kept value, so the result is the full read's bit for bit
   (`improve_with_the_floor_does_what_it_does_without`, `the_in_tet_stop_is_the_minimum_above_the_floor`,
   `a_star_with_a_nan_reading_tet_decides_as_the_full_read_in_any_order`). A NaN dihedral (a face normal overflowed)

@@ -34,9 +34,10 @@ type V3 = [f64; 3];
 
 #[cfg(test)]
 thread_local! {
-    /// Test only: `min_dihedral`'s calls.
+    /// Test only: the tets whose dihedrals were read (`min_dihedral` and `min_dihedral_over` calls).
     static DIHEDRALS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// Test only: `star_q_at` reads every star in full, as before the early stop.
+    /// Test only: `smooth` keeps the stored star order and `star_q_in` reads every tet and every star in full, as
+    /// before the early stop and the speed-ups.
     static FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -1192,7 +1193,7 @@ mod tests {
             FULL.with(|f| f.set(true));
             let full = m.star_q_in(0, &star, pos, f64::NEG_INFINITY);
             FULL.with(|f| f.set(false));
-            assert!(!full.is_nan());
+            assert!(full > 0.0, "the fixture: the star is positive at {pos:?}");
             let mut floors = vec![f64::NEG_INFINITY, 0.0, PI];
             for q in &qs {
                 floors.extend([q * 0.5, *q, q.next_down(), q.next_up(), q * 1.5]);
@@ -1241,6 +1242,22 @@ mod tests {
             }
         }
         assert_eq!(i, 26);
+        // Independent facts: 6 axis directions with one component of magnitude 1, 12 edge diagonals with two of
+        // magnitude 1/sqrt(2), 8 corner diagonals with three of magnitude 1/sqrt(3); the first is (-1, -1, -1) / sqrt(3).
+        let nonzero = |d: &V3| d.iter().filter(|c| **c != 0.0).count();
+        let count = |k: usize| dirs.iter().filter(|d| nonzero(d) == k).count();
+        assert_eq!([count(1), count(2), count(3)], [6, 12, 8]);
+        for d in dirs {
+            let want = 1.0 / (nonzero(d) as f64).sqrt();
+            for c in d.iter().filter(|c| **c != 0.0) {
+                assert_eq!(c.abs(), want, "{d:?}");
+            }
+        }
+        assert!(
+            dirs[0].iter().all(|c| *c < 0.0) && nonzero(&dirs[0]) == 3,
+            "{:?}",
+            dirs[0]
+        );
     }
 
     /// The improved mesh's node bits, tets and operation counts.
