@@ -2,7 +2,8 @@
 //! `SCRATCH_RING` = "inner,outer,length,size" in mm. Run under `ulimit -t` with `RUMI_FACE_LOG` set.
 //! The seam-runaway prototypes in mesh-surf's `refine` are switched on by `RUMI_SEAM_WRAP` (A), `RUMI_SEAM_ENC` (A2),
 //! `RUMI_SEAM_B` (B), `RUMI_SEAM_FLOOR` (F), `RUMI_SEAM_GUARD` (C) and `RUMI_SEAM_SNAP` (G,
-//! a placed point within `COINCIDENT` of the cut is on it; with B, the candidate).
+//! a placed point within `COINCIDENT` of the cut is on it; with B, the candidate), and `RUMI_SEAM_V2` (B and G on
+//! every two-use piece: the cut or a seam edge).
 // oracle: measurement a printout of the run, asserting nothing
 use rumi_core::Length;
 use rumi_validate::BrepChecks;

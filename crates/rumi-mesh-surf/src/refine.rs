@@ -564,6 +564,74 @@ fn scratch_on_cut(shifts: &[[f64; 2]], at: [f64; 2]) -> bool {
     })
 }
 
+/// SCRATCH (#3296, V2): `RUMI_SEAM_V2` set runs B and G on every two-use piece (a face's cut or a seam edge: a piece
+/// two constraint edges of the face's CDT carry, one at each end of the period), G measured to the landing triangle's
+/// two-use sides.
+pub(crate) fn scratch_v2() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("RUMI_SEAM_V2").is_some())
+}
+
+/// SCRATCH (#3296, V2): the pieces two or more constraint edges of `cdt` carry.
+fn scratch_two_use(cdt: &Cdt, node_of: &[usize]) -> HashSet<[usize; 2]> {
+    let mut seen: HashMap<[usize; 2], usize> = HashMap::new();
+    for e in cdt.undirected_edges() {
+        if !cdt.is_constraint_edge(e.fix()) {
+            continue;
+        }
+        let [a, b] = e.vertices().map(|v| v.fix().index());
+        let (Some(&na), Some(&nb)) = (node_of.get(a), node_of.get(b)) else {
+            continue;
+        };
+        if na != nb {
+            *seen.entry(crate::edges::piece_key(na, nb)).or_default() += 1;
+        }
+    }
+    seen.into_iter()
+        .filter(|&(_, n)| n >= 2)
+        .map(|(k, _)| k)
+        .collect()
+}
+
+/// SCRATCH (#3296, V2): the distance in the CDT plane from `at` to the nearest two-use side of the kept triangle `t`,
+/// or `None` when it has none.
+fn scratch_two_use_distance(
+    cdt: &Cdt,
+    t: [usize; 3],
+    node_of: &[usize],
+    two: &HashSet<[usize; 2]>,
+    at: [f64; 2],
+) -> Option<f64> {
+    let v = |i: usize| FixedVertexHandle::from_index(i);
+    let mut best: Option<f64> = None;
+    for j in 0..3 {
+        let (a, b) = (t[j], t[(j + 1) % 3]);
+        let Some(e) = cdt.get_edge_from_neighbors(v(a), v(b)) else {
+            continue;
+        };
+        if !cdt.is_constraint_edge(e.fix().as_undirected()) {
+            continue;
+        }
+        let (Some(&na), Some(&nb)) = (node_of.get(a), node_of.get(b)) else {
+            continue;
+        };
+        if !two.contains(&crate::edges::piece_key(na, nb)) {
+            continue;
+        }
+        let (p, q) = (cdt.vertex(v(a)).position(), cdt.vertex(v(b)).position());
+        let (dx, dy) = (q.x - p.x, q.y - p.y);
+        let len2 = dx * dx + dy * dy;
+        let s = if len2 > 0.0 {
+            (((at[0] - p.x) * dx + (at[1] - p.y) * dy) / len2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let d = (at[0] - p.x - s * dx).hypot(at[1] - p.y - s * dy);
+        best = Some(best.map_or(d, |x: f64| x.min(d)));
+    }
+    best
+}
+
 /// SCRATCH (#3296, C): `RUMI_SEAM_GUARD` set refuses a face whose boundary holds more nodes than its budget.
 pub(crate) fn scratch_guard() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -784,6 +852,30 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             *asked = true;
             true
         };
+        // SCRATCH (#3296, V2): the face's two-use pieces this pass.
+        let scratch_two = if scratch_v2() || scratch_face_log() {
+            scratch_two_use(cdt, node_of)
+        } else {
+            HashSet::new()
+        };
+        if scratch_face_log() && scratch_pass == 1 && !scratch_two.is_empty() {
+            let kind = format!("{:?}", brep.surface(brep.face(face).surface).analytic());
+            let kind: String = kind
+                .chars()
+                .filter(|c| c.is_alphabetic())
+                .take(16)
+                .collect();
+            eprintln!(
+                "SEAMKIND face {} {}: {} two-use pieces, {kind}",
+                face.index(),
+                if cache.held_cut(face).is_some() {
+                    "cut"
+                } else {
+                    "seam-edge"
+                },
+                scratch_two.len()
+            );
+        }
         let mut chord_circum: Vec<Option<([f64; 2], Test)>> = vec![None; bad.len()];
         // The chord-bad triangles that asked: they take no point this pass (CR #3150).
         let mut asking = vec![false; bad.len()];
@@ -821,7 +913,13 @@ pub(crate) fn refine<P: Plane + ?Sized>(
                     }
                 }
             }
-            if scratch_snap() && !outside && scratch_on_cut(&plane.period_shifts(), at) {
+            let scratch_on_seam = (scratch_snap() && scratch_on_cut(&plane.period_shifts(), at))
+                || (scratch_v2()
+                    && found_in_kept(cdt, position, &live).is_some_and(|t| {
+                        scratch_two_use_distance(cdt, t, node_of, &scratch_two, at)
+                            .is_some_and(|d| d < rumi_core::tolerance::COINCIDENT.length().value())
+                    }));
+            if (scratch_snap() || scratch_v2()) && !outside && scratch_on_seam {
                 outside = true;
             }
             let mut sides = piece_sides(cdt, a.t, &a.corners, node_of);
@@ -836,11 +934,17 @@ pub(crate) fn refine<P: Plane + ?Sized>(
                 ));
             }
             let mut chosen = choose_piece(&sides, a.centre, outside);
-            if scratch_b()
+            if (scratch_b() || scratch_v2())
                 && outside
-                && !(scratch_snap() && scratch_on_cut(&plane.period_shifts(), at))
+                && !scratch_on_seam
                 && choose_piece(&sides, a.centre, false).is_none()
-                && chosen.is_some_and(|p| scratch_is_cut_piece(cache, face, p))
+                && chosen.is_some_and(|p| {
+                    if scratch_v2() {
+                        scratch_two.contains(&p)
+                    } else {
+                        scratch_is_cut_piece(cache, face, p)
+                    }
+                })
             {
                 chosen = None;
             }
@@ -898,7 +1002,13 @@ pub(crate) fn refine<P: Plane + ?Sized>(
                     }
                 }
             }
-            if scratch_snap() && !outside && scratch_on_cut(&plane.period_shifts(), at) {
+            let scratch_on_seam = (scratch_snap() && scratch_on_cut(&plane.period_shifts(), at))
+                || (scratch_v2()
+                    && found_in_kept(cdt, position, &live).is_some_and(|t| {
+                        scratch_two_use_distance(cdt, t, node_of, &scratch_two, at)
+                            .is_some_and(|d| d < rumi_core::tolerance::COINCIDENT.length().value())
+                    }));
+            if (scratch_snap() || scratch_v2()) && !outside && scratch_on_seam {
                 outside = true;
             }
             let mut sides = piece_sides(cdt, a.t, &a.corners, node_of);
@@ -913,11 +1023,17 @@ pub(crate) fn refine<P: Plane + ?Sized>(
                 ));
             }
             let mut chosen = choose_piece(&sides, a.centre, outside);
-            if scratch_b()
+            if (scratch_b() || scratch_v2())
                 && outside
-                && !(scratch_snap() && scratch_on_cut(&plane.period_shifts(), at))
+                && !scratch_on_seam
                 && choose_piece(&sides, a.centre, false).is_none()
-                && chosen.is_some_and(|p| scratch_is_cut_piece(cache, face, p))
+                && chosen.is_some_and(|p| {
+                    if scratch_v2() {
+                        scratch_two.contains(&p)
+                    } else {
+                        scratch_is_cut_piece(cache, face, p)
+                    }
+                })
             {
                 chosen = None;
             }
@@ -996,6 +1112,20 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             };
             if !in_face {
                 continue;
+            }
+            // SCRATCH (#3296, V2): an interior point inserted within `COINCIDENT` of a two-use side of its triangle.
+            if scratch_face_log() {
+                if let Test::Found(Some(t)) = test {
+                    if let Some(d) = scratch_two_use_distance(cdt, t, node_of, &scratch_two, [x, y])
+                    {
+                        if d < rumi_core::tolerance::COINCIDENT.length().value() {
+                            eprintln!(
+                                "NEARSEAM face {} at ({x}, {y}), {d:e} from a two-use side",
+                                face.index()
+                            );
+                        }
+                    }
+                }
             }
             // SCRATCH (#3296): an interior point inserted within 1e-6 of a closed direction's cut line.
             if scratch_face_log() {
