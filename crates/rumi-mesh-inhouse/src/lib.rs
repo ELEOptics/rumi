@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use rumi_brep::Brep;
-use rumi_core::tolerance::{DistTol, RESTORE_SPLIT_ROUNDS};
+use rumi_core::tolerance::{DistTol, MESH_CHORD, RESTORE_SPLIT_ROUNDS};
 use rumi_core::units::Angle;
 use rumi_core::{Error, Length};
 use rumi_jobs::Run;
@@ -67,13 +67,22 @@ fn sized_surface(solid: &rumi_step::StepSolid, spec: &Spec) -> Result<SurfaceMes
     sized_surface_of(&solid.brep, spec.max_edge)
 }
 
-/// The sized surface mesh of the first solid of `brep` (`max_edge`, minimum angle 20 degrees).
+/// The chord a mesh sized at `max_edge` is meshed at (B1, #3325): max(`MESH_CHORD`, `MESH_CHORD_PER_SIZE` x
+/// `max_edge`), so `MESH_CHORD` exactly up to 10 mm, and a fixed share of the size above.
+pub(crate) fn sized_chord(max_edge: Length) -> DistTol {
+    let per_size = rumi_core::tolerance::MESH_CHORD_PER_SIZE.value() * max_edge.value();
+    DistTol::new(Length::new(MESH_CHORD.length().value().max(per_size)))
+}
+
+/// The sized surface mesh of the first solid of `brep` (`max_edge`, minimum angle 20 degrees, the chord
+/// [`sized_chord`]).
 fn sized_surface_of(brep: &Brep, max_edge: Length) -> Result<SurfaceMesh, Error> {
     let id = brep.solid_ids().next().ok_or(Error::Failed {
         what: "inhouse",
         detail: "the solid has no shell".into(),
     })?;
     let params = Params {
+        chord: sized_chord(max_edge),
         sizing: Some(Sizing {
             max_edge,
             min_angle: Angle::new(SURFACE_MIN_ANGLE_DEG.to_radians()),
