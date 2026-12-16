@@ -9,6 +9,7 @@
 - Amended: CR [#3150] (engines lane-5, [#3151]): a face that asks collects its asks across its passes, and `SPLIT_ROUND_CAP` at 120; the user approves it on 2026-12-11 ("Both (Recommended)", then "Both halves + ADR (Recommended)", ADR-0076)
 - Amended: CR [#3147] (engines lane-5, [#3151]): step 4's chart limit at 75 degrees, the "past a hemisphere" refusal and the lift's pole restart; the user approves it on 2026-12-11 ("Approve (Recommended)", in the director's session)
 - Amended: CR [#3296]: step 6's boundary-piece split on a two-use piece (a piece of the face's cut or of a seam edge): a point within `COINCIDENT` of one is on it, and one is not asked for a point across it; the user approves it on 2026-12-16 ("Accept, with the dependency")
+- Amended: CR [#3332]: step 6's "no lower" end needs `MESH_FLOOR_PATIENCE` (3) rounds in a row with no fewer triangles under the floor, not one; the user chooses "P, re-record ctc_03 rc" on 2026-12-16 (ADR-0081)
 - Source: Chew, "Constrained Delaunay triangulations", Algorithmica 4 (1989); Ruppert, "A Delaunay refinement
   algorithm for quality 2-dimensional mesh generation", J. Algorithms 18 (1995); Shewchuk, "Delaunay refinement
   algorithms for triangular mesh generation", Comput. Geom. 22 (2002); the sag of a chord on a circle of radius R,
@@ -287,8 +288,8 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      as before, or is in the one face of a seam edge (ADR-0050); the faces of the edge are triangulated again from scratch, and so is any face of any other piece asked for in the same
      round. Rounds: all faces run steps 4 to 6 on the node lists as they stand. A face that asks keeps running steps 5
      and 6: it inserts the points of the triangles that do not ask, skips the ones that do (a chord-bad one that asks
-     gets no centroid), and stops when a pass inserts nothing, or by the angle rule's "no lower" end counted on the
-     triangles under the floor that do not ask; then it gives all its asks to the round and is abandoned for it (its
+     gets no centroid), and stops when a pass inserts nothing, or by one round of the angle rule's "no lower" counted on
+     the triangles under the floor that do not ask (CR [#3332]'s patience is not applied there); then it gives all its asks to the round and is abandoned for it (its
      triangles discarded) (CR [#3150]: before, a face was abandoned at its first asking pass, so each round settled only
      that pass's asks and the tail was serial). The asks of the round, read against each face's CDT as it stood when it
      asked, are applied together after the last face; a piece asked by several faces or triangles
@@ -321,8 +322,8 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      with one boundary piece): 4 splits at 11.54 and 20 degrees clear both. The user's decision (plan #2351, 2026-11-23):
      spade's angle limit stays off, and step 6 splits.
    - **The loop's end.** The loop within one triangulation ends when no triangle is bad, or, in a round with no triangle bad by chord or
-     normal, when every triangle bad by angle only was skipped or refused, or their count under `min_angle` is no lower than in the last round that had no triangle bad by chord or normal ("no lower", fired 55 times on barrel at 30 degrees, none
-     at 20; #2421, #2469: a round with a chord- or normal-bad triangle never ends the loop by this rule, so a chord miss is never left unrefined, unless every such triangle asks for a split); triangles left under `min_angle` are not an error. A face that asks for a split keeps its loop until a pass inserts nothing, or by "no lower" counted on the triangles under the floor that do not ask (above, CR [#3150]).
+     normal, when every triangle bad by angle only was skipped or refused, or their count under `min_angle` has been no lower than in the last such round in `MESH_FLOOR_PATIENCE` (3) rounds in a row that had no triangle bad by chord or normal (each compared with the last such round, not with the best so far; a round with a chord- or normal-bad triangle in between is not counted and does not start the count again) ("no lower", fired 55 times on barrel at 30 degrees, none
+     at 20, when one such round ended it; one ended a ring's planar ends with most of their triangles under the floor, where a pass drops most of its placed points and so counts as many slivers as before, CR [#3332]; #2421, #2469: a round with a chord- or normal-bad triangle never ends the loop by this rule, so a chord miss is never left unrefined, unless every such triangle asks for a split); triangles left under `min_angle` are not an error. A face that asks for a split keeps its loop until a pass inserts nothing, or by one round of "no lower" counted on the triangles under the floor that do not ask (above, CR [#3150]; CR [#3332]'s patience is not applied there).
      The budget (e) counts these points too; a chart lift counts as a point.
    - **Flip pass.** After the loop and the drop below, on each face's triangles: an interior edge, one shared by two of
      the face's triangles that is not a boundary piece (a loop segment whose nodes occur an odd number of times among
@@ -398,6 +399,9 @@ All in `rumi_core::tolerance`, each with unit, kind and a justification comment,
   densest face estimated above needs about 1000 inserted points; the budget is two decades above, so a face over it is
   mis-sampled or degenerate, not large. The constants item measures the largest insertion count over the fixtures and
   records it here.
+- `MESH_FLOOR_PATIENCE` = 3 angle-only rounds in a row (a count), added by CR [#3332]: the "no lower" end's patience.
+  It is the least that brings a ring's planar ends to the floor: in the first triangulation one end counts 234, 234, 234
+  and the other 234, 234, 237 before it falls, and each later split round likewise.
 
 ## Onshape tolerance mapping (O4)
 
@@ -476,6 +480,10 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 - Checkers run: `Check::SURFACE` on every mesh in the tests and in debug builds.
 - Corpus impact: none; the fixtures are read only.
 
+- CR [#3332]: `rumi-mesh-inhouse/tests/ring_ends.rs`, `a_ring_s_planar_ends_reach_the_angle_floor` (Ring 17.5 x 40 x
+  100 at 20 mm: no triangle of either planar end under the 20 degree floor; on main 238 of 268 and 237 of 265), and `refine.rs`'s
+  `the_angle_loop_ends_on_the_third_pass_in_a_row_with_no_fewer_under`.
+
 ## Out of scope
 
 - Healing: a 3D gap between two faces' surfaces within the edge tolerance cannot open the mesh (each edge is sampled
@@ -513,3 +521,4 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 [#3147]: https://github.com/ELEOptics/rumi/issues/3147
 [#3296]: https://github.com/ELEOptics/rumi/issues/3296
 [#3151]: https://github.com/ELEOptics/rumi/pull/3151
+[#3332]: https://github.com/ELEOptics/rumi/issues/3332
