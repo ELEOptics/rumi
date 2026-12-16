@@ -115,7 +115,7 @@ refusal texts. Proves: O1, O4 (structural), O5 (elastic)
 | #3254 | `run_static` rustdoc: the slave-held refusal as printed (review M1 r3, finding 1) | quote the holder as the code builds it, as #3253 did for the README, because the rustdoc is the API's contract for its texts; considered leaving it (two descriptions of one text that disagree) | `crates/rumi-structural/src/lib.rs` (doc line) | rustdoc in the gate | |
 | [#3236] | Unskip M1 acceptance tests | forced (`workflow.md`, TDD: the last item unskips them); the local `Tie` stand-in swapped for `rumi_structural::Tie` and the ties passed; O4's two-ties and off-master cases added here, because they need #3235's API to compile | `crates/rumi-structural/tests/tied_bar.rs` | `tied_bar.rs` green, with O4's two added cases | [#3228], [#3229], [#3230], [#3231], [#3232], [#3233], [#3234], [#3235] |
 
-### M2: the tie in conduction and against CalculiX GitHub: `P3227 M2: the tie in conduction and against CalculiX`
+### M2: the tie in conduction and against CalculiX ✅ done 2026-12-15 GitHub: `P3227 M2: the tie in conduction and against CalculiX`
 
 Demo: with the Gmsh `PATH` and the pinned `ccx`, `cargo test -p rumi-thermal --test tied_bar -- --nocapture` and
 `cargo test -p rumi-ccx --test tie -- --nocapture` print the linear-temperature miss (Tet4, Tet10) and, per load and size,
@@ -197,6 +197,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-15 headless: backlog [#3295] into M2 (review M2 round 6, finding 1: the own-slave refusal in the two solver docs) (row: milestone acceptance within the plan).
 - 2026-12-15 headless: backlog [#3297] into M2 (review M2 round 7, finding 1: `solve_elastic_constrained`'s rustdoc wrap) (row: milestone acceptance within the plan).
 - 2026-12-15 headless: breaker at 0 blocking, M2 round 7 (row: milestone acceptance within the plan).
+- 2026-12-15 headless: review M2 round 8: 0 blocking, nothing pulled in; M2 accepted, every acceptance test has a machine oracle (row: milestone acceptance within the plan).
 
 [#3012]: https://github.com/ELEOptics/rumi/issues/3012
 [#3027]: https://github.com/ELEOptics/rumi/issues/3027
