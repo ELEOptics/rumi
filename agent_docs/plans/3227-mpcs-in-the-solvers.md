@@ -147,6 +147,7 @@ rumi against `*EQUATION` and `*TIE` beside their bounds. Proves: O2, O3, O4 (the
 | [#3278] | `Reduction::new`: own slave as master names one row | a row naming its own slave dof as a master is `second: None` with its own detail, because `second: Some(r)` prints "rows r and r"; considered only documenting it | `crates/rumi-fem/src/mpc.rs` | `mpc::tests::a_row_taking_its_own_slave_as_master_names_one_row` | [#3274] |
 | [#3292] | rumi-fem rustdoc: own slave as master is a one-row refusal | `Reduction::new`'s doc and the `Error::Constraint` variant doc add "or takes its own slave as a master" to the one-row causes, because #3278 added the cause and the variant doc is what callers match on; considered also editing the two solver docs (two more files for one clause) | `crates/rumi-fem/src/mpc.rs`, `crates/rumi-fem/src/lib.rs` | rustdoc `-D warnings` | [#3278] |
 | [#3295] | rumi-fem solver rustdoc: own slave as master in the refusal lists | add ", or a row that takes its own slave as a master" to `solve_conduction_constrained`'s one-row list and `solve_elastic_constrained`'s cause list, because each closes "The other errors are …'s" and #3278 added the cause; considered leaving it to the variant doc (#3292) (each solver doc's closing sentence stays false) | `crates/rumi-fem/src/assemble.rs`, `crates/rumi-fem/src/elastic.rs` | rustdoc `-D warnings` | [#3292] |
+| [#3297] | `solve_elastic_constrained` rustdoc: re-wrap the refusal sentence | re-wrap `elastic.rs:424-428` to the comment's width with no word changed, because #3295's clause left one line short and the rendered text is right; considered leaving it until the file is next touched (the milestone already changes this comment) | `crates/rumi-fem/src/elastic.rs` | rustdoc `-D warnings`, `cargo fmt --check` | [#3295] |
 
 ## Risks and spikes
 
@@ -194,6 +195,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-15 #3279 (user): continue
 - 2026-12-15 headless: backlog [#3292] into M2 (review M2 round 5, finding 1: the own-slave refusal in the rustdoc lists) (row: milestone acceptance within the plan).
 - 2026-12-15 headless: backlog [#3295] into M2 (review M2 round 6, finding 1: the own-slave refusal in the two solver docs) (row: milestone acceptance within the plan).
+- 2026-12-15 headless: backlog [#3297] into M2 (review M2 round 7, finding 1: `solve_elastic_constrained`'s rustdoc wrap) (row: milestone acceptance within the plan).
+- 2026-12-15 headless: breaker at 0 blocking, M2 round 7 (row: milestone acceptance within the plan).
 
 [#3012]: https://github.com/ELEOptics/rumi/issues/3012
 [#3027]: https://github.com/ELEOptics/rumi/issues/3027
@@ -253,6 +256,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#3278]: https://github.com/ELEOptics/rumi/issues/3278
 [#3292]: https://github.com/ELEOptics/rumi/issues/3292
 [#3295]: https://github.com/ELEOptics/rumi/issues/3295
+[#3297]: https://github.com/ELEOptics/rumi/issues/3297
 [#3255]: https://github.com/ELEOptics/rumi/issues/3255
 [#3246]: https://github.com/ELEOptics/rumi/issues/3246
 [#3247]: https://github.com/ELEOptics/rumi/issues/3247
