@@ -2560,13 +2560,17 @@ mod tests {
         mesh.nodes[8].y = rumi_core::Length::new(mesh.nodes[8].y.value() + off);
         let mut moved = nodes;
         moved[8] = mesh.nodes[8];
-        assert!(matches!(
-            check_boundary(&surface, &moved, &mesh),
+        // The undo's refusal, not the flat patch's "do not tile": the triangle went to its own patch and was refused there.
+        match check_boundary(&surface, &moved, &mesh) {
             Err(Error::Failed {
                 what: "boundary",
-                ..
-            })
-        ));
+                detail,
+            }) => assert_eq!(
+                detail,
+                "the volume mesh's boundary triangles are not the surface mesh's split at recover's points"
+            ),
+            other => panic!("expected the undo's boundary refusal, got {other:?}"),
+        }
     }
 
     /// The box turned 0.3 rad about z and moved off the origin, so no side is axis-aligned.

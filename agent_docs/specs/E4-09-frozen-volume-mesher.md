@@ -537,7 +537,7 @@ edges.
 [#2605]: https://github.com/ELEOptics/rumi/issues/2605
 [#3223]: https://github.com/ELEOptics/rumi/issues/3223
 [#3248]: https://github.com/ELEOptics/rumi/issues/3248
-[#3336]: https://github.com/ELEOptics/rumi/issues/3336
 [#3249]: https://github.com/ELEOptics/rumi/issues/3249
 [#3299]: https://github.com/ELEOptics/rumi/issues/3299
 [#3300]: https://github.com/ELEOptics/rumi/issues/3300
+[#3336]: https://github.com/ELEOptics/rumi/issues/3336
