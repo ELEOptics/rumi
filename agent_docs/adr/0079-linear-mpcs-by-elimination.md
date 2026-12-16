@@ -1,6 +1,6 @@
-# ADR-0075: Linear multi-point constraints by elimination
+# ADR-0079: Linear multi-point constraints by elimination
 
-Status: accepted 2026-12-10 (decided by the user at plan #3052's M2 demo, [#3122])
+Status: accepted 2026-12-10 (decided by the user at plan #3052's M2 demo, [#3122]). Numbered ADR-0060 until [#3123] and ADR-0075 until [#3228]; renumbered because two accepted files carried 0075 ([#3125]).
 Date: 2026-12-09
 
 Plan: [#3052], milestone M2, outcome O5. Extends ADR-0019 (mounts by elimination of global components) and revisits its
@@ -108,3 +108,6 @@ explained. Rejected at the same demo: a mortar tie, Lagrange multipliers, and py
 [#3099]: https://github.com/ELEOptics/rumi/issues/3099
 [#3106]: https://github.com/ELEOptics/rumi/issues/3106
 [#3122]: https://github.com/ELEOptics/rumi/issues/3122
+[#3123]: https://github.com/ELEOptics/rumi/issues/3123
+[#3125]: https://github.com/ELEOptics/rumi/issues/3125
+[#3228]: https://github.com/ELEOptics/rumi/issues/3228

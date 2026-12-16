@@ -34,9 +34,10 @@ type V3 = [f64; 3];
 
 #[cfg(test)]
 thread_local! {
-    /// Test only: `min_dihedral`'s calls.
+    /// Test only: the tets whose dihedrals were read (`min_dihedral` and `min_dihedral_over` calls).
     static DIHEDRALS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// Test only: `star_q_at` reads every star in full, as before the early stop.
+    /// Test only: `smooth` keeps the stored star order and `star_q_in` reads every tet and every star in full, as
+    /// before the early stop and the speed-ups.
     static FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -110,13 +111,20 @@ fn point(q: V3) -> Point3 {
 const EDGES: [(usize, usize); 6] = [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)];
 
 /// The six dihedral angles (radians) of the positively oriented tet `p`, per `EDGES`; 0 for a degenerate tet.
+///
+/// The faces are oriented by one convention for the whole tet, as `rumi-validate`'s `face_normal`: taken in the order
+/// of `OPP`, the faces opposite 0 and 2 wind away from their corner on a positive tet and those opposite 1 and 3 toward
+/// it, so those two are negated and all four normals point outward (on a negative tet all four point inward, and the
+/// angles are the same). No face is oriented by its own side test: on a
+/// nearly flat tet such a test is rounding noise and can turn all four normals one way, so that every dihedral reads
+/// 180 degrees and the tet looks perfect (#3318).
 fn dihedrals(p: [V3; 4]) -> [f64; 6] {
     const OPP: [[usize; 3]; 4] = [[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]];
     let mut n = [[0.0; 3]; 4];
     for k in 0..4 {
         let [a, b, c] = OPP[k];
         let mut v = cross(sub(p[b], p[a]), sub(p[c], p[a]));
-        if dot(v, sub(p[k], p[a])) > 0.0 {
+        if k % 2 == 1 {
             v = [-v[0], -v[1], -v[2]];
         }
         let l = norm(v);
@@ -137,6 +145,63 @@ fn min_dihedral(p: [V3; 4]) -> f64 {
     #[cfg(test)]
     DIHEDRALS.with(|c| c.set(c.get() + 1));
     dihedrals(p).into_iter().fold(PI, f64::min)
+}
+
+/// [`min_dihedral`], except that the first dihedral at or under `floor` (in `EDGES` order) is returned at once, with the
+/// rest not computed. Above `floor` it is [`min_dihedral`] bit for bit: the same angles, folded in the same order. At or
+/// under it the value is one of the tet's dihedrals, so also at or under `floor`, which a caller that keeps only a value
+/// above `floor` discards as it would the minimum. A degenerate tet is 0, as there.
+fn min_dihedral_over(p: [V3; 4], floor: f64) -> f64 {
+    #[cfg(test)]
+    DIHEDRALS.with(|c| c.set(c.get() + 1));
+    const OPP: [[usize; 3]; 4] = [[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]];
+    let mut n = [[0.0; 3]; 4];
+    for k in 0..4 {
+        let [a, b, c] = OPP[k];
+        let mut v = cross(sub(p[b], p[a]), sub(p[c], p[a]));
+        if k % 2 == 1 {
+            v = [-v[0], -v[1], -v[2]];
+        }
+        let l = norm(v);
+        if l <= 0.0 || l.is_nan() {
+            return 0.0;
+        }
+        n[k] = [v[0] / l, v[1] / l, v[2] / l];
+    }
+    let mut m = PI;
+    for (i, j) in EDGES {
+        let mut other = (0..4).filter(|&k| k != i && k != j);
+        let (k, l) = (other.next().expect("k"), other.next().expect("l"));
+        let angle = PI - dot(n[k], n[l]).clamp(-1.0, 1.0).acos();
+        if angle <= floor {
+            return angle;
+        }
+        m = f64::min(m, angle);
+    }
+    m
+}
+
+/// The 26 unit directions of the smooth search, the coordinate and diagonal ones, in the order of `x`, then `y`, then
+/// `z` from -1 to 1. Built once; each is `d / |d|` as the search built it on every call before.
+fn search_dirs() -> &'static [V3; 26] {
+    static DIRS: std::sync::OnceLock<[V3; 26]> = std::sync::OnceLock::new();
+    DIRS.get_or_init(|| {
+        let mut dirs = [[0.0; 3]; 26];
+        let mut i = 0;
+        for x in -1..=1 {
+            for y in -1..=1 {
+                for z in -1..=1 {
+                    if (x, y, z) != (0, 0, 0) {
+                        let d = [x as f64, y as f64, z as f64];
+                        let l = norm(d);
+                        dirs[i] = [d[0] / l, d[1] / l, d[2] / l];
+                        i += 1;
+                    }
+                }
+            }
+        }
+        dirs
+    })
 }
 
 fn sorted3(a: usize, b: usize, c: usize) -> [usize; 3] {
@@ -261,22 +326,34 @@ impl Mesh {
     /// The smallest dihedral over the star of `v` with `v` at `pos`; `-inf` if any tet of the star is not positively
     /// oriented there (exact). Once the smallest so far is at or under `floor` the rest of the star is not read and that
     /// value is returned: a caller that keeps only a value above `floor` decides as it would on the whole star.
+    #[cfg(test)]
     fn star_q_at(&self, v: usize, pos: V3, floor: f64) -> f64 {
+        self.star_q_in(v, &self.star[v], pos, floor)
+    }
+
+    /// [`Self::star_q_at`] over the tets `ids` of `v`'s star, read in that order. A value above `floor` is the star's
+    /// smallest dihedral whatever the order (`f64::min` is exact), and a value at or under it, or `-inf`, is one the
+    /// caller discards whatever tet gave it, so the order changes only how much of the star is read. A tet is read
+    /// only up to its first dihedral at or under `floor` ([`min_dihedral_over`]).
+    fn star_q_in(&self, v: usize, ids: &[usize], pos: V3, floor: f64) -> f64 {
+        #[cfg(test)]
+        let full = FULL.with(|f| f.get());
+        #[cfg(not(test))]
+        let full = false;
         let pp = point(pos);
         let mut m = PI;
-        for &id in &self.star[v] {
+        for &id in ids {
             let t = self.t[id];
             let tp = t.map(|u| if u == v { pp } else { self.pt[u] });
             if orient3d(tp[0], tp[1], tp[2], tp[3]) != Orientation::Positive {
                 return f64::NEG_INFINITY;
             }
-            m = m.min(min_dihedral(
-                t.map(|u| if u == v { pos } else { self.p[u] }),
-            ));
-            #[cfg(test)]
-            if FULL.with(|f| f.get()) {
+            let at = t.map(|u| if u == v { pos } else { self.p[u] });
+            if full {
+                m = m.min(min_dihedral(at));
                 continue;
             }
+            m = m.min(min_dihedral_over(at, floor));
             if m <= floor {
                 return m;
             }
@@ -304,27 +381,29 @@ impl Mesh {
                 *c += x / link.len() as f64;
             }
         }
-        let mut dirs: Vec<V3> = Vec::new();
-        for x in -1..=1 {
-            for y in -1..=1 {
-                for z in -1..=1 {
-                    if (x, y, z) != (0, 0, 0) {
-                        let d = [x as f64, y as f64, z as f64];
-                        let l = norm(d);
-                        dirs.push([d[0] / l, d[1] / l, d[2] / l]);
-                    }
-                }
-            }
+        let dirs = search_dirs();
+        // The star worst first, at `v`'s position on entry (ties by tet id): a candidate the search rejects is most often
+        // rejected by the tet that is worst now, so it is read first (the stored order under the test switch `FULL`).
+        #[cfg(test)]
+        let full = FULL.with(|f| f.get());
+        #[cfg(not(test))]
+        let full = false;
+        let mut ids = self.star[v].clone();
+        if !full {
+            let mut keyed: Vec<(f64, usize)> =
+                ids.iter().map(|&id| (self.q(self.t[id]), id)).collect();
+            keyed.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            ids = keyed.into_iter().map(|(_, id)| id).collect();
         }
-        let mut cur = self.star_q_at(v, self.p[v], f64::NEG_INFINITY);
+        let mut cur = self.star_q_in(v, &ids, self.p[v], f64::NEG_INFINITY);
         let mut moved = false;
         for _ in 0..SMOOTH_ITERATIONS {
             let at = self.p[v];
             let mut best = (cur, at);
             for step in SMOOTH_STEPS {
-                for d in &dirs {
+                for d in dirs {
                     let c = [0, 1, 2].map(|i| at[i] + d[i] * step * scale);
-                    let q = self.star_q_at(v, c, best.0 + EPS);
+                    let q = self.star_q_in(v, &ids, c, best.0 + EPS);
                     if q > best.0 + EPS {
                         best = (q, c);
                     }
@@ -332,7 +411,7 @@ impl Mesh {
             }
             for s in SMOOTH_PULLS {
                 let c = lerp(at, centroid, s);
-                let q = self.star_q_at(v, c, best.0 + EPS);
+                let q = self.star_q_in(v, &ids, c, best.0 + EPS);
                 if q > best.0 + EPS {
                     best = (q, c);
                 }
@@ -817,6 +896,151 @@ mod tests {
         point([x, y, z])
     }
 
+    /// nist ftc_09's tet 42889 as the in-house mesher made it at 3.79 mm (#3318): four corners of a 0.28 x 0.57 mm
+    /// rectangle, coplanar to an ulp but positive by `orient3d`. Its diagonals are 0-1 and 2-3.
+    const FLAT: [V3; 4] = [
+        [85.51180425914444, 1.2801600000000017, -107.70646197316678],
+        [85.47532384288341, 0.7112000000000012, -107.42647764684034],
+        [85.47532384288341, 1.2801599999999986, -107.42647764684035],
+        [85.51180425914444, 0.7112000000000012, -107.70646197316677],
+    ];
+
+    #[test]
+    fn a_flat_tet_has_dihedrals_near_0_and_180() {
+        // oracle: closed form. For four coplanar corners of a convex quadrilateral, the two triangles on a side lie
+        // on the same side of it (dihedral 0) and the two on a diagonal on opposite sides (180 degrees); `FLAT` is
+        // coplanar to rounding, so its four sides are under 10 degrees and its two diagonals over 170. `improve`
+        // must see its minimum as under R6's bar, or it never works on it (#3318).
+        let p = |i: usize| point(FLAT[i]);
+        assert_eq!(
+            orient3d(p(0), p(1), p(2), p(3)),
+            Orientation::Positive,
+            "the fixture is positive"
+        );
+        let d = dihedrals(FLAT).map(f64::to_degrees);
+        let small = d.iter().filter(|&&a| a < 10.0).count();
+        let large = d.iter().filter(|&&a| a > 170.0).count();
+        assert_eq!((small, large), (4, 2), "{d:?}");
+        assert!(
+            min_dihedral(FLAT) < rumi_core::tolerance::R6_MIN_DIHEDRAL.radians(),
+            "{d:?}"
+        );
+    }
+
+    /// An octahedron whose middle is `FLAT`: an apex 0.3 mm off the rectangle over each pair of its faces that share a
+    /// diagonal, one tet from each face to its apex, and the eight outer triangles as the boundary (tag `"wall"`), wound
+    /// outward. Nodes 0-3 are `FLAT`'s, 4 and 5 the apexes; tet 0 is the flat one.
+    fn flat_octahedron() -> Refined {
+        let unit = |v: V3| {
+            let l = norm(v);
+            [v[0] / l, v[1] / l, v[2] / l]
+        };
+        // The faces of a positive tet, each wound away from the corner it is opposite (the order `rumi-validate`'s
+        // `face_normal` documents).
+        let out: [[usize; 3]; 4] = [[1, 2, 3], [0, 3, 2], [0, 1, 3], [0, 2, 1]];
+        let centre = [0, 1, 2].map(|i| FLAT.iter().map(|q| q[i]).sum::<f64>() / 4.0);
+        let normal = |f: [usize; 3]| {
+            unit(cross(
+                sub(FLAT[f[1]], FLAT[f[0]]),
+                sub(FLAT[f[2]], FLAT[f[0]]),
+            ))
+        };
+        // Faces opposite 2 and 3 share diagonal 0-1; faces opposite 0 and 1 share 2-3.
+        let apex = |k: usize| {
+            let n = normal(out[k]);
+            [0, 1, 2].map(|i| centre[i] + 0.3 * n[i])
+        };
+        let mut nodes: Vec<V3> = FLAT.to_vec();
+        nodes.push(apex(3));
+        nodes.push(apex(0));
+        let apex_of = |k: usize| if k >= 2 { 4 } else { 5 };
+        let mut tets = vec![[0, 1, 2, 3]];
+        let mut wall = Vec::new();
+        let positive = |t: [usize; 4]| {
+            let q = |i: usize| point(nodes[t[i]]);
+            orient3d(q(0), q(1), q(2), q(3)) == Orientation::Positive
+        };
+        let diagonal = |u: usize, v: usize| matches!([u.min(v), u.max(v)], [0, 1] | [2, 3]);
+        for (k, f) in out.iter().enumerate() {
+            let a = apex_of(k);
+            let mut t = [f[0], f[1], f[2], a];
+            if !positive(t) {
+                t.swap(0, 1);
+            }
+            tets.push(t);
+            // The new tet's own outward faces (as `out` winds a positive tet's) through the apex, but for the one on
+            // the diagonal, which the pair's other tet shares.
+            for g in out {
+                let tri = g.map(|i| t[i]);
+                let (others, has_apex): (Vec<usize>, bool) = (
+                    tri.iter().copied().filter(|&v| v != a).collect(),
+                    tri.contains(&a),
+                );
+                if has_apex && !diagonal(others[0], others[1]) {
+                    wall.push(tri);
+                }
+            }
+        }
+        let mesh = VolumeMesh {
+            nodes: nodes.into_iter().map(point).collect(),
+            regions: vec!["solid".to_string(); tets.len()],
+            tets,
+            boundary: BTreeMap::from([("wall".to_string(), wall)]),
+            ..Default::default()
+        };
+        Refined {
+            mesh,
+            steiner: Vec::new(),
+            exception: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn improve_removes_a_flat_tet() {
+        // oracle: property spec E4-09 (`improve` works on the worst tets until R6's bar or no operation gains). The
+        // octahedron around `FLAT` has every node on the boundary and two interior edges, the diagonals; removing
+        // either (a 3-2 flip) leaves four tets of a half rectangle and an apex, so a pass that sees the flat tet's
+        // dihedral near 0 removes it and the worst angle rises above the bar. One that reads it as fine leaves it.
+        let r = flat_octahedron();
+        let m = Mesh::new(&r.mesh);
+        assert!(
+            (0..m.t.len()).all(|id| m.positive(m.t[id])),
+            "the fixture is positive: {:?}",
+            m.t
+        );
+        {
+            use rumi_validate::Validate;
+            let report = r.mesh.validate();
+            assert!(report.is_pass(), "the fixture is a valid mesh: {report}");
+        }
+        let i = improve(&r, 1_000).expect("improves");
+        let tets = &i.refined.mesh.tets;
+        let flat = |t: &[usize; 4]| {
+            let mut s = *t;
+            s.sort_unstable();
+            s == [0, 1, 2, 3]
+        };
+        assert!(
+            !tets.iter().any(flat),
+            "the flat tet is still there: {tets:?}, {:?}",
+            i.ops
+        );
+        use rumi_validate::Validate;
+        let worst = i
+            .refined
+            .mesh
+            .validate()
+            .min_dihedral()
+            .expect("tets")
+            .radians();
+        assert!(
+            worst > rumi_core::tolerance::R6_MIN_DIHEDRAL.radians(),
+            "worst {} deg, {:?}",
+            worst.to_degrees(),
+            i.ops
+        );
+    }
+
     /// The pass's structure over a bipyramid: the edge `0`-`1` along z, closed by a ring of three tets around it.
     fn bipyramid() -> Mesh {
         let h = 3f64.sqrt() / 2.0;
@@ -903,6 +1127,178 @@ mod tests {
             "a floor of -inf reads the star"
         );
         assert!(full <= PI);
+    }
+
+    #[test]
+    fn the_in_tet_stop_is_the_minimum_above_the_floor() {
+        // oracle: property `min_dihedral_over` folds the same angles in the same order as `min_dihedral`, so above the
+        // floor it is that minimum bit for bit, and at or under it the value it returns is at or under the floor too; a
+        // regular, a skewed and a nearly flat tet (dihedrals near 0 and 180 degrees), at floors from -inf to past the
+        // largest dihedral
+        let tets: [[V3; 4]; 3] = [
+            [
+                [0., 0., 0.],
+                [1., 0., 0.],
+                [0.5, 0.8660254, 0.],
+                [0.5, 0.2886751, 0.8164966],
+            ],
+            [[0., 0., 0.], [3., 0., 0.], [0.2, 1., 0.], [0.4, 0.3, 0.05]],
+            [[0., 0., 0.], [2., 0., 0.], [0., 2., 0.], [1., 1., 1e-9]],
+        ];
+        for p in tets {
+            let min = min_dihedral(p);
+            for floor in [f64::NEG_INFINITY, 0.0, min / 2.0, min, min * 2.0, 3.0, PI] {
+                let got = min_dihedral_over(p, floor);
+                if min > floor {
+                    assert_eq!(got.to_bits(), min.to_bits(), "above the floor {floor}");
+                } else {
+                    assert!(got <= floor, "{got} is over the floor {floor}");
+                }
+            }
+        }
+    }
+
+    /// Every order of `0..n`.
+    fn orders(n: usize) -> Vec<Vec<usize>> {
+        if n == 0 {
+            return vec![vec![]];
+        }
+        let mut out = Vec::new();
+        for rest in orders(n - 1) {
+            for at in 0..=rest.len() {
+                let mut o = rest.clone();
+                o.insert(at, n - 1);
+                out.push(o);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_star_with_a_nan_reading_tet_decides_as_the_full_read_in_any_order() {
+        // oracle: metamorphic the star read in full in stored order (the code before the speed-up, `FULL`) against the
+        // read with both early stops, in every order of the star: above the floor the same value bit for bit, at or
+        // under it a value at or under it too. Node 0's star is five tets around the axis from node 0 to node 1 over
+        // an uneven ring (nodes 2 to 6), so its tets read different values; ring nodes 2 and 3 are pushed to 1e200 in
+        // the float positions only (the exact ones keep every tet positive), so two face normals of tet 0 overflow to
+        // NaN and some of its dihedrals read NaN: `f64::min` drops a NaN and `NaN <= floor` is false, so a NaN is never
+        // returned and never stops a read
+        let ring = [
+            (0.0f64, 1.0, 0.0),
+            (70.0, 1.4, 0.1),
+            (150.0, 0.8, -0.2),
+            (220.0, 1.2, 0.05),
+            (290.0, 0.9, 0.0),
+        ];
+        let mut nodes = vec![p(0., 0., -1.), p(0., 0., 1.)];
+        for (deg, r, z) in ring {
+            let a = deg.to_radians();
+            nodes.push(p(r * a.cos(), r * a.sin(), z));
+        }
+        let tets: Vec<[usize; 4]> = (0..5).map(|i| [0, 1, 2 + i, 2 + (i + 1) % 5]).collect();
+        let mut m = Mesh::new(&VolumeMesh {
+            regions: vec!["solid".to_string(); 5],
+            nodes,
+            tets,
+            ..Default::default()
+        });
+        assert!(
+            m.t.iter().all(|t| {
+                orient3d(m.pt[t[0]], m.pt[t[1]], m.pt[t[2]], m.pt[t[3]]) == Orientation::Positive
+            }),
+            "the fixture: every tet positive"
+        );
+        m.p[2] = [1e200, 0., 0.];
+        m.p[3] = [0., 1e200, 0.];
+        let tet0 = m.t[0].map(|u| m.p[u]);
+        assert!(
+            dihedrals(tet0).iter().any(|d| d.is_nan()),
+            "the fixture: tet 0 reads NaN"
+        );
+        assert!(!min_dihedral(tet0).is_nan(), "a tet's q is never NaN");
+        let star = m.star[0].clone();
+        assert_eq!(star.len(), 5, "the fixture");
+        let mut checked = 0;
+        for pos in [m.p[0], [0.1, 0.05, -0.9], [-0.2, 0.1, -0.5]] {
+            let qs: Vec<f64> = star
+                .iter()
+                .map(|&id| min_dihedral(m.t[id].map(|u| if u == 0 { pos } else { m.p[u] })))
+                .collect();
+            let mut distinct = qs.clone();
+            distinct.sort_by(f64::total_cmp);
+            distinct.dedup();
+            assert!(
+                distinct.len() >= 3,
+                "the fixture: the star's tets read alike {qs:?}"
+            );
+            FULL.with(|f| f.set(true));
+            let full = m.star_q_in(0, &star, pos, f64::NEG_INFINITY);
+            FULL.with(|f| f.set(false));
+            assert!(full > 0.0, "the fixture: the star is positive at {pos:?}");
+            let mut floors = vec![f64::NEG_INFINITY, 0.0, PI];
+            for q in &qs {
+                floors.extend([q * 0.5, *q, q.next_down(), q.next_up(), q * 1.5]);
+            }
+            for floor in floors {
+                for order in orders(5) {
+                    let ids: Vec<usize> = order.iter().map(|&k| star[k]).collect();
+                    let got = m.star_q_in(0, &ids, pos, floor);
+                    assert!(!got.is_nan());
+                    if full > floor {
+                        assert_eq!(
+                            got.to_bits(),
+                            full.to_bits(),
+                            "kept at {pos:?}, floor {floor}, {order:?}"
+                        );
+                    } else {
+                        assert!(
+                            got <= floor,
+                            "{got} kept at {pos:?}, floor {floor}, {order:?}"
+                        );
+                    }
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 0);
+    }
+
+    #[test]
+    fn the_search_directions_are_the_unit_coordinate_and_diagonal_ones() {
+        // oracle: closed form the 26 directions are (x, y, z) / |(x, y, z)| for x, y, z in -1..=1, not all 0, in that
+        // order, each built as the search built it inline before the table
+        let dirs = search_dirs();
+        let mut i = 0;
+        for x in -1..=1 {
+            for y in -1..=1 {
+                for z in -1..=1 {
+                    if (x, y, z) == (0, 0, 0) {
+                        continue;
+                    }
+                    let d = [x as f64, y as f64, z as f64];
+                    let l = norm(d);
+                    assert_eq!(dirs[i], [d[0] / l, d[1] / l, d[2] / l]);
+                    i += 1;
+                }
+            }
+        }
+        assert_eq!(i, 26);
+        // Independent facts: 6 axis directions with one component of magnitude 1, 12 edge diagonals with two of
+        // magnitude 1/sqrt(2), 8 corner diagonals with three of magnitude 1/sqrt(3); the first is (-1, -1, -1) / sqrt(3).
+        let nonzero = |d: &V3| d.iter().filter(|c| **c != 0.0).count();
+        let count = |k: usize| dirs.iter().filter(|d| nonzero(d) == k).count();
+        assert_eq!([count(1), count(2), count(3)], [6, 12, 8]);
+        for d in dirs {
+            let want = 1.0 / (nonzero(d) as f64).sqrt();
+            for c in d.iter().filter(|c| **c != 0.0) {
+                assert_eq!(c.abs(), want, "{d:?}");
+            }
+        }
+        assert!(
+            dirs[0].iter().all(|c| *c < 0.0) && nonzero(&dirs[0]) == 3,
+            "{:?}",
+            dirs[0]
+        );
     }
 
     /// The improved mesh's node bits, tets and operation counts.

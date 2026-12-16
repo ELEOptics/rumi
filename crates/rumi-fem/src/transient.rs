@@ -82,6 +82,7 @@ pub fn solve_transient(
         convection: input.convection,
         flux: &[],
         joints: &[],
+        rows: &[],
     };
     let System {
         n,

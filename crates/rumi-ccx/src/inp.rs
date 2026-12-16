@@ -1,6 +1,7 @@
 //! Writes the model blocks of CalculiX's `job.inp` that both analyses share (`agent_docs/oracles/calculix.md`,
 //! Constraints): nodes, elements, one element set and solid section per region, materials, the initial
-//! temperature, the `NALL` set, and the fixed temperatures and displacement constraints rumi applied.
+//! temperature, the `NALL` set, and the fixed temperatures and displacement constraints rumi applied, then
+//! the `*EQUATION` rows and the `*SURFACE` pairs and `*TIE, ADJUST=NO` of the ties (plan #3227, ADR-0079).
 //! SI units: coordinates in m (rumi's mm / 1000), ids from 1. Cards and node order are the CalculiX 2.23
 //! manual's: a `C3D10` lists its four corners, then the mid-edge nodes of edges 1-2, 2-3, 3-1, 1-4, 2-4, 3-4,
 //! which is the order of `VolumeMesh::tet_mids` (VTK_QUADRATIC_TETRA, ADR-0024). Hexes and wedges are `C3D8`
@@ -44,10 +45,26 @@ pub struct Model {
     /// Specific heat by region name (`*SPECIFIC HEAT`, after `*DENSITY`), for a transient step (spec E5-06).
     /// Empty, no card is written; given, every region needs one.
     pub specific_heat: BTreeMap<String, SpecificHeat>,
+    /// Constraint rows written as `*EQUATION` after everything else (plan #3227, ADR-0079): structural dofs
+    /// 1-3, or temperature dof 11 when the model has no elastic material. A row with `b` != 0 or a gap is
+    /// `Error::Model` (not implemented until row AV).
+    pub equations: Vec<rumi_fem::Constraint>,
+    /// Ties written as two element-face `*SURFACE`s and `*TIE, ADJUST=NO` after the equations (plan #3227):
+    /// the slave surface first, so CalculiX keeps the slave nodes where rumi has them (#3056). A tag that
+    /// is not a boundary tag, has quad faces (row AX) or has a face of no tet is `Error::Model`.
+    pub ties: Vec<rumi_fem::Tie>,
 }
 
 fn bad(detail: String) -> Error {
     Error::Model { detail }
+}
+
+fn finite(x: f64, what: &str) -> Result<f64, Error> {
+    if x.is_finite() {
+        Ok(x)
+    } else {
+        Err(bad(format!("{what} is not finite")))
+    }
 }
 
 /// The widest data field ccx 2.23 reads: a longer one fails the card (`*ERROR reading *NODE`), found by
@@ -287,7 +304,9 @@ fn dof(axis: Axis) -> u8 {
 /// region with both an isotropic and a general material (or conductivity and tensor), a general material
 /// or tensor that fails its `check`, one the deck cannot hold (an expansion table, an expansion or a
 /// conductivity with off-diagonal terms in its frame), and a region whose general material and
-/// conductivity tensor are in different frames.
+/// conductivity tensor are in different frames. Also `Error::Model`: an equation row with `b` != 0 or a
+/// gap (not implemented until row AV), a tie tag with quad faces (refused until row AX), a tie tag that is
+/// not a boundary tag, and a tie face that belongs to no tet.
 pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
     let n = mesh.nodes.len();
     let tet10 = !mesh.tet_mids.is_empty();
@@ -307,13 +326,6 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
             Err(bad(format!(
                 "{what} node {id} is outside the mesh's {n} nodes"
             )))
-        }
-    };
-    let finite = |x: f64, what: &str| {
-        if x.is_finite() {
-            Ok(x)
-        } else {
-            Err(bad(format!("{what} is not finite")))
         }
     };
     finite(model.t_ref.value(), "t_ref")?;
@@ -492,6 +504,39 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
         push_ids(&mut out, nodes.iter().copied());
         writeln!(out, "*BOUNDARY\nCON{}, {d}, {d}, {}", i + 1, num(*m)).unwrap();
     }
+
+    // Constraint rows: `slave - Σ c_i master_i = 0`, four `node, dof, coefficient` triples to a line.
+    if !model.equations.is_empty() {
+        let thermal = model.materials.is_empty() && model.general.is_empty();
+        out.push_str("*EQUATION\n");
+        for (r, row) in model.equations.iter().enumerate() {
+            if row.b != 0.0 || row.gap.is_some() {
+                return Err(bad(format!(
+                    "equation row {r} has a constant or a gap: not implemented until row AV"
+                )));
+            }
+            let limit = if thermal { 1 } else { 3 };
+            if row.slave.1 >= limit || row.terms.iter().any(|&((_, comp), _)| comp >= limit) {
+                return Err(bad(format!(
+                    "equation row {r} has a component outside 0..{limit}"
+                )));
+            }
+            let mut terms = vec![(row.slave, 1.0)];
+            terms.extend(row.terms.iter().map(|&(d, c)| (d, -c)));
+            writeln!(out, "{}", terms.len()).unwrap();
+            for line in terms.chunks(4) {
+                let mut cells = Vec::with_capacity(line.len());
+                for &((node, comp), c) in line {
+                    check(node, "equation")?;
+                    let c = finite(c, &format!("coefficient of equation row {r}"))?;
+                    let d = if thermal { 11 } else { comp + 1 };
+                    cells.push(format!("{}, {d}, {}", node + 1, num(c)));
+                }
+                writeln!(out, "{}", cells.join(", ")).unwrap();
+            }
+        }
+    }
+    write_ties(&mut out, mesh, &model.ties)?;
     Ok(out)
 }
 
@@ -532,21 +577,9 @@ pub enum Step<'a> {
 /// `C3D4` and `C3D10`. Source: probes of the pinned `ccx` 2.23 (see `inp::tests::film_face_numbers`).
 const TET_FACES: [[usize; 3]; 4] = [[0, 1, 2], [0, 3, 1], [1, 3, 2], [2, 3, 0]];
 
-/// The `*FILM` block of a thermal step: one card per face of each convection tag.
-fn write_films(
-    out: &mut String,
-    mesh: &VolumeMesh,
-    convection: &[Convection],
-) -> Result<(), Error> {
-    let finite = |x: f64, what: &str| {
-        if x.is_finite() {
-            Ok(x)
-        } else {
-            Err(bad(format!("{what} is not finite")))
-        }
-    };
-    out.push_str("*FILM\n");
-    let mut faces: BTreeMap<[usize; 3], (usize, usize)> = BTreeMap::new();
+/// Each tet face by its sorted corners: the tet and its face number 1-4, the first tet that has it.
+fn tet_faces(mesh: &VolumeMesh) -> BTreeMap<[usize; 3], (usize, usize)> {
+    let mut faces = BTreeMap::new();
     for (t, tet) in mesh.tets.iter().enumerate() {
         for (f, c) in TET_FACES.iter().enumerate() {
             let mut key = c.map(|i| tet[i]);
@@ -554,29 +587,72 @@ fn write_films(
             faces.entry(key).or_insert((t, f + 1));
         }
     }
-    for c in convection {
-        if mesh
-            .boundary_quads
-            .get(&c.face)
-            .is_some_and(|q| !q.is_empty())
-        {
-            return Err(bad(format!(
-                "convection tag {} has quad faces: *FILM on quad faces is refused until row AX (ADR-0058)",
-                c.face
-            )));
-        }
-        let tris = mesh
-            .boundary
-            .get(&c.face)
-            .ok_or_else(|| bad(format!("convection tag {} is not a boundary tag", c.face)))?;
-        let h = finite(c.h.value(), &format!("h of tag {}", c.face))?;
-        let amb = finite(c.ambient.value(), &format!("ambient of tag {}", c.face))?;
-        for tri in tris {
+    faces
+}
+
+/// The triangles of boundary tag `tag` as `(tet, face)` pairs; quad faces (row AX) and unknown tags are refused.
+fn tag_faces(
+    mesh: &VolumeMesh,
+    faces: &BTreeMap<[usize; 3], (usize, usize)>,
+    tag: &str,
+    what: &str,
+) -> Result<Vec<(usize, usize)>, Error> {
+    if mesh.boundary_quads.get(tag).is_some_and(|q| !q.is_empty()) {
+        return Err(bad(format!(
+            "{what} tag {tag} has quad faces: refused until row AX (ADR-0058)"
+        )));
+    }
+    let tris = mesh
+        .boundary
+        .get(tag)
+        .ok_or_else(|| bad(format!("{what} tag {tag} is not a boundary tag")))?;
+    tris.iter()
+        .map(|tri| {
             let mut key = *tri;
             key.sort_unstable();
-            let (t, f) = faces
+            faces
                 .get(&key)
-                .ok_or_else(|| bad(format!("a face of tag {} belongs to no tet", c.face)))?;
+                .copied()
+                .ok_or_else(|| bad(format!("a face of tag {tag} belongs to no tet")))
+        })
+        .collect()
+}
+
+/// The `*SURFACE` pairs and `*TIE, ADJUST=NO` of each tie, slave surface first.
+fn write_ties(out: &mut String, mesh: &VolumeMesh, ties: &[rumi_fem::Tie]) -> Result<(), Error> {
+    if ties.is_empty() {
+        return Ok(());
+    }
+    let faces = tet_faces(mesh);
+    for (i, tie) in ties.iter().enumerate() {
+        let i = i + 1;
+        for (name, tag) in [
+            (format!("TIES{i}"), &tie.slave),
+            (format!("TIEM{i}"), &tie.master),
+        ] {
+            writeln!(out, "*SURFACE, NAME={name}").unwrap();
+            for (t, f) in tag_faces(mesh, &faces, tag, "tie")? {
+                writeln!(out, "{}, S{f}", t + 1).unwrap();
+            }
+        }
+        writeln!(out, "*TIE, NAME=TIE{i}, ADJUST=NO\nTIES{i}, TIEM{i}").unwrap();
+    }
+    Ok(())
+}
+
+/// The `*FILM` block of a thermal step: one card per face of each convection tag.
+fn write_films(
+    out: &mut String,
+    mesh: &VolumeMesh,
+    convection: &[Convection],
+) -> Result<(), Error> {
+    out.push_str("*FILM\n");
+    let faces = tet_faces(mesh);
+    for c in convection {
+        let tag_faces = tag_faces(mesh, &faces, &c.face, "convection")?;
+        let h = finite(c.h.value(), &format!("h of tag {}", c.face))?;
+        let amb = finite(c.ambient.value(), &format!("ambient of tag {}", c.face))?;
+        for (t, f) in tag_faces {
             writeln!(out, "{}, F{f}, {}, {}", t + 1, num(amb), num(h)).unwrap();
         }
     }
@@ -589,13 +665,6 @@ fn write_films(
 /// non-finite value is `Error::Model`. So is a `Step::Transient` unless `0 < dt <= total` holds, or when
 /// `ceil(total / dt)` is over 1e7 increments (the step's `INC` is that count plus one).
 pub fn write_step(mesh: &VolumeMesh, step: &Step) -> Result<String, Error> {
-    let finite = |x: f64, what: &str| {
-        if x.is_finite() {
-            Ok(x)
-        } else {
-            Err(bad(format!("{what} is not finite")))
-        }
-    };
     let mut out = String::from("*STEP\n");
     match step {
         Step::Thermal { convection } => {
@@ -892,6 +961,93 @@ mod tests {
         ));
         assert!(inp.contains("*ELEMENT, TYPE=C3D8, ELSET=REGION2\n2, 1, 2, 3, 4, 5, 6, 7, 8\n"));
         assert_eq!(inp.matches("*SOLID SECTION, ELSET=REGION1").count(), 1);
+    }
+
+    /// oracle: spec CalculiX 2.23 manual, `*EQUATION` (7.56): the card, then per equation a line with its
+    /// term count and lines of up to four `node, dof, coefficient` triples; the equation sums to zero, so
+    /// the slave is first with 1 and a master `i` follows with `-c_i`. Structural dofs are 1-3, temperature 11.
+    #[test]
+    fn equation_cards() {
+        let mut mesh = one_tet10();
+        mesh.tet_mids.clear();
+        let row = |slave, terms: &[((usize, usize), f64)]| rumi_fem::Constraint {
+            slave,
+            terms: terms.to_vec(),
+            gap: None,
+            b: 0.0,
+        };
+        let mut m = model();
+        m.equations = vec![
+            row((3, 2), &[((0, 2), 0.25), ((1, 2), 0.75)]),
+            row(
+                (2, 0),
+                &[((0, 0), 0.5), ((1, 0), 0.5), ((0, 1), 0.5), ((1, 1), 0.5)],
+            ),
+        ];
+        let inp = write_model(&mesh, &m).unwrap();
+        assert!(
+            inp.ends_with(
+                "*EQUATION\n3\n4, 3, 1e0, 1, 3, -2.5e-1, 2, 3, -7.5e-1\n\
+             5\n3, 1, 1e0, 1, 1, -5e-1, 2, 1, -5e-1, 1, 2, -5e-1\n2, 2, -5e-1\n"
+            ),
+            "{inp}"
+        );
+        // A thermal model (no elastic material) writes dof 11.
+        let mut th = Model::default();
+        th.k.insert("a".to_string(), Conductivity::new(1.0));
+        th.equations = vec![row((3, 0), &[((0, 0), 1.0)])];
+        let inp = write_model(&mesh, &th).unwrap();
+        assert!(
+            inp.ends_with("*EQUATION\n2\n4, 11, 1e0, 1, 11, -1e0\n"),
+            "{inp}"
+        );
+        // A constant or a gap is row AV's.
+        for bad_row in [
+            rumi_fem::Constraint {
+                b: 1.0,
+                ..row((3, 2), &[])
+            },
+            rumi_fem::Constraint {
+                gap: Some((0, 1.0)),
+                ..row((3, 2), &[])
+            },
+        ] {
+            m.equations = vec![bad_row];
+            assert!(
+                matches!(write_model(&mesh, &m), Err(Error::Model { detail }) if detail.contains("not implemented"))
+            );
+        }
+    }
+
+    /// A component outside the model's dofs (structural 0-2, thermal 0) is refused, naming the row.
+    #[test]
+    fn equation_component_out_of_range_is_refused() {
+        let mut mesh = one_tet10();
+        mesh.tet_mids.clear();
+        let row = |slave, terms: &[((usize, usize), f64)]| rumi_fem::Constraint {
+            slave,
+            terms: terms.to_vec(),
+            gap: None,
+            b: 0.0,
+        };
+        let mut m = model();
+        let mut th = Model::default();
+        th.k.insert("a".to_string(), Conductivity::new(1.0));
+        let cases = [
+            (row((3, 2), &[((0, 3), 1.0)]), false),
+            (row((3, 3), &[((0, 2), 1.0)]), false),
+            (row((3, 0), &[((0, 1), 1.0)]), true),
+        ];
+        for (r, thermal) in cases {
+            let model = if thermal { &mut th } else { &mut m };
+            model.equations = vec![r];
+            let got = write_model(&mesh, model);
+            assert!(
+                matches!(&got, Err(Error::Model { detail })
+                    if detail.contains("equation row 0") && detail.contains("component")),
+                "{got:?}"
+            );
+        }
     }
 
     fn model_ab() -> Model {
@@ -1233,6 +1389,53 @@ mod tests {
             assert!(m.contains("AX") && m.contains(tag), "{m}");
             assert!(!m.contains("not a boundary tag"), "{m}");
         }
+    }
+
+    /// oracle: spec ADR-0058: a `*FILM` on a quad-faced tag is refused with `tag_faces`' wording (tag, "quad faces", row AX).
+    #[test]
+    fn film_quad_refusal_goes_through_tag_faces() {
+        let mut mesh = tagged_tet4();
+        mesh.boundary_quads.insert("f1".into(), vec![[0, 1, 2, 3]]);
+        let e = write_step(
+            &mesh,
+            &Step::Thermal {
+                convection: &[film("f1")],
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(e, Error::Model { .. }), "{e:?}");
+        let m = e.to_string();
+        assert!(
+            m.contains("f1") && m.contains("quad faces") && m.contains("row AX"),
+            "{m}"
+        );
+    }
+
+    /// oracle: CalculiX 2.23 manual, `*SURFACE` (element faces `Sn`) and `*TIE` (`ADJUST=NO`, dependent surface
+    /// first); the face numbers are `film_face_numbers`'.
+    #[test]
+    fn tie_cards() {
+        let mut mesh = tagged_tet4();
+        let mut m = model();
+        m.ties = vec![rumi_fem::Tie {
+            slave: "f1".into(),
+            master: "f2".into(),
+        }];
+        let inp = write_model(&mesh, &m).unwrap();
+        assert!(
+            inp.ends_with(
+                "*SURFACE, NAME=TIES1\n1, S1\n*SURFACE, NAME=TIEM1\n1, S2\n\
+                 *TIE, NAME=TIE1, ADJUST=NO\nTIES1, TIEM1\n"
+            ),
+            "{inp}"
+        );
+        // A quad face on either tag (row AX) or an unknown tag is a model error naming the tag.
+        mesh.boundary_quads.insert("f2".into(), vec![[0, 1, 2, 3]]);
+        let e = write_model(&mesh, &m).unwrap_err().to_string();
+        assert!(e.contains("AX") && e.contains("f2"), "{e}");
+        m.ties[0].master = "nope".into();
+        let e = write_model(&tagged_tet4(), &m).unwrap_err().to_string();
+        assert!(e.contains("nope"), "{e}");
     }
 
     #[test]

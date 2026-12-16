@@ -11,6 +11,7 @@ use rumi_predicates::Orientation;
 
 pub mod export;
 pub mod interface;
+pub mod merge;
 pub mod msh;
 pub mod vtk;
 
@@ -21,6 +22,7 @@ pub use export::{
     write_export_fields, write_export_modal, write_export_series,
 };
 pub use interface::{Interface, SplitRecord, split_interface, split_interfaces, split_records};
+pub use merge::merge;
 pub use msh::read_msh;
 pub use vtk::{write_vtk, write_vtk_surface};
 

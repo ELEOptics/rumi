@@ -44,7 +44,7 @@ builds check a split mesh, ADR-0067; the user approved the edge 2026-12-08); nev
   (`rumi_mesh_gmsh::open_mesh`, `rumi_mesh_inhouse::open_mesh`) and passes it; the run, files and refusals are
   those of the run without it, which opens the mesh with `rumi_mesh_gmsh::open_mesh`.
 - `StaticInput`: `t_ref`, `materials`, `body_force`, `rollers`, `mounts: &[Mount]`, `nodal_stress: bool`.
-- `StaticOptions`: `export`, `pressure`, `gravity`, `general`, `bonds`, `mesh`, `time`, each below; `StaticOptions::default()`
+- `StaticOptions`: `export`, `pressure`, `gravity`, `general`, `bonds`, `ties`, `mesh`, `time`, each below; `StaticOptions::default()`
   is none of them.
 - `time: Option<Time>` and `stored_time(&Run, Option<Time>) -> Result<Option<String>, Error>`: a thermal run made by
   `rumi-thermal-transient` needs a `time` whose key (Rust's `{}` text of the `f64`) is in its `times.json` `keys`, and the
@@ -137,6 +137,15 @@ let run = run_static(
   copies after; `interfaces.json` lists each split with its `bond` (`between`, `k_n_Pa_m`, `k_s_Pa_m`,
   `thickness_mm`, `alpha_1_K`). The reactions include the bonds. `Bond`: defined here; `BondLayer`,
   `Compressibility`, `apparent_modulus`: re-exports from `rumi-fem`.
+- `options.ties: &[Tie]` (plan 3227, ADR-0079): `Tie { slave, master }`, two boundary face tag names of the run's mesh
+  (`rumi_fem::Tie`, re-exported). Each slave node is held to the master tag's faces by `rumi_fem::tie_rows` (3
+  components; Tri6 on a Tet10 mesh, Tri3 on Tet4), solved with `rumi_fem::solve_elastic_constrained`; a slave node
+  carries no reaction (`reactions_constrained`). `ties` is the run input `ties` only when not empty, so with none the
+  run keeps its id (`src/lib.rs` tests `no_ties_keeps_the_run_id_and_writes_no_input`). `Error::Failed` (`tie`): a
+  slave node component a roller or mount also holds (`slave node <i> of tie <slave>→<master> is also held by mount
+  <name or index> or roller <index> (component <c>)`), a slave node two ties share (names both), a row clash the solve finds, and what `tie_rows` refuses (a
+  slave off every master triangle, an unknown tag). `Error::NotImplemented`: a tie with a non-empty `general`, and a
+  master tag with quads (row AX). `tests/tied_bar.rs` is the Tet10 bar of two blocks (O1, O4).
 - `GeneralMaterial`, `EngineeringConstants`, `Expansion`, `ExpansionCurve`, `MaterialFrame`: re-exports from
   `rumi-fem` (its README says what each holds and checks).
 - `ElasticMaterial`: re-export of `rumi_fem::ElasticMaterial` (`e`, `nu`, `alpha`).
