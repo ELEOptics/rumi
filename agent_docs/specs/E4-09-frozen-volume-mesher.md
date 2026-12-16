@@ -16,7 +16,7 @@
   `PLANAR_SNAP` of their edge or plane by CR [#3249] (the user's "Accept 1e-9 mm, reuse it (Recommended)", 2026-12-14;
   Outputs, `Frozen`); `improve`'s stall end test and `IMPROVE_STALL_GAIN` by CR [#3299] (the user's "Approve as
   written (Recommended)", 2026-12-15; part 2, Constants); a wall swap at a reported point by CR [#3300] (the user's
-  "I approve rumi's two CRs", 2026-12-15; Outputs, `Frozen`)
+  "I approve rumi's two CRs", 2026-12-15, and "Yes, I accept" for the revised sentence, 2026-12-15; Outputs, `Frozen`)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
@@ -130,7 +130,8 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
   be tiled by triangles of its tag whose extra vertices are those reported points on its edges, wound as it is: undoing
   each point's split, newest first (its four triangles, wound one way around it, merge pairwise into the two triangles of
   the edge it split), gives the surface's triangles up to the quad diagonals above. **A wall swap at a reported point**
-  (CR [#3300], the user's "I approve rumi's two CRs", 2026-12-15): E4-08 step 1's wall swap may change the diagonal of
+  (CR [#3300], the user's "I approve rumi's two CRs", 2026-12-15, and for this sentence as revised "Yes, I accept",
+  2026-12-15): E4-08 step 1's wall swap may change the diagonal of
   a quad that holds a reported point, so where a point has not the four triangles of a split (two, on a flat patch's
   chain), the quads of two triangles of one tag that have the point on a diagonal are put back on their other
   diagonal first, one at a time, each only if the two triangles it gives back have outward normals within
