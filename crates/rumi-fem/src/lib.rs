@@ -186,7 +186,8 @@ pub enum Error {
     },
     /// A constraint row (ADR-0079, [`Constraint`]) is refused: its slave is fixed, is the slave of two rows,
     /// or is another row's master, a dof or gap index is not in the model, or (conduction on a Tet10 mesh,
-    /// which solves the corners only) it names a mid-edge node as slave or master.
+    /// which solves the corners only) it names a mid-edge node as slave or master, or it takes its own
+    /// slave as a master.
     ///
     /// `second` is `Some` only for the two-row clashes: a slave of two rows, and a master that is another
     /// row's slave. Every other cause is one row and leaves it `None`.

@@ -54,7 +54,8 @@ impl Reduction {
     /// components per node, the last `extras` dofs the retained extras. A slave of two rows, or a row's
     /// master that is another row's slave, is [`Error::Constraint`] naming both rows (`second` is `Some`).
     /// A slave that is fixed, a dof (node, component) not in the model, or a gap dof the model does not
-    /// have is [`Error::Constraint`] naming that one row (`second` is `None`).
+    /// have, or a row that takes its own slave dof as a master, is [`Error::Constraint`] naming that one
+    /// row (`second` is `None`).
     pub(crate) fn new(
         ncomp: usize,
         extras: usize,
