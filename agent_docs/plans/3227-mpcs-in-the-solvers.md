@@ -1,6 +1,6 @@
 # Plan [#3227]: MPCs in the solvers
 
-Status: approved 2026-12-14
+Status: done 2026-12-15
 Branch: `plan/3227-mpcs-in-the-solvers` PR: the draft PR from this branch Depends on: plan [#3052] (row AR, merged 2026-12-14, PR [#3063]) Roadmap: `agent_docs/roadmap.md`, row AU
 Course check: M1 — M1 is the first time the elimination runs inside rumi's production elastic solve and a structural run, on the tie whose miss AR measured; M2 repeats the same shape for conduction and CalculiX. Switch signal: at M1's demo the tied Tet10 bar's uniform-strain miss at s = 5 mm differs from AR's 1.415e-4 by more than 10% (the production rows are not the spike's), or a no-tie elastic solve differs from today's by any bit, or M1 passes 18 items (twice its 9)
 
@@ -198,6 +198,10 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-15 headless: backlog [#3297] into M2 (review M2 round 7, finding 1: `solve_elastic_constrained`'s rustdoc wrap) (row: milestone acceptance within the plan).
 - 2026-12-15 headless: breaker at 0 blocking, M2 round 7 (row: milestone acceptance within the plan).
 - 2026-12-15 headless: review M2 round 8: 0 blocking, nothing pulled in; M2 accepted, every acceptance test has a machine oracle (row: milestone acceptance within the plan).
+- 2026-12-15 headless: caught up with `origin/main` (catchup.sh: clean merge), full `scripts/check.sh` green on the merge.
+- 2026-12-15 headless: `CLAUDE.md` commands re-verified after the catch-up: full `scripts/check.sh` green on the clean tree; `rumi tools` lists the tools; `rumi-mcp-mesh`, `-thermal`, `-structural` bins exist; `core.hooksPath` is `.githooks`; cargo-deny 0.20.2, `uvx`, the Gmsh venv and the CalculiX conda `ccx` (2.23) present.
+- 2026-12-15 headless: Status done; roadmap row AU marked done.
+- 2026-12-15 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
 
 [#3012]: https://github.com/ELEOptics/rumi/issues/3012
 [#3027]: https://github.com/ELEOptics/rumi/issues/3027
