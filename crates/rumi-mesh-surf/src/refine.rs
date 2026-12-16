@@ -837,6 +837,20 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             return Ok(());
         }
         if bad.is_empty() && !face_asked {
+            // SCRATCH (#3325 follow-up): the angle rule's count per pass.
+            if scratch_face_log() {
+                eprintln!(
+                    "FACEUNDER face {} pass {scratch_pass}: {under} under the floor of {} kept, {} with a circumcentre placed (last {})",
+                    face.index(),
+                    tris.len(),
+                    angle_only.len(),
+                    if last_under == usize::MAX {
+                        "none".to_string()
+                    } else {
+                        last_under.to_string()
+                    }
+                );
+            }
             // Only the angle rule is left: a round that leaves no fewer triangles under the floor ends the loop.
             if under >= last_under {
                 return Ok(());
