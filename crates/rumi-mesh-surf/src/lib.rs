@@ -747,3 +747,114 @@ mod tests {
         assert_eq!(redo, BTreeSet::from([face]));
     }
 }
+
+/// SCRATCH (#3296): a ring's surface by `mesh_capped`, from `SCRATCH_SURF` = "inner,outer,length,size,cap" (mm and a
+/// round cap), at `mesh_parts`' params (the size, 20 degrees). Prints the result, the time and the rounds, and per tag
+/// the triangles, the worst 3D angle and the triangles under 20 degrees, all and with two nodes on the cut (y = 0, x > 0).
+// oracle: measurement a printout of the run, asserting nothing
+#[cfg(test)]
+mod scratch_seam {
+    use super::*;
+
+    #[test]
+    fn scratch_surf_ring() {
+        let Ok(spec) = std::env::var("SCRATCH_SURF") else {
+            return;
+        };
+        let v: Vec<f64> = spec.split(',').map(|x| x.parse().unwrap()).collect();
+        let part = rumi_parts::PartSpec::Spacer(rumi_parts::Ring {
+            name: "ring".into(),
+            frame: rumi_parts::axis_frame(),
+            inner_radius: rumi_core::Length::new(v[0]),
+            outer_radius: rumi_core::Length::new(v[1]),
+            length: rumi_core::Length::new(v[2]),
+        })
+        .build(rumi_brep::NoChecker)
+        .unwrap();
+        let params = Params {
+            sizing: Some(Sizing {
+                max_edge: rumi_core::Length::new(v[3]),
+                min_angle: rumi_core::units::Angle::new(20f64.to_radians()),
+            }),
+            ..Params::default()
+        };
+        let t = std::time::Instant::now();
+        let r = mesh_capped(&part.brep, part.solid(), &params, v[4] as usize);
+        let secs = t.elapsed().as_secs_f64();
+        let (m, rep) = match r {
+            Ok(x) => x,
+            Err(e) => {
+                eprintln!("SURF {spec}: error {e} in {secs:.1} s");
+                return;
+            }
+        };
+        eprintln!(
+            "SURF {spec}: meshed in {secs:.1} s, {} rounds, {} nodes",
+            rep.rounds,
+            m.nodes.len()
+        );
+        let p = |i: usize| {
+            [
+                m.nodes[i].x.value(),
+                m.nodes[i].y.value(),
+                m.nodes[i].z.value(),
+            ]
+        };
+        let on_cut = |i: usize| p(i)[1] == 0.0 && p(i)[0] > 0.0;
+        let near = (0..m.nodes.len())
+            .filter(|&i| {
+                p(i)[0] > 0.0
+                    && p(i)[1] != 0.0
+                    && p(i)[1].abs() < rumi_core::tolerance::COINCIDENT.length().value()
+            })
+            .count();
+        let mut dup = 0;
+        for i in 0..m.nodes.len() {
+            for j in i + 1..m.nodes.len() {
+                let d = (0..3)
+                    .map(|k| (p(i)[k] - p(j)[k]).powi(2))
+                    .sum::<f64>()
+                    .sqrt();
+                if d < rumi_core::tolerance::COINCIDENT.length().value() {
+                    dup += 1;
+                }
+            }
+        }
+        eprintln!(
+            "SURF {spec}: nodes within COINCIDENT of the cut and off it: {near}; node pairs within COINCIDENT: {dup}"
+        );
+        for (tag, tris) in &m.boundary {
+            let (mut worst, mut under, mut under_cut, mut worst_cut) = (180.0f64, 0, 0, 180.0f64);
+            for t in tris {
+                let q = t.map(p);
+                let ang = (0..3)
+                    .map(|k| {
+                        let (a, b, c) = (q[k], q[(k + 1) % 3], q[(k + 2) % 3]);
+                        let u = [0, 1, 2].map(|j| b[j] - a[j]);
+                        let w = [0, 1, 2].map(|j| c[j] - a[j]);
+                        let d = u[0] * w[0] + u[1] * w[1] + u[2] * w[2];
+                        let n = (u.iter().map(|x| x * x).sum::<f64>()
+                            * w.iter().map(|x| x * x).sum::<f64>())
+                        .sqrt();
+                        (d / n).clamp(-1.0, 1.0).acos().to_degrees()
+                    })
+                    .fold(180.0f64, f64::min);
+                worst = worst.min(ang);
+                let cut = t.iter().filter(|&&i| on_cut(i)).count() >= 2;
+                if cut {
+                    worst_cut = worst_cut.min(ang);
+                }
+                if ang < 20.0 {
+                    under += 1;
+                    if cut {
+                        under_cut += 1;
+                    }
+                }
+            }
+            eprintln!(
+                "SURF {spec} {tag}: {} triangles, worst {worst:.4} deg, under 20: {under} ({under_cut} on the cut), worst on the cut {worst_cut:.4}",
+                tris.len()
+            );
+        }
+    }
+}
