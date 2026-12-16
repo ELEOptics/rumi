@@ -23,7 +23,7 @@ release scorer, `one step-at`, alone on one machine with no budget:
 | | outcome | time |
 | -- | -- | -- |
 | main | refused:mesh-tet, brep:7 | 58.6 s |
-| P | refused:boundary, brep:17 (#3336), failing the check right after `recover` | 165.9 s |
+| P | refused:boundary, brep:17 ([#3336]), failing the check right after `recover` | 165.9 s |
 
 So under the tier's 90 CPU s, ctc_03 rc is over-budget (rank 4), and `the_committed_tier_has_not_regressed` fails on it
 (farm rumi-87b8256-1216-084321: 1,861 passed, 1 failed). With no budget it is refused in both, at a later stage under P.

@@ -191,8 +191,9 @@ pub const MESH_MIN_PIECE: DistTol = DistTol(Length::new(1e-3));
 /// such pass, which end a face's angle loop (spec E4-05 step 6, "no lower", CR #3332: the user's "P", 2026-12-16).
 /// 3 (count): the same patience as `IMPROVE_PATIENCE`, a constant of its own because it judges another loop. Measured on
 /// the ring 17.5 x 40 x 100: its planar ends reach the 20 degree floor at 20 and 10 mm (and at 46.5 mm with #3296's seam
-/// rule), where at 20 mm one such pass ended them with 238 of 268 triangles under it. Each end counts 234, 234, 237
-/// before it falls, so 3 is the least patience that gets it through (2 leaves 238 under).
+/// rule), where at 20 mm one such pass ended them with 238 of 268 and 237 of 265 triangles under it. In the first
+/// triangulation one end counts 234, 234, 234 and the other 234, 234, 237 before it falls, and each later split round
+/// likewise, so 3 is the least patience that gets them through (2 leaves 238 and 240 under).
 pub const MESH_FLOOR_PATIENCE: usize = 3;
 
 /// The planarize snap of boundary recovery (spec E4-07, step 1): the largest spread of one coordinate over the

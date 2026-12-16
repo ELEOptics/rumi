@@ -2,7 +2,8 @@
 //! a row with no fewer triangles under the floor, so the ends' first passes of slivers do not end it.
 //!
 //! oracle: property spec E4-05 step 6 (the angle rule's floor, the user's 20 degrees) as amended by CR #3332; the ring
-//! of #3332, whose ends stopped after one pass at 20 mm with 238 of 268 triangles under the floor
+//! of #3332, whose ends stopped after one pass with no fewer under the floor, at 20 mm with 238 of 268 and 237 of 265 triangles
+//! under it
 
 use rumi_core::units::{Angle, Length};
 use rumi_mesh_surf::{Params, Sizing};
@@ -23,7 +24,7 @@ fn min_corner(p: [[f64; 3]; 3]) -> f64 {
 }
 
 /// Given the ring 17.5 x 40 x 100 at a size of 20 mm and the 20 degree floor, whose planar ends left the angle loop
-/// after its first pass with about 238 triangles under the floor (#3332); when its surface is meshed; then no triangle of
+/// after one pass with no fewer under the floor, with 238 of 268 and 237 of 265 triangles under it (#3332); when its surface is meshed; then no triangle of
 /// either end is under the floor.
 #[test]
 fn a_ring_s_planar_ends_reach_the_angle_floor() {

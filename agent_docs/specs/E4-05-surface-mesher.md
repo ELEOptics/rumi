@@ -317,7 +317,7 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      with one boundary piece): 4 splits at 11.54 and 20 degrees clear both. The user's decision (plan #2351, 2026-11-23):
      spade's angle limit stays off, and step 6 splits.
    - **The loop's end.** The loop within one triangulation ends when no triangle is bad, or, in a round with no triangle bad by chord or
-     normal, when every triangle bad by angle only was skipped or refused, or their count under `min_angle` has been no lower than in the last such round in `MESH_FLOOR_PATIENCE` (3) rounds in a row that had no triangle bad by chord or normal (each compared with the round before it, not with the best so far) ("no lower", fired 55 times on barrel at 30 degrees, none
+     normal, when every triangle bad by angle only was skipped or refused, or their count under `min_angle` has been no lower than in the last such round in `MESH_FLOOR_PATIENCE` (3) rounds in a row that had no triangle bad by chord or normal (each compared with the last such round, not with the best so far; a round with a chord- or normal-bad triangle in between is not counted and does not start the count again) ("no lower", fired 55 times on barrel at 30 degrees, none
      at 20, when one such round ended it; one ended a ring's planar ends with most of their triangles under the floor, where a pass drops most of its placed points and so counts as many slivers as before, CR [#3332]; #2421, #2469: a round with a chord- or normal-bad triangle never ends the loop by this rule, so a chord miss is never left unrefined, unless every such triangle asks for a split); triangles left under `min_angle` are not an error. A face that asks for a split keeps its loop until a pass inserts nothing, or by one round of "no lower" counted on the triangles under the floor that do not ask (above, CR [#3150]; CR [#3332]'s patience is not applied there).
      The budget (e) counts these points too; a chart lift counts as a point.
    - **Flip pass.** After the loop and the drop below, on each face's triangles: an interior edge, one shared by two of
@@ -394,6 +394,9 @@ All in `rumi_core::tolerance`, each with unit, kind and a justification comment,
   densest face estimated above needs about 1000 inserted points; the budget is two decades above, so a face over it is
   mis-sampled or degenerate, not large. The constants item measures the largest insertion count over the fixtures and
   records it here.
+- `MESH_FLOOR_PATIENCE` = 3 angle-only rounds in a row (a count), added by CR [#3332]: the "no lower" end's patience.
+  It is the least that brings a ring's planar ends to the floor: in the first triangulation one end counts 234, 234, 234
+  and the other 234, 234, 237 before it falls, and each later split round likewise.
 
 ## Onshape tolerance mapping (O4)
 
@@ -419,9 +422,6 @@ Edge sampling is linear in the samples. A face is `O(n log n)` for `n` points in
 round in the classification (`refine` walks every face): the loop runs in rounds, each round one `refine`, and rounds are
 few (the sag falls as the square of the size; the budget bounds the rest). Budget: the bar meshes in well under a
 second; each fixture in the debug test build in under 60 s, the Cooke last; the run time is reported, not asserted.
-
-- `MESH_FLOOR_PATIENCE` = 3 angle rounds in a row (a count), added by CR [#3332]: the "no lower" end's patience. It is
-  the least that brings a ring's planar ends to the floor (each counts 234, 234, 237 before it falls).
 
 ## Test plan
 
@@ -473,7 +473,7 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 - Corpus impact: none; the fixtures are read only.
 
 - CR [#3332]: `rumi-mesh-inhouse/tests/ring_ends.rs`, `a_ring_s_planar_ends_reach_the_angle_floor` (Ring 17.5 x 40 x
-  100 at 20 mm: no triangle of either planar end under the 20 degree floor; on main 238 of 268), and `refine.rs`'s
+  100 at 20 mm: no triangle of either planar end under the 20 degree floor; on main 238 of 268 and 237 of 265), and `refine.rs`'s
   `the_angle_loop_ends_on_the_third_pass_in_a_row_with_no_fewer_under`.
 
 ## Out of scope
