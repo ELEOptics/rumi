@@ -2705,6 +2705,112 @@ mod tests {
         boundary_failed(check_boundary(&surface, &moved, &mesh));
     }
 
+    /// NIST ftc_08 ap242-e2's brep:17 under B1's chord (#3342, layer 3), as recover and refine left it: five triangles
+    /// of one tag (surface node ids 253, 8144, 18500, 18493, 2758, 18557, 2759 in the dump), of which recover split
+    /// the edges 0-1 at node 7, 0-3 at 8, 0-2 at 9 and 1-2 at 10 (ids 113097, 113100, 113101, 113106: each the exact
+    /// midpoint), so the triangle 1-0-2 has all three edges split; refine then swapped two diagonals inside it, 7-0 to
+    /// 8-9 and 7-2 to 9-10. The point 9 has six triangles, and two put-backs give its four.
+    fn ftc08_brep17() -> (SurfaceMesh, Vec<rumi_core::units::Point3>, VolumeMesh) {
+        let at = |x: u64, y: u64, z: u64| [f64::from_bits(x), f64::from_bits(y), f64::from_bits(z)];
+        let surface_nodes = [
+            at(0x40617b7ae147ae14, 0x40589b3333333333, 0x0000000000000000),
+            at(0x40617b7ae147ae14, 0x40589b3333333333, 0x3ff451eb851eb850),
+            at(0x40617dbcafc22ee7, 0x4058c4b3c2bf38de, 0x3fe9a7d5bd262240),
+            at(0x40617c33f17a1edd, 0x4058839e3acc4ca8, 0x3fe4d7e0ba3f5410),
+            at(0x40617de6639c83ec, 0x4058c627cab8187e, 0x0000000000000000),
+            at(0x40617cb1ff347edd, 0x4058b9bca174f46f, 0x3ff3f1b1543027a8),
+            at(0x40617de6639c83ec, 0x4058703e9bae4de7, 0x0000000000000000),
+        ];
+        let surface = SurfaceMesh {
+            nodes: surface_nodes.iter().map(|&[x, y, z]| pt(x, y, z)).collect(),
+            boundary: [(
+                "f".to_string(),
+                vec![[4, 2, 0], [1, 3, 0], [6, 0, 3], [1, 0, 2], [5, 1, 2]],
+            )]
+            .into_iter()
+            .collect(),
+            ..SurfaceMesh::default()
+        };
+        let (nodes, mut mesh) = split_of(
+            surface.clone(),
+            &[
+                (
+                    [0, 1],
+                    at(0x40617b7ae147ae14, 0x40589b3333333333, 0x3fe451eb851eb850),
+                ),
+                (
+                    [0, 3],
+                    at(0x40617bd89aa6d585, 0x40588f41d0a5b8fa, 0x3fd51ca470e8513a),
+                ),
+                (
+                    [0, 2],
+                    at(0x40617c9bc884ee7e, 0x4058aff37af93608, 0x3fd9a7d5bd262240),
+                ),
+                (
+                    [1, 2],
+                    at(0x40617c9bc884ee7e, 0x4058aff37af93608, 0x3ff092eb31d8e4b8),
+                ),
+            ],
+        );
+        // Refine's triangles in the dump's order (the undo tries its put-backs in triangle order): recover's split
+        // triangles with the two swaps made, 7-8-0 and 7-0-9 to 9-7-8 and 8-0-9, 7-9-2 and 10-7-2 to 10-7-9 and 9-2-10.
+        let refined: Vec<[usize; 3]> = vec![
+            [4, 9, 0],
+            [4, 2, 9],
+            [1, 3, 7],
+            [7, 3, 8],
+            [6, 0, 8],
+            [6, 8, 3],
+            [8, 0, 9],
+            [9, 7, 8],
+            [9, 2, 10],
+            [1, 7, 10],
+            [10, 7, 9],
+            [5, 1, 10],
+            [5, 10, 2],
+        ];
+        let rotated = |t: [usize; 3]| {
+            let k = (0..3).min_by_key(|&k| t[k]).unwrap_or(0);
+            [t[k], t[(k + 1) % 3], t[(k + 2) % 3]]
+        };
+        let mut split: Vec<[usize; 3]> = mesh.boundary["f"].iter().map(|&t| rotated(t)).collect();
+        for (old, new) in [
+            ([7, 8, 0], [9, 7, 8]),
+            ([7, 0, 9], [8, 0, 9]),
+            ([7, 9, 2], [10, 7, 9]),
+            ([10, 7, 2], [9, 2, 10]),
+        ] {
+            let k = split
+                .iter()
+                .position(|&t| t == rotated(old))
+                .expect("recover's split triangle");
+            split[k] = rotated(new);
+        }
+        let mut sorted: Vec<[usize; 3]> = refined.iter().map(|&t| rotated(t)).collect();
+        sorted.sort_unstable();
+        split.sort_unstable();
+        assert_eq!(
+            sorted, split,
+            "the refined list is recover's split with the two swaps"
+        );
+        mesh.boundary.insert("f".to_string(), refined);
+        (surface, nodes, mesh)
+    }
+
+    /// Given [`ftc08_brep17`]; when its boundary is checked; then it passes. Point 10 undoes first (newest first), its
+    /// put-back leaving 9 six triangles. At 9 the first put-back in triangle order, 9-2 to 4-1, is within `MESH_ANGLE`
+    /// and moves the count to five, but no second one then gives the four of a split; the undo backs it out and takes
+    /// the pair that puts 7-0 and 7-2 back.
+    /// oracle: property spec E4-09 as amended by CR #3300 (a wall swap at a reported point is put back within
+    /// `MESH_ANGLE`, at most as many as the point's count is off); measurement ftc_08 ap242-e2's B1 surface dump, refused
+    /// here (#3342)
+    #[test]
+    fn a_split_triangle_with_two_swaps_inside_is_undone_by_searching_its_put_backs() {
+        let (surface, nodes, mesh) = ftc08_brep17();
+        check_boundary(&surface, &nodes, &mesh)
+            .expect("the two swaps inside the split triangle are put back");
+    }
+
     /// Given [`ctc03_brep17`]; when its boundary is checked; then it passes: the half 3-6-8 is on both patches' nodes and
     /// nearer the flat patch's plane in `f64`, but its directed edge 3-6 is the single triangle's, so it is compared
     /// with that one.
