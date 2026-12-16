@@ -706,14 +706,48 @@ fn split_for_bonds(
     let mut layers: Vec<Layer> = order.into_iter().map(Layer::Bond).collect();
     for (i, p) in pretension.iter().enumerate() {
         let [a, b] = &p.between;
+        let apart = if share_a_face(&split, a, b) {
+            String::new()
+        } else {
+            "the regions share no face: ".to_string()
+        };
         let (next, interface) = rumi_mesh::split_interface(&split, a, b)
-            .map_err(|e| failed("pretension", format!("pretension[{i}] {a}|{b}: {e}")))?;
+            .map_err(|e| failed("pretension", format!("pretension[{i}] {a}|{b}: {apart}{e}")))?;
         split = next;
         interfaces.push(interface);
         layers.push(Layer::Pretension(i));
     }
     check_split(&split, &interfaces)?;
     Ok((split, interfaces, layers))
+}
+
+/// Whether a tet of region `a` and a tet of region `b` have a face in common. True when either region is
+/// not in the mesh or the mesh has no region per tet: `split_interface` then names the refusal.
+fn share_a_face(mesh: &VolumeMesh, a: &str, b: &str) -> bool {
+    use std::collections::HashSet;
+    const FACES: [[usize; 3]; 4] = [[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]];
+    if mesh.regions.len() != mesh.tets.len()
+        || !mesh.regions.iter().any(|r| r == a)
+        || !mesh.regions.iter().any(|r| r == b)
+    {
+        return true;
+    }
+    let faces_of = |region: &str| -> HashSet<[usize; 3]> {
+        mesh.tets
+            .iter()
+            .zip(&mesh.regions)
+            .filter(|(_, r)| r.as_str() == region)
+            .flat_map(|(t, _)| {
+                FACES.map(|f| {
+                    let mut key = f.map(|i| t[i]);
+                    key.sort_unstable();
+                    key
+                })
+            })
+            .collect()
+    };
+    let in_a = faces_of(a);
+    faces_of(b).iter().any(|f| in_a.contains(f))
 }
 
 /// The area of an interface's cut, mm^2: a's triangles.

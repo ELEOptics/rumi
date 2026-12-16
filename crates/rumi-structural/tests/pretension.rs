@@ -281,3 +281,92 @@ fn a_fixed_copy_names_the_support() {
     let detail = failed(run(&t, &[pretension(0.0)], &[], &[], &root));
     assert!(detail.contains("pretension[0]"), "{detail}");
 }
+
+/// Given the joint (`bolted_joint.step`) and a pretension on `bolt_nut` and `plate_top`, regions that share no
+/// face; when `run_static` runs; then it is refused as `pretension` naming `pretension[0]`, both regions and
+/// that they share no face.
+/// oracle: spec the plan's refusals (CR #3327)
+#[test]
+fn regions_that_share_no_face_are_named() {
+    let root = fresh("pretension-no-face");
+    let step = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/step/bolt/bolted_joint.step");
+    let held = [("plate_bottom:bottom".to_string(), Temperature::new(T_REF))];
+    let k: BTreeMap<String, Conductivity> = ["plate_top", "plate_bottom", "bolt_head", "bolt_nut"]
+        .map(|r| (r.to_string(), Conductivity::new(10.0)))
+        .into();
+    let t = rumi_thermal::run_steady_meshed_joined(
+        &step,
+        &MeshSpec {
+            size: Length::new(3.0),
+            order: ElementOrder::Linear,
+            boolean_tolerance: IMPORT_BOOLEAN.length(),
+        },
+        &SteadyLoads {
+            fixed: &[],
+            fixed_faces: &held,
+            convection: &[],
+            flux: &[],
+            power: &[],
+            k: &k,
+            q: HeatGeneration::default(),
+            source: None,
+        },
+        ExportDetail::Faces,
+        &BTreeMap::new(),
+        &[],
+        &root,
+    )
+    .expect("thermal run");
+    let m = ElasticMaterial {
+        e: Stress::new(E_N_MM2 * 1e6),
+        nu: Ratio::new(0.3),
+        alpha: Cte::new(1.2e-5),
+    };
+    let materials: BTreeMap<String, ElasticMaterial> = k.keys().map(|r| (r.clone(), m)).collect();
+    let zero = Some(Length::new(0.0));
+    let at = |x: f64, y: f64| Point3 {
+        x: Length::new(x),
+        y: Length::new(y),
+        z: Length::new(0.0),
+    };
+    let mounts = [
+        Mount::Point {
+            at: at(0.0, 0.0),
+            u: [zero, zero, zero],
+        },
+        Mount::Point {
+            at: at(40.0, 0.0),
+            u: [None, zero, zero],
+        },
+        Mount::Point {
+            at: at(0.0, 40.0),
+            u: [None, None, zero],
+        },
+    ];
+    let pretension = [Pretension {
+        between: ["bolt_nut".into(), "plate_top".into()],
+        force: Force::new(FORCE_N),
+    }];
+    let r = run_static(
+        &t,
+        &StaticInput {
+            t_ref: Temperature::new(T_REF),
+            materials: &materials,
+            body_force: [BodyForce::new(0.0); 3],
+            rollers: &[],
+            mounts: &mounts,
+            nodal_stress: false,
+        },
+        &StaticOptions {
+            export: ExportDetail::Regions,
+            pretension: &pretension,
+            ..StaticOptions::default()
+        },
+        &root,
+    );
+    let detail = failed(r);
+    for want in ["pretension[0]", "bolt_nut", "plate_top", "share no face"] {
+        assert!(detail.contains(want), "{want}: {detail}");
+    }
+}
