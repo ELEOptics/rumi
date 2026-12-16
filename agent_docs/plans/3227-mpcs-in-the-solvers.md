@@ -145,6 +145,7 @@ rumi against `*EQUATION` and `*TIE` beside their bounds. Proves: O2, O3, O4 (the
 | [#3275] | Knowledge note: a fixed slave names one row | the note keeps #3057's record and adds the HEAD behaviour, because it is the record of a past check; considered rewriting the line (loses the record) | `agent_docs/knowledge/15-mpc-ties-and-pretension.md` | docs only | [#3271] |
 | [#3277] | `Error::Constraint` rustdoc: the mid-edge refusal (CR [#3276]) | the variant's doc lists the mid-edge cause and when `second` is one row or two, because #3267 added a cause and #3274 updated only the two function docs; considered pointing to the function docs (the variant is what callers match on) | `crates/rumi-fem/src/lib.rs` | rustdoc `-D warnings` | [#3274] |
 | [#3278] | `Reduction::new`: own slave as master names one row | a row naming its own slave dof as a master is `second: None` with its own detail, because `second: Some(r)` prints "rows r and r"; considered only documenting it | `crates/rumi-fem/src/mpc.rs` | `mpc::tests::a_row_taking_its_own_slave_as_master_names_one_row` | [#3274] |
+| [#3292] | rumi-fem rustdoc: own slave as master is a one-row refusal | `Reduction::new`'s doc and the `Error::Constraint` variant doc add "or takes its own slave as a master" to the one-row causes, because #3278 added the cause and the variant doc is what callers match on; considered also editing the two solver docs (two more files for one clause) | `crates/rumi-fem/src/mpc.rs`, `crates/rumi-fem/src/lib.rs` | rustdoc `-D warnings` | [#3278] |
 
 ## Risks and spikes
 
@@ -190,6 +191,7 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-15 headless: review M2 round 4, finding 1 filed as CR [#3276], accepted as item [#3277]; backlog [#3278] into M2 (finding 2) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-15 headless: review breaker tripped at M2 round 4 (blocking + pulled in: 6, 1, 2, 2; no fall for two rounds), escalated to the user (row: not listed, one level up: user).
 - 2026-12-15 #3279 (user): continue
+- 2026-12-15 headless: backlog [#3292] into M2 (review M2 round 5, finding 1: the own-slave refusal in the rustdoc lists) (row: milestone acceptance within the plan).
 
 [#3012]: https://github.com/ELEOptics/rumi/issues/3012
 [#3027]: https://github.com/ELEOptics/rumi/issues/3027
@@ -247,6 +249,7 @@ One bullet per entry (bare lines render as one paragraph).
 [#3276]: https://github.com/ELEOptics/rumi/issues/3276
 [#3277]: https://github.com/ELEOptics/rumi/issues/3277
 [#3278]: https://github.com/ELEOptics/rumi/issues/3278
+[#3292]: https://github.com/ELEOptics/rumi/issues/3292
 [#3255]: https://github.com/ELEOptics/rumi/issues/3255
 [#3246]: https://github.com/ELEOptics/rumi/issues/3246
 [#3247]: https://github.com/ELEOptics/rumi/issues/3247
