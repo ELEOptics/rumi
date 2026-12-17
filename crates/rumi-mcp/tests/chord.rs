@@ -116,3 +116,19 @@ fn a_chord_the_mesher_cannot_honour_is_an_invalid_request() {
         assert!(e.detail.contains("inhouse"), "{extra}: {}", e.detail);
     }
 }
+
+/// Given the `mesh` tool's input schema (what `rumi tools` prints); when its properties are read; then `chord_mm` and
+/// `chord_by_tag` are there, each described as `inhouse` only, so an agent reading the schema knows where they apply.
+#[test]
+fn the_mesh_schema_describes_both_chord_fields_as_inhouse_only() {
+    let mesh = rumi_mcp::tools()
+        .into_iter()
+        .find(|t| t.name == "mesh")
+        .expect("the mesh tool");
+    let text = mesh.input_schema.to_string();
+    let props = &mesh.input_schema["properties"];
+    for field in ["chord_mm", "chord_by_tag"] {
+        let description = props[field]["description"].as_str().unwrap_or_default();
+        assert!(description.contains("`inhouse` only"), "{field}: {text}");
+    }
+}
