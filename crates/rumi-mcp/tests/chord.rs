@@ -138,4 +138,11 @@ fn the_mesh_schema_describes_both_chord_fields_as_inhouse_only() {
         by_tag.contains("sharing an edge with them"),
         "the bonded-face rule: {by_tag}"
     );
+    let chord = props["chord_mm"]["description"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        chord.contains("other diagonal") && chord.contains("#3364"),
+        "where the volume mesh may sag past the chord: {chord}"
+    );
 }
