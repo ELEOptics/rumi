@@ -117,7 +117,7 @@ fn sized_surface_at(
 }
 
 /// The largest chord a request meshes at: the default (B1's when not given) or a tag's, whichever is larger. The
-/// overlay matches two samplings of a curve within it, and Tet10 bounds a mid node across parts by twice it.
+/// overlay matches two samplings of a curve within it.
 fn largest_chord(chords: &Chords, max_edge: Length) -> DistTol {
     let default = chords.default.unwrap_or_else(|| sized_chord(max_edge));
     let largest = chords
@@ -1401,7 +1401,8 @@ fn overlaid_surfaces(
     solids: &[(&Brep, &str)],
     max_edge: Length,
     chords: &Resolved,
-) -> Result<interface::Overlaid, Error> {
+) -> Result<(interface::Overlaid, tet10::FaceChords), Error> {
+    let mut faces_at = chords.faces.clone();
     let mut surfaces = solids
         .iter()
         .zip(&chords.faces)
@@ -1414,8 +1415,16 @@ fn overlaid_surfaces(
                 surfaces[k] = sized_surface_at(solids[k].0, max_edge, chords.default, faces)?;
             }
         }
+        faces_at = bonded;
     }
-    interface::overlay_at(&surfaces, max_edge, chords.largest)
+    let overlaid = interface::overlay_at(&surfaces, max_edge, chords.largest)?;
+    Ok((
+        overlaid,
+        tet10::FaceChords {
+            default: chords.default,
+            faces: faces_at,
+        },
+    ))
 }
 
 /// Each face's own mesh tag in the first solid of `brep` (its tag, else `brep:<i>`), as the surface mesher writes it.
@@ -1506,14 +1515,14 @@ fn mesh_assembly(
     solids: &[(&Brep, &str)],
     max_edge: Length,
     chords: &Resolved,
-) -> Result<VolumeMesh, Error> {
+) -> Result<(VolumeMesh, tet10::FaceChords), Error> {
     let mut products = BTreeSet::new();
     if !solids.iter().all(|(_, product)| products.insert(*product)) {
         return Err(Error::NotImplemented {
             what: "rumi_mesh_inhouse::mesh_solids: two solids with one product",
         });
     }
-    let overlaid = overlaid_surfaces(solids, max_edge, chords)?;
+    let (overlaid, meshed_at) = overlaid_surfaces(solids, max_edge, chords)?;
     let mut strict: Vec<BTreeSet<String>> = vec![BTreeSet::new(); overlaid.meshes.len()];
     for bond in &overlaid.bonds {
         strict[bond.a.0].insert(bond.a.1.clone());
@@ -1581,7 +1590,7 @@ fn mesh_assembly(
         }
     }
     merged.boundary = boundary;
-    validated(merged)
+    Ok((validated(merged)?, meshed_at))
 }
 
 /// Meshes the solids of `model` into a `VolumeMesh`: the sized surface (`spec.max_edge`, minimum angle 20 degrees),
@@ -1620,7 +1629,7 @@ pub fn solid_surfaces(model: &StepModel, spec: &Spec) -> Result<Vec<SurfaceMesh>
         [(brep, _)] => Ok(vec![sized_surface_of(brep, spec.max_edge)?]),
         solids => {
             let chords = resolve_chords(solids, spec.max_edge, &Chords::default())?;
-            Ok(overlaid_surfaces(solids, spec.max_edge, &chords)?.meshes)
+            Ok(overlaid_surfaces(solids, spec.max_edge, &chords)?.0.meshes)
         }
     }
 }
@@ -1656,7 +1665,7 @@ pub fn mesh_solids_with_faces(
     spec: &Spec,
     queries: &[FaceQuery],
 ) -> Result<VolumeMesh, Error> {
-    mesh_solids_chords(model, spec, queries, &Chords::default())
+    mesh_solids_chords(model, spec, queries, &Chords::default()).map(|(mesh, _)| mesh)
 }
 
 /// [`mesh_solids_with_faces`] at the caller's `chords` (B2 of #3325), a named face's tag naming it in `by_tag`.
@@ -1665,17 +1674,17 @@ fn mesh_solids_chords(
     spec: &Spec,
     queries: &[FaceQuery],
     chords: &Chords,
-) -> Result<VolumeMesh, Error> {
+) -> Result<(VolumeMesh, tet10::FaceChords), Error> {
     if queries.is_empty() {
-        return mesh_named(&named_solids(model), spec.max_edge, chords);
+        return mesh_named_at(&named_solids(model), spec.max_edge, chords);
     }
     let solids = named_solids(model);
     let matched = faces::match_faces(&solids, queries)?;
     let tagged = faces::tag_copies(&solids, &matched, false);
     let named: Vec<(&Brep, &str)> = tagged.iter().zip(&solids).map(|(b, s)| (b, s.1)).collect();
-    let mesh = mesh_named(&named, spec.max_edge, chords)?;
+    let (mesh, meshed_at) = mesh_named_at(&named, spec.max_edge, chords)?;
     faces::reached(&mesh, &matched, &solids)?;
-    Ok(mesh)
+    Ok((mesh, meshed_at))
 }
 
 /// The Tet10 mesh of a Tet4 mesh of `model`'s solids made with `queries` ([`mesh_solids_with_faces`]): [`promote`]'s
@@ -1691,15 +1700,21 @@ pub fn promote_solids(
     model: &StepModel,
     queries: &[FaceQuery],
 ) -> Result<VolumeMesh, Error> {
-    promote_solids_at(mesh, model, queries, MESH_CHORD)
+    promote_solids_at(
+        mesh,
+        model,
+        queries,
+        &tet10::FaceChords::uniform(MESH_CHORD),
+    )
 }
 
-/// [`promote_solids`] of a mesh whose surface was meshed at `chord` (a sized mesh's, [`sized_chord`]; B1, #3325).
+/// [`promote_solids`] of a mesh whose faces were meshed at `chords` (a sized mesh's, [`sized_chord`], B1; the
+/// caller's, B2 of #3325).
 fn promote_solids_at(
     mesh: &VolumeMesh,
     model: &StepModel,
     queries: &[FaceQuery],
-    chord: DistTol,
+    chords: &tet10::FaceChords,
 ) -> Result<VolumeMesh, Error> {
     let solids = named_solids(model);
     let matched = if queries.is_empty() {
@@ -1709,7 +1724,7 @@ fn promote_solids_at(
     };
     let tagged = faces::tag_copies(&solids, &matched, true);
     let breps: Vec<&Brep> = tagged.iter().collect();
-    tet10::promote_bonded_at(mesh, &breps, chord)
+    tet10::promote_bonded_at(mesh, &breps, chords)
 }
 
 /// Meshes named solids: one alone, or several bonded ([`mesh_solids`]); the name is the region.
@@ -1718,6 +1733,15 @@ fn mesh_named(
     max_edge: Length,
     chords: &Chords,
 ) -> Result<VolumeMesh, Error> {
+    mesh_named_at(solids, max_edge, chords).map(|(mesh, _)| mesh)
+}
+
+/// [`mesh_named`], and the chord each face was meshed at (bonded faces at their shared one), for Tet10.
+fn mesh_named_at(
+    solids: &[(&Brep, &str)],
+    max_edge: Length,
+    chords: &Chords,
+) -> Result<(VolumeMesh, tet10::FaceChords), Error> {
     if solids.is_empty() {
         return Err(Error::Failed {
             what: "inhouse",
@@ -1728,7 +1752,14 @@ fn mesh_named(
     match solids {
         [(brep, product)] => {
             let surface = sized_surface_at(brep, max_edge, resolved.default, &resolved.faces[0])?;
-            validated(volume_of(&surface, &BTreeSet::new(), product, max_edge)?)
+            let mesh = validated(volume_of(&surface, &BTreeSet::new(), product, max_edge)?)?;
+            Ok((
+                mesh,
+                tet10::FaceChords {
+                    default: resolved.default,
+                    faces: resolved.faces,
+                },
+            ))
         }
         _ => mesh_assembly(solids, max_edge, &resolved),
     }
@@ -1766,7 +1797,7 @@ fn distinct_tags(parts: &[Part]) -> Result<(), Error> {
 /// `Error::NotImplemented`.
 pub fn mesh_parts(parts: &[Part], max_edge: Length) -> Result<VolumeMesh, Error> {
     distinct_tags(parts)?;
-    mesh_parts_chords(parts, max_edge, &Chords::default())
+    mesh_parts_chords(parts, max_edge, &Chords::default()).map(|(mesh, _)| mesh)
 }
 
 /// [`mesh_parts`] at the caller's `chords` (B2 of #3325).
@@ -1774,9 +1805,9 @@ fn mesh_parts_chords(
     parts: &[Part],
     max_edge: Length,
     chords: &Chords,
-) -> Result<VolumeMesh, Error> {
+) -> Result<(VolumeMesh, tet10::FaceChords), Error> {
     let solids: Vec<(&Brep, &str)> = parts.iter().map(|p| (&p.brep, p.name.as_str())).collect();
-    mesh_named(&solids, max_edge, chords)
+    mesh_named_at(&solids, max_edge, chords)
 }
 
 /// Meshes the STEP file `step` into a run under `runs_root` (tool `inhouse`), or reuses the complete run of
@@ -1884,15 +1915,10 @@ pub fn mesh_step_chords(
         inputs.push(("surfaces.json", surfaces.as_bytes()));
     }
     cached_run(runs_root, &inputs, || {
-        let mesh = mesh_solids_chords(&model, spec, queries, chords)?;
+        let (mesh, meshed_at) = mesh_solids_chords(&model, spec, queries, chords)?;
         match order {
             Order::Linear => Ok(mesh),
-            Order::Quadratic => validated(promote_solids_at(
-                &mesh,
-                &model,
-                queries,
-                largest_chord(chords, spec.max_edge),
-            )?),
+            Order::Quadratic => validated(promote_solids_at(&mesh, &model, queries, &meshed_at)?),
         }
     })
 }
@@ -2092,14 +2118,10 @@ pub fn mesh_parts_run_chords(
         ("params.json", params.as_bytes()),
     ];
     cached_run(runs_root, &inputs, || {
-        let mesh = mesh_parts_chords(&parts, max_edge, chords)?;
+        let (mesh, meshed_at) = mesh_parts_chords(&parts, max_edge, chords)?;
         match order {
             Order::Linear => Ok(mesh),
-            Order::Quadratic => validated(tet10::promote_at(
-                &mesh,
-                &parts,
-                largest_chord(chords, max_edge),
-            )?),
+            Order::Quadratic => validated(tet10::promote_at(&mesh, &parts, &meshed_at)?),
         }
     })
 }
