@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rumi_core::tolerance::{
-    COINCIDENT, MESH_CHORD, OVERLAY_AREA_FACTOR, OVERLAY_MIN_ANGLE, OVERLAY_POINT_BUDGET,
+    COINCIDENT, DistTol, MESH_CHORD, OVERLAY_AREA_FACTOR, OVERLAY_MIN_ANGLE, OVERLAY_POINT_BUDGET,
 };
 use rumi_core::{Error, Length, Point3};
 use rumi_mesh::SurfaceMesh;
@@ -573,10 +573,11 @@ fn opposite_coplanar(meshes: &[SurfaceMesh], fa: &Face, fb: &Face) -> Option<Poi
 /// The nodes of `other`'s boundary between the ends of `fa`'s boundary edge `[p, q]`, in order from `p` to `q`,
 /// when the two faces sample one curve differently there: `other` (whose winding is opposite) runs from `q` back
 /// to `p` through one or more nodes that are not on `fa`'s boundary, each strictly off the line `p q` (`orient3d`
-/// against `x`: a node on the line is a straight edge's, which step 3 refuses), within `MESH_CHORD` of the segment
-/// (the distance the surface mesher holds every curved edge's chords to, so two samplings of one curve are within it
-/// of each other's chords) and in order along it ([`ahead`], exact, against the faces' plane `plane`). Empty when the
+/// against `x`: a node on the line is a straight edge's, which step 3 refuses), within `chord` of the segment
+/// (the largest chord the surface mesher held the curved edges to, `MESH_CHORD` unless the caller's or a sized mesh's
+/// is larger, so two samplings of one curve are within it of each other's chords; B2 of #3325) and in order along it ([`ahead`], exact, against the faces' plane `plane`). Empty when the
 /// edge is `other`'s too, or the nodes are not such a run.
+#[cfg(test)]
 fn run_between(
     p: Point3,
     q: Point3,
@@ -584,6 +585,19 @@ fn run_between(
     next_b: &HashMap<Key, Vec<Point3>>,
     x: Point3,
     plane: [Point3; 3],
+) -> Vec<Point3> {
+    run_between_at(p, q, on_a, next_b, x, plane, MESH_CHORD.length().value())
+}
+
+/// [`run_between`] of samplings within `chord` of their curve (B2 of #3325).
+fn run_between_at(
+    p: Point3,
+    q: Point3,
+    on_a: &HashSet<Key>,
+    next_b: &HashMap<Key, Vec<Point3>>,
+    x: Point3,
+    plane: [Point3; 3],
+    chord: f64,
 ) -> Vec<Point3> {
     let mut path = Vec::new();
     let mut at = key(q);
@@ -608,7 +622,6 @@ fn run_between(
     let (a, b) = (coords(p), coords(q));
     let d: [f64; 3] = std::array::from_fn(|k| b[k] - a[k]);
     let len2: f64 = d.iter().map(|c| c * c).sum();
-    let chord = MESH_CHORD.length().value();
     let mut last = p;
     for n in &path {
         if orient3d(p, q, *n, x) == Orientation::Zero || !ahead(p, q, last, *n, plane) {
@@ -691,7 +704,13 @@ fn above(t: [Point3; 3]) -> Point3 {
 /// the triangle it replaces (`orient3d` against the planar face's off-plane node, or against a point off the
 /// neighbour's triangle along its normal) is `Failed`. The loops are then identical and bond as identical loops do. Nodes are matched by exact coordinates (ADR-0007): the two runs meet at nodes both solids
 /// have, the curve's first samples.
+#[cfg(test)]
 fn conform(meshes: &[SurfaceMesh]) -> Result<Vec<SurfaceMesh>, Error> {
+    conform_at(meshes, MESH_CHORD.length().value())
+}
+
+/// [`conform`] of samplings within `chord` of their curves (B2 of #3325).
+fn conform_at(meshes: &[SurfaceMesh], chord: f64) -> Result<Vec<SurfaceMesh>, Error> {
     let faces = faces_of(meshes);
     // (mesh, the edge's two nodes as keys from `p` to `q`) -> the nodes to put between them, from `p`, and the
     // off-plane point that orients the planar face the edge bounds.
@@ -713,7 +732,7 @@ fn conform(meshes: &[SurfaceMesh]) -> Result<Vec<SurfaceMesh>, Error> {
                     if !on_g.contains(&key(*p)) || !on_g.contains(&key(*q)) {
                         continue;
                     }
-                    let run = run_between(*p, *q, &on_f, &next_g, x, f.plane);
+                    let run = run_between_at(*p, *q, &on_f, &next_g, x, f.plane, chord);
                     if run.is_empty() {
                         continue;
                     }
@@ -829,6 +848,32 @@ fn keep_surface(before: &[SurfaceMesh], after: &[SurfaceMesh], step: &str) -> Re
     Ok(())
 }
 
+/// Two faces that face each other, each as `(mesh, tag)`, the lower-indexed mesh first.
+pub(crate) type Facing = ((usize, String), (usize, String));
+
+/// The face pairs of different meshes [`overlay`] would try to bond, before it does: planar, coplanar after the
+/// projection, with opposite normals and overlapping boxes, as `(mesh, tag)` of the lower-indexed mesh first. B2 of
+/// #3325 meshes both faces of a pair, and every face next to them, at one chord, so the two samplings of a shared rim are
+/// one sampling.
+///
+/// # Errors
+/// The projection's, as [`overlay`]'s.
+pub(crate) fn facing(input: &[SurfaceMesh]) -> Result<Vec<Facing>, Error> {
+    let projected = project(input)?;
+    let faces = faces_of(&projected);
+    let mut pairs = Vec::new();
+    for (ia, fa) in faces.iter().enumerate() {
+        for fb in &faces[ia + 1..] {
+            for (a, b) in [(fa, fb), (fb, fa)] {
+                if opposite_coplanar(&projected, a, b).is_some() {
+                    pairs.push(((a.mesh, a.tag.clone()), (b.mesh, b.tag.clone())));
+                }
+            }
+        }
+    }
+    Ok(pairs)
+}
+
 /// Finds the planar faces of different meshes that are coplanar (axis-aligned faces within `COINCIDENT` are first
 /// projected onto one coordinate, nodes moving by at most `COINCIDENT`) with opposite normals and overlap, and
 /// replaces each bonded face's triangles so the two faces share triangles (spec E4-09, steps 3 and 4). `max_edge` is
@@ -844,7 +889,20 @@ fn keep_surface(before: &[SurfaceMesh], after: &[SurfaceMesh], step: &str) -> Re
 /// point budget run out, a node put into an edge that turns a triangle over, or a projection, a sampling match or an
 /// overlay that breaks `Check::SURFACE` on a mesh that passed it, naming the mesh.
 pub fn overlay(input: &[SurfaceMesh], max_edge: Length) -> Result<Overlaid, Error> {
-    let projected = conform(&project(input)?)?;
+    overlay_at(input, max_edge, MESH_CHORD)
+}
+
+/// [`overlay`] of surfaces whose curved edges were sampled within `chord`, the largest chord in use (B1's sized chord,
+/// or the caller's, B2 of #3325): two samplings of one curve are matched within it rather than within `MESH_CHORD`.
+///
+/// # Errors
+/// As [`overlay`].
+pub fn overlay_at(
+    input: &[SurfaceMesh],
+    max_edge: Length,
+    chord: DistTol,
+) -> Result<Overlaid, Error> {
+    let projected = conform_at(&project(input)?, chord.length().value())?;
     let meshes = &projected[..];
     let faces = faces_of(meshes);
     let mut plans: Vec<Plan> = Vec::new();
