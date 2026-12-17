@@ -9,7 +9,7 @@ use std::f64::consts::PI;
 use std::path::PathBuf;
 
 use rumi_brep::TrimKind;
-use rumi_core::tolerance::{IMPORT_BOOLEAN, MESH_OCCT_REL, mesh_area_rel};
+use rumi_core::tolerance::{IMPORT_BOOLEAN, MESH_CHORD, MESH_OCCT_REL, mesh_area_rel};
 use rumi_core::units::{Angle, Length};
 use rumi_mesh_surf::{Params, Sizing, mesh};
 use rumi_validate::BrepChecks;
@@ -81,6 +81,48 @@ fn a_cones_apex_meshes_in_the_sized_chart() {
         assert!(
             (g - w).abs() <= rel * w,
             "area {g} vs closed form {w} (bound {rel})"
+        );
+    }
+}
+
+/// The surface nodes of `m` within `MESH_CHORD` of `p`.
+fn near(m: &rumi_mesh::SurfaceMesh, p: [f64; 3]) -> usize {
+    let r = MESH_CHORD.length().value();
+    m.nodes
+        .iter()
+        .filter(|n| {
+            let d = [n.x.value() - p[0], n.y.value() - p[1], n.z.value() - p[2]];
+            (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() < r
+        })
+        .count()
+}
+
+/// Given the 60-degree apex cone, whose limit normals at the apex spread 60 degrees, past `MESH_ANGLE` (CR #3362: a
+/// wide pole); when meshed sized at 2 mm, and unsized; then the apex is the only surface node within `MESH_CHORD` of
+/// it. Before the CR, step 6 (b)'s normal test found every triangle of the apex's fan bad at any size, and refined it
+/// down to `MESH_MIN_PIECE` (#2776 cause 1), piling nodes up at the apex (#3362: 83 to 89 within 0.01 mm of each drill
+/// point of NIST ctc_05 ap203); the fan is now left to the chord test, which a cone's straight rulings meet at the apex.
+#[test]
+fn a_wide_poles_fan_piles_no_nodes_at_the_apex() {
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/cone/apex_wide.step");
+    let bytes = std::fs::read(&path).expect("apex_wide.step");
+    let model = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks).expect("apex_wide.step reads");
+    let b = &model.solids[0].brep;
+    let solid = b.solid_ids().next().expect("one solid");
+    let sized = Params {
+        sizing: Some(Sizing {
+            max_edge: Length::new(2.0),
+            min_angle: Angle::new(20f64.to_radians()),
+        }),
+        ..Params::default()
+    };
+    for (what, params) in [("sized", sized), ("unsized", Params::default())] {
+        let m = mesh(b, solid, &params).expect("the cone meshes");
+        assert_eq!(
+            near(&m, [0.0; 3]),
+            1,
+            "{what}: the apex alone within MESH_CHORD of it"
         );
     }
 }

@@ -32,7 +32,7 @@ const LIFT_STEP: f64 = 0.25;
 
 /// The seeds a lift tries about a pole where Newton's Jacobian is singular (`Lifter::off_pole`): a choice, not a
 /// derived value: 16 values of the angle parameter, 22.5 degrees apart in parameter, and Newton corrects the rest.
-const POLE_RING: usize = 16;
+pub(crate) const POLE_RING: usize = 16;
 
 /// One boundary point of a face: its unwrapped uv (for the normal there), its mesh node, and whether it is
 /// the point of the face's singular trim.
