@@ -143,3 +143,42 @@ fn a_face_chord_that_is_not_finite_and_above_zero_is_failed() {
         );
     }
 }
+
+/// Given the ring and a face id past the ring's own (a barrel of three bore steps has more faces); when a chord is
+/// given for it; then the mesher fails with `mesh-surf params` rather than ignoring it.
+#[test]
+fn a_chord_for_a_face_outside_the_solid_is_failed() {
+    let (brep, solid) = ring();
+    let ring_faces = brep
+        .solid(solid)
+        .shells
+        .iter()
+        .map(|&s| brep.shell(s).faces.len())
+        .sum::<usize>();
+    let step = |r: f64| rumi_parts::BoreStep {
+        radius: Length::new(r),
+        length: Length::new(10.0),
+    };
+    let barrel = rumi_parts::PartSpec::Barrel(rumi_parts::Barrel {
+        name: "barrel".into(),
+        frame: rumi_parts::axis_frame(),
+        outer_radius: Length::new(40.0),
+        bore: vec![step(15.0), step(20.0), step(25.0)],
+    })
+    .build(rumi_brep::NoChecker)
+    .expect("the barrel builds");
+    let outside = barrel
+        .brep
+        .solid(barrel.solid())
+        .shells
+        .iter()
+        .flat_map(|&s| barrel.brep.shell(s).faces.iter().copied())
+        .find(|f| f.index() >= ring_faces)
+        .expect("a face id past the ring's");
+    let chords = BTreeMap::from([(outside, DistTol::new(Length::new(0.005)))]);
+    let err = mesh_with_chords(&brep, solid, &params(), &chords).expect_err("refused");
+    assert!(
+        matches!(&err, rumi_core::Error::Failed { what: "mesh-surf params", detail } if detail.contains("not the solid's")),
+        "{err:?}"
+    );
+}
