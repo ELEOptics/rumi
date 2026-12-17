@@ -595,7 +595,7 @@ pub(crate) struct MeshRequest {
     /// `inhouse` with a `step_path` only (spec E3-09 v2): faces of the STEP named by geometry, each `{"tag", "surface", "at_mm", "solid"}` with a `surface` (`kind` `plane`, `sphere`, `cylinder` or `cone`), a point `at_mm` on the face, or both, in the STEP's frame in mm. The face's mesh tag is `tag` instead of `brep:<i>`. Default none.
     #[serde(default)]
     faces: Vec<FaceDto>,
-    /// `inhouse` only (B2 of #3325): the chord of every face, in mm (> 0, finite, at most `size_mm`; finer than 0.01 mm is allowed): the largest distance from the true surface to a boundary triangle at its centroid and from a curve to its pieces, in the surface mesh. Absent, max(0.01 mm, 0.001 times `size_mm`). The volume stage may split a boundary triangle at a point on its chord, past it.
+    /// `inhouse` only (B2 of #3325): the chord of every face, in mm (> 0, finite, at most `size_mm`; finer than 0.01 mm is allowed): the largest distance from the true surface to a boundary triangle at its centroid and from a curve to its pieces, in the surface mesh. Absent, max(0.01 mm, 0.001 times `size_mm`). A wall quad of the volume mesh may carry its other diagonal, whose triangles may sag past it (#3364).
     #[serde(default)]
     chord_mm: Option<f64>,
     /// `inhouse` only (B2 of #3325): `[{"tag", "chord_mm"}]`, the chord of the faces of a mesh tag, each tag once and known to the request (a tag no face has is refused); a curve takes the finer chord of its two faces, and two faces that bond take the smallest chord among themselves and the faces sharing an edge with them. Default none.

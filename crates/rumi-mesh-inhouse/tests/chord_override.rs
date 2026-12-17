@@ -3,7 +3,7 @@
 //! the run, and refuses a chord it cannot honour or a tag no face has, before anything is meshed.
 //!
 //! The chord bounds the surface mesh (`rumi-mesh-surf`'s `chord_by_face.rs` holds each face to it exactly); the volume
-//! stage may then split a boundary triangle at a reported point on its chord (spec E4-09), so here a face given a finer
+//! stage may then give a wall quad its other diagonal within `MESH_ANGLE` (spec E4-09, #3364), so here a face given a finer
 //! chord is denser and its worst sag is below the default's, not within the chord.
 //!
 //! oracle: closed-form cylinder: a boundary triangle's sag at its centroid is R minus the centroid's distance from the
