@@ -15,7 +15,9 @@
   inside one by decision 5 (the user's "Allow points inside (Recommended)", 2026-12-14); reported points within
   `PLANAR_SNAP` of their edge or plane by CR [#3249] (the user's "Accept 1e-9 mm, reuse it (Recommended)", 2026-12-14;
   Outputs, `Frozen`); `improve`'s stall end test and `IMPROVE_STALL_GAIN` by CR [#3299] (the user's "Approve as
-  written (Recommended)", 2026-12-15; part 2, Constants); a wall swap at a reported point by CR [#3300] (the user's
+  written (Recommended)", 2026-12-15; part 2, Constants); the pinned tets by CR [#3341] (the user's "(a) alone",
+  2026-12-17, relayed by the director, after "(a)+(b)", whose stall patience failed the committed tier once in two debug
+  runs, and "Approve" for its wording, 2026-12-17; part 2); a wall swap at a reported point by CR [#3300] (the user's
   "I approve rumi's two CRs", 2026-12-15, and "Yes, I accept" for the revised sentence, 2026-12-15; Outputs, `Frozen`);
   every swapped wall quad within `MESH_ANGLE` by CR [#3324] (the user's "all", 2026-12-16; Outputs, `Frozen`); the
   patch a triangle on several is compared with, by its directed surface edge first, by CR [#3336] (the user's "Approve as
@@ -149,7 +151,7 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
 | `IMPROVE_MAX_RING_SPLIT` | 24 | count | the longest ring an edge split (insertion) retriangulates | bounds an insertion's work |
 | `IMPROVE_MAX_ROUNDS` | 40 | count | rounds of the pass | termination guard; the spike's longest run is in doc 14 |
 | `IMPROVE_PATIENCE` | 3 | count | rounds in a row without `IMPROVE_ROUND_GAIN` that end the pass | as measured |
-| `IMPROVE_STALL_GAIN` | 1° (π/180) | rad, angle | a round that raises the count of tets under `IMPROVE_INSERT_BELOW` and gains less than this on the worst tet ends the pass | stated before any run (1°, not tuned); about 175 times `IMPROVE_ROUND_GAIN`, so it judges rounds that are growing the mesh's bad set, not rounds that merely crawl (CR [#3299], 2026-12-15) |
+| `IMPROVE_STALL_GAIN` | 1° (π/180) | rad, angle | a round that raises the count of tets under `IMPROVE_INSERT_BELOW` and gains less than this on the worst unpinned tet ends the pass | stated before any run (1°, not tuned); about 175 times `IMPROVE_ROUND_GAIN`, so it judges rounds that are growing the mesh's bad set, not rounds that merely crawl (CR [#3299], 2026-12-15) |
 | `SMOOTH_STEPS` | 0.4, 0.2, 0.1, 0.05, 0.02, 0.01 | fraction of the shortest edge of the vertex's link, dimensionless | step lengths of the 26-direction local search | as measured; a geometric ladder |
 | `SMOOTH_PULLS` | 1, 0.5, 0.25 | fraction of the way to the link's centroid, dimensionless | the Laplacian candidates | as measured |
 | `SMOOTH_ITERATIONS` | 6 | count | search rounds per vertex per call | as measured |
@@ -370,10 +372,19 @@ Each round, in order:
 The pass ends when:
 
 - a round changes nothing;
-- `IMPROVE_PATIENCE` rounds in a row have not raised the worst `q` over every tet by `IMPROVE_ROUND_GAIN`;
-- a round has left more tets with `q` under `IMPROVE_INSERT_BELOW` than were there before it (before round 0: the refined
-  mesh), while raising the worst `q` by less than `IMPROVE_STALL_GAIN` (CR [#3299], 2026-12-15); or
+- `IMPROVE_PATIENCE` rounds in a row have not raised the worst `q` over the unpinned tets by `IMPROVE_ROUND_GAIN`;
+- a round has left more tets with `q` under `IMPROVE_INSERT_BELOW` than were there before it (before round 0: the
+  refined mesh), while raising the worst `q` over the unpinned tets by less than `IMPROVE_STALL_GAIN` (CR [#3299],
+  2026-12-15; the unpinned tets by CR [#3341], 2026-12-17); or
 - `IMPROVE_MAX_ROUNDS` rounds have run.
+
+**A pinned tet** (CR [#3341]) is one that, in one round, the topology pass (step 2) tried and changed nothing for,
+and insertion (step 4) tried and kept no point for. It stays pinned for the rest of the pass, for as long as it lives
+(a tet is known by its four nodes, so a tet rebuilt on the same four nodes is pinned again). Each round's gain is the
+worst `q` over the unpinned tets, against the best such worst before it (before round 0: the worst over every tet of
+the refined mesh). A round with no unpinned tet gains nothing. Pinning decides only when the pass ends: pinned tets
+are still smoothed, flipped and split like any other, and still count in the bad set, in `improve`'s result and in
+every verdict.
 
 It then compacts the live tets and returns.
 
@@ -514,7 +525,11 @@ edges.
   `a_swapped_quad_is_judged_by_its_own_pair_not_by_a_lost_neighbour` (the bound on the swapped pair alone);
   for CR [#3299], `improve.rs::tests::a_round_that_grows_the_bad_set_and_gains_under_a_degree_ends_the_pass`
   (the stall end test on hand-picked counts and angles) and `rumi-mesh-score`'s `tests/stall.rs` (nist ftc_09 under the
-  committed baseline's size and budget ends `refused` or better, not `over-budget`); `interface.rs::tests::identical_faces_share_triangles` (`two_slab`: the z = 30 faces, shared triangles
+  committed baseline's size and budget ends `refused` or better, not `over-budget`);
+  for CR [#3341], `improve.rs::tests::a_pinned_worst_tet_does_not_stall_the_pass_while_the_others_gain` (a 0 degree
+  tet both passes failed on, and the rest gaining 3 degrees while the bad set grows), `::a_tet_tried_by_only_one_pass_is_not_pinned`,
+  `::a_tet_pinned_in_one_round_stays_pinned_for_the_rest_of_the_pass`, `::a_pinned_tet_still_counts_in_the_bad_set`
+  and `::a_round_with_every_tet_pinned_gains_nothing` (hand-picked tets and passes' tries); `interface.rs::tests::identical_faces_share_triangles` (`two_slab`: the z = 30 faces, shared triangles
   are `a`'s reversed, `Check::SURFACE`), `::nested_annuli_cover_each_face_once` (two concentric annuli: each face's area, the
   shared triangles' area and the exposed triangles' area sum as the closed-form areas, every triangle at or above
   `OVERLAY_MIN_ANGLE`), `::a_shared_edge_with_different_nodes_is_not_implemented`, `::crossing_boundaries_are_not_implemented`;
@@ -603,6 +618,7 @@ edges.
 [#3324]: https://github.com/ELEOptics/rumi/issues/3324
 [#3325]: https://github.com/ELEOptics/rumi/issues/3325
 [#3336]: https://github.com/ELEOptics/rumi/issues/3336
+[#3341]: https://github.com/ELEOptics/rumi/issues/3341
 [#3342]: https://github.com/ELEOptics/rumi/issues/3342
 [#3363]: https://github.com/ELEOptics/rumi/pull/3363
 [#3364]: https://github.com/ELEOptics/rumi/issues/3364
