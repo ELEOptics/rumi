@@ -172,9 +172,10 @@ struct Geometry<'a> {
     /// The curved edges of each tag's faces: `(part, edge)`, each once. A straight edge is left out: its
     /// midpoint is already on it.
     curves: BTreeMap<&'a str, Vec<(usize, EdgeId)>>,
-    /// How far across parts a mid node may move off its edge's midpoint onto a curve: `MID_NODE_SAG` at
-    /// `MESH_CHORD`, and the same factor (2) of the chord the surface was meshed at (B1, #3325).
-    sag: f64,
+    /// How far across parts a mid node may move off its edge's midpoint onto a curve, per tag: `MID_NODE_SAG` at
+    /// `MESH_CHORD`, and the same factor (2) of the chord the tag's faces were meshed at, their smallest (B1 and B2
+    /// of #3325). An edge takes the smallest of its tags'.
+    sag: BTreeMap<&'a str, f64>,
 }
 
 impl<'a> Geometry<'a> {
@@ -185,13 +186,17 @@ impl<'a> Geometry<'a> {
 
     /// [`Geometry::new`] for a surface whose faces were meshed at `chords`.
     fn new_at(parts: &'a [&'a Brep], chords: &FaceChords) -> Self {
-        let largest = chords
-            .faces
-            .iter()
-            .flat_map(|f| f.values())
-            .map(|c| c.length().value())
-            .fold(chords.default.length().value(), f64::max);
-        let sag = MID_NODE_SAG.length().value() / MESH_CHORD.length().value() * largest;
+        let factor = MID_NODE_SAG.length().value() / MESH_CHORD.length().value();
+        let chord_of = |k: usize, face: FaceId| {
+            chords
+                .faces
+                .get(k)
+                .and_then(|f| f.get(&face))
+                .unwrap_or(&chords.default)
+                .length()
+                .value()
+        };
+        let mut sag: BTreeMap<&str, f64> = BTreeMap::new();
         let mut faces: BTreeMap<&str, Vec<FaceRef>> = BTreeMap::new();
         let mut curves: BTreeMap<&str, Vec<(usize, EdgeId)>> = BTreeMap::new();
         for (k, brep) in parts.iter().enumerate() {
@@ -205,6 +210,8 @@ impl<'a> Geometry<'a> {
                     brep.surface(f.surface).analytic(),
                     Some(Analytic::Plane { .. })
                 );
+                let s = factor * chord_of(k, face);
+                sag.entry(tag).and_modify(|v| *v = v.min(s)).or_insert(s);
                 faces.entry(tag).or_default().push(FaceRef {
                     part: k,
                     face,
@@ -250,11 +257,16 @@ impl<'a> Geometry<'a> {
         // with one tag is never taken for a piece of a B-rep edge, even with both ends on one: a chord across the
         // corner of a planar face joins two nodes of its circle, and its mid node belongs inside the face. Across
         // parts no shared edge says the curve is the edge's, so a candidate whose nearest point is farther from the
-        // midpoint than `MID_NODE_SAG` (twice `MESH_CHORD`) is not taken: the surface mesher holds every boundary
-        // chord within `MESH_CHORD` of its curve at its own parameters, so a piece of a curved edge passes, and a
-        // straight edge whose two ends lie on one part's arc (a D-cut's chord on a mount) keeps its midpoint.
+        // midpoint than `MID_NODE_SAG` (twice `MESH_CHORD`; twice the smallest chord of the edge's faces at other
+        // chords) is not taken: the surface mesher holds every boundary chord within its faces' chord of its curve at
+        // its own parameters, so a piece of a curved edge passes, and a straight edge whose two ends lie on one part's
+        // arc (a D-cut's chord on a mount) keeps its midpoint.
         if tags.len() >= 2 {
             let across = self.parts_of(tags).len() > 1;
+            let sag = tags
+                .iter()
+                .filter_map(|t| self.sag.get(t))
+                .fold(f64::INFINITY, |a, &b| a.min(b));
             let mut seen: Vec<(usize, EdgeId)> = Vec::new();
             let mut best: Option<(V, f64)> = None;
             for tag in tags {
@@ -282,7 +294,7 @@ impl<'a> Geometry<'a> {
                         continue;
                     }
                     let (p, d) = nearest_on_curve(curve, domain, straight)?;
-                    if across && d > self.sag {
+                    if across && d > sag {
                         continue;
                     }
                     if best.is_none_or(|(_, bd)| d < bd) {
@@ -360,8 +372,8 @@ fn det_jacobian(x: &[V; 10], l: [f64; 4]) -> f64 {
 /// edge between two faces of one part it is the point nearest the midpoint of a curved B-rep edge they share and
 /// both end nodes are on; between faces of two bonded parts, of a curved B-rep edge of any of those faces both end
 /// nodes are on, within `MID_NODE_SAG` of the midpoint; inside a curved face, the face's (`rumi_brep::query::closest_point`).
-/// That bound is for a mesh at the default chord; `mesh_parts_run` promotes a sized mesh at its own chord, twice it
-/// (B1, #3325).
+/// That bound is for a mesh at the default chord; `mesh_parts_run` promotes a sized mesh at its faces' own chords,
+/// twice the smallest of the edge's faces' (B1 and B2 of #3325).
 ///
 /// # Errors
 /// `Error::Failed` with `what` `"tet10"`:
@@ -370,19 +382,19 @@ fn det_jacobian(x: &[V; 10], l: [f64; 4]) -> f64 {
 /// boundary (the detail names the tet: mesh finer, the boundary curves more than the element is thick).
 /// Nothing is straightened to pass.
 pub fn promote(mesh: &VolumeMesh, parts: &[Part]) -> Result<VolumeMesh, Error> {
-    promote_at(mesh, parts, MESH_CHORD)
+    promote_at(mesh, parts, &FaceChords::uniform(MESH_CHORD))
 }
 
-/// [`promote`] of a mesh whose surface was meshed at `chord` (a sized mesh's, `crate::sized_chord`; B1, #3325): across
-/// parts a mid node goes on a curve within twice `chord` of the midpoint (ADR-0070's factor; `MID_NODE_SAG` at
-/// `MESH_CHORD`).
+/// [`promote`] of a mesh whose faces were meshed at `chords` (a sized mesh's, `crate::sized_chord`, B1; the caller's,
+/// B2 of #3325): across parts a mid node goes on a curve within twice the smallest chord of its edge's faces of the
+/// midpoint (ADR-0070's factor; `MID_NODE_SAG` at `MESH_CHORD`).
 pub(crate) fn promote_at(
     mesh: &VolumeMesh,
     parts: &[Part],
-    chord: DistTol,
+    chords: &FaceChords,
 ) -> Result<VolumeMesh, Error> {
     let breps: Vec<&Brep> = parts.iter().map(|p| &p.brep).collect();
-    promote_bonded_at(mesh, &breps, chord)
+    promote_bonded_at(mesh, &breps, chords)
 }
 
 /// [`promote`] on B-reps whose faces carry the mesh's boundary tags (parts, or a STEP's solids tagged by
@@ -391,20 +403,20 @@ pub(crate) fn promote_at(
 /// of either part that both its end nodes lie on, within `MID_NODE_SAG` of the midpoint.
 #[cfg(test)]
 pub(crate) fn promote_bonded(mesh: &VolumeMesh, parts: &[&Brep]) -> Result<VolumeMesh, Error> {
-    promote_bonded_at(mesh, parts, MESH_CHORD)
+    promote_bonded_at(mesh, parts, &FaceChords::uniform(MESH_CHORD))
 }
 
-/// [`promote_bonded`] of a mesh whose surface was meshed at `chord` (B1, #3325): across parts a mid node goes on a
-/// curve within twice `chord` of the midpoint.
+/// [`promote_bonded`] of a mesh whose faces were meshed at `chords` (B1 and B2 of #3325): across parts a mid node goes
+/// on a curve within twice the smallest chord of its edge's faces of the midpoint.
 pub(crate) fn promote_bonded_at(
     mesh: &VolumeMesh,
     parts: &[&Brep],
-    chord: DistTol,
+    chords: &FaceChords,
 ) -> Result<VolumeMesh, Error> {
     if !mesh.tet_mids.is_empty() || !mesh.boundary_mids.is_empty() {
         return Err(failed("the mesh has mid-edge nodes already".into()));
     }
-    let geometry = Geometry::new_at(parts, &FaceChords::uniform(chord));
+    let geometry = Geometry::new_at(parts, chords);
     if let Some(tag) = mesh.boundary.keys().find(|t| !geometry.has(t)) {
         return Err(failed(format!(
             "boundary tag {tag:?} names no face of the parts: the mid-edge nodes of its triangles have no surface"
