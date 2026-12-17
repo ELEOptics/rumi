@@ -10,6 +10,7 @@
 - Amended: CR [#3147] (engines lane-5, [#3151]): step 4's chart limit at 75 degrees, the "past a hemisphere" refusal and the lift's pole restart; the user approves it on 2026-12-11 ("Approve (Recommended)", in the director's session)
 - Amended: CR [#3296]: step 6's boundary-piece split on a two-use piece (a piece of the face's cut or of a seam edge): a point within `COINCIDENT` of one is on it, and one is not asked for a point across it; the user approves it on 2026-12-16 ("Accept, with the dependency")
 - Amended: CR [#3332]: step 6's "no lower" end needs `MESH_FLOOR_PATIENCE` (3) rounds in a row with no fewer triangles under the floor, not one; the user chooses "P, re-record ctc_03 rc" on 2026-12-16 (ADR-0081)
+- Amended: B2 of [#3325] ([#3363]): the chord per face, `mesh_with_chords` (Inputs); the user's "Approve as written" for the spec text and "Approve all three" for departures 1 to 3, 2026-12-16, relayed by the director on #3363
 - Source: Chew, "Constrained Delaunay triangulations", Algorithmica 4 (1989); Ruppert, "A Delaunay refinement
   algorithm for quality 2-dimensional mesh generation", J. Algorithms 18 (1995); Shewchuk, "Delaunay refinement
   algorithms for triangular mesh generation", Comput. Geom. 22 (2002); the sag of a chord on a circle of radius R,
@@ -44,6 +45,14 @@ merge by coordinate.
 - A `Brep` that passes `Check::BREP` (a debug build of `rumi-step` runs it) and a `SolidId` of it. Loops close in
   `(u, v)` after shifting by whole periods of a closed surface (E3-05, Inputs). The outer loop of a face runs with the
   material on the left seen along the outward normal (E3-05; `CONVENTIONS.md`).
+- The chord per face (B2 of [#3325], the user's "Both: B1 default, B2 override" and "Allow finer", 2026-12-16):
+  `mesh_with_chords(brep, solid, &Params, &BTreeMap<FaceId, DistTol>) -> Result<(SurfaceMesh, SplitReport), Error>`
+  meshes each face named in the map at its own chord and every other face at `params.chord`. An edge is cut at the
+  smallest chord of its faces, so a curve two faces share is sampled once at the finer of their chords. A face cut is
+  held to its own face's chord. Every Output bound on `chord` (centroid sag, segment sag, the gap gate) reads "the
+  face's chord". A key that is not a face of `solid`, or a chord not finite or not above zero, is
+  `Failed { what: "mesh-surf params" }` naming the face. An empty map is `mesh_capped`, mesh for mesh. A chord finer
+  than `MESH_CHORD` is taken as given; the face budget still refuses a runaway.
 - `Params`: `chord` is the largest distance from the true surface to a triangle at its centroid and the largest sag of
   an edge's chord; `angle` is the largest angle between the face normals at two corners of one triangle, and between
   tangents of one edge segment's test points. Both must be finite and above zero, else `Failed { what: "mesh-surf params" }`. `max_points_per_face` is the insertion budget (below).
@@ -522,3 +531,5 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 [#3296]: https://github.com/ELEOptics/rumi/issues/3296
 [#3151]: https://github.com/ELEOptics/rumi/pull/3151
 [#3332]: https://github.com/ELEOptics/rumi/issues/3332
+[#3325]: https://github.com/ELEOptics/rumi/issues/3325
+[#3363]: https://github.com/ELEOptics/rumi/pull/3363
