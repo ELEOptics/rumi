@@ -84,9 +84,9 @@ fn valid(m: &VolumeMesh) {
     );
 }
 
-/// Whether any run under `root` holds a mesh.
-fn any_mesh(root: &Path) -> bool {
-    walk(root).iter().any(|p| p.ends_with("mesh.vtk"))
+/// Whether `root` holds nothing: no run, no partial run, no file (it may not exist).
+fn empty(root: &Path) -> bool {
+    walk(root).is_empty() && std::fs::read_dir(root).map_or(true, |mut d| d.next().is_none())
 }
 
 fn walk(dir: &Path) -> Vec<PathBuf> {
@@ -193,7 +193,7 @@ fn a_chord_for_a_tag_no_face_has_is_failed_and_leaves_no_run() {
         matches!(&e, Error::Failed { what: "chord", detail } if detail.contains("spacer:outter")),
         "{e:?}"
     );
-    assert!(!any_mesh(&root), "a refused request left a mesh");
+    assert!(empty(&root), "a refused request touched the runs root");
 }
 
 /// Given the spacer at 1 mm; when a chord is not finite, not above zero, or over the size (where it cannot bind),
@@ -220,13 +220,14 @@ fn a_chord_not_finite_not_above_zero_or_over_the_size_is_failed() {
             );
         }
     }
-    assert!(!any_mesh(&root), "a refused request left a mesh");
+    assert!(empty(&root), "a refused request touched the runs root");
 }
 
 /// Given a spacer and a retainer bonded end to end; when the retainer's outside alone is given 0.002 mm, so the
 /// bonded annulus's outer rim is sampled at two chords (the spacer's outside at the default, the retainer's finer);
-/// then the two parts mesh into one Tet10 mesh that passes every check: the bonded faces and the faces next to them
-/// share the finer chord, so both parts sample the rim alike and the overlay bonds them; the bonded ends carry no tag.
+/// then the two parts mesh into one Tet10 mesh that passes every check: the bonded faces take the smallest chord among
+/// themselves and the faces next to them, so both parts sample the rim alike and the overlay bonds them; the bonded ends
+/// carry no tag; and the retainer's outside is denser, with a smaller worst sag, than in the pair meshed at the default.
 #[test]
 fn two_bonded_parts_with_different_chords_mesh_as_one_tet10() {
     let root = scratch("chord_override_bonded");
@@ -238,8 +239,21 @@ fn two_bonded_parts_with_different_chords_mesh_as_one_tet10() {
         default: None,
         by_tag: BTreeMap::from([("retainer:outer".to_string(), chord(0.002))]),
     };
+    let (_, base) =
+        mesh_parts_run(&specs, mm(1.0), Order::Quadratic, &root).expect("the default pair");
     let (_, m) = mesh_parts_run_chords(&specs, mm(1.0), Order::Quadratic, &chords, &root)
         .expect("two parts at two chords");
+    let tag = "retainer:outer";
+    let (n0, n1) = (base.boundary[tag].len(), m.boundary[tag].len());
+    assert!(
+        n1 > n0,
+        "{tag}: {n1} triangles at 0.002 mm, {n0} at the default"
+    );
+    let (s0, s1) = (worst_sag(&base, tag, 12.0), worst_sag(&m, tag, 12.0));
+    assert!(
+        s1 < s0,
+        "{tag}: worst sag {s1:e} mm at 0.002 mm, {s0:e} mm at the default"
+    );
     valid(&m);
     assert_eq!(m.tet_mids.len(), m.tets.len());
     for bonded in ["spacer:end1", "retainer:end0"] {
@@ -280,15 +294,13 @@ fn a_step_face_tag_is_resolved_and_an_unknown_one_is_failed() {
         default: None,
         by_tag: BTreeMap::from([("brep:9:99".to_string(), chord(0.004))]),
     };
-    let e = mesh_step_chords(
-        &step,
-        &spec,
-        &[],
-        Order::Linear,
-        &unknown,
-        &root.join("runs"),
-    )
-    .expect_err("an unknown tag");
+    let fresh = root.join("fresh");
+    let e = mesh_step_chords(&step, &spec, &[], Order::Linear, &unknown, &fresh)
+        .expect_err("an unknown tag");
+    assert!(
+        walk(&fresh).is_empty(),
+        "a refused STEP request left a file under its runs root"
+    );
     assert!(
         matches!(&e, Error::Failed { what: "chord", detail } if detail.contains("brep:9:99")),
         "{e:?}"

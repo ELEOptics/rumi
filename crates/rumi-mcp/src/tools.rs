@@ -598,7 +598,7 @@ pub(crate) struct MeshRequest {
     /// `inhouse` only (B2 of #3325): the chord of every face, in mm (> 0, finite, at most `size_mm`; finer than 0.01 mm is allowed): the largest distance from the true surface to a boundary triangle at its centroid and from a curve to its pieces, in the surface mesh. Absent, max(0.01 mm, 0.001 times `size_mm`). The volume stage may split a boundary triangle at a point on its chord, past it.
     #[serde(default)]
     chord_mm: Option<f64>,
-    /// `inhouse` only (B2 of #3325): `[{"tag", "chord_mm"}]`, the chord of the faces of a mesh tag, each tag once and known to the request (a tag no face has is refused); a curve takes the finer chord of its two faces, and faces that bond share their smallest. Default none.
+    /// `inhouse` only (B2 of #3325): `[{"tag", "chord_mm"}]`, the chord of the faces of a mesh tag, each tag once and known to the request (a tag no face has is refused); a curve takes the finer chord of its two faces, and two faces that bond take the smallest chord among themselves and the faces sharing an edge with them. Default none.
     #[serde(default)]
     chord_by_tag: Vec<ChordByTagDto>,
 }
