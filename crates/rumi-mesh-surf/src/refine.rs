@@ -3671,6 +3671,31 @@ mod tests {
     }
 
     #[test]
+    fn a_cusp_is_a_sub_floor_corner_and_a_right_angle_is_not() {
+        // oracle: closed-form. Spec E4-05 step 6 (b), corner-fan CR (scratch): a corner is sub-floor when its two
+        // boundary tangents, pointing away from it, are closer than the floor. The committed cusp solid
+        // (`cusp/cusp.step`): its top and bottom faces' corner on the z-axis is between the y = 0 edge and an arc of
+        // radius 10 tangent to it there (0 degrees); every other corner of every face is 90 degrees. At a 20-degree
+        // floor exactly the two cusps are sub-floor.
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/step/cusp/cusp.step");
+        let model = rumi_step::read(
+            &std::fs::read(path).unwrap(),
+            rumi_core::tolerance::IMPORT_BOOLEAN,
+            rumi_validate::BrepChecks,
+        )
+        .unwrap();
+        let brep = &model.solids[0].brep;
+        let solid = brep.solid_ids().next().unwrap();
+        let mut found = scratch_sub_floor_corners(brep, solid, 20f64.to_radians()).unwrap();
+        found.sort_by(|a, b| a.1[2].total_cmp(&b.1[2]));
+        assert_eq!(found.len(), 2, "{found:?}");
+        for (k, z) in [0.0, 5.0].into_iter().enumerate() {
+            assert_eq!(found[k].1, [0.0, 0.0, z], "{found:?}");
+        }
+    }
+
+    #[test]
     fn a_cones_apex_is_a_wide_pole_and_a_spheres_poles_are_not() {
         // oracle: closed-form. Spec E4-05 step 6 (b), CR #3362: a pole is wide when its limit normals spread past the
         // angle. The committed 60-degree cone (`cone/apex_wide.step`) has outward normals 30 degrees off its axis all
