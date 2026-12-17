@@ -1,5 +1,6 @@
-//! #3364 (the user's "Document now, fix next", 2026-12-16): the volume stage's Steiner nodes on a curved face or edge go
-//! onto the true surface, so every boundary triangle of the volume mesh is within its face's chord at its centroid, as the
+//! #3364 (the user's "Document now, fix next", then "Split to recover", 2026-12-16): a wall quad the volume stage leaves on
+//! its other diagonal past its face's chord is split at the true-surface point nearest that diagonal's midpoint and the
+//! solid meshed again, so every boundary triangle of the volume mesh is within its face's chord at its centroid, as the
 //! surface mesh's are.
 //!
 //! oracle: closed-form cylinder: a boundary triangle's sag at its centroid is R minus the centroid's distance from the
