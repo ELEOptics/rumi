@@ -41,6 +41,19 @@ pub struct Spec {
     pub import_tolerance: Length,
 }
 
+/// The caller's chord (B2 of #3325, the user's "Both: B1 default, B2 override", 2026-12-16): the largest distance from
+/// the true surface to a boundary triangle at its centroid and from a curve to a piece's chord, for every face or for the
+/// faces of a mesh tag. Empty, every face is meshed at B1's sized chord.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Chords {
+    /// The chord of every face `by_tag` does not name; `None` is B1's, max(`MESH_CHORD`, `MESH_CHORD_PER_SIZE` x the
+    /// size).
+    pub default: Option<DistTol>,
+    /// The chord of the faces of each mesh tag: a part's `<name>:<face>` or a cap's tag, a STEP face's `brep:<i>`
+    /// (`brep:<k>:<i>` of several solids), or a named face's tag.
+    pub by_tag: BTreeMap<String, DistTol>,
+}
+
 /// The smallest triangle angle the surface mesh aims for, in degrees (spec E4-09).
 const SURFACE_MIN_ANGLE_DEG: f64 = 20.0;
 /// The frozen driver's size bound over `h` (ADR-0071): an interior tet is split while it has an edge longer than
@@ -1614,6 +1627,23 @@ pub fn mesh_step_ordered(
     })
 }
 
+/// [`mesh_step_ordered`] with the caller's `chords` (B2 of #3325).
+///
+/// # Errors
+/// `Error::NotImplemented` until B2 is built.
+pub fn mesh_step_chords(
+    _step: &Path,
+    _spec: &Spec,
+    _queries: &[FaceQuery],
+    _order: Order,
+    _chords: &Chords,
+    _runs_root: &Path,
+) -> Result<(Run, VolumeMesh), Error> {
+    Err(Error::NotImplemented {
+        what: "rumi_mesh_inhouse::mesh_step_chords",
+    })
+}
+
 /// The run of `inputs` under `runs_root` (tool `inhouse`): the complete run of the same inputs reused
 /// (`run.hit`, its mesh opened), else `build`'s mesh written with the inputs. A failed build leaves no run.
 fn cached_run(
@@ -1792,6 +1822,22 @@ pub fn mesh_parts_run(
             Order::Linear => Ok(mesh),
             Order::Quadratic => validated(tet10::promote_at(&mesh, &parts, sized_chord(max_edge))?),
         }
+    })
+}
+
+/// [`mesh_parts_run`] with the caller's `chords` (B2 of #3325).
+///
+/// # Errors
+/// `Error::NotImplemented` until B2 is built.
+pub fn mesh_parts_run_chords(
+    _specs: &[PartSpec],
+    _max_edge: Length,
+    _order: Order,
+    _chords: &Chords,
+    _runs_root: &Path,
+) -> Result<(Run, VolumeMesh), Error> {
+    Err(Error::NotImplemented {
+        what: "rumi_mesh_inhouse::mesh_parts_run_chords",
     })
 }
 
