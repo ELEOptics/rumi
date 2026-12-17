@@ -153,7 +153,7 @@ let run = run_static(
   writes `pretension.json` (`[{between, force_n, normal, area_mm2, g_mm}]`); `interfaces.json` lists the split with
   a `pretension` index and no `bond`. `pretension` is the run input `pretension` only when not empty, so with none the
   run keeps its id (`tests/pretension.rs::no_pretension_keeps_the_run_id`). `Error::Failed` (`pretension`, naming
-  `pretension[i]` and the pair): a force not positive and finite, a pair a bond or a thermal joint names, a split that
+  `pretension[i]` and the pair): a force not positive and finite, `a == b`, a pair an earlier `pretension[k]` names (either order), a pair a bond or a thermal joint names, a split that
   fails, a support holding a copy (checked before the solve). `Error::NotImplemented`: a pretension with a non-empty
   `general`. `tests/pretension.rs` is the bar of two regions (`g` = -FL/(EA), uniform F/A).
 - `GeneralMaterial`, `EngineeringConstants`, `Expansion`, `ExpansionCurve`, `MaterialFrame`: re-exports from
