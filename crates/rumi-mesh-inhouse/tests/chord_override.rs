@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use rumi_core::Error;
-use rumi_core::tolerance::{DistTol, IMPORT_BOOLEAN};
+use rumi_core::tolerance::{COINCIDENT, DistTol, IMPORT_BOOLEAN};
 use rumi_core::units::{Length, Point3};
 use rumi_mesh::VolumeMesh;
 use rumi_mesh_inhouse::{
@@ -259,6 +259,61 @@ fn two_bonded_parts_with_different_chords_mesh_as_one_tet10() {
     for bonded in ["spacer:end1", "retainer:end0"] {
         assert!(!m.boundary.contains_key(bonded), "{bonded} is not bonded");
     }
+}
+
+/// Given the spacer and retainer bonded end to end at 1 mm, the retainer's outside at 0.002 mm and the spacer's bore at
+/// a coarse 0.05 mm, far from the rim; when they are meshed Tet10; then every mid node of an edge where the two parts'
+/// outsides meet (the bonded annulus's outer rim, a circle of radius 12 mm at z = 2.5 mm) is on that circle: the rim is
+/// sampled at the bonded faces' chord, and the bound for its edges is twice the smallest chord of their own faces, not
+/// loosened or tightened by the coarse bore (the user's "Per-edge bound", 2026-12-16).
+/// oracle: closed-form a circle's point nearest a chord's midpoint is at its radius, in its plane
+#[test]
+fn the_mid_nodes_of_a_bonded_rim_go_on_its_circle_whatever_the_chords_elsewhere() {
+    let root = scratch("chord_override_rim");
+    let specs = [
+        PartSpec::Spacer(ring("spacer", 0.0)),
+        PartSpec::Retainer(ring("retainer", 2.5)),
+    ];
+    let chords = Chords {
+        default: None,
+        by_tag: BTreeMap::from([
+            ("retainer:outer".to_string(), chord(0.002)),
+            ("spacer:inner".to_string(), chord(0.05)),
+        ]),
+    };
+    let (_, m) = mesh_parts_run_chords(&specs, mm(1.0), Order::Quadratic, &chords, &root)
+        .expect("two parts at three chords");
+    valid(&m);
+    let key = |a: usize, b: usize| (a.min(b), a.max(b));
+    let mut tags: BTreeMap<(usize, usize), Vec<&str>> = BTreeMap::new();
+    for (tag, tris) in &m.boundary {
+        for t in tris {
+            for [a, b] in [[0, 1], [1, 2], [2, 0]] {
+                tags.entry(key(t[a], t[b])).or_default().push(tag);
+            }
+        }
+    }
+    let mut rim = 0;
+    let on = COINCIDENT.length().value();
+    for (t, mids) in m.boundary["retainer:outer"]
+        .iter()
+        .zip(&m.boundary_mids["retainer:outer"])
+    {
+        for (e, [a, b]) in [[0, 1], [1, 2], [2, 0]].into_iter().enumerate() {
+            if !tags[&key(t[a], t[b])].contains(&"spacer:outer") {
+                continue;
+            }
+            rim += 1;
+            let p = m.nodes[mids[e]];
+            let (x, y, z) = (p.x.value(), p.y.value(), p.z.value());
+            let r = x.hypot(y);
+            assert!(
+                (r - 12.0).abs() <= on && (z - 2.5).abs() <= on,
+                "a rim mid node at radius {r} mm, z {z} mm"
+            );
+        }
+    }
+    assert!(rim > 0, "no edge where the two outsides meet");
 }
 
 /// Given `two_slab.step` (two solids, so tags `brep:<k>:<i>`) at 5 mm; when a tag of its default mesh is given a chord,

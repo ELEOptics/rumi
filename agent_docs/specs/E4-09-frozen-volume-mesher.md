@@ -26,7 +26,7 @@
   edge one of its edges runs along from a reported point, by CR [#3342] (the user's "Approve both", 2026-12-16;
   Outputs, `Frozen`); the wall-swap undo's choice among put-backs, the first sequence after which the point undoes, by
   CR [#3342] (the user's "Add the sentence", 2026-12-16; Outputs, `Frozen`); the caller's chords, by B2 of [#3325]
-  ([#3363]; the user's "Approve as written" for the spec text and "Approve all three" for departures 1 to 3, 2026-12-16, relayed by the director on #3363; and "Document now, fix next" for the volume chord; then "Fix the text" for the bonded faces and "Approve" for the
+  ([#3363]; the user's "Approve as written" for the spec text and "Approve all three" for departures 1 to 3, 2026-12-16, relayed by the director on #3363; and "Document now, fix next" for the volume chord; then "Fix the text" for the bonded faces, "Per-edge bound" for Tet10 and "Approve" for the
   corrected volume-chord figures, 2026-12-16, relayed by the director; Inputs)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
@@ -86,7 +86,8 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
   its faces). Both solids then sample a rim they share alike,
   and the overlay bonds it as with no chord given. Step 2 (`conform`) matches two samplings of a curve within the
   largest chord in use, not `MESH_CHORD`. A Tet10 mesh moves a mid node across parts onto a curve within twice the
-  largest chord in use; `MID_NODE_SAG` (twice `MESH_CHORD`) is that bound at the default chord.
+  smallest chord among its edge's faces (the faces of the tags its boundary triangles carry, at the chord each was
+  meshed at); `MID_NODE_SAG` (twice `MESH_CHORD`) is that bound at the default chord.
 - Errors: `Failed { what: "chord" }` for a chord not finite, not above zero or over `h`, before anything is read or
   meshed; and for a tag no face has, before the runs root is touched for parts, and leaving no run for a STEP.
 - Run: `params.json` adds `chord_mm` (when `default` is given) and `chord_by_tag` (`[{"chord_mm", "tag"}]`, sorted by

@@ -116,7 +116,7 @@ One or several solids per model. Several solids become one bonded mesh (below).
   before anything is meshed (finer than `MESH_CHORD` is allowed). A curve takes the finer chord of its two faces; two
   faces that may bond take the smallest chord among themselves and the faces sharing an edge with them (those neighbours
   keep their own), so both solids sample a shared rim alike; the overlay matches samplings within the largest chord in use (`interface::overlay_at`), and Tet10 bounds a
-  mid node across parts by twice it. `params.json` adds `chord_mm` and `chord_by_tag` (sorted by tag) only when
+  mid node across parts by twice the smallest chord of its edge's faces. `params.json` adds `chord_mm` and `chord_by_tag` (sorted by tag) only when
   given, so a run with none keeps `mesh_parts_run`'s and `mesh_step_ordered`'s id. The chord bounds the surface mesh;
   a wall quad of the volume mesh may carry its other diagonal within `MESH_ANGLE` (spec E4-09), whose triangles may sag
   past it (#3364).
