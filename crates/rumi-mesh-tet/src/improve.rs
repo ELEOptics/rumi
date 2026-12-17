@@ -14,7 +14,7 @@
 //! open ring), or on a vertex no boundary triangle uses. Every orientation decision is `rumi_predicates::orient3d`.
 //! The input's exception is ignored: its tets are improved like any other and the output's exception is empty (#2539).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::f64::consts::PI;
 
 use rumi_core::tolerance::{
@@ -439,11 +439,11 @@ impl Mesh {
     }
 
     /// The smallest dihedral over the live tets.
-    fn worst(&self) -> f64 {
+    /// Each live tet, known by its four nodes in increasing order, with its `q`.
+    fn tets_q(&self) -> impl Iterator<Item = ([usize; 4], f64)> + '_ {
         (0..self.t.len())
             .filter(|&id| self.alive[id])
-            .map(|id| self.q(self.t[id]))
-            .fold(PI, f64::min)
+            .map(|id| (key4(self.t[id]), self.q(self.t[id])))
     }
 
     /// The live tets that have both `a` and `b`.
@@ -617,7 +617,7 @@ impl Mesh {
 
     /// Edge removals and 2-3 flips on the tets below `TOPO_BELOW`, worst first; each tet takes the best of its
     /// candidates. The count applied.
-    fn topo_pass(&mut self, ops: &mut Ops) -> usize {
+    fn topo_pass(&mut self, ops: &mut Ops, failed: &mut HashSet<[usize; 4]>) -> usize {
         let mut bad: Vec<(f64, usize)> = (0..self.t.len())
             .filter(|&id| self.alive[id])
             .map(|id| (self.q(self.t[id]), id))
@@ -649,6 +649,8 @@ impl Mesh {
                 debug_assert!(p.new_q > p.old_q);
                 self.apply(p, ops);
                 n += 1;
+            } else {
+                failed.insert(key4(t));
             }
         }
         n
@@ -757,7 +759,12 @@ impl Mesh {
         tries.into_iter().any(|(c, d, m)| self.try_split(c, d, m))
     }
 
-    fn insert_pass(&mut self, ops: &mut Ops, max_nodes: usize) -> usize {
+    fn insert_pass(
+        &mut self,
+        ops: &mut Ops,
+        max_nodes: usize,
+        failed: &mut HashSet<[usize; 4]>,
+    ) -> usize {
         let mut bad: Vec<(f64, usize)> = (0..self.t.len())
             .filter(|&id| self.alive[id])
             .map(|id| (self.q(self.t[id]), id))
@@ -773,9 +780,12 @@ impl Mesh {
                 ops.capped = true;
                 break;
             }
+            let t = self.t[id];
             if self.try_insert(id) {
                 ops.inserted += 1;
                 n += 1;
+            } else {
+                failed.insert(key4(t));
             }
         }
         n
@@ -787,6 +797,88 @@ impl Mesh {
 /// pass: it grew the bad set and gained less than `IMPROVE_STALL_GAIN`.
 fn stalled(bad_prev: usize, bad_now: usize, worst_before: f64, now: f64) -> bool {
     bad_now > bad_prev && now - worst_before < STALL_GAIN
+}
+
+/// A tet known by its four nodes, in increasing order, whatever its id or winding.
+fn key4(t: [usize; 4]) -> [usize; 4] {
+    let mut k = t;
+    k.sort_unstable();
+    k
+}
+
+/// The tets one round's topology pass (`topo`) and insertion pass (`insert`) tried and changed nothing for.
+#[derive(Default)]
+struct Tried {
+    topo: HashSet<[usize; 4]>,
+    insert: HashSet<[usize; 4]>,
+}
+
+/// Why `improve`'s rounds ended, short of `IMPROVE_MAX_ROUNDS`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum End {
+    /// A round changed nothing.
+    NoChange,
+    /// `IMPROVE_PATIENCE` rounds in a row without `IMPROVE_ROUND_GAIN`.
+    Patience,
+    /// The stall end test (CR #3299).
+    Stall,
+}
+
+/// The end tests of `improve`'s rounds (spec E4-09, CR #3299).
+struct EndRule {
+    /// The best worst `q` before the round (radians).
+    best: f64,
+    /// Rounds in a row without `IMPROVE_ROUND_GAIN`.
+    stale: usize,
+    /// The tets under `IMPROVE_INSERT_BELOW` before the round.
+    bad_prev: usize,
+}
+
+impl EndRule {
+    /// The rule before round 0, from the refined mesh's tets.
+    fn new(tets: impl Iterator<Item = ([usize; 4], f64)>) -> Self {
+        let (mut best, mut bad) = (PI, 0);
+        for (_, q) in tets {
+            best = best.min(q);
+            bad += usize::from(q < INSERT_BELOW);
+        }
+        Self {
+            best,
+            stale: 0,
+            bad_prev: bad,
+        }
+    }
+
+    /// Whether the pass ends after a round that changed something (`changed`) or nothing, left the mesh's tets `tets`,
+    /// and tried and changed nothing for the tets in `tried`.
+    fn after(
+        &mut self,
+        changed: bool,
+        tets: impl Iterator<Item = ([usize; 4], f64)>,
+        _tried: &Tried,
+    ) -> Option<End> {
+        let (mut now, mut bad_now) = (PI, 0);
+        for (_, q) in tets {
+            now = now.min(q);
+            bad_now += usize::from(q < INSERT_BELOW);
+        }
+        let before = self.best;
+        self.stale = if now > before + GAIN {
+            0
+        } else {
+            self.stale + 1
+        };
+        self.best = before.max(now);
+        if !changed {
+            return Some(End::NoChange);
+        }
+        if self.stale >= IMPROVE_PATIENCE {
+            return Some(End::Patience);
+        }
+        let stall = stalled(self.bad_prev, bad_now, before, now);
+        self.bad_prev = bad_now;
+        stall.then_some(End::Stall)
+    }
 }
 
 /// Improve the interior of `refined` without touching its boundary (spec E4-09): rounds of smoothing, edge removal and
@@ -813,35 +905,22 @@ pub fn improve(refined: &Refined, max_nodes: usize) -> Result<Improved, TetError
     }
     let mut m = Mesh::new(src);
     let mut ops = Ops::default();
-    let mut worst = m.worst();
-    let mut stale = 0;
-    // The tets under the insertion bar: before round 0, then after each round the other end tests let through.
-    let count_bad = |m: &Mesh| {
-        (0..m.t.len())
-            .filter(|&id| m.alive[id] && m.q(m.t[id]) < INSERT_BELOW)
-            .count()
-    };
-    let mut bad_prev = count_bad(&m);
+    let mut rule = EndRule::new(m.tets_q());
     for round in 0..IMPROVE_MAX_ROUNDS {
         ops.rounds = round + 1;
+        let mut tried = Tried::default();
         let s = m.smooth_sweep();
         ops.smooth += s;
-        let tp = m.topo_pass(&mut ops);
+        let tp = m.topo_pass(&mut ops, &mut tried.topo);
         let s2 = m.smooth_sweep();
         ops.smooth += s2;
-        let ins = m.insert_pass(&mut ops, max_nodes);
-        let now = m.worst();
-        let worst_before = worst;
-        stale = if now > worst + GAIN { 0 } else { stale + 1 };
-        worst = worst.max(now);
-        if s + tp + s2 + ins == 0 || stale >= IMPROVE_PATIENCE {
+        let ins = m.insert_pass(&mut ops, max_nodes, &mut tried.insert);
+        if rule
+            .after(s + tp + s2 + ins > 0, m.tets_q(), &tried)
+            .is_some()
+        {
             break;
         }
-        let bad_now = count_bad(&m);
-        if stalled(bad_prev, bad_now, worst_before, now) {
-            break;
-        }
-        bad_prev = bad_now;
     }
     // Compact: the live tets in id order.
     let tets: Vec<[usize; 4]> = (0..m.t.len())
@@ -890,6 +969,69 @@ mod tests {
         // the same count or fewer, whatever the gain: goes on
         assert!(!stalled(100, 100, w, w));
         assert!(!stalled(100, 50, w, w));
+    }
+
+    /// Hand-picked tets for the end rule: each a key and a `q` in degrees.
+    fn tets(qs: &[([usize; 4], f64)]) -> impl Iterator<Item = ([usize; 4], f64)> + '_ {
+        qs.iter().map(|&(k, q)| (k, q * PI / 180.0))
+    }
+
+    /// The tets in `keys` tried and changed nothing for by both the topology pass and insertion.
+    fn tried_both(keys: &[[usize; 4]]) -> Tried {
+        Tried {
+            topo: keys.iter().copied().collect(),
+            insert: keys.iter().copied().collect(),
+        }
+    }
+
+    const A: [usize; 4] = [0, 1, 2, 3];
+    const B: [usize; 4] = [1, 2, 3, 4];
+    const C: [usize; 4] = [2, 3, 4, 5];
+    const D: [usize; 4] = [3, 4, 5, 6];
+
+    #[test]
+    fn a_pinned_worst_tet_does_not_stall_the_pass_while_the_others_gain() {
+        // CR #3341 (a): A stays at 0 degrees, and both the topology pass and insertion tried it and failed. The rest
+        // gain 3 degrees while the bad set grows from 3 to 4. Judged on every tet, the round gained nothing and the pass
+        // stalled at round 0 (ctc_03 rc at #3352's head); judged on the unpinned tets it gained, so it goes on.
+        let mut rule = EndRule::new(tets(&[(A, 0.0), (B, 3.0), (C, 20.0)]));
+        let after = tets(&[(A, 0.0), (B, 6.0), (C, 20.0), (D, 20.0)]);
+        assert_eq!(rule.after(true, after, &tried_both(&[A])), None);
+    }
+
+    #[test]
+    fn a_tet_tried_by_only_one_pass_is_not_pinned() {
+        // A failed insertion but no topology try: it is not pinned, so the round is judged on it and stalls.
+        let mut rule = EndRule::new(tets(&[(A, 0.0), (B, 3.0), (C, 20.0)]));
+        let after = tets(&[(A, 0.0), (B, 6.0), (C, 20.0), (D, 20.0)]);
+        let tried = Tried {
+            topo: HashSet::new(),
+            insert: [A].into_iter().collect(),
+        };
+        assert_eq!(rule.after(true, after, &tried), Some(End::Stall));
+    }
+
+    #[test]
+    fn a_tet_pinned_in_one_round_stays_pinned_for_the_rest_of_the_pass() {
+        // A is pinned in round 0 and tried by neither pass in round 1. Round 1 grows the bad set while B gains 3
+        // degrees: judged on B it gained, so the pass goes on. Had A's pin lapsed, round 1 would be judged on A's 0
+        // degrees against round 0's best of 6, a loss while the bad set grows, and the pass would stall.
+        let mut rule = EndRule::new(tets(&[(A, 0.0), (B, 3.0), (C, 20.0)]));
+        let round0 = tets(&[(A, 0.0), (B, 6.0), (C, 20.0)]);
+        assert_eq!(rule.after(true, round0, &tried_both(&[A])), None);
+        let round1 = tets(&[(A, 0.0), (B, 9.0), (C, 20.0), (D, 20.0)]);
+        assert_eq!(rule.after(true, round1, &Tried::default()), None);
+    }
+
+    #[test]
+    fn a_round_with_every_tet_pinned_gains_nothing() {
+        // Every tet pinned: the round gains nothing, so `IMPROVE_PATIENCE` such rounds end the pass, by patience.
+        let mut rule = EndRule::new(tets(&[(A, 0.0)]));
+        for round in 0..IMPROVE_PATIENCE {
+            let end = rule.after(true, tets(&[(A, 0.0)]), &tried_both(&[A]));
+            let expect = (round + 1 == IMPROVE_PATIENCE).then_some(End::Patience);
+            assert_eq!(end, expect, "round {round}");
+        }
     }
 
     fn p(x: f64, y: f64, z: f64) -> Point3 {
