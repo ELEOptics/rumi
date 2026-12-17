@@ -118,8 +118,9 @@ One or several solids per model. Several solids become one bonded mesh (below).
   keep their own), so both solids sample a shared rim alike; the overlay matches samplings within the largest chord in use (`interface::overlay_at`), and Tet10 bounds a
   mid node across parts by twice the smallest chord of its edge's faces. `params.json` adds `chord_mm` and `chord_by_tag` (sorted by tag) only when
   given, so a run with none keeps `mesh_parts_run`'s and `mesh_step_ordered`'s id. The chord bounds the surface mesh;
-  a wall quad of the volume mesh may carry its other diagonal within `MESH_ANGLE` (spec E4-09), whose triangles may sag
-  past it (#3364).
+  a wall quad the volume stage leaves on its other diagonal (spec E4-09's wall swap) with a triangle past its face's
+  chord is split at the true-surface point nearest that diagonal's midpoint and the solid meshed again, for at most
+  `RESTORE_SPLIT_ROUNDS` rounds; a bonded face is never split, and a quad still past after the rounds is kept (#3364).
 - `read_run(run_dir) -> Result<VolumeMesh, rumi_core::Error>`: `mesh.vtk` (`rumi_mesh::vtk::read_vtk`) with the
   regions and boundary of `tags.json`, unvalidated (for `inspect`, which validates itself). A missing file is
   `Error::Failed { what: "io", .. }` naming the path (a missing `tags.json`: a run from before it was written, mesh
