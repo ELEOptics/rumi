@@ -25,7 +25,8 @@
   alongside", 2026-12-16; Inputs, Tet10); the patch a triangle with no surface edge is compared with, by the surface
   edge one of its edges runs along from a reported point, by CR [#3342] (the user's "Approve both", 2026-12-16;
   Outputs, `Frozen`); the wall-swap undo's choice among put-backs, the first sequence after which the point undoes, by
-  CR [#3342] (the user's "Add the sentence", 2026-12-16; Outputs, `Frozen`)
+  CR [#3342] (the user's "Add the sentence", 2026-12-16; Outputs, `Frozen`); the caller's chords, by B2 of [#3325]
+  ([#3363]; the user's "Approve as written" for the spec text and "Approve all three" for departures 1 to 3, 2026-12-16, relayed by the director on #3363; and "Document now, fix next" for the volume chord; Inputs)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
@@ -73,8 +74,25 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
   `InvalidBound`). `mesh_solids` passes sqrt 2 times its `h` (`INTERIOR_SIZE_BAND`).
 - The sized surface (`mesh_solids`, `mesh_parts`, B1 of [#3325]): `rumi_mesh_surf::mesh` with the size `h`, minimum
   angle 20 degrees and the chord max(`MESH_CHORD`, `MESH_CHORD_PER_SIZE` x `h`), so `MESH_CHORD` exactly up to 10 mm
-  and 0.001 `h` above it; a Tet10 mesh made of it (`mesh_parts_run`, `mesh_step_ordered`) moves a mid node across parts
-  onto a curve within twice that chord, where `MID_NODE_SAG` (twice `MESH_CHORD`) is that bound at the default chord.
+  and 0.001 `h` above it.
+- The caller's chords (B2 of [#3325]): `Chords { default: Option<DistTol>, by_tag: BTreeMap<String, DistTol> }`,
+  taken by `mesh_parts_run_chords` and `mesh_step_chords` (the existing entries are these with `Chords::default()`,
+  same run id). `default` replaces B1's chord for every face; `by_tag` sets the chord of the faces of a mesh tag (a
+  part's `<name>:<face>` or cap tag, `brep:<i>`, `brep:<k>:<i>` of several solids, a named face's tag). Faces that may
+  bond (the overlay's planar, coplanar, opposite and overlapping faces, found on a first surface pass) and every face
+  sharing an edge with one of them take the smallest chord among them. Both solids then sample a rim they share alike,
+  and the overlay bonds it as with no chord given. Step 2 (`conform`) matches two samplings of a curve within the
+  largest chord in use, not `MESH_CHORD`. A Tet10 mesh moves a mid node across parts onto a curve within twice the
+  largest chord in use; `MID_NODE_SAG` (twice `MESH_CHORD`) is that bound at the default chord.
+- Errors: `Failed { what: "chord" }` for a chord not finite, not above zero or over `h`, before anything is read or
+  meshed; and for a tag no face has, before the runs root is touched for parts, and leaving no run for a STEP.
+- Run: `params.json` adds `chord_mm` (when `default` is given) and `chord_by_tag` (`[{"chord_mm", "tag"}]`, sorted by
+  tag) only when given. A run with neither keeps the bytes and the id it had.
+- The chord bounds the surface mesh. The volume stage's splits at reported points (Outputs, `Frozen`) put a node on a
+  triangle's chord, so a boundary triangle of the volume mesh may sag past it. Measured on a 9/12 mm ring at 1 mm:
+  1.94 times the chord on the bore at 0.002 mm (3.88e-3 mm); 0.80 times at the default 0.01 mm, where the same splits
+  happen (100 of 494 bore triangles). The user's "Document now, fix next" (2026-12-16): this gap is recorded here and
+  its fix is a CR of its own.
 - `max_nodes`: the cap on the node count, input nodes included, no default (E4-08). `refine_frozen` and `improve` return
   `NodeCap` at once for an input already over it.
 - `refined` (for `improve`): any `Refined` whose mesh passes `Check::ALL`; `exception` is accepted and ignored (`improve`
@@ -567,3 +585,4 @@ edges.
 [#3325]: https://github.com/ELEOptics/rumi/issues/3325
 [#3336]: https://github.com/ELEOptics/rumi/issues/3336
 [#3342]: https://github.com/ELEOptics/rumi/issues/3342
+[#3363]: https://github.com/ELEOptics/rumi/pull/3363
