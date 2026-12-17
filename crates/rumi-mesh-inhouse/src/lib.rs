@@ -2410,6 +2410,38 @@ mod tests {
         assert_eq!(tris.iter().map(area).sum::<f64>(), 1.0);
     }
 
+    /// Given the 9/12 mm spacer's sized surface at 1 mm, meshed at B1's chord (0.01 mm), where no wall quad is left past
+    /// its chord; when its volume mesh is made with split to recover and without it (the pipeline before #3364:
+    /// `recover_split`, `refine_frozen_sized`, `improve`, the boundary check); then the two are the same mesh, and the
+    /// run's `mesh.vtk` text of each is byte for byte the same (the user's "Approve" for #3364's wording, 2026-12-16: a
+    /// run with no such quad is node for node the mesh it was before).
+    /// oracle: property the split rounds change nothing when no quad is past its chord (spec E4-09, split to recover)
+    #[test]
+    fn a_mesh_with_no_quad_past_its_chord_is_byte_identical_to_the_mesh_before_split_to_recover() {
+        let part = PartSpec::Spacer(rumi_parts::Ring {
+            name: "spacer".into(),
+            frame: rumi_parts::axis_frame(),
+            inner_radius: Length::new(9.0),
+            outer_radius: Length::new(12.0),
+            length: Length::new(2.5),
+        })
+        .build(BrepChecks)
+        .expect("the spacer");
+        let max_edge = Length::new(1.0);
+        let chord = sized_chord(max_edge);
+        let none = BTreeMap::new();
+        let surface = sized_surface_at(&part.brep, max_edge, chord, &none).expect("its surface");
+        let truth = Truth::new(&part.brep, 0, chord, &none);
+        let strict = BTreeSet::new();
+        let before = volume_of(&surface, &strict, "spacer", max_edge, None).expect("before");
+        let after = volume_of(&surface, &strict, "spacer", max_edge, Some(&truth)).expect("after");
+        assert_eq!(after, before);
+        assert_eq!(
+            rumi_mesh::write_vtk(&after, None, None).into_bytes(),
+            rumi_mesh::write_vtk(&before, None, None).into_bytes()
+        );
+    }
+
     /// Given the 9/12 mm spacer's sized surface at 1 mm, meshed at B1's chord (0.01 mm); when it is split to recover;
     /// then no quad is past its chord, so the surface is unchanged, node for node and triangle for triangle, and the mesh
     /// is the one it was before the split rounds (#3364).
