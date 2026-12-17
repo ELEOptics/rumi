@@ -124,6 +124,21 @@ pub fn mesh_with_report(
     mesh_capped(brep, solid, params, SPLIT_ROUND_CAP)
 }
 
+/// As [`mesh_with_report`], each face of `chords` meshed at its own chord in place of `params.chord` (B2 of #3325).
+///
+/// # Errors
+/// `Error::NotImplemented` until B2 is built.
+pub fn mesh_with_chords(
+    _brep: &Brep,
+    _solid: SolidId,
+    _params: &Params,
+    _chords: &BTreeMap<FaceId, DistTol>,
+) -> Result<(SurfaceMesh, SplitReport), Error> {
+    Err(Error::NotImplemented {
+        what: "rumi_mesh_surf::mesh_with_chords",
+    })
+}
+
 /// [`mesh_with_report`] with the round cap `cap` in place of [`SPLIT_ROUND_CAP`].
 pub(crate) fn mesh_capped(
     brep: &Brep,
