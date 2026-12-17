@@ -1,0 +1,47 @@
+diff --git a/crates/rumi-mesh-score/src/lib.rs b/crates/rumi-mesh-score/src/lib.rs
+index 4b69cc08..c264ad12 100644
+--- a/crates/rumi-mesh-score/src/lib.rs
++++ b/crates/rumi-mesh-score/src/lib.rs
+@@ -710,6 +710,13 @@ pub fn score_here(
+                     if let Ok(dir) = std::env::var("RUMI_CORNERN_DIR") {
+                         use std::fmt::Write as _;
+                         let mut out = String::new();
++                        let on_surface: std::collections::HashSet<usize> = mesh
++                            .boundary
++                            .values()
++                            .flatten()
++                            .flatten()
++                            .copied()
++                            .collect();
+                         for solid in &step.solids {
+                             let b = &solid.brep;
+                             for sid in b.solid_ids() {
+@@ -726,20 +733,24 @@ pub fn score_here(
+                                     continue;
+                                 };
+                                 for (fi, p, a) in cs {
+-                                    let n = mesh
++                                    let near: Vec<usize> = mesh
+                                         .nodes
+                                         .iter()
+-                                        .filter(|q| {
++                                        .enumerate()
++                                        .filter(|(_, q)| {
+                                             ((q.x.value() - p[0]).powi(2)
+                                                 + (q.y.value() - p[1]).powi(2)
+                                                 + (q.z.value() - p[2]).powi(2))
+                                             .sqrt()
+                                                 <= 0.01
+                                         })
+-                                        .count();
++                                        .map(|(i, _)| i)
++                                        .collect();
++                                    let n = near.len();
++                                    let ns = near.iter().filter(|i| on_surface.contains(i)).count();
+                                     let _ = writeln!(
+                                         out,
+-                                        "CORNERN {name} {} face {fi} corner ({:.4}, {:.4}, {:.4}) angle {:.3} deg nodes {n}",
++                                        "CORNERN {name} {} face {fi} corner ({:.4}, {:.4}, {:.4}) angle {:.3} deg nodes {n} surface {ns}",
+                                         solid.product,
+                                         p[0],
+                                         p[1],
