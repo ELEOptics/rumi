@@ -131,4 +131,11 @@ fn the_mesh_schema_describes_both_chord_fields_as_inhouse_only() {
         let description = props[field]["description"].as_str().unwrap_or_default();
         assert!(description.contains("`inhouse` only"), "{field}: {text}");
     }
+    let by_tag = props["chord_by_tag"]["description"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        by_tag.contains("sharing an edge with them"),
+        "the bonded-face rule: {by_tag}"
+    );
 }
