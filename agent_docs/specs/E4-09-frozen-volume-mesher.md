@@ -29,7 +29,10 @@
   ([#3363]; the user's "Approve as written" for the spec text and "Approve all three" for departures 1 to 3, 2026-12-16, relayed by the director on #3363; and "Document now, fix next" for the volume chord; then "Fix the text" for the bonded faces, "Per-edge bound" for Tet10 and "Approve" for the
   corrected volume-chord figures, 2026-12-16, relayed by the director; Inputs); split to recover, by CR [#3364] (the
   user's "Approve" for its wording, 2026-12-16, relayed by the director, with two phrases corrected to where the wall
-  swap is made: after `refine_frozen_sized`, not `recover_split`, and "recovers and refines" for "recovers"; Inputs)
+  swap is made: after `refine_frozen_sized`, not `recover_split`, and "recovers and refines" for "recovers"; then the
+  user's "Accept both" for those two phrases and for the two fetched meshes it changes, 2026-12-17, relayed by the
+  director: stc_09 ap242-e3, one quad split, 75,418 to 75,516 tets, and ftc_08 ap242-e2, two quads, 1,007,682 to
+  1,007,452 tets, both under-bar at the same min dihedral; no committed-tier model changes; Inputs)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
