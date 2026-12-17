@@ -27,7 +27,9 @@
   Outputs, `Frozen`); the wall-swap undo's choice among put-backs, the first sequence after which the point undoes, by
   CR [#3342] (the user's "Add the sentence", 2026-12-16; Outputs, `Frozen`); the caller's chords, by B2 of [#3325]
   ([#3363]; the user's "Approve as written" for the spec text and "Approve all three" for departures 1 to 3, 2026-12-16, relayed by the director on #3363; and "Document now, fix next" for the volume chord; then "Fix the text" for the bonded faces, "Per-edge bound" for Tet10 and "Approve" for the
-  corrected volume-chord figures, 2026-12-16, relayed by the director; Inputs)
+  corrected volume-chord figures, 2026-12-16, relayed by the director; Inputs); split to recover, by CR [#3364] (the
+  user's "Approve" for its wording, 2026-12-16, relayed by the director, with two phrases corrected to where the wall
+  swap is made: after `refine_frozen_sized`, not `recover_split`, and "recovers and refines" for "recovers"; Inputs)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
@@ -94,8 +96,19 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
   tag) only when given. A run with neither keeps the bytes and the id it had.
 - The chord bounds the surface mesh. A wall quad may carry its other diagonal within `MESH_ANGLE` (Outputs,
   `Frozen`), and its triangles may sag past the chord. On a 9/12 mm ring at 1 mm, 2 bore quads (4 of 2,251 triangles)
-  reach 3.88e-3 mm at 0.002 mm (1.94 times); at the default 0.01 mm the volume boundary is the surface mesh. The user's "Document now, fix next" (2026-12-16): this gap is recorded here and
-  its fix is a CR of its own.
+  reach 3.88e-3 mm at 0.002 mm (1.94 times); at the default 0.01 mm the volume boundary is the surface mesh.
+- **Split to recover** ([#3364]): after `refine_frozen_sized` (E4-08 step 1's wall swap), the driver (`mesh_solids`,
+  `mesh_parts` and their runs) looks at each wall quad of a tag that is not strict whose two boundary triangles carry
+  the other diagonal from the surface mesh's. Where either triangle's centroid is farther from the true surface than its
+  face's chord (the chord that face was meshed at: B1's, or the caller's by B2; the distance by
+  `rumi_brep::query::closest_point` over the tag's faces), the driver splits that quad in the surface mesh. It adds a
+  node at the true-surface point nearest the midpoint of the diagonal the volume mesh carries, and the quad's two
+  surface triangles become the four around that node, wound as they were. Then it recovers and refines the split
+  surface again, as E4-08 step 1's split rounds recover again. It makes at most `RESTORE_SPLIT_ROUNDS` such rounds
+  (E4-08's cap, 6). A quad still past its chord after them is kept, and the bullet above holds for it. The frozen
+  mesher's contract is unchanged, because its surface is the split one. The mesh's nodes are the sized surface's, then
+  the split nodes in the order they were added, then the volume stage's own. A run with no such quad is node for node
+  the mesh it was before.
 - `max_nodes`: the cap on the node count, input nodes included, no default (E4-08). `refine_frozen` and `improve` return
   `NodeCap` at once for an input already over it.
 - `refined` (for `improve`): any `Refined` whose mesh passes `Check::ALL`; `exception` is accepted and ignored (`improve`
@@ -589,3 +602,4 @@ edges.
 [#3336]: https://github.com/ELEOptics/rumi/issues/3336
 [#3342]: https://github.com/ELEOptics/rumi/issues/3342
 [#3363]: https://github.com/ELEOptics/rumi/pull/3363
+[#3364]: https://github.com/ELEOptics/rumi/issues/3364
