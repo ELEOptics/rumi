@@ -1618,7 +1618,7 @@ mod tests {
         }
     }
 
-    /// Given a pretension whose split fails, once on two regions that share a face (a pair named twice) and once on
+    /// Given a pretension whose split fails, once on the same region named twice and once on
     /// two that share none; when `split_for_bonds` refuses it; then only the second says "share no face".
     /// oracle: property the refusal text is unchanged by running `share_a_face` only on failure (#3350)
     #[test]
