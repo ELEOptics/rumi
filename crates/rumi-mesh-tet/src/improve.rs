@@ -820,18 +820,22 @@ enum End {
     NoChange,
     /// `IMPROVE_PATIENCE` rounds in a row without `IMPROVE_ROUND_GAIN`.
     Patience,
-    /// The stall end test (CR #3299).
+    /// The stall end test (CR #3299), judged on the unpinned tets (CR #3341).
     Stall,
 }
 
-/// The end tests of `improve`'s rounds (spec E4-09, CR #3299).
+/// The end tests of `improve`'s rounds (spec E4-09, CRs #3299 and #3341). A tet both passes of one round tried and
+/// changed nothing for is pinned for the rest of the pass, and the gain tests judge the worst `q` over the other tets;
+/// pinned tets still count in the bad set.
 struct EndRule {
-    /// The best worst `q` before the round (radians).
+    /// The best worst `q` over the unpinned tets before the round (radians); before round 0, over every tet.
     best: f64,
     /// Rounds in a row without `IMPROVE_ROUND_GAIN`.
     stale: usize,
     /// The tets under `IMPROVE_INSERT_BELOW` before the round.
     bad_prev: usize,
+    /// The pinned tets, by their four nodes.
+    pinned: HashSet<[usize; 4]>,
 }
 
 impl EndRule {
@@ -846,6 +850,7 @@ impl EndRule {
             best,
             stale: 0,
             bad_prev: bad,
+            pinned: HashSet::new(),
         }
     }
 
@@ -855,14 +860,19 @@ impl EndRule {
         &mut self,
         changed: bool,
         tets: impl Iterator<Item = ([usize; 4], f64)>,
-        _tried: &Tried,
+        tried: &Tried,
     ) -> Option<End> {
-        let (mut now, mut bad_now) = (PI, 0);
-        for (_, q) in tets {
-            now = now.min(q);
+        self.pinned.extend(tried.topo.intersection(&tried.insert));
+        let (mut rest, mut bad_now) = (None::<f64>, 0);
+        for (k, q) in tets {
             bad_now += usize::from(q < INSERT_BELOW);
+            if !self.pinned.contains(&k) {
+                rest = Some(rest.map_or(q, |r| r.min(q)));
+            }
         }
         let before = self.best;
+        // A round with no unpinned tet gains nothing.
+        let now = rest.unwrap_or(before);
         self.stale = if now > before + GAIN {
             0
         } else {
@@ -883,10 +893,11 @@ impl EndRule {
 
 /// Improve the interior of `refined` without touching its boundary (spec E4-09): rounds of smoothing, edge removal and
 /// 2-3 flips on the tets under `IMPROVE_TOPO_BELOW`, then insertion on those under `IMPROVE_INSERT_BELOW`, until a
-/// round changes nothing, `IMPROVE_PATIENCE` rounds in a row have not raised the worst tet by
+/// round changes nothing, `IMPROVE_PATIENCE` rounds in a row have not raised the worst unpinned tet by
 /// `IMPROVE_ROUND_GAIN`, a round has left more tets under `IMPROVE_INSERT_BELOW` than there were before it (before
-/// round 0: the refined mesh) while raising the worst tet by less than `IMPROVE_STALL_GAIN` (CR #3299), or
-/// `IMPROVE_MAX_ROUNDS` rounds have run. An insertion never takes the node count past
+/// round 0: the refined mesh) while raising the worst unpinned tet by less than `IMPROVE_STALL_GAIN` (CRs #3299 and
+/// #3341), or `IMPROVE_MAX_ROUNDS` rounds have run. A tet both the topology pass and insertion tried and changed
+/// nothing for in one round is pinned for the rest of the pass. An insertion never takes the node count past
 /// `max_nodes` (`Ops::capped`).
 ///
 /// Every boundary node is bit for bit the input's and so is the boundary; `refined.exception` is ignored and the
@@ -1021,6 +1032,22 @@ mod tests {
         assert_eq!(rule.after(true, round0, &tried_both(&[A])), None);
         let round1 = tets(&[(A, 0.0), (B, 9.0), (C, 20.0), (D, 20.0)]);
         assert_eq!(rule.after(true, round1, &Tried::default()), None);
+    }
+
+    #[test]
+    fn a_pinned_tet_still_counts_in_the_bad_set() {
+        // A is pinned in round 0. In round 1 the unpinned tets gain half a degree, and one new tet E comes in under
+        // the bar while A stays: A, B, C and E are 4 against round 0's 3, a growth only if pinned A is counted, and
+        // the round, gaining under a degree, stalls. Uncounted, the count stays 3 and the pass goes on.
+        const E: [usize; 4] = [4, 5, 6, 7];
+        let mut rule = EndRule::new(tets(&[(A, 0.0), (B, 3.0), (C, 20.0)]));
+        let round0 = tets(&[(A, 0.0), (B, 6.0), (C, 20.0)]);
+        assert_eq!(rule.after(true, round0, &tried_both(&[A])), None);
+        let round1 = tets(&[(A, 0.0), (B, 6.5), (C, 20.0), (E, 20.0)]);
+        assert_eq!(
+            rule.after(true, round1, &Tried::default()),
+            Some(End::Stall)
+        );
     }
 
     #[test]
