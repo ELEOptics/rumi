@@ -88,7 +88,7 @@ thermal run at `t_ref`. `F` = 1000 N unless a row says otherwise.
 
 ## Milestones
 
-### M1: a pretension through `structural_static`, bar and joint GitHub: `P3304 M1: Pretension through structural_static`
+### M1: a pretension through `structural_static`, bar and joint ✅ done 2026-12-16 GitHub: `P3304 M1: Pretension through structural_static`
 
 Demo: `rumi structural_static` on the bar with `pretension` prints a run id; `pretension.json` shows `g_mm` = −2.5e-3 mm
 (F 1000 N, L 50 mm, E 200 GPa, A 100 mm²) and `export.json`'s `sigma_Pa` reads σ_zz = 1e7 Pa at every node; on the
@@ -157,3 +157,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-16 headless: backlog #3349, #3350, #3351 into M1 (row: milestone acceptance within the plan). With them M1 has 15 items, past the course check's 14-item switch signal.
 - 2026-12-16 review M1 round 2: 1 blocking, filed as CR #3356 (the docs listing pretension refusals omit #3349's repeated pair). Accepted by the orchestrator (it completes CR #3345's spec amendment for the same field; every invariant kept) as #3357. Finding 2 left as backlog #3359 (outside the milestone's files, adds a public fn).
 - 2026-12-16 headless: backlog #3358 into M1 (row: milestone acceptance within the plan).
+- 2026-12-16 review M1 round 3: 0 blocking, nothing pulled in.
+- 2026-12-16 headless: M1 accepted, every acceptance test with a machine oracle and no `proposed` ADR exercised (row: milestone acceptance within the plan).
