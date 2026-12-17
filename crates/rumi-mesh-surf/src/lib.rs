@@ -78,6 +78,8 @@ const SLIT: Error = Error::NotImplemented {
 /// vertex tolerance above the chord (`what` is `mesh-surf gap`), a face or edge cannot be
 /// meshed, a given tag equals a generated one (ADR-0032), or (debug builds) the mesh fails a surface check;
 /// `Error::NotImplemented` for a slit loop or trim and for what `face::triangulate` does not yet mesh.
+pub use refine::scratch_sub_floor_corners;
+
 pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh, Error> {
     mesh_with_report(brep, solid, params).map(|(m, _)| m)
 }

@@ -15,6 +15,7 @@ rumi-jobs = { path = "../rumi-jobs" }
 rumi-mesh = { path = "../rumi-mesh" }
 rumi-mesh-gmsh = { path = "../rumi-mesh-gmsh" }
 rumi-mesh-inhouse = { path = "../rumi-mesh-inhouse" }
+rumi-mesh-surf = { path = "../rumi-mesh-surf" }
 rumi-parts = { path = "../rumi-parts" }
 rumi-step = { path = "../rumi-step" }
 rumi-validate = { path = "../rumi-validate" }

@@ -1404,6 +1404,7 @@ dependencies = [
  "rumi-mesh",
  "rumi-mesh-gmsh",
  "rumi-mesh-inhouse",
+ "rumi-mesh-surf",
  "rumi-parts",
  "rumi-step",
  "rumi-validate",

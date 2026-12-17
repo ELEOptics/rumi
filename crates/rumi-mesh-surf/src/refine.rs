@@ -521,6 +521,102 @@ pub(crate) fn wide_poles(
     Ok(out)
 }
 
+/// The sub-floor corners of `face` (prototype, corner-fan CR): each vertex where two consecutive trims of a loop meet
+/// at a 3D input angle under `floor`. The input angle is the angle between the two boundary tangents pointing away from
+/// the vertex, each `S_u u' + S_v v'` from its trim's pcurve at the vertex's end (the incoming trim's negated), unsigned:
+/// an exact cusp's sign is round-off. A pair with a `Seam` or `Singular` trim is skipped (a seam is no boundary; a pole
+/// is [`wide_poles`]'), as is a tangent of zero length. Returns each corner's point, its angle in radians, and the edges
+/// of its two trims (incoming, outgoing).
+///
+/// # Errors
+/// `Error::Failed` when a trim's curve or the surface cannot be evaluated.
+pub(crate) fn sub_floor_corners(
+    brep: &Brep,
+    face: FaceId,
+    periods: [Option<Param>; 2],
+    floor: f64,
+) -> Result<Vec<([f64; 3], f64, [rumi_brep::EdgeId; 2])>, Error> {
+    let fail = |detail: String| Error::Failed {
+        what: "mesh-surf face",
+        detail: format!("face {}: corner: {detail}", face.index()),
+    };
+    let f = brep.face(face);
+    let surface = brep.surface(f.surface);
+    let ((u0, _), (v0, _)) = surface.domains();
+    // The 3D tangent of `trim` at its start (`end` false) or end, along its travel.
+    let tangent = |t: rumi_brep::TrimId, end: bool| -> Result<Option<[f64; 3]>, Error> {
+        let tr = brep.trim(t);
+        let curve = brep.curve2d(tr.curve);
+        let s = if end { tr.domain.1 } else { tr.domain.0 };
+        let d = curve
+            .derivatives(s, 1)
+            .map_err(|e| fail(format!("trim curve: {e}")))?;
+        let uv = [d[0].x.value(), d[0].y.value()];
+        let w = wrap_period(periods, [Param::new(uv[0]), Param::new(uv[1])], [u0, v0]);
+        let p = surface
+            .partials(w[0], w[1], 1)
+            .map_err(|e| fail(format!("surface: {e}")))?;
+        let (du, dv) = (d[1].x.value(), d[1].y.value());
+        let t3 = [
+            p[1].x.value() * du + p[2].x.value() * dv,
+            p[1].y.value() * du + p[2].y.value() * dv,
+            p[1].z.value() * du + p[2].z.value() * dv,
+        ];
+        let len = t3.iter().map(|x| x * x).sum::<f64>().sqrt();
+        Ok((len > 0.0 && len.is_finite()).then(|| t3.map(|x| x / len)))
+    };
+    let mut out = Vec::new();
+    for &l in &f.loops {
+        let trims = &brep.loop_(l).trims;
+        for k in 0..trims.len() {
+            let (tin, tout) = (trims[k], trims[(k + 1) % trims.len()]);
+            if [tin, tout].iter().any(|&t| {
+                matches!(
+                    brep.trim(t).kind,
+                    rumi_brep::TrimKind::Seam | rumi_brep::TrimKind::Singular
+                )
+            }) {
+                continue;
+            }
+            let (Some(a), Some(b)) = (tangent(tout, false)?, tangent(tin, true)?) else {
+                continue;
+            };
+            let b = b.map(|x| -x);
+            let c = cross3(a, b);
+            let sin = c.iter().map(|q| q * q).sum::<f64>().sqrt();
+            let theta = sin.atan2(a[0] * b[0] + a[1] * b[1] + a[2] * b[2]);
+            if theta < floor
+                && let (Some(ein), Some(eout)) = (brep.trim(tin).edge, brep.trim(tout).edge)
+            {
+                let p = brep.vertex(brep.trim(tout).vertices[0]).point;
+                out.push(([p.x.value(), p.y.value(), p.z.value()], theta, [ein, eout]));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// SCRATCH (corner-fan CR, never for review): every sub-floor corner of `solid`'s faces at `floor` radians.
+///
+/// # Errors
+/// As [`sub_floor_corners`].
+pub fn scratch_sub_floor_corners(
+    brep: &Brep,
+    solid: rumi_brep::SolidId,
+    floor: f64,
+) -> Result<Vec<(usize, [f64; 3], f64)>, Error> {
+    let mut out = Vec::new();
+    for &sh in &brep.solid(solid).shells {
+        for &f in &brep.shell(sh).faces {
+            let periods = face_periods(brep, f)?;
+            for (p, a, _) in sub_floor_corners(brep, f, periods, floor)? {
+                out.push((f.index(), p, a));
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Whether the 3D triangle `corners` lies in the fan of the pole at `pole` (spec E4-05 step 6 (b), CR #3362): its nearest corner is
 /// closer to the pole than its longest edge. A triangle with a corner on the pole is in it.
 fn in_pole_fan(corners: &[[f64; 3]; 3], pole: [f64; 3]) -> bool {
@@ -608,6 +704,29 @@ pub(crate) fn refine<P: Plane + ?Sized>(
     let wide = wide_poles(brep, face, periods, angle)?;
     // The 3D-angle rule is part of the sized loop only; unsized, the loop is the chord and normal tests alone.
     let floor = params.sizing.map(|s| s.min_angle.value());
+    // The sub-floor corners, whose fan the angle rule leaves out (prototype, corner-fan CR).
+    // Each with the nodes of its two edges: a triangle whose shortest edge joins them is not bad by angle (Shewchuk
+    // 2002's small input angles).
+    let mut sharp: Vec<([f64; 3], [HashSet<usize, Fast>; 2])> = Vec::new();
+    // SCRATCH (corner-fan CR, never for review): RUMI_NO_CORNER_FAN runs the base rule in the same binary.
+    if let Some(fl) = floor
+        && std::env::var_os("RUMI_NO_CORNER_FAN").is_none()
+    {
+        for (p, _, es) in sub_floor_corners(brep, face, periods, fl)? {
+            let mut sets: [HashSet<usize, Fast>; 2] = Default::default();
+            for k in 0..2 {
+                sets[k] = cache.samples(es[k])?.nodes.iter().copied().collect();
+            }
+            sharp.push((p, sets));
+        }
+    }
+    if std::env::var_os("RUMI_CORNERS").is_some() {
+        eprintln!(
+            "CORNERS face {} {:?}",
+            face.index(),
+            sub_floor_corners(brep, face, periods, floor.unwrap_or(0.0))?
+        );
+    }
     // The number of triangles under the floor in the last round that left no chord- or normal-bad triangle ("no lower").
     let mut last_under = usize::MAX;
     // The angle-only passes in a row that left no fewer triangles under the floor than the last such pass; a pass with a
@@ -696,6 +815,22 @@ pub(crate) fn refine<P: Plane + ?Sized>(
                     )));
                 }
             } else if let Some(floor) = floor
+                && !sharp.iter().any(|(p, sets)| {
+                    in_pole_fan(&corners, *p) || {
+                        let len = |j: usize, k: usize| {
+                            (0..3)
+                                .map(|d| (corners[j][d] - corners[k][d]).powi(2))
+                                .sum::<f64>()
+                        };
+                        let (j, k) = [(0, 1), (1, 2), (2, 0)]
+                            .into_iter()
+                            .min_by(|a, b| len(a.0, a.1).total_cmp(&len(b.0, b.1)))
+                            .unwrap();
+                        let (a, b) = (node_of[t[j]], node_of[t[k]]);
+                        (sets[0].contains(&a) && sets[1].contains(&b))
+                            || (sets[1].contains(&a) && sets[0].contains(&b))
+                    }
+                })
                 && let Some((smallest, centre)) = triangle_angle_and_circumcentre(corners)
                 && smallest < floor
             {

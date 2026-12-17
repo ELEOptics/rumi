@@ -705,6 +705,52 @@ pub fn score_here(
             let mut entry = match rumi_mesh_inhouse::mesh_solids(&step, &spec) {
                 Ok(mesh) => {
                     let elapsed = start.elapsed();
+                    // SCRATCH (corner-fan CR, never for review): RUMI_CORNERN_DIR gets, per model, each sub-floor
+                    // corner (at 20 degrees, the in-house floor) and its mesh nodes within 0.01 mm.
+                    if let Ok(dir) = std::env::var("RUMI_CORNERN_DIR") {
+                        use std::fmt::Write as _;
+                        let mut out = String::new();
+                        for solid in &step.solids {
+                            let b = &solid.brep;
+                            for sid in b.solid_ids() {
+                                let Ok(cs) = rumi_mesh_surf::scratch_sub_floor_corners(
+                                    b,
+                                    sid,
+                                    20f64.to_radians(),
+                                ) else {
+                                    let _ = writeln!(
+                                        out,
+                                        "CORNERN {name} {} scan failed",
+                                        solid.product
+                                    );
+                                    continue;
+                                };
+                                for (fi, p, a) in cs {
+                                    let n = mesh
+                                        .nodes
+                                        .iter()
+                                        .filter(|q| {
+                                            ((q.x.value() - p[0]).powi(2)
+                                                + (q.y.value() - p[1]).powi(2)
+                                                + (q.z.value() - p[2]).powi(2))
+                                            .sqrt()
+                                                <= 0.01
+                                        })
+                                        .count();
+                                    let _ = writeln!(
+                                        out,
+                                        "CORNERN {name} {} face {fi} corner ({:.4}, {:.4}, {:.4}) angle {:.3} deg nodes {n}",
+                                        solid.product,
+                                        p[0],
+                                        p[1],
+                                        p[2],
+                                        a.to_degrees()
+                                    );
+                                }
+                            }
+                        }
+                        let _ = std::fs::write(format!("{dir}/{name}.txt"), out);
+                    }
                     let (outcome, quality) = judge(&mesh);
                     Entry {
                         model: name,
