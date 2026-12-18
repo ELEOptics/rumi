@@ -1,11 +1,15 @@
 #!/bin/sh
 # SCRATCH (#3325, B1's k, never for review): main with #3335, base against RUMI_CHORD_PER_SIZE=0.001: the workspace,
 # the committed tier (90 s), the 33 fetched parts (120 s), and ctc_01 rd alone at its default size.
+# Every `cargo test` runs under `rec`, which records a nonzero exit; `rc_exit` ends the script with the tests' status.
+RCF=$(mktemp)
+rec() { "$@"; r=$?; [ $r -eq 0 ] || echo "$r" >> "$RCF"; return $r; }
+rc_exit() { if [ -s "$RCF" ]; then echo "a cargo test command failed (exit codes: $(tr '\n' ' ' < "$RCF"))"; exit 1; fi; exit 0; }
 set -u
 export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"
 K=0.001
 echo "== workspace, RUMI_CHORD_PER_SIZE=$K"
-RUMI_CHORD_PER_SIZE=$K cargo test --workspace --no-fail-fast > /tmp/b1-tests.$$ 2>&1
+rec env RUMI_CHORD_PER_SIZE=$K cargo test --workspace --no-fail-fast > /tmp/b1-tests.$$ 2>&1
 echo "exit $?"
 grep -E "^test .* FAILED|panicked at|regressions" -A3 /tmp/b1-tests.$$ | head -40 || true
 grep -E "^test result" /tmp/b1-tests.$$ | awk '{p+=$4; f+=$6} END {print p" passed, "f" failed"}' || true
@@ -28,4 +32,4 @@ echo "== fetched, B1 (with times)"; cat "$R/f-RUMI_CHORD_PER_SIZE=$K.txt"
 echo "== fetched, base vs B1"; diff "$(strip "$R/f-RUMI_X=1.txt" > $R/c; echo $R/c)" "$(strip "$R/f-RUMI_CHORD_PER_SIZE=$K.txt" > $R/d; echo $R/d)" || true
 echo "== ctc_01 rd alone at 46.503 mm, B1"
 ( ulimit -t 1500; RUMI_CHORD_PER_SIZE=$K /usr/bin/time -p $B one step-at fixtures/step/nist/nist_ctc_01_asme1_rd.stp 46.503 alone $R/one 2>&1 | tail -4 | cut -c1-600 )
-exit 0
+rc_exit
