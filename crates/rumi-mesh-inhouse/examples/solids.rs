@@ -5,8 +5,8 @@
 //! cargo run --release -p rumi-mesh-inhouse --example solids -- fixtures/step/triplet.step 1.0 [--only "Lens 1"] [--sized | --band]
 //! ```
 //!
-//! `--sized` runs `refine_frozen_sized` with a size bound of `h`, `--band` with sqrt 2 `h` (what `mesh_solids` passes,
-//! ADR-0071); neither runs `refine_frozen`, rule v2's. Each solid first prints the seconds `recover` and the driver took,
+//! `--sized` runs `refine_frozen_sized` with a size bound of `h`, `--band` with sqrt 2 `h` (the bound `mesh_solids`
+//! passes, ADR-0071, which it also grades from the surface, ADR-0083); neither runs `refine_frozen`, rule v2's. Each solid first prints the seconds `recover` and the driver took,
 //! and the interior edges' (edges of no boundary triangle) maximum, p95 and median over `h` with the longest surface
 //! edge's.
 //!

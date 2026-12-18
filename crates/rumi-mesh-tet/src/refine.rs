@@ -10,7 +10,7 @@
 //! The restoring step (`restore.rs`) runs first; `NotDelaunay` is what it cannot flip away. The input-derived exception
 //! (`input_exception`) is computed from the input alone; the queue and the final check skip its tets.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rumi_core::tolerance::{FACET_SEGMENT_RATIO, MESH_ANGLE, PLANAR_SNAP};
 use rumi_core::{Length, Point3, Ratio};
@@ -255,11 +255,105 @@ fn point(q: V3) -> Point3 {
     }
 }
 
+/// The edge of a cell of [`Grade`]'s grid, in mean boundary edges: a search structure's size, like `MAX_RING`, not a
+/// tolerance. Any positive value gives the same field; it trades cells visited against nodes per cell.
+const GRADE_CELL_EDGES: f64 = 4.0;
+
+/// ADR-0083's size field over the boundary nodes the driver received: h(c) = min(h, min_i (s_i + slope |c - p_i|)),
+/// `s_i` the mean length of `p_i`'s boundary edges. The edges are taken in ascending node order and a node's lengths
+/// summed in that order, so `s_i` does not depend on a hash order. A uniform grid holds the nodes; [`Grade::at`] visits
+/// it in rings of cells until no node in a farther ring can lower the minimum, so it returns the minimum over every
+/// node, the same value as a scan of them all.
+struct Grade {
+    pts: Vec<V3>,
+    s: Vec<f64>,
+    s_min: f64,
+    slope: f64,
+    cell: f64,
+    grid: HashMap<[i64; 3], Vec<u32>>,
+}
+
+impl Grade {
+    fn new(r: &Recovered, slope: f64) -> Self {
+        let at = |v: usize| xyz(&r.store.tri.points[v]);
+        let mut edges: BTreeSet<[usize; 2]> = BTreeSet::new();
+        for p in &r.patches {
+            for t in &p.triangles {
+                for k in 0..3 {
+                    let (a, b) = (t[k], t[(k + 1) % 3]);
+                    edges.insert([a.min(b), a.max(b)]);
+                }
+            }
+        }
+        let mut sum: BTreeMap<usize, (f64, usize)> = BTreeMap::new();
+        for [a, b] in edges {
+            let l = dist(at(a), at(b));
+            for v in [a, b] {
+                let e = sum.entry(v).or_insert((0.0, 0));
+                e.0 += l;
+                e.1 += 1;
+            }
+        }
+        let (pts, s): (Vec<V3>, Vec<f64>) = sum
+            .into_iter()
+            .map(|(v, (l, n))| (at(v), l / n as f64))
+            .unzip();
+        let s_min = s.iter().copied().fold(f64::INFINITY, f64::min);
+        let cell = GRADE_CELL_EDGES * s.iter().sum::<f64>() / s.len() as f64;
+        let mut grid: HashMap<[i64; 3], Vec<u32>> = HashMap::new();
+        for (i, p) in pts.iter().enumerate() {
+            grid.entry(p.map(|x| (x / cell).floor() as i64))
+                .or_default()
+                .push(i as u32);
+        }
+        Grade {
+            pts,
+            s,
+            s_min,
+            slope,
+            cell,
+            grid,
+        }
+    }
+
+    /// The field at `c` under the bound `h`. A node in the ring of cells `k` steps from `c`'s cell is at least `k - 1`
+    /// cells from `c`, so once `s_min + slope (k - 1) cell` reaches the minimum so far no farther node can lower it.
+    fn at(&self, c: V3, h: f64) -> f64 {
+        let home = c.map(|x| (x / self.cell).floor() as i64);
+        let mut best = h;
+        let mut k: i64 = 0;
+        while self.s_min + self.slope * ((k - 1).max(0) as f64) * self.cell < best {
+            for dx in -k..=k {
+                for dy in -k..=k {
+                    for dz in -k..=k {
+                        if dx.abs().max(dy.abs()).max(dz.abs()) != k {
+                            continue;
+                        }
+                        let Some(ids) = self.grid.get(&[home[0] + dx, home[1] + dy, home[2] + dz])
+                        else {
+                            continue;
+                        };
+                        for &i in ids {
+                            best = best.min(
+                                self.s[i as usize] + self.slope * dist(c, self.pts[i as usize]),
+                            );
+                        }
+                    }
+                }
+            }
+            k += 1;
+        }
+        best
+    }
+}
+
 /// The refinement's state: the store and patches, the queues of spec step 2 and the points reported so far.
 struct Driver {
     c: Complex,
     bound: f64,
     max_edge: Option<f64>,
+    /// ADR-0083's size field under `max_edge`, for the graded driver.
+    grade: Option<Grade>,
     max_nodes: usize,
     steiner: Vec<Steiner>,
     /// The nodes whose tets the input-derived exception covers, and the subsegments of acute dihedral segments.
@@ -299,6 +393,7 @@ impl Driver {
             exc_segs,
             bound,
             max_edge,
+            grade: None,
             max_nodes,
             steiner: Vec::new(),
             seg_q: Vec::new(),
@@ -338,7 +433,17 @@ impl Driver {
         if v.iter().any(|x| self.exc_nodes.contains(x)) || self.refused.contains(&sorted4(v)) {
             return false;
         }
-        bad_shape(v, |i| self.pt(i), self.bound, self.max_edge)
+        let max_edge = match (&self.grade, self.max_edge) {
+            (Some(g), Some(h)) => {
+                let p = sorted4(v).map(|i| self.pt(i));
+                Some(g.at(
+                    [0, 1, 2].map(|k| (p[0][k] + p[1][k] + p[2][k] + p[3][k]) / 4.0),
+                    h,
+                ))
+            }
+            (_, m) => m,
+        };
+        bad_shape(v, |i| self.pt(i), self.bound, max_edge)
     }
 
     /// Queue what the new node `x` changed: the new tets if bad, and the walls and subsegments they hold, whose
@@ -979,7 +1084,7 @@ pub fn refine_frozen(
     bound: RadiusEdge,
     max_nodes: usize,
 ) -> Result<Frozen, TetError> {
-    frozen_with(recovered, bound, None, max_nodes)
+    frozen_with(recovered, bound, None, None, max_nodes)
 }
 
 /// [`refine_frozen`] with a size bound: a tet with an edge longer than `max_edge` is bad too, as in [`refine`], and a
@@ -1000,14 +1105,44 @@ pub fn refine_frozen_sized(
             detail: format!("size bound {l} mm is not finite and positive"),
         });
     }
-    frozen_with(recovered, bound, Some(l), max_nodes)
+    frozen_with(recovered, bound, Some(l), None, max_nodes)
 }
 
-/// The frozen driver, with the size bound `max_edge` in mm or none.
+/// [`refine_frozen_sized`] with a size field in place of its one bound (ADR-0083, row graded-size): a tet is bad too
+/// when its longest edge is over h(c) = min(`max_edge`, min_i (s_i + `slope` |c - p_i|)), c its centroid (its nodes in
+/// ascending id order), p_i the boundary nodes of the patches the driver received and s_i the mean length of p_i's
+/// boundary edges; so the interior's size grows from the surface's to `max_edge` by at most `slope` per unit of
+/// distance. A tet over the field whose circumcentre does not go in joins the exception, as a size-bad one does. No
+/// tet outside the exception has a radius-edge ratio above `bound` or an edge over the field at its centroid.
+///
+/// `InvalidBound` when `max_edge` or `slope` is not finite and positive; otherwise as [`refine_frozen`].
+pub fn refine_frozen_graded(
+    recovered: &Recovered,
+    bound: RadiusEdge,
+    max_edge: Length,
+    slope: Ratio,
+    max_nodes: usize,
+) -> Result<Frozen, TetError> {
+    let (l, g) = (max_edge.value(), slope.value());
+    if !(l.is_finite() && l > 0.0) {
+        return Err(TetError::InvalidBound {
+            detail: format!("size bound {l} mm is not finite and positive"),
+        });
+    }
+    if !(g.is_finite() && g > 0.0) {
+        return Err(TetError::InvalidBound {
+            detail: format!("grading slope {g} is not finite and positive"),
+        });
+    }
+    frozen_with(recovered, bound, Some(l), Some(g), max_nodes)
+}
+
+/// The frozen driver, with the size bound `max_edge` in mm or none, and ADR-0083's field at `slope` under it or none.
 fn frozen_with(
     recovered: &Recovered,
     bound: RadiusEdge,
     max_edge: Option<f64>,
+    slope: Option<f64>,
     max_nodes: usize,
 ) -> Result<Frozen, TetError> {
     let (input, restore_flips) = restored(recovered, max_nodes)?;
@@ -1019,6 +1154,7 @@ fn frozen_with(
             .extend(p.triangles.iter().copied());
     }
     let mut d = Driver::new(&input, bound.value().value(), max_edge, max_nodes);
+    d.grade = slope.map(|g| Grade::new(&input, g));
     d.frozen = true;
     d.seed();
     d.run()?;

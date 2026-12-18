@@ -1,5 +1,5 @@
 //! STEP to a Tet4 `VolumeMesh` with the in-house mesher (plan 2470). `mesh_solids` runs the
-//! sized surface, `recover_split` (`recover` with E4-08 step 1's split rounds), `refine_frozen_sized` and `improve`; `mesh_step` reads the file and writes the run.
+//! sized surface, `recover_split` (`recover` with E4-08 step 1's split rounds), `refine_frozen_graded` and `improve`; `mesh_step` reads the file and writes the run.
 
 pub mod faces;
 pub mod interface;
@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use rumi_brep::{Brep, FaceId};
-use rumi_core::tolerance::{DistTol, MESH_CHORD, RESTORE_SPLIT_ROUNDS};
+use rumi_core::tolerance::{DistTol, GRADE_SLOPE, MESH_CHORD, RESTORE_SPLIT_ROUNDS};
 use rumi_core::units::Angle;
 use rumi_core::{Error, Length};
 use rumi_jobs::Run;
@@ -24,7 +24,7 @@ use rumi_mesh::{SurfaceMesh, VolumeMesh};
 use rumi_mesh_surf::{Params, Sizing};
 #[cfg(test)]
 use rumi_mesh_tet::recover;
-use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, TetError, improve, recover_split, refine_frozen_sized};
+use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, TetError, improve, recover_split, refine_frozen_graded};
 use rumi_parts::{CapFace, Frame, Part, PartSpec, Profile};
 use rumi_predicates::{Orientation, orient3d};
 use rumi_step::StepModel;
@@ -1343,8 +1343,9 @@ fn check_boundary_strict(
     Ok(())
 }
 
-/// One solid's volume mesh on `surface`, sized at `max_edge`: `recover_split`, `refine_frozen_sized` (no tet outside its
-/// exception with an edge over [`INTERIOR_SIZE_BAND`] times `max_edge`, ADR-0071), `improve`, then the boundary check,
+/// One solid's volume mesh on `surface`, sized at `max_edge`: `recover_split`, `refine_frozen_graded` (no tet outside its
+/// exception with an edge over [`INTERIOR_SIZE_BAND`] times `max_edge`, ADR-0071, nor over ADR-0083's field graded from
+/// the surface at `GRADE_SLOPE`), `improve`, then the boundary check,
 /// the tags in `strict` held to the surface's exact triangles. The region is `product`.
 ///
 /// With `truth`, the solid's faces and their chords, a wall quad past its chord is split first ([`split_to_recover`]).
@@ -1365,8 +1366,8 @@ fn volume_of(
     Ok(mesh)
 }
 
-/// `recover_split` and `refine_frozen_sized` of `surface` (no tet outside its exception with an edge over
-/// [`INTERIOR_SIZE_BAND`] times `max_edge`, ADR-0071). With `truth`, the solid's faces and chords, spec E4-09's split
+/// `recover_split` and `refine_frozen_graded` of `surface` (no tet outside its exception with an edge over
+/// [`INTERIOR_SIZE_BAND`] times `max_edge`, ADR-0071, nor over ADR-0083's field at `GRADE_SLOPE`). With `truth`, the solid's faces and chords, spec E4-09's split
 /// to recover (#3364, the user's "Split to recover", 2026-12-16): for at most `RESTORE_SPLIT_ROUNDS` rounds while a
 /// wall quad of a tag not in `strict` carries its other diagonal (E4-08 step 1's wall swap) with a triangle whose
 /// centroid is farther from the true surface than its face's chord, each such quad of `surface` is split at the
@@ -1383,8 +1384,14 @@ fn split_to_recover(
     let run = |surface: &SurfaceMesh| -> Result<_, Error> {
         let max_nodes = surface.nodes.len().saturating_mul(NODES_PER_SURFACE_NODE);
         let recovered = recover_split(surface, &[], RESTORE_SPLIT_ROUNDS).map_err(tet_error)?;
-        let frozen = refine_frozen_sized(&recovered, DEFAULT_RADIUS_EDGE, bound, max_nodes)
-            .map_err(tet_error)?;
+        let frozen = refine_frozen_graded(
+            &recovered,
+            DEFAULT_RADIUS_EDGE,
+            bound,
+            GRADE_SLOPE,
+            max_nodes,
+        )
+        .map_err(tet_error)?;
         Ok((recovered, frozen))
     };
     let mut out = run(surface)?;
@@ -1826,7 +1833,7 @@ fn mesh_assembly(
 }
 
 /// Meshes the solids of `model` into a `VolumeMesh`: the sized surface (`spec.max_edge`, minimum angle 20 degrees),
-/// `recover_split`, `refine_frozen_sized` (the interior sized too, ADR-0071), `improve`, then every `rumi-validate` check. The region is the solid's product name;
+/// `recover_split`, `refine_frozen_graded` (the interior sized too, ADR-0071, and graded from the surface, ADR-0083), `improve`, then every `rumi-validate` check. The region is the solid's product name;
 /// face tags of one solid are the surface mesh's (`brep:<i>`, ADR-0032). Several solids run the overlay first, mesh
 /// each on its overlaid surface, merge the nodes through the overlay's shared ids and drop the shared triangles from
 /// the boundary; their tags are `brep:<k>:<i>`, solid `k` and face `i`, and a wholly bonded face has none (ADR-0054).
@@ -1867,7 +1874,7 @@ pub fn solid_surfaces(model: &StepModel, spec: &Spec) -> Result<Vec<SurfaceMesh>
 }
 
 /// The volume mesh of one closed surface, sized at `max_edge`, as [`mesh_solids`] meshes a solid's surface:
-/// `recover_split`, `refine_frozen_sized`, `improve`, the boundary check, then every `rumi-validate` check. The region is
+/// `recover_split`, `refine_frozen_graded`, `improve`, the boundary check, then every `rumi-validate` check. The region is
 /// `surface`.
 ///
 /// # Errors
