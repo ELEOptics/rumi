@@ -7,7 +7,10 @@
   boundary only, not the exception (part 2, Outputs); the boundary's wall-quad diagonals by CR [#2614] (the user's `accept` on
   [#2615], 2026-11-30, item [#2617]): a quad of two triangles may carry its other diagonal (Outputs, `Frozen`); the size
   bound by ADR-0071 (the user's "Size the interior", 2026-12-09): `refine_frozen_sized`, the frozen driver with a size
-  bound, which the in-house mesher calls with sqrt 2 `h` (rule v3; Inputs, Outputs, Algorithm part 1); the boundary with
+  bound, which the in-house mesher calls with sqrt 2 `h` (rule v3; Inputs, Outputs, Algorithm part 1); the graded size
+  field by ADR-0083 (CR [#3370]; the user's "Split it, 15% bar" and "0.35", 2026-12-17): `refine_frozen_graded`, the
+  sized driver with a size field grown from the surface at `GRADE_SLOPE`, which the in-house mesher calls in place of
+  `refine_frozen_sized` (rule v4; Inputs, Outputs, Algorithm part 1); the boundary with
   `recover`'s Steiner points by CR [#3223] (the user's "Amend E4-09 with (A') (Recommended)", 2026-12-14): the in-house
   mesher recovers with `recover_split` (E4-08 step 1's split rounds), and on a non-strict tag a surface triangle may be
   tiled at `recover`'s reported points on its edges (Outputs, `Frozen`); a flat patch compared as a whole by CR [#3223]'s
@@ -22,7 +25,17 @@
   written", 2026-12-16; Outputs, `Frozen`);
   a sized mesh's chord, max(`MESH_CHORD`, `MESH_CHORD_PER_SIZE` x `max_edge`), and Tet10's mid-node sag across parts at
   twice that chord, by [#3325]'s B1 (the user's "Both: B1 default, B2 override", "k = 0.001" and "Land B1; fix #3342
-  alongside", 2026-12-16; Inputs, Tet10)
+  alongside", 2026-12-16; Inputs, Tet10); the patch a triangle with no surface edge is compared with, by the surface
+  edge one of its edges runs along from a reported point, by CR [#3342] (the user's "Approve both", 2026-12-16;
+  Outputs, `Frozen`); the wall-swap undo's choice among put-backs, the first sequence after which the point undoes, by
+  CR [#3342] (the user's "Add the sentence", 2026-12-16; Outputs, `Frozen`); the caller's chords, by B2 of [#3325]
+  ([#3363]; the user's "Approve as written" for the spec text and "Approve all three" for departures 1 to 3, 2026-12-16, relayed by the director on #3363; and "Document now, fix next" for the volume chord; then "Fix the text" for the bonded faces, "Per-edge bound" for Tet10 and "Approve" for the
+  corrected volume-chord figures, 2026-12-16, relayed by the director; Inputs); split to recover, by CR [#3364] (the
+  user's "Approve" for its wording, 2026-12-16, relayed by the director, with two phrases corrected to where the wall
+  swap is made: after `refine_frozen_sized`, not `recover_split`, and "recovers and refines" for "recovers"; then the
+  user's "Accept both" for those two phrases and for the two fetched meshes it changes, 2026-12-17, relayed by the
+  director: stc_09 ap242-e3, one quad split, 75,418 to 75,516 tets, and ftc_08 ap242-e2, two quads, 1,007,682 to
+  1,007,452 tets, both under-bar at the same min dihedral; no committed-tier model changes; Inputs)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
@@ -39,6 +52,7 @@
   public entry points (ADR-0009, no bare `f64`):
   - `refine_frozen(recovered: &Recovered, bound: RadiusEdge, max_nodes: usize) -> Result<Frozen, TetError>`
   - `refine_frozen_sized(recovered: &Recovered, bound: RadiusEdge, max_edge: Length, max_nodes: usize) -> Result<Frozen, TetError>` (ADR-0071)
+  - `refine_frozen_graded(recovered: &Recovered, bound: RadiusEdge, max_edge: Length, slope: Ratio, max_nodes: usize) -> Result<Frozen, TetError>` (ADR-0083)
   - `Frozen { refined: Refined, received: BTreeMap<String, Vec<[usize; 3]>>, restore_flips: usize, inserted: usize, refused: Vec<[usize; 4]>, coincident: Vec<[usize; 4]> }`
   - `improve(refined: &Refined, max_nodes: usize) -> Result<Improved, TetError>`
   - `Improved { refined: Refined, ops: Ops }`; `Ops { smooth: usize, flip23: usize, removal: [usize; 5], inserted: usize, rounds: usize, capped: bool }` (`removal[n - 3]` counts rings of `n`, so `removal[0]` is the 3-2 flip)
@@ -66,12 +80,46 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
 - `bound`: `RadiusEdge` as in E4-08 (`DEFAULT_RADIUS_EDGE`, 2.5). No `max_edge` for `refine_frozen`: rule v2 is that
   the frozen driver applies **no size bound**. The spike's signature took one, validated it and ignored it; this spec
   removes the parameter.
-- `max_edge` (for `refine_frozen_sized`, ADR-0071, rule v3): the size bound in mm, finite and above zero (else
-  `InvalidBound`). `mesh_solids` passes sqrt 2 times its `h` (`INTERIOR_SIZE_BAND`).
+- `max_edge` (for `refine_frozen_sized`, ADR-0071, rule v3, and for `refine_frozen_graded`, ADR-0083, rule v4): the size
+  bound in mm, finite and above zero (else `InvalidBound`). `mesh_solids` passes sqrt 2 times its `h`
+  (`INTERIOR_SIZE_BAND`).
+- `slope` (for `refine_frozen_graded`, ADR-0083, rule v4): how fast the size field grows away from the surface, in mm of
+  size per mm of distance; finite and above zero (else `InvalidBound`). `mesh_solids` passes `GRADE_SLOPE` (0.35).
 - The sized surface (`mesh_solids`, `mesh_parts`, B1 of [#3325]): `rumi_mesh_surf::mesh` with the size `h`, minimum
   angle 20 degrees and the chord max(`MESH_CHORD`, `MESH_CHORD_PER_SIZE` x `h`), so `MESH_CHORD` exactly up to 10 mm
-  and 0.001 `h` above it; a Tet10 mesh made of it (`mesh_parts_run`, `mesh_step_ordered`) moves a mid node across parts
-  onto a curve within twice that chord, where `MID_NODE_SAG` (twice `MESH_CHORD`) is that bound at the default chord.
+  and 0.001 `h` above it.
+- The caller's chords (B2 of [#3325]): `Chords { default: Option<DistTol>, by_tag: BTreeMap<String, DistTol> }`,
+  taken by `mesh_parts_run_chords` and `mesh_step_chords` (the existing entries are these with `Chords::default()`,
+  same run id). `default` replaces B1's chord for every face; `by_tag` sets the chord of the faces of a mesh tag (a
+  part's `<name>:<face>` or cap tag, `brep:<i>`, `brep:<k>:<i>` of several solids, a named face's tag). Faces that may
+  bond (the overlay's planar, coplanar, opposite and overlapping faces, found on a first surface pass) take the
+  smallest chord among themselves and the faces sharing an edge with them; those neighbors keep their own chord, and
+  only the rim a neighbor shares with a bonding face is sampled finer (E4-05: an edge is cut at the smallest chord of
+  its faces). Both solids then sample a rim they share alike,
+  and the overlay bonds it as with no chord given. Step 2 (`conform`) matches two samplings of a curve within the
+  largest chord in use, not `MESH_CHORD`. A Tet10 mesh moves a mid node across parts onto a curve within twice the
+  smallest chord among its edge's faces (the faces of the tags its boundary triangles carry, at the chord each was
+  meshed at); `MID_NODE_SAG` (twice `MESH_CHORD`) is that bound at the default chord.
+- Errors: `Failed { what: "chord" }` for a chord not finite, not above zero or over `h`, before anything is read or
+  meshed; and for a tag no face has, before the runs root is touched for parts, and leaving no run for a STEP.
+- Run: `params.json` adds `chord_mm` (when `default` is given) and `chord_by_tag` (`[{"chord_mm", "tag"}]`, sorted by
+  tag) only when given. A run with neither keeps the bytes and the id it had.
+- The chord bounds the surface mesh. A wall quad may carry its other diagonal within `MESH_ANGLE` (Outputs,
+  `Frozen`), and its triangles may sag past the chord. On a 9/12 mm ring at 1 mm, 2 bore quads (4 of 2,251 triangles)
+  reach 3.88e-3 mm at 0.002 mm (1.94 times); at the default 0.01 mm the volume boundary is the surface mesh.
+- **Split to recover** ([#3364]): after the frozen driver (`refine_frozen_graded` since ADR-0083, `refine_frozen_sized`
+  before it; E4-08 step 1's wall swap), the driver (`mesh_solids`, `mesh_parts` and their runs) looks at each wall quad
+  of a tag that is not strict whose two boundary triangles carry the other diagonal from the surface mesh's.
+  Where either triangle's centroid is farther from the true surface than its
+  face's chord (the chord that face was meshed at: B1's, or the caller's by B2; the distance by
+  `rumi_brep::query::closest_point` over the tag's faces), the driver splits that quad in the surface mesh. It adds a
+  node at the true-surface point nearest the midpoint of the diagonal the volume mesh carries, and the quad's two
+  surface triangles become the four around that node, wound as they were. Then it recovers and refines the split
+  surface again, as E4-08 step 1's split rounds recover again. It makes at most `RESTORE_SPLIT_ROUNDS` such rounds
+  (E4-08's cap, 6). A quad still past its chord after them is kept, and the bullet above holds for it. The frozen
+  mesher's contract is unchanged, because its surface is the split one. The mesh's nodes are the sized surface's, then
+  the split nodes in the order they were added, then the volume stage's own. A run with no such quad is node for node
+  the mesh it was before.
 - `max_nodes`: the cap on the node count, input nodes included, no default (E4-08). `refine_frozen` and `improve` return
   `NodeCap` at once for an input already over it.
 - `refined` (for `improve`): any `Refined` whose mesh passes `Check::ALL`; `exception` is accepted and ignored (`improve`
@@ -148,7 +196,9 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
   chain), the quads of two triangles of one tag that have the point on a diagonal are put back on their other
   diagonal first, one at a time, each only if the two triangles it gives back have outward normals within
   `MESH_ANGLE` (0.3 rad, E4-08's own bound on the swap) of each other and it moves the point's count of triangles one
-  step toward four (two), at most as many as the count is off; the point then undoes as above, and the triangles the
+  step toward four (two), at most as many as the count is off; where several put-backs qualify, those taken are the
+  first sequence of them, in triangle order, after which the point undoes (each order is tried, and one that cannot
+  end in a split is backed out; CR [#3342], the user's "Add the sentence", 2026-12-16); the point then undoes as above, and the triangles the
   put-backs gave back, or that they merge into, must each be one of the surface's or half of a quad of two surface
   triangles within `MESH_ANGLE` on its other diagonal (a swap E4-08 may make).
   No node moves, and no other difference is accepted. **A flat patch is compared as a
@@ -179,7 +229,10 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
   compared with is decided by its surface nodes among all the tag's patches, flat or of one triangle, and where they
   are on more than one (a crease, a corner) by the patch whose surface triangle holds one of its directed edges (the
   surface is closed and wound outward, so a directed edge is one triangle's: exact, CR [#3336], the user's "Approve as
-  written", 2026-12-16), and where none does by the plane nearer its centroid in `f64`, which the exact tests then
+  written", 2026-12-16), and where none does by the patch whose surface triangle's directed edge one of its edges runs
+  along, from a reported point to that edge's end or from its start to the point, the point within `PLANAR_SNAP` of
+  the edge (CR [#3342], the user's "Approve both", 2026-12-16: a wall swap inside a split triangle leaves a triangle with one surface node and no
+  surface edge), and where none does by the plane nearer its centroid in `f64`, which the exact tests then
   check, so a wrong choice is a refusal ([#3248]). A point on two flat patches' chains must be on the same edge from
   both sides. A patch of one triangle (a curved face's) keeps the undo above; a point on the outline between a flat
   patch and such a triangle has two triangles on that side, which merge back into one when the patch's chain runs
@@ -191,17 +244,22 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
 - `refined.exception`: the ascending indices of the tets the driver does not promise (the exception, below).
 - Outside the exception no tet has a radius-edge ratio above `bound`. **Nothing is promised about the dihedral**, and no
   edge length is promised (rule v2); the improvement pass is what lifts the dihedral. `refine_frozen_sized` also
-  promises that no tet outside the exception has an edge longer than `max_edge` (rule v3, ADR-0071); a tet on a
-  boundary edge longer than that is in the exception, since the boundary is never split. A `max_edge` no edge reaches
-  gives `refine_frozen`'s mesh, bit for bit.
+  promises that no tet outside the exception has an edge longer than `max_edge` (rule v3, ADR-0071); a tet on a boundary
+  edge longer than that is in the exception, since the boundary is never split. A `max_edge` no edge reaches gives
+  `refine_frozen`'s mesh, bit for bit. `refine_frozen_graded` promises instead that no tet outside the exception has an
+  edge longer than the size field at the tet's centroid c (rule v4, ADR-0083). The field is h(c) = min(`max_edge`, min_i
+  (s_i + `slope` × |c − p_i|)). Here p_i runs over the boundary nodes of the patches received, and s_i is the mean
+  length of p_i's boundary edges. The centroid sums the tet's nodes in ascending id order; the edges are taken in
+  ascending node order, and a node's lengths are summed in that order.
 - `inserted`: the interior points added. `refused`, `coincident`: the tets (sorted vertices) still in the mesh whose
   circumcentre did not go in, and the subset whose circumcentre was within `COINCIDENT` of a node; both are in the
   exception.
-- Errors: `InvalidBound` (not finite or not above 2, as `RadiusEdge`; or, for `refine_frozen_sized`, a `max_edge` not
-  finite and positive), `NodeCap` (the input over the cap, or an insertion
-  that would pass it: the cap is a hard stop, as in E4-08), `NotDelaunay` (the restored mesh is not constrained Delaunay,
-  E4-08), `InvalidSurface` (the queue ended with a bad interior tet left that is not in the exception: a bug, not an input
-  property). **A refused circumcentre is never an error**: it joins the exception.
+- Errors: `InvalidBound` (not finite or not above 2, as `RadiusEdge`; or, for `refine_frozen_sized` and
+  `refine_frozen_graded`, a `max_edge` not finite and positive; or, for `refine_frozen_graded`, a `slope` not finite and
+  positive), `NodeCap` (the input over the cap, or an insertion that would pass it: the cap is a hard stop, as in
+  E4-08), `NotDelaunay` (the restored mesh is not constrained Delaunay, E4-08), `InvalidSurface` (the queue ended with a
+  bad interior tet left that is not in the exception: a bug, not an input property). **A refused circumcentre is never
+  an error**: it joins the exception.
 
 `Improved` (from `improve`):
 
@@ -248,7 +306,7 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
 
 ## Algorithm
 
-### 1. `refine_frozen` (rule v2) and `refine_frozen_sized` (rule v3)
+### 1. `refine_frozen` (rule v2), `refine_frozen_sized` (rule v3) and `refine_frozen_graded` (rule v4)
 
 A frozen branch on the one `Driver` of E4-08's `refine` (a `frozen: bool`, folded into the shared bodies as guards, not a
 copy of them, [#2330]); `refine`'s own behaviour and tests are unchanged.
@@ -259,9 +317,11 @@ copy of them, [#2330]); `refine`'s own behaviour and tests are unchanged.
    segments and acute vertices, with `PLANAR_SNAP` and `MESH_ANGLE`). A tet with a vertex in `exc_nodes` is never bad.
 3. **No subsegment and no subfacet is queued, split or tested for encroachment.** Only tets are on the queue (`seg_q` and
    `facet_q` are cleared after the seed).
-4. A tet is bad if it is inside the solid, not in the exception, not in `refused`, and its radius-edge ratio (circumradius
-   over shortest edge) exceeds `bound`. No edge is compared with a size (rule v2); `refine_frozen_sized` also takes a tet
-   with an edge longer than `max_edge` as bad (rule v3, E4-08's size rule), and step 5 treats it alike.
+4. A tet is bad if it is inside the solid, not in the exception, not in `refused`, and its radius-edge ratio
+   (circumradius over shortest edge) exceeds `bound`. No edge is compared with a size (rule v2). `refine_frozen_sized`
+   also takes a tet with an edge longer than `max_edge` as bad (rule v3, E4-08's size rule). `refine_frozen_graded`
+   instead takes a tet with an edge longer than the size field at its centroid as bad (rule v4, ADR-0083); the field is
+   never above `max_edge`. Step 5 treats either alike.
 5. A bad tet's circumcentre goes in by the walled insertion of E4-08 step 3 (`insert_walled`). Its three outcomes:
    `Inserted`: the node is added, the tets around it that are bad are queued, the original tet is requeued if it survived;
    `Coincident` (the point is within `COINCIDENT` of a node) or `Refused` (it lies beyond a wall or inside a subsegment's or
@@ -558,3 +618,7 @@ edges.
 [#3324]: https://github.com/ELEOptics/rumi/issues/3324
 [#3325]: https://github.com/ELEOptics/rumi/issues/3325
 [#3336]: https://github.com/ELEOptics/rumi/issues/3336
+[#3342]: https://github.com/ELEOptics/rumi/issues/3342
+[#3363]: https://github.com/ELEOptics/rumi/pull/3363
+[#3364]: https://github.com/ELEOptics/rumi/issues/3364
+[#3370]: https://github.com/ELEOptics/rumi/issues/3370

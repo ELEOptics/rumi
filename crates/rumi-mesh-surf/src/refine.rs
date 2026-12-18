@@ -442,10 +442,114 @@ pub(crate) fn run<P: Plane + ?Sized>(
     }
 }
 
+/// The wide poles of `face`, whose fan the normal test leaves out (spec E4-05 step 6 (b), CR #3362): each `Singular` trim's vertex whose
+/// limit normals spread past `angle`. A pole's limit normal along the meridian at `w` is the unit normal's limit as
+/// the meridian reaches the pole: with the pole on a line of `v` (where `S_u` vanishes) it is along `S_uv x S_v`, on a
+/// line of `u` along `S_u x S_uv` (L'Hopital on `S_u x S_v`). It is read at `POLE_RING` meridians, the midpoints of
+/// equal steps over the trim's span; the spread is the largest angle between two of them. A sphere's pole has one
+/// limit normal (spread 0) and is never returned; a cone's apex has a circle of them (spread 180 degrees less the
+/// cone's angle).
+///
+/// `periods` are the face's ([`face_periods`]), read once by the caller.
+///
+/// # Errors
+/// `Error::Failed` when a trim's curve or the surface cannot be evaluated.
+pub(crate) fn wide_poles(
+    brep: &Brep,
+    face: FaceId,
+    periods: [Option<Param>; 2],
+    angle: f64,
+) -> Result<Vec<[f64; 3]>, Error> {
+    let fail = |detail: String| Error::Failed {
+        what: "mesh-surf face",
+        detail: format!("face {}: pole: {detail}", face.index()),
+    };
+    let f = brep.face(face);
+    let surface = brep.surface(f.surface);
+    let ((u0, _), (v0, _)) = surface.domains();
+    let mut out = Vec::new();
+    for &l in &f.loops {
+        for &t in &brep.loop_(l).trims {
+            let tr = brep.trim(t);
+            if !matches!(tr.kind, rumi_brep::TrimKind::Singular) {
+                continue;
+            }
+            let curve = brep.curve2d(tr.curve);
+            let at = |s: Param| {
+                curve
+                    .evaluate(s)
+                    .map(|p| [p.x.value(), p.y.value()])
+                    .map_err(|e| fail(format!("trim curve: {e}")))
+            };
+            let (a, b) = (at(tr.domain.0)?, at(tr.domain.1)?);
+            let along_u = (b[0] - a[0]).abs() >= (b[1] - a[1]).abs();
+            let mut normals: Vec<[f64; 3]> = Vec::new();
+            for i in 0..crate::chart::POLE_RING {
+                let s = (i as f64 + 0.5) / crate::chart::POLE_RING as f64;
+                let uv = [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s];
+                let w = wrap_period(periods, [Param::new(uv[0]), Param::new(uv[1])], [u0, v0]);
+                let d = surface
+                    .partials(w[0], w[1], 2)
+                    .map_err(|e| fail(format!("surface: {e}")))?;
+                let v3 = |k: usize| [d[k].x.value(), d[k].y.value(), d[k].z.value()];
+                let (su, sv, suv) = (v3(1), v3(2), v3(4));
+                let n = if along_u {
+                    cross3(suv, sv)
+                } else {
+                    cross3(su, suv)
+                };
+                let len = n.iter().map(|x| x * x).sum::<f64>().sqrt();
+                if len > 0.0 && len.is_finite() {
+                    normals.push(n.map(|x| x / len));
+                }
+            }
+            let mut spread: f64 = 0.0;
+            for i in 0..normals.len() {
+                for j in i + 1..normals.len() {
+                    let (x, y) = (normals[i], normals[j]);
+                    let c = cross3(x, y);
+                    let sin = c.iter().map(|q| q * q).sum::<f64>().sqrt();
+                    spread = spread.max(sin.atan2(x[0] * y[0] + x[1] * y[1] + x[2] * y[2]));
+                }
+            }
+            if spread > angle {
+                let p = brep.vertex(tr.vertices[0]).point;
+                out.push([p.x.value(), p.y.value(), p.z.value()]);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Whether the 3D triangle `corners` lies in the fan of the pole at `pole` (spec E4-05 step 6 (b), CR #3362): its nearest corner is
+/// closer to the pole than its longest edge. A triangle with a corner on the pole is in it.
+fn in_pole_fan(corners: &[[f64; 3]; 3], pole: [f64; 3]) -> bool {
+    let dist = |a: [f64; 3], b: [f64; 3]| (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt();
+    let nearest = corners
+        .iter()
+        .map(|&c| dist(c, pole))
+        .fold(f64::INFINITY, f64::min);
+    let longest = (0..3)
+        .map(|k| dist(corners[k], corners[(k + 1) % 3]))
+        .fold(0.0, f64::max);
+    nearest < longest
+}
+
+fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
 /// Inserts the centroid of every bad triangle of `face` until none is bad (spec E4-05, step 6). A
 /// triangle is bad when its lifted centroid `G` (the mean of its corner nodes) is farther than the chord
 /// from the surface ([`Plane::miss`]), or its corner normals differ by more than the angle. A corner
-/// whose normal cannot be evaluated (a pole or apex) is left out of the angle test, never the chord test.
+/// whose normal cannot be evaluated (a pole or apex) is left out of the angle test, never the chord test. So is a
+/// triangle whose longest 3D edge is under `MESH_MIN_PIECE`, or that lies in a wide pole's fan ([`wide_poles`],
+/// [`in_pole_fan`], CR #3362): about a cone's apex a triangle turns its normals by about its size over its distance from
+/// the apex whatever its size, so the normal test would refine the fan down to `MESH_MIN_PIECE` (#2776 cause 1).
 ///
 /// Sized (`params.sizing`), a bad triangle gets its circumcentre ([`Plane::place`]) in place of its centroid, placed, skipped
 /// and split as the angle rule's below (CR #2449); where that skips it, or its piece is refused, the centroid is inserted.
@@ -500,6 +604,8 @@ pub(crate) fn refine<P: Plane + ?Sized>(
     let min_edge = rumi_core::tolerance::KNOT_ROUND_OFF.param().value()
         * (u1.value() - u0.value()).max(v1.value() - v0.value());
     let (chord, angle) = (params.chord.length().value(), params.angle.radians());
+    // The wide poles, whose fan is left out of the normal test (step 6 (b), CR #3362).
+    let wide = wide_poles(brep, face, periods, angle)?;
     // The 3D-angle rule is part of the sized loop only; unsized, the loop is the chord and normal tests alone.
     let floor = params.sizing.map(|s| s.min_angle.value());
     // The number of triangles under the floor in the last round that left no chord- or normal-bad triangle ("no lower").
@@ -551,8 +657,9 @@ pub(crate) fn refine<P: Plane + ?Sized>(
                         })
                         .fold(0.0, f64::max);
                     let tiny_3d = longest < rumi_core::tolerance::MESH_MIN_PIECE.length().value();
+                    let fan = wide.iter().any(|&p| in_pole_fan(&corners, p));
                     let v = miss > chord
-                        || (!tiny_3d && normals_differ(brep, face, &uv.map(wrap), angle));
+                        || (!tiny_3d && !fan && normals_differ(brep, face, &uv.map(wrap), angle));
                     verdict.insert(*t, v);
                     v
                 }
@@ -3391,6 +3498,65 @@ mod tests {
         let tris = crate::face::triangulate(&brep, f, &mut cache, &p).unwrap();
         assert!(tris.len() > 10, "{} triangles", tris.len());
         assert_eq!(PERIODS_READS.with(|n| n.get()), 2);
+    }
+
+    /// The faces of `step`'s first solid with a `Singular` trim, each with its wide poles at `MESH_ANGLE`.
+    fn poles_of(step: &str) -> Vec<(FaceId, Vec<[f64; 3]>)> {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/step")
+            .join(step);
+        let model = rumi_step::read(
+            &std::fs::read(path).unwrap(),
+            rumi_core::tolerance::IMPORT_BOOLEAN,
+            rumi_validate::BrepChecks,
+        )
+        .unwrap();
+        let brep = &model.solids[0].brep;
+        let solid = brep.solid_ids().next().unwrap();
+        brep.solid(solid)
+            .shells
+            .iter()
+            .flat_map(|&sh| brep.shell(sh).faces.clone())
+            .filter(|&f| {
+                brep.face(f).loops.iter().any(|&l| {
+                    brep.loop_(l)
+                        .trims
+                        .iter()
+                        .any(|&t| brep.trim(t).kind == rumi_brep::TrimKind::Singular)
+                })
+            })
+            .map(|f| {
+                let periods = face_periods(brep, f).unwrap();
+                (
+                    f,
+                    wide_poles(brep, f, periods, MESH_ANGLE.radians()).unwrap(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_cones_apex_is_a_wide_pole_and_a_spheres_poles_are_not() {
+        // oracle: closed-form. Spec E4-05 step 6 (b), CR #3362: a pole is wide when its limit normals spread past the
+        // angle. The committed 60-degree cone (`cone/apex_wide.step`) has outward normals 30 degrees off its axis all
+        // round the apex, a spread of 60 degrees, past `MESH_ANGLE` (0.3 rad): its apex at the origin is wide. The
+        // committed sphere (`sphere.step`) has one limit normal at each pole (spread 0): it has none, so its faces
+        // refine exactly as before the CR.
+        let cone = poles_of("cone/apex_wide.step");
+        assert_eq!(cone.len(), 1, "one face with a Singular trim");
+        let wide = &cone[0].1;
+        assert_eq!(wide.len(), 1, "the apex is wide");
+        let d = wide[0].iter().map(|x| x * x).sum::<f64>().sqrt();
+        assert!(
+            d < rumi_core::tolerance::COINCIDENT.length().value(),
+            "the apex is the origin: {:?}",
+            wide[0]
+        );
+        let sphere = poles_of("sphere.step");
+        assert!(!sphere.is_empty(), "the sphere has a Singular trim");
+        for (f, wide) in sphere {
+            assert!(wide.is_empty(), "face {}: wide poles {wide:?}", f.index());
+        }
     }
 
     #[test]

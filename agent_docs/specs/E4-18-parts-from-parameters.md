@@ -8,6 +8,8 @@
   than one part (ADR-0070, accepted by the user).
 - Amended 2026-12-08 with branch `engines/seam-free-parts`: the step row AI unblocked, as this spec said (step 4:
   a one-face cylinder is built seam-free on row AI's B-rep, plan #2664; steps 2 and 4 reworded, nothing else).
+- Amended 2026-12-16 by B2 of [#3325] ([#3363]): `mesh_parts_run_chords`, a part's face tags as the keys of the
+  caller's chords (Inputs); the user's "Approve as written" for the spec text and "Approve all three" for departures 1 to 3, 2026-12-16, relayed by the director on #3363.
 - Source: Piegl and Tiller, The NURBS Book, 2nd ed., section 7.3 (a circle as a rational quadratic curve);
   Zienkiewicz, Taylor and Zhu, The Finite Element Method: Its Basis and Fundamentals, 7th ed., ch. 6 (the
   quadratic tetrahedron and its Jacobian); Keast 1986, rules 2 and 3 (the points `rumi-fem` integrates a Tet10
@@ -50,6 +52,9 @@ calls optical is a tag the caller gives (`opt:<n>`), which the crate never forma
   `NotImplemented` text states the value).
 - `mesh_parts`: parts built by this crate; `max_edge > 0`. `promote`: a Tet4 mesh from `mesh_parts` and the
   same parts, any number of them (ADR-0070; ADR-0064 offered one only).
+- `mesh_parts_run_chords(&[PartSpec], Length, Order, &Chords, &Path)` (B2 of [#3325], E4-09's "The caller's chords"):
+  a part's face tags are the keys of `Chords::by_tag`. An unknown tag, or a chord E4-09 refuses, is
+  `Failed { what: "chord" }` before the runs root is touched.
 - Tolerances by name: `MESH_CHORD` (the surface mesher's chord), `COINCIDENT` (an end node is on a B-rep
   edge), `R6_MIN_DIHEDRAL`, `MATERIAL_TENSOR` (a frame's axes are unit and orthogonal when each dot product is
   within it of 1 or 0, as a material frame's; the frame is used as given, never normalised). No new constant in `rumi-core::tolerance`.
@@ -161,3 +166,6 @@ at 10 mm, 3333 nodes and 10,502 tets; at 5 mm, 6830 nodes and 26,813 tets.
   the whole Cooke assembly in-house (#2964).
 - Cones, chamfers, threads, non-circular rims, aspheres, sphere caps of 45 degrees or more.
 - Interior smoothing of mid-edge nodes: a part too thin for its size is refused.
+
+[#3325]: https://github.com/ELEOptics/rumi/issues/3325
+[#3363]: https://github.com/ELEOptics/rumi/pull/3363

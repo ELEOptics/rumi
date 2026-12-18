@@ -455,6 +455,15 @@ pub const IMPROVE_STALL_GAIN: AngTol = AngTol(std::f64::consts::PI / 180.0);
 /// termination guard; the measured parts need 1 round (four NIST parts) or 2 (`fixtures/repro/triplet-2816`).
 pub const RESTORE_SPLIT_ROUNDS: usize = 6;
 
+/// The slope of the in-house mesher's interior size field (ADR-0083, CR #3370, row graded-size; the user's "0.35",
+/// 2026-12-17): the size at a point is min(h, s_i + this x its distance to boundary node p_i) over every p_i, s_i the
+/// mean length of p_i's boundary edges, so the interior grows from the surface's size to h by at most 0.35 mm per mm.
+/// 0.35 (ratio). Chosen by the user from a measured ladder against their oracle (nist stc_08's refined mesh under 15%
+/// of its tets under 25 degrees, the triplet above R6's bar, the committed tier no worse): 0.5 gives 15.58%, 0.4
+/// 14.98%, 0.35 14.71% at 875,296 nodes, 0.3 14.32%; the triplet and the tier held at every slope. A gentler slope
+/// adds nodes for a fraction that flattens near 14%; a steeper one misses the bar.
+pub const GRADE_SLOPE: Ratio = Ratio::new(0.35);
+
 /// Step lengths of the 26-direction local smoothing search, each a fraction of the shortest edge of the vertex's
 /// link (dimensionless). As measured; a geometric ladder, strictly decreasing.
 pub const SMOOTH_STEPS: [f64; 6] = [0.4, 0.2, 0.1, 0.05, 0.02, 0.01];
@@ -923,6 +932,12 @@ mod tests {
     fn the_restoring_step_has_six_split_rounds() {
         // oracle: the user's answer on #3223 (CR (A'), E4-08 step 1): `RESTORE_SPLIT_ROUNDS` = 6
         assert_eq!(RESTORE_SPLIT_ROUNDS, 6);
+    }
+
+    #[test]
+    fn the_interior_size_grows_at_the_users_slope() {
+        // oracle: the user's answer on CR #3370 (row graded-size, ADR-0083, 2026-12-17): `GRADE_SLOPE` = 0.35
+        assert_eq!(GRADE_SLOPE.value(), 0.35);
     }
 
     #[test]

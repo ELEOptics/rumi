@@ -10,6 +10,8 @@
 - Amended: CR [#3147] (engines lane-5, [#3151]): step 4's chart limit at 75 degrees, the "past a hemisphere" refusal and the lift's pole restart; the user approves it on 2026-12-11 ("Approve (Recommended)", in the director's session)
 - Amended: CR [#3296]: step 6's boundary-piece split on a two-use piece (a piece of the face's cut or of a seam edge): a point within `COINCIDENT` of one is on it, and one is not asked for a point across it; the user approves it on 2026-12-16 ("Accept, with the dependency")
 - Amended: CR [#3332]: step 6's "no lower" end needs `MESH_FLOOR_PATIENCE` (3) rounds in a row with no fewer triangles under the floor, not one; the user chooses "P, re-record ctc_03 rc" on 2026-12-16 (ADR-0081)
+- Amended: B2 of [#3325] ([#3363]): the chord per face, `mesh_with_chords` (Inputs); the user's "Approve as written" for the spec text and "Approve all three" for departures 1 to 3, 2026-12-16, relayed by the director on #3363
+- Amended: CR [#3362]: step 6 (b)'s normal test leaves out the fan of a wide pole (a `Singular` trim whose limit normals spread past `angle`, such as a cone's apex); the user approves it on 2026-12-17 ("Approve"), relayed by the director
 - Source: Chew, "Constrained Delaunay triangulations", Algorithmica 4 (1989); Ruppert, "A Delaunay refinement
   algorithm for quality 2-dimensional mesh generation", J. Algorithms 18 (1995); Shewchuk, "Delaunay refinement
   algorithms for triangular mesh generation", Comput. Geom. 22 (2002); the sag of a chord on a circle of radius R,
@@ -44,6 +46,14 @@ merge by coordinate.
 - A `Brep` that passes `Check::BREP` (a debug build of `rumi-step` runs it) and a `SolidId` of it. Loops close in
   `(u, v)` after shifting by whole periods of a closed surface (E3-05, Inputs). The outer loop of a face runs with the
   material on the left seen along the outward normal (E3-05; `CONVENTIONS.md`).
+- The chord per face (B2 of [#3325], the user's "Both: B1 default, B2 override" and "Allow finer", 2026-12-16):
+  `mesh_with_chords(brep, solid, &Params, &BTreeMap<FaceId, DistTol>) -> Result<(SurfaceMesh, SplitReport), Error>`
+  meshes each face named in the map at its own chord and every other face at `params.chord`. An edge is cut at the
+  smallest chord of its faces, so a curve two faces share is sampled once at the finer of their chords. A face cut is
+  held to its own face's chord. Every Output bound on `chord` (centroid sag, segment sag, the gap gate) reads "the
+  face's chord". A key that is not a face of `solid`, or a chord not finite or not above zero, is
+  `Failed { what: "mesh-surf params" }` naming the face. An empty map is `mesh_capped`, mesh for mesh. A chord finer
+  than `MESH_CHORD` is taken as given; the face budget still refuses a runaway.
 - `Params`: `chord` is the largest distance from the true surface to a triangle at its centroid and the largest sag of
   an edge's chord; `angle` is the largest angle between the face normals at two corners of one triangle, and between
   tangents of one edge segment's test points. Both must be finite and above zero, else `Failed { what: "mesh-surf params" }`. `max_points_per_face` is the insertion budget (below).
@@ -225,8 +235,25 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
    a. classify (step 5);
    b. for each kept triangle, let `G` be the mean of its three lifted corners and `c` the mean of its three `uv`
    corners; the triangle is *bad* when its sag (the Chord read below) exceeds `chord`, or the largest angle between the unit normals at
-   its three corners (`face_normal`, with `Face::reversed` applied) exceeds `angle`; a triangle whose longest lifted 3D edge is under `MESH_MIN_PIECE` is never bad by
+   its three corners (`face_normal`, with `Face::reversed` applied) exceeds `angle`; a triangle whose longest lifted 3D edge is under `MESH_MIN_PIECE`, or that lies in a wide pole's fan, is never bad by
    normal angle, and the chord test still applies to it;
+   - **A wide pole** (CR [#3362]) is the vertex of one of the face's `Singular` trims whose limit normals spread more
+     than `angle`.
+     - **Limit normal:** the limit of the unit normal along a meridian as it reaches the pole. With the pole on a line
+       of `v`, where `S_u` vanishes, it is along `S_uv x S_v`; on a line of `u`, along `S_u x S_uv`.
+     - **Where it's read:** at 16 meridians (the chart's pole ring, step 4), the midpoints of 16 equal steps over the
+       trim's span.
+     - **Spread:** the largest angle between two of the limit normals.
+     - **Sphere-like poles are untouched by construction:** a sphere's or a revolved cap's pole has one limit normal
+       (spread 0), so it is never wide. A cone's apex has a circle of them, with spread 180° less the cone's included
+       angle: 62° at a 118° drill point.
+   - **A triangle lies in the pole's fan** when its nearest lifted corner is closer to the pole than its longest lifted
+     edge. Every triangle with a corner on the pole is in it.
+   - **Why:** about a wide pole, a triangle at distance `r` from the pole and of size `s` turns its normals by about
+     `s / r` whatever its size, so the normal test would refine the fan down to `MESH_MIN_PIECE` (#2776, cause 1).
+     - The chord test still holds every fan triangle to the surface.
+     - Outside the fan (`s < r`), the normal test grades the mesh toward the pole as before, and stops where a
+       triangle's size reaches its distance from the pole.
    c. with none bad, stop;
    d. for each bad triangle in index order, `locate(c)` in the CDT; insert it when the result is `OnFace`; skip it for
    `OnEdge` (a constraint edge: a point is never inserted on a boundary, which the neighbouring face shares; the sized
@@ -483,6 +510,9 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 - CR [#3332]: `rumi-mesh-inhouse/tests/ring_ends.rs`, `a_ring_s_planar_ends_reach_the_angle_floor` (Ring 17.5 x 40 x
   100 at 20 mm: no triangle of either planar end under the 20 degree floor; on main 238 of 268 and 237 of 265), and `refine.rs`'s
   `the_angle_loop_ends_on_the_third_pass_in_a_row_with_no_fewer_under`.
+- CR [#3362]: `rumi-mesh-surf/tests/cone_apex.rs`, `a_wide_poles_fan_piles_no_nodes_at_the_apex` (the 60-degree cone
+  `cone/apex_wide.step`, sized at 2 mm and unsized: the apex is the only surface node within `MESH_CHORD` of it; 75 and
+  60 before the CR), and `refine.rs`'s `a_cones_apex_is_a_wide_pole_and_a_spheres_poles_are_not`.
 
 ## Out of scope
 
@@ -522,3 +552,6 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 [#3296]: https://github.com/ELEOptics/rumi/issues/3296
 [#3151]: https://github.com/ELEOptics/rumi/pull/3151
 [#3332]: https://github.com/ELEOptics/rumi/issues/3332
+[#3325]: https://github.com/ELEOptics/rumi/issues/3325
+[#3363]: https://github.com/ELEOptics/rumi/pull/3363
+[#3362]: https://github.com/ELEOptics/rumi/issues/3362

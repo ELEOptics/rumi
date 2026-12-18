@@ -13,8 +13,10 @@ One or several solids per model. Several solids become one bonded mesh (below).
 - `Spec { max_edge, import_tolerance }`: what to mesh.
 - `mesh_solids(&StepModel, &Spec) -> Result<VolumeMesh, rumi_core::Error>`: meshes the solids: the sized surface
   (`max_edge` h, `min_angle` 20 degrees, chord max(`MESH_CHORD`, `MESH_CHORD_PER_SIZE` x h): 0.01 mm up to 10 mm, 0.001 h
-  above, #3325's B1), `recover_split` (`recover` with E4-08 step 1's split rounds, CR #3223), `refine_frozen_sized` at sqrt 2 h (`INTERIOR_SIZE_BAND`: no
-  tet outside the driver's exception with a longer edge), `improve` (whose flips, insertions and smoothing can lengthen
+  above, #3325's B1), `recover_split` (`recover` with E4-08 step 1's split rounds, CR #3223), `refine_frozen_graded` at sqrt 2 h (`INTERIOR_SIZE_BAND`: no
+  tet outside the driver's exception with a longer edge) and `GRADE_SLOPE` (ADR-0083: nor one with an edge over the size
+  field grown from the surface's own edge lengths at 0.35 mm per mm; `tests/graded_stc08.rs`, the user's 15% bar on nist
+  stc_08, fetched tier), `improve` (whose flips, insertions and smoothing can lengthen
   some edges again: the slab of `fixtures/heat_load` at 0.1 mm ends with interior edges to 2.12 h, median 1.00 h, 90%
   of all edges within h / sqrt 2 to sqrt 2 h; ADR-0071), then every `Check::ALL`. The region
   is the product name, face tags of one solid are `brep:<i>` (several: below). Before the checks it
@@ -109,6 +111,18 @@ One or several solids per model. Several solids become one bonded mesh (below).
   `mesh_step_with_faces` (which calls it with `Order::Linear`, same run and id) in an order; `Order::Quadratic`
   promotes the Tet4 mesh of a STEP (`promote_solids`, then the mesh checks) and adds `"order": "quadratic"` to
   `params.json` (ADR-0068; more than one solid, ADR-0070).
+- `Chords { default: Option<DistTol>, by_tag: BTreeMap<String, DistTol> }`, `mesh_parts_run_chords(.., &Chords, ..)` and
+  `mesh_step_chords(.., &Chords, ..)` (B2 of #3325): the caller's chord for every face or for the faces of a mesh tag
+  (a part's `<name>:<face>`, a STEP's `brep:<i>` / `brep:<k>:<i>`, a named face's tag); `default: None` is B1's sized
+  chord. A chord not finite, not above zero or over the size, or a tag no face has, is `Failed { what: "chord" }`
+  before anything is meshed (finer than `MESH_CHORD` is allowed). A curve takes the finer chord of its two faces; two
+  faces that may bond take the smallest chord among themselves and the faces sharing an edge with them (those neighbours
+  keep their own), so both solids sample a shared rim alike; the overlay matches samplings within the largest chord in use (`interface::overlay_at`), and Tet10 bounds a
+  mid node across parts by twice the smallest chord of its edge's faces. `params.json` adds `chord_mm` and `chord_by_tag` (sorted by tag) only when
+  given, so a run with none keeps `mesh_parts_run`'s and `mesh_step_ordered`'s id. The chord bounds the surface mesh;
+  a wall quad the volume stage leaves on its other diagonal (spec E4-09's wall swap) with a triangle past its face's
+  chord is split at the true-surface point nearest that diagonal's midpoint and the solid meshed again, for at most
+  `RESTORE_SPLIT_ROUNDS` rounds; a bonded face is never split, and a quad still past after the rounds is kept (#3364).
 - `read_run(run_dir) -> Result<VolumeMesh, rumi_core::Error>`: `mesh.vtk` (`rumi_mesh::vtk::read_vtk`) with the
   regions and boundary of `tags.json`, unvalidated (for `inspect`, which validates itself). A missing file is
   `Error::Failed { what: "io", .. }` naming the path (a missing `tags.json`: a run from before it was written, mesh

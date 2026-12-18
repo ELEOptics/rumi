@@ -124,11 +124,39 @@ pub fn mesh_with_report(
     mesh_capped(brep, solid, params, SPLIT_ROUND_CAP)
 }
 
+/// As [`mesh_with_report`], each face of `chords` meshed at its own chord in place of `params.chord` (B2 of #3325): its
+/// interior's triangles and its cut at that chord, and each of its edges at the smallest chord of the edge's faces, so a
+/// curve between two faces of different chords is sampled once, at the finer. A face not in `chords` is meshed at
+/// `params.chord`, so an empty map is [`mesh_with_report`].
+///
+/// # Errors
+/// As [`mesh`], and `Error::Failed` (`mesh-surf params`) when a face of `chords` is not one of the solid's or its chord
+/// is not finite and above zero.
+pub fn mesh_with_chords(
+    brep: &Brep,
+    solid: SolidId,
+    params: &Params,
+    chords: &BTreeMap<FaceId, DistTol>,
+) -> Result<(SurfaceMesh, SplitReport), Error> {
+    mesh_chords_capped(brep, solid, params, chords, SPLIT_ROUND_CAP)
+}
+
 /// [`mesh_with_report`] with the round cap `cap` in place of [`SPLIT_ROUND_CAP`].
 pub(crate) fn mesh_capped(
     brep: &Brep,
     solid: SolidId,
     params: &Params,
+    cap: usize,
+) -> Result<(SurfaceMesh, SplitReport), Error> {
+    mesh_chords_capped(brep, solid, params, &BTreeMap::new(), cap)
+}
+
+/// [`mesh_with_chords`] with the round cap `cap` in place of [`SPLIT_ROUND_CAP`].
+fn mesh_chords_capped(
+    brep: &Brep,
+    solid: SolidId,
+    params: &Params,
+    chords: &BTreeMap<FaceId, DistTol>,
     cap: usize,
 ) -> Result<(SurfaceMesh, SplitReport), Error> {
     let chord = params.chord.length().value();
@@ -157,6 +185,28 @@ pub(crate) fn mesh_capped(
         .iter()
         .flat_map(|&s| brep.shell(s).faces.iter().copied())
         .collect();
+    for (&f, c) in chords {
+        let c = c.length().value();
+        if !faces.contains(&f) {
+            return Err(Error::Failed {
+                what: "mesh-surf params",
+                detail: format!(
+                    "face {}: a chord is given for a face that is not the solid's",
+                    f.index()
+                ),
+            });
+        }
+        if !(c.is_finite() && c > 0.0) {
+            return Err(Error::Failed {
+                what: "mesh-surf params",
+                detail: format!(
+                    "face {}: chord {c} mm must be finite and above zero",
+                    f.index()
+                ),
+            });
+        }
+    }
+    let face_chord = |f: FaceId| chords.get(&f).map_or(chord, |c| c.length().value());
     let mut vertices = BTreeSet::new();
     for &f in &faces {
         for &l in &brep.face(f).loops {
@@ -191,7 +241,7 @@ pub(crate) fn mesh_capped(
                     )
                 }));
                 for (what, i, tol) in over {
-                    if tol > chord && worst.is_none_or(|w| tol > w.3) {
+                    if tol > face_chord(f) && worst.is_none_or(|w| tol > w.3) {
                         worst = Some((f.index(), what, i, tol));
                     }
                 }
@@ -200,6 +250,10 @@ pub(crate) fn mesh_capped(
     }
     if let Some((face, what, i, tol)) = worst {
         let advised = advised_chord(tol);
+        let chord = faces
+            .iter()
+            .find(|f| f.index() == face)
+            .map_or(chord, |&f| face_chord(f));
         return Err(Error::Failed {
             what: "mesh-surf gap",
             detail: format!(
@@ -208,6 +262,25 @@ pub(crate) fn mesh_capped(
         });
     }
     let mut cache = edges::EdgeCache::new(brep, vertices, params);
+    // B2 of #3325: each given face's chord, and each of its edges at the smallest chord of the edge's faces.
+    if !chords.is_empty() {
+        let mut edge_chords: BTreeMap<rumi_brep::EdgeId, f64> = BTreeMap::new();
+        for &f in &faces {
+            for &l in &brep.face(f).loops {
+                for &t in &brep.loop_(l).trims {
+                    if let Some(e) = brep.trim(t).edge {
+                        let c = edge_chords.entry(e).or_insert(f64::INFINITY);
+                        *c = c.min(face_chord(f));
+                    }
+                }
+            }
+        }
+        let face_chords = chords
+            .iter()
+            .map(|(&f, c)| (f, c.length().value()))
+            .collect();
+        cache.set_chords(face_chords, edge_chords);
+    }
     let tag_of = |f: FaceId| {
         brep.face(f)
             .tag
@@ -260,7 +333,11 @@ pub(crate) fn mesh_capped(
         let mut want: BTreeSet<[usize; 2]> = BTreeSet::new();
         let mut asking: Vec<FaceId> = Vec::new();
         for &f in &todo {
-            let tris = face::triangulate(brep, f, &mut cache, params)?;
+            let own = Params {
+                chord: chords.get(&f).copied().unwrap_or(params.chord),
+                ..*params
+            };
+            let tris = face::triangulate(brep, f, &mut cache, &own)?;
             let asks = cache.take_asks();
             if asks.is_empty() {
                 results.insert(f, tris);
