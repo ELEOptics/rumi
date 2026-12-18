@@ -7,10 +7,7 @@
   boundary only, not the exception (part 2, Outputs); the boundary's wall-quad diagonals by CR [#2614] (the user's `accept` on
   [#2615], 2026-11-30, item [#2617]): a quad of two triangles may carry its other diagonal (Outputs, `Frozen`); the size
   bound by ADR-0071 (the user's "Size the interior", 2026-12-09): `refine_frozen_sized`, the frozen driver with a size
-  bound, which the in-house mesher calls with sqrt 2 `h` (rule v3; Inputs, Outputs, Algorithm part 1); the graded size
-  field by ADR-0083 (CR [#3370]; the user's "Split it, 15% bar" and "0.35", 2026-12-17): `refine_frozen_graded`, the
-  sized driver with a field grown from the surface at `GRADE_SLOPE`, which the in-house mesher calls in its place (rule
-  v4; Inputs, Outputs, Algorithm part 1); the boundary with
+  bound, which the in-house mesher calls with sqrt 2 `h` (rule v3; Inputs, Outputs, Algorithm part 1); the boundary with
   `recover`'s Steiner points by CR [#3223] (the user's "Amend E4-09 with (A') (Recommended)", 2026-12-14): the in-house
   mesher recovers with `recover_split` (E4-08 step 1's split rounds), and on a non-strict tag a surface triangle may be
   tiled at `recover`'s reported points on its edges (Outputs, `Frozen`); a flat patch compared as a whole by CR [#3223]'s
@@ -52,7 +49,6 @@
   public entry points (ADR-0009, no bare `f64`):
   - `refine_frozen(recovered: &Recovered, bound: RadiusEdge, max_nodes: usize) -> Result<Frozen, TetError>`
   - `refine_frozen_sized(recovered: &Recovered, bound: RadiusEdge, max_edge: Length, max_nodes: usize) -> Result<Frozen, TetError>` (ADR-0071)
-  - `refine_frozen_graded(recovered: &Recovered, bound: RadiusEdge, max_edge: Length, slope: Ratio, max_nodes: usize) -> Result<Frozen, TetError>` (ADR-0083)
   - `Frozen { refined: Refined, received: BTreeMap<String, Vec<[usize; 3]>>, restore_flips: usize, inserted: usize, refused: Vec<[usize; 4]>, coincident: Vec<[usize; 4]> }`
   - `improve(refined: &Refined, max_nodes: usize) -> Result<Improved, TetError>`
   - `Improved { refined: Refined, ops: Ops }`; `Ops { smooth: usize, flip23: usize, removal: [usize; 5], inserted: usize, rounds: usize, capped: bool }` (`removal[n - 3]` counts rings of `n`, so `removal[0]` is the 3-2 flip)
@@ -80,10 +76,8 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
 - `bound`: `RadiusEdge` as in E4-08 (`DEFAULT_RADIUS_EDGE`, 2.5). No `max_edge` for `refine_frozen`: rule v2 is that
   the frozen driver applies **no size bound**. The spike's signature took one, validated it and ignored it; this spec
   removes the parameter.
-- `max_edge` (for `refine_frozen_sized`, ADR-0071, rule v3, and `refine_frozen_graded`): the size bound in mm, finite
-  and above zero (else `InvalidBound`). `mesh_solids` passes sqrt 2 times its `h` (`INTERIOR_SIZE_BAND`).
-- `slope` (for `refine_frozen_graded`, ADR-0083, rule v4): how fast the size field grows from the surface, a ratio,
-  finite and above zero (else `InvalidBound`). `mesh_solids` passes `GRADE_SLOPE` (0.35).
+- `max_edge` (for `refine_frozen_sized`, ADR-0071, rule v3): the size bound in mm, finite and above zero (else
+  `InvalidBound`). `mesh_solids` passes sqrt 2 times its `h` (`INTERIOR_SIZE_BAND`).
 - The sized surface (`mesh_solids`, `mesh_parts`, B1 of [#3325]): `rumi_mesh_surf::mesh` with the size `h`, minimum
   angle 20 degrees and the chord max(`MESH_CHORD`, `MESH_CHORD_PER_SIZE` x `h`), so `MESH_CHORD` exactly up to 10 mm
   and 0.001 `h` above it.
@@ -106,8 +100,7 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
 - The chord bounds the surface mesh. A wall quad may carry its other diagonal within `MESH_ANGLE` (Outputs,
   `Frozen`), and its triangles may sag past the chord. On a 9/12 mm ring at 1 mm, 2 bore quads (4 of 2,251 triangles)
   reach 3.88e-3 mm at 0.002 mm (1.94 times); at the default 0.01 mm the volume boundary is the surface mesh.
-- **Split to recover** ([#3364]): after `refine_frozen_sized` (E4-08 step 1's wall swap; `refine_frozen_graded` since
-  ADR-0083), the driver (`mesh_solids`,
+- **Split to recover** ([#3364]): after `refine_frozen_sized` (E4-08 step 1's wall swap), the driver (`mesh_solids`,
   `mesh_parts` and their runs) looks at each wall quad of a tag that is not strict whose two boundary triangles carry
   the other diagonal from the surface mesh's. Where either triangle's centroid is farther from the true surface than its
   face's chord (the chord that face was meshed at: B1's, or the caller's by B2; the distance by
@@ -245,16 +238,12 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
   edge length is promised (rule v2); the improvement pass is what lifts the dihedral. `refine_frozen_sized` also
   promises that no tet outside the exception has an edge longer than `max_edge` (rule v3, ADR-0071); a tet on a
   boundary edge longer than that is in the exception, since the boundary is never split. A `max_edge` no edge reaches
-  gives `refine_frozen`'s mesh, bit for bit. `refine_frozen_graded` promises that no tet outside the exception has an
-  edge longer than the field at its centroid (rule v4, ADR-0083): h(c) = min(`max_edge`, min_i (s_i + `slope` |c -
-  p_i|)), c the centroid (the nodes summed in ascending id order), p_i the boundary nodes of the patches received, s_i
-  the mean length of p_i's boundary edges (taken in ascending node order and summed in that order).
+  gives `refine_frozen`'s mesh, bit for bit.
 - `inserted`: the interior points added. `refused`, `coincident`: the tets (sorted vertices) still in the mesh whose
   circumcentre did not go in, and the subset whose circumcentre was within `COINCIDENT` of a node; both are in the
   exception.
-- Errors: `InvalidBound` (not finite or not above 2, as `RadiusEdge`; or, for `refine_frozen_sized` and
-  `refine_frozen_graded`, a `max_edge` not finite and positive; or, for `refine_frozen_graded`, a `slope` not finite and
-  positive), `NodeCap` (the input over the cap, or an insertion
+- Errors: `InvalidBound` (not finite or not above 2, as `RadiusEdge`; or, for `refine_frozen_sized`, a `max_edge` not
+  finite and positive), `NodeCap` (the input over the cap, or an insertion
   that would pass it: the cap is a hard stop, as in E4-08), `NotDelaunay` (the restored mesh is not constrained Delaunay,
   E4-08), `InvalidSurface` (the queue ended with a bad interior tet left that is not in the exception: a bug, not an input
   property). **A refused circumcentre is never an error**: it joins the exception.
@@ -304,7 +293,7 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
 
 ## Algorithm
 
-### 1. `refine_frozen` (rule v2), `refine_frozen_sized` (rule v3) and `refine_frozen_graded` (rule v4)
+### 1. `refine_frozen` (rule v2) and `refine_frozen_sized` (rule v3)
 
 A frozen branch on the one `Driver` of E4-08's `refine` (a `frozen: bool`, folded into the shared bodies as guards, not a
 copy of them, [#2330]); `refine`'s own behaviour and tests are unchanged.
@@ -317,9 +306,7 @@ copy of them, [#2330]); `refine`'s own behaviour and tests are unchanged.
    `facet_q` are cleared after the seed).
 4. A tet is bad if it is inside the solid, not in the exception, not in `refused`, and its radius-edge ratio (circumradius
    over shortest edge) exceeds `bound`. No edge is compared with a size (rule v2); `refine_frozen_sized` also takes a tet
-   with an edge longer than `max_edge` as bad (rule v3, E4-08's size rule), and step 5 treats it alike;
-   `refine_frozen_graded` takes a tet with an edge longer than the field at its centroid as bad (rule v4, ADR-0083; the
-   field never exceeds `max_edge`), and step 5 treats it alike.
+   with an edge longer than `max_edge` as bad (rule v3, E4-08's size rule), and step 5 treats it alike.
 5. A bad tet's circumcentre goes in by the walled insertion of E4-08 step 3 (`insert_walled`). Its three outcomes:
    `Inserted`: the node is added, the tets around it that are bad are queued, the original tet is requeued if it survived;
    `Coincident` (the point is within `COINCIDENT` of a node) or `Refused` (it lies beyond a wall or inside a subsegment's or
@@ -619,4 +606,3 @@ edges.
 [#3342]: https://github.com/ELEOptics/rumi/issues/3342
 [#3363]: https://github.com/ELEOptics/rumi/pull/3363
 [#3364]: https://github.com/ELEOptics/rumi/issues/3364
-[#3370]: https://github.com/ELEOptics/rumi/issues/3370
