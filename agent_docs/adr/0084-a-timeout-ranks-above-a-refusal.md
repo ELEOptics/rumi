@@ -45,7 +45,12 @@ time is on its way to a mesh, and the time is a separate row (`improve-time`).
        `over-budget`, which is the very outcome the test exists to rule out.
    - The oracle line of `regression.rs` states the new order.
 4. **The committed baseline** (`fixtures/step/nist/inhouse.baseline.json`) is unchanged. Its entries are outcomes, not
-   ranks. Its one `over-budget` entry (ctc_01 rd) now fails the tier if that model comes back refused.
+   ranks. Two of them are `over-budget`, ctc_01 rd and ftc_10 rb:
+   - ctc_01 rd is over budget today;
+   - ftc_10 rb is refused today (`refused:mesh-surf face`, in about 2 s). The old order counted that as a gain; the new
+     order counts it as a regression, so the committed tier is red on it from this ADR on.
+   - The user chose to keep ftc_10 rb's entry until the model meshes, or at least runs over budget (2026-12-17, relayed by
+     the director: "Leave the tier red"). The entry is not lowered to the refusal.
 
 ## Alternatives
 
@@ -57,6 +62,7 @@ time is on its way to a mesh, and the time is a separate row (`improve-time`).
 
 - On the fetched tier, a model that moves from refused to over-budget is a gain in rank. The first is stc_08 ap242-e3,
   with CR [#3343].
+- The committed tier is red on ftc_10 rb until that model meshes or runs over budget (item 4).
 - ADR-0076 and ADR-0082 quote the old order as it stood when they were decided. They are records and are not edited.
 
 [#3343]: https://github.com/ELEOptics/rumi/issues/3343
