@@ -14,4 +14,4 @@ echo "== failures"
 sed -n '/^failures:$/,/^test result/p' $L | head -300
 grep -E 'error: test failed|error\[' $L | head -20
 echo "cargo test exit $rc"
-exit 0
+exit $rc
