@@ -1,0 +1,106 @@
+diff --git a/crates/rumi-mesh-surf/src/refine.rs b/crates/rumi-mesh-surf/src/refine.rs
+index 2d5107b1..f1eb99c1 100644
+--- a/crates/rumi-mesh-surf/src/refine.rs
++++ b/crates/rumi-mesh-surf/src/refine.rs
+@@ -627,6 +627,9 @@ pub(crate) fn refine<P: Plane + ?Sized>(
+     // spade's walk ended on, from which the next pass's walk to the same point starts (row uv-step6-speed). The
+     // circumcentre is a function of the corners, and a point's position does not depend on where the walk starts.
+     let mut found: HashMap<[usize; 3], FixedVertexHandle, Fast> = HashMap::default();
++    // In a face that has asked, the passes in a row that leave no fewer chord-bad triangles that do not ask than the
++    // last pass, and that count (#3294).
++    let (mut stalled, mut last_free) = (0usize, usize::MAX);
+     loop {
+         let tris = kept(cdt);
+         let live: HashSet<[usize; 3], Fast> = tris.iter().map(|t| sorted(*t)).collect();
+@@ -810,6 +813,15 @@ pub(crate) fn refine<P: Plane + ?Sized>(
+             }
+         }
+         let free = asking.iter().filter(|&&a| !a).count();
++        if face_asked {
++            // A face that has asked, whose chord-bad triangles that do not ask are no fewer than in the last pass
++            // `MESH_FLOOR_PATIENCE` passes in a row, returns with its asks held (#3294): near a pole a fan of them can
++            // read over the chord pass after pass until the piece the face asked for is split.
++            if angle_loop_ends(&mut stalled, free, last_free) {
++                return Ok(());
++            }
++            last_free = free;
++        }
+         if face_asked && free == 0 {
+             // A face that has asked, with no chord-bad triangle left but those that ask: one round of the angle rule's
+             // "no lower", on the triangles under the floor that do not ask (CR #3150; CR #3332's patience is not applied).
+@@ -3977,4 +3989,75 @@ fn the_fold_hasher_spreads_the_triangles_of_a_grid() {
+         let low: HashSet<u64> = keys.iter().map(|k| hash(k) & 0xffff).collect();
+         assert!(low.len() > 16_000, "{} of 65,536 buckets", low.len());
+     }
++
++    // oracle: closed-form face 181 of nist ftc_10 rb is a sphere of radius 1 mm (its corner blend, area 1.318 mm^2) whose
++    // corner node sits at latitude 1.427 rad, 8.2 degrees from the pole, so a triangle in the fan there spans up to a
++    // radian of longitude in under 0.3 mm, and its uv-centroid read exceeds the chord of 0.01 mm pass after pass (#3294:
++    // 0.033 mm over a sag of 0.006 mm). Its circumcentre falls off the face with no piece of its own to ask, so its
++    // centroid goes in, and the face, which has asked for the piece beside it, refined until its insertion budget of
++    // 100,000 ran out. Meshed alone as the in-house mesher sizes it (0.05 of the part's diagonal, 8.881 mm; the chord
++    // MESH_CHORD; the 20 degree floor), through its split rounds, it meshes, every triangle within the chord by
++    // `closest_point` (the spec's chord test).
++    #[test]
++    fn a_sphere_corner_near_its_pole_meshes_within_its_budget() {
++        use crate::Sizing;
++        use rumi_core::tolerance::{IMPORT_BOOLEAN, MESH_CHORD};
++        use rumi_core::units::Angle;
++        let path = concat!(
++            env!("CARGO_MANIFEST_DIR"),
++            "/../../fixtures/step/nist/nist_ftc_10_asme1_rb.stp"
++        );
++        let model =
++            rumi_step::read(&std::fs::read(path).unwrap(), IMPORT_BOOLEAN, NoChecker).unwrap();
++        let brep = &model.solids[0].brep;
++        let face = brep.loop_(brep.faces()[181].loops[0]).face;
++        let p = Params {
++            chord: MESH_CHORD,
++            sizing: Some(Sizing {
++                max_edge: Length::new(8.881159834165809),
++                min_angle: Angle::new(20f64.to_radians()),
++            }),
++            ..Params::default()
++        };
++        let vs: Vec<_> = brep.edges().iter().flat_map(|e| e.vertices).collect();
++        let mut cache = EdgeCache::new(brep, vs, &p);
++        // The face's split rounds, as `mesh` runs them for one face: its asked pieces split, then the face again.
++        let mut rounds = 0;
++        let tris = loop {
++            rounds += 1;
++            let tris = crate::face::triangulate(brep, face, &mut cache, &p)
++                .unwrap_or_else(|e| panic!("{e}"));
++            let asks = cache.take_asks();
++            if asks.is_empty() {
++                break tris;
++            }
++            assert!(
++                rounds < crate::SPLIT_ROUND_CAP,
++                "still asking after {rounds} rounds"
++            );
++            for piece in asks {
++                cache.split_piece(piece).unwrap();
++            }
++        };
++        let pos = cache.positions();
++        assert!(!tris.is_empty());
++        for t in &tris {
++            let g = [0, 1, 2].map(|k| {
++                t.iter()
++                    .map(|&i| [pos[i].x, pos[i].y, pos[i].z][k].value())
++                    .sum::<f64>()
++                    / 3.0
++            });
++            let at = Point3 {
++                x: Length::new(g[0]),
++                y: Length::new(g[1]),
++                z: Length::new(g[2]),
++            };
++            let sag = rumi_brep::query::closest_point(brep, face, at)
++                .unwrap()
++                .distance
++                .value();
++            assert!(sag <= MESH_CHORD.length().value(), "sag {sag} at {g:?}");
++        }
++    }
+ }
