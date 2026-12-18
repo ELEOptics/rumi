@@ -1,0 +1,1351 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index b9a315d1..2658b4db 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1430,6 +1430,7 @@ dependencies = [
+ name = "rumi-mesh-tet"
+ version = "0.1.0"
+ dependencies = [
++ "libc",
+  "proptest",
+  "rumi-brep",
+  "rumi-core",
+diff --git a/crates/rumi-mesh-inhouse/src/lib.rs b/crates/rumi-mesh-inhouse/src/lib.rs
+index d689c319..51e83b09 100644
+--- a/crates/rumi-mesh-inhouse/src/lib.rs
++++ b/crates/rumi-mesh-inhouse/src/lib.rs
+@@ -233,6 +233,12 @@ fn unsplit(
+         if ids.is_empty() {
+             continue;
+         }
++        let target = if chains.at.contains_key(&s) { 2 } else { 4 };
++        let ids = if std::env::var("RUMI_UNSWAP2").is_ok() && ids.len() != target {
++            unswap2(&mut tris, &mut at, s, first, end, nodes, snap, target).unwrap_or(ids)
++        } else {
++            ids
++        };
+         if let [i, j] = ids[..] {
+             // (s, u, v) and (s, v, w), one tag: the triangle (u, v, w) split at s on its edge w u.
+             let fan = |i: usize| -> Option<(usize, usize, usize)> {
+@@ -386,6 +392,355 @@ fn off_segment(nodes: &[rumi_core::units::Point3], a: usize, b: usize, s: usize,
+ 
+ /// The outline chains of the flat patches (nodes in order, surface node to surface node through reported points) and,
+ /// for each reported point on one, its chain and position.
++type UTris = Vec<Option<(usize, [usize; 3])>>;
++/// SCRATCH #3293: at a reported point `s` whose fan is not four triangles, undo wall swaps (same-tag quad diagonals)
++/// until it is a closed fan of four that pairs by tag with `s` on the merged edge; logs each. The new ids, or `None`.
++fn unswap2(
++    tris: &mut UTris,
++    at: &mut BTreeMap<usize, Vec<usize>>,
++    s: usize,
++    first: usize,
++    end: usize,
++    nodes: &[rumi_core::units::Point3],
++    snap: f64,
++    target: usize,
++) -> Option<Vec<usize>> {
++    let live = |tris: &UTris, at: &BTreeMap<usize, Vec<usize>>| -> Vec<usize> {
++        at.get(&s).map(|v| v.iter().copied().filter(|&i| tris[i].is_some()).collect()).unwrap_or_default()
++    };
++    let rot = |t: [usize; 3], v: usize| {
++        let k = t.iter().position(|&x| x == v).expect("v");
++        (t[(k + 1) % 3], t[(k + 2) % 3])
++    };
++    let push = |tris: &mut UTris, at: &mut BTreeMap<usize, Vec<usize>>, g: usize, t: [usize; 3]| {
++        let id = tris.len();
++        for &v in &t {
++            if v >= first && v < end {
++                at.entry(v).or_default().push(id);
++            }
++        }
++        tris.push(Some((g, t)));
++    };
++    let ok = |tris: &UTris, ids: &[usize]| -> bool {
++        if target == 2 && ids.len() == 2 {
++            let (gi, ti) = tris[ids[0]].expect("l");
++            let (gj, tj) = tris[ids[1]].expect("l");
++            let (a, b) = (rot(ti, s), rot(tj, s));
++            return gi == gj && (a.1 == b.0 || b.1 == a.0);
++        }
++        if ids.len() != 4 || target != 4 {
++            return false;
++        }
++        let mut step: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
++        for &i in ids {
++            let (_, t) = tris[i].expect("live");
++            let (u, v) = rot(t, s);
++            if step.insert(u, (v, i)).is_some() {
++                return false;
++            }
++        }
++        let p0 = *step.keys().next().expect("4");
++        let (mut p, mut f) = ([0usize; 4], [0usize; 4]);
++        let mut cur = p0;
++        for k in 0..4 {
++            let Some(&(n, i)) = step.get(&cur) else { return false };
++            (p[k], f[k]) = (cur, i);
++            cur = n;
++        }
++        if cur != p0 {
++            return false;
++        }
++        let tag = |i: usize| tris[i].map(|(g, _)| g);
++        let pairs = |i: usize| tag(f[i]) == tag(f[(i + 1) % 4]) && tag(f[(i + 2) % 4]) == tag(f[(i + 3) % 4]);
++        [0usize, 1].iter().any(|&i| pairs(i) && !off_segment(nodes, p[i], p[(i + 2) % 4], s, snap))
++    };
++    for _ in 0..3 {
++        let ids = live(tris, at);
++        if ok(tris, &ids) {
++            return Some(ids);
++        }
++        let mut done = false;
++        if ids.len() > target {
++            // a diagonal s-x was added: (s,a,x) (s,x,b) of one tag -> (s,a,b) (a,x,b)
++            'o: for &i in &ids {
++                for &j in &ids {
++                    let ((gi, ti), (gj, tj)) = (tris[i].expect("l"), tris[j].expect("l"));
++                    if i == j || gi != gj {
++                        continue;
++                    }
++                    let ((a, x), (x2, b)) = (rot(ti, s), rot(tj, s));
++                    if x != x2 || a == b {
++                        continue;
++                    }
++                    tris[i] = None;
++                    tris[j] = None;
++                    push(tris, at, gi, [s, a, b]);
++                    push(tris, at, gi, [a, x, b]);
++                    let after = live(tris, at);
++                    if after.len() == target && !ok(tris, &after) {
++                        // revert
++                        let n = tris.len();
++                        tris[n - 1] = None;
++                        tris[n - 2] = None;
++                        tris[i] = Some((gi, ti));
++                        tris[j] = Some((gj, tj));
++                        continue;
++                    }
++                    eprintln!("UNSWAP2 point {s}: removed diagonal {s}-{x}");
++                    done = true;
++                    break 'o;
++                }
++            }
++        } else {
++            // a diagonal through s was removed: (s,a,b) and (b,a,y) of one tag -> (s,a,y) (s,y,b)
++            'o2: for &i in &ids {
++                let (gi, ti) = tris[i].expect("l");
++                let (a, b) = rot(ti, s);
++                for k in 0..tris.len() {
++                    let Some((gk, tk)) = tris[k] else { continue };
++                    if k == i || gk != gi || tk.contains(&s) || !tk.contains(&a) || !tk.contains(&b) {
++                        continue;
++                    }
++                    let (a2, y) = rot(tk, b);
++                    if a2 != a {
++                        continue;
++                    }
++                    tris[i] = None;
++                    tris[k] = None;
++                    push(tris, at, gi, [s, a, y]);
++                    push(tris, at, gi, [s, y, b]);
++                    let after = live(tris, at);
++                    if after.len() == target && !ok(tris, &after) {
++                        let n = tris.len();
++                        tris[n - 1] = None;
++                        tris[n - 2] = None;
++                        tris[i] = Some((gi, ti));
++                        tris[k] = Some((gk, tk));
++                        continue;
++                    }
++                    eprintln!("UNSWAP2 point {s}: restored diagonal {s}-{y}");
++                    done = true;
++                    break 'o2;
++                }
++            }
++        }
++        if !done {
++            eprintln!("UNSWAP2 point {s}: no swap found ({} triangles)", ids.len());
++            return None;
++        }
++    }
++    let ids = live(tris, at);
++    ok(tris, &ids).then_some(ids)
++}
++
++/// SCRATCH #3293: where a reported point has five triangles, undo one wall swap at it: two triangles of one tag
++/// (s, a, x) and (x, b, s) wound one way, sharing the edge s-x, become (s, a, b) and (a, x, b): the quad's other
++/// diagonal, which drops x from s's fan. Logs each one undone.
++fn unswap_at_points(rest: &mut BTreeMap<String, Vec<[usize; 3]>>, first: usize, end: usize) {
++    let only: Option<usize> = std::env::var("RUMI_UNSWAP").ok().and_then(|x| x.parse().ok());
++    for s in first..end {
++        if only.is_some_and(|o| o != s) {
++            continue;
++        }
++        let at: Vec<(String, usize)> = rest
++            .iter()
++            .flat_map(|(g, ts)| ts.iter().enumerate().filter(|(_, t)| t.contains(&s)).map(move |(i, _)| (g.clone(), i)))
++            .collect();
++        if at.len() != 5 {
++            continue;
++        }
++        let rot = |t: [usize; 3]| {
++            let k = t.iter().position(|&v| v == s).expect("s");
++            (t[(k + 1) % 3], t[(k + 2) % 3])
++        };
++        'found: for (g1, i1) in &at {
++            for (g2, i2) in &at {
++                if g1 != g2 || i1 == i2 {
++                    continue;
++                }
++                let (a, x) = rot(rest[g1][*i1]);
++                let (x2, b) = rot(rest[g2][*i2]);
++                if x != x2 || x >= first {
++                    continue;
++                }
++                eprintln!("UNSWAP point {s} on {g1}: ({s},{a},{x}) ({x},{b},{s}) -> ({s},{a},{b}) ({a},{x},{b})");
++                let ts = rest.get_mut(g1).expect("tag");
++                let (lo, hi) = if i1 < i2 { (*i1, *i2) } else { (*i2, *i1) };
++                ts.remove(hi);
++                ts.remove(lo);
++                ts.push([s, a, b]);
++                ts.push([a, x, b]);
++                break 'found;
++            }
++        }
++    }
++}
++
++/// SCRATCH #3293: `unsplit` that logs why each reported point cannot be undone and goes on, instead of stopping.
++fn unsplit_diag(
++    boundary: &BTreeMap<String, Vec<[usize; 3]>>,
++    nodes: &[rumi_core::units::Point3],
++    first: usize,
++    end: usize,
++    chains: &Chains,
++) {
++    let snap = rumi_core::tolerance::PLANAR_SNAP.length().value();
++    let tags: Vec<&String> = boundary.keys().collect();
++    let mut tris: Vec<Option<(usize, [usize; 3])>> = Vec::new();
++    let mut at: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
++    let mut past_end = 0usize;
++    fn add(tris: &mut Vec<Option<(usize, [usize; 3])>>, at: &mut BTreeMap<usize, Vec<usize>>, first: usize, tag: usize, t: [usize; 3]) {
++        let id = tris.len();
++        for &v in &t {
++            if v >= first {
++                at.entry(v).or_default().push(id);
++            }
++        }
++        tris.push(Some((tag, t)));
++    }
++    for (k, ts) in boundary.values().enumerate() {
++        for &t in ts {
++            if t.iter().any(|&v| v >= end) {
++                past_end += 1;
++            }
++            add(&mut tris, &mut at, first, k, t);
++        }
++    }
++    let xyz = |v: usize| [nodes[v].x.value(), nodes[v].y.value(), nodes[v].z.value()];
++    let seg_dist = |a: usize, b: usize, s: usize| {
++        let (pa, pb, ps) = (xyz(a), xyz(b), xyz(s));
++        let e = [0, 1, 2].map(|i| pb[i] - pa[i]);
++        let w = [0, 1, 2].map(|i| ps[i] - pa[i]);
++        let ee = e[0] * e[0] + e[1] * e[1] + e[2] * e[2];
++        let t = if ee > 0.0 { ((w[0] * e[0] + w[1] * e[1] + w[2] * e[2]) / ee).clamp(0.0, 1.0) } else { 0.0 };
++        let d = [0, 1, 2].map(|i| w[i] - t * e[i]);
++        ((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt(), ee.sqrt())
++    };
++    let gap = |s: usize, a: usize, b: usize| {
++        let d = |u: usize, v: usize| {
++            let (p, q) = (xyz(u), xyz(v));
++            ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
++        };
++        d(a, s) + d(s, b) - d(a, b)
++    };
++    let mut reasons: BTreeMap<String, usize> = BTreeMap::new();
++    let mut by_tag: BTreeMap<String, usize> = BTreeMap::new();
++    let mut ok = 0usize;
++    let mut shown = 0usize;
++    for s in (first..end).rev() {
++        let ids: Vec<usize> = at.get(&s).map(|v| v.iter().copied().filter(|&i| tris[i].is_some()).collect()).unwrap_or_default();
++        if ids.is_empty() {
++            continue;
++        }
++        let tg: BTreeSet<String> = ids.iter().filter_map(|&i| tris[i].map(|(g, _)| tags[g].clone())).collect();
++        let tgs = tg.iter().cloned().collect::<Vec<_>>().join("+");
++        let mut why: Option<String> = None;
++        if ids.len() == 2 {
++            let fan = |i: usize| -> Option<(usize, usize, usize)> {
++                let (g, t) = tris[i]?;
++                let k = t.iter().position(|&v| v == s)?;
++                Some((t[(k + 1) % 3], t[(k + 2) % 3], g))
++            };
++            match (fan(ids[0]), fan(ids[1])) {
++                (Some(a), Some(b)) => {
++                    let pair = if a.1 == b.0 { Some((a, b)) } else if b.1 == a.0 { Some((b, a)) } else { None };
++                    match pair {
++                        None => why = Some("2 triangles: not a fan".into()),
++                        Some(((u, v, g), (_, w, h))) => match chains.at.get(&s) {
++                            None => why = Some("2 triangles: not on a flat patch's chain".into()),
++                            Some(&(c, k)) => {
++                                let chain = &chains.list[c];
++                                let prev = chain[..k].iter().rev().find(|&&x| x < s);
++                                let next = chain[k + 1..].iter().find(|&&x| x < s);
++                                if g != h {
++                                    why = Some("2 triangles: two tags".into());
++                                } else if prev != Some(&u) || next != Some(&w) {
++                                    why = Some("2 triangles: chain neighbours differ".into());
++                                } else {
++                                    tris[ids[0]] = None;
++                                    tris[ids[1]] = None;
++                                    add(&mut tris, &mut at, first, g, [u, v, w]);
++                                }
++                            }
++                        },
++                    }
++                }
++                _ => why = Some("2 triangles: bad fan".into()),
++            }
++        } else if ids.len() != 4 {
++            why = Some(format!("{} triangles", ids.len()));
++        } else {
++            let mut step: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
++            let mut dup = false;
++            for &i in &ids {
++                let (_, t) = tris[i].expect("live");
++                let k = t.iter().position(|&v| v == s).expect("has s");
++                if step.insert(t[(k + 1) % 3], (t[(k + 2) % 3], i)).is_some() {
++                    dup = true;
++                }
++            }
++            let p0 = *step.keys().next().expect("4");
++            let (mut p, mut f) = ([0usize; 4], [0usize; 4]);
++            let mut cur = p0;
++            let mut closed = !dup;
++            for k in 0..4 {
++                match step.get(&cur) {
++                    Some(&(next, i)) => {
++                        (p[k], f[k]) = (cur, i);
++                        cur = next;
++                    }
++                    None => closed = false,
++                }
++            }
++            if !closed || cur != p0 {
++                why = Some("4 triangles: not one closed fan".into());
++            } else {
++                let tag = |i: usize| tris[i].map(|(g, _)| g);
++                let pairs = |i: usize| tag(f[i]) == tag(f[(i + 1) % 4]) && tag(f[(i + 2) % 4]) == tag(f[(i + 3) % 4]);
++                let i = match (pairs(0), pairs(1)) {
++                    (true, false) => Some(0),
++                    (false, true) => Some(1),
++                    (true, true) if gap(s, p[1], p[3]) < gap(s, p[0], p[2]) => Some(1),
++                    (true, true) => Some(0),
++                    (false, false) => None,
++                };
++                match i {
++                    None => why = Some("4 triangles: tags do not pair".into()),
++                    Some(i) => {
++                        let (d, len) = seg_dist(p[i], p[(i + 2) % 4], s);
++                        if d.is_nan() || d > snap {
++                            let (d2, _) = seg_dist(p[(i + 1) % 4], p[(i + 3) % 4], s);
++                            why = Some(format!("4 triangles: off its edge by {d:.3e} mm (edge {len:.3} mm; the other diagonal {d2:.3e} mm)"));
++                        } else {
++                            let (ga, gb) = (tag(f[i]).expect("t"), tag(f[(i + 2) % 4]).expect("t"));
++                            for &j in &f {
++                                tris[j] = None;
++                            }
++                            add(&mut tris, &mut at, first, ga, [p[i], p[(i + 1) % 4], p[(i + 2) % 4]]);
++                            add(&mut tris, &mut at, first, gb, [p[(i + 2) % 4], p[(i + 3) % 4], p[i]]);
++                        }
++                    }
++                }
++            }
++        }
++        match why {
++            None => ok += 1,
++            Some(w) => {
++                let key = w.split(" by ").next().unwrap_or(&w).to_string();
++                *reasons.entry(key).or_default() += 1;
++                *by_tag.entry(tgs.clone()).or_default() += 1;
++                if shown < 40 {
++                    shown += 1;
++                    let q = xyz(s);
++                    eprintln!("BDIAG point {s} at ({:.6}, {:.6}, {:.6}) on {tgs}: {w}", q[0], q[1], q[2]);
++                }
++            }
++        }
++    }
++    let left = tris.iter().flatten().filter(|(_, t)| t.iter().any(|&v| v >= first)).count();
++    eprintln!("BDIAG unsplit: {} reported points, {ok} undone, failed by reason {reasons:?}; by tags {by_tag:?}; triangles past end {past_end}; triangles left with a reported point {left}", end - first);
++}
++
+ #[derive(Default)]
+ struct Chains {
+     list: Vec<Vec<usize>>,
+@@ -791,6 +1146,14 @@ fn check_boundary_strict(
+             "the reported point {v} is inside a flat patch and on another face too"
+         )));
+     }
++    if std::env::var("RUMI_BDIAG").is_ok() {
++        eprintln!("BDIAG check: surface nodes {first}, recovered nodes {n}, mesh nodes {}; flat patches compared: chains {}", mesh.nodes.len(), chains.list.len());
++        unsplit_diag(&rest_got, &mesh.nodes, first, n, &chains);
++    }
++    let mut rest_got = rest_got;
++    if std::env::var("RUMI_UNSWAP").is_ok() {
++        unswap_at_points(&mut rest_got, first, n);
++    }
+     let unsplit = unsplit(&rest_got, &mesh.nodes, first, n, &chains).ok_or_else(|| {
+         fail("the volume mesh's boundary triangles are not the surface mesh's split at recover's points".into())
+     })?;
+@@ -823,14 +1186,91 @@ fn volume_of(
+     max_edge: Length,
+ ) -> Result<VolumeMesh, Error> {
+     let max_nodes = surface.nodes.len().saturating_mul(NODES_PER_SURFACE_NODE);
++    let c0 = std::time::Instant::now();
+     let recovered = recover_split(surface, &[], RESTORE_SPLIT_ROUNDS).map_err(tet_error)?;
++    let c1 = c0.elapsed().as_secs_f64();
+     let bound = Length::new(max_edge.value() * INTERIOR_SIZE_BAND);
+     let frozen = refine_frozen_sized(&recovered, DEFAULT_RADIUS_EDGE, bound, max_nodes)
+         .map_err(tet_error)?;
++    let c2 = c0.elapsed().as_secs_f64();
++    if std::env::var("RUMI_CENSUS").is_ok() {
++        eprintln!("CENSUS time: recover_split {c1:.1} s, refine {:.1} s; surface {} nodes, max_nodes {max_nodes}", c2 - c1, surface.nodes.len());
++    }
++    if std::env::var("RUMI_BDIAG").is_ok() {
++        eprintln!("BDIAG phase recover");
++        let r = check_boundary_strict(surface, &recovered.mesh.nodes, &recovered.mesh, strict);
++        eprintln!("BDIAG phase recover: {r:?}");
++        eprintln!("BDIAG phase refine");
++        let r = check_boundary_strict(surface, &recovered.mesh.nodes, &frozen.refined.mesh, strict);
++        eprintln!("BDIAG phase refine: {r:?}");
++        if let Some(v) = std::env::var("RUMI_BDIAG_NODE").ok().and_then(|x| x.parse::<usize>().ok()) {
++            let recv = VolumeMesh { nodes: recovered.mesh.nodes.clone(), boundary: frozen.received.clone(), ..Default::default() };
++            for (name, m) in [("recover", &recovered.mesh), ("received", &recv), ("refine", &frozen.refined.mesh)] {
++                let mut ns: BTreeSet<usize> = BTreeSet::new();
++                for (tag, ts) in &m.boundary {
++                    for t in ts.iter().filter(|t| t.contains(&v)) {
++                        eprintln!("BDIAG node {v} {name}: {tag} {t:?}");
++                        ns.extend(t.iter().copied());
++                    }
++                }
++                for u in ns {
++                    let q = &m.nodes[u];
++                    eprintln!("BDIAG node {v} {name}: node {u} ({:.9}, {:.9}, {:.9})", q.x.value(), q.y.value(), q.z.value());
++                }
++            }
++            eprintln!("BDIAG restore flips {}", frozen.restore_flips);
++        }
++        if std::env::var("RUMI_BDIAG_STOP").is_ok() {
++            return Err(Error::Failed { what: "boundary", detail: "BDIAG stop after refine".into() });
++        }
++    }
+     let improved = improve(&frozen.refined, max_nodes).map_err(tet_error)?;
++    if std::env::var("RUMI_CENSUS").is_ok() {
++        eprintln!("CENSUS time: improve {:.1} s, {} rounds, ops {:?}", c0.elapsed().as_secs_f64() - c2, improved.ops.rounds, improved.ops);
++        let q = improved.refined.mesh.tets.len();
++        eprintln!("CENSUS final tets {q}, nodes {}", improved.refined.mesh.nodes.len());
++    }
+     let mut mesh = improved.refined.mesh;
+     mesh.regions = vec![product.to_string(); mesh.tets.len()];
+-    check_boundary_strict(surface, &recovered.mesh.nodes, &mesh, strict)?;
++    if std::env::var("RUMI_CENSUS").is_ok() {
++        // the digest of identity.rs: FNV-1a 64 over node bits, tets, regions, boundary
++        let fnv = |mut h: u64, b: &[u8]| {
++            for x in b {
++                h ^= u64::from(*x);
++                h = h.wrapping_mul(0x0000_0100_0000_01b3);
++            }
++            h
++        };
++        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
++        for p in &mesh.nodes {
++            for v in [p.x, p.y, p.z] {
++                h = fnv(h, &v.value().to_bits().to_le_bytes());
++            }
++        }
++        for t in &mesh.tets {
++            for n in t {
++                h = fnv(h, &(*n as u64).to_le_bytes());
++            }
++        }
++        for r in &mesh.regions {
++            h = fnv(h, r.as_bytes());
++        }
++        for (tag, tris) in &mesh.boundary {
++            h = fnv(h, tag.as_bytes());
++            for t in tris {
++                for n in t {
++                    h = fnv(h, &(*n as u64).to_le_bytes());
++                }
++            }
++        }
++        eprintln!("CENSUS digest {h:#018x}; nodes {}, tets {}", mesh.nodes.len(), mesh.tets.len());
++    }
++    if std::env::var("RUMI_BDIAG").is_ok() {
++        eprintln!("BDIAG phase improve");
++    }
++    if std::env::var("RUMI_BDIAG_SKIP").is_err() {
++        check_boundary_strict(surface, &recovered.mesh.nodes, &mesh, strict)?;
++    }
+     Ok(mesh)
+ }
+ 
+diff --git a/crates/rumi-mesh-tet/Cargo.toml b/crates/rumi-mesh-tet/Cargo.toml
+index 80544816..c2692b35 100644
+--- a/crates/rumi-mesh-tet/Cargo.toml
++++ b/crates/rumi-mesh-tet/Cargo.toml
+@@ -14,6 +14,7 @@ rumi-mesh = { path = "../rumi-mesh" }
+ rumi-predicates = { path = "../rumi-predicates" }
+ rumi-validate = { path = "../rumi-validate" }
+ thiserror = { workspace = true }
++libc = "0.2"
+ 
+ [dev-dependencies]
+ rumi-brep = { path = "../rumi-brep" }
+diff --git a/crates/rumi-mesh-tet/src/improve.rs b/crates/rumi-mesh-tet/src/improve.rs
+index 572c972a..f1311012 100644
+--- a/crates/rumi-mesh-tet/src/improve.rs
++++ b/crates/rumi-mesh-tet/src/improve.rs
+@@ -14,7 +14,7 @@
+ //! open ring), or on a vertex no boundary triangle uses. Every orientation decision is `rumi_predicates::orient3d`.
+ //! The input's exception is ignored: its tets are improved like any other and the output's exception is empty (#2539).
+ 
+-use std::collections::{BTreeMap, BTreeSet, HashMap};
++use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+ use std::f64::consts::PI;
+ 
+ use rumi_core::tolerance::{
+@@ -107,6 +107,32 @@ fn point(q: V3) -> Point3 {
+ /// The edges of a tet as corner index pairs; edge `e` is opposite edge `5 - e`.
+ const EDGES: [(usize, usize); 6] = [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)];
+ 
++/// SCRATCH rule D: write the live bad tets' centroids and the boundary triangles to the dump, and flush it.
++fn dump_where(m: &Mesh, src: &VolumeMesh, w: &mut std::io::BufWriter<std::fs::File>) {
++    use std::io::Write;
++    for id in 0..m.t.len() {
++        if m.alive[id] && m.q(m.t[id]) < INSERT_BELOW {
++            let t = m.t[id];
++            let c = [0, 1, 2].map(|k| t.iter().map(|&u| m.p[u][k]).sum::<f64>() / 4.0);
++            writeln!(w, "B {} {} {} {:.4}", c[0], c[1], c[2], m.q(t).to_degrees()).expect("dump");
++        }
++    }
++    for (tag, tris) in &src.boundary {
++        for tri in tris {
++            let q = tri.map(|u| m.p[u]);
++            let c = [0, 1, 2].map(|k| (q[0][k] + q[1][k] + q[2][k]) / 3.0);
++            let e = (d3(q[0], q[1]) + d3(q[1], q[2]) + d3(q[2], q[0])) / 3.0;
++            writeln!(w, "F {tag} {} {} {} {e}", c[0], c[1], c[2]).expect("dump");
++        }
++    }
++    w.flush().expect("dump");
++}
++
++/// SCRATCH rule D: the distance between two points.
++fn d3(a: V3, b: V3) -> f64 {
++    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
++}
++
+ /// The six dihedral angles (radians) of the positively oriented tet `p`, per `EDGES`; 0 for a degenerate tet.
+ fn dihedrals(p: [V3; 4]) -> [f64; 6] {
+     const OPP: [[usize; 3]; 4] = [[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]];
+@@ -167,6 +193,30 @@ struct Mesh {
+     locked_v: Vec<bool>,
+     star: Vec<Vec<usize>>,
+     face: HashMap<[usize; 3], Vec<usize>>,
++    /// CENSUS (scratch): boundary edges and triangles, and per-round counters by class.
++    bedge: HashSet<[usize; 2]>,
++    btri: HashSet<[usize; 3]>,
++    /// [lk class][worst at a boundary edge][targeted, succeeded]
++    cen_ins: [[[usize; 2]; 2]; 3],
++    cen_topo: [[[usize; 2]; 2]; 3],
++    cen: bool,
++    /// CENSUS: the round, the insertion analysis switch, rule A.
++    round: usize,
++    cen_ins_on: bool,
++    rule_a: bool,
++    /// Kept insertions in rounds 0-2: histogram [round][before.min(10)][after.min(10)] of sub-25 tets, the ring's
++    /// before and the new star's after; and the shape classes of the new star's bad tets [round][class].
++    ins_hist: Vec<[[usize; 11]; 11]>,
++    ins_shape: Vec<[usize; 4]>,
++    /// Splits refused by rule A (would have been kept).
++    rule_a_refused: usize,
++    /// SCRATCH rule D: refuse a split whose shortest new edge is under `rule_d_h` x the target size, or under
++    /// `rule_d_cav` x the ring's shortest edge; the target size; the count refused; the dump of refusals.
++    rule_d_h: Option<f64>,
++    rule_d_cav: Option<f64>,
++    target: Option<(f64, Option<std::sync::Arc<crate::refine::Grade>>)>,
++    rule_d_refused: usize,
++    d_dump: Option<std::io::BufWriter<std::fs::File>>,
+ }
+ 
+ impl Mesh {
+@@ -185,11 +235,34 @@ fn new(src: &VolumeMesh) -> Mesh {
+             locked_v: vec![false; n],
+             star: vec![Vec::new(); n],
+             face: HashMap::new(),
++            bedge: HashSet::new(),
++            btri: HashSet::new(),
++            cen_ins: Default::default(),
++            cen_topo: Default::default(),
++            cen: std::env::var("RUMI_CENSUS").is_ok(),
++            round: 0,
++            cen_ins_on: std::env::var("RUMI_CENSUS_INS").is_ok(),
++            rule_a: std::env::var("RUMI_RULE_A").is_ok(),
++            ins_hist: vec![[[0; 11]; 11]; 3],
++            ins_shape: vec![[0; 4]; 3],
++            rule_a_refused: 0,
++            rule_d_h: std::env::var("RUMI_RULE_D_H").ok().map(|v| v.parse().expect("RUMI_RULE_D_H")),
++            rule_d_cav: std::env::var("RUMI_RULE_D_CAV").ok().map(|v| v.parse().expect("RUMI_RULE_D_CAV")),
++            target: crate::refine::TARGET.lock().expect("target").clone(),
++            rule_d_refused: 0,
++            d_dump: std::env::var("RUMI_D_DUMP")
++                .ok()
++                .map(|f| std::io::BufWriter::new(std::fs::File::create(f).expect("RUMI_D_DUMP"))),
+         };
+         for tri in src.boundary.values().flatten() {
+             for &v in tri {
+                 m.locked_v[v] = true;
+             }
++            m.btri.insert(sorted3(tri[0], tri[1], tri[2]));
++            for k in 0..3 {
++                let (a, b) = (tri[k], tri[(k + 1) % 3]);
++                m.bedge.insert([a.min(b), a.max(b)]);
++            }
+         }
+         for &t in &src.tets {
+             m.add(t);
+@@ -549,6 +622,8 @@ fn topo_pass(&mut self, ops: &mut Ops) -> usize {
+                 continue;
+             }
+             let t = self.t[id];
++            let cl = if self.cen { self.class(id) } else { (0, false, false, 0.0, [0, 0]) };
++            self.cen_topo[cl.0][cl.1 as usize][0] += 1;
+             let mut best: Option<Plan> = None;
+             let mut consider = |p: Option<Plan>| {
+                 if let Some(p) = p
+@@ -567,6 +642,7 @@ fn topo_pass(&mut self, ops: &mut Ops) -> usize {
+             if let Some(p) = best {
+                 debug_assert!(p.new_q > p.old_q);
+                 self.apply(p, ops);
++                self.cen_topo[cl.0][cl.1 as usize][1] += 1;
+                 n += 1;
+             }
+         }
+@@ -600,7 +676,70 @@ fn try_split(&mut self, c: usize, d: usize, m: V3) -> bool {
+             }
+             let added: Vec<usize> = new.iter().map(|&t| self.add(t)).collect();
+             self.smooth(v);
+-            if self.star_q(v) > old_q + EPS {
++            let mut ok = self.star_q(v) > old_q + EPS;
++            let need = self.rule_a || (self.cen_ins_on && self.round < 3);
++            let (before, after) = if ok && need {
++                let before = old.iter().filter(|&&t| self.q(t) < INSERT_BELOW).count();
++                let after = self.star[v]
++                    .iter()
++                    .filter(|&&id| self.q(self.t[id]) < INSERT_BELOW)
++                    .count();
++                (before, after)
++            } else {
++                (0, 0)
++            };
++            if ok && (self.rule_d_h.is_some() || self.rule_d_cav.is_some()) {
++                let pv = self.p[v];
++                let mut short_new = f64::INFINITY;
++                for &id in &self.star[v] {
++                    for u in self.t[id] {
++                        if u != v {
++                            short_new = short_new.min(d3(pv, self.p[u]));
++                        }
++                    }
++                }
++                let mut short_cav = f64::INFINITY;
++                for t in &old {
++                    for (i, j) in EDGES {
++                        short_cav = short_cav.min(d3(self.p[t[i]], self.p[t[j]]));
++                    }
++                }
++                let h = match &self.target {
++                    Some((h, Some(g))) => g.at(pv, *h),
++                    Some((h, None)) => *h,
++                    None => f64::INFINITY,
++                };
++                let refuse = self.rule_d_h.is_some_and(|f| short_new < f * h)
++                    || self.rule_d_cav.is_some_and(|f| short_new < f * short_cav);
++                if refuse {
++                    ok = false;
++                    self.rule_d_refused += 1;
++                    if self.round < 3 {
++                        if let Some(w) = self.d_dump.as_mut() {
++                            use std::io::Write;
++                            writeln!(w, "R {} {} {} {} {short_new} {h} {short_cav}", self.round, pv[0], pv[1], pv[2]).expect("dump");
++                        }
++                    }
++                }
++            }
++            if ok && self.rule_a && after > before {
++                ok = false;
++                self.rule_a_refused += 1;
++            }
++            if ok && self.cen_ins_on && self.round < 3 {
++                let r = self.round;
++                self.ins_hist[r][before.min(10)][after.min(10)] += 1;
++                let bad: Vec<[usize; 4]> = self.star[v]
++                    .iter()
++                    .map(|&id| self.t[id])
++                    .filter(|&t| self.q(t) < INSERT_BELOW)
++                    .collect();
++                for t in bad {
++                    let k = shape(t.map(|u| self.p[u]));
++                    self.ins_shape[r][k] += 1;
++                }
++            }
++            if ok {
+                 kept = true;
+             } else {
+                 // Undo exactly: the new tets go, their ids are released, and the ring's tets come back under theirs.
+@@ -692,13 +831,344 @@ fn insert_pass(&mut self, ops: &mut Ops, max_nodes: usize) -> usize {
+                 ops.capped = true;
+                 break;
+             }
++            let cl = if self.cen { self.class(id) } else { (0, false, false, 0.0, [0, 0]) };
++            self.cen_ins[cl.0][cl.1 as usize][0] += 1;
+             if self.try_insert(id) {
++                self.cen_ins[cl.0][cl.1 as usize][1] += 1;
+                 ops.inserted += 1;
+                 n += 1;
+             }
+         }
+         n
+     }
++
++    /// CENSUS: (locked-vertex class 0: 4, 1: 3, 2: <=2; worst dihedral at a boundary edge; has a boundary face; q;
++    /// the worst edge).
++    fn class(&self, id: usize) -> (usize, bool, bool, f64, [usize; 2]) {
++        let t = self.t[id];
++        let lk = t.iter().filter(|&&v| self.locked_v[v]).count();
++        let c = match lk {
++            4 => 0,
++            3 => 1,
++            _ => 2,
++        };
++        let dih = dihedrals(t.map(|v| self.p[v]));
++        let e = (0..6).min_by(|&a, &b| dih[a].total_cmp(&dih[b])).expect("edge");
++        let (i, j) = EDGES[e];
++        let (a, b) = (t[i], t[j]);
++        let at_b = self.bedge.contains(&[a.min(b), a.max(b)]);
++        let bf = (0..4).any(|k| {
++            let f: Vec<usize> = (0..4).filter(|&x| x != k).map(|x| t[x]).collect();
++            self.btri.contains(&sorted3(f[0], f[1], f[2]))
++        });
++        (c, at_b, bf, dih[e], [a.min(b), a.max(b)])
++    }
++
++    /// CENSUS: bad tets (< 25 deg) by class over the live tets with id >= `from`.
++    fn census_bad(&self, from: usize) -> ([[usize; 2]; 3], usize, usize) {
++        let mut by = [[0usize; 2]; 3];
++        let (mut bf, mut all) = (0, 0);
++        for id in from..self.t.len() {
++            if !self.alive[id] {
++                continue;
++            }
++            let q = self.q(self.t[id]);
++            if q >= INSERT_BELOW {
++                continue;
++            }
++            let c = self.class(id);
++            by[c.0][c.1 as usize] += 1;
++            all += 1;
++            if c.2 {
++                bf += 1;
++            }
++        }
++        (by, bf, all)
++    }
++
++    /// CENSUS: the interior dihedral of the domain at the boundary edge `a`-`b`: the sum of the ring's dihedrals there.
++    fn theta(&self, a: usize, b: usize) -> f64 {
++        self.ring_tets(a, b)
++            .into_iter()
++            .map(|id| {
++                let t = self.t[id];
++                let dih = dihedrals(t.map(|v| self.p[v]));
++                let e = (0..6)
++                    .find(|&e| {
++                        let (i, j) = EDGES[e];
++                        (t[i] == a && t[j] == b) || (t[i] == b && t[j] == a)
++                    })
++                    .expect("the edge");
++                dih[e]
++            })
++            .sum()
++    }
++
++    /// CENSUS: the best min dihedral of any tet on the boundary triangle `f` (apex `d` free on the interior side), the
++    /// dihedral at each of `f`'s edges at most the domain's there: a relaxation, so an upper bound on what any
++    /// interior-only change can give the tet that must sit on `f` (up to the search's error). (coarse, refined).
++    fn face_floor(&self, f: [usize; 3]) -> Option<(f64, f64, f64)> {
++        let ids = self.face.get(&sorted3(f[0], f[1], f[2]))?;
++        let id = *ids.first()?;
++        let t = self.t[id];
++        let apex = *t.iter().find(|v| !f.contains(v))?;
++        // Order f so (f0, f1, f2, apex) is positive.
++        let mut f = f;
++        if !self.positive([f[0], f[1], f[2], apex]) {
++            f.swap(1, 2);
++        }
++        let th = [
++            self.theta(f[0], f[1]),
++            self.theta(f[1], f[2]),
++            self.theta(f[2], f[0]),
++        ];
++        let (a, b, c) = (self.p[f[0]], self.p[f[1]], self.p[f[2]]);
++        let l = (norm(sub(b, a)) + norm(sub(c, b)) + norm(sub(a, c))) / 3.0;
++        let mut n = cross(sub(b, a), sub(c, a));
++        // positive orientation of (a,b,c,d): d on the side where orient3d > 0, i.e. opposite to n for this convention;
++        // pick the sign from the apex.
++        let ap = self.p[apex];
++        let cen = [0, 1, 2].map(|i| (a[i] + b[i] + c[i]) / 3.0);
++        if dot(n, sub(ap, cen)) < 0.0 {
++            n = [-n[0], -n[1], -n[2]];
++        }
++        let nl = norm(n);
++        if nl <= 0.0 {
++            return Some((0.0, 0.0, 0.0));
++        }
++        let n = [n[0] / nl, n[1] / nl, n[2] / nl];
++        let e1 = {
++            let v = sub(b, a);
++            let k = norm(v);
++            [v[0] / k, v[1] / k, v[2] / k]
++        };
++        let e2 = cross(n, e1);
++        // Tet (a, b, c, d): EDGES index of (0,1) = 0, (1,2) = 3, (0,2) = 1.
++        let obj = |x: V3| -> f64 {
++            let d = [0, 1, 2].map(|i| cen[i] + l * (x[0] * e1[i] + x[1] * e2[i] + x[2] * n[i]));
++            if dot(sub(d, cen), n) <= 0.0 {
++                return f64::NEG_INFINITY;
++            }
++            let dh = dihedrals([a, b, c, d]);
++            if dh[0] > th[0] || dh[3] > th[1] || dh[1] > th[2] {
++                return f64::NEG_INFINITY;
++            }
++            dh.into_iter().fold(PI, f64::min)
++        };
++        let q_now = self.q(t);
++        let ax = sub(ap, cen);
++        let x_apex = [dot(ax, e1) / l, dot(ax, e2) / l, dot(ax, n) / l];
++        let s_min = norm(sub(b, a)).min(norm(sub(c, b))).min(norm(sub(a, c))) / l;
++        let mut starts: Vec<(f64, V3)> = Vec::new();
++        for sc in [1.0, s_min] {
++            for iu in -20..=20 {
++                for iv in -20..=20 {
++                    for iw in 1..=30 {
++                        let x = [iu as f64 * 0.1 * sc, iv as f64 * 0.1 * sc, iw as f64 * 0.08 * sc];
++                        starts.push((obj(x), x));
++                    }
++                }
++            }
++        }
++        starts.sort_by(|p, q| q.0.total_cmp(&p.0));
++        let coarse = starts[0].0;
++        let mut seeds: Vec<(f64, V3)> = starts.iter().take(12).copied().collect();
++        seeds.push((obj(x_apex), x_apex));
++        let mut dirs: Vec<V3> = Vec::new();
++        for i in -1i32..=1 {
++            for j in -1i32..=1 {
++                for k in -1i32..=1 {
++                    if (i, j, k) != (0, 0, 0) {
++                        let d = [i as f64, j as f64, k as f64];
++                        let m = norm(d);
++                        dirs.push([d[0] / m, d[1] / m, d[2] / m]);
++                    }
++                }
++            }
++        }
++        let mut best = coarse;
++        for (q0, x0) in seeds {
++            let (mut q, mut x) = (q0, x0);
++            if q == f64::NEG_INFINITY {
++                continue;
++            }
++            let mut step = 0.05 * s_min.min(1.0);
++            while step > 1e-7 {
++                let mut moved = false;
++                for d in &dirs {
++                    let y = [0, 1, 2].map(|i| x[i] + d[i] * step);
++                    let v = obj(y);
++                    if v > q {
++                        q = v;
++                        x = y;
++                        moved = true;
++                    }
++                }
++                if !moved {
++                    step *= 0.5;
++                }
++            }
++            best = best.max(q);
++        }
++        Some((coarse, best, q_now))
++    }
++
++    /// CENSUS: the floor on the worst `k` boundary-constrained tets (worst dihedral at a boundary edge).
++    fn census_floor(&self, label: &str, k: usize) {
++        let mut bc: Vec<(f64, usize)> = Vec::new();
++        for id in 0..self.t.len() {
++            if !self.alive[id] {
++                continue;
++            }
++            let c = self.class(id);
++            if c.1 && c.3 < INSERT_BELOW {
++                bc.push((c.3, id));
++            }
++        }
++        bc.sort_by(|a, b| a.0.total_cmp(&b.0));
++        let mut rows = Vec::new();
++        let mut memo: HashMap<[usize; 3], Option<(f64, f64, f64)>> = HashMap::new();
++        let mut miss = 0usize;
++        for &(q, id) in bc.iter().take(k) {
++            let c = self.class(id);
++            let [a, b] = c.4;
++            let th = self.theta(a, b);
++            // The boundary triangles on the edge.
++            let mut tris: Vec<[usize; 3]> = Vec::new();
++            for &rid in &self.ring_tets(a, b) {
++                let t = self.t[rid];
++                for o in t {
++                    if o != a && o != b {
++                        let f = sorted3(a, b, o);
++                        if self.btri.contains(&f) && !tris.contains(&f) {
++                            tris.push(f);
++                        }
++                    }
++                }
++            }
++            let mut fl = (f64::INFINITY, f64::INFINITY);
++            for f in &tris {
++                let r = *memo.entry(*f).or_insert_with(|| self.face_floor(*f));
++                if let Some((c0, c1, qn)) = r {
++                    fl = (fl.0.min(c0), fl.1.min(c1));
++                    if c1 < qn - 1e-9 {
++                        miss += 1;
++                    }
++                }
++            }
++            // The ring of a-b: one tet (a, b, c1, c2), all four locked and fixed, or two or more, the smallest
++            // dihedral at a-b then at most theta / 2 and each face tet at most its face floor.
++            let fixed = if tris.len() == 2 && th < PI {
++                let o: Vec<usize> = tris
++                    .iter()
++                    .map(|f| *f.iter().find(|&&v| v != a && v != b).expect("apex"))
++                    .collect();
++                let t1 = [a, b, o[0], o[1]];
++                let t2 = [b, a, o[0], o[1]];
++                if self.positive(t1) || self.positive(t2) {
++                    self.q(t1)
++                } else {
++                    f64::NEG_INFINITY
++                }
++            } else {
++                f64::NEG_INFINITY
++            };
++            let fl = (fixed.max(fl.0.min(th / 2.0)), fixed.max(fl.1.min(th / 2.0)));
++            rows.push((q, th, fl.0, fl.1, tris.len(), c.0, c.2));
++        }
++        let deg = |x: f64| x.to_degrees();
++        let n = rows.len();
++        let under = |f: &dyn Fn(&(f64, f64, f64, f64, usize, usize, bool)) -> bool| rows.iter().filter(|r| f(r)).count();
++        let bad = INSERT_BELOW;
++        eprintln!(
++            "CENSUS floor {label}: {} boundary-constrained bad tets in all; worst {n}: theta<25 {}, floor<25 {}, floor<25 coarse {}, tets with a boundary face {}",
++            bc.len(),
++            under(&|r| r.1 < bad),
++            under(&|r| r.3 < bad),
++            under(&|r| r.2 < bad),
++            under(&|r| r.6)
++        );
++        eprintln!("CENSUS floor {label}: face searches below the current tet on the face (a search miss): {miss}");
++        let mut fl: Vec<f64> = rows.iter().map(|r| deg(r.3)).collect();
++        fl.sort_by(|a, b| a.total_cmp(b));
++        if n > 0 {
++            eprintln!(
++                "CENSUS floor {label} quantiles (deg): min {:.3} p10 {:.3} p50 {:.3} p90 {:.3} max {:.3}; search gain coarse->refined max {:.3}",
++                fl[0],
++                fl[n / 10],
++                fl[n / 2],
++                fl[(9 * n) / 10],
++                fl[n - 1],
++                rows.iter().map(|r| deg(r.3 - r.2)).fold(0.0, f64::max)
++            );
++        }
++        for (i, r) in rows.iter().enumerate() {
++            eprintln!(
++                "CENSUS floorrow {label} {i}: q {:.3} theta {:.3} floor {:.3} (coarse {:.3}) btris {} lk {} bface {}",
++                deg(r.0),
++                deg(r.1),
++                deg(r.3),
++                deg(r.2),
++                r.4,
++                ["4", "3", "<=2"][r.5],
++                r.6
++            );
++        }
++    }
++}
++
++/// CENSUS: the shape class of a bad tet: 0 sliver (circumradius over shortest edge at most 2: bounded radius-edge,
++/// four near-cocircular vertices), 1 needle or wedge (shortest over longest edge under 1/3: a short edge), 2 cap (the
++/// rest: good edges, unbounded radius-edge, a vertex near the opposite face), 3 degenerate (no circumsphere).
++fn shape(p: [V3; 4]) -> usize {
++    let mut lmin = f64::INFINITY;
++    let mut lmax: f64 = 0.0;
++    for (i, j) in EDGES {
++        let l = norm(sub(p[j], p[i]));
++        lmin = lmin.min(l);
++        lmax = lmax.max(l);
++    }
++    let (a, b, c) = (sub(p[1], p[0]), sub(p[2], p[0]), sub(p[3], p[0]));
++    let den = 2.0 * dot(a, cross(b, c));
++    if den == 0.0 || !den.is_finite() || lmin <= 0.0 {
++        return 3;
++    }
++    let num = [0, 1, 2].map(|i| {
++        dot(a, a) * cross(b, c)[i] + dot(b, b) * cross(c, a)[i] + dot(c, c) * cross(a, b)[i]
++    });
++    let r = norm(num) / den.abs();
++    if r / lmin <= 2.0 {
++        0
++    } else if lmin / lmax < 1.0 / 3.0 {
++        1
++    } else {
++        2
++    }
++}
++
++/// CENSUS: the process's user + system CPU seconds.
++fn cpu_s() -> f64 {
++    let mut u: libc::rusage = unsafe { std::mem::zeroed() };
++    unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut u) };
++    let t = |x: libc::timeval| x.tv_sec as f64 + x.tv_usec as f64 * 1e-6;
++    t(u.ru_utime) + t(u.ru_stime)
++}
++
++/// CENSUS: print the bad-tet table.
++fn census_print(label: &str, x: ([[usize; 2]; 3], usize, usize)) {
++    let (by, bf, all) = x;
++    eprintln!(
++        "CENSUS {label}: bad {all} (with a boundary face {bf}); lk4 bnd/int {}/{}, lk3 {}/{}, lk<=2 {}/{}",
++        by[0][1], by[0][0], by[1][1], by[1][0], by[2][1], by[2][0]
++    );
++}
++
++fn census_ops(label: &str, x: &[[[usize; 2]; 2]; 3]) {
++    eprintln!(
++        "CENSUS {label} targeted/succeeded: lk4 bnd {}/{} int {}/{}; lk3 bnd {}/{} int {}/{}; lk<=2 bnd {}/{} int {}/{}",
++        x[0][1][0], x[0][1][1], x[0][0][0], x[0][0][1], x[1][1][0], x[1][1][1], x[1][0][0], x[1][0][1], x[2][1][0],
++        x[2][1][1], x[2][0][0], x[2][0][1]
++    );
+ }
+ 
+ /// Improve the interior of `refined` without touching its boundary (spec E4-09): rounds of smoothing, edge removal and
+@@ -725,20 +1195,120 @@ pub fn improve(refined: &Refined, max_nodes: usize) -> Result<Improved, TetError
+     let mut ops = Ops::default();
+     let mut worst = m.worst();
+     let mut stale = 0;
++    let cen = std::env::var("RUMI_CENSUS").is_ok();
++    let rule_b: Option<f64> = std::env::var("RUMI_RULE_B").ok().and_then(|v| v.parse::<f64>().ok()).map(f64::to_radians);
++    let count_bad = |m: &Mesh| (0..m.t.len()).filter(|&id| m.alive[id] && m.q(m.t[id]) < INSERT_BELOW).count();
++    let mut bad_prev = if rule_b.is_some() || cen { count_bad(&m) } else { 0 };
++    let mut end = "max rounds";
++    let cpu0 = cpu_s();
++    let cen_k: usize = std::env::var("RUMI_CENSUS_FLOOR").ok().and_then(|v| v.parse().ok()).unwrap_or(100);
++    if cen {
++        census_print("round 0 start", m.census_bad(0));
++        let t0 = std::time::Instant::now();
++        m.census_floor("start", cen_k);
++        eprintln!("CENSUS floor start took {:.1} s", t0.elapsed().as_secs_f64());
++    }
+     for round in 0..IMPROVE_MAX_ROUNDS {
+         ops.rounds = round + 1;
++        m.round = round;
++        let c_round = cpu_s();
++        let t0 = std::time::Instant::now();
++        let from = m.t.len();
++        m.cen_ins = Default::default();
++        m.cen_topo = Default::default();
+         let s = m.smooth_sweep();
+         ops.smooth += s;
++        let t1 = t0.elapsed().as_secs_f64();
+         let tp = m.topo_pass(&mut ops);
++        let t2 = t0.elapsed().as_secs_f64();
+         let s2 = m.smooth_sweep();
+         ops.smooth += s2;
++        let t3 = t0.elapsed().as_secs_f64();
+         let ins = m.insert_pass(&mut ops, max_nodes);
++        let t4 = t0.elapsed().as_secs_f64();
+         let now = m.worst();
++        let c_work = cpu_s() - c_round;
++        if cen {
++            eprintln!(
++                "CENSUS round {round}: {:.1} s (smooth {:.1}, topo {:.1}, smooth {:.1}, insert {:.1}); smoothed {s}+{s2}, topo {tp}, inserted {ins}; worst {:.3} deg; nodes {}",
++                t0.elapsed().as_secs_f64(), t1, t2 - t1, t3 - t2, t4 - t3, now.to_degrees(), m.p.len()
++            );
++            let all = m.census_bad(0);
++            let tets = m.alive.iter().filter(|&&a| a).count();
++            let lk2: usize = all.0[2][0] + all.0[2][1];
++            let mut sh = [0usize; 4];
++            for id in 0..m.t.len() {
++                if m.alive[id] && m.q(m.t[id]) < INSERT_BELOW {
++                    sh[shape(m.t[id].map(|u| m.p[u]))] += 1;
++                }
++            }
++            eprintln!(
++                "CENSUS row {round}: cpu {:.1} s; tets {tets}; bad {} ({:.2}%); lk<=2 bad {lk2} (interior worst {}); nodes {}; worst {:.3} deg; bad shapes sliver/needle-wedge/cap/degenerate {}/{}/{}/{}; rule A refused {}; rule D refused {}",
++                c_work, all.2, 100.0 * all.2 as f64 / tets.max(1) as f64, all.0[2][0], m.p.len(), now.to_degrees(), sh[0], sh[1], sh[2], sh[3], m.rule_a_refused, m.rule_d_refused
++            );
++            if m.cen_ins_on && round < 3 {
++                let h = &m.ins_hist[round];
++                let kept: usize = h.iter().flatten().sum();
++                let rose: usize = (0..11).map(|b| (b + 1..11).map(|a| h[b][a]).sum::<usize>()).sum();
++                let same: usize = (0..11).map(|b| h[b][b]).sum();
++                eprintln!(
++                    "CENSUS ins {round}: kept {kept}; count rose {rose}, same {same}, fell {}; new-star bad shapes sliver/needle-wedge/cap/degenerate {:?}",
++                    kept - rose - same, m.ins_shape[round]
++                );
++                for b in 0..11 {
++                    let row: Vec<String> = (0..11).map(|a| h[b][a].to_string()).collect();
++                    eprintln!("CENSUS inshist {round} before {b}{}: after 0..10+ {}", if b == 10 { "+" } else { "" }, row.join(" "));
++                }
++            }
++            census_ops(&format!("round {round} topo"), &m.cen_topo);
++            census_ops(&format!("round {round} insert"), &m.cen_ins);
++            census_print(&format!("round {round} end, all"), m.census_bad(0));
++            census_print(&format!("round {round} end, new this round"), m.census_bad(from));
++            if round == 1 {
++                let t0 = std::time::Instant::now();
++                m.census_floor("after round 1", cen_k);
++                eprintln!("CENSUS floor after round 1 took {:.1} s", t0.elapsed().as_secs_f64());
++            }
++            if round == 2 {
++                if let Some(mut w) = m.d_dump.take() {
++                    dump_where(&m, src, &mut w);
++                }
++            }
++            if std::env::var("RUMI_CENSUS_STOP").ok().and_then(|v| v.parse::<usize>().ok()) == Some(round + 1) {
++                eprintln!("CENSUS stop after round {round}");
++                end = "census stop";
++                break;
++            }
++        }
++        let worst_before = worst;
+         stale = if now > worst + GAIN { 0 } else { stale + 1 };
+         worst = worst.max(now);
+-        if s + tp + s2 + ins == 0 || stale >= IMPROVE_PATIENCE {
++        if s + tp + s2 + ins == 0 {
++            end = "nothing changed";
+             break;
+         }
++        if stale >= IMPROVE_PATIENCE {
++            end = "patience";
++            break;
++        }
++        if let Some(gain) = rule_b {
++            let bad_now = count_bad(&m);
++            let rose = bad_now > bad_prev;
++            bad_prev = bad_now;
++            if rose && now - worst_before < gain {
++                end = "rule B";
++                break;
++            }
++        }
++        if ops.capped {
++            end = "node cap";
++        }
++    }
++    if let Some(mut w) = m.d_dump.take() {
++        dump_where(&m, src, &mut w);
++    }
++    if cen {
++        eprintln!("CENSUS end: {end} after {} rounds; improve cpu {:.1} s; capped {}", ops.rounds, cpu_s() - cpu0, ops.capped);
+     }
+     // Compact: the live tets in id order.
+     let tets: Vec<[usize; 4]> = (0..m.t.len())
+diff --git a/crates/rumi-mesh-tet/src/refine.rs b/crates/rumi-mesh-tet/src/refine.rs
+index 6b352b74..4673d7ae 100644
+--- a/crates/rumi-mesh-tet/src/refine.rs
++++ b/crates/rumi-mesh-tet/src/refine.rs
+@@ -255,11 +255,94 @@ fn point(q: V3) -> Point3 {
+     }
+ }
+ 
++/// PROTOTYPE graded-size: h(x) = min(h, min_i (s_i + slope |x - p_i|)) over the boundary nodes p_i, s_i the mean
++/// length of p_i's boundary edges.
++pub(crate) struct Grade {
++    pts: Vec<V3>,
++    s: Vec<f64>,
++    s_min: f64,
++    slope: f64,
++    cell: f64,
++    grid: HashMap<[i64; 3], Vec<u32>>,
++}
++
++impl Grade {
++    fn new(r: &Recovered, slope: f64) -> Self {
++        let mut sum: HashMap<u32, (f64, usize)> = HashMap::new();
++        let mut short: HashMap<u32, f64> = HashMap::new();
++        let by_min = std::env::var("RUMI_GRADE_S").is_ok_and(|v| v == "min");
++        let pts_all: Vec<V3> = r.store.tri.points.iter().map(xyz).collect();
++        let mut edges: HashSet<[u32; 2]> = HashSet::new();
++        for p in &r.patches {
++            for t in &p.triangles {
++                for k in 0..3 {
++                    let (a, b) = (t[k] as u32, t[(k + 1) % 3] as u32);
++                    edges.insert([a.min(b), a.max(b)]);
++                }
++            }
++        }
++        for [a, b] in edges {
++            let l = dist(pts_all[a as usize], pts_all[b as usize]);
++            for v in [a, b] {
++                let e = sum.entry(v).or_default();
++                e.0 += l;
++                e.1 += 1;
++                let m = short.entry(v).or_insert(f64::INFINITY);
++                *m = m.min(l);
++            }
++        }
++        let mut ids: Vec<u32> = sum.keys().copied().collect();
++        ids.sort_unstable();
++        let pts: Vec<V3> = ids.iter().map(|&v| pts_all[v as usize]).collect();
++        let s: Vec<f64> = ids.iter().map(|v| if by_min { short[v] } else { sum[v].0 / sum[v].1 as f64 }).collect();
++        let s_min = s.iter().copied().fold(f64::INFINITY, f64::min);
++        let s_mean = s.iter().sum::<f64>() / s.len() as f64;
++        let cell = (4.0 * s_mean).max(1e-9);
++        let mut grid: HashMap<[i64; 3], Vec<u32>> = HashMap::new();
++        for (i, p) in pts.iter().enumerate() {
++            grid.entry(p.map(|x| (x / cell).floor() as i64)).or_default().push(i as u32);
++        }
++        Grade { pts, s, s_min, slope, cell, grid }
++    }
++
++    pub(crate) fn at(&self, x: V3, h: f64) -> f64 {
++        let c = x.map(|v| (v / self.cell).floor() as i64);
++        let mut best = h;
++        for k in 0i64.. {
++            if self.s_min + self.slope * ((k - 1).max(0) as f64) * self.cell >= best || k > 100_000 {
++                break;
++            }
++            for dx in -k..=k {
++                for dy in -k..=k {
++                    for dz in -k..=k {
++                        if dx.abs().max(dy.abs()).max(dz.abs()) != k {
++                            continue;
++                        }
++                        if let Some(ids) = self.grid.get(&[c[0] + dx, c[1] + dy, c[2] + dz]) {
++                            for &i in ids {
++                                let v = self.s[i as usize] + self.slope * dist(x, self.pts[i as usize]);
++                                best = best.min(v);
++                            }
++                        }
++                    }
++                }
++            }
++        }
++        best
++    }
++}
++
++/// SCRATCH rule D: the target size of the last refinement (the size bound, and the graded field under it), for
++/// `improve` to read.
++pub(crate) static TARGET: std::sync::Mutex<Option<(f64, Option<std::sync::Arc<Grade>>)>> = std::sync::Mutex::new(None);
++
+ /// The refinement's state: the store and patches, the queues of spec step 2 and the points reported so far.
+ struct Driver {
+     c: Complex,
+     bound: f64,
+     max_edge: Option<f64>,
++    /// PROTOTYPE graded-size: the size field under the size bound.
++    grade: Option<Grade>,
+     max_nodes: usize,
+     steiner: Vec<Steiner>,
+     /// The nodes whose tets the input-derived exception covers, and the subsegments of acute dihedral segments.
+@@ -299,6 +382,7 @@ fn new(recovered: &Recovered, bound: f64, max_edge: Option<f64>, max_nodes: usiz
+             exc_segs,
+             bound,
+             max_edge,
++            grade: None,
+             max_nodes,
+             steiner: Vec::new(),
+             seg_q: Vec::new(),
+@@ -338,7 +422,15 @@ fn pt(&self, v: u32) -> V3 {
+         if v.iter().any(|x| self.exc_nodes.contains(x)) || self.refused.contains(&sorted4(v)) {
+             return false;
+         }
+-        bad_shape(v, |i| self.pt(i), self.bound, self.max_edge)
++        let max_edge = match (&self.grade, self.max_edge) {
++            (Some(g), Some(h)) => {
++                let p = v.map(|i| self.pt(i));
++                let c = [0, 1, 2].map(|k| (p[0][k] + p[1][k] + p[2][k] + p[3][k]) / 4.0);
++                Some(g.at(c, h))
++            }
++            (_, m) => m,
++        };
++        bad_shape(v, |i| self.pt(i), self.bound, max_edge)
+     }
+ 
+     /// Queue what the new node `x` changed: the new tets if bad, and the walls and subsegments they hold, whose
+@@ -1019,6 +1111,16 @@ fn frozen_with(
+             .extend(p.triangles.iter().copied());
+     }
+     let mut d = Driver::new(&input, bound.value().value(), max_edge, max_nodes);
++    if let (Some(_), Ok(g)) = (max_edge, std::env::var("RUMI_GRADE")) {
++        d.grade = Some(Grade::new(&input, g.parse().expect("RUMI_GRADE")));
++    }
++    {
++        let g = match (max_edge, std::env::var("RUMI_GRADE")) {
++            (Some(_), Ok(g)) => Some(std::sync::Arc::new(Grade::new(&input, g.parse().expect("RUMI_GRADE")))),
++            _ => None,
++        };
++        *TARGET.lock().expect("target") = Some((max_edge.unwrap_or(f64::INFINITY), g));
++    }
+     d.frozen = true;
+     d.seed();
+     d.run()?;
+@@ -1043,6 +1145,36 @@ fn frozen_with(
+         .map(|(i, _)| i)
+         .collect();
+     let (refused, coincident) = (alive(&d.refused), alive(&d.coincident));
++    if std::env::var("RUMI_CENSUS").is_ok() {
++        let p = |v: usize| xyz(&mesh.nodes[v]);
++        let mut bad = 0usize;
++        let mut worst = std::f64::consts::PI;
++        for t in &mesh.tets {
++            let q = t.map(p);
++            let mut m = std::f64::consts::PI;
++            for (i, j) in [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)] {
++                let o: Vec<usize> = (0..4).filter(|&k| k != i && k != j).collect();
++                let e = sub(q[j], q[i]);
++                let n1 = cross(e, sub(q[o[0]], q[i]));
++                let n2 = cross(e, sub(q[o[1]], q[i]));
++                let c = dot(n1, n2) / (norm(n1) * norm(n2));
++                m = m.min(c.clamp(-1.0, 1.0).acos());
++            }
++            worst = worst.min(m);
++            if m < 25f64.to_radians() {
++                bad += 1;
++            }
++        }
++        eprintln!(
++            "CENSUS refined: {} nodes, {} tets, {:.1}% under 25 deg, worst {:.3} deg, inserted {}, refused {}",
++            mesh.nodes.len(),
++            mesh.tets.len(),
++            100.0 * bad as f64 / mesh.tets.len().max(1) as f64,
++            worst.to_degrees(),
++            d.inserted,
++            d.refused.len()
++        );
++    }
+     #[cfg(debug_assertions)]
+     debug_check(&mesh);
+     Ok(Frozen {
