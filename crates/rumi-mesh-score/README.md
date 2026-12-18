@@ -16,7 +16,8 @@ no more, a panic is an outcome, and the outcome does not depend on the machine's
   `per_diagonal`; `sizes`: a STEP model's own size, by name, from a baseline; `step_size` resolves them: `size`, then
   the model's own, then `per_diagonal` of its diagonal); `wall()` is the wall cap, ten times the CPU budget and a minute.
 - `Outcome`, best first (R11's order): `Pass` (every `rumi-validate` check and R6's 15 degree bar),
-  `UnderBar`, `Checks(names)`, `Refused(kind)`, `OverBudget`, `Crashed(how)`. `kind()` writes it
+  `UnderBar`, `Checks(names)`, `OverBudget`, `Refused(kind)`, `Crashed(how)` (a timeout above a refusal: ADR-0084,
+  the user's "a refusal is worse than a timeout", 2026-12-17). `kind()` writes it
   (`refused:mesh-surf face`: `rumi-mesh-surf`'s `what` holds a space), `parse` reads it back. `kind_of(&Error)` is a refusal's kind: the error's `what`,
   then the first word of its detail when that word ends in a colon; never its numbers.
 - `Entry`: one model's outcome, size, time, `Quality` (nodes, tets, min dihedral, max aspect = 1 / the smallest
