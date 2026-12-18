@@ -7,6 +7,8 @@
   refusal (Recommended)")
 - Amended 2026-12-14: step 1 gains the split rounds before its refusal, `recover_split` and
   `TetError::NotDelaunayAfterSplits` (CR [#3223], decided by the user, "(A') split and recover (Recommended)")
+- Amended 2026-12-17: step 1's carved wall flip and step 0's note on it, by CR [#3343] (the user's "Approve",
+  2026-12-17, relayed by the director)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998): the encroachment rules, the subsegment midpoint and concentric shells, the subfacet split, the
   radius-edge bound above 2 and its termination argument; Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8,
@@ -84,7 +86,9 @@ does).
 
 0. **The store.** `refine` works on the closed triangulation `recover` kept (ghost tets over the hull and the exterior
    tets), so `locate`, `insphere_sos` and the flips of `flip.rs` apply unchanged; it carves the exterior tets at the
-   end. The **walls** are the facets of the input: the triangles of `patches` (subfacets) whose edges include the
+   end. A carved wall flip (step 1) removes some exterior tets early and closes the hole they leave with ghost tets, so
+   the store's hull is then not convex there.
+   The **walls** are the facets of the input: the triangles of `patches` (subfacets) whose edges include the
    **subsegments** (the edges of a patch outline: an edge used by exactly one triangle of its patch). A wall is never
    flipped and never crossed by a flood or a walk.
 1. **The restoring step** (item [#1787]). `recover` is conforming, not constrained Delaunay: on the baseline four Cooke
@@ -94,7 +98,11 @@ does).
    after each boundary split (on the ring of the new node), an **in-plane wall-flip step** keeps each patch constrained
    Delaunay in its plane (CR [#1964] defect 3, [#1968]): a wall triangle with another in-patch node strictly inside its
    circumdisc has its in-patch diagonal flipped, decided by `insphere` with an off-plane apex, the store kept valid by
-   `flip.rs`; never across a subsegment, never changing a patch's outline, plane or tag. A sliver wall's circumcentre then
+   `flip.rs`; never across a subsegment, never changing a patch's outline, plane or tag. Where `flip.rs` cannot make that
+   flip (the tets around the diagonal cannot be reduced to four), and exactly two of those tets are inside the solid, the
+   diagonal is flipped as if the store were carved ([#3343]): the two inside tets become the two on the new walls, the
+   tets around the diagonal outside the solid are removed, and the hole they leave is closed by a ghost tet on each new
+   wall and on each outer face of the removed tets. A sliver wall's circumcentre then
    no longer lands next to a subsegment. After a split, `split_at` starts `place` from a tet found by scan that holds the
    point (no `orient3d` Negative), so `locate` cannot cycle on a valid store that is not Delaunay (CR [#2030]). A face that
    remains is counted: `NotDelaunay { faces }`. **Split rounds** (CR [#3223]): a face that remains is pinned by walls (all five
@@ -442,3 +450,4 @@ test; a new `rumi-core::tolerance` constant, a new `rumi-predicates` function an
 [#2351]: https://github.com/ELEOptics/rumi/issues/2351
 [#2455]: https://github.com/ELEOptics/rumi/issues/2455
 [#3223]: https://github.com/ELEOptics/rumi/issues/3223
+[#3343]: https://github.com/ELEOptics/rumi/issues/3343
