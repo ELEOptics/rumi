@@ -239,6 +239,71 @@ impl Triangulation {
         false
     }
 
+    /// CR #3343 (spec E4-08 step 1, the carved wall flip): the flat wall pair's diagonal flip `d`-`e` to `b`-`c` made as
+    /// if the store were carved. The ring of `d`-`e` is split by its wall apexes `b` and `c` into two arcs. The arc whose tets are all
+    /// `inside` must be exactly two tets (apex `s`); they become the two tets of `s` on the new walls. The other arc's
+    /// tets (outside the solid, all finite) are removed and the hole they leave is closed by ghosts: one on each new wall
+    /// and one on each outer face of the removed tets. Refused (store untouched) otherwise.
+    pub(crate) fn flip_carved(
+        &mut self,
+        d: u32,
+        e: u32,
+        [b, c]: [u32; 2],
+        inside: &dyn Fn(TetId) -> bool,
+    ) -> bool {
+        let Some(start) = self.find_edge(d, e) else {
+            return false;
+        };
+        let Some((ring, verts)) = self.edge_ring(start, d, e) else {
+            return false;
+        };
+        if verts.contains(&INFINITE) || ring.iter().any(|&t| self.tets[t as usize].is_ghost()) {
+            return false;
+        }
+        let n = ring.len();
+        let ins: Vec<usize> = (0..n).filter(|&k| inside(ring[k])).collect();
+        if ins.len() != 2 {
+            return false;
+        }
+        // The two inside tets are consecutive, sharing the apex verts[k + 1], between b and c.
+        let (k0, k1) = (ins[0], ins[1]);
+        let (k0, k1) = if (k0 + 1) % n == k1 {
+            (k0, k1)
+        } else if (k1 + 1) % n == k0 {
+            (k1, k0)
+        } else {
+            return false;
+        };
+        let s = verts[(k0 + 1) % n];
+        let ends = [verts[k0], verts[(k1 + 1) % n]];
+        if !(ends == [b, c] || ends == [c, b]) {
+            return false;
+        }
+        let pos = |mut v: [u32; 4]| -> Option<[u32; 4]> {
+            match self.orientation(v) {
+                Orientation::Positive => Some(v),
+                Orientation::Negative => {
+                    v.swap(0, 1);
+                    Some(v)
+                }
+                Orientation::Zero => None,
+            }
+        };
+        let (Some(t1), Some(t2)) = (pos([b, c, s, d]), pos([b, c, s, e])) else {
+            return false;
+        };
+        let mut news = vec![t1, t2, [b, c, d, INFINITE], [b, c, e, INFINITE]];
+        for k in 0..n {
+            if k == k0 || k == k1 {
+                continue;
+            }
+            let (x, y) = (verts[k], verts[(k + 1) % n]);
+            news.push([d, x, y, INFINITE]);
+            news.push([e, x, y, INFINITE]);
+        }
+        self.replace_hull(&ring, &news, false)
+    }
+
     /// The orientation all of `tets` (finite vertex lists) share, if it is one and not `Zero`.
     fn common_sign(&self, tets: &[[u32; 4]]) -> Option<Orientation> {
         let first = self.orientation(*tets.first()?);
@@ -251,6 +316,12 @@ impl Triangulation {
     /// `Positive`, a ghost facet's live vertex is on its plane, or the new tets do not close up against
     /// the old cluster's outside.
     fn replace(&mut self, old: &[TetId], news: &[[u32; 4]]) -> bool {
+        self.replace_hull(old, news, true)
+    }
+
+    /// [`Self::replace`]; with `convex_hull` false the hull may stop being convex (the carved wall flip, CR #3343, whose
+    /// ghosts close a hole inside the hull), so `hull_stays_convex` is not asked.
+    fn replace_hull(&mut self, old: &[TetId], news: &[[u32; 4]], convex_hull: bool) -> bool {
         // The cluster's outside: sorted facet -> (outside tet, its slot back).
         let mut outside: HashMap<[u32; 3], (TetId, usize)> = HashMap::new();
         for &t in old {
@@ -306,7 +377,7 @@ impl Triangulation {
             1 => outside.contains_key(k),
             _ => false,
         }) && outside.keys().all(|k| seen.get(k) == Some(&1));
-        if !closes || !self.hull_stays_convex(&wound_news, &outside) {
+        if !closes || (convex_hull && !self.hull_stays_convex(&wound_news, &outside)) {
             return false;
         }
         self.write_cluster(old, &wound_news, &outside);
