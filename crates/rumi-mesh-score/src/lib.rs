@@ -7,7 +7,8 @@
 //! ([`write_board`]); [`regressions`] compares it with a committed [`Baseline`].
 //!
 //! The outcomes are in R11's order, best first: [`Outcome::Pass`], [`Outcome::UnderBar`], [`Outcome::Checks`],
-//! [`Outcome::Refused`], [`Outcome::OverBudget`], [`Outcome::Crashed`]. A model regresses when its outcome is later in
+//! [`Outcome::OverBudget`], [`Outcome::Refused`], [`Outcome::Crashed`] (a timeout above a refusal: ADR-0084, the user's
+//! "a refusal is worse than a timeout", 2026-12-17). A model regresses when its outcome is later in
 //! that order than its baseline's; a refusal of another kind is the same place, so it is reported (in its entry's
 //! `detail`) and never fails the check.
 
@@ -127,10 +128,10 @@ pub enum Outcome {
     UnderBar,
     /// Meshed, and these checks failed (their display names, sorted).
     Checks(Vec<String>),
+    /// The process ran out of its CPU budget or its wall cap (above a refusal, ADR-0084).
+    OverBudget,
     /// The mesher (or the reader) returned an error of this kind ([`kind_of`]).
     Refused(String),
-    /// The process ran out of its CPU budget or its wall cap.
-    OverBudget,
     /// The process ended without a result: `exit <n>` (a panic is `exit 101`) or `signal <n>`.
     Crashed(String),
 }
@@ -142,8 +143,8 @@ impl Outcome {
             Outcome::Pass => 0,
             Outcome::UnderBar => 1,
             Outcome::Checks(_) => 2,
-            Outcome::Refused(_) => 3,
-            Outcome::OverBudget => 4,
+            Outcome::OverBudget => 3,
+            Outcome::Refused(_) => 4,
             Outcome::Crashed(_) => 5,
         }
     }
