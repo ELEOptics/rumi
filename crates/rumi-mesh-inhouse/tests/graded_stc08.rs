@@ -55,9 +55,9 @@ fn fraction_under(m: &VolumeMesh, below: f64) -> f64 {
 /// Given nist stc_08 ap242-e3 at the fetched tier's size; when its surface is recovered with the split rounds and
 /// refined frozen, graded, as the in-house mesher does (`volume_of`: sqrt(2) h, 100 nodes per surface node); then
 /// under 15% of the refined tets have a dihedral under 25 degrees. Measured: 14.71% at 875,296 nodes (36.67% ungraded,
-/// 15.58% at a slope of 0.5; ADR-0083's ladder).
+/// 15.58% at a slope of 0.5; ADR-0083's ladder, on 4b20f5f2, before B1's chord).
 #[test]
-#[ignore = "#3370: fetched tier, run by hand (ADR-0034): from the repo root, RUMI_CORPUS=$PWD/fixtures/fetched/nist cargo test --release -p rumi-mesh-inhouse --test graded_stc08 -- --ignored --nocapture, about 8 CPU min"]
+#[ignore = "#3343: under B1's chord (#3325) stc_08 is refused in recover_split before the frozen driver, so the bar cannot be read on this stack; and #3370: fetched tier, run by hand (ADR-0034): from the repo root, RUMI_CORPUS=$PWD/fixtures/fetched/nist cargo test --release -p rumi-mesh-inhouse --test graded_stc08 -- --ignored --nocapture, about 8 CPU min"]
 fn stc_08_refined_mesh_has_under_15_percent_of_tets_under_25_degrees() {
     let dir = PathBuf::from(
         std::env::var("RUMI_CORPUS").expect("RUMI_CORPUS: the fetched nist directory"),
