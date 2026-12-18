@@ -1,10 +1,14 @@
 #!/bin/sh
 # SCRATCH (#3332, never pushed): the angle loop's P and R against main's behaviour: the workspace under P, then the
 # committed tier (90 s) and the 33 fetched parts (120 s), base against each.
+# Every `cargo test` runs under `rec`, which records a nonzero exit; `rc_exit` ends the script with the tests' status.
+RCF=$(mktemp)
+rec() { "$@"; r=$?; [ $r -eq 0 ] || echo "$r" >> "$RCF"; return $r; }
+rc_exit() { if [ -s "$RCF" ]; then echo "a cargo test command failed (exit codes: $(tr '\n' ' ' < "$RCF"))"; exit 1; fi; exit 0; }
 set -u
 export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"
 echo "== workspace, RUMI_ANGLE_PATIENCE=1"
-RUMI_ANGLE_PATIENCE=1 cargo test --workspace --no-fail-fast > /tmp/ang-tests.$$ 2>&1
+rec env RUMI_ANGLE_PATIENCE=1 cargo test --workspace --no-fail-fast > /tmp/ang-tests.$$ 2>&1
 echo "exit $?"
 grep -E "^test .* FAILED|panicked at|regressions" -A3 /tmp/ang-tests.$$ | head -40 || true
 grep -E "^test result" /tmp/ang-tests.$$ | awk '{p+=$4; f+=$6} END {print p" passed, "f" failed"}' || true
@@ -24,4 +28,4 @@ for m in "RUMI_ANGLE_REQUEUE=1" "RUMI_ANGLE_PATIENCE=1"; do
   echo "== committed tier, base vs $m"; diff "$R/t-RUMI_X=1.txt" "$R/t-$m.txt" || true
   echo "== fetched, base vs $m"; diff "$R/f-RUMI_X=1.txt" "$R/f-$m.txt" || true
 done
-exit 0
+rc_exit
