@@ -646,7 +646,22 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             let chord_or_normal = match verdict.get(t) {
                 Some(&v) => v,
                 None => {
-                    let miss = plane.miss(brep, face, &uv, g)?;
+                    let mut miss = plane.miss(brep, face, &uv, g)?;
+                    // A uv read over the chord is confirmed by the chord test, `closest_point` from `g` (#3294): near a
+                    // pole the uv centroid lifts far from `g` along the surface, and a fan of small triangles reads over
+                    // the chord without end. A chart face's read is that already.
+                    if miss > chord {
+                        let at = Point3 {
+                            x: rumi_core::units::Length::new(g[0]),
+                            y: rumi_core::units::Length::new(g[1]),
+                            z: rumi_core::units::Length::new(g[2]),
+                        };
+                        miss = miss.min(
+                            rumi_brep::query::closest_point(brep, face, at)?
+                                .distance
+                                .value(),
+                        );
+                    }
                     // A triangle whose longest 3D edge is under `MESH_MIN_PIECE` sags under the chord anyway; its
                     // normal test is skipped, as a cone's normal depends on u only and the apex fan would be bad at any
                     // size (#2776).
@@ -3976,5 +3991,75 @@ mod tests {
         assert_eq!(full.len(), keys.len());
         let low: HashSet<u64> = keys.iter().map(|k| hash(k) & 0xffff).collect();
         assert!(low.len() > 16_000, "{} of 65,536 buckets", low.len());
+    }
+
+    // oracle: closed-form face 181 of nist ftc_10 rb is a sphere of radius 1 mm (its corner blend, area 1.318 mm^2) whose
+    // corner node sits at latitude 1.427 rad, 8.2 degrees from the pole, so a triangle there spans up to a radian of
+    // longitude in under 0.3 mm: its uv-centroid read |S(c) - G| exceeds its sag |r - |G - o||, the chord test's distance
+    // (#3294: a fan of such triangles at that corner read 0.033 mm over a sag of 0.006 mm, against the chord of 0.01 mm,
+    // and refined until the face's insertion budget of 100,000 ran out). Meshed alone as the in-house mesher sizes it
+    // (0.05 of the part's diagonal, 8.881 mm; the chord MESH_CHORD; the 20 degree floor), it meshes, every triangle within
+    // the chord by `closest_point`.
+    #[test]
+    fn a_sphere_corner_near_its_pole_meshes_within_its_budget() {
+        use crate::Sizing;
+        use rumi_core::tolerance::{IMPORT_BOOLEAN, MESH_CHORD};
+        use rumi_core::units::Angle;
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/step/nist/nist_ftc_10_asme1_rb.stp"
+        );
+        let model =
+            rumi_step::read(&std::fs::read(path).unwrap(), IMPORT_BOOLEAN, NoChecker).unwrap();
+        let brep = &model.solids[0].brep;
+        let face = brep.loop_(brep.faces()[181].loops[0]).face;
+        let p = Params {
+            chord: MESH_CHORD,
+            sizing: Some(Sizing {
+                max_edge: Length::new(8.881159834165809),
+                min_angle: Angle::new(20f64.to_radians()),
+            }),
+            ..Params::default()
+        };
+        let vs: Vec<_> = brep.edges().iter().flat_map(|e| e.vertices).collect();
+        let mut cache = EdgeCache::new(brep, vs, &p);
+        // The face's split rounds, as `mesh` runs them for one face: its asked pieces split, then the face again.
+        let mut rounds = 0;
+        let tris = loop {
+            rounds += 1;
+            let tris = crate::face::triangulate(brep, face, &mut cache, &p)
+                .unwrap_or_else(|e| panic!("{e}"));
+            let asks = cache.take_asks();
+            if asks.is_empty() {
+                break tris;
+            }
+            assert!(
+                rounds < crate::SPLIT_ROUND_CAP,
+                "still asking after {rounds} rounds"
+            );
+            for piece in asks {
+                cache.split_piece(piece).unwrap();
+            }
+        };
+        let pos = cache.positions();
+        assert!(!tris.is_empty());
+        for t in &tris {
+            let g = [0, 1, 2].map(|k| {
+                t.iter()
+                    .map(|&i| [pos[i].x, pos[i].y, pos[i].z][k].value())
+                    .sum::<f64>()
+                    / 3.0
+            });
+            let at = Point3 {
+                x: Length::new(g[0]),
+                y: Length::new(g[1]),
+                z: Length::new(g[2]),
+            };
+            let sag = rumi_brep::query::closest_point(brep, face, at)
+                .unwrap()
+                .distance
+                .value();
+            assert!(sag <= MESH_CHORD.length().value(), "sag {sag} at {g:?}");
+        }
     }
 }
