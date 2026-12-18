@@ -8,9 +8,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rumi_mesh::SurfaceMesh;
 
+use crate::patch::Patches;
+use crate::recover::recover_carried;
 use crate::recover::{edge_tags, split_triangle};
 use crate::segment::split_point;
-use crate::{Recovered, Steiner, TetError, recover, restore};
+use crate::{Recovered, Steiner, TetError, restore};
 
 /// `recover`, then, while the restoring step (spec E4-08 step 1) would leave interior faces that are not locally
 /// Delaunay, a split round: each subsegment at a node of such a face pair that a vertex of the tets around either of its
@@ -35,8 +37,10 @@ pub fn recover_split(
     // The points of `work` past the input's nodes, in node order.
     let mut added: Vec<Steiner> = Vec::new();
     let mut round = 0;
+    // Step 6.0's patches, carried from round to round as within one (ADR-0056).
+    let mut carried: Option<Patches> = None;
     loop {
-        let mut r = recover(&work, protected)?;
+        let mut r = recover_carried(&work, protected, carried.take())?;
         added.extend(r.steiner.iter().cloned());
         let (faces, segs) = stuck(&r);
         let next = if faces == 0 || round == max_rounds {
@@ -45,8 +49,9 @@ pub fn recover_split(
             split(&r, surface, &segs, &mut added)
         };
         match next {
-            Some(w) => {
+            Some((w, p)) => {
                 work = w;
+                carried = Some(p);
                 round += 1;
             }
             None if faces > 0 && round > 0 => {
@@ -129,13 +134,15 @@ fn stuck(r: &Recovered) -> (usize, BTreeSet<[u32; 2]>) {
 }
 
 /// The surface of `r` (its nodes, its patches per tag, `input`'s shells and genus) with each of `segs` split at E4-07
-/// step 6.1's point, the points appended to `added`; `None` when no subsegment can be split (no point off its ends).
+/// step 6.1's point, the points appended to `added`, and `r`'s carried patches split the same way (ADR-0056); `None`
+/// when no subsegment can be split (no point off its ends).
 fn split(
     r: &Recovered,
     input: &SurfaceMesh,
     segs: &BTreeSet<[u32; 2]>,
     added: &mut Vec<Steiner>,
-) -> Option<SurfaceMesh> {
+) -> Option<(SurfaceMesh, Patches)> {
+    let mut carried = r.carried.clone();
     let mut boundary: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
     for p in &r.patches {
         boundary
@@ -167,8 +174,77 @@ fn split(
                 .flat_map(|&t| split_triangle(t, a as usize, b as usize, m))
                 .collect();
         }
+        carried.split(a as usize, b as usize, m);
         added.push(Steiner { at, tag });
         any = true;
     }
-    any.then_some(next)
+    any.then_some((next, carried))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rumi_core::{Length, Point3};
+
+    fn p(x: f64, y: f64, z: f64) -> Point3 {
+        Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        }
+    }
+
+    /// Given a tetrahedron's surface, each face its own tag and so its own patch; when a split round splits its edge
+    /// 0-1; then the patches carried to the next round are the four faces, the two that held 0-1 each in two halves, and
+    /// the segments are the six edges with 0-1 replaced by its halves: the edge from the point to the far vertex of each
+    /// split face is inside that face's patch, not a segment.
+    /// oracle: closed-form ADR-0056, decision 1: each half of a split triangle joins its parent's patch, whose outline is
+    /// updated in place
+    #[test]
+    fn a_split_round_carries_each_half_in_its_parents_patch() {
+        let surface = SurfaceMesh {
+            nodes: vec![
+                p(0.0, 0.0, 0.0),
+                p(1.0, 0.0, 0.0),
+                p(0.0, 1.0, 0.0),
+                p(0.0, 0.0, 1.0),
+            ],
+            boundary: [
+                ("a", [0, 2, 1]),
+                ("b", [0, 1, 3]),
+                ("c", [0, 3, 2]),
+                ("d", [1, 2, 3]),
+            ]
+            .into_iter()
+            .map(|(t, f)| (t.to_string(), vec![f]))
+            .collect(),
+            shells: vec![["a", "b", "c", "d"].map(String::from).to_vec()],
+            genus: vec![0],
+        };
+        let r = crate::recover(&surface, &[]).expect("a tetrahedron recovers");
+        assert_eq!(r.mesh.nodes.len(), 4, "no recovery point");
+        let segs: BTreeSet<[u32; 2]> = [[0, 1]].into_iter().collect();
+        let (next, carried) =
+            split(&r, &surface, &segs, &mut Vec::new()).expect("0-1 is split at its midpoint");
+        assert_eq!(next.nodes.len(), 5);
+        assert_eq!(carried.patches.len(), 4, "one patch per face");
+        for patch in &carried.patches {
+            assert_eq!(
+                patch.triangles, next.boundary[&patch.tag],
+                "patch {}: its triangles are the face's",
+                patch.tag
+            );
+        }
+        let halves: Vec<usize> = carried
+            .patches
+            .iter()
+            .map(|patch| patch.triangles.len())
+            .collect();
+        assert_eq!(halves, [2, 2, 1, 1], "faces a and b in halves");
+        assert_eq!(
+            carried.segments,
+            [[0, 2], [0, 3], [0, 4], [1, 2], [1, 3], [1, 4], [2, 3]],
+            "segments"
+        );
+    }
 }
