@@ -1418,6 +1418,7 @@ dependencies = [
  "rumi-core",
  "rumi-mesh",
  "rumi-nurbs",
+ "rumi-parts",
  "rumi-predicates",
  "rumi-step",
  "rumi-validate",
