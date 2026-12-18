@@ -1,0 +1,417 @@
+diff --git a/crates/rumi-mesh-surf/examples/scratch_corners.rs b/crates/rumi-mesh-surf/examples/scratch_corners.rs
+new file mode 100644
+index 00000000..eab16f51
+--- /dev/null
++++ b/crates/rumi-mesh-surf/examples/scratch_corners.rs
+@@ -0,0 +1,23 @@
++// SCRATCH (corner-fan CR, never committed): list each STEP file's sub-floor corners at 20 degrees.
++fn main() {
++    for path in std::env::args().skip(1) {
++        let name = std::path::Path::new(&path).file_stem().unwrap().to_string_lossy().to_string();
++        let model = match rumi_step::read(&std::fs::read(&path).unwrap(), rumi_core::tolerance::IMPORT_BOOLEAN, rumi_validate::BrepChecks) {
++            Ok(m) => m,
++            Err(e) => { println!("{name} read failed: {e}"); continue; }
++        };
++        let mut n = 0;
++        for s in &model.solids {
++            for sid in s.brep.solid_ids() {
++                match rumi_mesh_surf::scratch_sub_floor_corners(&s.brep, sid, 20f64.to_radians()) {
++                    Ok(cs) => for (fi, p, a) in cs {
++                        n += 1;
++                        println!("{name} face {fi} ({:.4}, {:.4}, {:.4}) {:.3} deg", p[0], p[1], p[2], a.to_degrees());
++                    },
++                    Err(e) => println!("{name} scan failed: {e}"),
++                }
++            }
++        }
++        println!("{name} TOTAL {n}");
++    }
++}
+diff --git a/crates/rumi-mesh-surf/examples/scratch_surf_corners.rs b/crates/rumi-mesh-surf/examples/scratch_surf_corners.rs
+new file mode 100644
+index 00000000..18f69206
+--- /dev/null
++++ b/crates/rumi-mesh-surf/examples/scratch_surf_corners.rs
+@@ -0,0 +1,44 @@
++// SCRATCH (corner-fan CR, never committed): the sized surface (as rumi-mesh-inhouse meshes it) of a STEP file's first
++// solid at `size`, and its surface nodes within 0.01 mm of each sub-floor corner. Args: <size mm> <file>.
++use rumi_core::units::{Angle, Length};
++fn main() {
++    let a: Vec<String> = std::env::args().collect();
++    let size: f64 = a[1].parse().unwrap();
++    let path = &a[2];
++    let model = rumi_step::read(&std::fs::read(path).unwrap(), rumi_core::tolerance::IMPORT_BOOLEAN, rumi_validate::BrepChecks).unwrap();
++    let b = &model.solids[0].brep;
++    let sid = b.solid_ids().next().unwrap();
++    let corners = rumi_mesh_surf::scratch_sub_floor_corners(b, sid, 20f64.to_radians()).unwrap();
++    let per = rumi_core::tolerance::MESH_CHORD_PER_SIZE.value() * size;
++    let chord = rumi_core::tolerance::DistTol::new(Length::new(rumi_core::tolerance::MESH_CHORD.length().value().max(per)));
++    let params = rumi_mesh_surf::Params {
++        chord,
++        sizing: Some(rumi_mesh_surf::Sizing { max_edge: Length::new(size), min_angle: Angle::new(20f64.to_radians()) }),
++        ..rumi_mesh_surf::Params::default()
++    };
++    let t = std::time::Instant::now();
++    match rumi_mesh_surf::mesh_with_chords(b, sid, &params, &Default::default()) {
++        Ok((m, _)) => {
++            println!("SURF ok nodes {} tris {} in {:.1} s", m.nodes.len(), m.boundary.values().map(|v| v.len()).sum::<usize>(), t.elapsed().as_secs_f64());
++            for (fi, p, ang) in corners {
++                let near: Vec<usize> = (0..m.nodes.len()).filter(|&i| {
++                    let q = &m.nodes[i];
++                    ((q.x.value() - p[0]).powi(2) + (q.y.value() - p[1]).powi(2) + (q.z.value() - p[2]).powi(2)).sqrt() <= 0.01
++                }).collect();
++                // the shortest triangle edge touching a node within 0.01 mm
++                let set: std::collections::HashSet<usize> = near.iter().copied().collect();
++                let mut short = f64::INFINITY;
++                for v in m.boundary.values().flatten() {
++                    if !v.iter().any(|i| set.contains(i)) { continue; }
++                    for k in 0..3 {
++                        let (x, y) = (&m.nodes[v[k]], &m.nodes[v[(k + 1) % 3]]);
++                        let d = ((x.x.value() - y.x.value()).powi(2) + (x.y.value() - y.y.value()).powi(2) + (x.z.value() - y.z.value()).powi(2)).sqrt();
++                        short = short.min(d);
++                    }
++                }
++                println!("CORNER face {fi} ({:.4}, {:.4}, {:.4}) {:.3} deg surface nodes {} shortest edge there {:.3e}", p[0], p[1], p[2], ang.to_degrees(), near.len(), short);
++            }
++        }
++        Err(e) => println!("SURF refused {e} in {:.1} s", t.elapsed().as_secs_f64()),
++    }
++}
+diff --git a/crates/rumi-mesh-surf/examples/scratch_surf_corners2.rs b/crates/rumi-mesh-surf/examples/scratch_surf_corners2.rs
+new file mode 100644
+index 00000000..d7fbc468
+--- /dev/null
++++ b/crates/rumi-mesh-surf/examples/scratch_surf_corners2.rs
+@@ -0,0 +1,45 @@
++// SCRATCH (corner-fan CR, never committed): the sized surface (as rumi-mesh-inhouse meshes it) of a STEP file's first
++// solid at `size`, and its surface nodes within 0.01 mm of each sub-floor corner. Args: <size mm> <file>.
++use rumi_core::units::{Angle, Length};
++fn main() {
++    let a: Vec<String> = std::env::args().collect();
++    let size: f64 = a[1].parse().unwrap();
++    let path = &a[2];
++    let model = rumi_step::read(&std::fs::read(path).unwrap(), rumi_core::tolerance::IMPORT_BOOLEAN, rumi_validate::BrepChecks).unwrap();
++    let b = &model.solids[0].brep;
++    let sid = b.solid_ids().next().unwrap();
++    let corners = rumi_mesh_surf::scratch_sub_floor_corners(b, sid, 20f64.to_radians()).unwrap();
++    let per = rumi_core::tolerance::MESH_CHORD_PER_SIZE.value() * size;
++    let chord = rumi_core::tolerance::DistTol::new(Length::new(rumi_core::tolerance::MESH_CHORD.length().value().max(per)));
++    let params = rumi_mesh_surf::Params {
++        chord,
++        sizing: Some(rumi_mesh_surf::Sizing { max_edge: Length::new(size), min_angle: Angle::new(20f64.to_radians()) }),
++        ..rumi_mesh_surf::Params::default()
++    };
++    let t = std::time::Instant::now();
++    match rumi_mesh_surf::mesh_with_chords(b, sid, &params, &Default::default()) {
++        Ok((m, _)) => {
++            println!("SURF ok nodes {} tris {} in {:.1} s", m.nodes.len(), m.boundary.values().map(|v| v.len()).sum::<usize>(), t.elapsed().as_secs_f64());
++            for rad in [0.01f64, 0.1, 1.0] { for (fi, p, ang) in corners.iter().copied() {
++                let near: Vec<usize> = (0..m.nodes.len()).filter(|&i| {
++                    let q = &m.nodes[i];
++                    ((q.x.value() - p[0]).powi(2) + (q.y.value() - p[1]).powi(2) + (q.z.value() - p[2]).powi(2)).sqrt() <= rad
++                }).collect();
++                // the shortest triangle edge touching a node within 0.01 mm
++                let set: std::collections::HashSet<usize> = near.iter().copied().collect();
++                let mut short = f64::INFINITY;
++                for v in m.boundary.values().flatten() {
++                    if !v.iter().any(|i| set.contains(i)) { continue; }
++                    for k in 0..3 {
++                        let (x, y) = (&m.nodes[v[k]], &m.nodes[v[(k + 1) % 3]]);
++                        let d = ((x.x.value() - y.x.value()).powi(2) + (x.y.value() - y.y.value()).powi(2) + (x.z.value() - y.z.value()).powi(2)).sqrt();
++                        short = short.min(d);
++                    }
++                }
++                println!("CORNER face {fi} ({:.4}, {:.4}, {:.4}) {:.3} deg r {rad} surface nodes {} shortest edge there {:.3e}", p[0], p[1], p[2], ang.to_degrees(), near.len(), short);
++            }
++ }
++        }
++        Err(e) => println!("SURF refused {e} in {:.1} s", t.elapsed().as_secs_f64()),
++    }
++}
+diff --git a/crates/rumi-mesh-surf/examples/scratch_surf_nodes.rs b/crates/rumi-mesh-surf/examples/scratch_surf_nodes.rs
+new file mode 100644
+index 00000000..39cc4e55
+--- /dev/null
++++ b/crates/rumi-mesh-surf/examples/scratch_surf_nodes.rs
+@@ -0,0 +1,30 @@
++// SCRATCH (corner-fan CR, never committed): print chosen nodes of the sized surface of a STEP file's first solid,
++// with each one's nearest neighbours and the tags of the triangles using it. Args: <size mm> <file> <node>...
++use rumi_core::units::{Angle, Length};
++fn main() {
++    let a: Vec<String> = std::env::args().collect();
++    let size: f64 = a[1].parse().unwrap();
++    let model = rumi_step::read(&std::fs::read(&a[2]).unwrap(), rumi_core::tolerance::IMPORT_BOOLEAN, rumi_validate::BrepChecks).unwrap();
++    let b = &model.solids[0].brep;
++    let sid = b.solid_ids().next().unwrap();
++    let per = rumi_core::tolerance::MESH_CHORD_PER_SIZE.value() * size;
++    let chord = rumi_core::tolerance::DistTol::new(Length::new(rumi_core::tolerance::MESH_CHORD.length().value().max(per)));
++    let params = rumi_mesh_surf::Params {
++        chord,
++        sizing: Some(rumi_mesh_surf::Sizing { max_edge: Length::new(size), min_angle: Angle::new(20f64.to_radians()) }),
++        ..rumi_mesh_surf::Params::default()
++    };
++    let (m, _) = rumi_mesh_surf::mesh_with_chords(b, sid, &params, &Default::default()).unwrap();
++    println!("nodes {}", m.nodes.len());
++    let p = |i: usize| [m.nodes[i].x.value(), m.nodes[i].y.value(), m.nodes[i].z.value()];
++    for s in &a[3..] {
++        let i: usize = s.parse().unwrap();
++        if i >= m.nodes.len() { println!("node {i} past the surface"); continue; }
++        let q = p(i);
++        let tags: std::collections::BTreeSet<&String> = m.boundary.iter().filter(|(_, v)| v.iter().any(|t| t.contains(&i))).map(|(k, _)| k).collect();
++        println!("node {i} ({:.6}, {:.6}, {:.6}) tags {:?}", q[0], q[1], q[2], tags);
++        let mut d: Vec<(f64, usize)> = (0..m.nodes.len()).filter(|&j| j != i).map(|j| { let r = p(j); (((r[0]-q[0]).powi(2)+(r[1]-q[1]).powi(2)+(r[2]-q[2]).powi(2)).sqrt(), j) }).collect();
++        d.sort_by(|x, y| x.0.total_cmp(&y.0));
++        for (dist, j) in d.iter().take(4) { let r = p(*j); println!("   near {j} at {dist:.3e} ({:.6}, {:.6}, {:.6})", r[0], r[1], r[2]); }
++    }
++}
+diff --git a/crates/rumi-mesh-surf/examples/scratch_surf_ring.rs b/crates/rumi-mesh-surf/examples/scratch_surf_ring.rs
+new file mode 100644
+index 00000000..5be1487a
+--- /dev/null
++++ b/crates/rumi-mesh-surf/examples/scratch_surf_ring.rs
+@@ -0,0 +1,33 @@
++// SCRATCH (corner-fan CR, never committed): per tag, the triangles within 1 mm of a point with an edge under 1e-3 mm,
++// their least 3D angle, and the distance band they lie in. Args: <size mm> <file> <x> <y> <z>.
++use rumi_core::units::{Angle, Length};
++fn main() {
++    let a: Vec<String> = std::env::args().collect();
++    let size: f64 = a[1].parse().unwrap();
++    let c: [f64; 3] = [a[3].parse().unwrap(), a[4].parse().unwrap(), a[5].parse().unwrap()];
++    let model = rumi_step::read(&std::fs::read(&a[2]).unwrap(), rumi_core::tolerance::IMPORT_BOOLEAN, rumi_validate::BrepChecks).unwrap();
++    let b = &model.solids[0].brep;
++    let sid = b.solid_ids().next().unwrap();
++    let per = rumi_core::tolerance::MESH_CHORD_PER_SIZE.value() * size;
++    let chord = rumi_core::tolerance::DistTol::new(Length::new(rumi_core::tolerance::MESH_CHORD.length().value().max(per)));
++    let params = rumi_mesh_surf::Params { chord, sizing: Some(rumi_mesh_surf::Sizing { max_edge: Length::new(size), min_angle: Angle::new(20f64.to_radians()) }), ..rumi_mesh_surf::Params::default() };
++    let (m, _) = rumi_mesh_surf::mesh_with_chords(b, sid, &params, &Default::default()).unwrap();
++    let p = |i: usize| [m.nodes[i].x.value(), m.nodes[i].y.value(), m.nodes[i].z.value()];
++    let d = |x: [f64; 3], y: [f64; 3]| ((x[0]-y[0]).powi(2)+(x[1]-y[1]).powi(2)+(x[2]-y[2]).powi(2)).sqrt();
++    for (tag, tris) in &m.boundary {
++        let (mut n, mut least, mut rmin, mut rmax, mut emin) = (0, 180f64, f64::INFINITY, 0f64, f64::INFINITY);
++        for t in tris {
++            let q = [p(t[0]), p(t[1]), p(t[2])];
++            let r = q.iter().map(|x| d(*x, c)).fold(f64::INFINITY, f64::min);
++            if r > 1.0 { continue; }
++            let e = [d(q[0], q[1]), d(q[1], q[2]), d(q[2], q[0])];
++            let short = e.iter().copied().fold(f64::INFINITY, f64::min);
++            if short >= 1e-3 { continue; }
++            // least angle by the law of cosines
++            let ang = |a: f64, b: f64, o: f64| (((a*a + b*b - o*o) / (2.0*a*b)).clamp(-1.0, 1.0)).acos().to_degrees();
++            let l = ang(e[0], e[2], e[1]).min(ang(e[0], e[1], e[2])).min(ang(e[1], e[2], e[0]));
++            n += 1; least = least.min(l); rmin = rmin.min(r); rmax = rmax.max(r); emin = emin.min(short);
++        }
++        if n > 0 { println!("{tag}: {n} triangles with an edge under 1e-3 mm, at {rmin:.3}..{rmax:.3} mm, least angle {least:.2} deg, shortest edge {emin:.2e}"); }
++    }
++}
+diff --git a/crates/rumi-mesh-surf/src/edges.rs b/crates/rumi-mesh-surf/src/edges.rs
+index c948de8d..dc34e97d 100644
+--- a/crates/rumi-mesh-surf/src/edges.rs
++++ b/crates/rumi-mesh-surf/src/edges.rs
+@@ -78,6 +78,9 @@ pub struct EdgeCache<'a> {
+     /// the sampling and the splits, so [`Self::split_piece`] reads a piece's lists without scanning all of them (row
+     /// uv-step6-speed).
+     holders: BTreeMap<[usize; 2], BTreeMap<Split, usize>>,
++    /// SCRATCH (concentric shells, never for review): each sub-floor corner's apex node, its point and its two edges.
++    /// A piece of one of those edges with the apex at one end splits at a power-of-two distance from it (Shewchuk 2002).
++    apexes: Vec<(usize, [f64; 3], [EdgeId; 2])>,
+ }
+ 
+ /// The chords of the polyline a piece's arc-length midpoint is read off (spec E4-05, step 6, "Boundary-piece split").
+@@ -117,9 +120,28 @@ pub fn new(
+             asks: BTreeSet::new(),
+             refused: BTreeSet::new(),
+             holders: BTreeMap::new(),
++            apexes: Vec::new(),
+         }
+     }
+ 
++    /// SCRATCH (concentric shells): registers a sub-floor corner's apex (the node of the vertex at `p`) and its edges.
++    pub(crate) fn add_apex(&mut self, node: usize, p: [f64; 3], edges: [EdgeId; 2]) {
++        if !self.apexes.iter().any(|a| a.0 == node && a.2 == edges) {
++            self.apexes.push((node, p, edges));
++        }
++    }
++
++    /// SCRATCH (concentric shells): the vertex node of `edge` at the point `p`, if any.
++    pub(crate) fn edge_vertex_node_at(&self, edge: EdgeId, p: [f64; 3]) -> Option<usize> {
++        let e = self.brep.edge(edge);
++        e.vertices.iter().find_map(|&v| {
++            let q = self.brep.vertex(v).point;
++            (q.x.value() == p[0] && q.y.value() == p[1] && q.z.value() == p[2])
++                .then(|| self.vertex_nodes.get(&v).copied())
++                .flatten()
++        })
++    }
++
+     /// Sets the chord of each face in `faces` and of each edge in `edges` (B2 of #3325), before anything is sampled.
+     pub(crate) fn set_chords(
+         &mut self,
+@@ -287,7 +309,23 @@ pub fn refused(&self) -> usize {
+     fn split_at(&mut self, edge: EdgeId, i: usize) -> Result<usize, Error> {
+         let path = edge_path(self.brep, edge, self.edge_chord(edge));
+         let s = &self.samples[&edge];
+-        let (t, p) = midpoint(&path, s.params[i].value(), s.params[i + 1].value())?;
++        let (ta, tb) = (s.params[i].value(), s.params[i + 1].value());
++        // SCRATCH (concentric shells): a piece of a sub-floor corner's edge with the apex at one end.
++        let apex = self.apexes.iter().find_map(|(n, c, es)| {
++            if !es.contains(&edge) {
++                None
++            } else if s.nodes[i] == *n {
++                Some((true, *c))
++            } else if s.nodes[i + 1] == *n {
++                Some((false, *c))
++            } else {
++                None
++            }
++        });
++        let (t, p) = match apex {
++            Some((at_a, c)) => shell_point(&path, ta, tb, at_a, c)?,
++            None => midpoint(&path, ta, tb)?,
++        };
+         let node = self.add_node(p);
+         let s = self.samples.get_mut(&edge).expect("the edge was sampled");
+         let [a, b] = [s.nodes[i], s.nodes[i + 1]];
+@@ -675,6 +713,35 @@ fn midpoint(path: &Path, ta: f64, tb: f64) -> Result<(f64, Point3), Error> {
+     Ok((t, p))
+ }
+ 
++/// SCRATCH (concentric shells, Shewchuk 2002): the point of `path` between `ta` and `tb` whose 3D distance from the
++/// apex `c` (at `ta` when `at_a`, else at `tb`) is the power of two (in mm) nearest, in ratio, half the far end's
++/// distance; found by bisection on the parameter (the distance grows away from the apex on a corner's edge).
++fn shell_point(path: &Path, ta: f64, tb: f64, at_a: bool, c: [f64; 3]) -> Result<(f64, Point3), Error> {
++    let eval = |t: f64| (path.eval)(Param::new(t));
++    let dist = |q: [f64; 3]| (0..3).map(|k| (q[k] - c[k]).powi(2)).sum::<f64>().sqrt();
++    let (near, far) = if at_a { (ta, tb) } else { (tb, ta) };
++    let l = dist(eval(far)?);
++    let r = 2f64.powf((l / 2.0).log2().round());
++    if !(r > 0.0 && r < l) {
++        return midpoint(path, ta, tb);
++    }
++    let (mut lo, mut hi) = (near, far);
++    for _ in 0..80 {
++        let mid = 0.5 * (lo + hi);
++        if dist(eval(mid)?) < r {
++            lo = mid;
++        } else {
++            hi = mid;
++        }
++    }
++    let t = 0.5 * (lo + hi);
++    if !(t.is_finite() && t > ta.min(tb) && t < ta.max(tb)) {
++        return midpoint(path, ta, tb);
++    }
++    let [x, y, z] = eval(t)?;
++    Ok((t, Point3 { x: Length::new(x), y: Length::new(y), z: Length::new(z) }))
++}
++
+ /// Puts the sample `(t, p, node)` after sample `i`.
+ fn insert_sample(s: &mut EdgeSamples, i: usize, t: f64, p: Point3, node: usize) {
+     s.params.insert(i + 1, Param::new(t));
+diff --git a/crates/rumi-mesh-surf/src/lib.rs b/crates/rumi-mesh-surf/src/lib.rs
+index 59ab8843..a75bbe00 100644
+--- a/crates/rumi-mesh-surf/src/lib.rs
++++ b/crates/rumi-mesh-surf/src/lib.rs
+@@ -283,6 +283,20 @@ fn mesh_chords_capped(
+             .collect();
+         cache.set_chords(face_chords, edge_chords);
+     }
++    // SCRATCH (concentric shells, never for review): RUMI_SHELLS registers every sub-floor corner's apex before any face
++    // is meshed, so each piece at it splits on a shell from the first split on.
++    if let Some(s) = params.sizing
++        && std::env::var_os("RUMI_SHELLS").is_some()
++    {
++        for &f in &faces {
++            let periods = refine::periods_of(brep, f)?;
++            for (p, _, es) in refine::sub_floor_corners(brep, f, periods, s.min_angle.value())? {
++                if let Some(n) = cache.edge_vertex_node_at(es[0], p) {
++                    cache.add_apex(n, p, es);
++                }
++            }
++        }
++    }
+     let tag_of = |f: FaceId| {
+         brep.face(f)
+             .tag
+diff --git a/crates/rumi-mesh-surf/src/refine.rs b/crates/rumi-mesh-surf/src/refine.rs
+index 38bfe205..c0a7fcc2 100644
+--- a/crates/rumi-mesh-surf/src/refine.rs
++++ b/crates/rumi-mesh-surf/src/refine.rs
+@@ -77,6 +77,11 @@ fn finish(&self) -> u64 {
+ }
+ 
+ /// The periods of `face`'s surface (`surface_periods`), counted in tests: a read is 20 surface evaluations.
++/// SCRATCH (concentric shells): the face's periods, for `mesh`'s apex registry (not counted by the test's read count).
++pub(crate) fn periods_of(brep: &Brep, face: FaceId) -> Result<[Option<Param>; 2], Error> {
++    surface_periods(brep, brep.face(face), "mesh-surf face")
++}
++
+ fn face_periods(brep: &Brep, face: FaceId) -> Result<[Option<Param>; 2], Error> {
+     #[cfg(test)]
+     PERIODS_READS.with(|n| n.set(n.get() + 1));
+@@ -585,6 +590,31 @@ pub(crate) fn sub_floor_corners(
+             let c = cross3(a, b);
+             let sin = c.iter().map(|q| q * q).sum::<f64>().sqrt();
+             let theta = sin.atan2(a[0] * b[0] + a[1] * b[1] + a[2] * b[2]);
++            if std::env::var("RUMI_CORNER_SIGN").is_ok() && theta < floor {
++                // SCRATCH: the interior angle, CCW about the face's outward normal from a to b.
++                let tr = brep.trim(tout);
++                let d = brep.curve2d(tr.curve).derivatives(tr.domain.0, 0).map_err(|e| fail(format!("{e}")))?;
++                let w = wrap_period(periods, [Param::new(d[0].x.value()), Param::new(d[0].y.value())], [u0, v0]);
++                let p = surface.partials(w[0], w[1], 1).map_err(|e| fail(format!("{e}")))?;
++                let su = [p[1].x.value(), p[1].y.value(), p[1].z.value()];
++                let sv = [p[2].x.value(), p[2].y.value(), p[2].z.value()];
++                let mut n = cross3(su, sv);
++                if f.reversed {
++                    n = n.map(|x| -x);
++                }
++                let nl = n.iter().map(|x| x * x).sum::<f64>().sqrt();
++                let s = (c[0] * n[0] + c[1] * n[1] + c[2] * n[2]) / nl;
++                let mut interior = s.atan2(a[0] * b[0] + a[1] * b[1] + a[2] * b[2]);
++                if interior < 0.0 {
++                    interior += std::f64::consts::TAU;
++                }
++                let v = brep.vertex(brep.trim(tout).vertices[0]).point;
++                eprintln!(
++                    "CORNERSIGN face {} ({:.4}, {:.4}, {:.4}) unsigned {:.3} interior {:.3} deg outer-loop {}",
++                    face.index(), v.x.value(), v.y.value(), v.z.value(), theta.to_degrees(), interior.to_degrees(),
++                    l == f.loops[0]
++                );
++            }
+             if theta < floor
+                 && let (Some(ein), Some(eout)) = (brep.trim(tin).edge, brep.trim(tout).edge)
+             {
+@@ -708,6 +738,8 @@ pub(crate) fn refine<P: Plane + ?Sized>(
+     // Each with the nodes of its two edges: a triangle whose shortest edge joins them is not bad by angle (Shewchuk
+     // 2002's small input angles).
+     let mut sharp: Vec<([f64; 3], [HashSet<usize, Fast>; 2])> = Vec::new();
++    // SCRATCH (concentric shells): RUMI_SHELLS keeps only the seditious-edge rule (no fan, no strip).
++    let shells = std::env::var_os("RUMI_SHELLS").is_some();
+     // SCRATCH (corner-fan CR, never for review): RUMI_NO_CORNER_FAN runs the base rule in the same binary.
+     if let Some(fl) = floor
+         && std::env::var_os("RUMI_NO_CORNER_FAN").is_none()
+@@ -816,7 +848,7 @@ pub(crate) fn refine<P: Plane + ?Sized>(
+                 }
+             } else if let Some(floor) = floor
+                 && !sharp.iter().any(|(p, sets)| {
+-                    in_pole_fan(&corners, *p) || {
++                    (!shells && in_pole_fan(&corners, *p)) || {
+                         let len = |j: usize, k: usize| {
+                             (0..3)
+                                 .map(|d| (corners[j][d] - corners[k][d]).powi(2))
+@@ -829,6 +861,16 @@ pub(crate) fn refine<P: Plane + ?Sized>(
+                         let (a, b) = (node_of[t[j]], node_of[t[k]]);
+                         (sets[0].contains(&a) && sets[1].contains(&b))
+                             || (sets[1].contains(&a) && sets[0].contains(&b))
++                    } || {
++                        // SCRATCH (RUMI_STRIP): a strip triangle, every node on one of the corner's two edges and
++                        // at least one on each.
++                        static STRIP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++                        !shells && *STRIP.get_or_init(|| std::env::var("RUMI_STRIP").is_ok()) && {
++                            let ns = [node_of[t[0]], node_of[t[1]], node_of[t[2]]];
++                            ns.iter().all(|n| sets[0].contains(n) || sets[1].contains(n))
++                                && ns.iter().any(|n| sets[0].contains(n) && !sets[1].contains(n))
++                                && ns.iter().any(|n| sets[1].contains(n) && !sets[0].contains(n))
++                        }
+                     }
+                 })
+                 && let Some((smallest, centre)) = triangle_angle_and_circumcentre(corners)

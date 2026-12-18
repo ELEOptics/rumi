@@ -1,0 +1,53 @@
+diff --git a/crates/rumi-mesh-surf/src/refine.rs b/crates/rumi-mesh-surf/src/refine.rs
+index 38bfe205..e6ef72aa 100644
+--- a/crates/rumi-mesh-surf/src/refine.rs
++++ b/crates/rumi-mesh-surf/src/refine.rs
+@@ -585,6 +585,31 @@ pub(crate) fn sub_floor_corners(
+             let c = cross3(a, b);
+             let sin = c.iter().map(|q| q * q).sum::<f64>().sqrt();
+             let theta = sin.atan2(a[0] * b[0] + a[1] * b[1] + a[2] * b[2]);
++            if std::env::var("RUMI_CORNER_SIGN").is_ok() && theta < floor {
++                // SCRATCH: the interior angle, CCW about the face's outward normal from a to b.
++                let tr = brep.trim(tout);
++                let d = brep.curve2d(tr.curve).derivatives(tr.domain.0, 0).map_err(|e| fail(format!("{e}")))?;
++                let w = wrap_period(periods, [Param::new(d[0].x.value()), Param::new(d[0].y.value())], [u0, v0]);
++                let p = surface.partials(w[0], w[1], 1).map_err(|e| fail(format!("{e}")))?;
++                let su = [p[1].x.value(), p[1].y.value(), p[1].z.value()];
++                let sv = [p[2].x.value(), p[2].y.value(), p[2].z.value()];
++                let mut n = cross3(su, sv);
++                if f.reversed {
++                    n = n.map(|x| -x);
++                }
++                let nl = n.iter().map(|x| x * x).sum::<f64>().sqrt();
++                let s = (c[0] * n[0] + c[1] * n[1] + c[2] * n[2]) / nl;
++                let mut interior = s.atan2(a[0] * b[0] + a[1] * b[1] + a[2] * b[2]);
++                if interior < 0.0 {
++                    interior += std::f64::consts::TAU;
++                }
++                let v = brep.vertex(brep.trim(tout).vertices[0]).point;
++                eprintln!(
++                    "CORNERSIGN face {} ({:.4}, {:.4}, {:.4}) unsigned {:.3} interior {:.3} deg outer-loop {}",
++                    face.index(), v.x.value(), v.y.value(), v.z.value(), theta.to_degrees(), interior.to_degrees(),
++                    l == f.loops[0]
++                );
++            }
+             if theta < floor
+                 && let (Some(ein), Some(eout)) = (brep.trim(tin).edge, brep.trim(tout).edge)
+             {
+@@ -829,6 +854,16 @@ pub(crate) fn refine<P: Plane + ?Sized>(
+                         let (a, b) = (node_of[t[j]], node_of[t[k]]);
+                         (sets[0].contains(&a) && sets[1].contains(&b))
+                             || (sets[1].contains(&a) && sets[0].contains(&b))
++                    } || {
++                        // SCRATCH (RUMI_STRIP): a strip triangle, every node on one of the corner's two edges and
++                        // at least one on each.
++                        static STRIP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++                        *STRIP.get_or_init(|| std::env::var("RUMI_STRIP").is_ok()) && {
++                            let ns = [node_of[t[0]], node_of[t[1]], node_of[t[2]]];
++                            ns.iter().all(|n| sets[0].contains(n) || sets[1].contains(n))
++                                && ns.iter().any(|n| sets[0].contains(n) && !sets[1].contains(n))
++                                && ns.iter().any(|n| sets[1].contains(n) && !sets[0].contains(n))
++                        }
+                     }
+                 })
+                 && let Some((smallest, centre)) = triangle_angle_and_circumcentre(corners)
