@@ -2,6 +2,10 @@
 # SCRATCH (#3296): the seam-runaway prototypes against main's behaviour. Per variant (base; A wrap; B no cut asked off
 # the face; F a cut piece floored at the face's shortest other piece; C a boundary over the face budget refused):
 # nist ctc_01 rd alone at the tier size with 900 CPU s, then the committed tier (90 s) and the 33 fetched parts (120 s).
+# Every `cargo test` runs under `rec`, which records a nonzero exit; `rc_exit` ends the script with the tests' status.
+RCF=$(mktemp)
+rec() { "$@"; r=$?; [ $r -eq 0 ] || echo "$r" >> "$RCF"; return $r; }
+rc_exit() { if [ -s "$RCF" ]; then echo "a cargo test command failed (exit codes: $(tr '\n' ' ' < "$RCF"))"; exit 1; fi; exit 0; }
 set -u
 export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"
 python3 tools/corpus/fetch.py > /dev/null || { echo "fetch failed"; exit 1; }
@@ -29,7 +33,7 @@ done
 if [ -n "${SURVEY:-}" ]; then
   echo "== fetched: faces with a seam edge (surface alone at 30 mm, 40 CPU s each)"
   for f in fixtures/fetched/nist/*.stp; do
-    ( ulimit -t 40; RUMI_FACE_LOG=1 SCRATCH_SURF_STEP=$PWD/$f,30 cargo test --release -q -p rumi-mesh-surf --test scratch_step_surf -- --nocapture 2>&1 ) | grep -E "^SEAMKIND .* seam-edge" | sed "s|^|$(basename $f): |" | sort -u || true
+    ( ulimit -t 40; rec env RUMI_FACE_LOG=1 SCRATCH_SURF_STEP=$PWD/$f,30 cargo test --release -q -p rumi-mesh-surf --test scratch_step_surf -- --nocapture 2>&1 ) | grep -E "^SEAMKIND .* seam-edge" | sed "s|^|$(basename $f): |" | sort -u
   done
 fi
-exit 0
+rc_exit
