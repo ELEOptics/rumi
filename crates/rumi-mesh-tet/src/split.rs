@@ -32,7 +32,7 @@ use crate::{Recovered, Steiner, TetError, restore};
 ///
 /// # Errors
 ///
-/// As [`recover`] for any round: `UnrecoverableFacet` when the refused patch has no encroached outline subsegment, or
+/// As [`recover`](crate::recover()) for any round: `UnrecoverableFacet` when the refused patch has no encroached outline subsegment, or
 /// after `FACET_SPLIT_ROUNDS` facet rounds. `NotDelaunayAfterSplits { faces, rounds }` when faces are still left after a round
 /// and either `max_rounds` rounds have run or no subsegment can be split. With no round made, faces left are not an
 /// error here: `refine` refuses them (`NotDelaunay`).
