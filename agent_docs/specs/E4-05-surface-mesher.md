@@ -12,6 +12,7 @@
 - Amended: CR [#3332]: step 6's "no lower" end needs `MESH_FLOOR_PATIENCE` (3) rounds in a row with no fewer triangles under the floor, not one; the user chooses "P, re-record ctc_03 rc" on 2026-12-16 (ADR-0081)
 - Amended: B2 of [#3325] ([#3363]): the chord per face, `mesh_with_chords` (Inputs); the user's "Approve as written" for the spec text and "Approve all three" for departures 1 to 3, 2026-12-16, relayed by the director on #3363
 - Amended: CR [#3362]: step 6 (b)'s normal test leaves out the fan of a wide pole (a `Singular` trim whose limit normals spread past `angle`, such as a cone's apex); the user approves it on 2026-12-17 ("Approve"), relayed by the director
+- Amended: CR [#3375] (flat faces): the plane snap (Outputs, step 8), and step 6's bowed piece, sized or not, with the Termination sentence it corrects; the user approves it on 2026-12-19 ("Approve"), relayed by the director (ADR-0085)
 - Source: Chew, "Constrained Delaunay triangulations", Algorithmica 4 (1989); Ruppert, "A Delaunay refinement
   algorithm for quality 2-dimensional mesh generation", J. Algorithms 18 (1995); Shewchuk, "Delaunay refinement
   algorithms for triangular mesh generation", Comput. Geom. 22 (2002); the sag of a chord on a circle of radius R,
@@ -85,7 +86,13 @@ merge by coordinate.
 - Triangle `[a, b, c]` runs counter-clockwise seen from outside: its normal `(b - a) x (c - a)` points along the
   outward face normal (`Face::reversed` applied).
 - Every node lies on its face: edge nodes are the edge's curve samples (on the face within the edge tolerance, which
-  `PcurveOnEdge` bounds); interior nodes are `S(u, v)` exactly. Every triangle's centroid lies within `chord` of the
+  `PcurveOnEdge` bounds); interior nodes are `S(u, v)` exactly. A node of a face whose surface is a plane normal to an
+  axis has that plane's coordinate exactly (the plane snap, CR [#3375]): a vertex or edge sample off it by rounding
+  (an inch file's import, a rational edge) is moved onto it, by at most `COINCIDENT`; a node farther off is left where
+  it is (on the face within its edge's or vertex's tolerance, which the gap gate holds to `chord`). The volume mesher's
+  facet split (ADR-0040) needs a planar patch's triangles exactly coplanar, and one node an ulp off breaks the patch
+  (NIST ftc_08 rc's vertices 354 and 355, 1.8e-15 mm off z = 0 from the inch import). A node on two such faces lies on
+  two planes normal to different axes and takes both coordinates. Every triangle's centroid lies within `chord` of the
   face (per-triangle rule of the insertion loop) and every edge segment's sag is within `chord`.
 - Errors: `Failed` for a numerical failure (an inversion that does not converge, a loop that crosses itself in `(u, v)`,
   a face that is over its insertion budget, a generated tag that collides with a given one, a non-finite value);
@@ -257,12 +264,14 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
    c. with none bad, stop;
    d. for each bad triangle in index order, `locate(c)` in the CDT; insert it when the result is `OnFace`; skip it for
    `OnEdge` (a constraint edge: a point is never inserted on a boundary, which the neighbouring face shares; the sized
-   split below is the one way a boundary gets a node) and `OnVertex`; a point
+   split below and a bowed piece's ask are the ways a boundary gets a node) and `OnVertex`; a point
    that falls into a face since marked excluded is skipped. A new point gets a new node id and the position `S(wrap(c))`;
    e. count the inserted points; if the count passes `max_points_per_face`, return `Failed { what: "mesh-surf face",    detail: "face <i> over its insertion budget of <n>" }`. This is the kill signal of plan [#1077]'s Risks table:
    a face that does not meet the chord without a point on a trim boundary.
    Termination: each insertion halves a triangle's `uv` area at least, so on a surface of bounded curvature the sag
-   falls as the square of the size and the loop ends; the budget stops the rest. A sized mesh's split rounds end by the
+   of a triangle with no side on a boundary piece falls as the square of the size and the loop ends; a triangle on a
+   piece the surface bows away from does not (its centroids converge on the piece's `uv` midpoint), so it asks for the
+   piece (Bowed piece, below, CR [#3375]); the budget stops the rest. A sized mesh's split rounds end by the
    rule under "Boundary-piece split". A triangle whose `uv` edge is below
    `KNOT_ROUND_OFF` times the domain size is not split (counted as bad and left, then reported as the budget error).
    *Sized:* the loop runs between the step-5 calls (step 5's sequence), on the face's CDT, or the chart's.
@@ -284,6 +293,18 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      `closest_point` on barrel, lens 1 and Cooke Lens 1). The
      normal-turn test of (b) runs on a chart face too, its normals from `face_normal` at the corners' lifted `(u, v)`;
      the pole corner's normal is skipped (undefined). It never binds on lens 1 (at most 1.95 degrees against 17.19).
+   - **Bowed piece** (sized or not; CR [#3375]). A chord-bad triangle with a side on a boundary piece whose own read,
+     `|S(M) - (A + B) / 2|` with `A` and `B` the piece's end nodes and `M` the side's `uv` midpoint, is over 3/2 of
+     `chord` asks for that piece (the longest such side, by 3D length, as a sliver asks its longest) and takes no point;
+     a piece with equal end nodes is never asked. When a pass has such an ask, the face gives its asks to the round at
+     once and is abandoned for it, as a face that asks is after its last pass (Boundary-piece split); the piece is split
+     as there. Why: a triangle `(P, A, B)` on the piece has its centroid at `P / 3 + 2 M / 3`, so the loop's centroids
+     converge on `M`, and the triangle's miss on 2/3 of the piece's read; past `chord` no interior point ends it. On
+     NIST ftc_07 rd's sphere octants such cascades put 50 to 90 points onto one `uv` point and ended only when one
+     landed exactly on the constraint edge. 3/2 is that limit, not a new tolerance: a piece over `chord` but under 3/2
+     of it ends by itself (the periodic hole's cylinder arcs, 4% over). Refining on after the ask (CR [#3150]'s rule)
+     lets the fan triangles at the piece's ends cascade the same way (ftc_07 rd's face 53), so the face stops at the
+     ask.
    - **3D-angle rule.** A second bad test: a kept triangle is bad when its smallest angle, in 3D from its three lifted
      corners, is under `min_angle`. A triangle bad by sag or normal gets its circumcentre, or its centroid where that is
      skipped, as the Chord read's *Sized* sentence says (CR [#2449]); one bad by angle only gets its 3D circumcentre,
@@ -376,7 +397,8 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
 8. **Assemble.** Collect the nodes (vertex nodes, edge nodes, interior nodes) in creation order, *sized*: only those in
    a kept triangle (the interior nodes of a triangulation step 6's split discarded are in none), renumbered in the same
    order, a boundary triangle's ids renumbered with them; append each face's
-   triangles to its tag's list; set `shells`. In a debug build run `Check::SURFACE` and return `Failed` if one fails.
+   triangles to its tag's list; move each node of a face on a plane normal to an axis onto the plane, by at most
+   `COINCIDENT` (the plane snap, Outputs); set `shells`. In a debug build run `Check::SURFACE` and return `Failed` if one fails.
    Node identity comes from the edge cache, never from a coordinate merge: a merge could weld nodes of different edges
    (the Gmsh path's hazard, [#711]).
 
@@ -513,6 +535,11 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 - CR [#3362]: `rumi-mesh-surf/tests/cone_apex.rs`, `a_wide_poles_fan_piles_no_nodes_at_the_apex` (the 60-degree cone
   `cone/apex_wide.step`, sized at 2 mm and unsized: the apex is the only surface node within `MESH_CHORD` of it; 75 and
   60 before the CR), and `refine.rs`'s `a_cones_apex_is_a_wide_pole_and_a_spheres_poles_are_not`.
+- CR [#3375]: `lib.rs`'s `a_node_within_coincident_of_its_faces_axis_plane_is_moved_onto_it_and_one_farther_is_not`
+  (a triangle on z = 10 with a corner an ulp above it, snapped, and one 10 x `COINCIDENT` above it, left), and
+  `refine.rs`'s `a_triangle_on_a_piece_the_surface_bows_away_from_asks_for_the_piece` (z = 3 sin(pi u / 20)(1 - v / 20) on
+  a 20 mm square, unsized: no inserted point within 1 mm of the bowed piece, and the piece asked; 91 points and no ask
+  before the CR). The shared coordinate's test is spec E1-05's, `rumi-nurbs/tests/shared_coordinate.rs`.
 
 ## Out of scope
 
@@ -555,3 +582,4 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 [#3325]: https://github.com/ELEOptics/rumi/issues/3325
 [#3363]: https://github.com/ELEOptics/rumi/pull/3363
 [#3362]: https://github.com/ELEOptics/rumi/issues/3362
+[#3375]: https://github.com/ELEOptics/rumi/issues/3375
