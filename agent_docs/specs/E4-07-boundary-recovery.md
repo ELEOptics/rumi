@@ -447,8 +447,9 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
   around its reflex edge (ftc_08 ap242-e2 `brep:224`'s), a dented tet's reflex edges and closedness, and the local
   scans (`crossed_from`, `represent_near`) equal the scans of every tet.
 - Unit, step 6.2 (5) (`split.rs`, CR [#3294]): a refused patch's split subsegments are those a node strictly
-  encroaches, in closed form (a node on the diametral sphere does not). By hand, release: NIST stc_08 ap242-e3's surface
-  under #3294's direction F, refused at `brep:264` without the facet rounds, recovers after one.
+  encroaches, in closed form (a node on the diametral sphere does not); one facet round on a tetrahedron. Integration
+  (`tests/facet_split.rs`): NIST stc_08 ap242-e3 cut to `brep:264`'s neighborhood, its surface under #3294's direction
+  F (`fixtures/repro/stc08-e3-cut264-19.3.txt`), refused at the strip without the facet rounds, recovers with them.
 - Checkers run: `VolumeMesh::validate` on every result; the boundary tag-map comparison above, in
   `tests/recovery.rs`.
 - Corpus impact: none.
