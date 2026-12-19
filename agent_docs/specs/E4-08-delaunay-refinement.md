@@ -9,6 +9,8 @@
   `TetError::NotDelaunayAfterSplits` (CR [#3223], decided by the user, "(A') split and recover (Recommended)")
 - Amended 2026-12-17: step 1's carved wall flip and step 0's note on it, by CR [#3343] (the user's "Approve",
   2026-12-17, relayed by the director)
+- Amended 2026-12-18: step 1's split rounds carry step 6.0's patches from round to round (CR [#3294], the user's
+  "Approve both", 2026-12-18, relayed by the director)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998): the encroachment rules, the subsegment midpoint and concentric shells, the subfacet split, the
   radius-edge bound above 2 and its termination argument; Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8,
@@ -91,6 +93,7 @@ does).
    The **walls** are the facets of the input: the triangles of `patches` (subfacets) whose edges include the
    **subsegments** (the edges of a patch outline: an edge used by exactly one triangle of its patch). A wall is never
    flipped and never crossed by a flood or a walk.
+
 1. **The restoring step** (item [#1787]). `recover` is conforming, not constrained Delaunay: on the baseline four Cooke
    solids have 1 to 9 interior faces that fail `insphere` (Facts). Before any insertion, every interior face (not a
    wall) shared by two tets that is not locally Delaunay is flipped (2-3 on a convex pair, 3-2 on a degree-3 edge,
@@ -111,7 +114,10 @@ does).
    `RESTORE_SPLIT_ROUNDS`, runs this step on a copy after each recovery; while faces remain it splits every subsegment
    at a node of a remaining face pair that a vertex of the tets around either end strictly encroaches (inside its
    diametral ball, decided as "The `f64` decision"), each at E4-07 step 6.1's point by the type-0 rule, and recovers the
-   recovered surface with those splits again. The points are boundary points that recovery places and reports in
+   recovered surface with those splits again. Each round recovers with the patches of the round before it (E4-07 step
+   6.0, ADR-0056): the two halves of a split triangle stay in that triangle's patch, and the patches are not computed
+   again from the split surface, whose rounded split points may leave the halves off each other's plane (CR [#3294]).
+   The points are boundary points that recovery places and reports in
    `steiner` (E4-07), so the frozen contract (E4-09: refinement splits no subsegment or subfacet) holds. After
    `max_rounds` rounds, or when no subsegment at the remaining faces can be split, faces still left are
    `NotDelaunayAfterSplits { faces, rounds }` ("N interior faces are not locally Delaunay after R subsegment-split
@@ -121,6 +127,7 @@ does).
    single-triangle patches of one tag on a near-planar quad may swap their diagonal. The exceptions are 3-2 flips on an
    edge of degree 3 whose ring is two interior tets and one exterior tet, the two ring faces on the exterior tet being the
    two wall triangles of a quad (CR [#1943], CR [#1950]):
+
    - both triangles are in one patch: the flip puts the quad's other diagonal in that patch (a diagonal flip in the patch's
      plane, which is exact: a patch is exactly coplanar);
    - they are in two single-triangle patches of one tag and the angle between their outward normals is at most
@@ -133,6 +140,7 @@ does).
      is one of the flips (the cap above counts it) and `Refined` has no field for it.
 
 2. **The queue and its order** (Shewchuk 1998; the order is the termination argument's, so it is part of the spec):
+
    1. encroached subsegments,
    2. encroached subfacets (only when no subsegment is encroached),
    3. bad tets (only when neither is encroached).
@@ -142,8 +150,10 @@ does).
       equatorial ball (the smallest ball with its circumcircle on its boundary). *Bad*: a radius-edge ratio (circumradius
       over the shortest edge) above `bound`, or, with `max_edge`, an edge longer than `l`; a tet in the exception is never
       bad.
+
 3. **A bad tet** has its circumcentre `c` computed in `f64` (its circumradius is the size of the new point's
    insertion radius). The walled insertion (item [#1783]) walks from the tet toward `c`:
+
    - it stops at the first wall on the way: `c` is outside the domain or beyond that wall, and **the rejected circumcentre
      splits what it encroaches** (the wall it hit, if it is a subfacet; the subsegments of that subfacet's outline `c`
      encroaches, if any, first);
@@ -158,8 +168,10 @@ does).
      duplicate node). A point that would exceed `max_nodes` is `NodeCap`.
      The frozen driver (E4-09) also refuses a point a new face of whose star would not be locally Delaunay (E4-09 part 1
      step 5, CR [#3223]); this driver does not, since it splits the encroached subsegment that makes such a face.
+
 4. **A subsegment split** (Shewchuk 1998; CDS ch. 8) puts the new point `m` on the subsegment `[a, b]`, by the point's
    own insertion, not by flooding through the ball:
+
    - **midpoint** when neither end is an *acute vertex* (below) or both are;
    - **concentric shell** when exactly one end `v` is: `m` is at distance `2^k * u(v)` from `v` along the subsegment,
      with `u(v)` the length of the shortest input subsegment at `v` (the same `u` for every subsegment at `v`, so the
@@ -172,8 +184,9 @@ does).
      1/sqrt(2)): when a subfacet's split is refused because its circumcentre encroaches a subsegment `s`, and the
      circumcentre is within the ratio times the subfacet's circumradius of `s`, `s` is not split for that subfacet.
      The subfacet takes its fallback (step 5's longest-edge split) or stays unsplit. Without it a facet circumcentre
-     a hair from an edge splits that edge again and again (#2072: 224 of 251 splits on one prism edge, within 1e-4 mm
+     a hair from an edge splits that edge again and again ([#2072]: 224 of 251 splits on one prism edge, within 1e-4 mm
      of it). The decision is in `f64`, like the other encroachment decisions; no new predicate.
+
 5. **A subfacet split** puts the point at the circumcentre `c` of the subfacet in its plane (computed in `f64`). It is
    on the wall by construction, not by a predicate's answer: the cavity starts with both tets across the subfacet
    (ghosts included), and the insertion floods both sides of that one wall (the other walls stay walls). "By
@@ -183,8 +196,8 @@ does).
    surface must stay a surface: the fan of the new faces around the point must hold each edge from the point in
    exactly two faces, and no face of it may hold both ends of an edge that two open walls share; a point whose fan
    does not is refused as blocked (nothing changes), as is one whose open walls are not star-shaped from it.
-   - A subfacet that is **right at a corner** by the exception's own angle test (`|dot(u, w)| <= PLANAR_SNAP *
-     max(|u|, |w|)` for the two edges at that corner) has its circumcentre on its hypotenuse, which `f64` rounding
+
+   - A subfacet that is **right at a corner** by the exception's own angle test (`|dot(u, w)| <= PLANAR_SNAP * max(|u|, |w|)` for the two edges at that corner) has its circumcentre on its hypotenuse, which `f64` rounding
      puts on neither side of the plane or the edge. It is split at the hypotenuse's midpoint as an **edge split**: both
      subfacets on that edge are split in two, both walls are opened by construction, and the cavity is seeded with
      every tet around the edge, as step 4 does for a subsegment. When the hypotenuse is itself a subsegment, the
@@ -206,6 +219,7 @@ does).
    a patch is not required for validity (the flood makes it the in-plane Delaunay triangulation when nothing encroaches
    a subfacet); where a flip would restore it, the decision is `insphere` with a tet apex off the plane, never a new
    `incircle` (a sphere through a plane's circumcircle meets the plane in it).
+
 6. **Termination.** With `bound > 2` and a complex with no input angle below 90° (a dihedral between two facets, an angle
    between two segments), Shewchuk 1998 and CDS ch. 8 prove that the algorithm halts: each inserted point `p` has an
    *insertion radius* `r(p)` (the distance to the nearest earlier vertex when it was inserted), and the chain from a bad
@@ -216,6 +230,7 @@ does).
    exception (below), and the node cap (`max_nodes`, `NodeCap`) is what guarantees `refine` halts in every case,
    including a `f64` ping-pong at a ball's surface. With `max_edge = Some(l)` a size-bad tet has circumradius at least
    `l / 2`, so its point has insertion radius at least `l / 2`, and the same argument holds.
+
 7. **The carve.** At the end the exterior tets and the ghost tets are removed (as `recover` does), the mesh is built from
    the interior tets and the facets that face outside, each under the tag of its patch.
 
@@ -253,7 +268,7 @@ smoothness:
   perpendicular to the segment in each face, pointing into the face, form an angle below 90°, and the wedge is convex:
   the vector into one face points out of the other face's outward side (`dot(w, n_u) < -PLANAR_SNAP * |w|`, `n_u` the
   unit outward normal of `u`'s face). A concave rim, 270° inside the solid, has in-face vectors at 90° whose sag tilt
-  can read below 90°, and is not acute (CR [#2455], from plan [#2351]'s #2445: 24 such edges on barrel's sized surface
+  can read below 90°, and is not acute (CR [#2455], from plan [#2351]'s [#2445]: 24 such edges on barrel's sized surface
   flagged 719 tets).
 - An **acute vertex** is a node where two feature segments meet below 90° (the same test on their vectors out of the
   node). Concentric shells (step 4) are about these.
@@ -294,6 +309,10 @@ restoring step is capped by its flip count (step 1) and the run by `max_nodes`.
 - Split rounds (CR [#3223], `tests/split_rounds.rs`): triplet-2816 leaves no face after `recover_split` with 3 points
   reported in node order, each on a boundary triangle of its tag; with no round it is `recover`, bit for bit; a cap of
   one round refuses it with 1 face after 1 round; nist ftc_08 ap242-e2 (by hand, release) leaves no face with 3 points (round 0's recovery point and 2 splits).
+- Carried patches (CR [#3294]): `split.rs`'s unit test splits one edge of a tetrahedron, and each half stays in its
+  parent's patch; `tests/carried_rounds.rs` recovers nist ftc_09 ap242-e1's surface at 16.9 mm
+  (`fixtures/repro/ftc09-e1-acirc-16.9.txt`) through its split rounds, refused `NoProgress` when the patches were
+  recomputed each round.
 - Property (`rumi-validate`): `Check::ALL` and `Check::ConstrainedDelaunay` on every result.
 - Metamorphic: none.
 - Oracle: `property` Cheng, Dey and Shewchuk 2012 ch. 8; `fixture` Gmsh 4.15.2 node counts (Facts), the cap only.
@@ -400,9 +419,9 @@ for tag, name in vols:
 | Cooke Barrel (uncut) | 1 | 6623 | 26492 | 2073 | 24419 |
 
 Post-merge note (2026-11-19): the Cooke Lens 1 row above (and the Tets column of the exception table) was measured at head
-cce8835. Main's plan #2171 (AG) moved the Cooke rows after it. On the catch-up merge of `origin/main` (merge 6d41af0),
+cce8835. Main's plan [#2171] (AG) moved the Cooke rows after it. On the catch-up merge of `origin/main` (merge 6d41af0),
 Cooke Lens 1's `recover` has 804 nodes (was 795) and 12 non-locally-Delaunay faces (was 9); headroom to its cap of 5328 is
-4524. Values from #2305's measurement (ADR-0046). The 2026-11-06 values stay as the record.
+4524\. Values from [#2305]'s measurement (ADR-0046). The 2026-11-06 values stay as the record.
 
 Notes. Cooke Lens 2 alone fails Gmsh's default 3D algorithm (`PLC Error: Two facets intersect`) and `Mesh.Algorithm3D`
 10 (HXT) fails too; the count above is Frontal (algorithm 4), a second run of the same script with
@@ -437,17 +456,22 @@ test; a new `rumi-core::tolerance` constant, a new `rumi-predicates` function an
 [#1772]: https://github.com/ELEOptics/rumi/issues/1772
 [#1774]: https://github.com/ELEOptics/rumi/issues/1774
 [#1779]: https://github.com/ELEOptics/rumi/issues/1779
-[#1801]: https://github.com/ELEOptics/rumi/issues/1801
 [#1781]: https://github.com/ELEOptics/rumi/issues/1781
 [#1782]: https://github.com/ELEOptics/rumi/issues/1782
 [#1783]: https://github.com/ELEOptics/rumi/issues/1783
 [#1787]: https://github.com/ELEOptics/rumi/issues/1787
+[#1801]: https://github.com/ELEOptics/rumi/issues/1801
 [#1943]: https://github.com/ELEOptics/rumi/issues/1943
 [#1950]: https://github.com/ELEOptics/rumi/issues/1950
 [#1964]: https://github.com/ELEOptics/rumi/issues/1964
 [#1968]: https://github.com/ELEOptics/rumi/issues/1968
 [#2030]: https://github.com/ELEOptics/rumi/issues/2030
+[#2072]: https://github.com/ELEOptics/rumi/issues/2072
+[#2171]: https://github.com/ELEOptics/rumi/issues/2171
+[#2305]: https://github.com/ELEOptics/rumi/issues/2305
 [#2351]: https://github.com/ELEOptics/rumi/issues/2351
+[#2445]: https://github.com/ELEOptics/rumi/issues/2445
 [#2455]: https://github.com/ELEOptics/rumi/issues/2455
 [#3223]: https://github.com/ELEOptics/rumi/issues/3223
+[#3294]: https://github.com/ELEOptics/rumi/issues/3294
 [#3343]: https://github.com/ELEOptics/rumi/issues/3343
