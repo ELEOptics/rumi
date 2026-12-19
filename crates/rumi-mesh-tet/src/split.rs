@@ -247,4 +247,22 @@ mod tests {
             "segments"
         );
     }
+
+    /// Given a patch outline of three subsegments and five nodes: one strictly inside the diametral ball of 0-1, one on
+    /// that ball's sphere and the others outside every ball; when the outline's encroached subsegments are taken (E4-07
+    /// step 6.2 (5), CR #3294); then only 0-1 is, since a node on the sphere does not strictly encroach.
+    /// oracle: closed-form a point p is strictly inside the diametral ball of a-b exactly when (p - a) . (p - b) < 0:
+    /// node 2 gives -0.75, node 3 gives 0, and every other pair is positive or zero
+    #[test]
+    fn a_refused_patchs_split_subsegments_are_those_a_node_strictly_encroaches() {
+        let nodes = [
+            p(0.0, 0.0, 0.0),
+            p(2.0, 0.0, 0.0),
+            p(1.0, 0.5, 0.0),
+            p(1.0, 1.0, 0.0),
+            p(0.0, -5.0, 0.0),
+        ];
+        let outline = [[0, 1], [1, 4], [4, 0]];
+        assert_eq!(encroached_outline(&nodes, &outline), vec![[0, 1]]);
+    }
 }

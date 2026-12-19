@@ -929,6 +929,12 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_facet_has_eight_split_rounds() {
+        // oracle: the user's answer on the Steiner CR (#3294, E4-07 step 6.2 (5), 2026-12-18): "Approve, cap 8"
+        assert_eq!(FACET_SPLIT_ROUNDS, 8);
+    }
+
+    #[test]
     fn the_restoring_step_has_six_split_rounds() {
         // oracle: the user's answer on #3223 (CR (A'), E4-08 step 1): `RESTORE_SPLIT_ROUNDS` = 6
         assert_eq!(RESTORE_SPLIT_ROUNDS, 6);
