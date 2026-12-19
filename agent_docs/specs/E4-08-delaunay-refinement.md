@@ -11,6 +11,8 @@
   2026-12-17, relayed by the director)
 - Amended 2026-12-18: step 1's split rounds carry step 6.0's patches from round to round (CR [#3294], the user's
   "Approve both", 2026-12-18, relayed by the director)
+- Amended 2026-12-18: step 1's `recover_split` also runs E4-07 step 6.2 (5)'s facet rounds (CR [#3294], the user's
+  "Approve, cap 8", 2026-12-18, relayed by the director)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998): the encroachment rules, the subsegment midpoint and concentric shells, the subfacet split, the
   radius-edge bound above 2 and its termination argument; Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8,
@@ -117,6 +119,9 @@ does).
    recovered surface with those splits again. Each round recovers with the patches of the round before it (E4-07 step
    6.0, ADR-0056): the two halves of a split triangle stay in that triangle's patch, and the patches are not computed
    again from the split surface, whose rounded split points may leave the halves off each other's plane (CR [#3294]).
+   `recover_split` also runs E4-07 step 6.2 (5)'s facet rounds: a patch recovery refuses (`UnrecoverableFacet`) has
+   its encroached outline subsegments split and the surface recovered again, at most `FACET_SPLIT_ROUNDS` times, not
+   counted against `max_rounds` (CR [#3294]).
    The points are boundary points that recovery places and reports in
    `steiner` (E4-07), so the frozen contract (E4-09: refinement splits no subsegment or subfacet) holds. After
    `max_rounds` rounds, or when no subsegment at the remaining faces can be split, faces still left are

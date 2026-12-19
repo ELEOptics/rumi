@@ -33,7 +33,9 @@
   face the restoring step leaves, by the type-0 rule, and `recover_split` reports them in `steiner` with recovery's own,
   in node order (CR [#3223], decided by the user, "(A') split and recover (Recommended)").
   Amended 2026-12-16: step 6.2's fallback cones a closed half of several pieces meeting only at vertices piece by piece
-  (CR [#3342], decided by the user, "Approve both").
+  (CR [#3342], decided by the user, "Approve both"). Amended 2026-12-18: step 6.2 (5) splits a refused patch's
+  encroached outline subsegments and recovers again, at most `FACET_SPLIT_ROUNDS` times (CR [#3294], the user's "Add
+  Steiner points" and "Approve, cap 8", 2026-12-18, relayed by the director).
 - Source: Si, "TetGen, a Delaunay-Based Quality Tetrahedral Mesh Generator", ACM Trans. Math. Softw. 41(2) (2015), the
   paper only: its boundary recovery by flips and by Steiner points (edge recovery, then facet recovery); Cheng, Dey,
   Shewchuk, *Delaunay Mesh Generation* (2012), ch. 5, the flips (2-3, 3-2, 4-4) and the Schönhardt polyhedron (a
@@ -287,7 +289,8 @@ control (E4-08 onward).
       (ADR-0056). A segment between two patches becomes two segments between the same two patches.
    **6.2 Facet recovery.** After 6.1, every segment is an edge of the store, and every subsegment is strongly Delaunay
    by Si 2015 Theorem 4.3 (Shewchuk's CDT theorem). For each patch not yet represented in the store (its outline
-   polygon, with holes, is not a union of faces of the store), in the order of 6.0, with no Steiner point:
+   polygon, with holes, is not a union of faces of the store), in the order of 6.0, with no Steiner point of its own (a
+   refused patch's outline subsegments may be split, (5)):
    1. Collect the missing region of the patch: the tets crossed by the patch polygon, found by `orient3d` signs of
       their vertices against the patch's carried plane (6.0) (rumi finds them from the tets of the patch's own
       vertices, across facets to crossed neighbours: a region of crossed tets is bounded in the plane by store edges
@@ -323,12 +326,19 @@ control (E4-08 onward).
       other's plane), takes the tets around each reflex edge that may join the cavity (finite, on one side, no facet
       in the plane); the rim edges and the cut are taken again and step 5 repeats, under the same bound (a half with
       no tetrahedralization, as on NIST ftc_08 ap242-e2; an open half, as on ctc_03 rc, is not expanded). If no fill
-      and no expansion exists the patch is `UnrecoverableFacet`.
-   The patch's triangles in the store are now the patch's recovered triangles (6.3). No point is inserted.
+      and no expansion exists, the patch's outline subsegments that a node of the recovered surface strictly
+      encroaches (inside its diametral ball, decided as E4-08's "The `f64` decision") are split, each at 6.1's point by
+      the type-0 rule; the patches are carried and split as in 6.1 (ADR-0056), and recovery starts again on the split
+      surface, at most `FACET_SPLIT_ROUNDS` times (Si and Gärtner 2010, section 6: Steiner points on segments make the
+      subsegments Delaunay, and the facet then recovers with none). With no encroached subsegment, or after the cap,
+      the patch is `UnrecoverableFacet`. (CR [#3294], the user's "Add Steiner points", 2026-12-18.)
+   The patch's triangles in the store are now the patch's recovered triangles (6.3). No point is inserted inside the
+   patch.
    *Termination:* Si 2015 Lemmas 4.4 and 4.5, Theorem 4.6, given that after 6.1 every subsegment is strongly Delaunay
    and symbolic perturbation stands in for Assumption 4.2, and given that a patch's own vertices are on its plane
    (above), so a patch is one planar polygon in the proof as it is in the lemmas (rounding has not split it); the
-   gift-wrap fallback terminates because each step closes one boundary triangle of a finite cavity.
+   gift-wrap fallback terminates because each step closes one boundary triangle of a finite cavity. A refused patch
+   takes at most `FACET_SPLIT_ROUNDS` rounds of splits.
    **6.3 Output.** Per patch, `Recovered.patches` holds the triangles that now represent it, as node
    triples wound outward as the patch's input triangles were: each triangle is wound from the outline, so that it runs
    one of its outline edges in the direction the input triangle that owned that edge ran it (an edge of the patch's
@@ -436,6 +446,9 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
   gift-wrap cannot close is coned (NIST stc_10 `brep:237`'s cavity), a half with no tetrahedralization takes the tets
   around its reflex edge (ftc_08 ap242-e2 `brep:224`'s), a dented tet's reflex edges and closedness, and the local
   scans (`crossed_from`, `represent_near`) equal the scans of every tet.
+- Unit, step 6.2 (5) (`split.rs`, CR [#3294]): a refused patch's split subsegments are those a node strictly
+  encroaches, in closed form (a node on the diametral sphere does not). By hand, release: NIST stc_08 ap242-e3's surface
+  under #3294's direction F, refused at `brep:264` without the facet rounds, recovers after one.
 - Checkers run: `VolumeMesh::validate` on every result; the boundary tag-map comparison above, in
   `tests/recovery.rs`.
 - Corpus impact: none.
@@ -515,4 +528,5 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
 [#3210]: https://github.com/ELEOptics/rumi/issues/3210
 [#1720]: https://github.com/ELEOptics/rumi/issues/1720
 [#3223]: https://github.com/ELEOptics/rumi/issues/3223
+[#3294]: https://github.com/ELEOptics/rumi/issues/3294
 [#3342]: https://github.com/ELEOptics/rumi/issues/3342

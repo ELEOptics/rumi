@@ -455,6 +455,12 @@ pub const IMPROVE_STALL_GAIN: AngTol = AngTol(std::f64::consts::PI / 180.0);
 /// termination guard; the measured parts need 1 round (four NIST parts) or 2 (`fixtures/repro/triplet-2816`).
 pub const RESTORE_SPLIT_ROUNDS: usize = 6;
 
+/// Facet rounds before a patch's refusal (spec E4-07 step 6.2 (5), CR #3294): when no fill and no expansion recovers a
+/// patch, each round splits the patch's outline subsegments that a node of the surface strictly encroaches and recovers
+/// again (Si and Gärtner 2010, section 6: Steiner points on segments make the subsegments Delaunay). 8 (count), the
+/// user's "Approve, cap 8" (2026-12-18): a termination guard; NIST stc_08 ap242-e3's brep:264 recovers after 1.
+pub const FACET_SPLIT_ROUNDS: usize = 8;
+
 /// The slope of the in-house mesher's interior size field (ADR-0083, CR #3370, row graded-size; the user's "0.35",
 /// 2026-12-17): the size at a point is min(h, s_i + this x its distance to boundary node p_i) over every p_i, s_i the
 /// mean length of p_i's boundary edges, so the interior grows from the surface's size to h by at most 0.35 mm per mm.
