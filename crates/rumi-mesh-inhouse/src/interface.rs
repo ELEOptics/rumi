@@ -1764,12 +1764,13 @@ mod tests {
 
     /// Given a spacer and a retainer on its end, meshed apart at 1 mm (the diagnosis of the overlay's 1.17 degree
     /// triangle, `agent_docs/knowledge/11-quirks.md`, 2026-12-08); when the boundary nodes of the spacer's `end1`
-    /// and the retainer's `end0` (the same annulus) are compared; then they share the circles' first samples but
-    /// are not the same set: each solid's surface mesher split some boundary pieces of the circles the other did
-    /// not, so the two loops are two polylines through different nodes of one circle.
+    /// and the retainer's `end0` (the same annulus) are compared; then they are the same set. Before ADR-0085 (CR
+    /// #3375, flat faces) each solid's surface mesher split a boundary piece of the circles the other did not (144
+    /// nodes and 145, 144 in common): with the circles' samples exactly in their planes, both split the same pieces
+    /// (144 of 144, by x, y and z).
     /// oracle: property (the same B-rep circle, sampled by two solids' edge caches)
     #[test]
-    fn two_rings_sample_their_common_circles_differently() {
+    fn two_rings_sample_their_common_circles_alike() {
         let m = rings();
         let a = loop_keys(&m[0], "spacer:end1");
         let b = loop_keys(&m[1], "retainer:end0");
@@ -1781,9 +1782,8 @@ mod tests {
             b.len(),
             a.intersection(&b).count()
         );
-        let common = a.intersection(&b).count();
-        assert!(common > 0, "no node in common");
-        assert_ne!(a, b, "the loops are the same nodes");
+        assert!(!a.is_empty(), "no loop node");
+        assert_eq!(a, b, "the loops are not the same nodes");
     }
 
     /// The x and y of each key: the projection onto the common plane moves z only, by at most `COINCIDENT`.
@@ -1791,7 +1791,8 @@ mod tests {
         keys.iter().map(|k| [k[0], k[1]]).collect()
     }
 
-    /// Given the spacer's and the retainer's surfaces of `rings` (their common annulus sampled differently); when
+    /// Given the spacer's and the retainer's surfaces of `rings` (their common annulus sampled differently until
+    /// ADR-0085, alike since: the union is then either sampling, and the union path is not reached here); when
     /// overlaid; then one bond, the spacer's `end1` with the retainer's `end0`, both loops are the union of the two
     /// samplings (by x and y: the projection onto one plane moves z only, and no node is new), the shared
     /// triangles are every triangle of both faces, the retainer's the spacer's reversed, they cover the annulus'
