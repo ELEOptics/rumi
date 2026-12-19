@@ -620,6 +620,8 @@ pub(crate) fn refine<P: Plane + ?Sized>(
     // those corners too, so it is placed once while the triangle stays (a uv face's place is `Surface::invert`; row
     // uv-step6-speed).
     let mut placed: HashMap<[usize; 3], Option<[f64; 2]>, Fast> = HashMap::default();
+    // Each boundary side's own chord read ([`bowed_piece`]), by its two CDT vertices, which no insertion moves.
+    let mut bows: HashMap<[usize; 2], f64, Fast> = HashMap::default();
     // Whether the face has asked for a piece in any pass (CR #3150): it keeps refining, and returns when nothing more
     // can be inserted.
     let mut face_asked = false;
@@ -809,6 +811,27 @@ pub(crate) fn refine<P: Plane + ?Sized>(
                 }
             }
         }
+        // A chord-bad triangle with a side on a bowed boundary piece asks for that piece and takes no point: its
+        // centroids would converge on the piece's uv midpoint, where its miss tends to 2/3 of the piece's own read, over
+        // the chord, so no interior point ends it (spec E4-05, step 6, "Bowed piece").
+        // The face then gives its asks to the round at once: the triangles fanning from the piece's ends towards its uv
+        // segment are chord-bad too, and cascade in the same way, until the piece is split.
+        let mut bowed = false;
+        for (i, (t, corners)) in bad_tris.iter().enumerate() {
+            if asking[i] {
+                continue;
+            }
+            if let Some(piece) = bowed_piece(
+                &*plane, brep, face, cdt, *t, corners, node_of, chord, &mut bows,
+            )? && ask_piece(cache, piece, &mut asked)
+            {
+                asking[i] = true;
+                bowed = true;
+            }
+        }
+        if bowed {
+            return Ok(());
+        }
         let free = asking.iter().filter(|&&a| !a).count();
         if face_asked && free == 0 {
             // A face that has asked, with no chord-bad triangle left but those that ask: one round of the angle rule's
@@ -963,6 +986,67 @@ pub(crate) struct Side {
     pub(crate) piece: [usize; 2],
     pub(crate) p: [f64; 3],
     pub(crate) q: [f64; 3],
+}
+
+/// The boundary piece among triangle `t`'s sides that the surface bows away from so far that no interior point can
+/// meet `chord` beside it, the longest (3D chord) if several, as step 6 asks a sliver's longest side (spec E4-05, step 6,
+/// "Bowed piece"). A side's read is [`Plane::miss`] at its uv midpoint `M` against its 3D midpoint; a triangle on the
+/// side with third corner `P` has its centroid at `P / 3 + 2 M / 3`, so step 6's centroids converge on `M` and the
+/// triangle's miss on 2/3 of the read: the side is bowed when that is over `chord`. The read is
+/// kept in `bows` by its two CDT vertices. A pole's singular segment (equal end nodes) is never one.
+///
+/// # Errors
+/// `Error::Failed` when the surface cannot be evaluated.
+#[allow(clippy::too_many_arguments)] // as `refine`
+fn bowed_piece<P: Plane + ?Sized>(
+    plane: &P,
+    brep: &Brep,
+    face: FaceId,
+    cdt: &Cdt,
+    t: [usize; 3],
+    corners: &[[f64; 3]; 3],
+    node_of: &[usize],
+    chord: f64,
+    bows: &mut HashMap<[usize; 2], f64, Fast>,
+) -> Result<Option<[usize; 2]>, Error> {
+    let mut best: Option<(f64, [usize; 2])> = None;
+    for j in 0..3 {
+        let k = (j + 1) % 3;
+        let (a, b) = (
+            FixedVertexHandle::from_index(t[j]),
+            FixedVertexHandle::from_index(t[k]),
+        );
+        let Some(e) = cdt.get_edge_from_neighbors(a, b) else {
+            continue;
+        };
+        if !cdt.is_constraint_edge(e.fix().as_undirected()) {
+            continue;
+        }
+        let (na, nb) = (node_of[t[j]], node_of[t[k]]);
+        if na == nb {
+            continue;
+        }
+        let key = [t[j].min(t[k]), t[j].max(t[k])];
+        let read = match bows.get(&key) {
+            Some(&r) => r,
+            None => {
+                let (p, q) = (plane.corner_uv(cdt, t[j]), plane.corner_uv(cdt, t[k]));
+                let m = [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0];
+                let g = [0, 1, 2].map(|d| (corners[j][d] + corners[k][d]) / 2.0);
+                let r = plane.miss(brep, face, &[m, m, m], g)?;
+                bows.insert(key, r);
+                r
+            }
+        };
+        let len = (0..3)
+            .map(|d| (corners[j][d] - corners[k][d]).powi(2))
+            .sum::<f64>();
+        // The cascade's triangles tend to a miss of 2/3 of the read: past the chord, no interior point ends it.
+        if 2.0 * read > 3.0 * chord && best.is_none_or(|(l, _)| len > l) {
+            best = Some((len, crate::edges::piece_key(na, nb)));
+        }
+    }
+    Ok(best.map(|(_, piece)| piece))
 }
 
 /// The sides of triangle `t` that are constraint edges of `cdt` (the boundary pieces), as [`Side`]s; one whose end
@@ -2325,6 +2409,125 @@ mod tests {
             0,
             "{twice} of {} triangles read more than once",
             reads.len()
+        );
+    }
+
+    #[test]
+    fn a_triangle_on_a_piece_the_surface_bows_away_from_asks_for_the_piece() {
+        // oracle: closed-form. Flat faces (#3294), ftc_07 rd's face 108: a boundary piece whose uv segment the surface
+        // bows away from, past the chord, leaves every triangle on it chord-bad at any size: with the piece's ends A and
+        // B, the centroid of (P, A, B) is P / 3 + 2 M / 3 (M the piece's uv midpoint), so step 6's centroids converge on
+        // M and the triangle's miss on 2/3 of the piece's own, |S(M) - (A + B) / 2|; only the piece's split ends it.
+        // The stand-in surface S(u, v) = (u, v, 3 sin(pi u / 20) (1 - v / 20)) on the 20 mm square has a straight 3D
+        // bottom piece from (0, 0, 0) to (20, 0, 0) and S(10, 0) = (10, 0, 3): its own miss is 3 mm, against a chord of
+        // 1 mm, and the cascade's triangles miss by about 3 (2/3) = 2 mm in the limit (S(M) against G = (S(M) + A + B) / 3).
+        // The left, top and right pieces lie on the surface. So refine asks for the bottom piece and inserts no point
+        // within 1 mm of it.
+        let (brep, f) = cylinder_face();
+        let s = |u: f64, v: f64| {
+            [
+                u,
+                v,
+                3.0 * (std::f64::consts::PI * u / 20.0).sin() * (1.0 - v / 20.0),
+            ]
+        };
+        struct Bowed;
+        impl Plane for Bowed {
+            fn corner_uv(&self, cdt: &Cdt, i: usize) -> [f64; 2] {
+                let p = cdt.vertex(FixedVertexHandle::from_index(i)).position();
+                [p.x, p.y]
+            }
+            fn centroid(&self, _: &Cdt, _: [usize; 3], uv: &[[f64; 2]; 3]) -> [f64; 2] {
+                [0, 1].map(|k| (uv[0][k] + uv[1][k] + uv[2][k]) / 3.0)
+            }
+            fn miss(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                uv: &[[f64; 2]; 3],
+                g: [f64; 3],
+            ) -> Result<f64, Error> {
+                let c = [0, 1].map(|k| (uv[0][k] + uv[1][k] + uv[2][k]) / 3.0);
+                let z = 3.0 * (std::f64::consts::PI * c[0] / 20.0).sin() * (1.0 - c[1] / 20.0);
+                Ok(((c[0] - g[0]).powi(2) + (c[1] - g[1]).powi(2) + (z - g[2]).powi(2)).sqrt())
+            }
+            fn place(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                _: &[[f64; 2]; 3],
+                _: [f64; 3],
+            ) -> Option<[f64; 2]> {
+                None
+            }
+            fn tiny(&self, cdt: &Cdt, t: [usize; 3], min_edge: f64) -> bool {
+                let uv = t.map(|i| self.corner_uv(cdt, i));
+                (0..3).any(|k| {
+                    (uv[k][0] - uv[(k + 1) % 3][0]).hypot(uv[k][1] - uv[(k + 1) % 3][1]) < min_edge
+                })
+            }
+            fn lift_new(
+                &mut self,
+                _: &Brep,
+                _: FaceId,
+                cdt: &Cdt,
+                node_of: &mut Vec<usize>,
+                cache: &mut EdgeCache<'_>,
+            ) -> Result<(), Error> {
+                for i in node_of.len()..cdt.num_vertices() {
+                    let [u, v] = self.corner_uv(cdt, i);
+                    let z = 3.0 * (std::f64::consts::PI * u / 20.0).sin() * (1.0 - v / 20.0);
+                    node_of.push(cache.add_node(pt(u, v, z)));
+                }
+                Ok(())
+            }
+        }
+        let p = Params {
+            chord: DistTol::new(Length::new(1.0)),
+            angle: rumi_core::tolerance::AngTol::new(std::f64::consts::FRAC_PI_2).unwrap(),
+            max_points_per_face: 100_000,
+            sizing: None,
+        };
+        let mut cache = EdgeCache::new(&brep, Vec::<VertexId>::new(), &p);
+        let mut cdt = Cdt::new();
+        let mut node_of = Vec::new();
+        let ring = [[0., 0.], [20., 0.], [20., 20.], [0., 20.]];
+        let hs: Vec<_> = ring
+            .iter()
+            .map(|c| {
+                let q = s(c[0], c[1]);
+                node_of.push(cache.add_node(pt(q[0], q[1], q[2])));
+                insert_uv(&mut cdt, c[0], c[1]).unwrap()
+            })
+            .collect();
+        for k in 0..4 {
+            cdt.add_constraint(hs[k], hs[(k + 1) % 4]);
+        }
+        let bottom = crate::edges::piece_key(node_of[0], node_of[1]);
+        refine(
+            &brep,
+            f,
+            &mut cdt,
+            &mut Bowed,
+            &mut node_of,
+            4,
+            &mut cache,
+            &p,
+        )
+        .unwrap();
+        let near: Vec<[f64; 2]> = (4..cdt.num_vertices())
+            .map(|i| Bowed.corner_uv(&cdt, i))
+            .filter(|q| q[1] < 1.0)
+            .collect();
+        assert!(
+            near.is_empty(),
+            "{} points inserted within 1 mm of the bowed piece, the first {:?}",
+            near.len(),
+            near.first()
+        );
+        assert!(
+            cache.take_asks().contains(&bottom),
+            "the bowed piece was not asked for"
         );
     }
 
