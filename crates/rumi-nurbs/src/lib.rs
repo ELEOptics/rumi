@@ -209,14 +209,29 @@ impl<const D: usize> Raw<D> {
         if order > MAX_DERIVATIVE_ORDER {
             return Err(not_implemented("nurbs curve derivatives above order 2"));
         }
-        Ok(curve::derivatives(
+        let mut rows = curve::derivatives(
             self.degree,
             &self.knots,
             &self.points,
             self.weights.as_deref(),
             u.value(),
             order,
-        )?)
+        )?;
+        // Spec E1-05 (the shared coordinate, flat-faces CR): with positive weights each point is a convex combination
+        // of the control points (P4.2, P4.3), so a coordinate they all share is the curve's at every parameter and its
+        // derivatives' 0 there. A4.1 and A4.2 in f64 round it an ulp or two off, which takes a planar face's edge
+        // nodes off the face's plane. Only rounding is removed: a coordinate is constant along a curve exactly when
+        // all its control points share it.
+        for k in 0..D {
+            let c = self.points[0][k];
+            if self.points.iter().all(|q| q[k] == c) {
+                rows[0][k] = c;
+                for r in rows.iter_mut().skip(1) {
+                    r[k] = 0.0;
+                }
+            }
+        }
+        Ok(rows)
     }
 }
 

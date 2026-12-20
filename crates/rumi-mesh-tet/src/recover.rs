@@ -15,7 +15,7 @@ use rumi_predicates::{Orientation, orient3d};
 use crate::TetError;
 use crate::cavity::recover_facet;
 use crate::flip::facet;
-use crate::patch::Patch;
+use crate::patch::{Patch, Patches};
 use crate::segment::recover_segments;
 use crate::triangulation::{INFINITE, TetId, Triangulation};
 
@@ -71,6 +71,9 @@ pub struct Recovered {
     /// The store before the carve (ghost shell and exterior tets) and the working surface's triangles; `carve`
     /// of it gives `mesh.tets`.
     pub(crate) store: Store,
+    /// Step 6.0's patches as carried (ADR-0056): `patches` with each patch's plane and outline, for a later recovery of
+    /// this one's surface to carry on rather than recompute (E4-08 step 1's split rounds).
+    pub(crate) carried: Patches,
 }
 
 /// The pre-carve triangulation and the working surface's triangles of a [`Recovered`].
@@ -98,6 +101,16 @@ pub(crate) const REGION: &str = "solid";
 /// facet with no point. `UnrecoverableEdge` only past the point cap, `UnrecoverableFacet` when the cavity of a
 /// patch cannot be filled.
 pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, TetError> {
+    recover_carried(surface, protected, None)
+}
+
+/// [`recover`], with step 6.0's patches `carried` from an earlier recovery whose surface `surface` is, split (ADR-0056:
+/// a patch is computed once; a rounded Steiner point off its plane does not split it). `None` computes them.
+pub(crate) fn recover_carried(
+    surface: &SurfaceMesh,
+    protected: &[&str],
+    carried: Option<Patches>,
+) -> Result<Recovered, TetError> {
     let invalid = |detail: String| TetError::InvalidSurface { detail };
     if surface.shells.len() != 1 {
         return Err(invalid(format!(
@@ -125,7 +138,14 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
     let mut steiner: Vec<Steiner> = Vec::new();
     let mut st = EdgeState::default();
     // Steps 4 to 6.1: every segment of step 6.0 an edge of the store, by flips and then segment points.
-    let found = recover_segments(&mut tri, &mut work, protected, &mut steiner, &mut st)?;
+    let found = recover_segments(
+        &mut tri,
+        &mut work,
+        protected,
+        &mut steiner,
+        &mut st,
+        carried,
+    )?;
     // Step 5: a patch of one triangle by flips, the segments kept; step 6.2: every patch not yet a union of
     // faces of the store, as one facet, with no point.
     let segments: Vec<[u32; 2]> = found.segments.iter().map(|e| e.map(|i| i as u32)).collect();
@@ -188,6 +208,7 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
         assert!(report.is_pass(), "recovered mesh check: {report}");
     }
     // Step 6.3: each patch is output as it now stands (the input triangles, or the store's from `represent`).
+    let carried = found.clone();
     let patches = found
         .patches
         .into_iter()
@@ -202,6 +223,7 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
         steiner,
         patches,
         store: Store { tri, tris },
+        carried,
     })
 }
 

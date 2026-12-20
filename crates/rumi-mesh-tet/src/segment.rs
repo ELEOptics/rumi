@@ -203,17 +203,19 @@ impl Kinds {
 /// are new segments and every other segment is looked at again, so a segment the point encroaches is requeued
 /// by being missing. `work` gets the point as node and its triangles split; `steiner` gets the point under the
 /// segment's least tag. At `4 * triangles` points: `UnrecoverableEdge`. Returns the patches of step 6.0, computed
-/// once and carried across the splits (ADR-0056).
+/// once and carried across the splits (ADR-0056): `carried` when given (an earlier recovery's, split as `work` was, by
+/// E4-08 step 1's split rounds), else computed on `work`.
 pub(crate) fn recover_segments(
     tri: &mut Triangulation,
     work: &mut SurfaceMesh,
     protected: &[&str],
     steiner: &mut Vec<Steiner>,
     st: &mut EdgeState,
+    carried: Option<Patches>,
 ) -> Result<Patches, TetError> {
     let cap = 4 * work.boundary.values().map(Vec::len).sum::<usize>();
     // Step 6.0 is computed once; each split updates it (ADR-0056).
-    let mut found = patches(work);
+    let mut found = carried.unwrap_or_else(|| patches(work));
     let mut kinds = Kinds::new(&tri.points, &found.segments);
     loop {
         let segments = &found.segments;
@@ -531,6 +533,7 @@ mod tests {
             protected,
             &mut steiner,
             &mut EdgeState::default(),
+            None,
         )
         .expect("segments recover");
         let edges = crate::recover::surface_edges(&work);

@@ -13,6 +13,9 @@ Surveyed phos-core SHA: `e7b5cc4befa9add0c569894239fefc32ed5b93da` (2026-10-06, 
 - `Error`: the constructor and evaluation errors; converts to `rumi_core::Error::Failed { what: "nurbs", .. }`.
 - `Curve2D::{evaluate, derivatives}`, same for `Curve3D`: point and derivatives `0..=order`, order at most 2, above that
   `NotImplemented` (A3.2, A4.2), one routine in `src/curve.rs` for 2D, 3D, rational or not. A parameter outside the domain is an error.
+  A coordinate every control point shares is the curve's exactly, and its derivatives' 0 (spec E1-05, CR #3375: the
+  convex hull, P4.2 and P4.3; A4.1 and A4.2 in f64 round it an ulp or two off, taking a planar face's edge samples off
+  its plane). Tested by `tests/shared_coordinate.rs`.
 - `Surface::{evaluate, partials}`: the point and `[S, S_u, S_v, S_uu, S_uv, S_vv]` (prefix for order 0, 1, 2; above that
   `NotImplemented`), one routine in `src/surface.rs` for rational or not (A3.6, A4.4). A parameter outside the domain is an error.
 - `Curve2D::new_lifted(edge, sub_domain, reversed, analytic, periods, anchors, pole_radius)` (`src/lifted.rs`, spec E1-06 Pcurve row): a pcurve that is the

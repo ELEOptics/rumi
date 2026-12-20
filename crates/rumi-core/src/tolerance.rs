@@ -198,6 +198,16 @@ pub const MID_NODE_SAG: DistTol = DistTol(Length::new(0.02));
 /// on hex, barrel, lens 1 or Cooke Lens 1.
 pub const MESH_MIN_PIECE: DistTol = DistTol(Length::new(1e-3));
 
+/// The most a boundary piece may be turned by its own edge's tolerance before step 6 stops splitting it (spec E4-05,
+/// step 6, "Smallest piece", CR #3377: the user's "Approve at 1° (57×)", 2026-12-19). 1 degree (angle): a piece of an
+/// edge of tolerance `tol` is not split below `tol / tan(1°)`, about 57 times `tol`, since under that the file's own
+/// noise can turn it by more than this, and splitting it chases the noise. Measured over the whole fetched corpus and
+/// the committed tier (farm jobs rumi-9b6ac27, rumi-082664d and rumi-142fdfa): at 10 and 30 times `tol` (5.7 and 1.9
+/// degrees) ftc_07 rd and ftc_10 rb fall to "points coincide" and unrecoverable faces in the volume mesher, as with no
+/// floor at all; at 57 times nothing does, and stc_10 ap242-e2 leaves the round cap. On an edge of tolerance 1e-7 mm
+/// (a typical STEP default) the floor is under `MESH_MIN_PIECE`, which still holds.
+pub const MESH_PIECE_TURN: AngTol = AngTol(std::f64::consts::PI / 180.0);
+
 /// Passes in a row that each leave no fewer triangles under the sized angle floor (`Sizing::min_angle`) than the last
 /// such pass, which end a face's angle loop (spec E4-05 step 6, "no lower", CR #3332: the user's "P", 2026-12-16).
 /// 3 (count): the same patience as `IMPROVE_PATIENCE`, a constant of its own because it judges another loop. Measured on
@@ -454,6 +464,12 @@ pub const IMPROVE_STALL_GAIN: AngTol = AngTol(std::f64::consts::PI / 180.0);
 /// subsegments at the faces the restoring step leaves and recovers again. 6 (count), the user's choice on #3223: a
 /// termination guard; the measured parts need 1 round (four NIST parts) or 2 (`fixtures/repro/triplet-2816`).
 pub const RESTORE_SPLIT_ROUNDS: usize = 6;
+
+/// Facet rounds before a patch's refusal (spec E4-07 step 6.2 (5), CR #3294): when no fill and no expansion recovers a
+/// patch, each round splits the patch's outline subsegments that a node of the surface strictly encroaches and recovers
+/// again (Si and Gärtner 2010, section 6: Steiner points on segments make the subsegments Delaunay). 8 (count), the
+/// user's "Approve, cap 8" (2026-12-18): a termination guard; NIST stc_08 ap242-e3's brep:264 recovers after 1.
+pub const FACET_SPLIT_ROUNDS: usize = 8;
 
 /// The slope of the in-house mesher's interior size field (ADR-0083, CR #3370, row graded-size; the user's "0.35",
 /// 2026-12-17): the size at a point is min(h, s_i + this x its distance to boundary node p_i) over every p_i, s_i the
@@ -926,6 +942,12 @@ mod tests {
         assert_eq!(BISECTOR_DIR_FLOOR.ratio().value(), 1e-6);
         assert_eq!(BISECTOR_DEN_FLOOR, 1e-12);
         assert_eq!(OVERLAY_AREA_FACTOR.ratio().value(), 1.5);
+    }
+
+    #[test]
+    fn a_refused_facet_has_eight_split_rounds() {
+        // oracle: the user's answer on the Steiner CR (#3294, E4-07 step 6.2 (5), 2026-12-18): "Approve, cap 8"
+        assert_eq!(FACET_SPLIT_ROUNDS, 8);
     }
 
     #[test]
