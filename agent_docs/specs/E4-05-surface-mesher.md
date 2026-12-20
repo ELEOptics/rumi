@@ -313,6 +313,15 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      as in step 4. It is inserted under (d)'s rules (`OnFace` only, never on a constraint edge, never on a vertex). It
      is skipped when `invert` does not converge or when it lands in no kept triangle of the face. The circumcentre
      removes a small angle where the centroid of a skinny triangle leaves skinny children (Ruppert 1995).
+     - **Input corner** (CR [#3377]). A triangle whose smallest angle, at the corner opposite its shortest 3D side, lies
+       between two constraint edges that are both its sides is not bad by angle, and is not counted under the floor:
+       that angle is the corner's input angle, which no split of a piece and no point inside lifts (Ruppert 1995,
+       Shewchuk 2002: a triangle at an input angle `a` keeps an angle of at most `a`).
+       - **Why:** before, such a corner asked for its pieces round after round, each split leaving the same angle. A wedge
+         with a 14 degree corner took 23 rounds and split its pieces to 0.89 um
+         (`rumi-mesh-surf/tests/small_angle.rs`), and NIST stc_10 ap242-e2's node 329, a 14.6 degree corner, rode
+         the round cap.
+       - Its chord and normal tests still apply.
    - **Boundary-piece split** (*sized*; Ruppert 1995's segment split, in 3D). A boundary piece is a segment between two
      consecutive samples of one edge (step 2). A bad triangle (by chord, normal or angle: CR [#2449]) that has a 3D
      circumcentre `c` (inverted
@@ -343,7 +352,7 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      asked, are applied together after the last face; a piece asked by several faces or triangles
      is split once. The faces of the split pieces' edges, and the faces that asked, run again; the rounds end when no
      face asks. The new node is an ordinary boundary node: a later round can split either half.
-     - **Smallest piece.** A piece whose chord (the distance between its end nodes) is under `MESH_MIN_PIECE` is not split:
+     - **Smallest piece.** A piece whose chord (the distance between its end nodes) is under its floor is not split:
        it is refused, never asked for again, and the triangle that asked is left as it is, except that one bad by chord or normal gets its centroid (Chord read)
        (a refused piece is counted and
        is not an error). `MESH_MIN_PIECE` is a new `rumi_core::tolerance` constant, 1e-3 mm (`DistTol`, distance), added by
@@ -351,6 +360,18 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
        any sag the mesh is held to, and three decades over `COINCIDENT`, so each half of a piece it splits (at least 5e-4
        mm) cannot put two nodes within `COINCIDENT` of each other (`Check::SURFACE`). #2377 measured it with no piece
        refused on any of the four inputs (hex, barrel, lens 1, Cooke Lens 1); it is a guard, not a tuned value.
+       - **The floor** (CR [#3377]) is `MESH_MIN_PIECE`, or `tol / tan(MESH_PIECE_TURN)` when that is longer, where
+         `tol` is the tolerance of the piece's edge (the largest when several edges hold it, 0 for a piece of a face's cut).
+         It applies to every ask: chord, normal, angle and bowed.
+       - **Why:** under that length the edge's own tolerance can turn the piece by more than `MESH_PIECE_TURN`, so a
+         split chases the file's noise. NIST stc_10 ap242-e2's fillet face 139, a strip 0.67 mm wide between edges of
+         tolerance 1.9 and 4.1 um, had its angle-bad triangles' circumcentres land outside the strip and ask for its
+         pieces down to 1.2 um, to the round cap. Pieces split that far leave nodes that read as one point in the volume
+         mesher ("points coincide").
+       - **The value is the user's** ("Approve at 1° (57×)", 2026-12-19). Over the fetched corpus and the committed tier,
+         10 and 30 times `tol` (5.7 and 1.9 degrees) dropped ftc_07 rd and ftc_10 rb to refusals in the volume mesher, as
+         no floor did; 1 degree dropped nothing and freed stc_10 ap242-e2 from the round cap (farm jobs rumi-9b6ac27,
+         rumi-082664d and rumi-142fdfa, against rumi-3cae05e).
      - **Termination.** Each round's splits add nodes to a finite set of edges, and a piece under `MESH_MIN_PIECE` is
        refused, so the rounds are finite; the cap is `SPLIT_ROUND_CAP` = 120 rounds (a count, in `rumi-mesh-surf` like
        `DEFAULT_FACE_BUDGET`; CR [#3150], 60 until then). With asks collected across a face's passes the worst measured is
@@ -451,6 +472,9 @@ All in `rumi_core::tolerance`, each with unit, kind and a justification comment,
 - `MESH_FLOOR_PATIENCE` = 3 angle-only rounds in a row (a count), added by CR [#3332]: the "no lower" end's patience.
   It is the least that brings a ring's planar ends to the floor: in the first triangulation one end counts 234, 234, 234
   and the other 234, 234, 237 before it falls, and each later split round likewise.
+- `MESH_PIECE_TURN` = 1 degree (`AngTol`), added by CR [#3377]: a piece of an edge of tolerance `tol` is not split below
+  `tol / tan(MESH_PIECE_TURN)`, about 57 `tol` (step 6, "Smallest piece"). The user's value, chosen from 10, 30 and 57
+  times `tol` measured over the corpus.
 
 ## Onshape tolerance mapping (O4)
 
@@ -506,7 +530,9 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
   circumcentre is across, and a circumcentre within `COINCIDENT` of a two-use piece counts as off the face (CR [#3296]:
   `refine.rs`'s `a_two_use_piece_is_asked_for_a_point_on_it_or_in_its_sphere_never_for_one_across_it`, and `lib.rs`'s
   `a_ring_bore_settles_within_twelve_split_rounds` and `no_node_lands_a_hair_off_a_ring_cut`); a piece under `MESH_MIN_PIECE` is refused and
-  the mesh still returns; the round cap is `Failed` and names the face and the cap (a test with the cap set to 1 on barrel at 20 degrees, where
+  the mesh still returns; a corner under the floor between two constraint edges asks for none of its pieces (CR [#3377]:
+  `small_angle.rs`'s `a_corner_under_the_floor_does_not_ask_for_its_pieces`, and the fetched
+  `rumi-mesh-inhouse/tests/round_cap.rs`, stc_10 ap242-e2's surfaces inside the round cap); the round cap is `Failed` and names the face and the cap (a test with the cap set to 1 on barrel at 20 degrees, where
   more than one round is needed).
   The acceptance tests are plan [#2351]'s O1 and O2 (`rumi-mesh-tet/tests/surface_source.rs`), at `min_angle` 20 degrees
   (the user's floor, 2026-11-23): the sized hex prism, `triplet_barrel`, triplet lens 1 and Cooke Lens 1 have every
@@ -583,3 +609,4 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 [#3363]: https://github.com/ELEOptics/rumi/pull/3363
 [#3362]: https://github.com/ELEOptics/rumi/issues/3362
 [#3375]: https://github.com/ELEOptics/rumi/issues/3375
+[#3377]: https://github.com/ELEOptics/rumi/issues/3377

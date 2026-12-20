@@ -198,6 +198,16 @@ pub const MID_NODE_SAG: DistTol = DistTol(Length::new(0.02));
 /// on hex, barrel, lens 1 or Cooke Lens 1.
 pub const MESH_MIN_PIECE: DistTol = DistTol(Length::new(1e-3));
 
+/// The most a boundary piece may be turned by its own edge's tolerance before step 6 stops splitting it (spec E4-05,
+/// step 6, "Smallest piece", CR #3377: the user's "Approve at 1° (57×)", 2026-12-19). 1 degree (angle): a piece of an
+/// edge of tolerance `tol` is not split below `tol / tan(1°)`, about 57 times `tol`, since under that the file's own
+/// noise can turn it by more than this, and splitting it chases the noise. Measured over the whole fetched corpus and
+/// the committed tier (farm jobs rumi-9b6ac27, rumi-082664d and rumi-142fdfa): at 10 and 30 times `tol` (5.7 and 1.9
+/// degrees) ftc_07 rd and ftc_10 rb fall to "points coincide" and unrecoverable faces in the volume mesher, as with no
+/// floor at all; at 57 times nothing does, and stc_10 ap242-e2 leaves the round cap. On an edge of tolerance 1e-7 mm
+/// (a typical STEP default) the floor is under `MESH_MIN_PIECE`, which still holds.
+pub const MESH_PIECE_TURN: AngTol = AngTol(std::f64::consts::PI / 180.0);
+
 /// Passes in a row that each leave no fewer triangles under the sized angle floor (`Sizing::min_angle`) than the last
 /// such pass, which end a face's angle loop (spec E4-05 step 6, "no lower", CR #3332: the user's "P", 2026-12-16).
 /// 3 (count): the same patience as `IMPROVE_PATIENCE`, a constant of its own because it judges another loop. Measured on

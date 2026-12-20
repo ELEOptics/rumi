@@ -1309,14 +1309,17 @@ mod tests {
         assert!(report.is_pass(), "{report}");
     }
 
-    /// oracle: closed form. A 10 mm by 0.5 mm triangle has a 5.7 degree corner; sized with a 20 degree floor, its
-    /// circumcentre is 24.75 mm below the base, outside the face, so the base piece is asked to be split. A face
-    /// that asks is discarded by `mesh`, so it returns no triangles (and runs no flip pass on them).
+    /// oracle: closed form. A 10 mm by 0.5 mm rectangle triangulates as two right triangles, each with a 2.9 degree
+    /// corner between a long side and the diagonal, which is not an input corner (CR #3377, ADR-0087: the triangle
+    /// (0, 0), (10, 0), (5, 0.5) this test used is all input corners). Sized with a 20 degree floor, a triangle's
+    /// circumcentre is the diagonal's midpoint (5, 0.25), inside its long side's diametral sphere (radius 5 mm), so that
+    /// piece is asked to be split. A face that asks is discarded by `mesh`, so it returns no triangles (and runs no flip
+    /// pass on them).
     #[test]
     fn an_asking_face_returns_no_triangles() {
-        let outer = [[0., 0.], [10., 0.], [5., 0.5]];
+        let outer = [[0., 0.], [10., 0.], [10., 0.5], [0., 0.5]];
         let (brep, f) = plane_face(false, &outer, &[], 0.0);
-        let verts: Vec<VertexId> = (0..3)
+        let verts: Vec<VertexId> = (0..outer.len())
             .map(|i| {
                 brep.edge(
                     brep.trim(brep.loop_(brep.face(f).loops[0]).trims[i])
