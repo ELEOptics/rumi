@@ -1,9 +1,11 @@
 //! Spec E4-13 (row AW): one triplet lens solved on the hex mesh lands within R9's band of its Tet10 value.
 //!
 //! oracle: metamorphic R9's band (roadmap R9): on each face the hex run at `h / 2` differs from the Tet10 value
-//! extrapolated from `h` and `h / 2` (Richardson, order 2) by at most the band: the larger of twice the hex run's own
-//! change under the halving and the Tet10 run's own change under its last halving (R17's rule, the user 2026-12-08:
-//! a run that barely changes otherwise gets a band below the reference's own error; applied to R9 by the user
+//! extrapolated from `h` and `h / 2` (Richardson, order 2) by at most the band: twice the larger of the hex run's own
+//! change under the halving and the Tet10 run's own change under its last halving (ADR-0086, the user 2026-12-19,
+//! "Widen by a stated rule": the Tet10 run's change is only an estimate of the reference's own error, so it takes the
+//! factor too; until then the larger of twice the hex change and the Tet10 change, R17's rule, the user 2026-12-08: a
+//! run that barely changes otherwise gets a band below the reference's own error; applied to R9 by the user
 //! 2026-12-10, "Your R17 rule (Recommended)"). The Tet10 runs are `rumi_mesh_inhouse::mesh_parts` then `promote` on the same `CappedDisc`; both are
 //! solved with `rumi_fem` (`run_static` refuses hexes until row AX). `solve_conduction` solves a Tet10 mesh as Tet4
 //! on its corners (ADR-0024), so the thermal reference is in effect Tet4; the elastic one is Tet10.
@@ -199,7 +201,7 @@ fn scalars(mesh: &VolumeMesh) -> [f64; 4] {
 
 /// Given the lens meshed as hexes at 1 and 0.5 mm and as Tet10 at 1 and 0.5 mm; when each is solved; then the
 /// hex mesh's tags are the Tet10 mesh's, and each scalar of the finer hex run is within R9's band of the Tet10
-/// value extrapolated from its two runs: the larger of twice the hex run's change and the Tet10 run's change.
+/// value extrapolated from its two runs: twice the larger of the hex run's change and the Tet10 run's change.
 #[test]
 fn one_lens_is_within_r9s_band_of_tet10() {
     let disc = lens();
@@ -236,7 +238,7 @@ fn one_lens_is_within_r9s_band_of_tet10() {
     let names = ["T front", "T back", "u_z front", "u_z back"];
     for i in 0..4 {
         let tet = t2[i] + (t2[i] - t1[i]) / 3.0;
-        let band = (BAND_FACTOR * (h2[i] - h1[i]).abs()).max((t2[i] - t1[i]).abs());
+        let band = BAND_FACTOR * (h2[i] - h1[i]).abs().max((t2[i] - t1[i]).abs());
         let off = (h2[i] - tet).abs();
         println!(
             "{}: hex {} -> {}, tet10 {} -> {} (extrapolated {tet}), off {off}, band {band}",

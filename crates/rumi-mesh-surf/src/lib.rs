@@ -7,7 +7,7 @@ mod refine;
 
 use rumi_brep::{Brep, FaceId, LoopKind, SolidId, TrimKind};
 use rumi_core::Error;
-use rumi_core::tolerance::{AngTol, DistTol, MESH_ANGLE, MESH_CHORD};
+use rumi_core::tolerance::{AngTol, COINCIDENT, DistTol, MESH_ANGLE, MESH_CHORD};
 use rumi_core::units::{Angle, Length};
 use rumi_mesh::SurfaceMesh;
 use std::collections::{BTreeMap, BTreeSet};
@@ -372,15 +372,21 @@ fn mesh_chords_capped(
             .filter(|f| again.contains(f))
             .collect();
     }
+    let face_tris: Vec<(FaceId, Vec<[usize; 3]>)> = faces
+        .iter()
+        .map(|&f| (f, results.remove(&f).unwrap_or_default()))
+        .collect();
+    let mut positions = cache.positions().to_vec();
+    snap_to_planes(
+        brep,
+        face_tris.iter().map(|(f, t)| (*f, t.as_slice())),
+        &mut positions,
+    );
     let mut boundary: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
-    for &f in &faces {
-        boundary
-            .entry(tag_of(f))
-            .or_default()
-            .extend(results.remove(&f).unwrap_or_default());
+    for (f, tris) in face_tris {
+        boundary.entry(tag_of(f)).or_default().extend(tris);
     }
     // A triangulation abandoned for a split took node ids no triangle uses: number the used nodes again, in order.
-    let mut positions = cache.positions().to_vec();
     let mut renumber: Option<Vec<usize>> = None;
     if rounds > 1 {
         let used: BTreeSet<usize> = boundary.values().flatten().flatten().copied().collect();
@@ -871,5 +877,139 @@ mod two_use_tests {
     fn no_node_lands_a_hair_off_a_ring_cut() {
         let (_, near) = ring(15.0, 40.0, 100.0, SPLIT_ROUND_CAP).expect("the ring meshes");
         assert_eq!(near, 0, "nodes within COINCIDENT of the cut and off it");
+    }
+}
+
+/// Spec E4-05 Outputs (the plane snap, flat-faces CR): every node of a face whose surface is a plane normal to an axis
+/// takes the plane's coordinate exactly. A vertex or edge sample rounded off it (an inch file's import, a rational edge
+/// evaluated in f64) is moved onto it, by at most `COINCIDENT`; a node farther off is left where it is (within its edge's
+/// or vertex's tolerance, which the gap gate holds to the chord).
+/// ADR-0040's facet split needs a planar patch's triangles exactly coplanar, so an ulp off the plane breaks the patch.
+/// A node on two such faces lies on both planes, normal to two different axes, and takes both coordinates.
+fn snap_to_planes<'a>(
+    brep: &Brep,
+    faces: impl IntoIterator<Item = (FaceId, &'a [[usize; 3]])>,
+    nodes: &mut [rumi_core::units::Point3],
+) {
+    for (f, tris) in faces {
+        let Some(rumi_nurbs::Analytic::Plane { frame }) =
+            brep.surface(brep.face(f).surface).analytic()
+        else {
+            continue;
+        };
+        let n = [frame.z_axis.x, frame.z_axis.y, frame.z_axis.z].map(Length::value);
+        let Some(k) = (0..3).find(|&k| n[k].abs() == 1.0 && (0..3).all(|j| j == k || n[j] == 0.0))
+        else {
+            continue;
+        };
+        let c = [frame.origin.x, frame.origin.y, frame.origin.z][k];
+        for &i in tris.iter().flatten() {
+            let q = &mut nodes[i];
+            let at = match k {
+                0 => &mut q.x,
+                1 => &mut q.y,
+                _ => &mut q.z,
+            };
+            if (at.value() - c.value()).abs() <= COINCIDENT.length().value() {
+                *at = c;
+            }
+        }
+    }
+}
+
+/// The plane snap, spec E4-05 Outputs as amended by the flat-faces CR: a node of a face on a plane normal to an axis
+/// has the plane's coordinate exactly, a move of at most `COINCIDENT`.
+#[cfg(test)]
+mod plane_snap_tests {
+    use super::*;
+    use rumi_brep::{BrepBuilder, NoChecker, TrimInput};
+    use rumi_core::units::{Param, Point2, Point3, Vector3};
+    use rumi_nurbs::{Curve2D, Curve3D, Frame, Surface};
+
+    fn knots() -> Vec<Param> {
+        [0.0, 0.0, 1.0, 1.0].map(Param::new).to_vec()
+    }
+
+    fn p(x: f64, y: f64, z: f64) -> Point3 {
+        Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        }
+    }
+
+    fn v(x: f64, y: f64, z: f64) -> Vector3 {
+        Vector3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        }
+    }
+
+    /// A one-face solid, and its face, on the plane z = `PLANE`, a triangle with corners (0, 0), (10, 0) and (0, 10) whose vertices sit
+    /// at the heights `z`, joined by straight edges.
+    fn triangle_at(z: [f64; 3]) -> (Brep, FaceId) {
+        let mut b = BrepBuilder::new(NoChecker).with_ceiling(DistTol::new(Length::new(1.0)));
+        let frame = Frame {
+            origin: p(0.0, 0.0, PLANE),
+            x_axis: v(1.0, 0.0, 0.0),
+            z_axis: v(0.0, 0.0, 1.0),
+        };
+        let s = b.add_surface(
+            Surface::plane(
+                &frame,
+                (Length::new(0.0), Length::new(10.0)),
+                (Length::new(0.0), Length::new(10.0)),
+            )
+            .unwrap(),
+        );
+        let xy = [[0.0, 0.0], [10.0, 0.0], [0.0, 10.0]];
+        let corners: Vec<Point3> = (0..3).map(|i| p(xy[i][0], xy[i][1], z[i])).collect();
+        let vs: Vec<_> = corners.iter().map(|&c| b.add_vertex(c)).collect();
+        let uv = |q: [f64; 2]| Point2 {
+            x: Length::new(q[0]),
+            y: Length::new(q[1]),
+        };
+        let dom = (Param::new(0.0), Param::new(1.0));
+        let mut trims = Vec::new();
+        for i in 0..3 {
+            let j = (i + 1) % 3;
+            let c3 = b
+                .add_curve3d(Curve3D::new(1, knots(), vec![corners[i], corners[j]], None).unwrap());
+            let c2 =
+                b.add_curve2d(Curve2D::new(1, knots(), vec![uv(xy[i]), uv(xy[j])], None).unwrap());
+            let e = b.add_edge(c3, dom, [vs[i], vs[j]]);
+            trims.push(b.add_trim(TrimInput {
+                edge: Some(e),
+                vertices: [vs[i], vs[j]],
+                reversed: false,
+                kind: None,
+                curve: c2,
+                domain: dom,
+            }));
+        }
+        let l = b.add_loop(LoopKind::Outer, trims);
+        let f = b.add_face(s, false, vec![l], None);
+        let sh = b.add_shell(vec![f], 0);
+        b.add_solid(vec![sh]);
+        (b.build().unwrap(), f)
+    }
+
+    const PLANE: f64 = 10.0;
+
+    /// Given a triangle on z = 10 whose corner (0, 0) is an ulp above the plane (an inch file's rounding) and whose
+    /// corner (10, 0) is 10 x `COINCIDENT` above it; when its nodes are snapped; then the first corner's node is on the
+    /// plane exactly and the second is left where it is.
+    #[test]
+    fn a_node_within_coincident_of_its_faces_axis_plane_is_moved_onto_it_and_one_farther_is_not() {
+        let ulp = f64::from_bits(PLANE.to_bits() + 1);
+        let far = PLANE + 10.0 * COINCIDENT.length().value();
+        let z = [ulp, far, PLANE];
+        let (brep, face) = triangle_at(z);
+        let mut nodes = vec![p(0.0, 0.0, z[0]), p(10.0, 0.0, z[1]), p(0.0, 10.0, z[2])];
+        snap_to_planes(&brep, [(face, &[[0, 1, 2]][..])], &mut nodes);
+        assert_eq!(nodes[0].z.value(), PLANE, "an ulp off is snapped");
+        assert_eq!(nodes[1].z.value(), far, "10 x COINCIDENT off is not moved");
+        assert_eq!(nodes[2].z.value(), PLANE);
     }
 }

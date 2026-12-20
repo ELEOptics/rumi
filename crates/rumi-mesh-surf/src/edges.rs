@@ -233,6 +233,20 @@ impl<'a> EdgeCache<'a> {
         self.refused.len()
     }
 
+    /// The tolerance of the edge that holds `piece`, the largest when several do, in mm; 0 for a piece of a face's cut,
+    /// which has no tolerance of its own. Sets the piece floor `tol / tan(MESH_PIECE_TURN)` (spec E4-05, step 6,
+    /// "Smallest piece", CR #3377).
+    pub(crate) fn piece_tolerance(&self, piece: [usize; 2]) -> f64 {
+        self.holders.get(&piece).map_or(0.0, |by| {
+            by.keys()
+                .map(|w| match w {
+                    Split::Edge(e) => self.brep.edge(*e).tolerance.length().value(),
+                    Split::Cut(_) => 0.0,
+                })
+                .fold(0.0, f64::max)
+        })
+    }
+
     /// Splits the boundary piece whose end nodes are `piece` at its arc-length midpoint on the edge's curve (read off a
     /// polyline of 200 chords between its two parameters): the new parameter, point and node join the edge's samples,
     /// so every face of the edge sees them. Pieces of other edges (or of one closed edge) with the same two end nodes
