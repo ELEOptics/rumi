@@ -565,7 +565,8 @@ fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 /// in `cache` ([`EdgeCache::ask`]) and that triangle takes no point. The face keeps refining: the triangles that do not
 /// ask take their points, until a pass inserts nothing (or one round of the angle rule's "no lower", counted on the
 /// triangles that do not ask; CR #3332's patience is not applied there), and `refine` returns with the face's asks held for the round (CR #3150); the caller (`mesh`) splits the
-/// asked pieces and triangulates the faces again. A piece under `MESH_MIN_PIECE` is refused
+/// asked pieces and triangulates the faces again. A piece under its floor ([`piece_floor`]: `MESH_MIN_PIECE`, or its
+/// edge's tolerance over `tan(MESH_PIECE_TURN)` when that is longer) is refused
 /// instead ([`EdgeCache::refuse`]): its triangle is left as it is, except that one bad by chord or normal gets its
 /// centroid. A round where a chord- or normal-bad triangle exists but no node can be inserted asks for the longest
 /// boundary side of each bad triangle instead, and returns the same way.
@@ -700,6 +701,7 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             } else if let Some(floor) = floor
                 && let Some((smallest, centre)) = triangle_angle_and_circumcentre(corners)
                 && smallest < floor
+                && !at_input_corner(cdt, *t, &corners)
             {
                 under += 1;
                 if let Some(at) = *placed
@@ -741,7 +743,7 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             if cache.is_refused(piece) {
                 return false;
             }
-            if len < rumi_core::tolerance::MESH_MIN_PIECE.length().value() {
+            if len < piece_floor(cache.piece_tolerance(piece)) {
                 cache.refuse(piece);
                 return false;
             }
@@ -1532,6 +1534,42 @@ fn normals_differ(brep: &Brep, face: FaceId, uv: &[[Param; 2]; 3], angle: f64) -
             sin.atan2(cos) > angle
         })
     })
+}
+
+/// The shortest boundary piece step 6 splits, in mm, for a piece of an edge of tolerance `tol` mm (spec E4-05, step 6,
+/// "Smallest piece", CR #3377): `MESH_MIN_PIECE`, or `tol / tan(MESH_PIECE_TURN)` when that is longer. Under it, the
+/// edge's own tolerance can turn the piece by more than `MESH_PIECE_TURN`, so splitting it chases the file's noise:
+/// on NIST stc_10 ap242-e2 the asks went down to 1.2 um on edges of tolerance 1.9 and 4.1 um, and pieces split that far
+/// leave nodes that read as one point in the volume mesher.
+fn piece_floor(tol: f64) -> f64 {
+    let turn = rumi_core::tolerance::MESH_PIECE_TURN.radians();
+    rumi_core::tolerance::MESH_MIN_PIECE
+        .length()
+        .value()
+        .max(tol / turn.tan())
+}
+
+/// True when the smallest angle of the kept triangle `t` (lifted corners `corners`), at the corner opposite its
+/// shortest 3D side, lies between two constraint edges that are both its sides: the angle is the corner's input angle,
+/// and no split of a piece or point inside lifts it (spec E4-05, step 6, "Input corner", CR #3377; Ruppert 1995,
+/// Shewchuk 2002). Such a triangle is not bad by angle.
+fn at_input_corner(cdt: &Cdt, t: [usize; 3], corners: &[[f64; 3]; 3]) -> bool {
+    let len2 = |a: [f64; 3], b: [f64; 3]| (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>();
+    // Side j joins corners j and j + 1, so corner k is between sides k and k + 2 and opposite side k + 1.
+    let sides = [0, 1, 2].map(|j| len2(corners[j], corners[(j + 1) % 3]));
+    let shortest = (0..3)
+        .min_by(|&a, &b| sides[a].total_cmp(&sides[b]))
+        .expect("three sides");
+    let k = (shortest + 2) % 3;
+    let constraint = |j: usize| {
+        let (a, b) = (
+            FixedVertexHandle::from_index(t[j]),
+            FixedVertexHandle::from_index(t[(j + 1) % 3]),
+        );
+        cdt.get_edge_from_neighbors(a, b)
+            .is_some_and(|e| cdt.is_constraint_edge(e.fix().as_undirected()))
+    };
+    constraint(k) && constraint((k + 2) % 3)
 }
 
 /// The smallest angle, in radians, and the circumcentre of the 3D triangle `p`; `None` for a degenerate one
@@ -3472,7 +3510,11 @@ mod tests {
     fn a_piece_under_the_smallest_is_refused_and_a_longer_one_is_asked_for() {
         // oracle: closed form. The obtuse triangle (0,0), (w,0), (w/2, w/5) on the plane z = 0 has its smallest angle
         // atan(2/5) = 21.8 degrees, under the 30 degree floor, and its circumcentre (w/2, -21 w / 40) is outside it, in no
-        // diametral sphere (the base's has radius w/2), so the nearest piece is the base. At w = 0.0005 mm it is under
+        // diametral sphere (the base's has radius w/2), so the nearest piece is the base. Its apex is a point inside the
+        // face, the triangle (0,0), (w,0), (w/2, w/5 + w sqrt(29) / 10), so its legs are not constraint edges and
+        // neither 21.8 degree corner is an input corner (CR #3377, ADR-0087: as the face itself, both were). The face's
+        // other two triangles are isosceles about the apex, with angles of 111.8, 34.1 and 34.1 degrees, over the floor.
+        // At w = 0.0005 mm it is under
         // `MESH_MIN_PIECE` (1e-3): refused, nothing asked for, nothing inserted, and `refine` returns. At w = 0.05 mm
         // the base is asked for.
         let (brep, f) = cylinder_face();
@@ -3534,7 +3576,8 @@ mod tests {
             let mut cache = EdgeCache::new(&brep, Vec::<VertexId>::new(), &floor);
             let mut cdt = Cdt::new();
             let mut node_of = Vec::new();
-            let hs: Vec<_> = [[0., 0.], [w, 0.], [w / 2.0, w / 5.0]]
+            let top = w / 5.0 + w * 29f64.sqrt() / 10.0;
+            let hs: Vec<_> = [[0., 0.], [w, 0.], [w / 2.0, top], [w / 2.0, w / 5.0]]
                 .iter()
                 .map(|c| {
                     node_of.push(cache.add_node(pt(c[0], c[1], 0.0)));
@@ -3555,7 +3598,7 @@ mod tests {
                 &floor,
             )
             .unwrap();
-            assert_eq!(cdt.num_vertices(), 3, "a vertex was inserted at w = {w}");
+            assert_eq!(cdt.num_vertices(), 4, "a vertex was inserted at w = {w}");
             cache
         };
         let mut short = triangle(0.0005);
