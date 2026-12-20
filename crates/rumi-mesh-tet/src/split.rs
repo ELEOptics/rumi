@@ -418,4 +418,69 @@ mod tests {
             "no patch z"
         );
     }
+
+    /// The tetrahedron of the test above, its faces tagged by `tags`.
+    fn tetrahedron(tags: [&str; 4]) -> SurfaceMesh {
+        let faces = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]];
+        let mut boundary: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
+        for (t, f) in tags.into_iter().zip(faces) {
+            boundary.entry(t.to_string()).or_default().push(f);
+        }
+        let shell: Vec<String> = boundary.keys().cloned().collect();
+        SurfaceMesh {
+            nodes: vec![
+                p(0.0, 0.0, 0.0),
+                p(2.0, 0.0, 0.0),
+                p(1.0, 0.5, 0.0),
+                p(1.0, 0.3, 1.0),
+            ],
+            boundary,
+            shells: vec![shell],
+            genus: vec![0],
+        }
+    }
+
+    /// Given the tetrahedron above, and a refused triangle [0, 1, 4] of patch `a` whose node 4 is a point the recovery
+    /// added, which the facet round's surface does not have (NIST stc_10 ap242-e2's brep:52 under the thin-wall cap
+    /// prototype: [167, 168, 191079], the surface holding 191,079 nodes); when `a` takes a facet round (E4-07 step 6.2
+    /// (5)); then the patch is found by the triangle's nodes the surface has, 0 and 1, and the round is the one the
+    /// triangle [0, 1, 2] takes: 0-1 split. And when two patches of the refused triangle's tag hold those nodes, which
+    /// one was refused is not known, so no round is taken.
+    /// oracle: closed-form only patch `a` of tag `a` holds both 0 and 1; with faces 0-2-1 and 0-3-2 both tagged `a`, two
+    /// patches of `a` (two planes) hold both 0 and 2
+    #[test]
+    fn a_refused_triangle_holding_a_point_the_recovery_added_finds_its_patch_by_the_nodes_the_surface_has()
+     {
+        let mut work = tetrahedron(["a", "b", "c", "d"]);
+        let mut added = Vec::new();
+        let start = patches(&work);
+        let carried = facet_split(&mut work, start, &[0, 1, 4], "a", &mut added)
+            .expect("patch a holds 0 and 1, and 0-1 is encroached by node 2");
+        let mut by_input = tetrahedron(["a", "b", "c", "d"]);
+        let mut added_by_input = Vec::new();
+        let start = patches(&by_input);
+        let expected = facet_split(&mut by_input, start, &[0, 1, 2], "a", &mut added_by_input)
+            .expect("0-1 is encroached by node 2");
+        assert_eq!(work.nodes, by_input.nodes);
+        assert_eq!(work.boundary, by_input.boundary);
+        let triangles = |p: &Patches| {
+            p.patches
+                .iter()
+                .map(|x| x.triangles.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(triangles(&carried), triangles(&expected));
+
+        let mut two = tetrahedron(["a", "b", "a", "d"]);
+        let start = patches(&two);
+        assert_eq!(
+            start.patches.iter().filter(|x| x.tag == "a").count(),
+            2,
+            "faces 0-2-1 and 0-3-2 are two planes"
+        );
+        assert!(
+            facet_split(&mut two, start, &[0, 2, 4], "a", &mut Vec::new()).is_none(),
+            "both patches of a hold 0 and 2"
+        );
+    }
 }
