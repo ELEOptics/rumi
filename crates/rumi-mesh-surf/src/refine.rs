@@ -428,11 +428,13 @@ pub(crate) fn run<P: Plane + ?Sized>(
 ) -> Result<(), Error> {
     if params.sizing.is_some() {
         size(brep, face, cdt, plane, node_of, boundary, cache, params)?;
+        grade(brep, face, cdt, plane, node_of, boundary, cache, params)?;
         loop {
             refine(brep, face, cdt, plane, node_of, boundary, cache, params)?;
             // A face that asked for a boundary piece to be split runs steps 5 and 6 on, collecting its asks, and is
             // abandoned for the round when they add nothing (spec E4-05, step 6; CR #3150).
-            let added = size(brep, face, cdt, plane, node_of, boundary, cache, params)?;
+            let added = size(brep, face, cdt, plane, node_of, boundary, cache, params)?
+                + grade(brep, face, cdt, plane, node_of, boundary, cache, params)?;
             if added == 0 {
                 return Ok(());
             }
@@ -971,6 +973,73 @@ pub(crate) fn size<P: Plane + ?Sized>(
     }
     let first = node_of.len();
     plane.lift_new(brep, face, cdt, node_of, cache)?;
+    Ok(node_of.len() - first)
+}
+
+/// The thin-wall cap's too-big pass after step 5 (spec E4-05, row graded-surface): under a surface field, a kept
+/// triangle whose longest 3D side is over `MESH_GRADE_TOO_BIG` times the field at its centroid, where the field is
+/// under h, takes its uv centroid, until none does. Returns the vertices added; with no field, none.
+#[allow(clippy::too_many_arguments)]
+fn grade<P: Plane + ?Sized>(
+    brep: &Brep,
+    face: FaceId,
+    cdt: &mut Cdt,
+    plane: &mut P,
+    node_of: &mut Vec<usize>,
+    boundary: usize,
+    cache: &mut EdgeCache<'_>,
+    params: &Params,
+) -> Result<usize, Error> {
+    if cache.field.is_none() {
+        return Ok(0);
+    }
+    let first = node_of.len();
+    let k = rumi_core::tolerance::MESH_GRADE_TOO_BIG.value();
+    loop {
+        let tris = kept(cdt);
+        let mut pts: Vec<[f64; 2]> = Vec::new();
+        {
+            let field = cache.field.as_ref().expect("a field");
+            let pos = cache.positions();
+            for t in &tris {
+                let c = t.map(|i| xyz(pos[node_of[i]]));
+                let d = |a: [f64; 3], b: [f64; 3]| {
+                    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+                };
+                let longest = d(c[0], c[1]).max(d(c[1], c[2])).max(d(c[2], c[0]));
+                let g = [0, 1, 2].map(|k| (c[0][k] + c[1][k] + c[2][k]) / 3.0);
+                let hs = field.at(g);
+                if hs < field.h() && longest > k * hs {
+                    let uv = t.map(|i| plane.corner_uv(cdt, i));
+                    pts.push(plane.centroid(cdt, *t, &uv));
+                }
+            }
+        }
+        if pts.is_empty() {
+            break;
+        }
+        let before = cdt.num_vertices();
+        for [x, y] in pts {
+            insert_uv(cdt, x, y).map_err(|e| Error::Failed {
+                what: "mesh-surf face",
+                detail: format!("face {}: graded insert: {e}", face.index()),
+            })?;
+            if cdt.num_vertices() - boundary > params.max_points_per_face {
+                return Err(Error::Failed {
+                    what: "mesh-surf face",
+                    detail: format!(
+                        "face {}: over its insertion budget of {} (graded)",
+                        face.index(),
+                        params.max_points_per_face
+                    ),
+                });
+            }
+        }
+        if cdt.num_vertices() == before {
+            break;
+        }
+        plane.lift_new(brep, face, cdt, node_of, cache)?;
+    }
     Ok(node_of.len() - first)
 }
 

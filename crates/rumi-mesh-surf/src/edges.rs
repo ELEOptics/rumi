@@ -78,6 +78,47 @@ pub struct EdgeCache<'a> {
     /// the sampling and the splits, so [`Self::split_piece`] reads a piece's lists without scanning all of them (row
     /// uv-step6-speed).
     holders: BTreeMap<[usize; 2], BTreeMap<Split, usize>>,
+    /// The surface size field of the thin-wall cap (spec E4-05, row graded-surface), when the surface is meshed under
+    /// one: step 2 halves each piece over the field at its midpoint, and step 5's too-big pass reads it.
+    pub(crate) field: Option<SizeField>,
+}
+
+/// The surface size field of the thin-wall cap (spec E4-05): h_s(x) = min(h, min_i(s_i + slope |x - p_i|)) over the
+/// feature points p_i of sizes s_i.
+#[derive(Debug)]
+pub(crate) struct SizeField {
+    pts: Vec<[f64; 3]>,
+    s: Vec<f64>,
+    h: f64,
+    slope: f64,
+}
+
+impl SizeField {
+    /// The field of feature points `pts` of sizes `s`, capped at `h`, growing at `slope`.
+    pub(crate) fn new(pts: Vec<[f64; 3]>, s: Vec<f64>, h: f64, slope: f64) -> Self {
+        SizeField { pts, s, h, slope }
+    }
+
+    /// The mesh size, where the field does not ask for less.
+    pub(crate) fn h(&self) -> f64 {
+        self.h
+    }
+
+    /// The field at `x`.
+    pub(crate) fn at(&self, x: [f64; 3]) -> f64 {
+        let mut m = self.h;
+        for (p, s) in self.pts.iter().zip(&self.s) {
+            if *s >= m {
+                continue;
+            }
+            let d = ((p[0] - x[0]).powi(2) + (p[1] - x[1]).powi(2) + (p[2] - x[2]).powi(2)).sqrt();
+            let v = s + self.slope * d;
+            if v < m {
+                m = v;
+            }
+        }
+        m
+    }
 }
 
 /// The chords of the polyline a piece's arc-length midpoint is read off (spec E4-05, step 6, "Boundary-piece split").
@@ -117,7 +158,32 @@ impl<'a> EdgeCache<'a> {
             asks: BTreeSet::new(),
             refused: BTreeSet::new(),
             holders: BTreeMap::new(),
+            field: None,
         }
+    }
+
+    /// Appends the ends of `[a, b]`'s pieces, halved until each is at most the field at its midpoint (spec E4-05 step 2
+    /// under the thin-wall cap), at most `MESH_GRADE_HALVINGS` times.
+    fn graded(
+        &self,
+        path: &Path,
+        a: Param,
+        b: Param,
+        depth: u32,
+        out: &mut Vec<Param>,
+    ) -> Result<(), Error> {
+        let field = self.field.as_ref().expect("a field");
+        let (pa, pb) = ((path.eval)(a)?, (path.eval)(b)?);
+        let m = Param::new(0.5 * (a.value() + b.value()));
+        let pm = (path.eval)(m)?;
+        let len =
+            ((pb[0] - pa[0]).powi(2) + (pb[1] - pa[1]).powi(2) + (pb[2] - pa[2]).powi(2)).sqrt();
+        if depth >= rumi_core::tolerance::MESH_GRADE_HALVINGS || len <= field.at(pm) {
+            out.push(b);
+            return Ok(());
+        }
+        self.graded(path, a, m, depth + 1, out)?;
+        self.graded(path, m, b, depth + 1, out)
     }
 
     /// Sets the chord of each face in `faces` and of each edge in `edges` (B2 of #3325), before anything is sampled.
@@ -379,6 +445,13 @@ impl<'a> EdgeCache<'a> {
         let mut params = vec![path.domain.0];
         if let Some(h) = self.max_edge {
             params = self.equal_pieces(path, h)?;
+            if self.field.is_some() {
+                let mut out = vec![params[0]];
+                for w in params.windows(2) {
+                    self.graded(path, w[0], w[1], 0, &mut out)?;
+                }
+                params = out;
+            }
         } else {
             let mut cuts = vec![path.domain.0];
             cuts.extend(path.knots.iter().copied());
@@ -699,6 +772,17 @@ fn insert_sample(s: &mut EdgeSamples, i: usize, t: f64, p: Point3, node: usize) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Given one feature point of size 1 mm at the origin, h = 10 mm and slope 0.35; when the field is read; then it is
+    /// 1 at the point, 1 + 0.35 x 2 = 1.7 at 2 mm, and h far off.
+    /// oracle: closed-form h_s(x) = min(h, s + slope |x - p|)
+    #[test]
+    fn a_size_field_grows_from_its_point_at_its_slope_up_to_h() {
+        let f = SizeField::new(vec![[0.0; 3]], vec![1.0], 10.0, 0.35);
+        assert_eq!(f.at([0.0; 3]), 1.0);
+        assert_eq!(f.at([2.0, 0.0, 0.0]), 1.0 + 0.35 * 2.0);
+        assert_eq!(f.at([100.0, 0.0, 0.0]), 10.0);
+    }
     use rumi_brep::{BrepBuilder, LoopKind, NoChecker, TrimInput};
     use rumi_core::tolerance::MESH_CHORD;
     use rumi_core::units::{Length, Ratio};

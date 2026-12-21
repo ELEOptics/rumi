@@ -12,6 +12,10 @@ use rumi_core::units::{Angle, Length};
 use rumi_mesh::SurfaceMesh;
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::edges::SizeField;
+
+mod thin;
+
 /// The insertion budget of one face, in points (a count, not a tolerance). 100 000. At the default chord of
 /// 0.01 mm the densest face estimated in spec E4-05 needs about 1000 inserted points; the budget is two decades
 /// above, so a face over it is mis-sampled or degenerate, not large.
@@ -151,13 +155,37 @@ pub(crate) fn mesh_capped(
     mesh_chords_capped(brep, solid, params, &BTreeMap::new(), cap)
 }
 
-/// [`mesh_with_chords`] with the round cap `cap` in place of [`SPLIT_ROUND_CAP`].
+/// [`mesh_with_chords`] with the round cap `cap` in place of [`SPLIT_ROUND_CAP`]. A sized mesh takes the thin-wall cap
+/// (spec E4-05, row graded-surface): the surface is meshed once at its size, and where [`thin::points`] finds walls
+/// thinner than `MESH_THIN_REACH` times h it is meshed again under the field graded from them at `GRADE_SLOPE`.
 fn mesh_chords_capped(
     brep: &Brep,
     solid: SolidId,
     params: &Params,
     chords: &BTreeMap<FaceId, DistTol>,
     cap: usize,
+) -> Result<(SurfaceMesh, SplitReport), Error> {
+    let first = mesh_in_field(brep, solid, params, chords, cap, None)?;
+    let Some(sizing) = params.sizing else {
+        return Ok(first);
+    };
+    let h = sizing.max_edge.value();
+    let (pts, sizes) = thin::points(&first.0, h);
+    if pts.is_empty() {
+        return Ok(first);
+    }
+    let field = SizeField::new(pts, sizes, h, rumi_core::tolerance::GRADE_SLOPE.value());
+    mesh_in_field(brep, solid, params, chords, cap, Some(field))
+}
+
+/// One pass of [`mesh_chords_capped`]: the surface at `params`, its edges and faces graded by `field` when given.
+fn mesh_in_field(
+    brep: &Brep,
+    solid: SolidId,
+    params: &Params,
+    chords: &BTreeMap<FaceId, DistTol>,
+    cap: usize,
+    field: Option<SizeField>,
 ) -> Result<(SurfaceMesh, SplitReport), Error> {
     let chord = params.chord.length().value();
     let angle = params.angle.radians();
@@ -281,6 +309,7 @@ fn mesh_chords_capped(
             .collect();
         cache.set_chords(face_chords, edge_chords);
     }
+    cache.field = field;
     let tag_of = |f: FaceId| {
         brep.face(f)
             .tag

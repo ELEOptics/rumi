@@ -480,6 +480,42 @@ pub const FACET_SPLIT_ROUNDS: usize = 8;
 /// adds nodes for a fraction that flattens near 14%; a steeper one misses the bar.
 pub const GRADE_SLOPE: Ratio = Ratio::new(0.35);
 
+/// The thin-wall cap's size per unit of wall thickness (spec E4-05, the thin-wall cap, row graded-surface; the user's
+/// "Thin-wall cap, prototype", 2026-12-19, and "Raise the tier's CPU budget", keeping k = 3, 2026-12-20): a surface
+/// triangle with an opposed face at a distance t under `MESH_THIN_REACH` times h gives a feature point of size 3 t,
+/// where 3 t is under h, and the surface is graded from it at `GRADE_SLOPE`. 3 (ratio). A tet on a surface triangle of
+/// inradius r with its fourth node across a wall of thickness t has a dihedral of at most atan(t / r), so a wall meshed
+/// at 15.6 times its thickness (NIST ctc_03 rc's 1.9 mm plate at 29.7 mm) cannot pass R6's bar. Measured on ctc_03 rc
+/// alone (farm rumi-6dc5487, one quiet host): k = 2, 3, 4, 5 and 6 give a worst dihedral of 0.00, 12.49, 10.29, 10.29
+/// and 8.33 degrees in 123, 109, 91, 74 and 59 CPU s, against 4.0 degrees in 34 s without the cap.
+pub const MESH_THIN_K: Ratio = Ratio::new(3.0);
+
+/// The thin-wall cap's threshold: how far into the material a surface triangle looks for an opposed face, as a ratio
+/// of the mesh size h (spec E4-05, the thin-wall cap). 1 (ratio): a wall thicker than h is meshed at h or finer on
+/// both sides already, so atan(t / r) cannot bind there; nearer walls are what the cap is for.
+pub const MESH_THIN_REACH: Ratio = Ratio::new(1.0);
+
+/// How far from anti-parallel two triangles' normals may be for one to be the other's opposed face (spec E4-05, the
+/// thin-wall cap). 30 degrees (angle): the walls of a plate, a rib or a shell are parallel or nearly so; a face meeting
+/// another at a corner (normals 90 degrees apart or less) is not a wall across from it.
+pub const MESH_THIN_OPPOSED: AngTol = AngTol(std::f64::consts::PI / 6.0);
+
+/// The cell, as a ratio of the mesh size h, in which the thin-wall cap keeps one feature point, the one of least size
+/// (spec E4-05, the thin-wall cap). 0.25 (ratio): a field of one point per surface triangle costs a distance per point
+/// at every query; a quarter of h is under the size any point of the field asks for at h, so a kept point stands for
+/// its cell's within the slope's growth over a quarter of h.
+pub const MESH_THIN_CELL: Ratio = Ratio::new(0.25);
+
+/// The too-big test of the graded surface (spec E4-05, the thin-wall cap): a triangle whose longest side is over this
+/// times the field at its centroid takes its centroid. 2^0.5 (ratio), as the prototype was measured with (no other
+/// value was measured): a triangle at the field's size keeps sides somewhat over it, so a factor of 1 would split
+/// triangles already at the size asked for.
+pub const MESH_GRADE_TOO_BIG: Ratio = Ratio::new(std::f64::consts::SQRT_2);
+
+/// Halvings of a boundary piece toward the surface field (spec E4-05, the thin-wall cap, step 2). 20 (count): a
+/// termination guard; 2^-20 of a piece at h is under a micrometre at every corpus size.
+pub const MESH_GRADE_HALVINGS: u32 = 20;
+
 /// Step lengths of the 26-direction local smoothing search, each a fraction of the shortest edge of the vertex's
 /// link (dimensionless). As measured; a geometric ladder, strictly decreasing.
 pub const SMOOTH_STEPS: [f64; 6] = [0.4, 0.2, 0.1, 0.05, 0.02, 0.01];
