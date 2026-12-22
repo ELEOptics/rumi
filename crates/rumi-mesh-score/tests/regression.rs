@@ -1,7 +1,7 @@
 //! Row AZ (roadmap R11, E4-11): the scoreboard's regression check fails on a seeded regression and on nothing better.
 //!
-//! oracle: property R11's order of outcomes (a pass, then a mesh under R6's bar, then failed checks, then a refusal,
-//! then over budget, then a crash): a model regresses when its outcome is later in that order than its baseline's, or
+//! oracle: property R11's order of outcomes (a pass, then a mesh under R6's bar, then failed checks, then over budget,
+//! then a refusal, then a crash; ADR-0084, the user's "a refusal is worse than a timeout", 2026-12-17): a model regresses when its outcome is later in that order than its baseline's, or
 //! when it is missing; a changed refusal kind and any better outcome are reported, never failed.
 
 use std::time::Duration;
@@ -83,17 +83,20 @@ fn a_seeded_regression_is_found() {
     );
 }
 
-/// Given a refusal in the baseline; when the model now runs over budget; then that is a regression (a refusal became
-/// a hang), and when it is refused with another kind, or passes, or is a model the baseline lacks, nothing is.
+/// Given a model over budget in the baseline; when it is now refused; then that is a regression (a timeout became a
+/// refusal, ADR-0084); and when a refused model now runs over budget, or is refused with another kind, or passes, or is
+/// a model the baseline lacks, nothing is.
 #[test]
 fn only_a_later_outcome_regresses() {
     let base = baseline(&[
-        ("slow", Outcome::Refused("mesh-surf/face".into())),
+        ("slow", Outcome::OverBudget),
+        ("hang", Outcome::Refused("mesh-surf/face".into())),
         ("other", Outcome::Refused("mesh-surf/face".into())),
         ("better", Outcome::Checks(vec!["conformity".into()])),
     ]);
     let now = [
-        entry("slow", Outcome::OverBudget),
+        entry("slow", Outcome::Refused("mesh-tet".into())),
+        entry("hang", Outcome::OverBudget),
         entry(
             "other",
             Outcome::Refused("not-implemented/rumi_mesh_surf::mesh".into()),

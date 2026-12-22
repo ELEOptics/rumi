@@ -11,10 +11,12 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
 
 - `tetrahedralize(&[Point3]) -> Result<VolumeMesh, TetError>`: the tetrahedralization of the points as a
   `rumi_mesh::VolumeMesh`.
+
 - `TetError`: `TooFewPoints` (under four points), `Coincident { a, b }` (input indices of two points
   within `COINCIDENT`, found by a hash grid) and `Coplanar` (every point in one plane or line), all returned
   before insertion. `NotImplemented` is no longer returned by `recover` or `tetrahedralize`. It also has
   `UnrecoverableEdge`, `UnrecoverableFacet`, `InvalidSurface` and `NoProgress { a, b, tag }` for `recover` (spec E4-07), and `NotDelaunayAfterSplits { faces, rounds }` for `recover_split` (CR #3223); `NoProgress` is a Steiner point that falls on an existing node, so the split of the missing edge `a < b` makes no progress.
+
 - `recover(&SurfaceMesh, protected: &[&str]) -> Result<Recovered, TetError>`: the conforming mesh of one solid's
   surface, with a Steiner point on a face whose tag is in `protected` only as the last resort (ADR-0038); `Recovered { mesh, flips, steiner, patches }`, `Flip { old, new, tag }`, `Steiner { at, tag }`, `RecoveredPatch { tag, triangles }`.
   Built (plan #1310, M1, M2): first it planarizes the surface's axis-aligned flat faces (a tag whose nodes agree on
@@ -34,9 +36,15 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
   split rounds (CR #3223): while the restoring step would leave interior faces that are not locally Delaunay, each
   subsegment at a node of such a face pair that a nearby vertex encroaches is split at E4-07 step 6.1's point and the
   split surface is recovered again, at most `max_rounds` times (`rumi_core::tolerance::RESTORE_SPLIT_ROUNDS`, 6, in the
-  in-house mesher). `steiner` reports every point past the input's nodes, the rounds' recovery points and split points,
+  in-house mesher). Each round's recovery carries step 6.0's patches from the round before, split as the surface was
+  (ADR-0056 across rounds, #3294): recomputed, the halves of a curved face's triangle split at a rounded point fall into
+  two patches, and the segments between them fan out until step 6.1 makes no progress (NIST ftc_09 ap242-e1 under A-circ). `steiner` reports every point past the input's nodes, the rounds' recovery points and split points,
   in node order. Faces still left after a round are `NotDelaunayAfterSplits { faces, rounds }`; with no round it is
-  `recover`.
+  `recover`. A patch that recovery refuses (`UnrecoverableFacet`) takes a facet round first (E4-07 step 6.2 (5), CR
+  #3294): its outline subsegments that a surface node strictly encroaches are split at 6.1's point and the surface is
+  recovered again, at most `rumi_core::tolerance::FACET_SPLIT_ROUNDS` (8) times, not counted against `max_rounds`; with
+  no encroached subsegment, or after the cap, the refusal stands (NIST stc_08 ap242-e3's `brep:264` under #3294's
+  direction F recovers after one).
 
 - `refine(&Recovered, RadiusEdge, Option<Length>, max_nodes) -> Result<Refined, TetError>`: Shewchuk's Delaunay refinement of
   a `recover`ed solid (spec E4-08), with `DEFAULT_RADIUS_EDGE` (2.5; `RadiusEdge::new(Ratio)` is `InvalidBound` at 2 or below or not finite, where the
@@ -44,7 +52,7 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
   ratio above the bound, or an edge over the size bound); a bad tet's circumcentre goes in through the walled insertion, and one
   that a wall refuses splits what it encroaches. The boundary is not frozen: each boundary point is reported in
   `Refined { mesh, steiner, exception }` with its tag, as `recover`'s are. `NodeCap { nodes, max_nodes }` past the cap (no partial
-  mesh) and `NotDelaunay { faces }` for an input with interior faces that fail `Check::ConstrainedDelaunay` after the restoring step (spec E4-08 step 1) has flipped away what it can: 2-3 and 3-2 flips of the interior faces, and the in-plane diagonal flips of each patch (`flatten`); `InvalidSurface` when an interior tet is still bad once the queue is empty. `exception` holds the tets with a vertex at an endpoint of a feature segment whose faces meet below spec E4-08's 90° in a convex wedge (a concave rim is not acute), at an acute vertex, or at a point that split such a segment; the queue and the final check skip them. Encroachment is decided in `f64` (the spec's recorded decision); the debug build runs the
+  mesh) and `NotDelaunay { faces }` for an input with interior faces that fail `Check::ConstrainedDelaunay` after the restoring step (spec E4-08 step 1) has flipped away what it can: 2-3 and 3-2 flips of the interior faces, and the in-plane diagonal flips of each patch (`flatten`; where `flip.rs` cannot reduce a flat wall pair's ring to four tets and two of its tets are inside the solid, the flip is made as if the store were carved, the ring's outside tets replaced by ghosts, CR #3343); `InvalidSurface` when an interior tet is still bad once the queue is empty. `exception` holds the tets with a vertex at an endpoint of a feature segment whose faces meet below spec E4-08's 90° in a convex wedge (a concave rim is not acute), at an acute vertex, or at a point that split such a segment; the queue and the final check skip them. Encroachment is decided in `f64` (the spec's recorded decision); the debug build runs the
   `rumi-validate` hook once per call. Measured 2026-11-07, plan #1772: the bar at a 10 mm size bound refines from 8 to 154 nodes (cap 360), no tet above 2.5
   (`cargo test --release -p rumi-mesh-tet --test refinement bar_refines -- --nocapture` prints the line and writes
   `target/refine/bar.vtk`).
@@ -53,7 +61,10 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
   Its walled insertion also refuses a point when a new face of its star would not be locally Delaunay (across a reflex
   wedge of walls, where Bowyer-Watson's lemma does not hold; CR #3223): the tet joins `refused`, the exception's, and the
   store is unchanged. `refine` does not apply this test.
+
 - `refine_frozen_sized(&Recovered, RadiusEdge, max_edge, max_nodes) -> Result<Frozen, TetError>`: `refine_frozen` with a size bound (rule v3, ADR-0071): a tet with an edge longer than `max_edge` is bad too, and one whose circumcentre does not go in joins the exception, so a tet on a boundary edge longer than `max_edge` ends there. No tet outside the exception has an edge over `max_edge`; a `max_edge` no edge reaches gives `refine_frozen`'s mesh bit for bit; `InvalidBound` for one not finite and positive. `tests/frozen_sized.rs`.
+
+- `refine_frozen_graded(&Recovered, RadiusEdge, max_edge, slope: Ratio, max_nodes) -> Result<Frozen, TetError>`: `refine_frozen_sized` with a size field in place of its one bound (rule v4, ADR-0083, CR #3370): a tet is bad too when its longest edge is over h(c) = min(`max_edge`, min_i (s_i + `slope` |c - p_i|)), c its centroid, p_i the boundary nodes received and s_i the mean length of p_i's boundary edges, so the interior grows from the surface's size by at most `slope` per unit of distance; one over it whose circumcentre does not go in joins the exception. No tet outside the exception has an edge over the field; `InvalidBound` for a `max_edge` or `slope` not finite and positive. The in-house mesher calls it with `GRADE_SLOPE` (0.35). `tests/frozen_graded.rs`.
 
 - `improve(&Refined, max_nodes) -> Result<Improved, TetError>`: the improvement pass over a frozen-boundary mesh (spec E4-09; plan #2470),
   `Improved { refined, ops }`, `Ops { smooth, flip23, removal, inserted, rounds, capped }` (`removal[n - 3]` counts rings of `n`). Rounds of smoothing, edge removal

@@ -442,10 +442,114 @@ pub(crate) fn run<P: Plane + ?Sized>(
     }
 }
 
+/// The wide poles of `face`, whose fan the normal test leaves out (spec E4-05 step 6 (b), CR #3362): each `Singular` trim's vertex whose
+/// limit normals spread past `angle`. A pole's limit normal along the meridian at `w` is the unit normal's limit as
+/// the meridian reaches the pole: with the pole on a line of `v` (where `S_u` vanishes) it is along `S_uv x S_v`, on a
+/// line of `u` along `S_u x S_uv` (L'Hopital on `S_u x S_v`). It is read at `POLE_RING` meridians, the midpoints of
+/// equal steps over the trim's span; the spread is the largest angle between two of them. A sphere's pole has one
+/// limit normal (spread 0) and is never returned; a cone's apex has a circle of them (spread 180 degrees less the
+/// cone's angle).
+///
+/// `periods` are the face's ([`face_periods`]), read once by the caller.
+///
+/// # Errors
+/// `Error::Failed` when a trim's curve or the surface cannot be evaluated.
+pub(crate) fn wide_poles(
+    brep: &Brep,
+    face: FaceId,
+    periods: [Option<Param>; 2],
+    angle: f64,
+) -> Result<Vec<[f64; 3]>, Error> {
+    let fail = |detail: String| Error::Failed {
+        what: "mesh-surf face",
+        detail: format!("face {}: pole: {detail}", face.index()),
+    };
+    let f = brep.face(face);
+    let surface = brep.surface(f.surface);
+    let ((u0, _), (v0, _)) = surface.domains();
+    let mut out = Vec::new();
+    for &l in &f.loops {
+        for &t in &brep.loop_(l).trims {
+            let tr = brep.trim(t);
+            if !matches!(tr.kind, rumi_brep::TrimKind::Singular) {
+                continue;
+            }
+            let curve = brep.curve2d(tr.curve);
+            let at = |s: Param| {
+                curve
+                    .evaluate(s)
+                    .map(|p| [p.x.value(), p.y.value()])
+                    .map_err(|e| fail(format!("trim curve: {e}")))
+            };
+            let (a, b) = (at(tr.domain.0)?, at(tr.domain.1)?);
+            let along_u = (b[0] - a[0]).abs() >= (b[1] - a[1]).abs();
+            let mut normals: Vec<[f64; 3]> = Vec::new();
+            for i in 0..crate::chart::POLE_RING {
+                let s = (i as f64 + 0.5) / crate::chart::POLE_RING as f64;
+                let uv = [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s];
+                let w = wrap_period(periods, [Param::new(uv[0]), Param::new(uv[1])], [u0, v0]);
+                let d = surface
+                    .partials(w[0], w[1], 2)
+                    .map_err(|e| fail(format!("surface: {e}")))?;
+                let v3 = |k: usize| [d[k].x.value(), d[k].y.value(), d[k].z.value()];
+                let (su, sv, suv) = (v3(1), v3(2), v3(4));
+                let n = if along_u {
+                    cross3(suv, sv)
+                } else {
+                    cross3(su, suv)
+                };
+                let len = n.iter().map(|x| x * x).sum::<f64>().sqrt();
+                if len > 0.0 && len.is_finite() {
+                    normals.push(n.map(|x| x / len));
+                }
+            }
+            let mut spread: f64 = 0.0;
+            for i in 0..normals.len() {
+                for j in i + 1..normals.len() {
+                    let (x, y) = (normals[i], normals[j]);
+                    let c = cross3(x, y);
+                    let sin = c.iter().map(|q| q * q).sum::<f64>().sqrt();
+                    spread = spread.max(sin.atan2(x[0] * y[0] + x[1] * y[1] + x[2] * y[2]));
+                }
+            }
+            if spread > angle {
+                let p = brep.vertex(tr.vertices[0]).point;
+                out.push([p.x.value(), p.y.value(), p.z.value()]);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Whether the 3D triangle `corners` lies in the fan of the pole at `pole` (spec E4-05 step 6 (b), CR #3362): its nearest corner is
+/// closer to the pole than its longest edge. A triangle with a corner on the pole is in it.
+fn in_pole_fan(corners: &[[f64; 3]; 3], pole: [f64; 3]) -> bool {
+    let dist = |a: [f64; 3], b: [f64; 3]| (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt();
+    let nearest = corners
+        .iter()
+        .map(|&c| dist(c, pole))
+        .fold(f64::INFINITY, f64::min);
+    let longest = (0..3)
+        .map(|k| dist(corners[k], corners[(k + 1) % 3]))
+        .fold(0.0, f64::max);
+    nearest < longest
+}
+
+fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
 /// Inserts the centroid of every bad triangle of `face` until none is bad (spec E4-05, step 6). A
 /// triangle is bad when its lifted centroid `G` (the mean of its corner nodes) is farther than the chord
 /// from the surface ([`Plane::miss`]), or its corner normals differ by more than the angle. A corner
-/// whose normal cannot be evaluated (a pole or apex) is left out of the angle test, never the chord test.
+/// whose normal cannot be evaluated (a pole or apex) is left out of the angle test, never the chord test. So is a
+/// triangle whose longest 3D edge is under `MESH_MIN_PIECE`, or that lies in a wide pole's fan ([`wide_poles`],
+/// [`in_pole_fan`], CR #3362): about a cone's apex a triangle turns its normals by about its size over its distance from
+/// the apex whatever its size, so the normal test would refine the fan down to `MESH_MIN_PIECE` (#2776 cause 1).
 ///
 /// Sized (`params.sizing`), a bad triangle gets its circumcentre ([`Plane::place`]) in place of its centroid, placed, skipped
 /// and split as the angle rule's below (CR #2449); where that skips it, or its piece is refused, the centroid is inserted.
@@ -461,7 +565,8 @@ pub(crate) fn run<P: Plane + ?Sized>(
 /// in `cache` ([`EdgeCache::ask`]) and that triangle takes no point. The face keeps refining: the triangles that do not
 /// ask take their points, until a pass inserts nothing (or one round of the angle rule's "no lower", counted on the
 /// triangles that do not ask; CR #3332's patience is not applied there), and `refine` returns with the face's asks held for the round (CR #3150); the caller (`mesh`) splits the
-/// asked pieces and triangulates the faces again. A piece under `MESH_MIN_PIECE` is refused
+/// asked pieces and triangulates the faces again. A piece under its floor ([`piece_floor`]: `MESH_MIN_PIECE`, or its
+/// edge's tolerance over `tan(MESH_PIECE_TURN)` when that is longer) is refused
 /// instead ([`EdgeCache::refuse`]): its triangle is left as it is, except that one bad by chord or normal gets its
 /// centroid. A round where a chord- or normal-bad triangle exists but no node can be inserted asks for the longest
 /// boundary side of each bad triangle instead, and returns the same way.
@@ -500,6 +605,8 @@ pub(crate) fn refine<P: Plane + ?Sized>(
     let min_edge = rumi_core::tolerance::KNOT_ROUND_OFF.param().value()
         * (u1.value() - u0.value()).max(v1.value() - v0.value());
     let (chord, angle) = (params.chord.length().value(), params.angle.radians());
+    // The wide poles, whose fan is left out of the normal test (step 6 (b), CR #3362).
+    let wide = wide_poles(brep, face, periods, angle)?;
     // The 3D-angle rule is part of the sized loop only; unsized, the loop is the chord and normal tests alone.
     let floor = params.sizing.map(|s| s.min_angle.value());
     // The number of triangles under the floor in the last round that left no chord- or normal-bad triangle ("no lower").
@@ -514,6 +621,8 @@ pub(crate) fn refine<P: Plane + ?Sized>(
     // those corners too, so it is placed once while the triangle stays (a uv face's place is `Surface::invert`; row
     // uv-step6-speed).
     let mut placed: HashMap<[usize; 3], Option<[f64; 2]>, Fast> = HashMap::default();
+    // Each boundary side's own chord read ([`bowed_piece`]), by its two CDT vertices, which no insertion moves.
+    let mut bows: HashMap<[usize; 2], f64, Fast> = HashMap::default();
     // Whether the face has asked for a piece in any pass (CR #3150): it keeps refining, and returns when nothing more
     // can be inserted.
     let mut face_asked = false;
@@ -551,8 +660,9 @@ pub(crate) fn refine<P: Plane + ?Sized>(
                         })
                         .fold(0.0, f64::max);
                     let tiny_3d = longest < rumi_core::tolerance::MESH_MIN_PIECE.length().value();
+                    let fan = wide.iter().any(|&p| in_pole_fan(&corners, p));
                     let v = miss > chord
-                        || (!tiny_3d && normals_differ(brep, face, &uv.map(wrap), angle));
+                        || (!tiny_3d && !fan && normals_differ(brep, face, &uv.map(wrap), angle));
                     verdict.insert(*t, v);
                     v
                 }
@@ -591,6 +701,7 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             } else if let Some(floor) = floor
                 && let Some((smallest, centre)) = triangle_angle_and_circumcentre(corners)
                 && smallest < floor
+                && !at_input_corner(cdt, *t, &corners)
             {
                 under += 1;
                 if let Some(at) = *placed
@@ -632,7 +743,7 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             if cache.is_refused(piece) {
                 return false;
             }
-            if len < rumi_core::tolerance::MESH_MIN_PIECE.length().value() {
+            if len < piece_floor(cache.piece_tolerance(piece)) {
                 cache.refuse(piece);
                 return false;
             }
@@ -701,6 +812,27 @@ pub(crate) fn refine<P: Plane + ?Sized>(
                     }
                 }
             }
+        }
+        // A chord-bad triangle with a side on a bowed boundary piece asks for that piece and takes no point: its
+        // centroids would converge on the piece's uv midpoint, where its miss tends to 2/3 of the piece's own read, over
+        // the chord, so no interior point ends it (spec E4-05, step 6, "Bowed piece").
+        // The face then gives its asks to the round at once: the triangles fanning from the piece's ends towards its uv
+        // segment are chord-bad too, and cascade in the same way, until the piece is split.
+        let mut bowed = false;
+        for (i, (t, corners)) in bad_tris.iter().enumerate() {
+            if asking[i] {
+                continue;
+            }
+            if let Some(piece) = bowed_piece(
+                &*plane, brep, face, cdt, *t, corners, node_of, chord, &mut bows,
+            )? && ask_piece(cache, piece, &mut asked)
+            {
+                asking[i] = true;
+                bowed = true;
+            }
+        }
+        if bowed {
+            return Ok(());
         }
         let free = asking.iter().filter(|&&a| !a).count();
         if face_asked && free == 0 {
@@ -856,6 +988,67 @@ pub(crate) struct Side {
     pub(crate) piece: [usize; 2],
     pub(crate) p: [f64; 3],
     pub(crate) q: [f64; 3],
+}
+
+/// The boundary piece among triangle `t`'s sides that the surface bows away from so far that no interior point can
+/// meet `chord` beside it, the longest (3D chord) if several, as step 6 asks a sliver's longest side (spec E4-05, step 6,
+/// "Bowed piece"). A side's read is [`Plane::miss`] at its uv midpoint `M` against its 3D midpoint; a triangle on the
+/// side with third corner `P` has its centroid at `P / 3 + 2 M / 3`, so step 6's centroids converge on `M` and the
+/// triangle's miss on 2/3 of the read: the side is bowed when that is over `chord`. The read is
+/// kept in `bows` by its two CDT vertices. A pole's singular segment (equal end nodes) is never one.
+///
+/// # Errors
+/// `Error::Failed` when the surface cannot be evaluated.
+#[allow(clippy::too_many_arguments)] // as `refine`
+fn bowed_piece<P: Plane + ?Sized>(
+    plane: &P,
+    brep: &Brep,
+    face: FaceId,
+    cdt: &Cdt,
+    t: [usize; 3],
+    corners: &[[f64; 3]; 3],
+    node_of: &[usize],
+    chord: f64,
+    bows: &mut HashMap<[usize; 2], f64, Fast>,
+) -> Result<Option<[usize; 2]>, Error> {
+    let mut best: Option<(f64, [usize; 2])> = None;
+    for j in 0..3 {
+        let k = (j + 1) % 3;
+        let (a, b) = (
+            FixedVertexHandle::from_index(t[j]),
+            FixedVertexHandle::from_index(t[k]),
+        );
+        let Some(e) = cdt.get_edge_from_neighbors(a, b) else {
+            continue;
+        };
+        if !cdt.is_constraint_edge(e.fix().as_undirected()) {
+            continue;
+        }
+        let (na, nb) = (node_of[t[j]], node_of[t[k]]);
+        if na == nb {
+            continue;
+        }
+        let key = [t[j].min(t[k]), t[j].max(t[k])];
+        let read = match bows.get(&key) {
+            Some(&r) => r,
+            None => {
+                let (p, q) = (plane.corner_uv(cdt, t[j]), plane.corner_uv(cdt, t[k]));
+                let m = [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0];
+                let g = [0, 1, 2].map(|d| (corners[j][d] + corners[k][d]) / 2.0);
+                let r = plane.miss(brep, face, &[m, m, m], g)?;
+                bows.insert(key, r);
+                r
+            }
+        };
+        let len = (0..3)
+            .map(|d| (corners[j][d] - corners[k][d]).powi(2))
+            .sum::<f64>();
+        // The cascade's triangles tend to a miss of 2/3 of the read: past the chord, no interior point ends it.
+        if 2.0 * read > 3.0 * chord && best.is_none_or(|(l, _)| len > l) {
+            best = Some((len, crate::edges::piece_key(na, nb)));
+        }
+    }
+    Ok(best.map(|(_, piece)| piece))
 }
 
 /// The sides of triangle `t` that are constraint edges of `cdt` (the boundary pieces), as [`Side`]s; one whose end
@@ -1341,6 +1534,42 @@ fn normals_differ(brep: &Brep, face: FaceId, uv: &[[Param; 2]; 3], angle: f64) -
             sin.atan2(cos) > angle
         })
     })
+}
+
+/// The shortest boundary piece step 6 splits, in mm, for a piece of an edge of tolerance `tol` mm (spec E4-05, step 6,
+/// "Smallest piece", CR #3377): `MESH_MIN_PIECE`, or `tol / tan(MESH_PIECE_TURN)` when that is longer. Under it, the
+/// edge's own tolerance can turn the piece by more than `MESH_PIECE_TURN`, so splitting it chases the file's noise:
+/// on NIST stc_10 ap242-e2 the asks went down to 1.2 um on edges of tolerance 1.9 and 4.1 um, and pieces split that far
+/// leave nodes that read as one point in the volume mesher.
+fn piece_floor(tol: f64) -> f64 {
+    let turn = rumi_core::tolerance::MESH_PIECE_TURN.radians();
+    rumi_core::tolerance::MESH_MIN_PIECE
+        .length()
+        .value()
+        .max(tol / turn.tan())
+}
+
+/// True when the smallest angle of the kept triangle `t` (lifted corners `corners`), at the corner opposite its
+/// shortest 3D side, lies between two constraint edges that are both its sides: the angle is the corner's input angle,
+/// and no split of a piece or point inside lifts it (spec E4-05, step 6, "Input corner", CR #3377; Ruppert 1995,
+/// Shewchuk 2002). Such a triangle is not bad by angle.
+fn at_input_corner(cdt: &Cdt, t: [usize; 3], corners: &[[f64; 3]; 3]) -> bool {
+    let len2 = |a: [f64; 3], b: [f64; 3]| (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>();
+    // Side j joins corners j and j + 1, so corner k is between sides k and k + 2 and opposite side k + 1.
+    let sides = [0, 1, 2].map(|j| len2(corners[j], corners[(j + 1) % 3]));
+    let shortest = (0..3)
+        .min_by(|&a, &b| sides[a].total_cmp(&sides[b]))
+        .expect("three sides");
+    let k = (shortest + 2) % 3;
+    let constraint = |j: usize| {
+        let (a, b) = (
+            FixedVertexHandle::from_index(t[j]),
+            FixedVertexHandle::from_index(t[(j + 1) % 3]),
+        );
+        cdt.get_edge_from_neighbors(a, b)
+            .is_some_and(|e| cdt.is_constraint_edge(e.fix().as_undirected()))
+    };
+    constraint(k) && constraint((k + 2) % 3)
 }
 
 /// The smallest angle, in radians, and the circumcentre of the 3D triangle `p`; `None` for a degenerate one
@@ -2218,6 +2447,125 @@ mod tests {
             0,
             "{twice} of {} triangles read more than once",
             reads.len()
+        );
+    }
+
+    #[test]
+    fn a_triangle_on_a_piece_the_surface_bows_away_from_asks_for_the_piece() {
+        // oracle: closed-form. Flat faces (#3294), ftc_07 rd's face 108: a boundary piece whose uv segment the surface
+        // bows away from, past the chord, leaves every triangle on it chord-bad at any size: with the piece's ends A and
+        // B, the centroid of (P, A, B) is P / 3 + 2 M / 3 (M the piece's uv midpoint), so step 6's centroids converge on
+        // M and the triangle's miss on 2/3 of the piece's own, |S(M) - (A + B) / 2|; only the piece's split ends it.
+        // The stand-in surface S(u, v) = (u, v, 3 sin(pi u / 20) (1 - v / 20)) on the 20 mm square has a straight 3D
+        // bottom piece from (0, 0, 0) to (20, 0, 0) and S(10, 0) = (10, 0, 3): its own miss is 3 mm, against a chord of
+        // 1 mm, and the cascade's triangles miss by about 3 (2/3) = 2 mm in the limit (S(M) against G = (S(M) + A + B) / 3).
+        // The left, top and right pieces lie on the surface. So refine asks for the bottom piece and inserts no point
+        // within 1 mm of it.
+        let (brep, f) = cylinder_face();
+        let s = |u: f64, v: f64| {
+            [
+                u,
+                v,
+                3.0 * (std::f64::consts::PI * u / 20.0).sin() * (1.0 - v / 20.0),
+            ]
+        };
+        struct Bowed;
+        impl Plane for Bowed {
+            fn corner_uv(&self, cdt: &Cdt, i: usize) -> [f64; 2] {
+                let p = cdt.vertex(FixedVertexHandle::from_index(i)).position();
+                [p.x, p.y]
+            }
+            fn centroid(&self, _: &Cdt, _: [usize; 3], uv: &[[f64; 2]; 3]) -> [f64; 2] {
+                [0, 1].map(|k| (uv[0][k] + uv[1][k] + uv[2][k]) / 3.0)
+            }
+            fn miss(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                uv: &[[f64; 2]; 3],
+                g: [f64; 3],
+            ) -> Result<f64, Error> {
+                let c = [0, 1].map(|k| (uv[0][k] + uv[1][k] + uv[2][k]) / 3.0);
+                let z = 3.0 * (std::f64::consts::PI * c[0] / 20.0).sin() * (1.0 - c[1] / 20.0);
+                Ok(((c[0] - g[0]).powi(2) + (c[1] - g[1]).powi(2) + (z - g[2]).powi(2)).sqrt())
+            }
+            fn place(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                _: &[[f64; 2]; 3],
+                _: [f64; 3],
+            ) -> Option<[f64; 2]> {
+                None
+            }
+            fn tiny(&self, cdt: &Cdt, t: [usize; 3], min_edge: f64) -> bool {
+                let uv = t.map(|i| self.corner_uv(cdt, i));
+                (0..3).any(|k| {
+                    (uv[k][0] - uv[(k + 1) % 3][0]).hypot(uv[k][1] - uv[(k + 1) % 3][1]) < min_edge
+                })
+            }
+            fn lift_new(
+                &mut self,
+                _: &Brep,
+                _: FaceId,
+                cdt: &Cdt,
+                node_of: &mut Vec<usize>,
+                cache: &mut EdgeCache<'_>,
+            ) -> Result<(), Error> {
+                for i in node_of.len()..cdt.num_vertices() {
+                    let [u, v] = self.corner_uv(cdt, i);
+                    let z = 3.0 * (std::f64::consts::PI * u / 20.0).sin() * (1.0 - v / 20.0);
+                    node_of.push(cache.add_node(pt(u, v, z)));
+                }
+                Ok(())
+            }
+        }
+        let p = Params {
+            chord: DistTol::new(Length::new(1.0)),
+            angle: rumi_core::tolerance::AngTol::new(std::f64::consts::FRAC_PI_2).unwrap(),
+            max_points_per_face: 100_000,
+            sizing: None,
+        };
+        let mut cache = EdgeCache::new(&brep, Vec::<VertexId>::new(), &p);
+        let mut cdt = Cdt::new();
+        let mut node_of = Vec::new();
+        let ring = [[0., 0.], [20., 0.], [20., 20.], [0., 20.]];
+        let hs: Vec<_> = ring
+            .iter()
+            .map(|c| {
+                let q = s(c[0], c[1]);
+                node_of.push(cache.add_node(pt(q[0], q[1], q[2])));
+                insert_uv(&mut cdt, c[0], c[1]).unwrap()
+            })
+            .collect();
+        for k in 0..4 {
+            cdt.add_constraint(hs[k], hs[(k + 1) % 4]);
+        }
+        let bottom = crate::edges::piece_key(node_of[0], node_of[1]);
+        refine(
+            &brep,
+            f,
+            &mut cdt,
+            &mut Bowed,
+            &mut node_of,
+            4,
+            &mut cache,
+            &p,
+        )
+        .unwrap();
+        let near: Vec<[f64; 2]> = (4..cdt.num_vertices())
+            .map(|i| Bowed.corner_uv(&cdt, i))
+            .filter(|q| q[1] < 1.0)
+            .collect();
+        assert!(
+            near.is_empty(),
+            "{} points inserted within 1 mm of the bowed piece, the first {:?}",
+            near.len(),
+            near.first()
+        );
+        assert!(
+            cache.take_asks().contains(&bottom),
+            "the bowed piece was not asked for"
         );
     }
 
@@ -3162,7 +3510,11 @@ mod tests {
     fn a_piece_under_the_smallest_is_refused_and_a_longer_one_is_asked_for() {
         // oracle: closed form. The obtuse triangle (0,0), (w,0), (w/2, w/5) on the plane z = 0 has its smallest angle
         // atan(2/5) = 21.8 degrees, under the 30 degree floor, and its circumcentre (w/2, -21 w / 40) is outside it, in no
-        // diametral sphere (the base's has radius w/2), so the nearest piece is the base. At w = 0.0005 mm it is under
+        // diametral sphere (the base's has radius w/2), so the nearest piece is the base. Its apex is a point inside the
+        // face, the triangle (0,0), (w,0), (w/2, w/5 + w sqrt(29) / 10), so its legs are not constraint edges and
+        // neither 21.8 degree corner is an input corner (CR #3377, ADR-0087: as the face itself, both were). The face's
+        // other two triangles are isosceles about the apex, with angles of 111.8, 34.1 and 34.1 degrees, over the floor.
+        // At w = 0.0005 mm it is under
         // `MESH_MIN_PIECE` (1e-3): refused, nothing asked for, nothing inserted, and `refine` returns. At w = 0.05 mm
         // the base is asked for.
         let (brep, f) = cylinder_face();
@@ -3224,7 +3576,8 @@ mod tests {
             let mut cache = EdgeCache::new(&brep, Vec::<VertexId>::new(), &floor);
             let mut cdt = Cdt::new();
             let mut node_of = Vec::new();
-            let hs: Vec<_> = [[0., 0.], [w, 0.], [w / 2.0, w / 5.0]]
+            let top = w / 5.0 + w * 29f64.sqrt() / 10.0;
+            let hs: Vec<_> = [[0., 0.], [w, 0.], [w / 2.0, top], [w / 2.0, w / 5.0]]
                 .iter()
                 .map(|c| {
                     node_of.push(cache.add_node(pt(c[0], c[1], 0.0)));
@@ -3245,7 +3598,7 @@ mod tests {
                 &floor,
             )
             .unwrap();
-            assert_eq!(cdt.num_vertices(), 3, "a vertex was inserted at w = {w}");
+            assert_eq!(cdt.num_vertices(), 4, "a vertex was inserted at w = {w}");
             cache
         };
         let mut short = triangle(0.0005);
@@ -3391,6 +3744,65 @@ mod tests {
         let tris = crate::face::triangulate(&brep, f, &mut cache, &p).unwrap();
         assert!(tris.len() > 10, "{} triangles", tris.len());
         assert_eq!(PERIODS_READS.with(|n| n.get()), 2);
+    }
+
+    /// The faces of `step`'s first solid with a `Singular` trim, each with its wide poles at `MESH_ANGLE`.
+    fn poles_of(step: &str) -> Vec<(FaceId, Vec<[f64; 3]>)> {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/step")
+            .join(step);
+        let model = rumi_step::read(
+            &std::fs::read(path).unwrap(),
+            rumi_core::tolerance::IMPORT_BOOLEAN,
+            rumi_validate::BrepChecks,
+        )
+        .unwrap();
+        let brep = &model.solids[0].brep;
+        let solid = brep.solid_ids().next().unwrap();
+        brep.solid(solid)
+            .shells
+            .iter()
+            .flat_map(|&sh| brep.shell(sh).faces.clone())
+            .filter(|&f| {
+                brep.face(f).loops.iter().any(|&l| {
+                    brep.loop_(l)
+                        .trims
+                        .iter()
+                        .any(|&t| brep.trim(t).kind == rumi_brep::TrimKind::Singular)
+                })
+            })
+            .map(|f| {
+                let periods = face_periods(brep, f).unwrap();
+                (
+                    f,
+                    wide_poles(brep, f, periods, MESH_ANGLE.radians()).unwrap(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_cones_apex_is_a_wide_pole_and_a_spheres_poles_are_not() {
+        // oracle: closed-form. Spec E4-05 step 6 (b), CR #3362: a pole is wide when its limit normals spread past the
+        // angle. The committed 60-degree cone (`cone/apex_wide.step`) has outward normals 30 degrees off its axis all
+        // round the apex, a spread of 60 degrees, past `MESH_ANGLE` (0.3 rad): its apex at the origin is wide. The
+        // committed sphere (`sphere.step`) has one limit normal at each pole (spread 0): it has none, so its faces
+        // refine exactly as before the CR.
+        let cone = poles_of("cone/apex_wide.step");
+        assert_eq!(cone.len(), 1, "one face with a Singular trim");
+        let wide = &cone[0].1;
+        assert_eq!(wide.len(), 1, "the apex is wide");
+        let d = wide[0].iter().map(|x| x * x).sum::<f64>().sqrt();
+        assert!(
+            d < rumi_core::tolerance::COINCIDENT.length().value(),
+            "the apex is the origin: {:?}",
+            wide[0]
+        );
+        let sphere = poles_of("sphere.step");
+        assert!(!sphere.is_empty(), "the sphere has a Singular trim");
+        for (f, wide) in sphere {
+            assert!(wide.is_empty(), "face {}: wide poles {wide:?}", f.index());
+        }
     }
 
     #[test]

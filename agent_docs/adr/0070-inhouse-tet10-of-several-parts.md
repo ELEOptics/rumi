@@ -1,7 +1,8 @@
 # ADR-0070: In-house Tet10 of more than one part or solid, so the four tests that pin its refusal change
 
 Status: accepted (2026-12-08, by the user); amended 2026-12-09 by the user's choice: the cutoff across parts is
-`MID_NODE_SAG` (twice `MESH_CHORD`), not `MESH_CHORD` (below)
+`MID_NODE_SAG` (twice `MESH_CHORD`), not `MESH_CHORD` (below); amended 2026-12-16 by B1 of #3325 (the user's "Approve all four", 2026-12-16): on a sized
+mesh it is twice the chord the surface was meshed at, of which `MID_NODE_SAG` is the default chord's case
 Date: 2026-12-08
 
 Branch `engines/bonded-parts` of the engines programme (rumi v1.2, roadmap rows `own-meshers` and `step-faces`, R17),

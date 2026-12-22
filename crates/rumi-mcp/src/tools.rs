@@ -505,6 +505,17 @@ impl SurfaceDto {
     }
 }
 
+/// One mesh tag's chord (B2 of #3325).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct ChordByTagDto {
+    /// A face's mesh tag: a part's `<name>:<face>` or cap tag, a STEP face's `brep:<i>` (`brep:<k>:<i>` of several solids), or a `faces` entry's tag.
+    tag: String,
+    /// The chord of that tag's faces, in mm (> 0, finite, at most `size_mm`).
+    chord_mm: f64,
+}
+
 /// A face of a STEP named by geometry (spec E3-09 v2, row `step-faces`): its tag replaces `brep:<i>`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -584,9 +595,69 @@ pub(crate) struct MeshRequest {
     /// `inhouse` with a `step_path` only (spec E3-09 v2): faces of the STEP named by geometry, each `{"tag", "surface", "at_mm", "solid"}` with a `surface` (`kind` `plane`, `sphere`, `cylinder` or `cone`), a point `at_mm` on the face, or both, in the STEP's frame in mm. The face's mesh tag is `tag` instead of `brep:<i>`. Default none.
     #[serde(default)]
     faces: Vec<FaceDto>,
+    /// `inhouse` only (B2 of #3325): the chord of every face, in mm (> 0, finite, at most `size_mm`; finer than 0.01 mm is allowed): the largest distance from the true surface to a boundary triangle at its centroid and from a curve to its pieces, in the surface mesh. Absent, max(0.01 mm, 0.001 times `size_mm`). The volume mesh holds it too: a wall quad left on its other diagonal past it is split and meshed again (#3364), except on a bonded face.
+    #[serde(default)]
+    chord_mm: Option<f64>,
+    /// `inhouse` only (B2 of #3325): `[{"tag", "chord_mm"}]`, the chord of the faces of a mesh tag, each tag once and known to the request (a tag no face has is refused); a curve takes the finer chord of its two faces, and two faces that bond take the smallest chord among themselves and the faces sharing an edge with them. Default none.
+    #[serde(default)]
+    chord_by_tag: Vec<ChordByTagDto>,
 }
 
 impl MeshRequest {
+    /// `chord_mm` and `chord_by_tag` checked (B2 of #3325): `mesher: inhouse` only, each chord finite, above zero and at
+    /// most `size_mm`, each tag once. A tag no face has is the mesher's refusal (`Failed` `chord`).
+    fn check_chords(&self) -> Result<(), ToolError> {
+        if self.chord_mm.is_none() && self.chord_by_tag.is_empty() {
+            return Ok(());
+        }
+        if self.mesher != MesherDto::Inhouse {
+            return Err(err(
+                "invalid_request",
+                "chord_mm, chord_by_tag: mesher inhouse only; mesher gmsh keeps its own facet sag",
+            ));
+        }
+        let bad = |field: String, c: f64| {
+            (!(c.is_finite() && c > 0.0 && c <= self.size_mm)).then(|| {
+                err(
+                    "invalid_request",
+                    format!(
+                        "{field}: {c} mm must be finite, above zero and at most size_mm ({} mm)",
+                        self.size_mm
+                    ),
+                )
+            })
+        };
+        if let Some(e) = self.chord_mm.and_then(|c| bad("chord_mm".into(), c)) {
+            return Err(e);
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for (i, c) in self.chord_by_tag.iter().enumerate() {
+            if let Some(e) = bad(format!("chord_by_tag[{i}] {}", c.tag), c.chord_mm) {
+                return Err(e);
+            }
+            if !seen.insert(c.tag.as_str()) {
+                return Err(err(
+                    "invalid_request",
+                    format!("chord_by_tag[{i}]: tag {:?} is given twice", c.tag),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The request's chords as the in-house mesher's.
+    fn chords(&self) -> rumi_mesh_inhouse::Chords {
+        let mm = |c: f64| rumi_core::tolerance::DistTol::new(Length::new(c));
+        rumi_mesh_inhouse::Chords {
+            default: self.chord_mm.map(mm),
+            by_tag: self
+                .chord_by_tag
+                .iter()
+                .map(|c| (c.tag.clone(), mm(c.chord_mm)))
+                .collect(),
+        }
+    }
+
     fn spec(&self) -> Result<MeshSpec, ToolError> {
         if self.size_mm <= 0.0 {
             return Err(err("invalid_request", "size_mm must be > 0"));
@@ -625,6 +696,7 @@ impl MeshRequest {
             rumi_mesh_inhouse::faces::check_queries(&self.face_queries())
                 .map_err(|e| err("invalid_request", format!("faces: {e}")))?;
         }
+        self.check_chords()?;
         // Tet10 of a STEP, of one or several solids, is the run's (ADR-0068, ADR-0070).
         if self.mesher == MesherDto::Inhouse && self.boolean_tolerance_mm.is_some() {
             return Err(err(
@@ -1188,7 +1260,8 @@ fn mapped_error(e: &rumi_core::Error, fallback: &'static str) -> ToolError {
                 | "gravity"
                 | "general material"
                 | "conductivity tensor"
-                | "faces" => "invalid_request",
+                | "faces"
+                | "chord" => "invalid_request",
                 "joint" | "bond" => "invalid_request",
                 "modes" => "invalid_request",
                 "cholesky" | "elastic solve" | "conduction solve" | "modal solve"
@@ -1226,6 +1299,7 @@ fn inhouse_mesh(
     source: MeshSource<'_>,
     spec: &MeshSpec,
     faces: &[FaceQuery],
+    chords: &rumi_mesh_inhouse::Chords,
     runs_root: &Path,
 ) -> Result<(Run, rumi_mesh::VolumeMesh), ToolError> {
     let order = match spec.order {
@@ -1245,11 +1319,11 @@ fn inhouse_mesh(
                 import_tolerance: spec.boolean_tolerance,
             };
             // Tet10 of a STEP of one solid or several (ADR-0068, ADR-0070).
-            rumi_mesh_inhouse::mesh_step_ordered(step, &inhouse, faces, order, runs_root)
+            rumi_mesh_inhouse::mesh_step_chords(step, &inhouse, faces, order, chords, runs_root)
                 .map_err(|e| inhouse_mesh_error(&e))
         }
         MeshSource::Parts(parts) => {
-            rumi_mesh_inhouse::mesh_parts_run(&parts, spec.size, order, runs_root)
+            rumi_mesh_inhouse::mesh_parts_run_chords(&parts, spec.size, order, chords, runs_root)
                 .map_err(|e| parts_mesh_error(&e))
         }
     }
@@ -1263,7 +1337,9 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
     let (run, mesh) = match req.mesher {
         MesherDto::Gmsh => rumi_mesh_gmsh::mesh_step_spec(step.path()?, &spec, runs_root)
             .map_err(|e| err(gmsh_error_kind(&e), e.to_string()))?,
-        MesherDto::Inhouse => inhouse_mesh(step, &spec, &req.face_queries(), runs_root)?,
+        MesherDto::Inhouse => {
+            inhouse_mesh(step, &spec, &req.face_queries(), &req.chords(), runs_root)?
+        }
     };
     let regions: std::collections::BTreeSet<&String> = mesh.regions.iter().collect();
     let run_id = run.id.as_str().to_string();
@@ -1574,7 +1650,13 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
             runs_root,
         ),
         MesherDto::Inhouse => {
-            let (mesh_run, mesh) = inhouse_mesh(step, &spec, &req.mesh.face_queries(), runs_root)?;
+            let (mesh_run, mesh) = inhouse_mesh(
+                step,
+                &spec,
+                &req.mesh.face_queries(),
+                &req.mesh.chords(),
+                runs_root,
+            )?;
             rumi_thermal::run_steady_on_mesh_joined(
                 &mesh,
                 &mesh_run.id,
@@ -1652,7 +1734,13 @@ pub(crate) fn thermal_transient(req: &str, runs_root: &Path) -> Result<ToolOutpu
             rumi_thermal::run_transient_meshed(step.path()?, &spec, &input, runs_root)
         }
         MesherDto::Inhouse => {
-            let (mesh_run, mesh) = inhouse_mesh(step, &spec, &req.mesh.face_queries(), runs_root)?;
+            let (mesh_run, mesh) = inhouse_mesh(
+                step,
+                &spec,
+                &req.mesh.face_queries(),
+                &req.mesh.chords(),
+                runs_root,
+            )?;
             rumi_thermal::run_transient_on_mesh(&mesh, &mesh_run.id, &input, runs_root)
         }
     }
