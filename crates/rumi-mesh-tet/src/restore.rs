@@ -527,7 +527,14 @@ fn flip_diagonal(
     let (n1, n2) = ([pb, d, qc], [qc, e, pb]);
     // The flip, kept only when both new walls are faces of the store.
     let backup = store.tri.clone();
-    let flipped = swap_edge(&mut store.tri, [d, e], [b, c]);
+    let mut flipped = swap_edge(&mut store.tri, [d, e], [b, c]);
+    if !flipped {
+        // CR #3343: the flip as if the store were carved, the ring's outside tets removed (spec E4-08 step 1).
+        store.tri = backup.clone();
+        let walls: HashSet<[u32; 3]> = store.tris.iter().map(|&t| key(t)).collect();
+        let inside = interior(&store.tri, &walls);
+        flipped = store.tri.flip_carved(d, e, [b, c], &|t| inside[t as usize]);
+    }
     let has = |tri: &Triangulation, f: [u32; 3]| {
         let k = key(f);
         tri.tets.iter().any(|t| (0..4).any(|i| facet(t.v, i) == k))
@@ -1031,5 +1038,112 @@ pub(crate) mod tests {
         let scan = Faces::scan(&store);
         assert_eq!(faces.inside, scan.inside);
         assert_eq!(faces.list(), scan.list());
+    }
+
+    /// The store of #3343's stuck wall pair, made small: a solid of two tets on the flat wall pair d-e-q, d-p-e (the plane
+    /// z = 0, the solid above it, apex s), whose diagonal d-e is not Delaunay in its plane; below it three outside tets
+    /// around d-e through x1 and x2, which no 2-3 flip reduces (x1 lies far past e, x2 far past d), each outer face capped
+    /// by one more outside tet. Nodes: d 0, e 1, p 2, q 3, s 4, x1 5, x2 6, the caps' apexes from 7. The walls are the
+    /// solid's six faces, wound outward; the patch `flat` is the wall pair.
+    fn stuck_pair() -> (Store, Vec<RecoveredPatch>) {
+        let mut points = vec![
+            pt(0., 0., 0.),
+            pt(4., 0., 0.),
+            pt(2., 1., 0.),
+            pt(2., -0.5, 0.),
+            pt(2., 0., 2.),
+            pt(20., -1., -1.),
+            pt(-16., 1., -1.),
+        ];
+        let (d, e, p, q, s, x1, x2) = (0, 1, 2, 3, 4, 5, 6);
+        let mut tets: Vec<[u32; 4]> = vec![
+            [s, d, e, p],
+            [s, d, e, q],
+            [d, e, q, x1],
+            [d, e, x1, x2],
+            [d, e, x2, p],
+        ];
+        let xyz = |p: Point3| [p.x.value(), p.y.value(), p.z.value()];
+        for &(f, far) in &[
+            ([d, q, x1], e),
+            ([e, q, x1], d),
+            ([d, x1, x2], e),
+            ([e, x1, x2], d),
+            ([d, x2, p], e),
+            ([e, x2, p], d),
+        ] {
+            let [a, b, c] = f.map(|v| xyz(points[v as usize]));
+            let o = xyz(points[far as usize]);
+            let m = [0, 1, 2].map(|k| (a[k] + b[k] + c[k]) / 3.);
+            let n = cross(sub(b, a), sub(c, a));
+            let side = if dot(n, sub(o, m)) > 0. { -1. } else { 1. };
+            let len = dot(n, n).sqrt();
+            let apex = [0, 1, 2].map(|k| m[k] + side * 3. * n[k] / len);
+            tets.push([f[0], f[1], f[2], points.len() as u32]);
+            points.push(pt(apex[0], apex[1], apex[2]));
+        }
+        let tri = Triangulation::from_tets(&points, &tets);
+        let tris: Vec<[u32; 3]> = vec![
+            [d, e, q],
+            [d, p, e],
+            [s, d, p],
+            [s, p, e],
+            [s, q, e],
+            [s, d, q],
+        ];
+        let flat = RecoveredPatch {
+            tag: "flat".into(),
+            triangles: vec![[0, 1, 3], [0, 2, 1]],
+        };
+        let rest: Vec<RecoveredPatch> = tris[2..]
+            .iter()
+            .map(|t| RecoveredPatch {
+                tag: "slant".into(),
+                triangles: vec![t.map(|v| v as usize)],
+            })
+            .collect();
+        (
+            Store { tri, tris },
+            std::iter::once(flat).chain(rest).collect(),
+        )
+    }
+
+    // oracle: closed-form the circle through d (0, 0), e (4, 0) and p (2, 1) in z = 0 has centre (2, -1.5) and radius^2
+    // 6.25, and q (2, -0.5) is at distance^2 1 from it, so the diagonal d-e is not Delaunay and its flip is p-q; the ring of
+    // d-e is five tets, three of them outside the solid, and the 2-3 flips of its two outside faces are refused (x1 and
+    // x2 lie far past the edge's ends, so neither segment q-x2 nor x1-p crosses the face between them), so no 4-4 flip
+    // can be reached (#3343, as on nist stc_08 ap242-e3 under B1); the user's "Approve" for CR #3343 (2026-12-17): the
+    // flip is made as if the store were carved
+    #[test]
+    fn a_flat_wall_pair_whose_ring_cannot_be_reduced_is_flipped_as_if_carved() {
+        let (store, patches) = stuck_pair();
+        let mut probe = store.tri.clone();
+        assert!(
+            !swap_edge(&mut probe, [0, 1], [2, 3]),
+            "setup: the flips of flip.rs cannot take d-e"
+        );
+        let (mut store, mut patches) = (store, patches);
+        assert!(flip_diagonal(
+            &mut store,
+            &mut patches,
+            [0, 1],
+            [(0, 0), (0, 1)]
+        ));
+        let mut flat = patches[0].triangles.clone();
+        flat.sort_unstable();
+        assert_eq!(flat, vec![[2, 1, 3], [3, 0, 2]]);
+        let walls: HashSet<[u32; 3]> = store.tris.iter().map(|&t| key(t)).collect();
+        let inside = interior(&store.tri, &walls);
+        let mut solid: Vec<[u32; 4]> = (0..store.tri.tets.len())
+            .filter(|&t| inside[t] && !store.tri.tets[t].is_ghost())
+            .map(|t| {
+                let mut v = store.tri.tets[t].v;
+                v.sort_unstable();
+                v
+            })
+            .collect();
+        solid.sort_unstable();
+        assert_eq!(solid, vec![[0, 2, 3, 4], [1, 2, 3, 4]]);
+        assert!(violations(&store).is_empty());
     }
 }

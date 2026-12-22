@@ -121,8 +121,8 @@ fn hex_prism_refines_frozen() {
     }
 }
 
-/// The smallest dihedral (radians) of the tet `p` from the outward normals of its faces: it shares no code with
-/// `improve`.
+/// The smallest dihedral (radians) of the positive tet `p` from the outward normals of its faces (a negative tet reads
+/// the same angles, from inward normals): it shares no code with `improve`.
 fn min_dihedral(p: [Point3; 4]) -> f64 {
     let q = p.map(|q| [q.x.value(), q.y.value(), q.z.value()]);
     let sub = |a: [f64; 3], b: [f64; 3]| [0, 1, 2].map(|k| a[k] - b[k]);
@@ -143,7 +143,9 @@ fn min_dihedral(p: [Point3; 4]) -> f64 {
             _ => [0, 1, 2],
         };
         let mut n = cross(sub(q[b], q[a]), sub(q[c], q[a]));
-        if dot(n, sub(q[k], q[a])) > 0.0 {
+        // One convention for the whole tet, not a side test per face, which is rounding noise on a flat tet (#3318):
+        // in this order the faces opposite 1 and 3 wind toward their corner on a positive tet.
+        if k % 2 == 1 {
             n = n.map(|x| -x);
         }
         let l = dot(n, n).sqrt();

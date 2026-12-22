@@ -12,9 +12,12 @@ no more, a panic is an outcome, and the outcome does not depend on the machine's
   surface dump (`Dump(path)`, meshed alone by `rumi_mesh_inhouse::mesh_surface` at `Options::size`, which it needs).
 - `from_dump` / `to_dump`: a `SurfaceMesh` in `fixtures/repro/`'s dump format (`n`/`t`/`s` lines, coordinates as
   their bits; `fixtures/README.md`), byte for byte.
-- `Options { per_diagonal, cpu, jobs, reference, size }` (`size`: a fixed mesh size in place of `per_diagonal`); `wall()` is the wall cap, ten times the CPU budget and a minute.
+- `Options { per_diagonal, cpu, jobs, reference, size, sizes }` (`size`: one fixed mesh size in place of
+  `per_diagonal`; `sizes`: a STEP model's own size, by name, from a baseline; `step_size` resolves them: `size`, then
+  the model's own, then `per_diagonal` of its diagonal); `wall()` is the wall cap, ten times the CPU budget and a minute.
 - `Outcome`, best first (R11's order): `Pass` (every `rumi-validate` check and R6's 15 degree bar),
-  `UnderBar`, `Checks(names)`, `Refused(kind)`, `OverBudget`, `Crashed(how)`. `kind()` writes it
+  `UnderBar`, `Checks(names)`, `OverBudget`, `Refused(kind)`, `Crashed(how)` (a timeout above a refusal: ADR-0084,
+  the user's "a refusal is worse than a timeout", 2026-12-17). `kind()` writes it
   (`refused:mesh-surf face`: `rumi-mesh-surf`'s `what` holds a space), `parse` reads it back. `kind_of(&Error)` is a refusal's kind: the error's `what`,
   then the first word of its detail when that word ends in a colon; never its numbers.
 - `Entry`: one model's outcome, size, time, `Quality` (nodes, tets, min dihedral, max aspect = 1 / the smallest
@@ -22,7 +25,8 @@ no more, a panic is an outcome, and the outcome does not depend on the machine's
 - `score(models, options, exe, runs_root)`: each model in a child of `exe` (this crate's binary), `jobs` at a time;
   with `reference`, Gmsh's runs are kept under `runs_root` (nothing goes in the system temp dir).
   `score_here` is one model in this process (the child's work). `write_board` / `read_board`: the run.
-- `Baseline` (`{"per_diagonal", "cpu_s", "models": {name: kind}}`) and `regressions`: a model regresses when its
+- `Baseline` (`{"per_diagonal", "cpu_s", "models": {name: kind}}`, and optionally `"sizes": {name: {"mm", "rule"}}`:
+  a model meshed at its own size, set by the rule stated beside it, CR #3319; `Options::sizes`) and `regressions`: a model regresses when its
   outcome is later in R11's order than its baseline's, or it has no entry. A refusal of another kind, or any
   better outcome, is not a regression. Raising a model's baseline to a better outcome adds a check; lowering it
   changes an expected value (ADR-0011: an ADR and the `tests-changed-approved` label).
@@ -35,7 +39,8 @@ rumi-mesh-score score --runs <dir> [--baseline <file>] [--per-diagonal <r>] [--c
 rumi-mesh-score dump <file.step> <size_mm> <prefix>
 ```
 
-`score` prints a line per model and the run's directory; exits 1 when a model regressed against `--baseline`.
+`score` prints a line per model and the run's directory; exits 1 when a model regressed against `--baseline`, whose
+size, own sizes and budget it uses unless given (`--per-diagonal` sets the baseline's own sizes aside too).
 `dump` writes each solid's surface at that size (`rumi_mesh_inhouse::solid_surfaces`) as `<prefix>-<k>.txt`.
 `one` is the child's command (`step`, `step-at`, `tube`, `dump-at`), ending `alone` or `reference <runs dir>`;
 `tools/shrink/` runs it alone.
@@ -45,7 +50,9 @@ rumi-mesh-score dump <file.step> <size_mm> <prefix>
 `cargo test -p rumi-mesh-score` (Gmsh on `PATH`: `tools/oracle-gmsh/README.md`). `tests/committed.rs` scores the
 committed tier (`fixtures/step/nist/`) against `fixtures/step/nist/inhouse.baseline.json`, with Gmsh as reference,
 in the gate: a few minutes, most of it the models that run out of their CPU budget. `tests/regression.rs` seeds
-regressions; `tests/budget.rs` checks the CPU limit; `tests/dump.rs` round-trips the committed dumps;
+regressions; `tests/budget.rs` checks the CPU limit; `tests/stall.rs` scores nist ftc_09 alone under the baseline's
+size over the diagonal (not ftc_09's own) and budget and checks it is not killed over budget (CR #3299, `improve`'s stall end test); `tests/sized.rs` checks a baseline's own sizes (read, refused
+without their rule, used, and `--per-diagonal` setting them aside; CR #3319), whose ftc_09 entry `committed.rs` checks; `tests/dump.rs` round-trips the committed dumps;
 `tests/repro.rs` checks each repro of `fixtures/repro/` (`<name>.repro.json`): its dump alone fails with the recorded
 kind and words in a child, and its shrunk STEP file is smaller than its source (that the dump is that file's surface
 is its provenance in `fixtures/README.md`, not a gate check).

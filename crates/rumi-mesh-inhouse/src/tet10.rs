@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rumi_brep::{Brep, EdgeId, FaceId, query};
 use rumi_core::Error;
-use rumi_core::tolerance::{COINCIDENT, MID_NODE_SAG};
+use rumi_core::tolerance::{COINCIDENT, DistTol, MESH_CHORD, MID_NODE_SAG};
 use rumi_core::units::{Length, Param, Point3};
 use rumi_mesh::VolumeMesh;
 use rumi_nurbs::{Analytic, Curve3D};
@@ -140,6 +140,24 @@ fn nearest_on_curve(curve: &Curve3D, domain: (f64, f64), target: V) -> Result<(V
     Ok((best.1, best_d))
 }
 
+/// The chord each face's surface was meshed at (B2 of #3325): a face of part `k` in `faces[k]` at its own, every
+/// other face at `default`.
+#[derive(Debug, Clone)]
+pub(crate) struct FaceChords {
+    pub(crate) default: DistTol,
+    pub(crate) faces: Vec<BTreeMap<FaceId, DistTol>>,
+}
+
+impl FaceChords {
+    /// Every face at `chord`.
+    pub(crate) fn uniform(chord: DistTol) -> Self {
+        Self {
+            default: chord,
+            faces: Vec::new(),
+        }
+    }
+}
+
 /// A face of one of the solids, and whether its surface is a plane.
 struct FaceRef {
     part: usize,
@@ -154,10 +172,31 @@ struct Geometry<'a> {
     /// The curved edges of each tag's faces: `(part, edge)`, each once. A straight edge is left out: its
     /// midpoint is already on it.
     curves: BTreeMap<&'a str, Vec<(usize, EdgeId)>>,
+    /// How far across parts a mid node may move off its edge's midpoint onto a curve, per tag: `MID_NODE_SAG` at
+    /// `MESH_CHORD`, and the same factor (2) of the chord the tag's faces were meshed at, their smallest (B1 and B2
+    /// of #3325). An edge takes the smallest of its tags'.
+    sag: BTreeMap<&'a str, f64>,
 }
 
 impl<'a> Geometry<'a> {
+    #[cfg(test)]
     fn new(parts: &'a [&'a Brep]) -> Self {
+        Self::new_at(parts, &FaceChords::uniform(MESH_CHORD))
+    }
+
+    /// [`Geometry::new`] for a surface whose faces were meshed at `chords`.
+    fn new_at(parts: &'a [&'a Brep], chords: &FaceChords) -> Self {
+        let factor = MID_NODE_SAG.length().value() / MESH_CHORD.length().value();
+        let chord_of = |k: usize, face: FaceId| {
+            chords
+                .faces
+                .get(k)
+                .and_then(|f| f.get(&face))
+                .unwrap_or(&chords.default)
+                .length()
+                .value()
+        };
+        let mut sag: BTreeMap<&str, f64> = BTreeMap::new();
         let mut faces: BTreeMap<&str, Vec<FaceRef>> = BTreeMap::new();
         let mut curves: BTreeMap<&str, Vec<(usize, EdgeId)>> = BTreeMap::new();
         for (k, brep) in parts.iter().enumerate() {
@@ -171,6 +210,8 @@ impl<'a> Geometry<'a> {
                     brep.surface(f.surface).analytic(),
                     Some(Analytic::Plane { .. })
                 );
+                let s = factor * chord_of(k, face);
+                sag.entry(tag).and_modify(|v| *v = v.min(s)).or_insert(s);
                 faces.entry(tag).or_default().push(FaceRef {
                     part: k,
                     face,
@@ -195,6 +236,7 @@ impl<'a> Geometry<'a> {
             parts,
             faces,
             curves,
+            sag,
         }
     }
 
@@ -215,11 +257,16 @@ impl<'a> Geometry<'a> {
         // with one tag is never taken for a piece of a B-rep edge, even with both ends on one: a chord across the
         // corner of a planar face joins two nodes of its circle, and its mid node belongs inside the face. Across
         // parts no shared edge says the curve is the edge's, so a candidate whose nearest point is farther from the
-        // midpoint than `MID_NODE_SAG` (twice `MESH_CHORD`) is not taken: the surface mesher holds every boundary
-        // chord within `MESH_CHORD` of its curve at its own parameters, so a piece of a curved edge passes, and a
-        // straight edge whose two ends lie on one part's arc (a D-cut's chord on a mount) keeps its midpoint.
+        // midpoint than `MID_NODE_SAG` (twice `MESH_CHORD`; twice the smallest chord of the edge's faces at other
+        // chords) is not taken: the surface mesher holds every boundary chord within its faces' chord of its curve at
+        // its own parameters, so a piece of a curved edge passes, and a straight edge whose two ends lie on one part's
+        // arc (a D-cut's chord on a mount) keeps its midpoint.
         if tags.len() >= 2 {
             let across = self.parts_of(tags).len() > 1;
+            let sag = tags
+                .iter()
+                .filter_map(|t| self.sag.get(t))
+                .fold(f64::INFINITY, |a, &b| a.min(b));
             let mut seen: Vec<(usize, EdgeId)> = Vec::new();
             let mut best: Option<(V, f64)> = None;
             for tag in tags {
@@ -247,7 +294,7 @@ impl<'a> Geometry<'a> {
                         continue;
                     }
                     let (p, d) = nearest_on_curve(curve, domain, straight)?;
-                    if across && d > MID_NODE_SAG.length().value() {
+                    if across && d > sag {
                         continue;
                     }
                     if best.is_none_or(|(_, bd)| d < bd) {
@@ -325,6 +372,8 @@ fn det_jacobian(x: &[V; 10], l: [f64; 4]) -> f64 {
 /// edge between two faces of one part it is the point nearest the midpoint of a curved B-rep edge they share and
 /// both end nodes are on; between faces of two bonded parts, of a curved B-rep edge of any of those faces both end
 /// nodes are on, within `MID_NODE_SAG` of the midpoint; inside a curved face, the face's (`rumi_brep::query::closest_point`).
+/// That bound is for a mesh at the default chord; `mesh_parts_run` promotes a sized mesh at its faces' own chords,
+/// twice the smallest of the edge's faces' (B1 and B2 of #3325).
 ///
 /// # Errors
 /// `Error::Failed` with `what` `"tet10"`:
@@ -333,19 +382,41 @@ fn det_jacobian(x: &[V; 10], l: [f64; 4]) -> f64 {
 /// boundary (the detail names the tet: mesh finer, the boundary curves more than the element is thick).
 /// Nothing is straightened to pass.
 pub fn promote(mesh: &VolumeMesh, parts: &[Part]) -> Result<VolumeMesh, Error> {
+    promote_at(mesh, parts, &FaceChords::uniform(MESH_CHORD))
+}
+
+/// [`promote`] of a mesh whose faces were meshed at `chords` (a sized mesh's, `crate::sized_chord`, B1; the caller's,
+/// B2 of #3325): across parts a mid node goes on a curve within twice the smallest chord of its edge's faces of the
+/// midpoint (ADR-0070's factor; `MID_NODE_SAG` at `MESH_CHORD`).
+pub(crate) fn promote_at(
+    mesh: &VolumeMesh,
+    parts: &[Part],
+    chords: &FaceChords,
+) -> Result<VolumeMesh, Error> {
     let breps: Vec<&Brep> = parts.iter().map(|p| &p.brep).collect();
-    promote_bonded(mesh, &breps)
+    promote_bonded_at(mesh, &breps, chords)
 }
 
 /// [`promote`] on B-reps whose faces carry the mesh's boundary tags (parts, or a STEP's solids tagged by
 /// `crate::faces::tag_copies`), any number of them: the Tet10 of a bonded mesh of several parts too (ADR-0064,
 /// ADR-0070). An edge where two parts meet carries a tag of each, and its mid-edge node goes on the curved B-rep edge
 /// of either part that both its end nodes lie on, within `MID_NODE_SAG` of the midpoint.
+#[cfg(test)]
 pub(crate) fn promote_bonded(mesh: &VolumeMesh, parts: &[&Brep]) -> Result<VolumeMesh, Error> {
+    promote_bonded_at(mesh, parts, &FaceChords::uniform(MESH_CHORD))
+}
+
+/// [`promote_bonded`] of a mesh whose faces were meshed at `chords` (B1 and B2 of #3325): across parts a mid node goes
+/// on a curve within twice the smallest chord of its edge's faces of the midpoint.
+pub(crate) fn promote_bonded_at(
+    mesh: &VolumeMesh,
+    parts: &[&Brep],
+    chords: &FaceChords,
+) -> Result<VolumeMesh, Error> {
     if !mesh.tet_mids.is_empty() || !mesh.boundary_mids.is_empty() {
         return Err(failed("the mesh has mid-edge nodes already".into()));
     }
-    let geometry = Geometry::new(parts);
+    let geometry = Geometry::new_at(parts, chords);
     if let Some(tag) = mesh.boundary.keys().find(|t| !geometry.has(t)) {
         return Err(failed(format!(
             "boundary tag {tag:?} names no face of the parts: the mid-edge nodes of its triangles have no surface"
@@ -686,6 +757,61 @@ mod tests {
         assert!(r * (1.0 - (theta / 2.0).cos()) > MID_NODE_SAG.length().value());
         let (a, b) = ([r, 0.0, 0.0], [r * theta.cos(), r * theta.sin(), 0.0]);
         let got = geometry.mid(a, b, &tags).expect("a mid-edge node");
+        assert_eq!(got, [0, 1, 2].map(|i| (a[i] + b[i]) / 2.0), "{got:?}");
+    }
+
+    /// The chords of `brep`'s faces of `tags`, each at `chord`.
+    fn at(brep: &Brep, tags: &[&str], chord: f64) -> BTreeMap<FaceId, DistTol> {
+        faces_of(brep)
+            .into_iter()
+            .filter(|&f| {
+                brep.face(f)
+                    .tag
+                    .as_deref()
+                    .is_some_and(|t| tags.contains(&t))
+            })
+            .map(|f| (f, DistTol::new(mm(chord))))
+            .collect()
+    }
+
+    /// Given the half disc's two faces as two parts meshed at a chord of 0.002 mm (`d:front`, `e:flat`), and a third
+    /// part's face `f:coarse` at 0.05 mm that the edge does not touch; when the mid-edge node of a short edge along
+    /// the arc from angle 0 to 0.22 rad is placed (tags of the first two parts, both ends on the arc of `d:front`; its
+    /// sag 5 (1 - cos 0.11) = 3.0e-2 mm, over twice 0.002 and within twice 0.05); then it is the edge's straight
+    /// midpoint: the bound is twice the smallest chord of the edge's own faces, so a coarse face elsewhere does not
+    /// loosen it (the user's "Per-edge bound", 2026-12-16, #3363).
+    /// oracle: closed-form the chord's midpoint ((r + r cos t) / 2, r sin t / 2, 0)
+    #[test]
+    fn across_parts_the_bound_is_twice_the_smallest_chord_of_the_edges_own_faces() {
+        let r = 5.0;
+        let (d, e, f) = (
+            half_disc(r, Some("d:front"), None),
+            half_disc(r, None, Some("e:flat")),
+            half_disc(r, Some("f:coarse"), None),
+        );
+        let parts = [&d, &e, &f];
+        let chords = FaceChords {
+            default: DistTol::new(mm(0.002)),
+            faces: vec![
+                at(&d, &["d:front"], 0.002),
+                at(&e, &["e:flat"], 0.002),
+                at(&f, &["f:coarse"], 0.05),
+            ],
+        };
+        assert!(chords.faces.iter().all(|c| c.len() == 1), "{chords:?}");
+        let geometry = Geometry::new_at(&parts, &chords);
+        let tags: BTreeSet<&str> = ["d:front", "e:flat"].into_iter().collect();
+        let theta = 0.22_f64;
+        let sag = r * (1.0 - (theta / 2.0).cos());
+        assert!(sag > 2.0 * 0.002 && sag < 2.0 * 0.05, "{sag}");
+        let (a, b) = ([r, 0.0, 0.0], [r * theta.cos(), r * theta.sin(), 0.0]);
+        let got = geometry.mid(a, b, &tags).expect("a mid-edge node");
+        assert_eq!(got, [0, 1, 2].map(|i| (a[i] + b[i]) / 2.0), "{got:?}");
+        // and with the third part at 0.002 too, the same edge keeps its midpoint, as before
+        let fine = FaceChords::uniform(DistTol::new(mm(0.002)));
+        let got = Geometry::new_at(&parts, &fine)
+            .mid(a, b, &tags)
+            .expect("a mid-edge node");
         assert_eq!(got, [0, 1, 2].map(|i| (a[i] + b[i]) / 2.0), "{got:?}");
     }
 

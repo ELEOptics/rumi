@@ -159,8 +159,7 @@ fn recover_with(tri: &mut Triangulation, patch: &Patch, stars: &Stars) -> Result
     // tets around its reflex edges (rule 4), rules 1 and 2 run again, and the fallback repeats, under the bound.
     for _ in 0..=bound {
         let (upper, lower, _) = halves(tri, &cavity.tets, plane, &cut).ok_or_else(unrecoverable)?;
-        let fill = |h: &Half| gift_wrap(&tri.points, h).or_else(|| cone(&tri.points, h));
-        let fills = [fill(&upper), fill(&lower)];
+        let fills = [fill(&tri.points, &upper), fill(&tri.points, &lower)];
         if let [Some(u), Some(l)] = &fills {
             let news: Vec<[u32; 4]> = u.iter().chain(l).copied().collect();
             return if assemble(tri, &cavity.tets, &news) {
@@ -635,6 +634,79 @@ fn apex(points: &[Point3], verts: &BTreeSet<u32>, f: Tri) -> Option<u32> {
     best
 }
 
+/// The fallback's fill of a half (step 5's rules): gift-wrapped, else coned when convex (rule 3), else, for a half of
+/// several closed pieces that meet only at vertices, each piece coned alone (#3342: two convex pieces pinched at a
+/// vertex have no reflex edge, yet their union is not convex). `None` when none fills it.
+fn fill(points: &[Point3], half: &Half) -> Option<Vec<[u32; 4]>> {
+    gift_wrap(points, half)
+        .or_else(|| cone(points, half))
+        .or_else(|| cone_pieces(points, half))
+}
+
+/// The pieces of a half: its boundary triangles grouped by shared edges (a piece meets another at vertices only), each
+/// with its vertices, in the order of their first triangle.
+fn pieces(half: &Half) -> Vec<Half> {
+    let n = half.boundary.len();
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    let mut first_of: BTreeMap<[u32; 2], usize> = BTreeMap::new();
+    for (i, f) in half.boundary.iter().enumerate() {
+        for j in 0..3 {
+            let e = key2(f[j], f[(j + 1) % 3]);
+            match first_of.get(&e) {
+                Some(&o) => {
+                    let (a, b) = (root(&mut parent, i), root(&mut parent, o));
+                    parent[a] = b;
+                }
+                None => {
+                    first_of.insert(e, i);
+                }
+            }
+        }
+    }
+    let mut order: Vec<usize> = Vec::new();
+    let mut of_root: BTreeMap<usize, Half> = BTreeMap::new();
+    for (i, &f) in half.boundary.iter().enumerate() {
+        let r = root(&mut parent, i);
+        let piece = of_root.entry(r).or_insert_with(|| {
+            order.push(r);
+            Half {
+                boundary: Vec::new(),
+                verts: BTreeSet::new(),
+            }
+        });
+        piece.boundary.push(f);
+        piece.verts.extend(f);
+    }
+    order
+        .into_iter()
+        .filter_map(|r| of_root.remove(&r))
+        .collect()
+}
+
+/// A half of two or more closed pieces, each coned alone (rule 3 per piece, #3342); `None` for a half of one piece, or
+/// when a piece is not closed or does not cone.
+fn cone_pieces(points: &[Point3], half: &Half) -> Option<Vec<[u32; 4]>> {
+    let pieces = pieces(half);
+    if pieces.len() < 2 {
+        return None;
+    }
+    let mut out = Vec::new();
+    for piece in &pieces {
+        if !closed(piece) {
+            return None;
+        }
+        out.extend(cone(points, piece)?);
+    }
+    Some(out)
+}
+
 /// Gift-wrap the half-cavity: from each front triangle, in sorted order, the apex of an empty circumsphere.
 /// `None` if a triangle has no apex, a facet is used a third time or against its orientation, or the cap is hit.
 fn gift_wrap(points: &[Point3], half: &Half) -> Option<Vec<[u32; 4]>> {
@@ -766,6 +838,102 @@ fn assemble(tri: &mut Triangulation, cavity: &[TetId], news: &[[u32; 4]]) -> boo
 mod tests {
     use super::*;
     use rumi_core::Length;
+
+    /// The upper half of NIST ftc_08 ap242-e2's brep:224 cavity under B1's chord (#3342; the top, z = 40.4, of a
+    /// 2.54 mm rib between the walls x = 143.4846 and x = 146.0246), after two rounds of rule 4: closed, 10 vertices
+    /// (node ids in the comments), 14 boundary triangles wound outward. It is two closed convex pieces that meet at the
+    /// one vertex 3907 (local 3), so no edge is reflex though the whole is not convex.
+    fn ftc08_brep224_half() -> (Vec<Point3>, Half) {
+        let bits: [[u64; 3]; 10] = [
+            [0x406240c985f06f69, 0x40336a65c0bcdfd6, 0x40429e9733d7aa78], // 71
+            [0x4061ef81d7dbf488, 0x40336a65c0bcdfd6, 0x40429e9733d7aa78], // 374
+            [0x406240c985f06f69, 0x40302031eb507d81, 0x404433333333332b], // 494
+            [0x4061ef81d7dbf488, 0x40302031eb507d81, 0x404433333333332b], // 3907
+            [0x406240c985f06f69, 0x4023732c22abc936, 0x404433333333332b], // 4042
+            [0x406240c985f06f69, 0x403686cdc54b1685, 0x404433333333332b], // 4043
+            [0x4061ef81d7dbf488, 0x402724231174d7d5, 0x40429e9733d7aa78], // 4525
+            [0x4061ef81d7dbf488, 0x403686cdc54b1685, 0x404433333333332b], // 4528
+            [0x4061ef81d7dbf488, 0x4023732c22abc936, 0x404433333333332b], // 4529
+            [0x406240c985f06f69, 0x4033b4541fdeca42, 0x404433333333332b], // 113098
+        ];
+        let points = bits
+            .iter()
+            .map(|b| Point3 {
+                x: Length::new(f64::from_bits(b[0])),
+                y: Length::new(f64::from_bits(b[1])),
+                z: Length::new(f64::from_bits(b[2])),
+            })
+            .collect();
+        let boundary: Vec<Tri> = vec![
+            [2, 8, 4],
+            [8, 2, 3],
+            [5, 3, 9],
+            [3, 5, 7],
+            [2, 4, 6],
+            [6, 4, 8],
+            [6, 3, 2],
+            [6, 8, 3],
+            [1, 3, 7],
+            [5, 9, 0],
+            [7, 5, 0],
+            [1, 7, 0],
+            [9, 3, 0],
+            [1, 0, 3],
+        ];
+        let verts = boundary.iter().flatten().copied().collect();
+        (points, Half { boundary, verts })
+    }
+
+    /// Given [`ftc08_brep224_half`]; when the fallback fills it; then it is filled, and the fill is a tetrahedralization
+    /// of it with no point added: every tet positive (exact `orient3d`), every boundary triangle a face of exactly one
+    /// tet, wound as it is, and every other face of two tets, in opposite directions.
+    /// oracle: measurement ftc_08 ap242-e2's B1 surface dump (#3342), the half logged where recover refused it; an
+    /// exhaustive search in exact rationals finds a 5-tet fill of it with its volume exact
+    #[test]
+    fn a_half_of_two_convex_pieces_meeting_at_a_vertex_is_filled() {
+        let (points, half) = ftc08_brep224_half();
+        let tets = fill(&points, &half).expect("the pinched half is filled");
+        let p = |n: u32| points[n as usize];
+        let mut faces: BTreeMap<Tri, usize> = BTreeMap::new();
+        for t in &tets {
+            assert_eq!(
+                orient3d(p(t[0]), p(t[1]), p(t[2]), p(t[3])),
+                Orientation::Positive,
+                "tet {t:?}"
+            );
+            // The faces wound outward of the tet [a, b, c, d] (positive): the one opposite each vertex.
+            for f in [
+                [t[0], t[2], t[1]],
+                [t[0], t[1], t[3]],
+                [t[1], t[2], t[3]],
+                [t[0], t[3], t[2]],
+            ] {
+                *faces.entry(rotated(f)).or_default() += 1;
+            }
+        }
+        for f in &half.boundary {
+            assert_eq!(
+                faces.remove(&rotated(*f)),
+                Some(1),
+                "boundary triangle {f:?}"
+            );
+        }
+        for (f, n) in &faces {
+            assert_eq!(*n, 1, "face {f:?}");
+            let back = rotated([f[0], f[2], f[1]]);
+            assert_eq!(
+                faces.get(&back),
+                Some(&1),
+                "face {f:?} has no tet on its other side"
+            );
+        }
+    }
+
+    /// `f` rotated to start at its least node, its winding kept.
+    fn rotated(f: Tri) -> Tri {
+        let i = (0..3).min_by_key(|&i| f[i]).unwrap_or(0);
+        [f[i], f[(i + 1) % 3], f[(i + 2) % 3]]
+    }
 
     fn p(x: f64, y: f64, z: f64) -> Point3 {
         Point3 {

@@ -7,7 +7,7 @@ mod refine;
 
 use rumi_brep::{Brep, FaceId, LoopKind, SolidId, TrimKind};
 use rumi_core::Error;
-use rumi_core::tolerance::{AngTol, DistTol, MESH_ANGLE, MESH_CHORD};
+use rumi_core::tolerance::{AngTol, COINCIDENT, DistTol, MESH_ANGLE, MESH_CHORD};
 use rumi_core::units::{Angle, Length};
 use rumi_mesh::SurfaceMesh;
 use std::collections::{BTreeMap, BTreeSet};
@@ -124,11 +124,39 @@ pub fn mesh_with_report(
     mesh_capped(brep, solid, params, SPLIT_ROUND_CAP)
 }
 
+/// As [`mesh_with_report`], each face of `chords` meshed at its own chord in place of `params.chord` (B2 of #3325): its
+/// interior's triangles and its cut at that chord, and each of its edges at the smallest chord of the edge's faces, so a
+/// curve between two faces of different chords is sampled once, at the finer. A face not in `chords` is meshed at
+/// `params.chord`, so an empty map is [`mesh_with_report`].
+///
+/// # Errors
+/// As [`mesh`], and `Error::Failed` (`mesh-surf params`) when a face of `chords` is not one of the solid's or its chord
+/// is not finite and above zero.
+pub fn mesh_with_chords(
+    brep: &Brep,
+    solid: SolidId,
+    params: &Params,
+    chords: &BTreeMap<FaceId, DistTol>,
+) -> Result<(SurfaceMesh, SplitReport), Error> {
+    mesh_chords_capped(brep, solid, params, chords, SPLIT_ROUND_CAP)
+}
+
 /// [`mesh_with_report`] with the round cap `cap` in place of [`SPLIT_ROUND_CAP`].
 pub(crate) fn mesh_capped(
     brep: &Brep,
     solid: SolidId,
     params: &Params,
+    cap: usize,
+) -> Result<(SurfaceMesh, SplitReport), Error> {
+    mesh_chords_capped(brep, solid, params, &BTreeMap::new(), cap)
+}
+
+/// [`mesh_with_chords`] with the round cap `cap` in place of [`SPLIT_ROUND_CAP`].
+fn mesh_chords_capped(
+    brep: &Brep,
+    solid: SolidId,
+    params: &Params,
+    chords: &BTreeMap<FaceId, DistTol>,
     cap: usize,
 ) -> Result<(SurfaceMesh, SplitReport), Error> {
     let chord = params.chord.length().value();
@@ -157,6 +185,28 @@ pub(crate) fn mesh_capped(
         .iter()
         .flat_map(|&s| brep.shell(s).faces.iter().copied())
         .collect();
+    for (&f, c) in chords {
+        let c = c.length().value();
+        if !faces.contains(&f) {
+            return Err(Error::Failed {
+                what: "mesh-surf params",
+                detail: format!(
+                    "face {}: a chord is given for a face that is not the solid's",
+                    f.index()
+                ),
+            });
+        }
+        if !(c.is_finite() && c > 0.0) {
+            return Err(Error::Failed {
+                what: "mesh-surf params",
+                detail: format!(
+                    "face {}: chord {c} mm must be finite and above zero",
+                    f.index()
+                ),
+            });
+        }
+    }
+    let face_chord = |f: FaceId| chords.get(&f).map_or(chord, |c| c.length().value());
     let mut vertices = BTreeSet::new();
     for &f in &faces {
         for &l in &brep.face(f).loops {
@@ -191,7 +241,7 @@ pub(crate) fn mesh_capped(
                     )
                 }));
                 for (what, i, tol) in over {
-                    if tol > chord && worst.is_none_or(|w| tol > w.3) {
+                    if tol > face_chord(f) && worst.is_none_or(|w| tol > w.3) {
                         worst = Some((f.index(), what, i, tol));
                     }
                 }
@@ -200,6 +250,10 @@ pub(crate) fn mesh_capped(
     }
     if let Some((face, what, i, tol)) = worst {
         let advised = advised_chord(tol);
+        let chord = faces
+            .iter()
+            .find(|f| f.index() == face)
+            .map_or(chord, |&f| face_chord(f));
         return Err(Error::Failed {
             what: "mesh-surf gap",
             detail: format!(
@@ -208,6 +262,25 @@ pub(crate) fn mesh_capped(
         });
     }
     let mut cache = edges::EdgeCache::new(brep, vertices, params);
+    // B2 of #3325: each given face's chord, and each of its edges at the smallest chord of the edge's faces.
+    if !chords.is_empty() {
+        let mut edge_chords: BTreeMap<rumi_brep::EdgeId, f64> = BTreeMap::new();
+        for &f in &faces {
+            for &l in &brep.face(f).loops {
+                for &t in &brep.loop_(l).trims {
+                    if let Some(e) = brep.trim(t).edge {
+                        let c = edge_chords.entry(e).or_insert(f64::INFINITY);
+                        *c = c.min(face_chord(f));
+                    }
+                }
+            }
+        }
+        let face_chords = chords
+            .iter()
+            .map(|(&f, c)| (f, c.length().value()))
+            .collect();
+        cache.set_chords(face_chords, edge_chords);
+    }
     let tag_of = |f: FaceId| {
         brep.face(f)
             .tag
@@ -260,7 +333,11 @@ pub(crate) fn mesh_capped(
         let mut want: BTreeSet<[usize; 2]> = BTreeSet::new();
         let mut asking: Vec<FaceId> = Vec::new();
         for &f in &todo {
-            let tris = face::triangulate(brep, f, &mut cache, params)?;
+            let own = Params {
+                chord: chords.get(&f).copied().unwrap_or(params.chord),
+                ..*params
+            };
+            let tris = face::triangulate(brep, f, &mut cache, &own)?;
             let asks = cache.take_asks();
             if asks.is_empty() {
                 results.insert(f, tris);
@@ -295,15 +372,21 @@ pub(crate) fn mesh_capped(
             .filter(|f| again.contains(f))
             .collect();
     }
+    let face_tris: Vec<(FaceId, Vec<[usize; 3]>)> = faces
+        .iter()
+        .map(|&f| (f, results.remove(&f).unwrap_or_default()))
+        .collect();
+    let mut positions = cache.positions().to_vec();
+    snap_to_planes(
+        brep,
+        face_tris.iter().map(|(f, t)| (*f, t.as_slice())),
+        &mut positions,
+    );
     let mut boundary: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
-    for &f in &faces {
-        boundary
-            .entry(tag_of(f))
-            .or_default()
-            .extend(results.remove(&f).unwrap_or_default());
+    for (f, tris) in face_tris {
+        boundary.entry(tag_of(f)).or_default().extend(tris);
     }
     // A triangulation abandoned for a split took node ids no triangle uses: number the used nodes again, in order.
-    let mut positions = cache.positions().to_vec();
     let mut renumber: Option<Vec<usize>> = None;
     if rounds > 1 {
         let used: BTreeSet<usize> = boundary.values().flatten().flatten().copied().collect();
@@ -732,5 +815,201 @@ mod tests {
             split_wanted(&mut cache, BTreeSet::from([key]), &BTreeMap::new()).unwrap();
         assert_eq!(done, vec![(key, cache.positions().len() - 1)]);
         assert_eq!(redo, BTreeSet::from([face]));
+    }
+}
+
+/// The two-use pieces of a full-turn face (its cut, or a seam edge), spec E4-05 step 6 as amended by CR #3296.
+#[cfg(test)]
+mod two_use_tests {
+    use super::*;
+    use rumi_core::Length;
+
+    /// A `rumi_parts::Ring` (inner and outer radius, length, mm) meshed by `mesh_capped` at `mesh_parts`' params (the
+    /// size 46.5 mm, 20 degrees) under a round cap, and the number of its nodes within `COINCIDENT` of the cylinders'
+    /// cut (y = 0, x > 0) and off it.
+    fn ring(inner: f64, outer: f64, length: f64, cap: usize) -> Result<(usize, usize), Error> {
+        let part = rumi_parts::PartSpec::Spacer(rumi_parts::Ring {
+            name: "ring".into(),
+            frame: rumi_parts::axis_frame(),
+            inner_radius: Length::new(inner),
+            outer_radius: Length::new(outer),
+            length: Length::new(length),
+        })
+        .build(rumi_brep::NoChecker)
+        .expect("the ring builds");
+        let params = Params {
+            sizing: Some(Sizing {
+                max_edge: Length::new(46.5),
+                min_angle: rumi_core::units::Angle::new(20f64.to_radians()),
+            }),
+            ..Params::default()
+        };
+        let (m, report) = mesh_capped(&part.brep, part.solid(), &params, cap)?;
+        let coincident = rumi_core::tolerance::COINCIDENT.length().value();
+        let near = m
+            .nodes
+            .iter()
+            .filter(|n| n.x.value() > 0.0 && n.y.value() != 0.0 && n.y.value().abs() < coincident)
+            .count();
+        Ok((report.rounds, near))
+    }
+
+    /// Given the ring 17.5 x 40 x 100 at 46.5 mm, whose bore asked for its cut to be split round after round (#3296);
+    /// when it is meshed under a cap of 12 split rounds; then it finishes, with no node within `COINCIDENT` of the cut
+    /// off it.
+    /// oracle: property spec E4-05 step 6's termination as amended by CR #3296 (a two-use piece is not asked for a
+    /// point across it, and a point within `COINCIDENT` of one is on it); the ring reproduction of #3296
+    #[test]
+    fn a_ring_bore_settles_within_twelve_split_rounds() {
+        let (rounds, near) =
+            ring(17.5, 40.0, 100.0, 12).expect("the ring meshes within 12 split rounds");
+        assert!(rounds <= 12, "{rounds} rounds");
+        assert_eq!(near, 0, "nodes within COINCIDENT of the cut and off it");
+    }
+
+    /// Given the ring 15 x 40 x 100 at 46.5 mm, where refusing a two-use piece's asks without the on-piece rule left
+    /// three nodes a hair off the cut, which the tet mesher then read as coincident points; when it is meshed; then no
+    /// node is within `COINCIDENT` of the cut and off it.
+    /// oracle: property spec E4-05 step 6 as amended by CR #3296 (a point within `COINCIDENT` of a two-use piece is on
+    /// it, so asks as a point off the face rather than going in beside it); the case measured for the CR, (15, 1.22e-11, 34.115) against the cut
+    /// node (15, 0, 34.115)
+    #[test]
+    fn no_node_lands_a_hair_off_a_ring_cut() {
+        let (_, near) = ring(15.0, 40.0, 100.0, SPLIT_ROUND_CAP).expect("the ring meshes");
+        assert_eq!(near, 0, "nodes within COINCIDENT of the cut and off it");
+    }
+}
+
+/// Spec E4-05 Outputs (the plane snap, flat-faces CR): every node of a face whose surface is a plane normal to an axis
+/// takes the plane's coordinate exactly. A vertex or edge sample rounded off it (an inch file's import, a rational edge
+/// evaluated in f64) is moved onto it, by at most `COINCIDENT`; a node farther off is left where it is (within its edge's
+/// or vertex's tolerance, which the gap gate holds to the chord).
+/// ADR-0040's facet split needs a planar patch's triangles exactly coplanar, so an ulp off the plane breaks the patch.
+/// A node on two such faces lies on both planes, normal to two different axes, and takes both coordinates.
+fn snap_to_planes<'a>(
+    brep: &Brep,
+    faces: impl IntoIterator<Item = (FaceId, &'a [[usize; 3]])>,
+    nodes: &mut [rumi_core::units::Point3],
+) {
+    for (f, tris) in faces {
+        let Some(rumi_nurbs::Analytic::Plane { frame }) =
+            brep.surface(brep.face(f).surface).analytic()
+        else {
+            continue;
+        };
+        let n = [frame.z_axis.x, frame.z_axis.y, frame.z_axis.z].map(Length::value);
+        let Some(k) = (0..3).find(|&k| n[k].abs() == 1.0 && (0..3).all(|j| j == k || n[j] == 0.0))
+        else {
+            continue;
+        };
+        let c = [frame.origin.x, frame.origin.y, frame.origin.z][k];
+        for &i in tris.iter().flatten() {
+            let q = &mut nodes[i];
+            let at = match k {
+                0 => &mut q.x,
+                1 => &mut q.y,
+                _ => &mut q.z,
+            };
+            if (at.value() - c.value()).abs() <= COINCIDENT.length().value() {
+                *at = c;
+            }
+        }
+    }
+}
+
+/// The plane snap, spec E4-05 Outputs as amended by the flat-faces CR: a node of a face on a plane normal to an axis
+/// has the plane's coordinate exactly, a move of at most `COINCIDENT`.
+#[cfg(test)]
+mod plane_snap_tests {
+    use super::*;
+    use rumi_brep::{BrepBuilder, NoChecker, TrimInput};
+    use rumi_core::units::{Param, Point2, Point3, Vector3};
+    use rumi_nurbs::{Curve2D, Curve3D, Frame, Surface};
+
+    fn knots() -> Vec<Param> {
+        [0.0, 0.0, 1.0, 1.0].map(Param::new).to_vec()
+    }
+
+    fn p(x: f64, y: f64, z: f64) -> Point3 {
+        Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        }
+    }
+
+    fn v(x: f64, y: f64, z: f64) -> Vector3 {
+        Vector3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        }
+    }
+
+    /// A one-face solid, and its face, on the plane z = `PLANE`, a triangle with corners (0, 0), (10, 0) and (0, 10) whose vertices sit
+    /// at the heights `z`, joined by straight edges.
+    fn triangle_at(z: [f64; 3]) -> (Brep, FaceId) {
+        let mut b = BrepBuilder::new(NoChecker).with_ceiling(DistTol::new(Length::new(1.0)));
+        let frame = Frame {
+            origin: p(0.0, 0.0, PLANE),
+            x_axis: v(1.0, 0.0, 0.0),
+            z_axis: v(0.0, 0.0, 1.0),
+        };
+        let s = b.add_surface(
+            Surface::plane(
+                &frame,
+                (Length::new(0.0), Length::new(10.0)),
+                (Length::new(0.0), Length::new(10.0)),
+            )
+            .unwrap(),
+        );
+        let xy = [[0.0, 0.0], [10.0, 0.0], [0.0, 10.0]];
+        let corners: Vec<Point3> = (0..3).map(|i| p(xy[i][0], xy[i][1], z[i])).collect();
+        let vs: Vec<_> = corners.iter().map(|&c| b.add_vertex(c)).collect();
+        let uv = |q: [f64; 2]| Point2 {
+            x: Length::new(q[0]),
+            y: Length::new(q[1]),
+        };
+        let dom = (Param::new(0.0), Param::new(1.0));
+        let mut trims = Vec::new();
+        for i in 0..3 {
+            let j = (i + 1) % 3;
+            let c3 = b
+                .add_curve3d(Curve3D::new(1, knots(), vec![corners[i], corners[j]], None).unwrap());
+            let c2 =
+                b.add_curve2d(Curve2D::new(1, knots(), vec![uv(xy[i]), uv(xy[j])], None).unwrap());
+            let e = b.add_edge(c3, dom, [vs[i], vs[j]]);
+            trims.push(b.add_trim(TrimInput {
+                edge: Some(e),
+                vertices: [vs[i], vs[j]],
+                reversed: false,
+                kind: None,
+                curve: c2,
+                domain: dom,
+            }));
+        }
+        let l = b.add_loop(LoopKind::Outer, trims);
+        let f = b.add_face(s, false, vec![l], None);
+        let sh = b.add_shell(vec![f], 0);
+        b.add_solid(vec![sh]);
+        (b.build().unwrap(), f)
+    }
+
+    const PLANE: f64 = 10.0;
+
+    /// Given a triangle on z = 10 whose corner (0, 0) is an ulp above the plane (an inch file's rounding) and whose
+    /// corner (10, 0) is 10 x `COINCIDENT` above it; when its nodes are snapped; then the first corner's node is on the
+    /// plane exactly and the second is left where it is.
+    #[test]
+    fn a_node_within_coincident_of_its_faces_axis_plane_is_moved_onto_it_and_one_farther_is_not() {
+        let ulp = f64::from_bits(PLANE.to_bits() + 1);
+        let far = PLANE + 10.0 * COINCIDENT.length().value();
+        let z = [ulp, far, PLANE];
+        let (brep, face) = triangle_at(z);
+        let mut nodes = vec![p(0.0, 0.0, z[0]), p(10.0, 0.0, z[1]), p(0.0, 10.0, z[2])];
+        snap_to_planes(&brep, [(face, &[[0, 1, 2]][..])], &mut nodes);
+        assert_eq!(nodes[0].z.value(), PLANE, "an ulp off is snapped");
+        assert_eq!(nodes[1].z.value(), far, "10 x COINCIDENT off is not moved");
+        assert_eq!(nodes[2].z.value(), PLANE);
     }
 }

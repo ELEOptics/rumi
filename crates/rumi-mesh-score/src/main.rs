@@ -12,7 +12,8 @@
 //!
 //! `score` scores each model in a child `one` process (keeping Gmsh's reference runs under `--runs`), writes the
 //! scoreboard in a run under `--runs`, prints one line per model and the run's directory, and exits 1 when a model
-//! regressed against `--baseline` (whose size and budget it then uses unless given). `one` prints the entry as it stands before the in-house mesh starts (provisionally over
+//! regressed against `--baseline` (whose size and budget it then uses unless given; `--per-diagonal` also sets aside the
+//! baseline's own sizes, so every STEP model is meshed at that ratio of its diagonal). `one` prints the entry as it stands before the in-house mesh starts (provisionally over
 //! budget), then the entry, each a JSON line; `step-at` meshes at a fixed size (a repro at its source's size), `dump-at` a
 //! surface dump alone. `dump` writes the surface each solid is volume-meshed from at that size
 //! (`rumi_mesh_inhouse::solid_surfaces`) as `<prefix>-<k>.txt`, solid `k` from 0, in `fixtures/repro/`'s dump format.
@@ -110,7 +111,9 @@ fn run_score(args: &[String]) -> ExitCode {
         .as_ref()
         .map_or_else(Options::default, Baseline::options);
     if let Some(p) = per {
+        // The flag given wins over the baseline's own sizes too (CR #3319).
         options.per_diagonal = Ratio::new(p);
+        options.sizes.clear();
     }
     if let Some(s) = cpu {
         options.cpu = Duration::from_secs(s);

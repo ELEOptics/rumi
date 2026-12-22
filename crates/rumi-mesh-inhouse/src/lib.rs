@@ -1,5 +1,5 @@
 //! STEP to a Tet4 `VolumeMesh` with the in-house mesher (plan 2470). `mesh_solids` runs the
-//! sized surface, `recover_split` (`recover` with E4-08 step 1's split rounds), `refine_frozen_sized` and `improve`; `mesh_step` reads the file and writes the run.
+//! sized surface, `recover_split` (`recover` with E4-08 step 1's split rounds), `refine_frozen_graded` and `improve`; `mesh_step` reads the file and writes the run.
 
 pub mod faces;
 pub mod interface;
@@ -15,8 +15,8 @@ pub use tet10::promote;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use rumi_brep::Brep;
-use rumi_core::tolerance::{DistTol, RESTORE_SPLIT_ROUNDS};
+use rumi_brep::{Brep, FaceId};
+use rumi_core::tolerance::{DistTol, GRADE_SLOPE, MESH_CHORD, RESTORE_SPLIT_ROUNDS};
 use rumi_core::units::Angle;
 use rumi_core::{Error, Length};
 use rumi_jobs::Run;
@@ -24,7 +24,7 @@ use rumi_mesh::{SurfaceMesh, VolumeMesh};
 use rumi_mesh_surf::{Params, Sizing};
 #[cfg(test)]
 use rumi_mesh_tet::recover;
-use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, TetError, improve, recover_split, refine_frozen_sized};
+use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, TetError, improve, recover_split, refine_frozen_graded};
 use rumi_parts::{CapFace, Frame, Part, PartSpec, Profile};
 use rumi_predicates::{Orientation, orient3d};
 use rumi_step::StepModel;
@@ -39,6 +39,19 @@ pub struct Spec {
     pub max_edge: Length,
     /// The STEP import tolerance.
     pub import_tolerance: Length,
+}
+
+/// The caller's chord (B2 of #3325, the user's "Both: B1 default, B2 override", 2026-12-16): the largest distance from
+/// the true surface to a boundary triangle at its centroid and from a curve to a piece's chord, for every face or for the
+/// faces of a mesh tag. Empty, every face is meshed at B1's sized chord.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Chords {
+    /// The chord of every face `by_tag` does not name; `None` is B1's, max(`MESH_CHORD`, `MESH_CHORD_PER_SIZE` x the
+    /// size).
+    pub default: Option<DistTol>,
+    /// The chord of the faces of each mesh tag: a part's `<name>:<face>` or a cap's tag, a STEP face's `brep:<i>`
+    /// (`brep:<k>:<i>` of several solids), or a named face's tag.
+    pub by_tag: BTreeMap<String, DistTol>,
 }
 
 /// The smallest triangle angle the surface mesh aims for, in degrees (spec E4-09).
@@ -67,20 +80,153 @@ fn sized_surface(solid: &rumi_step::StepSolid, spec: &Spec) -> Result<SurfaceMes
     sized_surface_of(&solid.brep, spec.max_edge)
 }
 
-/// The sized surface mesh of the first solid of `brep` (`max_edge`, minimum angle 20 degrees).
+/// The chord a mesh sized at `max_edge` is meshed at (B1, #3325): max(`MESH_CHORD`, `MESH_CHORD_PER_SIZE` x
+/// `max_edge`), so `MESH_CHORD` exactly up to 10 mm, and a fixed share of the size above.
+pub(crate) fn sized_chord(max_edge: Length) -> DistTol {
+    let per_size = rumi_core::tolerance::MESH_CHORD_PER_SIZE.value() * max_edge.value();
+    DistTol::new(Length::new(MESH_CHORD.length().value().max(per_size)))
+}
+
+/// The sized surface mesh of the first solid of `brep` (`max_edge`, minimum angle 20 degrees, the chord
+/// [`sized_chord`]).
 fn sized_surface_of(brep: &Brep, max_edge: Length) -> Result<SurfaceMesh, Error> {
+    sized_surface_at(brep, max_edge, sized_chord(max_edge), &BTreeMap::new())
+}
+
+/// The sized surface mesh of the first solid of `brep` (`max_edge`, minimum angle 20 degrees), every face at `chord`
+/// but those of `faces`, each at its own (B2 of #3325).
+fn sized_surface_at(
+    brep: &Brep,
+    max_edge: Length,
+    chord: DistTol,
+    faces: &BTreeMap<FaceId, DistTol>,
+) -> Result<SurfaceMesh, Error> {
     let id = brep.solid_ids().next().ok_or(Error::Failed {
         what: "inhouse",
         detail: "the solid has no shell".into(),
     })?;
     let params = Params {
+        chord,
         sizing: Some(Sizing {
             max_edge,
             min_angle: Angle::new(SURFACE_MIN_ANGLE_DEG.to_radians()),
         }),
         ..Params::default()
     };
-    rumi_mesh_surf::mesh(brep, id, &params)
+    rumi_mesh_surf::mesh_with_chords(brep, id, &params, faces).map(|(m, _)| m)
+}
+
+/// The largest chord a request meshes at: the default (B1's when not given) or a tag's, whichever is larger. The
+/// overlay matches two samplings of a curve within it.
+fn largest_chord(chords: &Chords, max_edge: Length) -> DistTol {
+    let default = chords.default.unwrap_or_else(|| sized_chord(max_edge));
+    let largest = chords
+        .by_tag
+        .values()
+        .map(|c| c.length().value())
+        .fold(default.length().value(), f64::max);
+    DistTol::new(Length::new(largest))
+}
+
+/// `Failed` `chord` for a chord of `chords` that is not finite, not above zero, or over `max_edge` (where it cannot
+/// bind: a caller error, not a setting; B2 of #3325). A chord finer than `MESH_CHORD` is taken as given ("Allow
+/// finer", 2026-12-16).
+fn check_chords(chords: &Chords, max_edge: Length) -> Result<(), Error> {
+    let h = max_edge.value();
+    let given = chords
+        .default
+        .iter()
+        .map(|c| ("every face".to_string(), c))
+        .chain(chords.by_tag.iter().map(|(t, c)| (format!("tag {t:?}"), c)));
+    for (of, c) in given {
+        let v = c.length().value();
+        if !(v.is_finite() && v > 0.0) {
+            return Err(Error::Failed {
+                what: "chord",
+                detail: format!("the chord of {of}, {v} mm, must be finite and above zero"),
+            });
+        }
+        if v > h {
+            return Err(Error::Failed {
+                what: "chord",
+                detail: format!(
+                    "the chord of {of}, {v} mm, is over the size {h} mm, where it cannot bind"
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The caller's chords resolved onto named solids (B2 of #3325): every face's chord but those given by tag, and per
+/// solid the faces a tag names, each at its tag's chord.
+struct Resolved {
+    default: DistTol,
+    faces: Vec<BTreeMap<FaceId, DistTol>>,
+    largest: DistTol,
+}
+
+/// Resolves `chords` onto `solids` by each face's mesh tag: its own tag or `brep:<i>`, and with several solids
+/// [`assembly_tag`]'s `brep:<k>:<i>`. `Failed` `chord` for a value [`check_chords`] refuses or a tag no face has, so a
+/// mistyped tag never silently gets the default.
+fn resolve_chords(
+    solids: &[(&Brep, &str)],
+    max_edge: Length,
+    chords: &Chords,
+) -> Result<Resolved, Error> {
+    check_chords(chords, max_edge)?;
+    let several = solids.len() > 1;
+    let mut found: BTreeSet<&str> = BTreeSet::new();
+    let mut faces = Vec::with_capacity(solids.len());
+    for (k, (brep, _)) in solids.iter().enumerate() {
+        let mut given = BTreeMap::new();
+        if !chords.by_tag.is_empty() {
+            for id in brep.solid_ids().take(1) {
+                for &s in &brep.solid(id).shells {
+                    for &f in &brep.shell(s).faces {
+                        let own = brep
+                            .face(f)
+                            .tag
+                            .clone()
+                            .unwrap_or_else(|| format!("brep:{}", f.index()));
+                        let tag = if several { assembly_tag(k, &own) } else { own };
+                        if let Some((t, &c)) = chords.by_tag.get_key_value(tag.as_str()) {
+                            given.insert(f, c);
+                            found.insert(t.as_str());
+                        }
+                    }
+                }
+            }
+        }
+        faces.push(given);
+    }
+    if let Some(tag) = chords.by_tag.keys().find(|t| !found.contains(t.as_str())) {
+        return Err(Error::Failed {
+            what: "chord",
+            detail: format!("a chord is given for tag {tag:?}, which no face of the request has"),
+        });
+    }
+    Ok(Resolved {
+        default: chords.default.unwrap_or_else(|| sized_chord(max_edge)),
+        faces,
+        largest: largest_chord(chords, max_edge),
+    })
+}
+
+/// Writes `chords` into a run's `params.json` object: `chord_mm` when every face's is given, `chord_by_tag` (sorted by
+/// tag) when a tag's is; nothing when none is, so a run of B1's chord keeps the bytes and the id it had.
+fn record_chords(params: &mut serde_json::Value, chords: &Chords) {
+    if let Some(c) = chords.default {
+        params["chord_mm"] = c.length().value().into();
+    }
+    if !chords.by_tag.is_empty() {
+        params["chord_by_tag"] = chords
+            .by_tag
+            .iter()
+            .map(|(t, c)| serde_json::json!({"tag": t, "chord_mm": c.length().value()}))
+            .collect::<Vec<_>>()
+            .into();
+    }
 }
 
 /// The bits of a node's coordinates, to compare nodes exactly.
@@ -148,6 +294,38 @@ fn same_but_swapped_quads(want: &[[usize; 3]], got: &[[usize; 3]]) -> bool {
     used.len() == gained.len()
 }
 
+/// Whether every quad of two `want` triangles that `got` carries on its other diagonal (`same_but_swapped_quads`'s
+/// pairs) has its two `want` triangles within `MESH_ANGLE` ([`within_mesh_angle`]): a swap E4-08 may make, whatever
+/// made it (spec E4-09, CR #3324). A lost triangle with no such pair is left to `same_but_swapped_quads`.
+fn swapped_quads_within_mesh_angle(
+    nodes: &[rumi_core::units::Point3],
+    want: &[[usize; 3]],
+    got: &[[usize; 3]],
+) -> bool {
+    let want_set: BTreeSet<[usize; 3]> = want.iter().map(|&t| canonical(t)).collect();
+    let got_set: BTreeSet<[usize; 3]> = got.iter().map(|&t| canonical(t)).collect();
+    let lost: Vec<[usize; 3]> = want_set.difference(&got_set).copied().collect();
+    let gained: BTreeSet<[usize; 3]> = got_set.difference(&want_set).copied().collect();
+    for (i, a) in lost.iter().enumerate() {
+        for b in &lost[i + 1..] {
+            for k in 0..3 {
+                let (u, v, w) = (a[k], a[(k + 1) % 3], a[(k + 2) % 3]);
+                for l in 0..3 {
+                    if b[l] == v && b[(l + 1) % 3] == u {
+                        let x = b[(l + 2) % 3];
+                        let swapped = gained.contains(&canonical([x, v, w]))
+                            && gained.contains(&canonical([w, u, x]));
+                        if swapped && !within_mesh_angle(nodes, *a, *b) {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
 /// Refuses a volume mesh whose boundary is not the surface mesh: its first `recovered.len()` nodes are `recover`'s,
 /// bit for bit (so a later merge by node id holds; they may differ from the surface's by up to `PLANAR_SNAP`, which
 /// `recover` snaps by design), the face tags are the surface's, and every tag has the surface's triangles by id, with
@@ -156,7 +334,12 @@ fn same_but_swapped_quads(want: &[[usize; 3]], got: &[[usize; 3]]) -> bool {
 /// surface's) on its outline or inside it ([`tiles_patch`], CR #3223 decisions 4 and 5); a triangle of its own may be split at reported
 /// points on its edges, undone first ([`unsplit`], CR #3223), each reported point within `PLANAR_SNAP` of its edge
 /// or, inside a flat patch, of its plane (CR #3249), and two such triangles may carry their quad's other
-/// diagonal (`same_but_swapped_quads`). Any other boundary change of `recover` shows up in the triangles.
+/// diagonal (`same_but_swapped_quads`) when the quad's two surface triangles are within `MESH_ANGLE`
+/// ([`swapped_quads_within_mesh_angle`], CR #3324); a quad that holds a reported point may carry its other diagonal too, when the
+/// two triangles it gives back are within `MESH_ANGLE` and they, once the point is undone, are each the surface's or
+/// half of a quad of two surface triangles within `MESH_ANGLE` on its other diagonal (the restoring step's wall swap,
+/// [`unswap_at`], [`surface_or_legal_swap`], CR #3300). Any
+/// other boundary change of `recover` shows up in the triangles.
 #[cfg(test)]
 fn check_boundary(
     surface: &SurfaceMesh,
@@ -166,32 +349,282 @@ fn check_boundary(
     check_boundary_strict(surface, recovered, mesh, &BTreeSet::new())
 }
 
+/// Whether triangles `p` and `q` have outward normals within `MESH_ANGLE` of each other, in `f64` as E4-08 step 1's
+/// wall swap tests the two triangles it swaps (`rumi_mesh_tet::restore`'s `swap_diagonal`; CR #3300). A tolerance
+/// test, not a topological decision; a degenerate triangle (NaN) is not within.
+fn within_mesh_angle(nodes: &[rumi_core::units::Point3], p: [usize; 3], q: [usize; 3]) -> bool {
+    let xyz = |v: usize| [nodes[v].x.value(), nodes[v].y.value(), nodes[v].z.value()];
+    let normal = |t: [usize; 3]| {
+        let (a, b, c) = (xyz(t[0]), xyz(t[1]), xyz(t[2]));
+        let (u, w) = (
+            [0, 1, 2].map(|i| b[i] - a[i]),
+            [0, 1, 2].map(|i| c[i] - a[i]),
+        );
+        [
+            u[1] * w[2] - u[2] * w[1],
+            u[2] * w[0] - u[0] * w[2],
+            u[0] * w[1] - u[1] * w[0],
+        ]
+    };
+    let (np, nq) = (normal(p), normal(q));
+    let d = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cos = d(np, nq) / (d(np, np) * d(nq, nq)).sqrt();
+    !cos.is_nan() && cos >= rumi_core::tolerance::MESH_ANGLE.radians().cos()
+}
+
+/// Whether `t` is a triangle of `surface`, or one of the two triangles of a quad of two `surface` triangles (`lost`
+/// from the mesh) on its other diagonal, those two within `MESH_ANGLE`: a wall swap E4-08 may make (CR #3300).
+fn surface_or_legal_swap(
+    nodes: &[rumi_core::units::Point3],
+    surface: &BTreeSet<[usize; 3]>,
+    lost: &[[usize; 3]],
+    t: [usize; 3],
+) -> bool {
+    let t = canonical(t);
+    if surface.contains(&t) {
+        return true;
+    }
+    lost.iter().any(|&a| {
+        lost.iter().any(|&b| {
+            (0..3).any(|k| {
+                let (u, v, w) = (a[k], a[(k + 1) % 3], a[(k + 2) % 3]);
+                (0..3).any(|l| {
+                    b[l] == v && b[(l + 1) % 3] == u && {
+                        let x = b[(l + 2) % 3];
+                        (t == canonical([x, v, w]) || t == canonical([w, u, x]))
+                            && within_mesh_angle(nodes, a, b)
+                    }
+                })
+            })
+        })
+    })
+}
+
+/// The live triangles of a split's triangle list, by their index (`unsplit`'s working set).
+type Live = Vec<Option<(usize, [usize; 3])>>;
+
+/// At reported point `s`, whose live triangles are not the `target` count a split leaves (4, or 2 for a
+/// point on a flat patch's chain), undo wall swaps (E4-08 step 1's `swap_diagonal`; spec E4-09 as amended by CR #3300) one at a time. A swap is two live
+/// triangles of one tag that share an edge, wound one way, whose quad has four distinct nodes and has `s` on one of its
+/// diagonals; undoing it puts the quad's other diagonal back. It is undone only if the two triangles it gives back
+/// have outward normals within `MESH_ANGLE` of each other (the restoring step's own condition, checked here), each
+/// undo moves the count one step toward `target`, and at most `|count - target|` undos are made; where several qualify,
+/// the orders are searched depth-first in triangle order and an undo after which the point cannot reach a split is
+/// backed out (#3342: the first one found may be a legal swap that no second one completes). The point's new
+/// triangle ids when it reaches `target` with a fan `unsplit` then undoes; `None` (refused) otherwise. The ids of the
+/// triangles it gives back go into `put_back`: they, and what they merge into, must pass [`surface_or_legal_swap`].
+#[allow(clippy::too_many_arguments)]
+fn unswap_at(
+    tris: &mut Live,
+    at: &mut BTreeMap<usize, Vec<usize>>,
+    put_back: &mut BTreeSet<usize>,
+    s: usize,
+    target: usize,
+    first: usize,
+    end: usize,
+    nodes: &[rumi_core::units::Point3],
+    snap: f64,
+) -> Option<Vec<usize>> {
+    let live = |tris: &Live, at: &BTreeMap<usize, Vec<usize>>| -> Vec<usize> {
+        at.get(&s)
+            .map(|v| v.iter().copied().filter(|&i| tris[i].is_some()).collect())
+            .unwrap_or_default()
+    };
+    // `t` rotated to start at `v`: the two nodes after it.
+    let after = |t: [usize; 3], v: usize| -> Option<(usize, usize)> {
+        let k = t.iter().position(|&x| x == v)?;
+        Some((t[(k + 1) % 3], t[(k + 2) % 3]))
+    };
+    let near_planar = |p: [usize; 3], q: [usize; 3]| within_mesh_angle(nodes, p, q);
+    let push = |tris: &mut Live, at: &mut BTreeMap<usize, Vec<usize>>, g: usize, t: [usize; 3]| {
+        let id = tris.len();
+        for &v in &t {
+            if v >= first && v < end {
+                at.entry(v).or_default().push(id);
+            }
+        }
+        tris.push(Some((g, t)));
+    };
+    // Whether the point's live triangles are a fan `unsplit` undoes: two of one tag in a row (a chain point, whose
+    // chain test follows), or four in a closed fan that pairs by tag with `s` within `PLANAR_SNAP` of the merged edge.
+    let undoable = |tris: &Live, ids: &[usize]| -> bool {
+        let fan: Vec<(usize, usize, usize)> = ids
+            .iter()
+            .filter_map(|&i| tris[i].and_then(|(g, t)| after(t, s).map(|(u, v)| (u, v, g))))
+            .collect();
+        if fan.len() != ids.len() || fan.len() != target {
+            return false;
+        }
+        if target == 2 {
+            let (a, b) = (fan[0], fan[1]);
+            return a.2 == b.2 && (a.1 == b.0 || b.1 == a.0);
+        }
+        let step: BTreeMap<usize, (usize, usize)> =
+            fan.iter().map(|&(u, v, g)| (u, (v, g))).collect();
+        if step.len() != 4 {
+            return false;
+        }
+        let (mut p, mut g) = ([0usize; 4], [0usize; 4]);
+        let mut cur = *step.keys().next().expect("four");
+        for k in 0..4 {
+            let Some(&(n, h)) = step.get(&cur) else {
+                return false;
+            };
+            (p[k], g[k]) = (cur, h);
+            cur = n;
+        }
+        if cur != p[0] {
+            return false;
+        }
+        (0..2).any(|i| {
+            g[i] == g[(i + 1) % 4]
+                && g[(i + 2) % 4] == g[(i + 3) % 4]
+                && !off_segment(nodes, p[i], p[(i + 2) % 4], s, snap)
+        })
+    };
+    let ids = live(tris, at);
+    let swaps = ids.len().abs_diff(target);
+    let grow = ids.len() < target;
+    if swaps == 0 {
+        return undoable(tris, &ids).then_some(ids);
+    }
+    // The put-backs that move the count one step toward `target`, within `MESH_ANGLE`, in triangle order: (i, j, the
+    // tag, the two triangles given back).
+    let put_backs = |tris: &Live, at: &BTreeMap<usize, Vec<usize>>| -> Vec<PutBack> {
+        let ids = live(tris, at);
+        let mut cands: Vec<PutBack> = Vec::new();
+        for &i in &ids {
+            let Some((g, t)) = tris[i] else { continue };
+            let Some((a, b)) = after(t, s) else { continue };
+            if grow {
+                // (s, a, b) and (b, a, y): diagonal a-b goes back to s-y, giving (s, a, y) and (s, y, b).
+                for (k, e) in tris.iter().enumerate() {
+                    let Some((h, u)) = *e else { continue };
+                    if k == i || h != g || u.contains(&s) {
+                        continue;
+                    }
+                    if let Some((a2, y)) = after(u, b)
+                        && a2 == a
+                        && y != s
+                    {
+                        cands.push((i, k, g, [[s, a, y], [s, y, b]]));
+                    }
+                }
+            } else {
+                // (s, a, x) and (s, x, b): diagonal s-x goes back to a-b, giving (s, a, b) and (a, x, b).
+                for &j in &ids {
+                    let Some((h, u)) = tris[j] else { continue };
+                    let Some((x2, b2)) = after(u, s) else {
+                        continue;
+                    };
+                    if j != i && h == g && x2 == b && b2 != a && b2 != s && a != s {
+                        cands.push((i, j, g, [[s, a, b2], [a, b, b2]]));
+                    }
+                }
+            }
+        }
+        cands.retain(|&(_, _, _, [n1, n2])| near_planar(n1, n2));
+        cands
+    };
+    // Depth-first over the orders of the put-backs (#3342): the first sequence of `swaps` of them after which the point
+    // undoes. Each frame is a step's candidates and the next to try; `made` holds each step's put-back (i, j, their
+    // triangles before it, the triangle count before it) to back it out.
+    let mut frames: Vec<(Vec<PutBack>, usize)> = vec![(put_backs(tris, at), 0)];
+    let mut made: Vec<Made> = Vec::new();
+    while let Some(top) = frames.last_mut() {
+        let Some(&(i, j, g, [n1, n2])) = top.0.get(top.1) else {
+            frames.pop();
+            if let Some(m) = made.pop() {
+                back_out(tris, at, put_back, m);
+            }
+            continue;
+        };
+        top.1 += 1;
+        made.push((i, j, tris[i], tris[j], tris.len()));
+        tris[i] = None;
+        tris[j] = None;
+        put_back.extend([tris.len(), tris.len() + 1]);
+        push(tris, at, g, n1);
+        push(tris, at, g, n2);
+        if made.len() < swaps {
+            frames.push((put_backs(tris, at), 0));
+            continue;
+        }
+        let now = live(tris, at);
+        if undoable(tris, &now) {
+            return Some(now);
+        }
+        if let Some(m) = made.pop() {
+            back_out(tris, at, put_back, m);
+        }
+    }
+    None
+}
+
+/// A put-back of [`unswap_at`]: the two triangles' ids, their tag and the two triangles it gives back.
+type PutBack = (usize, usize, usize, [[usize; 3]; 2]);
+
+/// A put-back [`unswap_at`] made: the two triangles' ids, what they were, and the triangle count before it.
+type Made = (
+    usize,
+    usize,
+    Option<(usize, [usize; 3])>,
+    Option<(usize, [usize; 3])>,
+    usize,
+);
+
+/// Backs out the put-back `m` (the last made): the two triangles it gave back go, the two it took return.
+fn back_out(
+    tris: &mut Live,
+    at: &mut BTreeMap<usize, Vec<usize>>,
+    put_back: &mut BTreeSet<usize>,
+    (i, j, ti, tj, n): Made,
+) {
+    put_back.retain(|&k| k < n);
+    tris.truncate(n);
+    for l in at.values_mut() {
+        l.retain(|&k| k < n);
+    }
+    tris[i] = ti;
+    tris[j] = tj;
+}
+
+/// Each tag's triangles once the splits are undone, and those of them a put-back gave back ([`unswap_at`]).
+type Unsplit = (
+    BTreeMap<String, Vec<[usize; 3]>>,
+    BTreeMap<String, Vec<[usize; 3]>>,
+);
+
 /// `boundary` with the splits at the reported Steiner points (nodes `first..end`) undone, newest first (spec E4-09 as
-/// amended by CR #3223): each point has exactly four triangles, wound one way around it, and two neighbouring pairs of
+/// amended by CR #3223), each point's wall swaps put back first ([`unswap_at`], CR #3300): each point has exactly four triangles, wound one way around it, and two neighbouring pairs of
 /// them, each pair under one tag, merge back into the two triangles of the edge it split. Where both pairings are
 /// possible (all four under one tag) the point is taken to split the diagonal it lies nearer to, in `f64`: the other
 /// pairing gives the same two triangles' quad on its other diagonal, which the comparison after it accepts on a
-/// non-strict tag. A point on the outline of a flat patch, which is compared as a whole ([`tiles_patch`], CR #3223
+/// non-strict tag when its two surface triangles are within `MESH_ANGLE` (CR #3324). A point on the outline of a flat patch, which is compared as a whole ([`tiles_patch`], CR #3223
 /// decision 4), has only this side's two triangles here: they merge back into one when the patch's chain runs the
 /// other way between the same two nodes, the points newer than this one skipped (they are undone already: `chains`,
 /// each patch outline chain's nodes in order, and where each reported point is on one). `None` when a triangle has a
 /// node at or past `end`, or a point is not such a split, or a point of four triangles is more than `PLANAR_SNAP` from
 /// the edge it split (CR #3249; a point on a patch's chain is measured in [`tiles_patch`], against the edge the chain
-/// replaces).
+/// replaces). With them, the triangles that a wall swap's put-back gave back, or that they merged into: each must pass
+/// [`surface_or_legal_swap`] (CR #3300).
 fn unsplit(
     boundary: &BTreeMap<String, Vec<[usize; 3]>>,
     nodes: &[rumi_core::units::Point3],
     first: usize,
     end: usize,
     chains: &Chains,
-) -> Option<BTreeMap<String, Vec<[usize; 3]>>> {
+) -> Option<Unsplit> {
     if first == end {
-        return Some(boundary.clone());
+        let none = boundary.keys().map(|t| (t.clone(), Vec::new())).collect();
+        return Some((boundary.clone(), none));
     }
     let snap = rumi_core::tolerance::PLANAR_SNAP.length().value();
     let tags: Vec<&String> = boundary.keys().collect();
     let mut tris: Vec<Option<(usize, [usize; 3])>> = Vec::new();
     let mut at: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    // The triangles a put-back gave back, and those they merged into (CR #3300).
+    let mut put_back: BTreeSet<usize> = BTreeSet::new();
     type Tris = Vec<Option<(usize, [usize; 3])>>;
     let add = |tris: &mut Tris,
                at: &mut BTreeMap<usize, Vec<usize>>,
@@ -233,6 +666,23 @@ fn unsplit(
         if ids.is_empty() {
             continue;
         }
+        // A wall swap of the restoring step at this point is undone first (CR #3300).
+        let target = if chains.at.contains_key(&s) { 2 } else { 4 };
+        let ids = if ids.len() == target {
+            ids
+        } else {
+            unswap_at(
+                &mut tris,
+                &mut at,
+                &mut put_back,
+                s,
+                target,
+                first,
+                end,
+                nodes,
+                snap,
+            )?
+        };
         if let [i, j] = ids[..] {
             // (s, u, v) and (s, v, w), one tag: the triangle (u, v, w) split at s on its edge w u.
             let fan = |i: usize| -> Option<(usize, usize, usize)> {
@@ -258,6 +708,9 @@ fn unsplit(
             }
             tris[i] = None;
             tris[j] = None;
+            if put_back.contains(&i) || put_back.contains(&j) {
+                put_back.insert(tris.len());
+            }
             add(&mut tris, &mut at, g, [u, v, w])?;
             continue;
         }
@@ -304,6 +757,15 @@ fn unsplit(
         for &j in &f {
             tris[j] = None;
         }
+        let from =
+            |a: usize, b: usize| put_back.contains(&f[a % 4]) || put_back.contains(&f[b % 4]);
+        let (ka, kb) = (from(i, i + 1), from(i + 2, i + 3));
+        if ka {
+            put_back.insert(tris.len());
+        }
+        if kb {
+            put_back.insert(tris.len() + 1);
+        }
         add(
             &mut tris,
             &mut at,
@@ -319,13 +781,18 @@ fn unsplit(
     }
     let mut out: BTreeMap<String, Vec<[usize; 3]>> =
         tags.iter().map(|t| ((*t).clone(), Vec::new())).collect();
-    for (g, t) in tris.into_iter().flatten() {
+    let mut exact = out.clone();
+    for (k, e) in tris.into_iter().enumerate() {
+        let Some((g, t)) = e else { continue };
         if t.iter().any(|&v| v >= first) {
             return None;
         }
         out.get_mut(tags[g])?.push(t);
+        if put_back.contains(&k) {
+            exact.get_mut(tags[g])?.push(t);
+        }
     }
-    Some(out)
+    Some((out, exact))
 }
 
 /// Whether `s` is more than `tol` from the closed segment `a b`, by its `f64` distance (CR #3249): for a reported
@@ -595,7 +1062,8 @@ fn tiles_patch(
 
 /// The patch among `ks` (of `patches`, flat or of one triangle, seeds in `want`) whose plane the triangle `t`'s centroid is nearest, in
 /// `f64`: only to choose which patch `t` is compared with when its surface nodes are on more than one (a crease, or a
-/// corner); [`tiles_patch`] and the undo then decide exactly, so a wrong choice is a refusal, never a pass.
+/// corner) and none of its directed edges is a surface triangle's (#3336); [`tiles_patch`] and the undo then decide
+/// exactly, so a wrong choice is a refusal, never a pass.
 fn nearest_patch(
     ks: &[usize],
     patches: &[&Vec<usize>],
@@ -691,6 +1159,12 @@ fn check_boundary_strict(
         let mut place = Vec::with_capacity(patches.len());
         let mut flats = 0;
         let mut of_node: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        // The patch of each directed edge of the tag's triangles: the surface is closed and wound outward, so a directed
+        // edge is one triangle's (#3336).
+        let mut of_edge: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+        // The same directed edges by their start and by their end node, with their patch (#3342).
+        let mut from: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
+        let mut into: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
         for (k, p) in patches.iter().enumerate() {
             place.push((p.len() > 1).then(|| {
                 flats += 1;
@@ -699,6 +1173,15 @@ fn check_boundary_strict(
             let vs: BTreeSet<usize> = p.iter().flat_map(|&i| want[i]).collect();
             for v in vs {
                 of_node.entry(v).or_default().push(k);
+            }
+            for &i in p {
+                let w = want[i];
+                for j in 0..3 {
+                    let (a, b) = (w[j], w[(j + 1) % 3]);
+                    of_edge.insert((a, b), k);
+                    from.entry(a).or_default().push((b, k));
+                    into.entry(b).or_default().push((a, k));
+                }
             }
         }
         let mut mine: Vec<Vec<[usize; 3]>> = vec![Vec::new(); flat.len()];
@@ -714,10 +1197,48 @@ fn check_boundary_strict(
                 let on = of_node.get(&v).map_or(&[][..], Vec::as_slice);
                 ks.retain(|k| on.contains(k));
             }
+            // Among several, the patch whose triangle holds one of `t`'s directed edges (the same side of that edge,
+            // exact, #3336), else the one whose directed edge an edge of `t` runs along from or to a reported point
+            // (#3342), else the nearer plane in `f64`.
+            let by_edge = || {
+                (0..3).find_map(|i| {
+                    of_edge
+                        .get(&(t[i], t[(i + 1) % 3]))
+                        .copied()
+                        .filter(|k| ks.contains(k))
+                })
+            };
+            // Else, an edge with one reported end m: the patch whose triangle's directed edge it runs along, from m to
+            // its end b on a surface edge (a, b), or from its start a to m on (a, b), m within `PLANAR_SNAP` of that
+            // edge (a swap inside a split triangle leaves a triangle with no surface edge, #3342).
+            let snap = rumi_core::tolerance::PLANAR_SNAP.length().value();
+            let by_split = || {
+                (0..3).find_map(|i| {
+                    let (u, v) = (t[i], t[(i + 1) % 3]);
+                    let along = |a: usize, b: usize, m: usize, k: usize| {
+                        ks.contains(&k) && !off_segment(&mesh.nodes, a, b, m, snap)
+                    };
+                    if u >= first && v < first {
+                        into.get(&v)?
+                            .iter()
+                            .find(|&&(a, k)| along(a, v, u, k))
+                            .map(|&(_, k)| k)
+                    } else if u < first && v >= first {
+                        from.get(&u)?
+                            .iter()
+                            .find(|&&(b, k)| along(u, b, v, k))
+                            .map(|&(_, k)| k)
+                    } else {
+                        None
+                    }
+                })
+            };
             let k = match ks.as_slice() {
                 [] => None,
                 [k] => Some(*k),
-                _ => Some(nearest_patch(&ks, &all, want, t, &mesh.nodes)),
+                _ => by_edge()
+                    .or_else(by_split)
+                    .or_else(|| Some(nearest_patch(&ks, &all, want, t, &mesh.nodes))),
             };
             match k.and_then(|k| place[k]) {
                 Some(f) => mine[f].push(t),
@@ -791,7 +1312,7 @@ fn check_boundary_strict(
             "the reported point {v} is inside a flat patch and on another face too"
         )));
     }
-    let unsplit = unsplit(&rest_got, &mesh.nodes, first, n, &chains).ok_or_else(|| {
+    let (unsplit, put_back) = unsplit(&rest_got, &mesh.nodes, first, n, &chains).ok_or_else(|| {
         fail("the volume mesh's boundary triangles are not the surface mesh's split at recover's points".into())
     })?;
     for (tag, want) in &rest_want {
@@ -803,8 +1324,17 @@ fn check_boundary_strict(
             want.len() == got.len() && set(want) == set(got)
         } else {
             same_but_swapped_quads(want, got)
+                && swapped_quads_within_mesh_angle(&mesh.nodes, want, got)
         };
-        if !same {
+        // A put-back's triangles are the surface's, or half of a quad on its other diagonal that E4-08 may swap, its
+        // two surface triangles within `MESH_ANGLE` (CR #3300).
+        let surface: BTreeSet<[usize; 3]> = want.iter().map(|&t| canonical(t)).collect();
+        let kept: BTreeSet<[usize; 3]> = got.iter().map(|&t| canonical(t)).collect();
+        let lost: Vec<[usize; 3]> = surface.difference(&kept).copied().collect();
+        let legal = put_back[*tag]
+            .iter()
+            .all(|&t| surface_or_legal_swap(&mesh.nodes, &surface, &lost, t));
+        if !same || !legal {
             return Err(fail(
                 "the volume mesh's boundary triangles are not the surface mesh's".into(),
             ));
@@ -813,25 +1343,258 @@ fn check_boundary_strict(
     Ok(())
 }
 
-/// One solid's volume mesh on `surface`, sized at `max_edge`: `recover_split`, `refine_frozen_sized` (no tet outside its
-/// exception with an edge over [`INTERIOR_SIZE_BAND`] times `max_edge`, ADR-0071), `improve`, then the boundary check,
+/// One solid's volume mesh on `surface`, sized at `max_edge`: `recover_split`, `refine_frozen_graded` (no tet outside its
+/// exception with an edge over [`INTERIOR_SIZE_BAND`] times `max_edge`, ADR-0071, nor over ADR-0083's field graded from
+/// the surface at `GRADE_SLOPE`), `improve`, then the boundary check,
 /// the tags in `strict` held to the surface's exact triangles. The region is `product`.
+///
+/// With `truth`, the solid's faces and their chords, a wall quad past its chord is split first ([`split_to_recover`]).
 fn volume_of(
     surface: &SurfaceMesh,
     strict: &BTreeSet<String>,
     product: &str,
     max_edge: Length,
+    truth: Option<&Truth>,
 ) -> Result<VolumeMesh, Error> {
-    let max_nodes = surface.nodes.len().saturating_mul(NODES_PER_SURFACE_NODE);
-    let recovered = recover_split(surface, &[], RESTORE_SPLIT_ROUNDS).map_err(tet_error)?;
-    let bound = Length::new(max_edge.value() * INTERIOR_SIZE_BAND);
-    let frozen = refine_frozen_sized(&recovered, DEFAULT_RADIUS_EDGE, bound, max_nodes)
-        .map_err(tet_error)?;
+    let mut split = surface.clone();
+    let (recovered, frozen) = split_to_recover(&mut split, strict, max_edge, truth)?;
+    let max_nodes = split.nodes.len().saturating_mul(NODES_PER_SURFACE_NODE);
     let improved = improve(&frozen.refined, max_nodes).map_err(tet_error)?;
     let mut mesh = improved.refined.mesh;
     mesh.regions = vec![product.to_string(); mesh.tets.len()];
-    check_boundary_strict(surface, &recovered.mesh.nodes, &mesh, strict)?;
+    check_boundary_strict(&split, &recovered.mesh.nodes, &mesh, strict)?;
     Ok(mesh)
+}
+
+/// `recover_split` and `refine_frozen_graded` of `surface` (no tet outside its exception with an edge over
+/// [`INTERIOR_SIZE_BAND`] times `max_edge`, ADR-0071, nor over ADR-0083's field at `GRADE_SLOPE`). With `truth`, the solid's faces and chords, spec E4-09's split
+/// to recover (#3364, the user's "Split to recover", 2026-12-16): for at most `RESTORE_SPLIT_ROUNDS` rounds while a
+/// wall quad of a tag not in `strict` carries its other diagonal (E4-08 step 1's wall swap) with a triangle whose
+/// centroid is farther from the true surface than its face's chord, each such quad of `surface` is split at the
+/// true-surface point nearest the midpoint of that diagonal (its two triangles become the four around the point, wound
+/// as they were) and both run again. A quad still past its chord after the rounds is kept. `surface` is left as the
+/// last run's input, so the boundary check compares against it.
+fn split_to_recover(
+    surface: &mut SurfaceMesh,
+    strict: &BTreeSet<String>,
+    max_edge: Length,
+    truth: Option<&Truth>,
+) -> Result<(rumi_mesh_tet::Recovered, rumi_mesh_tet::Frozen), Error> {
+    let bound = Length::new(max_edge.value() * INTERIOR_SIZE_BAND);
+    let run = |surface: &SurfaceMesh| -> Result<_, Error> {
+        let max_nodes = surface.nodes.len().saturating_mul(NODES_PER_SURFACE_NODE);
+        let recovered = recover_split(surface, &[], RESTORE_SPLIT_ROUNDS).map_err(tet_error)?;
+        let frozen = refine_frozen_graded(
+            &recovered,
+            DEFAULT_RADIUS_EDGE,
+            bound,
+            GRADE_SLOPE,
+            max_nodes,
+        )
+        .map_err(tet_error)?;
+        Ok((recovered, frozen))
+    };
+    let mut out = run(surface)?;
+    let Some(truth) = truth else {
+        return Ok(out);
+    };
+    for _ in 0..RESTORE_SPLIT_ROUNDS {
+        let past = past_chord(surface, &out.1.refined.mesh, strict, truth)?;
+        if past.is_empty() {
+            break;
+        }
+        for q in past {
+            split_quad(surface, &q);
+        }
+        out = run(surface)?;
+    }
+    Ok(out)
+}
+
+/// One solid's faces by the tags its surface mesh carries, and each tag's chord, for [`split_to_recover`].
+struct Truth<'a> {
+    brep: &'a Brep,
+    faces: BTreeMap<String, Vec<FaceId>>,
+    chord: BTreeMap<String, f64>,
+}
+
+impl<'a> Truth<'a> {
+    /// Solid `k`'s faces of `brep` under their own tag (`brep:<i>` when untagged) and their assembly tag
+    /// ([`assembly_tag`]), each tag at the smallest chord its faces were meshed at (`faces`, else `default`).
+    fn new(brep: &'a Brep, k: usize, default: DistTol, chords: &BTreeMap<FaceId, DistTol>) -> Self {
+        let mut faces: BTreeMap<String, Vec<FaceId>> = BTreeMap::new();
+        let mut chord: BTreeMap<String, f64> = BTreeMap::new();
+        for (own, f) in face_tags_all(brep) {
+            let c = chords.get(&f).unwrap_or(&default).length().value();
+            let assembled = assembly_tag(k, &own);
+            for tag in [own, assembled] {
+                let list = faces.entry(tag.clone()).or_default();
+                if !list.contains(&f) {
+                    list.push(f);
+                }
+                chord.entry(tag).and_modify(|v| *v = v.min(c)).or_insert(c);
+            }
+        }
+        Self { brep, faces, chord }
+    }
+
+    /// The point of `tag`'s faces nearest `p`, and its distance; `None` for a tag with no face.
+    fn nearest(&self, tag: &str, p: [f64; 3]) -> Result<Option<([f64; 3], f64)>, Error> {
+        let mut best: Option<([f64; 3], f64)> = None;
+        for &f in self.faces.get(tag).into_iter().flatten() {
+            let c = rumi_brep::query::closest_point(self.brep, f, point_of(p))?;
+            if best.is_none_or(|(_, d)| c.distance.value() < d) {
+                best = Some((xyz_of(c.point), c.distance.value()));
+            }
+        }
+        Ok(best)
+    }
+}
+
+/// Every face of the first solid of `brep` with its own mesh tag (its tag, else `brep:<i>`), as the surface mesher
+/// writes it; a tag may name several faces.
+fn face_tags_all(brep: &Brep) -> Vec<(String, FaceId)> {
+    let mut out = Vec::new();
+    for id in brep.solid_ids().take(1) {
+        for &s in &brep.solid(id).shells {
+            for &f in &brep.shell(s).faces {
+                let tag = brep
+                    .face(f)
+                    .tag
+                    .clone()
+                    .unwrap_or_else(|| format!("brep:{}", f.index()));
+                out.push((tag, f));
+            }
+        }
+    }
+    out
+}
+
+fn xyz_of(p: rumi_core::units::Point3) -> [f64; 3] {
+    [p.x.value(), p.y.value(), p.z.value()]
+}
+
+fn point_of(p: [f64; 3]) -> rumi_core::units::Point3 {
+    rumi_core::units::Point3 {
+        x: Length::new(p[0]),
+        y: Length::new(p[1]),
+        z: Length::new(p[2]),
+    }
+}
+
+fn sorted3(t: [usize; 3]) -> [usize; 3] {
+    let mut k = t;
+    k.sort_unstable();
+    k
+}
+
+/// A wall quad of `surface` that recovery left on its other diagonal past its face's chord: the tag, the surface's
+/// diagonal, and the true-surface point nearest the midpoint of the diagonal the volume mesh carries.
+struct PastChord {
+    tag: String,
+    diagonal: (usize, usize),
+    at: [f64; 3],
+}
+
+/// The wall quads of `mesh` (recovered from `surface` and refined) on their other diagonal past their face's chord
+/// ([`split_to_recover`]), in tag then triangle order.
+fn past_chord(
+    surface: &SurfaceMesh,
+    mesh: &VolumeMesh,
+    strict: &BTreeSet<String>,
+    truth: &Truth,
+) -> Result<Vec<PastChord>, Error> {
+    let n = surface.nodes.len();
+    let xyz = |i: usize| xyz_of(mesh.nodes[i]);
+    let mut out = Vec::new();
+    for (tag, tris) in &mesh.boundary {
+        if strict.contains(tag) {
+            continue;
+        }
+        let Some(&chord) = truth.chord.get(tag) else {
+            continue;
+        };
+        let theirs = surface.boundary.get(tag).map(Vec::as_slice).unwrap_or(&[]);
+        let own: BTreeSet<[usize; 3]> = theirs.iter().map(|&t| sorted3(t)).collect();
+        let changed: Vec<[usize; 3]> = tris
+            .iter()
+            .filter(|&&t| !own.contains(&sorted3(t)) && t.iter().all(|&v| v < n))
+            .copied()
+            .collect();
+        let mut used = BTreeSet::new();
+        for (i, a) in changed.iter().enumerate() {
+            for b in &changed[i + 1..] {
+                let shared: Vec<usize> = a.iter().copied().filter(|v| b.contains(v)).collect();
+                if shared.len() != 2 {
+                    continue;
+                }
+                let (Some(&pa), Some(&pb)) = (
+                    a.iter().find(|v| !b.contains(v)),
+                    b.iter().find(|v| !a.contains(v)),
+                ) else {
+                    continue;
+                };
+                // The surface's own diagonal is the other one, its two triangles the quad's.
+                let (u, v) = (pa.min(pb), pa.max(pb));
+                let halves = theirs
+                    .iter()
+                    .filter(|t| t.contains(&u) && t.contains(&v))
+                    .filter(|t| t.contains(&shared[0]) || t.contains(&shared[1]))
+                    .count();
+                if halves != 2 || !used.insert((u, v)) {
+                    continue;
+                }
+                let mut worst = 0.0_f64;
+                for t in [a, b] {
+                    let c = [0, 1, 2].map(|k| t.iter().map(|&i| xyz(i)[k]).sum::<f64>() / 3.0);
+                    if let Some((_, d)) = truth.nearest(tag, c)? {
+                        worst = worst.max(d);
+                    }
+                }
+                if worst <= chord {
+                    continue;
+                }
+                let (p, q) = (xyz(shared[0]), xyz(shared[1]));
+                let mid = [0, 1, 2].map(|k| (p[k] + q[k]) / 2.0);
+                if let Some((at, _)) = truth.nearest(tag, mid)? {
+                    out.push(PastChord {
+                        tag: tag.clone(),
+                        diagonal: (u, v),
+                        at,
+                    });
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Splits the two triangles of `q.tag` on the diagonal `q.diagonal` at a new node `q.at` (appended): each becomes two,
+/// wound as it was.
+fn split_quad(surface: &mut SurfaceMesh, q: &PastChord) {
+    let m = surface.nodes.len();
+    surface.nodes.push(point_of(q.at));
+    let (u, v) = q.diagonal;
+    let Some(tris) = surface.boundary.get_mut(&q.tag) else {
+        return;
+    };
+    let mut added = Vec::new();
+    for t in tris.iter_mut() {
+        if !(t.contains(&u) && t.contains(&v)) {
+            continue;
+        }
+        // Rotate so the diagonal is the first edge, in the triangle's own direction.
+        let r = (0..3)
+            .find(|&r| {
+                let (a, b) = (t[r], t[(r + 1) % 3]);
+                (a == u && b == v) || (a == v && b == u)
+            })
+            .expect("the diagonal is an edge");
+        let (a, b, c) = (t[r], t[(r + 1) % 3], t[(r + 2) % 3]);
+        *t = [a, m, c];
+        added.push([m, b, c]);
+    }
+    tris.extend(added);
 }
 
 /// Every `rumi-validate` check ran and passed.
@@ -870,25 +1633,129 @@ fn assembly_tag(k: usize, tag: &str) -> String {
 fn overlaid_surfaces(
     solids: &[(&Brep, &str)],
     max_edge: Length,
-) -> Result<interface::Overlaid, Error> {
-    let surfaces = solids
+    chords: &Resolved,
+) -> Result<(interface::Overlaid, tet10::FaceChords), Error> {
+    let mut faces_at = chords.faces.clone();
+    let mut surfaces = solids
         .iter()
-        .map(|(brep, _)| sized_surface_of(brep, max_edge))
+        .zip(&chords.faces)
+        .map(|((brep, _), faces)| sized_surface_at(brep, max_edge, chords.default, faces))
         .collect::<Result<Vec<_>, _>>()?;
-    interface::overlay(&surfaces, max_edge)
+    if chords.faces.iter().any(|f| !f.is_empty()) {
+        let bonded = bonded_chords(solids, chords, &interface::facing(&surfaces)?);
+        for (k, faces) in bonded.iter().enumerate() {
+            if *faces != chords.faces[k] {
+                surfaces[k] = sized_surface_at(solids[k].0, max_edge, chords.default, faces)?;
+            }
+        }
+        faces_at = bonded;
+    }
+    let overlaid = interface::overlay_at(&surfaces, max_edge, chords.largest)?;
+    Ok((
+        overlaid,
+        tet10::FaceChords {
+            default: chords.default,
+            faces: faces_at,
+        },
+    ))
+}
+
+/// Each face's own mesh tag in the first solid of `brep` (its tag, else `brep:<i>`), as the surface mesher writes it.
+fn face_tags(brep: &Brep) -> BTreeMap<String, FaceId> {
+    let mut out = BTreeMap::new();
+    for id in brep.solid_ids().take(1) {
+        for &s in &brep.solid(id).shells {
+            for &f in &brep.shell(s).faces {
+                let tag = brep
+                    .face(f)
+                    .tag
+                    .clone()
+                    .unwrap_or_else(|| format!("brep:{}", f.index()));
+                out.insert(tag, f);
+            }
+        }
+    }
+    out
+}
+
+/// The chords per face once faces that may bond share one (contract point 3, B2 of #3325): the faces of each group
+/// `pairs` joins (by `(solid, own tag)`), and every face sharing an edge with one of them, give their smallest chord to
+/// the group's faces. A rim the two faces of a bond share is then an edge of chord that smallest on both sides, so both
+/// solids sample it alike and the overlay finds one sampling, as with no chord given.
+fn bonded_chords(
+    solids: &[(&Brep, &str)],
+    chords: &Resolved,
+    pairs: &[interface::Facing],
+) -> Vec<BTreeMap<FaceId, DistTol>> {
+    let tags: Vec<BTreeMap<String, FaceId>> = solids.iter().map(|(b, _)| face_tags(b)).collect();
+    let chord_of = |k: usize, f: FaceId| {
+        chords.faces[k]
+            .get(&f)
+            .map_or(chords.default.length().value(), |c| c.length().value())
+    };
+    // Union-find over (solid, face).
+    let mut nodes: Vec<(usize, FaceId)> = Vec::new();
+    let mut index: BTreeMap<(usize, FaceId), usize> = BTreeMap::new();
+    let mut parent: Vec<usize> = Vec::new();
+    let mut id = |n: (usize, FaceId), nodes: &mut Vec<(usize, FaceId)>, parent: &mut Vec<usize>| {
+        *index.entry(n).or_insert_with(|| {
+            nodes.push(n);
+            parent.push(parent.len());
+            parent.len() - 1
+        })
+    };
+    for ((ka, ta), (kb, tb)) in pairs {
+        let (Some(&fa), Some(&fb)) = (tags[*ka].get(ta), tags[*kb].get(tb)) else {
+            continue;
+        };
+        let a = id((*ka, fa), &mut nodes, &mut parent);
+        let b = id((*kb, fb), &mut nodes, &mut parent);
+        let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
+        parent[ra] = rb;
+    }
+    let mut smallest: BTreeMap<usize, f64> = BTreeMap::new();
+    for (i, &(k, f)) in nodes.iter().enumerate() {
+        let brep = solids[k].0;
+        let mut c = chord_of(k, f);
+        for &l in &brep.face(f).loops {
+            for &t in &brep.loop_(l).trims {
+                if let Some(e) = brep.trim(t).edge {
+                    for &t2 in &brep.edge(e).trims {
+                        let g = brep.loop_(brep.trim(t2).loop_).face;
+                        c = c.min(chord_of(k, g));
+                    }
+                }
+            }
+        }
+        let r = root(&mut parent, i);
+        let m = smallest.entry(r).or_insert(f64::INFINITY);
+        *m = m.min(c);
+    }
+    let mut out = chords.faces.clone();
+    for (i, &(k, f)) in nodes.iter().enumerate() {
+        let m = smallest[&root(&mut parent, i)];
+        if m < chord_of(k, f) {
+            out[k].insert(f, DistTol::new(Length::new(m)));
+        }
+    }
+    out
 }
 
 /// Meshes several solids into one bonded mesh: the overlay, each solid frozen-meshed on its overlaid surface, the
 /// nodes merged through the overlay's shared ids (never by coordinates, ADR-0007), the shared triangles dropped
 /// from the boundary, tags by ADR-0054.
-fn mesh_assembly(solids: &[(&Brep, &str)], max_edge: Length) -> Result<VolumeMesh, Error> {
+fn mesh_assembly(
+    solids: &[(&Brep, &str)],
+    max_edge: Length,
+    chords: &Resolved,
+) -> Result<(VolumeMesh, tet10::FaceChords), Error> {
     let mut products = BTreeSet::new();
     if !solids.iter().all(|(_, product)| products.insert(*product)) {
         return Err(Error::NotImplemented {
             what: "rumi_mesh_inhouse::mesh_solids: two solids with one product",
         });
     }
-    let overlaid = overlaid_surfaces(solids, max_edge)?;
+    let (overlaid, meshed_at) = overlaid_surfaces(solids, max_edge, chords)?;
     let mut strict: Vec<BTreeSet<String>> = vec![BTreeSet::new(); overlaid.meshes.len()];
     for bond in &overlaid.bonds {
         strict[bond.a.0].insert(bond.a.1.clone());
@@ -899,7 +1766,13 @@ fn mesh_assembly(solids: &[(&Brep, &str)], max_edge: Length) -> Result<VolumeMes
         .iter()
         .zip(&strict)
         .zip(solids)
-        .map(|((surface, strict), (_, product))| volume_of(surface, strict, product, max_edge))
+        .enumerate()
+        .map(|(k, ((surface, strict), (brep, product)))| {
+            let none = BTreeMap::new();
+            let faces = meshed_at.faces.get(k).unwrap_or(&none);
+            let truth = Truth::new(brep, k, meshed_at.default, faces);
+            volume_of(surface, strict, product, max_edge, Some(&truth))
+        })
         .collect::<Result<Vec<_>, _>>()?;
 
     // Merge by the overlay's node ids: the corners of a shared triangle pair up (the second is reversed).
@@ -956,11 +1829,11 @@ fn mesh_assembly(solids: &[(&Brep, &str)], max_edge: Length) -> Result<VolumeMes
         }
     }
     merged.boundary = boundary;
-    validated(merged)
+    Ok((validated(merged)?, meshed_at))
 }
 
 /// Meshes the solids of `model` into a `VolumeMesh`: the sized surface (`spec.max_edge`, minimum angle 20 degrees),
-/// `recover_split`, `refine_frozen_sized` (the interior sized too, ADR-0071), `improve`, then every `rumi-validate` check. The region is the solid's product name;
+/// `recover_split`, `refine_frozen_graded` (the interior sized too, ADR-0071, and graded from the surface, ADR-0083), `improve`, then every `rumi-validate` check. The region is the solid's product name;
 /// face tags of one solid are the surface mesh's (`brep:<i>`, ADR-0032). Several solids run the overlay first, mesh
 /// each on its overlaid surface, merge the nodes through the overlay's shared ids and drop the shared triangles from
 /// the boundary; their tags are `brep:<k>:<i>`, solid `k` and face `i`, and a wholly bonded face has none (ADR-0054).
@@ -969,15 +1842,15 @@ fn mesh_assembly(solids: &[(&Brep, &str)], max_edge: Length) -> Result<VolumeMes
 /// `Error::NotImplemented` for several solids of one product, and the overlay's; `Error::Failed` for no solid, a
 /// failing stage (`what` `mesh-surf` stages as they come, `mesh-tet`), a boundary that is not the (overlaid) surface
 /// mesh (`boundary`: other nodes than `recover`'s first, other tags, or other triangles per tag than spec E4-09 allows:
-/// a flat patch retriangulated at reported points, a triangle split at them, a quad's other diagonal, none of which a
-/// bonded face allows), or a mesh that fails a check (`invalid mesh`).
+/// a flat patch retriangulated at reported points, a triangle split at them, a quad's other diagonal within `MESH_ANGLE` (CR #3324), a wall swap at a
+/// reported point within `MESH_ANGLE` (CR #3300), none of which a bonded face allows), or a mesh that fails a check (`invalid mesh`).
 pub fn mesh_solids(model: &StepModel, spec: &Spec) -> Result<VolumeMesh, Error> {
     let solids: Vec<(&Brep, &str)> = model
         .solids
         .iter()
         .map(|s| (&s.brep, s.product.as_str()))
         .collect();
-    mesh_named(&solids, spec.max_edge)
+    mesh_named(&solids, spec.max_edge, &Chords::default())
 }
 
 /// The surface each solid of `model` is volume-meshed from in [`mesh_solids`], in `StepModel::solids`' order: its
@@ -993,18 +1866,27 @@ pub fn solid_surfaces(model: &StepModel, spec: &Spec) -> Result<Vec<SurfaceMesh>
             detail: "the model has no solid".into(),
         }),
         [(brep, _)] => Ok(vec![sized_surface_of(brep, spec.max_edge)?]),
-        solids => Ok(overlaid_surfaces(solids, spec.max_edge)?.meshes),
+        solids => {
+            let chords = resolve_chords(solids, spec.max_edge, &Chords::default())?;
+            Ok(overlaid_surfaces(solids, spec.max_edge, &chords)?.0.meshes)
+        }
     }
 }
 
 /// The volume mesh of one closed surface, sized at `max_edge`, as [`mesh_solids`] meshes a solid's surface:
-/// `recover_split`, `refine_frozen_sized`, `improve`, the boundary check, then every `rumi-validate` check. The region is
+/// `recover_split`, `refine_frozen_graded`, `improve`, the boundary check, then every `rumi-validate` check. The region is
 /// `surface`.
 ///
 /// # Errors
 /// `Error::Failed` `mesh-tet`, `boundary` or `invalid mesh`, as in [`mesh_solids`].
 pub fn mesh_surface(surface: &SurfaceMesh, max_edge: Length) -> Result<VolumeMesh, Error> {
-    validated(volume_of(surface, &BTreeSet::new(), "surface", max_edge)?)
+    validated(volume_of(
+        surface,
+        &BTreeSet::new(),
+        "surface",
+        max_edge,
+        None,
+    )?)
 }
 
 /// A model's solids with their product names, in `StepModel::solids`' order.
@@ -1028,16 +1910,26 @@ pub fn mesh_solids_with_faces(
     spec: &Spec,
     queries: &[FaceQuery],
 ) -> Result<VolumeMesh, Error> {
+    mesh_solids_chords(model, spec, queries, &Chords::default()).map(|(mesh, _)| mesh)
+}
+
+/// [`mesh_solids_with_faces`] at the caller's `chords` (B2 of #3325), a named face's tag naming it in `by_tag`.
+fn mesh_solids_chords(
+    model: &StepModel,
+    spec: &Spec,
+    queries: &[FaceQuery],
+    chords: &Chords,
+) -> Result<(VolumeMesh, tet10::FaceChords), Error> {
     if queries.is_empty() {
-        return mesh_solids(model, spec);
+        return mesh_named_at(&named_solids(model), spec.max_edge, chords);
     }
     let solids = named_solids(model);
     let matched = faces::match_faces(&solids, queries)?;
     let tagged = faces::tag_copies(&solids, &matched, false);
     let named: Vec<(&Brep, &str)> = tagged.iter().zip(&solids).map(|(b, s)| (b, s.1)).collect();
-    let mesh = mesh_named(&named, spec.max_edge)?;
+    let (mesh, meshed_at) = mesh_named_at(&named, spec.max_edge, chords)?;
     faces::reached(&mesh, &matched, &solids)?;
-    Ok(mesh)
+    Ok((mesh, meshed_at))
 }
 
 /// The Tet10 mesh of a Tet4 mesh of `model`'s solids made with `queries` ([`mesh_solids_with_faces`]): [`promote`]'s
@@ -1053,6 +1945,22 @@ pub fn promote_solids(
     model: &StepModel,
     queries: &[FaceQuery],
 ) -> Result<VolumeMesh, Error> {
+    promote_solids_at(
+        mesh,
+        model,
+        queries,
+        &tet10::FaceChords::uniform(MESH_CHORD),
+    )
+}
+
+/// [`promote_solids`] of a mesh whose faces were meshed at `chords` (a sized mesh's, [`sized_chord`], B1; the
+/// caller's, B2 of #3325).
+fn promote_solids_at(
+    mesh: &VolumeMesh,
+    model: &StepModel,
+    queries: &[FaceQuery],
+    chords: &tet10::FaceChords,
+) -> Result<VolumeMesh, Error> {
     let solids = named_solids(model);
     let matched = if queries.is_empty() {
         Vec::new()
@@ -1061,21 +1969,51 @@ pub fn promote_solids(
     };
     let tagged = faces::tag_copies(&solids, &matched, true);
     let breps: Vec<&Brep> = tagged.iter().collect();
-    tet10::promote_bonded(mesh, &breps)
+    tet10::promote_bonded_at(mesh, &breps, chords)
 }
 
 /// Meshes named solids: one alone, or several bonded ([`mesh_solids`]); the name is the region.
-fn mesh_named(solids: &[(&Brep, &str)], max_edge: Length) -> Result<VolumeMesh, Error> {
-    match solids {
-        [] => Err(Error::Failed {
+fn mesh_named(
+    solids: &[(&Brep, &str)],
+    max_edge: Length,
+    chords: &Chords,
+) -> Result<VolumeMesh, Error> {
+    mesh_named_at(solids, max_edge, chords).map(|(mesh, _)| mesh)
+}
+
+/// [`mesh_named`], and the chord each face was meshed at (bonded faces at their shared one), for Tet10.
+fn mesh_named_at(
+    solids: &[(&Brep, &str)],
+    max_edge: Length,
+    chords: &Chords,
+) -> Result<(VolumeMesh, tet10::FaceChords), Error> {
+    if solids.is_empty() {
+        return Err(Error::Failed {
             what: "inhouse",
             detail: "the model has no solid".into(),
-        }),
+        });
+    }
+    let resolved = resolve_chords(solids, max_edge, chords)?;
+    match solids {
         [(brep, product)] => {
-            let surface = sized_surface_of(brep, max_edge)?;
-            validated(volume_of(&surface, &BTreeSet::new(), product, max_edge)?)
+            let surface = sized_surface_at(brep, max_edge, resolved.default, &resolved.faces[0])?;
+            let truth = Truth::new(brep, 0, resolved.default, &resolved.faces[0]);
+            let mesh = validated(volume_of(
+                &surface,
+                &BTreeSet::new(),
+                product,
+                max_edge,
+                Some(&truth),
+            )?)?;
+            Ok((
+                mesh,
+                tet10::FaceChords {
+                    default: resolved.default,
+                    faces: resolved.faces,
+                },
+            ))
         }
-        _ => mesh_assembly(solids, max_edge),
+        _ => mesh_assembly(solids, max_edge, &resolved),
     }
 }
 
@@ -1111,8 +2049,17 @@ fn distinct_tags(parts: &[Part]) -> Result<(), Error> {
 /// `Error::NotImplemented`.
 pub fn mesh_parts(parts: &[Part], max_edge: Length) -> Result<VolumeMesh, Error> {
     distinct_tags(parts)?;
+    mesh_parts_chords(parts, max_edge, &Chords::default()).map(|(mesh, _)| mesh)
+}
+
+/// [`mesh_parts`] at the caller's `chords` (B2 of #3325).
+fn mesh_parts_chords(
+    parts: &[Part],
+    max_edge: Length,
+    chords: &Chords,
+) -> Result<(VolumeMesh, tet10::FaceChords), Error> {
     let solids: Vec<(&Brep, &str)> = parts.iter().map(|p| (&p.brep, p.name.as_str())).collect();
-    mesh_named(&solids, max_edge)
+    mesh_named_at(&solids, max_edge, chords)
 }
 
 /// Meshes the STEP file `step` into a run under `runs_root` (tool `inhouse`), or reuses the complete run of
@@ -1155,7 +2102,28 @@ pub fn mesh_step_ordered(
     order: Order,
     runs_root: &Path,
 ) -> Result<(Run, VolumeMesh), Error> {
+    mesh_step_chords(step, spec, queries, order, &Chords::default(), runs_root)
+}
+
+/// [`mesh_step_ordered`] at the caller's `chords` (B2 of #3325): every face at `chords.default` (B1's sized chord when
+/// `None`) but the faces of a tag in `chords.by_tag`, each at its tag's chord; a tag is a face's mesh tag (`brep:<i>`,
+/// `brep:<k>:<i>` of several solids, or a named face's). The run's `params.json` also holds `chord_mm` and
+/// `chord_by_tag` when given, so a run of other chords is a run of its own, and one with none keeps
+/// [`mesh_step_ordered`]'s id.
+///
+/// # Errors
+/// `Error::Failed` `chord` for a chord not finite, not above zero or over `spec.max_edge`, before the STEP is read; and
+/// for a tag no face of the model has, leaving no run; then [`mesh_step_ordered`]'s.
+pub fn mesh_step_chords(
+    step: &Path,
+    spec: &Spec,
+    queries: &[FaceQuery],
+    order: Order,
+    chords: &Chords,
+    runs_root: &Path,
+) -> Result<(Run, VolumeMesh), Error> {
     faces::check_queries(queries)?;
+    check_chords(chords, spec.max_edge)?;
     let io = |path: &Path, e: std::io::Error| Error::Failed {
         what: "io",
         detail: format!("{}: {e}", path.display()),
@@ -1190,6 +2158,7 @@ pub fn mesh_step_ordered(
     if order == Order::Quadratic {
         params["order"] = "quadratic".into();
     }
+    record_chords(&mut params, chords);
     let params = params.to_string();
     let surfaces = faces::surfaces_json(queries);
     let mut inputs: Vec<(&str, &[u8])> =
@@ -1198,10 +2167,10 @@ pub fn mesh_step_ordered(
         inputs.push(("surfaces.json", surfaces.as_bytes()));
     }
     cached_run(runs_root, &inputs, || {
-        let mesh = mesh_solids_with_faces(&model, spec, queries)?;
+        let (mesh, meshed_at) = mesh_solids_chords(&model, spec, queries, chords)?;
         match order {
             Order::Linear => Ok(mesh),
-            Order::Quadratic => validated(promote_solids(&mesh, &model, queries)?),
+            Order::Quadratic => validated(promote_solids_at(&mesh, &model, queries, &meshed_at)?),
         }
     })
 }
@@ -1359,30 +2328,52 @@ pub fn mesh_parts_run(
     order: Order,
     runs_root: &Path,
 ) -> Result<(Run, VolumeMesh), Error> {
+    mesh_parts_run_chords(specs, max_edge, order, &Chords::default(), runs_root)
+}
+
+/// [`mesh_parts_run`] at the caller's `chords` (B2 of #3325): every face at `chords.default` (B1's sized chord when
+/// `None`) but the faces of a tag in `chords.by_tag` (a part's `<name>:<face>` or a cap's tag), each at its tag's
+/// chord. The run's `params.json` also holds `chord_mm` and `chord_by_tag` when given, so a run of other chords is a
+/// run of its own, and one with none keeps [`mesh_parts_run`]'s id. A Tet10 mid node across parts is bounded by twice
+/// the largest chord in use.
+///
+/// # Errors
+/// `Error::Failed` `chord` for a chord not finite, not above zero or over `max_edge`, or a tag no part's face has,
+/// before the runs root is touched; then [`mesh_parts_run`]'s.
+pub fn mesh_parts_run_chords(
+    specs: &[PartSpec],
+    max_edge: Length,
+    order: Order,
+    chords: &Chords,
+    runs_root: &Path,
+) -> Result<(Run, VolumeMesh), Error> {
     let parts = specs
         .iter()
         .map(|s| s.build(BrepChecks).map_err(Error::from))
         .collect::<Result<Vec<Part>, Error>>()?;
     distinct_tags(&parts)?;
+    let solids: Vec<(&Brep, &str)> = parts.iter().map(|p| (&p.brep, p.name.as_str())).collect();
+    resolve_chords(&solids, max_edge, chords)?;
     let record = parts_json(specs);
-    let params = serde_json::json!({
+    let mut params = serde_json::json!({
         "max_edge_mm": max_edge.value(),
         "min_angle_deg": SURFACE_MIN_ANGLE_DEG,
         "order": match order {
             Order::Linear => "linear",
             Order::Quadratic => "quadratic",
         },
-    })
-    .to_string();
+    });
+    record_chords(&mut params, chords);
+    let params = params.to_string();
     let inputs: [(&str, &[u8]); 2] = [
         ("parts.json", record.as_bytes()),
         ("params.json", params.as_bytes()),
     ];
     cached_run(runs_root, &inputs, || {
-        let mesh = mesh_parts(&parts, max_edge)?;
+        let (mesh, meshed_at) = mesh_parts_chords(&parts, max_edge, chords)?;
         match order {
             Order::Linear => Ok(mesh),
-            Order::Quadratic => validated(promote(&mesh, &parts)?),
+            Order::Quadratic => validated(tet10::promote_at(&mesh, &parts, &meshed_at)?),
         }
     })
 }
@@ -1390,6 +2381,99 @@ pub fn mesh_parts_run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Given a unit square of two triangles of one tag on the diagonal 0-2, wound counter-clockwise seen from +z; when it
+    /// is split at a point above the square's centre; then the tag has the four triangles around the new node 4, each
+    /// wound counter-clockwise seen from +z as the two were, and together they project onto the whole square.
+    /// oracle: closed-form the four triangles' projected areas are 1/4 each and sum to the square's, 1
+    #[test]
+    fn a_split_quad_becomes_the_four_triangles_around_its_point_wound_as_it_was() {
+        let p = |x: f64, y: f64| point_of([x, y, 0.0]);
+        let mut surface = SurfaceMesh {
+            nodes: vec![p(0.0, 0.0), p(1.0, 0.0), p(1.0, 1.0), p(0.0, 1.0)],
+            boundary: BTreeMap::from([("t".to_string(), vec![[0, 1, 2], [0, 2, 3]])]),
+            ..Default::default()
+        };
+        split_quad(
+            &mut surface,
+            &PastChord {
+                tag: "t".into(),
+                diagonal: (0, 2),
+                at: [0.5, 0.5, 0.1],
+            },
+        );
+        assert_eq!(surface.nodes.len(), 5);
+        let tris = &surface.boundary["t"];
+        let got: BTreeSet<[usize; 3]> = tris.iter().map(|&t| sorted3(t)).collect();
+        let want: BTreeSet<[usize; 3]> = [[0, 1, 4], [1, 2, 4], [2, 3, 4], [0, 3, 4]]
+            .into_iter()
+            .collect();
+        assert_eq!(got, want, "{tris:?}");
+        let area = |t: &[usize; 3]| {
+            let [a, b, c] = t.map(|i| xyz_of(surface.nodes[i]));
+            ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2.0
+        };
+        assert!(tris.iter().all(|t| area(t) > 0.0), "{tris:?}");
+        assert_eq!(tris.iter().map(area).sum::<f64>(), 1.0);
+    }
+
+    /// Given the 9/12 mm spacer's sized surface at 1 mm, meshed at B1's chord (0.01 mm), where no wall quad is left past
+    /// its chord; when its volume mesh is made with split to recover and without it (the pipeline before #3364:
+    /// `recover_split`, `refine_frozen_sized`, `improve`, the boundary check); then the two are the same mesh, and the
+    /// run's `mesh.vtk` text of each is byte for byte the same (the user's "Approve" for #3364's wording, 2026-12-16: a
+    /// run with no such quad is node for node the mesh it was before).
+    /// oracle: property the split rounds change nothing when no quad is past its chord (spec E4-09, split to recover)
+    #[test]
+    fn a_mesh_with_no_quad_past_its_chord_is_byte_identical_to_the_mesh_before_split_to_recover() {
+        let part = PartSpec::Spacer(rumi_parts::Ring {
+            name: "spacer".into(),
+            frame: rumi_parts::axis_frame(),
+            inner_radius: Length::new(9.0),
+            outer_radius: Length::new(12.0),
+            length: Length::new(2.5),
+        })
+        .build(BrepChecks)
+        .expect("the spacer");
+        let max_edge = Length::new(1.0);
+        let chord = sized_chord(max_edge);
+        let none = BTreeMap::new();
+        let surface = sized_surface_at(&part.brep, max_edge, chord, &none).expect("its surface");
+        let truth = Truth::new(&part.brep, 0, chord, &none);
+        let strict = BTreeSet::new();
+        let before = volume_of(&surface, &strict, "spacer", max_edge, None).expect("before");
+        let after = volume_of(&surface, &strict, "spacer", max_edge, Some(&truth)).expect("after");
+        assert_eq!(after, before);
+        assert_eq!(
+            rumi_mesh::write_vtk(&after, None, None).into_bytes(),
+            rumi_mesh::write_vtk(&before, None, None).into_bytes()
+        );
+    }
+
+    /// Given the 9/12 mm spacer's sized surface at 1 mm, meshed at B1's chord (0.01 mm); when it is split to recover;
+    /// then no quad is past its chord, so the surface is unchanged, node for node and triangle for triangle, and the mesh
+    /// is the one it was before the split rounds (#3364).
+    /// oracle: measured on #3364: at the default chord the volume boundary is the surface mesh
+    #[test]
+    fn a_surface_with_no_quad_past_its_chord_is_not_split() {
+        let part = PartSpec::Spacer(rumi_parts::Ring {
+            name: "spacer".into(),
+            frame: rumi_parts::axis_frame(),
+            inner_radius: Length::new(9.0),
+            outer_radius: Length::new(12.0),
+            length: Length::new(2.5),
+        })
+        .build(BrepChecks)
+        .expect("the spacer");
+        let max_edge = Length::new(1.0);
+        let chord = sized_chord(max_edge);
+        let none = BTreeMap::new();
+        let surface = sized_surface_at(&part.brep, max_edge, chord, &none).expect("its surface");
+        let truth = Truth::new(&part.brep, 0, chord, &none);
+        let mut split = surface.clone();
+        split_to_recover(&mut split, &BTreeSet::new(), max_edge, Some(&truth)).expect("meshed");
+        assert_eq!(split.nodes, surface.nodes);
+        assert_eq!(split.boundary, surface.boundary);
+    }
 
     #[test]
     fn a_missing_step_is_io() {
@@ -2217,6 +3301,280 @@ mod tests {
             .expect("a triangle on a flat patch's corner passes");
     }
 
+    /// Five triangles of one tag from nist ctc_03 rc's brep:17 under CR #3332, at `recover`'s nodes bit for bit (#3336):
+    /// a flat patch of two (0-2-6, 0-6-3, flat because E4-07 step 1 snapped 0, 2 and 3 onto one line) and three
+    /// triangles of one, one of them (3-6-5) a few ulps off the patch's plane across their shared edge 3-6; the
+    /// patch's outline edge 2-6 split at node 7 and the single triangle's edge 3-5 at node 8, as `recover` split them.
+    fn ctc03_brep17() -> (SurfaceMesh, Vec<rumi_core::units::Point3>, VolumeMesh) {
+        let at = |x: u64, y: u64, z: u64| [f64::from_bits(x), f64::from_bits(y), f64::from_bits(z)];
+        let surface_nodes = [
+            at(0xc0520382d82d825e, 0x407b0bcbd1244a61, 0x402083dc486ad2dc),
+            at(0xc051cde38e38e311, 0x407b0bcbd1244a61, 0x402083dc486ad2dc),
+            at(0xc0521e527d27d204, 0x407b0bcbd1244a61, 0x402083dc486ad2dc),
+            at(0xc051e8b3333332b8, 0x407b0bcbd1244a61, 0x402083dc486ad2dc),
+            at(0xc0522bba4fa4f9d6, 0x407b0c83cd21bac3, 0x401d96f517a1483a),
+            at(0xc051c07bbbbbbb3e, 0x407b0c18c0040618, 0x401ecdba3ffcdbef),
+            at(0xc051f61b05b05a8a, 0x407b0c18c0040618, 0x401ecdba3ffcdbce),
+        ];
+        let surface = SurfaceMesh {
+            nodes: surface_nodes.iter().map(|&[x, y, z]| pt(x, y, z)).collect(),
+            boundary: [(
+                "f".to_string(),
+                vec![[1, 3, 5], [0, 2, 6], [3, 6, 5], [0, 6, 3], [4, 6, 2]],
+            )]
+            .into_iter()
+            .collect(),
+            ..SurfaceMesh::default()
+        };
+        let (nodes, mesh) = split_of(
+            surface.clone(),
+            &[
+                (
+                    [2, 6],
+                    at(0xc0520a41fdf9a032, 0x407b0bf23315690d, 0x401feb58a9fb4254),
+                ),
+                (
+                    [3, 5],
+                    at(0xc051d4a2b40500e4, 0x407b0bf23315690d, 0x401feb58a9fb4253),
+                ),
+            ],
+        );
+        (surface, nodes, mesh)
+    }
+
+    /// NIST ftc_08 ap242-e2's brep:148 under B1's chord (#3342), as recover and refine left it: the flat patch
+    /// 0-1-3, 1-2-3 (one tag, exactly coplanar), the triangle T = 2-4-3 beside it on the edge 2-3, and T's neighbor
+    /// 5-3-4 across 3-4, all of the tag `f`; recover split 2-3 at node 6 (ftc_08's 113107, 1.4e-14 mm off T's plane) and
+    /// 3-4 at node 7 (113109, 5e-18 mm off), and refine swapped the quad 2-4-7-6 inside T to its other diagonal 2-7.
+    /// Surface node ids 22778, 4802, 22779, 54261, 54319, 54061 in the dump, as recover's snap left them: 22779's x one
+    /// ulp up onto the plane x = 155.8036 of the other two (E4-07 step 1), which makes 0-1-3, 1-2-3 one flat patch.
+    fn ftc08_brep148() -> (SurfaceMesh, Vec<rumi_core::units::Point3>, VolumeMesh) {
+        let at = |x: u64, y: u64, z: u64| [f64::from_bits(x), f64::from_bits(y), f64::from_bits(z)];
+        let surface_nodes = [
+            at(0x406379b71758e219, 0x40542a91228afda0, 0x401c72b020c49ba6),
+            at(0x406379b71758e219, 0x40544eab367a0f84, 0x401c72b020c49ba6),
+            at(0x406379b71758e219, 0x405472c54a692166, 0x401c72b020c49ba6),
+            at(0x4063773472080973, 0x40543c9e2c828692, 0x401f323f5217edb6),
+            at(0x4063773472080973, 0x405484d25460aa57, 0x401f323f5217edd9),
+            at(0x40637283da89ad5c, 0x405460b840719873, 0x402085cf685bd52d),
+        ];
+        let surface = SurfaceMesh {
+            nodes: surface_nodes.iter().map(|&[x, y, z]| pt(x, y, z)).collect(),
+            boundary: [(
+                "f".to_string(),
+                vec![[0, 1, 3], [1, 2, 3], [2, 4, 3], [5, 3, 4]],
+            )]
+            .into_iter()
+            .collect(),
+            ..SurfaceMesh::default()
+        };
+        let (nodes, mut mesh) = split_of(
+            surface.clone(),
+            &[
+                (
+                    [2, 3],
+                    at(0x40637875c4b075c6, 0x405457b1bb75d3fc, 0x401dd277b96e44ae),
+                ),
+                (
+                    [3, 4],
+                    at(0x4063773472080973, 0x40545f9639a8eda2, 0x401f323f5217edc7),
+                ),
+            ],
+        );
+        let tris = mesh.boundary.get_mut("f").expect("the tag f");
+        for (old, new) in [([2, 4, 6], [2, 4, 7]), ([6, 4, 7], [7, 6, 2])] {
+            let i = tris
+                .iter()
+                .position(|t| *t == old)
+                .expect("recover's split of T");
+            tris[i] = new;
+        }
+        (surface, nodes, mesh)
+    }
+
+    /// Given [`ftc08_brep148`]; when its boundary is checked; then it passes: the swapped triangle 7-6-2 has one surface
+    /// node and no directed surface edge, but its edge 6 -> 2 runs along T's directed edge 3 -> 2 (6 split 2-3), so it
+    /// is compared with T, not with the flat patch whose plane is nearer it in `f64`.
+    /// oracle: property spec E4-09 (refine's wall swap within `MESH_ANGLE` of recover's split triangle is accepted, CR
+    /// #3300); measurement ftc_08 ap242-e2's B1 surface dump, refused here after refine (#3342)
+    #[test]
+    fn a_swap_inside_a_split_triangle_beside_a_flat_patch_is_compared_with_that_triangle() {
+        let (surface, nodes, mesh) = ftc08_brep148();
+        check_boundary(&surface, &nodes, &mesh).expect("the swap inside T passes");
+    }
+
+    /// Given [`ftc08_brep148`] with the split point 6 moved ten times `PLANAR_SNAP` off its edge 2-3, across T's plane;
+    /// when its boundary is checked; then it is `Failed` `boundary`: an edge runs along a surface edge only from a
+    /// point on it, so the rule makes no point farther off its edge pass.
+    /// oracle: property spec E4-09 as amended by CR #3249 (a reported point lies within `PLANAR_SNAP` of the edge it
+    /// split)
+    #[test]
+    fn a_swap_inside_a_split_triangle_with_its_point_off_the_edge_is_failed() {
+        let (surface, nodes, mut mesh) = ftc08_brep148();
+        let off = 10.0 * rumi_core::tolerance::PLANAR_SNAP.length().value();
+        mesh.nodes[6].x = rumi_core::Length::new(mesh.nodes[6].x.value() + off);
+        let mut moved = nodes;
+        moved[6] = mesh.nodes[6];
+        boundary_failed(check_boundary(&surface, &moved, &mesh));
+    }
+
+    /// NIST ftc_08 ap242-e2's brep:17 under B1's chord (#3342, layer 3), as recover and refine left it: five triangles
+    /// of one tag (surface node ids 253, 8144, 18500, 18493, 2758, 18557, 2759 in the dump), of which recover split
+    /// the edges 0-1 at node 7, 0-3 at 8, 0-2 at 9 and 1-2 at 10 (ids 113097, 113100, 113101, 113106: each the exact
+    /// midpoint), so the triangle 1-0-2 has all three edges split; refine then swapped two diagonals inside it, 7-0 to
+    /// 8-9 and 7-2 to 9-10. The point 9 has six triangles, and two put-backs give its four.
+    fn ftc08_brep17() -> (SurfaceMesh, Vec<rumi_core::units::Point3>, VolumeMesh) {
+        let at = |x: u64, y: u64, z: u64| [f64::from_bits(x), f64::from_bits(y), f64::from_bits(z)];
+        let surface_nodes = [
+            at(0x40617b7ae147ae14, 0x40589b3333333333, 0x0000000000000000),
+            at(0x40617b7ae147ae14, 0x40589b3333333333, 0x3ff451eb851eb850),
+            at(0x40617dbcafc22ee7, 0x4058c4b3c2bf38de, 0x3fe9a7d5bd262240),
+            at(0x40617c33f17a1edd, 0x4058839e3acc4ca8, 0x3fe4d7e0ba3f5410),
+            at(0x40617de6639c83ec, 0x4058c627cab8187e, 0x0000000000000000),
+            at(0x40617cb1ff347edd, 0x4058b9bca174f46f, 0x3ff3f1b1543027a8),
+            at(0x40617de6639c83ec, 0x4058703e9bae4de7, 0x0000000000000000),
+        ];
+        let surface = SurfaceMesh {
+            nodes: surface_nodes.iter().map(|&[x, y, z]| pt(x, y, z)).collect(),
+            boundary: [(
+                "f".to_string(),
+                vec![[4, 2, 0], [1, 3, 0], [6, 0, 3], [1, 0, 2], [5, 1, 2]],
+            )]
+            .into_iter()
+            .collect(),
+            ..SurfaceMesh::default()
+        };
+        let (nodes, mut mesh) = split_of(
+            surface.clone(),
+            &[
+                (
+                    [0, 1],
+                    at(0x40617b7ae147ae14, 0x40589b3333333333, 0x3fe451eb851eb850),
+                ),
+                (
+                    [0, 3],
+                    at(0x40617bd89aa6d585, 0x40588f41d0a5b8fa, 0x3fd51ca470e8513a),
+                ),
+                (
+                    [0, 2],
+                    at(0x40617c9bc884ee7e, 0x4058aff37af93608, 0x3fd9a7d5bd262240),
+                ),
+                (
+                    [1, 2],
+                    at(0x40617c9bc884ee7e, 0x4058aff37af93608, 0x3ff092eb31d8e4b8),
+                ),
+            ],
+        );
+        // Refine's triangles in the dump's order (the undo tries its put-backs in triangle order): recover's split
+        // triangles with the two swaps made, 7-8-0 and 7-0-9 to 9-7-8 and 8-0-9, 7-9-2 and 10-7-2 to 10-7-9 and 9-2-10.
+        let refined: Vec<[usize; 3]> = vec![
+            [4, 9, 0],
+            [4, 2, 9],
+            [1, 3, 7],
+            [7, 3, 8],
+            [6, 0, 8],
+            [6, 8, 3],
+            [8, 0, 9],
+            [9, 7, 8],
+            [9, 2, 10],
+            [1, 7, 10],
+            [10, 7, 9],
+            [5, 1, 10],
+            [5, 10, 2],
+        ];
+        let rotated = |t: [usize; 3]| {
+            let k = (0..3).min_by_key(|&k| t[k]).unwrap_or(0);
+            [t[k], t[(k + 1) % 3], t[(k + 2) % 3]]
+        };
+        let mut split: Vec<[usize; 3]> = mesh.boundary["f"].iter().map(|&t| rotated(t)).collect();
+        for (old, new) in [
+            ([7, 8, 0], [9, 7, 8]),
+            ([7, 0, 9], [8, 0, 9]),
+            ([7, 9, 2], [10, 7, 9]),
+            ([10, 7, 2], [9, 2, 10]),
+        ] {
+            let k = split
+                .iter()
+                .position(|&t| t == rotated(old))
+                .expect("recover's split triangle");
+            split[k] = rotated(new);
+        }
+        let mut sorted: Vec<[usize; 3]> = refined.iter().map(|&t| rotated(t)).collect();
+        sorted.sort_unstable();
+        split.sort_unstable();
+        assert_eq!(
+            sorted, split,
+            "the refined list is recover's split with the two swaps"
+        );
+        mesh.boundary.insert("f".to_string(), refined);
+        (surface, nodes, mesh)
+    }
+
+    /// Given [`ftc08_brep17`]; when its boundary is checked; then it passes. Point 10 undoes first (newest first), its
+    /// put-back leaving 9 six triangles. At 9 the first put-back in triangle order, 9-2 to 4-1, is within `MESH_ANGLE`
+    /// and moves the count to five, but no second one then gives the four of a split; the undo backs it out and takes
+    /// the pair that puts 7-0 and 7-2 back.
+    /// oracle: property spec E4-09 as amended by CR #3300 (a wall swap at a reported point is put back within
+    /// `MESH_ANGLE`, at most as many as the point's count is off); measurement ftc_08 ap242-e2's B1 surface dump, refused
+    /// here (#3342)
+    #[test]
+    fn a_split_triangle_with_two_swaps_inside_is_undone_by_searching_its_put_backs() {
+        let (surface, nodes, mesh) = ftc08_brep17();
+        check_boundary(&surface, &nodes, &mesh)
+            .expect("the two swaps inside the split triangle are put back");
+    }
+
+    /// Given [`ftc08_brep17`] with the split point 9 moved ten times `PLANAR_SNAP` off its edge 0-2; when its boundary
+    /// is checked; then it is `Failed` `boundary`: the search over put-backs ends only in a split the undo accepts, so
+    /// no point farther off its edge passes.
+    /// oracle: property spec E4-09 as amended by CR #3249 (a point of four triangles lies within `PLANAR_SNAP` of the
+    /// edge it split)
+    #[test]
+    fn a_split_triangle_with_two_swaps_and_its_point_off_the_edge_is_failed() {
+        let (surface, nodes, mut mesh) = ftc08_brep17();
+        let off = 10.0 * rumi_core::tolerance::PLANAR_SNAP.length().value();
+        mesh.nodes[9].x = rumi_core::Length::new(mesh.nodes[9].x.value() + off);
+        let mut moved = nodes;
+        moved[9] = mesh.nodes[9];
+        boundary_failed(check_boundary(&surface, &moved, &mesh));
+    }
+
+    /// Given [`ctc03_brep17`]; when its boundary is checked; then it passes: the half 3-6-8 is on both patches' nodes and
+    /// nearer the flat patch's plane in `f64`, but its directed edge 3-6 is the single triangle's, so it is compared
+    /// with that one.
+    /// oracle: property spec E4-09 (the boundary check accepts `recover`'s splits on a flat patch's outline and of a
+    /// triangle beside it); measurement ctc_03 rc's dumped surface under CR #3332, refused at this patch (#3336)
+    #[test]
+    fn a_split_beside_a_flat_patch_is_compared_with_the_triangle_whose_edge_it_holds() {
+        let (surface, nodes, mesh) = ctc03_brep17();
+        check_boundary(&surface, &nodes, &mesh).expect("the split beside the flat patch passes");
+    }
+
+    /// Given [`ctc03_brep17`] with the single triangle's split point 8 moved ten times `PLANAR_SNAP` off its edge 3-5;
+    /// when its boundary is checked; then it is `Failed` `boundary`: choosing the patch by the directed edge makes no
+    /// point farther off its edge pass.
+    /// oracle: property spec E4-09 as amended by CR #3249 (a point the undo merges back lies within `PLANAR_SNAP` of
+    /// the edge it split)
+    #[test]
+    fn a_split_point_off_its_edge_beside_a_flat_patch_is_failed() {
+        let (surface, nodes, mut mesh) = ctc03_brep17();
+        let off = 10.0 * rumi_core::tolerance::PLANAR_SNAP.length().value();
+        mesh.nodes[8].y = rumi_core::Length::new(mesh.nodes[8].y.value() + off);
+        let mut moved = nodes;
+        moved[8] = mesh.nodes[8];
+        // The undo's refusal, not the flat patch's "do not tile": the triangle went to its own patch and was refused there.
+        match check_boundary(&surface, &moved, &mesh) {
+            Err(Error::Failed {
+                what: "boundary",
+                detail,
+            }) => assert_eq!(
+                detail,
+                "the volume mesh's boundary triangles are not the surface mesh's split at recover's points"
+            ),
+            other => panic!("expected the undo's boundary refusal, got {other:?}"),
+        }
+    }
+
     /// The box turned 0.3 rad about z and moved off the origin, so no side is axis-aligned.
     fn rotated_box(theta: f64) -> SurfaceMesh {
         let mut b = a_box();
@@ -2332,6 +3690,281 @@ mod tests {
         boundary_failed(fan(10. - 2. * snap));
         boundary_failed(fan(13.));
         boundary_failed(fan(4.));
+    }
+
+    /// A saddle patch z = h x y over the unit square, two triangles of `brep:0` on diagonal 0-3, and one triangle of
+    /// `brep:1` on its edge 0-1, wound outward (+z), with `recover`'s point 5 at the middle of edge 0-1.
+    fn saddle(h: f64) -> SurfaceMesh {
+        SurfaceMesh {
+            nodes: vec![
+                pt(0., 0., 0.),
+                pt(0., 1., 0.),
+                pt(1., 0., 0.),
+                pt(1., 1., h),
+                pt(-1., 0.5, 0.),
+            ],
+            boundary: BTreeMap::from([
+                ("brep:0".to_string(), vec![[0, 2, 3], [0, 3, 1]]),
+                ("brep:1".to_string(), vec![[0, 1, 4]]),
+            ]),
+            shells: vec![vec!["brep:0".into(), "brep:1".into()]],
+            genus: vec![0],
+        }
+    }
+
+    /// The saddle split at reported point 5 (`at`), then the restoring step's wall swap at it: `brep:0`'s quad 5, 0, 2, 3
+    /// carries diagonal 5-2 instead of 0-3, so point 5 has five triangles.
+    fn saddle_swapped(h: f64, at: [f64; 3]) -> (Vec<rumi_core::units::Point3>, VolumeMesh) {
+        let (nodes, mut mesh) = split_of(saddle(h), &[([0, 1], at)]);
+        let t = mesh.boundary.get_mut("brep:0").unwrap();
+        assert!(t.contains(&[0, 3, 5]) && t.contains(&[0, 2, 3]), "{t:?}");
+        t.retain(|x| *x != [0, 3, 5] && *x != [0, 2, 3]);
+        t.extend([[5, 0, 2], [5, 2, 3]]);
+        (nodes, mesh)
+    }
+
+    /// Given a curved patch split at a reported point, whose quad at that point then carries its other diagonal (an
+    /// E4-08 wall swap of two single-triangle patches of one tag, their normals 0.28 rad apart); when the boundary is
+    /// checked; then it passes.
+    /// oracle: property spec E4-09 as amended by CR #3300 (a quad of two triangles of one tag may carry its other diagonal
+    /// where it holds a reported point, when the two triangles it gives back are within `MESH_ANGLE`; E4-08 step 1's
+    /// wall swap); the swap written by hand, the angle closed-form: cos = 1 / (1 + h^2)
+    #[test]
+    fn a_wall_swap_at_a_reported_point_passes() {
+        let (nodes, mesh) = saddle_swapped(0.2, [0., 0.5, 0.]);
+        check_boundary(&saddle(0.2), &nodes, &mesh)
+            .expect("a swap within MESH_ANGLE at the point passes");
+        let (nodes, mesh) = split_of(saddle(0.2), &[([0, 1], [0., 0.5, 0.])]);
+        check_boundary(&saddle(0.2), &nodes, &mesh).expect("the split alone passes");
+    }
+
+    /// Given the saddle with `brep:1` a flat patch of two triangles (z = 0), split at reported point 6 on edge 0-1,
+    /// which is on the patch's outline, and `brep:0`'s quad 6, 0, 2, 3 then on diagonal 6-2; when the boundary is
+    /// checked; then it passes (the point has three triangles outside the patch, and a split leaves two).
+    /// oracle: property spec E4-09 as amended by CR #3300 (two triangles on a flat patch's chain); the swap written by
+    /// hand
+    #[test]
+    fn a_wall_swap_at_a_point_on_a_flat_patch_outline_passes() {
+        let mut s = saddle(0.2);
+        s.nodes.push(pt(-1., -0.5, 0.));
+        s.boundary.get_mut("brep:1").unwrap().push([0, 4, 5]);
+        let (nodes, mut mesh) = split_of(s.clone(), &[([0, 1], [0., 0.5, 0.])]);
+        check_boundary(&s, &nodes, &mesh).expect("the split alone passes");
+        let t = mesh.boundary.get_mut("brep:0").unwrap();
+        assert!(t.contains(&[0, 3, 6]) && t.contains(&[0, 2, 3]), "{t:?}");
+        t.retain(|x| *x != [0, 3, 6] && *x != [0, 2, 3]);
+        t.extend([[6, 0, 2], [6, 2, 3]]);
+        check_boundary(&s, &nodes, &mesh).expect("the swap at the chain point passes");
+    }
+
+    /// Given the saddle with node 3 moved to (2, 2, 0.45), so that its quad 0, 2, 3, 1 is bent 0.3117 rad, past
+    /// `MESH_ANGLE` (E4-08 may not swap it), split at reported point 5 on edge 0-1 and then on diagonal 5-2 as
+    /// `saddle_swapped`; when the boundary is checked; then it is `Failed` `boundary`, though putting back the quad
+    /// 5, 2, 3, 1 instead gives two triangles 0.2090 rad apart and leaves the surface up to a swapped quad.
+    /// oracle: property spec E4-09 as amended by CR #3300 (a put-back's triangles are the surface's, or half of a quad E4-08 may swap); the
+    /// case found by PR #3301's review round 1
+    #[test]
+    fn a_bent_wall_swap_hidden_by_another_put_back_is_failed() {
+        let mut s = saddle(0.2);
+        s.nodes[3] = pt(2., 2., 0.45);
+        let (nodes, mut mesh) = split_of(s.clone(), &[([0, 1], [0., 0.5, 0.])]);
+        check_boundary(&s, &nodes, &mesh).expect("the split alone passes");
+        let t = mesh.boundary.get_mut("brep:0").unwrap();
+        assert!(t.contains(&[0, 3, 5]) && t.contains(&[0, 2, 3]), "{t:?}");
+        t.retain(|x| *x != [0, 3, 5] && *x != [0, 2, 3]);
+        t.extend([[5, 0, 2], [5, 2, 3]]);
+        boundary_failed(check_boundary(&s, &nodes, &mesh));
+    }
+
+    /// Given the saddle split at reported point 5 at the middle of its diagonal 0-3, then a swap that removes the
+    /// diagonal 5-0 (three triangles at 5: (5, 1, 2) and (1, 0, 2) for (0, 2, 5) and (0, 5, 1)); when the boundary is
+    /// checked; then it passes at h = 0.2 (the given-back pair 0.2783 rad apart) and is `Failed` `boundary` at h = 0.23
+    /// (0.3183 rad).
+    /// oracle: property spec E4-09 as amended by CR #3300 (the count one step toward four, within `MESH_ANGLE`); the
+    /// case of PR #3301's review round 1
+    #[test]
+    fn a_wall_swap_that_removed_a_diagonal_through_the_point_passes_within_mesh_angle() {
+        for (h, pass) in [(0.2, true), (0.23, false)] {
+            let s = saddle(h);
+            let (nodes, mut mesh) = split_of(s.clone(), &[([0, 3], [0.5, 0.5, h / 2.])]);
+            check_boundary(&s, &nodes, &mesh).expect("the split alone passes");
+            let t = mesh.boundary.get_mut("brep:0").unwrap();
+            let before = t.len();
+            t.retain(|x| canonical(*x) != [0, 2, 5] && canonical(*x) != [0, 5, 1]);
+            assert_eq!(t.len(), before - 2, "{t:?}");
+            t.extend([[5, 1, 2], [1, 0, 2]]);
+            let r = check_boundary(&s, &nodes, &mesh);
+            if pass {
+                r.expect("within MESH_ANGLE");
+            } else {
+                boundary_failed(r);
+            }
+        }
+    }
+
+    /// Given a quad 0, 2, 3, 1 of the saddle's tag on its other diagonal 2-1, split at reported point 5 at that
+    /// diagonal's middle, then a swap at 5 that removes its diagonal 5-2 (quad 0, 2, 3, 5 on 0-3); when the boundary
+    /// is checked; then it passes on the saddle at h = 0.2 (the put-back leaves the surface's quad on diagonal 2-1, its
+    /// two surface triangles 0.2783 rad apart, a swap E4-08 may make), and is `Failed` `boundary` with node 3 at
+    /// (1.5, 2, 0) and node 1 at (0, 1, 0.2): the put-back's own pair is 0.2229 rad apart, but the surface quad it
+    /// leaves on its other diagonal is 0.3218 rad, which E4-08 may not swap.
+    /// oracle: property spec E4-09 as amended by CR #3300 (a put-back's triangles are the surface's, or half of a quad
+    /// E4-08 may swap); the shape of nist ftc_09's point 15306 at the committed tier's size (0.0275 rad there); the
+    /// angles by hand from the normals
+    #[test]
+    fn a_put_back_next_to_a_swapped_surface_quad_passes_only_within_mesh_angle() {
+        let bent = |mut s: SurfaceMesh| {
+            s.nodes[3] = pt(1.5, 2., 0.);
+            s.nodes[1] = pt(0., 1., 0.2);
+            s
+        };
+        for (s, pass) in [(saddle(0.2), true), (bent(saddle(0.2)), false)] {
+            let mut swapped = s.clone();
+            *swapped.boundary.get_mut("brep:0").unwrap() = vec![[0, 2, 1], [2, 3, 1]];
+            let mid = |a: usize, b: usize, i: usize| {
+                let c = |v: usize| {
+                    [
+                        s.nodes[v].x.value(),
+                        s.nodes[v].y.value(),
+                        s.nodes[v].z.value(),
+                    ][i]
+                };
+                (c(a) + c(b)) / 2.
+            };
+            let at = [mid(2, 1, 0), mid(2, 1, 1), mid(2, 1, 2)];
+            let (nodes, mut mesh) = split_of(swapped, &[([2, 1], at)]);
+            let t = mesh.boundary.get_mut("brep:0").unwrap();
+            let before = t.len();
+            t.retain(|x| canonical(*x) != [0, 2, 5] && canonical(*x) != [2, 3, 5]);
+            assert_eq!(t.len(), before - 2, "{t:?}");
+            t.extend([[0, 2, 3], [0, 3, 5]]);
+            let r = check_boundary(&s, &nodes, &mesh);
+            if pass {
+                r.expect("a swap E4-08 may make");
+            } else {
+                boundary_failed(r);
+            }
+        }
+    }
+
+    /// Given the saddle at h = 3 split at reported point 5 on edge 0-1, then two swaps at 5: quad 5, 0, 2, 3 onto
+    /// diagonal 5-2 and quad 5, 2, 3, 1 onto diagonal 2-1, so that undoing the point leaves the surface's quad 0, 2, 3,
+    /// 1 on its other diagonal 2-1, its two surface triangles 1.4706 rad apart; when the boundary is checked; then it is
+    /// `Failed` `boundary` (#3324).
+    /// oracle: property spec E4-09 as amended by CR #3324 (a quad may carry its other diagonal only when its two
+    /// surface triangles are within `MESH_ANGLE`); closed-form the angle: cos = 1 / (1 + h^2) = 0.1, 1.4706 rad at h = 3
+    #[test]
+    fn a_quad_folded_past_mesh_angle_at_a_reported_point_is_refused() {
+        let (nodes, mut mesh) = saddle_swapped(3.0, [0., 0.5, 0.]);
+        let t = mesh.boundary.get_mut("brep:0").unwrap();
+        assert!(t.contains(&[5, 2, 3]) && t.contains(&[5, 3, 1]), "{t:?}");
+        t.retain(|x| *x != [5, 2, 3] && *x != [5, 3, 1]);
+        t.extend([[5, 2, 1], [2, 3, 1]]);
+        boundary_failed(check_boundary(&saddle(3.0), &nodes, &mesh));
+    }
+
+    /// Given the saddle's quad 0, 2, 3, 1 on its own diagonal, on its other diagonal at h = 0.2 and at h = 3, and on its
+    /// other diagonal with a third, unswapped triangle beside it; when `swapped_quads_within_mesh_angle` reads them;
+    /// then only the swap at h = 3 is out (#3324).
+    /// oracle: closed-form the angles: cos = 1 / (1 + h^2), 0.2783 rad at h = 0.2 and 1.4706 rad at h = 3, against
+    /// `MESH_ANGLE`'s 0.3 rad
+    #[test]
+    fn a_swapped_quad_is_within_mesh_angle_by_its_surface_triangles() {
+        let want = [[0, 2, 3], [0, 3, 1]];
+        let swapped = [[0, 2, 1], [2, 3, 1]];
+        for (h, within) in [(0.2, true), (3.0, false)] {
+            let nodes = saddle(h).nodes;
+            assert!(
+                swapped_quads_within_mesh_angle(&nodes, &want, &want),
+                "unswapped at h = {h}"
+            );
+            assert_eq!(
+                swapped_quads_within_mesh_angle(&nodes, &want, &swapped),
+                within,
+                "h = {h}"
+            );
+            let mut want3 = want.to_vec();
+            want3.push([0, 1, 4]);
+            let mut got3 = swapped.to_vec();
+            got3.push([0, 1, 4]);
+            assert_eq!(
+                swapped_quads_within_mesh_angle(&nodes, &want3, &got3),
+                within,
+                "with a third, h = {h}"
+            );
+        }
+    }
+
+    /// Given two quads that share an edge, 0, 1, 2, 3 flat in z = 0 and 3, 2, 4, 5 beyond its side 2-3, both left on
+    /// their other diagonals; when `swapped_quads_within_mesh_angle` reads them; then with the second quad flat in the
+    /// plane z = 3 (y - 1), 1.2490 rad from the first, they pass (that bent pair, 0, 2, 3 against 3, 2, 4, shares an
+    /// edge but is not a swapped pair), and with node 5 lowered to z = 0, which folds the second quad 1.4706 rad on its
+    /// own diagonal, they do not (#3324).
+    /// oracle: closed-form the normals: the first quad's (0, 0, 1); the second's (0, -3, 1) flat, and (0, -3, 1) against
+    /// (-3, 0, 1) folded, cos = 1 / 10; the angles against `MESH_ANGLE`'s 0.3 rad
+    #[test]
+    fn a_swapped_quad_is_judged_by_its_own_pair_not_by_a_lost_neighbour() {
+        let want = [[0, 1, 2], [0, 2, 3], [3, 2, 4], [3, 4, 5]];
+        let got = [[0, 1, 3], [1, 2, 3], [3, 2, 5], [2, 4, 5]];
+        for (z5, within) in [(3.0, true), (0.0, false)] {
+            let nodes = vec![
+                pt(0., 0., 0.),
+                pt(1., 0., 0.),
+                pt(1., 1., 0.),
+                pt(0., 1., 0.),
+                pt(1., 2., 3.),
+                pt(0., 2., z5),
+            ];
+            assert_eq!(
+                swapped_quads_within_mesh_angle(&nodes, &want, &got),
+                within,
+                "node 5 at z = {z5}"
+            );
+        }
+    }
+
+    /// Given the saddle at h = 3 with no reported point, its quad 0, 2, 3, 1 given on its other diagonal 2-1 (the
+    /// surface's two triangles 1.4706 rad apart), and at h = 0.2 the same (0.2783 rad); when the boundary is checked;
+    /// then h = 3 is `Failed` `boundary` and h = 0.2 passes (#3324).
+    /// oracle: property spec E4-09 as amended by CR #3324 (every swapped quad within `MESH_ANGLE`, whatever made it);
+    /// closed-form the angles: cos = 1 / (1 + h^2)
+    #[test]
+    fn a_two_triangle_quad_folded_past_mesh_angle_is_refused() {
+        for (h, pass) in [(3.0, false), (0.2, true)] {
+            let (nodes, mut mesh) = split_of(saddle(h), &[]);
+            *mesh.boundary.get_mut("brep:0").unwrap() = vec![[0, 2, 1], [2, 3, 1]];
+            let r = check_boundary(&saddle(h), &nodes, &mesh);
+            if pass {
+                r.expect("a swap within MESH_ANGLE passes");
+            } else {
+                boundary_failed(r);
+            }
+        }
+    }
+
+    /// Given the swapped saddle; when the quad is bent past `MESH_ANGLE` (normals 0.32 rad apart), when the reported
+    /// point is twice `PLANAR_SNAP` off its edge, or when the swap is across the two tags instead; then each is
+    /// `Failed` `boundary`.
+    /// oracle: metamorphic each edit breaks one of CR #3300's conditions (one tag, within `MESH_ANGLE`) or CR #3249's
+    /// (`PLANAR_SNAP`); closed-form the angles: cos = 1 / (1 + h^2), 0.2783 rad at h = 0.20, 0.3183 rad at h = 0.23
+    #[test]
+    fn a_bent_an_off_or_a_cross_tag_swap_at_a_reported_point_is_failed() {
+        let snap = rumi_core::tolerance::PLANAR_SNAP.length().value();
+        let (nodes, mesh) = saddle_swapped(0.23, [0., 0.5, 0.]);
+        boundary_failed(check_boundary(&saddle(0.23), &nodes, &mesh));
+        let (nodes, mesh) = saddle_swapped(0.2, [2. * snap, 0.5, 0.]);
+        boundary_failed(check_boundary(&saddle(0.2), &nodes, &mesh));
+        // The quad 0, 3, 5, 4 across the split edge 0-5: `brep:0`'s (0, 3, 5) and `brep:1`'s (0, 5, 4) become
+        // (3, 5, 4) and (3, 4, 0), one in each tag.
+        let (nodes, mut mesh) = split_of(saddle(0.2), &[([0, 1], [0., 0.5, 0.])]);
+        let b0 = mesh.boundary.get_mut("brep:0").unwrap();
+        b0.retain(|x| *x != [0, 3, 5]);
+        b0.push([3, 5, 4]);
+        let b1 = mesh.boundary.get_mut("brep:1").unwrap();
+        assert!(b1.contains(&[0, 5, 4]), "{b1:?}");
+        b1.retain(|x| *x != [0, 5, 4]);
+        b1.push([3, 4, 0]);
+        boundary_failed(check_boundary(&saddle(0.2), &nodes, &mesh));
     }
 
     /// Given the box's top edge 0-1 (between the flat top and front) and the corner's edge 0-1 (between two triangles

@@ -37,6 +37,8 @@
   of more than one solid it stays `not_implemented`; no new field or error kind, and a linear run keeps its id.
   Amended by branch `engines/bonded-parts` (2026-12-08; ADR-0070, accepted by the user): `order: quadratic` with
   `mesher: inhouse` is Tet10 for several parts and for a STEP of several solids; no field or error kind changes.
+  Amended by B2 of [#3325] ([#3363]; the user's "Approve as written" for the spec text and "Approve all three" for departures 1 to 3, 2026-12-16, relayed by the director on #3363): the `chord_mm` and `chord_by_tag` fields of `mesh`, each optional; no
+  new error kind.
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
 - Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_jobs::JobTable::{submit, status, result, cancel}`
 
@@ -93,6 +95,12 @@ Long calls (each server has all four, over its own tools):
 - `size_mm`: number > 0, the element size at most.
 - `order`: `"linear"` (Tet4, default) or `"quadratic"` (Tet10; with `mesher: inhouse`, a `step_path` or `parts`, of one solid or part or several, is Tet10: ADR-0068, ADR-0070).
 - `boolean_tolerance_mm`: optional number > 0, finite; the tolerance of the boolean fragment that bonds the import's solids. Absent, `IMPORT_BOOLEAN` (1 um). It is part of the run id. With `mesher: inhouse` it is `invalid_request` (Gmsh's fragment tolerance; the in-house mesher takes none).
+- `chord_mm`: optional number, `mesher: inhouse` only (B2 of [#3325]): the chord of every face in mm, finite, above
+  zero and at most `size_mm`. Finer than 0.01 mm is allowed. Absent, B1's max(0.01 mm, 0.001 `size_mm`).
+- `chord_by_tag`: optional array of `{"tag", "chord_mm"}`, `mesher: inhouse` only: the chord of a mesh tag's faces,
+  each tag once, with the same bounds. Under `gmsh`, either field is `invalid_request`, as are a bad value, a tag given
+  twice, and a tag no face of the request has (the mesher's `Failed` `chord`). Both are part of the run id when given;
+  a request with neither hashes as before. The thermal tools' nested `mesh` takes them too.
 - `mesher`: optional, `gmsh` (default) or `inhouse` (`rumi_mesh_inhouse::mesh_step`, one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`; or `rumi_mesh_inhouse::mesh_parts_run` for `parts`, Tet4 or Tet10). Any other value is `invalid_request`. `thermal_steady` and `thermal_transient` take `inhouse`, and their upstream is the in-house mesh run; `inspect` reads Gmsh and in-house mesh runs; `structural_static` reads a thermal run whose mesh run is Gmsh or in-house (`rumi_structural::run_static` with `options.mesh` for the latter, ADR-0074). The loads by face, `heat_source`, `pressure` and `gravity` are taken on either mesher.
 
 `parts` (roadmap row `own-meshers`; spec E4-18; approved 2026-12-08). Additive: a request without `parts` parses,
@@ -483,3 +491,5 @@ empty, the run of before; each bad value `invalid_request` before the lookups).
 [#740]: https://github.com/ELEOptics/rumi/issues/740
 [#867]: https://github.com/ELEOptics/rumi/issues/867
 [#3304]: https://github.com/ELEOptics/rumi/issues/3304
+[#3325]: https://github.com/ELEOptics/rumi/issues/3325
+[#3363]: https://github.com/ELEOptics/rumi/pull/3363

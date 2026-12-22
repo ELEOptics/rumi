@@ -6,16 +6,25 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use rumi_core::Point3;
+use rumi_core::tolerance::FACET_SPLIT_ROUNDS;
 use rumi_mesh::SurfaceMesh;
 
+use crate::patch::{Patches, patches};
+use crate::recover::recover_carried;
 use crate::recover::{edge_tags, split_triangle};
 use crate::segment::split_point;
-use crate::{Recovered, Steiner, TetError, recover, restore};
+use crate::{Recovered, Steiner, TetError, restore};
 
 /// `recover`, then, while the restoring step (spec E4-08 step 1) would leave interior faces that are not locally
 /// Delaunay, a split round: each subsegment at a node of such a face pair that a vertex of the tets around either of its
 /// ends strictly encroaches (inside its diametral ball) is split at E4-07 step 6.1's point (type-0 rule), and the
 /// recovered surface with the splits is recovered again. At most `max_rounds` rounds; with none it is `recover`.
+///
+/// A patch that recovery refuses (`UnrecoverableFacet`, E4-07 step 6.2 (5), CR #3294) takes a facet round first: the
+/// outline subsegments of that patch that a node of the surface strictly encroaches are split at 6.1's point (type-0
+/// rule), the carried patches split with them (ADR-0056), and the split surface is recovered again; at most
+/// `FACET_SPLIT_ROUNDS` facet rounds, which do not count against `max_rounds`.
 ///
 /// The result is the last round's [`Recovered`], except that `steiner` reports every point past the input's nodes, in
 /// node order: each round's recovery points and split points (a split point takes the least tag of the subsegment's
@@ -23,7 +32,8 @@ use crate::{Recovered, Steiner, TetError, recover, restore};
 ///
 /// # Errors
 ///
-/// As [`recover`] for any round. `NotDelaunayAfterSplits { faces, rounds }` when faces are still left after a round
+/// As [`recover`](crate::recover()) for any round: `UnrecoverableFacet` when the refused patch has no encroached outline subsegment, or
+/// after `FACET_SPLIT_ROUNDS` facet rounds. `NotDelaunayAfterSplits { faces, rounds }` when faces are still left after a round
 /// and either `max_rounds` rounds have run or no subsegment can be split. With no round made, faces left are not an
 /// error here: `refine` refuses them (`NotDelaunay`).
 pub fn recover_split(
@@ -35,8 +45,29 @@ pub fn recover_split(
     // The points of `work` past the input's nodes, in node order.
     let mut added: Vec<Steiner> = Vec::new();
     let mut round = 0;
+    // Step 6.0's patches, carried from round to round as within one (ADR-0056).
+    let mut carried: Option<Patches> = None;
+    let mut facet_rounds = 0;
     loop {
-        let mut r = recover(&work, protected)?;
+        // The patches this recovery starts from, kept for a facet round (E4-07 step 6.2 (5)); with none carried they are
+        // computed from `work` again, as recovery computes them.
+        let kept = carried.clone();
+        let mut r = match recover_carried(&work, protected, carried.take()) {
+            Err(TetError::UnrecoverableFacet { nodes, tag })
+                if facet_rounds < FACET_SPLIT_ROUNDS =>
+            {
+                let start = kept.unwrap_or_else(|| patches(&work));
+                match facet_split(&mut work, start, &nodes, &tag, &mut added) {
+                    Some(p) => {
+                        carried = Some(p);
+                        facet_rounds += 1;
+                        continue;
+                    }
+                    None => return Err(TetError::UnrecoverableFacet { nodes, tag }),
+                }
+            }
+            r => r?,
+        };
         added.extend(r.steiner.iter().cloned());
         let (faces, segs) = stuck(&r);
         let next = if faces == 0 || round == max_rounds {
@@ -45,8 +76,9 @@ pub fn recover_split(
             split(&r, surface, &segs, &mut added)
         };
         match next {
-            Some(w) => {
+            Some((w, p)) => {
                 work = w;
+                carried = Some(p);
                 round += 1;
             }
             None if faces > 0 && round > 0 => {
@@ -61,6 +93,75 @@ pub fn recover_split(
             }
         }
     }
+}
+
+/// E4-07 step 6.2 (5) (CR #3294): the outline subsegments of `outline` that a node of `nodes` strictly encroaches
+/// (inside the diametral ball: (p - a) . (p - b) < 0, decided in `f64` as E4-08's "The `f64` decision"), in outline
+/// order.
+fn encroached_outline(nodes: &[Point3], outline: &[[usize; 2]]) -> Vec<[usize; 2]> {
+    let xyz = |q: &Point3| [q.x.value(), q.y.value(), q.z.value()];
+    outline
+        .iter()
+        .copied()
+        .filter(|&[a, b]| {
+            let (pa, pb) = (xyz(&nodes[a]), xyz(&nodes[b]));
+            nodes.iter().enumerate().any(|(i, q)| {
+                let pq = xyz(q);
+                i != a
+                    && i != b
+                    && (0..3)
+                        .map(|k| (pq[k] - pa[k]) * (pq[k] - pb[k]))
+                        .sum::<f64>()
+                        < 0.0
+            })
+        })
+        .collect()
+}
+
+/// A facet round on `work` (E4-07 step 6.2 (5)): the patch of `start` with tag `tag` holding the triangle `nodes`
+/// (sorted) has each outline subsegment a node encroaches split at 6.1's point, `work` and `start` split with it and
+/// the points appended to `added`. `None` when the patch is not found or no subsegment is encroached or can be split.
+fn facet_split(
+    work: &mut SurfaceMesh,
+    mut start: Patches,
+    nodes: &[usize; 3],
+    tag: &str,
+    added: &mut Vec<Steiner>,
+) -> Option<Patches> {
+    let sorted = |t: [usize; 3]| {
+        let mut k = t;
+        k.sort_unstable();
+        k
+    };
+    let outline = start
+        .patches
+        .iter()
+        .find(|p| p.tag == tag && p.triangles.iter().any(|&t| sorted(t) == *nodes))?
+        .outline
+        .clone();
+    let mut any = false;
+    for [a, b] in encroached_outline(&work.nodes, &outline) {
+        let Some(at) = split_point(&work.nodes, [a, b], None) else {
+            continue;
+        };
+        let t = edge_tags(work, a as u32, b as u32)
+            .into_iter()
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        let m = work.nodes.len();
+        work.nodes.push(at);
+        for tris in work.boundary.values_mut() {
+            *tris = tris
+                .iter()
+                .flat_map(|&t| split_triangle(t, a, b, m))
+                .collect();
+        }
+        start.split(a, b, m);
+        added.push(Steiner { at, tag: t });
+        any = true;
+    }
+    any.then_some(start)
 }
 
 /// The faces the restoring step leaves on `r` (on a copy) and the encroached subsegments at their nodes, sorted.
@@ -129,13 +230,15 @@ fn stuck(r: &Recovered) -> (usize, BTreeSet<[u32; 2]>) {
 }
 
 /// The surface of `r` (its nodes, its patches per tag, `input`'s shells and genus) with each of `segs` split at E4-07
-/// step 6.1's point, the points appended to `added`; `None` when no subsegment can be split (no point off its ends).
+/// step 6.1's point, the points appended to `added`, and `r`'s carried patches split the same way (ADR-0056); `None`
+/// when no subsegment can be split (no point off its ends).
 fn split(
     r: &Recovered,
     input: &SurfaceMesh,
     segs: &BTreeSet<[u32; 2]>,
     added: &mut Vec<Steiner>,
-) -> Option<SurfaceMesh> {
+) -> Option<(SurfaceMesh, Patches)> {
+    let mut carried = r.carried.clone();
     let mut boundary: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
     for p in &r.patches {
         boundary
@@ -167,8 +270,152 @@ fn split(
                 .flat_map(|&t| split_triangle(t, a as usize, b as usize, m))
                 .collect();
         }
+        carried.split(a as usize, b as usize, m);
         added.push(Steiner { at, tag });
         any = true;
     }
-    any.then_some(next)
+    any.then_some((next, carried))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rumi_core::{Length, Point3};
+
+    fn p(x: f64, y: f64, z: f64) -> Point3 {
+        Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        }
+    }
+
+    /// Given a tetrahedron's surface, each face its own tag and so its own patch; when a split round splits its edge
+    /// 0-1; then the patches carried to the next round are the four faces, the two that held 0-1 each in two halves, and
+    /// the segments are the six edges with 0-1 replaced by its halves: the edge from the point to the far vertex of each
+    /// split face is inside that face's patch, not a segment.
+    /// oracle: closed-form ADR-0056, decision 1: each half of a split triangle joins its parent's patch, whose outline is
+    /// updated in place
+    #[test]
+    fn a_split_round_carries_each_half_in_its_parents_patch() {
+        let surface = SurfaceMesh {
+            nodes: vec![
+                p(0.0, 0.0, 0.0),
+                p(1.0, 0.0, 0.0),
+                p(0.0, 1.0, 0.0),
+                p(0.0, 0.0, 1.0),
+            ],
+            boundary: [
+                ("a", [0, 2, 1]),
+                ("b", [0, 1, 3]),
+                ("c", [0, 3, 2]),
+                ("d", [1, 2, 3]),
+            ]
+            .into_iter()
+            .map(|(t, f)| (t.to_string(), vec![f]))
+            .collect(),
+            shells: vec![["a", "b", "c", "d"].map(String::from).to_vec()],
+            genus: vec![0],
+        };
+        let r = crate::recover(&surface, &[]).expect("a tetrahedron recovers");
+        assert_eq!(r.mesh.nodes.len(), 4, "no recovery point");
+        let segs: BTreeSet<[u32; 2]> = [[0, 1]].into_iter().collect();
+        let (next, carried) =
+            split(&r, &surface, &segs, &mut Vec::new()).expect("0-1 is split at its midpoint");
+        assert_eq!(next.nodes.len(), 5);
+        assert_eq!(carried.patches.len(), 4, "one patch per face");
+        for patch in &carried.patches {
+            assert_eq!(
+                patch.triangles, next.boundary[&patch.tag],
+                "patch {}: its triangles are the face's",
+                patch.tag
+            );
+        }
+        let halves: Vec<usize> = carried
+            .patches
+            .iter()
+            .map(|patch| patch.triangles.len())
+            .collect();
+        assert_eq!(halves, [2, 2, 1, 1], "faces a and b in halves");
+        assert_eq!(
+            carried.segments,
+            [[0, 2], [0, 3], [0, 4], [1, 2], [1, 3], [1, 4], [2, 3]],
+            "segments"
+        );
+    }
+
+    /// Given a patch outline of three subsegments and five nodes: one strictly inside the diametral ball of 0-1, one on
+    /// that ball's sphere and the others outside every ball; when the outline's encroached subsegments are taken (E4-07
+    /// step 6.2 (5), CR #3294); then only 0-1 is, since a node on the sphere does not strictly encroach.
+    /// oracle: closed-form a point p is strictly inside the diametral ball of a-b exactly when (p - a) . (p - b) < 0:
+    /// node 2 gives -0.75, node 3 gives 0, and every other pair is positive or zero
+    #[test]
+    fn a_refused_patchs_split_subsegments_are_those_a_node_strictly_encroaches() {
+        let nodes = [
+            p(0.0, 0.0, 0.0),
+            p(2.0, 0.0, 0.0),
+            p(1.0, 0.5, 0.0),
+            p(1.0, 1.0, 0.0),
+            p(0.0, -5.0, 0.0),
+        ];
+        let outline = [[0, 1], [1, 4], [4, 0]];
+        assert_eq!(encroached_outline(&nodes, &outline), vec![[0, 1]]);
+    }
+
+    /// Given a tetrahedron's surface, each face its own patch, whose base face `a` (0, 2, 1) has its vertex 2 inside the
+    /// diametral ball of 0-1 and no other outline subsegment encroached; when `a` takes a facet round (E4-07 step 6.2
+    /// (5), CR #3294); then 0-1 alone is split, on the segment, the point reported with the least tag of its faces, and
+    /// the carried patches of `a` and `b` each hold two halves; and a tag with no patch takes no round.
+    /// oracle: closed-form (p - a) . (p - b) for each node and outline subsegment: node 2 on 0-1 gives -0.75, node 3 on
+    /// 0-1 gives 0.09, every other pair is positive; ADR-0056, decision 1: each half joins its parent's patch
+    #[test]
+    fn a_facet_round_splits_only_the_encroached_subsegment_and_carries_the_halves() {
+        let mut work = SurfaceMesh {
+            nodes: vec![
+                p(0.0, 0.0, 0.0),
+                p(2.0, 0.0, 0.0),
+                p(1.0, 0.5, 0.0),
+                p(1.0, 0.3, 1.0),
+            ],
+            boundary: [
+                ("a", [0, 2, 1]),
+                ("b", [0, 1, 3]),
+                ("c", [0, 3, 2]),
+                ("d", [1, 2, 3]),
+            ]
+            .into_iter()
+            .map(|(t, f)| (t.to_string(), vec![f]))
+            .collect(),
+            shells: vec![["a", "b", "c", "d"].map(String::from).to_vec()],
+            genus: vec![0],
+        };
+        let mut added = Vec::new();
+        let start = patches(&work);
+        let carried = facet_split(&mut work, start, &[0, 1, 2], "a", &mut added)
+            .expect("0-1 is encroached by node 2");
+        assert_eq!(work.nodes.len(), 5);
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0].tag, "a");
+        let m = &work.nodes[4];
+        assert_eq!((m.y.value(), m.z.value()), (0.0, 0.0), "on the segment 0-1");
+        assert!(m.x.value() > 0.0 && m.x.value() < 2.0, "inside 0-1: {m:?}");
+        let halves: Vec<(&str, usize)> = carried
+            .patches
+            .iter()
+            .map(|patch| (patch.tag.as_str(), patch.triangles.len()))
+            .collect();
+        assert_eq!(halves, [("a", 2), ("b", 2), ("c", 1), ("d", 1)]);
+        for patch in &carried.patches {
+            assert_eq!(
+                patch.triangles, work.boundary[&patch.tag],
+                "patch {}",
+                patch.tag
+            );
+        }
+        let start = patches(&work);
+        assert!(
+            facet_split(&mut work, start, &[0, 1, 2], "z", &mut added).is_none(),
+            "no patch z"
+        );
+    }
 }

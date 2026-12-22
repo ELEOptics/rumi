@@ -56,7 +56,12 @@ const SEARCH_FACTOR: usize = 64;
 #[derive(Debug)]
 pub struct EdgeCache<'a> {
     brep: &'a Brep,
+    /// The chord of an edge or cut not in the maps below: `Params::chord`.
     chord: f64,
+    /// The chord of each face given its own (B2 of #3325): its cut's, and its interior's through the face's `Params`.
+    face_chords: BTreeMap<FaceId, f64>,
+    /// The chord of each edge of such a face: the smallest of its faces' chords, so one sampling serves both sides.
+    edge_chords: BTreeMap<EdgeId, f64>,
     angle: f64,
     /// `h` of `Params::sizing`: no piece's chord is longer, and every edge is cut into equal pieces.
     max_edge: Option<f64>,
@@ -101,6 +106,8 @@ impl<'a> EdgeCache<'a> {
         Self {
             brep,
             chord: params.chord.length().value(),
+            face_chords: BTreeMap::new(),
+            edge_chords: BTreeMap::new(),
             angle: params.angle.radians(),
             max_edge: params.sizing.map(|s| s.max_edge.value()),
             vertex_nodes,
@@ -111,6 +118,26 @@ impl<'a> EdgeCache<'a> {
             refused: BTreeSet::new(),
             holders: BTreeMap::new(),
         }
+    }
+
+    /// Sets the chord of each face in `faces` and of each edge in `edges` (B2 of #3325), before anything is sampled.
+    pub(crate) fn set_chords(
+        &mut self,
+        faces: BTreeMap<FaceId, f64>,
+        edges: BTreeMap<EdgeId, f64>,
+    ) {
+        self.face_chords = faces;
+        self.edge_chords = edges;
+    }
+
+    /// The chord `edge` is sampled at.
+    fn edge_chord(&self, edge: EdgeId) -> f64 {
+        self.edge_chords.get(&edge).copied().unwrap_or(self.chord)
+    }
+
+    /// The chord `face`'s cut is sampled at.
+    fn face_chord(&self, face: FaceId) -> f64 {
+        self.face_chords.get(&face).copied().unwrap_or(self.chord)
     }
 
     /// Counts the pieces of `nodes` as held by `what`.
@@ -206,6 +233,20 @@ impl<'a> EdgeCache<'a> {
         self.refused.len()
     }
 
+    /// The tolerance of the edge that holds `piece`, the largest when several do, in mm; 0 for a piece of a face's cut,
+    /// which has no tolerance of its own. Sets the piece floor `tol / tan(MESH_PIECE_TURN)` (spec E4-05, step 6,
+    /// "Smallest piece", CR #3377).
+    pub(crate) fn piece_tolerance(&self, piece: [usize; 2]) -> f64 {
+        self.holders.get(&piece).map_or(0.0, |by| {
+            by.keys()
+                .map(|w| match w {
+                    Split::Edge(e) => self.brep.edge(*e).tolerance.length().value(),
+                    Split::Cut(_) => 0.0,
+                })
+                .fold(0.0, f64::max)
+        })
+    }
+
     /// Splits the boundary piece whose end nodes are `piece` at its arc-length midpoint on the edge's curve (read off a
     /// polyline of 200 chords between its two parameters): the new parameter, point and node join the edge's samples,
     /// so every face of the edge sees them. Pieces of other edges (or of one closed edge) with the same two end nodes
@@ -258,7 +299,7 @@ impl<'a> EdgeCache<'a> {
 
     /// Splits piece `i` of `edge` (between samples `i` and `i + 1`) at its arc-length midpoint; returns the new node.
     fn split_at(&mut self, edge: EdgeId, i: usize) -> Result<usize, Error> {
-        let path = edge_path(self.brep, edge);
+        let path = edge_path(self.brep, edge, self.edge_chord(edge));
         let s = &self.samples[&edge];
         let (t, p) = midpoint(&path, s.params[i].value(), s.params[i + 1].value())?;
         let node = self.add_node(p);
@@ -273,7 +314,7 @@ impl<'a> EdgeCache<'a> {
     /// Splits piece `i` of the cut of `face` at its arc-length midpoint; returns the new node.
     fn split_cut_at(&mut self, face: FaceId, i: usize) -> Result<usize, Error> {
         let cut = &self.cuts[&face];
-        let path = cut_path(self.brep, face, cut.ends)?;
+        let path = cut_path(self.brep, face, cut.ends, self.face_chord(face))?;
         let s = &cut.samples;
         let (t, p) = midpoint(&path, s.params[i].value(), s.params[i + 1].value())?;
         let node = self.add_node(p);
@@ -294,7 +335,7 @@ impl<'a> EdgeCache<'a> {
     /// `Error::Failed` when the surface cannot be evaluated along the line, or a piece needs more than 24 bisections.
     pub(crate) fn cut(&mut self, face: FaceId, ends: [CutEnd; 2]) -> Result<&EdgeSamples, Error> {
         if !self.cuts.contains_key(&face) {
-            let path = cut_path(self.brep, face, ends)?;
+            let path = cut_path(self.brep, face, ends, self.face_chord(face))?;
             let samples = self.sample_path(&path, ends[0].node, ends[1].node)?;
             self.hold(Split::Cut(face), &samples.nodes);
             self.cuts.insert(face, Cut { ends, samples });
@@ -329,7 +370,7 @@ impl<'a> EdgeCache<'a> {
                 detail: format!("edge {}: an end vertex has no node", edge.index()),
             });
         };
-        let path = edge_path(self.brep, edge);
+        let path = edge_path(self.brep, edge, self.edge_chord(edge));
         self.sample_path(&path, n0, n1)
     }
 
@@ -485,7 +526,7 @@ impl<'a> EdgeCache<'a> {
             let w = [p[0] - pa[0], p[1] - pa[1], p[2] - pa[2]];
             let s = ((w[0] * d[0] + w[1] * d[1] + w[2] * d[2]) / len2).clamp(0.0, 1.0);
             let r: f64 = (0..3).map(|i| (w[i] - s * d[i]).powi(2)).sum();
-            if r.sqrt() > self.chord {
+            if r.sqrt() > path.chord {
                 return Ok(false);
             }
         }
@@ -509,6 +550,8 @@ impl<'a> EdgeCache<'a> {
 struct Path<'c> {
     /// What errors name: `edge 3`, `cut of face 4`.
     label: String,
+    /// The largest sag of a piece's chord from the path (the edge's or the face's, B2 of #3325).
+    chord: f64,
     domain: (Param, Param),
     /// The parameters inside the domain where the curve changes piece, which a default sample cuts at.
     knots: Vec<Param>,
@@ -517,7 +560,7 @@ struct Path<'c> {
     tangent: Box<dyn Fn(Param) -> Result<[f64; 3], Error> + 'c>,
 }
 
-fn edge_path(brep: &Brep, edge: EdgeId) -> Path<'_> {
+fn edge_path(brep: &Brep, edge: EdgeId, chord: f64) -> Path<'_> {
     let e = brep.edge(edge);
     let curve = brep.curve3d(e.curve);
     let label = format!("edge {}", edge.index());
@@ -529,6 +572,7 @@ fn edge_path(brep: &Brep, edge: EdgeId) -> Path<'_> {
         .collect();
     Path {
         label,
+        chord,
         domain: e.domain,
         knots,
         eval: Box::new(move |t| {
@@ -547,7 +591,7 @@ fn edge_path(brep: &Brep, edge: EdgeId) -> Path<'_> {
 }
 
 /// The cut of `face` between `ends`, as the surface along the `(u, v)` line, over parameter `[0, 1]`.
-fn cut_path(brep: &Brep, face: FaceId, ends: [CutEnd; 2]) -> Result<Path<'_>, Error> {
+fn cut_path(brep: &Brep, face: FaceId, ends: [CutEnd; 2], chord: f64) -> Result<Path<'_>, Error> {
     let f = brep.face(face);
     let surface = brep.surface(f.surface);
     let periods = surface_periods(brep, f, "mesh-surf face")?;
@@ -568,6 +612,7 @@ fn cut_path(brep: &Brep, face: FaceId, ends: [CutEnd; 2]) -> Result<Path<'_>, Er
     let (l1, l2) = (label.clone(), label.clone());
     Ok(Path {
         label,
+        chord,
         domain: (Param::new(0.0), Param::new(1.0)),
         knots: Vec::new(),
         eval: Box::new(move |t| {

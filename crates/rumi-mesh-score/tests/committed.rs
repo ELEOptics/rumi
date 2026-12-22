@@ -14,6 +14,22 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// The host's 1-minute load average as the system gives it (`/proc/loadavg` on Linux, `sysctl -n vm.loadavg` on macOS),
+/// or `None`. Printed beside the tier's lines, so a model over its CPU budget on a loaded host reads as such (the
+/// user's "Keep sharing", 2026-12-17: the farm's hosts stay shared, and such a model is re-run by hand).
+fn load_1min() -> Option<String> {
+    let text = std::fs::read_to_string("/proc/loadavg").ok().or_else(|| {
+        let out = std::process::Command::new("sysctl")
+            .args(["-n", "vm.loadavg"])
+            .output()
+            .ok()?;
+        String::from_utf8(out.stdout).ok()
+    })?;
+    text.split_whitespace()
+        .find(|w| w.parse::<f64>().is_ok())
+        .map(str::to_string)
+}
+
 /// Given the committed tier and its baseline; when each model is scored in its own process under the baseline's
 /// budget, with Gmsh as reference; then the board is a run's `scoreboard.json` that reads back the same, every model
 /// has an entry with its size and Gmsh's reference (kept for a model killed over budget), and nothing regressed.
@@ -40,6 +56,7 @@ fn the_committed_tier_has_not_regressed() {
     // Gmsh's reference runs and the board's run, under cargo's target tmp dir; a fixed name, emptied first.
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("rumi-mesh-score-committed");
     let _ = std::fs::remove_dir_all(&runs);
+    let load_before = load_1min().unwrap_or_else(|| "unknown".into());
     let entries = score(
         &models,
         &options,
@@ -52,6 +69,11 @@ fn the_committed_tier_has_not_regressed() {
     assert_eq!(back, entries, "the board reads back");
     let _ = std::fs::remove_dir_all(&runs);
 
+    println!(
+        "host: load {load_before} over 1 min before the tier, {} after, {} logical CPUs",
+        load_1min().unwrap_or_else(|| "unknown".into()),
+        std::thread::available_parallelism().map_or_else(|_| "unknown".into(), |n| n.to_string())
+    );
     for e in &entries {
         println!("{}", e.line());
         assert!(
