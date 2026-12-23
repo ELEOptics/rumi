@@ -50,5 +50,6 @@ nav = [
     { "ADR-0068 In-house quadratic from a STEP" = "adr/0068-inhouse-quadratic-from-a-step.md" },
     { "ADR-0070 In-house Tet10 of several parts" = "adr/0070-inhouse-tet10-of-several-parts.md" },
     { "ADR-0079 Linear MPCs by elimination" = "adr/0079-linear-mpcs-by-elimination.md" },
+    { "ADR-0088 Hex-lens ties" = "adr/0088-hex-lens-ties.md" },
   ] },
 ]
