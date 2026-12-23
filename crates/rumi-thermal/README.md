@@ -50,7 +50,7 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
 - `fixed_nodes(&VolumeMesh, &[(FacePlane, Temperature)]) -> Result<BTreeMap<usize, Temperature>, Error>`: the
   nodes the steady runs hold at a temperature (every corner node of every face tag lying in a plane; a Tet10 mesh's
   mid-edge nodes take their edge's mean, ADR-0024), by node id; a plane with no face or a node given two temperatures is `Error::Failed`
-  (`face selection`). The runs call it, so a cross-check (`rumi-ccx`) writes the nodes rumi constrained.
+  (`face selection`). A tag's quads count with its triangles (hex lenses, ADR-0088); a film, flux or power on a tag with quads is `Error::NotImplemented` naming the load. The runs call it, so a cross-check (`rumi-ccx`) writes the nodes rumi constrained.
 - `run_steady_meshed_exporting(step, &MeshSpec, &SteadyLoads, ExportDetail, runs_root)` and
   `run_steady_on_mesh_exporting(&VolumeMesh, &RunId, &SteadyLoads, ExportDetail, runs_root)`: `run_steady_meshed`
   and `run_steady_on_mesh` with the loads as one `SteadyLoads` (below) and `export.json`
