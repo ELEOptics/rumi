@@ -152,3 +152,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-22 headless: the reach supersedes part of ADR-0079 (its ruled-out projection search distance), so it goes to the user with this draft; the plan is not approved until answered (Decision rights: superseding an ADR is the user's).
 - 2026-12-22 #3391 (user): reach
 - 2026-12-23 headless: approved; #3391's `reach` is the shape the draft carried, so no item changed and no new critique was needed; no Approach cell contested; the `tests-changed-approved` label is the user's to add on the draft PR (row: Choose, add or reorder rows).
+- 2026-12-23 #3411 (user): retry
