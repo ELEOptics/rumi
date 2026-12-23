@@ -95,10 +95,13 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   (`reactions_bonded` plus rows): a slave's `K u − f` moves to its masters and the slave reads zero.
 - `tie_rows(mesh, &Tie { slave, master }, Interp::{Tri6, Tri3}, components) -> Result<Vec<Constraint>, Error>`
   (ADR-0079): node-to-face tie rows, `components` per slave node (3 displacement, 1 temperature with `Tri3`), the
-  slave's corners (plus mid-edge nodes for `Tri6`) projected onto the master tag's triangles, the point in
-  triangle by `rumi_predicates::orient3d`, the face's `N_i` as terms. Refused: a slave off every master triangle
-  by more than `COINCIDENT`, a node on both tags, `components` 0 (all `Error::Constraint`, whose `first` is the
-  index the node's first row would have had), a master tag with quads (`NotImplemented`, row AX).
+  slave's corners (plus mid-edge nodes for `Tri6`) projected onto the master tag's faces, the point in
+  face by `rumi_predicates::orient3d`, the face's `N_i` as terms. Each master face uses its own shape functions: a
+  Quad4 bilinear (`(ξ, η)` by the closed-form inverse of the planar bilinear map, in or out by `orient3d` on its
+  two triangles; ADR-0088), a triangle `Tri3` or `Tri6`; `Interp` only chooses whether the slave's mid-edge nodes
+  are tied. Refused: a slave off every master face by more than `COINCIDENT`, a node on both tags, `components` 0
+  (all `Error::Constraint`, whose `first` is the index the node's first row would have had), a master quad off its
+  plane by more than `COINCIDENT` (`NotImplemented`, row AY).
 - `pretension_rows(pairs: &[(copy, original)], normal: [Ratio; 3], gap) -> Vec<Constraint>` (ADR-0079, plan #3304): three
   rows per pair, `u_copy,c = u_orig,c + n_c g`, `g` the extra dof `gap`; a tension `F` through the cut is `gap_force` −F
   (`g` < 0). `cut_normal(mesh, &Interface) -> Result<[Ratio; 3], Error>` is the unit area-weighted normal of a's

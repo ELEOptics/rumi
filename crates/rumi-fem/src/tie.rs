@@ -17,12 +17,14 @@ pub struct Tie {
     pub master: String,
 }
 
-/// The master face's shape functions.
+/// Whether the slave's mid-edge nodes are tied. Each master face interpolates by its own shape functions:
+/// a Quad4 bilinearly, a triangle by `Tri3` or, where the tag has mid-edge nodes and this is `Tri6`, `Tri6`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Interp {
-    /// The 6-node quadratic triangle; the slave's corner and mid-edge nodes are tied.
+    /// The slave's corner and mid-edge nodes are tied; a master triangle interpolates by its 6-node
+    /// quadratic shape functions.
     Tri6,
-    /// The 3-node triangle; the slave's corner nodes are tied.
+    /// The slave's corner nodes are tied; a master triangle interpolates linearly.
     Tri3,
 }
 
@@ -107,6 +109,105 @@ fn locate(tri: [V3; 3], q: V3) -> Option<Hit> {
     })
 }
 
+/// Where a slave node sits on one planar master quad `[x0, x1, x2, x3]` (counter-clockwise): its bilinear
+/// weights `N_i(ξ, η)`, and its distance off the quad's plane.
+struct QuadHit {
+    n: [f64; 4],
+    off_plane: f64,
+    /// Whether it lies inside the quad's prism (on an edge counts as inside): the exact test on either of the
+    /// quad's two triangles.
+    inside: bool,
+    /// The weights at `(ξ, η)` clamped to the quad, for the nearest-point fallback.
+    clamped: [f64; 4],
+}
+
+fn bilinear(xi: f64, eta: f64) -> [f64; 4] {
+    [
+        0.25 * (1.0 - xi) * (1.0 - eta),
+        0.25 * (1.0 + xi) * (1.0 - eta),
+        0.25 * (1.0 + xi) * (1.0 + eta),
+        0.25 * (1.0 - xi) * (1.0 + eta),
+    ]
+}
+
+/// The distance of a quad's corners off their mean plane (mm): the twist `|(x0 - x1 + x2 - x3) . n| / 4`.
+fn quad_twist(c: [V3; 4]) -> f64 {
+    let n = cross(sub(c[2], c[0]), sub(c[3], c[1]));
+    let len = dot(n, n).sqrt();
+    if len == 0.0 {
+        return 0.0;
+    }
+    let w: V3 = std::array::from_fn(|k| c[0][k] - c[1][k] + c[2][k] - c[3][k]);
+    dot(w, n).abs() / len / 4.0
+}
+
+/// `(ξ, η)` of the point `q` by the closed-form inverse of the planar bilinear map
+/// `x = a + b ξ + c η + d ξ η`: eliminating `ξ` leaves one quadratic in `η`; of its roots the one whose
+/// larger coordinate is smaller (the nearer to the quad) is taken.
+fn quad_xi_eta(c: [V3; 4], q: V3) -> Option<(f64, f64)> {
+    let n = cross(sub(c[2], c[0]), sub(c[3], c[1]));
+    let len = dot(n, n).sqrt();
+    if len == 0.0 {
+        return None;
+    }
+    let nh = n.map(|v| v / len);
+    let comb =
+        |s: [f64; 4]| -> V3 { std::array::from_fn(|k| (0..4).map(|i| s[i] * c[i][k]).sum()) };
+    let a = comb([0.25; 4]);
+    let b = comb([-0.25, 0.25, 0.25, -0.25]);
+    let cc = comb([-0.25, -0.25, 0.25, 0.25]);
+    let d = comb([0.25, -0.25, 0.25, -0.25]);
+    let r = sub(q, a);
+    let x = |u: V3, v: V3| dot(cross(u, v), nh);
+    let (qa, qb, qc) = (x(cc, d), x(cc, b) - x(r, d), -x(r, b));
+    // Roots of qa η² + qb η + qc by the cancellation-free pair (q/qa, qc/q): a vanishing `qa` or `q` makes
+    // one root non-finite, which is dropped, so no degenerate-case test (and no epsilon) is needed.
+    let disc = qb * qb - 4.0 * qa * qc;
+    let etas: Vec<f64> = if disc >= 0.0 {
+        let q = -(qb + disc.sqrt().copysign(qb)) / 2.0;
+        [q / qa, qc / q]
+            .into_iter()
+            .filter(|e| e.is_finite())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    etas.into_iter()
+        .filter_map(|eta| {
+            let e: V3 = std::array::from_fn(|k| b[k] + d[k] * eta);
+            let ee = dot(e, e);
+            if ee == 0.0 {
+                return None;
+            }
+            let rc: V3 = std::array::from_fn(|k| r[k] - cc[k] * eta);
+            Some((dot(rc, e) / ee, eta))
+        })
+        .min_by(|p, q| {
+            let m = |t: &(f64, f64)| t.0.abs().max(t.1.abs());
+            m(p).total_cmp(&m(q))
+        })
+}
+
+fn locate_quad(c: [V3; 4], q: V3) -> Option<QuadHit> {
+    let n = cross(sub(c[2], c[0]), sub(c[3], c[1]));
+    let len = dot(n, n).sqrt();
+    if len == 0.0 {
+        return None;
+    }
+    let centre: V3 = std::array::from_fn(|k| c.iter().map(|v| v[k]).sum::<f64>() / 4.0);
+    let off_plane = dot(sub(q, centre), n) / len;
+    let (xi, eta) = quad_xi_eta(c, q)?;
+    let inside = [[0, 1, 2], [0, 2, 3]]
+        .iter()
+        .any(|t| locate(t.map(|i| c[i]), q).is_some_and(|h| h.inside));
+    Some(QuadHit {
+        n: bilinear(xi, eta),
+        off_plane,
+        inside,
+        clamped: bilinear(xi.clamp(-1.0, 1.0), eta.clamp(-1.0, 1.0)),
+    })
+}
+
 /// The rows tying the nodes of `tie.slave` (corners, and the mid-edge nodes for [`Interp::Tri6`]) to the
 /// faces of `tie.master`: `components` rows per slave node, one per dof component (3 for a displacement,
 /// 1 for a temperature, which passes [`Interp::Tri3`]; 0 is refused), `u_s = Σ N_i(ξ) u_i`
@@ -116,10 +217,14 @@ fn locate(tri: [V3; 3], q: V3) -> Option<Hit> {
 ///
 /// The point-in-triangle decision is `rumi_predicates::orient3d` against an apex off the face (ADR-0007).
 /// A node farther than `COINCIDENT` off every master triangle's plane, or outside every triangle by more
-/// than `COINCIDENT` when the exact test finds none, is [`Error::Constraint`] naming the node and the tie.
+/// than `COINCIDENT` when the exact test finds none, is [`Error::Constraint`] naming the node and the tie (the message says "triangle", "quad" or "face"
+/// by the master tag's face kinds).
 ///
-/// Refused: a master tag with quads ([`Error::NotImplemented`], row AX), a node on both tags, a tag the
-/// mesh does not have, and for Tri6 a master without mid-edge nodes.
+/// A master quad interpolates bilinearly (Quad4, ADR-0088): `(ξ, η)` by the closed-form inverse of the planar
+/// bilinear map, in or out by `orient3d` on the quad's two triangles. A tag may hold triangles and quads.
+///
+/// Refused: a master quad off its plane by more than `COINCIDENT` ([`Error::NotImplemented`], row AY), a node
+/// on both tags, a tag the mesh does not have, and for Tri6 a master with triangles but no mid-edge nodes.
 pub fn tie_rows(
     mesh: &VolumeMesh,
     tie: &Tie,
@@ -135,24 +240,34 @@ pub fn tie_rows(
     if components == 0 {
         return Err(refuse(0, "components is 0".into()));
     }
-    if mesh
+    let tris: &[[usize; 3]] = mesh.boundary.get(&tie.master).map_or(&[], Vec::as_slice);
+    let quads: &[[usize; 4]] = mesh
         .boundary_quads
         .get(&tie.master)
-        .is_some_and(|q| !q.is_empty())
-    {
-        return Err(Error::NotImplemented {
-            what: "a tie to a master face tag with quads (row AX)",
-        });
-    }
-    let tris = mesh.boundary.get(&tie.master).filter(|t| !t.is_empty());
-    let Some(tris) = tris else {
+        .map_or(&[], Vec::as_slice);
+    if tris.is_empty() && quads.is_empty() {
         return Err(refuse(
             0,
-            format!("master face tag {:?} has no triangles", tie.master),
+            format!("master face tag {:?} has no faces", tie.master),
         ));
+    }
+    let coincident = COINCIDENT.length().value();
+    if quads
+        .iter()
+        .any(|q| quad_twist(q.map(|n| xyz(mesh, n))) > coincident)
+    {
+        return Err(Error::NotImplemented {
+            what: "a tie to a master quad off its plane by more than COINCIDENT (row AY)",
+        });
+    }
+    // the master's face kind, named in the refusal: a triangle-only tag keeps "triangle"
+    let kind = match (tris.is_empty(), quads.is_empty()) {
+        (_, true) => "triangle",
+        (true, _) => "quad",
+        _ => "face",
     };
     let mids = mesh.boundary_mids.get(&tie.master);
-    if interp == Interp::Tri6 && mids.is_none_or(|m| m.len() != tris.len()) {
+    if interp == Interp::Tri6 && !tris.is_empty() && mids.is_none_or(|m| m.len() != tris.len()) {
         return Err(refuse(
             0,
             format!(
@@ -169,7 +284,6 @@ pub fn tie_rows(
         ));
     }
     let master_nodes = mesh.face_nodes(&tie.master, true);
-    let coincident = COINCIDENT.length().value();
     let mut rows = Vec::with_capacity(components * slaves.len());
     for &node in &slaves {
         if master_nodes.binary_search(&node).is_ok() {
@@ -177,49 +291,89 @@ pub fn tie_rows(
         }
         let q = xyz(mesh, node);
         let corners = |t: usize| tris[t].map(|n| xyz(mesh, n));
-        let mut found: Option<(usize, [f64; 3])> = None;
-        // the exact test first, then the nearest triangle within COINCIDENT of the node
-        let mut nearest: Option<(f64, usize, [f64; 3])> = None;
+        let qcorners = |f: usize| quads[f].map(|n| xyz(mesh, n));
+        // a face is a triangle (`Ok`) or a quad (`Err`), with its weights
+        type Found = (Result<usize, usize>, Vec<f64>);
+        let mut found: Option<Found> = None;
+        // the exact test first, then the nearest face within COINCIDENT of the node
+        let mut nearest: Option<(f64, Found)> = None;
+        let mut consider = |face: Result<usize, usize>,
+                            off_plane: f64,
+                            inside: bool,
+                            l: Vec<f64>,
+                            clamped: Vec<f64>,
+                            c: &[V3]| {
+            if off_plane.abs() > coincident {
+                return false;
+            }
+            if inside {
+                found = Some((face, l));
+                return true;
+            }
+            let sum: f64 = clamped.iter().sum();
+            let w: Vec<f64> = clamped.iter().map(|v| v / sum).collect();
+            let at: V3 = std::array::from_fn(|k| (0..c.len()).map(|i| w[i] * c[i][k]).sum());
+            let d = dot(sub(at, q), sub(at, q)).sqrt();
+            if nearest.as_ref().is_none_or(|(best, _)| d < *best) {
+                nearest = Some((d, (face, w)));
+            }
+            false
+        };
+        let mut hit = false;
         for t in 0..tris.len() {
-            let Some(hit) = locate(corners(t), q) else {
+            let Some(h) = locate(corners(t), q) else {
                 continue;
             };
-            if hit.off_plane.abs() > coincident {
-                continue;
-            }
-            if hit.inside {
-                found = Some((t, hit.l));
+            let clamped = h.l.map(|v| v.max(0.0)).to_vec();
+            if consider(
+                Ok(t),
+                h.off_plane,
+                h.inside,
+                h.l.to_vec(),
+                clamped,
+                &corners(t),
+            ) {
+                hit = true;
                 break;
             }
-            let l = hit.l.map(|v| v.max(0.0));
-            let sum: f64 = l.iter().sum();
-            let l = l.map(|v| v / sum);
-            let c = corners(t);
-            let at: V3 = std::array::from_fn(|k| (0..3).map(|i| l[i] * c[i][k]).sum());
-            let d = dot(sub(at, q), sub(at, q)).sqrt();
-            if nearest.is_none_or(|(best, ..)| d < best) {
-                nearest = Some((d, t, l));
+        }
+        if !hit {
+            for f in 0..quads.len() {
+                let Some(h) = locate_quad(qcorners(f), q) else {
+                    continue;
+                };
+                if consider(
+                    Err(f),
+                    h.off_plane,
+                    h.inside,
+                    h.n.to_vec(),
+                    h.clamped.to_vec(),
+                    &qcorners(f),
+                ) {
+                    break;
+                }
             }
         }
         if found.is_none() {
-            found = nearest
-                .filter(|&(d, ..)| d <= coincident)
-                .map(|(_, t, l)| (t, l));
+            found = nearest.filter(|&(d, _)| d <= coincident).map(|(_, f)| f);
         }
-        let Some((t, l)) = found else {
+        let Some((face, w)) = found else {
             return Err(refuse(
                 rows.len(),
                 format!(
-                    "slave node {node} is off every master triangle by more than COINCIDENT ({coincident} mm)"
+                    "slave node {node} is off every master {kind} by more than COINCIDENT ({coincident} mm)"
                 ),
             ));
         };
-        let mut nodes = tris[t].to_vec();
-        let mut w: Vec<f64> = l.to_vec();
-        if interp == Interp::Tri6 {
-            nodes.extend(mids.expect("checked")[t]);
-            w = shape6(l).to_vec();
-        }
+        let (nodes, w) = match face {
+            Ok(t) if interp == Interp::Tri6 && mids.is_some() => {
+                let mut nodes = tris[t].to_vec();
+                nodes.extend(mids.expect("checked")[t]);
+                (nodes, shape6([w[0], w[1], w[2]]).to_vec())
+            }
+            Ok(t) => (tris[t].to_vec(), w),
+            Err(f) => (quads[f].to_vec(), w),
+        };
         let same = nodes.iter().position(|&m| {
             let d = sub(xyz(mesh, m), q);
             dot(d, d).sqrt() <= coincident
@@ -373,14 +527,95 @@ mod tests {
         assert!(e.contains("node 10") && e.contains("s→m"), "{e}");
     }
 
+    fn p3(x: f64, y: f64, z: f64) -> Point3 {
+        Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        }
+    }
+
+    /// Master tag `m`: the bottom face of a Hex8 brick (nodes 0..7), a trapezoid `[0, 4] x [0, 2]` with its
+    /// top edge cut to 3 long, one Quad4; slave tag `s`: one Tri6 (nodes 8..13) whose nodes sit at the
+    /// given `(ξ, η)` of the quad's bilinear map.
+    fn hex_mesh(at: [(f64, f64); 6]) -> VolumeMesh {
+        let corners = [(0.0, 0.0), (4.0, 0.0), (3.0, 2.0), (0.0, 2.0)];
+        let mut nodes: Vec<Point3> = corners.iter().map(|&(x, y)| p3(x, y, 0.0)).collect();
+        nodes.extend(corners.iter().map(|&(x, y)| p3(x, y, 1.0)));
+        for (xi, eta) in at {
+            let n = bilinear_for_test(xi, eta);
+            let x: f64 = (0..4).map(|i| n[i] * corners[i].0).sum();
+            let y: f64 = (0..4).map(|i| n[i] * corners[i].1).sum();
+            nodes.push(p3(x, y, 0.0));
+        }
+        let mut mesh = VolumeMesh {
+            nodes,
+            ..VolumeMesh::default()
+        };
+        mesh.boundary_quads.insert("m".into(), vec![[0, 1, 2, 3]]);
+        mesh.boundary.insert("s".into(), vec![[8, 9, 10]]);
+        mesh.boundary_mids.insert("s".into(), vec![[11, 12, 13]]);
+        mesh
+    }
+
+    /// `N_i(ξ, η) = (1 ± ξ)(1 ± η) / 4`, written out for the test's oracle.
+    fn bilinear_for_test(xi: f64, eta: f64) -> [f64; 4] {
+        [
+            (1.0 - xi) * (1.0 - eta) / 4.0,
+            (1.0 + xi) * (1.0 - eta) / 4.0,
+            (1.0 + xi) * (1.0 + eta) / 4.0,
+            (1.0 - xi) * (1.0 + eta) / 4.0,
+        ]
+    }
+
+    #[test]
+    fn a_tet10_slave_on_a_hex_face_holds_a_bilinear_field() {
+        // oracle: closed form: a Quad4 master's value at x(ξ, η) is Σ N_i(ξ, η) g_i (bilinear in ξ, η)
+        let at = [
+            (-0.5, -0.5),
+            (0.3, 0.7),
+            (0.6, -0.2),
+            (-0.1, 0.1),
+            (0.45, 0.25),
+            (0.0, 0.9),
+        ];
+        let mesh = hex_mesh(at);
+        let g = [1.0, 4.0, -2.0, 3.0];
+        let rows = tie_rows(&mesh, &tie(), Interp::Tri6, 1).unwrap();
+        assert_eq!(rows.len(), 6);
+        let tol = MPC_ROUND_OFF_REL.ratio().value();
+        for row in &rows {
+            let (node, _) = row.slave;
+            let (xi, eta) = at[node - 8];
+            let want: f64 = (0..4).map(|i| bilinear_for_test(xi, eta)[i] * g[i]).sum();
+            let got: f64 = row.terms.iter().map(|&((m, _), w)| w * g[m]).sum();
+            assert!(row.terms.iter().all(|&((m, _), _)| m < 4));
+            assert!(
+                (got - want).abs() <= tol * want.abs().max(1.0),
+                "node {node}: {got} vs {want}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_node_outside_every_quad_is_refused() {
+        let mut mesh = hex_mesh([(0.0, 0.0); 6]);
+        mesh.nodes[9] = p3(3.5, 1.9, 0.0);
+        let e = tie_rows(&mesh, &tie(), Interp::Tri6, 1)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("node 9") && e.contains("s→m"), "{e}");
+    }
+
     #[test]
     fn a_master_tag_with_quads_is_not_implemented() {
-        let mut mesh = mesh();
-        mesh.boundary_quads.insert("m".into(), vec![[0, 1, 2, 3]]);
-        let e = tie_rows(&mesh, &tie(), Interp::Tri6, 3).unwrap_err();
+        // a quad master is tied now (ADR-0088); one off its plane by more than COINCIDENT is refused
+        let mut mesh = hex_mesh([(0.0, 0.0); 6]);
+        mesh.nodes[2].z = Length::new(0.01);
+        let e = tie_rows(&mesh, &tie(), Interp::Tri6, 1).unwrap_err();
         assert_eq!(
             e.to_string(),
-            "not implemented: a tie to a master face tag with quads (row AX)"
+            "not implemented: a tie to a master quad off its plane by more than COINCIDENT (row AY)"
         );
     }
 
