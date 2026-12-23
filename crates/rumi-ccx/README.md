@@ -78,10 +78,11 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
   (`PRE<n>`) of `C3D8` faces `(cell, face number 1-6)` and `*PRE-TENSION SECTION` with its normal, on the undivided
   mesh. Section `k`'s reference node is in `NGAP` after the gaps' (`mesh.nodes.len() + gaps + k + 1`); the step loads it with
   `+F` for a tension `F`, and its dof 1 is the opening, positive for tension. A tet or wedge face (ADR-0079: the card is
-  about 20 times off on tets), a repeated face, no face, a normal that does not point out of the faces' cells, a cut that stops
-  inside the mesh because a face of it is missing (#3388) or a model with no elastic material is `Error::Model`; tests:
+  about 20 times off on tets), a repeated face, no face, a normal that does not point out of the faces' cells or is tilted from
+  a face's own by more than `PRETENSION_TILT` (1e-4 rad, CR #3413), a cut that stops inside the mesh because a face of it is
+  missing (#3388) or a model with no elastic material is `Error::Model`; tests:
   `inp::tests::pretension_section_card_on_hex_faces`, `inp::tests::a_section_the_card_gets_wrong_is_refused`,
-  `inp::tests::a_section_that_stops_inside_the_mesh_is_refused`.
+  `inp::tests::a_section_that_stops_inside_the_mesh_is_refused`, `inp::tests::a_tilted_section_normal_is_refused`.
 - The anisotropic cards, each from the CalculiX 2.23 manual's keyword description (never its source):
   `*ELASTIC, TYPE=ORTHO` (`D1111, D1122, D2222, D1133, D2233, D3333, D1212, D1313,` then `D2323`) when the
   stiffness is orthotropic in its material frame, else all 21 constants as `TYPE=ANISO`;

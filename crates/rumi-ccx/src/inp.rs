@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
+use rumi_core::tolerance::PRETENSION_TILT;
 use rumi_core::{
     BodyForce, Conductivity, Density, Force, Length, Ratio, SpecificHeat, Temperature, Time,
 };
@@ -76,7 +77,9 @@ pub struct PretensionSection {
     /// cell order, a `C3D8` (the card is about 20 times off on tets, ADR-0079), and `face` CalculiX's number 1-6
     /// (2 is the top, z-max, of a hex in VTK order).
     pub faces: Vec<(usize, usize)>,
-    /// The section's normal, pointing out of the cells of `faces`; its length does not matter.
+    /// The section's normal, pointing out of the cells of `faces` and within
+    /// [`rumi_core::tolerance::PRETENSION_TILT`] of each face's own (the cross product of its diagonals), so the cut is
+    /// flat; its length does not matter.
     pub normal: [Ratio; 3],
 }
 
@@ -333,8 +336,9 @@ fn dof(axis: Axis) -> u8 {
 /// gap `model.gaps` does not declare (not implemented), a tie tag with quad faces (refused until row AX), a tie tag that is
 /// not a boundary tag, and a tie face that belongs to no tet. And a pretension section with no face, a face
 /// that is not a hex's (a tet's or a wedge's, ADR-0079) or is listed twice, a normal that does not point out
-/// of the faces' cells, or an outline that stops inside the mesh, so a face of the cut is missing (CalculiX would take
-/// any of them silently and answer wrong), or in a model with no elastic material.
+/// of the faces' cells or is tilted from a face's own by more than `PRETENSION_TILT`, or an outline that stops
+/// inside the mesh, so a face of the cut is missing (CalculiX would take any of them silently and answer wrong),
+/// or in a model with no elastic material.
 pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
     let n = mesh.nodes.len();
     let tet10 = !mesh.tet_mids.is_empty();
@@ -809,6 +813,19 @@ fn write_sections(out: &mut String, mesh: &VolumeMesh, model: &Model) -> Result<
             if along.is_nan() || along <= 0.0 {
                 return Err(refused(format!(
                     "has a normal that does not point out of cell {cell} at its face {face}"
+                )));
+            }
+            // By atan2 of the cross product: near a cosine of 1 an acos loses half the digits.
+            let across = (0..3).map(|i| {
+                let (j, k) = ((i + 1) % 3, (i + 2) % 3);
+                (outward[j] * n[k] - outward[k] * n[j]).powi(2)
+            });
+            let tilt = across.sum::<f64>().sqrt().atan2(along);
+            let limit = PRETENSION_TILT.radians();
+            if tilt > limit {
+                return Err(refused(format!(
+                    "has a normal tilted {tilt:.3e} rad from the outward normal of face {face} of cell {cell}: \
+                     the limit is {limit:e} rad"
                 )));
             }
             for edge in edges(&corners) {
@@ -1833,7 +1850,7 @@ mod tests {
         m.gaps = 1;
         m.sections = vec![
             section(&[(1, 2)], [0.0, 0.0, 1.0]),
-            section(&[(2, 1), (2, 6)], [-0.6, 0.0, -0.8]),
+            section(&[(1, 6), (2, 6)], [-1.0, 0.0, 0.0]),
         ];
         let inp = write_model(&mesh, &m).unwrap();
         // 12 mesh nodes, the gap is node 13, the sections' reference nodes 14 and 15.
@@ -1847,8 +1864,8 @@ mod tests {
         assert!(
             inp.ends_with(
                 "*SURFACE, NAME=PRE1\n2, S2\n*PRE-TENSION SECTION, SURFACE=PRE1, NODE=14\n0e0, 0e0, 1e0\n\
-                 *SURFACE, NAME=PRE2\n3, S1\n3, S6\n*PRE-TENSION SECTION, SURFACE=PRE2, NODE=15\n\
-                 -6e-1, 0e0, -8e-1\n"
+                 *SURFACE, NAME=PRE2\n2, S6\n3, S6\n*PRE-TENSION SECTION, SURFACE=PRE2, NODE=15\n\
+                 -1e0, 0e0, 0e0\n"
             ),
             "{inp}"
         );
@@ -1910,6 +1927,50 @@ mod tests {
         th.sections = vec![section(&[(1, 2)], up)];
         let e = write_model(&mesh, &th).unwrap_err();
         assert!(e.to_string().contains("static"), "{e}");
+    }
+
+    /// Given a section on a unit hex's top face, or on its bottom and side faces; when the normal is tilted from a face's
+    /// outward normal by just over `PRETENSION_TILT`; then it is refused, naming the face and the angle, and just under, or
+    /// any length along the face's own normal, is written.
+    /// oracle: closed-form the angle of (sin t, 0, cos t) from z is t; that a tilt is wrong at all is CalculiX 2.23's own
+    /// answer, 12.5 MPa for 10 at (0.6, 0, 0.8) (CR #3413)
+    #[test]
+    fn a_tilted_section_normal_is_refused() {
+        let mesh = stacked_hexes();
+        let write = |faces: &[(usize, usize)], normal: [f64; 3]| {
+            let sections = vec![section(faces, normal)];
+            write_model(
+                &mesh,
+                &Model {
+                    sections,
+                    ..model()
+                },
+            )
+        };
+        let limit = PRETENSION_TILT.radians();
+        for length in [1.0, 1e-3, 40.0] {
+            let tilted = |t: f64, axis: usize| {
+                let mut n = [0.0, 0.0, length * t.cos()];
+                n[axis] = length * t.sin();
+                n
+            };
+            for (t, axis) in [(limit, 0), (-limit, 0), (limit, 1)] {
+                let under = write(&[(1, 2)], tilted(0.999 * t, axis));
+                assert!(under.is_ok(), "{under:?}");
+                let e = write(&[(1, 2)], tilted(1.001 * t, axis))
+                    .expect_err("a tilt over the limit")
+                    .to_string();
+                assert!(
+                    e.contains("face 2 of cell 1") && e.contains("1.001e-4 rad"),
+                    "{e}"
+                );
+            }
+            assert!(write(&[(1, 2)], tilted(0.0, 0)).is_ok());
+        }
+        // Two faces at right angles have no common normal: along the first, it is square to the second, and between them it is
+        // tilted from both (atan(0.6 / 0.8) from the first).
+        let e = write(&[(2, 1), (2, 6)], [-0.6, 0.0, -0.8]).unwrap_err();
+        assert!(e.to_string().contains("6.435e-1 rad"), "{e}");
     }
 
     /// A 2 x 2 x 2 block of unit hexes, cell `(k * 2 + j) * 2 + i`, its nodes `(k * 3 + j) * 3 + i`; the cells of `wedged`

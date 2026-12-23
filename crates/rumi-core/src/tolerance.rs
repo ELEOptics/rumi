@@ -310,6 +310,13 @@ pub const MPC_ROUND_OFF_REL: RelTol = RelTol(Ratio::new(1e-12));
 /// fixture size, not a solver or the pretension section (exact on the bar, [`MPC_ROUND_OFF_REL`]).
 pub const PRETENSION_SHANK_REL: RelTol = RelTol(Ratio::new(0.00493));
 
+/// A CalculiX pretension section's normal is that of its faces when it is tilted from each face's outward normal
+/// by at most this (radians, an angle). 1e-4 rad (the user's, CR #3413). CalculiX 2.23 runs a tilted normal with no warning:
+/// on a `C3D8` bar the stress came out high by `1/cos - 1` of the tilt, 5e-9 here, and the two sides of the
+/// cut moved across each other by its tangent times the opening, 1e-4 of the opening here. A normal computed in
+/// `f64` from the same nodes is about 1e-15 off, eleven decades below.
+pub const PRETENSION_TILT: AngTol = AngTol(1e-4);
+
 /// An evaluation parameter within this fraction of the knot scale, `max(|first|, |last|, last - first)`
 /// of the span range, outside `[first, last]` is round-off, taken as the end knot; farther is an error.
 /// 1e-12 (fraction of the knot scale). It is thousands of ULP at unit scale and far below any step a
@@ -733,6 +740,15 @@ mod tests {
         assert!(rank > 10.0 * 60.0 * 1e3 * f64::EPSILON);
         // 1 um on a 1 m lever arm, the smallest ratio of lengths a mount is drawn with
         assert!(rank < 1e-6);
+    }
+
+    #[test]
+    fn an_accepted_pretension_tilt_moves_the_stress_less_than_the_cross_check_sees() {
+        // oracle: closed-form the axial stress F / (A cos t) of a cut whose normal is tilted by t, which CalculiX
+        // 2.23 gave at 0.64, 0.1 and 0.01 rad (CR #3413)
+        let tilt = PRETENSION_TILT.radians();
+        assert_eq!(tilt, 1e-4);
+        assert!(1.0 / tilt.cos() - 1.0 < 1e-3 * XCHECK_U_REL.ratio().value());
     }
 
     #[test]
