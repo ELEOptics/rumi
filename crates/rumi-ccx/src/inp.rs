@@ -1961,7 +1961,7 @@ mod tests {
                     .expect_err("a tilt over the limit")
                     .to_string();
                 assert!(
-                    e.contains("face 2 of cell 1") && e.contains("1.001e-4 rad"),
+                    e.contains("face 2 of cell 1") && e.contains("1.001e-5 rad"),
                     "{e}"
                 );
             }
@@ -1971,6 +1971,66 @@ mod tests {
         // tilted from both (atan(0.6 / 0.8) from the first).
         let e = write(&[(2, 1), (2, 6)], [-0.6, 0.0, -0.8]).unwrap_err();
         assert!(e.to_string().contains("6.435e-1 rad"), "{e}");
+    }
+
+    /// Given the cut z = 1 of a 2 x 2 x 2 hex block of 0.1 mm edges, turned to no axis and 10 m from the origin; when the normal
+    /// is the turned z, or the one its own nodes give; then the section is written, so `PRETENSION_TILT` does not refuse a
+    /// normal for being computed in `f64`. When that normal is tilted by a tenth over the limit; then it is refused.
+    /// oracle: closed-form a rotation takes the cut's normal z to its third column
+    #[test]
+    fn a_normal_computed_on_a_small_turned_cut_far_from_the_origin_is_accepted() {
+        let limit = PRETENSION_TILT.radians();
+        for (a, b, c) in [(0.3, 0.7, 1.1), (1.3, -0.4, 2.9), (-2.2, 1.234, 0.05)] {
+            let ((sa, ca), (sb, cb), (sc, cc)) =
+                (f64::sin_cos(a), f64::sin_cos(b), f64::sin_cos(c));
+            // Rz(a) Ry(b) Rx(c), by rows.
+            let turn = [
+                [ca * cb, ca * sb * sc - sa * cc, ca * sb * cc + sa * sc],
+                [sa * cb, sa * sb * sc + ca * cc, sa * sb * cc - ca * sc],
+                [-sb, cb * sc, cb * cc],
+            ];
+            let mut mesh = hex_block(&[]);
+            for p in &mut mesh.nodes {
+                let q = [p.x, p.y, p.z].map(|c| 0.1 * c.value());
+                let at = turn.map(|r| r[0] * q[0] + r[1] * q[1] + r[2] * q[2]);
+                *p = pt(at[0] + 6000.0, at[1] - 7000.0, at[2] + 4000.0);
+            }
+            let write = |normal: [f64; 3]| {
+                let sections = vec![section(&[(0, 2), (1, 2), (2, 2), (3, 2)], normal)];
+                write_model(
+                    &mesh,
+                    &Model {
+                        sections,
+                        ..model()
+                    },
+                )
+            };
+            let z = turn.map(|r| r[2]);
+            let got = write(z);
+            assert!(got.is_ok(), "{got:?}");
+            // Nodes 9, 10 and 12 are the cut's corner and its neighbors along x and y.
+            let xyz =
+                |n: usize| [mesh.nodes[n].x, mesh.nodes[n].y, mesh.nodes[n].z].map(|c| c.value());
+            let (o, x, y) = (xyz(9), xyz(10), xyz(12));
+            let (u, v) = (
+                [0, 1, 2].map(|i| x[i] - o[i]),
+                [0, 1, 2].map(|i| y[i] - o[i]),
+            );
+            let own = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
+            let got = write(own);
+            assert!(got.is_ok(), "{got:?}");
+            let over = [0, 1, 2].map(|i| z[i] + 1.1 * limit * turn[i][0]);
+            assert!(
+                write(over)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("1.100e-5 rad")
+            );
+        }
     }
 
     /// A 2 x 2 x 2 block of unit hexes, cell `(k * 2 + j) * 2 + i`, its nodes `(k * 3 + j) * 3 + i`; the cells of `wedged`

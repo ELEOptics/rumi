@@ -311,11 +311,13 @@ pub const MPC_ROUND_OFF_REL: RelTol = RelTol(Ratio::new(1e-12));
 pub const PRETENSION_SHANK_REL: RelTol = RelTol(Ratio::new(0.00493));
 
 /// A CalculiX pretension section's normal is that of its faces when it is tilted from each face's outward normal
-/// by at most this (radians, an angle). 1e-4 rad (the user's, ADR-0089). CalculiX 2.23 runs a tilted normal with no warning:
-/// on a `C3D8` bar the stress came out high by `1/cos - 1` of the tilt, 5e-9 here, and the two sides of the
-/// cut moved across each other by its tangent times the opening, 1e-4 of the opening here. A normal computed in
-/// `f64` from the same nodes is about 1e-15 off, eleven decades below.
-pub const PRETENSION_TILT: AngTol = AngTol(1e-4);
+/// by at most this (radians, an angle). 1e-5 rad (the user's, ADR-0089). CalculiX 2.23 runs a tilted normal with no
+/// warning and moves the two sides of the cut across each other by the tilt times the opening. At 1e-5 rad that
+/// slide is 1e-5 of the opening, the figure [`XCHECK_U_REL`] holds two solvers' displacements to; in that constant's own
+/// measure, the relative L2 over all nodes, a `C3D8` bar of 5 mm elements was 2.0e-5 off. The stress is high by
+/// `1/cos - 1`, 5e-11 here. A normal computed in `f64` is far inside it: about 1e-11 rad off on 0.1 mm faces 10 m from
+/// the origin.
+pub const PRETENSION_TILT: AngTol = AngTol(1e-5);
 
 /// An evaluation parameter within this fraction of the knot scale, `max(|first|, |last|, last - first)`
 /// of the span range, outside `[first, last]` is round-off, taken as the end knot; farther is an error.
@@ -743,12 +745,13 @@ mod tests {
     }
 
     #[test]
-    fn an_accepted_pretension_tilt_moves_the_stress_less_than_the_cross_check_sees() {
-        // oracle: closed-form the axial stress F / (A cos t) of a cut whose normal is tilted by t, which CalculiX
-        // 2.23 gave at 0.64, 0.1 and 0.01 rad (CR #3413)
+    fn an_accepted_pretension_tilt_slides_the_cut_by_at_most_the_cross_check_share_of_its_opening()
+    {
+        // oracle: closed-form the slide across a cut whose normal is tilted by t, as a share of its opening, is t
+        // (tan t to t^3 / 3), which CalculiX 2.23 gave at 1e-1 to 1e-5 rad (CR #3413)
         let tilt = PRETENSION_TILT.radians();
-        assert_eq!(tilt, 1e-4);
-        assert!(1.0 / tilt.cos() - 1.0 < 1e-3 * XCHECK_U_REL.ratio().value());
+        assert_eq!(tilt, 1e-5);
+        assert!(tilt <= XCHECK_U_REL.ratio().value());
     }
 
     #[test]
