@@ -127,6 +127,10 @@ One or several solids per model. Several solids become one bonded mesh (below).
   graded-surface): each solid's first pass gives its thin walls, and where the group has any, every solid of it is meshed
   again under the walls of all of them (`tests/bonded_thin_wall.rs`), so a shared edge is graded alike on both sides. A
   piece one solid's face asks to have split (spec E4-05, step 6) is still split in that solid alone.
+- A quad of two shared triangles that one solid's restoring step (spec E4-08 step 1) puts on its other diagonal is put on
+  it in both solids' surfaces (`adopt_swaps`), and the two are tetrahedralized again, at most `RESTORE_SPLIT_ROUNDS`
+  times. The check that a bonded tag holds its surface's triangles exactly is unchanged: it refuses a quad the solids
+  still disagree on.
 - `read_run(run_dir) -> Result<VolumeMesh, rumi_core::Error>`: `mesh.vtk` (`rumi_mesh::vtk::read_vtk`) with the
   regions and boundary of `tags.json`, unvalidated (for `inspect`, which validates itself). A missing file is
   `Error::Failed { what: "io", .. }` naming the path (a missing `tags.json`: a run from before it was written, mesh

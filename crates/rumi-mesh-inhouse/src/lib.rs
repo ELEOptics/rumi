@@ -1364,8 +1364,35 @@ fn volume_of(
     max_edge: Length,
     truth: Option<&Truth>,
 ) -> Result<VolumeMesh, Error> {
+    finished(
+        frozen_of(surface, strict, max_edge, truth)?,
+        strict,
+        product,
+    )
+}
+
+/// A solid between the two halves of [`volume_of`]: the surface its last run took, what `recover_split` made of it, and
+/// the refined mesh.
+type FrozenSolid = (SurfaceMesh, rumi_mesh_tet::Recovered, rumi_mesh_tet::Frozen);
+
+/// The first half of [`volume_of`], [`split_to_recover`]: the boundary is final after it (`improve` keeps it).
+fn frozen_of(
+    surface: &SurfaceMesh,
+    strict: &BTreeSet<String>,
+    max_edge: Length,
+    truth: Option<&Truth>,
+) -> Result<FrozenSolid, Error> {
     let mut split = surface.clone();
     let (recovered, frozen) = split_to_recover(&mut split, strict, max_edge, truth)?;
+    Ok((split, recovered, frozen))
+}
+
+/// The second half of [`volume_of`]: `improve`, then the boundary check.
+fn finished(
+    (split, recovered, frozen): FrozenSolid,
+    strict: &BTreeSet<String>,
+    product: &str,
+) -> Result<VolumeMesh, Error> {
     let max_nodes = split.nodes.len().saturating_mul(NODES_PER_SURFACE_NODE);
     let improved = improve(&frozen.refined, max_nodes).map_err(tet_error)?;
     let mut mesh = improved.refined.mesh;
@@ -1797,6 +1824,123 @@ fn bonded_chords(
     out
 }
 
+/// Each solid of `overlaid` through `freeze`, its bonded faces on one set of triangles: where a solid's restoring step
+/// put a quad of a bonded face on its other diagonal (spec E4-08 step 1), both solids' surfaces take that diagonal
+/// ([`adopt_swaps`]) and are frozen again, at most `RESTORE_SPLIT_ROUNDS` times. A quad the two solids still disagree on
+/// is left for [`check_boundary_strict`] to refuse.
+fn freeze_bonded(
+    overlaid: &mut interface::Overlaid,
+    strict: &[BTreeSet<String>],
+    freeze: impl Fn(usize, &SurfaceMesh) -> Result<FrozenSolid, Error>,
+) -> Result<Vec<FrozenSolid>, Error> {
+    let mut frozen = overlaid
+        .meshes
+        .iter()
+        .enumerate()
+        .map(|(k, surface)| freeze(k, surface))
+        .collect::<Result<Vec<_>, _>>()?;
+    for _ in 0..RESTORE_SPLIT_ROUNDS {
+        let mut again = BTreeSet::new();
+        for k in 0..frozen.len() {
+            if !strict[k].is_empty() {
+                adopt_swaps(overlaid, k, &frozen[k].2.refined.mesh, &mut again);
+            }
+        }
+        if again.is_empty() {
+            break;
+        }
+        for k in again {
+            frozen[k] = freeze(k, &overlaid.meshes[k])?;
+        }
+    }
+    Ok(frozen)
+}
+
+/// Gives both solids of a bond the diagonal that solid `k`'s mesh has on a quad of two shared triangles, and adds the two
+/// solids to `changed`. A quad with a triangle outside the shared ones is left.
+fn adopt_swaps(
+    overlaid: &mut interface::Overlaid,
+    k: usize,
+    mesh: &VolumeMesh,
+    changed: &mut BTreeSet<usize>,
+) {
+    let interface::Overlaid { meshes, bonds } = overlaid;
+    for bond in bonds {
+        let first = bond.a.0 == k;
+        if !first && bond.b.0 != k {
+            continue;
+        }
+        let (tag, other) = if first {
+            (&bond.a.1, &bond.b)
+        } else {
+            (&bond.b.1, &bond.a)
+        };
+        let Some(has) = mesh.boundary.get(tag) else {
+            continue;
+        };
+        let has: BTreeSet<[usize; 3]> = has.iter().map(|&t| canonical(t)).collect();
+        let mine = |pair: &([usize; 3], [usize; 3])| if first { pair.0 } else { pair.1 };
+        let lost: Vec<usize> = (0..bond.shared.len())
+            .filter(|&i| !has.contains(&canonical(mine(&bond.shared[i]))))
+            .collect();
+        let mut taken = BTreeSet::new();
+        for (n, &i) in lost.iter().enumerate() {
+            for &j in &lost[n + 1..] {
+                if taken.contains(&i) || taken.contains(&j) {
+                    continue;
+                }
+                let Some(new) = other_diagonal(mine(&bond.shared[i]), mine(&bond.shared[j])) else {
+                    continue;
+                };
+                if !new.iter().all(|&t| has.contains(&canonical(t))) {
+                    continue;
+                }
+                // The other solid's nodes: a shared triangle is reversed there, its corners 0, 1, 2 its 0, 2, 1.
+                let theirs: BTreeMap<usize, usize> = [i, j]
+                    .iter()
+                    .flat_map(|&s| {
+                        let (a, b) = bond.shared[s];
+                        let (m, o) = if first { (a, b) } else { (b, a) };
+                        [(m[0], o[0]), (m[1], o[2]), (m[2], o[1])]
+                    })
+                    .collect();
+                for (slot, t) in [(i, new[0]), (j, new[1])] {
+                    let old = bond.shared[slot];
+                    let o = [theirs[&t[0]], theirs[&t[2]], theirs[&t[1]]];
+                    let (mine_old, other_old) = if first { old } else { (old.1, old.0) };
+                    replace_triangle(&mut meshes[k], tag, mine_old, t);
+                    replace_triangle(&mut meshes[other.0], &other.1, other_old, o);
+                    bond.shared[slot] = if first { (t, o) } else { (o, t) };
+                }
+                taken.extend([i, j]);
+                changed.extend([k, other.0]);
+            }
+        }
+    }
+}
+
+/// The two triangles of the quad of `a` and `b` on its other diagonal, wound as they are; `None` when they share no edge.
+fn other_diagonal(a: [usize; 3], b: [usize; 3]) -> Option<[[usize; 3]; 2]> {
+    (0..3).find_map(|k| {
+        let (u, v, w) = (a[k], a[(k + 1) % 3], a[(k + 2) % 3]);
+        (0..3).find(|&l| b[l] == v && b[(l + 1) % 3] == u).map(|l| {
+            let x = b[(l + 2) % 3];
+            [[x, v, w], [w, u, x]]
+        })
+    })
+}
+
+fn replace_triangle(m: &mut SurfaceMesh, tag: &str, old: [usize; 3], new: [usize; 3]) {
+    let old = canonical(old);
+    if let Some(t) = m
+        .boundary
+        .get_mut(tag)
+        .and_then(|ts| ts.iter_mut().find(|t| canonical(**t) == old))
+    {
+        *t = new;
+    }
+}
+
 /// Meshes several solids into one bonded mesh: the overlay, each solid frozen-meshed on its overlaid surface, the
 /// nodes merged through the overlay's shared ids (never by coordinates, ADR-0007), the shared triangles dropped
 /// from the boundary, tags by ADR-0054.
@@ -1811,24 +1955,22 @@ fn mesh_assembly(
             what: "rumi_mesh_inhouse::mesh_solids: two solids with one product",
         });
     }
-    let (overlaid, meshed_at) = overlaid_surfaces(solids, max_edge, chords)?;
+    let (mut overlaid, meshed_at) = overlaid_surfaces(solids, max_edge, chords)?;
     let mut strict: Vec<BTreeSet<String>> = vec![BTreeSet::new(); overlaid.meshes.len()];
     for bond in &overlaid.bonds {
         strict[bond.a.0].insert(bond.a.1.clone());
         strict[bond.b.0].insert(bond.b.1.clone());
     }
-    let meshes = overlaid
-        .meshes
-        .iter()
-        .zip(&strict)
-        .zip(solids)
+    let frozen = freeze_bonded(&mut overlaid, &strict, |k, surface| {
+        let none = BTreeMap::new();
+        let faces = meshed_at.faces.get(k).unwrap_or(&none);
+        let truth = Truth::new(solids[k].0, k, meshed_at.default, faces);
+        frozen_of(surface, &strict[k], max_edge, Some(&truth))
+    })?;
+    let meshes = frozen
+        .into_iter()
         .enumerate()
-        .map(|(k, ((surface, strict), (brep, product)))| {
-            let none = BTreeMap::new();
-            let faces = meshed_at.faces.get(k).unwrap_or(&none);
-            let truth = Truth::new(brep, k, meshed_at.default, faces);
-            volume_of(surface, strict, product, max_edge, Some(&truth))
-        })
+        .map(|(k, f)| finished(f, &strict[k], solids[k].1))
         .collect::<Result<Vec<_>, _>>()?;
 
     // Merge by the overlay's node ids: the corners of a shared triangle pair up (the second is reversed).
@@ -2988,6 +3130,71 @@ mod tests {
             }
             other => panic!("expected NotImplemented, got {other:?}"),
         }
+    }
+
+    /// Two solids' surfaces bonded on the unit square 0-1-2-3, its diagonal 0-2: mesh 0 tags it "a", mesh 1 "b" with its
+    /// nodes numbered 10 higher and its triangles reversed. `shared` of the two triangles are the bond's.
+    fn bonded_square(shared: usize) -> interface::Overlaid {
+        let (a, b) = (vec![[0, 1, 2], [0, 2, 3]], vec![[10, 12, 11], [10, 13, 12]]);
+        let of = |tag: &str, ts: &Vec<[usize; 3]>| SurfaceMesh {
+            boundary: BTreeMap::from([(tag.to_string(), ts.clone())]),
+            ..Default::default()
+        };
+        interface::Overlaid {
+            meshes: vec![of("a", &a), of("b", &b)],
+            bonds: vec![interface::Bond {
+                a: (0, "a".into()),
+                b: (1, "b".into()),
+                shared: a.into_iter().zip(b).take(shared).collect(),
+            }],
+        }
+    }
+
+    fn with_boundary(tag: &str, triangles: &[[usize; 3]]) -> VolumeMesh {
+        VolumeMesh {
+            boundary: BTreeMap::from([(tag.to_string(), triangles.to_vec())]),
+            ..Default::default()
+        }
+    }
+
+    /// Given two solids bonded on a square, when the mesh of either has the square on its other diagonal, 1-3; then both
+    /// surfaces and the bond take 1-3, each solid with its own winding, and both are to be meshed again; taken once more,
+    /// nothing changes.
+    /// oracle: closed-form the square's two triangulations; property a shared triangle is reversed in the second solid
+    #[test]
+    fn a_diagonal_one_solid_swaps_on_a_bonded_square_is_taken_by_both() {
+        let sorted = |ts: &[[usize; 3]]| -> BTreeSet<[usize; 3]> {
+            ts.iter().map(|&t| canonical(t)).collect()
+        };
+        let (a, b) = ([[0, 1, 3], [1, 2, 3]], [[10, 13, 11], [11, 13, 12]]);
+        for (k, tag, has) in [(0, "a", a), (1, "b", b)] {
+            let mut o = bonded_square(2);
+            let mut changed = BTreeSet::new();
+            adopt_swaps(&mut o, k, &with_boundary(tag, &has), &mut changed);
+            assert_eq!(changed, BTreeSet::from([0, 1]), "from solid {k}");
+            assert_eq!(sorted(&o.meshes[0].boundary["a"]), sorted(&a));
+            assert_eq!(sorted(&o.meshes[1].boundary["b"]), sorted(&b));
+            for (x, y) in &o.bonds[0].shared {
+                assert_eq!([x[0] + 10, x[2] + 10, x[1] + 10], *y, "from solid {k}");
+            }
+            let (once, mut again) = (o.clone(), BTreeSet::new());
+            adopt_swaps(&mut o, k, &with_boundary(tag, &has), &mut again);
+            assert!(again.is_empty());
+            assert_eq!(o, once);
+        }
+    }
+
+    /// Given the square with only one of its two triangles bonded, on its other diagonal in solid 0; then nothing changes:
+    /// that diagonal would cross the bond's outline, which the boundary check refuses.
+    /// oracle: property the bond's region is the overlap of the two faces, whatever its triangles
+    #[test]
+    fn a_swap_across_the_bonds_outline_is_not_taken() {
+        let mut o = bonded_square(1);
+        let (before, mut changed) = (o.clone(), BTreeSet::new());
+        let has = with_boundary("a", &[[0, 1, 3], [1, 2, 3]]);
+        adopt_swaps(&mut o, 0, &has, &mut changed);
+        assert!(changed.is_empty());
+        assert_eq!(o, before);
     }
 
     /// Given the hex prism's passing mesh with one quad on its other diagonal; when the boundary is checked with that
