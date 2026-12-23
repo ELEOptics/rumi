@@ -311,7 +311,7 @@ pub const MPC_ROUND_OFF_REL: RelTol = RelTol(Ratio::new(1e-12));
 pub const PRETENSION_SHANK_REL: RelTol = RelTol(Ratio::new(0.00493));
 
 /// A CalculiX pretension section's normal is that of its faces when it is tilted from each face's outward normal
-/// by at most this (radians, an angle). 1e-4 rad (the user's, CR #3413). CalculiX 2.23 runs a tilted normal with no warning:
+/// by at most this (radians, an angle). 1e-4 rad (the user's, ADR-0089). CalculiX 2.23 runs a tilted normal with no warning:
 /// on a `C3D8` bar the stress came out high by `1/cos - 1` of the tilt, 5e-9 here, and the two sides of the
 /// cut moved across each other by its tangent times the opening, 1e-4 of the opening here. A normal computed in
 /// `f64` from the same nodes is about 1e-15 off, eleven decades below.
