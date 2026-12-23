@@ -7,7 +7,7 @@
 #![allow(dead_code)] // each test binary that includes this module uses part of it
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use rumi_brep::query::closest_point;
 use rumi_core::tolerance::{COINCIDENT, IMPORT_BOOLEAN, IMPORT_COOKE};
@@ -656,7 +656,13 @@ pub fn read_dump(name: &str) -> SurfaceMesh {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/repro")
         .join(format!("{name}.txt"));
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    read_dump_at(&path)
+}
+
+/// The surface in the file at `path`, in [`read_dump`]'s format, which `rumi-mesh-score dump` writes.
+pub fn read_dump_at(path: &Path) -> SurfaceMesh {
+    let name = path.display();
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{name}: {e}"));
     let mut s = SurfaceMesh::default();
     for line in text.lines() {
         let w: Vec<&str> = line.split(' ').collect();

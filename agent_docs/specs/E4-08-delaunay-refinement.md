@@ -130,9 +130,10 @@ does).
    `steiner` (E4-07), so the frozen contract (E4-09: refinement splits no subsegment or subfacet) holds. After
    `max_rounds` rounds, or when no subsegment at the remaining faces can be split, faces still left are
    `NotDelaunayAfterSplits { faces, rounds }` ("N interior faces are not locally Delaunay after R subsegment-split
-   rounds"); with no round made, `refine`'s own `NotDelaunay { faces }` stands. Measured (CR [#3223]): nist ftc_08
-   ap242-e2, ftc_08 rc, stc_08 ap242-e3 and stc_10 ap242-e2 leave 1, 5, 14 and 14 faces and none after one round of 2, 6,
-   9 and 17 splits; `fixtures/repro/triplet-2816` leaves 4, then 1, then none after its second round. A flip never changes a patch's outline, plane or tag, except that two
+   rounds"); with no round made, `refine`'s own `NotDelaunay { faces }` stands. Measured (CR [#3419]): nist ftc_08
+   ap242-e2 leaves 11 faces, and none after one round of 11 splits; ftc_08 rc 8, then 2, then none (6 and 1 splits); stc_08
+   ap242-e3 14, 2, 1, 1, then none (13, 2, 1 and 1 splits); stc_10 ap242-e2 1, then none (1 split);
+   `fixtures/repro/triplet-2816` 4, then 1, then none (1 split each). A flip never changes a patch's outline, plane or tag, except that two
    single-triangle patches of one tag on a near-planar quad may swap their diagonal. The exceptions are 3-2 flips on an
    edge of degree 3 whose ring is two interior tets and one exterior tet, the two ring faces on the exterior tet being the
    two wall triangles of a quad (CR [#1943], CR [#1950]):
