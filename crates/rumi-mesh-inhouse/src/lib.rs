@@ -103,17 +103,25 @@ struct Cap {
 
 /// `run` with the thin-wall cap and, when that used it and failed, `run` once more without (spec E4-09, the user's "Yes, try
 /// without it", 2026-12-23): the cap never refuses a model that meshes without it. The second run's mesh or error is the
-/// result, and nothing in it says so.
+/// result, and nothing in it says so; when it is a mesh, a warning on stderr does, with the first run's error.
 fn or_without_cap<T>(run: impl Fn(&mut Cap) -> Result<T, Error>) -> Result<T, Error> {
     let mut cap = Cap {
         on: true,
         used: false,
     };
     match run(&mut cap) {
-        Err(_) if cap.used => run(&mut Cap {
-            on: false,
-            used: false,
-        }),
+        Err(first) if cap.used => {
+            let again = run(&mut Cap {
+                on: false,
+                used: false,
+            });
+            if again.is_ok() {
+                eprintln!(
+                    "warning: meshed without the thin-wall cap, under which it failed: {first}"
+                );
+            }
+            again
+        }
         result => result,
     }
 }
@@ -4564,6 +4572,24 @@ mod tests {
             let mesh = mesh_solids(&model, &spec).expect("meshes without the cap");
             assert_eq!(mesh, without.expect("the run without the cap meshes"));
         }
+    }
+
+    /// Given the sheet of the next test; when its surface is made in a process of its own; then its stderr has one warning that the
+    /// thin-wall cap was dropped, with the error under it.
+    /// oracle: property a mesh made without the cap says so on stderr, and the result does not (director, 2026-12-23)
+    #[test]
+    fn a_dropped_cap_is_a_warning_on_stderr() {
+        let test = "tests::a_sheet_over_the_point_budget_under_the_cap_is_surfaced_without_it";
+        let out = std::process::Command::new(std::env::current_exe().expect("this test"))
+            .args([test, "--exact", "--nocapture"])
+            .output()
+            .expect("runs");
+        assert!(out.status.success());
+        let err = String::from_utf8_lossy(&out.stderr);
+        let warnings: Vec<&str> = err.lines().filter(|l| l.starts_with("warning: ")).collect();
+        assert_eq!(warnings.len(), 1, "stderr was {err:?}");
+        assert!(warnings[0].contains("without the thin-wall cap"), "{err:?}");
+        assert!(warnings[0].contains("insertion budget"), "{err:?}");
     }
 
     /// Given a 1300 x 1300 x 1.01 mm sheet at 30 mm, whose cap asks for 3.03 mm triangles over all of it, more than a face's

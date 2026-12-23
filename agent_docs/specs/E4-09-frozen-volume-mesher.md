@@ -37,7 +37,8 @@
   director: stc_09 ap242-e3, one quad split, 75,418 to 75,516 tets, and ftc_08 ap242-e2, two quads, 1,007,682 to
   1,007,452 tets, both under-bar at the same min dihedral; no committed-tier model changes; Inputs);
   one size field per bonded group, the shared splits and the shared diagonals by CR [#3414] (the user's "Approve", 2026-12-23, relayed by the
-  director; Inputs, Outputs); the run without the cap when it fails by the same CR (the user's "Yes, try without it", 2026-12-23; Inputs)
+  director; Inputs, Outputs); the run without the cap when it fails by the same CR (the user's "Yes, try without it", 2026-12-23; Inputs); the limit on bonded faces of different
+  outlines, approved under the user's delegation of 2026-12-23 (Inputs)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
@@ -103,7 +104,9 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
   smallest chord among its edge's faces (the faces of the tags its boundary triangles carry, at the chord each was
   meshed at); `MID_NODE_SAG` (twice `MESH_CHORD`) is that bound at the default chord.
 - **One size field per bonded group.** Solids whose faces may bond, directly or through others, are one group. Where any of them has a
-  thin wall (E4-05), all of them are meshed under the feature points of all, so an edge two of them have is graded alike.
+  thin wall (E4-05), all of them are meshed under the feature points of all, so an edge two of them have is graded alike. Where two
+  bonded faces have different outlines, the overlay triangulates them again at `h`, without the field, so a thin wall bonded over part of
+  a face can keep triangles of about `h` there.
 - **Shared splits.** A boundary piece that E4-05 step 6 splits in one solid and not in another leaves a shared edge with different
   nodes. Where the overlay finds one, the splits on faces that may bond are given to every solid of the group: each splits its own copy
   of the piece, found by its ends within `COINCIDENT`, and the group is meshed again, at most `RESTORE_SPLIT_ROUNDS` times. With no new

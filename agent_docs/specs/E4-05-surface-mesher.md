@@ -13,7 +13,7 @@
 - Amended: B2 of [#3325] ([#3363]): the chord per face, `mesh_with_chords` (Inputs); the user's "Approve as written" for the spec text and "Approve all three" for departures 1 to 3, 2026-12-16, relayed by the director on #3363
 - Amended: CR [#3362]: step 6 (b)'s normal test leaves out the fan of a wide pole (a `Singular` trim whose limit normals spread past `angle`, such as a cone's apex); the user approves it on 2026-12-17 ("Approve"), relayed by the director
 - Amended: CR [#3375] (flat faces): the plane snap (Outputs, step 8), and step 6's bowed piece, sized or not, with the Termination sentence it corrects; the user approves it on 2026-12-19 ("Approve"), relayed by the director (ADR-0085)
-- Amended: CR [#3414]: the thin-wall cap (its own part after step 8), the graded pieces (step 2) and the too-big pass (step 5); the user approves it on 2026-12-23 ("Approve", and "Stop at 1/30" for `MESH_THIN_LEAST`), relayed by the director
+- Amended: CR [#3414]: the thin-wall cap (its own part after step 8), the graded pieces (step 2) and the too-big pass (step 5); the user approves it on 2026-12-23 ("Approve", and "Stop at 1/30" for `MESH_THIN_LEAST`), relayed by the director; four corrections of its wording to what the code does, approved under the user's delegation of 2026-12-23
 - Source: Chew, "Constrained Delaunay triangulations", Algorithmica 4 (1989); Ruppert, "A Delaunay refinement
   algorithm for quality 2-dimensional mesh generation", J. Algorithms 18 (1995); Shewchuk, "Delaunay refinement
   algorithms for triangular mesh generation", Comput. Geom. 22 (2002); the sag of a chord on a circle of radius R,
@@ -235,9 +235,9 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
    6e: spade ran out of vertices before the area held. The classification's `excluded_faces` is read from the final
    call. With `sizing: None` the call is the one above (zero additional vertices); nothing else changes.
    Under the thin-wall cap, each sized call is followed by a too-big pass: a kept triangle whose longest 3D side is over
-   `MESH_GRADE_TOO_BIG` times the field at its centroid takes its uv centroid, lifted as any vertex step 5 adds and counted in the
-   face's budget, until none does. A centroid inside the diametral sphere of a boundary piece that is still longer than the field (one at
-   its smallest piece) is left out, and any other goes in only strictly inside a kept triangle, so no face cuts a boundary piece alone.
+   `MESH_GRADE_TOO_BIG` times the field at its centroid, where the field there is under `h`, takes its uv centroid, lifted as any vertex step 5 adds and counted in the
+   face's budget, until none does. A centroid inside the diametral sphere of a boundary piece that is still longer than
+   `MESH_GRADE_TOO_BIG` times the field at its midpoint (one at its smallest piece) is left out, and any other goes in only strictly inside a kept triangle, so no face cuts a boundary piece alone.
    *Sized, the sequence:* step 5, then step 6, then step 5, and so on, until a step-5 call adds no vertex. The mesh
    that ends it is one step 6 last accepted and spade then left alone (#2373: without the repeat an area above 1 times
    the equilateral's breaks the chord on barrel). Every point added counts toward the budget, so a sequence that does
@@ -446,11 +446,11 @@ used are in no triangle; step 8 drops them, so the mesh has no isolated node.
 A tet on a surface triangle of inradius `r` across a wall of thickness `t` has a dihedral of at most `atan(t / r)`, so no interior
 rule lifts a wall meshed at many times its thickness. A sized surface is therefore meshed twice when it has a thin wall. The first
 mesh is the one above at `h`. From the centroid of each of its triangles a ray is cast along the inward normal; the nearest triangle
-it meets whose normal is within `MESH_THIN_OPPOSED` of anti-parallel gives the wall's thickness `t` there. The centroid is a feature
+it meets that shares no node with its own and whose normal is within `MESH_THIN_OPPOSED` of anti-parallel gives the wall's thickness `t` there. The centroid is a feature
 point of size `MESH_THIN_K · t` where that is under `h` (so `t` is under `h / MESH_THIN_K`) and not under `MESH_THIN_LEAST · h`; one
 is kept per cell of side `MESH_THIN_CELL · h`, the smallest. With no feature point the first mesh is the result. Otherwise the
 surface is meshed again under the field `h_s(x) = min(h, min_i(s_i + GRADE_SLOPE |x - p_i|))` (steps 2 and 5). The ray test is
-`f64` (Möller and Trumbore 1997): it chooses a size, never topology (ADR-0007). An error of the second pass says that it ran under
+`f64` (Möller and Trumbore 1997): it chooses a size, never topology (ADR-0007). A `Failed` error of the second pass says that it ran under
 the cap.
 
 ## Conventions touched
