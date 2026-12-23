@@ -27,6 +27,11 @@ IO and the mesh checkers are E4-02.
   tag or region name in both meshes is `Error::Failed { what: "merge" }` naming it; so is a mesh whose `regions` is not one per cell
   (the error names the mesh and both counts).
 
+- `merge::drop_regions(mesh, regions) -> Result<VolumeMesh, rumi_core::Error>`: `mesh` without the cells of `regions`, the boundary faces
+  only they bound and the nodes only they use (ids renumbered, `tet_mids` and `boundary_mids` with them). Each face a kept cell shared with a
+  dropped one is tagged `<kept region>:<dropped region>`, wound outward from the kept cell, with mid-edge nodes when the mesh has them. An
+  unknown region is `Error::Failed { what: "drop" }`; a mesh with hexes or wedges is `Error::NotImplemented`.
+
 - `read_msh(text) -> Result<VolumeMesh, Error>`: parses MSH 4.1 ASCII (`$MeshFormat`, `$Entities`, `$Nodes`,
   `$Elements`; other sections skipped). Coordinates are taken as mm. A surface that `$Entities` lists as
   bounding two volumes (a bonded interface) is interior: its triangles are not in `boundary`. Points and lines are skipped; types 2

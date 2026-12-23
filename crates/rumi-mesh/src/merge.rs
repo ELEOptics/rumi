@@ -1,6 +1,6 @@
-//! [`merge`]: two meshes as one.
+//! [`merge`]: two meshes as one; [`drop_regions`]: a mesh without some regions.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::VolumeMesh;
 
@@ -108,6 +108,169 @@ pub fn merge(a: &VolumeMesh, b: &VolumeMesh) -> Result<VolumeMesh, rumi_core::Er
     })
 }
 
+/// The local corners of the face opposite each corner of a positively oriented tet (VTK_TETRA), counter-clockwise
+/// seen from outside (the same table `interface.rs` uses).
+const OUTWARD: [[usize; 3]; 4] = [[1, 2, 3], [2, 0, 3], [0, 1, 3], [0, 2, 1]];
+
+/// The index in `tet_mids` (edges 0-1, 1-2, 2-0, 0-3, 1-3, 2-3) of the edge between local corners `a` and `b`.
+fn edge_slot(a: usize, b: usize) -> usize {
+    match (a.min(b), a.max(b)) {
+        (0, 1) => 0,
+        (1, 2) => 1,
+        (0, 2) => 2,
+        (0, 3) => 3,
+        (1, 3) => 4,
+        _ => 5,
+    }
+}
+
+fn sorted3(mut t: [usize; 3]) -> [usize; 3] {
+    t.sort_unstable();
+    t
+}
+
+/// `mesh` without the cells of `regions`, the boundary faces only they bound and the nodes only they use (the
+/// rest renumbered, `tet_mids` and `boundary_mids` with them). Each face a kept cell shared with a dropped one
+/// is tagged `<kept region>:<dropped region>`, wound outward from the kept cell, with its mid-edge nodes when
+/// the mesh has them. A region the mesh does not have, or a mesh whose `regions` is not one per cell, is
+/// `Error::Failed { what: "drop" }`; a mesh with hexes or wedges is `Error::NotImplemented`.
+pub fn drop_regions(mesh: &VolumeMesh, regions: &[&str]) -> Result<VolumeMesh, rumi_core::Error> {
+    if !mesh.hexes.is_empty() || !mesh.wedges.is_empty() {
+        return Err(rumi_core::Error::NotImplemented {
+            what: "drop_regions on a mesh with hexes or wedges",
+        });
+    }
+    let failed = |detail: String| rumi_core::Error::Failed {
+        what: "drop",
+        detail,
+    };
+    if mesh.regions.len() != mesh.tets.len() {
+        return Err(failed(format!(
+            "{} regions for {} cells; regions must be one per cell",
+            mesh.regions.len(),
+            mesh.tets.len()
+        )));
+    }
+    let have: BTreeSet<&str> = mesh.regions.iter().map(String::as_str).collect();
+    if let Some(r) = regions.iter().find(|r| !have.contains(**r)) {
+        return Err(failed(format!("no region {r}")));
+    }
+    let dropped = |c: usize| regions.contains(&mesh.regions[c].as_str());
+    let with_mids = mesh.tet_mids.len() == mesh.tets.len();
+
+    // Each face's owning cells, by its sorted corners.
+    let mut owners: HashMap<[usize; 3], Vec<(usize, usize)>> = HashMap::new();
+    for (c, t) in mesh.tets.iter().enumerate() {
+        for (k, f) in OUTWARD.iter().enumerate() {
+            owners
+                .entry(sorted3(f.map(|i| t[i])))
+                .or_default()
+                .push((c, k));
+        }
+    }
+
+    // The faces kept (old tags) and the exposed ones (new tags), as (corners, mids).
+    type Face = ([usize; 3], Option<[usize; 3]>);
+    let mut kept_tags: BTreeMap<String, Vec<Face>> = BTreeMap::new();
+    for (tag, tris) in &mesh.boundary {
+        let mids = mesh
+            .boundary_mids
+            .get(tag)
+            .filter(|m| m.len() == tris.len());
+        for (i, tri) in tris.iter().enumerate() {
+            let o = owners.get(&sorted3(*tri)).map_or(&[][..], Vec::as_slice);
+            let any_kept = o.iter().any(|(c, _)| !dropped(*c));
+            let any_dropped = o.iter().any(|(c, _)| dropped(*c));
+            if o.is_empty() || (any_kept && !any_dropped) {
+                kept_tags
+                    .entry(tag.clone())
+                    .or_default()
+                    .push((*tri, mids.map(|m| m[i])));
+            }
+        }
+    }
+    for o in owners.values() {
+        let kept: Vec<_> = o.iter().filter(|(c, _)| !dropped(*c)).collect();
+        let gone: Vec<_> = o.iter().filter(|(c, _)| dropped(*c)).collect();
+        if let (Some(&&(kc, k)), Some(&&(dc, _))) = (kept.first(), gone.first()) {
+            let local = OUTWARD[k];
+            let t = &mesh.tets[kc];
+            let tri = local.map(|i| t[i]);
+            let mids = with_mids.then(|| {
+                let m = &mesh.tet_mids[kc];
+                [
+                    m[edge_slot(local[0], local[1])],
+                    m[edge_slot(local[1], local[2])],
+                    m[edge_slot(local[2], local[0])],
+                ]
+            });
+            let tag = format!("{}:{}", mesh.regions[kc], mesh.regions[dc]);
+            kept_tags.entry(tag).or_default().push((tri, mids));
+        }
+    }
+
+    // Surviving nodes: those of kept cells and their mid-edge nodes, then the quads' (only kept if all do).
+    let mut used = BTreeSet::new();
+    let mut cells = Vec::new();
+    let mut regions_out = Vec::new();
+    let mut mids_out = Vec::new();
+    for (c, t) in mesh.tets.iter().enumerate() {
+        if dropped(c) {
+            continue;
+        }
+        used.extend(t);
+        if with_mids {
+            used.extend(&mesh.tet_mids[c]);
+            mids_out.push(mesh.tet_mids[c]);
+        }
+        cells.push(*t);
+        regions_out.push(mesh.regions[c].clone());
+    }
+    let quads_kept: BTreeMap<&String, Vec<[usize; 4]>> = mesh
+        .boundary_quads
+        .iter()
+        .map(|(t, q)| {
+            let v: Vec<[usize; 4]> = q
+                .iter()
+                .copied()
+                .filter(|q| q.iter().all(|n| used.contains(n)))
+                .collect();
+            (t, v)
+        })
+        .filter(|(_, v)| !v.is_empty())
+        .collect();
+    let new_id: BTreeMap<usize, usize> = used.iter().enumerate().map(|(i, n)| (*n, i)).collect();
+    let re = |n: &usize| new_id[n];
+
+    let mut boundary = BTreeMap::new();
+    let mut boundary_mids = BTreeMap::new();
+    for (tag, faces) in kept_tags {
+        let tris: Vec<[usize; 3]> = faces.iter().map(|(t, _)| t.map(|n| re(&n))).collect();
+        if with_mids && faces.iter().all(|(_, m)| m.is_some()) {
+            let m: Vec<[usize; 3]> = faces
+                .iter()
+                .map(|(_, m)| m.unwrap().map(|n| re(&n)))
+                .collect();
+            boundary_mids.insert(tag.clone(), m);
+        }
+        boundary.insert(tag, tris);
+    }
+    Ok(VolumeMesh {
+        nodes: used.iter().map(|n| mesh.nodes[*n]).collect(),
+        tets: cells.iter().map(|t| t.map(|n| re(&n))).collect(),
+        hexes: Vec::new(),
+        wedges: Vec::new(),
+        regions: regions_out,
+        boundary,
+        boundary_quads: quads_kept
+            .into_iter()
+            .map(|(t, v)| (t.clone(), v.iter().map(|q| q.map(|n| re(&n))).collect()))
+            .collect(),
+        tet_mids: mids_out.iter().map(|m| m.map(|n| re(&n))).collect(),
+        boundary_mids,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -195,6 +358,111 @@ mod tests {
         let e = merge(&one_tet(0., "a", "ta"), &b).unwrap_err().to_string();
         assert!(
             e.contains("mesh b") && e.contains("2 regions") && e.contains("1 cell"),
+            "{e}"
+        );
+    }
+
+    /// Two Tet10 tets bonded on the triangle (0, 1, 2) (area 1/2), `a` above it and `b` below, with real
+    /// mid-edge nodes and one outer face tagged on each.
+    fn bonded_pair() -> VolumeMesh {
+        let mut nodes = vec![
+            p(0., 0., 0.),
+            p(1., 0., 0.),
+            p(0., 1., 0.),
+            p(0., 0., 1.),
+            p(0., 0., -1.),
+        ];
+        let mid = |nodes: &[Point3], i: usize, j: usize| {
+            p(
+                (nodes[i].x.value() + nodes[j].x.value()) / 2.,
+                (nodes[i].y.value() + nodes[j].y.value()) / 2.,
+                (nodes[i].z.value() + nodes[j].z.value()) / 2.,
+            )
+        };
+        // 5, 6, 7: shared edges 0-1, 1-2, 2-0; 8, 9, 10: a's 0-3, 1-3, 2-3; 11, 12, 13: b's 0-4, 2-4, 1-4.
+        for (i, j) in [
+            (0, 1),
+            (1, 2),
+            (2, 0),
+            (0, 3),
+            (1, 3),
+            (2, 3),
+            (0, 4),
+            (2, 4),
+            (1, 4),
+        ] {
+            let m = mid(&nodes, i, j);
+            nodes.push(m);
+        }
+        VolumeMesh {
+            nodes,
+            tets: vec![[0, 1, 2, 3], [0, 2, 1, 4]],
+            regions: vec!["a".into(), "b".into()],
+            boundary: BTreeMap::from([
+                ("outer_a".to_string(), vec![[0, 1, 3]]),
+                ("outer_b".to_string(), vec![[1, 0, 4]]),
+            ]),
+            tet_mids: vec![[5, 6, 7, 8, 9, 10], [7, 6, 5, 11, 12, 13]],
+            boundary_mids: BTreeMap::from([
+                ("outer_a".to_string(), vec![[5, 9, 8]]),
+                ("outer_b".to_string(), vec![[5, 11, 13]]),
+            ]),
+            ..VolumeMesh::default()
+        }
+    }
+
+    #[test]
+    fn dropping_a_region_tags_the_exposed_interface() {
+        // oracle: closed form (the contact triangle (0,0,0), (1,0,0), (0,1,0) has area 1/2; its normal out of
+        // the kept tet `a`, which lies above it, is -z)
+        let m = drop_regions(&bonded_pair(), &["b"]).unwrap();
+        assert_eq!(m.regions, ["a"]);
+        assert_eq!(m.tets.len(), 1);
+        assert_eq!(m.tet_mids.len(), 1);
+        assert!(!m.boundary.contains_key("outer_b"));
+        assert_eq!(m.boundary["outer_a"].len(), 1);
+        let face = &m.boundary["a:b"];
+        assert_eq!(face.len(), 1);
+        let [p0, p1, p2] = face[0].map(|n| m.nodes[n]);
+        let u = [
+            p1.x.value() - p0.x.value(),
+            p1.y.value() - p0.y.value(),
+            p1.z.value() - p0.z.value(),
+        ];
+        let v = [
+            p2.x.value() - p0.x.value(),
+            p2.y.value() - p0.y.value(),
+            p2.z.value() - p0.z.value(),
+        ];
+        let n = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        assert_eq!(n, [0., 0., -1.], "twice the signed area, outward is -z");
+        // mid-edge nodes lie on the face's edges
+        let mids = &m.boundary_mids["a:b"][0];
+        for (k, mid) in mids.iter().enumerate() {
+            let (c, d) = (m.nodes[face[0][k]], m.nodes[face[0][(k + 1) % 3]]);
+            let q = m.nodes[*mid];
+            assert_eq!(q.x.value(), (c.x.value() + d.x.value()) / 2.);
+            assert_eq!(q.y.value(), (c.y.value() + d.y.value()) / 2.);
+        }
+        // no orphan node, every index in range, the kept tet still positive
+        let mut used: BTreeSet<usize> = m.tets[0].iter().chain(&m.tet_mids[0]).copied().collect();
+        assert_eq!(used.len(), m.nodes.len());
+        used.extend(m.boundary.values().flatten().flatten());
+        used.extend(m.boundary_mids.values().flatten().flatten());
+        assert_eq!(used.len(), m.nodes.len());
+        let q = m.tets[0].map(|i| m.nodes[i]);
+        assert_eq!(
+            rumi_predicates::orient3d(q[0], q[1], q[2], q[3]),
+            rumi_predicates::Orientation::Positive
+        );
+        // an unknown region
+        let e = drop_regions(&bonded_pair(), &["nope"]).unwrap_err();
+        assert!(
+            matches!(&e, rumi_core::Error::Failed { what: "drop", .. }),
             "{e}"
         );
     }
