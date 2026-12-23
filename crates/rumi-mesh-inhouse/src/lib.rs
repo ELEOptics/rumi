@@ -126,6 +126,15 @@ fn or_without_cap<T>(
     }
 }
 
+/// Whether two surfaces are the same to every later stage: equal, and their nodes bit for bit (`==` takes -0.0 for 0.0).
+fn same_surface(a: &SurfaceMesh, b: &SurfaceMesh) -> bool {
+    a == b
+        && a.nodes
+            .iter()
+            .map(node_bits)
+            .eq(b.nodes.iter().map(node_bits))
+}
+
 /// Says on stderr that a mesh was made without the thin-wall cap, under which it failed with `error`.
 fn warn_dropped(error: &str) {
     // Not `eprintln!`, which panics when stderr is closed: the mesh is made.
@@ -161,7 +170,7 @@ fn surface_in_run(
     }
     cap.used = true;
     let (capped, _) = rumi_mesh_surf::mesh_shared(brep, id, &params, faces, &walls)?;
-    cap.used = capped != surface;
+    cap.used = !same_surface(&capped, &surface);
     Ok(capped)
 }
 
@@ -1789,7 +1798,7 @@ fn overlaid_surfaces(
                 let (brep, faces) = (solids[k].0, &faces_at[k]);
                 let made =
                     rumi_mesh_surf::mesh_shared(brep, first_solid(brep)?, &params, faces, all)?;
-                changed |= made.0 != surfaces[k] || made.1 != reports[k];
+                changed |= !same_surface(&made.0, &surfaces[k]) || made.1 != reports[k];
                 (surfaces[k], reports[k]) = made;
             }
         }
@@ -4800,6 +4809,21 @@ mod tests {
         }
         .build(BrepChecks)
         .expect("the tube builds")
+    }
+
+    /// Given two surfaces equal by `==` whose nodes differ in the sign of a zero; then they are not the same surface.
+    /// oracle: property `rumi-mesh-tet` orders nodes by `total_cmp`, where -0.0 is before 0.0, so the two can mesh differently
+    #[test]
+    fn surfaces_that_differ_in_the_sign_of_a_zero_are_not_the_same() {
+        let first = SurfaceMesh {
+            nodes: vec![pt(0.0, 1.0, 2.0)],
+            ..Default::default()
+        };
+        let mut other = first.clone();
+        assert!(same_surface(&first, &other));
+        other.nodes[0] = pt(-0.0, 1.0, 2.0);
+        assert_eq!(first, other);
+        assert!(!same_surface(&first, &other));
     }
 
     /// The runs [`or_without_cap`] makes of the surfaces of `solids` when every run fails after them.
