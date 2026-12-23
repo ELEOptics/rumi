@@ -501,9 +501,10 @@ pub const MESH_THIN_REACH: Ratio = Ratio::new(1.0);
 pub const MESH_THIN_OPPOSED: AngTol = AngTol(std::f64::consts::PI / 6.0);
 
 /// The cell, as a ratio of the mesh size h, in which the thin-wall cap keeps one feature point, the one of least size
-/// (spec E4-05, the thin-wall cap). 0.25 (ratio): a field of one point per surface triangle costs a distance per point
-/// at every query; a quarter of h is under the size any point of the field asks for at h, so a kept point stands for
-/// its cell's within the slope's growth over a quarter of h.
+/// (spec E4-05, the thin-wall cap). 0.25 (ratio): it thins the points where the first mesh is much finer than h (a
+/// curved wall, a refined rim), and hardly at all on a flat wall, whose centroids are farther apart than a cell. A kept
+/// point stands for its cell's others within the slope's growth over the cell's diagonal, 0.35 x 0.25 x 3^0.5 = 0.15 h.
+/// As the prototype was measured with; no other value was measured.
 pub const MESH_THIN_CELL: Ratio = Ratio::new(0.25);
 
 /// The too-big test of the graded surface (spec E4-05, the thin-wall cap): a triangle whose longest side is over this

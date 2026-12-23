@@ -1,6 +1,7 @@
 //! Edge sampling, once per B-rep edge (spec E4-05, algorithm step 2), and the node ids of the samples.
 
 use crate::Params;
+use crate::size_field::SizeField;
 use rumi_brep::query::{edge_tangent, surface_periods, wrap_period};
 use rumi_brep::{Brep, EdgeId, FaceId, VertexId};
 use rumi_core::Error;
@@ -81,44 +82,6 @@ pub struct EdgeCache<'a> {
     /// The surface size field of the thin-wall cap (spec E4-05, row graded-surface), when the surface is meshed under
     /// one: step 2 halves each piece over the field at its midpoint, and step 5's too-big pass reads it.
     pub(crate) field: Option<SizeField>,
-}
-
-/// The surface size field of the thin-wall cap (spec E4-05): h_s(x) = min(h, min_i(s_i + slope |x - p_i|)) over the
-/// feature points p_i of sizes s_i.
-#[derive(Debug)]
-pub(crate) struct SizeField {
-    pts: Vec<[f64; 3]>,
-    s: Vec<f64>,
-    h: f64,
-    slope: f64,
-}
-
-impl SizeField {
-    /// The field of feature points `pts` of sizes `s`, capped at `h`, growing at `slope`.
-    pub(crate) fn new(pts: Vec<[f64; 3]>, s: Vec<f64>, h: f64, slope: f64) -> Self {
-        SizeField { pts, s, h, slope }
-    }
-
-    /// The mesh size, where the field does not ask for less.
-    pub(crate) fn h(&self) -> f64 {
-        self.h
-    }
-
-    /// The field at `x`.
-    pub(crate) fn at(&self, x: [f64; 3]) -> f64 {
-        let mut m = self.h;
-        for (p, s) in self.pts.iter().zip(&self.s) {
-            if *s >= m {
-                continue;
-            }
-            let d = ((p[0] - x[0]).powi(2) + (p[1] - x[1]).powi(2) + (p[2] - x[2]).powi(2)).sqrt();
-            let v = s + self.slope * d;
-            if v < m {
-                m = v;
-            }
-        }
-        m
-    }
 }
 
 /// The chords of the polyline a piece's arc-length midpoint is read off (spec E4-05, step 6, "Boundary-piece split").
@@ -772,17 +735,6 @@ fn insert_sample(s: &mut EdgeSamples, i: usize, t: f64, p: Point3, node: usize) 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Given one feature point of size 1 mm at the origin, h = 10 mm and slope 0.35; when the field is read; then it is
-    /// 1 at the point, 1 + 0.35 x 2 = 1.7 at 2 mm, and h far off.
-    /// oracle: closed-form h_s(x) = min(h, s + slope |x - p|)
-    #[test]
-    fn a_size_field_grows_from_its_point_at_its_slope_up_to_h() {
-        let f = SizeField::new(vec![[0.0; 3]], vec![1.0], 10.0, 0.35);
-        assert_eq!(f.at([0.0; 3]), 1.0);
-        assert_eq!(f.at([2.0, 0.0, 0.0]), 1.0 + 0.35 * 2.0);
-        assert_eq!(f.at([100.0, 0.0, 0.0]), 10.0);
-    }
     use rumi_brep::{BrepBuilder, LoopKind, NoChecker, TrimInput};
     use rumi_core::tolerance::MESH_CHORD;
     use rumi_core::units::{Length, Ratio};

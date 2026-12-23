@@ -12,8 +12,9 @@ use rumi_core::units::{Angle, Length};
 use rumi_mesh::SurfaceMesh;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::edges::SizeField;
+use crate::size_field::SizeField;
 
+mod size_field;
 mod thin;
 
 /// The insertion budget of one face, in points (a count, not a tolerance). 100 000. At the default chord of

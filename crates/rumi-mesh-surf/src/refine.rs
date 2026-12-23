@@ -427,14 +427,28 @@ pub(crate) fn run<P: Plane + ?Sized>(
     params: &Params,
 ) -> Result<(), Error> {
     if params.sizing.is_some() {
+        let mut graded = Graded::default();
+        let mut grade = |cdt: &mut Cdt, plane: &mut P, node_of: &mut Vec<usize>, cache: &mut _| {
+            grade(
+                brep,
+                face,
+                cdt,
+                plane,
+                node_of,
+                boundary,
+                cache,
+                params,
+                &mut graded,
+            )
+        };
         size(brep, face, cdt, plane, node_of, boundary, cache, params)?;
-        grade(brep, face, cdt, plane, node_of, boundary, cache, params)?;
+        grade(cdt, plane, node_of, cache)?;
         loop {
             refine(brep, face, cdt, plane, node_of, boundary, cache, params)?;
             // A face that asked for a boundary piece to be split runs steps 5 and 6 on, collecting its asks, and is
             // abandoned for the round when they add nothing (spec E4-05, step 6; CR #3150).
             let added = size(brep, face, cdt, plane, node_of, boundary, cache, params)?
-                + grade(brep, face, cdt, plane, node_of, boundary, cache, params)?;
+                + grade(cdt, plane, node_of, cache)?;
             if added == 0 {
                 return Ok(());
             }
@@ -976,9 +990,16 @@ pub(crate) fn size<P: Plane + ?Sized>(
     Ok(node_of.len() - first)
 }
 
+/// Each triangle's too-big verdict ([`grade`]), by its corners as [`kept`] gives them. No entry is iterated over.
+type Graded = HashMap<[usize; 3], bool, Fast>;
+
 /// The thin-wall cap's too-big pass after step 5 (spec E4-05, row graded-surface): under a surface field, a kept
 /// triangle whose longest 3D side is over `MESH_GRADE_TOO_BIG` times the field at its centroid, where the field is
 /// under h, takes its uv centroid, until none does. Returns the vertices added; with no field, none.
+///
+/// The verdict is a function of the corners, which no insertion moves (a node and a CDT vertex's node are only ever
+/// added), so it is read once and kept in `graded` while the face is refined, over this pass's rounds and over the
+/// passes [`run`] makes. The corners' order is part of the key: the centroid's rounding depends on it.
 #[allow(clippy::too_many_arguments)]
 fn grade<P: Plane + ?Sized>(
     brep: &Brep,
@@ -989,6 +1010,7 @@ fn grade<P: Plane + ?Sized>(
     boundary: usize,
     cache: &mut EdgeCache<'_>,
     params: &Params,
+    graded: &mut Graded,
 ) -> Result<usize, Error> {
     if cache.field.is_none() {
         return Ok(0);
@@ -1002,14 +1024,18 @@ fn grade<P: Plane + ?Sized>(
             let field = cache.field.as_ref().expect("a field");
             let pos = cache.positions();
             for t in &tris {
-                let c = t.map(|i| xyz(pos[node_of[i]]));
-                let d = |a: [f64; 3], b: [f64; 3]| {
-                    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
-                };
-                let longest = d(c[0], c[1]).max(d(c[1], c[2])).max(d(c[2], c[0]));
-                let g = [0, 1, 2].map(|k| (c[0][k] + c[1][k] + c[2][k]) / 3.0);
-                let hs = field.at(g);
-                if hs < field.h() && longest > k * hs {
+                let too_big = *graded.entry(*t).or_insert_with(|| {
+                    let c = t.map(|i| xyz(pos[node_of[i]]));
+                    let d = |a: [f64; 3], b: [f64; 3]| {
+                        ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2))
+                            .sqrt()
+                    };
+                    let longest = d(c[0], c[1]).max(d(c[1], c[2])).max(d(c[2], c[0]));
+                    let g = [0, 1, 2].map(|k| (c[0][k] + c[1][k] + c[2][k]) / 3.0);
+                    let hs = field.at(g);
+                    hs < field.h() && longest > k * hs
+                });
+                if too_big {
                     let uv = t.map(|i| plane.corner_uv(cdt, i));
                     pts.push(plane.centroid(cdt, *t, &uv));
                 }
@@ -1672,6 +1698,7 @@ fn triangle_angle_and_circumcentre(p: [[f64; 3]; 3]) -> Option<(f64, [f64; 3])> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::size_field::SizeField;
     use rumi_brep::{BrepBuilder, LoopKind, NoChecker, TrimInput, VertexId};
     use rumi_core::tolerance::{DistTol, MESH_ANGLE};
     use rumi_core::units::{Length, Param, Point2 as P2, Point3, Vector3};
@@ -2510,6 +2537,132 @@ mod tests {
             cdt.num_vertices()
         );
         let reads = plane.0.into_inner();
+        let twice = reads.values().filter(|&&n| n > 1).count();
+        assert_eq!(
+            twice,
+            0,
+            "{twice} of {} triangles read more than once",
+            reads.len()
+        );
+    }
+
+    /// Given a flat 60 x 20 mm face (the mm plane z = 0) in 1 mm pieces, no longer than the field anywhere (as step 2
+    /// leaves them), h = 10 mm, and a feature point of size 1 mm in it; when steps 5 and 6 run on it; then `grade`
+    /// refines it round the point over several passes, and the field is read once at each triangle's centroid, however
+    /// many passes the triangle stays for.
+    /// oracle: property a triangle's too-big verdict is a function of its three corners, which no insertion moves, so
+    /// reading it again cannot change it
+    #[test]
+    fn each_triangle_is_read_against_the_size_field_once() {
+        struct Flat;
+        impl Plane for Flat {
+            fn corner_uv(&self, cdt: &Cdt, i: usize) -> [f64; 2] {
+                let p = cdt.vertex(FixedVertexHandle::from_index(i)).position();
+                [p.x, p.y]
+            }
+            fn centroid(&self, _: &Cdt, _: [usize; 3], uv: &[[f64; 2]; 3]) -> [f64; 2] {
+                [0, 1].map(|k| (uv[0][k] + uv[1][k] + uv[2][k]) / 3.0)
+            }
+            fn miss(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                _: &[[f64; 2]; 3],
+                _: [f64; 3],
+            ) -> Result<f64, Error> {
+                Ok(0.0)
+            }
+            fn place(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                _: &[[f64; 2]; 3],
+                c: [f64; 3],
+            ) -> Option<[f64; 2]> {
+                Some([c[0], c[1]])
+            }
+            fn tiny(&self, _: &Cdt, _: [usize; 3], _: f64) -> bool {
+                false
+            }
+            fn lift_new(
+                &mut self,
+                _: &Brep,
+                _: FaceId,
+                cdt: &Cdt,
+                node_of: &mut Vec<usize>,
+                cache: &mut EdgeCache<'_>,
+            ) -> Result<(), Error> {
+                for i in node_of.len()..cdt.num_vertices() {
+                    let [x, y] = self.corner_uv(cdt, i);
+                    node_of.push(cache.add_node(pt(x, y, 0.0)));
+                }
+                Ok(())
+            }
+        }
+        let h = 10.0;
+        let (brep, f) = cylinder_face();
+        let p = Params {
+            chord: DistTol::new(Length::new(h)),
+            angle: rumi_core::tolerance::AngTol::new(1.0).unwrap(),
+            max_points_per_face: 100_000,
+            sizing: Some(crate::Sizing {
+                max_edge: Length::new(h),
+                min_angle: rumi_core::units::Angle::new(20f64.to_radians()),
+            }),
+        };
+        let ring: Vec<[f64; 2]> = (0..60)
+            .map(|k| [k as f64, 0.])
+            .chain((0..20).map(|k| [60., k as f64]))
+            .chain((0..60).map(|k| [60. - k as f64, 20.]))
+            .chain((0..20).map(|k| [0., 20. - k as f64]))
+            .collect();
+        let mut cache = EdgeCache::new(&brep, Vec::<VertexId>::new(), &p);
+        cache.field = Some(SizeField::new(
+            vec![[23.0, 11.0, 0.0]],
+            vec![1.0],
+            h,
+            rumi_core::tolerance::GRADE_SLOPE.value(),
+        ));
+        let mut cdt = Cdt::new();
+        let mut node_of = Vec::new();
+        let hs: Vec<_> = ring
+            .iter()
+            .map(|c| {
+                node_of.push(cache.add_node(pt(c[0], c[1], 0.0)));
+                insert_uv(&mut cdt, c[0], c[1]).unwrap()
+            })
+            .collect();
+        for k in 0..ring.len() {
+            cdt.add_constraint(hs[k], hs[(k + 1) % ring.len()]);
+        }
+        run(
+            &brep,
+            f,
+            &mut cdt,
+            &mut Flat,
+            &mut node_of,
+            ring.len(),
+            &mut cache,
+            &p,
+        )
+        .unwrap();
+        let mut reads: HashMap<[u64; 3], usize> = HashMap::new();
+        for at in cache.field.as_ref().unwrap().reads.at.borrow().iter() {
+            *reads.entry(*at).or_default() += 1;
+        }
+        // Every triangle left was read, and so were ones refined away since: `grade` went over the face more than once.
+        let left = kept(&mut cdt);
+        assert!(
+            reads.len() > left.len(),
+            "{} triangles read, {} left",
+            reads.len(),
+            left.len()
+        );
+        for t in left {
+            let c = t.map(|i| xyz(cache.positions()[node_of[i]]));
+            let g = [0, 1, 2].map(|k| ((c[0][k] + c[1][k] + c[2][k]) / 3.0).to_bits());
+            assert!(reads.contains_key(&g), "triangle {t:?} was never read");
+        }
         let twice = reads.values().filter(|&&n| n > 1).count();
         assert_eq!(
             twice,
