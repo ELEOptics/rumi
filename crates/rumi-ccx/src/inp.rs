@@ -50,7 +50,7 @@ pub struct Model {
     pub specific_heat: BTreeMap<String, SpecificHeat>,
     /// Constraint rows written as `*EQUATION` after everything else (plan #3227, ADR-0079): structural dofs
     /// 1-3, or temperature dof 11 when the model has no elastic material. A row with `b` != 0, or a gap that
-    /// [`Model::gaps`] does not declare, is `Error::Model` (not implemented until row AV).
+    /// [`Model::gaps`] does not declare, is `Error::Model` (not implemented).
     pub equations: Vec<rumi_fem::Constraint>,
     /// Ties written as two element-face `*SURFACE`s and `*TIE, ADJUST=NO` after the equations (plan #3227):
     /// the slave surface first, so CalculiX keeps the slave nodes where rumi has them (#3056). A tag that
@@ -330,7 +330,7 @@ fn dof(axis: Axis) -> u8 {
 /// or tensor that fails its `check`, one the deck cannot hold (an expansion table, an expansion or a
 /// conductivity with off-diagonal terms in its frame), and a region whose general material and
 /// conductivity tensor are in different frames. Also `Error::Model`: an equation row with `b` != 0 or a
-/// gap `model.gaps` does not declare (not implemented until row AV), a tie tag with quad faces (refused until row AX), a tie tag that is
+/// gap `model.gaps` does not declare (not implemented), a tie tag with quad faces (refused until row AX), a tie tag that is
 /// not a boundary tag, and a tie face that belongs to no tet. And a pretension section with no face, a face
 /// that is not a hex's (a tet's or a wedge's, ADR-0079) or is listed twice, a normal that does not point out
 /// of the faces' cells, or an outline that stops inside the mesh, so a face of the cut is missing (CalculiX would take
@@ -548,7 +548,7 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
         for (r, row) in model.equations.iter().enumerate() {
             if row.b != 0.0 {
                 return Err(bad(format!(
-                    "equation row {r} has a constant: not implemented until row AV"
+                    "equation row {r} has a constant: not implemented"
                 )));
             }
             let gap = match row.gap {
@@ -1255,7 +1255,7 @@ mod tests {
             inp.ends_with("*EQUATION\n2\n4, 11, 1e0, 1, 11, -1e0\n"),
             "{inp}"
         );
-        // A constant or a gap is row AV's.
+        // A constant, and a gap the model does not declare, are not implemented.
         for bad_row in [
             rumi_fem::Constraint {
                 b: 1.0,
@@ -1271,6 +1271,25 @@ mod tests {
                 matches!(write_model(&mesh, &m), Err(Error::Model { detail }) if detail.contains("not implemented"))
             );
         }
+    }
+
+    /// Given a row with a constant; when the deck is written; then the refusal names the row and promises no roadmap row: AV
+    /// is done and did not bring it (#3388).
+    /// oracle: spec #3388, "say 'not implemented'"
+    #[test]
+    fn a_constant_is_refused_with_no_row_promised() {
+        let mut mesh = one_tet10();
+        mesh.tet_mids.clear();
+        let mut m = model();
+        m.equations = vec![rumi_fem::Constraint {
+            slave: (3, 2),
+            terms: Vec::new(),
+            gap: None,
+            b: 1.0,
+        }];
+        let e = write_model(&mesh, &m).unwrap_err().to_string();
+        assert!(e.contains("row 0") && e.contains("not implemented"), "{e}");
+        assert!(!e.contains("until"), "{e}");
     }
 
     /// oracle: spec CalculiX 2.23 manual, `*EQUATION` (7.56), `*CLOAD` and `*NODE PRINT`. A declared gap is a
