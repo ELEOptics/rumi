@@ -2546,6 +2546,41 @@ mod tests {
         );
     }
 
+    /// A flat face in its own plane, z = 0, in mm.
+    struct Flat;
+    impl Plane for Flat {
+        fn corner_uv(&self, cdt: &Cdt, i: usize) -> [f64; 2] {
+            let p = cdt.vertex(FixedVertexHandle::from_index(i)).position();
+            [p.x, p.y]
+        }
+        fn centroid(&self, _: &Cdt, _: [usize; 3], uv: &[[f64; 2]; 3]) -> [f64; 2] {
+            [0, 1].map(|k| (uv[0][k] + uv[1][k] + uv[2][k]) / 3.0)
+        }
+        fn miss(&self, _: &Brep, _: FaceId, _: &[[f64; 2]; 3], _: [f64; 3]) -> Result<f64, Error> {
+            Ok(0.0)
+        }
+        fn place(&self, _: &Brep, _: FaceId, _: &[[f64; 2]; 3], c: [f64; 3]) -> Option<[f64; 2]> {
+            Some([c[0], c[1]])
+        }
+        fn tiny(&self, _: &Cdt, _: [usize; 3], _: f64) -> bool {
+            false
+        }
+        fn lift_new(
+            &mut self,
+            _: &Brep,
+            _: FaceId,
+            cdt: &Cdt,
+            node_of: &mut Vec<usize>,
+            cache: &mut EdgeCache<'_>,
+        ) -> Result<(), Error> {
+            for i in node_of.len()..cdt.num_vertices() {
+                let [x, y] = self.corner_uv(cdt, i);
+                node_of.push(cache.add_node(pt(x, y, 0.0)));
+            }
+            Ok(())
+        }
+    }
+
     /// Given a flat 60 x 20 mm face (the mm plane z = 0) in 1 mm pieces, no longer than the field anywhere (as step 2
     /// leaves them), h = 10 mm, and a feature point of size 1 mm in it; when steps 5 and 6 run on it; then `grade`
     /// refines it round the point over several passes, and the field is read once at each triangle's centroid, however
@@ -2554,51 +2589,6 @@ mod tests {
     /// reading it again cannot change it
     #[test]
     fn each_triangle_is_read_against_the_size_field_once() {
-        struct Flat;
-        impl Plane for Flat {
-            fn corner_uv(&self, cdt: &Cdt, i: usize) -> [f64; 2] {
-                let p = cdt.vertex(FixedVertexHandle::from_index(i)).position();
-                [p.x, p.y]
-            }
-            fn centroid(&self, _: &Cdt, _: [usize; 3], uv: &[[f64; 2]; 3]) -> [f64; 2] {
-                [0, 1].map(|k| (uv[0][k] + uv[1][k] + uv[2][k]) / 3.0)
-            }
-            fn miss(
-                &self,
-                _: &Brep,
-                _: FaceId,
-                _: &[[f64; 2]; 3],
-                _: [f64; 3],
-            ) -> Result<f64, Error> {
-                Ok(0.0)
-            }
-            fn place(
-                &self,
-                _: &Brep,
-                _: FaceId,
-                _: &[[f64; 2]; 3],
-                c: [f64; 3],
-            ) -> Option<[f64; 2]> {
-                Some([c[0], c[1]])
-            }
-            fn tiny(&self, _: &Cdt, _: [usize; 3], _: f64) -> bool {
-                false
-            }
-            fn lift_new(
-                &mut self,
-                _: &Brep,
-                _: FaceId,
-                cdt: &Cdt,
-                node_of: &mut Vec<usize>,
-                cache: &mut EdgeCache<'_>,
-            ) -> Result<(), Error> {
-                for i in node_of.len()..cdt.num_vertices() {
-                    let [x, y] = self.corner_uv(cdt, i);
-                    node_of.push(cache.add_node(pt(x, y, 0.0)));
-                }
-                Ok(())
-            }
-        }
         let h = 10.0;
         let (brep, f) = cylinder_face();
         let p = Params {
@@ -2670,6 +2660,79 @@ mod tests {
             "{twice} of {} triangles read more than once",
             reads.len()
         );
+    }
+
+    /// Given a flat 60 x 20 mm face whose bottom side is one 60 mm piece, the rest 1 mm pieces, and a feature point of size
+    /// 1 mm by the bottom's middle; when `grade` runs on it alone; then it ends within 5,000 points, the bottom is
+    /// still one piece, and every triangle left too big has the bottom as its longest side.
+    /// oracle: property a boundary piece is split in every face that has it or in none (spec E4-05, step 6), so a face's
+    /// own points neither cut it nor chase it: a centroid beside it leaves a triangle with the same longest side
+    #[test]
+    fn grading_leaves_a_boundary_piece_longer_than_the_field_whole() {
+        let h = 10.0;
+        let (brep, f) = cylinder_face();
+        let p = Params {
+            max_points_per_face: 5_000,
+            sizing: Some(crate::Sizing {
+                max_edge: Length::new(h),
+                min_angle: rumi_core::units::Angle::new(20f64.to_radians()),
+            }),
+            ..Params::default()
+        };
+        let ring: Vec<[f64; 2]> = [[0., 0.]]
+            .into_iter()
+            .chain((0..20).map(|k| [60., k as f64]))
+            .chain((0..60).map(|k| [60. - k as f64, 20.]))
+            .chain((0..19).map(|k| [0., 20. - k as f64]))
+            .collect();
+        let mut cache = EdgeCache::new(&brep, Vec::<VertexId>::new(), &p);
+        let slope = rumi_core::tolerance::GRADE_SLOPE.value();
+        let field = || SizeField::new(vec![[30.0, 1.0, 0.0]], vec![1.0], h, slope);
+        cache.field = Some(field());
+        let mut cdt = Cdt::new();
+        let mut node_of = Vec::new();
+        let hs: Vec<_> = ring
+            .iter()
+            .map(|c| {
+                node_of.push(cache.add_node(pt(c[0], c[1], 0.0)));
+                insert_uv(&mut cdt, c[0], c[1]).unwrap()
+            })
+            .collect();
+        for k in 0..ring.len() {
+            cdt.add_constraint(hs[k], hs[(k + 1) % ring.len()]);
+        }
+        let added = grade(
+            &brep,
+            f,
+            &mut cdt,
+            &mut Flat,
+            &mut node_of,
+            ring.len(),
+            &mut cache,
+            &p,
+            &mut Graded::default(),
+        )
+        .expect("ends within its budget");
+        assert!(added > 0);
+        assert!(
+            cdt.get_edge_from_neighbors(hs[0], hs[1])
+                .is_some_and(|e| cdt.is_constraint_edge(e.fix().as_undirected())),
+            "the bottom piece is cut"
+        );
+        let too_big = rumi_core::tolerance::MESH_GRADE_TOO_BIG.value();
+        for t in kept(&mut cdt) {
+            let c = t.map(|i| xyz(cache.positions()[node_of[i]]));
+            let side = |j: usize| {
+                let (a, b) = (c[j], c[(j + 1) % 3]);
+                ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
+            };
+            let longest = side(0).max(side(1)).max(side(2));
+            let hs = field().at([0, 1, 2].map(|k| (c[0][k] + c[1][k] + c[2][k]) / 3.0));
+            assert!(
+                hs >= h || longest <= too_big * hs || longest == 60.0,
+                "a side of {longest} mm where the field is {hs} mm"
+            );
+        }
     }
 
     #[test]

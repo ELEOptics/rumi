@@ -942,6 +942,58 @@ mod tests {
         assert_eq!(redo, BTreeSet::from([face]));
     }
 
+    /// Given a 10 mm edge of tolerance 0.01 mm under a thin wall that asks for 0.05 mm at its middle; when it is sampled;
+    /// then no piece is shorter than half the piece floor of that tolerance, while without the tolerance some are.
+    /// oracle: closed-form spec E4-05 step 6's "Smallest piece" (CR #3377): a piece under tol / tan(`MESH_PIECE_TURN`), 0.573 mm
+    /// here, is not split, and a split halves a straight piece
+    #[test]
+    fn grading_does_not_split_a_piece_under_its_edges_tolerance_floor() {
+        let params = Params {
+            sizing: Some(Sizing {
+                max_edge: Length::new(10.0),
+                min_angle: Angle::new(20f64.to_radians()),
+            }),
+            ..Params::default()
+        };
+        let shortest = |tol: f64| {
+            let (brep, solid) = tolerant_triangles(LoopKind::Outer, None, &[None], &[tol]);
+            let face = brep.shell(brep.solid(solid).shells[0]).faces[0];
+            let edge = brep
+                .loop_(brep.face(face).loops[0])
+                .trims
+                .iter()
+                .filter_map(|&t| brep.trim(t).edge)
+                .find(|&e| brep.edge(e).tolerance.length().value() == tol)
+                .expect("the edge");
+            let ends = brep.edge(edge).vertices;
+            let mid = ends.map(|v| brep.vertex(v).point);
+            let mid = [
+                0.5 * (mid[0].x.value() + mid[1].x.value()),
+                0.5 * (mid[0].y.value() + mid[1].y.value()),
+                0.5 * (mid[0].z.value() + mid[1].z.value()),
+            ];
+            let mut cache = edges::EdgeCache::new(&brep, ends, &params);
+            cache.field = Some(SizeField::new(
+                vec![mid],
+                vec![0.05],
+                10.0,
+                rumi_core::tolerance::GRADE_SLOPE.value(),
+            ));
+            let points = cache.samples(edge).expect("samples").points.clone();
+            points
+                .windows(2)
+                .map(|w| {
+                    ((w[0].x.value() - w[1].x.value()).powi(2)
+                        + (w[0].y.value() - w[1].y.value()).powi(2))
+                    .sqrt()
+                })
+                .fold(f64::INFINITY, f64::min)
+        };
+        let floor = 0.01 / rumi_core::tolerance::MESH_PIECE_TURN.radians().tan();
+        assert!(shortest(0.01) >= 0.5 * floor, "{} mm", shortest(0.01));
+        assert!(shortest(1e-6) < 0.5 * floor, "{} mm", shortest(1e-6));
+    }
+
     /// Given one triangular face of 10 mm sides meshed at 10 mm under a thin wall that asks for 0.01 mm at its corner, with a
     /// budget of 5 points; when it goes over the budget; then the error says the pass ran under the thin-wall cap, with its one point
     /// and that size; and without the wall the face's error does not name the cap.
