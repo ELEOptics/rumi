@@ -1,6 +1,6 @@
 //! Node-to-face tie rows (ADR-0079): each node of the slave face tag held to the master tag's faces.
 
-use rumi_core::tolerance::COINCIDENT;
+use rumi_core::tolerance::{COINCIDENT, TIE_REACH};
 use rumi_core::{Length, Point3};
 use rumi_mesh::VolumeMesh;
 use rumi_predicates::{Orientation, orient3d};
@@ -188,6 +188,25 @@ fn quad_xi_eta(c: [V3; 4], q: V3) -> Option<(f64, f64)> {
         })
 }
 
+/// The length of the edge of the face with corners `c` nearest `q` (mm).
+fn nearest_edge(c: &[V3], q: V3) -> f64 {
+    (0..c.len())
+        .map(|i| {
+            let (a, b) = (c[i], c[(i + 1) % c.len()]);
+            let e = sub(b, a);
+            let len2 = dot(e, e);
+            let t = if len2 == 0.0 {
+                0.0
+            } else {
+                (dot(sub(q, a), e) / len2).clamp(0.0, 1.0)
+            };
+            let p: V3 = std::array::from_fn(|k| a[k] + t * e[k]);
+            (dot(sub(q, p), sub(q, p)), len2.sqrt())
+        })
+        .min_by(|x, y| x.0.total_cmp(&y.0))
+        .map_or(0.0, |x| x.1)
+}
+
 fn locate_quad(c: [V3; 4], q: V3) -> Option<QuadHit> {
     let n = cross(sub(c[2], c[0]), sub(c[3], c[1]));
     let len = dot(n, n).sqrt();
@@ -216,8 +235,9 @@ fn locate_quad(c: [V3; 4], q: V3) -> Option<QuadHit> {
 /// the first of its triangles.
 ///
 /// The point-in-triangle decision is `rumi_predicates::orient3d` against an apex off the face (ADR-0007).
-/// A node farther than `COINCIDENT` off every master triangle's plane, or outside every triangle by more
-/// than `COINCIDENT` when the exact test finds none, is [`Error::Constraint`] naming the node and the tie (the message says "triangle", "quad" or "face"
+/// A node the exact test finds in no face takes the nearest point of the nearest master face (clamped) when it is
+/// off it by at most `TIE_REACH` times the length of that face's nearest edge (`COINCIDENT` at least); past it, or
+/// off the plane of the face it is inside by more than `COINCIDENT`, it is [`Error::Constraint`] naming the node and the tie (the message says "triangle", "quad" or "face"
 /// by the master tag's face kinds).
 ///
 /// A master quad interpolates bilinearly (Quad4, ADR-0088): `(ξ, η)` by the closed-form inverse of the planar
@@ -295,18 +315,15 @@ pub fn tie_rows(
         // a face is a triangle (`Ok`) or a quad (`Err`), with its weights
         type Found = (Result<usize, usize>, Vec<f64>);
         let mut found: Option<Found> = None;
-        // the exact test first, then the nearest face within COINCIDENT of the node
-        let mut nearest: Option<(f64, Found)> = None;
+        // the exact test first, then the nearest face within the reach of the node
+        let mut nearest: Option<(f64, f64, Found)> = None;
         let mut consider = |face: Result<usize, usize>,
                             off_plane: f64,
                             inside: bool,
                             l: Vec<f64>,
                             clamped: Vec<f64>,
                             c: &[V3]| {
-            if off_plane.abs() > coincident {
-                return false;
-            }
-            if inside {
+            if inside && off_plane.abs() <= coincident {
                 found = Some((face, l));
                 return true;
             }
@@ -314,8 +331,8 @@ pub fn tie_rows(
             let w: Vec<f64> = clamped.iter().map(|v| v / sum).collect();
             let at: V3 = std::array::from_fn(|k| (0..c.len()).map(|i| w[i] * c[i][k]).sum());
             let d = dot(sub(at, q), sub(at, q)).sqrt();
-            if nearest.as_ref().is_none_or(|(best, _)| d < *best) {
-                nearest = Some((d, (face, w)));
+            if nearest.as_ref().is_none_or(|(best, ..)| d < *best) {
+                nearest = Some((d, nearest_edge(c, q), (face, w)));
             }
             false
         };
@@ -355,7 +372,10 @@ pub fn tie_rows(
             }
         }
         if found.is_none() {
-            found = nearest.filter(|&(d, _)| d <= coincident).map(|(_, f)| f);
+            let reach = TIE_REACH.param().value();
+            found = nearest
+                .filter(|&(d, edge, _)| d <= coincident.max(reach * edge))
+                .map(|(.., f)| f);
         }
         let Some((face, w)) = found else {
             return Err(refuse(
@@ -641,5 +661,60 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(e.contains("components is 0"), "{e}");
+    }
+
+    /// A quad annulus master `[8, 10]` in 16 sectors (nodes `0..32`: inner ring, outer ring); slave nodes
+    /// (tag `s`, three to a triangle) at the sectors' mid-angles on the circle of radius `r`.
+    fn annulus(r: f64) -> VolumeMesh {
+        let s = 16;
+        let at = |rad: f64, a: f64| p(rad * a.cos(), rad * a.sin());
+        let step = std::f64::consts::TAU / s as f64;
+        let mut nodes: Vec<Point3> = (0..s).map(|k| at(8.0, k as f64 * step)).collect();
+        nodes.extend((0..s).map(|k| at(10.0, k as f64 * step)));
+        nodes.extend((0..3).map(|k| at(r, (k as f64 + 0.5) * step)));
+        let mut mesh = VolumeMesh {
+            nodes,
+            ..VolumeMesh::default()
+        };
+        let quads = (0..s)
+            .map(|k| [k, s + k, s + (k + 1) % s, (k + 1) % s])
+            .collect();
+        mesh.boundary_quads.insert("m".into(), quads);
+        mesh.boundary.insert("s".into(), vec![[32, 33, 34]]);
+        mesh
+    }
+
+    #[test]
+    fn a_slave_on_the_circle_outside_the_chords_is_tied() {
+        // the chord of a sector sits 10 (1 - cos(pi/16)) = 0.19 mm inside the circle, 0.049 of its length
+        let mesh = annulus(10.0);
+        let rows = tie_rows(&mesh, &tie(), Interp::Tri3, 1).unwrap();
+        assert_eq!(rows.len(), 3);
+        let tol = MPC_ROUND_OFF_REL.ratio().value();
+        for (k, row) in rows.iter().enumerate() {
+            let mut t = row.terms.clone();
+            t.sort_by_key(|&((m, _), _)| m);
+            let want = [16 + k, 16 + (k + 1) % 16];
+            let mut want = want.to_vec();
+            want.sort_unstable();
+            let got: Vec<usize> = t
+                .iter()
+                .filter(|x| x.1 > MPC_ROUND_OFF_REL.ratio().value())
+                .map(|&((m, _), _)| m)
+                .collect();
+            assert_eq!(got, want, "{k}");
+            for (_, w) in &t {
+                assert!((w - 0.5).abs() < tol || w.abs() < tol, "{t:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_slave_past_the_reach_is_refused() {
+        // r = 11 is 1.19 mm off the chord, 0.30 of its length, past TIE_REACH
+        let e = tie_rows(&annulus(11.0), &tie(), Interp::Tri3, 1)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("node 32") && e.contains("s→m"), "{e}");
     }
 }
