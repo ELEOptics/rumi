@@ -5,10 +5,8 @@
 //! CalculiX on the undivided `C3D8` bar with `*PRE-TENSION SECTION` (the card is exact on hexes only,
 //! ADR-0079).
 //!
-//! The tests are written skipped (#3312) and call today's entry points: `run_static_tied` for the joint,
-//! `run_static` for the bar. Neither takes a gap or a section, so each returns no `g` and no opening; the two
-//! helpers `ccx_gapped` and `ccx_section` are the only code the unskip (#3316) swaps for the new entries
-//! (`run_static_gapped`, #3314, and the section entry, #3315). Every assertion is final.
+//! The two helpers `ccx_gapped` and `ccx_section` hold the CalculiX entry points: `run_static_gapped` (#3314)
+//! and `run_static_pretensioned` (#3315).
 //!
 //! oracle: reference CalculiX 2.23 `*EQUATION` and `*PRE-TENSION SECTION` (ADR-0016, ADR-0079,
 //! `agent_docs/oracles/calculix.md`); both agree with rumi to round-off and `.dat` print precision
@@ -17,7 +15,10 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use rumi_ccx::{Axis, ElasticMaterial, FacePlane, Mount, StaticCase, run_static, run_static_tied};
+use rumi_ccx::inp::PretensionSection;
+use rumi_ccx::{
+    Axis, ElasticMaterial, FacePlane, Mount, StaticCase, run_static_gapped, run_static_pretensioned,
+};
 use rumi_core::tolerance::{IMPORT_BOOLEAN, XCHECK_U_REL};
 use rumi_core::{
     BodyForce, Conductivity, Cte, Force, HeatGeneration, Length, Point3, Ratio, Stress, Temperature,
@@ -103,39 +104,38 @@ fn plane(at: f64) -> FacePlane {
 
 /// CalculiX's run of the split `mesh` with `rows` as `*EQUATION` cards and each gap in `rows` a reference node
 /// loaded by `gap_force`: the displacements in mm by node id and each `g` in mm.
-///
-/// Today's entry is `run_static_tied`, which refuses a row with a gap and returns no `g`; #3316 swaps this
-/// body for `run_static_gapped` (#3314).
 fn ccx_gapped(
     mesh: &VolumeMesh,
     case: &StaticCase,
     temperature: &[Temperature],
     rows: &[Constraint],
-    _gap_force: &[Force],
+    gap_force: &[Force],
     runs_root: &Path,
 ) -> (Vec<[Length; 3]>, Vec<Length>) {
-    let ccx = run_static_tied(mesh, case, temperature, rows, &[], runs_root)
+    let ccx = run_static_gapped(mesh, case, temperature, rows, gap_force, runs_root)
         .expect("ccx static run with the gap rows");
-    (ccx.u, vec![])
+    (ccx.u, ccx.gap)
 }
 
 /// CalculiX's run of the undivided hex `mesh` with `*PRE-TENSION SECTION` on the top faces of `cut_cells`
 /// (`S2` of a Hex8 in VTK order), `normal` the section's normal and a tension `force` on its reference node:
 /// the displacements in mm by node id and the opening of each section in mm, positive for tension (#3106).
-///
-/// Today's entry is `run_static`, which has no section and returns no opening; #3316 swaps this body for the
-/// section entry (#3315).
 fn ccx_section(
     mesh: &VolumeMesh,
     case: &StaticCase,
     temperature: &[Temperature],
-    _cut_cells: &[usize],
-    _normal: [Ratio; 3],
-    _force: Force,
+    cut_cells: &[usize],
+    normal: [Ratio; 3],
+    force: Force,
     runs_root: &Path,
 ) -> (Vec<[Length; 3]>, Vec<Length>) {
-    let ccx = run_static(mesh, case, temperature, runs_root).expect("ccx static run");
-    (ccx.u, vec![])
+    let section = PretensionSection {
+        faces: cut_cells.iter().map(|&cell| (cell, 2)).collect(),
+        normal,
+    };
+    let ccx = run_static_pretensioned(mesh, case, temperature, &[section], &[force], runs_root)
+        .expect("ccx static run with the section");
+    (ccx.u, ccx.gap)
 }
 
 fn steel() -> ElasticMaterial {
@@ -161,7 +161,6 @@ fn aluminium() -> ElasticMaterial {
 /// displacements differ by at most `XCHECK_U_REL` (relative L2) and CalculiX's `g` from rumi's by at most
 /// `XCHECK_U_REL` relative.
 #[test]
-#[ignore = "#3312: run_static_gapped and the gap node do not exist until #3313 and #3314; unskipped by #3316"]
 fn joint_matches_equation_rows() {
     // oracle: reference CalculiX 2.23 *EQUATION cards written from rumi's rows, `g` a reference node
     // (ADR-0079: the tet reference); the rows are exact, so the runs differ by round-off and print precision
@@ -381,7 +380,6 @@ fn split_layer(mesh: &VolumeMesh, layer: usize) -> (VolumeMesh, Vec<(usize, usiz
 /// differ by at most `XCHECK_U_REL` (relative L2) and CalculiX's opening equals `-g` within `XCHECK_U_REL`
 /// relative (the card reports tension as a positive opening, #3106).
 #[test]
-#[ignore = "#3312: the section card and its run entry do not exist until #3315; unskipped by #3316"]
 fn pretension_section_card_on_a_hex_bar() {
     // oracle: reference CalculiX 2.23 *PRE-TENSION SECTION on C3D8 (R10's oracle; exact on hexes, ADR-0079),
     // against rumi's rows on the same mesh with the cut layer duplicated
