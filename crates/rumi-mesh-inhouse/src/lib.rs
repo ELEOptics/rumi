@@ -13,6 +13,7 @@ pub use run::{open_mesh, read_run};
 pub use tet10::promote;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write as _;
 use std::path::Path;
 
 use rumi_brep::{Brep, FaceId, SolidId};
@@ -116,7 +117,9 @@ fn or_without_cap<T>(run: impl Fn(&mut Cap) -> Result<T, Error>) -> Result<T, Er
                 used: false,
             });
             if again.is_ok() {
-                eprintln!(
+                // Not `eprintln!`, which panics when stderr is closed: the mesh is made.
+                let _ = writeln!(
+                    std::io::stderr(),
                     "warning: meshed without the thin-wall cap, under which it failed: {first}"
                 );
             }
@@ -4525,7 +4528,7 @@ mod tests {
         rumi_step::read(step.as_bytes(), tol, BrepChecks).expect("reads")
     }
 
-    /// `thin_fin.step` with its finned slab made `wide` x `wide` x `thick` mm and its fin 1 mm longer than `6 - thick`: a
+    /// `thin_fin.step` with its finned slab made `wide` x `wide` x `thick` mm and its fin `6 - thick` mm long: a
     /// thin plate with the 10 mm cube bonded on a corner of it. The numbers of the second solid are replaced in the text.
     fn block_on_a_plate(wide: &str, thick: &str) -> StepModel {
         let text = thin_fixture("thin_fin.step");
@@ -4590,6 +4593,22 @@ mod tests {
         assert_eq!(warnings.len(), 1, "stderr was {err:?}");
         assert!(warnings[0].contains("without the thin-wall cap"), "{err:?}");
         assert!(warnings[0].contains("insertion budget"), "{err:?}");
+    }
+
+    /// Given the sheet of the next test; when its surface is made in a process whose stderr nobody reads any more; then the surface is
+    /// made all the same.
+    /// oracle: property a warning that cannot be written loses no mesh
+    #[test]
+    fn a_dropped_cap_with_stderr_closed_still_gives_its_surface() {
+        let test = "tests::a_sheet_over_the_point_budget_under_the_cap_is_surfaced_without_it";
+        let mut child = std::process::Command::new(std::env::current_exe().expect("this test"))
+            .args([test, "--exact", "--nocapture"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("starts");
+        drop(child.stderr.take());
+        assert!(child.wait().expect("ends").success());
     }
 
     /// Given a 1300 x 1300 x 1.01 mm sheet at 30 mm, whose cap asks for 3.03 mm triangles over all of it, more than a face's
