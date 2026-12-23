@@ -93,6 +93,31 @@ fn sized_surface_of(brep: &Brep, max_edge: Length) -> Result<SurfaceMesh, Error>
     sized_surface_at(brep, max_edge, sized_chord(max_edge), &BTreeMap::new())
 }
 
+/// The thin-wall cap (spec E4-05) in one run of the mesher ([`or_without_cap`]).
+struct Cap {
+    /// Whether the run may use it.
+    on: bool,
+    /// Whether it did: a solid had a thin wall, and its surface was meshed again under it.
+    used: bool,
+}
+
+/// `run` with the thin-wall cap and, when that used it and failed, `run` once more without (spec E4-09, the user's "Yes, try
+/// without it", 2026-12-23): the cap never refuses a model that meshes without it. The second run's mesh or error is the
+/// result, and nothing in it says so.
+fn or_without_cap<T>(run: impl Fn(&mut Cap) -> Result<T, Error>) -> Result<T, Error> {
+    let mut cap = Cap {
+        on: true,
+        used: false,
+    };
+    match run(&mut cap) {
+        Err(_) if cap.used => run(&mut Cap {
+            on: false,
+            used: false,
+        }),
+        result => result,
+    }
+}
+
 /// The sized surface mesh of the first solid of `brep` (`max_edge`, minimum angle 20 degrees), every face at `chord`
 /// but those of `faces`, each at its own (B2 of #3325).
 fn sized_surface_at(
@@ -101,8 +126,24 @@ fn sized_surface_at(
     chord: DistTol,
     faces: &BTreeMap<FaceId, DistTol>,
 ) -> Result<SurfaceMesh, Error> {
+    or_without_cap(|cap| surface_in_run(brep, max_edge, chord, faces, cap))
+}
+
+/// [`sized_surface_at`] in one run: under the thin-wall cap where `cap` lets it and the solid has a thin wall.
+fn surface_in_run(
+    brep: &Brep,
+    max_edge: Length,
+    chord: DistTol,
+    faces: &BTreeMap<FaceId, DistTol>,
+    cap: &mut Cap,
+) -> Result<SurfaceMesh, Error> {
     let (id, params) = (first_solid(brep)?, sized_params(max_edge, chord));
-    rumi_mesh_surf::mesh_with_chords(brep, id, &params, faces).map(|(m, _)| m)
+    let (surface, _, walls) = rumi_mesh_surf::mesh_alone(brep, id, &params, faces)?;
+    if walls.is_empty() || !cap.on {
+        return Ok(surface);
+    }
+    cap.used = true;
+    rumi_mesh_surf::mesh_shared(brep, id, &params, faces, &walls).map(|(m, _)| m)
 }
 
 fn first_solid(brep: &Brep) -> Result<SolidId, Error> {
@@ -1676,6 +1717,7 @@ fn overlaid_surfaces(
     solids: &[(&Brep, &str)],
     max_edge: Length,
     chords: &Resolved,
+    cap: &mut Cap,
 ) -> Result<(interface::Overlaid, tet10::FaceChords), Error> {
     let params = sized_params(max_edge, chords.default);
     let first = |k: usize, faces: &BTreeMap<FaceId, DistTol>| {
@@ -1708,10 +1750,11 @@ fn overlaid_surfaces(
         .into_iter()
         .map(|group| {
             let mut all = SharedSizing::default();
-            for &k in &group {
+            for &k in group.iter().filter(|_| cap.on) {
                 all.extend(&walls[k]);
             }
             let grew = !all.is_empty();
+            cap.used |= grew;
             (group, all, grew)
         })
         .collect();
@@ -2000,6 +2043,7 @@ fn mesh_assembly(
     solids: &[(&Brep, &str)],
     max_edge: Length,
     chords: &Resolved,
+    cap: &mut Cap,
 ) -> Result<(VolumeMesh, tet10::FaceChords), Error> {
     let mut products = BTreeSet::new();
     if !solids.iter().all(|(_, product)| products.insert(*product)) {
@@ -2007,7 +2051,7 @@ fn mesh_assembly(
             what: "rumi_mesh_inhouse::mesh_solids: two solids with one product",
         });
     }
-    let (mut overlaid, meshed_at) = overlaid_surfaces(solids, max_edge, chords)?;
+    let (mut overlaid, meshed_at) = overlaid_surfaces(solids, max_edge, chords, cap)?;
     let mut strict: Vec<BTreeSet<String>> = vec![BTreeSet::new(); overlaid.meshes.len()];
     for bond in &overlaid.bonds {
         strict[bond.a.0].insert(bond.a.1.clone());
@@ -2087,6 +2131,7 @@ fn mesh_assembly(
 /// face tags of one solid are the surface mesh's (`brep:<i>`, ADR-0032). Several solids run the overlay first, mesh
 /// each on its overlaid surface, merge the nodes through the overlay's shared ids and drop the shared triangles from
 /// the boundary; their tags are `brep:<k>:<i>`, solid `k` and face `i`, and a wholly bonded face has none (ADR-0054).
+/// A run under the thin-wall cap (spec E4-05) that fails is run once more without it, and that is the result (spec E4-09).
 ///
 /// # Errors
 /// `Error::NotImplemented` for several solids of one product, and the overlay's; `Error::Failed` for no solid, a
@@ -2106,6 +2151,8 @@ pub fn mesh_solids(model: &StepModel, spec: &Spec) -> Result<VolumeMesh, Error> 
 /// The surface each solid of `model` is volume-meshed from in [`mesh_solids`], in `StepModel::solids`' order: its
 /// sized surface (`spec.max_edge`, minimum angle 20 degrees), overlaid when there are several solids. A failing
 /// solid's surface, written out, is a repro of the tet stage alone (row AZ, E4-12); [`mesh_surface`] meshes it.
+/// It is the surface of the first run that gets through this stage: [`mesh_solids`] then moves a bonded quad two solids swap to
+/// its other diagonal, and where a later stage fails under the thin-wall cap it starts again from a surface without it.
 ///
 /// # Errors
 /// `Error::Failed` `inhouse` for no solid; the surface mesher's and the overlay's, as in [`mesh_solids`].
@@ -2118,7 +2165,8 @@ pub fn solid_surfaces(model: &StepModel, spec: &Spec) -> Result<Vec<SurfaceMesh>
         [(brep, _)] => Ok(vec![sized_surface_of(brep, spec.max_edge)?]),
         solids => {
             let chords = resolve_chords(solids, spec.max_edge, &Chords::default())?;
-            Ok(overlaid_surfaces(solids, spec.max_edge, &chords)?.0.meshes)
+            or_without_cap(|cap| overlaid_surfaces(solids, spec.max_edge, &chords, cap))
+                .map(|(overlaid, _)| overlaid.meshes)
         }
     }
 }
@@ -2244,27 +2292,35 @@ fn mesh_named_at(
         });
     }
     let resolved = resolve_chords(solids, max_edge, chords)?;
-    match solids {
-        [(brep, product)] => {
-            let surface = sized_surface_at(brep, max_edge, resolved.default, &resolved.faces[0])?;
-            let truth = Truth::new(brep, 0, resolved.default, &resolved.faces[0]);
-            let mesh = validated(volume_of(
-                &surface,
-                &BTreeSet::new(),
-                product,
-                max_edge,
-                Some(&truth),
-            )?)?;
-            Ok((
-                mesh,
-                tet10::FaceChords {
-                    default: resolved.default,
-                    faces: resolved.faces,
-                },
-            ))
-        }
-        _ => mesh_assembly(solids, max_edge, &resolved),
-    }
+    or_without_cap(|cap| mesh_resolved(solids, max_edge, &resolved, cap))
+}
+
+/// One run of [`mesh_named_at`].
+fn mesh_resolved(
+    solids: &[(&Brep, &str)],
+    max_edge: Length,
+    chords: &Resolved,
+    cap: &mut Cap,
+) -> Result<(VolumeMesh, tet10::FaceChords), Error> {
+    let [(brep, product)] = solids else {
+        return mesh_assembly(solids, max_edge, chords, cap);
+    };
+    let surface = surface_in_run(brep, max_edge, chords.default, &chords.faces[0], cap)?;
+    let truth = Truth::new(brep, 0, chords.default, &chords.faces[0]);
+    let mesh = validated(volume_of(
+        &surface,
+        &BTreeSet::new(),
+        product,
+        max_edge,
+        Some(&truth),
+    )?)?;
+    Ok((
+        mesh,
+        tet10::FaceChords {
+            default: chords.default,
+            faces: chords.faces.clone(),
+        },
+    ))
 }
 
 /// `Failed` `parts` for a face tag two parts give (spec E4-18): two faces of one tag would be merged under one
@@ -4447,5 +4503,98 @@ mod tests {
             pt(3., 4., 5.),
         ];
         assert!(off_plane(&nodes, [0, 1, 2], 3, snap));
+    }
+
+    fn thin_fixture(name: &str) -> String {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/step/thin")
+            .join(name);
+        std::fs::read_to_string(path).expect("the fixture")
+    }
+
+    fn model_of(step: &str) -> StepModel {
+        let tol = DistTol::new(rumi_core::tolerance::IMPORT_BOOLEAN.length());
+        rumi_step::read(step.as_bytes(), tol, BrepChecks).expect("reads")
+    }
+
+    /// `thin_fin.step` with its finned slab made `wide` x `wide` x `thick` mm and its fin 1 mm longer than `6 - thick`: a
+    /// thin plate with the 10 mm cube bonded on a corner of it. The numbers of the second solid are replaced in the text.
+    fn block_on_a_plate(wide: &str, thick: &str) -> StepModel {
+        let text = thin_fixture("thin_fin.step");
+        let at = text.rfind("MANIFOLD_SOLID_BREP").expect("two solids");
+        let (block, plate) = text.split_at(at);
+        let mut plate = plate.to_string();
+        // The fin's end first, to a mark no number has, so that no replacement is replaced again.
+        for (old, new) in [("25.", "@"), ("10.", wide), ("5.", thick), ("@", "6.")] {
+            for before in ["(", ",", "-"] {
+                plate = plate.replace(&format!("{before}{old}"), &format!("{before}{new}"));
+            }
+        }
+        model_of(&format!("{block}{plate}"))
+    }
+
+    /// Given a thin plate with a block bonded on a corner of it, at two sizes where the run under the thin-wall cap fails, one
+    /// at the overlay and one at the boundary check, and the run without the cap meshes; when it is meshed; then the mesh is
+    /// the one without the cap.
+    /// oracle: metamorphic the cap refuses no model that meshes without it (spec E4-09); fixture
+    /// `fixtures/step/thin/thin_fin.step` (`thin_fin.py`, Gmsh 4.15.2), its slab's numbers replaced
+    #[test]
+    fn a_model_the_cap_fails_on_is_meshed_without_it() {
+        for (wide, thick, h, stage) in [
+            ("20.", "1.0", 2.0, "boundary"),
+            ("25.", "0.9", 2.5, "shared edge with different nodes"),
+        ] {
+            let model = block_on_a_plate(wide, thick);
+            let (solids, h) = (named_solids(&model), Length::new(h));
+            let chords = resolve_chords(&solids, h, &Chords::default()).expect("the chords");
+            let run = |on| {
+                let mut cap = Cap { on, used: false };
+                let made = mesh_resolved(&solids, h, &chords, &mut cap);
+                (made.map(|(mesh, _)| mesh), cap.used)
+            };
+            let (capped, used) = run(true);
+            let error = capped.expect_err("the run under the cap fails").to_string();
+            assert!(used && error.contains(stage), "used {used}: {error}");
+            let (without, used) = run(false);
+            assert!(!used);
+            let spec = Spec {
+                max_edge: h,
+                import_tolerance: rumi_core::tolerance::IMPORT_BOOLEAN.length(),
+            };
+            let mesh = mesh_solids(&model, &spec).expect("meshes without the cap");
+            assert_eq!(mesh, without.expect("the run without the cap meshes"));
+        }
+    }
+
+    /// Given a 1300 x 1300 x 1.01 mm sheet at 30 mm, whose cap asks for 3.03 mm triangles over all of it, more than a face's
+    /// budget of points; when its surface is made; then it is the surface without the cap.
+    /// oracle: closed-form an equilateral triangle of side 3.03 mm is 3.98 mm^2, so a face of 1.69e6 mm^2 takes over 400,000 of
+    /// them and 200,000 points, twice `Params::max_points_per_face`; fixture `fixtures/step/thin/sheet.step` (`sheet.geo`,
+    /// Gmsh 4.15.2), its numbers replaced
+    #[test]
+    fn a_sheet_over_the_point_budget_under_the_cap_is_surfaced_without_it() {
+        let text = thin_fixture("sheet.step")
+            .replace("360.", "1300.")
+            .replace("0.3)", "1.01)")
+            .replace(",0.3,", ",1.01,");
+        let model = model_of(&text);
+        let brep = &model.solids[0].brep;
+        let spec = Spec {
+            max_edge: Length::new(30.0),
+            import_tolerance: rumi_core::tolerance::IMPORT_BOOLEAN.length(),
+        };
+        let run = |on| {
+            let (chord, mut cap) = (sized_chord(spec.max_edge), Cap { on, used: false });
+            let made = surface_in_run(brep, spec.max_edge, chord, &BTreeMap::new(), &mut cap);
+            (made, cap.used)
+        };
+        let (capped, used) = run(true);
+        let error = capped.expect_err("the run under the cap fails").to_string();
+        assert!(
+            used && error.contains("insertion budget"),
+            "used {used}: {error}"
+        );
+        let surfaces = solid_surfaces(&model, &spec).expect("the surface without the cap");
+        assert_eq!(surfaces, [run(false).0.expect("the run without the cap")]);
     }
 }

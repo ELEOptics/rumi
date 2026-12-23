@@ -37,7 +37,7 @@
   director: stc_09 ap242-e3, one quad split, 75,418 to 75,516 tets, and ftc_08 ap242-e2, two quads, 1,007,682 to
   1,007,452 tets, both under-bar at the same min dihedral; no committed-tier model changes; Inputs);
   one size field per bonded group, the shared splits and the shared diagonals by CR [#3414] (the user's "Approve", 2026-12-23, relayed by the
-  director; Inputs, Outputs)
+  director; Inputs, Outputs); the run without the cap when it fails by the same CR (the user's "Yes, try without it", 2026-12-23; Inputs)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
@@ -108,6 +108,9 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
   nodes. Where the overlay finds one, the splits on faces that may bond are given to every solid of the group: each splits its own copy
   of the piece, found by its ends within `COINCIDENT`, and the group is meshed again, at most `RESTORE_SPLIT_ROUNDS` times. With no new
   split, or after the last round, the refusal stands. This holds with or without a thin wall.
+- **Without the cap when it fails.** Where a run with a thin wall ends in an error, at any stage up to the boundary check and
+  `rumi-validate`'s checks, the solids are meshed again as if no wall were thin, and that run's mesh or error is the result. The result
+  does not say which run made it.
 - Errors: `Failed { what: "chord" }` for a chord not finite, not above zero or over `h`, before anything is read or
   meshed; and for a tag no face has, before the runs root is touched for parts, and leaving no run for a STEP.
 - Run: `params.json` adds `chord_mm` (when `default` is given) and `chord_by_tag` (`[{"chord_mm", "tag"}]`, sorted by

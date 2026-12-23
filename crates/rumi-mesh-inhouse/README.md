@@ -130,6 +130,9 @@ One or several solids per model. Several solids become one bonded mesh (below).
   nodes to the overlay: the splits on faces that may bond are then given to every solid of the group and it is meshed
   again, at most `RESTORE_SPLIT_ROUNDS` times, with or without a thin wall. After that, or with no new split, the overlay's
   refusal stands.
+- A run under the thin-wall cap that fails, at the surface, the overlay, the volume or a check, is run once more without it
+  (`or_without_cap`), and that mesh or error is the result, so the cap refuses no model that meshes without it. Such a model takes both runs' time,
+  and nothing in the result says that the cap was dropped. Tet10's mid nodes come after and are not covered.
 - A quad of two shared triangles that one solid's restoring step (spec E4-08 step 1) puts on its other diagonal is put on
   it in both solids' surfaces (`adopt_swaps`), and the two are tetrahedralized again, at most `RESTORE_SPLIT_ROUNDS`
   times. The check that a bonded tag holds its surface's triangles exactly is unchanged: it refuses a quad the solids
