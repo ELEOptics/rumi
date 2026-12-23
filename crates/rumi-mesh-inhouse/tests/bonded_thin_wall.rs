@@ -1,6 +1,7 @@
 //! Row graded-surface, the thin-wall cap on bonded solids: the surface size field a thin wall asks for is one field for
 //! every solid bonded, directly or through others, to the solid that has the wall, so an edge two solids share is cut into the same
-//! pieces on both sides and the overlay (spec E4-09, step 3) finds one sampling.
+//! pieces on both sides and the overlay (spec E4-09, step 3) finds one sampling. A piece that a face of one solid asks to
+//! have split (spec E4-05, step 6) is split in the others too.
 //!
 //! oracle: closed-form the pair's planes and edges; property every `rumi-validate` check passes; fixture
 //! `fixtures/step/thin/thin_fin.step` (`thin_fin.py`, Gmsh 4.15.2), a 10 mm cube `block` bonded on x = 0 to `finned`, a
@@ -78,4 +79,29 @@ fn a_block_bonded_to_a_finned_slab_meshes() {
         .filter(|t| t.iter().all(|&i| m.nodes[i].x.value().abs() <= tol))
         .count();
     assert_eq!(left, 0, "boundary triangles on the bonded plane");
+}
+
+/// Given the same pair at 8 mm, where a face of the block asks to have pieces of the bonded face's upright edges split and
+/// no face of the finned slab does; when their surfaces are made; then both solids have the same nodes, bit for bit, on
+/// both uprights.
+/// oracle: property a shared edge is cut alike from both sides; measurement before the split was shared, the block had
+/// nodes at z = 1.25 and 3.75 mm on both and the slab none (this file's commit)
+#[test]
+fn a_piece_one_solid_splits_on_a_shared_edge_is_split_in_the_other() {
+    let at_8 = Spec {
+        max_edge: Length::new(8.0),
+        ..spec()
+    };
+    let surfaces = solid_surfaces(&model(), &at_8).expect("the pair's surfaces");
+    let tol = COINCIDENT.length().value();
+    for y in [0.0, 10.0] {
+        let upright = |m: &SurfaceMesh| -> BTreeSet<u64> {
+            m.nodes
+                .iter()
+                .filter(|p| p.x.value().abs() <= tol && (p.y.value() - y).abs() <= tol)
+                .map(|p| p.z.value().to_bits())
+                .collect()
+        };
+        assert_eq!(upright(&surfaces[0]), upright(&surfaces[1]), "y = {y}");
+    }
 }
