@@ -118,6 +118,10 @@ Tet10 and Tet4 at 5 mm, the six lowest frequencies of CalculiX against rumi with
 `MODAL_XCHECK_REL` (`tests/tolerances.rs`), and rumi's run (the exact mass) printed beside them; and the modal
 cases the deck refuses. Same needs.
 
+`cargo test -p rumi-ccx --test pretension -- --nocapture` (row AV, plan #3304) prints both openings: the scripted bolted
+joint, Tet10 at 3 mm, by `*EQUATION` rows and a gap node (O4, needs Gmsh too), and a `C3D8` bar cut across by
+`*PRE-TENSION SECTION` (O5), each within `XCHECK_U_REL` of rumi. Same needs.
+
 `cargo test -p rumi-ccx --test hex_cross_check -- --nocapture`: O3 runs rumi and CalculiX on a Hex8 (`C3D8`) and a
 Wedge6 (`C3D6`) mesh and compares u within `XCHECK_U_REL`. It needs the CalculiX `.conda` env but not Gmsh, and
 fails, never skips, without it.
