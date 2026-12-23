@@ -1880,12 +1880,8 @@ fn freeze_bonded(
         .map(|(k, surface)| freeze(k, surface))
         .collect::<Result<Vec<_>, _>>()?;
     for _ in 0..RESTORE_SPLIT_ROUNDS {
-        let mut again = BTreeSet::new();
-        for k in 0..frozen.len() {
-            if !strict[k].is_empty() {
-                adopt_swaps(overlaid, k, &frozen[k].2.refined.mesh, &mut again);
-            }
-        }
+        let made: Vec<&VolumeMesh> = frozen.iter().map(|f| &f.2.refined.mesh).collect();
+        let again = adopt_round(overlaid, strict, &made);
         if again.is_empty() {
             break;
         }
@@ -1894,6 +1890,22 @@ fn freeze_bonded(
         }
     }
     Ok(frozen)
+}
+
+/// One round of [`adopt_swaps`] over the solids' `made` meshes: the solids whose surface changed. A solid whose surface has
+/// changed in this round has an older mesh, which would undo the change, so its own swaps wait for the next round.
+fn adopt_round(
+    overlaid: &mut interface::Overlaid,
+    strict: &[BTreeSet<String>],
+    made: &[&VolumeMesh],
+) -> BTreeSet<usize> {
+    let mut again = BTreeSet::new();
+    for (k, mesh) in made.iter().enumerate() {
+        if !strict[k].is_empty() && !again.contains(&k) {
+            adopt_swaps(overlaid, k, mesh, &mut again);
+        }
+    }
+    again
 }
 
 /// Gives both solids of a bond the diagonal that solid `k`'s mesh has on a quad of two shared triangles, and adds the two
@@ -3221,6 +3233,39 @@ mod tests {
             adopt_swaps(&mut o, k, &with_boundary(tag, &has), &mut again);
             assert!(again.is_empty());
             assert_eq!(o, once);
+        }
+    }
+
+    /// Given two solids bonded on a square, only one of whose meshes, the first's or the second's, has it on its other diagonal,
+    /// 1-3; when a round takes the swaps of both meshes; then both surfaces have 1-3. The other mesh was made before the swap, so
+    /// it has no say on it until it is made again.
+    /// oracle: metamorphic the order of the solids does not change the diagonal taken
+    #[test]
+    fn a_swap_is_not_undone_by_the_other_solids_older_mesh() {
+        let sorted = |ts: &[[usize; 3]]| -> BTreeSet<[usize; 3]> {
+            ts.iter().map(|&t| canonical(t)).collect()
+        };
+        let (a, b) = ([[0, 1, 3], [1, 2, 3]], [[10, 13, 11], [11, 13, 12]]);
+        let strict = [BTreeSet::from(["a".into()]), BTreeSet::from(["b".into()])];
+        for swapped in [0, 1] {
+            let mut o = bonded_square(2);
+            let mut made = [
+                with_boundary("a", &o.meshes[0].boundary["a"]),
+                with_boundary("b", &o.meshes[1].boundary["b"]),
+            ];
+            made[swapped] = [with_boundary("a", &a), with_boundary("b", &b)][swapped].clone();
+            let again = adopt_round(&mut o, &strict, &[&made[0], &made[1]]);
+            assert_eq!(again, BTreeSet::from([0, 1]), "swapped in {swapped}");
+            assert_eq!(
+                sorted(&o.meshes[0].boundary["a"]),
+                sorted(&a),
+                "swapped in {swapped}"
+            );
+            assert_eq!(
+                sorted(&o.meshes[1].boundary["b"]),
+                sorted(&b),
+                "swapped in {swapped}"
+            );
         }
     }
 
