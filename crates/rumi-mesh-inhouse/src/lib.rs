@@ -13,15 +13,16 @@ pub use run::{open_mesh, read_run};
 pub use tet10::promote;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write as _;
 use std::path::Path;
 
-use rumi_brep::{Brep, FaceId};
+use rumi_brep::{Brep, FaceId, SolidId};
 use rumi_core::tolerance::{DistTol, GRADE_SLOPE, MESH_CHORD, RESTORE_SPLIT_ROUNDS};
 use rumi_core::units::Angle;
 use rumi_core::{Error, Length};
 use rumi_jobs::Run;
 use rumi_mesh::{SurfaceMesh, VolumeMesh};
-use rumi_mesh_surf::{Params, Sizing};
+use rumi_mesh_surf::{Params, SharedSizing, Sizing};
 #[cfg(test)]
 use rumi_mesh_tet::recover;
 use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, TetError, improve, recover_split, refine_frozen_graded};
@@ -93,6 +94,41 @@ fn sized_surface_of(brep: &Brep, max_edge: Length) -> Result<SurfaceMesh, Error>
     sized_surface_at(brep, max_edge, sized_chord(max_edge), &BTreeMap::new())
 }
 
+/// The thin-wall cap (spec E4-05) in one run of the mesher ([`or_without_cap`]).
+struct Cap {
+    /// Whether the run may use it.
+    on: bool,
+    /// Whether it did: a solid had a thin wall, and its surface was meshed again under it.
+    used: bool,
+}
+
+/// `run` with the thin-wall cap and, when that used it and failed, `run` once more without (spec E4-09, the user's "Yes, try
+/// without it", 2026-12-23): the cap never refuses a model that meshes without it. The second run's mesh or error is the
+/// result, and nothing in it says so; when it is a mesh, a warning on stderr does, with the first run's error.
+fn or_without_cap<T>(run: impl Fn(&mut Cap) -> Result<T, Error>) -> Result<T, Error> {
+    let mut cap = Cap {
+        on: true,
+        used: false,
+    };
+    match run(&mut cap) {
+        Err(first) if cap.used => {
+            let again = run(&mut Cap {
+                on: false,
+                used: false,
+            });
+            if again.is_ok() {
+                // Not `eprintln!`, which panics when stderr is closed: the mesh is made.
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "warning: meshed without the thin-wall cap, under which it failed: {first}"
+                );
+            }
+            again
+        }
+        result => result,
+    }
+}
+
 /// The sized surface mesh of the first solid of `brep` (`max_edge`, minimum angle 20 degrees), every face at `chord`
 /// but those of `faces`, each at its own (B2 of #3325).
 fn sized_surface_at(
@@ -101,19 +137,43 @@ fn sized_surface_at(
     chord: DistTol,
     faces: &BTreeMap<FaceId, DistTol>,
 ) -> Result<SurfaceMesh, Error> {
-    let id = brep.solid_ids().next().ok_or(Error::Failed {
+    or_without_cap(|cap| surface_in_run(brep, max_edge, chord, faces, cap))
+}
+
+/// [`sized_surface_at`] in one run: under the thin-wall cap where `cap` lets it and the solid has a thin wall.
+fn surface_in_run(
+    brep: &Brep,
+    max_edge: Length,
+    chord: DistTol,
+    faces: &BTreeMap<FaceId, DistTol>,
+    cap: &mut Cap,
+) -> Result<SurfaceMesh, Error> {
+    let (id, params) = (first_solid(brep)?, sized_params(max_edge, chord));
+    let (surface, _, walls) = rumi_mesh_surf::mesh_alone(brep, id, &params, faces)?;
+    if walls.is_empty() || !cap.on {
+        return Ok(surface);
+    }
+    cap.used = true;
+    rumi_mesh_surf::mesh_shared(brep, id, &params, faces, &walls).map(|(m, _)| m)
+}
+
+fn first_solid(brep: &Brep) -> Result<SolidId, Error> {
+    brep.solid_ids().next().ok_or(Error::Failed {
         what: "inhouse",
         detail: "the solid has no shell".into(),
-    })?;
-    let params = Params {
+    })
+}
+
+/// The parameters of a surface sized at `max_edge` with chord `chord`, its minimum angle 20 degrees.
+fn sized_params(max_edge: Length, chord: DistTol) -> Params {
+    Params {
         chord,
         sizing: Some(Sizing {
             max_edge,
             min_angle: Angle::new(SURFACE_MIN_ANGLE_DEG.to_radians()),
         }),
         ..Params::default()
-    };
-    rumi_mesh_surf::mesh_with_chords(brep, id, &params, faces).map(|(m, _)| m)
+    }
 }
 
 /// The largest chord a request meshes at: the default (B1's when not given) or a tag's, whichever is larger. The
@@ -1356,8 +1416,35 @@ fn volume_of(
     max_edge: Length,
     truth: Option<&Truth>,
 ) -> Result<VolumeMesh, Error> {
+    finished(
+        frozen_of(surface, strict, max_edge, truth)?,
+        strict,
+        product,
+    )
+}
+
+/// A solid between the two halves of [`volume_of`]: the surface its last run took, what `recover_split` made of it, and
+/// the refined mesh.
+type FrozenSolid = (SurfaceMesh, rumi_mesh_tet::Recovered, rumi_mesh_tet::Frozen);
+
+/// The first half of [`volume_of`], [`split_to_recover`]: the boundary is final after it (`improve` keeps it).
+fn frozen_of(
+    surface: &SurfaceMesh,
+    strict: &BTreeSet<String>,
+    max_edge: Length,
+    truth: Option<&Truth>,
+) -> Result<FrozenSolid, Error> {
     let mut split = surface.clone();
     let (recovered, frozen) = split_to_recover(&mut split, strict, max_edge, truth)?;
+    Ok((split, recovered, frozen))
+}
+
+/// The second half of [`volume_of`]: `improve`, then the boundary check.
+fn finished(
+    (split, recovered, frozen): FrozenSolid,
+    strict: &BTreeSet<String>,
+    product: &str,
+) -> Result<VolumeMesh, Error> {
     let max_nodes = split.nodes.len().saturating_mul(NODES_PER_SURFACE_NODE);
     let improved = improve(&frozen.refined, max_nodes).map_err(tet_error)?;
     let mut mesh = improved.refined.mesh;
@@ -1629,28 +1716,90 @@ fn assembly_tag(k: usize, tag: &str) -> String {
 }
 
 /// The sized surfaces of several solids, overlaid ([`interface::overlay`]): the surfaces their volume meshes start
-/// from.
+/// from. Each solid is meshed at its size first; then, where a solid of a [`facing_groups`] group has a thin wall (row
+/// graded-surface), every solid of the group is meshed again under the thin walls of all of them. A shared edge is then cut
+/// alike on both sides, however far through the group the wall is.
+///
+/// Where the overlay still finds a shared edge with different nodes, a face of one solid asked to have a piece split (spec
+/// E4-05, step 6) that the other solid's faces did not: the splits on faces that may bond join what the group shares
+/// ([`SharedSizing::extend_splits`]), each solid splits its own copy of them, and the group is meshed again, at most `RESTORE_SPLIT_ROUNDS` times; then the refusal
+/// stands.
 fn overlaid_surfaces(
     solids: &[(&Brep, &str)],
     max_edge: Length,
     chords: &Resolved,
+    cap: &mut Cap,
 ) -> Result<(interface::Overlaid, tet10::FaceChords), Error> {
+    let params = sized_params(max_edge, chords.default);
+    let first = |k: usize, faces: &BTreeMap<FaceId, DistTol>| {
+        let brep = solids[k].0;
+        rumi_mesh_surf::mesh_alone(brep, first_solid(brep)?, &params, faces)
+            .map(|(m, report, walls)| (m, (report, walls)))
+    };
     let mut faces_at = chords.faces.clone();
-    let mut surfaces = solids
+    let (mut surfaces, made): (Vec<_>, Vec<_>) = chords
+        .faces
         .iter()
-        .zip(&chords.faces)
-        .map(|((brep, _), faces)| sized_surface_at(brep, max_edge, chords.default, faces))
-        .collect::<Result<Vec<_>, _>>()?;
+        .enumerate()
+        .map(|(k, faces)| first(k, faces))
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .unzip();
+    let (mut reports, mut walls): (Vec<_>, Vec<_>) = made.into_iter().unzip();
     if chords.faces.iter().any(|f| !f.is_empty()) {
         let bonded = bonded_chords(solids, chords, &interface::facing(&surfaces)?);
         for (k, faces) in bonded.iter().enumerate() {
             if *faces != chords.faces[k] {
-                surfaces[k] = sized_surface_at(solids[k].0, max_edge, chords.default, faces)?;
+                (surfaces[k], (reports[k], walls[k])) = first(k, faces)?;
             }
         }
         faces_at = bonded;
     }
-    let overlaid = interface::overlay_at(&surfaces, max_edge, chords.largest)?;
+    let pairs = interface::facing(&surfaces)?;
+    // Each group with what its solids share, and whether that grew since they were meshed.
+    let mut groups: Vec<(Vec<usize>, SharedSizing, bool)> = facing_groups(solids.len(), &pairs)
+        .into_iter()
+        .map(|group| {
+            let mut all = SharedSizing::default();
+            for &k in group.iter().filter(|_| cap.on) {
+                all.extend(&walls[k]);
+            }
+            let grew = !all.is_empty();
+            cap.used |= grew;
+            (group, all, grew)
+        })
+        .collect();
+    let mut round = 0;
+    let overlaid = loop {
+        for (group, all, grew) in &mut groups {
+            if !std::mem::take(grew) {
+                continue;
+            }
+            for &k in group.iter() {
+                let (brep, faces) = (solids[k].0, &faces_at[k]);
+                (surfaces[k], reports[k]) =
+                    rumi_mesh_surf::mesh_shared(brep, first_solid(brep)?, &params, faces, all)?;
+            }
+        }
+        match interface::overlay_at(&surfaces, max_edge, chords.largest) {
+            Err(Error::NotImplemented { what })
+                if what == interface::DIFFERENT_NODES && round < RESTORE_SPLIT_ROUNDS =>
+            {
+                round += 1;
+                for (group, all, grew) in &mut groups {
+                    for &k in group.iter() {
+                        let on = facing_nodes(&surfaces[k], k, &pairs);
+                        let splits = reports[k].pieces.iter().filter(|p| on.contains(&p.node));
+                        *grew |= all.extend_splits(&surfaces[k], splits);
+                    }
+                }
+                if groups.iter().all(|(_, _, grew)| !grew) {
+                    return Err(Error::NotImplemented { what });
+                }
+            }
+            other => break other?,
+        }
+    };
     Ok((
         overlaid,
         tet10::FaceChords {
@@ -1658,6 +1807,34 @@ fn overlaid_surfaces(
             faces: faces_at,
         },
     ))
+}
+
+/// The nodes of solid `k`'s `surface` on its faces that `pairs` say may bond.
+fn facing_nodes(surface: &SurfaceMesh, k: usize, pairs: &[interface::Facing]) -> BTreeSet<usize> {
+    pairs
+        .iter()
+        .flat_map(|(a, b)| [a, b])
+        .filter(|(i, _)| *i == k)
+        .filter_map(|(_, tag)| surface.boundary.get(tag))
+        .flatten()
+        .flatten()
+        .copied()
+        .collect()
+}
+
+/// The solids `0..n` in the groups `pairs` joins, directly or through others, each group in solid order. A pair is two
+/// faces that may bond ([`interface::facing`]), so a group is never less than the solids that end up bonded.
+fn facing_groups(n: usize, pairs: &[interface::Facing]) -> Vec<Vec<usize>> {
+    let mut parent: Vec<usize> = (0..n).collect();
+    for ((a, _), (b, _)) in pairs {
+        let (a, b) = (root(&mut parent, *a), root(&mut parent, *b));
+        parent[a.max(b)] = a.min(b);
+    }
+    let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for k in 0..n {
+        groups.entry(root(&mut parent, k)).or_default().push(k);
+    }
+    groups.into_values().collect()
 }
 
 /// Each face's own mesh tag in the first solid of `brep` (its tag, else `brep:<i>`), as the surface mesher writes it.
@@ -1741,6 +1918,135 @@ fn bonded_chords(
     out
 }
 
+/// Each solid of `overlaid` through `freeze`, its bonded faces on one set of triangles: where a solid's restoring step
+/// put a quad of a bonded face on its other diagonal (spec E4-08 step 1), both solids' surfaces take that diagonal
+/// ([`adopt_swaps`]) and are frozen again, at most `RESTORE_SPLIT_ROUNDS` times. A quad the two solids still disagree on
+/// is left for [`check_boundary_strict`] to refuse.
+fn freeze_bonded(
+    overlaid: &mut interface::Overlaid,
+    strict: &[BTreeSet<String>],
+    freeze: impl Fn(usize, &SurfaceMesh) -> Result<FrozenSolid, Error>,
+) -> Result<Vec<FrozenSolid>, Error> {
+    let mut frozen = overlaid
+        .meshes
+        .iter()
+        .enumerate()
+        .map(|(k, surface)| freeze(k, surface))
+        .collect::<Result<Vec<_>, _>>()?;
+    for _ in 0..RESTORE_SPLIT_ROUNDS {
+        let made: Vec<&VolumeMesh> = frozen.iter().map(|f| &f.2.refined.mesh).collect();
+        let again = adopt_round(overlaid, strict, &made);
+        if again.is_empty() {
+            break;
+        }
+        for k in again {
+            frozen[k] = freeze(k, &overlaid.meshes[k])?;
+        }
+    }
+    Ok(frozen)
+}
+
+/// One round of [`adopt_swaps`] over the solids' `made` meshes: the solids whose surface changed. A solid whose surface has
+/// changed in this round has an older mesh, which would undo the change, so its own swaps wait for the next round.
+fn adopt_round(
+    overlaid: &mut interface::Overlaid,
+    strict: &[BTreeSet<String>],
+    made: &[&VolumeMesh],
+) -> BTreeSet<usize> {
+    let mut again = BTreeSet::new();
+    for (k, mesh) in made.iter().enumerate() {
+        if !strict[k].is_empty() && !again.contains(&k) {
+            adopt_swaps(overlaid, k, mesh, &mut again);
+        }
+    }
+    again
+}
+
+/// Gives both solids of a bond the diagonal that solid `k`'s mesh has on a quad of two shared triangles, and adds the two
+/// solids to `changed`. A quad with a triangle outside the shared ones is left.
+fn adopt_swaps(
+    overlaid: &mut interface::Overlaid,
+    k: usize,
+    mesh: &VolumeMesh,
+    changed: &mut BTreeSet<usize>,
+) {
+    let interface::Overlaid { meshes, bonds } = overlaid;
+    for bond in bonds {
+        let first = bond.a.0 == k;
+        if !first && bond.b.0 != k {
+            continue;
+        }
+        let (tag, other) = if first {
+            (&bond.a.1, &bond.b)
+        } else {
+            (&bond.b.1, &bond.a)
+        };
+        let Some(has) = mesh.boundary.get(tag) else {
+            continue;
+        };
+        let has: BTreeSet<[usize; 3]> = has.iter().map(|&t| canonical(t)).collect();
+        let mine = |pair: &([usize; 3], [usize; 3])| if first { pair.0 } else { pair.1 };
+        let lost: Vec<usize> = (0..bond.shared.len())
+            .filter(|&i| !has.contains(&canonical(mine(&bond.shared[i]))))
+            .collect();
+        let mut taken = BTreeSet::new();
+        for (n, &i) in lost.iter().enumerate() {
+            for &j in &lost[n + 1..] {
+                if taken.contains(&i) || taken.contains(&j) {
+                    continue;
+                }
+                let Some(new) = other_diagonal(mine(&bond.shared[i]), mine(&bond.shared[j])) else {
+                    continue;
+                };
+                if !new.iter().all(|&t| has.contains(&canonical(t))) {
+                    continue;
+                }
+                // The other solid's nodes: a shared triangle is reversed there, its corners 0, 1, 2 its 0, 2, 1.
+                let theirs: BTreeMap<usize, usize> = [i, j]
+                    .iter()
+                    .flat_map(|&s| {
+                        let (a, b) = bond.shared[s];
+                        let (m, o) = if first { (a, b) } else { (b, a) };
+                        [(m[0], o[0]), (m[1], o[2]), (m[2], o[1])]
+                    })
+                    .collect();
+                for (slot, t) in [(i, new[0]), (j, new[1])] {
+                    let old = bond.shared[slot];
+                    let o = [theirs[&t[0]], theirs[&t[2]], theirs[&t[1]]];
+                    let (mine_old, other_old) = if first { old } else { (old.1, old.0) };
+                    replace_triangle(&mut meshes[k], tag, mine_old, t);
+                    replace_triangle(&mut meshes[other.0], &other.1, other_old, o);
+                    bond.shared[slot] = if first { (t, o) } else { (o, t) };
+                }
+                taken.extend([i, j]);
+                changed.extend([k, other.0]);
+            }
+        }
+    }
+}
+
+/// The two triangles of the quad of `a` and `b` on its other diagonal, wound as they are; `None` when they share no edge.
+fn other_diagonal(a: [usize; 3], b: [usize; 3]) -> Option<[[usize; 3]; 2]> {
+    (0..3).find_map(|k| {
+        let (u, v, w) = (a[k], a[(k + 1) % 3], a[(k + 2) % 3]);
+        (0..3).find(|&l| b[l] == v && b[(l + 1) % 3] == u).map(|l| {
+            let x = b[(l + 2) % 3];
+            [[x, v, w], [w, u, x]]
+        })
+    })
+}
+
+fn replace_triangle(m: &mut SurfaceMesh, tag: &str, old: [usize; 3], new: [usize; 3]) {
+    let old = canonical(old);
+    if let Some(t) = m
+        .boundary
+        .get_mut(tag)
+        .and_then(|ts| ts.iter_mut().find(|t| canonical(**t) == old))
+    {
+        *t = new;
+    }
+}
+
 /// Meshes several solids into one bonded mesh: the overlay, each solid frozen-meshed on its overlaid surface, the
 /// nodes merged through the overlay's shared ids (never by coordinates, ADR-0007), the shared triangles dropped
 /// from the boundary, tags by ADR-0054.
@@ -1748,6 +2054,7 @@ fn mesh_assembly(
     solids: &[(&Brep, &str)],
     max_edge: Length,
     chords: &Resolved,
+    cap: &mut Cap,
 ) -> Result<(VolumeMesh, tet10::FaceChords), Error> {
     let mut products = BTreeSet::new();
     if !solids.iter().all(|(_, product)| products.insert(*product)) {
@@ -1755,24 +2062,22 @@ fn mesh_assembly(
             what: "rumi_mesh_inhouse::mesh_solids: two solids with one product",
         });
     }
-    let (overlaid, meshed_at) = overlaid_surfaces(solids, max_edge, chords)?;
+    let (mut overlaid, meshed_at) = overlaid_surfaces(solids, max_edge, chords, cap)?;
     let mut strict: Vec<BTreeSet<String>> = vec![BTreeSet::new(); overlaid.meshes.len()];
     for bond in &overlaid.bonds {
         strict[bond.a.0].insert(bond.a.1.clone());
         strict[bond.b.0].insert(bond.b.1.clone());
     }
-    let meshes = overlaid
-        .meshes
-        .iter()
-        .zip(&strict)
-        .zip(solids)
+    let frozen = freeze_bonded(&mut overlaid, &strict, |k, surface| {
+        let none = BTreeMap::new();
+        let faces = meshed_at.faces.get(k).unwrap_or(&none);
+        let truth = Truth::new(solids[k].0, k, meshed_at.default, faces);
+        frozen_of(surface, &strict[k], max_edge, Some(&truth))
+    })?;
+    let meshes = frozen
+        .into_iter()
         .enumerate()
-        .map(|(k, ((surface, strict), (brep, product)))| {
-            let none = BTreeMap::new();
-            let faces = meshed_at.faces.get(k).unwrap_or(&none);
-            let truth = Truth::new(brep, k, meshed_at.default, faces);
-            volume_of(surface, strict, product, max_edge, Some(&truth))
-        })
+        .map(|(k, f)| finished(f, &strict[k], solids[k].1))
         .collect::<Result<Vec<_>, _>>()?;
 
     // Merge by the overlay's node ids: the corners of a shared triangle pair up (the second is reversed).
@@ -1837,6 +2142,7 @@ fn mesh_assembly(
 /// face tags of one solid are the surface mesh's (`brep:<i>`, ADR-0032). Several solids run the overlay first, mesh
 /// each on its overlaid surface, merge the nodes through the overlay's shared ids and drop the shared triangles from
 /// the boundary; their tags are `brep:<k>:<i>`, solid `k` and face `i`, and a wholly bonded face has none (ADR-0054).
+/// A run under the thin-wall cap (spec E4-05) that fails is run once more without it, and that is the result (spec E4-09).
 ///
 /// # Errors
 /// `Error::NotImplemented` for several solids of one product, and the overlay's; `Error::Failed` for no solid, a
@@ -1856,6 +2162,8 @@ pub fn mesh_solids(model: &StepModel, spec: &Spec) -> Result<VolumeMesh, Error> 
 /// The surface each solid of `model` is volume-meshed from in [`mesh_solids`], in `StepModel::solids`' order: its
 /// sized surface (`spec.max_edge`, minimum angle 20 degrees), overlaid when there are several solids. A failing
 /// solid's surface, written out, is a repro of the tet stage alone (row AZ, E4-12); [`mesh_surface`] meshes it.
+/// It is the surface of the first run that gets through this stage: [`mesh_solids`] then moves a bonded quad two solids swap to
+/// its other diagonal, and where a later stage fails under the thin-wall cap it starts again from a surface without it.
 ///
 /// # Errors
 /// `Error::Failed` `inhouse` for no solid; the surface mesher's and the overlay's, as in [`mesh_solids`].
@@ -1868,7 +2176,8 @@ pub fn solid_surfaces(model: &StepModel, spec: &Spec) -> Result<Vec<SurfaceMesh>
         [(brep, _)] => Ok(vec![sized_surface_of(brep, spec.max_edge)?]),
         solids => {
             let chords = resolve_chords(solids, spec.max_edge, &Chords::default())?;
-            Ok(overlaid_surfaces(solids, spec.max_edge, &chords)?.0.meshes)
+            or_without_cap(|cap| overlaid_surfaces(solids, spec.max_edge, &chords, cap))
+                .map(|(overlaid, _)| overlaid.meshes)
         }
     }
 }
@@ -1994,27 +2303,35 @@ fn mesh_named_at(
         });
     }
     let resolved = resolve_chords(solids, max_edge, chords)?;
-    match solids {
-        [(brep, product)] => {
-            let surface = sized_surface_at(brep, max_edge, resolved.default, &resolved.faces[0])?;
-            let truth = Truth::new(brep, 0, resolved.default, &resolved.faces[0]);
-            let mesh = validated(volume_of(
-                &surface,
-                &BTreeSet::new(),
-                product,
-                max_edge,
-                Some(&truth),
-            )?)?;
-            Ok((
-                mesh,
-                tet10::FaceChords {
-                    default: resolved.default,
-                    faces: resolved.faces,
-                },
-            ))
-        }
-        _ => mesh_assembly(solids, max_edge, &resolved),
-    }
+    or_without_cap(|cap| mesh_resolved(solids, max_edge, &resolved, cap))
+}
+
+/// One run of [`mesh_named_at`].
+fn mesh_resolved(
+    solids: &[(&Brep, &str)],
+    max_edge: Length,
+    chords: &Resolved,
+    cap: &mut Cap,
+) -> Result<(VolumeMesh, tet10::FaceChords), Error> {
+    let [(brep, product)] = solids else {
+        return mesh_assembly(solids, max_edge, chords, cap);
+    };
+    let surface = surface_in_run(brep, max_edge, chords.default, &chords.faces[0], cap)?;
+    let truth = Truth::new(brep, 0, chords.default, &chords.faces[0]);
+    let mesh = validated(volume_of(
+        &surface,
+        &BTreeSet::new(),
+        product,
+        max_edge,
+        Some(&truth),
+    )?)?;
+    Ok((
+        mesh,
+        tet10::FaceChords {
+            default: chords.default,
+            faces: chords.faces.clone(),
+        },
+    ))
 }
 
 /// `Failed` `parts` for a face tag two parts give (spec E4-18): two faces of one tag would be merged under one
@@ -2381,6 +2698,21 @@ pub fn mesh_parts_run_chords(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Given five solids of which 3 faces 1, 1 faces 0 (twice) and 2 and 4 face none; when they are grouped; then 0, 1 and 3
+    /// are one group, 3 reached through 1, and 2 and 4 are each their own.
+    /// oracle: closed-form the connected components of that graph
+    #[test]
+    fn solids_are_grouped_through_the_faces_they_may_bond() {
+        let f = |k: usize, t: &str| (k, t.to_string());
+        let pairs = [
+            (f(1, "a"), f(3, "b")),
+            (f(0, "c"), f(1, "d")),
+            (f(0, "e"), f(1, "f")),
+        ];
+        assert_eq!(facing_groups(5, &pairs), [vec![0, 1, 3], vec![2], vec![4]]);
+        assert_eq!(facing_groups(2, &[]), [vec![0], vec![1]]);
+    }
 
     /// Given a unit square of two triangles of one tag on the diagonal 0-2, wound counter-clockwise seen from +z; when it
     /// is split at a point above the square's centre; then the tag has the four triangles around the new node 4, each
@@ -2917,6 +3249,104 @@ mod tests {
             }
             other => panic!("expected NotImplemented, got {other:?}"),
         }
+    }
+
+    /// Two solids' surfaces bonded on the unit square 0-1-2-3, its diagonal 0-2: mesh 0 tags it "a", mesh 1 "b" with its
+    /// nodes numbered 10 higher and its triangles reversed. `shared` of the two triangles are the bond's.
+    fn bonded_square(shared: usize) -> interface::Overlaid {
+        let (a, b) = (vec![[0, 1, 2], [0, 2, 3]], vec![[10, 12, 11], [10, 13, 12]]);
+        let of = |tag: &str, ts: &Vec<[usize; 3]>| SurfaceMesh {
+            boundary: BTreeMap::from([(tag.to_string(), ts.clone())]),
+            ..Default::default()
+        };
+        interface::Overlaid {
+            meshes: vec![of("a", &a), of("b", &b)],
+            bonds: vec![interface::Bond {
+                a: (0, "a".into()),
+                b: (1, "b".into()),
+                shared: a.into_iter().zip(b).take(shared).collect(),
+            }],
+        }
+    }
+
+    fn with_boundary(tag: &str, triangles: &[[usize; 3]]) -> VolumeMesh {
+        VolumeMesh {
+            boundary: BTreeMap::from([(tag.to_string(), triangles.to_vec())]),
+            ..Default::default()
+        }
+    }
+
+    /// Given two solids bonded on a square, when the mesh of either has the square on its other diagonal, 1-3; then both
+    /// surfaces and the bond take 1-3, each solid with its own winding, and both are to be meshed again; taken once more,
+    /// nothing changes.
+    /// oracle: closed-form the square's two triangulations; property a shared triangle is reversed in the second solid
+    #[test]
+    fn a_diagonal_one_solid_swaps_on_a_bonded_square_is_taken_by_both() {
+        let sorted = |ts: &[[usize; 3]]| -> BTreeSet<[usize; 3]> {
+            ts.iter().map(|&t| canonical(t)).collect()
+        };
+        let (a, b) = ([[0, 1, 3], [1, 2, 3]], [[10, 13, 11], [11, 13, 12]]);
+        for (k, tag, has) in [(0, "a", a), (1, "b", b)] {
+            let mut o = bonded_square(2);
+            let mut changed = BTreeSet::new();
+            adopt_swaps(&mut o, k, &with_boundary(tag, &has), &mut changed);
+            assert_eq!(changed, BTreeSet::from([0, 1]), "from solid {k}");
+            assert_eq!(sorted(&o.meshes[0].boundary["a"]), sorted(&a));
+            assert_eq!(sorted(&o.meshes[1].boundary["b"]), sorted(&b));
+            for (x, y) in &o.bonds[0].shared {
+                assert_eq!([x[0] + 10, x[2] + 10, x[1] + 10], *y, "from solid {k}");
+            }
+            let (once, mut again) = (o.clone(), BTreeSet::new());
+            adopt_swaps(&mut o, k, &with_boundary(tag, &has), &mut again);
+            assert!(again.is_empty());
+            assert_eq!(o, once);
+        }
+    }
+
+    /// Given two solids bonded on a square, only one of whose meshes, the first's or the second's, has it on its other diagonal,
+    /// 1-3; when a round takes the swaps of both meshes; then both surfaces have 1-3. The other mesh was made before the swap, so
+    /// it has no say on it until it is made again.
+    /// oracle: metamorphic the order of the solids does not change the diagonal taken
+    #[test]
+    fn a_swap_is_not_undone_by_the_other_solids_older_mesh() {
+        let sorted = |ts: &[[usize; 3]]| -> BTreeSet<[usize; 3]> {
+            ts.iter().map(|&t| canonical(t)).collect()
+        };
+        let (a, b) = ([[0, 1, 3], [1, 2, 3]], [[10, 13, 11], [11, 13, 12]]);
+        let strict = [BTreeSet::from(["a".into()]), BTreeSet::from(["b".into()])];
+        for swapped in [0, 1] {
+            let mut o = bonded_square(2);
+            let mut made = [
+                with_boundary("a", &o.meshes[0].boundary["a"]),
+                with_boundary("b", &o.meshes[1].boundary["b"]),
+            ];
+            made[swapped] = [with_boundary("a", &a), with_boundary("b", &b)][swapped].clone();
+            let again = adopt_round(&mut o, &strict, &[&made[0], &made[1]]);
+            assert_eq!(again, BTreeSet::from([0, 1]), "swapped in {swapped}");
+            assert_eq!(
+                sorted(&o.meshes[0].boundary["a"]),
+                sorted(&a),
+                "swapped in {swapped}"
+            );
+            assert_eq!(
+                sorted(&o.meshes[1].boundary["b"]),
+                sorted(&b),
+                "swapped in {swapped}"
+            );
+        }
+    }
+
+    /// Given the square with only one of its two triangles bonded, on its other diagonal in solid 0; then nothing changes:
+    /// that diagonal would cross the bond's outline, which the boundary check refuses.
+    /// oracle: property the bond's region is the overlap of the two faces, whatever its triangles
+    #[test]
+    fn a_swap_across_the_bonds_outline_is_not_taken() {
+        let mut o = bonded_square(1);
+        let (before, mut changed) = (o.clone(), BTreeSet::new());
+        let has = with_boundary("a", &[[0, 1, 3], [1, 2, 3]]);
+        adopt_swaps(&mut o, 0, &has, &mut changed);
+        assert!(changed.is_empty());
+        assert_eq!(o, before);
     }
 
     /// Given the hex prism's passing mesh with one quad on its other diagonal; when the boundary is checked with that
@@ -4084,5 +4514,132 @@ mod tests {
             pt(3., 4., 5.),
         ];
         assert!(off_plane(&nodes, [0, 1, 2], 3, snap));
+    }
+
+    fn thin_fixture(name: &str) -> String {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/step/thin")
+            .join(name);
+        std::fs::read_to_string(path).expect("the fixture")
+    }
+
+    fn model_of(step: &str) -> StepModel {
+        let tol = DistTol::new(rumi_core::tolerance::IMPORT_BOOLEAN.length());
+        rumi_step::read(step.as_bytes(), tol, BrepChecks).expect("reads")
+    }
+
+    /// `thin_fin.step` with its finned slab made `wide` x `wide` x `thick` mm and its fin `6 - thick` mm long: a
+    /// thin plate with the 10 mm cube bonded on a corner of it. The numbers of the second solid are replaced in the text.
+    fn block_on_a_plate(wide: &str, thick: &str) -> StepModel {
+        let text = thin_fixture("thin_fin.step");
+        let at = text.rfind("MANIFOLD_SOLID_BREP").expect("two solids");
+        let (block, plate) = text.split_at(at);
+        let mut plate = plate.to_string();
+        // The fin's end first, to a mark no number has, so that no replacement is replaced again.
+        for (old, new) in [("25.", "@"), ("10.", wide), ("5.", thick), ("@", "6.")] {
+            for before in ["(", ",", "-"] {
+                plate = plate.replace(&format!("{before}{old}"), &format!("{before}{new}"));
+            }
+        }
+        model_of(&format!("{block}{plate}"))
+    }
+
+    /// Given a thin plate with a block bonded on a corner of it, at two sizes where the run under the thin-wall cap fails, one
+    /// at the overlay and one at the boundary check, and the run without the cap meshes; when it is meshed; then the mesh is
+    /// the one without the cap.
+    /// oracle: metamorphic the cap refuses no model that meshes without it (spec E4-09); fixture
+    /// `fixtures/step/thin/thin_fin.step` (`thin_fin.py`, Gmsh 4.15.2), its slab's numbers replaced
+    #[test]
+    fn a_model_the_cap_fails_on_is_meshed_without_it() {
+        for (wide, thick, h, stage) in [
+            ("20.", "1.0", 2.0, "boundary"),
+            ("25.", "0.9", 2.5, "shared edge with different nodes"),
+        ] {
+            let model = block_on_a_plate(wide, thick);
+            let (solids, h) = (named_solids(&model), Length::new(h));
+            let chords = resolve_chords(&solids, h, &Chords::default()).expect("the chords");
+            let run = |on| {
+                let mut cap = Cap { on, used: false };
+                let made = mesh_resolved(&solids, h, &chords, &mut cap);
+                (made.map(|(mesh, _)| mesh), cap.used)
+            };
+            let (capped, used) = run(true);
+            let error = capped.expect_err("the run under the cap fails").to_string();
+            assert!(used && error.contains(stage), "used {used}: {error}");
+            let (without, used) = run(false);
+            assert!(!used);
+            let spec = Spec {
+                max_edge: h,
+                import_tolerance: rumi_core::tolerance::IMPORT_BOOLEAN.length(),
+            };
+            let mesh = mesh_solids(&model, &spec).expect("meshes without the cap");
+            assert_eq!(mesh, without.expect("the run without the cap meshes"));
+        }
+    }
+
+    /// Given the sheet of the next test; when its surface is made in a process of its own; then its stderr has one warning that the
+    /// thin-wall cap was dropped, with the error under it.
+    /// oracle: property a mesh made without the cap says so on stderr, and the result does not (director, 2026-12-23)
+    #[test]
+    fn a_dropped_cap_is_a_warning_on_stderr() {
+        let test = "tests::a_sheet_over_the_point_budget_under_the_cap_is_surfaced_without_it";
+        let out = std::process::Command::new(std::env::current_exe().expect("this test"))
+            .args([test, "--exact", "--nocapture"])
+            .output()
+            .expect("runs");
+        assert!(out.status.success());
+        let err = String::from_utf8_lossy(&out.stderr);
+        let warnings: Vec<&str> = err.lines().filter(|l| l.starts_with("warning: ")).collect();
+        assert_eq!(warnings.len(), 1, "stderr was {err:?}");
+        assert!(warnings[0].contains("without the thin-wall cap"), "{err:?}");
+        assert!(warnings[0].contains("insertion budget"), "{err:?}");
+    }
+
+    /// Given the sheet of the next test; when its surface is made in a process whose stderr nobody reads any more; then the surface is
+    /// made all the same.
+    /// oracle: property a warning that cannot be written loses no mesh
+    #[test]
+    fn a_dropped_cap_with_stderr_closed_still_gives_its_surface() {
+        let test = "tests::a_sheet_over_the_point_budget_under_the_cap_is_surfaced_without_it";
+        let mut child = std::process::Command::new(std::env::current_exe().expect("this test"))
+            .args([test, "--exact", "--nocapture"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("starts");
+        drop(child.stderr.take());
+        assert!(child.wait().expect("ends").success());
+    }
+
+    /// Given a 1300 x 1300 x 1.01 mm sheet at 30 mm, whose cap asks for 3.03 mm triangles over all of it, more than a face's
+    /// budget of points; when its surface is made; then it is the surface without the cap.
+    /// oracle: closed-form an equilateral triangle of side 3.03 mm is 3.98 mm^2, so a face of 1.69e6 mm^2 takes over 400,000 of
+    /// them and 200,000 points, twice `Params::max_points_per_face`; fixture `fixtures/step/thin/sheet.step` (`sheet.geo`,
+    /// Gmsh 4.15.2), its numbers replaced
+    #[test]
+    fn a_sheet_over_the_point_budget_under_the_cap_is_surfaced_without_it() {
+        let text = thin_fixture("sheet.step")
+            .replace("360.", "1300.")
+            .replace("0.3)", "1.01)")
+            .replace(",0.3,", ",1.01,");
+        let model = model_of(&text);
+        let brep = &model.solids[0].brep;
+        let spec = Spec {
+            max_edge: Length::new(30.0),
+            import_tolerance: rumi_core::tolerance::IMPORT_BOOLEAN.length(),
+        };
+        let run = |on| {
+            let (chord, mut cap) = (sized_chord(spec.max_edge), Cap { on, used: false });
+            let made = surface_in_run(brep, spec.max_edge, chord, &BTreeMap::new(), &mut cap);
+            (made, cap.used)
+        };
+        let (capped, used) = run(true);
+        let error = capped.expect_err("the run under the cap fails").to_string();
+        assert!(
+            used && error.contains("insertion budget"),
+            "used {used}: {error}"
+        );
+        let surfaces = solid_surfaces(&model, &spec).expect("the surface without the cap");
+        assert_eq!(surfaces, [run(false).0.expect("the run without the cap")]);
     }
 }

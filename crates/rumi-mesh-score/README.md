@@ -51,7 +51,7 @@ size, own sizes and budget it uses unless given (`--per-diagonal` sets the basel
 committed tier (`fixtures/step/nist/`) against `fixtures/step/nist/inhouse.baseline.json`, with Gmsh as reference,
 in the gate: a few minutes, most of it the models that run out of their CPU budget. `tests/regression.rs` seeds
 regressions; `tests/budget.rs` checks the CPU limit; `tests/stall.rs` scores nist ftc_09 alone under the baseline's
-size over the diagonal (not ftc_09's own) and budget and checks it is not killed over budget (CR #3299, `improve`'s stall end test); `tests/sized.rs` checks a baseline's own sizes (read, refused
+size over the diagonal (not ftc_09's own) and budget and checks it is not killed over budget (`improve`'s stall end test, CR #3299, is proved by `rumi-mesh-inhouse`'s `tests/stall_rule.rs`); `tests/sized.rs` checks a baseline's own sizes (read, refused
 without their rule, used, and `--per-diagonal` setting them aside; CR #3319), whose ftc_09 entry `committed.rs` checks; `tests/dump.rs` round-trips the committed dumps;
 `tests/repro.rs` checks each repro of `fixtures/repro/` (`<name>.repro.json`): its dump alone fails with the recorded
 kind and words in a child, and its shrunk STEP file is smaller than its source (that the dump is that file's surface
