@@ -12,7 +12,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use rumi_core::{
-    BodyForce, Conductivity, Density, Frequency, Length, Mass, SpecificHeat, Temperature, Time,
+    BodyForce, Conductivity, Density, Force, Frequency, Length, Mass, SpecificHeat, Temperature,
+    Time,
 };
 pub use rumi_jobs::RunId;
 use rumi_mesh::VolumeMesh;
@@ -178,6 +179,17 @@ pub struct StaticResult {
     pub run: RunId,
     /// Nodal displacement `[x, y, z]` in mm, indexed by rumi node id.
     pub u: Vec<[Length; 3]>,
+}
+
+/// What [`run_static_gapped`] returns: [`StaticResult`]'s run and u, and the opening of each gap.
+#[derive(Debug, Clone)]
+pub struct GappedResult {
+    /// The CalculiX run.
+    pub run: RunId,
+    /// Nodal displacement `[x, y, z]` in mm, indexed by rumi node id (the mesh's nodes, not the gaps).
+    pub u: Vec<[Length; 3]>,
+    /// Each gap's `g` in mm, in the order of the `gap_force` the run was given.
+    pub gap: Vec<Length>,
 }
 
 /// The CalculiX version the oracle is pinned to (ADR-0016, `tools/oracle-calculix/README.md`).
@@ -420,13 +432,49 @@ pub fn run_static_tied(
     ties: &[rumi_fem::Tie],
     runs_root: &Path,
 ) -> Result<StaticResult, Error> {
+    let out = static_job(
+        mesh,
+        case,
+        &BTreeMap::new(),
+        temperature,
+        Joined {
+            equations,
+            ties,
+            gap_force: &[],
+        },
+        runs_root,
+    )?;
+    Ok(StaticResult {
+        run: out.run,
+        u: out.u,
+    })
+}
+
+/// [`run_static_tied`] with the gaps of plan #3304 (ADR-0079): `equations` may name gap `k` (a row's
+/// `gap`), `gap_force[k]` is the load on that gap's reference node (`inp::Model::gaps`, `Step::StaticGapped`;
+/// for a tension `F` it is `-F`, `agent_docs/oracles/calculix.md`), and the result holds `g` of each gap
+/// as `job.dat` prints it (`dat::read_gap`). The count of `gap_force` is the count of declared gaps: a row
+/// naming a gap beyond it is `Error::Model` (not implemented). With no gap force this is [`run_static_tied`]
+/// with no tie, deck and run, and `gap` is empty. The errors are [`run_static_tied`]'s, and a `job.dat`
+/// with no `NGAP` block or a gap missing from it is `Dat`.
+pub fn run_static_gapped(
+    mesh: &VolumeMesh,
+    case: &StaticCase,
+    temperature: &[Temperature],
+    equations: &[rumi_fem::Constraint],
+    gap_force: &[Force],
+    runs_root: &Path,
+) -> Result<GappedResult, Error> {
     static_job(
         mesh,
         case,
         &BTreeMap::new(),
         temperature,
-        equations,
-        ties,
+        Joined {
+            equations,
+            ties: &[],
+            gap_force,
+        },
         runs_root,
     )
 }
@@ -444,7 +492,26 @@ pub fn run_static_general(
     temperature: &[Temperature],
     runs_root: &Path,
 ) -> Result<StaticResult, Error> {
-    static_job(mesh, case, general, temperature, &[], &[], runs_root)
+    let out = static_job(
+        mesh,
+        case,
+        general,
+        temperature,
+        Joined::default(),
+        runs_root,
+    )?;
+    Ok(StaticResult {
+        run: out.run,
+        u: out.u,
+    })
+}
+
+/// What a static run adds to the plain deck: constraint rows, ties and the gap forces.
+#[derive(Default)]
+struct Joined<'a> {
+    equations: &'a [rumi_fem::Constraint],
+    ties: &'a [rumi_fem::Tie],
+    gap_force: &'a [Force],
 }
 
 fn static_job(
@@ -452,10 +519,14 @@ fn static_job(
     case: &StaticCase,
     general: &BTreeMap<String, GeneralMaterial>,
     temperature: &[Temperature],
-    equations: &[rumi_fem::Constraint],
-    ties: &[rumi_fem::Tie],
+    joined: Joined,
     runs_root: &Path,
-) -> Result<StaticResult, Error> {
+) -> Result<GappedResult, Error> {
+    let Joined {
+        equations,
+        ties,
+        gap_force,
+    } = joined;
     let constraints =
         rumi_structural::constraints(mesh, &case.rollers, &case.mounts).map_err(|e| {
             Error::Model {
@@ -469,11 +540,21 @@ fn static_job(
         general: general.clone(),
         equations: equations.to_vec(),
         ties: ties.to_vec(),
+        gaps: gap_force.len(),
         ..inp::Model::default()
     };
-    let step = inp::Step::Static {
-        body_force: case.body_force,
-        temperature,
+    // No gap force is `Static`'s deck, byte for byte.
+    let step = if gap_force.is_empty() {
+        inp::Step::Static {
+            body_force: case.body_force,
+            temperature,
+        }
+    } else {
+        inp::Step::StaticGapped {
+            body_force: case.body_force,
+            temperature,
+            gap_force,
+        }
     };
     let (run, dat) = run_job(mesh, &model, &step, runs_root)?;
     let u = dat::read(&dat, mesh.nodes.len())?
@@ -481,7 +562,12 @@ fn static_job(
         .ok_or_else(|| Error::Dat {
             detail: "job.dat has no displacements block".into(),
         })?;
-    Ok(StaticResult { run: run.id, u })
+    let gap = dat::read_gap(&dat, mesh.nodes.len(), gap_force.len())?;
+    Ok(GappedResult {
+        run: run.id,
+        u,
+        gap,
+    })
 }
 
 /// Runs CalculiX's frequency analysis (`*FREQUENCY`, ADR-0066) on `mesh` under `runs_root`: the lowest
@@ -718,5 +804,89 @@ mod tests {
         let tied = run_static_tied(&mesh, &case, &t, &[], &[], &root).expect("run_static_tied");
         assert_eq!(plain.run, tied.run);
         assert_eq!(deck(&plain.run), deck(&tied.run));
+    }
+
+    /// oracle: spec CalculiX 2.23 manual, `*EQUATION` and `*CLOAD` on a reference node (the deck
+    /// `inp::tests::declared_gap_writes_a_reference_node` writes). A row `u_z(top node) = g` with the gap
+    /// node loaded by -1000 N pulls the held bar's top node down by what the gap reads: `g` of the
+    /// `NGAP` block is `u_z` of the node in the `NALL` block, the same number printed twice. Without a
+    /// gap force the entry is `run_static_tied`'s, deck and run; a row naming a second gap is refused.
+    #[test]
+    fn gapped_entry_returns_each_g() {
+        use rumi_core::{Cte, Ratio, Stress};
+        let mesh = prism();
+        let root = fresh_dir("rumi-ccx-gapped");
+        let zero = Some(Length::new(0.0));
+        let case = StaticCase {
+            t_ref: Temperature::new(293.15),
+            materials: BTreeMap::from([(
+                "bar".to_string(),
+                ElasticMaterial {
+                    e: Stress::new(70e9),
+                    nu: Ratio::new(0.3),
+                    alpha: Cte::new(2e-6),
+                },
+            )]),
+            body_force: [BodyForce::new(0.0); 3],
+            rollers: vec![(
+                FacePlane {
+                    axis: Axis::Z,
+                    at: Length::new(0.0),
+                },
+                Axis::Z,
+            )],
+            mounts: vec![
+                Mount::Point {
+                    at: pt(0.0, 0.0, 0.0),
+                    u: [zero, zero, None],
+                },
+                Mount::Point {
+                    at: pt(10.0, 0.0, 0.0),
+                    u: [None, zero, None],
+                },
+            ],
+        };
+        let t = vec![Temperature::new(293.15); mesh.nodes.len()];
+        let row = |gap| rumi_fem::Constraint {
+            slave: (3, 2),
+            terms: Vec::new(),
+            gap: Some(gap),
+            b: 0.0,
+        };
+
+        let got = run_static_gapped(
+            &mesh,
+            &case,
+            &t,
+            &[row((0, 1.0))],
+            &[Force::new(-1000.0)],
+            &root,
+        )
+        .expect("run_static_gapped");
+        assert_eq!(got.u.len(), mesh.nodes.len());
+        assert_eq!(got.gap.len(), 1);
+        let (g, uz) = (got.gap[0].value(), got.u[3][2].value());
+        assert!(g < 0.0, "a downward load opens the gap downward: {g}");
+        let tol = rumi_core::tolerance::XCHECK_U_REL.ratio().value();
+        assert!((g - uz).abs() <= tol * uz.abs(), "g {g} u_z {uz}");
+
+        let err = run_static_gapped(
+            &mesh,
+            &case,
+            &t,
+            &[row((1, 1.0))],
+            &[Force::new(-1000.0)],
+            &root,
+        )
+        .expect_err("gap 1 is not declared");
+        assert!(
+            matches!(&err, Error::Model { detail } if detail.contains("not implemented")),
+            "{err}"
+        );
+
+        let plain = run_static_tied(&mesh, &case, &t, &[], &[], &root).expect("run_static_tied");
+        let none = run_static_gapped(&mesh, &case, &t, &[], &[], &root).expect("no gap force");
+        assert_eq!(plain.run, none.run);
+        assert!(none.gap.is_empty());
     }
 }

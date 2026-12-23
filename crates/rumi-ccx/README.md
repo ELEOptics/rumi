@@ -28,6 +28,12 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
   (`&[rumi_fem::Tie]`). With both slices empty the deck and run id are the plain ones (test
   `tied_entries_without_rows_write_the_plain_deck`). Refusals are those of `Model::equations` and
   `Model::ties`.
+- `run_static_gapped(&VolumeMesh, &StaticCase, &[Temperature], equations, gap_force: &[Force], runs_root) ->
+  Result<GappedResult, Error>` (plan #3304): `run_static_tied` without ties and with the gaps the rows' `gap`
+  names, `gap_force[k]` loading gap `k` (`-F` for a tension `F`). `GappedResult { run, u, gap }` holds `u` of
+  the mesh's nodes and each `g` in mm, read from the `NGAP` block by `dat::read_gap` (`dat::read` skips that
+  block). With no gap force the deck and run id are `run_static_tied`'s. Tests: `dat::tests::reads_the_gap_block`
+  and `tests::gapped_entry_returns_each_g`.
 - `ModalCase { materials, density, rollers, mounts, modes }` and `run_modal(&VolumeMesh, &ModalCase, runs_root)
   -> Result<ModalResult, Error>` (roadmap row `modal`, ADR-0066): a `*FREQUENCY, SOLVER=SPOOLES` step with a
   `*DENSITY` per region (kg/m³); `ModalResult` holds the run and the lowest `modes` frequencies (Hz) read from
@@ -55,8 +61,8 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
 - `Model::gaps` (a count, plan #3304) declares the gap reference nodes the rows' `gap` index names: gap `k` is node
   `mesh.nodes.len() + k + 1` in `*NODE, NSET=NGAP` (not `NALL`), at the origin, its dof 1 the `g` term written
   `-c_g` (none when `c_g` is 0). `Step::StaticGapped` adds the gap forces as `*CLOAD` on dof 1 and
-  `*NODE PRINT, NSET=NGAP` of `U`; test: `inp::tests::declared_gap_writes_a_reference_node`. `dat::read` does not
-  read the `NGAP` block yet.
+  `*NODE PRINT, NSET=NGAP` of `U`; test: `inp::tests::declared_gap_writes_a_reference_node`. `run_static_gapped` reads
+  the block.
 - `Model::ties` (`rumi_fem::Tie`, ADR-0079) are written after the equations as two element-face `*SURFACE`s
   (`TIES<n>` slave, `TIEM<n>` master; tet face numbers as `*FILM` uses, `Sn`) and `*TIE, NAME=TIE<n>, ADJUST=NO`
   with the slave first, so CalculiX keeps the slave nodes where rumi has them. A quad face on either tag
