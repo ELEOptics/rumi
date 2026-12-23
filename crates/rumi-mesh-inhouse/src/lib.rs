@@ -4696,7 +4696,9 @@ mod tests {
 
     /// The path of `text` written as `<name>/part.step`, and a runs root beside it, in a fresh scratch directory.
     fn step_and_root(name: &str, text: &str) -> (std::path::PathBuf, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("rumi-{name}-{}", std::process::id()));
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/tmp/rumi-mesh-inhouse-lib")
+            .join(name);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("a scratch directory");
         let step = dir.join("part.step");
@@ -4717,7 +4719,9 @@ mod tests {
     /// oracle: property the run's record and its id (spec E4-09, Run); fixture `fixtures/step/thin/thin_fin.step`, its numbers replaced
     #[test]
     fn a_dropped_cap_is_noted_in_its_run() {
-        let (step, root) = step_and_root("capnote", &block_on_a_plate("20.", "1.0"));
+        // The test below runs this one in a process of its own, at the same time, so in a directory of its own.
+        let name = std::env::var("RUMI_TEST_CAPNOTE_DIR").unwrap_or("capnote".into());
+        let (step, root) = step_and_root(&name, &block_on_a_plate("20.", "1.0"));
         let (made, mesh) = mesh_step(&step, &at_size(2.0), &root).expect("meshes");
         assert!(!made.hit);
         let note = std::fs::read(made.dir.join("thin_wall_cap.json")).expect("the note");
@@ -4755,6 +4759,7 @@ mod tests {
                 "--exact",
                 "--nocapture",
             ])
+            .env("RUMI_TEST_CAPNOTE_DIR", "capnote-child")
             .output()
             .expect("runs");
         assert!(out.status.success());
