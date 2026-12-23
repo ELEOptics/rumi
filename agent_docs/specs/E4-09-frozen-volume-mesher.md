@@ -35,7 +35,9 @@
   swap is made: after `refine_frozen_sized`, not `recover_split`, and "recovers and refines" for "recovers"; then the
   user's "Accept both" for those two phrases and for the two fetched meshes it changes, 2026-12-17, relayed by the
   director: stc_09 ap242-e3, one quad split, 75,418 to 75,516 tets, and ftc_08 ap242-e2, two quads, 1,007,682 to
-  1,007,452 tets, both under-bar at the same min dihedral; no committed-tier model changes; Inputs)
+  1,007,452 tets, both under-bar at the same min dihedral; no committed-tier model changes; Inputs);
+  one size field per bonded group, the shared splits and the shared diagonals by CR [#3414] (the user's "Approve", 2026-12-23, relayed by the
+  director; Inputs, Outputs)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
@@ -100,6 +102,12 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
   largest chord in use, not `MESH_CHORD`. A Tet10 mesh moves a mid node across parts onto a curve within twice the
   smallest chord among its edge's faces (the faces of the tags its boundary triangles carry, at the chord each was
   meshed at); `MID_NODE_SAG` (twice `MESH_CHORD`) is that bound at the default chord.
+- **One size field per bonded group.** Solids whose faces may bond, directly or through others, are one group. Where any of them has a
+  thin wall (E4-05), all of them are meshed under the feature points of all, so an edge two of them have is graded alike.
+- **Shared splits.** A boundary piece that E4-05 step 6 splits in one solid and not in another leaves a shared edge with different
+  nodes. Where the overlay finds one, the splits on faces that may bond are given to every solid of the group: each splits its own copy
+  of the piece, found by its ends within `COINCIDENT`, and the group is meshed again, at most `RESTORE_SPLIT_ROUNDS` times. With no new
+  split, or after the last round, the refusal stands. This holds with or without a thin wall.
 - Errors: `Failed { what: "chord" }` for a chord not finite, not above zero or over `h`, before anything is read or
   meshed; and for a tag no face has, before the runs root is touched for parts, and leaving no run for a STEP.
 - Run: `params.json` adds `chord_mm` (when `default` is given) and `chord_by_tag` (`[{"chord_mm", "tag"}]`, sorted by
@@ -239,7 +247,9 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
   the other way between the same two nodes, points newer than it skipped. Any other extra vertex, a point with another star, or
   a winding that breaks the merge or the tiling is refused. `mesh_solids`' boundary check accepts exactly that
   difference and refuses any other (`Failed "boundary"`). A triangle on a face the overlay bonded stays strict: it must equal the overlaid surface's, and a swap there
-  is refused (`Failed "boundary"`; the assembly item [#2485]), because two solids must hold the same triangles there. A
+  is refused (`Failed "boundary"`; the assembly item [#2485]), because two solids must hold the same triangles there. Before that check, a quad of two shared triangles that one solid's restoring step (E4-08 step 1) puts on its other diagonal is put on
+  it in both solids' surfaces, and both are tetrahedralized again, at most `RESTORE_SPLIT_ROUNDS` times. The check is unchanged: a quad
+  the solids still disagree on is refused. A
   Steiner point on a bonded face is refused too (`Failed "boundary"`, CR [#3223]): the other solid would not share it.
 - `refined.exception`: the ascending indices of the tets the driver does not promise (the exception, below).
 - Outside the exception no tet has a radius-edge ratio above `bound`. **Nothing is promised about the dihedral**, and no
@@ -622,3 +632,4 @@ edges.
 [#3363]: https://github.com/ELEOptics/rumi/pull/3363
 [#3364]: https://github.com/ELEOptics/rumi/issues/3364
 [#3370]: https://github.com/ELEOptics/rumi/issues/3370
+[#3414]: https://github.com/ELEOptics/rumi/issues/3414

@@ -501,7 +501,7 @@ pub const MESH_THIN_K: Ratio = Ratio::new(3.0);
 
 /// The least size the thin-wall cap asks for, as a ratio of the mesh size h (spec E4-05, the thin-wall cap): a wall whose
 /// 3 t is under this times h, so thinner than h / 30, gives no feature point and is meshed as without the cap. 0.1
-/// (ratio). **Provisional: the value waits for the user.** A flat face of side L takes about 2 (L / s)^2 triangles
+/// (ratio). The value is the user's ("Stop at 1/30", CR #3414, 2026-12-23). A flat face of side L takes about 2 (L / s)^2 triangles
 /// at size s, so the cost grows as the square of h / t. Measured on 360 x 360 mm sheets at 30 mm: 0.3 mm thick (3 t = 0.03 h) the
 /// cap goes over the face budget, and held to 0.15 h it takes 24 times the CPU time for a worst dihedral of 2.2
 /// degrees against 0.5; 1 mm thick (0.1 h) it takes 1.8 to 9.8 degrees. On the fetched NIST parts the least 3 t is 0.12 to 0.97 h,
