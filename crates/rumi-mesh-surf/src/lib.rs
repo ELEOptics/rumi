@@ -942,16 +942,16 @@ mod tests {
         assert_eq!(redo, BTreeSet::from([face]));
     }
 
-    /// Given one triangular face meshed at 1 mm under a thin wall that asks for 0.01 mm at its corner, with a budget of 5
-    /// points; when it goes over the budget; then the error says the pass ran under the thin-wall cap, with its one point
-    /// and that size, and without the wall there is no error.
+    /// Given one triangular face of 10 mm sides meshed at 10 mm under a thin wall that asks for 0.01 mm at its corner, with a
+    /// budget of 5 points; when it goes over the budget; then the error says the pass ran under the thin-wall cap, with its one point
+    /// and that size; and without the wall the face's error does not name the cap.
     /// oracle: closed-form the walls given
     #[test]
     fn an_error_under_the_thin_wall_cap_names_it() {
         let (brep, solid) = triangle(LoopKind::Outer, None);
         let params = Params {
             sizing: Some(Sizing {
-                max_edge: Length::new(1.0),
+                max_edge: Length::new(10.0),
                 min_angle: Angle::new(20f64.to_radians()),
             }),
             max_points_per_face: 5,
@@ -961,7 +961,9 @@ mod tests {
         let mesh = |walls: &ThinWalls| {
             mesh_under_walls(&brep, solid, &params, &BTreeMap::new(), walls).map(|_| ())
         };
-        mesh(&walls).expect("no wall");
+        // One open face is no closed surface, so there is an error without a wall too.
+        let open = format!("{:?}", mesh(&walls).expect_err("an open surface"));
+        assert!(!open.contains("thin-wall cap"), "{open}");
         walls.extend(&ThinWalls {
             points: vec![[0.0, 0.0, 0.0]],
             sizes: vec![0.01],
