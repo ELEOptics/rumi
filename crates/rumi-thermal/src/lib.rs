@@ -433,7 +433,8 @@ pub fn run_steady_on_mesh_joined(
 /// plane also holds (`slave node <i> of tie <slave>→<master> is also held by fixed face <tag>`), a node
 /// the slave of two ties (naming both), and what `rumi_fem::tie_rows` refuses (a slave off every master
 /// triangle, a tag the mesh lacks, a node on both tags); a row clash the solve finds names the ties of both
-/// rows. `Error::NotImplemented`: ties with `tensors`, and a master tag with quads (row AX).
+/// rows. A master quad is interpolated bilinearly. `Error::NotImplemented`: ties with `tensors`, and a master
+/// quad off its plane by more than `COINCIDENT` (row AY).
 #[allow(clippy::too_many_arguments)] // the issue's signature: the joined run's arguments plus `ties`
 pub fn run_steady_on_mesh_tied(
     mesh: &VolumeMesh,

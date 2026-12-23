@@ -116,8 +116,8 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
   (slave and master names, in order) only when not empty, so with none this is the joined run, id and files.
   A slave node a fixed face or plane also holds (`... of tie <slave>→<master> is also held by fixed face <tag>`),
   a node the slave of two ties, a slave off every master triangle, or a tag the mesh lacks is `Error::Failed`
-  (`tie`) before the run directory exists; ties with `tensors`, or a master tag with quads (row AX), are
-  `Error::NotImplemented`. Tests: the inline `tie` tests and `tests/tied_bar.rs`.
+  (`tie`) before the run directory exists; a master quad is interpolated bilinearly (`Quad4`), and ties with `tensors`, or a master quad
+  off its plane by more than `COINCIDENT` (row AY), are `Error::NotImplemented`. Tests: the inline `tie` tests and `tests/tied_bar.rs`.
 - `ConductivityTensor`, `MaterialFrame`: re-exports from `rumi-fem`.
 - `FacePlane { axis, at }`: the axis-aligned plane whose boundary faces are selected. `Axis`: X, Y, Z.
   Both are defined in `rumi-mesh` and re-exported here.
