@@ -97,8 +97,8 @@ The run's input hashes cover `job.inp`, so the model is part of the run id.
     axially, 1000 N; every case below exited 0 with no warning). The normal must point out of the elements whose
     faces are listed: with it pointing into them the bar is in compression (-F/A) while the reference node still
     reads +FL/(EA). A face listed twice, or faces of both sides, give a wrong stress. The client refuses all three.
-    The normal's length does not matter. A cut with a face missing also runs with a wrong stress, and the client
-    does not detect it: list the whole cut.
+    The normal's length does not matter. A cut with a face missing also runs with a wrong stress; the client refuses
+    a cut whose outline stops inside the mesh.
   - Entry point: `run_static_pretensioned` takes the sections and one tension per section and returns each opening.
   - The `NALL` print of a node on the cut is the side the normal points to; the listed elements' side is not printed.
 - `job.dat` format. `*NODE PRINT, NSET=<set>` (keys `U` and `NT`) prints a header line
