@@ -34,6 +34,12 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
   the mesh's nodes and each `g` in mm, read from the `NGAP` block by `dat::read_gap` (`dat::read` skips that
   block). With no gap force the deck and run id are `run_static_tied`'s. Tests: `dat::tests::reads_the_gap_block`
   and `tests::gapped_entry_returns_each_g`.
+- `run_static_pretensioned(&VolumeMesh, &StaticCase, &[Temperature], sections: &[inp::PretensionSection],
+  tension: &[Force], runs_root) -> Result<GappedResult, Error>` (plan #3304): `run_static` with CalculiX's own
+  `*PRE-TENSION SECTION` on the undivided hex mesh, `tension[k]` (`+F`) across `sections[k]`. `GappedResult::gap` holds each
+  section's opening in mm, positive for tension (the opposite sign to a gap's `g`); `u` at a node on the cut is that of the side
+  the normal points to. With no section the deck and run id are `run_static`'s. Test:
+  `tests::pretensioned_entry_returns_the_opening` (a hex bar against `F L / (E A)`).
 - `ModalCase { materials, density, rollers, mounts, modes }` and `run_modal(&VolumeMesh, &ModalCase, runs_root)
   -> Result<ModalResult, Error>` (roadmap row `modal`, ADR-0066): a `*FREQUENCY, SOLVER=SPOOLES` step with a
   `*DENSITY` per region (kg/m³); `ModalResult` holds the run and the lowest `modes` frequencies (Hz) read from

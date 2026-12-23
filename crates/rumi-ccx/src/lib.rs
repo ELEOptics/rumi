@@ -2,7 +2,7 @@
 //! loads and supports through `ccx` as a subprocess exchanging files, for the cross-check of
 //! `tests/cross_check.rs`. CalculiX is GPL: its manual and binary only, never its source (ADR-0002).
 //!
-//! `run_thermal` and `run_static` create a `rumi-jobs` run (tool `calculix`), write `job.inp`, run
+//! `run_thermal`, `run_static` and their variants create a `rumi-jobs` run (tool `calculix`), write `job.inp`, run
 //! `ccx -i job` there and read `job.dat`.
 
 pub mod dat;
@@ -182,14 +182,15 @@ pub struct StaticResult {
     pub u: Vec<[Length; 3]>,
 }
 
-/// What [`run_static_gapped`] returns: [`StaticResult`]'s run and u, and the opening of each gap.
+/// What [`run_static_gapped`] and [`run_static_pretensioned`] return: [`StaticResult`]'s run and u, and the
+/// opening of each gap or section.
 #[derive(Debug, Clone)]
 pub struct GappedResult {
     /// The CalculiX run.
     pub run: RunId,
     /// Nodal displacement `[x, y, z]` in mm, indexed by rumi node id (the mesh's nodes, not the gaps).
     pub u: Vec<[Length; 3]>,
-    /// Each gap's `g` in mm, in the order of the `gap_force` the run was given.
+    /// Each gap's `g`, or each section's opening, in mm, in the order of the forces the run was given.
     pub gap: Vec<Length>,
 }
 
@@ -441,7 +442,7 @@ pub fn run_static_tied(
         Joined {
             equations,
             ties,
-            gap_force: &[],
+            ..Joined::default()
         },
         runs_root,
     )?;
@@ -473,8 +474,46 @@ pub fn run_static_gapped(
         temperature,
         Joined {
             equations,
-            ties: &[],
             gap_force,
+            ..Joined::default()
+        },
+        runs_root,
+    )
+}
+
+/// [`run_static`] with bolt pretensions as CalculiX's own `*PRE-TENSION SECTION` (plan #3304, ADR-0079):
+/// `mesh` is undivided, `sections[k]` is a cut through its hexes (`inp::PretensionSection`) and `tension[k]` the
+/// force across it, positive for tension. The result's `gap` holds each section's opening, positive for tension:
+/// the opposite sign to the `g` of [`run_static_gapped`] and of rumi's rows. `u` at a node on a cut is that of the side the
+/// normal points to. The errors are [`run_static`]'s; `Model` is also a tension list that is not one per
+/// section, or a section the card gets wrong, such as a tet face (`inp::write_model`). With no section this is
+/// [`run_static`], deck and run, and `gap` is empty.
+pub fn run_static_pretensioned(
+    mesh: &VolumeMesh,
+    case: &StaticCase,
+    temperature: &[Temperature],
+    sections: &[inp::PretensionSection],
+    tension: &[Force],
+    runs_root: &Path,
+) -> Result<GappedResult, Error> {
+    if tension.len() != sections.len() {
+        return Err(Error::Model {
+            detail: format!(
+                "{} tensions for {} pretension sections",
+                tension.len(),
+                sections.len()
+            ),
+        });
+    }
+    static_job(
+        mesh,
+        case,
+        &BTreeMap::new(),
+        temperature,
+        Joined {
+            sections,
+            gap_force: tension,
+            ..Joined::default()
         },
         runs_root,
     )
@@ -507,11 +546,13 @@ pub fn run_static_general(
     })
 }
 
-/// What a static run adds to the plain deck: constraint rows, ties and the gap forces.
+/// What a static run adds to the plain deck: constraint rows, ties, pretension sections, and the force on
+/// each reference node, the gaps' then the sections' (at least one per section).
 #[derive(Default)]
 struct Joined<'a> {
     equations: &'a [rumi_fem::Constraint],
     ties: &'a [rumi_fem::Tie],
+    sections: &'a [inp::PretensionSection],
     gap_force: &'a [Force],
 }
 
@@ -526,6 +567,7 @@ fn static_job(
     let Joined {
         equations,
         ties,
+        sections,
         gap_force,
     } = joined;
     let constraints =
@@ -541,7 +583,8 @@ fn static_job(
         general: general.clone(),
         equations: equations.to_vec(),
         ties: ties.to_vec(),
-        gaps: gap_force.len(),
+        gaps: gap_force.len() - sections.len(),
+        sections: sections.to_vec(),
         ..inp::Model::default()
     };
     // No gap force is `Static`'s deck, byte for byte.
@@ -887,6 +930,130 @@ mod tests {
 
         let plain = run_static_tied(&mesh, &case, &t, &[], &[], &root).expect("run_static_tied");
         let none = run_static_gapped(&mesh, &case, &t, &[], &[], &root).expect("no gap force");
+        assert_eq!(plain.run, none.run);
+        assert!(none.gap.is_empty());
+    }
+
+    /// oracle: closed-form, the pretensioned bar (ADR-0079): a 10 x 10 x 20 mm bar of 5 mm `C3D8` with both ends
+    /// held axially and a tension F across a cut at z = 5 mm strains uniformly by `e = F / (E A)`, so the cut
+    /// opens by `+e L` (the card's sign, #3106), `u_z` is `e z` under the cut and `e (z - L)` above it (the cut's
+    /// nodes print the upper side, where the normal points), and `u_x`, `u_y` are `-nu e x`, `-nu e y`. A
+    /// uniform strain is exact on `C3D8`, so the miss is the `.dat` print's (`XCHECK_U_REL`).
+    #[test]
+    fn pretensioned_entry_returns_the_opening() {
+        use rumi_core::{Cte, Ratio, Stress};
+        let node = |i: usize, j: usize, k: usize| (k * 3 + j) * 3 + i;
+        let mut mesh = VolumeMesh::default();
+        for k in 0..=4 {
+            for j in 0..3 {
+                for i in 0..3 {
+                    let [x, y, z] = [i, j, k].map(|c| 5.0 * f64::from(c));
+                    mesh.nodes.push(pt(x, y, z));
+                }
+            }
+        }
+        for k in 0..4 {
+            for j in 0..2 {
+                for i in 0..2 {
+                    let layer = |k| {
+                        [
+                            node(i, j, k),
+                            node(i + 1, j, k),
+                            node(i + 1, j + 1, k),
+                            node(i, j + 1, k),
+                        ]
+                    };
+                    let ([a, b, c, d], [e, f, g, h]) = (layer(k), layer(k + 1));
+                    mesh.hexes.push([a, b, c, d, e, f, g, h]);
+                    if k == 0 {
+                        let quads = mesh.boundary_quads.entry("bottom".into()).or_default();
+                        quads.push([a, d, c, b]);
+                    }
+                    if k == 3 {
+                        let quads = mesh.boundary_quads.entry("top".into()).or_default();
+                        quads.push([e, f, g, h]);
+                    }
+                }
+            }
+        }
+        mesh.regions = vec!["bar".to_string(); mesh.hexes.len()];
+
+        let (young, nu, area, length, cut) = (200e9, 0.3, 1e-4, 20.0, 5.0);
+        let zero = Some(Length::new(0.0));
+        let roller = |at| {
+            let plane = FacePlane {
+                axis: Axis::Z,
+                at: Length::new(at),
+            };
+            (plane, Axis::Z)
+        };
+        let case = StaticCase {
+            t_ref: Temperature::new(293.15),
+            materials: BTreeMap::from([(
+                "bar".to_string(),
+                ElasticMaterial {
+                    e: Stress::new(young),
+                    nu: Ratio::new(nu),
+                    alpha: Cte::new(1.2e-5),
+                },
+            )]),
+            body_force: [BodyForce::new(0.0); 3],
+            rollers: vec![roller(0.0), roller(length)],
+            mounts: vec![
+                Mount::Point {
+                    at: pt(0.0, 0.0, 0.0),
+                    u: [zero, zero, None],
+                },
+                Mount::Point {
+                    at: pt(10.0, 0.0, 0.0),
+                    u: [None, zero, None],
+                },
+            ],
+        };
+        let t = vec![case.t_ref; mesh.nodes.len()];
+        // The top faces (S2) of the four cells under the cut.
+        let section = inp::PretensionSection {
+            faces: (0..4).map(|c| (c, 2)).collect(),
+            normal: [0.0, 0.0, 1.0].map(Ratio::new),
+        };
+        let root = fresh_dir("rumi-ccx-pretensioned");
+        let run = |sections: &[inp::PretensionSection], tension: &[Force]| {
+            run_static_pretensioned(&mesh, &case, &t, sections, tension, &root)
+        };
+
+        let tol = rumi_core::tolerance::XCHECK_U_REL.ratio().value();
+        for force in [1000.0, -1000.0] {
+            let got = run(std::slice::from_ref(&section), &[Force::new(force)])
+                .expect("run_static_pretensioned");
+            let strain = force / (young * area);
+            assert_eq!(got.gap.len(), 1, "one section, one opening");
+            let (opening, want) = (got.gap[0].value(), strain * length);
+            let miss = (opening - want).abs() / want.abs();
+            let (mut diff, mut norm) = (0.0, 0.0);
+            for (p, u) in mesh.nodes.iter().zip(&got.u) {
+                let [x, y, z] = [p.x, p.y, p.z].map(Length::value);
+                let uz = if z < cut { z } else { z - length };
+                for (u, want) in u.iter().zip([-nu * x, -nu * y, uz]) {
+                    diff += (u.value() - strain * want).powi(2);
+                    norm += (strain * want).powi(2);
+                }
+            }
+            let du = (diff / norm).sqrt();
+            println!(
+                "F {force} N: opening {opening:e} mm, F L / (E A) {want:e} mm, miss {miss:e}; du {du:e}"
+            );
+            assert!(miss <= tol, "opening {opening} mm, F L / (E A) {want} mm");
+            assert!(du <= tol, "relative L2 du {du}");
+        }
+
+        // One tension per section, or no run; no section is the plain deck.
+        let err = run(std::slice::from_ref(&section), &[]).expect_err("no tension");
+        assert!(
+            matches!(&err, Error::Model { detail } if detail.contains("0 tensions for 1 pretension")),
+            "{err}"
+        );
+        let plain = run_static(&mesh, &case, &t, &root).expect("run_static");
+        let none = run(&[], &[]).expect("no section");
         assert_eq!(plain.run, none.run);
         assert!(none.gap.is_empty());
     }
