@@ -146,6 +146,18 @@ Committed `thin/thin_plate.step`: SHA-256 `5ff6942b5ba30bb0e47306695af6a39a6668d
 it (`agent_docs/oracles/gmsh.md`, "step_import"), the Gmsh venv's `bin` on `PATH`: one volume, 6 faces, 12 edges, area
 29,760 mm², volume 28,800 mm³, centroid (60, 60, 1) mm.
 
+`thin/sheet.step`, from `fixtures/step/thin/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+gmsh sheet.geo -0 -o sheet.step -format step
+```
+
+A 360 x 360 x 0.3 mm sheet at the origin (`Box(1) = {0, 0, 0, 360, 360, 0.3}`, OpenCASCADE), 6 planar faces: a wall 1,200
+times thinner than it is wide, too thin for the thin-wall cap to help at 30 mm (row graded-surface;
+`crates/rumi-mesh-inhouse/tests/thin_wall.rs`). Made as the plate, 2026-12-22; its `FILE_NAME` timestamp is not pinned either.
+Committed `thin/sheet.step`: SHA-256 `16bb8312327647a7e6ab6bb60514bffccc05d4d98731682e5cc8361fcf2e993d`. `thin/sheet.oracle.json` and
+`thin/sheet.mass.json` are recorded as the plate's.
+
 `thin/thin_fin.step`, from `fixtures/step/thin/` with the Gmsh venv's `bin` on `PATH`:
 
 ```sh
