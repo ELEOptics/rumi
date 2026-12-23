@@ -39,6 +39,33 @@ pub(crate) fn write_mesh_files(dir: &Path, mesh: &VolumeMesh) -> Result<(), Erro
     std::fs::write(&path, write_vtk(mesh, None, None)).map_err(|e| io(&path, &e))
 }
 
+/// The file of a run whose mesh was made without the thin-wall cap because the run under it failed (spec E4-09, Run):
+/// `{"dropped": "<the error under the cap>"}`. Any other run has none.
+pub(crate) const CAP_NOTE: &str = "thin_wall_cap.json";
+
+/// Writes [`CAP_NOTE`] with `error` into `dir`.
+pub(crate) fn write_cap_note(dir: &Path, error: &str) -> Result<(), Error> {
+    let path = dir.join(CAP_NOTE);
+    let note = serde_json::json!({ "dropped": error }).to_string();
+    std::fs::write(&path, note).map_err(|e| io(&path, &e))
+}
+
+/// The error [`CAP_NOTE`] of `dir` holds, `None` with no such file.
+pub(crate) fn read_cap_note(dir: &Path) -> Result<Option<String>, Error> {
+    let path = dir.join(CAP_NOTE);
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(io(&path, &e)),
+    };
+    let note: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|e| run_error(&path, &e.to_string()))?;
+    match note["dropped"].as_str() {
+        Some(error) => Ok(Some(error.to_string())),
+        None => Err(run_error(&path, "no dropped error")),
+    }
+}
+
 fn index_list<const N: usize>(
     path: &Path,
     v: &serde_json::Value,

@@ -17,6 +17,7 @@
 //! budget), then the entry, each a JSON line; `step-at` meshes at a fixed size (a repro at its source's size), `dump-at` a
 //! surface dump alone. `dump` writes the surface each solid is volume-meshed from at that size
 //! (`rumi_mesh_inhouse::solid_surfaces`) as `<prefix>-<k>.txt`, solid `k` from 0, in `fixtures/repro/`'s dump format.
+//! For a part whose volume fails under the thin-wall cap that is the capped surface, although the part is then meshed again without.
 
 use std::path::PathBuf;
 use std::process::ExitCode;

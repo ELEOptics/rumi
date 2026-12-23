@@ -16,6 +16,9 @@ use spade::{
 
 type Cdt = ConstrainedDelaunayTriangulation<Point2<f64>>;
 
+/// The refusal of a shared edge that two solids sampled apart (spec E4-09, step 3).
+pub(crate) const DIFFERENT_NODES: &str = "mesh-inhouse overlay: shared edge with different nodes";
+
 /// One bonded pair of faces: a face is `(index into meshes, tag)`; each pair of `shared` is one shared triangle as
 /// node ids of mesh `a` and mesh `b`, the second reversed.
 #[derive(Debug, Clone, PartialEq)]
@@ -177,9 +180,7 @@ fn check_edges(fa: &Face, fb: &Face, x: Point3) -> Result<(), Error> {
                 || inside_segment(*p0, *p1, *q0, x)
                 || inside_segment(*p0, *p1, *q1, x)
             {
-                return Err(not_impl(
-                    "mesh-inhouse overlay: shared edge with different nodes",
-                ));
+                return Err(not_impl(DIFFERENT_NODES));
             }
             let side = |a: Point3, b: Point3, c: Point3| orient3d(a, b, c, x);
             let (s0, s1) = (side(*p0, *p1, *q0), side(*p0, *p1, *q1));

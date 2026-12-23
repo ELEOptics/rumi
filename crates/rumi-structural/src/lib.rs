@@ -93,6 +93,9 @@ pub struct StaticOptions<'a> {
     pub general: Option<&'a BTreeMap<String, GeneralMaterial>>,
     /// Bonds between regions (ADR-0067).
     pub bonds: &'a [Bond],
+    /// Bolt pretensions (ADR-0079): each a cut between two regions held to a tension `F`. Empty is the run
+    /// without them.
+    pub pretension: &'a [Pretension],
     /// Ties of two boundary face tags of the run's mesh (ADR-0079): each node of a tie's slave tag is held to the
     /// master tag's faces (Tri6 on a Tet10 mesh, Tri3 on Tet4). The same `rumi_fem::Tie` (owned tag names), not a
     /// borrowed twin: the rows are built from it here. Empty is the run without ties.
@@ -303,6 +306,13 @@ fn support_forces(
 /// two ties share (naming both ties), a row clash the solve finds (naming the ties of both rows), and what
 /// `tie_rows` refuses (a slave off every master triangle, a tag the mesh lacks, a node on both tags).
 /// `Error::NotImplemented`: a tie with `options.general`, and a master tag with quads (row AX).
+///
+/// **Pretension** (`options.pretension`, plan 3304, ADR-0079): each [`Pretension`] splits its cut after the bonds,
+/// holds the copies to their originals (`rumi_fem::pretension_rows`) with the gap force -F, and writes
+/// `pretension.json` (`between`, `force_n`, `normal`, `area_mm2`, `g_mm`); `interfaces.json` lists the split with
+/// its `pretension` index and no `bond`. A run input only when not empty. `Error::Failed` (`pretension`, naming
+/// `pretension[i]` and the pair): a force not positive and finite, a pair a bond or joint names, a failed split, a
+/// support holding a copy. `Error::NotImplemented`: with `options.general`.
 pub fn run_static(
     thermal_run: &RunId,
     input: &StaticInput,
@@ -556,6 +566,62 @@ pub struct Bond {
     pub layer: BondLayer,
 }
 
+/// A bolt pretension (ADR-0079): the cut between two regions, split as a bond's interface is, held with a tension
+/// `force` through it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pretension {
+    /// The two regions, a then b: b's side of the cut gets the copies, so a support on b's side of the cut fixes
+    /// them (hold side a, or swap the pair).
+    pub between: [String; 2],
+    /// The tension through the cut, positive and finite.
+    pub force: Force,
+}
+
+/// The layer an interface of a split carries: a bond (its index in `bonds`) or a pretension (its index).
+#[derive(Debug, Clone, Copy)]
+enum Layer {
+    Bond(usize),
+    Pretension(usize),
+}
+
+/// A pretension as its run input gives it.
+fn pretension_json(p: &Pretension) -> Value {
+    json!({"between": p.between, "force_n": p.force.value()})
+}
+
+/// Each pretension's request values checked, refused as `pretension` naming `pretension[i]` and its pair: a
+/// force not positive and finite, a pair a bond names (either order), naming `bonds[j]`, a pair of one region, a pair an earlier pretension names. Request values alone, so before the run
+/// starts.
+fn check_pretension(pretension: &[Pretension], bonds: &[Bond]) -> Result<(), Error> {
+    for (i, p) in pretension.iter().enumerate() {
+        let [a, b] = &p.between;
+        let force = p.force.value();
+        if !(force.is_finite() && force > 0.0) {
+            let detail = format!("pretension[{i}] {a}|{b}: force_n must be positive and finite");
+            return Err(failed("pretension", detail));
+        }
+        if a == b {
+            let detail = format!("pretension[{i}] {a}|{b}: a pretension needs two regions");
+            return Err(failed("pretension", detail));
+        }
+        if let Some(k) = pretension[..i]
+            .iter()
+            .position(|q| q.between.contains(a) && q.between.contains(b))
+        {
+            let detail = format!("pretension[{i}] {a}|{b}: pretension[{k}] also names this pair");
+            return Err(failed("pretension", detail));
+        }
+        if let Some(j) = bonds
+            .iter()
+            .position(|bond| bond.between.contains(a) && bond.between.contains(b))
+        {
+            let detail = format!("pretension[{i}] {a}|{b}: bonds[{j}] also names this pair");
+            return Err(failed("pretension", detail));
+        }
+    }
+    Ok(())
+}
+
 /// A bond as its run input and `interfaces.json` give it.
 fn bond_json(bond: &Bond) -> Value {
     let l = &bond.layer;
@@ -594,13 +660,25 @@ fn check_bonds(bonds: &[Bond]) -> Result<(), Error> {
     Ok(())
 }
 
-/// The mesh split for `bonds` after the thermal run's `joints` ([`run_static`]): the split mesh, its
-/// interfaces in split order, and the index into `bonds` of each interface's layer.
+/// The mesh split for `bonds` after the thermal run's `joints`, then along each pretension ([`run_static`]): the
+/// split mesh, its interfaces in split order, and the layer of each interface.
 fn split_for_bonds(
     mesh: &VolumeMesh,
     joints: &[rumi_mesh::SplitRecord],
     bonds: &[Bond],
-) -> Result<(VolumeMesh, Vec<rumi_mesh::Interface>, Vec<usize>), Error> {
+    pretension: &[Pretension],
+) -> Result<(VolumeMesh, Vec<rumi_mesh::Interface>, Vec<Layer>), Error> {
+    for (i, p) in pretension.iter().enumerate() {
+        let [a, b] = &p.between;
+        if joints
+            .iter()
+            .any(|j| [&j.a, &j.b].contains(&a) && [&j.a, &j.b].contains(&b))
+        {
+            let detail =
+                format!("pretension[{i}] {a}|{b}: the thermal run has a joint on this pair");
+            return Err(failed("pretension", detail));
+        }
+    }
     let mut order = Vec::with_capacity(bonds.len());
     for j in joints {
         let Some(b) = bonds
@@ -621,9 +699,8 @@ fn split_for_bonds(
         .iter()
         .map(|&b| [bonds[b].between[0].as_str(), bonds[b].between[1].as_str()])
         .collect();
-    let (split, interfaces) =
+    let (mut split, mut interfaces) =
         rumi_mesh::split_interfaces(mesh, &pairs).map_err(|e| failed("bond", e.to_string()))?;
-    check_split(&split, &interfaces)?;
     let records = rumi_mesh::split_records(&interfaces);
     if let Some((got, want)) = records.iter().zip(joints).find(|(got, want)| got != want) {
         let detail = format!(
@@ -637,7 +714,122 @@ fn split_for_bonds(
         );
         return Err(failed("bond", detail));
     }
-    Ok((split, interfaces, order))
+    let mut layers: Vec<Layer> = order.into_iter().map(Layer::Bond).collect();
+    for (i, p) in pretension.iter().enumerate() {
+        let [a, b] = &p.between;
+        let (next, interface) = rumi_mesh::split_interface(&split, a, b).map_err(|e| {
+            let apart = if share_a_face(&split, a, b) {
+                ""
+            } else {
+                "the regions share no face: "
+            };
+            failed("pretension", format!("pretension[{i}] {a}|{b}: {apart}{e}"))
+        })?;
+        split = next;
+        interfaces.push(interface);
+        layers.push(Layer::Pretension(i));
+    }
+    check_split(&split, &interfaces)?;
+    Ok((split, interfaces, layers))
+}
+
+/// Whether a tet of region `a` and a tet of region `b` have a face in common. True when either region is
+/// not in the mesh or the mesh has no region per tet: `split_interface` then names the refusal.
+fn share_a_face(mesh: &VolumeMesh, a: &str, b: &str) -> bool {
+    use std::collections::HashSet;
+    const FACES: [[usize; 3]; 4] = [[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]];
+    if mesh.regions.len() != mesh.tets.len()
+        || !mesh.regions.iter().any(|r| r == a)
+        || !mesh.regions.iter().any(|r| r == b)
+    {
+        return true;
+    }
+    let faces_of = |region: &str| -> HashSet<[usize; 3]> {
+        mesh.tets
+            .iter()
+            .zip(&mesh.regions)
+            .filter(|(_, r)| r.as_str() == region)
+            .flat_map(|(t, _)| {
+                FACES.map(|f| {
+                    let mut key = f.map(|i| t[i]);
+                    key.sort_unstable();
+                    key
+                })
+            })
+            .collect()
+    };
+    let in_a = faces_of(a);
+    faces_of(b).iter().any(|f| in_a.contains(f))
+}
+
+/// The area of an interface's cut, mm^2: a's triangles as Tri6 faces (corners `a_side`, mid-edge nodes
+/// `a_mids`; the edge midpoints on Tet4), integrated with a 3-point degree-2 rule on |J|, exact for a planar cut.
+fn cut_area(mesh: &VolumeMesh, interface: &rumi_mesh::Interface) -> f64 {
+    let xyz = |n: usize| {
+        let p = &mesh.nodes[n];
+        [p.x.value(), p.y.value(), p.z.value()]
+    };
+    // Gauss points (L1, L2) of the degree-2 rule on the reference triangle, each of weight 1/6.
+    const GAUSS: [(f64, f64); 3] = [
+        (1.0 / 6.0, 1.0 / 6.0),
+        (2.0 / 3.0, 1.0 / 6.0),
+        (1.0 / 6.0, 2.0 / 3.0),
+    ];
+    interface
+        .a_side
+        .iter()
+        .enumerate()
+        .map(|(i, &[p, q, r])| {
+            let c = [xyz(p), xyz(q), xyz(r)];
+            let mids: [[f64; 3]; 3] = match interface.a_mids.get(i) {
+                Some(m) => m.map(xyz),
+                None => [[0, 1], [1, 2], [2, 0]]
+                    .map(|[i, j]| std::array::from_fn(|k| 0.5 * (c[i][k] + c[j][k]))),
+            };
+            let x = [c[0], c[1], c[2], mids[0], mids[1], mids[2]];
+            GAUSS
+                .iter()
+                .map(|&(l1, l2)| {
+                    let l0 = 1.0 - l1 - l2;
+                    let d_xi = [
+                        -(4.0 * l0 - 1.0),
+                        4.0 * l1 - 1.0,
+                        0.0,
+                        4.0 * (l0 - l1),
+                        4.0 * l2,
+                        -4.0 * l2,
+                    ];
+                    let d_eta = [
+                        -(4.0 * l0 - 1.0),
+                        0.0,
+                        4.0 * l2 - 1.0,
+                        -4.0 * l1,
+                        4.0 * l1,
+                        4.0 * (l0 - l2),
+                    ];
+                    let u: [f64; 3] =
+                        std::array::from_fn(|k| (0..6).map(|n| d_xi[n] * x[n][k]).sum());
+                    let v: [f64; 3] =
+                        std::array::from_fn(|k| (0..6).map(|n| d_eta[n] * x[n][k]).sum());
+                    let w = [
+                        u[1] * v[2] - u[2] * v[1],
+                        u[2] * v[0] - u[0] * v[2],
+                        u[0] * v[1] - u[1] * v[0],
+                    ];
+                    w.iter().map(|c| c * c).sum::<f64>().sqrt() / 6.0
+                })
+                .sum::<f64>()
+        })
+        .sum()
+}
+
+/// A support's name in a refusal: `mount <name>`, `mount <index>` or `roller <index>`.
+fn holder_name(kind: SupportKind, index: usize, mounts: &[Mount]) -> String {
+    match (kind, mounts.get(index)) {
+        (SupportKind::Mount, Some(Mount::Face { name, .. })) => format!("mount {name}"),
+        (SupportKind::Mount, _) => format!("mount {index}"),
+        (SupportKind::Roller, _) => format!("roller {index}"),
+    }
 }
 
 /// A 3 × 3 tensor's values, for a run input.
@@ -731,6 +923,7 @@ fn static_run(
         pressure,
         gravity,
         ties,
+        pretension,
         time,
         ..
     } = options;
@@ -753,6 +946,11 @@ fn static_run(
         });
     }
 
+    if !options.pretension.is_empty() && !general.is_empty() {
+        return Err(Error::NotImplemented {
+            what: "a pretension with a general material (plan 3304: bonds and ties entered this way)",
+        });
+    }
     if !options.ties.is_empty() && !general.is_empty() {
         return Err(Error::NotImplemented {
             what: "a tie with a general material (plan 3227: the hubs carry the rows, one wiring item)",
@@ -768,6 +966,9 @@ fn static_run(
     check_bonds(bonds)?;
     let listed: Vec<Value> = bonds.iter().map(bond_json).collect();
     let bonds_bytes = serde_json::to_vec(&listed).map_err(json_err)?;
+    check_pretension(pretension, bonds)?;
+    let pretension_listed: Vec<Value> = pretension.iter().map(pretension_json).collect();
+    let pretension_bytes = serde_json::to_vec(&pretension_listed).map_err(json_err)?;
 
     // With no general material this is the isotropic run, to the bit; with one, every region goes
     // through the general functions (ADR-0065).
@@ -868,6 +1069,10 @@ fn static_run(
     if !bonds.is_empty() {
         inputs.push(("bonds", &bonds_bytes));
     }
+    // And so for the pretensions (plan 3304): a run without them keeps its id.
+    if !pretension.is_empty() {
+        inputs.push(("pretension", &pretension_bytes));
+    }
     // And so for the ties (plan 3227): a run without them keeps its id.
     if !ties.is_empty() {
         inputs.push(("ties", &ties_bytes));
@@ -896,25 +1101,63 @@ fn static_run(
         let joints = thermal_joints(&thermal)?;
         let split_mesh;
         let (mut interfaces, mut layer_of) = (Vec::new(), Vec::new());
-        let (mesh, owned, pushed) = if joints.is_empty() && bonds.is_empty() {
-            (mesh, owned, pushed)
-        } else {
-            let (split, split_interfaces, order) = split_for_bonds(mesh, &joints, bonds)?;
-            split_mesh = split;
-            interfaces = split_interfaces;
-            layer_of = order;
-            let owned = owned_constraints(&split_mesh, rollers, mounts)?;
-            let pushed = if pressure_faces.is_empty() {
-                Vec::new()
+        let (mesh, owned, pushed) =
+            if joints.is_empty() && bonds.is_empty() && pretension.is_empty() {
+                (mesh, owned, pushed)
             } else {
-                let (faces, _) = self::pressure_faces(&split_mesh, pressure)?;
-                rumi_fem::pressure_load(&split_mesh, &faces)
-                    .map_err(|e| failed("pressure", e.to_string()))?
+                let (split, split_interfaces, order) =
+                    split_for_bonds(mesh, &joints, bonds, pretension)?;
+                split_mesh = split;
+                interfaces = split_interfaces;
+                layer_of = order;
+                let owned = owned_constraints(&split_mesh, rollers, mounts)?;
+                let pushed = if pressure_faces.is_empty() {
+                    Vec::new()
+                } else {
+                    let (faces, _) = self::pressure_faces(&split_mesh, pressure)?;
+                    rumi_fem::pressure_load(&split_mesh, &faces)
+                        .map_err(|e| failed("pressure", e.to_string()))?
+                };
+                (&split_mesh, owned, pushed)
             };
-            (&split_mesh, owned, pushed)
-        };
         let fixed: Vec<(usize, Axis, Length)> = owned.iter().map(|(c, _)| *c).collect();
-        let rows = tie_constraints(mesh, ties, &owned, mounts)?;
+        let mut rows = tie_constraints(mesh, ties, &owned, mounts)?;
+        // The pretensions (plan 3304): after the bonds' interfaces in the split list, each cut's copies held
+        // to their originals with its own gap dof.
+        let mut cuts = Vec::new();
+        for (interface, layer) in interfaces.iter().zip(&layer_of) {
+            let &Layer::Pretension(i) = layer else {
+                continue;
+            };
+            let [a, b] = &pretension[i].between;
+            let pairs: Vec<(usize, usize)> = interface
+                .copied
+                .iter()
+                .enumerate()
+                .map(|(k, &original)| (interface.first + k, original))
+                .collect();
+            for &(copy, _) in &pairs {
+                if let Some(&((_, axis, _), (kind, index))) =
+                    owned.iter().find(|((n, ..), _)| *n == copy)
+                {
+                    let holder = holder_name(kind, index, mounts);
+                    let detail = format!(
+                        "pretension[{i}] {a}|{b}: copy node {copy} is also held by {holder} (component {}); the copies are on {b}'s side of the cut: hold {a}'s side or swap the pair",
+                        axis as usize
+                    );
+                    return Err(failed("pretension", detail));
+                }
+            }
+            let normal = rumi_fem::cut_normal(mesh, interface)
+                .map_err(|e| failed("pretension", format!("pretension[{i}] {a}|{b}: {e}")))?;
+            rows.rows
+                .extend(rumi_fem::pretension_rows(&pairs, normal, cuts.len()));
+            cuts.push((i, normal, cut_area(mesh, interface)));
+        }
+        let gap_force: Vec<Force> = cuts
+            .iter()
+            .map(|&(i, ..)| Force::new(-pretension[i].force.value()))
+            .collect();
         let tag_nodes = tag_nodes(mesh);
         // Nodal temperatures, by node id. Read only on a miss, after `Run::start` has checked the thermal
         // run's files, so a hit and a stale run never open them (spec E8-01).
@@ -978,14 +1221,17 @@ fn static_run(
         let fem_bonds: Vec<rumi_fem::Bond> = interfaces
             .iter()
             .zip(&layer_of)
-            .map(|(pairs, &b)| rumi_fem::Bond {
-                pairs,
-                layer: bonds[b].layer,
+            .filter_map(|(pairs, layer)| match *layer {
+                Layer::Bond(b) => Some(rumi_fem::Bond {
+                    pairs,
+                    layer: bonds[b].layer,
+                }),
+                Layer::Pretension(_) => None,
             })
             .collect();
         // With no bonds the bonded solves are `solve_elastic_general` and the isotropic solve with the
         // extra loads alone; the default options are Hex8's full integration, which a tet mesh never reads.
-        let u = match &tet_material {
+        let (u, gap) = match &tet_material {
             TetMaterials::Isotropic(m) => rumi_fem::solve_elastic_constrained(
                 mesh,
                 m,
@@ -994,12 +1240,13 @@ fn static_run(
                 &fem_bonds,
                 &fixed,
                 &rows.rows,
-                &[],
+                &gap_force,
                 &rumi_fem::ElasticOptions::default(),
             )
-            .map(|c| c.u),
+            .map(|c| (c.u, c.gap)),
             TetMaterials::General(m) => {
                 rumi_fem::solve_elastic_general_bonded(mesh, m, &loads, &extra, &fem_bonds, &fixed)
+                    .map(|u| (u, Vec::new()))
             }
         }
         .map_err(|e| rows.refusal(e, "elastic solve"))?;
@@ -1080,16 +1327,38 @@ fn static_run(
         let interfaces_json = (!records.is_empty())
             .then(|| -> Result<Value, Error> {
                 let mut listed = Vec::with_capacity(records.len());
-                for (record, &b) in records.iter().zip(&layer_of) {
+                for (n, record) in records.iter().enumerate() {
                     let mut value = serde_json::to_value(record).map_err(json_err)?;
-                    value["bond"] = bond_json(&bonds[b]);
+                    // A thermal joint with no layer entry is not possible: every joint is a bond's.
+                    match layer_of[n] {
+                        Layer::Bond(b) => value["bond"] = bond_json(&bonds[b]),
+                        Layer::Pretension(i) => value["pretension"] = json!(i),
+                    }
                     listed.push(value);
                 }
                 Ok(Value::from(listed))
             })
             .transpose()?;
+        // `pretension.json`: each cut's force, its normal (from a to b), its area and the opening `g`.
+        let pretension_json = (!cuts.is_empty()).then(|| {
+            Value::from(
+                cuts.iter()
+                    .zip(&gap)
+                    .map(|(&(i, normal, area), g)| {
+                        json!({
+                            "between": pretension[i].between,
+                            "force_n": pretension[i].force.value(),
+                            "normal": normal.map(|c| c.value()),
+                            "area_mm2": area,
+                            "g_mm": g.value(),
+                        })
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        });
         let files = [
             ("interfaces.json", interfaces_json),
+            ("pretension.json", pretension_json),
             ("nodal.json", Some(Value::from(nodal))),
             ("fields.json", Some(Value::from(fields))),
             ("stress.json", Some(Value::from(stress))),
@@ -1207,13 +1476,7 @@ fn tie_constraints<'a>(
                 .iter()
                 .find(|((n, axis, _), _)| (*n, *axis as usize) == (node, c))
             {
-                let holder = match (kind, mounts.get(index)) {
-                    (SupportKind::Mount, Some(Mount::Face { name, .. })) => {
-                        format!("mount {name}")
-                    }
-                    (SupportKind::Mount, _) => format!("mount {index}"),
-                    (SupportKind::Roller, _) => format!("roller {index}"),
-                };
+                let holder = holder_name(kind, index, mounts);
                 return Err(failed(
                     "tie",
                     format!(
@@ -1353,6 +1616,71 @@ mod tests {
         } else {
             assert!(result.is_ok());
         }
+    }
+
+    /// Given a pretension whose split fails, once on the same region named twice and once on
+    /// two that share none; when `split_for_bonds` refuses it; then only the second says "share no face".
+    /// oracle: property the refusal text is unchanged by running `share_a_face` only on failure (#3350)
+    #[test]
+    fn only_a_split_of_regions_sharing_no_face_says_so() {
+        let refuse = |tets: Vec<[usize; 4]>, between: [&str; 2]| {
+            let mesh = VolumeMesh {
+                tets,
+                regions: vec!["a".into(), "b".into()],
+                ..VolumeMesh::default()
+            };
+            let p = Pretension {
+                between: between.map(String::from),
+                force: Force::new(1.0),
+            };
+            match split_for_bonds(&mesh, &[], &[], &[p]) {
+                Err(Error::Failed {
+                    what: "pretension",
+                    detail,
+                }) => detail,
+                other => panic!("expected pretension refusal, got {other:?}"),
+            }
+        };
+        let sharing = refuse(vec![[0, 1, 2, 3], [0, 1, 2, 4]], ["a", "a"]);
+        assert!(!sharing.contains("share no face"), "{sharing}");
+        let apart = refuse(vec![[0, 1, 2, 3], [4, 5, 6, 7]], ["a", "b"]);
+        assert!(apart.contains("the regions share no face: "), "{apart}");
+    }
+
+    /// Given one Tri6 cut face, corners (0,0,0), (2,0,0), (0,2,0), whose edge 0-1 mid node is moved outward by
+    /// d = 0.3 in the plane; when `cut_area` integrates it; then it is the straight triangle's 2 plus
+    /// (2/3) d (edge length 2) within `MPC_ROUND_OFF_REL`.
+    /// oracle: closed-form area between a chord and a parabolic arc, (2/3) * chord * sagitta
+    #[test]
+    fn cut_area_counts_curved_edges() {
+        let p = |x, y| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(0.0),
+        };
+        let d = 0.3;
+        let mesh = VolumeMesh {
+            nodes: vec![
+                p(0.0, 0.0),
+                p(2.0, 0.0),
+                p(0.0, 2.0),
+                p(1.0, -d),
+                p(1.0, 1.0),
+                p(0.0, 1.0),
+            ],
+            ..Default::default()
+        };
+        let interface = rumi_mesh::Interface {
+            a_side: vec![[0, 1, 2]],
+            a_mids: vec![[3, 4, 5]],
+            ..Default::default()
+        };
+        let want = 2.0 + 2.0 / 3.0 * d * 2.0;
+        let got = cut_area(&mesh, &interface);
+        assert!(
+            (got - want).abs() <= rumi_core::tolerance::MPC_ROUND_OFF_REL.ratio().value() * want,
+            "{got} against {want}"
+        );
     }
 
     /// Two tets: A (nodes 0..4) under z = 0 with its top face `m`, B (nodes 4..8) above it with its z = 0 face

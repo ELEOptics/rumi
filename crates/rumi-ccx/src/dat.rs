@@ -43,7 +43,10 @@ pub fn read(text: &str, node_count: usize) -> Result<Tables, Error> {
             // A header line (or other text) ends the previous block.
             finish(&mut out, current.take())?;
             let lower = trimmed.to_ascii_lowercase();
-            let kind = if lower.starts_with("displacements") {
+            // The gap nodes' block is `read_gap`'s, and its ids are beyond the mesh's.
+            let kind = if lower.contains(GAP_SET) {
+                None
+            } else if lower.starts_with("displacements") {
                 Some(Kind::Displacement)
             } else if lower.starts_with("temperatures") {
                 Some(Kind::Temperature)
@@ -86,6 +89,73 @@ pub fn read(text: &str, node_count: usize) -> Result<Tables, Error> {
     }
     finish(&mut out, current.take())?;
     Ok(out)
+}
+
+/// The set name of the gap reference nodes' print block (`inp::Model::gaps`).
+const GAP_SET: &str = "for set ngap";
+
+/// Reads the `displacements ... for set NGAP` block of a gapped static run, a mesh of `node_count` nodes
+/// and `gaps` gap nodes (node `node_count + k + 1` is gap `k`, `inp::Model::gaps`): each gap's `g` is the
+/// first value of its row, converted from m to mm (the row's other two values are the node's unused dofs).
+/// With `gaps == 0` nothing is read and none is required. A missing block, a gap the block lacks, a gap
+/// printed twice, a node that is not a gap node or a non-finite value is `Error::Dat` naming it.
+pub fn read_gap(text: &str, node_count: usize, gaps: usize) -> Result<Vec<Length>, Error> {
+    if gaps == 0 {
+        return Ok(Vec::new());
+    }
+    let mut rows: Option<Vec<Option<f64>>> = None;
+    let mut in_block = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let first = trimmed.split_whitespace().next().unwrap_or("");
+        if first.parse::<u64>().is_err() {
+            let lower = trimmed.to_ascii_lowercase();
+            in_block = lower.starts_with("displacements") && lower.contains(GAP_SET);
+            if in_block {
+                rows.get_or_insert_with(|| vec![None; gaps]);
+            }
+            continue;
+        }
+        if !in_block {
+            continue;
+        }
+        let rows = rows.as_mut().expect("a block opened the rows");
+        let mut parts = trimmed.split_whitespace();
+        let id: usize = parts.next().unwrap_or("").parse().unwrap_or(0);
+        if id <= node_count || id > node_count + gaps {
+            return Err(bad(format!(
+                "node {id} is not a gap node ({}..={}) in row `{trimmed}`",
+                node_count + 1,
+                node_count + gaps
+            )));
+        }
+        let values: Vec<&str> = parts.collect();
+        if values.len() != 3 {
+            return Err(bad(format!(
+                "node {id}: row `{trimmed}` has {} values, not 3",
+                values.len()
+            )));
+        }
+        let g = values[0]
+            .parse::<f64>()
+            .ok()
+            .filter(|x| x.is_finite())
+            .ok_or_else(|| bad(format!("node {id}: value 0 `{}` is not finite", values[0])))?;
+        if rows[id - node_count - 1].replace(g).is_some() {
+            return Err(bad(format!("node {id} is printed twice")));
+        }
+    }
+    let rows = rows.ok_or_else(|| bad("job.dat has no displacements block for set NGAP".into()))?;
+    rows.into_iter()
+        .enumerate()
+        .map(|(k, g)| {
+            g.map(Length::from_m)
+                .ok_or_else(|| bad(format!("gap node {} is missing", node_count + k + 1)))
+        })
+        .collect()
 }
 
 /// Reads every `temperatures for set NALL and time <t>` table of `text`, a mesh of `node_count` nodes: the
@@ -273,6 +343,60 @@ mod tests {
         assert!((u[1][1].value() + 1e-3).abs() < rumi_core::tolerance::COINCIDENT.length().value());
         assert!((u[2][0].value() - 1.0).abs() < rumi_core::tolerance::COINCIDENT.length().value());
         assert!(t.temperature.is_none());
+    }
+
+    // oracle: fixture the `job.dat` the pinned ccx 2.23 printed on 2026-12-22 for one C3D4 tet (4 mesh
+    // nodes in `NALL`, one gap node 5 in `NGAP`): node 1 held, node 4's x tied to the gap by an `*EQUATION`
+    // with the gap node loaded by `*CLOAD` -1000 N (the deck `inp::tests::declared_gap_writes_a_reference_node`
+    // writes). Verbatim apart from the `S T E P` banner lines.
+    const GAPPED: &str = concat!(
+        "\n",
+        " displacements (vx,vy,vz) for set NALL and time  0.1000000E+01\n",
+        "\n",
+        "         1  0.000000E+00  0.000000E+00  0.000000E+00\n",
+        "         2  0.000000E+00  0.000000E+00  0.000000E+00\n",
+        "         3  0.000000E+00  0.000000E+00  0.000000E+00\n",
+        "         4 -7.800000E-05  0.000000E+00  0.000000E+00\n",
+        "\n",
+        " displacements (vx,vy,vz) for set NGAP and time  0.1000000E+01\n",
+        "\n",
+        "         5 -7.800000E-05  0.000000E+00  0.000000E+00\n",
+    );
+
+    #[test]
+    fn reads_the_gap_block() {
+        let tol = rumi_core::tolerance::COINCIDENT.length().value();
+        // The gap is node 5, the first value of its row, metres to millimetres.
+        let g = read_gap(GAPPED, 4, 1).unwrap();
+        assert_eq!(g.len(), 1);
+        assert!((g[0].value() + 0.078).abs() <= tol, "{g:?}");
+        // `read` keeps the mesh's table and does not mistake the gap node for a mesh node.
+        let u = read(GAPPED, 4).unwrap().u.unwrap();
+        assert_eq!(u.len(), 4);
+        assert!((u[3][0].value() + 0.078).abs() <= tol);
+        // A text with no NGAP block, a gap the block lacks, a gap id outside it, a twice-printed gap and a
+        // non-finite value are each `Error::Dat`.
+        let e = read_gap(DISP, 3, 1).unwrap_err().to_string();
+        assert!(e.contains("no displacements block for set NGAP"), "{e}");
+        let e = read_gap(GAPPED, 4, 2).unwrap_err().to_string();
+        assert!(e.contains("gap node 6 is missing"), "{e}");
+        let e = read_gap(&GAPPED.replace("         5 ", "         7 "), 4, 1)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("node 7 is not a gap node"), "{e}");
+        let e = read_gap(
+            &format!("{GAPPED}         5 1.0E+00 0.0E+00 0.0E+00\n"),
+            4,
+            1,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("node 5 is printed twice"), "{e}");
+        let nan = GAPPED.replace("5 -7.800000E-05", "5 NaN");
+        let e = read_gap(&nan, 4, 1).unwrap_err().to_string();
+        assert!(e.contains("node 5") && e.contains("not finite"), "{e}");
+        // No gap asked: nothing to read, even with no block.
+        assert!(read_gap(DISP, 3, 0).unwrap().is_empty());
     }
 
     #[test]

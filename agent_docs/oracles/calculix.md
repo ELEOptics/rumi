@@ -70,6 +70,39 @@ The run's input hashes cover `job.inp`, so the model is part of the run id.
     `ties: &[rumi_fem::Tie]`; with both empty they are `run_static` and `run_thermal`, deck and run.
     A `*EQUATION` and a `*TIE` agree with rumi's elimination to `XCHECK_U_REL` and `XCHECK_T` on the same
     rows; against the closed form, a non-matching tie has a discretisation miss that is not the writer's.
+- Gap reference node (amendment with plan #3304, row AV, ADR-0079; the deck AR's spike ran, #3059, here with
+  dof 1 and no hold on the node's other dofs, probed with the pinned `ccx` 2.23). A row's gap `g` (a pretension's
+  opening) is dof 1 of a node no element holds: gap `k` is node `mesh.nodes.len() + k + 1`, at the origin, in
+  `*NODE, NSET=NGAP`, a set apart from `NALL`, so the `*INITIAL CONDITIONS`, the `*TEMPERATURE` lines and the
+  existing `NALL` print never see it. A row `u_slave - sum c u_master = c_g g` writes it as the term
+  `node, 1, -c_g` after the masters, as a master is (and not at all when `c_g` is 0); the row's term count
+  includes it. The step loads it with `*CLOAD` (`node, 1, F`, inside the step): the generalized force of `g`,
+  which is `-F` for a tension `F`. The step also prints `*NODE PRINT, NSET=NGAP` of `U` after `NALL`'s, so
+  `job.dat` holds a second block `displacements (vx,vy,vz) for set NGAP ...` whose row's first value is `g`, in m
+  like every displacement (the other two are 0). Sign: `g` is the opening along the row's normal, so a
+  negative load gives a negative `g`. A row naming an undeclared gap is refused. Probed: one tet with three
+  nodes held, `u_x` of the fourth equal to `g` and `*CLOAD` -1000 N ran clean and printed the same `u_x`
+  for node 4 and the gap node.
+- Pretension section (amendment with plan #3304, row AV, ADR-0079; `*PRE-TENSION SECTION`, manual 7.107, p. 577; the
+  deck #3106 ran exact on a `C3D8` bar). Written last, on the undivided mesh (CalculiX duplicates the cut's nodes
+  itself): `*SURFACE, NAME=PRE<n>` with the cut's element faces, `<element>, S<face>`, all on one side of the cut, then
+  `*PRE-TENSION SECTION, SURFACE=PRE<n>, NODE=<reference node>` and a line with the normal, which the client always
+  writes (without it `ccx` segfaulted on a tet bar, #3059). The reference node is one of `NGAP`'s, after the gaps, so
+  the step's `*CLOAD` on its dof 1 and the `NGAP` print serve it as they do a gap.
+  - Sign: the load is `+F` for a tension `F`, and the reference node's dof 1 reads the opening, positive for tension
+    (rumi's `g` and its `-F` have the opposite sign).
+  - Tets are refused, and so are wedges (never checked): on Gmsh tets the card is about 20 times off, cause not
+    found, and on a structured `C3D8` bar it is exact (ADR-0079). The tet reference is `*EQUATION` with a gap.
+  - Probed with the pinned `ccx` 2.23 (2026-12-22, a 10 x 10 x 20 mm bar of 5 mm `C3D8` cut at mid-length, ends held
+    axially, 1000 N; every case below exited 0 with no warning). The normal must point out of the elements whose
+    faces are listed: with it pointing into them the bar is in compression (-F/A) while the reference node still
+    reads +FL/(EA). A face listed twice, or faces of both sides, give a wrong stress. The client refuses all three.
+    The normal's length does not matter. A cut with a face missing also runs with a wrong stress; the client refuses
+    a cut whose outline stops inside the mesh. A normal tilted from the faces' own runs too, with the stress high by
+    1/cos of the tilt and the two sides moved across each other by the opening times its tangent; the client refuses a
+    tilt above `PRETENSION_TILT`.
+  - Entry point: `run_static_pretensioned` takes the sections and one tension per section and returns each opening.
+  - The `NALL` print of a node on the cut is the side the normal points to; the listed elements' side is not printed.
 - `job.dat` format. `*NODE PRINT, NSET=<set>` (keys `U` and `NT`) prints a header line
   (`displacements (vx,vy,vz) for set NALL and time  0.1000000E+01`, or `temperatures ...`), a blank line, then one
   row per node: the 1-based node id, then the values, each `E` format with seven significant digits

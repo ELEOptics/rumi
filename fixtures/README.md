@@ -9,6 +9,8 @@ Every fixture records its source and how it was made (`agent_docs/testing/README
 | `bar.step` | box 10 × 10 × 100 mm at the origin, mm units, 6 faces (O1, plan #4) | `bar.geo` | Gmsh 4.15.2 (`pip install gmsh==4.15.2`), 2026-09-26 |
 | `two_slab.step` | 10 × 10 × 30 mm solid `metal` under 10 × 10 × 20 mm solid `glass`, touching on z = 30 mm, mm units; solids named by their `PRODUCT` lines, faces unnamed (O1, plan #60) | `two_slab.py` | Gmsh 4.15.2 Python API (`pip install gmsh==4.15.2`), 2026-10-05 |
 | `two_slab.faces.json` | face map for `two_slab.step` (`crates/rumi-mesh-gmsh/README.md`): `glass:top` at (5, 5, 50) mm, `metal:bottom` at (5, 5, 0) mm | the slab geometry above | by hand, 2026-10-05 |
+| `bolt/bolted_joint.step` | two 40 x 40 x 10 mm plates, `plate_bottom` (z 0 to 10) under `plate_top` (z 10 to 20), each with a 5 mm radius clearance hole about (20, 20), clamped by one bolt of 4 mm shank radius as two solids meeting on z = 5 inside the bottom plate's hole: `bolt_head` (head of 8 mm radius, z 20 to 24, and the shank above z = 5) and `bolt_nut` (the shank below z = 5 and the nut of 8 mm radius, z -4 to 0); mm units; solids named by their `PRODUCT` lines (plan #3304, #3309). Own directory: tests count the files of `step/` | `bolt/bolted_joint.py` | Gmsh 4.15.2 Python API (`pip install gmsh==4.15.2`), 2026-12-16 |
+| `bolt/bolted_joint.faces.json` | face map for `bolted_joint.step`: `plate_bottom:bottom` at (5, 5, 0) mm, the face the thermal run holds | the joint geometry above | by hand, 2026-12-16 |
 | `sphere.step` | solid sphere of R = 10 mm centred at the origin, mm units, one face; the solid named `sphere` by its `PRODUCT` line (O3, plan #133) | `sphere.py` | Gmsh 4.15.2 Python API (`pip install gmsh==4.15.2`), 2026-10-06 |
 | `sphere.faces.json` | face map for `sphere.step`: `sphere:outer` at (0, 10, 0) mm, off the OCC seam (y = 0, x > 0) and the poles (±z) | the sphere geometry above | by hand, 2026-10-06 |
 | `triplet.step` | barrel and three convex-spherical lenses, mm units; solids `barrel`, `lens1`, `lens2`, `lens3` by their `PRODUCT` lines. Each lens has its Cooke bbox's rim radius and z range (box radii of the untrimmed optical surfaces, not the Cooke's lenses: its rims are r 12.43, 6.526, 9.81 against the Cooke's 9.500, 5.000, 7.500, and its Lens 2 is convex where the Cooke's is biconcave; `12-cad-healing.md`, "Lens 2 at the micrometre scale"), a planar annular flat on its seat side bonded to a coplanar barrel shoulder, and its rim 0.5 mm clear of the bore (O1, O2, plan #422) | `triplet.py` | Gmsh 4.15.2 Python API (`pip install gmsh==4.15.2`), 2026-10-11 |
@@ -44,6 +46,14 @@ python3 two_slab.py
 Gmsh writes no entity names to STEP (spike #62), so the script renames the `PRODUCT` lines after
 `gmsh.write` and pins the `FILE_NAME` timestamp: a regenerated file is identical byte for byte.
 Committed `two_slab.step`: SHA-256 `b5dc4abc0a40cc7837f37a312b8fa4bedcf437b8084359944190c296716d41ad`.
+
+`bolt/bolted_joint.step`, from `fixtures/step/bolt/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+python3 bolted_joint.py
+```
+
+Same renaming and `FILE_NAME` pin as `two_slab.py`. Committed `bolted_joint.step`: SHA-256 `dcf40a7c626911a4a86a7083088e3f437ba2147713b1757ce946bc24fd8df924`.
 
 `sphere.step`, from `fixtures/step/` with the Gmsh venv's `bin` on `PATH`:
 
@@ -129,6 +139,48 @@ python3 apex_wide.py
 
 As `apex.step`, a solid cone with its apex at the origin, but growing to 10 tan(60 degrees) mm (17.32 mm) at z = 10 mm (`addCone(0, 0, 0, 0, 0, 10, 0, 10 * tan(60 degrees))`), so its half-angle is 60 degrees and its outward normals tilt 30 degrees from its axis: a cone's apex inside E4-05 step 4's 45-degree chart limit (row pole-face, `crates/rumi-mesh-surf/tests/cone_apex.rs`). In its own directory because the tests that read every file of `fixtures/step/` count them. The script renames the lone `PRODUCT` to `apex_wide` and pins the `FILE_NAME` timestamp, so a regenerated file is identical byte for byte.
 Committed `cone/apex_wide.step`: SHA-256 `1d38f2165ce7f32f32b594c66549dc5440251fc04412ae79f77b99e82071a1a0`.
+
+`thin/thin_plate.step`, from `fixtures/step/thin/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+gmsh thin_plate.geo -0 -o thin_plate.step -format step
+```
+
+A 120 x 120 x 2 mm plate at the origin (`Box(1) = {0, 0, 0, 120, 120, 2}`, OpenCASCADE), 6 planar faces: a wall 2 mm
+thick, 60 times thinner than it is wide (row graded-surface, the thin-wall cap; `crates/rumi-mesh-inhouse/tests/thin_wall.rs`).
+In its own directory because the tests that read every file of `fixtures/step/` count them (`rumi-step`'s
+`no_mass_residual_rises` holds one figure per solid there). Made with Gmsh 4.15.2, 2026-12-19; the `FILE_NAME`
+timestamp is not pinned, so a regenerated file differs in that line.
+Committed `thin/thin_plate.step`: SHA-256 `5ff6942b5ba30bb0e47306695af6a39a6668d01bdf142791f2faf799566528f9`.
+`thin/thin_plate.oracle.json` and `thin/thin_plate.mass.json` are `summary.json` and `mass.json` of `step_import` run on
+it (`agent_docs/oracles/gmsh.md`, "step_import"), the Gmsh venv's `bin` on `PATH`: one volume, 6 faces, 12 edges, area
+29,760 mm², volume 28,800 mm³, centroid (60, 60, 1) mm.
+
+`thin/sheet.step`, from `fixtures/step/thin/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+gmsh sheet.geo -0 -o sheet.step -format step
+```
+
+A 360 x 360 x 0.3 mm sheet at the origin (`Box(1) = {0, 0, 0, 360, 360, 0.3}`, OpenCASCADE), 6 planar faces: a wall 1,200
+times thinner than it is wide, too thin for the thin-wall cap to help at 30 mm (row graded-surface;
+`crates/rumi-mesh-inhouse/tests/thin_wall.rs`). Made as the plate, 2026-12-22; its `FILE_NAME` timestamp is not pinned either.
+Committed `thin/sheet.step`: SHA-256 `16bb8312327647a7e6ab6bb60514bffccc05d4d98731682e5cc8361fcf2e993d`. `thin/sheet.oracle.json` and
+`thin/sheet.mass.json` are recorded as the plate's.
+
+`thin/thin_fin.step`, from `fixtures/step/thin/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+python3 thin_fin.py
+```
+
+Two solids touching on x = 0: `block`, 10 x 10 x 10 mm on x = -10 to 0, and `finned`, a 5 x 10 x 10 mm slab fused with a
+fin 0.5 mm thick and 20 mm long at its foot, 6 and 8 planar faces (row graded-surface, the thin-wall cap on bonded solids;
+`crates/rumi-mesh-inhouse/tests/bonded_thin_wall.rs`). The fin's bottom continues the slab's, so the wall lies next to the
+edge x = z = 0 the solids share. As `two_slab.py`: the script renames the `PRODUCT` lines and pins the `FILE_NAME`
+timestamp, so a regenerated file is identical byte for byte. Made with Gmsh 4.15.2, 2026-12-22.
+Committed `thin/thin_fin.step`: SHA-256 `ac3e26b58d0124d99701eceeb5212721ce92947ee41c0bfaeb79e16d57210a71`.
+`thin/thin_fin.oracle.json` and `thin/thin_fin.mass.json` are recorded as the plate's.
 
 `octant.step`, from `fixtures/step/` with the Gmsh venv's `bin` on `PATH`:
 

@@ -1,6 +1,7 @@
 //! Edge sampling, once per B-rep edge (spec E4-05, algorithm step 2), and the node ids of the samples.
 
 use crate::Params;
+use crate::size_field::SizeField;
 use rumi_brep::query::{edge_tangent, surface_periods, wrap_period};
 use rumi_brep::{Brep, EdgeId, FaceId, VertexId};
 use rumi_core::Error;
@@ -78,6 +79,9 @@ pub struct EdgeCache<'a> {
     /// the sampling and the splits, so [`Self::split_piece`] reads a piece's lists without scanning all of them (row
     /// uv-step6-speed).
     holders: BTreeMap<[usize; 2], BTreeMap<Split, usize>>,
+    /// The surface size field of the thin-wall cap (spec E4-05, row graded-surface), when the surface is meshed under
+    /// one: step 2 halves each piece over the field at its midpoint, and step 5's too-big pass reads it.
+    pub(crate) field: Option<SizeField>,
 }
 
 /// The chords of the polyline a piece's arc-length midpoint is read off (spec E4-05, step 6, "Boundary-piece split").
@@ -117,7 +121,43 @@ impl<'a> EdgeCache<'a> {
             asks: BTreeSet::new(),
             refused: BTreeSet::new(),
             holders: BTreeMap::new(),
+            field: None,
         }
+    }
+
+    /// Appends the ends of `[a, b]`'s pieces, halved until each is at most the field at its midpoint (spec E4-05 step 2
+    /// under the thin-wall cap) or under `floor` mm, the smallest piece step 6 splits on this edge
+    /// ([`crate::refine::piece_floor`], CR #3377). An error after `MESH_GRADE_HALVINGS` halvings.
+    fn graded(
+        &self,
+        path: &Path,
+        a: Param,
+        b: Param,
+        floor: f64,
+        depth: u32,
+        out: &mut Vec<Param>,
+    ) -> Result<(), Error> {
+        let field = self.field.as_ref().expect("a field");
+        let (pa, pb) = ((path.eval)(a)?, (path.eval)(b)?);
+        let m = Param::new(0.5 * (a.value() + b.value()));
+        let pm = (path.eval)(m)?;
+        let len =
+            ((pb[0] - pa[0]).powi(2) + (pb[1] - pa[1]).powi(2) + (pb[2] - pa[2]).powi(2)).sqrt();
+        if len <= field.at(pm) || len < floor {
+            out.push(b);
+            return Ok(());
+        }
+        if depth >= rumi_core::tolerance::MESH_GRADE_HALVINGS {
+            return Err(Error::Failed {
+                what: "mesh-surf edge",
+                detail: format!(
+                    "{}: a piece of {len:.1e} mm is still over the surface size field after {depth} halvings",
+                    path.label
+                ),
+            });
+        }
+        self.graded(path, a, m, floor, depth + 1, out)?;
+        self.graded(path, m, b, floor, depth + 1, out)
     }
 
     /// Sets the chord of each face in `faces` and of each edge in `edges` (B2 of #3325), before anything is sampled.
@@ -297,6 +337,43 @@ impl<'a> EdgeCache<'a> {
         Ok(out)
     }
 
+    /// Splits each piece of `edges` whose two ends are those of a piece of `given` (its ends and the node of its split, from
+    /// another solid's mesh; row graded-surface), in the order given, so a half follows its whole. A piece no edge here
+    /// has is another solid's own, and is left out. Returns each piece split and its new node.
+    ///
+    /// # Errors
+    /// `Error::Failed` when an edge cannot be sampled or split.
+    pub(crate) fn split_given(
+        &mut self,
+        edges: impl IntoIterator<Item = EdgeId>,
+        given: &[[[f64; 3]; 3]],
+    ) -> Result<Vec<([usize; 2], usize)>, Error> {
+        let mut done = Vec::new();
+        if given.is_empty() {
+            return Ok(done);
+        }
+        for e in edges {
+            self.samples(e)?;
+        }
+        for [a, b, _] in given {
+            let at = |p: &[f64; 3]| -> Vec<usize> {
+                (0..self.positions.len())
+                    .filter(|&i| crate::coincide(crate::xyz(self.positions[i]), *p))
+                    .collect()
+            };
+            let (from, to) = (at(a), at(b));
+            let keys: BTreeSet<[usize; 2]> = from
+                .iter()
+                .flat_map(|&i| to.iter().map(move |&j| piece_key(i, j)))
+                .filter(|key| self.holders.contains_key(key))
+                .collect();
+            for key in keys {
+                done.extend(self.split_piece(key)?.into_iter().map(|(_, n)| (key, n)));
+            }
+        }
+        Ok(done)
+    }
+
     /// Splits piece `i` of `edge` (between samples `i` and `i + 1`) at its arc-length midpoint; returns the new node.
     fn split_at(&mut self, edge: EdgeId, i: usize) -> Result<usize, Error> {
         let path = edge_path(self.brep, edge, self.edge_chord(edge));
@@ -336,7 +413,7 @@ impl<'a> EdgeCache<'a> {
     pub(crate) fn cut(&mut self, face: FaceId, ends: [CutEnd; 2]) -> Result<&EdgeSamples, Error> {
         if !self.cuts.contains_key(&face) {
             let path = cut_path(self.brep, face, ends, self.face_chord(face))?;
-            let samples = self.sample_path(&path, ends[0].node, ends[1].node)?;
+            let samples = self.sample_path(&path, ends[0].node, ends[1].node, 0.0)?;
             self.hold(Split::Cut(face), &samples.nodes);
             self.cuts.insert(face, Cut { ends, samples });
         }
@@ -371,14 +448,30 @@ impl<'a> EdgeCache<'a> {
             });
         };
         let path = edge_path(self.brep, edge, self.edge_chord(edge));
-        self.sample_path(&path, n0, n1)
+        let tol = self.brep.edge(edge).tolerance.length().value();
+        self.sample_path(&path, n0, n1, tol)
     }
 
-    /// The samples of `path` from node `n0` to node `n1`, a fresh node for each interior one.
-    fn sample_path(&mut self, path: &Path, n0: usize, n1: usize) -> Result<EdgeSamples, Error> {
+    /// The samples of `path`, whose edge has tolerance `tol` mm (0 for a cut), from node `n0` to node `n1`, a fresh node for
+    /// each interior one.
+    fn sample_path(
+        &mut self,
+        path: &Path,
+        n0: usize,
+        n1: usize,
+        tol: f64,
+    ) -> Result<EdgeSamples, Error> {
+        let floor = crate::refine::piece_floor(tol);
         let mut params = vec![path.domain.0];
         if let Some(h) = self.max_edge {
             params = self.equal_pieces(path, h)?;
+            if self.field.is_some() {
+                let mut out = vec![params[0]];
+                for w in params.windows(2) {
+                    self.graded(path, w[0], w[1], floor, 0, &mut out)?;
+                }
+                params = out;
+            }
         } else {
             let mut cuts = vec![path.domain.0];
             cuts.extend(path.knots.iter().copied());

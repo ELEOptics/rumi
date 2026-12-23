@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use rmcp::schemars::{self, JsonSchema};
 use rumi_core::StiffnessPerArea;
 use rumi_core::{
-    Acceleration, AccelerationPsd, BodyForce, Conductivity, Cte, Density, Frequency, HeatFlow,
-    HeatFlux, HeatGeneration, HeatTransferCoeff, Length, Point3, Ratio, SpecificHeat, Stress,
-    Temperature, Time,
+    Acceleration, AccelerationPsd, BodyForce, Conductivity, Cte, Density, Force, Frequency,
+    HeatFlow, HeatFlux, HeatGeneration, HeatTransferCoeff, Length, Point3, Ratio, SpecificHeat,
+    Stress, Temperature, Time,
 };
 use rumi_jobs::Run;
 use rumi_mesh_gmsh::{ElementOrder, MeshSpec};
@@ -1176,6 +1176,9 @@ pub(crate) struct StructuralRequest {
     /// Thin elastic bonds between two regions (default none; ADR-0067). Every joint of the thermal run must be a bond here, with the same `between` in the same order.
     #[serde(default)]
     bonds: Vec<BondDto>,
+    /// Bolt pretensions (default none; ADR-0079): a tension `force_n` through the cut between the regions `a` and `b`, which must share a face. A support on b's side of the cut fixes the copies the cut makes: hold side a, or swap `between`. A pair a bond also names is refused.
+    #[serde(default)]
+    pretension: Vec<PretensionDto>,
     /// The output time, in s, to read from a transient thermal run (`rumi-thermal-transient`): required there, one of its `output_times_s`; refused for a steady run (default none).
     #[serde(default)]
     time_s: Option<f64>,
@@ -1262,7 +1265,7 @@ fn mapped_error(e: &rumi_core::Error, fallback: &'static str) -> ToolError {
                 | "conductivity tensor"
                 | "faces"
                 | "chord" => "invalid_request",
-                "joint" | "bond" => "invalid_request",
+                "joint" | "bond" | "pretension" => "invalid_request",
                 "modes" => "invalid_request",
                 "cholesky" | "elastic solve" | "conduction solve" | "modal solve"
                 | "base shake" => "solve_failed",
@@ -1825,6 +1828,7 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
         general.insert(region.clone(), material.material(region, t_ref)?);
     }
     let bonds = bonds_of(&req.bonds)?;
+    let pretension = pretension_of(&req.pretension)?;
     let thermal = open_run("thermal_run_id", &req.thermal_run_id, runs_root)?;
     if !matches!(
         thermal.manifest.tool.as_str(),
@@ -1918,6 +1922,7 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
         mesh: inhouse.as_ref(),
         general: Some(&general),
         bonds: &bonds,
+        pretension: &pretension,
         time,
         ..options
     };
@@ -1928,6 +1933,40 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
         result: json!({ "run_id": run_id }),
         run_id,
     })
+}
+
+/// A bolt pretension: the tension through the cut between two regions.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct PretensionDto {
+    /// The two regions `[a, b]` whose shared face is the cut (region names, as `materials` names them); b's side of the cut gets the copies.
+    between: [String; 2],
+    /// The tension through the cut, in N, > 0 and finite.
+    force_n: f64,
+}
+
+/// The pretensions a request gives, their forces checked before anything is looked up. Whether each pair
+/// names two regions that share a face is the core's to say.
+fn pretension_of(
+    pretension: &[PretensionDto],
+) -> Result<Vec<rumi_structural::Pretension>, ToolError> {
+    pretension
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            if !(p.force_n.is_finite() && p.force_n > 0.0) {
+                return Err(err(
+                    "invalid_request",
+                    format!("pretension[{i}]: force_n must be positive and finite"),
+                ));
+            }
+            Ok(rumi_structural::Pretension {
+                between: p.between.clone(),
+                force: Force::new(p.force_n),
+            })
+        })
+        .collect()
 }
 
 // Row interface-layers (ADR-0067): the `joints` of `thermal_steady` and the `bonds` of `structural_static`.
