@@ -1,16 +1,19 @@
 //! Writes the model blocks of CalculiX's `job.inp` that both analyses share (`agent_docs/oracles/calculix.md`,
 //! Constraints): nodes, elements, one element set and solid section per region, materials, the initial
 //! temperature, the `NALL` set, and the fixed temperatures and displacement constraints rumi applied, then
-//! the `*EQUATION` rows and the `*SURFACE` pairs and `*TIE, ADJUST=NO` of the ties (plan #3227, ADR-0079).
+//! the `*EQUATION` rows, the `*SURFACE` pairs and `*TIE, ADJUST=NO` of the ties (plan #3227, ADR-0079), and
+//! the `*SURFACE` and `*PRE-TENSION SECTION` of the pretension sections (plan #3304).
 //! SI units: coordinates in m (rumi's mm / 1000), ids from 1. Cards and node order are the CalculiX 2.23
 //! manual's: a `C3D10` lists its four corners, then the mid-edge nodes of edges 1-2, 2-3, 3-1, 1-4, 2-4, 3-4,
 //! which is the order of `VolumeMesh::tet_mids` (VTK_QUADRATIC_TETRA, ADR-0024). Hexes and wedges are `C3D8`
 //! and `C3D6` in their VTK order unchanged (probes, `calculix.md`), numbered after the tets (ADR-0058).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use rumi_core::{BodyForce, Conductivity, Density, Force, Length, SpecificHeat, Temperature, Time};
+use rumi_core::{
+    BodyForce, Conductivity, Density, Force, Length, Ratio, SpecificHeat, Temperature, Time,
+};
 use rumi_mesh::VolumeMesh;
 use rumi_structural::{Axis, ElasticMaterial, Expansion, GeneralMaterial, MaterialFrame};
 use rumi_thermal::{ConductivityTensor, Convection};
@@ -58,6 +61,23 @@ pub struct Model {
     /// set `NGAP`, not `NALL`; its dof 1 is the row's `g` term. A row naming a gap beyond this count is
     /// `Error::Model` (not implemented), as before gaps existed. A static model only: the gap is a displacement.
     pub gaps: usize,
+    /// Pretension sections written last, each as a `*SURFACE` and `*PRE-TENSION SECTION` (plan #3304).
+    /// Section `k`'s reference node follows the gaps' in `NGAP` (rumi node id `mesh.nodes.len() + gaps + k`);
+    /// its dof 1 is the section's opening. A static model only, on `C3D8` faces only.
+    pub sections: Vec<PretensionSection>,
+}
+
+/// A cut through a bolt that CalculiX pretensions itself: `*PRE-TENSION SECTION` on an undivided mesh (no
+/// duplicated nodes), for [`Model::sections`]. The force is the step's ([`Step::StaticGapped`]), positive for
+/// tension.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PretensionSection {
+    /// The cut's element faces `(cell, face)`, all of the cut and all on one side of it: `cell` in ADR-0058's
+    /// cell order, a `C3D8` (the card is about 20 times off on tets, ADR-0079), and `face` CalculiX's number 1-6
+    /// (2 is the top, z-max, of a hex in VTK order).
+    pub faces: Vec<(usize, usize)>,
+    /// The section's normal, pointing out of the cells of `faces`; its length does not matter.
+    pub normal: [Ratio; 3],
 }
 
 fn bad(detail: String) -> Error {
@@ -311,7 +331,10 @@ fn dof(axis: Axis) -> u8 {
 /// conductivity with off-diagonal terms in its frame), and a region whose general material and
 /// conductivity tensor are in different frames. Also `Error::Model`: an equation row with `b` != 0 or a
 /// gap `model.gaps` does not declare (not implemented until row AV), a tie tag with quad faces (refused until row AX), a tie tag that is
-/// not a boundary tag, and a tie face that belongs to no tet.
+/// not a boundary tag, and a tie face that belongs to no tet. And a pretension section with no face, a face
+/// that is not a hex's (a tet's or a wedge's, ADR-0079) or is listed twice, a normal that does not point out
+/// of the faces' cells (CalculiX would take either silently and answer wrong), or in a model with no elastic
+/// material.
 pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
     let n = mesh.nodes.len();
     let tet10 = !mesh.tet_mids.is_empty();
@@ -343,10 +366,11 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
         }
         writeln!(out, "{}, {}, {}, {}", i + 1, num(x), num(y), num(z)).unwrap();
     }
-    if model.gaps > 0 {
-        // Gap nodes sit at the origin: no element holds them, only the rows and the load do.
+    let references = model.gaps + model.sections.len();
+    if references > 0 {
+        // Reference nodes sit at the origin: no element holds them, only the rows, the sections and the load do.
         out.push_str("*NODE, NSET=NGAP\n");
-        for k in 0..model.gaps {
+        for k in 0..references {
             writeln!(out, "{}, 0e0, 0e0, 0e0", n + k + 1).unwrap();
         }
     }
@@ -565,6 +589,7 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
         }
     }
     write_ties(&mut out, mesh, &model.ties)?;
+    write_sections(&mut out, mesh, model)?;
     Ok(out)
 }
 
@@ -593,15 +618,17 @@ pub enum Step<'a> {
         /// Nodal temperature by rumi node id.
         temperature: &'a [Temperature],
     },
-    /// [`Step::Static`] with a load on each gap node of [`Model::gaps`]: `*CLOAD` on the node's dof 1, then
-    /// `*NODE PRINT, NSET=NGAP` of `U` after `NALL`'s. An empty `gap_force` is `Static`'s block. The count
-    /// agreeing with the model's `gaps` is the caller's: the step sees the mesh, not the model.
+    /// [`Step::Static`] with a load on each reference node of [`Model::gaps`], then of [`Model::sections`]:
+    /// `*CLOAD` on the node's dof 1, then `*NODE PRINT, NSET=NGAP` of `U` after `NALL`'s. An empty `gap_force`
+    /// is `Static`'s block. The count agreeing with the model's gaps and sections is the caller's: the step
+    /// sees the mesh, not the model.
     StaticGapped {
         /// Body force `[x, y, z]`, N/m^3.
         body_force: [BodyForce; 3],
         /// Nodal temperature by rumi node id (mesh nodes only, not the gaps).
         temperature: &'a [Temperature],
-        /// The load on gap `k`, N, in gap order: the generalized force of `g` (a pretension's is `-F`).
+        /// The load on reference node `k`, N, the gaps then the sections: the generalized force of a gap's
+        /// `g` (`-F` for a tension `F`), or a section's tension (`+F`).
         gap_force: &'a [Force],
     },
     /// `*FREQUENCY, SOLVER=SPOOLES` for the lowest `modes` eigenfrequencies (roadmap row `modal`,
@@ -679,6 +706,103 @@ fn write_ties(out: &mut String, mesh: &VolumeMesh, ties: &[rumi_fem::Tie]) -> Re
     Ok(())
 }
 
+/// Corner indices of a hex's faces S1..S6, as the manual lists them (2.23, `*SURFACE`, 7.129: 1-2-3-4, 5-8-7-6,
+/// 1-5-6-2, 2-6-7-3, 3-7-8-4, 4-8-5-1): counter-clockwise seen from inside the hex.
+const HEX_FACES: [[usize; 4]; 6] = [
+    [0, 1, 2, 3],
+    [4, 7, 6, 5],
+    [0, 4, 5, 1],
+    [1, 5, 6, 2],
+    [2, 6, 7, 3],
+    [3, 7, 4, 0],
+];
+
+/// The `*SURFACE` and `*PRE-TENSION SECTION` of each of the model's sections.
+fn write_sections(out: &mut String, mesh: &VolumeMesh, model: &Model) -> Result<(), Error> {
+    if !model.sections.is_empty() && model.materials.is_empty() && model.general.is_empty() {
+        return Err(bad(
+            "a pretension section needs a static model: its opening is a displacement".into(),
+        ));
+    }
+    let first = mesh.nodes.len() + model.gaps + 1;
+    for (k, section) in model.sections.iter().enumerate() {
+        let refused = |why: String| bad(format!("pretension section {k} {why}"));
+        if section.faces.is_empty() {
+            return Err(refused("has no face".into()));
+        }
+        let mut n = [0.0; 3];
+        for (n, c) in n.iter_mut().zip(&section.normal) {
+            *n = finite(c.value(), &format!("the normal of pretension section {k}"))?;
+        }
+        writeln!(out, "*SURFACE, NAME=PRE{}", k + 1).unwrap();
+        let mut seen = BTreeSet::new();
+        for &(cell, face) in &section.faces {
+            let corners = section_face(mesh, cell, face).map_err(refused)?;
+            if !seen.insert((cell, face)) {
+                return Err(refused(format!("lists face {face} of cell {cell} twice")));
+            }
+            // A check of the caller's normal, not a mesh decision (ADR-0007): the side the cell is on comes
+            // from the face's winding. ccx takes the wrong sense silently, as a compression.
+            let [a, b, c, d] = corners.map(|i| {
+                let p = &mesh.nodes[i];
+                [p.x.value(), p.y.value(), p.z.value()]
+            });
+            let sub = |p: [f64; 3], q: [f64; 3]| [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+            let (p, q) = (sub(d, b), sub(c, a));
+            let outward = [
+                p[1] * q[2] - p[2] * q[1],
+                p[2] * q[0] - p[0] * q[2],
+                p[0] * q[1] - p[1] * q[0],
+            ];
+            let along: f64 = outward.iter().zip(&n).map(|(o, n)| o * n).sum();
+            if along.is_nan() || along <= 0.0 {
+                return Err(refused(format!(
+                    "has a normal that does not point out of cell {cell} at its face {face}"
+                )));
+            }
+            writeln!(out, "{}, S{face}", cell + 1).unwrap();
+        }
+        writeln!(
+            out,
+            "*PRE-TENSION SECTION, SURFACE=PRE{}, NODE={}\n{}, {}, {}",
+            k + 1,
+            first + k,
+            num(n[0]),
+            num(n[1]),
+            num(n[2])
+        )
+        .unwrap();
+    }
+    Ok(())
+}
+
+/// The corners of face `face` (1-6) of cell `cell`, or why the pretension card cannot take it.
+fn section_face(mesh: &VolumeMesh, cell: usize, face: usize) -> Result<[usize; 4], String> {
+    let (nt, nh) = (mesh.tets.len(), mesh.hexes.len());
+    let other = |kind: &str| {
+        Err(format!(
+            "has a face of {kind} cell {cell}: *PRE-TENSION SECTION is checked on C3D8 faces only, and is \
+             about 20 times off on tets (ADR-0079); use the *EQUATION rows and a gap"
+        ))
+    };
+    if cell < nt {
+        return other("tet");
+    }
+    if cell >= nt + nh + mesh.wedges.len() {
+        return Err(format!(
+            "names cell {cell}, outside the mesh's {} cells",
+            nt + nh + mesh.wedges.len()
+        ));
+    }
+    let Some(hex) = mesh.hexes.get(cell - nt) else {
+        return other("wedge");
+    };
+    let corners = face.checked_sub(1).and_then(|f| HEX_FACES.get(f));
+    corners
+        .map(|c| c.map(|i| hex[i]))
+        .ok_or_else(|| format!("names face {face} of cell {cell}: a C3D8 has faces 1 to 6"))
+}
+
 /// The `*FILM` block of a thermal step: one card per face of each convection tag.
 fn write_films(
     out: &mut String,
@@ -722,8 +846,7 @@ fn write_static(
     let mag = b.iter().map(|x| x * x).sum::<f64>().sqrt();
     if mag > 0.0 {
         // `*DLOAD` `GRAV` is a magnitude and a direction; `*DENSITY` is 1 (write_model).
-        let regions: std::collections::BTreeSet<&str> =
-            mesh.regions.iter().map(String::as_str).collect();
+        let regions: BTreeSet<&str> = mesh.regions.iter().map(String::as_str).collect();
         out.push_str("*DLOAD\n");
         for i in 1..=regions.len() {
             writeln!(
@@ -839,7 +962,7 @@ pub fn write_step(mesh: &VolumeMesh, step: &Step) -> Result<String, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rumi_core::units::{Cte, Point3, Ratio, Stress};
+    use rumi_core::units::{Cte, Point3, Stress};
     use rumi_core::{HeatTransferCoeff, SpecificHeat, Time};
 
     /// oracle: property. A value whose shortest form is wider than ccx's field is written with the most
@@ -1591,6 +1714,120 @@ mod tests {
         m.ties[0].master = "nope".into();
         let e = write_model(&tagged_tet4(), &m).unwrap_err().to_string();
         assert!(e.contains("nope"), "{e}");
+    }
+
+    /// One tet (cell 0), two unit hexes stacked in z (cells 1 and 2, sharing the plane z = 1) and one wedge (cell 3).
+    fn stacked_hexes() -> VolumeMesh {
+        let mut nodes = Vec::new();
+        for z in 0..3 {
+            for (x, y) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+                nodes.push(pt(x, y, f64::from(z)));
+            }
+        }
+        VolumeMesh {
+            nodes,
+            tets: vec![[0, 1, 2, 4]],
+            hexes: vec![[0, 1, 2, 3, 4, 5, 6, 7], [4, 5, 6, 7, 8, 9, 10, 11]],
+            wedges: vec![[0, 1, 2, 4, 5, 6]],
+            regions: vec!["a".into(); 4],
+            ..Default::default()
+        }
+    }
+
+    fn section(faces: &[(usize, usize)], normal: [f64; 3]) -> PretensionSection {
+        PretensionSection {
+            faces: faces.to_vec(),
+            normal: normal.map(Ratio::new),
+        }
+    }
+
+    /// oracle: spec CalculiX 2.23 manual, `*PRE-TENSION SECTION` (7.107) and `*SURFACE` (7.129, the hexahedron
+    /// faces), in the deck form #3106 ran exact on a `C3D8` bar: the cut's element faces, then
+    /// `SURFACE=, NODE=` and the normal. The reference node is in `NGAP`, after the declared gaps.
+    #[test]
+    fn pretension_section_card_on_hex_faces() {
+        let mesh = stacked_hexes();
+        let mut m = model();
+        m.gaps = 1;
+        m.sections = vec![
+            section(&[(1, 2)], [0.0, 0.0, 1.0]),
+            section(&[(2, 1), (2, 6)], [-0.6, 0.0, -0.8]),
+        ];
+        let inp = write_model(&mesh, &m).unwrap();
+        // 12 mesh nodes, the gap is node 13, the sections' reference nodes 14 and 15.
+        assert!(
+            inp.contains(
+                "*NODE, NSET=NGAP\n13, 0e0, 0e0, 0e0\n14, 0e0, 0e0, 0e0\n15, 0e0, 0e0, 0e0\n"
+            ),
+            "{inp}"
+        );
+        // Element ids run over the tet first, so hex cells 1 and 2 are elements 2 and 3.
+        assert!(
+            inp.ends_with(
+                "*SURFACE, NAME=PRE1\n2, S2\n*PRE-TENSION SECTION, SURFACE=PRE1, NODE=14\n0e0, 0e0, 1e0\n\
+                 *SURFACE, NAME=PRE2\n3, S1\n3, S6\n*PRE-TENSION SECTION, SURFACE=PRE2, NODE=15\n\
+                 -6e-1, 0e0, -8e-1\n"
+            ),
+            "{inp}"
+        );
+    }
+
+    /// oracle: spec ADR-0079 (the card is about 20 times off on tets, exact on `C3D8`) and the manual's face
+    /// numbers; for the normal's sense and a repeated face, probes of the pinned `ccx` 2.23 on a `C3D8` bar
+    /// (`agent_docs/oracles/calculix.md`): both ran clean with a wrong stress. On the unit cube the outward
+    /// normals of faces 1 to 6 are -z, +z, -y, +x, +y, -x.
+    #[test]
+    fn a_section_the_card_gets_wrong_is_refused() {
+        let mesh = stacked_hexes();
+        let write = |s: PretensionSection| {
+            write_model(
+                &mesh,
+                &Model {
+                    sections: vec![s],
+                    ..model()
+                },
+            )
+        };
+        let outward = [
+            [0.0, 0.0, -1.0],
+            [0.0, 0.0, 1.0],
+            [0.0, -1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [-1.0, 0.0, 0.0],
+        ];
+        for (f, n) in outward.into_iter().enumerate() {
+            assert!(write(section(&[(1, f + 1)], n)).is_ok(), "face {}", f + 1);
+            let e = write(section(&[(1, f + 1)], n.map(|c| -c))).unwrap_err();
+            assert!(e.to_string().contains("out of cell 1"), "{e}");
+        }
+        let up = [0.0, 0.0, 1.0];
+        for (faces, normal, why) in [
+            (vec![(0, 1)], up, "tet"),
+            (vec![(1, 2), (0, 1)], up, "tet"),
+            (vec![(3, 2)], up, "wedge"),
+            (vec![(4, 2)], up, "outside"),
+            (vec![(1, 0)], up, "face 0"),
+            (vec![(1, 7)], up, "face 7"),
+            (vec![(1, 2), (1, 2)], up, "twice"),
+            (vec![(1, 2), (2, 1)], up, "out of cell 2"),
+            (vec![], up, "no face"),
+            (vec![(1, 2)], [0.0; 3], "out of cell 1"),
+            (vec![(1, 2)], [0.0, f64::NAN, 1.0], "not finite"),
+        ] {
+            let got = write(section(&faces, normal));
+            assert!(
+                matches!(&got, Err(Error::Model { detail })
+                    if detail.contains("pretension section 0") && detail.contains(why)),
+                "{why}: {got:?}"
+            );
+        }
+        // The opening is a displacement: a thermal model has none.
+        let mut th = Model::default();
+        th.k.insert("a".to_string(), Conductivity::new(1.0));
+        th.sections = vec![section(&[(1, 2)], up)];
+        let e = write_model(&mesh, &th).unwrap_err();
+        assert!(e.to_string().contains("static"), "{e}");
     }
 
     #[test]

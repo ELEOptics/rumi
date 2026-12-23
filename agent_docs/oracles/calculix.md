@@ -83,6 +83,23 @@ The run's input hashes cover `job.inp`, so the model is part of the run id.
   negative load gives a negative `g`. A row naming an undeclared gap is refused. Probed: one tet with three
   nodes held, `u_x` of the fourth equal to `g` and `*CLOAD` -1000 N ran clean and printed the same `u_x`
   for node 4 and the gap node.
+- Pretension section (amendment with plan #3304, row AV, ADR-0079; `*PRE-TENSION SECTION`, manual 7.107, p. 577; the
+  deck #3106 ran exact on a `C3D8` bar). Written last, on the undivided mesh (CalculiX duplicates the cut's nodes
+  itself): `*SURFACE, NAME=PRE<n>` with the cut's element faces, `<element>, S<face>`, all on one side of the cut, then
+  `*PRE-TENSION SECTION, SURFACE=PRE<n>, NODE=<reference node>` and a line with the normal, which the client always
+  writes (without it `ccx` segfaulted on a tet bar, #3059). The reference node is one of `NGAP`'s, after the gaps, so
+  the step's `*CLOAD` on its dof 1 and the `NGAP` print serve it as they do a gap.
+  - Sign: the load is `+F` for a tension `F`, and the reference node's dof 1 reads the opening, positive for tension
+    (rumi's `g` and its `-F` have the opposite sign).
+  - Tets are refused, and so are wedges (never checked): on Gmsh tets the card is about 20 times off, cause not
+    found, and on a structured `C3D8` bar it is exact (ADR-0079). The tet reference is `*EQUATION` with a gap.
+  - Probed with the pinned `ccx` 2.23 (2026-12-22, a 10 x 10 x 20 mm bar of 5 mm `C3D8` cut at mid-length, ends held
+    axially, 1000 N; every case below exited 0 with no warning). The normal must point out of the elements whose
+    faces are listed: with it pointing into them the bar is in compression (-F/A) while the reference node still
+    reads +FL/(EA). A face listed twice, or faces of both sides, give a wrong stress. The client refuses all three.
+    The normal's length does not matter. A cut with a face missing also runs with a wrong stress, and the client
+    does not detect it: list the whole cut.
+  - The `NALL` print of a node on the cut is the side the normal points to; the listed elements' side is not printed.
 - `job.dat` format. `*NODE PRINT, NSET=<set>` (keys `U` and `NT`) prints a header line
   (`displacements (vx,vy,vz) for set NALL and time  0.1000000E+01`, or `temperatures ...`), a blank line, then one
   row per node: the 1-based node id, then the values, each `E` format with seven significant digits
