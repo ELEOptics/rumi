@@ -40,7 +40,7 @@ Keep this section to commands. No counts or dated measurements: they rot.
 
 Parallel waves: max 2
 
-Director: on MacMini2 MacMini1
+Director: off
 
 On top of `agent_docs/agents/workflow.md`:
 

@@ -6,9 +6,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use rumi_core::Point3;
 use rumi_core::tolerance::FACET_SPLIT_ROUNDS;
+use rumi_core::{Length, Point3};
 use rumi_mesh::SurfaceMesh;
+use rumi_predicates::{Orientation, insphere, orient3d};
 
 use crate::patch::{Patches, patches};
 use crate::recover::recover_carried;
@@ -23,17 +24,20 @@ use crate::{Recovered, Steiner, TetError, restore};
 ///
 /// A patch that recovery refuses (`UnrecoverableFacet`, E4-07 step 6.2 (5), CR #3294) takes a facet round first: the
 /// outline subsegments of that patch that a node of the surface strictly encroaches are split at 6.1's point (type-0
-/// rule), the carried patches split with them (ADR-0056), and the split surface is recovered again; at most
-/// `FACET_SPLIT_ROUNDS` facet rounds, which do not count against `max_rounds`.
+/// rule); with none, the patch's triangles whose diametral sphere a node strictly encroaches are split at their
+/// circumcentre inside the patch, or at the outline subsegment that point encroaches (type-1 rule). The carried patches
+/// split with them (ADR-0056), and the split surface is recovered again; at most `FACET_SPLIT_ROUNDS` facet rounds,
+/// which do not count against `max_rounds`.
 ///
 /// The result is the last round's [`Recovered`], except that `steiner` reports every point past the input's nodes, in
 /// node order: each round's recovery points and split points (a split point takes the least tag of the subsegment's
-/// triangles, as 6.1's does). `flips` are the last round's, on its surface.
+/// triangles, as 6.1's does; a point inside a patch takes the patch's tag). `flips` are the last round's, on its
+/// surface.
 ///
 /// # Errors
 ///
-/// As [`recover`](crate::recover()) for any round: `UnrecoverableFacet` when the refused patch has no encroached outline subsegment, or
-/// after `FACET_SPLIT_ROUNDS` facet rounds. `NotDelaunayAfterSplits { faces, rounds }` when faces are still left after a round
+/// As [`recover`](crate::recover()) for any round: `UnrecoverableFacet` when the refused patch has no encroached outline
+/// subsegment and no point goes in inside it, or after `FACET_SPLIT_ROUNDS` facet rounds. `NotDelaunayAfterSplits { faces, rounds }` when faces are still left after a round
 /// and either `max_rounds` rounds have run or no subsegment can be split. With no round made, faces left are not an
 /// error here: `refine` refuses them (`NotDelaunay`).
 pub fn recover_split(
@@ -118,9 +122,15 @@ fn encroached_outline(nodes: &[Point3], outline: &[[usize; 2]]) -> Vec<[usize; 2
         .collect()
 }
 
-/// A facet round on `work` (E4-07 step 6.2 (5)): the patch of `start` with tag `tag` holding the triangle `nodes`
-/// (sorted) has each outline subsegment a node encroaches split at 6.1's point, `work` and `start` split with it and
-/// the points appended to `added`. `None` when the patch is not found or no subsegment is encroached or can be split.
+/// A facet round on `work` (E4-07 step 6.2 (5)). The refused patch is the patch of `start` with tag `tag` holding a
+/// triangle that holds every node of `nodes` that `work` has: recovery reports the least triangle of its own split
+/// patch, which can hold a point it added, and each piece of a split triangle keeps a subset of its parent's nodes
+/// (CR #3380, the user's "Split the facet fix out", 2026-12-20). Each outline subsegment of that patch that a
+/// node encroaches is split at 6.1's point. With none, each triangle of the patch whose diametral sphere a node
+/// encroaches is split at its circumcentre inside the patch ([`insert_in_patch`]), or, where that point encroaches an
+/// outline subsegment, the subsegment is split instead (Shewchuk 1998, type-1 rule; the user's "(A) Split inside the
+/// facet"). `work` and `start` are split with each point and the points appended to `added`. `None` when no patch or
+/// more than one holds the nodes, or no point goes in.
 fn facet_split(
     work: &mut SurfaceMesh,
     mut start: Patches,
@@ -128,40 +138,272 @@ fn facet_split(
     tag: &str,
     added: &mut Vec<Steiner>,
 ) -> Option<Patches> {
-    let sorted = |t: [usize; 3]| {
-        let mut k = t;
-        k.sort_unstable();
-        k
-    };
-    let outline = start
-        .patches
+    let known: Vec<usize> = nodes
         .iter()
-        .find(|p| p.tag == tag && p.triangles.iter().any(|&t| sorted(t) == *nodes))?
-        .outline
-        .clone();
+        .copied()
+        .filter(|&n| n < work.nodes.len())
+        .collect();
+    let holding: Vec<usize> = (0..start.patches.len())
+        .filter(|&i| {
+            let p = &start.patches[i];
+            p.tag == tag
+                && p.triangles
+                    .iter()
+                    .any(|t| known.iter().all(|n| t.contains(n)))
+        })
+        .collect();
+    let [pi] = holding[..] else {
+        return None;
+    };
     let mut any = false;
-    for [a, b] in encroached_outline(&work.nodes, &outline) {
-        let Some(at) = split_point(&work.nodes, [a, b], None) else {
+    for e in encroached_outline(&work.nodes, &start.patches[pi].outline.clone()) {
+        any |= split_outline(work, &mut start, e, added);
+    }
+    if any {
+        return Some(start);
+    }
+    for t in encroached_triangles(&work.nodes, &start.patches[pi].triangles.clone()) {
+        // An earlier point of this round may have replaced `t`.
+        if !start.patches[pi].triangles.contains(&t) {
             continue;
-        };
-        let t = edge_tags(work, a as u32, b as u32)
-            .into_iter()
-            .next()
-            .unwrap_or_default()
-            .to_string();
-        let m = work.nodes.len();
-        work.nodes.push(at);
-        for tris in work.boundary.values_mut() {
-            *tris = tris
-                .iter()
-                .flat_map(|&t| split_triangle(t, a, b, m))
-                .collect();
         }
-        start.split(a, b, m);
-        added.push(Steiner { at, tag: t });
-        any = true;
+        let c = circumcentre(&work.nodes, t);
+        let hit = encroached_by(&work.nodes, &start.patches[pi].outline, c);
+        if hit.is_empty() {
+            any |= insert_in_patch(work, &mut start, pi, c, added);
+        } else {
+            for e in hit {
+                any |= split_outline(work, &mut start, e, added);
+            }
+        }
     }
     any.then_some(start)
+}
+
+/// Split the outline subsegment `a`-`b` at 6.1's point, reported under the least tag of its triangles; `work` and
+/// `start` are split with it and the point appended to `added`. `false`, changing nothing, when 6.1 gives no point.
+fn split_outline(
+    work: &mut SurfaceMesh,
+    start: &mut Patches,
+    [a, b]: [usize; 2],
+    added: &mut Vec<Steiner>,
+) -> bool {
+    let Some(at) = split_point(&work.nodes, [a, b], None) else {
+        return false;
+    };
+    let t = edge_tags(work, a as u32, b as u32)
+        .into_iter()
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    let m = work.nodes.len();
+    work.nodes.push(at);
+    for tris in work.boundary.values_mut() {
+        *tris = tris
+            .iter()
+            .flat_map(|&t| split_triangle(t, a, b, m))
+            .collect();
+    }
+    start.split(a, b, m);
+    added.push(Steiner { at, tag: t });
+    true
+}
+
+fn xyz(q: Point3) -> [f64; 3] {
+    [q.x.value(), q.y.value(), q.z.value()]
+}
+
+fn point(c: [f64; 3]) -> Point3 {
+    Point3 {
+        x: Length::new(c[0]),
+        y: Length::new(c[1]),
+        z: Length::new(c[2]),
+    }
+}
+
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+/// The circumcentre of the triangle `t`, in its plane: p0 + s1 e1 + s2 e2, with e1 = p1 - p0, e2 = p2 - p0 and
+/// (s1, s2) solving |c - p0| = |c - p1| = |c - p2| (a constructed point, as 6.1's; `f64`).
+fn circumcentre(nodes: &[Point3], t: [usize; 3]) -> Point3 {
+    let [p0, p1, p2] = t.map(|i| xyz(nodes[i]));
+    let (e1, e2) = (sub(p1, p0), sub(p2, p0));
+    let (a11, a12, a22) = (dot(e1, e1), dot(e1, e2), dot(e2, e2));
+    let det = 2.0 * (a11 * a22 - a12 * a12);
+    let (s1, s2) = (a22 * (a11 - a12) / det, a11 * (a22 - a12) / det);
+    point([0, 1, 2].map(|k| p0[k] + s1 * e1[k] + s2 * e2[k]))
+}
+
+/// The triangles of `tris` whose diametral sphere (centred at the circumcentre, through the corners) a node of `nodes`
+/// other than their own strictly encroaches, in `tris` order; decided in `f64`, as E4-08's "The `f64` decision" decides
+/// a subfacet's encroachment.
+fn encroached_triangles(nodes: &[Point3], tris: &[[usize; 3]]) -> Vec<[usize; 3]> {
+    let mut by_x: Vec<(f64, usize)> = nodes
+        .iter()
+        .enumerate()
+        .map(|(i, q)| (q.x.value(), i))
+        .collect();
+    by_x.sort_by(|a, b| a.0.total_cmp(&b.0));
+    tris.iter()
+        .copied()
+        .filter(|&t| {
+            let c = xyz(circumcentre(nodes, t));
+            let to_c = |i: usize| sub(xyz(nodes[i]), c);
+            let r2 = dot(to_c(t[0]), to_c(t[0]));
+            if !r2.is_finite() {
+                return false;
+            }
+            let r = r2.sqrt();
+            let lo = by_x.partition_point(|&(x, _)| x < c[0] - r);
+            by_x[lo..]
+                .iter()
+                .take_while(|&&(x, _)| x <= c[0] + r)
+                .any(|&(_, i)| !t.contains(&i) && dot(to_c(i), to_c(i)) < r2)
+        })
+        .collect()
+}
+
+/// The subsegments of `outline` whose diametral ball strictly holds `c`, decided in `f64` as [`encroached_outline`].
+fn encroached_by(nodes: &[Point3], outline: &[[usize; 2]], c: Point3) -> Vec<[usize; 2]> {
+    let c = xyz(c);
+    outline
+        .iter()
+        .copied()
+        .filter(|&[a, b]| dot(sub(c, xyz(nodes[a])), sub(c, xyz(nodes[b]))) < 0.0)
+        .collect()
+}
+
+/// Insert `c` into patch `pi` of `start` and into `work` (E4-07 step 6.2 (5)): Bowyer-Watson in the patch's plane,
+/// the outline kept. The cavity is the triangle of the patch holding `c` and the triangles reached from it across edges
+/// inside the patch whose circumcircle strictly holds `c`; it is replaced by the fan from `c` to its boundary, in the
+/// place of its first triangle in each list, and `c` is reported under the patch's tag (E4-08, "The Steiner tag rule").
+/// Every decision is an exact predicate against an apex off the patch's carried plane: a side in the plane is the
+/// `orient3d` of the two points, the third and the apex, and a circumcircle holds a point of the plane exactly when the
+/// sphere through it and the apex does (`insphere`). `false`, changing nothing, when no triangle of the patch holds `c`
+/// or a fan triangle would not be wound as the patch.
+fn insert_in_patch(
+    work: &mut SurfaceMesh,
+    start: &mut Patches,
+    pi: usize,
+    c: Point3,
+    added: &mut Vec<Steiner>,
+) -> bool {
+    let patch = &start.patches[pi];
+    let at = |i: usize| work.nodes[i];
+    let apex = {
+        let [q0, q1, q2] = patch.plane.map(|i| xyz(at(i)));
+        let n = cross(sub(q1, q0), sub(q2, q0));
+        let scale = (dot(sub(q1, q0), sub(q1, q0)) / dot(n, n)).sqrt();
+        point([0, 1, 2].map(|k| q0[k] + n[k] * scale))
+    };
+    let side = |a: usize, b: usize, p: Point3| orient3d(at(a), at(b), p, apex);
+    let wound = |t: [usize; 3]| side(t[0], t[1], at(t[2]));
+    let holds = |t: [usize; 3]| {
+        let w = wound(t);
+        w != Orientation::Zero && (0..3).all(|e| side(t[e], t[(e + 1) % 3], c) != opposite(w))
+    };
+    let in_circle = |t: [usize; 3]| match wound(t) {
+        Orientation::Positive => insphere(at(t[0]), at(t[1]), at(t[2]), apex, c),
+        Orientation::Negative => insphere(at(t[1]), at(t[0]), at(t[2]), apex, c),
+        Orientation::Zero => Orientation::Zero,
+    } == Orientation::Positive;
+    let tris = &patch.triangles;
+    let Some(seed) = tris.iter().position(|&t| holds(t)) else {
+        return false;
+    };
+    let key = |a: usize, b: usize| [a.min(b), a.max(b)];
+    let mut by_edge: HashMap<[usize; 2], Vec<usize>> = HashMap::new();
+    for (k, t) in tris.iter().enumerate() {
+        for e in 0..3 {
+            by_edge
+                .entry(key(t[e], t[(e + 1) % 3]))
+                .or_default()
+                .push(k);
+        }
+    }
+    let mut cavity: BTreeSet<usize> = BTreeSet::from([seed]);
+    let mut stack = vec![seed];
+    while let Some(k) = stack.pop() {
+        let t = tris[k];
+        for e in 0..3 {
+            let across = &by_edge[&key(t[e], t[(e + 1) % 3])];
+            if across.len() != 2 {
+                continue;
+            }
+            for &j in across {
+                if !cavity.contains(&j) && in_circle(tris[j]) {
+                    cavity.insert(j);
+                    stack.push(j);
+                }
+            }
+        }
+    }
+    let mut uses: HashMap<[usize; 2], usize> = HashMap::new();
+    for &k in &cavity {
+        let t = tris[k];
+        for e in 0..3 {
+            *uses.entry(key(t[e], t[(e + 1) % 3])).or_default() += 1;
+        }
+    }
+    let w = wound(tris[seed]);
+    let m = work.nodes.len();
+    let mut fan: Vec<[usize; 3]> = Vec::new();
+    for &k in &cavity {
+        let t = tris[k];
+        for e in 0..3 {
+            let (a, b) = (t[e], t[(e + 1) % 3]);
+            if uses[&key(a, b)] == 1 {
+                if side(a, b, c) != w {
+                    return false;
+                }
+                fan.push([a, b, m]);
+            }
+        }
+    }
+    let removed: BTreeSet<[usize; 3]> = cavity.iter().map(|&k| tris[k]).collect();
+    let replace = |list: &mut Vec<[usize; 3]>| {
+        let mut out = Vec::with_capacity(list.len() + fan.len());
+        let mut placed = false;
+        for &t in list.iter() {
+            if !removed.contains(&t) {
+                out.push(t);
+            } else if !placed {
+                out.extend(fan.iter().copied());
+                placed = true;
+            }
+        }
+        *list = out;
+    };
+    let tag = patch.tag.clone();
+    work.nodes.push(c);
+    if let Some(list) = work.boundary.get_mut(&tag) {
+        replace(list);
+    }
+    replace(&mut start.patches[pi].triangles);
+    added.push(Steiner { at: c, tag });
+    true
+}
+
+fn opposite(o: Orientation) -> Orientation {
+    match o {
+        Orientation::Positive => Orientation::Negative,
+        Orientation::Negative => Orientation::Positive,
+        Orientation::Zero => Orientation::Zero,
+    }
 }
 
 /// The faces the restoring step leaves on `r` (on a copy) and the encroached subsegments at their nodes, sorted.
@@ -416,6 +658,135 @@ mod tests {
         assert!(
             facet_split(&mut work, start, &[0, 1, 2], "z", &mut added).is_none(),
             "no patch z"
+        );
+    }
+
+    /// Given a square pyramid 10 mm across and 1 mm high, its base `a` (z = 0) two triangles on the diagonal 0-2 and
+    /// its apex over the centre; when `a` takes a facet round (E4-07 step 6.2 (5), the user's "(A) Split inside the
+    /// facet"); then no outline subsegment is encroached, both base triangles are (the apex is 1 mm from their
+    /// circumcentre, inside the radius 50^0.5), and the first is split at its circumcentre (5, 5, 0) inside the patch:
+    /// one point under `a`, both triangles replaced by the fan of four from it, each wound as the base (normal -z).
+    /// oracle: closed-form a right triangle's circumcentre is its hypotenuse's midpoint, (5, 5, 0), radius 50^0.5;
+    /// (c - a) . (c - b) = 25 - 25 = 0 for each outline side, so the point encroaches none; the apex is 26^0.5 > 5 from
+    /// each side's midpoint
+    #[test]
+    fn a_patch_with_no_encroached_outline_is_split_inside_at_an_encroached_triangles_circumcentre()
+    {
+        let mut work = SurfaceMesh {
+            nodes: vec![
+                p(0.0, 0.0, 0.0),
+                p(10.0, 0.0, 0.0),
+                p(10.0, 10.0, 0.0),
+                p(0.0, 10.0, 0.0),
+                p(5.0, 5.0, 1.0),
+            ],
+            boundary: [
+                ("a", vec![[0, 2, 1], [0, 3, 2]]),
+                ("b", vec![[0, 1, 4]]),
+                ("c", vec![[1, 2, 4]]),
+                ("d", vec![[2, 3, 4]]),
+                ("e", vec![[3, 0, 4]]),
+            ]
+            .into_iter()
+            .map(|(t, f)| (t.to_string(), f))
+            .collect(),
+            shells: vec![["a", "b", "c", "d", "e"].map(String::from).to_vec()],
+            genus: vec![0],
+        };
+        let start = patches(&work);
+        let pa = &start
+            .patches
+            .iter()
+            .find(|x| x.tag == "a")
+            .expect("a")
+            .outline;
+        assert!(encroached_outline(&work.nodes, pa).is_empty());
+        assert_eq!(
+            encroached_triangles(&work.nodes, &work.boundary["a"]),
+            [[0, 2, 1], [0, 3, 2]]
+        );
+        let mut added = Vec::new();
+        let carried = facet_split(&mut work, start, &[0, 1, 2], "a", &mut added)
+            .expect("a point inside the base");
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0].tag, "a");
+        assert_eq!(xyz(added[0].at), [5.0, 5.0, 0.0]);
+        let base = &work.boundary["a"];
+        assert_eq!(base.len(), 4, "{base:?}");
+        for &t in base {
+            assert!(t.contains(&5), "{t:?} is a fan triangle");
+            let [a, b, c] = t.map(|i| xyz(work.nodes[i]));
+            assert!(
+                cross(sub(b, a), sub(c, a))[2] < 0.0,
+                "{t:?} wound as the base"
+            );
+        }
+        let pa = carried.patches.iter().find(|x| x.tag == "a").expect("a");
+        assert_eq!(&pa.triangles, base);
+    }
+
+    /// The tetrahedron of the test above, its faces tagged by `tags`.
+    fn tetrahedron(tags: [&str; 4]) -> SurfaceMesh {
+        let faces = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]];
+        let mut boundary: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
+        for (t, f) in tags.into_iter().zip(faces) {
+            boundary.entry(t.to_string()).or_default().push(f);
+        }
+        let shell: Vec<String> = boundary.keys().cloned().collect();
+        SurfaceMesh {
+            nodes: vec![
+                p(0.0, 0.0, 0.0),
+                p(2.0, 0.0, 0.0),
+                p(1.0, 0.5, 0.0),
+                p(1.0, 0.3, 1.0),
+            ],
+            boundary,
+            shells: vec![shell],
+            genus: vec![0],
+        }
+    }
+
+    /// Given the tetrahedron above, and a refused triangle [0, 1, 4] of patch `a` whose node 4 is a point the recovery
+    /// added, which the facet round's surface does not have (NIST stc_10 ap242-e2's brep:52 under the thin-wall cap
+    /// prototype: [167, 168, 191079], the surface holding 191,079 nodes); when `a` takes a facet round (E4-07 step 6.2
+    /// (5)); then the patch is found by the triangle's nodes the surface has, 0 and 1, and the round is the one the
+    /// triangle [0, 1, 2] takes: 0-1 split. And when two patches of the refused triangle's tag hold those nodes, which
+    /// one was refused is not known, so no round is taken.
+    /// oracle: closed-form only patch `a` of tag `a` holds both 0 and 1; with faces 0-2-1 and 0-3-2 both tagged `a`, two
+    /// patches of `a` (two planes) hold both 0 and 2
+    #[test]
+    fn a_refused_triangle_holding_a_point_the_recovery_added_finds_its_patch_by_the_nodes_the_surface_has()
+     {
+        let mut work = tetrahedron(["a", "b", "c", "d"]);
+        let mut added = Vec::new();
+        let start = patches(&work);
+        let carried = facet_split(&mut work, start, &[0, 1, 4], "a", &mut added)
+            .expect("patch a holds 0 and 1, and 0-1 is encroached by node 2");
+        let mut by_input = tetrahedron(["a", "b", "c", "d"]);
+        let mut added_by_input = Vec::new();
+        let start = patches(&by_input);
+        let expected = facet_split(&mut by_input, start, &[0, 1, 2], "a", &mut added_by_input)
+            .expect("0-1 is encroached by node 2");
+        assert_eq!(work.nodes, by_input.nodes);
+        assert_eq!(work.boundary, by_input.boundary);
+        let triangles = |p: &Patches| {
+            p.patches
+                .iter()
+                .map(|x| x.triangles.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(triangles(&carried), triangles(&expected));
+
+        let mut two = tetrahedron(["a", "b", "a", "d"]);
+        let start = patches(&two);
+        assert_eq!(
+            start.patches.iter().filter(|x| x.tag == "a").count(),
+            2,
+            "faces 0-2-1 and 0-3-2 are two planes"
+        );
+        assert!(
+            facet_split(&mut two, start, &[0, 2, 4], "a", &mut Vec::new()).is_none(),
+            "both patches of a hold 0 and 2"
         );
     }
 }

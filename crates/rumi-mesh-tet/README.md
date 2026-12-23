@@ -42,9 +42,14 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
   in node order. Faces still left after a round are `NotDelaunayAfterSplits { faces, rounds }`; with no round it is
   `recover`. A patch that recovery refuses (`UnrecoverableFacet`) takes a facet round first (E4-07 step 6.2 (5), CR
   #3294): its outline subsegments that a surface node strictly encroaches are split at 6.1's point and the surface is
-  recovered again, at most `rumi_core::tolerance::FACET_SPLIT_ROUNDS` (8) times, not counted against `max_rounds`; with
-  no encroached subsegment, or after the cap, the refusal stands (NIST stc_08 ap242-e3's `brep:264` under #3294's
-  direction F recovers after one).
+  recovered again, at most `rumi_core::tolerance::FACET_SPLIT_ROUNDS` (8) times, not counted against `max_rounds` (NIST
+  stc_08 ap242-e3's `brep:264` under #3294's direction F recovers after one). With no encroached outline subsegment, each
+  triangle of the patch whose diametral sphere a node strictly encroaches is split at its circumcentre inside the patch
+  (Bowyer-Watson in the plane by `orient3d` and `insphere` against an apex off it), or the outline subsegment that point
+  encroaches is split instead (type-1 rule; CR #3380, the user's "Split the facet fix out": NIST ctc_03 rc's thin wall `brep:138`,
+  whose opposite face's nodes lie under its triangles). The refused patch is found by the nodes of recovery's reported
+  triangle that the surface has, and only when one patch of its tag holds them. With no point to insert, or after the
+  cap, the refusal stands.
 
 - `refine(&Recovered, RadiusEdge, Option<Length>, max_nodes) -> Result<Refined, TetError>`: Shewchuk's Delaunay refinement of
   a `recover`ed solid (spec E4-08), with `DEFAULT_RADIUS_EDGE` (2.5; `RadiusEdge::new(Ratio)` is `InvalidBound` at 2 or below or not finite, where the
