@@ -1,0 +1,366 @@
+//! Plan #3390 (row AX), O1 to O3: the triplet's lenses meshed as `rumi-mesh-axi` hexahedra and wedges, tied to a
+//! Gmsh Tet10 barrel, through the `mesh`, `thermal_steady` and `structural_static` tools. Written first and skipped
+//! (#3392); the plan's later items unskip them as the tool wiring lands.
+//!
+//! oracle: property `rumi-validate`'s checkers and `tie_rows`' placement (ADR-0079); spec E2-04 (a run id is the
+//! hash of its inputs)
+//! oracle: metamorphic R9's band (roadmap R9, ADR-0086), written below
+//! oracle: reference CalculiX 2.23 (`agent_docs/oracles/calculix.md`) on the same mesh and the same `*EQUATION`
+//! rows (`rumi_fem::tie_rows`), within `XCHECK_T` and `XCHECK_U_REL`
+//!
+//! Load case (A2 to A5): the barrel's bottom plane at 293.15 K and each lens's back face (`opt:1`, `opt:3`,
+//! `opt:5`) at 313.15 K; every other face insulated. The structural run takes that field on one z roller on the
+//! bottom plane and two point mounts.
+
+#![allow(dead_code)]
+
+use std::path::{Path, PathBuf};
+
+use rumi_mcp::call;
+use serde_json::{Value, json};
+
+mod tolerances;
+use tolerances::{BAND_FACTOR, RICHARDSON_ORDER};
+
+/// The coarse size `H`, mm; the fine size is `H / 2`.
+const H_MM: f64 = 2.0;
+/// The barrel's bottom plane, mm: `fixtures/step/triplet.py`'s `BARREL_Z[0]`.
+const Z_BOTTOM: f64 = -1.914;
+/// The barrel vertices the point mounts sit on, mm: (x, 0, `Z_BOTTOM`), `rumi-structural/tests/triplet_run.rs`'s
+/// `X_OUTER` and `X_INNER`.
+const X_OUTER: f64 = 14.5;
+const X_INNER: f64 = 11.715;
+
+/// `fixtures/step/triplet.py`'s `LENSES` (read 2026-12-23): rim radius, `z` of the front and back vertices, the front's radius of
+/// curvature and cap radius, the back's radius of curvature, in mm.
+const LENSES: [(f64, f64, f64, f64, f64, f64); 3] = [
+    (12.43, -0.091, 4.279, 60.0, 11.0, 40.0),
+    (6.526, 8.202, 11.507, 25.0, 5.5, 25.0),
+    (9.81, 14.789, 18.037, 50.0, 8.5, 50.0),
+];
+
+fn repo() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn runs(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+fn read_json(path: &Path) -> Value {
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// N-BK7 by value, as `rumi-structural/tests/triplet_run.rs`'s `n_bk7()` (its source: Schott "Optical Glass Data
+/// Sheets" (N-BK7, 517642.251, datasheet of 2023): E = 82 GPa, nu = 0.206, alpha(-30 to 70 C) = 7.1e-6 /K, lambda
+/// (90 C, SCHOTT TIE-31 section 8) = 1.114 W/(m K)): `(E in Pa, nu, alpha in 1/K, k in W/(m K))`.
+const N_BK7: (f64, f64, f64, f64) = (82e9, 0.206, 7.1e-6, 1.114);
+
+/// The barrel's 6061-T6 from the cited record at the reference temperature, as `triplet_run.rs` takes it.
+fn barrel_6061() -> rumi_materials::Material {
+    rumi_materials::lookup("6061-T6", rumi_core::Temperature::new(293.15))
+        .expect("6061-T6 at 293.15 K")
+}
+
+/// The three lenses as `capped_disc` parts `lens1` to `lens3`, their caps `opt:<2 k>` and `opt:<2 k + 1>`.
+fn lens_parts() -> Value {
+    let parts: Vec<Value> = LENSES
+        .iter()
+        .enumerate()
+        .map(|(k, &(rim, zb, zt, rb, ab, rt))| {
+            json!({
+                "kind": "capped_disc", "name": format!("lens{}", k + 1),
+                "frame": {"origin_mm": [0.0, 0.0, zb]},
+                "radius_mm": rim, "thickness_mm": zt - zb,
+                "front": {"curvature_radius_mm": rb, "cap_radius_mm": ab},
+                "back": {"curvature_radius_mm": -rt},
+                "front_tag": format!("opt:{}", 2 * k), "back_tag": format!("opt:{}", 2 * k + 1),
+            })
+        })
+        .collect();
+    Value::Array(parts)
+}
+
+/// A `mesh` object on `triplet.step` at size `h`: a Gmsh Tet10 run, with the lenses as hex lenses or kept as tets.
+fn mesh_request(h: f64, hex: bool) -> Value {
+    let mut mesh = json!({
+        "step_path": repo().join("fixtures/step/triplet.step"),
+        "size_mm": h, "mesher": "gmsh", "order": "quadratic",
+    });
+    if hex {
+        mesh["hex_lenses"] = lens_parts();
+    }
+    mesh
+}
+
+/// ADR-0086's rule, as `rumi-mesh-axi/tests/band.rs` writes it: the tied run at `H / 2` is off the all-tet value
+/// extrapolated from its two sizes by at most `BAND_FACTOR` times the larger of the two runs' own changes under
+/// one halving. Returns `(off, band)`.
+fn off_and_band(tied: [f64; 2], tet: [f64; 2]) -> (f64, f64) {
+    let extrapolated = tet[1] + (tet[1] - tet[0]) / (2.0_f64.powi(RICHARDSON_ORDER) - 1.0);
+    let band = BAND_FACTOR * (tied[1] - tied[0]).abs().max((tet[1] - tet[0]).abs());
+    ((tied[1] - extrapolated).abs(), band)
+}
+
+/// The thermal request on `mesh`: the load case.
+fn thermal_request(mesh: &Value) -> Value {
+    json!({
+        "mesh": mesh,
+        "fixed": [{"axis": "z", "at_mm": Z_BOTTOM, "t_k": 293.15}],
+        "fixed_faces": [
+            {"face": "opt:1", "t_k": 313.15}, {"face": "opt:3", "t_k": 313.15}, {"face": "opt:5", "t_k": 313.15}
+        ],
+        "conductivity_w_per_m_k": {
+            "barrel": barrel_6061().k.value(),
+            "lens1": N_BK7.3, "lens2": N_BK7.3, "lens3": N_BK7.3
+        }
+    })
+}
+
+/// The structural request on the thermal run `thermal_run_id`.
+fn structural_request(thermal_run_id: &str) -> Value {
+    let glass = json!({"e_pa": N_BK7.0, "nu": N_BK7.1, "alpha_per_k": N_BK7.2});
+    let al = barrel_6061();
+    json!({
+        "thermal_run_id": thermal_run_id,
+        "t_ref_k": 293.15,
+        "materials": {
+            "barrel": {"e_pa": al.e.value(), "nu": al.nu.value(), "alpha_per_k": al.alpha.value()},
+            "lens1": glass, "lens2": glass, "lens3": glass
+        },
+        "rollers": [{"axis": "z", "at_mm": Z_BOTTOM, "fix": "z"}],
+        "mounts": [
+            {"at_mm": [X_OUTER, 0.0, Z_BOTTOM], "u_mm": [0.0, 0.0, null]},
+            {"at_mm": [X_INNER, 0.0, Z_BOTTOM], "u_mm": [null, 0.0, null]}
+        ]
+    })
+}
+
+fn run_ok(tool: &str, request: &Value, root: &Path) -> rumi_mcp::ToolOutput {
+    call(tool, &request.to_string(), root)
+        .unwrap_or_else(|e| panic!("{tool}: {} {}", e.kind, e.detail))
+}
+
+/// The area each node of face `tag` carries in the mixed run `mesh_run_id`: each corner triangle's and quad's area
+/// shared equally among its corners (the lumped area of `rumi-mesh-axi/tests/band.rs`'s face mean), by node id.
+/// Written with the run reader of `rumi_mcp::hex_lenses` (#3400), which reads the quads too.
+fn node_areas(
+    _root: &Path,
+    _mesh_run_id: &str,
+    _tag: &str,
+) -> std::collections::BTreeMap<usize, f64> {
+    unimplemented!("the mixed run's reader, #3400's `hex_lenses::read_run`, and its faces' areas")
+}
+
+/// The area-weighted mean of `field` (`T_K`, or `u_mm`'s z component) over face `tag` of the run `run_id`, whose
+/// export's nodes are weighted by `node_areas` of the mesh run `mesh_run_id`.
+fn face_mean(root: &Path, mesh_run_id: &str, run_id: &str, tag: &str, field: &str) -> f64 {
+    let export = read_json(&root.join(run_id).join("export.json"));
+    let face = &export["faces"][tag];
+    let nodes = face["nodes"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{tag} nodes"));
+    let values = face[field]
+        .as_array()
+        .unwrap_or_else(|| panic!("{tag} {field}"));
+    let area = node_areas(root, mesh_run_id, tag);
+    let (mut sum, mut weight) = (0.0, 0.0);
+    for (n, v) in nodes.iter().zip(values) {
+        let v = if field == "u_mm" { &v[2] } else { v }
+            .as_f64()
+            .expect("number");
+        let w = area[&(n.as_u64().expect("node id") as usize)];
+        sum += w * v;
+        weight += w;
+    }
+    sum / weight
+}
+
+/// The tied mesh of `mesh_result`'s run as CalculiX takes it: the mixed mesh, its ties and the `*EQUATION` rows of
+/// `rumi_fem::tie_rows` (`Interp::Tri3`, `components` 1 for thermal, 3 for structural). Written with the run
+/// reader of `rumi_mcp::hex_lenses` (#3400).
+fn tied_rows(
+    _root: &Path,
+    _mesh_run_id: &str,
+    _components: usize,
+) -> (rumi_mesh::VolumeMesh, Vec<rumi_fem::Constraint>) {
+    unimplemented!("the mixed run's reader, #3400's `hex_lenses::read_run`")
+}
+
+/// Given `triplet.step` and the three lenses as `capped_disc` parts; when `mesh` runs with `hex_lenses` twice; then
+/// the mesh has Hex8 and Wedge6 cells in `lens1` to `lens3` and Tet10 in `barrel`, its `faces` list `opt:0` to
+/// `opt:5`, it has three ties (`barrel:lens<k>` to `lens<k>:seat0`), and the second call returns the same run id
+/// with `hit` true.
+/// oracle: property `rumi-validate`'s checkers and `tie_rows`' placement (ADR-0079); spec E2-04
+#[test]
+#[ignore = "#3392: needs the `hex_lenses` field of `mesh` (#3401) and the mixed run (#3400); unskipped by #3405"]
+fn the_tied_mesh_passes_the_checkers_and_reproduces() {
+    let root = runs("hex_lenses_mesh");
+    let request = mesh_request(H_MM, true);
+    let first = run_ok("mesh", &request, &root);
+    assert_eq!(
+        first.result["regions"],
+        json!(["barrel", "lens1", "lens2", "lens3"])
+    );
+    assert!(first.result["hexes"].as_u64().is_some_and(|n| n > 0));
+    assert!(first.result["wedges"].as_u64().is_some_and(|n| n > 0));
+    let faces: Vec<&str> = first.result["faces"]
+        .as_array()
+        .expect("faces")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    for k in 0..6 {
+        assert!(faces.contains(&format!("opt:{k}").as_str()), "opt:{k}");
+    }
+    let ties = first.result["ties"].as_array().expect("ties");
+    assert_eq!(ties.len(), 3);
+    for (k, tie) in ties.iter().enumerate() {
+        assert_eq!(tie["slave"], json!(format!("barrel:lens{}", k + 1)));
+        assert_eq!(tie["master"], json!(format!("lens{}:seat0", k + 1)));
+    }
+    // Every slave node is placed by `tie_rows`, and the cell and mesh checks pass on the mixed mesh.
+    let (mesh, rows) = tied_rows(&root, &first.run_id, 1);
+    assert!(!rows.is_empty());
+    let report = rumi_validate::Validate::validate(&mesh);
+    assert!(report.is_pass(), "{report}");
+    let second = run_ok("mesh", &request, &root);
+    assert_eq!(second.run_id, first.run_id);
+    assert_eq!(second.result["hit"], json!(true));
+}
+
+/// Given the load case at `H` and `H / 2`, with `hex_lenses` and without; when `thermal_steady` runs on each; then
+/// on every `opt:` face the tied run at `H / 2` is within R9's band of the all-tet value extrapolated (order 2).
+/// oracle: metamorphic R9's band (roadmap R9, ADR-0086)
+#[test]
+#[ignore = "#3392: needs `thermal_steady` with `hex_lenses` (#3404); unskipped by #3405"]
+fn thermal_is_within_r9s_band_of_the_all_tet_run() {
+    let root = runs("hex_lenses_thermal");
+    let sizes = [H_MM, H_MM / 2.0];
+    let mean = |hex: bool, size: usize, tag: &str| {
+        let mesh = mesh_request(sizes[size], hex);
+        let m = run_ok("mesh", &mesh, &root);
+        let t = run_ok("thermal_steady", &thermal_request(&mesh), &root);
+        face_mean(&root, &m.run_id, &t.run_id, tag, "T_K")
+    };
+    for k in 0..6 {
+        let tag = format!("opt:{k}");
+        let tied = [mean(true, 0, &tag), mean(true, 1, &tag)];
+        let tet = [mean(false, 0, &tag), mean(false, 1, &tag)];
+        let (off, band) = off_and_band(tied, tet);
+        println!("{tag}: tied {tied:?}, all-tet {tet:?}, off {off}, band {band}");
+        assert!(off <= band, "{tag}: off {off} K, band {band} K");
+    }
+}
+
+/// Given the tied mesh at `H` with its mid-edge nodes cleared (the corner mesh rumi's conduction solves, ADR-0024);
+/// when `rumi_ccx` solves it with the `*EQUATION` rows of `tie_rows(.., Interp::Tri3, 1)` and the same fixed
+/// temperatures; then every `opt:` face corner node's temperature matches rumi's within `XCHECK_T`.
+/// oracle: reference CalculiX 2.23
+#[test]
+#[ignore = "#3392: needs the mixed run's reader (#3400) and `thermal_steady` with `hex_lenses` (#3404); unskipped by #3405"]
+fn thermal_matches_calculix_on_the_same_mesh() {
+    let root = runs("hex_lenses_thermal_ccx");
+    let mesh = mesh_request(H_MM, true);
+    let mesh_out = run_ok("mesh", &mesh, &root);
+    let thermal = run_ok("thermal_steady", &thermal_request(&mesh), &root);
+    let (mut corner_mesh, rows) = tied_rows(&root, &mesh_out.run_id, 1);
+    corner_mesh.tet_mids.clear();
+    corner_mesh.boundary_mids.clear();
+    let case = rumi_ccx::ThermalCase {
+        fixed: vec![(
+            rumi_ccx::FacePlane {
+                axis: rumi_ccx::Axis::Z,
+                at: rumi_core::Length::new(Z_BOTTOM),
+            },
+            rumi_core::Temperature::new(293.15),
+        )],
+        convection: vec![],
+        k: [
+            ("barrel", 167.0),
+            ("lens1", 1.1),
+            ("lens2", 1.1),
+            ("lens3", 1.1),
+        ]
+        .into_iter()
+        .map(|(r, k)| (r.to_string(), rumi_core::Conductivity::new(k)))
+        .collect(),
+    };
+    let ccx = rumi_ccx::run_thermal_tied(&corner_mesh, &case, &rows, &[], &root)
+        .expect("CalculiX thermal on the tied mesh");
+    let nodal = read_json(&root.join(&thermal.run_id).join("nodal.json"));
+    let tol = rumi_core::tolerance::XCHECK_T.kelvin().value();
+    for k in 0..6 {
+        let tag = format!("opt:{k}");
+        for &n in corner_mesh.boundary[&tag].iter().flatten() {
+            let ours = nodal[n]["T_K"].as_f64().expect("T_K");
+            let theirs = ccx.temperature[n].value();
+            assert!(
+                (ours - theirs).abs() <= tol,
+                "{tag} node {n}: {ours} against {theirs}"
+            );
+        }
+    }
+}
+
+/// Given the load case at `H` and `H / 2`, with `hex_lenses` and without; when `structural_static` runs from each
+/// thermal run; then on every `opt:` face the tied run at `H / 2` is within R9's band of the all-tet value
+/// extrapolated, on the face's mean `u_z`.
+/// oracle: metamorphic R9's band (roadmap R9, ADR-0086)
+#[test]
+#[ignore = "#3392: needs `structural_static` on a hex-lenses thermal run (#3408); unskipped by #3409"]
+fn structure_is_within_r9s_band_of_the_all_tet_run() {
+    let root = runs("hex_lenses_structural");
+    let sizes = [H_MM, H_MM / 2.0];
+    let mean = |hex: bool, size: usize, tag: &str| {
+        let mesh = mesh_request(sizes[size], hex);
+        let m = run_ok("mesh", &mesh, &root);
+        let t = run_ok("thermal_steady", &thermal_request(&mesh), &root);
+        let s = run_ok("structural_static", &structural_request(&t.run_id), &root);
+        face_mean(&root, &m.run_id, &s.run_id, tag, "u_mm")
+    };
+    for k in 0..6 {
+        let tag = format!("opt:{k}");
+        let tied = [mean(true, 0, &tag), mean(true, 1, &tag)];
+        let tet = [mean(false, 0, &tag), mean(false, 1, &tag)];
+        let (off, band) = off_and_band(tied, tet);
+        println!("{tag}: tied {tied:?}, all-tet {tet:?}, off {off}, band {band}");
+        assert!(off <= band, "{tag}: off {off} mm, band {band} mm");
+    }
+}
+
+/// Given the tied mesh at `H` as solved (Tet10, Hex8, Wedge6); when `rumi_ccx` solves it with the `*EQUATION` rows
+/// of `tie_rows(.., Interp::Tri3, 3)`; then every `opt:` face node's displacement matches rumi's within
+/// `XCHECK_U_REL`, and the run's `stress.json` has one finite entry per cell, hexes and wedges included.
+/// oracle: reference CalculiX 2.23 `C3D10`, `C3D8` and `C3D6`
+#[test]
+#[ignore = "#3392: needs the mixed run's reader (#3400) and `structural_static` with `hex_lenses` (#3408); unskipped by #3409"]
+fn structure_matches_calculix_on_the_same_mesh() {
+    let root = runs("hex_lenses_structural_ccx");
+    let mesh = mesh_request(H_MM, true);
+    let mesh_out = run_ok("mesh", &mesh, &root);
+    let thermal = run_ok("thermal_steady", &thermal_request(&mesh), &root);
+    let structural = run_ok(
+        "structural_static",
+        &structural_request(&thermal.run_id),
+        &root,
+    );
+    let (solved, rows) = tied_rows(&root, &mesh_out.run_id, 3);
+    let stress = read_json(&root.join(&structural.run_id).join("stress.json"));
+    let cells = solved.tets.len() + solved.hexes.len() + solved.wedges.len();
+    let entries = stress.as_array().expect("stress.json is an array");
+    assert_eq!(entries.len(), cells);
+    assert!(entries.iter().all(|e| e.to_string().find("null").is_none()));
+    let nodal = read_json(&root.join(&thermal.run_id).join("nodal.json"));
+    let temperature: Vec<rumi_core::Temperature> = nodal
+        .as_array()
+        .expect("nodal")
+        .iter()
+        .map(|n| rumi_core::Temperature::new(n["T_K"].as_f64().expect("T_K")))
+        .collect();
+    let _ = (&rows, &temperature, rumi_core::tolerance::XCHECK_U_REL);
+    unimplemented!("the `StaticCase` of the structural request and `run_static_tied`, with #3408");
+}

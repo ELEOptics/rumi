@@ -1323,9 +1323,11 @@ name = "rumi-mcp"
 version = "0.1.0"
 dependencies = [
  "rmcp",
+ "rumi-ccx",
  "rumi-core",
  "rumi-fem",
  "rumi-jobs",
+ "rumi-materials",
  "rumi-mesh",
  "rumi-mesh-gmsh",
  "rumi-mesh-inhouse",
