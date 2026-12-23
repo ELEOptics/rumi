@@ -72,7 +72,7 @@ pub struct Model {
 /// tension.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PretensionSection {
-    /// The cut's element faces `(cell, face)`, all of the cut and all on one side of it: `cell` in ADR-0058's
+    /// The cut's element faces `(cell, face)`, all of the cut (its outline is on the mesh's outside) and all on one side of it: `cell` in ADR-0058's
     /// cell order, a `C3D8` (the card is about 20 times off on tets, ADR-0079), and `face` CalculiX's number 1-6
     /// (2 is the top, z-max, of a hex in VTK order).
     pub faces: Vec<(usize, usize)>,
@@ -333,8 +333,8 @@ fn dof(axis: Axis) -> u8 {
 /// gap `model.gaps` does not declare (not implemented until row AV), a tie tag with quad faces (refused until row AX), a tie tag that is
 /// not a boundary tag, and a tie face that belongs to no tet. And a pretension section with no face, a face
 /// that is not a hex's (a tet's or a wedge's, ADR-0079) or is listed twice, a normal that does not point out
-/// of the faces' cells (CalculiX would take either silently and answer wrong), or in a model with no elastic
-/// material.
+/// of the faces' cells, or an outline that stops inside the mesh, so a face of the cut is missing (CalculiX would take
+/// any of them silently and answer wrong), or in a model with no elastic material.
 pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
     let n = mesh.nodes.len();
     let tet10 = !mesh.tet_mids.is_empty();
@@ -717,6 +717,51 @@ const HEX_FACES: [[usize; 4]; 6] = [
     [3, 7, 4, 0],
 ];
 
+/// Corner indices of a wedge's faces, wound as [`HEX_FACES`] and [`TET_FACES`] are: counter-clockwise seen from inside.
+const WEDGE_FACES: [&[usize]; 5] = [
+    &[0, 1, 2],
+    &[3, 5, 4],
+    &[0, 3, 4, 1],
+    &[1, 4, 5, 2],
+    &[2, 5, 3, 0],
+];
+
+/// The edges, smaller node first, of the faces on the mesh's outside: those no other cell has the other way round.
+fn outer_edges(mesh: &VolumeMesh) -> BTreeSet<[usize; 2]> {
+    // A face from its least node on, so the same winding is the same key.
+    let from_least = |mut face: Vec<usize>| {
+        let least = (0..face.len()).min_by_key(|&i| face[i]).unwrap_or(0);
+        face.rotate_left(least);
+        face
+    };
+    let mut open: BTreeSet<Vec<usize>> = BTreeSet::new();
+    let mut add = |cell: &[usize], corners: &[usize]| {
+        let face: Vec<usize> = corners.iter().map(|&i| cell[i]).collect();
+        let other_way = from_least(face.iter().rev().copied().collect());
+        if !open.remove(&other_way) {
+            open.insert(from_least(face));
+        }
+    };
+    for tet in &mesh.tets {
+        TET_FACES.iter().for_each(|f| add(tet, f));
+    }
+    for hex in &mesh.hexes {
+        HEX_FACES.iter().for_each(|f| add(hex, f));
+    }
+    for wedge in &mesh.wedges {
+        WEDGE_FACES.iter().for_each(|f| add(wedge, f));
+    }
+    open.iter().flat_map(|face| edges(face)).collect()
+}
+
+/// The edges of a face's corner loop, smaller node first.
+fn edges(face: &[usize]) -> impl Iterator<Item = [usize; 2]> + '_ {
+    (0..face.len()).map(|i| {
+        let (a, b) = (face[i], face[(i + 1) % face.len()]);
+        [a.min(b), a.max(b)]
+    })
+}
+
 /// The `*SURFACE` and `*PRE-TENSION SECTION` of each of the model's sections.
 fn write_sections(out: &mut String, mesh: &VolumeMesh, model: &Model) -> Result<(), Error> {
     if !model.sections.is_empty() && model.materials.is_empty() && model.general.is_empty() {
@@ -724,6 +769,10 @@ fn write_sections(out: &mut String, mesh: &VolumeMesh, model: &Model) -> Result<
             "a pretension section needs a static model: its opening is a displacement".into(),
         ));
     }
+    if model.sections.is_empty() {
+        return Ok(());
+    }
+    let outside = outer_edges(mesh);
     let first = mesh.nodes.len() + model.gaps + 1;
     for (k, section) in model.sections.iter().enumerate() {
         let refused = |why: String| bad(format!("pretension section {k} {why}"));
@@ -736,6 +785,8 @@ fn write_sections(out: &mut String, mesh: &VolumeMesh, model: &Model) -> Result<
         }
         writeln!(out, "*SURFACE, NAME=PRE{}", k + 1).unwrap();
         let mut seen = BTreeSet::new();
+        // How many of the section's faces use each edge.
+        let mut used: BTreeMap<[usize; 2], usize> = BTreeMap::new();
         for &(cell, face) in &section.faces {
             let corners = section_face(mesh, cell, face).map_err(refused)?;
             if !seen.insert((cell, face)) {
@@ -760,7 +811,19 @@ fn write_sections(out: &mut String, mesh: &VolumeMesh, model: &Model) -> Result<
                     "has a normal that does not point out of cell {cell} at its face {face}"
                 )));
             }
+            for edge in edges(&corners) {
+                *used.entry(edge).or_default() += 1;
+            }
             writeln!(out, "{}, S{face}", cell + 1).unwrap();
+        }
+        // The cut's outline is on the mesh's outside, or a face of it is missing: ccx runs that cleanly too.
+        let stops = used
+            .iter()
+            .find(|&(edge, &n)| n == 1 && !outside.contains(edge));
+        if let Some(([a, b], _)) = stops {
+            return Err(refused(format!(
+                "stops inside the mesh, at the edge of nodes {a} and {b}: list every face of the cut"
+            )));
         }
         writeln!(
             out,
@@ -1828,6 +1891,73 @@ mod tests {
         th.sections = vec![section(&[(1, 2)], up)];
         let e = write_model(&mesh, &th).unwrap_err();
         assert!(e.to_string().contains("static"), "{e}");
+    }
+
+    /// A 2 x 2 x 2 block of unit hexes, cell `(k * 2 + j) * 2 + i`, its nodes `(k * 3 + j) * 3 + i`; the cells of `wedged`
+    /// are each two wedges instead, after the hexes.
+    fn hex_block(wedged: &[usize]) -> VolumeMesh {
+        let id = |i: usize, j: usize, k: usize| (k * 3 + j) * 3 + i;
+        let mut m = VolumeMesh::default();
+        for n in 0..27 {
+            m.nodes
+                .push(pt((n % 3) as f64, (n / 3 % 3) as f64, (n / 9) as f64));
+        }
+        for c in 0..8 {
+            let (i, j, k) = (c % 2, c / 2 % 2, c / 4);
+            let base = [(0, 0), (1, 0), (1, 1), (0, 1)].map(|(x, y)| id(i + x, j + y, k));
+            let [a, b, c1, d] = base;
+            let [e, f, g, h] = base.map(|n| n + 9);
+            if wedged.contains(&c) {
+                m.wedges.extend([[a, b, c1, e, f, g], [a, c1, d, e, g, h]]);
+            } else {
+                m.hexes.push([a, b, c1, d, e, f, g, h]);
+            }
+        }
+        m.regions = vec!["a".into(); m.hexes.len() + m.wedges.len()];
+        m
+    }
+
+    /// Given the cut z = 1 of a 2 x 2 x 2 hex block; when all four faces are listed; then the section is written. When one
+    /// or more is missing, or the cut goes on through wedges, whose faces cannot be listed; then it is refused, naming
+    /// an edge the cut stops at inside the mesh. CalculiX runs a cut with a hole cleanly and answers wrong: on a bar with
+    /// 3 of 4 faces listed the opening is 4.4% low and the stress runs from -23 to +24 MPa where 10 is right (#3388).
+    /// oracle: closed-form the edges of the block's cells: the cut's own outline is on the block's outside, and the four
+    /// edges from the cut's center node 13 are not
+    #[test]
+    fn a_section_that_stops_inside_the_mesh_is_refused() {
+        let write = |mesh: &VolumeMesh, faces: &[(usize, usize)], normal| {
+            let sections = vec![section(faces, normal)];
+            write_model(
+                mesh,
+                &Model {
+                    sections,
+                    ..model()
+                },
+            )
+        };
+        let (block, up) = (hex_block(&[]), [0.0, 0.0, 1.0]);
+        let tops = [(0, 2), (1, 2), (2, 2), (3, 2)];
+        assert!(write(&block, &tops, up).is_ok());
+        // The same cut from the other side.
+        assert!(write(&block, &[(4, 1), (5, 1), (6, 1), (7, 1)], [0.0, 0.0, -1.0]).is_ok());
+        for listed in [&tops[..3], &tops[..2], &tops[..1], &[tops[0], tops[3]]] {
+            let got = write(&block, listed, up);
+            assert!(
+                matches!(&got, Err(Error::Model { detail })
+                    if detail.contains("pretension section 0") && detail.contains("inside the mesh")
+                        && detail.contains("13")),
+                "{listed:?}: {got:?}"
+            );
+        }
+        // Cell 3 and the one over it are wedges: the hexes' three faces stop at them. With cells 2, 3, 6 and 7 wedges the
+        // hexes' two do.
+        for (wedged, listed) in [(&[3, 7][..], &tops[..3]), (&[2, 3, 6, 7][..], &tops[..2])] {
+            let got = write(&hex_block(wedged), listed, up);
+            assert!(
+                matches!(&got, Err(Error::Model { detail }) if detail.contains("inside the mesh")),
+                "{wedged:?}: {got:?}"
+            );
+        }
     }
 
     #[test]
