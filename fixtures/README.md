@@ -146,6 +146,20 @@ Committed `thin/thin_plate.step`: SHA-256 `5ff6942b5ba30bb0e47306695af6a39a6668d
 it (`agent_docs/oracles/gmsh.md`, "step_import"), the Gmsh venv's `bin` on `PATH`: one volume, 6 faces, 12 edges, area
 29,760 mm², volume 28,800 mm³, centroid (60, 60, 1) mm.
 
+`thin/thin_fin.step`, from `fixtures/step/thin/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+python3 thin_fin.py
+```
+
+Two solids touching on x = 0: `block`, 10 x 10 x 10 mm on x = -10 to 0, and `finned`, a 5 x 10 x 10 mm slab fused with a
+fin 0.5 mm thick and 20 mm long at its foot, 6 and 8 planar faces (row graded-surface, the thin-wall cap on bonded solids;
+`crates/rumi-mesh-inhouse/tests/bonded_thin_wall.rs`). The fin's bottom continues the slab's, so the wall lies next to the
+edge x = z = 0 the solids share. As `two_slab.py`: the script renames the `PRODUCT` lines and pins the `FILE_NAME`
+timestamp, so a regenerated file is identical byte for byte. Made with Gmsh 4.15.2, 2026-12-22.
+Committed `thin/thin_fin.step`: SHA-256 `ac3e26b58d0124d99701eceeb5212721ce92947ee41c0bfaeb79e16d57210a71`.
+`thin/thin_fin.oracle.json` and `thin/thin_fin.mass.json` are recorded as the plate's.
+
 `octant.step`, from `fixtures/step/` with the Gmsh venv's `bin` on `PATH`:
 
 ```sh
