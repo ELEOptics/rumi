@@ -518,7 +518,7 @@ pub const MESH_THIN_CELL: Ratio = Ratio::new(0.25);
 pub const MESH_GRADE_TOO_BIG: Ratio = Ratio::new(std::f64::consts::SQRT_2);
 
 /// Halvings of a boundary piece toward the surface field (spec E4-05, the thin-wall cap, step 2). 20 (count): a
-/// termination guard; 2^-20 of a piece at h is under a micrometre at every corpus size.
+/// termination guard, an error when reached; 2^-20 of a piece at h is under `MESH_MIN_PIECE` at every corpus size.
 pub const MESH_GRADE_HALVINGS: u32 = 20;
 
 /// Step lengths of the 26-direction local smoothing search, each a fraction of the shortest edge of the vertex's

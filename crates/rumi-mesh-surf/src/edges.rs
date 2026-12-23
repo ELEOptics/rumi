@@ -126,12 +126,14 @@ impl<'a> EdgeCache<'a> {
     }
 
     /// Appends the ends of `[a, b]`'s pieces, halved until each is at most the field at its midpoint (spec E4-05 step 2
-    /// under the thin-wall cap), at most `MESH_GRADE_HALVINGS` times.
+    /// under the thin-wall cap) or under `floor` mm, the smallest piece step 6 splits on this edge
+    /// ([`crate::refine::piece_floor`], CR #3377). An error after `MESH_GRADE_HALVINGS` halvings.
     fn graded(
         &self,
         path: &Path,
         a: Param,
         b: Param,
+        floor: f64,
         depth: u32,
         out: &mut Vec<Param>,
     ) -> Result<(), Error> {
@@ -141,12 +143,21 @@ impl<'a> EdgeCache<'a> {
         let pm = (path.eval)(m)?;
         let len =
             ((pb[0] - pa[0]).powi(2) + (pb[1] - pa[1]).powi(2) + (pb[2] - pa[2]).powi(2)).sqrt();
-        if depth >= rumi_core::tolerance::MESH_GRADE_HALVINGS || len <= field.at(pm) {
+        if len <= field.at(pm) || len < floor {
             out.push(b);
             return Ok(());
         }
-        self.graded(path, a, m, depth + 1, out)?;
-        self.graded(path, m, b, depth + 1, out)
+        if depth >= rumi_core::tolerance::MESH_GRADE_HALVINGS {
+            return Err(Error::Failed {
+                what: "mesh-surf edge",
+                detail: format!(
+                    "{}: a piece of {len:.1e} mm is still over the surface size field after {depth} halvings",
+                    path.label
+                ),
+            });
+        }
+        self.graded(path, a, m, floor, depth + 1, out)?;
+        self.graded(path, m, b, floor, depth + 1, out)
     }
 
     /// Sets the chord of each face in `faces` and of each edge in `edges` (B2 of #3325), before anything is sampled.
@@ -365,7 +376,7 @@ impl<'a> EdgeCache<'a> {
     pub(crate) fn cut(&mut self, face: FaceId, ends: [CutEnd; 2]) -> Result<&EdgeSamples, Error> {
         if !self.cuts.contains_key(&face) {
             let path = cut_path(self.brep, face, ends, self.face_chord(face))?;
-            let samples = self.sample_path(&path, ends[0].node, ends[1].node)?;
+            let samples = self.sample_path(&path, ends[0].node, ends[1].node, 0.0)?;
             self.hold(Split::Cut(face), &samples.nodes);
             self.cuts.insert(face, Cut { ends, samples });
         }
@@ -400,18 +411,27 @@ impl<'a> EdgeCache<'a> {
             });
         };
         let path = edge_path(self.brep, edge, self.edge_chord(edge));
-        self.sample_path(&path, n0, n1)
+        let tol = self.brep.edge(edge).tolerance.length().value();
+        self.sample_path(&path, n0, n1, tol)
     }
 
-    /// The samples of `path` from node `n0` to node `n1`, a fresh node for each interior one.
-    fn sample_path(&mut self, path: &Path, n0: usize, n1: usize) -> Result<EdgeSamples, Error> {
+    /// The samples of `path`, whose edge has tolerance `tol` mm (0 for a cut), from node `n0` to node `n1`, a fresh node for
+    /// each interior one.
+    fn sample_path(
+        &mut self,
+        path: &Path,
+        n0: usize,
+        n1: usize,
+        tol: f64,
+    ) -> Result<EdgeSamples, Error> {
+        let floor = crate::refine::piece_floor(tol);
         let mut params = vec![path.domain.0];
         if let Some(h) = self.max_edge {
             params = self.equal_pieces(path, h)?;
             if self.field.is_some() {
                 let mut out = vec![params[0]];
                 for w in params.windows(2) {
-                    self.graded(path, w[0], w[1], 0, &mut out)?;
+                    self.graded(path, w[0], w[1], floor, 0, &mut out)?;
                 }
                 params = out;
             }
