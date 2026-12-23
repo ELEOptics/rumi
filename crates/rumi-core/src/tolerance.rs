@@ -310,6 +310,15 @@ pub const MPC_ROUND_OFF_REL: RelTol = RelTol(Ratio::new(1e-12));
 /// fixture size, not a solver or the pretension section (exact on the bar, [`MPC_ROUND_OFF_REL`]).
 pub const PRETENSION_SHANK_REL: RelTol = RelTol(Ratio::new(0.00493));
 
+/// A CalculiX pretension section's normal is that of its faces when it is tilted from each face's outward normal
+/// by at most this (radians, an angle). 1e-5 rad (the user's, ADR-0089). CalculiX 2.23 runs a tilted normal with no
+/// warning and moves the two sides of the cut across each other by the tilt times the opening. At 1e-5 rad that
+/// slide is 1e-5 of the opening, the figure [`XCHECK_U_REL`] holds two solvers' displacements to; in that constant's own
+/// measure, the relative L2 over all nodes, a `C3D8` bar of 5 mm elements was 2.0e-5 off. The stress is high by
+/// `1/cos - 1`, 5e-11 here. A normal computed in `f64` is far inside it: about 1e-11 rad off on 0.1 mm faces 10 m from
+/// the origin.
+pub const PRETENSION_TILT: AngTol = AngTol(1e-5);
+
 /// An evaluation parameter within this fraction of the knot scale, `max(|first|, |last|, last - first)`
 /// of the span range, outside `[first, last]` is round-off, taken as the end knot; farther is an error.
 /// 1e-12 (fraction of the knot scale). It is thousands of ULP at unit scale and far below any step a
@@ -733,6 +742,16 @@ mod tests {
         assert!(rank > 10.0 * 60.0 * 1e3 * f64::EPSILON);
         // 1 um on a 1 m lever arm, the smallest ratio of lengths a mount is drawn with
         assert!(rank < 1e-6);
+    }
+
+    #[test]
+    fn an_accepted_pretension_tilt_slides_the_cut_by_at_most_the_cross_check_share_of_its_opening()
+    {
+        // oracle: closed-form the slide across a cut whose normal is tilted by t, as a share of its opening, is t
+        // (tan t to t^3 / 3), which CalculiX 2.23 gave at 1e-1 to 1e-5 rad (CR #3413)
+        let tilt = PRETENSION_TILT.radians();
+        assert_eq!(tilt, 1e-5);
+        assert!(tilt <= XCHECK_U_REL.ratio().value());
     }
 
     #[test]

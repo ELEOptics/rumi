@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
+use rumi_core::tolerance::PRETENSION_TILT;
 use rumi_core::{
     BodyForce, Conductivity, Density, Force, Length, Ratio, SpecificHeat, Temperature, Time,
 };
@@ -50,7 +51,7 @@ pub struct Model {
     pub specific_heat: BTreeMap<String, SpecificHeat>,
     /// Constraint rows written as `*EQUATION` after everything else (plan #3227, ADR-0079): structural dofs
     /// 1-3, or temperature dof 11 when the model has no elastic material. A row with `b` != 0, or a gap that
-    /// [`Model::gaps`] does not declare, is `Error::Model` (not implemented until row AV).
+    /// [`Model::gaps`] does not declare, is `Error::Model` (not implemented).
     pub equations: Vec<rumi_fem::Constraint>,
     /// Ties written as two element-face `*SURFACE`s and `*TIE, ADJUST=NO` after the equations (plan #3227):
     /// the slave surface first, so CalculiX keeps the slave nodes where rumi has them (#3056). A tag that
@@ -72,11 +73,13 @@ pub struct Model {
 /// tension.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PretensionSection {
-    /// The cut's element faces `(cell, face)`, all of the cut and all on one side of it: `cell` in ADR-0058's
+    /// The cut's element faces `(cell, face)`, all of the cut (its outline is on the mesh's outside) and all on one side of it: `cell` in ADR-0058's
     /// cell order, a `C3D8` (the card is about 20 times off on tets, ADR-0079), and `face` CalculiX's number 1-6
     /// (2 is the top, z-max, of a hex in VTK order).
     pub faces: Vec<(usize, usize)>,
-    /// The section's normal, pointing out of the cells of `faces`; its length does not matter.
+    /// The section's normal, pointing out of the cells of `faces` and within
+    /// [`rumi_core::tolerance::PRETENSION_TILT`] of each face's own (the cross product of its diagonals), so the cut is
+    /// flat; its length does not matter.
     pub normal: [Ratio; 3],
 }
 
@@ -330,11 +333,12 @@ fn dof(axis: Axis) -> u8 {
 /// or tensor that fails its `check`, one the deck cannot hold (an expansion table, an expansion or a
 /// conductivity with off-diagonal terms in its frame), and a region whose general material and
 /// conductivity tensor are in different frames. Also `Error::Model`: an equation row with `b` != 0 or a
-/// gap `model.gaps` does not declare (not implemented until row AV), a tie tag with quad faces (refused until row AX), a tie tag that is
+/// gap `model.gaps` does not declare (not implemented), a tie tag with quad faces (refused until row AX), a tie tag that is
 /// not a boundary tag, and a tie face that belongs to no tet. And a pretension section with no face, a face
 /// that is not a hex's (a tet's or a wedge's, ADR-0079) or is listed twice, a normal that does not point out
-/// of the faces' cells (CalculiX would take either silently and answer wrong), or in a model with no elastic
-/// material.
+/// of the faces' cells or is tilted from a face's own by more than `PRETENSION_TILT`, or an outline that stops
+/// inside the mesh, so a face of the cut is missing (CalculiX would take any of them silently and answer wrong),
+/// or in a model with no elastic material.
 pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
     let n = mesh.nodes.len();
     let tet10 = !mesh.tet_mids.is_empty();
@@ -548,7 +552,7 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
         for (r, row) in model.equations.iter().enumerate() {
             if row.b != 0.0 {
                 return Err(bad(format!(
-                    "equation row {r} has a constant: not implemented until row AV"
+                    "equation row {r} has a constant: not implemented"
                 )));
             }
             let gap = match row.gap {
@@ -717,6 +721,51 @@ const HEX_FACES: [[usize; 4]; 6] = [
     [3, 7, 4, 0],
 ];
 
+/// Corner indices of a wedge's faces, wound as [`HEX_FACES`] and [`TET_FACES`] are: counter-clockwise seen from inside.
+const WEDGE_FACES: [&[usize]; 5] = [
+    &[0, 1, 2],
+    &[3, 5, 4],
+    &[0, 3, 4, 1],
+    &[1, 4, 5, 2],
+    &[2, 5, 3, 0],
+];
+
+/// The edges, smaller node first, of the faces on the mesh's outside: those no other cell has the other way round.
+fn outer_edges(mesh: &VolumeMesh) -> BTreeSet<[usize; 2]> {
+    // A face from its least node on, so the same winding is the same key.
+    let from_least = |mut face: Vec<usize>| {
+        let least = (0..face.len()).min_by_key(|&i| face[i]).unwrap_or(0);
+        face.rotate_left(least);
+        face
+    };
+    let mut open: BTreeSet<Vec<usize>> = BTreeSet::new();
+    let mut add = |cell: &[usize], corners: &[usize]| {
+        let face: Vec<usize> = corners.iter().map(|&i| cell[i]).collect();
+        let other_way = from_least(face.iter().rev().copied().collect());
+        if !open.remove(&other_way) {
+            open.insert(from_least(face));
+        }
+    };
+    for tet in &mesh.tets {
+        TET_FACES.iter().for_each(|f| add(tet, f));
+    }
+    for hex in &mesh.hexes {
+        HEX_FACES.iter().for_each(|f| add(hex, f));
+    }
+    for wedge in &mesh.wedges {
+        WEDGE_FACES.iter().for_each(|f| add(wedge, f));
+    }
+    open.iter().flat_map(|face| edges(face)).collect()
+}
+
+/// The edges of a face's corner loop, smaller node first.
+fn edges(face: &[usize]) -> impl Iterator<Item = [usize; 2]> + '_ {
+    (0..face.len()).map(|i| {
+        let (a, b) = (face[i], face[(i + 1) % face.len()]);
+        [a.min(b), a.max(b)]
+    })
+}
+
 /// The `*SURFACE` and `*PRE-TENSION SECTION` of each of the model's sections.
 fn write_sections(out: &mut String, mesh: &VolumeMesh, model: &Model) -> Result<(), Error> {
     if !model.sections.is_empty() && model.materials.is_empty() && model.general.is_empty() {
@@ -724,6 +773,10 @@ fn write_sections(out: &mut String, mesh: &VolumeMesh, model: &Model) -> Result<
             "a pretension section needs a static model: its opening is a displacement".into(),
         ));
     }
+    if model.sections.is_empty() {
+        return Ok(());
+    }
+    let outside = outer_edges(mesh);
     let first = mesh.nodes.len() + model.gaps + 1;
     for (k, section) in model.sections.iter().enumerate() {
         let refused = |why: String| bad(format!("pretension section {k} {why}"));
@@ -736,6 +789,8 @@ fn write_sections(out: &mut String, mesh: &VolumeMesh, model: &Model) -> Result<
         }
         writeln!(out, "*SURFACE, NAME=PRE{}", k + 1).unwrap();
         let mut seen = BTreeSet::new();
+        // How many of the section's faces use each edge.
+        let mut used: BTreeMap<[usize; 2], usize> = BTreeMap::new();
         for &(cell, face) in &section.faces {
             let corners = section_face(mesh, cell, face).map_err(refused)?;
             if !seen.insert((cell, face)) {
@@ -760,7 +815,32 @@ fn write_sections(out: &mut String, mesh: &VolumeMesh, model: &Model) -> Result<
                     "has a normal that does not point out of cell {cell} at its face {face}"
                 )));
             }
+            // By atan2 of the cross product: near a cosine of 1 an acos loses half the digits.
+            let across = (0..3).map(|i| {
+                let (j, k) = ((i + 1) % 3, (i + 2) % 3);
+                (outward[j] * n[k] - outward[k] * n[j]).powi(2)
+            });
+            let tilt = across.sum::<f64>().sqrt().atan2(along);
+            let limit = PRETENSION_TILT.radians();
+            if tilt > limit {
+                return Err(refused(format!(
+                    "has a normal tilted {tilt:.3e} rad from the outward normal of face {face} of cell {cell}: \
+                     the limit is {limit:e} rad"
+                )));
+            }
+            for edge in edges(&corners) {
+                *used.entry(edge).or_default() += 1;
+            }
             writeln!(out, "{}, S{face}", cell + 1).unwrap();
+        }
+        // The cut's outline is on the mesh's outside, or a face of it is missing: ccx runs that cleanly too.
+        let stops = used
+            .iter()
+            .find(|&(edge, &n)| n == 1 && !outside.contains(edge));
+        if let Some(([a, b], _)) = stops {
+            return Err(refused(format!(
+                "stops inside the mesh, at the edge of nodes {a} and {b}: list every face of the cut"
+            )));
         }
         writeln!(
             out,
@@ -1192,7 +1272,7 @@ mod tests {
             inp.ends_with("*EQUATION\n2\n4, 11, 1e0, 1, 11, -1e0\n"),
             "{inp}"
         );
-        // A constant or a gap is row AV's.
+        // A constant, and a gap the model does not declare, are not implemented.
         for bad_row in [
             rumi_fem::Constraint {
                 b: 1.0,
@@ -1208,6 +1288,25 @@ mod tests {
                 matches!(write_model(&mesh, &m), Err(Error::Model { detail }) if detail.contains("not implemented"))
             );
         }
+    }
+
+    /// Given a row with a constant; when the deck is written; then the refusal names the row and promises no roadmap row: AV
+    /// is done and did not bring it (#3388).
+    /// oracle: spec #3388, "say 'not implemented'"
+    #[test]
+    fn a_constant_is_refused_with_no_row_promised() {
+        let mut mesh = one_tet10();
+        mesh.tet_mids.clear();
+        let mut m = model();
+        m.equations = vec![rumi_fem::Constraint {
+            slave: (3, 2),
+            terms: Vec::new(),
+            gap: None,
+            b: 1.0,
+        }];
+        let e = write_model(&mesh, &m).unwrap_err().to_string();
+        assert!(e.contains("row 0") && e.contains("not implemented"), "{e}");
+        assert!(!e.contains("until"), "{e}");
     }
 
     /// oracle: spec CalculiX 2.23 manual, `*EQUATION` (7.56), `*CLOAD` and `*NODE PRINT`. A declared gap is a
@@ -1751,7 +1850,7 @@ mod tests {
         m.gaps = 1;
         m.sections = vec![
             section(&[(1, 2)], [0.0, 0.0, 1.0]),
-            section(&[(2, 1), (2, 6)], [-0.6, 0.0, -0.8]),
+            section(&[(1, 6), (2, 6)], [-1.0, 0.0, 0.0]),
         ];
         let inp = write_model(&mesh, &m).unwrap();
         // 12 mesh nodes, the gap is node 13, the sections' reference nodes 14 and 15.
@@ -1765,8 +1864,8 @@ mod tests {
         assert!(
             inp.ends_with(
                 "*SURFACE, NAME=PRE1\n2, S2\n*PRE-TENSION SECTION, SURFACE=PRE1, NODE=14\n0e0, 0e0, 1e0\n\
-                 *SURFACE, NAME=PRE2\n3, S1\n3, S6\n*PRE-TENSION SECTION, SURFACE=PRE2, NODE=15\n\
-                 -6e-1, 0e0, -8e-1\n"
+                 *SURFACE, NAME=PRE2\n2, S6\n3, S6\n*PRE-TENSION SECTION, SURFACE=PRE2, NODE=15\n\
+                 -1e0, 0e0, 0e0\n"
             ),
             "{inp}"
         );
@@ -1828,6 +1927,177 @@ mod tests {
         th.sections = vec![section(&[(1, 2)], up)];
         let e = write_model(&mesh, &th).unwrap_err();
         assert!(e.to_string().contains("static"), "{e}");
+    }
+
+    /// Given a section on a unit hex's top face, or on its bottom and side faces; when the normal is tilted from a face's
+    /// outward normal by just over `PRETENSION_TILT`; then it is refused, naming the face and the angle, and just under, or
+    /// any length along the face's own normal, is written.
+    /// oracle: closed-form the angle of (sin t, 0, cos t) from z is t; that a tilt is wrong at all is CalculiX 2.23's own
+    /// answer, 12.5 MPa for 10 at (0.6, 0, 0.8) (CR #3413)
+    #[test]
+    fn a_tilted_section_normal_is_refused() {
+        let mesh = stacked_hexes();
+        let write = |faces: &[(usize, usize)], normal: [f64; 3]| {
+            let sections = vec![section(faces, normal)];
+            write_model(
+                &mesh,
+                &Model {
+                    sections,
+                    ..model()
+                },
+            )
+        };
+        let limit = PRETENSION_TILT.radians();
+        for length in [1.0, 1e-3, 40.0] {
+            let tilted = |t: f64, axis: usize| {
+                let mut n = [0.0, 0.0, length * t.cos()];
+                n[axis] = length * t.sin();
+                n
+            };
+            for (t, axis) in [(limit, 0), (-limit, 0), (limit, 1)] {
+                let under = write(&[(1, 2)], tilted(0.999 * t, axis));
+                assert!(under.is_ok(), "{under:?}");
+                let e = write(&[(1, 2)], tilted(1.001 * t, axis))
+                    .expect_err("a tilt over the limit")
+                    .to_string();
+                assert!(
+                    e.contains("face 2 of cell 1") && e.contains("1.001e-5 rad"),
+                    "{e}"
+                );
+            }
+            assert!(write(&[(1, 2)], tilted(0.0, 0)).is_ok());
+        }
+        // Two faces at right angles have no common normal: along the first, it is square to the second, and between them it is
+        // tilted from both (atan(0.6 / 0.8) from the first).
+        let e = write(&[(2, 1), (2, 6)], [-0.6, 0.0, -0.8]).unwrap_err();
+        assert!(e.to_string().contains("6.435e-1 rad"), "{e}");
+    }
+
+    /// Given the cut z = 1 of a 2 x 2 x 2 hex block of 0.1 mm edges, turned to no axis and 10 m from the origin; when the normal
+    /// is the turned z, or the one its own nodes give; then the section is written, so `PRETENSION_TILT` does not refuse a
+    /// normal for being computed in `f64`. When that normal is tilted by a tenth over the limit; then it is refused.
+    /// oracle: closed-form a rotation takes the cut's normal z to its third column
+    #[test]
+    fn a_normal_computed_on_a_small_turned_cut_far_from_the_origin_is_accepted() {
+        let limit = PRETENSION_TILT.radians();
+        for (a, b, c) in [(0.3, 0.7, 1.1), (1.3, -0.4, 2.9), (-2.2, 1.234, 0.05)] {
+            let ((sa, ca), (sb, cb), (sc, cc)) =
+                (f64::sin_cos(a), f64::sin_cos(b), f64::sin_cos(c));
+            // Rz(a) Ry(b) Rx(c), by rows.
+            let turn = [
+                [ca * cb, ca * sb * sc - sa * cc, ca * sb * cc + sa * sc],
+                [sa * cb, sa * sb * sc + ca * cc, sa * sb * cc - ca * sc],
+                [-sb, cb * sc, cb * cc],
+            ];
+            let mut mesh = hex_block(&[]);
+            for p in &mut mesh.nodes {
+                let q = [p.x, p.y, p.z].map(|c| 0.1 * c.value());
+                let at = turn.map(|r| r[0] * q[0] + r[1] * q[1] + r[2] * q[2]);
+                *p = pt(at[0] + 6000.0, at[1] - 7000.0, at[2] + 4000.0);
+            }
+            let write = |normal: [f64; 3]| {
+                let sections = vec![section(&[(0, 2), (1, 2), (2, 2), (3, 2)], normal)];
+                write_model(
+                    &mesh,
+                    &Model {
+                        sections,
+                        ..model()
+                    },
+                )
+            };
+            let z = turn.map(|r| r[2]);
+            let got = write(z);
+            assert!(got.is_ok(), "{got:?}");
+            // Nodes 9, 10 and 12 are the cut's corner and its neighbors along x and y.
+            let xyz =
+                |n: usize| [mesh.nodes[n].x, mesh.nodes[n].y, mesh.nodes[n].z].map(|c| c.value());
+            let (o, x, y) = (xyz(9), xyz(10), xyz(12));
+            let (u, v) = (
+                [0, 1, 2].map(|i| x[i] - o[i]),
+                [0, 1, 2].map(|i| y[i] - o[i]),
+            );
+            let own = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
+            let got = write(own);
+            assert!(got.is_ok(), "{got:?}");
+            let over = [0, 1, 2].map(|i| z[i] + 1.1 * limit * turn[i][0]);
+            assert!(
+                write(over)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("1.100e-5 rad")
+            );
+        }
+    }
+
+    /// A 2 x 2 x 2 block of unit hexes, cell `(k * 2 + j) * 2 + i`, its nodes `(k * 3 + j) * 3 + i`; the cells of `wedged`
+    /// are each two wedges instead, after the hexes.
+    fn hex_block(wedged: &[usize]) -> VolumeMesh {
+        let id = |i: usize, j: usize, k: usize| (k * 3 + j) * 3 + i;
+        let mut m = VolumeMesh::default();
+        for n in 0..27 {
+            m.nodes
+                .push(pt((n % 3) as f64, (n / 3 % 3) as f64, (n / 9) as f64));
+        }
+        for c in 0..8 {
+            let (i, j, k) = (c % 2, c / 2 % 2, c / 4);
+            let base = [(0, 0), (1, 0), (1, 1), (0, 1)].map(|(x, y)| id(i + x, j + y, k));
+            let [a, b, c1, d] = base;
+            let [e, f, g, h] = base.map(|n| n + 9);
+            if wedged.contains(&c) {
+                m.wedges.extend([[a, b, c1, e, f, g], [a, c1, d, e, g, h]]);
+            } else {
+                m.hexes.push([a, b, c1, d, e, f, g, h]);
+            }
+        }
+        m.regions = vec!["a".into(); m.hexes.len() + m.wedges.len()];
+        m
+    }
+
+    /// Given the cut z = 1 of a 2 x 2 x 2 hex block; when all four faces are listed; then the section is written. When one
+    /// or more is missing, or the cut goes on through wedges, whose faces cannot be listed; then it is refused, naming
+    /// an edge the cut stops at inside the mesh. CalculiX runs a cut with a hole cleanly and answers wrong: on a bar with
+    /// 3 of 4 faces listed the opening is 4.4% low and the stress runs from -23 to +24 MPa where 10 is right (#3388).
+    /// oracle: closed-form the edges of the block's cells: the cut's own outline is on the block's outside, and the four
+    /// edges from the cut's center node 13 are not
+    #[test]
+    fn a_section_that_stops_inside_the_mesh_is_refused() {
+        let write = |mesh: &VolumeMesh, faces: &[(usize, usize)], normal| {
+            let sections = vec![section(faces, normal)];
+            write_model(
+                mesh,
+                &Model {
+                    sections,
+                    ..model()
+                },
+            )
+        };
+        let (block, up) = (hex_block(&[]), [0.0, 0.0, 1.0]);
+        let tops = [(0, 2), (1, 2), (2, 2), (3, 2)];
+        assert!(write(&block, &tops, up).is_ok());
+        // The same cut from the other side.
+        assert!(write(&block, &[(4, 1), (5, 1), (6, 1), (7, 1)], [0.0, 0.0, -1.0]).is_ok());
+        for listed in [&tops[..3], &tops[..2], &tops[..1], &[tops[0], tops[3]]] {
+            let got = write(&block, listed, up);
+            assert!(
+                matches!(&got, Err(Error::Model { detail })
+                    if detail.contains("pretension section 0") && detail.contains("inside the mesh")
+                        && detail.contains("13")),
+                "{listed:?}: {got:?}"
+            );
+        }
+        // Cell 3 and the one over it are wedges: the hexes' three faces stop at them. With cells 2, 3, 6 and 7 wedges the
+        // hexes' two do.
+        for (wedged, listed) in [(&[3, 7][..], &tops[..3]), (&[2, 3, 6, 7][..], &tops[..2])] {
+            let got = write(&hex_block(wedged), listed, up);
+            assert!(
+                matches!(&got, Err(Error::Model { detail }) if detail.contains("inside the mesh")),
+                "{wedged:?}: {got:?}"
+            );
+        }
     }
 
     #[test]
