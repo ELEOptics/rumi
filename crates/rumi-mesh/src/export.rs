@@ -100,12 +100,10 @@ fn build_export(
         assert_eq!(u.len(), n, "one displacement per node");
     }
     let faces = mesh
-        .boundary
-        .iter()
-        .map(|(tag, tris)| {
-            let mut nodes: Vec<usize> = tris.iter().flatten().copied().collect();
-            nodes.sort_unstable();
-            nodes.dedup();
+        .face_tags()
+        .into_iter()
+        .map(|tag| {
+            let nodes = mesh.face_nodes(tag, false);
             let field = FaceField {
                 nodes: nodes.iter().map(|&i| i as u64).collect(),
                 xyz_mm: nodes
@@ -126,7 +124,7 @@ fn build_export(
             if let Some(u) = &field.u_mm {
                 assert_finite(tag, "u_mm", u.iter().flatten());
             }
-            (tag.clone(), field)
+            (tag.to_string(), field)
         })
         .collect();
     FieldExport {
@@ -269,8 +267,9 @@ pub struct RegionField {
     /// Each node's coordinates in mm, in `frame`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xyz_mm: Option<Vec<[f64; 3]>>,
-    /// The region's cells by kind, each cell its node ids in VTK order: `tet4` (4 corners) or `tet10` (4
-    /// corners, then the mid-edge nodes of edges 0-1, 1-2, 2-0, 0-3, 1-3, 2-3). A later cell kind is a new key.
+    /// The region's cells by kind, each cell its node ids in VTK order: `tet4` (4 corners), `tet10` (4
+    /// corners, then the mid-edge nodes of edges 0-1, 1-2, 2-0, 0-3, 1-3, 2-3), `hex8` (8 nodes, VTK_HEXAHEDRON) or
+    /// `wedge6` (6 nodes, VTK_WEDGE). A later cell kind is a new key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cells: Option<BTreeMap<String, Vec<Vec<u64>>>>,
     /// Each node's temperature in K.
@@ -299,33 +298,63 @@ pub struct SupportReaction {
     pub force_n: [f64; 3],
 }
 
-/// The region of each boundary face tag: the one region whose tets its triangles are faces of. A tag with
-/// no triangle, one whose triangles are no tet's faces, and one whose triangles bound tets of more than one
-/// region (a tag on a bonded interface) have no entry.
-fn face_regions(mesh: &VolumeMesh) -> BTreeMap<&str, &str> {
-    let key = |mut t: [usize; 3]| {
-        t.sort_unstable();
-        t
+/// The region of each boundary face tag: the one region whose cells' faces its triangles and quads are. A tag
+/// with no face, one whose faces are no cell's, and one whose faces bound cells of more than one region (a
+/// tag on a bonded interface) have no entry.
+fn face_regions<'a>(mesh: &'a VolumeMesh) -> BTreeMap<&'a str, &'a str> {
+    let key = |nodes: &[usize]| {
+        let mut k = nodes.to_vec();
+        k.sort_unstable();
+        k
     };
-    let tag_of: BTreeMap<[usize; 3], &str> = mesh
-        .boundary
-        .iter()
-        .flat_map(|(tag, tris)| tris.iter().map(move |t| (key(*t), tag.as_str())))
-        .collect();
+    let mut tag_of: BTreeMap<Vec<usize>, &str> = BTreeMap::new();
+    for (tag, tris) in &mesh.boundary {
+        tag_of.extend(tris.iter().map(|t| (key(t), tag.as_str())));
+    }
+    for (tag, quads) in &mesh.boundary_quads {
+        tag_of.extend(quads.iter().map(|q| (key(q), tag.as_str())));
+    }
     // Tag -> its region, or `None` once two regions have claimed it.
-    let mut seen: BTreeMap<&str, Option<&str>> = BTreeMap::new();
-    for (t, region) in mesh.tets.iter().zip(&mesh.regions) {
+    let mut seen: BTreeMap<&'a str, Option<&'a str>> = BTreeMap::new();
+    let mut claim = |nodes: Vec<usize>, region: &'a str| {
+        if let Some(tag) = tag_of.get(&key(&nodes)) {
+            seen.entry(*tag)
+                .and_modify(|r| {
+                    if *r != Some(region) {
+                        *r = None;
+                    }
+                })
+                .or_insert(Some(region));
+        }
+    };
+    // ADR-0058's cell order: tets, hexes, wedges.
+    let mut regions = mesh.regions.iter().map(String::as_str);
+    for t in &mesh.tets {
+        let region = regions.next().expect("one region per cell");
         for f in [[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]] {
-            if let Some(tag) = tag_of.get(&key(f.map(|i| t[i]))) {
-                let region = region.as_str();
-                seen.entry(*tag)
-                    .and_modify(|r| {
-                        if *r != Some(region) {
-                            *r = None;
-                        }
-                    })
-                    .or_insert(Some(region));
-            }
+            claim(f.map(|i| t[i]).to_vec(), region);
+        }
+    }
+    for h in &mesh.hexes {
+        let region = regions.next().expect("one region per cell");
+        for f in [
+            [0, 1, 2, 3],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7],
+        ] {
+            claim(f.map(|i| h[i]).to_vec(), region);
+        }
+    }
+    for w in &mesh.wedges {
+        let region = regions.next().expect("one region per cell");
+        for f in [[0, 1, 2], [3, 4, 5]] {
+            claim(f.map(|i| w[i]).to_vec(), region);
+        }
+        for f in [[0, 1, 4, 3], [1, 2, 5, 4], [0, 2, 5, 3]] {
+            claim(f.map(|i| w[i]).to_vec(), region);
         }
     }
     seen.into_iter()
@@ -404,11 +433,12 @@ pub fn write_export_fields(
         })
         .collect();
 
-    // Region → its tets, in tet order.
+    // Region → its cells (index in ADR-0058's order), in that order.
     let mut tets_of: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (k, region) in mesh.regions.iter().enumerate() {
         tets_of.entry(region.as_str()).or_default().push(k);
     }
+    let (n_tets, n_hexes) = (mesh.tets.len(), mesh.hexes.len());
     let quadratic = !mesh.tet_mids.is_empty();
     let regions = tets_of
         .into_iter()
@@ -420,12 +450,28 @@ pub fn write_export_fields(
                 field.peak_tensile_node = Some(*node as u64);
             }
             if fields.detail == ExportDetail::Regions {
-                let cell = |k: usize| -> Vec<u64> {
-                    let mids = mesh.tet_mids.get(k).into_iter().flatten();
-                    mesh.tets[k].iter().chain(mids).map(|&n| n as u64).collect()
-                };
-                let cells: Vec<Vec<u64>> = tets.iter().map(|&k| cell(k)).collect();
-                let mut nodes: Vec<usize> = cells.iter().flatten().map(|&n| n as usize).collect();
+                let ids = |c: &[usize]| -> Vec<u64> { c.iter().map(|&n| n as u64).collect() };
+                // Each cell's kind and its node ids in VTK order.
+                let cells: Vec<(&str, Vec<u64>)> = tets
+                    .iter()
+                    .map(|&k| {
+                        if k < n_tets {
+                            let mids = mesh.tet_mids.get(k).into_iter().flatten();
+                            let all: Vec<usize> =
+                                mesh.tets[k].iter().chain(mids).copied().collect();
+                            (if quadratic { "tet10" } else { "tet4" }, ids(&all))
+                        } else if k < n_tets + n_hexes {
+                            ("hex8", ids(&mesh.hexes[k - n_tets]))
+                        } else {
+                            ("wedge6", ids(&mesh.wedges[k - n_tets - n_hexes]))
+                        }
+                    })
+                    .collect();
+                let mut nodes: Vec<usize> = cells
+                    .iter()
+                    .flat_map(|(_, c)| c)
+                    .map(|&n| n as usize)
+                    .collect();
                 nodes.sort_unstable();
                 nodes.dedup();
                 field.xyz_mm = Some(nodes.iter().map(|&n| xyz(n)).collect());
@@ -443,8 +489,11 @@ pub fn write_export_fields(
                 assert_finite(name, "u_mm", field.u_mm.iter().flatten().flatten());
                 assert_finite(name, "sigma_Pa", field.sigma_pa.iter().flatten().flatten());
                 field.nodes = Some(nodes.iter().map(|&n| n as u64).collect());
-                let kind = if quadratic { "tet10" } else { "tet4" };
-                field.cells = Some(BTreeMap::from([(kind.to_string(), cells)]));
+                let mut by_kind: BTreeMap<String, Vec<Vec<u64>>> = BTreeMap::new();
+                for (kind, cell) in cells {
+                    by_kind.entry(kind.to_string()).or_default().push(cell);
+                }
+                field.cells = Some(by_kind);
             }
             (name.to_string(), field)
         })
@@ -593,6 +642,10 @@ pub fn write_export_modal(
     upstream: &[&str],
     fields: &ModalFields<'_>,
 ) -> String {
+    assert!(
+        mesh.hexes.is_empty(),
+        "export.json: write_export_modal does not take hexes"
+    );
     let count = fields.frequency.len();
     assert_eq!(
         fields.participation.len(),
@@ -774,6 +827,10 @@ pub fn write_export_series(
     times: &[Time],
     fields: &[&[Temperature]],
 ) -> String {
+    assert!(
+        mesh.hexes.is_empty(),
+        "export.json: write_export_series does not take hexes"
+    );
     assert_eq!(times.len(), fields.len(), "one temperature field per time");
     // With no time, the faces still list their nodes: build once without a field.
     let mut faces: BTreeMap<String, SeriesFace> = build_export(mesh, run, upstream, None, None)
@@ -851,6 +908,106 @@ mod tests {
             .into(),
             ..Default::default()
         }
+    }
+
+    /// A hex (region "h"), a wedge on its top face (region "w") and a tet on the wedge's cap (region "t"),
+    /// with tags in `boundary`, `boundary_quads` and both.
+    fn mixed() -> VolumeMesh {
+        let p = |x, y, z| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        VolumeMesh {
+            nodes: vec![
+                p(0.0, 0.0, 0.0),
+                p(1.0, 0.0, 0.0),
+                p(1.0, 1.0, 0.0),
+                p(0.0, 1.0, 0.0),
+                p(0.0, 0.0, 1.0),
+                p(1.0, 0.0, 1.0),
+                p(1.0, 1.0, 1.0),
+                p(0.0, 1.0, 1.0),
+                p(0.0, 0.0, 2.0),
+                p(1.0, 0.0, 2.0),
+                p(1.0, 1.0, 2.0),
+                p(2.0, 0.0, 2.0),
+            ],
+            tets: vec![[8, 9, 10, 11]],
+            hexes: vec![[0, 1, 2, 3, 4, 5, 6, 7]],
+            wedges: vec![[4, 5, 6, 8, 9, 10]],
+            regions: vec!["t".into(), "h".into(), "w".into()],
+            boundary: [
+                ("cap".to_string(), vec![[9, 10, 11]]),
+                ("mixed".to_string(), vec![[4, 5, 6], [8, 9, 11]]),
+            ]
+            .into(),
+            boundary_quads: [
+                ("bottom".to_string(), vec![[0, 1, 2, 3]]),
+                ("mixed".to_string(), vec![[0, 1, 5, 4]]),
+                ("side".to_string(), vec![[4, 5, 9, 8]]),
+            ]
+            .into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_mixed_mesh_exports_every_face_node() {
+        let mesh = mixed();
+        let text = write_export(&mesh, "r", &[], None, None);
+        let got: FieldExport = serde_json::from_str(&text).expect("export.json parses");
+        let tags: Vec<&str> = got.faces.keys().map(String::as_str).collect();
+        assert_eq!(tags, mesh.face_tags());
+        for (tag, face) in &got.faces {
+            let want: Vec<u64> = mesh
+                .face_nodes(tag, false)
+                .into_iter()
+                .map(|n| n as u64)
+                .collect();
+            assert_eq!(face.nodes, want, "{tag}");
+        }
+        let fields = ExportFields {
+            temperature: None,
+            displacement: None,
+            stress: None,
+            peak_tensile: None,
+            reactions: &[],
+            detail: ExportDetail::Regions,
+        };
+        let text = write_export_fields(&mesh, "r", &[], &fields);
+        let full: FullExport = serde_json::from_str(&text).expect("export.json parses");
+        let region = |tag: &str| full.faces[tag].region.as_deref();
+        assert_eq!(region("bottom"), Some("h"));
+        assert_eq!(region("side"), Some("w"));
+        assert_eq!(region("cap"), Some("t"));
+        assert_eq!(region("mixed"), None, "wedge and tet claim it");
+        let cells = |r: &str| full.regions[r].cells.clone().expect("cells");
+        assert_eq!(cells("h")["hex8"], vec![vec![0, 1, 2, 3, 4, 5, 6, 7]]);
+        assert_eq!(cells("w")["wedge6"], vec![vec![4, 5, 6, 8, 9, 10]]);
+        assert_eq!(cells("t")["tet4"], vec![vec![8, 9, 10, 11]]);
+        assert_eq!(full.regions["h"].nodes, Some((0..8).collect()));
+    }
+
+    #[test]
+    fn modal_export_refuses_hexes() {
+        let mesh = mixed();
+        let modal = std::panic::catch_unwind(|| {
+            let fields = ModalFields {
+                frequency: &[],
+                participation: &[],
+                effective_mass: &[],
+                shapes: &[],
+                shake: None,
+            };
+            write_export_modal(&mixed(), "r", &[], &fields)
+        })
+        .expect_err("refuses");
+        assert!(panic_message(modal).contains("hexes"));
+        let series = std::panic::catch_unwind(|| write_export_series(&mixed(), "r", &[], &[], &[]))
+            .expect_err("refuses");
+        assert!(panic_message(series).contains("hexes"));
+        drop(mesh);
     }
 
     #[test]
