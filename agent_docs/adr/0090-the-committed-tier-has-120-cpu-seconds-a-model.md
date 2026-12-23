@@ -39,8 +39,9 @@ so the gate also runs on busy ones.
 - **A slowdown is caught later.** A model that must finish can take a third longer than before without failing the gate.
 - **The models that run out the budget cost a third more.** ctc_01 rd, ftc_07 rd and ftc_10 rb did at 90 s. Alone they take at least 180, 375 and 562 CPU s
   with the cap, so they still do at 120 s, and the test, 191 to 194 s before, takes up to about a minute longer (three models run at a time).
-- **`stall.rs` still proves the stall rule (CR [#3299]).** It scores ftc_09 at 16.909 mm under this budget, and without the rule that part's `improve`
-  alone took 1,131 s.
+- **`stall.rs` no longer proves the stall rule (CR [#3299]), because of the cap, not this budget.** It scores ftc_09 at 16.909 mm, which with the cap
+  passes with the rule (55 s) or without it (49 s), inside 90 s either way. `crates/rumi-mesh-inhouse/tests/stall_rule.rs` proves the rule
+  instead, by the round `improve` ends at. `stall.rs` still checks that ftc_09 ends inside the budget.
 
 [#3299]: https://github.com/ELEOptics/rumi/issues/3299
 [#3414]: https://github.com/ELEOptics/rumi/issues/3414
