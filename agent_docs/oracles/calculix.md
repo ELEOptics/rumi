@@ -70,6 +70,19 @@ The run's input hashes cover `job.inp`, so the model is part of the run id.
     `ties: &[rumi_fem::Tie]`; with both empty they are `run_static` and `run_thermal`, deck and run.
     A `*EQUATION` and a `*TIE` agree with rumi's elimination to `XCHECK_U_REL` and `XCHECK_T` on the same
     rows; against the closed form, a non-matching tie has a discretisation miss that is not the writer's.
+- Gap reference node (amendment with plan #3304, row AV, ADR-0079; the deck AR's spike ran, #3059, here with
+  dof 1 and no hold on the node's other dofs, probed with the pinned `ccx` 2.23). A row's gap `g` (a pretension's
+  opening) is dof 1 of a node no element holds: gap `k` is node `mesh.nodes.len() + k + 1`, at the origin, in
+  `*NODE, NSET=NGAP`, a set apart from `NALL`, so the `*INITIAL CONDITIONS`, the `*TEMPERATURE` lines and the
+  existing `NALL` print never see it. A row `u_slave - sum c u_master = c_g g` writes it as the term
+  `node, 1, -c_g` after the masters, as a master is (and not at all when `c_g` is 0); the row's term count
+  includes it. The step loads it with `*CLOAD` (`node, 1, F`, inside the step): the generalized force of `g`,
+  which is `-F` for a tension `F`. The step also prints `*NODE PRINT, NSET=NGAP` of `U` after `NALL`'s, so
+  `job.dat` holds a second block `displacements (vx,vy,vz) for set NGAP ...` whose row's first value is `g`, in m
+  like every displacement (the other two are 0). Sign: `g` is the opening along the row's normal, so a
+  negative load gives a negative `g`. A row naming an undeclared gap is refused. Probed: one tet with three
+  nodes held, `u_x` of the fourth equal to `g` and `*CLOAD` -1000 N ran clean and printed the same `u_x`
+  for node 4 and the gap node.
 - `job.dat` format. `*NODE PRINT, NSET=<set>` (keys `U` and `NT`) prints a header line
   (`displacements (vx,vy,vz) for set NALL and time  0.1000000E+01`, or `temperatures ...`), a blank line, then one
   row per node: the 1-based node id, then the values, each `E` format with seven significant digits

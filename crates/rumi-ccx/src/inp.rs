@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use rumi_core::{BodyForce, Conductivity, Density, Length, SpecificHeat, Temperature, Time};
+use rumi_core::{BodyForce, Conductivity, Density, Force, Length, SpecificHeat, Temperature, Time};
 use rumi_mesh::VolumeMesh;
 use rumi_structural::{Axis, ElasticMaterial, Expansion, GeneralMaterial, MaterialFrame};
 use rumi_thermal::{ConductivityTensor, Convection};
@@ -46,13 +46,18 @@ pub struct Model {
     /// Empty, no card is written; given, every region needs one.
     pub specific_heat: BTreeMap<String, SpecificHeat>,
     /// Constraint rows written as `*EQUATION` after everything else (plan #3227, ADR-0079): structural dofs
-    /// 1-3, or temperature dof 11 when the model has no elastic material. A row with `b` != 0 or a gap is
-    /// `Error::Model` (not implemented until row AV).
+    /// 1-3, or temperature dof 11 when the model has no elastic material. A row with `b` != 0, or a gap that
+    /// [`Model::gaps`] does not declare, is `Error::Model` (not implemented until row AV).
     pub equations: Vec<rumi_fem::Constraint>,
     /// Ties written as two element-face `*SURFACE`s and `*TIE, ADJUST=NO` after the equations (plan #3227):
     /// the slave surface first, so CalculiX keeps the slave nodes where rumi has them (#3056). A tag that
     /// is not a boundary tag, has quad faces (row AX) or has a face of no tet is `Error::Model`.
     pub ties: Vec<rumi_fem::Tie>,
+    /// How many gaps the rows name (`Constraint::gap`'s index), plan #3304 (ADR-0079). Each is a reference
+    /// node placed after the mesh's nodes (gap `k` is rumi node id `mesh.nodes.len() + k`) in its own node
+    /// set `NGAP`, not `NALL`; its dof 1 is the row's `g` term. A row naming a gap beyond this count is
+    /// `Error::Model` (not implemented), as before gaps existed. A static model only: the gap is a displacement.
+    pub gaps: usize,
 }
 
 fn bad(detail: String) -> Error {
@@ -305,7 +310,7 @@ fn dof(axis: Axis) -> u8 {
 /// or tensor that fails its `check`, one the deck cannot hold (an expansion table, an expansion or a
 /// conductivity with off-diagonal terms in its frame), and a region whose general material and
 /// conductivity tensor are in different frames. Also `Error::Model`: an equation row with `b` != 0 or a
-/// gap (not implemented until row AV), a tie tag with quad faces (refused until row AX), a tie tag that is
+/// gap `model.gaps` does not declare (not implemented until row AV), a tie tag with quad faces (refused until row AX), a tie tag that is
 /// not a boundary tag, and a tie face that belongs to no tet.
 pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
     let n = mesh.nodes.len();
@@ -337,6 +342,13 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
             return Err(bad(format!("node {i} has a non-finite coordinate")));
         }
         writeln!(out, "{}, {}, {}, {}", i + 1, num(x), num(y), num(z)).unwrap();
+    }
+    if model.gaps > 0 {
+        // Gap nodes sit at the origin: no element holds them, only the rows and the load do.
+        out.push_str("*NODE, NSET=NGAP\n");
+        for k in 0..model.gaps {
+            writeln!(out, "{}, 0e0, 0e0, 0e0", n + k + 1).unwrap();
+        }
     }
 
     // Regions in name order, each with its cells in ADR-0058's cell order: tets, then hexes, then wedges.
@@ -510,11 +522,23 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
         let thermal = model.materials.is_empty() && model.general.is_empty();
         out.push_str("*EQUATION\n");
         for (r, row) in model.equations.iter().enumerate() {
-            if row.b != 0.0 || row.gap.is_some() {
+            if row.b != 0.0 {
                 return Err(bad(format!(
-                    "equation row {r} has a constant or a gap: not implemented until row AV"
+                    "equation row {r} has a constant: not implemented until row AV"
                 )));
             }
+            let gap = match row.gap {
+                None => None,
+                Some((k, _)) if thermal || k >= model.gaps => {
+                    return Err(bad(format!(
+                        "equation row {r} names gap {k}, which the model does not declare in a static deck \
+                         (gaps: {}): not implemented",
+                        model.gaps
+                    )));
+                }
+                // A zero coefficient writes no term (and ccx never sees a zero-coefficient dof).
+                Some((k, c_g)) => (c_g != 0.0).then_some((k, c_g)),
+            };
             let limit = if thermal { 1 } else { 3 };
             if row.slave.1 >= limit || row.terms.iter().any(|&((_, comp), _)| comp >= limit) {
                 return Err(bad(format!(
@@ -523,11 +547,15 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
             }
             let mut terms = vec![(row.slave, 1.0)];
             terms.extend(row.terms.iter().map(|&(d, c)| (d, -c)));
+            for &((node, _), _) in &terms {
+                check(node, "equation")?;
+            }
+            // The gap is a node after the mesh's, so it is added after `check`: its dof 1, coefficient `-c_g`.
+            terms.extend(gap.map(|(k, c_g)| ((n + k, 0), -c_g)));
             writeln!(out, "{}", terms.len()).unwrap();
             for line in terms.chunks(4) {
                 let mut cells = Vec::with_capacity(line.len());
                 for &((node, comp), c) in line {
-                    check(node, "equation")?;
                     let c = finite(c, &format!("coefficient of equation row {r}"))?;
                     let d = if thermal { 11 } else { comp + 1 };
                     cells.push(format!("{}, {d}, {}", node + 1, num(c)));
@@ -564,6 +592,17 @@ pub enum Step<'a> {
         body_force: [BodyForce; 3],
         /// Nodal temperature by rumi node id.
         temperature: &'a [Temperature],
+    },
+    /// [`Step::Static`] with a load on each gap node of [`Model::gaps`]: `*CLOAD` on the node's dof 1, then
+    /// `*NODE PRINT, NSET=NGAP` of `U` after `NALL`'s. An empty `gap_force` is `Static`'s block. The count
+    /// agreeing with the model's `gaps` is the caller's: the step sees the mesh, not the model.
+    StaticGapped {
+        /// Body force `[x, y, z]`, N/m^3.
+        body_force: [BodyForce; 3],
+        /// Nodal temperature by rumi node id (mesh nodes only, not the gaps).
+        temperature: &'a [Temperature],
+        /// The load on gap `k`, N, in gap order: the generalized force of `g` (a pretension's is `-F`).
+        gap_force: &'a [Force],
     },
     /// `*FREQUENCY, SOLVER=SPOOLES` for the lowest `modes` eigenfrequencies (roadmap row `modal`,
     /// ADR-0066), which CalculiX prints to `job.dat` as its eigenvalue table; no `*NODE PRINT`.
@@ -659,6 +698,66 @@ fn write_films(
     Ok(())
 }
 
+/// The `*STATIC` block of [`write_step`]: the body force, the nodal temperatures and the `U` print.
+fn write_static(
+    out: &mut String,
+    mesh: &VolumeMesh,
+    body_force: &[BodyForce; 3],
+    temperature: &[Temperature],
+    gap_load: &str,
+) -> Result<(), Error> {
+    if temperature.len() != mesh.nodes.len() {
+        return Err(bad(format!(
+            "{} temperatures for {} nodes",
+            temperature.len(),
+            mesh.nodes.len()
+        )));
+    }
+    out.push_str("*STATIC, SOLVER=SPOOLES\n");
+    let b = [
+        finite(body_force[0].value(), "body force x")?,
+        finite(body_force[1].value(), "body force y")?,
+        finite(body_force[2].value(), "body force z")?,
+    ];
+    let mag = b.iter().map(|x| x * x).sum::<f64>().sqrt();
+    if mag > 0.0 {
+        // `*DLOAD` `GRAV` is a magnitude and a direction; `*DENSITY` is 1 (write_model).
+        let regions: std::collections::BTreeSet<&str> =
+            mesh.regions.iter().map(String::as_str).collect();
+        out.push_str("*DLOAD\n");
+        for i in 1..=regions.len() {
+            writeln!(
+                out,
+                "REGION{i}, GRAV, {}, {}, {}, {}",
+                num(mag),
+                num(b[0] / mag),
+                num(b[1] / mag),
+                num(b[2] / mag)
+            )
+            .unwrap();
+        }
+    }
+    out.push_str("*TEMPERATURE\n");
+    for (i, t) in temperature.iter().enumerate() {
+        writeln!(
+            out,
+            "{}, {}",
+            i + 1,
+            num(finite(t.value(), "a temperature")?)
+        )
+        .unwrap();
+    }
+    if !gap_load.is_empty() {
+        out.push_str("*CLOAD\n");
+        out.push_str(gap_load);
+    }
+    out.push_str("*NODE PRINT, NSET=NALL\nU\n");
+    if !gap_load.is_empty() {
+        out.push_str("*NODE PRINT, NSET=NGAP\nU\n");
+    }
+    Ok(())
+}
+
 /// The step block of `job.inp` for `mesh`: it follows [`write_model`]'s blocks. The `*BOUNDARY` blocks
 /// there stay in force through the step (a model-level boundary persists), so none is repeated here.
 /// A convection tag the mesh does not have, one with quad faces (row AX) or a face of no tet, a temperature list not one per node, or a
@@ -711,49 +810,18 @@ pub fn write_step(mesh: &VolumeMesh, step: &Step) -> Result<String, Error> {
         Step::Static {
             body_force,
             temperature,
+        } => write_static(&mut out, mesh, body_force, temperature, "")?,
+        Step::StaticGapped {
+            body_force,
+            temperature,
+            gap_force,
         } => {
-            if temperature.len() != mesh.nodes.len() {
-                return Err(bad(format!(
-                    "{} temperatures for {} nodes",
-                    temperature.len(),
-                    mesh.nodes.len()
-                )));
+            let mut load = String::new();
+            for (k, f) in gap_force.iter().enumerate() {
+                let f = finite(f.value(), &format!("gap force {k}"))?;
+                writeln!(load, "{}, 1, {}", mesh.nodes.len() + k + 1, num(f)).unwrap();
             }
-            out.push_str("*STATIC, SOLVER=SPOOLES\n");
-            let b = [
-                finite(body_force[0].value(), "body force x")?,
-                finite(body_force[1].value(), "body force y")?,
-                finite(body_force[2].value(), "body force z")?,
-            ];
-            let mag = b.iter().map(|x| x * x).sum::<f64>().sqrt();
-            if mag > 0.0 {
-                // `*DLOAD` `GRAV` is a magnitude and a direction; `*DENSITY` is 1 (write_model).
-                let regions: std::collections::BTreeSet<&str> =
-                    mesh.regions.iter().map(String::as_str).collect();
-                out.push_str("*DLOAD\n");
-                for i in 1..=regions.len() {
-                    writeln!(
-                        out,
-                        "REGION{i}, GRAV, {}, {}, {}, {}",
-                        num(mag),
-                        num(b[0] / mag),
-                        num(b[1] / mag),
-                        num(b[2] / mag)
-                    )
-                    .unwrap();
-                }
-            }
-            out.push_str("*TEMPERATURE\n");
-            for (i, t) in temperature.iter().enumerate() {
-                writeln!(
-                    out,
-                    "{}, {}",
-                    i + 1,
-                    num(finite(t.value(), "a temperature")?)
-                )
-                .unwrap();
-            }
-            out.push_str("*NODE PRINT, NSET=NALL\nU\n");
+            write_static(&mut out, mesh, body_force, temperature, &load)?
         }
         // The manual's `*FREQUENCY` (2.23): the data line's first entry is the number of eigenfrequencies
         // wanted; the frequency range's bounds are left at their defaults (all).
@@ -1017,6 +1085,93 @@ mod tests {
                 matches!(write_model(&mesh, &m), Err(Error::Model { detail }) if detail.contains("not implemented"))
             );
         }
+    }
+
+    /// oracle: spec CalculiX 2.23 manual, `*EQUATION` (7.56), `*CLOAD` and `*NODE PRINT`. A declared gap is a
+    /// node after the mesh's nodes in its own set `NGAP`, not in `NALL`; its dof 1 is the `g` term of a row
+    /// (`slave - Σ c m - c_g g = 0`, so `-c_g`), written only where `c_g` is not 0 and counted in the row's
+    /// term count; the step loads it with `*CLOAD` and prints `NGAP`. An undeclared gap stays refused, and a
+    /// step without gap forces is the deck it was.
+    #[test]
+    fn declared_gap_writes_a_reference_node() {
+        let mut mesh = one_tet10();
+        mesh.tet_mids.clear();
+        mesh.nodes.truncate(4);
+        let row = |slave, terms: &[((usize, usize), f64)], gap| rumi_fem::Constraint {
+            slave,
+            terms: terms.to_vec(),
+            gap,
+            b: 0.0,
+        };
+        let mut m = model();
+        m.gaps = 2;
+        m.equations = vec![
+            row((3, 2), &[((0, 2), 1.0)], Some((0, -0.5))),
+            row((3, 0), &[((0, 0), 1.0)], Some((1, 0.0))),
+            row((3, 1), &[((0, 1), 1.0)], Some((1, 2.0))),
+        ];
+        let inp = write_model(&mesh, &m).unwrap();
+        // Both gaps follow the 4 mesh nodes, in their own set.
+        assert!(
+            inp.contains("*NODE, NSET=NALL\n1, 0e0, 0e0, 0e0\n"),
+            "{inp}"
+        );
+        assert!(
+            inp.contains("*NODE, NSET=NGAP\n5, 0e0, 0e0, 0e0\n6, 0e0, 0e0, 0e0\n"),
+            "{inp}"
+        );
+        // Gap 0 is node 5, gap 1 node 6; dof 1; the term is -c_g; c_g = 0 writes none.
+        assert!(
+            inp.ends_with(
+                "*EQUATION\n3\n4, 3, 1e0, 1, 3, -1e0, 5, 1, 5e-1\n\
+                 2\n4, 1, 1e0, 1, 1, -1e0\n\
+                 3\n4, 2, 1e0, 1, 2, -1e0, 6, 1, -2e0\n"
+            ),
+            "{inp}"
+        );
+        // A gap row the model does not declare, and a gap in a thermal model, are refused.
+        m.gaps = 1;
+        let got = write_model(&mesh, &m);
+        assert!(
+            matches!(&got, Err(Error::Model { detail })
+                if detail.contains("equation row 1") && detail.contains("not implemented")),
+            "{got:?}"
+        );
+        let mut th = Model::default();
+        th.k.insert("a".to_string(), Conductivity::new(1.0));
+        th.gaps = 1;
+        th.equations = vec![row((3, 0), &[((0, 0), 1.0)], Some((0, 1.0)))];
+        assert!(matches!(write_model(&mesh, &th), Err(Error::Model { .. })));
+        // No gap: no NGAP set.
+        m.equations.clear();
+        m.gaps = 0;
+        assert!(!write_model(&mesh, &m).unwrap().contains("NGAP"));
+
+        // The step loads each gap on its node's dof 1 and prints the set after NALL's.
+        let t = [300.0; 4].map(Temperature::new);
+        let step = |gap_force: &[Force]| {
+            write_step(
+                &mesh,
+                &Step::StaticGapped {
+                    body_force: [0.0; 3].map(BodyForce::new),
+                    temperature: &t,
+                    gap_force,
+                },
+            )
+        };
+        let f = [-1000.0, 0.0].map(Force::new);
+        assert_eq!(
+            step(&f).unwrap(),
+            "*STEP\n*STATIC, SOLVER=SPOOLES\n*TEMPERATURE\n1, 3e2\n2, 3e2\n3, 3e2\n4, 3e2\n\
+             *CLOAD\n5, 1, -1e3\n6, 1, 0e0\n*NODE PRINT, NSET=NALL\nU\n*NODE PRINT, NSET=NGAP\nU\n*END STEP\n"
+        );
+        let plain = step(&[]).unwrap();
+        assert!(
+            !plain.contains("CLOAD") && !plain.contains("NGAP"),
+            "{plain}"
+        );
+        let e = step(&[Force::new(f64::NAN)]).unwrap_err();
+        assert!(matches!(e, Error::Model { .. }), "{e}");
     }
 
     /// A component outside the model's dofs (structural 0-2, thermal 0) is refused, naming the row.

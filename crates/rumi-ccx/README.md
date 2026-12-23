@@ -50,8 +50,13 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
   for `wedges` (VTK order unchanged), ids over ADR-0058's cell order, one card per kind under the region's `ELSET`.
 - `Model::equations` (`rumi_fem::Constraint` rows, ADR-0079) are written last as `*EQUATION`: the slave with
   coefficient 1, then each master with `-c`, four `node, dof, coefficient` triples to a line; dofs 1-3, or 11
-  when the model has no elastic material. A row with `b` != 0 or a gap is `Error::Model` until row AV; test:
-  `inp::tests::equation_cards`.
+  when the model has no elastic material. A row with `b` != 0, or a gap `Model::gaps` does not declare, is
+  `Error::Model` (not implemented); test: `inp::tests::equation_cards`.
+- `Model::gaps` (a count, plan #3304) declares the gap reference nodes the rows' `gap` index names: gap `k` is node
+  `mesh.nodes.len() + k + 1` in `*NODE, NSET=NGAP` (not `NALL`), at the origin, its dof 1 the `g` term written
+  `-c_g` (none when `c_g` is 0). `Step::StaticGapped` adds the gap forces as `*CLOAD` on dof 1 and
+  `*NODE PRINT, NSET=NGAP` of `U`; test: `inp::tests::declared_gap_writes_a_reference_node`. `dat::read` does not
+  read the `NGAP` block yet.
 - `Model::ties` (`rumi_fem::Tie`, ADR-0079) are written after the equations as two element-face `*SURFACE`s
   (`TIES<n>` slave, `TIEM<n>` master; tet face numbers as `*FILM` uses, `Sn`) and `*TIE, NAME=TIE<n>, ADJUST=NO`
   with the slave first, so CalculiX keeps the slave nodes where rumi has them. A quad face on either tag
@@ -68,7 +73,7 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
   or a conductivity with off-diagonal terms in its frame, and a region whose general material and
   conductivity tensor are in different frames (a section has one orientation).
 - `inp::write_step(&VolumeMesh, &Step) -> Result<String, Error>`: the thermal, transient, static or frequency step block
-  (`inp::Step::Thermal`, `Step::Transient`, `Step::Static` or `Step::Frequency`). It follows `write_model`'s blocks
+  (`inp::Step::Thermal`, `Step::Transient`, `Step::Static`, `Step::StaticGapped` or `Step::Frequency`). It follows `write_model`'s blocks
   and repeats no `*BOUNDARY`.
 - `Error`: `CcxUnavailable`, `CcxFailed { status, tail }`, `Dat`, `Model` (a mesh or case that cannot be
   written as a model: a node outside the mesh, a region with no material, a non-finite value, no or
