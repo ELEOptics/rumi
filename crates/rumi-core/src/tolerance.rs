@@ -478,6 +478,14 @@ pub const IMPROVE_PATIENCE: usize = 3;
 /// rounds and about 19 minutes of `improve` before its refusal, and fires on no part that passes.
 pub const IMPROVE_STALL_GAIN: AngTol = AngTol(std::f64::consts::PI / 180.0);
 
+/// Two cosines closer than this can have computed `acos` values in the wrong order, so the improvement pass (spec E4-09)
+/// reads both (CR #3421, decided by the director under the user's delegation of 2026-12-23). 4 `f64::EPSILON` (ratio, a
+/// difference of cosines). It assumes that the host's `acos` is right to one last place: `acos` changes at least as fast as
+/// its argument, and a result in [2, pi] that is one last place off is off by 2 `EPSILON`, so two such errors reverse an
+/// order only within 4 `EPSILON`. Measured on Apple's libm: every reversal in 60 million samples was between neighboring
+/// numbers (at most `EPSILON` / 2). Not a tuning value: a larger slack only costs time.
+pub const ACOS_ORDER_SLACK: RelTol = RelTol(Ratio::new(4.0 * f64::EPSILON));
+
 /// Split rounds before the restoring step's refusal (spec E4-08 step 1, CR #3223): each round splits the encroached
 /// subsegments at the faces the restoring step leaves and recovers again. 6 (count), the user's choice on #3223: a
 /// termination guard; the measured parts need 1 round (four NIST parts) or 2 (`fixtures/repro/triplet-2816`).
@@ -1021,6 +1029,32 @@ mod tests {
         assert_eq!(BISECTOR_DIR_FLOOR.ratio().value(), 1e-6);
         assert_eq!(BISECTOR_DEN_FLOOR, 1e-12);
         assert_eq!(OVERLAY_AREA_FACTOR.ratio().value(), 1.5);
+    }
+
+    #[test]
+    fn a_computed_acos_keeps_the_order_of_cosines_further_apart_than_the_slack() {
+        // oracle: property `acos` decreases, so of two cosines the larger has the smaller angle; the computed one is right to
+        // one last place, so it can miss that only within 4 EPSILON. 2 million random cosines, and the four whose upper
+        // neighbor has the larger computed `acos` on Apple's libm (measured 2026-12-23)
+        let slack = ACOS_ORDER_SLACK.ratio().value();
+        assert_eq!(slack, 4.0 * f64::EPSILON);
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let random = (0..2_000_000).map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+        });
+        let measured = [
+            -0.7423329028841847,
+            -0.6975146982096314,
+            -0.6910966808370127,
+            -0.7448012647197371,
+        ];
+        for c in measured.into_iter().chain(random) {
+            let far = (c + slack).next_up();
+            assert!(far > 1.0 || far.acos() <= c.acos(), "{c} and {far}");
+        }
     }
 
     #[test]
