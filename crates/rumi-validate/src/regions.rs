@@ -15,13 +15,18 @@ pub const INTERFACE_TAG: &str = "interface";
 /// The outward faces of a positive tet (VTK_TETRA), as local corner indices.
 const OUTWARD: [[usize; 3]; 4] = [[1, 2, 3], [2, 0, 3], [0, 1, 3], [0, 2, 1]];
 
+/// The edges of a tet, as local corner pairs, in the order of `VolumeMesh::tet_mids`.
+const TET_EDGES: [(usize, usize); 6] = [(0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3)];
+
 /// Region `region` of `mesh` as a mesh of its own: its tets (in mesh order), the nodes they use, mid-edge nodes
 /// included (renumbered in ascending order of their ids in `mesh`), every triangle of `mesh`'s boundary tags
 /// that is a face of one of its tets (on its skin or not), under its tag and with its mid-edge nodes, and its
 /// side of each of `interfaces` (the ones [`rumi_mesh::split_interfaces`] returned with `mesh`) under
 /// [`INTERFACE_TAG`]: `a_side` as given when the region is the interface's `a`, `b_side` reversed (mid-edge
-/// nodes of edges 2-0, 1-2, 0-1) when it is its `b`, so both are wound outward of the region. Nothing else is
-/// tagged, so a skin triangle of the region that is in no tag and no interface side fails its
+/// nodes of edges 2-0, 1-2, 0-1) when it is its `b`, so both are wound outward of the region. It also tags each face of the region that a tet of another region
+/// shares in `mesh` (a conforming, unsplit interface, such as a bolt head on a plate), under [`INTERFACE_TAG`] too, wound outward of the region, with
+/// its mid-edge nodes. Nothing else is tagged, so a skin triangle of the region that is in no tag, no interface side and
+/// no shared face fails its
 /// `Watertightness`, and a tagged triangle inside it fails too.
 ///
 /// Each side holds ids of the final split mesh: `split_interface` refuses an interface node that a third
@@ -99,6 +104,51 @@ pub fn region_mesh(mesh: &VolumeMesh, interfaces: &[Interface], region: &str) ->
                     .entry(INTERFACE_TAG.to_string())
                     .or_default()
                     .push(m);
+            }
+        }
+    }
+    // A conforming, unsplit interface: a face of this region's tets that a tet of another region shares.
+    let mut holders: HashMap<[usize; 3], BTreeSet<&str>> = HashMap::new();
+    for (e, tet) in mesh.tets.iter().enumerate() {
+        for local in OUTWARD {
+            holders
+                .entry(face_key(local.map(|i| tet[i])))
+                .or_default()
+                .insert(mesh.regions[e].as_str());
+        }
+    }
+    let tagged: BTreeSet<[usize; 3]> = mesh
+        .boundary
+        .values()
+        .flatten()
+        .map(|&t| face_key(t))
+        .collect();
+    for &e in &tets {
+        for local in OUTWARD {
+            let tri = local.map(|i| mesh.tets[e][i]);
+            let key = face_key(tri);
+            if tagged.contains(&key) || holders[&key].iter().all(|&r| r == region) {
+                continue;
+            }
+            sub.boundary
+                .entry(INTERFACE_TAG.to_string())
+                .or_default()
+                .push(map(tri));
+            if quadratic {
+                let mids = [(0, 1), (1, 2), (2, 0)].map(|(p, q)| {
+                    let (u, v) = (local[p], local[q]);
+                    let edge = TET_EDGES
+                        .iter()
+                        .position(|&(i, j)| (i, j) == (u, v) || (i, j) == (v, u))
+                        .expect("a face's edge is an edge of the tet");
+                    new.get(&mesh.tet_mids[e][edge])
+                        .copied()
+                        .unwrap_or(usize::MAX)
+                });
+                sub.boundary_mids
+                    .entry(INTERFACE_TAG.to_string())
+                    .or_default()
+                    .push(mids);
             }
         }
     }
@@ -360,5 +410,109 @@ mod tests {
                         }),
             "{report}"
         );
+    }
+
+    /// Given a tet a over the triangle 0-1-2, a chain of three tets of region b under it, and a tet c on the
+    /// last one's face 4-5-6 (away from the interface's nodes, which `split_interface` requires), a|b split by `split_interface` and b|c conforming and unsplit, the other faces tagged
+    /// `skin`; when each region is checked (Tet4 and Tet10); then every region passes every check, and region b
+    /// has two interface faces (its side of a|b and its face on c), a and c one each.
+    #[test]
+    fn an_unsplit_interface_to_a_third_region_is_a_face() {
+        for quadratic in [false, true] {
+            let mut mesh = VolumeMesh {
+                nodes: vec![
+                    p(0.0, 0.0, 0.0),
+                    p(1.0, 0.0, 0.0),
+                    p(0.0, 1.0, 0.0),
+                    p(0.0, 0.0, 1.0),
+                    p(0.0, 0.0, -1.0),
+                    p(1.0, 1.0, 0.0),
+                    p(0.0, 2.0, -1.0),
+                    p(1.0, 1.0, -1.0),
+                ],
+                tets: vec![
+                    [0, 1, 2, 3],
+                    [0, 2, 1, 4],
+                    [4, 2, 1, 5],
+                    [4, 5, 2, 6],
+                    [4, 5, 6, 7],
+                ],
+                regions: ["a", "b", "b", "b", "c"].map(String::from).to_vec(),
+                ..VolumeMesh::default()
+            };
+            for t in &mut mesh.tets {
+                let v = |i: usize, j: usize| {
+                    let (a, b) = (mesh.nodes[t[i]], mesh.nodes[t[j]]);
+                    [
+                        b.x.value() - a.x.value(),
+                        b.y.value() - a.y.value(),
+                        b.z.value() - a.z.value(),
+                    ]
+                };
+                let (u, w, x) = (v(0, 1), v(0, 2), v(0, 3));
+                let det = u[0] * (w[1] * x[2] - w[2] * x[1]) - u[1] * (w[0] * x[2] - w[2] * x[0])
+                    + u[2] * (w[0] * x[1] - w[1] * x[0]);
+                if det < 0.0 {
+                    t.swap(1, 2);
+                }
+            }
+            let all: Vec<[usize; 3]> = mesh
+                .tets
+                .iter()
+                .flat_map(|t| OUTWARD.map(|l| l.map(|i| t[i])))
+                .collect();
+            let skin: Vec<[usize; 3]> = all
+                .iter()
+                .copied()
+                .filter(|t| all.iter().filter(|u| face_key(**u) == face_key(*t)).count() == 1)
+                .collect();
+            let mut mids: BTreeMap<[usize; 2], usize> = BTreeMap::new();
+            let mut mid = |mesh: &mut VolumeMesh, i: usize, j: usize| {
+                *mids.entry([i.min(j), i.max(j)]).or_insert_with(|| {
+                    let (a, b) = (mesh.nodes[i], mesh.nodes[j]);
+                    mesh.nodes.push(p(
+                        (a.x.value() + b.x.value()) / 2.0,
+                        (a.y.value() + b.y.value()) / 2.0,
+                        (a.z.value() + b.z.value()) / 2.0,
+                    ));
+                    mesh.nodes.len() - 1
+                })
+            };
+            if quadratic {
+                for e in 0..mesh.tets.len() {
+                    let t = mesh.tets[e];
+                    let edges = [(0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3)];
+                    let m = edges.map(|(i, j)| mid(&mut mesh, t[i], t[j]));
+                    mesh.tet_mids.push(m);
+                }
+                let tri_mids: Vec<[usize; 3]> = skin
+                    .iter()
+                    .map(|&[a, b, c]| {
+                        [
+                            mid(&mut mesh, a, b),
+                            mid(&mut mesh, b, c),
+                            mid(&mut mesh, c, a),
+                        ]
+                    })
+                    .collect();
+                mesh.boundary_mids.insert("skin".into(), tri_mids);
+            }
+            mesh.boundary.insert("skin".into(), skin);
+            assert!(passes(&mesh.validate()), "{}", mesh.validate());
+            let (split, interface) = split_interface(&mesh, "a", "b").expect("split");
+            let interfaces = [interface];
+            let reports = validate_regions(&split, &interfaces);
+            assert_eq!(reports.len(), 3);
+            for (region, report) in &reports {
+                assert!(
+                    passes(report),
+                    "quadratic {quadratic}, region {region}: {report}"
+                );
+            }
+            for (r, n) in [("a", 1), ("b", 2), ("c", 1)] {
+                let sub = region_mesh(&split, &interfaces, r);
+                assert_eq!(sub.boundary[INTERFACE_TAG].len(), n, "region {r}");
+            }
+        }
     }
 }

@@ -9,6 +9,8 @@ Every fixture records its source and how it was made (`agent_docs/testing/README
 | `bar.step` | box 10 × 10 × 100 mm at the origin, mm units, 6 faces (O1, plan #4) | `bar.geo` | Gmsh 4.15.2 (`pip install gmsh==4.15.2`), 2026-09-26 |
 | `two_slab.step` | 10 × 10 × 30 mm solid `metal` under 10 × 10 × 20 mm solid `glass`, touching on z = 30 mm, mm units; solids named by their `PRODUCT` lines, faces unnamed (O1, plan #60) | `two_slab.py` | Gmsh 4.15.2 Python API (`pip install gmsh==4.15.2`), 2026-10-05 |
 | `two_slab.faces.json` | face map for `two_slab.step` (`crates/rumi-mesh-gmsh/README.md`): `glass:top` at (5, 5, 50) mm, `metal:bottom` at (5, 5, 0) mm | the slab geometry above | by hand, 2026-10-05 |
+| `bolt/bolted_joint.step` | two 40 x 40 x 10 mm plates, `plate_bottom` (z 0 to 10) under `plate_top` (z 10 to 20), each with a 5 mm radius clearance hole about (20, 20), clamped by one bolt of 4 mm shank radius as two solids meeting on z = 5 inside the bottom plate's hole: `bolt_head` (head of 8 mm radius, z 20 to 24, and the shank above z = 5) and `bolt_nut` (the shank below z = 5 and the nut of 8 mm radius, z -4 to 0); mm units; solids named by their `PRODUCT` lines (plan #3304, #3309). Own directory: tests count the files of `step/` | `bolt/bolted_joint.py` | Gmsh 4.15.2 Python API (`pip install gmsh==4.15.2`), 2026-12-16 |
+| `bolt/bolted_joint.faces.json` | face map for `bolted_joint.step`: `plate_bottom:bottom` at (5, 5, 0) mm, the face the thermal run holds | the joint geometry above | by hand, 2026-12-16 |
 | `sphere.step` | solid sphere of R = 10 mm centred at the origin, mm units, one face; the solid named `sphere` by its `PRODUCT` line (O3, plan #133) | `sphere.py` | Gmsh 4.15.2 Python API (`pip install gmsh==4.15.2`), 2026-10-06 |
 | `sphere.faces.json` | face map for `sphere.step`: `sphere:outer` at (0, 10, 0) mm, off the OCC seam (y = 0, x > 0) and the poles (±z) | the sphere geometry above | by hand, 2026-10-06 |
 | `triplet.step` | barrel and three convex-spherical lenses, mm units; solids `barrel`, `lens1`, `lens2`, `lens3` by their `PRODUCT` lines. Each lens has its Cooke bbox's rim radius and z range (box radii of the untrimmed optical surfaces, not the Cooke's lenses: its rims are r 12.43, 6.526, 9.81 against the Cooke's 9.500, 5.000, 7.500, and its Lens 2 is convex where the Cooke's is biconcave; `12-cad-healing.md`, "Lens 2 at the micrometre scale"), a planar annular flat on its seat side bonded to a coplanar barrel shoulder, and its rim 0.5 mm clear of the bore (O1, O2, plan #422) | `triplet.py` | Gmsh 4.15.2 Python API (`pip install gmsh==4.15.2`), 2026-10-11 |
@@ -44,6 +46,14 @@ python3 two_slab.py
 Gmsh writes no entity names to STEP (spike #62), so the script renames the `PRODUCT` lines after
 `gmsh.write` and pins the `FILE_NAME` timestamp: a regenerated file is identical byte for byte.
 Committed `two_slab.step`: SHA-256 `b5dc4abc0a40cc7837f37a312b8fa4bedcf437b8084359944190c296716d41ad`.
+
+`bolt/bolted_joint.step`, from `fixtures/step/bolt/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+python3 bolted_joint.py
+```
+
+Same renaming and `FILE_NAME` pin as `two_slab.py`. Committed `bolted_joint.step`: SHA-256 `dcf40a7c626911a4a86a7083088e3f437ba2147713b1757ce946bc24fd8df924`.
 
 `sphere.step`, from `fixtures/step/` with the Gmsh venv's `bin` on `PATH`:
 
