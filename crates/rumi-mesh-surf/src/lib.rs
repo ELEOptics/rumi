@@ -156,9 +156,63 @@ pub(crate) fn mesh_capped(
     mesh_chords_capped(brep, solid, params, &BTreeMap::new(), cap)
 }
 
+/// The walls of a surface meshed at its size h that are thinner than h over `MESH_THIN_K` (row graded-surface, the
+/// thin-wall cap): a point of each and the surface size it asks for. Solids that bond are meshed under the walls of all of
+/// them ([`Self::extend`], [`mesh_under_walls`]), so an edge two of them share is cut alike in both.
+#[derive(Debug, Clone, Default)]
+pub struct ThinWalls {
+    points: Vec<[f64; 3]>,
+    sizes: Vec<f64>,
+}
+
+impl ThinWalls {
+    /// No wall is thin enough to ask for a size under h.
+    pub fn is_empty(&self) -> bool {
+        self.points.is_empty()
+    }
+
+    /// Adds the walls of `other`.
+    pub fn extend(&mut self, other: &ThinWalls) {
+        self.points.extend_from_slice(&other.points);
+        self.sizes.extend_from_slice(&other.sizes);
+    }
+}
+
+/// [`mesh_with_chords`] without the thin-wall cap: the surface at `params`, and the thin walls it has (none when `params`
+/// has no `sizing`). [`mesh_under_walls`] with those walls is what [`mesh_with_chords`] returns when there are any, and
+/// this surface when there are none.
+///
+/// # Errors
+/// As [`mesh_with_chords`].
+pub fn mesh_and_walls(
+    brep: &Brep,
+    solid: SolidId,
+    params: &Params,
+    chords: &BTreeMap<FaceId, DistTol>,
+) -> Result<(SurfaceMesh, SplitReport, ThinWalls), Error> {
+    walls_capped(brep, solid, params, chords, SPLIT_ROUND_CAP)
+}
+
+/// [`mesh_with_chords`] under the thin walls `walls`, whichever solids they are of: every edge piece and triangle is
+/// graded by the one field h_s(x) = min(h, min_i(s_i + `GRADE_SLOPE` |x - p_i|)) over them. The field is a function of the
+/// point alone, so two solids meshed under the same walls grade a common edge alike. With no `sizing` or no wall it is
+/// [`mesh_and_walls`]' surface.
+///
+/// # Errors
+/// As [`mesh_with_chords`].
+pub fn mesh_under_walls(
+    brep: &Brep,
+    solid: SolidId,
+    params: &Params,
+    chords: &BTreeMap<FaceId, DistTol>,
+    walls: &ThinWalls,
+) -> Result<(SurfaceMesh, SplitReport), Error> {
+    under_walls_capped(brep, solid, params, chords, SPLIT_ROUND_CAP, walls)
+}
+
 /// [`mesh_with_chords`] with the round cap `cap` in place of [`SPLIT_ROUND_CAP`]. A sized mesh takes the thin-wall cap
-/// (spec E4-05, row graded-surface): the surface is meshed once at its size, and where [`thin::points`] finds walls
-/// thinner than `MESH_THIN_REACH` times h it is meshed again under the field graded from them at `GRADE_SLOPE`.
+/// (row graded-surface): the surface is meshed once at its size, and where it has thin walls ([`thin::points`]) it is
+/// meshed again under the field graded from them.
 fn mesh_chords_capped(
     brep: &Brep,
     solid: SolidId,
@@ -166,17 +220,47 @@ fn mesh_chords_capped(
     chords: &BTreeMap<FaceId, DistTol>,
     cap: usize,
 ) -> Result<(SurfaceMesh, SplitReport), Error> {
-    let first = mesh_in_field(brep, solid, params, chords, cap, None)?;
-    let Some(sizing) = params.sizing else {
-        return Ok(first);
-    };
-    let h = sizing.max_edge.value();
-    let (pts, sizes) = thin::points(&first.0, h);
-    if pts.is_empty() {
-        return Ok(first);
+    let (mesh, report, walls) = walls_capped(brep, solid, params, chords, cap)?;
+    if walls.is_empty() {
+        return Ok((mesh, report));
     }
-    let field = SizeField::new(pts, sizes, h, rumi_core::tolerance::GRADE_SLOPE.value());
-    mesh_in_field(brep, solid, params, chords, cap, Some(field))
+    under_walls_capped(brep, solid, params, chords, cap, &walls)
+}
+
+/// [`mesh_and_walls`] with the round cap `cap`.
+fn walls_capped(
+    brep: &Brep,
+    solid: SolidId,
+    params: &Params,
+    chords: &BTreeMap<FaceId, DistTol>,
+    cap: usize,
+) -> Result<(SurfaceMesh, SplitReport, ThinWalls), Error> {
+    let (mesh, report) = mesh_in_field(brep, solid, params, chords, cap, None)?;
+    let walls = params.sizing.map_or_else(ThinWalls::default, |s| {
+        let (points, sizes) = thin::points(&mesh, s.max_edge.value());
+        ThinWalls { points, sizes }
+    });
+    Ok((mesh, report, walls))
+}
+
+/// [`mesh_under_walls`] with the round cap `cap`.
+fn under_walls_capped(
+    brep: &Brep,
+    solid: SolidId,
+    params: &Params,
+    chords: &BTreeMap<FaceId, DistTol>,
+    cap: usize,
+    walls: &ThinWalls,
+) -> Result<(SurfaceMesh, SplitReport), Error> {
+    let field = params.sizing.filter(|_| !walls.is_empty()).map(|s| {
+        SizeField::new(
+            walls.points.clone(),
+            walls.sizes.clone(),
+            s.max_edge.value(),
+            rumi_core::tolerance::GRADE_SLOPE.value(),
+        )
+    });
+    mesh_in_field(brep, solid, params, chords, cap, field)
 }
 
 /// One pass of [`mesh_chords_capped`]: the surface at `params`, its edges and faces graded by `field` when given.

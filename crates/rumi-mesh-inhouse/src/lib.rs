@@ -15,13 +15,13 @@ pub use tet10::promote;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use rumi_brep::{Brep, FaceId};
+use rumi_brep::{Brep, FaceId, SolidId};
 use rumi_core::tolerance::{DistTol, GRADE_SLOPE, MESH_CHORD, RESTORE_SPLIT_ROUNDS};
 use rumi_core::units::Angle;
 use rumi_core::{Error, Length};
 use rumi_jobs::Run;
 use rumi_mesh::{SurfaceMesh, VolumeMesh};
-use rumi_mesh_surf::{Params, Sizing};
+use rumi_mesh_surf::{Params, Sizing, ThinWalls};
 #[cfg(test)]
 use rumi_mesh_tet::recover;
 use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, TetError, improve, recover_split, refine_frozen_graded};
@@ -101,19 +101,27 @@ fn sized_surface_at(
     chord: DistTol,
     faces: &BTreeMap<FaceId, DistTol>,
 ) -> Result<SurfaceMesh, Error> {
-    let id = brep.solid_ids().next().ok_or(Error::Failed {
+    let (id, params) = (first_solid(brep)?, sized_params(max_edge, chord));
+    rumi_mesh_surf::mesh_with_chords(brep, id, &params, faces).map(|(m, _)| m)
+}
+
+fn first_solid(brep: &Brep) -> Result<SolidId, Error> {
+    brep.solid_ids().next().ok_or(Error::Failed {
         what: "inhouse",
         detail: "the solid has no shell".into(),
-    })?;
-    let params = Params {
+    })
+}
+
+/// The parameters of a surface sized at `max_edge` with chord `chord`, its minimum angle 20 degrees.
+fn sized_params(max_edge: Length, chord: DistTol) -> Params {
+    Params {
         chord,
         sizing: Some(Sizing {
             max_edge,
             min_angle: Angle::new(SURFACE_MIN_ANGLE_DEG.to_radians()),
         }),
         ..Params::default()
-    };
-    rumi_mesh_surf::mesh_with_chords(brep, id, &params, faces).map(|(m, _)| m)
+    }
 }
 
 /// The largest chord a request meshes at: the default (B1's when not given) or a tag's, whichever is larger. The
@@ -1629,26 +1637,59 @@ fn assembly_tag(k: usize, tag: &str) -> String {
 }
 
 /// The sized surfaces of several solids, overlaid ([`interface::overlay`]): the surfaces their volume meshes start
-/// from.
+/// from. Each solid is meshed at its size first; then, where a solid of a [`facing_groups`] group has a thin wall (row
+/// graded-surface), every solid of the group is meshed again under the thin walls of all of them. A shared edge is then cut
+/// alike on both sides, however far through the group the wall is.
 fn overlaid_surfaces(
     solids: &[(&Brep, &str)],
     max_edge: Length,
     chords: &Resolved,
 ) -> Result<(interface::Overlaid, tet10::FaceChords), Error> {
+    let params = sized_params(max_edge, chords.default);
+    let first = |k: usize, faces: &BTreeMap<FaceId, DistTol>| {
+        let brep = solids[k].0;
+        rumi_mesh_surf::mesh_and_walls(brep, first_solid(brep)?, &params, faces)
+            .map(|(m, _, walls)| (m, walls))
+    };
     let mut faces_at = chords.faces.clone();
-    let mut surfaces = solids
+    let (mut surfaces, mut walls): (Vec<_>, Vec<_>) = chords
+        .faces
         .iter()
-        .zip(&chords.faces)
-        .map(|((brep, _), faces)| sized_surface_at(brep, max_edge, chords.default, faces))
-        .collect::<Result<Vec<_>, _>>()?;
+        .enumerate()
+        .map(|(k, faces)| first(k, faces))
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .unzip();
     if chords.faces.iter().any(|f| !f.is_empty()) {
         let bonded = bonded_chords(solids, chords, &interface::facing(&surfaces)?);
         for (k, faces) in bonded.iter().enumerate() {
             if *faces != chords.faces[k] {
-                surfaces[k] = sized_surface_at(solids[k].0, max_edge, chords.default, faces)?;
+                (surfaces[k], walls[k]) = first(k, faces)?;
             }
         }
         faces_at = bonded;
+    }
+    if walls.iter().any(|w| !w.is_empty()) {
+        for group in facing_groups(solids.len(), &interface::facing(&surfaces)?) {
+            let mut all = ThinWalls::default();
+            for &k in &group {
+                all.extend(&walls[k]);
+            }
+            if all.is_empty() {
+                continue;
+            }
+            for k in group {
+                let brep = solids[k].0;
+                surfaces[k] = rumi_mesh_surf::mesh_under_walls(
+                    brep,
+                    first_solid(brep)?,
+                    &params,
+                    &faces_at[k],
+                    &all,
+                )?
+                .0;
+            }
+        }
     }
     let overlaid = interface::overlay_at(&surfaces, max_edge, chords.largest)?;
     Ok((
@@ -1658,6 +1699,21 @@ fn overlaid_surfaces(
             faces: faces_at,
         },
     ))
+}
+
+/// The solids `0..n` in the groups `pairs` joins, directly or through others, each group in solid order. A pair is two
+/// faces that may bond ([`interface::facing`]), so a group is never less than the solids that end up bonded.
+fn facing_groups(n: usize, pairs: &[interface::Facing]) -> Vec<Vec<usize>> {
+    let mut parent: Vec<usize> = (0..n).collect();
+    for ((a, _), (b, _)) in pairs {
+        let (a, b) = (root(&mut parent, *a), root(&mut parent, *b));
+        parent[a.max(b)] = a.min(b);
+    }
+    let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for k in 0..n {
+        groups.entry(root(&mut parent, k)).or_default().push(k);
+    }
+    groups.into_values().collect()
 }
 
 /// Each face's own mesh tag in the first solid of `brep` (its tag, else `brep:<i>`), as the surface mesher writes it.
@@ -2381,6 +2437,21 @@ pub fn mesh_parts_run_chords(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Given five solids of which 3 faces 1, 1 faces 0 (twice) and 2 and 4 face none; when they are grouped; then 0, 1 and 3
+    /// are one group, 3 reached through 1, and 2 and 4 are each their own.
+    /// oracle: closed-form the connected components of that graph
+    #[test]
+    fn solids_are_grouped_through_the_faces_they_may_bond() {
+        let f = |k: usize, t: &str| (k, t.to_string());
+        let pairs = [
+            (f(1, "a"), f(3, "b")),
+            (f(0, "c"), f(1, "d")),
+            (f(0, "e"), f(1, "f")),
+        ];
+        assert_eq!(facing_groups(5, &pairs), [vec![0, 1, 3], vec![2], vec![4]]);
+        assert_eq!(facing_groups(2, &[]), [vec![0], vec![1]]);
+    }
 
     /// Given a unit square of two triangles of one tag on the diagonal 0-2, wound counter-clockwise seen from +z; when it
     /// is split at a point above the square's centre; then the tag has the four triangles around the new node 4, each

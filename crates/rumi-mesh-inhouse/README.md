@@ -123,6 +123,10 @@ One or several solids per model. Several solids become one bonded mesh (below).
   a wall quad the volume stage leaves on its other diagonal (spec E4-09's wall swap) with a triangle past its face's
   chord is split at the true-surface point nearest that diagonal's midpoint and the solid meshed again, for at most
   `RESTORE_SPLIT_ROUNDS` rounds; a bonded face is never split, and a quad still past after the rounds is kept (#3364).
+- Solids that may bond, directly or through others (`facing_groups`), are meshed under one surface size field (row
+  graded-surface): each solid's first pass gives its thin walls, and where the group has any, every solid of it is meshed
+  again under the walls of all of them (`tests/bonded_thin_wall.rs`), so a shared edge is graded alike on both sides. A
+  piece one solid's face asks to have split (spec E4-05, step 6) is still split in that solid alone.
 - `read_run(run_dir) -> Result<VolumeMesh, rumi_core::Error>`: `mesh.vtk` (`rumi_mesh::vtk::read_vtk`) with the
   regions and boundary of `tags.json`, unvalidated (for `inspect`, which validates itself). A missing file is
   `Error::Failed { what: "io", .. }` naming the path (a missing `tags.json`: a run from before it was written, mesh
