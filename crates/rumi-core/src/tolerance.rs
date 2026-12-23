@@ -482,18 +482,22 @@ pub const GRADE_SLOPE: Ratio = Ratio::new(0.35);
 
 /// The thin-wall cap's size per unit of wall thickness (spec E4-05, the thin-wall cap, row graded-surface; the user's
 /// "Thin-wall cap, prototype", 2026-12-19, and "Raise the tier's CPU budget", keeping k = 3, 2026-12-20): a surface
-/// triangle with an opposed face at a distance t under `MESH_THIN_REACH` times h gives a feature point of size 3 t,
-/// where 3 t is under h, and the surface is graded from it at `GRADE_SLOPE`. 3 (ratio). A tet on a surface triangle of
+/// triangle with an opposed face at a distance t gives a feature point of size 3 t, where 3 t is under h (so t is under
+/// h / 3) and not under `MESH_THIN_LEAST` times h, and the surface is graded from it at `GRADE_SLOPE`. 3 (ratio). A tet on a surface triangle of
 /// inradius r with its fourth node across a wall of thickness t has a dihedral of at most atan(t / r), so a wall meshed
 /// at 15.6 times its thickness (NIST ctc_03 rc's 1.9 mm plate at 29.7 mm) cannot pass R6's bar. Measured on ctc_03 rc
 /// alone (farm rumi-6dc5487, one quiet host): k = 2, 3, 4, 5 and 6 give a worst dihedral of 0.00, 12.49, 10.29, 10.29
 /// and 8.33 degrees in 123, 109, 91, 74 and 59 CPU s, against 4.0 degrees in 34 s without the cap.
 pub const MESH_THIN_K: Ratio = Ratio::new(3.0);
 
-/// The thin-wall cap's threshold: how far into the material a surface triangle looks for an opposed face, as a ratio
-/// of the mesh size h (spec E4-05, the thin-wall cap). 1 (ratio): a wall thicker than h is meshed at h or finer on
-/// both sides already, so atan(t / r) cannot bind there; nearer walls are what the cap is for.
-pub const MESH_THIN_REACH: Ratio = Ratio::new(1.0);
+/// The least size the thin-wall cap asks for, as a ratio of the mesh size h (spec E4-05, the thin-wall cap): a wall whose
+/// 3 t is under this times h, so thinner than h / 30, gives no feature point and is meshed as without the cap. 0.1
+/// (ratio). **Provisional: the value waits for the user.** A flat face of side L takes about 2 (L / s)^2 triangles
+/// at size s, so the cost grows as the square of h / t. Measured on 360 x 360 mm sheets at 30 mm: 0.3 mm thick (3 t = 0.03 h) the
+/// cap goes over the face budget, and held to 0.15 h it takes 24 times the CPU time for a worst dihedral of 2.2
+/// degrees against 0.5; 1 mm thick (0.1 h) it takes 1.8 to 9.8 degrees. On the fetched NIST parts the least 3 t is 0.12 to 0.97 h,
+/// but for two points of ctc_02 rc at 0.09 h.
+pub const MESH_THIN_LEAST: Ratio = Ratio::new(0.1);
 
 /// How far from anti-parallel two triangles' normals may be for one to be the other's opposed face (spec E4-05, the
 /// thin-wall cap). 30 degrees (angle): the walls of a plate, a rib or a shell are parallel or nearly so; a face meeting

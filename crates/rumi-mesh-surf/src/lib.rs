@@ -260,7 +260,18 @@ fn under_walls_capped(
             rumi_core::tolerance::GRADE_SLOPE.value(),
         )
     });
-    mesh_in_field(brep, solid, params, chords, cap, field)
+    let capped = field.is_some();
+    mesh_in_field(brep, solid, params, chords, cap, field).map_err(|e| match e {
+        Error::Failed { what, detail } if capped => Error::Failed {
+            what,
+            detail: format!(
+                "{detail}, under the thin-wall cap ({} points, the least size {:.3} mm)",
+                walls.points.len(),
+                walls.sizes.iter().copied().fold(f64::INFINITY, f64::min)
+            ),
+        },
+        e => e,
+    })
 }
 
 /// One pass of [`mesh_chords_capped`]: the surface at `params`, its edges and faces graded by `field` when given.
@@ -929,6 +940,41 @@ mod tests {
             split_wanted(&mut cache, BTreeSet::from([key]), &BTreeMap::new()).unwrap();
         assert_eq!(done, vec![(key, cache.positions().len() - 1)]);
         assert_eq!(redo, BTreeSet::from([face]));
+    }
+
+    /// Given one triangular face meshed at 1 mm under a thin wall that asks for 0.01 mm at its corner, with a budget of 5
+    /// points; when it goes over the budget; then the error says the pass ran under the thin-wall cap, with its one point
+    /// and that size, and without the wall there is no error.
+    /// oracle: closed-form the walls given
+    #[test]
+    fn an_error_under_the_thin_wall_cap_names_it() {
+        let (brep, solid) = triangle(LoopKind::Outer, None);
+        let params = Params {
+            sizing: Some(Sizing {
+                max_edge: Length::new(1.0),
+                min_angle: Angle::new(20f64.to_radians()),
+            }),
+            max_points_per_face: 5,
+            ..Params::default()
+        };
+        let mut walls = ThinWalls::default();
+        let mesh = |walls: &ThinWalls| {
+            mesh_under_walls(&brep, solid, &params, &BTreeMap::new(), walls).map(|_| ())
+        };
+        mesh(&walls).expect("no wall");
+        walls.extend(&ThinWalls {
+            points: vec![[0.0, 0.0, 0.0]],
+            sizes: vec![0.01],
+        });
+        match mesh(&walls) {
+            Err(Error::Failed { detail, .. }) => assert!(
+                detail.contains("budget of 5")
+                    && detail
+                        .ends_with("under the thin-wall cap (1 points, the least size 0.010 mm)"),
+                "{detail}"
+            ),
+            other => panic!("expected the budget, got {other:?}"),
+        }
     }
 }
 

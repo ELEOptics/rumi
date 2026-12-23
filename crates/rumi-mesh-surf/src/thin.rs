@@ -1,15 +1,15 @@
 //! The thin-wall cap's feature points (spec E4-05, row graded-surface; the user's "Thin-wall cap, prototype",
 //! 2026-12-19): a wall's thickness read from a surface meshed at h, by casting a ray from each triangle's centroid into
 //! the material along its inward normal to the first opposed triangle (normals within `MESH_THIN_OPPOSED` of
-//! anti-parallel) closer than `MESH_THIN_REACH` times h. A wall of thickness t gives a feature point of size
-//! `MESH_THIN_K` times t at the centroid, where that is under h; one is kept per cell of side `MESH_THIN_CELL` times h,
-//! the one of least size.
+//! anti-parallel). A wall of thickness t gives a feature point of size `MESH_THIN_K` times t at the centroid, where that is
+//! under h and not under `MESH_THIN_LEAST` times h (a thinner wall costs too much to grade, and is left at h); one is kept
+//! per cell of side `MESH_THIN_CELL` times h, the one of least size.
 //!
 //! The ray test is an `f64` test (Moller and Trumbore 1997): it only chooses where the surface is refined, never a
 //! topological decision (ADR-0007), as spec E4-08's "The `f64` decision" reads for encroachment. A misjudged hit
 //! refines a wall a little more or less.
 
-use rumi_core::tolerance::{MESH_THIN_CELL, MESH_THIN_K, MESH_THIN_OPPOSED, MESH_THIN_REACH};
+use rumi_core::tolerance::{MESH_THIN_CELL, MESH_THIN_K, MESH_THIN_LEAST, MESH_THIN_OPPOSED};
 use rumi_mesh::SurfaceMesh;
 use std::collections::HashMap;
 
@@ -53,10 +53,11 @@ fn hit(o: V, d: V, p: [V; 3]) -> Option<f64> {
 }
 
 /// The feature points of the walls of `m`, meshed at `h`, and their sizes, `MESH_THIN_K` times each wall's thickness
-/// where that is under `h`, in cell order.
+/// where that is under `h` and not under `MESH_THIN_LEAST` times `h`, in cell order.
 pub(crate) fn points(m: &SurfaceMesh, h: f64) -> (Vec<V>, Vec<f64>) {
     let k = MESH_THIN_K.value();
-    let reach = MESH_THIN_REACH.value() * h;
+    // A wall h / k thick or more asks for no size under h, so the ray stops there.
+    let (reach, least) = (h / k, MESH_THIN_LEAST.value() * h);
     let opposed = -MESH_THIN_OPPOSED.radians().cos();
     let pos: Vec<V> = m
         .nodes
@@ -125,7 +126,7 @@ pub(crate) fn points(m: &SurfaceMesh, h: f64) -> (Vec<V>, Vec<f64>) {
         }
         let Some((t_wall, _)) = best else { continue };
         let size = k * t_wall;
-        if size < h {
+        if size < h && size >= least {
             let slot = best_in.entry(cell(o)).or_insert((o, f64::INFINITY));
             if size < slot.1 {
                 *slot = (o, size);
@@ -183,7 +184,7 @@ mod tests {
     /// them, while the sides, 10 mm apart (not under h), give none. A slab 4 mm thick gives none: 3 x 4 = 12 mm is not
     /// under h.
     /// oracle: closed-form the ray from a centroid of z = 1 along -z meets z = 0 at 1 mm, and the reverse; the side
-    /// walls are h apart, and a hit must be strictly closer than `MESH_THIN_REACH` x h
+    /// walls are h apart, and 3 h is not under h
     #[test]
     fn a_slab_thinner_than_h_over_k_gives_feature_points_of_k_times_its_thickness_on_its_faces() {
         let (pts, sizes) = points(&slab(1.0), 10.0);
@@ -194,5 +195,15 @@ mod tests {
             assert!(p[2] == 0.0 || p[2] == 1.0, "{p:?} on the top or bottom");
         }
         assert_eq!(points(&slab(4.0), 10.0), (vec![], vec![]));
+    }
+
+    /// Given 10 x 10 mm slabs meshed at h = 10 mm, one whose 3 t is just over `MESH_THIN_LEAST` x h and one just under;
+    /// when their thin walls are read; then the first gives points and the second none.
+    /// oracle: closed-form t = 0.1 x 10 / 3 = 1/3 mm divides them
+    #[test]
+    fn a_wall_too_thin_for_the_least_size_gives_no_feature_point() {
+        let t = MESH_THIN_LEAST.value() * 10.0 / MESH_THIN_K.value();
+        assert!(!points(&slab(1.01 * t), 10.0).0.is_empty());
+        assert_eq!(points(&slab(0.99 * t), 10.0), (vec![], vec![]));
     }
 }
