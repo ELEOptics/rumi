@@ -32,8 +32,9 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
   Result<GappedResult, Error>` (plan #3304): `run_static_tied` without ties and with the gaps the rows' `gap`
   names, `gap_force[k]` loading gap `k` (`-F` for a tension `F`). `GappedResult { run, u, gap }` holds `u` of
   the mesh's nodes and each `g` in mm, read from the `NGAP` block by `dat::read_gap` (`dat::read` skips that
-  block). With no gap force the deck and run id are `run_static_tied`'s. Tests: `dat::tests::reads_the_gap_block`
-  and `tests::gapped_entry_returns_each_g`.
+  block). A gap that no row names with a `c_g` other than 0 is `Error::Model`: CalculiX would print 0 for it (#3388). With no gap
+  force the deck and run id are `run_static_tied`'s. Tests: `dat::tests::reads_the_gap_block`,
+  `tests::gapped_entry_returns_each_g` and `tests::a_gap_no_row_uses_is_refused`.
 - `run_static_pretensioned(&VolumeMesh, &StaticCase, &[Temperature], sections: &[inp::PretensionSection],
   tension: &[Force], runs_root) -> Result<GappedResult, Error>` (plan #3304): `run_static` with CalculiX's own
   `*PRE-TENSION SECTION` on the undivided hex mesh, `tension[k]` (`+F`) across `sections[k]`. `GappedResult::gap` holds each
