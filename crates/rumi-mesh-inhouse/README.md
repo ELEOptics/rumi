@@ -126,7 +126,10 @@ One or several solids per model. Several solids become one bonded mesh (below).
 - Solids that may bond, directly or through others (`facing_groups`), are meshed under one surface size field (row
   graded-surface): each solid's first pass gives its thin walls, and where the group has any, every solid of it is meshed
   again under the walls of all of them (`tests/bonded_thin_wall.rs`), so a shared edge is graded alike on both sides. A
-  piece one solid's face asks to have split (spec E4-05, step 6) is still split in that solid alone.
+  piece one solid's face asks to have split (spec E4-05, step 6) and the other's does not is a shared edge with different
+  nodes to the overlay: the splits on faces that may bond are then given to every solid of the group and it is meshed
+  again, at most `RESTORE_SPLIT_ROUNDS` times, with or without a thin wall. After that, or with no new split, the overlay's
+  refusal stands.
 - A quad of two shared triangles that one solid's restoring step (spec E4-08 step 1) puts on its other diagonal is put on
   it in both solids' surfaces (`adopt_swaps`), and the two are tetrahedralized again, at most `RESTORE_SPLIT_ROUNDS`
   times. The check that a bonded tag holds its surface's triangles exactly is unchanged: it refuses a quad the solids

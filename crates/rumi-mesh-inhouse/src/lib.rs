@@ -21,7 +21,7 @@ use rumi_core::units::Angle;
 use rumi_core::{Error, Length};
 use rumi_jobs::Run;
 use rumi_mesh::{SurfaceMesh, VolumeMesh};
-use rumi_mesh_surf::{Params, Sizing, ThinWalls};
+use rumi_mesh_surf::{Params, SharedSizing, Sizing};
 #[cfg(test)]
 use rumi_mesh_tet::recover;
 use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, TetError, improve, recover_split, refine_frozen_graded};
@@ -1667,6 +1667,11 @@ fn assembly_tag(k: usize, tag: &str) -> String {
 /// from. Each solid is meshed at its size first; then, where a solid of a [`facing_groups`] group has a thin wall (row
 /// graded-surface), every solid of the group is meshed again under the thin walls of all of them. A shared edge is then cut
 /// alike on both sides, however far through the group the wall is.
+///
+/// Where the overlay still finds a shared edge with different nodes, a face of one solid asked to have a piece split (spec
+/// E4-05, step 6) that the other solid's faces did not: the splits on faces that may bond join what the group shares
+/// ([`SharedSizing::extend_splits`]), each solid splits its own copy of them, and the group is meshed again, at most `RESTORE_SPLIT_ROUNDS` times; then the refusal
+/// stands.
 fn overlaid_surfaces(
     solids: &[(&Brep, &str)],
     max_edge: Length,
@@ -1675,11 +1680,11 @@ fn overlaid_surfaces(
     let params = sized_params(max_edge, chords.default);
     let first = |k: usize, faces: &BTreeMap<FaceId, DistTol>| {
         let brep = solids[k].0;
-        rumi_mesh_surf::mesh_and_walls(brep, first_solid(brep)?, &params, faces)
-            .map(|(m, _, walls)| (m, walls))
+        rumi_mesh_surf::mesh_alone(brep, first_solid(brep)?, &params, faces)
+            .map(|(m, report, walls)| (m, (report, walls)))
     };
     let mut faces_at = chords.faces.clone();
-    let (mut surfaces, mut walls): (Vec<_>, Vec<_>) = chords
+    let (mut surfaces, made): (Vec<_>, Vec<_>) = chords
         .faces
         .iter()
         .enumerate()
@@ -1687,38 +1692,60 @@ fn overlaid_surfaces(
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .unzip();
+    let (mut reports, mut walls): (Vec<_>, Vec<_>) = made.into_iter().unzip();
     if chords.faces.iter().any(|f| !f.is_empty()) {
         let bonded = bonded_chords(solids, chords, &interface::facing(&surfaces)?);
         for (k, faces) in bonded.iter().enumerate() {
             if *faces != chords.faces[k] {
-                (surfaces[k], walls[k]) = first(k, faces)?;
+                (surfaces[k], (reports[k], walls[k])) = first(k, faces)?;
             }
         }
         faces_at = bonded;
     }
-    if walls.iter().any(|w| !w.is_empty()) {
-        for group in facing_groups(solids.len(), &interface::facing(&surfaces)?) {
-            let mut all = ThinWalls::default();
+    let pairs = interface::facing(&surfaces)?;
+    // Each group with what its solids share, and whether that grew since they were meshed.
+    let mut groups: Vec<(Vec<usize>, SharedSizing, bool)> = facing_groups(solids.len(), &pairs)
+        .into_iter()
+        .map(|group| {
+            let mut all = SharedSizing::default();
             for &k in &group {
                 all.extend(&walls[k]);
             }
-            if all.is_empty() {
+            let grew = !all.is_empty();
+            (group, all, grew)
+        })
+        .collect();
+    let mut round = 0;
+    let overlaid = loop {
+        for (group, all, grew) in &mut groups {
+            if !std::mem::take(grew) {
                 continue;
             }
-            for k in group {
-                let brep = solids[k].0;
-                surfaces[k] = rumi_mesh_surf::mesh_under_walls(
-                    brep,
-                    first_solid(brep)?,
-                    &params,
-                    &faces_at[k],
-                    &all,
-                )?
-                .0;
+            for &k in group.iter() {
+                let (brep, faces) = (solids[k].0, &faces_at[k]);
+                (surfaces[k], reports[k]) =
+                    rumi_mesh_surf::mesh_shared(brep, first_solid(brep)?, &params, faces, all)?;
             }
         }
-    }
-    let overlaid = interface::overlay_at(&surfaces, max_edge, chords.largest)?;
+        match interface::overlay_at(&surfaces, max_edge, chords.largest) {
+            Err(Error::NotImplemented { what })
+                if what == interface::DIFFERENT_NODES && round < RESTORE_SPLIT_ROUNDS =>
+            {
+                round += 1;
+                for (group, all, grew) in &mut groups {
+                    for &k in group.iter() {
+                        let on = facing_nodes(&surfaces[k], k, &pairs);
+                        let splits = reports[k].pieces.iter().filter(|p| on.contains(&p.node));
+                        *grew |= all.extend_splits(&surfaces[k], splits);
+                    }
+                }
+                if groups.iter().all(|(_, _, grew)| !grew) {
+                    return Err(Error::NotImplemented { what });
+                }
+            }
+            other => break other?,
+        }
+    };
     Ok((
         overlaid,
         tet10::FaceChords {
@@ -1726,6 +1753,19 @@ fn overlaid_surfaces(
             faces: faces_at,
         },
     ))
+}
+
+/// The nodes of solid `k`'s `surface` on its faces that `pairs` say may bond.
+fn facing_nodes(surface: &SurfaceMesh, k: usize, pairs: &[interface::Facing]) -> BTreeSet<usize> {
+    pairs
+        .iter()
+        .flat_map(|(a, b)| [a, b])
+        .filter(|(i, _)| *i == k)
+        .filter_map(|(_, tag)| surface.boundary.get(tag))
+        .flatten()
+        .flatten()
+        .copied()
+        .collect()
 }
 
 /// The solids `0..n` in the groups `pairs` joins, directly or through others, each group in solid order. A pair is two

@@ -181,7 +181,7 @@ mod tests {
 
     /// Given a 10 x 10 mm slab 1 mm thick meshed at h = 10 mm; when its thin walls are read; then the top and bottom
     /// faces each see the other 1 mm across, so every feature point has the size `MESH_THIN_K` x 1 mm and lies on one of
-    /// them, while the sides, 10 mm apart (not under h), give none. A slab 4 mm thick gives none: 3 x 4 = 12 mm is not
+    /// them, while the sides, 10 mm apart (not under h), give none. A slab 3 mm thick gives both centroids of both faces. A slab 4 mm thick gives none: 3 x 4 = 12 mm is not
     /// under h.
     /// oracle: closed-form the ray from a centroid of z = 1 along -z meets z = 0 at 1 mm, and the reverse; the side
     /// walls are h apart, and 3 h is not under h
@@ -194,6 +194,11 @@ mod tests {
             assert_eq!(*s, MESH_THIN_K.value());
             assert!(p[2] == 0.0 || p[2] == 1.0, "{p:?} on the top or bottom");
         }
+        // At 3 mm the two faces are in different cells of h / 4, so each keeps the points of its own two centroids.
+        let (pts, sizes) = points(&slab(3.0), 10.0);
+        let on = |z: f64| pts.iter().filter(|p| p[2] == z).count();
+        assert_eq!((pts.len(), on(0.0), on(3.0)), (4, 2, 2));
+        assert_eq!(sizes, vec![MESH_THIN_K.value() * 3.0; 4]);
         assert_eq!(points(&slab(4.0), 10.0), (vec![], vec![]));
     }
 

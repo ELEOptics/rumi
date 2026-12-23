@@ -337,6 +337,43 @@ impl<'a> EdgeCache<'a> {
         Ok(out)
     }
 
+    /// Splits each piece of `edges` whose two ends are those of a piece of `given` (its ends and the node of its split, from
+    /// another solid's mesh; row graded-surface), in the order given, so a half follows its whole. A piece no edge here
+    /// has is another solid's own, and is left out. Returns each piece split and its new node.
+    ///
+    /// # Errors
+    /// `Error::Failed` when an edge cannot be sampled or split.
+    pub(crate) fn split_given(
+        &mut self,
+        edges: impl IntoIterator<Item = EdgeId>,
+        given: &[[[f64; 3]; 3]],
+    ) -> Result<Vec<([usize; 2], usize)>, Error> {
+        let mut done = Vec::new();
+        if given.is_empty() {
+            return Ok(done);
+        }
+        for e in edges {
+            self.samples(e)?;
+        }
+        for [a, b, _] in given {
+            let at = |p: &[f64; 3]| -> Vec<usize> {
+                (0..self.positions.len())
+                    .filter(|&i| crate::coincide(crate::xyz(self.positions[i]), *p))
+                    .collect()
+            };
+            let (from, to) = (at(a), at(b));
+            let keys: BTreeSet<[usize; 2]> = from
+                .iter()
+                .flat_map(|&i| to.iter().map(move |&j| piece_key(i, j)))
+                .filter(|key| self.holders.contains_key(key))
+                .collect();
+            for key in keys {
+                done.extend(self.split_piece(key)?.into_iter().map(|(_, n)| (key, n)));
+            }
+        }
+        Ok(done)
+    }
+
     /// Splits piece `i` of `edge` (between samples `i` and `i + 1`) at its arc-length midpoint; returns the new node.
     fn split_at(&mut self, edge: EdgeId, i: usize) -> Result<usize, Error> {
         let path = edge_path(self.brep, edge, self.edge_chord(edge));

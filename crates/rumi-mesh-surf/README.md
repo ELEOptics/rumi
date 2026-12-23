@@ -34,10 +34,12 @@ After the rounds, `snap_to_planes` (spec E4-05, Outputs, the plane snap, CR #337
   zero and at most 30 degrees (else `Error::Failed { what: "mesh-surf params" }`). `sizing: None` is the unsized path.
 - `mesh_with_report(brep, solid, &Params) -> Result<(SurfaceMesh, SplitReport), Error>`: `mesh` and the rounds of boundary-piece splitting it ran, each piece split (its end nodes and midpoint node, as numbered in the mesh) and the count of pieces refused as too short (a refusal is not an `Err`, so a caller that must have none reads `SplitReport::refused`).
 - `mesh_with_chords(brep, solid, &Params, &BTreeMap<FaceId, DistTol>) -> Result<(SurfaceMesh, SplitReport), Error>`: `mesh_with_report` with a chord per face beside `Params::chord` (B2 of #3325): the face's interior and cut at its own chord, each of its edges at the smallest chord of the edge's faces; a face of the map outside the solid, or a chord not finite and above zero, is `Failed` (`mesh-surf params`). An empty map is `mesh_with_report`.
-- `mesh_and_walls(brep, solid, &Params, chords) -> Result<(SurfaceMesh, SplitReport, ThinWalls), Error>` and
-  `mesh_under_walls(brep, solid, &Params, chords, &ThinWalls) -> Result<(SurfaceMesh, SplitReport), Error>`: the two passes
+- `mesh_alone(brep, solid, &Params, chords) -> Result<(SurfaceMesh, SplitReport, SharedSizing), Error>` and
+  `mesh_shared(brep, solid, &Params, chords, &SharedSizing) -> Result<(SurfaceMesh, SplitReport), Error>`: the two passes
   of the thin-wall cap apart, for solids that bond: the first pass and its thin walls, then a pass under the walls of every
-  solid of the group (`ThinWalls::extend`). `mesh_with_chords` is the two on one solid.
+  solid of the group (`SharedSizing::extend`). `mesh_with_chords` is the two on one solid. `SharedSizing` also holds
+  boundary pieces another solid had split (`extend_splits`, from its `SplitReport`): `mesh_shared` splits its own copy of
+  each, found by its ends within `COINCIDENT`, before it triangulates a face; a piece it does not have is left out.
 - `mesh(brep, solid, &Params) -> Result<SurfaceMesh, Error>`: the surface of one solid, triangles by face tag
   (`rumi_mesh::SurfaceMesh`). A face's tag is `Face::tag`, else `brep:<face index>` (ADR-0032); a given tag equal
   to a generated one is `Error::Failed`. A chord or angle that is not finite and above zero is `Error::Failed`,
