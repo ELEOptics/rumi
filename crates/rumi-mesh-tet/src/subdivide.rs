@@ -7,7 +7,7 @@
 //! node Delaunay, in the patch's plane too (the flood makes it the in-plane Delaunay triangulation when nothing
 //! encroaches a subfacet), so no flip follows.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rumi_core::tolerance::{MESH_ANGLE, PLANAR_SNAP};
 use rumi_core::{Length, Point3};
@@ -205,6 +205,25 @@ impl Complex {
         out
     }
 
+    /// [`Self::incident`] of every edge at once, each list in `incident`'s order (the patches', then the triangles'):
+    /// for a caller that reads many edges of one state, where a scan of every triangle per edge is quadratic. Read it
+    /// by key only: its own order is the hasher's.
+    fn by_edge(&self) -> HashMap<[u32; 2], Vec<(usize, [u32; 3])>> {
+        let mut index: HashMap<[u32; 2], Vec<(usize, [u32; 3])>> = HashMap::new();
+        for (i, p) in self.patches.iter().enumerate() {
+            for t in &p.triangles {
+                let t = to_u32(*t);
+                for k in 0..3 {
+                    index
+                        .entry(key2(t[k], t[(k + 1) % 3]))
+                        .or_default()
+                        .push((i, t));
+                }
+            }
+        }
+        index
+    }
+
     fn normal(&self, t: [u32; 3]) -> V3 {
         let [a, b, c] = t.map(|v| self.pt(v));
         cross(sub(b, a), sub(c, a))
@@ -218,6 +237,7 @@ impl Complex {
         segs.sort_unstable();
         let mut shortest: BTreeMap<u32, f64> = BTreeMap::new();
         let mut leaving: BTreeMap<u32, Vec<V3>> = BTreeMap::new();
+        let by_edge = self.by_edge();
         for s in segs {
             let [pa, pb] = s.map(|v| self.pt(v));
             let len = norm(sub(pb, pa));
@@ -225,7 +245,7 @@ impl Complex {
                 let e = shortest.entry(v).or_insert(len);
                 *e = e.min(len);
             }
-            let inc = self.incident(s);
+            let inc = by_edge.get(&s).map_or(&[][..], Vec::as_slice);
             let feature =
                 inc.len() != 2 || self.patches[inc[0].0].tag != self.patches[inc[1].0].tag || {
                     let (n1, n2) = (self.normal(inc[0].1), self.normal(inc[1].1));
@@ -572,6 +592,44 @@ mod tests {
     use rumi_core::tolerance::COINCIDENT;
     use rumi_mesh::SurfaceMesh;
     use rumi_predicates::{Orientation, insphere};
+
+    /// Given a recovered box; when its patches' triangles are indexed by edge; then every edge of every triangle has
+    /// exactly what `incident`'s scan finds for it, in the same order, and an edge of no triangle has nothing.
+    /// oracle: metamorphic the index against the scan it stands in for, on a 30 x 20 x 10 mm box of 12 triangles
+    #[test]
+    fn the_edge_index_reads_what_the_scan_reads() {
+        let (x, y, z) = (30., 20., 10.);
+        let nodes = [
+            [0., 0., 0.],
+            [x, 0., 0.],
+            [x, y, 0.],
+            [0., y, 0.],
+            [0., 0., z],
+            [x, 0., z],
+            [x, y, z],
+            [0., y, z],
+        ];
+        let s = solid(
+            &nodes,
+            &[
+                ("a", &[0, 1, 2, 3]),
+                ("b", &[4, 5, 6, 7]),
+                ("c", &[0, 1, 5, 4]),
+                ("d", &[1, 2, 6, 5]),
+                ("e", &[2, 3, 7, 6]),
+                ("f", &[3, 0, 4, 7]),
+            ],
+        );
+        let c = Complex::new(&crate::recover(&s, &[]).expect("recovers"));
+        let index = c.by_edge();
+        assert_eq!(index.len(), 18, "a closed surface of 12 triangles");
+        for a in 0..8 {
+            for b in a + 1..8 {
+                let read = index.get(&[a, b]).cloned().unwrap_or_default();
+                assert_eq!(read, c.incident([a, b]), "edge {a}-{b}");
+            }
+        }
+    }
 
     // oracle: closed-form: the circumcircle of a right triangle is centred on its hypotenuse's midpoint, radius half it
     #[test]

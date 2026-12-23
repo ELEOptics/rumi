@@ -18,10 +18,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::f64::consts::PI;
 
 use rumi_core::tolerance::{
-    BISECTOR_DEN_FLOOR, BISECTOR_DIR_FLOOR, IMPROVE_INSERT_BELOW, IMPROVE_MAX_RING_REMOVE,
-    IMPROVE_MAX_RING_SPLIT, IMPROVE_MAX_ROUNDS, IMPROVE_MIN_GAIN, IMPROVE_PATIENCE,
-    IMPROVE_ROUND_GAIN, IMPROVE_SMOOTH_BELOW, IMPROVE_STALL_GAIN, IMPROVE_TOPO_BELOW,
-    SMOOTH_ITERATIONS, SMOOTH_PULLS, SMOOTH_STEPS, SPLIT_WINDOW,
+    ACOS_ORDER_SLACK, BISECTOR_DEN_FLOOR, BISECTOR_DIR_FLOOR, IMPROVE_INSERT_BELOW,
+    IMPROVE_MAX_RING_REMOVE, IMPROVE_MAX_RING_SPLIT, IMPROVE_MAX_ROUNDS, IMPROVE_MIN_GAIN,
+    IMPROVE_PATIENCE, IMPROVE_ROUND_GAIN, IMPROVE_SMOOTH_BELOW, IMPROVE_STALL_GAIN,
+    IMPROVE_TOPO_BELOW, SMOOTH_ITERATIONS, SMOOTH_PULLS, SMOOTH_STEPS, SPLIT_WINDOW,
 };
 use rumi_core::{Length, Point3};
 use rumi_mesh::VolumeMesh;
@@ -36,11 +36,15 @@ type V3 = [f64; 3];
 thread_local! {
     /// Test only: the tets whose dihedrals were read (`min_dihedral` and `min_dihedral_over` calls).
     static DIHEDRALS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Test only: the `acos` calls of the dihedrals read.
+    static ACOS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Test only: `smooth` keeps the stored star order and `star_q_in` reads every tet and every star in full, as
     /// before the early stop and the speed-ups.
     static FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Cosines closer than this can have their computed `acos` in the wrong order.
+const ACOS_SLACK: f64 = ACOS_ORDER_SLACK.ratio().value();
 /// A change smaller than this is no improvement (radians).
 const EPS: f64 = IMPROVE_MIN_GAIN.radians();
 /// Vertices whose star has a dihedral below this are smoothed (radians).
@@ -109,8 +113,17 @@ fn point(q: V3) -> Point3 {
 
 /// The edges of a tet as corner index pairs; edge `e` is opposite edge `5 - e`.
 const EDGES: [(usize, usize); 6] = [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)];
+/// Per `EDGES`, the other two corners of the tet. A table, not a search, so that the six cosines are computed in one go.
+const OPPOSITE: [(usize, usize); 6] = [(2, 3), (1, 3), (1, 2), (0, 3), (0, 2), (0, 1)];
 
-/// The six dihedral angles (radians) of the positively oriented tet `p`, per `EDGES`; 0 for a degenerate tet.
+/// The dihedral (radians) whose supplement has the cosine `c`.
+fn angle(c: f64) -> f64 {
+    #[cfg(test)]
+    ACOS.with(|n| n.set(n.get() + 1));
+    PI - c.acos()
+}
+
+/// The cosines of the supplements of the tet `p`'s six dihedrals, per `EDGES`; `None` for a degenerate tet.
 ///
 /// The faces are oriented by one convention for the whole tet, as `rumi-validate`'s `face_normal`: taken in the order
 /// of `OPP`, the faces opposite 0 and 2 wind away from their corner on a positive tet and those opposite 1 and 3 toward
@@ -118,7 +131,7 @@ const EDGES: [(usize, usize); 6] = [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 
 /// angles are the same). No face is oriented by its own side test: on a
 /// nearly flat tet such a test is rounding noise and can turn all four normals one way, so that every dihedral reads
 /// 180 degrees and the tet looks perfect (#3318).
-fn dihedrals(p: [V3; 4]) -> [f64; 6] {
+fn cosines(p: [V3; 4]) -> Option<[f64; 6]> {
     const OPP: [[usize; 3]; 4] = [[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]];
     let mut n = [[0.0; 3]; 4];
     for k in 0..4 {
@@ -129,54 +142,45 @@ fn dihedrals(p: [V3; 4]) -> [f64; 6] {
         }
         let l = norm(v);
         if l <= 0.0 || l.is_nan() {
-            return [0.0; 6];
+            return None;
         }
         n[k] = [v[0] / l, v[1] / l, v[2] / l];
     }
     // The dihedral at edge (i, j) lies between the faces opposite the other two corners.
-    EDGES.map(|(i, j)| {
-        let mut other = (0..4).filter(|&k| k != i && k != j);
-        let (k, l) = (other.next().expect("k"), other.next().expect("l"));
-        PI - dot(n[k], n[l]).clamp(-1.0, 1.0).acos()
-    })
+    Some(OPPOSITE.map(|(k, l)| dot(n[k], n[l]).clamp(-1.0, 1.0)))
 }
 
+/// The six dihedral angles (radians) of the positively oriented tet `p`, per `EDGES`; 0 for a degenerate tet.
+fn dihedrals(p: [V3; 4]) -> [f64; 6] {
+    cosines(p).map_or([0.0; 6], |c| c.map(angle))
+}
+
+/// The smallest dihedral of `p`: 0 for a degenerate tet.
 fn min_dihedral(p: [V3; 4]) -> f64 {
-    #[cfg(test)]
-    DIHEDRALS.with(|c| c.set(c.get() + 1));
-    dihedrals(p).into_iter().fold(PI, f64::min)
+    min_dihedral_over(p, f64::NEG_INFINITY)
 }
 
-/// [`min_dihedral`], except that the first dihedral at or under `floor` (in `EDGES` order) is returned at once, with the
-/// rest not computed. Above `floor` it is [`min_dihedral`] bit for bit: the same angles, folded in the same order. At or
-/// under it the value is one of the tet's dihedrals, so also at or under `floor`, which a caller that keeps only a value
-/// above `floor` discards as it would the minimum. A degenerate tet is 0, as there.
+/// [`min_dihedral`] when that is above `floor`; otherwise one of the tet's dihedrals at or under `floor`, which a caller
+/// that keeps only a value above `floor` discards as it would the minimum. A degenerate tet is 0, as there.
 fn min_dihedral_over(p: [V3; 4], floor: f64) -> f64 {
     #[cfg(test)]
     DIHEDRALS.with(|c| c.set(c.get() + 1));
-    const OPP: [[usize; 3]; 4] = [[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]];
-    let mut n = [[0.0; 3]; 4];
-    for k in 0..4 {
-        let [a, b, c] = OPP[k];
-        let mut v = cross(sub(p[b], p[a]), sub(p[c], p[a]));
-        if k % 2 == 1 {
-            v = [-v[0], -v[1], -v[2]];
-        }
-        let l = norm(v);
-        if l <= 0.0 || l.is_nan() {
-            return 0.0;
-        }
-        n[k] = [v[0] / l, v[1] / l, v[2] / l];
+    cosines(p).map_or(0.0, |c| min_angle(c, floor))
+}
+
+/// The smallest of the angles of the cosines `c`, bit for bit, or one at or under `floor`. `acos` decreases, so it is the
+/// angle of the smallest cosine, except that a computed `acos` can rise between neighboring `f64`s: a cosine within
+/// `ACOS_ORDER_SLACK` of the smallest is read too. A NaN is skipped, as `f64::min` skips it, and with no other it is PI.
+fn min_angle(c: [f64; 6], floor: f64) -> f64 {
+    let least = c.into_iter().fold(1.0, f64::min);
+    let mut m = angle(least);
+    if m <= floor {
+        return m;
     }
-    let mut m = PI;
-    for (i, j) in EDGES {
-        let mut other = (0..4).filter(|&k| k != i && k != j);
-        let (k, l) = (other.next().expect("k"), other.next().expect("l"));
-        let angle = PI - dot(n[k], n[l]).clamp(-1.0, 1.0).acos();
-        if angle <= floor {
-            return angle;
+    for c in c {
+        if c > least && c <= least + ACOS_SLACK {
+            m = m.min(angle(c));
         }
-        m = f64::min(m, angle);
     }
     m
 }
@@ -1155,6 +1159,88 @@ mod tests {
                     assert!(got <= floor, "{got} is over the floor {floor}");
                 }
             }
+        }
+    }
+
+    /// Given a skewed tet, whose six dihedrals are well apart; when its smallest dihedral is read, in full or above a floor
+    /// that it passes; then one `acos` is taken.
+    /// oracle: closed-form `acos` decreases, so the smallest dihedral is the one of the smallest cosine
+    #[test]
+    fn a_tets_smallest_dihedral_takes_one_acos() {
+        let p: [V3; 4] = [[0., 0., 0.], [3., 0., 0.], [0.2, 1., 0.], [0.4, 0.3, 0.5]];
+        let mut d = dihedrals(p);
+        d.sort_by(f64::total_cmp);
+        assert!(
+            d.windows(2).all(|w| w[1] - w[0] > 1e-3),
+            "the fixture: {d:?}"
+        );
+        let acos = |read: &dyn Fn() -> f64| {
+            ACOS.with(|n| n.set(0));
+            assert_eq!(read().to_bits(), d[0].to_bits());
+            ACOS.with(|n| n.get())
+        };
+        assert_eq!(acos(&|| min_dihedral(p)), 1, "in full");
+        assert_eq!(acos(&|| min_dihedral_over(p, 0.0)), 1, "above a floor");
+    }
+
+    /// Given random, flat, near-flat, degenerate and grid tets, and cosines that are neighbors, equal, NaN, or a pair between
+    /// which this host's `acos` rises; when the smallest dihedral is read with one `acos`; then it is that of all six.
+    /// oracle: metamorphic the fold over all six angles, the code before the speed-up, bit for bit
+    #[test]
+    fn one_acos_gives_the_minimum_of_all_six() {
+        let six = |c: [f64; 6]| c.map(angle).into_iter().fold(PI, f64::min);
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+        };
+        let mut tets: Vec<[V3; 4]> = (0..20_000)
+            .map(|_| [0; 4].map(|_| [next(), next(), next()]))
+            .collect();
+        let (o, x, y, z) = ([0.; 3], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
+        tets.extend([
+            [o; 4],
+            [o, x, y, [1., 1., 0.]],
+            [o, x, y, z],
+            [o, x, y, [0.5, 0.5, 1e-9]],
+        ]);
+        for t in tets {
+            let all = dihedrals(t).into_iter().fold(PI, f64::min);
+            assert_eq!(min_dihedral(t).to_bits(), all.to_bits(), "{t:?}");
+        }
+        // The first four are cosines whose upper neighbor has the larger `acos` on Apple's libm.
+        let around = [
+            -0.7423329028841847,
+            -0.6975146982096314,
+            -0.6910966808370127,
+            -0.7448012647197371,
+            0.0,
+            0.5,
+            -0.5,
+            1.0,
+            -1.0,
+        ];
+        for a in around {
+            for b in [a, f64::next_up(a).min(1.0), f64::next_down(a).max(-1.0)] {
+                for other in [1.0, f64::NAN, a] {
+                    let c = [b, other, a, 1.0, b, other];
+                    let got = min_angle(c, f64::NEG_INFINITY);
+                    assert_eq!(got.to_bits(), six(c).to_bits(), "{c:?}");
+                }
+            }
+        }
+        assert_eq!(min_angle([f64::NAN; 6], f64::NEG_INFINITY), PI);
+    }
+
+    #[test]
+    fn opposite_names_the_other_two_corners_of_each_edge() {
+        // oracle: closed form an edge's two corners and its opposite edge's two are the tet's four
+        for (e, o) in EDGES.into_iter().zip(OPPOSITE) {
+            let mut all = [e.0, e.1, o.0, o.1];
+            all.sort_unstable();
+            assert_eq!(all, [0, 1, 2, 3], "{e:?} and {o:?}");
         }
     }
 
