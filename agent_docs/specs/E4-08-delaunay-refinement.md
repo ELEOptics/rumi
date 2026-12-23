@@ -13,6 +13,8 @@
   "Approve both", 2026-12-18, relayed by the director)
 - Amended 2026-12-18: step 1's `recover_split` also runs E4-07 step 6.2 (5)'s facet rounds (CR [#3294], the user's
   "Approve, cap 8", 2026-12-18, relayed by the director)
+- Amended 2026-12-23: a split round of step 1 splits the subsegments that pin a remaining face, and the encroached ones only
+  when none does (CR [#3419], decided by the director under the user's delegation of 2026-12-23; ADR-0091)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998): the encroachment rules, the subsegment midpoint and concentric shells, the subfacet split, the
   radius-edge bound above 2 and its termination argument; Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8,
@@ -113,10 +115,12 @@ does).
    remains is counted: `NotDelaunay { faces }`. **Split rounds** (CR [#3223]): a face that remains is pinned by walls (all five
    nodes of its pair on the recovered surface, its flip would remove a subfacet or a subsegment), and a subsegment at one
    of those nodes is encroached. `recover_split`, which the frozen mesher calls in place of `recover` with
-   `RESTORE_SPLIT_ROUNDS`, runs this step on a copy after each recovery; while faces remain it splits every subsegment
-   at a node of a remaining face pair that a vertex of the tets around either end strictly encroaches (inside its
-   diametral ball, decided as "The `f64` decision"), each at E4-07 step 6.1's point by the type-0 rule, and recovers the
-   recovered surface with those splits again. Each round recovers with the patches of the round before it (E4-07 step
+   `RESTORE_SPLIT_ROUNDS`, runs this step on a copy after each recovery; while faces remain it splits the
+   subsegments that pin one: each edge of a remaining face that the segment between the apexes of its two tets does not pass
+   strictly inside, by exact `orient3d`. With none at any remaining face, it splits every subsegment at a node of a remaining
+   face pair that a vertex of the tets around either end strictly encroaches (inside its diametral ball, decided as "The
+   `f64` decision"). Each is split at E4-07 step 6.1's point by the type-0 rule, and the recovered surface with those splits
+   is recovered again (CR [#3419]). Each round recovers with the patches of the round before it (E4-07 step
    6.0, ADR-0056): the two halves of a split triangle stay in that triangle's patch, and the patches are not computed
    again from the split surface, whose rounded split points may leave the halves off each other's plane (CR [#3294]).
    `recover_split` also runs E4-07 step 6.2 (5)'s facet rounds: a patch recovery refuses (`UnrecoverableFacet`) has
@@ -480,3 +484,4 @@ test; a new `rumi-core::tolerance` constant, a new `rumi-predicates` function an
 [#3223]: https://github.com/ELEOptics/rumi/issues/3223
 [#3294]: https://github.com/ELEOptics/rumi/issues/3294
 [#3343]: https://github.com/ELEOptics/rumi/issues/3343
+[#3419]: https://github.com/ELEOptics/rumi/issues/3419
