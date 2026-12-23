@@ -1,16 +1,19 @@
 //! Writes the model blocks of CalculiX's `job.inp` that both analyses share (`agent_docs/oracles/calculix.md`,
 //! Constraints): nodes, elements, one element set and solid section per region, materials, the initial
 //! temperature, the `NALL` set, and the fixed temperatures and displacement constraints rumi applied, then
-//! the `*EQUATION` rows and the `*SURFACE` pairs and `*TIE, ADJUST=NO` of the ties (plan #3227, ADR-0079).
+//! the `*EQUATION` rows, the `*SURFACE` pairs and `*TIE, ADJUST=NO` of the ties (plan #3227, ADR-0079), and
+//! the `*SURFACE` and `*PRE-TENSION SECTION` of the pretension sections (plan #3304).
 //! SI units: coordinates in m (rumi's mm / 1000), ids from 1. Cards and node order are the CalculiX 2.23
 //! manual's: a `C3D10` lists its four corners, then the mid-edge nodes of edges 1-2, 2-3, 3-1, 1-4, 2-4, 3-4,
 //! which is the order of `VolumeMesh::tet_mids` (VTK_QUADRATIC_TETRA, ADR-0024). Hexes and wedges are `C3D8`
 //! and `C3D6` in their VTK order unchanged (probes, `calculix.md`), numbered after the tets (ADR-0058).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use rumi_core::{BodyForce, Conductivity, Density, Length, SpecificHeat, Temperature, Time};
+use rumi_core::{
+    BodyForce, Conductivity, Density, Force, Length, Ratio, SpecificHeat, Temperature, Time,
+};
 use rumi_mesh::VolumeMesh;
 use rumi_structural::{Axis, ElasticMaterial, Expansion, GeneralMaterial, MaterialFrame};
 use rumi_thermal::{ConductivityTensor, Convection};
@@ -46,13 +49,35 @@ pub struct Model {
     /// Empty, no card is written; given, every region needs one.
     pub specific_heat: BTreeMap<String, SpecificHeat>,
     /// Constraint rows written as `*EQUATION` after everything else (plan #3227, ADR-0079): structural dofs
-    /// 1-3, or temperature dof 11 when the model has no elastic material. A row with `b` != 0 or a gap is
-    /// `Error::Model` (not implemented until row AV).
+    /// 1-3, or temperature dof 11 when the model has no elastic material. A row with `b` != 0, or a gap that
+    /// [`Model::gaps`] does not declare, is `Error::Model` (not implemented until row AV).
     pub equations: Vec<rumi_fem::Constraint>,
     /// Ties written as two element-face `*SURFACE`s and `*TIE, ADJUST=NO` after the equations (plan #3227):
     /// the slave surface first, so CalculiX keeps the slave nodes where rumi has them (#3056). A tag that
     /// is not a boundary tag, has quad faces (row AX) or has a face of no tet is `Error::Model`.
     pub ties: Vec<rumi_fem::Tie>,
+    /// How many gaps the rows name (`Constraint::gap`'s index), plan #3304 (ADR-0079). Each is a reference
+    /// node placed after the mesh's nodes (gap `k` is rumi node id `mesh.nodes.len() + k`) in its own node
+    /// set `NGAP`, not `NALL`; its dof 1 is the row's `g` term. A row naming a gap beyond this count is
+    /// `Error::Model` (not implemented), as before gaps existed. A static model only: the gap is a displacement.
+    pub gaps: usize,
+    /// Pretension sections written last, each as a `*SURFACE` and `*PRE-TENSION SECTION` (plan #3304).
+    /// Section `k`'s reference node follows the gaps' in `NGAP` (rumi node id `mesh.nodes.len() + gaps + k`);
+    /// its dof 1 is the section's opening. A static model only, on `C3D8` faces only.
+    pub sections: Vec<PretensionSection>,
+}
+
+/// A cut through a bolt that CalculiX pretensions itself: `*PRE-TENSION SECTION` on an undivided mesh (no
+/// duplicated nodes), for [`Model::sections`]. The force is the step's ([`Step::StaticGapped`]), positive for
+/// tension.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PretensionSection {
+    /// The cut's element faces `(cell, face)`, all of the cut and all on one side of it: `cell` in ADR-0058's
+    /// cell order, a `C3D8` (the card is about 20 times off on tets, ADR-0079), and `face` CalculiX's number 1-6
+    /// (2 is the top, z-max, of a hex in VTK order).
+    pub faces: Vec<(usize, usize)>,
+    /// The section's normal, pointing out of the cells of `faces`; its length does not matter.
+    pub normal: [Ratio; 3],
 }
 
 fn bad(detail: String) -> Error {
@@ -305,8 +330,11 @@ fn dof(axis: Axis) -> u8 {
 /// or tensor that fails its `check`, one the deck cannot hold (an expansion table, an expansion or a
 /// conductivity with off-diagonal terms in its frame), and a region whose general material and
 /// conductivity tensor are in different frames. Also `Error::Model`: an equation row with `b` != 0 or a
-/// gap (not implemented until row AV), a tie tag with quad faces (refused until row AX), a tie tag that is
-/// not a boundary tag, and a tie face that belongs to no tet.
+/// gap `model.gaps` does not declare (not implemented until row AV), a tie tag with quad faces (refused until row AX), a tie tag that is
+/// not a boundary tag, and a tie face that belongs to no tet. And a pretension section with no face, a face
+/// that is not a hex's (a tet's or a wedge's, ADR-0079) or is listed twice, a normal that does not point out
+/// of the faces' cells (CalculiX would take either silently and answer wrong), or in a model with no elastic
+/// material.
 pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
     let n = mesh.nodes.len();
     let tet10 = !mesh.tet_mids.is_empty();
@@ -337,6 +365,14 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
             return Err(bad(format!("node {i} has a non-finite coordinate")));
         }
         writeln!(out, "{}, {}, {}, {}", i + 1, num(x), num(y), num(z)).unwrap();
+    }
+    let references = model.gaps + model.sections.len();
+    if references > 0 {
+        // Reference nodes sit at the origin: no element holds them, only the rows, the sections and the load do.
+        out.push_str("*NODE, NSET=NGAP\n");
+        for k in 0..references {
+            writeln!(out, "{}, 0e0, 0e0, 0e0", n + k + 1).unwrap();
+        }
     }
 
     // Regions in name order, each with its cells in ADR-0058's cell order: tets, then hexes, then wedges.
@@ -510,11 +546,23 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
         let thermal = model.materials.is_empty() && model.general.is_empty();
         out.push_str("*EQUATION\n");
         for (r, row) in model.equations.iter().enumerate() {
-            if row.b != 0.0 || row.gap.is_some() {
+            if row.b != 0.0 {
                 return Err(bad(format!(
-                    "equation row {r} has a constant or a gap: not implemented until row AV"
+                    "equation row {r} has a constant: not implemented until row AV"
                 )));
             }
+            let gap = match row.gap {
+                None => None,
+                Some((k, _)) if thermal || k >= model.gaps => {
+                    return Err(bad(format!(
+                        "equation row {r} names gap {k}, which the model does not declare in a static deck \
+                         (gaps: {}): not implemented",
+                        model.gaps
+                    )));
+                }
+                // A zero coefficient writes no term (and ccx never sees a zero-coefficient dof).
+                Some((k, c_g)) => (c_g != 0.0).then_some((k, c_g)),
+            };
             let limit = if thermal { 1 } else { 3 };
             if row.slave.1 >= limit || row.terms.iter().any(|&((_, comp), _)| comp >= limit) {
                 return Err(bad(format!(
@@ -523,11 +571,15 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
             }
             let mut terms = vec![(row.slave, 1.0)];
             terms.extend(row.terms.iter().map(|&(d, c)| (d, -c)));
+            for &((node, _), _) in &terms {
+                check(node, "equation")?;
+            }
+            // The gap is a node after the mesh's, so it is added after `check`: its dof 1, coefficient `-c_g`.
+            terms.extend(gap.map(|(k, c_g)| ((n + k, 0), -c_g)));
             writeln!(out, "{}", terms.len()).unwrap();
             for line in terms.chunks(4) {
                 let mut cells = Vec::with_capacity(line.len());
                 for &((node, comp), c) in line {
-                    check(node, "equation")?;
                     let c = finite(c, &format!("coefficient of equation row {r}"))?;
                     let d = if thermal { 11 } else { comp + 1 };
                     cells.push(format!("{}, {d}, {}", node + 1, num(c)));
@@ -537,6 +589,7 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
         }
     }
     write_ties(&mut out, mesh, &model.ties)?;
+    write_sections(&mut out, mesh, model)?;
     Ok(out)
 }
 
@@ -564,6 +617,19 @@ pub enum Step<'a> {
         body_force: [BodyForce; 3],
         /// Nodal temperature by rumi node id.
         temperature: &'a [Temperature],
+    },
+    /// [`Step::Static`] with a load on each reference node of [`Model::gaps`], then of [`Model::sections`]:
+    /// `*CLOAD` on the node's dof 1, then `*NODE PRINT, NSET=NGAP` of `U` after `NALL`'s. An empty `gap_force`
+    /// is `Static`'s block. The count agreeing with the model's gaps and sections is the caller's: the step
+    /// sees the mesh, not the model.
+    StaticGapped {
+        /// Body force `[x, y, z]`, N/m^3.
+        body_force: [BodyForce; 3],
+        /// Nodal temperature by rumi node id (mesh nodes only, not the gaps).
+        temperature: &'a [Temperature],
+        /// The load on reference node `k`, N, the gaps then the sections: the generalized force of a gap's
+        /// `g` (`-F` for a tension `F`), or a section's tension (`+F`).
+        gap_force: &'a [Force],
     },
     /// `*FREQUENCY, SOLVER=SPOOLES` for the lowest `modes` eigenfrequencies (roadmap row `modal`,
     /// ADR-0066), which CalculiX prints to `job.dat` as its eigenvalue table; no `*NODE PRINT`.
@@ -640,6 +706,103 @@ fn write_ties(out: &mut String, mesh: &VolumeMesh, ties: &[rumi_fem::Tie]) -> Re
     Ok(())
 }
 
+/// Corner indices of a hex's faces S1..S6, as the manual lists them (2.23, `*SURFACE`, 7.129: 1-2-3-4, 5-8-7-6,
+/// 1-5-6-2, 2-6-7-3, 3-7-8-4, 4-8-5-1): counter-clockwise seen from inside the hex.
+const HEX_FACES: [[usize; 4]; 6] = [
+    [0, 1, 2, 3],
+    [4, 7, 6, 5],
+    [0, 4, 5, 1],
+    [1, 5, 6, 2],
+    [2, 6, 7, 3],
+    [3, 7, 4, 0],
+];
+
+/// The `*SURFACE` and `*PRE-TENSION SECTION` of each of the model's sections.
+fn write_sections(out: &mut String, mesh: &VolumeMesh, model: &Model) -> Result<(), Error> {
+    if !model.sections.is_empty() && model.materials.is_empty() && model.general.is_empty() {
+        return Err(bad(
+            "a pretension section needs a static model: its opening is a displacement".into(),
+        ));
+    }
+    let first = mesh.nodes.len() + model.gaps + 1;
+    for (k, section) in model.sections.iter().enumerate() {
+        let refused = |why: String| bad(format!("pretension section {k} {why}"));
+        if section.faces.is_empty() {
+            return Err(refused("has no face".into()));
+        }
+        let mut n = [0.0; 3];
+        for (n, c) in n.iter_mut().zip(&section.normal) {
+            *n = finite(c.value(), &format!("the normal of pretension section {k}"))?;
+        }
+        writeln!(out, "*SURFACE, NAME=PRE{}", k + 1).unwrap();
+        let mut seen = BTreeSet::new();
+        for &(cell, face) in &section.faces {
+            let corners = section_face(mesh, cell, face).map_err(refused)?;
+            if !seen.insert((cell, face)) {
+                return Err(refused(format!("lists face {face} of cell {cell} twice")));
+            }
+            // A check of the caller's normal, not a mesh decision (ADR-0007): the side the cell is on comes
+            // from the face's winding. ccx takes the wrong sense silently, as a compression.
+            let [a, b, c, d] = corners.map(|i| {
+                let p = &mesh.nodes[i];
+                [p.x.value(), p.y.value(), p.z.value()]
+            });
+            let sub = |p: [f64; 3], q: [f64; 3]| [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+            let (p, q) = (sub(d, b), sub(c, a));
+            let outward = [
+                p[1] * q[2] - p[2] * q[1],
+                p[2] * q[0] - p[0] * q[2],
+                p[0] * q[1] - p[1] * q[0],
+            ];
+            let along: f64 = outward.iter().zip(&n).map(|(o, n)| o * n).sum();
+            if along.is_nan() || along <= 0.0 {
+                return Err(refused(format!(
+                    "has a normal that does not point out of cell {cell} at its face {face}"
+                )));
+            }
+            writeln!(out, "{}, S{face}", cell + 1).unwrap();
+        }
+        writeln!(
+            out,
+            "*PRE-TENSION SECTION, SURFACE=PRE{}, NODE={}\n{}, {}, {}",
+            k + 1,
+            first + k,
+            num(n[0]),
+            num(n[1]),
+            num(n[2])
+        )
+        .unwrap();
+    }
+    Ok(())
+}
+
+/// The corners of face `face` (1-6) of cell `cell`, or why the pretension card cannot take it.
+fn section_face(mesh: &VolumeMesh, cell: usize, face: usize) -> Result<[usize; 4], String> {
+    let (nt, nh) = (mesh.tets.len(), mesh.hexes.len());
+    let other = |kind: &str| {
+        Err(format!(
+            "has a face of {kind} cell {cell}: *PRE-TENSION SECTION is checked on C3D8 faces only, and is \
+             about 20 times off on tets (ADR-0079); use the *EQUATION rows and a gap"
+        ))
+    };
+    if cell < nt {
+        return other("tet");
+    }
+    if cell >= nt + nh + mesh.wedges.len() {
+        return Err(format!(
+            "names cell {cell}, outside the mesh's {} cells",
+            nt + nh + mesh.wedges.len()
+        ));
+    }
+    let Some(hex) = mesh.hexes.get(cell - nt) else {
+        return other("wedge");
+    };
+    let corners = face.checked_sub(1).and_then(|f| HEX_FACES.get(f));
+    corners
+        .map(|c| c.map(|i| hex[i]))
+        .ok_or_else(|| format!("names face {face} of cell {cell}: a C3D8 has faces 1 to 6"))
+}
+
 /// The `*FILM` block of a thermal step: one card per face of each convection tag.
 fn write_films(
     out: &mut String,
@@ -655,6 +818,65 @@ fn write_films(
         for (t, f) in tag_faces {
             writeln!(out, "{}, F{f}, {}, {}", t + 1, num(amb), num(h)).unwrap();
         }
+    }
+    Ok(())
+}
+
+/// The `*STATIC` block of [`write_step`]: the body force, the nodal temperatures and the `U` print.
+fn write_static(
+    out: &mut String,
+    mesh: &VolumeMesh,
+    body_force: &[BodyForce; 3],
+    temperature: &[Temperature],
+    gap_load: &str,
+) -> Result<(), Error> {
+    if temperature.len() != mesh.nodes.len() {
+        return Err(bad(format!(
+            "{} temperatures for {} nodes",
+            temperature.len(),
+            mesh.nodes.len()
+        )));
+    }
+    out.push_str("*STATIC, SOLVER=SPOOLES\n");
+    let b = [
+        finite(body_force[0].value(), "body force x")?,
+        finite(body_force[1].value(), "body force y")?,
+        finite(body_force[2].value(), "body force z")?,
+    ];
+    let mag = b.iter().map(|x| x * x).sum::<f64>().sqrt();
+    if mag > 0.0 {
+        // `*DLOAD` `GRAV` is a magnitude and a direction; `*DENSITY` is 1 (write_model).
+        let regions: BTreeSet<&str> = mesh.regions.iter().map(String::as_str).collect();
+        out.push_str("*DLOAD\n");
+        for i in 1..=regions.len() {
+            writeln!(
+                out,
+                "REGION{i}, GRAV, {}, {}, {}, {}",
+                num(mag),
+                num(b[0] / mag),
+                num(b[1] / mag),
+                num(b[2] / mag)
+            )
+            .unwrap();
+        }
+    }
+    out.push_str("*TEMPERATURE\n");
+    for (i, t) in temperature.iter().enumerate() {
+        writeln!(
+            out,
+            "{}, {}",
+            i + 1,
+            num(finite(t.value(), "a temperature")?)
+        )
+        .unwrap();
+    }
+    if !gap_load.is_empty() {
+        out.push_str("*CLOAD\n");
+        out.push_str(gap_load);
+    }
+    out.push_str("*NODE PRINT, NSET=NALL\nU\n");
+    if !gap_load.is_empty() {
+        out.push_str("*NODE PRINT, NSET=NGAP\nU\n");
     }
     Ok(())
 }
@@ -711,49 +933,18 @@ pub fn write_step(mesh: &VolumeMesh, step: &Step) -> Result<String, Error> {
         Step::Static {
             body_force,
             temperature,
+        } => write_static(&mut out, mesh, body_force, temperature, "")?,
+        Step::StaticGapped {
+            body_force,
+            temperature,
+            gap_force,
         } => {
-            if temperature.len() != mesh.nodes.len() {
-                return Err(bad(format!(
-                    "{} temperatures for {} nodes",
-                    temperature.len(),
-                    mesh.nodes.len()
-                )));
+            let mut load = String::new();
+            for (k, f) in gap_force.iter().enumerate() {
+                let f = finite(f.value(), &format!("gap force {k}"))?;
+                writeln!(load, "{}, 1, {}", mesh.nodes.len() + k + 1, num(f)).unwrap();
             }
-            out.push_str("*STATIC, SOLVER=SPOOLES\n");
-            let b = [
-                finite(body_force[0].value(), "body force x")?,
-                finite(body_force[1].value(), "body force y")?,
-                finite(body_force[2].value(), "body force z")?,
-            ];
-            let mag = b.iter().map(|x| x * x).sum::<f64>().sqrt();
-            if mag > 0.0 {
-                // `*DLOAD` `GRAV` is a magnitude and a direction; `*DENSITY` is 1 (write_model).
-                let regions: std::collections::BTreeSet<&str> =
-                    mesh.regions.iter().map(String::as_str).collect();
-                out.push_str("*DLOAD\n");
-                for i in 1..=regions.len() {
-                    writeln!(
-                        out,
-                        "REGION{i}, GRAV, {}, {}, {}, {}",
-                        num(mag),
-                        num(b[0] / mag),
-                        num(b[1] / mag),
-                        num(b[2] / mag)
-                    )
-                    .unwrap();
-                }
-            }
-            out.push_str("*TEMPERATURE\n");
-            for (i, t) in temperature.iter().enumerate() {
-                writeln!(
-                    out,
-                    "{}, {}",
-                    i + 1,
-                    num(finite(t.value(), "a temperature")?)
-                )
-                .unwrap();
-            }
-            out.push_str("*NODE PRINT, NSET=NALL\nU\n");
+            write_static(&mut out, mesh, body_force, temperature, &load)?
         }
         // The manual's `*FREQUENCY` (2.23): the data line's first entry is the number of eigenfrequencies
         // wanted; the frequency range's bounds are left at their defaults (all).
@@ -771,7 +962,7 @@ pub fn write_step(mesh: &VolumeMesh, step: &Step) -> Result<String, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rumi_core::units::{Cte, Point3, Ratio, Stress};
+    use rumi_core::units::{Cte, Point3, Stress};
     use rumi_core::{HeatTransferCoeff, SpecificHeat, Time};
 
     /// oracle: property. A value whose shortest form is wider than ccx's field is written with the most
@@ -1017,6 +1208,93 @@ mod tests {
                 matches!(write_model(&mesh, &m), Err(Error::Model { detail }) if detail.contains("not implemented"))
             );
         }
+    }
+
+    /// oracle: spec CalculiX 2.23 manual, `*EQUATION` (7.56), `*CLOAD` and `*NODE PRINT`. A declared gap is a
+    /// node after the mesh's nodes in its own set `NGAP`, not in `NALL`; its dof 1 is the `g` term of a row
+    /// (`slave - Σ c m - c_g g = 0`, so `-c_g`), written only where `c_g` is not 0 and counted in the row's
+    /// term count; the step loads it with `*CLOAD` and prints `NGAP`. An undeclared gap stays refused, and a
+    /// step without gap forces is the deck it was.
+    #[test]
+    fn declared_gap_writes_a_reference_node() {
+        let mut mesh = one_tet10();
+        mesh.tet_mids.clear();
+        mesh.nodes.truncate(4);
+        let row = |slave, terms: &[((usize, usize), f64)], gap| rumi_fem::Constraint {
+            slave,
+            terms: terms.to_vec(),
+            gap,
+            b: 0.0,
+        };
+        let mut m = model();
+        m.gaps = 2;
+        m.equations = vec![
+            row((3, 2), &[((0, 2), 1.0)], Some((0, -0.5))),
+            row((3, 0), &[((0, 0), 1.0)], Some((1, 0.0))),
+            row((3, 1), &[((0, 1), 1.0)], Some((1, 2.0))),
+        ];
+        let inp = write_model(&mesh, &m).unwrap();
+        // Both gaps follow the 4 mesh nodes, in their own set.
+        assert!(
+            inp.contains("*NODE, NSET=NALL\n1, 0e0, 0e0, 0e0\n"),
+            "{inp}"
+        );
+        assert!(
+            inp.contains("*NODE, NSET=NGAP\n5, 0e0, 0e0, 0e0\n6, 0e0, 0e0, 0e0\n"),
+            "{inp}"
+        );
+        // Gap 0 is node 5, gap 1 node 6; dof 1; the term is -c_g; c_g = 0 writes none.
+        assert!(
+            inp.ends_with(
+                "*EQUATION\n3\n4, 3, 1e0, 1, 3, -1e0, 5, 1, 5e-1\n\
+                 2\n4, 1, 1e0, 1, 1, -1e0\n\
+                 3\n4, 2, 1e0, 1, 2, -1e0, 6, 1, -2e0\n"
+            ),
+            "{inp}"
+        );
+        // A gap row the model does not declare, and a gap in a thermal model, are refused.
+        m.gaps = 1;
+        let got = write_model(&mesh, &m);
+        assert!(
+            matches!(&got, Err(Error::Model { detail })
+                if detail.contains("equation row 1") && detail.contains("not implemented")),
+            "{got:?}"
+        );
+        let mut th = Model::default();
+        th.k.insert("a".to_string(), Conductivity::new(1.0));
+        th.gaps = 1;
+        th.equations = vec![row((3, 0), &[((0, 0), 1.0)], Some((0, 1.0)))];
+        assert!(matches!(write_model(&mesh, &th), Err(Error::Model { .. })));
+        // No gap: no NGAP set.
+        m.equations.clear();
+        m.gaps = 0;
+        assert!(!write_model(&mesh, &m).unwrap().contains("NGAP"));
+
+        // The step loads each gap on its node's dof 1 and prints the set after NALL's.
+        let t = [300.0; 4].map(Temperature::new);
+        let step = |gap_force: &[Force]| {
+            write_step(
+                &mesh,
+                &Step::StaticGapped {
+                    body_force: [0.0; 3].map(BodyForce::new),
+                    temperature: &t,
+                    gap_force,
+                },
+            )
+        };
+        let f = [-1000.0, 0.0].map(Force::new);
+        assert_eq!(
+            step(&f).unwrap(),
+            "*STEP\n*STATIC, SOLVER=SPOOLES\n*TEMPERATURE\n1, 3e2\n2, 3e2\n3, 3e2\n4, 3e2\n\
+             *CLOAD\n5, 1, -1e3\n6, 1, 0e0\n*NODE PRINT, NSET=NALL\nU\n*NODE PRINT, NSET=NGAP\nU\n*END STEP\n"
+        );
+        let plain = step(&[]).unwrap();
+        assert!(
+            !plain.contains("CLOAD") && !plain.contains("NGAP"),
+            "{plain}"
+        );
+        let e = step(&[Force::new(f64::NAN)]).unwrap_err();
+        assert!(matches!(e, Error::Model { .. }), "{e}");
     }
 
     /// A component outside the model's dofs (structural 0-2, thermal 0) is refused, naming the row.
@@ -1436,6 +1714,120 @@ mod tests {
         m.ties[0].master = "nope".into();
         let e = write_model(&tagged_tet4(), &m).unwrap_err().to_string();
         assert!(e.contains("nope"), "{e}");
+    }
+
+    /// One tet (cell 0), two unit hexes stacked in z (cells 1 and 2, sharing the plane z = 1) and one wedge (cell 3).
+    fn stacked_hexes() -> VolumeMesh {
+        let mut nodes = Vec::new();
+        for z in 0..3 {
+            for (x, y) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+                nodes.push(pt(x, y, f64::from(z)));
+            }
+        }
+        VolumeMesh {
+            nodes,
+            tets: vec![[0, 1, 2, 4]],
+            hexes: vec![[0, 1, 2, 3, 4, 5, 6, 7], [4, 5, 6, 7, 8, 9, 10, 11]],
+            wedges: vec![[0, 1, 2, 4, 5, 6]],
+            regions: vec!["a".into(); 4],
+            ..Default::default()
+        }
+    }
+
+    fn section(faces: &[(usize, usize)], normal: [f64; 3]) -> PretensionSection {
+        PretensionSection {
+            faces: faces.to_vec(),
+            normal: normal.map(Ratio::new),
+        }
+    }
+
+    /// oracle: spec CalculiX 2.23 manual, `*PRE-TENSION SECTION` (7.107) and `*SURFACE` (7.129, the hexahedron
+    /// faces), in the deck form #3106 ran exact on a `C3D8` bar: the cut's element faces, then
+    /// `SURFACE=, NODE=` and the normal. The reference node is in `NGAP`, after the declared gaps.
+    #[test]
+    fn pretension_section_card_on_hex_faces() {
+        let mesh = stacked_hexes();
+        let mut m = model();
+        m.gaps = 1;
+        m.sections = vec![
+            section(&[(1, 2)], [0.0, 0.0, 1.0]),
+            section(&[(2, 1), (2, 6)], [-0.6, 0.0, -0.8]),
+        ];
+        let inp = write_model(&mesh, &m).unwrap();
+        // 12 mesh nodes, the gap is node 13, the sections' reference nodes 14 and 15.
+        assert!(
+            inp.contains(
+                "*NODE, NSET=NGAP\n13, 0e0, 0e0, 0e0\n14, 0e0, 0e0, 0e0\n15, 0e0, 0e0, 0e0\n"
+            ),
+            "{inp}"
+        );
+        // Element ids run over the tet first, so hex cells 1 and 2 are elements 2 and 3.
+        assert!(
+            inp.ends_with(
+                "*SURFACE, NAME=PRE1\n2, S2\n*PRE-TENSION SECTION, SURFACE=PRE1, NODE=14\n0e0, 0e0, 1e0\n\
+                 *SURFACE, NAME=PRE2\n3, S1\n3, S6\n*PRE-TENSION SECTION, SURFACE=PRE2, NODE=15\n\
+                 -6e-1, 0e0, -8e-1\n"
+            ),
+            "{inp}"
+        );
+    }
+
+    /// oracle: spec ADR-0079 (the card is about 20 times off on tets, exact on `C3D8`) and the manual's face
+    /// numbers; for the normal's sense and a repeated face, probes of the pinned `ccx` 2.23 on a `C3D8` bar
+    /// (`agent_docs/oracles/calculix.md`): both ran clean with a wrong stress. On the unit cube the outward
+    /// normals of faces 1 to 6 are -z, +z, -y, +x, +y, -x.
+    #[test]
+    fn a_section_the_card_gets_wrong_is_refused() {
+        let mesh = stacked_hexes();
+        let write = |s: PretensionSection| {
+            write_model(
+                &mesh,
+                &Model {
+                    sections: vec![s],
+                    ..model()
+                },
+            )
+        };
+        let outward = [
+            [0.0, 0.0, -1.0],
+            [0.0, 0.0, 1.0],
+            [0.0, -1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [-1.0, 0.0, 0.0],
+        ];
+        for (f, n) in outward.into_iter().enumerate() {
+            assert!(write(section(&[(1, f + 1)], n)).is_ok(), "face {}", f + 1);
+            let e = write(section(&[(1, f + 1)], n.map(|c| -c))).unwrap_err();
+            assert!(e.to_string().contains("out of cell 1"), "{e}");
+        }
+        let up = [0.0, 0.0, 1.0];
+        for (faces, normal, why) in [
+            (vec![(0, 1)], up, "tet"),
+            (vec![(1, 2), (0, 1)], up, "tet"),
+            (vec![(3, 2)], up, "wedge"),
+            (vec![(4, 2)], up, "outside"),
+            (vec![(1, 0)], up, "face 0"),
+            (vec![(1, 7)], up, "face 7"),
+            (vec![(1, 2), (1, 2)], up, "twice"),
+            (vec![(1, 2), (2, 1)], up, "out of cell 2"),
+            (vec![], up, "no face"),
+            (vec![(1, 2)], [0.0; 3], "out of cell 1"),
+            (vec![(1, 2)], [0.0, f64::NAN, 1.0], "not finite"),
+        ] {
+            let got = write(section(&faces, normal));
+            assert!(
+                matches!(&got, Err(Error::Model { detail })
+                    if detail.contains("pretension section 0") && detail.contains(why)),
+                "{why}: {got:?}"
+            );
+        }
+        // The opening is a displacement: a thermal model has none.
+        let mut th = Model::default();
+        th.k.insert("a".to_string(), Conductivity::new(1.0));
+        th.sections = vec![section(&[(1, 2)], up)];
+        let e = write_model(&mesh, &th).unwrap_err();
+        assert!(e.to_string().contains("static"), "{e}");
     }
 
     #[test]

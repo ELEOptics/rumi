@@ -22,6 +22,7 @@ mod material;
 mod modal;
 mod mpc;
 mod pressure;
+mod pretension;
 mod shake;
 mod stress;
 mod tet10;
@@ -65,6 +66,7 @@ pub use material::{
 pub use modal::{Modes, solve_modes, solve_modes_with};
 pub use mpc::Constraint;
 pub use pressure::{PressureFace, pressure_load};
+pub use pretension::{cut_normal, pretension_rows};
 pub use shake::{BaseShake, ShakeResponse, Spectrum, base_shake};
 pub use stress::{NodalStress, element_stress, nodal_stress, principal_stresses, von_mises};
 pub use tie::{Interp, Tie, tie_rows};

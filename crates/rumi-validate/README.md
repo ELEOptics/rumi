@@ -73,8 +73,10 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   as a mesh of its own (its tets and the nodes they use, renumbered in ascending order; every tagged triangle of
   the mesh that is a face of its tets, on its skin or not, under its tag; and its side of each interface that
   `rumi_mesh::split_interfaces` returned under `INTERFACE_TAG`, `interface`: `a_side` as given, `b_side` reversed
-  with its mid-edge nodes `[m2, m1, m0]`, both wound outward of the region), and `validate()` of each region in
-  name order. Nothing else is tagged, so a skin triangle in no tag and on no interface side fails the region's
+  with its mid-edge nodes `[m2, m1, m0]`, both wound outward of the region; and each face of the region that a tet of another region shares in the
+  mesh, a conforming unsplit interface, under `INTERFACE_TAG` too, wound outward with its mid-edge nodes), and
+  `validate()` of each region in name order. Nothing else is tagged, so a skin triangle in no tag, on no
+  interface side and on no shared face fails the region's
   `Watertightness`, as a tagged triangle inside the region does. A side node the region does not use is written
   out of range for its `Index` check to name. `failing_region(&VolumeMesh, &[Interface])
   -> Option<(String, Report)>` is the first of those regions whose report fails a check or did not run every
