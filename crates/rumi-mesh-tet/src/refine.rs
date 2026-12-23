@@ -2096,8 +2096,9 @@ mod tests {
     #[test]
     fn an_insertion_that_breaks_a_new_face_is_refused_and_changes_nothing() {
         let surface = repro_dump("triplet-2816");
-        let r = crate::recover_split(&surface, &[], rumi_core::tolerance::RESTORE_SPLIT_ROUNDS)
-            .unwrap();
+        // The splits of the rounds before the pinning rule (CR #3419, ADR-0091), which made this tet: 1 in the first and 2 in the second.
+        let rounds: [&[[u32; 2]]; 2] = [&[[6, 1001]], &[[6, 1186], [6, 1228]]];
+        let r = crate::split::recover_with_splits(&surface, &rounds);
         let (input, _) = restored(&r, usize::MAX).unwrap();
         let c = Complex::new(&input);
         let key = [1228, 3293, 3580, 4723];

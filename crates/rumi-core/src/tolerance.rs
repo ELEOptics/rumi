@@ -478,9 +478,9 @@ pub const IMPROVE_PATIENCE: usize = 3;
 /// rounds and about 19 minutes of `improve` before its refusal, and fires on no part that passes.
 pub const IMPROVE_STALL_GAIN: AngTol = AngTol(std::f64::consts::PI / 180.0);
 
-/// Split rounds before the restoring step's refusal (spec E4-08 step 1, CR #3223): each round splits the encroached
-/// subsegments at the faces the restoring step leaves and recovers again. 6 (count), the user's choice on #3223: a
-/// termination guard; the measured parts need 1 round (four NIST parts) or 2 (`fixtures/repro/triplet-2816`).
+/// Split rounds before the restoring step's refusal (spec E4-08 step 1, CR #3223): each round splits the
+/// subsegments that pin the faces the restoring step leaves and recovers again. 6 (count), the user's choice on #3223: a
+/// termination guard; the measured parts need 1 to 6 rounds; NIST ftc_10 ap242-e2 needs all 6 (CR #3419).
 pub const RESTORE_SPLIT_ROUNDS: usize = 6;
 
 /// Facet rounds before a patch's refusal (spec E4-07 step 6.2 (5), CR #3294): when no fill and no expansion recovers a

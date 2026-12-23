@@ -1,6 +1,6 @@
 //! Row restore-flatten (CR #3223; spec E4-08 step 1, the split rounds): where the restoring step leaves interior faces
-//! that are not locally Delaunay, `recover_split` splits the subsegments a stuck face's nodes touch that a nearby vertex
-//! encroaches, at E4-07 step 6.1's point, and recovers again, at most `max_rounds` times; every point it adds, its own
+//! that are not locally Delaunay, `recover_split` splits the subsegments that pin a stuck face (CR #3419; with none,
+//! the encroached ones at its nodes) at E4-07 step 6.1's point, and recovers again, at most `max_rounds` times; every point it adds, its own
 //! and recovery's, is reported in `steiner`.
 //!
 //! oracle: property Cheng, Dey and Shewchuk 2012, ch. 4 (the Delaunay lemma): `refine_frozen` refuses with `NotDelaunay`
@@ -66,15 +66,30 @@ fn reported(surface: &SurfaceMesh, plain: &Recovered, r: &Recovered) {
 
 #[test]
 fn triplet_2816_restores_after_split_rounds() {
-    // oracle: property as the file's for `left`; measurement the point count, 3, is the scratch prototype's on #3223
-    // (hyp10/hyp11, an earlier implementation of the same rounds: 3 splits in 2 rounds, no recovery point)
+    // oracle: property as the file's for `left`; measurement the point count, 2, is the pinning rule's (CR #3419,
+    // ADR-0091): 1 split in each of 2 rounds, no recovery point; splitting every encroached subsegment took 3
     let surface = surface::read_dump("triplet-2816");
     let plain = recover(&surface, &[]).expect("recovers");
     assert_eq!(left(&plain), Some(4), "the fixture: recover leaves 4 faces");
     let r = recover_split(&surface, &[], 6).expect("recovers with split rounds");
     assert_eq!(left(&r), None, "the restoring step still leaves faces");
     reported(&surface, &plain, &r);
-    assert_eq!(r.steiner.len(), 3, "points added");
+    assert_eq!(r.steiner.len(), 2, "points added");
+}
+
+/// Given the surface of NIST ftc_09 ap242-e1, whose curved faces are one-triangle patches, so that every mesh edge of theirs is a
+/// subsegment; when its split rounds run; then only the pieces that pin a face are split, and no face is left.
+/// oracle: property as the file's for `left`; measurement the point count, 17 where splitting every encroached subsegment at
+/// a remaining face's nodes adds 55, is the scratch prototype's (2026-12-22)
+#[test]
+fn a_round_splits_the_pinning_subsegments_only() {
+    let surface = surface::read_dump("ftc09-e1-acirc-16.9");
+    let plain = recover(&surface, &[]).expect("recovers");
+    assert!(left(&plain).is_some(), "the fixture: recover leaves faces");
+    let r = recover_split(&surface, &[], 6).expect("recovers with split rounds");
+    assert_eq!(left(&r), None, "the restoring step still leaves faces");
+    reported(&surface, &plain, &r);
+    assert_eq!(r.steiner.len(), 17, "points added");
 }
 
 #[test]
