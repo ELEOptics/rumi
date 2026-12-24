@@ -118,6 +118,11 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
 - Run: when the mesh was made without the cap because the run under it failed, the run also holds `thin_wall_cap.json`,
   `{"dropped": "<the error under the cap>"}`, and every reuse of the run writes the same warning to stderr. The run's id does not depend on it,
   and any other run has no such file.
+- Run (CR [#3432], ADR-0093): when the file has gaps over the chord (E4-05 step 6 (b), File gap), the run also holds `file_gaps.json`,
+  `{"warnings": ["<one text per gap, the largest first>"]}`. The texts go to stderr before anything is meshed (the first 20, then how many
+  more there are), and again on every reuse of the run. A text names the solid's part when there are several, the face, the edge or
+  vertex, the gap, the chord and their sum, and says that the file may have been read wrongly when the gap is over `h`. When the mesh
+  fails, the error's detail ends with the largest gap as a possible cause. The run's id does not depend on it.
 - Errors: `Failed { what: "chord" }` for a chord not finite, not above zero or over `h`, before anything is read or
   meshed; and for a tag no face has, before the runs root is touched for parts, and leaving no run for a STEP.
 - Run: `params.json` adds `chord_mm` (when `default` is given) and `chord_by_tag` (`[{"chord_mm", "tag"}]`, sorted by
@@ -644,3 +649,4 @@ edges.
 [#3370]: https://github.com/ELEOptics/rumi/issues/3370
 [#3414]: https://github.com/ELEOptics/rumi/issues/3414
 [#3417]: https://github.com/ELEOptics/rumi/issues/3417
+[#3432]: https://github.com/ELEOptics/rumi/issues/3432

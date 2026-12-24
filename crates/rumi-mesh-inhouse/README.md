@@ -135,6 +135,9 @@ One or several solids per model. Several solids become one bonded mesh (below).
   and nothing in the result says that the cap was dropped: a `warning:` line on stderr does, with the capped run's error. A run directory keeps that error in
   `thin_wall_cap.json`, and each reuse of the run warns again. There is no second run where the cap left every surface as it was. Tet10's mid nodes and the check that a named face kept a triangle
   (`faces::reached`) come after and are not covered.
+- An edge or vertex the file puts farther off its face than the chord is meshed and warned of (`gaps.rs`, ADR-0093): on stderr before the mesh,
+  in the error when the mesh fails, and in the run's `file_gaps.json`, which each reuse says again. `run_warnings(run_dir)` gives those
+  texts and the dropped cap's, for a caller with no stderr to read (the `mesh` tool's `warnings`).
 - A quad of two shared triangles that one solid's restoring step (spec E4-08 step 1) puts on its other diagonal is put on
   it in both solids' surfaces (`adopt_swaps`), and the two are tetrahedralized again, at most `RESTORE_SPLIT_ROUNDS`
   times. The check that a bonded tag holds its surface's triangles exactly is unchanged: it refuses a quad the solids

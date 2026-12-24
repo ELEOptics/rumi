@@ -15,6 +15,7 @@
 - Amended: CR [#3375] (flat faces): the plane snap (Outputs, step 8), and step 6's bowed piece, sized or not, with the Termination sentence it corrects; the user approves it on 2026-12-19 ("Approve"), relayed by the director (ADR-0085)
 - Amended: CR [#3414]: the thin-wall cap (its own part after step 8), the graded pieces (step 2) and the too-big pass (step 5); the user approves it on 2026-12-23 ("Approve", and "Stop at 1/30" for `MESH_THIN_LEAST`), relayed by the director; four corrections of its wording to what the code does, approved under the user's delegation of 2026-12-23
 - Amended: CR [#3428]: step 3's cut keeps off the face's own turning loops; accepted by the director on 2026-12-23 under the user's delegation of that day
+- Amended: CR [#3432]: a file gap (step 6 (b)) is meshed and listed (`file_gaps`), and the `mesh-surf gap` error is gone (ADR-0093); the user approves it on 2026-12-23 ("Approve all"), relayed by the director
 - Source: Chew, "Constrained Delaunay triangulations", Algorithmica 4 (1989); Ruppert, "A Delaunay refinement
   algorithm for quality 2-dimensional mesh generation", J. Algorithms 18 (1995); Shewchuk, "Delaunay refinement
   algorithms for triangular mesh generation", Comput. Geom. 22 (2002); the sag of a chord on a circle of radius R,
@@ -27,6 +28,10 @@
   - `Params { chord: DistTol, angle: AngTol, max_points_per_face: usize, sizing: Option<Sizing> }` with
     `Params::default()` from `rumi_core::tolerance::{MESH_CHORD, MESH_ANGLE}`, `DEFAULT_FACE_BUDGET` and
     `sizing: None`
+  - `file_gaps(brep: &Brep, solid: SolidId, params: &Params, chords: &BTreeMap<FaceId, DistTol>) -> Vec<FileGap>` (CR [#3432]):
+    the file gaps (step 6 (b)) of the solid's faces, each face at its own chord as in `mesh_with_chords`, the largest first.
+    `FileGap { face: FaceId, at: GapAt, size: Length, chord: DistTol }`, `GapAt` being `Edge(EdgeId)` or `Vertex(VertexId)`;
+    `FileGap::advised_chord()` is a chord at which it is none. The caller warns of them: `mesh` itself says nothing.
   - `Sizing { max_edge: Length, min_angle: Angle }` (`rumi_core` newtypes, ADR-0009): both fields are required, with no
     default and no `rumi_core::tolerance` constant (the caller's size and floor, as `RadiusEdge` is for the volume
     mesher)
@@ -53,7 +58,7 @@ merge by coordinate.
   `mesh_with_chords(brep, solid, &Params, &BTreeMap<FaceId, DistTol>) -> Result<(SurfaceMesh, SplitReport), Error>`
   meshes each face named in the map at its own chord and every other face at `params.chord`. An edge is cut at the
   smallest chord of its faces, so a curve two faces share is sampled once at the finer of their chords. A face cut is
-  held to its own face's chord. Every Output bound on `chord` (centroid sag, segment sag, the gap gate) reads "the
+  held to its own face's chord. Every Output bound on `chord` (centroid sag, segment sag, the file gaps) reads "the
   face's chord". A key that is not a face of `solid`, or a chord not finite or not above zero, is
   `Failed { what: "mesh-surf params" }` naming the face. An empty map is `mesh_capped`, mesh for mesh. A chord finer
   than `MESH_CHORD` is taken as given; the face budget still refuses a runaway.
@@ -91,17 +96,15 @@ merge by coordinate.
   `PcurveOnEdge` bounds); interior nodes are `S(u, v)` exactly. A node of a face whose surface is a plane normal to an
   axis has that plane's coordinate exactly (the plane snap, CR [#3375]): a vertex or edge sample off it by rounding
   (an inch file's import, a rational edge) is moved onto it, by at most `COINCIDENT`; a node farther off is left where
-  it is (on the face within its edge's or vertex's tolerance, which the gap gate holds to `chord`). The volume mesher's
+  it is (on the face within its edge's or vertex's tolerance, which may be over `chord`: a file gap, step 6 (b)). The volume mesher's
   facet split (ADR-0040) needs a planar patch's triangles exactly coplanar, and one node an ulp off breaks the patch
   (NIST ftc_08 rc's vertices 354 and 355, 1.8e-15 mm off z = 0 from the inch import). A node on two such faces lies on
   two planes normal to different axes and takes both coordinates. Every triangle's centroid lies within `chord` of the
-  face (per-triangle rule of the insertion loop) and every edge segment's sag is within `chord`.
+  face (per-triangle rule of the insertion loop) and every edge segment's sag is within `chord`. A triangle at a file gap
+  (step 6 (b), ADR-0093) is within `chord` plus the gap of the face instead.
 - Errors: `Failed` for a numerical failure (an inversion that does not converge, a loop that crosses itself in `(u, v)`,
   a face that is over its insertion budget, a generated tag that collides with a given one, a non-finite value);
-  the detail names the face index. `Failed { what: "mesh-surf gap", detail }` for a face whose largest edge or vertex
-  tolerance exceeds `params.chord` (ADR-0045): the detail names the face, the entity (`edge <i>` or `vertex <i>`), its
-  tolerance, the chord it would need (that tolerance) and `read_healed`. The gate fires at `mesh`'s entry, before any
-  sample, so no partial mesh exists; it adds no `rumi-core::tolerance` constant, reading the caller's chord.
+  the detail names the face index. An edge or vertex tolerance over the chord is no error (ADR-0093): `file_gaps` lists it.
   `NotImplemented` for the unsupported forms listed under "Out of scope".
   A partial mesh is never returned.
 
@@ -271,6 +274,19 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      - The chord test still holds every fan triangle to the surface.
      - Outside the fan (`s < r`), the normal test grades the mesh toward the pole as before, and stops where a
        triangle's size reaches its distance from the pole.
+   - **File gap** (CR [#3432], ADR-0093). An edge or vertex of the face whose tolerance is over the face's `chord` is a
+     *file gap*, of the size of that tolerance.
+     - The sag of a triangle with corners on file gaps is read with those corners' own offsets taken out: `G` is moved by
+       minus a third of `P - S(uv)` for each such corner, `P` its node and `S(uv)` the surface at its `uv`. The Bowed piece
+       test moves the two ends of its side in the same way.
+     - On a triangle with a side on a piece of a file-gap edge that is under its floor (Smallest piece), the sag's limit is
+       `chord` plus the gap, and the normal test leaves out the pair of corners at that piece's ends: no split may shorten
+       the piece, and no interior point changes those two normals.
+     - Every other triangle is held to `chord` and `angle` as before, and so is every triangle of a face with no file gap.
+
+     So every triangle at a file gap is within `chord` plus the gap of the face: its corners are within the gap, and the
+     rest is held to `chord`. A piece under its floor is within the same sum, because the piece is within `chord` of the
+     edge and the edge within the gap of the face; without that limit the insertion loop would not end.
    c. with none bad, stop;
    d. for each bad triangle in index order, `locate(c)` in the CDT; insert it when the result is `OnFace`; skip it for
    `OnEdge` (a constraint edge: a point is never inserted on a boundary, which the neighbouring face shares; the sized
@@ -634,3 +650,4 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 [#3377]: https://github.com/ELEOptics/rumi/issues/3377
 [#3414]: https://github.com/ELEOptics/rumi/issues/3414
 [#3428]: https://github.com/ELEOptics/rumi/issues/3428
+[#3432]: https://github.com/ELEOptics/rumi/issues/3432

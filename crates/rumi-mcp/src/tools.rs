@@ -1344,19 +1344,27 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
             inhouse_mesh(step, &spec, &req.face_queries(), &req.chords(), runs_root)?
         }
     };
+    let warnings = match req.mesher {
+        MesherDto::Gmsh => Vec::new(),
+        MesherDto::Inhouse => {
+            rumi_mesh_inhouse::run_warnings(&run.dir).map_err(|e| core_error(&e))?
+        }
+    };
     let regions: std::collections::BTreeSet<&String> = mesh.regions.iter().collect();
     let run_id = run.id.as_str().to_string();
-    Ok(ToolOutput {
-        result: json!({
-            "run_id": run_id,
-            "hit": run.hit,
-            "nodes": mesh.nodes.len(),
-            "tets": mesh.tets.len(),
-            "regions": regions,
-            "faces": mesh.boundary.keys().collect::<Vec<_>>(),
-        }),
-        run_id,
-    })
+    let mut result = json!({
+        "run_id": run_id,
+        "hit": run.hit,
+        "nodes": mesh.nodes.len(),
+        "tets": mesh.tets.len(),
+        "regions": regions,
+        "faces": mesh.boundary.keys().collect::<Vec<_>>(),
+    });
+    // Only a run with something to warn of has the key (spec E8-01).
+    if !warnings.is_empty() {
+        result["warnings"] = json!(warnings);
+    }
+    Ok(ToolOutput { result, run_id })
 }
 
 /// The mesher that wrote a mesh run: the one list of mesh tools, matched by `read_mesh_run` and `structural_static`.
