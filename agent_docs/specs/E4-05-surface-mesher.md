@@ -14,6 +14,7 @@
 - Amended: CR [#3362]: step 6 (b)'s normal test leaves out the fan of a wide pole (a `Singular` trim whose limit normals spread past `angle`, such as a cone's apex); the user approves it on 2026-12-17 ("Approve"), relayed by the director
 - Amended: CR [#3375] (flat faces): the plane snap (Outputs, step 8), and step 6's bowed piece, sized or not, with the Termination sentence it corrects; the user approves it on 2026-12-19 ("Approve"), relayed by the director (ADR-0085)
 - Amended: CR [#3414]: the thin-wall cap (its own part after step 8), the graded pieces (step 2) and the too-big pass (step 5); the user approves it on 2026-12-23 ("Approve", and "Stop at 1/30" for `MESH_THIN_LEAST`), relayed by the director; four corrections of its wording to what the code does, approved under the user's delegation of 2026-12-23
+- Amended: CR [#3428]: step 3's cut keeps off the face's own turning loops; accepted by the director on 2026-12-23 under the user's delegation of that day
 - Source: Chew, "Constrained Delaunay triangulations", Algorithmica 4 (1989); Ruppert, "A Delaunay refinement
   algorithm for quality 2-dimensional mesh generation", J. Algorithms 18 (1995); Shewchuk, "Delaunay refinement
   algorithms for triangular mesh generation", Comput. Geom. 22 (2002); the sag of a chord on a circle of radius R,
@@ -162,9 +163,11 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      are sampled by step 2's rule, default and sized, and it splits like a seam edge in step 6 (below). The polygon of the face is the `Outer`
      loop, the cut up, the other loop, the cut down: the cut has **two uses**, at the two ends of the period, one list of samples, the
      same node ids, exactly as a seam edge's two trims; in the chart of a face with a pole the cut is the interior line a seam is. A hole
-     loop the cut would cross is a refusal of that start: the cut then starts at the **next node of the `Outer` loop** in order and the
-     test repeats, until one start crosses no hole (the hole across the closing line, #1733); when every start crosses one the face is
-     `Failed { what: "mesh-surf face", detail: "no free cut" }` and nothing is meshed, a typed error on a builder-made face
+     loop the cut would cross, or a turning loop it would meet anywhere but at its own two ends, is a refusal of that start: the cut then
+     starts at the **next node of the `Outer` loop** in order and the test repeats, until one start meets neither (the hole across the
+     closing line, #1733; a step along the axis in a rim, CR [#3428]); a turning loop's node counts as met when it lies within
+     `COINCIDENT` of the cut, measured in mm: the `(u, v)` difference scaled to length by `(|S_u|, |S_v|)` at that node; when every start
+     meets one the face is `Failed { what: "mesh-surf face", detail: "no free cut" }` and nothing is meshed, a typed error on a builder-made face
      (a file's, spike [#2666], measured three of six stand-ins).
    - **Singular trim** (`TrimKind::Singular`, a pole): it has no edge. It is the constraint segment between the `uv` of
      the previous and the next trim at the pole; both endpoints, and any other CDT point at that `v`, map to the pole's
@@ -630,3 +633,4 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 [#3375]: https://github.com/ELEOptics/rumi/issues/3375
 [#3377]: https://github.com/ELEOptics/rumi/issues/3377
 [#3414]: https://github.com/ELEOptics/rumi/issues/3414
+[#3428]: https://github.com/ELEOptics/rumi/issues/3428
