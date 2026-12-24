@@ -1562,6 +1562,46 @@ mod tests {
         }
     }
 
+    /// oracle: closed form (CR #3429). At a point tilted `t` a step along the sphere is stretched by `1 / cos^2(t / 2)` in the chart,
+    /// the same along the tilt and across it, and the two steps stay square: the chart keeps angles.
+    #[test]
+    fn a_ball_stretches_a_step_the_same_in_every_direction() {
+        let c = [3.0, -2.0, 5.0];
+        // A central difference of `h` rad is off by a relative `h^2` times the function's third derivative over its first, under
+        // 100 at 149 degrees: `h` puts that at the bound below.
+        let bound = rumi_core::tolerance::MESH_OCCT_REL.ratio().value();
+        let h = (bound / 100.0).sqrt();
+        for side in [1.0, -1.0] {
+            let ball = Ball::new(c, R, unit([1.0, 2.0, -2.0]), side);
+            let at = |t: f64, lon: f64| {
+                let p = [0, 1, 2].map(|k| {
+                    c[k] + R
+                        * (t.cos() * ball.m[k]
+                            + t.sin() * (lon.cos() * ball.e1[k] + lon.sin() * ball.e2[k]))
+                });
+                ball.project(p)
+            };
+            for deg in [30.0f64, 90.0, 130.0, 149.0] {
+                let (t, lon) = (deg.to_radians(), 0.7);
+                let slope = |a: [f64; 2], b: [f64; 2], step: f64| {
+                    [0, 1].map(|k| (b[k] - a[k]) / (2.0 * step * R))
+                };
+                let along = slope(at(t - h, lon), at(t + h, lon), h);
+                let across = slope(at(t, lon - h), at(t, lon + h), h * t.sin());
+                let want = 1.0 / (0.5 * t).cos().powi(2);
+                for (what, v) in [("along", along), ("across", across)] {
+                    let got = v[0].hypot(v[1]);
+                    assert!(
+                        (got - want).abs() <= bound * want,
+                        "{what} {deg}: {got} vs {want}"
+                    );
+                }
+                let square = along[0] * across[0] + along[1] * across[1];
+                assert!(square.abs() <= bound * want * want, "{deg}: {square}");
+            }
+        }
+    }
+
     /// oracle: closed form (CR #3429). The sphere less three discs of 44 degrees about directions 75 degrees from `-z`, a third of a turn
     /// apart. Its middle is `+z`, no outline node is more than 180 - (75 - 44) = 149 degrees from it, and `-z`, the point the
     /// sphere is seen from, is in the face: too wide by the outline's area alone. The three discs themselves are not.
