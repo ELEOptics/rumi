@@ -1,7 +1,7 @@
 # ADR-0092: a sphere face too wide for the tangent plane gets a stereographic chart
 
-Status: accepted (2026-12-23, by the user, relayed by the director, on CR [#3429]: "Approve, prototype first"; the prototype's
-results are below)
+Status: accepted (2026-12-23, by the user, relayed by the director, on CR [#3429]: "Approve, prototype first"; the
+prototype stayed inside what the CR says)
 Date: 2026-12-24
 
 ## Context
@@ -21,18 +21,18 @@ ftc_06 rd and stc_06 ap242-e3, whose sphere faces reach 130 degrees from their m
 4. **The limit is 150 degrees of tilt from the face's middle.** The projection works under 180; the limit is for the stretch, 5.6
    times at 130 degrees, 15 at 150 and 33 at 160. A whole sphere is still refused.
 
-## What the prototype gave
+## What it gives
 
-Through the whole mesher at 0.05 of the diagonal (farm job rumi-68f65f3-1224-090817, 2026-12-24, a busy host). All three were
-refused before.
+Through the whole mesher at 0.05 of the diagonal (farm job rumi-296654d-1224-104919, 2026-12-24). All three were refused before.
 
 | Part | Outcome | Worst angle | Tets | CPU |
 | -- | -- | -- | -- | -- |
-| ftc_06 ap242-e2 | under-bar | 11.45 degrees | 3,336,806 | 181 s |
-| ftc_06 rd | under-bar | 9.86 degrees | 3,316,013 | 173 s |
-| stc_06 ap242-e3 | under-bar | 8.04 degrees | 3,330,184 | 154 s |
+| ftc_06 ap242-e2 | under-bar | 11.45 degrees | 3,336,806 | 134 s |
+| ftc_06 rd | under-bar | 8.03 degrees | 3,315,357 | 124 s |
+| stc_06 ap242-e3 | under-bar | 10.58 degrees | 3,328,417 | 125 s |
 
-The other 30 fetched parts gave the surface, or the refusal, they give without the chart, bit for bit (rumi-68f65f3-1224-090834).
+The prototype, whose mean normal `a` differs in its last digits, gave the last two 9.86 and 8.04 degrees: their worst corners, where
+other faces meet, move that much with a rounding. The other 30 fetched parts give what `main` gives, bit for bit (the same job).
 
 ## No existing test changes
 
