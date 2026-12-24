@@ -16,11 +16,13 @@
 - Amended: CR [#3414]: the thin-wall cap (its own part after step 8), the graded pieces (step 2) and the too-big pass (step 5); the user approves it on 2026-12-23 ("Approve", and "Stop at 1/30" for `MESH_THIN_LEAST`), relayed by the director; four corrections of its wording to what the code does, approved under the user's delegation of 2026-12-23
 - Amended: CR [#3428]: step 3's cut keeps off the face's own turning loops; accepted by the director on 2026-12-23 under the user's delegation of that day
 - Amended: CR [#3432]: a file gap (step 6 (b)) is meshed and listed (`file_gaps`), and the `mesh-surf gap` error is gone (ADR-0093); the user approves it on 2026-12-23 ("Approve all"), relayed by the director
+- Amended: CR [#3429]: step 4's stereographic chart for the sphere faces the tangent-plane chart refuses, and its 150 degree limit; the user approves it on 2026-12-23 ("Approve, prototype first"), relayed by the director (ADR-0092)
 - Source: Chew, "Constrained Delaunay triangulations", Algorithmica 4 (1989); Ruppert, "A Delaunay refinement
   algorithm for quality 2-dimensional mesh generation", J. Algorithms 18 (1995); Shewchuk, "Delaunay refinement
   algorithms for triangular mesh generation", Comput. Geom. 22 (2002); the sag of a chord on a circle of radius R,
   `s = R (1 - cos(theta / 2))` (any geometry text); spade 2.15.1's own docs and source (MIT OR Apache-2.0,
-  `delaunay_core/refinement.rs`, `cdt.rs`); Onshape REST API 1.222, `getPartStudioFaces` (`GET /partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/tessellatedfaces`).
+  `delaunay_core/refinement.rs`, `cdt.rs`); Weisstein, "Stereographic Projection", MathWorld, eqs. 1 to 7 (it cites Snyder, "Map
+  Projections: A Working Manual", USGS Professional Paper 1395, 1987, pp. 154-163, not read here); Onshape REST API 1.222, `getPartStudioFaces` (`GET /partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/tessellatedfaces`).
   No Gmsh, OCCT (BRepMesh), Netgen or Triangle source is read (ADR-0002, ADR-0016); truck-meshalgo (Apache-2.0) may be
   read as a design reference.
 - Crate: `rumi-mesh-surf`; public entry points (ADR-0009, no bare `f64`):
@@ -204,14 +206,17 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
    so step 7 does not swap for `Face::reversed` on a chart face. The chart is a graph over the tangent plane, which
    holds where the surface normal stays well inside 90 degrees of `n`; the condition is checked, not assumed:
    - a face with more than one singular trim (a whole sphere's two poles) is
-     `NotImplemented { what: "rumi_mesh_surf::mesh: sized face with more than one pole" }`;
+     `NotImplemented { what: "rumi_mesh_surf::mesh: sized face with more than one pole" }`, unless the face is on a sphere,
+     which gets the stereographic chart below;
    - a face whose boundary normals' mean is no longer than `cos` 75 degrees (0.26; a hemisphere, whose equator's normals
-     cancel) is `NotImplemented { what: "rumi_mesh_surf::mesh: sized pole face wider than its chart" }`: `n` is not
-     taken from so short a mean;
+     cancel) is `NotImplemented { what: "rumi_mesh_surf::mesh: sized pole face wider than its chart" }`, unless the face is
+     on a sphere, as above: `n` is not taken from so short a mean;
    - otherwise, a face whose normal at any boundary vertex makes 90 degrees or more with `n` is
-     `NotImplemented { what: "rumi_mesh_surf::mesh: sized pole face past a hemisphere" }`: no plane is a chart for it;
+     `NotImplemented { what: "rumi_mesh_surf::mesh: sized pole face past a hemisphere" }`, unless the face is on a sphere,
+     as above: no plane is a chart for it;
    - otherwise, a face whose normal at any boundary vertex makes 75 degrees or more with `n` (a cap wider than about 75
-     degrees of half-width) is `NotImplemented { what: "rumi_mesh_surf::mesh: sized pole face wider than its chart" }`.
+     degrees of half-width) is `NotImplemented { what: "rumi_mesh_surf::mesh: sized pole face wider than its chart" }`,
+     unless the face is on a sphere, as above.
      The 75 degrees is a choice (CR [#3147]; 45 until then): the radial direction is foreshortened by `cos` of the tilt,
      0.26 there. The widest pole face of the NIST parts the limit decides tilts 62.3 degrees after step 6's splits, and
      lens 1's caps about 18. The boundary vertices include the seam's, so `n` leans toward the seam and a cap's widest
@@ -219,6 +224,33 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
    - after step 6, a chart triangle whose lifted 3D normal has a non-positive component along `n` is `Failed`.
    A non-spherical pole (a cone's apex) is not refused: the chart reads normals, not the surface kind, but none has
    run. With `sizing: None` a face with a pole is triangulated in `(u, v)` as before, and this paragraph does not apply.
+   *Sized, a face on a sphere that the list above refuses: a stereographic chart* (CR [#3429], ADR-0092). It is used where
+   the surface's analytic kind is a sphere (center `c`, radius `R`) and one of the refusals above would be returned; every
+   other face keeps the chart above, unchanged, and so does a spline surface in the shape of a sphere. Let the face's
+   *outline* be the loop segments that are constraints above (those traversed an odd number of times), in travel order, and
+   `a` the unit vector along `sum (p - c) x (q - c)` over the outline's segments `p` to `q`. This is the direction of the
+   face's mean outward normal over its area; a seam, traversed both ways, cancels, so `a` does not lean toward it. Let `s`
+   be `+1` where the face's outward normal points away from `c` and `-1` where it points to it, `m = s a` the direction
+   from `c` to the face's middle, and `(e1, e2, a)` a right-handed frame. A node `x`, with `d = (x - c) / |x - c|`, is the
+   chart point `2 R (d . e1, d . e2) / (1 + d . m)`, in mm: the projection from the point `c - R m` onto the plane touching
+   the sphere at `c + R m`. A point tilted `t` from `m` lies `2 R tan(t / 2)` from the chart's origin, so lengths there are
+   stretched by `1 / cos^2(t / 2)` along the tilt (its derivative over `R`) and across it (over `R sin t`) alike: angles are
+   kept, and a circle on the sphere, the cut of a plane linear in `d`, is a circle in the chart.
+   - *A pole* is one more vertex of the chart, on the outline or inside it, whether the face has one or two. The chart has
+     nothing singular there.
+   - *The lift* is closed: with `(X, Y)` the chart point over `2 R` and `q = X^2 + Y^2`, `d = (2 X e1 + 2 Y e2 + (1 - q) m) /
+     (1 + q)`, then `query::closest_point` at `c + R d` for `(u, v)`, and the node is `S(wrap(u, v))`. A node more than
+     `COINCIDENT` from `c + R d` is `Failed`.
+   - *Steps 5 and 6* run on this chart as on the one above, with their 3D tests. A triangle's circumcenter is placed at the
+     sphere point along the triangle's own normal, the center of its circle on the sphere. The area limit of step 5 is read
+     in the chart, where areas are never smaller than on the sphere, so it still bounds the true area; near a wide rim it
+     asks for more triangles than it needs (at the size of 1 mm on a radius of 10 mm, a cap of 130 degrees gets about 8
+     times the triangles its area does).
+   - *Refusals:* a face with no outline (a whole sphere) stays `sized face with more than one pole`. A face whose outline has
+     a non-positive signed area in the chart holds the point `c - R m`, and one with an outline node tilted 150 degrees or
+     more from `m` is stretched 15 times or more; both are `NotImplemented { what: "rumi_mesh_surf::mesh: sized pole face
+     wider than its chart" }`. The 150 degrees is a choice: the widest NIST face is at 130, stretched 5.6 times.
+   - After step 6, a triangle whose 3D normal does not point to the face's outward side at its own centroid is `Failed`.
 5. **Classify** by `refine(RefinementParameters::default().keep_constraint_edges().with_max_additional_vertices(0) .exclude_outer_faces(true))`: spade marks the faces outside the constraints by odd winding in
    `RefinementResult::excluded_faces`, holes included, and with zero additional vertices adds none and splits no
    constraint (spade's `refine`, `cdt.rs`). Keep the others. This is the only classification: no ray cast, no
@@ -616,9 +648,9 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
   circumcentre is skipped (`invert` does not converge, it lands in a face not live, in no kept triangle), where its
   boundary piece is refused as too short, and where the "no lower" stop fires. Grading other than
   the thin-wall cap's, and a full Ruppert split (every encroached piece, whether or not a bad triangle asks) are out of scope.
-- Sized faces with a pole that the chart does not cover: more than one pole on a face, a cap of 75 degrees or more,
-  and a face past a hemisphere (CR [#3147]). They are `NotImplemented`; an atlas of charts is a later item. A cap
-  between 18 and 75 degrees is accepted; a 60-degree cap and a cone's apex have tests.
+- Sized faces with a pole that no chart covers: a whole sphere, a sphere face 150 degrees or more from its middle (CR
+  [#3429]), and, on a surface that is no analytic sphere, more than one pole, a cap of 75 degrees or more, and a face past
+  a hemisphere (CR [#3147]). They are `NotImplemented`; an atlas of charts is a later item.
 - Edge grading and a size that varies over the solid (one `h` per call); a triangle count or wall-time bar.
 - Curved-edge midpoints, higher-order elements, anisotropic sizing and a size field.
 - A `rumi` CLI or MCP tool and its `rumi-jobs` run (the volume mesher adds them, ADR-0010).
@@ -650,4 +682,5 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 [#3377]: https://github.com/ELEOptics/rumi/issues/3377
 [#3414]: https://github.com/ELEOptics/rumi/issues/3414
 [#3428]: https://github.com/ELEOptics/rumi/issues/3428
+[#3429]: https://github.com/ELEOptics/rumi/issues/3429
 [#3432]: https://github.com/ELEOptics/rumi/issues/3432
