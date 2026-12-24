@@ -5,6 +5,9 @@
 //! outward normal of the boundary nodes' normals. A node is the chart point `((x - o) . e1, (x - o) . e2)`, in
 //! mm; the pole is one ordinary interior point and the seam is no constraint. Steps 5 and 6 run on the chart's
 //! CDT, and a vertex they add is lifted back to the surface ([`Lifter::lift`]).
+//!
+//! No plane is such a chart for a face that turns too far. Where that chart is refused and the surface is a sphere, the
+//! face gets a stereographic one instead ([`Ball`], CR #3429), which covers any part of a sphere but one point.
 
 use crate::Params;
 use crate::edges::EdgeCache;
@@ -14,6 +17,7 @@ use rumi_brep::{Brep, FaceId};
 use rumi_core::Error;
 use rumi_core::tolerance::COINCIDENT;
 use rumi_core::units::{Length, Param, Point3, Vector3};
+use rumi_nurbs::Analytic;
 use spade::Triangulation;
 use spade::handles::FixedVertexHandle;
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,6 +26,17 @@ use std::collections::{BTreeMap, BTreeSet};
 /// foreshortened by its cosine, 0.26 (spec E4-05, step 4; CR #3147). A choice, not a derived value: the widest pole
 /// face of the NIST parts that meshes at all tilts 62.3 degrees after its splits, and lens 1's caps about 18.
 const MAX_TILT: f64 = 5.0 * std::f64::consts::PI / 12.0;
+
+/// The widest an outline node of a sphere face may tilt from the middle of its stereographic chart, in rad: 150 degrees,
+/// where lengths are stretched 15 times (spec E4-05, step 4; CR #3429). A choice, not a derived value: the widest sphere
+/// face of the NIST parts is at 130 degrees, stretched 5.6 times.
+const MAX_BALL_TILT: f64 = 5.0 * std::f64::consts::PI / 6.0;
+
+/// The refusal of a face too wide for its chart.
+const WIDE: &str = "rumi_mesh_surf::mesh: sized pole face wider than its chart";
+
+/// The refusal of a face with no pole or more than one, and of a whole sphere.
+const POLES: &str = "rumi_mesh_surf::mesh: sized face with more than one pole";
 
 /// Newton's iteration limit for a lift (spec E4-05, step 4).
 const LIFT_ITERATIONS: usize = 30;
@@ -124,6 +139,115 @@ impl Frame {
 fn unit(a: V3) -> V3 {
     let l = dot(a, a).sqrt();
     a.map(|x| x / l)
+}
+
+/// The stereographic chart of a face on a sphere (CR #3429; the projection's formulas: E. W. Weisstein, "Stereographic
+/// Projection", MathWorld, eqs. 1 to 7): the sphere seen from its point opposite the face's middle, on the plane that
+/// touches it at the middle.
+#[derive(Clone, Copy, Debug)]
+struct Ball {
+    /// The sphere's centre and radius.
+    c: V3,
+    r: f64,
+    /// `(e1, e2, a)` is right-handed, `a` the mean outward normal of the face.
+    e1: V3,
+    e2: V3,
+    /// The direction from `c` to the face's middle, `side` times `a`.
+    m: V3,
+    /// `+1` where the face's outward normal points away from `c`, `-1` where it points to it.
+    side: f64,
+}
+
+impl Ball {
+    /// The chart of the sphere about `c` of radius `r` for a face of mean outward normal `a`.
+    fn new(c: V3, r: f64, a: V3, side: f64) -> Self {
+        let f = Frame::new(c, a);
+        Self {
+            c,
+            r,
+            e1: f.e1,
+            e2: f.e2,
+            m: a.map(|x| side * x),
+            side,
+        }
+    }
+
+    /// The chart of the face whose outline is `outline`, node positions `at`; `None` where it is too wide: an outline node tilted
+    /// `MAX_BALL_TILT` or more from the middle, or an outline that does not go round the face in the chart (its signed area is not
+    /// positive), which then holds the point the sphere is seen from.
+    fn over(
+        outline: &[(usize, usize)],
+        at: impl Fn(usize) -> V3,
+        c: V3,
+        r: f64,
+        side: f64,
+    ) -> Option<Self> {
+        let ball = Self::new(c, r, middle(outline, &at, c)?, side);
+        let twice_area: f64 = outline
+            .iter()
+            .map(|&(p, q)| {
+                let (x, y) = (ball.project(at(p)), ball.project(at(q)));
+                x[0] * y[1] - x[1] * y[0]
+            })
+            .sum();
+        let near = outline
+            .iter()
+            .all(|&(p, _)| ball.tilt(at(p)) < MAX_BALL_TILT);
+        (near && twice_area > 0.0).then_some(ball)
+    }
+
+    /// The chart point of the 3D point `p`, taken along its direction from the centre.
+    fn project(&self, p: V3) -> [f64; 2] {
+        let d = unit(sub(p, self.c));
+        let k = 2.0 * self.r / (1.0 + dot(d, self.m));
+        [k * dot(d, self.e1), k * dot(d, self.e2)]
+    }
+
+    /// The sphere point at the chart point `xy`: the inverse of [`Ball::project`].
+    fn target(&self, xy: [f64; 2]) -> V3 {
+        let [x, y] = xy.map(|t| t / (2.0 * self.r));
+        let q = x * x + y * y;
+        [0, 1, 2].map(|k| {
+            let d = (2.0 * (x * self.e1[k] + y * self.e2[k]) + (1.0 - q) * self.m[k]) / (1.0 + q);
+            self.c[k] + self.r * d
+        })
+    }
+
+    /// The angle at the centre between `p` and the face's middle.
+    fn tilt(&self, p: V3) -> f64 {
+        dot(unit(sub(p, self.c)), self.m).clamp(-1.0, 1.0).acos()
+    }
+}
+
+/// How a chart's points and the surface's correspond.
+#[derive(Clone, Copy, Debug)]
+enum Map {
+    /// The tangent plane at the pole (spec E4-05, step 4).
+    Tangent(Frame),
+    /// The stereographic chart of a sphere face the tangent plane is refused for (CR #3429).
+    Ball(Ball),
+}
+
+impl Map {
+    /// The chart point of the 3D point `p`.
+    fn project(&self, p: V3) -> [f64; 2] {
+        match self {
+            Map::Tangent(frame) => frame.project(p),
+            Map::Ball(ball) => ball.project(p),
+        }
+    }
+
+    /// Whether the triangle `p`, counter-clockwise in the chart, faces the surface's outward side: along the chart's
+    /// normal, or on a sphere along the normal at its own centroid.
+    fn outward(&self, p: [V3; 3]) -> bool {
+        let n = match self {
+            Map::Tangent(frame) => frame.n,
+            Map::Ball(b) => {
+                [0, 1, 2].map(|k| b.side * ((p[0][k] + p[1][k] + p[2][k]) / 3.0 - b.c[k]))
+            }
+        };
+        dot(cross(sub(p[1], p[0]), sub(p[2], p[0])), n) > 0.0
+    }
 }
 
 /// Lifts chart points to the face's surface.
@@ -278,6 +402,29 @@ impl<'a> Lifter<'a> {
         best.map(|(_, c)| c)
     }
 
+    /// The surface point at the sphere point `x`, with its unwrapped `uv`.
+    ///
+    /// # Errors
+    /// `Error::Failed` when the surface point is more than `COINCIDENT` from `x`, or the surface cannot be evaluated.
+    fn on_ball(&self, x: V3) -> Result<([f64; 2], Point3), Error> {
+        let near = closest_point(self.brep, self.face, point(x))?;
+        let w = [near.uv.0.value(), near.uv.1.value()];
+        let q = self.wrap(w);
+        let s = self
+            .brep
+            .surface(self.brep.face(self.face).surface)
+            .evaluate(q[0], q[1])
+            .map_err(|e| self.fail(format!("surface: {e}")))?;
+        let off = sub(xyz(s), x);
+        let (miss, tol) = (dot(off, off).sqrt(), COINCIDENT.length().value());
+        if miss.is_nan() || miss > tol {
+            return Err(self.fail(format!(
+                "a lifted point of the sphere's chart is {miss} mm from its sphere point, past {tol} mm"
+            )));
+        }
+        Ok((w, s))
+    }
+
     /// The face's outward unit normal at an unwrapped `uv`, `None` at a pole.
     fn normal(&self, uv: [f64; 2]) -> Option<V3> {
         let q = self.wrap(uv);
@@ -287,11 +434,83 @@ impl<'a> Lifter<'a> {
     }
 }
 
+/// The boundary segments of `rings` between two nodes, each with how often it is traversed: a seam's twice, once per
+/// trim, so an odd count is a constraint.
+fn segments(rings: &[Vec<Boundary>]) -> BTreeMap<(usize, usize), usize> {
+    let mut count = BTreeMap::new();
+    for (p, q) in steps(rings) {
+        *count.entry((p.min(q), p.max(q))).or_default() += 1;
+    }
+    count
+}
+
+/// The segments of `rings` between two nodes, in travel order.
+fn steps(rings: &[Vec<Boundary>]) -> impl Iterator<Item = (usize, usize)> + '_ {
+    rings.iter().flat_map(|ring| {
+        (0..ring.len())
+            .map(|k| (ring[k].node, ring[(k + 1) % ring.len()].node))
+            .filter(|(p, q)| p != q)
+    })
+}
+
+/// The direction of the mean outward normal over the area of a face whose outline is `outline`: the unit vector along
+/// `sum (p - c) x (q - c)` over its segments, which a loop winds counter-clockwise about the outward normal. `None` when
+/// there is no such direction (no outline).
+fn middle(outline: &[(usize, usize)], at: impl Fn(usize) -> V3, c: V3) -> Option<V3> {
+    let sum = outline.iter().fold([0.0; 3], |s, &(p, q)| {
+        let x = cross(sub(at(p), c), sub(at(q), c));
+        [0, 1, 2].map(|k| s[k] + x[k])
+    });
+    let a = unit(sum);
+    a.iter().all(|x| x.is_finite()).then_some(a)
+}
+
+/// The face the tangent-plane chart refuses with `what`: triangulated in the stereographic chart when its surface is a
+/// sphere (CR #3429), else that refusal.
+///
+/// # Errors
+/// `Error::NotImplemented` with `what` when the surface is no sphere, for a whole sphere, and for a face an outline node of
+/// which is `MAX_BALL_TILT` or more from its middle; `Error::Failed` as [`triangulate`].
+fn on_a_sphere(
+    brep: &Brep,
+    face: FaceId,
+    rings: &[Vec<Boundary>],
+    cache: &mut EdgeCache<'_>,
+    params: &Params,
+    what: &'static str,
+) -> Result<Vec<[usize; 3]>, Error> {
+    let refused = |what| Err(Error::NotImplemented { what });
+    let Some(Analytic::Sphere { frame, radius }) = brep.surface(brep.face(face).surface).analytic()
+    else {
+        return refused(what);
+    };
+    let (c, r) = (xyz(frame.origin), radius.value());
+    let lifter = Lifter::new(brep, face)?;
+    let count = segments(rings);
+    let outline: Vec<(usize, usize)> = steps(rings)
+        .filter(|&(p, q)| count[&(p.min(q), p.max(q))] % 2 == 1)
+        .collect();
+    let at = |i: usize| xyz(cache.positions()[i]);
+    if outline.is_empty() {
+        return refused(POLES);
+    }
+    let side = rings
+        .iter()
+        .flatten()
+        .filter(|p| !p.pole)
+        .find_map(|p| Some(dot(lifter.normal(p.uv)?, sub(at(p.node), c)).signum()))
+        .ok_or_else(|| lifter.fail("no boundary node has a normal".to_string()))?;
+    let Some(ball) = Ball::over(&outline, at, c, r, side) else {
+        return refused(WIDE);
+    };
+    fill(brep, face, rings, cache, params, lifter, Map::Ball(ball))
+}
+
 /// Triangulates a sized face with one pole in the chart. `rings` are the face's loops' boundary points in travel
 /// order, wound by the loops: a segment whose two nodes occur an odd number of times among them is a constraint.
 ///
 /// # Errors
-/// `Error::NotImplemented` for a face with more than one pole, one whose boundary normals' mean is short or one of
+/// `Error::NotImplemented`, unless the face is on a sphere and [`on_a_sphere`] takes it, for a face with more than one pole, one whose boundary normals' mean is short or one of
 /// them is 75 degrees or more from the chart's normal (wider than its chart), or one of them is 90 degrees or more
 /// from it (past a hemisphere); `Error::Failed` when
 /// a lift misses, the face is over its insertion budget, or a chart triangle faces away from the chart's normal.
@@ -316,14 +535,9 @@ pub(crate) fn triangulate(
         .map(|p| p.node)
         .collect();
     if poles.len() != 1 {
-        return Err(Error::NotImplemented {
-            what: "rumi_mesh_surf::mesh: sized face with more than one pole",
-        });
+        return on_a_sphere(brep, face, rings, cache, params, POLES);
     }
     let pole = *poles.first().expect("one pole");
-    let wide = Error::NotImplemented {
-        what: "rumi_mesh_surf::mesh: sized pole face wider than its chart",
-    };
     let lifter = Lifter::new(brep, face)?;
     // The mean of the boundary nodes' outward normals (the pole's is undefined and left out): `n`.
     let mut seen = BTreeSet::new();
@@ -341,20 +555,40 @@ pub(crate) fn triangulate(
     let cos = MAX_TILT.cos();
     let len = dot(mean, mean).sqrt();
     if len.is_nan() || len <= cos {
-        return Err(wide);
+        return on_a_sphere(brep, face, rings, cache, params, WIDE);
     }
     let n = unit(mean);
     // A boundary normal at 90 degrees or more from `n`: no plane is a chart for the face (CR #3147).
     if normals.iter().any(|v| dot(*v, n) <= 0.0) {
-        return Err(Error::NotImplemented {
-            what: "rumi_mesh_surf::mesh: sized pole face past a hemisphere",
-        });
+        let past = "rumi_mesh_surf::mesh: sized pole face past a hemisphere";
+        return on_a_sphere(brep, face, rings, cache, params, past);
     }
     if normals.iter().any(|v| dot(*v, n) <= cos) {
-        return Err(wide);
+        return on_a_sphere(brep, face, rings, cache, params, WIDE);
     }
     let o = xyz(cache.positions()[pole]);
-    let frame = Frame::new(o, n);
+    let map = Map::Tangent(Frame::new(o, n));
+    fill(brep, face, rings, cache, params, lifter, map)
+}
+
+/// Triangulates the face in the chart `map`: the CDT of its boundary nodes, then steps 5 and 6 in the chart's plane.
+///
+/// # Errors
+/// `Error::Failed` when two nodes are one chart point, a loop crosses itself, a lift misses, the face is over its insertion
+/// budget, or a triangle does not face outward.
+fn fill(
+    brep: &Brep,
+    face: FaceId,
+    rings: &[Vec<Boundary>],
+    cache: &mut EdgeCache<'_>,
+    params: &Params,
+    lifter: Lifter<'_>,
+    map: Map,
+) -> Result<Vec<[usize; 3]>, Error> {
+    let fail = |detail: String| Error::Failed {
+        what: "mesh-surf face",
+        detail: format!("face {}: {detail}", face.index()),
+    };
     // The chart's CDT: one vertex per node.
     let mut cdt = Cdt::new();
     let mut node_of: Vec<usize> = Vec::new();
@@ -365,7 +599,7 @@ pub(crate) fn triangulate(
             continue;
         }
         let pos = xyz(cache.positions()[p.node]);
-        let [x, y] = frame.project(pos);
+        let [x, y] = map.project(pos);
         let h = insert_uv(&mut cdt, x, y).map_err(|e| fail(format!("insert: {e}")))?;
         if h.index() < node_of.len() {
             return Err(fail(format!(
@@ -380,18 +614,7 @@ pub(crate) fn triangulate(
     }
     // A segment whose nodes occur an odd number of times among the trims is a constraint: the seam is
     // traversed once per trim, so it is not one.
-    let mut count: BTreeMap<(usize, usize), usize> = BTreeMap::new();
-    for ring in rings {
-        for (k, p) in ring.iter().enumerate() {
-            let q = &ring[(k + 1) % ring.len()];
-            if p.node != q.node {
-                *count
-                    .entry((p.node.min(q.node), p.node.max(q.node)))
-                    .or_default() += 1;
-            }
-        }
-    }
-    for (&(a, b), &c) in &count {
+    for ((a, b), c) in segments(rings) {
         if c % 2 == 1 {
             let (ha, hb) = (handle[&a], handle[&b]);
             if !cdt.can_add_constraint(ha, hb) {
@@ -401,11 +624,7 @@ pub(crate) fn triangulate(
         }
     }
     let boundary = node_of.len();
-    let mut plane = ChartPlane {
-        lifter,
-        frame,
-        uv_of,
-    };
+    let mut plane = ChartPlane { lifter, map, uv_of };
     // Steps 5 and 6, as on a uv face, in the chart's plane.
     crate::refine::run(
         brep,
@@ -432,7 +651,7 @@ pub(crate) fn triangulate(
         }
         // Counter-clockwise in the chart is counter-clockwise seen along the outward normal: no swap.
         let p = [a, b, c].map(|i| xyz(cache.positions()[i]));
-        if dot(cross(sub(p[1], p[0]), sub(p[2], p[0])), n) <= 0.0 {
+        if !map.outward(p) {
             return Err(fail(format!(
                 "chart triangle {a}, {b}, {c} does not face along the chart's normal"
             )));
@@ -446,7 +665,7 @@ pub(crate) fn triangulate(
 /// [`Lifter::lift`], and the chord is read by `closest_point` (spec E4-05, step 6, "Chord read").
 struct ChartPlane<'a> {
     lifter: Lifter<'a>,
-    frame: Frame,
+    map: Map,
     /// The (wrapped) uv of each CDT vertex, for the normals at a triangle's corners.
     uv_of: Vec<[f64; 2]>,
 }
@@ -478,8 +697,28 @@ impl Plane for ChartPlane<'_> {
         Ok(closest_point(brep, face, point(g))?.distance.value())
     }
 
-    fn place(&self, _: &Brep, _: FaceId, _: &[[f64; 2]; 3], c: [f64; 3]) -> Option<[f64; 2]> {
-        let at = self.frame.project(c);
+    fn place(
+        &self,
+        brep: &Brep,
+        face: FaceId,
+        uv: &[[f64; 2]; 3],
+        c: [f64; 3],
+    ) -> Option<[f64; 2]> {
+        let at = match &self.map {
+            Map::Tangent(frame) => frame.project(c),
+            // The centre of the triangle's circle on the sphere lies along the triangle's own normal. The direction of its 3D
+            // circumcentre is the opposite one when the circle is wider than a hemisphere, and lost when it is one.
+            Map::Ball(b) => {
+                let surface = brep.surface(brep.face(face).surface);
+                let mut p = [[0.0; 3]; 3];
+                for (p, uv) in p.iter_mut().zip(uv) {
+                    let q = self.lifter.wrap(*uv);
+                    *p = xyz(surface.evaluate(q[0], q[1]).ok()?);
+                }
+                let n = unit(cross(sub(p[1], p[0]), sub(p[2], p[0])));
+                b.project([0, 1, 2].map(|k| b.c[k] + b.r * b.side * n[k]))
+            }
+        };
         at.iter().all(|x| x.is_finite()).then_some(at)
     }
 
@@ -500,13 +739,24 @@ impl Plane for ChartPlane<'_> {
         cache: &mut EdgeCache<'_>,
     ) -> Result<(), Error> {
         let first = node_of.len();
+        let frame = match &self.map {
+            Map::Tangent(frame) => *frame,
+            Map::Ball(ball) => {
+                for i in first..cdt.num_vertices() {
+                    let (w, s) = self.lifter.on_ball(ball.target(Self::xy(cdt, i)))?;
+                    node_of.push(cache.add_node(s));
+                    self.uv_of.push(self.lifter.wrap(w).map(Param::value));
+                }
+                return Ok(());
+            }
+        };
         // The height above the tangent plane of each vertex: its node's, or, for a vertex not yet lifted, the
         // mean of its neighbours' (spread outward from the lifted ones).
         let mut at: Vec<Option<f64>> = (0..cdt.num_vertices())
             .map(|i| {
                 node_of
                     .get(i)
-                    .map(|&n| self.frame.height(xyz(cache.positions()[n])))
+                    .map(|&n| frame.height(xyz(cache.positions()[n])))
             })
             .collect();
         let mut pending: Vec<usize> = (first..cdt.num_vertices()).collect();
@@ -540,9 +790,9 @@ impl Plane for ChartPlane<'_> {
             pending = next;
         }
         for (i, z) in at.iter().enumerate().skip(first) {
-            let (w, s) =
-                self.lifter
-                    .lift(&self.frame, Self::xy(cdt, i), z.expect("seeded height"))?;
+            let (w, s) = self
+                .lifter
+                .lift(&frame, Self::xy(cdt, i), z.expect("seeded height"))?;
             node_of.push(cache.add_node(s));
             self.uv_of.push(self.lifter.wrap(w).map(Param::value));
         }
@@ -555,7 +805,7 @@ mod tests {
     use super::*;
     use rumi_brep::{BrepBuilder, LoopKind, NoChecker, TrimInput, TrimKind, VertexId};
     use rumi_core::units::{Length, Param, Point2, Point3, Vector3};
-    use rumi_nurbs::{Curve2D, Frame, circle_arc_3d, sphere_patch};
+    use rumi_nurbs::{Curve2D, Frame, Surface, circle_arc_3d, sphere_patch};
     use std::collections::BTreeMap;
     use std::f64::consts::{FRAC_PI_2, TAU};
 
@@ -1000,6 +1250,436 @@ mod tests {
                 if *what == "rumi_mesh_surf::mesh: sized pole face past a hemisphere"),
             "{past:?}"
         );
+    }
+
+    /// One face on the analytic sphere of radius `R` about the origin: longitudes 0 to `width`, latitudes `lat0` to
+    /// `lat1`. A full turn has a seam at longitude 0; a latitude of a pole is a singular trim. `hollow`: the face's
+    /// outward normal points to the centre, and its loop runs the other way (`CONVENTIONS.md`, Loop orientation).
+    fn ball_face(width: f64, lat0: f64, lat1: f64, hollow: bool) -> (Brep, FaceId, Vec<VertexId>) {
+        let mut b = BrepBuilder::new(NoChecker);
+        let z = vec3(0., 0., 1.);
+        let frame = |lon: f64, h: f64, z: Vector3| Frame {
+            origin: pt(0., 0., h),
+            x_axis: vec3(lon.cos(), lon.sin(), 0.),
+            z_axis: z,
+        };
+        let full = width == TAU;
+        let is_pole = |lat: f64| lat.abs() == FRAC_PI_2;
+        let range = |a: f64, b: f64| (Param::new(a), Param::new(b));
+        let s = b.add_surface(
+            Surface::sphere(
+                &frame(0., 0., z),
+                Length::new(R),
+                range(0., width),
+                range(lat0, lat1),
+            )
+            .unwrap(),
+        );
+        // The corners: one vertex a latitude where its two ends are one point.
+        let mut vertices = Vec::new();
+        let ends = [lat0, lat1].map(|lat| {
+            let mut at = |lon: f64| {
+                let v = b.add_vertex(pt(
+                    R * lat.cos() * lon.cos(),
+                    R * lat.cos() * lon.sin(),
+                    R * lat.sin(),
+                ));
+                vertices.push(v);
+                v
+            };
+            let first = at(0.0);
+            [
+                first,
+                if full || is_pole(lat) {
+                    first
+                } else {
+                    at(width)
+                },
+            ]
+        });
+        let arc = |b: &mut BrepBuilder, f: Frame, r: f64, a: (f64, f64), v: [VertexId; 2]| {
+            let c = circle_arc_3d(&f, Length::new(r), Param::new(a.0), Param::new(a.1)).unwrap();
+            let dom = c.domain();
+            let c = b.add_curve3d(c);
+            b.add_edge(c, dom, v)
+        };
+        let parallels = [(lat0, ends[0]), (lat1, ends[1])].map(|(lat, v)| {
+            (!is_pole(lat)).then(|| {
+                let f = frame(0., R * lat.sin(), z);
+                arc(&mut b, f, R * lat.cos(), (0., width), v)
+            })
+        });
+        let mut meridian = |lon: f64, k: usize| {
+            let f = frame(lon, 0., vec3(lon.sin(), -lon.cos(), 0.));
+            arc(&mut b, f, R, (lat0, lat1), [ends[0][k], ends[1][k]])
+        };
+        let left = meridian(0., 0);
+        let right = if full { left } else { meridian(width, 1) };
+        // (edge, against the edge, from (u, v), to (u, v), vertices), counter-clockwise in (u, v).
+        let w = width;
+        let mut sides = vec![
+            (parallels[0], false, (0., lat0), (w, lat0), ends[0]),
+            (
+                Some(right),
+                false,
+                (w, lat0),
+                (w, lat1),
+                [ends[0][1], ends[1][1]],
+            ),
+            (
+                parallels[1],
+                true,
+                (w, lat1),
+                (0., lat1),
+                [ends[1][1], ends[1][0]],
+            ),
+            (
+                Some(left),
+                true,
+                (0., lat1),
+                (0., lat0),
+                [ends[1][0], ends[0][0]],
+            ),
+        ];
+        if hollow {
+            sides.reverse();
+            for (_, against, from, to, v) in &mut sides {
+                *against = !*against;
+                std::mem::swap(from, to);
+                v.reverse();
+            }
+        }
+        let trims = sides
+            .into_iter()
+            .map(|(edge, against, from, to, vertices)| {
+                let uv = |(u, v): (f64, f64)| Point2 {
+                    x: Length::new(u),
+                    y: Length::new(v),
+                };
+                let knots = [0., 0., 1., 1.].map(Param::new).to_vec();
+                let line = Curve2D::new(1, knots, vec![uv(from), uv(to)], None).unwrap();
+                let curve = b.add_curve2d(line);
+                b.add_trim(TrimInput {
+                    edge,
+                    vertices,
+                    reversed: against && edge.is_some(),
+                    kind: edge.is_none().then_some(TrimKind::Singular),
+                    curve,
+                    domain: range(0., 1.),
+                })
+            })
+            .collect();
+        let l = b.add_loop(LoopKind::Outer, trims);
+        let f = b.add_face(s, hollow, vec![l], None);
+        (b.build().unwrap(), f, vertices)
+    }
+
+    /// The parameters of `mesh_ball`. The size is coarse: the chart's area limit asks for ever finer triangles towards a wide
+    /// rim (spec E4-05, step 4), so a cap of 149 degrees at `sized`'s 1 mm is 38,000 of them.
+    fn coarse() -> Params {
+        Params {
+            sizing: Some(crate::Sizing {
+                max_edge: Length::new(4.0),
+                min_angle: rumi_core::units::Angle::new(20f64.to_radians()),
+            }),
+            ..sized(100_000)
+        }
+    }
+
+    /// `ball_face` meshed sized: its nodes and triangles.
+    fn mesh_ball(
+        width: f64,
+        lat0: f64,
+        lat1: f64,
+        hollow: bool,
+    ) -> Result<(Vec<Point3>, Vec<[usize; 3]>), Error> {
+        let (brep, f, vs) = ball_face(width, lat0, lat1, hollow);
+        let p = coarse();
+        let mut cache = EdgeCache::new(&brep, vs, &p);
+        // As `mesh` does: a face that asks for boundary pieces to be split is triangulated again after they are.
+        for _ in 0..crate::SPLIT_ROUND_CAP {
+            let tris = crate::face::triangulate(&brep, f, &mut cache, &p)?;
+            if !cache.has_asks() {
+                return Ok((cache.positions().to_vec(), tris));
+            }
+            for piece in cache.take_asks() {
+                cache.split_piece(piece)?;
+            }
+        }
+        panic!(
+            "the face still asks after {} rounds",
+            crate::SPLIT_ROUND_CAP
+        );
+    }
+
+    /// Checks a sized mesh of `ball_face`: its area against the closed form `R^2 width (sin lat1 - sin lat0)`, every
+    /// node on the sphere, every triangle facing outward, and a border no triangle side of which lies inside the face.
+    fn check_ball(what: &str, width: f64, lat0: f64, lat1: f64) {
+        for hollow in [false, true] {
+            let what = format!("{what}, hollow {hollow}");
+            let (pos, tris) =
+                mesh_ball(width, lat0, lat1, hollow).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+            assert!(!tris.is_empty(), "{what}: no triangles");
+            let coincident = COINCIDENT.length().value();
+            let mut area = 0.0;
+            let mut sides: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+            for t in &tris {
+                let p = t.map(|i| xyz(pos[i]));
+                for q in p {
+                    assert!((dot(q, q).sqrt() - R).abs() <= coincident, "{what}: {q:?}");
+                }
+                let n = cross(sub(p[1], p[0]), sub(p[2], p[0]));
+                area += 0.5 * dot(n, n).sqrt();
+                let out = dot(n, p[0]) * if hollow { -1.0 } else { 1.0 };
+                assert!(out > 0.0, "{what}: triangle {t:?} faces inward");
+                for k in 0..3 {
+                    let (a, b) = (t[k], t[(k + 1) % 3]);
+                    *sides.entry((a.min(b), a.max(b))).or_default() += 1;
+                }
+            }
+            // On the outline: on a parallel that is not a pole, or on an end meridian of a face short of a full turn.
+            let on_outline = |i: usize| {
+                let q = xyz(pos[i]);
+                let rim = [lat0, lat1]
+                    .iter()
+                    .any(|l| l.abs() != FRAC_PI_2 && (q[2] - R * l.sin()).abs() <= coincident);
+                let end = |lon: f64| (q[0] * lon.sin() - q[1] * lon.cos()).abs() <= coincident;
+                rim || (width != TAU && (end(0.0) || end(width)))
+            };
+            for (&(a, b), &n) in &sides {
+                assert!(n <= 2, "{what}: {n} triangles at {a}-{b}");
+                assert!(
+                    n == 2 || (on_outline(a) && on_outline(b)),
+                    "{what}: a hole at {a}-{b}"
+                );
+            }
+            // The outline is a polygon within the chord of its circles, the smallest of radius `r`: the area falls short
+            // by at most about 2 chord / r, relative (as `a_cap_with_no_seam_meshes_in_the_chart`).
+            let r = [lat0, lat1]
+                .iter()
+                .filter(|l| l.abs() != FRAC_PI_2)
+                .map(|l| R * l.cos())
+                .fold(R, f64::min);
+            let exact = R * R * width * (lat1.sin() - lat0.sin());
+            let bound = 2.0 * coarse().chord.length().value() / r * exact;
+            assert!(
+                (area - exact).abs() <= bound,
+                "{what}: area {area} vs {exact}"
+            );
+        }
+    }
+
+    /// oracle: closed form (CR #3429). Caps of 70 and 90 degrees (a hemisphere), and of 120, 130 and 149 degrees, past one: the
+    /// three refusals of the tangent-plane chart. On an analytic sphere each meshes in the stereographic chart.
+    #[test]
+    fn a_wide_cap_of_an_analytic_sphere_meshes() {
+        for deg in [70.0f64, 90.0, 120.0, 130.0, 149.0] {
+            let lat0 = (90.0 - deg).to_radians();
+            check_ball(&format!("cap of {deg} degrees"), TAU, lat0, FRAC_PI_2);
+        }
+    }
+
+    /// oracle: closed form (CR #3429). A slice from pole to pole, 28.6 degrees wide (NIST ftc_06 ap242-e2's faces 11 and 12): two
+    /// poles, both on the outline.
+    #[test]
+    fn a_slice_with_two_poles_meshes() {
+        check_ball("slice", 28.6f64.to_radians(), -FRAC_PI_2, FRAC_PI_2);
+    }
+
+    /// oracle: closed form (CR #3429). Half a cap of 130 degrees (NIST ftc_06 ap242-e2's faces 6, 7, 62 and 79): the pole lies on
+    /// the outline.
+    #[test]
+    fn half_a_wide_cap_meshes() {
+        check_ball("half cap", TAU / 2.0, -40f64.to_radians(), FRAC_PI_2);
+    }
+
+    /// oracle: closed form (CR #3429). The mean outward normal over the cap's area is the axis, `(0, 0, 1)`, whatever the seam: its
+    /// segments, one each way, are not in the outline. With the seam's in one direction only it leans.
+    #[test]
+    fn a_seam_does_not_tilt_the_middle_of_a_cap() {
+        // The rim at latitude -40 degrees, then (node 36, the pole) the seam up and down between node 0 and the pole.
+        let lat = -40f64.to_radians();
+        let mut nodes: Vec<V3> = (0..36)
+            .map(|i| {
+                let u = TAU * f64::from(i) / 36.0;
+                [
+                    R * lat.cos() * u.cos(),
+                    R * lat.cos() * u.sin(),
+                    R * lat.sin(),
+                ]
+            })
+            .collect();
+        nodes.push([0.0, 0.0, R]);
+        let ring = |order: &[usize]| -> Vec<Boundary> {
+            let at = |&node: &usize| Boundary {
+                uv: [0.0; 2],
+                node,
+                pole: node == 36,
+            };
+            order.iter().map(at).collect()
+        };
+        let rim: Vec<usize> = (0..36).collect();
+        let seamed: Vec<usize> = (0..36).chain([0, 36]).collect();
+        let outline = |order: &[usize]| {
+            let rings = [ring(order)];
+            let count = segments(&rings);
+            steps(&rings)
+                .filter(|&(p, q)| count[&(p.min(q), p.max(q))] % 2 == 1)
+                .collect::<Vec<_>>()
+        };
+        let axis = |o: &[(usize, usize)]| middle(o, |i| nodes[i], [0.0; 3]).expect("a middle");
+        assert_eq!(outline(&rim), outline(&seamed));
+        let a = axis(&outline(&seamed));
+        let coincident = COINCIDENT.length().value();
+        assert!(a[0].hypot(a[1]) * R <= coincident && a[2] > 0.0, "{a:?}");
+        // One side of the seam alone would tilt it: the pole's segment closes no loop with the rim.
+        let one_way: Vec<_> = outline(&rim).into_iter().chain([(0, 36)]).collect();
+        let b = axis(&one_way);
+        assert!(b[0].hypot(b[1]) * R > coincident, "{b:?}");
+    }
+
+    /// oracle: closed form (CR #3429). A point tilted `t` from the middle lies `2 R tan(t / 2)` from the chart's origin (MathWorld,
+    /// "Stereographic Projection", eq. 7), and its chart point lifts back to it.
+    #[test]
+    fn a_ball_charts_a_tilt_at_twice_the_tangent_of_its_half() {
+        let c = [3.0, -2.0, 5.0];
+        let coincident = COINCIDENT.length().value();
+        for side in [1.0, -1.0] {
+            let ball = Ball::new(c, R, unit([1.0, 2.0, -2.0]), side);
+            for deg in [0.0f64, 30.0, 90.0, 130.0, 149.0] {
+                let (sin, cos) = deg.to_radians().sin_cos();
+                let p = [0, 1, 2].map(|k| c[k] + R * (cos * ball.m[k] + sin * ball.e1[k]));
+                let xy = ball.project(p);
+                let want = 2.0 * R * (0.5 * deg.to_radians()).tan();
+                assert!(
+                    (xy[0] - want).abs() <= coincident,
+                    "{deg}: {xy:?} vs {want}"
+                );
+                assert!(xy[1].abs() <= coincident, "{deg}: {xy:?}");
+                let off = sub(ball.target(xy), p);
+                assert!(dot(off, off).sqrt() <= coincident, "{deg}: off by {off:?}");
+            }
+        }
+    }
+
+    /// oracle: closed form (CR #3429). At a point tilted `t` a step along the sphere is stretched by `1 / cos^2(t / 2)` in the chart,
+    /// the same along the tilt and across it, and the two steps stay square: the chart keeps angles.
+    #[test]
+    fn a_ball_stretches_a_step_the_same_in_every_direction() {
+        let c = [3.0, -2.0, 5.0];
+        // A central difference of `h` rad is off by a relative `h^2` times the function's third derivative over its first, under
+        // 100 at 149 degrees: `h` puts that at the bound below.
+        let bound = rumi_core::tolerance::MESH_OCCT_REL.ratio().value();
+        let h = (bound / 100.0).sqrt();
+        for side in [1.0, -1.0] {
+            let ball = Ball::new(c, R, unit([1.0, 2.0, -2.0]), side);
+            let at = |t: f64, lon: f64| {
+                let p = [0, 1, 2].map(|k| {
+                    c[k] + R
+                        * (t.cos() * ball.m[k]
+                            + t.sin() * (lon.cos() * ball.e1[k] + lon.sin() * ball.e2[k]))
+                });
+                ball.project(p)
+            };
+            for deg in [30.0f64, 90.0, 130.0, 149.0] {
+                let (t, lon) = (deg.to_radians(), 0.7);
+                let slope = |a: [f64; 2], b: [f64; 2], step: f64| {
+                    [0, 1].map(|k| (b[k] - a[k]) / (2.0 * step * R))
+                };
+                let along = slope(at(t - h, lon), at(t + h, lon), h);
+                let across = slope(at(t, lon - h), at(t, lon + h), h * t.sin());
+                let want = 1.0 / (0.5 * t).cos().powi(2);
+                for (what, v) in [("along", along), ("across", across)] {
+                    let got = v[0].hypot(v[1]);
+                    assert!(
+                        (got - want).abs() <= bound * want,
+                        "{what} {deg}: {got} vs {want}"
+                    );
+                }
+                let square = along[0] * across[0] + along[1] * across[1];
+                assert!(square.abs() <= bound * want * want, "{deg}: {square}");
+            }
+        }
+    }
+
+    /// oracle: closed form (CR #3429). The sphere less three discs of 44 degrees about directions 75 degrees from `-z`, a third of a turn
+    /// apart. Its middle is `+z`, no outline node is more than 180 - (75 - 44) = 149 degrees from it, and `-z`, the point the
+    /// sphere is seen from, is in the face: too wide by the outline's area alone. The three discs themselves are not.
+    #[test]
+    fn a_face_that_holds_the_point_it_is_seen_from_is_too_wide() {
+        let mut nodes: Vec<V3> = Vec::new();
+        let mut holes = Vec::new();
+        for i in 0..3 {
+            let (lon, tilt) = (TAU * f64::from(i) / 3.0, 75f64.to_radians());
+            let axis = [tilt.sin() * lon.cos(), tilt.sin() * lon.sin(), -tilt.cos()];
+            let f = super::Frame::new([0.0; 3], axis);
+            let (sin, cos) = 44f64.to_radians().sin_cos();
+            let first = nodes.len();
+            for k in 0..36 {
+                let u = TAU * f64::from(k) / 36.0;
+                nodes.push(
+                    [0, 1, 2].map(|j| {
+                        R * (cos * f.n[j] + sin * (u.cos() * f.e1[j] + u.sin() * f.e2[j]))
+                    }),
+                );
+            }
+            // Counter-clockwise about the disc's axis is round the disc; the other way is round the rest.
+            holes.extend((0..36).map(|k| (first + (k + 1) % 36, first + k)));
+        }
+        let at = |i: usize| nodes[i];
+        let m = middle(&holes, at, [0.0; 3]).expect("a middle");
+        assert!(m[2] > 0.999, "{m:?}");
+        let ball = Ball::new([0.0; 3], R, m, 1.0);
+        let widest = nodes.iter().map(|&p| ball.tilt(p)).fold(0.0, f64::max);
+        assert!(widest < MAX_BALL_TILT, "{}", widest.to_degrees());
+        assert!(Ball::over(&holes, at, [0.0; 3], R, 1.0).is_none());
+        for disc in holes.chunks(36) {
+            let round: Vec<_> = disc.iter().map(|&(p, q)| (q, p)).collect();
+            assert!(Ball::over(&round, at, [0.0; 3], R, 1.0).is_some());
+        }
+    }
+
+    /// oracle: closed form (CR #3429). Three points of the parallel at latitude -30 degrees, counter-clockwise seen from above: the
+    /// circle through them, taken round the pole, has its middle at the pole, the chart's origin. Its 3D circumcenter is below the
+    /// sphere's center, in the opposite direction.
+    #[test]
+    fn a_triangle_wider_than_a_hemisphere_has_its_circle_center_on_its_own_side() {
+        let lat = -30f64.to_radians();
+        let (brep, face, _) = ball_face(TAU, lat, FRAC_PI_2, false);
+        let plane = ChartPlane {
+            lifter: Lifter::new(&brep, face).unwrap(),
+            map: Map::Ball(Ball::new([0.0; 3], R, [0.0, 0.0, 1.0], 1.0)),
+            uv_of: Vec::new(),
+        };
+        let uv = [0.0, 1.0, 2.0].map(|k| [TAU * k / 3.0, lat]);
+        let at = plane
+            .place(&brep, face, &uv, [0.0, 0.0, R * lat.sin()])
+            .expect("a place");
+        assert!(at[0].hypot(at[1]) <= COINCIDENT.length().value(), "{at:?}");
+    }
+
+    /// oracle: the spec's refusals (CR #3429). A whole sphere has no outline, and a cap of 160 degrees is past the 150 degree limit;
+    /// each is refused by name, as is the same cap seen from inside.
+    #[test]
+    fn a_whole_sphere_and_a_cap_past_150_degrees_are_refused() {
+        for hollow in [false, true] {
+            for (lat0, want) in [
+                (
+                    -FRAC_PI_2,
+                    "rumi_mesh_surf::mesh: sized face with more than one pole",
+                ),
+                (
+                    -70f64.to_radians(),
+                    "rumi_mesh_surf::mesh: sized pole face wider than its chart",
+                ),
+            ] {
+                let e = mesh_ball(TAU, lat0, FRAC_PI_2, hollow).unwrap_err();
+                assert!(
+                    matches!(&e, Error::NotImplemented { what } if *what == want),
+                    "from latitude {lat0}, hollow {hollow}: {e:?}"
+                );
+            }
+        }
     }
 
     #[test]
