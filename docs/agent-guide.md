@@ -52,7 +52,7 @@ nodes once and its temperature at every output time (`T_K_series[i]` is time `i`
 It has no top-level `nodal.json`. An
 output time that is not a multiple of `dt_s` is `invalid_request`, and the message names the nearest multiples.
 
-Over MCP the `mesh` and `inspect` results also carry `hit` (true when the run was reused).
+Over MCP the `mesh` and `inspect` results also carry `hit` (true when the run was reused). A `mesh` result with a `warnings` list needs a look before you go on: the file's own edges lie off its faces by more than the mesh's error limit (the text says by how much, and when the file may have been read wrongly), or a thin wall was meshed without its size cap.
 
 `faces` names a STEP's faces on the in-house path, where no `<stem>.faces.json` is read: each entry is
 `{"tag", "surface", "at_mm", "solid"}`, a `surface` (`{"kind": "plane", "point_mm", "normal"}`, `sphere`
