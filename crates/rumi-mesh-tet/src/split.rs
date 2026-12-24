@@ -1,8 +1,9 @@
-//! The split rounds of spec E4-08 step 1 (CR #3223): where the restoring step leaves interior faces that are not
-//! locally Delaunay, every such face is pinned by walls, and some subsegment at one of the face pair's five nodes is
-//! encroached. [`recover_split`] splits those subsegments at E4-07 step 6.1's point and recovers the split surface again,
-//! round after round, until the restoring step leaves no face or the cap is reached. Encroachment is decided in `f64`,
-//! as refinement decides it (spec E4-08, "The `f64` decision": it only chooses which point goes in).
+//! The split rounds of spec E4-08 step 1 (CR #3223, CR #3419): where the restoring step leaves interior faces that are not
+//! locally Delaunay, every such face is pinned by walls. [`recover_split`] splits the subsegments that pin one (its own
+//! edges that the segment between its two apexes does not pass strictly inside), or with none at any face the encroached
+//! ones at the faces' nodes, at E4-07 step 6.1's point, and recovers the split surface again, round after round, until the
+//! restoring step leaves no face or the cap is reached. Encroachment is decided in `f64`, as refinement decides it
+//! (spec E4-08, "The `f64` decision": it only chooses which point goes in).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -11,6 +12,7 @@ use rumi_core::{Length, Point3};
 use rumi_mesh::SurfaceMesh;
 use rumi_predicates::{Orientation, insphere, orient3d};
 
+use crate::flip::facet;
 use crate::patch::{Patches, patches};
 use crate::recover::recover_carried;
 use crate::recover::{edge_tags, split_triangle};
@@ -18,9 +20,11 @@ use crate::segment::split_point;
 use crate::{Recovered, Steiner, TetError, restore};
 
 /// `recover`, then, while the restoring step (spec E4-08 step 1) would leave interior faces that are not locally
-/// Delaunay, a split round: each subsegment at a node of such a face pair that a vertex of the tets around either of its
-/// ends strictly encroaches (inside its diametral ball) is split at E4-07 step 6.1's point (type-0 rule), and the
-/// recovered surface with the splits is recovered again. At most `max_rounds` rounds; with none it is `recover`.
+/// Delaunay, a split round: each subsegment that is an edge of such a face and that the segment between the face's two apexes
+/// does not pass strictly inside is split at E4-07 step 6.1's point (type-0 rule), and the recovered surface with the splits
+/// is recovered again. With no such subsegment at any face, each one at a node of a face pair that a vertex of the tets around
+/// either of its ends strictly encroaches (inside its diametral ball) is split instead. At most `max_rounds` rounds; with
+/// none it is `recover`.
 ///
 /// A patch that recovery refuses (`UnrecoverableFacet`, E4-07 step 6.2 (5), CR #3294) takes a facet round first: the
 /// outline subsegments of that patch that a node of the surface strictly encroaches are split at 6.1's point (type-0
@@ -406,7 +410,8 @@ fn opposite(o: Orientation) -> Orientation {
     }
 }
 
-/// The faces the restoring step leaves on `r` (on a copy) and the encroached subsegments at their nodes, sorted.
+/// The faces the restoring step leaves on `r` (on a copy) and the subsegments a split round splits for them, sorted: those
+/// that pin a face ([`pinning`]), and with none at any face the encroached ones at the faces' nodes.
 fn stuck(r: &Recovered) -> (usize, BTreeSet<[u32; 2]>) {
     let (mut store, mut patches) = (r.store.clone(), r.patches.clone());
     let faces = restore::restore(&mut store, &mut patches).faces;
@@ -426,8 +431,22 @@ fn stuck(r: &Recovered) -> (usize, BTreeSet<[u32; 2]>) {
         }
         segs.extend(uses.into_iter().filter(|&(_, n)| n == 1).map(|(e, _)| e));
     }
-    // The five nodes of each stuck face pair.
     let bad = restore::violations(&store);
+    let pins: BTreeSet<[u32; 2]> = bad
+        .iter()
+        .flat_map(|&(t, i)| {
+            let v = tri.tets[t as usize].v;
+            let f = facet(v, i);
+            let far = tri.tets[tri.tets[t as usize].adj[i] as usize].v;
+            let apex = far.into_iter().find(|u| !f.contains(u));
+            apex.map_or(Vec::new(), |e| pinning(&tri.points, f, [v[i], e]))
+        })
+        .filter(|e| segs.contains(e))
+        .collect();
+    if !pins.is_empty() {
+        return (faces, pins);
+    }
+    // No subsegment pins a face: the encroached ones at the five nodes of each stuck face pair.
     let mut five: HashSet<u32> = HashSet::new();
     for &(t, i) in &bad {
         let tv = tri.tets[t as usize].v;
@@ -519,6 +538,37 @@ fn split(
     any.then_some((next, carried))
 }
 
+/// The edges of the face `f` that pin it (spec E4-08 step 1): those the segment between the apexes `d` and `e` of its two
+/// tets does not pass strictly inside, by exact `orient3d`. Past an edge, the 2-3 flip that would remove the face makes an
+/// inverted tet, and what removes it is a flip of that edge; with none, the 2-3 flip is there. The segment meets the plane
+/// of `f` left of the directed edge x-y exactly when d, e, x, y wind against the face seen from `d`.
+fn pinning(points: &[Point3], f: [u32; 3], [d, e]: [u32; 2]) -> Vec<[u32; 2]> {
+    let at = |v: u32| points[v as usize];
+    let inside = opposite(orient3d(at(f[0]), at(f[1]), at(f[2]), at(d)));
+    (0..3)
+        .map(|k| [f[k], f[(k + 1) % 3]])
+        .filter(|&[x, y]| orient3d(at(d), at(e), at(x), at(y)) != inside)
+        .map(|[x, y]| [x.min(y), x.max(y)])
+        .collect()
+}
+
+/// [`recover_split`] with the subsegments of each round given, for a test that needs one split surface whatever the rule.
+#[cfg(test)]
+pub(crate) fn recover_with_splits(surface: &SurfaceMesh, rounds: &[&[[u32; 2]]]) -> Recovered {
+    let (mut work, mut carried, mut added) = (surface.clone(), None, Vec::new());
+    for segs in rounds {
+        let r = recover_carried(&work, &[], carried).expect("recovers");
+        added.extend(r.steiner.iter().cloned());
+        let segs = segs.iter().copied().collect();
+        let (next, patches) = split(&r, surface, &segs, &mut added).expect("splits");
+        (work, carried) = (next, Some(patches));
+    }
+    let mut r = recover_carried(&work, &[], carried).expect("recovers");
+    added.extend(r.steiner.iter().cloned());
+    r.steiner = added;
+    r
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -584,6 +634,47 @@ mod tests {
             [[0, 2], [0, 3], [0, 4], [1, 2], [1, 3], [1, 4], [2, 3]],
             "segments"
         );
+    }
+
+    /// Given the face (0,0,0), (1,0,0), (0,1,0) and two apexes straight above and below one point of its plane; when the edges
+    /// that pin it are taken, for every order of the face's corners and both orders of the apexes; then there are none with
+    /// the point inside the face, the edges the point is past with it outside, and the edge it is on with it on one.
+    /// oracle: closed-form the apex segment meets the plane at (x, y), inside exactly when x > 0, y > 0 and x + y < 1
+    #[test]
+    fn a_face_is_pinned_by_the_edges_its_apex_segment_does_not_pass_inside() {
+        let corners = [p(0.0, 0.0, 0.0), p(1.0, 0.0, 0.0), p(0.0, 1.0, 0.0)];
+        // Edges by corner: 0-1 is y = 0, 0-2 is x = 0, 1-2 is x + y = 1.
+        let cases = [
+            ((0.25, 0.25), vec![]),
+            ((0.5, -0.25), vec![[0, 1]]),
+            ((0.75, 0.75), vec![[1, 2]]),
+            ((-0.25, -0.25), vec![[0, 1], [0, 2]]),
+            ((0.5, 0.0), vec![[0, 1]]),
+            ((1.5, -0.25), vec![[0, 1], [1, 2]]),
+        ];
+        for ((x, y), want) in cases {
+            for order in [
+                [0, 1, 2],
+                [1, 2, 0],
+                [2, 0, 1],
+                [0, 2, 1],
+                [2, 1, 0],
+                [1, 0, 2],
+            ] {
+                for z in [1.0, -1.0] {
+                    let points = [
+                        corners[0],
+                        corners[1],
+                        corners[2],
+                        p(x, y, z),
+                        p(x, y, -2.0 * z),
+                    ];
+                    let mut got = pinning(&points, order, [3, 4]);
+                    got.sort_unstable();
+                    assert_eq!(got, want, "({x}, {y}), corners {order:?}, apex at {z}");
+                }
+            }
+        }
     }
 
     /// Given a patch outline of three subsegments and five nodes: one strictly inside the diametral ball of 0-1, one on

@@ -34,7 +34,8 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
 
 - `recover_split(&SurfaceMesh, protected, max_rounds) -> Result<Recovered, TetError>`: `recover` with spec E4-08 step 1's
   split rounds (CR #3223): while the restoring step would leave interior faces that are not locally Delaunay, each
-  subsegment at a node of such a face pair that a nearby vertex encroaches is split at E4-07 step 6.1's point and the
+  subsegment that pins such a face (an edge of it that the segment between its two tets' apexes does not pass strictly
+  inside; with none, each encroached one at a node of such a face pair, CR #3419) is split at E4-07 step 6.1's point and the
   split surface is recovered again, at most `max_rounds` times (`rumi_core::tolerance::RESTORE_SPLIT_ROUNDS`, 6, in the
   in-house mesher). Each round's recovery carries step 6.0's patches from the round before, split as the surface was
   (ADR-0056 across rounds, #3294): recomputed, the halves of a curved face's triangle split at a rounded point fall into
