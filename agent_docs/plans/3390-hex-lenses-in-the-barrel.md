@@ -155,3 +155,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-23 headless: approved; #3391's `reach` is the shape the draft carried, so no item changed and no new critique was needed; no Approach cell contested; the `tests-changed-approved` label is the user's to add on the draft PR (row: Choose, add or reorder rows).
 - 2026-12-23 #3411 (user): retry
 - 2026-12-23 headless: stale-doc CR #3415 accepted as work item #3416 in M1 (not Core: two READMEs and a doc comment) (row: Split, CR triage, commit order, wave dispatch).
+- 2026-12-24 #3423 (user): retry
