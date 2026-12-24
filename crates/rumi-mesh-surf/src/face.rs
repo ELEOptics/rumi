@@ -300,14 +300,10 @@ pub fn triangulate(
             rings.push(ring);
         }
     }
-    // Step 4, sized: a face with a pole is triangulated in a projected chart, not in (u, v).
-    if params.sizing.is_some()
-        && rings
-            .iter()
-            .flatten()
-            .any(|p| matches!(p.origin, Origin::Pole(_)))
-    {
-        let rings: Vec<Vec<crate::chart::Boundary>> = rings
+    // Step 4, sized: a face with a pole is triangulated in a projected chart, not in (u, v), and so is a sphere face that
+    // ends near one.
+    if params.sizing.is_some() {
+        let boundary: Vec<Vec<crate::chart::Boundary>> = rings
             .iter()
             .map(|r| {
                 r.iter()
@@ -319,7 +315,12 @@ pub fn triangulate(
                     .collect()
             })
             .collect();
-        return crate::chart::triangulate(brep, face, &rings, cache, params);
+        if boundary.iter().flatten().any(|p| p.pole) {
+            return crate::chart::triangulate(brep, face, &boundary, cache, params);
+        }
+        if let Some(tris) = crate::chart::near_a_pole(brep, face, &boundary, cache, params)? {
+            return Ok(tris);
+        }
     }
     // Step 4: the CDT runs in uv scaled by the mean |S_u| and |S_v| over the outer ring's box.
     let mut scale = match outer_box {

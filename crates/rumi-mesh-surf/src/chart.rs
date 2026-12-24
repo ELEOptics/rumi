@@ -32,6 +32,12 @@ const MAX_TILT: f64 = 5.0 * std::f64::consts::PI / 12.0;
 /// face of the NIST parts is at 130 degrees, stretched 5.6 times.
 const MAX_BALL_TILT: f64 = 5.0 * std::f64::consts::PI / 6.0;
 
+/// How near a pole of its sphere a face with no pole of its own must end to get the stereographic chart, in rad: 30 degrees
+/// (spec E4-05, step 4; CR #3436). A choice, not a derived value: made-up faces that end under that from both poles go over the
+/// insertion budget in (u, v) or end under the minimum angle, and from 30 degrees out none did; no sphere face of the NIST
+/// parts ends between 9 and 35 degrees from a pole.
+const POLE_REACH: f64 = std::f64::consts::PI / 6.0;
+
 /// The refusal of a face too wide for its chart.
 const WIDE: &str = "rumi_mesh_surf::mesh: sized pole face wider than its chart";
 
@@ -479,12 +485,73 @@ fn on_a_sphere(
     params: &Params,
     what: &'static str,
 ) -> Result<Vec<[usize; 3]>, Error> {
-    let refused = |what| Err(Error::NotImplemented { what });
-    let Some(Analytic::Sphere { frame, radius }) = brep.surface(brep.face(face).surface).analytic()
-    else {
-        return refused(what);
+    let Some((c, r, _)) = sphere_of(brep, face) else {
+        return Err(Error::NotImplemented { what });
     };
-    let (c, r) = (xyz(frame.origin), radius.value());
+    match ball_of(brep, face, rings, cache, c, r)? {
+        Ok((lifter, ball)) => fill(brep, face, rings, cache, params, lifter, Map::Ball(ball)),
+        Err(what) => Err(Error::NotImplemented { what }),
+    }
+}
+
+/// The center, the radius and the axis of the sphere `face` lies on; `None` when its surface is no analytic sphere.
+fn sphere_of(brep: &Brep, face: FaceId) -> Option<(V3, f64, V3)> {
+    match brep.surface(brep.face(face).surface).analytic() {
+        Some(Analytic::Sphere { frame, radius }) => Some((
+            xyz(frame.origin),
+            radius.value(),
+            unit(xyz_v(&frame.z_axis)),
+        )),
+        _ => None,
+    }
+}
+
+/// Whether the point `x` of a sphere of center `c` is less than `POLE_REACH` from a pole, an end of its `axis` (a unit vector).
+fn is_near_a_pole(x: V3, c: V3, axis: V3) -> bool {
+    dot(unit(sub(x, c)), axis).abs() > POLE_REACH.cos()
+}
+
+/// The sized face with no pole of its own that ends near one: triangulated in the stereographic chart when its surface is a
+/// sphere, a node of its loops is near a pole ([`is_near_a_pole`]) and that chart takes it (CR #3436). `None` for every other
+/// face, which keeps the (u, v) plane.
+///
+/// # Errors
+/// `Error::Failed` as [`triangulate`].
+pub(crate) fn near_a_pole(
+    brep: &Brep,
+    face: FaceId,
+    rings: &[Vec<Boundary>],
+    cache: &mut EdgeCache<'_>,
+    params: &Params,
+) -> Result<Option<Vec<[usize; 3]>>, Error> {
+    let Some((c, r, axis)) = sphere_of(brep, face) else {
+        return Ok(None);
+    };
+    let near = |p: &Boundary| is_near_a_pole(xyz(cache.positions()[p.node]), c, axis);
+    if !rings.iter().flatten().any(near) {
+        return Ok(None);
+    }
+    match ball_of(brep, face, rings, cache, c, r)? {
+        Ok((lifter, ball)) => {
+            fill(brep, face, rings, cache, params, lifter, Map::Ball(ball)).map(Some)
+        }
+        Err(_) => Ok(None),
+    }
+}
+
+/// The stereographic chart of a face on the sphere of center `c` and radius `r`, or the name of its refusal: `POLES` for a whole
+/// sphere, `WIDE` for a face it does not reach round ([`Ball::over`]).
+///
+/// # Errors
+/// `Error::Failed` when no boundary node has a normal.
+fn ball_of<'a>(
+    brep: &'a Brep,
+    face: FaceId,
+    rings: &[Vec<Boundary>],
+    cache: &EdgeCache<'_>,
+    c: V3,
+    r: f64,
+) -> Result<Result<(Lifter<'a>, Ball), &'static str>, Error> {
     let lifter = Lifter::new(brep, face)?;
     let count = segments(rings);
     let outline: Vec<(usize, usize)> = steps(rings)
@@ -492,7 +559,7 @@ fn on_a_sphere(
         .collect();
     let at = |i: usize| xyz(cache.positions()[i]);
     if outline.is_empty() {
-        return refused(POLES);
+        return Ok(Err(POLES));
     }
     let side = rings
         .iter()
@@ -500,10 +567,9 @@ fn on_a_sphere(
         .filter(|p| !p.pole)
         .find_map(|p| Some(dot(lifter.normal(p.uv)?, sub(at(p.node), c)).signum()))
         .ok_or_else(|| lifter.fail("no boundary node has a normal".to_string()))?;
-    let Some(ball) = Ball::over(&outline, at, c, r, side) else {
-        return refused(WIDE);
-    };
-    fill(brep, face, rings, cache, params, lifter, Map::Ball(ball))
+    Ok(Ball::over(&outline, at, c, r, side)
+        .map(|ball| (lifter, ball))
+        .ok_or(WIDE))
 }
 
 /// Triangulates a sized face with one pole in the chart. `rings` are the face's loops' boundary points in travel
@@ -1491,6 +1557,73 @@ mod tests {
     #[test]
     fn half_a_wide_cap_meshes() {
         check_ball("half cap", TAU / 2.0, -40f64.to_radians(), FRAC_PI_2);
+    }
+
+    /// `check_ball` of a face with no pole of its own, and no angle of its triangles under the smallest asked for.
+    fn check_near(what: &str, width: f64, lat0: f64, lat1: f64) {
+        check_ball(what, width, lat0, lat1);
+        let floor = coarse().sizing.unwrap().min_angle.value();
+        for hollow in [false, true] {
+            let (pos, tris) = mesh_ball(width, lat0, lat1, hollow).unwrap();
+            for t in &tris {
+                let p = t.map(|i| xyz(pos[i]));
+                for k in 0..3 {
+                    let (u, v) = (sub(p[(k + 1) % 3], p[k]), sub(p[(k + 2) % 3], p[k]));
+                    let n = cross(u, v);
+                    let angle = dot(n, n).sqrt().atan2(dot(u, v));
+                    assert!(
+                        angle >= floor,
+                        "{what}, hollow {hollow}: {angle} rad at {t:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// oracle: closed form (CR #3436). A slice 60 degrees wide that ends 5 degrees short of a pole, where a step in longitude is a
+    /// twelfth of its length at the equator: no pole on its loops, so the tangent-plane chart never sees it.
+    #[test]
+    fn a_slice_that_ends_near_a_pole_meshes() {
+        check_near(
+            "near slice",
+            TAU / 6.0,
+            -10f64.to_radians(),
+            85f64.to_radians(),
+        );
+    }
+
+    /// oracle: closed form (CR #3436). Half a turn that ends 25 degrees from both poles.
+    #[test]
+    fn a_half_turn_that_ends_near_both_poles_meshes() {
+        let lat = 65f64.to_radians();
+        check_near("half turn", TAU / 2.0, -lat, lat);
+    }
+
+    /// oracle: closed form (CR #3436). A full ring that ends 28 degrees from both poles has no middle to see it from, so the
+    /// stereographic chart refuses it; it keeps the (u, v) plane, where it meshes.
+    #[test]
+    fn a_ring_near_both_poles_keeps_its_plane() {
+        let lat = 62f64.to_radians();
+        check_ball("ring", TAU, -lat, lat);
+    }
+
+    /// oracle: closed form (CR #3436). A node is near a pole under 30 degrees from the sphere's axis, at either end of it.
+    #[test]
+    fn near_a_pole_is_under_30_degrees_at_either_end() {
+        let (c, axis) = ([3.0, -2.0, 5.0], unit([1.0, 2.0, -2.0]));
+        let side = unit(cross(axis, [0.0, 0.0, 1.0]));
+        let at = |deg: f64| {
+            let t = deg.to_radians();
+            [0, 1, 2].map(|k| c[k] + R * (t.cos() * axis[k] + t.sin() * side[k]))
+        };
+        for (deg, near) in [(1.0, true), (29.9, true), (30.1, false), (90.0, false)] {
+            assert_eq!(is_near_a_pole(at(deg), c, axis), near, "{deg}");
+            assert_eq!(
+                is_near_a_pole(at(180.0 - deg), c, axis),
+                near,
+                "{deg} from the other"
+            );
+        }
     }
 
     /// oracle: closed form (CR #3429). The mean outward normal over the cap's area is the axis, `(0, 0, 1)`, whatever the seam: its
