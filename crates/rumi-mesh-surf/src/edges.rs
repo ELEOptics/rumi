@@ -56,7 +56,7 @@ const SEARCH_FACTOR: usize = 64;
 /// sample in the order the edges are first sampled, then one per point a face inserts ([`Self::add_node`]).
 #[derive(Debug)]
 pub struct EdgeCache<'a> {
-    brep: &'a Brep,
+    pub(crate) brep: &'a Brep,
     /// The chord of an edge or cut not in the maps below: `Params::chord`.
     chord: f64,
     /// The chord of each face given its own (B2 of #3325): its cut's, and its interior's through the face's `Params`.
