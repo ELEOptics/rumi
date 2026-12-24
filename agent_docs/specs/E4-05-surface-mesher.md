@@ -21,8 +21,8 @@
   algorithm for quality 2-dimensional mesh generation", J. Algorithms 18 (1995); Shewchuk, "Delaunay refinement
   algorithms for triangular mesh generation", Comput. Geom. 22 (2002); the sag of a chord on a circle of radius R,
   `s = R (1 - cos(theta / 2))` (any geometry text); spade 2.15.1's own docs and source (MIT OR Apache-2.0,
-  `delaunay_core/refinement.rs`, `cdt.rs`); Weisstein, "Stereographic Projection", MathWorld, eqs. 1 to 7 (it cites Snyder, "Map
-  Projections: A Working Manual", USGS Professional Paper 1395, 1987, pp. 154-163, not read here); Onshape REST API 1.222, `getPartStudioFaces` (`GET /partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/tessellatedfaces`).
+  `delaunay_core/refinement.rs`, `cdt.rs`); Weisstein, "Stereographic Projection", MathWorld, eqs. 1 to 7
+  (https://mathworld.wolfram.com/StereographicProjection.html); Onshape REST API 1.222, `getPartStudioFaces` (`GET /partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/tessellatedfaces`).
   No Gmsh, OCCT (BRepMesh), Netgen or Triangle source is read (ADR-0002, ADR-0016); truck-meshalgo (Apache-2.0) may be
   read as a design reference.
 - Crate: `rumi-mesh-surf`; public entry points (ADR-0009, no bare `f64`):
@@ -226,7 +226,8 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
    run. With `sizing: None` a face with a pole is triangulated in `(u, v)` as before, and this paragraph does not apply.
    *Sized, a face on a sphere that the list above refuses: a stereographic chart* (CR [#3429], ADR-0092). It is used where
    the surface's analytic kind is a sphere (center `c`, radius `R`) and one of the refusals above would be returned; every
-   other face keeps the chart above, unchanged, and so does a spline surface in the shape of a sphere. Let the face's
+   other face keeps the chart above, unchanged. A sphere stored as a spline surface has no such kind: its faces keep the chart
+   above, and past that chart's limits they are still refused. Let the face's
    *outline* be the loop segments that are constraints above (those traversed an odd number of times), in travel order, and
    `a` the unit vector along `sum (p - c) x (q - c)` over the outline's segments `p` to `q`. This is the direction of the
    face's mean outward normal over its area; a seam, traversed both ways, cancels, so `a` does not lean toward it. Let `s`

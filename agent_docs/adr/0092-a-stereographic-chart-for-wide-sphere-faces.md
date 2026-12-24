@@ -15,7 +15,10 @@ ftc_06 rd and stc_06 ap242-e3, whose sphere faces reach 130 degrees from their m
 1. **A face on an analytic sphere that the tangent-plane chart refuses is triangulated in a stereographic chart.** It covers any
    part of a sphere but one point, keeps angles, and has nothing singular at a pole. The spec has its formulas.
 2. **The tests that refuse a face run first, unchanged,** so a face that has a chart today keeps it bit for bit.
-3. **The limit is 150 degrees of tilt from the face's middle.** The projection works under 180; the limit is for the stretch, 5.6
+3. **A sphere stored as a spline surface is still refused past today's limits.** The mesher reads the surface's kind, not its
+   shape. None of the 33 fetched NIST parts is refused for such a face. One, ctc_02 ap203, stops earlier for another reason (an
+   edge off its face), so its later faces are not known; the other two ctc_02 files get a whole surface.
+4. **The limit is 150 degrees of tilt from the face's middle.** The projection works under 180; the limit is for the stretch, 5.6
    times at 130 degrees, 15 at 150 and 33 at 160. A whole sphere is still refused.
 
 ## What the prototype gave
@@ -50,6 +53,5 @@ areas the CR proposed for those caps are new tests on analytic spheres.
 
 - Near a wide rim the chart's area limit asks for more triangles than the size needs. On the three parts the chord and the turn
   test ask for more than that already.
-- A spline surface in the shape of a sphere keeps the tangent plane and its refusals.
 
 [#3429]: https://github.com/ELEOptics/rumi/issues/3429
