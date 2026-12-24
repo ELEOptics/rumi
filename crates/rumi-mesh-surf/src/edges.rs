@@ -611,9 +611,9 @@ impl<'a> EdgeCache<'a> {
         if len2 == 0.0 || self.max_edge.is_some_and(|h| len2 > h * h) {
             return Ok(false);
         }
-        let ts: Vec<Param> = (0..=4)
-            .map(|k| Param::new(a.value() + f64::from(k) * (b.value() - a.value()) / 4.0))
-            .collect();
+        let at = |k: i32| Param::new(a.value() + f64::from(k) * (b.value() - a.value()) / 4.0);
+        // The last is `b` itself: `at(4)` can round past it, outside the edge's domain.
+        let ts = [a, at(1), at(2), at(3), b];
         for &t in &ts[1..4] {
             let p = eval(t)?;
             let w = [p[0] - pa[0], p[1] - pa[1], p[2] - pa[2]];
@@ -888,6 +888,11 @@ mod tests {
     }
 
     fn circle(r: f64) -> (Brep, EdgeId, [VertexId; 2]) {
+        arc(r, 0.0, std::f64::consts::TAU)
+    }
+
+    /// The arc of radius `r` about the origin from angle `t0` to `t1`, the edge's parameter the angle.
+    fn arc(r: f64, t0: f64, t1: f64) -> (Brep, EdgeId, [VertexId; 2]) {
         let frame = Frame {
             origin: p3(0., 0., 0.),
             x_axis: rumi_core::units::Vector3 {
@@ -901,14 +906,39 @@ mod tests {
                 z: Length::new(1.0),
             },
         };
-        let arc = circle_arc_3d(
-            &frame,
-            Length::new(r),
-            Param::new(0.0),
-            Param::new(std::f64::consts::TAU),
-        )
-        .unwrap();
-        one_edge(arc, p3(r, 0., 0.), p3(r, 0., 0.))
+        let arc = circle_arc_3d(&frame, Length::new(r), Param::new(t0), Param::new(t1)).unwrap();
+        let at = |t: f64| p3(r * t.cos(), r * t.sin(), 0.);
+        let end = if t1 - t0 == std::f64::consts::TAU {
+            at(t0)
+        } else {
+            at(t1)
+        };
+        one_edge(arc, at(t0), end)
+    }
+
+    /// Given an arc from -1.5 to 0.1, where `a + 4 (b - a) / 4` rounds past the end, outside the edge's domain; when it is
+    /// sampled sized; then the last tangent is read at the end itself.
+    /// oracle: closed form. Tangents turn by the arc's angle, so the least count of equal pieces turning at most
+    /// 0.3 rad each is `ceil(1.6 / 0.3)` = 6; a radius of 0.03 mm keeps the whole arc's sag, `r (1 - cos 0.8)`, under the
+    /// 0.01 mm chord, so the first count tried, 1, reads its tangents.
+    #[test]
+    fn an_edges_last_tangent_is_read_at_its_end() {
+        let (r, t0, t1) = (0.03, -1.5_f64, 0.1_f64);
+        assert!(
+            t0 + 4.0 * (t1 - t0) / 4.0 > t1,
+            "the case: the sum rounds past the end"
+        );
+        let (brep, e, vs) = arc(r, t0, t1);
+        let mut cache = EdgeCache::new(&brep, vs, &sized(1.0));
+        let s = cache.samples(e).unwrap().clone();
+        assert_eq!(s.points.len(), 6 + 1);
+        assert_eq!(s.params.last(), Some(&Param::new(t1)));
+        let end = p3(r * t1.cos(), r * t1.sin(), 0.);
+        let off = dist(s.points.last().unwrap(), &end);
+        assert!(
+            off < rumi_core::tolerance::COINCIDENT.length().value(),
+            "{off}"
+        );
     }
 
     #[test]
