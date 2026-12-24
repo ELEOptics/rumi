@@ -34,6 +34,23 @@ Through the whole mesher at 0.05 of the diagonal (farm job rumi-296654d-1224-104
 The prototype, whose mean normal `a` differs in its last digits, gave the last two 9.86 and 8.04 degrees: their worst corners, where
 other faces meet, move that much with a rounding. The other 30 fetched parts give what `main` gives, bit for bit (the same job).
 
+## One recorded outcome changes
+
+`fixtures/step/nist/inhouse.baseline.json` records the committed tier's outcomes, and ADR-0011 says a recorded value on `main`
+changes only with an ADR and the `tests-changed-approved` label. The CR has it: "If that outcome changes, it is recorded again."
+
+| ftc_06 rd | `main` | with the chart |
+| -- | -- | -- |
+| recorded | `refused:not-implemented/rumi_mesh_surf::mesh: sized pole face wider than its chart` | `over-budget` |
+| CPU, five runs alone on an idle host | refused | 124.6, 124.0, 125.1, 125.3 and 124.0 s |
+| without the limit | refused | under-bar at 8.03 degrees, all five times |
+
+The five runs are farm job rumi-ca966b5-1224-105049 (2026-12-24, load 1.5 to 3.2 before each). They sit 3 to 4 percent over the
+tier's 120 CPU seconds a model, so a faster host can print `under-bar` where this one prints `over-budget`. The test passes on
+either: it fails only on an outcome later in R11's order than the recorded one, and `under-bar` comes before `over-budget`, which
+comes before a refusal (ADR-0084). With the old record it would pass too, but a return to the refusal would go unseen. The budget,
+the sizes and the other seven outcomes are unchanged.
+
 ## No existing test changes
 
 The CR expected two to: `two_poles_and_a_hemisphere_are_not_implemented` and
