@@ -1,15 +1,16 @@
-//! Plan #2051 O2: a face whose edge or vertex tolerance exceeds the chord is refused, and meshes under a wider one.
+//! A face whose edge or vertex tolerance exceeds the chord meshes, and the gap is listed (ADR-0093); plan #2051 O2 refused
+//! it, which the first two tests' names are from.
 //!
 //! oracle: fixture `fixtures/step/gap.py` (a 10 mm cube, one vertex moved 0.01 mm, the factor of ten from the
 //! roadmap exit); property `rumi-validate` watertightness
-//! oracle: fixture `fixtures/step/beyond.py`; property the advised chord passes the gate
+//! oracle: fixture `fixtures/step/beyond.py`; property at the advised chord no gap is listed
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use rumi_core::Error;
 use rumi_core::tolerance::{DistTol, IMPORT_BOOLEAN};
 use rumi_core::units::Length;
-use rumi_mesh_surf::{Params, mesh};
+use rumi_mesh_surf::{Params, file_gaps, mesh};
 use rumi_validate::{BrepChecks, Check, Validate};
 
 #[test]
@@ -31,19 +32,19 @@ fn a_face_over_the_chord_is_refused_and_meshes_under_a_wider_one() {
     assert!(report.is_pass(), "{report}");
     assert_eq!(report.ran(), Check::SURFACE);
 
-    // Ten times below: refused, naming the face, the entity, its tolerance and the chord it needs.
-    match mesh(brep, solid, &chord(0.001)) {
-        Err(Error::Failed { what, detail }) => {
-            assert_eq!(what, "mesh-surf gap", "{detail}");
-            assert!(detail.contains("face "), "{detail}");
-            assert!(
-                detail.contains("edge ") || detail.contains("vertex "),
-                "{detail}"
-            );
-            assert!(detail.contains("read_healed"), "{detail}");
-        }
-        other => panic!("wanted mesh-surf gap, got {other:?}"),
-    }
+    let listed = |params: &Params| file_gaps(brep, solid, params, &BTreeMap::new());
+    assert!(listed(&chord(0.1)).is_empty());
+
+    // Ten times below: a mesh that passes them too, and the list names the face, the entity and its tolerance.
+    let m = mesh(brep, solid, &chord(0.001)).unwrap_or_else(|e| panic!("{e}"));
+    let report = m.validate();
+    assert!(report.is_pass(), "{report}");
+    assert_eq!(report.ran(), Check::SURFACE);
+    let gaps = listed(&chord(0.001));
+    // What the refusal named before ADR-0093: the first of the largest, in the order the faces' loops meet them.
+    let named = gaps.first().map(|g| (g.face.index(), g.at.to_string()));
+    assert_eq!(named, Some((0, "edge 0".to_string())));
+    assert!(gaps[0].size.value() > 0.001, "{gaps:?}");
 }
 
 #[test]
@@ -58,19 +59,16 @@ fn meshing_at_the_advised_chord_passes_the_gap_gate() {
         chord: DistTol::new(Length::new(mm)),
         ..Params::default()
     };
-    let Err(Error::Failed { what, detail }) = mesh(brep, solid, &chord(5e-4)) else {
-        panic!("wanted mesh-surf gap");
-    };
-    assert_eq!(what, "mesh-surf gap", "{detail}");
-    let advised: f64 = detail
-        .split("at least ")
-        .nth(1)
-        .and_then(|s| s.split(" mm").next())
-        .and_then(|s| s.parse().ok())
-        .unwrap_or_else(|| panic!("no advised chord in {detail}"));
-    if let Err(Error::Failed { what, detail }) = mesh(brep, solid, &chord(advised)) {
-        assert_ne!(what, "mesh-surf gap", "{detail}");
+    let listed = |mm: f64| file_gaps(brep, solid, &chord(mm), &BTreeMap::new());
+    let gaps = listed(5e-4);
+    assert!(!gaps.is_empty());
+    let advised = gaps[0].advised_chord().length().value();
+    for mm in [5e-4, advised] {
+        let m = mesh(brep, solid, &chord(mm)).unwrap_or_else(|e| panic!("chord {mm}: {e}"));
+        let report = m.validate();
+        assert!(report.is_pass(), "chord {mm}: {report}");
     }
+    assert!(listed(advised).is_empty(), "at {advised} mm");
 }
 
 #[test]

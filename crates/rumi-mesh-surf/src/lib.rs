@@ -3,6 +3,7 @@
 mod chart;
 pub mod edges;
 pub mod face;
+mod gap;
 mod refine;
 
 use rumi_brep::{Brep, FaceId, LoopKind, SolidId, TrimKind};
@@ -12,6 +13,7 @@ use rumi_core::units::{Angle, Length};
 use rumi_mesh::SurfaceMesh;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub use crate::gap::{FileGap, GapAt, file_gaps};
 use crate::size_field::SizeField;
 
 mod size_field;
@@ -78,9 +80,11 @@ const SLIT: Error = Error::NotImplemented {
 /// an edge use the same node ids and no coordinate merge is made. A face's tag is its `Face::tag`, or
 /// `brep:<face index>` when it has none (ADR-0032). Debug builds run `Check::SURFACE` on the result.
 ///
+/// An edge or vertex the file puts farther off a face than the chord is meshed too: beside it a triangle may be off the
+/// face by the chord plus that gap ([`file_gaps`] lists them, for the caller to warn of; ADR-0093).
+///
 /// # Errors
-/// `Error::Failed` when `params` has a chord or angle that is not finite and above zero, or a `sizing` outside its range, a face has an edge or
-/// vertex tolerance above the chord (`what` is `mesh-surf gap`), a face or edge cannot be
+/// `Error::Failed` when `params` has a chord or angle that is not finite and above zero, or a `sizing` outside its range, a face or edge cannot be
 /// meshed, a given tag equals a generated one (ADR-0032), or (debug builds) the mesh fails a surface check;
 /// `Error::NotImplemented` for a slit loop or trim and for what `face::triangulate` does not yet mesh.
 pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh, Error> {
@@ -390,46 +394,6 @@ fn mesh_in_field(
             }
         }
     }
-    // The largest tolerance over the chord across all faces, so the advised chord clears every one.
-    let mut worst: Option<(usize, &str, usize, f64)> = None;
-    for &f in &faces {
-        for &l in &brep.face(f).loops {
-            for &t in &brep.loop_(l).trims {
-                let trim = brep.trim(t);
-                let mut over = Vec::new();
-                let mut vs = trim.vertices.to_vec();
-                if let Some(e) = trim.edge {
-                    over.push(("edge", e.index(), brep.edge(e).tolerance.length().value()));
-                    vs.extend(brep.edge(e).vertices);
-                }
-                over.extend(vs.iter().map(|&v| {
-                    (
-                        "vertex",
-                        v.index(),
-                        brep.vertex(v).tolerance.length().value(),
-                    )
-                }));
-                for (what, i, tol) in over {
-                    if tol > face_chord(f) && worst.is_none_or(|w| tol > w.3) {
-                        worst = Some((f.index(), what, i, tol));
-                    }
-                }
-            }
-        }
-    }
-    if let Some((face, what, i, tol)) = worst {
-        let advised = advised_chord(tol);
-        let chord = faces
-            .iter()
-            .find(|f| f.index() == face)
-            .map_or(chord, |&f| face_chord(f));
-        return Err(Error::Failed {
-            what: "mesh-surf gap",
-            detail: format!(
-                "face {face}: {what} {i} tolerance {tol:.1e} mm exceeds the chord {chord:.1e} mm; mesh at a chord of at least {advised} mm, or read with read_healed"
-            ),
-        });
-    }
     let mut cache = edges::EdgeCache::new(brep, vertices, params);
     // B2 of #3325: each given face's chord, and each of its edges at the smallest chord of the edge's faces.
     if !chords.is_empty() {
@@ -643,25 +607,10 @@ fn split_wanted(
     Ok((done, redo))
 }
 
-/// `tol` rounded up to two significant digits, as text. A `tol` that already is a two-digit value prints as
-/// itself; falls back to every digit when float error leaves the rounded text below `tol`.
-fn advised_chord(tol: f64) -> String {
-    let nearest = format!("{tol:.1e}");
-    if nearest.parse::<f64>().is_ok_and(|v| v >= tol) {
-        return nearest;
-    }
-    let m = 10f64.powi(tol.log10().floor() as i32 - 1);
-    let advised = format!("{:.1e}", (tol / m).ceil() * m);
-    if advised.parse::<f64>().is_ok_and(|v| v >= tol) {
-        advised
-    } else {
-        format!("{tol:e}")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gap::advised_chord;
     use rumi_brep::{BrepBuilder, LoopKind, NoChecker, TrimInput, TrimKind};
     use rumi_core::units::{Length, Param, Point2, Point3, Ratio};
     use rumi_nurbs::{Curve2D, Curve3D, Surface};
@@ -875,6 +824,7 @@ mod tests {
         }
     }
 
+    /// The name is from before ADR-0093: a gap over the chord is listed, not refused.
     #[test]
     fn a_widened_apex_vertex_is_refused() {
         // A triangle loop with a fourth, edgeless trim at an apex vertex used by no edge, widened to 0.5 mm.
@@ -929,15 +879,12 @@ mod tests {
             chord: DistTol::new(Length::new(0.01)),
             ..Params::default()
         };
-        match refused(&brep, so, &params) {
-            Error::Failed { what, detail } => {
-                assert_eq!(what, "mesh-surf gap", "{detail}");
-                assert!(detail.contains("vertex 3"), "{detail}");
-            }
-            e => panic!("wanted mesh-surf gap, got {e:?}"),
-        }
+        let gaps = file_gaps(&brep, so, &params, &BTreeMap::new());
+        assert_eq!(gaps.len(), 1, "{gaps:?}");
+        assert_eq!(gaps[0].at.to_string(), "vertex 3");
     }
 
+    /// The name is from before ADR-0093: the list of gaps names the largest first.
     #[test]
     fn the_refusal_names_the_largest_tolerance_across_faces() {
         // Face 0's edge (0.02 mm) is met first; face 1's edge 3 (0.05 mm) is the larger.
@@ -946,14 +893,16 @@ mod tests {
             chord: DistTol::new(Length::new(0.01)),
             ..Params::default()
         };
-        match refused(&brep, solid, &params) {
-            Error::Failed { what, detail } => {
-                assert_eq!(what, "mesh-surf gap", "{detail}");
-                assert!(detail.contains("face 1: edge 3"), "{detail}");
-                assert!(detail.contains("at least 5.0e-2 mm"), "{detail}");
-            }
-            e => panic!("wanted mesh-surf gap, got {e:?}"),
-        }
+        let gaps = file_gaps(&brep, solid, &params, &BTreeMap::new());
+        let named: Vec<_> = gaps
+            .iter()
+            .map(|g| (g.face.index(), g.at.to_string()))
+            .collect();
+        assert_eq!(
+            named,
+            [(1, "edge 3".to_string()), (0, "edge 0".to_string())]
+        );
+        assert_eq!(gaps[0].advised_chord().length().value(), 0.05);
     }
 
     #[test]
@@ -1236,7 +1185,7 @@ mod two_use_tests {
 /// Spec E4-05 Outputs (the plane snap, flat-faces CR): every node of a face whose surface is a plane normal to an axis
 /// takes the plane's coordinate exactly. A vertex or edge sample rounded off it (an inch file's import, a rational edge
 /// evaluated in f64) is moved onto it, by at most `COINCIDENT`; a node farther off is left where it is (within its edge's
-/// or vertex's tolerance, which the gap gate holds to the chord).
+/// or vertex's tolerance, over the chord at a file gap, [`file_gaps`]).
 /// ADR-0040's facet split needs a planar patch's triangles exactly coplanar, so an ulp off the plane breaks the patch.
 /// A node on two such faces lies on both planes, normal to two different axes, and takes both coordinates.
 fn snap_to_planes<'a>(

@@ -567,6 +567,10 @@ fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 /// [`in_pole_fan`], CR #3362): about a cone's apex a triangle turns its normals by about its size over its distance from
 /// the apex whatever its size, so the normal test would refine the fan down to `MESH_MIN_PIECE` (#2776 cause 1).
 ///
+/// A corner at a file gap (an edge or vertex whose tolerance is over the chord, ADR-0093) is read as if put back on the face
+/// ([`seat`]); beside a piece of such an edge too short to split, the limit is the chord plus the gap and the normals at the
+/// piece's two ends are not compared ([`fixed_sides`]).
+///
 /// Sized (`params.sizing`), a bad triangle gets its circumcentre ([`Plane::place`]) in place of its centroid, placed, skipped
 /// and split as the angle rule's below (CR #2449); where that skips it, or its piece is refused, the centroid is inserted.
 ///
@@ -623,6 +627,20 @@ pub(crate) fn refine<P: Plane + ?Sized>(
     let (chord, angle) = (params.chord.length().value(), params.angle.radians());
     // The wide poles, whose fan is left out of the normal test (step 6 (b), CR #3362).
     let wide = wide_poles(brep, face, periods, angle)?;
+    // How far the file puts each boundary vertex at a file gap off the face (step 6, "File gap", ADR-0093); empty for a face
+    // with none.
+    let gap_nodes = cache.gap_nodes(face, chord);
+    let mut offsets: Offsets = HashMap::default();
+    for (i, node) in node_of.iter().enumerate().take(boundary) {
+        if gap_nodes.contains(node) {
+            let [u, v] = wrap(plane.corner_uv(cdt, i));
+            let on = surface
+                .evaluate(u, v)
+                .map_err(|e| fail(format!("surface: {e}")))?;
+            let (p, on) = (xyz(cache.positions()[*node]), xyz(on));
+            offsets.insert(i, [0, 1, 2].map(|k| p[k] - on[k]));
+        }
+    }
     // The 3D-angle rule is part of the sized loop only; unsized, the loop is the chord and normal tests alone.
     let floor = params.sizing.map(|s| s.min_angle.value());
     // The number of triangles under the floor in the last round that left no chord- or normal-bad triangle ("no lower").
@@ -661,11 +679,19 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             let uv = t.map(|i| plane.corner_uv(cdt, i));
             let pos = cache.positions();
             let corners = t.map(|i| xyz(pos[node_of[i]]));
-            let g = [0, 1, 2].map(|k| corners.iter().map(|c| c[k]).sum::<f64>() / 3.0);
+            let seated = seat(&offsets, *t, &corners);
+            let g = [0, 1, 2].map(|k| seated.iter().map(|c| c[k]).sum::<f64>() / 3.0);
             let chord_or_normal = match verdict.get(t) {
                 Some(&v) => v,
                 None => {
                     let miss = plane.miss(brep, face, &uv, g)?;
+                    let fixed = if offsets.is_empty() {
+                        Vec::new()
+                    } else {
+                        fixed_sides(cdt, *t, &corners, node_of, cache, chord)
+                    };
+                    // A side no split may shorten can stay off the face by its edge's gap as well.
+                    let limit = chord + fixed.iter().map(|(_, gap)| *gap).fold(0.0, f64::max);
                     // A triangle whose longest 3D edge is under `MESH_MIN_PIECE` sags under the chord anyway; its
                     // normal test is skipped, as a cone's normal depends on u only and the apex fan would be bad at any
                     // size (#2776).
@@ -677,8 +703,16 @@ pub(crate) fn refine<P: Plane + ?Sized>(
                         .fold(0.0, f64::max);
                     let tiny_3d = longest < rumi_core::tolerance::MESH_MIN_PIECE.length().value();
                     let fan = wide.iter().any(|&p| in_pole_fan(&corners, p));
-                    let v = miss > chord
-                        || (!tiny_3d && !fan && normals_differ(brep, face, &uv.map(wrap), angle));
+                    let turned = || {
+                        let uv = uv.map(wrap);
+                        if fixed.is_empty() {
+                            return normals_differ(brep, face, &uv, angle);
+                        }
+                        (0..3)
+                            .filter(|j| !fixed.iter().any(|(side, _)| side == j))
+                            .any(|j| normals_differ(brep, face, &[uv[j], uv[(j + 1) % 3]], angle))
+                    };
+                    let v = miss > limit || (!tiny_3d && !fan && turned());
                     verdict.insert(*t, v);
                     v
                 }
@@ -839,8 +873,9 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             if asking[i] {
                 continue;
             }
+            let seated = seat(&offsets, *t, corners);
             if let Some(piece) = bowed_piece(
-                &*plane, brep, face, cdt, *t, corners, node_of, chord, &mut bows,
+                &*plane, brep, face, cdt, *t, &seated, node_of, chord, &mut bows,
             )? && ask_piece(cache, piece, &mut asked)
             {
                 asking[i] = true;
@@ -1119,11 +1154,52 @@ struct AngleBad {
     at: [f64; 2],
 }
 
-/// A side of a triangle that is a boundary piece: its key ([`crate::edges::piece_key`]) and its two end points in 3D.
+/// A side of a triangle that is a boundary piece: the corner it starts at, its key ([`crate::edges::piece_key`]) and its two
+/// end points in 3D.
 pub(crate) struct Side {
+    pub(crate) from: usize,
     pub(crate) piece: [usize; 2],
     pub(crate) p: [f64; 3],
     pub(crate) q: [f64; 3],
+}
+
+/// How far each CDT vertex at a file gap is off the face, in mm (spec E4-05, step 6, "File gap").
+type Offsets = HashMap<usize, [f64; 3], Fast>;
+
+/// The corners of triangle `t`, each at a file gap put back on the face: its sag is read from there, since no finer mesh
+/// takes away the distance the file puts them off (spec E4-05, step 6, "File gap", ADR-0093). With no gap they are `corners`.
+fn seat(offsets: &Offsets, t: [usize; 3], corners: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    let mut out = *corners;
+    for (corner, i) in out.iter_mut().zip(t) {
+        if let Some(d) = offsets.get(&i) {
+            *corner = [0, 1, 2].map(|k| corner[k] - d[k]);
+        }
+    }
+    out
+}
+
+/// The sides of triangle `t` that no split may shorten and whose edge is a file gap: a piece under its floor
+/// ([`piece_floor`]) of an edge whose tolerance is over `chord`. Each as `j`, the side from corner `j` to the next, with that
+/// tolerance in mm (spec E4-05, step 6, "File gap").
+fn fixed_sides(
+    cdt: &Cdt,
+    t: [usize; 3],
+    corners: &[[f64; 3]; 3],
+    node_of: &[usize],
+    cache: &EdgeCache<'_>,
+    chord: f64,
+) -> Vec<(usize, f64)> {
+    piece_sides(cdt, t, corners, node_of)
+        .iter()
+        .filter_map(|s| {
+            let gap = cache.piece_tolerance(s.piece);
+            let len = (0..3)
+                .map(|k| (s.p[k] - s.q[k]).powi(2))
+                .sum::<f64>()
+                .sqrt();
+            (gap > chord && len < piece_floor(gap)).then_some((s.from, gap))
+        })
+        .collect()
 }
 
 /// The boundary piece among triangle `t`'s sides that the surface bows away from so far that no interior point can
@@ -1206,6 +1282,7 @@ fn piece_sides(cdt: &Cdt, t: [usize; 3], corners: &[[f64; 3]; 3], node_of: &[usi
         let (na, nb) = (node_of[t[j]], node_of[t[k]]);
         if na != nb {
             out.push(Side {
+                from: j,
                 piece: crate::edges::piece_key(na, nb),
                 p: corners[j],
                 q: corners[k],
@@ -1651,7 +1728,7 @@ fn xyz(p: Point3) -> [f64; 3] {
 
 /// True when two of the face's unit normals at the corners `uv` differ by more than `angle` radians.
 /// A corner whose normal cannot be evaluated (a pole) is left out; the remaining pairs are compared.
-fn normals_differ(brep: &Brep, face: FaceId, uv: &[[Param; 2]; 3], angle: f64) -> bool {
+fn normals_differ(brep: &Brep, face: FaceId, uv: &[[Param; 2]], angle: f64) -> bool {
     let n: Vec<[f64; 3]> = uv
         .iter()
         .filter_map(|p| face_normal(brep, face, p[0], p[1]).ok())
@@ -3726,7 +3803,12 @@ mod tests {
     }
 
     fn side(piece: [usize; 2], p: [f64; 3], q: [f64; 3]) -> super::Side {
-        super::Side { piece, p, q }
+        super::Side {
+            from: 0,
+            piece,
+            p,
+            q,
+        }
     }
 
     #[test]

@@ -273,6 +273,21 @@ impl<'a> EdgeCache<'a> {
         self.refused.len()
     }
 
+    /// The nodes of `face` at its file gaps (spec E4-05, step 6, "File gap"): those of each edge, and of each vertex, whose
+    /// tolerance is over `chord` mm.
+    pub(crate) fn gap_nodes(&self, face: FaceId, chord: f64) -> BTreeSet<usize> {
+        let mut nodes = BTreeSet::new();
+        for (at, _) in crate::gap::of_face(self.brep, face, chord) {
+            match at {
+                crate::GapAt::Edge(e) => {
+                    nodes.extend(self.samples.get(&e).into_iter().flat_map(|s| &s.nodes));
+                }
+                crate::GapAt::Vertex(v) => nodes.extend(self.vertex_node(v)),
+            }
+        }
+        nodes
+    }
+
     /// The tolerance of the edge that holds `piece`, the largest when several do, in mm; 0 for a piece of a face's cut,
     /// which has no tolerance of its own. Sets the piece floor `tol / tan(MESH_PIECE_TURN)` (spec E4-05, step 6,
     /// "Smallest piece", CR #3377).

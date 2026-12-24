@@ -273,13 +273,6 @@ fn seam_free_faces_mesh_watertight() {
             let b = &s.brep;
             let solid = b.solid_ids().next().unwrap();
             let meshed = mesh(b, solid, &Params::default());
-            if stem == "beyond_far" {
-                assert!(
-                    matches!(&meshed, Err(rumi_core::Error::Failed { what, .. }) if *what == "mesh-surf gap"),
-                    "{stem} {k}: {meshed:?}"
-                );
-                continue;
-            }
             let m = meshed.unwrap_or_else(|e| panic!("{stem} {k}: {e}"));
             let report = m.validate();
             assert!(report.is_pass(), "{stem} {k}: {report}");

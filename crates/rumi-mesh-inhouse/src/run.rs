@@ -53,16 +53,43 @@ pub(crate) fn write_cap_note(dir: &Path, error: &str) -> Result<(), Error> {
 /// The error [`CAP_NOTE`] of `dir` holds, `None` with no such file.
 pub(crate) fn read_cap_note(dir: &Path) -> Result<Option<String>, Error> {
     let path = dir.join(CAP_NOTE);
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(io(&path, &e)),
+    let Some(note) = read_note(&path)? else {
+        return Ok(None);
     };
-    let note: serde_json::Value =
-        serde_json::from_slice(&bytes).map_err(|e| run_error(&path, &e.to_string()))?;
     match note["dropped"].as_str() {
         Some(error) => Ok(Some(error.to_string())),
         None => Err(run_error(&path, "no dropped error")),
+    }
+}
+
+/// The file of a run whose model has file gaps (spec E4-09, Run; ADR-0093): `{"warnings": ["<each gap, the largest first>"]}`.
+/// Any other run has none.
+pub(crate) const GAP_NOTE: &str = "file_gaps.json";
+
+/// Writes [`GAP_NOTE`] with `texts` into `dir`.
+pub(crate) fn write_gap_note(dir: &Path, texts: &[String]) -> Result<(), Error> {
+    let path = dir.join(GAP_NOTE);
+    let note = serde_json::json!({ "warnings": texts }).to_string();
+    std::fs::write(&path, note).map_err(|e| io(&path, &e))
+}
+
+/// The gaps [`GAP_NOTE`] of `dir` holds, none with no such file.
+pub(crate) fn read_gap_note(dir: &Path) -> Result<Vec<String>, Error> {
+    let path = dir.join(GAP_NOTE);
+    let Some(note) = read_note(&path)? else {
+        return Ok(Vec::new());
+    };
+    serde_json::from_value(note["warnings"].clone()).map_err(|e| run_error(&path, &e.to_string()))
+}
+
+/// The JSON of the note `path`, `None` with no such file.
+fn read_note(path: &Path) -> Result<Option<serde_json::Value>, Error> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|e| run_error(path, &e.to_string())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(io(path, &e)),
     }
 }
 

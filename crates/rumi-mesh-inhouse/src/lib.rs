@@ -2,6 +2,7 @@
 //! sized surface, `recover_split` (`recover` with E4-08 step 1's split rounds), `refine_frozen_graded` and `improve`; `mesh_step` reads the file and writes the run.
 
 pub mod faces;
+mod gaps;
 pub mod interface;
 mod run;
 mod tet10;
@@ -10,6 +11,8 @@ mod tet10;
 mod tolerances;
 
 pub use run::{open_mesh, read_run};
+
+use gaps::Gaps;
 pub use tet10::promote;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -138,10 +141,23 @@ fn same_surface(a: &SurfaceMesh, b: &SurfaceMesh) -> bool {
 /// Says on stderr that a mesh was made without the thin-wall cap, under which it failed with `error`.
 fn warn_dropped(error: &str) {
     // Not `eprintln!`, which panics when stderr is closed: the mesh is made.
-    let _ = writeln!(
-        std::io::stderr(),
-        "warning: meshed without the thin-wall cap, under which it failed: {error}"
-    );
+    let _ = writeln!(std::io::stderr(), "warning: {}", dropped_text(error));
+}
+
+fn dropped_text(error: &str) -> String {
+    format!("meshed without the thin-wall cap, under which it failed: {error}")
+}
+
+/// What the run directory `run_dir` of this mesher warns of, as said on stderr when it was made and when it is reused: the
+/// gaps of its file ([`rumi_mesh_surf::file_gaps`], ADR-0093), the largest first and at most 20 one by one, then a thin-wall cap it
+/// was meshed without (spec E4-09, Run). Empty when there is nothing to warn of.
+///
+/// # Errors
+/// `Error::Failed` `"io"` or `"run"`, naming the file, for a note that cannot be read or is not one.
+pub fn run_warnings(run_dir: &Path) -> Result<Vec<String>, Error> {
+    let mut warnings = gaps::told(&run::read_gap_note(run_dir)?);
+    warnings.extend(run::read_cap_note(run_dir)?.map(|e| dropped_text(&e)));
+    Ok(warnings)
 }
 
 /// The sized surface mesh of the first solid of `brep` (`max_edge`, minimum angle 20 degrees), every face at `chord`
@@ -241,6 +257,16 @@ struct Resolved {
     default: DistTol,
     faces: Vec<BTreeMap<FaceId, DistTol>>,
     largest: DistTol,
+}
+
+impl Resolved {
+    /// The same, as the chords a mesh's faces are made at.
+    fn face_chords(&self) -> tet10::FaceChords {
+        tet10::FaceChords {
+            default: self.default,
+            faces: self.faces.clone(),
+        }
+    }
 }
 
 /// Resolves `chords` onto `solids` by each face's mesh tag: its own tag or `brep:<i>`, and with several solids
@@ -2169,6 +2195,8 @@ fn mesh_assembly(
 /// each on its overlaid surface, merge the nodes through the overlay's shared ids and drop the shared triangles from
 /// the boundary; their tags are `brep:<k>:<i>`, solid `k` and face `i`, and a wholly bonded face has none (ADR-0054).
 /// A run under the thin-wall cap (spec E4-05) that fails is run once more without it, and that is the result (spec E4-09).
+/// An edge or vertex the file puts farther off its face than the chord is warned of on stderr before the mesh, and named in the
+/// error when the mesh fails; it is never refused for its size (ADR-0093).
 ///
 /// # Errors
 /// `Error::NotImplemented` for several solids of one product, and the overlay's; `Error::Failed` for no solid, a
@@ -2199,11 +2227,16 @@ pub fn solid_surfaces(model: &StepModel, spec: &Spec) -> Result<Vec<SurfaceMesh>
             what: "inhouse",
             detail: "the model has no solid".into(),
         }),
-        [(brep, _)] => Ok(vec![sized_surface_of(brep, spec.max_edge)?]),
         solids => {
             let chords = resolve_chords(solids, spec.max_edge, &Chords::default())?;
-            or_without_cap(|cap| overlaid_surfaces(solids, spec.max_edge, &chords, cap))
-                .map(|((overlaid, _), _)| overlaid.meshes)
+            let gaps = Gaps::of(solids, spec.max_edge, &chords.face_chords())?;
+            gaps::warn(gaps.texts());
+            let surfaces = match solids {
+                [(brep, _)] => sized_surface_of(brep, spec.max_edge).map(|s| vec![s]),
+                _ => or_without_cap(|cap| overlaid_surfaces(solids, spec.max_edge, &chords, cap))
+                    .map(|((overlaid, _), _)| overlaid.meshes),
+            };
+            surfaces.map_err(|e| gaps.blame(e))
         }
     }
 }
@@ -2323,9 +2356,12 @@ struct Meshed {
     chords: tet10::FaceChords,
     /// The error under the thin-wall cap, when the mesh was made without it ([`or_without_cap`]).
     dropped: Option<String>,
+    /// The gaps of the file, at those chords.
+    gaps: Gaps,
 }
 
-/// [`mesh_named`], and how it was made.
+/// [`mesh_named`], and how it was made. The file's gaps are warned of before anything is meshed, and named in the error when it
+/// fails (ADR-0093).
 fn mesh_named_at(
     solids: &[(&Brep, &str)],
     max_edge: Length,
@@ -2338,12 +2374,24 @@ fn mesh_named_at(
         });
     }
     let resolved = resolve_chords(solids, max_edge, chords)?;
+    let first = Gaps::of(solids, max_edge, &resolved.face_chords())?;
+    gaps::warn(first.texts());
     let ((mesh, chords), dropped) =
-        or_without_cap(|cap| mesh_resolved(solids, max_edge, &resolved, cap))?;
+        or_without_cap(|cap| mesh_resolved(solids, max_edge, &resolved, cap))
+            .map_err(|e| first.blame(e))?;
+    // A bonded face may be meshed at its partner's smaller chord, where more is a gap.
+    let gaps = Gaps::of(solids, max_edge, &chords)?;
+    let told = first.texts();
+    let more: Vec<String> = (gaps.texts().iter())
+        .filter(|t| !told.contains(t))
+        .cloned()
+        .collect();
+    gaps::warn(&more);
     Ok(Meshed {
         mesh,
         chords,
         dropped,
+        gaps,
     })
 }
 
@@ -2366,13 +2414,7 @@ fn mesh_resolved(
         max_edge,
         Some(&truth),
     )?)?;
-    Ok((
-        mesh,
-        tet10::FaceChords {
-            default: chords.default,
-            faces: chords.faces.clone(),
-        },
-    ))
+    Ok((mesh, chords.face_chords()))
 }
 
 /// `Failed` `parts` for a face tag two parts give (spec E4-18): two faces of one tag would be merged under one
@@ -2521,27 +2563,24 @@ pub fn mesh_step_chords(
         inputs.push(("surfaces.json", surfaces.as_bytes()));
     }
     cached_run(runs_root, &inputs, || {
-        let made = mesh_solids_chords(&model, spec, queries, chords)?;
-        let mesh = match order {
-            Order::Linear => made.mesh,
-            Order::Quadratic => validated(promote_solids_at(
-                &made.mesh,
-                &model,
-                queries,
-                &made.chords,
-            )?)?,
-        };
-        Ok((mesh, made.dropped))
+        let mut made = mesh_solids_chords(&model, spec, queries, chords)?;
+        if order == Order::Quadratic {
+            made.mesh = promote_solids_at(&made.mesh, &model, queries, &made.chords)
+                .and_then(validated)
+                .map_err(|e| made.gaps.blame(e))?;
+        }
+        Ok(made)
     })
 }
 
 /// The run of `inputs` under `runs_root` (tool `inhouse`): the complete run of the same inputs reused
-/// (`run.hit`, its mesh opened), else `build`'s mesh written with the inputs. A failed build leaves no run. `build` also gives
-/// the error under the thin-wall cap when it dropped the cap: the run keeps it as [`run::CAP_NOTE`], and a reuse warns of it again.
+/// (`run.hit`, its mesh opened), else `build`'s mesh written with the inputs. A failed build leaves no run. The run
+/// also keeps the file's gaps as [`run::GAP_NOTE`] when it has any, and the error under the thin-wall cap as [`run::CAP_NOTE`] when `build`
+/// dropped the cap; a reuse warns of both again.
 fn cached_run(
     runs_root: &Path,
     inputs: &[(&str, &[u8])],
-    build: impl FnOnce() -> Result<(VolumeMesh, Option<String>), Error>,
+    build: impl FnOnce() -> Result<Meshed, Error>,
 ) -> Result<(Run, VolumeMesh), Error> {
     let io = |path: &Path, e: std::io::Error| Error::Failed {
         what: "io",
@@ -2561,6 +2600,7 @@ fn cached_run(
     })?;
     if run.hit {
         let mesh = open_mesh(&run.dir)?;
+        gaps::warn(&run::read_gap_note(&run.dir)?);
         if let Some(error) = run::read_cap_note(&run.dir)? {
             warn_dropped(&error);
         }
@@ -2568,12 +2608,20 @@ fn cached_run(
     }
     // A miss builds in a temporary directory; a failed build removes it, so no partial run is visible.
     let built = (|| {
-        let (mesh, dropped) = build()?;
+        let Meshed {
+            mesh,
+            dropped,
+            gaps,
+            ..
+        } = build()?;
         for (name, content) in inputs {
             let path = run.dir.join(name);
             std::fs::write(&path, content).map_err(|e| io(&path, e))?;
         }
         run::write_mesh_files(&run.dir, &mesh)?;
+        if !gaps.texts().is_empty() {
+            run::write_gap_note(&run.dir, gaps.texts())?;
+        }
         if let Some(error) = dropped {
             run::write_cap_note(&run.dir, &error)?;
         }
@@ -2737,12 +2785,13 @@ pub fn mesh_parts_run_chords(
         ("params.json", params.as_bytes()),
     ];
     cached_run(runs_root, &inputs, || {
-        let made = mesh_parts_chords(&parts, max_edge, chords)?;
-        let mesh = match order {
-            Order::Linear => made.mesh,
-            Order::Quadratic => validated(tet10::promote_at(&made.mesh, &parts, &made.chords)?)?,
-        };
-        Ok((mesh, made.dropped))
+        let mut made = mesh_parts_chords(&parts, max_edge, chords)?;
+        if order == Order::Quadratic {
+            made.mesh = tet10::promote_at(&made.mesh, &parts, &made.chords)
+                .and_then(validated)
+                .map_err(|e| made.gaps.blame(e))?;
+        }
+        Ok(made)
     })
 }
 
