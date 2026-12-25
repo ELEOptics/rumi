@@ -165,3 +165,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-25 headless: #3442 re-scoped to the check itself; the tied triplet still fails conformity at 48 coincident, unshared rim nodes, so CR #3447 (how A1 validates a tied mesh) goes to the user and parks #3405 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-25 headless: work item #3449 added to M1 (`drop_regions` orders its faces by a hash map, found by #3400's worker); #3401 also takes `thermal_transient`'s refusal of `hex_lenses`, since no request can name it before that field exists, and the README and spec lines on which tools refuse a `hex-lenses` run (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-25 #3450 (user): accept
+- 2026-12-25 #3451 (user): accept
