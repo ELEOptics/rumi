@@ -132,8 +132,9 @@ fn sorted3(mut t: [usize; 3]) -> [usize; 3] {
 /// `mesh` without the cells of `regions`, the boundary faces only they bound and the nodes only they use (the
 /// rest renumbered, `tet_mids` and `boundary_mids` with them). Each face a kept cell shared with a dropped one
 /// is tagged `<kept region>:<dropped region>`, wound outward from the kept cell, with its mid-edge nodes when
-/// the mesh has them. A region the mesh does not have, or a mesh whose `regions` is not one per cell, is
-/// `Error::Failed { what: "drop" }`; a mesh with hexes or wedges is `Error::NotImplemented`.
+/// the mesh has them; a tag's exposed faces are in the order of the kept cells that own them. A region the mesh
+/// does not have, or a mesh whose `regions` is not one per cell, is `Error::Failed { what: "drop" }`; a mesh
+/// with hexes or wedges is `Error::NotImplemented`.
 pub fn drop_regions(mesh: &VolumeMesh, regions: &[&str]) -> Result<VolumeMesh, rumi_core::Error> {
     if !mesh.hexes.is_empty() || !mesh.wedges.is_empty() {
         return Err(rumi_core::Error::NotImplemented {
@@ -189,12 +190,15 @@ pub fn drop_regions(mesh: &VolumeMesh, regions: &[&str]) -> Result<VolumeMesh, r
             }
         }
     }
-    for o in owners.values() {
-        let kept: Vec<_> = o.iter().filter(|(c, _)| !dropped(*c)).collect();
-        let gone: Vec<_> = o.iter().filter(|(c, _)| dropped(*c)).collect();
-        if let (Some(&&(kc, k)), Some(&&(dc, _))) = (kept.first(), gone.first()) {
-            let local = OUTWARD[k];
-            let t = &mesh.tets[kc];
+    // In cell order, not the map's, so every call lists the exposed faces alike.
+    for (kc, t) in mesh.tets.iter().enumerate() {
+        for (k, local) in OUTWARD.iter().enumerate() {
+            let o = &owners[&sorted3(local.map(|i| t[i]))];
+            let first_kept = o.iter().find(|(c, _)| !dropped(*c));
+            let gone = o.iter().find(|(c, _)| dropped(*c));
+            let (true, Some(&(dc, _))) = (first_kept == Some(&(kc, k)), gone) else {
+                continue;
+            };
             let tri = local.map(|i| t[i]);
             let mids = with_mids.then(|| {
                 let m = &mesh.tet_mids[kc];
@@ -464,6 +468,92 @@ mod tests {
         assert!(
             matches!(&e, rumi_core::Error::Failed { what: "drop", .. }),
             "{e}"
+        );
+    }
+
+    /// Two 2x2x1 slabs of unit cubes, each cube six Tet10 tets (Kuhn), bonded on `z = 1`: region `a` below and
+    /// `b` above, so the interface has eight triangles.
+    fn bonded_boxes() -> VolumeMesh {
+        // Node ids on a half-unit grid, so the mid-edge nodes are grid points too.
+        let id = |x: [usize; 3]| x[0] + 5 * x[1] + 25 * x[2];
+        let mut mesh = VolumeMesh::default();
+        for k in 0..5 {
+            for j in 0..5 {
+                for i in 0..5 {
+                    mesh.nodes
+                        .push(p(i as f64 / 2., j as f64 / 2., k as f64 / 2.));
+                }
+            }
+        }
+        for (cz, cy, cx) in (0..2).flat_map(|z| (0..4).map(move |i| (z, i / 2, i % 2))) {
+            for (axes, even) in [
+                ([0, 1, 2], true),
+                ([1, 2, 0], true),
+                ([2, 0, 1], true),
+                ([0, 2, 1], false),
+                ([2, 1, 0], false),
+                ([1, 0, 2], false),
+            ] {
+                let mut at = [2 * cx, 2 * cy, 2 * cz];
+                let mut path = [at; 4];
+                for (step, axis) in axes.into_iter().enumerate() {
+                    at[axis] += 2;
+                    path[step + 1] = at;
+                }
+                if !even {
+                    path.swap(1, 2);
+                }
+                let mid = |i: usize, j: usize| id([0, 1, 2].map(|d| (path[i][d] + path[j][d]) / 2));
+                mesh.tets.push(path.map(id));
+                mesh.tet_mids.push([
+                    mid(0, 1),
+                    mid(1, 2),
+                    mid(2, 0),
+                    mid(0, 3),
+                    mid(1, 3),
+                    mid(2, 3),
+                ]);
+                mesh.regions.push(["a", "b"][cz].to_string());
+            }
+        }
+        mesh
+    }
+
+    #[test]
+    fn dropping_a_region_twice_gives_the_same_faces_in_order() {
+        // oracle: property the same input gives the same output; the order is read off the input's cell order
+        let boxes = bonded_boxes();
+        let first = drop_regions(&boxes, &["b"]).unwrap();
+        let faces = &first.boundary["a:b"];
+        assert_eq!(faces.len(), 8);
+        let owners: Vec<usize> = faces
+            .iter()
+            .map(|f| {
+                let owns = |t: &[usize; 4]| f.iter().all(|n| t.contains(n));
+                first
+                    .tets
+                    .iter()
+                    .position(owns)
+                    .expect("a kept cell owns the face")
+            })
+            .collect();
+        assert!(owners.is_sorted(), "owning cells, face by face: {owners:?}");
+        // The mid-edge nodes come in the same order: the i-th are those of the i-th face's edges.
+        let mids = &first.boundary_mids["a:b"];
+        assert_eq!(mids.len(), faces.len());
+        for (f, m) in faces.iter().zip(mids) {
+            for (e, n) in m.iter().enumerate() {
+                let (a, b) = (first.nodes[f[e]], first.nodes[f[(e + 1) % 3]]);
+                let half = |a: Length, b: Length| (a.value() + b.value()) / 2.;
+                assert_eq!(
+                    first.nodes[*n],
+                    p(half(a.x, b.x), half(a.y, b.y), half(a.z, b.z))
+                );
+            }
+        }
+        assert!(
+            drop_regions(&boxes, &["b"]).unwrap() == first,
+            "a second call"
         );
     }
 }

@@ -429,11 +429,12 @@ mod tests {
         assert!(!first.hit);
         assert_eq!(first.manifest.tool, "hex-lenses");
         assert_eq!(first.manifest.upstream, std::slice::from_ref(&gmsh.id));
-        // Not `boundary`: `drop_regions` orders the faces it exposes by a hash map, differently on each call.
         let (expected, expected_ties) = tied_mesh(&solid, &lenses(), h).expect("the triplet ties");
         assert!(mesh.nodes == expected.nodes && mesh.regions == expected.regions);
         assert!(mesh.tets == expected.tets && mesh.tet_mids == expected.tet_mids);
         assert!(mesh.hexes == expected.hexes && mesh.wedges == expected.wedges);
+        assert_eq!(mesh.boundary, expected.boundary);
+        assert_eq!(mesh.boundary_mids, expected.boundary_mids);
         assert_eq!(mesh.boundary_quads, expected.boundary_quads);
         assert_eq!(ties, expected_ties);
         assert!(!mesh.boundary_quads.is_empty() && !mesh.boundary_mids.is_empty());
