@@ -1,7 +1,7 @@
 # Plan #3458: joint_wall's tests share one mesh per element order
 
 Status: approved 2026-12-25
-Branch: `plan/3458-joint-wall-run-dir` PR: #<pr> Depends on: none Roadmap: `agent_docs/roadmap.md`, row BA
+Branch: `plan/3458-joint-wall-run-dir` PR: #3459 Depends on: none Roadmap: `agent_docs/roadmap.md`, row BA
 Course check: none — one milestone of one item. Switch signal: `joint_wall` fails once more on a missing file in its run directory after the item lands
 
 ## Problem
