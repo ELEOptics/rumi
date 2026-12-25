@@ -11,10 +11,10 @@ use faer::{Mat, Side};
 use rumi_core::{BodyForce, Cte, Force, Length, Ratio, Stress, Temperature};
 use rumi_mesh::{Axis, VolumeMesh};
 
-use crate::Error;
 use crate::interface::{Bond, bond_systems};
 use crate::mpc::{Constraint, Element, Reduction, Scatter};
 use crate::tet4::{self, Xyz};
+use crate::{Error, Integration};
 use crate::{hex8, tet10, wedge6};
 
 /// Strain-displacement rows of one node with shape-function gradient `g`: `ε = Σ_i B_i u_i`.
@@ -262,6 +262,8 @@ pub enum Hex8 {
 pub struct ElasticOptions {
     /// The Hex8 formulation.
     pub hex8: Hex8,
+    /// The hexes' and wedges' quadrature.
+    pub integration: Integration,
 }
 
 /// Solves static linear elasticity `K u = f` as [`solve_elastic_with`] with the default [`ElasticOptions`].
@@ -339,7 +341,8 @@ impl ExtraLoads<'_> {
 ///
 /// Hexes are isoparametric trilinear (`hex8`), ∫BᵀDB by the 2×2×2 Gauss rule (`options.hex8`); wedges are
 /// linear (`wedge6`), by the three-point triangle rule times two-point Gauss. Both interpolate ΔT and the
-/// body force from their own nodes and integrate both loads by the same rule. A non-positive Jacobian at
+/// body force from their own nodes and integrate both loads by the same rule. `options.integration` =
+/// [`Integration::Calculix`] changes the wedge's rule and the hex's ΔT, for the CalculiX comparisons only. A non-positive Jacobian at
 /// a quadrature point is [`Error::Singular`] naming the cell's nodes, under `Hex8::Incompatible` also a
 /// non-positive Jacobian at the centroid or an incompatible-mode stiffness `K_αα` that is not positive
 /// definite. A hex or wedge corner that is a
@@ -440,7 +443,7 @@ pub fn solve_elastic_constrained(
     if !bonds.is_empty() {
         crate::tets_only(mesh, "a bond on a mesh with hexes or wedges")?;
     }
-    let ElasticOptions { hex8 } = *options;
+    let ElasticOptions { hex8, integration } = *options;
     let tets = mesh.tets.len();
     let cells = tets + mesh.hexes.len() + mesh.wedges.len();
     if material.len() != cells {
@@ -459,7 +462,7 @@ pub fn solve_elastic_constrained(
         |xyz| {
             // The hexes and wedges after the tets (ADR-0058's order), then the bonds (none with hexes
             // or wedges).
-            let mut systems = cell_systems(mesh, xyz, &material[tets..], loads, hex8)?;
+            let mut systems = cell_systems(mesh, xyz, &material[tets..], loads, hex8, integration)?;
             systems.extend(bond_systems(
                 mesh,
                 xyz,
@@ -475,8 +478,8 @@ pub fn solve_elastic_constrained(
 
 /// The hexes' and then the wedges' element systems (ADR-0058's order), `material` one per hex then one per
 /// wedge: Hex8 by the 2×2×2 Gauss rule or, under `Hex8::Incompatible`, the condensed incompatible-mode
-/// element; Wedge6 by its six-point rule. ΔT and the body force are interpolated from each cell's own
-/// nodes. A non-positive Jacobian (or, under `Hex8::Incompatible`, a `K_αα` that is not positive definite)
+/// element; Wedge6 by `integration`'s rule (`wedge6::rule`). ΔT and the body force are interpolated from
+/// each cell's own nodes, but under [`Integration::Calculix`] a hex's ΔT is its eight nodes' mean. A non-positive Jacobian (or, under `Hex8::Incompatible`, a `K_αα` that is not positive definite)
 /// is [`Error::Singular`] naming the cell's nodes. Empty on a mesh of tets.
 fn cell_systems(
     mesh: &VolumeMesh,
@@ -484,6 +487,7 @@ fn cell_systems(
     material: &[ElasticMaterial],
     loads: &Loads<'_>,
     formulation: Hex8,
+    integration: Integration,
 ) -> Result<Vec<ElementSystem>, Error> {
     let &Loads {
         temperature,
@@ -499,7 +503,10 @@ fn cell_systems(
     for h in &mesh.hexes {
         let m = materials.next().expect("one material per cell");
         let (x, dm) = (h.map(|i| xyz[i]), d(m.e.value(), m.nu.value()));
-        let (dt, body) = (h.map(dt_at), h.map(|i| body_force[i].map(|b| b.value())));
+        let (mut dt, body) = (h.map(dt_at), h.map(|i| body_force[i].map(|b| b.value())));
+        if integration == Integration::Calculix {
+            dt = [dt.iter().sum::<f64>() / 8.0; 8];
+        }
         let (ke, fe) = match formulation {
             Hex8::Full => element_quadrature(
                 &x,
@@ -518,6 +525,7 @@ fn cell_systems(
         .map_err(|reason| singular(h, reason))?;
         systems.push((h.to_vec(), ke, fe));
     }
+    let (points, weights) = wedge6::rule(integration);
     for w in &mesh.wedges {
         let m = materials.next().expect("one material per cell");
         let (ke, fe) = element_quadrature(
@@ -526,8 +534,8 @@ fn cell_systems(
             m.alpha.value(),
             &w.map(dt_at),
             &w.map(|i| body_force[i].map(|b| b.value())),
-            &wedge6::RULE.points,
-            &wedge6::RULE.weights,
+            points,
+            weights,
             wedge6::shape,
             wedge6::shape_ref_gradients,
         )
@@ -2398,6 +2406,73 @@ pub(crate) mod tests {
         ]);
     }
 
+    /// Behaviour (CR #3448): on one brick and on its split into two wedges, under a temperature that varies
+    /// inside the cells, the default [`ElasticOptions`] give `solve_elastic`'s result to the bit, and
+    /// `Integration::Calculix` changes it.
+    /// oracle: reference the existing entry point
+    #[test]
+    fn default_elastic_options_are_today_to_the_bit() {
+        let brick = VolumeMesh {
+            nodes: [
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 1.0],
+                [1.0, 1.0, 1.0],
+                [0.0, 1.0, 1.0],
+            ]
+            .map(|[x, y, z]| Point3 {
+                x: Length::new(x),
+                y: Length::new(y),
+                z: Length::new(z),
+            })
+            .to_vec(),
+            hexes: vec![[0, 1, 2, 3, 4, 5, 6, 7]],
+            ..Default::default()
+        };
+        let wedges = VolumeMesh {
+            hexes: vec![],
+            wedges: vec![[0, 1, 2, 4, 5, 6], [0, 2, 3, 4, 6, 7]],
+            ..brick.clone()
+        };
+        for mesh in [brick, wedges] {
+            let material = vec![
+                ElasticMaterial {
+                    e: Stress::new(E_PA),
+                    nu: Ratio::new(NU),
+                    alpha: Cte::new(ALPHA),
+                };
+                mesh.hexes.len() + mesh.wedges.len()
+            ];
+            let temperature: Vec<Temperature> = mesh
+                .nodes
+                .iter()
+                .map(|p| Temperature::new(300.0 + 50.0 * p.x.value() * p.z.value()))
+                .collect();
+            let loads = Loads {
+                temperature: &temperature,
+                t_ref: Temperature::new(300.0),
+                body_force: &[[BodyForce::new(0.0); 3]; 8],
+            };
+            let zero = Length::new(0.0);
+            let fixed: Vec<(usize, Axis, Length)> = [0, 1, 2, 3]
+                .iter()
+                .flat_map(|&n| [Axis::X, Axis::Y, Axis::Z].map(|a| (n, a, zero)))
+                .collect();
+            let solve = |o: &ElasticOptions| {
+                solve_elastic_with(&mesh, &material, &loads, &fixed, o).expect("solve")
+            };
+            let mut options = ElasticOptions::default();
+            let off = solve(&options);
+            let plain = solve_elastic(&mesh, &material, &loads, &fixed).expect("plain");
+            assert_eq!(off, plain);
+            options.integration = Integration::Calculix;
+            assert_ne!(solve(&options), off);
+        }
+    }
+
     /// Behaviour: `Hex8::Incompatible` is selectable and differs from `Full`. One slender 1×1×8 mm brick,
     /// clamped at z = 0, under a transverse body force bends; the trilinear element locks in shear and is
     /// stiffer, the incompatible-mode element is softer, so its tip moves strictly further.
@@ -2434,8 +2509,17 @@ pub(crate) mod tests {
             .flat_map(|n| [Axis::X, Axis::Y, Axis::Z].map(|a| (n, a, Length::new(0.0))))
             .collect();
         let tip = |hex8| {
-            let u = solve_elastic_with(&mesh, &material, &loads, &fixed, &ElasticOptions { hex8 })
-                .expect("solve");
+            let u = solve_elastic_with(
+                &mesh,
+                &material,
+                &loads,
+                &fixed,
+                &ElasticOptions {
+                    hex8,
+                    ..Default::default()
+                },
+            )
+            .expect("solve");
             u[4..].iter().map(|n| n[0].value()).sum::<f64>() / 4.0
         };
         let (full, inc) = (tip(Hex8::Full), tip(Hex8::Incompatible));
@@ -2475,7 +2559,16 @@ pub(crate) mod tests {
             .flat_map(|n| [Axis::X, Axis::Y, Axis::Z].map(|a| (n, a, Length::new(0.0))))
             .collect();
         let hex8 = Hex8::Incompatible;
-        match solve_elastic_with(&mesh, &material, &loads, &fixed, &ElasticOptions { hex8 }) {
+        match solve_elastic_with(
+            &mesh,
+            &material,
+            &loads,
+            &fixed,
+            &ElasticOptions {
+                hex8,
+                ..Default::default()
+            },
+        ) {
             Err(Error::Singular { detail }) => {
                 assert!(
                     detail.contains("incompatible-mode stiffness not positive definite"),

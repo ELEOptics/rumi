@@ -55,9 +55,13 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   displacement component (rollers, clamps). Returns u per node in mm. It is `solve_elastic_with` with
   `ElasticOptions::default()`.
 - `solve_elastic_with(mesh, material, loads, fixed, &ElasticOptions)`: the same, with the Hex8 formulation
-  chosen by `ElasticOptions { hex8: Hex8 }` (`Hex8::Full`, 2×2×2 Gauss, the default, or `Hex8::Incompatible`, the trilinear element plus nine
+  chosen by `ElasticOptions`'s `hex8: Hex8` (`Hex8::Full`, 2×2×2 Gauss, the default, or `Hex8::Incompatible`, the trilinear element plus nine
   incompatible modes condensed per element, softer in bending; ADR-0059). Hexes and wedges are isoparametric (`hex8`, `wedge6`): ∫BᵀDB by each kernel's rule (under `Hex8::Incompatible` the condensed `K_uu − K_uα K_αα⁻¹ K_αu`), ΔT and
-  the body force interpolated from the cell's own nodes and both loads integrated by the same rule. A
+  the body force interpolated from the cell's own nodes and both loads integrated by the same rule.
+  `ElasticOptions`'s `integration: Integration` (default `Rumi`) set to `Calculix` integrates as CalculiX does,
+  **for the CalculiX comparisons only** (CR #3448; no tool, request or run input exposes it): a Wedge6 by one
+  in-plane point times two Gauss points (`C3D6`), a Hex8's thermal strain from the mean of its eight nodal
+  temperature changes (`C3D8`); the Hex8 stiffness and tets do not change. A
   non-positive Jacobian is `Error::Singular` naming the cell's nodes (under `Hex8::Incompatible` also a `K_αα` that is not positive definite); a hex or wedge corner in `tet_mids`
   is `MidNodeInCell`, one outside the mesh `NodeOutOfRange`. `element_stress` and `nodal_stress` do not
   yet handle hexes or wedges: both return `Error::NotImplemented` (row AX) on such a mesh.
@@ -114,6 +118,10 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   reaction, so a tag's reactions sum as the shared-node solve's. A bad row is `Error::Constraint`; a row with a
   gap too (conduction has no extra dofs). With no rows it is `solve_conduction_joined`, to the bit (that case
   keeps the direct scatter).
+- `solve_conduction_options(mesh, k, source, fixed, convection, flux, joints, rows, &ConductionOptions)`:
+  `solve_conduction_constrained` with `ConductionOptions { integration }` (ADR-0059's options-struct form).
+  `Integration::Calculix` integrates the wedges' conductance and source load by `C3D6`'s two points, for the
+  CalculiX comparisons only; with the default it is `solve_conduction_constrained`, to the bit.
 - `pressure_load(mesh, faces: &[PressureFace]) -> Result<Vec<[Force; 3]>, Error>` with
   `PressureFace { triangles, p: Stress }`: the consistent nodal forces `−p ∫ N_a n dA` of a pressure pushing
   into the body, to pass as `ExtraLoads::nodal_force`. Each triangle must be a face of exactly one tet

@@ -34,7 +34,8 @@ mod wedge6;
 // Interface layers (row `interface-layers`, ADR-0067).
 mod interface;
 pub use assemble::{
-    solve_conduction_constrained, solve_conduction_general_joined, solve_conduction_joined,
+    ConductionOptions, solve_conduction_constrained, solve_conduction_general_joined,
+    solve_conduction_joined, solve_conduction_options,
 };
 pub use elastic::{
     Constrained, reactions_bonded, reactions_constrained, solve_elastic_bonded,
@@ -71,6 +72,20 @@ pub use shake::{BaseShake, ShakeResponse, Spectrum, base_shake};
 pub use stress::{NodalStress, element_stress, nodal_stress, principal_stresses, von_mises};
 pub use tie::{Interp, Tie, tie_rows};
 pub use transient::{Transient, TransientInput, solve_transient};
+
+/// Which quadrature the hexes and wedges are integrated with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum Integration {
+    /// rumi's own rules: what every entry point without options uses.
+    #[default]
+    Rumi,
+    /// As CalculiX 2.23 integrates `C3D8` and `C3D6`, **for the CalculiX comparisons only** (CR #3448): a
+    /// Wedge6, in conduction and elasticity, by one in-plane point (the triangle's centroid) times two Gauss
+    /// points through the thickness, and a Hex8's thermal strain from the mean of its eight nodal
+    /// temperature changes. The Hex8 stiffness rule does not change, nor do tets.
+    Calculix,
+}
 
 /// A steady conduction solution.
 #[derive(Debug, Clone, PartialEq)]
