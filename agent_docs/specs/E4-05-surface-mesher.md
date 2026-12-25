@@ -18,6 +18,7 @@
 - Amended: CR [#3432]: a file gap (step 6 (b)) is meshed and listed (`file_gaps`), and the `mesh-surf gap` error is gone (ADR-0093); the user approves it on 2026-12-23 ("Approve all"), relayed by the director
 - Amended: CR [#3429]: step 4's stereographic chart for the sphere faces the tangent-plane chart refuses, and its 150 degree limit; the user approves it on 2026-12-23 ("Approve, prototype first"), relayed by the director (ADR-0092)
 - Amended: CR [#3436]: step 4's stereographic chart also for the sphere faces that end within 30 degrees of a pole without having one; the user approves it on 2026-12-24 ("Approve all three (Recommended)"), relayed by the director (ADR-0094)
+- Amended: CR [#3445]: step 2 keeps a piece whole when its turn lies within the edge's own tolerance of the edge's end; the user approves it on 2026-12-25 ("Approve (Recommended)"), relayed by the director
 - Source: Chew, "Constrained Delaunay triangulations", Algorithmica 4 (1989); Ruppert, "A Delaunay refinement
   algorithm for quality 2-dimensional mesh generation", J. Algorithms 18 (1995); Shewchuk, "Delaunay refinement
   algorithms for triangular mesh generation", Comput. Geom. 22 (2002); the sag of a chord on a circle of radius R,
@@ -126,7 +127,11 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
    test parameters `a + k (b - a) / 4`, k = 0..4. The piece is accepted when
    - the distance from `C` at the test parameters k = 1, 2, 3 to the segment `C(a)..C(b)` is at most `chord`;
    - the largest angle between the tangents (`edge_tangent`, E3-05) at any two of the five test parameters is at most
-     `angle`;
+     `angle`, or both ends of the piece lie closer than `tol / tan(angle)` to one end of the edge, `tol` being the edge's own
+     tolerance (0 for a face's cut) (*a turn at the very end*, CR [#3445]). Over that length the tolerance alone can turn the
+     curve by `angle`, so the file does not say that it turns there, and halving the piece only stacks nodes at the end: NIST
+     ftc_07 ap242-e2 has edges of tolerance 0.001 mm that turn 90 degrees at their last point, and pieces of 1.6e-8 mm there. A
+     turn farther from the ends than that, such as a tangent break inside the edge, is split as before;
    - and `C(a)` and `C(b)` are not the same point (a closed piece is always bisected: its sag against a zero-length
      segment is undefined).
      Otherwise bisect at the midpoint and test both halves; the depth is limited to 24, past it `Failed`. A straight edge
@@ -582,6 +587,7 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 
 ## Test plan
 
+- Unit, step 2's turn at the very end (`edges.rs`, CR [#3445]): a 90 degree corner 0.0005 mm from either end of an edge of tolerance 0.001 mm is kept whole, with the piece count in closed form; the same corner at tolerance 1e-6 mm, and one at twice the limit, are `Failed`
 - Unit: a straight edge is two nodes; a circle of radius 10 at chord 0.01 has every segment's sag at most 0.01
   (`R (1 - cos(theta/2))`); a planar square with a square hole gives triangles of area outer minus hole; a sphere octant
   patch meets the chord at every centroid (closed-form sag on R = 10); a point on a constraint edge is not inserted;
@@ -693,4 +699,5 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 [#3428]: https://github.com/ELEOptics/rumi/issues/3428
 [#3429]: https://github.com/ELEOptics/rumi/issues/3429
 [#3436]: https://github.com/ELEOptics/rumi/issues/3436
+[#3445]: https://github.com/ELEOptics/rumi/issues/3445
 [#3432]: https://github.com/ELEOptics/rumi/issues/3432

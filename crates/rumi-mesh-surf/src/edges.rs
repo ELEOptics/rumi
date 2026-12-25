@@ -428,7 +428,7 @@ impl<'a> EdgeCache<'a> {
     pub(crate) fn cut(&mut self, face: FaceId, ends: [CutEnd; 2]) -> Result<&EdgeSamples, Error> {
         if !self.cuts.contains_key(&face) {
             let path = cut_path(self.brep, face, ends, self.face_chord(face))?;
-            let samples = self.sample_path(&path, ends[0].node, ends[1].node, 0.0)?;
+            let samples = self.sample_path(&path, ends[0].node, ends[1].node)?;
             self.hold(Split::Cut(face), &samples.nodes);
             self.cuts.insert(face, Cut { ends, samples });
         }
@@ -463,20 +463,12 @@ impl<'a> EdgeCache<'a> {
             });
         };
         let path = edge_path(self.brep, edge, self.edge_chord(edge));
-        let tol = self.brep.edge(edge).tolerance.length().value();
-        self.sample_path(&path, n0, n1, tol)
+        self.sample_path(&path, n0, n1)
     }
 
-    /// The samples of `path`, whose edge has tolerance `tol` mm (0 for a cut), from node `n0` to node `n1`, a fresh node for
-    /// each interior one.
-    fn sample_path(
-        &mut self,
-        path: &Path,
-        n0: usize,
-        n1: usize,
-        tol: f64,
-    ) -> Result<EdgeSamples, Error> {
-        let floor = crate::refine::piece_floor(tol);
+    /// The samples of `path` from node `n0` to node `n1`, a fresh node for each interior one.
+    fn sample_path(&mut self, path: &Path, n0: usize, n1: usize) -> Result<EdgeSamples, Error> {
+        let floor = crate::refine::piece_floor(path.tol);
         let mut params = vec![path.domain.0];
         if let Some(h) = self.max_edge {
             params = self.equal_pieces(path, h)?;
@@ -646,11 +638,29 @@ impl<'a> EdgeCache<'a> {
             for w in &tangents[i + 1..] {
                 let dot = u[0] * w[0] + u[1] * w[1] + u[2] * w[2];
                 if dot.clamp(-1.0, 1.0).acos() > self.angle {
-                    return Ok(false);
+                    return self.turn_is_noise(path, pa, pb);
                 }
             }
         }
         Ok(true)
+    }
+
+    /// Whether the piece from `pa` to `pb` lies within `tol / tan(angle)` of one end of `path`, `tol` its edge's tolerance
+    /// (spec E4-05, step 2, "A turn at the very end"). Over that length the tolerance alone can turn the curve by `angle`, so the file
+    /// does not say that it turns.
+    fn turn_is_noise(&self, path: &Path, pa: [f64; 3], pb: [f64; 3]) -> Result<bool, Error> {
+        let limit = path.tol / self.angle.tan();
+        let off = |p: &[f64; 3], q: &[f64; 3]| {
+            let d2: f64 = (0..3).map(|i| (p[i] - q[i]).powi(2)).sum();
+            d2.sqrt()
+        };
+        for t in [path.domain.0, path.domain.1] {
+            let end = (path.eval)(t)?;
+            if off(&pa, &end).max(off(&pb, &end)) < limit {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
 
@@ -660,6 +670,8 @@ struct Path<'c> {
     label: String,
     /// The largest sag of a piece's chord from the path (the edge's or the face's, B2 of #3325).
     chord: f64,
+    /// The edge's tolerance in mm, 0 for a cut, which has none of its own.
+    tol: f64,
     domain: (Param, Param),
     /// The parameters inside the domain where the curve changes piece, which a default sample cuts at.
     knots: Vec<Param>,
@@ -681,6 +693,7 @@ fn edge_path(brep: &Brep, edge: EdgeId, chord: f64) -> Path<'_> {
     Path {
         label,
         chord,
+        tol: e.tolerance.length().value(),
         domain: e.domain,
         knots,
         eval: Box::new(move |t| {
@@ -721,6 +734,7 @@ fn cut_path(brep: &Brep, face: FaceId, ends: [CutEnd; 2], chord: f64) -> Result<
     Ok(Path {
         label,
         chord,
+        tol: 0.0,
         domain: (Param::new(0.0), Param::new(1.0)),
         knots: Vec::new(),
         eval: Box::new(move |t| {
@@ -833,6 +847,16 @@ mod tests {
     /// A one-face brep (a dummy plane, a dummy pcurve) whose single edge runs on `curve` over its whole
     /// domain between `a` and `b`; returns the brep and the edge.
     fn one_edge(curve: Curve3D, a: Point3, b: Point3) -> (Brep, EdgeId, [VertexId; 2]) {
+        one_edge_tol(curve, a, b, rumi_core::tolerance::BREP_DEFAULT)
+    }
+
+    /// [`one_edge`], the edge of tolerance `tol`.
+    fn one_edge_tol(
+        curve: Curve3D,
+        a: Point3,
+        b: Point3,
+        tol: rumi_core::tolerance::DistTol,
+    ) -> (Brep, EdgeId, [VertexId; 2]) {
         let dom = curve.domain();
         let mut bld = BrepBuilder::new(NoChecker);
         let c3 = bld.add_curve3d(curve);
@@ -871,7 +895,7 @@ mod tests {
         );
         let v0 = bld.add_vertex(a);
         let v1 = if a == b { v0 } else { bld.add_vertex(b) };
-        let e = bld.add_edge(c3, dom, [v0, v1]);
+        let e = bld.add_edge_tol(c3, dom, [v0, v1], tol);
         let t = bld.add_trim(TrimInput {
             edge: Some(e),
             vertices: [v0, v1],
@@ -1034,6 +1058,54 @@ mod tests {
                 );
             }
             other => panic!("{other:?}"),
+        }
+    }
+
+    /// A 3 mm line and a leg of `leg` mm square to it, the parameter the arc length, the leg first when `first`: sampled at
+    /// `h` = 5 mm on an edge of tolerance `tol` mm.
+    fn hooked(leg: f64, first: bool, tol: f64) -> Result<EdgeSamples, Error> {
+        let ends = [p3(0., 0., 0.), p3(3., 0., 0.), p3(3., leg, 0.)];
+        let ([a, m, b], at) = if first {
+            ([ends[2], ends[1], ends[0]], leg)
+        } else {
+            (ends, 3.0)
+        };
+        let knots = [0.0, 0.0, at, 3.0 + leg, 3.0 + leg]
+            .map(Param::new)
+            .to_vec();
+        let curve = Curve3D::new(1, knots, vec![a, m, b], None).unwrap();
+        let tol = rumi_core::tolerance::DistTol::new(Length::new(tol));
+        let (brep, e, vs) = one_edge_tol(curve, a, b, tol);
+        let mut cache = EdgeCache::new(&brep, vs, &sized(5.0));
+        cache.samples(e).cloned()
+    }
+
+    /// Given an edge of tolerance 0.001 mm that turns 90 degrees 0.0005 mm from its end; when it is sampled sized; then
+    /// the piece with the corner is whole once it lies within `tol / tan(0.3)` = 0.00323 mm of that end, at either end.
+    /// oracle: closed form. The search stops at 64 equal pieces, of 3.0005 / 64 = 0.0469 mm; the one with the corner is
+    /// halved until it is under 0.00323 mm: 4 times, to 0.00293 mm. So 64 + 4 pieces.
+    #[test]
+    fn a_turn_within_the_tolerance_of_an_edges_end_is_not_split() {
+        for first in [false, true] {
+            let s = hooked(0.0005, first, 0.001).unwrap();
+            assert_eq!(s.points.len(), 64 + 4 + 1, "leg first: {first}");
+            let least = s.points.windows(2).map(|w| dist(&w[0], &w[1]));
+            assert!(least.fold(f64::INFINITY, f64::min) > 0.002);
+        }
+    }
+
+    /// Given the same corner on an edge of tolerance 1e-6 mm, and one twice the limit from the end of an edge of tolerance
+    /// 0.001 mm; when each is sampled sized; then both are refused, for the turn is in the file.
+    /// oracle: spec E4-05, step 2: only a piece within `tol / tan(angle)` of the edge's end keeps its turn.
+    #[test]
+    fn a_turn_past_the_tolerance_of_an_edges_end_is_refused() {
+        for (leg, tol) in [(0.0005, 1e-6), (2.0 * 0.001 / 0.3_f64.tan(), 0.001)] {
+            for first in [false, true] {
+                match hooked(leg, first, tol) {
+                    Err(Error::Failed { what, .. }) => assert_eq!(what, "mesh-surf edge"),
+                    other => panic!("leg {leg}, tolerance {tol}: {other:?}"),
+                }
+            }
         }
     }
 
