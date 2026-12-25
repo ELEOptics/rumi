@@ -1329,6 +1329,7 @@ dependencies = [
  "rumi-jobs",
  "rumi-materials",
  "rumi-mesh",
+ "rumi-mesh-axi",
  "rumi-mesh-gmsh",
  "rumi-mesh-inhouse",
  "rumi-parts",
