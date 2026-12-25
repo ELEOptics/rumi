@@ -17,6 +17,7 @@
 - Amended: CR [#3428]: step 3's cut keeps off the face's own turning loops; accepted by the director on 2026-12-23 under the user's delegation of that day
 - Amended: CR [#3432]: a file gap (step 6 (b)) is meshed and listed (`file_gaps`), and the `mesh-surf gap` error is gone (ADR-0093); the user approves it on 2026-12-23 ("Approve all"), relayed by the director
 - Amended: CR [#3429]: step 4's stereographic chart for the sphere faces the tangent-plane chart refuses, and its 150 degree limit; the user approves it on 2026-12-23 ("Approve, prototype first"), relayed by the director (ADR-0092)
+- Amended: CR [#3436]: step 4's stereographic chart also for the sphere faces that end within 30 degrees of a pole without having one; the user approves it on 2026-12-24 ("Approve all three (Recommended)"), relayed by the director (ADR-0094)
 - Source: Chew, "Constrained Delaunay triangulations", Algorithmica 4 (1989); Ruppert, "A Delaunay refinement
   algorithm for quality 2-dimensional mesh generation", J. Algorithms 18 (1995); Shewchuk, "Delaunay refinement
   algorithms for triangular mesh generation", Comput. Geom. 22 (2002); the sag of a chord on a circle of radius R,
@@ -252,6 +253,13 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      more from `m` is stretched 15 times or more; both are `NotImplemented { what: "rumi_mesh_surf::mesh: sized pole face
      wider than its chart" }`. The 150 degrees is a choice: the widest NIST face is at 130, stretched 5.6 times.
    - After step 6, a triangle whose 3D normal does not point to the face's outward side at its own centroid is `Failed`.
+   *Sized, a face on a sphere that ends near a pole without having one: the same stereographic chart* (CR [#3436], ADR-0094). It
+   is used where the surface's analytic kind is a sphere, no trim of the face is singular, a node of its loops is less than 30
+   degrees from the sphere's axis, seen from the center (at either end of it), and the chart does not refuse the face.
+   Otherwise the face is triangulated in `(u, v)`, so a refusal of the chart is not one of the face. Splits only add nodes, so
+   between rounds a face can go from `(u, v)` to the chart, never back. The 30 degrees is a choice: made-up faces that end less
+   than that from both poles go over the insertion budget in `(u, v)` or end under the minimum angle, and from 30 degrees out none
+   did; no sphere face of the NIST parts ends between 9 and 35 degrees from a pole.
 5. **Classify** by `refine(RefinementParameters::default().keep_constraint_edges().with_max_additional_vertices(0) .exclude_outer_faces(true))`: spade marks the faces outside the constraints by odd winding in
    `RefinementResult::excluded_faces`, holes included, and with zero additional vertices adds none and splits no
    constraint (spade's `refine`, `cdt.rs`). Keep the others. This is the only classification: no ray cast, no
@@ -684,4 +692,5 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 [#3414]: https://github.com/ELEOptics/rumi/issues/3414
 [#3428]: https://github.com/ELEOptics/rumi/issues/3428
 [#3429]: https://github.com/ELEOptics/rumi/issues/3429
+[#3436]: https://github.com/ELEOptics/rumi/issues/3436
 [#3432]: https://github.com/ELEOptics/rumi/issues/3432
