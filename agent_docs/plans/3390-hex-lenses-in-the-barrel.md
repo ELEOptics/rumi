@@ -156,3 +156,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-23 #3411 (user): retry
 - 2026-12-23 headless: stale-doc CR #3415 accepted as work item #3416 in M1 (not Core: two READMEs and a doc comment) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-24 #3423 (user): retry
+- 2026-12-24 headless: CR #3440 parks #3405 (acceptance test A1 calls a mesh check that reads tet meshes only); it goes to the user, and #3398 is committed because `tied_mesh` is the same under both options (row: Split, CR triage, commit order, wave dispatch).
