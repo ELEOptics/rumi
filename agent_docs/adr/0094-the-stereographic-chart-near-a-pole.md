@@ -1,6 +1,7 @@
 # ADR-0094: a sphere face that ends near a pole gets the stereographic chart
 
-Status: proposed (CR [#3436]; the user has not answered yet)
+Status: accepted (2026-12-24, by the user, relayed by the director, on CR [#3436]: "Approve all three (Recommended)", for the 30
+degree limit, the spec paragraph and point 3 below)
 Date: 2026-12-24
 
 ## Context
