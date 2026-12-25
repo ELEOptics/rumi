@@ -601,9 +601,54 @@ pub(crate) struct MeshRequest {
     /// `inhouse` only (B2 of #3325): `[{"tag", "chord_mm"}]`, the chord of the faces of a mesh tag, each tag once and known to the request (a tag no face has is refused); a curve takes the finer chord of its two faces, and two faces that bond take the smallest chord among themselves and the faces sharing an edge with them. Default none.
     #[serde(default)]
     chord_by_tag: Vec<ChordByTagDto>,
+    /// `gmsh` with a `step_path` and `order: quadratic` only: `capped_disc` parts, each `name` the STEP solid it replaces in the Gmsh mesh by its own hexahedra and wedges, tied to the face it leaves in the region `barrel` (ADR-0088). `mesh` reads it; the thermal tools refuse it `not_implemented`.
+    #[serde(default)]
+    hex_solids: Option<Vec<PartDto>>,
 }
 
 impl MeshRequest {
+    /// The `hex_solids` parts, none without the field; each must be a `capped_disc`.
+    fn lenses(&self) -> Result<Vec<rumi_parts::CappedDisc>, ToolError> {
+        (self.hex_solids.iter().flatten().enumerate())
+            .map(|(i, part)| match part.spec() {
+                rumi_parts::PartSpec::CappedDisc(disc) => Ok(disc),
+                _ => Err(err(
+                    "invalid_request",
+                    format!("hex_solids[{i}]: kind capped_disc only"),
+                )),
+            })
+            .collect()
+    }
+
+    /// `hex_solids` checked: `mesher: gmsh`, `order: quadratic`, at least one part, each a `capped_disc`. That
+    /// there is a `step_path` follows from `gmsh`, which refuses `parts`.
+    fn check_hex_solids(&self) -> Result<(), ToolError> {
+        let Some(parts) = &self.hex_solids else {
+            return Ok(());
+        };
+        let refused = if self.mesher != MesherDto::Gmsh {
+            "mesher gmsh only"
+        } else if !matches!(self.order, OrderDto::Quadratic) {
+            "order quadratic only"
+        } else if parts.is_empty() {
+            "at least one part"
+        } else {
+            return self.lenses().map(drop);
+        };
+        Err(err("invalid_request", format!("hex_solids: {refused}")))
+    }
+
+    /// `not_implemented` for `tool` when the mesh has `hex_solids`, which it would otherwise drop.
+    fn refuse_hex_solids_in(&self, tool: &str) -> Result<(), ToolError> {
+        if self.hex_solids.is_none() {
+            return Ok(());
+        }
+        Err(err(
+            "not_implemented",
+            format!("{tool}: a mesh with hex_solids, which {tool} does not take yet"),
+        ))
+    }
+
     /// `chord_mm` and `chord_by_tag` checked (B2 of #3325): `mesher: inhouse` only, each chord finite, above zero and at
     /// most `size_mm`, each tag once. A tag no face has is the mesher's refusal (`Failed` `chord`).
     fn check_chords(&self) -> Result<(), ToolError> {
@@ -697,6 +742,7 @@ impl MeshRequest {
                 .map_err(|e| err("invalid_request", format!("faces: {e}")))?;
         }
         self.check_chords()?;
+        self.check_hex_solids()?;
         // Tet10 of a STEP, of one or several solids, is the run's (ADR-0068, ADR-0070).
         if self.mesher == MesherDto::Inhouse && self.boolean_tolerance_mm.is_some() {
             return Err(err(
@@ -1332,6 +1378,23 @@ fn inhouse_mesh(
     }
 }
 
+/// An error of [`hex_lenses::write_run`]: a lens that is refused, is not its solid or names none is
+/// `invalid_request`; anything else maps as [`core_error`] maps it.
+fn hex_lenses_error(e: &rumi_core::Error) -> ToolError {
+    match e {
+        // The core's `what` for a lens is the module's name, not the request's: only its detail is shown.
+        rumi_core::Error::Failed {
+            what: "hex_lenses",
+            detail,
+        } => err("invalid_request", format!("hex_solids: {detail}")),
+        rumi_core::Error::Failed {
+            what: "parts" | "drop" | "merge",
+            ..
+        } => err("invalid_request", format!("hex_solids: {e}")),
+        _ => core_error(e),
+    }
+}
+
 /// `mesh`.
 pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     let req: MeshRequest = parse(req)?;
@@ -1344,19 +1407,34 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
             inhouse_mesh(step, &spec, &req.face_queries(), &req.chords(), runs_root)?
         }
     };
+    // With `hex_solids` the result is the mixed run's, upstream the Gmsh run just made.
+    let lenses = req.lenses()?;
+    let (run, mesh, ties) = if lenses.is_empty() {
+        (run, mesh, None)
+    } else {
+        let (run, mesh, ties) =
+            hex_lenses::write_run(&run.id, &mesh, &lenses, spec.size, runs_root)
+                .map_err(|e| hex_lenses_error(&e))?;
+        (run, mesh, Some(ties))
+    };
     let regions: std::collections::BTreeSet<&String> = mesh.regions.iter().collect();
     let run_id = run.id.as_str().to_string();
-    Ok(ToolOutput {
-        result: json!({
-            "run_id": run_id,
-            "hit": run.hit,
-            "nodes": mesh.nodes.len(),
-            "tets": mesh.tets.len(),
-            "regions": regions,
-            "faces": mesh.boundary.keys().collect::<Vec<_>>(),
-        }),
-        run_id,
-    })
+    let mut result = json!({
+        "run_id": run_id,
+        "hit": run.hit,
+        "nodes": mesh.nodes.len(),
+        "tets": mesh.tets.len(),
+        "regions": regions,
+        "faces": mesh.face_tags(),
+    });
+    if let Some(ties) = ties {
+        result["hexes"] = json!(mesh.hexes.len());
+        result["wedges"] = json!(mesh.wedges.len());
+        result["ties"] = (ties.iter())
+            .map(|t| json!({"slave": t.slave, "master": t.master}))
+            .collect();
+    }
+    Ok(ToolOutput { result, run_id })
 }
 
 /// The mesher that wrote a mesh run: the one list of mesh tools, matched by `read_mesh_run` and `structural_static`.
@@ -1607,6 +1685,7 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
     }
     let joints = joints_of(&req.joints)?;
     let spec = req.mesh.spec()?;
+    req.mesh.refuse_hex_solids_in("thermal_steady")?;
     let mut fixed = Vec::new();
     for f in req.fixed {
         fixed.push((
@@ -1754,6 +1833,7 @@ pub(crate) fn thermal_transient(req: &str, runs_root: &Path) -> Result<ToolOutpu
         _ => core_error(&e),
     })?;
     let spec = req.mesh.spec()?;
+    req.mesh.refuse_hex_solids_in("thermal_transient")?;
     let step = req.mesh.step()?;
     let id = match req.mesh.mesher {
         MesherDto::Gmsh => {
@@ -2983,6 +3063,131 @@ mod tests {
         for (e, kind) in [(unusable, "gmsh_unavailable"), (io, "io")] {
             assert_eq!(core_error(&failed("gmsh", e.to_string())).kind, kind);
             assert_eq!(gmsh_error_kind(&e), kind);
+        }
+    }
+
+    /// The `mesh` object on `triplet.step` at 2 mm with its three lenses as hex lenses:
+    /// `fixtures/step/triplet.py`'s `LENSES`.
+    fn hex_lens_mesh() -> Value {
+        let lenses: [(f64, f64, f64, f64, f64, f64); 3] = [
+            (12.43, -0.091, 4.279, 60.0, 11.0, 40.0),
+            (6.526, 8.202, 11.507, 25.0, 5.5, 25.0),
+            (9.81, 14.789, 18.037, 50.0, 8.5, 50.0),
+        ];
+        let parts: Vec<Value> = (lenses.iter().enumerate())
+            .map(|(k, &(rim, zb, zt, rb, ab, rt))| {
+                json!({
+                    "kind": "capped_disc", "name": format!("lens{}", k + 1),
+                    "frame": {"origin_mm": [0.0, 0.0, zb]},
+                    "radius_mm": rim, "thickness_mm": zt - zb,
+                    "front": {"curvature_radius_mm": rb, "cap_radius_mm": ab},
+                    "back": {"curvature_radius_mm": -rt},
+                    "front_tag": format!("opt:{}", 2 * k), "back_tag": format!("opt:{}", 2 * k + 1),
+                })
+            })
+            .collect();
+        let step = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/triplet.step");
+        json!({"step_path": step, "size_mm": 2.0, "order": "quadratic", "hex_solids": parts})
+    }
+
+    /// Given the triplet with its lenses as `hex_solids`; when `mesh` runs twice; then the result counts hexes and
+    /// wedges, names the four regions, lists the quad faces `opt:0` to `opt:5` and the three ties, the run is a
+    /// `hex-lenses` run, and the second call hits it.
+    /// oracle: property `tie_rows`' placement (ADR-0079); spec E2-04 (a run id is the hash of its inputs)
+    #[test]
+    fn mesh_with_hex_lenses_lists_quad_faces_and_ties() {
+        let root = time_root("mesh_with_hex_lenses_lists_quad_faces_and_ties");
+        let req = hex_lens_mesh().to_string();
+        let first = mesh(&req, &root).unwrap();
+        let result = &first.result;
+        assert_eq!(result["hit"], json!(false));
+        assert_eq!(
+            result["regions"],
+            json!(["barrel", "lens1", "lens2", "lens3"])
+        );
+        for cells in ["tets", "hexes", "wedges"] {
+            assert!(result[cells].as_u64().is_some_and(|n| n > 0), "{cells}");
+        }
+        let faces = result["faces"].as_array().unwrap();
+        for k in 0..6 {
+            assert!(faces.contains(&json!(format!("opt:{k}"))), "opt:{k}");
+        }
+        let ties: Vec<Value> = (1..=3)
+            .map(
+                |k| json!({"slave": format!("barrel:lens{k}"), "master": format!("lens{k}:seat0")}),
+            )
+            .collect();
+        assert_eq!(result["ties"], Value::from(ties));
+        let run = open_run("mesh_run_id", &first.run_id, &root).unwrap();
+        assert_eq!(run.manifest.tool, "hex-lenses");
+
+        let second = mesh(&req, &root).unwrap();
+        assert_eq!(second.run_id, first.run_id);
+        assert_eq!(second.result["hit"], json!(true));
+        assert_eq!(second.result["ties"], result["ties"]);
+    }
+
+    /// Given `hex_solids` under `mesher: inhouse`, with `order: linear`, empty, holding a part that is no
+    /// `capped_disc`, or naming a solid the STEP does not have; when `mesh` runs; then each is `invalid_request`
+    /// naming the field.
+    /// oracle: spec E8-01 `hex_solids` (plan #3390)
+    #[test]
+    fn hex_lenses_refuses_inhouse_linear_and_unknown_solids() {
+        let root = time_root("hex_lenses_refuses_inhouse_linear_and_unknown_solids");
+        let refused = |change: &dyn Fn(&mut Value), needle: &str| {
+            let mut req = hex_lens_mesh();
+            change(&mut req);
+            let e = mesh(&req.to_string(), &root).unwrap_err();
+            assert_eq!(e.kind, "invalid_request", "{needle}: {}", e.detail);
+            assert!(e.detail.starts_with("hex_solids"), "{}", e.detail);
+            assert!(e.detail.contains(needle), "{needle} in {}", e.detail);
+            assert!(!e.detail.contains("hex_lenses"), "{}", e.detail);
+        };
+        refused(
+            &|r| r["mesher"] = json!("inhouse"),
+            "hex_solids: mesher gmsh only",
+        );
+        refused(&|r| r["order"] = json!("linear"), "order quadratic");
+        refused(&|r| r["hex_solids"] = json!([]), "at least one");
+        refused(
+            &|r| {
+                r["hex_solids"][1] = json!({"kind": "spacer", "name": "lens2",
+                    "inner_radius_mm": 1.0, "outer_radius_mm": 2.0, "length_mm": 1.0})
+            },
+            "capped_disc",
+        );
+        refused(&|r| r["hex_solids"][2]["name"] = json!("lens9"), "lens9");
+        // A part that is not its solid is the core's own refusal, which must not name the field a second way.
+        refused(&|r| r["hex_solids"][0]["radius_mm"] = json!(12.0), "lens1");
+    }
+
+    /// Given a `thermal_transient` whose `mesh` has `hex_solids`; when called; then `not_implemented`, naming the
+    /// tool and the field, before the STEP is looked for.
+    /// oracle: plan #3390 M1: the tools not built for the mixed mesh refuse it by name
+    #[test]
+    fn thermal_transient_refuses_hex_lenses_by_name() {
+        let mut mesh = hex_lens_mesh();
+        mesh["step_path"] = json!("/nonexistent.step");
+        let req = json!({"mesh": mesh, "fixed": [], "conductivity_w_per_m_k": {"barrel": 1.0},
+            "density_kg_per_m3": {"barrel": 1.0}, "specific_heat_j_per_kg_k": {"barrel": 1.0},
+            "t0_k": 300.0, "dt_s": 1.0, "output_times_s": [1.0]});
+        let e = thermal_transient(&req.to_string(), Path::new("/nonexistent-runs")).unwrap_err();
+        assert_eq!(e.kind, "not_implemented", "{}", e.detail);
+        for needle in ["thermal_transient", "hex_solids"] {
+            assert!(e.detail.contains(needle), "{needle} in {}", e.detail);
+        }
+    }
+
+    /// Given a `thermal_steady` whose `mesh` has `hex_solids`; when called; then `not_implemented`, naming the
+    /// tool and the field: it does not take the ties yet, so solving would drop the lenses.
+    /// oracle: property no fake numbers: a field not acted on is refused (plan #3390, #3404 builds it)
+    #[test]
+    fn thermal_steady_refuses_hex_lenses_until_it_takes_their_ties() {
+        let req = json!({"mesh": hex_lens_mesh(), "fixed": [], "conductivity_w_per_m_k": {}});
+        let e = thermal_steady(&req.to_string(), Path::new("/nonexistent-runs")).unwrap_err();
+        assert_eq!(e.kind, "not_implemented", "{}", e.detail);
+        for needle in ["thermal_steady", "hex_solids"] {
+            assert!(e.detail.contains(needle), "{needle} in {}", e.detail);
         }
     }
 }

@@ -91,7 +91,7 @@ fn mesh_request(h: f64, hex: bool) -> Value {
         "size_mm": h, "mesher": "gmsh", "order": "quadratic",
     });
     if hex {
-        mesh["hex_lenses"] = lens_parts();
+        mesh["hex_solids"] = lens_parts();
     }
     mesh
 }
@@ -190,13 +190,13 @@ fn tied_rows(
     unimplemented!("the mixed run's reader, #3400's `hex_lenses::read_run`")
 }
 
-/// Given `triplet.step` and the three lenses as `capped_disc` parts; when `mesh` runs with `hex_lenses` twice; then
+/// Given `triplet.step` and the three lenses as `capped_disc` parts; when `mesh` runs with `hex_solids` twice; then
 /// the mesh has Hex8 and Wedge6 cells in `lens1` to `lens3` and Tet10 in `barrel`, its `faces` list `opt:0` to
 /// `opt:5`, it has three ties (`barrel:lens<k>` to `lens<k>:seat0`), and the second call returns the same run id
 /// with `hit` true.
 /// oracle: property `rumi-validate`'s checkers and `tie_rows`' placement (ADR-0079); spec E2-04
 #[test]
-#[ignore = "#3392: needs the `hex_lenses` field of `mesh` (#3401) and the mixed run (#3400); unskipped by #3405"]
+#[ignore = "#3392: needs the `hex_solids` field of `mesh` (#3401) and the mixed run (#3400); unskipped by #3405"]
 fn the_tied_mesh_passes_the_checkers_and_reproduces() {
     let root = runs("hex_lenses_mesh");
     let request = mesh_request(H_MM, true);
@@ -232,11 +232,11 @@ fn the_tied_mesh_passes_the_checkers_and_reproduces() {
     assert_eq!(second.result["hit"], json!(true));
 }
 
-/// Given the load case at `H` and `H / 2`, with `hex_lenses` and without; when `thermal_steady` runs on each; then
+/// Given the load case at `H` and `H / 2`, with `hex_solids` and without; when `thermal_steady` runs on each; then
 /// on every `opt:` face the tied run at `H / 2` is within R9's band of the all-tet value extrapolated (order 2).
 /// oracle: metamorphic R9's band (roadmap R9, ADR-0086)
 #[test]
-#[ignore = "#3392: needs `thermal_steady` with `hex_lenses` (#3404); unskipped by #3405"]
+#[ignore = "#3392: needs `thermal_steady` with `hex_solids` (#3404); unskipped by #3405"]
 fn thermal_is_within_r9s_band_of_the_all_tet_run() {
     let root = runs("hex_lenses_thermal");
     let sizes = [H_MM, H_MM / 2.0];
@@ -261,7 +261,7 @@ fn thermal_is_within_r9s_band_of_the_all_tet_run() {
 /// temperatures; then every `opt:` face corner node's temperature matches rumi's within `XCHECK_T`.
 /// oracle: reference CalculiX 2.23
 #[test]
-#[ignore = "#3392: needs the mixed run's reader (#3400) and `thermal_steady` with `hex_lenses` (#3404); unskipped by #3405"]
+#[ignore = "#3392: needs the mixed run's reader (#3400) and `thermal_steady` with `hex_solids` (#3404); unskipped by #3405"]
 fn thermal_matches_calculix_on_the_same_mesh() {
     let root = runs("hex_lenses_thermal_ccx");
     let mesh = mesh_request(H_MM, true);
@@ -306,7 +306,7 @@ fn thermal_matches_calculix_on_the_same_mesh() {
     }
 }
 
-/// Given the load case at `H` and `H / 2`, with `hex_lenses` and without; when `structural_static` runs from each
+/// Given the load case at `H` and `H / 2`, with `hex_solids` and without; when `structural_static` runs from each
 /// thermal run; then on every `opt:` face the tied run at `H / 2` is within R9's band of the all-tet value
 /// extrapolated, on the face's mean `u_z`.
 /// oracle: metamorphic R9's band (roadmap R9, ADR-0086)
@@ -337,7 +337,7 @@ fn structure_is_within_r9s_band_of_the_all_tet_run() {
 /// `XCHECK_U_REL`, and the run's `stress.json` has one finite entry per cell, hexes and wedges included.
 /// oracle: reference CalculiX 2.23 `C3D10`, `C3D8` and `C3D6`
 #[test]
-#[ignore = "#3392: needs the mixed run's reader (#3400) and `structural_static` with `hex_lenses` (#3408); unskipped by #3409"]
+#[ignore = "#3392: needs the mixed run's reader (#3400) and `structural_static` with `hex_solids` (#3408); unskipped by #3409"]
 fn structure_matches_calculix_on_the_same_mesh() {
     let root = runs("hex_lenses_structural_ccx");
     let mesh = mesh_request(H_MM, true);

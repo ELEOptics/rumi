@@ -69,7 +69,7 @@ Disciplines (each synchronous: it returns when the run is written):
 
 | Tool | Server | Wraps | Result |
 | -- | -- | -- | -- |
-| `mesh` | `rumi-mcp-mesh` | `rumi_mesh_gmsh::mesh_step_spec` (`mesher: gmsh`) or `rumi_mesh_inhouse::mesh_step` (`inhouse`, a `step_path`) or `rumi_mesh_inhouse::mesh_parts_run` (`inhouse`, `parts`; row `own-meshers`) | `run_id` of the mesh run; `hit` (true when the run was reused, spec E2-04); `nodes`, `tets`, `regions` (names), `faces` (boundary tags) |
+| `mesh` | `rumi-mcp-mesh` | `rumi_mesh_gmsh::mesh_step_spec` (`mesher: gmsh`) or `rumi_mesh_inhouse::mesh_step` (`inhouse`, a `step_path`) or `rumi_mesh_inhouse::mesh_parts_run` (`inhouse`, `parts`; row `own-meshers`) | `run_id` of the mesh run; `hit` (true when the run was reused, spec E2-04); `nodes`, `tets`, `regions` (names), `faces` (boundary tags, triangle and quad); with `hex_solids` (plan [#3390]), the `hex-lenses` run's, plus `hexes`, `wedges` and `ties` |
 | `inspect` | `rumi-mcp-mesh` | `rumi_validate::inspect` over the unvalidated `read_run` of the mesh run's mesher (`rumi_mesh_gmsh` or `rumi_mesh_inhouse`) | `run_id` of an inspect run (upstream: the mesh run); `hit`; `report` text |
 | `thermal_steady` | `rumi-mcp-thermal` | `rumi_thermal::run_steady_meshed` (its `_exporting` form, which takes the loads by face; `mesher: gmsh`); with `mesher: inhouse`, `rumi_mesh_inhouse::mesh_step` (or `mesh_parts_run` for `parts`) then `rumi_thermal::run_steady_on_mesh` (its `_exporting` form, which takes the same loads by face); from row `materials-2` both through their `_general` form, which takes `conductivity_tensors` and is the `_exporting` form when there is none | `run_id` of the thermal run (upstream: its mesh run) |
 | `thermal_transient` (row `thermal-transient`) | `rumi-mcp-thermal` | `rumi_thermal::TransientRunInput::check`, then `rumi_thermal::run_transient_meshed` (`mesher: gmsh`); with `mesher: inhouse`, `rumi_mesh_inhouse::mesh_step` (or `mesh_parts_run`) then `rumi_thermal::run_transient_on_mesh` | `run_id` of the transient run (tool `rumi-thermal-transient`, upstream: its mesh run; spec E5-06 item 5) |
@@ -153,9 +153,26 @@ empty one, parses, runs and hashes as before.
     `params.json`; it is part of the run id only when `faces` is not empty. `thermal_steady` takes `faces` in its
     nested `mesh`. `order: quadratic` with a `step_path` is Tet10 (ADR-0068), of more than one solid too (ADR-0070).
 
+`hex_solids` (plan [#3390], ADR-0088). Additive: a request without it parses, runs and hashes as before.
+
+- `hex_solids`: non-empty array of `capped_disc` parts (the `parts` schema), with `mesher: gmsh`,
+  `order: quadratic` and a `step_path`. Each part's `name` is the solid it replaces in the Gmsh mesh by the part's
+  structured hexahedra and wedges, tied to the face it leaves in the region `barrel` (`barrel:<name>` slave, the
+  lens's `seat0` or `seat1` master). `invalid_request` naming `hex_solids`: another mesher or order, an empty
+  array, another `kind`, a name no solid has, a part that is not its solid, or neither or both seats taking the
+  tie.
+- `mesh` runs Gmsh as without the field, then writes a run of tool `hex-lenses` (upstream: the Gmsh run; inputs:
+  the parts and `size_mm`) holding `mesh.vtk`, `tags.json` and `ties.json`. Its result is that run's: `run_id`,
+  `hit`, `nodes`, `tets`, `hexes`, `wedges`, `regions`, `faces` and `ties`
+  (`[{"slave": "<tag>", "master": "<tag>"}, ...]`, one per lens in request order).
+- A `mesh_run_id` may name a `hex-lenses` run, which `inspect` and `modal` refuse `not_implemented`.
+  `structural_static` on a thermal run whose mesh run is one, and `thermal_steady` and `thermal_transient` with
+  `hex_solids` in `mesh`, are `not_implemented`.
+
 `inspect`:
 
-- `mesh_run_id`: 64-hex id of a gmsh or inhouse mesh run under the runs root.
+- `mesh_run_id`: 64-hex id of a gmsh or inhouse mesh run under the runs root (a `hex-lenses` run is
+  `not_implemented`).
 - `worst`: integer, how many worst elements to list (default 10).
 
 `thermal_steady`:
@@ -486,6 +503,7 @@ empty, the run of before; each bad value `invalid_request` before the lookups).
 [#3039]: https://github.com/ELEOptics/rumi/issues/3039
 [#3128]: https://github.com/ELEOptics/rumi/issues/3128
 [#3194]: https://github.com/ELEOptics/rumi/issues/3194
+[#3390]: https://github.com/ELEOptics/rumi/issues/3390
 [#574]: https://github.com/ELEOptics/rumi/issues/574
 [#589]: https://github.com/ELEOptics/rumi/issues/589
 [#740]: https://github.com/ELEOptics/rumi/issues/740
