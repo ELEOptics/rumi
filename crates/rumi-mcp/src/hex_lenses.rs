@@ -1,12 +1,26 @@
 //! Hex lenses in a tet barrel (plan #3390, ADR-0088): the lens solids of a mesh replaced by `rumi-mesh-axi`
 //! hexahedra and wedges, each tied to the face it left in the rest of the mesh.
+//!
+//! The mixed mesh is stored as a `hex-lenses` run, upstream the Gmsh run it was made from ([`write_run`],
+//! [`read_run`]): `mesh.vtk` holds the nodes and cells, `tags.json` the regions, the boundary faces and the mid-edge
+//! nodes, and `ties.json` the ties, `[{"slave": "<tag>", "master": "<tag>"}, ...]`.
+
+use std::collections::BTreeMap;
+use std::path::Path;
 
 use rumi_core::units::{Length, Point3};
 use rumi_fem::{Interp, Tie, tie_rows};
+use rumi_jobs::{Run, RunId};
 use rumi_mesh::merge::drop_regions;
-use rumi_mesh::{VolumeMesh, merge};
+use rumi_mesh::vtk::read_vtk;
+use rumi_mesh::{VolumeMesh, merge, write_vtk};
 use rumi_mesh_axi::{Sizes, mesh_capped_disc};
-use rumi_parts::{CappedDisc, Profile};
+use rumi_parts::{CapFace, CappedDisc, Profile};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+/// The tool of a mixed mesh run's manifest.
+pub(crate) const TOOL: &str = "hex-lenses";
 
 /// `mesh` (all tets) with each solid a lens of `lenses` names replaced by that lens's structured mesh at `size`
 /// (region the lens's name), and one tie per lens, in their order: the slave is `barrel:<lens>`, the face the
@@ -43,6 +57,187 @@ pub fn tied_mesh(
         .map(|disc| seat_tie(&out, &disc.name))
         .collect::<Result<_, _>>()?;
     Ok((out, ties))
+}
+
+/// `tags.json`: what [`VolumeMesh`] holds beside its nodes and cells.
+#[derive(Serialize, Deserialize)]
+struct Tags {
+    regions: Vec<String>,
+    boundary: BTreeMap<String, Vec<[usize; 3]>>,
+    boundary_quads: BTreeMap<String, Vec<[usize; 4]>>,
+    tet_mids: Vec<[usize; 6]>,
+    boundary_mids: BTreeMap<String, Vec<[usize; 3]>>,
+}
+
+/// One entry of `ties.json`.
+#[derive(Serialize, Deserialize)]
+struct TieEntry {
+    slave: String,
+    master: String,
+}
+
+/// The `parts.json` input of a run: every field of every lens, its tags as the mesher applies them, so equal
+/// parts give equal bytes.
+fn parts_json(lenses: &[CappedDisc]) -> String {
+    let xyz = |x: Length, y: Length, z: Length| [x.value(), y.value(), z.value()];
+    let cap = |face: &CapFace| {
+        let curvature = match face.profile {
+            Profile::Flat => None,
+            Profile::Sphere { radius } => Some(radius.value()),
+        };
+        json!({"curvature_radius_mm": curvature, "cap_radius_mm": face.cap_radius.map(Length::value)})
+    };
+    let parts: Vec<Value> = lenses
+        .iter()
+        .map(|p| {
+            let f = &p.frame;
+            json!({
+                "name": p.name,
+                "frame": {
+                    "origin_mm": xyz(f.origin.x, f.origin.y, f.origin.z),
+                    "axis": xyz(f.z_axis.x, f.z_axis.y, f.z_axis.z),
+                    "x_axis": xyz(f.x_axis.x, f.x_axis.y, f.x_axis.z),
+                },
+                "radius_mm": p.radius.value(),
+                "thickness_mm": p.thickness.value(),
+                "front": cap(&p.front),
+                "back": cap(&p.back),
+                "front_tag": p.front_face_tag(),
+                "back_tag": p.back_face_tag(),
+            })
+        })
+        .collect();
+    Value::from(parts).to_string()
+}
+
+fn io(path: &Path, e: impl std::fmt::Display) -> rumi_core::Error {
+    rumi_core::Error::Failed {
+        what: "io",
+        detail: format!("{}: {e}", path.display()),
+    }
+}
+
+fn bad_file(path: &Path, e: impl std::fmt::Display) -> rumi_core::Error {
+    rumi_core::Error::Failed {
+        what: "run",
+        detail: format!("{}: {e}", path.display()),
+    }
+}
+
+/// The `hex-lenses` run under `runs_root` of `mesh`, the mesh of the Gmsh run `gmsh_run`, with `lenses` at
+/// `size`, and the mixed mesh and ties it holds. Its inputs are the parts and the size, so a second call with
+/// them hits: the stored run is read and nothing is meshed.
+///
+/// # Errors
+/// [`tied_mesh`]'s, and [`read_run`]'s on a hit; [`rumi_core::Error::Failed`] `"io"` when the run cannot be
+/// started or written, a `gmsh_run` whose files changed included. A failed call leaves no run.
+pub fn write_run(
+    gmsh_run: &RunId,
+    mesh: &VolumeMesh,
+    lenses: &[CappedDisc],
+    size: Length,
+    runs_root: &Path,
+) -> Result<(Run, VolumeMesh, Vec<Tie>), rumi_core::Error> {
+    let parts = parts_json(lenses);
+    let params = json!({"size_mm": size.value()}).to_string();
+    let run = Run::start(
+        runs_root,
+        TOOL,
+        env!("CARGO_PKG_VERSION"),
+        &[
+            ("parts.json", parts.as_bytes()),
+            ("params.json", params.as_bytes()),
+        ],
+        std::slice::from_ref(gmsh_run),
+    )
+    .map_err(|e| io(runs_root, e))?;
+    if run.hit {
+        let (mesh, ties) = read_run(&run.dir)?;
+        return Ok((run, mesh, ties));
+    }
+    let dir = run.dir.clone();
+    let built = tied_mesh(mesh, lenses, size).and_then(|(mesh, ties)| {
+        write_files(&dir, &mesh, &ties)?;
+        let run = run.finish().map_err(|e| io(runs_root, e))?;
+        Ok((run, mesh, ties))
+    });
+    if built.is_err() {
+        // `finish` removes its own temporary directory; a failure before it leaves this one.
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    built
+}
+
+fn write_files(dir: &Path, mesh: &VolumeMesh, ties: &[Tie]) -> Result<(), rumi_core::Error> {
+    let tags = Tags {
+        regions: mesh.regions.clone(),
+        boundary: mesh.boundary.clone(),
+        boundary_quads: mesh.boundary_quads.clone(),
+        tet_mids: mesh.tet_mids.clone(),
+        boundary_mids: mesh.boundary_mids.clone(),
+    };
+    let ties: Vec<TieEntry> = ties
+        .iter()
+        .map(|t| TieEntry {
+            slave: t.slave.clone(),
+            master: t.master.clone(),
+        })
+        .collect();
+    let write = |name: &str, text: serde_json::Result<String>| {
+        let path = dir.join(name);
+        let text = text.map_err(|e| bad_file(&path, e))?;
+        std::fs::write(&path, text).map_err(|e| io(&path, e))
+    };
+    write("mesh.vtk", Ok(write_vtk(mesh, None, None)))?;
+    write("tags.json", serde_json::to_string(&tags))?;
+    write("ties.json", serde_json::to_string(&ties))
+}
+
+/// The mesh and ties of a `hex-lenses` run directory, the mesh unvalidated: what [`write_run`] wrote.
+///
+/// # Errors
+/// [`rumi_core::Error::Failed`], naming the file: `what` `"io"` for one that cannot be read; `"run"` for text
+/// that is not the format, regions that are not one per cell, or a node index past the nodes.
+pub fn read_run(run_dir: &Path) -> Result<(VolumeMesh, Vec<Tie>), rumi_core::Error> {
+    fn read(path: &Path) -> Result<String, rumi_core::Error> {
+        std::fs::read_to_string(path).map_err(|e| io(path, e))
+    }
+    let vtk = run_dir.join("mesh.vtk");
+    let mut mesh = read_vtk(&read(&vtk)?).map_err(|e| bad_file(&vtk, e))?;
+    let path = run_dir.join("tags.json");
+    let tags: Tags = serde_json::from_str(&read(&path)?).map_err(|e| bad_file(&path, e))?;
+    mesh.regions = tags.regions;
+    mesh.boundary = tags.boundary;
+    mesh.boundary_quads = tags.boundary_quads;
+    mesh.tet_mids = tags.tet_mids;
+    mesh.boundary_mids = tags.boundary_mids;
+    let cells = mesh.tets.len() + mesh.hexes.len() + mesh.wedges.len();
+    if mesh.regions.len() != cells {
+        let found = mesh.regions.len();
+        return Err(bad_file(
+            &path,
+            format!("{found} regions for {cells} cells in mesh.vtk"),
+        ));
+    }
+    let n = mesh.nodes.len();
+    let mut indices = (mesh.boundary.values().flatten().flatten())
+        .chain(mesh.boundary_quads.values().flatten().flatten())
+        .chain(mesh.tet_mids.iter().flatten())
+        .chain(mesh.boundary_mids.values().flatten().flatten());
+    if indices.any(|&i| i >= n) {
+        return Err(bad_file(&path, format!("a node index past {n} nodes")));
+    }
+    let path = run_dir.join("ties.json");
+    let ties: Vec<TieEntry> =
+        serde_json::from_str(&read(&path)?).map_err(|e| bad_file(&path, e))?;
+    let ties = ties
+        .into_iter()
+        .map(|t| Tie {
+            slave: t.slave,
+            master: t.master,
+        })
+        .collect();
+    Ok((mesh, ties))
 }
 
 fn failed(detail: String) -> rumi_core::Error {
@@ -140,12 +335,12 @@ fn seat_tie(mesh: &VolumeMesh, lens: &str) -> Result<Tie, rumi_core::Error> {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use rumi_core::tolerance::IMPORT_BOOLEAN;
     use rumi_core::units::Point3;
     use rumi_mesh_gmsh::{ElementOrder, MeshSpec, mesh_step_spec};
-    use rumi_parts::{CapFace, Profile, axis_frame};
+    use rumi_parts::axis_frame;
     use rumi_validate::{Validate, validate_cells};
 
     use super::*;
@@ -193,20 +388,76 @@ mod tests {
             .collect()
     }
 
-    /// The all-Tet10 Gmsh mesh of `triplet.step` at `H_MM`, its runs under a directory of the test's own.
-    fn triplet(name: &str) -> VolumeMesh {
+    /// A runs directory of the test's own, empty.
+    fn runs_dir(name: &str) -> PathBuf {
         let runs = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp"))
             .join(format!("rumi-mcp-hex-lenses-{name}"));
         let _ = std::fs::remove_dir_all(&runs);
+        runs
+    }
+
+    /// The Gmsh run of `triplet.step` at `H_MM` under `runs`, and its all-Tet10 mesh.
+    fn triplet_run(runs: &Path) -> (Run, VolumeMesh) {
         let step = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/triplet.step");
         let spec = MeshSpec {
             size: Length::new(H_MM),
             order: ElementOrder::Quadratic,
             boolean_tolerance: IMPORT_BOOLEAN.length(),
         };
-        let (_, mesh) = mesh_step_spec(&step, &spec, &runs).expect("gmsh meshes the triplet");
+        mesh_step_spec(&step, &spec, runs).expect("gmsh meshes the triplet")
+    }
+
+    /// The all-Tet10 Gmsh mesh of `triplet.step` at `H_MM`, its runs under a directory of the test's own.
+    fn triplet(name: &str) -> VolumeMesh {
+        let runs = runs_dir(name);
+        let (_, mesh) = triplet_run(&runs);
         std::fs::remove_dir_all(&runs).expect("remove the runs");
         mesh
+    }
+
+    /// oracle: property a stored mesh reads back as written; spec E2-04 (a run id is the hash of its inputs)
+    #[test]
+    fn a_mixed_run_round_trips_and_hits() {
+        let runs = runs_dir("run");
+        let (gmsh, solid) = triplet_run(&runs);
+        let h = Length::new(H_MM);
+        let write = |lenses: &[CappedDisc]| {
+            write_run(&gmsh.id, &solid, lenses, h, &runs).expect("the mixed run is written")
+        };
+
+        let (first, mesh, ties) = write(&lenses());
+        assert!(!first.hit);
+        assert_eq!(first.manifest.tool, "hex-lenses");
+        assert_eq!(first.manifest.upstream, std::slice::from_ref(&gmsh.id));
+        // Not `boundary`: `drop_regions` orders the faces it exposes by a hash map, differently on each call.
+        let (expected, expected_ties) = tied_mesh(&solid, &lenses(), h).expect("the triplet ties");
+        assert!(mesh.nodes == expected.nodes && mesh.regions == expected.regions);
+        assert!(mesh.tets == expected.tets && mesh.tet_mids == expected.tet_mids);
+        assert!(mesh.hexes == expected.hexes && mesh.wedges == expected.wedges);
+        assert_eq!(mesh.boundary_quads, expected.boundary_quads);
+        assert_eq!(ties, expected_ties);
+        assert!(!mesh.boundary_quads.is_empty() && !mesh.boundary_mids.is_empty());
+        let (read, read_ties) = read_run(&first.dir).expect("the run reads");
+        assert!(read == mesh, "read_run's mesh");
+        assert_eq!(read_ties, ties);
+
+        let (second, again, again_ties) = write(&lenses());
+        assert!(second.hit);
+        assert_eq!(second.id, first.id);
+        assert!(again == mesh && again_ties == ties, "the hit's mesh");
+
+        let mut retagged = lenses();
+        retagged[0].front_tag = Some("front".into());
+        let (third, ..) = write(&retagged);
+        assert!(!third.hit);
+        assert_ne!(third.id, first.id);
+
+        // A region list that is not one per cell is refused, not read short.
+        let path = first.dir.join("tags.json");
+        let text = std::fs::read_to_string(&path).expect("tags.json");
+        std::fs::write(&path, text.replacen("\"barrel\",", "", 1)).expect("write tags.json");
+        let e = read_run(&first.dir).expect_err("one region short");
+        assert!(e.to_string().contains("tags.json"), "{e}");
     }
 
     /// oracle: property `rumi-validate`'s checkers and `tie_rows`' placement (ADR-0079)
@@ -249,8 +500,9 @@ mod tests {
 
         let cells = validate_cells(&mesh);
         assert!(cells.is_pass(), "{cells}");
-        // The mesh checks read tet meshes only, so they run on the barrel: the first nodes, the tets, and the
-        // tags that have mid-edge nodes.
+        // The mesh checks run on the barrel only (the first nodes, the tets, and the tags that have mid-edge
+        // nodes): the whole tied mesh has coincident, unshared rim nodes where the parts meet, which conformity
+        // reports. How a tied mesh is validated is an open change request.
         let mut barrel = VolumeMesh {
             nodes: mesh.nodes.clone(),
             tets: mesh.tets.clone(),

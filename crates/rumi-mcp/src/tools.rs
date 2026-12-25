@@ -24,7 +24,7 @@ use rumi_validate::{Check, WORST, inspect as inspect_mesh};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{ToolError, ToolOutput};
+use crate::{ToolError, ToolOutput, hex_lenses};
 
 /// An error of kind `kind`.
 pub(crate) fn err(kind: &'static str, detail: impl Into<String>) -> ToolError {
@@ -1364,18 +1364,33 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
 enum Mesher {
     Gmsh,
     Inhouse,
+    /// The mixed mesh run of [`hex_lenses`]; no mesher a request names.
+    HexLenses,
 }
 
-/// The mesher of `run`, by its manifest's tool (`gmsh` or `inhouse`); any other tool is `run_not_found`, its
+/// `not_implemented`: `tool` does not take the `hex-lenses` run `run`.
+fn refuse_hex_lenses(tool: &str, run: &RunId) -> ToolError {
+    err(
+        "not_implemented",
+        format!(
+            "{tool}: run {} is a {} run, which {tool} does not take yet",
+            run.as_str(),
+            hex_lenses::TOOL
+        ),
+    )
+}
+
+/// The mesher of `run`, by its manifest's tool (`gmsh`, `inhouse` or `hex-lenses`); any other tool is `run_not_found`, its
 /// detail starting with the request `field`.
 fn mesher_of(run: &Run, field: &str) -> Result<Mesher, ToolError> {
     match run.manifest.tool.as_str() {
         "gmsh" => Ok(Mesher::Gmsh),
         "inhouse" => Ok(Mesher::Inhouse),
+        hex_lenses::TOOL => Ok(Mesher::HexLenses),
         other => Err(err(
             "run_not_found",
             format!(
-                "{field}: run {} is a {other} run, not a gmsh or inhouse mesh run",
+                "{field}: run {} is a {other} run, not a gmsh, inhouse or hex-lenses mesh run",
                 run.id.as_str()
             ),
         )),
@@ -1383,13 +1398,17 @@ fn mesher_of(run: &Run, field: &str) -> Result<Mesher, ToolError> {
 }
 
 /// The unvalidated mesh of the mesh run `run` (field `mesh_run_id`), read by its mesher: `gmsh` with
-/// `rumi_mesh_gmsh::read_run`, `inhouse` with `rumi_mesh_inhouse::read_run`; any other tool is `run_not_found`.
+/// `rumi_mesh_gmsh::read_run`, `inhouse` with `rumi_mesh_inhouse::read_run`, `hex-lenses` with
+/// [`hex_lenses::read_run`]; any other tool is `run_not_found`.
 fn read_mesh_run(run: &Run) -> Result<rumi_mesh::VolumeMesh, ToolError> {
     match mesher_of(run, "mesh_run_id")? {
         Mesher::Gmsh => {
             rumi_mesh_gmsh::read_run(&run.dir).map_err(|e| err(gmsh_error_kind(&e), e.to_string()))
         }
         Mesher::Inhouse => rumi_mesh_inhouse::read_run(&run.dir).map_err(|e| core_error(&e)),
+        Mesher::HexLenses => hex_lenses::read_run(&run.dir)
+            .map(|(mesh, _)| mesh)
+            .map_err(|e| core_error(&e)),
     }
 }
 
@@ -1398,6 +1417,10 @@ pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolErr
     use std::fmt::Write;
     let req: InspectRequest = parse(req)?;
     let mesh_run = open_run("mesh_run_id", &req.mesh_run_id, runs_root)?;
+    // `inspect` reports tets and validates the whole mesh; how a tied mesh is validated is not decided.
+    if mesh_run.manifest.tool == hex_lenses::TOOL {
+        return Err(refuse_hex_lenses("inspect", &mesh_run.id));
+    }
     let worst = req.worst;
     let io = |e: std::io::Error| err("io", format!("inspect run directory: {e}"));
     let worst_text = worst.to_string();
@@ -1861,6 +1884,12 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
         _ => None,
     };
     check_upstream(&thermal, runs_root)?;
+    if mesher == Some(Mesher::HexLenses) {
+        return Err(refuse_hex_lenses(
+            "structural_static",
+            &thermal.manifest.upstream[0],
+        ));
+    }
     let mut materials = BTreeMap::new();
     for (region, m) in req.materials {
         materials.insert(
@@ -2266,6 +2295,7 @@ pub(crate) fn modal(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError
         Mesher::Inhouse => {
             rumi_mesh_inhouse::open_mesh(&mesh_run.dir).map_err(|e| core_error(&e))?
         }
+        Mesher::HexLenses => return Err(refuse_hex_lenses("modal", &mesh_run.id)),
     };
     let materials: BTreeMap<String, ElasticMaterial> = (req.materials.iter())
         .map(|(region, m)| {
@@ -2777,6 +2807,65 @@ mod tests {
             "{}",
             e.detail
         );
+    }
+
+    /// Given a `hex-lenses` run holding one tet; when `read_mesh_run` reads it; then it is that mesh.
+    /// oracle: property a mesh run's files read back as they state
+    #[test]
+    fn read_mesh_run_reads_a_hex_lenses_run() {
+        let root = time_root("read_mesh_run_reads_a_hex_lenses_run");
+        let run = Run::start(&root, "hex-lenses", "0", &[], &[]).unwrap();
+        let vtk = "# vtk DataFile Version 3.0\nt\nASCII\nDATASET UNSTRUCTURED_GRID\nPOINTS 4 double\n\
+                   0 0 0\n1 0 0\n0 1 0\n0 0 1\nCELLS 1 5\n4 0 1 2 3\nCELL_TYPES 1\n10\n";
+        let tags = json!({"regions": ["a"], "boundary": {}, "boundary_quads": {}, "tet_mids": [],
+                          "boundary_mids": {}});
+        std::fs::write(run.dir.join("mesh.vtk"), vtk).unwrap();
+        std::fs::write(run.dir.join("tags.json"), tags.to_string()).unwrap();
+        std::fs::write(run.dir.join("ties.json"), "[]").unwrap();
+        let mesh = read_mesh_run(&run.finish().unwrap()).unwrap();
+        assert_eq!(mesh.tets, [[0, 1, 2, 3]]);
+        assert_eq!(mesh.regions, ["a"]);
+    }
+
+    /// Given a `hex-lenses` run and a thermal run on it; when `inspect`, `modal` and `structural_static` run on
+    /// them; then each is `not_implemented`, naming itself and the `hex-lenses` run.
+    /// oracle: plan #3390 M1 (#3400): the tools not built for the mixed mesh refuse it by name
+    #[test]
+    fn other_tools_refuse_a_hex_lenses_run_by_name() {
+        let root = time_root("other_tools_refuse_a_hex_lenses_run_by_name");
+        let mesh = Run::start(&root, "hex-lenses", "0", &[], &[]).unwrap();
+        let mesh = mesh.finish().unwrap();
+        let thermal = Run::start(
+            &root,
+            "rumi-thermal",
+            "0",
+            &[],
+            std::slice::from_ref(&mesh.id),
+        )
+        .unwrap()
+        .finish()
+        .unwrap();
+        let id = mesh.id.as_str();
+        let modal_req = json!({"mesh_run_id": id, "materials": {}, "density_kg_per_m3": {},
+                               "rollers": [], "mounts": [], "modes": 1});
+        let refusals = [
+            (
+                "inspect",
+                inspect(&json!({"mesh_run_id": id}).to_string(), &root),
+            ),
+            ("modal", modal(&modal_req.to_string(), &root)),
+            (
+                "structural_static",
+                structural_static(&static_req(thermal.id.as_str(), ""), &root),
+            ),
+        ];
+        for (tool, result) in refusals {
+            let e = result.expect_err(tool);
+            assert_eq!(e.kind, "not_implemented", "{tool}: {}", e.detail);
+            for name in [tool, "hex-lenses", id] {
+                assert!(e.detail.contains(name), "{tool}: {}", e.detail);
+            }
+        }
     }
 
     /// Given the in-house mesh run of the hex prism whose mesh then holds one tet twice; when `inspect` runs on it;
