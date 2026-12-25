@@ -35,7 +35,8 @@
   Amended 2026-12-16: step 6.2's fallback cones a closed half of several pieces meeting only at vertices piece by piece
   (CR [#3342], decided by the user, "Approve both"). Amended 2026-12-18: step 6.2 (5) splits a refused patch's
   encroached outline subsegments and recovers again, at most `FACET_SPLIT_ROUNDS` times (CR [#3294], the user's "Add
-  Steiner points" and "Approve, cap 8", 2026-12-18, relayed by the director).
+  Steiner points" and "Approve, cap 8", 2026-12-18, relayed by the director). Amended 2026-12-24: the patches are checked and
+  gone over again after 6.2, and 6.3 takes one sheet per patch (CR [#3443]; not accepted yet).
 - Source: Si, "TetGen, a Delaunay-Based Quality Tetrahedral Mesh Generator", ACM Trans. Math. Softw. 41(2) (2015), the
   paper only: its boundary recovery by flips and by Steiner points (edge recovery, then facet recovery); Cheng, Dey,
   Shewchuk, *Delaunay Mesh Generation* (2012), ch. 5, the flips (2-3, 3-2, 4-4) and the Schönhardt polyhedron (a
@@ -332,6 +333,12 @@ control (E4-08 onward).
       surface, at most `FACET_SPLIT_ROUNDS` times (Si and Gärtner 2010, section 6: Steiner points on segments make the
       subsegments Delaunay, and the facet then recovers with none). With no encroached subsegment, or after the cap,
       the patch is `UnrecoverableFacet`. (CR [#3294], the user's "Add Steiner points", 2026-12-18.)
+   6. *Every patch, again* (CR [#3443]). A refill can take out facets of a patch recovered before it, or a segment, where a
+      subsegment is not strongly Delaunay after all (seen on NIST ftc_07 ap242-e2 and ctc_05 rd). So after a pass over the patches, each
+      patch's triangles (6.3) are looked up in the store. While some patch lacks one, and fewer patches do than after the pass
+      before, the segments are recovered again (6.1) if such a patch's outline lost an edge, and the pass is repeated. When a pass
+      leaves as many broken patches as the one before, the first of them is `UnrecoverableFacet`, and (5)'s rounds take it as
+      any other. *Termination:* the count falls with every repeat.
    The patch's triangles in the store are now the patch's recovered triangles (6.3). No point is inserted inside the
    patch.
    *Termination:* Si 2015 Lemmas 4.4 and 4.5, Theorem 4.6, given that after 6.1 every subsegment is strongly Delaunay
@@ -354,7 +361,10 @@ control (E4-08 onward).
    taken once (a far-side facet already taken ends the flood there). A tie between candidates on opposite sweeps
    around the edge goes to the lesser node id. For an exactly coplanar patch there is one candidate per side of an
    edge, so the rule is a no-op there; it chooses only where a fold (a patch vertex off the plane) puts several
-   facets on one side. The
+   facets on one side. *One sheet* (CR [#3443]): a flat tet of four of the patch's nodes can be reached through all four of its
+   facets. It counts as outside the solid: the two facets that have it on their inner side are left out. The facets taken then
+   stand for the patch only if they cover it once, each edge of the outline in one of them and every other edge in two;
+   otherwise the patch keeps its triangles and counts as missing from the store (6.2 (6)). The
    working surface of step 8 replaces each patch by those triangles. A Steiner point lies on a segment; its two halves
    carry the segment's tags.
 7. **Carve.** All triangles of the working surface (step 6.3's, each patch replaced by its triangles) are now facets
@@ -450,6 +460,9 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
   encroaches, in closed form (a node on the diametral sphere does not); one facet round on a tetrahedron. Integration
   (`tests/facet_split.rs`): NIST stc_08 ap242-e3 cut to `brep:264`'s neighborhood, its surface under #3294's direction
   F (`fixtures/repro/stc08-e3-cut264-19.3.txt`), refused at the strip without the facet rounds, recovers with them.
+- Unit, steps 6.2 (6) and 6.3 (`recover.rs`, CR [#3443]): ftc_07 ap242-e2's nine tets, whose refill takes out a finished patch,
+  which is there at the end; a segment a refill takes out is recovered again; a flat tet of patch nodes is read on one side
+  only; a patch read with a hole, and one that crosses another triangle, are `UnrecoverableFacet` by name.
 - Checkers run: `VolumeMesh::validate` on every result; the boundary tag-map comparison above, in
   `tests/recovery.rs`.
 - Corpus impact: none.
@@ -531,3 +544,4 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
 [#3223]: https://github.com/ELEOptics/rumi/issues/3223
 [#3294]: https://github.com/ELEOptics/rumi/issues/3294
 [#3342]: https://github.com/ELEOptics/rumi/issues/3342
+[#3443]: https://github.com/ELEOptics/rumi/issues/3443
