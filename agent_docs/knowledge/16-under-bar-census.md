@@ -62,7 +62,7 @@ ctc_03 e2 is the one part where the rule costs a lot, and it is cheap there.
 
 ## Refused or over budget
 - ctc_02 ap203: refused at the surface, edge 331 is off face 367.
-- ftc_07 e2: refused at the boundary check, the last step, in a run with no budget (rumi-aa970ad-1225-133536): a flat patch of brep:203 is not tiled. Not traced. It took 6,088 CPU s for two full tries, with the thin-wall cap and without; recovery alone is 1,093. The rejected mesh was at 1.87 deg.
+- ftc_07 e2: refused at the boundary check, the last step, in a run with no budget (rumi-aa970ad-1225-133536): a flat patch of brep:203 is not tiled (#3463). Not traced. It took 6,088 CPU s for two full tries, with the thin-wall cap and without; recovery alone is 1,093. The rejected mesh was at 1.87 deg.
 - ftc_08 e1-tg: the file has no exact geometry.
 
 ## What follows from it
