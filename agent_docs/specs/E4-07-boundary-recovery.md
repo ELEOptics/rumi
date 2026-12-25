@@ -36,7 +36,8 @@
   (CR [#3342], decided by the user, "Approve both"). Amended 2026-12-18: step 6.2 (5) splits a refused patch's
   encroached outline subsegments and recovers again, at most `FACET_SPLIT_ROUNDS` times (CR [#3294], the user's "Add
   Steiner points" and "Approve, cap 8", 2026-12-18, relayed by the director). Amended 2026-12-24: the patches are checked and
-  gone over again after 6.2, and 6.3 takes one sheet per patch (CR [#3443]; not accepted yet).
+  gone over again after 6.2, and 6.3 takes one sheet per patch (CR [#3443], the user's
+  "Approve (Recommended)", 2026-12-24, relayed by the director).
 - Source: Si, "TetGen, a Delaunay-Based Quality Tetrahedral Mesh Generator", ACM Trans. Math. Softw. 41(2) (2015), the
   paper only: its boundary recovery by flips and by Steiner points (edge recovery, then facet recovery); Cheng, Dey,
   Shewchuk, *Delaunay Mesh Generation* (2012), ch. 5, the flips (2-3, 3-2, 4-4) and the Schönhardt polyhedron (a
