@@ -213,22 +213,77 @@ fn face_mean(root: &Path, mesh_run_id: &str, run_id: &str, tag: &str, field: &st
 }
 
 /// The tied mesh of `mesh_result`'s run as CalculiX takes it: the mixed mesh, its ties and the `*EQUATION` rows of
-/// `rumi_fem::tie_rows` (`Interp::Tri3`, `components` 1 for thermal, 3 for structural). Written with the run
+/// `rumi_fem::tie_rows` (`interp`; `components` 1 for thermal, 3 for structural). Written with the run
 /// reader of `rumi_mcp::hex_lenses` (#3400).
 fn tied_rows(
     root: &Path,
     mesh_run_id: &str,
+    interp: rumi_fem::Interp,
     components: usize,
 ) -> (rumi_mesh::VolumeMesh, Vec<rumi_fem::Constraint>) {
     let (mesh, ties) =
         rumi_mcp::hex_lenses::read_run(&root.join(mesh_run_id)).expect("the mixed run");
     let rows = ties
         .iter()
-        .flat_map(|tie| {
-            rumi_fem::tie_rows(&mesh, tie, rumi_fem::Interp::Tri3, components).expect("tie rows")
-        })
+        .flat_map(|tie| rumi_fem::tie_rows(&mesh, tie, interp, components).expect("tie rows"))
         .collect();
     (mesh, rows)
+}
+
+/// The temperature field of the `thermal_steady` run `thermal_run_id`, by node: its `nodal.json`.
+fn tool_temperatures(root: &Path, thermal_run_id: &str) -> Vec<rumi_core::Temperature> {
+    read_json(&root.join(thermal_run_id).join("nodal.json"))
+        .as_array()
+        .expect("nodal")
+        .iter()
+        .map(|n| rumi_core::Temperature::new(n["T_K"].as_f64().expect("T_K")))
+        .collect()
+}
+
+/// `structural_request`'s reference temperature, materials, z roller and two point mounts, with no body force.
+fn static_case() -> rumi_ccx::StaticCase {
+    let al = barrel_6061();
+    let barrel = rumi_fem::ElasticMaterial {
+        e: al.e,
+        nu: al.nu,
+        alpha: al.alpha,
+    };
+    let glass = rumi_fem::ElasticMaterial {
+        e: rumi_core::Stress::new(N_BK7.0),
+        nu: rumi_core::Ratio::new(N_BK7.1),
+        alpha: rumi_core::Cte::new(N_BK7.2),
+    };
+    let zero = Some(rumi_core::Length::new(0.0));
+    let mount = |x: f64, u| rumi_structural::Mount::Point {
+        at: rumi_core::units::Point3 {
+            x: rumi_core::Length::new(x),
+            y: rumi_core::Length::new(0.0),
+            z: rumi_core::Length::new(Z_BOTTOM),
+        },
+        u,
+    };
+    let plane = rumi_mesh::FacePlane {
+        axis: rumi_mesh::Axis::Z,
+        at: rumi_core::Length::new(Z_BOTTOM),
+    };
+    rumi_ccx::StaticCase {
+        t_ref: rumi_core::Temperature::new(293.15),
+        materials: [
+            ("barrel", barrel),
+            ("lens1", glass),
+            ("lens2", glass),
+            ("lens3", glass),
+        ]
+        .into_iter()
+        .map(|(r, m)| (r.to_string(), m))
+        .collect(),
+        body_force: [rumi_core::BodyForce::new(0.0); 3],
+        rollers: vec![(plane, rumi_mesh::Axis::Z)],
+        mounts: vec![
+            mount(X_OUTER, [zero, zero, None]),
+            mount(X_INNER, [None, zero, None]),
+        ],
+    }
 }
 
 /// One tied part of `mesh` as a mesh of its own: the barrel's tets, or the lenses' hexes and wedges, with the
@@ -306,7 +361,7 @@ fn the_tied_mesh_passes_the_checkers_and_reproduces() {
     }
     // Every slave node is placed by `tie_rows`, and the mesh checks pass on each tied part (ADR-0088): the parts
     // meet at coincident, unshared nodes, which the whole mesh's conformity reports.
-    let (mesh, rows) = tied_rows(&root, &first.run_id, 1);
+    let (mesh, rows) = tied_rows(&root, &first.run_id, rumi_fem::Interp::Tri3, 1);
     assert!(!rows.is_empty());
     for barrel in [true, false] {
         let report = rumi_validate::Validate::validate(&part(&mesh, barrel));
@@ -363,7 +418,7 @@ fn thermal_matches_calculix_on_the_same_mesh() {
     let mesh = mesh_request(H_MM, true);
     let mesh_out = run_ok("mesh", &mesh, &root);
     let thermal = run_ok("thermal_steady", &thermal_request(&mesh), &root);
-    let (solved, rows) = tied_rows(&root, &mesh_out.run_id, 1);
+    let (solved, rows) = tied_rows(&root, &mesh_out.run_id, rumi_fem::Interp::Tri3, 1);
 
     let plane = rumi_thermal::FacePlane {
         axis: rumi_thermal::Axis::Z,
@@ -435,6 +490,89 @@ fn thermal_matches_calculix_on_the_same_mesh() {
     }
 }
 
+/// Given the tied mesh at `H` as meshed (Tet10, Hex8, Wedge6), its ties' rows (`Interp::Tri6`, three components),
+/// the load case's temperature field and `static_case`; when `rumi_fem` solves it with CalculiX's integration
+/// rules and `rumi_ccx` solves it with the same rows; then on every `opt:` face, mid-edge nodes included, the two
+/// displacements' relative L2 difference is within `XCHECK_U_REL`.
+/// oracle: reference CalculiX 2.23 `C3D10`, `C3D8` and `C3D6`
+#[test]
+fn the_direct_structural_solve_matches_calculix_on_the_same_mesh() {
+    let root = runs("hex_lenses_direct_structural_ccx");
+    let mesh = mesh_request(H_MM, true);
+    let mesh_out = run_ok("mesh", &mesh, &root);
+    let thermal = run_ok("thermal_steady", &thermal_request(&mesh), &root);
+    let (solved, rows) = tied_rows(&root, &mesh_out.run_id, rumi_fem::Interp::Tri6, 3);
+    let temperature = tool_temperatures(&root, &thermal.run_id);
+    let case = static_case();
+
+    let material =
+        rumi_mesh::per_region(&solved, &case.materials, "material").expect("material per cell");
+    let body = vec![case.body_force; solved.nodes.len()];
+    let loads = rumi_fem::Loads {
+        temperature: &temperature,
+        t_ref: case.t_ref,
+        body_force: &body,
+    };
+    let fixed =
+        rumi_structural::constraints(&solved, &case.rollers, &case.mounts).expect("supports");
+    let mut options = rumi_fem::ElasticOptions::default();
+    options.integration = rumi_fem::Integration::Calculix;
+    let ours = rumi_fem::solve_elastic_constrained(
+        &solved,
+        &material,
+        &loads,
+        &rumi_fem::ExtraLoads::default(),
+        &[],
+        &fixed,
+        &rows,
+        &[],
+        &options,
+    )
+    .expect("rumi's direct solve")
+    .u;
+    let theirs = rumi_ccx::run_static_tied(&solved, &case, &temperature, &rows, &[], &root)
+        .expect("CalculiX static on the tied mesh")
+        .u;
+
+    let norm = |v: [f64; 3]| v[0].hypot(v[1]).hypot(v[2]);
+    let difference = |n: usize| {
+        norm(std::array::from_fn(|i| {
+            ours[n][i].value() - theirs[n][i].value()
+        }))
+    };
+    let tol = rumi_core::tolerance::XCHECK_U_REL.ratio().value();
+    let mut off = Vec::new();
+    // `(|u_a - u_b|, node, face)` of the largest difference on the `opt:` faces.
+    let mut worst = (0.0, 0, String::new());
+    for k in 0..6 {
+        let tag = format!("opt:{k}");
+        let nodes = solved.face_nodes(&tag, true);
+        assert!(!nodes.is_empty(), "{tag} has no nodes");
+        let (mut apart, mut size) = (0.0, 0.0);
+        for n in nodes {
+            apart += difference(n).powi(2);
+            size += norm(theirs[n].map(|c| c.value())).powi(2);
+            if difference(n) >= worst.0 {
+                worst = (difference(n), n, tag.clone());
+            }
+        }
+        let rel = (apart / size).sqrt();
+        println!("{tag}: relative L2 difference {rel:e}");
+        off.push((tag, rel));
+    }
+    let (du, n, tag) = worst;
+    let p = solved.nodes[n];
+    println!(
+        "largest difference {du:e} mm at node {n} on {tag}, ({}, {}, {}) mm",
+        p.x.value(),
+        p.y.value(),
+        p.z.value()
+    );
+    for (tag, rel) in off {
+        assert!(rel <= tol, "{tag}: relative L2 {rel:e} against {tol:e}");
+    }
+}
+
 /// Given the load case at `H` and `H / 2`, with `hex_solids` and without; when `structural_static` runs from each
 /// thermal run; then on every `opt:` face the tied run at `H / 2` is within R9's band of the all-tet value
 /// extrapolated, on the face's mean `u_z`.
@@ -466,7 +604,7 @@ fn structure_is_within_r9s_band_of_the_all_tet_run() {
 }
 
 /// Given the tied mesh at `H` as solved (Tet10, Hex8, Wedge6); when `rumi_ccx` solves it with the `*EQUATION` rows
-/// of `tie_rows(.., Interp::Tri3, 3)`; then every `opt:` face node's displacement matches rumi's within
+/// of `tie_rows(.., Interp::Tri6, 3)`; then every `opt:` face node's displacement matches rumi's within
 /// `XCHECK_U_REL`, and the run's `stress.json` has one finite entry per cell, hexes and wedges included.
 /// oracle: reference CalculiX 2.23 `C3D10`, `C3D8` and `C3D6`
 #[test]
@@ -481,7 +619,7 @@ fn structure_matches_calculix_on_the_same_mesh() {
         &structural_request(&thermal.run_id),
         &root,
     );
-    let (solved, rows) = tied_rows(&root, &mesh_out.run_id, 3);
+    let (solved, rows) = tied_rows(&root, &mesh_out.run_id, rumi_fem::Interp::Tri6, 3);
     let stress = read_json(&root.join(&structural.run_id).join("stress.json"));
     let cells = solved.tets.len() + solved.hexes.len() + solved.wedges.len();
     let entries = stress.as_array().expect("stress.json is an array");
