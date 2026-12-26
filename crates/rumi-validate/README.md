@@ -33,8 +33,8 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   out of range at `Site::Mesh`, the reason naming the quad and its tag.
 
   Parts joined by a tie (`rumi_fem::Tie`) share no node, but their nodes can coincide where the parts meet.
-  `conformity` reports each such pair when the whole tied mesh is given. How a tied mesh is validated is open
-  (row AX).
+  `conformity` reports each such pair when the whole tied mesh is given. The six mesh checks run on each tied
+  part, as a mesh of its own (ADR-0088, CR #3447).
 
   Not a stopping check: the dihedral histogram and range in the `Report` (`src/quality.rs`) are filled
   once index passed, whatever orientation or conformity found, from every tet whose faces all have area (hexes
