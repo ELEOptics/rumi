@@ -367,6 +367,34 @@ fn reactions_balance_the_pull() {
     }
 }
 
+/// Adds a unit Tet10 at x = 30 mm, clear of the bar, as cell 0 in the region `tet`; returns the index of
+/// its first node (corners, then mids).
+fn add_tet10(mesh: &mut VolumeMesh) -> usize {
+    let first = mesh.nodes.len();
+    let corners = [
+        [30.0, 0.0, 0.0],
+        [31.0, 0.0, 0.0],
+        [30.0, 1.0, 0.0],
+        [30.0, 0.0, 1.0],
+    ];
+    let mids = TET_EDGES
+        .map(|[a, b]: [usize; 2]| std::array::from_fn(|c| 0.5 * (corners[a][c] + corners[b][c])));
+    for [x, y, z] in corners.into_iter().chain(mids) {
+        mesh.nodes.push(Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        });
+    }
+    mesh.tets.push(std::array::from_fn(|i| first + i));
+    mesh.tet_mids.push(std::array::from_fn(|i| first + 4 + i));
+    mesh.regions.insert(0, "tet".into());
+    first
+}
+
+/// The corner pairs of a Tet10's mid-edge nodes, in node order.
+const TET_EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
+
 /// A Tet10 beside the bar, both heated alike and held still: every cell and node has the same hydrostatic
 /// stress −E α ΔT / (1 − 2ν), the hexes' and wedges' from their centroids and the tet's at its nodes.
 #[test]
@@ -374,27 +402,7 @@ fn stress_at_nodes_reads_hexes_and_wedges_beside_tet10() {
     const DT: f64 = 10.0;
     let sigma = -E_PA * material().alpha.value() * DT / (1.0 - 2.0 * NU);
     for (kind, mut mesh) in meshes() {
-        let first = mesh.nodes.len();
-        let corners = [
-            [30.0, 0.0, 0.0],
-            [31.0, 0.0, 0.0],
-            [30.0, 1.0, 0.0],
-            [30.0, 0.0, 1.0],
-        ];
-        let edges = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
-        let mids = edges.map(|[a, b]: [usize; 2]| {
-            std::array::from_fn(|c| 0.5 * (corners[a][c] + corners[b][c]))
-        });
-        for [x, y, z] in corners.into_iter().chain(mids) {
-            mesh.nodes.push(Point3 {
-                x: Length::new(x),
-                y: Length::new(y),
-                z: Length::new(z),
-            });
-        }
-        mesh.tets.push(std::array::from_fn(|i| first + i));
-        mesh.tet_mids.push(std::array::from_fn(|i| first + 4 + i));
-        mesh.regions.insert(0, "tet".into());
+        let first = add_tet10(&mut mesh);
         let n = mesh.nodes.len();
         let temperature = vec![Temperature::new(T_REF + DT); n];
         let body_force = vec![[BodyForce::new(0.0); 3]; n];
@@ -418,6 +426,118 @@ fn stress_at_nodes_reads_hexes_and_wedges_beside_tet10() {
                         s.value()
                     );
                 }
+            }
+        }
+    }
+}
+
+/// As above with a tet of another E and α: held still and heated alike, each region has its own
+/// −E α ΔT / (1 − 2ν) in every stress function, and each part's reactions are its own stress σ on its
+/// faces, ∫ Bᵀ σ dV = ∮ N σ n dA.
+#[test]
+fn a_cell_takes_its_own_material_beside_tets_of_another() {
+    const DT: f64 = 10.0;
+    let tet_material = ElasticMaterial {
+        e: Stress::new(200e9),
+        nu: Ratio::new(NU),
+        alpha: Cte::new(12e-6),
+    };
+    let hydrostatic =
+        |m: &ElasticMaterial| -m.e.value() * m.alpha.value() * DT / (1.0 - 2.0 * m.nu.value());
+    let (tet_sigma, block_sigma) = (hydrostatic(&tet_material), hydrostatic(&material()));
+    for (kind, mut mesh) in meshes() {
+        let first = add_tet10(&mut mesh);
+        let n = mesh.nodes.len();
+        let temperature = vec![Temperature::new(T_REF + DT); n];
+        let body_force = vec![[BodyForce::new(0.0); 3]; n];
+        let loads = Loads {
+            temperature: &temperature,
+            t_ref: Temperature::new(T_REF),
+            body_force: &body_force,
+        };
+        let mut m = vec![material(); cells(&mesh)];
+        m[0] = tet_material;
+        let u = vec![[Length::new(0.0); 3]; n];
+
+        let assert_hydrostatic = |got: [Stress; 6], sigma: f64, what: &str| {
+            for (c, s) in got.into_iter().enumerate() {
+                let want = if c < 3 { sigma } else { 0.0 };
+                assert!(
+                    (s.value() - want).abs() <= STRESS_REL * sigma.abs(),
+                    "{what} σ[{c}] = {:e} Pa, want {want:e} Pa",
+                    s.value()
+                );
+            }
+        };
+        let element = element_stress(&mesh, &m, &loads, &u).expect("element stress");
+        assert_eq!(element.len(), cells(&mesh), "{kind}: one stress per cell");
+        for (e, s) in element.iter().enumerate() {
+            let sigma = if e == 0 { tet_sigma } else { block_sigma };
+            assert_hydrostatic(*s, sigma, &format!("{kind} element_stress cell {e}"));
+        }
+        for (name, got) in [
+            ("nodal_stress", nodal_stress(&mesh, &element)),
+            ("stress_at_nodes", stress_at_nodes(&mesh, &m, &loads, &u)),
+        ] {
+            let got = got.expect(name);
+            assert_eq!(got["tet"].len(), 10, "{kind}: {name}");
+            assert_eq!(got["block"].len(), first, "{kind}: {name}");
+            for (region, sigma) in [("tet", tet_sigma), ("block", block_sigma)] {
+                for &(node, s) in &got[region] {
+                    assert_hydrostatic(s, sigma, &format!("{kind} {name} {region} node {node}"));
+                }
+            }
+        }
+
+        let r = reactions(&mesh, &m, &loads, &u).expect("reactions");
+        // The block: the x, y or z force summed over one grid plane of nodes is ∓σ A on the two end
+        // planes and nothing on a plane between cells.
+        for axis in 0..3 {
+            let area_m2 = SIZE_MM[(axis + 1) % 3] * SIZE_MM[(axis + 2) % 3] * 1e-6;
+            let scale = block_sigma.abs() * area_m2;
+            for plane in 0..=CELLS[axis] {
+                let at = SIZE_MM[axis] * plane as f64 / CELLS[axis] as f64;
+                let got: f64 = (0..first)
+                    .filter(|&i| common::xyz(&mesh, i)[axis] == at)
+                    .map(|i| r[i][axis].value())
+                    .sum();
+                let outward = match plane {
+                    0 => -1.0,
+                    p if p == CELLS[axis] => 1.0,
+                    _ => 0.0,
+                };
+                let want = outward * block_sigma * area_m2;
+                assert!(
+                    (got - want).abs() <= FORCE_REL * scale,
+                    "{kind} block plane {axis} = {at} mm: reaction {got:e} N, want {want:e} N"
+                );
+            }
+        }
+        // The tet: a uniform stress loads a Tet10 face's three mids by a third of σ A n each and its
+        // corners not at all. Area vectors in mm², by the corner each face is opposite.
+        let areas = [
+            [0.5, 0.5, 0.5],
+            [-0.5, 0.0, 0.0],
+            [0.0, -0.5, 0.0],
+            [0.0, 0.0, -0.5],
+        ];
+        let scale = tet_sigma.abs() * 0.5e-6;
+        for (local, got) in r[first..].iter().enumerate() {
+            for (c, got) in got.iter().enumerate() {
+                // A mid-edge node lies on the two faces opposite the corners off its edge.
+                let area: f64 = match local.checked_sub(4) {
+                    Some(edge) => (0..4)
+                        .filter(|v| !TET_EDGES[edge].contains(v))
+                        .map(|v| areas[v][c])
+                        .sum(),
+                    None => 0.0,
+                };
+                let want = tet_sigma * area * 1e-6 / 3.0;
+                assert!(
+                    (got.value() - want).abs() <= FORCE_REL * scale,
+                    "{kind} tet node {local}: reaction[{c}] = {:e} N, want {want:e} N",
+                    got.value()
+                );
             }
         }
     }
