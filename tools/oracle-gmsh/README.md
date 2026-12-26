@@ -10,7 +10,7 @@ The pinned Gmsh that `rumi-mesh-gmsh` spawns as a subprocess (ADR-0005; protocol
 ```sh
 python3 -m venv tools/oracle-gmsh/.venv
 tools/oracle-gmsh/.venv/bin/pip install -r tools/oracle-gmsh/requirements.txt
-export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"   # every shell that runs the tests
+export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"   # for a plain cargo test or rumi; scripts/check.sh sets it itself
 python3 -I -c "import gmsh; print(gmsh.__version__)"     # 4.15.2
 ```
 
