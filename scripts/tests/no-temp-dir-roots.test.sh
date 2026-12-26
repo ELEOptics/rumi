@@ -16,6 +16,9 @@ fx=$(mktemp -d "$here/target/tmp-guard-case.XXXXXX" 2>/dev/null) || {
   mkdir -p "$here/target" && fx=$(mktemp -d "$here/target/tmp-guard-case.XXXXXX")
 } || { echo "FAIL cannot make fixture dir"; exit 2; }
 trap 'rm -rf "$fx"' EXIT
+# dash runs the EXIT trap only on a normal exit: INT and TERM exit, which then runs it once.
+trap 'exit 130' INT
+trap 'exit 143' TERM
 printf 'fn f() { let _ = std::env::var("TMPDIR"); }\n' > "$fx/a.rs"
 if ! scan "$fx" >/dev/null; then
   echo "FAIL guard misses a \"TMPDIR\" line"; exit 1
