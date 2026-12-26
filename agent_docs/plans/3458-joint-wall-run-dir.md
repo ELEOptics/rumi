@@ -54,7 +54,7 @@ None. No ADR, no core change, no new dependency.
 
 ## Milestones
 
-### M1: One mesh per order GitHub: `P3458 M1: One mesh per order`
+### M1: One mesh per order ✅ done 2026-12-25 GitHub: `P3458 M1: One mesh per order`
 
 Demo: `cargo test -p rumi-fem --test joint_wall` (with the Gmsh venv on `PATH`) passes with the new test in the list; against the old
 helper the new test, run alone, fails on its `nodes.as_ptr()` assertion (output on #3455). Then the full `scripts/check.sh` is green. Proves: O1
@@ -77,3 +77,6 @@ The acceptance test is written and passed in this one item, never committed skip
 - 2026-12-25 headless: O1's oracle is the row's own exit criterion, so no new oracle (row: Choose, add or reorder rows).
 - 2026-12-25 critique on opus (You've hit your Fable limit · resets Dec 29 at 3pm (America/Phoenix)): findings 1 to 5 applied (the red run is filtered to the new test, the dropped-clear alternative, the quirks entry's cause, the shared roadmap file, the test's oracle comment). Finding 6, a second call from another thread, rejected: it guards only a per-thread cache nobody proposes.
 - 2026-12-25 headless: plan approved, O1's test and oracle with it; no contested Approach cell (row: Choose, add or reorder rows).
+- 2026-12-25 headless: #3455 done (785ae3d9); full `scripts/check.sh` green on the pushed head.
+- 2026-12-25 review M1 round 1: 0 blocking, nothing filed or pulled in.
+- 2026-12-25 headless: M1 accepted, its acceptance test has a machine oracle and no `proposed` ADR is exercised (row: milestone acceptance within the plan).
