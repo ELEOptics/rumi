@@ -28,7 +28,9 @@ use rumi_mesh::{SurfaceMesh, VolumeMesh};
 use rumi_mesh_surf::{Params, SharedSizing, Sizing};
 #[cfg(test)]
 use rumi_mesh_tet::recover;
-use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, TetError, improve, recover_split, refine_frozen_graded};
+use rumi_mesh_tet::{
+    DEFAULT_RADIUS_EDGE, TetError, improve, recover_split, refine_restored_graded, restore_walls,
+};
 use rumi_parts::{CapFace, Frame, Part, PartSpec, Profile};
 use rumi_predicates::{Orientation, orient3d};
 use rumi_step::StepModel;
@@ -1496,13 +1498,20 @@ fn finished(
     Ok(mesh)
 }
 
-/// `recover_split` and `refine_frozen_graded` of `surface` (no tet outside its exception with an edge over
+#[cfg(test)]
+thread_local! {
+    /// How many volumes this thread refined in [`split_to_recover`].
+    static REFINEMENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// `recover_split`, the wall swap (`restore_walls`) and the frozen refinement (`refine_restored_graded`) of `surface` (no tet outside its exception with an edge over
 /// [`INTERIOR_SIZE_BAND`] times `max_edge`, ADR-0071, nor over ADR-0083's field at `GRADE_SLOPE`). With `truth`, the solid's faces and chords, spec E4-09's split
 /// to recover (#3364, the user's "Split to recover", 2026-12-16): for at most `RESTORE_SPLIT_ROUNDS` rounds while a
 /// wall quad of a tag not in `strict` carries its other diagonal (E4-08 step 1's wall swap) with a triangle whose
 /// centroid is farther from the true surface than its face's chord, each such quad of `surface` is split at the
 /// true-surface point nearest the midpoint of that diagonal (its two triangles become the four around the point, wound
-/// as they were) and both run again. A quad still past its chord after the rounds is kept. `surface` is left as the
+/// as they were) and the recovery and the swap run again. The test comes before the refinement, which never changes a wall, so only
+/// the last surface is refined (CR #3488). A quad still past its chord after the rounds is kept. `surface` is left as the
 /// last run's input, so the boundary check compares against it.
 fn split_to_recover(
     surface: &mut SurfaceMesh,
@@ -1511,34 +1520,35 @@ fn split_to_recover(
     truth: Option<&Truth>,
 ) -> Result<(rumi_mesh_tet::Recovered, rumi_mesh_tet::Frozen), Error> {
     let bound = Length::new(max_edge.value() * INTERIOR_SIZE_BAND);
-    let run = |surface: &SurfaceMesh| -> Result<_, Error> {
+    let mut rounds = 0;
+    loop {
         let max_nodes = surface.nodes.len().saturating_mul(NODES_PER_SURFACE_NODE);
         let recovered = recover_split(surface, &[], RESTORE_SPLIT_ROUNDS).map_err(tet_error)?;
-        let frozen = refine_frozen_graded(
-            &recovered,
-            DEFAULT_RADIUS_EDGE,
-            bound,
-            GRADE_SLOPE,
-            max_nodes,
-        )
-        .map_err(tet_error)?;
-        Ok((recovered, frozen))
-    };
-    let mut out = run(surface)?;
-    let Some(truth) = truth else {
-        return Ok(out);
-    };
-    for _ in 0..RESTORE_SPLIT_ROUNDS {
-        let past = past_chord(surface, &out.1.refined.mesh, strict, truth)?;
+        let restored = restore_walls(&recovered, max_nodes).map_err(tet_error)?;
+        let past = match truth {
+            Some(truth) if rounds < RESTORE_SPLIT_ROUNDS => {
+                past_chord(surface, restored.nodes(), restored.walls(), strict, truth)?
+            }
+            _ => Vec::new(),
+        };
         if past.is_empty() {
-            break;
+            #[cfg(test)]
+            REFINEMENTS.with(|n| n.set(n.get() + 1));
+            let frozen = refine_restored_graded(
+                restored,
+                DEFAULT_RADIUS_EDGE,
+                bound,
+                GRADE_SLOPE,
+                max_nodes,
+            )
+            .map_err(tet_error)?;
+            return Ok((recovered, frozen));
         }
         for q in past {
             split_quad(surface, &q);
         }
-        out = run(surface)?;
+        rounds += 1;
     }
-    Ok(out)
 }
 
 /// One solid's faces by the tags its surface mesh carries, and each tag's chord, for [`split_to_recover`].
@@ -1626,18 +1636,19 @@ struct PastChord {
     at: [f64; 3],
 }
 
-/// The wall quads of `mesh` (recovered from `surface` and refined) on their other diagonal past their face's chord
+/// The wall quads of `walls` over `nodes` (recovered from `surface`, after the wall swap) on their other diagonal past their face's chord
 /// ([`split_to_recover`]), in tag then triangle order.
 fn past_chord(
     surface: &SurfaceMesh,
-    mesh: &VolumeMesh,
+    nodes: &[rumi_core::units::Point3],
+    walls: &BTreeMap<String, Vec<[usize; 3]>>,
     strict: &BTreeSet<String>,
     truth: &Truth,
 ) -> Result<Vec<PastChord>, Error> {
     let n = surface.nodes.len();
-    let xyz = |i: usize| xyz_of(mesh.nodes[i]);
+    let xyz = |i: usize| xyz_of(nodes[i]);
     let mut out = Vec::new();
-    for (tag, tris) in &mesh.boundary {
+    for (tag, tris) in walls {
         if strict.contains(tag) {
             continue;
         }
@@ -2798,6 +2809,7 @@ pub fn mesh_parts_run_chords(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rumi_mesh_tet::refine_frozen_graded;
 
     /// Given five solids of which 3 faces 1, 1 faces 0 (twice) and 2 and 4 face none; when they are grouped; then 0, 1 and 3
     /// are one group, 3 reached through 1, and 2 and 4 are each their own.
@@ -2905,6 +2917,64 @@ mod tests {
         split_to_recover(&mut split, &BTreeSet::new(), max_edge, Some(&truth)).expect("meshed");
         assert_eq!(split.nodes, surface.nodes);
         assert_eq!(split.boundary, surface.boundary);
+    }
+
+    /// Given the last lens of `triplet.step` at 0.05 of the model's diagonal, one wall quad of which must be split; when it is
+    /// split to recover; then the volume is refined once, and the split surface and the refined mesh are, bit for bit, what
+    /// refining before each test gives.
+    /// oracle: property CR #3488: the frozen driver never changes a wall after the wall swap, so the test reads the same before
+    /// the refinement as after it; the other order is written out here
+    #[test]
+    fn a_solid_whose_wall_is_split_is_refined_once() {
+        // 0.05 of the bounding box's diagonal
+        let max_edge = Length::new(2.313308991466553);
+        let bytes = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/step/triplet.step"),
+        )
+        .expect("the fixture");
+        let model = rumi_step::read(&bytes, rumi_core::tolerance::IMPORT_BOOLEAN, BrepChecks)
+            .expect("imports");
+        let brep = &model.solids[3].brep;
+        let chord = sized_chord(max_edge);
+        let none = BTreeMap::new();
+        let surface = sized_surface_at(brep, max_edge, chord, &none).expect("its surface");
+        let truth = Truth::new(brep, 0, chord, &none);
+        let strict = BTreeSet::new();
+
+        // The other order: recover and refine, test the walls, split, and again.
+        let mut want = surface.clone();
+        let mut splits = 0;
+        let refined = loop {
+            let recovered = recover_split(&want, &[], RESTORE_SPLIT_ROUNDS).expect("recovers");
+            let frozen = refine_frozen_graded(
+                &recovered,
+                DEFAULT_RADIUS_EDGE,
+                Length::new(max_edge.value() * INTERIOR_SIZE_BAND),
+                GRADE_SLOPE,
+                want.nodes.len() * NODES_PER_SURFACE_NODE,
+            )
+            .expect("refines");
+            let m = &frozen.refined.mesh;
+            let past = past_chord(&want, &m.nodes, &m.boundary, &strict, &truth).expect("tested");
+            if past.is_empty() {
+                break frozen.refined;
+            }
+            splits += past.len();
+            for q in past {
+                split_quad(&mut want, &q);
+            }
+        };
+        assert!(splits > 0, "the fixture has a quad to split");
+
+        let mut got = surface.clone();
+        REFINEMENTS.with(|n| n.set(0));
+        let (_, frozen) =
+            split_to_recover(&mut got, &strict, max_edge, Some(&truth)).expect("meshed");
+        assert_eq!(REFINEMENTS.with(std::cell::Cell::get), 1, "refinements");
+        assert_eq!(got, want, "the split surface");
+        assert_eq!(frozen.refined.mesh, refined.mesh);
+        assert_eq!(frozen.refined.exception, refined.exception);
     }
 
     #[test]
