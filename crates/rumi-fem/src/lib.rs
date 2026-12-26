@@ -1,9 +1,10 @@
 //! In-house Tet4 finite elements (ADR-0006): steady conduction (fixed temperatures, convective and flux
 //! faces; on tets, Hex8 and Wedge6 cells, ADR-0058) and linear thermo-elasticity on a `VolumeMesh` (tets,
 //! Hex8 and Wedge6 cells, ADR-0058; thermal strain, body forces per node and per tet, nodal forces, a
-//! pressure on boundary triangles), with the stress in each tet; stress on a mesh with hexes or wedges is
-//! `Error::NotImplemented`, as is every tet-only feature (general materials, conductivity tensors, joints
-//! and bonds, the mass matrix and modes, pressure faces, reactions) on such a mesh. `solve_elastic` also
+//! pressure on boundary triangles), with the stress in each cell (element, nodal and at nodes) and the
+//! reactions. On a mesh with hexes or wedges, every tet-only feature is `Error::NotImplemented`: general
+//! materials, conductivity tensors, joints and bonds (bonded reactions included), the mass matrix and
+//! modes, pressure faces, transient conduction and the per-tet body force. `solve_elastic` also
 //! solves a Tet10 mesh (`VolumeMesh::tet_mids` non-empty, ADR-0024).
 //!
 //! Element kernels and matrices are crate-private; the public entry takes and returns typed quantities.
@@ -197,8 +198,8 @@ pub enum Error {
     },
     /// The operation is not built for this input yet (a typed refusal, never a placeholder result).
     NotImplemented {
-        /// What is missing and where it comes (row AX for hex and wedge stress); a feature built on
-        /// tets alone names itself and "a mesh with hexes or wedges".
+        /// What is missing and, when one is planned, the row it comes in (row AY for a warped master
+        /// quad in a tie); a feature built on tets alone names itself and "a mesh with hexes or wedges".
         what: &'static str,
     },
     /// A constraint row (ADR-0079, [`Constraint`]) is refused: its slave is fixed, is the slave of two rows,
@@ -297,9 +298,9 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 
 /// The refusal of a feature built on tets alone (general materials, conductivity tensors, joints and
-/// bonds, the mass matrix and modes, pressure faces, reactions, stress at nodes) on a mesh with hexes or
-/// wedges (ADR-0058): [`Error::NotImplemented`] naming `what`, since a result that skipped those cells
-/// would be a fake number.
+/// bonds (bonded reactions included), the mass matrix and modes, pressure faces, transient conduction,
+/// the per-tet body force) on a mesh with hexes or wedges (ADR-0058): [`Error::NotImplemented`] naming
+/// `what`, since a result that skipped those cells would be a fake number.
 pub(crate) fn tets_only(mesh: &rumi_mesh::VolumeMesh, what: &'static str) -> Result<(), Error> {
     if mesh.hexes.is_empty() && mesh.wedges.is_empty() {
         Ok(())
