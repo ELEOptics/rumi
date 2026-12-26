@@ -1,6 +1,6 @@
 # ADR-0088: The hex-lens tie
 
-Status: proposed
+Status: accepted 2026-12-26 (by the user at plan [#3390]'s M1 demo, [#3490]: "continue and fix the wrong curvature error")
 Date: 2026-12-23
 
 Plan: [#3390], milestone M1, outcome O1. Builds on ADR-0079 (linear MPCs by elimination, node-to-face ties) and
@@ -36,7 +36,9 @@ slave, and what the barrel is.
 - **The barrel** is the all-Tet10 Gmsh run's barrel with its lens cells dropped (`rumi_mesh::drop_regions`, which tags
   the exposed interface), so the two runs share the barrel's geometry and R9's band compares like with like.
 - **Guard.** A hex lens whose largest node radius or z range differs from the dropped solid's nodes by more than the
-  part's own sagitta at that size is refused, naming the solid, so the reach cannot hide a wrong lens.
+  part's own sagitta at that size is refused, naming the solid. Those extents do not see a wrong curvature, so the
+  guard also holds the dropped solid's surface nodes to the part's own surfaces, to the same sagitta (the user,
+  [#3490]; built in M2 by [#3480]). With both, the reach cannot hide a wrong lens.
 - **A tied mesh is checked part by part** (CR [#3447]). `rumi-validate`'s six mesh checks run on the barrel and on the
   lenses, each as a mesh of its own, not on the whole. The parts share no node by design: a tie joins them. Where a
   barrel node and a lens node sit at the same point, conformity on the whole mesh reports a crack. `rumi-validate`
@@ -72,8 +74,22 @@ slave, and what the barrel is.
 
 ## Verdict
 
-Given at M1's demo (plan [#3390]): go or no-go, what the spike measured, and what changed in the Decision.
+Go (the user, 2026-12-26, on [#3490], at the M1 demo of plan [#3390]).
+
+| Question | Answer | Where |
+| -- | -- | -- |
+| Are the lens faces' mean temperatures inside R9's band of the all-tet value? | Yes: `opt:0` 0.70 K off (band 5.12), `opt:2` 1.47 K (6.96), `opt:4` 0.87 K (5.39). The band is wide: the tied run still moves 2.6 to 3.5 K when the mesh is halved, so this shows consistency, not convergence | [#3490] |
+| Do rumi and CalculiX agree on the same mixed mesh? | With matched integration rules, within 5.0e-5 K against `XCHECK_T` 1e-3 K (measured before [#3483]'s fix; the test still passes after it). With the tool's own rules they differ by up to 0.08 K near the lens axis | [#3448], [#3490] |
+| Do the mesh checks pass? | Yes, all six, on the barrel and on the lenses | [#3447] |
+
+What changed in the Decision during M1: the reach is measured in the master face's plane, so a gap normal to the
+interface is never tied ([#3483]); a tied mesh is checked part by part ([#3447]). At the demo: the guard also checks
+curvature. As demoed it did not: a back radius of -400 mm in place of -40 was accepted ([#3480]).
 
 [#3390]: https://github.com/ELEOptics/rumi/issues/3390
 [#3391]: https://github.com/ELEOptics/rumi/issues/3391
 [#3447]: https://github.com/ELEOptics/rumi/issues/3447
+[#3448]: https://github.com/ELEOptics/rumi/issues/3448
+[#3480]: https://github.com/ELEOptics/rumi/issues/3480
+[#3483]: https://github.com/ELEOptics/rumi/issues/3483
+[#3490]: https://github.com/ELEOptics/rumi/issues/3490
