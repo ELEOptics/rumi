@@ -64,7 +64,7 @@ No ADR, no new dependency. Core changes, approved with this plan: `scripts/check
 
 ## Milestones
 
-### M1: The gate finds its own Gmsh GitHub: `P3464 M1: The gate finds its own Gmsh`
+### M1: The gate finds its own Gmsh ✅ done 2026-12-25 GitHub: `P3464 M1: The gate finds its own Gmsh`
 
 Demo: from a shell where `python3 -c 'import gmsh'` fails, `scripts/push.sh` runs the full gate with no `GmshUnavailable` failure. Proves: O1, O2
 
@@ -89,3 +89,6 @@ O1's acceptance test is written and passed in #3460's one commit, never committe
 - 2026-12-25 headless: O1's and O2's oracles are the row's exit criterion and #2277, so no new oracle (row: Choose, add or reorder rows).
 - 2026-12-25 critique on opus (You've hit your Fable limit · resets Dec 29 at 3pm (America/Phoenix)): findings 1 to 5 and 7 applied (#2277 after #3460, the real push in O1's test, `fast-plan.sh` in the scratch repo, the demo's wording and the time-budget risk, O2's INT limit, the crate-side alternative). Findings 6, 8 and 9 asked for no change.
 - 2026-12-25 headless: plan approved, both acceptance tests and their oracles with it; no contested Approach cell (row: Choose, add or reorder rows).
+- 2026-12-25 headless: #3460 done (a82b2316) and #2277 done (f3e364f6); both pushes ran the full gate green from a shell where `python3 -c 'import gmsh'` fails, with no export and no `GmshUnavailable`.
+- 2026-12-25 review M1 round 1: 0 blocking, nothing filed or pulled in.
+- 2026-12-25 headless: M1 accepted, both acceptance tests have a machine oracle and no `proposed` ADR is exercised (row: milestone acceptance within the plan).
