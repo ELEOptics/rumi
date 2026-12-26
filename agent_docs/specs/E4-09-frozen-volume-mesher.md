@@ -39,7 +39,8 @@
   one size field per bonded group, the shared splits and the shared diagonals by CR [#3414] (the user's "Approve", 2026-12-23, relayed by the
   director; Inputs, Outputs); the run without the cap when it fails by the same CR (the user's "Yes, try without it", 2026-12-23; Inputs); the limit on bonded faces of different
   outlines, approved under the user's delegation of 2026-12-23 (Inputs); the note of a dropped cap in its run, and no second run on the same surfaces, by CR
-  [#3417], approved under the user's delegation of 2026-12-23 (Inputs)
+  [#3417], approved under the user's delegation of 2026-12-23 (Inputs); `improve` takes nodes out by CR [#3486] and ADR-0095 (the user's
+  "Approve proposed (Recommended)", 2026-12-26, relayed by the director; part 2 item 4, Outputs, Constants)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
@@ -59,7 +60,7 @@
   - `refine_frozen_graded(recovered: &Recovered, bound: RadiusEdge, max_edge: Length, slope: Ratio, max_nodes: usize) -> Result<Frozen, TetError>` (ADR-0083)
   - `Frozen { refined: Refined, received: BTreeMap<String, Vec<[usize; 3]>>, restore_flips: usize, inserted: usize, refused: Vec<[usize; 4]>, coincident: Vec<[usize; 4]> }`
   - `improve(refined: &Refined, max_nodes: usize) -> Result<Improved, TetError>`
-  - `Improved { refined: Refined, ops: Ops }`; `Ops { smooth: usize, flip23: usize, removal: [usize; 5], inserted: usize, rounds: usize, capped: bool }` (`removal[n - 3]` counts rings of `n`, so `removal[0]` is the 3-2 flip)
+  - `Improved { refined: Refined, ops: Ops }`; `Ops { smooth: usize, flip23: usize, removal: [usize; 5], merged: usize, inserted: usize, rounds: usize, capped: bool }` (`removal[n - 3]` counts rings of `n`, so `removal[0]` is the 3-2 flip)
   - `rumi_mesh_inhouse::interface::overlay(meshes: &[SurfaceMesh], max_edge: Length) -> Result<Overlaid, rumi_core::Error>`
   - `Overlaid { meshes: Vec<SurfaceMesh>, bonds: Vec<Bond> }`; `Bond { a: (usize, String), b: (usize, String), shared: Vec<([usize; 3], [usize; 3])> }` (a face is `(index into meshes, tag)`; each pair is one shared triangle, as
     node ids of mesh `a` and mesh `b`, the second reversed)
@@ -176,6 +177,10 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
 | `IMPROVE_SMOOTH_BELOW` | 30° | rad, angle | only a vertex whose star has a dihedral below this is smoothed | the measured design ([#2458]); 15° (the bar) plus a margin so smoothing one vertex does not leave a neighbour just under the bar |
 | `IMPROVE_TOPO_BELOW` | 30° | rad, angle | edge removal and 2-3 flips are tried on tets below this | as above |
 | `IMPROVE_INSERT_BELOW` | 25° | rad, angle | interior insertion is tried on tets below this, when nothing else helped | as above; insertion adds nodes, so it is the last resort and starts lower |
+| `IMPROVE_MERGE_TRY_BELOW` | 15° | rad, angle | a merge that needs smoothing, and the nodes around the tet, are tried only on tets below this | R6's bar; at 25° instead, nist ftc_10 rb falls from 16.29° to 13.91° (CR [#3486]) |
+| `IMPROVE_MERGE_TRIES` | 3 | count | merges tried per corner | bounds a trial's work; set before the runs, no other value tried |
+| `IMPROVE_MERGE_AROUND_TRIES` | 8 | count | merges tried per node around the tet | as above; more, because these tets are few |
+| `IMPROVE_MERGE_AROUND_MAX` | 2,000 | count | the nodes around are tried only once fewer tets than this are below `IMPROVE_MERGE_TRY_BELOW` | bounds the work while many tets are bad; as above |
 | `IMPROVE_MAX_RING_REMOVE` | 7 | count | the longest edge ring an edge removal handles | the dynamic programme is cubic in the ring; 3 to 7 is what [#2458]'s records used |
 | `IMPROVE_MAX_RING_SPLIT` | 24 | count | the longest ring an edge split (insertion) retriangulates | bounds an insertion's work |
 | `IMPROVE_MAX_ROUNDS` | 40 | count | rounds of the pass | termination guard; the spike's longest run is in doc 14 |
@@ -294,8 +299,8 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
   locked; they are improved like any other (`refine_frozen`'s exception is unchanged, and is the input here).
 - The worst dihedral over every tet never decreases: an operation is applied only when the worst dihedral of the tets it
   replaces rises by more than `IMPROVE_MIN_GAIN` (an undone insertion changes nothing).
-- Nodes are only ever added (insertion) or moved (smoothing, interior nodes only); none is removed,
-  so indices below the input's count are stable.
+- Nodes are added (insertion), moved (smoothing) or taken out (merging), interior nodes only. The nodes kept stay in order,
+  and every boundary node keeps its index; an interior node's index may change.
 - `ops.capped` is true when an insertion was refused by `max_nodes`; that is not an error. Errors: `NodeCap` for an input
   already over the cap.
 
@@ -397,7 +402,23 @@ Each round, in order:
    - **2-3 flip** of each of its four faces shared by exactly two tets, when the three new tets around the line of
      the two apexes are all positive.
 3. **Smoothing** again.
-4. **Insertion** over the tets with `q` below `IMPROVE_INSERT_BELOW`, worst first, while the node count is under
+4. **Merging** over the tets with `q` below `IMPROVE_INSERT_BELOW`, worst first, a tet that an earlier merge replaced being
+   skipped. *Merging* a node `v` into a node `u` of its link takes out the tets that hold both and puts `u` for `v` in the
+   other tets of `v`'s star. It is allowed only if `v` is an interior node past the last boundary node and every tet it makes
+   is positive (`orient3d`); `v`'s star is then a ball that the new tets fill exactly, and its surface is unchanged. For each
+   corner `v` of the tet, until one helps:
+   - the merge whose new tets have the largest worst `q`, applied if that beats the worst `q` of `v`'s star by more than
+     `IMPROVE_MIN_GAIN`;
+   - else, for a tet with `q` below `IMPROVE_MERGE_TRY_BELOW`, a trial of the `IMPROVE_MERGE_TRIES` best merges in turn:
+     merge, smooth each interior node of `v`'s link once (item 1), and keep the result if the new tets' worst `q` beats the
+     worst `q` of `v`'s old star by more than `IMPROVE_MIN_GAIN` and the worst `q` over the stars of those link nodes and
+     `v`'s old star has not fallen.
+
+   A tet with `q` below `IMPROVE_MERGE_TRY_BELOW` that no corner helped, in a pass that began with fewer than
+   `IMPROVE_MERGE_AROUND_MAX` such tets, then tries every node of its interior corners' stars, each with its
+   `IMPROVE_MERGE_AROUND_TRIES` best merges, kept if the worst `q` over the same stars rises by more than
+   `IMPROVE_MIN_GAIN`. A trial that is not kept is undone exactly: positions, tets and their ids.
+5. **Insertion** over the tets with `q` below `IMPROVE_INSERT_BELOW`, worst first, while the node count is under
    `max_nodes` (else `ops.capped`, stop): for a tet, try in order the point where the plane bisecting the tet's largest
    dihedral meets the opposite edge (kept if inside `SPLIT_WINDOW`, and refused when its direction sum is under
    `BISECTOR_DIR_FLOOR` or the denominator is under `BISECTOR_DEN_FLOOR`), then the midpoints of its six edges, shortest
@@ -415,7 +436,7 @@ The pass ends when:
   mesh), while raising the worst `q` by less than `IMPROVE_STALL_GAIN` (CR [#3299], 2026-12-15); or
 - `IMPROVE_MAX_ROUNDS` rounds have run.
 
-It then compacts the live tets and returns.
+It then compacts the live tets and the nodes still in use, in order, and returns.
 
 ### 3. The overlay: which faces
 
@@ -649,4 +670,5 @@ edges.
 [#3370]: https://github.com/ELEOptics/rumi/issues/3370
 [#3414]: https://github.com/ELEOptics/rumi/issues/3414
 [#3417]: https://github.com/ELEOptics/rumi/issues/3417
+[#3486]: https://github.com/ELEOptics/rumi/issues/3486
 [#3432]: https://github.com/ELEOptics/rumi/issues/3432
