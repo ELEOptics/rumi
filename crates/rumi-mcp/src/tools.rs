@@ -601,7 +601,7 @@ pub(crate) struct MeshRequest {
     /// `inhouse` only (B2 of #3325): `[{"tag", "chord_mm"}]`, the chord of the faces of a mesh tag, each tag once and known to the request (a tag no face has is refused); a curve takes the finer chord of its two faces, and two faces that bond take the smallest chord among themselves and the faces sharing an edge with them. Default none.
     #[serde(default)]
     chord_by_tag: Vec<ChordByTagDto>,
-    /// `gmsh` with a `step_path` and `order: quadratic` only: `capped_disc` parts, each `name` the STEP solid it replaces in the Gmsh mesh by its own hexahedra and wedges, tied to the face it leaves in the region `barrel` (ADR-0088). `mesh` reads it; the thermal tools refuse it `not_implemented`.
+    /// `gmsh` with a `step_path` and `order: quadratic` only: `capped_disc` parts, each `name` the STEP solid it replaces in the Gmsh mesh by its own hexahedra and wedges, tied to the face it leaves in the region `barrel` (ADR-0088). `mesh` and `thermal_steady` take it; `thermal_transient` refuses it `not_implemented`.
     #[serde(default)]
     hex_solids: Option<Vec<PartDto>>,
 }
@@ -1685,7 +1685,7 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
     }
     let joints = joints_of(&req.joints)?;
     let spec = req.mesh.spec()?;
-    req.mesh.refuse_hex_solids_in("thermal_steady")?;
+    let lenses = req.mesh.lenses()?;
     let mut fixed = Vec::new();
     for f in req.fixed {
         fixed.push((
@@ -1745,6 +1745,24 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
     let id = match req.mesh.mesher {
         // With no tensor and no joint these are `run_steady_meshed_exporting` and
         // `run_steady_on_mesh_exporting`: the tensors and the joints are run inputs only when given.
+        // With `hex_solids` (`gmsh` only) the solve is on the mixed run `mesh` makes, tied as its `ties.json` says.
+        MesherDto::Gmsh if !lenses.is_empty() => {
+            let (gmsh_run, mesh) = rumi_mesh_gmsh::mesh_step_spec(step.path()?, &spec, runs_root)
+                .map_err(|e| err(gmsh_error_kind(&e), e.to_string()))?;
+            let (mesh_run, mesh, ties) =
+                hex_lenses::write_run(&gmsh_run.id, &mesh, &lenses, spec.size, runs_root)
+                    .map_err(|e| hex_lenses_error(&e))?;
+            rumi_thermal::run_steady_on_mesh_tied(
+                &mesh,
+                &mesh_run.id,
+                &loads,
+                export,
+                &tensors,
+                &joints,
+                &ties,
+                runs_root,
+            )
+        }
         MesherDto::Gmsh => rumi_thermal::run_steady_meshed_joined(
             step.path()?,
             &spec,
@@ -3161,6 +3179,51 @@ mod tests {
         refused(&|r| r["hex_solids"][0]["radius_mm"] = json!(12.0), "lens1");
     }
 
+    /// Given the triplet with its lenses as `hex_solids`, the barrel's bottom at 293.15 K and each lens's back face
+    /// at 313.15 K; when `thermal_steady` runs; then its upstream is the run `mesh` gives the same object, `ties`
+    /// is a run input, `export.json` has `opt:0` to `opt:5`, and the barrel's side of every tie is heated, which
+    /// only the tie can do: the barrel shares no node with a lens.
+    /// oracle: property conduction through a tie (ADR-0079); untied, the barrel would be uniform at 293.15 K
+    #[test]
+    fn thermal_on_hex_lenses_takes_their_ties() {
+        let root = time_root("thermal_on_hex_lenses_takes_their_ties");
+        let mesh_request = hex_lens_mesh();
+        let back_faces: Vec<Value> = [1, 3, 5]
+            .map(|k| json!({"face": format!("opt:{k}"), "t_k": 313.15}))
+            .into();
+        let req = json!({"mesh": mesh_request,
+            "fixed": [{"axis": "z", "at_mm": -1.914, "t_k": 293.15}], "fixed_faces": back_faces,
+            "conductivity_w_per_m_k": {"barrel": 167.0, "lens1": 1.1, "lens2": 1.1, "lens3": 1.1}});
+        let thermal = thermal_steady(&req.to_string(), &root).unwrap();
+
+        let meshed = mesh(&mesh_request.to_string(), &root).unwrap();
+        assert_eq!(meshed.result["hit"], json!(true));
+        let run = open_run("thermal_run_id", &thermal.run_id, &root).unwrap();
+        assert_eq!(run.manifest.upstream.len(), 1);
+        assert_eq!(run.manifest.upstream[0].as_str(), meshed.run_id);
+        assert!(run.manifest.inputs.contains_key("ties"));
+        let read = |name: &str| -> Value {
+            serde_json::from_slice(&std::fs::read(run.dir.join(name)).unwrap()).unwrap()
+        };
+        let export = read("export.json");
+        for k in 0..6 {
+            let tag = format!("opt:{k}");
+            assert!(export["faces"].get(&tag).is_some(), "{tag}: {export}");
+        }
+        let (mixed, ties) = hex_lenses::read_run(&root.join(&meshed.run_id)).unwrap();
+        let nodal = read("nodal.json");
+        assert_eq!(ties.len(), 3);
+        for tie in ties {
+            let hottest = mixed
+                .face_nodes(&tie.slave, false)
+                .into_iter()
+                .map(|n| nodal[n]["T_K"].as_f64().unwrap())
+                .fold(f64::NEG_INFINITY, f64::max);
+            let untied = 293.15 + rumi_core::tolerance::XCHECK_T.kelvin().value();
+            assert!(hottest > untied, "{}: hottest {hottest} K", tie.slave);
+        }
+    }
+
     /// Given a `thermal_transient` whose `mesh` has `hex_solids`; when called; then `not_implemented`, naming the
     /// tool and the field, before the STEP is looked for.
     /// oracle: plan #3390 M1: the tools not built for the mixed mesh refuse it by name
@@ -3174,19 +3237,6 @@ mod tests {
         let e = thermal_transient(&req.to_string(), Path::new("/nonexistent-runs")).unwrap_err();
         assert_eq!(e.kind, "not_implemented", "{}", e.detail);
         for needle in ["thermal_transient", "hex_solids"] {
-            assert!(e.detail.contains(needle), "{needle} in {}", e.detail);
-        }
-    }
-
-    /// Given a `thermal_steady` whose `mesh` has `hex_solids`; when called; then `not_implemented`, naming the
-    /// tool and the field: it does not take the ties yet, so solving would drop the lenses.
-    /// oracle: property no fake numbers: a field not acted on is refused (plan #3390, #3404 builds it)
-    #[test]
-    fn thermal_steady_refuses_hex_lenses_until_it_takes_their_ties() {
-        let req = json!({"mesh": hex_lens_mesh(), "fixed": [], "conductivity_w_per_m_k": {}});
-        let e = thermal_steady(&req.to_string(), Path::new("/nonexistent-runs")).unwrap_err();
-        assert_eq!(e.kind, "not_implemented", "{}", e.detail);
-        for needle in ["thermal_steady", "hex_solids"] {
             assert!(e.detail.contains(needle), "{needle} in {}", e.detail);
         }
     }

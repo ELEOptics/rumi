@@ -153,8 +153,25 @@ in `faces`.
 
 `invalid_request`, naming `hex_solids`: another mesher or order, an empty list, another `kind`, a name no solid
 has, a part that is not the solid it replaces (size or height), or a lens neither or both of whose seats take the
-tie. No other tool takes the mixed mesh yet: `thermal_steady` and `thermal_transient` with `hex_solids`, and
-`inspect` and `modal` on a `hex-lenses` run, are `not_implemented`.
+tie.
+
+`thermal_steady` takes the same `mesh` object: it builds or hits the `hex-lenses` run, which is the thermal run's
+upstream, and solves with the run's `ties.json`, so the request names no tie. Its loads are as on any mesh:
+
+```json
+{"mesh": {"...": "the mesh object above, with all three lenses"},
+ "fixed": [{"axis": "z", "at_mm": -1.914, "t_k": 293.15}],
+ "fixed_faces": [{"face": "opt:1", "t_k": 313.15}, {"face": "opt:3", "t_k": 313.15},
+                 {"face": "opt:5", "t_k": 313.15}],
+ "conductivity_w_per_m_k": {"barrel": 167, "lens1": 1.1, "lens2": 1.1, "lens3": 1.1}}
+```
+
+Check: a run id, and `export.json` in its run directory has the `opt:` faces. `convection`, `flux` and `power` on a
+face with quads (a lens's face) and `conductivity_tensors` are `not_implemented`; `fixed` and `fixed_faces` hold
+quad faces.
+
+No other tool takes the mixed mesh yet: `thermal_transient` with `hex_solids`, `inspect` and `modal` on a
+`hex-lenses` run, and `structural_static` on a thermal run made on one, are `not_implemented`.
 
 ## Pretension
 
