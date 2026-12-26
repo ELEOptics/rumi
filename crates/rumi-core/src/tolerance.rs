@@ -464,6 +464,24 @@ pub const IMPROVE_MAX_RING_REMOVE: usize = 7;
 /// The longest ring an edge split (insertion) retriangulates. 24 (count): bounds an insertion's work.
 pub const IMPROVE_MAX_RING_SPLIT: usize = 24;
 
+/// Only for a tet below this does the improvement pass try a merge that needs smoothing after it, and the nodes around the
+/// tet (spec E4-09, step 4; CR #3486, ADR-0095, the user's "Approve proposed (Recommended)", 2026-12-26). 15 degrees in
+/// rad (angle): R6's bar, `R6_MIN_DIHEDRAL`. Measured at 25 degrees instead (every tet the step looks at), nist ftc_10 rb
+/// falls from 16.29 to 13.91 degrees; at 15 it keeps 15.49.
+pub const IMPROVE_MERGE_TRY_BELOW: AngTol = AngTol(15.0 * std::f64::consts::PI / 180.0);
+
+/// The merges tried, best first, for one corner of a tet under `IMPROVE_MERGE_TRY_BELOW`. 3 (count): bounds a trial's
+/// work; set before the runs of CR #3486, no other value tried.
+pub const IMPROVE_MERGE_TRIES: usize = 3;
+
+/// The merges tried, best first, for one node around such a tet, when none of its corners helped. 8 (count): as
+/// `IMPROVE_MERGE_TRIES`; more, because these tets are few.
+pub const IMPROVE_MERGE_AROUND_TRIES: usize = 8;
+
+/// The nodes around a tet are tried only in a round's step that starts with fewer tets than this under
+/// `IMPROVE_MERGE_TRY_BELOW`. 2,000 (count): bounds the step's work while many tets are bad; as `IMPROVE_MERGE_TRIES`.
+pub const IMPROVE_MERGE_AROUND_MAX: usize = 2_000;
+
 /// Rounds of the improvement pass. 40 (count): a termination guard; the spike's longest run is in doc 14.
 pub const IMPROVE_MAX_ROUNDS: usize = 40;
 
@@ -989,6 +1007,16 @@ mod tests {
         assert!(BREP_FLOOR.length().value() > 0.0);
         assert_eq!(BREP_DEFAULT, COINCIDENT);
         assert!(BREP_DEFAULT < IMPORT_BOOLEAN);
+    }
+
+    #[test]
+    fn merge_constants_are_the_specs() {
+        // oracle: spec E4-09, "The constants" table (CR #3486, ADR-0095, the user's values, 2026-12-26)
+        assert_eq!(IMPROVE_MERGE_TRY_BELOW, R6_MIN_DIHEDRAL);
+        assert!(IMPROVE_MERGE_TRY_BELOW < IMPROVE_INSERT_BELOW);
+        assert_eq!(IMPROVE_MERGE_TRIES, 3);
+        assert_eq!(IMPROVE_MERGE_AROUND_TRIES, 8);
+        assert_eq!(IMPROVE_MERGE_AROUND_MAX, 2_000);
     }
 
     #[test]

@@ -9,7 +9,10 @@
 //! whose surface is finer than its size: 2 mm (652, 2064, 0x9362108875b30eec) to (1310, 6078, 0xd8e38605c38b25b2);
 //! 5 mm (1756, 6327, 0xfb72bd6fbd4e89f2) to (4335, 22360, 0x89e38b6289d147d2); the 5 mm tube re-recorded under
 //! ADR-0085 (CR #3375, flat faces, the user's "Approve"), whose circles now sample exactly in their planes: (4335,
-//! 22360, 0x89e38b6289d147d2) to (4344, 22410, 0x5bea1d8d14b43be7); the 2 mm tube is unchanged
+//! 22360, 0x89e38b6289d147d2) to (4344, 22410, 0x5bea1d8d14b43be7); the 2 mm tube is unchanged; both re-recorded under
+//! ADR-0095 (CR #3486, the improvement pass takes nodes out, the user's "Approve proposed (Recommended)"): 2 mm (1310,
+//! 6078, 0xd8e38605c38b25b2) to (1292, 5972, 0xc750c7317bf00114); 5 mm (4344, 22410, 0x5bea1d8d14b43be7) to (4331,
+//! 22341, 0xa4287e2858bd6c2d)
 
 use rumi_core::units::Length;
 use rumi_mesh::VolumeMesh;
@@ -73,8 +76,8 @@ fn tube(length: f64) -> VolumeMesh {
 #[test]
 fn thin_tubes_mesh_as_before_the_speed_up() {
     for (length, nodes, tets, want) in [
-        (2.0, 1310, 6078, 0xd8e3_8605_c38b_25b2),
-        (5.0, 4344, 22410, 0x5bea_1d8d_14b4_3be7),
+        (2.0, 1292, 5972, 0xc750_c731_7bf0_0114),
+        (5.0, 4331, 22341, 0xa428_7e28_58bd_6c2d),
     ] {
         let mesh = tube(length);
         let got = digest(&mesh);

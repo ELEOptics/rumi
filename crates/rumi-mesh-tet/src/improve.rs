@@ -5,8 +5,9 @@
 //!
 //! Written from the published description of the algorithms, papers only (ADR-0002): optimisation-based smoothing of
 //! each free vertex, edge removal for rings of three to seven tets (a dynamic programme over the ring's polygon),
-//! 2-3 flips, and the insertion of an interior point (on the edge opposite a tet's largest dihedral, where the plane
-//! bisecting that dihedral meets it, or at a midpoint) with a local smoothing of the new vertex. The objective is the
+//! 2-3 flips, the merging of an interior node into a neighbor (`merge`), and the insertion of an interior point (on the
+//! edge opposite a tet's largest dihedral, where the plane bisecting that dihedral meets it, or at a midpoint) with a
+//! local smoothing of the new vertex. The objective is the
 //! smallest dihedral angle of a tet. An operation is kept only when the worst tet it touches improves.
 //!
 //! Nothing here moves a boundary vertex or touches a boundary triangle: an operation acts on a face two tets share
@@ -29,6 +30,8 @@ use rumi_predicates::{Orientation, orient3d};
 
 use crate::TetError;
 use crate::refine::Refined;
+
+mod merge;
 
 type V3 = [f64; 3];
 
@@ -67,6 +70,8 @@ pub struct Ops {
     pub flip23: usize,
     /// Edge removals by ring size `n`, at index `n - 3` (n = 3 is the 3-2 flip).
     pub removal: [usize; 5],
+    /// Interior nodes taken out by merging them into a neighbor.
+    pub merged: usize,
     /// Interior points inserted.
     pub inserted: usize,
     /// Rounds run.
@@ -236,6 +241,8 @@ struct Mesh {
     alive: Vec<bool>,
     /// Boundary nodes: never moved.
     locked_v: Vec<bool>,
+    /// One past the last boundary node: only nodes from here on are taken out, so the boundary's keep their indices.
+    first_free: usize,
     star: Vec<Vec<usize>>,
     face: HashMap<[usize; 3], Vec<usize>>,
 }
@@ -254,12 +261,14 @@ impl Mesh {
             t: Vec::new(),
             alive: Vec::new(),
             locked_v: vec![false; n],
+            first_free: 0,
             star: vec![Vec::new(); n],
             face: HashMap::new(),
         };
         for tri in src.boundary.values().flatten() {
             for &v in tri {
                 m.locked_v[v] = true;
+                m.first_free = m.first_free.max(v + 1);
             }
         }
         for &t in &src.tets {
@@ -773,7 +782,8 @@ impl Mesh {
             if !self.alive[id] {
                 continue;
             }
-            if self.p.len() >= max_nodes {
+            // The nodes in use: one taken out leaves its slot behind until the pass ends.
+            if self.p.len() - ops.merged >= max_nodes {
                 ops.capped = true;
                 break;
             }
@@ -783,6 +793,23 @@ impl Mesh {
             }
         }
         n
+    }
+
+    /// The mesh as the pass returns it: the live tets in id order, and the nodes without those taken out, in order.
+    fn compact(self) -> (Vec<Point3>, Vec<[usize; 4]>) {
+        let mut nodes = Vec::with_capacity(self.pt.len());
+        let mut to = vec![usize::MAX; self.pt.len()];
+        for (v, &at) in self.pt.iter().enumerate() {
+            if v < self.first_free || !self.star[v].is_empty() {
+                to[v] = nodes.len();
+                nodes.push(at);
+            }
+        }
+        let tets = (0..self.t.len())
+            .filter(|&id| self.alive[id])
+            .map(|id| self.t[id].map(|v| to[v]))
+            .collect();
+        (nodes, tets)
     }
 }
 
@@ -794,7 +821,7 @@ fn stalled(bad_prev: usize, bad_now: usize, worst_before: f64, now: f64) -> bool
 }
 
 /// Improve the interior of `refined` without touching its boundary (spec E4-09): rounds of smoothing, edge removal and
-/// 2-3 flips on the tets under `IMPROVE_TOPO_BELOW`, then insertion on those under `IMPROVE_INSERT_BELOW`, until a
+/// 2-3 flips on the tets under `IMPROVE_TOPO_BELOW`, then merging and insertion on those under `IMPROVE_INSERT_BELOW`, until a
 /// round changes nothing, `IMPROVE_PATIENCE` rounds in a row have not raised the worst tet by
 /// `IMPROVE_ROUND_GAIN`, a round has left more tets under `IMPROVE_INSERT_BELOW` than there were before it (before
 /// round 0: the refined mesh) while raising the worst tet by less than `IMPROVE_STALL_GAIN` (CR #3299), or
@@ -802,7 +829,8 @@ fn stalled(bad_prev: usize, bad_now: usize, worst_before: f64, now: f64) -> bool
 /// `max_nodes` (`Ops::capped`).
 ///
 /// Every boundary node is bit for bit the input's and so is the boundary; `refined.exception` is ignored and the
-/// result's is empty. Nodes are only added or moved, never removed.
+/// result's is empty. Interior nodes are added, moved or taken out; the nodes kept stay in order, so an interior node's
+/// index may change and a boundary node's does not.
 ///
 /// # Errors
 ///
@@ -833,12 +861,13 @@ pub fn improve(refined: &Refined, max_nodes: usize) -> Result<Improved, TetError
         let tp = m.topo_pass(&mut ops);
         let s2 = m.smooth_sweep();
         ops.smooth += s2;
+        let merged = m.merge_pass(&mut ops);
         let ins = m.insert_pass(&mut ops, max_nodes);
         let now = m.worst();
         let worst_before = worst;
         stale = if now > worst + GAIN { 0 } else { stale + 1 };
         worst = worst.max(now);
-        if s + tp + s2 + ins == 0 || stale >= IMPROVE_PATIENCE {
+        if s + tp + s2 + merged + ins == 0 || stale >= IMPROVE_PATIENCE {
             break;
         }
         let bad_now = count_bad(&m);
@@ -847,13 +876,9 @@ pub fn improve(refined: &Refined, max_nodes: usize) -> Result<Improved, TetError
         }
         bad_prev = bad_now;
     }
-    // Compact: the live tets in id order.
-    let tets: Vec<[usize; 4]> = (0..m.t.len())
-        .filter(|&id| m.alive[id])
-        .map(|id| m.t[id])
-        .collect();
+    let (nodes, tets) = m.compact();
     let mesh = VolumeMesh {
-        nodes: m.pt,
+        nodes,
         regions: vec![src.regions.first().cloned().unwrap_or_default(); tets.len()],
         tets,
         boundary: src.boundary.clone(),
@@ -1067,7 +1092,7 @@ mod tests {
 
     /// The structure's tets with their `alive`, and each star and each face's tet list, sorted.
     #[allow(clippy::type_complexity)]
-    fn snapshot(
+    pub(super) fn snapshot(
         m: &Mesh,
     ) -> (
         Vec<[usize; 4]>,
