@@ -259,9 +259,11 @@ fn point(q: V3) -> Point3 {
 /// tolerance. Any positive value gives the same field; it trades cells visited against nodes per cell.
 const GRADE_CELL_EDGES: f64 = 4.0;
 
-/// How much nearer than its bound [`Grade::under`] takes a ring of cells to be, in cells: a search structure's size, like
-/// `GRADE_CELL_EDGES`, not a tolerance. Any value far above the rounding of a coordinate over the cell's edge gives the same
-/// answer; a larger one reads the next ring more often.
+/// How much nearer than its bound [`Grade::under`] takes a ring of cells to be. 1/1024, in cells of the grid: a search
+/// structure's size, like `GRADE_CELL_EDGES`, not a tolerance, and any value well above the rounding gives the same answer.
+/// The rounding is that of a coordinate in cells, 2^-53 of it, so 1/1024 is over 1000 times that for a solid up to 2^33 cells
+/// from the origin. A larger value reads the next ring for more edges: at 1/1024, for those within a thousandth of a cell's
+/// growth of a bound.
 const GRADE_RING_MARGIN: f64 = 1.0 / 1024.0;
 
 #[cfg(test)]
@@ -282,6 +284,8 @@ struct Grade {
     slope: f64,
     cell: f64,
     grid: HashMap<[i64; 3], Vec<u32>>,
+    /// `GRADE_RING_MARGIN`; a test sets others.
+    margin: f64,
 }
 
 impl Grade {
@@ -329,6 +333,7 @@ impl Grade {
             slope,
             cell,
             grid,
+            margin: GRADE_RING_MARGIN,
         }
     }
 
@@ -377,7 +382,7 @@ impl Grade {
         let home = c.map(|x| (x / self.cell).floor() as i64);
         let bound = |cells: f64| self.s_min + self.slope * cells.max(0.0) * self.cell;
         let mut k: i64 = 0;
-        while bound((k - 1) as f64 - GRADE_RING_MARGIN) < longest {
+        while bound((k - 1) as f64 - self.margin) < longest {
             for dx in -k..=k {
                 for dy in -k..=k {
                     for dz in -k..=k {
@@ -1393,10 +1398,52 @@ mod tests {
         }
     }
 
+    /// Ring margins 16 times larger and smaller than `GRADE_RING_MARGIN`: 1/64 and 1/16384 of a cell.
+    fn other_margins() -> [f64; 2] {
+        [16.0 * GRADE_RING_MARGIN, GRADE_RING_MARGIN / 16.0]
+    }
+
+    /// Given a graded frozen refinement; when it runs with the ring margin at 1/64, 1/1024 and 1/16384 of a cell; then the
+    /// three make the same mesh from the same insertions: the margin is how far the size test reads, not what it answers.
+    /// oracle: metamorphic each against the size test before the speed-up (`WHOLE_FIELD`), which has no margin
+    #[test]
+    fn the_ring_margins_size_does_not_change_the_mesh() {
+        let surface = crate::restore::tests::grid_box(4, false);
+        let recovered = crate::recover(&surface, &[]).expect("recovers");
+        let (input, _) = restored(&recovered, 100_000).expect("restores");
+        let run = |margin: Option<f64>| {
+            WHOLE_FIELD.with(|w| w.set(margin.is_none()));
+            let bound = DEFAULT_RADIUS_EDGE.0.value();
+            let mut d = Driver::new(&input, bound, Some(1.5), 100_000);
+            let mut grade = Grade::new(&input, 0.1);
+            grade.margin = margin.unwrap_or(grade.margin);
+            d.grade = Some(grade);
+            d.frozen = true;
+            d.seed();
+            d.run().expect("refines");
+            WHOLE_FIELD.with(|w| w.set(false));
+            let tets: Vec<[u32; 4]> = d.c.store.tri.tets.iter().map(|t| t.v).collect();
+            let nodes: Vec<[u64; 3]> =
+                d.c.store
+                    .tri
+                    .points
+                    .iter()
+                    .map(|p| xyz(p).map(f64::to_bits))
+                    .collect();
+            (tets, nodes, d.inserted)
+        };
+        let whole = run(None);
+        assert!(whole.2 > 100, "the fixture: {} insertions", whole.2);
+        let [large, small] = other_margins();
+        for margin in [large, GRADE_RING_MARGIN, small] {
+            assert!(run(Some(margin)) == whole, "margin {margin}");
+        }
+    }
+
     /// Given size fields over random nodes and over nodes on the corners of the grid's own cells, read at random points and one
     /// bit from cell corners, so that a node's value and the bound of its ring are the same number up to rounding, near the origin
     /// and far from it; when an edge is held against the field, among them edges that equal it and their neighbors; then
-    /// the search that stops at the answer says what the whole search says.
+    /// the search that stops at the answer says what the whole search says, at 1/64 and 1/16384 of a cell's margin too.
     /// oracle: metamorphic `longest > at(c, h)`, the code before the speed-up
     #[test]
     fn the_size_test_that_stops_early_answers_as_the_field_does() {
@@ -1434,7 +1481,12 @@ mod tests {
                     unit * (1.0 + 3.0 * next())
                 }
             });
-            let g = Grade::of(pts.clone(), sizes.collect(), slope);
+            let sizes: Vec<f64> = sizes.collect();
+            let g = Grade::of(pts.clone(), sizes.clone(), slope);
+            let others = other_margins().map(|margin| Grade {
+                margin,
+                ..Grade::of(pts.clone(), sizes.clone(), slope)
+            });
             for c in at {
                 // Bounds of rings too: there the whole search can stop at `h` just short of a nearer node.
                 let rings = [1, 2, 3].map(|k| g.s_min + g.slope * f64::from(k) * g.cell);
@@ -1453,6 +1505,9 @@ mod tests {
                         for e in [e.next_down(), e, e.next_up()] {
                             let want = e > field;
                             assert_eq!(g.under(c, h, e), want, "{e} against {field}, bound {h}");
+                            for g in &others {
+                                assert_eq!(g.under(c, h, e), want, "{e}, margin {}", g.margin);
+                            }
                             over += usize::from(want);
                             within += usize::from(!want);
                             ties += usize::from(e == field);
