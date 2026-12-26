@@ -1,6 +1,6 @@
 # rumi-structural
 
-Linear static thermo-elasticity on a Tet4 or Tet10 mesh: a thermal run's nodal temperatures in, nodal displacements
+Linear static thermo-elasticity on a Tet4 or Tet10 mesh, with or without Hex8 and Wedge6 cells: a thermal run's nodal temperatures in, nodal displacements
 on tagged faces out, written as a provenance run (ADR-0010) whose upstream is the thermal run. Walking
 skeleton of plan #4. Depends on `rumi-fem`, `rumi-mesh`, `rumi-mesh-gmsh`, `rumi-jobs`, `rumi-core`, and `rumi-validate` (debug
 builds check a split mesh, ADR-0067; the user approved the edge 2026-12-08); never on `rumi-thermal`.
@@ -18,8 +18,9 @@ builds check a split mesh, ADR-0067; the user approved the edge 2026-12-08); nev
   on the faces in the plane. Reads the mesh from the thermal run's upstream mesh run with `rumi_mesh_gmsh::open_mesh` (so regions carry
   `names.json`'s names), or takes `options.mesh`, and T from the
   thermal run's `nodal.json`; writes `nodal.json` (`id`, `xyz_mm`, `u_mm`) and `fields.json` (per face tag:
-  `nodes`, `xyz_mm`, `u_mm`), `stress.json` (per tet, in tet id order: `id`, `region`, `sigma_Pa` (Voigt
-  `[xx, yy, zz, xy, yz, zx]`, `rumi_fem::element_stress`), `von_mises_Pa` and `principal_Pa` (ascending); Tet4
+  `nodes`, `xyz_mm`, `u_mm`), `stress.json` (per cell, in ADR-0058's order: tets, then hexes, then wedges, `id` the
+  position in that order, so the order says the kind: `id`, `region`, `sigma_Pa` (Voigt
+  `[xx, yy, zz, xy, yz, zx]`, `rumi_fem::element_stress`; a hex's or wedge's at its centroid), `von_mises_Pa` and `principal_Pa` (ascending); Tet4
   stress is constant per element; on a Tet10 mesh it is one stress per tet at its centroid (ADR-0024); a non-finite element stress value is `Error::Failed`, `element stress`; a run
   writes no nodal stress unless `nodal_stress: true`, which adds the per-region nodal stress,
   `stress_nodal.json`, where a non-finite nodal stress value is `Error::Failed`, `nodal stress`; a non-finite u component is `Error::Failed`, `elastic solve`, naming its node and component), `export.json` (ADR-0018: the same per face, with `run`, `upstream` (the thermal
@@ -174,9 +175,11 @@ let run = run_static(
   positive), `modes` (0), `base shake` (`BaseShake::check`), `mount`; refused with no run left:
   `modal solve`, and `base shake` for a body with a rigid-body mode. `BaseShake`, `Spectrum`, `Modes`,
   `MassQuadrature` and `solve_modes_with` are re-exports from `rumi-fem`.
-- Hexes and wedges (plan 2980, ADR-0058): every static run (`run_static`, with or without `options.mesh`) on a mesh
-  with a hex or a wedge returns `Error::NotImplemented` naming row AX before any run is opened or solved,
-  since their stress is not built and the gravity load is per tet.
+- Hexes and wedges (ADR-0058, plan 3390): every file a run writes covers them (`stress.json`,
+  `stress_nodal.json`, `fields.json` with quad faces, `export.json` at each detail, `reactions` included, and
+  `result.vtk`), with rollers, mounts, ties and the uniform `body_force`. The tet-only loads are
+  `Error::NotImplemented` naming the load, before any run is opened or solved: `pressure` (on a tag with quads,
+  and on a triangle tag too), `gravity` (a per-tet body force), `bonds`, `pretension` and a non-empty `general`.
 
 ## Test
 `cargo test -p rumi-structural`. The acceptance tests `tests/o2_free_expansion.rs` (plan #4) and

@@ -213,14 +213,18 @@ fn support_forces(
 /// to its material; a region with no material, or a material for no region, is `Error::Failed`
 /// (`rumi_mesh::per_region`: one error naming every one). Each `(plane, axis)` of `input.rollers` fixes the
 /// `axis` component of u to zero on the faces in `plane`. Writes `nodal.json`, `fields.json`,
-/// `stress.json` (per tet, in tet id order: `id`, `region`, `sigma_Pa` Voigt `[xx, yy, zz, xy, yz, zx]`,
-/// `von_mises_Pa`, `principal_Pa` ascending; `rumi_fem::element_stress`), `export.json` (ADR-0018,
+/// `stress.json` (per cell, in ADR-0058's order: tets, then hexes, then wedges: `id` (the position in that order),
+/// `region`, `sigma_Pa` Voigt `[xx, yy, zz, xy, yz, zx]`, `von_mises_Pa`, `principal_Pa` ascending;
+/// `rumi_fem::element_stress`, at the cell's centroid), `export.json` (ADR-0018,
 /// `u_mm` per face) and `result.vtk` (legacy VTK, point data `T_K` and `u_mm`) in a run under
 /// `runs_root` whose upstream is `thermal_run`. A non-finite u component is `Error::Failed`
 /// (`elastic solve`, naming its node and component); a non-finite stress value is `Error::Failed`
-/// (`element stress`). A face tag is in a plane when all its boundary triangle nodes are. Every static run
-/// on a mesh with hexes or wedges (plan 2980, ADR-0058) is `Error::NotImplemented` naming row AX, before any
-/// run is opened: their stress is not built yet.
+/// (`element stress`). A face tag is in a plane when all its boundary triangle and quad nodes are.
+///
+/// **Hexes and wedges** (ADR-0058, plan 3390): a mesh with them runs, with every file covering them, and with
+/// rollers, mounts, ties and the uniform body force. `options.pressure` (on any tag), `options.gravity`,
+/// `options.bonds`, `options.pretension` and a non-empty `options.general` are tet-only there and are
+/// `Error::NotImplemented` naming the load, before any run is opened.
 ///
 /// `input.body_force` is a uniform body force `[x, y, z]` in N/m³ (ρg for gravity), applied at every node as a
 /// consistent load (`rumi_fem::solve_elastic`); it is a run input, so a different body force is a different run.
@@ -910,6 +914,41 @@ enum TetMaterials<'a> {
     General(Vec<&'a GeneralMaterial>),
 }
 
+/// On a mesh with hexes or wedges, the loads built on tets alone are `Error::NotImplemented` by name (plan 3390's
+/// Non-goals): a load that skipped those cells or faces would be silently partial. Checked on the request alone,
+/// before any run is opened.
+fn refuse_tet_only_loads(
+    options: &StaticOptions,
+    general: &BTreeMap<String, GeneralMaterial>,
+) -> Result<(), Error> {
+    let refused = [
+        (
+            !options.pressure.is_empty(),
+            "a pressure on a mesh with hexes or wedges, on a tag with quads or triangles (pressure faces are tet-only)",
+        ),
+        (
+            options.gravity.is_some(),
+            "gravity (a per-tet body force) on a mesh with hexes or wedges",
+        ),
+        (
+            !options.bonds.is_empty(),
+            "a bond on a mesh with hexes or wedges",
+        ),
+        (
+            !options.pretension.is_empty(),
+            "a pretension on a mesh with hexes or wedges",
+        ),
+        (
+            !general.is_empty(),
+            "a general material on a mesh with hexes or wedges",
+        ),
+    ];
+    match refused.into_iter().find(|(given, _)| *given) {
+        Some((_, what)) => Err(Error::NotImplemented { what }),
+        None => Ok(()),
+    }
+}
+
 /// Every static run ([`run_static`]), on its mesh, with `general` empty for every region isotropic.
 fn static_run(
     mesh: &VolumeMesh,
@@ -939,13 +978,8 @@ fn static_run(
     } = input;
     let json_err = |e: serde_json::Error| failed("json", e.to_string());
 
-    // Stress on hexes and wedges is row AX's (`rumi_fem::element_stress` refuses them), and the per-tet
-    // gravity load has no hex or wedge entries: refuse before any run is opened or solved, as
-    // `rumi_thermal`'s fixed selection refuses quad faces.
     if !mesh.hexes.is_empty() || !mesh.wedges.is_empty() {
-        return Err(Error::NotImplemented {
-            what: "static run on a mesh with hexes or wedges (plan 2980, row AX: stress on hexes and wedges)",
-        });
+        refuse_tet_only_loads(options, general)?;
     }
 
     if !options.pretension.is_empty() && !general.is_empty() {
@@ -1587,6 +1621,10 @@ fn nodal_stress_entries(nodal: &rumi_fem::NodalStress) -> Result<Map<String, Val
 }
 
 #[cfg(test)]
+#[path = "../tests/tolerances.rs"]
+mod test_tolerances;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1998,46 +2036,160 @@ mod tests {
         assert_eq!(got, want);
     }
 
-    #[test]
-    fn static_run_refuses_hexes_and_wedges() {
-        // oracle: property, ADR-0058 and row AX: a mesh with a hex (or a wedge) is refused with
-        // `NotImplemented` naming row AX before any run is opened or solved, since its stress is not built;
-        // the thermal run named does not exist, so a refusal that came later would be a different error.
+    /// A bar of one hex (x in 0..1 mm) beside two wedges (x in 1..2 mm), y and z in 0..1 mm, meeting on the
+    /// plane x = 1; the end, side and top tags hold the hex's quads and the wedges' quads or triangles.
+    fn hex_bar() -> VolumeMesh {
+        let nodes = [0.0, 1.0]
+            .into_iter()
+            .flat_map(|z| [0.0, 1.0].map(|y| [0.0, 1.0, 2.0].map(|x| (x, y, z))))
+            .flatten()
+            .map(|(x, y, z)| Point3 {
+                x: Length::new(x),
+                y: Length::new(y),
+                z: Length::new(z),
+            })
+            .collect();
+        let tags = |name: &str, faces: Vec<[usize; 4]>| (name.to_string(), faces);
+        VolumeMesh {
+            nodes,
+            hexes: vec![[0, 1, 4, 3, 6, 7, 10, 9]],
+            wedges: vec![[1, 2, 5, 7, 8, 11], [1, 5, 4, 7, 11, 10]],
+            regions: ["hex", "wedge", "wedge"].map(String::from).to_vec(),
+            boundary: BTreeMap::from([
+                ("z0".to_string(), vec![[1, 5, 2], [1, 4, 5]]),
+                ("z1".to_string(), vec![[7, 8, 11], [7, 11, 10]]),
+            ]),
+            boundary_quads: BTreeMap::from([
+                tags("z0", vec![[0, 3, 4, 1]]),
+                tags("z1", vec![[6, 7, 10, 9]]),
+                tags("x0", vec![[0, 6, 9, 3]]),
+                tags("y0", vec![[0, 1, 7, 6], [1, 2, 8, 7]]),
+                tags("x2", vec![[2, 5, 11, 8]]),
+            ]),
+            ..Default::default()
+        }
+    }
+
+    const E_PA: f64 = 70e9;
+    const NU: f64 = 0.3;
+    const ALPHA: f64 = 23e-6;
+
+    fn metal() -> ElasticMaterial {
         use rumi_core::{Cte, Ratio};
-        let p = |x, y, z| Point3 {
-            x: Length::new(x),
-            y: Length::new(y),
-            z: Length::new(z),
+        ElasticMaterial {
+            e: Stress::new(E_PA),
+            nu: Ratio::new(NU),
+            alpha: Cte::new(ALPHA),
+        }
+    }
+
+    /// Given a bar of a hex beside two wedges, heated by 100 K, held in z at both ends and on rollers at
+    /// x = 0 and y = 0; then `run_static` gives the uniaxially constrained field in every file.
+    /// oracle: closed-form: σ_zz = -EαΔT and every other component zero; u = (1+ν)αΔT (x, y, 0), linear, so
+    /// trilinear and wedge elements hold it exactly; each end's support carries EαΔT times its area. The
+    /// shared face x = 1 carries no traction, so the two cell kinds meet without a patch error.
+    #[test]
+    fn a_static_run_on_a_hex_bar_hits_the_closed_form() {
+        use test_tolerances::{DISPLACEMENT_MM, REACTION_REL, STRESS_REL};
+        let (dt, t_ref) = (100.0, 300.0);
+        let mesh = hex_bar();
+        let (root, thermal) = thermal_for("hex_bar", mesh.nodes.len(), t_ref + dt);
+        let materials = BTreeMap::from(["hex", "wedge"].map(|r| (r.to_string(), metal())));
+        let rollers = [
+            (Axis::Z, 0.0),
+            (Axis::Z, 1.0),
+            (Axis::X, 0.0),
+            (Axis::Y, 0.0),
+        ]
+        .map(|(axis, at)| {
+            let plane = FacePlane {
+                axis,
+                at: Length::new(at),
+            };
+            (plane, axis)
+        });
+        let input = StaticInput {
+            t_ref: Temperature::new(t_ref),
+            materials: &materials,
+            body_force: [BodyForce::new(0.0); 3],
+            rollers: &rollers,
+            mounts: &[],
+            nodal_stress: true,
         };
-        let hex = VolumeMesh {
-            nodes: vec![
-                p(0.0, 0.0, 0.0),
-                p(1.0, 0.0, 0.0),
-                p(1.0, 1.0, 0.0),
-                p(0.0, 1.0, 0.0),
-                p(0.0, 0.0, 1.0),
-                p(1.0, 0.0, 1.0),
-                p(1.0, 1.0, 1.0),
-                p(0.0, 1.0, 1.0),
-            ],
-            hexes: vec![[0, 1, 2, 3, 4, 5, 6, 7]],
-            regions: vec!["metal".into()],
+        let options = StaticOptions {
+            mesh: Some(&mesh),
+            export: ExportDetail::Regions,
             ..Default::default()
         };
-        let wedge = VolumeMesh {
-            nodes: hex.nodes[..6].to_vec(),
-            hexes: Vec::new(),
-            wedges: vec![[0, 1, 2, 3, 4, 5]],
-            ..hex.clone()
+        let id = run_static(&thermal, &input, &options, &root).expect("run");
+        let dir = Run::open(&root, &id).expect("open").dir;
+        let read = |name: &str| -> Value {
+            serde_json::from_slice(&std::fs::read(dir.join(name)).expect(name)).expect(name)
         };
-        let materials = BTreeMap::from([(
-            "metal".to_string(),
-            ElasticMaterial {
-                e: Stress::new(70e9),
-                nu: Ratio::new(0.3),
-                alpha: Cte::new(23e-6),
-            },
-        )]);
+        let sigma_zz = -E_PA * ALPHA * dt;
+        let lateral = (1.0 + NU) * ALPHA * dt;
+        let close = |sigma: &Value| {
+            let want = [0.0, 0.0, sigma_zz, 0.0, 0.0, 0.0];
+            for (c, want) in want.into_iter().enumerate() {
+                let got = sigma[c].as_f64().expect("number");
+                assert!(
+                    (got - want).abs() <= STRESS_REL * sigma_zz.abs(),
+                    "component {c}: {sigma}"
+                );
+            }
+        };
+
+        let nodal = read("nodal.json");
+        assert_eq!(nodal.as_array().expect("array").len(), mesh.nodes.len());
+        for (n, p) in mesh.nodes.iter().enumerate() {
+            let want = [lateral * p.x.value(), lateral * p.y.value(), 0.0];
+            for (c, want) in want.into_iter().enumerate() {
+                let got = nodal[n]["u_mm"][c].as_f64().expect("u");
+                assert!((got - want).abs() <= DISPLACEMENT_MM, "node {n} {c}: {got}");
+            }
+        }
+        let stress = read("stress.json");
+        let stress = stress.as_array().expect("array");
+        assert_eq!(stress.len(), 3);
+        for (k, (entry, region)) in stress.iter().zip(&mesh.regions).enumerate() {
+            assert_eq!(entry["id"], k);
+            assert_eq!(entry["region"], region.as_str());
+            close(&entry["sigma_Pa"]);
+        }
+        let export = read("export.json");
+        for (region, kind, cells, nodes) in [("hex", "hex8", 1, 8), ("wedge", "wedge6", 2, 8)] {
+            let nodal = &read("stress_nodal.json")[region];
+            assert_eq!(nodal["nodes"].as_array().expect("nodes").len(), nodes);
+            for sigma in nodal["sigma_Pa"].as_array().expect("sigma") {
+                close(sigma);
+            }
+            let field = &export["regions"][region];
+            assert_eq!(field["cells"][kind].as_array().expect("cells").len(), cells);
+            for sigma in field["sigma_Pa"].as_array().expect("sigma") {
+                close(sigma);
+            }
+        }
+        // Rollers z = 0, z = 1 (each 2 mm² of end), then x = 0 and y = 0, which carry nothing.
+        let force = -sigma_zz * 2e-6;
+        let reactions = export["reactions"].as_array().expect("reactions");
+        assert_eq!(reactions.len(), 4);
+        for (k, want) in [force, -force, 0.0, 0.0].into_iter().enumerate() {
+            let c = if k < 2 { 2 } else { k - 2 };
+            let got = reactions[k]["force_N"][c].as_f64().expect("force");
+            assert!(
+                (got - want).abs() <= REACTION_REL * force,
+                "reaction {k}: {got}"
+            );
+        }
+        let fields = read("fields.json");
+        assert_eq!(fields["x2"]["nodes"], json!([2, 5, 8, 11]));
+        assert!(dir.join("result.vtk").exists());
+    }
+
+    /// The refusal of `options` on `mesh`, before the runs root is touched: the thermal run named does not
+    /// exist, so a refusal that came later would be a different error.
+    fn hex_refusal(mesh: &VolumeMesh, options: StaticOptions) -> &'static str {
+        let materials = BTreeMap::from(["hex", "wedge"].map(|r| (r.to_string(), metal())));
         let input = StaticInput {
             t_ref: Temperature::new(293.15),
             materials: &materials,
@@ -2047,23 +2199,107 @@ mod tests {
             nodal_stress: false,
         };
         let thermal: RunId = serde_json::from_str("\"no-such-run\"").unwrap();
-        // Never created: the refusal comes before the runs root is touched.
-        let runs_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/tmp/rumi-structural-no-runs");
-        for mesh in [hex, wedge] {
-            let r = run_static(
-                &thermal,
-                &input,
-                &crate::StaticOptions {
-                    mesh: Some(&mesh),
+        // Never created.
+        let runs_root =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/rumi-structural-no-runs");
+        let options = StaticOptions {
+            mesh: Some(mesh),
+            ..options
+        };
+        match run_static(&thermal, &input, &options, &runs_root) {
+            Err(Error::NotImplemented { what }) => what,
+            other => panic!("want NotImplemented, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn static_run_refuses_hexes_and_wedges() {
+        // oracle: property, ADR-0058 and plan 3390's Non-goals: a load built on tets alone (the per-tet
+        // body force of gravity, a bond, a pretension, a general material) on a mesh with hexes or wedges
+        // is refused by name before any run is opened, never silently partial.
+        let bar = hex_bar();
+        let wedges = VolumeMesh {
+            hexes: Vec::new(),
+            regions: vec!["wedge".into(); 2],
+            ..bar.clone()
+        };
+        let density = BTreeMap::new();
+        let gravity = Gravity {
+            g: [Acceleration::new(0.0); 3],
+            density: &density,
+        };
+        let between = ["hex".to_string(), "wedge".to_string()];
+        let bonds = [Bond {
+            between: between.clone(),
+            layer: BondLayer {
+                k_n: rumi_core::StiffnessPerArea::new(1e12),
+                k_s: rumi_core::StiffnessPerArea::new(1e12),
+                thickness: Length::new(0.0),
+                alpha: rumi_core::Cte::new(0.0),
+            },
+        }];
+        let pretension = [Pretension {
+            between,
+            force: Force::new(1.0),
+        }];
+        let general = BTreeMap::from([("hex".to_string(), GeneralMaterial::isotropic(metal()))]);
+        for mesh in [bar, wedges] {
+            let what = hex_refusal(
+                &mesh,
+                StaticOptions {
+                    gravity: Some(gravity),
                     ..Default::default()
                 },
-                &runs_root,
             );
-            assert!(
-                matches!(r, Err(Error::NotImplemented { what }) if what.contains("AX")),
-                "{r:?}"
+            assert!(what.contains("body force"), "{what}");
+            let what = hex_refusal(
+                &mesh,
+                StaticOptions {
+                    bonds: &bonds,
+                    ..Default::default()
+                },
             );
+            assert!(what.contains("bond"), "{what}");
+            let what = hex_refusal(
+                &mesh,
+                StaticOptions {
+                    pretension: &pretension,
+                    ..Default::default()
+                },
+            );
+            assert!(what.contains("pretension"), "{what}");
+            let what = hex_refusal(
+                &mesh,
+                StaticOptions {
+                    general: Some(&general),
+                    ..Default::default()
+                },
+            );
+            assert!(what.contains("general material"), "{what}");
+        }
+    }
+
+    #[test]
+    fn pressure_on_a_quad_tag_is_not_implemented() {
+        // oracle: property, plan 3390's Non-goals: pressure faces are tet-only, so a pressure on a tag
+        // with quads, or on a triangle tag of a mesh with hexes or wedges, is refused by name before any
+        // run is opened.
+        let mut mesh = hex_bar();
+        mesh.boundary
+            .insert("tris".to_string(), vec![[7, 8, 11], [7, 11, 10]]);
+        for face in ["x0", "z1", "tris"] {
+            let pressure = [Pressure {
+                face: face.to_string(),
+                p: Stress::new(1e5),
+            }];
+            let what = hex_refusal(
+                &mesh,
+                StaticOptions {
+                    pressure: &pressure,
+                    ..Default::default()
+                },
+            );
+            assert!(what.contains("pressure"), "{face}: {what}");
         }
     }
 
