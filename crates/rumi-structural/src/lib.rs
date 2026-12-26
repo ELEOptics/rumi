@@ -304,8 +304,10 @@ fn support_forces(
 /// roller or mount also holds (`slave node <i> of tie <slave>→<master> is also held by mount <name or index> or
 /// roller <index> (component <c>)`), a slave node
 /// two ties share (naming both ties), a row clash the solve finds (naming the ties of both rows), and what
-/// `tie_rows` refuses (a slave off every master triangle, a tag the mesh lacks, a node on both tags).
-/// `Error::NotImplemented`: a tie with `options.general`, and a master tag with quads (row AX).
+/// `tie_rows` refuses (a slave off every master face's plane by more than `COINCIDENT` or beside every master face
+/// by more than the tie's reach, `TIE_REACH` times the nearest edge; a tag the mesh lacks; a node on both tags).
+/// A master quad is interpolated bilinearly. `Error::NotImplemented`: a tie with `options.general`, and a master
+/// quad off its plane by more than `COINCIDENT` (row AY).
 ///
 /// **Pretension** (`options.pretension`, plan 3304, ADR-0079): each [`Pretension`] splits its cut after the bonds,
 /// holds the copies to their originals (`rumi_fem::pretension_rows`) with the gap force -F, and writes

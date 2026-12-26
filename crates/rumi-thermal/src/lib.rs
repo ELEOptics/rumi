@@ -424,7 +424,7 @@ pub fn run_steady_on_mesh_joined(
 /// [`run_steady_on_mesh_joined`] plus ties (plan 3227, ADR-0079): each [`Tie`] becomes
 /// `rumi_fem::tie_rows` (one component, `Tri3`: conduction solves on the corner nodes, a Tet10 mesh's
 /// included), so each node of a tie's slave tag takes the temperature interpolated on the master tag's
-/// triangles and carries no reaction of its own: its heat residual moves to the masters that hold a
+/// faces (triangles and quads) and carries no reaction of its own: its heat residual moves to the masters that hold a
 /// reaction (`rumi_fem::solve_conduction_constrained`). The ties are looked up on the mesh as split by
 /// `joints`. `ties` is the run input `ties` (slave and master names, in order) only when not empty, so
 /// with none this is [`run_steady_on_mesh_joined`]'s run, id and files.
@@ -432,7 +432,8 @@ pub fn run_steady_on_mesh_joined(
 /// Refused as `Error::Failed` (`tie`) before the run starts, with no run left: a slave node a fixed face or
 /// plane also holds (`slave node <i> of tie <slave>→<master> is also held by fixed face <tag>`), a node
 /// the slave of two ties (naming both), and what `rumi_fem::tie_rows` refuses (a slave off every master
-/// triangle, a tag the mesh lacks, a node on both tags); a row clash the solve finds names the ties of both
+/// face's plane by more than `COINCIDENT` or beside every master face by more than the tie's reach, `TIE_REACH`
+/// times the nearest edge; a tag the mesh lacks; a node on both tags); a row clash the solve finds names the ties of both
 /// rows. A master quad is interpolated bilinearly. `Error::NotImplemented`: ties with `tensors`, and a master
 /// quad off its plane by more than `COINCIDENT` (row AY).
 #[allow(clippy::too_many_arguments)] // the issue's signature: the joined run's arguments plus `ties`

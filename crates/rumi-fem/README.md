@@ -103,9 +103,11 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   face by `rumi_predicates::orient3d`, the face's `N_i` as terms. Each master face uses its own shape functions: a
   Quad4 bilinear (`(ξ, η)` by the closed-form inverse of the planar bilinear map, in or out by `orient3d` on its
   two triangles; ADR-0088), a triangle `Tri3` or `Tri6`; `Interp` only chooses whether the slave's mid-edge nodes
-  are tied. Refused: a slave off every master face by more than `COINCIDENT`, a node on both tags, `components` 0
-  (all `Error::Constraint`, whose `first` is the index the node's first row would have had), a master quad off its
-  plane by more than `COINCIDENT` (`NotImplemented`, row AY).
+  are tied. A face holds a slave only within `COINCIDENT` of its plane; a slave beside it, in that plane, takes its
+  nearest point up to the tie's reach (`TIE_REACH` times the length of the face's nearest edge, `COINCIDENT` at
+  least). Refused: a slave off every master face's plane by more than `COINCIDENT` or beside every master face by
+  more than the reach, a node on both tags, `components` 0 (all `Error::Constraint`, whose `first` is the index the
+  node's first row would have had), a master quad off its plane by more than `COINCIDENT` (`NotImplemented`, row AY).
 - `pretension_rows(pairs: &[(copy, original)], normal: [Ratio; 3], gap) -> Vec<Constraint>` (ADR-0079, plan #3304): three
   rows per pair, `u_copy,c = u_orig,c + n_c g`, `g` the extra dof `gap`; a tension `F` through the cut is `gap_force` −F
   (`g` < 0). `cut_normal(mesh, &Interface) -> Result<[Ratio; 3], Error>` is the unit area-weighted normal of a's

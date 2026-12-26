@@ -111,11 +111,12 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
 - `run_steady_on_mesh_tied(&VolumeMesh, &RunId, &SteadyLoads, ExportDetail, tensors, joints, ties: &[Tie], runs_root)`
   (plan 3227, ADR-0079): `run_steady_on_mesh_joined` plus ties, each `Tie { slave, master }` (re-exported from
   `rumi-fem`) a pair of boundary face tags whose slave nodes take the temperature interpolated on the master's
-  triangles (`rumi_fem::tie_rows`, `Tri3` on the corner nodes, Tet10 included; `solve_conduction_constrained`).
+  faces, triangles and quads (`rumi_fem::tie_rows`, `Tri3` on the corner nodes, Tet10 included; `solve_conduction_constrained`).
   A slave carries no reaction: its heat moves to the masters holding one. `ties` is the run input `ties`
   (slave and master names, in order) only when not empty, so with none this is the joined run, id and files.
   A slave node a fixed face or plane also holds (`... of tie <slave>→<master> is also held by fixed face <tag>`),
-  a node the slave of two ties, a slave off every master triangle, or a tag the mesh lacks is `Error::Failed`
+  a node the slave of two ties, a slave off every master face's plane by more than `COINCIDENT` or beside every
+  master face by more than the tie's reach (`TIE_REACH` times the nearest edge), or a tag the mesh lacks is `Error::Failed`
   (`tie`) before the run directory exists; a master quad is interpolated bilinearly (`Quad4`), and ties with `tensors`, or a master quad
   off its plane by more than `COINCIDENT` (row AY), are `Error::NotImplemented`. Tests: the inline `tie` tests and `tests/tied_bar.rs`.
 - `ConductivityTensor`, `MaterialFrame`: re-exports from `rumi-fem`.

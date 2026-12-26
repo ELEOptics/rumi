@@ -30,7 +30,8 @@ IO and the mesh checkers are E4-02.
 - `merge::drop_regions(mesh, regions) -> Result<VolumeMesh, rumi_core::Error>`: `mesh` without the cells of `regions`, the boundary faces
   only they bound and the nodes only they use (ids renumbered, `tet_mids` and `boundary_mids` with them). Each face a kept cell shared with a
   dropped one is tagged `<kept region>:<dropped region>`, wound outward from the kept cell, with mid-edge nodes when the mesh has them. An
-  unknown region is `Error::Failed { what: "drop" }`; a mesh with hexes or wedges is `Error::NotImplemented`.
+  unknown region, or a tagged triangle no cell owns, is `Error::Failed { what: "drop" }`; a mesh with hexes or wedges is
+  `Error::NotImplemented`.
 
 - `read_msh(text) -> Result<VolumeMesh, Error>`: parses MSH 4.1 ASCII (`$MeshFormat`, `$Entities`, `$Nodes`,
   `$Elements`; other sections skipped). Coordinates are taken as mm. A surface that `$Entities` lists as

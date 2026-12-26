@@ -144,7 +144,8 @@ let run = run_static(
   run keeps its id (`src/lib.rs` tests `no_ties_keeps_the_run_id_and_writes_no_input`). `Error::Failed` (`tie`): a
   slave node component a roller or mount also holds (`slave node <i> of tie <slave>→<master> is also held by mount
   <name or index> or roller <index> (component <c>)`), a slave node two ties share (names both), a row clash the solve finds, and what `tie_rows` refuses (a
-  slave off every master triangle, an unknown tag). `Error::NotImplemented`: a tie with a non-empty `general`, and a
+  slave off every master face's plane by more than `COINCIDENT` or beside every master face by more than the tie's
+  reach, `TIE_REACH` times the nearest edge; an unknown tag). `Error::NotImplemented`: a tie with a non-empty `general`, and a
   master quad off its plane by more than `COINCIDENT` (row AY); a master quad is interpolated bilinearly. `tests/tied_bar.rs` is the Tet10 bar of two blocks (O1, O4).
 - `options.pretension: &[Pretension]` (plan 3304, ADR-0079): `Pretension { between: [a, b], force: Force }`, a bolt's
   tension through the cut between two regions. Each cut splits after the bonds in the one ordered split list
