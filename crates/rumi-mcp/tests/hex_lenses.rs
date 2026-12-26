@@ -146,13 +146,46 @@ fn run_ok(tool: &str, request: &Value, root: &Path) -> rumi_mcp::ToolOutput {
 
 /// The area each node of face `tag` carries in the mixed run `mesh_run_id`: each corner triangle's and quad's area
 /// shared equally among its corners (the lumped area of `rumi-mesh-axi/tests/band.rs`'s face mean), by node id.
-/// Written with the run reader of `rumi_mcp::hex_lenses` (#3400), which reads the quads too.
-fn node_areas(
-    _root: &Path,
-    _mesh_run_id: &str,
-    _tag: &str,
-) -> std::collections::BTreeMap<usize, f64> {
-    unimplemented!("the mixed run's reader, #3400's `hex_lenses::read_run`, and its faces' areas")
+/// Written with the run reader of `rumi_mcp::hex_lenses` (#3400), which reads the quads too; an all-tet run is
+/// Gmsh's.
+fn node_areas(root: &Path, mesh_run_id: &str, tag: &str) -> std::collections::BTreeMap<usize, f64> {
+    let dir = root.join(mesh_run_id);
+    let mesh = if dir.join("ties.json").exists() {
+        rumi_mcp::hex_lenses::read_run(&dir)
+            .expect("the mixed run")
+            .0
+    } else {
+        rumi_mesh_gmsh::read_run(&dir).expect("the Gmsh run")
+    };
+    let triangle = |[a, b, c]: [usize; 3]| {
+        let xyz = |n: usize| {
+            let p = mesh.nodes[n];
+            [p.x.value(), p.y.value(), p.z.value()]
+        };
+        let (a, b, c) = (xyz(a), xyz(b), xyz(c));
+        let u: [f64; 3] = std::array::from_fn(|k| b[k] - a[k]);
+        let v: [f64; 3] = std::array::from_fn(|k| c[k] - a[k]);
+        let n = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        n[0].hypot(n[1]).hypot(n[2]) / 2.0
+    };
+    let mut areas = std::collections::BTreeMap::new();
+    for &t in mesh.boundary.get(tag).into_iter().flatten() {
+        let share = triangle(t) / 3.0;
+        for n in t {
+            *areas.entry(n).or_insert(0.0) += share;
+        }
+    }
+    for &[a, b, c, d] in mesh.boundary_quads.get(tag).into_iter().flatten() {
+        let share = (triangle([a, b, c]) + triangle([a, c, d])) / 4.0;
+        for n in [a, b, c, d] {
+            *areas.entry(n).or_insert(0.0) += share;
+        }
+    }
+    areas
 }
 
 /// The area-weighted mean of `field` (`T_K`, or `u_mm`'s z component) over face `tag` of the run `run_id`, whose
@@ -183,11 +216,19 @@ fn face_mean(root: &Path, mesh_run_id: &str, run_id: &str, tag: &str, field: &st
 /// `rumi_fem::tie_rows` (`Interp::Tri3`, `components` 1 for thermal, 3 for structural). Written with the run
 /// reader of `rumi_mcp::hex_lenses` (#3400).
 fn tied_rows(
-    _root: &Path,
-    _mesh_run_id: &str,
-    _components: usize,
+    root: &Path,
+    mesh_run_id: &str,
+    components: usize,
 ) -> (rumi_mesh::VolumeMesh, Vec<rumi_fem::Constraint>) {
-    unimplemented!("the mixed run's reader, #3400's `hex_lenses::read_run`")
+    let (mesh, ties) =
+        rumi_mcp::hex_lenses::read_run(&root.join(mesh_run_id)).expect("the mixed run");
+    let rows = ties
+        .iter()
+        .flat_map(|tie| {
+            rumi_fem::tie_rows(&mesh, tie, rumi_fem::Interp::Tri3, components).expect("tie rows")
+        })
+        .collect();
+    (mesh, rows)
 }
 
 /// One tied part of `mesh` as a mesh of its own: the barrel's tets, or the lenses' hexes and wedges, with the
@@ -238,7 +279,6 @@ fn part(mesh: &rumi_mesh::VolumeMesh, barrel: bool) -> rumi_mesh::VolumeMesh {
 /// with `hit` true.
 /// oracle: property `rumi-validate`'s checkers and `tie_rows`' placement (ADR-0079); spec E2-04
 #[test]
-#[ignore = "#3392: needs the `hex_solids` field of `mesh` (#3401) and the mixed run (#3400); unskipped by #3405"]
 fn the_tied_mesh_passes_the_checkers_and_reproduces() {
     let root = runs("hex_lenses_mesh");
     let request = mesh_request(H_MM, true);
@@ -281,7 +321,6 @@ fn the_tied_mesh_passes_the_checkers_and_reproduces() {
 /// on every `opt:` face the tied run at `H / 2` is within R9's band of the all-tet value extrapolated (order 2).
 /// oracle: metamorphic R9's band (roadmap R9, ADR-0086)
 #[test]
-#[ignore = "#3392: needs `thermal_steady` with `hex_solids` (#3404); unskipped by #3405"]
 fn thermal_is_within_r9s_band_of_the_all_tet_run() {
     let root = runs("hex_lenses_thermal");
     let sizes = [H_MM, H_MM / 2.0];
@@ -315,7 +354,6 @@ fn as_written(v: f64) -> f64 {
 /// result is the one compared (CR #3448).
 /// oracle: reference CalculiX 2.23
 #[test]
-#[ignore = "#3392: needs the mixed run's reader (#3400) and `thermal_steady` with `hex_solids` (#3404); unskipped by #3405"]
 fn thermal_matches_calculix_on_the_same_mesh() {
     let root = runs("hex_lenses_thermal_ccx");
     let mesh = mesh_request(H_MM, true);
