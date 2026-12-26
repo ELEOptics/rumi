@@ -92,7 +92,7 @@ construction) and mean `u_z` (all six), as in `band.rs`. Sizes `H` and `H/2`, th
 
 ## Milestones
 
-### M1: Hex lenses tied in the barrel, thermal GitHub: `P3390 M1: Hex lenses tied in the barrel, thermal`
+### M1: Hex lenses tied in the barrel, thermal ✅ done 2026-12-26 GitHub: `P3390 M1: Hex lenses tied in the barrel, thermal`
 
 Demo: `rumi mesh req.json --runs runs/` with `hex_solids` on `triplet.step` prints the run id, the regions
 `barrel, lens1, lens2, lens3`, the faces with `opt:0`–`opt:5` and three ties; a picture of the mixed mesh (hex
@@ -191,3 +191,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-26 headless: backlog #3479 into M1 (row: milestone acceptance within the plan); #3480, #3481 and #3482 stay backlog.
 - 2026-12-26 headless: Review M1 round 2 (1 blocking): CR #3483 accepted as work item #3484. It edits ADR-0088 and one comment in `tolerance.rs` (both Core), wording only, back in line with ADR-0079; the user sees it at M1's demo with the ADR's verdict (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-26 headless: backlog #3485 into M1 (findings 2 and 3 of round 2; row: milestone acceptance within the plan). M1 now has 29 items, past the Course check's 28, so that switch signal has fired too; M1's planned course check reads it.
+- 2026-12-26 review M1 round 3: 0 blocking, nothing pulled in. M1 ticked; its demo, ADR-0088's verdict and the planned course check go to the user as one escalation.
