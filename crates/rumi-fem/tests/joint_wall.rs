@@ -12,6 +12,7 @@ mod tolerances;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use rumi_core::{Conductivity, HeatGeneration, HeatTransferCoeff, Length, Temperature};
 use rumi_fem::{
@@ -32,18 +33,30 @@ const K2: f64 = 1.0;
 const T0: f64 = 300.0;
 const T1: f64 = 400.0;
 
-fn two_slab(order: ElementOrder) -> VolumeMesh {
-    let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("joint-wall-{order:?}"));
-    let _ = std::fs::remove_dir_all(&root);
-    let spec = MeshSpec {
-        size: Length::new(5.0),
-        order,
-        boolean_tolerance: rumi_core::tolerance::IMPORT_BOOLEAN.length(),
+/// Meshed once per order and shared: the tests run in parallel, and clearing a run directory another
+/// test's Gmsh is writing to fails that test.
+fn two_slab(order: ElementOrder) -> &'static VolumeMesh {
+    static LINEAR: OnceLock<VolumeMesh> = OnceLock::new();
+    static QUADRATIC: OnceLock<VolumeMesh> = OnceLock::new();
+    let cell = match order {
+        ElementOrder::Linear => &LINEAR,
+        ElementOrder::Quadratic => &QUADRATIC,
+        _ => panic!("two_slab: no mesh for {order:?}"),
     };
-    mesh_step_spec(&step, &spec, &root)
-        .unwrap_or_else(|e| panic!("two_slab: {e}"))
-        .1
+    cell.get_or_init(|| {
+        let step =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/two_slab.step");
+        let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("joint-wall-{order:?}"));
+        let _ = std::fs::remove_dir_all(&root);
+        let spec = MeshSpec {
+            size: Length::new(5.0),
+            order,
+            boolean_tolerance: rumi_core::tolerance::IMPORT_BOOLEAN.length(),
+        };
+        mesh_step_spec(&step, &spec, &root)
+            .unwrap_or_else(|e| panic!("two_slab: {e}"))
+            .1
+    })
 }
 
 fn conductivity(mesh: &VolumeMesh) -> Vec<Conductivity> {
@@ -80,7 +93,7 @@ fn region_nodes(mesh: &VolumeMesh, region: &str) -> BTreeSet<usize> {
 
 fn wall_with_joint(order: ElementOrder) {
     let mesh = two_slab(order);
-    let (split, iface) = split_interface(&mesh, "metal", "glass").expect("split");
+    let (split, iface) = split_interface(mesh, "metal", "glass").expect("split");
     let h = 500.0;
     let joint = Joint {
         pairs: &iface,
@@ -157,6 +170,20 @@ fn wall_with_joint(order: ElementOrder) {
     );
 }
 
+// oracle: spec agent_docs/roadmap.md row BA
+#[test]
+fn two_slab_is_meshed_once_per_order() {
+    for order in [ElementOrder::Linear, ElementOrder::Quadratic] {
+        let (first, second) = (two_slab(order), two_slab(order));
+        assert_eq!(first.nodes.as_ptr(), second.nodes.as_ptr(), "{order:?}");
+        assert_eq!(
+            first.tet_mids.is_empty(),
+            order == ElementOrder::Linear,
+            "{order:?}"
+        );
+    }
+}
+
 #[test]
 fn wall_with_joint_tet4() {
     wall_with_joint(ElementOrder::Linear);
@@ -173,8 +200,8 @@ fn stiff_joint_is_bonded(order: ElementOrder) {
     let mesh = two_slab(order);
     let source = vec![HeatGeneration::default(); mesh.nodes.len()];
     let bonded =
-        solve_conduction(&mesh, &conductivity(&mesh), &source, &ends(&mesh)).expect("bonded solve");
-    let (split, iface) = split_interface(&mesh, "metal", "glass").expect("split");
+        solve_conduction(mesh, &conductivity(mesh), &source, &ends(mesh)).expect("bonded solve");
+    let (split, iface) = split_interface(mesh, "metal", "glass").expect("split");
     let joint = Joint {
         pairs: &iface,
         h: HeatTransferCoeff::new(1e8),
@@ -219,12 +246,11 @@ fn stiff_joint_is_bonded_tet10() {
 #[test]
 fn no_joint_is_the_conduction_solve_to_the_bit() {
     let mesh = two_slab(ElementOrder::Linear);
-    let k = conductivity(&mesh);
+    let k = conductivity(mesh);
     let source = vec![HeatGeneration::default(); mesh.nodes.len()];
-    let fixed = ends(&mesh);
-    let plain = solve_conduction_loaded(&mesh, &k, &source, &fixed, &[], &[]).expect("plain");
-    let joined =
-        solve_conduction_joined(&mesh, &k, &source, &fixed, &[], &[], &[]).expect("joined");
+    let fixed = ends(mesh);
+    let plain = solve_conduction_loaded(mesh, &k, &source, &fixed, &[], &[]).expect("plain");
+    let joined = solve_conduction_joined(mesh, &k, &source, &fixed, &[], &[], &[]).expect("joined");
     assert_eq!(plain, joined);
     let tensors: Vec<ConductivityTensor> = k
         .iter()
@@ -232,8 +258,8 @@ fn no_joint_is_the_conduction_solve_to_the_bit() {
         .collect();
     let per_tet: Vec<&ConductivityTensor> = tensors.iter().collect();
     let plain =
-        solve_conduction_general(&mesh, &per_tet, &source, &fixed, &[], &[]).expect("general");
-    let joined = solve_conduction_general_joined(&mesh, &per_tet, &source, &fixed, &[], &[], &[])
+        solve_conduction_general(mesh, &per_tet, &source, &fixed, &[], &[]).expect("general");
+    let joined = solve_conduction_general_joined(mesh, &per_tet, &source, &fixed, &[], &[], &[])
         .expect("general joined");
     assert_eq!(plain, joined);
 }
