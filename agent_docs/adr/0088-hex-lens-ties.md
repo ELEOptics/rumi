@@ -25,11 +25,14 @@ slave, and what the barrel is.
   triangles). Each face is interpolated by its own shape functions, so a slave follows the master's field. A planar
   Quad4 is inverted in closed form; the in/out decision goes through `rumi-predicates` (`orient3d` on the quad's two
   triangles). A quad off its plane by more than `COINCIDENT` is refused (row AY).
-- **Reach.** A slave node off the master by at most `TIE_REACH` times the length of the nearest master boundary edge
-  goes to the nearest point of the nearest master face (clamped to it). Past it, the tie is refused as today. The
-  reach is relative to the master's edge because the sagitta scales with it. `TIE_REACH` (dimensionless, parametric)
-  lives in `rumi-core::tolerance`, justified from `l/(8ρ)` at the triplet's smallest rim radius and the coarsest `H`.
-  This supersedes in part ADR-0079's ruled-out projection search distance.
+- **Reach.** The reach is measured in the master face's plane. A face whose plane the node is off by more than
+  `COINCIDENT` is no candidate, inside the face or beside it, so a gap normal to the interface is never tied
+  (ADR-0079). A slave node in no face, but off the nearest candidate face, in its plane, by at most `TIE_REACH` times
+  the length of that face's nearest edge (`COINCIDENT` at least), goes to the nearest point of that face (clamped to
+  it). Past it, the tie is refused as today. The reach is relative to the master's edge because the sagitta scales
+  with it. `TIE_REACH` (dimensionless, parametric) lives in `rumi-core::tolerance`, justified from `l/(8ρ)` at the
+  triplet's smallest rim radius and the coarsest `H`. This supersedes in part ADR-0079's ruled-out projection search
+  distance.
 - **The barrel** is the all-Tet10 Gmsh run's barrel with its lens cells dropped (`rumi_mesh::drop_regions`, which tags
   the exposed interface), so the two runs share the barrel's geometry and R9's band compares like with like.
 - **Guard.** A hex lens whose largest node radius or z range differs from the dropped solid's nodes by more than the
@@ -54,7 +57,7 @@ slave, and what the barrel is.
 ## Consequences
 
 - Hex lenses tie into a tet barrel in the `mesh`, `thermal_steady` and `structural_static` tools.
-- A wrong interface within the reach is not caught by the tie itself; the guard and the R9 band catch it.
+- A wrong interface within the reach, in the plane, is not caught by the tie itself; the guard and the R9 band catch it.
 - Tests AX changes (ADR-0011), each a refusal that names row AX or reads a hex as "not a tet"; each item that builds
   the behaviour turns its refusal into a test of it, and the PR needs the user's `tests-changed-approved` label:
   - `tie.rs`: `a_master_tag_with_quads_is_not_implemented`
