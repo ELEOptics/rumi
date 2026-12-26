@@ -73,7 +73,7 @@ Disciplines (each synchronous: it returns when the run is written):
 | `inspect` | `rumi-mcp-mesh` | `rumi_validate::inspect` over the unvalidated `read_run` of the mesh run's mesher (`rumi_mesh_gmsh` or `rumi_mesh_inhouse`) | `run_id` of an inspect run (upstream: the mesh run); `hit`; `report` text |
 | `thermal_steady` | `rumi-mcp-thermal` | `rumi_thermal::run_steady_meshed` (its `_exporting` form, which takes the loads by face; `mesher: gmsh`); with `mesher: inhouse`, `rumi_mesh_inhouse::mesh_step` (or `mesh_parts_run` for `parts`) then `rumi_thermal::run_steady_on_mesh` (its `_exporting` form, which takes the same loads by face); from row `materials-2` both through their `_general` form, which takes `conductivity_tensors` and is the `_exporting` form when there is none | `run_id` of the thermal run (upstream: its mesh run) |
 | `thermal_transient` (row `thermal-transient`) | `rumi-mcp-thermal` | `rumi_thermal::TransientRunInput::check`, then `rumi_thermal::run_transient_meshed` (`mesher: gmsh`); with `mesher: inhouse`, `rumi_mesh_inhouse::mesh_step` (or `mesh_parts_run`) then `rumi_thermal::run_transient_on_mesh` | `run_id` of the transient run (tool `rumi-thermal-transient`, upstream: its mesh run; spec E5-06 item 5) |
-| `structural_static` | `rumi-mcp-structural` | `rumi_structural::run_static` with its `StaticOptions` (ADR-0074): `pressure` and `gravity`, `general` from row `materials-2`, `bonds` from row `interface-layers`, and, with an in-house mesh run, the mesh `rumi_mesh_inhouse::open_mesh` opened | `run_id` of the structural run (upstream: the thermal run) |
+| `structural_static` | `rumi-mcp-structural` | `rumi_structural::run_static` with its `StaticOptions` (ADR-0074): `pressure` and `gravity`, `general` from row `materials-2`, `bonds` from row `interface-layers`, with an in-house mesh run, the mesh `rumi_mesh_inhouse::open_mesh` opened, and, with a `hex-lenses` run, that run's mesh and ties | `run_id` of the structural run (upstream: the thermal run) |
 | `modal` (row `modal`) | `rumi-mcp-structural` | `rumi_structural::run_modal_on_mesh` on the mesh run's mesh (`rumi_mesh_gmsh::open_mesh` or `rumi_mesh_inhouse::open_mesh`), which with a Gmsh mesh run is `rumi_structural::run_modal` | `run_id` of the modal run (upstream: the mesh run; tool `rumi-modal`, ADR-0066) |
 
 Long calls (each server has all four, over its own tools):
@@ -166,8 +166,11 @@ empty one, parses, runs and hashes as before.
   `hit`, `nodes`, `tets`, `hexes`, `wedges`, `regions`, `faces` and `ties`
   (`[{"slave": "<tag>", "master": "<tag>"}, ...]`, one per lens in request order).
 - A `mesh_run_id` may name a `hex-lenses` run, which `inspect` and `modal` refuse `not_implemented`.
-  `structural_static` on a thermal run whose mesh run is one, and `thermal_transient` with `hex_solids` in
-  `mesh`, are `not_implemented`.
+  `thermal_transient` with `hex_solids` in `mesh` is `not_implemented`.
+- `structural_static` on a thermal run whose mesh run is a `hex-lenses` run opens that run and solves with its
+  `ties.json` (`StaticOptions::ties`; `ties` is then a structural run input). There is no `ties` request field.
+  `pressure` (on any face), `gravity`, `bonds`, `pretension` and `general_materials` on such a mesh are
+  `not_implemented`, naming the load.
 - `thermal_steady` with `hex_solids` in `mesh` makes or hits the `hex-lenses` run, its upstream, and solves with
   that run's `ties.json` (`rumi_thermal::run_steady_on_mesh_tied`; `ties` is then a thermal run input, so a run
   without ties keeps its id). There is no `ties` request field. `convection`, `flux` or `power` on a face with
@@ -239,7 +242,7 @@ empty one, parses, runs and hashes as before.
 
 `structural_static`:
 
-- `thermal_run_id`: 64-hex id of a `rumi-thermal` or `rumi-thermal-transient` run whose mesh run is a Gmsh or an in-house run (any other tool is `run_not_found`).
+- `thermal_run_id`: 64-hex id of a `rumi-thermal` or `rumi-thermal-transient` run whose mesh run is a Gmsh, an in-house or a `hex-lenses` run (any other tool is `run_not_found`).
 
 - `time_s` (plan [#3194], spec E5-06 item 6): optional number, seconds; the output time to read from a transient thermal run. Required there and one of its stored times; given with a steady run it is refused. All three are `invalid_request` (`Error::Failed` `time`, from `rumi_structural::stored_time`) with the texts of E5-06 item 6, e.g. `time: thermal run <id> is transient: time_s is required; stored: 5, 20`. A structural run at one time is stale when any file of the transient run changes.
 

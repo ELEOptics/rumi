@@ -14,7 +14,7 @@ Run the tools in this order; each takes the run id of the one before it.
    (smallest aspect ratio, widest dihedral angle) are not slivers.
 3. `thermal_steady` on the same `mesh` object. Check: a run id. The mesh run of step 1 is reused, not meshed again: its
    upstream is that run (same request, same id).
-4. `structural_static` with `thermal_run_id` set to step 3's id (its mesh run may be a Gmsh or an in-house run). Check: a run id, and `nodal.json` in its run
+4. `structural_static` with `thermal_run_id` set to step 3's id (its mesh run may be a Gmsh, an in-house or a `hex-lenses` run). Check: a run id, and `nodal.json` in its run
    directory holds `u_mm` at every node; compare it with a closed form when you have one.
 
 Rules for every call:
@@ -171,8 +171,26 @@ Check: a run id, and `export.json` in its run directory has the `opt:` faces. `c
 face with quads (a lens's face) and `conductivity_tensors` are `not_implemented`; `fixed` and `fixed_faces` hold
 quad faces.
 
-No other tool takes the mixed mesh yet: `thermal_transient` with `hex_solids`, `inspect` and `modal` on a
-`hex-lenses` run, and `structural_static` on a thermal run made on one, are `not_implemented`.
+`structural_static` takes such a thermal run's id as `thermal_run_id`: it opens the `hex-lenses` run and solves
+with its `ties.json`, so again the request names no tie. Its `materials` name `barrel` and each lens; `rollers`,
+`mounts` and `body_force_n_per_m3` are as on any mesh:
+
+```json
+{"thermal_run_id": "<the thermal run>", "t_ref_k": 293.15,
+ "materials": {"barrel": {"e_pa": 6.9e10, "nu": 0.33, "alpha_per_k": 2.36e-5},
+               "lens1": {"e_pa": 8.2e10, "nu": 0.206, "alpha_per_k": 7.1e-6},
+               "lens2": {"e_pa": 8.2e10, "nu": 0.206, "alpha_per_k": 7.1e-6},
+               "lens3": {"e_pa": 8.2e10, "nu": 0.206, "alpha_per_k": 7.1e-6}},
+ "rollers": [{"axis": "z", "at_mm": -1.914, "fix": "z"}],
+ "mounts": [{"at_mm": [14.5, 0, -1.914], "u_mm": [0, 0, null]},
+            {"at_mm": [11.715, 0, -1.914], "u_mm": [null, 0, null]}]}
+```
+
+Check: a run id, and `export.json` in its run directory has `u_mm` on the `opt:` faces. `pressure` (on any face),
+`gravity`, `bonds`, `pretension` and `general_materials` on this mesh are `not_implemented`, naming the load.
+
+No other tool takes the mixed mesh yet: `thermal_transient` with `hex_solids`, and `inspect` and `modal` on a
+`hex-lenses` run, are `not_implemented`.
 
 ## Pretension
 

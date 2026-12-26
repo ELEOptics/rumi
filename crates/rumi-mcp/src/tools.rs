@@ -1190,7 +1190,7 @@ struct GravityDto {
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "rmcp::schemars")]
 pub(crate) struct StructuralRequest {
-    /// 64-hex id of a thermal run whose mesh run is a Gmsh or an in-house run (`mesher` `gmsh` or `inhouse`). Mount faces and region keys are the mesh run's: a Gmsh run's `gmsh:<id>` or face-map names, an in-house run's `brep:<i>`, `brep:<k>:<i>` or a face's own tag and STEP product names (the `mesh` result's `regions`).
+    /// 64-hex id of a thermal run whose mesh run is a Gmsh, an in-house (`mesher` `gmsh` or `inhouse`) or a `hex-lenses` run (`mesh.hex_solids`). Mount faces and region keys are the mesh run's: a Gmsh run's `gmsh:<id>` or face-map names, an in-house run's `brep:<i>`, `brep:<k>:<i>` or a face's own tag and STEP product names (the `mesh` result's `regions`).
     thermal_run_id: String,
     /// The stress-free temperature, in K.
     t_ref_k: f64,
@@ -1969,7 +1969,7 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
         rumi_core::Error::Failed { what: "time", .. } => err("invalid_request", e.to_string()),
         _ => core_error(&e),
     })?;
-    // The thermal run's mesh run must exist (`run_not_found` otherwise) and be a Gmsh or in-house run; an
+    // The thermal run's mesh run must exist (`run_not_found` otherwise) and be a Gmsh, in-house or `hex-lenses` run; an
     // upstream that is not exactly one run is left to the core.
     let mesher = match thermal.manifest.upstream.as_slice() {
         [mesh_run] => {
@@ -1982,12 +1982,6 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
         _ => None,
     };
     check_upstream(&thermal, runs_root)?;
-    if mesher == Some(Mesher::HexLenses) {
-        return Err(refuse_hex_lenses(
-            "structural_static",
-            &thermal.manifest.upstream[0],
-        ));
-    }
     let mut materials = BTreeMap::new();
     for (region, m) in req.materials {
         materials.insert(
@@ -2037,16 +2031,23 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
             .map(|(g, density)| Gravity { g: *g, density }),
         ..Default::default()
     };
-    // An in-house mesh is opened here; a Gmsh mesh by `run_static`. General materials and bonds are run inputs only
-    // when given.
-    let inhouse = if mesher == Some(Mesher::Inhouse) {
-        let mesh_dir = runs_root.join(thermal.manifest.upstream[0].as_str());
-        Some(rumi_mesh_inhouse::open_mesh(&mesh_dir).map_err(|e| core_error(&e))?)
-    } else {
-        None
+    // An in-house or `hex-lenses` mesh is opened here, the latter with its ties; a Gmsh mesh by `run_static`.
+    // General materials, bonds and ties are run inputs only when given.
+    let mesh_dir = || runs_root.join(thermal.manifest.upstream[0].as_str());
+    let (mesh, ties) = match mesher {
+        Some(Mesher::Inhouse) => {
+            let mesh = rumi_mesh_inhouse::open_mesh(&mesh_dir()).map_err(|e| core_error(&e))?;
+            (Some(mesh), Vec::new())
+        }
+        Some(Mesher::HexLenses) => {
+            let (mesh, ties) = hex_lenses::read_run(&mesh_dir()).map_err(|e| core_error(&e))?;
+            (Some(mesh), ties)
+        }
+        Some(Mesher::Gmsh) | None => (None, Vec::new()),
     };
     let options = rumi_structural::StaticOptions {
-        mesh: inhouse.as_ref(),
+        mesh: mesh.as_ref(),
+        ties: &ties,
         general: Some(&general),
         bonds: &bonds,
         pretension: &pretension,
@@ -2941,24 +2942,14 @@ mod tests {
         assert_eq!(mesh.regions, ["a"]);
     }
 
-    /// Given a `hex-lenses` run and a thermal run on it; when `inspect`, `modal` and `structural_static` run on
-    /// them; then each is `not_implemented`, naming itself and the `hex-lenses` run.
+    /// Given a `hex-lenses` run; when `inspect` and `modal` run on it; then each is `not_implemented`, naming
+    /// itself and the `hex-lenses` run.
     /// oracle: plan #3390 M1 (#3400): the tools not built for the mixed mesh refuse it by name
     #[test]
     fn other_tools_refuse_a_hex_lenses_run_by_name() {
         let root = time_root("other_tools_refuse_a_hex_lenses_run_by_name");
         let mesh = Run::start(&root, "hex-lenses", "0", &[], &[]).unwrap();
         let mesh = mesh.finish().unwrap();
-        let thermal = Run::start(
-            &root,
-            "rumi-thermal",
-            "0",
-            &[],
-            std::slice::from_ref(&mesh.id),
-        )
-        .unwrap()
-        .finish()
-        .unwrap();
         let id = mesh.id.as_str();
         let modal_req = json!({"mesh_run_id": id, "materials": {}, "density_kg_per_m3": {},
                                "rollers": [], "mounts": [], "modes": 1});
@@ -2968,10 +2959,6 @@ mod tests {
                 inspect(&json!({"mesh_run_id": id}).to_string(), &root),
             ),
             ("modal", modal(&modal_req.to_string(), &root)),
-            (
-                "structural_static",
-                structural_static(&static_req(thermal.id.as_str(), ""), &root),
-            ),
         ];
         for (tool, result) in refusals {
             let e = result.expect_err(tool);
@@ -3237,6 +3224,54 @@ mod tests {
                 .fold(f64::NEG_INFINITY, f64::max);
             let untied = 293.15 + rumi_core::tolerance::XCHECK_T.kelvin().value();
             assert!(hottest > untied, "{}: hottest {hottest} K", tie.slave);
+        }
+    }
+
+    /// Given a `thermal_steady` run on the triplet with its lenses as `hex_solids`, and supports on the barrel's
+    /// bottom only; when `structural_static` runs on it; then `ties` is a run input, `export.json` has `u_mm` on
+    /// `opt:0` to `opt:5` (nothing but the ties holds a lens), and a pressure or gravity is `not_implemented`.
+    /// oracle: property the lenses share no node with the barrel, so untied they are free and there is no solution
+    #[test]
+    fn structure_on_hex_lenses_takes_their_ties() {
+        let root = time_root("structure_on_hex_lenses_takes_their_ties");
+        let k = json!({"barrel": 167.0, "lens1": 1.1, "lens2": 1.1, "lens3": 1.1});
+        let thermal = json!({"mesh": hex_lens_mesh(),
+            "fixed": [{"axis": "z", "at_mm": -1.914, "t_k": 293.15}],
+            "fixed_faces": [{"face": "opt:1", "t_k": 313.15}], "conductivity_w_per_m_k": k});
+        let thermal = thermal_steady(&thermal.to_string(), &root).unwrap();
+
+        let glass = json!({"e_pa": 82e9, "nu": 0.206, "alpha_per_k": 7.1e-6});
+        let req = json!({"thermal_run_id": thermal.run_id, "t_ref_k": 293.15,
+            "materials": {"barrel": {"e_pa": 69e9, "nu": 0.33, "alpha_per_k": 23.6e-6},
+                          "lens1": glass, "lens2": glass, "lens3": glass},
+            "rollers": [{"axis": "z", "at_mm": -1.914, "fix": "z"}],
+            "mounts": [{"at_mm": [14.5, 0.0, -1.914], "u_mm": [0.0, 0.0, null]},
+                       {"at_mm": [11.715, 0.0, -1.914], "u_mm": [null, 0.0, null]}]});
+        let solved = structural_static(&req.to_string(), &root).unwrap();
+
+        let run = open_run("structural_run_id", &solved.run_id, &root).unwrap();
+        assert!(run.manifest.inputs.contains_key("ties"));
+        let export = std::fs::read(run.dir.join("export.json")).unwrap();
+        let export: Value = serde_json::from_slice(&export).unwrap();
+        for k in 0..6 {
+            let u = export["faces"][format!("opt:{k}")]["u_mm"].as_array();
+            assert!(u.is_some_and(|u| !u.is_empty()), "opt:{k}");
+        }
+
+        let loads = [
+            ("pressure", json!([{"face": "opt:0", "p_pa": 1.0}])),
+            (
+                "gravity",
+                json!({"g_m_per_s2": [0.0, 0.0, -9.81],
+                       "density_kg_per_m3": {"barrel": 1.0, "lens1": 1.0, "lens2": 1.0, "lens3": 1.0}}),
+            ),
+        ];
+        for (field, load) in loads {
+            let mut req = req.clone();
+            req[field] = load;
+            let e = structural_static(&req.to_string(), &root).unwrap_err();
+            assert_eq!(e.kind, "not_implemented", "{field}: {}", e.detail);
+            assert!(e.detail.contains(field), "{}", e.detail);
         }
     }
 
