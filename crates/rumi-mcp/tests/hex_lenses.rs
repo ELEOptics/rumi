@@ -190,6 +190,48 @@ fn tied_rows(
     unimplemented!("the mixed run's reader, #3400's `hex_lenses::read_run`")
 }
 
+/// One tied part of `mesh` as a mesh of its own: the barrel's tets, or the lenses' hexes and wedges, with the
+/// nodes those cells use (renumbered in ascending order) and the tags whose faces lie on them. No cell of one
+/// part shares a node with a cell of the other.
+fn part(mesh: &rumi_mesh::VolumeMesh, barrel: bool) -> rumi_mesh::VolumeMesh {
+    let mut out = mesh.clone();
+    let tets = mesh.tets.len();
+    if barrel {
+        out.hexes.clear();
+        out.wedges.clear();
+        out.regions.truncate(tets);
+    } else {
+        out.tets.clear();
+        out.tet_mids.clear();
+        out.regions.drain(..tets);
+    }
+    let used: std::collections::BTreeSet<usize> = (out.tets.iter().flatten())
+        .chain(out.tet_mids.iter().flatten())
+        .chain(out.hexes.iter().flatten())
+        .chain(out.wedges.iter().flatten())
+        .copied()
+        .collect();
+    let new: std::collections::BTreeMap<usize, usize> =
+        used.iter().enumerate().map(|(k, &n)| (n, k)).collect();
+    out.nodes = used.iter().map(|&n| mesh.nodes[n]).collect();
+    let own = |n: &usize| new.contains_key(n);
+    out.boundary.retain(|_, f| f.iter().flatten().all(own));
+    out.boundary_quads
+        .retain(|_, f| f.iter().flatten().all(own));
+    out.boundary_mids.retain(|_, f| f.iter().flatten().all(own));
+    for n in (out.tets.iter_mut().flatten())
+        .chain(out.tet_mids.iter_mut().flatten())
+        .chain(out.hexes.iter_mut().flatten())
+        .chain(out.wedges.iter_mut().flatten())
+        .chain(out.boundary.values_mut().flatten().flatten())
+        .chain(out.boundary_quads.values_mut().flatten().flatten())
+        .chain(out.boundary_mids.values_mut().flatten().flatten())
+    {
+        *n = new[n];
+    }
+    out
+}
+
 /// Given `triplet.step` and the three lenses as `capped_disc` parts; when `mesh` runs with `hex_solids` twice; then
 /// the mesh has Hex8 and Wedge6 cells in `lens1` to `lens3` and Tet10 in `barrel`, its `faces` list `opt:0` to
 /// `opt:5`, it has three ties (`barrel:lens<k>` to `lens<k>:seat0`), and the second call returns the same run id
@@ -222,11 +264,14 @@ fn the_tied_mesh_passes_the_checkers_and_reproduces() {
         assert_eq!(tie["slave"], json!(format!("barrel:lens{}", k + 1)));
         assert_eq!(tie["master"], json!(format!("lens{}:seat0", k + 1)));
     }
-    // Every slave node is placed by `tie_rows`, and the cell and mesh checks pass on the mixed mesh.
+    // Every slave node is placed by `tie_rows`, and the mesh checks pass on each tied part (ADR-0088): the parts
+    // meet at coincident, unshared nodes, which the whole mesh's conformity reports.
     let (mesh, rows) = tied_rows(&root, &first.run_id, 1);
     assert!(!rows.is_empty());
-    let report = rumi_validate::Validate::validate(&mesh);
-    assert!(report.is_pass(), "{report}");
+    for barrel in [true, false] {
+        let report = rumi_validate::Validate::validate(&part(&mesh, barrel));
+        assert!(report.is_pass(), "barrel {barrel}: {report}");
+    }
     let second = run_ok("mesh", &request, &root);
     assert_eq!(second.run_id, first.run_id);
     assert_eq!(second.result["hit"], json!(true));

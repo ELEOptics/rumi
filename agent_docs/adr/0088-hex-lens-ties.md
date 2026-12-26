@@ -34,6 +34,11 @@ slave, and what the barrel is.
   the exposed interface), so the two runs share the barrel's geometry and R9's band compares like with like.
 - **Guard.** A hex lens whose largest node radius or z range differs from the dropped solid's nodes by more than the
   part's own sagitta at that size is refused, naming the solid, so the reach cannot hide a wrong lens.
+- **A tied mesh is checked part by part** (CR [#3447]). `rumi-validate`'s six mesh checks run on the barrel and on the
+  lenses, each as a mesh of its own, not on the whole. The parts share no node by design: a tie joins them. Where a
+  barrel node and a lens node sit at the same point, conformity on the whole mesh reports a crack. `rumi-validate`
+  does not change. What checks the interface between the parts is the tie's placement of every slave node and the
+  guard.
 
 ## Alternatives
 
@@ -41,6 +46,8 @@ slave, and what the barrel is.
   the split radius is a second input per lens, the lens's nodes are the coarser side, and the shoulder's inner circle
   needs the same reach.
 - **Amend ADR-0079.** Ruled out: an accepted ADR is never edited.
+- **Check the whole tied mesh.** Ruled out: conformity would need to know the ties to tell a tied pair of nodes from
+  a crack.
 - **Split each quad into two triangles.** Ruled out: the slave would follow a field the master does not have.
 - **An absolute reach distance.** Ruled out: the sagitta scales with the master's edge.
 
@@ -62,4 +69,8 @@ slave, and what the barrel is.
 
 ## Verdict
 
-Given at M1's demo (plan #3390): go or no-go, what the spike measured, and what changed in the Decision.
+Given at M1's demo (plan [#3390]): go or no-go, what the spike measured, and what changed in the Decision.
+
+[#3390]: https://github.com/ELEOptics/rumi/issues/3390
+[#3391]: https://github.com/ELEOptics/rumi/issues/3391
+[#3447]: https://github.com/ELEOptics/rumi/issues/3447

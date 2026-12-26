@@ -461,6 +461,47 @@ mod tests {
         assert!(e.to_string().contains("tags.json"), "{e}");
     }
 
+    /// One tied part of `mesh` as a mesh of its own: the barrel's tets, or the lenses' hexes and wedges, with the
+    /// nodes those cells use (renumbered in ascending order) and the tags whose faces lie on them. No cell of one
+    /// part shares a node with a cell of the other.
+    fn part(mesh: &VolumeMesh, barrel: bool) -> VolumeMesh {
+        let mut out = mesh.clone();
+        let tets = mesh.tets.len();
+        if barrel {
+            out.hexes.clear();
+            out.wedges.clear();
+            out.regions.truncate(tets);
+        } else {
+            out.tets.clear();
+            out.tet_mids.clear();
+            out.regions.drain(..tets);
+        }
+        let used: BTreeSet<usize> = (out.tets.iter().flatten())
+            .chain(out.tet_mids.iter().flatten())
+            .chain(out.hexes.iter().flatten())
+            .chain(out.wedges.iter().flatten())
+            .copied()
+            .collect();
+        let new: BTreeMap<usize, usize> = used.iter().enumerate().map(|(k, &n)| (n, k)).collect();
+        out.nodes = used.iter().map(|&n| mesh.nodes[n]).collect();
+        let own = |n: &usize| new.contains_key(n);
+        out.boundary.retain(|_, f| f.iter().flatten().all(own));
+        out.boundary_quads
+            .retain(|_, f| f.iter().flatten().all(own));
+        out.boundary_mids.retain(|_, f| f.iter().flatten().all(own));
+        for n in (out.tets.iter_mut().flatten())
+            .chain(out.tet_mids.iter_mut().flatten())
+            .chain(out.hexes.iter_mut().flatten())
+            .chain(out.wedges.iter_mut().flatten())
+            .chain(out.boundary.values_mut().flatten().flatten())
+            .chain(out.boundary_quads.values_mut().flatten().flatten())
+            .chain(out.boundary_mids.values_mut().flatten().flatten())
+        {
+            *n = new[n];
+        }
+        out
+    }
+
     /// oracle: property `rumi-validate`'s checkers and `tie_rows`' placement (ADR-0079)
     #[test]
     fn the_triplet_ties_three_seats() {
@@ -501,29 +542,11 @@ mod tests {
 
         let cells = validate_cells(&mesh);
         assert!(cells.is_pass(), "{cells}");
-        // The mesh checks run on the barrel only (the first nodes, the tets, and the tags that have mid-edge
-        // nodes): the whole tied mesh has coincident, unshared rim nodes where the parts meet, which conformity
-        // reports. How a tied mesh is validated is an open change request.
-        let mut barrel = VolumeMesh {
-            nodes: mesh.nodes.clone(),
-            tets: mesh.tets.clone(),
-            regions: mesh.regions[..mesh.tets.len()].to_vec(),
-            boundary: mesh.boundary.clone(),
-            tet_mids: mesh.tet_mids.clone(),
-            boundary_mids: mesh.boundary_mids.clone(),
-            ..VolumeMesh::default()
-        };
-        barrel
-            .boundary
-            .retain(|tag, _| mesh.boundary_mids.contains_key(tag));
-        let corners = mesh.tets.iter().flatten();
-        let last = corners.chain(mesh.tet_mids.iter().flatten()).max();
-        barrel
-            .nodes
-            .truncate(last.expect("the barrel has tets") + 1);
-        assert!(barrel.regions.iter().all(|r| r == "barrel"));
-        let report = barrel.validate();
-        assert!(report.is_pass(), "{report}");
+        // The six mesh checks run on each tied part (ADR-0088): the parts meet at coincident, unshared nodes.
+        for barrel in [true, false] {
+            let report = part(&mesh, barrel).validate();
+            assert!(report.is_pass(), "barrel {barrel}: {report}");
+        }
     }
 
     /// oracle: property the part must be the solid it replaces, to its own sagitta
