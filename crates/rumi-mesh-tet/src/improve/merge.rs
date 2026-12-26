@@ -155,7 +155,9 @@ impl Mesh {
             Raise::Surroundings => after > before + EPS,
         };
         if !kept {
-            // As `try_split`: the new tets go, their ids are released, and the star's tets come back under theirs.
+            // As `try_split`: the new tets go, their ids are released, and the star's tets come back under theirs. The `star` and
+            // `face` lists come back as sets, not in their old order, so a later tie between equal choices can fall another way
+            // than if the trial had not been made; it falls the same way on every run.
             for (&w, (p, pt)) in free.iter().zip(at) {
                 self.p[w] = p;
                 self.pt[w] = pt;

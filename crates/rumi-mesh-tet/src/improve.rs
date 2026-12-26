@@ -1117,7 +1117,7 @@ mod tests {
 
     #[test]
     fn an_undone_split_keeps_its_ring() {
-        // oracle: property spec E4-09 (`improve`, step 4: an undone try restores the ring's tets under their old ids,
+        // oracle: property spec E4-09 (`improve`, step 5: an undone try restores the ring's tets under their old ids,
         // `alive`, `star` and `face` as before, the node dropped)
         let mut m = bipyramid();
         assert!(
