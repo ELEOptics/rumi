@@ -133,8 +133,8 @@ fn sorted3(mut t: [usize; 3]) -> [usize; 3] {
 /// rest renumbered, `tet_mids` and `boundary_mids` with them). Each face a kept cell shared with a dropped one
 /// is tagged `<kept region>:<dropped region>`, wound outward from the kept cell, with its mid-edge nodes when
 /// the mesh has them; a tag's exposed faces are in the order of the kept cells that own them. A region the mesh
-/// does not have, or a mesh whose `regions` is not one per cell, is `Error::Failed { what: "drop" }`; a mesh
-/// with hexes or wedges is `Error::NotImplemented`.
+/// does not have, a mesh whose `regions` is not one per cell, or a tagged triangle no cell owns, is
+/// `Error::Failed { what: "drop" }`; a mesh with hexes or wedges is `Error::NotImplemented`.
 pub fn drop_regions(mesh: &VolumeMesh, regions: &[&str]) -> Result<VolumeMesh, rumi_core::Error> {
     if !mesh.hexes.is_empty() || !mesh.wedges.is_empty() {
         return Err(rumi_core::Error::NotImplemented {
@@ -179,10 +179,12 @@ pub fn drop_regions(mesh: &VolumeMesh, regions: &[&str]) -> Result<VolumeMesh, r
             .get(tag)
             .filter(|m| m.len() == tris.len());
         for (i, tri) in tris.iter().enumerate() {
-            let o = owners.get(&sorted3(*tri)).map_or(&[][..], Vec::as_slice);
+            let Some(o) = owners.get(&sorted3(*tri)) else {
+                return Err(failed(format!("no cell owns a triangle tagged {tag}")));
+            };
             let any_kept = o.iter().any(|(c, _)| !dropped(*c));
             let any_dropped = o.iter().any(|(c, _)| dropped(*c));
-            if o.is_empty() || (any_kept && !any_dropped) {
+            if any_kept && !any_dropped {
                 kept_tags
                     .entry(tag.clone())
                     .or_default()
@@ -213,7 +215,7 @@ pub fn drop_regions(mesh: &VolumeMesh, regions: &[&str]) -> Result<VolumeMesh, r
         }
     }
 
-    // Surviving nodes: those of kept cells and their mid-edge nodes, then the quads' (only kept if all do).
+    // Surviving nodes: those of kept cells and their mid-edge nodes.
     let mut used = BTreeSet::new();
     let mut cells = Vec::new();
     let mut regions_out = Vec::new();
@@ -230,19 +232,6 @@ pub fn drop_regions(mesh: &VolumeMesh, regions: &[&str]) -> Result<VolumeMesh, r
         cells.push(*t);
         regions_out.push(mesh.regions[c].clone());
     }
-    let quads_kept: BTreeMap<&String, Vec<[usize; 4]>> = mesh
-        .boundary_quads
-        .iter()
-        .map(|(t, q)| {
-            let v: Vec<[usize; 4]> = q
-                .iter()
-                .copied()
-                .filter(|q| q.iter().all(|n| used.contains(n)))
-                .collect();
-            (t, v)
-        })
-        .filter(|(_, v)| !v.is_empty())
-        .collect();
     let new_id: BTreeMap<usize, usize> = used.iter().enumerate().map(|(i, n)| (*n, i)).collect();
     let re = |n: &usize| new_id[n];
 
@@ -266,10 +255,7 @@ pub fn drop_regions(mesh: &VolumeMesh, regions: &[&str]) -> Result<VolumeMesh, r
         wedges: Vec::new(),
         regions: regions_out,
         boundary,
-        boundary_quads: quads_kept
-            .into_iter()
-            .map(|(t, v)| (t.clone(), v.iter().map(|q| q.map(|n| re(&n))).collect()))
-            .collect(),
+        boundary_quads: BTreeMap::new(),
         tet_mids: mids_out.iter().map(|m| m.map(|n| re(&n))).collect(),
         boundary_mids,
     })
@@ -364,6 +350,20 @@ mod tests {
             e.contains("mesh b") && e.contains("2 regions") && e.contains("1 cell"),
             "{e}"
         );
+    }
+
+    #[test]
+    fn dropping_with_a_tagged_triangle_no_cell_owns_is_an_error_naming_the_tag() {
+        // oracle: property a public function that returns `Result` does not panic on a bad mesh
+        let mut mesh = one_tet(0., "a", "ta");
+        mesh.nodes.push(p(2., 2., 2.));
+        mesh.boundary.insert("stray".into(), vec![[0, 1, 4]]);
+        let e = drop_regions(&mesh, &[]).unwrap_err();
+        assert!(
+            matches!(&e, rumi_core::Error::Failed { what: "drop", .. }),
+            "{e}"
+        );
+        assert!(e.to_string().contains("stray"), "{e}");
     }
 
     /// Two Tet10 tets bonded on the triangle (0, 1, 2) (area 1/2), `a` above it and `b` below, with real
