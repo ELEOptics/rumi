@@ -256,9 +256,18 @@ fn thermal_is_within_r9s_band_of_the_all_tet_run() {
     }
 }
 
-/// Given the tied mesh at `H` with its mid-edge nodes cleared (the corner mesh rumi's conduction solves, ADR-0024);
-/// when `rumi_ccx` solves it with the `*EQUATION` rows of `tie_rows(.., Interp::Tri3, 1)` and the same fixed
-/// temperatures; then every `opt:` face corner node's temperature matches rumi's within `XCHECK_T`.
+/// `v` as it reads back from a run's JSON: `serde_json` can parse a written number one bit off, so a solve's
+/// value is equal to a tool's only after the same round trip.
+fn as_written(v: f64) -> f64 {
+    serde_json::from_str(&json!(v).to_string()).expect("number")
+}
+
+/// Given the tied mesh at `H`, its ties' rows (`Interp::Tri3`, one component) and the load case's held nodes;
+/// when `rumi_fem` solves it with CalculiX's integration rules, and `rumi_ccx` solves its corner mesh (mid-edge
+/// nodes cleared: rumi's conduction solves the corners, ADR-0024) with the same rows, held nodes and
+/// conductivities; then every `opt:` face corner node's temperature matches within `XCHECK_T`. And with those
+/// rules off the same direct solve is the `thermal_steady` tool's `nodal.json`, node for node, so the tool's
+/// result is the one compared (CR #3448).
 /// oracle: reference CalculiX 2.23
 #[test]
 #[ignore = "#3392: needs the mixed run's reader (#3400) and `thermal_steady` with `hex_solids` (#3404); unskipped by #3405"]
@@ -267,37 +276,70 @@ fn thermal_matches_calculix_on_the_same_mesh() {
     let mesh = mesh_request(H_MM, true);
     let mesh_out = run_ok("mesh", &mesh, &root);
     let thermal = run_ok("thermal_steady", &thermal_request(&mesh), &root);
-    let (mut corner_mesh, rows) = tied_rows(&root, &mesh_out.run_id, 1);
+    let (solved, rows) = tied_rows(&root, &mesh_out.run_id, 1);
+
+    let plane = rumi_thermal::FacePlane {
+        axis: rumi_thermal::Axis::Z,
+        at: rumi_core::Length::new(Z_BOTTOM),
+    };
+    let mut held =
+        rumi_thermal::fixed_nodes(&solved, &[(plane, rumi_core::Temperature::new(293.15))])
+            .expect("the barrel's bottom plane");
+    for tag in ["opt:1", "opt:3", "opt:5"] {
+        for n in solved.face_nodes(tag, false) {
+            held.insert(n, rumi_core::Temperature::new(313.15));
+        }
+    }
+    let k: std::collections::BTreeMap<String, rumi_core::Conductivity> = [
+        ("barrel", barrel_6061().k.value()),
+        ("lens1", N_BK7.3),
+        ("lens2", N_BK7.3),
+        ("lens3", N_BK7.3),
+    ]
+    .into_iter()
+    .map(|(r, k)| (r.to_string(), rumi_core::Conductivity::new(k)))
+    .collect();
+    let k_cell = rumi_mesh::per_region(&solved, &k, "conductivity").expect("k per cell");
+    let source = vec![rumi_core::HeatGeneration::new(0.0); solved.nodes.len()];
+    let direct = |integration| {
+        let mut options = rumi_fem::ConductionOptions::default();
+        options.integration = integration;
+        rumi_fem::solve_conduction_options(
+            &solved,
+            &k_cell,
+            &source,
+            &held,
+            &[],
+            &[],
+            &[],
+            &rows,
+            &options,
+        )
+        .expect("rumi's direct solve")
+        .temperature
+    };
+
+    let nodal = read_json(&root.join(&thermal.run_id).join("nodal.json"));
+    let own = direct(rumi_fem::Integration::Rumi);
+    assert_eq!(nodal.as_array().expect("nodal").len(), own.len());
+    for (n, t) in own.iter().enumerate() {
+        let tool = nodal[n]["T_K"].as_f64().expect("T_K");
+        assert_eq!(tool, as_written(t.value()), "node {n}");
+    }
+
+    let mut corner_mesh = solved.clone();
     corner_mesh.tet_mids.clear();
     corner_mesh.boundary_mids.clear();
-    let case = rumi_ccx::ThermalCase {
-        fixed: vec![(
-            rumi_ccx::FacePlane {
-                axis: rumi_ccx::Axis::Z,
-                at: rumi_core::Length::new(Z_BOTTOM),
-            },
-            rumi_core::Temperature::new(293.15),
-        )],
-        convection: vec![],
-        k: [
-            ("barrel", 167.0),
-            ("lens1", 1.1),
-            ("lens2", 1.1),
-            ("lens3", 1.1),
-        ]
-        .into_iter()
-        .map(|(r, k)| (r.to_string(), rumi_core::Conductivity::new(k)))
-        .collect(),
-    };
-    let ccx = rumi_ccx::run_thermal_tied(&corner_mesh, &case, &rows, &[], &root)
+    let ccx = rumi_ccx::run_thermal_held(&corner_mesh, &held, &k, &rows, &root)
         .expect("CalculiX thermal on the tied mesh");
-    let nodal = read_json(&root.join(&thermal.run_id).join("nodal.json"));
+    let ours = direct(rumi_fem::Integration::Calculix);
     let tol = rumi_core::tolerance::XCHECK_T.kelvin().value();
     for k in 0..6 {
         let tag = format!("opt:{k}");
-        for &n in corner_mesh.boundary[&tag].iter().flatten() {
-            let ours = nodal[n]["T_K"].as_f64().expect("T_K");
-            let theirs = ccx.temperature[n].value();
+        let nodes = corner_mesh.face_nodes(&tag, false);
+        assert!(!nodes.is_empty(), "{tag} has no nodes");
+        for n in nodes {
+            let (ours, theirs) = (ours[n].value(), ccx.temperature[n].value());
             assert!(
                 (ours - theirs).abs() <= tol,
                 "{tag} node {n}: {ours} against {theirs}"

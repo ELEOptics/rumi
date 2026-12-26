@@ -289,7 +289,42 @@ pub fn run_thermal_tied(
     ties: &[rumi_fem::Tie],
     runs_root: &Path,
 ) -> Result<ThermalResult, Error> {
-    thermal_job(mesh, case, &BTreeMap::new(), equations, ties, runs_root)
+    thermal_job(
+        mesh,
+        case,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        equations,
+        ties,
+        runs_root,
+    )
+}
+
+/// [`run_thermal_tied`] with the nodes of `held` at their temperatures in place of planes, for a face no
+/// [`FacePlane`] selects, such as a curved one (CR #3448): conductivity `k` by region, `equations`, no tie and
+/// no convection. The errors are [`run_thermal_tied`]'s; a node outside the mesh is `Error::Model`. With
+/// the nodes `rumi_thermal::fixed_nodes` selects for some planes and no equation it is [`run_thermal`], deck
+/// and run.
+pub fn run_thermal_held(
+    mesh: &VolumeMesh,
+    held: &BTreeMap<usize, Temperature>,
+    k: &BTreeMap<String, Conductivity>,
+    equations: &[rumi_fem::Constraint],
+    runs_root: &Path,
+) -> Result<ThermalResult, Error> {
+    let case = ThermalCase {
+        k: k.clone(),
+        ..ThermalCase::default()
+    };
+    thermal_job(
+        mesh,
+        &case,
+        held,
+        &BTreeMap::new(),
+        equations,
+        &[],
+        runs_root,
+    )
 }
 
 /// [`run_thermal`] with conductivity tensors by region name (ADR-0065), as
@@ -303,12 +338,14 @@ pub fn run_thermal_general(
     tensors: &BTreeMap<String, ConductivityTensor>,
     runs_root: &Path,
 ) -> Result<ThermalResult, Error> {
-    thermal_job(mesh, case, tensors, &[], &[], runs_root)
+    thermal_job(mesh, case, &BTreeMap::new(), tensors, &[], &[], runs_root)
 }
 
+/// The steady run: `case`'s planes and the nodes of `held`, which only a case with no plane is given.
 fn thermal_job(
     mesh: &VolumeMesh,
     case: &ThermalCase,
+    held: &BTreeMap<usize, Temperature>,
     tensors: &BTreeMap<String, ConductivityTensor>,
     equations: &[rumi_fem::Constraint],
     ties: &[rumi_fem::Tie],
@@ -319,9 +356,10 @@ fn thermal_job(
             detail: "Tet10 conduction is not cross-checked, ADR-0024".into(),
         });
     }
-    let fixed = rumi_thermal::fixed_nodes(mesh, &case.fixed).map_err(|e| Error::Model {
+    let mut fixed = rumi_thermal::fixed_nodes(mesh, &case.fixed).map_err(|e| Error::Model {
         detail: e.to_string(),
     })?;
+    fixed.extend(held);
     let model = inp::Model {
         k: case.k.clone(),
         fixed,
@@ -800,6 +838,32 @@ mod tests {
             0,
             "a run was created"
         );
+    }
+
+    /// oracle: reference CalculiX 2.23, the same model written two ways. Holding the nodes a plane selects
+    /// through `run_thermal_held` is `run_thermal`'s hold of that plane: the same temperatures, from the same
+    /// deck (the run id is the hash of `job.inp`).
+    #[test]
+    fn held_plane_nodes_give_the_planes_temperatures() {
+        let mesh = prism();
+        let plane = |at| FacePlane {
+            axis: Axis::Z,
+            at: Length::new(at),
+        };
+        let case = ThermalCase {
+            fixed: vec![
+                (plane(0.0), Temperature::new(300.0)),
+                (plane(100.0), Temperature::new(400.0)),
+            ],
+            convection: Vec::new(),
+            k: BTreeMap::from([("bar".to_string(), K::new(100.0))]),
+        };
+        let root = fresh_dir("rumi-ccx-held");
+        let planes = run_thermal(&mesh, &case, &root).expect("run_thermal");
+        let held = rumi_thermal::fixed_nodes(&mesh, &case.fixed).expect("fixed_nodes");
+        let nodes = run_thermal_held(&mesh, &held, &case.k, &[], &root).expect("run_thermal_held");
+        assert_eq!(nodes.temperature, planes.temperature);
+        assert_eq!(nodes.run, planes.run);
     }
 
     /// With no equation and no tie the tied entries write the deck the plain ones do: the run id is the

@@ -41,11 +41,20 @@ The run's input hashes cover `job.inp`, so the model is part of the run id.
   element (2 integration points)", and that it "is probably not very well suited for structural calculations
   unless a lot of them are used". It gives no layout; read as one in-plane point (the triangle
   centroid) times 2 Gauss points through the thickness. That is not rumi's `Wedge6` rule (degree-2 three-point
-  triangle times 2-point Gauss: 6 points), and a probe of a quadrature layout was not run, so the layout is
-  unsettled. They agree only where the integrand is constant (a uniform strain state, such as a uniform
-  dT on a statically determinate bar, O3's wedge leg); any comparison with a varying strain is a finding about
-  the rules, not the writer. Section 6.2.1 ("Eight-node brick element", p. 94) says `C3D8` is fully integrated,
-  2x2x2 points.
+  triangle times 2-point Gauss: 6 points). No single-element probe of the layout was run; the runs of #3399 and
+  #3452 settle it as far as they show: with rumi's wedges on those 2 points, the temperatures of the tied triplet
+  (CR #3448) and the displacements of a wedge bar under a varying temperature
+  (`hex_cross_check.rs::wedge6_matches_c3d6_under_a_varying_temperature`) agree with CalculiX within
+  `XCHECK_T` and `XCHECK_U_REL`, and with 6 points they do not (the triplet 8.15e-2 K apart, 5.0e-5 K with the 2).
+  Section 6.2.1 ("Eight-node brick element", p. 94) says `C3D8` is fully integrated, 2x2x2 points.
+- A `C3D8` under a temperature that varies inside it behaves as if the whole hex had the mean of its eight
+  nodal temperature changes (inferred from the runs of #3399, not read from a manual): rumi's `Hex8` takes the
+  varying temperature, and the two agree within `XCHECK_U_REL` only once rumi takes the mean
+  (`hex_cross_check.rs::hex8_matches_c3d8_under_a_varying_temperature`). Neither treatment was assessed as the
+  more accurate.
+- rumi compares with the matched rules on: `rumi_fem::Integration::Calculix` (`ConductionOptions`,
+  `ElasticOptions`), for the CalculiX comparisons only (CR #3448), sets both of the above, and a comparison
+  through a tool also holds the tool's result to the direct solve with the rules off.
 - Constraint cards (amendment with plan #3227, row AU, ADR-0079; rules from the 2.23 manual and AR's probe,
   spike #3056, `agent_docs/knowledge/15-mpc-ties-and-pretension.md`). Written after everything else in the
   deck, equations first.
@@ -68,6 +77,7 @@ The run's input hashes cover `job.inp`, so the model is part of the run id.
     `*STATIC` and in `*HEAT TRANSFER`, between `C3D8` and `C3D10` and between `DC3D8`/`DC3D10`.
   - Entry points: `run_static_tied` and `run_thermal_tied` take `equations: &[rumi_fem::Constraint]` and
     `ties: &[rumi_fem::Tie]`; with both empty they are `run_static` and `run_thermal`, deck and run.
+    `run_thermal_held` takes the held nodes themselves in place of planes (CR #3448), with `equations`.
     A `*EQUATION` and a `*TIE` agree with rumi's elimination to `XCHECK_U_REL` and `XCHECK_T` on the same
     rows; against the closed form, a non-matching tie has a discretisation miss that is not the writer's.
 - Gap reference node (amendment with plan #3304, row AV, ADR-0079; the deck AR's spike ran, #3059, here with
