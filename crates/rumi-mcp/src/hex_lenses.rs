@@ -5,7 +5,7 @@
 //! [`read_run`]): `mesh.vtk` holds the nodes and cells, `tags.json` the regions, the boundary faces and the mid-edge
 //! nodes, and `ties.json` the ties, `[{"slave": "<tag>", "master": "<tag>"}, ...]`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use rumi_core::units::{Length, Point3};
@@ -29,11 +29,12 @@ pub(crate) const TOOL: &str = "hex-lenses";
 ///
 /// # Errors
 /// [`rumi_core::Error::Failed`] `"hex_lenses"`, naming the lens: its largest node radius or `z` range differs
-/// from its solid's by more than the part's own sagitta at `size`, `size²/(8ρ)` (`ρ` its smallest radius of
-/// curvature), the part is refused or not meshed, or neither or both of its seats take the tie. `"drop"` for a
-/// lens naming no region or `mesh.regions` not one per cell, `"invalid mesh"` for a tagged face of `mesh` no
-/// cell owns, `"merge"` for a tag or region in two parts; [`rumi_core::Error::NotImplemented`] as the mesher,
-/// the drop, the merge or the tie give it.
+/// from its solid's by more than the part's own sagitta at `size`, `size²/(8ρ)` (`ρ` its smallest radius, of
+/// the rim or of curvature), a surface node of its solid is farther than that from the part's surfaces (a wrong
+/// curvature or cap radius), the part is refused or not meshed, or neither or both of its seats take the tie.
+/// `"drop"` for a lens naming no region or `mesh.regions` not one per cell, `"invalid mesh"` for a tagged face
+/// of `mesh` no cell owns, `"merge"` for a tag or region in two parts; [`rumi_core::Error::NotImplemented`] as
+/// the mesher, the drop, the merge or the tie give it.
 pub fn tied_mesh(
     mesh: &VolumeMesh,
     lenses: &[CappedDisc],
@@ -248,44 +249,92 @@ fn failed(detail: String) -> rumi_core::Error {
     }
 }
 
-/// The largest radius about `disc`'s axis and the least and greatest height along it of `nodes`, in mm.
-fn extent(disc: &CappedDisc, nodes: impl Iterator<Item = Point3>) -> [f64; 3] {
+/// `p`'s radius about `disc`'s axis and its height along it from the frame's origin, in mm.
+fn radius_height(disc: &CappedDisc, p: Point3) -> [f64; 2] {
     let xyz = |x: Length, y: Length, z: Length| [x.value(), y.value(), z.value()];
     let f = &disc.frame;
     let (o, a) = (
         xyz(f.origin.x, f.origin.y, f.origin.z),
         xyz(f.z_axis.x, f.z_axis.y, f.z_axis.z),
     );
+    let p = xyz(p.x, p.y, p.z);
+    let d: [f64; 3] = std::array::from_fn(|k| p[k] - o[k]);
+    let z: f64 = (0..3).map(|k| d[k] * a[k]).sum();
+    let off: [f64; 3] = std::array::from_fn(|k| d[k] - z * a[k]);
+    [off[0].hypot(off[1]).hypot(off[2]), z]
+}
+
+/// The largest radius about `disc`'s axis and the least and greatest height along it of `nodes`, in mm.
+fn extent(disc: &CappedDisc, nodes: impl Iterator<Item = Point3>) -> [f64; 3] {
     nodes.fold([0.0, f64::INFINITY, f64::NEG_INFINITY], |[r, lo, hi], p| {
-        let p = xyz(p.x, p.y, p.z);
-        let d: [f64; 3] = std::array::from_fn(|k| p[k] - o[k]);
-        let z: f64 = (0..3).map(|k| d[k] * a[k]).sum();
-        let off: [f64; 3] = std::array::from_fn(|k| d[k] - z * a[k]);
-        let radius = off[0].hypot(off[1]).hypot(off[2]);
+        let [radius, z] = radius_height(disc, p);
         [r.max(radius), lo.min(z), hi.max(z)]
     })
 }
 
-/// Refuses `lens`, `disc`'s mesh, when it does not fill the region of `disc`'s name in `mesh`. Both meshes'
-/// nodes lie on the true surfaces, so their extents differ by at most the sagitta of a chord of length `size`.
+/// The distance in mm from `p`, a radius and height, to the segment from `a` to `b`.
+fn to_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let (u, v) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
+    let len2 = u[0] * u[0] + u[1] * u[1];
+    let t = if len2 > 0.0 {
+        ((u[0] * v[0] + u[1] * v[1]) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (v[0] - t * u[0]).hypot(v[1] - t * u[1])
+}
+
+/// The distance in mm from `p`, a radius and height, to `face`, whose vertex is at height `vertex`, out to
+/// radius `rim`: its cap, the flat annulus beyond a cap that stops short, and the height at which it ends.
+fn to_cap_side(p: [f64; 2], face: &CapFace, vertex: f64, rim: f64) -> (f64, f64) {
+    let reach = face.cap_radius.map_or(rim, Length::value);
+    let (cap, edge) = match face.profile {
+        Profile::Flat => (to_segment(p, [0.0, vertex], [reach, vertex]), vertex),
+        Profile::Sphere { radius } => {
+            let big = radius.value();
+            let centre = vertex + big;
+            let edge = centre - big.signum() * (big * big - reach * reach).sqrt();
+            // The nearest point of the sphere is on the radius through `p`; off the cap, the cap's edge is.
+            let from_centre = p[0].hypot(p[1] - centre);
+            let on_cap = (p[1] - centre) * big <= 0.0 && p[0] * big.abs() <= reach * from_centre;
+            let distance = if on_cap {
+                (from_centre - big.abs()).abs()
+            } else {
+                (p[0] - reach).hypot(p[1] - edge)
+            };
+            (distance, edge)
+        }
+    };
+    (cap.min(to_segment(p, [reach, edge], [rim, edge])), edge)
+}
+
+/// The distance in mm from `p` to the surfaces of `disc`: its front and back caps with their annuli, and its rim.
+fn off_surface(disc: &CappedDisc, p: Point3) -> f64 {
+    let p = radius_height(disc, p);
+    let rim = disc.radius.value();
+    let (front, z0) = to_cap_side(p, &disc.front, 0.0, rim);
+    let (back, z1) = to_cap_side(p, &disc.back, disc.thickness.value(), rim);
+    front.min(back).min(to_segment(p, [rim, z0], [rim, z1]))
+}
+
+/// Refuses `lens`, `disc`'s mesh, when it does not fill the region of `disc`'s name in `mesh`: the extents of the
+/// two differ, or a surface node of the region is off `disc`'s surfaces, by more than the sagitta of a chord of
+/// length `size`. A right part's solid has its nodes on those surfaces.
 fn check_is_its_solid(
     disc: &CappedDisc,
     size: Length,
     mesh: &VolumeMesh,
     lens: &VolumeMesh,
 ) -> Result<(), rumi_core::Error> {
-    let cells = mesh
-        .regions
-        .iter()
-        .enumerate()
-        .filter(|(_, r)| **r == disc.name);
-    let solid = cells.flat_map(|(c, _)| {
-        let mids = mesh.tet_mids.get(c).into_iter().flatten();
-        mesh.tets[c].iter().chain(mids).map(|&n| mesh.nodes[n])
-    });
-    let (part, solid) = (
+    let others: Vec<&str> = (mesh.regions.iter().map(String::as_str))
+        .filter(|r| *r != disc.name)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let solid = drop_regions(mesh, &others)?;
+    let (part, own) = (
         extent(disc, lens.nodes.iter().copied()),
-        extent(disc, solid),
+        extent(disc, solid.nodes.iter().copied()),
     );
     let rho = [disc.front.profile, disc.back.profile]
         .into_iter()
@@ -295,10 +344,21 @@ fn check_is_its_solid(
         })
         .fold(disc.radius.value(), f64::min);
     let sagitta = size.value() * size.value() / (8.0 * rho);
-    if (0..3).any(|k| (part[k] - solid[k]).abs() > sagitta) {
+    if (0..3).any(|k| (part[k] - own[k]).abs() > sagitta) {
         return Err(failed(format!(
             "{}: the part is not the solid it replaces: largest radius, least and greatest z are {part:?} mm \
-             in the part and {solid:?} mm in the solid, more than {sagitta} mm apart",
+             in the part and {own:?} mm in the solid, more than {sagitta} mm apart",
+            disc.name
+        )));
+    }
+    let off = (solid.boundary.values().flatten().flatten())
+        .chain(solid.boundary_mids.values().flatten().flatten())
+        .map(|&n| off_surface(disc, solid.nodes[n]))
+        .fold(0.0, f64::max);
+    if off > sagitta {
+        return Err(failed(format!(
+            "{}: the part is not the solid it replaces: a surface node of the solid is {off} mm off the part's \
+             surfaces, more than {sagitta} mm",
             disc.name
         )));
     }
@@ -335,7 +395,6 @@ fn seat_tie(mesh: &VolumeMesh, lens: &str) -> Result<Tie, rumi_core::Error> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
 
     use rumi_core::tolerance::IMPORT_BOOLEAN;
@@ -568,5 +627,26 @@ mod tests {
         let e =
             tied_mesh(&solid, &taller, Length::new(H_MM)).expect_err("a taller lens is refused");
         assert!(e.to_string().contains("lens2"), "{e}");
+    }
+
+    /// Given the triplet's lenses with lens1's back at -400 mm for -40, or lens3's at -25 for -50; each keeps its
+    /// rim radius and `z` range.
+    /// oracle: property the part must be the solid it replaces, to its own sagitta
+    #[test]
+    fn a_lens_with_the_wrong_curvature_is_refused() {
+        let solid = triplet("curvature");
+        for (k, back, name) in [(0, -400.0, "lens1"), (2, -25.0, "lens3")] {
+            let mut wrong = lenses();
+            wrong[k].back.profile = Profile::Sphere {
+                radius: Length::new(back),
+            };
+            let e = tied_mesh(&solid, &wrong, Length::new(H_MM))
+                .expect_err("a lens with the wrong curvature is refused");
+            let rumi_core::Error::Failed { what, detail } = e else {
+                panic!("expected Failed, got {e}");
+            };
+            assert_eq!(what, "hex_lenses");
+            assert!(detail.contains(name), "{detail}");
+        }
     }
 }

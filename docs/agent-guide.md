@@ -152,8 +152,9 @@ with the quad faces, `regions`, and `hexes`, `wedges` and `ties`
 in `faces`.
 
 `invalid_request`, naming `hex_solids`: another mesher or order, an empty list, another `kind`, a name no solid
-has, a part that is not the solid it replaces (size or height), or a lens neither or both of whose seats take the
-tie.
+has, a part that is not the solid it replaces (size, height or curvature: every surface node of the solid must lie
+on the part's surfaces to within `size_mm² / (8ρ)`, `ρ` the part's smallest rim or curvature radius), or a lens
+neither or both of whose seats take the tie.
 
 `thermal_steady` takes the same `mesh` object: it builds or hits the `hex-lenses` run, which is the thermal run's
 upstream, and solves with the run's `ties.json`, so the request names no tie. Its loads are as on any mesh:
