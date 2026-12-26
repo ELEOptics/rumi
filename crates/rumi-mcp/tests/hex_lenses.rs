@@ -324,16 +324,20 @@ fn the_tied_mesh_passes_the_checkers_and_reproduces() {
 fn thermal_is_within_r9s_band_of_the_all_tet_run() {
     let root = runs("hex_lenses_thermal");
     let sizes = [H_MM, H_MM / 2.0];
-    let mean = |hex: bool, size: usize, tag: &str| {
-        let mesh = mesh_request(sizes[size], hex);
-        let m = run_ok("mesh", &mesh, &root);
-        let t = run_ok("thermal_steady", &thermal_request(&mesh), &root);
-        face_mean(&root, &m.run_id, &t.run_id, tag, "T_K")
-    };
+    // Each case's mesh and thermal run ids, at `H` and `H / 2`.
+    let [tied_runs, tet_runs] = [true, false].map(|hex| {
+        sizes.map(|h| {
+            let mesh = mesh_request(h, hex);
+            let m = run_ok("mesh", &mesh, &root);
+            let t = run_ok("thermal_steady", &thermal_request(&mesh), &root);
+            (m.run_id, t.run_id)
+        })
+    });
     for k in 0..6 {
         let tag = format!("opt:{k}");
-        let tied = [mean(true, 0, &tag), mean(true, 1, &tag)];
-        let tet = [mean(false, 0, &tag), mean(false, 1, &tag)];
+        let mean = |(m, t): &(String, String)| face_mean(&root, m, t, &tag, "T_K");
+        let tied = tied_runs.each_ref().map(mean);
+        let tet = tet_runs.each_ref().map(mean);
         let (off, band) = off_and_band(tied, tet);
         println!("{tag}: tied {tied:?}, all-tet {tet:?}, off {off}, band {band}");
         assert!(off <= band, "{tag}: off {off} K, band {band} K");
@@ -440,17 +444,21 @@ fn thermal_matches_calculix_on_the_same_mesh() {
 fn structure_is_within_r9s_band_of_the_all_tet_run() {
     let root = runs("hex_lenses_structural");
     let sizes = [H_MM, H_MM / 2.0];
-    let mean = |hex: bool, size: usize, tag: &str| {
-        let mesh = mesh_request(sizes[size], hex);
-        let m = run_ok("mesh", &mesh, &root);
-        let t = run_ok("thermal_steady", &thermal_request(&mesh), &root);
-        let s = run_ok("structural_static", &structural_request(&t.run_id), &root);
-        face_mean(&root, &m.run_id, &s.run_id, tag, "u_mm")
-    };
+    // Each case's mesh and structural run ids, at `H` and `H / 2`.
+    let [tied_runs, tet_runs] = [true, false].map(|hex| {
+        sizes.map(|h| {
+            let mesh = mesh_request(h, hex);
+            let m = run_ok("mesh", &mesh, &root);
+            let t = run_ok("thermal_steady", &thermal_request(&mesh), &root);
+            let s = run_ok("structural_static", &structural_request(&t.run_id), &root);
+            (m.run_id, s.run_id)
+        })
+    });
     for k in 0..6 {
         let tag = format!("opt:{k}");
-        let tied = [mean(true, 0, &tag), mean(true, 1, &tag)];
-        let tet = [mean(false, 0, &tag), mean(false, 1, &tag)];
+        let mean = |(m, s): &(String, String)| face_mean(&root, m, s, &tag, "u_mm");
+        let tied = tied_runs.each_ref().map(mean);
+        let tet = tet_runs.each_ref().map(mean);
         let (off, band) = off_and_band(tied, tet);
         println!("{tag}: tied {tied:?}, all-tet {tet:?}, off {off}, band {band}");
         assert!(off <= band, "{tag}: off {off} mm, band {band} mm");
