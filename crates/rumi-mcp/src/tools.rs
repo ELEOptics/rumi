@@ -1495,7 +1495,7 @@ pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolErr
     use std::fmt::Write;
     let req: InspectRequest = parse(req)?;
     let mesh_run = open_run("mesh_run_id", &req.mesh_run_id, runs_root)?;
-    // `inspect` reports tets and validates the whole mesh; how a tied mesh is validated is not decided.
+    // `inspect` reports tets and validates the whole mesh, while a tied mesh is checked part by part (ADR-0088).
     if mesh_run.manifest.tool == hex_lenses::TOOL {
         return Err(refuse_hex_lenses("inspect", &mesh_run.id));
     }
