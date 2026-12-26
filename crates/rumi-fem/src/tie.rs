@@ -235,10 +235,12 @@ fn locate_quad(c: [V3; 4], q: V3) -> Option<QuadHit> {
 /// the first of its triangles.
 ///
 /// The point-in-triangle decision is `rumi_predicates::orient3d` against an apex off the face (ADR-0007).
-/// A node the exact test finds in no face takes the nearest point of the nearest master face (clamped) when it is
-/// off it by at most `TIE_REACH` times the length of that face's nearest edge (`COINCIDENT` at least); past it, or
-/// off the plane of the face it is inside by more than `COINCIDENT`, it is [`Error::Constraint`] naming the node and the tie (the message says "triangle", "quad" or "face"
-/// by the master tag's face kinds).
+/// A face holds a node only when the node is within `COINCIDENT` of its plane: no gap normal to the master is tied,
+/// inside the face or beside it (ADR-0079). A node the exact test finds in no face takes the nearest point of the
+/// nearest such face (clamped) when it is off it, in the plane, by at most `TIE_REACH` times the length of that
+/// face's nearest edge (`COINCIDENT` at least). Otherwise it is [`Error::Constraint`] naming the node, the tie and
+/// the in-plane distance and reach applied, or that no face's plane holds the node (the message says "triangle",
+/// "quad" or "face" by the master tag's face kinds).
 ///
 /// A master quad interpolates bilinearly (Quad4, ADR-0088): `(ξ, η)` by the closed-form inverse of the planar
 /// bilinear map, in or out by `orient3d` on the quad's two triangles. A tag may hold triangles and quads.
@@ -315,7 +317,7 @@ pub fn tie_rows(
         // a face is a triangle (`Ok`) or a quad (`Err`), with its weights
         type Found = (Result<usize, usize>, Vec<f64>);
         let mut found: Option<Found> = None;
-        // the exact test first, then the nearest face within the reach of the node
+        // the exact test first, then the nearest face, of those whose plane holds the node, and its reach
         let mut nearest: Option<(f64, f64, Found)> = None;
         let mut consider = |face: Result<usize, usize>,
                             off_plane: f64,
@@ -323,7 +325,10 @@ pub fn tie_rows(
                             l: Vec<f64>,
                             clamped: Vec<f64>,
                             c: &[V3]| {
-            if inside && off_plane.abs() <= coincident {
+            if off_plane.abs() > coincident {
+                return false;
+            }
+            if inside {
                 found = Some((face, l));
                 return true;
             }
@@ -332,7 +337,8 @@ pub fn tie_rows(
             let at: V3 = std::array::from_fn(|k| (0..c.len()).map(|i| w[i] * c[i][k]).sum());
             let d = dot(sub(at, q), sub(at, q)).sqrt();
             if nearest.as_ref().is_none_or(|(best, ..)| d < *best) {
-                nearest = Some((d, nearest_edge(c, q), (face, w)));
+                let limit = coincident.max(TIE_REACH.param().value() * nearest_edge(c, q));
+                nearest = Some((d, limit, (face, w)));
             }
             false
         };
@@ -371,20 +377,24 @@ pub fn tie_rows(
                 }
             }
         }
-        if found.is_none() {
-            let reach = TIE_REACH.param().value();
-            found = nearest
-                .filter(|&(d, edge, _)| d <= coincident.max(reach * edge))
-                .map(|(.., f)| f);
-        }
-        let Some((face, w)) = found else {
-            return Err(refuse(
+        let placed = found.map_or_else(
+            || match nearest {
+                Some((d, limit, f)) if d <= limit => Ok(f),
+                Some((d, limit, _)) => Err(format!(
+                    "the nearest face is {d} mm in-plane, the reach is {limit} mm"
+                )),
+                None => Err("no face's plane holds it".to_string()),
+            },
+            Ok,
+        );
+        let (face, w) = placed.map_err(|why| {
+            refuse(
                 rows.len(),
                 format!(
-                    "slave node {node} is off every master {kind} by more than COINCIDENT ({coincident} mm)"
+                    "slave node {node} is off every master {kind} by more than COINCIDENT ({coincident} mm): {why}"
                 ),
-            ));
-        };
+            )
+        })?;
         let (nodes, w) = match face {
             Ok(t) if interp == Interp::Tri6 && mids.is_some() => {
                 let mut nodes = tris[t].to_vec();
@@ -716,5 +726,62 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(e.contains("node 32") && e.contains("s→m"), "{e}");
+    }
+
+    /// Master tag `m`: the square [0, 2]² as two Tri3 or one Quad4; slave tag `s`: three nodes in its plane,
+    /// the first at `(x, y, z)`.
+    fn square(quad: bool, x: f64, y: f64, z: f64) -> VolumeMesh {
+        let mut mesh = VolumeMesh {
+            nodes: vec![
+                p(0.0, 0.0),
+                p(2.0, 0.0),
+                p(2.0, 2.0),
+                p(0.0, 2.0),
+                p3(x, y, z),
+                p(0.5, 1.5),
+                p(1.5, 0.5),
+            ],
+            ..VolumeMesh::default()
+        };
+        if quad {
+            mesh.boundary_quads.insert("m".into(), vec![[0, 1, 2, 3]]);
+        } else {
+            mesh.boundary.insert("m".into(), vec![[0, 1, 2], [0, 2, 3]]);
+        }
+        mesh.boundary.insert("s".into(), vec![[4, 5, 6]]);
+        mesh
+    }
+
+    #[test]
+    fn a_gap_normal_to_the_master_is_refused_inside_and_beside_the_face() {
+        // oracle: spec ADR-0079 (no gapped interface); ADR-0088 (the reach is the in-plane chord sagitta)
+        for (quad, kind) in [(false, "triangle"), (true, "quad")] {
+            for (x, y) in [(1.3, 0.4), (2.1, 1.0)] {
+                for z in [0.001, 0.01, 0.19, -0.01] {
+                    let case = format!("{kind} at ({x}, {y}, {z})");
+                    let e = tie_rows(&square(quad, x, y, z), &tie(), Interp::Tri3, 1)
+                        .expect_err(&case)
+                        .to_string();
+                    let want = format!("node 4 is off every master {kind} by more than COINCIDENT");
+                    assert!(e.contains(&want), "{case}: {e}");
+                    assert!(e.contains("no face's plane holds it"), "{case}: {e}");
+                }
+                // in the plane, inside or beside within the reach (0.1 of the 2 mm edge), it is tied
+                let rows = tie_rows(&square(quad, x, y, 0.0), &tie(), Interp::Tri3, 1).unwrap();
+                assert_eq!(rows.len(), 3);
+            }
+        }
+    }
+
+    #[test]
+    fn a_refusal_past_the_reach_names_the_in_plane_distance_and_the_reach() {
+        // oracle: closed form: (2.5, 1) is 0.5 mm from the square, TIE_REACH x 2 mm = 0.2 mm
+        for quad in [false, true] {
+            let e = tie_rows(&square(quad, 2.5, 1.0, 0.0), &tie(), Interp::Tri3, 1)
+                .unwrap_err()
+                .to_string();
+            assert!(e.contains("by more than COINCIDENT"), "{e}");
+            assert!(e.contains("mm in-plane, the reach is 0.2"), "{e}");
+        }
     }
 }
