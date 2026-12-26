@@ -16,7 +16,7 @@ One or several solids per model. Several solids become one bonded mesh (below).
   above, #3325's B1), `recover_split` (`recover` with E4-08 step 1's split rounds, CR #3223), `refine_frozen_graded` at sqrt 2 h (`INTERIOR_SIZE_BAND`: no
   tet outside the driver's exception with a longer edge) and `GRADE_SLOPE` (ADR-0083: nor one with an edge over the size
   field grown from the surface's own edge lengths at 0.35 mm per mm; `tests/graded_stc08.rs`, the user's 15% bar on nist
-  stc_08, fetched tier), `improve` (its stall end test: `tests/stall_rule.rs`; its flips, insertions and smoothing can lengthen
+  stc_08, fetched tier), `improve` (its stall end test: `tests/stall_rule.rs`; its flips, merges, insertions and smoothing can lengthen
   some edges again: the slab of `fixtures/heat_load` at 0.1 mm ends with interior edges to 2.12 h, median 1.00 h, 90%
   of all edges within h / sqrt 2 to sqrt 2 h; ADR-0071), then every `Check::ALL`. The region
   is the product name, face tags of one solid are `brep:<i>` (several: below). Before the checks it
