@@ -154,8 +154,9 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   favour of the export's per-region stress (`stress_at_nodes`, below; the user, 2026-12-08, ADR-0062); the
   function itself is unchanged.
 - `stress_at_nodes(mesh, material, loads, u) -> Result<NodalStress, Error>`: per region, `(node, σ)` for every
-  node of that region's tets, ascending by node, σ the volume-weighted mean, over the node's tets in that region,
-  of each tet's stress evaluated at the node itself: on a Tet10 mesh `σ = D (B(node) u − α ΔT(node))` with B
+  node of that region's cells, ascending by node, σ the volume-weighted mean, over the node's cells in that region,
+  of each tet's stress evaluated at the node itself (and each hex's or wedge's centroid stress, below): on a
+  Tet10 mesh `σ = D (B(node) u − α ΔT(node))` with B
   through the isoparametric Jacobian at the node's own natural coordinates and ΔT the node's, so a strain that is
   linear in the tet is read where it is asked for (on a face: the stress on the face; `nodal_stress` of the
   centroid stresses reads 0.875 of a pure bending stress at the surface of a one-element-deep beam and 0.56 on

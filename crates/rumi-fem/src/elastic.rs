@@ -1124,9 +1124,9 @@ pub(crate) fn stress_inputs(
 }
 
 /// Per-region stress at the nodes, in [`crate::nodal_stress`]'s shape: for each region of `mesh.regions`,
-/// `(node, σ)` for every node of that region's tets, ascending by node, σ the volume-weighted mean, over
-/// the node's tets in that region only, of each tet's own stress **at that node**. A node shared by two
-/// regions gets one value in each, never a blend.
+/// `(node, σ)` for every node of that region's cells, ascending by node, σ the volume-weighted mean, over
+/// the node's cells in that region only, of each tet's own stress **at that node** (a hex's or wedge's: below).
+/// A node shared by two regions gets one value in each, never a blend.
 ///
 /// A hex or wedge gives each of its nodes its centroid stress, as [`crate::element_stress`] has it, weighted
 /// by its volume `∫ det J dV`.

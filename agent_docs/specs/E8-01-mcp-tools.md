@@ -286,9 +286,9 @@ empty one, parses, runs and hashes as before.
 
 - `nodal_stress`: boolean (default false). Deprecated (the user, 2026-12-08; ADR-0062): use `export: "regions"`
   instead. `true` still writes `stress_nodal.json`, unchanged, but its value at a node is the volume-weighted
-  mean of its tets' centroid stresses, which reads low on a face under bending (0.56 of the face's stress at the
+  mean of its cells' centroid stresses, which reads low on a face under bending (0.56 of the face's stress at the
   centre of `rumi-structural/tests/window_pressure.rs`'s window, Tet10), where the export's `sigma_Pa` is each
-  element's stress taken at the node (0.9999 there).
+  tet's stress taken at the node (0.9999 there; a hex or wedge gives its centroid stress).
 
 - `pressure`: array of `{"face": "<name>", "p_pa": n}` (default `[]`): the pressure acts on the named boundary
   face, positive pushing into the body. `face` is named as a face mount's is; an unknown name or a face listed

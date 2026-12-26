@@ -415,8 +415,8 @@ mod tests {
 
     #[test]
     fn nodal_stress_wrong_lengths_are_errors() {
-        // oracle: spec, `nodal_stress`' rustdoc: regions or sigma without one entry per tet is SourceLength
-        // with nodes the tet count.
+        // oracle: spec, `nodal_stress`' rustdoc: regions or sigma without one entry per cell is SourceLength
+        // with nodes the cell count.
         let m = crate::one_tet();
         let s = voigt([0.0; 6]);
         assert_eq!(

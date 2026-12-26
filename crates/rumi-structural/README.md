@@ -36,10 +36,11 @@ builds check a split mesh, ADR-0067; the user approved the edge 2026-12-08); nev
   `Error::Failed`, `elastic solve`. Run inputs `rollers`, `material`, `body_force`, `mounts` and `nodal_stress`.
   `nodal_stress: true` also writes `stress_nodal.json` beside `stress.json` (per region: `nodes` ascending and,
   in the same order, `sigma_Pa`, `von_mises_Pa`, `principal_Pa`, each the volume-weighted mean of that region's
-  tets at the node, `rumi_fem::nodal_stress`; an interface node has one value per region); a non-finite value is
+  cells at the node, a hex or wedge with its centroid stress, `rumi_fem::nodal_stress`; an interface node has one
+  value per region); a non-finite value is
   `Error::Failed`, `nodal stress`. `export.json` is unchanged (ADR-0018). `stress_nodal.json` is deprecated
   (the user, 2026-12-08; ADR-0062): use the export's regions (`ExportDetail::Regions`), whose `sigma_Pa` is each
-  element's stress taken at the node; the mean of centroid stresses reads low on a face under bending (0.56 of
+  tet's stress taken at the node (a hex or wedge gives its centroid stress); the mean of centroid stresses reads low on a face under bending (0.56 of
   the face's stress on the window of `tests/window_pressure.rs`). It is still written, unchanged, when asked for.
 - `options.mesh: Option<&VolumeMesh>`: the caller opens the thermal run's one upstream mesh run by its mesher
   (`rumi_mesh_gmsh::open_mesh`, `rumi_mesh_inhouse::open_mesh`) and passes it; the run, files and refusals are
@@ -75,8 +76,9 @@ let run = run_static(
 ```
 - `options.export: ExportDetail`: `export.json` carrying as much as the `ExportDetail` asks (ADR-0062; re-exported from
   `rumi-mesh`). `Faces` is the same run, id and bytes. `Stress` adds, per face, its `region`, the `T_K` the run
-  was solved with and `sigma_Pa` (each of the region's elements' stress evaluated at the node itself, their volume-weighted mean,
-  `rumi_fem::stress_at_nodes`: on a face, the stress on the face; `stress_nodal.json` keeps the mean of centroid
+  was solved with and `sigma_Pa` (each of the region's tets' stress evaluated at the node itself and each of its
+  hexes' and wedges' centroid stress, their volume-weighted mean, `rumi_fem::stress_at_nodes`: on a face of tets,
+  the stress on the face; `stress_nodal.json` keeps the mean of centroid
   stresses, `rumi_fem::nodal_stress`), and per region
   `peak_tensile_Pa` (the largest principal stress of that stress over its nodes) and `peak_tensile_node`, and `reactions`:
   the force each roller and each mount applies to the body (`rumi_fem::reactions` summed over the components it
@@ -140,7 +142,8 @@ let run = run_static(
   `Compressibility`, `apparent_modulus`: re-exports from `rumi-fem`.
 - `options.ties: &[Tie]` (plan 3227, ADR-0079): `Tie { slave, master }`, two boundary face tag names of the run's mesh
   (`rumi_fem::Tie`, re-exported). Each slave node is held to the master tag's faces by `rumi_fem::tie_rows` (3
-  components; Tri6 on a Tet10 mesh, Tri3 on Tet4), solved with `rumi_fem::solve_elastic_constrained`; a slave node
+  components; a master quad by Quad4, a master triangle by Tri6 on a Tet10 mesh, Tri3 on Tet4),
+  solved with `rumi_fem::solve_elastic_constrained`; a slave node
   carries no reaction (`reactions_constrained`). `ties` is the run input `ties` only when not empty, so with none the
   run keeps its id (`src/lib.rs` tests `no_ties_keeps_the_run_id_and_writes_no_input`). `Error::Failed` (`tie`): a
   slave node component a roller or mount also holds (`slave node <i> of tie <slave>→<master> is also held by mount

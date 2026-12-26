@@ -1,5 +1,5 @@
 //! Linear static thermo-elasticity: a thermal run's temperatures in, nodal displacements on tagged faces
-//! and per-tet stresses out (and, on request, `nodal_stress: true`, the per-region nodal stress in
+//! and per-cell stresses out (and, on request, `nodal_stress: true`, the per-region nodal stress in
 //! `stress_nodal.json`), as a provenance run whose upstream is the thermal run. Never depends on
 //! `rumi-thermal`.
 
@@ -97,8 +97,9 @@ pub struct StaticOptions<'a> {
     /// without them.
     pub pretension: &'a [Pretension],
     /// Ties of two boundary face tags of the run's mesh (ADR-0079): each node of a tie's slave tag is held to the
-    /// master tag's faces (Tri6 on a Tet10 mesh, Tri3 on Tet4). The same `rumi_fem::Tie` (owned tag names), not a
-    /// borrowed twin: the rows are built from it here. Empty is the run without ties.
+    /// master tag's faces (a quad by Quad4; a triangle by Tri6 on a Tet10 mesh, Tri3 on Tet4). The same
+    /// `rumi_fem::Tie` (owned tag names), not a borrowed twin: the rows are built from it here. Empty is the run
+    /// without ties.
     pub ties: &'a [Tie],
     /// The mesh of the thermal run's one upstream mesh run, when the caller has opened it by its mesher (the
     /// caller's contract; it is not compared); `None` reads it with `rumi_mesh_gmsh::open_mesh`.
@@ -240,14 +241,16 @@ fn support_forces(
 /// `mounts` and `nodal_stress` are run inputs beside `rollers`, `material` and `body_force`. `nodal_stress: true`
 /// also writes `stress_nodal.json` beside `stress.json`: per region, `nodes` ascending and, in the same order,
 /// `sigma_Pa`, `von_mises_Pa` and `principal_Pa` as `stress.json` has them, each the volume-weighted mean of that
-/// region's tets at the node (`rumi_fem::nodal_stress`), so an interface node has one value per region; a
-/// non-finite value is `Error::Failed` (`nodal stress`).
+/// region's cells (tets, hexes, wedges; a hex or wedge with its centroid stress) at the node
+/// (`rumi_fem::nodal_stress`), so an interface node has one value per region; a non-finite value is
+/// `Error::Failed` (`nodal stress`).
 ///
 /// **Export** (`options.export`, ADR-0062): [`ExportDetail::Faces`] is the plain export; from
 /// [`ExportDetail::Stress`] up each face also carries its `region`, the `T_K` the run was solved with and
-/// `sigma_Pa` at its nodes (each element's stress evaluated at the node itself, the volume-weighted mean over the
-/// region's elements there, `rumi_fem::stress_at_nodes`: on a face, the stress on the face; `stress_nodal.json`
-/// keeps the mean of centroid stresses), and each region its `peak_tensile_Pa` (the largest principal stress of
+/// `sigma_Pa` at its nodes (each tet's stress evaluated at the node itself and each hex's or wedge's centroid
+/// stress, the volume-weighted mean over the region's cells there, `rumi_fem::stress_at_nodes`: on a face of tets,
+/// the stress on the face; `stress_nodal.json` keeps the mean of centroid stresses), and each region its
+/// `peak_tensile_Pa` (the largest principal stress of
 /// that stress over its nodes) and `peak_tensile_node`, and `reactions` holds the force each roller and each mount
 /// applies to the body (`rumi_fem::reactions` summed over the components it holds; a component two supports hold
 /// is the first one's); [`ExportDetail::Regions`] adds each region's `nodes`, `xyz_mm`, `cells`, `T_K`, `u_mm` and
@@ -924,7 +927,7 @@ fn refuse_tet_only_loads(
     let refused = [
         (
             !options.pressure.is_empty(),
-            "a pressure on a mesh with hexes or wedges, on a tag with quads or triangles (pressure faces are tet-only)",
+            "a pressure on a mesh with hexes or wedges",
         ),
         (
             options.gravity.is_some(),
@@ -1287,15 +1290,15 @@ fn static_run(
         }
         .map_err(|e| rows.refusal(e, "elastic solve"))?;
         finite_displacement(&u)?;
-        // One entry per tet, in tet id order: Tet4 stress is constant per tet; on a Tet10 mesh it is
-        // the stress at the tet's centroid (ADR-0024).
+        // One entry per cell, in ADR-0058's order (tets, hexes, wedges): Tet4 stress is constant per tet;
+        // a Tet10's (ADR-0024), a hex's and a wedge's is the stress at its centroid.
         let sigma = match &tet_material {
             TetMaterials::Isotropic(m) => rumi_fem::element_stress(mesh, m, &loads, &u),
             TetMaterials::General(m) => rumi_fem::element_stress_general(mesh, m, &loads, &u),
         }
         .map_err(|e| failed("element stress", e.to_string()))?;
         let stress = stress_entries(&sigma, &mesh.regions)?;
-        // `stress_nodal.json`: the mean, at each node, of its tets' centroid stresses.
+        // `stress_nodal.json`: the mean, at each node, of its cells' centroid stresses.
         let stress_nodal = if nodal_stress {
             let nodal = rumi_fem::nodal_stress(mesh, &sigma)
                 .map_err(|e| failed("nodal stress", e.to_string()))?;
@@ -1304,8 +1307,8 @@ fn static_run(
             None
         };
         // The export's stress (ADR-0062): each tet's stress at the node itself, so a stress that varies
-        // across an element (bending) is followed to the face. The peak is taken from it, which also
-        // checks it is finite.
+        // across a tet (bending) is followed to the face; a hex or wedge gives its centroid stress. The
+        // peak is taken from it, which also checks it is finite.
         let export_sigma = if export == ExportDetail::Faces {
             None
         } else {
@@ -1558,8 +1561,8 @@ fn stress_values(s: [Stress; 6]) -> Result<([f64; 6], f64, [f64; 3]), f64> {
     }
 }
 
-/// `stress.json`'s entries: per tet, in tet id order, `id`, `region`, `sigma_Pa`, `von_mises_Pa` and
-/// `principal_Pa`. A non-finite value, or a stress count other than the region count, is
+/// `stress.json`'s entries: per cell, in ADR-0058's order (tets, hexes, wedges), `id`, `region`, `sigma_Pa`,
+/// `von_mises_Pa` and `principal_Pa`. A non-finite value, or a stress count other than the region count, is
 /// `Error::Failed` (`element stress`), not a `null` in the file or a truncated file.
 fn stress_entries(sigma: &[[Stress; 6]], regions: &[String]) -> Result<Vec<Value>, Error> {
     if sigma.len() != regions.len() {
@@ -1576,7 +1579,7 @@ fn stress_entries(sigma: &[[Stress; 6]], regions: &[String]) -> Result<Vec<Value
             let (sigma_pa, von_mises_pa, principal_pa) =
                 stress_values(s).map_err(|v| Error::Failed {
                     what: "element stress",
-                    detail: format!("tet {t} ({region}) has a non-finite stress value {v}"),
+                    detail: format!("cell {t} ({region}) has a non-finite stress value {v}"),
                 })?;
             Ok(json!({
                 "id": t,
@@ -2280,6 +2283,40 @@ mod tests {
     }
 
     #[test]
+    fn hex_and_wedge_refusals_name_the_cell_and_the_pressure() {
+        // oracle: spec, `stress_entries`' rustdoc (one entry per cell, a non-finite value is `element stress`)
+        // and #3499: the detail names the cell by its index and region, not as a tet, and a pressure on a
+        // mesh with hexes or wedges is refused in those words.
+        let ok = [Stress::new(1.0e6); 6];
+        let mut bad = ok;
+        bad[0] = Stress::new(f64::NAN);
+        let regions = ["hex", "wedge", "wedge"].map(String::from);
+        for (cell, region) in regions.iter().enumerate() {
+            let mut sigma = [ok; 3];
+            sigma[cell] = bad;
+            let e = stress_entries(&sigma, &regions).unwrap_err();
+            let want = format!("cell {cell} ({region})");
+            assert!(
+                matches!(e, Error::Failed { what: "element stress", ref detail }
+                    if detail.starts_with(&want)),
+                "{e:?}"
+            );
+        }
+        let pressure = [Pressure {
+            face: "x0".to_string(),
+            p: Stress::new(1e5),
+        }];
+        let what = hex_refusal(
+            &hex_bar(),
+            StaticOptions {
+                pressure: &pressure,
+                ..Default::default()
+            },
+        );
+        assert_eq!(what, "a pressure on a mesh with hexes or wedges");
+    }
+
+    #[test]
     fn pressure_on_a_quad_tag_is_not_implemented() {
         // oracle: property, plan 3390's Non-goals: pressure faces are tet-only, so a pressure on a tag
         // with quads, or on a triangle tag of a mesh with hexes or wedges, is refused by name before any
@@ -2401,7 +2438,7 @@ mod tests {
 
     #[test]
     fn stress_region_count_mismatch_is_an_error() {
-        // oracle: spec, `stress_entries`' rustdoc: one entry per tet, so two stresses and one region
+        // oracle: spec, `stress_entries`' rustdoc: one entry per cell, so two stresses and one region
         // fail instead of `zip` truncating stress.json to one entry.
         let s = [Stress::new(1.0e6); 6];
         let r = stress_entries(&[s, s], &["glass".to_string()]);

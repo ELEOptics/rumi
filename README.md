@@ -62,7 +62,7 @@ STEP + materials + loads + BCs
     (the in-house path, `rumi-mesh-inhouse`, calls these two crates and adds the assembly overlay; its untagged faces
     are `brep:<i>`, or `brep:<k>:<i>` in an assembly, and it names no `opt:` tag; Gmsh is the default and the fallback)
   → rumi-thermal   → nodal temperatures
-  → rumi-structural (thermal strain + gravity + mounts) → nodal displacements, per-tet stresses (stress.json)
+  → rumi-structural (thermal strain + gravity + mounts) → nodal displacements, per-cell stresses (stress.json)
                      and, on request (nodal_stress: true), per-region nodal stresses (stress_nodal.json;
                      deprecated: the export's regions, ADR-0062, carry the stress at the nodes)
   → fields on tagged faces and elements, with frames and provenance (rumi-jobs):

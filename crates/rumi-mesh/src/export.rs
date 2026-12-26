@@ -152,7 +152,7 @@ pub enum ExportDetail {
 }
 
 /// Per-region stress at nodes, in the shape `rumi_fem::stress_at_nodes` returns: region → `(node, σ)` for every node of
-/// that region's tets, ascending by node; σ is Voigt `[xx, yy, zz, xy, yz, zx]`.
+/// that region's cells, ascending by node; σ is Voigt `[xx, yy, zz, xy, yz, zx]`.
 pub type RegionStress = BTreeMap<String, Vec<(usize, [Stress; 6])>>;
 
 /// The fields [`write_export_fields`] writes, each indexed like `mesh.nodes` unless said otherwise.
@@ -240,8 +240,8 @@ pub struct FullFace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub region: Option<String>,
     /// Each node's stress in Pa, Voigt `[xx, yy, zz, xy, yz, zx]` in `frame`: the stress of the
-    /// face's region at the node (each of that region's elements' stress evaluated at the node itself, their
-    /// volume-weighted mean); structural runs only.
+    /// face's region at the node (each of that region's tets' stress evaluated at the node itself and each of its
+    /// hexes' and wedges' centroid stress, their volume-weighted mean); structural runs only.
     #[serde(rename = "sigma_Pa", default, skip_serializing_if = "Option::is_none")]
     pub sigma_pa: Option<Vec<[f64; 6]>>,
 }
@@ -366,7 +366,7 @@ fn face_regions<'a>(mesh: &'a VolumeMesh) -> BTreeMap<&'a str, &'a str> {
 /// text exactly for [`ExportDetail::Faces`]; from [`ExportDetail::Stress`] up, each face's `region` and
 /// (given `fields.stress`) its nodes' `sigma_Pa`, and each region's `peak_tensile_Pa` and
 /// `peak_tensile_node` (given `fields.peak_tensile`) and the `reactions`; with [`ExportDetail::Regions`], each region's `nodes`
-/// (every node of its tets, mid-edge nodes included, ascending), `xyz_mm`, `cells` and the given fields at
+/// (every node of its cells, mid-edge nodes included, ascending), `xyz_mm`, `cells` and the given fields at
 /// those nodes.
 ///
 /// # Panics
