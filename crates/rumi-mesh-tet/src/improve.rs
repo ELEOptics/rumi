@@ -243,6 +243,8 @@ struct Mesh {
     locked_v: Vec<bool>,
     /// One past the last boundary node: only nodes from here on are taken out, so the boundary's keep their indices.
     first_free: usize,
+    /// The input's nodes that no tet used: the pass leaves them alone, and the mesh it returns has them.
+    unused: BTreeSet<usize>,
     star: Vec<Vec<usize>>,
     face: HashMap<[usize; 3], Vec<usize>>,
 }
@@ -262,6 +264,7 @@ impl Mesh {
             alive: Vec::new(),
             locked_v: vec![false; n],
             first_free: 0,
+            unused: BTreeSet::new(),
             star: vec![Vec::new(); n],
             face: HashMap::new(),
         };
@@ -274,6 +277,7 @@ impl Mesh {
         for &t in &src.tets {
             m.add(t);
         }
+        m.unused = (0..n).filter(|&v| m.star[v].is_empty()).collect();
         m
     }
 
@@ -800,7 +804,7 @@ impl Mesh {
         let mut nodes = Vec::with_capacity(self.pt.len());
         let mut to = vec![usize::MAX; self.pt.len()];
         for (v, &at) in self.pt.iter().enumerate() {
-            if v < self.first_free || !self.star[v].is_empty() {
+            if !self.star[v].is_empty() || self.unused.contains(&v) {
                 to[v] = nodes.len();
                 nodes.push(at);
             }
