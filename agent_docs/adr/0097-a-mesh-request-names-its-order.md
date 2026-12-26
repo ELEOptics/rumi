@@ -1,6 +1,7 @@
 # ADR-0097: a mesh request names its element order
 
-Status: proposed
+Status: accepted (2026-12-26, the user's answer to "What should a mesh request that leaves out `order` do?": "Refuse it"; the
+`tests-changed-approved` label is for the one test below)
 Date: 2026-12-26
 
 ## Context
@@ -59,15 +60,15 @@ One test holds the default, and is replaced:
 | -- | -- | -- | -- |
 | `omitted_order_is_linear` | `crates/rumi-mcp/tests/tools.rs` | a `mesh` request without `order` and one with `linear` give the same run id | `an_omitted_order_is_an_invalid_request`: the request without `order` is `invalid_request`, the message names `linear` and `quadratic`, and no run is written |
 
-Another 56 requests in the MCP and command-line tests omit `order`. They name `linear` instead, and what they expect stays as it is. That
+Another 57 requests in the MCP and command-line tests omit `order`. They name `linear` instead, and what they expect stays as it is. That
 includes the tests of other refusals, which would still pass without the field, but for the wrong reason. `scripts/check-immutable.sh` flags
-none of the 56.
+none of the 57.
 
 ## Consequences
 
 - Nobody gets the stiff elements without having asked for them.
-- Every request that omits `order` fails until the field is added. In this repository those are the test requests above and the two ring
-  commands in `docs/getting-started.md`.
+- Every request that omits `order` fails until the field is added. In this repository those are the test requests above; the requests in
+  `docs/` and in the fixtures already name it.
 - phos always sends `order`, and phos-core sends no mesh request, so neither changes. phos has the same trap one level up: its own
   `quadratic` switch is off until the user turns it on. That is a follow-up in phos.
 - Someone who names `linear` for a displacement gets no warning. The note described below can be added later without breaking a request.
