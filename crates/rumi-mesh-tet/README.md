@@ -73,13 +73,13 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
 - `refine_frozen_graded(&Recovered, RadiusEdge, max_edge, slope: Ratio, max_nodes) -> Result<Frozen, TetError>`: `refine_frozen_sized` with a size field in place of its one bound (rule v4, ADR-0083, CR #3370): a tet is bad too when its longest edge is over h(c) = min(`max_edge`, min_i (s_i + `slope` |c - p_i|)), c its centroid, p_i the boundary nodes received and s_i the mean length of p_i's boundary edges, so the interior grows from the surface's size by at most `slope` per unit of distance; one over it whose circumcentre does not go in joins the exception. No tet outside the exception has an edge over the field; `InvalidBound` for a `max_edge` or `slope` not finite and positive. The in-house mesher calls it with `GRADE_SLOPE` (0.35). `tests/frozen_graded.rs`.
 
 - `improve(&Refined, max_nodes) -> Result<Improved, TetError>`: the improvement pass over a frozen-boundary mesh (spec E4-09; plan #2470),
-  `Improved { refined, ops }`, `Ops { smooth, flip23, removal, inserted, rounds, capped }` (`removal[n - 3]` counts rings of `n`). Rounds of smoothing, edge removal
-  (rings of 3 to 7, the 3-2 flip included), 2-3 flips and, last, interior insertion, each kept only if the worst dihedral of what it touches rises
+  `Improved { refined, ops }`, `Ops { smooth, flip23, removal, merged, inserted, rounds, capped }` (`removal[n - 3]` counts rings of `n`). Rounds of smoothing, edge removal
+  (rings of 3 to 7, the 3-2 flip included), 2-3 flips, merging an interior node into a neighbor (`improve/merge.rs`, ADR-0095) and, last, interior insertion, each kept only if the worst dihedral of what it touches rises
   (the constants are `rumi-core::tolerance`'s `IMPROVE_*`, `SMOOTH_*`, `SPLIT_WINDOW`, `BISECTOR_*`). Only the boundary and its nodes are locked, and they are the input's bit for bit; the
   input's exception is ignored (its tets are improved like any other) and the result's is empty; `NodeCap` for an input over `max_nodes`, and an insertion refused by the cap sets `ops.capped`. An undone
-  insertion restores its ring's tets under their own ids (#2342). The probe of the spike (`fb_probe.rs`) is not ported. Tested by
+  insertion or merge restores its tets under their own ids (#2342). The nodes kept stay in order, so a boundary node keeps its index and an interior one may not. The probe of the spike (`fb_probe.rs`) is not ported. Tested by
   `tests/frozen.rs::improve_lifts_the_hex_prism`, `improve_ignores_the_exception` and `improve.rs::tests::an_undone_split_keeps_its_ring`,
-  `a_flat_tet_has_dihedrals_near_0_and_180` and `improve_removes_a_flat_tet`.
+  `a_flat_tet_has_dihedrals_near_0_and_180` and `improve_removes_a_flat_tet`; merging by `improve/merge.rs`'s tests and `rumi-mesh-score`'s `tests/merging.rs`.
   The smooth search reads a node's star worst tet first and takes one `acos` a tet, of its smallest cosine
   (plus any within `ACOS_ORDER_SLACK` of it, CR #3421: `one_acos_gives_the_minimum_of_all_six`);
   neither changes a decision or a kept value, so the result is the full read's bit for bit
