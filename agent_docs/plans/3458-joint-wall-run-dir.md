@@ -1,6 +1,6 @@
 # Plan #3458: joint_wall's tests share one mesh per element order
 
-Status: approved 2026-12-25
+Status: done 2026-12-25
 Branch: `plan/3458-joint-wall-run-dir` PR: #3459 Depends on: none Roadmap: `agent_docs/roadmap.md`, row BA
 Course check: none — one milestone of one item. Switch signal: `joint_wall` fails once more on a missing file in its run directory after the item lands
 
@@ -80,3 +80,7 @@ The acceptance test is written and passed in this one item, never committed skip
 - 2026-12-25 headless: #3455 done (785ae3d9); full `scripts/check.sh` green on the pushed head.
 - 2026-12-25 review M1 round 1: 0 blocking, nothing filed or pulled in.
 - 2026-12-25 headless: M1 accepted, its acceptance test has a machine oracle and no `proposed` ADR is exercised (row: milestone acceptance within the plan).
+- 2026-12-25 headless: caught up with `origin/main` (catchup.sh: clean merge, d4211dd2); `scripts/push.sh` runs the full gate on the merge and this commit together, and pushes neither if it is red.
+- 2026-12-25 headless: `CLAUDE.md` commands re-verified after the catch-up: `rumi tools` lists the tools; the `rumi-mcp-mesh`, `-thermal` and `-structural` bins exist; `core.hooksPath` is `.githooks`; cargo-deny 0.20.2, `uvx`, the Gmsh venv and the CalculiX `ccx` are present; the named scripts exist.
+- 2026-12-25 headless: Status done; roadmap row BA marked done.
+- 2026-12-25 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
