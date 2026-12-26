@@ -31,8 +31,9 @@ pub(crate) const TOOL: &str = "hex-lenses";
 /// [`rumi_core::Error::Failed`] `"hex_lenses"`, naming the lens: its largest node radius or `z` range differs
 /// from its solid's by more than the part's own sagitta at `size`, `size²/(8ρ)` (`ρ` its smallest radius of
 /// curvature), the part is refused or not meshed, or neither or both of its seats take the tie. `"drop"` for a
-/// lens naming no region, `"merge"` for a tag or region in two parts; [`rumi_core::Error::NotImplemented`] as
-/// the mesher, the merge or the tie give it.
+/// lens naming no region or `mesh.regions` not one per cell, `"invalid mesh"` for a tagged face of `mesh` no
+/// cell owns, `"merge"` for a tag or region in two parts; [`rumi_core::Error::NotImplemented`] as the mesher,
+/// the drop, the merge or the tie give it.
 pub fn tied_mesh(
     mesh: &VolumeMesh,
     lenses: &[CappedDisc],

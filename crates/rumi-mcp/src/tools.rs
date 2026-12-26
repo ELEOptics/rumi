@@ -2653,6 +2653,22 @@ mod tests {
         }
     }
 
+    /// Given `drop_regions`' refusal of a tagged triangle no cell owns; when `hex_lenses_error` maps it; then
+    /// `invalid_mesh`, not `invalid_request`: the mesh is bad, not the request's `hex_solids`.
+    /// oracle: property an error names whose fault it is
+    #[test]
+    fn hex_lenses_error_does_not_blame_the_request_for_an_unowned_face() {
+        let mesh = rumi_mesh::VolumeMesh {
+            boundary: std::collections::BTreeMap::from([("stray".to_string(), vec![[0, 1, 2]])]),
+            ..rumi_mesh::VolumeMesh::default()
+        };
+        let e = rumi_mesh::merge::drop_regions(&mesh, &[]).expect_err("no cell owns it");
+        let e = hex_lenses_error(&e);
+        assert_eq!(e.kind, "invalid_mesh", "{}", e.detail);
+        assert!(!e.detail.contains("hex_solids"), "{}", e.detail);
+        assert!(e.detail.contains("stray"), "{}", e.detail);
+    }
+
     /// Given `Failed` `mesh-tet` and an unlisted tag; when `inhouse_mesh_error` maps them; then `invalid_mesh`
     /// with the error's text as `detail`, and `io` stays `io`.
     /// oracle: spec E8-01 Error kinds (the `invalid_mesh` row as amended)

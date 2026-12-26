@@ -133,8 +133,10 @@ fn sorted3(mut t: [usize; 3]) -> [usize; 3] {
 /// rest renumbered, `tet_mids` and `boundary_mids` with them). Each face a kept cell shared with a dropped one
 /// is tagged `<kept region>:<dropped region>`, wound outward from the kept cell, with its mid-edge nodes when
 /// the mesh has them; a tag's exposed faces are in the order of the kept cells that own them. A region the mesh
-/// does not have, a mesh whose `regions` is not one per cell, or a tagged triangle no cell owns, is
-/// `Error::Failed { what: "drop" }`; a mesh with hexes or wedges is `Error::NotImplemented`.
+/// does not have, or a mesh whose `regions` is not one per cell, is `Error::Failed { what: "drop" }`; a tagged
+/// triangle or quad no cell owns (a tet owns no quad, so any tagged quad) is
+/// `Error::Failed { what: "invalid mesh" }` naming the tag; a mesh with hexes or wedges is
+/// `Error::NotImplemented`.
 pub fn drop_regions(mesh: &VolumeMesh, regions: &[&str]) -> Result<VolumeMesh, rumi_core::Error> {
     if !mesh.hexes.is_empty() || !mesh.wedges.is_empty() {
         return Err(rumi_core::Error::NotImplemented {
@@ -155,6 +157,13 @@ pub fn drop_regions(mesh: &VolumeMesh, regions: &[&str]) -> Result<VolumeMesh, r
     let have: BTreeSet<&str> = mesh.regions.iter().map(String::as_str).collect();
     if let Some(r) = regions.iter().find(|r| !have.contains(**r)) {
         return Err(failed(format!("no region {r}")));
+    }
+    let unowned = |face: &str, tag: &str| rumi_core::Error::Failed {
+        what: "invalid mesh",
+        detail: format!("no cell owns a {face} tagged {tag}"),
+    };
+    if let Some((tag, _)) = mesh.boundary_quads.iter().find(|(_, q)| !q.is_empty()) {
+        return Err(unowned("quad", tag));
     }
     let dropped = |c: usize| regions.contains(&mesh.regions[c].as_str());
     let with_mids = mesh.tet_mids.len() == mesh.tets.len();
@@ -180,7 +189,7 @@ pub fn drop_regions(mesh: &VolumeMesh, regions: &[&str]) -> Result<VolumeMesh, r
             .filter(|m| m.len() == tris.len());
         for (i, tri) in tris.iter().enumerate() {
             let Some(o) = owners.get(&sorted3(*tri)) else {
-                return Err(failed(format!("no cell owns a triangle tagged {tag}")));
+                return Err(unowned("triangle", tag));
             };
             let any_kept = o.iter().any(|(c, _)| !dropped(*c));
             let any_dropped = o.iter().any(|(c, _)| dropped(*c));
@@ -360,10 +369,37 @@ mod tests {
         mesh.boundary.insert("stray".into(), vec![[0, 1, 4]]);
         let e = drop_regions(&mesh, &[]).unwrap_err();
         assert!(
-            matches!(&e, rumi_core::Error::Failed { what: "drop", .. }),
+            matches!(
+                &e,
+                rumi_core::Error::Failed {
+                    what: "invalid mesh",
+                    ..
+                }
+            ),
             "{e}"
         );
         assert!(e.to_string().contains("stray"), "{e}");
+    }
+
+    /// Given a tets-only mesh with a tagged quad; when `drop_regions` runs; then it is refused, naming the tag.
+    /// oracle: property no tag is dropped silently
+    #[test]
+    fn dropping_from_a_tet_mesh_with_a_quad_tag_is_refused_naming_it() {
+        let mut mesh = one_tet(0., "a", "ta");
+        mesh.boundary_quads
+            .insert("quad".into(), vec![[0, 1, 2, 3]]);
+        let e = drop_regions(&mesh, &[]).expect_err("a tet cell owns no quad");
+        assert!(
+            matches!(
+                &e,
+                rumi_core::Error::Failed {
+                    what: "invalid mesh",
+                    ..
+                }
+            ),
+            "{e}"
+        );
+        assert!(e.to_string().contains("quad tagged quad"), "{e}");
     }
 
     /// Two Tet10 tets bonded on the triangle (0, 1, 2) (area 1/2), `a` above it and `b` below, with real
