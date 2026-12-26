@@ -545,10 +545,117 @@ fn cell_systems(
     Ok(systems)
 }
 
+/// Refuses a hex or wedge corner outside the mesh ([`Error::NodeOutOfRange`]) or in `mesh.tet_mids`
+/// ([`Error::MidNodeInCell`], ADR-0058).
+fn check_hex_wedge_corners(mesh: &VolumeMesh) -> Result<(), Error> {
+    let n = mesh.nodes.len();
+    let mut is_mid = vec![false; n];
+    for &m in mesh.tet_mids.iter().flatten().filter(|&&m| m < n) {
+        is_mid[m] = true;
+    }
+    let hexes = mesh.hexes.iter().flatten();
+    for &node in hexes.chain(mesh.wedges.iter().flatten()) {
+        if node >= n {
+            return Err(Error::NodeOutOfRange { node, nodes: n });
+        }
+        if is_mid[node] {
+            return Err(Error::MidNodeInCell { node });
+        }
+    }
+    Ok(())
+}
+
+/// What the stress needs of a hex or wedge: its nodes, its shape functions' gradients at its centroid
+/// (1/m) and its volume `∫ det J dV` (m³) by its quadrature rule.
+pub(crate) struct CentroidCell<'a> {
+    pub(crate) nodes: &'a [usize],
+    pub(crate) gradients: Vec<Xyz>,
+    pub(crate) volume: f64,
+}
+
+fn centroid_cell<'a, const N: usize>(
+    xyz: &[Xyz],
+    nodes: &'a [usize; N],
+    centroid: [f64; 3],
+    (points, weights): (&[[f64; 3]], &[f64]),
+    dshape: fn([f64; 3]) -> [[f64; 3]; N],
+) -> Result<CentroidCell<'a>, Error> {
+    let x = nodes.map(|i| xyz[i]);
+    let at = |r, place: &str| {
+        hex8::jacobian_gradients(&x, &dshape(r)).ok_or_else(|| Error::Singular {
+            detail: format!("cell {nodes:?} has a non-positive Jacobian at {place}"),
+        })
+    };
+    let mut volume = 0.0;
+    for (&r, &w) in points.iter().zip(weights) {
+        volume += w * at(r, "a quadrature point")?.0;
+    }
+    Ok(CentroidCell {
+        nodes,
+        gradients: at(centroid, "its centroid")?.1.to_vec(),
+        volume,
+    })
+}
+
+/// The hexes and then the wedges (ADR-0058's order) as [`CentroidCell`]s: Hex8 at `ξ = 0`, Wedge6 at its
+/// centroid. Corners are checked first ([`check_hex_wedge_corners`]).
+pub(crate) fn hex_wedge_cells<'a>(
+    mesh: &'a VolumeMesh,
+    xyz: &[Xyz],
+) -> Result<Vec<CentroidCell<'a>>, Error> {
+    check_hex_wedge_corners(mesh)?;
+    let hex = &hex8::GAUSS_2X2X2;
+    let hexes = mesh.hexes.iter().map(|h| {
+        let rule = (&hex.points[..], &hex.weights[..]);
+        centroid_cell(xyz, h, [0.0; 3], rule, hex8::shape_ref_gradients)
+    });
+    let wedges = mesh.wedges.iter().map(|w| {
+        let rule = wedge6::rule(Integration::Rumi);
+        let centroid = [1.0 / 3.0, 1.0 / 3.0, 0.0];
+        centroid_cell(xyz, w, centroid, rule, wedge6::shape_ref_gradients)
+    });
+    hexes.chain(wedges).collect()
+}
+
+/// `σ = D (B u − [ε_th, ε_th, ε_th, 0, 0, 0])` for the gradients `g` of the shape functions of `nodes`.
+fn stress_from(
+    g: &[Xyz],
+    nodes: &[usize],
+    eps_th: f64,
+    m: &ElasticMaterial,
+    u: &[[Length; 3]],
+) -> [Stress; 6] {
+    let mut strain = [-eps_th, -eps_th, -eps_th, 0.0, 0.0, 0.0];
+    for (&ga, &i) in g.iter().zip(nodes) {
+        let ba = b(ga);
+        for (s, row) in strain.iter_mut().zip(&ba) {
+            *s += (0..3).map(|c| row[c] * u[i][c].m()).sum::<f64>();
+        }
+    }
+    d(m.e.value(), m.nu.value()).map(|row| Stress::new((0..6).map(|k| row[k] * strain[k]).sum()))
+}
+
+/// The centroid stress of one hex or wedge, ΔT the mean of its corners'.
+fn centroid_stress(
+    cell: &CentroidCell<'_>,
+    m: &ElasticMaterial,
+    loads: &Loads<'_>,
+    u: &[[Length; 3]],
+) -> [Stress; 6] {
+    let dt = cell
+        .nodes
+        .iter()
+        .map(|&i| loads.temperature[i].value() - loads.t_ref.value())
+        .sum::<f64>()
+        / cell.nodes.len() as f64;
+    stress_from(&cell.gradients, cell.nodes, m.alpha.value() * dt, m, u)
+}
+
 /// [`reactions_with`] for a `u` that [`solve_elastic_bonded`] solved with `bonds`: `K u − f` with the
 /// bonds' stiffness and expansion load in K and f, so the supports' forces balance the loads with the
 /// layers carrying their part; with no bonds it is [`reactions_with`], to the bit. Errors as
-/// [`solve_elastic_bonded`] and [`reactions_with`].
+/// [`solve_elastic_bonded`] and [`reactions_with`]: a bond on a mesh with hexes or wedges is
+/// [`Error::NotImplemented`].
 pub fn reactions_bonded(
     mesh: &VolumeMesh,
     material: &[ElasticMaterial],
@@ -573,13 +680,28 @@ pub fn reactions_constrained(
     rows: &[Constraint],
     u: &[[Length; 3]],
 ) -> Result<Vec<[Force; 3]>, Error> {
+    if !bonds.is_empty() {
+        crate::tets_only(mesh, "reactions with a bond on a mesh with hexes or wedges")?;
+    }
+    let tets = mesh.tets.len();
+    let ElasticOptions { hex8, integration } = ElasticOptions::default();
     residual(
         mesh,
         material.len(),
         loads,
         extra,
         u,
-        |xyz| bond_systems(mesh, xyz, bonds, loads.temperature, loads.t_ref),
+        |xyz| {
+            let mut systems = cell_systems(mesh, xyz, &material[tets..], loads, hex8, integration)?;
+            systems.extend(bond_systems(
+                mesh,
+                xyz,
+                bonds,
+                loads.temperature,
+                loads.t_ref,
+            )?);
+            Ok(systems)
+        },
         |xyz, e| element_system(mesh, xyz, e, &material[e], loads, extra.body(e)),
         rows,
     )
@@ -630,23 +752,7 @@ pub(crate) fn solve_system(
     if let Some(&node) = mesh.tet_mids.iter().flatten().find(|&&i| i >= n) {
         return Err(Error::NodeOutOfRange { node, nodes: n });
     }
-    let mut is_mid = vec![false; n];
-    for &m in mesh.tet_mids.iter().flatten() {
-        is_mid[m] = true;
-    }
-    for &node in mesh
-        .hexes
-        .iter()
-        .flatten()
-        .chain(mesh.wedges.iter().flatten())
-    {
-        if node >= n {
-            return Err(Error::NodeOutOfRange { node, nodes: n });
-        }
-        if is_mid[node] {
-            return Err(Error::MidNodeInCell { node });
-        }
-    }
+    check_hex_wedge_corners(mesh)?;
     let xyz = nodes_m(mesh);
     let mut load: Vec<f64> = extra
         .nodal_force
@@ -816,8 +922,10 @@ pub(crate) fn element_system(
 /// is the solve's residual, zero to round-off. Summed over a face's nodes it is the force that face's
 /// support carries; over all nodes it balances the body force.
 ///
-/// Refuses as [`crate::element_stress`] does (a mesh with hexes or wedges is [`Error::NotImplemented`],
-/// before any other check), and a `loads.body_force` that is not one value per node the same way.
+/// `material` is one per cell (ADR-0058's order); hexes and wedges are assembled as [`solve_elastic`]
+/// assembles them (`Hex8::Full`, [`Integration::Rumi`]: a `u` solved with other [`ElasticOptions`] leaves a
+/// residual at its free components). Refuses a length that is not the cell count or the node count
+/// ([`Error::SourceLength`]).
 pub fn reactions(
     mesh: &VolumeMesh,
     material: &[ElasticMaterial],
@@ -842,7 +950,7 @@ pub fn reactions_with(
 
 /// `K u − f` from each tet's [`ElementSystem`] (`system(xyz, e)`, as [`solve_system`] takes it): the part
 /// of [`reactions_with`] that does not know the material, shared with the general material's
-/// (ADR-0065). `materials` is how many materials the caller was given; one per tet is checked here, in
+/// (ADR-0065). `materials` is how many materials the caller was given; one per cell is checked here, in
 /// the order [`reactions_with`] always checked its inputs. The element systems `layers(xyz)` gives (ADR-0067)
 /// are multiplied back after the tets'. A constraint row of `rows` moves its slave's residual to its masters
 /// (ADR-0079), so a prescribed master's value is its reaction with the tied face's.
@@ -857,12 +965,12 @@ pub(crate) fn residual(
     system: impl Fn(&[Xyz], usize) -> Result<ElementSystem, Error>,
     rows: &[Constraint],
 ) -> Result<Vec<[Force; 3]>, Error> {
-    crate::tets_only(mesh, "reactions on a mesh with hexes or wedges")?;
     extra.check(mesh)?;
-    if materials != mesh.tets.len() {
+    let cells = mesh.tets.len() + mesh.hexes.len() + mesh.wedges.len();
+    if materials != cells {
         return Err(Error::SourceLength {
             len: materials,
-            nodes: mesh.tets.len(),
+            nodes: cells,
         });
     }
     let n = mesh.nodes.len();
@@ -880,6 +988,7 @@ pub(crate) fn residual(
     if let Some(&node) = mesh.tet_mids.iter().flatten().find(|&&i| i >= n) {
         return Err(Error::NodeOutOfRange { node, nodes: n });
     }
+    check_hex_wedge_corners(mesh)?;
     let xyz = nodes_m(mesh);
     let mut r = vec![[0.0; 3]; n];
     for (rn, f) in r.iter_mut().zip(extra.nodal_force) {
@@ -932,7 +1041,7 @@ fn per_node(u: Vec<f64>) -> Vec<[Length; 3]> {
         .collect()
 }
 
-/// Per-tet stress; the contract is [`crate::element_stress`]'s.
+/// Per-cell stress; the contract is [`crate::element_stress`]'s.
 pub fn element_stress(
     mesh: &VolumeMesh,
     material: &[ElasticMaterial],
@@ -941,7 +1050,8 @@ pub fn element_stress(
 ) -> Result<Vec<[Stress; 6]>, Error> {
     let quadratic = stress_inputs(mesh, material.len(), loads, u)?;
     let xyz = nodes_m(mesh);
-    mesh.tets
+    let mut sigma = mesh
+        .tets
         .iter()
         .zip(material)
         .enumerate()
@@ -965,17 +1075,18 @@ pub fn element_stress(
                 let eps_th = m.alpha.value() * mean_dt(t, loads.temperature, loads.t_ref);
                 (t.to_vec(), g.to_vec(), eps_th)
             };
-            let mut strain = [-eps_th, -eps_th, -eps_th, 0.0, 0.0, 0.0];
-            for (ga, &i) in g.into_iter().zip(&nodes) {
-                let ba = b(ga);
-                for (s, row) in strain.iter_mut().zip(&ba) {
-                    *s += (0..3).map(|c| row[c] * u[i][c].m()).sum::<f64>();
-                }
-            }
-            Ok(d(m.e.value(), m.nu.value())
-                .map(|row| Stress::new((0..6).map(|k| row[k] * strain[k]).sum())))
+            Ok(stress_from(&g, &nodes, eps_th, m, u))
         })
-        .collect()
+        .collect::<Result<Vec<_>, Error>>()?;
+    let others = hex_wedge_cells(mesh, &xyz)?;
+    let materials = &material[mesh.tets.len()..];
+    sigma.extend(
+        others
+            .iter()
+            .zip(materials)
+            .map(|(cell, m)| centroid_stress(cell, m, loads, u)),
+    );
+    Ok(sigma)
 }
 
 /// The input checks [`element_stress`] and [`stress_at_nodes`] share (and the general material's,
@@ -986,10 +1097,11 @@ pub(crate) fn stress_inputs(
     loads: &Loads<'_>,
     u: &[[Length; 3]],
 ) -> Result<bool, Error> {
-    if materials != mesh.tets.len() {
+    let cells = mesh.tets.len() + mesh.hexes.len() + mesh.wedges.len();
+    if materials != cells {
         return Err(Error::SourceLength {
             len: materials,
-            nodes: mesh.tets.len(),
+            nodes: cells,
         });
     }
     let n = mesh.nodes.len();
@@ -1016,6 +1128,9 @@ pub(crate) fn stress_inputs(
 /// the node's tets in that region only, of each tet's own stress **at that node**. A node shared by two
 /// regions gets one value in each, never a blend.
 ///
+/// A hex or wedge gives each of its nodes its centroid stress, as [`crate::element_stress`] has it, weighted
+/// by its volume `∫ det J dV`.
+///
 /// On a Tet10 mesh a tet's stress at its node is `D (B u − α ΔT [1, 1, 1, 0, 0, 0])` with B through the
 /// isoparametric Jacobian at the node and ΔT the node's own `loads.temperature − loads.t_ref`. A Tet10's
 /// strain is linear in the tet, so this follows a stress that varies across an element (bending through
@@ -1023,10 +1138,8 @@ pub(crate) fn stress_inputs(
 /// [`crate::element_stress`]) stops a fraction of an element short. On a Tet4 mesh a tet's stress is constant
 /// and this is [`crate::nodal_stress`] of [`crate::element_stress`].
 ///
-/// Errors as [`crate::element_stress`], and `mesh.regions` not one per tet is [`Error::SourceLength`]; a Tet10
-/// with a non-positive Jacobian at a node is [`Error::Singular`] naming the tet and the node. A mesh with
-/// hexes or wedges is [`Error::NotImplemented`], before any other check, as [`crate::element_stress`]
-/// refuses it. The weight
+/// Errors as [`crate::element_stress`], and `mesh.regions` not one per cell is [`Error::SourceLength`]; a Tet10
+/// with a non-positive Jacobian at a node is [`Error::Singular`] naming the tet and the node. The weight
 /// is a tet's absolute corner volume; a node whose tet volumes sum to zero gets non-finite values, which
 /// the caller checks.
 pub fn stress_at_nodes(
@@ -1035,14 +1148,15 @@ pub fn stress_at_nodes(
     loads: &Loads<'_>,
     u: &[[Length; 3]],
 ) -> Result<crate::NodalStress, Error> {
-    crate::tets_only(mesh, "stress at nodes on a mesh with hexes or wedges")?;
     if !stress_inputs(mesh, material.len(), loads, u)? {
         return crate::nodal_stress(mesh, &element_stress(mesh, material, loads, u)?);
     }
-    if mesh.regions.len() != mesh.tets.len() {
+    let tets = mesh.tets.len();
+    let cells = tets + mesh.hexes.len() + mesh.wedges.len();
+    if mesh.regions.len() != cells {
         return Err(Error::SourceLength {
             len: mesh.regions.len(),
-            nodes: mesh.tets.len(),
+            nodes: cells,
         });
     }
     let xyz = nodes_m(mesh);
@@ -1083,6 +1197,23 @@ pub fn stress_at_nodes(
                 *a += volume * (0..6).map(|k| row[k] * strain[k]).sum::<f64>();
             }
             *weight += volume;
+        }
+    }
+    // A hex or wedge gives each of its nodes its centroid stress.
+    let others = hex_wedge_cells(mesh, &xyz)?;
+    for ((cell, m), region) in others
+        .iter()
+        .zip(&material[tets..])
+        .zip(&mesh.regions[tets..])
+    {
+        let sigma = centroid_stress(cell, m, loads, u);
+        let at = sums.entry(region.as_str()).or_default();
+        for &node in cell.nodes {
+            let (acc, weight) = at.entry(node).or_insert(([0.0; 6], 0.0));
+            for (a, c) in acc.iter_mut().zip(sigma) {
+                *a += cell.volume * c.value();
+            }
+            *weight += cell.volume;
         }
     }
     Ok(sums

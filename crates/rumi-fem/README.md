@@ -41,7 +41,7 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   triangles of `(f_h − H T)_n`, which sums to h·A·(T∞ − T̄) per triangle (T̄ its mean nodal T). A triangle
   in two faces receives both Robin terms.
 - `Error`: `NodeOutOfRange` (a fixed or convective-triangle node not in the mesh), `SourceLength` (a per-node input, `source`, `temperature`, `body_force` or `u`,
-  without one value per node, or `k` (one per cell), `material` (one per cell for `solve_elastic`, one per tet for `element_stress`), `mesh.regions`, `sigma` or a non-empty `mesh.tet_mids` without one value per tet), `NotBoundaryFace` (a pressure triangle that is not a face of exactly one tet), `NotImplemented` (`element_stress` or `nodal_stress` on a mesh with hexes or wedges, row AX; a tet-only feature on such a mesh, listed below), `Material`, `OutsideCurve`, `Modes` and `BaseShake` (below), `MidNodeInCell` (a hex or wedge corner that is a `tet_mids` node), `Singular` (a mesh part
+  without one value per node, or `k` (one per cell), `material`, `mesh.regions` or `sigma` without one value per cell, or a non-empty `mesh.tet_mids` without one per tet), `NotBoundaryFace` (a pressure triangle that is not a face of exactly one tet), `NotImplemented` (a tet-only feature on such a mesh, listed below), `Material`, `OutsideCurve`, `Modes` and `BaseShake` (below), `MidNodeInCell` (a hex or wedge corner that is a `tet_mids` node), `Singular` (a mesh part
   with no fixed temperature and no convective face, or displacement components that leave a rigid-body motion free; or a free
   node in no cell; or a hex or wedge with a non-positive Jacobian, or under `Hex8::Incompatible` a non-positive-definite `K_αα`).
 - `ElasticMaterial { e: Stress, nu: Ratio, alpha: Cte }`: an isotropic thermo-elastic material.
@@ -63,22 +63,23 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   in-plane point times two Gauss points (`C3D6`), a Hex8's thermal strain from the mean of its eight nodal
   temperature changes (`C3D8`); the Hex8 stiffness and tets do not change. A
   non-positive Jacobian is `Error::Singular` naming the cell's nodes (under `Hex8::Incompatible` also a `K_αα` that is not positive definite); a hex or wedge corner in `tet_mids`
-  is `MidNodeInCell`, one outside the mesh `NodeOutOfRange`. `element_stress` and `nodal_stress` do not
-  yet handle hexes or wedges: both return `Error::NotImplemented` (row AX) on such a mesh.
-- `element_stress(mesh, material, loads, u) -> Result<Vec<[Stress; 6]>, Error>`: per-tet stress
+  is `MidNodeInCell`, one outside the mesh `NodeOutOfRange`. `element_stress`,
+  `nodal_stress`, `stress_at_nodes` and `reactions` take hexes and wedges too.
+- `element_stress(mesh, material, loads, u) -> Result<Vec<[Stress; 6]>, Error>`: per-cell stress
   `σ = D (B u − α ΔT [1, 1, 1, 0, 0, 0])` in Pa, Voigt `[xx, yy, zz, xy, yz, zx]`, for the `u` (mm, per
   node) `solve_elastic` returns. B and D are the ones its stiffness uses and ΔT is the tet's mean of
   `loads.temperature − loads.t_ref`, so a solved `u` gives the stress of that solve; Tet4 stress is
   constant in each tet; on a Tet10 mesh (`tet_mids` non-empty) it is one stress per tet at its centroid
   (ADR-0024), B through the isoparametric Jacobian, ΔT interpolated from the ten nodes. `loads.body_force`
-  does not enter. `material` is one per tet here. A mesh with hexes or wedges returns `Error::NotImplemented`
-  (row AX), before any other check.
+  does not enter. `material` is one per cell, and so is the result (ADR-0058's order). A hex's or wedge's stress
+  is at its centroid (Hex8 at `ξ = 0`, Wedge6 at `(1/3, 1/3, 0)`), ΔT the mean of its corners'.
 - `reactions(mesh, material, loads, u) -> Result<Vec<[Force; 3]>, Error>`: the force the supports apply to
   the body at every node, `K u − f` in N, with the K and f `solve_elastic` assembles (the same element
   matrices): the reaction at a prescribed component, the solve's residual (round-off) at a free one. Summed
   over a face's nodes it is what that face's support carries; over all nodes it balances the body force.
-  Refuses as `element_stress` does: a mesh with hexes or wedges is `Error::NotImplemented`, before any other
-  check.
+  Hexes and wedges are assembled as `solve_elastic` does (`Hex8::Full`, `Integration::Rumi`: a `u` from
+  other `ElasticOptions` leaves a residual at its free components). `reactions_bonded` with a bond refuses a
+  mesh with hexes or wedges.
 - `ExtraLoads { nodal_force: &[[Force; 3]], tet_body_force: &[[BodyForce; 3]] }` with
   `solve_elastic_bonded(mesh, material, loads, extra, bonds, fixed, &ElasticOptions)` and
   `reactions_with(mesh, material, loads, extra, u)` (row `loads-by-face`): forces given at nodes (N) and a body
@@ -140,15 +141,15 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   roots). A non-finite component, or a solver that does not converge, gives three NaN.
 - `nodal_stress(mesh, sigma) -> Result<NodalStress, Error>` (`NodalStress = BTreeMap<String, Vec<(usize,
   [Stress; 6])>>`): per region of
-  `mesh.regions`, `(node, σ)` for every node of that region's tets, ascending by node, σ the volume-weighted
-  mean of the per-tet `sigma` (`element_stress`'s output) over the node's tets in that region only. Tet4
+  `mesh.regions`, `(node, σ)` for every node of that region's cells, ascending by node, σ the volume-weighted
+  mean of the per-cell `sigma` (`element_stress`'s output) over the node's cells in that region only. Tet4
   stress jumps across a bonded interface, so a node shared by two regions appears once in each with that
-  region's mean, never a blend. `regions`, `sigma` or a non-empty `mesh.tet_mids` without one entry per tet is `SourceLength`. The weight
-  is a tet's absolute corner volume, so orientation does not change a mean. A tet of zero volume is not an
+  region's mean, never a blend. `regions` or `sigma` without one entry per cell, or a non-empty `mesh.tet_mids` without one per tet, is
+  `SourceLength`. A hex or wedge weighs `∫ det J dV` (a non-positive Jacobian is `Singular`). A tet's weight
+  is its absolute corner volume, so orientation does not change a mean. A tet of zero volume is not an
   error: a node whose tet volumes sum to zero gets non-finite values; callers check for non-finite values, as
   `rumi_structural::run_static` does. On a Tet10 mesh a tet's centroid stress goes to all ten of its
-  nodes, mid-edge nodes included. A mesh with hexes or wedges returns `Error::NotImplemented` (row AX),
-  before any length check.
+  nodes, mid-edge nodes included.
   The file it fills, `rumi-structural`'s `stress_nodal.json`, is deprecated in
   favour of the export's per-region stress (`stress_at_nodes`, below; the user, 2026-12-08, ADR-0062); the
   function itself is unchanged.
@@ -161,8 +162,8 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   the two-element-deep window of `rumi-structural/tests/window_pressure.rs`). On a Tet4 mesh it is
   `nodal_stress(mesh, element_stress(..))`, value for value. Inputs are checked as `element_stress` checks
   them; a non-positive Jacobian at a node is `Singular` naming the tet and the node. The structural export's
-  `sigma_Pa` and `peak_tensile_Pa` are this (ADR-0062). A mesh with hexes or wedges is `Error::NotImplemented`,
-  before any other check.
+  `sigma_Pa` and `peak_tensile_Pa` are this (ADR-0062). A hex or wedge gives each of its nodes its centroid
+  stress, weighted by its volume.
 - Tet10: `solve_elastic` dispatches on `mesh.tet_mids` being non-empty (one entry for both orders). `tet10` holds
   the ten shape functions (VTK node order), their gradients through the isoparametric Jacobian (so curved
   mid-edge nodes are honoured) and two Keast (1986) rules: degree 2 (4 points, all weights positive) for
@@ -240,7 +241,7 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
     `½ ∫ [k_n (δ_n − α t ΔT)² + k_s |δ_t|²] dA`, `δ = u_b − u_a`, n from a to b, ΔT the mean of the two sides'
     interpolated temperatures against `t_ref`; Tri3 on a Tet4 mesh, the (curved) Tri6 on a Tet10 mesh, by the
     pressure load's 6-point degree-4 rule. With no bonds they are the solves and reactions without, to the bit.
-    `element_stress` and the nodal stresses are the tets' alone.
+    `element_stress` and the nodal stresses are the cells' alone.
   - `BondLayer::disc(e, Compressibility, radius, thickness, alpha)`: a bonded disc's `k_n = E_a' / t` and
     `k_s = G / t`, with `apparent_modulus(e, Compressibility, radius, thickness)` Gent and Lindley's
     `E_a = E (1 + 2 S²)`, `S = a / (2 t)`, `1 / E_a' = 1 / E_a + 1 / K` (`Compressibility::Bulk(K)` or
@@ -254,8 +255,8 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
 - Tet-only features on hexes and wedges (the merge of plan #2980, ADR-0058): general materials (every
   `_general` function), conductivity tensors (`solve_conduction_general*`), joints (`solve_conduction_joined`
   with a joint, `joint_heat_flow`), bonds (`solve_elastic_bonded` with a bond), the mass matrix and modes
-  (`inertia_force*`, `solve_modes*`), pressure faces (`pressure_load`), reactions (`reactions*`) and
-  `stress_at_nodes`, and a non-empty `ExtraLoads::tet_body_force`, are built on tets: on a mesh with hexes or wedges each returns `Error::NotImplemented`
+  (`inertia_force*`, `solve_modes*`), pressure faces (`pressure_load`), bonded reactions
+  (`reactions_bonded` with a bond), and a non-empty `ExtraLoads::tet_body_force`, are built on tets: on a mesh with hexes or wedges each returns `Error::NotImplemented`
   naming itself, before any other check (`tests/hex_wedge_merge.rs`). What works there by construction: the
   scalar-k conduction with convective and flux triangles, and the isotropic solve with `ExtraLoads::nodal_force`
   under either Hex8 formulation (a body force on hexes and wedges goes through the nodal `Loads::body_force`).
@@ -290,8 +291,9 @@ cell kind or of mixed kinds in tension against closed forms, and check that a `m
 per cell is `SourceLength`. The error branches have their own tests: `hex_node_in_tet_mids_is_an_error`
 (`MidNodeInCell`), `hex_node_out_of_range_is_an_error` (`NodeOutOfRange`) and `inverted_wedge_is_singular`
 (`Singular`); `hex_element_stiffness_is_symmetric_with_six_rigid_modes` checks a free hex's and a free wedge's
-stiffness is symmetric with exactly the six rigid-body modes as null space. `stress::tests::hex_mesh_stress_is_not_implemented` checks that `element_stress` and
-`nodal_stress` return `NotImplemented` on a mesh with a hex or a wedge. The unit tests in
+stiffness is symmetric with exactly the six rigid-body modes as null space. `stress::tests::hex_and_wedge_stress_takes_the_corner_mean_dt` and
+`nodal_stress_weights_hexes_and_wedges_by_volume` check a hex's and a wedge's stress and weights, and
+`tests/hex_wedge_merge.rs` the pulled bar's stress and reactions. The unit tests in
 `tet10` checks the shape functions (partition of unity, nodal delta) and that both rules integrate every
 monomial to their degree exactly (a!b!c!/(a+b+c+3)!); `tet10_gravity_column_is_exact` solves a gravity column
 (ν = 0) on a Kuhn box promoted to Tet10 and gets u_z = −ρ|g|(Lz z − z²/2)/E to roundoff; a mirrored Tet10 is

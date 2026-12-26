@@ -1,6 +1,6 @@
 //! The merge of row AI's Hex8 and Wedge6 cells (plan #2980, ADR-0058) with the lane's tet-only features:
 //! each feature built on tets alone refuses a mesh with hexes or wedges with `Error::NotImplemented` naming
-//! itself, and the lane's extra nodal forces reach the hexes and wedges of the one elastic solve
+//! itself; stress and reactions are built on them (issue #3406); and the lane's extra nodal forces reach the hexes and wedges of the one elastic solve
 //! (`solve_elastic_bonded` with `ElasticOptions`).
 //!
 //! oracle: closed-form a prismatic bar held by rollers on x = 0, y = 0 and z = 0 and pulled by a force F
@@ -17,17 +17,18 @@ use std::collections::BTreeMap;
 
 use rumi_core::{
     Acceleration, BodyForce, Conductivity, Cte, Density, Force, HeatGeneration, HeatTransferCoeff,
-    Length, Ratio, StiffnessPerArea, Stress, Temperature,
+    Length, Point3, Ratio, StiffnessPerArea, Stress, Temperature,
 };
 use rumi_fem::{
     Bond, BondLayer, ConductivityTensor, ElasticMaterial, ElasticOptions, Error, ExtraLoads,
-    GeneralMaterial, Hex8, Joint, Loads, PressureFace, element_stress_general, inertia_force,
-    joint_heat_flow, pressure_load, reactions, reactions_bonded, reactions_general, reactions_with,
-    solve_conduction_general, solve_conduction_joined, solve_elastic_bonded, solve_elastic_general,
-    solve_modes, stress_at_nodes, stress_at_nodes_general,
+    GeneralMaterial, Hex8, Joint, Loads, PressureFace, element_stress, element_stress_general,
+    inertia_force, joint_heat_flow, nodal_stress, pressure_load, reactions, reactions_bonded,
+    reactions_general, reactions_with, solve_conduction_general, solve_conduction_joined,
+    solve_elastic_bonded, solve_elastic_general, solve_modes, stress_at_nodes,
+    stress_at_nodes_general,
 };
 use rumi_mesh::{Axis, Interface, VolumeMesh};
-use tolerances::DISPLACEMENT_REL;
+use tolerances::{DISPLACEMENT_REL, FORCE_REL, STRESS_REL};
 
 /// Young's modulus, in Pa: aluminium-like.
 const E_PA: f64 = 70e9;
@@ -211,7 +212,7 @@ fn bond_refuses_hexes_and_wedges() {
 }
 
 #[test]
-fn reactions_refuse_hexes_and_wedges() {
+fn reactions_bonded_refuses_hexes_and_wedges() {
     let pairs = one_pair();
     let bond = Bond {
         pairs: &pairs,
@@ -231,23 +232,72 @@ fn reactions_refuse_hexes_and_wedges() {
         };
         let m = vec![material(); cells(&mesh)];
         let u = vec![[Length::new(0.0); 3]; mesh.nodes.len()];
-        let extra = ExtraLoads::default();
-        assert_refused(kind, "reactions", reactions(&mesh, &m, &loads, &u));
         assert_refused(
             kind,
             "reactions",
-            reactions_with(&mesh, &m, &loads, &extra, &u),
+            reactions_bonded(&mesh, &m, &loads, &ExtraLoads::default(), &[bond], &u),
         );
-        assert_refused(
-            kind,
-            "reactions",
-            reactions_bonded(&mesh, &m, &loads, &extra, &[bond], &u),
+    }
+}
+
+/// The pulled bar of the header: the nodal forces, and the displacement of its solve.
+fn pulled_bar(mesh: &VolumeMesh) -> (Vec<[Force; 3]>, Vec<[Length; 3]>) {
+    let (temperature, body_force) = rest(mesh);
+    let loads = Loads {
+        temperature: &temperature,
+        t_ref: Temperature::new(T_REF),
+        body_force: &body_force,
+    };
+    let mut fixed = Vec::new();
+    let mut force = vec![[Force::new(0.0); 3]; mesh.nodes.len()];
+    for k in 0..=CELLS[2] {
+        for j in 0..=CELLS[1] {
+            for i in 0..=CELLS[0] {
+                let node = hex::node(CELLS, i, j, k);
+                for (on, axis) in [(i, Axis::X), (j, Axis::Y), (k, Axis::Z)] {
+                    if on == 0 {
+                        fixed.push((node, axis, Length::new(0.0)));
+                    }
+                }
+                if i == CELLS[0] {
+                    force[node][0] = Force::new(PULL_N / 4.0);
+                }
+            }
+        }
+    }
+    let extra = ExtraLoads {
+        nodal_force: &force,
+        tet_body_force: &[],
+    };
+    let m = vec![material(); cells(mesh)];
+    let u = solve_elastic_bonded(
+        mesh,
+        &m,
+        &loads,
+        &extra,
+        &[],
+        &fixed,
+        &ElasticOptions::default(),
+    )
+    .expect("solve");
+    (force, u)
+}
+
+/// Asserts `got` is the uniaxial stress `[sigma, 0, 0, 0, 0, 0]` Pa.
+fn assert_uniaxial(got: [Stress; 6], sigma: f64, what: &str) {
+    for (c, s) in got.into_iter().enumerate() {
+        let want = if c == 0 { sigma } else { 0.0 };
+        assert!(
+            (s.value() - want).abs() <= STRESS_REL * sigma,
+            "{what}: component {c} is {:e} Pa, want {want:e} Pa",
+            s.value()
         );
     }
 }
 
 #[test]
-fn stress_at_nodes_refuses_hexes_and_wedges() {
+fn a_pulled_bar_has_f_over_a_in_every_cell_and_node() {
+    let sigma = PULL_N / (SIZE_MM[1] * SIZE_MM[2] * 1e-6);
     for (kind, mesh) in meshes() {
         let (temperature, body_force) = rest(&mesh);
         let loads = Loads {
@@ -256,12 +306,120 @@ fn stress_at_nodes_refuses_hexes_and_wedges() {
             body_force: &body_force,
         };
         let m = vec![material(); cells(&mesh)];
-        let u = vec![[Length::new(0.0); 3]; mesh.nodes.len()];
-        assert_refused(
-            kind,
-            "stress at nodes",
-            stress_at_nodes(&mesh, &m, &loads, &u),
-        );
+        let (_, u) = pulled_bar(&mesh);
+        let element = element_stress(&mesh, &m, &loads, &u).expect("element stress");
+        assert_eq!(element.len(), cells(&mesh), "{kind}: one stress per cell");
+        for (e, s) in element.iter().enumerate() {
+            assert_uniaxial(*s, sigma, &format!("{kind} cell {e}"));
+        }
+        for (name, got) in [
+            ("nodal_stress", nodal_stress(&mesh, &element)),
+            ("stress_at_nodes", stress_at_nodes(&mesh, &m, &loads, &u)),
+        ] {
+            let got = got.expect(name);
+            let nodes = &got["block"];
+            assert_eq!(nodes.len(), mesh.nodes.len(), "{kind}: {name}: every node");
+            for &(n, s) in nodes {
+                assert_uniaxial(s, sigma, &format!("{kind} {name} node {n}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn reactions_balance_the_pull() {
+    for (kind, mesh) in meshes() {
+        let (temperature, body_force) = rest(&mesh);
+        let loads = Loads {
+            temperature: &temperature,
+            t_ref: Temperature::new(T_REF),
+            body_force: &body_force,
+        };
+        let m = vec![material(); cells(&mesh)];
+        let (force, u) = pulled_bar(&mesh);
+        let extra = ExtraLoads {
+            nodal_force: &force,
+            tet_body_force: &[],
+        };
+        let r = reactions_with(&mesh, &m, &loads, &extra, &u).expect("reactions");
+        // F / 4 at each corner of the x = 0 end quad, against the pull; nothing anywhere else.
+        for (n, rn) in r.iter().enumerate() {
+            let held = common::xyz(&mesh, n)[0] == 0.0;
+            let want = [if held { -PULL_N / 4.0 } else { 0.0 }, 0.0, 0.0];
+            for (got, want) in rn.iter().zip(want) {
+                assert!(
+                    (got.value() - want).abs() <= FORCE_REL * PULL_N,
+                    "{kind} node {n}: reaction {:e} N, want {want:e} N",
+                    got.value()
+                );
+            }
+        }
+        // `reactions` has no nodal force in f: K u, the pull itself at the loaded end.
+        let bare = reactions(&mesh, &m, &loads, &u).expect("reactions");
+        for (n, (b, f)) in bare.iter().zip(&force).enumerate() {
+            let want = r[n][0].value() + f[0].value();
+            assert!(
+                (b[0].value() - want).abs() <= FORCE_REL * PULL_N,
+                "{kind} node {n}: K u is {:e} N, want {want:e} N",
+                b[0].value()
+            );
+        }
+    }
+}
+
+/// A Tet10 beside the bar, both heated alike and held still: every cell and node has the same hydrostatic
+/// stress −E α ΔT / (1 − 2ν), the hexes' and wedges' from their centroids and the tet's at its nodes.
+#[test]
+fn stress_at_nodes_reads_hexes_and_wedges_beside_tet10() {
+    const DT: f64 = 10.0;
+    let sigma = -E_PA * material().alpha.value() * DT / (1.0 - 2.0 * NU);
+    for (kind, mut mesh) in meshes() {
+        let first = mesh.nodes.len();
+        let corners = [
+            [30.0, 0.0, 0.0],
+            [31.0, 0.0, 0.0],
+            [30.0, 1.0, 0.0],
+            [30.0, 0.0, 1.0],
+        ];
+        let edges = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
+        let mids = edges.map(|[a, b]: [usize; 2]| {
+            std::array::from_fn(|c| 0.5 * (corners[a][c] + corners[b][c]))
+        });
+        for [x, y, z] in corners.into_iter().chain(mids) {
+            mesh.nodes.push(Point3 {
+                x: Length::new(x),
+                y: Length::new(y),
+                z: Length::new(z),
+            });
+        }
+        mesh.tets.push(std::array::from_fn(|i| first + i));
+        mesh.tet_mids.push(std::array::from_fn(|i| first + 4 + i));
+        mesh.regions.insert(0, "tet".into());
+        let n = mesh.nodes.len();
+        let temperature = vec![Temperature::new(T_REF + DT); n];
+        let body_force = vec![[BodyForce::new(0.0); 3]; n];
+        let loads = Loads {
+            temperature: &temperature,
+            t_ref: Temperature::new(T_REF),
+            body_force: &body_force,
+        };
+        let m = vec![material(); cells(&mesh)];
+        let u = vec![[Length::new(0.0); 3]; n];
+        let got = stress_at_nodes(&mesh, &m, &loads, &u).expect("stress at nodes");
+        assert_eq!(got["tet"].len(), 10, "{kind}");
+        assert_eq!(got["block"].len(), first, "{kind}");
+        for (region, nodes) in &got {
+            for &(node, s) in nodes {
+                for (c, s) in s.into_iter().enumerate() {
+                    let want = if c < 3 { sigma } else { 0.0 };
+                    assert!(
+                        (s.value() - want).abs() <= STRESS_REL * sigma.abs(),
+                        "{kind} {region} node {node} σ[{c}] = {:e} Pa, want {want:e} Pa",
+                        s.value()
+                    );
+                }
+            }
+        }
     }
 }
 
