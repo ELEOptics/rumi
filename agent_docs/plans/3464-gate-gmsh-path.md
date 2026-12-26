@@ -1,7 +1,7 @@
 # Plan #3464: The gate finds its own Gmsh
 
 Status: approved 2026-12-25
-Branch: `plan/3464-gate-gmsh-path` PR: #<pr> Depends on: none Roadmap: `agent_docs/roadmap.md`, row BB
+Branch: `plan/3464-gate-gmsh-path` PR: #3465 Depends on: none Roadmap: `agent_docs/roadmap.md`, row BB
 Course check: none — one milestone of two small items. Switch signal: a run of `scripts/check.sh` in a clone that has the venv still fails with `No module named 'gmsh'` after #3460 lands
 
 ## Problem
