@@ -39,7 +39,8 @@
   one size field per bonded group, the shared splits and the shared diagonals by CR [#3414] (the user's "Approve", 2026-12-23, relayed by the
   director; Inputs, Outputs); the run without the cap when it fails by the same CR (the user's "Yes, try without it", 2026-12-23; Inputs); the limit on bonded faces of different
   outlines, approved under the user's delegation of 2026-12-23 (Inputs); the note of a dropped cap in its run, and no second run on the same surfaces, by CR
-  [#3417], approved under the user's delegation of 2026-12-23 (Inputs)
+  [#3417], approved under the user's delegation of 2026-12-23 (Inputs); split to recover's test before the refinement, by CR [#3488] (the
+  user's "Yes, if meshes match (Recommended)", 2026-12-25, relayed by the director; Inputs)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
@@ -57,6 +58,7 @@
   - `refine_frozen(recovered: &Recovered, bound: RadiusEdge, max_nodes: usize) -> Result<Frozen, TetError>`
   - `refine_frozen_sized(recovered: &Recovered, bound: RadiusEdge, max_edge: Length, max_nodes: usize) -> Result<Frozen, TetError>` (ADR-0071)
   - `refine_frozen_graded(recovered: &Recovered, bound: RadiusEdge, max_edge: Length, slope: Ratio, max_nodes: usize) -> Result<Frozen, TetError>` (ADR-0083)
+  - `restore_walls(recovered: &Recovered, max_nodes: usize) -> Result<Restored, TetError>` (the wall swap alone; `Restored::nodes`, `Restored::walls`) and `refine_restored_graded(restored: Restored, bound: RadiusEdge, max_edge: Length, slope: Ratio, max_nodes: usize) -> Result<Frozen, TetError>`: `refine_frozen_graded` in two steps, bit for bit (CR [#3488])
   - `Frozen { refined: Refined, received: BTreeMap<String, Vec<[usize; 3]>>, restore_flips: usize, inserted: usize, refused: Vec<[usize; 4]>, coincident: Vec<[usize; 4]> }`
   - `improve(refined: &Refined, max_nodes: usize) -> Result<Improved, TetError>`
   - `Improved { refined: Refined, ops: Ops }`; `Ops { smooth: usize, flip23: usize, removal: [usize; 5], inserted: usize, rounds: usize, capped: bool }` (`removal[n - 3]` counts rings of `n`, so `removal[0]` is the 3-2 flip)
@@ -130,15 +132,17 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
 - The chord bounds the surface mesh. A wall quad may carry its other diagonal within `MESH_ANGLE` (Outputs,
   `Frozen`), and its triangles may sag past the chord. On a 9/12 mm ring at 1 mm, 2 bore quads (4 of 2,251 triangles)
   reach 3.88e-3 mm at 0.002 mm (1.94 times); at the default 0.01 mm the volume boundary is the surface mesh.
-- **Split to recover** ([#3364]): after the frozen driver (`refine_frozen_graded` since ADR-0083, `refine_frozen_sized`
-  before it; E4-08 step 1's wall swap), the driver (`mesh_solids`, `mesh_parts` and their runs) looks at each wall quad
+- **Split to recover** ([#3364]): after E4-08 step 1's wall swap and before the frozen driver inserts its first point, the driver
+  (`mesh_solids`, `mesh_parts` and their runs) looks at each wall quad
   of a tag that is not strict whose two boundary triangles carry the other diagonal from the surface mesh's.
   Where either triangle's centroid is farther from the true surface than its
   face's chord (the chord that face was meshed at: B1's, or the caller's by B2; the distance by
   `rumi_brep::query::closest_point` over the tag's faces), the driver splits that quad in the surface mesh. It adds a
   node at the true-surface point nearest the midpoint of the diagonal the volume mesh carries, and the quad's two
-  surface triangles become the four around that node, wound as they were. Then it recovers and refines the split
-  surface again, as E4-08 step 1's split rounds recover again. It makes at most `RESTORE_SPLIT_ROUNDS` such rounds
+  surface triangles become the four around that node, wound as they were. Then it recovers the split surface
+  again and makes the wall swap on it, as E4-08 step 1's split rounds recover again. Only the last surface is refined: the
+  frozen driver never changes a wall after the swap, so what the test reads is the same before the refinement as after it.
+  It makes at most `RESTORE_SPLIT_ROUNDS` such rounds
   (E4-08's cap, 6). A quad still past its chord after them is kept, and the bullet above holds for it. The frozen
   mesher's contract is unchanged, because its surface is the split one. The mesh's nodes are the sized surface's, then
   the split nodes in the order they were added, then the volume stage's own. A run with no such quad is node for node
@@ -650,3 +654,4 @@ edges.
 [#3414]: https://github.com/ELEOptics/rumi/issues/3414
 [#3417]: https://github.com/ELEOptics/rumi/issues/3417
 [#3432]: https://github.com/ELEOptics/rumi/issues/3432
+[#3488]: https://github.com/ELEOptics/rumi/issues/3488

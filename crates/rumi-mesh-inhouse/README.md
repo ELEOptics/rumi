@@ -121,8 +121,8 @@ One or several solids per model. Several solids become one bonded mesh (below).
   mid node across parts by twice the smallest chord of its edge's faces. `params.json` adds `chord_mm` and `chord_by_tag` (sorted by tag) only when
   given, so a run with none keeps `mesh_parts_run`'s and `mesh_step_ordered`'s id. The chord bounds the surface mesh;
   a wall quad the volume stage leaves on its other diagonal (spec E4-09's wall swap) with a triangle past its face's
-  chord is split at the true-surface point nearest that diagonal's midpoint and the solid meshed again, for at most
-  `RESTORE_SPLIT_ROUNDS` rounds; a bonded face is never split, and a quad still past after the rounds is kept (#3364).
+  chord is split at the true-surface point nearest that diagonal's midpoint and the surface recovered again, for at most
+  `RESTORE_SPLIT_ROUNDS` rounds, before the one refinement (CR #3488); a bonded face is never split, and a quad still past after the rounds is kept (#3364).
 - Solids that may bond, directly or through others (`facing_groups`), are meshed under one surface size field (row
   graded-surface): each solid's first pass gives its thin walls, and where the group has any, every solid of it is meshed
   again under the walls of all of them (`tests/bonded_thin_wall.rs`), so a shared edge is graded alike on both sides. A

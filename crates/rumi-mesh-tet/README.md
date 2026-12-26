@@ -72,6 +72,8 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
 
 - `refine_frozen_graded(&Recovered, RadiusEdge, max_edge, slope: Ratio, max_nodes) -> Result<Frozen, TetError>`: `refine_frozen_sized` with a size field in place of its one bound (rule v4, ADR-0083, CR #3370): a tet is bad too when its longest edge is over h(c) = min(`max_edge`, min_i (s_i + `slope` |c - p_i|)), c its centroid, p_i the boundary nodes received and s_i the mean length of p_i's boundary edges, so the interior grows from the surface's size by at most `slope` per unit of distance; one over it whose circumcentre does not go in joins the exception. No tet outside the exception has an edge over the field; `InvalidBound` for a `max_edge` or `slope` not finite and positive. The in-house mesher calls it with `GRADE_SLOPE` (0.35). `tests/frozen_graded.rs`.
 
+- `restore_walls(&Recovered, max_nodes) -> Result<Restored, TetError>`, then `refine_restored_graded(Restored, RadiusEdge, max_edge, slope, max_nodes) -> Result<Frozen, TetError>`: `refine_frozen_graded` in two steps, bit for bit, for a caller that reads the walls (`Restored::walls` over `Restored::nodes`) before it refines: the frozen driver changes no wall after the wall swap (CR #3488). `tests/frozen_graded.rs`.
+
 - `improve(&Refined, max_nodes) -> Result<Improved, TetError>`: the improvement pass over a frozen-boundary mesh (spec E4-09; plan #2470),
   `Improved { refined, ops }`, `Ops { smooth, flip23, removal, inserted, rounds, capped }` (`removal[n - 3]` counts rings of `n`). Rounds of smoothing, edge removal
   (rings of 3 to 7, the 3-2 flip included), 2-3 flips and, last, interior insertion, each kept only if the worst dihedral of what it touches rises

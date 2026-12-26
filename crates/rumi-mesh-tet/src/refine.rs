@@ -1084,7 +1084,13 @@ pub fn refine_frozen(
     bound: RadiusEdge,
     max_nodes: usize,
 ) -> Result<Frozen, TetError> {
-    frozen_with(recovered, bound, None, None, max_nodes)
+    refined_from(
+        restore_walls(recovered, max_nodes)?,
+        bound,
+        None,
+        None,
+        max_nodes,
+    )
 }
 
 /// [`refine_frozen`] with a size bound: a tet with an edge longer than `max_edge` is bad too, as in [`refine`], and a
@@ -1105,7 +1111,13 @@ pub fn refine_frozen_sized(
             detail: format!("size bound {l} mm is not finite and positive"),
         });
     }
-    frozen_with(recovered, bound, Some(l), None, max_nodes)
+    refined_from(
+        restore_walls(recovered, max_nodes)?,
+        bound,
+        Some(l),
+        None,
+        max_nodes,
+    )
 }
 
 /// [`refine_frozen_sized`] with a size field in place of its one bound (ADR-0083, row graded-size): a tet is bad too
@@ -1123,6 +1135,32 @@ pub fn refine_frozen_graded(
     slope: Ratio,
     max_nodes: usize,
 ) -> Result<Frozen, TetError> {
+    let (l, g) = field(max_edge, slope)?;
+    refined_from(
+        restore_walls(recovered, max_nodes)?,
+        bound,
+        Some(l),
+        Some(g),
+        max_nodes,
+    )
+}
+
+/// [`refine_frozen_graded`] from `restored` on: [`restore_walls`] then this is that call, bit for bit.
+///
+/// `InvalidBound` when `max_edge` or `slope` is not finite and positive; otherwise as [`refine_frozen`]'s driver.
+pub fn refine_restored_graded(
+    restored: Restored,
+    bound: RadiusEdge,
+    max_edge: Length,
+    slope: Ratio,
+    max_nodes: usize,
+) -> Result<Frozen, TetError> {
+    let (l, g) = field(max_edge, slope)?;
+    refined_from(restored, bound, Some(l), Some(g), max_nodes)
+}
+
+/// ADR-0083's size bound (mm) and slope; `InvalidBound` when either is not finite and positive.
+fn field(max_edge: Length, slope: Ratio) -> Result<(f64, f64), TetError> {
     let (l, g) = (max_edge.value(), slope.value());
     if !(l.is_finite() && l > 0.0) {
         return Err(TetError::InvalidBound {
@@ -1134,25 +1172,63 @@ pub fn refine_frozen_graded(
             detail: format!("grading slope {g} is not finite and positive"),
         });
     }
-    frozen_with(recovered, bound, Some(l), Some(g), max_nodes)
+    Ok((l, g))
+}
+
+/// A recovered surface after the restoring step (E4-08 step 1's wall swap) and before the frozen driver's first point
+/// (CR #3488). The driver changes no wall, so [`Restored::walls`] is the boundary of the mesh it makes.
+#[derive(Debug, Clone)]
+pub struct Restored {
+    input: Recovered,
+    flips: usize,
+    walls: BTreeMap<String, Vec<[usize; 3]>>,
+}
+
+impl Restored {
+    /// The nodes the driver starts from; its mesh keeps them, first and in this order.
+    pub fn nodes(&self) -> &[Point3] {
+        &self.input.store.tri.points
+    }
+
+    /// The boundary triangles by tag.
+    pub fn walls(&self) -> &BTreeMap<String, Vec<[usize; 3]>> {
+        &self.walls
+    }
+}
+
+/// The restoring step alone (spec E4-08 step 1), for a caller that reads the walls before it refines
+/// ([`refine_restored_graded`]).
+///
+/// `NodeCap` when `recovered` is over `max_nodes`, `NotDelaunay` as [`refine`].
+pub fn restore_walls(recovered: &Recovered, max_nodes: usize) -> Result<Restored, TetError> {
+    let (input, flips) = restored(recovered, max_nodes)?;
+    let mut walls: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
+    for p in &input.patches {
+        walls
+            .entry(p.tag.clone())
+            .or_default()
+            .extend(p.triangles.iter().copied());
+    }
+    Ok(Restored {
+        input,
+        flips,
+        walls,
+    })
 }
 
 /// The frozen driver, with the size bound `max_edge` in mm or none, and ADR-0083's field at `slope` under it or none.
-fn frozen_with(
-    recovered: &Recovered,
+fn refined_from(
+    restored: Restored,
     bound: RadiusEdge,
     max_edge: Option<f64>,
     slope: Option<f64>,
     max_nodes: usize,
 ) -> Result<Frozen, TetError> {
-    let (input, restore_flips) = restored(recovered, max_nodes)?;
-    let mut received: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
-    for p in &input.patches {
-        received
-            .entry(p.tag.clone())
-            .or_default()
-            .extend(p.triangles.iter().copied());
-    }
+    let Restored {
+        input,
+        flips: restore_flips,
+        walls: received,
+    } = restored;
     let mut d = Driver::new(&input, bound.value().value(), max_edge, max_nodes);
     d.grade = slope.map(|g| Grade::new(&input, g));
     d.frozen = true;
