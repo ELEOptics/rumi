@@ -1,6 +1,6 @@
 # Plan #3464: The gate finds its own Gmsh
 
-Status: done 2026-12-25
+Status: approved 2026-12-25
 Branch: `plan/3464-gate-gmsh-path` PR: #3465 Depends on: none Roadmap: `agent_docs/roadmap.md`, row BB
 Course check: none — one milestone of two small items. Switch signal: a run of `scripts/check.sh` in a clone that has the venv still fails with `No module named 'gmsh'` after #3460 lands
 
@@ -96,3 +96,4 @@ O1's acceptance test is written and passed in #3460's one commit, never committe
 - 2026-12-25 headless: `CLAUDE.md` commands re-verified: `rumi tools` lists the tools; the three `rumi-mcp-*` bins exist; `core.hooksPath` is `.githooks`; cargo-deny 0.20.2, `uvx`, the Gmsh venv (4.15.2) and the CalculiX `ccx` are present; the named scripts exist; the Gmsh `PATH` bullet now says it is for a plain `cargo test` or `rumi`.
 - 2026-12-25 headless: Status done; roadmap row BB marked done.
 - 2026-12-25 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts); it is expected to refuse, since the diff touches `scripts/check.sh` and `CLAUDE.md`, and the user merges.
+- 2026-12-26 headless: catch-up with `main` (f0d64f77, the open-source change) stopped on a conflict in `CLAUDE.md` (Core; `scripts/setup.sh` conflicts too): merge aborted, Status back to approved, PR back to draft, the resolution escalated (row: not listed, one level up: user).
