@@ -1,6 +1,6 @@
 {
   "per_diagonal": 0.05,
-  "cpu_s": 120,
+  "cpu_s": 300,
   "models": {
     "nist_ctc_01_asme1_rd": "over-budget",
     "nist_ctc_03_asme1_rc": "under-bar",

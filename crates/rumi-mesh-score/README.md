@@ -2,8 +2,12 @@
 
 The in-house mesher scored on a corpus (roadmap R11, E4-11; row AZ). Each model is meshed by `rumi_mesh_inhouse`
 in a process of its own under a CPU-time limit (`ulimit -t`), so a model that never finishes costs its budget and
-no more, a panic is an outcome, and the outcome does not depend on the machine's load. The scoreboard is JSON in a
-`rumi-jobs` run (`scoreboard.json`, tool `mesh-score`).
+no more, and a panic is an outcome. The scoreboard is JSON in a `rumi-jobs` run (`scoreboard.json`, tool `mesh-score`).
+
+**Near the limit, a model's outcome depends on the machine and its load.** Waiting costs a model no CPU time, but a CPU
+second does less work on a busy machine, and a different amount on each Mac. So the committed tier's limit is twice the
+slowest run measured of a model that must finish (ADR-0098). A model that need not finish can end over budget in one run
+and not in the next, which fails no gate.
 
 ## Key types
 
@@ -49,9 +53,11 @@ size, own sizes and budget it uses unless given (`--per-diagonal` sets the basel
 
 `cargo test -p rumi-mesh-score` (Gmsh on `PATH`: `tools/oracle-gmsh/README.md`). `tests/committed.rs` scores the
 committed tier (`fixtures/step/nist/`) against `fixtures/step/nist/inhouse.baseline.json`, with Gmsh as reference,
-in the gate: a few minutes, most of it the models that run out of their CPU budget. `tests/regression.rs` seeds
-regressions; `tests/budget.rs` checks the CPU limit; `tests/stall.rs` scores nist ftc_09 alone under the baseline's
-size over the diagonal (not ftc_09's own) and budget and checks it is not killed over budget (`improve`'s stall end test, CR #3299, is proved by `rumi-mesh-inhouse`'s `tests/stall_rule.rs`); `tests/merging.rs` scores nist ctc_01 rd without the tier's budget and checks that taking nodes out lifts its worst angle (CR #3486);
+in the gate: about a quarter of an hour on a MacBook Pro, most of it the models that run out of their CPU budget, and
+up to 6 GB of memory. `tests/regression.rs` seeds regressions; `tests/budget.rs` checks the CPU limit; `tests/stall.rs` scores nist
+ftc_09 alone under the baseline's size over the diagonal (not ftc_09's own) and budget and checks it is not killed over
+budget (`improve`'s stall end test, CR #3299, is proved by `rumi-mesh-inhouse`'s `tests/stall_rule.rs`);
+`tests/merging.rs` scores nist ctc_01 rd without the tier's budget and checks that taking nodes out lifts its worst angle (CR #3486);
 `tests/sized.rs` checks a baseline's own sizes (read, refused
 without their rule, used, and `--per-diagonal` setting them aside; CR #3319), whose ftc_09 entry `committed.rs` checks; `tests/dump.rs` round-trips the committed dumps;
 `tests/repro.rs` checks each repro of `fixtures/repro/` (`<name>.repro.json`): its dump alone fails with the recorded

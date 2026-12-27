@@ -124,10 +124,6 @@ changing them starts with an issue: that file, the public types of `rumi-core` a
    scripts/check.sh
    ```
 
-   `the_committed_tier_has_not_regressed` gives the mesher 120 seconds of processor time for each part. For one of them
-   an idle Apple M2 Max needs 118, and a busy one needs more. So this test can fail through no fault of yours. If it is
-   the only one, say so in the pull request.
-
 4. Open a pull request that says what changed, why, and how you know that it is right. The template you'll see is the
    one that our AI agents fill in, so replace it with your own words.
 
