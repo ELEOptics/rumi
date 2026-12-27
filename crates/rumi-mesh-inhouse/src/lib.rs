@@ -3232,6 +3232,42 @@ mod tests {
         assert_eq!(all, 2 * warnings.len(), "stderr was {err:?}");
     }
 
+    /// Given a run with a wall left past its chord, made to look like one of a build from before these warnings: another build in its
+    /// manifest and no `mesh_notes.json`; when the same mesh is asked for; then it is made again under the same id, and warns.
+    /// oracle: property spec E2-04, the hit rule: a run of another build is not reused
+    #[test]
+    fn a_run_from_before_the_warnings_is_made_again_and_warns() {
+        let root = fresh_root("before_the_warnings");
+        let parts = rings(1, 2.5);
+        let chords = Chords {
+            default: Some(DistTol::new(Length::new(0.002))),
+            ..Chords::default()
+        };
+        let run = || {
+            SPLIT_ROUNDS.with(|n| n.set(Some(0)));
+            let made =
+                mesh_parts_run_chords(&parts, Length::new(1.0), Order::Linear, &chords, &root);
+            SPLIT_ROUNDS.with(|n| n.set(None));
+            made.expect("meshes").0
+        };
+        let first = run();
+        let told = run_warnings(&first.dir).expect("the notes");
+        assert_eq!(told.len(), 1, "{told:?}");
+        let path = first.dir.join("manifest.json");
+        let text = std::fs::read(&path).expect("the manifest");
+        let mut old: serde_json::Value = serde_json::from_slice(&text).expect("JSON");
+        old["build"] = "an-earlier-build".into();
+        let outputs = old["outputs"].as_object_mut().expect("the files");
+        assert!(outputs.remove(run::MESH_NOTES).is_some());
+        std::fs::write(&path, old.to_string()).expect("written");
+        std::fs::remove_file(first.dir.join(run::MESH_NOTES)).expect("removed");
+        assert_eq!(run_warnings(&first.dir).expect("no notes"), [""; 0]);
+        let again = run();
+        assert!(!again.hit);
+        assert_eq!(again.id, first.id);
+        assert_eq!(run_warnings(&again.dir).expect("the notes"), told);
+    }
+
     /// Given one ring 0.02 mm thick, so of flat tets, and two bonded ones, whose improvement pass may add no node; when they are meshed into a run; then the run warns
     /// that the pass stopped at its limit, with the limit and, of two parts, each part's name; and with a real run's limit it does not.
     /// oracle: property spec E4-09, step 5: insertion while the node count is under `max_nodes`

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use rumi_core::tolerance::R6_MIN_DIHEDRAL;
 use rumi_mcp::call;
 
-/// Given a 360 x 360 mm sheet 0.3 mm thick, meshed at 30 mm by each mesher, the in-house one twice; when `mesh` returns; then the
+/// Given a 360 x 360 mm sheet 0.3 mm thick, meshed at 30 mm by each mesher, twice; when `mesh` returns; then the
 /// result has a warning with the mesh's worst angle, the count of tets under 15 degrees, their region and a point inside the
 /// worst tet, and what the caller can do; the reused run's result has the same.
 /// oracle: closed-form a tet on a surface triangle of inradius r across a wall of thickness t has a dihedral of at most
@@ -67,8 +67,10 @@ fn a_mesh_under_the_bar_is_warned_of_with_its_angle_and_place() {
             "{mesher}: {text}"
         );
     }
-    let again = mesh("inhouse");
-    assert_eq!(again["hit"], true);
-    let text = again["warnings"].to_string();
-    assert!(text.contains("worst angle"), "{text}");
+    for mesher in ["inhouse", "gmsh"] {
+        let again = mesh(mesher);
+        assert_eq!(again["hit"], true, "{mesher}");
+        let text = again["warnings"].to_string();
+        assert!(text.contains("worst angle"), "{mesher}: {text}");
+    }
 }
