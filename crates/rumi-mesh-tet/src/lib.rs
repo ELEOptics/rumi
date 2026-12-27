@@ -8,6 +8,7 @@ mod triangulation;
 mod cavity;
 mod constrained;
 mod flip;
+mod fold;
 mod improve;
 mod locate;
 mod patch;
