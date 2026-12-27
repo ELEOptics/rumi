@@ -140,6 +140,48 @@ python3 apex_wide.py
 As `apex.step`, a solid cone with its apex at the origin, but growing to 10 tan(60 degrees) mm (17.32 mm) at z = 10 mm (`addCone(0, 0, 0, 0, 0, 10, 0, 10 * tan(60 degrees))`), so its half-angle is 60 degrees and its outward normals tilt 30 degrees from its axis: a cone's apex inside E4-05 step 4's 45-degree chart limit (row pole-face, `crates/rumi-mesh-surf/tests/cone_apex.rs`). In its own directory because the tests that read every file of `fixtures/step/` count them. The script renames the lone `PRODUCT` to `apex_wide` and pins the `FILE_NAME` timestamp, so a regenerated file is identical byte for byte.
 Committed `cone/apex_wide.step`: SHA-256 `1d38f2165ce7f32f32b594c66549dc5440251fc04412ae79f77b99e82071a1a0`.
 
+`thin/thin_plate.step`, from `fixtures/step/thin/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+gmsh thin_plate.geo -0 -o thin_plate.step -format step
+```
+
+A 120 x 120 x 2 mm plate at the origin (`Box(1) = {0, 0, 0, 120, 120, 2}`, OpenCASCADE), 6 planar faces: a wall 2 mm
+thick, 60 times thinner than it is wide (row graded-surface, the thin-wall cap; `crates/rumi-mesh-inhouse/tests/thin_wall.rs`).
+In its own directory because the tests that read every file of `fixtures/step/` count them (`rumi-step`'s
+`no_mass_residual_rises` holds one figure per solid there). Made with Gmsh 4.15.2, 2026-12-19; the `FILE_NAME`
+timestamp is not pinned, so a regenerated file differs in that line.
+Committed `thin/thin_plate.step`: SHA-256 `5ff6942b5ba30bb0e47306695af6a39a6668d01bdf142791f2faf799566528f9`.
+`thin/thin_plate.oracle.json` and `thin/thin_plate.mass.json` are `summary.json` and `mass.json` of `step_import` run on
+it (`agent_docs/oracles/gmsh.md`, "step_import"), the Gmsh venv's `bin` on `PATH`: one volume, 6 faces, 12 edges, area
+29,760 mm², volume 28,800 mm³, centroid (60, 60, 1) mm.
+
+`thin/sheet.step`, from `fixtures/step/thin/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+gmsh sheet.geo -0 -o sheet.step -format step
+```
+
+A 360 x 360 x 0.3 mm sheet at the origin (`Box(1) = {0, 0, 0, 360, 360, 0.3}`, OpenCASCADE), 6 planar faces: a wall 1,200
+times thinner than it is wide, too thin for the thin-wall cap to help at 30 mm (row graded-surface;
+`crates/rumi-mesh-inhouse/tests/thin_wall.rs`). Made as the plate, 2026-12-22; its `FILE_NAME` timestamp is not pinned either.
+Committed `thin/sheet.step`: SHA-256 `16bb8312327647a7e6ab6bb60514bffccc05d4d98731682e5cc8361fcf2e993d`. `thin/sheet.oracle.json` and
+`thin/sheet.mass.json` are recorded as the plate's.
+
+`thin/thin_fin.step`, from `fixtures/step/thin/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+python3 thin_fin.py
+```
+
+Two solids touching on x = 0: `block`, 10 x 10 x 10 mm on x = -10 to 0, and `finned`, a 5 x 10 x 10 mm slab fused with a
+fin 0.5 mm thick and 20 mm long at its foot, 6 and 8 planar faces (row graded-surface, the thin-wall cap on bonded solids;
+`crates/rumi-mesh-inhouse/tests/bonded_thin_wall.rs`). The fin's bottom continues the slab's, so the wall lies next to the
+edge x = z = 0 the solids share. As `two_slab.py`: the script renames the `PRODUCT` lines and pins the `FILE_NAME`
+timestamp, so a regenerated file is identical byte for byte. Made with Gmsh 4.15.2, 2026-12-22.
+Committed `thin/thin_fin.step`: SHA-256 `ac3e26b58d0124d99701eceeb5212721ce92947ee41c0bfaeb79e16d57210a71`.
+`thin/thin_fin.oracle.json` and `thin/thin_fin.mass.json` are recorded as the plate's.
+
 `octant.step`, from `fixtures/step/` with the Gmsh venv's `bin` on `PATH`:
 
 ```sh

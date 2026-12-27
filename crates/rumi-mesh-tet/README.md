@@ -24,7 +24,7 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
   surface's by at most `PLANAR_SNAP`; indices kept); then it pre-flips the surface (spec E4-07 step 1, ADR-0039): an edge shared by two
   triangles of one tag named in `protected` that is reflex seen from outside becomes the quad's other diagonal, the hull's, over the same nodes, and each flip is
   reported in `flips` in order (so `mesh.boundary` is the input surface after the flips, then the Steiner splits, each patch replaced by its triangles); then the Delaunay mesh of the surface's nodes and the patches of the working surface (spec E4-07 step 6.0, ADR-0040: same-tag, edge-connected, exactly coplanar triangles; a *segment* is a patch outline or an edge between two patches). The segments are recovered by flips (a crossing tet edge, a hull edge included (its ring holds ghost tets), is removed by edge removal first, 3-2 being its ring-of-3 case, then by 4-4; a crossed facet by 2-3) and, when flips cannot, by a Steiner point on the segment at Si's split point (step 6.1), put in by a located split, or, for a segment crossed by an in-plane edge that Si's point would keep, at the crossing on that edge by its n-2n (the crossing split, CR #3185), and reported in `steiner` in insertion order, on an unprotected segment first and a protected one as the last resort, with its tag. Then each patch is recovered as one facet with no point (a patch of one triangle by flips; any missing patch by the cavity of the tets it crosses, with the tets around a store diagonal inside the missing region, retetrahedralized by Delaunay, gift-wrapped or, when convex, coned, a closed half that nothing fills taking the tets around its reflex edges; the cut is the part of the patch the cavity crosses, the rest left to the store's own in-plane triangles, step 6.2, CR #3210), then the carve of the exterior; one region `solid`, the surface's nodes and face tags kept. An edge inside a patch is no segment: a patch the store covers by another triangulation of its polygon is reported by the store's triangles in `patches` and `mesh.boundary` (step 6.3); the outline, plane, tag and area are the input's. Past the cap of
-  `4 * triangles` Steiner points, with a segment still missing, the result is `UnrecoverableEdge`; a patch the cavity cannot fill is `UnrecoverableFacet`.
+  `4 * triangles` Steiner points, with a segment still missing, the result is `UnrecoverableEdge`; a patch the cavity cannot fill is `UnrecoverableFacet`. A refill can take out facets or a segment of a patch recovered before it, so the patches are checked after a pass and gone over again while fewer are broken; one no pass mends is `UnrecoverableFacet` too (spec E4-07 step 6.2 (6)).
   A patch is computed once at step 6.0 and its membership is carried across splits (plan #2746, ADR-0056): when a segment
   is split each half joins its parent's patch, and the patch's plane stays its seed triangle's three input nodes (`Patch.plane`),
   so a Steiner point rounded to `f64` and off that plane does not split the patch. In step 6.2 a patch's own vertices are on its plane
@@ -34,7 +34,8 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
 
 - `recover_split(&SurfaceMesh, protected, max_rounds) -> Result<Recovered, TetError>`: `recover` with spec E4-08 step 1's
   split rounds (CR #3223): while the restoring step would leave interior faces that are not locally Delaunay, each
-  subsegment at a node of such a face pair that a nearby vertex encroaches is split at E4-07 step 6.1's point and the
+  subsegment that pins such a face (an edge of it that the segment between its two tets' apexes does not pass strictly
+  inside; with none, each encroached one at a node of such a face pair, CR #3419) is split at E4-07 step 6.1's point and the
   split surface is recovered again, at most `max_rounds` times (`rumi_core::tolerance::RESTORE_SPLIT_ROUNDS`, 6, in the
   in-house mesher). Each round's recovery carries step 6.0's patches from the round before, split as the surface was
   (ADR-0056 across rounds, #3294): recomputed, the halves of a curved face's triangle split at a rounded point fall into
@@ -71,15 +72,18 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
 
 - `refine_frozen_graded(&Recovered, RadiusEdge, max_edge, slope: Ratio, max_nodes) -> Result<Frozen, TetError>`: `refine_frozen_sized` with a size field in place of its one bound (rule v4, ADR-0083, CR #3370): a tet is bad too when its longest edge is over h(c) = min(`max_edge`, min_i (s_i + `slope` |c - p_i|)), c its centroid, p_i the boundary nodes received and s_i the mean length of p_i's boundary edges, so the interior grows from the surface's size by at most `slope` per unit of distance; one over it whose circumcentre does not go in joins the exception. No tet outside the exception has an edge over the field; `InvalidBound` for a `max_edge` or `slope` not finite and positive. The in-house mesher calls it with `GRADE_SLOPE` (0.35). `tests/frozen_graded.rs`.
 
+- `restore_walls(&Recovered, max_nodes) -> Result<Restored, TetError>`, then `refine_restored_graded(Restored, RadiusEdge, max_edge, slope, max_nodes) -> Result<Frozen, TetError>`: `refine_frozen_graded` in two steps, bit for bit, for a caller that reads the walls (`Restored::walls` over `Restored::nodes`) before it refines: the frozen driver changes no wall after the wall swap (CR #3488). `tests/frozen_graded.rs`.
+
 - `improve(&Refined, max_nodes) -> Result<Improved, TetError>`: the improvement pass over a frozen-boundary mesh (spec E4-09; plan #2470),
-  `Improved { refined, ops }`, `Ops { smooth, flip23, removal, inserted, rounds, capped }` (`removal[n - 3]` counts rings of `n`). Rounds of smoothing, edge removal
-  (rings of 3 to 7, the 3-2 flip included), 2-3 flips and, last, interior insertion, each kept only if the worst dihedral of what it touches rises
+  `Improved { refined, ops }`, `Ops { smooth, flip23, removal, merged, inserted, rounds, capped }` (`removal[n - 3]` counts rings of `n`). Rounds of smoothing, edge removal
+  (rings of 3 to 7, the 3-2 flip included), 2-3 flips, merging an interior node into a neighbor (`improve/merge.rs`, ADR-0095) and, last, interior insertion, each kept only if the worst dihedral of what it touches rises
   (the constants are `rumi-core::tolerance`'s `IMPROVE_*`, `SMOOTH_*`, `SPLIT_WINDOW`, `BISECTOR_*`). Only the boundary and its nodes are locked, and they are the input's bit for bit; the
   input's exception is ignored (its tets are improved like any other) and the result's is empty; `NodeCap` for an input over `max_nodes`, and an insertion refused by the cap sets `ops.capped`. An undone
-  insertion restores its ring's tets under their own ids (#2342). The probe of the spike (`fb_probe.rs`) is not ported. Tested by
+  insertion or merge restores its tets under their own ids (#2342). The nodes kept stay in order, so a boundary node keeps its index and an interior one may not. The probe of the spike (`fb_probe.rs`) is not ported. Tested by
   `tests/frozen.rs::improve_lifts_the_hex_prism`, `improve_ignores_the_exception` and `improve.rs::tests::an_undone_split_keeps_its_ring`,
-  `a_flat_tet_has_dihedrals_near_0_and_180` and `improve_removes_a_flat_tet`.
-  The smooth search reads a node's star worst tet first and stops a tet at its first dihedral at or under the search's floor;
+  `a_flat_tet_has_dihedrals_near_0_and_180` and `improve_removes_a_flat_tet`; merging by `improve/merge.rs`'s tests and `rumi-mesh-score`'s `tests/merging.rs`.
+  The smooth search reads a node's star worst tet first and takes one `acos` a tet, of its smallest cosine
+  (plus any within `ACOS_ORDER_SLACK` of it, CR #3421: `one_acos_gives_the_minimum_of_all_six`);
   neither changes a decision or a kept value, so the result is the full read's bit for bit
   (`improve_with_the_floor_does_what_it_does_without`, `the_in_tet_stop_is_the_minimum_above_the_floor`,
   `a_star_with_a_nan_reading_tet_decides_as_the_full_read_in_any_order`). A NaN dihedral (a face normal overflowed)

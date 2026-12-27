@@ -1,6 +1,6 @@
 //! Row restore-flatten (CR #3223; spec E4-08 step 1, the split rounds): where the restoring step leaves interior faces
-//! that are not locally Delaunay, `recover_split` splits the subsegments a stuck face's nodes touch that a nearby vertex
-//! encroaches, at E4-07 step 6.1's point, and recovers again, at most `max_rounds` times; every point it adds, its own
+//! that are not locally Delaunay, `recover_split` splits the subsegments that pin a stuck face (CR #3419; with none,
+//! the encroached ones at its nodes) at E4-07 step 6.1's point, and recovers again, at most `max_rounds` times; every point it adds, its own
 //! and recovery's, is reported in `steiner`.
 //!
 //! oracle: property Cheng, Dey and Shewchuk 2012, ch. 4 (the Delaunay lemma): `refine_frozen` refuses with `NotDelaunay`
@@ -66,15 +66,30 @@ fn reported(surface: &SurfaceMesh, plain: &Recovered, r: &Recovered) {
 
 #[test]
 fn triplet_2816_restores_after_split_rounds() {
-    // oracle: property as the file's for `left`; measurement the point count, 3, is the scratch prototype's on #3223
-    // (hyp10/hyp11, an earlier implementation of the same rounds: 3 splits in 2 rounds, no recovery point)
+    // oracle: property as the file's for `left`; measurement the point count, 2, is the pinning rule's (CR #3419,
+    // ADR-0091): 1 split in each of 2 rounds, no recovery point; splitting every encroached subsegment took 3
     let surface = surface::read_dump("triplet-2816");
     let plain = recover(&surface, &[]).expect("recovers");
     assert_eq!(left(&plain), Some(4), "the fixture: recover leaves 4 faces");
     let r = recover_split(&surface, &[], 6).expect("recovers with split rounds");
     assert_eq!(left(&r), None, "the restoring step still leaves faces");
     reported(&surface, &plain, &r);
-    assert_eq!(r.steiner.len(), 3, "points added");
+    assert_eq!(r.steiner.len(), 2, "points added");
+}
+
+/// Given the surface of NIST ftc_09 ap242-e1, whose curved faces are one-triangle patches, so that every mesh edge of theirs is a
+/// subsegment; when its split rounds run; then only the pieces that pin a face are split, and no face is left.
+/// oracle: property as the file's for `left`; measurement the point count, 17 where splitting every encroached subsegment at
+/// a remaining face's nodes adds 55, is the scratch prototype's (2026-12-22)
+#[test]
+fn a_round_splits_the_pinning_subsegments_only() {
+    let surface = surface::read_dump("ftc09-e1-acirc-16.9");
+    let plain = recover(&surface, &[]).expect("recovers");
+    assert!(left(&plain).is_some(), "the fixture: recover leaves faces");
+    let r = recover_split(&surface, &[], 6).expect("recovers with split rounds");
+    assert_eq!(left(&r), None, "the restoring step still leaves faces");
+    reported(&surface, &plain, &r);
+    assert_eq!(r.steiner.len(), 17, "points added");
 }
 
 #[test]
@@ -107,50 +122,20 @@ fn the_round_cap_refuses_with_its_count() {
     );
 }
 
-/// The surface dump in the harness format at `path` (`N` lines of three hex bit patterns, `T <tag> <a> <b> <c>`,
-/// `S <tags>...`, `G <genus>`), as `scratch_restore` wrote it from the in-house mesher's input.
-fn read_harness_dump(path: &str) -> SurfaceMesh {
-    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut s = SurfaceMesh::default();
-    for line in text.lines() {
-        let w: Vec<&str> = line.split(' ').collect();
-        let bits = |i: usize| {
-            rumi_core::Length::new(f64::from_bits(u64::from_str_radix(w[i], 16).unwrap()))
-        };
-        match w[0] {
-            "N" => s.nodes.push(Point3 {
-                x: bits(1),
-                y: bits(2),
-                z: bits(3),
-            }),
-            "T" => s
-                .boundary
-                .entry(w[1].to_string())
-                .or_default()
-                .push([2, 3, 4].map(|i| w[i].parse().unwrap())),
-            "S" => s
-                .shells
-                .push(w[1..].iter().map(|t| t.to_string()).collect()),
-            "G" => s.genus.push(w[1].parse().unwrap()),
-            other => panic!("{path}: unknown line kind {other:?}"),
-        }
-    }
-    s
-}
-
-/// By hand, in release: nist ftc_08 ap242-e2's surface, a fetched-tier part (ADR-0034) whose dump is 20 MB and not
-/// committed: `RUMI_FTC08_E2_SURF=<dump> cargo test --release -p rumi-mesh-tet --test split_rounds -- --ignored`.
+/// By hand, in release: nist ftc_08 ap242-e2's surface at its fetched-tier size, a fetched-tier part (ADR-0034) whose dump is not
+/// committed: `rumi-mesh-score dump <the STEP file> 19.301979925883256 <prefix>`, then
+/// `RUMI_FTC08_E2_SURF=<prefix>-0.txt cargo test --release -p rumi-mesh-tet --test split_rounds -- --ignored`.
 #[test]
 #[ignore = "#3223: by hand in release, on a fetched part's surface dump (RUMI_FTC08_E2_SURF)"]
 fn ftc_08_e2_restores_after_split_rounds() {
-    // oracle: property as the file's; on lane-10, recover leaves 1 face with 1 recovery point; the prototype measured 2 splits in
-    // 1 round and no new recovery point (CR #3223), so 3 points in all (round 0's point stays a node of round 1's surface)
+    // oracle: property as the file's for `left`; measurement the counts on the surface `main` makes at 9b433a4b (ADR-0091):
+    // recover leaves 11 faces with no recovery point, and one round of the pinning rule adds 11 points (CR #3419)
     let path = std::env::var("RUMI_FTC08_E2_SURF").expect("RUMI_FTC08_E2_SURF");
-    let surface = read_harness_dump(&path);
+    let surface = surface::read_dump_at(path.as_ref());
     let plain = recover(&surface, &[]).expect("recovers");
-    assert_eq!(left(&plain), Some(1), "lane-10: recover leaves 1 face");
+    assert_eq!(left(&plain), Some(11), "recover leaves 11 faces");
     let r = recover_split(&surface, &[], 6).expect("recovers with split rounds");
     assert_eq!(left(&r), None, "the restoring step still leaves faces");
     reported(&surface, &plain, &r);
-    assert_eq!(r.steiner.len(), 3, "points added");
+    assert_eq!(r.steiner.len(), 11, "points added");
 }

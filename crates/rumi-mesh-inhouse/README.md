@@ -16,7 +16,7 @@ One or several solids per model. Several solids become one bonded mesh (below).
   above, #3325's B1), `recover_split` (`recover` with E4-08 step 1's split rounds, CR #3223), `refine_frozen_graded` at sqrt 2 h (`INTERIOR_SIZE_BAND`: no
   tet outside the driver's exception with a longer edge) and `GRADE_SLOPE` (ADR-0083: nor one with an edge over the size
   field grown from the surface's own edge lengths at 0.35 mm per mm; `tests/graded_stc08.rs`, the user's 15% bar on nist
-  stc_08, fetched tier), `improve` (whose flips, insertions and smoothing can lengthen
+  stc_08, fetched tier), `improve` (its stall end test: `tests/stall_rule.rs`; its flips, merges, insertions and smoothing can lengthen
   some edges again: the slab of `fixtures/heat_load` at 0.1 mm ends with interior edges to 2.12 h, median 1.00 h, 90%
   of all edges within h / sqrt 2 to sqrt 2 h; ADR-0071), then every `Check::ALL`. The region
   is the product name, face tags of one solid are `brep:<i>` (several: below). Before the checks it
@@ -121,8 +121,27 @@ One or several solids per model. Several solids become one bonded mesh (below).
   mid node across parts by twice the smallest chord of its edge's faces. `params.json` adds `chord_mm` and `chord_by_tag` (sorted by tag) only when
   given, so a run with none keeps `mesh_parts_run`'s and `mesh_step_ordered`'s id. The chord bounds the surface mesh;
   a wall quad the volume stage leaves on its other diagonal (spec E4-09's wall swap) with a triangle past its face's
-  chord is split at the true-surface point nearest that diagonal's midpoint and the solid meshed again, for at most
-  `RESTORE_SPLIT_ROUNDS` rounds; a bonded face is never split, and a quad still past after the rounds is kept (#3364).
+  chord is split at the true-surface point nearest that diagonal's midpoint and the surface recovered again, for at most
+  `RESTORE_SPLIT_ROUNDS` rounds, before the one refinement (CR #3488); a bonded face is never split, and a quad still past after the rounds is kept (#3364).
+- Solids that may bond, directly or through others (`facing_groups`), are meshed under one surface size field (row
+  graded-surface): each solid's first pass gives its thin walls, and where the group has any, every solid of it is meshed
+  again under the walls of all of them (`tests/bonded_thin_wall.rs`), so a shared edge is graded alike on both sides. A
+  piece one solid's face asks to have split (spec E4-05, step 6) and the other's does not is a shared edge with different
+  nodes to the overlay: the splits on faces that may bond are then given to every solid of the group and it is meshed
+  again, at most `RESTORE_SPLIT_ROUNDS` times, with or without a thin wall. After that, or with no new split, the overlay's
+  refusal stands.
+- A run under the thin-wall cap that fails, at the surface, the overlay, the volume or a check, is run once more without it
+  (`or_without_cap`), and that mesh or error is the result, so the cap refuses no model that meshes without it. Such a model takes both runs' time,
+  and nothing in the result says that the cap was dropped: a `warning:` line on stderr does, with the capped run's error. A run directory keeps that error in
+  `thin_wall_cap.json`, and each reuse of the run warns again. There is no second run where the cap left every surface as it was. Tet10's mid nodes and the check that a named face kept a triangle
+  (`faces::reached`) come after and are not covered.
+- An edge or vertex the file puts farther off its face than the chord is meshed and warned of (`gaps.rs`, ADR-0093): on stderr before the mesh,
+  in the error when the mesh fails, and in the run's `file_gaps.json`, which each reuse says again. `run_warnings(run_dir)` gives those
+  texts and the dropped cap's, for a caller with no stderr to read (the `mesh` tool's `warnings`).
+- A quad of two shared triangles that one solid's restoring step (spec E4-08 step 1) puts on its other diagonal is put on
+  it in both solids' surfaces (`adopt_swaps`), and the two are tetrahedralized again, at most `RESTORE_SPLIT_ROUNDS`
+  times. The check that a bonded tag holds its surface's triangles exactly is unchanged: it refuses a quad the solids
+  still disagree on.
 - `read_run(run_dir) -> Result<VolumeMesh, rumi_core::Error>`: `mesh.vtk` (`rumi_mesh::vtk::read_vtk`) with the
   regions and boundary of `tags.json`, unvalidated (for `inspect`, which validates itself). A missing file is
   `Error::Failed { what: "io", .. }` naming the path (a missing `tags.json`: a run from before it was written, mesh

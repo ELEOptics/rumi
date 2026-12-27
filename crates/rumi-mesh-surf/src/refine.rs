@@ -427,12 +427,28 @@ pub(crate) fn run<P: Plane + ?Sized>(
     params: &Params,
 ) -> Result<(), Error> {
     if params.sizing.is_some() {
+        let mut graded = Graded::default();
+        let mut grade = |cdt: &mut Cdt, plane: &mut P, node_of: &mut Vec<usize>, cache: &mut _| {
+            grade(
+                brep,
+                face,
+                cdt,
+                plane,
+                node_of,
+                boundary,
+                cache,
+                params,
+                &mut graded,
+            )
+        };
         size(brep, face, cdt, plane, node_of, boundary, cache, params)?;
+        grade(cdt, plane, node_of, cache)?;
         loop {
             refine(brep, face, cdt, plane, node_of, boundary, cache, params)?;
             // A face that asked for a boundary piece to be split runs steps 5 and 6 on, collecting its asks, and is
             // abandoned for the round when they add nothing (spec E4-05, step 6; CR #3150).
-            let added = size(brep, face, cdt, plane, node_of, boundary, cache, params)?;
+            let added = size(brep, face, cdt, plane, node_of, boundary, cache, params)?
+                + grade(cdt, plane, node_of, cache)?;
             if added == 0 {
                 return Ok(());
             }
@@ -551,6 +567,10 @@ fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 /// [`in_pole_fan`], CR #3362): about a cone's apex a triangle turns its normals by about its size over its distance from
 /// the apex whatever its size, so the normal test would refine the fan down to `MESH_MIN_PIECE` (#2776 cause 1).
 ///
+/// A corner at a file gap (an edge or vertex whose tolerance is over the chord, ADR-0093) is read as if put back on the face
+/// ([`seat`]); beside a piece of such an edge too short to split, the limit is the chord plus the gap and the normals at the
+/// piece's two ends are not compared ([`fixed_sides`]).
+///
 /// Sized (`params.sizing`), a bad triangle gets its circumcentre ([`Plane::place`]) in place of its centroid, placed, skipped
 /// and split as the angle rule's below (CR #2449); where that skips it, or its piece is refused, the centroid is inserted.
 ///
@@ -607,6 +627,20 @@ pub(crate) fn refine<P: Plane + ?Sized>(
     let (chord, angle) = (params.chord.length().value(), params.angle.radians());
     // The wide poles, whose fan is left out of the normal test (step 6 (b), CR #3362).
     let wide = wide_poles(brep, face, periods, angle)?;
+    // How far the file puts each boundary vertex at a file gap off the face (step 6, "File gap", ADR-0093); empty for a face
+    // with none.
+    let gap_nodes = cache.gap_nodes(face, chord);
+    let mut offsets: Offsets = HashMap::default();
+    for (i, node) in node_of.iter().enumerate().take(boundary) {
+        if gap_nodes.contains(node) {
+            let [u, v] = wrap(plane.corner_uv(cdt, i));
+            let on = surface
+                .evaluate(u, v)
+                .map_err(|e| fail(format!("surface: {e}")))?;
+            let (p, on) = (xyz(cache.positions()[*node]), xyz(on));
+            offsets.insert(i, [0, 1, 2].map(|k| p[k] - on[k]));
+        }
+    }
     // The 3D-angle rule is part of the sized loop only; unsized, the loop is the chord and normal tests alone.
     let floor = params.sizing.map(|s| s.min_angle.value());
     // The number of triangles under the floor in the last round that left no chord- or normal-bad triangle ("no lower").
@@ -645,11 +679,19 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             let uv = t.map(|i| plane.corner_uv(cdt, i));
             let pos = cache.positions();
             let corners = t.map(|i| xyz(pos[node_of[i]]));
-            let g = [0, 1, 2].map(|k| corners.iter().map(|c| c[k]).sum::<f64>() / 3.0);
+            let seated = seat(&offsets, *t, &corners);
+            let g = [0, 1, 2].map(|k| seated.iter().map(|c| c[k]).sum::<f64>() / 3.0);
             let chord_or_normal = match verdict.get(t) {
                 Some(&v) => v,
                 None => {
                     let miss = plane.miss(brep, face, &uv, g)?;
+                    let fixed = if offsets.is_empty() {
+                        Vec::new()
+                    } else {
+                        fixed_sides(cdt, *t, &corners, node_of, cache, chord)
+                    };
+                    // A side no split may shorten can stay off the face by its edge's gap as well.
+                    let limit = chord + fixed.iter().map(|(_, gap)| *gap).fold(0.0, f64::max);
                     // A triangle whose longest 3D edge is under `MESH_MIN_PIECE` sags under the chord anyway; its
                     // normal test is skipped, as a cone's normal depends on u only and the apex fan would be bad at any
                     // size (#2776).
@@ -661,8 +703,16 @@ pub(crate) fn refine<P: Plane + ?Sized>(
                         .fold(0.0, f64::max);
                     let tiny_3d = longest < rumi_core::tolerance::MESH_MIN_PIECE.length().value();
                     let fan = wide.iter().any(|&p| in_pole_fan(&corners, p));
-                    let v = miss > chord
-                        || (!tiny_3d && !fan && normals_differ(brep, face, &uv.map(wrap), angle));
+                    let turned = || {
+                        let uv = uv.map(wrap);
+                        if fixed.is_empty() {
+                            return normals_differ(brep, face, &uv, angle);
+                        }
+                        (0..3)
+                            .filter(|j| !fixed.iter().any(|(side, _)| side == j))
+                            .any(|j| normals_differ(brep, face, &[uv[j], uv[(j + 1) % 3]], angle))
+                    };
+                    let v = miss > limit || (!tiny_3d && !fan && turned());
                     verdict.insert(*t, v);
                     v
                 }
@@ -823,8 +873,9 @@ pub(crate) fn refine<P: Plane + ?Sized>(
             if asking[i] {
                 continue;
             }
+            let seated = seat(&offsets, *t, corners);
             if let Some(piece) = bowed_piece(
-                &*plane, brep, face, cdt, *t, corners, node_of, chord, &mut bows,
+                &*plane, brep, face, cdt, *t, &seated, node_of, chord, &mut bows,
             )? && ask_piece(cache, piece, &mut asked)
             {
                 asking[i] = true;
@@ -974,6 +1025,126 @@ pub(crate) fn size<P: Plane + ?Sized>(
     Ok(node_of.len() - first)
 }
 
+/// What [`grade`] keeps while a face is refined.
+#[derive(Default)]
+struct Graded {
+    /// Each triangle's too-big verdict, by its corners as [`kept`] gives them. No entry is iterated over.
+    too_big: HashMap<[usize; 3], bool, Fast>,
+    /// The face's [`long_pieces`]: its boundary does not change while it is refined.
+    long: Option<Vec<([f64; 3], f64)>>,
+}
+
+/// The thin-wall cap's too-big pass after step 5 (spec E4-05, row graded-surface): under a surface field, a kept
+/// triangle whose longest 3D side is over `MESH_GRADE_TOO_BIG` times the field at its centroid, where the field is
+/// under h, takes its uv centroid, until none does. Returns the vertices added; with no field, none.
+///
+/// A triangle whose centroid (the mean of its corners) is inside the diametral sphere of a boundary piece too long for
+/// the field ([`long_pieces`]) is left, as Ruppert's rule leaves a circumcentre that encroaches: only the edge's own
+/// samples may cut the piece, in every face that has it, and centroids would close on it for ever. A centroid goes in as
+/// step 6's points do, only strictly inside a kept triangle ([`in_live_face_near`]); one whose triangle an earlier
+/// centroid re-cut waits for the next round.
+///
+/// The verdict is a function of the corners, which no insertion moves (a node and a CDT vertex's node are only ever
+/// added), so it is read once and kept in `graded` while the face is refined, over this pass's rounds and over the
+/// passes [`run`] makes. The corners' order is part of the key: the centroid's rounding depends on it.
+#[allow(clippy::too_many_arguments)]
+fn grade<P: Plane + ?Sized>(
+    brep: &Brep,
+    face: FaceId,
+    cdt: &mut Cdt,
+    plane: &mut P,
+    node_of: &mut Vec<usize>,
+    boundary: usize,
+    cache: &mut EdgeCache<'_>,
+    params: &Params,
+    graded: &mut Graded,
+) -> Result<usize, Error> {
+    if cache.field.is_none() {
+        return Ok(0);
+    }
+    let first = node_of.len();
+    let k = rumi_core::tolerance::MESH_GRADE_TOO_BIG.value();
+    loop {
+        let tris = kept(cdt);
+        let mut pts: Vec<([f64; 2], FixedVertexHandle)> = Vec::new();
+        {
+            let field = cache.field.as_ref().expect("a field");
+            let pos = cache.positions();
+            let Graded { too_big, long } = &mut *graded;
+            let long = long.get_or_insert_with(|| long_pieces(cdt, node_of, cache));
+            for t in &tris {
+                let too_big = *too_big.entry(*t).or_insert_with(|| {
+                    let c = t.map(|i| xyz(pos[node_of[i]]));
+                    let d = |a: [f64; 3], b: [f64; 3]| {
+                        ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2))
+                            .sqrt()
+                    };
+                    let longest = d(c[0], c[1]).max(d(c[1], c[2])).max(d(c[2], c[0]));
+                    let g = [0, 1, 2].map(|k| (c[0][k] + c[1][k] + c[2][k]) / 3.0);
+                    let hs = field.at(g);
+                    let near = |&(m, r2): &([f64; 3], f64)| {
+                        (0..3).map(|i| (g[i] - m[i]).powi(2)).sum::<f64>() < r2
+                    };
+                    hs < field.h() && longest > k * hs && !long.iter().any(near)
+                });
+                if too_big {
+                    let uv = t.map(|i| plane.corner_uv(cdt, i));
+                    let near = FixedVertexHandle::from_index(t[0]);
+                    pts.push((plane.centroid(cdt, *t, &uv), near));
+                }
+            }
+        }
+        if pts.is_empty() {
+            break;
+        }
+        let live: HashSet<[usize; 3], Fast> = tris.iter().map(|&t| sorted(t)).collect();
+        let before = cdt.num_vertices();
+        for ([x, y], near) in pts {
+            if !in_live_face_near(cdt, Point2::new(x, y), &live, near) {
+                continue;
+            }
+            insert_uv(cdt, x, y).map_err(|e| Error::Failed {
+                what: "mesh-surf face",
+                detail: format!("face {}: graded insert: {e}", face.index()),
+            })?;
+            if cdt.num_vertices() - boundary > params.max_points_per_face {
+                return Err(Error::Failed {
+                    what: "mesh-surf face",
+                    detail: format!(
+                        "face {}: over its insertion budget of {} (graded)",
+                        face.index(),
+                        params.max_points_per_face
+                    ),
+                });
+            }
+        }
+        if cdt.num_vertices() == before {
+            break;
+        }
+        plane.lift_new(brep, face, cdt, node_of, cache)?;
+    }
+    Ok(node_of.len() - first)
+}
+
+/// The diametral spheres (centre, squared radius) of the boundary pieces of `cdt` longer than `MESH_GRADE_TOO_BIG` times
+/// the field at their midpoints: those step 2 left whole, at the piece floor of a loose edge.
+fn long_pieces(cdt: &Cdt, node_of: &[usize], cache: &EdgeCache<'_>) -> Vec<([f64; 3], f64)> {
+    let Some(field) = cache.field.as_ref() else {
+        return Vec::new();
+    };
+    let k = rumi_core::tolerance::MESH_GRADE_TOO_BIG.value();
+    let pos = cache.positions();
+    cdt.undirected_edges()
+        .filter(|e| e.is_constraint_edge())
+        .filter_map(|e| {
+            let [a, b] = e.vertices().map(|v| xyz(pos[node_of[v.fix().index()]]));
+            let mid = [0, 1, 2].map(|i| 0.5 * (a[i] + b[i]));
+            let len2: f64 = (0..3).map(|i| (a[i] - b[i]).powi(2)).sum();
+            (len2.sqrt() > k * field.at(mid)).then_some((mid, 0.25 * len2))
+        })
+        .collect()
+}
+
 /// A kept bad triangle (sized) with its 3D circumcentre and that point's CDT position ([`Plane::place`]); since #2456
 /// this includes the chord-bad ones.
 struct AngleBad {
@@ -983,11 +1154,52 @@ struct AngleBad {
     at: [f64; 2],
 }
 
-/// A side of a triangle that is a boundary piece: its key ([`crate::edges::piece_key`]) and its two end points in 3D.
+/// A side of a triangle that is a boundary piece: the corner it starts at, its key ([`crate::edges::piece_key`]) and its two
+/// end points in 3D.
 pub(crate) struct Side {
+    pub(crate) from: usize,
     pub(crate) piece: [usize; 2],
     pub(crate) p: [f64; 3],
     pub(crate) q: [f64; 3],
+}
+
+/// How far each CDT vertex at a file gap is off the face, in mm (spec E4-05, step 6, "File gap").
+type Offsets = HashMap<usize, [f64; 3], Fast>;
+
+/// The corners of triangle `t`, each at a file gap put back on the face: its sag is read from there, since no finer mesh
+/// takes away the distance the file puts them off (spec E4-05, step 6, "File gap", ADR-0093). With no gap they are `corners`.
+fn seat(offsets: &Offsets, t: [usize; 3], corners: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    let mut out = *corners;
+    for (corner, i) in out.iter_mut().zip(t) {
+        if let Some(d) = offsets.get(&i) {
+            *corner = [0, 1, 2].map(|k| corner[k] - d[k]);
+        }
+    }
+    out
+}
+
+/// The sides of triangle `t` that no split may shorten and whose edge is a file gap: a piece under its floor
+/// ([`piece_floor`]) of an edge whose tolerance is over `chord`. Each as `j`, the side from corner `j` to the next, with that
+/// tolerance in mm (spec E4-05, step 6, "File gap").
+fn fixed_sides(
+    cdt: &Cdt,
+    t: [usize; 3],
+    corners: &[[f64; 3]; 3],
+    node_of: &[usize],
+    cache: &EdgeCache<'_>,
+    chord: f64,
+) -> Vec<(usize, f64)> {
+    piece_sides(cdt, t, corners, node_of)
+        .iter()
+        .filter_map(|s| {
+            let gap = cache.piece_tolerance(s.piece);
+            let len = (0..3)
+                .map(|k| (s.p[k] - s.q[k]).powi(2))
+                .sum::<f64>()
+                .sqrt();
+            (gap > chord && len < piece_floor(gap)).then_some((s.from, gap))
+        })
+        .collect()
 }
 
 /// The boundary piece among triangle `t`'s sides that the surface bows away from so far that no interior point can
@@ -1070,6 +1282,7 @@ fn piece_sides(cdt: &Cdt, t: [usize; 3], corners: &[[f64; 3]; 3], node_of: &[usi
         let (na, nb) = (node_of[t[j]], node_of[t[k]]);
         if na != nb {
             out.push(Side {
+                from: j,
                 piece: crate::edges::piece_key(na, nb),
                 p: corners[j],
                 q: corners[k],
@@ -1515,7 +1728,7 @@ fn xyz(p: Point3) -> [f64; 3] {
 
 /// True when two of the face's unit normals at the corners `uv` differ by more than `angle` radians.
 /// A corner whose normal cannot be evaluated (a pole) is left out; the remaining pairs are compared.
-fn normals_differ(brep: &Brep, face: FaceId, uv: &[[Param; 2]; 3], angle: f64) -> bool {
+fn normals_differ(brep: &Brep, face: FaceId, uv: &[[Param; 2]], angle: f64) -> bool {
     let n: Vec<[f64; 3]> = uv
         .iter()
         .filter_map(|p| face_normal(brep, face, p[0], p[1]).ok())
@@ -1541,7 +1754,7 @@ fn normals_differ(brep: &Brep, face: FaceId, uv: &[[Param; 2]; 3], angle: f64) -
 /// edge's own tolerance can turn the piece by more than `MESH_PIECE_TURN`, so splitting it chases the file's noise:
 /// on NIST stc_10 ap242-e2 the asks went down to 1.2 um on edges of tolerance 1.9 and 4.1 um, and pieces split that far
 /// leave nodes that read as one point in the volume mesher.
-fn piece_floor(tol: f64) -> f64 {
+pub(crate) fn piece_floor(tol: f64) -> f64 {
     let turn = rumi_core::tolerance::MESH_PIECE_TURN.radians();
     rumi_core::tolerance::MESH_MIN_PIECE
         .length()
@@ -1603,6 +1816,7 @@ fn triangle_angle_and_circumcentre(p: [[f64; 3]; 3]) -> Option<(f64, [f64; 3])> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::size_field::SizeField;
     use rumi_brep::{BrepBuilder, LoopKind, NoChecker, TrimInput, VertexId};
     use rumi_core::tolerance::{DistTol, MESH_ANGLE};
     use rumi_core::units::{Length, Param, Point2 as P2, Point3, Vector3};
@@ -2448,6 +2662,245 @@ mod tests {
             "{twice} of {} triangles read more than once",
             reads.len()
         );
+    }
+
+    /// A flat face in its own plane, z = 0, in mm.
+    struct Flat;
+    impl Plane for Flat {
+        fn corner_uv(&self, cdt: &Cdt, i: usize) -> [f64; 2] {
+            let p = cdt.vertex(FixedVertexHandle::from_index(i)).position();
+            [p.x, p.y]
+        }
+        fn centroid(&self, _: &Cdt, _: [usize; 3], uv: &[[f64; 2]; 3]) -> [f64; 2] {
+            [0, 1].map(|k| (uv[0][k] + uv[1][k] + uv[2][k]) / 3.0)
+        }
+        fn miss(&self, _: &Brep, _: FaceId, _: &[[f64; 2]; 3], _: [f64; 3]) -> Result<f64, Error> {
+            Ok(0.0)
+        }
+        fn place(&self, _: &Brep, _: FaceId, _: &[[f64; 2]; 3], c: [f64; 3]) -> Option<[f64; 2]> {
+            Some([c[0], c[1]])
+        }
+        fn tiny(&self, _: &Cdt, _: [usize; 3], _: f64) -> bool {
+            false
+        }
+        fn lift_new(
+            &mut self,
+            _: &Brep,
+            _: FaceId,
+            cdt: &Cdt,
+            node_of: &mut Vec<usize>,
+            cache: &mut EdgeCache<'_>,
+        ) -> Result<(), Error> {
+            for i in node_of.len()..cdt.num_vertices() {
+                let [x, y] = self.corner_uv(cdt, i);
+                node_of.push(cache.add_node(pt(x, y, 0.0)));
+            }
+            Ok(())
+        }
+    }
+
+    /// Given a flat 60 x 20 mm face (the mm plane z = 0) in 1 mm pieces, no longer than the field anywhere (as step 2
+    /// leaves them), h = 10 mm, and a feature point of size 1 mm in it; when steps 5 and 6 run on it; then `grade`
+    /// refines it round the point over several passes, and the field is read once at each triangle's centroid, however
+    /// many passes the triangle stays for.
+    /// oracle: property a triangle's too-big verdict is a function of its three corners, which no insertion moves, so
+    /// reading it again cannot change it
+    #[test]
+    fn each_triangle_is_read_against_the_size_field_once() {
+        let h = 10.0;
+        let (brep, f) = cylinder_face();
+        let p = Params {
+            chord: DistTol::new(Length::new(h)),
+            angle: rumi_core::tolerance::AngTol::new(1.0).unwrap(),
+            max_points_per_face: 100_000,
+            sizing: Some(crate::Sizing {
+                max_edge: Length::new(h),
+                min_angle: rumi_core::units::Angle::new(20f64.to_radians()),
+            }),
+        };
+        let ring: Vec<[f64; 2]> = (0..60)
+            .map(|k| [k as f64, 0.])
+            .chain((0..20).map(|k| [60., k as f64]))
+            .chain((0..60).map(|k| [60. - k as f64, 20.]))
+            .chain((0..20).map(|k| [0., 20. - k as f64]))
+            .collect();
+        let mut cache = EdgeCache::new(&brep, Vec::<VertexId>::new(), &p);
+        cache.field = Some(SizeField::new(
+            vec![[23.0, 11.0, 0.0]],
+            vec![1.0],
+            h,
+            rumi_core::tolerance::GRADE_SLOPE.value(),
+        ));
+        let mut cdt = Cdt::new();
+        let mut node_of = Vec::new();
+        let hs: Vec<_> = ring
+            .iter()
+            .map(|c| {
+                node_of.push(cache.add_node(pt(c[0], c[1], 0.0)));
+                insert_uv(&mut cdt, c[0], c[1]).unwrap()
+            })
+            .collect();
+        for k in 0..ring.len() {
+            cdt.add_constraint(hs[k], hs[(k + 1) % ring.len()]);
+        }
+        run(
+            &brep,
+            f,
+            &mut cdt,
+            &mut Flat,
+            &mut node_of,
+            ring.len(),
+            &mut cache,
+            &p,
+        )
+        .unwrap();
+        let mut reads: HashMap<[u64; 3], usize> = HashMap::new();
+        for at in cache.field.as_ref().unwrap().reads.at.borrow().iter() {
+            *reads.entry(*at).or_default() += 1;
+        }
+        // Every triangle left was read, and so were ones refined away since: `grade` went over the face more than once.
+        let left = kept(&mut cdt);
+        assert!(
+            reads.len() > left.len(),
+            "{} triangles read, {} left",
+            reads.len(),
+            left.len()
+        );
+        for t in left {
+            let c = t.map(|i| xyz(cache.positions()[node_of[i]]));
+            let g = [0, 1, 2].map(|k| ((c[0][k] + c[1][k] + c[2][k]) / 3.0).to_bits());
+            assert!(reads.contains_key(&g), "triangle {t:?} was never read");
+        }
+        let twice = reads.values().filter(|&&n| n > 1).count();
+        assert_eq!(
+            twice,
+            0,
+            "{twice} of {} triangles read more than once",
+            reads.len()
+        );
+    }
+
+    /// Given a flat 1 x 1 mm square of two triangles, both too big for the field on their diagonal alone; when `grade` runs
+    /// on it; then it adds one point: the first centroid re-cuts both triangles into four with no side over 1 mm, so the
+    /// second triangle, no longer there, gives none.
+    /// oracle: closed-form the diagonal is 2^0.5 mm; the field at a centroid, 0.236 mm from the middle, is 0.8 + 0.35 x
+    /// 0.236 = 0.883 mm, times `MESH_GRADE_TOO_BIG` 1.248 mm, between 1 and 2^0.5; a centroid is inside the square's circle
+    #[test]
+    fn a_triangle_an_earlier_centroid_recut_gives_no_centroid() {
+        let h = 10.0;
+        let (brep, f) = cylinder_face();
+        let p = Params {
+            sizing: Some(crate::Sizing {
+                max_edge: Length::new(h),
+                min_angle: rumi_core::units::Angle::new(20f64.to_radians()),
+            }),
+            ..Params::default()
+        };
+        let mut cache = EdgeCache::new(&brep, Vec::<VertexId>::new(), &p);
+        cache.field = Some(SizeField::new(
+            vec![[0.5, 0.5, 0.0]],
+            vec![0.8],
+            h,
+            rumi_core::tolerance::GRADE_SLOPE.value(),
+        ));
+        let mut cdt = Cdt::new();
+        let mut node_of = Vec::new();
+        let hs = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]].map(|c| {
+            node_of.push(cache.add_node(pt(c[0], c[1], 0.0)));
+            insert_uv(&mut cdt, c[0], c[1]).unwrap()
+        });
+        for k in 0..4 {
+            cdt.add_constraint(hs[k], hs[(k + 1) % 4]);
+        }
+        let added = grade(
+            &brep,
+            f,
+            &mut cdt,
+            &mut Flat,
+            &mut node_of,
+            4,
+            &mut cache,
+            &p,
+            &mut Graded::default(),
+        )
+        .unwrap();
+        assert_eq!(added, 1);
+    }
+
+    /// Given a flat 60 x 20 mm face in 1 mm pieces but for one of 20 mm in the middle of its bottom, and a feature point of
+    /// size 1 mm by that piece; when `grade` runs on it alone; then it ends within 5,000 points, the piece is still whole,
+    /// and every triangle left too big has its centroid in the piece's diametral circle.
+    /// oracle: property a boundary piece is split in every face that has it or in none (spec E4-05, step 6), so a face's
+    /// own points neither cut it nor close on it (Ruppert 1995: no vertex goes inside a segment's diametral circle)
+    #[test]
+    fn grading_leaves_a_boundary_piece_longer_than_the_field_whole() {
+        let h = 10.0;
+        let (brep, f) = cylinder_face();
+        let p = Params {
+            max_points_per_face: 5_000,
+            sizing: Some(crate::Sizing {
+                max_edge: Length::new(h),
+                min_angle: rumi_core::units::Angle::new(20f64.to_radians()),
+            }),
+            ..Params::default()
+        };
+        let ring: Vec<[f64; 2]> = (0..=20)
+            .chain(40..60)
+            .map(|k| [k as f64, 0.])
+            .chain((0..20).map(|k| [60., k as f64]))
+            .chain((0..60).map(|k| [60. - k as f64, 20.]))
+            .chain((0..20).map(|k| [0., 20. - k as f64]))
+            .collect();
+        let mut cache = EdgeCache::new(&brep, Vec::<VertexId>::new(), &p);
+        let slope = rumi_core::tolerance::GRADE_SLOPE.value();
+        let field = || SizeField::new(vec![[30.0, 1.0, 0.0]], vec![1.0], h, slope);
+        cache.field = Some(field());
+        let mut cdt = Cdt::new();
+        let mut node_of = Vec::new();
+        let hs: Vec<_> = ring
+            .iter()
+            .map(|c| {
+                node_of.push(cache.add_node(pt(c[0], c[1], 0.0)));
+                insert_uv(&mut cdt, c[0], c[1]).unwrap()
+            })
+            .collect();
+        for k in 0..ring.len() {
+            cdt.add_constraint(hs[k], hs[(k + 1) % ring.len()]);
+        }
+        let added = grade(
+            &brep,
+            f,
+            &mut cdt,
+            &mut Flat,
+            &mut node_of,
+            ring.len(),
+            &mut cache,
+            &p,
+            &mut Graded::default(),
+        )
+        .expect("ends within its budget");
+        assert!(added > 0);
+        assert!(
+            cdt.get_edge_from_neighbors(hs[20], hs[21])
+                .is_some_and(|e| cdt.is_constraint_edge(e.fix().as_undirected())),
+            "the 20 mm piece is cut"
+        );
+        let too_big = rumi_core::tolerance::MESH_GRADE_TOO_BIG.value();
+        for t in kept(&mut cdt) {
+            let c = t.map(|i| xyz(cache.positions()[node_of[i]]));
+            let side = |j: usize| {
+                let (a, b) = (c[j], c[(j + 1) % 3]);
+                ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
+            };
+            let longest = side(0).max(side(1)).max(side(2));
+            let g = [0, 1, 2].map(|k| (c[0][k] + c[1][k] + c[2][k]) / 3.0);
+            let hs = field().at(g);
+            let in_circle = (g[0] - 30.0).powi(2) + g[1].powi(2) < 100.0;
+            assert!(
+                hs >= h || longest <= too_big * hs || in_circle,
+                "a side of {longest} mm where the field is {hs} mm"
+            );
+        }
     }
 
     #[test]
@@ -3350,7 +3803,12 @@ mod tests {
     }
 
     fn side(piece: [usize; 2], p: [f64; 3], q: [f64; 3]) -> super::Side {
-        super::Side { piece, p, q }
+        super::Side {
+            from: 0,
+            piece,
+            p,
+            q,
+        }
     }
 
     #[test]

@@ -10,6 +10,9 @@
 //! better in R11's order" until ADR-0084 put a timeout above a refusal). It keeps that size explicitly although the baseline now gives
 //! ftc_09 its own (CR #3319), because that is what keeps it a test of rule B: measured with a fire marker, the rule
 //! fires after round 0 at 16.909 mm and never at 1.76784 mm, where `improve` converges.
+//!
+//! Since the thin-wall cap (CR #3414) ftc_09 passes at 16.909 mm with the rule or without it, so this test no longer proves
+//! the rule: `rumi-mesh-inhouse`'s `tests/stall_rule.rs` does. This one still checks that ftc_09 ends inside the budget.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

@@ -16,7 +16,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use rumi_core::tolerance::{GRADE_SLOPE, RESTORE_SPLIT_ROUNDS};
 use rumi_core::{Length, Ratio};
 use rumi_mesh_tet::{
-    DEFAULT_RADIUS_EDGE, Frozen, TetError, recover_split, refine_frozen_graded, refine_frozen_sized,
+    DEFAULT_RADIUS_EDGE, Frozen, TetError, recover_split, refine_frozen_graded,
+    refine_frozen_sized, refine_restored_graded, restore_walls,
 };
 
 type V3 = [f64; 3];
@@ -150,6 +151,73 @@ fn a_slope_that_is_not_finite_and_positive_is_refused() {
             matches!(r, Err(TetError::InvalidBound { .. })),
             "slope {slope}: {:?}",
             r.map(|f| f.inserted)
+        );
+    }
+}
+
+/// Given triplet-2816's surface at 5 mm, recovered; when its walls are restored and it is refined from there; then the walls read
+/// before the refinement are the mesh's boundary over the mesh's own first nodes, and the result is `refine_frozen_graded`'s.
+/// oracle: property spec E4-09 (Inputs, split to recover; CR #3488): the frozen driver changes no wall after the wall swap
+#[test]
+fn the_walls_read_before_the_refinement_are_the_meshes() {
+    let surface = surface::read_dump("triplet-2816");
+    let recovered = recover_split(&surface, &[], RESTORE_SPLIT_ROUNDS).expect("recovers");
+    let bound = Length::new(5.0 * std::f64::consts::SQRT_2);
+    let cap = surface.nodes.len() * 100;
+    let once = refine_frozen_graded(&recovered, DEFAULT_RADIUS_EDGE, bound, GRADE_SLOPE, cap)
+        .expect("refines");
+    let restored = restore_walls(&recovered, cap).expect("restores");
+    let mesh = &once.refined.mesh;
+    assert_eq!(restored.walls(), &mesh.boundary);
+    assert_eq!(restored.nodes(), &mesh.nodes[..restored.nodes().len()]);
+    let two = refine_restored_graded(restored, DEFAULT_RADIUS_EDGE, bound, GRADE_SLOPE, cap)
+        .expect("refines from the walls");
+    assert_eq!(&two.refined.mesh, mesh);
+    assert_eq!(two.refined.exception, once.refined.exception);
+    assert_eq!(two.received, once.received);
+    assert_eq!(
+        (
+            two.restore_flips,
+            two.inserted,
+            &two.refused,
+            &two.coincident
+        ),
+        (
+            once.restore_flips,
+            once.inserted,
+            &once.refused,
+            &once.coincident
+        )
+    );
+}
+
+/// A size bound or a slope that is not finite and positive is refused from the walls on too, and so is an input over the cap.
+#[test]
+fn the_two_steps_refuse_what_the_one_call_does() {
+    let surface = surface::read_dump("triplet-2816");
+    let recovered = recover_split(&surface, &[], RESTORE_SPLIT_ROUNDS).expect("recovers");
+    let nodes = recovered.mesh.nodes.len();
+    assert!(matches!(
+        restore_walls(&recovered, nodes - 1),
+        Err(TetError::NodeCap { .. })
+    ));
+    let restored = restore_walls(&recovered, nodes).expect("restores");
+    for (edge, slope) in [
+        (0.0, 0.35),
+        (f64::NAN, 0.35),
+        (5.0, 0.0),
+        (5.0, f64::INFINITY),
+    ] {
+        let r = refine_restored_graded(
+            restored.clone(),
+            DEFAULT_RADIUS_EDGE,
+            Length::new(edge),
+            Ratio::new(slope),
+            nodes,
+        );
+        assert!(
+            matches!(r, Err(TetError::InvalidBound { .. })),
+            "edge {edge}, slope {slope}"
         );
     }
 }

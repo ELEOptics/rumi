@@ -3,6 +3,7 @@
 mod chart;
 pub mod edges;
 pub mod face;
+mod gap;
 mod refine;
 
 use rumi_brep::{Brep, FaceId, LoopKind, SolidId, TrimKind};
@@ -11,6 +12,12 @@ use rumi_core::tolerance::{AngTol, COINCIDENT, DistTol, MESH_ANGLE, MESH_CHORD};
 use rumi_core::units::{Angle, Length};
 use rumi_mesh::SurfaceMesh;
 use std::collections::{BTreeMap, BTreeSet};
+
+pub use crate::gap::{FileGap, GapAt, file_gaps};
+use crate::size_field::SizeField;
+
+mod size_field;
+mod thin;
 
 /// The insertion budget of one face, in points (a count, not a tolerance). 100 000. At the default chord of
 /// 0.01 mm the densest face estimated in spec E4-05 needs about 1000 inserted points; the budget is two decades
@@ -73,9 +80,11 @@ const SLIT: Error = Error::NotImplemented {
 /// an edge use the same node ids and no coordinate merge is made. A face's tag is its `Face::tag`, or
 /// `brep:<face index>` when it has none (ADR-0032). Debug builds run `Check::SURFACE` on the result.
 ///
+/// An edge or vertex the file puts farther off a face than the chord is meshed too: beside it a triangle may be off the
+/// face by the chord plus that gap ([`file_gaps`] lists them, for the caller to warn of; ADR-0093).
+///
 /// # Errors
-/// `Error::Failed` when `params` has a chord or angle that is not finite and above zero, or a `sizing` outside its range, a face has an edge or
-/// vertex tolerance above the chord (`what` is `mesh-surf gap`), a face or edge cannot be
+/// `Error::Failed` when `params` has a chord or angle that is not finite and above zero, or a `sizing` outside its range, a face or edge cannot be
 /// meshed, a given tag equals a generated one (ADR-0032), or (debug builds) the mesh fails a surface check;
 /// `Error::NotImplemented` for a slit loop or trim and for what `face::triangulate` does not yet mesh.
 pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh, Error> {
@@ -151,13 +160,177 @@ pub(crate) fn mesh_capped(
     mesh_chords_capped(brep, solid, params, &BTreeMap::new(), cap)
 }
 
-/// [`mesh_with_chords`] with the round cap `cap` in place of [`SPLIT_ROUND_CAP`].
+/// What solids that bond share, so that an edge two of them have is cut alike in both ([`Self::extend`], [`mesh_shared`]):
+/// the walls of each, meshed at its size h, that are thinner than h over `MESH_THIN_K` (row graded-surface, the thin-wall
+/// cap), as a point and the surface size it asks for; and the boundary pieces each had split ([`Self::extend_splits`]).
+#[derive(Debug, Clone, Default)]
+pub struct SharedSizing {
+    points: Vec<[f64; 3]>,
+    sizes: Vec<f64>,
+    /// The two ends and the new node of each piece split, a piece before its halves.
+    splits: Vec<[[f64; 3]; 3]>,
+}
+
+impl SharedSizing {
+    /// No wall is thin enough to ask for a size under h, and no piece is to be split.
+    pub fn is_empty(&self) -> bool {
+        self.points.is_empty() && self.splits.is_empty()
+    }
+
+    /// Adds the walls and the splits of `other`.
+    pub fn extend(&mut self, other: &SharedSizing) {
+        self.points.extend_from_slice(&other.points);
+        self.sizes.extend_from_slice(&other.sizes);
+        self.splits.extend_from_slice(&other.splits);
+    }
+
+    /// Adds the pieces `pieces` split in `mesh` ([`SplitReport::pieces`], in its order) that are not there yet, within
+    /// `COINCIDENT`, and says whether there were any. [`mesh_shared`] splits each solid's own copy of them first.
+    pub fn extend_splits<'a>(
+        &mut self,
+        mesh: &SurfaceMesh,
+        pieces: impl IntoIterator<Item = &'a SplitPiece>,
+    ) -> bool {
+        let before = self.splits.len();
+        for piece in pieces {
+            let [a, b, m] = [piece.ends[0], piece.ends[1], piece.node].map(|i| xyz(mesh.nodes[i]));
+            if !self
+                .splits
+                .iter()
+                .any(|s| same_ends([s[0], s[1]], [a, b]) && coincide(s[2], m))
+            {
+                self.splits.push([a, b, m]);
+            }
+        }
+        self.splits.len() > before
+    }
+}
+
+fn xyz(p: rumi_core::units::Point3) -> [f64; 3] {
+    [p.x.value(), p.y.value(), p.z.value()]
+}
+
+/// Whether two points are within `COINCIDENT`.
+fn coincide(p: [f64; 3], q: [f64; 3]) -> bool {
+    let d2: f64 = (0..3).map(|k| (p[k] - q[k]).powi(2)).sum();
+    d2.sqrt() <= rumi_core::tolerance::COINCIDENT.length().value()
+}
+
+/// Whether two pieces have the same two ends, either way round, within `COINCIDENT`.
+fn same_ends([a, b]: [[f64; 3]; 2], [p, q]: [[f64; 3]; 2]) -> bool {
+    (coincide(a, p) && coincide(b, q)) || (coincide(a, q) && coincide(b, p))
+}
+
+/// [`mesh_with_chords`] without the thin-wall cap: the surface at `params`, and the thin walls it has (none when `params`
+/// has no `sizing`). [`mesh_shared`] with those walls is what [`mesh_with_chords`] returns when there are any, and
+/// this surface when there are none.
+///
+/// # Errors
+/// As [`mesh_with_chords`].
+pub fn mesh_alone(
+    brep: &Brep,
+    solid: SolidId,
+    params: &Params,
+    chords: &BTreeMap<FaceId, DistTol>,
+) -> Result<(SurfaceMesh, SplitReport, SharedSizing), Error> {
+    alone_capped(brep, solid, params, chords, SPLIT_ROUND_CAP)
+}
+
+/// [`mesh_with_chords`] under the thin walls `walls`, whichever solids they are of: every edge piece and triangle is
+/// graded by the one field h_s(x) = min(h, min_i(s_i + `GRADE_SLOPE` |x - p_i|)) over them. The field is a function of the
+/// point alone, so two solids meshed under the same walls grade a common edge alike. With no `sizing` or no wall it is
+/// [`mesh_alone`]' surface.
+///
+/// # Errors
+/// As [`mesh_with_chords`].
+pub fn mesh_shared(
+    brep: &Brep,
+    solid: SolidId,
+    params: &Params,
+    chords: &BTreeMap<FaceId, DistTol>,
+    walls: &SharedSizing,
+) -> Result<(SurfaceMesh, SplitReport), Error> {
+    shared_capped(brep, solid, params, chords, SPLIT_ROUND_CAP, walls)
+}
+
+/// [`mesh_with_chords`] with the round cap `cap` in place of [`SPLIT_ROUND_CAP`]. A sized mesh takes the thin-wall cap
+/// (row graded-surface): the surface is meshed once at its size, and where it has thin walls ([`thin::points`]) it is
+/// meshed again under the field graded from them.
 fn mesh_chords_capped(
     brep: &Brep,
     solid: SolidId,
     params: &Params,
     chords: &BTreeMap<FaceId, DistTol>,
     cap: usize,
+) -> Result<(SurfaceMesh, SplitReport), Error> {
+    let (mesh, report, walls) = alone_capped(brep, solid, params, chords, cap)?;
+    if walls.is_empty() {
+        return Ok((mesh, report));
+    }
+    shared_capped(brep, solid, params, chords, cap, &walls)
+}
+
+/// [`mesh_alone`] with the round cap `cap`.
+fn alone_capped(
+    brep: &Brep,
+    solid: SolidId,
+    params: &Params,
+    chords: &BTreeMap<FaceId, DistTol>,
+    cap: usize,
+) -> Result<(SurfaceMesh, SplitReport, SharedSizing), Error> {
+    let (mesh, report) = mesh_in_field(brep, solid, params, chords, cap, None, &[])?;
+    let walls = params.sizing.map_or_else(SharedSizing::default, |s| {
+        let (points, sizes) = thin::points(&mesh, s.max_edge.value());
+        SharedSizing {
+            points,
+            sizes,
+            splits: Vec::new(),
+        }
+    });
+    Ok((mesh, report, walls))
+}
+
+/// [`mesh_shared`] with the round cap `cap`.
+fn shared_capped(
+    brep: &Brep,
+    solid: SolidId,
+    params: &Params,
+    chords: &BTreeMap<FaceId, DistTol>,
+    cap: usize,
+    walls: &SharedSizing,
+) -> Result<(SurfaceMesh, SplitReport), Error> {
+    let field = params.sizing.filter(|_| !walls.points.is_empty()).map(|s| {
+        SizeField::new(
+            walls.points.clone(),
+            walls.sizes.clone(),
+            s.max_edge.value(),
+            rumi_core::tolerance::GRADE_SLOPE.value(),
+        )
+    });
+    let capped = field.is_some();
+    mesh_in_field(brep, solid, params, chords, cap, field, &walls.splits).map_err(|e| match e {
+        Error::Failed { what, detail } if capped => Error::Failed {
+            what,
+            detail: format!(
+                "{detail}, under the thin-wall cap ({} points, the least size {:.3} mm)",
+                walls.points.len(),
+                walls.sizes.iter().copied().fold(f64::INFINITY, f64::min)
+            ),
+        },
+        e => e,
+    })
+}
+
+/// One pass of [`mesh_chords_capped`]: the surface at `params`, its edges and faces graded by `field` when given,
+/// the pieces `given` that it has (their ends and the node of the split) split before any face is triangulated.
+fn mesh_in_field(
+    brep: &Brep,
+    solid: SolidId,
+    params: &Params,
+    chords: &BTreeMap<FaceId, DistTol>,
+    cap: usize,
+    field: Option<SizeField>,
+    given: &[[[f64; 3]; 3]],
 ) -> Result<(SurfaceMesh, SplitReport), Error> {
     let chord = params.chord.length().value();
     let angle = params.angle.radians();
@@ -221,46 +394,6 @@ fn mesh_chords_capped(
             }
         }
     }
-    // The largest tolerance over the chord across all faces, so the advised chord clears every one.
-    let mut worst: Option<(usize, &str, usize, f64)> = None;
-    for &f in &faces {
-        for &l in &brep.face(f).loops {
-            for &t in &brep.loop_(l).trims {
-                let trim = brep.trim(t);
-                let mut over = Vec::new();
-                let mut vs = trim.vertices.to_vec();
-                if let Some(e) = trim.edge {
-                    over.push(("edge", e.index(), brep.edge(e).tolerance.length().value()));
-                    vs.extend(brep.edge(e).vertices);
-                }
-                over.extend(vs.iter().map(|&v| {
-                    (
-                        "vertex",
-                        v.index(),
-                        brep.vertex(v).tolerance.length().value(),
-                    )
-                }));
-                for (what, i, tol) in over {
-                    if tol > face_chord(f) && worst.is_none_or(|w| tol > w.3) {
-                        worst = Some((f.index(), what, i, tol));
-                    }
-                }
-            }
-        }
-    }
-    if let Some((face, what, i, tol)) = worst {
-        let advised = advised_chord(tol);
-        let chord = faces
-            .iter()
-            .find(|f| f.index() == face)
-            .map_or(chord, |&f| face_chord(f));
-        return Err(Error::Failed {
-            what: "mesh-surf gap",
-            detail: format!(
-                "face {face}: {what} {i} tolerance {tol:.1e} mm exceeds the chord {chord:.1e} mm; mesh at a chord of at least {advised} mm, or read with read_healed"
-            ),
-        });
-    }
     let mut cache = edges::EdgeCache::new(brep, vertices, params);
     // B2 of #3325: each given face's chord, and each of its edges at the smallest chord of the edge's faces.
     if !chords.is_empty() {
@@ -281,6 +414,7 @@ fn mesh_chords_capped(
             .collect();
         cache.set_chords(face_chords, edge_chords);
     }
+    cache.field = field;
     let tag_of = |f: FaceId| {
         brep.face(f)
             .tag
@@ -326,7 +460,7 @@ fn mesh_chords_capped(
     }
     let mut results: BTreeMap<FaceId, Vec<[usize; 3]>> = BTreeMap::new();
     let mut todo: Vec<FaceId> = faces.clone();
-    let mut splits: Vec<([usize; 2], usize)> = Vec::new();
+    let mut splits = cache.split_given(edge_faces.keys().copied(), given)?;
     let mut rounds = 0usize;
     loop {
         rounds += 1;
@@ -473,25 +607,10 @@ fn split_wanted(
     Ok((done, redo))
 }
 
-/// `tol` rounded up to two significant digits, as text. A `tol` that already is a two-digit value prints as
-/// itself; falls back to every digit when float error leaves the rounded text below `tol`.
-fn advised_chord(tol: f64) -> String {
-    let nearest = format!("{tol:.1e}");
-    if nearest.parse::<f64>().is_ok_and(|v| v >= tol) {
-        return nearest;
-    }
-    let m = 10f64.powi(tol.log10().floor() as i32 - 1);
-    let advised = format!("{:.1e}", (tol / m).ceil() * m);
-    if advised.parse::<f64>().is_ok_and(|v| v >= tol) {
-        advised
-    } else {
-        format!("{tol:e}")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gap::advised_chord;
     use rumi_brep::{BrepBuilder, LoopKind, NoChecker, TrimInput, TrimKind};
     use rumi_core::units::{Length, Param, Point2, Point3, Ratio};
     use rumi_nurbs::{Curve2D, Curve3D, Surface};
@@ -705,6 +824,7 @@ mod tests {
         }
     }
 
+    /// The name is from before ADR-0093: a gap over the chord is listed, not refused.
     #[test]
     fn a_widened_apex_vertex_is_refused() {
         // A triangle loop with a fourth, edgeless trim at an apex vertex used by no edge, widened to 0.5 mm.
@@ -759,15 +879,12 @@ mod tests {
             chord: DistTol::new(Length::new(0.01)),
             ..Params::default()
         };
-        match refused(&brep, so, &params) {
-            Error::Failed { what, detail } => {
-                assert_eq!(what, "mesh-surf gap", "{detail}");
-                assert!(detail.contains("vertex 3"), "{detail}");
-            }
-            e => panic!("wanted mesh-surf gap, got {e:?}"),
-        }
+        let gaps = file_gaps(&brep, so, &params, &BTreeMap::new());
+        assert_eq!(gaps.len(), 1, "{gaps:?}");
+        assert_eq!(gaps[0].at.to_string(), "vertex 3");
     }
 
+    /// The name is from before ADR-0093: the list of gaps names the largest first.
     #[test]
     fn the_refusal_names_the_largest_tolerance_across_faces() {
         // Face 0's edge (0.02 mm) is met first; face 1's edge 3 (0.05 mm) is the larger.
@@ -776,14 +893,16 @@ mod tests {
             chord: DistTol::new(Length::new(0.01)),
             ..Params::default()
         };
-        match refused(&brep, solid, &params) {
-            Error::Failed { what, detail } => {
-                assert_eq!(what, "mesh-surf gap", "{detail}");
-                assert!(detail.contains("face 1: edge 3"), "{detail}");
-                assert!(detail.contains("at least 5.0e-2 mm"), "{detail}");
-            }
-            e => panic!("wanted mesh-surf gap, got {e:?}"),
-        }
+        let gaps = file_gaps(&brep, solid, &params, &BTreeMap::new());
+        let named: Vec<_> = gaps
+            .iter()
+            .map(|g| (g.face.index(), g.at.to_string()))
+            .collect();
+        assert_eq!(
+            named,
+            [(1, "edge 3".to_string()), (0, "edge 0".to_string())]
+        );
+        assert_eq!(gaps[0].advised_chord().length().value(), 0.05);
     }
 
     #[test]
@@ -815,6 +934,189 @@ mod tests {
             split_wanted(&mut cache, BTreeSet::from([key]), &BTreeMap::new()).unwrap();
         assert_eq!(done, vec![(key, cache.positions().len() - 1)]);
         assert_eq!(redo, BTreeSet::from([face]));
+    }
+
+    /// Given a 10 mm edge of tolerance 0.01 mm under a thin wall that asks for 0.05 mm at its middle; when it is sampled;
+    /// then no piece is shorter than half the piece floor of that tolerance, while without the tolerance some are.
+    /// oracle: closed-form spec E4-05 step 6's "Smallest piece" (CR #3377): a piece under tol / tan(`MESH_PIECE_TURN`), 0.573 mm
+    /// here, is not split, and a split halves a straight piece
+    #[test]
+    fn grading_does_not_split_a_piece_under_its_edges_tolerance_floor() {
+        let params = Params {
+            sizing: Some(Sizing {
+                max_edge: Length::new(10.0),
+                min_angle: Angle::new(20f64.to_radians()),
+            }),
+            ..Params::default()
+        };
+        let shortest = |tol: f64| {
+            let (brep, solid) = tolerant_triangles(LoopKind::Outer, None, &[None], &[tol]);
+            let face = brep.shell(brep.solid(solid).shells[0]).faces[0];
+            let edge = brep
+                .loop_(brep.face(face).loops[0])
+                .trims
+                .iter()
+                .filter_map(|&t| brep.trim(t).edge)
+                .find(|&e| brep.edge(e).tolerance.length().value() == tol)
+                .expect("the edge");
+            let ends = brep.edge(edge).vertices;
+            let mid = ends.map(|v| brep.vertex(v).point);
+            let mid = [
+                0.5 * (mid[0].x.value() + mid[1].x.value()),
+                0.5 * (mid[0].y.value() + mid[1].y.value()),
+                0.5 * (mid[0].z.value() + mid[1].z.value()),
+            ];
+            let mut cache = edges::EdgeCache::new(&brep, ends, &params);
+            cache.field = Some(SizeField::new(
+                vec![mid],
+                vec![0.05],
+                10.0,
+                rumi_core::tolerance::GRADE_SLOPE.value(),
+            ));
+            let points = cache.samples(edge).expect("samples").points.clone();
+            points
+                .windows(2)
+                .map(|w| {
+                    ((w[0].x.value() - w[1].x.value()).powi(2)
+                        + (w[0].y.value() - w[1].y.value()).powi(2))
+                    .sqrt()
+                })
+                .fold(f64::INFINITY, f64::min)
+        };
+        let floor = 0.01 / rumi_core::tolerance::MESH_PIECE_TURN.radians().tan();
+        assert!(shortest(0.01) >= 0.5 * floor, "{} mm", shortest(0.01));
+        assert!(shortest(1e-6) < 0.5 * floor, "{} mm", shortest(1e-6));
+    }
+
+    /// Given one triangular face of 10 mm sides meshed at 10 mm under a thin wall that asks for 0.01 mm at its corner, with a
+    /// budget of 5 points; when it goes over the budget; then the error says the pass ran under the thin-wall cap, with its one point
+    /// and that size; and without the wall the face's error does not name the cap.
+    /// oracle: closed-form the walls given
+    #[test]
+    fn an_error_under_the_thin_wall_cap_names_it() {
+        let (brep, solid) = triangle(LoopKind::Outer, None);
+        let params = Params {
+            sizing: Some(Sizing {
+                max_edge: Length::new(10.0),
+                min_angle: Angle::new(20f64.to_radians()),
+            }),
+            max_points_per_face: 5,
+            ..Params::default()
+        };
+        let mut walls = SharedSizing::default();
+        let mesh = |walls: &SharedSizing| {
+            mesh_shared(&brep, solid, &params, &BTreeMap::new(), walls).map(|_| ())
+        };
+        // One open face is no closed surface, so there is an error without a wall too.
+        let open = format!("{:?}", mesh(&walls).expect_err("an open surface"));
+        assert!(!open.contains("thin-wall cap"), "{open}");
+        walls.extend(&SharedSizing {
+            points: vec![[0.0, 0.0, 0.0]],
+            sizes: vec![0.01],
+            splits: vec![],
+        });
+        match mesh(&walls) {
+            Err(Error::Failed { detail, .. }) => assert!(
+                detail.contains("budget of 5")
+                    && detail
+                        .ends_with("under the thin-wall cap (1 points, the least size 0.010 mm)"),
+                "{detail}"
+            ),
+            other => panic!("expected the budget, got {other:?}"),
+        }
+    }
+}
+
+/// The thin-wall cap on a whole surface (row graded-surface).
+#[cfg(test)]
+mod thin_wall_tests {
+    use super::*;
+    use rumi_core::Length;
+    use rumi_validate::Validate;
+
+    const H: f64 = 20.0;
+
+    /// A tube of 100 mm, 40 mm outside radius and the wall `t`, meshed by `mesh_alone` at `H`.
+    fn tube(t: f64) -> (rumi_parts::Part, Params) {
+        let part = rumi_parts::PartSpec::Spacer(rumi_parts::Ring {
+            name: "ring".into(),
+            frame: rumi_parts::axis_frame(),
+            inner_radius: Length::new(40.0 - t),
+            outer_radius: Length::new(40.0),
+            length: Length::new(100.0),
+        })
+        .build(rumi_brep::NoChecker)
+        .expect("the tube builds");
+        let params = Params {
+            sizing: Some(Sizing {
+                max_edge: Length::new(H),
+                min_angle: rumi_core::units::Angle::new(20f64.to_radians()),
+            }),
+            ..Params::default()
+        };
+        (part, params)
+    }
+
+    /// Given a tube with a 25 mm wall at 20 mm; when it is meshed; then no wall is thin, and the mesh is the one with no
+    /// size field, node for node.
+    /// oracle: closed-form 3 x 25 mm is not under 20 mm; identity the pass without a field is the mesher before the cap
+    #[test]
+    fn a_part_with_no_thin_wall_is_meshed_as_without_the_cap() {
+        let (part, params) = tube(25.0);
+        let none = BTreeMap::new();
+        let (mesh, report, walls) =
+            mesh_alone(&part.brep, part.solid(), &params, &none).expect("the tube meshes");
+        assert!(walls.is_empty());
+        let plain = mesh_in_field(
+            &part.brep,
+            part.solid(),
+            &params,
+            &none,
+            SPLIT_ROUND_CAP,
+            None,
+            &[],
+        )
+        .expect("the tube meshes");
+        assert_eq!((&mesh, &report), (&plain.0, &plain.1));
+        let whole = mesh_with_chords(&part.brep, part.solid(), &params, &none).expect("meshes");
+        assert_eq!((mesh, report), whole);
+    }
+
+    /// Given a tube with a 2 mm wall at 20 mm; when it is meshed twice; then the two are equal, closed and valid, and no
+    /// triangle's longest side is over `MESH_GRADE_TOO_BIG` times the size its thin walls ask for at its centroid.
+    /// oracle: closed-form the size field, min(h, s + `GRADE_SLOPE` x distance) over the walls' points, summed here point by
+    /// point; property two runs agree; `rumi-validate`'s surface checks
+    #[test]
+    fn a_thin_tube_is_graded_to_its_wall_and_the_same_twice() {
+        let (part, params) = tube(2.0);
+        let run = || {
+            let none = BTreeMap::new();
+            let (_, _, walls) =
+                mesh_alone(&part.brep, part.solid(), &params, &none).expect("meshes at its size");
+            let (mesh, _) = mesh_shared(&part.brep, part.solid(), &params, &none, &walls)
+                .expect("meshes under its walls");
+            (mesh, walls)
+        };
+        let ((mesh, walls), (again, _)) = (run(), run());
+        assert_eq!(mesh, again);
+        let report = mesh.validate();
+        assert!(report.is_pass(), "{report}");
+        let slope = rumi_core::tolerance::GRADE_SLOPE.value();
+        let dist =
+            |p: [f64; 3], q: [f64; 3]| (0..3).map(|k| (p[k] - q[k]).powi(2)).sum::<f64>().sqrt();
+        for t in mesh.boundary.values().flatten() {
+            let v = t.map(|i| xyz(mesh.nodes[i]));
+            let c = [0, 1, 2].map(|k| (v[0][k] + v[1][k] + v[2][k]) / 3.0);
+            let size = walls
+                .points
+                .iter()
+                .zip(&walls.sizes)
+                .map(|(p, s)| s + slope * dist(*p, c))
+                .fold(H, f64::min);
+            let longest = dist(v[0], v[1]).max(dist(v[1], v[2])).max(dist(v[2], v[0]));
+            let most = rumi_core::tolerance::MESH_GRADE_TOO_BIG.value() * size;
+            assert!(longest <= most, "{longest} mm at {c:?}, over {most} mm");
+        }
     }
 }
 
@@ -883,7 +1185,7 @@ mod two_use_tests {
 /// Spec E4-05 Outputs (the plane snap, flat-faces CR): every node of a face whose surface is a plane normal to an axis
 /// takes the plane's coordinate exactly. A vertex or edge sample rounded off it (an inch file's import, a rational edge
 /// evaluated in f64) is moved onto it, by at most `COINCIDENT`; a node farther off is left where it is (within its edge's
-/// or vertex's tolerance, which the gap gate holds to the chord).
+/// or vertex's tolerance, over the chord at a file gap, [`file_gaps`]).
 /// ADR-0040's facet split needs a planar patch's triangles exactly coplanar, so an ulp off the plane breaks the patch.
 /// A node on two such faces lies on both planes, normal to two different axes, and takes both coordinates.
 fn snap_to_planes<'a>(

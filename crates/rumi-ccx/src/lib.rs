@@ -494,7 +494,8 @@ pub fn run_static_tied(
 /// `gap`), `gap_force[k]` is the load on that gap's reference node (`inp::Model::gaps`, `Step::StaticGapped`;
 /// for a tension `F` it is `-F`, `agent_docs/oracles/calculix.md`), and the result holds `g` of each gap
 /// as `job.dat` prints it (`dat::read_gap`). The count of `gap_force` is the count of declared gaps: a row
-/// naming a gap beyond it is `Error::Model` (not implemented). With no gap force this is [`run_static_tied`]
+/// naming a gap beyond it is `Error::Model` (not implemented), and so is a gap no row names with a `c_g` other
+/// than 0, which CalculiX would print as 0 (#3388). With no gap force this is [`run_static_tied`]
 /// with no tie, deck and run, and `gap` is empty. The errors are [`run_static_tied`]'s, and a `job.dat`
 /// with no `NGAP` block or a gap missing from it is `Dat`.
 pub fn run_static_gapped(
@@ -594,6 +595,23 @@ struct Joined<'a> {
     gap_force: &'a [Force],
 }
 
+/// Refuses a gap of `0..gaps` that no row of `equations` names with a `c_g` other than 0: CalculiX runs the deck and
+/// prints 0 for it, which would read as its `g`. A row naming a gap beyond them is left to `inp::write_model`'s refusal.
+fn unused_gap(equations: &[rumi_fem::Constraint], gaps: usize) -> Result<(), Error> {
+    let named = || equations.iter().filter_map(|row| row.gap);
+    if named().any(|(k, _)| k >= gaps) {
+        return Ok(());
+    }
+    match (0..gaps).find(|&k| !named().any(|(g, c)| g == k && c != 0.0)) {
+        None => Ok(()),
+        Some(k) => Err(Error::Model {
+            detail: format!(
+                "gap {k} has a force, but no equation row uses it: it would read back as 0"
+            ),
+        }),
+    }
+}
+
 fn static_job(
     mesh: &VolumeMesh,
     case: &StaticCase,
@@ -608,6 +626,8 @@ fn static_job(
         sections,
         gap_force,
     } = joined;
+    let gaps = gap_force.len() - sections.len();
+    unused_gap(equations, gaps)?;
     let constraints =
         rumi_structural::constraints(mesh, &case.rollers, &case.mounts).map_err(|e| {
             Error::Model {
@@ -621,7 +641,7 @@ fn static_job(
         general: general.clone(),
         equations: equations.to_vec(),
         ties: ties.to_vec(),
-        gaps: gap_force.len() - sections.len(),
+        gaps,
         sections: sections.to_vec(),
         ..inp::Model::default()
     };
@@ -996,6 +1016,59 @@ mod tests {
         let none = run_static_gapped(&mesh, &case, &t, &[], &[], &root).expect("no gap force");
         assert_eq!(plain.run, none.run);
         assert!(none.gap.is_empty());
+    }
+
+    /// Given gap forces with a gap that no row names, or that a row names with `c_g` 0; when the entry runs; then it
+    /// refuses, naming the gap, before any deck is written. CalculiX runs such a deck cleanly and prints 0 for the gap
+    /// (#3388): its load is on a node nothing holds.
+    /// oracle: spec #3388 and `agent_docs/oracles/calculix.md` (gap reference node): `g` is what the rows read
+    #[test]
+    fn a_gap_no_row_uses_is_refused() {
+        use rumi_core::{Cte, Ratio, Stress};
+        let mesh = prism();
+        let root = fresh_dir("rumi-ccx-unused-gap");
+        let case = StaticCase {
+            t_ref: Temperature::new(293.15),
+            materials: BTreeMap::from([(
+                "bar".to_string(),
+                ElasticMaterial {
+                    e: Stress::new(70e9),
+                    nu: Ratio::new(0.3),
+                    alpha: Cte::new(2e-6),
+                },
+            )]),
+            body_force: [BodyForce::new(0.0); 3],
+            rollers: vec![(
+                FacePlane {
+                    axis: Axis::Z,
+                    at: Length::new(0.0),
+                },
+                Axis::Z,
+            )],
+            mounts: Vec::new(),
+        };
+        let t = vec![case.t_ref; mesh.nodes.len()];
+        let row = |gap| rumi_fem::Constraint {
+            slave: (3, 2),
+            terms: Vec::new(),
+            gap,
+            b: 0.0,
+        };
+        for (rows, forces, unused) in [
+            (vec![], 1, "gap 0"),
+            (vec![row(None)], 1, "gap 0"),
+            (vec![row(Some((0, 0.0)))], 1, "gap 0"),
+            (vec![row(Some((0, 1.0)))], 2, "gap 1"),
+        ] {
+            let force = vec![Force::new(-1000.0); forces];
+            let got = run_static_gapped(&mesh, &case, &t, &rows, &force, &root);
+            assert!(
+                matches!(&got, Err(Error::Model { detail }) if detail.contains(unused)),
+                "{unused}: {got:?}"
+            );
+        }
+        let runs = std::fs::read_dir(&root).unwrap().count();
+        assert_eq!(runs, 0, "refused before any run");
     }
 
     /// oracle: closed-form, the pretensioned bar (ADR-0079): a 10 x 10 x 20 mm bar of 5 mm `C3D8` with both ends

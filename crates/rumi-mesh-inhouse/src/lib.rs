@@ -2,6 +2,7 @@
 //! sized surface, `recover_split` (`recover` with E4-08 step 1's split rounds), `refine_frozen_graded` and `improve`; `mesh_step` reads the file and writes the run.
 
 pub mod faces;
+mod gaps;
 pub mod interface;
 mod run;
 mod tet10;
@@ -10,21 +11,26 @@ mod tet10;
 mod tolerances;
 
 pub use run::{open_mesh, read_run};
+
+use gaps::Gaps;
 pub use tet10::promote;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write as _;
 use std::path::Path;
 
-use rumi_brep::{Brep, FaceId};
+use rumi_brep::{Brep, FaceId, SolidId};
 use rumi_core::tolerance::{DistTol, GRADE_SLOPE, MESH_CHORD, RESTORE_SPLIT_ROUNDS};
 use rumi_core::units::Angle;
 use rumi_core::{Error, Length};
 use rumi_jobs::Run;
 use rumi_mesh::{SurfaceMesh, VolumeMesh};
-use rumi_mesh_surf::{Params, Sizing};
+use rumi_mesh_surf::{Params, SharedSizing, Sizing};
 #[cfg(test)]
 use rumi_mesh_tet::recover;
-use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, TetError, improve, recover_split, refine_frozen_graded};
+use rumi_mesh_tet::{
+    DEFAULT_RADIUS_EDGE, TetError, improve, recover_split, refine_restored_graded, restore_walls,
+};
 use rumi_parts::{CapFace, Frame, Part, PartSpec, Profile};
 use rumi_predicates::{Orientation, orient3d};
 use rumi_step::StepModel;
@@ -93,6 +99,69 @@ fn sized_surface_of(brep: &Brep, max_edge: Length) -> Result<SurfaceMesh, Error>
     sized_surface_at(brep, max_edge, sized_chord(max_edge), &BTreeMap::new())
 }
 
+/// The thin-wall cap (spec E4-05) in one run of the mesher ([`or_without_cap`]).
+struct Cap {
+    /// Whether the run may use it.
+    on: bool,
+    /// Whether it did: a solid had a thin wall, and meshing under it changed a surface or failed.
+    used: bool,
+}
+
+/// `run` with the thin-wall cap and, when that used it and failed, `run` once more without (spec E4-09, the user's "Yes, try
+/// without it", 2026-12-23): the cap never refuses a model that meshes without it. The second run's mesh or error is the
+/// result; when it is a mesh, the first run's error comes with it, and a warning on stderr says so ([`warn_dropped`]).
+fn or_without_cap<T>(
+    run: impl Fn(&mut Cap) -> Result<T, Error>,
+) -> Result<(T, Option<String>), Error> {
+    let mut cap = Cap {
+        on: true,
+        used: false,
+    };
+    match run(&mut cap) {
+        Err(first) if cap.used => {
+            let made = run(&mut Cap {
+                on: false,
+                used: false,
+            })?;
+            let dropped = first.to_string();
+            warn_dropped(&dropped);
+            Ok((made, Some(dropped)))
+        }
+        result => result.map(|made| (made, None)),
+    }
+}
+
+/// Whether two surfaces are the same to every later stage: equal, and their nodes bit for bit (`==` takes -0.0 for 0.0).
+fn same_surface(a: &SurfaceMesh, b: &SurfaceMesh) -> bool {
+    a == b
+        && a.nodes
+            .iter()
+            .map(node_bits)
+            .eq(b.nodes.iter().map(node_bits))
+}
+
+/// Says on stderr that a mesh was made without the thin-wall cap, under which it failed with `error`.
+fn warn_dropped(error: &str) {
+    // Not `eprintln!`, which panics when stderr is closed: the mesh is made.
+    let _ = writeln!(std::io::stderr(), "warning: {}", dropped_text(error));
+}
+
+fn dropped_text(error: &str) -> String {
+    format!("meshed without the thin-wall cap, under which it failed: {error}")
+}
+
+/// What the run directory `run_dir` of this mesher warns of, as said on stderr when it was made and when it is reused: the
+/// gaps of its file ([`rumi_mesh_surf::file_gaps`], ADR-0093), the largest first and at most 20 one by one, then a thin-wall cap it
+/// was meshed without (spec E4-09, Run). Empty when there is nothing to warn of.
+///
+/// # Errors
+/// `Error::Failed` `"io"` or `"run"`, naming the file, for a note that cannot be read or is not one.
+pub fn run_warnings(run_dir: &Path) -> Result<Vec<String>, Error> {
+    let mut warnings = gaps::told(&run::read_gap_note(run_dir)?);
+    warnings.extend(run::read_cap_note(run_dir)?.map(|e| dropped_text(&e)));
+    Ok(warnings)
+}
+
 /// The sized surface mesh of the first solid of `brep` (`max_edge`, minimum angle 20 degrees), every face at `chord`
 /// but those of `faces`, each at its own (B2 of #3325).
 fn sized_surface_at(
@@ -101,19 +170,45 @@ fn sized_surface_at(
     chord: DistTol,
     faces: &BTreeMap<FaceId, DistTol>,
 ) -> Result<SurfaceMesh, Error> {
-    let id = brep.solid_ids().next().ok_or(Error::Failed {
+    or_without_cap(|cap| surface_in_run(brep, max_edge, chord, faces, cap)).map(|(s, _)| s)
+}
+
+/// [`sized_surface_at`] in one run: under the thin-wall cap where `cap` lets it and the solid has a thin wall.
+fn surface_in_run(
+    brep: &Brep,
+    max_edge: Length,
+    chord: DistTol,
+    faces: &BTreeMap<FaceId, DistTol>,
+    cap: &mut Cap,
+) -> Result<SurfaceMesh, Error> {
+    let (id, params) = (first_solid(brep)?, sized_params(max_edge, chord));
+    let (surface, _, walls) = rumi_mesh_surf::mesh_alone(brep, id, &params, faces)?;
+    if walls.is_empty() || !cap.on {
+        return Ok(surface);
+    }
+    cap.used = true;
+    let (capped, _) = rumi_mesh_surf::mesh_shared(brep, id, &params, faces, &walls)?;
+    cap.used = !same_surface(&capped, &surface);
+    Ok(capped)
+}
+
+fn first_solid(brep: &Brep) -> Result<SolidId, Error> {
+    brep.solid_ids().next().ok_or(Error::Failed {
         what: "inhouse",
         detail: "the solid has no shell".into(),
-    })?;
-    let params = Params {
+    })
+}
+
+/// The parameters of a surface sized at `max_edge` with chord `chord`, its minimum angle 20 degrees.
+fn sized_params(max_edge: Length, chord: DistTol) -> Params {
+    Params {
         chord,
         sizing: Some(Sizing {
             max_edge,
             min_angle: Angle::new(SURFACE_MIN_ANGLE_DEG.to_radians()),
         }),
         ..Params::default()
-    };
-    rumi_mesh_surf::mesh_with_chords(brep, id, &params, faces).map(|(m, _)| m)
+    }
 }
 
 /// The largest chord a request meshes at: the default (B1's when not given) or a tag's, whichever is larger. The
@@ -164,6 +259,16 @@ struct Resolved {
     default: DistTol,
     faces: Vec<BTreeMap<FaceId, DistTol>>,
     largest: DistTol,
+}
+
+impl Resolved {
+    /// The same, as the chords a mesh's faces are made at.
+    fn face_chords(&self) -> tet10::FaceChords {
+        tet10::FaceChords {
+            default: self.default,
+            faces: self.faces.clone(),
+        }
+    }
 }
 
 /// Resolves `chords` onto `solids` by each face's mesh tag: its own tag or `brep:<i>`, and with several solids
@@ -1356,8 +1461,35 @@ fn volume_of(
     max_edge: Length,
     truth: Option<&Truth>,
 ) -> Result<VolumeMesh, Error> {
+    finished(
+        frozen_of(surface, strict, max_edge, truth)?,
+        strict,
+        product,
+    )
+}
+
+/// A solid between the two halves of [`volume_of`]: the surface its last run took, what `recover_split` made of it, and
+/// the refined mesh.
+type FrozenSolid = (SurfaceMesh, rumi_mesh_tet::Recovered, rumi_mesh_tet::Frozen);
+
+/// The first half of [`volume_of`], [`split_to_recover`]: the boundary is final after it (`improve` keeps it).
+fn frozen_of(
+    surface: &SurfaceMesh,
+    strict: &BTreeSet<String>,
+    max_edge: Length,
+    truth: Option<&Truth>,
+) -> Result<FrozenSolid, Error> {
     let mut split = surface.clone();
     let (recovered, frozen) = split_to_recover(&mut split, strict, max_edge, truth)?;
+    Ok((split, recovered, frozen))
+}
+
+/// The second half of [`volume_of`]: `improve`, then the boundary check.
+fn finished(
+    (split, recovered, frozen): FrozenSolid,
+    strict: &BTreeSet<String>,
+    product: &str,
+) -> Result<VolumeMesh, Error> {
     let max_nodes = split.nodes.len().saturating_mul(NODES_PER_SURFACE_NODE);
     let improved = improve(&frozen.refined, max_nodes).map_err(tet_error)?;
     let mut mesh = improved.refined.mesh;
@@ -1366,13 +1498,20 @@ fn volume_of(
     Ok(mesh)
 }
 
-/// `recover_split` and `refine_frozen_graded` of `surface` (no tet outside its exception with an edge over
+#[cfg(test)]
+thread_local! {
+    /// How many volumes this thread refined in [`split_to_recover`].
+    static REFINEMENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// `recover_split`, the wall swap (`restore_walls`) and the frozen refinement (`refine_restored_graded`) of `surface` (no tet outside its exception with an edge over
 /// [`INTERIOR_SIZE_BAND`] times `max_edge`, ADR-0071, nor over ADR-0083's field at `GRADE_SLOPE`). With `truth`, the solid's faces and chords, spec E4-09's split
 /// to recover (#3364, the user's "Split to recover", 2026-12-16): for at most `RESTORE_SPLIT_ROUNDS` rounds while a
 /// wall quad of a tag not in `strict` carries its other diagonal (E4-08 step 1's wall swap) with a triangle whose
 /// centroid is farther from the true surface than its face's chord, each such quad of `surface` is split at the
 /// true-surface point nearest the midpoint of that diagonal (its two triangles become the four around the point, wound
-/// as they were) and both run again. A quad still past its chord after the rounds is kept. `surface` is left as the
+/// as they were) and the recovery and the swap run again. The test comes before the refinement, which never changes a wall, so only
+/// the last surface is refined (CR #3488). A quad still past its chord after the rounds is kept. `surface` is left as the
 /// last run's input, so the boundary check compares against it.
 fn split_to_recover(
     surface: &mut SurfaceMesh,
@@ -1381,34 +1520,35 @@ fn split_to_recover(
     truth: Option<&Truth>,
 ) -> Result<(rumi_mesh_tet::Recovered, rumi_mesh_tet::Frozen), Error> {
     let bound = Length::new(max_edge.value() * INTERIOR_SIZE_BAND);
-    let run = |surface: &SurfaceMesh| -> Result<_, Error> {
+    let mut rounds = 0;
+    loop {
         let max_nodes = surface.nodes.len().saturating_mul(NODES_PER_SURFACE_NODE);
         let recovered = recover_split(surface, &[], RESTORE_SPLIT_ROUNDS).map_err(tet_error)?;
-        let frozen = refine_frozen_graded(
-            &recovered,
-            DEFAULT_RADIUS_EDGE,
-            bound,
-            GRADE_SLOPE,
-            max_nodes,
-        )
-        .map_err(tet_error)?;
-        Ok((recovered, frozen))
-    };
-    let mut out = run(surface)?;
-    let Some(truth) = truth else {
-        return Ok(out);
-    };
-    for _ in 0..RESTORE_SPLIT_ROUNDS {
-        let past = past_chord(surface, &out.1.refined.mesh, strict, truth)?;
+        let restored = restore_walls(&recovered, max_nodes).map_err(tet_error)?;
+        let past = match truth {
+            Some(truth) if rounds < RESTORE_SPLIT_ROUNDS => {
+                past_chord(surface, restored.nodes(), restored.walls(), strict, truth)?
+            }
+            _ => Vec::new(),
+        };
         if past.is_empty() {
-            break;
+            #[cfg(test)]
+            REFINEMENTS.with(|n| n.set(n.get() + 1));
+            let frozen = refine_restored_graded(
+                restored,
+                DEFAULT_RADIUS_EDGE,
+                bound,
+                GRADE_SLOPE,
+                max_nodes,
+            )
+            .map_err(tet_error)?;
+            return Ok((recovered, frozen));
         }
         for q in past {
             split_quad(surface, &q);
         }
-        out = run(surface)?;
+        rounds += 1;
     }
-    Ok(out)
 }
 
 /// One solid's faces by the tags its surface mesh carries, and each tag's chord, for [`split_to_recover`].
@@ -1496,18 +1636,19 @@ struct PastChord {
     at: [f64; 3],
 }
 
-/// The wall quads of `mesh` (recovered from `surface` and refined) on their other diagonal past their face's chord
+/// The wall quads of `walls` over `nodes` (recovered from `surface`, after the wall swap) on their other diagonal past their face's chord
 /// ([`split_to_recover`]), in tag then triangle order.
 fn past_chord(
     surface: &SurfaceMesh,
-    mesh: &VolumeMesh,
+    nodes: &[rumi_core::units::Point3],
+    walls: &BTreeMap<String, Vec<[usize; 3]>>,
     strict: &BTreeSet<String>,
     truth: &Truth,
 ) -> Result<Vec<PastChord>, Error> {
     let n = surface.nodes.len();
-    let xyz = |i: usize| xyz_of(mesh.nodes[i]);
+    let xyz = |i: usize| xyz_of(nodes[i]);
     let mut out = Vec::new();
-    for (tag, tris) in &mesh.boundary {
+    for (tag, tris) in walls {
         if strict.contains(tag) {
             continue;
         }
@@ -1629,28 +1770,99 @@ fn assembly_tag(k: usize, tag: &str) -> String {
 }
 
 /// The sized surfaces of several solids, overlaid ([`interface::overlay`]): the surfaces their volume meshes start
-/// from.
+/// from. Each solid is meshed at its size first; then, where a solid of a [`facing_groups`] group has a thin wall (row
+/// graded-surface), every solid of the group is meshed again under the thin walls of all of them. A shared edge is then cut
+/// alike on both sides, however far through the group the wall is.
+///
+/// Where the overlay still finds a shared edge with different nodes, a face of one solid asked to have a piece split (spec
+/// E4-05, step 6) that the other solid's faces did not: the splits on faces that may bond join what the group shares
+/// ([`SharedSizing::extend_splits`]), each solid splits its own copy of them, and the group is meshed again, at most `RESTORE_SPLIT_ROUNDS` times; then the refusal
+/// stands.
 fn overlaid_surfaces(
     solids: &[(&Brep, &str)],
     max_edge: Length,
     chords: &Resolved,
+    cap: &mut Cap,
 ) -> Result<(interface::Overlaid, tet10::FaceChords), Error> {
+    let params = sized_params(max_edge, chords.default);
+    let first = |k: usize, faces: &BTreeMap<FaceId, DistTol>| {
+        let brep = solids[k].0;
+        rumi_mesh_surf::mesh_alone(brep, first_solid(brep)?, &params, faces)
+            .map(|(m, report, walls)| (m, (report, walls)))
+    };
     let mut faces_at = chords.faces.clone();
-    let mut surfaces = solids
+    let (mut surfaces, made): (Vec<_>, Vec<_>) = chords
+        .faces
         .iter()
-        .zip(&chords.faces)
-        .map(|((brep, _), faces)| sized_surface_at(brep, max_edge, chords.default, faces))
-        .collect::<Result<Vec<_>, _>>()?;
+        .enumerate()
+        .map(|(k, faces)| first(k, faces))
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .unzip();
+    let (mut reports, mut walls): (Vec<_>, Vec<_>) = made.into_iter().unzip();
     if chords.faces.iter().any(|f| !f.is_empty()) {
         let bonded = bonded_chords(solids, chords, &interface::facing(&surfaces)?);
         for (k, faces) in bonded.iter().enumerate() {
             if *faces != chords.faces[k] {
-                surfaces[k] = sized_surface_at(solids[k].0, max_edge, chords.default, faces)?;
+                (surfaces[k], (reports[k], walls[k])) = first(k, faces)?;
             }
         }
         faces_at = bonded;
     }
-    let overlaid = interface::overlay_at(&surfaces, max_edge, chords.largest)?;
+    let pairs = interface::facing(&surfaces)?;
+    // Each group with what its solids share, whether that grew since they were meshed, and whether it has a thin wall.
+    let mut groups: Vec<(Vec<usize>, SharedSizing, bool, bool)> =
+        facing_groups(solids.len(), &pairs)
+            .into_iter()
+            .map(|group| {
+                let mut all = SharedSizing::default();
+                for &k in group.iter().filter(|_| cap.on) {
+                    all.extend(&walls[k]);
+                }
+                let grew = !all.is_empty();
+                (group, all, grew, grew)
+            })
+            .collect();
+    let mut round = 0;
+    let overlaid = loop {
+        let mut changed = false;
+        for (group, all, grew, thin) in &mut groups {
+            if !std::mem::take(grew) {
+                continue;
+            }
+            cap.used |= *thin;
+            for &k in group.iter() {
+                let (brep, faces) = (solids[k].0, &faces_at[k]);
+                let made =
+                    rumi_mesh_surf::mesh_shared(brep, first_solid(brep)?, &params, faces, all)?;
+                changed |= !same_surface(&made.0, &surfaces[k]) || made.1 != reports[k];
+                (surfaces[k], reports[k]) = made;
+            }
+        }
+        // The first round is under the walls alone, so its surfaces are to be told from those without. A later one also splits, which
+        // could end otherwise without the walls.
+        if round == 0 {
+            cap.used = changed;
+        }
+        match interface::overlay_at(&surfaces, max_edge, chords.largest) {
+            Err(Error::NotImplemented { what })
+                if what == interface::DIFFERENT_NODES && round < RESTORE_SPLIT_ROUNDS =>
+            {
+                round += 1;
+                for (group, all, grew, _) in &mut groups {
+                    for &k in group.iter() {
+                        let on = facing_nodes(&surfaces[k], k, &pairs);
+                        let splits = reports[k].pieces.iter().filter(|p| on.contains(&p.node));
+                        *grew |= all.extend_splits(&surfaces[k], splits);
+                    }
+                }
+                if groups.iter().all(|(_, _, grew, _)| !grew) {
+                    return Err(Error::NotImplemented { what });
+                }
+            }
+            other => break other?,
+        }
+    };
     Ok((
         overlaid,
         tet10::FaceChords {
@@ -1658,6 +1870,34 @@ fn overlaid_surfaces(
             faces: faces_at,
         },
     ))
+}
+
+/// The nodes of solid `k`'s `surface` on its faces that `pairs` say may bond.
+fn facing_nodes(surface: &SurfaceMesh, k: usize, pairs: &[interface::Facing]) -> BTreeSet<usize> {
+    pairs
+        .iter()
+        .flat_map(|(a, b)| [a, b])
+        .filter(|(i, _)| *i == k)
+        .filter_map(|(_, tag)| surface.boundary.get(tag))
+        .flatten()
+        .flatten()
+        .copied()
+        .collect()
+}
+
+/// The solids `0..n` in the groups `pairs` joins, directly or through others, each group in solid order. A pair is two
+/// faces that may bond ([`interface::facing`]), so a group is never less than the solids that end up bonded.
+fn facing_groups(n: usize, pairs: &[interface::Facing]) -> Vec<Vec<usize>> {
+    let mut parent: Vec<usize> = (0..n).collect();
+    for ((a, _), (b, _)) in pairs {
+        let (a, b) = (root(&mut parent, *a), root(&mut parent, *b));
+        parent[a.max(b)] = a.min(b);
+    }
+    let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for k in 0..n {
+        groups.entry(root(&mut parent, k)).or_default().push(k);
+    }
+    groups.into_values().collect()
 }
 
 /// Each face's own mesh tag in the first solid of `brep` (its tag, else `brep:<i>`), as the surface mesher writes it.
@@ -1741,6 +1981,135 @@ fn bonded_chords(
     out
 }
 
+/// Each solid of `overlaid` through `freeze`, its bonded faces on one set of triangles: where a solid's restoring step
+/// put a quad of a bonded face on its other diagonal (spec E4-08 step 1), both solids' surfaces take that diagonal
+/// ([`adopt_swaps`]) and are frozen again, at most `RESTORE_SPLIT_ROUNDS` times. A quad the two solids still disagree on
+/// is left for [`check_boundary_strict`] to refuse.
+fn freeze_bonded(
+    overlaid: &mut interface::Overlaid,
+    strict: &[BTreeSet<String>],
+    freeze: impl Fn(usize, &SurfaceMesh) -> Result<FrozenSolid, Error>,
+) -> Result<Vec<FrozenSolid>, Error> {
+    let mut frozen = overlaid
+        .meshes
+        .iter()
+        .enumerate()
+        .map(|(k, surface)| freeze(k, surface))
+        .collect::<Result<Vec<_>, _>>()?;
+    for _ in 0..RESTORE_SPLIT_ROUNDS {
+        let made: Vec<&VolumeMesh> = frozen.iter().map(|f| &f.2.refined.mesh).collect();
+        let again = adopt_round(overlaid, strict, &made);
+        if again.is_empty() {
+            break;
+        }
+        for k in again {
+            frozen[k] = freeze(k, &overlaid.meshes[k])?;
+        }
+    }
+    Ok(frozen)
+}
+
+/// One round of [`adopt_swaps`] over the solids' `made` meshes: the solids whose surface changed. A solid whose surface has
+/// changed in this round has an older mesh, which would undo the change, so its own swaps wait for the next round.
+fn adopt_round(
+    overlaid: &mut interface::Overlaid,
+    strict: &[BTreeSet<String>],
+    made: &[&VolumeMesh],
+) -> BTreeSet<usize> {
+    let mut again = BTreeSet::new();
+    for (k, mesh) in made.iter().enumerate() {
+        if !strict[k].is_empty() && !again.contains(&k) {
+            adopt_swaps(overlaid, k, mesh, &mut again);
+        }
+    }
+    again
+}
+
+/// Gives both solids of a bond the diagonal that solid `k`'s mesh has on a quad of two shared triangles, and adds the two
+/// solids to `changed`. A quad with a triangle outside the shared ones is left.
+fn adopt_swaps(
+    overlaid: &mut interface::Overlaid,
+    k: usize,
+    mesh: &VolumeMesh,
+    changed: &mut BTreeSet<usize>,
+) {
+    let interface::Overlaid { meshes, bonds } = overlaid;
+    for bond in bonds {
+        let first = bond.a.0 == k;
+        if !first && bond.b.0 != k {
+            continue;
+        }
+        let (tag, other) = if first {
+            (&bond.a.1, &bond.b)
+        } else {
+            (&bond.b.1, &bond.a)
+        };
+        let Some(has) = mesh.boundary.get(tag) else {
+            continue;
+        };
+        let has: BTreeSet<[usize; 3]> = has.iter().map(|&t| canonical(t)).collect();
+        let mine = |pair: &([usize; 3], [usize; 3])| if first { pair.0 } else { pair.1 };
+        let lost: Vec<usize> = (0..bond.shared.len())
+            .filter(|&i| !has.contains(&canonical(mine(&bond.shared[i]))))
+            .collect();
+        let mut taken = BTreeSet::new();
+        for (n, &i) in lost.iter().enumerate() {
+            for &j in &lost[n + 1..] {
+                if taken.contains(&i) || taken.contains(&j) {
+                    continue;
+                }
+                let Some(new) = other_diagonal(mine(&bond.shared[i]), mine(&bond.shared[j])) else {
+                    continue;
+                };
+                if !new.iter().all(|&t| has.contains(&canonical(t))) {
+                    continue;
+                }
+                // The other solid's nodes: a shared triangle is reversed there, its corners 0, 1, 2 its 0, 2, 1.
+                let theirs: BTreeMap<usize, usize> = [i, j]
+                    .iter()
+                    .flat_map(|&s| {
+                        let (a, b) = bond.shared[s];
+                        let (m, o) = if first { (a, b) } else { (b, a) };
+                        [(m[0], o[0]), (m[1], o[2]), (m[2], o[1])]
+                    })
+                    .collect();
+                for (slot, t) in [(i, new[0]), (j, new[1])] {
+                    let old = bond.shared[slot];
+                    let o = [theirs[&t[0]], theirs[&t[2]], theirs[&t[1]]];
+                    let (mine_old, other_old) = if first { old } else { (old.1, old.0) };
+                    replace_triangle(&mut meshes[k], tag, mine_old, t);
+                    replace_triangle(&mut meshes[other.0], &other.1, other_old, o);
+                    bond.shared[slot] = if first { (t, o) } else { (o, t) };
+                }
+                taken.extend([i, j]);
+                changed.extend([k, other.0]);
+            }
+        }
+    }
+}
+
+/// The two triangles of the quad of `a` and `b` on its other diagonal, wound as they are; `None` when they share no edge.
+fn other_diagonal(a: [usize; 3], b: [usize; 3]) -> Option<[[usize; 3]; 2]> {
+    (0..3).find_map(|k| {
+        let (u, v, w) = (a[k], a[(k + 1) % 3], a[(k + 2) % 3]);
+        (0..3).find(|&l| b[l] == v && b[(l + 1) % 3] == u).map(|l| {
+            let x = b[(l + 2) % 3];
+            [[x, v, w], [w, u, x]]
+        })
+    })
+}
+
+fn replace_triangle(m: &mut SurfaceMesh, tag: &str, old: [usize; 3], new: [usize; 3]) {
+    let old = canonical(old);
+    if let Some(t) = m
+        .boundary
+        .get_mut(tag)
+        .and_then(|ts| ts.iter_mut().find(|t| canonical(**t) == old))
+    {
+        *t = new;
+    }
+}
+
 /// Meshes several solids into one bonded mesh: the overlay, each solid frozen-meshed on its overlaid surface, the
 /// nodes merged through the overlay's shared ids (never by coordinates, ADR-0007), the shared triangles dropped
 /// from the boundary, tags by ADR-0054.
@@ -1748,6 +2117,7 @@ fn mesh_assembly(
     solids: &[(&Brep, &str)],
     max_edge: Length,
     chords: &Resolved,
+    cap: &mut Cap,
 ) -> Result<(VolumeMesh, tet10::FaceChords), Error> {
     let mut products = BTreeSet::new();
     if !solids.iter().all(|(_, product)| products.insert(*product)) {
@@ -1755,24 +2125,22 @@ fn mesh_assembly(
             what: "rumi_mesh_inhouse::mesh_solids: two solids with one product",
         });
     }
-    let (overlaid, meshed_at) = overlaid_surfaces(solids, max_edge, chords)?;
+    let (mut overlaid, meshed_at) = overlaid_surfaces(solids, max_edge, chords, cap)?;
     let mut strict: Vec<BTreeSet<String>> = vec![BTreeSet::new(); overlaid.meshes.len()];
     for bond in &overlaid.bonds {
         strict[bond.a.0].insert(bond.a.1.clone());
         strict[bond.b.0].insert(bond.b.1.clone());
     }
-    let meshes = overlaid
-        .meshes
-        .iter()
-        .zip(&strict)
-        .zip(solids)
+    let frozen = freeze_bonded(&mut overlaid, &strict, |k, surface| {
+        let none = BTreeMap::new();
+        let faces = meshed_at.faces.get(k).unwrap_or(&none);
+        let truth = Truth::new(solids[k].0, k, meshed_at.default, faces);
+        frozen_of(surface, &strict[k], max_edge, Some(&truth))
+    })?;
+    let meshes = frozen
+        .into_iter()
         .enumerate()
-        .map(|(k, ((surface, strict), (brep, product)))| {
-            let none = BTreeMap::new();
-            let faces = meshed_at.faces.get(k).unwrap_or(&none);
-            let truth = Truth::new(brep, k, meshed_at.default, faces);
-            volume_of(surface, strict, product, max_edge, Some(&truth))
-        })
+        .map(|(k, f)| finished(f, &strict[k], solids[k].1))
         .collect::<Result<Vec<_>, _>>()?;
 
     // Merge by the overlay's node ids: the corners of a shared triangle pair up (the second is reversed).
@@ -1837,6 +2205,9 @@ fn mesh_assembly(
 /// face tags of one solid are the surface mesh's (`brep:<i>`, ADR-0032). Several solids run the overlay first, mesh
 /// each on its overlaid surface, merge the nodes through the overlay's shared ids and drop the shared triangles from
 /// the boundary; their tags are `brep:<k>:<i>`, solid `k` and face `i`, and a wholly bonded face has none (ADR-0054).
+/// A run under the thin-wall cap (spec E4-05) that fails is run once more without it, and that is the result (spec E4-09).
+/// An edge or vertex the file puts farther off its face than the chord is warned of on stderr before the mesh, and named in the
+/// error when the mesh fails; it is never refused for its size (ADR-0093).
 ///
 /// # Errors
 /// `Error::NotImplemented` for several solids of one product, and the overlay's; `Error::Failed` for no solid, a
@@ -1856,6 +2227,8 @@ pub fn mesh_solids(model: &StepModel, spec: &Spec) -> Result<VolumeMesh, Error> 
 /// The surface each solid of `model` is volume-meshed from in [`mesh_solids`], in `StepModel::solids`' order: its
 /// sized surface (`spec.max_edge`, minimum angle 20 degrees), overlaid when there are several solids. A failing
 /// solid's surface, written out, is a repro of the tet stage alone (row AZ, E4-12); [`mesh_surface`] meshes it.
+/// It is the surface of the first run that gets through this stage: [`mesh_solids`] then moves a bonded quad two solids swap to
+/// its other diagonal, and where a later stage fails under the thin-wall cap it starts again from a surface without it.
 ///
 /// # Errors
 /// `Error::Failed` `inhouse` for no solid; the surface mesher's and the overlay's, as in [`mesh_solids`].
@@ -1865,10 +2238,16 @@ pub fn solid_surfaces(model: &StepModel, spec: &Spec) -> Result<Vec<SurfaceMesh>
             what: "inhouse",
             detail: "the model has no solid".into(),
         }),
-        [(brep, _)] => Ok(vec![sized_surface_of(brep, spec.max_edge)?]),
         solids => {
             let chords = resolve_chords(solids, spec.max_edge, &Chords::default())?;
-            Ok(overlaid_surfaces(solids, spec.max_edge, &chords)?.0.meshes)
+            let gaps = Gaps::of(solids, spec.max_edge, &chords.face_chords())?;
+            gaps::warn(gaps.texts());
+            let surfaces = match solids {
+                [(brep, _)] => sized_surface_of(brep, spec.max_edge).map(|s| vec![s]),
+                _ => or_without_cap(|cap| overlaid_surfaces(solids, spec.max_edge, &chords, cap))
+                    .map(|((overlaid, _), _)| overlaid.meshes),
+            };
+            surfaces.map_err(|e| gaps.blame(e))
         }
     }
 }
@@ -1910,7 +2289,7 @@ pub fn mesh_solids_with_faces(
     spec: &Spec,
     queries: &[FaceQuery],
 ) -> Result<VolumeMesh, Error> {
-    mesh_solids_chords(model, spec, queries, &Chords::default()).map(|(mesh, _)| mesh)
+    mesh_solids_chords(model, spec, queries, &Chords::default()).map(|made| made.mesh)
 }
 
 /// [`mesh_solids_with_faces`] at the caller's `chords` (B2 of #3325), a named face's tag naming it in `by_tag`.
@@ -1919,7 +2298,7 @@ fn mesh_solids_chords(
     spec: &Spec,
     queries: &[FaceQuery],
     chords: &Chords,
-) -> Result<(VolumeMesh, tet10::FaceChords), Error> {
+) -> Result<Meshed, Error> {
     if queries.is_empty() {
         return mesh_named_at(&named_solids(model), spec.max_edge, chords);
     }
@@ -1927,9 +2306,9 @@ fn mesh_solids_chords(
     let matched = faces::match_faces(&solids, queries)?;
     let tagged = faces::tag_copies(&solids, &matched, false);
     let named: Vec<(&Brep, &str)> = tagged.iter().zip(&solids).map(|(b, s)| (b, s.1)).collect();
-    let (mesh, meshed_at) = mesh_named_at(&named, spec.max_edge, chords)?;
-    faces::reached(&mesh, &matched, &solids)?;
-    Ok((mesh, meshed_at))
+    let made = mesh_named_at(&named, spec.max_edge, chords)?;
+    faces::reached(&made.mesh, &matched, &solids)?;
+    Ok(made)
 }
 
 /// The Tet10 mesh of a Tet4 mesh of `model`'s solids made with `queries` ([`mesh_solids_with_faces`]): [`promote`]'s
@@ -1978,15 +2357,27 @@ fn mesh_named(
     max_edge: Length,
     chords: &Chords,
 ) -> Result<VolumeMesh, Error> {
-    mesh_named_at(solids, max_edge, chords).map(|(mesh, _)| mesh)
+    mesh_named_at(solids, max_edge, chords).map(|made| made.mesh)
 }
 
-/// [`mesh_named`], and the chord each face was meshed at (bonded faces at their shared one), for Tet10.
+/// A mesh with what its run needs of how it was made.
+struct Meshed {
+    mesh: VolumeMesh,
+    /// The chord each face was meshed at (bonded faces at their shared one), for Tet10.
+    chords: tet10::FaceChords,
+    /// The error under the thin-wall cap, when the mesh was made without it ([`or_without_cap`]).
+    dropped: Option<String>,
+    /// The gaps of the file, at those chords.
+    gaps: Gaps,
+}
+
+/// [`mesh_named`], and how it was made. The file's gaps are warned of before anything is meshed, and named in the error when it
+/// fails (ADR-0093).
 fn mesh_named_at(
     solids: &[(&Brep, &str)],
     max_edge: Length,
     chords: &Chords,
-) -> Result<(VolumeMesh, tet10::FaceChords), Error> {
+) -> Result<Meshed, Error> {
     if solids.is_empty() {
         return Err(Error::Failed {
             what: "inhouse",
@@ -1994,27 +2385,47 @@ fn mesh_named_at(
         });
     }
     let resolved = resolve_chords(solids, max_edge, chords)?;
-    match solids {
-        [(brep, product)] => {
-            let surface = sized_surface_at(brep, max_edge, resolved.default, &resolved.faces[0])?;
-            let truth = Truth::new(brep, 0, resolved.default, &resolved.faces[0]);
-            let mesh = validated(volume_of(
-                &surface,
-                &BTreeSet::new(),
-                product,
-                max_edge,
-                Some(&truth),
-            )?)?;
-            Ok((
-                mesh,
-                tet10::FaceChords {
-                    default: resolved.default,
-                    faces: resolved.faces,
-                },
-            ))
-        }
-        _ => mesh_assembly(solids, max_edge, &resolved),
-    }
+    let first = Gaps::of(solids, max_edge, &resolved.face_chords())?;
+    gaps::warn(first.texts());
+    let ((mesh, chords), dropped) =
+        or_without_cap(|cap| mesh_resolved(solids, max_edge, &resolved, cap))
+            .map_err(|e| first.blame(e))?;
+    // A bonded face may be meshed at its partner's smaller chord, where more is a gap.
+    let gaps = Gaps::of(solids, max_edge, &chords)?;
+    let told = first.texts();
+    let more: Vec<String> = (gaps.texts().iter())
+        .filter(|t| !told.contains(t))
+        .cloned()
+        .collect();
+    gaps::warn(&more);
+    Ok(Meshed {
+        mesh,
+        chords,
+        dropped,
+        gaps,
+    })
+}
+
+/// One run of [`mesh_named_at`].
+fn mesh_resolved(
+    solids: &[(&Brep, &str)],
+    max_edge: Length,
+    chords: &Resolved,
+    cap: &mut Cap,
+) -> Result<(VolumeMesh, tet10::FaceChords), Error> {
+    let [(brep, product)] = solids else {
+        return mesh_assembly(solids, max_edge, chords, cap);
+    };
+    let surface = surface_in_run(brep, max_edge, chords.default, &chords.faces[0], cap)?;
+    let truth = Truth::new(brep, 0, chords.default, &chords.faces[0]);
+    let mesh = validated(volume_of(
+        &surface,
+        &BTreeSet::new(),
+        product,
+        max_edge,
+        Some(&truth),
+    )?)?;
+    Ok((mesh, chords.face_chords()))
 }
 
 /// `Failed` `parts` for a face tag two parts give (spec E4-18): two faces of one tag would be merged under one
@@ -2049,15 +2460,11 @@ fn distinct_tags(parts: &[Part]) -> Result<(), Error> {
 /// `Error::NotImplemented`.
 pub fn mesh_parts(parts: &[Part], max_edge: Length) -> Result<VolumeMesh, Error> {
     distinct_tags(parts)?;
-    mesh_parts_chords(parts, max_edge, &Chords::default()).map(|(mesh, _)| mesh)
+    mesh_parts_chords(parts, max_edge, &Chords::default()).map(|made| made.mesh)
 }
 
 /// [`mesh_parts`] at the caller's `chords` (B2 of #3325).
-fn mesh_parts_chords(
-    parts: &[Part],
-    max_edge: Length,
-    chords: &Chords,
-) -> Result<(VolumeMesh, tet10::FaceChords), Error> {
+fn mesh_parts_chords(parts: &[Part], max_edge: Length, chords: &Chords) -> Result<Meshed, Error> {
     let solids: Vec<(&Brep, &str)> = parts.iter().map(|p| (&p.brep, p.name.as_str())).collect();
     mesh_named_at(&solids, max_edge, chords)
 }
@@ -2167,20 +2574,24 @@ pub fn mesh_step_chords(
         inputs.push(("surfaces.json", surfaces.as_bytes()));
     }
     cached_run(runs_root, &inputs, || {
-        let (mesh, meshed_at) = mesh_solids_chords(&model, spec, queries, chords)?;
-        match order {
-            Order::Linear => Ok(mesh),
-            Order::Quadratic => validated(promote_solids_at(&mesh, &model, queries, &meshed_at)?),
+        let mut made = mesh_solids_chords(&model, spec, queries, chords)?;
+        if order == Order::Quadratic {
+            made.mesh = promote_solids_at(&made.mesh, &model, queries, &made.chords)
+                .and_then(validated)
+                .map_err(|e| made.gaps.blame(e))?;
         }
+        Ok(made)
     })
 }
 
 /// The run of `inputs` under `runs_root` (tool `inhouse`): the complete run of the same inputs reused
-/// (`run.hit`, its mesh opened), else `build`'s mesh written with the inputs. A failed build leaves no run.
+/// (`run.hit`, its mesh opened), else `build`'s mesh written with the inputs. A failed build leaves no run. The run
+/// also keeps the file's gaps as [`run::GAP_NOTE`] when it has any, and the error under the thin-wall cap as [`run::CAP_NOTE`] when `build`
+/// dropped the cap; a reuse warns of both again.
 fn cached_run(
     runs_root: &Path,
     inputs: &[(&str, &[u8])],
-    build: impl FnOnce() -> Result<VolumeMesh, Error>,
+    build: impl FnOnce() -> Result<Meshed, Error>,
 ) -> Result<(Run, VolumeMesh), Error> {
     let io = |path: &Path, e: std::io::Error| Error::Failed {
         what: "io",
@@ -2200,16 +2611,31 @@ fn cached_run(
     })?;
     if run.hit {
         let mesh = open_mesh(&run.dir)?;
+        gaps::warn(&run::read_gap_note(&run.dir)?);
+        if let Some(error) = run::read_cap_note(&run.dir)? {
+            warn_dropped(&error);
+        }
         return Ok((run, mesh));
     }
     // A miss builds in a temporary directory; a failed build removes it, so no partial run is visible.
     let built = (|| {
-        let mesh = build()?;
+        let Meshed {
+            mesh,
+            dropped,
+            gaps,
+            ..
+        } = build()?;
         for (name, content) in inputs {
             let path = run.dir.join(name);
             std::fs::write(&path, content).map_err(|e| io(&path, e))?;
         }
         run::write_mesh_files(&run.dir, &mesh)?;
+        if !gaps.texts().is_empty() {
+            run::write_gap_note(&run.dir, gaps.texts())?;
+        }
+        if let Some(error) = dropped {
+            run::write_cap_note(&run.dir, &error)?;
+        }
         Ok(mesh)
     })();
     let mesh = match built {
@@ -2370,17 +2796,35 @@ pub fn mesh_parts_run_chords(
         ("params.json", params.as_bytes()),
     ];
     cached_run(runs_root, &inputs, || {
-        let (mesh, meshed_at) = mesh_parts_chords(&parts, max_edge, chords)?;
-        match order {
-            Order::Linear => Ok(mesh),
-            Order::Quadratic => validated(tet10::promote_at(&mesh, &parts, &meshed_at)?),
+        let mut made = mesh_parts_chords(&parts, max_edge, chords)?;
+        if order == Order::Quadratic {
+            made.mesh = tet10::promote_at(&made.mesh, &parts, &made.chords)
+                .and_then(validated)
+                .map_err(|e| made.gaps.blame(e))?;
         }
+        Ok(made)
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rumi_mesh_tet::refine_frozen_graded;
+
+    /// Given five solids of which 3 faces 1, 1 faces 0 (twice) and 2 and 4 face none; when they are grouped; then 0, 1 and 3
+    /// are one group, 3 reached through 1, and 2 and 4 are each their own.
+    /// oracle: closed-form the connected components of that graph
+    #[test]
+    fn solids_are_grouped_through_the_faces_they_may_bond() {
+        let f = |k: usize, t: &str| (k, t.to_string());
+        let pairs = [
+            (f(1, "a"), f(3, "b")),
+            (f(0, "c"), f(1, "d")),
+            (f(0, "e"), f(1, "f")),
+        ];
+        assert_eq!(facing_groups(5, &pairs), [vec![0, 1, 3], vec![2], vec![4]]);
+        assert_eq!(facing_groups(2, &[]), [vec![0], vec![1]]);
+    }
 
     /// Given a unit square of two triangles of one tag on the diagonal 0-2, wound counter-clockwise seen from +z; when it
     /// is split at a point above the square's centre; then the tag has the four triangles around the new node 4, each
@@ -2473,6 +2917,64 @@ mod tests {
         split_to_recover(&mut split, &BTreeSet::new(), max_edge, Some(&truth)).expect("meshed");
         assert_eq!(split.nodes, surface.nodes);
         assert_eq!(split.boundary, surface.boundary);
+    }
+
+    /// Given the last lens of `triplet.step` at 0.05 of the model's diagonal, one wall quad of which must be split; when it is
+    /// split to recover; then the volume is refined once, and the split surface and the refined mesh are, bit for bit, what
+    /// refining before each test gives.
+    /// oracle: property CR #3488: the frozen driver never changes a wall after the wall swap, so the test reads the same before
+    /// the refinement as after it; the other order is written out here
+    #[test]
+    fn a_solid_whose_wall_is_split_is_refined_once() {
+        // 0.05 of the bounding box's diagonal
+        let max_edge = Length::new(2.313308991466553);
+        let bytes = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/step/triplet.step"),
+        )
+        .expect("the fixture");
+        let model = rumi_step::read(&bytes, rumi_core::tolerance::IMPORT_BOOLEAN, BrepChecks)
+            .expect("imports");
+        let brep = &model.solids[3].brep;
+        let chord = sized_chord(max_edge);
+        let none = BTreeMap::new();
+        let surface = sized_surface_at(brep, max_edge, chord, &none).expect("its surface");
+        let truth = Truth::new(brep, 0, chord, &none);
+        let strict = BTreeSet::new();
+
+        // The other order: recover and refine, test the walls, split, and again.
+        let mut want = surface.clone();
+        let mut splits = 0;
+        let refined = loop {
+            let recovered = recover_split(&want, &[], RESTORE_SPLIT_ROUNDS).expect("recovers");
+            let frozen = refine_frozen_graded(
+                &recovered,
+                DEFAULT_RADIUS_EDGE,
+                Length::new(max_edge.value() * INTERIOR_SIZE_BAND),
+                GRADE_SLOPE,
+                want.nodes.len() * NODES_PER_SURFACE_NODE,
+            )
+            .expect("refines");
+            let m = &frozen.refined.mesh;
+            let past = past_chord(&want, &m.nodes, &m.boundary, &strict, &truth).expect("tested");
+            if past.is_empty() {
+                break frozen.refined;
+            }
+            splits += past.len();
+            for q in past {
+                split_quad(&mut want, &q);
+            }
+        };
+        assert!(splits > 0, "the fixture has a quad to split");
+
+        let mut got = surface.clone();
+        REFINEMENTS.with(|n| n.set(0));
+        let (_, frozen) =
+            split_to_recover(&mut got, &strict, max_edge, Some(&truth)).expect("meshed");
+        assert_eq!(REFINEMENTS.with(std::cell::Cell::get), 1, "refinements");
+        assert_eq!(got, want, "the split surface");
+        assert_eq!(frozen.refined.mesh, refined.mesh);
+        assert_eq!(frozen.refined.exception, refined.exception);
     }
 
     #[test]
@@ -2917,6 +3419,104 @@ mod tests {
             }
             other => panic!("expected NotImplemented, got {other:?}"),
         }
+    }
+
+    /// Two solids' surfaces bonded on the unit square 0-1-2-3, its diagonal 0-2: mesh 0 tags it "a", mesh 1 "b" with its
+    /// nodes numbered 10 higher and its triangles reversed. `shared` of the two triangles are the bond's.
+    fn bonded_square(shared: usize) -> interface::Overlaid {
+        let (a, b) = (vec![[0, 1, 2], [0, 2, 3]], vec![[10, 12, 11], [10, 13, 12]]);
+        let of = |tag: &str, ts: &Vec<[usize; 3]>| SurfaceMesh {
+            boundary: BTreeMap::from([(tag.to_string(), ts.clone())]),
+            ..Default::default()
+        };
+        interface::Overlaid {
+            meshes: vec![of("a", &a), of("b", &b)],
+            bonds: vec![interface::Bond {
+                a: (0, "a".into()),
+                b: (1, "b".into()),
+                shared: a.into_iter().zip(b).take(shared).collect(),
+            }],
+        }
+    }
+
+    fn with_boundary(tag: &str, triangles: &[[usize; 3]]) -> VolumeMesh {
+        VolumeMesh {
+            boundary: BTreeMap::from([(tag.to_string(), triangles.to_vec())]),
+            ..Default::default()
+        }
+    }
+
+    /// Given two solids bonded on a square, when the mesh of either has the square on its other diagonal, 1-3; then both
+    /// surfaces and the bond take 1-3, each solid with its own winding, and both are to be meshed again; taken once more,
+    /// nothing changes.
+    /// oracle: closed-form the square's two triangulations; property a shared triangle is reversed in the second solid
+    #[test]
+    fn a_diagonal_one_solid_swaps_on_a_bonded_square_is_taken_by_both() {
+        let sorted = |ts: &[[usize; 3]]| -> BTreeSet<[usize; 3]> {
+            ts.iter().map(|&t| canonical(t)).collect()
+        };
+        let (a, b) = ([[0, 1, 3], [1, 2, 3]], [[10, 13, 11], [11, 13, 12]]);
+        for (k, tag, has) in [(0, "a", a), (1, "b", b)] {
+            let mut o = bonded_square(2);
+            let mut changed = BTreeSet::new();
+            adopt_swaps(&mut o, k, &with_boundary(tag, &has), &mut changed);
+            assert_eq!(changed, BTreeSet::from([0, 1]), "from solid {k}");
+            assert_eq!(sorted(&o.meshes[0].boundary["a"]), sorted(&a));
+            assert_eq!(sorted(&o.meshes[1].boundary["b"]), sorted(&b));
+            for (x, y) in &o.bonds[0].shared {
+                assert_eq!([x[0] + 10, x[2] + 10, x[1] + 10], *y, "from solid {k}");
+            }
+            let (once, mut again) = (o.clone(), BTreeSet::new());
+            adopt_swaps(&mut o, k, &with_boundary(tag, &has), &mut again);
+            assert!(again.is_empty());
+            assert_eq!(o, once);
+        }
+    }
+
+    /// Given two solids bonded on a square, only one of whose meshes, the first's or the second's, has it on its other diagonal,
+    /// 1-3; when a round takes the swaps of both meshes; then both surfaces have 1-3. The other mesh was made before the swap, so
+    /// it has no say on it until it is made again.
+    /// oracle: metamorphic the order of the solids does not change the diagonal taken
+    #[test]
+    fn a_swap_is_not_undone_by_the_other_solids_older_mesh() {
+        let sorted = |ts: &[[usize; 3]]| -> BTreeSet<[usize; 3]> {
+            ts.iter().map(|&t| canonical(t)).collect()
+        };
+        let (a, b) = ([[0, 1, 3], [1, 2, 3]], [[10, 13, 11], [11, 13, 12]]);
+        let strict = [BTreeSet::from(["a".into()]), BTreeSet::from(["b".into()])];
+        for swapped in [0, 1] {
+            let mut o = bonded_square(2);
+            let mut made = [
+                with_boundary("a", &o.meshes[0].boundary["a"]),
+                with_boundary("b", &o.meshes[1].boundary["b"]),
+            ];
+            made[swapped] = [with_boundary("a", &a), with_boundary("b", &b)][swapped].clone();
+            let again = adopt_round(&mut o, &strict, &[&made[0], &made[1]]);
+            assert_eq!(again, BTreeSet::from([0, 1]), "swapped in {swapped}");
+            assert_eq!(
+                sorted(&o.meshes[0].boundary["a"]),
+                sorted(&a),
+                "swapped in {swapped}"
+            );
+            assert_eq!(
+                sorted(&o.meshes[1].boundary["b"]),
+                sorted(&b),
+                "swapped in {swapped}"
+            );
+        }
+    }
+
+    /// Given the square with only one of its two triangles bonded, on its other diagonal in solid 0; then nothing changes:
+    /// that diagonal would cross the bond's outline, which the boundary check refuses.
+    /// oracle: property the bond's region is the overlap of the two faces, whatever its triangles
+    #[test]
+    fn a_swap_across_the_bonds_outline_is_not_taken() {
+        let mut o = bonded_square(1);
+        let (before, mut changed) = (o.clone(), BTreeSet::new());
+        let has = with_boundary("a", &[[0, 1, 3], [1, 2, 3]]);
+        adopt_swaps(&mut o, 0, &has, &mut changed);
+        assert!(changed.is_empty());
+        assert_eq!(o, before);
     }
 
     /// Given the hex prism's passing mesh with one quad on its other diagonal; when the boundary is checked with that
@@ -4084,5 +4684,328 @@ mod tests {
             pt(3., 4., 5.),
         ];
         assert!(off_plane(&nodes, [0, 1, 2], 3, snap));
+    }
+
+    fn thin_fixture(name: &str) -> String {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/step/thin")
+            .join(name);
+        std::fs::read_to_string(path).expect("the fixture")
+    }
+
+    fn model_of(step: &str) -> StepModel {
+        let tol = DistTol::new(rumi_core::tolerance::IMPORT_BOOLEAN.length());
+        rumi_step::read(step.as_bytes(), tol, BrepChecks).expect("reads")
+    }
+
+    /// `thin_fin.step` with its finned slab made `wide` x `wide` x `thick` mm and its fin `6 - thick` mm long: a
+    /// thin plate with the 10 mm cube bonded on a corner of it. The numbers of the second solid are replaced in the text.
+    fn block_on_a_plate(wide: &str, thick: &str) -> String {
+        let text = thin_fixture("thin_fin.step");
+        let at = text.rfind("MANIFOLD_SOLID_BREP").expect("two solids");
+        let (block, plate) = text.split_at(at);
+        let mut plate = plate.to_string();
+        // The fin's end first, to a mark no number has, so that no replacement is replaced again.
+        for (old, new) in [("25.", "@"), ("10.", wide), ("5.", thick), ("@", "6.")] {
+            for before in ["(", ",", "-"] {
+                plate = plate.replace(&format!("{before}{old}"), &format!("{before}{new}"));
+            }
+        }
+        format!("{block}{plate}")
+    }
+
+    /// Given a thin plate with a block bonded on a corner of it, at two sizes where the run under the thin-wall cap fails, one
+    /// at the overlay and one at the boundary check, and the run without the cap meshes; when it is meshed; then the mesh is
+    /// the one without the cap.
+    /// oracle: metamorphic the cap refuses no model that meshes without it (spec E4-09); fixture
+    /// `fixtures/step/thin/thin_fin.step` (`thin_fin.py`, Gmsh 4.15.2), its slab's numbers replaced
+    #[test]
+    fn a_model_the_cap_fails_on_is_meshed_without_it() {
+        for (wide, thick, h, stage) in [
+            ("20.", "1.0", 2.0, "boundary"),
+            ("25.", "0.9", 2.5, "shared edge with different nodes"),
+        ] {
+            let model = model_of(&block_on_a_plate(wide, thick));
+            let (solids, h) = (named_solids(&model), Length::new(h));
+            let chords = resolve_chords(&solids, h, &Chords::default()).expect("the chords");
+            let run = |on| {
+                let mut cap = Cap { on, used: false };
+                let made = mesh_resolved(&solids, h, &chords, &mut cap);
+                (made.map(|(mesh, _)| mesh), cap.used)
+            };
+            let (capped, used) = run(true);
+            let error = capped.expect_err("the run under the cap fails").to_string();
+            assert!(used && error.contains(stage), "used {used}: {error}");
+            let (without, used) = run(false);
+            assert!(!used);
+            let spec = Spec {
+                max_edge: h,
+                import_tolerance: rumi_core::tolerance::IMPORT_BOOLEAN.length(),
+            };
+            let mesh = mesh_solids(&model, &spec).expect("meshes without the cap");
+            assert_eq!(mesh, without.expect("the run without the cap meshes"));
+        }
+    }
+
+    /// Given the sheet of the next test; when its surface is made in a process of its own; then its stderr has one warning that the
+    /// thin-wall cap was dropped, with the error under it.
+    /// oracle: property a mesh made without the cap says so on stderr, and the result does not (director, 2026-12-23)
+    #[test]
+    fn a_dropped_cap_is_a_warning_on_stderr() {
+        let test = "tests::a_sheet_over_the_point_budget_under_the_cap_is_surfaced_without_it";
+        let out = std::process::Command::new(std::env::current_exe().expect("this test"))
+            .args([test, "--exact", "--nocapture"])
+            .output()
+            .expect("runs");
+        assert!(out.status.success());
+        let err = String::from_utf8_lossy(&out.stderr);
+        let warnings: Vec<&str> = err.lines().filter(|l| l.starts_with("warning: ")).collect();
+        assert_eq!(warnings.len(), 1, "stderr was {err:?}");
+        assert!(warnings[0].contains("without the thin-wall cap"), "{err:?}");
+        assert!(warnings[0].contains("insertion budget"), "{err:?}");
+    }
+
+    /// Given the sheet of the next test; when its surface is made in a process whose stderr nobody reads any more; then the surface is
+    /// made all the same.
+    /// oracle: property a warning that cannot be written loses no mesh
+    #[test]
+    fn a_dropped_cap_with_stderr_closed_still_gives_its_surface() {
+        let test = "tests::a_sheet_over_the_point_budget_under_the_cap_is_surfaced_without_it";
+        let mut child = std::process::Command::new(std::env::current_exe().expect("this test"))
+            .args([test, "--exact", "--nocapture"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("starts");
+        drop(child.stderr.take());
+        assert!(child.wait().expect("ends").success());
+    }
+
+    /// Given a 1300 x 1300 x 1.01 mm sheet at 30 mm, whose cap asks for 3.03 mm triangles over all of it, more than a face's
+    /// budget of points; when its surface is made; then it is the surface without the cap.
+    /// oracle: closed-form an equilateral triangle of side 3.03 mm is 3.98 mm^2, so a face of 1.69e6 mm^2 takes over 400,000 of
+    /// them and 200,000 points, twice `Params::max_points_per_face`; fixture `fixtures/step/thin/sheet.step` (`sheet.geo`,
+    /// Gmsh 4.15.2), its numbers replaced
+    #[test]
+    fn a_sheet_over_the_point_budget_under_the_cap_is_surfaced_without_it() {
+        let text = thin_fixture("sheet.step")
+            .replace("360.", "1300.")
+            .replace("0.3)", "1.01)")
+            .replace(",0.3,", ",1.01,");
+        let model = model_of(&text);
+        let brep = &model.solids[0].brep;
+        let spec = Spec {
+            max_edge: Length::new(30.0),
+            import_tolerance: rumi_core::tolerance::IMPORT_BOOLEAN.length(),
+        };
+        let run = |on| {
+            let (chord, mut cap) = (sized_chord(spec.max_edge), Cap { on, used: false });
+            let made = surface_in_run(brep, spec.max_edge, chord, &BTreeMap::new(), &mut cap);
+            (made, cap.used)
+        };
+        let (capped, used) = run(true);
+        let error = capped.expect_err("the run under the cap fails").to_string();
+        assert!(
+            used && error.contains("insertion budget"),
+            "used {used}: {error}"
+        );
+        let surfaces = solid_surfaces(&model, &spec).expect("the surface without the cap");
+        assert_eq!(surfaces, [run(false).0.expect("the run without the cap")]);
+    }
+
+    /// The path of `text` written as `<name>/part.step`, and a runs root beside it, in a fresh scratch directory.
+    fn step_and_root(name: &str, text: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/tmp/rumi-mesh-inhouse-lib")
+            .join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a scratch directory");
+        let step = dir.join("part.step");
+        std::fs::write(&step, text).expect("written");
+        (step, dir.join("runs"))
+    }
+
+    fn at_size(h: f64) -> Spec {
+        Spec {
+            max_edge: Length::new(h),
+            import_tolerance: rumi_core::tolerance::IMPORT_BOOLEAN.length(),
+        }
+    }
+
+    /// Given a model whose run under the thin-wall cap fails and whose run without it meshes; when it is meshed into a run, twice; then
+    /// the run holds `thin_wall_cap.json` with the error under the cap, its manifest lists that file, the second call reuses the
+    /// run, and the run's id is that of the STEP and the parameters alone.
+    /// oracle: property the run's record and its id (spec E4-09, Run); fixture `fixtures/step/thin/thin_fin.step`, its numbers replaced
+    #[test]
+    fn a_dropped_cap_is_noted_in_its_run() {
+        // The test below runs this one in a process of its own, at the same time, so in a directory of its own.
+        let name = std::env::var("RUMI_TEST_CAPNOTE_DIR").unwrap_or("capnote".into());
+        let (step, root) = step_and_root(&name, &block_on_a_plate("20.", "1.0"));
+        let (made, mesh) = mesh_step(&step, &at_size(2.0), &root).expect("meshes");
+        assert!(!made.hit);
+        let note = std::fs::read(made.dir.join("thin_wall_cap.json")).expect("the note");
+        let note: serde_json::Value = serde_json::from_slice(&note).expect("json");
+        let object = note.as_object().expect("an object");
+        assert_eq!(object.keys().collect::<Vec<_>>(), ["dropped"]);
+        assert!(
+            object["dropped"]
+                .as_str()
+                .expect("a string")
+                .contains("boundary")
+        );
+        assert!(made.manifest.outputs.contains_key("thin_wall_cap.json"));
+
+        let (again, same) = mesh_step(&step, &at_size(2.0), &root).expect("reuses");
+        assert!(again.hit);
+        assert_eq!(same, mesh);
+
+        let input = |name: &str| std::fs::read(made.dir.join(name)).expect("an input");
+        let (part, params) = (input("input.step"), input("params.json"));
+        let inputs: [(&str, &[u8]); 2] = [("input.step", &part), ("params.json", &params)];
+        let other = root.with_file_name("other");
+        let alone = Run::create(&other, TOOL, env!("CARGO_PKG_VERSION"), &inputs, &[]).unwrap();
+        assert_eq!(made.dir.file_name(), alone.dir.file_name());
+        std::fs::remove_dir_all(root.parent().expect("the scratch directory")).unwrap();
+    }
+
+    /// Given the run of the test above, made and reused in a process of its own; then its stderr has the same warning twice.
+    /// oracle: property a caller of a reused run is told what the first was (director, 2026-12-23)
+    #[test]
+    fn a_reused_run_warns_of_its_dropped_cap_again() {
+        let out = std::process::Command::new(std::env::current_exe().expect("this test"))
+            .args([
+                "tests::a_dropped_cap_is_noted_in_its_run",
+                "--exact",
+                "--nocapture",
+            ])
+            .env("RUMI_TEST_CAPNOTE_DIR", "capnote-child")
+            .output()
+            .expect("runs");
+        assert!(out.status.success());
+        let err = String::from_utf8_lossy(&out.stderr);
+        let warnings: Vec<&str> = err.lines().filter(|l| l.starts_with("warning: ")).collect();
+        assert_eq!(warnings.len(), 2, "stderr was {err:?}");
+        assert_eq!(warnings[0], warnings[1]);
+    }
+
+    /// Given a plate that meshes under the thin-wall cap and a prism with no thin wall; when each is meshed into a run; then the run
+    /// has no `thin_wall_cap.json`.
+    /// oracle: property the note is of a dropped cap only (spec E4-09, Run); fixtures `thin/thin_plate.step`, `hex_prism.step`
+    #[test]
+    fn a_run_that_kept_its_cap_has_no_note() {
+        let prism = std::fs::read_to_string(hex_step()).unwrap();
+        for (name, text, h, thin) in [
+            ("capkept", thin_fixture("thin_plate.step"), 30.0, true),
+            ("capless", prism, hex_spec().max_edge.value(), false),
+        ] {
+            let mut cap = Cap {
+                on: true,
+                used: false,
+            };
+            let solid = &model_of(&text).solids[0];
+            let l = Length::new(h);
+            surface_in_run(&solid.brep, l, sized_chord(l), &BTreeMap::new(), &mut cap).unwrap();
+            assert_eq!(cap.used, thin, "{name}");
+            let (step, root) = step_and_root(name, &text);
+            let (run, _) = mesh_step(&step, &at_size(h), &root).expect("meshes");
+            assert!(run.dir.join("mesh.vtk").is_file());
+            assert!(!run.dir.join("thin_wall_cap.json").exists(), "{name}");
+            std::fs::remove_dir_all(root.parent().expect("the scratch directory")).unwrap();
+        }
+    }
+
+    /// A tube of outer radius 5 mm, wall 1.1 mm and length 4 mm, its lower end at `z`.
+    fn tube(name: &str, z: f64) -> Part {
+        let l = Length::new;
+        rumi_parts::Ring {
+            name: name.into(),
+            frame: rumi_parts::Frame {
+                origin: rumi_core::units::Point3 {
+                    x: l(0.0),
+                    y: l(0.0),
+                    z: l(z),
+                },
+                ..rumi_parts::axis_frame()
+            },
+            inner_radius: l(3.9),
+            outer_radius: l(5.0),
+            length: l(4.0),
+        }
+        .build(BrepChecks)
+        .expect("the tube builds")
+    }
+
+    /// Given two surfaces equal by `==` whose nodes differ in the sign of a zero; then they are not the same surface.
+    /// oracle: property `rumi-mesh-tet` orders nodes by `total_cmp`, where -0.0 is before 0.0, so the two can mesh differently
+    #[test]
+    fn surfaces_that_differ_in_the_sign_of_a_zero_are_not_the_same() {
+        let first = SurfaceMesh {
+            nodes: vec![pt(0.0, 1.0, 2.0)],
+            ..Default::default()
+        };
+        let mut other = first.clone();
+        assert!(same_surface(&first, &other));
+        other.nodes[0] = pt(-0.0, 1.0, 2.0);
+        assert_eq!(first, other);
+        assert!(!same_surface(&first, &other));
+    }
+
+    /// The runs [`or_without_cap`] makes of the surfaces of `solids` when every run fails after them.
+    fn runs_when_the_volume_fails(solids: &[(&Brep, &str)], h: f64, chord: f64) -> usize {
+        let l = Length::new(h);
+        let at = Chords {
+            default: Some(DistTol::new(Length::new(chord))),
+            ..Default::default()
+        };
+        let chords = resolve_chords(solids, l, &at).expect("the chords");
+        let runs = std::cell::Cell::new(0);
+        let failed = or_without_cap(|cap| -> Result<(), Error> {
+            runs.set(runs.get() + 1);
+            match solids {
+                [(brep, _)] => {
+                    surface_in_run(brep, l, chords.default, &chords.faces[0], cap)?;
+                }
+                _ => {
+                    overlaid_surfaces(solids, l, &chords, cap)?;
+                }
+            }
+            Err(Error::Failed {
+                what: "later",
+                detail: "stage".into(),
+            })
+        });
+        match failed {
+            Err(Error::Failed { what: "later", .. }) => runs.get(),
+            other => panic!("the surfaces failed: {other:?}"),
+        }
+    }
+
+    /// Given a tube, and two bonded end to end, whose walls are thin but whose surfaces the cap leaves as they were, and a plate and a
+    /// bonded pair whose surfaces it changes; when a later stage fails; then the first two are run once and the others twice.
+    /// oracle: property a run on the same surfaces ends in the same error (spec E4-09); fixtures `thin/thin_plate.step`,
+    /// `thin/thin_fin.step`
+    #[test]
+    fn a_failed_run_is_run_again_only_where_the_cap_changed_a_surface() {
+        let tubes = [tube("lower", 0.0), tube("upper", 4.0)];
+        let tubes: Vec<(&Brep, &str)> = tubes.iter().map(|p| (&p.brep, p.name.as_str())).collect();
+        for (brep, _) in &tubes {
+            let (h, chord) = (Length::new(3.5), DistTol::new(Length::new(0.3)));
+            let (id, params) = (first_solid(brep).unwrap(), sized_params(h, chord));
+            let (_, _, walls) =
+                rumi_mesh_surf::mesh_alone(brep, id, &params, &BTreeMap::new()).unwrap();
+            assert!(!walls.is_empty(), "the tube's wall is thin");
+        }
+        assert_eq!(runs_when_the_volume_fails(&tubes[..1], 3.5, 0.3), 1);
+        assert_eq!(runs_when_the_volume_fails(&tubes, 3.5, 0.3), 1);
+        let plate = model_of(&thin_fixture("thin_plate.step"));
+        assert_eq!(
+            runs_when_the_volume_fails(&named_solids(&plate), 30.0, 0.03),
+            2
+        );
+        let pair = model_of(&thin_fixture("thin_fin.step"));
+        assert_eq!(
+            runs_when_the_volume_fails(&named_solids(&pair), 5.0, 0.01),
+            2
+        );
     }
 }

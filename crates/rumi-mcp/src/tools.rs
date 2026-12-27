@@ -1407,6 +1407,12 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
             inhouse_mesh(step, &spec, &req.face_queries(), &req.chords(), runs_root)?
         }
     };
+    let warnings = match req.mesher {
+        MesherDto::Gmsh => Vec::new(),
+        MesherDto::Inhouse => {
+            rumi_mesh_inhouse::run_warnings(&run.dir).map_err(|e| core_error(&e))?
+        }
+    };
     // With `hex_solids` the result is the mixed run's, upstream the Gmsh run just made.
     let lenses = req.lenses()?;
     let (run, mesh, ties) = if lenses.is_empty() {
@@ -1433,6 +1439,10 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
         result["ties"] = (ties.iter())
             .map(|t| json!({"slave": t.slave, "master": t.master}))
             .collect();
+    }
+    // Only a run with something to warn of has the key (spec E8-01).
+    if !warnings.is_empty() {
+        result["warnings"] = json!(warnings);
     }
     Ok(ToolOutput { result, run_id })
 }

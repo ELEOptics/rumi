@@ -157,36 +157,7 @@ pub(crate) fn recover_carried(
         .collect();
     recover_facets(&mut tri, &singles, &segments);
     let mut found = found;
-    // The store's tets per vertex, read by every patch below and rebuilt only after a patch changed the store.
-    let mut stars: Option<Stars> = None;
-    for patch in &mut found.patches {
-        // A patch of one triangle that is a facet of the store, its own nodes the plane, crosses no tet (the plane is
-        // exactly the facet's, and no edge of a triangulation crosses a facet), so `recover_facet` changes nothing and
-        // `represent_near` returns it: skipped, asked of the stars rather than of every tet.
-        if let [t] = patch.triangles[..]
-            && sorted3(t) == sorted3(patch.plane)
-            && stars
-                .get_or_insert_with(|| Stars::of(&tri))
-                .has_facet(&tri, t.map(|n| n as u32))
-        {
-            continue;
-        }
-        if stars.is_none() {
-            stars = Some(Stars::of(&tri));
-        }
-        let changed = recover_facet(&mut tri, patch, stars.as_ref().expect("built above"))?;
-        if changed {
-            stars = None;
-        }
-        // Step 6.3: a patch the store represents by other triangles than the input's is reported by those.
-        let now = represent_near(&tri, patch, stars.get_or_insert_with(|| Stars::of(&tri)));
-        if now != patch.triangles {
-            let tris = work.boundary.get_mut(&patch.tag).expect("a patch's tag");
-            tris.retain(|t| !patch.triangles.contains(t));
-            tris.extend(now.iter().copied());
-            patch.triangles = now;
-        }
-    }
+    recover_patches(&mut tri, &mut work, &mut found, protected, &mut steiner)?;
     let tris: Vec<[u32; 3]> = work
         .boundary
         .values()
@@ -225,6 +196,112 @@ pub(crate) fn recover_carried(
         store: Store { tri, tris },
         carried,
     })
+}
+
+/// Steps 6.2 and 6.3 until every patch is covered by facets of the store. A refill (6.2) can take out facets, or a segment, of
+/// a patch already handled (issue #3424), so after a pass over the patches they are all checked, and the pass is made again while
+/// fewer patches are broken than after the one before; a broken patch whose outline lost an edge gets its segments back (step 6.1)
+/// first.
+///
+/// # Errors
+/// `UnrecoverableFacet` naming a patch whose cavity cannot be filled, or the first one still broken when a pass mends none; as
+/// [`recover_segments`].
+fn recover_patches(
+    tri: &mut Triangulation,
+    work: &mut SurfaceMesh,
+    found: &mut Patches,
+    protected: &[&str],
+    steiner: &mut Vec<Steiner>,
+) -> Result<(), TetError> {
+    let mut before = usize::MAX;
+    loop {
+        patch_pass(tri, work, found)?;
+        let stars = Stars::of(tri);
+        let node = |i: usize| i as u32;
+        let broken: Vec<&Patch> = found
+            .patches
+            .iter()
+            .filter(|p| {
+                let has = |t: &[usize; 3]| stars.has_facet(tri, t.map(node));
+                !p.triangles.iter().all(has)
+            })
+            .collect();
+        let Some(first) = broken.first() else {
+            return Ok(());
+        };
+        if broken.len() >= before {
+            let nodes = first.triangles.iter().map(|&t| sorted3(t)).min();
+            return Err(TetError::UnrecoverableFacet {
+                nodes: nodes.expect("a patch has a triangle"),
+                tag: first.tag.clone(),
+            });
+        }
+        before = broken.len();
+        let whole = |e: &[usize; 2]| stars.has_edge(tri, node(e[0]), node(e[1]));
+        if !broken.iter().all(|p| p.outline.iter().all(whole)) {
+            let mut st = EdgeState::default();
+            let carried = Some(found.clone());
+            *found = recover_segments(tri, work, protected, steiner, &mut st, carried)?;
+        }
+    }
+}
+
+/// Whether `triangles` cover `patch` once: each edge of its outline in one of them, every other edge in two.
+fn is_sheet(patch: &Patch, triangles: &[[usize; 3]]) -> bool {
+    let mut uses: BTreeMap<[usize; 2], usize> = BTreeMap::new();
+    for t in triangles {
+        for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+            *uses.entry([t[i].min(t[j]), t[i].max(t[j])]).or_default() += 1;
+        }
+    }
+    let outline: BTreeSet<[usize; 2]> = patch.outline.iter().copied().collect();
+    outline.iter().all(|e| uses.contains_key(e))
+        && uses
+            .iter()
+            .all(|(e, &n)| n == if outline.contains(e) { 1 } else { 2 })
+}
+
+/// One pass of steps 6.2 and 6.3 over the patches, in order. A patch the store does not stand for as one sheet keeps its
+/// triangles, which the store then lacks.
+///
+/// # Errors
+/// `UnrecoverableFacet` naming a patch whose cavity cannot be filled.
+fn patch_pass(
+    tri: &mut Triangulation,
+    work: &mut SurfaceMesh,
+    found: &mut Patches,
+) -> Result<(), TetError> {
+    // The store's tets per vertex, read by every patch below and rebuilt only after a patch changed the store.
+    let mut stars: Option<Stars> = None;
+    for patch in &mut found.patches {
+        // A patch of one triangle that is a facet of the store, its own nodes the plane, crosses no tet (the plane is
+        // exactly the facet's, and no edge of a triangulation crosses a facet), so `recover_facet` changes nothing and
+        // `represent_near` returns it: skipped, asked of the stars rather than of every tet.
+        if let [t] = patch.triangles[..]
+            && sorted3(t) == sorted3(patch.plane)
+            && stars
+                .get_or_insert_with(|| Stars::of(tri))
+                .has_facet(tri, t.map(|n| n as u32))
+        {
+            continue;
+        }
+        if stars.is_none() {
+            stars = Some(Stars::of(tri));
+        }
+        let changed = recover_facet(tri, patch, stars.as_ref().expect("built above"))?;
+        if changed {
+            stars = None;
+        }
+        // Step 6.3: a patch the store represents by other triangles than the input's is reported by those.
+        let now = represent_near(tri, patch, stars.get_or_insert_with(|| Stars::of(tri)));
+        if now != patch.triangles && is_sheet(patch, &now) {
+            let tris = work.boundary.get_mut(&patch.tag).expect("a patch's tag");
+            tris.retain(|t| !patch.triangles.contains(t));
+            tris.extend(now.iter().copied());
+            patch.triangles = now;
+        }
+    }
+    Ok(())
 }
 
 /// Spec E4-07 step 1: per tag in string order and per axis, when the tag's nodes spread over at most
@@ -545,6 +622,21 @@ fn represent_over(tri: &Triangulation, patch: &Patch, ids: &[TetId]) -> Vec<[usi
             {
                 e.insert(wound(n, b, a));
                 stack.push(n);
+            }
+        }
+    }
+    // A flat tet of four of the patch's vertices can be reached through both its pairs of facets, which would make the patch two
+    // sheets there. It counts as outside the solid: the pair that has it on the inner side (`Negative`) is left out.
+    for t in ids.iter().map(|&id| tri.tets[id as usize].v) {
+        let own: Vec<[u32; 3]> = (0..4)
+            .filter_map(|i| seen.get(&facet(t, i)).copied())
+            .collect();
+        if own.len() < 4 {
+            continue;
+        }
+        for (i, [a, b, c]) in own.into_iter().enumerate() {
+            if tri.orientation([a, b, c, t[i]]) == Orientation::Negative {
+                seen.remove(&facet(t, i));
             }
         }
     }
@@ -1332,6 +1424,223 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The refill of nist ftc_07 ap242-e2 that destroys a finished patch (issue #3424, farm job rumi-6253b01-1224-152548),
+    /// coordinates to the bit: the nine tets it takes out, the patch it is for (`b`) and the finished one beside it (`a`).
+    fn a_refill_beside_a_finished_patch() -> (Triangulation, SurfaceMesh, Patches) {
+        let bits = [
+            [
+                0x40619492cc6b919c_u64,
+                0xc059a921f4f0bdfb,
+                0x405237682d034a35,
+            ],
+            [0x4061948c29d1fef4, 0xc059a92d6a995c68, 0x405237752891d284],
+            [0x4061948fcff0949e, 0xc059a9293f844840, 0x4052376df7567e08],
+            [0x40619492c289da3c, 0xc059a9209fda5949, 0x405237684934e7df],
+            [0x40619492c298116e, 0xc059a92051212162, 0x405237684b0dac49],
+            [0x4061948b1586f155, 0xc059a9227cbdc894, 0x40523777976a75c6],
+            [0x4061948d758ba283, 0xc059a92117746cc3, 0x40523772e037e34d],
+        ];
+        let nodes: Vec<Point3> = bits
+            .iter()
+            .map(|b| {
+                let [x, y, z] = b.map(f64::from_bits);
+                p(x, y, z)
+            })
+            .collect();
+        let tets = [
+            [3, 5, 2, 0],
+            [3, 6, 4, 2],
+            [2, 6, 4, 1],
+            [1, 0, 3, 2],
+            [1, 3, 4, 2],
+            [2, 6, 1, 5],
+            [3, 6, 2, 5],
+            [3, 5, 0, 4],
+            [3, 6, 5, 4],
+        ];
+        let tri = Triangulation::from_tets(&nodes, &tets);
+        let boundary = BTreeMap::from([
+            ("a".to_string(), vec![[0, 5, 3], [5, 6, 3]]),
+            ("b".to_string(), vec![[1, 5, 0]]),
+        ]);
+        let work = SurfaceMesh {
+            nodes,
+            boundary,
+            ..Default::default()
+        };
+        let found = crate::patch::patches(&work);
+        (tri, work, found)
+    }
+
+    // oracle: spec E4-07 step 6.3, every patch is covered by facets of the store. The refill for `b` takes both
+    // triangles of the finished `a` out of the store (issue #3424), so `a` is recovered again.
+    #[test]
+    fn a_patch_a_later_refill_destroys_is_recovered_again() {
+        let (mut tri, mut work, mut found) = a_refill_beside_a_finished_patch();
+        for (tag, tris) in &work.boundary {
+            let all = tris.iter().all(|t| tri.has_facet(t.map(|i| i as u32)));
+            assert_eq!(all, tag == "a", "{tag} before");
+        }
+        recover_patches(&mut tri, &mut work, &mut found, &[], &mut Vec::new())
+            .expect("both patches are recovered");
+        for (tag, tris) in &work.boundary {
+            for t in tris {
+                assert!(tri.has_facet(t.map(|i| i as u32)), "{tag} {t:?}");
+            }
+        }
+    }
+
+    /// Three patches of one triangle each, `[0, 1, 2]`, `[1, 2, 3]` and `[2, 3, 4]`, in the store of `tets`.
+    fn three_patches(
+        nodes: Vec<Point3>,
+        tets: &[[u32; 4]],
+    ) -> (Triangulation, SurfaceMesh, Patches) {
+        let tri = Triangulation::from_tets(&nodes, tets);
+        let one = |tag: &str, t| (tag.to_string(), vec![t]);
+        let boundary = BTreeMap::from([
+            one("a", [0, 1, 2]),
+            one("b", [1, 2, 3]),
+            one("c", [2, 3, 4]),
+        ]);
+        let work = SurfaceMesh {
+            nodes,
+            boundary,
+            ..Default::default()
+        };
+        let found = crate::patch::patches(&work);
+        (tri, work, found)
+    }
+
+    // oracle: spec E4-07 step 6.1, every segment is an edge of the store. A refill of the first pass takes one out (the case of
+    // issue #3424 on ctc_05 rd), so the segments are recovered again and every patch ends covered.
+    #[test]
+    fn a_segment_a_refill_takes_out_is_recovered_again() {
+        let nodes = vec![
+            p(0.49, 0.538, 0.252),
+            p(0.985, 0.627, 0.975),
+            p(0.617, 0.105, 0.987),
+            p(0.317, 0.658, 0.532),
+            p(0.303, 0.846, 0.233),
+            p(0.435, 0.938, 0.116),
+            p(0.74, 0.037, 0.861),
+        ];
+        let tets = [
+            [5, 3, 1, 4],
+            [4, 6, 3, 0],
+            [5, 6, 0, 1],
+            [2, 5, 3, 1],
+            [0, 6, 3, 2],
+            [2, 4, 3, 5],
+            [2, 4, 5, 6],
+            [4, 6, 0, 5],
+            [2, 5, 1, 6],
+            [2, 4, 6, 3],
+        ];
+        let (mut tri, mut work, mut found) = three_patches(nodes, &tets);
+        let whole = |tri: &Triangulation, found: &Patches| {
+            let stars = Stars::of(tri);
+            found
+                .segments
+                .iter()
+                .all(|e| stars.has_edge(tri, e[0] as u32, e[1] as u32))
+        };
+        assert!(whole(&tri, &found), "every segment is there before");
+        let mut once = (tri.clone(), work.clone(), found.clone());
+        patch_pass(&mut once.0, &mut once.1, &mut once.2).expect("one pass");
+        assert!(!whole(&once.0, &once.2), "one pass loses a segment");
+        recover_patches(&mut tri, &mut work, &mut found, &[], &mut Vec::new()).expect("all three");
+        assert!(whole(&tri, &found));
+        for t in work.boundary.values().flatten() {
+            assert!(tri.has_facet(t.map(|i| i as u32)), "{t:?}");
+        }
+    }
+
+    // oracle: spec E4-07 step 6.3, the triangles that stand for a patch cover it. This bent patch is read from the store as two
+    // triangles around a hole, which must end in an error naming the patch, not in a surface with the hole.
+    #[test]
+    fn a_patch_read_with_a_hole_is_refused_by_name() {
+        let pts = [
+            p(1.275809, -0.292145, -0.004959),
+            p(0.482380, 0.449951, -0.002408),
+            p(-0.124214, 1.007591, 0.003796),
+            p(-1.285388, -0.132961, 0.001653),
+            p(-0.174892, -0.637799, -0.004407),
+            p(-0.459250, 0.004679, 0.356227),
+            p(-0.139723, -0.280482, -1.174953),
+        ];
+        let (mut tri, patch) = patch_in_store(&pts, 5, &[[0, 1, 2], [0, 2, 3], [0, 3, 4]]);
+        assert!(
+            !is_sheet(&patch, &represent(&tri, &patch)),
+            "read with a hole"
+        );
+        let mut work = SurfaceMesh {
+            nodes: pts.to_vec(),
+            boundary: BTreeMap::from([("t".to_string(), patch.triangles.clone())]),
+            ..Default::default()
+        };
+        let mut found = Patches {
+            segments: patch.outline.clone(),
+            patches: vec![patch],
+        };
+        match recover_patches(&mut tri, &mut work, &mut found, &[], &mut Vec::new()) {
+            Err(TetError::UnrecoverableFacet { tag, .. }) => assert_eq!(tag, "t"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    // oracle: closed form. The edge 3-4 of `c` and the triangle of `a` cross, so no mesh holds both as facets: the call ends, and
+    // the error names a patch the store does not cover, not a triangle elsewhere.
+    #[test]
+    fn a_patch_no_pass_mends_is_refused_by_name() {
+        let nodes = vec![
+            p(0.017, 0.609, 0.044),
+            p(0.82, 0.606, 0.028),
+            p(0.779, 0.898, 0.003),
+            p(0.457, 0.591, 0.048),
+            p(0.38, 0.82, 0.013),
+            p(0.24, 0.92, 0.015),
+            p(0.425, 0.239, 0.021),
+        ];
+        let tets = [
+            [1, 0, 3, 4],
+            [1, 0, 4, 6],
+            [4, 1, 2, 3],
+            [2, 0, 4, 3],
+            [2, 0, 5, 4],
+            [4, 2, 1, 6],
+            [0, 5, 4, 6],
+            [1, 0, 6, 3],
+            [2, 0, 3, 5],
+        ];
+        let (mut tri, mut work, mut found) = three_patches(nodes, &tets);
+        match recover_patches(&mut tri, &mut work, &mut found, &[], &mut Vec::new()) {
+            Err(TetError::UnrecoverableFacet { nodes, tag }) => {
+                assert_eq!((nodes, tag.as_str()), ([2, 3, 4], "c"));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    // oracle: spec E4-07 step 6.3, the patch is one sheet: each outline edge in one triangle, every other edge in two. The store
+    // has a flat tet of the patch's nodes 1, 2, 3, 4, and both its pairs of facets are reached from the outline.
+    #[test]
+    fn a_flat_tet_of_patch_vertices_is_read_on_one_side_only() {
+        let pts = [
+            p(-0.189298, 1.239705, -0.000458),
+            p(-0.814742, -0.035609, -0.001166),
+            p(-0.004238, -0.737204, -0.004612),
+            p(0.587095, -0.590640, 0.004172),
+            p(0.786735, 0.764949, -0.000559),
+            p(0.229552, 0.189375, 1.229352),
+            p(-0.122736, -0.142900, -1.036022),
+        ];
+        let (tri, patch) = patch_in_store(&pts, 5, &[[0, 1, 2], [0, 2, 3], [0, 3, 4]]);
+        assert!(has_tet_within(&tri, 5), "the store has the flat tet");
+        let got = represent(&tri, &patch);
+        assert!(is_sheet(&patch, &got), "{got:?}");
+        assert_eq!(got.len(), patch.triangles.len());
     }
 
     // oracle: ADR-0056. A store with a tet of four patch vertices has facets in the patch's plane that no input

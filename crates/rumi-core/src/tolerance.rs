@@ -323,6 +323,15 @@ pub const MPC_ROUND_OFF_REL: RelTol = RelTol(Ratio::new(1e-12));
 /// fixture size, not a solver or the pretension section (exact on the bar, [`MPC_ROUND_OFF_REL`]).
 pub const PRETENSION_SHANK_REL: RelTol = RelTol(Ratio::new(0.00493));
 
+/// A CalculiX pretension section's normal is that of its faces when it is tilted from each face's outward normal
+/// by at most this (radians, an angle). 1e-5 rad (the user's, ADR-0089). CalculiX 2.23 runs a tilted normal with no
+/// warning and moves the two sides of the cut across each other by the tilt times the opening. At 1e-5 rad that
+/// slide is 1e-5 of the opening, the figure [`XCHECK_U_REL`] holds two solvers' displacements to; in that constant's own
+/// measure, the relative L2 over all nodes, a `C3D8` bar of 5 mm elements was 2.0e-5 off. The stress is high by
+/// `1/cos - 1`, 5e-11 here. A normal computed in `f64` is far inside it: about 1e-11 rad off on 0.1 mm faces 10 m from
+/// the origin.
+pub const PRETENSION_TILT: AngTol = AngTol(1e-5);
+
 /// An evaluation parameter within this fraction of the knot scale, `max(|first|, |last|, last - first)`
 /// of the span range, outside `[first, last]` is round-off, taken as the end knot; farther is an error.
 /// 1e-12 (fraction of the knot scale). It is thousands of ULP at unit scale and far below any step a
@@ -468,6 +477,24 @@ pub const IMPROVE_MAX_RING_REMOVE: usize = 7;
 /// The longest ring an edge split (insertion) retriangulates. 24 (count): bounds an insertion's work.
 pub const IMPROVE_MAX_RING_SPLIT: usize = 24;
 
+/// Only for a tet below this does the improvement pass try a merge that needs smoothing after it, and the nodes around the
+/// tet (spec E4-09, step 4; CR #3486, ADR-0095, the user's "Approve proposed (Recommended)", 2026-12-26). 15 degrees in
+/// rad (angle): R6's bar, `R6_MIN_DIHEDRAL`. Measured at 25 degrees instead (every tet the step looks at), nist ftc_10 rb
+/// falls from 16.29 to 13.91 degrees; at 15 it keeps 15.49.
+pub const IMPROVE_MERGE_TRY_BELOW: AngTol = AngTol(15.0 * std::f64::consts::PI / 180.0);
+
+/// The merges tried, best first, for one corner of a tet under `IMPROVE_MERGE_TRY_BELOW`. 3 (count): bounds a trial's
+/// work; set before the runs of CR #3486, no other value tried.
+pub const IMPROVE_MERGE_TRIES: usize = 3;
+
+/// The merges tried, best first, for one node around such a tet, when none of its corners helped. 8 (count): as
+/// `IMPROVE_MERGE_TRIES`; more, because these tets are few.
+pub const IMPROVE_MERGE_AROUND_TRIES: usize = 8;
+
+/// The nodes around a tet are tried only in a round's step that starts with fewer tets than this under
+/// `IMPROVE_MERGE_TRY_BELOW`. 2,000 (count): bounds the step's work while many tets are bad; as `IMPROVE_MERGE_TRIES`.
+pub const IMPROVE_MERGE_AROUND_MAX: usize = 2_000;
+
 /// Rounds of the improvement pass. 40 (count): a termination guard; the spike's longest run is in doc 14.
 pub const IMPROVE_MAX_ROUNDS: usize = 40;
 
@@ -482,9 +509,17 @@ pub const IMPROVE_PATIENCE: usize = 3;
 /// rounds and about 19 minutes of `improve` before its refusal, and fires on no part that passes.
 pub const IMPROVE_STALL_GAIN: AngTol = AngTol(std::f64::consts::PI / 180.0);
 
-/// Split rounds before the restoring step's refusal (spec E4-08 step 1, CR #3223): each round splits the encroached
-/// subsegments at the faces the restoring step leaves and recovers again. 6 (count), the user's choice on #3223: a
-/// termination guard; the measured parts need 1 round (four NIST parts) or 2 (`fixtures/repro/triplet-2816`).
+/// Two cosines closer than this can have computed `acos` values in the wrong order, so the improvement pass (spec E4-09)
+/// reads both (CR #3421, decided by the director under the user's delegation of 2026-12-23). 4 `f64::EPSILON` (ratio, a
+/// difference of cosines). It assumes that the host's `acos` is right to one last place: `acos` changes at least as fast as
+/// its argument, and a result in [2, pi] that is one last place off is off by 2 `EPSILON`, so two such errors reverse an
+/// order only within 4 `EPSILON`. Measured on Apple's libm: every reversal in 60 million samples was between neighboring
+/// numbers (at most `EPSILON` / 2). Not a tuning value: a larger slack only costs time.
+pub const ACOS_ORDER_SLACK: RelTol = RelTol(Ratio::new(4.0 * f64::EPSILON));
+
+/// Split rounds before the restoring step's refusal (spec E4-08 step 1, CR #3223): each round splits the
+/// subsegments that pin the faces the restoring step leaves and recovers again. 6 (count), the user's choice on #3223: a
+/// termination guard; the measured parts need 1 to 6 rounds; NIST ftc_10 ap242-e2 needs all 6 (CR #3419).
 pub const RESTORE_SPLIT_ROUNDS: usize = 6;
 
 /// Facet rounds before a patch's refusal (spec E4-07 step 6.2 (5), CR #3294): when no fill and no expansion recovers a
@@ -501,6 +536,47 @@ pub const FACET_SPLIT_ROUNDS: usize = 8;
 /// 14.98%, 0.35 14.71% at 875,296 nodes, 0.3 14.32%; the triplet and the tier held at every slope. A gentler slope
 /// adds nodes for a fraction that flattens near 14%; a steeper one misses the bar.
 pub const GRADE_SLOPE: Ratio = Ratio::new(0.35);
+
+/// The thin-wall cap's size per unit of wall thickness (spec E4-05, the thin-wall cap, row graded-surface; the user's
+/// "Thin-wall cap, prototype", 2026-12-19, and "Raise the tier's CPU budget", keeping k = 3, 2026-12-20): a surface
+/// triangle with an opposed face at a distance t gives a feature point of size 3 t, where 3 t is under h (so t is under
+/// h / 3) and not under `MESH_THIN_LEAST` times h, and the surface is graded from it at `GRADE_SLOPE`. 3 (ratio). A tet on a surface triangle of
+/// inradius r with its fourth node across a wall of thickness t has a dihedral of at most atan(t / r), so a wall meshed
+/// at 15.6 times its thickness (NIST ctc_03 rc's 1.9 mm plate at 29.7 mm) cannot pass R6's bar. Measured on ctc_03 rc
+/// alone (farm rumi-6dc5487, one quiet host): k = 2, 3, 4, 5 and 6 give a worst dihedral of 0.00, 12.49, 10.29, 10.29
+/// and 8.33 degrees in 123, 109, 91, 74 and 59 CPU s, against 4.0 degrees in 34 s without the cap.
+pub const MESH_THIN_K: Ratio = Ratio::new(3.0);
+
+/// The least size the thin-wall cap asks for, as a ratio of the mesh size h (spec E4-05, the thin-wall cap): a wall whose
+/// 3 t is under this times h, so thinner than h / 30, gives no feature point and is meshed as without the cap. 0.1
+/// (ratio). The value is the user's ("Stop at 1/30", CR #3414, 2026-12-23). A flat face of side L takes about 2 (L / s)^2 triangles
+/// at size s, so the cost grows as the square of h / t. Measured on 360 x 360 mm sheets at 30 mm: 0.3 mm thick (3 t = 0.03 h) the
+/// cap goes over the face budget, and held to 0.15 h it takes 24 times the CPU time for a worst dihedral of 2.2
+/// degrees against 0.5; 1 mm thick (0.1 h) it takes 1.8 to 9.8 degrees. On the fetched NIST parts the least 3 t is 0.12 to 0.97 h,
+/// but for two points of ctc_02 rc at 0.09 h.
+pub const MESH_THIN_LEAST: Ratio = Ratio::new(0.1);
+
+/// How far from anti-parallel two triangles' normals may be for one to be the other's opposed face (spec E4-05, the
+/// thin-wall cap). 30 degrees (angle): the walls of a plate, a rib or a shell are parallel or nearly so; a face meeting
+/// another at a corner (normals 90 degrees apart or less) is not a wall across from it.
+pub const MESH_THIN_OPPOSED: AngTol = AngTol(std::f64::consts::PI / 6.0);
+
+/// The cell, as a ratio of the mesh size h, in which the thin-wall cap keeps one feature point, the one of least size
+/// (spec E4-05, the thin-wall cap). 0.25 (ratio): it thins the points where the first mesh is much finer than h (a
+/// curved wall, a refined rim), and hardly at all on a flat wall, whose centroids are farther apart than a cell. A kept
+/// point stands for its cell's others within the slope's growth over the cell's diagonal, 0.35 x 0.25 x 3^0.5 = 0.15 h.
+/// As the prototype was measured with; no other value was measured.
+pub const MESH_THIN_CELL: Ratio = Ratio::new(0.25);
+
+/// The too-big test of the graded surface (spec E4-05, the thin-wall cap): a triangle whose longest side is over this
+/// times the field at its centroid takes its centroid. 2^0.5 (ratio), as the prototype was measured with (no other
+/// value was measured): a triangle at the field's size keeps sides somewhat over it, so a factor of 1 would split
+/// triangles already at the size asked for.
+pub const MESH_GRADE_TOO_BIG: Ratio = Ratio::new(std::f64::consts::SQRT_2);
+
+/// Halvings of a boundary piece toward the surface field (spec E4-05, the thin-wall cap, step 2). 20 (count): a
+/// termination guard, an error when reached; 2^-20 of a piece at h is under `MESH_MIN_PIECE` at every corpus size.
+pub const MESH_GRADE_HALVINGS: u32 = 20;
 
 /// Step lengths of the 26-direction local smoothing search, each a fraction of the shortest edge of the vertex's
 /// link (dimensionless). As measured; a geometric ladder, strictly decreasing.
@@ -749,6 +825,16 @@ mod tests {
     }
 
     #[test]
+    fn an_accepted_pretension_tilt_slides_the_cut_by_at_most_the_cross_check_share_of_its_opening()
+    {
+        // oracle: closed-form the slide across a cut whose normal is tilted by t, as a share of its opening, is t
+        // (tan t to t^3 / 3), which CalculiX 2.23 gave at 1e-1 to 1e-5 rad (CR #3413)
+        let tilt = PRETENSION_TILT.radians();
+        assert_eq!(tilt, 1e-5);
+        assert!(tilt <= XCHECK_U_REL.ratio().value());
+    }
+
+    #[test]
     fn pretension_shank_bound_is_twice_the_joints_miss_and_above_the_halved_miss() {
         // oracle: reference #3347's measurement: the joint's shank-stress miss 0.002462 at 3 mm, 0.000346 at 1.5 mm
         let shank = PRETENSION_SHANK_REL.ratio().value();
@@ -937,6 +1023,16 @@ mod tests {
     }
 
     #[test]
+    fn merge_constants_are_the_specs() {
+        // oracle: spec E4-09, "The constants" table (CR #3486, ADR-0095, the user's values, 2026-12-26)
+        assert_eq!(IMPROVE_MERGE_TRY_BELOW, R6_MIN_DIHEDRAL);
+        assert!(IMPROVE_MERGE_TRY_BELOW < IMPROVE_INSERT_BELOW);
+        assert_eq!(IMPROVE_MERGE_TRIES, 3);
+        assert_eq!(IMPROVE_MERGE_AROUND_TRIES, 8);
+        assert_eq!(IMPROVE_MERGE_AROUND_MAX, 2_000);
+    }
+
+    #[test]
     fn volume_mesher_constants_have_their_unit_and_range() {
         // oracle: spec E4-09, "The constants" table (values as measured in #2458)
         let deg = std::f64::consts::PI / 180.0;
@@ -974,6 +1070,32 @@ mod tests {
         assert_eq!(BISECTOR_DIR_FLOOR.ratio().value(), 1e-6);
         assert_eq!(BISECTOR_DEN_FLOOR, 1e-12);
         assert_eq!(OVERLAY_AREA_FACTOR.ratio().value(), 1.5);
+    }
+
+    #[test]
+    fn a_computed_acos_keeps_the_order_of_cosines_further_apart_than_the_slack() {
+        // oracle: property `acos` decreases, so of two cosines the larger has the smaller angle; the computed one is right to
+        // one last place, so it can miss that only within 4 EPSILON. 2 million random cosines, and the four whose upper
+        // neighbor has the larger computed `acos` on Apple's libm (measured 2026-12-23)
+        let slack = ACOS_ORDER_SLACK.ratio().value();
+        assert_eq!(slack, 4.0 * f64::EPSILON);
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let random = (0..2_000_000).map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+        });
+        let measured = [
+            -0.7423329028841847,
+            -0.6975146982096314,
+            -0.6910966808370127,
+            -0.7448012647197371,
+        ];
+        for c in measured.into_iter().chain(random) {
+            let far = (c + slack).next_up();
+            assert!(far > 1.0 || far.acos() <= c.acos(), "{c} and {far}");
+        }
     }
 
     #[test]

@@ -35,7 +35,13 @@
   swap is made: after `refine_frozen_sized`, not `recover_split`, and "recovers and refines" for "recovers"; then the
   user's "Accept both" for those two phrases and for the two fetched meshes it changes, 2026-12-17, relayed by the
   director: stc_09 ap242-e3, one quad split, 75,418 to 75,516 tets, and ftc_08 ap242-e2, two quads, 1,007,682 to
-  1,007,452 tets, both under-bar at the same min dihedral; no committed-tier model changes; Inputs)
+  1,007,452 tets, both under-bar at the same min dihedral; no committed-tier model changes; Inputs);
+  one size field per bonded group, the shared splits and the shared diagonals by CR [#3414] (the user's "Approve", 2026-12-23, relayed by the
+  director; Inputs, Outputs); the run without the cap when it fails by the same CR (the user's "Yes, try without it", 2026-12-23; Inputs); the limit on bonded faces of different
+  outlines, approved under the user's delegation of 2026-12-23 (Inputs); the note of a dropped cap in its run, and no second run on the same surfaces, by CR
+  [#3417], approved under the user's delegation of 2026-12-23 (Inputs); `improve` takes nodes out by CR [#3486] and ADR-0095 (the user's
+  "Approve proposed (Recommended)", 2026-12-26, relayed by the director; part 2 item 4, Outputs, Constants); split to recover's test before the refinement, by CR [#3488] (the
+  user's "Yes, if meshes match (Recommended)", 2026-12-25, relayed by the director; Inputs)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
@@ -53,9 +59,10 @@
   - `refine_frozen(recovered: &Recovered, bound: RadiusEdge, max_nodes: usize) -> Result<Frozen, TetError>`
   - `refine_frozen_sized(recovered: &Recovered, bound: RadiusEdge, max_edge: Length, max_nodes: usize) -> Result<Frozen, TetError>` (ADR-0071)
   - `refine_frozen_graded(recovered: &Recovered, bound: RadiusEdge, max_edge: Length, slope: Ratio, max_nodes: usize) -> Result<Frozen, TetError>` (ADR-0083)
+  - `restore_walls(recovered: &Recovered, max_nodes: usize) -> Result<Restored, TetError>` (the wall swap alone; `Restored::nodes`, `Restored::walls`) and `refine_restored_graded(restored: Restored, bound: RadiusEdge, max_edge: Length, slope: Ratio, max_nodes: usize) -> Result<Frozen, TetError>`: `refine_frozen_graded` in two steps, bit for bit (CR [#3488])
   - `Frozen { refined: Refined, received: BTreeMap<String, Vec<[usize; 3]>>, restore_flips: usize, inserted: usize, refused: Vec<[usize; 4]>, coincident: Vec<[usize; 4]> }`
   - `improve(refined: &Refined, max_nodes: usize) -> Result<Improved, TetError>`
-  - `Improved { refined: Refined, ops: Ops }`; `Ops { smooth: usize, flip23: usize, removal: [usize; 5], inserted: usize, rounds: usize, capped: bool }` (`removal[n - 3]` counts rings of `n`, so `removal[0]` is the 3-2 flip)
+  - `Improved { refined: Refined, ops: Ops }`; `Ops { smooth: usize, flip23: usize, removal: [usize; 5], merged: usize, inserted: usize, rounds: usize, capped: bool }` (`removal[n - 3]` counts rings of `n`, so `removal[0]` is the 3-2 flip)
   - `rumi_mesh_inhouse::interface::overlay(meshes: &[SurfaceMesh], max_edge: Length) -> Result<Overlaid, rumi_core::Error>`
   - `Overlaid { meshes: Vec<SurfaceMesh>, bonds: Vec<Bond> }`; `Bond { a: (usize, String), b: (usize, String), shared: Vec<([usize; 3], [usize; 3])> }` (a face is `(index into meshes, tag)`; each pair is one shared triangle, as
     node ids of mesh `a` and mesh `b`, the second reversed)
@@ -100,6 +107,25 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
   largest chord in use, not `MESH_CHORD`. A Tet10 mesh moves a mid node across parts onto a curve within twice the
   smallest chord among its edge's faces (the faces of the tags its boundary triangles carry, at the chord each was
   meshed at); `MID_NODE_SAG` (twice `MESH_CHORD`) is that bound at the default chord.
+- **One size field per bonded group.** Solids whose faces may bond, directly or through others, are one group. Where any of them has a
+  thin wall (E4-05), all of them are meshed under the feature points of all, so an edge two of them have is graded alike. Where two
+  bonded faces have different outlines, the overlay triangulates them again at `h`, without the field, so a thin wall bonded over part of
+  a face can keep triangles of about `h` there.
+- **Shared splits.** A boundary piece that E4-05 step 6 splits in one solid and not in another leaves a shared edge with different
+  nodes. Where the overlay finds one, the splits on faces that may bond are given to every solid of the group: each splits its own copy
+  of the piece, found by its ends within `COINCIDENT`, and the group is meshed again, at most `RESTORE_SPLIT_ROUNDS` times. With no new
+  split, or after the last round, the refusal stands. This holds with or without a thin wall.
+- **Without the cap when it fails.** Where a run with a thin wall ends in an error, at any stage up to the boundary check and
+  `rumi-validate`'s checks, the solids are meshed again as if no wall were thin, and that run's mesh or error is the result. The result
+  does not say which run made it. There is no second run where the cap left every surface as it was, because it would end in the same error.
+- Run: when the mesh was made without the cap because the run under it failed, the run also holds `thin_wall_cap.json`,
+  `{"dropped": "<the error under the cap>"}`, and every reuse of the run writes the same warning to stderr. The run's id does not depend on it,
+  and any other run has no such file.
+- Run (CR [#3432], ADR-0093): when the file has gaps over the chord (E4-05 step 6 (b), File gap), the run also holds `file_gaps.json`,
+  `{"warnings": ["<one text per gap, the largest first>"]}`. The texts go to stderr before anything is meshed (the first 20, then how many
+  more there are), and again on every reuse of the run. A text names the solid's part when there are several, the face, the edge or
+  vertex, the gap, the chord and their sum, and says that the file may have been read wrongly when the gap is over `h`. When the mesh
+  fails, the error's detail ends with the largest gap as a possible cause. The run's id does not depend on it.
 - Errors: `Failed { what: "chord" }` for a chord not finite, not above zero or over `h`, before anything is read or
   meshed; and for a tag no face has, before the runs root is touched for parts, and leaving no run for a STEP.
 - Run: `params.json` adds `chord_mm` (when `default` is given) and `chord_by_tag` (`[{"chord_mm", "tag"}]`, sorted by
@@ -107,15 +133,17 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
 - The chord bounds the surface mesh. A wall quad may carry its other diagonal within `MESH_ANGLE` (Outputs,
   `Frozen`), and its triangles may sag past the chord. On a 9/12 mm ring at 1 mm, 2 bore quads (4 of 2,251 triangles)
   reach 3.88e-3 mm at 0.002 mm (1.94 times); at the default 0.01 mm the volume boundary is the surface mesh.
-- **Split to recover** ([#3364]): after the frozen driver (`refine_frozen_graded` since ADR-0083, `refine_frozen_sized`
-  before it; E4-08 step 1's wall swap), the driver (`mesh_solids`, `mesh_parts` and their runs) looks at each wall quad
+- **Split to recover** ([#3364]): after E4-08 step 1's wall swap and before the frozen driver inserts its first point, the driver
+  (`mesh_solids`, `mesh_parts` and their runs) looks at each wall quad
   of a tag that is not strict whose two boundary triangles carry the other diagonal from the surface mesh's.
   Where either triangle's centroid is farther from the true surface than its
   face's chord (the chord that face was meshed at: B1's, or the caller's by B2; the distance by
   `rumi_brep::query::closest_point` over the tag's faces), the driver splits that quad in the surface mesh. It adds a
   node at the true-surface point nearest the midpoint of the diagonal the volume mesh carries, and the quad's two
-  surface triangles become the four around that node, wound as they were. Then it recovers and refines the split
-  surface again, as E4-08 step 1's split rounds recover again. It makes at most `RESTORE_SPLIT_ROUNDS` such rounds
+  surface triangles become the four around that node, wound as they were. Then it recovers the split surface
+  again and makes the wall swap on it, as E4-08 step 1's split rounds recover again. Only the last surface is refined: the
+  frozen driver never changes a wall after the swap, so what the test reads is the same before the refinement as after it.
+  It makes at most `RESTORE_SPLIT_ROUNDS` such rounds
   (E4-08's cap, 6). A quad still past its chord after them is kept, and the bullet above holds for it. The frozen
   mesher's contract is unchanged, because its surface is the split one. The mesh's nodes are the sized surface's, then
   the split nodes in the order they were added, then the volume stage's own. A run with no such quad is node for node
@@ -153,6 +181,10 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
 | `IMPROVE_SMOOTH_BELOW` | 30° | rad, angle | only a vertex whose star has a dihedral below this is smoothed | the measured design ([#2458]); 15° (the bar) plus a margin so smoothing one vertex does not leave a neighbour just under the bar |
 | `IMPROVE_TOPO_BELOW` | 30° | rad, angle | edge removal and 2-3 flips are tried on tets below this | as above |
 | `IMPROVE_INSERT_BELOW` | 25° | rad, angle | interior insertion is tried on tets below this, when nothing else helped | as above; insertion adds nodes, so it is the last resort and starts lower |
+| `IMPROVE_MERGE_TRY_BELOW` | 15° | rad, angle | a merge that needs smoothing, and the nodes around the tet, are tried only on tets below this | R6's bar; at 25° instead, nist ftc_10 rb falls from 16.29° to 13.91° (CR [#3486]) |
+| `IMPROVE_MERGE_TRIES` | 3 | count | merges tried per corner | bounds a trial's work; set before the runs, no other value tried |
+| `IMPROVE_MERGE_AROUND_TRIES` | 8 | count | merges tried per node around the tet | as above; more, because these tets are few |
+| `IMPROVE_MERGE_AROUND_MAX` | 2,000 | count | the nodes around are tried only once fewer tets than this are below `IMPROVE_MERGE_TRY_BELOW` | bounds the work while many tets are bad; as above |
 | `IMPROVE_MAX_RING_REMOVE` | 7 | count | the longest edge ring an edge removal handles | the dynamic programme is cubic in the ring; 3 to 7 is what [#2458]'s records used |
 | `IMPROVE_MAX_RING_SPLIT` | 24 | count | the longest ring an edge split (insertion) retriangulates | bounds an insertion's work |
 | `IMPROVE_MAX_ROUNDS` | 40 | count | rounds of the pass | termination guard; the spike's longest run is in doc 14 |
@@ -239,7 +271,9 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
   the other way between the same two nodes, points newer than it skipped. Any other extra vertex, a point with another star, or
   a winding that breaks the merge or the tiling is refused. `mesh_solids`' boundary check accepts exactly that
   difference and refuses any other (`Failed "boundary"`). A triangle on a face the overlay bonded stays strict: it must equal the overlaid surface's, and a swap there
-  is refused (`Failed "boundary"`; the assembly item [#2485]), because two solids must hold the same triangles there. A
+  is refused (`Failed "boundary"`; the assembly item [#2485]), because two solids must hold the same triangles there. Before that check, a quad of two shared triangles that one solid's restoring step (E4-08 step 1) puts on its other diagonal is put on
+  it in both solids' surfaces, and both are tetrahedralized again, at most `RESTORE_SPLIT_ROUNDS` times. The check is unchanged: a quad
+  the solids still disagree on is refused. A
   Steiner point on a bonded face is refused too (`Failed "boundary"`, CR [#3223]): the other solid would not share it.
 - `refined.exception`: the ascending indices of the tets the driver does not promise (the exception, below).
 - Outside the exception no tet has a radius-edge ratio above `bound`. **Nothing is promised about the dihedral**, and no
@@ -269,8 +303,8 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
   locked; they are improved like any other (`refine_frozen`'s exception is unchanged, and is the input here).
 - The worst dihedral over every tet never decreases: an operation is applied only when the worst dihedral of the tets it
   replaces rises by more than `IMPROVE_MIN_GAIN` (an undone insertion changes nothing).
-- Nodes are only ever added (insertion) or moved (smoothing, interior nodes only); none is removed,
-  so indices below the input's count are stable.
+- Nodes are added (insertion), moved (smoothing) or taken out (merging), interior nodes only. The nodes kept stay in order,
+  and every boundary node keeps its index; an interior node's index may change.
 - `ops.capped` is true when an insertion was refused by `max_nodes`; that is not an error. Errors: `NodeCap` for an input
   already over the cap.
 
@@ -372,7 +406,23 @@ Each round, in order:
    - **2-3 flip** of each of its four faces shared by exactly two tets, when the three new tets around the line of
      the two apexes are all positive.
 3. **Smoothing** again.
-4. **Insertion** over the tets with `q` below `IMPROVE_INSERT_BELOW`, worst first, while the node count is under
+4. **Merging** over the tets with `q` below `IMPROVE_INSERT_BELOW`, worst first, a tet that an earlier merge replaced being
+   skipped. *Merging* a node `v` into a node `u` of its link takes out the tets that hold both and puts `u` for `v` in the
+   other tets of `v`'s star. It is allowed only if `v` is an interior node past the last boundary node and every tet it makes
+   is positive (`orient3d`); `v`'s star is then a ball that the new tets fill exactly, and its surface is unchanged. For each
+   corner `v` of the tet, until one helps:
+   - the merge whose new tets have the largest worst `q`, applied if that beats the worst `q` of `v`'s star by more than
+     `IMPROVE_MIN_GAIN`;
+   - else, for a tet with `q` below `IMPROVE_MERGE_TRY_BELOW`, a trial of the `IMPROVE_MERGE_TRIES` best merges in turn:
+     merge, smooth each interior node of `v`'s link once (item 1), and keep the result if the new tets' worst `q` beats the
+     worst `q` of `v`'s old star by more than `IMPROVE_MIN_GAIN` and the worst `q` over the stars of those link nodes and
+     `v`'s old star has not fallen.
+
+   A tet with `q` below `IMPROVE_MERGE_TRY_BELOW` that no corner helped, in a pass that began with fewer than
+   `IMPROVE_MERGE_AROUND_MAX` such tets, then tries every node of its interior corners' stars, each with its
+   `IMPROVE_MERGE_AROUND_TRIES` best merges, kept if the worst `q` over the same stars rises by more than
+   `IMPROVE_MIN_GAIN`. A trial that is not kept is undone exactly: positions, tets and their ids.
+5. **Insertion** over the tets with `q` below `IMPROVE_INSERT_BELOW`, worst first, while the node count is under
    `max_nodes` (else `ops.capped`, stop): for a tet, try in order the point where the plane bisecting the tet's largest
    dihedral meets the opposite edge (kept if inside `SPLIT_WINDOW`, and refused when its direction sum is under
    `BISECTOR_DIR_FLOOR` or the denominator is under `BISECTOR_DEN_FLOOR`), then the midpoints of its six edges, shortest
@@ -390,7 +440,7 @@ The pass ends when:
   mesh), while raising the worst `q` by less than `IMPROVE_STALL_GAIN` (CR [#3299], 2026-12-15); or
 - `IMPROVE_MAX_ROUNDS` rounds have run.
 
-It then compacts the live tets and returns.
+It then compacts the live tets and the nodes still in use, in order, and returns.
 
 ### 3. The overlay: which faces
 
@@ -622,3 +672,8 @@ edges.
 [#3363]: https://github.com/ELEOptics/rumi/pull/3363
 [#3364]: https://github.com/ELEOptics/rumi/issues/3364
 [#3370]: https://github.com/ELEOptics/rumi/issues/3370
+[#3414]: https://github.com/ELEOptics/rumi/issues/3414
+[#3417]: https://github.com/ELEOptics/rumi/issues/3417
+[#3486]: https://github.com/ELEOptics/rumi/issues/3486
+[#3432]: https://github.com/ELEOptics/rumi/issues/3432
+[#3488]: https://github.com/ELEOptics/rumi/issues/3488

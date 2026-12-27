@@ -36,8 +36,9 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
   Result<GappedResult, Error>` (plan #3304): `run_static_tied` without ties and with the gaps the rows' `gap`
   names, `gap_force[k]` loading gap `k` (`-F` for a tension `F`). `GappedResult { run, u, gap }` holds `u` of
   the mesh's nodes and each `g` in mm, read from the `NGAP` block by `dat::read_gap` (`dat::read` skips that
-  block). With no gap force the deck and run id are `run_static_tied`'s. Tests: `dat::tests::reads_the_gap_block`
-  and `tests::gapped_entry_returns_each_g`.
+  block). A gap that no row names with a `c_g` other than 0 is `Error::Model`: CalculiX would print 0 for it (#3388). With no gap
+  force the deck and run id are `run_static_tied`'s. Tests: `dat::tests::reads_the_gap_block`,
+  `tests::gapped_entry_returns_each_g` and `tests::a_gap_no_row_uses_is_refused`.
 - `run_static_pretensioned(&VolumeMesh, &StaticCase, &[Temperature], sections: &[inp::PretensionSection],
   tension: &[Force], runs_root) -> Result<GappedResult, Error>` (plan #3304): `run_static` with CalculiX's own
   `*PRE-TENSION SECTION` on the undivided hex mesh, `tension[k]` (`+F`) across `sections[k]`. `GappedResult::gap` holds each
@@ -81,9 +82,12 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
   (`PRE<n>`) of `C3D8` faces `(cell, face number 1-6)` and `*PRE-TENSION SECTION` with its normal, on the undivided
   mesh. Section `k`'s reference node is in `NGAP` after the gaps' (`mesh.nodes.len() + gaps + k + 1`); the step loads it with
   `+F` for a tension `F`, and its dof 1 is the opening, positive for tension. A tet or wedge face (ADR-0079: the card is
-  about 20 times off on tets), a repeated face, no face, a normal that does not point out of the faces' cells or a
-  model with no elastic material is `Error::Model`; tests: `inp::tests::pretension_section_card_on_hex_faces`,
-  `inp::tests::a_section_the_card_gets_wrong_is_refused`.
+  about 20 times off on tets), a repeated face, no face, a normal that does not point out of the faces' cells or is tilted from
+  a face's own by more than `PRETENSION_TILT` (1e-5 rad, CR #3413), a cut that stops inside the mesh because a face of it is
+  missing (#3388) or a model with no elastic material is `Error::Model`; tests:
+  `inp::tests::pretension_section_card_on_hex_faces`, `inp::tests::a_section_the_card_gets_wrong_is_refused`,
+  `inp::tests::a_section_that_stops_inside_the_mesh_is_refused`, `inp::tests::a_tilted_section_normal_is_refused`,
+  `inp::tests::a_normal_computed_on_a_small_turned_cut_far_from_the_origin_is_accepted`.
 - The anisotropic cards, each from the CalculiX 2.23 manual's keyword description (never its source):
   `*ELASTIC, TYPE=ORTHO` (`D1111, D1122, D2222, D1133, D2233, D3333, D1212, D1313,` then `D2323`) when the
   stiffness is orthotropic in its material frame, else all 21 constants as `TYPE=ANISO`;
