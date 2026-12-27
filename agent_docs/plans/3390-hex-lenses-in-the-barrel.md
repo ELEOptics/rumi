@@ -214,3 +214,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-26 headless: `CLAUDE.md` commands re-verified after the catch-up: `rumi tools` lists the six tools; the `rumi-mcp-mesh`, `-thermal` and `-structural` bins exist; the Gmsh venv has 4.15.2; the named scripts exist and `scripts/push.sh` ran them.
 - 2026-12-26 headless: Status done; roadmap row AX marked done. The row took 40 items against 18 planned; the kill check (72) did not fire.
 - 2026-12-26 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
+- 2026-12-26 headless: caught up with `origin/main` again (catchup.sh: two conflicts, the `mesh` row of `docs/agent-guide.md` and the ADR list of `zensical.toml`, both sides kept; 2b8957fd). ADR-0097 makes `order` required; every `hex_solids` request here already names it.
