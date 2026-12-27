@@ -15,6 +15,7 @@ loops, faces, shells and solids in one `Vec` arena per kind, over `rumi-nurbs` c
   `Vertex::edges`, `Edge::trims`, `Trim::loop_`, `Loop::face` and, for `TrimInput { kind: None, .. }`, the trim kind
   (`Boundary`, `Mated`, `Seam`, `Singular`).
 - `pcurve_edge_sample_gap(brep, edge, trim, surface, period, k) -> Result<Length, SampleGapError>` and `PCURVE_EDGE_SAMPLES`: the distance at sample `k` (`s = k / PCURVE_EDGE_SAMPLES`) from a trim's pcurve, mapped through its surface (uv wrapped by `period`), to its edge's curve. `build()`'s widening and `rumi-validate`'s `PcurveOnEdge` both call it, so they round alike. `SampleGapError` says whether a curve or the surface failed to evaluate.
+- `point_gap(a, b) -> Length`: the distance between two points. `build()` widens a vertex's tolerance to it, and `rumi-validate`'s `VertexOnEdge` and `LoopClosure` measure with it, so both round alike on every platform.
 - `BrepError`: `DanglingReference { entity, id }`, `DomainEmpty`, `Mismatch`; converts to
   `rumi_core::Error::Failed { what: "brep", .. }`.
 - `query::bbox(&Brep, SolidId) -> Result<(Point3, Point3), rumi_core::Error>` (`src/query.rs`, spec E3-06 "Bounding box"): the box of

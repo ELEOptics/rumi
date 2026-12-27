@@ -188,9 +188,17 @@ fn in_range(
     }
 }
 
-fn dist(a: Point3, b: Point3) -> f64 {
+/// The distance between two points: the one expression `VertexOnEdge` and `LoopClosure` (`rumi-validate`) and
+/// `build()`'s widening share, so that a tolerance widened to a gap covers it to the last bit. Not `hypot`, whose last
+/// bit differs from one platform's math library to the next.
+pub fn point_gap(a: Point3, b: Point3) -> Length {
     let d = |p: Length, q: Length| p.value() - q.value();
-    d(a.x, b.x).hypot(d(a.y, b.y)).hypot(d(a.z, b.z))
+    let (dx, dy, dz) = (d(a.x, b.x), d(a.y, b.y), d(a.z, b.z));
+    Length::new((dx * dx + dy * dy + dz * dz).sqrt())
+}
+
+fn dist(a: Point3, b: Point3) -> f64 {
+    point_gap(a, b).value()
 }
 
 /// Edge-curve samples per span when measuring an edge's gap to a face. Dense, because a fitted pcurve can
@@ -1358,6 +1366,26 @@ mod tests {
             let tol = brep.edge(e).tolerance.length().value();
             let gap = (off * off + z * z).sqrt();
             assert!(gap <= tol, "z {z:e}, off {off:e}: gap {gap:e} over {tol:e}");
+        }
+    }
+
+    #[test]
+    fn widened_vertex_passes_the_checkers_own_distance_to_the_last_bit() {
+        // oracle: spec E1-06 (`VertexOnEdge` and `LoopClosure` measure sqrt(dx^2 + dy^2 + dz^2) <= tolerance); the
+        // edge ends at exactly (1, 0, 0), so the gap is that of the vertex's own coordinates, and nested hypots
+        // round apart from the sqrt expression for some of them, for others on another platform
+        for i in 1..400_u32 {
+            let off = |k: f64| 1.0e-4 * (1.0 + k * f64::from(i));
+            let at = p3(1.0 + off(0.0137), off(0.0291), off(0.0173));
+            let mut b = BrepBuilder::new(NoChecker).with_ceiling(DistTol::new(Length::new(2e-3)));
+            let (_, v1, e, _) = one_edge(&mut b, at, 1.0, None);
+            let brep = b.build().expect("the gap is under the ceiling");
+            let (dx, dy, dz) = (at.x.value() - 1.0, at.y.value(), at.z.value());
+            let gap = (dx * dx + dy * dy + dz * dz).sqrt();
+            for tol in [brep.vertex(v1).tolerance, brep.edge(e).tolerance] {
+                let tol = tol.length().value();
+                assert!(gap <= tol, "offset {i}: gap {gap:e} over {tol:e}");
+            }
         }
     }
 

@@ -7,7 +7,8 @@
 # merge base with origin/<default branch>. A removed line that is added elsewhere in the diff is a move
 # and passes; each added line excuses one removed copy. Only after a hit does it ask GitHub
 # (`gh pr view`) for the `tests-changed-approved` label, which is the human's approval; the label counts
-# only as a `"name"` value, not as text in another label's description; no PR counts as no label.
+# only as a `"name"` value, not as text in another label's description; no PR counts as no label. On GitHub, where a
+# pull request is checked out with no branch, its number comes from GITHUB_REF (refs/pull/<n>/merge).
 # It also fails on a removed `#[test]` function: the names under crates/*.rs form a multiset (a count per
 # name, any file), read from the merge base and from the working tree with untracked files, and a name
 # whose count fell is a hit, so a deleted test, a renamed one (the old name's count fell) and a deleted
@@ -173,7 +174,8 @@ while IFS="$(printf '\t')" read -r where kind; do
   echo "check-immutable: $where $what; needs an ADR and the tests-changed-approved label (ADR-0011)"
 done < "$tmp/hits"
 
-if labels=$(CLICOLOR_FORCE=0 NO_COLOR=1 gh pr view --json labels 2>/dev/null) && printf '%s\n' "$labels" | grep -Eq '"name": *"tests-changed-approved"'; then
+pr=$(printf '%s\n' "${GITHUB_REF:-}" | sed -n 's#^refs/pull/\([0-9][0-9]*\)/merge$#\1#p')
+if labels=$(CLICOLOR_FORCE=0 NO_COLOR=1 gh pr view ${pr:+"$pr"} --json labels 2>/dev/null) && printf '%s\n' "$labels" | grep -Eq '"name": *"tests-changed-approved"'; then
   echo "check-immutable: tests-changed-approved label present"
   exit 0
 fi

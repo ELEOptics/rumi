@@ -30,5 +30,7 @@ guide documents.
 `tests/disc_fixture.rs` (roadmap row `loads-by-face`, R13's disc) holds `fixtures/disc/`: the committed export's
 σ_xx − σ_yy near the disc's axis against the diametral-compression closed form (8P/(πDt) at the centre) and the
 held flat's reaction P, and the committed requests, run through `rumi`, give the committed export again.
+`tests/getting_started.rs` runs the two request files that `docs/getting-started.md` shows
+(`docs/examples/heated-mirror/`), as the page says, and holds the mirror's bow to its closed form.
 `tests/modal.rs` (roadmap row `modal`) runs `rumi modal` on the bar's mesh run twice (one id line, the same id,
 `modes.json` with the modes asked) and with no mode (`error: invalid_request: ...`, exit 1).

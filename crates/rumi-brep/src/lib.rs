@@ -10,7 +10,7 @@ pub mod query;
 
 pub use builder::{
     BrepBuilder, BrepError, HealReport, Moved, PCURVE_EDGE_SAMPLES, SampleGapError, TrimInput,
-    Widened, pcurve_edge_sample_gap,
+    Widened, pcurve_edge_sample_gap, point_gap,
 };
 
 use rumi_core::tolerance::{DistTol, ParamTol};

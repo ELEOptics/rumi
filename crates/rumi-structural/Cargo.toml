@@ -3,7 +3,7 @@ name = "rumi-structural"
 version = "0.1.0"
 description = "Linear static thermo-elasticity on a tet mesh, driven by a thermal run's temperatures"
 edition.workspace = true
-license-file.workspace = true
+license.workspace = true
 publish.workspace = true
 repository.workspace = true
 rust-version.workspace = true
@@ -20,4 +20,6 @@ serde_json = { workspace = true }
 
 [dev-dependencies]
 rumi-materials = { path = "../rumi-materials" }
+rumi-mesh-inhouse = { path = "../rumi-mesh-inhouse" }   # examples/
+rumi-parts = { path = "../rumi-parts" }   # examples/
 rumi-thermal = { path = "../rumi-thermal" }
