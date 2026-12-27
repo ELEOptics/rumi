@@ -190,6 +190,9 @@ pub const MESH_CHORD_PER_SIZE: Ratio = Ratio::new(0.001);
 /// four", 2026-12-16); this constant is the default chord's.
 pub const MID_NODE_SAG: DistTol = DistTol(Length::new(0.02));
 
+/// How clear of folded the repair of a Gmsh mesh leaves every Tet10 element (ADR-0100). PROVISIONAL TEXT.
+pub const TET10_REPAIRED: Ratio = Ratio::new(0.1);
+
 /// The smallest boundary piece the surface mesher's step 6 splits (spec E4-05, step 6, "Smallest piece"): a piece
 /// whose chord (the distance between its end nodes) is under this is refused, never asked for again. 1e-3 mm
 /// (distance). Ten times under `MESH_CHORD`, so a piece it spares is far under any sag the mesh is held to, and

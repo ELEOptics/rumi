@@ -2,6 +2,7 @@
 //! `agent_docs/oracles/gmsh.md`). Gmsh is GPL: it runs only as a separate process exchanging files.
 
 mod record;
+mod repair;
 mod step_import;
 
 pub use record::{Recorded, record_oracle};
@@ -120,8 +121,9 @@ impl std::fmt::Display for Error {
             }
             Error::Folded(folded) => write!(
                 f,
-                "invalid mesh: {folded}. No displacement can be solved on this mesh: use the in-house mesher, a \
-                 smaller size, or linear elements (they give the same temperature, but a less accurate displacement)"
+                "invalid mesh: {folded}. No displacement can be solved on this mesh. If an older rumi made it, mesh the part \
+                 again: such a mesh is now repaired. Otherwise use the in-house mesher, a smaller size, or linear elements \
+                 (they give the same temperature, but a less accurate displacement)"
             ),
         }
     }
@@ -279,27 +281,47 @@ fn mesh_step_ordered(
     })?;
     if run.hit {
         let mesh = open_mesh(&run.dir)?;
-        warn(&mesh);
+        warn(&run_warnings(&run.dir)?);
         return Ok((run, mesh));
     }
     // A miss builds in a temporary directory; only a mesh that opens is published, so a failed or
     // invalid run is never complete and is rebuilt.
     let built = build_in(python, &run.dir, &inputs).and_then(|status| open_run(&run.dir, status));
-    let mesh = match built {
-        Ok(mesh) => mesh,
+    let (mesh, warnings) = match built {
+        Ok(opened) => opened,
         Err(e) => {
             let _ = std::fs::remove_dir_all(&run.dir);
             return Err(e);
         }
     };
     let run = run.finish()?;
-    warn(&mesh);
+    warn(&warnings);
     Ok((run, mesh))
 }
 
-/// Says [`mesh_warnings`] on stderr.
-fn warn(mesh: &VolumeMesh) {
-    for text in mesh_warnings(mesh) {
+/// The file of a run that has something to warn of: `{"warnings": ["<text>"]}`. Any other run has none. [`read_run`] repairs
+/// the mesh of a run that has it (ADR-0100).
+const WARNINGS: &str = "warnings.json";
+
+/// What the run directory `run_dir` of [`mesh_step_spec`] warns of, as said on stderr when the mesh is made and when the run
+/// is reused: that a folded mesh was repaired, and which nodes that moved. Empty when there is nothing to warn of, and for a
+/// run from before the repair (ADR-0100). A file that cannot be read is [`Error::Io`], whose text names it.
+pub fn run_warnings(run_dir: &Path) -> Result<Vec<String>, Error> {
+    #[derive(Deserialize)]
+    struct Note {
+        warnings: Vec<String>,
+    }
+    let path = run_dir.join(WARNINGS);
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let note: Note = read_named(&path, |p| Ok(serde_json::from_slice(&std::fs::read(p)?)?))?;
+    Ok(note.warnings)
+}
+
+/// Says `texts` on stderr.
+fn warn(texts: &[String]) {
+    for text in texts {
         // Not `eprintln!`, which panics when stderr is closed: the mesh is made.
         let _ = writeln!(std::io::stderr(), "warning: {text}");
     }
@@ -322,7 +344,7 @@ pub fn mesh_warnings(mesh: &VolumeMesh) -> Vec<String> {
     };
     vec![format!(
         "{found}. A displacement can be solved on this mesh, but {lost}. Where that is needed, use a smaller size or, \
-         for a Gmsh mesh, the in-house mesher"
+         for a Gmsh mesh, the in-house mesher. A Gmsh mesh from an older rumi is repaired when the part is meshed again"
     )]
 }
 
@@ -348,15 +370,47 @@ fn build_in(
     Ok(out.status)
 }
 
-/// [`open_mesh`] on a run this process just built: a face-map problem is a failure of that Gmsh run.
-fn open_run(dir: &Path, status: std::process::ExitStatus) -> Result<VolumeMesh, Error> {
-    open_mesh(dir).map_err(|e| match e {
+/// The mesh of a run this process just built, checked and then repaired (ADR-0100), and what it is warned of, which the run
+/// keeps in [`WARNINGS`]. A face-map problem is a failure of that Gmsh run.
+fn open_run(
+    dir: &Path,
+    status: std::process::ExitStatus,
+) -> Result<(VolumeMesh, Vec<String>), Error> {
+    let mut mesh = read_run(dir).map_err(|e| match e {
         Error::FaceMap { detail } => Error::GmshFailed {
             status,
             stderr: detail,
         },
         e => e,
-    })
+    })?;
+    // First, so that a mesh that is wrong in another way is not made into one that solves.
+    pass_checks(&mesh)?;
+    let mut warnings: Vec<String> = repair::straighten(&mut mesh).into_iter().collect();
+    if !warnings.is_empty() {
+        pass_checks(&mesh)?;
+    }
+    refuse_folded(&mesh)?;
+    warnings.extend(mesh_warnings(&mesh));
+    if !warnings.is_empty() {
+        let note = serde_json::json!({ "warnings": warnings });
+        std::fs::write(dir.join(WARNINGS), note.to_string())?;
+    }
+    Ok((mesh, warnings))
+}
+
+/// Refuses a mesh that is not a `rumi-validate` pass.
+fn pass_checks(mesh: &VolumeMesh) -> Result<(), Error> {
+    let report = mesh.validate();
+    if report.is_pass() {
+        Ok(())
+    } else {
+        Err(Error::InvalidMesh(report))
+    }
+}
+
+/// Refuses a mesh on which no displacement can be solved (ADR-0099).
+fn refuse_folded(mesh: &VolumeMesh) -> Result<(), Error> {
+    folded(mesh, SolveFor::Displacement).map_or(Ok(()), |folded| Err(Error::Folded(folded)))
 }
 
 /// Runs a read of `path`, putting the path in the error text.
@@ -386,13 +440,8 @@ fn read_named<T>(path: &Path, read: impl FnOnce(&Path) -> std::io::Result<T>) ->
 /// them, are dropped (#2928).
 pub fn open_mesh(run_dir: &Path) -> Result<VolumeMesh, Error> {
     let mesh = read_run(run_dir)?;
-    let report = mesh.validate();
-    if !report.is_pass() {
-        return Err(Error::InvalidMesh(report));
-    }
-    if let Some(folded) = folded(&mesh, SolveFor::Displacement) {
-        return Err(Error::Folded(folded));
-    }
+    pass_checks(&mesh)?;
+    refuse_folded(&mesh)?;
     Ok(mesh)
 }
 
@@ -458,6 +507,11 @@ pub fn read_run(run_dir: &Path) -> Result<VolumeMesh, Error> {
         }
     }
     drop_orphan_nodes(&mut mesh);
+    // The mesh step has repaired this mesh. A run from before the repair has no such file: what was solved on it was solved on
+    // the mesh as Gmsh made it.
+    if run_dir.join(WARNINGS).exists() {
+        repair::straighten(&mut mesh);
+    }
     Ok(mesh)
 }
 

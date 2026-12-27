@@ -248,7 +248,7 @@ pub fn run_modal_on_mesh(
         mesh,
         SolveFor::Frequency,
         "No frequencies can be solved on this mesh: use linear elements, a smaller size or, for a Gmsh mesh, the \
-         in-house mesher",
+         in-house mesher. A Gmsh mesh from an older rumi is repaired when the part is meshed again",
     )?;
     let run = Run::start(
         runs_root,

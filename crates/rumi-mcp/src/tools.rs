@@ -1359,12 +1359,7 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
             inhouse_mesh(step, &spec, &req.face_queries(), &req.chords(), runs_root)?
         }
     };
-    let warnings = match req.mesher {
-        MesherDto::Gmsh => rumi_mesh_gmsh::mesh_warnings(&mesh),
-        MesherDto::Inhouse => {
-            rumi_mesh_inhouse::run_warnings(&run.dir).map_err(|e| core_error(&e))?
-        }
-    };
+    let warnings = run_warnings(&run, "mesh run")?;
     let regions: std::collections::BTreeSet<&String> = mesh.regions.iter().collect();
     let run_id = run.id.as_str().to_string();
     let mut result = json!({
@@ -1375,11 +1370,15 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
         "regions": regions,
         "faces": mesh.boundary.keys().collect::<Vec<_>>(),
     });
-    // Only a run with something to warn of has the key (spec E8-01).
+    warn_in(&mut result, &warnings);
+    Ok(ToolOutput { result, run_id })
+}
+
+/// Puts what a mesh run warns of into a tool's `result`: only a run with something to warn of gives it the key (spec E8-01).
+fn warn_in(result: &mut Value, warnings: &[String]) {
     if !warnings.is_empty() {
         result["warnings"] = json!(warnings);
     }
-    Ok(ToolOutput { result, run_id })
 }
 
 /// The mesher that wrote a mesh run: the one list of mesh tools, matched by `read_mesh_run` and `structural_static`.
@@ -1402,6 +1401,15 @@ fn mesher_of(run: &Run, field: &str) -> Result<Mesher, ToolError> {
                 run.id.as_str()
             ),
         )),
+    }
+}
+
+/// What the mesh run `run` (request `field`) warns of, by its mesher.
+fn run_warnings(run: &Run, field: &str) -> Result<Vec<String>, ToolError> {
+    match mesher_of(run, field)? {
+        Mesher::Gmsh => rumi_mesh_gmsh::run_warnings(&run.dir)
+            .map_err(|e| err(gmsh_error_kind(&e), e.to_string())),
+        Mesher::Inhouse => rumi_mesh_inhouse::run_warnings(&run.dir).map_err(|e| core_error(&e)),
     }
 }
 
@@ -1467,7 +1475,13 @@ pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolErr
             (x.aspect_ratio.value().total_cmp(&y.aspect_ratio.value())).then(x.tet.cmp(&y.tet))
         });
         let mut report = format!("{}\n", got.report());
-        for text in rumi_mesh_gmsh::mesh_warnings(&mesh) {
+        // A Gmsh run says what its mesh is warned of; a run from before it did, and an in-house one, are judged here.
+        let mut warnings = rumi_mesh_gmsh::run_warnings(&mesh_run.dir)
+            .map_err(|e| err(gmsh_error_kind(&e), e.to_string()))?;
+        if warnings.is_empty() {
+            warnings = rumi_mesh_gmsh::mesh_warnings(&mesh);
+        }
+        for text in warnings {
             let _ = writeln!(report, "warning: {text}");
         }
         let _ = writeln!(
@@ -1561,6 +1575,21 @@ fn check_convection(convection: &[ConvectionDto], mesh: &MeshRequest) -> Result<
         ));
     }
     Ok(())
+}
+
+/// The result of the thermal run `id`: its id, and what the mesh it made or reused warns of, as `mesh` says it.
+fn thermal_output(id: &RunId, runs_root: &Path) -> Result<ToolOutput, ToolError> {
+    let run_id = id.as_str().to_string();
+    let mut result = json!({ "run_id": run_id });
+    for mesh_run in &open_run("thermal run", &run_id, runs_root)?
+        .manifest
+        .upstream
+    {
+        let field = "mesh run";
+        let mesh_run = open_run(field, mesh_run.as_str(), runs_root)?;
+        warn_in(&mut result, &run_warnings(&mesh_run, field)?);
+    }
+    Ok(ToolOutput { result, run_id })
 }
 
 /// `thermal_steady`.
@@ -1702,11 +1731,7 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
         }
     }
     .map_err(|e| core_error(&e))?;
-    let run_id = id.as_str().to_string();
-    Ok(ToolOutput {
-        result: json!({ "run_id": run_id }),
-        run_id,
-    })
+    thermal_output(&id, runs_root)
 }
 
 /// A map of region name to number as a map of region name to quantity.
@@ -1778,11 +1803,7 @@ pub(crate) fn thermal_transient(req: &str, runs_root: &Path) -> Result<ToolOutpu
         }
     }
     .map_err(|e| core_error(&e))?;
-    let run_id = id.as_str().to_string();
-    Ok(ToolOutput {
-        result: json!({ "run_id": run_id }),
-        run_id,
-    })
+    thermal_output(&id, runs_root)
 }
 
 /// The opened run `id` names under `runs_root`, whatever its tool: `id` must be 64 lowercase hex digits and have a
