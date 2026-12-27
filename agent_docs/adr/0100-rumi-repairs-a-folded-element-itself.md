@@ -50,6 +50,9 @@ and a uniform heating.
 | Gmsh's setting 2 | +0.3 % | +1.4 % | −1.3 % | +5.9 % |
 | rumi's own | +0.3 % | +1.3 % | −1.3 % | +7.1 % |
 
+`nist_ctc_03` is a thin part where up to 8 % of the elements fold. With rumi's repair its displacement approaches 11.0 mm from below as the
+mesh gets finer: 3.6 mm at an element size of 50 mm, 9.3 at 20, 10.4 at 10, and 11.0 at 6 and 5.
+
 `fixtures/mirror` has no fold at any size measured, so a repair of folded meshes only leaves it as it is. Setting 2 used on every mesh changes
 its error against the closed form from 0.4719 % to 0.4726 % at 10 mm, and by less at 5 mm.
 
@@ -109,7 +112,10 @@ or solution is not reused.
 
 ## Consequences
 
-- No quadratic mesh that rumi makes of these parts has a fold left, and all 38 pass every check. Two of them were solved: the tables above.
+- No quadratic mesh that rumi makes of these parts has a fold left, and all 38 pass every check. The displacement and every export were solved
+  on all 38 (one face held, gravity and uniform heating). `modal` found the first frequency on 34. On the other four it did not converge, which
+  is a limit of the eigensolver. `nist_ftc_09`, at three sizes, fails in the same way with all edges straight. On `nist_ctc_03` at 99 mm the mode
+  is found, but rounding keeps its eigenvalue from settling to `MODAL_EIGENVALUE`.
 - The repair takes 0.1 to 0.2 s on the largest of these meshes (83,448 elements), both when the mesh is made and when its run is opened.
 - `mesh.py`, the protocol in `agent_docs/oracles/gmsh.md` and every run id stay as they are. A program that reads `mesh.msh` itself sees the
   folded mesh, and in 4 of the 38 it has 1 to 24 nodes fewer than rumi's.
