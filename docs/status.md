@@ -63,10 +63,11 @@ for each part, is in [the mesher census](../agent_docs/knowledge/16-under-bar-ce
 - Gmsh is much faster, but it isn't a way around every problem. On the eight NIST parts in this repository, at the same
   element size, it made a sound mesh of five, each within 2 seconds, and all five have elements with an angle below 6
   degrees. `rumi inspect` shows the worst elements of any mesh.
-- **A quadratic mesh from Gmsh can't always be solved.** Next to a small curved feature an element can fold over, and
-  rumi then refuses to compute a displacement. The error talks about supports, but they aren't the cause. It happened on
-  11 of the 42 parts in this repository that Gmsh can mesh, at one or more element sizes. Another size may help. Linear
-  elements did solve on the parts we tried, but they are [too stiff in bending](#displacement-stress-and-vibration).
+- **A quadratic mesh from Gmsh can't always be solved.** Next to a small curved feature an element can fold over. rumi
+  then refuses the mesh, or warns that it can give a displacement but not frequencies or nodal stresses, and says where
+  the element is. Of the 42 parts in this repository that Gmsh can mesh, 11 were refused and 4 more got the warning, at
+  one or more element sizes. Another size may help. Linear elements did solve on the parts we tried, but they are
+  [too stiff in bending](#displacement-stress-and-vibration).
 
 ## Temperature
 
