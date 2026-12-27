@@ -34,7 +34,7 @@ comparison that holds on both. Then GitHub can check every pull request on Linux
 [What works and what doesn't](docs/status.md) has the full list.
 
 **Add an example** from a problem of your own, next to
-[`lens_barrel`](crates/rumi-structural/examples/lens_barrel/main.rs).
+[`lens_barrel`](crates/rumi-fea/examples/lens_barrel/main.rs).
 
 For anything bigger than a fix, please open an issue first, so that we can agree on the approach before you put time
 into it.
@@ -53,7 +53,7 @@ Issues are public, so don't attach a part that you aren't free to share.
 ## Set up
 
 With [Rust](https://rustup.rs) installed, you can build everything, run both examples and run
-[the tests of 13 crates](docs/verification.md#run-it-yourself). The toolchain in `rust-toolchain.toml` installs itself
+[the tests of 12 crates](docs/verification.md#run-it-yourself). The toolchain in `rust-toolchain.toml` installs itself
 the first time you run `cargo`.
 
 The other tests compare rumi with Gmsh and CalculiX, and fail if those are missing. On a Mac with

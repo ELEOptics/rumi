@@ -3,7 +3,7 @@
 //! the exact answer.
 //!
 //! ```text
-//! cargo run -p rumi-structural --example heated_mirror
+//! cargo run -p rumi-fea --example heated_mirror
 //! ```
 //!
 //! Every step is Rust: the in-house mesher makes the mesh, so neither Gmsh nor CalculiX has to be installed.
@@ -13,13 +13,13 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::Path;
 
-use rumi_core::units::{BodyForce, HeatGeneration, Length, Point3, Temperature};
-use rumi_materials::lookup;
-use rumi_mesh::{Axis, FacePlane, FieldExport};
-use rumi_mesh_inhouse::{Order, mesh_parts_run};
-use rumi_parts::{Disc, PartSpec, Profile, axis_frame};
-use rumi_structural::{ElasticMaterial, Mount, StaticInput, StaticOptions, run_static};
-use rumi_thermal::run_steady_on_mesh;
+use rumi_fea::materials::lookup;
+use rumi_fea::mesh::{Axis, FacePlane, FieldExport};
+use rumi_fea::mesh_inhouse::{Order, mesh_parts_run};
+use rumi_fea::parts::{Disc, PartSpec, Profile, axis_frame};
+use rumi_fea::structural::{ElasticMaterial, Mount, StaticInput, StaticOptions, run_static};
+use rumi_fea::thermal::run_steady_on_mesh;
+use rumi_fea::units::{BodyForce, HeatGeneration, Length, Point3, Temperature};
 
 const NM_PER_MM: f64 = 1.0e6;
 

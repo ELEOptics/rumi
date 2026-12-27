@@ -134,7 +134,7 @@ These crates need only Rust. Their tests cover the geometry, the exact predicate
 data, and compare the STEP reader with answers recorded from OpenCASCADE:
 
 ```bash
-cargo test -p rumi-core -p rumi-predicates -p rumi-nurbs -p rumi-brep -p rumi-step -p rumi-parts -p rumi-mesh -p rumi-mesh-tet -p rumi-mesh-axi -p rumi-validate -p rumi-kinematic -p rumi-materials -p rumi-jobs
+cargo test -p rumi-core -p rumi-predicates -p rumi-nurbs -p rumi-brep -p rumi-step -p rumi-parts -p rumi-mesh -p rumi-mesh-tet -p rumi-validate -p rumi-kinematic -p rumi-materials -p rumi-jobs
 ```
 
 The rest also needs Gmsh and CalculiX. On a Mac with [Homebrew](https://brew.sh), this installs both inside the clone,
