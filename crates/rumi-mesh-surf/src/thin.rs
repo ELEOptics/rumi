@@ -1,7 +1,7 @@
 //! The thin-wall cap's feature points (spec E4-05, row graded-surface; the user's "Thin-wall cap, prototype",
 //! 2026-12-19): a wall's thickness read from a surface meshed at h, by casting a ray from each triangle's centroid into
 //! the material along its inward normal to the first opposed triangle (normals within `MESH_THIN_OPPOSED` of
-//! anti-parallel). A wall of thickness t gives a feature point of size `MESH_THIN_K` times t at the centroid, where that is
+//! anti-parallel). By default a wall of thickness t gives a feature point of size `MESH_THIN_K` times t at the centroid, where that is
 //! under h and not under `MESH_THIN_LEAST` times h (a thinner wall costs too much to grade, and is left at h); one is kept
 //! per cell of side `MESH_THIN_CELL` times h, the one of least size.
 //!
@@ -9,7 +9,8 @@
 //! topological decision (ADR-0007), as spec E4-08's "The `f64` decision" reads for encroachment. A misjudged hit
 //! refines a wall a little more or less.
 
-use rumi_core::tolerance::{MESH_THIN_CELL, MESH_THIN_K, MESH_THIN_LEAST, MESH_THIN_OPPOSED};
+use crate::ThinWalls;
+use rumi_core::tolerance::{MESH_THIN_CELL, MESH_THIN_OPPOSED};
 use rumi_mesh::SurfaceMesh;
 use std::collections::HashMap;
 
@@ -52,12 +53,19 @@ fn hit(o: V, d: V, p: [V; 3]) -> Option<f64> {
     (l > 0.0).then_some(l)
 }
 
-/// The feature points of the walls of `m`, meshed at `h`, and their sizes, `MESH_THIN_K` times each wall's thickness
-/// where that is under `h` and not under `MESH_THIN_LEAST` times `h`, in cell order.
+/// [`points_of`] at the default walls.
+#[cfg(test)]
 pub(crate) fn points(m: &SurfaceMesh, h: f64) -> (Vec<V>, Vec<f64>) {
-    let k = MESH_THIN_K.value();
-    // A wall h / k thick or more asks for no size under h, so the ray stops there.
-    let (reach, least) = (h / k, MESH_THIN_LEAST.value() * h);
+    points_of(m, h, &ThinWalls::default())
+}
+
+/// The feature points of the walls of `m`, meshed at `h`, and their sizes, `walls.size_per_thickness` times each wall's
+/// thickness where that is under `h` and the wall is not thinner than `walls.thinnest_per_size` times `h`, in cell order.
+pub(crate) fn points_of(m: &SurfaceMesh, h: f64, walls: &ThinWalls) -> (Vec<V>, Vec<f64>) {
+    let k = walls.size_per_thickness.value();
+    // A wall h / k thick or more asks for no size under h, so the ray stops there. The least size is taken in this order because
+    // the default's product is `MESH_THIN_LEAST` to the bit.
+    let (reach, least) = (h / k, k * walls.thinnest_per_size.value() * h);
     let opposed = -MESH_THIN_OPPOSED.radians().cos();
     let pos: Vec<V> = m
         .nodes
@@ -141,6 +149,7 @@ pub(crate) fn points(m: &SurfaceMesh, h: f64) -> (Vec<V>, Vec<f64>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rumi_core::tolerance::{MESH_THIN_K, MESH_THIN_LEAST};
     use rumi_core::{Length, Point3};
 
     /// A box 10 x 10 x `t` mm, outward-wound, two triangles a face.

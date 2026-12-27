@@ -8,8 +8,10 @@ mod refine;
 
 use rumi_brep::{Brep, FaceId, LoopKind, SolidId, TrimKind};
 use rumi_core::Error;
-use rumi_core::tolerance::{AngTol, COINCIDENT, DistTol, MESH_ANGLE, MESH_CHORD};
-use rumi_core::units::{Angle, Length};
+use rumi_core::tolerance::{
+    AngTol, COINCIDENT, DistTol, GRADE_SLOPE, MESH_ANGLE, MESH_CHORD, MESH_THIN_K, MESH_THIN_LEAST,
+};
+use rumi_core::units::{Angle, Length, Ratio};
 use rumi_mesh::SurfaceMesh;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -60,6 +62,83 @@ impl Default for Params {
             max_points_per_face: DEFAULT_FACE_BUDGET,
             sizing: None,
         }
+    }
+}
+
+/// How a sized mesh is made finer at thin walls, and how fast it grows from there (spec E4-05, the thin-wall cap): a
+/// caller's `growth` and `thin_walls`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Grading {
+    /// How much the size may grow, per unit of distance from a thin wall. Finite and above zero.
+    pub growth: Ratio,
+    /// Which walls count as thin, and their size; `None` leaves every wall at the mesh size.
+    pub thin_walls: Option<ThinWalls>,
+}
+
+impl Default for Grading {
+    /// `GRADE_SLOPE` and [`ThinWalls::default`].
+    fn default() -> Self {
+        Self {
+            growth: GRADE_SLOPE,
+            thin_walls: Some(ThinWalls::default()),
+        }
+    }
+}
+
+/// The walls the thin-wall cap treats, and the size it gives them (spec E4-05).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ThinWalls {
+    /// The size of a triangle on a thin wall per unit of the wall's thickness. Finite and above zero. Only a wall this makes finer
+    /// than the mesh size is treated.
+    pub size_per_thickness: Ratio,
+    /// The thinnest wall treated, per unit of the mesh size: a thinner one costs too much and is meshed as without the cap.
+    /// From zero to one over `size_per_thickness`.
+    pub thinnest_per_size: Ratio,
+}
+
+impl Default for ThinWalls {
+    /// `MESH_THIN_K`, and `MESH_THIN_LEAST` over it (1/30).
+    fn default() -> Self {
+        Self {
+            size_per_thickness: MESH_THIN_K,
+            thinnest_per_size: Ratio::new(MESH_THIN_LEAST.value() / MESH_THIN_K.value()),
+        }
+    }
+}
+
+impl Grading {
+    /// # Errors
+    /// `Error::Failed` `"mesh-surf grading"` for a value outside the range its field names.
+    pub fn check(&self) -> Result<(), Error> {
+        let bad = |detail: String| {
+            Err(Error::Failed {
+                what: "mesh-surf grading",
+                detail,
+            })
+        };
+        let above_zero = |v: f64| v.is_finite() && v > 0.0;
+        let growth = self.growth.value();
+        if !above_zero(growth) {
+            return bad(format!("growth: {growth} must be finite and above zero"));
+        }
+        if let Some(thin) = &self.thin_walls {
+            let (k, m) = (
+                thin.size_per_thickness.value(),
+                thin.thinnest_per_size.value(),
+            );
+            if !above_zero(k) {
+                return bad(format!(
+                    "thin_walls.size_per_thickness: {k} must be finite and above zero"
+                ));
+            }
+            if !(m >= 0.0 && m <= 1.0 / k) {
+                return bad(format!(
+                    "thin_walls.thinnest_per_size: {m} must be from 0 to 1 / size_per_thickness ({}), above which no wall is treated",
+                    1.0 / k
+                ));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -233,7 +312,22 @@ pub fn mesh_alone(
     params: &Params,
     chords: &BTreeMap<FaceId, DistTol>,
 ) -> Result<(SurfaceMesh, SplitReport, SharedSizing), Error> {
-    alone_capped(brep, solid, params, chords, SPLIT_ROUND_CAP)
+    mesh_alone_graded(brep, solid, params, chords, &Grading::default())
+}
+
+/// [`mesh_alone`] with the thin walls `grading.thin_walls` says: none when it is `None`.
+///
+/// # Errors
+/// [`Grading::check`]'s, then as [`mesh_with_chords`].
+pub fn mesh_alone_graded(
+    brep: &Brep,
+    solid: SolidId,
+    params: &Params,
+    chords: &BTreeMap<FaceId, DistTol>,
+    grading: &Grading,
+) -> Result<(SurfaceMesh, SplitReport, SharedSizing), Error> {
+    grading.check()?;
+    alone_capped(brep, solid, params, chords, SPLIT_ROUND_CAP, grading)
 }
 
 /// [`mesh_with_chords`] under the thin walls `walls`, whichever solids they are of: every edge piece and triangle is
@@ -250,7 +344,31 @@ pub fn mesh_shared(
     chords: &BTreeMap<FaceId, DistTol>,
     walls: &SharedSizing,
 ) -> Result<(SurfaceMesh, SplitReport), Error> {
-    shared_capped(brep, solid, params, chords, SPLIT_ROUND_CAP, walls)
+    mesh_shared_graded(brep, solid, params, chords, walls, &Grading::default())
+}
+
+/// [`mesh_shared`] with the field growing at `grading.growth`.
+///
+/// # Errors
+/// [`Grading::check`]'s, then as [`mesh_with_chords`].
+pub fn mesh_shared_graded(
+    brep: &Brep,
+    solid: SolidId,
+    params: &Params,
+    chords: &BTreeMap<FaceId, DistTol>,
+    walls: &SharedSizing,
+    grading: &Grading,
+) -> Result<(SurfaceMesh, SplitReport), Error> {
+    grading.check()?;
+    shared_capped(
+        brep,
+        solid,
+        params,
+        chords,
+        SPLIT_ROUND_CAP,
+        walls,
+        grading.growth,
+    )
 }
 
 /// [`mesh_with_chords`] with the round cap `cap` in place of [`SPLIT_ROUND_CAP`]. A sized mesh takes the thin-wall cap
@@ -263,11 +381,12 @@ fn mesh_chords_capped(
     chords: &BTreeMap<FaceId, DistTol>,
     cap: usize,
 ) -> Result<(SurfaceMesh, SplitReport), Error> {
-    let (mesh, report, walls) = alone_capped(brep, solid, params, chords, cap)?;
+    let grading = Grading::default();
+    let (mesh, report, walls) = alone_capped(brep, solid, params, chords, cap, &grading)?;
     if walls.is_empty() {
         return Ok((mesh, report));
     }
-    shared_capped(brep, solid, params, chords, cap, &walls)
+    shared_capped(brep, solid, params, chords, cap, &walls, grading.growth)
 }
 
 /// [`mesh_alone`] with the round cap `cap`.
@@ -277,16 +396,20 @@ fn alone_capped(
     params: &Params,
     chords: &BTreeMap<FaceId, DistTol>,
     cap: usize,
+    grading: &Grading,
 ) -> Result<(SurfaceMesh, SplitReport, SharedSizing), Error> {
     let (mesh, report) = mesh_in_field(brep, solid, params, chords, cap, None, &[])?;
-    let walls = params.sizing.map_or_else(SharedSizing::default, |s| {
-        let (points, sizes) = thin::points(&mesh, s.max_edge.value());
-        SharedSizing {
-            points,
-            sizes,
-            splits: Vec::new(),
+    let walls = match (params.sizing, &grading.thin_walls) {
+        (Some(s), Some(thin)) => {
+            let (points, sizes) = thin::points_of(&mesh, s.max_edge.value(), thin);
+            SharedSizing {
+                points,
+                sizes,
+                splits: Vec::new(),
+            }
         }
-    });
+        _ => SharedSizing::default(),
+    };
     Ok((mesh, report, walls))
 }
 
@@ -298,13 +421,14 @@ fn shared_capped(
     chords: &BTreeMap<FaceId, DistTol>,
     cap: usize,
     walls: &SharedSizing,
+    growth: Ratio,
 ) -> Result<(SurfaceMesh, SplitReport), Error> {
     let field = params.sizing.filter(|_| !walls.points.is_empty()).map(|s| {
         SizeField::new(
             walls.points.clone(),
             walls.sizes.clone(),
             s.max_edge.value(),
-            rumi_core::tolerance::GRADE_SLOPE.value(),
+            growth.value(),
         )
     });
     let capped = field.is_some();
@@ -1080,6 +1204,120 @@ mod thin_wall_tests {
         assert_eq!((&mesh, &report), (&plain.0, &plain.1));
         let whole = mesh_with_chords(&part.brep, part.solid(), &params, &none).expect("meshes");
         assert_eq!((mesh, report), whole);
+    }
+
+    /// Given the default grading; then the least size it asks for is `MESH_THIN_LEAST` of the mesh size to the bit, so naming the
+    /// thinnest wall changed no mesh, and a tube with a 2 mm wall is meshed alike with and without the default given.
+    /// oracle: property the user's "Approve all groups", 2026-12-26: every default stays at its value
+    #[test]
+    fn the_default_grading_is_the_mesh_without_one() {
+        let thin = ThinWalls::default();
+        assert_eq!(
+            thin.size_per_thickness.value() * thin.thinnest_per_size.value(),
+            MESH_THIN_LEAST.value()
+        );
+        let (part, params) = tube(2.0);
+        let none = BTreeMap::new();
+        let at = Grading::default();
+        let (_, _, walls) = mesh_alone_graded(&part.brep, part.solid(), &params, &none, &at)
+            .expect("meshes at its size");
+        let given = mesh_shared_graded(&part.brep, part.solid(), &params, &none, &walls, &at)
+            .expect("meshes under its walls");
+        let plain = mesh_with_chords(&part.brep, part.solid(), &params, &none).expect("meshes");
+        assert_eq!(given, plain);
+    }
+
+    /// Given a tube with a 2 mm wall at 20 mm; when its thin walls are off, or the thinnest treated is 2.5 mm; then it has none.
+    /// With a size of 4 per thickness the least size asked for is 4/3 of the default's. Given a thick
+    /// tube with one point of 1 mm; with a growth of 0.1 it has more triangles than with 0.35.
+    /// oracle: closed-form 2 mm is under 0.125 x 20 mm; the size is `size_per_thickness` x t; metamorphic a field that grows slower
+    /// is nowhere larger
+    #[test]
+    fn a_given_grading_reaches_the_mesh() {
+        let (part, params) = tube(2.0);
+        let none = BTreeMap::new();
+        let walls = |thin_walls: Option<ThinWalls>| {
+            let at = Grading {
+                thin_walls,
+                ..Grading::default()
+            };
+            mesh_alone_graded(&part.brep, part.solid(), &params, &none, &at)
+                .expect("meshes at its size")
+                .2
+        };
+        assert!(walls(None).is_empty());
+        assert!(
+            walls(Some(ThinWalls {
+                thinnest_per_size: Ratio::new(0.125),
+                ..ThinWalls::default()
+            }))
+            .is_empty()
+        );
+        let least = |w: &SharedSizing| w.sizes.iter().copied().fold(f64::INFINITY, f64::min);
+        let of_3 = walls(Some(ThinWalls::default()));
+        let of_4 = walls(Some(ThinWalls {
+            size_per_thickness: Ratio::new(4.0),
+            ..ThinWalls::default()
+        }));
+        let off = least(&of_4) - 4.0 / 3.0 * least(&of_3);
+        assert!(off.abs() <= COINCIDENT.length().value(), "{off} mm");
+        // A thick tube with one point where 1 mm is asked for: the size grows from there.
+        let (thick, params) = tube(25.0);
+        let point = SharedSizing {
+            points: vec![[40.0, 0.0, 0.0]],
+            sizes: vec![1.0],
+            splits: Vec::new(),
+        };
+        let triangles = |growth: f64| {
+            let at = Grading {
+                growth: Ratio::new(growth),
+                ..Grading::default()
+            };
+            mesh_shared_graded(&thick.brep, thick.solid(), &params, &none, &point, &at)
+                .expect("meshes under the point")
+                .0
+                .boundary
+                .values()
+                .map(Vec::len)
+                .sum::<usize>()
+        };
+        let (slow, default) = (triangles(0.1), triangles(0.35));
+        assert!(slow > default, "{slow} against {default}");
+    }
+
+    /// Given a grading with one value out of its range; when a tube is meshed with it; then it is refused, naming the value.
+    /// oracle: property each range as `Grading` and `ThinWalls` state it
+    #[test]
+    fn a_grading_out_of_range_is_refused_by_name() {
+        let (part, params) = tube(2.0);
+        let thin = |k: f64, m: f64| Grading {
+            thin_walls: Some(ThinWalls {
+                size_per_thickness: Ratio::new(k),
+                thinnest_per_size: Ratio::new(m),
+            }),
+            ..Grading::default()
+        };
+        let growth = |g: f64| Grading {
+            growth: Ratio::new(g),
+            ..Grading::default()
+        };
+        for (at, name) in [
+            (growth(0.0), "growth"),
+            (growth(-1.0), "growth"),
+            (growth(f64::NAN), "growth"),
+            (growth(f64::INFINITY), "growth"),
+            (thin(0.0, 0.0), "size_per_thickness"),
+            (thin(f64::NAN, 0.0), "size_per_thickness"),
+            (thin(3.0, -0.1), "thinnest_per_size"),
+            (thin(3.0, 0.34), "thinnest_per_size"),
+            (thin(3.0, f64::NAN), "thinnest_per_size"),
+        ] {
+            let none = BTreeMap::new();
+            match mesh_alone_graded(&part.brep, part.solid(), &params, &none, &at) {
+                Err(Error::Failed { detail, .. }) => assert!(detail.contains(name), "{detail}"),
+                other => panic!("{name}: expected a refusal, got {other:?}"),
+            }
+        }
     }
 
     /// Given a tube with a 2 mm wall at 20 mm; when it is meshed twice; then the two are equal, closed and valid, and no
