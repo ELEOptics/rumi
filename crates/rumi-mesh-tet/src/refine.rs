@@ -10,13 +10,14 @@
 //! The restoring step (`restore.rs`) runs first; `NotDelaunay` is what it cannot flip away. The input-derived exception
 //! (`input_exception`) is computed from the input alone; the queue and the final check skip its tets.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use rumi_core::tolerance::{FACET_SEGMENT_RATIO, MESH_ANGLE, PLANAR_SNAP};
 use rumi_core::{Length, Point3, Ratio};
 use rumi_mesh::VolumeMesh;
 
 use crate::constrained::{Changed, Walled};
+use crate::fold::{FastMap, FastSet};
 use crate::recover::{REGION, Steiner, carve};
 use crate::restore::{flatten, restore};
 use crate::subdivide::{Complex, Refused, circumcircle};
@@ -106,7 +107,7 @@ fn acute(u: V3, w: V3) -> bool {
 /// it is acute dihedral when the vectors in its two faces perpendicular to it form an angle below 90 degrees and the
 /// wedge is convex (the vector into one face lies below the other face's plane); a node
 /// where two feature segments leave at an angle below 90 degrees is an acute vertex.
-fn input_exception(r: &Recovered) -> (HashSet<u32>, HashSet<[u32; 2]>) {
+fn input_exception(r: &Recovered) -> (FastSet<u32>, FastSet<[u32; 2]>) {
     let p: Vec<V3> = r.mesh.nodes.iter().map(xyz).collect();
     let mut at_edge: BTreeMap<[u32; 2], Vec<(usize, [usize; 3])>> = BTreeMap::new();
     for (i, patch) in r.patches.iter().enumerate() {
@@ -117,8 +118,8 @@ fn input_exception(r: &Recovered) -> (HashSet<u32>, HashSet<[u32; 2]>) {
             }
         }
     }
-    let mut nodes = HashSet::new();
-    let mut segs = HashSet::new();
+    let mut nodes = FastSet::default();
+    let mut segs = FastSet::default();
     let mut leaving: BTreeMap<u32, Vec<V3>> = BTreeMap::new();
     for (e, inc) in &at_edge {
         let outline = inc
@@ -259,6 +260,19 @@ fn point(q: V3) -> Point3 {
 /// tolerance. Any positive value gives the same field; it trades cells visited against nodes per cell.
 const GRADE_CELL_EDGES: f64 = 4.0;
 
+/// How much nearer than its bound [`Grade::under`] takes a ring of cells to be. 1/1024, in cells of the grid: a search
+/// structure's size, like `GRADE_CELL_EDGES`, not a tolerance, and any value well above the rounding gives the same answer.
+/// The rounding is that of a coordinate in cells, 2^-53 of it, so 1/1024 is over 1000 times that for a solid up to 2^33 cells
+/// from the origin. A larger value reads the next ring for more edges: at 1/1024, for those within a thousandth of a cell's
+/// growth of a bound.
+const GRADE_RING_MARGIN: f64 = 1.0 / 1024.0;
+
+#[cfg(test)]
+thread_local! {
+    /// Test only: the size test reads the whole field and comes before the shape test, as before the speed-up.
+    static WHOLE_FIELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// ADR-0083's size field over the boundary nodes the driver received: h(c) = min(h, min_i (s_i + slope |c - p_i|)),
 /// `s_i` the mean length of `p_i`'s boundary edges. The edges are taken in ascending node order and a node's lengths
 /// summed in that order, so `s_i` does not depend on a hash order. A uniform grid holds the nodes; [`Grade::at`] visits
@@ -270,7 +284,9 @@ struct Grade {
     s_min: f64,
     slope: f64,
     cell: f64,
-    grid: HashMap<[i64; 3], Vec<u32>>,
+    grid: FastMap<[i64; 3], Vec<u32>>,
+    /// `GRADE_RING_MARGIN`; a test sets others.
+    margin: f64,
 }
 
 impl Grade {
@@ -298,9 +314,14 @@ impl Grade {
             .into_iter()
             .map(|(v, (l, n))| (at(v), l / n as f64))
             .unzip();
+        Grade::of(pts, s, slope)
+    }
+
+    /// The field over the nodes `pts` with the sizes `s`.
+    fn of(pts: Vec<V3>, s: Vec<f64>, slope: f64) -> Self {
         let s_min = s.iter().copied().fold(f64::INFINITY, f64::min);
         let cell = GRADE_CELL_EDGES * s.iter().sum::<f64>() / s.len() as f64;
-        let mut grid: HashMap<[i64; 3], Vec<u32>> = HashMap::new();
+        let mut grid: FastMap<[i64; 3], Vec<u32>> = FastMap::default();
         for (i, p) in pts.iter().enumerate() {
             grid.entry(p.map(|x| (x / cell).floor() as i64))
                 .or_default()
@@ -313,6 +334,7 @@ impl Grade {
             slope,
             cell,
             grid,
+            margin: GRADE_RING_MARGIN,
         }
     }
 
@@ -334,9 +356,7 @@ impl Grade {
                             continue;
                         };
                         for &i in ids {
-                            best = best.min(
-                                self.s[i as usize] + self.slope * dist(c, self.pts[i as usize]),
-                            );
+                            best = best.min(self.value(i, c));
                         }
                     }
                 }
@@ -344,6 +364,45 @@ impl Grade {
             k += 1;
         }
         best
+    }
+
+    /// The size the node `i` allows at `c`.
+    fn value(&self, i: u32, c: V3) -> f64 {
+        self.s[i as usize] + self.slope * dist(c, self.pts[i as usize])
+    }
+
+    /// Whether `longest` is over the field at `c` under the bound `h`: `longest > self.at(c, h)`, to the last bit, but read only
+    /// up to the first node that decides. The rings' bounds are rounded, which takes two cares at an edge that is as long as
+    /// a bound. The search goes on until the bound of a ring `GRADE_RING_MARGIN` of a cell nearer has reached `longest`, so it
+    /// misses no node that [`Grade::at`] reads. And a node found in a ring whose own bound has reached `longest` is one
+    /// that `at` may have stopped short of, so there `at` answers.
+    fn under(&self, c: V3, h: f64, longest: f64) -> bool {
+        if longest > h {
+            return true;
+        }
+        let home = c.map(|x| (x / self.cell).floor() as i64);
+        let bound = |cells: f64| self.s_min + self.slope * cells.max(0.0) * self.cell;
+        let mut k: i64 = 0;
+        while bound((k - 1) as f64 - self.margin) < longest {
+            for dx in -k..=k {
+                for dy in -k..=k {
+                    for dz in -k..=k {
+                        if dx.abs().max(dy.abs()).max(dz.abs()) != k {
+                            continue;
+                        }
+                        let Some(ids) = self.grid.get(&[home[0] + dx, home[1] + dy, home[2] + dz])
+                        else {
+                            continue;
+                        };
+                        if ids.iter().any(|&i| self.value(i, c) < longest) {
+                            return bound((k - 1) as f64) < longest || longest > self.at(c, h);
+                        }
+                    }
+                }
+            }
+            k += 1;
+        }
+        false
     }
 }
 
@@ -357,12 +416,12 @@ struct Driver {
     max_nodes: usize,
     steiner: Vec<Steiner>,
     /// The nodes whose tets the input-derived exception covers, and the subsegments of acute dihedral segments.
-    exc_nodes: HashSet<u32>,
-    exc_segs: HashSet<[u32; 2]>,
+    exc_nodes: FastSet<u32>,
+    exc_segs: FastSet<[u32; 2]>,
     seg_q: Vec<[u32; 2]>,
-    seg_in: HashSet<[u32; 2]>,
+    seg_in: FastSet<[u32; 2]>,
     facet_q: Vec<[u32; 3]>,
-    facet_in: HashSet<[u32; 3]>,
+    facet_in: FastSet<[u32; 3]>,
     /// Bad tets by their sorted vertices: an id changes when a cavity is refilled, the vertices never.
     tet_q: Vec<[u32; 4]>,
     /// Which tets are inside the solid, until the next insertion.
@@ -371,14 +430,14 @@ struct Driver {
     /// circumcentre does not go in joins `refused`, the exception's, by its vertices.
     frozen: bool,
     /// Frozen: the tets whose circumcentre did not go in, by sorted vertices. Empty when not frozen.
-    refused: HashSet<[u32; 4]>,
+    refused: FastSet<[u32; 4]>,
     /// Frozen: the refused tets whose circumcentre was within `COINCIDENT` of a node (a subset of `refused`).
-    coincident: HashSet<[u32; 4]>,
+    coincident: FastSet<[u32; 4]>,
     /// Frozen: the interior points inserted.
     inserted: usize,
     /// Frozen: every finite tet by its sorted vertices, kept from each insertion's [`Changed`] instead of a scan (the
     /// frozen driver changes the store only by walled insertion). Empty when not frozen.
-    index: HashMap<[u32; 4], TetId>,
+    index: FastMap<[u32; 4], TetId>,
     /// The last walled insertion's change.
     changed: Changed,
 }
@@ -397,16 +456,16 @@ impl Driver {
             max_nodes,
             steiner: Vec::new(),
             seg_q: Vec::new(),
-            seg_in: HashSet::new(),
+            seg_in: FastSet::default(),
             facet_q: Vec::new(),
-            facet_in: HashSet::new(),
+            facet_in: FastSet::default(),
             tet_q: Vec::new(),
             interior: None,
             frozen: false,
-            refused: HashSet::new(),
-            coincident: HashSet::new(),
+            refused: FastSet::default(),
+            coincident: FastSet::default(),
             inserted: 0,
-            index: HashMap::new(),
+            index: FastMap::default(),
             changed: Changed::default(),
         }
     }
@@ -433,13 +492,20 @@ impl Driver {
         if v.iter().any(|x| self.exc_nodes.contains(x)) || self.refused.contains(&sorted4(v)) {
             return false;
         }
+        #[cfg(test)]
+        let whole = WHOLE_FIELD.with(|w| w.get());
+        #[cfg(not(test))]
+        let whole = false;
         let max_edge = match (&self.grade, self.max_edge) {
             (Some(g), Some(h)) => {
                 let p = sorted4(v).map(|i| self.pt(i));
-                Some(g.at(
-                    [0, 1, 2].map(|k| (p[0][k] + p[1][k] + p[2][k] + p[3][k]) / 4.0),
-                    h,
-                ))
+                let c = [0, 1, 2].map(|k| (p[0][k] + p[1][k] + p[2][k] + p[3][k]) / 4.0);
+                if !whole {
+                    // The field is at most `h`, so a tet bad under `h` alone is bad under the field.
+                    return bad_shape(v, |i| self.pt(i), self.bound, Some(h))
+                        || g.under(c, h, edge_range(p).1);
+                }
+                Some(g.at(c, h))
             }
             (_, m) => m,
         };
@@ -1237,7 +1303,7 @@ fn refined_from(
     d.finished()?;
     let mesh = carved(&d)?;
     let key = |t: &[usize; 4]| sorted4(t.map(|v| v as u32));
-    let alive = |set: &HashSet<[u32; 4]>| -> Vec<[usize; 4]> {
+    let alive = |set: &FastSet<[u32; 4]>| -> Vec<[usize; 4]> {
         mesh.tets
             .iter()
             .map(key)
@@ -1322,6 +1388,206 @@ pub fn refine(
 
 #[cfg(test)]
 mod tests {
+    /// Pseudorandom numbers in [0, 1).
+    fn random() -> impl FnMut() -> f64 {
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        }
+    }
+
+    /// Ring margins 16 times larger and smaller than `GRADE_RING_MARGIN`: 1/64 and 1/16384 of a cell.
+    fn other_margins() -> [f64; 2] {
+        [16.0 * GRADE_RING_MARGIN, GRADE_RING_MARGIN / 16.0]
+    }
+
+    /// Given a graded frozen refinement; when it runs with the ring margin at 1/64, 1/1024 and 1/16384 of a cell; then the
+    /// three make the same mesh from the same insertions: the margin is how far the size test reads, not what it answers.
+    /// oracle: metamorphic each against the size test before the speed-up (`WHOLE_FIELD`), which has no margin
+    #[test]
+    fn the_ring_margins_size_does_not_change_the_mesh() {
+        let surface = crate::restore::tests::grid_box(4, false);
+        let recovered = crate::recover(&surface, &[]).expect("recovers");
+        let (input, _) = restored(&recovered, 100_000).expect("restores");
+        let run = |margin: Option<f64>| {
+            WHOLE_FIELD.with(|w| w.set(margin.is_none()));
+            let bound = DEFAULT_RADIUS_EDGE.0.value();
+            let mut d = Driver::new(&input, bound, Some(1.5), 100_000);
+            let mut grade = Grade::new(&input, 0.1);
+            grade.margin = margin.unwrap_or(grade.margin);
+            d.grade = Some(grade);
+            d.frozen = true;
+            d.seed();
+            d.run().expect("refines");
+            WHOLE_FIELD.with(|w| w.set(false));
+            let tets: Vec<[u32; 4]> = d.c.store.tri.tets.iter().map(|t| t.v).collect();
+            let nodes: Vec<[u64; 3]> =
+                d.c.store
+                    .tri
+                    .points
+                    .iter()
+                    .map(|p| xyz(p).map(f64::to_bits))
+                    .collect();
+            (tets, nodes, d.inserted)
+        };
+        let whole = run(None);
+        assert!(whole.2 > 100, "the fixture: {} insertions", whole.2);
+        let [large, small] = other_margins();
+        for margin in [large, GRADE_RING_MARGIN, small] {
+            assert!(run(Some(margin)) == whole, "margin {margin}");
+        }
+    }
+
+    /// Given size fields over random nodes and over nodes on the corners of the grid's own cells, read at random points and one
+    /// bit from cell corners, so that a node's value and the bound of its ring are the same number up to rounding, near the origin
+    /// and far from it; when an edge is held against the field, among them edges that equal it and their neighbors; then
+    /// the search that stops at the answer says what the whole search says, at 1/64 and 1/16384 of a cell's margin too.
+    /// oracle: metamorphic `longest > at(c, h)`, the code before the speed-up
+    #[test]
+    fn the_size_test_that_stops_early_answers_as_the_field_does() {
+        let mut next = random();
+        let (mut over, mut within, mut ties) = (0, 0, 0);
+        for round in 0..100 {
+            let slope = [0.35, 0.1, 1.0][round % 3];
+            let offset = [0.0, 1.0, 1234.1][round / 3 % 3] * next();
+            let lattice = round % 20 > 0;
+            let unit = 0.1 + next();
+            // On the lattice every size is `unit`, so the cell's edge is `GRADE_CELL_EDGES` of it.
+            let cell = GRADE_CELL_EDGES * unit;
+            // On the lattice the nodes and the points share a line of cell corners, each point one bit to a side of its corner: a
+            // node `k` rings away is then as near as its ring's bound says, up to rounding.
+            let mut spot = |lattice: bool| -> V3 {
+                if lattice {
+                    let x = offset + cell * (12.0 * next() - 6.0).floor();
+                    return [x, offset, offset];
+                }
+                [0; 3].map(|_| offset + cell * (12.0 * next() - 6.0))
+            };
+            let pts: Vec<V3> = (0..if lattice { 4 } else { 40 })
+                .map(|_| spot(lattice))
+                .collect();
+            let at: Vec<V3> = (0..60)
+                .map(|i| {
+                    let [x, y, z] = spot(lattice);
+                    [[x.next_down(), x, x.next_up()][i % 3], y, z]
+                })
+                .collect();
+            let sizes = pts.iter().map(|_| {
+                if lattice {
+                    unit
+                } else {
+                    unit * (1.0 + 3.0 * next())
+                }
+            });
+            let sizes: Vec<f64> = sizes.collect();
+            let g = Grade::of(pts.clone(), sizes.clone(), slope);
+            let others = other_margins().map(|margin| Grade {
+                margin,
+                ..Grade::of(pts.clone(), sizes.clone(), slope)
+            });
+            for c in at {
+                // Bounds of rings too: there the whole search can stop at `h` just short of a nearer node.
+                let rings = [1, 2, 3].map(|k| g.s_min + g.slope * f64::from(k) * g.cell);
+                for h in [unit / 2.0, 3.0 * unit, 1e3 * unit]
+                    .into_iter()
+                    .chain(rings)
+                {
+                    let field = g.at(c, h);
+                    let mut edges = vec![0.0, h, g.s_min, field / 2.0, field * 1.5, 1e6];
+                    for k in 0..12 {
+                        edges.push(g.s_min + g.slope * k as f64 * g.cell);
+                    }
+                    edges.extend(pts.iter().map(|&p| unit + slope * dist(c, p)));
+                    edges.push(field);
+                    for e in edges {
+                        for e in [e.next_down(), e, e.next_up()] {
+                            let want = e > field;
+                            assert_eq!(g.under(c, h, e), want, "{e} against {field}, bound {h}");
+                            for g in &others {
+                                assert_eq!(g.under(c, h, e), want, "{e}, margin {}", g.margin);
+                            }
+                            over += usize::from(want);
+                            within += usize::from(!want);
+                            ties += usize::from(e == field);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            over > 10_000 && within > 10_000 && ties > 10_000,
+            "{over} {within} {ties}"
+        );
+    }
+
+    /// Given a graded frozen refinement; when it runs with the size test that stops early beside the one that reads the whole
+    /// field first; then after every step the queues, their keys in order, the counts and the store's tets are the same.
+    /// oracle: metamorphic the size test before the speed-up (`WHOLE_FIELD`). A tet bad by its shape is not held against the
+    /// field any more: the answer is an "or" of the two, and neither test changes or counts anything
+    #[test]
+    fn the_driver_takes_the_same_steps_with_either_size_test() {
+        same_steps(&|whole| WHOLE_FIELD.with(|w| w.set(whole)));
+    }
+
+    /// Given a graded frozen refinement; when it runs with the fast hasher beside one whose maps hash as std's do; then after
+    /// every step the queues, their keys in order, the counts and the store's tets are the same.
+    /// oracle: metamorphic std's SipHash (`fold::SIP`), under which every map has another order
+    #[test]
+    fn the_driver_takes_the_same_steps_with_either_hasher() {
+        same_steps(&|std| crate::fold::SIP.with(|s| s.set(std)));
+    }
+
+    /// Runs the graded frozen refinement of a box twice, step by step, the second with `switch` on, and asserts after every
+    /// step that both are in the same state.
+    fn same_steps(switch: &dyn Fn(bool)) {
+        let surface = crate::restore::tests::grid_box(4, false);
+        let recovered = crate::recover(&surface, &[]).expect("recovers");
+        let (input, _) = restored(&recovered, 100_000).expect("restores");
+        let bound = DEFAULT_RADIUS_EDGE.0.value();
+        let mut drivers = [false, true].map(|on| {
+            switch(on);
+            let mut d = Driver::new(&input, bound, Some(1.5), 100_000);
+            d.grade = Some(Grade::new(&input, 0.1));
+            d.frozen = true;
+            switch(false);
+            d
+        });
+        let state = |d: &Driver| {
+            let tets: Vec<[u32; 4]> = d.c.store.tri.tets.iter().map(|t| t.v).collect();
+            let queues = (d.seg_q.clone(), d.facet_q.clone(), d.tet_q.clone());
+            let sets = (d.refused.clone(), d.coincident.clone());
+            (tets, queues, sets, d.inserted, d.steiner.len())
+        };
+        let mut run = |f: &dyn Fn(&mut Driver) -> bool| {
+            let mut went = [false; 2];
+            for (i, d) in drivers.iter_mut().enumerate() {
+                switch(i == 1);
+                went[i] = f(d);
+            }
+            switch(false);
+            assert_eq!(went[0], went[1]);
+            assert_eq!(state(&drivers[0]), state(&drivers[1]));
+            went[0]
+        };
+        run(&|d| {
+            d.seed();
+            true
+        });
+        let mut steps = 0;
+        while run(&|d| d.step().expect("steps")) {
+            steps += 1;
+        }
+        assert!(steps > 200, "the fixture: {steps} steps");
+        for (i, d) in drivers.iter_mut().enumerate() {
+            switch(i == 1);
+            d.finished().expect("no bad tet is left");
+        }
+        switch(false);
+    }
+
     // oracle: property a tet is bad or not whatever the order of its nodes: the queue judges a tet by its sorted key and
     // `finished` by the store's order, so the two must agree. The sliver is the one the 60 mm thin tube's frozen
     // refinement ended with (AZ's 200 mm line, row tube-refine): four bore nodes on two lines 6 degrees apart, two of
@@ -1805,7 +2071,7 @@ mod tests {
     fn the_kept_subsegment_and_wall_sets_equal_a_rebuild_after_boundary_splits() {
         let r = recover(&slab(), &[]).expect("the slab recovers");
         let mut d = driver(&r);
-        let rebuilt = |d: &Driver| -> HashSet<[u32; 3]> {
+        let rebuilt = |d: &Driver| -> FastSet<[u32; 3]> {
             d.c.store.tris.iter().map(|&t| sorted3(t)).collect()
         };
         let mut segs: Vec<[u32; 2]> = d.c.segs.iter().copied().collect();

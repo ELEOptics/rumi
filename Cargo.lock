@@ -1502,6 +1502,8 @@ dependencies = [
  "rumi-materials",
  "rumi-mesh",
  "rumi-mesh-gmsh",
+ "rumi-mesh-inhouse",
+ "rumi-parts",
  "rumi-thermal",
  "rumi-validate",
  "serde_json",

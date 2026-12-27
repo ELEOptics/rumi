@@ -5,8 +5,8 @@
 //! `tests/constrained_bar.rs`, `tests/mirror_under_load.rs`, `tests/export_fields.rs`,
 //! `tests/window_pressure.rs`, `tests/column_loads.rs`, `tests/disc_compression.rs`,
 //! `tests/general_material.rs`) and, by `#[path]`, by
-//! `crates/rumi-cli/tests/mirror_fixture.rs`, `crates/rumi-cli/tests/export_fixture.rs` and
-//! `crates/rumi-cli/tests/disc_fixture.rs`; each uses a subset.
+//! `crates/rumi-cli/tests/mirror_fixture.rs`, `crates/rumi-cli/tests/export_fixture.rs`,
+//! `crates/rumi-cli/tests/disc_fixture.rs` and `crates/rumi-cli/tests/getting_started.rs`; each uses a subset.
 #![allow(dead_code)]
 
 /// Nodal displacement error, in mm. A Tet4 solve reproduces the linear free-expansion field exactly

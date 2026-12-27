@@ -1,5 +1,8 @@
 //! O2 (plan #4): a uniform-ΔT thermal run of the bar drives a static solve on three rollers, giving free
 //! expansion u = α·ΔT·(x, y, z) at every node, in a run chained structural → thermal → mesh.
+//!
+//! oracle: closed-form a body free to expand under a uniform ΔT moves by α ΔT x from its fixed point; the field is
+//! linear, so the linear tetrahedron holds it to round-off
 
 mod common;
 mod tolerances;

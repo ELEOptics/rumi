@@ -7,8 +7,6 @@ six months about companies, licenses, or crate versions must be re-verified befo
 
 | Doc | Content |
 |---|---|
-| 01-competitive-landscape.md | Who does what in AI systems engineering, EDA, optical design; why STOP is the target |
-| 02-moat-thesis.md | Why manufacturing-loop data, cross-physics coupling, and STOP form the moat; go-to-market |
 | 03-kernel-strategy.md | truck, openNURBS, Rhino.Compute, OCCT, commercial kernels; why we port ON_Brep |
 | 04-meshing.md | Why 3D meshing is harder than 2D; revised effort estimates; staged approach |
 | 05-ai-failure-modes.md | Where agents fail on kernel code and the harness defense for each |
