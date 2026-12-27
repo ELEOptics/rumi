@@ -161,7 +161,7 @@ Changing one of these takes a decision on record ([how](CONTRIBUTING.md#rules)).
 | `fixtures/` | STEP files and recorded reference answers for the tests, each with its source |
 | `tools/` | wrappers that run Gmsh, CalculiX and Onshape as separate programs |
 | `scripts/check.sh` | every check a change has to pass |
-| `CLAUDE.md`, `agent_docs/` | what the AI agents work from: decisions, specifications, plans, the roadmap and notes. They are written for agents, so expect jargon. For people, the decisions in `agent_docs/adr/` are the most useful part |
+| `AGENTS.md` (the same file as `CLAUDE.md`), `agent_docs/` | what the AI agents work from: decisions, specifications, plans, the roadmap and notes. They are written for agents, so expect jargon. For people, the decisions in `agent_docs/adr/` are the most useful part |
 
 ## License
 
