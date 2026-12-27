@@ -1,6 +1,6 @@
 # Plan #3390: Hex lenses in the tet barrel, triplet
 
-Status: approved 2026-12-23
+Status: done 2026-12-26
 Branch: `plan/3390-hex-lenses-in-the-barrel` PR: the draft PR from this branch Depends on: plan #3227 (row AU, merged 2026-12-15, PR #3245), row AW (PR #3115, merged 2026-12-13), plan #3304 (row AV, merged 2026-12-22, PR #3386) Roadmap: `agent_docs/roadmap.md`, row AX
 Course check: M1 — M1 ties the hex lenses to the barrel and runs the thermal solve on the mixed mesh, against the all-tet value at two sizes and against CalculiX. Its spike measures both straight after the tie works, before the tool wiring. The tie on a curved quad master and R9's band on the assembly are the plan's riskiest assumptions; M2 only adds the structural solve on the same mesh and tie. Switch signals: the M1 spike's table or M1's demo shows a mean temperature on an `opt:` face outside R9's band of the all-tet value, or rumi and CalculiX on the same mixed mesh and equations differing at an `opt:` face corner node by more than `XCHECK_T`, or M1 passes 28 items (twice its 14)
 
@@ -209,3 +209,8 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-26 headless: #3500's Files grew from 6 to 12 while it ran: the same sentence stood in more comments and READMEs, and a second round for each would cost more than one sweep (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-26 review M2 round 2: 0 blocking, nothing pulled in. M2 ticked.
 - 2026-12-26 headless: M2 accepted (row: milestone acceptance within the plan): A4 and A5 have machine oracles, and no `proposed` ADR was exercised.
+- 2026-12-26 headless: caught up with `origin/main` (catchup.sh: two conflicts, `mesh`'s result in `tools.rs` and its row in spec E8-01, both sides kept; d982523b); the full gate is green on that head.
+- 2026-12-26 headless: Review M2 round 3, on the merge: 0 blocking. Its two small findings are one backlog issue, #3503, not pulled in: the fix changes an existing assertion, which needs the user (row: Split, CR triage, commit order, wave dispatch).
+- 2026-12-26 headless: `CLAUDE.md` commands re-verified after the catch-up: `rumi tools` lists the six tools; the `rumi-mcp-mesh`, `-thermal` and `-structural` bins exist; the Gmsh venv has 4.15.2; the named scripts exist and `scripts/push.sh` ran them.
+- 2026-12-26 headless: Status done; roadmap row AX marked done. The row took 40 items against 18 planned; the kill check (72) did not fire.
+- 2026-12-26 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
