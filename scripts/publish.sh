@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Publishes the workspace's crates to crates.io (dev_docs/releasing.md, ADR-0101). For a person: it needs their login,
+# Publishes the workspace's crates to crates.io (dev_docs/releasing.md, ADR-0102). For a person: it needs their login,
 # and a published version is permanent.
 #   scripts/publish.sh            lists the crates in dependency order and which are on crates.io; uploads nothing
 #   scripts/publish.sh --publish  uploads the missing ones, in that order; waits out crates.io's limit on new crates

@@ -4,7 +4,7 @@ version.workspace = true
 description = "Client of the pinned CalculiX oracle: writes rumi's mesh and loads as .inp, runs ccx, reads .dat (ADR-0016)"
 edition.workspace = true
 license.workspace = true
-publish = false   # checks rumi, not part of it (ADR-0101)
+publish = false   # checks rumi, not part of it (ADR-0102)
 repository.workspace = true
 rust-version.workspace = true
 

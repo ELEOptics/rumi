@@ -9,7 +9,7 @@ repository.workspace = true
 rust-version.workspace = true
 default-run = "rumi"
 
-# The tool table and the servers. The library was the crate rumi-mcp until ADR-0101 and keeps its name (spec E8-01).
+# The tool table and the servers. The library was the crate rumi-mcp until ADR-0102 and keeps its name (spec E8-01).
 [lib]
 name = "rumi_mcp"
 

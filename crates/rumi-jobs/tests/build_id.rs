@@ -1,4 +1,4 @@
-//! Which source a copy of this crate names (ADR-0101): a rumi checkout, a package from crates.io, or none.
+//! Which source a copy of this crate names (ADR-0102): a rumi checkout, a package from crates.io, or none.
 //! oracle: url https://doc.rust-lang.org/cargo/commands/cargo-package.html (`.cargo_vcs_info.json`: its keys, and
 //! `dirty` for a package made with uncommitted changes)
 

@@ -51,7 +51,7 @@ pub const MID_EQUIDISTANT_MM: f64 = 1e-8;
 /// midpoints.
 pub const MID_ON_CURVE_EQUIDISTANT_MM: f64 = 1e-7;
 
-/// The axisymmetric mesher's (`tests/axi_*.rs`), the crate rumi-mesh-axi until ADR-0101.
+/// The axisymmetric mesher's (`tests/axi_*.rs`), the crate rumi-mesh-axi until ADR-0102.
 /// oracle: closed-form round-off and chord bounds (the justification on each constant below)
 pub mod axi {
     /// Distance of a boundary node from the closed-form surface it was put on, in mm. A section node on a side is

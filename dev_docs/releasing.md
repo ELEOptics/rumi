@@ -1,6 +1,6 @@
 # Releasing to crates.io
 
-A person does this, from their own crates.io account (ADR-0101). A published version is permanent: it can be yanked, so
+A person does this, from their own crates.io account (ADR-0102). A published version is permanent: it can be yanked, so
 that new projects stop picking it, but never deleted or replaced.
 
 ## Before

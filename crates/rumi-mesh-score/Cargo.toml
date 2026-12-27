@@ -4,7 +4,7 @@ version.workspace = true
 description = "The in-house mesher scored on a corpus: one process per model under a CPU budget, a scoreboard as JSON in a run, and a regression check against a committed baseline (roadmap R11, E4-11)"
 edition.workspace = true
 license.workspace = true
-publish = false   # checks rumi, not part of it (ADR-0101)
+publish = false   # checks rumi, not part of it (ADR-0102)
 repository.workspace = true
 rust-version.workspace = true
 

@@ -1,6 +1,6 @@
 //! Bakes `RUMI_BUILD`, the identity of the source this crate was built from: HEAD, plus
 //! `-dirty-<12 hex>` of the tree of the build's path set when the working tree differs from HEAD
-//! there (plan #2794). In a package from crates.io it is the commit cargo wrote in the package (ADR-0101). Empty when
+//! there (plan #2794). In a package from crates.io it is the commit cargo wrote in the package (ADR-0102). Empty when
 //! neither can tell.
 //!
 //! Besides the path set, it watches the git paths `HEAD`, `logs/HEAD`, `packed-refs`, `reftable` and

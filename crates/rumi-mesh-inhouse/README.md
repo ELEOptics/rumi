@@ -175,7 +175,7 @@ One or several solids per model. Several solids become one bonded mesh (below).
 
 ## The axisymmetric mesher (`axi`)
 
-A crate of its own, `rumi-mesh-axi`, until ADR-0101.
+A crate of its own, `rumi-mesh-axi`, until ADR-0102.
 
 Axisymmetric mesher (spec E4-13, roadmap row AW, R9). `mesh_capped_disc(&CappedDisc, &Sizes) -> Result<VolumeMesh, Error>`
 maps a `rumi_parts::CappedDisc`'s half-section in `(r, z)` onto structured quads (transfinite interpolation over one

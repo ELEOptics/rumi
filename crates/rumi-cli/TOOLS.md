@@ -1,6 +1,6 @@
 # The tools and the servers
 
-`rumi_mcp`, the library of `rumi-cli` (a crate of its own until ADR-0101): the tool table that `rumi` dispatches over and the per-discipline MCP servers wrap (ADR-0008, plan 572,
+`rumi_mcp`, the library of `rumi-cli` (a crate of its own until ADR-0102): the tool table that `rumi` dispatches over and the per-discipline MCP servers wrap (ADR-0008, plan 572,
 spec `agent_docs/specs/E8-01-mcp-tools.md`). Each tool wraps one typed core function and adds no numerics.
 
 ## Key types

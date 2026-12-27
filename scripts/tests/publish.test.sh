@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 # scripts/publish.sh against stand-ins for cargo, crates.io's index and sleep: nothing is uploaded or fetched.
-# oracle: spec ADR-0101 and dev_docs/releasing.md (order, what is skipped, when it waits, when it stops)
+# oracle: spec ADR-0102 and dev_docs/releasing.md (order, what is skipped, when it waits, when it stops)
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 tmp=$(mktemp -d)

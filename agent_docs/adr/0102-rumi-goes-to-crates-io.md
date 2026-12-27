@@ -1,4 +1,4 @@
-# ADR-0101: rumi goes to crates.io, behind two front doors
+# ADR-0102: rumi goes to crates.io, behind two front doors
 
 Status: accepted
 Date: 2026-12-26

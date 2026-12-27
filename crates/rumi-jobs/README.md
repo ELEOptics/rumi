@@ -21,7 +21,7 @@ manifest (ADR-0010), run reuse (spec E2-04) and an in-process job table.
   directory to `root/<id>` (a run of another build is renamed aside and removed; a complete run of this
   build already there wins and this copy is dropped). An unfinished run is never visible. A failed `finish` removes its temporary directory; if the second rename fails, the run renamed aside goes back to `root/<id>`, or is removed when that fails too (for example a complete run is already there).
 - `build()`: the build identity baked by `build.rs`, from git in a rumi checkout and from `.cargo_vcs_info.json` in a
-  package from crates.io (`src/build_id.rs`, ADR-0101); `None` means no run is ever a hit.
+  package from crates.io (`src/build_id.rs`, ADR-0102); `None` means no run is ever a hit.
 - `Run::open(root, id)`: reads a run back.
 - `Manifest`: `tool`, `version`, `git_commit`, `inputs` (name to SHA-256), `upstream` (run ids),
   `timestamp_unix_s`, `build`, `outputs` (relative path to SHA-256; empty is incomplete),
