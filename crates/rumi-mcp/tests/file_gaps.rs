@@ -16,7 +16,7 @@ fn mesh_warns_of_a_file_gap_in_its_result() {
         let step = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures/step")
             .join(format!("{stem}.step"));
-        let request = serde_json::json!({"step_path": step, "size_mm": 2.0, "mesher": "inhouse"});
+        let request = serde_json::json!({"step_path": step, "size_mm": 2.0, "order": "linear", "mesher": "inhouse"});
         call("mesh", &request.to_string(), &runs)
             .unwrap_or_else(|e| panic!("{stem}: {e:?}"))
             .result

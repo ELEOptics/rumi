@@ -9,7 +9,8 @@ to check after each step. The tool names and error kinds below are held to the c
 
 Run the tools in this order; each takes the run id of the one before it.
 
-1. `mesh` a STEP file. Check: it prints a 64-hex run id and exits 0.
+1. `mesh` a STEP file, with the `order` that the last step needs (under Tools below). Check: it prints a 64-hex run id and
+   exits 0.
 2. `inspect` that mesh run (a Gmsh or an in-house mesh run). Check: the first report line says `no violation`, and the worst tets
    (smallest aspect ratio, widest dihedral angle) are not slivers.
 3. `thermal_steady` on the same `mesh` object. Check: a run id. The mesh run of step 1 is reused, not meshed again: its
@@ -38,7 +39,7 @@ reads the request from stdin.
 
 | Tool | Request | Prints |
 | -- | -- | -- |
-| `mesh` | `step_path` or `parts` (parts built from parameters, `mesher: inhouse` only: `kind` `disc`, `capped_disc`, `barrel`, `spacer` or `retainer`, a `name`, and the fields `rumi tools` lists; a disc's front and a capped disc's caps are the `front_tag` and `back_tag` you give, such as `opt:0` (default `<name>:front`, `<name>:back`), every other face `<name>:<face>`; Tet4 or Tet10), `size_mm` (the target edge length, not a bound on every edge: Gmsh's `Mesh.MeshSizeMax`; in-house, curves are cut to at most it, and the surface and the interior are refined towards it, so most edges end within `size_mm / sqrt 2` to `sqrt 2 size_mm`, ADR-0071; where the surface is finer than `size_mm`, the in-house interior grows from the surface's edge length by at most 0.35 mm per mm, ADR-0083), `order` (`linear` default, or `quadratic`), optional `boolean_tolerance_mm` (default 0.001, the import boolean tolerance), optional `mesher` (`gmsh` default, or `inhouse`: one or several solids, Tet4 or Tet10; several become one bonded mesh, and two solids of one product are `not_implemented`; `thermal_steady` and `thermal_transient` take it too, and the thermal run's upstream is the in-house mesh run), optional `faces` (`inhouse` with a `step_path` only: names a STEP's faces by geometry, below), optional `chord_mm` and `chord_by_tag` (`inhouse` only: the chord of every face, and `[{"tag", "chord_mm"}]` for the faces of a mesh tag, in mm, at most `size_mm`, finer than 0.01 allowed; default max(0.01, 0.001 `size_mm`); the surface mesh holds it, and so does the volume mesh, which splits a wall quad left on its other diagonal past it, except on a bonded face, #3364) | the run id |
+| `mesh` | `step_path` or `parts` (parts built from parameters, `mesher: inhouse` only: `kind` `disc`, `capped_disc`, `barrel`, `spacer` or `retainer`, a `name`, and the fields `rumi tools` lists; a disc's front and a capped disc's caps are the `front_tag` and `back_tag` you give, such as `opt:0` (default `<name>:front`, `<name>:back`), every other face `<name>:<face>`; Tet4 or Tet10), `size_mm` (the target edge length, not a bound on every edge: Gmsh's `Mesh.MeshSizeMax`; in-house, curves are cut to at most it, and the surface and the interior are refined towards it, so most edges end within `size_mm / sqrt 2` to `sqrt 2 size_mm`, ADR-0071; where the surface is finer than `size_mm`, the in-house interior grows from the surface's edge length by at most 0.35 mm per mm, ADR-0083), `order` (required: `quadratic` for a displacement, a stress or a frequency, `linear` for a temperature; see below), optional `boolean_tolerance_mm` (default 0.001, the import boolean tolerance), optional `mesher` (`gmsh` default, or `inhouse`: one or several solids, Tet4 or Tet10; several become one bonded mesh, and two solids of one product are `not_implemented`; `thermal_steady` and `thermal_transient` take it too, and the thermal run's upstream is the in-house mesh run), optional `faces` (`inhouse` with a `step_path` only: names a STEP's faces by geometry, below), optional `chord_mm` and `chord_by_tag` (`inhouse` only: the chord of every face, and `[{"tag", "chord_mm"}]` for the faces of a mesh tag, in mm, at most `size_mm`, finer than 0.01 allowed; default max(0.01, 0.001 `size_mm`); the surface mesh holds it, and so does the volume mesh, which splits a wall quad left on its other diagonal past it, except on a bonded face, #3364) | the run id |
 | `inspect` | `mesh_run_id`, `worst` (default 10) | the run id, then the report |
 | `thermal_steady` | `mesh` (the object above), `fixed`, `fixed_faces`, `convection`, `flux`, `power`, `conductivity_w_per_m_k`, `conductivity_tensors`, `heat_generation_w_per_m3`, `heat_source`, `export`, `joints` | the run id |
 | `thermal_transient` | `mesh` (the object above), `fixed`, `convection`, `conductivity_w_per_m_k`, `heat_generation_w_per_m3` (as `thermal_steady`; no other steady field), `t0_k` (the uniform start), `dt_s` (the step), `output_times_s` (ascending, each a multiple of `dt_s`, no two on one step, the last at most 1e8 steps of `dt_s`), `density_kg_per_m3`, `specific_heat_j_per_kg_k` (one entry per region) | the run id |
@@ -51,6 +52,13 @@ A `thermal_transient` run is not one field but one per output time: `<run>/t/<ke
 nodes once and its temperature at every output time (`T_K_series[i]` is time `i`'s `t/<key>/export.json` `T_K`).
 It has no top-level `nodal.json`. An
 output time that is not a multiple of `dt_s` is `invalid_request`, and the message names the nearest multiples.
+
+`order` has no default (ADR-0097). Pick it at the first step with the last one in mind, because `structural_static` and `modal` solve on
+the mesh they are given. `linear` elements (Tet4) are too stiff in bending: the mirror of `fixtures/mirror`, 200 mm across and 10 mm
+thick, sags by 240 nm under its own weight, and with 10 mm elements `linear` is wrong by more than half of that, `quadratic` (Tet10) by
+0.5 %. Both solve a temperature in the same way, so `linear` is enough for one. With `mesher: gmsh`, a `quadratic` element at a small
+curved face can come out folded, and nothing says so until `structural_static` or `modal` refuses the mesh (`solve_failed` below) or a
+stress export fails (`internal`).
 
 Over MCP the `mesh` and `inspect` results also carry `hit` (true when the run was reused). A `mesh` result with a `warnings` list needs a look before you go on: the file's own edges lie off its faces by more than the mesh's error limit (the text says by how much, and when the file may have been read wrongly), or a thin wall was meshed without its size cap.
 
@@ -187,10 +195,10 @@ Over MCP only, each server (`rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-struc
 | `unknown_face` | a face name (or plane) that no boundary face has; a `faces` entry that matches no face or several, one face named by two entries, an unknown `solid`, or a wholly bonded face | take names from the face map, or `gmsh:<id>`; under `mesher: inhouse`, `brep:<i>`, `brep:<k>:<i>` or a face's own tag; for a `faces` entry, add `at_mm` or `solid`, or check the surface against the STEP in mm |
 | `unknown_region` | a region with no conductivity, material, density or specific heat (`thermal_transient`), or one for no region | give every region of the mesh one entry, in the isotropic map (`conductivity_w_per_m_k`, `materials`) or the general one (`conductivity_tensors`, `general_materials`); for `thermal_transient` also in `density_kg_per_m3` and `specific_heat_j_per_kg_k` |
 | `bad_mount` | a point mount on no node, a mount with no component, or conflicting constraints | fix the `mounts` |
-| `solve_failed` | a singular or non-finite solve, often a rigid-body motion left free; or a nodal temperature outside an `expansion_table`; or a `modal` base shake of a body that is not held | add `rollers` or `mounts` until the body cannot move; extend the table |
+| `solve_failed` | a singular or non-finite solve, often a rigid-body motion left free; or a nodal temperature outside an `expansion_table`; or a `modal` base shake of a body that is not held; or a folded `quadratic` element (the `detail` says `non-positive Jacobian`) | add `rollers` or `mounts` until the body cannot move; extend the table; for a folded element, `mesher: inhouse` or a smaller `size_mm` |
 | `stale_run` | a run an earlier run was built on (the mesh run of a thermal run) was rewritten since the earlier run read it | run the upstream tool and this one again |
 | `io` | any other file error | check the path and permissions |
-| `not_implemented` | that path has no implementation yet, e.g. two solids of one product under `mesher: inhouse` | do not retry; choose another path (`order: linear`, or `mesher: gmsh`) |
+| `not_implemented` | that path has no implementation yet, e.g. two solids of one product under `mesher: inhouse` | do not retry; choose another path (`mesher: gmsh`) |
 | `unknown_tool` | `submit` names a tool this server does not have (`submit` only; a direct call or the CLI gives `invalid_request`) | use a name from `tools/list` |
 | `unknown_job` | a `job_id` this server did not issue | use the id `submit` returned, from this process |
 | `job_not_done` | `result` on a running job | call `status` until it is `done` |
@@ -211,7 +219,8 @@ error: unknown_region: material: regions with no conductivity: gmsh:1; conductiv
 `fixtures/step/bar.step` is a 10 mm by 10 mm bar, 100 mm along z, one solid (region `gmsh:1`). Both ends are
 held at 393.15 K (100 K above the 293.15 K stress-free temperature), the bar is free to expand, and three
 rollers remove rigid-body motion. The closed form is u = alpha * dT * x, so the far end moves
-2.3e-5 * 100 * 100 = 0.23 mm. Run from the repository root, with Gmsh on `PATH`
+2.3e-5 * 100 * 100 = 0.23 mm. The strain is the same everywhere, which `linear` elements hold exactly.
+Run from the repository root, with Gmsh on `PATH`
 (`export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"`). The run ids below are an example: they change
 with the pinned Gmsh, the mesh script and the request, so use the ids your own calls print.
 

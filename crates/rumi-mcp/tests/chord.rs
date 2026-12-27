@@ -27,7 +27,7 @@ fn spacer() -> serde_json::Value {
 
 /// A `mesh` request of the spacer at 1 mm, in-house, with `extra`'s fields.
 fn request(extra: serde_json::Value) -> String {
-    let mut r = serde_json::json!({"parts": [spacer()], "size_mm": 1.0, "mesher": "inhouse"});
+    let mut r = serde_json::json!({"parts": [spacer()], "size_mm": 1.0, "order": "linear", "mesher": "inhouse"});
     for (k, v) in extra.as_object().unwrap() {
         r[k] = v.clone();
     }
@@ -105,7 +105,7 @@ fn a_chord_the_mesher_cannot_honour_is_an_invalid_request() {
         serde_json::json!({"chord_by_tag": by_tag("brep:0", 0.005)}),
     ] {
         let r = serde_json::json!({
-            "step_path": "fixtures/step/bar.step", "size_mm": 5.0, "mesher": "gmsh"
+            "step_path": "fixtures/step/bar.step", "size_mm": 5.0, "order": "linear", "mesher": "gmsh"
         });
         let mut r = r;
         for (k, v) in extra.as_object().unwrap() {

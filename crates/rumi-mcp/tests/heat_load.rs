@@ -68,7 +68,7 @@ fn request(doc: &Value) -> Value {
     json!({
         "mesh": {
             "step_path": fixture("slab.step"),
-            "size_mm": SIZE_MM,
+            "size_mm": SIZE_MM, "order": "linear",
             "mesher": "inhouse",
             "faces": [plane("opt:0", 0.0), plane("back", 2.0)],
         },
