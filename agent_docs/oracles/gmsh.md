@@ -54,8 +54,11 @@ Protocol (v7), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
    triangle ([#2928]): `occ.cut` leaves orphan surfaces whose nodes sit in no tet, and they make a
    thermal solve singular. So a surface that is only an orphan has no boundary tag at all, mapped or not.
    `open_mesh` then runs `rumi-validate`, and on an `"order": 2` mesh looks for folded elements (ADR-0099): Gmsh puts each boundary
-   mid-edge node on the geometry without looking at the element it bends. One no displacement can be solved on is `Error::Folded`; one
-   folded only for frequencies or the stress at the nodes is a warning. The protocol's files and so the run ids are unchanged.
+   mid-edge node on the geometry without looking at the element it bends. The mesh step repairs such a mesh once it has passed the checks
+   (ADR-0100). It moves mid-edge nodes in the mesh it returns, not in `mesh.msh`, and writes `warnings.json`
+   (`{"warnings": ["<text>"]}`) into the run, which tells `read_run` to repair the mesh in the same way. A run without that file keeps
+   its mesh: there, an element no displacement can be solved on is `Error::Folded`, and one folded only for frequencies or the stress at
+   the nodes is a warning. The protocol's own files and so the run ids are unchanged.
 
 ## step_import
 

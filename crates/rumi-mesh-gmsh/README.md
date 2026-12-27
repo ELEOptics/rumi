@@ -13,9 +13,14 @@ STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subproces
   `gmsh:<volume tag>`. Face tags are `gmsh:<surface id>`, except faces named by an optional face map.
 - `mesh_step_spec(step, &MeshSpec, runs_root)`: `mesh_step` with a `MeshSpec { size, order, boolean_tolerance }`
   (`ElementOrder::{Linear, Quadratic}`). `Linear` is `mesh_step`, the same run; `Quadratic` sets `"order": 2` in `params.json` (protocol v7), so
-  Gmsh returns Tet10 on the CAD geometry and the mesh has `tet_mids` and `boundary_mids`.
+  Gmsh returns Tet10 on the CAD geometry and the mesh has `tet_mids` and `boundary_mids`. Gmsh puts each boundary mid-edge node on the
+  geometry whatever that does to the element, which can fold one beside a small curved feature. Such a mesh is repaired once it has
+  passed the checks (`src/repair.rs`, ADR-0100): the curved edges there are made straighter, so their mid-edge nodes leave the geometry.
+  `mesh.msh` keeps what Gmsh wrote.
+- `run_warnings(run_dir) -> Result<Vec<String>, Error>`: what a run warns of, from its `warnings.json`: which nodes the repair moved.
+  Empty for a run with no such file. `mesh_step` says it on stderr (`warning: `), on a new and on a reused run.
 - `open_mesh(run_dir) -> Result<VolumeMesh, Error>`: `read_run`, then `rumi-validate`: reads a `mesh_step` run directory's `mesh.msh` and
-  applies the region and face names from its `names.json`; the result equals the mesh `mesh_step`
+  applies the region and face names from its `names.json`, and repairs the mesh again when the run has a `warnings.json`; the result equals the mesh `mesh_step`
   returned for that run, which calls it. Use it to load a mesh run later (rumi-structural's `run_static`).
   A face-map name it cannot apply is `Error::FaceMap`; `mesh_step` reports that as `Error::GmshFailed`.
   Two solids with different names whose last `/` component is equal, a named solid whose region starts
@@ -27,11 +32,11 @@ STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subproces
   validates itself (the `inspect` tool), so the mesh is checked once.
   Both drop every node no tet uses (Gmsh meshes the orphan surfaces `occ.cut` leaves, #2928), the rest keeping their order,
   and every boundary triangle on a dropped node; a boundary tag left with no triangle is removed.
-- `Error::Folded(rumi_validate::Folded)`: from `open_mesh` only, and `mesh_step` passes it through (ADR-0099): a Tet10 mesh with an
-  element folded for a displacement, which Gmsh makes beside a small curved feature because it puts each boundary mid-edge node on the
-  geometry. Its message starts `invalid mesh`, says which element and where, and what to ask for instead.
-- `mesh_warnings(&VolumeMesh) -> Vec<String>`: what a mesh that opens is warned of: a Tet10 element folded only where frequencies or the
-  stress at the nodes read it. `mesh_step` says it on stderr (`warning: `), on a new and on a reused run. `tests/folded.rs`.
+- `Error::Folded(rumi_validate::Folded)`: a Tet10 mesh with an element folded for a displacement (ADR-0099), from `open_mesh` on a run
+  from before the repair, or from `mesh_step` if the repair can't clear a mesh (none is known). Its message starts `invalid mesh`, says
+  which element and where, and what to do.
+- `mesh_warnings(&VolumeMesh) -> Vec<String>`: the milder case on such a run: a Tet10 element folded only where frequencies or the stress
+  at the nodes read it. `tests/folded.rs` covers the repair, the refusal and both warnings.
 - `Error::InvalidMesh(Report)`: from `open_mesh` only, never `read_run`: the mesh `open_mesh` read is not a `rumi-validate` pass: it fails a check in
   `rumi_validate::Check::ALL` (index, orientation, conformity, watertightness, manifoldness, Euler), or no
   check ran because it has no tets (`invalid mesh: no check ran`); `mesh_step` passes it through. Its message

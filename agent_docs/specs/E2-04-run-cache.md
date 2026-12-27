@@ -1,6 +1,8 @@
 # E2-04 (#2797): Run reuse, build identity and the upstream check
 
 - Status: approved 2026-12-03 (plan #2794; by the user on #2817, ADR-0012)
+  Amended by ADR-0100 (2026-12-26; the user's "Repair them"): an upstream that was made again with an output more counts as changed, for a
+  hit and for `check_upstream`. A mesh run that repairs its mesh writes one, `warnings.json`, beside a `mesh.msh` with the same bytes.
 - Source: ADR-0010 ("cache hits skip recomputation"); the roadmap's row AM; no paper. The dirty-tree rule is the
   user's answer on #2795 (`diff`), stated here as the plan's change log words it.
 - Crate: `rumi-jobs`. Public entry points (additive; `Run::create` keeps its signature and behaviour):
@@ -59,7 +61,7 @@ anywhere"); the build is a condition of a hit, not part of the key.
 2. `build()` is `Some` and equals the manifest's `build`;
 3. every file in `outputs` exists and hashes as listed (a changed or missing file is a miss; extra files are not
    looked at: the listing is what the run claims);
-4. every upstream's `outputs` hash on disk as `upstream_outputs` records.
+4. every upstream's `outputs` hash on disk as `upstream_outputs` records, and its manifest lists no output that is not recorded there.
 A hit returns the existing run unchanged: `start` writes, renames and deletes nothing, so the directory's bytes and
 mtimes are the same before and after. Any other state is a miss.
 
@@ -69,8 +71,9 @@ mtimes are the same before and after. Any other state is a miss.
 - `StartError::Io(io::Error)`.
 - `Stale { upstream: RunId, file: String }`: the first mismatch in id then file order, a missing file included.
   `check_upstream(root, &run)` re-hashes the files each `run.manifest.upstream_outputs` entry records and returns
-  `Stale` on the first that differs or is missing (the upstream's own listing is not consulted, so a downstream is
-  stale even when its upstream was rebuilt consistently with other bytes). An entry with no files passes.
+  `Stale` on the first that differs or is missing (so a downstream is stale even when its upstream was rebuilt
+  consistently with other bytes), or else on the first that the upstream's manifest lists and the entry does not.
+  An entry with no files passes.
   Display: `run <id>: <file> changed since it was read` (`<id>` the upstream's), since `Stale` carries no tool. A
   caller prefixes the run it was opening and the upstream's tool, which it reads from the upstream run's manifest
   (`thermal run <id>: mesh run <id>: mesh.msh changed since it was read`; spec E8-01).
@@ -116,7 +119,7 @@ Assumptions; measured in #2800; over either, a CR).
   temporary index); `rumi-jobs` `tests/cache.rs`: `a_finished_run_of_this_build_is_a_hit_and_unchanged`,
   `a_run_of_another_build_is_rebuilt`, `a_run_with_no_outputs_is_rebuilt`, `a_hit_whose_file_changed_is_rebuilt`,
   `an_unfinished_run_is_not_visible`, `a_changed_upstream_output_is_stale`, `a_hit_whose_upstream_changed_is_rebuilt`,
-  `start_on_a_changed_upstream_is_stale`; `rumi-jobs` `src/lib.rs` `tests`:
+  `an_output_added_to_the_upstream_is_a_change`, `start_on_a_changed_upstream_is_stale`; `rumi-jobs` `src/lib.rs` `tests`:
   `a_failed_second_rename_leaves_no_old_run` (another job publishes a complete run of this build between the two
   renames: `finish` returns that run, no `.old-*`), `a_lone_failed_second_rename_restores_the_old_run` (nothing
   published: `finish` errs, `<id>` holds the earlier run byte for byte, no `.old-*`).

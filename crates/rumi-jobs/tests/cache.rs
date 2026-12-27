@@ -320,6 +320,40 @@ fn a_hit_whose_upstream_changed_is_rebuilt() {
     assert_eq!(next.id, down.id);
 }
 
+/// Given a finished downstream run whose upstream another build made again, with the same files and one more; when it is
+/// checked; then it is stale, naming that file; and when `start` is called again; then it is a miss. A file that the
+/// upstream's manifest does not list changes nothing.
+#[test]
+fn an_output_added_to_the_upstream_is_a_change() {
+    let root = root("upstream_added");
+    let up = built(&root);
+    let down = downstream(&root, &up);
+    let again = || {
+        let upstream = std::slice::from_ref(&up.id);
+        Run::start(&root, "t2", "1", &[("b", b"2")], upstream).unwrap()
+    };
+    std::fs::write(up.dir.join("stray.txt"), b"not listed").unwrap();
+    rumi_jobs::check_upstream(&root, &down).unwrap();
+    assert!(again().hit);
+
+    set_build(&up, "someone-elses-build");
+    let more = Run::start(&root, "t", "1", &[("a", b"1")], &[]).unwrap();
+    for (file, bytes) in [
+        ("out.txt", b"data"),
+        ("sub/b.bin", b"more"),
+        ("sub/c.txt", b"note"),
+    ] {
+        let path = more.dir.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+    more.finish().unwrap();
+
+    let e = rumi_jobs::check_upstream(&root, &down).unwrap_err();
+    assert_eq!((e.upstream, e.file.as_str()), (up.id.clone(), "sub/c.txt"));
+    assert!(!again().hit);
+}
+
 /// Given an upstream whose file no longer hashes as its own manifest lists; when `start` is called
 /// with it; then it is `Stale` naming that upstream and file.
 #[test]

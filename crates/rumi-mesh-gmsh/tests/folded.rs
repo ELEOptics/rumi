@@ -320,8 +320,8 @@ fn a_part_gmsh_folds_is_repaired_at_the_mesh_step() {
     assert_eq!(run_warnings(&run.dir).unwrap(), [""; 0]);
 }
 
-/// Given a hole that cuts the edge of a block (`cut_hole.step`) at 11 mm, where one node in six has to move; when it is
-/// meshed in quadratic; then it is repaired.
+/// Given a hole that cuts the edge of a block (`cut_hole.step`) at 11 mm, where one boundary node in eight has to
+/// move; when it is meshed in quadratic; then it is repaired.
 #[test]
 fn a_part_with_a_coarse_hole_is_repaired_at_the_mesh_step() {
     let part = step("cut_hole.step");

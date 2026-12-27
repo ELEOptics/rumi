@@ -1103,8 +1103,8 @@ fn static_run(
             mesh,
             SolveFor::NodalStress,
             "The stress at the nodes, which the exports `stress` and `regions` hold, cannot be read on this mesh: \
-             export `faces`, or use a smaller size or, for a Gmsh mesh, the in-house mesher. A Gmsh mesh from an older \
-             rumi is repaired when the part is meshed again",
+             export `faces`, or use a smaller size or, for a Gmsh mesh, the in-house mesher. If an older rumi made the \
+             mesh with Gmsh, start again from the mesh step: such a mesh is now repaired",
         )?;
     }
     let run = Run::start(
