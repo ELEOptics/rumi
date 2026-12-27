@@ -616,9 +616,197 @@ pub(crate) struct MeshRequest {
     /// `inhouse` only (B2 of #3325): `[{"tag", "chord_mm"}]`, the chord of the faces of a mesh tag, each tag once and known to the request (a tag no face has is refused); a curve takes the finer chord of its two faces, and two faces that bond take the smallest chord among themselves and the faces sharing an edge with them. Default none.
     #[serde(default)]
     chord_by_tag: Vec<ChordByTagDto>,
+    /// `mesh` only. The result warns when an element has a dihedral angle under this, in degrees (0 to 70; 0 turns the warning off). Absent, 15, where results near the element start to suffer. It changes the warning, not the mesh, and is not part of the run id.
+    #[serde(default)]
+    warn_angle_deg: Option<f64>,
+    /// `inhouse` with a `step_path` only: the largest gap at which the STEP's edges still close, in mm (> 0, finite). Absent, `rumi-core::tolerance::IMPORT_BOOLEAN` (1 um). Raise it for a file whose edges do not quite meet; near the size of a real feature it closes the feature.
+    #[serde(default)]
+    import_tolerance_mm: Option<f64>,
+    /// `inhouse` only: the smallest angle the surface triangles aim for, in degrees (above 0, at most 30). Absent, 20. A larger one gives better-shaped triangles and more of them; near 30 a face may be refused.
+    #[serde(default)]
+    min_angle_deg: Option<f64>,
+    /// `inhouse` only: the largest angle between the surface's normals at two corners of one triangle, in rad (above 0, at most 1.5). Absent, 0.3. It sets the mesh where a surface curves tightly (a radius under about 1 mm at the default chord); elsewhere the chord does. A smaller one follows a small fillet more closely with more triangles.
+    #[serde(default)]
+    surface_angle_rad: Option<f64>,
+    /// `inhouse` only: how fast the elements may grow away from the surface and from a thin wall, in mm per mm (above 0, finite). Absent, 0.35. A smaller one gives more nodes inside; a larger one fewer, and flatter elements under a fine surface.
+    #[serde(default)]
+    growth: Option<f64>,
+    /// `inhouse` only: `false`, or `{"size_per_thickness", "thinnest_per_size"}`. A wall thinner than `size_mm` over `size_per_thickness` gets elements of `size_per_thickness` times its thickness, unless it is thinner than `thinnest_per_size` times `size_mm`. Absent, 3 and 1/30; `false` meshes every wall at `size_mm`, which is faster and leaves flat elements in a thin wall.
+    #[serde(default)]
+    thin_walls: Option<ThinWallsDto>,
+    /// `gmsh` only: how many elements Gmsh aims for around a full circle (a whole number, at least 3), so a curved face is finer than a flat one. Absent, Gmsh does not look at curvature. Give `min_size_mm` with it: a tiny fillet asks for tiny elements.
+    #[serde(default)]
+    elements_per_turn: Option<u32>,
+    /// `gmsh` only: the smallest element size Gmsh may choose, in mm (above 0, at most `size_mm`). Absent, none.
+    #[serde(default)]
+    min_size_mm: Option<f64>,
+}
+
+/// `thin_walls` of a [`MeshRequest`].
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(untagged)]
+#[schemars(crate = "rmcp::schemars")]
+enum ThinWallsDto {
+    /// `false`: no wall is treated as thin.
+    Off(bool),
+    /// Which walls are thin, and their size.
+    On(ThinWallSizesDto),
+}
+
+/// The walls that count as thin, and their size.
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+struct ThinWallSizesDto {
+    /// The size of an element on a thin wall over the wall's thickness (above 0, finite; absent, 3).
+    #[serde(default)]
+    size_per_thickness: Option<f64>,
+    /// The thinnest wall treated, over `size_mm` (0 to 1 over `size_per_thickness`; absent, 1/30): a thinner one would take too many elements.
+    #[serde(default)]
+    thinnest_per_size: Option<f64>,
 }
 
 impl MeshRequest {
+    /// The settings of one mesher, each checked: `invalid_request` for one of the other mesher or out of its range, by its name.
+    fn check_settings(&self) -> Result<(), ToolError> {
+        let bad = |detail: String| Err(err("invalid_request", detail));
+        let given = |fields: &[(&'static str, bool)]| {
+            let names: Vec<&str> = (fields.iter().filter(|(_, g)| *g).map(|(n, _)| *n)).collect();
+            (!names.is_empty()).then(|| names.join(", "))
+        };
+        let inhouse = given(&[
+            ("import_tolerance_mm", self.import_tolerance_mm.is_some()),
+            ("min_angle_deg", self.min_angle_deg.is_some()),
+            ("surface_angle_rad", self.surface_angle_rad.is_some()),
+            ("growth", self.growth.is_some()),
+            ("thin_walls", self.thin_walls.is_some()),
+        ]);
+        let gmsh = given(&[
+            ("elements_per_turn", self.elements_per_turn.is_some()),
+            ("min_size_mm", self.min_size_mm.is_some()),
+        ]);
+        match self.mesher {
+            MesherDto::Gmsh => {
+                if let Some(names) = inhouse {
+                    return bad(format!("{names}: mesher inhouse only"));
+                }
+            }
+            MesherDto::Inhouse => {
+                if let Some(names) = gmsh {
+                    return bad(format!("{names}: mesher gmsh only"));
+                }
+            }
+        }
+        if let Some(a) = self.warn_angle_deg
+            && !(0.0..=MAX_WARN_ANGLE_DEG).contains(&a)
+        {
+            return bad(format!(
+                "warn_angle_deg: {a} must be from 0 to {MAX_WARN_ANGLE_DEG}"
+            ));
+        }
+        if let Some(mm) = self.import_tolerance_mm {
+            if self.step_path.is_none() {
+                return bad(
+                    "import_tolerance_mm: with a step_path only; parts are not read".into(),
+                );
+            }
+            if !(mm.is_finite() && mm > 0.0) {
+                return bad(format!(
+                    "import_tolerance_mm: {mm} must be finite and above 0"
+                ));
+            }
+        }
+        self.settings()?;
+        self.gmsh_settings()
+            .check(Length::new(self.size_mm))
+            .or_else(|e| bad(e.to_string()))
+    }
+
+    /// The request's settings as the in-house mesher's, in range.
+    fn settings(&self) -> Result<rumi_mesh_inhouse::Settings, ToolError> {
+        use rumi_mesh_inhouse::{Degrees, ThinWallSetting, ThinWalls};
+        let bad = |detail: String| err("invalid_request", detail);
+        let surface_angle = (self.surface_angle_rad)
+            .map(|a| {
+                rumi_core::tolerance::AngTol::new(a).map_err(|_| {
+                    bad(format!(
+                        "surface_angle_rad: {a} must be above 0 and at most {}",
+                        rumi_mesh_inhouse::MAX_SURFACE_ANGLE
+                    ))
+                })
+            })
+            .transpose()?;
+        let thin_walls = match self.thin_walls {
+            None => ThinWallSetting::Default,
+            Some(ThinWallsDto::Off(false)) => ThinWallSetting::Off,
+            Some(ThinWallsDto::Off(true)) => {
+                return Err(bad(
+                    "thin_walls: false, or {\"size_per_thickness\", \"thinnest_per_size\"}; they are treated when it is left out"
+                        .into(),
+                ));
+            }
+            Some(ThinWallsDto::On(given)) => {
+                let default = ThinWalls::default();
+                ThinWallSetting::On(ThinWalls {
+                    size_per_thickness: (given.size_per_thickness)
+                        .map_or(default.size_per_thickness, Ratio::new),
+                    thinnest_per_size: (given.thinnest_per_size)
+                        .map_or(default.thinnest_per_size, Ratio::new),
+                })
+            }
+        };
+        let settings = rumi_mesh_inhouse::Settings {
+            min_angle: self.min_angle_deg.map(Degrees::new),
+            surface_angle,
+            growth: self.growth.map(Ratio::new),
+            thin_walls,
+        };
+        settings.check().map_err(|e| match e {
+            rumi_core::Error::Failed { detail, .. } => bad(detail),
+            e => core_error(&e),
+        })?;
+        Ok(settings)
+    }
+
+    /// The request's settings as Gmsh's.
+    fn gmsh_settings(&self) -> rumi_mesh_gmsh::GmshSettings {
+        rumi_mesh_gmsh::GmshSettings {
+            elements_per_turn: self.elements_per_turn,
+            min_size: self.min_size_mm.map(Length::new),
+        }
+    }
+
+    /// The angle under which `mesh` warns, in degrees; `None` when the warning is off.
+    fn warn_angle(&self) -> Option<WarnAngle> {
+        match self.warn_angle_deg {
+            None => Some(WarnAngle::Default),
+            Some(0.0) => None,
+            Some(a) => Some(WarnAngle::Given(a)),
+        }
+    }
+
+    /// `spec` for a tool that makes a mesh on its way and has no `warnings` in its result.
+    fn spec_without_warnings(&self) -> Result<MeshSpec, ToolError> {
+        if self.warn_angle_deg.is_some() {
+            return Err(err(
+                "invalid_request",
+                "mesh.warn_angle_deg: this tool's result has no warnings; ask the mesh tool, whose run this one then reuses",
+            ));
+        }
+        self.spec()
+    }
+
+    /// The Gmsh mesh of `step`, made or reused.
+    fn gmsh_mesh(
+        &self,
+        step: &Path,
+        spec: &MeshSpec,
+        runs_root: &Path,
+    ) -> Result<(Run, rumi_mesh::VolumeMesh), ToolError> {
+        rumi_mesh_gmsh::mesh_step_set(step, spec, &self.gmsh_settings(), runs_root)
+            .map_err(|e| err(gmsh_error_kind(&e), e.to_string()))
+    }
+
     /// `chord_mm` and `chord_by_tag` checked (B2 of #3325): `mesher: inhouse` only, each chord finite, above zero and at
     /// most `size_mm`, each tag once. A tag no face has is the mesher's refusal (`Failed` `chord`).
     fn check_chords(&self) -> Result<(), ToolError> {
@@ -712,6 +900,7 @@ impl MeshRequest {
                 .map_err(|e| err("invalid_request", format!("faces: {e}")))?;
         }
         self.check_chords()?;
+        self.check_settings()?;
         // Tet10 of a STEP, of one or several solids, is the run's (ADR-0068, ADR-0070).
         if self.mesher == MesherDto::Inhouse && self.boolean_tolerance_mm.is_some() {
             return Err(err(
@@ -719,7 +908,11 @@ impl MeshRequest {
                 "boolean_tolerance_mm: Gmsh's fragment tolerance; mesher inhouse takes none",
             ));
         }
+        // The in-house run's own field; `check_settings` has refused a bad one and one for the other mesher.
         let boolean_tolerance = match self.boolean_tolerance_mm {
+            None if self.import_tolerance_mm.is_some() => {
+                Length::new(self.import_tolerance_mm.unwrap_or_default())
+            }
             None => rumi_core::tolerance::IMPORT_BOOLEAN.length(),
             // Hardening for a `MeshRequest` built in Rust: the JSON parse already rejects out-of-range numbers.
             Some(mm) if mm.is_finite() && mm > 0.0 => Length::new(mm),
@@ -1000,6 +1193,9 @@ struct FaceMountDto {
 struct PointMountDto {
     /// `[x, y, z]` of a mesh node, in mm.
     at_mm: [f64; 3],
+    /// How far from `at_mm` the node held may be, in mm (above 0, at most the size of the mesh's largest element): the nearest node within it is held, the lowest-numbered of equals, and the result names it and its distance. Absent, a node must be there (within 1e-6 mm).
+    #[serde(default)]
+    within_mm: Option<f64>,
     /// `[x, y, z]` displacement in mm, each a number or `null`.
     u_mm: [Option<f64>; 3],
 }
@@ -1212,6 +1408,7 @@ fn gmsh_error_kind(e: &rumi_mesh_gmsh::Error) -> &'static str {
         E::InvalidMesh(_) | E::Folded(_) => "invalid_mesh",
         E::GmshUnavailable { .. } => "gmsh_unavailable",
         E::GmshFailed { .. } | E::FaceMap { .. } | E::RegionName { .. } => "gmsh_failed",
+        E::Setting { .. } => "invalid_request",
         E::Io(_) | E::Mesh(_) | E::Names(_) | E::Summary(_) => "io",
         _ => "internal",
     }
@@ -1279,7 +1476,8 @@ fn mapped_error(e: &rumi_core::Error, fallback: &'static str) -> ToolError {
                 | "general material"
                 | "conductivity tensor"
                 | "faces"
-                | "chord" => "invalid_request",
+                | "chord"
+                | "setting" => "invalid_request",
                 "joint" | "bond" | "pretension" => "invalid_request",
                 "modes" => "invalid_request",
                 "cholesky" | "elastic solve" | "conduction solve" | "modal solve"
@@ -1318,6 +1516,7 @@ fn inhouse_mesh(
     spec: &MeshSpec,
     faces: &[FaceQuery],
     chords: &rumi_mesh_inhouse::Chords,
+    settings: &rumi_mesh_inhouse::Settings,
     runs_root: &Path,
 ) -> Result<(Run, rumi_mesh::VolumeMesh), ToolError> {
     let order = match spec.order {
@@ -1337,27 +1536,47 @@ fn inhouse_mesh(
                 import_tolerance: spec.boolean_tolerance,
             };
             // Tet10 of a STEP of one solid or several (ADR-0068, ADR-0070).
-            rumi_mesh_inhouse::mesh_step_chords(step, &inhouse, faces, order, chords, runs_root)
-                .map_err(|e| inhouse_mesh_error(&e))
+            rumi_mesh_inhouse::mesh_step_set(
+                step, &inhouse, faces, order, chords, settings, runs_root,
+            )
+            .map_err(|e| inhouse_mesh_error(&e))
         }
-        MeshSource::Parts(parts) => {
-            rumi_mesh_inhouse::mesh_parts_run_chords(&parts, spec.size, order, chords, runs_root)
-                .map_err(|e| parts_mesh_error(&e))
-        }
+        MeshSource::Parts(parts) => rumi_mesh_inhouse::mesh_parts_run_set(
+            &parts, spec.size, order, chords, settings, runs_root,
+        )
+        .map_err(|e| parts_mesh_error(&e)),
     }
 }
 
-/// The warning of a mesh with an element under R6's bar, `R6_MIN_DIHEDRAL`; `None` when it has none.
-fn low_angle_text(mesh: &rumi_mesh::VolumeMesh) -> Option<String> {
-    let bar = rumi_core::tolerance::R6_MIN_DIHEDRAL;
+/// The largest `warn_angle_deg`: a regular tet's dihedral angle is 70.5 degrees, so over it every mesh would warn.
+const MAX_WARN_ANGLE_DEG: f64 = 70.0;
+
+/// The angle under which a mesh is warned of.
+#[derive(Debug, Clone, Copy)]
+enum WarnAngle {
+    /// R6's bar, `R6_MIN_DIHEDRAL`.
+    Default,
+    /// `warn_angle_deg`, above zero.
+    Given(f64),
+}
+
+/// The warning of a mesh with an element under `warn`; `None` when it has none.
+fn low_angle_text(mesh: &rumi_mesh::VolumeMesh, warn: WarnAngle) -> Option<String> {
+    let bar = match warn {
+        WarnAngle::Default => rumi_core::tolerance::R6_MIN_DIHEDRAL,
+        WarnAngle::Given(a) => rumi_core::tolerance::AngTol::new(a.to_radians()).ok()?,
+    };
     let low = rumi_validate::low_angles(mesh, bar)?;
     // Rounded down, so an angle under the bar never reads as the bar.
     let angle = (low.angle.radians().to_degrees() * 100.0).floor() / 100.0;
-    let bar = bar.radians().to_degrees();
+    let bar = match warn {
+        WarnAngle::Default => format!("{:.0}", bar.radians().to_degrees()),
+        WarnAngle::Given(a) => a.to_string(),
+    };
     let region = (mesh.regions.get(low.worst)).map_or_else(String::new, |r| format!(" in {r:?}"));
     let (x, y, z) = (low.at.x.value(), low.at.y.value(), low.at.z.value());
     Some(format!(
-        "the worst angle of the mesh is {angle:.2} degrees, under {bar:.0} ({} of {} elements are under it). The worst element is{region} \
+        "the worst angle of the mesh is {angle:.2} degrees, under {bar} ({} of {} elements are under it). The worst element is{region} \
          at ({x:.3}, {y:.3}, {z:.3}) mm. A result near such elements is less accurate. Mesh again with a smaller size_mm, or check \
          that the results you need are not near them: inspect writes every element's angle.",
         low.count,
@@ -1371,10 +1590,10 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
     let spec = req.spec()?;
     let step = req.step()?;
     let (run, mesh) = match req.mesher {
-        MesherDto::Gmsh => rumi_mesh_gmsh::mesh_step_spec(step.path()?, &spec, runs_root)
-            .map_err(|e| err(gmsh_error_kind(&e), e.to_string()))?,
+        MesherDto::Gmsh => req.gmsh_mesh(step.path()?, &spec, runs_root)?,
         MesherDto::Inhouse => {
-            inhouse_mesh(step, &spec, &req.face_queries(), &req.chords(), runs_root)?
+            let (faces, chords) = (req.face_queries(), req.chords());
+            inhouse_mesh(step, &spec, &faces, &chords, &req.settings()?, runs_root)?
         }
     };
     let mut warnings = match req.mesher {
@@ -1383,7 +1602,7 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
             rumi_mesh_inhouse::run_warnings(&run.dir).map_err(|e| core_error(&e))?
         }
     };
-    if let Some(text) = low_angle_text(&mesh) {
+    if let Some(text) = (req.warn_angle()).and_then(|warn| low_angle_text(&mesh, warn)) {
         // On stderr too, as an in-house run's own warnings are: `rumi mesh` prints only the run id.
         // Not `eprintln!`, which panics when stderr is closed: the mesh is made.
         let _ =
@@ -1638,7 +1857,7 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
         tensors.insert(region.clone(), tensor.tensor(region)?);
     }
     let joints = joints_of(&req.joints)?;
-    let spec = req.mesh.spec()?;
+    let spec = req.mesh.spec_without_warnings()?;
     let mut fixed = Vec::new();
     for f in req.fixed {
         fixed.push((
@@ -1698,6 +1917,19 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
     let id = match req.mesh.mesher {
         // With no tensor and no joint these are `run_steady_meshed_exporting` and
         // `run_steady_on_mesh_exporting`: the tensors and the joints are run inputs only when given.
+        // The run of a mesh with a Gmsh setting is made as an in-house mesh's is; `run_steady_meshed_joined` takes none.
+        MesherDto::Gmsh if req.mesh.gmsh_settings() != Default::default() => {
+            let (mesh_run, mesh) = req.mesh.gmsh_mesh(step.path()?, &spec, runs_root)?;
+            rumi_thermal::run_steady_on_mesh_joined(
+                &mesh,
+                &mesh_run.id,
+                &loads,
+                export,
+                &tensors,
+                &joints,
+                runs_root,
+            )
+        }
         MesherDto::Gmsh => rumi_thermal::run_steady_meshed_joined(
             step.path()?,
             &spec,
@@ -1713,6 +1945,7 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
                 &spec,
                 &req.mesh.face_queries(),
                 &req.mesh.chords(),
+                &req.mesh.settings()?,
                 runs_root,
             )?;
             rumi_thermal::run_steady_on_mesh_joined(
@@ -1785,9 +2018,13 @@ pub(crate) fn thermal_transient(req: &str, runs_root: &Path) -> Result<ToolOutpu
         } => err("invalid_request", detail.clone()),
         _ => core_error(&e),
     })?;
-    let spec = req.mesh.spec()?;
+    let spec = req.mesh.spec_without_warnings()?;
     let step = req.mesh.step()?;
     let id = match req.mesh.mesher {
+        MesherDto::Gmsh if req.mesh.gmsh_settings() != Default::default() => {
+            let (mesh_run, mesh) = req.mesh.gmsh_mesh(step.path()?, &spec, runs_root)?;
+            rumi_thermal::run_transient_on_mesh(&mesh, &mesh_run.id, &input, runs_root)
+        }
         MesherDto::Gmsh => {
             rumi_thermal::run_transient_meshed(step.path()?, &spec, &input, runs_root)
         }
@@ -1797,6 +2034,7 @@ pub(crate) fn thermal_transient(req: &str, runs_root: &Path) -> Result<ToolOutpu
                 &spec,
                 &req.mesh.face_queries(),
                 &req.mesh.chords(),
+                &req.mesh.settings()?,
                 runs_root,
             )?;
             rumi_thermal::run_transient_on_mesh(&mesh, &mesh_run.id, &input, runs_root)
@@ -1874,6 +2112,7 @@ fn check_elastic<'a>(
 /// `structural_static`.
 pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     let req: StructuralRequest = parse(req)?;
+    check_mounts(&req.mounts)?;
     // `invalid_request` before the run lookups: a density that is not >= 0.
     if let Some((region, rho)) = (req.gravity.iter())
         .flat_map(|g| &g.density_kg_per_m3)
@@ -1999,11 +2238,7 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
     };
     let run = rumi_structural::run_static(&thermal.id, &input, &options, runs_root)
         .map_err(|e| core_error(&e))?;
-    let run_id = run.as_str().to_string();
-    Ok(ToolOutput {
-        result: json!({ "run_id": run_id }),
-        run_id,
-    })
+    supported(run.as_str(), runs_root)
 }
 
 /// A bolt pretension: the tension through the cut between two regions.
@@ -2273,17 +2508,51 @@ fn supports(rollers: &[RollerDto], mounts: &[MountDto]) -> (Vec<(FacePlane, Axis
                 name: f.face.clone(),
                 u: u_of(f.u_mm),
             },
-            MountDto::Point(p) => Mount::Point {
-                at: Point3 {
-                    x: Length::new(p.at_mm[0]),
-                    y: Length::new(p.at_mm[1]),
-                    z: Length::new(p.at_mm[2]),
-                },
-                u: u_of(p.u_mm),
-            },
+            MountDto::Point(p) => {
+                let [x, y, z] = p.at_mm.map(Length::new);
+                let (at, u) = (Point3 { x, y, z }, u_of(p.u_mm));
+                match p.within_mm {
+                    None => Mount::Point { at, u },
+                    Some(mm) => Mount::NearPoint {
+                        at,
+                        within: rumi_core::tolerance::DistTol::new(Length::new(mm)),
+                        u,
+                    },
+                }
+            }
         })
         .collect();
     (rollers, mounts)
+}
+
+/// `invalid_request` for a `within_mm` that no mesh could take: not above zero, or not finite.
+fn check_mounts(mounts: &[MountDto]) -> Result<(), ToolError> {
+    for (i, m) in mounts.iter().enumerate() {
+        if let MountDto::Point(p) = m
+            && let Some(mm) = p.within_mm.filter(|mm| !(mm.is_finite() && *mm > 0.0))
+        {
+            return Err(err(
+                "invalid_request",
+                format!("mounts[{i}].within_mm: {mm} must be finite and above 0"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The result of a run with supports: its id, and with a `within_mm` given `mounts`, the run's `mounts.json`.
+fn supported(run_id: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
+    let mut result = json!({ "run_id": run_id });
+    let path = runs_root.join(run_id).join("mounts.json");
+    let io = |e: String| err("io", format!("{}: {e}", path.display()));
+    if path.is_file() {
+        let bytes = std::fs::read(&path).map_err(|e| io(e.to_string()))?;
+        result["mounts"] = serde_json::from_slice(&bytes).map_err(|e| io(e.to_string()))?;
+    }
+    Ok(ToolOutput {
+        result,
+        run_id: run_id.to_string(),
+    })
 }
 
 /// `modal`.
@@ -2306,6 +2575,7 @@ pub(crate) fn modal(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError
         ));
     }
     check_elastic(req.materials.iter().map(|(r, m)| (r, m.e_pa, m.nu)))?;
+    check_mounts(&req.mounts)?;
     for (i, m) in req.mounts.iter().enumerate() {
         let u = match m {
             MountDto::Face(f) => f.u_mm,
@@ -2355,11 +2625,7 @@ pub(crate) fn modal(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError
     };
     let run = rumi_structural::run_modal_on_mesh(&mesh, &mesh_run.id, &input, runs_root)
         .map_err(|e| core_error(&e))?;
-    let run_id = run.as_str().to_string();
-    Ok(ToolOutput {
-        result: json!({ "run_id": run_id }),
-        run_id,
-    })
+    supported(run.as_str(), runs_root)
 }
 
 #[cfg(test)]

@@ -122,7 +122,7 @@ pub const MAX_SURFACE_ANGLE: f64 = 1.5;
 
 impl Settings {
     /// `Failed` `setting` for a value out of its range, naming the setting as `params.json` and the `mesh` tool do.
-    fn check(&self) -> Result<(), Error> {
+    pub fn check(&self) -> Result<(), Error> {
         let bad = |detail: String| {
             Err(Error::Failed {
                 what: "setting",
