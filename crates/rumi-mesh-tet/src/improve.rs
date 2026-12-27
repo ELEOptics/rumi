@@ -936,7 +936,7 @@ impl Mesh {
         n
     }
 
-    /// The mesh as the pass returns it: the live tets in id order, and the nodes without those taken out, in order.
+    /// The mesh as the pass returns it: the live tets in id order, and the nodes without those merging took out, in order.
     fn compact(self) -> (Vec<Point3>, Vec<[usize; 4]>) {
         let mut nodes = Vec::with_capacity(self.pt.len());
         let mut to = vec![usize::MAX; self.pt.len()];
