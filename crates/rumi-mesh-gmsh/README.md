@@ -1,5 +1,8 @@
 # rumi-mesh-gmsh
 
+A part of [rumi](https://github.com/ELEOptics/rumi). To use rumi, start with `rumi-fea` (Rust) or `rumi-cli` (command
+line); this page is for people who work on this part.
+
 STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subprocess (ADR-0005, protocol
 `agent_docs/oracles/gmsh.md`).
 

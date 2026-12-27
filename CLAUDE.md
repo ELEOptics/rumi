@@ -1,5 +1,7 @@
 # rumi (agent entry)
 
+For any AI agent, not only Claude: `AGENTS.md` is a link to this file. Edit this one.
+
 rumi = Rust Unified Multi-physics Implementation (formerly stopkit; crates `rumi-<name>`, ADR-0015).
 Rust workspace for the geometry, meshing and thermal-structural side of STOP (structural-thermal-optical
 performance) analysis. phos-core (`ELEOptics/phos-core`, formerly aurora) builds the optical side on top
@@ -23,6 +25,7 @@ Before geometry, mesh or solver code, read `CONVENTIONS.md`. Before researching 
   repo-root `.env` (gitignored, mode 600, one per clone; the script refuses if git does not ignore it).
 - Tests: `cargo test --workspace`
 - Everything CI runs: `scripts/check.sh` (bare-`#[ignore]` check, `scripts/lint-predicates.sh`, `scripts/check-immutable.sh`, `scripts/test-scripts.sh`, licenses, fmt, clippy `-D warnings`, `cargo check --release --workspace --all-targets`, test, rustdoc `-D warnings`, docs site build).
+- Release to crates.io: a person, never an agent (`dev_docs/releasing.md`, ADR-0102).
 - Run an analysis with `rumi`: `rumi <tool> <request.json> [--runs <dir>]` (`rumi tools` lists them); stdio MCP
   servers `rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-structural`; `docs/agent-guide.md`.
 - Fast gate, per work item and before each `farm push` (which runs no check): `scripts/check.sh --fast` (the

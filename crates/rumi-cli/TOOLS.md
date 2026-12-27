@@ -1,6 +1,6 @@
-# rumi-mcp
+# The tools and the servers
 
-The tool table that `rumi-cli` dispatches over and the per-discipline MCP servers wrap (ADR-0008, plan 572,
+`rumi_mcp`, the library of `rumi-cli` (a crate of its own until ADR-0102): the tool table that `rumi` dispatches over and the per-discipline MCP servers wrap (ADR-0008, plan 572,
 spec `agent_docs/specs/E8-01-mcp-tools.md`). Each tool wraps one typed core function and adds no numerics.
 
 ## Key types
@@ -51,4 +51,4 @@ Dependencies: `rumi-jobs`, `rumi-mesh`, `rumi-validate`, `rmcp` 3.5.1 (`server`,
 
 ## How to test
 
-`cargo test -p rumi-mcp` (`tests/parts.rs`: a `parts` request against the core call, the Tet10 linear patch test through `rumi-fem`, typed refusals; `tests/step_faces.rs`: `faces` against the core call and its refusals; `tests/r17_step.rs -- --nocapture`: the triplet's `opt:` faces named by value through `thermal_steady` and `structural_static` in-house beside Gmsh at 1.5 mm, its tags and finite fields asserted (`RUMI_STEP_SIZES=1` adds the 1 mm pass by hand and asserts R17's band on each face's apex temperature and `u_z`: R9's band floored at the Gmsh run's own change, `tests/r9_band.rs`; about 45 minutes to an hour on a loaded machine, so the gate keeps the one size); `tests/r17_mirror.rs`: the mirror from parameters in-house against Gmsh's `mirror.step`, Tet10 at 10 and 5 mm, R17's band asserted on both load cases; `tests/stdio.rs::bar_over_mcp` drives the three servers over raw JSON-RPC; the tests that mesh need Gmsh on `PATH`, see `CLAUDE.md`).
+`cargo test -p rumi-cli` (`tests/parts.rs`: a `parts` request against the core call, the Tet10 linear patch test through `rumi-fem`, typed refusals; `tests/step_faces.rs`: `faces` against the core call and its refusals; `tests/r17_step.rs -- --nocapture`: the triplet's `opt:` faces named by value through `thermal_steady` and `structural_static` in-house beside Gmsh at 1.5 mm, its tags and finite fields asserted (`RUMI_STEP_SIZES=1` adds the 1 mm pass by hand and asserts R17's band on each face's apex temperature and `u_z`: R9's band floored at the Gmsh run's own change, `tests/r9_band.rs`; about 45 minutes to an hour on a loaded machine, so the gate keeps the one size); `tests/r17_mirror.rs`: the mirror from parameters in-house against Gmsh's `mirror.step`, Tet10 at 10 and 5 mm, R17's band asserted on both load cases; `tests/stdio.rs::bar_over_mcp` drives the three servers over raw JSON-RPC; the tests that mesh need Gmsh on `PATH`, see `CLAUDE.md`).

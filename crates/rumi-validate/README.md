@@ -1,5 +1,8 @@
 # rumi-validate
 
+A part of [rumi](https://github.com/ELEOptics/rumi). To use rumi, start with `rumi-fea` (Rust) or `rumi-cli` (command
+line); this page is for people who work on this part.
+
 Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate depends on it except in
 `dev-dependencies` (`README.md`, Rules).
 

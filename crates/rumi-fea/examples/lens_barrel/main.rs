@@ -3,7 +3,7 @@
 //! needs from it: how warm each lens surface gets and how far it moves.
 //!
 //! ```text
-//! cargo run -p rumi-structural --example lens_barrel
+//! cargo run -p rumi-fea --example lens_barrel
 //! ```
 //!
 //! It also draws `runs/lens-barrel.svg`, the picture at the top of the repository's README. Every step is Rust, so
@@ -16,16 +16,18 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::Path;
 
-use rumi_core::tolerance::DistTol;
-use rumi_core::units::{
+use rumi_fea::materials::lookup;
+use rumi_fea::mesh::FieldExport;
+use rumi_fea::mesh_inhouse::{Chords, Order, mesh_parts_run_chords};
+use rumi_fea::parts::{
+    Barrel, BoreStep, CapFace, CappedDisc, Frame, PartSpec, Profile, axis_frame,
+};
+use rumi_fea::structural::{ElasticMaterial, Mount, StaticInput, StaticOptions, run_static};
+use rumi_fea::thermal::{ExportDetail, Power, SteadyLoads, run_steady_on_mesh_exporting};
+use rumi_fea::tolerance::DistTol;
+use rumi_fea::units::{
     BodyForce, HeatFlow, HeatGeneration, Length, Point3, Temperature, TemperatureChange,
 };
-use rumi_materials::lookup;
-use rumi_mesh::FieldExport;
-use rumi_mesh_inhouse::{Chords, Order, mesh_parts_run_chords};
-use rumi_parts::{Barrel, BoreStep, CapFace, CappedDisc, Frame, PartSpec, Profile, axis_frame};
-use rumi_structural::{ElasticMaterial, Mount, StaticInput, StaticOptions, run_static};
-use rumi_thermal::{ExportDetail, Power, SteadyLoads, run_steady_on_mesh_exporting};
 
 /// A lens with two convex faces. Its front face stops 2 mm short of the rim, and the flat ring around it rests on a
 /// shoulder of the barrel. Lengths are in mm, along the optical axis or from it.

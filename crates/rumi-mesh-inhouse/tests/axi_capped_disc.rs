@@ -12,10 +12,10 @@ use std::f64::consts::PI;
 
 use rumi_core::units::{Length, Point3};
 use rumi_mesh::VolumeMesh;
-use rumi_mesh_axi::{Error, Sizes, mesh_capped_disc};
+use rumi_mesh_inhouse::axi::{Error, Sizes, mesh_capped_disc};
 use rumi_parts::{CapFace, CappedDisc, Frame, Profile, axis_frame};
 use rumi_validate::validate_cells;
-use tolerances::{CHORD_FACTOR, ON_SURFACE_MM, VOLUME_SUM_REL};
+use tolerances::axi::{CHORD_FACTOR, ON_SURFACE_MM, VOLUME_SUM_REL};
 
 fn mm(v: f64) -> Length {
     Length::new(v)
