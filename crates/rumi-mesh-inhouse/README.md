@@ -141,6 +141,10 @@ One or several solids per model. Several solids become one bonded mesh (below).
 - An edge or vertex the file puts farther off its face than the chord is meshed and warned of (`gaps.rs`, ADR-0093): on stderr before the mesh,
   in the error when the mesh fails, and in the run's `file_gaps.json`, which each reuse says again. `run_warnings(run_dir)` gives those
   texts and the dropped cap's, for a caller with no stderr to read (the `mesh` tool's `warnings`).
+- What the mesh itself falls short in is warned of the same way, from the run's `mesh_notes.json`: a face with a wall quad still past its
+  chord after `RESTORE_SPLIT_ROUNDS` rounds of `split_to_recover` (the distance, the chord, how many quads and where), and a solid whose
+  improvement pass stopped adding nodes at `NODES_PER_SURFACE_NODE` times its surface's nodes. A run with neither has no such file. The
+  tests force both with the thread-local `SPLIT_ROUNDS` and `IMPROVE_NODES`. A low angle is not among them: the `mesh` tool warns of it.
 - A quad of two shared triangles that one solid's restoring step (spec E4-08 step 1) puts on its other diagonal is put on
   it in both solids' surfaces (`adopt_swaps`), and the two are tetrahedralized again, at most `RESTORE_SPLIT_ROUNDS`
   times. The check that a bonded tag holds its surface's triangles exactly is unchanged: it refuses a quad the solids

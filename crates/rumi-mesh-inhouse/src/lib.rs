@@ -153,13 +153,15 @@ fn dropped_text(error: &str) -> String {
 
 /// What the run directory `run_dir` of this mesher warns of, as said on stderr when it was made and when it is reused: the
 /// gaps of its file ([`rumi_mesh_surf::file_gaps`], ADR-0093), the largest first and at most 20 one by one, then a thin-wall cap it
-/// was meshed without (spec E4-09, Run). Empty when there is nothing to warn of.
+/// was meshed without, then the walls left past their chord and an improvement pass stopped at its node limit (spec E4-09, Run).
+/// Empty when there is nothing to warn of. A low angle is not in it: the `mesh` tool reads that off the mesh.
 ///
 /// # Errors
 /// `Error::Failed` `"io"` or `"run"`, naming the file, for a note that cannot be read or is not one.
 pub fn run_warnings(run_dir: &Path) -> Result<Vec<String>, Error> {
-    let mut warnings = gaps::told(&run::read_gap_note(run_dir)?);
+    let mut warnings = gaps::told(&run::read_texts(run_dir, run::GAP_NOTE)?);
     warnings.extend(run::read_cap_note(run_dir)?.map(|e| dropped_text(&e)));
+    warnings.extend(run::read_texts(run_dir, run::MESH_NOTES)?);
     Ok(warnings)
 }
 
@@ -1449,12 +1451,8 @@ fn check_boundary_strict(
     Ok(())
 }
 
-/// One solid's volume mesh on `surface`, sized at `max_edge`: `recover_split`, `refine_frozen_graded` (no tet outside its
-/// exception with an edge over [`INTERIOR_SIZE_BAND`] times `max_edge`, ADR-0071, nor over ADR-0083's field graded from
-/// the surface at `GRADE_SLOPE`), `improve`, then the boundary check,
-/// the tags in `strict` held to the surface's exact triangles. The region is `product`.
-///
-/// With `truth`, the solid's faces and their chords, a wall quad past its chord is split first ([`split_to_recover`]).
+/// [`told_volume_of`] without its texts.
+#[cfg(test)]
 fn volume_of(
     surface: &SurfaceMesh,
     strict: &BTreeSet<String>,
@@ -1462,18 +1460,37 @@ fn volume_of(
     max_edge: Length,
     truth: Option<&Truth>,
 ) -> Result<VolumeMesh, Error> {
-    finished(
-        frozen_of(surface, strict, max_edge, truth)?,
-        strict,
-        product,
-    )
+    told_volume_of(surface, strict, product, max_edge, truth).map(|(mesh, _)| mesh)
 }
 
-/// A solid between the two halves of [`volume_of`]: the surface its last run took, what `recover_split` made of it, and
-/// the refined mesh.
-type FrozenSolid = (SurfaceMesh, rumi_mesh_tet::Recovered, rumi_mesh_tet::Frozen);
+/// One solid's volume mesh on `surface`, sized at `max_edge`: `recover_split`, `refine_frozen_graded` (no tet outside its
+/// exception with an edge over [`INTERIOR_SIZE_BAND`] times `max_edge`, ADR-0071, nor over ADR-0083's field graded from
+/// the surface at `GRADE_SLOPE`), `improve`, then the boundary check,
+/// the tags in `strict` held to the surface's exact triangles. The region is `product`. With it, the texts of what the
+/// mesh falls short in ([`wall_texts`], [`limit_text`]).
+///
+/// With `truth`, the solid's faces and their chords, a wall quad past its chord is split first ([`split_to_recover`]).
+fn told_volume_of(
+    surface: &SurfaceMesh,
+    strict: &BTreeSet<String>,
+    product: &str,
+    max_edge: Length,
+    truth: Option<&Truth>,
+) -> Result<(VolumeMesh, Vec<String>), Error> {
+    let frozen = frozen_of(surface, strict, max_edge, truth)?;
+    finished(frozen, strict, product, None)
+}
 
-/// The first half of [`volume_of`], [`split_to_recover`]: the boundary is final after it (`improve` keeps it).
+/// A solid between the two halves of [`told_volume_of`]: the surface its last run took, what `recover_split` made of it,
+/// the refined mesh, and the wall quads left past their chord.
+type FrozenSolid = (
+    SurfaceMesh,
+    rumi_mesh_tet::Recovered,
+    rumi_mesh_tet::Frozen,
+    Vec<LeftWall>,
+);
+
+/// The first half of [`told_volume_of`], [`split_to_recover`]: the boundary is final after it (`improve` keeps it).
 fn frozen_of(
     surface: &SurfaceMesh,
     strict: &BTreeSet<String>,
@@ -1481,28 +1498,87 @@ fn frozen_of(
     truth: Option<&Truth>,
 ) -> Result<FrozenSolid, Error> {
     let mut split = surface.clone();
-    let (recovered, frozen) = split_to_recover(&mut split, strict, max_edge, truth)?;
-    Ok((split, recovered, frozen))
+    let (recovered, frozen, left) = split_to_recover(&mut split, strict, max_edge, truth)?;
+    Ok((split, recovered, frozen, left))
 }
 
-/// The second half of [`volume_of`]: `improve`, then the boundary check.
+/// The second half of [`told_volume_of`]: `improve`, then the boundary check. `k` is the solid's place among several, whose
+/// texts name its part.
 fn finished(
-    (split, recovered, frozen): FrozenSolid,
+    (split, recovered, frozen, left): FrozenSolid,
     strict: &BTreeSet<String>,
     product: &str,
-) -> Result<VolumeMesh, Error> {
+    k: Option<usize>,
+) -> Result<(VolumeMesh, Vec<String>), Error> {
     let max_nodes = split.nodes.len().saturating_mul(NODES_PER_SURFACE_NODE);
+    #[cfg(test)]
+    let max_nodes = IMPROVE_NODES
+        .with(std::cell::Cell::get)
+        .map_or(max_nodes, |more| frozen.refined.mesh.nodes.len() + more);
     let improved = improve(&frozen.refined, max_nodes).map_err(tet_error)?;
     let mut mesh = improved.refined.mesh;
     mesh.regions = vec![product.to_string(); mesh.tets.len()];
     check_boundary_strict(&split, &recovered.mesh.nodes, &mesh, strict)?;
-    Ok(mesh)
+    let part = k.map_or_else(String::new, |_| format!("part {product:?}, "));
+    let mut texts = wall_texts(&left, &part, |tag| {
+        k.map_or_else(|| tag.to_string(), |k| assembly_tag(k, tag))
+    });
+    if improved.ops.capped {
+        texts.push(limit_text(&part, max_nodes));
+    }
+    Ok((mesh, texts))
+}
+
+/// The text of each face with wall quads in `left`, in tag order: how many, how far off the true surface the worst is, its place and the
+/// chord. `part` starts each (empty for a model of one solid), and `name` is a tag as the mesh has it.
+fn wall_texts(left: &[LeftWall], part: &str, name: impl Fn(&str) -> String) -> Vec<String> {
+    let mut faces: BTreeMap<&str, Vec<&LeftWall>> = BTreeMap::new();
+    for wall in left {
+        faces.entry(&wall.quad.tag).or_default().push(wall);
+    }
+    faces
+        .iter()
+        .filter_map(|(tag, walls)| {
+            let worst = walls.iter().max_by(|a, b| a.off.total_cmp(&b.off))?;
+            // Rounded before it is written, with no "-0.000".
+            let [x, y, z] = worst.quad.at.map(|c| (c * 1e3).round() / 1e3 + 0.0);
+            Some(format!(
+                "{part}face {}: the mesh is still up to {} mm off the true surface after {RESTORE_SPLIT_ROUNDS} rounds of \
+                 splitting, more than the {} mm chord, at {} wall quad(s), the worst near ({x:.3}, {y:.3}, {z:.3}) mm. Use \
+                 smaller elements if that face matters.",
+                name(tag),
+                gaps::digits(worst.off, 3),
+                gaps::digits(worst.chord, 2),
+                walls.len(),
+            ))
+        })
+        .collect()
+}
+
+/// The text of an improvement pass that added no more nodes at its limit of `max_nodes`.
+fn limit_text(part: &str, max_nodes: usize) -> String {
+    format!(
+        "{part}the improvement pass stopped adding nodes at its limit of {max_nodes} nodes ({NODES_PER_SURFACE_NODE} for each \
+         node of the surface), so some elements may keep a lower angle than they could have. Another element size may avoid it."
+    )
+}
+
+/// Says each of `texts` on stderr.
+fn warn_texts(texts: &[String]) {
+    for text in texts {
+        // Not `eprintln!`, which panics when stderr is closed: the mesh is made.
+        let _ = writeln!(std::io::stderr(), "warning: {text}");
+    }
 }
 
 #[cfg(test)]
 thread_local! {
     /// How many volumes this thread refined in [`split_to_recover`].
     static REFINEMENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The rounds of [`split_to_recover`] in place of `RESTORE_SPLIT_ROUNDS`, to leave a wall past its chord.
+    static SPLIT_ROUNDS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    /// The nodes [`finished`]'s improvement pass may add in place of its real limit.
+    static IMPROVE_NODES: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
 /// `recover_split`, the wall swap (`restore_walls`) and the frozen refinement (`refine_restored_graded`) of `surface` (no tet outside its exception with an edge over
@@ -1512,14 +1588,24 @@ thread_local! {
 /// centroid is farther from the true surface than its face's chord, each such quad of `surface` is split at the
 /// true-surface point nearest the midpoint of that diagonal (its two triangles become the four around the point, wound
 /// as they were) and the recovery and the swap run again. The test comes before the refinement, which never changes a wall, so only
-/// the last surface is refined (CR #3488). A quad still past its chord after the rounds is kept. `surface` is left as the
+/// the last surface is refined (CR #3488). A quad still past its chord after the rounds is kept, and returned. `surface` is left as the
 /// last run's input, so the boundary check compares against it.
 fn split_to_recover(
     surface: &mut SurfaceMesh,
     strict: &BTreeSet<String>,
     max_edge: Length,
     truth: Option<&Truth>,
-) -> Result<(rumi_mesh_tet::Recovered, rumi_mesh_tet::Frozen), Error> {
+) -> Result<
+    (
+        rumi_mesh_tet::Recovered,
+        rumi_mesh_tet::Frozen,
+        Vec<LeftWall>,
+    ),
+    Error,
+> {
+    let most = RESTORE_SPLIT_ROUNDS;
+    #[cfg(test)]
+    let most = SPLIT_ROUNDS.with(std::cell::Cell::get).unwrap_or(most);
     let bound = Length::new(max_edge.value() * INTERIOR_SIZE_BAND);
     let mut rounds = 0;
     loop {
@@ -1527,12 +1613,12 @@ fn split_to_recover(
         let recovered = recover_split(surface, &[], RESTORE_SPLIT_ROUNDS).map_err(tet_error)?;
         let restored = restore_walls(&recovered, max_nodes).map_err(tet_error)?;
         let past = match truth {
-            Some(truth) if rounds < RESTORE_SPLIT_ROUNDS => {
-                past_chord(surface, restored.nodes(), restored.walls(), strict, truth)?
+            Some(truth) => {
+                walls_past_chord(surface, restored.nodes(), restored.walls(), strict, truth)?
             }
-            _ => Vec::new(),
+            None => Vec::new(),
         };
-        if past.is_empty() {
+        if past.is_empty() || rounds >= most {
             #[cfg(test)]
             REFINEMENTS.with(|n| n.set(n.get() + 1));
             let frozen = refine_restored_graded(
@@ -1543,10 +1629,10 @@ fn split_to_recover(
                 max_nodes,
             )
             .map_err(tet_error)?;
-            return Ok((recovered, frozen));
+            return Ok((recovered, frozen, past));
         }
-        for q in past {
-            split_quad(surface, &q);
+        for wall in past {
+            split_quad(surface, &wall.quad);
         }
         rounds += 1;
     }
@@ -1637,8 +1723,17 @@ struct PastChord {
     at: [f64; 3],
 }
 
-/// The wall quads of `walls` over `nodes` (recovered from `surface`, after the wall swap) on their other diagonal past their face's chord
-/// ([`split_to_recover`]), in tag then triangle order.
+/// A wall quad past its face's chord, and by how much.
+struct LeftWall {
+    quad: PastChord,
+    /// How far the farther of its two triangles' centroids is from the true surface, mm.
+    off: f64,
+    /// The chord its face was meshed at, mm.
+    chord: f64,
+}
+
+/// [`walls_past_chord`]'s quads alone.
+#[cfg(test)]
 fn past_chord(
     surface: &SurfaceMesh,
     nodes: &[rumi_core::units::Point3],
@@ -1646,6 +1741,19 @@ fn past_chord(
     strict: &BTreeSet<String>,
     truth: &Truth,
 ) -> Result<Vec<PastChord>, Error> {
+    let past = walls_past_chord(surface, nodes, walls, strict, truth)?;
+    Ok(past.into_iter().map(|wall| wall.quad).collect())
+}
+
+/// The wall quads of `walls` over `nodes` (recovered from `surface`, after the wall swap) on their other diagonal past their face's chord
+/// ([`split_to_recover`]), in tag then triangle order.
+fn walls_past_chord(
+    surface: &SurfaceMesh,
+    nodes: &[rumi_core::units::Point3],
+    walls: &BTreeMap<String, Vec<[usize; 3]>>,
+    strict: &BTreeSet<String>,
+    truth: &Truth,
+) -> Result<Vec<LeftWall>, Error> {
     let n = surface.nodes.len();
     let xyz = |i: usize| xyz_of(nodes[i]);
     let mut out = Vec::new();
@@ -1699,10 +1807,14 @@ fn past_chord(
                 let (p, q) = (xyz(shared[0]), xyz(shared[1]));
                 let mid = [0, 1, 2].map(|k| (p[k] + q[k]) / 2.0);
                 if let Some((at, _)) = truth.nearest(tag, mid)? {
-                    out.push(PastChord {
-                        tag: tag.clone(),
-                        diagonal: (u, v),
-                        at,
+                    out.push(LeftWall {
+                        quad: PastChord {
+                            tag: tag.clone(),
+                            diagonal: (u, v),
+                            at,
+                        },
+                        off: worst,
+                        chord,
                     });
                 }
             }
@@ -2119,7 +2231,7 @@ fn mesh_assembly(
     max_edge: Length,
     chords: &Resolved,
     cap: &mut Cap,
-) -> Result<(VolumeMesh, tet10::FaceChords), Error> {
+) -> Result<(VolumeMesh, How), Error> {
     let mut products = BTreeSet::new();
     if !solids.iter().all(|(_, product)| products.insert(*product)) {
         return Err(Error::NotImplemented {
@@ -2138,11 +2250,13 @@ fn mesh_assembly(
         let truth = Truth::new(solids[k].0, k, meshed_at.default, faces);
         frozen_of(surface, &strict[k], max_edge, Some(&truth))
     })?;
-    let meshes = frozen
-        .into_iter()
-        .enumerate()
-        .map(|(k, f)| finished(f, &strict[k], solids[k].1))
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut meshes = Vec::with_capacity(frozen.len());
+    let mut texts = Vec::new();
+    for (k, f) in frozen.into_iter().enumerate() {
+        let (mesh, told) = finished(f, &strict[k], solids[k].1, Some(k))?;
+        meshes.push(mesh);
+        texts.extend(told);
+    }
 
     // Merge by the overlay's node ids: the corners of a shared triangle pair up (the second is reversed).
     let mut offset = Vec::with_capacity(meshes.len());
@@ -2198,7 +2312,11 @@ fn mesh_assembly(
         }
     }
     merged.boundary = boundary;
-    Ok((validated(merged)?, meshed_at))
+    let how = How {
+        chords: meshed_at,
+        texts,
+    };
+    Ok((validated(merged)?, how))
 }
 
 /// Meshes the solids of `model` into a `VolumeMesh`: the sized surface (`spec.max_edge`, minimum angle 20 degrees),
@@ -2260,13 +2378,10 @@ pub fn solid_surfaces(model: &StepModel, spec: &Spec) -> Result<Vec<SurfaceMesh>
 /// # Errors
 /// `Error::Failed` `mesh-tet`, `boundary` or `invalid mesh`, as in [`mesh_solids`].
 pub fn mesh_surface(surface: &SurfaceMesh, max_edge: Length) -> Result<VolumeMesh, Error> {
-    validated(volume_of(
-        surface,
-        &BTreeSet::new(),
-        "surface",
-        max_edge,
-        None,
-    )?)
+    let (mesh, texts) = told_volume_of(surface, &BTreeSet::new(), "surface", max_edge, None)?;
+    let mesh = validated(mesh)?;
+    warn_texts(&texts);
+    Ok(mesh)
 }
 
 /// A model's solids with their product names, in `StepModel::solids`' order.
@@ -2370,6 +2485,16 @@ struct Meshed {
     dropped: Option<String>,
     /// The gaps of the file, at those chords.
     gaps: Gaps,
+    /// What the mesh falls short in ([`wall_texts`], [`limit_text`]).
+    texts: Vec<String>,
+}
+
+/// How one run of the mesher made its mesh.
+struct How {
+    /// The chord each face was meshed at ([`Meshed::chords`]).
+    chords: tet10::FaceChords,
+    /// [`Meshed::texts`].
+    texts: Vec<String>,
 }
 
 /// [`mesh_named`], and how it was made. The file's gaps are warned of before anything is meshed, and named in the error when it
@@ -2388,7 +2513,7 @@ fn mesh_named_at(
     let resolved = resolve_chords(solids, max_edge, chords)?;
     let first = Gaps::of(solids, max_edge, &resolved.face_chords())?;
     gaps::warn(first.texts());
-    let ((mesh, chords), dropped) =
+    let ((mesh, How { chords, texts }), dropped) =
         or_without_cap(|cap| mesh_resolved(solids, max_edge, &resolved, cap))
             .map_err(|e| first.blame(e))?;
     // A bonded face may be meshed at its partner's smaller chord, where more is a gap.
@@ -2399,11 +2524,13 @@ fn mesh_named_at(
         .cloned()
         .collect();
     gaps::warn(&more);
+    warn_texts(&texts);
     Ok(Meshed {
         mesh,
         chords,
         dropped,
         gaps,
+        texts,
     })
 }
 
@@ -2413,20 +2540,19 @@ fn mesh_resolved(
     max_edge: Length,
     chords: &Resolved,
     cap: &mut Cap,
-) -> Result<(VolumeMesh, tet10::FaceChords), Error> {
+) -> Result<(VolumeMesh, How), Error> {
     let [(brep, product)] = solids else {
         return mesh_assembly(solids, max_edge, chords, cap);
     };
     let surface = surface_in_run(brep, max_edge, chords.default, &chords.faces[0], cap)?;
     let truth = Truth::new(brep, 0, chords.default, &chords.faces[0]);
-    let mesh = validated(volume_of(
-        &surface,
-        &BTreeSet::new(),
-        product,
-        max_edge,
-        Some(&truth),
-    )?)?;
-    Ok((mesh, chords.face_chords()))
+    let strict = BTreeSet::new();
+    let (mesh, texts) = told_volume_of(&surface, &strict, product, max_edge, Some(&truth))?;
+    let how = How {
+        chords: chords.face_chords(),
+        texts,
+    };
+    Ok((validated(mesh)?, how))
 }
 
 /// `Failed` `parts` for a face tag two parts give (spec E4-18): two faces of one tag would be merged under one
@@ -2587,8 +2713,8 @@ pub fn mesh_step_chords(
 
 /// The run of `inputs` under `runs_root` (tool `inhouse`): the complete run of the same inputs reused
 /// (`run.hit`, its mesh opened), else `build`'s mesh written with the inputs. A failed build leaves no run. The run
-/// also keeps the file's gaps as [`run::GAP_NOTE`] when it has any, and the error under the thin-wall cap as [`run::CAP_NOTE`] when `build`
-/// dropped the cap; a reuse warns of both again.
+/// also keeps the file's gaps as [`run::GAP_NOTE`] when it has any, the error under the thin-wall cap as [`run::CAP_NOTE`] when `build`
+/// dropped the cap, and what the mesh falls short in as [`run::MESH_NOTES`] when it does; a reuse warns of each again.
 fn cached_run(
     runs_root: &Path,
     inputs: &[(&str, &[u8])],
@@ -2612,10 +2738,11 @@ fn cached_run(
     })?;
     if run.hit {
         let mesh = open_mesh(&run.dir)?;
-        gaps::warn(&run::read_gap_note(&run.dir)?);
+        gaps::warn(&run::read_texts(&run.dir, run::GAP_NOTE)?);
         if let Some(error) = run::read_cap_note(&run.dir)? {
             warn_dropped(&error);
         }
+        warn_texts(&run::read_texts(&run.dir, run::MESH_NOTES)?);
         return Ok((run, mesh));
     }
     // A miss builds in a temporary directory; a failed build removes it, so no partial run is visible.
@@ -2624,6 +2751,7 @@ fn cached_run(
             mesh,
             dropped,
             gaps,
+            texts,
             ..
         } = build()?;
         for (name, content) in inputs {
@@ -2632,7 +2760,10 @@ fn cached_run(
         }
         run::write_mesh_files(&run.dir, &mesh)?;
         if !gaps.texts().is_empty() {
-            run::write_gap_note(&run.dir, gaps.texts())?;
+            run::write_texts(&run.dir, run::GAP_NOTE, gaps.texts())?;
+        }
+        if !texts.is_empty() {
+            run::write_texts(&run.dir, run::MESH_NOTES, &texts)?;
         }
         if let Some(error) = dropped {
             run::write_cap_note(&run.dir, &error)?;
@@ -2970,12 +3101,202 @@ mod tests {
 
         let mut got = surface.clone();
         REFINEMENTS.with(|n| n.set(0));
-        let (_, frozen) =
+        let (_, frozen, _) =
             split_to_recover(&mut got, &strict, max_edge, Some(&truth)).expect("meshed");
         assert_eq!(REFINEMENTS.with(std::cell::Cell::get), 1, "refinements");
         assert_eq!(got, want, "the split surface");
         assert_eq!(frozen.refined.mesh, refined.mesh);
         assert_eq!(frozen.refined.exception, refined.exception);
+    }
+
+    /// Rings of 9 and 12 mm, each `length` mm long, one on the other, as parts `ring1` and on.
+    fn rings(count: usize, length: f64) -> Vec<PartSpec> {
+        (0..count)
+            .map(|k| {
+                let mut frame = rumi_parts::axis_frame();
+                frame.origin.z = Length::new(length * k as f64);
+                PartSpec::Spacer(rumi_parts::Ring {
+                    name: format!("ring{}", k + 1),
+                    frame,
+                    inner_radius: Length::new(9.0),
+                    outer_radius: Length::new(12.0),
+                    length: Length::new(length),
+                })
+            })
+            .collect()
+    }
+
+    /// The runs root `name`, removed.
+    fn fresh_root(name: &str) -> std::path::PathBuf {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/tmp/rumi-mesh-inhouse-lib")
+            .join(name);
+        let _ = std::fs::remove_dir_all(&root);
+        root
+    }
+
+    /// Given one 9/12 mm ring and two bonded ones at 1 mm with a 0.002 mm chord; when they are meshed into a run with no round of
+    /// splitting allowed, and with the rounds of a real run; then the first run warns of every face with a wall past its chord, with
+    /// that wall's distance, the chord and, of two parts, the part's name, keeps the texts in `mesh_notes.json` and gives them again
+    /// when it is reused; and the second, which leaves no such wall, has no note.
+    /// oracle: closed-form a point's distance from a cylinder about z is | |(x, y)| - r |; spec E4-09: 2 bore quads of this ring
+    /// reach 3.88e-3 mm at this chord without the splits
+    #[test]
+    fn a_wall_left_past_its_chord_is_warned_of() {
+        let chords = Chords {
+            default: Some(DistTol::new(Length::new(0.002))),
+            ..Chords::default()
+        };
+        // The test below runs this one in a process of its own, at the same time, so in a directory of its own and for one ring.
+        let child = std::env::var("RUMI_TEST_NOTES_DIR").unwrap_or_default();
+        let counts = if child.is_empty() { 1..=2 } else { 1..=1 };
+        for count in counts {
+            let root = fresh_root(&format!("pastchord{count}{child}"));
+            let parts = rings(count, 2.5);
+            let run = || {
+                mesh_parts_run_chords(&parts, Length::new(1.0), Order::Linear, &chords, &root)
+                    .expect("meshes")
+            };
+            SPLIT_ROUNDS.with(|n| n.set(Some(0)));
+            let (made, mesh) = run();
+            let (again, _) = run();
+            SPLIT_ROUNDS.with(|n| n.set(None));
+            assert!(!made.hit && again.hit);
+            let mut want: Vec<(String, f64)> = Vec::new();
+            for (tag, tris) in &mesh.boundary {
+                let radius = match tag.split_once(':').expect("a face tag").1 {
+                    "inner" => 9.0,
+                    "outer" => 12.0,
+                    _ => continue,
+                };
+                let off = |t: &[usize; 3]| {
+                    let c = [0, 1]
+                        .map(|i| t.iter().map(|&v| xyz_of(mesh.nodes[v])[i]).sum::<f64>() / 3.0);
+                    (c[0].hypot(c[1]) - radius).abs()
+                };
+                let worst = tris.iter().map(off).fold(0.0, f64::max);
+                if worst > 0.002 {
+                    want.push((tag.clone(), worst));
+                }
+            }
+            assert!(!want.is_empty(), "the rings have a wall past the chord");
+            let texts = run_warnings(&made.dir).expect("the notes");
+            assert_eq!(texts.len(), want.len(), "{texts:?} for {want:?}");
+            for (tag, worst) in &want {
+                let part = format!("part {:?}", tag.split(':').next().expect("a name"));
+                assert!(
+                    texts.iter().any(|t| {
+                        t.contains(&format!("face {tag}: "))
+                            && t.contains(&format!("up to {worst:.5} mm off"))
+                            && t.contains("the 0.0020 mm chord")
+                            && t.contains(&part) == (count > 1)
+                    }),
+                    "{tag} {worst}: {texts:?}"
+                );
+            }
+            assert_eq!(run_warnings(&again.dir).expect("the notes"), texts);
+            assert!(made.manifest.outputs.contains_key("mesh_notes.json"));
+
+            let (split, _) = mesh_parts_run_chords(
+                &parts,
+                Length::new(1.0),
+                Order::Linear,
+                &chords,
+                &fresh_root(&format!("pastchord{count}{child}-split")),
+            )
+            .expect("meshes");
+            assert_eq!(run_warnings(&split.dir).expect("no notes"), [""; 0]);
+            assert!(!split.dir.join("mesh_notes.json").exists());
+        }
+    }
+
+    /// Given the runs of the test above, made and reused in a process of its own; then its stderr has each warning twice.
+    /// oracle: property a caller of the library is told what the run's notes say, as of a dropped cap (director, 2026-12-23)
+    #[test]
+    fn a_wall_left_past_its_chord_is_a_warning_on_stderr() {
+        let out = std::process::Command::new(std::env::current_exe().expect("this test"))
+            .args([
+                "tests::a_wall_left_past_its_chord_is_warned_of",
+                "--exact",
+                "--nocapture",
+            ])
+            .env("RUMI_TEST_NOTES_DIR", "-child")
+            .output()
+            .expect("runs");
+        assert!(out.status.success());
+        let err = String::from_utf8_lossy(&out.stderr);
+        let mut warnings: Vec<&str> = err.lines().filter(|l| l.starts_with("warning: ")).collect();
+        let all = warnings.len();
+        warnings.sort_unstable();
+        warnings.dedup();
+        assert!(!warnings.is_empty(), "stderr was {err:?}");
+        assert_eq!(all, 2 * warnings.len(), "stderr was {err:?}");
+    }
+
+    /// Given a run with a wall left past its chord, made to look like one of a build from before these warnings: another build in its
+    /// manifest and no `mesh_notes.json`; when the same mesh is asked for; then it is made again under the same id, and warns.
+    /// oracle: property spec E2-04, the hit rule: a run of another build is not reused
+    #[test]
+    fn a_run_from_before_the_warnings_is_made_again_and_warns() {
+        let root = fresh_root("before_the_warnings");
+        let parts = rings(1, 2.5);
+        let chords = Chords {
+            default: Some(DistTol::new(Length::new(0.002))),
+            ..Chords::default()
+        };
+        let run = || {
+            SPLIT_ROUNDS.with(|n| n.set(Some(0)));
+            let made =
+                mesh_parts_run_chords(&parts, Length::new(1.0), Order::Linear, &chords, &root);
+            SPLIT_ROUNDS.with(|n| n.set(None));
+            made.expect("meshes").0
+        };
+        let first = run();
+        let told = run_warnings(&first.dir).expect("the notes");
+        assert_eq!(told.len(), 1, "{told:?}");
+        let path = first.dir.join("manifest.json");
+        let text = std::fs::read(&path).expect("the manifest");
+        let mut old: serde_json::Value = serde_json::from_slice(&text).expect("JSON");
+        old["build"] = "an-earlier-build".into();
+        let outputs = old["outputs"].as_object_mut().expect("the files");
+        assert!(outputs.remove(run::MESH_NOTES).is_some());
+        std::fs::write(&path, old.to_string()).expect("written");
+        std::fs::remove_file(first.dir.join(run::MESH_NOTES)).expect("removed");
+        assert_eq!(run_warnings(&first.dir).expect("no notes"), [""; 0]);
+        let again = run();
+        assert!(!again.hit);
+        assert_eq!(again.id, first.id);
+        assert_eq!(run_warnings(&again.dir).expect("the notes"), told);
+    }
+
+    /// Given one ring 0.02 mm thick, so of flat tets, and two bonded ones, whose improvement pass may add no node; when they are meshed into a run; then the run warns
+    /// that the pass stopped at its limit, with the limit and, of two parts, each part's name; and with a real run's limit it does not.
+    /// oracle: property spec E4-09, step 5: insertion while the node count is under `max_nodes`
+    #[test]
+    fn a_pass_stopped_at_the_node_limit_is_warned_of() {
+        for count in [1, 2] {
+            let parts = rings(count, 0.02);
+            let run = |name: &str| {
+                let root = fresh_root(&format!("nodelimit{count}{name}"));
+                let (h, chords) = (Length::new(3.0), Chords::default());
+                let (run, mesh) = mesh_parts_run_chords(&parts, h, Order::Linear, &chords, &root)
+                    .expect("meshes");
+                (run_warnings(&run.dir).expect("the notes"), mesh.nodes.len())
+            };
+            IMPROVE_NODES.with(|n| n.set(Some(0)));
+            let (texts, nodes) = run("");
+            IMPROVE_NODES.with(|n| n.set(None));
+            assert_eq!(texts.len(), count, "{texts:?}");
+            for (k, text) in texts.iter().enumerate() {
+                assert!(text.contains("stopped adding nodes"), "{text}");
+                // One part's mesh has as many nodes as the limit allows.
+                let limit = format!("limit of {nodes} nodes");
+                assert!(count > 1 || text.contains(&limit), "{limit}: {text}");
+                let part = format!("part \"ring{}\"", k + 1);
+                assert_eq!(text.contains(&part), count > 1, "{text}");
+            }
+            assert_eq!(run("-real").0, [""; 0]);
+        }
     }
 
     #[test]

@@ -1347,6 +1347,24 @@ fn inhouse_mesh(
     }
 }
 
+/// The warning of a mesh with an element under R6's bar, `R6_MIN_DIHEDRAL`; `None` when it has none.
+fn low_angle_text(mesh: &rumi_mesh::VolumeMesh) -> Option<String> {
+    let bar = rumi_core::tolerance::R6_MIN_DIHEDRAL;
+    let low = rumi_validate::low_angles(mesh, bar)?;
+    // Rounded down, so an angle under the bar never reads as the bar.
+    let angle = (low.angle.radians().to_degrees() * 100.0).floor() / 100.0;
+    let bar = bar.radians().to_degrees();
+    let region = (mesh.regions.get(low.worst)).map_or_else(String::new, |r| format!(" in {r:?}"));
+    let (x, y, z) = (low.at.x.value(), low.at.y.value(), low.at.z.value());
+    Some(format!(
+        "the worst angle of the mesh is {angle:.2} degrees, under {bar:.0} ({} of {} elements are under it). The worst element is{region} \
+         at ({x:.3}, {y:.3}, {z:.3}) mm. A result near such elements is less accurate. Mesh again with a smaller size_mm, or check \
+         that the results you need are not near them: inspect writes every element's angle.",
+        low.count,
+        mesh.tets.len(),
+    ))
+}
+
 /// `mesh`.
 pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     let req: MeshRequest = parse(req)?;
@@ -1359,12 +1377,19 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
             inhouse_mesh(step, &spec, &req.face_queries(), &req.chords(), runs_root)?
         }
     };
-    let warnings = match req.mesher {
+    let mut warnings = match req.mesher {
         MesherDto::Gmsh => rumi_mesh_gmsh::mesh_warnings(&mesh),
         MesherDto::Inhouse => {
             rumi_mesh_inhouse::run_warnings(&run.dir).map_err(|e| core_error(&e))?
         }
     };
+    if let Some(text) = low_angle_text(&mesh) {
+        // On stderr too, as an in-house run's own warnings are: `rumi mesh` prints only the run id.
+        // Not `eprintln!`, which panics when stderr is closed: the mesh is made.
+        let _ =
+            std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("warning: {text}\n"));
+        warnings.push(text);
+    }
     let regions: std::collections::BTreeSet<&String> = mesh.regions.iter().collect();
     let run_id = run.id.as_str().to_string();
     let mut result = json!({
@@ -1831,6 +1856,21 @@ fn check_upstream(run: &Run, runs_root: &Path) -> Result<(), ToolError> {
     ))
 }
 
+/// `invalid_request` for the first isotropic material, `(region, E in Pa, Poisson's ratio)`, that no stable solid has.
+fn check_elastic<'a>(
+    mut materials: impl Iterator<Item = (&'a String, f64, f64)>,
+) -> Result<(), ToolError> {
+    match materials.find(|&(_, e, nu)| !(e > 0.0 && nu > -1.0 && nu < 0.5)) {
+        Some((region, e, nu)) => Err(err(
+            "invalid_request",
+            format!(
+                "materials of {region}: e_pa must be > 0 and nu in (-1, 0.5), got {e} and {nu}"
+            ),
+        )),
+        None => Ok(()),
+    }
+}
+
 /// `structural_static`.
 pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     let req: StructuralRequest = parse(req)?;
@@ -1844,6 +1884,7 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
             format!("gravity density_kg_per_m3 of {region} must be >= 0, got {rho}"),
         ));
     }
+    check_elastic(req.materials.iter().map(|(r, m)| (r, m.e_pa, m.nu)))?;
     // The general materials' own values, before the run lookups; whether each names a region is the
     // core's to say.
     let t_ref = Temperature::new(req.t_ref_k);
@@ -2264,14 +2305,7 @@ pub(crate) fn modal(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError
             "density_kg_per_m3 of {region} must be > 0, got {rho}"
         ));
     }
-    if let Some((region, m)) =
-        (req.materials.iter()).find(|(_, m)| !(m.e_pa > 0.0 && m.nu > -1.0 && m.nu < 0.5))
-    {
-        return bad(format!(
-            "materials of {region}: e_pa must be > 0 and nu in (-1, 0.5), got {} and {}",
-            m.e_pa, m.nu
-        ));
-    }
+    check_elastic(req.materials.iter().map(|(r, m)| (r, m.e_pa, m.nu)))?;
     for (i, m) in req.mounts.iter().enumerate() {
         let u = match m {
             MountDto::Face(f) => f.u_mm,
