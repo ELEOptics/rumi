@@ -41,7 +41,8 @@
   outlines, approved under the user's delegation of 2026-12-23 (Inputs); the note of a dropped cap in its run, and no second run on the same surfaces, by CR
   [#3417], approved under the user's delegation of 2026-12-23 (Inputs); `improve` takes nodes out by CR [#3486] and ADR-0095 (the user's
   "Approve proposed (Recommended)", 2026-12-26, relayed by the director; part 2 item 4, Outputs, Constants); split to recover's test before the refinement, by CR [#3488] (the
-  user's "Yes, if meshes match (Recommended)", 2026-12-25, relayed by the director; Inputs)
+  user's "Yes, if meshes match (Recommended)", 2026-12-25, relayed by the director; Inputs); which nodes `improve` drops at its end, by CR
+  [#3513] (the user's "Approve", 2026-12-26, relayed by the director; part 2 item 2)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
@@ -445,7 +446,7 @@ The pass ends when:
   mesh), while raising the worst `q` by less than `IMPROVE_STALL_GAIN` (CR [#3299], 2026-12-15); or
 - `IMPROVE_MAX_ROUNDS` rounds have run.
 
-It then compacts the live tets and the nodes still in use, in order, and returns.
+It then compacts the live tets, drops the nodes that merging took out, keeps the others in order, and returns.
 
 ### 3. The overlay: which faces
 
@@ -680,6 +681,7 @@ edges.
 [#3414]: https://github.com/ELEOptics/rumi/issues/3414
 [#3417]: https://github.com/ELEOptics/rumi/issues/3417
 [#3486]: https://github.com/ELEOptics/rumi/issues/3486
+[#3513]: https://github.com/ELEOptics/rumi/issues/3513
 [#3432]: https://github.com/ELEOptics/rumi/issues/3432
 [#3508]: https://github.com/ELEOptics/rumi/issues/3508
 [#3488]: https://github.com/ELEOptics/rumi/issues/3488
