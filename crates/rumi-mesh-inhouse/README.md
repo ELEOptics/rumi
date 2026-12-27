@@ -123,6 +123,12 @@ One or several solids per model. Several solids become one bonded mesh (below).
   a wall quad the volume stage leaves on its other diagonal (spec E4-09's wall swap) with a triangle past its face's
   chord is split at the true-surface point nearest that diagonal's midpoint and the surface recovered again, for at most
   `RESTORE_SPLIT_ROUNDS` rounds, before the one refinement (CR #3488); a bonded face is never split, and a quad still past after the rounds is kept (#3364).
+- `Settings { min_angle, surface_angle, growth, thin_walls }`, `mesh_step_set(.., &Settings, ..)` and `mesh_parts_run_set(.., &Settings, ..)` (row
+  `settings`): the caller's settings besides the size and the chords. The entries above are these with `Settings::default()`. `Settings::check`
+  refuses a value out of its range as `Failed { what: "setting" }`, naming the setting. `params.json` has a setting only when it is given (`surface_angle_rad`,
+  `growth`, `thin_walls`), so the default keeps its id; `min_angle_deg` is always there. `min_angle` also is the angle the overlay aims for
+  (`interface::overlay_angled`), which refuses a triangle only under 20 degrees, or under `min_angle` where that is less. Tested by `tests/settings.rs`.
+  Ranges, reasons, gain and cost: `docs/agent-guide.md`, "Settings of a mesh".
 - Solids that may bond, directly or through others (`facing_groups`), are meshed under one surface size field (row
   graded-surface): each solid's first pass gives its thin walls, and where the group has any, every solid of it is meshed
   again under the walls of all of them (`tests/bonded_thin_wall.rs`), so a shared edge is graded alike on both sides. A

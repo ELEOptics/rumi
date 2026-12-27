@@ -19,6 +19,7 @@
 - Amended: CR [#3429]: step 4's stereographic chart for the sphere faces the tangent-plane chart refuses, and its 150 degree limit; the user approves it on 2026-12-23 ("Approve, prototype first"), relayed by the director (ADR-0092)
 - Amended: CR [#3436]: step 4's stereographic chart also for the sphere faces that end within 30 degrees of a pole without having one; the user approves it on 2026-12-24 ("Approve all three (Recommended)"), relayed by the director (ADR-0094)
 - Amended: CR [#3445]: step 2 keeps a piece whole when its turn lies within the edge's own tolerance of the edge's end; the user approves it on 2026-12-25 ("Approve (Recommended)"), relayed by the director
+- Amended: CR [#3520]: the thin-wall cap's growth and limits are the caller's to set (`Grading`); the user approves it on 2026-12-26 ("Approve all groups"), relayed by the director
 - Source: Chew, "Constrained Delaunay triangulations", Algorithmica 4 (1989); Ruppert, "A Delaunay refinement
   algorithm for quality 2-dimensional mesh generation", J. Algorithms 18 (1995); Shewchuk, "Delaunay refinement
   algorithms for triangular mesh generation", Comput. Geom. 22 (2002); the sag of a chord on a circle of radius R,
@@ -512,9 +513,12 @@ A tet on a surface triangle of inradius `r` across a wall of thickness `t` has a
 rule lifts a wall meshed at many times its thickness. A sized surface is therefore meshed twice when it has a thin wall. The first
 mesh is the one above at `h`. From the centroid of each of its triangles a ray is cast along the inward normal; the nearest triangle
 it meets that shares no node with its own and whose normal is within `MESH_THIN_OPPOSED` of anti-parallel gives the wall's thickness `t` there. The centroid is a feature
-point of size `MESH_THIN_K · t` where that is under `h` (so `t` is under `h / MESH_THIN_K`) and not under `MESH_THIN_LEAST · h`; one
+point of size `k t` where that is under `h` (so `t` is under `h / k`) and `t` is not under `m h`; one
 is kept per cell of side `MESH_THIN_CELL · h`, the smallest. With no feature point the first mesh is the result. Otherwise the
-surface is meshed again under the field `h_s(x) = min(h, min_i(s_i + GRADE_SLOPE |x - p_i|))` (steps 2 and 5). The ray test is
+surface is meshed again under the field `h_s(x) = min(h, min_i(s_i + g |x - p_i|))` (steps 2 and 5). `g`, `k` and `m` are the
+caller's `Grading`: `growth`, above zero, by default `GRADE_SLOPE`; `ThinWalls::size_per_thickness`, above zero, by default `MESH_THIN_K`;
+and `ThinWalls::thinnest_per_size`, from 0 to `1 / k`, by default `MESH_THIN_LEAST / MESH_THIN_K` (1/30). `m` is a wall's thickness over `h`, so
+another `k` does not change which walls are too thin to treat. With `thin_walls: None` there is no feature point. The ray test is
 `f64` (Möller and Trumbore 1997): it chooses a size, never topology (ADR-0007). A `Failed` error of the second pass says that it ran under
 the cap.
 
@@ -701,3 +705,4 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 [#3436]: https://github.com/ELEOptics/rumi/issues/3436
 [#3445]: https://github.com/ELEOptics/rumi/issues/3445
 [#3432]: https://github.com/ELEOptics/rumi/issues/3432
+[#3520]: https://github.com/ELEOptics/rumi/issues/3520
