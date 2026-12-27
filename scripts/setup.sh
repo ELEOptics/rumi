@@ -2,7 +2,7 @@
 # One-command bootstrap of a rumi clone: installs everything the full scripts/check.sh needs (CR #1028).
 # Idempotent: a step already done is skipped. A failed step stops the script, named, with a non-zero exit.
 # Summary: one line per step, `ok` (was in place), `done` (set up now) or `FAIL`.
-# Needs python3, cargo, git, and either Homebrew (for micromamba and uv) or those two on the PATH, as on Linux
+# Needs python3 (3.11 or later: tools/corpus/fetch.py reads TOML), cargo, git, and either Homebrew (for micromamba and uv) or those two on the PATH, as on Linux
 # (CONTRIBUTING.md lists the libraries that Gmsh needs there). Usage: scripts/setup.sh (no arguments).
 # Afterwards, every shell that runs the tests still needs the Gmsh venv first on PATH (tools/oracle-gmsh/README.md).
 set -eu
@@ -23,6 +23,23 @@ die() {
   exit 1
 }
 
+# Python: refused by its version before anything is changed. The Gmsh venv keeps the Python it was made with, and the scripts
+# run in it. A python3 that gives no answer is left to the Gmsh step, which names it.
+venv=tools/oracle-gmsh/.venv
+old_python() { # old_python <python3>: "old <version>" for one under 3.11, else nothing
+  "$1" -I -c 'import sys
+v = sys.version_info[:3]
+print("old %d.%d.%d" % v if v < (3, 11) else "")' 2>/dev/null || true
+}
+old=$(old_python python3)
+case $old in "old "*) die python "python3 is Python ${old#old }, want 3.11 or later: put a newer one first on PATH" ;; esac
+if [ -x "$venv/bin/python3" ]; then
+  old=$(old_python "$venv/bin/python3")
+  case $old in
+    "old "*) die python "$venv/bin/python3 is Python ${old#old }, want 3.11 or later: remove $venv and run this again" ;;
+  esac
+fi
+
 # Git hooks (pre-commit runs the tests-touched check).
 if [ "$(git config core.hooksPath || true)" = .githooks ]; then
   note hooks ok
@@ -32,7 +49,6 @@ else
 fi
 
 # Gmsh: the venv rumi-mesh-gmsh's tests run under.
-venv=tools/oracle-gmsh/.venv
 gmsh_version() { "$venv/bin/python3" -I -c 'import gmsh; print(gmsh.__version__)' 2>/dev/null || true; }
 if [ "$(gmsh_version)" = "$GMSH_VERSION" ]; then
   note gmsh ok
