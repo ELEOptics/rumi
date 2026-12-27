@@ -36,6 +36,17 @@ def record_pairs(pairs):
     return dict(pairs)
 
 
+def nested_deeper_than(value, limit):
+    """True when `value` nests lists and objects more than `limit` deep. A loop, so no depth can exhaust the stack."""
+    level = [value]
+    for _ in range(limit):
+        containers = [v for v in level if isinstance(v, (list, dict))]
+        if not containers:
+            return False
+        level = [c for v in containers for c in (v.values() if isinstance(v, dict) else v)]
+    return any(isinstance(v, (list, dict)) for v in level)
+
+
 last_pairs = []
 with open("params.json", encoding="utf-8") as f:
     params = json.load(f)
@@ -45,6 +56,10 @@ if os.path.exists("faces.json"):
     with open("faces.json", encoding="utf-8") as f:
         try:
             faces = json.load(f, object_pairs_hook=record_pairs)
+            # Python 3.14 and later read any depth that older versions refuse, so the depth is checked here for every
+            # version. A map of points is 2 deep.
+            if nested_deeper_than(faces, 100):
+                raise RecursionError("nested more than 100 deep")
         # RecursionError: nesting past Python's recursion limit (#160).
         except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as e:
             print(f"faces.json: not JSON: {e}", file=sys.stderr)
