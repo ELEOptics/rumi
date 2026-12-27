@@ -37,7 +37,7 @@ fn mesh_warns_of_a_file_gap_in_its_result() {
 
 /// Given the same two files; when `thermal_steady` solves on each in-house mesh; then its result has the warnings of the `mesh`
 /// result, and no `warnings` key where that has none.
-/// oracle: property spec E8-01 (`warnings`, as `mesh` gives them for that mesh run)
+/// oracle: property spec E8-01 (a thermal tool gives what its mesh run warns of as `warnings`)
 #[test]
 fn a_thermal_result_warns_as_its_mesh_does() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("a_thermal_result_warns");

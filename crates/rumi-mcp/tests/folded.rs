@@ -40,7 +40,7 @@ fn folded(tool: &str, request: &Value, runs: &Path) -> String {
     e.detail
 }
 
-/// The texts about a folded element among the `warnings` of a `mesh` result, which may hold others.
+/// The texts about a folded element among the `warnings` of a result, which may hold others.
 fn warnings(made: &Value) -> Vec<&str> {
     (made["warnings"].as_array().into_iter().flatten())
         .filter_map(Value::as_str)
@@ -72,7 +72,7 @@ fn each_region(made: &Value, x: f64) -> Value {
 
 /// Given `triplet.step` at 3.9 mm; when `mesh`, `thermal_steady` and `thermal_transient` are asked for it in `quadratic`, the
 /// first two of them twice; then each result warns of the same repair, with the optical faces among those it names; and in
-/// `linear` none has a `warnings` key.
+/// `linear` none does.
 #[test]
 fn a_part_gmsh_folds_is_repaired_and_each_result_says_so() {
     let runs = fresh("repaired");
@@ -110,7 +110,7 @@ fn a_part_gmsh_folds_is_repaired_and_each_result_says_so() {
         ("thermal_transient", transient("quadratic")),
     ] {
         let again = ok(tool, &request, &runs);
-        assert_eq!(again["warnings"], made["warnings"], "{tool}");
+        assert_eq!(warnings(&again), [text], "{tool}");
     }
     for (tool, request) in [
         ("mesh", mesh("linear")),
@@ -118,7 +118,7 @@ fn a_part_gmsh_folds_is_repaired_and_each_result_says_so() {
         ("thermal_transient", transient("linear")),
     ] {
         let result = ok(tool, &request, &runs);
-        assert_eq!(result.get("warnings"), None, "{tool}");
+        assert!(warnings(&result).is_empty(), "{tool}: {result}");
     }
 }
 
@@ -138,7 +138,7 @@ fn a_part_folded_at_a_node_warns_and_solves_a_displacement() {
     }
     let again = ok("mesh", &mesh, &runs);
     assert_eq!(again["hit"], true);
-    assert_eq!(again["warnings"], made["warnings"]);
+    assert_eq!(warnings(&again), [text]);
     let inspected = ok("inspect", &json!({"mesh_run_id": made["run_id"]}), &runs);
     let report = inspected["report"].as_str().expect("a report");
     let lines: Vec<&str> = report.lines().collect();
