@@ -456,7 +456,7 @@ re-solves in seconds. `status` and `cancel` are O(1).
 
 ## Test plan
 
-- Settings: each one given is in `params.json` and makes a run of its own, one left out keeps the run id, and a bad one is refused by its name (`rumi-mcp/tests/settings.rs`).
+- Settings: each one given is in `params.json` and makes a run of its own, one left out keeps the run id, and a bad one is refused by its name (`rumi-cli/tests/settings.rs`).
 - Unit: DTO parse and convert for each tool; every error row maps from its core error (`rumi-mcp/tests/tools.rs`).
 - Property: same request JSON gives the same run id (ADR-0010); a repeated `mesh` or `inspect` is a hit and leaves the run directory's bytes unchanged (spec E2-04).
 - Metamorphic: a request through `submit`, `status`, `result` gives the run id of the direct call.

@@ -635,16 +635,32 @@ pub(crate) struct MeshRequest {
     #[serde(default)]
     thin_walls: Option<ThinWallsDto>,
     /// `gmsh` only: how many elements Gmsh aims for around a full circle (a whole number, at least 3), so a curved face is finer than a flat one. Absent, Gmsh does not look at curvature. Give `min_size_mm` with it: a tiny fillet asks for tiny elements.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "elements_per_turn")]
     elements_per_turn: Option<u32>,
     /// `gmsh` only: the smallest element size Gmsh may choose, in mm (above 0, at most `size_mm`). Absent, none.
     #[serde(default)]
     min_size_mm: Option<f64>,
 }
 
+/// `elements_per_turn` of a [`MeshRequest`]. A number that is no `u32` is refused by the field's name, which serde's own text leaves out.
+fn elements_per_turn<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<u32>, D::Error> {
+    let Some(given) = Option::<serde_json::Number>::deserialize(from)? else {
+        return Ok(None);
+    };
+    match given.as_u64().map(u32::try_from) {
+        Some(Ok(n)) => Ok(Some(n)),
+        _ => Err(D::Error::custom(format!(
+            "elements_per_turn: {given} must be a whole number, at least 3"
+        ))),
+    }
+}
+
 /// `thin_walls` of a [`MeshRequest`].
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
-#[serde(untagged)]
+#[serde(
+    untagged,
+    expecting = "thin_walls: want false, or an object of size_per_thickness and thinnest_per_size, each a number, and no other key"
+)]
 #[schemars(crate = "rmcp::schemars")]
 enum ThinWallsDto {
     /// `false`: no wall is treated as thin.

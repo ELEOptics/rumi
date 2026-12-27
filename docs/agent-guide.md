@@ -65,23 +65,6 @@ a warning: `structural_static` works with `export: "faces"`, but `stress`, `regi
 
 Over MCP the `mesh` and `inspect` results also carry `hit` (true when the run was reused). A `mesh` result with a `warnings` list needs a look before you go on. With either mesher, an element with an angle under 15 degrees (`warn_angle_deg` sets another angle) makes results near it less accurate: the text gives the worst angle, how many elements are under it and where the worst one is, and a smaller `size_mm` usually helps. With `gmsh`, a `quadratic` element can be folded (above). With `inhouse`, the file's own edges lie off its faces by more than the mesh's error limit (the text says by how much, and when the file may have been read wrongly), a thin wall was meshed without its size cap, a face is still farther from the true surface than its chord (the text says how far), the mesher stopped adding nodes at its limit, so some angles may be lower than they could be, or surface triangles are under the `min_angle_deg` you asked for.
 
-### Settings of a mesh
-
-Leave these out unless you have a reason. Each has a default that suits lens barrels and lenses of a few mm to some tens of mm. A value you give is part of the run id, except `warn_angle_deg`, and a value out of range or for the other mesher is `invalid_request` with the field's name.
-
-| Field | Mesher | Range | Default, and why | What you gain | What it costs |
-| --- | --- | --- | --- | --- | --- |
-| `warn_angle_deg` | both, `mesh` only | 0 to 70 degrees | 15: under it, results near the element start to suffer | a warning at the angle your analysis needs | at 0 nothing is said about a bad mesh |
-| `import_tolerance_mm` | `inhouse`, `step_path` | above 0 mm | 0.001: CAD files usually close their edges within it | a file whose edges do not quite meet can be read. It does not join two solids that do not quite touch, as Gmsh's `boolean_tolerance_mm` does | near the size of a real feature, it closes the feature |
-| `min_angle_deg` | `inhouse` | above 0 to 30 degrees | 20: the mesher reaches it on nearly every face | better-shaped surface triangles | more nodes; near 30 a face can be refused. Where edges run close together a triangle can stay under it: the mesh is made, and the result warns with the worst angle and its face |
-| `surface_angle_rad` | `inhouse` | above 0 to 1.5 rad | 0.3: about 21 triangles around a full circle | a smaller one follows a small fillet more closely | more nodes on every radius under about 1 mm; larger radii follow the chord and do not change |
-| `growth` | `inhouse` | above 0 mm per mm | 0.35: the interior coarsens without flat elements under a fine surface | a larger one gives fewer nodes | a larger one gives flatter elements; a much smaller one can reach the node limit |
-| `thin_walls` | `inhouse` | `false`, or `size_per_thickness` above 0 and `thinnest_per_size` from 0 to 1 over it (so give both when `size_per_thickness` is over 30) | 3 and 1/30: elements 3 times as long as the wall is thick keep their angles above 15 degrees in most walls, and a wall under 1/30 of `size_mm` would take too many | `false` is fast when a thin wall does not matter; a smaller `size_per_thickness` gives finer walls | `false` leaves flat elements in thin walls; a finer wall costs nodes with the square of its size over its thickness, and is not always better shaped |
-| `elements_per_turn` | `gmsh` | a whole number, at least 3 | off: Gmsh then looks at `size_mm` only | curved faces finer than flat ones | a tiny fillet asks for tiny elements, so give `min_size_mm` too |
-| `min_size_mm` | `gmsh` | above 0 to `size_mm` | none | a limit on how small Gmsh goes | a detail smaller than it is meshed roughly |
-
-`within_mm` is a setting of a point mount in `structural_static` and `modal` (above 0, at most the size of the mesh's largest element). Without it a mesh node must be at `at_mm` (within 1e-6 mm), so a wrong point is refused instead of holding the wrong place. With it, the nearest node within that distance is held, and the result's `mounts` names the node, where it is and how far from your point. Read it: with a large distance, the node held can be far from where you meant.
-
 `faces` names a STEP's faces on the in-house path, where no `<stem>.faces.json` is read: each entry is
 `{"tag", "surface", "at_mm", "solid"}`, a `surface` (`{"kind": "plane", "point_mm", "normal"}`, `sphere`
 (`centre_mm`, `radius_mm`), `cylinder` (`axis_point_mm`, `axis`, `radius_mm`) or `cone` (`apex_mm`, `axis`,
@@ -156,6 +139,23 @@ interface (ADR-0067). A request without them names the run it always did.
 - A value that is not one (`h` or `k_n` not above 0, `k_s` or `thickness_mm` below 0, `a == b`) is
   `invalid_request` naming `joints[i]` or `bonds[i]`, before anything is looked up; a region the mesh lacks, or
   two that do not touch, is `invalid_request` after meshing.
+
+## Settings of a mesh
+
+Leave these out unless you have a reason. Each has a default that suits lens barrels and lenses of a few mm to some tens of mm. A value you give is part of the run id, except `warn_angle_deg`, and a value out of range or for the other mesher is `invalid_request` with the field's name.
+
+| Field | Mesher | Range | Default, and why | What you gain | What it costs |
+| --- | --- | --- | --- | --- | --- |
+| `warn_angle_deg` | both, `mesh` only | 0 to 70 degrees | 15: under it, results near the element start to suffer | a warning at the angle your analysis needs | at 0 nothing is said about a bad mesh |
+| `import_tolerance_mm` | `inhouse`, `step_path` | above 0 mm | 0.001: CAD files usually close their edges within it | a file whose edges do not quite meet can be read. It does not join two solids that do not quite touch, as Gmsh's `boolean_tolerance_mm` does | near the size of a real feature, it closes the feature |
+| `min_angle_deg` | `inhouse` | above 0 to 30 degrees | 20: the mesher reaches it on nearly every face | better-shaped surface triangles | more nodes; near 30 a face can be refused. Where edges run close together a triangle can stay under it: the mesh is made, and the result warns with the worst angle and its face |
+| `surface_angle_rad` | `inhouse` | above 0 to 1.5 rad | 0.3: about 21 triangles around a full circle | a smaller one follows a small fillet more closely | more nodes on every radius under about 1 mm; larger radii follow the chord and do not change |
+| `growth` | `inhouse` | above 0 mm per mm | 0.35: the interior coarsens without flat elements under a fine surface | a larger one gives fewer nodes | a larger one gives flatter elements; a much smaller one can reach the node limit |
+| `thin_walls` | `inhouse` | `false`, or `size_per_thickness` above 0 and `thinnest_per_size` from 0 to 1 over it (so give both when `size_per_thickness` is over 30) | 3 and 1/30: elements 3 times as long as the wall is thick keep their angles above 15 degrees in most walls, and a wall under 1/30 of `size_mm` would take too many | `false` is fast when a thin wall does not matter; a smaller `size_per_thickness` gives finer walls | `false` leaves flat elements in thin walls; a finer wall costs nodes with the square of its size over its thickness, and is not always better shaped |
+| `elements_per_turn` | `gmsh` | a whole number, at least 3 | off: Gmsh then looks at `size_mm` only | curved faces finer than flat ones | a tiny fillet asks for tiny elements, so give `min_size_mm` too |
+| `min_size_mm` | `gmsh` | above 0 to `size_mm` | none | a limit on how small Gmsh goes | a detail smaller than it is meshed roughly |
+
+`within_mm` is a setting of a point mount in `structural_static` and `modal` (above 0, at most the size of the mesh's largest element). Without it a mesh node must be at `at_mm` (within 1e-6 mm), so a wrong point is refused instead of holding the wrong place. With it, the nearest node within that distance is held, and the result's `mounts` names the node, where it is and how far from your point. Read it: with a large distance, the node held can be far from where you meant.
 
 ## Pretension
 

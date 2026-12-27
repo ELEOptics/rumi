@@ -144,6 +144,11 @@ fn a_bad_setting_is_an_invalid_request_by_name() {
         // The default thinnest_per_size, 1/30, is over 1/40.
         ("inhouse", "thin_walls", json!({"size_per_thickness": 40.0})),
         ("gmsh", "elements_per_turn", json!(2)),
+        ("gmsh", "elements_per_turn", json!(-1)),
+        ("gmsh", "elements_per_turn", json!(2.5)),
+        ("gmsh", "elements_per_turn", json!(1e10)),
+        ("inhouse", "thin_walls", json!({"size_per_thicknes": 4.0})),
+        ("inhouse", "thin_walls", json!("off")),
         ("gmsh", "min_size_mm", json!(5.5)),
     ];
     for (mesher, name, value) in cases {

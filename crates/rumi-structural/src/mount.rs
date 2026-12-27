@@ -103,7 +103,22 @@ fn near(mesh: &VolumeMesh, at: &Point3, within: DistTol) -> Result<usize, String
         ));
     }
     match nearest(mesh, at) {
-        Some((n, d)) if d <= tol => Ok(n),
+        Some((n, d)) if d <= tol => {
+            let there = COINCIDENT.length().value();
+            let ids = (mesh.nodes.iter().enumerate())
+                .filter(|(_, q)| distance(&mesh.nodes[n], q) <= there)
+                .map(|(i, _)| i.to_string())
+                .collect::<Vec<_>>();
+            if ids.len() > 1 {
+                return Err(format!(
+                    "point {xyz}: the nearest place, {d} mm away, has more than one node: {}. A bonded, jointed or cut face has a \
+                     node of each side there, and one alone would hold one side only; give a point nearer to a node off that \
+                     face, or hold a named face",
+                    ids.join(", ")
+                ));
+            }
+            Ok(n)
+        }
         Some((n, d)) => Err(format!(
             "point {xyz} is on no mesh node within {tol} mm; nearest node {n} at {d} mm"
         )),
@@ -123,7 +138,7 @@ fn near(mesh: &VolumeMesh, at: &Point3, within: DistTol) -> Result<usize, String
 /// says "no component given"); a mount whose `u` gives a non-finite value (the detail names the mount,
 /// the axis and the value); a component two constraints give different values (the detail names both).
 /// Two equal values are one constraint. A `NearPoint` holds the node nearest its point, the lowest-numbered of equals; one with no node within its
-/// `within` is refused like a `Point`, and so is a `within` that is not above zero or is over the size of the mesh's largest element.
+/// `within`, or with another node within `COINCIDENT` of the nearest, is refused like a `Point`, and so is a `within` that is not above zero or is over the size of the mesh's largest element.
 #[cfg(test)]
 pub(crate) fn resolve(
     mesh: &VolumeMesh,
@@ -369,6 +384,30 @@ mod tests {
             resolve(&mesh, &[], &[near(mid, 1.0)]).unwrap(),
             vec![(0, Axis::X, Length::new(0.0))]
         );
+    }
+
+    /// Given two tets with a node each at the same place, as a split interface has; when a point 0.2 mm from it is held at the nearest
+    /// node; then it is refused, naming both nodes and saying what to give instead; a point nearest another node is held.
+    /// oracle: property ADR-0019, a point mount holds one node or is refused
+    #[test]
+    fn a_nearest_place_of_two_nodes_is_refused() {
+        let mut m = two_tets();
+        m.nodes.push(m.nodes[1]);
+        m.tets[1][0] = 5;
+        let near = |at: Point3| Mount::NearPoint {
+            at,
+            within: DistTol::new(Length::new(0.5)),
+            u: [mm(0.0), None, None],
+        };
+        let e = resolve(&m, &[], &[near(p(1.2, 0.0, 0.0))]).expect_err("two nodes there");
+        let Error::Failed { what, detail } = e else {
+            panic!("{e:?}")
+        };
+        assert_eq!(what, "mount");
+        assert!(detail.contains("more than one node: 1, 5"), "{detail}");
+        assert!(detail.contains("bonded"), "{detail}");
+        let held = resolve(&m, &[], &[near(p(0.0, 0.0, 1.2))]).expect("one node there");
+        assert_eq!(held[0].0, 3);
     }
 
     /// Given a `within` of zero, of no number, or over the largest element; when it is mounted; then it is refused by the name
