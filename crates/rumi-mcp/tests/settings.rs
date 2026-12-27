@@ -141,6 +141,8 @@ fn a_bad_setting_is_an_invalid_request_by_name() {
             "thin_walls",
             json!({"size_per_thickness": 4.0, "thinnest_per_size": 0.3}),
         ),
+        // The default thinnest_per_size, 1/30, is over 1/40.
+        ("inhouse", "thin_walls", json!({"size_per_thickness": 40.0})),
         ("gmsh", "elements_per_turn", json!(2)),
         ("gmsh", "min_size_mm", json!(5.5)),
     ];
@@ -150,6 +152,9 @@ fn a_bad_setting_is_an_invalid_request_by_name() {
         assert_eq!(e.kind, "invalid_request", "{request}: {}", e.detail);
         assert!(e.detail.contains(name), "{request}: {}", e.detail);
     }
+    let gap = json!({"step_path": step("bar.step"), "size_mm": 5.0, "order": "linear", "mesher": "gmsh", "import_tolerance_mm": 0.002});
+    let e = call("mesh", &gap.to_string(), &runs).expect_err("the in-house mesher's");
+    assert!(e.detail.contains("boolean_tolerance_mm"), "{}", e.detail);
     let parts = json!({
         "parts": [{"kind": "spacer", "name": "s", "inner_radius_mm": 5.0, "outer_radius_mm": 8.0, "length_mm": 4.0}],
         "size_mm": 2.0, "order": "linear", "mesher": "inhouse", "import_tolerance_mm": 0.002

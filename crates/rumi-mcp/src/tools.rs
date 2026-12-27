@@ -601,7 +601,7 @@ pub(crate) struct MeshRequest {
     size_mm: f64,
     /// `quadratic` (Tet10) for a displacement, a stress or a frequency; `linear` (Tet4) is enough for a temperature, but too stiff in bending. No default (ADR-0097). Both meshers take both, for one or several parts or solids.
     order: OrderDto,
-    /// `gmsh` only (`inhouse` refuses it). Tolerance of the boolean fragment that bonds the import's solids, in mm (> 0, finite); absent, `rumi-core::tolerance::IMPORT_BOOLEAN` (1 um). Raise it for a dirty export whose parts do not quite touch.
+    /// `gmsh` only (`inhouse` has `import_tolerance_mm`, for the gaps inside one solid's own surface). Tolerance of the boolean fragment that bonds the import's solids, in mm (> 0, finite); absent, `rumi-core::tolerance::IMPORT_BOOLEAN` (1 um). Raise it for a dirty export whose parts do not quite touch.
     #[serde(default)]
     boolean_tolerance_mm: Option<f64>,
     /// `gmsh` (default) or `inhouse`.
@@ -619,10 +619,10 @@ pub(crate) struct MeshRequest {
     /// `mesh` only. The result warns when an element has a dihedral angle under this, in degrees (0 to 70; 0 turns the warning off). Absent, 15, where results near the element start to suffer. It changes the warning, not the mesh, and is not part of the run id.
     #[serde(default)]
     warn_angle_deg: Option<f64>,
-    /// `inhouse` with a `step_path` only: the largest gap at which the STEP's edges still close, in mm (> 0, finite). Absent, `rumi-core::tolerance::IMPORT_BOOLEAN` (1 um). Raise it for a file whose edges do not quite meet; near the size of a real feature it closes the feature.
+    /// `inhouse` with a `step_path` only: the largest gap at which the STEP's edges still close, in mm (> 0, finite). Absent, `rumi-core::tolerance::IMPORT_BOOLEAN` (1 um). Raise it for a file whose edges do not quite meet; near the size of a real feature it closes the feature. It does not join two solids that do not quite touch, as `gmsh`'s `boolean_tolerance_mm` does.
     #[serde(default)]
     import_tolerance_mm: Option<f64>,
-    /// `inhouse` only: the smallest angle the surface triangles aim for, in degrees (above 0, at most 30). Absent, 20. A larger one gives better-shaped triangles and more of them; near 30 a face may be refused.
+    /// `inhouse` only: the smallest angle the surface triangles aim for, in degrees (above 0, at most 30). Absent, 20. A larger one gives better-shaped triangles and more of them; near 30 a face may be refused. Where a triangle cannot reach it, the mesh is made and the result warns, but not at 20, the default, given or not.
     #[serde(default)]
     min_angle_deg: Option<f64>,
     /// `inhouse` only: the largest angle between the surface's normals at two corners of one triangle, in rad (above 0, at most 1.5). Absent, 0.3. It sets the mesh where a surface curves tightly (a radius under about 1 mm at the default chord); elsewhere the chord does. A smaller one follows a small fillet more closely with more triangles.
@@ -661,7 +661,7 @@ struct ThinWallSizesDto {
     /// The size of an element on a thin wall over the wall's thickness (above 0, finite; absent, 3).
     #[serde(default)]
     size_per_thickness: Option<f64>,
-    /// The thinnest wall treated, over `size_mm` (0 to 1 over `size_per_thickness`; absent, 1/30): a thinner one would take too many elements.
+    /// The thinnest wall treated, over `size_mm` (0 to 1 over `size_per_thickness`; absent, 1/30, so give it with a `size_per_thickness` over 30): a thinner one would take too many elements.
     #[serde(default)]
     thinnest_per_size: Option<f64>,
 }
@@ -675,7 +675,6 @@ impl MeshRequest {
             (!names.is_empty()).then(|| names.join(", "))
         };
         let inhouse = given(&[
-            ("import_tolerance_mm", self.import_tolerance_mm.is_some()),
             ("min_angle_deg", self.min_angle_deg.is_some()),
             ("surface_angle_rad", self.surface_angle_rad.is_some()),
             ("growth", self.growth.is_some()),
@@ -687,6 +686,12 @@ impl MeshRequest {
         ]);
         match self.mesher {
             MesherDto::Gmsh => {
+                if self.import_tolerance_mm.is_some() {
+                    return bad(
+                        "import_tolerance_mm: mesher inhouse only; for gmsh use boolean_tolerance_mm, the tolerance that bonds the solids"
+                            .into(),
+                    );
+                }
                 if let Some(names) = inhouse {
                     return bad(format!("{names}: mesher inhouse only"));
                 }

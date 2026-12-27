@@ -211,7 +211,8 @@ fn failed(detail: String) -> Error {
     }
 }
 
-fn min_angle(t: [Point3; 3]) -> f64 {
+/// The smallest angle of a triangle, in rad.
+pub(crate) fn min_angle(t: [Point3; 3]) -> f64 {
     let p = t.map(coords);
     (0..3)
         .map(|k| {

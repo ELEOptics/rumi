@@ -90,7 +90,8 @@ impl Degrees {
 /// included.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Settings {
-    /// The smallest angle the surface's triangles aim for, above zero and at most 30 degrees; `None` is 20 degrees.
+    /// The smallest angle the surface's triangles aim for, above zero and at most 30 degrees; `None` is 20 degrees. A triangle that
+    /// cannot reach it is kept, and the run warns of it ([`run_warnings`]) when it is not the default.
     pub min_angle: Option<Degrees>,
     /// The largest angle between the surface's normals at two corners of one triangle, above zero and at most
     /// [`MAX_SURFACE_ANGLE`]; `None` is `MESH_ANGLE`.
@@ -195,6 +196,38 @@ impl Settings {
         self.min_angle
             .and_then(|a| AngTol::new(a.angle().value()).ok())
             .unwrap_or(OVERLAY_MIN_ANGLE)
+    }
+
+    /// What `mesh` falls short of in the angle asked for ([`Self::min_angle`]): one text for the whole mesh, or `None` when every
+    /// surface triangle reaches it. Nothing is said of the default, given or not, which is one run (E2-04) and aims for 20 degrees without a promise
+    /// (spec E4-05, Postconditions).
+    fn angle_text(&self, mesh: &VolumeMesh) -> Option<String> {
+        let asked = (self.min_angle.map(Degrees::value)).filter(|a| *a != SURFACE_MIN_ANGLE_DEG)?;
+        // To a hundredth of a degree, as the text writes it, so that rounding is no shortfall.
+        let hundredths = |deg: f64| (deg * 100.0).round();
+        let under = (mesh.boundary.iter())
+            .flat_map(|(tag, tris)| tris.iter().map(move |t| (tag, *t)))
+            .map(|(tag, t)| {
+                (
+                    tag,
+                    t,
+                    interface::min_angle(t.map(|i| mesh.nodes[i])).to_degrees(),
+                )
+            })
+            .filter(|(_, _, deg)| hundredths(*deg) < hundredths(asked))
+            .collect::<Vec<_>>();
+        let (face, t, worst) = (under.iter()).min_by(|a, b| a.2.total_cmp(&b.2))?;
+        let faces = under.iter().map(|u| u.0).collect::<BTreeSet<_>>().len();
+        let all = mesh.boundary.values().map(Vec::len).sum::<usize>();
+        let c = t.map(|i| xyz_of(mesh.nodes[i]));
+        let [x, y, z] = [0, 1, 2].map(|k| (c[0][k] + c[1][k] + c[2][k]) / 3.0);
+        Some(format!(
+            "min_angle_deg: the surface triangles do not all reach the {asked} degrees asked for. The worst has {:.2} degrees, on \
+             face {face} near ({x:.3}, {y:.3}, {z:.3}) mm; {} of {all} are under {asked}, on {faces} face(s). Where edges meet at a \
+             sharp angle or run close together no mesh reaches it; elsewhere a smaller size_mm can help.",
+            (worst * 100.0).floor() / 100.0,
+            under.len(),
+        ))
     }
 
     /// Writes the settings given into a run's `params.json` object. `min_angle_deg` is always there, at 20 when not given.
@@ -329,7 +362,8 @@ fn dropped_text(error: &str) -> String {
 
 /// What the run directory `run_dir` of this mesher warns of, as said on stderr when it was made and when it is reused: the
 /// gaps of its file ([`rumi_mesh_surf::file_gaps`], ADR-0093), the largest first and at most 20 one by one, then a thin-wall cap it
-/// was meshed without, then the walls left past their chord and an improvement pass stopped at its node limit (spec E4-09, Run).
+/// was meshed without, then the walls left past their chord, an improvement pass stopped at its node limit and surface triangles under
+/// the caller's [`Settings::min_angle`] (spec E4-09, Run).
 /// Empty when there is nothing to warn of. A low angle is not in it: the `mesh` tool reads that off the mesh.
 ///
 /// # Errors
@@ -2687,8 +2721,18 @@ struct Meshed {
     dropped: Option<String>,
     /// The gaps of the file, at those chords.
     gaps: Gaps,
-    /// What the mesh falls short in ([`wall_texts`], [`limit_text`]).
+    /// What the mesh falls short in ([`wall_texts`], [`limit_text`], [`Settings::angle_text`]).
     texts: Vec<String>,
+}
+
+impl Meshed {
+    /// Says on stderr, and keeps for the run, that the surface does not reach the angle asked for.
+    fn note_angle(&mut self, settings: &Settings) {
+        if let Some(text) = settings.angle_text(&self.mesh) {
+            warn_texts(std::slice::from_ref(&text));
+            self.texts.push(text);
+        }
+    }
 }
 
 /// How one run of the mesher made its mesh.
@@ -2942,6 +2986,7 @@ pub fn mesh_step_set(
                 .and_then(validated)
                 .map_err(|e| made.gaps.blame(e))?;
         }
+        made.note_angle(settings);
         Ok(made)
     })
 }
@@ -3186,6 +3231,7 @@ pub fn mesh_parts_run_set(
                 .and_then(validated)
                 .map_err(|e| made.gaps.blame(e))?;
         }
+        made.note_angle(settings);
         Ok(made)
     })
 }

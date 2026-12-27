@@ -133,8 +133,9 @@ impl Grading {
             }
             if !(m >= 0.0 && m <= 1.0 / k) {
                 return bad(format!(
-                    "thin_walls.thinnest_per_size: {m} must be from 0 to 1 / size_per_thickness ({}), above which no wall is treated",
-                    1.0 / k
+                    "thin_walls.thinnest_per_size: {m} must be from 0 to 1 / size_per_thickness ({}), above which no wall is treated; left out, it is 1/{:.0}",
+                    1.0 / k,
+                    1.0 / ThinWalls::default().thinnest_per_size.value()
                 ));
             }
         }

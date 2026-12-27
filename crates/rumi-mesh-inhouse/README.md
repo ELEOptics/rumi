@@ -127,7 +127,8 @@ One or several solids per model. Several solids become one bonded mesh (below).
   `settings`): the caller's settings besides the size and the chords. The entries above are these with `Settings::default()`. `Settings::check`
   refuses a value out of its range as `Failed { what: "setting" }`, naming the setting. `params.json` has a setting only when it is given (`surface_angle_rad`,
   `growth`, `thin_walls`), so the default keeps its id; `min_angle_deg` is always there. `min_angle` also is the angle the overlay aims for
-  (`interface::overlay_angled`), which refuses a triangle only under 20 degrees, or under `min_angle` where that is less. Tested by `tests/settings.rs`.
+  (`interface::overlay_angled`), which refuses a triangle only under 20 degrees, or under `min_angle` where that is less. Any surface triangle under a
+  `min_angle` other than the default 20 is kept and warned of (`Settings::angle_text`, in `mesh_notes.json` and `run_warnings`). Tested by `tests/settings.rs`.
   Ranges, reasons, gain and cost: `docs/agent-guide.md`, "Settings of a mesh".
 - Solids that may bond, directly or through others (`facing_groups`), are meshed under one surface size field (row
   graded-surface): each solid's first pass gives its thin walls, and where the group has any, every solid of it is meshed

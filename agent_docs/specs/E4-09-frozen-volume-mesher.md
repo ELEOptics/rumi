@@ -134,7 +134,9 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
 - Run (CR [#3508]): when the mesh falls short of what was asked, the run also holds `mesh_notes.json`, `{"warnings": ["<one text per
   shortfall>"]}`: one for each face with a wall quad still past its chord after the rounds of Split to recover, with the largest
   distance, the chord, the number of quads and the worst one's place, and one for each solid whose improvement pass stopped adding nodes
-  at `max_nodes` (`ops.capped`). A text names the solid's part when there are several. The texts go to stderr when the mesh is made and
+  at `max_nodes` (`ops.capped`); and one for the whole mesh when the caller's minimum angle is not 20 degrees and a boundary triangle is under it, compared to
+  a hundredth of a degree (CR [#3520]): the angle asked for, the smallest one reached, its face and place, how many triangles are under it and on how many
+  faces. A text names the solid's part when there are several. The texts go to stderr when the mesh is made and
   again on every reuse of the run. The run's id does not depend on it, and any other run has no such file.
 - Errors: `Failed { what: "chord" }` for a chord not finite, not above zero or over `h`, before anything is read or
   meshed; and for a tag no face has, before the runs root is touched for parts, and leaving no run for a STEP.

@@ -13,7 +13,7 @@ use rumi_core::units::{Length, Point3, Ratio};
 use rumi_mesh::VolumeMesh;
 use rumi_mesh_inhouse::{
     Chords, Degrees, Order, Settings, Spec, ThinWallSetting, ThinWalls, mesh_parts_run_chords,
-    mesh_parts_run_set, mesh_step_chords, mesh_step_set,
+    mesh_parts_run_set, mesh_step_chords, mesh_step_set, run_warnings,
 };
 use rumi_parts::{PartSpec, Ring, axis_frame};
 use rumi_validate::Validate;
@@ -102,6 +102,106 @@ fn smallest_angle(m: &VolumeMesh) -> f64 {
         }
     }
     least.to_degrees()
+}
+
+/// Given two small bonded rings; when they are meshed at 1 mm asking for 30 degrees, which the triangles between their close
+/// outlines cannot reach; then the run warns of it, made and reused, with the angle asked for, the worst one reached, how many triangles are
+/// under it, and the face and place of the worst. Asked for the default, 20, or for an angle every triangle reaches, it has no
+/// such note.
+/// oracle: closed-form each boundary triangle's angles from its corners, computed here
+#[test]
+fn an_angle_not_reached_is_warned_of() {
+    let root = scratch("settings-angle-not-reached");
+    let rings = [
+        ring("a", 0.0, [1.0, 2.0, 1.0]),
+        ring("b", 1.0, [0.8, 2.2, 1.0]),
+    ];
+    let made = |deg: Option<f64>| {
+        let settings = Settings {
+            min_angle: deg.map(Degrees::new),
+            ..Settings::default()
+        };
+        let chords = Chords::default();
+        mesh_parts_run_set(&rings, mm(1.0), Order::Linear, &chords, &settings, &root)
+            .expect("meshes")
+    };
+    let (run, mesh) = made(Some(30.0));
+    let texts = run_warnings(&run.dir).expect("the notes");
+    let text = (texts.iter().find(|t| t.contains("min_angle_deg")))
+        .unwrap_or_else(|| panic!("no warning: {texts:?}"));
+    let worst = smallest_angle(&mesh);
+    assert!(worst < 29.9, "the fixture reaches the angle: {worst}");
+    assert!(text.contains("the 30 degrees asked for"), "{text}");
+    assert!(
+        text.contains(&format!("{:.2} degrees", (worst * 100.0).floor() / 100.0)),
+        "{worst}: {text}"
+    );
+    let angles = |m: &VolumeMesh| -> Vec<(String, f64)> {
+        let one = |t: &[usize; 3]| {
+            let mut only = m.clone();
+            only.boundary = [("t".to_string(), vec![*t])].into();
+            smallest_angle(&only)
+        };
+        (m.boundary.iter())
+            .flat_map(|(tag, ts)| ts.iter().map(move |t| (tag.clone(), t)))
+            .map(|(tag, t)| (tag, one(t)))
+            .collect()
+    };
+    let all = angles(&mesh);
+    let under = all.iter().filter(|(_, a)| *a < 29.995).count();
+    assert!(
+        text.contains(&format!("{under} of {} ", all.len())),
+        "{under}: {text}"
+    );
+    assert!(
+        (all.iter().filter(|(_, a)| *a < worst + 1e-9)).any(|(tag, _)| text.contains(tag.as_str())),
+        "{text}"
+    );
+    let (again, _) = made(Some(30.0));
+    assert!(again.hit);
+    assert_eq!(run_warnings(&again.dir).expect("the notes"), texts);
+
+    for deg in [None, Some(20.0), Some(5.0)] {
+        let (run, _) = made(deg);
+        assert_eq!(
+            run_warnings(&run.dir).expect("no notes"),
+            [""; 0],
+            "{deg:?}"
+        );
+        assert!(!run.dir.join("mesh_notes.json").exists(), "{deg:?}");
+    }
+}
+
+/// Given a STEP of one solid, so with nothing bonded, some of whose triangles stay far under 30 degrees; when it is meshed asking for
+/// 30; then the mesh is made, not refused, and the run warns with the worst angle.
+/// oracle: closed-form each boundary triangle's angles from its corners, computed here
+#[test]
+fn an_unbonded_face_under_the_angle_is_warned_of() {
+    let root = scratch("settings-angle-unbonded");
+    let step = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/band.step");
+    let spec = Spec {
+        max_edge: mm(3.0),
+        import_tolerance: IMPORT_BOOLEAN.length(),
+    };
+    let settings = Settings {
+        min_angle: Some(Degrees::new(30.0)),
+        ..Settings::default()
+    };
+    let chords = Chords::default();
+    let (run, mesh) =
+        mesh_step_set(&step, &spec, &[], Order::Linear, &chords, &settings, &root).expect("meshes");
+    let worst = smallest_angle(&mesh);
+    assert_eq!(mesh.regions.len(), mesh.tets.len());
+    assert!(mesh.regions.iter().all(|r| *r == mesh.regions[0]));
+    assert!(worst < 20.0, "the fixture reaches the angle: {worst}");
+    let texts = run_warnings(&run.dir).expect("the notes");
+    let worst = format!("{:.2} degrees", (worst * 100.0).floor() / 100.0);
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.contains("min_angle_deg") && t.contains(&worst)),
+        "{worst}: {texts:?}"
+    );
 }
 
 /// Given parts and a STEP; when they are meshed with no setting given; then the run is the one `mesh_parts_run_chords` and
@@ -317,6 +417,17 @@ fn a_setting_out_of_range_is_refused_by_name() {
         (growth(f64::INFINITY), "growth"),
         (thin(0.0, 0.0), "thin_walls.size_per_thickness"),
         (thin(3.0, 0.4), "thin_walls.thinnest_per_size"),
+        // The default, 1/30, is over the most a wall this coarse may have, 1/40.
+        (
+            Settings {
+                thin_walls: ThinWallSetting::On(ThinWalls {
+                    size_per_thickness: Ratio::new(40.0),
+                    ..ThinWalls::default()
+                }),
+                ..Settings::default()
+            },
+            "thin_walls.thinnest_per_size: 0.03333333333333333 must be from 0 to 1 / size_per_thickness (0.025)",
+        ),
     ] {
         let chords = Chords::default();
         let refused =
