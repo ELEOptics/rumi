@@ -132,7 +132,7 @@ the band and the margin); A3's largest corner-node difference against CalculiX. 
 | #3484 | ADR-0088 and `TIE_REACH` say the reach is in the face's plane (CR #3483) | wording only, because #3474 brought the code back to ADR-0079 and these two texts own the rule; considered leaving it to the ADR's verdict, ruled out because the user would then decide on the old rule | `agent_docs/adr/0088-hex-lens-ties.md` (core), `crates/rumi-core/src/tolerance.rs` (core, one doc comment) | rustdoc and the docs build | A tie refuses a gap normal to the master face |
 | #3485 | `drop_regions`: a malformed mesh is refused, and not blamed on `hex_solids` | an own `what` for a face no cell owns, because the tools map `drop` to the caller's request; a quad tag is refused because dropping it is silent; considered restoring the quad code, ruled out because no accepted mesh has quads | `crates/rumi-mesh/src/merge.rs`, `crates/rumi-mesh/README.md`, `crates/rumi-mcp/src/hex_lenses.rs` (doc), `crates/rumi-mcp/src/tools.rs` | `merge::tests` on a quad tag; `tools::tests` on the error's kind | `drop_regions`: no quad code, and an unowned triangle is an error |
 
-### M2: The structural run on the tied mesh GitHub: `P3390 M2: The structural run on the tied mesh`
+### M2: The structural run on the tied mesh ✅ done 2026-12-26 GitHub: `P3390 M2: The structural run on the tied mesh`
 
 Demo: `rumi structural_static` on M1's thermal run prints a run id; `stress.json` has hex and wedge entries; a picture
 of `u_z` on the six optical faces; A4's table (mean `u_z` per face, both runs at both sizes, the band and the margin)
@@ -207,3 +207,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-26 headless: Review M2 round 1 (1 blocking): CR #3498 accepted as work item #3500; its one Core line is spec E8-01's, wording only, a file the plan's approval lists (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-26 headless: backlog #3501 and #3499 into M2, #3499 done within #3500 (row: milestone acceptance within the plan).
 - 2026-12-26 headless: #3500's Files grew from 6 to 12 while it ran: the same sentence stood in more comments and READMEs, and a second round for each would cost more than one sweep (row: Split, CR triage, commit order, wave dispatch).
+- 2026-12-26 review M2 round 2: 0 blocking, nothing pulled in. M2 ticked.
+- 2026-12-26 headless: M2 accepted (row: milestone acceptance within the plan): A4 and A5 have machine oracles, and no `proposed` ADR was exercised.
