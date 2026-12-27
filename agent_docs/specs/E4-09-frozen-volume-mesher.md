@@ -126,6 +126,11 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
   more there are), and again on every reuse of the run. A text names the solid's part when there are several, the face, the edge or
   vertex, the gap, the chord and their sum, and says that the file may have been read wrongly when the gap is over `h`. When the mesh
   fails, the error's detail ends with the largest gap as a possible cause. The run's id does not depend on it.
+- Run (CR [#3508]): when the mesh falls short of what was asked, the run also holds `mesh_notes.json`, `{"warnings": ["<one text per
+  shortfall>"]}`: one for each face with a wall quad still past its chord after the rounds of Split to recover, with the largest
+  distance, the chord, the number of quads and the worst one's place, and one for each solid whose improvement pass stopped adding nodes
+  at `max_nodes` (`ops.capped`). A text names the solid's part when there are several. The texts go to stderr when the mesh is made and
+  again on every reuse of the run. The run's id does not depend on it, and any other run has no such file.
 - Errors: `Failed { what: "chord" }` for a chord not finite, not above zero or over `h`, before anything is read or
   meshed; and for a tag no face has, before the runs root is touched for parts, and leaving no run for a STEP.
 - Run: `params.json` adds `chord_mm` (when `default` is given) and `chord_by_tag` (`[{"chord_mm", "tag"}]`, sorted by
@@ -144,7 +149,7 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
   again and makes the wall swap on it, as E4-08 step 1's split rounds recover again. Only the last surface is refined: the
   frozen driver never changes a wall after the swap, so what the test reads is the same before the refinement as after it.
   It makes at most `RESTORE_SPLIT_ROUNDS` such rounds
-  (E4-08's cap, 6). A quad still past its chord after them is kept, and the bullet above holds for it. The frozen
+  (E4-08's cap, 6). A quad still past its chord after them is kept, the bullet above holds for it, and the run warns of it (Run). The frozen
   mesher's contract is unchanged, because its surface is the split one. The mesh's nodes are the sized surface's, then
   the split nodes in the order they were added, then the volume stage's own. A run with no such quad is node for node
   the mesh it was before.
@@ -676,4 +681,5 @@ edges.
 [#3417]: https://github.com/ELEOptics/rumi/issues/3417
 [#3486]: https://github.com/ELEOptics/rumi/issues/3486
 [#3432]: https://github.com/ELEOptics/rumi/issues/3432
+[#3508]: https://github.com/ELEOptics/rumi/issues/3508
 [#3488]: https://github.com/ELEOptics/rumi/issues/3488
