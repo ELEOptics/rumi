@@ -35,7 +35,7 @@ fn spacer() -> serde_json::Value {
 #[test]
 fn a_mesh_of_parts_is_the_core_call() {
     let root = runs("a_mesh_of_parts_is_the_core_call");
-    let request = serde_json::json!({"parts": [spacer()], "size_mm": 1.0, "mesher": "inhouse"});
+    let request = serde_json::json!({"parts": [spacer()], "size_mm": 1.0, "order": "linear", "mesher": "inhouse"});
     let out = call("mesh", &request.to_string(), &root).expect("mesh call");
     assert_eq!(out.result["hit"], false);
     assert_eq!(out.result["regions"], serde_json::json!(["spacer"]));
@@ -86,7 +86,7 @@ fn a_quadratic_inhouse_mesh_of_parts_runs_thermal_steady() {
     let out = call("thermal_steady", &request.to_string(), &root).expect("thermal call");
     let meshed = call("mesh", &mesh.to_string(), &root).expect("Tet10 mesh call");
     assert_eq!(meshed.result["hit"], true);
-    let linear = serde_json::json!({"parts": [spacer()], "size_mm": 1.0, "mesher": "inhouse"});
+    let linear = serde_json::json!({"parts": [spacer()], "size_mm": 1.0, "order": "linear", "mesher": "inhouse"});
     let tet4 = call("mesh", &linear.to_string(), &root).expect("Tet4 mesh call");
     assert_ne!(tet4.run_id, meshed.run_id);
     assert_eq!(tet4.result["tets"], meshed.result["tets"]);
@@ -184,29 +184,35 @@ fn a_bad_parts_request_is_refused_typed() {
         call("mesh", &request.to_string(), &root).expect_err("the request is refused")
     };
     let both = refused(serde_json::json!({
-        "step_path": "a.step", "parts": [spacer()], "size_mm": 1.0, "mesher": "inhouse"
+        "step_path": "a.step", "parts": [spacer()], "size_mm": 1.0, "order": "linear", "mesher": "inhouse"
     }));
     assert_eq!(both.kind, "invalid_request", "{}", both.detail);
     assert!(both.detail.contains("not both"), "{}", both.detail);
-    let neither = refused(serde_json::json!({"size_mm": 1.0, "mesher": "inhouse"}));
+    let neither =
+        refused(serde_json::json!({"size_mm": 1.0, "order": "linear", "mesher": "inhouse"}));
     assert_eq!(neither.kind, "invalid_request", "{}", neither.detail);
-    let gmsh = refused(serde_json::json!({"parts": [spacer()], "size_mm": 1.0}));
+    let gmsh = refused(serde_json::json!({"parts": [spacer()], "size_mm": 1.0, "order": "linear"}));
     assert_eq!(gmsh.kind, "invalid_request", "{}", gmsh.detail);
     assert!(gmsh.detail.contains("inhouse"), "{}", gmsh.detail);
-    let none = refused(serde_json::json!({"parts": [], "size_mm": 1.0, "mesher": "inhouse"}));
+    let none = refused(
+        serde_json::json!({"parts": [], "size_mm": 1.0, "order": "linear", "mesher": "inhouse"}),
+    );
     assert_eq!(none.kind, "invalid_request", "{}", none.detail);
     let kind = refused(serde_json::json!({
-        "parts": [{"kind": "cone", "name": "c"}], "size_mm": 1.0, "mesher": "inhouse"
+        "parts": [{"kind": "cone", "name": "c"}], "size_mm": 1.0, "order": "linear", "mesher": "inhouse"
     }));
     assert_eq!(kind.kind, "invalid_request", "{}", kind.detail);
     let mut extra = spacer();
     extra["chamfer_mm"] = 0.1.into();
-    let field = refused(serde_json::json!({"parts": [extra], "size_mm": 1.0, "mesher": "inhouse"}));
+    let field = refused(
+        serde_json::json!({"parts": [extra], "size_mm": 1.0, "order": "linear", "mesher": "inhouse"}),
+    );
     assert_eq!(field.kind, "invalid_request", "{}", field.detail);
     let mut inside_out = spacer();
     inside_out["inner_radius_mm"] = 13.0.into();
-    let ring =
-        refused(serde_json::json!({"parts": [inside_out], "size_mm": 1.0, "mesher": "inhouse"}));
+    let ring = refused(
+        serde_json::json!({"parts": [inside_out], "size_mm": 1.0, "order": "linear", "mesher": "inhouse"}),
+    );
     assert_eq!(ring.kind, "invalid_request", "{}", ring.detail);
     assert!(ring.detail.contains("spacer"), "{}", ring.detail);
 
@@ -216,7 +222,7 @@ fn a_bad_parts_request_is_refused_typed() {
             "kind": "capped_disc", "name": "ball", "radius_mm": 2.0, "thickness_mm": 3.0,
             "front": {"curvature_radius_mm": 2.5}
         }],
-        "size_mm": 1.0, "mesher": "inhouse"
+        "size_mm": 1.0, "order": "linear", "mesher": "inhouse"
     }));
     assert_eq!(ball.kind, "not_implemented", "{}", ball.detail);
     assert!(!root.exists(), "a refused request made {}", root.display());
@@ -306,7 +312,7 @@ fn a_frame_that_is_not_orthonormal_is_invalid_request() {
     ] {
         let mut part = spacer();
         part["frame"] = frame.clone();
-        let request = serde_json::json!({"parts": [part], "size_mm": 1.0, "mesher": "inhouse"});
+        let request = serde_json::json!({"parts": [part], "size_mm": 1.0, "order": "linear", "mesher": "inhouse"});
         let e = call("mesh", &request.to_string(), &root).expect_err("the frame is refused");
         assert_eq!(e.kind, "invalid_request", "{frame}: {}", e.detail);
         assert!(e.detail.contains("frame"), "{frame}: {}", e.detail);
@@ -324,8 +330,7 @@ fn a_tag_two_parts_give_is_invalid_request() {
         "kind": "disc", "name": "plate", "radius_mm": 20.0, "thickness_mm": 2.0,
         "front_tag": "spacer:outer", "frame": {"origin_mm": [0.0, 0.0, 10.0]}
     });
-    let request =
-        serde_json::json!({"parts": [spacer(), disc], "size_mm": 1.0, "mesher": "inhouse"});
+    let request = serde_json::json!({"parts": [spacer(), disc], "size_mm": 1.0, "order": "linear", "mesher": "inhouse"});
     let e = call("mesh", &request.to_string(), &root).expect_err("the tag is refused");
     assert_eq!(e.kind, "invalid_request", "{}", e.detail);
     assert!(e.detail.contains("spacer:outer"), "{}", e.detail);
