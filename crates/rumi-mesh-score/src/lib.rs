@@ -2,8 +2,9 @@
 //!
 //! Each model is meshed by `rumi_mesh_inhouse` in a process of its own, this crate's binary (`rumi-mesh-score one`),
 //! under a CPU-time limit (`ulimit -t`, POSIX `RLIMIT_CPU`), so a model that never finishes costs its budget and no
-//! more, and a panic is an outcome, not a lost run. CPU time, not wall time, so the outcome does not depend on the
-//! machine's load. The scoreboard is one [`Entry`] per model, written as `scoreboard.json` in a `rumi-jobs` run
+//! more, and a panic is an outcome, not a lost run. CPU time, not wall time, so waiting for a busy machine costs a model
+//! nothing; a CPU second still does less work there, so the outcome of a model near its limit depends on the machine and
+//! its load (ADR-0098). The scoreboard is one [`Entry`] per model, written as `scoreboard.json` in a `rumi-jobs` run
 //! ([`write_board`]); [`regressions`] compares it with a committed [`Baseline`].
 //!
 //! The outcomes are in R11's order, best first: [`Outcome::Pass`], [`Outcome::UnderBar`], [`Outcome::Checks`],
