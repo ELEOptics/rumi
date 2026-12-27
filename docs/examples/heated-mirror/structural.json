@@ -1,0 +1,11 @@
+{
+  "thermal_run_id": "THERMAL_RUN_ID",
+  "t_ref_k": 293.15,
+  "materials": {"mirror": {"e_pa": 73.0e9, "nu": 0.16, "alpha_per_k": 0.52e-6}},
+  "rollers": [],
+  "mounts": [
+    {"at_mm": [100.0, 0.0, 0.0], "u_mm": [null, 0.0, 0.0]},
+    {"at_mm": [-100.0, 0.0, 0.0], "u_mm": [null, 0.0, 0.0]},
+    {"at_mm": [0.0, 100.0, 0.0], "u_mm": [0.0, null, 0.0]}
+  ]
+}

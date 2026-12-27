@@ -20,4 +20,6 @@ serde_json = { workspace = true }
 
 [dev-dependencies]
 rumi-materials = { path = "../rumi-materials" }
+rumi-mesh-inhouse = { path = "../rumi-mesh-inhouse" }   # examples/
+rumi-parts = { path = "../rumi-parts" }   # examples/
 rumi-thermal = { path = "../rumi-thermal" }
