@@ -13,7 +13,7 @@ use rumi_mesh::{Axis, FacePlane, ModalFields, ShakeFields, VolumeMesh};
 use rumi_validate::SolveFor;
 use serde_json::{Value, json};
 
-use crate::{ElasticMaterial, Mount, failed, owned_constraints, refuse_folded, tag_nodes};
+use crate::{ElasticMaterial, Mount, failed, mount, owned_constraints, refuse_folded, tag_nodes};
 
 /// The inputs of [`run_modal`]: a material and a density per region (keyed as
 /// [`crate::StaticInput::materials`]), the supports as a static run takes them, how many modes, and an
@@ -102,19 +102,9 @@ fn supports_bytes(
         .iter()
         .map(|(p, a)| json!({"plane_axis": format!("{:?}", p.axis), "at_mm": p.at.value(), "fixes": format!("{a:?}")}))
         .collect();
-    let mm = |u: &[Option<Length>; 3]| u.map(|c| c.map(|c| c.value()));
-    let mounts_json: Vec<Value> = mounts
-        .iter()
-        .map(|m| match m {
-            Mount::Face { name, u } => json!({"face": name, "u_mm": mm(u)}),
-            Mount::Point { at, u } => {
-                json!({"point_mm": [at.x.value(), at.y.value(), at.z.value()], "u_mm": mm(u)})
-            }
-        })
-        .collect();
     Ok((
         serde_json::to_vec(&rollers_json).map_err(json_err)?,
-        serde_json::to_vec(&mounts_json).map_err(json_err)?,
+        serde_json::to_vec(&mount::inputs_json(mounts)).map_err(json_err)?,
     ))
 }
 
@@ -381,10 +371,12 @@ pub fn run_modal_on_mesh(
             })
             .collect();
 
-        for (name, value) in [
-            ("modes.json", modes_json),
-            ("fields.json", Value::from(fields)),
-        ] {
+        let files = [
+            ("modes.json", Some(modes_json)),
+            ("fields.json", Some(Value::from(fields))),
+            (mount::MOUNTS, mount::near_json(mesh, mounts)),
+        ];
+        for (name, value) in files.into_iter().filter_map(|(n, v)| Some((n, v?))) {
             let text = serde_json::to_vec_pretty(&value).map_err(json_err)?;
             std::fs::write(run.dir.join(name), text)?;
         }
