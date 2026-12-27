@@ -10,9 +10,10 @@ use rumi_core::{Density, Error, Length, Ratio};
 use rumi_fem::{BaseShake, Modes, ShakeResponse, Spectrum};
 use rumi_jobs::{Run, RunId};
 use rumi_mesh::{Axis, FacePlane, ModalFields, ShakeFields, VolumeMesh};
+use rumi_validate::SolveFor;
 use serde_json::{Value, json};
 
-use crate::{ElasticMaterial, Mount, failed, owned_constraints, tag_nodes};
+use crate::{ElasticMaterial, Mount, failed, owned_constraints, refuse_folded, tag_nodes};
 
 /// The inputs of [`run_modal`]: a material and a density per region (keyed as
 /// [`crate::StaticInput::materials`]), the supports as a static run takes them, how many modes, and an
@@ -33,7 +34,8 @@ pub struct ModalInput<'a> {
     pub base_shake: Option<&'a BaseShake>,
 }
 
-/// [`run_modal_on_mesh`] after it opens `mesh_run`'s mesh with `rumi_mesh_gmsh::open_mesh`.
+/// [`run_modal_on_mesh`] after it opens `mesh_run`'s mesh with `rumi_mesh_gmsh::open_mesh`, whose refusal is
+/// `Error::Failed` (`mesh run`).
 pub fn run_modal(mesh_run: &RunId, input: &ModalInput, runs_root: &Path) -> Result<RunId, Error> {
     let mesh = rumi_mesh_gmsh::open_mesh(&runs_root.join(mesh_run.as_str()))
         .map_err(|e| failed("mesh run", e.to_string()))?;
@@ -151,7 +153,8 @@ fn shake_json(shake: &BaseShake) -> Value {
 /// Refused before the run starts: a region with no material or no density, or a key naming no region
 /// (`material`); a density that is not positive and finite (`material`); no mode (`modes`); a mount with
 /// a non-zero value, or the cases [`crate::run_static`] refuses for a support (`mount`, `face
-/// selection`); a shake [`BaseShake::check`] refuses (`base shake`). Refused with no run left: a solve
+/// selection`); a shake [`BaseShake::check`] refuses (`base shake`); a Tet10 mesh with an element that a curved
+/// edge folds where the stiffness or the mass matrix reads it (`invalid mesh`, ADR-0099). Refused with no run left: a solve
 /// that fails or more modes than free components (`modal solve`), and a shake of a body with a
 /// rigid-body mode (`base shake`). Run inputs `material`, `density`, `rollers`, `mounts`, `modes` and,
 /// when given, `base_shake`; a repeated request reuses the run.
@@ -241,6 +244,12 @@ pub fn run_modal_on_mesh(
         ("modes", &modes_bytes),
     ];
     inputs.extend(shake_bytes.as_deref().map(|b| ("base_shake", b)));
+    refuse_folded(
+        mesh,
+        SolveFor::Frequency,
+        "No frequencies can be solved on this mesh: use linear elements, a smaller size or, for a Gmsh mesh, the \
+         in-house mesher",
+    )?;
     let run = Run::start(
         runs_root,
         "rumi-modal",

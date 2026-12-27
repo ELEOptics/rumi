@@ -9,6 +9,7 @@ pub use step_import::{StepBbox, StepMass, StepSummary, StepVolume, step_import};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
+use std::io::Write as _;
 use std::path::Path;
 use std::process::Command;
 
@@ -16,7 +17,7 @@ use rumi_core::Length;
 use rumi_core::tolerance::{IMPORT_BOOLEAN, PROBE};
 use rumi_jobs::Run;
 use rumi_mesh::VolumeMesh;
-use rumi_validate::{Report, Validate};
+use rumi_validate::{Folded, Report, SolveFor, Validate, folded};
 use serde::Deserialize;
 
 /// The Gmsh version rumi is pinned to (`tools/oracle-gmsh/requirements.txt`).
@@ -75,6 +76,10 @@ pub enum Error {
         /// The setting by its name in `params.json`, the value and the range.
         detail: String,
     },
+    /// The Tet10 mesh [`open_mesh`] read has elements folded by a curved edge, on which no displacement can be
+    /// solved (ADR-0099). [`mesh_step`] passes it through. `Display` starts with `invalid mesh`, says how many there
+    /// are and where the first is, and what to ask for instead.
+    Folded(Folded),
 }
 
 /// How many violations [`Error::InvalidMesh`] displays before `; and <k> more`.
@@ -119,6 +124,11 @@ impl std::fmt::Display for Error {
                 }
                 Ok(())
             }
+            Error::Folded(folded) => write!(
+                f,
+                "invalid mesh: {folded}. No displacement can be solved on this mesh: use the in-house mesher, a \
+                 smaller size, or linear elements (they give the same temperature, but a less accurate displacement)"
+            ),
         }
     }
 }
@@ -184,7 +194,9 @@ pub struct MeshSpec {
 
 /// [`mesh_step`] with a [`MeshSpec`]: `Linear` is `mesh_step(step, spec.size, runs_root)`; `Quadratic` meshes
 /// the same way with `"order": 2` in `params.json` (protocol v7), so the mesh has `tet_mids` and
-/// `boundary_mids` and a different run id.
+/// `boundary_mids` and a different run id. Gmsh puts each boundary mid-edge node on the CAD geometry, which can fold
+/// an element beside a small curved feature: [`Error::Folded`] when no displacement can be solved on the mesh, else a
+/// warning on stderr ([`mesh_warnings`], ADR-0099).
 pub fn mesh_step_spec(
     step: &Path,
     spec: &MeshSpec,
@@ -368,6 +380,7 @@ fn mesh_step_ordered(
     })?;
     if run.hit {
         let mesh = open_mesh(&run.dir)?;
+        warn(&mesh);
         return Ok((run, mesh));
     }
     // A miss builds in a temporary directory; only a mesh that opens is published, so a failed or
@@ -381,7 +394,37 @@ fn mesh_step_ordered(
         }
     };
     let run = run.finish()?;
+    warn(&mesh);
     Ok((run, mesh))
+}
+
+/// Says [`mesh_warnings`] on stderr.
+fn warn(mesh: &VolumeMesh) {
+    for text in mesh_warnings(mesh) {
+        // Not `eprintln!`, which panics when stderr is closed: the mesh is made.
+        let _ = writeln!(std::io::stderr(), "warning: {text}");
+    }
+}
+
+/// What a mesh that [`open_mesh`] opens is warned of: a Tet10 element folded where frequencies or the stress at the
+/// nodes read it, but not where a displacement does (ADR-0099). [`mesh_step_spec`] says it on stderr when it makes the
+/// mesh and when it reuses the run. Empty when there is nothing to warn of.
+pub fn mesh_warnings(mesh: &VolumeMesh) -> Vec<String> {
+    let frequency = folded(mesh, SolveFor::Frequency);
+    let stress = folded(mesh, SolveFor::NodalStress);
+    let (found, lost) = match (frequency, stress) {
+        (None, None) => return Vec::new(),
+        (Some(f), Some(s)) => (
+            f.union(s),
+            "neither frequencies nor the stress at the nodes",
+        ),
+        (None, Some(s)) => (s, "not the stress at the nodes"),
+        (Some(f), None) => (f, "not frequencies"),
+    };
+    vec![format!(
+        "{found}. A displacement can be solved on this mesh, but {lost}. Where that is needed, use a smaller size or, \
+         for a Gmsh mesh, the in-house mesher"
+    )]
 }
 
 /// Writes the inputs into `dir` and runs `mesh.py` there.
@@ -433,7 +476,9 @@ fn read_named<T>(path: &Path, read: impl FnOnce(&Path) -> std::io::Result<T>) ->
 /// interior surface, on a surface another name already took, or equal to another surface's
 /// `gmsh:<id>` tag is [`Error::FaceMap`]. The named mesh then runs every `rumi-validate` check; any
 /// violation, or no check run (a mesh with no tets), is [`Error::InvalidMesh`]. A read that fails is
-/// [`Error::Io`] whose text names the file. Two solids with different names whose last `/` component is
+/// [`Error::Io`] whose text names the file. A Tet10 mesh with an element no displacement can be solved on is
+/// [`Error::Folded`] (ADR-0099); one folded only for frequencies or the stress at the nodes opens, and
+/// [`mesh_warnings`] says so. Two solids with different names whose last `/` component is
 /// equal, a named solid whose region starts with `gmsh:` (kept for unnamed volumes), or a volume tag
 /// named twice with different regions, are [`Error::RegionName`], naming it or them. Solids with the
 /// same raw name (instances of one part, or distinct parts a flat export names alike) share one region.
@@ -445,6 +490,9 @@ pub fn open_mesh(run_dir: &Path) -> Result<VolumeMesh, Error> {
     let report = mesh.validate();
     if !report.is_pass() {
         return Err(Error::InvalidMesh(report));
+    }
+    if let Some(folded) = folded(&mesh, SolveFor::Displacement) {
+        return Err(Error::Folded(folded));
     }
     Ok(mesh)
 }

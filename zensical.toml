@@ -52,5 +52,7 @@ nav = [
     { "ADR-0079 Linear MPCs by elimination" = "adr/0079-linear-mpcs-by-elimination.md" },
     { "ADR-0096 rumi is open source under Apache-2.0" = "adr/0096-apache-2-0.md" },
     { "ADR-0097 A mesh request names its order" = "adr/0097-a-mesh-request-names-its-order.md" },
+    { "ADR-0099 A folded element is found at the mesh step" = "adr/0099-a-folded-element-is-found-at-the-mesh-step.md" },
+    { "ADR-0100 rumi repairs a folded element itself" = "adr/0100-rumi-repairs-a-folded-element-itself.md" },
   ] },
 ]
