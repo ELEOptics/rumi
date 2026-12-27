@@ -1,7 +1,7 @@
 [package]
 name = "rumi-parts"
-version = "0.1.0"
-description = "Parts from parameters (discs, capped discs, barrels, rings), built as tagged rumi-brep solids (spec E4-18, ADR-0063)"
+version.workspace = true
+description = "Discs, lenses, barrels, spacers and retainers built from their dimensions, with named faces. Part of rumi: start with rumi-fea or rumi-cli"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
@@ -9,9 +9,9 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-rumi-brep = { path = "../rumi-brep" }
-rumi-core = { path = "../rumi-core" }
-rumi-nurbs = { path = "../rumi-nurbs" }
+rumi-brep = { workspace = true }
+rumi-core = { workspace = true }
+rumi-nurbs = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]

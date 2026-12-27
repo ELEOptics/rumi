@@ -2,7 +2,7 @@
 
 The developer site for this repo: for the people who build and run it, how it works and why. The agents' own docs are in `agent_docs/`.
 
-It holds one section so far, Decisions, which shows ADR-0018 (field export). Add each new page to `nav` in `zensical.toml`.
+It holds [how to release to crates.io](releasing.md) and a section Decisions, which shows some of the ADRs. Add each new page to `nav` in `zensical.toml`.
 
 ## Decisions
 

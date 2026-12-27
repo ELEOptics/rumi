@@ -34,7 +34,7 @@ comparison that holds on both. Then GitHub can check every pull request on Linux
 [What works and what doesn't](docs/status.md) has the full list.
 
 **Add an example** from a problem of your own, next to
-[`lens_barrel`](crates/rumi-structural/examples/lens_barrel/main.rs).
+[`lens_barrel`](crates/rumi-fea/examples/lens_barrel/main.rs).
 
 For anything bigger than a fix, please open an issue first, so that we can agree on the approach before you put time
 into it.
@@ -53,7 +53,7 @@ Issues are public, so don't attach a part that you aren't free to share.
 ## Set up
 
 With [Rust](https://rustup.rs) installed, you can build everything, run both examples and run
-[the tests of 13 crates](docs/verification.md#run-it-yourself). The toolchain in `rust-toolchain.toml` installs itself
+[the tests of 12 crates](docs/verification.md#run-it-yourself). The toolchain in `rust-toolchain.toml` installs itself
 the first time you run `cargo`.
 
 The other tests compare rumi with Gmsh and CalculiX, and fail if those are missing. On a Mac with
@@ -124,10 +124,6 @@ changing them starts with an issue: that file, the public types of `rumi-core` a
    scripts/check.sh
    ```
 
-   `the_committed_tier_has_not_regressed` gives the mesher 120 seconds of processor time for each part. For one of them
-   an idle Apple M2 Max needs 118, and a busy one needs more. So this test can fail through no fault of yours. If it is
-   the only one, say so in the pull request.
-
 4. Open a pull request that says what changed, why, and how you know that it is right. The template you'll see is the
    one that our AI agents fill in, so replace it with your own words.
 
@@ -151,8 +147,9 @@ typed it:
   loosen a test to make it pass.
 - **What you say you ran, you ran.** Paste the real output.
 
-[CLAUDE.md](CLAUDE.md) gives an agent the rules and commands of this repository. The workflow it points to, with its
-plans, directors and work items, is how our own agents are organized. You don't have to follow it.
+[CLAUDE.md](CLAUDE.md) gives an agent the rules and commands of this repository, whichever agent it is: `AGENTS.md`, the
+name that most others look for, is a link to the same file. The workflow it points to, with its plans, directors and work
+items, is how our own agents are organized. You don't have to follow it.
 
 ## Reading the code
 

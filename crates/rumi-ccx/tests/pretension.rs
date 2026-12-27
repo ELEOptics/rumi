@@ -36,7 +36,7 @@ const FORCE_N: f64 = 1000.0;
 const T_REF: f64 = 300.0;
 
 /// The joint's STEP (#3309, `bolted_joint.py`): the face the thermal run holds, the mesh size, and the three
-/// plate corners the mounts hold (O2's, `crates/rumi-mcp/tests/pretension.rs`).
+/// plate corners the mounts hold (O2's, `crates/rumi-cli/tests/pretension.rs`).
 const JOINT_HELD_FACE: &str = "plate_bottom:bottom";
 const JOINT_SIZE_MM: f64 = 3.0;
 const JOINT_CORNERS_MM: [[f64; 3]; 3] = [[0.0, 0.0, 0.0], [40.0, 0.0, 0.0], [0.0, 40.0, 0.0]];

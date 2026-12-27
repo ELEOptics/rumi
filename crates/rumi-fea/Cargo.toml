@@ -1,0 +1,28 @@
+[package]
+name = "rumi-fea"
+version.workspace = true
+description = "Thermal and structural finite element analysis: from dimensions or a STEP file to temperature, displacement and stress"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rumi-brep = { workspace = true }
+rumi-core = { workspace = true }
+rumi-fem = { workspace = true }
+rumi-jobs = { workspace = true }
+rumi-kinematic = { workspace = true }
+rumi-materials = { workspace = true }
+rumi-mesh = { workspace = true }
+rumi-mesh-gmsh = { workspace = true }
+rumi-mesh-inhouse = { workspace = true }
+rumi-parts = { workspace = true }
+rumi-step = { workspace = true }
+rumi-structural = { workspace = true }
+rumi-thermal = { workspace = true }
+rumi-validate = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }   # examples/
