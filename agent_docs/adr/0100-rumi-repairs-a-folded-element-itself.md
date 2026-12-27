@@ -103,7 +103,7 @@ or solution is not reused.
 ## Consequences
 
 - No quadratic mesh that rumi makes of these parts has a fold left, and all 38 pass every check. Two of them were solved: the tables above.
-- The repair takes at most 0.12 s, on 82,644 elements, both when the mesh is made and when its run is opened.
+- The repair takes 0.1 to 0.2 s on the largest of these meshes (83,448 elements), both when the mesh is made and when its run is opened.
 - `mesh.py`, the protocol in `agent_docs/oracles/gmsh.md` and every run id stay as they are. A program that reads `mesh.msh` itself sees the
   folded mesh, and in 4 of the 38 it has 1 to 24 nodes fewer than rumi's.
 - The 12 meshes that gave a displacement before now give a slightly different one, under the same run id: on `boss.step` at 2.7 mm the largest
