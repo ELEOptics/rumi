@@ -63,7 +63,15 @@ a warning: `structural_static` works with `export: "faces"`, but `stress`, `regi
 `invalid_mesh`. The warning is in the `warnings` of the `mesh` result and in the `inspect` report. On the command line it is also on stderr
 (`warning: ...`); over MCP the results of `thermal_steady` and `thermal_transient` don't repeat it.
 
-Over MCP the `mesh` and `inspect` results also carry `hit` (true when the run was reused). A `mesh` result with a `warnings` list needs a look before you go on: the file's own edges lie off its faces by more than the mesh's error limit (the text says by how much, and when the file may have been read wrongly), a thin wall was meshed without its size cap, or a `quadratic` element is folded (above).
+A mesh from Gmsh can also cut off a small round feature, when its elements are about as long as the feature's radius or longer. With
+`linear` elements of 3.2 mm, a ring with rims of 1.5 mm radius (`fixtures/step/nist/nist_ftc_11_asme1_rb.stp`) loses 16 % of its volume.
+Such a mesh is made with a warning, in the same places (ADR-0101). The text says how far the mesh lies off the part, on which face, where, and
+which element size would follow it. The size holds for the whole part, so it can make a large mesh. If the results you need don't depend on
+that face, go on with the mesh you have. A mesh without the warning can still be too coarse: with seven elements round it, a bar has lost 13 %
+of its section. When rumi can't read the STEP file, or not all of its faces, the text says that the mesh was not compared. A mesh that an
+older rumi made was not compared either, and `inspect` does not say so: run `mesh` again.
+
+Over MCP the `mesh` and `inspect` results also carry `hit` (true when the run was reused). A `mesh` result with a `warnings` list needs a look before you go on: the file's own edges lie off its faces by more than the mesh's error limit (the text says by how much, and when the file may have been read wrongly), a thin wall was meshed without its size cap, a `quadratic` element is folded, or a Gmsh mesh lies far off its part or was not compared with it (both above).
 
 `faces` names a STEP's faces on the in-house path, where no `<stem>.faces.json` is read: each entry is
 `{"tag", "surface", "at_mm", "solid"}`, a `surface` (`{"kind": "plane", "point_mm", "normal"}`, `sphere`

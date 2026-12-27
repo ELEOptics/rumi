@@ -190,6 +190,14 @@ pub const MESH_CHORD_PER_SIZE: Ratio = Ratio::new(0.001);
 /// four", 2026-12-16); this constant is the default chord's.
 pub const MID_NODE_SAG: DistTol = DistTol(Length::new(0.02));
 
+/// A mesh made by Gmsh that lies farther than this off its part is warned of (ADR-0101): 1/8 of the surface's radius of
+/// curvature there (a ratio of two distances). The chord of an element that turns through an angle t on a circle of radius r
+/// lies r (1 - cos(t / 2)) off it, so a circle of six elements (0.134) is told and one of seven (0.099) is not. At 1/8 an
+/// element is about as long as the radius, and a round section has lost 16 % of its area. Measured on 331 linear and quadratic
+/// meshes of 60 parts, the farthest point of each lies at 0.134 radii or more, or at 0.122 or less. A distance within
+/// `MESH_CHORD` is never told.
+pub const MESH_OFF_RADIUS: RelTol = RelTol(Ratio::new(0.125));
+
 /// The smallest boundary piece the surface mesher's step 6 splits (spec E4-05, step 6, "Smallest piece"): a piece
 /// whose chord (the distance between its end nodes) is under this is refused, never asked for again. 1e-3 mm
 /// (distance). Ten times under `MESH_CHORD`, so a piece it spares is far under any sag the mesh is held to, and

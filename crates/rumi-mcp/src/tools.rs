@@ -1360,7 +1360,7 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
         }
     };
     let warnings = match req.mesher {
-        MesherDto::Gmsh => rumi_mesh_gmsh::mesh_warnings(&mesh),
+        MesherDto::Gmsh => gmsh_warnings(&run, &mesh)?,
         MesherDto::Inhouse => {
             rumi_mesh_inhouse::run_warnings(&run.dir).map_err(|e| core_error(&e))?
         }
@@ -1380,6 +1380,14 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
         result["warnings"] = json!(warnings);
     }
     Ok(ToolOutput { result, run_id })
+}
+
+/// Everything the Gmsh mesh run `run`, whose mesh is `mesh`, is warned of (ADR-0099, ADR-0101).
+fn gmsh_warnings(run: &Run, mesh: &rumi_mesh::VolumeMesh) -> Result<Vec<String>, ToolError> {
+    let mut warnings = rumi_mesh_gmsh::mesh_warnings(mesh);
+    let off_part = rumi_mesh_gmsh::run_warnings(&run.dir);
+    warnings.extend(off_part.map_err(|e| err(gmsh_error_kind(&e), e.to_string()))?);
+    Ok(warnings)
 }
 
 /// The mesher that wrote a mesh run: the one list of mesh tools, matched by `read_mesh_run` and `structural_static`.
@@ -1467,7 +1475,11 @@ pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolErr
             (x.aspect_ratio.value().total_cmp(&y.aspect_ratio.value())).then(x.tet.cmp(&y.tet))
         });
         let mut report = format!("{}\n", got.report());
-        for text in rumi_mesh_gmsh::mesh_warnings(&mesh) {
+        let warnings = match mesher_of(&mesh_run, "mesh_run_id")? {
+            Mesher::Gmsh => gmsh_warnings(&mesh_run, &mesh)?,
+            Mesher::Inhouse => rumi_mesh_gmsh::mesh_warnings(&mesh),
+        };
+        for text in warnings {
             let _ = writeln!(report, "warning: {text}");
         }
         let _ = writeln!(

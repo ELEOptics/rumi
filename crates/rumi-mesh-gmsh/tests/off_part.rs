@@ -1,0 +1,226 @@
+//! ADR-0101: a mesh Gmsh made that lies far off the round faces of its part is warned of in its run, with the distance, the
+//! place and an element size that follows the part; one that follows its part is not.
+//!
+//! oracle: closed-form the rims of `nist_ftc_11` are tori about +z of minor radius 1.5 mm and major radii 30 and 17.5 mm
+//! (`TOROIDAL_SURFACE` #168 and #180 of the file), so a point (x, y, z) lies |hypot(hypot(x, y) - major, z) - 1.5| off one
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use rumi_core::Length;
+use rumi_core::tolerance::{IMPORT_BOOLEAN, IMPORT_HEAL};
+use rumi_jobs::Run;
+use rumi_mesh::VolumeMesh;
+use rumi_mesh_gmsh::{ElementOrder, Error, MeshSpec, mesh_step_spec, run_warnings};
+
+fn fresh(name: &str) -> PathBuf {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("rumi-off-part-{name}"));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    root
+}
+
+fn step(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/step")
+        .join(name)
+}
+
+fn linear(step: &Path, size: f64, root: &Path) -> (Run, VolumeMesh) {
+    let spec = MeshSpec {
+        size: Length::new(size),
+        order: ElementOrder::Linear,
+        boolean_tolerance: IMPORT_BOOLEAN.length(),
+    };
+    mesh_step_spec(step, &spec, root).unwrap()
+}
+
+/// The STEP file that Gmsh writes into `root` after the lines of Python `make`, in which `occ` makes the part.
+fn made_by_gmsh(root: &Path, make: &str) -> PathBuf {
+    let part = root.join("part.step");
+    let code = format!(
+        "import gmsh, sys\ngmsh.initialize()\nocc = gmsh.model.occ\n{make}\nocc.synchronize()\ngmsh.write(sys.argv[1])"
+    );
+    let out = (Command::new("python3").args(["-I", "-c", &code]).arg(&part))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    part
+}
+
+/// What `text` has after `start`, up to `end`.
+fn between<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
+    let found = (text.split_once(start)).and_then(|(_, rest)| rest.split_once(end));
+    found
+        .unwrap_or_else(|| panic!("{text:?} lacks {start:?} .. {end:?}"))
+        .0
+}
+
+/// Given a ring whose rims are half-rounds of 1.5 mm radius, meshed at 3.2 mm, so that one element spans a rim; when the run
+/// is made and reused; then it warns of the rim's face, its distance off, its radius and a place that lies that far off; and meshed at
+/// the size the text names, it warns of nothing.
+#[test]
+fn a_rim_cut_off_by_its_elements_is_told_with_a_size_that_follows_it() {
+    let (root, part) = (fresh("rim"), step("nist/nist_ftc_11_asme1_rb.stp"));
+    let (made, mesh) = linear(&part, 3.2, &root);
+    let texts = run_warnings(&made.dir).unwrap();
+    let [text] = &texts[..] else {
+        panic!("one text: {texts:?}");
+    };
+
+    let tag = between(text, "The worst is \"", "\"");
+    let corners = |t: &[usize; 3]| t.map(|n| mesh.nodes[n]).map(|p| [p.x, p.y, p.z]);
+    let off = |p: [f64; 3]| {
+        let from_axis = p[0].hypot(p[1]);
+        let major = if from_axis > 24.0 { 30.0 } else { 17.5 };
+        ((from_axis - major).hypot(p[2]) - 1.5).abs()
+    };
+    // The largest distance at the middles of the edges and of the triangles.
+    let farthest = (mesh.boundary[tag].iter().map(corners))
+        .flat_map(|c| {
+            let mix = |w: [f64; 3]| -> [f64; 3] {
+                std::array::from_fn(|k| (0..3).map(|i| w[i] * c[i][k].value()).sum())
+            };
+            let third = 1.0 / 3.0;
+            [
+                [0.5, 0.5, 0.0],
+                [0.0, 0.5, 0.5],
+                [0.5, 0.0, 0.5],
+                [third; 3],
+            ]
+            .map(mix)
+        })
+        .map(off)
+        .fold(0.0, f64::max);
+    let told = between(
+        text,
+        &format!("\"{tag}\", "),
+        " mm off at a radius of 1.5 mm",
+    );
+    assert_eq!(told, format!("{farthest:.1}"), "{text}");
+    let place: Vec<f64> = between(text, "near (", ") mm")
+        .split(", ")
+        .map(|x| x.parse().unwrap())
+        .collect();
+    let there = off([place[0], place[1], place[2]]);
+    assert_eq!(format!("{there:.1}"), told, "{text}");
+
+    let (again, _) = linear(&part, 3.2, &root);
+    assert!(again.hit);
+    assert_eq!(run_warnings(&again.dir).unwrap(), texts);
+
+    let size = between(text, "an element size of ", " mm or less");
+    let (followed, _) = linear(&part, size.parse().unwrap(), &root);
+    assert_eq!(run_warnings(&followed.dir).unwrap(), [""; 0], "at {size}");
+}
+
+/// Given a cone meshed at 2.9 mm; when its run is made; then nothing is warned of: the few elements that meet at the tip each turn
+/// through much of a circle at every size, so the cone is judged by the radius of its base.
+/// oracle: property the reference measurement of ADR-0101 (Gmsh's own closest points) has this mesh 0.361 mm off at most, 0.375
+/// of the cone's radius there and 0.065 of the largest
+#[test]
+fn the_tip_of_a_cone_is_not_told() {
+    let (run, _) = linear(&step("apex.step"), 2.9, &fresh("tip"));
+    assert_eq!(run_warnings(&run.dir).unwrap(), [""; 0]);
+}
+
+/// Given `bar.step` with one of its planes written as a line swept along a vector, a surface `rumi-step` does not read; when it is
+/// meshed; then the mesh is made, and its run says that it was not compared with the part, and why.
+/// oracle: property the swept line is the plane it replaces, so Gmsh gives the bar's 10 000 mm^3
+#[test]
+fn a_part_rumi_cannot_read_is_meshed_and_not_compared() {
+    let root = fresh("unread");
+    let bar = std::fs::read_to_string(step("bar.step")).unwrap();
+    let plane = "#32 = PLANE('',#33);";
+    assert!(bar.contains(plane));
+    let swept = "#32 = SURFACE_OF_LINEAR_EXTRUSION('',#27,#9002);\n\
+                 #9001 = DIRECTION('',(0.,-1.,0.));\n#9002 = VECTOR('',#9001,1.);";
+    let part = root.join("swept.step");
+    std::fs::write(&part, bar.replace(plane, swept)).unwrap();
+    let (run, mesh) = linear(&part, 10.0, &root);
+    assert!(!mesh.tets.is_empty());
+    let texts = run_warnings(&run.dir).unwrap();
+    let [text] = &texts[..] else {
+        panic!("one text: {texts:?}");
+    };
+    for part in ["was not compared", "SURFACE_OF_LINEAR_EXTRUSION"] {
+        assert!(text.contains(part), "{text:?} lacks {part:?}");
+    }
+
+    let (run, _) = linear(&step("bar.step"), 10.0, &root);
+    assert_eq!(run_warnings(&run.dir).unwrap(), [""; 0]);
+}
+
+/// Given a cone cut off at half its height, which goes all the way round, so that its file has an edge where the round face meets
+/// itself and `rumi-step` makes a solid of it that a debug build's checks refuse; when it is meshed; then it is compared all the same.
+/// oracle: property the comparison reads surfaces and no edges; and at 2 mm the 31 mm round the narrow end take 16 elements, far
+/// over the seven of ADR-0101, so there is nothing to warn of
+#[test]
+fn a_part_whose_edges_fail_a_check_is_compared() {
+    let root = fresh("frustum");
+    let part = made_by_gmsh(&root, "occ.addCone(0, 0, 0, 0, 0, 10, 10, 5)");
+    let (run, _) = linear(&part, 2.0, &root);
+    assert_eq!(run_warnings(&run.dir).unwrap(), [""; 0]);
+}
+
+/// Given a barrel with three lenses bonded in it, four solids; when it is meshed at 3.9 mm; then every face is compared with the solid
+/// it belongs to, and nothing is warned of.
+/// oracle: property the reference measurement of ADR-0101 has this mesh 0.065 of a radius off at most
+#[test]
+fn every_solid_of_a_part_is_compared() {
+    let (run, mesh) = linear(&step("triplet.step"), 3.9, &fresh("solids"));
+    let regions: std::collections::BTreeSet<&String> = mesh.regions.iter().collect();
+    assert_eq!(regions.len(), 4);
+    assert_eq!(run_warnings(&run.dir).unwrap(), [""; 0]);
+}
+
+/// Given a run whose file of warnings is damaged; when they are asked for; then that is an error that names the file, and not a run
+/// with nothing to warn of.
+#[test]
+fn a_damaged_file_of_warnings_is_an_error() {
+    let root = fresh("damaged");
+    std::fs::write(root.join("mesh_notes.json"), "{").unwrap();
+    let e = run_warnings(&root).expect_err("not a file of warnings");
+    assert!(matches!(e, Error::Io(_)), "{e:?}");
+    assert!(e.to_string().contains("mesh_notes.json"), "{e}");
+}
+
+/// Given a plate with a round groove that runs out in its top at both ends, meshed so coarsely that every node of the groove lies on
+/// its rim, and so in the plate's top, and the groove is gone; when the run is made; then the groove is told, and not taken for a
+/// part of the flat face it was cut into.
+/// oracle: closed-form the groove is the outside of a torus of minor radius 1.5 mm and major radius 100 mm, whose axis runs along y
+/// through (0, 0, 100.1): so it is 1.4 mm deep, and a point lies |hypot(hypot(x, z - 100.1) - 100, y) - 1.5| off it
+#[test]
+fn a_groove_the_mesh_has_lost_is_told() {
+    let root = fresh("groove");
+    let part = made_by_gmsh(
+        &root,
+        "plate = occ.addBox(-30, -10, -10, 60, 20, 10)\n\
+         tube = occ.addCircle(0, 0, 200.1, 1.5, -1, 0, 6.283185307179586, [1, 0, 0], [0, 0, -1])\n\
+         tube = occ.addPlaneSurface([occ.addCurveLoop([tube])])\n\
+         ring = occ.revolve([(2, tube)], 0, 0, 100.1, 0, 1, 0, 6.283185307179586)\n\
+         occ.cut([(3, plate)], [e for e in ring if e[0] == 3])\n\
+         occ.synchronize()\n\
+         occ.convertToNURBS(occ.getEntities(3))",
+    );
+    let (run, mesh) = linear(&part, 8.0, &root);
+    let texts = run_warnings(&run.dir).unwrap();
+    let [text] = &texts[..] else {
+        panic!("one text: {texts:?}");
+    };
+    let tag = between(text, "The worst is \"", "\"");
+    let depth = |n: &usize| mesh.nodes[*n].z.value().abs();
+    let deepest = mesh.boundary[tag].iter().flatten().map(depth);
+    assert!(deepest.fold(0.0, f64::max) <= IMPORT_HEAL.length().value());
+
+    let told = between(
+        text,
+        &format!("\"{tag}\", "),
+        " mm off at a radius of 1.5 mm",
+    );
+    let place = between(text, "near (", ") mm").split(", ");
+    let place: Vec<f64> = place.map(|x| x.parse().unwrap()).collect();
+    let from_axis = place[0].hypot(place[2] - 100.1);
+    let off = ((from_axis - 100.0).hypot(place[1]) - 1.5).abs();
+    assert_eq!(format!("{off:.1}"), told, "{text}");
+}

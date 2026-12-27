@@ -1,6 +1,7 @@
 //! STEP to a Tet4 or Tet10 `VolumeMesh` through a Gmsh subprocess (ADR-0005; protocol
 //! `agent_docs/oracles/gmsh.md`). Gmsh is GPL: it runs only as a separate process exchanging files.
 
+mod off_part;
 mod record;
 mod step_import;
 
@@ -18,7 +19,7 @@ use rumi_core::tolerance::{IMPORT_BOOLEAN, PROBE};
 use rumi_jobs::Run;
 use rumi_mesh::VolumeMesh;
 use rumi_validate::{Folded, Report, SolveFor, Validate, folded};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// The Gmsh version rumi is pinned to (`tools/oracle-gmsh/requirements.txt`).
 pub const GMSH_VERSION: &str = "4.15.2";
@@ -137,7 +138,8 @@ impl From<std::io::Error> for Error {
 
 /// Meshes the STEP file `step` with Tet4 of at most `mesh_size`, in a new `rumi-jobs` run under
 /// `runs_root` (tool `gmsh`, version [`GMSH_VERSION`]) that keeps `input.step`, `params.json`, `mesh.py`,
-/// `mesh.msh` and `names.json`. `python3 -I mesh.py` (Gmsh's Python API, still a subprocess) fragments the
+/// `mesh.msh` and `names.json`, and `mesh_notes.json` when there is something to warn of ([`run_warnings`]).
+/// `python3 -I mesh.py` (Gmsh's Python API, still a subprocess) fragments the
 /// solids so bonded parts share one conformal mesh. A named solid's tets get its STEP name as region
 /// (`glass`); an unnamed solid's stay `gmsh:<volume tag>`. Face tags are `gmsh:<surface id>`, except the
 /// faces named by an optional `<stem>.faces.json` beside `step` (a JSON object from face name to a point
@@ -190,7 +192,8 @@ pub struct MeshSpec {
 /// the same way with `"order": 2` in `params.json` (protocol v7), so the mesh has `tet_mids` and
 /// `boundary_mids` and a different run id. Gmsh puts each boundary mid-edge node on the CAD geometry, which can fold
 /// an element beside a small curved feature: [`Error::Folded`] when no displacement can be solved on the mesh, else a
-/// warning on stderr ([`mesh_warnings`], ADR-0099).
+/// warning on stderr ([`mesh_warnings`], ADR-0099). So is a mesh of either order that lies far off the round faces of the part,
+/// or that could not be compared with it ([`run_warnings`], ADR-0101).
 pub fn mesh_step_spec(
     step: &Path,
     spec: &MeshSpec,
@@ -279,12 +282,17 @@ fn mesh_step_ordered(
     })?;
     if run.hit {
         let mesh = open_mesh(&run.dir)?;
-        warn(&mesh);
+        warn(&run.dir, &mesh)?;
         return Ok((run, mesh));
     }
     // A miss builds in a temporary directory; only a mesh that opens is published, so a failed or
     // invalid run is never complete and is rebuilt.
-    let built = build_in(python, &run.dir, &inputs).and_then(|status| open_run(&run.dir, status));
+    let part = off_part::Part::read(step_bytes.clone());
+    let built = build_in(python, &run.dir, &inputs).and_then(|status| {
+        let mesh = open_run(&run.dir, status)?;
+        write_notes(&run.dir, part.warnings(&mesh))?;
+        Ok(mesh)
+    });
     let mesh = match built {
         Ok(mesh) => mesh,
         Err(e) => {
@@ -293,16 +301,53 @@ fn mesh_step_ordered(
         }
     };
     let run = run.finish()?;
-    warn(&mesh);
+    warn(&run.dir, &mesh)?;
     Ok((run, mesh))
 }
 
-/// Says [`mesh_warnings`] on stderr.
-fn warn(mesh: &VolumeMesh) {
-    for text in mesh_warnings(mesh) {
+/// Says [`mesh_warnings`] and [`run_warnings`] on stderr.
+fn warn(run_dir: &Path, mesh: &VolumeMesh) -> Result<(), Error> {
+    for text in mesh_warnings(mesh)
+        .into_iter()
+        .chain(run_warnings(run_dir)?)
+    {
         // Not `eprintln!`, which panics when stderr is closed: the mesh is made.
         let _ = writeln!(std::io::stderr(), "warning: {text}");
     }
+    Ok(())
+}
+
+/// The file of a run whose mesh is warned of: `{"warnings": ["<text>", ...]}`. Any other run has none.
+const MESH_NOTES: &str = "mesh_notes.json";
+
+/// What [`MESH_NOTES`] holds.
+#[derive(Serialize, Deserialize)]
+struct MeshNotes {
+    warnings: Vec<String>,
+}
+
+/// Writes `warnings` into the run directory `dir`, when there are any.
+fn write_notes(dir: &Path, warnings: Vec<String>) -> Result<(), Error> {
+    if warnings.is_empty() {
+        return Ok(());
+    }
+    let notes = serde_json::to_vec(&MeshNotes { warnings }).map_err(std::io::Error::from)?;
+    Ok(std::fs::write(dir.join(MESH_NOTES), notes)?)
+}
+
+/// What a run directory of [`mesh_step_spec`] is warned of, from comparing its mesh with the part when it was made (ADR-0101):
+/// that it lies far off round faces, or that it was not compared. [`mesh_step_spec`] says it on stderr when it makes the mesh
+/// and when it reuses the run. Empty when there is nothing to warn of.
+///
+/// # Errors
+/// [`Error::Io`], naming the file, for a `mesh_notes.json` that cannot be read or is not one.
+pub fn run_warnings(run_dir: &Path) -> Result<Vec<String>, Error> {
+    let path = run_dir.join(MESH_NOTES);
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let notes: MeshNotes = read_named(&path, |p| Ok(serde_json::from_slice(&std::fs::read(p)?)?))?;
+    Ok(notes.warnings)
 }
 
 /// What a mesh that [`open_mesh`] opens is warned of: a Tet10 element folded where frequencies or the stress at the

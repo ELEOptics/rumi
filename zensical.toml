@@ -54,5 +54,6 @@ nav = [
     { "ADR-0097 A mesh request names its order" = "adr/0097-a-mesh-request-names-its-order.md" },
     { "ADR-0099 A folded element is found at the mesh step" = "adr/0099-a-folded-element-is-found-at-the-mesh-step.md" },
     { "ADR-0100 rumi repairs a folded element itself" = "adr/0100-rumi-repairs-a-folded-element-itself.md" },
+    { "ADR-0101 A Gmsh mesh far off its part is warned of" = "adr/0101-a-gmsh-mesh-far-off-its-part-is-warned-of.md" },
   ] },
 ]

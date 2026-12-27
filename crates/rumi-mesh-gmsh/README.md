@@ -32,6 +32,11 @@ STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subproces
   geometry. Its message starts `invalid mesh`, says which element and where, and what to ask for instead.
 - `mesh_warnings(&VolumeMesh) -> Vec<String>`: what a mesh that opens is warned of: a Tet10 element folded only where frequencies or the
   stress at the nodes read it. `mesh_step` says it on stderr (`warning: `), on a new and on a reused run. `tests/folded.rs`.
+- `run_warnings(run_dir) -> Result<Vec<String>, Error>`: what a run is warned of since its mesh was compared with the part (ADR-0101): the mesh
+  lies farther off a round face than `MESH_OFF_RADIUS` (1/8) of its radius, or it could not be compared, because `rumi-step` does not read the
+  STEP file or a face of it. `mesh_step` compares when it makes the mesh (`src/off_part.rs`; the STEP is read on a thread of its own
+  while Gmsh works), keeps the texts in the run's `mesh_notes.json`, which a run with nothing to say does not have, and says them on stderr like
+  the others. A face between two bonded solids is not compared. `tests/off_part.rs`.
 - `Error::InvalidMesh(Report)`: from `open_mesh` only, never `read_run`: the mesh `open_mesh` read is not a `rumi-validate` pass: it fails a check in
   `rumi_validate::Check::ALL` (index, orientation, conformity, watertightness, manifoldness, Euler), or no
   check ran because it has no tets (`invalid mesh: no check ran`); `mesh_step` passes it through. Its message

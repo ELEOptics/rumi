@@ -1366,9 +1366,12 @@ dependencies = [
 name = "rumi-mesh-gmsh"
 version = "0.1.0"
 dependencies = [
+ "rumi-brep",
  "rumi-core",
  "rumi-jobs",
  "rumi-mesh",
+ "rumi-nurbs",
+ "rumi-step",
  "rumi-validate",
  "serde",
  "serde_json",

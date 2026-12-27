@@ -68,6 +68,10 @@ for each part, is in [the mesher census](../agent_docs/knowledge/16-under-bar-ce
   the element is. Of the 42 parts in this repository that Gmsh can mesh, 11 were refused and 4 more got the warning, at
   one or more element sizes. Another size may help. Linear elements did solve on the parts we tried, but they are
   [too stiff in bending](#displacement-stress-and-vibration).
+- **A linear mesh from Gmsh can cut off small round features.** This happens where the elements are about as long as the
+  radius, or longer. rumi then warns, and says where, how far the mesh lies off the part and which element size would follow
+  it. Of the 43 parts in this repository that Gmsh can mesh with linear elements, 11 got this warning at one or more
+  element sizes.
 
 ## Temperature
 
