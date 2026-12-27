@@ -129,9 +129,9 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
    test parameters `a + k (b - a) / 4`, k = 0..4. The piece is accepted when
    - the distance from `C` at the test parameters k = 1, 2, 3 to the segment `C(a)..C(b)` is at most `chord`;
    - the largest angle between the tangents (`edge_tangent`, E3-05) at any two of the five test parameters is at most
-     `angle`, or both ends of the piece lie closer than `tol / tan(angle)` to one end of the edge, `tol` being the edge's own
-     tolerance (0 for a face's cut) (*a turn at the very end*, CR [#3445]). Over that length the tolerance alone can turn the
-     curve by `angle`, so the file does not say that it turns there, and halving the piece only stacks nodes at the end: NIST
+     `angle`, or both ends of the piece lie closer than `tol / tan(a)` to one end of the edge, `a` being the larger of `angle` and `MESH_ANGLE`
+     (CR [#3520]) and `tol` the edge's own tolerance (0 for a face's cut) (*a turn at the very end*, CR [#3445]). Over that length the tolerance alone can turn the
+     curve by `a`, so the file does not say that it turns there, and halving the piece only stacks nodes at the end: NIST
      ftc_07 ap242-e2 has edges of tolerance 0.001 mm that turn 90 degrees at their last point, and pieces of 1.6e-8 mm there. A
      turn farther from the ends than that, such as a tangent break inside the edge, is split as before;
    - and `C(a)` and `C(b)` are not the same point (a closed piece is always bisected: its sag against a zero-length

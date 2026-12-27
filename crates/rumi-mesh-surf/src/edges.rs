@@ -5,6 +5,7 @@ use crate::size_field::SizeField;
 use rumi_brep::query::{edge_tangent, surface_periods, wrap_period};
 use rumi_brep::{Brep, EdgeId, FaceId, VertexId};
 use rumi_core::Error;
+use rumi_core::tolerance::MESH_ANGLE;
 use rumi_core::units::{Length, Param, Point3};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -647,9 +648,10 @@ impl<'a> EdgeCache<'a> {
 
     /// Whether the piece from `pa` to `pb` lies within `tol / tan(angle)` of one end of `path`, `tol` its edge's tolerance
     /// (spec E4-05, step 2, "A turn at the very end"). Over that length the tolerance alone can turn the curve by `angle`, so the file
-    /// does not say that it turns.
+    /// does not say that it turns. An angle finer than the default doesn't widen it: a real curve turns by such an angle over that
+    /// length too, and the face's normal test would then refuse what this accepts.
     fn turn_is_noise(&self, path: &Path, pa: [f64; 3], pb: [f64; 3]) -> Result<bool, Error> {
-        let limit = path.tol / self.angle.tan();
+        let limit = path.tol / self.angle.max(MESH_ANGLE.radians()).tan();
         let off = |p: &[f64; 3], q: &[f64; 3]| {
             let d2: f64 = (0..3).map(|i| (p[i] - q[i]).powi(2)).sum();
             d2.sqrt()
@@ -1119,6 +1121,46 @@ mod tests {
                     other => panic!("leg {leg}, tolerance {tol}: {other:?}"),
                 }
             }
+        }
+    }
+
+    /// Given a full circle of radius 0.15 mm on an edge of tolerance 0.001 mm; when it is sampled for 0.05 rad, at which that tolerance
+    /// could turn a piece as long as these; then no piece turns by more than 0.05 rad, those at the ends included: the face's normal
+    /// test refuses a triangle on one that does, and no point inside the face cures it.
+    /// oracle: closed-form a chord of length c turns the circle by 2 asin(c / 2r)
+    #[test]
+    fn a_finer_angle_holds_at_an_edges_ends() {
+        let r = 0.15;
+        let frame = Frame {
+            origin: p3(0., 0., 0.),
+            x_axis: rumi_core::units::Vector3 {
+                x: Length::new(1.0),
+                y: Length::new(0.0),
+                z: Length::new(0.0),
+            },
+            z_axis: rumi_core::units::Vector3 {
+                x: Length::new(0.0),
+                y: Length::new(0.0),
+                z: Length::new(1.0),
+            },
+        };
+        let (from, to) = (Param::new(0.0), Param::new(std::f64::consts::TAU));
+        let circle = circle_arc_3d(&frame, Length::new(r), from, to).unwrap();
+        let tol = rumi_core::tolerance::DistTol::new(Length::new(0.001));
+        let (brep, e, vs) = one_edge_tol(circle, p3(r, 0., 0.), p3(r, 0., 0.), tol);
+        let params = Params {
+            angle: rumi_core::tolerance::AngTol::new(0.05).unwrap(),
+            ..sized(1.0)
+        };
+        let mut cache = EdgeCache::new(&brep, vs, &params);
+        let s = cache.samples(e).unwrap();
+        for (i, w) in s.points.windows(2).enumerate() {
+            let turn = 2.0 * (dist(&w[0], &w[1]) / (2.0 * r)).asin();
+            assert!(
+                turn <= 0.05,
+                "piece {i} of {}: {turn} rad",
+                s.points.len() - 1
+            );
         }
     }
 
