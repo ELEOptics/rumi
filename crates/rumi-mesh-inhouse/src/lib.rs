@@ -402,7 +402,7 @@ fn same_but_swapped_quads(want: &[[usize; 3]], got: &[[usize; 3]]) -> bool {
 }
 
 /// Whether every quad of two `want` triangles that `got` carries on its other diagonal (`same_but_swapped_quads`'s
-/// pairs) has its two `want` triangles within `MESH_ANGLE` ([`within_mesh_angle`]): a swap E4-08 may make, whatever
+/// pairs) has its two `want` triangles within `FEATURE_ANGLE` ([`within_mesh_angle`]): a swap E4-08 may make, whatever
 /// made it (spec E4-09, CR #3324). A lost triangle with no such pair is left to `same_but_swapped_quads`.
 fn swapped_quads_within_mesh_angle(
     nodes: &[rumi_core::units::Point3],
@@ -441,10 +441,10 @@ fn swapped_quads_within_mesh_angle(
 /// surface's) on its outline or inside it ([`tiles_patch`], CR #3223 decisions 4 and 5); a triangle of its own may be split at reported
 /// points on its edges, undone first ([`unsplit`], CR #3223), each reported point within `PLANAR_SNAP` of its edge
 /// or, inside a flat patch, of its plane (CR #3249), and two such triangles may carry their quad's other
-/// diagonal (`same_but_swapped_quads`) when the quad's two surface triangles are within `MESH_ANGLE`
+/// diagonal (`same_but_swapped_quads`) when the quad's two surface triangles are within `FEATURE_ANGLE`
 /// ([`swapped_quads_within_mesh_angle`], CR #3324); a quad that holds a reported point may carry its other diagonal too, when the
-/// two triangles it gives back are within `MESH_ANGLE` and they, once the point is undone, are each the surface's or
-/// half of a quad of two surface triangles within `MESH_ANGLE` on its other diagonal (the restoring step's wall swap,
+/// two triangles it gives back are within `FEATURE_ANGLE` and they, once the point is undone, are each the surface's or
+/// half of a quad of two surface triangles within `FEATURE_ANGLE` on its other diagonal (the restoring step's wall swap,
 /// [`unswap_at`], [`surface_or_legal_swap`], CR #3300). Any
 /// other boundary change of `recover` shows up in the triangles.
 #[cfg(test)]
@@ -456,7 +456,7 @@ fn check_boundary(
     check_boundary_strict(surface, recovered, mesh, &BTreeSet::new())
 }
 
-/// Whether triangles `p` and `q` have outward normals within `MESH_ANGLE` of each other, in `f64` as E4-08 step 1's
+/// Whether triangles `p` and `q` have outward normals within `FEATURE_ANGLE` of each other, in `f64` as E4-08 step 1's
 /// wall swap tests the two triangles it swaps (`rumi_mesh_tet::restore`'s `swap_diagonal`; CR #3300). A tolerance
 /// test, not a topological decision; a degenerate triangle (NaN) is not within.
 fn within_mesh_angle(nodes: &[rumi_core::units::Point3], p: [usize; 3], q: [usize; 3]) -> bool {
@@ -476,11 +476,11 @@ fn within_mesh_angle(nodes: &[rumi_core::units::Point3], p: [usize; 3], q: [usiz
     let (np, nq) = (normal(p), normal(q));
     let d = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let cos = d(np, nq) / (d(np, np) * d(nq, nq)).sqrt();
-    !cos.is_nan() && cos >= rumi_core::tolerance::MESH_ANGLE.radians().cos()
+    !cos.is_nan() && cos >= rumi_core::tolerance::FEATURE_ANGLE.radians().cos()
 }
 
 /// Whether `t` is a triangle of `surface`, or one of the two triangles of a quad of two `surface` triangles (`lost`
-/// from the mesh) on its other diagonal, those two within `MESH_ANGLE`: a wall swap E4-08 may make (CR #3300).
+/// from the mesh) on its other diagonal, those two within `FEATURE_ANGLE`: a wall swap E4-08 may make (CR #3300).
 fn surface_or_legal_swap(
     nodes: &[rumi_core::units::Point3],
     surface: &BTreeSet<[usize; 3]>,
@@ -514,7 +514,7 @@ type Live = Vec<Option<(usize, [usize; 3])>>;
 /// point on a flat patch's chain), undo wall swaps (E4-08 step 1's `swap_diagonal`; spec E4-09 as amended by CR #3300) one at a time. A swap is two live
 /// triangles of one tag that share an edge, wound one way, whose quad has four distinct nodes and has `s` on one of its
 /// diagonals; undoing it puts the quad's other diagonal back. It is undone only if the two triangles it gives back
-/// have outward normals within `MESH_ANGLE` of each other (the restoring step's own condition, checked here), each
+/// have outward normals within `FEATURE_ANGLE` of each other (the restoring step's own condition, checked here), each
 /// undo moves the count one step toward `target`, and at most `|count - target|` undos are made; where several qualify,
 /// the orders are searched depth-first in triangle order and an undo after which the point cannot reach a split is
 /// backed out (#3342: the first one found may be a legal swap that no second one completes). The point's new
@@ -595,7 +595,7 @@ fn unswap_at(
     if swaps == 0 {
         return undoable(tris, &ids).then_some(ids);
     }
-    // The put-backs that move the count one step toward `target`, within `MESH_ANGLE`, in triangle order: (i, j, the
+    // The put-backs that move the count one step toward `target`, within `FEATURE_ANGLE`, in triangle order: (i, j, the
     // tag, the two triangles given back).
     let put_backs = |tris: &Live, at: &BTreeMap<usize, Vec<usize>>| -> Vec<PutBack> {
         let ids = live(tris, at);
@@ -707,7 +707,7 @@ type Unsplit = (
 /// them, each pair under one tag, merge back into the two triangles of the edge it split. Where both pairings are
 /// possible (all four under one tag) the point is taken to split the diagonal it lies nearer to, in `f64`: the other
 /// pairing gives the same two triangles' quad on its other diagonal, which the comparison after it accepts on a
-/// non-strict tag when its two surface triangles are within `MESH_ANGLE` (CR #3324). A point on the outline of a flat patch, which is compared as a whole ([`tiles_patch`], CR #3223
+/// non-strict tag when its two surface triangles are within `FEATURE_ANGLE` (CR #3324). A point on the outline of a flat patch, which is compared as a whole ([`tiles_patch`], CR #3223
 /// decision 4), has only this side's two triangles here: they merge back into one when the patch's chain runs the
 /// other way between the same two nodes, the points newer than this one skipped (they are undone already: `chains`,
 /// each patch outline chain's nodes in order, and where each reported point is on one). `None` when a triangle has a
@@ -1434,7 +1434,7 @@ fn check_boundary_strict(
                 && swapped_quads_within_mesh_angle(&mesh.nodes, want, got)
         };
         // A put-back's triangles are the surface's, or half of a quad on its other diagonal that E4-08 may swap, its
-        // two surface triangles within `MESH_ANGLE` (CR #3300).
+        // two surface triangles within `FEATURE_ANGLE` (CR #3300).
         let surface: BTreeSet<[usize; 3]> = want.iter().map(|&t| canonical(t)).collect();
         let kept: BTreeSet<[usize; 3]> = got.iter().map(|&t| canonical(t)).collect();
         let lost: Vec<[usize; 3]> = surface.difference(&kept).copied().collect();
@@ -2331,8 +2331,8 @@ fn mesh_assembly(
 /// `Error::NotImplemented` for several solids of one product, and the overlay's; `Error::Failed` for no solid, a
 /// failing stage (`what` `mesh-surf` stages as they come, `mesh-tet`), a boundary that is not the (overlaid) surface
 /// mesh (`boundary`: other nodes than `recover`'s first, other tags, or other triangles per tag than spec E4-09 allows:
-/// a flat patch retriangulated at reported points, a triangle split at them, a quad's other diagonal within `MESH_ANGLE` (CR #3324), a wall swap at a
-/// reported point within `MESH_ANGLE` (CR #3300), none of which a bonded face allows), or a mesh that fails a check (`invalid mesh`).
+/// a flat patch retriangulated at reported points, a triangle split at them, a quad's other diagonal within `FEATURE_ANGLE` (CR #3324), a wall swap at a
+/// reported point within `FEATURE_ANGLE` (CR #3300), none of which a bonded face allows), or a mesh that fails a check (`invalid mesh`).
 pub fn mesh_solids(model: &StepModel, spec: &Spec) -> Result<VolumeMesh, Error> {
     let solids: Vec<(&Brep, &str)> = model
         .solids
