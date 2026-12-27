@@ -1409,7 +1409,8 @@ $EndElements\n";
     fn faces_map_deeply_nested_is_not_json() {
         // #160's reproduction: nesting past Python's recursion limit died in a RecursionError traceback.
         // oracle: spec agent_docs/oracles/gmsh.md
-        let depth = 100_000;
+        // The limit is Python's own and has grown: 3.14 reads a depth of 100,000. At a million, 3.9 to 3.14 all stop.
+        let depth = 1_000_000;
         let faces = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
         let text = faces_map_error("rumi-mesh-gmsh-deepnest", faces).to_string();
         assert!(text.contains("not JSON"), "{text}");
