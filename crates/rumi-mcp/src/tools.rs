@@ -1383,7 +1383,11 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
             rumi_mesh_inhouse::run_warnings(&run.dir).map_err(|e| core_error(&e))?
         }
     };
-    warnings.extend(low_angle_text(&mesh));
+    if let Some(text) = low_angle_text(&mesh) {
+        // On stderr too, as an in-house run's own warnings are: `rumi mesh` prints only the run id.
+        eprintln!("warning: {text}");
+        warnings.push(text);
+    }
     let regions: std::collections::BTreeSet<&String> = mesh.regions.iter().collect();
     let run_id = run.id.as_str().to_string();
     let mut result = json!({
