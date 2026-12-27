@@ -1,7 +1,7 @@
 [package]
 name = "rumi-mesh-gmsh"
-version = "0.1.0"
-description = "STEP to Tet4 or Tet10 VolumeMesh through a Gmsh subprocess (temporary mesher, ADR-0005)"
+version.workspace = true
+description = "Tetrahedral meshes from STEP files, made by Gmsh running as a separate program. Part of rumi: start with rumi-fea or rumi-cli"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
@@ -9,9 +9,9 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-rumi-core = { path = "../rumi-core" }
-rumi-jobs = { path = "../rumi-jobs" }
-rumi-mesh = { path = "../rumi-mesh" }
-rumi-validate = { path = "../rumi-validate" }
+rumi-core = { workspace = true }
+rumi-jobs = { workspace = true }
+rumi-mesh = { workspace = true }
+rumi-validate = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

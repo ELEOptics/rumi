@@ -19,7 +19,7 @@ git clone https://github.com/ELEOptics/rumi.git
 ```
 
 ```bash
-cd rumi && cargo run -p rumi-structural --example heated_mirror
+cd rumi && cargo run -p rumi-fea --example heated_mirror
 ```
 
 The first build compiles everything and takes a few minutes. Then:
@@ -44,13 +44,13 @@ front face with this formula.
 
 ## 2. How the program is put together
 
-[`heated_mirror.rs`](../crates/rumi-structural/examples/heated_mirror.rs) is commented from top to bottom. It has five
+[`heated_mirror.rs`](../crates/rumi-fea/examples/heated_mirror.rs) is commented from top to bottom. It has five
 steps, and every rumi analysis has the same ones:
 
 | Step | Call | Gives |
 | -- | -- | -- |
 | Describe the part | `PartSpec::Disc(Disc { name, radius, thickness, .. })` | a solid whose faces have names: `mirror:front`, `mirror:back` |
-| Choose the material | `rumi_materials::lookup("Corning 7980", temperature)` | properties with their source, or an error outside the temperatures they hold for |
+| Choose the material | `materials::lookup("Corning 7980", temperature)` | properties with their source, or an error outside the temperatures they hold for |
 | Mesh | `mesh_parts_run(&[mirror], size, Order::Quadratic, runs)` | tetrahedra, with the face names kept |
 | Solve for temperature | `run_steady_on_mesh(..)` | a temperature at every node |
 | Solve for displacement | `run_static(&thermal_run, ..)` | the displacement at every node, and the stress |
@@ -153,7 +153,7 @@ does shrink as the mesh gets finer. But **rumi doesn't warn you about it**. So:
 ## 5. An assembly: lenses in a barrel
 
 ```bash
-cargo run -p rumi-structural --example lens_barrel
+cargo run -p rumi-fea --example lens_barrel
 ```
 
 Three glass lenses sit in an aluminum barrel and absorb 0.5, 0.3 and 0.2 W of sunlight. The outside of the barrel stays
@@ -180,7 +180,7 @@ the lenses comes out through the barrel. And a finer mesh (1.5 mm instead of 2 m
 temperatures at the centers rise by 1 to 5%, and the movements change by 7 to 23 nm. So read this table as good to a
 few percent, and use a finer mesh if you need better.
 
-[`lens_barrel/main.rs`](../crates/rumi-structural/examples/lens_barrel/main.rs) is a good starting point for an
+[`lens_barrel/main.rs`](../crates/rumi-fea/examples/lens_barrel/main.rs) is a good starting point for an
 assembly of your own. It shows how to place parts, give each its material, put loads on named faces and read the
 results back.
 
@@ -241,7 +241,7 @@ rumi has three servers that speak the [Model Context Protocol](https://modelcont
 thermal and structural work. They offer the same tools as the command line.
 
 ```bash
-cargo build -p rumi-mcp
+cargo build -p rumi-cli
 ```
 
 Most clients take a configuration like this. Give all three the same `--runs` directory, because each one reads what
@@ -263,19 +263,13 @@ yourself.
 
 ## 8. Use it from your own Rust project
 
-rumi isn't on crates.io yet, so depend on it by git. The API still changes, so pin a commit. With these dependencies,
-[`heated_mirror.rs`](../crates/rumi-structural/examples/heated_mirror.rs) runs unchanged as the `main.rs` of a project of
-your own:
+One crate, `rumi-fea`, gives you all of rumi. It isn't on crates.io yet, so depend on it by git. The API still changes,
+so pin a commit. With these dependencies, [`heated_mirror.rs`](../crates/rumi-fea/examples/heated_mirror.rs) runs
+unchanged as the `main.rs` of a project of your own:
 
 ```toml
 [dependencies]
-rumi-core = { git = "https://github.com/ELEOptics/rumi.git", rev = "<commit>" }
-rumi-materials = { git = "https://github.com/ELEOptics/rumi.git", rev = "<commit>" }
-rumi-mesh = { git = "https://github.com/ELEOptics/rumi.git", rev = "<commit>" }
-rumi-mesh-inhouse = { git = "https://github.com/ELEOptics/rumi.git", rev = "<commit>" }
-rumi-parts = { git = "https://github.com/ELEOptics/rumi.git", rev = "<commit>" }
-rumi-structural = { git = "https://github.com/ELEOptics/rumi.git", rev = "<commit>" }
-rumi-thermal = { git = "https://github.com/ELEOptics/rumi.git", rev = "<commit>" }
+rumi-fea = { git = "https://github.com/ELEOptics/rumi.git", rev = "<commit>" }
 serde_json = "1"
 
 [profile.dev]

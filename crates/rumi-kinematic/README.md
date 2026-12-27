@@ -1,5 +1,8 @@
 # rumi-kinematic
 
+A part of [rumi](https://github.com/ELEOptics/rumi). To use rumi, start with `rumi-fea` (Rust) or `rumi-cli` (command
+line); this page is for people who work on this part.
+
 The kinematic level (ADR-0061; roadmap R15, E6-11): rigid parts on seats, bores and retainers, given by
 value. It answers, without a mesh, how each part moves under temperature and gravity within its
 clearances, which seat lifts, and which clearance closes or interferes. It depends on `rumi-core` only,

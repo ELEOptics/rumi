@@ -1,28 +1,20 @@
 //! Bakes `RUMI_BUILD`, the identity of the source this crate was built from: HEAD, plus
 //! `-dirty-<12 hex>` of the tree of the build's path set when the working tree differs from HEAD
-//! there (plan #2794). Empty when git cannot tell.
+//! there (plan #2794). In a package from crates.io it is the commit cargo wrote in the package (ADR-0101). Empty when
+//! neither can tell.
 //!
 //! Besides the path set, it watches the git paths `HEAD`, `logs/HEAD`, `packed-refs`, `reftable` and
 //! `refs/heads` (when they exist). The `refs/heads` directory, not the branch's loose ref file, is what
 //! reruns it on a commit with reflogs off: the file is absent after `git pack-refs`.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+
+#[path = "src/build_id.rs"]
+mod build_id;
+use build_id::{Source, git, source};
 
 /// The paths whose content is the build: an edit to any of them changes the identity.
 const PATH_SET: [&str; 4] = ["crates", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"];
-
-fn git(top: &Path, index: Option<&Path>, args: &[&str]) -> Option<String> {
-    let mut cmd = Command::new("git");
-    cmd.args(args).current_dir(top);
-    if let Some(index) = index {
-        cmd.env("GIT_INDEX_FILE", index);
-    }
-    let out = cmd.output().ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
-}
 
 fn build(top: &Path, index: &Path) -> Option<String> {
     let head = git(top, None, &["rev-parse", "HEAD"])?;
@@ -47,10 +39,16 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
     let index = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("build-index");
-    let top = git(&manifest, None, &["rev-parse", "--show-toplevel"]).map(PathBuf::from);
-    let Some(top) = top else {
-        println!("cargo:rustc-env=RUMI_BUILD=");
-        return;
+    let top = match source(&manifest) {
+        Source::Checkout(top) => top,
+        Source::Package(commit) => {
+            println!("cargo:rustc-env=RUMI_BUILD={}", commit.unwrap_or_default());
+            return;
+        }
+        Source::Unknown => {
+            println!("cargo:rustc-env=RUMI_BUILD=");
+            return;
+        }
     };
     for path in PATH_SET {
         println!("cargo:rerun-if-changed={}", top.join(path).display());
