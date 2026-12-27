@@ -177,6 +177,15 @@ let run = run_static(
   with a hex or a wedge returns `Error::NotImplemented` naming row AX before any run is opened or solved,
   since their stress is not built and the gravity load is per tet.
 
+## Examples
+
+- `examples/heated_mirror.rs`: a free mirror, 1 K warmer at the back, from its dimensions to its bow, compared with the
+  closed form. `docs/getting-started.md` starts with it.
+- `examples/lens_barrel/`: three lenses in a barrel that absorb sunlight, with the heat balance, the motion of each
+  surface and a drawing of the section (`docs/images/lens-barrel.svg`).
+
+Run one with `cargo run -p rumi-structural --example heated_mirror`. Neither needs Gmsh.
+
 ## Test
 `cargo test -p rumi-structural`. The acceptance tests `tests/o2_free_expansion.rs` (plan #4) and
 `tests/o4_gravity_column.rs` (plan #25 O4: the bar on three rollers, ν = 0, under b = (0, 0, −ρ|g|), against
