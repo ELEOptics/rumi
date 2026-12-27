@@ -350,6 +350,15 @@ fn a_part_gmsh_folds_is_repaired_at_the_mesh_step() {
     let (run, mesh) = mesh_step_spec(&part, &spec(3.9, ElementOrder::Linear), &root).unwrap();
     assert!(mesh == read_run(&before_the_repair(&run.dir)).unwrap());
     assert_eq!(told_of_folds(&run.dir), [""; 0]);
+    assert_eq!(mesh_warnings(&mesh), [""; 0]);
+}
+
+/// Given `boss.step` at 2.7 mm, where Gmsh folds elements only where frequencies and the stress at the nodes read them;
+/// when it is meshed in quadratic; then it is repaired as well.
+#[test]
+fn a_part_folded_at_a_node_is_repaired_too() {
+    let part = step("boss.step");
+    is_repaired(&part, 2.7, SolveFor::Frequency, &fresh("boss"));
 }
 
 /// Given a hole that cuts the edge of a block (`cut_hole.step`) at 11 mm, where one boundary node in eight has to
@@ -449,12 +458,19 @@ fn warned(test: &str) -> Vec<String> {
 }
 
 /// Given `boss.step` at 2.7 mm, where Gmsh folds elements only where frequencies and the stress at the nodes read them;
-/// when it is meshed into a run, twice; then it is repaired, and is warned of.
+/// when it is meshed into a run, twice; then it meshes, and is warned of.
 #[test]
 fn a_part_folded_at_a_node_is_meshed() {
     let test = "a_part_folded_at_a_node_is_meshed";
     let root = fresh(&std::env::var("RUMI_TEST_FOLDED_DIR").unwrap_or(test.into()));
-    is_repaired(&step("boss.step"), 2.7, SolveFor::Frequency, &root);
+    let spec = spec(2.7, ElementOrder::Quadratic);
+    let (made, _) = mesh_step_spec(&step("boss.step"), &spec, &root).unwrap();
+    assert!(!made.hit);
+    let warnings = told_of_folds(&made.dir);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    let (again, _) = mesh_step_spec(&step("boss.step"), &spec, &root).unwrap();
+    assert!(again.hit);
+    assert_eq!(told_of_folds(&again.dir), warnings);
 }
 
 /// Given the test above in a process of its own; when its stderr is read; then the warning is there twice: when the

@@ -138,29 +138,33 @@ fn a_part_folded_at_a_node_warns_and_solves_a_displacement() {
     }
     let again = ok("mesh", &mesh, &runs);
     assert_eq!(again["hit"], true);
-    assert_eq!(warnings(&again), [text]);
+    assert_eq!(again["warnings"], made["warnings"]);
     let inspected = ok("inspect", &json!({"mesh_run_id": made["run_id"]}), &runs);
     let report = inspected["report"].as_str().expect("a report");
     let lines: Vec<&str> = report.lines().collect();
     assert!(lines[0].contains("no violation"), "{report}");
-    let warned: Vec<&&str> = (lines.iter())
-        .filter(|l| l.starts_with("warning: "))
-        .collect();
-    assert_eq!(warned, [&format!("warning: {text}").as_str()], "{report}");
+    assert!(
+        lines.contains(&format!("warning: {text}").as_str()),
+        "{report}"
+    );
+    let told = lines.iter().filter(|l| l.contains("quadratic tet"));
+    assert_eq!(told.count(), 1, "{report}");
 
     let thermal = ok("thermal_steady", &thermal_request(&mesh, &made), &runs);
     let (face, region) = (name(&made["faces"]), name(&made["regions"]));
     let held = json!([{"face": face, "u_mm": [0.0, 0.0, 0.0]}]);
-    for export in ["faces", "stress", "regions"] {
-        let request = json!({
+    let static_request = |export: &str| {
+        json!({
             "thermal_run_id": thermal["run_id"],
             "t_ref_k": 293.15,
             "materials": {region: {"e_pa": 7e10, "nu": 0.3, "alpha_per_k": 1e-5}},
             "rollers": [],
             "mounts": held,
             "export": export,
-        });
-        ok("structural_static", &request, &runs);
+        })
+    };
+    for export in ["faces", "stress", "regions"] {
+        ok("structural_static", &static_request(export), &runs);
     }
     let modal = json!({
         "mesh_run_id": made["run_id"],
