@@ -1,5 +1,7 @@
 # rumi (agent entry)
 
+For any AI agent, not only Claude: `AGENTS.md` is a link to this file. Edit this one.
+
 rumi = Rust Unified Multi-physics Implementation (formerly stopkit; crates `rumi-<name>`, ADR-0015).
 Rust workspace for the geometry, meshing and thermal-structural side of STOP (structural-thermal-optical
 performance) analysis. phos-core (`ELEOptics/phos-core`, formerly aurora) builds the optical side on top

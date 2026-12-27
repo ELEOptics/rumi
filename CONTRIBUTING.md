@@ -147,8 +147,9 @@ typed it:
   loosen a test to make it pass.
 - **What you say you ran, you ran.** Paste the real output.
 
-[CLAUDE.md](CLAUDE.md) gives an agent the rules and commands of this repository. The workflow it points to, with its
-plans, directors and work items, is how our own agents are organized. You don't have to follow it.
+[CLAUDE.md](CLAUDE.md) gives an agent the rules and commands of this repository, whichever agent it is: `AGENTS.md`, the
+name that most others look for, is a link to the same file. The workflow it points to, with its plans, directors and work
+items, is how our own agents are organized. You don't have to follow it.
 
 ## Reading the code
 
