@@ -51,3 +51,23 @@ if [ "$got" = 1 ]; then
 else
   echo "FAIL exit $got (want 1); $out"; exit 1
 fi
+
+# oracle: user 2026-12-26 (rumi's checks run on every pull request once it is public): GitHub checks a pull request out
+# with no branch, where a bare `gh pr view` finds nothing, so the script asks for the number in GITHUB_REF.
+cat > bin/gh <<'SH'
+#!/usr/bin/env sh
+[ "$*" = "pr view 12 --json labels" ] || { echo "could not determine current branch" >&2; exit 1; }
+echo '{"labels":[{"name":"tests-changed-approved"}]}'
+SH
+if out=$(GITHUB_REF=refs/pull/12/merge sh scripts/check-immutable.sh 2>&1); then got=0; else got=1; fi
+if [ "$got" = 0 ]; then
+  echo "ok   on GitHub the label of pull request 12 excuses a hit"
+else
+  echo "FAIL exit $got (want 0); $out"; exit 1
+fi
+if out=$(GITHUB_REF=refs/heads/pull/12/merge sh scripts/check-immutable.sh 2>&1); then got=0; else got=1; fi
+if [ "$got" = 1 ]; then
+  echo "ok   a branch named like a pull request does not"
+else
+  echo "FAIL exit $got (want 1); $out"; exit 1
+fi

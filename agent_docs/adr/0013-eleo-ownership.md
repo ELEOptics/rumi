@@ -1,6 +1,6 @@
 # ADR-0013: rumi is owned by ELEO: private and proprietary until a release decision
 
-Status: accepted
+Status: superseded by ADR-0096 (license and visibility; the rule that a ported file keeps its original notice stands)
 Date: 2026-09-26
 
 Supersedes ADR-0002's license and visibility clauses. Its clean-room clauses stand.
