@@ -7,7 +7,7 @@
 //! node Delaunay, in the patch's plane too (the flood makes it the in-plane Delaunay triangulation when nothing
 //! encroaches a subfacet), so no flip follows.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use rumi_core::tolerance::{MESH_ANGLE, PLANAR_SNAP};
 use rumi_core::{Length, Point3};
@@ -15,6 +15,7 @@ use rumi_predicates::{Orientation, orient3d};
 
 use crate::constrained::{Encroached, Walled};
 use crate::flip::Place;
+use crate::fold::FastSet;
 use crate::recover::{RecoveredPatch, Steiner, Store};
 use crate::triangulation::TetId;
 use crate::{Recovered, within_coincident};
@@ -49,9 +50,9 @@ pub(crate) struct Complex {
     /// of the wall's own nodes.
     pub(crate) planes: Vec<Option<(V3, V3)>>,
     /// The subsegments, as [`Complex::subsegments`] finds them: kept across the splits, rebuilt after in-plane flips.
-    pub(crate) segs: HashSet<[u32; 2]>,
+    pub(crate) segs: FastSet<[u32; 2]>,
     /// The walls (sorted node ids): `store.tris` as a set, kept across the splits.
-    pub(crate) walls: HashSet<[u32; 3]>,
+    pub(crate) walls: FastSet<[u32; 3]>,
 }
 
 pub(crate) type V3 = [f64; 3];
@@ -118,7 +119,7 @@ impl Complex {
             patches: r.patches.clone(),
             shells: BTreeMap::new(),
             planes: Vec::new(),
-            segs: HashSet::new(),
+            segs: FastSet::default(),
             walls: r.store.tris.iter().map(|&t| key3(t)).collect(),
         };
         c.segs = c.subsegments();
@@ -174,7 +175,7 @@ impl Complex {
     }
 
     /// The subsegments: edges used by exactly one triangle of their patch, sorted node pairs.
-    pub(crate) fn subsegments(&self) -> HashSet<[u32; 2]> {
+    pub(crate) fn subsegments(&self) -> FastSet<[u32; 2]> {
         self.patches.iter().flat_map(Self::outline).collect()
     }
 
@@ -592,6 +593,7 @@ mod tests {
     use rumi_core::tolerance::COINCIDENT;
     use rumi_mesh::SurfaceMesh;
     use rumi_predicates::{Orientation, insphere};
+    use std::collections::HashSet;
 
     /// Given a recovered box; when its patches' triangles are indexed by edge; then every edge of every triangle has
     /// exactly what `incident`'s scan finds for it, in the same order, and an edge of no triangle has nothing.
