@@ -336,8 +336,8 @@ impl ExtraLoads<'_> {
 ///
 /// A mesh with `tet_mids` is solved as Tet10 (`tet10`): isoparametric, ∫BᵀDB by a degree-2 rule, the
 /// thermal and body loads by a degree-3 rule, ΔT interpolated from all ten nodes and the body force linearly
-/// from the four corners. A non-positive Jacobian at a quadrature point is [`Error::Singular`] naming the
-/// tet.
+/// from the four corners. A non-positive Jacobian at a quadrature point is [`Error::Folded`] naming the
+/// tet, or [`Error::Singular`] when its corners are inverted.
 ///
 /// Hexes are isoparametric trilinear (`hex8`), ∫BᵀDB by the 2×2×2 Gauss rule (`options.hex8`); wedges are
 /// linear (`wedge6`), by the three-point triangle rule times two-point Gauss. Both interpolate ΔT and the
@@ -872,7 +872,7 @@ pub(crate) type ElementSystem = (Vec<usize>, Vec<f64>, Vec<f64>);
 /// [`nodes_m`]. `tet_body` is the tet's own uniform body force (N/m³, [`ExtraLoads::tet_body_force`]),
 /// added to each corner's nodal body force: a field linear from the corners plus a constant is the
 /// corner values each raised by it. A Tet10 with a non-positive Jacobian at a quadrature point is
-/// [`Error::Singular`].
+/// [`Error::Folded`] or, with its corners inverted, [`Error::Singular`].
 pub(crate) fn element_system(
     mesh: &VolumeMesh,
     xyz: &[Xyz],
@@ -909,9 +909,7 @@ pub(crate) fn element_system(
         &std::array::from_fn(|i| temperature[at(i)].value() - t_ref.value()),
         &std::array::from_fn(|i| corner_body(at(i))), // corners only: the mid-edge values do not enter
     )
-    .ok_or_else(|| Error::Singular {
-        detail: format!("tet {e} has a non-positive Jacobian at a quadrature point"),
-    })?;
+    .ok_or_else(|| tet10::not_positive(mesh, e, "a quadrature point"))?;
     Ok((nodes, ke, fe))
 }
 
@@ -1061,9 +1059,8 @@ pub fn element_stress(
                 let nodes: Vec<usize> = t.iter().chain(&mesh.tet_mids[e]).copied().collect();
                 let x: [Xyz; 10] = std::array::from_fn(|i| xyz[nodes[i]]);
                 let l = [0.25; 4];
-                let (_, g) = tet10::jacobian_gradients(&x, l).ok_or_else(|| Error::Singular {
-                    detail: format!("tet {e} has a non-positive Jacobian at its centroid"),
-                })?;
+                let (_, g) = tet10::jacobian_gradients(&x, l)
+                    .ok_or_else(|| tet10::not_positive(mesh, e, "its centroid"))?;
                 let dt = tet10::shape(l)
                     .iter()
                     .zip(&nodes)
@@ -1139,7 +1136,8 @@ pub(crate) fn stress_inputs(
 /// and this is [`crate::nodal_stress`] of [`crate::element_stress`].
 ///
 /// Errors as [`crate::element_stress`], and `mesh.regions` not one per cell is [`Error::SourceLength`]; a Tet10
-/// with a non-positive Jacobian at a node is [`Error::Singular`] naming the tet and the node. The weight
+/// with a non-positive Jacobian at a node is [`Error::Folded`] naming the tet and the node, or, with its corners
+/// inverted, [`Error::Singular`]. The weight
 /// is a tet's absolute corner volume; a node whose tet volumes sum to zero gets non-finite values, which
 /// the caller checks.
 pub fn stress_at_nodes(
@@ -1178,12 +1176,8 @@ pub fn stress_at_nodes(
         let stiffness = d(m.e.value(), m.nu.value());
         let at = sums.entry(region.as_str()).or_default();
         for (local, &node) in nodes.iter().enumerate() {
-            let (_, g) =
-                tet10::jacobian_gradients(&x, tet10::node_point(local)).ok_or_else(|| {
-                    Error::Singular {
-                        detail: format!("tet {e} has a non-positive Jacobian at its node {node}"),
-                    }
-                })?;
+            let (_, g) = tet10::jacobian_gradients(&x, tet10::node_point(local))
+                .ok_or_else(|| tet10::not_positive(mesh, e, format!("its node {node}")))?;
             let eps_th = m.alpha.value() * (loads.temperature[node].value() - loads.t_ref.value());
             let mut strain = [-eps_th, -eps_th, -eps_th, 0.0, 0.0, 0.0];
             for (ga, &i) in g.into_iter().zip(&nodes) {

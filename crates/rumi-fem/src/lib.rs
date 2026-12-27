@@ -217,6 +217,15 @@ pub enum Error {
         /// What is wrong, with the dofs.
         detail: String,
     },
+    /// A Tet10 element is folded (ADR-0099): its corners are wound right, but a curved edge turns part of it
+    /// inside out, so its Jacobian determinant is not positive at a point the solve reads. An element whose
+    /// corners are themselves inverted or flat is [`Error::Singular`].
+    Folded {
+        /// The element, by index in `VolumeMesh::tets`.
+        tet: usize,
+        /// Where the determinant was read: a quadrature point, the centroid, or a node, by its mesh index.
+        at: String,
+    },
     /// The free system is not symmetric positive definite: a connected part of the mesh is not held (no
     /// fixed temperature and no convective face, or displacement components that leave a rigid-body
     /// motion free), a free node is in no cell, or a cell is degenerate.
@@ -285,6 +294,11 @@ impl std::fmt::Display for Error {
                 second: None,
                 detail,
             } => write!(f, "constraint row {first}: {detail}"),
+            Error::Folded { tet, at } => write!(
+                f,
+                "tet {tet} is folded: a curved edge turns part of the quadratic element inside out (its Jacobian \
+                 is not positive at {at}); mesh finer, or move its mid-edge nodes towards the midpoints of their edges"
+            ),
             Error::Singular { detail } => write!(
                 f,
                 "system is singular ({detail}); fix a temperature or add a convective face \

@@ -67,7 +67,7 @@ pub(crate) type ElementKernel = (Vec<usize>, Vec<f64>);
 
 /// Tet `e`'s nodes (its corners, then its mid-edge nodes on a Tet10 mesh) and its scalar mass kernel,
 /// for `xyz` the node coordinates in m ([`nodes_m`]). A Tet10 with a non-positive Jacobian at a
-/// quadrature point is [`Error::Singular`] naming the tet.
+/// quadrature point is [`Error::Folded`] naming the tet ([`Error::Singular`] when its corners are inverted).
 pub(crate) fn element_kernel(
     mesh: &VolumeMesh,
     xyz: &[Xyz],
@@ -91,9 +91,7 @@ pub(crate) fn element_kernel(
         MassQuadrature::Exact => scalar_tet10(&x),
         MassQuadrature::StiffnessRule => scalar_tet10_by(&x, &tet10::DEGREE_2),
     }
-    .ok_or_else(|| Error::Singular {
-        detail: format!("tet {e} has a non-positive Jacobian at a quadrature point"),
-    })?;
+    .ok_or_else(|| tet10::not_positive(mesh, e, "a quadrature point"))?;
     Ok((nodes, m.iter().flatten().copied().collect()))
 }
 
@@ -176,7 +174,7 @@ pub(crate) fn apply(
 /// A `density` that is not one per tet (then `nodes` is the tet count) or an `acceleration` that is not
 /// one per node is [`Error::SourceLength`]; a density that is not positive and finite is
 /// [`Error::Material`] naming its tet; a Tet10 with a non-positive Jacobian at a quadrature point is
-/// [`Error::Singular`]. The mass matrix is built on tets: a mesh with hexes or wedges is
+/// [`Error::Folded`] ([`Error::Singular`] when its corners are inverted). The mass matrix is built on tets: a mesh with hexes or wedges is
 /// [`Error::NotImplemented`], before any other check.
 pub fn inertia_force(
     mesh: &VolumeMesh,

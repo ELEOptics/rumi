@@ -21,8 +21,9 @@ use rumi_core::Length;
 /// `Hex8::Incompatible`'s modes add no strain; Wedge6 at `(1/3, 1/3, 0)`), ΔT the mean of its corners'.
 ///
 /// A `material` that is not one per cell (then `nodes` is the cell count), or a `temperature` or `u` that is
-/// not one value per node, returns [`Error::SourceLength`]; a Tet10, hex or wedge with a non-positive centroid
-/// Jacobian is [`Error::Singular`] naming it (a hex or wedge with one at a quadrature point too). A hex or
+/// not one value per node, returns [`Error::SourceLength`]; a Tet10 with a non-positive centroid Jacobian is
+/// [`Error::Folded`] naming the tet, or [`Error::Singular`] when its corners are inverted; a hex or wedge with
+/// one there or at a quadrature point is [`Error::Singular`] naming it. A hex or
 /// wedge corner outside the mesh is [`Error::NodeOutOfRange`], one in `tet_mids` [`Error::MidNodeInCell`].
 pub fn element_stress(
     mesh: &VolumeMesh,

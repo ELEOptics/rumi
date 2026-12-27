@@ -41,9 +41,10 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   triangles of `(f_h − H T)_n`, which sums to h·A·(T∞ − T̄) per triangle (T̄ its mean nodal T). A triangle
   in two faces receives both Robin terms.
 - `Error`: `NodeOutOfRange` (a fixed or convective-triangle node not in the mesh), `SourceLength` (a per-node input, `source`, `temperature`, `body_force` or `u`,
-  without one value per node, or `k` (one per cell), `material`, `mesh.regions` or `sigma` without one value per cell, or a non-empty `mesh.tet_mids` without one per tet), `NotBoundaryFace` (a pressure triangle that is not a face of exactly one tet), `NotImplemented` (a tet-only feature on such a mesh, listed below), `Material`, `OutsideCurve`, `Modes` and `BaseShake` (below), `MidNodeInCell` (a hex or wedge corner that is a `tet_mids` node), `Singular` (a mesh part
+  without one value per node, or `k` (one per cell), `material`, `mesh.regions` or `sigma` without one value per cell, or a non-empty `mesh.tet_mids` without one per tet), `NotBoundaryFace` (a pressure triangle that is not a face of exactly one tet), `NotImplemented` (a tet-only feature on such a mesh, listed below), `Material`, `OutsideCurve`, `Modes` and `BaseShake` (below), `MidNodeInCell` (a hex or wedge corner that is a `tet_mids` node), `Folded` (a Tet10 whose corners are wound right but whose
+  Jacobian is not positive at a point the solve reads: a curved edge folds it, ADR-0099; it names the tet and the point, and its text says to mesh finer), `Singular` (a mesh part
   with no fixed temperature and no convective face, or displacement components that leave a rigid-body motion free; or a free
-  node in no cell; or a hex or wedge with a non-positive Jacobian, or under `Hex8::Incompatible` a non-positive-definite `K_αα`).
+  node in no cell; or a Tet10 whose corners are inverted; or a hex or wedge with a non-positive Jacobian, or under `Hex8::Incompatible` a non-positive-definite `K_αα`).
 - `ElasticMaterial { e: Stress, nu: Ratio, alpha: Cte }`: an isotropic thermo-elastic material.
 - `Loads { temperature: &[Temperature], t_ref, body_force: &[[BodyForce; 3]] }`: the per-node loads of
   `solve_elastic`, indexed like `mesh.nodes`. `element_stress` takes it too, so the stress pass uses the
@@ -162,7 +163,7 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   centroid stresses reads 0.875 of a pure bending stress at the surface of a one-element-deep beam and 0.56 on
   the two-element-deep window of `rumi-structural/tests/window_pressure.rs`). On a Tet4 mesh it is
   `nodal_stress(mesh, element_stress(..))`, value for value. Inputs are checked as `element_stress` checks
-  them; a non-positive Jacobian at a node is `Singular` naming the tet and the node. The structural export's
+  them; a non-positive Jacobian at a node is `Folded` naming the tet and the node. The structural export's
   `sigma_Pa` and `peak_tensile_Pa` are this (ADR-0062). A hex or wedge gives each of its nodes its centroid
   stress, weighted by its volume.
 - Tet10: `solve_elastic` dispatches on `mesh.tet_mids` being non-empty (one entry for both orders). `tet10` holds
@@ -170,8 +171,8 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   mid-edge nodes are honoured) and two Keast (1986) rules: degree 2 (4 points, all weights positive) for
   the stiffness, degree 3 (5 points, one negative weight) for the thermal load (B times a quadratic ΔT) and
   the consistent body force (N times a corner-linear b, as Tet4: cubic, so exact). ΔT is interpolated by the
-  shape functions from all ten nodes; the body force linearly from the four corners (mid-edge values are not read). A non-positive Jacobian at a quadrature point is `Error::Singular` naming
-  the tet.
+  shape functions from all ten nodes; the body force linearly from the four corners (mid-edge values are not read). A non-positive Jacobian at a quadrature point is `Error::Folded` naming
+  the tet, or `Error::Singular` when its corners are inverted too.
 - General materials (roadmap row `materials-2`, ADR-0065):
   - `MaterialFrame { x, y, z }`: the material axes as unit vectors in the part's frame (`MaterialFrame::PART`
     is the part's own; `check` refuses one that is not orthonormal within
@@ -298,7 +299,10 @@ stiffness is symmetric with exactly the six rigid-body modes as null space. `str
 `tet10` checks the shape functions (partition of unity, nodal delta) and that both rules integrate every
 monomial to their degree exactly (a!b!c!/(a+b+c+3)!); `tet10_gravity_column_is_exact` solves a gravity column
 (ν = 0) on a Kuhn box promoted to Tet10 and gets u_z = −ρ|g|(Lz z − z²/2)/E to roundoff; a mirrored Tet10 is
-`Singular`. The promotion helper `promote_tet10` (beside `one_tet`, test-only) puts mid-edge nodes at chord
+`Singular`. `tests/folded.rs` folds the unit tet by one edge (det J = 1 − 4 a L₁) and checks which solves refuse it as `Folded`, and
+`the_fold_check_reads_every_point_a_solve_reads` checks on 60,000 random curved tets that `rumi_validate::folded` and the kernels here refuse
+the same ones: a new rule or point here must go there too. `the_fold_check_and_a_solve_agree_where_det_j_is_zero_but_for_rounding` does so on
+4,000 thin tets whose det J at the centroid only rounding gives a sign: the check repeats `jacobian_gradients` step for step. The promotion helper `promote_tet10` (beside `one_tet`, test-only) puts mid-edge nodes at chord
 midpoints. The unit tests in
 `src/assemble.rs` check on a Tet10 mesh (`tet10_mesh_linear_t_at_every_node`) that a bar between two fixed faces gets
 the linear T at every corner and mid-edge node, with reactions on corners only, and check convection: a 1 mm wall, T₀ fixed at x = 0 and h to T∞ at x = 1 mm, gives the

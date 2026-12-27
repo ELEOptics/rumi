@@ -13,12 +13,14 @@ use rumi_mesh::{SurfaceMesh, VolumeMesh};
 pub use brep::BrepChecks;
 pub use cells::validate_cells;
 pub use delaunay::constrained_delaunay;
+pub use folded::{Folded, SolveFor, folded};
 pub use inspect::{AspectRatio, Inspection, TetQuality, WORST, inspect};
 pub use regions::{INTERFACE_TAG, failing_region, region_mesh, validate_regions};
 
 mod brep;
 mod cells;
 mod delaunay;
+mod folded;
 mod inspect;
 mod mesh;
 mod quality;
