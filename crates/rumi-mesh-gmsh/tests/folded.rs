@@ -234,6 +234,27 @@ fn before_the_repair(run: &Path) -> PathBuf {
     dir
 }
 
+/// True when every node of the face `tag` lies in the plane of its first triangle.
+fn is_flat(mesh: &VolumeMesh, tag: &str) -> bool {
+    let tris = &mesh.boundary[tag];
+    let [a, b, c] = tris[0].map(|n| xyz(&mesh.nodes[n]));
+    let (u, v) = (
+        [0, 1, 2].map(|k| b[k] - a[k]),
+        [0, 1, 2].map(|k| c[k] - a[k]),
+    );
+    let normal = [
+        u[1] * v[2] - u[2] * v[1],
+        u[2] * v[0] - u[0] * v[2],
+        u[0] * v[1] - u[1] * v[0],
+    ];
+    let length = distance(normal, [0.0; 3]);
+    (tris.iter().chain(&mesh.boundary_mids[tag]).flatten()).all(|&n| {
+        let p = xyz(&mesh.nodes[n]);
+        let off: f64 = (0..3).map(|k| (p[k] - a[k]) * normal[k] / length).sum();
+        off.abs() <= COINCIDENT.length().value()
+    })
+}
+
 /// Meshes `part` at `size` in quadratic into `root`, twice, and holds the mesh and the warning against what Gmsh wrote,
 /// which is first folded for `solve_for`.
 fn is_repaired(part: &Path, size: f64, solve_for: SolveFor, root: &Path) {
@@ -269,7 +290,7 @@ fn is_repaired(part: &Path, size: f64, solve_for: SolveFor, root: &Path) {
         moves.insert(edge, distance(from, to));
     }
 
-    // The run says how many nodes moved, how far, and on how many faces.
+    // The run says how many nodes moved, how far, and off which faces: a node that moves on a flat face stays on it.
     let warnings = run_warnings(&run.dir).unwrap();
     let [text] = &warnings[..] else {
         panic!("one text: {warnings:?}");
@@ -280,7 +301,7 @@ fn is_repaired(part: &Path, size: f64, solve_for: SolveFor, root: &Path) {
     let told = text.split_once("by up to ").expect("how far").1;
     let told: f64 = told.split(' ').next().unwrap().parse().unwrap();
     assert_eq!(format!("{told:.1e}"), format!("{farthest:.1e}"), "{text}");
-    let faces: BTreeSet<&String> = (mesh.boundary.iter())
+    let (flat, faces): (BTreeSet<&String>, BTreeSet<&String>) = (mesh.boundary.iter())
         .filter(|(_, tris)| {
             tris.iter().any(|t| {
                 (0..3).any(|k| {
@@ -291,17 +312,21 @@ fn is_repaired(part: &Path, size: f64, solve_for: SolveFor, root: &Path) {
             })
         })
         .map(|(tag, _)| tag)
-        .collect();
-    let named: Vec<&&String> = (faces.iter())
-        .filter(|tag| text.contains(&format!("{tag:?}")))
-        .collect();
+        .partition(|tag| is_flat(&made, tag));
+    let is_named = |tag: &&&String| text.contains(&format!("{tag:?} ("));
+    let named: Vec<&&String> = faces.iter().filter(is_named).collect();
     assert_eq!(named.len(), faces.len().min(10), "{text}");
+    assert_eq!(flat.iter().find(is_named), None, "{text}");
     let more = format!("and {} more", faces.len() - named.len());
     assert_eq!(text.contains(&more), faces.len() > 10, "{text}");
     for tag in faces.iter().filter(|tag| !tag.starts_with("gmsh:")) {
         assert!(named.contains(&tag), "{text:?} lacks {tag}");
     }
 
+    // It keeps the limit it was repaired to, by which it is read again.
+    let note = std::fs::read(run.dir.join("warnings.json")).unwrap();
+    let note: serde_json::Value = serde_json::from_slice(&note).unwrap();
+    assert_eq!(note["repaired_to"], TET10_REPAIRED.value());
     let (again, same) = mesh_step_spec(part, &spec, root).unwrap();
     assert!(!run.hit && again.hit && same == mesh);
     assert_eq!(run_warnings(&again.dir).unwrap(), warnings);
@@ -372,6 +397,33 @@ fn a_run_from_before_the_repair_keeps_its_mesh() {
     assert!(mesh != repaired);
     assert_eq!(run_warnings(&dir).unwrap(), [""; 0]);
     assert_eq!(mesh_warnings(&mesh).len(), 1);
+}
+
+/// Given a run whose element Gmsh bent by 0.3, so that its `det J` is down to `1 - 4 a = -0.2` of the straight element's;
+/// when its file says that the mesh was repaired to 0.1 of that, or to 0.5, or not at all; then the mesh is read with the bend
+/// halved once, to 0.4, or twice, to 0.7, or as Gmsh made it, whatever a new mesh is repaired to now.
+#[test]
+fn a_mesh_is_repaired_again_to_the_limit_its_run_kept() {
+    for (name, note, bend) in [
+        (
+            "tenth",
+            r#"{"warnings": ["text"], "repaired_to": 0.1}"#,
+            0.15,
+        ),
+        (
+            "half",
+            r#"{"warnings": ["text"], "repaired_to": 0.5}"#,
+            0.075,
+        ),
+        ("not", r#"{"warnings": ["text"]}"#, 0.3),
+    ] {
+        let dir = one_tet_run(name, 0.3);
+        std::fs::write(dir.join("warnings.json"), note).unwrap();
+        let mesh = open_mesh(&dir).expect("a displacement can be solved on it");
+        let bent = mesh.nodes[mesh.tet_mids[0][0]];
+        assert_eq!(xyz(&bent), [0.5, bend, 0.0], "{name}");
+        assert_eq!(run_warnings(&dir).unwrap(), ["text"], "{name}");
+    }
 }
 
 /// The lines the test `test` of this file warns with on stderr, run in a process of its own.

@@ -65,9 +65,9 @@ for each part, is in [the mesher census](../agent_docs/knowledge/16-under-bar-ce
   degrees. `rumi inspect` shows the worst elements of any mesh.
 - **A quadratic mesh from Gmsh can be a little flatter than the part.** Next to a small curved feature Gmsh can fold an
   element over, and such a mesh can't be solved. rumi repairs it by making the curved edges there straighter, and warns
-  how many nodes left the surface, how far and at which faces. Of the 42 parts in this repository that Gmsh can mesh, 15
-  needed that at one or more element sizes. No edge ends up flatter than in a linear mesh. Where such a face has to be
-  exact, use rumi's own mesher or a smaller size.
+  how many nodes moved, which faces they left and by about how much. Of the 42 parts in this repository that Gmsh can
+  mesh, 15 needed that at one or more element sizes. No edge ends up flatter than in a linear mesh. Where such a face
+  has to be exact, use rumi's own mesher or a smaller size.
 
 ## Temperature
 

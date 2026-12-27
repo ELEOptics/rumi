@@ -58,10 +58,11 @@ the mesh they are given. `linear` elements (Tet4) are too stiff in bending: the 
 thick, sags by 240 nm under its own weight, and with 10 mm elements `linear` is wrong by more than half of that, `quadratic` (Tet10) by
 0.5 %. Both solve a temperature in the same way, so `linear` is enough for one. With `mesher: gmsh`, a `quadratic` element at a small
 curved face can come out folded: its curved edge turns part of it inside out (ADR-0099). rumi repairs that by making the curved edges
-there straighter, which moves some nodes off the part's surface (ADR-0100). A warning then says how many nodes moved, how far and off
-which faces. Every tool takes the repaired mesh, but its shape is a little flatter there than the part's. When such a face has to be
-exact, as an optical surface may, use `mesher: inhouse` or a smaller `size_mm`. The warning is in the `warnings` of the `mesh`,
-`thermal_steady` and `thermal_transient` results and in the `inspect` report, and on the command line on stderr (`warning: ...`).
+there straighter, which moves some nodes off the part's surface (ADR-0100). A warning then says how many nodes moved, which faces they
+left and by about how much. Every tool takes the repaired mesh, but its shape is a little flatter there than the part's. When such a
+face has to be exact, as an optical surface may, use `mesher: inhouse` or a smaller `size_mm`. The warning is in the `warnings` of the
+`mesh`, `thermal_steady` and `thermal_transient` results and in the `inspect` report, and on the command line on stderr
+(`warning: ...`).
 A mesh run from an older rumi is not repaired but refused (`invalid_mesh` below) or warned of: start again from the mesh step.
 
 Over MCP the `mesh` and `inspect` results also carry `hit` (true when the run was reused). A `mesh`, `thermal_steady` or `thermal_transient` result with a `warnings` list needs a look before you go on: the file's own edges lie off its faces by more than the mesh's error limit (the text says by how much, and when the file may have been read wrongly), a thin wall was meshed without its size cap, or folded `quadratic` elements were repaired (above).

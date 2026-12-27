@@ -354,6 +354,23 @@ fn an_output_added_to_the_upstream_is_a_change() {
     assert!(!again().hit);
 }
 
+/// Given a finished run whose upstream listed no outputs when it was read; when that upstream is made again and lists some;
+/// then the run still passes the check, and is still a hit: it recorded nothing there to compare with.
+#[test]
+fn an_upstream_that_listed_no_outputs_is_not_checked() {
+    let root = root("upstream_unlisted");
+    let bare = Run::create(&root, "t", "1", &[("a", b"1")], &[]).unwrap();
+    let down = downstream(&root, &bare);
+    let up = built(&root);
+    assert_eq!(up.id, bare.id);
+    assert!(!up.manifest.outputs.is_empty());
+
+    rumi_jobs::check_upstream(&root, &down).unwrap();
+    let upstream = std::slice::from_ref(&up.id);
+    let again = Run::start(&root, "t2", "1", &[("b", b"2")], upstream).unwrap();
+    assert!(again.hit);
+}
+
 /// Given an upstream whose file no longer hashes as its own manifest lists; when `start` is called
 /// with it; then it is `Stale` naming that upstream and file.
 #[test]

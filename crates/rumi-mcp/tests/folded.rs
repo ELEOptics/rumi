@@ -1,6 +1,6 @@
 //! ADR-0099 and ADR-0100 through the tools (spec E8-01): a Tet10 mesh from Gmsh with a folded element is repaired at the mesh
-//! step, and every tool that makes or inspects the mesh says in its `warnings` which nodes moved. A folded run from before the
-//! repair is `invalid_mesh`.
+//! step, and every tool that makes or inspects the mesh warns of the nodes that moved. A folded run from before the repair is
+//! `invalid_mesh`, or is warned of in its `inspect` report.
 //!
 //! oracle: property `fixtures/step/triplet.step` at 3.9 mm has elements folded for a displacement and `boss.step` at
 //! 2.7 mm elements folded only for the other two, as counted by a separate numpy evaluation of `det J` on the nodes
@@ -220,6 +220,33 @@ fn fold_a_tet(run: &Path) {
     let mut json: Value = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
     *json["outputs"].get_mut("mesh.msh").expect("listed") = json!(hash[..64]);
     std::fs::write(manifest, json.to_string()).unwrap();
+}
+
+/// Given the run of `boss.step` at 2.7 mm in `quadratic` as a rumi from before the repair would have left it, with only what
+/// Gmsh made; when it is inspected; then the report warns of what cannot be solved on that mesh.
+#[test]
+fn an_inspected_run_from_before_the_repair_is_warned_of() {
+    let runs = fresh("inspected");
+    let made = ok("mesh", &mesh_request("boss", 2.7, "quadratic"), &runs);
+    let run = runs.join(made["run_id"].as_str().expect("an id"));
+    std::fs::remove_file(run.join("warnings.json")).unwrap();
+    let manifest = run.join("manifest.json");
+    let mut json: Value = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+    let outputs = json["outputs"].as_object_mut().expect("outputs");
+    outputs.remove("warnings.json").expect("listed");
+    std::fs::write(manifest, json.to_string()).unwrap();
+
+    let inspected = ok("inspect", &json!({"mesh_run_id": made["run_id"]}), &runs);
+    let report = inspected["report"].as_str().expect("a report");
+    let warned: Vec<&str> = (report.lines())
+        .filter(|l| l.starts_with("warning: "))
+        .collect();
+    let [text] = warned[..] else {
+        panic!("one warning: {report}");
+    };
+    for part in ["quadratic tet", "but neither frequencies nor the stress"] {
+        assert!(text.contains(part), "{text:?} lacks {part:?}");
+    }
 }
 
 /// Given a mesh run with a folded element that an older rumi left; when it is reused, inspected or solved on; then it

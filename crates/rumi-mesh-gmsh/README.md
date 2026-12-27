@@ -16,12 +16,13 @@ STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subproces
   Gmsh returns Tet10 on the CAD geometry and the mesh has `tet_mids` and `boundary_mids`. Gmsh puts each boundary mid-edge node on the
   geometry whatever that does to the element, which can fold one beside a small curved feature. Such a mesh is repaired once it has
   passed the checks (`src/repair.rs`, ADR-0100): the curved edges there are made straighter, so their mid-edge nodes leave the geometry.
-  `mesh.msh` keeps what Gmsh wrote.
-- `run_warnings(run_dir) -> Result<Vec<String>, Error>`: what a run warns of, from its `warnings.json`: which nodes the repair moved.
-  Empty for a run with no such file. `mesh_step` says it on stderr (`warning: `), on a new and on a reused run.
+  `mesh.msh` keeps what Gmsh wrote, and the run's `warnings.json` keeps how far the repair went (`repaired_to`).
+- `run_warnings(run_dir) -> Result<Vec<String>, Error>`: what a run warns of, from its `warnings.json`: how many nodes the repair moved,
+  which faces they left and by about how much. Empty for a run with no such file. `mesh_step` says it on stderr (`warning: `), on a new
+  and on a reused run.
 - `open_mesh(run_dir) -> Result<VolumeMesh, Error>`: `read_run`, then `rumi-validate`: reads a `mesh_step` run directory's `mesh.msh` and
-  applies the region and face names from its `names.json`, and repairs the mesh again when the run has a `warnings.json`; the result equals the mesh `mesh_step`
-  returned for that run. Use it to load a mesh run later (rumi-structural's `run_static`).
+  applies the region and face names from its `names.json`, and repairs the mesh again, to the same limit, when `mesh_step` did; the result
+  equals the mesh `mesh_step` returned for that run. Use it to load a mesh run later (rumi-structural's `run_static`).
   A face-map name it cannot apply is `Error::FaceMap`; `mesh_step` reports that as `Error::GmshFailed`.
   Two solids with different names whose last `/` component is equal, a named solid whose region starts
   with `gmsh:` (kept for unnamed volumes), or a volume tag named twice with different regions, are

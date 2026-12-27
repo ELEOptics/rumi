@@ -14,12 +14,12 @@ use std::io::Write as _;
 use std::path::Path;
 use std::process::Command;
 
-use rumi_core::Length;
-use rumi_core::tolerance::{IMPORT_BOOLEAN, PROBE};
+use rumi_core::tolerance::{IMPORT_BOOLEAN, PROBE, TET10_REPAIRED};
+use rumi_core::{Length, Ratio};
 use rumi_jobs::Run;
 use rumi_mesh::VolumeMesh;
 use rumi_validate::{Folded, Report, SolveFor, Validate, folded};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// The Gmsh version rumi is pinned to (`tools/oracle-gmsh/requirements.txt`).
 pub const GMSH_VERSION: &str = "4.15.2";
@@ -194,7 +194,7 @@ pub struct MeshSpec {
 /// `boundary_mids` and a different run id. Gmsh puts each boundary mid-edge node on the CAD geometry, which can fold
 /// an element beside a small curved feature (ADR-0099). Such a mesh is repaired once it has passed the checks: the curved
 /// edges there are made straighter, which moves their mid-edge nodes off the geometry (ADR-0100). `mesh.msh` keeps what
-/// Gmsh wrote; the run says which nodes moved, on stderr and in [`run_warnings`].
+/// Gmsh wrote; the run says how many nodes moved and which faces they left, on stderr and in [`run_warnings`].
 pub fn mesh_step_spec(
     step: &Path,
     spec: &MeshSpec,
@@ -301,25 +301,34 @@ fn mesh_step_ordered(
     Ok((run, mesh))
 }
 
-/// The file of a run that has something to warn of: `{"warnings": ["<text>"]}`. Any other run has none. It is also what
-/// tells [`read_run`] that the mesh step repaired this run's mesh, if it was folded (ADR-0100).
+/// The file of a run that has something to warn of. Any other run has none.
 const WARNINGS: &str = "warnings.json";
 
-/// What the run directory `run_dir` of [`mesh_step_spec`] warns of: that a folded mesh was repaired, and which nodes that
-/// moved (ADR-0100). [`mesh_step_spec`] says it on stderr when it makes the mesh and when it reuses the run. Empty when there
-/// is nothing to warn of, and for a run from before the repair, whose mesh [`mesh_warnings`] judges. A file that cannot be
-/// read is [`Error::Io`], whose text names it.
-pub fn run_warnings(run_dir: &Path) -> Result<Vec<String>, Error> {
-    #[derive(Deserialize)]
-    struct Note {
-        warnings: Vec<String>,
-    }
+/// What [`WARNINGS`] holds.
+#[derive(Default, Serialize, Deserialize)]
+struct Note {
+    warnings: Vec<String>,
+    /// [`TET10_REPAIRED`] as it was when the mesh step repaired this run's mesh, which [`read_run`] repairs to again; absent
+    /// when it did not (ADR-0100).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repaired_to: Option<f64>,
+}
+
+/// The [`Note`] of the run directory `run_dir`, empty when it has none. An error's text names the file.
+fn note_of(run_dir: &Path) -> Result<Note, Error> {
     let path = run_dir.join(WARNINGS);
     if !path.exists() {
-        return Ok(Vec::new());
+        return Ok(Note::default());
     }
-    let note: Note = read_named(&path, |p| Ok(serde_json::from_slice(&std::fs::read(p)?)?))?;
-    Ok(note.warnings)
+    read_named(&path, |p| Ok(serde_json::from_slice(&std::fs::read(p)?)?))
+}
+
+/// What the run directory `run_dir` of [`mesh_step_spec`] warns of: that a folded mesh was repaired, how many nodes that
+/// moved and which faces they left (ADR-0100). [`mesh_step_spec`] says it on stderr when it makes the mesh and when it reuses
+/// the run. Empty when there is nothing to warn of, and for a run from before the repair, whose mesh [`mesh_warnings`]
+/// judges. A file that cannot be read is [`Error::Io`], whose text names it.
+pub fn run_warnings(run_dir: &Path) -> Result<Vec<String>, Error> {
+    Ok(note_of(run_dir)?.warnings)
 }
 
 /// Says `texts` on stderr.
@@ -389,17 +398,20 @@ fn open_run(
     })?;
     // First, so that a mesh that is wrong in another way is not made into one that solves.
     pass_checks(&mesh)?;
-    let mut warnings: Vec<String> = repair::straighten(&mut mesh).into_iter().collect();
-    if !warnings.is_empty() {
+    let repaired = repair::straighten(&mut mesh, TET10_REPAIRED);
+    if repaired.is_some() {
         pass_checks(&mesh)?;
     }
     refuse_folded(&mesh)?;
-    warnings.extend(mesh_warnings(&mesh));
-    if !warnings.is_empty() {
-        let note = serde_json::json!({ "warnings": warnings });
-        std::fs::write(dir.join(WARNINGS), note.to_string())?;
+    let note = Note {
+        repaired_to: repaired.is_some().then_some(TET10_REPAIRED.value()),
+        warnings: repaired.into_iter().chain(mesh_warnings(&mesh)).collect(),
+    };
+    if !note.warnings.is_empty() {
+        let text = serde_json::to_vec(&note).map_err(std::io::Error::from)?;
+        std::fs::write(dir.join(WARNINGS), text)?;
     }
-    Ok((mesh, warnings))
+    Ok((mesh, note.warnings))
 }
 
 /// Refuses a mesh that is not a `rumi-validate` pass.
@@ -512,10 +524,10 @@ pub fn read_run(run_dir: &Path) -> Result<VolumeMesh, Error> {
         }
     }
     drop_orphan_nodes(&mut mesh);
-    // The mesh step repaired this mesh, and the same mesh always gives the same repair. A run from before that has no such
-    // file, and keeps its mesh as Gmsh made it: what was solved on it was solved on that one.
-    if run_dir.join(WARNINGS).exists() {
-        repair::straighten(&mut mesh);
+    // The mesh step repaired this mesh, and the same mesh always gives the same repair. The mesh of a run from before that
+    // stays as Gmsh made it: what was solved on it was solved on that one.
+    if let Some(share) = note_of(run_dir)?.repaired_to {
+        repair::straighten(&mut mesh, Ratio::new(share));
     }
     Ok(mesh)
 }
@@ -916,6 +928,64 @@ $EndElements\n";
         let tags: Vec<&str> = mesh.boundary.keys().map(String::as_str).collect();
         assert_eq!(tags, ["gmsh:1"], "boundary tags");
         assert_eq!(mesh.boundary["gmsh:1"].len(), 4, "tet triangles");
+    }
+
+    /// The run directory `mesh.py` would leave with one tet of straight edges in it, so flat that only rounding gives its
+    /// `det J` a sign, and its mesh. Its corners are in the plane at height `z`, but for one that is just above it.
+    fn flat_tet_run(z: f64) -> (PathBuf, VolumeMesh) {
+        let p = [
+            [0.1, 0.0, z],
+            [1.1, 0.0, z],
+            [0.1, 1.0, z],
+            [0.4, 0.3, z.next_up()],
+        ];
+        // MSH 4.1 lists a Tet10's edge 2-3 before 1-3.
+        let edges = [[0, 1], [1, 2], [2, 0], [0, 3], [2, 3], [1, 3]];
+        let mids = edges.map(|[a, b]| [0, 1, 2].map(|c| (p[a][c] + p[b][c]) / 2.0));
+        let nodes: String = (p.iter().chain(&mids))
+            .map(|[x, y, z]| format!("{x} {y} {z}\n"))
+            .collect();
+        let msh = format!(
+            "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n\
+$Nodes\n1 10 1 10\n3 1 0 10\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n{nodes}$EndNodes\n\
+$Elements\n2 5 1 5\n\
+2 1 9 4\n1 1 3 2 7 6 5\n2 1 2 4 5 10 8\n3 1 4 3 8 9 7\n4 2 3 4 6 9 10\n\
+3 1 11 1\n5 1 2 3 4 5 6 7 8 9 10\n$EndElements\n"
+        );
+        let dir = fresh_dir("rumi-mesh-gmsh-flat-tet");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("mesh.msh"), msh).unwrap();
+        std::fs::write(dir.join("names.json"), "[]").unwrap();
+        let mesh = read_run(&dir).unwrap_or_else(|e| panic!("read_run: {e}"));
+        (dir, mesh)
+    }
+
+    /// Given a mesh that Gmsh made with a folded element, but one of straight edges, which the repair cannot clear; when the
+    /// run is opened; then it is refused if no displacement can be solved on it, and otherwise the run keeps what it is warned
+    /// of, but no limit that it was repaired to.
+    /// oracle: property the volume of an element so flat is within rounding of zero, whatever its sign
+    #[test]
+    fn a_new_mesh_that_stays_folded_is_refused_or_warned_of() {
+        let done = std::process::ExitStatus::default;
+        let runs = || (1..500).map(|k| flat_tet_run(f64::from(k) / 7.0));
+
+        let (dir, _) = runs()
+            .find(|(_, mesh)| folded(mesh, SolveFor::Displacement).is_some())
+            .expect("one that rounds to a det J that is not positive");
+        let e = open_run(&dir, done()).expect_err("a folded element");
+        assert!(matches!(e, Error::Folded(_)), "{e:?}");
+        assert!(!dir.join(WARNINGS).exists());
+
+        let (dir, made) = runs()
+            .find(|(_, mesh)| {
+                folded(mesh, SolveFor::Displacement).is_none() && !mesh_warnings(mesh).is_empty()
+            })
+            .expect("one that does so only where the other solves read it");
+        let (mesh, warnings) = open_run(&dir, done()).unwrap_or_else(|e| panic!("{e}"));
+        assert!(mesh == made);
+        assert_eq!(warnings, mesh_warnings(&made));
+        let note = note_of(&dir).unwrap();
+        assert_eq!((note.warnings, note.repaired_to), (warnings, None));
     }
 
     /// #646: `read_run` is `open_mesh` without its `validate`: a run whose `mesh.msh` holds one tet twice

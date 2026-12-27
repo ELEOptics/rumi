@@ -76,23 +76,28 @@ At 0.01 and under, an element stays so nearly folded that its stress shows a pea
 nodes (ADR-0099). Every other mesh is left bit for bit as it is.
 
 In a repaired mesh, each element has det J above a tenth of its straight element's everywhere, by its Bernstein coefficients
-(`TET10_REPAIRED`). As long as one hasn't, the mid-edge nodes of its curved edges each move half the way to the midpoint of their edge. A
-straight element passes, so this ends. A mid-edge node that two edges share gets a copy for the second edge first: `removeDuplicateNodes`
-leaves such nodes in 4 of the 38 meshes.
+(`TET10_REPAIRED`). As long as one hasn't, the mid-edge nodes of its curved edges each move half the way to the midpoint of their edge,
+where that is more than `COINCIDENT`. A straight element passes, so this ends. In 4 of the 38 meshes `removeDuplicateNodes` leaves two edges
+with one mid-edge node. An edge that moves such a node first gets a copy of its own, so that the other edge keeps its shape.
 
 The repair comes after `rumi-validate`'s checks, so a mesh that is wrong in another way stays refused. That matters: at 1.4 and 0.58 mm Gmsh
 fills the wedge that is cut out of `wedge.step` instead of the part. That mesh is folded too, and a repair would make it one that solves. The
 repaired mesh has to pass the same checks again.
 
-**The result says so.** A warning gives how many nodes moved, the largest move and the faces they left, because those nodes are no longer on
-the part's surface. Faces with a name of their own, such as `opt:0`, come first. The warning is in the results of `mesh`, `thermal_steady` and
-`thermal_transient`, in the `inspect` report, and on stderr. ADR-0064 rejected moving nodes for the in-house mesher, since a node moved off the
-surface without a word can't be told from one on it. Here the user is told, and the in-house mesher stays the one that never does it.
+**The result says so.** A warning gives how many nodes moved, the largest move, the faces they left and how far off each face its farthest node is.
+Faces with a name of their own, such as `opt:0`, come first, and at most ten are named. A flat face isn't among them: a node on its rim
+moves within it. The distance is an estimate, from the plane that touches the curved triangle at the node. For the 210 faces that the
+warnings of the 38 meshes name, it is 0.97 to 1.06 of the distance to the CAD surface. The warning is in the results of `mesh`,
+`thermal_steady` and `thermal_transient`, in the `inspect` report, and on stderr. ADR-0064 rejected moving nodes for the in-house mesher,
+since a node moved off the surface without a word can't be told from one on it. Here the user is told, and the in-house mesher stays the one
+that never does it.
 
-**The run keeps what Gmsh wrote.** `mesh.msh` is Gmsh's, and a new file, `warnings.json`, holds the warning. Whoever opens a run that has this
-file gets the repaired mesh: `read_run` repeats the repair, which always gives the same mesh.
+**The run keeps what Gmsh wrote.** `mesh.msh` is Gmsh's, and a new file, `warnings.json`, holds the warning and the share that the mesh was
+repaired to (`repaired_to`). Whoever opens such a run gets the repaired mesh: `read_run` repeats the repair to that share, which always
+gives the same mesh. So a later change of `TET10_REPAIRED` leaves existing runs as they are. A change to the repair itself would not, and
+would need a mark of its own in that file.
 
-**A run from before this decision keeps its mesh.** It has no `warnings.json`, and what was solved on it was solved on the mesh as Gmsh made
+**A run from before this decision keeps its mesh.** It has no `repaired_to`, and what was solved on it was solved on the mesh as Gmsh made
 it. ADR-0099's refusal and warning hold for it, and now also say to start again from the mesh step. The proposal had rumi repair every mesh
 it reads. Then the mesh under an old result would have changed without a word.
 
@@ -107,8 +112,8 @@ or solution is not reused.
 - `mesh.py`, the protocol in `agent_docs/oracles/gmsh.md` and every run id stay as they are. A program that reads `mesh.msh` itself sees the
   folded mesh, and in 4 of the 38 it has 1 to 24 nodes fewer than rumi's.
 - The 12 meshes that gave a displacement before now give a slightly different one, under the same run id: on `boss.step` at 2.7 mm the largest
-  displacement changes by 0.07 %. Any change to rumi's own code can do this. A run is reused only by the build that made it, so the two are
-  never mixed.
+  displacement changes by 0.07 %. The two are never mixed: an old run keeps its mesh until the part is meshed again, and what was built on it is
+  out of date from then on.
 - A small curved feature is a little flatter than the part, by the distances in the warning. Someone who needs that face exact uses the
   in-house mesher or a smaller size.
 - The refusal of ADR-0099 also stays for a mesh that the repair can't clear; none is known.

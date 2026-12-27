@@ -195,7 +195,8 @@ pub const MID_NODE_SAG: DistTol = DistTol(Length::new(0.02));
 /// ADR-0099, where every value from 0.001 to 0.5 clears all of them. At 0.01 and under, an element stays so nearly folded
 /// that its stress has a peak that isn't there (`boss.step` at 2.7 mm: 47 MPa at 0.001, 19 at 0.01, but 7.4 to 7.6 from
 /// 0.03 up); 0.1 is three times clear of that. A larger value moves more nodes off the part's surface (6,929 in all at
-/// 0.1, 13,046 at 0.5) and makes neither the displacement nor the first frequency better.
+/// 0.1, 13,046 at 0.5) and makes neither the displacement nor the first frequency better. A mesh run keeps the value it was
+/// repaired to, so another one here changes no mesh that was made before.
 pub const TET10_REPAIRED: Ratio = Ratio::new(0.1);
 
 /// The smallest boundary piece the surface mesher's step 6 splits (spec E4-05, step 6, "Smallest piece"): a piece

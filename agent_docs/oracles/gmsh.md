@@ -56,7 +56,8 @@ Protocol (v7), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
    `open_mesh` then runs `rumi-validate`, and on an `"order": 2` mesh looks for folded elements (ADR-0099): Gmsh puts each boundary
    mid-edge node on the geometry without looking at the element it bends. The mesh step repairs such a mesh once it has passed the checks
    (ADR-0100). It moves mid-edge nodes in the mesh it returns, not in `mesh.msh`, and writes `warnings.json`
-   (`{"warnings": ["<text>"]}`) into the run, which tells `read_run` to repair the mesh in the same way. A run without that file keeps
+   (`{"warnings": ["<text>"], "repaired_to": 0.1}`) into the run. `repaired_to` is the limit of the repair: every element then has det J
+   of at least this share of its straight element's. With it, `read_run` repairs the mesh again in the same way. A run without it keeps
    its mesh: there, an element no displacement can be solved on is `Error::Folded`, and one folded only for frequencies or the stress at
    the nodes is a warning. The protocol's own files and so the run ids are unchanged.
 

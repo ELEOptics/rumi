@@ -47,9 +47,9 @@
   the second. A failed stress or reaction is `solve_failed`, and a structural run that can't open its Gmsh mesh run has the kind `mesh` gives
   that failure; both were `internal`. No new error kind and no run id changes.
   Amended by ADR-0100 (2026-12-26; the user's "Repair them"): the mesh step repairs a Tet10 mesh that Gmsh folds, and the run keeps a text
-  that says which nodes moved. `mesh`, `thermal_steady` and `thermal_transient` give what their mesh run warns of as `warnings`, and
-  `inspect` in its `report`. ADR-0099's refusal and warning are left for a mesh run from before that. A thermal run whose mesh run was made
-  again with a repair since is `stale_run` (E2-04). No new error kind and no run id changes.
+  that says how many nodes moved, which faces they left and by about how much. `mesh`, `thermal_steady` and `thermal_transient` give what
+  their mesh run warns of as `warnings`, and `inspect` in its `report`. ADR-0099's refusal and warning are left for a mesh run from before
+  that. A thermal run whose mesh run was made again with a repair since is `stale_run` (E2-04). No new error kind and no run id changes.
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
 - Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_jobs::JobTable::{submit, status, result, cancel}`
 
