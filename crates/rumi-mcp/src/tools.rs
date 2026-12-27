@@ -22,6 +22,7 @@ use rumi_structural::{
 use rumi_thermal::{Axis, ConductivityTensor, Convection, FacePlane};
 use rumi_validate::{Check, WORST, inspect as inspect_mesh};
 use serde::Deserialize;
+use serde::de::Error as _;
 use serde_json::{Value, json};
 
 use crate::{ToolError, ToolOutput};
@@ -39,16 +40,31 @@ pub(crate) fn parse<T: for<'de> Deserialize<'de>>(request: &str) -> Result<T, To
     serde_json::from_str(request).map_err(|e| err("invalid_request", e.to_string()))
 }
 
-/// The element order of a mesh.
-#[derive(Debug, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+/// The element order of a mesh. It has no default (ADR-0097).
+#[derive(Debug, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 #[schemars(crate = "rmcp::schemars")]
 enum OrderDto {
     /// Tet4.
-    #[default]
     Linear,
     /// Tet10.
     Quadratic,
+}
+
+impl<'de> Deserialize<'de> for OrderDto {
+    /// Read through an `Option`, which serde gives a missing field as `None`, so that the error for a missing `order`
+    /// can say which one to pick.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match Option::<String>::deserialize(deserializer)?.as_deref() {
+            Some("linear") => Ok(OrderDto::Linear),
+            Some("quadratic") => Ok(OrderDto::Quadratic),
+            Some(other) => Err(D::Error::unknown_variant(other, &["linear", "quadratic"])),
+            None => Err(D::Error::custom(
+                "missing field `order` (`quadratic` for a displacement, a stress or a frequency; `linear` is enough \
+                 for a temperature, but too stiff in bending)",
+            )),
+        }
+    }
 }
 
 /// The volume mesher.
@@ -583,8 +599,7 @@ pub(crate) struct MeshRequest {
     /// refined towards an edge of at most sqrt 2 times it before the improvement pass, which can lengthen some edges;
     /// most edges end within it over sqrt 2 to sqrt 2 times it (ADR-0071).
     size_mm: f64,
-    /// `linear` (Tet4, default) or `quadratic` (Tet10; `gmsh`, or `inhouse` with `parts` or a `step_path`, one or several parts or solids).
-    #[serde(default)]
+    /// `quadratic` (Tet10) for a displacement, a stress or a frequency; `linear` (Tet4) is enough for a temperature, but too stiff in bending. No default (ADR-0097). Both meshers take both, for one or several parts or solids.
     order: OrderDto,
     /// `gmsh` only (`inhouse` refuses it). Tolerance of the boolean fragment that bonds the import's solids, in mm (> 0, finite); absent, `rumi-core::tolerance::IMPORT_BOOLEAN` (1 um). Raise it for a dirty export whose parts do not quite touch.
     #[serde(default)]
@@ -1332,6 +1347,24 @@ fn inhouse_mesh(
     }
 }
 
+/// The warning of a mesh with an element under R6's bar, `R6_MIN_DIHEDRAL`; `None` when it has none.
+fn low_angle_text(mesh: &rumi_mesh::VolumeMesh) -> Option<String> {
+    let bar = rumi_core::tolerance::R6_MIN_DIHEDRAL;
+    let low = rumi_validate::low_angles(mesh, bar)?;
+    // Rounded down, so an angle under the bar never reads as the bar.
+    let angle = (low.angle.radians().to_degrees() * 100.0).floor() / 100.0;
+    let bar = bar.radians().to_degrees();
+    let region = (mesh.regions.get(low.worst)).map_or_else(String::new, |r| format!(" in {r:?}"));
+    let (x, y, z) = (low.at.x.value(), low.at.y.value(), low.at.z.value());
+    Some(format!(
+        "the worst angle of the mesh is {angle:.2} degrees, under {bar:.0} ({} of {} elements are under it). The worst element is{region} \
+         at ({x:.3}, {y:.3}, {z:.3}) mm. A result near such elements is less accurate. Mesh again with a smaller size_mm, or check \
+         that the results you need are not near them: inspect writes every element's angle.",
+        low.count,
+        mesh.tets.len(),
+    ))
+}
+
 /// `mesh`.
 pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     let req: MeshRequest = parse(req)?;
@@ -1344,12 +1377,17 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
             inhouse_mesh(step, &spec, &req.face_queries(), &req.chords(), runs_root)?
         }
     };
-    let warnings = match req.mesher {
+    let mut warnings = match req.mesher {
         MesherDto::Gmsh => Vec::new(),
         MesherDto::Inhouse => {
             rumi_mesh_inhouse::run_warnings(&run.dir).map_err(|e| core_error(&e))?
         }
     };
+    if let Some(text) = low_angle_text(&mesh) {
+        // On stderr too, as an in-house run's own warnings are: `rumi mesh` prints only the run id.
+        eprintln!("warning: {text}");
+        warnings.push(text);
+    }
     let regions: std::collections::BTreeSet<&String> = mesh.regions.iter().collect();
     let run_id = run.id.as_str().to_string();
     let mut result = json!({
@@ -1809,6 +1847,21 @@ fn check_upstream(run: &Run, runs_root: &Path) -> Result<(), ToolError> {
     ))
 }
 
+/// `invalid_request` for the first isotropic material, `(region, E in Pa, Poisson's ratio)`, that no stable solid has.
+fn check_elastic<'a>(
+    mut materials: impl Iterator<Item = (&'a String, f64, f64)>,
+) -> Result<(), ToolError> {
+    match materials.find(|&(_, e, nu)| !(e > 0.0 && nu > -1.0 && nu < 0.5)) {
+        Some((region, e, nu)) => Err(err(
+            "invalid_request",
+            format!(
+                "materials of {region}: e_pa must be > 0 and nu in (-1, 0.5), got {e} and {nu}"
+            ),
+        )),
+        None => Ok(()),
+    }
+}
+
 /// `structural_static`.
 pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     let req: StructuralRequest = parse(req)?;
@@ -1822,6 +1875,7 @@ pub(crate) fn structural_static(req: &str, runs_root: &Path) -> Result<ToolOutpu
             format!("gravity density_kg_per_m3 of {region} must be >= 0, got {rho}"),
         ));
     }
+    check_elastic(req.materials.iter().map(|(r, m)| (r, m.e_pa, m.nu)))?;
     // The general materials' own values, before the run lookups; whether each names a region is the
     // core's to say.
     let t_ref = Temperature::new(req.t_ref_k);
@@ -2242,14 +2296,7 @@ pub(crate) fn modal(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError
             "density_kg_per_m3 of {region} must be > 0, got {rho}"
         ));
     }
-    if let Some((region, m)) =
-        (req.materials.iter()).find(|(_, m)| !(m.e_pa > 0.0 && m.nu > -1.0 && m.nu < 0.5))
-    {
-        return bad(format!(
-            "materials of {region}: e_pa must be > 0 and nu in (-1, 0.5), got {} and {}",
-            m.e_pa, m.nu
-        ));
-    }
+    check_elastic(req.materials.iter().map(|(r, m)| (r, m.e_pa, m.nu)))?;
     for (i, m) in req.mounts.iter().enumerate() {
         let u = match m {
             MountDto::Face(f) => f.u_mm,
@@ -2324,7 +2371,7 @@ mod tests {
     /// oracle: spec E8-01 `mesher` field, default `gmsh`
     #[test]
     fn mesher_defaults_to_gmsh_and_rejects_unknown() {
-        let base = r#""step_path": "a.step", "size_mm": 5.0"#;
+        let base = r#""step_path": "a.step", "size_mm": 5.0, "order": "linear""#;
         let r: MeshRequest = parse(&format!("{{{base}}}")).unwrap();
         assert_eq!(r.mesher, MesherDto::Gmsh);
         let r: MeshRequest = parse(&format!(r#"{{{base}, "mesher": "inhouse"}}"#)).unwrap();
@@ -2384,7 +2431,7 @@ mod tests {
     fn inhouse_spec_refuses_boolean_tolerance_and_takes_quadratic() {
         let base = r#""step_path": "a.step", "size_mm": 5.0"#;
         let r: MeshRequest = parse(&format!(
-            r#"{{{base}, "mesher": "inhouse", "boolean_tolerance_mm": 0.01}}"#
+            r#"{{{base}, "order": "linear", "mesher": "inhouse", "boolean_tolerance_mm": 0.01}}"#
         ))
         .unwrap();
         let e = r.spec().unwrap_err();
@@ -2434,7 +2481,7 @@ mod tests {
     /// oracle: property typed errors (roadmap `### AK`, finding 10)
     #[test]
     fn inhouse_thermal_refuses_gmsh_face() {
-        let req = r#"{"mesh": {"step_path": "a.step", "size_mm": 5.0, "mesher": "inhouse"},
+        let req = r#"{"mesh": {"step_path": "a.step", "size_mm": 5.0, "order": "linear", "mesher": "inhouse"},
             "fixed": [], "convection": [{"face": "gmsh:1", "h_w_per_m2_k": 1.0, "ambient_k": 293.0}],
             "conductivity_w_per_m_k": {}}"#;
         let e = thermal_steady(req, Path::new("/nonexistent-runs")).unwrap_err();
@@ -2451,7 +2498,7 @@ mod tests {
     fn a_bad_transient_request_is_refused_before_meshing() {
         let req = |times: &str, rho: &str| {
             format!(
-                r#"{{"mesh": {{"step_path": "/nonexistent.step", "size_mm": 5.0}}, "fixed": [],
+                r#"{{"mesh": {{"step_path": "/nonexistent.step", "size_mm": 5.0, "order": "linear"}}, "fixed": [],
                 "conductivity_w_per_m_k": {{"gmsh:1": 1.0}}, "density_kg_per_m3": {rho},
                 "specific_heat_j_per_kg_k": {{"gmsh:1": 1.0}}, "t0_k": 300.0, "dt_s": 1.0,
                 "output_times_s": {times}}}"#
@@ -2481,7 +2528,7 @@ mod tests {
             ("power", r#"{"face": "gmsh:1", "p_w": 1.0}"#),
         ] {
             let req = format!(
-                r#"{{"mesh": {{"step_path": "a.step", "size_mm": 5.0, "mesher": "inhouse"}},
+                r#"{{"mesh": {{"step_path": "a.step", "size_mm": 5.0, "order": "linear", "mesher": "inhouse"}},
                 "fixed": [], "{field}": [{entry}], "conductivity_w_per_m_k": {{}}}}"#
             );
             let e = thermal_steady(&req, Path::new("/nonexistent-runs")).unwrap_err();
@@ -2509,8 +2556,8 @@ mod tests {
     #[test]
     fn inhouse_thermal_checks_mesh_fields_first() {
         for mesh in [
-            r#"{"step_path": "a.step", "size_mm": 5.0, "mesher": "inhouse", "boolean_tolerance_mm": 0.01}"#,
-            r#"{"step_path": "a.step", "size_mm": -5.0, "mesher": "inhouse"}"#,
+            r#"{"step_path": "a.step", "size_mm": 5.0, "order": "linear", "mesher": "inhouse", "boolean_tolerance_mm": 0.01}"#,
+            r#"{"step_path": "a.step", "size_mm": -5.0, "order": "linear", "mesher": "inhouse"}"#,
         ] {
             let req = format!(
                 r#"{{"mesh": {mesh}, "fixed": [], "convection": [], "conductivity_w_per_m_k": {{}}}}"#
@@ -2614,7 +2661,7 @@ mod tests {
     /// oracle: spec E8-01 each core error maps to exactly one kind, whichever tool meets it
     #[test]
     fn inhouse_thermal_of_a_missing_step_fails_like_inhouse_mesh() {
-        let mesh = r#"{"step_path": "/nonexistent/a.step", "size_mm": 5.0, "mesher": "inhouse"}"#;
+        let mesh = r#"{"step_path": "/nonexistent/a.step", "size_mm": 5.0, "order": "linear", "mesher": "inhouse"}"#;
         let root = Path::new("/nonexistent-runs");
         let meshed = super::mesh(mesh, root).unwrap_err();
         let req = format!(
@@ -2632,7 +2679,7 @@ mod tests {
     fn inhouse_thermal_of_a_non_step_is_invalid_request() {
         let readme = concat!(env!("CARGO_MANIFEST_DIR"), "/README.md");
         let req = format!(
-            r#"{{"mesh": {{"step_path": "{readme}", "size_mm": 5.0, "mesher": "inhouse"}},
+            r#"{{"mesh": {{"step_path": "{readme}", "size_mm": 5.0, "order": "linear", "mesher": "inhouse"}},
             "fixed": [], "convection": [], "conductivity_w_per_m_k": {{}}}}"#
         );
         let e = thermal_steady(&req, Path::new("/nonexistent-runs")).unwrap_err();
@@ -2649,7 +2696,7 @@ mod tests {
             ("", "brep:0", "-1.0"),
         ] {
             let req = format!(
-                r#"{{"mesh": {{"step_path": "a.step", "size_mm": 5.0, "mesher": "inhouse"{extra}}},
+                r#"{{"mesh": {{"step_path": "a.step", "size_mm": 5.0, "order": "linear", "mesher": "inhouse"{extra}}},
                 "fixed": [], "convection": [{{"face": "{face}", "h_w_per_m2_k": {h}, "ambient_k": 293.0}}],
                 "conductivity_w_per_m_k": {{}}}}"#
             );
@@ -2796,7 +2843,8 @@ mod tests {
             .join("inspect_of_an_invalid_inhouse_run_is_invalid_mesh");
         let _ = std::fs::remove_dir_all(&root);
         let step = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step");
-        let req = json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse"});
+        let req =
+            json!({"step_path": step, "size_mm": 5.0, "order": "linear", "mesher": "inhouse"});
         let meshed = mesh(&req.to_string(), &root).unwrap();
         let dir = root.join(&meshed.run_id);
         let mut m = rumi_mesh_inhouse::read_run(&dir).unwrap();

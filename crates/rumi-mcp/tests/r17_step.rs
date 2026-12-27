@@ -182,8 +182,8 @@ fn the_tagged_triplet_runs_the_chain_inhouse_beside_gmsh() {
     let fixture = repo().join("fixtures/step/triplet.step");
     let copy = runs.join("triplet.step");
     std::fs::copy(&fixture, &copy).expect("copy");
-    let inhouse = |h: f64| json!({"step_path": copy, "size_mm": h, "mesher": "inhouse", "faces": optical_faces()});
-    let gmsh = |h: f64| json!({"step_path": fixture, "size_mm": h});
+    let inhouse = |h: f64| json!({"step_path": copy, "size_mm": h, "order": "linear", "mesher": "inhouse", "faces": optical_faces()});
+    let gmsh = |h: f64| json!({"step_path": fixture, "size_mm": h, "order": "linear"});
     let sizes = sizes_mm();
     let i: Vec<_> = sizes
         .iter()

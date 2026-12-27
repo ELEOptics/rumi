@@ -14,6 +14,7 @@ pub use brep::BrepChecks;
 pub use cells::validate_cells;
 pub use delaunay::constrained_delaunay;
 pub use inspect::{AspectRatio, Inspection, TetQuality, WORST, inspect};
+pub use quality::{LowAngles, low_angles};
 pub use regions::{INTERFACE_TAG, failing_region, region_mesh, validate_regions};
 
 mod brep;

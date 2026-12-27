@@ -79,7 +79,7 @@ fn triplet() -> serde_json::Value {
 #[test]
 fn the_triplet_from_parameters_meshes_and_runs_thermal() {
     let root = runs("the_triplet_from_parameters_meshes_and_runs_thermal");
-    let mesh = serde_json::json!({"parts": triplet(), "size_mm": 1.0, "mesher": "inhouse"});
+    let mesh = serde_json::json!({"parts": triplet(), "size_mm": 1.0, "order": "linear", "mesher": "inhouse"});
     let out = call("mesh", &mesh.to_string(), &root).expect("mesh call");
     assert_eq!(
         out.result["regions"],

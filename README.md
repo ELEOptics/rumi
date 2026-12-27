@@ -1,128 +1,170 @@
 # rumi
 
-**R**ust **U**nified **M**ulti-physics **I**mplementation. The geometry, meshing and thermal-structural half of STOP (structural-thermal-optical performance)
-analysis for optomechanical assemblies, in Rust. It takes a STEP assembly, materials, loads and boundary
-conditions; it builds a B-rep, meshes it, solves the thermal and structural response, and returns
-temperature and displacement fields on tagged faces and elements. phos-core (`ELEOptics/phos-core`, formerly
-aurora), ELEO's optics engine, builds the optical half from those fields: surface fits,
-perturbations, wavefront and pointing evaluation (ADR-0014). phos wraps phos-core and rumi in a GUI (ADR-0017) and runs the STOP chain: it calls rumi and gives phos-core the runs; phos-core calls rumi directly too where its own work needs it (ADR-0060). rumi knows no optics. Agents drive it through MCP servers, one per discipline;
-a CLI mirrors every tool.
+rumi works out how a part or an assembly warms up, bends and shifts when you heat it, load it or bolt it down. You
+give it the geometry (dimensions or a STEP file), the materials, the loads and the supports. It builds the mesh,
+solves for the temperature, then for the displacement and stress, and writes the result at every node of every named
+face. The STEP reader, the mesher and the solvers are its own, written in Rust. For STEP files that its mesher can't
+handle yet, it can run [Gmsh](https://gmsh.info) instead.
 
-**Status:** walking skeleton done (plan #4); solver verification in progress (plan #25). The roadmap is
-`agent_docs/roadmap.md`.
+It was built for optical instruments, where a few hundred nanometers matter. It is the thermal and structural half of a
+STOP analysis (structural, thermal and optical performance), but nothing in it is specific to optics. The name stands
+for Rust Unified Multi-physics Implementation.
 
-Owned by ELEO; private and proprietary (`LICENSE.md`, ADR-0013). Clean-room (ADR-0002): no GPL-family source; OCCT, Gmsh and CalculiX run only as
-subprocesses exchanging files.
+<img src="docs/images/lens-barrel.svg" width="660" alt="Three lenses in a barrel, cut open and colored by temperature. The first lens is the hottest, 18 K above the barrel at its center.">
 
-## Architecture (target)
+*Three glass lenses in an aluminum barrel absorb 1 W of sunlight. rumi built this assembly from its dimensions, meshed
+it, solved it and drew it: `cargo run -p rumi-structural --example lens_barrel`.*
+
+## Try it
+
+You need [Rust](https://rustup.rs). Nothing else has to be installed.
+
+```bash
+git clone https://github.com/ELEOptics/rumi.git
+```
+
+```bash
+cd rumi && cargo run -p rumi-structural --example heated_mirror
+```
+
+This makes the back of a glass mirror 1 K warmer than the front, computes how far the mirror bows, and compares every
+point of the front face with the exact answer:
+
+```text
+mesh         19043 nodes, 11444 tetrahedra
+center bow   260.0002 nm computed
+             260.0000 nm exact
+worst error  0.0002 nm over the 665 nodes of the front face
+```
+
+[Getting started](docs/getting-started.md) explains that example, repeats it from the command line with two JSON files,
+and goes on to your own STEP files and to driving rumi from an AI agent.
+
+## Is it correct?
+
+[How rumi is checked](docs/verification.md) lists what each result is compared with, how closely it has to agree, and
+the test that does it, so you can judge for yourself. In short, rumi is compared with:
+
+- **textbook solutions**: beams, plates, walls, spheres and columns, for temperature, displacement, stress and natural
+  frequency;
+- **the convergence rate that theory predicts**: refining the mesh has to shrink the error as fast as it should;
+- **CalculiX**, an established finite element program: on the same mesh, displacements agree to 1 part in 100,000 and
+  temperatures to 0.001 K;
+- **OpenCASCADE** (OCCT), an established CAD library: parts read from STEP files agree on their faces and edges, volume,
+  area and center of mass.
+
+Every test file names the source of its expected answers. Nothing has been compared with a laboratory measurement yet.
+
+## Is it complete?
+
+No. [What works and what doesn't](docs/status.md) goes into detail.
+
+| | Works today | Missing or limited |
+| -- | -- | -- |
+| Geometry | Discs, lenses, barrels and spacers from dimensions; solids and simple assemblies from STEP | Nested assemblies; some STEP surface types |
+| Meshing | rumi's own tetrahedral mesher, for parts from dimensions and simpler STEP files; or Gmsh, run as a separate program | rumi's own mesher reaches its quality target on 11 of 33 public NIST test parts |
+| Thermal | Steady conduction with convection, heat loads and thin joints; transient conduction with fewer kinds of load | Radiation; conductivity that changes with temperature |
+| Structural | Linear static: thermal expansion, gravity, pressure, mounts, adhesive layers, bolt preload. Natural frequencies and random vibration | Contact, plasticity, large displacements, shells and beams |
+
+The API still changes without notice, and nothing is on crates.io yet.
+
+## Contributing
+
+There is plenty to do, and we would like your help. [CONTRIBUTING.md](CONTRIBUTING.md) has the setup, the few rules
+that matter, and places to start: a solution to compare rumi with, a mesher to make sturdier, an element or a load to
+add, or an example of your own.
+
+## Written with AI
+
+AI agents running Anthropic's Claude wrote nearly all of this code, working from goals and decisions made by people at
+ELE Optics. The `Co-Authored-By` line of a commit names the model. That should change how you read the code: don't
+assume that a person has checked every line. It is also why so much of the repository is tests against answers that
+don't come from rumi, and why nobody, agent or person, may loosen one of those tests without a decision on record.
+
+We will keep working this way, and contributions written with AI are as welcome as any others
+([what we ask of them](CONTRIBUTING.md#using-ai)).
+
+The agents are barred from reading GPL-licensed code, such as Gmsh's and CalculiX's. That covers what they were given,
+not what a model may have seen in training. If something here looks copied, please open an issue.
+
+## Architecture
 
 ### Layer diagram
 
-```
- phos (GUI, depends on phos-core and rumi): the STOP pipeline; calls rumi, passes runs to phos-core (ADR-0060)
- phos-core (separate repo, calls rumi and reads its export.json): RBM/Zernike fits, dn/dT, perturb + evaluate,
-                                            optics MCP servers
- ════════════════════════════════════════════════════════════════════════════════
- MCP servers (rumi-mcp-geom, -mesh, -thermal, -structural)   rumi-cli
- ────────────────────────────────────────────────────────────────────────────────
- rumi-thermal     rumi-structural            solvers; fields out on tagged faces/elements
- rumi-fem         elements, quadrature, assembly, BCs, sparse solve (faer)
- ────────────────────────────────────────────────────────────────────────────────
- rumi-mesh-tet    rumi-mesh-surf   rumi-mesh-axi   rumi-mesh-gmsh (subprocess, default and fallback)   rumi-mesh-inhouse (STEP or parts to tets, `mesher: inhouse`)
- rumi-ccx         CalculiX client (subprocess oracle for the FEM cross-check; no solver depends on it)
- rumi-mesh        Mesh types, Mesher trait, sizing fields, IO (VTK, MSH, OBJ), JSON export (ADR-0018)
- ────────────────────────────────────────────────────────────────────────────────
- rumi-parts       parts from parameters (disc, capped disc, barrel, ring) as tagged B-reps (ADR-0063)
- rumi-brep        ON_Brep port: topology, trims, pcurves, tolerances, queries
- rumi-step        STEP AP203/214/242 subset → rumi-brep (own Part 21 reader, ADR-0028)
- rumi-nurbs       NURBS curves/surfaces, evaluation, derivatives (moved from phos_tools)
- ────────────────────────────────────────────────────────────────────────────────
- rumi-predicates  exact orient/insphere/incircle (+ interval filter)
- rumi-validate    invariant checkers for every structure above
- rumi-materials   cited records of mount metals, glasses and mirror substrates (mechanical and thermal only), by name within a validity range (ADR-0020, ADR-0069)
- rumi-kinematic   rigid parts on seats: motion under temperature and gravity, closed-form mount margins (ADR-0061)
- rumi-jobs        run dirs, manifests, reuse of a same-build run, provenance DAG
- rumi-core        units, frames, tolerances, error types, ids
-```
+Each layer uses only the layers below it.
 
-Rules (Core: changing them needs a change request):
-- phos-core and phos depend on rumi, never the reverse. No rumi crate depends on an ELEO crate (ADR-0014, ADR-0017).
-- Dependencies point downward only. `rumi-validate` may depend on any data crate; no data crate depends on `rumi-validate` except in `dev-dependencies`.
-- Backends are swappable at the mesh: every mesher returns a `rumi-mesh` `VolumeMesh` and a run id, and a solver depends on those, never on which mesher made them. `MeshRequest.mesher` picks the mesher (ADR-0005). A trait is added when a caller needs one.
-- Subprocess backends (`rumi-mesh-gmsh`, `rumi-ccx`) exchange files only. No linking. This is the license boundary.
-- The crates phos-core consumes directly (`rumi-core` through `rumi-step`) stay dependency-light: no solver or MCP dependencies.
+```text
+ rumi-cli, rumi-mcp   the `rumi` command, and servers for AI agents: rumi-mcp-mesh, -thermal, -structural
+ ────────────────────────────────────────────────────────────────────────────────────────────────────────
+ rumi-thermal         temperature: steady and transient conduction
+ rumi-structural      displacement and stress from temperature and loads; vibration
+ rumi-fem             elements, assembly, constraints, sparse direct solve (faer)
+ ────────────────────────────────────────────────────────────────────────────────────────────────────────
+ rumi-mesh-inhouse    STEP or dimensions to tetrahedra, with rumi-mesh-surf (surface) and rumi-mesh-tet (volume)
+ rumi-mesh-gmsh       the same through Gmsh, in a separate process; the default for STEP files
+ rumi-mesh-axi        lens shapes as hexahedra and wedges
+ rumi-mesh            the mesh types, and the VTK and JSON files that results are written to
+ ────────────────────────────────────────────────────────────────────────────────────────────────────────
+ rumi-parts           discs, lenses, barrels and spacers from dimensions, with named faces
+ rumi-step            STEP files (AP203, AP214, AP242) to solids
+ rumi-brep            solids as faces, edges and trimming curves, with tolerances and queries
+ rumi-nurbs           NURBS curves and surfaces
+ ────────────────────────────────────────────────────────────────────────────────────────────────────────
+ rumi-core            units, tolerances, errors
+ rumi-predicates      exact geometric decisions
+ rumi-materials       material properties, each with its source and valid temperatures
+ rumi-jobs            run directories, provenance, reuse of a same-build run
 
-### Data flow for one STOP run
-
-```
-STEP + materials + loads + BCs
-  → rumi-step → rumi-brep model, faces tagged
-  → rumi-mesh-surf → watertight surface mesh, face tags preserved
-  → rumi-mesh-tet  → volume mesh, optical faces as tagged face sets (opt:<surface_id>)
-    (the in-house path, `rumi-mesh-inhouse`, calls these two crates and adds the assembly overlay; its untagged faces
-    are `brep:<i>`, or `brep:<k>:<i>` in an assembly, and it names no `opt:` tag; Gmsh is the default and the fallback)
-  → rumi-thermal   → nodal temperatures
-  → rumi-structural (thermal strain + gravity + mounts) → nodal displacements, per-tet stresses (stress.json)
-                     and, on request (nodal_stress: true), per-region nodal stresses (stress_nodal.json;
-                     deprecated: the export's regions, ADR-0062, carry the stress at the nodes)
-  → fields on tagged faces and elements, with frames and provenance (rumi-jobs):
-    each thermal and structural run dir holds export.json (ADR-0018), the file phos-core reads
-═══ phos-core ═══
-  → per optical face: RBM (6-DOF) + residual → Zernike + grid sag; dn/dT per element
-  → apply perturbations → evaluate WFE, focus shift, LOS, MTF, (fiber coupling)
+ Beside the layers
+ rumi-validate        checks meshes and solids for broken topology and bad elements
+ rumi-kinematic       rigid parts on their seats, and closed-form mount margins
+ rumi-ccx             runs CalculiX for the cross-check tests; no solver uses it
+ rumi-mesh-score      scores the in-house mesher on a set of STEP files
 ```
 
-Materials are given per region, keyed by the part's STEP name (a part with no name is `gmsh:<volume tag>`);
-a region with no material is an error, never a default:
+### Data flow
 
-```rust
-let k = BTreeMap::from([
-    ("metal".to_string(), Conductivity::new(200.0)),
-    ("glass".to_string(), Conductivity::new(1.0)),
-]);
-let thermal = rumi_thermal::run_steady_from_step(&step, Length::new(5.0), &fixed, &k, q, &runs_root)?;
-let aluminium = ElasticMaterial { e: Stress::new(70e9), nu: Ratio::new(0.33), alpha: Cte::new(23e-6) };
-let silica = ElasticMaterial { e: Stress::new(73e9), nu: Ratio::new(0.17), alpha: Cte::new(0.5e-6) };
-let materials = BTreeMap::from([("metal".to_string(), aluminium), ("glass".to_string(), silica)]);
-let run = let input = rumi_structural::StaticInput {
-    t_ref, materials: &materials, body_force, rollers: &rollers, mounts: &[], nodal_stress: false,
-};
-let run = rumi_structural::run_static(&thermal, &input, &rumi_structural::StaticOptions::default(), &runs_root)?;
+```text
+STEP file or dimensions, materials, loads, supports
+  → solid with named faces       rumi-step or rumi-parts, as a rumi-brep solid
+  → volume mesh, faces named     rumi-mesh-inhouse or rumi-mesh-gmsh
+  → temperature                  rumi-thermal
+  → displacement and stress      rumi-structural
+  → runs/<id>/                   export.json (the fields on each face), result.vtk, manifest.json (provenance)
 ```
 
-### Physics scope by version
+### Rules
 
-| Domain | v1 | v1.1 | Later |
-|---|---|---|---|
-| Thermal | Steady linear conduction; fixed T, flux, convection film, volumetric source | Transient (implicit Euler) | Radiation, orbit-driven loads |
-| Structural | Linear elastic static; thermal strain, gravity, point/pressure; fixed/pinned/prescribed; kinematic mount idealizations; modal (natural frequencies, mode shapes) and random base-shake response (ADR-0066) | Hex elements; bolt preload idealization | Nonlinear |
-| Coupling (phos-core) | One-way T→U→optics; RBM + Zernike + grid sag; bulk dn/dT | Per-element dn/dT ray-trace; stress birefringence flag | Two-way iteration; adjoint sensitivities |
-| Optics (phos-core) | Perturb surfaces, evaluate WFE/spot/focus/LOS | MTF, fiber coupling (FSOC) | Polarization |
+Changing one of these takes a decision on record ([how](CONTRIBUTING.md#rules)).
+
+- Dependencies point downward only. No data crate depends on `rumi-validate`, except in its tests.
+- The crates from `rumi-core` up to `rumi-step` stay light: they depend on no solver and no server.
+- Every mesher returns a `rumi-mesh` `VolumeMesh` and a run id, and the solvers depend on those, never on which mesher
+  made them. `MeshRequest.mesher` picks the mesher. A trait is added when a caller needs one.
+- Units are types: a length can't be passed where a temperature belongs. A part without a material is an error, never a
+  default.
+- OCCT, Gmsh and CalculiX run only as separate programs that exchange files with rumi. They are never linked, and their
+  source is never read or copied.
+- rumi knows no optics. ELE Optics' optics engine, phos-core, and its user interface, phos, build on rumi in
+  repositories of their own; rumi depends on neither.
 
 ## Layout
 
-```
-CLAUDE.md                 agent entry point: commands, invariants, core paths
-CONVENTIONS.md            frames, units, tolerances, NURBS, mesh ordering, Zernike, naming
-Cargo.toml                workspace; crates/<crate>/ added as plans need them
-scripts/check.sh          the gate: everything CI runs (--fast: only what changed)
-agent_docs/agents/        the agent workflow standard (from itrumper/agents)
-agent_docs/roadmap.md     plans in order, outcomes, kill criteria, open questions, backlog, risks
-agent_docs/plans/         one file per plan
-agent_docs/adr/           decisions
-agent_docs/specs/         one spec per algorithm work item, approved before code (ADR-0012)
-agent_docs/knowledge/     everything learned; read before researching
-agent_docs/testing/       test harness, immutability, corpus and fixture policy
-agent_docs/oracles/       oracle protocols (Gmsh, CalculiX); Onshape manual procedure
-crates/rumi-mcp/          tool table and the per-discipline stdio MCP servers (ADR-0008)
-crates/rumi-cli/          the `rumi` command line over the same tool table
-docs/agent-guide.md       how to run mesh, thermal and structural with `rumi` or the MCP servers
-tools/oracle-gmsh/        Gmsh CLI wrapper, subprocess only
-tools/oracle-calculix/    CalculiX runner for the cross-check tests, subprocess only
-fixtures/                 (planned) STEP, meshes, optics files; corpus fetched by checksum
-```
+| Path | What is there |
+| -- | -- |
+| `crates/` | the code; each crate has a `README.md` with its purpose, main types and tests |
+| `docs/` | for users: [getting started](docs/getting-started.md), [status](docs/status.md), [verification](docs/verification.md), and [`docs/agent-guide.md`](docs/agent-guide.md), the reference for every request field and error |
+| `CONVENTIONS.md` | axes, units, tolerances, node order, naming |
+| `fixtures/` | STEP files and recorded reference answers for the tests, each with its source |
+| `tools/` | wrappers that run Gmsh, CalculiX and Onshape as separate programs |
+| `scripts/check.sh` | every check a change has to pass |
+| `CLAUDE.md`, `agent_docs/` | what the AI agents work from: decisions, specifications, plans, the roadmap and notes. They are written for agents, so expect jargon. For people, the decisions in `agent_docs/adr/` are the most useful part |
 
-## Working on it
+## License
 
-Agent work follows `agent_docs/agents/workflow.md`: `/plan` scopes a roadmap row into a plan, `/orchestrate`
-runs it one work-item issue and one commit at a time. Once per clone: `scripts/setup.sh` (git hooks and the gate's tools).
+[Apache-2.0](LICENSE), copyright 2026 ELE Optics, Inc.
+
+The solid model follows the design of [openNURBS](https://github.com/mcneel/opennurbs), and rumi stands on the Rust
+libraries [faer](https://crates.io/crates/faer) (sparse solves), [robust](https://crates.io/crates/robust) (exact
+predicates) and [spade](https://crates.io/crates/spade) (2D triangulation). The NIST test parts in `fixtures/` are the
+work of the US National Institute of Standards and Technology.

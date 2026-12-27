@@ -61,6 +61,8 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   ratio 3·r_in/R_circ (Shewchuk 2002, "What is a good linear finite element?"): 1 for a regular tet, towards
   0 for a sliver, 0 for a zero-volume tet. A tet with a zero-area face is left out. `Display` prints the
   report, the worst tets and the histogram.
+- `low_angles(&VolumeMesh, AngTol) -> Option<LowAngles>` (`src/quality.rs`): how many tets have a dihedral angle under a bound, and the worst
+  one's index, angle and centroid; `None` when there is none. The `mesh` tool warns with it at R6's 15 degrees.
 - `Check`: one invariant check (`Index`, `Orientation`, `Conformity`, `Watertightness`, `Manifoldness`,
   `Euler`, and the B-rep `Referential`, `EulerPoincare`, `LoopClosure`, `TrimSense`, `VertexOnEdge`,
   `PcurveOnEdge`, and the surface-mesh `ClosedManifold`, `SurfaceOrientation`, `SurfaceCoincident`,

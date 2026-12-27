@@ -100,8 +100,13 @@ fn text(part: &str, gap: &FileGap, h: f64) -> String {
 
 /// `x` mm to two significant digits, in plain decimals.
 fn mm(x: f64) -> String {
-    let digits = (1.0 - x.abs().log10().floor()).max(0.0);
-    format!("{x:.*}", digits as usize)
+    digits(x, 2)
+}
+
+/// `x` to `n` significant digits, in plain decimals.
+pub(crate) fn digits(x: f64, n: u32) -> String {
+    let after = (f64::from(n) - 1.0 - x.abs().log10().floor()).max(0.0);
+    format!("{x:.*}", after as usize)
 }
 
 /// The texts of `texts` to tell: the first [`TOLD`], then how many more there are.

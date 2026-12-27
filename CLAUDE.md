@@ -15,7 +15,8 @@ Before geometry, mesh or solver code, read `CONVENTIONS.md`. Before researching 
   `members` in `Cargo.toml` (`crates/<name>`, package name = directory name).
 - Bootstrap a clone: `scripts/setup.sh` once per clone, and again whenever the gate's tools are missing. Idempotent:
   git hooks, the Gmsh venv, CalculiX (via micromamba), cargo-deny, `uv`, and a `.env` check; prints a summary.
-  Needs python3, cargo and Homebrew. Gmsh and CalculiX tests fail, never skip, without it.
+  Needs python3, cargo and Homebrew (on Linux: `uv`, `micromamba` and the packages in `CONTRIBUTING.md`). Gmsh and
+  CalculiX tests fail, never skip, without it.
 - Gmsh `PATH`, in every shell that runs the tests: `export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"`
   (`tools/oracle-gmsh/README.md`).
 - Onshape (`tools/oracle-onshape/mass.py`): `ONSHAPE_ACCESS_KEY` and `ONSHAPE_SECRET_KEY` in the environment or the
@@ -44,9 +45,9 @@ Director: on MacMini2 MacMini1
 
 On top of `agent_docs/agents/workflow.md`:
 
-- CI does not gate: `ci.yml` is `workflow_dispatch` only (flaky; human, 2026-10-05). Wherever
-  `workflow.md` says "CI green", read: full `scripts/check.sh` green locally, run by the orchestrator
-  before each push.
+- `ci.yml` runs `scripts/check.sh` on every pull request once the repository is public; its job is skipped while
+  it is private, to use no runner minutes (human, 2026-12-26). Until then, wherever `workflow.md` says
+  "CI green", read: full `scripts/check.sh` green locally, run by the orchestrator before each push.
 - Roadmap backlog ids (`E4-06`) are stable names; cite them in issues, specs and ADRs.
 - `[SPEC]` backlog item: a spec work item writes `agent_docs/specs/<id>-<slug>.md` from its template
   first; the human approves it on the issue; the implementing items run `After` it (ADR-0012).

@@ -14,7 +14,3 @@ allow = [
 ]
 confidence-threshold = 0.93
 unused-allowed-license = "allow"   # the list anticipates planned deps (faer, nalgebra)
-
-# Workspace crates are ELEO proprietary (license-file, publish = false): not checked.
-[licenses.private]
-ignore = true

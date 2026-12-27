@@ -593,9 +593,9 @@ pub const BISECTOR_DIR_FLOOR: RelTol = RelTol(Ratio::new(1e-6));
 pub const BISECTOR_DEN_FLOOR: f64 = 1e-12;
 
 /// R6's bar: every tet's minimum dihedral is above it. 15 degrees in rad (angle): the user's R6 as written, kept
-/// on #2471 (2026-11-26). Read by no production code (not the driver, the pass or the pipeline): the acceptance test
+/// on #2471 (2026-11-26). The mesher does not read it (not the driver, the pass or the pipeline): the acceptance test
 /// `crates/rumi-mesh-inhouse/tests/r6.rs` enforces R6 against its own `R6_MIN_DIHEDRAL_DEG`. A mesh under the bar is
-/// returned (CR #2553, the user, 2026-11-30).
+/// returned (CR #2553, the user, 2026-11-30), and the `mesh` tool warns of it (CR #3508).
 pub const R6_MIN_DIHEDRAL: AngTol = AngTol(15.0 * std::f64::consts::PI / 180.0);
 
 /// The overlay's CDT angle limit, and the floor of an overlaid triangle. 20 degrees in rad (angle): the surface
