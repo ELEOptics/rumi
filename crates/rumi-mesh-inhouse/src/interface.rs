@@ -3,7 +3,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rumi_core::tolerance::{
-    COINCIDENT, DistTol, MESH_CHORD, OVERLAY_AREA_FACTOR, OVERLAY_MIN_ANGLE, OVERLAY_POINT_BUDGET,
+    AngTol, COINCIDENT, DistTol, MESH_CHORD, OVERLAY_AREA_FACTOR, OVERLAY_MIN_ANGLE,
+    OVERLAY_POINT_BUDGET,
 };
 use rumi_core::{Error, Length, Point3};
 use rumi_mesh::SurfaceMesh;
@@ -291,8 +292,14 @@ fn overlaps_counting(fa: &Face, fb: &Face, x: Point3, prune: bool, tested: &mut 
     })
 }
 
-/// Step 4, nested loops: one CDT of both faces' boundary edges, split back by region.
-fn nested(fa: &Face, fb: &Face, max_edge: Length) -> Result<Vec<(Class, [Point3; 3])>, Error> {
+/// Step 4, nested loops: one CDT of both faces' boundary edges, split back by region, aiming for `angle` and with
+/// no triangle under the lesser of it and `OVERLAY_MIN_ANGLE`.
+fn nested(
+    fa: &Face,
+    fb: &Face,
+    max_edge: Length,
+    angle: AngTol,
+) -> Result<Vec<(Class, [Point3; 3])>, Error> {
     let name = format!("{}:{} and {}:{}", fa.mesh, fa.tag, fb.mesh, fb.tag);
     let all_nodes = || fa.edges.iter().chain(&fb.edges).flatten();
     let first = coords(*all_nodes().next().expect("a face has an edge"));
@@ -353,7 +360,7 @@ fn nested(fa: &Face, fb: &Face, max_edge: Length) -> Result<Vec<(Class, [Point3;
     let result = cdt.refine(
         RefinementParameters::<f64>::default()
             .keep_constraint_edges()
-            .with_angle_limit(AngleLimit::from_rad(OVERLAY_MIN_ANGLE.radians()))
+            .with_angle_limit(AngleLimit::from_rad(angle.radians()))
             .with_max_allowed_area(area)
             .with_max_additional_vertices(OVERLAY_POINT_BUDGET)
             .exclude_outer_faces(false),
@@ -413,11 +420,18 @@ fn nested(fa: &Face, fb: &Face, max_edge: Length) -> Result<Vec<(Class, [Point3;
         if !a_up {
             t.swap(1, 2);
         }
-        if min_angle(t) < OVERLAY_MIN_ANGLE.radians() {
+        let floor = angle.radians().min(OVERLAY_MIN_ANGLE.radians());
+        if min_angle(t) < floor {
+            // Aiming for more than the default is the caller's `min_angle_deg`, and can itself leave a triangle under the floor.
+            let hint = if angle > OVERLAY_MIN_ANGLE {
+                "; a smaller min_angle_deg may mesh"
+            } else {
+                ""
+            };
             return Err(failed(format!(
-                "{name}: an overlaid triangle has a {:.2} degree angle, under the {:.0} degree floor",
+                "{name}: an overlaid triangle has a {:.2} degree angle, under the {:.0} degree floor{hint}",
                 min_angle(t).to_degrees(),
-                OVERLAY_MIN_ANGLE.radians().to_degrees()
+                floor.to_degrees()
             )));
         }
         out.push((class, t));
@@ -903,6 +917,20 @@ pub fn overlay_at(
     max_edge: Length,
     chord: DistTol,
 ) -> Result<Overlaid, Error> {
+    overlay_angled(input, max_edge, chord, OVERLAY_MIN_ANGLE)
+}
+
+/// [`overlay_at`] aiming for `angle`, the surfaces' own smallest angle, in an overlaid triangle.
+///
+/// # Errors
+/// As [`overlay`], for an overlaid triangle under 20 degrees, or under `angle` where that is less. Two boundaries close together can keep a
+/// triangle from the angle aimed for, so one between 20 degrees and a larger `angle` is kept.
+pub fn overlay_angled(
+    input: &[SurfaceMesh],
+    max_edge: Length,
+    chord: DistTol,
+    angle: AngTol,
+) -> Result<Overlaid, Error> {
     let projected = conform_at(&project(input)?, chord.length().value())?;
     let meshes = &projected[..];
     let faces = faces_of(meshes);
@@ -922,7 +950,7 @@ pub fn overlay_at(
                     .map(|t| (Class::Shared, t.map(|i| meshes[fa.mesh].nodes[i])))
                     .collect()
             } else {
-                nested(fa, fb, max_edge)?
+                nested(fa, fb, max_edge, angle)?
             };
             if tris.iter().any(|(c, _)| *c == Class::Shared) {
                 plans.push(Plan {
