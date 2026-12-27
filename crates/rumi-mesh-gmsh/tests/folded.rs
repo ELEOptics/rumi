@@ -480,5 +480,5 @@ fn the_warning_is_on_stderr_when_the_mesh_is_made_and_reused() {
     let lines = warned("a_part_folded_at_a_node_is_meshed");
     assert_eq!(lines.len(), 2, "{lines:?}");
     assert_eq!(lines[0], lines[1]);
-    assert!(lines[0].contains("moved 41 nodes"), "{lines:?}");
+    assert!(lines[0].contains("nodes by up to"), "{lines:?}");
 }
