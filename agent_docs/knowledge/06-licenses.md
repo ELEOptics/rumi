@@ -2,7 +2,7 @@
 
 Last verified: NOT YET — from memory; E1-02 must verify each row with URL and date.
 Rule: only permissive code may be read, ported, or linked. GPL-family only as subprocess (ADR-0002).
-rumi is ELEO-proprietary (ADR-0013): ported permissive code keeps its original notice in the file header.
+rumi is Apache-2.0 (ADR-0096); ported permissive code keeps its original notice in the file header (ADR-0013).
 
 | Project | License (believed) | Allowed use |
 |---|---|---|

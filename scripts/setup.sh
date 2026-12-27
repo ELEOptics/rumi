@@ -2,7 +2,8 @@
 # One-command bootstrap of a rumi clone: installs everything the full scripts/check.sh needs (CR #1028).
 # Idempotent: a step already done is skipped. A failed step stops the script, named, with a non-zero exit.
 # Summary: one line per step, `ok` (was in place), `done` (set up now) or `FAIL`.
-# Needs python3, cargo, git and Homebrew (for micromamba and uv). Usage: scripts/setup.sh (no arguments).
+# Needs python3, cargo, git, and either Homebrew (for micromamba and uv) or those two on the PATH, as on Linux
+# (CONTRIBUTING.md lists the libraries that Gmsh needs there). Usage: scripts/setup.sh (no arguments).
 # Afterwards, every shell that runs the tests still needs the Gmsh venv first on PATH (tools/oracle-gmsh/README.md).
 set -eu
 [ $# -eq 0 ] || { echo "usage: scripts/setup.sh (no arguments)" >&2; exit 2; }
@@ -80,7 +81,7 @@ if [ ! -e .env ]; then
   note env "ok (no .env)"
 else
   git check-ignore -q .env || die env ".env is not git-ignored, or is tracked"
-  mode=$(stat -f %Lp .env 2>/dev/null || stat -c %a .env)
+  mode=$(stat -c %a .env 2>/dev/null || stat -f %Lp .env)   # Linux first: its `stat -f` prints something else
   [ "$mode" = 600 ] || die env ".env mode is $mode, want 600 (chmod 600 .env)"
   note env ok
 fi

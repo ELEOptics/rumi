@@ -2,19 +2,9 @@
 
 use rumi_brep::Brep;
 use rumi_brep::query::surface_periods;
-use rumi_brep::{PCURVE_EDGE_SAMPLES, SampleGapError, pcurve_edge_sample_gap};
-use rumi_core::units::Point3;
+use rumi_brep::{PCURVE_EDGE_SAMPLES, SampleGapError, pcurve_edge_sample_gap, point_gap};
 
 use crate::{Check, Report, Site, Violation};
-
-fn dist(a: Point3, b: Point3) -> f64 {
-    let (dx, dy, dz) = (
-        a.x.value() - b.x.value(),
-        a.y.value() - b.y.value(),
-        a.z.value() - b.z.value(),
-    );
-    (dx * dx + dy * dy + dz * dz).sqrt()
-}
 
 /// Each edge's end points (at the ends of its `domain`) are within `max(vertex, edge)` tolerance of the
 /// vertices it names. Needs resolved ids (run after `Referential`).
@@ -31,7 +21,7 @@ pub(crate) fn vertex_on_edge(b: &Brep, report: &mut Report) {
                 .max(e.tolerance.length().value());
             let why = match b.curve3d(e.curve).evaluate(at) {
                 Ok(p) => {
-                    let gap = dist(p, v.point);
+                    let gap = point_gap(p, v.point).value();
                     if gap <= tol {
                         continue;
                     }
