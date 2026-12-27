@@ -192,7 +192,7 @@ fn combine(cols: &[Vec<f64>], c: &[Vec<f64>]) -> Vec<Vec<f64>> {
 }
 
 /// One step of SplitMix64 (Steele, Lea and Flood 2014), mapped to (−1, 1).
-fn next_uniform(state: &mut u64) -> f64 {
+pub(crate) fn next_uniform(state: &mut u64) -> f64 {
     *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
     let mut z = *state;
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -360,8 +360,8 @@ type ElementStiffness = (Vec<usize>, Vec<f64>);
 /// `count` of zero, above the number of free components or above `rumi_core::tolerance::MODAL_MAX_MODES`, a density that is not positive and finite
 /// ([`Error::Material`]) and a solve that does not converge are refused ([`Error::Modes`] says why);
 /// `material` or `density` not one per tet is [`Error::SourceLength`]; a held node outside the mesh is
-/// [`Error::NodeOutOfRange`]; a free node in no tet, or a Tet10 with a non-positive Jacobian, is
-/// [`Error::Singular`]. Modes are built on tets: a mesh with hexes or wedges is
+/// [`Error::NodeOutOfRange`]; a free node in no tet is [`Error::Singular`], and a Tet10 with a non-positive
+/// Jacobian [`Error::Folded`] (`Singular` when its corners are inverted). Modes are built on tets: a mesh with hexes or wedges is
 /// [`Error::NotImplemented`], before any other check.
 pub fn solve_modes(
     mesh: &VolumeMesh,

@@ -1209,7 +1209,7 @@ pub(crate) fn schema<T: JsonSchema>() -> Value {
 fn gmsh_error_kind(e: &rumi_mesh_gmsh::Error) -> &'static str {
     use rumi_mesh_gmsh::Error as E;
     match e {
-        E::InvalidMesh(_) => "invalid_mesh",
+        E::InvalidMesh(_) | E::Folded(_) => "invalid_mesh",
         E::GmshUnavailable { .. } => "gmsh_unavailable",
         E::GmshFailed { .. } | E::FaceMap { .. } | E::RegionName { .. } => "gmsh_failed",
         E::Io(_) | E::Mesh(_) | E::Names(_) | E::Summary(_) => "io",
@@ -1217,7 +1217,7 @@ fn gmsh_error_kind(e: &rumi_mesh_gmsh::Error) -> &'static str {
     }
 }
 
-/// Maps a `rumi_mesh_gmsh::Error` that `rumi-thermal` flattened to its Display text. Each match is anchored
+/// Maps a `rumi_mesh_gmsh::Error` that `rumi-thermal` or `rumi-structural` flattened to its Display text. Each match is anchored
 /// on the start of that text, which is fixed; the rest holds caller-controlled text.
 fn gmsh_kind(text: &str) -> &'static str {
     if text.starts_with(&format!(
@@ -1262,7 +1262,7 @@ fn mapped_error(e: &rumi_core::Error, fallback: &'static str) -> ToolError {
                 );
             }
             let kind = match *what {
-                "gmsh" => gmsh_kind(detail),
+                "gmsh" | "mesh run" => gmsh_kind(detail),
                 "face selection" | "convection" | "face match" => "unknown_face",
                 "mount" if is_unknown_mount_face(detail) => "unknown_face",
                 "mount" => "bad_mount",
@@ -1283,7 +1283,7 @@ fn mapped_error(e: &rumi_core::Error, fallback: &'static str) -> ToolError {
                 "joint" | "bond" | "pretension" => "invalid_request",
                 "modes" => "invalid_request",
                 "cholesky" | "elastic solve" | "conduction solve" | "modal solve"
-                | "base shake" => "solve_failed",
+                | "base shake" | "element stress" | "nodal stress" | "reactions" => "solve_failed",
                 _ => fallback,
             };
             err(kind, e.to_string())
@@ -1360,7 +1360,7 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
         }
     };
     let warnings = match req.mesher {
-        MesherDto::Gmsh => Vec::new(),
+        MesherDto::Gmsh => rumi_mesh_gmsh::mesh_warnings(&mesh),
         MesherDto::Inhouse => {
             rumi_mesh_inhouse::run_warnings(&run.dir).map_err(|e| core_error(&e))?
         }
@@ -1457,12 +1457,19 @@ pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolErr
             let e = rumi_mesh_gmsh::Error::InvalidMesh(got.report().clone());
             return Err(err(gmsh_error_kind(&e), e.to_string()));
         }
+        if let Some(folded) = rumi_validate::folded(&mesh, rumi_validate::SolveFor::Displacement) {
+            let e = rumi_mesh_gmsh::Error::Folded(folded);
+            return Err(err(gmsh_error_kind(&e), e.to_string()));
+        }
         // Worst first: lowest aspect ratio, ties by tet index (the order of `Inspection::worst`).
         let mut ranked = got.tets().to_vec();
         ranked.sort_by(|x, y| {
             (x.aspect_ratio.value().total_cmp(&y.aspect_ratio.value())).then(x.tet.cmp(&y.tet))
         });
         let mut report = format!("{}\n", got.report());
+        for text in rumi_mesh_gmsh::mesh_warnings(&mesh) {
+            let _ = writeln!(report, "warning: {text}");
+        }
         let _ = writeln!(
             report,
             "worst {} of {} tets (aspect ratio, dihedral range in degrees):",
@@ -2545,6 +2552,43 @@ mod tests {
             let e = core_error(&failed(what, "boom"));
             assert_eq!(e.kind, "internal", "{what}");
             assert_eq!(e.detail, failed(what, "boom").to_string(), "{what}");
+        }
+    }
+
+    /// Given a structural run that could not open its Gmsh mesh run, and one whose stress or reactions failed after
+    /// the solve; when `core_error` maps them; then the first takes the kind `mesh` gives the same text, and the
+    /// others are `solve_failed`, never `internal`.
+    /// oracle: spec E8-01 Error kinds (the `invalid_mesh`, `io` and `solve_failed` rows as amended by ADR-0099)
+    #[test]
+    fn a_structural_failure_after_the_mesh_has_a_kind() {
+        for (what, detail, kind) in [
+            (
+                "mesh run",
+                "invalid mesh: 1 of 9 quadratic tets is folded",
+                "invalid_mesh",
+            ),
+            ("mesh run", "gmsh run directory: no mesh.msh", "io"),
+            (
+                "element stress",
+                "system is singular (tet 3 ...)",
+                "solve_failed",
+            ),
+            (
+                "nodal stress",
+                "region r: node 7 has a non-finite stress",
+                "solve_failed",
+            ),
+            (
+                "reactions",
+                "Mount 0 carries a non-finite force",
+                "solve_failed",
+            ),
+        ] {
+            assert_eq!(
+                core_error(&failed(what, detail)).kind,
+                kind,
+                "{what}: {detail}"
+            );
         }
     }
 
