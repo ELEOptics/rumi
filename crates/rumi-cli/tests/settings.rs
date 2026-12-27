@@ -157,6 +157,16 @@ fn a_bad_setting_is_an_invalid_request_by_name() {
         assert_eq!(e.kind, "invalid_request", "{request}: {}", e.detail);
         assert!(e.detail.contains(name), "{request}: {}", e.detail);
     }
+    // The limit a refusal gives is in range when it is sent back.
+    let walls = |m: Value| json!({"step_path": step("bar.step"), "size_mm": 5.0, "order": "linear", "mesher": "inhouse", "thin_walls": {"size_per_thickness": 11, "thinnest_per_size": m}});
+    let e = call("mesh", &walls(json!(0.5)).to_string(), &runs).expect_err("over 1/11");
+    let limit = e
+        .detail
+        .split_once("size_per_thickness (")
+        .expect("the limit")
+        .1;
+    let limit = serde_json::from_str(limit.split_once(')').unwrap().0).unwrap();
+    made("mesh", &walls(limit), &fresh("mcp_settings_limit"));
     let gap = json!({"step_path": step("bar.step"), "size_mm": 5.0, "order": "linear", "mesher": "gmsh", "import_tolerance_mm": 0.002});
     let e = call("mesh", &gap.to_string(), &runs).expect_err("the in-house mesher's");
     assert!(e.detail.contains("boolean_tolerance_mm"), "{}", e.detail);

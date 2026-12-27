@@ -423,15 +423,15 @@ fn nested(
         }
         let floor = angle.radians().min(OVERLAY_MIN_ANGLE.radians());
         if min_angle(t) < floor {
-            // Aiming for more than the default is the caller's `min_angle_deg`, and can itself leave a triangle under the floor.
-            let hint = if angle > OVERLAY_MIN_ANGLE {
-                "; a smaller min_angle_deg may mesh"
+            // Rounded down: the floor is the caller's `min_angle_deg` where that is under the default, so only an angle under this one helps.
+            let least = (min_angle(t).to_degrees() * 100.0).floor() / 100.0;
+            let hint = if least > 0.0 {
+                format!("; it may mesh with a min_angle_deg under {least:.2}")
             } else {
-                ""
+                String::new()
             };
             return Err(failed(format!(
-                "{name}: an overlaid triangle has a {:.2} degree angle, under the {:.0} degree floor{hint}",
-                min_angle(t).to_degrees(),
+                "{name}: an overlaid triangle has a {least:.2} degree angle, under the {:.0} degree floor{hint}",
                 floor.to_degrees()
             )));
         }

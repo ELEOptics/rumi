@@ -145,7 +145,7 @@ impl<'a> EdgeCache<'a> {
             ((pb[0] - pa[0]).powi(2) + (pb[1] - pa[1]).powi(2) + (pb[2] - pa[2]).powi(2)).sqrt();
         if len <= field.at(pm) || len < floor {
             out.push(b);
-            return Ok(());
+            return within_budget(path, out);
         }
         if depth >= rumi_core::tolerance::MESH_GRADE_HALVINGS {
             return Err(Error::Failed {
@@ -594,7 +594,7 @@ impl<'a> EdgeCache<'a> {
     ) -> Result<(), Error> {
         if self.accepts(path, a, b)? {
             out.push(b);
-            return Ok(());
+            return within_budget(path, out);
         }
         if depth >= MAX_DEPTH {
             return Err(Error::Failed {
@@ -662,6 +662,19 @@ impl<'a> EdgeCache<'a> {
         }
         Ok(false)
     }
+}
+
+/// Refuses a path cut at `cuts` when it has more pieces than a face may have points inserted, [`crate::DEFAULT_FACE_BUDGET`]: a tiny
+/// angle, chord or size would otherwise fill the memory before any face is meshed. Not the caller's `max_points_per_face`, which counts
+/// a face's inside.
+fn within_budget(path: &Path, cuts: &[Param]) -> Result<(), Error> {
+    if cuts.len() - 1 > crate::DEFAULT_FACE_BUDGET {
+        return Err(Error::Failed {
+            what: "mesh-surf edge",
+            detail: format!("{}: over {} pieces", path.label, crate::DEFAULT_FACE_BUDGET),
+        });
+    }
+    Ok(())
 }
 
 /// A curve to sample: an edge's, or a cut's (the surface along a line in `(u, v)`), over `domain`.
@@ -1120,6 +1133,27 @@ mod tests {
         assert_eq!(cache.add_node(p), before);
         assert_eq!(cache.positions().len(), before + 1);
         assert_eq!(cache.positions()[before], p);
+    }
+
+    /// Given an arc of 1.5 rad and a radius of 9 mm to be cut to a chord of 1e-11 mm, so into over 500,000 pieces; when it is sampled,
+    /// sized or not; then it is refused by its name and the limit once it has more pieces than a face may have points.
+    /// oracle: closed-form a piece of angle t sags by r (1 - cos(t / 2)), so t is at most 2.98e-6 rad
+    #[test]
+    fn an_edge_of_too_many_pieces_is_refused() {
+        let (brep, e, vs) = arc(9.0, 0.0, 1.5);
+        for at in [sized(9.0), Params::default()] {
+            let params = Params {
+                chord: rumi_core::tolerance::DistTol::new(Length::new(1e-11)),
+                ..at
+            };
+            match EdgeCache::new(&brep, vs, &params).samples(e) {
+                Err(Error::Failed { what, detail }) => {
+                    assert_eq!(what, "mesh-surf edge");
+                    assert!(detail.starts_with("edge 0: over 100000 pieces"), "{detail}");
+                }
+                other => panic!("expected a refusal, got {:?}", other.map(|s| s.nodes.len())),
+            }
+        }
     }
 
     #[test]

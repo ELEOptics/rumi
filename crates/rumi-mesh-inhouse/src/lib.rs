@@ -206,29 +206,67 @@ impl Settings {
         let asked = (self.min_angle.map(Degrees::value)).filter(|a| *a != SURFACE_MIN_ANGLE_DEG)?;
         // To a hundredth of a degree, as the text writes it, so that rounding is no shortfall.
         let hundredths = |deg: f64| (deg * 100.0).round();
-        let under = (mesh.boundary.iter())
-            .flat_map(|(tag, tris)| tris.iter().map(move |t| (tag, *t)))
-            .map(|(tag, t)| {
-                (
-                    tag,
-                    t,
-                    interface::min_angle(t.map(|i| mesh.nodes[i])).to_degrees(),
-                )
+        let bonds = bonded_triangles(mesh);
+        let outside = (mesh.boundary.iter())
+            .flat_map(|(tag, tris)| tris.iter().map(move |t| (format!("face {tag}"), *t)));
+        let bonded =
+            (bonds.iter()).map(|(t, [a, b])| (format!("the face between {a} and {b}"), *t));
+        let under = outside
+            .chain(bonded)
+            .map(|(face, t)| {
+                let deg = interface::min_angle(t.map(|i| mesh.nodes[i])).to_degrees();
+                (face, t, deg)
             })
             .filter(|(_, _, deg)| hundredths(*deg) < hundredths(asked))
             .collect::<Vec<_>>();
         let (face, t, worst) = (under.iter()).min_by(|a, b| a.2.total_cmp(&b.2))?;
-        let faces = under.iter().map(|u| u.0).collect::<BTreeSet<_>>().len();
-        let all = mesh.boundary.values().map(Vec::len).sum::<usize>();
+        let faces = under.iter().map(|u| &u.0).collect::<BTreeSet<_>>().len();
+        let all = mesh.boundary.values().map(Vec::len).sum::<usize>() + bonds.len();
         let c = t.map(|i| xyz_of(mesh.nodes[i]));
         let [x, y, z] = [0, 1, 2].map(|k| (c[0][k] + c[1][k] + c[2][k]) / 3.0);
         Some(format!(
             "min_angle_deg: the surface triangles do not all reach the {asked} degrees asked for. The worst has {:.2} degrees, on \
-             face {face} near ({x:.3}, {y:.3}, {z:.3}) mm; {} of {all} are under {asked}, on {faces} face(s). Where edges meet at a \
+             {face} near ({x:.3}, {y:.3}, {z:.3}) mm; {} of {all} are under {asked}, on {faces} face(s). Where edges meet at a \
              sharp angle or run close together no mesh reaches it; elsewhere a smaller min_angle_deg or size_mm can help.",
             (worst * 100.0).floor() / 100.0,
             under.len(),
         ))
+    }
+
+    /// `e` with the settings given that are not at their defaults, one of which may be the cause: the mesher's own errors name none.
+    fn blame(&self, e: Error) -> Error {
+        let mut given = Vec::new();
+        if let Some(a) = self
+            .min_angle
+            .filter(|a| a.value() != SURFACE_MIN_ANGLE_DEG)
+        {
+            given.push(format!("min_angle_deg {}", a.value()));
+        }
+        if let Some(a) = self.surface_angle.filter(|a| *a != Params::default().angle) {
+            given.push(format!("surface_angle_rad {}", a.radians()));
+        }
+        if let Some(g) = self.growth.filter(|g| *g != GRADE_SLOPE) {
+            given.push(format!("growth {}", g.value()));
+        }
+        match self.thin_walls {
+            ThinWallSetting::Off => given.push("thin_walls false".to_string()),
+            ThinWallSetting::On(w) if w != ThinWalls::default() => given.push(format!(
+                "thin_walls.size_per_thickness {}, thin_walls.thinnest_per_size {}",
+                w.size_per_thickness.value(),
+                w.thinnest_per_size.value()
+            )),
+            _ => {}
+        }
+        match e {
+            Error::Failed { what, detail } if !given.is_empty() => Error::Failed {
+                what,
+                detail: format!(
+                    "{detail}; meshed with {}, which may be the cause",
+                    given.join(", ")
+                ),
+            },
+            e => e,
+        }
     }
 
     /// Writes the settings given into a run's `params.json` object. `min_angle_deg` is always there, at 20 when not given.
@@ -254,6 +292,32 @@ impl Settings {
             }
         }
     }
+}
+
+/// The triangles two regions of `mesh` share, each once, with the two regions' names.
+fn bonded_triangles(mesh: &VolumeMesh) -> Vec<([usize; 3], [&str; 2])> {
+    let Some(first) = mesh.regions.first() else {
+        return Vec::new();
+    };
+    if mesh.regions.iter().all(|r| r == first) {
+        return Vec::new();
+    }
+    let mut open: BTreeMap<[usize; 3], &str> = BTreeMap::new();
+    let mut out = Vec::new();
+    for (tet, region) in mesh.tets.iter().zip(&mesh.regions) {
+        for skip in 0..4 {
+            let mut t = [1, 2, 3].map(|k| tet[(skip + k) % 4]);
+            t.sort_unstable();
+            match open.remove(&t) {
+                Some(other) if other != region => out.push((t, [other, region.as_str()])),
+                Some(_) => {}
+                None => {
+                    open.insert(t, region);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The smallest triangle angle the surface mesh aims for, in degrees (spec E4-09).
@@ -2981,7 +3045,8 @@ pub fn mesh_step_set(
         inputs.push(("surfaces.json", surfaces.as_bytes()));
     }
     cached_run(runs_root, &inputs, || {
-        let mut made = mesh_solids_chords(&model, spec, queries, chords, settings)?;
+        let mut made = mesh_solids_chords(&model, spec, queries, chords, settings)
+            .map_err(|e| settings.blame(e))?;
         if order == Order::Quadratic {
             made.mesh = promote_solids_at(&made.mesh, &model, queries, &made.chords)
                 .and_then(validated)
@@ -3226,7 +3291,8 @@ pub fn mesh_parts_run_set(
         ("params.json", params.as_bytes()),
     ];
     cached_run(runs_root, &inputs, || {
-        let mut made = mesh_parts_chords(&parts, max_edge, chords, settings)?;
+        let mut made =
+            mesh_parts_chords(&parts, max_edge, chords, settings).map_err(|e| settings.blame(e))?;
         if order == Order::Quadratic {
             made.mesh = tet10::promote_at(&made.mesh, &parts, &made.chords)
                 .and_then(validated)

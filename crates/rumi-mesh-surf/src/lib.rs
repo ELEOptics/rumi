@@ -134,13 +134,24 @@ impl Grading {
             if !(m >= 0.0 && m <= 1.0 / k) {
                 return bad(format!(
                     "thin_walls.thinnest_per_size: {m} must be from 0 to 1 / size_per_thickness ({}), above which no wall is treated; left out, it is 1/{:.0}",
-                    1.0 / k,
+                    limit_text(1.0 / k),
                     1.0 / ThinWalls::default().thinnest_per_size.value()
                 ));
             }
         }
         Ok(())
     }
+}
+
+/// `limit` to six digits, rounded down, so that the number written is itself within the limit.
+fn limit_text(limit: f64) -> f64 {
+    if !limit.is_finite() {
+        return limit;
+    }
+    let step = 10f64.powf(limit.log10().floor() - 5.0);
+    let down = (limit / step).floor() * step;
+    // Its shortest decimal, without the product's round-off.
+    format!("{down:.5e}").parse().unwrap_or(down)
 }
 
 /// The most rounds of boundary-piece splitting before a face still asking is `Failed` (spec E4-05, step 6,
@@ -1318,6 +1329,29 @@ mod thin_wall_tests {
                 Err(Error::Failed { detail, .. }) => assert!(detail.contains(name), "{detail}"),
                 other => panic!("{name}: expected a refusal, got {other:?}"),
             }
+        }
+    }
+
+    /// Given sizes per thickness from 1e-9 to 1e9; when a thinnest wall over the limit is refused; then the limit the text gives is itself
+    /// accepted, and at most a thousandth under the true one.
+    /// oracle: property the refusal's own limit
+    #[test]
+    fn the_limit_a_refusal_gives_is_accepted() {
+        let at = |k: f64, m: f64| Grading {
+            thin_walls: Some(ThinWalls {
+                size_per_thickness: Ratio::new(k),
+                thinnest_per_size: Ratio::new(m),
+            }),
+            ..Grading::default()
+        };
+        for k in (1..=200).map(f64::from).chain([1e-9, 0.001, 0.7, 1e9]) {
+            let Err(Error::Failed { detail, .. }) = at(k, 2.0 / k).check() else {
+                panic!("{k}: expected a refusal");
+            };
+            let limit = detail.split_once("size_per_thickness (").unwrap().1;
+            let limit: f64 = limit.split_once(')').unwrap().0.parse().unwrap();
+            assert!(at(k, limit).check().is_ok(), "{k}: {detail}");
+            assert!(limit > 0.999 / k, "{k}: {detail}");
         }
     }
 

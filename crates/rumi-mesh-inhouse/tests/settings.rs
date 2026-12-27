@@ -108,7 +108,7 @@ fn smallest_angle(m: &VolumeMesh) -> f64 {
 /// outlines cannot reach; then the run warns of it, made and reused, with the angle asked for, the worst one reached, how many triangles are
 /// under it, and the face and place of the worst. Asked for the default, 20, or for an angle every triangle reaches, it has no
 /// such note.
-/// oracle: closed-form each boundary triangle's angles from its corners, computed here
+/// oracle: closed-form each outer and bonded triangle's angles from its corners, computed here
 #[test]
 fn an_angle_not_reached_is_warned_of() {
     let root = scratch("settings-angle-not-reached");
@@ -129,7 +129,9 @@ fn an_angle_not_reached_is_warned_of() {
     let texts = run_warnings(&run.dir).expect("the notes");
     let text = (texts.iter().find(|t| t.contains("min_angle_deg")))
         .unwrap_or_else(|| panic!("no warning: {texts:?}"));
-    let worst = smallest_angle(&mesh);
+    let mut whole = mesh.clone();
+    whole.boundary.insert("bond".to_string(), shared(&mesh));
+    let worst = smallest_angle(&whole);
     assert!(worst < 29.9, "the fixture reaches the angle: {worst}");
     assert!(text.contains("the 30 degrees asked for"), "{text}");
     assert!(
@@ -148,6 +150,7 @@ fn an_angle_not_reached_is_warned_of() {
         };
         (m.boundary.iter())
             .flat_map(|(tag, ts)| ts.iter().map(move |t| (tag.clone(), t)))
+            .chain(shared(m).iter().map(|t| ("between a and b".to_string(), t)))
             .map(|(tag, t)| (tag, one(t)))
             .collect()
     };
@@ -174,6 +177,79 @@ fn an_angle_not_reached_is_warned_of() {
         );
         assert!(!run.dir.join("mesh_notes.json").exists(), "{deg:?}");
     }
+}
+
+/// Given two equal rings, whose bonded face alone has triangles under 28 degrees; when they are meshed asking for 28; then the run warns
+/// with that face's worst angle, and names the two parts between which it lies.
+/// oracle: closed-form the angles of the triangles between tets of different regions, computed here
+#[test]
+fn a_bonded_face_under_the_angle_is_warned_of() {
+    let root = scratch("settings-angle-bonded");
+    let size = [3.01, 5.66, 3.86];
+    let rings = [ring("a", 0.0, size), ring("b", size[2], size)];
+    let settings = Settings {
+        min_angle: Some(Degrees::new(28.0)),
+        ..Settings::default()
+    };
+    let chords = Chords::default();
+    let (run, mesh) = mesh_parts_run_set(&rings, mm(1.0), Order::Linear, &chords, &settings, &root)
+        .expect("meshes");
+    let mut only = mesh.clone();
+    only.boundary = [("bond".to_string(), shared(&mesh))].into();
+    let (bond, outside) = (smallest_angle(&only), smallest_angle(&mesh));
+    assert!(bond < 28.0 && outside >= 27.995, "{bond} {outside}");
+    let texts = run_warnings(&run.dir).expect("the notes");
+    let text = (texts.iter().find(|t| t.contains("min_angle_deg")))
+        .unwrap_or_else(|| panic!("no warning: {texts:?}"));
+    let worst = format!("{:.2} degrees", (bond * 100.0).floor() / 100.0);
+    assert!(text.contains(&worst), "{worst}: {text}");
+    assert!(text.contains("between a and b"), "{text}");
+}
+
+/// The triangles between two tets of different regions, each once.
+fn shared(m: &VolumeMesh) -> Vec<[usize; 3]> {
+    let mut seen: std::collections::BTreeMap<[usize; 3], &str> = Default::default();
+    let mut out = Vec::new();
+    for (t, region) in m.tets.iter().zip(&m.regions) {
+        for skip in 0..4 {
+            let mut f = [1, 2, 3].map(|k| t[(skip + k) % 4]);
+            f.sort_unstable();
+            match seen.insert(f, region) {
+                Some(other) if other != region => out.push(f),
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// Given a small disc; when it is meshed with a surface angle so small that its rim would have more pieces than a face may have points;
+/// then it is refused, and the error names the setting given and its value. With nothing given the same disc meshes.
+/// oracle: closed-form a full circle turns by 2 pi, so 5e-5 rad asks for 125,664 pieces, over the limit of 100,000
+#[test]
+fn a_failure_names_the_settings_given() {
+    let root = scratch("settings-named-in-failure");
+    let disc = [ring("a", 0.0, [1.0, 2.0, 1.0])];
+    let made = |settings: Settings| {
+        let chords = Chords::default();
+        mesh_parts_run_set(&disc, mm(1.0), Order::Linear, &chords, &settings, &root)
+    };
+    let settings = Settings {
+        surface_angle: Some(AngTol::new(5e-5).unwrap()),
+        growth: Some(Ratio::new(0.4)),
+        ..Settings::default()
+    };
+    match made(settings) {
+        Err(Error::Failed { detail, .. }) => {
+            assert!(detail.contains("over 100000"), "{detail}");
+            assert!(
+                detail.contains("surface_angle_rad 0.00005, growth 0.4"),
+                "{detail}"
+            );
+        }
+        other => panic!("expected a refusal, got {:?}", other.map(|r| r.0.id)),
+    }
+    assert!(made(Settings::default()).is_ok());
 }
 
 /// Given a STEP of one solid, so with nothing bonded, some of whose triangles stay far under 30 degrees; when it is meshed asking for
