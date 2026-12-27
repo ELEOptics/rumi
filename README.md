@@ -31,7 +31,7 @@ This makes the back of a glass mirror 1 K warmer than the front, computes how fa
 point of the front face with the exact answer:
 
 ```text
-mesh         19043 nodes, 11444 tetrahedra
+mesh         18659 nodes, 11166 tetrahedra
 center bow   260.0002 nm computed
              260.0000 nm exact
 worst error  0.0002 nm over the 665 nodes of the front face

@@ -25,7 +25,7 @@ cd rumi && cargo run -p rumi-fea --example heated_mirror
 The first build compiles everything and takes a few minutes. Then:
 
 ```text
-mesh         19043 nodes, 11444 tetrahedra
+mesh         18659 nodes, 11166 tetrahedra
 center bow   260.0002 nm computed
              260.0000 nm exact
 worst error  0.0002 nm over the 665 nodes of the front face
@@ -160,7 +160,7 @@ Three glass lenses sit in an aluminum barrel and absorb 0.5, 0.3 and 0.2 W of su
 at room temperature, and its front end is bolted down.
 
 ```text
-mesh      34376 nodes, 22627 tetrahedra in 4 parts
+mesh      34347 nodes, 22606 tetrahedra in 4 parts
 heat      1.0000 W into the lenses, 1.0000 W out through the barrel
 
               warmer than the barrel     center moves
