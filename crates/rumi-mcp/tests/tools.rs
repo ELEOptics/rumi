@@ -189,18 +189,66 @@ fn singular_thermal_is_solve_failed() {
     assert!(err.detail.contains("conduction solve"), "{}", err.detail);
 }
 
-/// Given a `mesh` request that omits `order` and one that says `linear`; when `call` runs each; then both
-/// give the same run id (the default order is linear; #606).
-/// oracle: metamorphic omitting a field equals its documented default
+/// Given a `mesh`, a `thermal_steady` and a `thermal_transient` request, each sound but for a mesh without an
+/// `order`, and a `mesh` request whose `order` is null; when `call` runs each; then each is `invalid_request`, the
+/// message names the field and both of its values, and no run is written.
+/// oracle: spec E8-01 `order` is required (ADR-0097)
 #[test]
-fn omitted_order_is_linear() {
-    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("omitted_order_is_linear");
+fn an_omitted_order_is_an_invalid_request() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("an_omitted_order");
     let _ = std::fs::remove_dir_all(&runs);
-    let with = serde_json::json!({"step_path": bar(), "size_mm": 5.0, "order": "linear"});
-    let without = serde_json::json!({"step_path": bar(), "size_mm": 5.0});
-    let a = call("mesh", &with.to_string(), &runs).expect("explicit linear");
-    let b = call("mesh", &without.to_string(), &runs).expect("omitted order");
-    assert_eq!(a.run_id, b.run_id);
+    let mesh = serde_json::json!({"step_path": bar(), "size_mm": 5.0});
+    let steady = serde_json::json!({
+        "mesh": mesh,
+        "fixed": [{"axis": "z", "at_mm": 0.0, "t_k": 393.15}],
+        "conductivity_w_per_m_k": {"gmsh:1": 1.0}
+    });
+    let transient = serde_json::json!({
+        "mesh": mesh,
+        "fixed": [{"axis": "z", "at_mm": 0.0, "t_k": 393.15}],
+        "conductivity_w_per_m_k": {"gmsh:1": 1.0},
+        "density_kg_per_m3": {"gmsh:1": 2700.0},
+        "specific_heat_j_per_kg_k": {"gmsh:1": 900.0},
+        "t0_k": 293.15, "dt_s": 1.0, "output_times_s": [1.0]
+    });
+    let null = serde_json::json!({"step_path": bar(), "size_mm": 5.0, "order": null});
+    for (tool, request) in [
+        ("mesh", &mesh),
+        ("thermal_steady", &steady),
+        ("thermal_transient", &transient),
+        ("mesh", &null),
+    ] {
+        let err = call(tool, &request.to_string(), &runs).expect_err(tool);
+        assert_eq!(err.kind, "invalid_request", "{tool}: {}", err.detail);
+        for name in ["`order`", "`linear`", "`quadratic`"] {
+            assert!(err.detail.contains(name), "{tool}: {}", err.detail);
+        }
+    }
+    assert!(!runs.exists(), "a refused request wrote a run");
+}
+
+/// Given the tool table; when the JSON Schemas of the three tools that take a mesh request are read; then each lists
+/// `order` among that request's required fields, so a client sees it before its first call.
+/// oracle: spec E8-01 `order` is required (ADR-0097)
+#[test]
+fn the_schemas_require_an_order() {
+    for (tool, required) in [
+        ("mesh", "/required"),
+        ("thermal_steady", "/$defs/MeshRequest/required"),
+        ("thermal_transient", "/$defs/MeshRequest/required"),
+    ] {
+        let table = tools();
+        let schema = &table
+            .iter()
+            .find(|t| t.name == tool)
+            .expect(tool)
+            .input_schema;
+        let fields = schema.pointer(required).and_then(|r| r.as_array());
+        assert!(
+            fields.is_some_and(|f| f.contains(&serde_json::json!("order"))),
+            "{tool}: {fields:?}"
+        );
+    }
 }
 
 /// Given a `mesh` request whose `size_mm` overflows to infinity (`1e999`); when `call` runs it; then the
@@ -210,7 +258,7 @@ fn omitted_order_is_linear() {
 fn overflowing_number_is_invalid_request() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("overflowing_number");
     let _ = std::fs::remove_dir_all(&runs);
-    let request = r#"{"step_path": "x.step", "size_mm": 1e999}"#;
+    let request = r#"{"step_path": "x.step", "size_mm": 1e999, "order": "linear"}"#;
     let err = call("mesh", request, &runs).expect_err("overflow");
     assert_eq!(err.kind, "invalid_request", "{}", err.detail);
 }
@@ -223,7 +271,7 @@ fn step_path_directory_is_step_not_found() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("step_path_directory");
     let _ = std::fs::remove_dir_all(&runs);
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let request = serde_json::json!({"step_path": dir, "size_mm": 5.0});
+    let request = serde_json::json!({"step_path": dir, "size_mm": 5.0, "order": "linear"});
     let err = call("mesh", &request.to_string(), &runs).expect_err("directory");
     assert_eq!(err.kind, "step_not_found", "{}", err.detail);
 }
@@ -259,7 +307,7 @@ fn unreadable_step_is_step_not_found() {
     std::fs::set_permissions(&step, std::fs::Permissions::from_mode(0o000)).expect("chmod 000");
     // Root opens a mode-000 file, so the branch cannot be reached: skip the assertion then.
     let readable = std::fs::File::open(&step).is_ok();
-    let request = serde_json::json!({"step_path": step, "size_mm": 5.0});
+    let request = serde_json::json!({"step_path": step, "size_mm": 5.0, "order": "linear"});
     let result = call("mesh", &request.to_string(), &dir.join("runs"));
     if readable {
         return;
@@ -464,7 +512,7 @@ fn mesh_boolean_tolerance_reaches_the_run() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("mesh_boolean_tolerance");
     let _ = std::fs::remove_dir_all(&runs);
     let request = serde_json::json!({
-        "step_path": bar(), "size_mm": 5.0, "boolean_tolerance_mm": 0.002
+        "step_path": bar(), "size_mm": 5.0, "order": "linear", "boolean_tolerance_mm": 0.002
     });
     let out = call("mesh", &request.to_string(), &runs).expect("mesh call");
     let params: serde_json::Value = serde_json::from_slice(
@@ -481,7 +529,8 @@ fn mesh_boolean_tolerance_reaches_the_run() {
 fn mesh_result_says_hit() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("mesh_result_says_hit");
     let _ = std::fs::remove_dir_all(&runs);
-    let request = serde_json::json!({ "step_path": bar(), "size_mm": 5.0 }).to_string();
+    let request =
+        serde_json::json!({ "step_path": bar(), "size_mm": 5.0, "order": "linear" }).to_string();
     let first = call("mesh", &request, &runs).expect("first mesh call");
     assert_eq!(first.result["hit"], false);
     let second = call("mesh", &request, &runs).expect("second mesh call");
@@ -498,7 +547,7 @@ fn nonpositive_boolean_tolerance_is_invalid_request() {
     let _ = std::fs::remove_dir_all(&runs);
     for tol in ["0.0", "-0.001", "1e999"] {
         let request = format!(
-            r#"{{"step_path": {:?}, "size_mm": 5.0, "boolean_tolerance_mm": {tol}}}"#,
+            r#"{{"step_path": {:?}, "size_mm": 5.0, "order": "linear", "boolean_tolerance_mm": {tol}}}"#,
             bar()
         );
         let err = call("mesh", &request, &runs).expect_err(tol);
@@ -580,7 +629,7 @@ fn inspect_of_an_inhouse_run_with_mismatched_tags_is_io() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inspect_inhouse_mismatched_tags");
     let _ = std::fs::remove_dir_all(&runs);
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step");
-    let request = serde_json::json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse"});
+    let request = serde_json::json!({"step_path": step, "size_mm": 5.0, "order": "linear", "mesher": "inhouse"});
     let meshed = call("mesh", &request.to_string(), &runs).expect("inhouse mesh call");
     let tags = runs.join(&meshed.run_id).join("tags.json");
     std::fs::write(&tags, r#"{"regions":["x"],"boundary":{}}"#).expect("overwrite tags.json");
@@ -601,7 +650,7 @@ fn inspect_of_a_rewritten_mesh_is_stale_run() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inspect_rewritten_mesh");
     let _ = std::fs::remove_dir_all(&runs);
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step");
-    let request = serde_json::json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse"});
+    let request = serde_json::json!({"step_path": step, "size_mm": 5.0, "order": "linear", "mesher": "inhouse"});
     let meshed = call("mesh", &request.to_string(), &runs).expect("inhouse mesh call");
     let vtk = runs.join(&meshed.run_id).join("mesh.vtk");
     let mut file = std::fs::OpenOptions::new()
@@ -624,7 +673,7 @@ fn inspect_stale_detail_names_the_mesh_tool() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inspect_stale_detail");
     let _ = std::fs::remove_dir_all(&runs);
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step");
-    let request = serde_json::json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse"});
+    let request = serde_json::json!({"step_path": step, "size_mm": 5.0, "order": "linear", "mesher": "inhouse"});
     let meshed = call("mesh", &request.to_string(), &runs).expect("inhouse mesh call");
     let mut file = std::fs::OpenOptions::new()
         .append(true)
@@ -653,7 +702,7 @@ fn inspect_of_an_inhouse_run() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inspect_of_an_inhouse_run");
     let _ = std::fs::remove_dir_all(&runs);
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step");
-    let request = serde_json::json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse"});
+    let request = serde_json::json!({"step_path": step, "size_mm": 5.0, "order": "linear", "mesher": "inhouse"});
     let meshed = call("mesh", &request.to_string(), &runs).expect("inhouse mesh call");
 
     let inspect = serde_json::json!({"mesh_run_id": meshed.run_id});
@@ -696,7 +745,7 @@ fn inhouse_mesh_of_the_hex_prism() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inhouse_mesh_of_the_hex_prism");
     let _ = std::fs::remove_dir_all(&runs);
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step");
-    let request = serde_json::json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse"});
+    let request = serde_json::json!({"step_path": step, "size_mm": 5.0, "order": "linear", "mesher": "inhouse"});
     let out = call("mesh", &request.to_string(), &runs).expect("inhouse mesh call");
     assert_eq!(out.result["regions"], serde_json::json!(["hex_prism"]));
     let faces: Vec<String> = (0..8).map(|i| format!("brep:{i}")).collect();
@@ -708,9 +757,10 @@ fn inhouse_mesh_of_the_hex_prism() {
     assert!(out.result["tets"].as_u64().unwrap() > 0);
     assert!(dir.join("mesh.vtk").is_file(), "mesh.vtk in the run");
 
-    let plain = serde_json::json!({"step_path": step, "size_mm": 5.0});
+    let plain = serde_json::json!({"step_path": step, "size_mm": 5.0, "order": "linear"});
     let gmsh = call("mesh", &plain.to_string(), &runs).expect("gmsh mesh call");
-    let explicit = serde_json::json!({"step_path": step, "size_mm": 5.0, "mesher": "gmsh"});
+    let explicit =
+        serde_json::json!({"step_path": step, "size_mm": 5.0, "order": "linear", "mesher": "gmsh"});
     let again = call("mesh", &explicit.to_string(), &runs).expect("explicit gmsh");
     assert_eq!(gmsh.run_id, again.run_id);
 }
@@ -727,7 +777,7 @@ fn inhouse_refuses_gmsh_only_inputs() {
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step");
     let hex = fixtures.join("hex_prism.step");
     let base = |extra: serde_json::Value| {
-        let mut r = serde_json::json!({"step_path": hex, "size_mm": 5.0, "mesher": "inhouse"});
+        let mut r = serde_json::json!({"step_path": hex, "size_mm": 5.0, "order": "linear", "mesher": "inhouse"});
         r.as_object_mut()
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
@@ -749,7 +799,7 @@ fn inhouse_refuses_gmsh_only_inputs() {
 
     // A face map beside the STEP: the sphere fixture has a `sphere.faces.json`.
     let sphere = serde_json::json!({
-        "step_path": fixtures.join("sphere.step"), "size_mm": 5.0, "mesher": "inhouse"
+        "step_path": fixtures.join("sphere.step"), "size_mm": 5.0, "order": "linear", "mesher": "inhouse"
     });
     let err = call("mesh", &sphere.to_string(), &runs).expect_err("faces.json beside");
     assert_eq!(err.kind, "invalid_request");
@@ -761,7 +811,7 @@ fn inhouse_refuses_gmsh_only_inputs() {
     std::fs::copy(&hex, beside.join("hex.step")).unwrap();
     std::fs::write(beside.join("hex.heal.json"), r#"{"drop": [], "cut": []}"#).unwrap();
     let healed = serde_json::json!({
-        "step_path": beside.join("hex.step"), "size_mm": 5.0, "mesher": "inhouse"
+        "step_path": beside.join("hex.step"), "size_mm": 5.0, "order": "linear", "mesher": "inhouse"
     });
     let err = call("mesh", &healed.to_string(), &runs).expect_err("heal.json beside");
     assert_eq!(err.kind, "invalid_request");
@@ -769,7 +819,7 @@ fn inhouse_refuses_gmsh_only_inputs() {
 
     // The Cooke export has both files; the detail names one of them.
     let cooke = serde_json::json!({
-        "step_path": fixtures.join("Cooke Triplet Barrel Demo.step"), "size_mm": 5.0, "mesher": "inhouse"
+        "step_path": fixtures.join("Cooke Triplet Barrel Demo.step"), "size_mm": 5.0, "order": "linear", "mesher": "inhouse"
     });
     let err = call("mesh", &cooke.to_string(), &runs).expect_err("both beside");
     assert_eq!(err.kind, "invalid_request");
@@ -780,7 +830,7 @@ fn inhouse_refuses_gmsh_only_inputs() {
     );
 
     let thermal = serde_json::json!({
-        "mesh": {"step_path": hex, "size_mm": 5.0, "mesher": "inhouse"},
+        "mesh": {"step_path": hex, "size_mm": 5.0, "order": "linear", "mesher": "inhouse"},
         "fixed": [{"axis": "z", "at_mm": 0.0, "t_k": 300.0}],
         "convection": [{"face": "gmsh:1", "h_w_per_m2_k": 10.0, "ambient_k": 293.15}],
         "conductivity_w_per_m_k": {"hex_prism": 1.0}
@@ -808,7 +858,7 @@ fn inhouse_thermal_of_the_hex_prism() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("inhouse_thermal_of_the_hex_prism");
     let _ = std::fs::remove_dir_all(&runs);
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step");
-    let mesh = serde_json::json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse"});
+    let mesh = serde_json::json!({"step_path": step, "size_mm": 5.0, "order": "linear", "mesher": "inhouse"});
     let request = serde_json::json!({
         "mesh": mesh,
         "fixed": [
@@ -847,7 +897,7 @@ fn inhouse_thermal_of_the_hex_prism() {
 fn inhouse_prism_thermal(runs: &std::path::Path) -> (String, String, Vec<String>) {
     let _ = std::fs::remove_dir_all(runs);
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step");
-    let mesh = serde_json::json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse"});
+    let mesh = serde_json::json!({"step_path": step, "size_mm": 5.0, "order": "linear", "mesher": "inhouse"});
     let meshed = call("mesh", &mesh.to_string(), runs).expect("in-house mesh call");
     let regions: Vec<String> = meshed.result["regions"]
         .as_array()
@@ -961,7 +1011,7 @@ fn structural_on_a_missing_mesh_run_is_run_not_found() {
     let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("structural_on_missing_mesh_run");
     let _ = std::fs::remove_dir_all(&runs);
     let step = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/hex_prism.step");
-    let mesh = serde_json::json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse"});
+    let mesh = serde_json::json!({"step_path": step, "size_mm": 5.0, "order": "linear", "mesher": "inhouse"});
     let thermal = serde_json::json!({
         "mesh": mesh,
         "fixed": [

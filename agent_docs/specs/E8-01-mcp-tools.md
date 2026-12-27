@@ -39,6 +39,8 @@
   `mesher: inhouse` is Tet10 for several parts and for a STEP of several solids; no field or error kind changes.
   Amended by B2 of [#3325] ([#3363]; the user's "Approve as written" for the spec text and "Approve all three" for departures 1 to 3, 2026-12-16, relayed by the director on #3363): the `chord_mm` and `chord_by_tag` fields of `mesh`, each optional; no
   new error kind.
+  Amended by ADR-0097 (2026-12-26; the user's "Refuse it"): `order` is a required field of a mesh request, where it was optional
+  and defaulted to `linear`. No new error kind, and a request that names its order keeps its run id.
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
 - Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_jobs::JobTable::{submit, status, result, cancel}`
 
@@ -93,7 +95,7 @@ Long calls (each server has all four, over its own tools):
 
 - `step_path`: string; give it or `parts` (with row `own-meshers`; exactly one of the two). A `<stem>.faces.json` beside it names faces and a `<stem>.heal.json` drops or cuts solids (`agent_docs/oracles/gmsh.md`). With `mesher: inhouse` neither is read, and a STEP that has one is `invalid_request` (mesh a copy without it).
 - `size_mm`: number > 0, the element size at most.
-- `order`: `"linear"` (Tet4, default) or `"quadratic"` (Tet10; with `mesher: inhouse`, a `step_path` or `parts`, of one solid or part or several, is Tet10: ADR-0068, ADR-0070).
+- `order`: required (ADR-0097): `"linear"` (Tet4) or `"quadratic"` (Tet10; with `mesher: inhouse`, a `step_path` or `parts`, of one solid or part or several, is Tet10: ADR-0068, ADR-0070). A request without it, or with `null`, is `invalid_request`, and the `detail` says which to pick: `quadratic` for a displacement, a stress or a frequency, `linear` for a temperature.
 - `boolean_tolerance_mm`: optional number > 0, finite; the tolerance of the boolean fragment that bonds the import's solids. Absent, `IMPORT_BOOLEAN` (1 um). It is part of the run id. With `mesher: inhouse` it is `invalid_request` (Gmsh's fragment tolerance; the in-house mesher takes none).
 - `chord_mm`: optional number, `mesher: inhouse` only (B2 of [#3325]): the chord of every face in mm, finite, above
   zero and at most `size_mm`. Finer than 0.01 mm is allowed. Absent, B1's max(0.01 mm, 0.001 `size_mm`).
