@@ -82,6 +82,11 @@ let run = run_static(
   holds; a component two supports hold is the first one's). `Regions` adds
   each region's `nodes`, `xyz_mm`, `cells`, `T_K`, `u_mm` and `sigma_Pa`. The detail is a run input unless
   `Faces`; a non-finite nodal stress is `Error::Failed`, `nodal stress`.
+- Folded elements (ADR-0099): a Tet10 mesh with an element that a curved edge folds where the run reads it is `Error::Failed`,
+  `invalid mesh`, naming the element, before the run starts. `Faces` reads less than `Stress` and `Regions`, which need the stress at
+  the nodes, so a mesh folded only at a node still gives its displacement; `run_modal` also reads the mass matrix's points. When the run
+  opens the Gmsh mesh itself (`options.mesh` is `None`, `run_modal`), `open_mesh` refuses one folded for a displacement first: `mesh run`.
+  `tests/folded.rs` bends one element by a known amount.
 - Loads by face (roadmap row `loads-by-face`, R14):
   - `options.pressure: &[Pressure { face, p: Stress }]`: `p` on every boundary triangle of the tag, positive pushing into
     the body, as a consistent load (`rumi_fem::pressure_load`; on a Tet10 mesh the curved Tri6). A name no tag
