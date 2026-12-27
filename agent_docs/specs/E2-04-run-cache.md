@@ -2,7 +2,7 @@
 
 - Status: approved 2026-12-03 (plan #2794; by the user on #2817, ADR-0012)
   Amended by ADR-0100 (2026-12-26; the user's "Repair them"): an upstream that was made again with an output more counts as changed, for a
-  hit and for `check_upstream`. A mesh run that repairs its mesh writes one, `warnings.json`, beside a `mesh.msh` with the same bytes.
+  hit and for `check_upstream`. A mesh run that repairs its mesh writes one, `mesh_notes.json`, beside a `mesh.msh` with the same bytes.
 - Source: ADR-0010 ("cache hits skip recomputation"); the roadmap's row AM; no paper. The dirty-tree rule is the
   user's answer on #2795 (`diff`), stated here as the plan's change log words it.
 - Crate: `rumi-jobs`. Public entry points (additive; `Run::create` keeps its signature and behaviour):

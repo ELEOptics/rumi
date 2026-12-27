@@ -324,7 +324,7 @@ fn is_repaired(part: &Path, size: f64, solve_for: SolveFor, root: &Path) {
     }
 
     // It keeps the limit it was repaired to, by which it is read again.
-    let note = std::fs::read(run.dir.join("warnings.json")).unwrap();
+    let note = std::fs::read(run.dir.join("mesh_notes.json")).unwrap();
     let note: serde_json::Value = serde_json::from_slice(&note).unwrap();
     assert_eq!(note["repaired_to"], TET10_REPAIRED.value());
     let (again, same) = mesh_step_spec(part, &spec, root).unwrap();
@@ -418,7 +418,7 @@ fn a_mesh_is_repaired_again_to_the_limit_its_run_kept() {
         ("not", r#"{"warnings": ["text"]}"#, 0.3),
     ] {
         let dir = one_tet_run(name, 0.3);
-        std::fs::write(dir.join("warnings.json"), note).unwrap();
+        std::fs::write(dir.join("mesh_notes.json"), note).unwrap();
         let mesh = open_mesh(&dir).expect("a displacement can be solved on it");
         let bent = mesh.nodes[mesh.tet_mids[0][0]];
         assert_eq!(xyz(&bent), [0.5, bend, 0.0], "{name}");

@@ -229,11 +229,11 @@ fn an_inspected_run_from_before_the_repair_is_warned_of() {
     let runs = fresh("inspected");
     let made = ok("mesh", &mesh_request("boss", 2.7, "quadratic"), &runs);
     let run = runs.join(made["run_id"].as_str().expect("an id"));
-    std::fs::remove_file(run.join("warnings.json")).unwrap();
+    std::fs::remove_file(run.join("mesh_notes.json")).unwrap();
     let manifest = run.join("manifest.json");
     let mut json: Value = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
     let outputs = json["outputs"].as_object_mut().expect("outputs");
-    outputs.remove("warnings.json").expect("listed");
+    outputs.remove("mesh_notes.json").expect("listed");
     std::fs::write(manifest, json.to_string()).unwrap();
 
     let inspected = ok("inspect", &json!({"mesh_run_id": made["run_id"]}), &runs);

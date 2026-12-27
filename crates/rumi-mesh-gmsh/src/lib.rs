@@ -302,9 +302,9 @@ fn mesh_step_ordered(
 }
 
 /// The file of a run that has something to warn of. Any other run has none.
-const WARNINGS: &str = "warnings.json";
+const MESH_NOTES: &str = "mesh_notes.json";
 
-/// What [`WARNINGS`] holds.
+/// What [`MESH_NOTES`] holds.
 #[derive(Default, Serialize, Deserialize)]
 struct Note {
     warnings: Vec<String>,
@@ -316,7 +316,7 @@ struct Note {
 
 /// The [`Note`] of the run directory `run_dir`, empty when it has none. An error's text names the file.
 fn note_of(run_dir: &Path) -> Result<Note, Error> {
-    let path = run_dir.join(WARNINGS);
+    let path = run_dir.join(MESH_NOTES);
     if !path.exists() {
         return Ok(Note::default());
     }
@@ -384,7 +384,7 @@ fn build_in(
 }
 
 /// The mesh of a run this process just built, checked and then repaired (ADR-0100), and what it is warned of, which the run
-/// keeps in [`WARNINGS`]. A face-map problem is a failure of that Gmsh run.
+/// keeps in [`MESH_NOTES`]. A face-map problem is a failure of that Gmsh run.
 fn open_run(
     dir: &Path,
     status: std::process::ExitStatus,
@@ -409,7 +409,7 @@ fn open_run(
     };
     if !note.warnings.is_empty() {
         let text = serde_json::to_vec(&note).map_err(std::io::Error::from)?;
-        std::fs::write(dir.join(WARNINGS), text)?;
+        std::fs::write(dir.join(MESH_NOTES), text)?;
     }
     Ok((mesh, note.warnings))
 }
@@ -974,7 +974,7 @@ $Elements\n2 5 1 5\n\
             .expect("one that rounds to a det J that is not positive");
         let e = open_run(&dir, done()).expect_err("a folded element");
         assert!(matches!(e, Error::Folded(_)), "{e:?}");
-        assert!(!dir.join(WARNINGS).exists());
+        assert!(!dir.join(MESH_NOTES).exists());
 
         let (dir, made) = runs()
             .find(|(_, mesh)| {

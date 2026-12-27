@@ -92,7 +92,7 @@ warnings of the 38 meshes name, it is 0.97 to 1.06 of the distance to the CAD su
 since a node moved off the surface without a word can't be told from one on it. Here the user is told, and the in-house mesher stays the one
 that never does it.
 
-**The run keeps what Gmsh wrote.** `mesh.msh` is Gmsh's, and a new file, `warnings.json`, holds the warning and the share that the mesh was
+**The run keeps what Gmsh wrote.** `mesh.msh` is Gmsh's, and a new file, `mesh_notes.json`, holds the warning and the share that the mesh was
 repaired to (`repaired_to`). Whoever opens such a run gets the repaired mesh: `read_run` repeats the repair to that share, which always
 gives the same mesh. So a later change of `TET10_REPAIRED` leaves existing runs as they are. A change to the repair itself would not, and
 would need a mark of its own in that file.

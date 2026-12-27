@@ -16,8 +16,8 @@ STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subproces
   Gmsh returns Tet10 on the CAD geometry and the mesh has `tet_mids` and `boundary_mids`. Gmsh puts each boundary mid-edge node on the
   geometry whatever that does to the element, which can fold one beside a small curved feature. Such a mesh is repaired once it has
   passed the checks (`src/repair.rs`, ADR-0100): the curved edges there are made straighter, so their mid-edge nodes leave the geometry.
-  `mesh.msh` keeps what Gmsh wrote, and the run's `warnings.json` keeps how far the repair went (`repaired_to`).
-- `run_warnings(run_dir) -> Result<Vec<String>, Error>`: what a run warns of, from its `warnings.json`: how many nodes the repair moved,
+  `mesh.msh` keeps what Gmsh wrote, and the run's `mesh_notes.json` keeps how far the repair went (`repaired_to`).
+- `run_warnings(run_dir) -> Result<Vec<String>, Error>`: what a run warns of, from its `mesh_notes.json`: how many nodes the repair moved,
   which faces they left and by about how much. Empty for a run with no such file. `mesh_step` says it on stderr (`warning: `), on a new
   and on a reused run.
 - `open_mesh(run_dir) -> Result<VolumeMesh, Error>`: `read_run`, then `rumi-validate`: reads a `mesh_step` run directory's `mesh.msh` and
