@@ -385,22 +385,15 @@ fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 /// The identity of the source this crate was built from, baked by `build.rs`: HEAD's hash, plus
-/// `-dirty-<12 hex>` of the uncommitted source's tree when it differs from HEAD's. `None` when git
-/// could not tell at build time.
+/// `-dirty-<12 hex>` of the uncommitted source's tree when it differs from HEAD's. Built from crates.io, it is the
+/// commit the package was made from. `None` when neither could tell at build time.
 pub fn build() -> Option<&'static str> {
     option_env!("RUMI_BUILD").filter(|b| !b.is_empty())
 }
 
-/// The commit of the rumi checkout this crate was built from, if git can tell.
+/// The commit [`build`] starts with: the one this crate was built from, without the mark of uncommitted changes.
 fn git_commit() -> Option<String> {
-    let out = std::process::Command::new("git")
-        .args(["rev-parse", "HEAD"])
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    build()?.split('-').next().map(str::to_string)
 }
 
 /// A test's step run by `publish` between its two renames, taken before the call.

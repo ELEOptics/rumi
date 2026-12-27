@@ -1,5 +1,8 @@
 # rumi-mesh-surf
 
+A part of [rumi](https://github.com/ELEOptics/rumi). To use rumi, start with `rumi-fea` (Rust) or `rumi-cli` (command
+line); this page is for people who work on this part.
+
 The surface mesher: a watertight triangle surface of a `rumi-brep` solid, made in-house (ADR-0005), edge-first:
 every B-rep edge is sampled once and every face is triangulated in its own (u, v) plane with those samples as
 fixed boundary nodes. Spec `agent_docs/specs/E4-05-surface-mesher.md`. Plan #1077.

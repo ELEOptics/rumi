@@ -1,5 +1,8 @@
 # rumi-structural
 
+A part of [rumi](https://github.com/ELEOptics/rumi). To use rumi, start with `rumi-fea` (Rust) or `rumi-cli` (command
+line); this page is for people who work on this part.
+
 Linear static thermo-elasticity on a Tet4 or Tet10 mesh: a thermal run's nodal temperatures in, nodal displacements
 on tagged faces out, written as a provenance run (ADR-0010) whose upstream is the thermal run. Walking
 skeleton of plan #4. Depends on `rumi-fem`, `rumi-mesh`, `rumi-mesh-gmsh`, `rumi-jobs`, `rumi-core`, and `rumi-validate` (debug
@@ -183,15 +186,6 @@ let run = run_static(
 - Hexes and wedges (plan 2980, ADR-0058): every static run (`run_static`, with or without `options.mesh`) on a mesh
   with a hex or a wedge returns `Error::NotImplemented` naming row AX before any run is opened or solved,
   since their stress is not built and the gravity load is per tet.
-
-## Examples
-
-- `examples/heated_mirror.rs`: a free mirror, 1 K warmer at the back, from its dimensions to its bow, compared with the
-  closed form. `docs/getting-started.md` starts with it.
-- `examples/lens_barrel/`: three lenses in a barrel that absorb sunlight, with the heat balance, the motion of each
-  surface and a drawing of the section (`docs/images/lens-barrel.svg`).
-
-Run one with `cargo run -p rumi-structural --example heated_mirror`. Neither needs Gmsh.
 
 ## Test
 `cargo test -p rumi-structural`. The acceptance tests `tests/o2_free_expansion.rs` (plan #4) and

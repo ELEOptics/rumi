@@ -1599,6 +1599,29 @@ $EndElements\n";
     }
 
     #[test]
+    fn faces_map_nested_past_the_limit_is_not_json_on_every_python() {
+        // Python 3.14 and later read the depth that older versions refuse, so mesh.py has a limit of its own, 100.
+        // oracle: spec agent_docs/oracles/gmsh.md
+        let list = |depth: usize| format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+        for (name, faces) in [
+            ("list", list(101)),
+            ("point", format!(r#"{{"glass:top": {}}}"#, list(100))),
+            (
+                "deep-point",
+                format!(r#"{{"glass:top": {}}}"#, list(100_000)),
+            ),
+        ] {
+            let dir = format!("rumi-mesh-gmsh-nestlimit-{name}");
+            let text = faces_map_error(&dir, faces).to_string();
+            assert!(text.contains("not JSON"), "{name}: {text}");
+            assert!(!text.contains("Traceback"), "{name}: {text}");
+        }
+        // Within the limit the file is read, and the answer says what is wrong with it.
+        let text = faces_map_error("rumi-mesh-gmsh-nestlimit-within", list(100)).to_string();
+        assert!(text.contains("want an object from face name"), "{text}");
+    }
+
+    #[test]
     fn faces_map_nested_duplicate_is_not_a_face() {
         // #152's reproduction: a repeated key inside a point's value was reported as a face given twice.
         // oracle: spec agent_docs/oracles/gmsh.md (a name given twice is a top-level key)

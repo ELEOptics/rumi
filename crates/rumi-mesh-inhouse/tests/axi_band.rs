@@ -18,10 +18,10 @@ use rumi_core::units::{Length, Point3};
 use rumi_core::{BodyForce, Conductivity, Cte, HeatGeneration, Ratio, Stress, Temperature};
 use rumi_fem::{ElasticMaterial, Loads, solve_conduction, solve_elastic};
 use rumi_mesh::{Axis, VolumeMesh};
-use rumi_mesh_axi::{Sizes, mesh_capped_disc};
+use rumi_mesh_inhouse::axi::{Sizes, mesh_capped_disc};
 use rumi_parts::{CapFace, CappedDisc, Frame, PartSpec, Profile, axis_frame};
 use rumi_validate::BrepChecks;
-use tolerances::BAND_FACTOR;
+use tolerances::axi::BAND_FACTOR;
 
 fn mm(v: f64) -> Length {
     Length::new(v)

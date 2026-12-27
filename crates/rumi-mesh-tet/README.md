@@ -1,5 +1,8 @@
 # rumi-mesh-tet
 
+A part of [rumi](https://github.com/ELEOptics/rumi). To use rumi, start with `rumi-fea` (Rust) or `rumi-cli` (command
+line); this page is for people who work on this part.
+
 The Delaunay tetrahedralization of a finite point set, made in-house (ADR-0005). Spec E4-06; plan #1220. It also holds `recover`, the surface-conforming tetrahedralization (spec E4-07; plan #1310), `refine`, its Delaunay refinement (spec E4-08; plan #1772), and `refine_frozen` and `refine_frozen_sized` (spec E4-09; plan #2470; ADR-0071).
 
 Status: `tetrahedralize` (E4-06): every finite set that passes the refusals below is meshed (Bowyer-Watson insertion), degenerate ones

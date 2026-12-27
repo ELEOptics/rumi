@@ -1,5 +1,8 @@
 # rumi-parts
 
+A part of [rumi](https://github.com/ELEOptics/rumi). To use rumi, start with `rumi-fea` (Rust) or `rumi-cli` (command
+line); this page is for people who work on this part.
+
 Parts built from parameters as tagged `rumi_brep::Brep` solids of revolution (roadmap row `own-meshers`, R17;
 spec E4-18, ADR-0063): a disc, a capped disc, a barrel, a spacer and a retainer. No file is read and no face
 map is needed: every face has its tag from construction, and the tags reach the mesh unchanged

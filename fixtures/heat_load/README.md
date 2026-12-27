@@ -2,7 +2,7 @@
 
 Roadmap R96 (phos-core's row `system-models`, plan 4): phos-core writes the power a lens absorbs as a versioned
 document whose `power` and `heat_source` go unchanged into rumi's `thermal_steady` request (phos-core ADR-0034,
-`agent_docs/adr/0034-heat-load-document.md` in phos-core). Held by `crates/rumi-mcp/tests/heat_load.rs`.
+`agent_docs/adr/0034-heat-load-document.md` in phos-core). Held by `crates/rumi-cli/tests/heat_load.rs`.
 
 | File | What | Source | Made with |
 | -- | -- | -- | -- |

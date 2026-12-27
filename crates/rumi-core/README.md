@@ -1,5 +1,8 @@
 # rumi-core
 
+A part of [rumi](https://github.com/ELEOptics/rumi). To use rumi, start with `rumi-fea` (Rust) or `rumi-cli` (command
+line); this page is for people who work on this part.
+
 Units, tolerances and the error type every rumi crate shares (ADR-0009, `CONVENTIONS.md`).
 
 ## Key types
