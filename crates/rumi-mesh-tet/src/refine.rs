@@ -10,13 +10,14 @@
 //! The restoring step (`restore.rs`) runs first; `NotDelaunay` is what it cannot flip away. The input-derived exception
 //! (`input_exception`) is computed from the input alone; the queue and the final check skip its tets.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use rumi_core::tolerance::{FACET_SEGMENT_RATIO, MESH_ANGLE, PLANAR_SNAP};
 use rumi_core::{Length, Point3, Ratio};
 use rumi_mesh::VolumeMesh;
 
 use crate::constrained::{Changed, Walled};
+use crate::fold::{FastMap, FastSet};
 use crate::recover::{REGION, Steiner, carve};
 use crate::restore::{flatten, restore};
 use crate::subdivide::{Complex, Refused, circumcircle};
@@ -106,7 +107,7 @@ fn acute(u: V3, w: V3) -> bool {
 /// it is acute dihedral when the vectors in its two faces perpendicular to it form an angle below 90 degrees and the
 /// wedge is convex (the vector into one face lies below the other face's plane); a node
 /// where two feature segments leave at an angle below 90 degrees is an acute vertex.
-fn input_exception(r: &Recovered) -> (HashSet<u32>, HashSet<[u32; 2]>) {
+fn input_exception(r: &Recovered) -> (FastSet<u32>, FastSet<[u32; 2]>) {
     let p: Vec<V3> = r.mesh.nodes.iter().map(xyz).collect();
     let mut at_edge: BTreeMap<[u32; 2], Vec<(usize, [usize; 3])>> = BTreeMap::new();
     for (i, patch) in r.patches.iter().enumerate() {
@@ -117,8 +118,8 @@ fn input_exception(r: &Recovered) -> (HashSet<u32>, HashSet<[u32; 2]>) {
             }
         }
     }
-    let mut nodes = HashSet::new();
-    let mut segs = HashSet::new();
+    let mut nodes = FastSet::default();
+    let mut segs = FastSet::default();
     let mut leaving: BTreeMap<u32, Vec<V3>> = BTreeMap::new();
     for (e, inc) in &at_edge {
         let outline = inc
@@ -283,7 +284,7 @@ struct Grade {
     s_min: f64,
     slope: f64,
     cell: f64,
-    grid: HashMap<[i64; 3], Vec<u32>>,
+    grid: FastMap<[i64; 3], Vec<u32>>,
     /// `GRADE_RING_MARGIN`; a test sets others.
     margin: f64,
 }
@@ -320,7 +321,7 @@ impl Grade {
     fn of(pts: Vec<V3>, s: Vec<f64>, slope: f64) -> Self {
         let s_min = s.iter().copied().fold(f64::INFINITY, f64::min);
         let cell = GRADE_CELL_EDGES * s.iter().sum::<f64>() / s.len() as f64;
-        let mut grid: HashMap<[i64; 3], Vec<u32>> = HashMap::new();
+        let mut grid: FastMap<[i64; 3], Vec<u32>> = FastMap::default();
         for (i, p) in pts.iter().enumerate() {
             grid.entry(p.map(|x| (x / cell).floor() as i64))
                 .or_default()
@@ -415,12 +416,12 @@ struct Driver {
     max_nodes: usize,
     steiner: Vec<Steiner>,
     /// The nodes whose tets the input-derived exception covers, and the subsegments of acute dihedral segments.
-    exc_nodes: HashSet<u32>,
-    exc_segs: HashSet<[u32; 2]>,
+    exc_nodes: FastSet<u32>,
+    exc_segs: FastSet<[u32; 2]>,
     seg_q: Vec<[u32; 2]>,
-    seg_in: HashSet<[u32; 2]>,
+    seg_in: FastSet<[u32; 2]>,
     facet_q: Vec<[u32; 3]>,
-    facet_in: HashSet<[u32; 3]>,
+    facet_in: FastSet<[u32; 3]>,
     /// Bad tets by their sorted vertices: an id changes when a cavity is refilled, the vertices never.
     tet_q: Vec<[u32; 4]>,
     /// Which tets are inside the solid, until the next insertion.
@@ -429,14 +430,14 @@ struct Driver {
     /// circumcentre does not go in joins `refused`, the exception's, by its vertices.
     frozen: bool,
     /// Frozen: the tets whose circumcentre did not go in, by sorted vertices. Empty when not frozen.
-    refused: HashSet<[u32; 4]>,
+    refused: FastSet<[u32; 4]>,
     /// Frozen: the refused tets whose circumcentre was within `COINCIDENT` of a node (a subset of `refused`).
-    coincident: HashSet<[u32; 4]>,
+    coincident: FastSet<[u32; 4]>,
     /// Frozen: the interior points inserted.
     inserted: usize,
     /// Frozen: every finite tet by its sorted vertices, kept from each insertion's [`Changed`] instead of a scan (the
     /// frozen driver changes the store only by walled insertion). Empty when not frozen.
-    index: HashMap<[u32; 4], TetId>,
+    index: FastMap<[u32; 4], TetId>,
     /// The last walled insertion's change.
     changed: Changed,
 }
@@ -455,16 +456,16 @@ impl Driver {
             max_nodes,
             steiner: Vec::new(),
             seg_q: Vec::new(),
-            seg_in: HashSet::new(),
+            seg_in: FastSet::default(),
             facet_q: Vec::new(),
-            facet_in: HashSet::new(),
+            facet_in: FastSet::default(),
             tet_q: Vec::new(),
             interior: None,
             frozen: false,
-            refused: HashSet::new(),
-            coincident: HashSet::new(),
+            refused: FastSet::default(),
+            coincident: FastSet::default(),
             inserted: 0,
-            index: HashMap::new(),
+            index: FastMap::default(),
             changed: Changed::default(),
         }
     }
@@ -1302,7 +1303,7 @@ fn refined_from(
     d.finished()?;
     let mesh = carved(&d)?;
     let key = |t: &[usize; 4]| sorted4(t.map(|v| v as u32));
-    let alive = |set: &HashSet<[u32; 4]>| -> Vec<[usize; 4]> {
+    let alive = |set: &FastSet<[u32; 4]>| -> Vec<[usize; 4]> {
         mesh.tets
             .iter()
             .map(key)
@@ -1528,14 +1529,30 @@ mod tests {
     /// field any more: the answer is an "or" of the two, and neither test changes or counts anything
     #[test]
     fn the_driver_takes_the_same_steps_with_either_size_test() {
+        same_steps(&|whole| WHOLE_FIELD.with(|w| w.set(whole)));
+    }
+
+    /// Given a graded frozen refinement; when it runs with the fast hasher beside one whose maps hash as std's do; then after
+    /// every step the queues, their keys in order, the counts and the store's tets are the same.
+    /// oracle: metamorphic std's SipHash (`fold::SIP`), under which every map has another order
+    #[test]
+    fn the_driver_takes_the_same_steps_with_either_hasher() {
+        same_steps(&|std| crate::fold::SIP.with(|s| s.set(std)));
+    }
+
+    /// Runs the graded frozen refinement of a box twice, step by step, the second with `switch` on, and asserts after every
+    /// step that both are in the same state.
+    fn same_steps(switch: &dyn Fn(bool)) {
         let surface = crate::restore::tests::grid_box(4, false);
         let recovered = crate::recover(&surface, &[]).expect("recovers");
         let (input, _) = restored(&recovered, 100_000).expect("restores");
         let bound = DEFAULT_RADIUS_EDGE.0.value();
-        let mut drivers = [false, true].map(|_| {
+        let mut drivers = [false, true].map(|on| {
+            switch(on);
             let mut d = Driver::new(&input, bound, Some(1.5), 100_000);
             d.grade = Some(Grade::new(&input, 0.1));
             d.frozen = true;
+            switch(false);
             d
         });
         let state = |d: &Driver| {
@@ -1547,10 +1564,10 @@ mod tests {
         let mut run = |f: &dyn Fn(&mut Driver) -> bool| {
             let mut went = [false; 2];
             for (i, d) in drivers.iter_mut().enumerate() {
-                WHOLE_FIELD.with(|w| w.set(i == 1));
+                switch(i == 1);
                 went[i] = f(d);
             }
-            WHOLE_FIELD.with(|w| w.set(false));
+            switch(false);
             assert_eq!(went[0], went[1]);
             assert_eq!(state(&drivers[0]), state(&drivers[1]));
             went[0]
@@ -1565,10 +1582,10 @@ mod tests {
         }
         assert!(steps > 200, "the fixture: {steps} steps");
         for (i, d) in drivers.iter_mut().enumerate() {
-            WHOLE_FIELD.with(|w| w.set(i == 1));
+            switch(i == 1);
             d.finished().expect("no bad tet is left");
         }
-        WHOLE_FIELD.with(|w| w.set(false));
+        switch(false);
     }
 
     // oracle: property a tet is bad or not whatever the order of its nodes: the queue judges a tet by its sorted key and
@@ -2054,7 +2071,7 @@ mod tests {
     fn the_kept_subsegment_and_wall_sets_equal_a_rebuild_after_boundary_splits() {
         let r = recover(&slab(), &[]).expect("the slab recovers");
         let mut d = driver(&r);
-        let rebuilt = |d: &Driver| -> HashSet<[u32; 3]> {
+        let rebuilt = |d: &Driver| -> FastSet<[u32; 3]> {
             d.c.store.tris.iter().map(|&t| sorted3(t)).collect()
         };
         let mut segs: Vec<[u32; 2]> = d.c.segs.iter().copied().collect();
