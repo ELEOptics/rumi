@@ -42,5 +42,4 @@ releases take minutes.
 ## After
 
 - Tag the commit `v<version>` and push the tag.
-- After the first release only: replace "isn't on crates.io yet" and the git dependency in `docs/getting-started.md`
-  (section 8), and the matching lines in `README.md` (Is it complete?) and `docs/status.md` (Stability).
+- When the middle number of the version changed, update it in `docs/getting-started.md` (section 8).
