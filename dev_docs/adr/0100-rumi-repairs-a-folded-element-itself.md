@@ -1,0 +1,1 @@
+../../agent_docs/adr/0100-rumi-repairs-a-folded-element-itself.md
