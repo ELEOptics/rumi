@@ -1,7 +1,7 @@
 # ADR-0099: a folded Tet10 element is found at the mesh step
 
-Status: proposed (built in the pull request that adds this file, as the task of 2026-12-26 asked; merging it accepts it); amended by ADR-0100
-(2026-12-26: the mesh step repairs a folded mesh, so the refusal and the warning below are left for a run made before that)
+Status: accepted (2026-12-26, by the user's merge of the pull request that added this file, #3510); amended by ADR-0100 (2026-12-26: the
+mesh step repairs a folded mesh, so the refusal and the warning below are left for a run made before that)
 Date: 2026-12-26
 
 ## Context
