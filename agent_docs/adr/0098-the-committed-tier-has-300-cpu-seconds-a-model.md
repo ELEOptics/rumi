@@ -35,34 +35,47 @@ default stays 90 s (`Options::default`).
 ## The tier at 300 s
 
 Seconds each part took in the gate's own test with the new limit, three parts at a time. They are processor time on the MacBook Pro, and wall
-time on the Mac mini, which is a little more. The first run started on a quiet Mac (load 2) and other work joined after four minutes (up to
-29). The second saw loads from 4 to 50, and the Mac mini's from 4 to 120.
+time on the Mac mini, which is a little more. The last run has the faster mesher of [#3497], which merged after the other three.
 
-| Part | Must finish | MacBook Pro, quiet start | MacBook Pro, busy | Mac mini |
-| -- | -- | -- | -- | -- |
-| ftc_11 rb | yes | 68 | 63 | 37 |
-| ftc_09 rd | yes | 84 | 77 | 45 |
-| ctc_03 rc | yes | 135 | 142 | 69 |
-| ctc_01 rd | no | 210 | 218 | 111 |
-| ctc_05 rd | no | stopped | stopped | 172 |
-| ftc_06 rd | no | stopped | stopped | 195 |
-| ftc_10 rb | no | stopped | stopped | stopped |
-| ftc_07 rd | no | stopped | stopped | stopped |
+| Part | Must finish | MacBook Pro, quiet start | MacBook Pro, busy | Mac mini | MacBook Pro, busy, faster mesher |
+| -- | -- | -- | -- | -- | -- |
+| ftc_11 rb | yes | 68 | 63 | 37 | 48 |
+| ftc_09 rd | yes | 84 | 77 | 45 | 60 |
+| ctc_03 rc | yes | 135 | 142 | 69 | 100 |
+| ctc_01 rd | no | 210 | 218 | 111 | 154 |
+| ctc_05 rd | no | stopped | stopped | 172 | 244 |
+| ftc_06 rd | no | stopped | stopped | 195 | 252 |
+| ftc_10 rb | no | stopped | stopped | stopped | stopped |
+| ftc_07 rd | no | stopped | stopped | stopped | stopped |
 
-Each part ended the same way in both runs on the MacBook Pro: ftc_11, ftc_09 and ctc_01 pass, ctc_03 is under the 15 degree bar, and the
-other four are over budget. At a load of 45 to 145 the three that must finish took 66, 82 and 147 s.
+- **The loads:** the first run started at 2, and other work joined after four minutes (up to 29). The others saw 4 to 50, 4 to 120, and
+  10 to 25.
+- **The test passed in all four.** The three that must finish ended as the baseline says each time: ftc_11 and ftc_09 pass, ctc_03 is under
+  the 15 degree bar. The quiet and the busy run of the same mesher agree on all eight parts. With the faster mesher, all eight end on the
+  busy MacBook Pro as they did on the Mac mini.
+- **[#3497] makes the same meshes with a quarter fewer instructions**: 1,066 billion for ctc_03 rc, down from 1,402. That part now needs
+  100 to 105 s on a busy MacBook Pro, so the old 120 s would just hold again, until the next change that gives the mesher more to do. The
+  limit stays at the 300 s the user picked.
 
 ## Consequences
 
-- **Load no longer fails the gate.** The three parts that must finish use at most half of the limit, on the busiest Mac measured.
-- **Other parts can end either way, which fails no gate.** ctc_05 rd and ftc_06 rd are stopped on the MacBook Pro and finish on the farm.
-  The baseline records both as over budget or worse.
-- **A slowdown is caught later.** Before the gate fails, ctc_03 rc can take twice as long as today on a busy MacBook Pro, and nearly four
-  times as long on the farm.
-- **The gate takes longer.** Up to four parts run into the limit. On the MacBook Pro the test took 5.5 minutes with 120 s, and 14 and 15.5 in
-  the two runs above. On the farm it took 5 minutes in that day's gates, and 9.4 above.
-- **The test's memory hardly changes.** Three parts at a time held up to 5.5 GB with 120 s, and up to 6.0 GB with 300 s. ftc_10 rb now
+- **Load no longer fails the gate.** The three parts that must finish used at most half of the limit, on the busiest Mac measured, and about
+  a third with the faster mesher.
+- **Other parts can end either way, which fails no gate.** ctc_05 rd and ftc_06 rd now finish on the MacBook Pro with a sixth of the limit
+  to spare. ftc_10 rb took 406 s on the Mac mini without a limit, before [#3497], so it is near the limit there now. The baseline records
+  all three as over budget or worse.
+- **A slowdown is caught later.** Before the gate fails, ctc_03 rc can take nearly three times as long as now on a busy MacBook Pro, and more
+  than that on the farm.
+- **A mesher that never stops is still caught**, after 300 s in place of 120: ftc_07 rd was stopped in every run above. `tests/stall.rs`
+  scores ftc_09 rd under the same limit and passes. The stall rule itself is proved without a clock, by `rumi-mesh-inhouse`'s
+  `tests/stall_rule.rs`.
+- **The gate takes longer.** On the MacBook Pro the test took 5.5 minutes with 120 s. With 300 s it took 14 and 15.5, and 12 with the faster
+  mesher. On the farm it took 5 minutes in that day's gates, and 9.4 above.
+- **The test needs a little more memory.** Three parts at a time held up to 5.5 GB with 120 s, and up to 6.3 GB with 300 s. ftc_10 rb now
   reaches 5.6 GB on its own before it is stopped, up from 0.9 GB.
+- **GitHub's free Mac is not measured.** It runs this gate once the repository is public (M1, 3 CPUs, 7 GB), and the job is skipped until
+  then. ctc_03 rc finishes in time there if a core does 3.6 billion instructions a second. The slowest rate above is 9.4 billion, on the
+  busy M2 Max. The test's 6.3 GB is just under the 6.4 GB that `rumi-mcp`'s `r17_mirror` needs already.
 - **"Keep sharing" stands** (the user, 2026-12-17): the farm's Macs stay shared, and a part that goes over its limit on a loaded one is
   re-run by hand. On the MacBook Pro a re-run settles it again.
 - **Revisit** when ctc_03 rc passes 200 s on any Mac. A limit in instructions, below, is measured and can take over.
@@ -91,3 +104,4 @@ other four are over budget. At a load of 45 to 145 the three that must finish to
 [#3423]: https://github.com/ELEOptics/rumi/issues/3423
 [#3461]: https://github.com/ELEOptics/rumi/issues/3461
 [#3487]: https://github.com/ELEOptics/rumi/pull/3487
+[#3497]: https://github.com/ELEOptics/rumi/pull/3497

@@ -53,10 +53,10 @@ size, own sizes and budget it uses unless given (`--per-diagonal` sets the basel
 
 `cargo test -p rumi-mesh-score` (Gmsh on `PATH`: `tools/oracle-gmsh/README.md`). `tests/committed.rs` scores the
 committed tier (`fixtures/step/nist/`) against `fixtures/step/nist/inhouse.baseline.json`, with Gmsh as reference,
-in the gate: about a quarter of an hour on a MacBook Pro, most of it the models that run out of their CPU budget, and
-up to 6 GB of memory. `tests/regression.rs` seeds regressions; `tests/budget.rs` checks the CPU limit; `tests/stall.rs` scores nist
-ftc_09 alone under the baseline's size over the diagonal (not ftc_09's own) and budget and checks it is not killed over
-budget (`improve`'s stall end test, CR #3299, is proved by `rumi-mesh-inhouse`'s `tests/stall_rule.rs`);
+in the gate: about 12 minutes on a MacBook Pro, and up to 6.3 GB of memory. `tests/regression.rs` seeds regressions;
+`tests/budget.rs` checks the CPU limit; `tests/stall.rs` scores nist ftc_09 alone under the baseline's size over the
+diagonal (not ftc_09's own) and budget and checks it is not killed over budget (`improve`'s stall end test, CR #3299, is
+proved by `rumi-mesh-inhouse`'s `tests/stall_rule.rs`);
 `tests/merging.rs` scores nist ctc_01 rd without the tier's budget and checks that taking nodes out lifts its worst angle (CR #3486);
 `tests/sized.rs` checks a baseline's own sizes (read, refused
 without their rule, used, and `--per-diagonal` setting them aside; CR #3319), whose ftc_09 entry `committed.rs` checks; `tests/dump.rs` round-trips the committed dumps;
