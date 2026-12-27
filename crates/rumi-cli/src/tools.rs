@@ -601,7 +601,7 @@ pub(crate) struct MeshRequest {
     size_mm: f64,
     /// `quadratic` (Tet10) for a displacement, a stress or a frequency; `linear` (Tet4) is enough for a temperature, but too stiff in bending. No default (ADR-0097). Both meshers take both, for one or several parts or solids.
     order: OrderDto,
-    /// `gmsh` only (`inhouse` has `import_tolerance_mm`, for the gaps inside one solid's own surface). Tolerance of the boolean fragment that bonds the import's solids, in mm (> 0, finite); absent, `rumi-core::tolerance::IMPORT_BOOLEAN` (1 um). Raise it for a dirty export whose parts do not quite touch.
+    /// `gmsh` only. Tolerance of the boolean fragment that bonds the import's solids, in mm (> 0, finite); absent, `rumi-core::tolerance::IMPORT_BOOLEAN` (1 um). Raise it for a dirty export whose parts do not quite touch.
     #[serde(default)]
     boolean_tolerance_mm: Option<f64>,
     /// `gmsh` (default) or `inhouse`.
@@ -619,7 +619,7 @@ pub(crate) struct MeshRequest {
     /// `mesh` only. The result warns when an element has a dihedral angle under this, in degrees (0 to 70; 0 turns the warning off). Absent, 15, where results near the element start to suffer. It changes the warning, not the mesh, and is not part of the run id.
     #[serde(default)]
     warn_angle_deg: Option<f64>,
-    /// `inhouse` with a `step_path` only: the largest gap at which the STEP's edges still close, in mm (> 0, finite). Absent, `rumi-core::tolerance::IMPORT_BOOLEAN` (1 um). Raise it for a file whose edges do not quite meet; near the size of a real feature it closes the feature. It does not join two solids that do not quite touch, as `gmsh`'s `boolean_tolerance_mm` does.
+    /// `inhouse` with a `step_path` only: how far a point of an edge may lie off its surface, or off a pole or seam of it, and still count as on it, in mm (from 1e-9 to the smallest chord of the request, which is 0.01 when no chord is given and `size_mm` is at most 10). Absent, 0.001, which is always allowed. Raise it when a STEP file is refused while it is read. Too high a value takes a small feature for a point, and the file is refused or meshed differently. It doesn't close gaps, and it doesn't join two solids.
     #[serde(default)]
     import_tolerance_mm: Option<f64>,
     /// `inhouse` only: the smallest angle the surface triangles aim for, in degrees (above 0, at most 30). Absent, 20. Up to about 25 a larger one usually gives better-shaped triangles and more of them; above that a face can get a few much worse ones, or be refused. Where a triangle cannot reach it, the mesh is made and the `mesh` tool's result warns (a thermal tool's does not), but not at 20, given or not. Where two parts bond, a triangle under 20 degrees, or under this angle if that is smaller, is refused.
@@ -631,10 +631,10 @@ pub(crate) struct MeshRequest {
     /// `inhouse` only: how fast the elements may grow away from the surface and from a thin wall, in mm per mm (above 0, finite). Absent, 0.35. A smaller one gives more nodes inside; a larger one fewer, and flatter elements under a fine surface.
     #[serde(default)]
     growth: Option<f64>,
-    /// `inhouse` only: `false`, or `{"size_per_thickness", "thinnest_per_size"}`. A wall thinner than `size_mm` over `size_per_thickness` gets elements of `size_per_thickness` times its thickness, unless it is thinner than `thinnest_per_size` times `size_mm`. Absent, 3 and 1/30; `false` meshes every wall at `size_mm`, which is faster and leaves flat elements in a thin wall.
+    /// `inhouse` only: `false`, or `{"size_per_thickness", "thinnest_per_size"}`. A wall thinner than `size_mm` over `size_per_thickness` gets elements of `size_per_thickness` times its thickness, unless it is thinner than `thinnest_per_size` times `size_mm`. Absent, 3 and 1/30; `false` meshes every wall at `size_mm`, which is faster and leaves flat elements in a thin wall. Very fine values can take minutes. If the mesh fails with thin walls treated, it is made again at `size_mm` and the `mesh` tool's result warns.
     #[serde(default)]
     thin_walls: Option<ThinWallsDto>,
-    /// `gmsh` only: how many elements Gmsh aims for around a full circle (a whole number, at least 3), so a face is finer than `size_mm` where its radius is under about `size_mm` x this number / 6.3. Absent, Gmsh does not look at curvature. Give `min_size_mm` with it: a tiny fillet asks for tiny elements.
+    /// `gmsh` only: how many elements Gmsh aims for around a full circle (a whole number, at least 3), so a face is finer than `size_mm` where its radius is under about `size_mm` x this number / 6.3. Absent, Gmsh does not look at curvature. It has no upper limit: on a ball the number of elements grows with its cube, to 2 million at 300. Give `min_size_mm` with it: a tiny fillet asks for tiny elements.
     #[serde(default, deserialize_with = "elements_per_turn")]
     elements_per_turn: Option<u32>,
     /// `gmsh` only: the smallest element size Gmsh may aim for, in mm (above 0, at most `size_mm`); some elements can still be smaller, for example at a short edge of the part. Absent, none.
@@ -731,9 +731,16 @@ impl MeshRequest {
                     "import_tolerance_mm: with a step_path only; parts are not read".into(),
                 );
             }
-            if !(mm.is_finite() && mm > 0.0) {
+            // Its default is always taken, given or not: the two are one run.
+            let least = rumi_core::tolerance::BREP_FLOOR.length().value();
+            let chord = self.chords().smallest(Length::new(self.size_mm));
+            let most =
+                (chord.length().value()).max(rumi_core::tolerance::IMPORT_BOOLEAN.length().value());
+            if !(least..=most).contains(&mm) {
                 return bad(format!(
-                    "import_tolerance_mm: {mm} must be finite and above 0"
+                    "import_tolerance_mm: {mm} must be from {least:e} to {most} mm, the smallest chord of the request (at least \
+                     the default, {})",
+                    rumi_core::tolerance::IMPORT_BOOLEAN.length().value()
                 ));
             }
         }

@@ -130,6 +130,9 @@ fn a_bad_setting_is_an_invalid_request_by_name() {
         ("gmsh", "warn_angle_deg", json!(-1)),
         ("inhouse", "warn_angle_deg", json!(70.5)),
         ("inhouse", "import_tolerance_mm", json!(0)),
+        // Under what the reader takes, and over the default chord at 5 mm, 0.01.
+        ("inhouse", "import_tolerance_mm", json!(1e-10)),
+        ("inhouse", "import_tolerance_mm", json!(0.0101)),
         ("inhouse", "min_angle_deg", json!(0)),
         ("inhouse", "min_angle_deg", json!(31)),
         ("inhouse", "surface_angle_rad", json!(0)),
@@ -177,6 +180,52 @@ fn a_bad_setting_is_an_invalid_request_by_name() {
     let e = call("mesh", &parts.to_string(), &runs).expect_err("parts are not read");
     assert!(e.detail.contains("import_tolerance_mm"), "{}", e.detail);
     assert!(!runs.exists(), "a refused request makes no run");
+}
+
+/// Given a bar at the default chord, at a chord of its own and with one face at a finer one; when `import_tolerance_mm` is the smallest
+/// of the request's chords, or its own default of 0.001 under a chord finer than that; then the bar is meshed, with no
+/// gap told of at a chord of the request, and in the run without the field at its default; and when it is over both,
+/// it is refused by name, with the chord it may be.
+/// oracle: property over the chord a point the reader takes for one on its face would be told of as a gap in the file (spec E8-01)
+#[test]
+fn the_import_tolerance_is_at_most_the_chord() {
+    let runs = fresh("mcp_settings_import_limit");
+    let base = json!({"step_path": step("bar.step"), "size_mm": 5.0, "order": "linear", "mesher": "inhouse"});
+    let by_tag = json!({"chord_mm": 0.05, "chord_by_tag": [{"tag": "brep:0", "chord_mm": 0.004}]});
+    for (chords, most) in [
+        (json!({}), 0.01),
+        (json!({"size_mm": 20.0}), 0.02),
+        (json!({"chord_mm": 0.05}), 0.05),
+        (by_tag, 0.004),
+        (json!({"chord_mm": 0.0005}), 0.001),
+    ] {
+        let at = |mm: f64| with(&with(&base, &chords), &json!({"import_tolerance_mm": mm}));
+        let run = made("mesh", &at(most), &runs);
+        if most == 0.001 {
+            assert_eq!(
+                run.run_id,
+                made("mesh", &with(&base, &chords), &runs).run_id
+            );
+        } else {
+            assert!(
+                run.result.get("warnings").is_none(),
+                "{chords}: {:?}",
+                run.result
+            );
+        }
+        let e = call("mesh", &at(most * 1.01).to_string(), &runs).expect_err("over the chord");
+        assert_eq!(e.kind, "invalid_request", "{chords}: {}", e.detail);
+        assert!(
+            e.detail.contains("import_tolerance_mm"),
+            "{chords}: {}",
+            e.detail
+        );
+        assert!(
+            e.detail.contains(&format!("to {most} mm")),
+            "{chords}: {}",
+            e.detail
+        );
+    }
 }
 
 /// Given `thermal_steady` with a setting in its `mesh`, by each mesher; when it runs; then the mesh it stands on is the run the

@@ -124,7 +124,8 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
   `rumi-validate`'s checks, the solids are meshed again as if no wall were thin, and that run's mesh or error is the result. The result
   does not say which run made it. There is no second run where the cap left every surface as it was, because it would end in the same error.
 - Run: when the mesh was made without the cap because the run under it failed, the run also holds `thin_wall_cap.json`,
-  `{"dropped": "<the error under the cap>"}`, and every reuse of the run writes the same warning to stderr. The run's id does not depend on it,
+  `{"dropped": "<the error under the cap>"}`, and every reuse of the run writes the same warning to stderr. When the caller gave `thin_walls`, the
+  text also says that those walls have elements of `size_mm`, and names the values given (CR [#3520]). The run's id does not depend on it,
   and any other run has no such file.
 - Run (CR [#3432], ADR-0093): when the file has gaps over the chord (E4-05 step 6 (b), File gap), the run also holds `file_gaps.json`,
   `{"warnings": ["<one text per gap, the largest first>"]}`. The texts go to stderr before anything is meshed (the first 20, then how many

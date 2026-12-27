@@ -122,8 +122,10 @@ id. A value outside the range is `invalid_request`, and so is a field of the oth
 - `warn_angle_deg`: *setting*, a number from 0 to 70 (a regular tet's angle is 70.5 degrees). The result has a warning when an element's
   dihedral angle is under it; 0 turns the warning off. Default 15 (`R6_MIN_DIHEDRAL`). It changes only the warning, so unlike the other settings it is not in
   `params.json` and not part of the run id. In a thermal tool's nested `mesh` it is `invalid_request`, because that tool's result has no warnings.
-- `import_tolerance_mm`: *setting*, `mesher: inhouse` with a `step_path`, above 0 and finite: the largest gap at which the STEP's edges
-  still close (E3-06, Inputs, `tolerance`). It is about gaps inside one solid's own surface; `boolean_tolerance_mm` is about gaps between the solids that Gmsh bonds. Default 0.001 (`IMPORT_BOOLEAN`). With `parts` it is `invalid_request`, because nothing is read.
+- `import_tolerance_mm`: *setting*, `mesher: inhouse` with a `step_path`, from 1e-9 (`BREP_FLOOR`) to the smallest chord of the request
+  (`chord_mm`, `chord_by_tag`, or their default): how far a point of an edge may lie off its surface, or off a pole or seam of it, and still count as on it, in mm (E3-06, Inputs,
+  `tolerance`). Default 0.001 (`IMPORT_BOOLEAN`), which is allowed under a finer chord too. Raise it when a STEP file is refused while it is read. Too high a value takes a small
+  feature for a point, and the file is refused or meshed differently. It doesn't close gaps, and it doesn't join two solids. With `parts` it is `invalid_request`, because nothing is read.
 - `min_angle_deg`: *setting*, `mesher: inhouse`, above 0 and at most 30: the smallest angle the surface triangles aim for (E4-05,
   `Sizing::min_angle`). Default 20. A triangle that can't reach it is kept, and the `mesh` result warns of it (E4-09, Run); not at 20, given or left out, which is one run. A thermal
   tool's result has no warnings, so there the text is only on stderr. On a face where two parts bond, a triangle under 20 degrees, or under this angle where
@@ -134,9 +136,9 @@ id. A value outside the range is `invalid_request`, and so is a field of the oth
   (E4-09, `slope`), and along it from a thin wall (E4-05, Thin-wall cap). Default 0.35 (`GRADE_SLOPE`).
 - `thin_walls`: *setting*, `mesher: inhouse`: `false`, or `{"size_per_thickness": k, "thinnest_per_size": m}`, each optional (E4-05,
   Thin-wall cap). A wall of thickness `t` gets elements of `k t` where that is under `size_mm` and `t` is at least `m size_mm`. `k` is
-  above 0, default 3 (`MESH_THIN_K`); `m` is from 0 to `1 / k`, default 1/30, so a `k` over 30 needs an `m`: without one the request is refused, and the text names `thinnest_per_size` and its upper limit. A `k` or `m` left out of the object is written at its default. `false` meshes every wall at `size_mm`.
+  above 0, default 3 (`MESH_THIN_K`); `m` is from 0 to `1 / k`, default 1/30, so a `k` over 30 needs an `m`: without one the request is refused, and the text names `thinnest_per_size` and its upper limit. A `k` or `m` left out of the object is written at its default. `false` meshes every wall at `size_mm`. A mesh made without the cap because it failed under it (E4-09) has a warning, which names the values the request gave.
 - `elements_per_turn`: *setting*, `mesher: gmsh`, a whole number of at least 3: how many elements Gmsh aims for around a full circle, so
-  a curved face is finer than `size_mm` where 2 pi times its radius over this number is less (`Mesh.MeshSizeFromCurvature`). Default: off.
+  a curved face is finer than `size_mm` where 2 pi times its radius over this number is less (`Mesh.MeshSizeFromCurvature`). Default: off. There is no upper limit; the guide says what a large number costs.
 - `min_size_mm`: *setting*, `mesher: gmsh`, above 0 and at most `size_mm`: the smallest element size Gmsh may aim for
   (`Mesh.MeshSizeMin`); some elements can still be smaller, for example at a short edge of the part. Default: none.
 - `mesher`: optional, `gmsh` (default) or `inhouse` (`rumi_mesh_inhouse::mesh_step`, one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`; or `rumi_mesh_inhouse::mesh_parts_run` for `parts`, Tet4 or Tet10). Any other value is `invalid_request`. `thermal_steady` and `thermal_transient` take `inhouse`, and their upstream is the in-house mesh run; `inspect` reads Gmsh and in-house mesh runs; `structural_static` reads a thermal run whose mesh run is Gmsh or in-house (`rumi_structural::run_static` with `options.mesh` for the latter, ADR-0074). The loads by face, `heat_source`, `pressure` and `gravity` are taken on either mesher.

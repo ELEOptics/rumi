@@ -66,6 +66,17 @@ pub struct Chords {
     pub by_tag: BTreeMap<String, DistTol>,
 }
 
+impl Chords {
+    /// The smallest chord a face of a mesh sized at `max_edge` can have.
+    pub fn smallest(&self, max_edge: Length) -> DistTol {
+        let default = self.default.unwrap_or_else(|| sized_chord(max_edge));
+        let smallest = (self.by_tag.values())
+            .map(|c| c.length().value())
+            .fold(default.length().value(), f64::min);
+        DistTol::new(Length::new(smallest))
+    }
+}
+
 /// An angle in degrees, kept as the caller wrote it: a run's `params.json` holds that number, not one through radians and back.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Degrees(f64);
@@ -250,11 +261,9 @@ impl Settings {
         }
         match self.thin_walls {
             ThinWallSetting::Off => given.push("thin_walls false".to_string()),
-            ThinWallSetting::On(w) if w != ThinWalls::default() => given.push(format!(
-                "thin_walls.size_per_thickness {}, thin_walls.thinnest_per_size {}",
-                w.size_per_thickness.value(),
-                w.thinnest_per_size.value()
-            )),
+            ThinWallSetting::On(w) if w != ThinWalls::default() => {
+                given.push(thin_walls_text(&w));
+            }
             _ => {}
         }
         match e {
@@ -292,6 +301,15 @@ impl Settings {
             }
         }
     }
+}
+
+/// `walls` by the names a request has for them.
+fn thin_walls_text(walls: &ThinWalls) -> String {
+    format!(
+        "thin_walls.size_per_thickness {}, thin_walls.thinnest_per_size {}",
+        walls.size_per_thickness.value(),
+        walls.thinnest_per_size.value()
+    )
 }
 
 /// The triangles two regions of `mesh` share, each once, with the two regions' names.
@@ -388,6 +406,14 @@ struct Cap {
 fn or_without_cap<T>(
     run: impl Fn(&mut Cap) -> Result<T, Error>,
 ) -> Result<(T, Option<String>), Error> {
+    or_without_cap_of(ThinWallSetting::Default, run)
+}
+
+/// [`or_without_cap`] for the caller's `thin_walls`: the first run's error then says that the walls they asked for were not made.
+fn or_without_cap_of<T>(
+    asked: ThinWallSetting,
+    run: impl Fn(&mut Cap) -> Result<T, Error>,
+) -> Result<(T, Option<String>), Error> {
     let mut cap = Cap {
         on: true,
         used: false,
@@ -398,7 +424,13 @@ fn or_without_cap<T>(
                 on: false,
                 used: false,
             })?;
-            let dropped = first.to_string();
+            let mut dropped = first.to_string();
+            if let ThinWallSetting::On(walls) = asked {
+                dropped += &format!(
+                    "; so the thin walls have elements of size_mm, not the ones asked for with {}",
+                    thin_walls_text(&walls)
+                );
+            }
             warn_dropped(&dropped);
             Ok((made, Some(dropped)))
         }
@@ -2829,9 +2861,10 @@ fn mesh_named_at(
     };
     let first = Gaps::of(solids, max_edge, &resolved.face_chords())?;
     gaps::warn(first.texts());
-    let ((mesh, How { chords, texts }), dropped) =
-        or_without_cap(|cap| mesh_resolved(solids, max_edge, &resolved, cap))
-            .map_err(|e| first.blame(e))?;
+    let ((mesh, How { chords, texts }), dropped) = or_without_cap_of(settings.thin_walls, |cap| {
+        mesh_resolved(solids, max_edge, &resolved, cap)
+    })
+    .map_err(|e| first.blame(e))?;
     // A bonded face may be meshed at its partner's smaller chord, where more is a gap.
     let gaps = Gaps::of(solids, max_edge, &chords)?;
     let told = first.texts();
@@ -5573,6 +5606,46 @@ mod tests {
         let warnings: Vec<&str> = err.lines().filter(|l| l.starts_with("warning: ")).collect();
         assert_eq!(warnings.len(), 2, "stderr was {err:?}");
         assert_eq!(warnings[0], warnings[1]);
+    }
+
+    /// Given the plate of the tests above, which fails under the thin-wall cap; when it is meshed with the default `thin_walls` given by the
+    /// caller; then the run warns with the values asked for and says at what size the thin walls are; left out, it does not.
+    /// oracle: property a caller whose setting was not used is told so, by its name (the user's "Warn clearly everywhere", 2026-12-23)
+    #[test]
+    fn a_dropped_cap_names_the_thin_walls_asked_for() {
+        let (step, root) = step_and_root("capasked", &block_on_a_plate("20.", "1.0"));
+        let warned = |thin_walls| {
+            let settings = Settings {
+                thin_walls,
+                ..Settings::default()
+            };
+            let mesh = || {
+                let (spec, chords) = (at_size(2.0), Chords::default());
+                mesh_step_set(&step, &spec, &[], Order::Linear, &chords, &settings, &root)
+            };
+            let (made, _) = mesh().expect("meshes without the cap");
+            let told = run_warnings(&made.dir).expect("the warnings");
+            let again = mesh().expect("reuses").0;
+            assert!(again.hit);
+            assert_eq!(run_warnings(&again.dir).expect("the warnings"), told);
+            told.into_iter()
+                .find(|w| w.contains("without the thin-wall cap"))
+                .expect("the warning")
+        };
+        let asked = warned(ThinWallSetting::On(ThinWalls {
+            size_per_thickness: Ratio::new(3.0),
+            thinnest_per_size: Ratio::new(0.03),
+        }));
+        for part in [
+            "boundary",
+            "thin_walls.size_per_thickness 3",
+            "thin_walls.thinnest_per_size 0.03",
+            "elements of size_mm",
+        ] {
+            assert!(asked.contains(part), "{part}: {asked}");
+        }
+        assert!(!warned(ThinWallSetting::Default).contains("thin_walls"));
+        std::fs::remove_dir_all(root.parent().expect("the scratch directory")).unwrap();
     }
 
     /// Given a plate that meshes under the thin-wall cap and a prism with no thin wall; when each is meshed into a run; then the run
