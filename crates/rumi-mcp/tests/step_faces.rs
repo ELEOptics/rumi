@@ -67,7 +67,7 @@ fn spec() -> Spec {
 fn a_mesh_with_faces_is_the_core_call() {
     let step = slab("a_mesh_with_faces_is_the_core_call");
     let root = step.parent().unwrap().join("runs");
-    let base = json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse"});
+    let base = json!({"step_path": step, "size_mm": 5.0, "order": "linear", "mesher": "inhouse"});
     let plain = call("mesh", &base.to_string(), &root).expect("no faces");
     let (direct, _) = mesh_step(&step, &spec(), &root).expect("mesh_step");
     assert_eq!(plain.run_id, direct.id.as_str());
@@ -129,7 +129,7 @@ fn bad_faces_are_refused_before_the_step_and_misses_are_unknown_face() {
     let step = slab("bad_faces_are_refused_before_the_step");
     let root = step.parent().unwrap().join("runs");
     let missing = "/nonexistent/rumi-step-faces/a.step";
-    let with = |faces: Value| json!({"step_path": missing, "size_mm": 5.0, "mesher": "inhouse", "faces": faces});
+    let with = |faces: Value| json!({"step_path": missing, "size_mm": 5.0, "order": "linear", "mesher": "inhouse", "faces": faces});
     for (request, needle) in [
         (with(json!([plane_json("brep:0", 0.0)])), "brep:"),
         (
@@ -154,12 +154,12 @@ fn bad_faces_are_refused_before_the_step_and_misses_are_unknown_face() {
             "torus",
         ),
         (
-            json!({"step_path": missing, "size_mm": 5.0, "faces": [plane_json("a", 0.0)]}),
+            json!({"step_path": missing, "size_mm": 5.0, "order": "linear", "faces": [plane_json("a", 0.0)]}),
             "faces.json",
         ),
         (
             json!({"parts": [{"kind": "spacer", "name": "s", "inner_radius_mm": 9.0, "outer_radius_mm": 12.0, "length_mm": 2.5}],
-                   "size_mm": 5.0, "mesher": "inhouse", "faces": [plane_json("a", 0.0)]}),
+                   "size_mm": 5.0, "order": "linear", "mesher": "inhouse", "faces": [plane_json("a", 0.0)]}),
             "parts",
         ),
     ] {
@@ -174,7 +174,7 @@ fn bad_faces_are_refused_before_the_step_and_misses_are_unknown_face() {
         let (k, detail) = kind("thermal_steady", &thermal, &root);
         assert_eq!(k, "invalid_request", "thermal {request}: {detail}");
     }
-    let real = |faces: Value| json!({"step_path": step, "size_mm": 5.0, "mesher": "inhouse", "faces": faces});
+    let real = |faces: Value| json!({"step_path": step, "size_mm": 5.0, "order": "linear", "mesher": "inhouse", "faces": faces});
     for faces in [
         json!([plane_json("a", 20.0)]),
         json!([plane_json("a", 30.0)]),

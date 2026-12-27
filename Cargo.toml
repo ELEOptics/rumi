@@ -6,7 +6,7 @@ members = ["crates/rumi-brep", "crates/rumi-ccx", "crates/rumi-cli", "crates/rum
 
 [workspace.package]
 edition = "2024"
-license-file = "LICENSE.md"   # ELEO proprietary (ADR-0013)
+license = "Apache-2.0"   # ADR-0096
 publish = false
 repository = "https://github.com/ELEOptics/rumi"
 rust-version = "1.88"   # rmcp 3.5.1 needs 1.88

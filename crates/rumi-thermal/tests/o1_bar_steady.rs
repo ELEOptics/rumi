@@ -1,4 +1,7 @@
 //! O1 (plan #4): a STEP bar becomes nodal temperatures on tagged faces, in a run with provenance.
+//!
+//! oracle: closed-form steady conduction along a bar between two fixed ends, T(z) = T0 + (T1 − T0) z / L, and its
+//! heat flow k A (T1 − T0) / L (Incropera and DeWitt, *Fundamentals of Heat and Mass Transfer*, the plane wall)
 
 mod common;
 mod tolerances;

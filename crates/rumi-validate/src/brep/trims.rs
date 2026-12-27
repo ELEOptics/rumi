@@ -1,6 +1,6 @@
 //! The loop-closure and trim-sense checks of a [`Brep`] (spec E1-06, Checkers, `LoopClosure`, `TrimSense`).
 
-use rumi_brep::{Brep, TrimKind};
+use rumi_brep::{Brep, TrimKind, point_gap};
 
 use crate::{Check, Report, Site, Violation};
 
@@ -89,12 +89,7 @@ pub(crate) fn loop_closure(b: &Brep, report: &mut Report) {
                 let v = b.vertex(i.vertices[1]);
                 match b.curve3d(e.curve).evaluate(at) {
                     Ok(p) => {
-                        let (dx, dy, dz) = (
-                            p.x.value() - v.point.x.value(),
-                            p.y.value() - v.point.y.value(),
-                            p.z.value() - v.point.z.value(),
-                        );
-                        let gap = (dx * dx + dy * dy + dz * dz).sqrt();
+                        let gap = point_gap(p, v.point).value();
                         let tol = v
                             .tolerance
                             .length()

@@ -1,5 +1,8 @@
 //! Patch test (plan #4, #12): Tet4 conduction recovers a linear temperature exactly, and the reaction
 //! at the fixed faces is the heat flow Q = k·A·ΔT/L.
+//!
+//! oracle: closed-form a linear temperature lies in the span of the linear tetrahedron, so every node holds it to
+//! round-off (Irons' patch test), and one-dimensional conduction gives Q; property the reactions balance the source
 
 mod tolerances;
 
