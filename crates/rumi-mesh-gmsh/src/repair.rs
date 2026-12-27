@@ -93,14 +93,15 @@ fn told(mesh: &VolumeMesh, count: usize, from: &BTreeMap<usize, Point3>) -> Stri
             Some(faces) => format!(
                 "off {faces}. Where such a face has to be exact, use the in-house mesher or a smaller size"
             ),
-            None => "none off a face".to_string(),
+            None => "none off an outer face or one between two regions".to_string(),
         }
     )
 }
 
 /// The faces of `mesh` that nodes of `from` have left, as the text lists them, each with how far off it the farthest is: those
 /// with a name of their own before Gmsh's, then from the largest distance down. `None` when each node has only moved within
-/// its faces, or is on none.
+/// its faces, or is on none. A face between two bonded solids counts when their regions differ: with one region, `mesh` does
+/// not tell it from the inside of a solid.
 fn faces_left(mesh: &VolumeMesh, from: &BTreeMap<usize, Point3>) -> Option<String> {
     let was = |n: usize| xyz(from.get(&n).unwrap_or(&mesh.nodes[n]));
     // How far off a triangle its farthest node is, when one has left it.
@@ -171,7 +172,8 @@ fn faces_left(mesh: &VolumeMesh, from: &BTreeMap<usize, Point3>) -> Option<Strin
 /// How far `to` is off the face that Gmsh meshed with the triangle of corners `x` and mid-edge nodes `mids`, when the mid-edge
 /// node `k` moves there: the distance to the plane that touches the curved triangle at that node. On a flat face it is zero.
 /// On the 841 curved faces that the repair moves nodes of in ADR-0100's meshes it is 0.77 to 1.07 of the distance to the CAD
-/// surface.
+/// surface. Where a curved face runs smoothly into a flat one, a rim node hardly leaves it, and the estimate can be several
+/// times too large.
 ///
 /// The triangle is `x(L) = Σ_a L_a (2 L_a − 1) x_a + 4 Σ_ab L_a L_b x_ab` (Zienkiewicz, Taylor and Zhu, ch. 6). At the middle
 /// of the edge between `u` and `v`, `∂x/∂L_u = x_u + 2 x_uv`, `∂x/∂L_v = x_v + 2 x_uv` and `∂x/∂L_w = 2 x_vw + 2 x_wu − x_w`,
@@ -658,7 +660,7 @@ mod tests {
                 vec![beside],
                 ["gmsh:0.1", "gmsh:1.2"],
                 vec!["a", "a"],
-                "mm), none off a face",
+                "mm), none off an outer face or one between two regions",
             ),
             (
                 vec![below],

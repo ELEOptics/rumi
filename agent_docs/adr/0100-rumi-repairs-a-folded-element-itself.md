@@ -30,9 +30,9 @@ What the repair costs is the gap to the dashed line: here 0.25 mm, or 0.06 of th
 - **Gmsh's repair gives another mesh each time.** Three runs of the same request differed by up to 0.045 mm on `triplet.step`, also with
   Gmsh held to one thread. The mesh without it was identical each time. rumi names a run by its inputs, so that a request always means one result
   (ADR-0010).
-- **rumi's own moves nodes off the surface.** The largest move is 0.35 of the mesh size. Of the 6,929 boundary nodes it moves, none ends
-  farther off than in a linear mesh, where every edge is straight. The farthest one in a mesh is 0.06 of the mesh size off (median), against 0.12
-  with straight edges. Corner nodes never move, nor does the middle of an edge that no folded or nearly folded element has.
+- **rumi's own moves nodes off the surface**: 6,929 boundary nodes in the 38 meshes, by at most 0.35 of the mesh size. The largest move in
+  a mesh is 0.06 of the mesh size (median). Making those edges straight, as in a linear mesh, would take 0.12, and no node moves farther than
+  that would move it. Corner nodes never move, nor does the middle of an edge that no folded or nearly folded element has.
 - Setting 2 also moves nodes of meshes that have no fold, corners included. Setting 1 changed 3 of 84 such meshes.
 - `optimize("HighOrder")`, run only on a folded mesh, aborted Gmsh on `triplet.step`; so did both settings with
   `Mesh.HighOrderFixBoundaryNodes`.
@@ -87,10 +87,12 @@ repaired mesh has to pass the same checks again.
 **The result says so.** A warning gives how many nodes moved, the largest move, the faces they left and how far off each face its farthest node is.
 Faces with a name of their own, such as `opt:0`, come first, and at most ten are named. A flat face isn't among them: a node on its rim
 moves within it. The distance is an estimate, from the plane that touches the curved triangle at the node. For the 210 faces that the
-warnings of the 38 meshes name, it is 0.97 to 1.06 of the distance to the CAD surface. The warning is in the results of `mesh`,
-`thermal_steady` and `thermal_transient`, in the `inspect` report, and on stderr. ADR-0064 rejected moving nodes for the in-house mesher,
-since a node moved off the surface without a word can't be told from one on it. Here the user is told, and the in-house mesher stays the one
-that never does it.
+warnings of the 38 meshes name, it is 0.97 to 1.06 of the distance to the CAD surface. It can be too large at the smooth rim of a fillet,
+which a node hardly leaves: on three parts made to try that, 5 of 314 nodes are 0.002 to 0.022 mm off, and the estimate is 0.009 to 0.053.
+
+The warning is in the results of `mesh`, `thermal_steady` and `thermal_transient`, in the `inspect` report, and on stderr. ADR-0064 rejected
+moving nodes for the in-house mesher, since a node moved off the surface without a word can't be told from one on it. Here the user is told,
+and the in-house mesher stays the one that never does it.
 
 **The run keeps what Gmsh wrote.** `mesh.msh` is Gmsh's, and a new file, `mesh_notes.json`, holds the warning and the share that the mesh was
 repaired to (`repaired_to`). Whoever opens such a run gets the repaired mesh: `read_run` repeats the repair to that share, which always

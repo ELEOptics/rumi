@@ -255,6 +255,13 @@ fn is_flat(mesh: &VolumeMesh, tag: &str) -> bool {
     })
 }
 
+/// The texts about folded elements among what the run in `run_dir` warns of, which may hold others.
+fn told_of_folds(run_dir: &Path) -> Vec<String> {
+    let mut texts = run_warnings(run_dir).unwrap();
+    texts.retain(|text| text.contains("folded"));
+    texts
+}
+
 /// Meshes `part` at `size` in quadratic into `root`, twice, and holds the mesh and the warning against what Gmsh wrote,
 /// which is first folded for `solve_for`.
 fn is_repaired(part: &Path, size: f64, solve_for: SolveFor, root: &Path) {
@@ -291,9 +298,9 @@ fn is_repaired(part: &Path, size: f64, solve_for: SolveFor, root: &Path) {
     }
 
     // The run says how many nodes moved, how far, and off which faces: a node that moves on a flat face stays on it.
-    let warnings = run_warnings(&run.dir).unwrap();
+    let warnings = told_of_folds(&run.dir);
     let [text] = &warnings[..] else {
-        panic!("one text: {warnings:?}");
+        panic!("one text about folded elements: {warnings:?}");
     };
     let count = format!(" moved {} nodes ", moves.len());
     assert!(text.contains(&count), "{text:?} lacks {count:?}");
@@ -329,11 +336,11 @@ fn is_repaired(part: &Path, size: f64, solve_for: SolveFor, root: &Path) {
     assert_eq!(note["repaired_to"], TET10_REPAIRED.value());
     let (again, same) = mesh_step_spec(part, &spec, root).unwrap();
     assert!(!run.hit && again.hit && same == mesh);
-    assert_eq!(run_warnings(&again.dir).unwrap(), warnings);
+    assert_eq!(told_of_folds(&again.dir), warnings);
 }
 
 /// Given three bonded lenses (`triplet.step`) at 3.9 mm, where Gmsh folds elements beside the small curved faces, one of
-/// them with a node that two edges share; when it is meshed in quadratic; then it is repaired. In linear there is nothing to
+/// them with a node that two edges share; when it is meshed in quadratic; then it is repaired. In linear there is no fold to
 /// warn of.
 #[test]
 fn a_part_gmsh_folds_is_repaired_at_the_mesh_step() {
@@ -342,7 +349,7 @@ fn a_part_gmsh_folds_is_repaired_at_the_mesh_step() {
     is_repaired(&part, 3.9, SolveFor::Displacement, &root);
     let (run, mesh) = mesh_step_spec(&part, &spec(3.9, ElementOrder::Linear), &root).unwrap();
     assert!(mesh == read_run(&before_the_repair(&run.dir)).unwrap());
-    assert_eq!(run_warnings(&run.dir).unwrap(), [""; 0]);
+    assert_eq!(told_of_folds(&run.dir), [""; 0]);
 }
 
 /// Given a hole that cuts the edge of a block (`cut_hole.step`) at 11 mm, where one boundary node in eight has to
@@ -354,14 +361,14 @@ fn a_part_with_a_coarse_hole_is_repaired_at_the_mesh_step() {
 }
 
 /// Given a curved part that Gmsh does not fold (`ring.step` at 5.7 mm); when it is meshed in quadratic; then the mesh is
-/// what Gmsh wrote, bit for bit, and the run has nothing to warn of.
+/// what Gmsh wrote, bit for bit, and the run says nothing of a fold.
 #[test]
 fn a_part_without_a_fold_is_left_as_gmsh_made_it() {
     let root = fresh("ring");
     let spec = spec(5.7, ElementOrder::Quadratic);
     let (run, mesh) = mesh_step_spec(&step("ring.step"), &spec, &root).unwrap();
     assert!(mesh == read_run(&before_the_repair(&run.dir)).unwrap());
-    assert_eq!(run_warnings(&run.dir).unwrap(), [""; 0]);
+    assert_eq!(told_of_folds(&run.dir), [""; 0]);
 }
 
 /// Given `wedge.step` at 1.4 mm, where Gmsh fills the wedge that is cut out of the part, and folds elements there; when it
@@ -426,7 +433,7 @@ fn a_mesh_is_repaired_again_to_the_limit_its_run_kept() {
     }
 }
 
-/// The lines the test `test` of this file warns with on stderr, run in a process of its own.
+/// The lines about folded elements that the test `test` of this file warns with on stderr, run in a process of its own.
 fn warned(test: &str) -> Vec<String> {
     let out = Command::new(std::env::current_exe().unwrap())
         .args([test, "--exact", "--nocapture"])
@@ -437,6 +444,7 @@ fn warned(test: &str) -> Vec<String> {
     String::from_utf8_lossy(&out.stderr)
         .lines()
         .filter_map(|l| l.strip_prefix("warning: ").map(String::from))
+        .filter(|l| l.contains("folded"))
         .collect()
 }
 

@@ -208,44 +208,51 @@ fn fold_a_tet(run: &Path) {
         .map(|c| (mid[c] + 0.45 * (to[c] - from[c])).to_string())
         .collect();
     lines[line_of[&tet[5]]] = moved.join(" ");
-    std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+    set_output(run, "mesh.msh", Some(&(lines.join("\n") + "\n")));
+}
 
-    let out = Command::new("shasum")
-        .args(["-a", "256"])
-        .arg(&path)
-        .output()
-        .expect("shasum");
-    let hash = String::from_utf8(out.stdout).unwrap();
-    let manifest = run.join("manifest.json");
+/// Makes `text` the output `file` of the run `run`, or takes that output away, and the run's manifest says so too.
+fn set_output(run: &Path, file: &str, text: Option<&str>) {
+    let (path, manifest) = (run.join(file), run.join("manifest.json"));
     let mut json: Value = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
-    *json["outputs"].get_mut("mesh.msh").expect("listed") = json!(hash[..64]);
+    let outputs = json["outputs"].as_object_mut().expect("outputs");
+    outputs.remove(file).expect("listed");
+    if let Some(text) = text {
+        std::fs::write(&path, text).unwrap();
+        let out = Command::new("shasum")
+            .args(["-a", "256"])
+            .arg(&path)
+            .output()
+            .expect("shasum");
+        let hash = String::from_utf8(out.stdout).unwrap();
+        outputs.insert(file.into(), json!(hash[..64]));
+    } else {
+        std::fs::remove_file(path).unwrap();
+    }
     std::fs::write(manifest, json.to_string()).unwrap();
 }
 
-/// Given the run of `boss.step` at 2.7 mm in `quadratic` as a rumi from before the repair would have left it, with only what
-/// Gmsh made; when it is inspected; then the report warns of what cannot be solved on that mesh.
+/// Given the run of `boss.step` at 2.7 mm in `quadratic` as a rumi from before the repair would have left it, with a warning
+/// about something else or with none; when it is inspected; then the report has that warning, and after it one of what cannot
+/// be solved on that mesh.
 #[test]
 fn an_inspected_run_from_before_the_repair_is_warned_of() {
     let runs = fresh("inspected");
     let made = ok("mesh", &mesh_request("boss", 2.7, "quadratic"), &runs);
     let run = runs.join(made["run_id"].as_str().expect("an id"));
-    std::fs::remove_file(run.join("mesh_notes.json")).unwrap();
-    let manifest = run.join("manifest.json");
-    let mut json: Value = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
-    let outputs = json["outputs"].as_object_mut().expect("outputs");
-    outputs.remove("mesh_notes.json").expect("listed");
-    std::fs::write(manifest, json.to_string()).unwrap();
-
-    let inspected = ok("inspect", &json!({"mesh_run_id": made["run_id"]}), &runs);
-    let report = inspected["report"].as_str().expect("a report");
-    let warned: Vec<&str> = (report.lines())
-        .filter(|l| l.starts_with("warning: "))
-        .collect();
-    let [text] = warned[..] else {
-        panic!("one warning: {report}");
-    };
-    for part in ["quadratic tet", "but neither frequencies nor the stress"] {
-        assert!(text.contains(part), "{text:?} lacks {part:?}");
+    for kept in [Some("something else"), None] {
+        let note = kept.map(|text| json!({"warnings": [text]}).to_string());
+        set_output(&run, "mesh_notes.json", note.as_deref());
+        let inspected = ok("inspect", &json!({"mesh_run_id": made["run_id"]}), &runs);
+        let report = inspected["report"].as_str().expect("a report");
+        let warned: Vec<&str> = (report.lines())
+            .filter_map(|l| l.strip_prefix("warning: "))
+            .collect();
+        let (text, others) = warned.split_last().expect("a warning");
+        assert_eq!(others, kept.as_slice(), "{report}");
+        for part in ["quadratic tet", "but neither frequencies nor the stress"] {
+            assert!(text.contains(part), "{text:?} lacks {part:?}");
+        }
     }
 }
 

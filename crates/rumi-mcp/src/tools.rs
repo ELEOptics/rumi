@@ -1475,11 +1475,13 @@ pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolErr
             (x.aspect_ratio.value().total_cmp(&y.aspect_ratio.value())).then(x.tet.cmp(&y.tet))
         });
         let mut report = format!("{}\n", got.report());
-        // A Gmsh run says what its mesh is warned of; a run from before it did, and an in-house one, are judged here.
+        // What a Gmsh run keeps, and a fold it says nothing of: in a run from before the repair, or in an in-house one.
         let mut warnings = rumi_mesh_gmsh::run_warnings(&mesh_run.dir)
             .map_err(|e| err(gmsh_error_kind(&e), e.to_string()))?;
-        if warnings.is_empty() {
-            warnings = rumi_mesh_gmsh::mesh_warnings(&mesh);
+        for text in rumi_mesh_gmsh::mesh_warnings(&mesh) {
+            if !warnings.contains(&text) {
+                warnings.push(text);
+            }
         }
         for text in warnings {
             let _ = writeln!(report, "warning: {text}");
