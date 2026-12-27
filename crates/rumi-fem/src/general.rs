@@ -101,9 +101,7 @@ fn element_system(
         |n| times(&m.d, m.thermal_strain(n, &temperature, t_ref)),
         &std::array::from_fn(|i| corner_body(nodes[i])),
     )
-    .ok_or_else(|| Error::Singular {
-        detail: format!("tet {e} has a non-positive Jacobian at a quadrature point"),
-    })?;
+    .ok_or_else(|| tet10::not_positive(mesh, e, "a quadrature point"))?;
     Ok((nodes, ke, fe))
 }
 
@@ -245,9 +243,8 @@ pub fn element_stress_general(
             let (g, eps_th): (Vec<Xyz>, [f64; 6]) = if quadratic {
                 let x: [Xyz; 10] = std::array::from_fn(|i| xyz[nodes[i]]);
                 let l = [0.25; 4];
-                let (_, g) = tet10::jacobian_gradients(&x, l).ok_or_else(|| Error::Singular {
-                    detail: format!("tet {e} has a non-positive Jacobian at its centroid"),
-                })?;
+                let (_, g) = tet10::jacobian_gradients(&x, l)
+                    .ok_or_else(|| tet10::not_positive(mesh, e, "its centroid"))?;
                 let eps_th = m.thermal_strain(&tet10::shape(l), &temperature, t_ref);
                 (g.to_vec(), eps_th)
             } else {
@@ -299,12 +296,8 @@ pub fn stress_at_nodes_general(
             .abs();
         let at = sums.entry(region.as_str()).or_default();
         for (local, &node) in nodes.iter().enumerate() {
-            let (_, g) =
-                tet10::jacobian_gradients(&x, tet10::node_point(local)).ok_or_else(|| {
-                    Error::Singular {
-                        detail: format!("tet {e} has a non-positive Jacobian at its node {node}"),
-                    }
-                })?;
+            let (_, g) = tet10::jacobian_gradients(&x, tet10::node_point(local))
+                .ok_or_else(|| tet10::not_positive(mesh, e, format!("its node {node}")))?;
             // The node's own temperature: the shape functions at a node are 1 there and 0 elsewhere.
             let eps_th = m.thermal_strain(&[1.0], &temperature[local..=local], t_ref);
             let sigma = stress(m, &g, &nodes, u, eps_th);

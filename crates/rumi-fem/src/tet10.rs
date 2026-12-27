@@ -5,6 +5,10 @@
 //! `[L0, L1, L2, L3]`; the reference coordinates are `(L1, L2, L3)`. Shape functions: Zienkiewicz, Taylor
 //! and Zhu, *The Finite Element Method: Its Basis and Fundamentals*, 7th ed., ch. 6.
 
+use rumi_mesh::VolumeMesh;
+use rumi_predicates::{Orientation, orient3d};
+
+use crate::Error;
 use crate::tet4::Xyz;
 
 /// The corner pair of each mid-edge node, in node order 4..9.
@@ -141,6 +145,20 @@ pub(crate) fn jacobian_gradients(x: &[Xyz; 10], l: [f64; 4]) -> Option<(f64, [Xy
     Some((det, g))
 }
 
+/// Why Tet10 `e` of `mesh` has no Jacobian to use `at` a point (`"a quadrature point"`, `"its node 7"`): it is folded
+/// ([`Error::Folded`]) when its corners are wound right, and inverted or flat ([`Error::Singular`]) when they are not.
+pub(crate) fn not_positive(mesh: &VolumeMesh, e: usize, at: impl Into<String>) -> Error {
+    let at = at.into();
+    let [a, b, c, d] = mesh.tets[e].map(|n| mesh.nodes[n]);
+    if orient3d(a, b, c, d) == Orientation::Positive {
+        Error::Folded { tet: e, at }
+    } else {
+        Error::Singular {
+            detail: format!("tet {e} has a non-positive Jacobian at {at}"),
+        }
+    }
+}
+
 /// The barycentric coordinates of node `i` (0..10, in node order).
 pub(crate) fn node_point(i: usize) -> [f64; 4] {
     let mut l = [0.0; 4];
@@ -155,6 +173,7 @@ pub(crate) fn node_point(i: usize) -> [f64; 4] {
 mod tests {
     use super::*;
     use crate::tolerances::QUADRATURE_REL;
+    use rumi_validate::{SolveFor, folded};
 
     /// Oracle: property. `N_i(node j) = δ_ij`, `Σ N_i = 1` and `Σ ∇N_i = 0` anywhere in the tet.
     #[test]
@@ -177,6 +196,176 @@ mod tests {
                 let s: f64 = dn.iter().map(|g| g[c]).sum();
                 assert!(s.abs() <= QUADRATURE_REL, "Σ∂N/∂r{c} = {s} at {l:?}");
             }
+        }
+    }
+
+    /// A mesh of one Tet10 with the nodes `x`, in mm.
+    fn one_tet(x: [Xyz; 10]) -> VolumeMesh {
+        use rumi_core::{Length, Point3};
+        VolumeMesh {
+            nodes: x
+                .map(|[x, y, z]| Point3 {
+                    x: Length::new(x),
+                    y: Length::new(y),
+                    z: Length::new(z),
+                })
+                .to_vec(),
+            tets: vec![[0, 1, 2, 3]],
+            tet_mids: vec![[4, 5, 6, 7, 8, 9]],
+            regions: vec!["r".into()],
+            ..Default::default()
+        }
+    }
+
+    /// Whether the solver's own code refuses [`one_tet`] as folded for a displacement (the stiffness, the loads and the
+    /// stress at the centroid), for frequencies (with them the mass matrix) and for the stress at the nodes.
+    fn solver_refuses(mesh: &VolumeMesh) -> [bool; 3] {
+        use rumi_core::{BodyForce, Cte, Length, Ratio, Stress, Temperature};
+        let glass = [crate::ElasticMaterial {
+            e: Stress::new(1.0),
+            nu: Ratio::new(0.0),
+            alpha: Cte::new(0.0),
+        }];
+        let loads = crate::Loads {
+            temperature: &[Temperature::new(300.0); 10],
+            t_ref: Temperature::new(300.0),
+            body_force: &[[BodyForce::new(0.0); 3]; 10],
+        };
+        let at_rest = [[Length::new(0.0); 3]; 10];
+        let folds = |stress: Result<(), Error>| match stress {
+            Ok(()) => false,
+            Err(Error::Folded { .. }) => true,
+            Err(other) => panic!("{other:?}"),
+        };
+        let x: [Xyz; 10] = crate::elastic::nodes_m(mesh).try_into().expect("ten nodes");
+        let no_stiffness =
+            crate::elastic::element10_loaded(&x, &[[0.0; 6]; 6], |_| [0.0; 6], &[[0.0; 3]; 4])
+                .is_none();
+        let no_displacement =
+            no_stiffness || folds(crate::element_stress(mesh, &glass, &loads, &at_rest).map(drop));
+        [
+            no_displacement,
+            no_displacement || crate::mass::scalar_tet10(&x).is_none(),
+            no_displacement
+                || folds(crate::stress_at_nodes(mesh, &glass, &loads, &at_rest).map(drop)),
+        ]
+    }
+
+    /// Given 4,000 thin tets on a cylinder, as Gmsh makes them on a hole's wall: one edge runs along it, the opposite
+    /// one across it, and both have their middle at the same point of it. Then `det J` is zero at the centroid, which
+    /// the loads read, and only rounding gives it a sign. Each has another shape, size, place and turn (a fixed seed).
+    /// When the mesh step's check and the solver read each; then they agree on every one, and both answers occur.
+    /// oracle: property the mesh step refuses exactly the elements a solver refuses (ADR-0099)
+    #[test]
+    fn the_fold_check_and_a_solve_agree_where_det_j_is_zero_but_for_rounding() {
+        let mut seed = 1;
+        let mut within =
+            |lo: f64, hi: f64| lo + (hi - lo) * (crate::modal::next_uniform(&mut seed) + 1.0) / 2.0;
+        let mut refused = 0;
+        for _ in 0..4_000 {
+            let (half_angle, half_length) = (within(0.3, 0.6), within(0.2, 0.6));
+            let on = |angle: f64, z: f64| [angle.cos(), angle.sin(), z];
+            let (a, h) = (half_angle, half_length);
+            let x = [
+                on(-a, 0.0),
+                on(0.0, h),
+                on(0.0, -h),
+                on(a, 0.0),
+                on(-a / 2.0, h / 2.0),
+                on(0.0, 0.0),
+                on(-a / 2.0, -h / 2.0),
+                on(0.0, 0.0),
+                on(a / 2.0, h / 2.0),
+                on(a / 2.0, -h / 2.0),
+            ];
+            // A turn about each axis, then a size and a place.
+            let turns = [0, 1, 2].map(|axis| (axis, within(-3.0, 3.0)));
+            let (radius, place) = (within(1.0, 20.0), [0, 1, 2].map(|_| within(-100.0, 100.0)));
+            let mesh = one_tet(x.map(|mut p| {
+                for (axis, angle) in turns {
+                    let (b, c) = ((axis + 1) % 3, (axis + 2) % 3);
+                    (p[b], p[c]) = (
+                        angle.cos() * p[b] - angle.sin() * p[c],
+                        angle.sin() * p[b] + angle.cos() * p[c],
+                    );
+                }
+                std::array::from_fn(|c| radius * p[c] + place[c])
+            }));
+            let solver = solver_refuses(&mesh);
+            let check = [
+                SolveFor::Displacement,
+                SolveFor::Frequency,
+                SolveFor::NodalStress,
+            ]
+            .map(|solve| folded(&mesh, solve).is_some());
+            assert_eq!(check, solver, "nodes {:?}", mesh.nodes);
+            refused += usize::from(solver[0]);
+        }
+        assert!(
+            (400..3_600).contains(&refused),
+            "rounding goes both ways: {refused} of 4,000 refused"
+        );
+    }
+
+    /// Given 60,000 unit right tets whose mid-edge nodes are each moved by up to half an edge along each axis (a fixed
+    /// seed); when `rumi_validate::folded` reads each for a displacement, for frequencies and for the stress at the
+    /// nodes; then it finds an element folded exactly when the code of that solve refuses it: the stiffness, the loads
+    /// and the stress at the centroid, with them the mass matrix, or the stress at the nodes. Every point of their rules
+    /// is the only one refused in some tet, so a point that the check does not read fails here.
+    /// oracle: property the mesh step refuses exactly the elements a solver refuses (ADR-0099)
+    #[test]
+    fn the_fold_check_reads_every_point_a_solve_reads() {
+        let corners = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+        let displacement = [DEGREE_2.points, DEGREE_3.points].concat();
+        let nodes: Vec<[f64; 4]> = (0..10).map(node_point).collect();
+        let solves = [
+            (SolveFor::Displacement, displacement.clone()),
+            (
+                SolveFor::Frequency,
+                [&displacement[..], DEGREE_5.points].concat(),
+            ),
+            (
+                SolveFor::NodalStress,
+                [&displacement[..], &nodes[..]].concat(),
+            ),
+        ];
+        let mut alone: Vec<Vec<usize>> = solves.iter().map(|(_, p)| vec![0; p.len()]).collect();
+        let mut seed = 1;
+        for _ in 0..60_000 {
+            let x: [Xyz; 10] = std::array::from_fn(|i| match i {
+                0..=3 => corners[i],
+                _ => {
+                    let [a, b] = EDGES[i - 4];
+                    std::array::from_fn(|c| {
+                        (corners[a][c] + corners[b][c]) / 2.0
+                            + crate::modal::next_uniform(&mut seed) / 2.0
+                    })
+                }
+            });
+            let mesh = one_tet(x);
+            for (((solve, points), alone), solver_fails) in
+                (solves.iter().zip(&mut alone)).zip(solver_refuses(&mesh))
+            {
+                let refused: Vec<usize> = (0..points.len())
+                    .filter(|&k| jacobian_gradients(&x, points[k]).is_none())
+                    .collect();
+                assert_eq!(
+                    folded(&mesh, *solve).is_some(),
+                    solver_fails,
+                    "{solve:?}, nodes {x:?}: refused at {refused:?} of the rules' points"
+                );
+                if let [k] = refused[..] {
+                    alone[k] += 1;
+                }
+            }
+        }
+        // A displacement's points are shown by its own list; the other two add theirs after them.
+        let (d, f, n) = (&alone[0], &alone[1][9..], &alone[2][9..]);
+        for (what, counts) in [("displacement", &d[..]), ("mass", f), ("nodes", n)] {
+            assert!(
+                counts.iter().all(|&c| c > 0),
+                "{what}: tets refused at each point alone {counts:?}"
+            );
         }
     }
 
