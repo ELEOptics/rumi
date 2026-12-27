@@ -85,6 +85,10 @@ Disciplines (each synchronous: it returns when the run is written):
 | `structural_static` | `rumi-mcp-structural` | `rumi_structural::run_static` with its `StaticOptions` (ADR-0074): `pressure` and `gravity`, `general` from row `materials-2`, `bonds` from row `interface-layers`, and, with an in-house mesh run, the mesh `rumi_mesh_inhouse::open_mesh` opened | `run_id` of the structural run (upstream: the thermal run); `mounts` when a mount has `within_mm` (Request fields, `mounts`) |
 | `modal` (row `modal`) | `rumi-mcp-structural` | `rumi_structural::run_modal_on_mesh` on the mesh run's mesh (`rumi_mesh_gmsh::open_mesh` or `rumi_mesh_inhouse::open_mesh`), which with a Gmsh mesh run is `rumi_structural::run_modal` | `run_id` of the modal run (upstream: the mesh run; tool `rumi-modal`, ADR-0066); `mounts` as for `structural_static` |
 
+A mesh with a *setting* (Request fields) is made by the form of the call above that takes it: `rumi_mesh_gmsh::mesh_step_set`,
+`rumi_mesh_inhouse::mesh_step_set` or `mesh_parts_run_set`. With `elements_per_turn` or `min_size_mm`, the thermal tools make the Gmsh mesh first
+and then solve on it, as they do with `mesher: inhouse`.
+
 Long calls (each server has all four, over its own tools):
 
 | Tool | Request | Result |
@@ -121,18 +125,20 @@ id. A value outside the range is `invalid_request`, and so is a field of the oth
 - `import_tolerance_mm`: *setting*, `mesher: inhouse` with a `step_path`, above 0 and finite: the largest gap at which the STEP's edges
   still close (E3-06, Inputs, `tolerance`). It is about gaps inside one solid's own surface; `boolean_tolerance_mm` is about gaps between the solids that Gmsh bonds. Default 0.001 (`IMPORT_BOOLEAN`). With `parts` it is `invalid_request`, because nothing is read.
 - `min_angle_deg`: *setting*, `mesher: inhouse`, above 0 and at most 30: the smallest angle the surface triangles aim for (E4-05,
-  `Sizing::min_angle`). Default 20. A triangle that can't reach it is kept, and the result warns of it (E4-09, Run); not at 20, given or left out, which is one run.
+  `Sizing::min_angle`). Default 20. A triangle that can't reach it is kept, and the `mesh` result warns of it (E4-09, Run); not at 20, given or left out, which is one run. A thermal
+  tool's result has no warnings, so there the text is only on stderr. On a face where two parts bond, a triangle under 20 degrees, or under this angle where
+  that is smaller, is refused as `invalid_mesh`.
 - `surface_angle_rad`: *setting*, `mesher: inhouse`, above 0 and at most 1.5: the largest angle between the surface's normals at two
-  corners of one triangle (E4-05, `Params::angle`). It decides on fillets under about 1 mm in radius; elsewhere the chord does. Default 0.3 (`MESH_ANGLE`).
+  corners of one triangle (E4-05, `Params::angle`). It adds triangles where the radius is under about 12 x chord / angle² (1.3 mm at the default angle and a chord of 0.01 mm, 12 mm at 0.1 rad); on larger radii the chord decides. Default 0.3 (`MESH_ANGLE`).
 - `growth`: *setting*, `mesher: inhouse`, above 0 and finite: how fast the element size may grow away from the surface, in mm per mm
   (E4-09, `slope`), and along it from a thin wall (E4-05, Thin-wall cap). Default 0.35 (`GRADE_SLOPE`).
 - `thin_walls`: *setting*, `mesher: inhouse`: `false`, or `{"size_per_thickness": k, "thinnest_per_size": m}`, each optional (E4-05,
   Thin-wall cap). A wall of thickness `t` gets elements of `k t` where that is under `size_mm` and `t` is at least `m size_mm`. `k` is
   above 0, default 3 (`MESH_THIN_K`); `m` is from 0 to `1 / k`, default 1/30, so a `k` over 30 needs an `m`: without one the request is refused, and the text names `thinnest_per_size` and its upper limit. A `k` or `m` left out of the object is written at its default. `false` meshes every wall at `size_mm`.
 - `elements_per_turn`: *setting*, `mesher: gmsh`, a whole number of at least 3: how many elements Gmsh aims for around a full circle, so
-  a curved face is finer than a flat one (`Mesh.MeshSizeFromCurvature`). Default: off.
-- `min_size_mm`: *setting*, `mesher: gmsh`, above 0 and at most `size_mm`: the smallest element size Gmsh may choose
-  (`Mesh.MeshSizeMin`). Default: none.
+  a curved face is finer than `size_mm` where 2 pi times its radius over this number is less (`Mesh.MeshSizeFromCurvature`). Default: off.
+- `min_size_mm`: *setting*, `mesher: gmsh`, above 0 and at most `size_mm`: the smallest element size Gmsh may aim for
+  (`Mesh.MeshSizeMin`); some elements can still be smaller, for example at a short edge of the part. Default: none.
 - `mesher`: optional, `gmsh` (default) or `inhouse` (`rumi_mesh_inhouse::mesh_step`, one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`; or `rumi_mesh_inhouse::mesh_parts_run` for `parts`, Tet4 or Tet10). Any other value is `invalid_request`. `thermal_steady` and `thermal_transient` take `inhouse`, and their upstream is the in-house mesh run; `inspect` reads Gmsh and in-house mesh runs; `structural_static` reads a thermal run whose mesh run is Gmsh or in-house (`rumi_structural::run_static` with `options.mesh` for the latter, ADR-0074). The loads by face, `heat_source`, `pressure` and `gravity` are taken on either mesher.
 
 `parts` (roadmap row `own-meshers`; spec E4-18; approved 2026-12-08). Additive: a request without `parts` parses,
@@ -291,9 +297,11 @@ empty one, parses, runs and hashes as before.
   zero on the faces in the plane `axis = at_mm`.
 
 - `mounts`: array of either `{"face": "<name>", "u_mm": [a, b, c]}` or `{"at_mm": [x, y, z], "u_mm": [a, b, c]}`,
-  each component a number or `null` (left free); ADR-0019. A point mount may also have `within_mm`, a *setting* above 0 and at most the size of
+  each component a number or `null` (left free); ADR-0019. A point mount may also have `within_mm`, a number above 0 and at most the size of
   the mesh's largest element (the longest distance between two corners of one): the node nearest `at_mm` within that distance is held, the
-  lowest-numbered of equals. Default `COINCIDENT` (1e-6 mm), at which a point that is not at a node is `bad_mount`. With a `within_mm` given, the run has
+  lowest-numbered of equals. Default `COINCIDENT` (1e-6 mm), at which a point that is not at a node is `bad_mount`. A `within_mm` that is not above 0 is
+  `invalid_request`; one over the largest element is `bad_mount`, because the mesh is read first, and so is a point whose nearest place has more than one node (a split
+  interface has one for each side). It is part of the run id through the run's `mounts` input. With a `within_mm` given, the run has
   `mounts.json` and the result has the same list as `mounts`: `[{"mount": <index in mounts>, "node", "node_mm": [x, y, z], "distance_mm"}]`.
 
 - `nodal_stress`: boolean (default false). Deprecated (the user, 2026-12-08; ADR-0062): use `export: "regions"`
@@ -382,7 +390,7 @@ Each core error maps to exactly one kind; a kind is stable, `detail` is free tex
 | `invalid_mesh` | the mesh fails a `rumi-validate` check, or the in-house mesher fails (`mesh`, `thermal_steady` under `mesher: inhouse`); a Tet10 element folded for a displacement (`mesher: gmsh`; any tool that makes or opens the mesh, `inspect` included), or folded where the `structural_static` export or `modal` reads it (ADR-0099) | `Error::InvalidMesh`, `Error::Folded`, `Error::Failed` `mesh run` whose text is either's, `Error::Failed` `invalid mesh` (in-house, `rumi-structural`), `Error::Failed` `mesh-tet`, `mesh-surf …`, `mesh-inhouse overlay`, `inhouse`, `boundary`, `part build` and `tet10` (row `own-meshers`: a part the builder refuses from valid parameters, a Tet10 the curved boundary folds) and any other in-house `Failed` with no row above |
 | `unknown_face` | a `faces` entry that matches no face, several faces or a face another entry matches, or names no solid (row `step-faces`); a face name that no boundary tag has (convection `face`, mount `face`, and the `face` of `fixed_faces`, `flux`, `power` and `pressure`); a plane with no face | `Error::Failed` `face selection`, `mount`, `face match` |
 | `unknown_region` | a region with no material (isotropic or general), conductivity (or tensor) or (under `gravity`) density, or (`thermal_transient`) density or specific heat, or one of these for no region | `rumi_mesh::per_region` `Error::Failed` |
-| `bad_mount` | a point mount on no node, a mount with no component, conflicting constraints | `Error::Failed` `mount` |
+| `bad_mount` | a point mount on no node, a `within_mm` over the size of the mesh's largest element or whose nearest place has more than one node, a mount with no component, conflicting constraints | `Error::Failed` `mount` |
 | `solve_failed` | a singular or non-finite solve, including constraints leaving a rigid-body motion; a nodal temperature outside an expansion table (row `materials-2`); a `modal` eigen-solve that fails, or a base shake of a body with a rigid-body mode (row `modal`); a stress or a reaction that fails or is not finite (ADR-0099) | `Error::Failed` `elastic solve`, `conduction solve`, `cholesky`, `modal solve`, `base shake`, `element stress`, `nodal stress`, `reactions` |
 | `stale_run` | a run to read has an upstream run whose output files no longer hash as the run recorded (rewritten since): a `structural_static` on a thermal run whose mesh run was rewritten, or a `thermal_steady` or `inspect` on a mesh run likewise. The check runs before the upstream's files are opened, so a rewritten file that no longer parses is `stale_run`, not `io`. `detail` names the run and the file: `thermal run <id>: mesh run <id>: mesh.msh changed since it was read`. Fix: run the upstream tool and this one again | `rumi_jobs::Stale` (`check_upstream`, `Run::start`), reaching a core function as `Error::Failed` `stale run` |
 | `io` | any other file error | `Error::Io`, `Error::Names`, `Error::Summary`, `Error::Failed` `mesh run` whose text is one of these, `Error::Failed` `io`, `run` (in-house) |

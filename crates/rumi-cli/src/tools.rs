@@ -622,10 +622,10 @@ pub(crate) struct MeshRequest {
     /// `inhouse` with a `step_path` only: the largest gap at which the STEP's edges still close, in mm (> 0, finite). Absent, `rumi-core::tolerance::IMPORT_BOOLEAN` (1 um). Raise it for a file whose edges do not quite meet; near the size of a real feature it closes the feature. It does not join two solids that do not quite touch, as `gmsh`'s `boolean_tolerance_mm` does.
     #[serde(default)]
     import_tolerance_mm: Option<f64>,
-    /// `inhouse` only: the smallest angle the surface triangles aim for, in degrees (above 0, at most 30). Absent, 20. A larger one gives better-shaped triangles and more of them; near 30 a face may be refused. Where a triangle cannot reach it, the mesh is made and the result warns, but not at 20, the default, given or not.
+    /// `inhouse` only: the smallest angle the surface triangles aim for, in degrees (above 0, at most 30). Absent, 20. Up to about 25 a larger one usually gives better-shaped triangles and more of them; above that a face can get a few much worse ones, or be refused. Where a triangle cannot reach it, the mesh is made and the `mesh` tool's result warns (a thermal tool's does not), but not at 20, given or not. Where two parts bond, a triangle under 20 degrees, or under this angle if that is smaller, is refused.
     #[serde(default)]
     min_angle_deg: Option<f64>,
-    /// `inhouse` only: the largest angle between the surface's normals at two corners of one triangle, in rad (above 0, at most 1.5). Absent, 0.3. It sets the mesh where a surface curves tightly (a radius under about 1 mm at the default chord); elsewhere the chord does. A smaller one follows a small fillet more closely with more triangles.
+    /// `inhouse` only: the largest angle between the surface's normals at two corners of one triangle, in rad (above 0, at most 1.5). Absent, 0.3. It adds triangles where the radius is under about 12 x chord / angle² (1.3 mm at 0.3 rad and a chord of 0.01 mm, 12 mm at 0.1 rad); on larger radii the chord decides. A smaller one follows a small fillet more closely, and refines the larger radii under that limit too.
     #[serde(default)]
     surface_angle_rad: Option<f64>,
     /// `inhouse` only: how fast the elements may grow away from the surface and from a thin wall, in mm per mm (above 0, finite). Absent, 0.35. A smaller one gives more nodes inside; a larger one fewer, and flatter elements under a fine surface.
@@ -634,10 +634,10 @@ pub(crate) struct MeshRequest {
     /// `inhouse` only: `false`, or `{"size_per_thickness", "thinnest_per_size"}`. A wall thinner than `size_mm` over `size_per_thickness` gets elements of `size_per_thickness` times its thickness, unless it is thinner than `thinnest_per_size` times `size_mm`. Absent, 3 and 1/30; `false` meshes every wall at `size_mm`, which is faster and leaves flat elements in a thin wall.
     #[serde(default)]
     thin_walls: Option<ThinWallsDto>,
-    /// `gmsh` only: how many elements Gmsh aims for around a full circle (a whole number, at least 3), so a curved face is finer than a flat one. Absent, Gmsh does not look at curvature. Give `min_size_mm` with it: a tiny fillet asks for tiny elements.
+    /// `gmsh` only: how many elements Gmsh aims for around a full circle (a whole number, at least 3), so a face is finer than `size_mm` where its radius is under about `size_mm` x this number / 6.3. Absent, Gmsh does not look at curvature. Give `min_size_mm` with it: a tiny fillet asks for tiny elements.
     #[serde(default, deserialize_with = "elements_per_turn")]
     elements_per_turn: Option<u32>,
-    /// `gmsh` only: the smallest element size Gmsh may choose, in mm (above 0, at most `size_mm`). Absent, none.
+    /// `gmsh` only: the smallest element size Gmsh may aim for, in mm (above 0, at most `size_mm`); some elements can still be smaller, for example at a short edge of the part. Absent, none.
     #[serde(default)]
     min_size_mm: Option<f64>,
 }

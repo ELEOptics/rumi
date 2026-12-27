@@ -47,7 +47,8 @@ pub enum Mount {
     /// The mesh node at `at`, within `rumi_core::tolerance::COINCIDENT`.
     Point { at: Point3, u: [Option<Length>; 3] },
     /// The mesh node nearest `at`, the lowest-numbered of equals, when it is within `within`: above zero and at most the mesh's longest
-    /// edge. The run's `mounts.json` names the node and its distance.
+    /// edge. Refused when another node is at the same place, as on a split interface. The run's `mounts.json` names the node and its
+    /// distance.
     NearPoint {
         at: Point3,
         within: DistTol,
@@ -240,7 +241,7 @@ fn support_forces(
 /// mounts in order; `mount::resolve_owned`). A mount naming no face tag (the error lists the known ones), a face
 /// mount whose tag has no node (the error names the mount), a point mount on no mesh node within
 /// `rumi_core::tolerance::COINCIDENT`, a point mount with a non-finite coordinate (the error names the mount), a
-/// point mount within `COINCIDENT` of more than one node (the error names the node ids), a mount whose `u` gives
+/// point mount within `COINCIDENT` of more than one node, or nearest to such a place (the error names the node ids), a mount whose `u` gives
 /// none of x, y, z ("no component given"), a mount whose `u` gives a non-finite value (the error names the mount,
 /// the axis and the value), or a component two constraints give different values is `Error::Failed` (`mount`).
 /// Constraints that leave a rigid-body motion, none at all included, are `Error::Failed` (`elastic solve`).

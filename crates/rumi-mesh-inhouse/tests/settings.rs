@@ -132,6 +132,7 @@ fn an_angle_not_reached_is_warned_of() {
     let worst = smallest_angle(&mesh);
     assert!(worst < 29.9, "the fixture reaches the angle: {worst}");
     assert!(text.contains("the 30 degrees asked for"), "{text}");
+    assert!(text.contains("a smaller min_angle_deg"), "what to do: {text}");
     assert!(
         text.contains(&format!("{:.2} degrees", (worst * 100.0).floor() / 100.0)),
         "{worst}: {text}"

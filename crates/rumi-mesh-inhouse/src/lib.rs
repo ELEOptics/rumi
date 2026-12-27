@@ -225,7 +225,7 @@ impl Settings {
         Some(format!(
             "min_angle_deg: the surface triangles do not all reach the {asked} degrees asked for. The worst has {:.2} degrees, on \
              face {face} near ({x:.3}, {y:.3}, {z:.3}) mm; {} of {all} are under {asked}, on {faces} face(s). Where edges meet at a \
-             sharp angle or run close together no mesh reaches it; elsewhere a smaller size_mm can help.",
+             sharp angle or run close together no mesh reaches it; elsewhere a smaller min_angle_deg or size_mm can help.",
             (worst * 100.0).floor() / 100.0,
             under.len(),
         ))
