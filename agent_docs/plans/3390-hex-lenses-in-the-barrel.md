@@ -132,7 +132,7 @@ the band and the margin); A3's largest corner-node difference against CalculiX. 
 | #3484 | ADR-0088 and `TIE_REACH` say the reach is in the face's plane (CR #3483) | wording only, because #3474 brought the code back to ADR-0079 and these two texts own the rule; considered leaving it to the ADR's verdict, ruled out because the user would then decide on the old rule | `agent_docs/adr/0088-hex-lens-ties.md` (core), `crates/rumi-core/src/tolerance.rs` (core, one doc comment) | rustdoc and the docs build | A tie refuses a gap normal to the master face |
 | #3485 | `drop_regions`: a malformed mesh is refused, and not blamed on `hex_solids` | an own `what` for a face no cell owns, because the tools map `drop` to the caller's request; a quad tag is refused because dropping it is silent; considered restoring the quad code, ruled out because no accepted mesh has quads | `crates/rumi-mesh/src/merge.rs`, `crates/rumi-mesh/README.md`, `crates/rumi-mcp/src/hex_lenses.rs` (doc), `crates/rumi-mcp/src/tools.rs` | `merge::tests` on a quad tag; `tools::tests` on the error's kind | `drop_regions`: no quad code, and an unowned triangle is an error |
 
-### M2: The structural run on the tied mesh GitHub: `P3390 M2: The structural run on the tied mesh`
+### M2: The structural run on the tied mesh ✅ done 2026-12-28 GitHub: `P3390 M2: The structural run on the tied mesh`
 
 Demo: `rumi structural_static` on M1's thermal run prints a run id; `stress.json` has hex and wedge entries; a picture
 of `u_z` on the six optical faces; A4's table (mean `u_z` per face, both runs at both sizes, the band and the margin)
@@ -245,3 +245,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-28 headless: stale-doc CR #3553 accepted as work item #3554 in M2 (wording only; its Core file, spec E8-01, is one the plan's approval lists) (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-28 headless: #3551, #3552 and #3554 done (fc00a077; full gate 2181 passed, 0 failed, 7 ignored). Review M2 round 9: 0 blocking; backlog #3555 into M2, both findings in one item (row: milestone acceptance within the plan). The count fell from 3 to 2, so the breaker is not tripped.
 - 2026-12-28 headless: #3555 done (328c08da; full gate 2182 passed, 0 failed, 7 ignored); its assertions are in a new test, since the commit hook asks for one. Review M2 round 10: 0 blocking; backlog #3556 into M2 (row: milestone acceptance within the plan).
+- 2026-12-28 headless: #3556 done (a1c84c9c; full gate 2182 passed, 0 failed, 7 ignored). Review M2 round 11: 0 blocking, no findings. M2 ticked again and accepted: A4 and A5 have machine oracles and no `proposed` ADR was exercised (row: milestone acceptance within the plan).
