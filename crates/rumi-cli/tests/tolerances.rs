@@ -43,12 +43,12 @@ pub const EXACT_INTEGRAL_REL: f64 = 1e-9;
 
 /// R9's band (roadmap R9) for `tests/hex_lenses.rs`: the factor on the larger of the tied run's own change under one
 /// halving of its size and the all-tet run's own change under its last halving, dimensionless (ADR-0086, the user
-/// 2026-12-19; `rumi-mesh-axi/tests/tolerances.rs` has the same constant and the argument). The tied run is off the
-/// extrapolated all-tet value by at most the sum of the two runs' errors, each about its own change under a halving
-/// or less (order 1 or better), and that sum is at most twice the larger change.
+/// 2026-12-19; `crates/rumi-mesh-inhouse/tests/tolerances.rs` has the same constant and the argument). The tied run is
+/// off the extrapolated all-tet value by at most the sum of the two runs' errors, each about its own change under a
+/// halving or less (order 1 or better), and that sum is at most twice the larger change.
 pub const BAND_FACTOR: f64 = 2.0;
 
 /// The order of the Richardson extrapolation of the all-tet value in `tests/hex_lenses.rs`, dimensionless: 2, the
-/// order of a Tet10 field's nodal error in a smooth solution (`rumi-mesh-axi/tests/band.rs` extrapolates the same
-/// way, `t2 + (t2 - t1) / 3`, which is `2^2 - 1`).
+/// order of a Tet10 field's nodal error in a smooth solution (`crates/rumi-mesh-inhouse/tests/axi_band.rs` extrapolates
+/// the same way, `t2 + (t2 - t1) / 3`, which is `2^2 - 1`).
 pub const RICHARDSON_ORDER: i32 = 2;

@@ -198,7 +198,8 @@ barrel the all-Tet10 Gmsh run's, sizes `H` = 2 mm and `H/2`; the load case and t
 `crates/rumi-cli/tests/hex_lenses.rs` (the barrel side of each seat is the slave). The band numbers are printed by
 `cargo test -p rumi-cli --test hex_lenses -- --nocapture`. The CalculiX gaps are printed only in part (the structural
 matched ones); the others came from temporary prints in the same tests. The spike's numbers are on [#3399]; its tables
-weight a tet face's mid-edge nodes as `band.rs` does, so its all-tet means differ from these, which weight corners.
+weight a tet face's mid-edge nodes as `crates/rumi-mesh-inhouse/tests/axi_band.rs` does, so its all-tet means differ
+from these, which weight corners.
 
 **Reach used.** `TIE_REACH` = 0.1 of the nearest master edge, in the face's plane (ADR-0088). The smallest circle tied on
 has radius 5.5 mm, so at `H` = 2 mm the sagitta is `l/(8ρ)` = 0.046 of the edge.

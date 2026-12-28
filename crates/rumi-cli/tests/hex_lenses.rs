@@ -672,9 +672,14 @@ fn a_thermal_run_on_hex_lenses_takes_the_gmsh_settings() {
     let root = runs("hex_lenses_gmsh_settings");
     let plain = mesh_request(H_MM, true);
     let mut set = plain.clone();
-    set["elements_per_turn"] = json!(12);
-    let meshed = run_ok("mesh", &set, &root).run_id;
-    assert_ne!(meshed, run_ok("mesh", &plain, &root).run_id);
+    set["elements_per_turn"] = json!(24);
+    let [(meshed, nodes), (unset, unset_nodes)] = [&set, &plain].map(|request| {
+        let out = run_ok("mesh", request, &root);
+        let nodes = out.result["nodes"].as_u64().expect("nodes");
+        (out.run_id, nodes)
+    });
+    assert_ne!(meshed, unset);
+    assert_ne!(nodes, unset_nodes);
     let thermal = run_ok("thermal_steady", &thermal_request(&set), &root).run_id;
     let manifest = read_json(&root.join(&thermal).join("manifest.json"));
     assert_eq!(manifest["upstream"], json!([meshed]));
