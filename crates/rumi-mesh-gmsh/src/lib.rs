@@ -1179,6 +1179,19 @@ $EndElements\n";
         assert!(text.contains("not JSON"), "{text}");
     }
 
+    /// A whole number of more digits than Python reads ends in an answer that says so, with no traceback.
+    // oracle: spec agent_docs/oracles/gmsh.md step 3: a malformed map fails with a `heal.json:` line.
+    #[test]
+    fn heal_number_too_long_is_an_error_saying_so() {
+        let heal = format!(r#"{{"drop": [{}]}}"#, "9".repeat(5000));
+        let text = heal_error("rumi-mesh-gmsh-heal-longnumber", "two_slab", &heal);
+        assert!(
+            text.contains("heal.json: a whole number has more than"),
+            "{text}"
+        );
+        assert!(!text.contains("Traceback"), "{text}");
+    }
+
     /// #677: a `heal.json` of the wrong shape (not an object, or an extra key) fails naming the shape.
     #[test]
     fn heal_wrong_shape_fails_naming_the_keys() {
@@ -1406,6 +1419,19 @@ $EndElements\n";
     }
 
     #[test]
+    fn faces_map_number_too_long_is_an_error_saying_so() {
+        // Python reads at most 4300 digits of a whole number (3.11 and later); a longer one died in a traceback.
+        // oracle: spec agent_docs/oracles/gmsh.md (a malformed map is an error, naming the file)
+        let faces = format!(r#"{{"glass:top": [5, 5, {}]}}"#, "9".repeat(5000));
+        let text = faces_map_error("rumi-mesh-gmsh-longnumber", faces).to_string();
+        assert!(
+            text.contains("faces.json: a whole number has more than"),
+            "{text}"
+        );
+        assert!(!text.contains("Traceback"), "{text}");
+    }
+
+    #[test]
     fn faces_map_deeply_nested_is_not_json() {
         // #160's reproduction: nesting past Python's recursion limit died in a RecursionError traceback.
         // oracle: spec agent_docs/oracles/gmsh.md
@@ -1454,7 +1480,8 @@ $EndElements\n";
 
     /// Writes `dir/python-latin1`, a `python3` wrapper that runs under `locale`. A host without the
     /// locale falls back to C (and PEP 538 to UTF-8), so the wrapper exits non-zero naming the
-    /// encoding it got, rather than letting a test pass without a Latin-1 decode.
+    /// encoding it got, rather than letting a test pass without a Latin-1 decode. `-X utf8=0` is for Python 3.15 and later,
+    /// which decode as UTF-8 whatever the locale unless told not to; `-I` makes Python ignore `PYTHONUTF8`.
     fn python_in_locale(dir: &Path, locale: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let python = dir.join("python-latin1");
@@ -1463,11 +1490,11 @@ $EndElements\n";
             format!(
                 "#!/bin/sh\n\
                  export LC_ALL={locale} PYTHONUTF8=0\n\
-                 python3 -c 'import codecs, locale, sys\n\
+                 python3 -X utf8=0 -c 'import codecs, locale, sys\n\
                  got = locale.getpreferredencoding(False)\n\
                  if codecs.lookup(got).name != \"iso8859-1\":\n    \
                  sys.exit(\"python-latin1: locale encoding is %s, not ISO8859-1\" % got)' || exit 1\n\
-                 exec python3 \"$@\"\n"
+                 exec python3 -X utf8=0 \"$@\"\n"
             ),
         )
         .unwrap();
