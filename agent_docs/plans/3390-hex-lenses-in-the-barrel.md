@@ -1,6 +1,6 @@
 # Plan #3390: Hex lenses in the tet barrel, triplet
 
-Status: approved
+Status: done
 Branch: `plan/3390-hex-lenses-in-the-barrel` PR: the draft PR from this branch Depends on: plan #3227 (row AU, merged 2026-12-15, PR #3245), row AW (PR #3115, merged 2026-12-13), plan #3304 (row AV, merged 2026-12-22, PR #3386) Roadmap: `agent_docs/roadmap.md`, row AX
 Course check: M1 — M1 ties the hex lenses to the barrel and runs the thermal solve on the mixed mesh, against the all-tet value at two sizes and against CalculiX. Its spike measures both straight after the tie works, before the tool wiring. The tie on a curved quad master and R9's band on the assembly are the plan's riskiest assumptions; M2 only adds the structural solve on the same mesh and tie. Switch signals: the M1 spike's table or M1's demo shows a mean temperature on an `opt:` face outside R9's band of the all-tet value, or rumi and CalculiX on the same mixed mesh and equations differing at an `opt:` face corner node by more than `XCHECK_T`, or M1 passes 28 items (twice its 14)
 
@@ -246,3 +246,6 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-28 headless: #3551, #3552 and #3554 done (fc00a077; full gate 2181 passed, 0 failed, 7 ignored). Review M2 round 9: 0 blocking; backlog #3555 into M2, both findings in one item (row: milestone acceptance within the plan). The count fell from 3 to 2, so the breaker is not tripped.
 - 2026-12-28 headless: #3555 done (328c08da; full gate 2182 passed, 0 failed, 7 ignored); its assertions are in a new test, since the commit hook asks for one. Review M2 round 10: 0 blocking; backlog #3556 into M2 (row: milestone acceptance within the plan).
 - 2026-12-28 headless: #3556 done (a1c84c9c; full gate 2182 passed, 0 failed, 7 ignored). Review M2 round 11: 0 blocking, no findings. M2 ticked again and accepted: A4 and A5 have machine oracles and no `proposed` ADR was exercised (row: milestone acceptance within the plan).
+- 2026-12-28 headless: `CLAUDE.md` commands re-verified after the catch-up: `rumi tools` runs; the `rumi-mcp-mesh`, `-thermal` and `-structural` bins are in `crates/rumi-cli/src/bin/`; the Gmsh venv has 4.15.2; the named scripts exist and `scripts/push.sh` ran them. The tests the Outcomes name under `crates/rumi-mcp/` are in `crates/rumi-cli/` since ADR-0102.
+- 2026-12-28 headless: Status done; roadmap row AX marked done. The row took 49 items against 18 planned; the kill check (72) did not fire.
+- 2026-12-28 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
