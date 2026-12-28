@@ -3637,6 +3637,10 @@ mod tests {
         let start = format!("the worst angle of the mesh's tets is {angle} degrees,");
         assert!(mixed.starts_with(&start), "{mixed}");
         assert!(mixed.contains("The worst tet is"), "{mixed}");
+        assert!(
+            mixed.contains("The worst tet is in \"barrel\" at (0.250, 0.250, 0.025) mm."),
+            "{mixed}"
+        );
 
         mesh.wedges.clear();
         mesh.regions.pop();
