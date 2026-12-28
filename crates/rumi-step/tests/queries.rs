@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use rumi_brep::query::{closest_point, edge_tangent, face_normal, point_on_face};
 use rumi_brep::{Brep, EdgeId, FaceId, query};
-use rumi_core::tolerance::{BREP_DEFAULT, IMPORT_BOOLEAN, IMPORT_COOKE, ORACLE_BBOX};
+use rumi_core::tolerance::{BREP_DEFAULT, COINCIDENT, IMPORT_BOOLEAN, IMPORT_COOKE, ORACLE_BBOX};
 use rumi_core::units::{Length, Param, Point3, Vector3};
 use rumi_validate::BrepChecks;
 
@@ -224,4 +224,83 @@ fn closest_point_on_every_cooke_edge_is_on_its_face() {
             .take(3)
             .collect::<Vec<_>>()
     );
+}
+
+/// Given the flat end of a cylinder of 5 mm radius (`band.step`); when the middle of it is asked for; then it is on that face.
+///
+/// oracle: closed-form the cylinder's axis is Z, and the end meets it at z = 0.05
+#[test]
+fn the_middle_of_a_cylinders_end_is_on_it() {
+    let model = read("band");
+    let brep = &model.solids[0].brep;
+    let end = faces(brep)[1];
+    let middle = pt(0.0, 0.0, 0.05);
+    let near = closest_point(brep, end, middle).unwrap().distance.value();
+    assert!(near <= ORACLE_BBOX.length().value(), "{near} mm off");
+    assert!(point_on_face(brep, end, middle).unwrap());
+}
+
+/// Given the faces with a loop that ends at another `v` than it starts at; when points along that `v` are asked for; then each is on
+/// the face where the points a little above and below it are.
+///
+/// oracle: property a face holds the points between two of its points this close
+#[test]
+fn a_point_level_with_the_gap_of_a_loop_is_on_its_face() {
+    let step = COINCIDENT.length().value();
+    let mut wrong = Vec::new();
+    let mut asked = 0;
+    for stem in [
+        "apex",
+        "band",
+        "band_skew",
+        "boss",
+        "cut_hole",
+        "ring",
+        "triplet",
+    ] {
+        for (k, solid) in read(stem).solids.iter().enumerate() {
+            let brep = &solid.brep;
+            for f in faces(brep) {
+                let face = brep.face(f);
+                let surface = brep.surface(face.surface);
+                let on = |u: f64, v: f64| {
+                    let at = surface.evaluate(Param::new(u), Param::new(v));
+                    at.is_ok_and(|at| point_on_face(brep, f, at).unwrap())
+                };
+                for &l in &face.loops {
+                    if query::turns(brep, l).unwrap() != [0, 0] {
+                        continue;
+                    }
+                    let mut path = Vec::new();
+                    for &t in &brep.loop_(l).trims {
+                        let t = brep.trim(t);
+                        let (a, z) = (t.domain.0.value(), t.domain.1.value());
+                        for i in 0..=16 {
+                            let at = Param::new(a + (z - a) * f64::from(i) / 16.0);
+                            let q = brep.curve2d(t.curve).evaluate(at).unwrap();
+                            path.push([q.x.value(), q.y.value()]);
+                        }
+                    }
+                    let (first, last) = (path[0], path[path.len() - 1]);
+                    if first[1] == last[1] {
+                        continue;
+                    }
+                    let v = first[1].min(last[1]);
+                    let lo = path.iter().map(|q| q[0]).fold(f64::INFINITY, f64::min);
+                    let hi = path.iter().map(|q| q[0]).fold(f64::NEG_INFINITY, f64::max);
+                    let level: Vec<f64> = (1..20)
+                        .map(|i| lo + (hi - lo) * f64::from(i) / 20.0)
+                        .filter(|&u| on(u, v - step) && on(u, v + step))
+                        .collect();
+                    asked += level.len();
+                    let off = level.iter().filter(|&&u| !on(u, v)).count();
+                    if off > 0 {
+                        wrong.push(format!("{stem} {k} face {}: {off} of 19", f.index()));
+                    }
+                }
+            }
+        }
+    }
+    assert!(asked > 0, "no loop has a gap, so nothing was asked");
+    assert!(wrong.is_empty(), "{} faces: {wrong:#?}", wrong.len());
 }
