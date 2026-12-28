@@ -244,8 +244,19 @@ impl Settings {
         ))
     }
 
-    /// `e` with the settings given that are not at their defaults, one of which may be the cause: the mesher's own errors name none.
+    /// `e`, of a mesh that failed, with the settings given that are not at their defaults, one of which may be the cause: the mesher's own
+    /// errors name none. Never the walls to treat as thin: where they matter, the error is that of the run without them
+    /// ([`or_without_cap_of`]).
     fn blame(&self, e: Error) -> Error {
+        self.blame_with(e, false)
+    }
+
+    /// [`Self::blame`] for a step after the mesh (Tet10), where the thin walls may be the cause too.
+    fn blame_after(&self, e: Error) -> Error {
+        self.blame_with(e, true)
+    }
+
+    fn blame_with(&self, e: Error, thin_walls: bool) -> Error {
         let mut given = Vec::new();
         if let Some(a) = self
             .min_angle
@@ -261,7 +272,7 @@ impl Settings {
         }
         match self.thin_walls {
             ThinWallSetting::Off => given.push("thin_walls false".to_string()),
-            ThinWallSetting::On(w) if w != ThinWalls::default() => {
+            ThinWallSetting::On(w) if thin_walls && w != ThinWalls::default() => {
                 given.push(thin_walls_text(&w));
             }
             _ => {}
@@ -420,9 +431,20 @@ fn or_without_cap_of<T>(
     };
     match run(&mut cap) {
         Err(first) if cap.used => {
-            let made = run(&mut Cap {
+            let again = run(&mut Cap {
                 on: false,
                 used: false,
+            });
+            let made = again.map_err(|e| match e {
+                Error::Failed { what, detail } if matches!(asked, ThinWallSetting::On(_)) => {
+                    Error::Failed {
+                        what,
+                        detail: format!(
+                            "{detail}; this is with thin walls at size_mm; with thin_walls as given it failed too: {first}"
+                        ),
+                    }
+                }
+                e => e,
             })?;
             let mut dropped = first.to_string();
             if let ThinWallSetting::On(walls) = asked {
@@ -3083,7 +3105,7 @@ pub fn mesh_step_set(
         if order == Order::Quadratic {
             made.mesh = promote_solids_at(&made.mesh, &model, queries, &made.chords)
                 .and_then(validated)
-                .map_err(|e| made.gaps.blame(e))?;
+                .map_err(|e| settings.blame_after(made.gaps.blame(e)))?;
         }
         made.note_angle(settings);
         Ok(made)
@@ -3329,7 +3351,7 @@ pub fn mesh_parts_run_set(
         if order == Order::Quadratic {
             made.mesh = tet10::promote_at(&made.mesh, &parts, &made.chords)
                 .and_then(validated)
-                .map_err(|e| made.gaps.blame(e))?;
+                .map_err(|e| settings.blame_after(made.gaps.blame(e)))?;
         }
         made.note_angle(settings);
         Ok(made)
@@ -5646,6 +5668,48 @@ mod tests {
         }
         assert!(!warned(ThinWallSetting::Default).contains("thin_walls"));
         std::fs::remove_dir_all(root.parent().expect("the scratch directory")).unwrap();
+    }
+
+    /// Given runs that fail under the thin-wall cap and again without it; when the caller gave `thin_walls`; then the error is the second
+    /// run's and says that thin walls were tried first, with that error; without the setting, it is the second run's alone.
+    /// oracle: property the walls a caller asked for are not the cause of an error at `size_mm`, so the text must not say that they are
+    #[test]
+    fn a_failure_with_and_without_the_cap_says_both() {
+        let run = |cap: &mut Cap| -> Result<(), Error> {
+            cap.used = cap.on;
+            Err(Error::Failed {
+                what: "mesh",
+                detail: if cap.on { "first" } else { "second" }.into(),
+            })
+        };
+        let walls = ThinWallSetting::On(ThinWalls::default());
+        let detail = |asked| match or_without_cap_of(asked, run) {
+            Err(Error::Failed { detail, .. }) => detail,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(detail(ThinWallSetting::Default), "second");
+        let both = detail(walls);
+        assert!(
+            both.starts_with("second; ") && both.contains("mesh: first"),
+            "{both}"
+        );
+        let settings = Settings {
+            thin_walls: ThinWallSetting::On(ThinWalls {
+                size_per_thickness: Ratio::new(2.0),
+                ..ThinWalls::default()
+            }),
+            growth: Some(Ratio::new(0.5)),
+            ..Settings::default()
+        };
+        let failed = || Error::Failed {
+            what: "mesh",
+            detail: "second".into(),
+        };
+        let told = settings.blame(failed()).to_string();
+        assert!(
+            told.contains("growth 0.5") && !told.contains("thin_walls"),
+            "{told}"
+        );
     }
 
     /// Given a plate that meshes under the thin-wall cap and a prism with no thin wall; when each is meshed into a run; then the run

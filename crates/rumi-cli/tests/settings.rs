@@ -195,6 +195,8 @@ fn the_import_tolerance_is_at_most_the_chord() {
     for (chords, most) in [
         (json!({}), 0.01),
         (json!({"size_mm": 20.0}), 0.02),
+        // 0.001 x 12.2 is a little under 0.0122 as a float.
+        (json!({"size_mm": 12.2}), 0.0122),
         (json!({"chord_mm": 0.05}), 0.05),
         (by_tag, 0.004),
         (json!({"chord_mm": 0.0005}), 0.001),
@@ -221,7 +223,7 @@ fn the_import_tolerance_is_at_most_the_chord() {
             e.detail
         );
         assert!(
-            e.detail.contains(&format!("to {most} mm")),
+            e.detail.contains(&format!("to {most} mm, ")),
             "{chords}: {}",
             e.detail
         );

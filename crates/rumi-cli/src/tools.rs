@@ -619,7 +619,7 @@ pub(crate) struct MeshRequest {
     /// `mesh` only. The result warns when an element has a dihedral angle under this, in degrees (0 to 70; 0 turns the warning off). Absent, 15, where results near the element start to suffer. It changes the warning, not the mesh, and is not part of the run id.
     #[serde(default)]
     warn_angle_deg: Option<f64>,
-    /// `inhouse` with a `step_path` only: how far a point of an edge may lie off its surface, or off a pole or seam of it, and still count as on it, in mm (from 1e-9 to the smallest chord of the request, which is 0.01 when no chord is given and `size_mm` is at most 10). Absent, 0.001, which is always allowed. Raise it when a STEP file is refused while it is read. Too high a value takes a small feature for a point, and the file is refused or meshed differently. It doesn't close gaps, and it doesn't join two solids.
+    /// `inhouse` with a `step_path` only: how far a point of an edge may lie off its surface, or off a pole or seam of it, and still count as on it, in mm (from 1e-9 to the smallest of `chord_mm`, which is 0.01 when not given and `size_mm` is at most 10, and `chord_by_tag`). Absent, 0.001, which is always allowed. Raising it can help when a STEP file is refused while it is read. Too high a value takes a small feature for a point, and the file is refused or meshed differently. It doesn't close gaps, and it doesn't join two solids.
     #[serde(default)]
     import_tolerance_mm: Option<f64>,
     /// `inhouse` only: the smallest angle the surface triangles aim for, in degrees (above 0, at most 30). Absent, 20. Up to about 25 a larger one usually gives better-shaped triangles and more of them; above that a face can get a few much worse ones, or be refused. Where a triangle cannot reach it, the mesh is made and the `mesh` tool's result warns (a thermal tool's does not), but not at 20, given or not. Where two parts bond, a triangle under 20 degrees, or under this angle if that is smaller, is refused.
@@ -634,7 +634,7 @@ pub(crate) struct MeshRequest {
     /// `inhouse` only: `false`, or `{"size_per_thickness", "thinnest_per_size"}`. A wall thinner than `size_mm` over `size_per_thickness` gets elements of `size_per_thickness` times its thickness, unless it is thinner than `thinnest_per_size` times `size_mm`. Absent, 3 and 1/30; `false` meshes every wall at `size_mm`, which is faster and leaves flat elements in a thin wall. Very fine values can take minutes. If the mesh fails with thin walls treated, it is made again at `size_mm` and the `mesh` tool's result warns.
     #[serde(default)]
     thin_walls: Option<ThinWallsDto>,
-    /// `gmsh` only: how many elements Gmsh aims for around a full circle (a whole number, at least 3), so a face is finer than `size_mm` where its radius is under about `size_mm` x this number / 6.3. Absent, Gmsh does not look at curvature. It has no upper limit: on a ball the number of elements grows with its cube, to 2 million at 300. Give `min_size_mm` with it: a tiny fillet asks for tiny elements.
+    /// `gmsh` only: how many elements Gmsh aims for around a full circle (a whole number, at least 3), so a face is finer than `size_mm` where its radius is under about `size_mm` x this number / 6.3. Absent, Gmsh does not look at curvature. A large one is not refused, and costs time and memory: on a ball the number of elements grows with its cube, to 2 million at 300. Give `min_size_mm` with it: a tiny fillet asks for tiny elements.
     #[serde(default, deserialize_with = "elements_per_turn")]
     elements_per_turn: Option<u32>,
     /// `gmsh` only: the smallest element size Gmsh may aim for, in mm (above 0, at most `size_mm`); some elements can still be smaller, for example at a short edge of the part. Absent, none.
@@ -650,7 +650,8 @@ fn elements_per_turn<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option
     match given.as_u64().map(u32::try_from) {
         Some(Ok(n)) => Ok(Some(n)),
         _ => Err(D::Error::custom(format!(
-            "elements_per_turn: {given} must be a whole number, at least 3"
+            "elements_per_turn: {given} must be a whole number from 3 to {}",
+            u32::MAX
         ))),
     }
 }
@@ -704,7 +705,7 @@ impl MeshRequest {
             MesherDto::Gmsh => {
                 if self.import_tolerance_mm.is_some() {
                     return bad(
-                        "import_tolerance_mm: mesher inhouse only; for gmsh use boolean_tolerance_mm, the tolerance that bonds the solids"
+                        "import_tolerance_mm: mesher inhouse only. boolean_tolerance_mm, for gmsh, is something else: it bonds solids that do not quite touch"
                             .into(),
                     );
                 }
@@ -731,16 +732,19 @@ impl MeshRequest {
                     "import_tolerance_mm: with a step_path only; parts are not read".into(),
                 );
             }
-            // Its default is always taken, given or not: the two are one run.
+            let default = rumi_core::tolerance::IMPORT_BOOLEAN.length().value();
             let least = rumi_core::tolerance::BREP_FLOOR.length().value();
-            let chord = self.chords().smallest(Length::new(self.size_mm));
-            let most =
-                (chord.length().value()).max(rumi_core::tolerance::IMPORT_BOOLEAN.length().value());
-            if !(least..=most).contains(&mm) {
+            let most = self.import_limit().value();
+            // As the text writes it: 0.001 times a size can be a little off the decimal the caller reads and sends back.
+            let rounded = |x: f64| format!("{x:.11e}").parse().unwrap_or(x);
+            let told = rounded(most);
+            if !(least..=most.max(told)).contains(&mm) {
+                let every =
+                    rumi_mesh_inhouse::Chords::default().smallest(Length::new(self.size_mm));
+                let every = rounded(every.length().value());
                 return bad(format!(
-                    "import_tolerance_mm: {mm} must be from {least:e} to {most} mm, the smallest chord of the request (at least \
-                     the default, {})",
-                    rumi_core::tolerance::IMPORT_BOOLEAN.length().value()
+                    "import_tolerance_mm: {mm} must be from {least:e} to {told} mm, the smallest of chord_mm ({every} when not given) \
+                     and chord_by_tag; {default} is always allowed"
                 ));
             }
         }
@@ -748,6 +752,14 @@ impl MeshRequest {
         self.gmsh_settings()
             .check(Length::new(self.size_mm))
             .or_else(|e| bad(e.to_string()))
+    }
+
+    /// The largest `import_tolerance_mm`: the smallest chord of the request, or the field's default where that is larger, since the
+    /// default given and left out are one run.
+    fn import_limit(&self) -> Length {
+        let chord = self.chords().smallest(Length::new(self.size_mm)).length();
+        let default = rumi_core::tolerance::IMPORT_BOOLEAN.length();
+        Length::new(chord.value().max(default.value()))
     }
 
     /// The request's settings as the in-house mesher's, in range.
@@ -939,7 +951,9 @@ impl MeshRequest {
         // The in-house run's own field; `check_settings` has refused a bad one and one for the other mesher.
         let boolean_tolerance = match self.boolean_tolerance_mm {
             None if self.import_tolerance_mm.is_some() => {
-                Length::new(self.import_tolerance_mm.unwrap_or_default())
+                // `check_settings` takes the limit as its text rounds it, which can be a little over the chord itself.
+                let given = self.import_tolerance_mm.unwrap_or_default();
+                Length::new(given.min(self.import_limit().value()))
             }
             None => rumi_core::tolerance::IMPORT_BOOLEAN.length(),
             // Hardening for a `MeshRequest` built in Rust: the JSON parse already rejects out-of-range numbers.

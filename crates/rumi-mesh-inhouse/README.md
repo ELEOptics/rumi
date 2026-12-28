@@ -143,7 +143,7 @@ One or several solids per model. Several solids become one bonded mesh (below).
 - A run under the thin-wall cap that fails, at the surface, the overlay, the volume or a check, is run once more without it
   (`or_without_cap`), and that mesh or error is the result, so the cap refuses no model that meshes without it. Such a model takes both runs' time,
   and nothing in the result says that the cap was dropped: a `warning:` line on stderr does, with the capped run's error. A run directory keeps that error in
-  `thin_wall_cap.json`, and each reuse of the run warns again. With `Settings::thin_walls` given, the text names those values. There is no second run where the cap left every surface as it was. Tet10's mid nodes and the check that a named face kept a triangle
+  `thin_wall_cap.json`, and each reuse of the run warns again. With `Settings::thin_walls` given, the text names those values, and when both runs fail the error has both texts. There is no second run where the cap left every surface as it was. Tet10's mid nodes and the check that a named face kept a triangle
   (`faces::reached`) come after and are not covered.
 - An edge or vertex the file puts farther off its face than the chord is meshed and warned of (`gaps.rs`, ADR-0093): on stderr before the mesh,
   in the error when the mesh fails, and in the run's `file_gaps.json`, which each reuse says again. `run_warnings(run_dir)` gives those

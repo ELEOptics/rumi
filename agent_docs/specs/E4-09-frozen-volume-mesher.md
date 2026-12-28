@@ -139,8 +139,9 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
   a hundredth of a degree (CR [#3520]): the angle asked for, the smallest one reached, its face (or the two regions) and place, how many triangles are under it and on how many
   faces. A text names the solid's part when there are several. The texts go to stderr when the mesh is made and
   again on every reuse of the run. The run's id does not depend on it, and any other run has no such file.
-- Errors (CR [#3520]): when the mesh fails under a setting that is given and not at its default, the error's detail ends with those settings and their
-  values as a possible cause.
+- Errors (CR [#3520]): when the mesh ends in `Failed` with a setting given and not at its default, the detail ends with those settings and their
+  values as a possible cause. The walls of a `thin_walls` given are not among them, because the error is that of the run without the cap; the detail then also
+  has the error under the cap.
 - Errors: `Failed { what: "chord" }` for a chord not finite, not above zero or over `h`, before anything is read or
   meshed; and for a tag no face has, before the runs root is touched for parts, and leaving no run for a STEP.
 - Run: `params.json` adds `chord_mm` (when `default` is given) and `chord_by_tag` (`[{"chord_mm", "tag"}]`, sorted by
