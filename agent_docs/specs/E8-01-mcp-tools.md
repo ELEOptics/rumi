@@ -181,7 +181,7 @@ empty one, parses, runs and hashes as before.
 - `thermal_steady` with `hex_solids` in `mesh` makes or hits the `hex-lenses` run, its upstream, and solves with
   that run's `ties.json` (`rumi_thermal::run_steady_on_mesh_tied`; `ties` is then a thermal run input, so a run
   without ties keeps its id). There is no `ties` request field. `convection`, `flux` or `power` on a face with
-  quads, and `conductivity_tensors`, are `not_implemented`; `fixed` and `fixed_faces` hold quad faces.
+  quads, `conductivity_tensors` and `joints` are `not_implemented`; `fixed` and `fixed_faces` hold quad faces.
 
 `inspect`:
 

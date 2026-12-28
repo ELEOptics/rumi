@@ -181,8 +181,8 @@ upstream, and solves with the run's `ties.json`, so the request names no tie. It
 ```
 
 Check: a run id, and `export.json` in its run directory has the `opt:` faces. `convection`, `flux` and `power` on a
-face with quads (a lens's face) and `conductivity_tensors` are `not_implemented`; `fixed` and `fixed_faces` hold
-quad faces.
+face with quads (a lens's face), `conductivity_tensors` and `joints` (between any two regions) are `not_implemented`;
+`fixed` and `fixed_faces` hold quad faces.
 
 `structural_static` takes such a thermal run's id as `thermal_run_id`: it opens the `hex-lenses` run and solves
 with its `ties.json`, so again the request names no tie. Its `materials` name `barrel` and each lens; `rollers`,

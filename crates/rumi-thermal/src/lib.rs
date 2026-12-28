@@ -371,7 +371,8 @@ pub struct Joint {
 /// this is [`run_steady_meshed_general`]'s run, id and files. A joint with an `h` that is not positive
 /// and finite, or whose interface cannot be split (an unknown region, two regions that do not touch, a
 /// third region on its rim, regions that also touch outside the interface, a pair listed twice), is
-/// `Error::Failed` (`joint`) before the run starts.
+/// `Error::Failed` (`joint`) before the run starts. Joints on a mesh with hexes or wedges are
+/// `Error::NotImplemented`, before the split.
 pub fn run_steady_meshed_joined(
     step: &Path,
     spec: &MeshSpec,
@@ -759,6 +760,12 @@ fn steady_run_general(
     let mesh = if joints.is_empty() {
         mesh
     } else {
+        // `split_interfaces` reads tets only, and would fail with a text about them.
+        if !mesh.hexes.is_empty() || !mesh.wedges.is_empty() {
+            return Err(Error::NotImplemented {
+                what: "a joint on a mesh with hexes or wedges",
+            });
+        }
         for j in joints {
             let h = j.h.value();
             if !h.is_finite() || h <= 0.0 {
@@ -1511,6 +1518,45 @@ mod tests {
             matches!(r, Err(Error::NotImplemented { what }) if what.contains("convection")),
             "{r:?}"
         );
+    }
+
+    #[test]
+    fn a_joint_on_a_hex_mesh_is_not_implemented() {
+        // oracle: spec plan 3390, Non-goals: joints on a mesh with hexes or wedges are `NotImplemented` by
+        // name, and no run is made.
+        let mut hexes = hex_bar();
+        hexes.regions = ["a", "b", "b"].map(String::from).to_vec();
+        let wedges = VolumeMesh {
+            nodes: hexes.nodes.clone(),
+            wedges: vec![[0, 1, 2, 4, 5, 6], [4, 5, 6, 8, 9, 10]],
+            regions: vec!["a".to_string(), "b".to_string()],
+            ..Default::default()
+        };
+        let fixed = [(z_plane(0.0), Temperature::new(300.0))];
+        let k = BTreeMap::from(["a", "b"].map(|r| (r.to_string(), Conductivity::new(1.0))));
+        let joints = [Joint {
+            between: ["a", "b"].map(String::from),
+            h: HeatTransferCoeff::new(500.0),
+        }];
+        for (name, mesh) in [("hex", hexes), ("wedge", wedges)] {
+            let root = fresh_dir(&format!("rumi-thermal-{name}joint"));
+            let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"joint")], &[]).unwrap();
+            let r = run_steady_on_mesh_joined(
+                &mesh,
+                &mesh_run.id,
+                &loads(&fixed, &k),
+                ExportDetail::Faces,
+                &BTreeMap::new(),
+                &joints,
+                &root,
+            );
+            assert!(
+                matches!(r, Err(Error::NotImplemented { what })
+                    if what == "a joint on a mesh with hexes or wedges"),
+                "{name}: {r:?}"
+            );
+            assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1, "{name}");
+        }
     }
 
     #[test]

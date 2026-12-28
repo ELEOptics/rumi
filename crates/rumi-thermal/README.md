@@ -99,7 +99,8 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
   (`rumi_validate::failing_region`; ADR-0067), or the run is `Error::Failed` (`split mesh`) naming the region
   and the report, and no run is written; a release build checks nothing there. An h not positive and finite, an unknown region, `a == b`, two
   regions that share no triangle (or a pair split already) is `Error::Failed` (`joint`; `invalid_request` over MCP)
-  before the run directory exists. `joints` is the run input `joints` (`[{"between": [a, b], "h_W_m2K": h}]`, in
+  before the run directory exists. Joints on a mesh with hexes or wedges are `Error::NotImplemented`
+  (`a joint on a mesh with hexes or wedges`; `not_implemented` over MCP), before the split. `joints` is the run input `joints` (`[{"between": [a, b], "h_W_m2K": h}]`, in
   the request's order) only when it is not empty, so with none this is the `_general` run, id and bytes
   (`tests/joints.rs::no_joint_is_the_run_as_before`). With joints every file is on the split mesh: `nodal.json`,
   `result.vtk` and `export.json` keep every original node id and add the copies after them (copy `first + i` at

@@ -78,8 +78,8 @@ of the mesh. [The agent guide](agent-guide.md#hex-lenses) shows how. The limits:
 - You give each lens's dimensions, and they must match its solid in the file. Only lenses with spherical or flat faces
   and flat seats work. The part they sit in must be named `barrel`, and each lens must touch it on one of its seats;
   a lens may touch no part but the barrel.
-- A steady temperature takes no convection, heat flux or total power on a lens's face, and no conductivity that depends
-  on direction. You can hold a lens's face at a temperature.
+- A steady temperature takes no convection, heat flux or total power on a lens's face, no conductivity that depends
+  on direction, and no thin joint between any two parts. You can hold a lens's face at a temperature.
 - A displacement takes no pressure on any face, no gravity (a body force works), no adhesive layer, no bolt preload, and
   no material whose stiffness or expansion depends on direction or whose expansion depends on temperature.
 - Transient temperature, natural frequencies, random vibration and `rumi inspect` don't work on these meshes.
