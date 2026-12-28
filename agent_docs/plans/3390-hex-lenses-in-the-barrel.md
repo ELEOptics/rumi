@@ -249,3 +249,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-28 headless: `CLAUDE.md` commands re-verified after the catch-up: `rumi tools` runs; the `rumi-mcp-mesh`, `-thermal` and `-structural` bins are in `crates/rumi-cli/src/bin/`; the Gmsh venv has 4.15.2; the named scripts exist and `scripts/push.sh` ran them. The tests the Outcomes name under `crates/rumi-mcp/` are in `crates/rumi-cli/` since ADR-0102.
 - 2026-12-28 headless: Status done; roadmap row AX marked done. The row took 49 items against 18 planned; the kill check (72) did not fire.
 - 2026-12-28 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
+- 2026-12-28 headless: caught up with `origin/main` at fd73b221 (catchup.sh: clean, 57ea3c27; only the workflow standard's two files), so no review round. `merge.sh` had refused bdddf81c on its security trigger (`Cargo.lock`, `crates/rumi-cli/Cargo.toml`), which leaves the merge to the user.
