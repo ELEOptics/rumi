@@ -251,3 +251,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-28 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
 - 2026-12-28 headless: caught up with `origin/main` at fd73b221 (catchup.sh: clean, 57ea3c27; only the workflow standard's two files), so no review round. `merge.sh` had refused bdddf81c on its security trigger (`Cargo.lock`, `crates/rumi-cli/Cargo.toml`), which leaves the merge to the user.
 - 2026-12-28 headless: the full gate is green at a33439d0 (2182 passed, 0 failed, 7 ignored) and it is pushed; `main` moved meanwhile (plan #3464), so caught up again at a86feb47 (catchup.sh: roadmap, both Change log lines kept; 780d2100), no review round.
+- 2026-12-28 headless: the full gate is green at 030745f0 (2182 passed, 0 failed, 7 ignored) and it is pushed; `main` moved again meanwhile (its roadmap only), so caught up a third time at 5422ae1e (catchup.sh: roadmap; 5e965830), no review round.
