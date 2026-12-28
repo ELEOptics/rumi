@@ -97,3 +97,4 @@ O1's acceptance test is written and passed in #3460's one commit, never committe
 - 2026-12-25 headless: Status done; roadmap row BB marked done.
 - 2026-12-25 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts); it is expected to refuse, since the diff touches `scripts/check.sh` and `CLAUDE.md`, and the user merges.
 - 2026-12-26 headless: catch-up with `main` (f0d64f77, the open-source change) stopped on a conflict in `CLAUDE.md` (Core; `scripts/setup.sh` conflicts too): merge aborted, Status back to approved, PR back to draft, the resolution escalated (row: not listed, one level up: user).
+- 2026-12-27 #3511 (user): merge
