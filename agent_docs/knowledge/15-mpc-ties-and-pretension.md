@@ -195,8 +195,8 @@ the `*TIE` result matches rumi's to 9.0e-9 mm with block B at 0.6 s (1.8e-11 mm 
 
 Last verified: 2026-12-26, MacMini2, CalculiX `ccx` 2.23. `fixtures/step/triplet.step`, the lenses Hex8 and Wedge6, the
 barrel the all-Tet10 Gmsh run's, sizes `H` = 2 mm and `H/2`; the load case and the tests are
-`crates/rumi-mcp/tests/hex_lenses.rs` (the barrel side of each seat is the slave). The band numbers are printed by
-`cargo test -p rumi-mcp --test hex_lenses -- --nocapture`. The CalculiX gaps are printed only in part (the structural
+`crates/rumi-cli/tests/hex_lenses.rs` (the barrel side of each seat is the slave). The band numbers are printed by
+`cargo test -p rumi-cli --test hex_lenses -- --nocapture`. The CalculiX gaps are printed only in part (the structural
 matched ones); the others came from temporary prints in the same tests. The spike's numbers are on [#3399]; its tables
 weight a tet face's mid-edge nodes as `band.rs` does, so its all-tet means differ from these, which weight corners.
 
@@ -251,8 +251,8 @@ the spike's controls, not rerun here, give 1.87e-2 with the wedge rule matched a
 
 The miss shrinks with the mesh (the mesh's cut area, not the nominal pi r^2, is `A`), and every mount force is
 within `MPC_ROUND_OFF_REL * F` (1e-9 N). Command, with the Gmsh and CalculiX tools on `PATH`: set
-`JOINT_SIZE_MM` in `crates/rumi-mcp/tests/pretension.rs`, then
-`cargo test -p rumi-mcp --test pretension joint_shank_carries_f_over_a -- --nocapture` and read the
+`JOINT_SIZE_MM` in `crates/rumi-cli/tests/pretension.rs`, then
+`cargo test -p rumi-cli --test pretension joint_shank_carries_f_over_a -- --nocapture` and read the
 `shank stress` line (s / 2 takes about 130 s). The table's first measurement (#3310: misses 0.0811 and 0.0229, bound 0.163) summed the corner triangles of the cut, the inscribed 9-gon and 17-gon of the shank's circle (areas below pi r^2), so `A` was too small by a geometric amount and F / A too high; #3347 integrates the Tet10 cut's curved edges (`cut_area`, a 3-point degree-2 rule on |J|) and the miss fell to the stress's own discretization error. The test asserts every mount force (`export.json`'s `reactions`, `kind` `mount`).
 
 [#2980]: https://github.com/ELEOptics/rumi/issues/2980

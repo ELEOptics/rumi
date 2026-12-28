@@ -11,13 +11,13 @@
 //! - the two triangles are in one patch: the flip puts the quad's other diagonal in that patch (a diagonal flip in the
 //!   patch's plane, so its outline, plane and tag are the same);
 //! - the two triangles are two single-triangle patches of one tag and the angle between their normals is within
-//!   `MESH_ANGLE` (the surface mesher's own bound on the angle between neighbouring triangles of one smooth face): the
+//!   `FEATURE_ANGLE` (what a smooth face may turn between neighbouring triangles): the
 //!   patches swap to the two single-triangle patches of the other diagonal, with the tag and the outward winding kept.
 //!   The surface moves by the quad's sag, as an ADR-0039 pre-flip does.
 
 use std::collections::{HashMap, HashSet};
 
-use rumi_core::tolerance::MESH_ANGLE;
+use rumi_core::tolerance::FEATURE_ANGLE;
 use rumi_predicates::{Orientation, insphere, orient3d};
 
 use crate::flip::facet;
@@ -236,12 +236,18 @@ fn swap_diagonal(
     let (Some((ip, jp)), Some((iq, jq))) = (in_patch(kp), in_patch(kq)) else {
         return false;
     };
+    let undone = store.swapped.get(&kp) == Some(&kq);
     if ip != iq {
+        // A swapped wall goes back with its partner or not at all: swapped on with a third, the walls would no longer be the surface's
+        // but for whole quads (spec E4-08 step 1), nor within the angle of them.
+        if !undone && (store.swapped.contains_key(&kp) || store.swapped.contains_key(&kq)) {
+            return false;
+        }
         let single = |i: usize| patches[i].triangles.len() == 1;
         if !single(ip) || !single(iq) || patches[ip].tag != patches[iq].tag {
             return false;
         }
-        // Near-planar: the angle between the outward normals is within `MESH_ANGLE`.
+        // Near-planar: the angle between the outward normals is within `FEATURE_ANGLE`.
         let at = |v: u32| {
             let q = &pts[v as usize];
             [q.x.value(), q.y.value(), q.z.value()]
@@ -249,7 +255,7 @@ fn swap_diagonal(
         let normal = |t: [u32; 3]| cross(sub(at(t[1]), at(t[0])), sub(at(t[2]), at(t[0])));
         let (np, nq) = (normal(p), normal(q));
         let cos = dot(np, nq) / (dot(np, np) * dot(nq, nq)).sqrt();
-        if cos.is_nan() || cos < MESH_ANGLE.radians().cos() {
+        if cos.is_nan() || cos < FEATURE_ANGLE.radians().cos() {
             return false;
         }
     }
@@ -259,6 +265,15 @@ fn swap_diagonal(
     let to = |t: [u32; 3]| t.map(|v| v as usize);
     store.tris.retain(|&t| key(t) != kp && key(t) != kq);
     store.tris.extend([n1, n2]);
+    if ip != iq {
+        if undone {
+            store.swapped.remove(&kp);
+            store.swapped.remove(&kq);
+        } else {
+            let (k1, k2) = (key(n1), key(n2));
+            store.swapped.extend([(k1, k2), (k2, k1)]);
+        }
+    }
     if ip == iq {
         let tris = &mut patches[ip].triangles;
         tris[jp] = to(n1);
@@ -391,7 +406,7 @@ fn flatten_edge(
         *faces_now = None;
     }
     let faces = *faces_now.get_or_insert_with(|| violations(store).len());
-    let (tri, tris, saved) = (store.tri.clone(), store.tris.clone(), patches.to_vec());
+    let (before, saved) = (store.clone(), patches.to_vec());
     let cap = 8 * store.tri.live_count() + 32;
     if flip_diagonal(store, patches, [d, e], at) {
         let after = settle(store, patches, cap).faces;
@@ -400,7 +415,7 @@ fn flatten_edge(
             return true;
         }
     }
-    (store.tri, store.tris) = (tri, tris);
+    *store = before;
     patches.clone_from_slice(&saved);
     false
 }
@@ -1103,7 +1118,11 @@ pub(crate) mod tests {
             })
             .collect();
         (
-            Store { tri, tris },
+            Store {
+                tri,
+                tris,
+                swapped: Default::default(),
+            },
             std::iter::once(flat).chain(rest).collect(),
         )
     }

@@ -1,5 +1,8 @@
 # rumi-mesh
 
+A part of [rumi](https://github.com/ELEOptics/rumi). To use rumi, start with `rumi-fea` (Rust) or `rumi-cli` (command
+line); this page is for people who work on this part.
+
 Volume and surface meshes, the Gmsh MSH 4.1 ASCII and legacy VTK readers, and the VTK and `export.json` writers. Walking-skeleton subset of plan #4: Tet4, and Tet10 as mid-edge arrays (ADR-0024); VTK XML/OBJ
 IO and the mesh checkers are E4-02.
 

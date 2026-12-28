@@ -1,5 +1,8 @@
 # rumi-structural
 
+A part of [rumi](https://github.com/ELEOptics/rumi). To use rumi, start with `rumi-fea` (Rust) or `rumi-cli` (command
+line); this page is for people who work on this part.
+
 Linear static thermo-elasticity on a Tet4 or Tet10 mesh, with or without Hex8 and Wedge6 cells: a thermal run's nodal temperatures in, nodal displacements
 on tagged faces out, written as a provenance run (ADR-0010) whose upstream is the thermal run. Walking
 skeleton of plan #4. Depends on `rumi-fem`, `rumi-mesh`, `rumi-mesh-gmsh`, `rumi-jobs`, `rumi-core`, and `rumi-validate` (debug
@@ -56,7 +59,9 @@ builds check a split mesh, ADR-0067; the user approved the edge 2026-12-08); nev
   run is opened and before the `stale run` check; a `times.json` that does not read or parse is `io`. With no time,
   a steady run keeps its id.
 - `Mount`: `Face { name, u }` (every node of the boundary tag `name`, mid-edge nodes of a Tet10 mesh included, Gmsh: `names.json`'s name or `gmsh:<id>`; in-house: `brep:<i>`, `brep:<k>:<i>` or a face's own tag) or
-  `Point { at, u }` (the mesh node at `at`, a Tet10 mid-edge node included); `u: [Option<Length>; 3]` gives the x, y, z components in mm, `None`
+  `Point { at, u }` (the mesh node at `at`, a Tet10 mid-edge node included) or `NearPoint { at, within, u }` (the node nearest `at`, the
+  lowest-numbered of equals, within `within`: above 0 and at most the mesh's largest element, else `Error::Failed` `mount` naming `within_mm`; the run's `mounts.json` lists
+  each one's node, place and distance, and a run without a `NearPoint` has no such file); `u: [Option<Length>; 3]` gives the x, y, z components in mm, `None`
   leaving one free. Fixed is a `Face` with all three zero; kinematic 3-2-1 is three `Point`s.
 
 ```rust,ignore
@@ -144,7 +149,7 @@ let run = run_static(
   (`tests/bonds.rs::no_bond_is_the_run_as_before`). Every file is on the split mesh, original ids first and the
   copies after; `interfaces.json` lists each split with its `bond` (`between`, `k_n_Pa_m`, `k_s_Pa_m`,
   `thickness_mm`, `alpha_1_K`). The reactions include the bonds. `Bond`: defined here; `BondLayer`,
-  `Compressibility`, `apparent_modulus`: re-exports from `rumi-fem`.
+  `Compressibility`, `apparent_modulus`, `apparent_modulus_with`, `UNFILLED_BETA`: re-exports from `rumi-fem`.
 - `options.ties: &[Tie]` (plan 3227, ADR-0079): `Tie { slave, master }`, two boundary face tag names of the run's mesh
   (`rumi_fem::Tie`, re-exported). Each slave node is held to the master tag's faces by `rumi_fem::tie_rows` (3
   components; a master quad by Quad4, a master triangle by Tri6 on a Tet10 mesh, Tri3 on Tet4),
@@ -188,15 +193,6 @@ let run = run_static(
   `result.vtk`), with rollers, mounts, ties and the uniform `body_force`. The tet-only loads are
   `Error::NotImplemented` naming the load, before any run is opened or solved: `pressure` (on a tag with quads,
   and on a triangle tag too), `gravity` (a per-tet body force), `bonds`, `pretension` and a non-empty `general`.
-
-## Examples
-
-- `examples/heated_mirror.rs`: a free mirror, 1 K warmer at the back, from its dimensions to its bow, compared with the
-  closed form. `docs/getting-started.md` starts with it.
-- `examples/lens_barrel/`: three lenses in a barrel that absorb sunlight, with the heat balance, the motion of each
-  surface and a drawing of the section (`docs/images/lens-barrel.svg`).
-
-Run one with `cargo run -p rumi-structural --example heated_mirror`. Neither needs Gmsh.
 
 ## Test
 `cargo test -p rumi-structural`. The acceptance tests `tests/o2_free_expansion.rs` (plan #4) and

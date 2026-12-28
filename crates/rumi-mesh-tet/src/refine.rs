@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use rumi_core::tolerance::{FACET_SEGMENT_RATIO, MESH_ANGLE, PLANAR_SNAP};
+use rumi_core::tolerance::{FACET_SEGMENT_RATIO, FEATURE_ANGLE, PLANAR_SNAP};
 use rumi_core::{Length, Point3, Ratio};
 use rumi_mesh::VolumeMesh;
 
@@ -103,7 +103,7 @@ fn acute(u: V3, w: V3) -> bool {
 
 /// The input-derived exception's seeds (spec E4-08), from `r` alone: the nodes at an endpoint of an acute dihedral
 /// segment or at an acute vertex, and the acute dihedral segments (sorted node pairs). A segment is an outline edge of a
-/// patch; it is a feature when its faces have different tags or normals more than `MESH_ANGLE` apart (or are not two);
+/// patch; it is a feature when its faces have different tags or normals more than `FEATURE_ANGLE` apart (or are not two);
 /// it is acute dihedral when the vectors in its two faces perpendicular to it form an angle below 90 degrees and the
 /// wedge is convex (the vector into one face lies below the other face's plane); a node
 /// where two feature segments leave at an angle below 90 degrees is an acute vertex.
@@ -132,7 +132,7 @@ fn input_exception(r: &Recovered) -> (FastSet<u32>, FastSet<[u32; 2]>) {
         let normal = |t: [usize; 3]| cross(sub(p[t[1]], p[t[0]]), sub(p[t[2]], p[t[0]]));
         let feature = inc.len() != 2 || r.patches[inc[0].0].tag != r.patches[inc[1].0].tag || {
             let (n1, n2) = (normal(inc[0].1), normal(inc[1].1));
-            (dot(n1, n2) / (norm(n1) * norm(n2))).clamp(-1., 1.).acos() > MESH_ANGLE.radians()
+            (dot(n1, n2) / (norm(n1) * norm(n2))).clamp(-1., 1.).acos() > FEATURE_ANGLE.radians()
         };
         if !feature {
             continue;
@@ -584,7 +584,7 @@ impl Driver {
             #[cfg(debug_assertions)]
             let kept = self.c.segs.clone();
             self.c.rebuilt_after_flips(&before);
-            // No exception subsegment is remapped: a same-tag diagonal swap needs faces within `MESH_ANGLE`, and an
+            // No exception subsegment is remapped: a same-tag diagonal swap needs faces within `FEATURE_ANGLE`, and an
             // exception edge's faces meet below 90 degrees, so the swap never removes one.
             #[cfg(debug_assertions)]
             assert!(

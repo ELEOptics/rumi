@@ -1,4 +1,4 @@
-//! Plan #3390 (row AX), O1 to O3: the triplet's lenses meshed as `rumi-mesh-axi` hexahedra and wedges, tied to a
+//! Plan #3390 (row AX), O1 to O3: the triplet's lenses meshed as `rumi_mesh_inhouse::axi` hexahedra and wedges, tied to a
 //! Gmsh Tet10 barrel, through the `mesh`, `thermal_steady` and `structural_static` tools.
 //!
 //! oracle: property `rumi-validate`'s checkers and `tie_rows`' placement (ADR-0079); spec E2-04 (a run id is the
@@ -93,7 +93,7 @@ fn mesh_request(h: f64, hex: bool) -> Value {
     mesh
 }
 
-/// ADR-0086's rule, as `rumi-mesh-axi/tests/band.rs` writes it: the tied run at `H / 2` is off the all-tet value
+/// ADR-0086's rule, as `rumi-mesh-inhouse/tests/axi_band.rs` writes it: the tied run at `H / 2` is off the all-tet value
 /// extrapolated from its two sizes by at most `BAND_FACTOR` times the larger of the two runs' own changes under
 /// one halving. Returns `(off, band)`.
 fn off_and_band(tied: [f64; 2], tet: [f64; 2]) -> (f64, f64) {
@@ -142,7 +142,7 @@ fn run_ok(tool: &str, request: &Value, root: &Path) -> rumi_mcp::ToolOutput {
 }
 
 /// The area each node of face `tag` carries in the mixed run `mesh_run_id`: each corner triangle's and quad's area
-/// shared equally among its corners (the lumped area of `rumi-mesh-axi/tests/band.rs`'s face mean), by node id.
+/// shared equally among its corners (the lumped area of `rumi-mesh-inhouse/tests/axi_band.rs`'s face mean), by node id.
 /// Written with the run reader of `rumi_mcp::hex_lenses` (#3400), which reads the quads too; an all-tet run is
 /// Gmsh's.
 fn node_areas(root: &Path, mesh_run_id: &str, tag: &str) -> std::collections::BTreeMap<usize, f64> {
@@ -663,4 +663,19 @@ fn structure_matches_calculix_on_the_same_mesh() {
         assert_eq!(tool, u.map(|c| as_written(c.value())), "node {n}");
     }
     statics.assert_matches_calculix(&root);
+}
+
+/// Given `hex_solids` with a Gmsh setting beside them; when `thermal_steady` runs; then it stands on the tied run the `mesh` tool
+/// makes with that setting, which is not the run without it: the setting reaches the Gmsh mesh under the lenses.
+#[test]
+fn a_thermal_run_on_hex_lenses_takes_the_gmsh_settings() {
+    let root = runs("hex_lenses_gmsh_settings");
+    let plain = mesh_request(H_MM, true);
+    let mut set = plain.clone();
+    set["elements_per_turn"] = json!(12);
+    let meshed = run_ok("mesh", &set, &root).run_id;
+    assert_ne!(meshed, run_ok("mesh", &plain, &root).run_id);
+    let thermal = run_ok("thermal_steady", &thermal_request(&set), &root).run_id;
+    let manifest = read_json(&root.join(&thermal).join("manifest.json"));
+    assert_eq!(manifest["upstream"], json!([meshed]));
 }

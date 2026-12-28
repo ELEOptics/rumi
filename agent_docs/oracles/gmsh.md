@@ -17,7 +17,7 @@ Protocol (v7), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
    `heal.json`: a UTF-8 JSON object `{"drop": [<solid>...], "cut": [[<object>, <tool>]...]}`, a solid named by
    the last `/` component of its Gmsh name (its region), e.g. `{"drop": ["Image Plane"], "cut": [["Barrel", "Lens 1"]]}`.
 3. It runs `python3 -I mesh.py` with the run directory as the working directory. `mesh.py`, on Gmsh's Python
-   API: initialises with `readConfigFiles=False` (`~/.gmshrc` and `~/.gmsh-options` are never read), sets `Mesh.MeshSizeMax`, `Mesh.MshFileVersion = 4.1` and `Mesh.SaveAll = 1`, and `Mesh.ElementOrder = 2` when
+   API: initialises with `readConfigFiles=False` (`~/.gmshrc` and `~/.gmsh-options` are never read), sets `Mesh.MeshSizeMax`, `Mesh.MeshSizeFromCurvature` when `params.json` has `elements_per_turn` and `Mesh.MeshSizeMin` when it has `min_size_mm` (CR [#3520]; without them the script has no line for either), `Mesh.MshFileVersion = 4.1` and `Mesh.SaveAll = 1`, and `Mesh.ElementOrder = 2` when
    `params.json` has `"order": 2` (Tet10 and Tri6, mid-edge nodes on the CAD geometry); merges `input.step`;
    on every run, then sets `Geometry.ToleranceBoolean` to `boolean_tolerance_mm` and removes every curve with
    no adjacent surface (free sketch curves); if `heal.json` exists, then removes each `drop` solid (`occ.remove`, recursive) and then again every curve with
@@ -87,14 +87,16 @@ ADR-0004). Client: `rumi_mesh_gmsh::step_import(step, runs_root) -> Result<(Run,
 
 ## Face-map errors
 
-Each is an error whose message names the face (or both faces), except a map that is not JSON or not an
-object.
+Each is an error whose message names the face (or both faces), except a map that is not JSON, not an
+object, or has a whole number too long to read.
 `mesh_step` returns every one as `Error::GmshFailed`; `open_mesh` returns those the client finds as
 `Error::FaceMap`.
 
 - `mesh.py`: a file that is not valid JSON or not UTF-8, e.g. a syntax error, an empty file, a
   Latin-1 name or JSON nested past Python's recursion limit (`not JSON: <decoder message>`, which gives
   the line and column, or the byte position; for nesting, Python's recursion message).
+- `mesh.py`: a whole number of more digits than Python reads (`a whole number has more than 4300 digits, the most that Python reads`);
+  this message names the file, not a face.
 - `mesh.py`: a top level that is not a JSON object (`want an object from face name to [x, y, z] mm`).
 - `mesh.py`: a name given twice (`given twice`); JSON would otherwise keep only the last. Only top-level
   keys are names: a key repeated inside a point's value is not reported as a face, and the value fails
@@ -118,3 +120,4 @@ mesh size, the tolerance, the driver, the face map and the heal map are part of 
 [#2928]: https://github.com/ELEOptics/rumi/issues/2928
 [#62]: https://github.com/ELEOptics/rumi/issues/62
 [#834]: https://github.com/ELEOptics/rumi/issues/834
+[#3520]: https://github.com/ELEOptics/rumi/issues/3520

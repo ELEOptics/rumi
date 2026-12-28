@@ -40,7 +40,7 @@ pub(crate) fn write_mesh_files(dir: &Path, mesh: &VolumeMesh) -> Result<(), Erro
 }
 
 /// The file of a run whose mesh was made without the thin-wall cap because the run under it failed (spec E4-09, Run):
-/// `{"dropped": "<the error under the cap>"}`. Any other run has none.
+/// `{"dropped": "<the error under the cap>"}`, which also names the `thin_walls` the caller gave. Any other run has none.
 pub(crate) const CAP_NOTE: &str = "thin_wall_cap.json";
 
 /// Writes [`CAP_NOTE`] with `error` into `dir`.
@@ -66,16 +66,20 @@ pub(crate) fn read_cap_note(dir: &Path) -> Result<Option<String>, Error> {
 /// Any other run has none.
 pub(crate) const GAP_NOTE: &str = "file_gaps.json";
 
-/// Writes [`GAP_NOTE`] with `texts` into `dir`.
-pub(crate) fn write_gap_note(dir: &Path, texts: &[String]) -> Result<(), Error> {
-    let path = dir.join(GAP_NOTE);
+/// The file of a run whose mesh falls short of what was asked (spec E4-09, Run): walls left past their chord, or an improvement pass
+/// stopped at its node limit, as [`GAP_NOTE`]'s texts. Any other run has none.
+pub(crate) const MESH_NOTES: &str = "mesh_notes.json";
+
+/// Writes the note `file` ([`GAP_NOTE`], [`MESH_NOTES`]) with `texts` into `dir`.
+pub(crate) fn write_texts(dir: &Path, file: &str, texts: &[String]) -> Result<(), Error> {
+    let path = dir.join(file);
     let note = serde_json::json!({ "warnings": texts }).to_string();
     std::fs::write(&path, note).map_err(|e| io(&path, &e))
 }
 
-/// The gaps [`GAP_NOTE`] of `dir` holds, none with no such file.
-pub(crate) fn read_gap_note(dir: &Path) -> Result<Vec<String>, Error> {
-    let path = dir.join(GAP_NOTE);
+/// The texts the note `file` of `dir` holds, none with no such file.
+pub(crate) fn read_texts(dir: &Path, file: &str) -> Result<Vec<String>, Error> {
+    let path = dir.join(file);
     let Some(note) = read_note(&path)? else {
         return Ok(Vec::new());
     };

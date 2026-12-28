@@ -1,5 +1,8 @@
 # rumi-mesh-inhouse
 
+A part of [rumi](https://github.com/ELEOptics/rumi). To use rumi, start with `rumi-fea` (Rust) or `rumi-cli` (command
+line); this page is for people who work on this part.
+
 STEP, or parts built from parameters (`rumi-parts`, spec E4-18), to a `VolumeMesh` with the in-house mesher (plan 2470,
 spec E4-09): Tet4, and Tet10 for one or several parts or solids (ADR-0064, ADR-0070). A STEP's faces can be named by the
 surface they lie on, given by value (spec E3-09 v2, `faces` below). It sits beside `rumi-mesh-gmsh`, the default
@@ -29,10 +32,10 @@ One or several solids per model. Several solids become one bonded mesh (below).
   own may be split at reported points on its edges (CR #3223); every reported point must lie within `PLANAR_SNAP` of
   the edge it splits or, inside a flat patch, of the patch's plane (exact `orient3d`; CR #3249), so a tent or a dent is
   refused; two such triangles may carry their quad's other
-  diagonal when the quad's two surface triangles are within `MESH_ANGLE` (any swapped quad bent past it is refused,
+  diagonal when the quad's two surface triangles are within `FEATURE_ANGLE` (any swapped quad bent past it is refused,
   CR #3324); a quad at a reported point may come back on its other diagonal (E4-08's wall swap), put back first if its
-  two triangles are within `MESH_ANGLE`, and what it gives back must then be the surface's or half of a quad E4-08
-  may swap (its two surface triangles within `MESH_ANGLE`; CR #3300); a bonded tag must hold the surface's triangles exactly, with no reported point; else
+  two triangles are within `FEATURE_ANGLE`, and what it gives back must then be the surface's or half of a quad E4-08
+  may swap (its two surface triangles within `FEATURE_ANGLE`; CR #3300); a bonded tag must hold the surface's triangles exactly, with no reported point; else
   `Error::Failed { what: "boundary", .. }`.
 - `solid_surfaces(&StepModel, &Spec) -> Result<Vec<SurfaceMesh>, Error>`: the surface each solid is volume-meshed
   from in `mesh_solids` (sized, overlaid when there are several); `mesh_surface(&SurfaceMesh, max_edge)` volume-meshes
@@ -111,7 +114,7 @@ One or several solids per model. Several solids become one bonded mesh (below).
   `mesh_step_with_faces` (which calls it with `Order::Linear`, same run and id) in an order; `Order::Quadratic`
   promotes the Tet4 mesh of a STEP (`promote_solids`, then the mesh checks) and adds `"order": "quadratic"` to
   `params.json` (ADR-0068; more than one solid, ADR-0070).
-- `Chords { default: Option<DistTol>, by_tag: BTreeMap<String, DistTol> }`, `mesh_parts_run_chords(.., &Chords, ..)` and
+- `Chords { default: Option<DistTol>, by_tag: BTreeMap<String, DistTol> }` (`Chords::smallest`: the smallest chord a face can have), `mesh_parts_run_chords(.., &Chords, ..)` and
   `mesh_step_chords(.., &Chords, ..)` (B2 of #3325): the caller's chord for every face or for the faces of a mesh tag
   (a part's `<name>:<face>`, a STEP's `brep:<i>` / `brep:<k>:<i>`, a named face's tag); `default: None` is B1's sized
   chord. A chord not finite, not above zero or over the size, or a tag no face has, is `Failed { what: "chord" }`
@@ -123,6 +126,13 @@ One or several solids per model. Several solids become one bonded mesh (below).
   a wall quad the volume stage leaves on its other diagonal (spec E4-09's wall swap) with a triangle past its face's
   chord is split at the true-surface point nearest that diagonal's midpoint and the surface recovered again, for at most
   `RESTORE_SPLIT_ROUNDS` rounds, before the one refinement (CR #3488); a bonded face is never split, and a quad still past after the rounds is kept (#3364).
+- `Settings { min_angle, surface_angle, growth, thin_walls }`, `mesh_step_set(.., &Settings, ..)` and `mesh_parts_run_set(.., &Settings, ..)` (row
+  `settings`): the caller's settings besides the size and the chords. The entries above are these with `Settings::default()`. `Settings::check`
+  refuses a value out of its range as `Failed { what: "setting" }`, naming the setting. `params.json` has a setting only when it is given (`surface_angle_rad`,
+  `growth`, `thin_walls`), so the default keeps its id; `min_angle_deg` is always there. `min_angle` also is the angle the overlay aims for
+  (`interface::overlay_angled`), which refuses a triangle only under 20 degrees, or under `min_angle` where that is less. Any surface triangle under a
+  `min_angle` other than the default 20 is kept and warned of (`Settings::angle_text`, in `mesh_notes.json` and `run_warnings`). Tested by `tests/settings.rs`.
+  Ranges, reasons, gain and cost: `docs/agent-guide.md`, "Settings of a mesh".
 - Solids that may bond, directly or through others (`facing_groups`), are meshed under one surface size field (row
   graded-surface): each solid's first pass gives its thin walls, and where the group has any, every solid of it is meshed
   again under the walls of all of them (`tests/bonded_thin_wall.rs`), so a shared edge is graded alike on both sides. A
@@ -133,11 +143,15 @@ One or several solids per model. Several solids become one bonded mesh (below).
 - A run under the thin-wall cap that fails, at the surface, the overlay, the volume or a check, is run once more without it
   (`or_without_cap`), and that mesh or error is the result, so the cap refuses no model that meshes without it. Such a model takes both runs' time,
   and nothing in the result says that the cap was dropped: a `warning:` line on stderr does, with the capped run's error. A run directory keeps that error in
-  `thin_wall_cap.json`, and each reuse of the run warns again. There is no second run where the cap left every surface as it was. Tet10's mid nodes and the check that a named face kept a triangle
+  `thin_wall_cap.json`, and each reuse of the run warns again. With `Settings::thin_walls` given, the text names those values, and when both runs fail the error has both texts. There is no second run where the cap left every surface as it was. Tet10's mid nodes and the check that a named face kept a triangle
   (`faces::reached`) come after and are not covered.
 - An edge or vertex the file puts farther off its face than the chord is meshed and warned of (`gaps.rs`, ADR-0093): on stderr before the mesh,
   in the error when the mesh fails, and in the run's `file_gaps.json`, which each reuse says again. `run_warnings(run_dir)` gives those
   texts and the dropped cap's, for a caller with no stderr to read (the `mesh` tool's `warnings`).
+- What the mesh itself falls short in is warned of the same way, from the run's `mesh_notes.json`: a face with a wall quad still past its
+  chord after `RESTORE_SPLIT_ROUNDS` rounds of `split_to_recover` (the distance, the chord, how many quads and where), and a solid whose
+  improvement pass stopped adding nodes at `NODES_PER_SURFACE_NODE` times its surface's nodes. A run with neither has no such file. The
+  tests force both with the thread-local `SPLIT_ROUNDS` and `IMPROVE_NODES`. A low angle is not among them: the `mesh` tool warns of it.
 - A quad of two shared triangles that one solid's restoring step (spec E4-08 step 1) puts on its other diagonal is put on
   it in both solids' surfaces (`adopt_swaps`), and the two are tetrahedralized again, at most `RESTORE_SPLIT_ROUNDS`
   times. The check that a bonded tag holds its surface's triangles exactly is unchanged: it refuses a quad the solids
@@ -169,6 +183,25 @@ One or several solids per model. Several solids become one bonded mesh (below).
   A pair of coplanar, opposite-normal faces whose interiors do not overlap (they only touch at common nodes or along
   identical edges, or only their bounding boxes meet) is not a bond: no triangles change and it is not in `bonds`.
   A node inside the other face's edge is still the `NotImplemented` above (a shared edge with different nodes).
+
+## The axisymmetric mesher (`axi`)
+
+A crate of its own, `rumi-mesh-axi`, until ADR-0102.
+
+Axisymmetric mesher (spec E4-13, roadmap row AW, R9). `mesh_capped_disc(&CappedDisc, &Sizes) -> Result<VolumeMesh, Error>`
+maps a `rumi_parts::CappedDisc`'s half-section in `(r, z)` onto structured quads (transfinite interpolation over one
+block, or two cut at the smaller seat radius) and revolves them about the part's axis. Quads off the axis become Hex8
+cells and quads on the axis become Wedge6 cells, in ADR-0058's layout. No triangulation and no Delaunay step.
+
+- `Sizes { max_edge, sectors }`: `h` in the section and along the rim. `sectors` defaults to `4 ceil(2 pi a / (4 h))`, at least 8, and must be a multiple of 4.
+- Tags are the part's (spec E4-18): the two caps (`front_tag`, `back_tag`), `<name>:rim`, `<name>:seat0`, `<name>:seat1`. Hex faces go in `boundary_quads`. The wedges' faces on a cap (its innermost ring) go in `boundary`. All are wound outward.
+- Every cell region is the part's `name`. The mesh passes `rumi_validate::validate_cells` (`CellJacobian`, `CellFaces`), or the call is `Error::Failed`.
+- Errors: `InvalidInput` for sizes no mesh can have, `Part` for the part's own refusal, `Failed { what: "map" }` for a folded cell.
+
+Tests: `tests/axi_capped_disc.rs` covers a flat disc's counts and its exact inscribed
+prism, and the triplet's three lenses against their closed forms within the chord bound.
+`tests/axi_band.rs` holds R9's band on one lens against `mesh_parts` + `promote` (Tet10 displacement, Tet4
+temperature, ADR-0024): about a minute of CPU, the Tet10 runs most of it.
 
 ## Test
 

@@ -352,7 +352,7 @@ fn a_tagged_step_lens_promotes_to_tet10() {
 
 /// The models and sizes, in mm, the lens-on-barrel test meshes: by default lens 1 on the lower section of its
 /// barrel (`fixtures/lens_seat/lens_seat.step`, the same seat, hole and bore) at 1.5 mm; with `RUMI_STEP_SIZES` set
-/// (comma-separated, as `rumi-mcp`'s `r17_step.rs`), lens 1 on the whole barrel of `triplet.step` at 1.5 mm and each
+/// (comma-separated, as `rumi-cli`'s `r17_step.rs`), lens 1 on the whole barrel of `triplet.step` at 1.5 mm and each
 /// size it adds. The whole barrel at 1.5 mm was about 9.6 minutes of a debug gate (review of 2026-12-09) and 1 mm
 /// about 22 (review round 3 of the Tet10 lift); the user chose, on 2026-12-09, the smaller default with the whole
 /// barrel opt-in.

@@ -1,5 +1,8 @@
 # rumi-predicates
 
+A part of [rumi](https://github.com/ELEOptics/rumi). To use rumi, start with `rumi-fea` (Rust) or `rumi-cli` (command
+line); this page is for people who work on this part.
+
 Exact geometric predicates (ADR-0007). Every topological decision (orientation, in-circle, in-sphere,
 intersection side) goes through this crate; no raw `f64` comparisons elsewhere. Wraps `robust`
 (adaptive-precision Shewchuk predicates, MIT OR Apache-2.0).

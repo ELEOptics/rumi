@@ -1,5 +1,8 @@
 # rumi-fem
 
+A part of [rumi](https://github.com/ELEOptics/rumi). To use rumi, start with `rumi-fea` (Rust) or `rumi-cli` (command
+line); this page is for people who work on this part.
+
 In-house Tet4 finite elements (ADR-0006), plus Tet10 for elasticity (plan #472, ADR-0024). Steady conduction
 and linear elasticity with thermal strain; conduction is Tet4, Hex8 and Wedge6 (plan #2980, ADR-0058; elasticity on hexes and wedges: `solve_elastic_with`): on a Tet10 mesh (`tet_mids` non-empty) it
 solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its edge's two corners, and
@@ -248,7 +251,8 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
     `k_s = G / t`, with `apparent_modulus(e, Compressibility, radius, thickness)` Gent and Lindley's
     `E_a = E (1 + 2 S²)`, `S = a / (2 t)`, `1 / E_a' = 1 / E_a + 1 / K` (`Compressibility::Bulk(K)` or
     `Poisson(ν)`): the form Gent and Lindley published (1959, pp. 111–122), read through Koblar et al. (2014,
-    eq. (2)); β = 2 is unfilled rubber's; it over-predicts by 3.7 % to 29 % from S = 1 to 4 against Koblar's FE,
+    eq. (2)); β = 2 (`UNFILLED_BETA`) is unfilled rubber's, and `apparent_modulus_with(beta, ..)` takes a filled rubber's, from its data
+    sheet or a test; it over-predicts by 3.7 % to 29 % from S = 1 to 4 against Koblar's FE,
     and its `1 / K` reads 1.5 % stiff on the test disc beside the exact pressure solution's `4 / (3 K)` limit
     (Kelly and Lai 2011). The rustdoc has the citations and numbers.
   - `BondLayer::check()`: `k_n` positive and finite, `k_s` and `thickness` zero or positive and finite, `alpha`

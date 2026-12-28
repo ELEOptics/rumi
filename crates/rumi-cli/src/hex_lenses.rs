@@ -1,4 +1,4 @@
-//! Hex lenses in a tet barrel (plan #3390, ADR-0088): the lens solids of a mesh replaced by `rumi-mesh-axi`
+//! Hex lenses in a tet barrel (plan #3390, ADR-0088): the lens solids of a mesh replaced by `rumi_mesh_inhouse::axi`
 //! hexahedra and wedges, each tied to the face it left in the rest of the mesh.
 //!
 //! The mixed mesh is stored as a `hex-lenses` run, upstream the Gmsh run it was made from ([`write_run`],
@@ -14,7 +14,7 @@ use rumi_jobs::{Run, RunId};
 use rumi_mesh::merge::drop_regions;
 use rumi_mesh::vtk::read_vtk;
 use rumi_mesh::{VolumeMesh, merge, write_vtk};
-use rumi_mesh_axi::{Sizes, mesh_capped_disc};
+use rumi_mesh_inhouse::axi::{Sizes, mesh_capped_disc};
 use rumi_parts::{CapFace, CappedDisc, Profile};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -49,7 +49,7 @@ pub fn tied_mesh(
             sectors: None,
         };
         let lens = mesh_capped_disc(disc, &sizes).map_err(|e| match e {
-            rumi_mesh_axi::Error::Part(part) => part.into(),
+            rumi_mesh_inhouse::axi::Error::Part(part) => part.into(),
             e => failed(format!("{}: {e}", disc.name)),
         })?;
         check_is_its_solid(disc, size, mesh, &lens)?;

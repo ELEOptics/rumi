@@ -1,7 +1,7 @@
 # ADR-0090: the committed tier gives each model 120 CPU seconds
 
-Status: accepted (2026-12-23, by the user, relayed by the director, on CR [#3414]: "Accept, raise it to 120 s"; the
-`tests-changed-approved` label is for the one value below)
+Status: superseded by ADR-0098 (`cpu_s` is 300). Accepted before that (2026-12-23, by the user, relayed by the director, on CR [#3414]:
+"Accept, raise it to 120 s"; the `tests-changed-approved` label is for the one value below)
 Date: 2026-12-23
 
 ADR-0011 says an expected value of a test on `main` changes only with an ADR and the label. This is that ADR, for `cpu_s` in

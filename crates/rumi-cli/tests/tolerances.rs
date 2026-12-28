@@ -1,4 +1,4 @@
-//! Test tolerances for rumi-mcp's `tests/parts.rs`, `tests/bonded_parts.rs`, `tests/r17_mirror.rs` and
+//! Test tolerances for rumi-cli's `tests/parts.rs`, `tests/bonded_parts.rs`, `tests/r17_mirror.rs` and
 //! `tests/heat_load.rs` (`agent_docs/testing/README.md`, Tolerances in tests).
 //! oracle: closed-form round-off bounds: of a direct solve, of a point evaluated on a surface, and of a sum of
 //! printed shortest-round-trip decimals (the justification on each constant below)

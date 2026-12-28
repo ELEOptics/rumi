@@ -12,10 +12,10 @@ use std::collections::BTreeSet;
 
 use rumi_core::units::{Length, Point3, Vector3};
 use rumi_mesh::VolumeMesh;
-use rumi_mesh_axi::{Sizes, mesh_capped_disc};
+use rumi_mesh_inhouse::axi::{Sizes, mesh_capped_disc};
 use rumi_parts::{CapFace, CappedDisc, Frame, Profile, axis_frame};
 use rumi_validate::validate_cells;
-use tolerances::{ON_SURFACE_MM, VOLUME_SUM_REL};
+use tolerances::axi::{ON_SURFACE_MM, VOLUME_SUM_REL};
 
 fn mm(v: f64) -> Length {
     Length::new(v)

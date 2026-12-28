@@ -1,5 +1,8 @@
 # rumi-thermal
 
+A part of [rumi](https://github.com/ELEOptics/rumi). To use rumi, start with `rumi-fea` (Rust) or `rumi-cli` (command
+line); this page is for people who work on this part.
+
 Steady heat conduction on a Tet4 mesh: a STEP part in, nodal temperatures on tagged faces out, written as
 a provenance run (ADR-0010). Walking skeleton of plan #4.
 
@@ -73,7 +76,7 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
     mesh node and added to `q`. A mesh node outside the grid (by more than `COINCIDENT`) is `Error::Failed`
     (`heat source`) naming the node, never a silent zero. `HeatField::check()` is the grid's own check (counts,
     spacing, origin, value count, finite values); the run makes it, and a caller makes it first to refuse a
-    request before meshing (`rumi-mcp` does).
+    request before meshing (`rumi-cli` does).
     A name no boundary tag has is `Error::Failed` (`face selection`) listing the known tags; so are a tag with
     a flux (or a power) twice and a flux or power on a tag whose every node is fixed. A flux, a power and a
     film may share a tag. `reactions.json` gains each flux or power tag's heat put in (W); a tag that is also
