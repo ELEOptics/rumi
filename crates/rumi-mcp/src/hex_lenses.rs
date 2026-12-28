@@ -28,7 +28,8 @@ pub(crate) const TOOL: &str = "hex-lenses";
 /// [`tie_rows`] places every slave node on.
 ///
 /// # Errors
-/// [`rumi_core::Error::Failed`] `"hex_lenses"`, naming the lens: its largest node radius or `z` range differs
+/// [`rumi_core::Error::Failed`] `"hex_lenses"`, naming the lens: its solid shares a tet face with a region other
+/// than `barrel` (both are named; another lens of `lenses` is such a region), its largest node radius or `z` range differs
 /// from its solid's by more than the part's own sagitta at `size`, `size²/(8ρ)` (`ρ` its smallest radius, of
 /// the rim or of curvature), a surface node of its solid is farther than that from the part's surfaces (a wrong
 /// curvature or cap radius), the part is refused or not meshed, or neither or both of its seats take the tie.
@@ -41,6 +42,7 @@ pub fn tied_mesh(
     size: Length,
 ) -> Result<(VolumeMesh, Vec<Tie>), rumi_core::Error> {
     let names: Vec<&str> = lenses.iter().map(|l| l.name.as_str()).collect();
+    check_touches_only_the_barrel(mesh, &names)?;
     let mut out = drop_regions(mesh, &names)?;
     for disc in lenses {
         let sizes = Sizes {
@@ -247,6 +249,32 @@ fn failed(detail: String) -> rumi_core::Error {
         what: "hex_lenses",
         detail,
     }
+}
+
+/// Refuses a tet face that a lens of `lenses` shares with a region other than `barrel`: the lenses are tied to
+/// the barrel only, so the drop would lose that contact.
+fn check_touches_only_the_barrel(
+    mesh: &VolumeMesh,
+    lenses: &[&str],
+) -> Result<(), rumi_core::Error> {
+    let mut owners: BTreeMap<[usize; 3], &str> = BTreeMap::new();
+    for (tet, region) in mesh.tets.iter().zip(&mesh.regions) {
+        let [a, b, c, d] = *tet;
+        for mut face in [[a, b, c], [a, b, d], [a, c, d], [b, c, d]] {
+            face.sort_unstable();
+            let Some(first) = owners.insert(face, region) else {
+                continue;
+            };
+            for (lens, other) in [(first, region.as_str()), (region.as_str(), first)] {
+                if lens != other && other != "barrel" && lenses.contains(&lens) {
+                    return Err(failed(format!(
+                        "{lens}: its solid touches {other}; a lens may touch no part but barrel"
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `p`'s radius about `disc`'s axis and its height along it from the frame's origin, in mm.
@@ -627,6 +655,50 @@ mod tests {
         let e =
             tied_mesh(&solid, &taller, Length::new(H_MM)).expect_err("a taller lens is refused");
         assert!(e.to_string().contains("lens2"), "{e}");
+    }
+
+    /// `mesh` with the first barrel tet that shares a face with `lens1` moved to `region`.
+    fn with_neighbour_of_lens1(mesh: &VolumeMesh, region: &str) -> VolumeMesh {
+        let in_lens1: BTreeSet<usize> = (mesh.tets.iter().zip(&mesh.regions))
+            .filter(|(_, r)| *r == "lens1")
+            .flat_map(|(t, _)| *t)
+            .collect();
+        let shares_a_face = |c: usize| {
+            mesh.regions[c] == "barrel"
+                && (mesh.tets.iter().zip(&mesh.regions)).any(|(t, r)| {
+                    r == "lens1" && t.iter().filter(|n| mesh.tets[c].contains(n)).count() == 3
+                })
+        };
+        let c = (0..mesh.tets.len())
+            .find(|&c| {
+                mesh.tets[c].iter().filter(|n| in_lens1.contains(n)).count() >= 3
+                    && shares_a_face(c)
+            })
+            .expect("a barrel tet on lens1");
+        let mut out = mesh.clone();
+        out.regions[c] = region.into();
+        out
+    }
+
+    /// Given a tet face shared by a replaced lens and a region other than `barrel`, a kept one or a second
+    /// replaced lens; when the lenses are replaced; then it is refused, naming both.
+    /// oracle: property the ties are to the barrel only (ADR-0088), so another contact would be lost
+    #[test]
+    fn a_lens_that_touches_another_part_is_refused() {
+        let solid = triplet("touches");
+        for other in ["spacer", "lens2"] {
+            let mesh = with_neighbour_of_lens1(&solid, other);
+            let e = tied_mesh(&mesh, &lenses(), Length::new(H_MM))
+                .expect_err("a lens that touches another part is refused");
+            let rumi_core::Error::Failed { what, detail } = e else {
+                panic!("expected Failed, got {e}");
+            };
+            assert_eq!(what, "hex_lenses");
+            assert!(
+                detail.contains("lens1") && detail.contains(other),
+                "{detail}"
+            );
+        }
     }
 
     /// Given the triplet's lenses with lens1's back at -400 mm for -40, or lens3's at -25 for -50; each keeps its

@@ -166,8 +166,8 @@ empty one, parses, runs and hashes as before.
   `order: quadratic` and a `step_path`. Each part's `name` is the solid it replaces in the Gmsh mesh by the part's
   structured hexahedra and wedges, tied to the face it leaves in the region `barrel` (`barrel:<name>` slave, the
   lens's `seat0` or `seat1` master). `invalid_request` naming `hex_solids`: another mesher or order, an empty
-  array, another `kind`, a name no solid has, a part that is not its solid, or neither or both seats taking the
-  tie.
+  array, another `kind`, a name no solid has, a part that is not its solid, a lens that touches a part other than
+  `barrel` (shares a tet face with it, another replaced lens included), or neither or both seats taking the tie.
 - `mesh` runs Gmsh as without the field, then writes a run of tool `hex-lenses` (upstream: the Gmsh run; inputs:
   the parts and `size_mm`) holding `mesh.vtk`, `tags.json` and `ties.json`. Its result is that run's: `run_id`,
   `hit`, `nodes`, `tets`, `hexes`, `wedges`, `regions`, `faces` and `ties`

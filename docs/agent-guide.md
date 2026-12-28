@@ -147,7 +147,8 @@ interface (ADR-0067). A request without them names the run it always did.
 to the tetrahedral rest (ADR-0088). It is a list of `capped_disc` parts, as in `parts`: each part's `name` is the
 solid it replaces, its `frame` and dimensions that solid's, and its `front_tag` and `back_tag` the caller's face
 names (`opt:0`). It needs `mesher: gmsh`, `order: quadratic` and `step_path`. The region the lenses sit in must be
-named `barrel`, and each lens must touch it on one of its seats (the flat annuli `<name>:seat0`, `<name>:seat1`).
+named `barrel`, and each lens must touch it on one of its seats (the flat annuli `<name>:seat0`, `<name>:seat1`);
+a lens may touch no part but the barrel.
 
 ```json
 {"step_path": "triplet.step", "size_mm": 2.0, "order": "quadratic", "hex_solids": [
@@ -165,8 +166,8 @@ in `faces`.
 
 `invalid_request`, naming `hex_solids`: another mesher or order, an empty list, another `kind`, a name no solid
 has, a part that is not the solid it replaces (size, height or curvature: every surface node of the solid must lie
-on the part's surfaces to within `size_mm² / (8ρ)`, `ρ` the part's smallest rim or curvature radius), or a lens
-neither or both of whose seats take the tie.
+on the part's surfaces to within `size_mm² / (8ρ)`, `ρ` the part's smallest rim or curvature radius), a lens that
+touches a part other than `barrel`, or a lens neither or both of whose seats take the tie.
 
 `thermal_steady` takes the same `mesh` object: it builds or hits the `hex-lenses` run, which is the thermal run's
 upstream, and solves with the run's `ties.json`, so the request names no tie. Its loads are as on any mesh:

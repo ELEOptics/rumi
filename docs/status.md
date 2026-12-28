@@ -76,7 +76,8 @@ of the mesh. [The agent guide](agent-guide.md#hex-lenses) shows how. The limits:
 
 - The mesh comes from Gmsh, from a STEP file, with quadratic order. rumi's own mesher refuses the field.
 - You give each lens's dimensions, and they must match its solid in the file. Only lenses with spherical or flat faces
-  and flat seats work. The part they sit in must be named `barrel`, and each lens must touch it on one of its seats.
+  and flat seats work. The part they sit in must be named `barrel`, and each lens must touch it on one of its seats;
+  a lens may touch no part but the barrel.
 - A steady temperature takes no convection, heat flux or total power on a lens's face, and no conductivity that depends
   on direction. You can hold a lens's face at a temperature.
 - A displacement takes no pressure on any face, no gravity (a body force works), no adhesive layer, no bolt preload, and
