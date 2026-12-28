@@ -93,6 +93,9 @@
 | merge-nodes |  | rumi v1.1 | ftc07-points | The improvement pass takes crowding nodes out by merging an interior node into a neighbor (E4-09 part 2, item 4; CR #3486, ADR-0095; the user's "Approve proposed", 2026-12-26). | The CR's oracle holds; no part that passes today drops below 15 degrees; only the two thin-tube digests move, to the CR's values | done |
 | refine-once |  | rumi v1.1 | ftc07-points | The split-to-recover test runs before the refinement, so a solid is refined once (E4-09 Inputs; CR #3488; the user's "Yes, if meshes match", 2026-12-25). | Every mesh of the CR's table is bit for bit as before on the final code; no existing test, digest or tier record moves | done |
 | mesher-speed |  | rumi v1.1 | refine-once | The volume mesher spends less CPU time on the same meshes: smoothing gathers a node's star once, keeps each fixed face's normal and compares cosines; the refinement's size test stops once its answer is known; the refinement's maps use the surface mesher's hasher. | Every mesh of the refine-once comparison is identical bit for bit, new against old; no existing test, digest or tier record moves; the CPU time of both on the parts over 120 s is in the PR | done |
+| BB | #3464 | gate |  | `scripts/check.sh` puts the Gmsh venv (`tools/oracle-gmsh/.venv/bin`) first on `PATH` itself (#3460), so the gate stops going red with `No module named gmsh` where the calling shell lacks it. Absorbs #2277 (`scripts/tests/`). | A script test shows that the tests `check.sh` starts find the venv's `python3` first, with `--fast` and `--full`, and that `PATH` is unchanged with no `.venv`; the plan's own push, from a shell without the venv, has no `GmshUnavailable` failure; #2277's two traps are in | done 2026-12-25 |
+| warn-clearly |  | rumi v1.1 | merge-nodes | The user's "Warn clearly everywhere": `mesh` warns of an angle under 15 degrees, a wall left past its chord and a pass stopped at its node limit; `structural_static` checks `e_pa` and `nu` as `modal` does. | One failing test first for each; no mesh, constant, run id or digest moves; the full gate is green | done 2026-12-27 |
+| tube-20mm |  | rumi v1.1 | settings (its first PR) | A plain 38/40 mm tube, 100 mm long, meshes in-house at 20 mm as it does at 15 (#3522), with today's defaults. A first look says whether #3463 has the same cause. It goes before the limits group of `settings`. | The tube at 20 mm, and at 25 mm under the thin-wall cap, gives a mesh that passes the checks; one failing test first; no other mesh, test or digest moves; the PR names the cause and says if it is #3463's | done 2026-12-27 |
 
 ## Done outcomes
 
@@ -144,6 +147,11 @@
 
 ## Change log
 
+- 2026-12-26: tube-20mm goes in after the ordinary settings and before the limits: a plain part fails at one size with today's defaults (#3522).
+- 2026-12-25 (headless, plan #3464): row BB done; `scripts/check.sh` puts the clone's Gmsh venv first on `PATH` itself (#3460), so a push from a shell without it runs the Gmsh tests green; two script tests remove their scratch directory when stopped (#2277) (PR #3465).
+- 2026-12-26: settings goes in, active: the user approved all three groups of the fixed-numbers list; the ordinary ones are CR #3520.
+- 2026-12-26 (the rumi lane, for the director): warn-clearly goes in, active: four places that fell short without a word, found while listing rumi's fixed numbers.
+- 2026-12-26 (the rumi lane, for the director): merge-nodes goes in, active: the user approved CR #3486's proposal, from under-bar-census's first cause.
 - 2026-12-26 (the rumi lane, for the director): merge-nodes (PR #3487, main ce17c598) and refine-once (PR #3489, main 9d2631b0) are done.
 - 2026-12-26 (the rumi lane, for the director): mesher-speed goes in, active, stacked on refine-once: three cuts, one commit each, the hasher only if hashing still shows after the first two.
 - 2026-12-26 (the rumi lane, for the director): refine-once goes in, active: the comparison the user asked for is clean (CR #3488).
@@ -458,6 +466,21 @@ rewrites it on every pick. A CR on an open plan is that plan's (its orchestrator
 
 | Issue | Waits for | Since |
 | -- | -- | -- |
+| [#3550] | a CR of the rumi lane's row `settings` (`max_modes`, E8-01 and a proposed ADR-0104), not approved yet: the user's answer | 2026-12-28 |
+| [#3548] | hardening (plan [#3390]'s review M2 backlog, a loud refusal): the next item editing `hex_lenses.rs`'s contact check with behaviour (row AY at the earliest) | 2026-12-28 |
+| [#3546] | hardening (plan [#3390]'s review M2 backlog: messages on a hex-lens mesh advise what the tools refuse); the next item editing those messages once PR [#3410] is merged (row AY at the earliest) | 2026-12-28 |
+| [#3545] | hardening (plan [#3390]'s review M2 backlog: a missing test); a fixture that folds an element in an assembly with a `barrel` | 2026-12-28 |
+| [#3541] | a CR of the rumi lane's row `settings` (`max_nodes`, `max_face_points`; draft PR #3547), not approved yet: the user's answer | 2026-12-28 |
+| [#3540] | nit (Core, plan #3464's review M1 backlog): the next plan listing `.github/workflows/ci.yml`, with [#1561] | 2026-12-28 |
+| [#3536] | a CR of the rumi lane (one sentence of the Gmsh protocol, for [#3535]), not approved yet: the user's answer | 2026-12-28 |
+| [#3535] | a verified bug (Gmsh meshes on after rumi is killed) with its fix in the rumi lane's draft PR #3542: CR [#3536]'s answer, then that merge | 2026-12-28 |
+| [#3528] | a verified bug (`modal` refuses slender parts and thin held plates; it fails closed), the runner-up of the 2026-12-28 pick: PR [#3410]'s merge (row AX edits `rumi-fem`) and the answer to CR [#3550], which changes the same solver | 2026-12-28 |
+| [#3507] | hardening the rumi lane recorded (fixed numbers with two jobs or no written reason; new constants need a CR): row `settings`, whose advanced group needs its first two points settled | 2026-12-28 |
+| [#3506] | hardening the rumi lane recorded (three mesher searches with no cap, none seen to run on; a cap needs a CR): the rumi lane's row `settings`, or the next item editing `locate`, `walk` or `unswap_at` with behaviour | 2026-12-28 |
+| [#3505] | hardening the rumi lane recorded (`IMPROVE_MAX_RING_REMOVE` over 7 would index past an array; it is 7 today): the item that changes that constant or makes it a setting | 2026-12-28 |
+| [#3503] | nit (plan [#3390]'s review M2 backlog): `rumi-ccx`'s quad heat load texts name row AX; the next item editing `inp.rs` with the user's `tests-changed-approved` label (ADR-0011) | 2026-12-28 |
+| [#3482] | hardening (plan [#3390]'s review M1 backlog: `tie_rows` clamps a node beside the master, not its nearest point); the next item editing `tie.rs` with behaviour once PR [#3410] is merged (row AY at the earliest) | 2026-12-28 |
+| [#3481] | its fix edits an assertion (ADR-0011): the next plan listing `hex_lenses.rs`'s tests with the user's `tests-changed-approved` label (plan [#3390]'s review M1 backlog; row AY at the earliest) | 2026-12-28 |
 | [#3463] | a verified bug (nist ftc_07 ap242-e2 is refused at the last boundary check, on brep:203, after 6,088 CPU s; it fails closed), left open by row ftc07-points at the user's "Close, track the bug"; the next item editing that check, or the rumi lane's next diagnosis of the refused parts, with [#3427] | 2026-12-25 |
 | [#3457] | a bug seen only with the stall end test switched off (ctc_05 rd: `try_split` in `improve.rs` looks at angles, never at edge length, and two nodes end within `COINCIDENT`; the mesh is refused, not returned); the next item loosening `improve`'s end test, patience or round limit, or editing `try_split` with behaviour (the rumi lane's) | 2026-12-25 |
 | [#3438] | a finding of the rumi lane (ftc_10 rb's spline fillet, brep:183, swings from 0.5 to 21 degrees with tiny changes; the part passes at 16.29); the lead, one `(u, v)` scale per direction, is unproven; the next item editing E4-05's chart scale with behaviour (the rumi lane's) | 2026-12-25 |
@@ -560,7 +583,7 @@ rewrites it on every pick. A CR on an open plan is that plan's (its orchestrator
 | [#1973] | AC's review backlog (plan [#1914] merged without it): the next item editing `closed_seam_trims` in `topology.rs` with behaviour: row AI removes the seam rules from `topology.rs`, its planner's (AF dropped the seam in a scratch copy only) | 2026-11-13 |
 | [#1975] | nit, as \[#1973\]: the next item editing `plan_band_split` in `topology.rs` with behaviour (AH removed the case rules and left `plan_band_split`; row AI's planner, who removes the seam rules beside it) | 2026-11-13 |
 | [#1974] | an inline epsilon in an existing `topology.rs` test (the Tolerances invariant): the next plan listing that test with the user's `tests-changed-approved` label (ADR-0011); nothing fails open | 2026-11-13 |
-| [#1790] | a fixture whose few-span curved trim puts a mesh node past the chord (`rumi-mesh-surf`'s fixtures pass today; [#1778] worked around it), or the next item editing `crates/rumi-brep/src/query.rs`'s containment polygon with behaviour (AG and AH merged without it; row AI tests `query.rs` on a seam-free face: its planner's) | 2026-11-10 |
+| [#1790] | a fixture whose few-span curved trim puts a mesh node past the chord (`rumi-mesh-surf`'s fixtures pass today; [#1778] worked around it), or the next item editing `crates/rumi-brep/src/query.rs`'s containment polygon with behaviour (row BC closes that polygon for [#3527]; its planner takes this or leaves it, since finer sampling can move meshes) (AG and AH merged without it; row AI tests `query.rs` on a seam-free face: its planner's) | 2026-11-10 |
 | [#1805] | the next item editing `crates/rumi-mesh-gmsh/tests/step_import.rs` (AC adds its own stems only if its planner needs them; a missing stem skips a re-run, nothing fails open) | 2026-11-10 |
 | [#1806] | a fixture under 1 mm³ in the item that adds it (a relative-only mass check is additive, ADR-0011); `seam_fillet`'s counts, bbox and `validate()` still bite | 2026-11-10 |
 | [#1565] | a rejected CR of plan [#1310] (W's kill criterion; the user chose study [#1598] on [#1566]), kept open so the question is not asked twice (workflow.md, Core, CRs, ADRs); closing it is the user's | 2026-11-06 |
@@ -913,6 +936,14 @@ Hex lenses on the Cooke (R9), after AX (the user's `triplet first, Cooke as the 
 ### AZ
 
 Mesher corpus (R11; E4-11, E4-12), after AI (it reads AI's surface). [#2816] (the triplet at `size_mm` 5) is a candidate repro, not a fix in this row.
+
+### BC
+
+Two bugs in reading and querying STEP parts ([#3526], [#3527], both verified; no outcome). Reproduced on a86feb47 (2026-12-28, MacMini1). [#3526]: `rumi mesh` with `mesher: inhouse` in a debug build panics on a truncated cone and on a countersunk plate, both written by Gmsh's OpenCASCADE kernel: `brep check trim-sense failed at brep edge 2: edge 2 is used by 0 trims, not 2` (edge 15 on the plate). It takes a cone face that uses one seam edge twice and doesn't end in a point; no committed file has one. A user following `docs/getting-started.md` builds debug, so they get the panic. [#3527]: on `fixtures/step/band.step`, face 1, `point_on_face` at (0, 0, 0.05) is false and `closest_point` is 5.0 mm away; at y = 1e-9 it is true and 9e-16 mm. The wrong answer comes with no error and the in-house mesher asks these queries, but no wrong mesh is known from it, and nobody has searched for one.
+
+Shape to start from: one work item and commit per bug, [#3526] first, so it can land without the other. Each issue has a trial patch, run against the 668 tests of four crates, not the full gate. For [#3526], keep today's `at_apex` answer: test a seam edge by its two end vertices, as `cap_face` does in the same file, which adds no edge to the B-rep; the issue's patch changes that answer when only the seam reaches the apex, so it is the fallback (a CR if spec E3-06 changes). Its two fixtures go in `fixtures/step/cone/`, beside `apex_wide.step`, not in `fixtures/step/` as the issue says: `rumi-mesh-surf`'s `non_cylinder_full_turn_areas_match` sweeps that folder and ends in `assert_eq!((checked, skipped), (43, 0))`, which the frustum would change (ADR-0011). New tests read them by path, so they need no `BASE_RESIDUAL` line. For [#3527], the committed mesh digests are of tubes built from parameters, so they say little: compare the in-house meshes of affected fixtures (`band`, `boss`, `ring`, `triplet`) before and after, once, and put the result in the PR; a mesh that moves is shown to the user with the reason.
+
+Files: `crates/rumi-step/src/topology.rs`, `crates/rumi-step/tests/`, `crates/rumi-brep/src/query.rs`, `fixtures/step/cone/`, `fixtures/README.md`, one new test file in `crates/rumi-mesh-inhouse/tests/` (PR #3547 edits that crate's sources and adds `limits.rs`). Not in it: [#2947] (a sphere zone's seam, the same function), [#1790] (the polygon's sampling, the planner's to weigh), and the loft that [#3526] says fails another check, whose cause nobody has looked for.
 
 ### BB
 
@@ -1461,3 +1492,20 @@ The Order paragraph's clause as first written: "AP, AQ and AR share no file with
 [#3460]: https://github.com/ELEOptics/rumi/issues/3460
 [#3461]: https://github.com/ELEOptics/rumi/issues/3461
 [#3390]: https://github.com/ELEOptics/rumi/issues/3390
+[#3550]: https://github.com/ELEOptics/rumi/issues/3550
+[#3548]: https://github.com/ELEOptics/rumi/issues/3548
+[#3546]: https://github.com/ELEOptics/rumi/issues/3546
+[#3545]: https://github.com/ELEOptics/rumi/issues/3545
+[#3541]: https://github.com/ELEOptics/rumi/issues/3541
+[#3540]: https://github.com/ELEOptics/rumi/issues/3540
+[#3536]: https://github.com/ELEOptics/rumi/issues/3536
+[#3535]: https://github.com/ELEOptics/rumi/issues/3535
+[#3528]: https://github.com/ELEOptics/rumi/issues/3528
+[#3507]: https://github.com/ELEOptics/rumi/issues/3507
+[#3506]: https://github.com/ELEOptics/rumi/issues/3506
+[#3505]: https://github.com/ELEOptics/rumi/issues/3505
+[#3503]: https://github.com/ELEOptics/rumi/issues/3503
+[#3482]: https://github.com/ELEOptics/rumi/issues/3482
+[#3481]: https://github.com/ELEOptics/rumi/issues/3481
+[#3526]: https://github.com/ELEOptics/rumi/issues/3526
+[#3527]: https://github.com/ELEOptics/rumi/issues/3527
