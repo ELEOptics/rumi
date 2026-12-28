@@ -60,6 +60,8 @@ turns on the git hooks:
 scripts/setup.sh
 ```
 
+It needs Python 3.11 or later as `python3`.
+
 On Linux, install [uv](https://docs.astral.sh/uv/), [micromamba](https://mamba.readthedocs.io) and what Gmsh and its
 tests need first, and the same script does the rest. It takes an x86-64 processor, because Gmsh has no package for Linux
 on ARM. On Ubuntu 24.04:

@@ -47,6 +47,12 @@ def nested_deeper_than(value, limit):
     return any(isinstance(v, (list, dict)) for v in level)
 
 
+def too_long(name):
+    """What is wrong with `name` when `json.load` raises a plain `ValueError`: Python reads no whole number of more digits
+    than this (3.11 and later, and the later patch releases of some older versions)."""
+    return f"{name}: a whole number has more than {sys.get_int_max_str_digits()} digits, the most that Python reads"
+
+
 last_pairs = []
 with open("params.json", encoding="utf-8") as f:
     params = json.load(f)
@@ -63,6 +69,9 @@ if os.path.exists("faces.json"):
         # RecursionError: nesting past Python's recursion limit (#160).
         except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as e:
             print(f"faces.json: not JSON: {e}", file=sys.stderr)
+            sys.exit(1)
+        except ValueError:
+            print(too_long("faces.json"), file=sys.stderr)
             sys.exit(1)
 if not isinstance(faces, dict):
     print("faces.json: want an object from face name to [x, y, z] mm", file=sys.stderr)
@@ -122,6 +131,9 @@ def load_heal():
             heal = json.load(f)
         except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as e:
             heal_fail(f"not JSON: {e}")
+        except ValueError:
+            print(too_long("heal.json"), file=sys.stderr)
+            sys.exit(1)
     if not isinstance(heal, dict) or not set(heal) <= {"drop", "cut"}:
         heal_fail('want an object with "drop" and "cut" only')
     drop = heal.get("drop", [])
