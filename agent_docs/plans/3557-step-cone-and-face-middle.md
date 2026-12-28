@@ -72,7 +72,7 @@ None. No ADR, no core change, no new dependency. Spec E3-05 and spec E3-06 alrea
 
 ## Milestones
 
-### M1: Both STEP bugs gone GitHub: `P3557 M1: Both STEP bugs gone`
+### M1: Both STEP bugs gone ✅ done 2026-12-28 GitHub: `P3557 M1: Both STEP bugs gone`
 
 Demo: from the repo root, with `request.json` holding
 `{"step_path": "fixtures/step/cone/countersunk.step", "size_mm": 3, "mesher": "inhouse", "order": "linear"}`,
@@ -99,3 +99,7 @@ Each acceptance test is written and passed in its item's one commit, never commi
 - 2026-12-28 headless: the oracles are the row's exit criterion (closed forms) and #3527's own two, so no new oracle (row: Choose, add or reorder rows).
 - 2026-12-28 critique on opus (You've hit your Fable limit · resets Dec 29 at 3pm (America/Phoenix)): all 8 findings applied. The NIST tier was measured before publishing (finding 2). Findings 4 and 5 (a shorter form of each fix) keep the plan's shape, with a reason that rules the shorter one out.
 - 2026-12-28 headless: plan approved, the acceptance tests and their oracles with it; no contested Approach cell (row: Choose, add or reorder rows).
+- 2026-12-28 headless: #3527 done (c13efa25) and #3526 done (e92ba572); the push ran the full gate green. The demo's debug build meshes `frustum.step` to 1830.49 mm³ and `countersunk.step` to 6756.89 mm³ at 3 mm, both within O1's bound.
+- 2026-12-28 headless: mesh comparison for #3527: every compared mesh or outcome is the same without and with the fix. On this Mac `ftc_10` was over budget both times too, besides `ftc_07`; two more affected files were compared (`cone/apex_wide`, the Cooke triplet barrel).
+- 2026-12-28 review M1 round 1: 0 blocking, nothing filed or pulled in; its one backlog finding (the comparison table was not posted) was settled by posting it on #3527.
+- 2026-12-28 headless: M1 accepted, both acceptance tests have a machine oracle and no `proposed` ADR is exercised (row: milestone acceptance within the plan).
