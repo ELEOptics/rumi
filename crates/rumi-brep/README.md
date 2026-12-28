@@ -24,7 +24,7 @@ loops, faces, shells and solids in one `Vec` arena per kind, over `rumi-nurbs` c
 - `query::bbox(&Brep, SolidId) -> Result<(Point3, Point3), rumi_core::Error>` (`src/query.rs`, spec E3-06 "Bounding box"): the box of
   the edges and non-planar faces sampled at 16 points per knot span (`spans()`), a face sample kept when its `(u, v)` is
   inside the loops (winding over the pcurve polygons, each loop tested at every whole period of a closed surface its uv
-  box reaches, signs by `orient3d` on lifted points; a face's two turning loops, one `+1` and one `-1` in one direction, are first joined into one closed polygon, the second moved by whole periods to start where the first ends, so a seam-free face tiles like a seamed one and a hole keeps the every-period test), each axis extreme refined by Newton on the NURBS. `Brep::solid_ids()`
+  box reaches, signs by `orient3d` on lifted points; the polygon of a loop that doesn't turn gets its first point again at its end, because the two pcurve ends that meet there can differ in their last digits; a face's two turning loops, one `+1` and one `-1` in one direction, are first joined into one closed polygon, the second moved by whole periods to start where the first ends, so a seam-free face tiles like a seamed one and a hole keeps the every-period test), each axis extreme refined by Newton on the NURBS. `Brep::solid_ids()`
   lists the solids.
 - `query::surface_periods(&Brep, &Face, what) -> Result<[Option<Param>; 2], Error>` and
   `query::wrap_period(period, uv, lo) -> [Param; 2]`: the period of each direction in which a surface closes on itself
