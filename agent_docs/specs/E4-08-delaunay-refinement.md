@@ -146,7 +146,9 @@ does).
      mesher's own bound on the angle between neighbouring triangles of one smooth face, so the swap moves the surface by no
      more than a sag the mesh already admits (ADR-0039's pre-flip does the same); `PLANAR_SNAP` (1e-9 mm) is a distance
      for float noise and refuses every quad of a curved face, whose triangles are in separate patches because they are not
-     coplanar. The new walls must keep the quad's remaining vertex on their inner side. The swap count is not reported: it
+     coplanar. The new walls must keep the quad's remaining vertex on their inner side. A quad so swapped may be swapped back, but neither of
+     its walls is swapped with a third triangle (CR [#3531], for [#3522]), so the walls stay the surface's but for whole quads on their other diagonal, each within that angle, which is
+     what E4-09's check accepts. The swap count is not reported: it
      is one of the flips (the cap above counts it) and `Refined` has no field for it.
 
 2. **The queue and its order** (Shewchuk 1998; the order is the termination argument's, so it is part of the spec):
@@ -486,3 +488,5 @@ test; a new `rumi-core::tolerance` constant, a new `rumi-predicates` function an
 [#3294]: https://github.com/ELEOptics/rumi/issues/3294
 [#3343]: https://github.com/ELEOptics/rumi/issues/3343
 [#3419]: https://github.com/ELEOptics/rumi/issues/3419
+[#3522]: https://github.com/ELEOptics/rumi/issues/3522
+[#3531]: https://github.com/ELEOptics/rumi/issues/3531
