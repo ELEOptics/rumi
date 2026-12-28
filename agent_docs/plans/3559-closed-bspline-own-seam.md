@@ -1,7 +1,7 @@
 # Plan #3559: A closed B-spline side with its own seam reads
 
 Status: approved 2026-12-28
-Branch: `plan/3559-closed-bspline-own-seam` PR: #<pr> Depends on: none Roadmap: `agent_docs/roadmap.md`, row BD
+Branch: `plan/3559-closed-bspline-own-seam` PR: #3561 Depends on: none Roadmap: `agent_docs/roadmap.md`, row BD
 Course check: none — one milestone of one item, whose fix is already tried. Switch signal: under the fix an existing test fails, a NIST file reads differently, or a NIST file's loop is refused by the new closing check
 
 ## Problem
