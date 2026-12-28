@@ -155,7 +155,7 @@ Leave these out unless you have a reason. Each has a default that suits lens bar
 | `elements_per_turn` | `gmsh` | a whole number, at least 3 | off: Gmsh does not refine for curvature | finer elements on faces with a radius under about `size_mm` x this number / 6.3; larger radii change little or not at all | a large number is not refused, and the cost grows fast (below). A tiny fillet asks for tiny elements, so give `min_size_mm` too |
 | `min_size_mm` | `gmsh` | above 0 to `size_mm` | none | a lower limit on the size Gmsh aims for | a detail smaller than it is meshed roughly. Some elements can still be smaller, for example at a short edge of the part |
 
-Very fine values can take minutes, and rumi doesn't warn you beforehand. Over MCP, start such a mesh with `submit`, so that you can `cancel` it. Two measurements on simple parts, in tetrahedra:
+Very fine values can take minutes, and rumi doesn't warn you beforehand. Over MCP, start such a mesh with `submit`, which returns at once. `cancel` only drops the job: the mesher runs on until it ends. To stop it, end the server, and for a Gmsh mesh also its own process, `python3 -I mesh.py`. Two measurements on simple parts, in tetrahedra:
 
 - `elements_per_turn` on a ball of radius 10 mm at `size_mm` 5: 9,700 at 50, 76,000 at 100, 590,000 at 200 and 2.0 million at 300, so doubling it gives about 8 times as many. The largest number the field holds, 4294967295, filled 12 GB of memory in 5 seconds.
 - `thin_walls` on a bar of 10 x 10 x 100 mm at `size_mm` 5, with `thinnest_per_size` 0: 77,000 at a `size_per_thickness` of 0.1, in a few seconds, and 1.8 million at 0.01, in one to three minutes.
