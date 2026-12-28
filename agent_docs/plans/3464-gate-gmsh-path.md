@@ -1,6 +1,6 @@
 # Plan #3464: The gate finds its own Gmsh
 
-Status: approved 2026-12-25
+Status: done 2026-12-27
 Branch: `plan/3464-gate-gmsh-path` PR: #3465 Depends on: none Roadmap: `agent_docs/roadmap.md`, row BB
 Course check: none — one milestone of two small items. Switch signal: a run of `scripts/check.sh` in a clone that has the venv still fails with `No module named 'gmsh'` after #3460 lands
 
@@ -101,3 +101,8 @@ O1's acceptance test is written and passed in #3460's one commit, never committe
 - 2026-12-27 #3511 (user): merge
 - 2026-12-27 headless: catch-up with `main` (f8ef17a0) merged by hand as #3511 decided (7a3eb2a8). `main`'s "Needs" line in `scripts/setup.sh` had since gained "3.11 or later"; kept, since the answer takes `main`'s version of that line. The push ran the full gate green from a shell without the venv.
 - 2026-12-27 review M1 round 2 (the merge): 1 blocking, CR #3538 (`CONTRIBUTING.md` still asks for the export), accepted as #3539, not Core; #3540 (a redundant `ci.yml` line, Core) left as backlog (row: milestone acceptance within the plan).
+- 2026-12-27 review M1 round 3: 0 blocking; #3539 done (c939d762), CR #3538 resolved. M1 stays accepted: a machine oracle for both outcomes, no `proposed` ADR (row: milestone acceptance within the plan).
+- 2026-12-27 headless: CI on 7a3eb2a8 failed without starting (GitHub: "The job was not acquired by Runner of type hosted"; other branches the same). Not the code, and that head is superseded; `main` has since moved CI to Linux (ADR-0103), merged here (e5f35d61, `catchup.sh`: clean).
+- 2026-12-27 headless: `CLAUDE.md` commands re-verified: `rumi tools` lists the tools; the three `rumi-mcp-*` bins are in `crates/rumi-cli/src/bin`; `core.hooksPath` is `.githooks`; cargo-deny 0.20.2, `uvx`, gitleaks, the Gmsh venv (4.15.2) and `ccx` are present; the named scripts exist.
+- 2026-12-27 headless: Status done; roadmap row BB already reads done.
+- 2026-12-27 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts); it is expected to refuse, since the diff touches `scripts/check.sh` and `CLAUDE.md`, and the user merges.
