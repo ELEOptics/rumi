@@ -23,22 +23,21 @@ die() {
   exit 1
 }
 
-# Python: refused by its version before anything is changed. The Gmsh venv keeps the Python it was made with, and the scripts
-# run in it. A python3 that gives no answer is left to the Gmsh step, which names it.
+# Python: an old one is refused by its version before anything is changed. The scripts run in the Gmsh venv, which keeps the
+# Python it was made with; without a venv, python3 makes it. One that gives no answer is left to the Gmsh step.
 venv=tools/oracle-gmsh/.venv
 old_python() { # old_python <python3>: "old <version>" for one under 3.11, else nothing
   "$1" -I -c 'import sys
 v = sys.version_info[:3]
 print("old %d.%d.%d" % v if v < (3, 11) else "")' 2>/dev/null || true
 }
-old=$(old_python python3)
-case $old in "old "*) die python "python3 is Python ${old#old }, want 3.11 or later: put a newer one first on PATH" ;; esac
 if [ -x "$venv/bin/python3" ]; then
-  old=$(old_python "$venv/bin/python3")
-  case $old in
-    "old "*) die python "$venv/bin/python3 is Python ${old#old }, want 3.11 or later: remove $venv and run this again" ;;
-  esac
+  python="$venv/bin/python3" remedy="remove $venv and run this again with a newer python3"
+else
+  python=python3 remedy="put a newer one first on PATH"
 fi
+old=$(old_python "$python")
+case $old in "old "*) die python "$python is Python ${old#old }, want 3.11 or later: $remedy" ;; esac
 
 # Git hooks (pre-commit runs the tests-touched check).
 if [ "$(git config core.hooksPath || true)" = .githooks ]; then

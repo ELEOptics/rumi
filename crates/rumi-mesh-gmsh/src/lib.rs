@@ -1420,7 +1420,7 @@ $EndElements\n";
 
     #[test]
     fn faces_map_number_too_long_is_an_error_saying_so() {
-        // Python 3.11 and later read at most 4300 digits of a whole number; a longer one died in a traceback.
+        // Python reads at most 4300 digits of a whole number (3.11 and later); a longer one died in a traceback.
         // oracle: spec agent_docs/oracles/gmsh.md (a malformed map is an error, naming the file)
         let faces = format!(r#"{{"glass:top": [5, 5, {}]}}"#, "9".repeat(5000));
         let text = faces_map_error("rumi-mesh-gmsh-longnumber", faces).to_string();

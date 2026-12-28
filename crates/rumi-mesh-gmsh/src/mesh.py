@@ -48,8 +48,8 @@ def nested_deeper_than(value, limit):
 
 
 def too_long(name):
-    """What `name` has when `json.load` raises a plain `ValueError`: the file is JSON, but Python 3.11 and later read no
-    whole number of more digits than this."""
+    """What is wrong with `name` when `json.load` raises a plain `ValueError`: Python reads no whole number of more digits
+    than this (3.11 and later, and the later patch releases of some older versions)."""
     return f"{name}: a whole number has more than {sys.get_int_max_str_digits()} digits, the most that Python reads"
 
 

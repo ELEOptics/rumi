@@ -52,4 +52,11 @@ sed 's/\$STUB_PY/3.10.11/' "$tmp/bin/python3" > "$repo/tools/oracle-gmsh/.venv/b
 chmod +x "$repo/tools/oracle-gmsh/.venv/bin/python3"
 run 3.14.7
 want "a venv of Python 3.10 is refused" "python: FAIL (tools/oracle-gmsh/.venv/bin/python3 is Python 3.10.11, want 3.11 or later"
+
+# One made with a newer Python is what the scripts run in, so an old python3 on PATH does not matter.
+sed 's/\$STUB_PY/3.11.0/' "$tmp/bin/python3" > "$repo/tools/oracle-gmsh/.venv/bin/python3"
+run 3.9.6
+if printf '%s\n' "$out" | grep -q "python: FAIL"; then
+  echo "FAIL a venv of Python 3.11 is refused for the python3 on PATH:"; printf '%s\n' "$out" | sed 's/^/       /'; fail=1
+else echo "ok   a venv of Python 3.11 is accepted with an old python3 on PATH"; fi
 exit $fail
