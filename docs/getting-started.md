@@ -263,13 +263,14 @@ yourself.
 
 ## 8. Use it from your own Rust project
 
-One crate, `rumi-fea`, gives you all of rumi. It isn't on crates.io yet, so depend on it by git. The API still changes,
-so pin a commit. With these dependencies, [`heated_mirror.rs`](../crates/rumi-fea/examples/heated_mirror.rs) runs
-unchanged as the `main.rs` of a project of your own:
+One crate, [`rumi-fea`](https://crates.io/crates/rumi-fea), gives you all of rumi. The API still changes, so expect a
+new version to break your code until 1.0. With these dependencies,
+[`heated_mirror.rs`](../crates/rumi-fea/examples/heated_mirror.rs) runs unchanged as the `main.rs` of a project of your
+own:
 
 ```toml
 [dependencies]
-rumi-fea = { git = "https://github.com/ELEOptics/rumi.git", rev = "<commit>" }
+rumi-fea = "0.1.0"
 serde_json = "1"
 
 [profile.dev]
