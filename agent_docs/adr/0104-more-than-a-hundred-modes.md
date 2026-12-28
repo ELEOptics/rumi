@@ -1,6 +1,6 @@
 # ADR-0104: More than 100 modes, when the caller asks for them
 
-Status: proposed (built in the pull request that adds this file; CR [#LIMITS])
+Status: proposed (built in the pull request that adds this file; CR [#3550])
 Date: 2026-12-27
 
 ## Context
@@ -78,4 +78,4 @@ A copy that is missed would shift all the later ones. By hand, 500 modes of a cu
 - A new version of faer can change which sizes it divides; the parameter keeps QR iteration whatever it is. A test holds 100, 129 and 300 rows to the
   residual that the solve asks of a mode.
 
-[#LIMITS]: https://github.com/ELEOptics/rumi/issues/LIMITS
+[#3550]: https://github.com/ELEOptics/rumi/issues/3550

@@ -50,7 +50,7 @@
   with none keeps its run id.
   Amended by CR [#3541] (row `settings`; the user asked for the settings on 2026-12-26, their approval of the sentences is open): `max_nodes` and
   `max_face_points` of `mesh`, each optional. No new error kind, and a request with none keeps its run id.
-  Amended by CR [#LIMITS] (row `settings`; the user's approval of the sentences is open): `max_modes` of `modal`, optional. No new error kind, and a
+  Amended by CR [#3550] (row `settings`; the user's approval of the sentences is open): `max_modes` of `modal`, optional. No new error kind, and a
   request without it keeps its run id.
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
 - Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_jobs::JobTable::{submit, status, result, cancel}`
@@ -562,3 +562,4 @@ empty, the run of before; each bad value `invalid_request` before the lookups).
 [#3508]: https://github.com/ELEOptics/rumi/issues/3508
 [#3520]: https://github.com/ELEOptics/rumi/issues/3520
 [#3541]: https://github.com/ELEOptics/rumi/issues/3541
+[#3550]: https://github.com/ELEOptics/rumi/issues/3550
