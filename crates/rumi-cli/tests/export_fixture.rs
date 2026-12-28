@@ -15,9 +15,11 @@ use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
+mod replay;
 /// `rumi-structural`'s test tolerances, one definition for both crates' tests.
 #[path = "../../rumi-structural/tests/tolerances.rs"]
 mod tolerances;
+use replay::{RECORDED_MESHES, same_displacement_where_meshes_meet};
 use tolerances::{
     DISPLACEMENT_MM, MIRROR_REPLAY_REL, MIRROR_WEIGHT_REL, STRESS_REL, TEMPERATURE_K,
 };
@@ -55,12 +57,11 @@ fn rows<const N: usize>(v: &Value) -> Vec<[f64; N]> {
         .collect()
 }
 
-#[test]
-fn committed_exports_hold_the_closed_forms() {
+/// The bar's structural and thermal exports against the closed form.
+fn bar_holds_the_closed_forms(bar: &Value, thermal: &Value) {
     // The bar: E, ν, α, the 20 K rise and the 10 × 10 mm section of `fixtures/bar/README.md`.
     let (e, nu, alpha, dt, area_m2) = (69e9, 0.33, 2.3e-5, 20.0, 1e-4);
     let s = e * alpha * dt;
-    let bar = fixture("bar/export/structural.regions.json");
     assert_eq!(bar["version"], 1);
     let region = &bar["regions"]["gmsh:1"];
     let nodes = region["nodes"].as_array().expect("nodes");
@@ -134,7 +135,6 @@ fn committed_exports_hold_the_closed_forms() {
     );
 
     // The bar's thermal run: the region's temperature at every node, and no structural key.
-    let thermal = fixture("bar/export/thermal.regions.json");
     let region = &thermal["regions"]["gmsh:1"];
     assert_eq!(region["nodes"], bar["regions"]["gmsh:1"]["nodes"]);
     assert_eq!(region["cells"], bar["regions"]["gmsh:1"]["cells"]);
@@ -143,11 +143,13 @@ fn committed_exports_hold_the_closed_forms() {
     }
     assert!(region.get("u_mm").is_none() && region.get("sigma_Pa").is_none());
     assert!(thermal.get("reactions").is_none());
+}
 
+/// The stress export of the mirror on its pads against statics.
+fn pads_carry_the_mirror(pads: &Value) {
     // The mirror on its pads: the three pads carry its weight; the constants of `fixtures/mirror/README.md`.
     let (rho_g, a, h) = (21582.0, 0.1, 0.01);
     let weight = rho_g * std::f64::consts::PI * a * a * h;
-    let pads = fixture("mirror/export/pads.stress.json");
     assert_eq!(pads["version"], 1);
     let reactions = pads["reactions"].as_array().expect("reactions");
     assert_eq!(reactions.len(), 6, "one per mount of the request");
@@ -188,8 +190,25 @@ fn committed_exports_hold_the_closed_forms() {
     assert_eq!(rows::<6>(&optical["sigma_Pa"]).len(), count);
     assert_eq!(numbers(&optical["T_K"]).len(), count);
     assert_eq!(rows::<3>(&optical["u_mm"]).len(), count);
+    assert!(
+        pads["regions"]["mirror"]["peak_tensile_Pa"]
+            .as_f64()
+            .expect("peak")
+            > 0.0
+    );
+}
+
+#[test]
+fn committed_exports_hold_the_closed_forms() {
+    bar_holds_the_closed_forms(
+        &fixture("bar/export/structural.regions.json"),
+        &fixture("bar/export/thermal.regions.json"),
+    );
+    let pads = fixture("mirror/export/pads.stress.json");
+    pads_carry_the_mirror(&pads);
     // The same case as `pads.json` with more written: the version 1 fields agree (two recordings, so to
     // the replay tolerance, not bit for bit).
+    let optical = &pads["faces"]["opt:0"];
     let plain = &fixture("mirror/export/pads.json")["faces"]["opt:0"];
     assert_same(
         "pads.stress opt:0 nodes",
@@ -202,12 +221,6 @@ fn committed_exports_hold_the_closed_forms() {
         &optical["u_mm"],
         &plain["u_mm"],
         &[],
-    );
-    assert!(
-        pads["regions"]["mirror"]["peak_tensile_Pa"]
-            .as_f64()
-            .expect("peak")
-            > 0.0
     );
 }
 
@@ -336,28 +349,33 @@ fn committed_requests_give_the_committed_exports() {
     let mut request = read_json(&fixtures.join("bar/requests/structural.json"));
     request["thermal_run_id"] = thermal.clone().into();
     let structural = rumi("structural_static", &request, &runs);
-    assert_same(
-        "bar thermal",
-        &read_json(&runs.join(&thermal).join("export.json")),
-        &fixture("bar/export/thermal.regions.json"),
-        &ids,
-    );
+    let fresh_thermal = read_json(&runs.join(&thermal).join("export.json"));
     let fresh = read_json(&runs.join(&structural).join("export.json"));
     let kept = fixture("bar/export/structural.regions.json");
+    bar_holds_the_closed_forms(&fresh, &fresh_thermal);
     assert_same_reactions("bar structural", &fresh, &kept);
-    assert_same(
-        "bar structural",
-        &fresh,
-        &kept,
-        &[
-            "run",
-            "upstream",
-            "peak_tensile_Pa",
-            "peak_tensile_node",
-            "reactions",
-        ],
-    );
-    println!("bar: runs {thermal} and {structural} give the committed exports");
+    same_displacement_where_meshes_meet("bar structural", &fresh, &kept);
+    if RECORDED_MESHES {
+        assert_same(
+            "bar thermal",
+            &fresh_thermal,
+            &fixture("bar/export/thermal.regions.json"),
+            &ids,
+        );
+        assert_same(
+            "bar structural",
+            &fresh,
+            &kept,
+            &[
+                "run",
+                "upstream",
+                "peak_tensile_Pa",
+                "peak_tensile_node",
+                "reactions",
+            ],
+        );
+        println!("bar: runs {thermal} and {structural} give the committed exports");
+    }
 
     // The mirror on its pads, its committed requests with `"export": "stress"` added.
     let mut request = read_json(&fixtures.join("mirror/requests/thermal.gradient.json"));
@@ -369,6 +387,12 @@ fn committed_requests_give_the_committed_exports() {
     let structural = rumi("structural_static", &request, &runs);
     let fresh = read_json(&runs.join(&structural).join("export.json"));
     let kept = fixture("mirror/export/pads.stress.json");
+    pads_carry_the_mirror(&fresh);
+    same_displacement_where_meshes_meet("mirror pads", &fresh, &kept);
+    if !RECORDED_MESHES {
+        println!("mirror: run {structural} gives the committed export's results on another mesh");
+        return;
+    }
     assert_same(
         "mirror pads",
         &fresh,
