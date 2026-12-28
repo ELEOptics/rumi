@@ -96,6 +96,7 @@
 | BB | #3464 | gate |  | `scripts/check.sh` puts the Gmsh venv (`tools/oracle-gmsh/.venv/bin`) first on `PATH` itself (#3460), so the gate stops going red with `No module named gmsh` where the calling shell lacks it. Absorbs #2277 (`scripts/tests/`). | A script test shows that the tests `check.sh` starts find the venv's `python3` first, with `--fast` and `--full`, and that `PATH` is unchanged with no `.venv`; the plan's own push, from a shell without the venv, has no `GmshUnavailable` failure; #2277's two traps are in | done 2026-12-25 |
 | warn-clearly |  | rumi v1.1 | merge-nodes | The user's "Warn clearly everywhere": `mesh` warns of an angle under 15 degrees, a wall left past its chord and a pass stopped at its node limit; `structural_static` checks `e_pa` and `nu` as `modal` does. | One failing test first for each; no mesh, constant, run id or digest moves; the full gate is green | done 2026-12-27 |
 | tube-20mm |  | rumi v1.1 | settings (its first PR) | A plain 38/40 mm tube, 100 mm long, meshes in-house at 20 mm as it does at 15 (#3522), with today's defaults. A first look says whether #3463 has the same cause. It goes before the limits group of `settings`. | The tube at 20 mm, and at 25 mm under the thin-wall cap, gives a mesh that passes the checks; one failing test first; no other mesh, test or digest moves; the PR names the cause and says if it is #3463's | done 2026-12-27 |
+| BC | #3557 | bugs |  | Two verified bugs in reading and querying STEP parts: a truncated cone whose file has a seam edge (OpenCASCADE's form), so a countersunk hole from such a file, panics in a debug build (#3526), and `point_on_face` and `closest_point` put the middle of a flat round face millimeters off it (#3527). | In a debug build the frustum and the countersunk plate (new fixtures) read with no unused edge and mesh in-house, each volume held to its closed form; #3527's two tests pass; no existing assertion changes; the PR compares the meshes of affected STEP fixtures before and after #3527's fix; the full gate is green | done 2026-12-28 |
 
 ## Done outcomes
 
@@ -147,6 +148,19 @@
 
 ## Change log
 
+- 2026-12-28 (`/roadmap next`, headless on MacMini1): BC = the truncated cone's panic and the flat face's middle, next, beside AX (plan #3390 on MacMini2, PR #3410) and the rumi lane's `settings` (PR #3547). From #3526 and #3527, verified bugs, both reproduced on a86feb47: `rumi mesh` in-house panics on both of #3526's parts, and `closest_point` puts the middle of `band.step`'s flat end 5 mm off it. Its files (`rumi-step`, `rumi-brep`, `fixtures/step/cone/`, one new test file in `rumi-mesh-inhouse`) are in neither's. Runner-up: #3528 (`modal` refuses slender parts), on AX (both edit `rumi-fem`) and CR #3550; AY waits on AX too. Done, merged 2026-12-27: warn-clearly (PR #3509) and tube-20mm (PR #3532; CR #3531 says #3463 has its own cause). Deferred: 15 added, none dropped; 210 in all. Over caps: 2 lines, run /roadmap (the file size, and the Scope cell of uv-step6-speed).
+- 2026-12-28: review (roadmap-reviewer, claude-opus-5-6)
+  - 1: accepted: the fixtures go in `fixtures/step/cone/`, which `seam_free.rs`'s `(43, 0)` count does not sweep
+  - 2: accepted in part: volumes held to closed form, the plate's fixture named; rejected: a single fixture, since #3526's Done when asks for both parts
+  - 3: accepted: the row names the seam edge
+  - 4: accepted: a before and after mesh comparison in the PR
+  - 5: accepted: the note says no wrong mesh is known; one work item per bug, #3526 first
+  - 6: accepted: the seam's end vertices, as `cap_face` tests them
+  - 7: rejected: not this run's text; the kill rows of done rows are for an interactive /roadmap
+  - 8: rejected: headless shortens or moves only its own text; that row's status is the user's, for an interactive /roadmap
+  - 9: rejected: as 7 (two stale lines, OQ-6 and the risks line)
+  - 10: accepted: filled in
+- 2026-12-27 (the rumi lane, for the director): mesher-speed (PR #3497, main 156c0c2e) is done: every mesh of its comparison is the same bit for bit.
 - 2026-12-26: tube-20mm goes in after the ordinary settings and before the limits: a plain part fails at one size with today's defaults (#3522).
 - 2026-12-25 (headless, plan #3464): row BB done; `scripts/check.sh` puts the clone's Gmsh venv first on `PATH` itself (#3460), so a push from a shell without it runs the Gmsh tests green; two script tests remove their scratch directory when stopped (#2277) (PR #3465).
 - 2026-12-26: settings goes in, active: the user approved all three groups of the fixed-numbers list; the ordinary ones are CR #3520.
@@ -474,7 +488,7 @@ rewrites it on every pick. A CR on an open plan is that plan's (its orchestrator
 | [#3540] | nit (Core, plan #3464's review M1 backlog): the next plan listing `.github/workflows/ci.yml`, with [#1561] | 2026-12-28 |
 | [#3536] | a CR of the rumi lane (one sentence of the Gmsh protocol, for [#3535]), not approved yet: the user's answer | 2026-12-28 |
 | [#3535] | a verified bug (Gmsh meshes on after rumi is killed) with its fix in the rumi lane's draft PR #3542: CR [#3536]'s answer, then that merge | 2026-12-28 |
-| [#3528] | a verified bug (`modal` refuses slender parts and thin held plates; it fails closed), the runner-up of the 2026-12-28 pick: PR [#3410]'s merge (row AX edits `rumi-fem`) and the answer to CR [#3550], which changes the same solver | 2026-12-28 |
+| [#3528] | a verified bug (`modal` refuses slender parts and thin held plates; it fails closed), the runner-up of both 2026-12-28 picks: PR [#3410]'s merge (row AX edits `rumi-fem`) and the answer to CR [#3550], which changes the same solver | 2026-12-28 |
 | [#3507] | hardening the rumi lane recorded (fixed numbers with two jobs or no written reason; new constants need a CR): row `settings`, whose advanced group needs its first two points settled | 2026-12-28 |
 | [#3506] | hardening the rumi lane recorded (three mesher searches with no cap, none seen to run on; a cap needs a CR): the rumi lane's row `settings`, or the next item editing `locate`, `walk` or `unswap_at` with behaviour | 2026-12-28 |
 | [#3505] | hardening the rumi lane recorded (`IMPROVE_MAX_RING_REMOVE` over 7 would index past an array; it is 7 today): the item that changes that constant or makes it a setting | 2026-12-28 |
@@ -578,7 +592,7 @@ rewrites it on every pick. A CR on an open plan is that plan's (its orchestrator
 | [#2464] | nit (plan [#2351]'s review M3 backlog): four copies of the `Flat` test plane in `refine.rs`'s tests; the next item editing those tests (a shared fixture is additive, ADR-0011), with [#2468] | 2026-11-26 |
 | [#2465] | nit (plan [#2351]'s review M3 backlog; labelled `done`, but `refine.rs:2097` still reads "of both faces of its edge" on main): the oracle comment of `encroached_piece_splits_in_both_faces` predates ADR-0050; the next item editing that test | 2026-11-26 |
 | [#2468] | nit (plan [#2351]'s review M3 round 6 backlog): the refused-piece tests copy the `Flat` plane and the triangle builder; pairs with [#2464] | 2026-11-26 |
-| [#1804] | a committed reproducer (plan [#2051] left it related, none committed: PR [#2062]), or the next item editing `rumi-brep`'s `build()` loop-closure check with behaviour; AH's integer closure test (merged 2026-11-30) replaced the fitted loop's distance check without it; AI (the seam-free read reaches `build()`'s loop closure) merged 2026-12-06 without it | 2026-11-17 |
+| [#1804] | a committed reproducer of either of its two inputs (a B-spline edge past its vertex on a cylinder, a wrongly chosen outer bound): row BD fixes another cause of the same panic; or the next item editing `rumi-brep`'s `build()` loop-closure check with behaviour | 2026-11-17 |
 | [#2092] | nit: the next item editing `topology.rs`'s closure limits with behaviour (AH's trim rewrite and AI, 2026-12-06, merged without it) | 2026-11-17 |
 | [#1973] | AC's review backlog (plan [#1914] merged without it): the next item editing `closed_seam_trims` in `topology.rs` with behaviour: row AI removes the seam rules from `topology.rs`, its planner's (AF dropped the seam in a scratch copy only) | 2026-11-13 |
 | [#1975] | nit, as \[#1973\]: the next item editing `plan_band_split` in `topology.rs` with behaviour (AH removed the case rules and left `plan_band_split`; row AI's planner, who removes the seam rules beside it) | 2026-11-13 |
@@ -640,7 +654,7 @@ rewrites it on every pick. A CR on an open plan is that plan's (its orchestrator
 | [#886] | the next item editing `pcurve.rs:35` or `topology.rs`'s inversion error mapping (AH merged without it; row AI edits `pcurve.rs` and `topology.rs` next: its planner's) | 2026-10-18 |
 | [#885] | the next item editing `topology.rs`'s `face()` (surface sharing) or `pcurve.rs`'s `GUESS_GRID`; the spec deviation is amended or kept with [#910]'s E3-06 amendment (in Q); AH replaced the fit on analytic surfaces (merged 2026-11-30) without it; row AI's planner | 2026-10-18 |
 | [#884] | a fixture with many placed occurrences (the fixtures have at most 4, so the cost does not show), or the next item editing `topology.rs`'s `place`; or a counted file reaches it (Z's, AA's, AC's and AE's counts did not; AE read all 32: a model's first refusal is the scoreboard's, review 2026-10-29 finding 2) | 2026-10-18 |
-| [#875] | a row reading other CAD exports (Facts for later rows, from PR [#850]), or the next item editing `topology.rs`'s `placements`; or a counted file reaches it (Z's, AA's, AC's and AE's counts did not; AE read all 32: a model's first refusal is the scoreboard's, review 2026-10-29 finding 2) | 2026-10-18 |
+| [#875] | done on main (a3f51c3c: a nested assembly is `Unsupported`, tested by `nested_assembly_is_unsupported`): row BD's plan closes it with that evidence | 2026-10-18 |
 | [#859] | a third driver in `rumi-mesh-gmsh` (not strictly smaller today) | 2026-10-18 |
 | [#800] | a row that changes `rumi-nurbs` evaluation (its budget test; not a correctness hole) | 2026-10-16 |
 | [#711] | the next row that relies on `fragment` bonding on the Gmsh path, or edits `mesh.py`'s node merge (Facts for later rows) | 2026-10-15 |
@@ -672,8 +686,8 @@ rewrites it on every pick. A CR on an open plan is that plan's (its orchestrator
 | [#302] | the next plan listing `rumi-validate`'s coincident-node check, or a mesh on which it is the slowest test | 2026-10-09 |
 | [#287] | cure's managed lines | 2026-10-09 |
 | [#226] | the next item with a test that changes `resolve`'s signature | 2026-10-06 |
-| [#87] | CI turned back on | 2026-10-06 |
-| [#81] | CI turned back on | 2026-10-06 |
+| [#87] | moot on main (`ci.yml` no longer runs `gmsh --version`; `scripts/setup.sh` makes the venv, de4c727e): the next plan listing `ci.yml` closes it with that evidence, with [#3540] | 2026-10-06 |
+| [#81] | done on main (`ci.yml` installs `uv` before `scripts/check.sh`, 6bff7f6d): the next plan listing `ci.yml` closes it with that evidence, with [#3540] | 2026-10-06 |
 | [#79] | cure's managed lines | 2026-10-06 |
 | [#44] | the human's ADR-0011 verdict | 2026-10-05 |
 
@@ -936,6 +950,24 @@ Hex lenses on the Cooke (R9), after AX (the user's `triplet first, Cooke as the 
 ### AZ
 
 Mesher corpus (R11; E4-11, E4-12), after AI (it reads AI's surface). [#2816] (the triplet at `size_mm` 5) is a candidate repro, not a fix in this row.
+
+### BD
+
+A closed B-spline face with its own seam edge (a verified bug; no outcome). [#3526] named a loft under "Near it, but not part of it", cause unknown, and no issue holds it. It gives no dimensions, and its release symptom (over the insertion budget) came back here only on the pipe, so that very loft is not shown reproduced. Reproduced on 84bed620 (2026-12-28, MacMini1) with shapes written by the pinned Gmsh's OpenCASCADE kernel, `rumi mesh`, `mesher: inhouse`, linear, 3 mm:
+
+- Coaxial loft (`addThruSections` through circles of radius 10, 7 and 9 mm at z = 0, 5 and 10): debug panics, `loop-closure failed at brep trim 0: pcurve end is (1e0, 0e0) from the next trim 1's start`. Release meshes it at 1, 2, 3 and 5 mm, each volume within 0.02% of OpenCASCADE's 1943.91 mm³.
+- Off-axis loft (radius 10 at the origin, radius 6 at x = 4, z = 10): debug panics the same way (2 pi off); release refuses it at 1, 2, 3 and 5 mm, in `mesh-tet`, with three different messages.
+- Pipe (a 2 mm disk swept along a spline through (0, 0, 0), (0, 5, 10), (0, 0, 20)): debug panics the same way at trim 2; release refuses it at 1, 2, 3 and 5 mm, `mesh-surf face: face 1: over its insertion budget of 100000`.
+
+Gmsh meshes all three (with a low-angle warning). Controls that mesh in both builds, each volume within 0.2%: a ruled loft, a sphere zone, two crossed cylinders, a filleted box, a filleted cylinder, a quarter ring. No wrong mesh is known from this bug.
+
+Cause, read in the code and not yet proven by a fix: `bspline_face` in `crates/rumi-step/src/topology.rs` sends only a loop with a seam the reader made (`SYNTHESISED_SEAM`) to `closed_seam_trims`, which follows the closed direction from trim to trim. A loop that carries the file's own seam edge, used once each way, goes to `plane_trims`, which fits each trim alone, so both uses of the seam can land on one side. Spec E3-06's "Seam side" already asks for the continuous loop, so the fix may need no spec change; if it does, that is a CR (Core). That the refusals in release have the same cause is likely, not shown: the pipe may have a second one, so the pipe only has to read. Try its mesh once after the fix; if it is still refused, file an issue with the message.
+
+Shape to start from: `pcurve::fit_from` takes a start hint so that a loop's pcurves run on from each other, and `plane_trims` calls `fit`, which passes none. Chain each trim's end into the next on a closed B-spline face, with the first trim at the right end of the knot range, as `closed_seam_trims` does. `matches_oracle` in `crates/rumi-step/tests/coverage.rs` already checks validity, counts, boxes, area, volume and centroid against `record_oracle`'s files. First step: one debug-build read of the 33 fetched NIST files on main, listing which panic (the recorded scoreboard runs are release builds, where this check doesn't run); repeat it after the fix.
+
+Files: `crates/rumi-step/src/topology.rs` (and `pcurve.rs` if the fit needs a hint), `crates/rumi-step/tests/`, a new folder under `fixtures/step/` (not `fixtures/step/` itself, whose sweeps end in counts: row BC's note), `fixtures/README.md`, one new test file in `crates/rumi-mesh-inhouse/tests/`. None is in PR [#3410], #3524, #3542 or #3547. Volumes are held to closed forms: the off-axis loft's sections are circles blended linearly, so pi * 10 * (100 + 60 + 36) / 3 = 2052.51 mm³ (OpenCASCADE gives 2052.51); the pipe is its disk's area times the spine's length (Pappus) if the disk stays normal to the spine, which the plan checks (OpenCASCADE gives 203.98).
+
+Related: [#1804] (a debug panic where the reader should return an error) is the same check on two other inputs, neither with a reproducer; it stays open, and spec E3-06's rule that a small unmet joint widens its edge stays as it is. [#875] is done on main (a3f51c3c, `nested_assembly_is_unsupported`): the plan lists `topology.rs`, so it closes it with that evidence. [#1973] and [#2092] only if the fix edits those functions with behaviour. Not in it: [#885], [#886], [#2947], [#1790], `SURFACE_OF_LINEAR_EXTRUSION` and `TOROIDAL_SURFACE` in forms the reader refuses by name, and `mesh-surf`'s refusal of a whole sphere.
 
 ### BC
 
