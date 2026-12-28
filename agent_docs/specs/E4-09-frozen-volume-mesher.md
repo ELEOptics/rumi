@@ -361,7 +361,7 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
     not axis-aligned within `COINCIDENT` (step 1); identical loops, step 4, have no such limit);
   - `Failed { what: "mesh-inhouse overlay", detail }` naming the face (`<mesh index>:<tag>`) with the triangle's smallest
     angle against `OVERLAY_MIN_ANGLE`, or the point budget run out (`OVERLAY_POINT_BUDGET`, spade's
-    `refinement_complete == false`).
+    `refinement_complete == false`), which names `max_face_points` whether or not it was given (CR [#3541]).
 
 ## Algorithm
 

@@ -368,8 +368,15 @@ fn nested(
             .exclude_outer_faces(false),
     );
     if !result.refinement_complete {
+        // Under the default of one face, a larger limit here would be a smaller one there, so the least that helps both is named.
+        let least = rumi_mesh_surf::DEFAULT_FACE_BUDGET;
+        let larger = if budget < least {
+            format!("a max_face_points of {least} or more")
+        } else {
+            "a larger max_face_points".into()
+        };
         return Err(failed(format!(
-            "{name}: the point budget of {budget} ran out"
+            "{name}: the point budget of {budget} ran out; {larger} may avoid it"
         )));
     }
     // Flood fill from the unbounded face: crossing an edge of a face's boundary toggles its membership.

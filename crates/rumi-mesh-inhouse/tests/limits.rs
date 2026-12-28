@@ -243,6 +243,30 @@ fn the_most_points_of_a_face_stop_a_mesh() {
     }
 }
 
+/// Given two wide rings that bond over part of their ends, so finely meshed that the bonded faces take more than the default 10,000 points;
+/// when no setting is given; then the refusal names the one that can be raised, and a value that doesn't lower the other limits.
+/// oracle: closed-form a triangle of side h has an area of 0.43 h^2 and a mesh twice as many triangles as points, so the 10,996 mm^2
+/// that the two ends cover together take about 12,700 points at 1 mm
+#[test]
+fn a_bonded_face_over_the_default_points_names_the_setting() {
+    let wide = [
+        ring("a", 0.0, [10.0, 54.0, 2.0]),
+        ring("b", 2.0, [12.0, 60.0, 2.0]),
+    ];
+    let detail = refusal(made(
+        &wide,
+        1.0,
+        Settings::default(),
+        &scratch("limits-bonded"),
+    ));
+    assert!(
+        detail.contains(
+            "the point budget of 10000 ran out; a max_face_points of 100000 or more may avoid it"
+        ),
+        "{detail}"
+    );
+}
+
 /// Given a ring to be meshed with a surface angle that cuts each of its circles into over 600,000 pieces; when `max_face_points` is
 /// 150,000; then an edge is refused by that limit, not by the default's, and the error names the setting; when it is 5, the edge is refused by
 /// the default's, and the error says which numbers would raise it.
