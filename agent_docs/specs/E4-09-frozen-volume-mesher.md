@@ -92,9 +92,9 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
   bound in mm, finite and above zero (else `InvalidBound`). `mesh_solids` passes sqrt 2 times its `h`
   (`INTERIOR_SIZE_BAND`).
 - `slope` (for `refine_frozen_graded`, ADR-0083, rule v4): how fast the size field grows away from the surface, in mm of
-  size per mm of distance; finite and above zero (else `InvalidBound`). `mesh_solids` passes `GRADE_SLOPE` (0.35).
+  size per mm of distance; finite and above zero (else `InvalidBound`). `mesh_solids` passes `GRADE_SLOPE` (0.35), or the caller's `growth`.
 - The sized surface (`mesh_solids`, `mesh_parts`, B1 of [#3325]): `rumi_mesh_surf::mesh` with the size `h`, minimum
-  angle 20 degrees and the chord max(`MESH_CHORD`, `MESH_CHORD_PER_SIZE` x `h`), so `MESH_CHORD` exactly up to 10 mm
+  angle 20 degrees, or the caller's, and the chord max(`MESH_CHORD`, `MESH_CHORD_PER_SIZE` x `h`), so `MESH_CHORD` exactly up to 10 mm
   and 0.001 `h` above it.
 - The caller's chords (B2 of [#3325]): `Chords { default: Option<DistTol>, by_tag: BTreeMap<String, DistTol> }`,
   taken by `mesh_parts_run_chords` and `mesh_step_chords` (the existing entries are these with `Chords::default()`,
@@ -108,6 +108,10 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
   largest chord in use, not `MESH_CHORD`. A Tet10 mesh moves a mid node across parts onto a curve within twice the
   smallest chord among its edge's faces (the faces of the tags its boundary triangles carry, at the chord each was
   meshed at); `MID_NODE_SAG` (twice `MESH_CHORD`) is that bound at the default chord.
+- The caller's settings (CR [#3520]): `Settings { min_angle, surface_angle, growth, thin_walls }`, taken by `mesh_parts_run_set` and
+  `mesh_step_set` (the existing entries are these with `Settings::default()`, same run id), with the names, ranges and defaults of E8-01's request
+  fields. `Failed { what: "setting" }` for a value out of its range, before anything is read or meshed. `params.json` has a setting only when it is given, but for
+  `min_angle_deg`, which it always has.
 - **One size field per bonded group.** Solids whose faces may bond, directly or through others, are one group. Where any of them has a
   thin wall (E4-05), all of them are meshed under the feature points of all, so an edge two of them have is graded alike. Where two
   bonded faces have different outlines, the overlay triangulates them again at `h`, without the field, so a thin wall bonded over part of
@@ -120,7 +124,8 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
   `rumi-validate`'s checks, the solids are meshed again as if no wall were thin, and that run's mesh or error is the result. The result
   does not say which run made it. There is no second run where the cap left every surface as it was, because it would end in the same error.
 - Run: when the mesh was made without the cap because the run under it failed, the run also holds `thin_wall_cap.json`,
-  `{"dropped": "<the error under the cap>"}`, and every reuse of the run writes the same warning to stderr. The run's id does not depend on it,
+  `{"dropped": "<the error under the cap>"}`, and every reuse of the run writes the same warning to stderr. When the caller gave `thin_walls`, the
+  text also says that those walls have elements of `size_mm`, and names the values given (CR [#3520]). The run's id does not depend on it,
   and any other run has no such file.
 - Run (CR [#3432], ADR-0093): when the file has gaps over the chord (E4-05 step 6 (b), File gap), the run also holds `file_gaps.json`,
   `{"warnings": ["<one text per gap, the largest first>"]}`. The texts go to stderr before anything is meshed (the first 20, then how many
@@ -130,13 +135,18 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
 - Run (CR [#3508]): when the mesh falls short of what was asked, the run also holds `mesh_notes.json`, `{"warnings": ["<one text per
   shortfall>"]}`: one for each face with a wall quad still past its chord after the rounds of Split to recover, with the largest
   distance, the chord, the number of quads and the worst one's place, and one for each solid whose improvement pass stopped adding nodes
-  at `max_nodes` (`ops.capped`). A text names the solid's part when there are several. The texts go to stderr when the mesh is made and
+  at `max_nodes` (`ops.capped`); and one for the whole mesh when the caller's minimum angle is not 20 degrees and a boundary triangle, or one two regions share, is under it, compared to
+  a hundredth of a degree (CR [#3520]): the angle asked for, the smallest one reached, its face (or the two regions) and place, how many triangles are under it and on how many
+  faces. A text names the solid's part when there are several. The texts go to stderr when the mesh is made and
   again on every reuse of the run. The run's id does not depend on it, and any other run has no such file.
+- Errors (CR [#3520]): when the mesh ends in `Failed` with a setting given and not at its default, the detail ends with those settings and their
+  values as a possible cause. The two values of `thin_walls` are among them only when the step to 10-node elements failed: an earlier error under the cap has the mesh made again without it,
+  and when that fails too, the detail is that run's error and then the one under the cap.
 - Errors: `Failed { what: "chord" }` for a chord not finite, not above zero or over `h`, before anything is read or
   meshed; and for a tag no face has, before the runs root is touched for parts, and leaving no run for a STEP.
 - Run: `params.json` adds `chord_mm` (when `default` is given) and `chord_by_tag` (`[{"chord_mm", "tag"}]`, sorted by
   tag) only when given. A run with neither keeps the bytes and the id it had.
-- The chord bounds the surface mesh. A wall quad may carry its other diagonal within `MESH_ANGLE` (Outputs,
+- The chord bounds the surface mesh. A wall quad may carry its other diagonal within `FEATURE_ANGLE` (Outputs,
   `Frozen`), and its triangles may sag past the chord. On a 9/12 mm ring at 1 mm, 2 bore quads (4 of 2,251 triangles)
   reach 3.88e-3 mm at 0.002 mm (1.94 times); at the default 0.01 mm the volume boundary is the surface mesh.
 - **Split to recover** ([#3364]): after E4-08 step 1's wall swap and before the frozen driver inserts its first point, the driver
@@ -162,7 +172,7 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
   `brep:<i>`, E4-05's postconditions, `Check::SURFACE` passing), each solid meshed alone. `max_edge` is the `h` of the
   surface meshes, the area bound of step 4 below.
 - Tolerances, all in `rumi-core::tolerance` under one new section, "Volume mesher (spec E4-09)", beside plan [#2278]'s
-  `POLE_TIE` (the constants table below). `PLANAR_SNAP` and `MESH_ANGLE` are E4-08's for the input-derived exception; the
+  `POLE_TIE` (the constants table below). `PLANAR_SNAP` and `FEATURE_ANGLE` are E4-08's for the input-derived exception; the
   overlay also reads the existing `COINCIDENT` (part 3 step 1, CR [#2529]); the boundary check (Outputs, `Frozen`)
   reads `PLANAR_SNAP` again, for how far a reported point may be from its edge or plane (CR [#3249]); no other
   tolerance is read, and no new one is added. Every decision that is a topological decision is a predicate sign (`orient3d`, `insphere_sos`,
@@ -203,7 +213,7 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
 | `BISECTOR_DIR_FLOOR` | 1e-6 | dimensionless (sum of two unit vectors) | the two edge-perpendicular directions are antiparallel: no bisector | 1e-6 is a dihedral within 2e-6 rad of flat, where there is nothing to bisect |
 | `BISECTOR_DEN_FLOOR` | 1e-12 | mm² (a length times a cross product of a length and a unit vector), distance-squared | the bisecting plane is parallel to the opposite edge | the spike's literal, absolute, valid for parts in mm (CONVENTIONS); a scale-free form would change the measured design, so a record that shows it matters is a CR |
 | `R6_MIN_DIHEDRAL` | 15° | rad, angle | R6's bar: every tet's minimum dihedral is above it | the user's R6 as written, kept on [#2471] (2026-11-26); read by no production code (not the driver, the pass or the pipeline); the acceptance test `crates/rumi-mesh-inhouse/tests/r6.rs` enforces R6, against its own `R6_MIN_DIHEDRAL_DEG`. A mesh under the bar is returned, not refused (CR [#2553], the user, 2026-11-30), so the missing check is not an oversight |
-| `OVERLAY_MIN_ANGLE` | 20° | rad, angle | the overlay's CDT angle limit, and the floor of an overlaid triangle | the surface mesher's own floor (E4-05, the user's 2026-11-23 decision); the volume mesher's 15° dihedral bar needs no worse a face |
+| `OVERLAY_MIN_ANGLE` | 20° | rad, angle | the overlay's CDT angle limit when the caller gives no minimum angle, else the caller's; and the floor of an overlaid triangle, or the caller's angle where that is smaller | the surface mesher's own floor (E4-05, the user's 2026-11-23 decision); the volume mesher's 15° dihedral bar needs no worse a face |
 | `OVERLAY_AREA_FACTOR` | 1.5 | multiple of an equilateral triangle's area on `h`, dimensionless | the CDT's maximum triangle area, `1.5 · (√3/4) · h²` | the same rule as E4-05 step 5, so overlaid and plain faces have the same size |
 | `OVERLAY_POINT_BUDGET` | 10 000 | count | the most points one overlay may add | a guard far above need (a lens annulus at h = 1 mm has some hundreds); a choice, not a measurement; M1's record prints the count used; running out is `Failed` |
 
@@ -220,9 +230,9 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
   flips, `restore_flips`, swap interior faces and, by the wall swap (`swap_diagonal`, E4-08 step 1), may change the diagonal of a
   wall quad) **and, with no Steiner point from `recover`, has per tag `recovered`'s nodes and the surface's triangles, except
   that a quad of two triangles may carry its other diagonal when the quad's two surface triangles have outward normals
-  within `MESH_ANGLE` (0.3 rad, E4-08's own bound on the swap) of each other** (same tag, same four nodes, same outline
+  within `FEATURE_ANGLE` (0.3 rad, E4-08's own bound on the swap) of each other** (same tag, same four nodes, same outline
   edges; `recover` may represent a two-triangle patch by its other diagonal, and the wall swap changes one, doc 14,
-  [#2605]; a quad bent past `MESH_ANGLE` on its other diagonal is refused, CR [#3324]): no node is added, moved
+  [#2605]; a quad bent past `FEATURE_ANGLE` on its other diagonal is refused, CR [#3324]): no node is added, moved
   or removed, and no tag changes. `refined.steiner` is empty. **With Steiner points from `recover`** (E4-07 step 6.1's, and
   E4-08 step 1's split rounds through `recover_split`, CR [#3223]), each surface triangle of a non-strict tag may instead
   be tiled by triangles of its tag whose extra vertices are those reported points on its edges, wound as it is: undoing
@@ -233,12 +243,12 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
   a quad that holds a reported point, so where a point has not the four triangles of a split (two, on a flat patch's
   chain), the quads of two triangles of one tag that have the point on a diagonal are put back on their other
   diagonal first, one at a time, each only if the two triangles it gives back have outward normals within
-  `MESH_ANGLE` (0.3 rad, E4-08's own bound on the swap) of each other and it moves the point's count of triangles one
+  `FEATURE_ANGLE` (0.3 rad, E4-08's own bound on the swap) of each other and it moves the point's count of triangles one
   step toward four (two), at most as many as the count is off; where several put-backs qualify, those taken are the
   first sequence of them, in triangle order, after which the point undoes (each order is tried, and one that cannot
   end in a split is backed out; CR [#3342], the user's "Add the sentence", 2026-12-16); the point then undoes as above, and the triangles the
   put-backs gave back, or that they merge into, must each be one of the surface's or half of a quad of two surface
-  triangles within `MESH_ANGLE` on its other diagonal (a swap E4-08 may make).
+  triangles within `FEATURE_ANGLE` on its other diagonal (a swap E4-08 may make).
   No node moves, and no other difference is accepted. **A flat patch is compared as a
   whole** (CR [#3223] decision 4, the user's "Amend E4-09 for flat faces (Recommended)", 2026-12-14): from round 1 of
   the split rounds a split point is an ordinary node of `recover`'s input, and E4-07 step 6.3 rebuilds a flat patch from
@@ -328,7 +338,8 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
 - For each bond `(a, b)`: the shared triangles cover the overlap of the two faces exactly once, `shared[k].1` is
   `shared[k].0` reversed with each node id mapped to the same point of mesh `b`, and no shared triangle's node is
   duplicated (one node id per point per mesh). A shared triangle is in both meshes' tag lists, with opposite winding.
-- Every triangle of every overlaid face (shared or exposed) has its smallest angle at or above `OVERLAY_MIN_ANGLE`.
+- Every triangle of every overlaid face (shared or exposed) has its smallest angle at or above `OVERLAY_MIN_ANGLE`, or the caller's minimum angle where
+  that is smaller. Two boundaries close together can keep a triangle from a larger angle, so between 20 degrees and that angle it is kept.
 - Errors, `rumi_core::Error`:
   - `NotImplemented { what: "mesh-inhouse overlay: shared edge with different nodes" }`
     (two faces of coplanar opposite-normal planes share part of an edge, or a node of one lies on an edge of the other,
@@ -354,7 +365,7 @@ copy of them, [#2330]); `refine`'s own behaviour and tests are unchanged.
 1. As E4-08 step 1: validate the inputs, run the restoring step on a copy of the store (`restore`), refuse a mesh that is
    not constrained Delaunay (`NotDelaunay`), record `received`.
 2. The exception nodes `exc_nodes` come from `Recovered` alone, as in E4-08 ("The input-derived exception": acute dihedral
-   segments and acute vertices, with `PLANAR_SNAP` and `MESH_ANGLE`). A tet with a vertex in `exc_nodes` is never bad.
+   segments and acute vertices, with `PLANAR_SNAP` and `FEATURE_ANGLE`). A tet with a vertex in `exc_nodes` is never bad.
 3. **No subsegment and no subfacet is queued, split or tested for encroachment.** Only tets are on the queue (`seg_q` and
    `facet_q` are cleared after the seed).
 4. A tet is bad if it is inside the solid, not in the exception, not in `refused`, and its radius-edge ratio
@@ -517,7 +528,8 @@ For each pair of meshes `(i, j)`, `i < j`, and each pair of faces (`ti` of `i`, 
   the winding is the outward winding of the face (from `x`'s side by `orient3d` against the plane). A CDT vertex becomes a
   node of every mesh that has a triangle using it; a loop vertex keeps its old id there. The new points are lifted to the
   plane at exactly `c` on axis `k`.
-  Every kept triangle must have its smallest angle at or above `OVERLAY_MIN_ANGLE`, else `Failed` naming the face; a
+  A caller's minimum angle takes `OVERLAY_MIN_ANGLE`'s place in the angle limit. Every kept triangle must have its smallest angle at or above
+  `OVERLAY_MIN_ANGLE`, or the caller's angle where that is smaller, else `Failed` naming the face; a
   triangle in a dropped region is not checked. The refinement runs over the dropped regions too (spade's angle limit does
   not know they are dropped), so the budget includes their points; M1's record prints used against budget.
 
@@ -572,7 +584,7 @@ edges.
   the input's, `Check::ALL`); `improve.rs::tests::an_undone_split_keeps_its_ring` (a refused insertion leaves every tet id and
   `alive` as before); for CR [#3300], `rumi-mesh-inhouse`'s `a_wall_swap_at_a_reported_point_passes` and
   `a_bent_an_off_or_a_cross_tag_swap_at_a_reported_point_is_failed` (a saddle patch split at a reported point, its quad
-  on the other diagonal within `MESH_ANGLE`; bent past it, the point off its edge, or across two tags is refused),
+  on the other diagonal within `FEATURE_ANGLE`; bent past it, the point off its edge, or across two tags is refused),
   `a_wall_swap_at_a_point_on_a_flat_patch_outline_passes` (two triangles on a chain),
   `a_wall_swap_that_removed_a_diagonal_through_the_point_passes_within_mesh_angle` (three triangles at the point) and
   `a_bent_wall_swap_hidden_by_another_put_back_is_failed` and
@@ -685,3 +697,4 @@ edges.
 [#3432]: https://github.com/ELEOptics/rumi/issues/3432
 [#3508]: https://github.com/ELEOptics/rumi/issues/3508
 [#3488]: https://github.com/ELEOptics/rumi/issues/3488
+[#3520]: https://github.com/ELEOptics/rumi/issues/3520

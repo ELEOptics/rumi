@@ -18,5 +18,5 @@ pub mod margins;
 
 pub use assembly::{
     Assembly, Circle, FreeMotion, Interference, Joint, JointKind, LoadCase, Motion, Part, Preload,
-    Reaction, SeatSurface, Solution, bore, ring_seat, solve,
+    Reaction, SeatSurface, Solution, bore, ring_seat, ring_seat_toward, solve,
 };

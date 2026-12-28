@@ -17,6 +17,9 @@ STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subproces
 - `mesh_step_spec(step, &MeshSpec, runs_root)`: `mesh_step` with a `MeshSpec { size, order, boolean_tolerance }`
   (`ElementOrder::{Linear, Quadratic}`). `Linear` is `mesh_step`, the same run; `Quadratic` sets `"order": 2` in `params.json` (protocol v7), so
   Gmsh returns Tet10 on the CAD geometry and the mesh has `tet_mids` and `boundary_mids`.
+- `mesh_step_set(step, &MeshSpec, &GmshSettings, runs_root)`: `mesh_step_spec` with `GmshSettings { elements_per_turn, min_size }`
+  (`Mesh.MeshSizeFromCurvature`, `Mesh.MeshSizeMin`), each off when `None`. One given is in `params.json` and adds its line to `mesh.py`; with none the
+  script, the params and the id are `mesh_step_spec`'s. A value out of its range is `Error::Setting`, naming the setting.
 - `open_mesh(run_dir) -> Result<VolumeMesh, Error>`: `read_run`, then `rumi-validate`: reads a `mesh_step` run directory's `mesh.msh` and
   applies the region and face names from its `names.json`; the result equals the mesh `mesh_step`
   returned for that run, which calls it. Use it to load a mesh run later (rumi-structural's `run_static`).

@@ -426,6 +426,17 @@ pub(crate) fn run<P: Plane + ?Sized>(
     cache: &mut EdgeCache<'_>,
     params: &Params,
 ) -> Result<(), Error> {
+    // Each of its edges is within the limit, but not their sum, and the time goes with its square.
+    if boundary > crate::DEFAULT_FACE_BUDGET {
+        return Err(Error::Failed {
+            what: "mesh-surf face",
+            detail: format!(
+                "face {}: over {} points on its boundary",
+                face.index(),
+                crate::DEFAULT_FACE_BUDGET
+            ),
+        });
+    }
     if params.sizing.is_some() {
         let mut graded = Graded::default();
         let mut grade = |cdt: &mut Cdt, plane: &mut P, node_of: &mut Vec<usize>, cache: &mut _| {
