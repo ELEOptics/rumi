@@ -8,11 +8,13 @@
 //! `rumi-predicates`.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::hash::BuildHasher;
 
 use rumi_core::Point3;
 use rumi_predicates::{Orientation, insphere, insphere_sos, orient3d};
 
 use crate::flip::facet;
+use crate::fold::{FastMap, FastSet};
 use crate::recover::Store;
 use crate::subdivide::circumcircle;
 use crate::triangulation::{INFINITE, Tet, TetId, Triangulation};
@@ -94,8 +96,8 @@ impl Store {
         &mut self,
         p: Point3,
         from: TetId,
-        segments: &HashSet<[u32; 2]>,
-        walls: &HashSet<[u32; 3]>,
+        segments: &HashSet<[u32; 2], impl BuildHasher>,
+        walls: &HashSet<[u32; 3], impl BuildHasher>,
         changed: &mut Changed,
         keep_delaunay: bool,
     ) -> Walled {
@@ -122,7 +124,8 @@ impl Store {
             return Walled::Coincident(v);
         }
         // The cavity: the seed, and every tet across a non-wall facet whose circumsphere holds `p`.
-        let mut in_cavity: HashSet<TetId> = HashSet::from([seed]);
+        let mut in_cavity: FastSet<TetId> = FastSet::default();
+        in_cavity.insert(seed);
         let mut cavity = vec![seed];
         let mut k = 0;
         while k < cavity.len() {
@@ -244,7 +247,7 @@ impl Store {
         p: Point3,
         seed: TetId,
         open: &[[u32; 3]],
-        walls: &HashSet<[u32; 3]>,
+        walls: &HashSet<[u32; 3], impl BuildHasher>,
     ) -> Result<Fan, Walled> {
         let open: HashSet<[u32; 3]> = open.iter().map(|&t| sorted(t)).collect();
         // A wall is a triangle of the kept set that is not open.
@@ -536,7 +539,12 @@ enum Walk {
 }
 
 /// The remembering stochastic walk of `locate`, refusing to cross a wall.
-fn walk(tri: &Triangulation, walls: &HashSet<[u32; 3]>, from: TetId, p: Point3) -> Walk {
+fn walk(
+    tri: &Triangulation,
+    walls: &HashSet<[u32; 3], impl BuildHasher>,
+    from: TetId,
+    p: Point3,
+) -> Walk {
     let mut cur = from;
     if tri.tets[cur as usize].is_ghost() {
         cur = tri.tets[cur as usize].adj[3];
@@ -583,7 +591,7 @@ fn breaks_a_new_face(
     p: Point3,
     boundary: &[(TetId, usize, TetId, usize)],
 ) -> bool {
-    let mut by_edge: HashMap<[u32; 2], Vec<([Point3; 4], u32)>> = HashMap::new();
+    let mut by_edge: FastMap<[u32; 2], Vec<([Point3; 4], u32)>> = FastMap::default();
     for &(t, i, _, _) in boundary {
         let tet = tri.tets[t as usize];
         let mut q = tet.v.map(|j| tri.points[j as usize]);
@@ -665,7 +673,7 @@ fn outline(
     tri: &Triangulation,
     p: Point3,
     facets: &[[u32; 3]],
-    segments: &HashSet<[u32; 2]>,
+    segments: &HashSet<[u32; 2], impl BuildHasher>,
     e: &mut Encroached,
 ) {
     for f in facets {
@@ -729,7 +737,7 @@ fn retriangulate(
         .find(|&&id| !tri.tets[id as usize].is_ghost())
         .expect("a new point makes a finite tet");
     // Link the new tets to each other across the facets that hold `x`.
-    let mut open: HashMap<[u32; 3], (TetId, usize)> = HashMap::new();
+    let mut open: FastMap<[u32; 3], (TetId, usize)> = FastMap::default();
     for &id in &fresh {
         for i in 0..4 {
             if tri.tets[id as usize].v[i] == x {
@@ -1137,6 +1145,7 @@ mod tests {
             .expect("a tet on the floor");
         let side = sorted([0, 1, 3]);
         let mut s = Store {
+            swapped: Default::default(),
             tri,
             tris: vec![floor, side],
         };

@@ -20,6 +20,7 @@ use rumi_jobs::Run;
 pub use rumi_jobs::RunId;
 pub use rumi_mesh::{Axis, ExportDetail, FacePlane};
 use rumi_mesh::{SupportForce, SupportKind, VolumeMesh};
+use rumi_validate::{SolveFor, folded};
 use serde_json::{Map, Value, json};
 
 mod modal;
@@ -250,6 +251,11 @@ fn support_forces(
 /// `sigma_Pa`. `export` is a run input when it is not `Faces`. A non-finite nodal stress is `Error::Failed`
 /// (`nodal stress`).
 ///
+/// **Folded elements** (ADR-0099): a Tet10 mesh with an element that a curved edge folds where the solve reads it is
+/// `Error::Failed` (`invalid mesh`) naming the element, before the run starts; one folded only at a node is refused
+/// so by the exports that hold the stress at the nodes, and solved with `ExportDetail::Faces`. Without `options.mesh`
+/// the first kind is refused as the mesh run is opened: `Error::Failed` (`mesh run`), with `rumi_mesh_gmsh`'s text.
+///
 /// **Loads by face** (roadmap row `loads-by-face`, R14):
 ///
 /// - `options.pressure`: each [`Pressure`] acts on every boundary triangle of its tag as a consistent load
@@ -345,6 +351,16 @@ pub fn run_static(
                 runs_root,
             )
         }
+    }
+}
+
+/// Refuses a Tet10 `mesh` with an element that a curved edge folds where a solve for `solve_for` reads it
+/// (ADR-0099), as `invalid mesh`: which element, where, and `advice`. Called before a run starts, so nothing is
+/// solved first and no run is left.
+fn refuse_folded(mesh: &VolumeMesh, solve_for: SolveFor, advice: &str) -> Result<(), Error> {
+    match folded(mesh, solve_for) {
+        Some(folded) => Err(failed("invalid mesh", format!("{folded}. {advice}"))),
+        None => Ok(()),
     }
 }
 
@@ -1076,6 +1092,19 @@ fn static_run(
     // And so for the ties (plan 3227): a run without them keeps its id.
     if !ties.is_empty() {
         inputs.push(("ties", &ties_bytes));
+    }
+    refuse_folded(
+        mesh,
+        SolveFor::Displacement,
+        "No displacement can be solved on this mesh: use the in-house mesher, a smaller size, or linear elements",
+    )?;
+    if export != ExportDetail::Faces {
+        refuse_folded(
+            mesh,
+            SolveFor::NodalStress,
+            "The stress at the nodes, which the exports `stress` and `regions` hold, cannot be read on this mesh: \
+             export `faces`, or use a smaller size or, for a Gmsh mesh, the in-house mesher",
+        )?;
     }
     let run = Run::start(
         runs_root,

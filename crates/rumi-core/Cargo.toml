@@ -1,9 +1,9 @@
 [package]
 name = "rumi-core"
-version = "0.1.0"
-description = "Units, tolerances and the error type shared by every rumi crate"
+version.workspace = true
+description = "Unit types, tolerances and the error type of the rumi crates. Part of rumi: start with rumi-fea or rumi-cli"
 edition.workspace = true
-license-file.workspace = true
+license.workspace = true
 publish.workspace = true
 repository.workspace = true
 rust-version.workspace = true

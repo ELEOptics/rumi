@@ -9,6 +9,7 @@ pub use step_import::{StepBbox, StepMass, StepSummary, StepVolume, step_import};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
+use std::io::Write as _;
 use std::path::Path;
 use std::process::Command;
 
@@ -16,7 +17,7 @@ use rumi_core::Length;
 use rumi_core::tolerance::{IMPORT_BOOLEAN, PROBE};
 use rumi_jobs::Run;
 use rumi_mesh::VolumeMesh;
-use rumi_validate::{Report, Validate};
+use rumi_validate::{Folded, Report, SolveFor, Validate, folded};
 use serde::Deserialize;
 
 /// The Gmsh version rumi is pinned to (`tools/oracle-gmsh/requirements.txt`).
@@ -70,6 +71,10 @@ pub enum Error {
     /// The report holds every violation, each naming its check and the element or face; [`mesh_step`]
     /// passes it through. `Display` shows the first 10 and then `; and <k> more`, or `no check ran`.
     InvalidMesh(Report),
+    /// The Tet10 mesh [`open_mesh`] read has elements folded by a curved edge, on which no displacement can be
+    /// solved (ADR-0099). [`mesh_step`] passes it through. `Display` starts with `invalid mesh`, says how many there
+    /// are and where the first is, and what to ask for instead.
+    Folded(Folded),
 }
 
 /// How many violations [`Error::InvalidMesh`] displays before `; and <k> more`.
@@ -113,6 +118,11 @@ impl std::fmt::Display for Error {
                 }
                 Ok(())
             }
+            Error::Folded(folded) => write!(
+                f,
+                "invalid mesh: {folded}. No displacement can be solved on this mesh: use the in-house mesher, a \
+                 smaller size, or linear elements (they give the same temperature, but a less accurate displacement)"
+            ),
         }
     }
 }
@@ -178,7 +188,9 @@ pub struct MeshSpec {
 
 /// [`mesh_step`] with a [`MeshSpec`]: `Linear` is `mesh_step(step, spec.size, runs_root)`; `Quadratic` meshes
 /// the same way with `"order": 2` in `params.json` (protocol v7), so the mesh has `tet_mids` and
-/// `boundary_mids` and a different run id.
+/// `boundary_mids` and a different run id. Gmsh puts each boundary mid-edge node on the CAD geometry, which can fold
+/// an element beside a small curved feature: [`Error::Folded`] when no displacement can be solved on the mesh, else a
+/// warning on stderr ([`mesh_warnings`], ADR-0099).
 pub fn mesh_step_spec(
     step: &Path,
     spec: &MeshSpec,
@@ -267,6 +279,7 @@ fn mesh_step_ordered(
     })?;
     if run.hit {
         let mesh = open_mesh(&run.dir)?;
+        warn(&mesh);
         return Ok((run, mesh));
     }
     // A miss builds in a temporary directory; only a mesh that opens is published, so a failed or
@@ -280,7 +293,37 @@ fn mesh_step_ordered(
         }
     };
     let run = run.finish()?;
+    warn(&mesh);
     Ok((run, mesh))
+}
+
+/// Says [`mesh_warnings`] on stderr.
+fn warn(mesh: &VolumeMesh) {
+    for text in mesh_warnings(mesh) {
+        // Not `eprintln!`, which panics when stderr is closed: the mesh is made.
+        let _ = writeln!(std::io::stderr(), "warning: {text}");
+    }
+}
+
+/// What a mesh that [`open_mesh`] opens is warned of: a Tet10 element folded where frequencies or the stress at the
+/// nodes read it, but not where a displacement does (ADR-0099). [`mesh_step_spec`] says it on stderr when it makes the
+/// mesh and when it reuses the run. Empty when there is nothing to warn of.
+pub fn mesh_warnings(mesh: &VolumeMesh) -> Vec<String> {
+    let frequency = folded(mesh, SolveFor::Frequency);
+    let stress = folded(mesh, SolveFor::NodalStress);
+    let (found, lost) = match (frequency, stress) {
+        (None, None) => return Vec::new(),
+        (Some(f), Some(s)) => (
+            f.union(s),
+            "neither frequencies nor the stress at the nodes",
+        ),
+        (None, Some(s)) => (s, "not the stress at the nodes"),
+        (Some(f), None) => (f, "not frequencies"),
+    };
+    vec![format!(
+        "{found}. A displacement can be solved on this mesh, but {lost}. Where that is needed, use a smaller size or, \
+         for a Gmsh mesh, the in-house mesher"
+    )]
 }
 
 /// Writes the inputs into `dir` and runs `mesh.py` there.
@@ -332,7 +375,9 @@ fn read_named<T>(path: &Path, read: impl FnOnce(&Path) -> std::io::Result<T>) ->
 /// interior surface, on a surface another name already took, or equal to another surface's
 /// `gmsh:<id>` tag is [`Error::FaceMap`]. The named mesh then runs every `rumi-validate` check; any
 /// violation, or no check run (a mesh with no tets), is [`Error::InvalidMesh`]. A read that fails is
-/// [`Error::Io`] whose text names the file. Two solids with different names whose last `/` component is
+/// [`Error::Io`] whose text names the file. A Tet10 mesh with an element no displacement can be solved on is
+/// [`Error::Folded`] (ADR-0099); one folded only for frequencies or the stress at the nodes opens, and
+/// [`mesh_warnings`] says so. Two solids with different names whose last `/` component is
 /// equal, a named solid whose region starts with `gmsh:` (kept for unnamed volumes), or a volume tag
 /// named twice with different regions, are [`Error::RegionName`], naming it or them. Solids with the
 /// same raw name (instances of one part, or distinct parts a flat export names alike) share one region.
@@ -344,6 +389,9 @@ pub fn open_mesh(run_dir: &Path) -> Result<VolumeMesh, Error> {
     let report = mesh.validate();
     if !report.is_pass() {
         return Err(Error::InvalidMesh(report));
+    }
+    if let Some(folded) = folded(&mesh, SolveFor::Displacement) {
+        return Err(Error::Folded(folded));
     }
     Ok(mesh)
 }
@@ -1131,6 +1179,19 @@ $EndElements\n";
         assert!(text.contains("not JSON"), "{text}");
     }
 
+    /// A whole number of more digits than Python reads ends in an answer that says so, with no traceback.
+    // oracle: spec agent_docs/oracles/gmsh.md step 3: a malformed map fails with a `heal.json:` line.
+    #[test]
+    fn heal_number_too_long_is_an_error_saying_so() {
+        let heal = format!(r#"{{"drop": [{}]}}"#, "9".repeat(5000));
+        let text = heal_error("rumi-mesh-gmsh-heal-longnumber", "two_slab", &heal);
+        assert!(
+            text.contains("heal.json: a whole number has more than"),
+            "{text}"
+        );
+        assert!(!text.contains("Traceback"), "{text}");
+    }
+
     /// #677: a `heal.json` of the wrong shape (not an object, or an extra key) fails naming the shape.
     #[test]
     fn heal_wrong_shape_fails_naming_the_keys() {
@@ -1358,6 +1419,19 @@ $EndElements\n";
     }
 
     #[test]
+    fn faces_map_number_too_long_is_an_error_saying_so() {
+        // Python reads at most 4300 digits of a whole number (3.11 and later); a longer one died in a traceback.
+        // oracle: spec agent_docs/oracles/gmsh.md (a malformed map is an error, naming the file)
+        let faces = format!(r#"{{"glass:top": [5, 5, {}]}}"#, "9".repeat(5000));
+        let text = faces_map_error("rumi-mesh-gmsh-longnumber", faces).to_string();
+        assert!(
+            text.contains("faces.json: a whole number has more than"),
+            "{text}"
+        );
+        assert!(!text.contains("Traceback"), "{text}");
+    }
+
+    #[test]
     fn faces_map_deeply_nested_is_not_json() {
         // #160's reproduction: nesting past Python's recursion limit died in a RecursionError traceback.
         // oracle: spec agent_docs/oracles/gmsh.md
@@ -1366,6 +1440,29 @@ $EndElements\n";
         let text = faces_map_error("rumi-mesh-gmsh-deepnest", faces).to_string();
         assert!(text.contains("not JSON"), "{text}");
         assert!(!text.contains("Traceback"), "{text}");
+    }
+
+    #[test]
+    fn faces_map_nested_past_the_limit_is_not_json_on_every_python() {
+        // Python 3.14 and later read the depth that older versions refuse, so mesh.py has a limit of its own, 100.
+        // oracle: spec agent_docs/oracles/gmsh.md
+        let list = |depth: usize| format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+        for (name, faces) in [
+            ("list", list(101)),
+            ("point", format!(r#"{{"glass:top": {}}}"#, list(100))),
+            (
+                "deep-point",
+                format!(r#"{{"glass:top": {}}}"#, list(100_000)),
+            ),
+        ] {
+            let dir = format!("rumi-mesh-gmsh-nestlimit-{name}");
+            let text = faces_map_error(&dir, faces).to_string();
+            assert!(text.contains("not JSON"), "{name}: {text}");
+            assert!(!text.contains("Traceback"), "{name}: {text}");
+        }
+        // Within the limit the file is read, and the answer says what is wrong with it.
+        let text = faces_map_error("rumi-mesh-gmsh-nestlimit-within", list(100)).to_string();
+        assert!(text.contains("want an object from face name"), "{text}");
     }
 
     #[test]
@@ -1383,7 +1480,8 @@ $EndElements\n";
 
     /// Writes `dir/python-latin1`, a `python3` wrapper that runs under `locale`. A host without the
     /// locale falls back to C (and PEP 538 to UTF-8), so the wrapper exits non-zero naming the
-    /// encoding it got, rather than letting a test pass without a Latin-1 decode.
+    /// encoding it got, rather than letting a test pass without a Latin-1 decode. `-X utf8=0` is for Python 3.15 and later,
+    /// which decode as UTF-8 whatever the locale unless told not to; `-I` makes Python ignore `PYTHONUTF8`.
     fn python_in_locale(dir: &Path, locale: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let python = dir.join("python-latin1");
@@ -1392,11 +1490,11 @@ $EndElements\n";
             format!(
                 "#!/bin/sh\n\
                  export LC_ALL={locale} PYTHONUTF8=0\n\
-                 python3 -c 'import codecs, locale, sys\n\
+                 python3 -X utf8=0 -c 'import codecs, locale, sys\n\
                  got = locale.getpreferredencoding(False)\n\
                  if codecs.lookup(got).name != \"iso8859-1\":\n    \
                  sys.exit(\"python-latin1: locale encoding is %s, not ISO8859-1\" % got)' || exit 1\n\
-                 exec python3 \"$@\"\n"
+                 exec python3 -X utf8=0 \"$@\"\n"
             ),
         )
         .unwrap();

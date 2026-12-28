@@ -1,5 +1,8 @@
 # rumi-validate
 
+A part of [rumi](https://github.com/ELEOptics/rumi). To use rumi, start with `rumi-fea` (Rust) or `rumi-cli` (command
+line); this page is for people who work on this part.
+
 Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate depends on it except in
 `dev-dependencies` (`README.md`, Rules).
 
@@ -54,6 +57,12 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   statistics (`dihedral_histogram()`, `min_dihedral()`, `max_dihedral()`; empty until computed). `is_pass()` is
   true only when at least one check ran and none found a violation: a report from no check is not a pass
   (No fake numbers). Displays as `no check ran`, `ran index, orientation, ...; no violation`, or each violation.
+- `folded(&VolumeMesh, SolveFor) -> Option<Folded>` (`src/folded.rs`, ADR-0099): the Tet10 elements a curved edge folds (det J ≤ 0)
+  at a point that a solve for a `Displacement`, a `Frequency` or the `NodalStress` reads; `None` when there is none, and on a Tet4 mesh.
+  `Folded` gives their indices (`tets()`), the first one's most bent mid-edge node (`at()`) and the face tags that hold it (`faces()`), and
+  displays as a sentence; `union` joins what two solves find on one mesh. Not a `Check`: whether a fold matters depends on what is solved,
+  so the caller refuses or warns. The points are those of `rumi-fem`'s rules, and det J is computed step for step as there, so that both round
+  alike. They are copied here because this crate does not depend on that one; two tests there keep them the same.
 - `inspect(&VolumeMesh) -> Inspection` (`src/inspect.rs`): runs `validate()` for the `Report` and, when the
   index check passed, gives every tet's min and max dihedral and aspect ratio (`tets()`, `TetQuality`), the
   worst `WORST` (10) tets (`worst()`, lowest aspect ratio first, ties by tet index), the dihedral histogram
@@ -61,6 +70,8 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   ratio 3·r_in/R_circ (Shewchuk 2002, "What is a good linear finite element?"): 1 for a regular tet, towards
   0 for a sliver, 0 for a zero-volume tet. A tet with a zero-area face is left out. `Display` prints the
   report, the worst tets and the histogram.
+- `low_angles(&VolumeMesh, AngTol) -> Option<LowAngles>` (`src/quality.rs`): how many tets have a dihedral angle under a bound, and the worst
+  one's index, angle and centroid; `None` when there is none. The `mesh` tool warns with it at R6's 15 degrees.
 - `Check`: one invariant check (`Index`, `Orientation`, `Conformity`, `Watertightness`, `Manifoldness`,
   `Euler`, and the B-rep `Referential`, `EulerPoincare`, `LoopClosure`, `TrimSense`, `VertexOnEdge`,
   `PcurveOnEdge`, and the surface-mesh `ClosedManifold`, `SurfaceOrientation`, `SurfaceCoincident`,

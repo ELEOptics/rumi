@@ -5,7 +5,8 @@ The pinned Gmsh that `rumi-mesh-gmsh` spawns as a subprocess (ADR-0005; protocol
 
 ## Setup (once per clone)
 
-`scripts/setup.sh` does the first two lines below and checks the version (CR #1028). By hand, from the repo root:
+`scripts/setup.sh` does the first two lines below and checks the version (CR #1028). It takes Python 3.11 or later, because
+`tools/corpus/fetch.py` does, and refuses an older one by its version. By hand, from the repo root:
 
 ```sh
 python3 -m venv tools/oracle-gmsh/.venv

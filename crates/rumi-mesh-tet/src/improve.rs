@@ -137,22 +137,28 @@ fn angle(c: f64) -> f64 {
 /// nearly flat tet such a test is rounding noise and can turn all four normals one way, so that every dihedral reads
 /// 180 degrees and the tet looks perfect (#3318).
 fn cosines(p: [V3; 4]) -> Option<[f64; 6]> {
-    const OPP: [[usize; 3]; 4] = [[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]];
     let mut n = [[0.0; 3]; 4];
-    for k in 0..4 {
-        let [a, b, c] = OPP[k];
-        let mut v = cross(sub(p[b], p[a]), sub(p[c], p[a]));
-        if k % 2 == 1 {
-            v = [-v[0], -v[1], -v[2]];
-        }
-        let l = norm(v);
-        if l <= 0.0 || l.is_nan() {
-            return None;
-        }
-        n[k] = [v[0] / l, v[1] / l, v[2] / l];
+    for (k, n) in n.iter_mut().enumerate() {
+        *n = normal(&p, k)?;
     }
-    // The dihedral at edge (i, j) lies between the faces opposite the other two corners.
-    Some(OPPOSITE.map(|(k, l)| dot(n[k], n[l]).clamp(-1.0, 1.0)))
+    Some(cosines_of(&n))
+}
+
+/// The unit normal of the tet `p`'s face opposite corner `k`, by the convention of [`cosines`]; `None` if it has no area.
+fn normal(p: &[V3; 4], k: usize) -> Option<V3> {
+    const OPP: [[usize; 3]; 4] = [[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]];
+    let [a, b, c] = OPP[k];
+    let mut v = cross(sub(p[b], p[a]), sub(p[c], p[a]));
+    if k % 2 == 1 {
+        v = [-v[0], -v[1], -v[2]];
+    }
+    let l = norm(v);
+    (l > 0.0).then(|| [v[0] / l, v[1] / l, v[2] / l])
+}
+
+/// [`cosines`] from the four unit normals: the dihedral at edge (i, j) lies between the faces opposite the other two corners.
+fn cosines_of(n: &[V3; 4]) -> [f64; 6] {
+    OPPOSITE.map(|(k, l)| dot(n[k], n[l]).clamp(-1.0, 1.0))
 }
 
 /// The six dihedral angles (radians) of the positively oriented tet `p`, per `EDGES`; 0 for a degenerate tet.
@@ -243,8 +249,133 @@ struct Mesh {
     locked_v: Vec<bool>,
     /// One past the last boundary node: only nodes from here on are taken out, so the boundary's keep their indices.
     first_free: usize,
+    /// The input's nodes that no tet used: the pass leaves them alone, and the mesh it returns has them.
+    unused: BTreeSet<usize>,
     star: Vec<Vec<usize>>,
     face: HashMap<[usize; 3], Vec<usize>>,
+}
+
+/// A tet of the star that [`Star`] reads: its corners, `v` in place `at`, and the normal of the face opposite `v`, which stays
+/// where it is; `None` if that face has no area.
+struct StarTet {
+    p: [V3; 4],
+    pt: [Point3; 4],
+    at: usize,
+    fixed: Option<V3>,
+}
+
+/// A node's star as the smooth search reads it, over and over with only the node moving (row mesher-speed): what does not move
+/// is gathered once.
+struct Star {
+    tets: Vec<StarTet>,
+    lost: Lost,
+}
+
+/// The largest cosine read so far whose angle was at or under a floor. The search's floor only rises, so an angle that lost
+/// stays lost.
+struct Lost(f64);
+
+/// The smallest angle of the tets of one star read so far, and the smallest cosine among them.
+///
+/// Two cosines further apart than `ACOS_ORDER_SLACK` have their computed `acos` in order: that is what the constant says. So a
+/// cosine that far under one that lost has lost too, and one that far over the star's smallest so far does not lower the
+/// minimum: neither has its angle read. Between closer ones the computed angles decide, as before.
+struct Least {
+    angle: f64,
+    cosine: f64,
+}
+
+impl Least {
+    fn new() -> Least {
+        Least {
+            angle: PI,
+            cosine: f64::INFINITY,
+        }
+    }
+
+    /// Take in a tet by its [`cosines`]. `Some` if it puts the star at or under `floor`: a value there.
+    fn add(&mut self, cosines: Option<[f64; 6]>, floor: f64, lost: &mut Lost) -> Option<f64> {
+        let Some(cosines) = cosines else {
+            // A degenerate tet reads 0, as in `min_dihedral_over`.
+            self.angle = 0.0;
+            return (0.0 <= floor).then_some(0.0);
+        };
+        let least = cosines.into_iter().fold(1.0, f64::min);
+        if lost.0 > least + ACOS_SLACK {
+            return Some(floor);
+        }
+        if least > self.cosine + ACOS_SLACK {
+            return None;
+        }
+        self.cosine = self.cosine.min(least);
+        self.angle = self.angle.min(min_angle(cosines, floor));
+        if self.angle > floor {
+            return None;
+        }
+        // If a cosine within the slack above `least` lost, not `least` itself, one that far under `least` has lost all the more.
+        lost.0 = lost.0.max(least);
+        Some(self.angle)
+    }
+}
+
+impl Star {
+    fn new(m: &Mesh, v: usize, ids: &[usize]) -> Star {
+        let tets = ids
+            .iter()
+            .map(|&id| {
+                let t = m.t[id];
+                let p = t.map(|u| m.p[u]);
+                let at = t
+                    .iter()
+                    .position(|&u| u == v)
+                    .expect("a tet of `v`'s star has `v`");
+                StarTet {
+                    p,
+                    pt: t.map(|u| m.pt[u]),
+                    at,
+                    fixed: normal(&p, at),
+                }
+            })
+            .collect();
+        Star {
+            tets,
+            lost: Lost(f64::NEG_INFINITY),
+        }
+    }
+
+    /// [`Mesh::star_q_in`] with the node at `pos`: above `floor` the same value bit for bit, and otherwise a value at or under
+    /// it. `floor` may not be under an earlier call's.
+    fn q(&mut self, pos: V3, floor: f64) -> f64 {
+        let pp = point(pos);
+        let mut worst = Least::new();
+        for t in &mut self.tets {
+            t.p[t.at] = pos;
+            t.pt[t.at] = pp;
+            let [a, b, c, d] = t.pt;
+            if orient3d(a, b, c, d) != Orientation::Positive {
+                return f64::NEG_INFINITY;
+            }
+            if let Some(q) = worst.add(t.cosines(), floor, &mut self.lost) {
+                return q;
+            }
+        }
+        worst.angle
+    }
+}
+
+impl StarTet {
+    /// [`cosines`] of the tet as it is.
+    fn cosines(&self) -> Option<[f64; 6]> {
+        #[cfg(test)]
+        DIHEDRALS.with(|c| c.set(c.get() + 1));
+        let mut n = [self.fixed?; 4];
+        for (k, n) in n.iter_mut().enumerate() {
+            if k != self.at {
+                *n = normal(&self.p, k)?;
+            }
+        }
+        Some(cosines_of(&n))
+    }
 }
 
 impl Mesh {
@@ -262,6 +393,7 @@ impl Mesh {
             alive: Vec::new(),
             locked_v: vec![false; n],
             first_free: 0,
+            unused: BTreeSet::new(),
             star: vec![Vec::new(); n],
             face: HashMap::new(),
         };
@@ -274,6 +406,7 @@ impl Mesh {
         for &t in &src.tets {
             m.add(t);
         }
+        m.unused = (0..n).filter(|&v| m.star[v].is_empty()).collect();
         m
     }
 
@@ -348,11 +481,11 @@ impl Mesh {
     /// smallest dihedral whatever the order (`f64::min` is exact), and a value at or under it, or `-inf`, is one the
     /// caller discards whatever tet gave it, so the order changes only how much of the star is read. A tet is read
     /// only up to its first dihedral at or under `floor` ([`min_dihedral_over`]).
+    ///
+    /// The search reads a [`Star`] instead (row mesher-speed); this is what that is tested against.
+    #[cfg(test)]
     fn star_q_in(&self, v: usize, ids: &[usize], pos: V3, floor: f64) -> f64 {
-        #[cfg(test)]
         let full = FULL.with(|f| f.get());
-        #[cfg(not(test))]
-        let full = false;
         let pp = point(pos);
         let mut m = PI;
         for &id in ids {
@@ -408,7 +541,15 @@ impl Mesh {
             keyed.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
             ids = keyed.into_iter().map(|(_, id)| id).collect();
         }
-        let mut cur = self.star_q_in(v, &ids, self.p[v], f64::NEG_INFINITY);
+        let mut star = Star::new(self, v, &ids);
+        let mut read = |_m: &Mesh, pos: V3, floor: f64| {
+            #[cfg(test)]
+            if full {
+                return _m.star_q_in(v, &ids, pos, floor);
+            }
+            star.q(pos, floor)
+        };
+        let mut cur = read(self, self.p[v], f64::NEG_INFINITY);
         let mut moved = false;
         for _ in 0..SMOOTH_ITERATIONS {
             let at = self.p[v];
@@ -416,7 +557,7 @@ impl Mesh {
             for step in SMOOTH_STEPS {
                 for d in dirs {
                     let c = [0, 1, 2].map(|i| at[i] + d[i] * step * scale);
-                    let q = self.star_q_in(v, &ids, c, best.0 + EPS);
+                    let q = read(self, c, best.0 + EPS);
                     if q > best.0 + EPS {
                         best = (q, c);
                     }
@@ -424,7 +565,7 @@ impl Mesh {
             }
             for s in SMOOTH_PULLS {
                 let c = lerp(at, centroid, s);
-                let q = self.star_q_in(v, &ids, c, best.0 + EPS);
+                let q = read(self, c, best.0 + EPS);
                 if q > best.0 + EPS {
                     best = (q, c);
                 }
@@ -795,12 +936,12 @@ impl Mesh {
         n
     }
 
-    /// The mesh as the pass returns it: the live tets in id order, and the nodes without those taken out, in order.
+    /// The mesh as the pass returns it: the live tets in id order, and the nodes without those merging took out, in order.
     fn compact(self) -> (Vec<Point3>, Vec<[usize; 4]>) {
         let mut nodes = Vec::with_capacity(self.pt.len());
         let mut to = vec![usize::MAX; self.pt.len()];
         for (v, &at) in self.pt.iter().enumerate() {
-            if v < self.first_free || !self.star[v].is_empty() {
+            if !self.star[v].is_empty() || self.unused.contains(&v) {
                 to[v] = nodes.len();
                 nodes.push(at);
             }
@@ -1372,6 +1513,149 @@ mod tests {
             }
         }
         assert!(checked > 0);
+    }
+
+    /// Given stars whose tets have cosines a few bits, about `ACOS_ORDER_SLACK` or far apart, around values where this host's
+    /// computed `acos` rises, some NaN or of a degenerate tet; when they are read one after another under a rising floor, itself
+    /// often the angle of such a cosine or its neighbor; then each reads as the fold over all its angles does: the same value
+    /// bit for bit above the floor, and a value at or under it otherwise.
+    /// oracle: metamorphic the fold over all six angles of every tet, the code before the speed-ups
+    #[test]
+    fn near_ties_are_decided_by_the_computed_angles() {
+        // Cosines whose upper neighbor has the larger `acos` on Apple's libm, as in `one_acos_gives_the_minimum_of_all_six`.
+        let around: [f64; 6] = [
+            -0.7423329028841847,
+            -0.6975146982096314,
+            -0.6910966808370127,
+            -0.7448012647197371,
+            -0.999999,
+            0.25,
+        ];
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut pick = move |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as usize % n
+        };
+        // One star after another, each of one near cosine, at a floor that is the angle of one of the two: where the computed
+        // `acos` rises, the smaller cosine passes the floor that the larger one lost at.
+        let mut passed = 0;
+        for &base in &around[..5] {
+            for a in [base, base.next_up(), base.next_down()] {
+                for b in [base, base.next_up(), base.next_down()] {
+                    for floor in [angle(a), angle(b)] {
+                        let mut lost = Lost(f64::NEG_INFINITY);
+                        for c in [a, b] {
+                            let mut worst = Least::new();
+                            let tet = Some([1.0, c, 0.5, 1.0, f64::NAN, 0.5]);
+                            let got = worst.add(tet, floor, &mut lost).unwrap_or(worst.angle);
+                            if angle(c) > floor {
+                                assert_eq!(got.to_bits(), angle(c).to_bits(), "{a} then {b}");
+                                passed += 1;
+                            } else {
+                                assert!(got <= floor, "{a} then {b}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(passed > 0);
+        let (mut above, mut under, mut skipped) = (0, 0, 0);
+        for round in 0..40_000 {
+            let base = around[round % around.len()];
+            let mut near = || -> f64 {
+                let mut c = base;
+                let up = pick(2) == 0;
+                for _ in 0..pick(4) {
+                    c = if up { c.next_up() } else { c.next_down() };
+                }
+                match pick(8) {
+                    0 => c + ACOS_SLACK,
+                    1 => c - ACOS_SLACK,
+                    2 => c + 0.1,
+                    3 => f64::NAN,
+                    _ => c,
+                }
+            };
+            let mut lost = Lost(f64::NEG_INFINITY);
+            let mut floor = f64::NEG_INFINITY;
+            for _ in 0..6 {
+                let star: Vec<Option<[f64; 6]>> = (0..4)
+                    .map(|i| (round % 97 > 0 || i != 2).then(|| [0; 6].map(|_| near())))
+                    .collect();
+                let want = star
+                    .iter()
+                    .flat_map(|t| t.map_or([0.0; 6], |c| c.map(angle)))
+                    .fold(PI, f64::min);
+                ACOS.with(|n| n.set(0));
+                let mut worst = Least::new();
+                let got = star
+                    .iter()
+                    .find_map(|&t| worst.add(t, floor, &mut lost))
+                    .unwrap_or(worst.angle);
+                skipped += usize::from(ACOS.with(|n| n.get()) == 0);
+                if want > floor {
+                    assert_eq!(got.to_bits(), want.to_bits(), "{star:?} over {floor}");
+                    above += 1;
+                } else {
+                    assert!(got <= floor, "{got} for {want}: {star:?} under {floor}");
+                    under += 1;
+                }
+                let next = angle(near());
+                floor = floor.max([next, next.next_down(), next.next_up()][round % 3]);
+            }
+        }
+        assert!(
+            above > 10_000 && under > 10_000 && skipped > 1_000,
+            "{above} {under} {skipped}"
+        );
+    }
+
+    /// Given the stars of the interior nodes of a refined jittered box, in the search's worst-first order; when each is read
+    /// at trial positions near and far, under the search's rising floor; then the gathered star reads as the mesh does.
+    /// oracle: metamorphic the star read in full in stored order (`FULL`), the code before the speed-ups
+    #[test]
+    fn a_gathered_star_reads_as_the_mesh_does() {
+        let surface = crate::restore::tests::grid_box(4, false);
+        let recovered = crate::recover(&surface, &[]).expect("recovers");
+        let refined = crate::refine::refine_frozen_sized(
+            &recovered,
+            crate::DEFAULT_RADIUS_EDGE,
+            Length::new(1.5),
+            100_000,
+        )
+        .expect("refines")
+        .refined;
+        let m = Mesh::new(&refined.mesh);
+        let (mut kept, mut lost, mut inverted) = (0, 0, 0);
+        for v in (0..m.p.len()).filter(|&v| !m.locked_v[v] && !m.star[v].is_empty()) {
+            let mut star = Star::new(&m, v, &m.star[v]);
+            let mut best = f64::NEG_INFINITY;
+            for step in [0.0, 1e-9, 0.02, 0.1, 0.3, 1.0] {
+                for d in search_dirs() {
+                    let pos = [0, 1, 2].map(|i| m.p[v][i] + d[i] * step);
+                    FULL.with(|f| f.set(true));
+                    let want = m.star_q_in(v, &m.star[v], pos, f64::NEG_INFINITY);
+                    FULL.with(|f| f.set(false));
+                    let got = star.q(pos, best + EPS);
+                    if want > best + EPS {
+                        assert_eq!(got.to_bits(), want.to_bits(), "node {v} at {pos:?}");
+                        best = want;
+                        kept += 1;
+                    } else {
+                        assert!(got <= best + EPS, "node {v} at {pos:?}: {got} for {want}");
+                        lost += 1;
+                        inverted += usize::from(want == f64::NEG_INFINITY);
+                    }
+                }
+            }
+        }
+        assert!(
+            kept > 100 && lost - inverted > 1_000 && inverted > 100,
+            "{kept} {lost} {inverted}"
+        );
     }
 
     #[test]

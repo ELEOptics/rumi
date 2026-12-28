@@ -1,5 +1,5 @@
 //! Plan #3304, M1 (ADR-0079): a bolt's pretension through `run_static` on `two_slab.step` held at `t_ref`,
-//! the bar of `crates/rumi-mcp/tests/pretension.rs` at the library entry.
+//! the bar of `crates/rumi-cli/tests/pretension.rs` at the library entry.
 //!
 //! oracle: closed-form the pretensioned bar (ADR-0079: `g = -F L / (E A)`, uniform `F / A`, `ν` free so the
 //! stress is uniaxial); property a run without a pretension keeps its inputs; spec ADR-0079's refusals

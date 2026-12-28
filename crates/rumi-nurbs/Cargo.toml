@@ -1,15 +1,15 @@
 [package]
 name = "rumi-nurbs"
-version = "0.1.0"
-description = "NURBS curves and surfaces: B-spline and rational evaluation (spec E1-05)"
+version.workspace = true
+description = "NURBS curves and surfaces: B-spline and rational evaluation. Part of rumi: start with rumi-fea or rumi-cli"
 edition.workspace = true
-license-file.workspace = true
+license.workspace = true
 publish.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-rumi-core = { path = "../rumi-core" }
+rumi-core = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]

@@ -1,5 +1,8 @@
 # rumi-mesh-gmsh
 
+A part of [rumi](https://github.com/ELEOptics/rumi). To use rumi, start with `rumi-fea` (Rust) or `rumi-cli` (command
+line); this page is for people who work on this part.
+
 STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subprocess (ADR-0005, protocol
 `agent_docs/oracles/gmsh.md`).
 
@@ -27,6 +30,11 @@ STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subproces
   validates itself (the `inspect` tool), so the mesh is checked once.
   Both drop every node no tet uses (Gmsh meshes the orphan surfaces `occ.cut` leaves, #2928), the rest keeping their order,
   and every boundary triangle on a dropped node; a boundary tag left with no triangle is removed.
+- `Error::Folded(rumi_validate::Folded)`: from `open_mesh` only, and `mesh_step` passes it through (ADR-0099): a Tet10 mesh with an
+  element folded for a displacement, which Gmsh makes beside a small curved feature because it puts each boundary mid-edge node on the
+  geometry. Its message starts `invalid mesh`, says which element and where, and what to ask for instead.
+- `mesh_warnings(&VolumeMesh) -> Vec<String>`: what a mesh that opens is warned of: a Tet10 element folded only where frequencies or the
+  stress at the nodes read it. `mesh_step` says it on stderr (`warning: `), on a new and on a reused run. `tests/folded.rs`.
 - `Error::InvalidMesh(Report)`: from `open_mesh` only, never `read_run`: the mesh `open_mesh` read is not a `rumi-validate` pass: it fails a check in
   `rumi_validate::Check::ALL` (index, orientation, conformity, watertightness, manifoldness, Euler), or no
   check ran because it has no tets (`invalid mesh: no check ran`); `mesh_step` passes it through. Its message

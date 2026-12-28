@@ -32,7 +32,7 @@ fn refuse_hex_and_wedge(mesh: &VolumeMesh) -> Result<(), Error> {
 ///
 /// A `material` that is not one per tet (then `nodes` is the tet count), or a `temperature` or `u` that is
 /// not one value per node, returns [`Error::SourceLength`]; a Tet10 with a non-positive centroid Jacobian
-/// is [`Error::Singular`] naming the tet.
+/// is [`Error::Folded`] naming the tet, or [`Error::Singular`] when its corners are inverted.
 ///
 /// A mesh with hexes or wedges returns [`Error::NotImplemented`] naming row AX, before any other check: a list
 /// that skipped those cells would be a fake number.

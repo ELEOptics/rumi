@@ -1275,13 +1275,46 @@ dependencies = [
 name = "rumi-cli"
 version = "0.1.0"
 dependencies = [
- "rumi-mcp",
+ "rmcp",
+ "rumi-core",
+ "rumi-fem",
+ "rumi-jobs",
+ "rumi-mesh",
+ "rumi-mesh-gmsh",
+ "rumi-mesh-inhouse",
+ "rumi-parts",
+ "rumi-structural",
+ "rumi-thermal",
+ "rumi-validate",
+ "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
 name = "rumi-core"
 version = "0.1.0"
+
+[[package]]
+name = "rumi-fea"
+version = "0.1.0"
+dependencies = [
+ "rumi-brep",
+ "rumi-core",
+ "rumi-fem",
+ "rumi-jobs",
+ "rumi-kinematic",
+ "rumi-materials",
+ "rumi-mesh",
+ "rumi-mesh-gmsh",
+ "rumi-mesh-inhouse",
+ "rumi-parts",
+ "rumi-step",
+ "rumi-structural",
+ "rumi-thermal",
+ "rumi-validate",
+ "serde_json",
+]
 
 [[package]]
 name = "rumi-fem"
@@ -1319,26 +1352,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rumi-mcp"
-version = "0.1.0"
-dependencies = [
- "rmcp",
- "rumi-core",
- "rumi-fem",
- "rumi-jobs",
- "rumi-mesh",
- "rumi-mesh-gmsh",
- "rumi-mesh-inhouse",
- "rumi-parts",
- "rumi-structural",
- "rumi-thermal",
- "rumi-validate",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
 name = "rumi-mesh"
 version = "0.1.0"
 dependencies = [
@@ -1347,19 +1360,6 @@ dependencies = [
  "schemars 0.8.22",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "rumi-mesh-axi"
-version = "0.1.0"
-dependencies = [
- "rumi-core",
- "rumi-fem",
- "rumi-mesh",
- "rumi-mesh-inhouse",
- "rumi-parts",
- "rumi-validate",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1380,6 +1380,7 @@ version = "0.1.0"
 dependencies = [
  "rumi-brep",
  "rumi-core",
+ "rumi-fem",
  "rumi-jobs",
  "rumi-mesh",
  "rumi-mesh-gmsh",
@@ -1392,6 +1393,7 @@ dependencies = [
  "rumi-validate",
  "serde_json",
  "spade",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
