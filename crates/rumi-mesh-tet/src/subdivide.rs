@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use rumi_core::tolerance::{MESH_ANGLE, PLANAR_SNAP};
+use rumi_core::tolerance::{FEATURE_ANGLE, PLANAR_SNAP};
 use rumi_core::{Length, Point3};
 use rumi_predicates::{Orientation, orient3d};
 
@@ -231,7 +231,7 @@ impl Complex {
     }
 
     /// Spec E4-08 step 4: the acute vertices, each with the length of its shortest subsegment. A *feature* subsegment has
-    /// two faces of different tags, or whose outward normals differ by more than `MESH_ANGLE`; an acute vertex is a node
+    /// two faces of different tags, or whose outward normals differ by more than `FEATURE_ANGLE`; an acute vertex is a node
     /// where two feature subsegments leave at an angle below 90 degrees (`dot > PLANAR_SNAP * max(|u|, |w|)`).
     fn acute_vertices(&self) -> BTreeMap<u32, f64> {
         let mut segs: Vec<[u32; 2]> = self.subsegments().into_iter().collect();
@@ -251,7 +251,7 @@ impl Complex {
                 inc.len() != 2 || self.patches[inc[0].0].tag != self.patches[inc[1].0].tag || {
                     let (n1, n2) = (self.normal(inc[0].1), self.normal(inc[1].1));
                     let cos = dot(n1, n2) / (norm(n1) * norm(n2));
-                    cos.clamp(-1., 1.).acos() > MESH_ANGLE.radians()
+                    cos.clamp(-1., 1.).acos() > FEATURE_ANGLE.radians()
                 };
             if feature {
                 leaving.entry(s[0]).or_default().push(sub(pb, pa));

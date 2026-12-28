@@ -6,13 +6,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use rumi_core::tolerance::DistTol;
 use rumi_core::{
     Acceleration, BodyForce, Density, Error, Force, Length, Point3, Stress, Temperature, Time,
 };
 pub use rumi_fem::ElasticMaterial;
 pub use rumi_fem::Tie;
 // Row `interface-layers` (ADR-0067).
-pub use rumi_fem::{BondLayer, Compressibility, apparent_modulus};
+pub use rumi_fem::{
+    BondLayer, Compressibility, UNFILLED_BETA, apparent_modulus, apparent_modulus_with,
+};
 pub use rumi_fem::{
     EngineeringConstants, Expansion, ExpansionCurve, GeneralMaterial, MaterialFrame,
 };
@@ -43,6 +46,14 @@ pub enum Mount {
     },
     /// The mesh node at `at`, within `rumi_core::tolerance::COINCIDENT`.
     Point { at: Point3, u: [Option<Length>; 3] },
+    /// The mesh node nearest `at`, the lowest-numbered of equals, when it is within `within`: above zero and at most the mesh's longest
+    /// edge. Refused when another node is at the same place, as on a split interface. The run's `mounts.json` names the node and its
+    /// distance.
+    NearPoint {
+        at: Point3,
+        within: DistTol,
+        u: [Option<Length>; 3],
+    },
 }
 
 /// The inputs every [`run_static`] takes: `t_ref`, `materials`, `body_force`, `rollers`, the `mounts` (ADR-0019), and
@@ -230,7 +241,7 @@ fn support_forces(
 /// mounts in order; `mount::resolve_owned`). A mount naming no face tag (the error lists the known ones), a face
 /// mount whose tag has no node (the error names the mount), a point mount on no mesh node within
 /// `rumi_core::tolerance::COINCIDENT`, a point mount with a non-finite coordinate (the error names the mount), a
-/// point mount within `COINCIDENT` of more than one node (the error names the node ids), a mount whose `u` gives
+/// point mount within `COINCIDENT` of more than one node, or nearest to such a place (the error names the node ids), a mount whose `u` gives
 /// none of x, y, z ("no component given"), a mount whose `u` gives a non-finite value (the error names the mount,
 /// the axis and the value), or a component two constraints give different values is `Error::Failed` (`mount`).
 /// Constraints that leave a rigid-body motion, none at all included, are `Error::Failed` (`elastic solve`).
@@ -1032,17 +1043,7 @@ fn static_run(
         .map(|(p, a)| json!({"plane_axis": format!("{:?}", p.axis), "at_mm": p.at.value(), "fixes": format!("{a:?}")}))
         .collect();
     let rollers_bytes = serde_json::to_vec(&rollers_json).map_err(json_err)?;
-    let mm = |u: &[Option<Length>; 3]| u.map(|c| c.map(|c| c.value()));
-    let mounts_json: Vec<Value> = mounts
-        .iter()
-        .map(|m| match m {
-            Mount::Face { name, u } => json!({"face": name, "u_mm": mm(u)}),
-            Mount::Point { at, u } => {
-                json!({"point_mm": [at.x.value(), at.y.value(), at.z.value()], "u_mm": mm(u)})
-            }
-        })
-        .collect();
-    let mounts_bytes = serde_json::to_vec(&mounts_json).map_err(json_err)?;
+    let mounts_bytes = serde_json::to_vec(&mount::inputs_json(mounts)).map_err(json_err)?;
     let nodal_stress_bytes = serde_json::to_vec(&nodal_stress).map_err(json_err)?;
     let mut material: String = materials
         .iter()
@@ -1388,6 +1389,7 @@ fn static_run(
         let files = [
             ("interfaces.json", interfaces_json),
             ("pretension.json", pretension_json),
+            (mount::MOUNTS, mount::near_json(mesh, mounts)),
             ("nodal.json", Some(Value::from(nodal))),
             ("fields.json", Some(Value::from(fields))),
             ("stress.json", Some(Value::from(stress))),

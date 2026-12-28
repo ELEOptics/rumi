@@ -20,9 +20,9 @@ use std::path::PathBuf;
 use rumi_core::{BodyForce, Cte, Force, Length, Ratio, StiffnessPerArea, Stress, Temperature};
 use rumi_fem::{
     Bond, BondLayer, Compressibility, ElasticMaterial, ElasticOptions, ExtraLoads, GeneralMaterial,
-    Loads, apparent_modulus, element_stress, reactions, reactions_bonded, reactions_general,
-    reactions_general_bonded, solve_elastic, solve_elastic_bonded, solve_elastic_general,
-    solve_elastic_general_bonded,
+    Loads, UNFILLED_BETA, apparent_modulus, apparent_modulus_with, element_stress, reactions,
+    reactions_bonded, reactions_general, reactions_general_bonded, solve_elastic,
+    solve_elastic_bonded, solve_elastic_general, solve_elastic_general_bonded,
 };
 use rumi_mesh::{Axis, VolumeMesh, split_interface};
 use rumi_mesh_gmsh::{ElementOrder, MeshSpec, mesh_step_spec};
@@ -364,6 +364,22 @@ fn no_bond_is_the_elastic_solve_to_the_bit() {
     assert_eq!(
         reactions_general(&mesh, &per_tet, &loads, &extra, &plain).expect("r"),
         reactions_general_bonded(&mesh, &per_tet, &loads, &extra, &[], &plain).expect("r")
+    );
+}
+
+/// Given a disc of 10 mm by 2.5 mm; when its modulus is taken with a factor of 1.5; then it is E (1 + 1.5 x 4) = 7 E, and with
+/// `UNFILLED_BETA` it is `apparent_modulus`'s to the bit.
+/// oracle: closed-form Gent and Lindley's E (1 + beta S^2) at S = 2, incompressible
+#[test]
+fn a_filled_rubber_s_factor_is_the_caller_s() {
+    let (a, t) = (Length::new(10.0), Length::new(2.5));
+    let e = Stress::new(1e6);
+    let bulk = Compressibility::Poisson(Ratio::new(0.5));
+    let filled = apparent_modulus_with(Ratio::new(1.5), e, bulk, a, t).value();
+    assert!((filled - 7e6).abs() / 7e6 <= STRESS_REL, "{filled}");
+    assert_eq!(
+        apparent_modulus_with(UNFILLED_BETA, e, bulk, a, t).value(),
+        apparent_modulus(e, bulk, a, t).value()
     );
 }
 
