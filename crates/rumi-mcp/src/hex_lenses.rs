@@ -42,7 +42,6 @@ pub fn tied_mesh(
     size: Length,
 ) -> Result<(VolumeMesh, Vec<Tie>), rumi_core::Error> {
     let names: Vec<&str> = lenses.iter().map(|l| l.name.as_str()).collect();
-    check_touches_only_the_barrel(mesh, &names)?;
     let mut out = drop_regions(mesh, &names)?;
     for disc in lenses {
         let sizes = Sizes {
@@ -251,32 +250,6 @@ fn failed(detail: String) -> rumi_core::Error {
     }
 }
 
-/// Refuses a tet face that a lens of `lenses` shares with a region other than `barrel`: the lenses are tied to
-/// the barrel only, so the drop would lose that contact.
-fn check_touches_only_the_barrel(
-    mesh: &VolumeMesh,
-    lenses: &[&str],
-) -> Result<(), rumi_core::Error> {
-    let mut owners: BTreeMap<[usize; 3], &str> = BTreeMap::new();
-    for (tet, region) in mesh.tets.iter().zip(&mesh.regions) {
-        let [a, b, c, d] = *tet;
-        for mut face in [[a, b, c], [a, b, d], [a, c, d], [b, c, d]] {
-            face.sort_unstable();
-            let Some(first) = owners.insert(face, region) else {
-                continue;
-            };
-            for (lens, other) in [(first, region.as_str()), (region.as_str(), first)] {
-                if lens != other && other != "barrel" && lenses.contains(&lens) {
-                    return Err(failed(format!(
-                        "{lens}: its solid touches {other}; a lens may touch no part but barrel"
-                    )));
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
 /// `p`'s radius about `disc`'s axis and its height along it from the frame's origin, in mm.
 fn radius_height(disc: &CappedDisc, p: Point3) -> [f64; 2] {
     let xyz = |x: Length, y: Length, z: Length| [x.value(), y.value(), z.value()];
@@ -345,9 +318,10 @@ fn off_surface(disc: &CappedDisc, p: Point3) -> f64 {
     front.min(back).min(to_segment(p, [rim, z0], [rim, z1]))
 }
 
-/// Refuses `lens`, `disc`'s mesh, when it does not fill the region of `disc`'s name in `mesh`: the extents of the
-/// two differ, or a surface node of the region is off `disc`'s surfaces, by more than the sagitta of a chord of
-/// length `size`. A right part's solid has its nodes on those surfaces.
+/// Refuses the region of `disc`'s name in `mesh` when it shares a tet face with a region other than `barrel` (the
+/// lenses are tied to the barrel only, so that contact would be lost), and `lens`, `disc`'s mesh, when it does not
+/// fill that region: the extents of the two differ, or a surface node of the region is off `disc`'s surfaces, by
+/// more than the sagitta of a chord of length `size`. A right part's solid has its nodes on those surfaces.
 fn check_is_its_solid(
     disc: &CappedDisc,
     size: Length,
@@ -360,6 +334,17 @@ fn check_is_its_solid(
         .into_iter()
         .collect();
     let solid = drop_regions(mesh, &others)?;
+    // `drop_regions` tags each face the solid shared with a dropped region `<lens>:<region>`.
+    let touched = others.iter().find(|&&other| {
+        let tag = format!("{}:{other}", disc.name);
+        other != "barrel" && solid.boundary.contains_key(&tag)
+    });
+    if let Some(other) = touched {
+        return Err(failed(format!(
+            "{}: its solid touches {other}; a lens may touch no part but barrel",
+            disc.name
+        )));
+    }
     let (part, own) = (
         extent(disc, lens.nodes.iter().copied()),
         extent(disc, solid.nodes.iter().copied()),
@@ -699,6 +684,18 @@ mod tests {
                 "{detail}"
             );
         }
+    }
+
+    /// Given a lens that touches a part other than `barrel` and is also wider than its solid; when the lenses are
+    /// replaced; then the refusal is the contact's.
+    /// oracle: property the contact is read before the size comparisons (#3544)
+    #[test]
+    fn a_contact_is_refused_before_the_size_is_compared() {
+        let mesh = with_neighbour_of_lens1(&triplet("touches-wider"), "spacer");
+        let mut wider = lenses();
+        wider[0].radius = Length::new(wider[0].radius.value() + 0.5);
+        let e = tied_mesh(&mesh, &wider, Length::new(H_MM)).expect_err("both faults are refused");
+        assert!(e.to_string().contains("spacer"), "{e}");
     }
 
     /// Given the triplet's lenses with lens1's back at -400 mm for -40, or lens3's at -25 for -50; each keeps its
