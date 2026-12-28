@@ -131,10 +131,9 @@ A mesh of 108,000 needed about 10 GB.
 
 There is no iterative solver, no use of a graphics card and no parallel solve yet.
 
-rumi is developed and tested on macOS with Apple silicon. On Linux (Ubuntu 24.04, x86-64) it builds, and the tests pass
-except for four that compare with meshes recorded on a Mac. That was tried in an emulator on 26 December 2026, which
-can't judge the one test with a time limit. Windows has never been tested, and at least one crate uses calls that only
-Unix has.
+rumi is developed on macOS with Apple silicon, and GitHub runs every test on Linux (Ubuntu 24.04, x86-64) for each pull
+request. The two can give slightly different meshes of the same part, so their results differ a little too. Windows has
+never been tested, and at least one crate uses calls that only Unix has.
 
 ## Stability
 

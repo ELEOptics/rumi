@@ -6,7 +6,7 @@
 //! `tests/window_pressure.rs`, `tests/column_loads.rs`, `tests/disc_compression.rs`,
 //! `tests/general_material.rs`) and, by `#[path]`, by
 //! `crates/rumi-cli/tests/mirror_fixture.rs`, `crates/rumi-cli/tests/export_fixture.rs`,
-//! `crates/rumi-cli/tests/disc_fixture.rs` and `crates/rumi-cli/tests/getting_started.rs`; each uses a subset.
+//! `crates/rumi-cli/tests/disc_fixture.rs` (with their `replay/mod.rs`) and `crates/rumi-cli/tests/getting_started.rs`; each uses a subset.
 #![allow(dead_code)]
 
 /// Nodal displacement error, in mm. A Tet4 solve reproduces the linear free-expansion field exactly
@@ -103,6 +103,21 @@ pub const MIRROR_BOW_STRESS_REL: f64 = 2e-2;
 /// `f64` (`11-quirks.md`, 2026-12-01: one unit in the last place). 1e-6 is far above both and far below any
 /// change of load, mount, material or mesh size, each of which moves u by 1e-3 or more.
 pub const MIRROR_REPLAY_REL: f64 = 1e-6;
+
+/// A fresh run of a committed request against the committed export at the points that both meshes have, relative to
+/// the largest value (ADR-0103, `crates/rumi-cli/tests/replay/mod.rs`): Linux gets another mesh of the same part from
+/// Gmsh. The displacement of the mirror and the bar: each of the two solutions is within `MIRROR_SAG_REL`, 1e-2, of
+/// the closed form at this mesh size, so they are within 2e-2 of each other. Set before the first run on a second
+/// mesh, which gave 3.1e-3 at most (the pads). The change of distance between two points for the disc, whose
+/// displacement missed this by a rigid rocking on its 6 mm flat (3.8e-2, ADR-0103): on macOS at 0.9 to 1.03 times the
+/// recording's mesh size it differs by 6.7e-3 to 1.4e-2, and a modulus or a pressure off by 3 % gives 3.3e-2.
+pub const REMESH_U_REL: f64 = 2e-2;
+
+/// Distance under which two nodes of two meshes of one part are the same point, per coordinate, in mm. A vertex of the
+/// part, or a point of an edge that is divided alike, is computed from the same STEP numbers (coordinates up to
+/// 100 mm) and differs by round-off, under 1e-11 mm. 1e-6 mm is far above that and six decades below the 1 mm or
+/// more between two nodes of one face.
+pub const SAME_POINT_MM: f64 = 1e-6;
 
 /// The sum of the three pads' reactions along z against the mirror's weight ρ g π a² h, relative to the
 /// weight (R13, row `export-fields`: `fixtures/mirror/export/pads.stress.json`, 10 mm Tet10). The consistent

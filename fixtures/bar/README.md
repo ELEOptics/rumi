@@ -42,4 +42,4 @@ cp runs/$S/export.json fixtures/bar/export/structural.regions.json
 
 Both files have `version` 1 and read with a version 1 reader, which sees the faces' `T_K` or `u_mm` and ignores
 the rest. The `run` and `upstream` ids are those of the recording. As for the mirror's exports, the replay
-expects Gmsh's node ids as recorded, which is measured on macOS only (roadmap row AM).
+expects Gmsh's node ids as recorded on macOS only (ADR-0103).
