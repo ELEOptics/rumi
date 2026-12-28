@@ -686,6 +686,11 @@ fn max_face_points<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<u
     whole(from, "max_face_points", 1)
 }
 
+/// `max_modes` of a [`ModalRequest`].
+fn max_modes<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<u32>, D::Error> {
+    whole(from, "max_modes", 1)
+}
+
 /// `thin_walls` of a [`MeshRequest`].
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
 #[serde(
@@ -2555,8 +2560,11 @@ pub(crate) struct ModalRequest {
     /// Mounts, as `structural_static`'s, that only hold: each given component of `u_mm` is 0, `null` leaves it free (default none).
     #[serde(default)]
     mounts: Vec<MountDto>,
-    /// How many of the lowest modes to compute, rigid-body modes included; at least 1 and at most 100 (`rumi_core::tolerance::MODAL_MAX_MODES`).
+    /// How many of the lowest modes to compute, rigid-body modes included; at least 1 and at most `max_modes`, which is 100 when not given.
     modes: usize,
+    /// The most `modes` may be (a whole number from 1 to 4294967295; a model has at most as many modes as free displacement components). Absent, 100 (`rumi_core::tolerance::MODAL_MAX_MODES`). Many modes are slow: 100 on 33,000 free components take over 100 s, and their memory grows with the components times the modes.
+    #[serde(default, deserialize_with = "max_modes")]
+    max_modes: Option<u32>,
     /// A random base shake; adds each face node's and each face's RMS displacement relative to the base (default none).
     #[serde(default)]
     base_shake: Option<BaseShakeDto>,
@@ -2639,9 +2647,18 @@ pub(crate) fn modal(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError
     if req.modes == 0 {
         return bad("modes must be at least 1".into());
     }
-    let max = rumi_core::tolerance::MODAL_MAX_MODES;
+    if req.max_modes == Some(0) {
+        return bad("max_modes: 0 must be at least 1".into());
+    }
+    let (max, whose) = match req.max_modes {
+        Some(n) => (n as usize, ", the max_modes given"),
+        None => (rumi_core::tolerance::MODAL_MAX_MODES, ""),
+    };
     if req.modes > max {
-        return bad(format!("modes must be at most {max}, got {}", req.modes));
+        return bad(format!(
+            "modes must be at most {max}{whose}, got {}",
+            req.modes
+        ));
     }
     if let Some((region, rho)) =
         (req.density_kg_per_m3.iter()).find(|(_, rho)| rho.is_nan() || **rho <= 0.0)
@@ -2699,8 +2716,9 @@ pub(crate) fn modal(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError
         modes: req.modes,
         base_shake: shake.as_ref(),
     };
-    let run = rumi_structural::run_modal_on_mesh(&mesh, &mesh_run.id, &input, runs_root)
-        .map_err(|e| core_error(&e))?;
+    let run =
+        rumi_structural::run_modal_at_most(&mesh, &mesh_run.id, &input, req.max_modes, runs_root)
+            .map_err(|e| core_error(&e))?;
     supported(run.as_str(), runs_root)
 }
 

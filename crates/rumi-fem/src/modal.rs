@@ -3,6 +3,11 @@
 //! Cholesky and dense self-adjoint eigen-solver. `K` is the stiffness the static solve assembles, `M`
 //! the consistent mass of `mass`. SI inside: m, kg, s; eigenvalues in (rad/s)².
 
+use faer::diag::Diag;
+use faer::dyn_stack::{MemBuffer, MemStack};
+use faer::linalg::evd::{
+    ComputeEigenvectors, EvdError, SelfAdjointEvdParams, self_adjoint_evd, self_adjoint_evd_scratch,
+};
 use faer::linalg::solvers::Solve;
 use faer::sparse::{SparseColMat, Triplet};
 use faer::{Mat, Side};
@@ -22,6 +27,17 @@ use crate::tet4::Xyz;
 /// the rate `(λ_i + μ) / (λ_{q+1} + μ)` for a block of `q`, so eight more put eight modes between the
 /// last wanted one and the one that sets its rate.
 const GUARD: usize = 8;
+
+/// The vectors beyond `count` wanted modes. Up to [`MODAL_MAX_MODES`] it is [`GUARD`], so such a solve does not depend on the caller's
+/// limit. Over that number it is as many as the modes (ADR-0104; Bathe 2013, eq. 19): the eigenvalues lie closer together the higher they
+/// are, so a fixed guard converges ever more slowly, and one that grows with the count takes about as many iterations for any count.
+fn guard(count: usize) -> usize {
+    if count > MODAL_MAX_MODES {
+        count
+    } else {
+        GUARD
+    }
+}
 
 /// A column that keeps less than this fraction of its M-norm through a second Gram–Schmidt pass lay in
 /// the span of the columns before it to round-off, and is reseeded: Kahan's criterion as Parlett gives it
@@ -143,7 +159,7 @@ fn gram(a: &[Vec<f64>], b: &[Vec<f64>]) -> Vec<Vec<f64>> {
 
 /// The Ritz pairs of the dense pencil `A c = λ B c` (`A` symmetric, `B` symmetric positive definite,
 /// both `q × q`): the eigenvalues ascending and the coefficient vectors `c_j` (as columns: `c[j]`),
-/// B-orthonormal. `B = G Gᵀ` by faer's dense Cholesky, then faer's self-adjoint eigen-solver on
+/// B-orthonormal. `B = G Gᵀ` by faer's dense Cholesky, then faer's self-adjoint eigen-solver ([`eigen`]) on
 /// `G⁻¹ A G⁻ᵀ`, and `c = G⁻ᵀ u` by faer's triangular solves.
 fn ritz(a: &[Vec<f64>], b: &[Vec<f64>]) -> Result<(Vec<f64>, Vec<Vec<f64>>), Error> {
     let q = a.len();
@@ -160,19 +176,39 @@ fn ritz(a: &[Vec<f64>], b: &[Vec<f64>]) -> Result<(Vec<f64>, Vec<Vec<f64>>), Err
     let mut ct = z.transpose().to_owned();
     g.solve_lower_triangular_in_place(ct.as_mut());
     let dense = Mat::from_fn(q, q, |i, j| 0.5 * (ct[(i, j)] + ct[(j, i)]));
-    let eig = dense
-        .self_adjoint_eigen(Side::Lower)
-        .map_err(|e| failed(&format!("{e:?}")))?;
-    let values: Vec<f64> = (0..q).map(|i| eig.S().column_vector()[i]).collect();
+    let (values, mut c) = eigen(&dense).map_err(|e| failed(&format!("{e:?}")))?;
     if values.iter().any(|v| !v.is_finite()) {
         return Err(failed("a Ritz value is not finite"));
     }
-    let mut c = eig.U().to_owned();
     g.transpose().solve_upper_triangular_in_place(c.as_mut());
     let vectors = (0..q)
         .map(|j| (0..q).map(|i| c[(i, j)]).collect())
         .collect();
     Ok((values, vectors))
+}
+
+/// The eigenvalues, ascending, and the eigenvectors of the symmetric `a` (its lower triangle), as `Mat::self_adjoint_eigen` gives them but
+/// by the QR iteration at every size. Over 128 rows faer 0.24.4 divides and conquers, which leaves the smallest pairs of a matrix
+/// of many decades right only against its norm: on 300 rows over seven decades the lowest pair had a residual of 0.8 of itself, and with
+/// QR 5e-9 (11-quirks.md). Those are the modes a modal solve wants.
+fn eigen(a: &Mat<f64>) -> Result<(Vec<f64>, Mat<f64>), EvdError> {
+    let n = a.nrows();
+    let mut params: faer::Spec<SelfAdjointEvdParams, f64> = Default::default();
+    params.recursion_threshold = usize::MAX;
+    let par = faer::get_global_parallelism();
+    let mut values = Diag::<f64>::zeros(n);
+    let mut vectors = Mat::<f64>::zeros(n, n);
+    let work = self_adjoint_evd_scratch::<f64>(n, ComputeEigenvectors::Yes, par, params);
+    self_adjoint_evd(
+        a.as_ref(),
+        values.as_mut(),
+        Some(vectors.as_mut()),
+        par,
+        MemStack::new(&mut MemBuffer::new(work)),
+        params,
+    )?;
+    let values = values.column_vector();
+    Ok(((0..n).map(|i| values[i]).collect(), vectors))
 }
 
 /// The block `cols · C`: column `j` is `Σ_k cols[k] c[j][k]`.
@@ -275,7 +311,7 @@ fn iterate(k: &Symmetric, m: &Symmetric, scale: f64, count: usize) -> Result<Con
         .sp_cholesky(Side::Lower)
         .map_err(|e| singular(format!("K + μ M: {e:?}")))?;
 
-    let q = (count + GUARD).min(n);
+    let q = (count + guard(count)).min(n);
     let mut state = SEED;
     let x: Vec<Vec<f64>> = (0..q)
         .map(|_| (0..n).map(|_| next_uniform(&mut state)).collect())
@@ -373,6 +409,21 @@ pub fn solve_modes(
     solve_modes_with(mesh, material, density, held, count, MassQuadrature::Exact)
 }
 
+/// [`solve_modes`] of at most `most` modes instead of `rumi_core::tolerance::MODAL_MAX_MODES`. Over that number the block has twice as
+/// many vectors as modes instead of eight more (ADR-0104); up to it the solve is `solve_modes`'s, bit for bit. The memory is about
+/// 48 bytes for each free component and each vector of the block beside the factor's, and the time grows faster than `count`.
+pub fn solve_modes_at_most(
+    mesh: &VolumeMesh,
+    material: &[ElasticMaterial],
+    density: &[Density],
+    held: &[(usize, Axis)],
+    count: usize,
+    most: usize,
+) -> Result<Modes, Error> {
+    let exact = MassQuadrature::Exact;
+    solve_modes_of(mesh, material, density, held, count, exact, most)
+}
+
 /// [`solve_modes`] with the element mass integrated by `quadrature`: [`MassQuadrature::Exact`] is
 /// [`solve_modes`], bit for bit; [`MassQuadrature::StiffnessRule`] is the mass some codes use
 /// (CalculiX 2.23's), for comparing with them. The participation is taken with the same mass.
@@ -383,6 +434,20 @@ pub fn solve_modes_with(
     held: &[(usize, Axis)],
     count: usize,
     quadrature: MassQuadrature,
+) -> Result<Modes, Error> {
+    let most = MODAL_MAX_MODES;
+    solve_modes_of(mesh, material, density, held, count, quadrature, most)
+}
+
+/// [`solve_modes_with`] of at most `most` modes.
+fn solve_modes_of(
+    mesh: &VolumeMesh,
+    material: &[ElasticMaterial],
+    density: &[Density],
+    held: &[(usize, Axis)],
+    count: usize,
+    quadrature: MassQuadrature,
+    most: usize,
 ) -> Result<Modes, Error> {
     crate::tets_only(mesh, "modes on a mesh with hexes or wedges")?;
     if material.len() != mesh.tets.len() {
@@ -400,28 +465,30 @@ pub fn solve_modes_with(
         t_ref: Temperature::new(0.0),
         body_force: &body_force,
     };
-    modes_of(mesh, density, held, count, quadrature, |xyz, e| {
+    modes_of(mesh, density, held, (count, most), quadrature, |xyz, e| {
         elastic::element_system(mesh, xyz, e, &material[e], &loads, [0.0; 3])
             .map(|(nodes, ke, _)| (nodes, ke))
     })
 }
 
 /// [`solve_modes`] for any element stiffness: `stiffness(xyz, e)` gives tet `e`'s nodes and stiffness
-/// for `xyz` the node coordinates in m. The part that does not know the material.
+/// for `xyz` the node coordinates in m; `count` modes, refused over `most`. The part that does not know the material.
 fn modes_of(
     mesh: &VolumeMesh,
     density: &[Density],
     held: &[(usize, Axis)],
-    count: usize,
+    (count, most): (usize, usize),
     quadrature: MassQuadrature,
     stiffness: impl Fn(&[Xyz], usize) -> Result<ElementStiffness, Error>,
 ) -> Result<Modes, Error> {
-    if count > MODAL_MAX_MODES {
+    if count > most {
+        let whose = if most == MODAL_MAX_MODES {
+            "(rumi_core::tolerance::MODAL_MAX_MODES, ADR-0066)"
+        } else {
+            "here, as the caller asked"
+        };
         return Err(Error::Modes {
-            detail: format!(
-                "{count} modes asked; a modal solve computes at most {MODAL_MAX_MODES} \
-                 (rumi_core::tolerance::MODAL_MAX_MODES, ADR-0066)"
-            ),
+            detail: format!("{count} modes asked; a modal solve computes at most {most} {whose}"),
         });
     }
     mass::check(mesh, density)?;
@@ -585,6 +652,98 @@ mod tests {
                 assert!(
                     (x - values[i] * y).abs() <= MODE_M_ORTHO_REL * values[i],
                     "{ac:?} {bc:?}"
+                );
+            }
+        }
+    }
+
+    /// Given pencils of 100 to 300 rows whose values lie seven decades apart and whose rows are weakly coupled; when `ritz` solves them;
+    /// then each pair holds to the residual that the solve asks of a mode, the lowest ones too.
+    /// oracle: property `A c = λ c` with `B` the identity
+    #[test]
+    fn ritz_is_as_accurate_for_a_large_block_as_for_a_small_one() {
+        for q in [100, 129, 300] {
+            let mut state = SEED;
+            let (mut a, mut b) = (vec![vec![0.0; q]; q], vec![vec![0.0; q]; q]);
+            for i in 0..q {
+                for j in 0..i {
+                    a[i][j] = next_uniform(&mut state);
+                    a[j][i] = a[i][j];
+                }
+                a[i][i] = 1e3 * (1.0 + i as f64).powi(3);
+                b[i][i] = 1.0;
+            }
+            let (values, vectors) = ritz(&a, &b).expect("ritz");
+            for (value, c) in values.iter().zip(&vectors) {
+                let ac: Vec<f64> = a.iter().map(|row| dot(row, c)).collect();
+                let rest: Vec<f64> = ac.iter().zip(c).map(|(x, y)| x - value * y).collect();
+                let off = norm(&rest) / norm(&ac);
+                assert!(
+                    off <= MODAL_RESIDUAL.ratio().value(),
+                    "{q} rows, value {value:e}: residual {off:e}"
+                );
+            }
+        }
+    }
+
+    /// Both matrices of a cube of `n + 1` trilinear elements a side, of length 1, for a scalar field that is zero on its walls, and their
+    /// eigenvalues in closed form, ascending. In one dimension the pencil `[-1, 2, -1] u = λ [1, 4, 1] / 6 u` has the eigenvectors
+    /// `sin(j t)`, `t = k π / (n + 1)`, and the eigenvalues `6 (1 - cos t) / (2 + cos t)`; the cube's are the sums of three of them, so
+    /// most of them come three or six times.
+    fn cube(n: usize) -> (Symmetric, Symmetric, Vec<f64>) {
+        let stiff = |i: usize, j: usize| [2.0, -1.0].get(i.abs_diff(j)).copied().unwrap_or(0.0);
+        let mass = |i: usize, j: usize| {
+            [4.0 / 6.0, 1.0 / 6.0]
+                .get(i.abs_diff(j))
+                .copied()
+                .unwrap_or(0.0)
+        };
+        let at = |p: usize| [p / (n * n), p / n % n, p % n];
+        let (mut k, mut m) = (Vec::new(), Vec::new());
+        for i in 0..n * n * n {
+            for j in 0..=i {
+                let (a, b) = (at(i), at(j));
+                if (0..3).any(|c| a[c].abs_diff(b[c]) > 1) {
+                    continue;
+                }
+                let s: [f64; 3] = std::array::from_fn(|c| stiff(a[c], b[c]));
+                let w: [f64; 3] = std::array::from_fn(|c| mass(a[c], b[c]));
+                k.push(Triplet::new(
+                    i,
+                    j,
+                    s[0] * w[1] * w[2] + w[0] * s[1] * w[2] + w[0] * w[1] * s[2],
+                ));
+                m.push(Triplet::new(i, j, w[0] * w[1] * w[2]));
+            }
+        }
+        let line: Vec<f64> = (1..=n)
+            .map(|k| (k as f64 * std::f64::consts::PI / (n as f64 + 1.0)).cos())
+            .map(|c| 6.0 * (1.0 - c) / (2.0 + c))
+            .collect();
+        let mut values = Vec::new();
+        for a in &line {
+            for b in &line {
+                values.extend(line.iter().map(|c| a + b + c));
+            }
+        }
+        values.sort_by(f64::total_cmp);
+        let matrix = |t: &[_]| Symmetric::new(n * n * n, t).expect("a matrix");
+        (matrix(&k), matrix(&m), values)
+    }
+
+    /// Given a cube of trilinear elements whose eigenvalues are known, most of them three or six times over; when its lowest 100 and 200 of 512
+    /// are asked for; then each is the closed form's, so none is wrong and no copy is missed.
+    /// oracle: closed-form the sums of the one-dimensional element's eigenvalues ([`cube`])
+    #[test]
+    fn many_modes_of_a_cube_are_the_closed_form_s() {
+        let (k, m, want) = cube(8);
+        for count in [MODAL_MAX_MODES, 200] {
+            let got = iterate(&k, &m, k.trace() / m.trace(), count).expect("modes");
+            assert_eq!(got.lambda.len(), count);
+            for (i, (got, want)) in got.lambda.iter().zip(&want).enumerate() {
+                assert!(
+                    (got - want).abs() <= MODAL_EIGENVALUE.ratio().value() * want,
+                    "mode {i} of {count}: {got:e} against {want:e}"
                 );
             }
         }

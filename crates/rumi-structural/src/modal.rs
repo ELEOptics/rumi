@@ -154,6 +154,18 @@ pub fn run_modal_on_mesh(
     input: &ModalInput,
     runs_root: &Path,
 ) -> Result<RunId, Error> {
+    run_modal_at_most(mesh, mesh_run, input, None, runs_root)
+}
+
+/// [`run_modal_on_mesh`] with the caller's largest `input.modes`: `max_modes`, or `MODAL_MAX_MODES` when `None`. Given, it is a run input,
+/// `max_modes`. The time and the memory of a solve grow with the modes; a model has at most as many as free components.
+pub fn run_modal_at_most(
+    mesh: &VolumeMesh,
+    mesh_run: &RunId,
+    input: &ModalInput,
+    max_modes: Option<u32>,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
     let &ModalInput {
         materials,
         density,
@@ -184,7 +196,13 @@ pub fn run_modal_on_mesh(
             "no mode asked: modes must be at least 1".into(),
         ));
     }
-    if count > MODAL_MAX_MODES {
+    if let Some(most) = max_modes.filter(|most| count > *most as usize) {
+        return Err(failed(
+            "modes",
+            format!("{count} modes asked: at most {most}, the max_modes given"),
+        ));
+    }
+    if max_modes.is_none() && count > MODAL_MAX_MODES {
         return Err(failed(
             "modes",
             format!(
@@ -234,6 +252,8 @@ pub fn run_modal_on_mesh(
         ("modes", &modes_bytes),
     ];
     inputs.extend(shake_bytes.as_deref().map(|b| ("base_shake", b)));
+    let most_bytes = max_modes.map(|most| most.to_string());
+    inputs.extend(most_bytes.as_deref().map(|b| ("max_modes", b.as_bytes())));
     refuse_folded(
         mesh,
         SolveFor::Frequency,
@@ -256,8 +276,10 @@ pub fn run_modal_on_mesh(
     }
     // A failed build removes its temporary directory, so no partial run is visible.
     let built = (|| {
-        let modes = rumi_fem::solve_modes(mesh, &tet_material, &tet_density, &held, count)
-            .map_err(|e| failed("modal solve", e.to_string()))?;
+        let most = max_modes.map_or(MODAL_MAX_MODES, |most| most as usize);
+        let modes =
+            rumi_fem::solve_modes_at_most(mesh, &tet_material, &tet_density, &held, count, most)
+                .map_err(|e| failed("modal solve", e.to_string()))?;
         let finite = modes.frequency.iter().all(|f| f.value().is_finite())
             && modes
                 .shape

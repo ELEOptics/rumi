@@ -29,7 +29,7 @@ use serde_json::{Map, Value, json};
 mod modal;
 mod mount;
 
-pub use modal::{ModalInput, run_modal, run_modal_on_mesh};
+pub use modal::{ModalInput, run_modal, run_modal_at_most, run_modal_on_mesh};
 pub use rumi_fem::{
     BaseShake, MassQuadrature, Modes, Spectrum, inertia_force_with, solve_modes_with,
 };

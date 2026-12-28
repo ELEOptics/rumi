@@ -66,7 +66,7 @@ pub use material::{
     ConductivityTensor, EngineeringConstants, Expansion, ExpansionCurve, GeneralMaterial,
     MaterialFrame,
 };
-pub use modal::{Modes, solve_modes, solve_modes_with};
+pub use modal::{Modes, solve_modes, solve_modes_at_most, solve_modes_with};
 pub use mpc::Constraint;
 pub use pressure::{PressureFace, pressure_load};
 pub use pretension::{cut_normal, pretension_rows};

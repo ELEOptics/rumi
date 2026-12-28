@@ -44,7 +44,7 @@ reads the request from stdin.
 | `thermal_steady` | `mesh` (the object above), `fixed`, `fixed_faces`, `convection`, `flux`, `power`, `conductivity_w_per_m_k`, `conductivity_tensors`, `heat_generation_w_per_m3`, `heat_source`, `export`, `joints` | the run id |
 | `thermal_transient` | `mesh` (the object above), `fixed`, `convection`, `conductivity_w_per_m_k`, `heat_generation_w_per_m3` (as `thermal_steady`; no other steady field), `t0_k` (the uniform start), `dt_s` (the step), `output_times_s` (ascending, each a multiple of `dt_s`, no two on one step, the last at most 1e8 steps of `dt_s`), `density_kg_per_m3`, `specific_heat_j_per_kg_k` (one entry per region) | the run id |
 | `structural_static` | `thermal_run_id`, `t_ref_k`, `materials`, `general_materials`, `rollers`, `mounts`, `body_force_n_per_m3`, `pressure`, `gravity`, `nodal_stress`, `export`, `bonds`, `pretension`, `time_s` | the run id. `thermal_run_id` may be a `thermal_steady` or a `thermal_transient` run; a transient run needs `time_s`, one of its stored output times (a steady run takes none). A run made at one time is stale when any file of the transient run changes |
-| `modal` | `mesh_run_id`, `materials` (`{"e_pa", "nu"}` per region), `density_kg_per_m3`, `rollers`, `mounts`, `modes`, optional `base_shake` | the run id |
+| `modal` | `mesh_run_id`, `materials` (`{"e_pa", "nu"}` per region), `density_kg_per_m3`, `rollers`, `mounts`, `modes`, optional `max_modes`, `base_shake` | the run id |
 
 A `thermal_transient` run is not one field but one per output time: `<run>/t/<key>/` holds `nodal.json`,
 `fields.json`, `export.json` and `result.vtk` as a steady run does, `<key>` the time in seconds as a number (`25`,
@@ -195,7 +195,12 @@ mode's `frequency_Hz`, `participation`, `effective_mass_kg` and the cumulative `
 `export.json` (the same keys on the export's faces, and a top-level `modes`).
 
 - `materials` is `{"e_pa", "nu"}` per region and `density_kg_per_m3` a density per region; `modes` is how many
-  of the lowest modes to compute, at most 100.
+  of the lowest modes to compute, at most `max_modes`.
+- `max_modes` (a whole number, 1 to 4294967295; a setting, part of the run id when given) is 100 when you leave it out: the solver
+  is made for some tens of modes (ADR-0066), and the limit stops a request that would take very long by mistake. Give a larger one when the cumulative
+  `effective_mass_fraction` or the last frequency shows that 100 modes don't reach far enough. Time and memory grow quickly. A bar with 5,000 free
+  displacement components (three for each node that is not held) takes 28 seconds and 0.13 GB for 100 modes, 35 seconds and 0.3 GB for 200, and
+  4 minutes and 0.7 GB for 500. With 20,000 components, 200 modes take 3 minutes and 1 GB.
 - `rollers` and `mounts` hold components as `structural_static`'s do, but a mount only holds: give 0 or
   `null`. A body with too few supports keeps its rigid-body modes at about 0 Hz, first in the list.
 - `base_shake` (`{"direction": [x, y, z], "damping_ratio", "spectrum"}`; `damping_ratio` defaults to 0.05,

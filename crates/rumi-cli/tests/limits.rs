@@ -1,5 +1,5 @@
 //! The limits a request can set (spec E8-01; the user's "any parameter should be able to be set by the user" and "Approve all groups",
-//! 2026-12-26): `max_nodes` and `max_face_points` of a mesh. One left out keeps the run, one given is in the
+//! 2026-12-26): `max_nodes` and `max_face_points` of a mesh, `max_modes` of `modal`. One left out keeps the run, one given is in the
 //! run, one reached stops it by its name, and one for the other mesher or out of its range is `invalid_request` by its name.
 //!
 //! oracle: property spec E2-04 (the same inputs give the same run id); spec E8-01 for the fields, the ranges and the error kinds
@@ -119,4 +119,67 @@ fn a_bad_limit_is_an_invalid_request_by_name() {
     let text = "max_face_points: mesher inhouse only";
     assert!(detail.contains(text), "{detail}");
     assert!(!runs.exists(), "a refused request makes no run");
+}
+
+/// Given the bar with nothing held; when 101 modes are asked for; then they are refused as today; with `max_modes` 101 they are found, in a
+/// run that holds the limit, and the lowest of them are those of a run without it. More modes than the limit given are refused by its
+/// name, and more than the model has by the solver.
+/// oracle: reference the frequencies of the same bar without the limit
+#[test]
+fn the_most_modes_can_be_raised_and_lowered() {
+    let runs = fresh("mcp_limits_modes");
+    let mesh = made("mesh", &bar("gmsh", 10.0, "", &Value::Null), &runs);
+    let request = |modes: Value, most: Value| {
+        let mut request = json!({
+            "mesh_run_id": mesh,
+            "materials": {"gmsh:1": {"e_pa": 69e9, "nu": 0.33}},
+            "density_kg_per_m3": {"gmsh:1": 2700.0},
+            "rollers": [],
+            "modes": modes
+        });
+        if !most.is_null() {
+            request["max_modes"] = most;
+        }
+        request
+    };
+    let none = Value::Null;
+    let (kind, detail) = refused("modal", &request(json!(101), none.clone()), &runs);
+    assert_eq!(
+        (kind, detail.as_str()),
+        ("invalid_request", "modes must be at most 100, got 101")
+    );
+    let frequencies = |run: &str| {
+        let bytes = std::fs::read(runs.join(run).join("modes.json")).expect("modes.json");
+        let modes: Value = serde_json::from_slice(&bytes).expect("JSON");
+        (modes["modes"].as_array().expect("modes").iter())
+            .map(|m| m["frequency_Hz"].as_f64().expect("a number"))
+            .collect::<Vec<_>>()
+    };
+    let many = made("modal", &request(json!(101), json!(101)), &runs);
+    let few = made("modal", &request(json!(12), none.clone()), &runs);
+    let (many_hz, few_hz) = (frequencies(&many), frequencies(&few));
+    assert_eq!((many_hz.len(), few_hz.len()), (101, 12));
+    let close = rumi_core::tolerance::MODAL_RESIDUAL.ratio().value();
+    for (a, b) in many_hz.iter().zip(&few_hz) {
+        assert!((a - b).abs() <= close * b, "{a} against {b}");
+    }
+    let held: Value =
+        serde_json::from_slice(&std::fs::read(runs.join(&many).join("manifest.json")).unwrap())
+            .unwrap();
+    assert!(held["inputs"].get("max_modes").is_some(), "{held}");
+    assert_ne!(made("modal", &request(json!(12), json!(100)), &runs), few);
+
+    let (kind, detail) = refused("modal", &request(json!(4), json!(3)), &runs);
+    assert_eq!(kind, "invalid_request");
+    assert_eq!(
+        detail,
+        "modes must be at most 3, the max_modes given, got 4"
+    );
+    let (_, detail) = refused("modal", &request(json!(9_999), json!(u32::MAX)), &runs);
+    assert!(detail.contains("free displacement components"), "{detail}");
+    for value in [json!(0), json!(-1), json!(2.5), json!(1e10), json!("9")] {
+        let (kind, detail) = refused("modal", &request(json!(1), value), &runs);
+        assert_eq!(kind, "invalid_request", "{detail}");
+        assert!(detail.contains("max_modes"), "{detail}");
+    }
 }
