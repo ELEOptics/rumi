@@ -48,6 +48,8 @@
   that failure; both were `internal`. No new error kind and no run id changes.
   Amended by CR [#3520] (row `settings`; the user asked for the settings on 2026-12-26 and approved the sentences on 2026-12-27): the *setting* fields of `mesh`, and `within_mm` of a point mount, each optional. No new error kind, and a request
   with none keeps its run id.
+  Amended by CR [#3541] (row `settings`; the user asked for the settings on 2026-12-26, their approval of the sentences is open): `max_nodes` and
+  `max_face_points` of `mesh`, each optional. No new error kind, and a request with none keeps its run id.
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
 - Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_jobs::JobTable::{submit, status, result, cancel}`
 
@@ -86,7 +88,7 @@ Disciplines (each synchronous: it returns when the run is written):
 | `modal` (row `modal`) | `rumi-mcp-structural` | `rumi_structural::run_modal_on_mesh` on the mesh run's mesh (`rumi_mesh_gmsh::open_mesh` or `rumi_mesh_inhouse::open_mesh`), which with a Gmsh mesh run is `rumi_structural::run_modal` | `run_id` of the modal run (upstream: the mesh run; tool `rumi-modal`, ADR-0066); `mounts` as for `structural_static` |
 
 A mesh with a *setting* (Request fields) is made by the form of the call above that takes it: `rumi_mesh_gmsh::mesh_step_set`,
-`rumi_mesh_inhouse::mesh_step_set` or `mesh_parts_run_set`. With `elements_per_turn` or `min_size_mm`, the thermal tools make the Gmsh mesh first
+`rumi_mesh_inhouse::mesh_step_set` or `mesh_parts_run_set`. With `elements_per_turn`, `min_size_mm` or `max_nodes`, the thermal tools make the Gmsh mesh first
 and then solve on it, as they do with `mesher: inhouse`.
 
 Long calls (each server has all four, over its own tools):
@@ -141,6 +143,18 @@ id. A value outside the range is `invalid_request`, and so is a field of the oth
   a curved face is finer than `size_mm` where 2 pi times its radius over this number is less (`Mesh.MeshSizeFromCurvature`). Default: off. A large number is not refused, up to the 4294967295 that the field holds; the guide says what one costs.
 - `min_size_mm`: *setting*, `mesher: gmsh`, above 0 and at most `size_mm`: the smallest element size Gmsh may aim for
   (`Mesh.MeshSizeMin`); some elements can still be smaller, for example at a short edge of the part. Default: none.
+- `max_nodes`: *setting*, either mesher, a whole number from 4 (a tet's) to 4294967295 (the most the field holds, and the in-house mesher numbers nodes
+  with 32 bits): the most nodes at element corners in the whole mesh, all parts together, a node that bonded parts share counted once. When making
+  the mesh takes more, it is `invalid_mesh`, naming the setting, but for the in-house mesher's improvement pass, which only stops there and warns (E4-09, Run).
+  That pass also takes nodes out, so in-house the limit may have to be a few nodes over what the mesh ends with. Gmsh is stopped by the nodes it tries
+  inside the solids, and it drops some of them again, so there too the limit may have to be over the mesh's own count.
+  Default: `inhouse`, 100 for each node of a part's surface, a part at a time; `gmsh`, none. The nodes on the edges of `quadratic` elements are
+  not counted. Gmsh makes the whole surface before the limit can stop it. In-house, a mesh over the limit with a thin wall is first made again with those
+  walls at `size_mm`; when that one fits, it is the result, and its warning names the limit (E4-09, Without the cap when it fails).
+- `max_face_points`: *setting*, `mesher: inhouse`, a whole number from 1 to 4294967295: the most points added inside one face, and inside two
+  faces that bond. A mesh that needs more is `invalid_mesh`, naming the setting. Default 100,000 inside one face (E4-05, `DEFAULT_FACE_BUDGET`) and
+  10,000 where two parts bond with different outlines (E4-09, `OVERLAY_POINT_BUDGET`). Over 100,000 it is also the most pieces of one edge and
+  points on one face's boundary, which are otherwise at most 100,000 (E4-05).
 - `mesher`: optional, `gmsh` (default) or `inhouse` (`rumi_mesh_inhouse::mesh_step`, one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`; or `rumi_mesh_inhouse::mesh_parts_run` for `parts`, Tet4 or Tet10). Any other value is `invalid_request`. `thermal_steady` and `thermal_transient` take `inhouse`, and their upstream is the in-house mesh run; `inspect` reads Gmsh and in-house mesh runs; `structural_static` reads a thermal run whose mesh run is Gmsh or in-house (`rumi_structural::run_static` with `options.mesh` for the latter, ADR-0074). The loads by face, `heat_source`, `pressure` and `gravity` are taken on either mesher.
 
 `parts` (roadmap row `own-meshers`; spec E4-18; approved 2026-12-08). Additive: a request without `parts` parses,
@@ -543,3 +557,4 @@ empty, the run of before; each bad value `invalid_request` before the lookups).
 [#3432]: https://github.com/ELEOptics/rumi/issues/3432
 [#3508]: https://github.com/ELEOptics/rumi/issues/3508
 [#3520]: https://github.com/ELEOptics/rumi/issues/3520
+[#3541]: https://github.com/ELEOptics/rumi/issues/3541

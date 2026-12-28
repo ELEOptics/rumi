@@ -1,0 +1,122 @@
+//! The limits a request can set (spec E8-01; the user's "any parameter should be able to be set by the user" and "Approve all groups",
+//! 2026-12-26): `max_nodes` and `max_face_points` of a mesh. One left out keeps the run, one given is in the
+//! run, one reached stops it by its name, and one for the other mesher or out of its range is `invalid_request` by its name.
+//!
+//! oracle: property spec E2-04 (the same inputs give the same run id); spec E8-01 for the fields, the ranges and the error kinds
+
+use std::path::{Path, PathBuf};
+
+use rumi_mcp::call;
+use serde_json::{Value, json};
+
+fn fresh(name: &str) -> PathBuf {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&runs);
+    runs
+}
+
+/// A mesh request of the 10 x 10 x 100 mm bar with the field `name` at `value`, unless that is null.
+fn bar(mesher: &str, size: f64, name: &str, value: &Value) -> Value {
+    let step = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/bar.step");
+    let mut request =
+        json!({"step_path": step, "size_mm": size, "order": "linear", "mesher": mesher});
+    if !value.is_null() {
+        request[name] = value.clone();
+    }
+    request
+}
+
+fn made(tool: &str, request: &Value, runs: &Path) -> String {
+    let out = call(tool, &request.to_string(), runs);
+    out.unwrap_or_else(|e| panic!("{request}: {e:?}")).run_id
+}
+
+/// The kind and the text of a refusal.
+fn refused(tool: &str, request: &Value, runs: &Path) -> (&'static str, String) {
+    let e = call(tool, &request.to_string(), runs).expect_err("a refusal");
+    (e.kind, e.detail)
+}
+
+/// Given the bar by each mesher; when a limit it doesn't reach is given; then the run is another than without it, its `params.json`
+/// holds the limit, and its mesh is the same.
+#[test]
+fn a_limit_given_is_a_run_of_its_own_with_the_same_mesh() {
+    let runs = fresh("mcp_limits_own_run");
+    for (mesher, name, file) in [
+        ("inhouse", "max_nodes", "mesh.vtk"),
+        ("inhouse", "max_face_points", "mesh.vtk"),
+        ("gmsh", "max_nodes", "mesh.msh"),
+    ] {
+        let without = made("mesh", &bar(mesher, 5.0, name, &Value::Null), &runs);
+        let run = made("mesh", &bar(mesher, 5.0, name, &json!(200_000)), &runs);
+        assert_ne!(run, without, "{mesher} {name}");
+        let read = |run: &str, file: &str| std::fs::read(runs.join(run).join(file)).expect(file);
+        let params = |run| serde_json::from_slice::<Value>(&read(run, "params.json")).unwrap();
+        assert_eq!(params(&run)[name], 200_000);
+        assert!(params(&without).get(name).is_none());
+        assert_eq!(read(&run, file), read(&without, file), "{mesher} {name}");
+    }
+}
+
+/// Given the bar by each mesher; when `max_nodes` is under what it needs; then both refuse it as `invalid_mesh` with the same words, and
+/// leave no run; and so do the most points of a face, by their name.
+#[test]
+fn a_limit_reached_is_named() {
+    for mesher in ["inhouse", "gmsh"] {
+        let runs = fresh(&format!("mcp_limits_reached_{mesher}"));
+        let (kind, detail) = refused("mesh", &bar(mesher, 5.0, "max_nodes", &json!(50)), &runs);
+        assert_eq!(kind, "invalid_mesh", "{detail}");
+        let text = "max_nodes: making the mesh takes more than the 50 nodes allowed";
+        assert!(detail.contains(text), "{detail}");
+        let left = std::fs::read_dir(&runs).map_or(0, |d| d.flatten().count());
+        assert_eq!(left, 0, "{mesher} leaves a run");
+    }
+    let runs = fresh("mcp_limits_points");
+    let points = bar("inhouse", 2.0, "max_face_points", &json!(3));
+    let (kind, detail) = refused("mesh", &points, &runs);
+    assert_eq!(kind, "invalid_mesh", "{detail}");
+    assert!(detail.contains("max_face_points is 3"), "{detail}");
+}
+
+/// Given a limit that is no whole number in its range, or is the other mesher's; when a mesh is asked for; then it is `invalid_request`
+/// naming the limit, and nothing is made.
+#[test]
+fn a_bad_limit_is_an_invalid_request_by_name() {
+    let runs = fresh("mcp_limits_refused");
+    let bad = [
+        json!(-1),
+        json!(0),
+        json!(2.5),
+        json!(1e10),
+        json!(4_294_967_296_u64),
+        json!("9"),
+    ];
+    for (mesher, name) in [
+        ("inhouse", "max_nodes"),
+        ("gmsh", "max_nodes"),
+        ("inhouse", "max_face_points"),
+    ] {
+        for value in &bad {
+            let (kind, detail) = refused("mesh", &bar(mesher, 5.0, name, value), &runs);
+            assert_eq!(kind, "invalid_request", "{value}: {detail}");
+            assert!(detail.contains(name), "{value}: {detail}");
+        }
+        let largest = bar(mesher, 5.0, name, &json!(u32::MAX));
+        made("mesh", &largest, &fresh("mcp_limits_largest"));
+    }
+    let (kind, detail) = refused("mesh", &bar("inhouse", 5.0, "max_nodes", &json!(3)), &runs);
+    assert_eq!(kind, "invalid_request");
+    assert!(
+        detail.contains("max_nodes: 3 must be at least 4"),
+        "{detail}"
+    );
+    let (kind, detail) = refused(
+        "mesh",
+        &bar("gmsh", 5.0, "max_face_points", &json!(9)),
+        &runs,
+    );
+    assert_eq!(kind, "invalid_request");
+    let text = "max_face_points: mesher inhouse only";
+    assert!(detail.contains(text), "{detail}");
+    assert!(!runs.exists(), "a refused request makes no run");
+}

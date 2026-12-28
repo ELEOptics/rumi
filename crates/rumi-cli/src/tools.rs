@@ -640,20 +640,50 @@ pub(crate) struct MeshRequest {
     /// `gmsh` only: the smallest element size Gmsh may aim for, in mm (above 0, at most `size_mm`); some elements can still be smaller, for example at a short edge of the part. Absent, none.
     #[serde(default)]
     min_size_mm: Option<f64>,
+    /// The most nodes at element corners in the whole mesh, all parts together (a whole number from 4 to 4294967295). A mesh that needs more is refused by this name; but the in-house mesher's last pass, which adds nodes to improve elements, only stops there, and the `mesh` tool's result warns. Absent, `inhouse` allows each part 100 for each node of its surface, and `gmsh` has no limit. A mesh has about 4 to 6 elements for each node. The nodes on the edges of `quadratic` elements are not counted. With `gmsh` the surface is made in full before the limit can stop anything.
+    #[serde(default, deserialize_with = "max_nodes")]
+    max_nodes: Option<u32>,
+    /// `inhouse` only: the most points added inside one face, or inside two faces that bond (a whole number from 1 to 4294967295). A mesh that needs more is refused. Absent, 100000 inside a face, and 10000 where two parts bond with different outlines, which a fine mesh of a large bond can need more than. Over 100000 it is also the most pieces of one edge and points on one face's boundary, which are otherwise at most 100000. Time and memory grow with it.
+    #[serde(default, deserialize_with = "max_face_points")]
+    max_face_points: Option<u32>,
 }
 
-/// `elements_per_turn` of a [`MeshRequest`]. A number that is no `u32` is refused by the field's name, which serde's own text leaves out.
-fn elements_per_turn<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<u32>, D::Error> {
-    let Some(given) = Option::<serde_json::Number>::deserialize(from)? else {
+/// The whole number `name` of a request. One that is no `u32` is refused by the field's name, which serde's own text leaves out; one under
+/// `least` is left to the field's own check.
+fn whole<'de, D: serde::Deserializer<'de>>(
+    from: D,
+    name: &str,
+    least: u32,
+) -> Result<Option<u32>, D::Error> {
+    let Some(given) = Option::<Value>::deserialize(from)? else {
         return Ok(None);
     };
     match given.as_u64().map(u32::try_from) {
         Some(Ok(n)) => Ok(Some(n)),
         _ => Err(D::Error::custom(format!(
-            "elements_per_turn: {given} must be a whole number from 3 to {}",
+            "{name}: {given} must be a whole number from {least} to {}",
             u32::MAX
         ))),
     }
+}
+
+/// `elements_per_turn` of a [`MeshRequest`].
+fn elements_per_turn<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<u32>, D::Error> {
+    whole(
+        from,
+        "elements_per_turn",
+        rumi_mesh_gmsh::GmshSettings::LEAST_PER_TURN,
+    )
+}
+
+/// `max_nodes` of a [`MeshRequest`].
+fn max_nodes<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<u32>, D::Error> {
+    whole(from, "max_nodes", rumi_mesh_gmsh::GmshSettings::LEAST_NODES)
+}
+
+/// `max_face_points` of a [`MeshRequest`].
+fn max_face_points<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<u32>, D::Error> {
+    whole(from, "max_face_points", 1)
 }
 
 /// `thin_walls` of a [`MeshRequest`].
@@ -696,6 +726,7 @@ impl MeshRequest {
             ("surface_angle_rad", self.surface_angle_rad.is_some()),
             ("growth", self.growth.is_some()),
             ("thin_walls", self.thin_walls.is_some()),
+            ("max_face_points", self.max_face_points.is_some()),
         ]);
         let gmsh = given(&[
             ("elements_per_turn", self.elements_per_turn.is_some()),
@@ -800,6 +831,8 @@ impl MeshRequest {
             surface_angle,
             growth: self.growth.map(Ratio::new),
             thin_walls,
+            max_nodes: self.max_nodes,
+            max_face_points: self.max_face_points,
         };
         settings.check().map_err(|e| match e {
             rumi_core::Error::Failed { detail, .. } => bad(detail),
@@ -813,6 +846,7 @@ impl MeshRequest {
         rumi_mesh_gmsh::GmshSettings {
             elements_per_turn: self.elements_per_turn,
             min_size: self.min_size_mm.map(Length::new),
+            max_nodes: self.max_nodes,
         }
     }
 
@@ -1447,7 +1481,7 @@ pub(crate) fn schema<T: JsonSchema>() -> Value {
 fn gmsh_error_kind(e: &rumi_mesh_gmsh::Error) -> &'static str {
     use rumi_mesh_gmsh::Error as E;
     match e {
-        E::InvalidMesh(_) | E::Folded(_) => "invalid_mesh",
+        E::InvalidMesh(_) | E::Folded(_) | E::Nodes { .. } => "invalid_mesh",
         E::GmshUnavailable { .. } => "gmsh_unavailable",
         E::GmshFailed { .. } | E::FaceMap { .. } | E::RegionName { .. } => "gmsh_failed",
         E::Setting { .. } => "invalid_request",

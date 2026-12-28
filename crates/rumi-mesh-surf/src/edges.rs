@@ -67,6 +67,9 @@ pub struct EdgeCache<'a> {
     angle: f64,
     /// `h` of `Params::sizing`: no piece's chord is longer, and every edge is cut into equal pieces.
     max_edge: Option<f64>,
+    /// The most pieces of one edge or cut, and points on one face's boundary: `Params::max_points_per_face`, or
+    /// [`crate::DEFAULT_FACE_BUDGET`] where that is larger, since a small number is meant for a face's inside.
+    pub(crate) most_pieces: usize,
     vertex_nodes: BTreeMap<VertexId, usize>,
     positions: Vec<Point3>,
     samples: BTreeMap<EdgeId, EdgeSamples>,
@@ -115,6 +118,7 @@ impl<'a> EdgeCache<'a> {
             edge_chords: BTreeMap::new(),
             angle: params.angle.radians(),
             max_edge: params.sizing.map(|s| s.max_edge.value()),
+            most_pieces: params.max_points_per_face.max(crate::DEFAULT_FACE_BUDGET),
             vertex_nodes,
             positions,
             samples: BTreeMap::new(),
@@ -124,6 +128,18 @@ impl<'a> EdgeCache<'a> {
             holders: BTreeMap::new(),
             field: None,
         }
+    }
+
+    /// Refuses a path cut at `cuts` when it has more than [`Self::most_pieces`]: a tiny angle, chord or size would otherwise fill the
+    /// memory before any face is meshed.
+    fn within_budget(&self, path: &Path, cuts: &[Param]) -> Result<(), Error> {
+        if cuts.len() - 1 > self.most_pieces {
+            return Err(Error::Failed {
+                what: "mesh-surf edge",
+                detail: format!("{}: over {} pieces", path.label, self.most_pieces),
+            });
+        }
+        Ok(())
     }
 
     /// Appends the ends of `[a, b]`'s pieces, halved until each is at most the field at its midpoint (spec E4-05 step 2
@@ -146,7 +162,7 @@ impl<'a> EdgeCache<'a> {
             ((pb[0] - pa[0]).powi(2) + (pb[1] - pa[1]).powi(2) + (pb[2] - pa[2]).powi(2)).sqrt();
         if len <= field.at(pm) || len < floor {
             out.push(b);
-            return within_budget(path, out);
+            return self.within_budget(path, out);
         }
         if depth >= rumi_core::tolerance::MESH_GRADE_HALVINGS {
             return Err(Error::Failed {
@@ -595,7 +611,7 @@ impl<'a> EdgeCache<'a> {
     ) -> Result<(), Error> {
         if self.accepts(path, a, b)? {
             out.push(b);
-            return within_budget(path, out);
+            return self.within_budget(path, out);
         }
         if depth >= MAX_DEPTH {
             return Err(Error::Failed {
@@ -664,19 +680,6 @@ impl<'a> EdgeCache<'a> {
         }
         Ok(false)
     }
-}
-
-/// Refuses a path cut at `cuts` when it has more pieces than a face may have points inserted, [`crate::DEFAULT_FACE_BUDGET`]: a tiny
-/// angle, chord or size would otherwise fill the memory before any face is meshed. Not the caller's `max_points_per_face`, which counts
-/// a face's inside.
-fn within_budget(path: &Path, cuts: &[Param]) -> Result<(), Error> {
-    if cuts.len() - 1 > crate::DEFAULT_FACE_BUDGET {
-        return Err(Error::Failed {
-            what: "mesh-surf edge",
-            detail: format!("{}: over {} pieces", path.label, crate::DEFAULT_FACE_BUDGET),
-        });
-    }
-    Ok(())
 }
 
 /// A curve to sample: an edge's, or a cut's (the surface along a line in `(u, v)`), over `domain`.
@@ -1195,6 +1198,28 @@ mod tests {
                 }
                 other => panic!("expected a refusal, got {:?}", other.map(|s| s.nodes.len())),
             }
+        }
+    }
+
+    /// Given an arc that its chord cuts into 131,072 pieces; when the caller allows 150,000 points in a face; then it is sampled; and when
+    /// the caller allows 5, the limit is the default's, since a small number is meant for a face's inside.
+    /// oracle: closed-form a piece of angle t sags by r (1 - cos(t / 2)); 1.5 rad halved 17 times is under the t of this chord, 16 times over
+    #[test]
+    fn the_most_pieces_of_an_edge_can_be_raised_and_not_lowered() {
+        let (brep, e, vs) = arc(9.0, 0.0, 1.5);
+        let sampled = |most: usize| {
+            let params = Params {
+                chord: rumi_core::tolerance::DistTol::new(Length::new(1.76e-10)),
+                max_points_per_face: most,
+                ..Params::default()
+            };
+            let mut cache = EdgeCache::new(&brep, vs, &params);
+            cache.samples(e).map(|s| s.nodes.len() - 1)
+        };
+        assert_eq!(sampled(150_000).unwrap(), 131_072);
+        for few in [5, crate::DEFAULT_FACE_BUDGET] {
+            let error = sampled(few).unwrap_err().to_string();
+            assert!(error.contains("over 100000 pieces"), "{few}: {error}");
         }
     }
 

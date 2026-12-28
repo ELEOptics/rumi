@@ -294,12 +294,13 @@ fn overlaps_counting(fa: &Face, fb: &Face, x: Point3, prune: bool, tested: &mut 
 }
 
 /// Step 4, nested loops: one CDT of both faces' boundary edges, split back by region, aiming for `angle` and with
-/// no triangle under the lesser of it and `OVERLAY_MIN_ANGLE`.
+/// no triangle under the lesser of it and `OVERLAY_MIN_ANGLE`, with at most `budget` points added.
 fn nested(
     fa: &Face,
     fb: &Face,
     max_edge: Length,
     angle: AngTol,
+    budget: usize,
 ) -> Result<Vec<(Class, [Point3; 3])>, Error> {
     let name = format!("{}:{} and {}:{}", fa.mesh, fa.tag, fb.mesh, fb.tag);
     let all_nodes = || fa.edges.iter().chain(&fb.edges).flatten();
@@ -363,12 +364,12 @@ fn nested(
             .keep_constraint_edges()
             .with_angle_limit(AngleLimit::from_rad(angle.radians()))
             .with_max_allowed_area(area)
-            .with_max_additional_vertices(OVERLAY_POINT_BUDGET)
+            .with_max_additional_vertices(budget)
             .exclude_outer_faces(false),
     );
     if !result.refinement_complete {
         return Err(failed(format!(
-            "{name}: the point budget of {OVERLAY_POINT_BUDGET} ran out"
+            "{name}: the point budget of {budget} ran out"
         )));
     }
     // Flood fill from the unbounded face: crossing an edge of a face's boundary toggles its membership.
@@ -932,6 +933,20 @@ pub fn overlay_angled(
     chord: DistTol,
     angle: AngTol,
 ) -> Result<Overlaid, Error> {
+    overlay_budgeted(input, max_edge, chord, angle, OVERLAY_POINT_BUDGET)
+}
+
+/// [`overlay_angled`] with at most `budget` points added on two faces that bond.
+///
+/// # Errors
+/// As [`overlay_angled`].
+pub(crate) fn overlay_budgeted(
+    input: &[SurfaceMesh],
+    max_edge: Length,
+    chord: DistTol,
+    angle: AngTol,
+    budget: usize,
+) -> Result<Overlaid, Error> {
     let projected = conform_at(&project(input)?, chord.length().value())?;
     let meshes = &projected[..];
     let faces = faces_of(meshes);
@@ -951,7 +966,7 @@ pub fn overlay_angled(
                     .map(|t| (Class::Shared, t.map(|i| meshes[fa.mesh].nodes[i])))
                     .collect()
             } else {
-                nested(fa, fb, max_edge, angle)?
+                nested(fa, fb, max_edge, angle, budget)?
             };
             if tris.iter().any(|(c, _)| *c == Class::Shared) {
                 plans.push(Plan {
