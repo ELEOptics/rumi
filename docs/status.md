@@ -138,6 +138,6 @@ Unix has.
 
 ## Stability
 
-Nothing is on crates.io, and the Rust API, the request format and the result files can all change without notice. Pin a
-commit. The planned work is in [the roadmap](../agent_docs/roadmap.md), which is written for the agents that work from
-it.
+rumi is on crates.io, but the Rust API, the request format and the result files can all still change. Until 1.0, a
+release that breaks the API raises the middle number of the version. The planned work is in
+[the roadmap](../agent_docs/roadmap.md), which is written for the agents that work from it.

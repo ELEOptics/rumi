@@ -66,7 +66,8 @@ No. [What works and what doesn't](docs/status.md) goes into detail.
 | Thermal | Steady conduction with convection, heat loads and thin joints; transient conduction with fewer kinds of load | Radiation; conductivity that changes with temperature |
 | Structural | Linear static: thermal expansion, gravity, pressure, mounts, adhesive layers, bolt preload. Natural frequencies and random vibration | Contact, plasticity, large displacements, shells and beams |
 
-The API still changes without notice, and nothing is on crates.io yet.
+rumi is [on crates.io](https://crates.io/crates/rumi-fea). The API still changes, so expect a new version to break
+your code until 1.0.
 
 ## Contributing
 
