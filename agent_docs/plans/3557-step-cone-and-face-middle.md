@@ -1,6 +1,6 @@
 # Plan #3557: Two bugs in reading and querying STEP parts
 
-Status: approved 2026-12-28
+Status: done 2026-12-28
 Branch: `plan/3557-step-cone-and-face-middle` PR: #3558 Depends on: none Roadmap: `agent_docs/roadmap.md`, row BC
 Course check: none — one milestone of two small, independent items. Switch signal: under either fix a committed digest changes, an existing test fails, or a model of the committed NIST tier regresses
 
@@ -103,3 +103,6 @@ Each acceptance test is written and passed in its item's one commit, never commi
 - 2026-12-28 headless: mesh comparison for #3527: every compared mesh or outcome is the same without and with the fix. On this Mac `ftc_10` was over budget both times too, besides `ftc_07`; two more affected files were compared (`cone/apex_wide`, the Cooke triplet barrel).
 - 2026-12-28 review M1 round 1: 0 blocking, nothing filed or pulled in; its one backlog finding (the comparison table was not posted) was settled by posting it on #3527.
 - 2026-12-28 headless: M1 accepted, both acceptance tests have a machine oracle and no `proposed` ADR is exercised (row: milestone acceptance within the plan).
+- 2026-12-28 headless: no catch-up needed, `origin/main` (5422ae1e) is an ancestor of the branch. `CLAUDE.md` commands re-verified: `rumi tools` lists the tools; the three `rumi-mcp-*` bins are in `crates/rumi-cli/src/bin`; cargo-deny 0.20.2, `uvx`, gitleaks, the Gmsh venv and `ccx` 2.23 are present; the named scripts exist.
+- 2026-12-28 headless: Status done; roadmap row BC marked done (row: milestone acceptance within the plan).
+- 2026-12-28 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
