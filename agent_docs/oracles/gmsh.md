@@ -87,14 +87,16 @@ ADR-0004). Client: `rumi_mesh_gmsh::step_import(step, runs_root) -> Result<(Run,
 
 ## Face-map errors
 
-Each is an error whose message names the face (or both faces), except a map that is not JSON or not an
-object.
+Each is an error whose message names the face (or both faces), except a map that is not JSON, not an
+object, or has a whole number too long to read.
 `mesh_step` returns every one as `Error::GmshFailed`; `open_mesh` returns those the client finds as
 `Error::FaceMap`.
 
 - `mesh.py`: a file that is not valid JSON or not UTF-8, e.g. a syntax error, an empty file, a
   Latin-1 name or JSON nested past Python's recursion limit (`not JSON: <decoder message>`, which gives
   the line and column, or the byte position; for nesting, Python's recursion message).
+- `mesh.py`: a whole number of more digits than Python reads (`a whole number has more than 4300 digits, the most that Python reads`);
+  this message names the file, not a face.
 - `mesh.py`: a top level that is not a JSON object (`want an object from face name to [x, y, z] mm`).
 - `mesh.py`: a name given twice (`given twice`); JSON would otherwise keep only the last. Only top-level
   keys are names: a key repeated inside a point's value is not reported as a face, and the value fails
