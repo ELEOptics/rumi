@@ -619,7 +619,7 @@ pub(crate) struct MeshRequest {
     /// `gmsh` with a `step_path` and `order: quadratic` only: `capped_disc` parts, each `name` the STEP solid it replaces in the Gmsh mesh by its own hexahedra and wedges, tied to the face it leaves in the region `barrel` (ADR-0088). `mesh` and `thermal_steady` take it; `thermal_transient` refuses it `not_implemented`.
     #[serde(default)]
     hex_solids: Option<Vec<PartDto>>,
-    /// `mesh` only. The result warns when an element has a dihedral angle under this, in degrees (0 to 70; 0 turns the warning off). Absent, 15, where results near the element start to suffer. It changes the warning, not the mesh, and is not part of the run id.
+    /// `mesh` only. The result warns when an element (with `hex_solids`, a tet) has a dihedral angle under this, in degrees (0 to 70; 0 turns the warning off). Absent, 15, where results near the element start to suffer. It changes the warning, not the mesh, and is not part of the run id.
     #[serde(default)]
     warn_angle_deg: Option<f64>,
     /// `inhouse` with a `step_path` only: how far a point of an edge may lie off its surface, or off a pole or seam of it, and still count as on it, in mm (from 1e-9 to the smallest of `chord_mm`, which is 0.01 when not given and `size_mm` is at most 10, and `chord_by_tag`). Absent, 0.001, which is always allowed. Raising it can help when a STEP file is refused while it is read. Too high a value takes a small feature for a point, and the file is refused or meshed differently. It doesn't close gaps, and it doesn't join two solids.
@@ -1681,13 +1681,13 @@ fn low_angle_text(mesh: &rumi_mesh::VolumeMesh, warn: WarnAngle) -> Option<Strin
     };
     let region = (mesh.regions.get(low.worst)).map_or_else(String::new, |r| format!(" in {r:?}"));
     let (x, y, z) = (low.at.x.value(), low.at.y.value(), low.at.z.value());
-    let (cells, inspect) = if mesh.hexes.is_empty() && mesh.wedges.is_empty() {
-        ("elements", ": inspect writes every element's angle")
+    let (of, cell, inspect) = if mesh.hexes.is_empty() && mesh.wedges.is_empty() {
+        ("", "element", ": inspect writes every element's angle")
     } else {
-        ("tets", "")
+        ("'s tets", "tet", "")
     };
     Some(format!(
-        "the worst angle of the mesh is {angle:.2} degrees, under {bar} ({} of {} {cells} are under it). The worst element is{region} \
+        "the worst angle of the mesh{of} is {angle:.2} degrees, under {bar} ({} of {} {cell}s are under it). The worst {cell} is{region} \
          at ({x:.3}, {y:.3}, {z:.3}) mm. A result near such elements is less accurate. Mesh again with a smaller size_mm, or check \
          that the results you need are not near them{inspect}.",
         low.count,
@@ -3594,6 +3594,56 @@ mod tests {
             tets.ends_with("not near them: inspect writes every element's angle."),
             "{tets}"
         );
+    }
+
+    /// Given a flat tet, a corner tet with legs 1, 1 and 0.1 mm, and a wedge whose section has a smaller angle
+    /// (atan 0.05); when the low-angle text is made with the wedge and without it; then with it the text gives the tet's
+    /// angle as the worst of the mesh's tets and places the worst tet, and without it it speaks of the mesh and its
+    /// elements.
+    /// oracle: closed-form the corner tet's smallest dihedral angle is atan(0.1 sqrt 2), at its edge of length sqrt 2
+    #[test]
+    fn the_low_angle_text_names_the_tets_when_a_mesh_has_wedges() {
+        let node = |x, y, z| rumi_core::Point3 {
+            x: rumi_core::Length::new(x),
+            y: rumi_core::Length::new(y),
+            z: rumi_core::Length::new(z),
+        };
+        let mut mesh = rumi_mesh::VolumeMesh {
+            nodes: vec![
+                node(0.0, 0.0, 0.0),
+                node(1.0, 0.0, 0.0),
+                node(0.0, 1.0, 0.0),
+                node(0.0, 0.0, 0.1),
+                node(2.0, 0.0, 0.0),
+                node(3.0, 0.0, 0.0),
+                node(3.0, 0.05, 0.0),
+                node(2.0, 0.0, 1.0),
+                node(3.0, 0.0, 1.0),
+                node(3.0, 0.05, 1.0),
+            ],
+            tets: vec![[0, 1, 2, 3]],
+            hexes: Vec::new(),
+            wedges: vec![[4, 5, 6, 7, 8, 9]],
+            regions: vec!["barrel".to_string(), "lens".to_string()],
+            boundary: Default::default(),
+            boundary_quads: Default::default(),
+            tet_mids: Vec::new(),
+            boundary_mids: Default::default(),
+        };
+        let degrees = (0.1 * std::f64::consts::SQRT_2).atan().to_degrees();
+        let angle = format!("{:.2}", (degrees * 100.0).floor() / 100.0);
+
+        let mixed = low_angle_text(&mesh, WarnAngle::Default).unwrap();
+        let start = format!("the worst angle of the mesh's tets is {angle} degrees,");
+        assert!(mixed.starts_with(&start), "{mixed}");
+        assert!(mixed.contains("The worst tet is"), "{mixed}");
+
+        mesh.wedges.clear();
+        mesh.regions.pop();
+        let tets = low_angle_text(&mesh, WarnAngle::Default).unwrap();
+        let start = format!("the worst angle of the mesh is {angle} degrees,");
+        assert!(tets.starts_with(&start), "{tets}");
+        assert!(tets.contains("The worst element is"), "{tets}");
     }
 
     /// Given `hex_solids` under `mesher: inhouse`, with `order: linear`, empty, holding a part that is no

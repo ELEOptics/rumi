@@ -120,7 +120,7 @@ id. A value outside the range is `invalid_request`, and so is a field of the oth
   twice, and a tag no face of the request has (the mesher's `Failed` `chord`). Both are part of the run id when given;
   a request with neither hashes as before. The thermal tools' nested `mesh` takes them too.
 - `warn_angle_deg`: *setting*, a number from 0 to 70 (a regular tet's angle is 70.5 degrees). The result has a warning when an element's
-  dihedral angle is under it; 0 turns the warning off. Default 15 (`R6_MIN_DIHEDRAL`). It changes only the warning, so unlike the other settings it is not in
+  (with `hex_solids`, a tet's) dihedral angle is under it; 0 turns the warning off. Default 15 (`R6_MIN_DIHEDRAL`). It changes only the warning, so unlike the other settings it is not in
   `params.json` and not part of the run id. In a thermal tool's nested `mesh` it is `invalid_request`, because that tool's result has no warnings.
 - `import_tolerance_mm`: *setting*, `mesher: inhouse` with a `step_path`, from 1e-9 (`BREP_FLOOR`) to the smallest of `chord_mm`
   (its default when not given) and `chord_by_tag`: how far a point of an edge may lie off its surface, or off a pole or seam of it, and still count as on it, in mm (E3-06, Inputs,
