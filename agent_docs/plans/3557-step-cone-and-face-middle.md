@@ -1,7 +1,7 @@
 # Plan #3557: Two bugs in reading and querying STEP parts
 
 Status: approved 2026-12-28
-Branch: `plan/3557-step-cone-and-face-middle` PR: #<pr> Depends on: none Roadmap: `agent_docs/roadmap.md`, row BC
+Branch: `plan/3557-step-cone-and-face-middle` PR: #3558 Depends on: none Roadmap: `agent_docs/roadmap.md`, row BC
 Course check: none — one milestone of two small, independent items. Switch signal: under either fix a committed digest changes, an existing test fails, or a model of the committed NIST tier regresses
 
 ## Problem
