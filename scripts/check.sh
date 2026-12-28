@@ -16,8 +16,11 @@
 #         docs (a clean tree, every differing file matching DOCS_RE in scripts/workflow.env), the gate stops after
 #         the checks above the cargo steps and the site build. A pushed head has nothing outgoing and runs in full.
 # --full: everything, whatever the diff.
+# The clone's Gmsh venv (tools/oracle-gmsh/.venv/bin), when it exists, goes first on PATH, so no caller has to export it.
 set -eu
 cd "$(dirname "$0")/.."
+v=$PWD/tools/oracle-gmsh/.venv/bin
+[ ! -d "$v" ] || export PATH="$v:$PATH"
 case "${1:-}" in
   '' | --fast | --full) ;;
   *) echo "usage: scripts/check.sh [--fast | --full]" >&2; exit 2 ;;
