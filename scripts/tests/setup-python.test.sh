@@ -37,7 +37,7 @@ want() { # want <name> <pattern>: the run failed and says so
 for v in 3.9.6 3.10.11; do
   run "$v"
   want "Python $v is refused by its version" "python: FAIL (python3 is Python $v, want 3.11 or later"
-  if [ -z "$(git -C "$repo" config core.hooksPath || true)" ]; then echo "ok   Python $v: nothing was changed"; else
+  if [ -z "$(git -C "$repo" config --local core.hooksPath || true)" ]; then echo "ok   Python $v: nothing was changed"; else
     echo "FAIL Python $v: core.hooksPath was set before the refusal"; fail=1
   fi
 done
