@@ -1665,7 +1665,8 @@ enum WarnAngle {
     Given(f64),
 }
 
-/// The warning of a mesh with an element under `warn`; `None` when it has none.
+/// The warning of a mesh with a tet under `warn`; `None` when it has none. On a mixed mesh it counts tets, and
+/// names no `inspect`, which refuses a `hex-lenses` run.
 fn low_angle_text(mesh: &rumi_mesh::VolumeMesh, warn: WarnAngle) -> Option<String> {
     let bar = match warn {
         WarnAngle::Default => rumi_core::tolerance::R6_MIN_DIHEDRAL,
@@ -1680,10 +1681,15 @@ fn low_angle_text(mesh: &rumi_mesh::VolumeMesh, warn: WarnAngle) -> Option<Strin
     };
     let region = (mesh.regions.get(low.worst)).map_or_else(String::new, |r| format!(" in {r:?}"));
     let (x, y, z) = (low.at.x.value(), low.at.y.value(), low.at.z.value());
+    let (cells, inspect) = if mesh.hexes.is_empty() && mesh.wedges.is_empty() {
+        ("elements", ": inspect writes every element's angle")
+    } else {
+        ("tets", "")
+    };
     Some(format!(
-        "the worst angle of the mesh is {angle:.2} degrees, under {bar} ({} of {} elements are under it). The worst element is{region} \
+        "the worst angle of the mesh is {angle:.2} degrees, under {bar} ({} of {} {cells} are under it). The worst element is{region} \
          at ({x:.3}, {y:.3}, {z:.3}) mm. A result near such elements is less accurate. Mesh again with a smaller size_mm, or check \
-         that the results you need are not near them: inspect writes every element's angle.",
+         that the results you need are not near them{inspect}.",
         low.count,
         mesh.tets.len(),
     ))
@@ -3558,6 +3564,36 @@ mod tests {
         assert_eq!(second.run_id, first.run_id);
         assert_eq!(second.result["hit"], json!(true));
         assert_eq!(second.result["ties"], result["ties"]);
+    }
+
+    /// Given the triplet with its lenses as `hex_solids` and `warn_angle_deg: 70`, then the same request without them;
+    /// when `mesh` runs each; then the mixed mesh's low-angle warning counts tets and names no `inspect`, which
+    /// refuses a `hex-lenses` run, and the all-tet mesh's counts elements and names it.
+    /// oracle: property `low_angles` reads tets only; `inspect` refuses a `hex-lenses` run
+    #[test]
+    fn a_low_angle_warning_on_hex_lenses_counts_tets_and_names_no_inspect() {
+        let root = time_root("a_low_angle_warning_on_hex_lenses_counts_tets_and_names_no_inspect");
+        let mut req = hex_lens_mesh();
+        req["warn_angle_deg"] = json!(70);
+        let low_angle = |req: &Value| {
+            let result = mesh(&req.to_string(), &root).unwrap().result;
+            (result["warnings"].as_array().unwrap().iter())
+                .filter_map(Value::as_str)
+                .find(|w| w.starts_with("the worst angle of the mesh"))
+                .unwrap()
+                .to_string()
+        };
+        let mixed = low_angle(&req);
+        assert!(mixed.contains("tets are under it"), "{mixed}");
+        assert!(!mixed.contains("inspect"), "{mixed}");
+
+        req.as_object_mut().unwrap().remove("hex_solids");
+        let tets = low_angle(&req);
+        assert!(tets.contains("elements are under it"), "{tets}");
+        assert!(
+            tets.ends_with("not near them: inspect writes every element's angle."),
+            "{tets}"
+        );
     }
 
     /// Given `hex_solids` under `mesher: inhouse`, with `order: linear`, empty, holding a part that is no
