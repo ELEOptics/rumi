@@ -144,13 +144,15 @@ id. A value outside the range is `invalid_request`, and so is a field of the oth
 - `min_size_mm`: *setting*, `mesher: gmsh`, above 0 and at most `size_mm`: the smallest element size Gmsh may aim for
   (`Mesh.MeshSizeMin`); some elements can still be smaller, for example at a short edge of the part. Default: none.
 - `max_nodes`: *setting*, either mesher, a whole number from 4 (a tet's) to 4294967295 (the most the field holds, and the in-house mesher numbers nodes
-  with 32 bits): the most nodes at element corners in the whole mesh, all parts together, a node that bonded parts share counted once. When making
-  the mesh takes more, it is `invalid_mesh`, naming the setting, but for the in-house mesher's improvement pass, which only stops there and warns (E4-09, Run).
-  That pass also takes nodes out, so in-house the limit may have to be a few nodes over what the mesh ends with. Gmsh is stopped by the nodes it tries
-  inside the solids, and it drops some of them again, so there too the limit may have to be over the mesh's own count.
-  Default: `inhouse`, 100 for each node of a part's surface, a part at a time; `gmsh`, none. The nodes on the edges of `quadratic` elements are
-  not counted. Gmsh makes the whole surface before the limit can stop it. In-house, a mesh over the limit with a thin wall is first made again with those
-  walls at `size_mm`; when that one fits, it is the result, and its warning names the limit (E4-09, Without the cap when it fails).
+  with 32 bits): the most nodes at element corners in the whole mesh, all parts together. When making the mesh takes more, it is `invalid_mesh`, naming
+  the setting. Default: `inhouse`, 100 for each node of a part's surface, a part at a time; `gmsh`, none.
+  - A node that bonded parts share counts once. The nodes on the edges of `quadratic` elements are not counted.
+  - The limit may have to be over the mesh's own count, because both meshers take some nodes out again: in-house the improvement pass, and Gmsh some of
+    those it tries inside the solids. The agent guide has measured figures.
+  - The in-house improvement pass is not refused at the limit: it stops there, and the run warns (E4-09, Run).
+  - In-house, a mesh over the limit with a thin wall is first made again with those walls at `size_mm`. When that one fits, it is the result, and its
+    warning names the limit (E4-09, Without the cap when it fails).
+  - Gmsh makes the whole surface before the limit can stop it.
 - `max_face_points`: *setting*, `mesher: inhouse`, a whole number from 1 to 4294967295: the most points added inside one face, and inside two
   faces that bond. A mesh that needs more is `invalid_mesh`, naming the setting. Default 100,000 inside one face (E4-05, `DEFAULT_FACE_BUDGET`) and
   10,000 where two parts bond with different outlines (E4-09, `OVERLAY_POINT_BUDGET`). Over 100,000 it is also the most pieces of one edge and
