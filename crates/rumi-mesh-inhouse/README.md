@@ -32,10 +32,10 @@ One or several solids per model. Several solids become one bonded mesh (below).
   own may be split at reported points on its edges (CR #3223); every reported point must lie within `PLANAR_SNAP` of
   the edge it splits or, inside a flat patch, of the patch's plane (exact `orient3d`; CR #3249), so a tent or a dent is
   refused; two such triangles may carry their quad's other
-  diagonal when the quad's two surface triangles are within `MESH_ANGLE` (any swapped quad bent past it is refused,
+  diagonal when the quad's two surface triangles are within `FEATURE_ANGLE` (any swapped quad bent past it is refused,
   CR #3324); a quad at a reported point may come back on its other diagonal (E4-08's wall swap), put back first if its
-  two triangles are within `MESH_ANGLE`, and what it gives back must then be the surface's or half of a quad E4-08
-  may swap (its two surface triangles within `MESH_ANGLE`; CR #3300); a bonded tag must hold the surface's triangles exactly, with no reported point; else
+  two triangles are within `FEATURE_ANGLE`, and what it gives back must then be the surface's or half of a quad E4-08
+  may swap (its two surface triangles within `FEATURE_ANGLE`; CR #3300); a bonded tag must hold the surface's triangles exactly, with no reported point; else
   `Error::Failed { what: "boundary", .. }`.
 - `solid_surfaces(&StepModel, &Spec) -> Result<Vec<SurfaceMesh>, Error>`: the surface each solid is volume-meshed
   from in `mesh_solids` (sized, overlaid when there are several); `mesh_surface(&SurfaceMesh, max_edge)` volume-meshes
@@ -114,7 +114,7 @@ One or several solids per model. Several solids become one bonded mesh (below).
   `mesh_step_with_faces` (which calls it with `Order::Linear`, same run and id) in an order; `Order::Quadratic`
   promotes the Tet4 mesh of a STEP (`promote_solids`, then the mesh checks) and adds `"order": "quadratic"` to
   `params.json` (ADR-0068; more than one solid, ADR-0070).
-- `Chords { default: Option<DistTol>, by_tag: BTreeMap<String, DistTol> }`, `mesh_parts_run_chords(.., &Chords, ..)` and
+- `Chords { default: Option<DistTol>, by_tag: BTreeMap<String, DistTol> }` (`Chords::smallest`: the smallest chord a face can have), `mesh_parts_run_chords(.., &Chords, ..)` and
   `mesh_step_chords(.., &Chords, ..)` (B2 of #3325): the caller's chord for every face or for the faces of a mesh tag
   (a part's `<name>:<face>`, a STEP's `brep:<i>` / `brep:<k>:<i>`, a named face's tag); `default: None` is B1's sized
   chord. A chord not finite, not above zero or over the size, or a tag no face has, is `Failed { what: "chord" }`
@@ -126,6 +126,13 @@ One or several solids per model. Several solids become one bonded mesh (below).
   a wall quad the volume stage leaves on its other diagonal (spec E4-09's wall swap) with a triangle past its face's
   chord is split at the true-surface point nearest that diagonal's midpoint and the surface recovered again, for at most
   `RESTORE_SPLIT_ROUNDS` rounds, before the one refinement (CR #3488); a bonded face is never split, and a quad still past after the rounds is kept (#3364).
+- `Settings { min_angle, surface_angle, growth, thin_walls }`, `mesh_step_set(.., &Settings, ..)` and `mesh_parts_run_set(.., &Settings, ..)` (row
+  `settings`): the caller's settings besides the size and the chords. The entries above are these with `Settings::default()`. `Settings::check`
+  refuses a value out of its range as `Failed { what: "setting" }`, naming the setting. `params.json` has a setting only when it is given (`surface_angle_rad`,
+  `growth`, `thin_walls`), so the default keeps its id; `min_angle_deg` is always there. `min_angle` also is the angle the overlay aims for
+  (`interface::overlay_angled`), which refuses a triangle only under 20 degrees, or under `min_angle` where that is less. Any surface triangle under a
+  `min_angle` other than the default 20 is kept and warned of (`Settings::angle_text`, in `mesh_notes.json` and `run_warnings`). Tested by `tests/settings.rs`.
+  Ranges, reasons, gain and cost: `docs/agent-guide.md`, "Settings of a mesh".
 - Solids that may bond, directly or through others (`facing_groups`), are meshed under one surface size field (row
   graded-surface): each solid's first pass gives its thin walls, and where the group has any, every solid of it is meshed
   again under the walls of all of them (`tests/bonded_thin_wall.rs`), so a shared edge is graded alike on both sides. A
@@ -136,7 +143,7 @@ One or several solids per model. Several solids become one bonded mesh (below).
 - A run under the thin-wall cap that fails, at the surface, the overlay, the volume or a check, is run once more without it
   (`or_without_cap`), and that mesh or error is the result, so the cap refuses no model that meshes without it. Such a model takes both runs' time,
   and nothing in the result says that the cap was dropped: a `warning:` line on stderr does, with the capped run's error. A run directory keeps that error in
-  `thin_wall_cap.json`, and each reuse of the run warns again. There is no second run where the cap left every surface as it was. Tet10's mid nodes and the check that a named face kept a triangle
+  `thin_wall_cap.json`, and each reuse of the run warns again. With `Settings::thin_walls` given, the text names those values, and when both runs fail the error has both texts. There is no second run where the cap left every surface as it was. Tet10's mid nodes and the check that a named face kept a triangle
   (`faces::reached`) come after and are not covered.
 - An edge or vertex the file puts farther off its face than the chord is meshed and warned of (`gaps.rs`, ADR-0093): on stderr before the mesh,
   in the error when the mesh fails, and in the run's `file_gaps.json`, which each reuse says again. `run_warnings(run_dir)` gives those

@@ -57,7 +57,9 @@ builds check a split mesh, ADR-0067; the user approved the edge 2026-12-08); nev
   run is opened and before the `stale run` check; a `times.json` that does not read or parse is `io`. With no time,
   a steady run keeps its id.
 - `Mount`: `Face { name, u }` (every node of the boundary tag `name`, mid-edge nodes of a Tet10 mesh included, Gmsh: `names.json`'s name or `gmsh:<id>`; in-house: `brep:<i>`, `brep:<k>:<i>` or a face's own tag) or
-  `Point { at, u }` (the mesh node at `at`, a Tet10 mid-edge node included); `u: [Option<Length>; 3]` gives the x, y, z components in mm, `None`
+  `Point { at, u }` (the mesh node at `at`, a Tet10 mid-edge node included) or `NearPoint { at, within, u }` (the node nearest `at`, the
+  lowest-numbered of equals, within `within`: above 0 and at most the mesh's largest element, else `Error::Failed` `mount` naming `within_mm`; the run's `mounts.json` lists
+  each one's node, place and distance, and a run without a `NearPoint` has no such file); `u: [Option<Length>; 3]` gives the x, y, z components in mm, `None`
   leaving one free. Fixed is a `Face` with all three zero; kinematic 3-2-1 is three `Point`s.
 
 ```rust,ignore
@@ -144,7 +146,7 @@ let run = run_static(
   (`tests/bonds.rs::no_bond_is_the_run_as_before`). Every file is on the split mesh, original ids first and the
   copies after; `interfaces.json` lists each split with its `bond` (`between`, `k_n_Pa_m`, `k_s_Pa_m`,
   `thickness_mm`, `alpha_1_K`). The reactions include the bonds. `Bond`: defined here; `BondLayer`,
-  `Compressibility`, `apparent_modulus`: re-exports from `rumi-fem`.
+  `Compressibility`, `apparent_modulus`, `apparent_modulus_with`, `UNFILLED_BETA`: re-exports from `rumi-fem`.
 - `options.ties: &[Tie]` (plan 3227, ADR-0079): `Tie { slave, master }`, two boundary face tag names of the run's mesh
   (`rumi_fem::Tie`, re-exported). Each slave node is held to the master tag's faces by `rumi_fem::tie_rows` (3
   components; Tri6 on a Tet10 mesh, Tri3 on Tet4), solved with `rumi_fem::solve_elastic_constrained`; a slave node

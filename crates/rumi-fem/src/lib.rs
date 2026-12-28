@@ -41,7 +41,10 @@ pub use elastic::{
     solve_elastic_constrained,
 };
 pub use general::{reactions_general_bonded, solve_elastic_general_bonded};
-pub use interface::{Bond, BondLayer, Compressibility, Joint, apparent_modulus, joint_heat_flow};
+pub use interface::{
+    Bond, BondLayer, Compressibility, Joint, UNFILLED_BETA, apparent_modulus,
+    apparent_modulus_with, joint_heat_flow,
+};
 
 #[cfg(test)]
 #[path = "../tests/tolerances.rs"]

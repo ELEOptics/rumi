@@ -126,7 +126,7 @@ impl BondLayer {
 ///
 /// Its limits, from secondary sources quoting the originals:
 /// - β = 2 is for unfilled rubber of square, circular or moderately rectangular section; filled rubber
-///   takes a smaller β (Koblar 2014, eq. (1)). The function takes no filler: it is β = 2.
+///   takes a smaller β (Koblar 2014, eq. (1)): [`apparent_modulus_with`] takes the caller's.
 /// - It over-predicts against a finite-element model (ν = 0.4999) by about 3.7 % at S = 1, 9 % at S = 2
 ///   and 29 % at S = 4 (Koblar 2014, Table 2): the `1 +` term stands for the unconstrained part, so the
 ///   formula is best where `2 S²` dominates and K does not (ADR-0067).
@@ -144,13 +144,30 @@ pub fn apparent_modulus(
     radius: Length,
     thickness: Length,
 ) -> Stress {
+    apparent_modulus_with(UNFILLED_BETA, e, bulk, radius, thickness)
+}
+
+/// The factor β of Gent and Lindley's `E_a = E (1 + β S²)` that [`apparent_modulus`] takes: 2 (ratio), unfilled rubber of
+/// square, circular or moderately rectangular section (the sources there).
+pub const UNFILLED_BETA: Ratio = Ratio::new(2.0);
+
+/// [`apparent_modulus`] with the caller's factor `beta` in place of [`UNFILLED_BETA`], for a filled rubber, whose β is smaller: take
+/// it from the rubber's data sheet or a test. Any finite value from 0 up has a meaning (0 is a disc that slips freely); a value too
+/// large makes the pad too stiff.
+pub fn apparent_modulus_with(
+    beta: Ratio,
+    e: Stress,
+    bulk: Compressibility,
+    radius: Length,
+    thickness: Length,
+) -> Stress {
     let e = e.value();
     let k = match bulk {
         Compressibility::Bulk(k) => k.value(),
         Compressibility::Poisson(nu) => e / (3.0 * (1.0 - 2.0 * nu.value())),
     };
     let s = radius.value() / (2.0 * thickness.value());
-    let e_a = e * (1.0 + 2.0 * s * s);
+    let e_a = e * (1.0 + beta.value() * s * s);
     Stress::new(1.0 / (1.0 / e_a + 1.0 / k))
 }
 

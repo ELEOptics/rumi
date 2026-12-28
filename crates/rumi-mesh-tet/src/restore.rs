@@ -11,13 +11,13 @@
 //! - the two triangles are in one patch: the flip puts the quad's other diagonal in that patch (a diagonal flip in the
 //!   patch's plane, so its outline, plane and tag are the same);
 //! - the two triangles are two single-triangle patches of one tag and the angle between their normals is within
-//!   `MESH_ANGLE` (the surface mesher's own bound on the angle between neighbouring triangles of one smooth face): the
+//!   `FEATURE_ANGLE` (what a smooth face may turn between neighbouring triangles): the
 //!   patches swap to the two single-triangle patches of the other diagonal, with the tag and the outward winding kept.
 //!   The surface moves by the quad's sag, as an ADR-0039 pre-flip does.
 
 use std::collections::{HashMap, HashSet};
 
-use rumi_core::tolerance::MESH_ANGLE;
+use rumi_core::tolerance::FEATURE_ANGLE;
 use rumi_predicates::{Orientation, insphere, orient3d};
 
 use crate::flip::facet;
@@ -247,7 +247,7 @@ fn swap_diagonal(
         if !single(ip) || !single(iq) || patches[ip].tag != patches[iq].tag {
             return false;
         }
-        // Near-planar: the angle between the outward normals is within `MESH_ANGLE`.
+        // Near-planar: the angle between the outward normals is within `FEATURE_ANGLE`.
         let at = |v: u32| {
             let q = &pts[v as usize];
             [q.x.value(), q.y.value(), q.z.value()]
@@ -255,7 +255,7 @@ fn swap_diagonal(
         let normal = |t: [u32; 3]| cross(sub(at(t[1]), at(t[0])), sub(at(t[2]), at(t[0])));
         let (np, nq) = (normal(p), normal(q));
         let cos = dot(np, nq) / (dot(np, np) * dot(nq, nq)).sqrt();
-        if cos.is_nan() || cos < MESH_ANGLE.radians().cos() {
+        if cos.is_nan() || cos < FEATURE_ANGLE.radians().cos() {
             return false;
         }
     }

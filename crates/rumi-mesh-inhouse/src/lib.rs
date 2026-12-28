@@ -21,12 +21,17 @@ use std::io::Write as _;
 use std::path::Path;
 
 use rumi_brep::{Brep, FaceId, SolidId};
-use rumi_core::tolerance::{DistTol, GRADE_SLOPE, MESH_CHORD, RESTORE_SPLIT_ROUNDS};
-use rumi_core::units::Angle;
+use rumi_core::tolerance::{
+    AngTol, DistTol, GRADE_SLOPE, MESH_CHORD, OVERLAY_MIN_ANGLE, RESTORE_SPLIT_ROUNDS,
+};
+use rumi_core::units::{Angle, Ratio};
 use rumi_core::{Error, Length};
 use rumi_jobs::Run;
 use rumi_mesh::{SurfaceMesh, VolumeMesh};
-use rumi_mesh_surf::{Params, SharedSizing, Sizing};
+pub use rumi_mesh_surf::ThinWalls;
+use rumi_mesh_surf::{
+    Grading, Params, SharedSizing, Sizing, mesh_alone_graded, mesh_shared_graded,
+};
 #[cfg(test)]
 use rumi_mesh_tet::recover;
 use rumi_mesh_tet::{
@@ -61,6 +66,289 @@ pub struct Chords {
     pub by_tag: BTreeMap<String, DistTol>,
 }
 
+impl Chords {
+    /// The smallest chord a face of a mesh sized at `max_edge` can have.
+    pub fn smallest(&self, max_edge: Length) -> DistTol {
+        let default = self.default.unwrap_or_else(|| sized_chord(max_edge));
+        let smallest = (self.by_tag.values())
+            .map(|c| c.length().value())
+            .fold(default.length().value(), f64::min);
+        DistTol::new(Length::new(smallest))
+    }
+}
+
+/// An angle in degrees, kept as the caller wrote it: a run's `params.json` holds that number, not one through radians and back.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Degrees(f64);
+
+impl Degrees {
+    /// `degrees`, in or out of any range.
+    pub const fn new(degrees: f64) -> Self {
+        Self(degrees)
+    }
+
+    /// The number of degrees.
+    pub const fn value(self) -> f64 {
+        self.0
+    }
+
+    fn angle(self) -> Angle {
+        Angle::new(self.0.to_radians())
+    }
+}
+
+/// The caller's settings of the mesh besides its size and its chords (spec E8-01, `mesh`). A setting left out is today's
+/// default and is not written into the run's `params.json`, so the run keeps its id; one given is written, the default
+/// included.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Settings {
+    /// The smallest angle the surface's triangles aim for, above zero and at most 30 degrees; `None` is 20 degrees. A triangle that
+    /// cannot reach it is kept, and the run warns of it ([`run_warnings`]) when it is not the default.
+    pub min_angle: Option<Degrees>,
+    /// The largest angle between the surface's normals at two corners of one triangle, above zero and at most
+    /// [`MAX_SURFACE_ANGLE`]; `None` is `MESH_ANGLE`.
+    pub surface_angle: Option<AngTol>,
+    /// How much the element size may grow per unit of distance, away from the surface and along it from a thin wall, finite and
+    /// above zero; `None` is `GRADE_SLOPE`.
+    pub growth: Option<Ratio>,
+    /// Which walls are meshed finer because they are thin.
+    pub thin_walls: ThinWallSetting,
+}
+
+/// [`Settings::thin_walls`].
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum ThinWallSetting {
+    /// Not given: [`ThinWalls::default`].
+    #[default]
+    Default,
+    /// Every wall is meshed at the mesh size.
+    Off,
+    /// The walls given.
+    On(ThinWalls),
+}
+
+/// The largest [`Settings::min_angle`], in degrees (spec E4-05, `Sizing::min_angle`): the surface's refinement isn't sure to end above it.
+const MAX_MIN_ANGLE_DEG: f64 = 30.0;
+
+/// The largest [`Settings::surface_angle`], in rad: over it a triangle's corners could face away from each other.
+pub const MAX_SURFACE_ANGLE: f64 = 1.5;
+
+impl Settings {
+    /// `Failed` `setting` for a value out of its range, naming the setting as `params.json` and the `mesh` tool do.
+    pub fn check(&self) -> Result<(), Error> {
+        let bad = |detail: String| {
+            Err(Error::Failed {
+                what: "setting",
+                detail,
+            })
+        };
+        let within = |v: f64, most: f64| v > 0.0 && v <= most;
+        if let Some(a) = self.min_angle
+            && !within(a.value(), MAX_MIN_ANGLE_DEG)
+        {
+            return bad(format!(
+                "min_angle_deg: {} must be above 0 and at most {MAX_MIN_ANGLE_DEG}",
+                a.value()
+            ));
+        }
+        if let Some(a) = self.surface_angle
+            && !within(a.radians(), MAX_SURFACE_ANGLE)
+        {
+            return bad(format!(
+                "surface_angle_rad: {} must be above 0 and at most {MAX_SURFACE_ANGLE}",
+                a.radians()
+            ));
+        }
+        self.grading().check().map_err(|e| match e {
+            Error::Failed { detail, .. } => Error::Failed {
+                what: "setting",
+                detail,
+            },
+            e => e,
+        })
+    }
+
+    /// The growth in use.
+    fn growth(&self) -> Ratio {
+        self.growth.unwrap_or(GRADE_SLOPE)
+    }
+
+    /// The surface mesher's part.
+    fn grading(&self) -> Grading {
+        Grading {
+            growth: self.growth(),
+            thin_walls: match self.thin_walls {
+                ThinWallSetting::Default => Some(ThinWalls::default()),
+                ThinWallSetting::Off => None,
+                ThinWallSetting::On(walls) => Some(walls),
+            },
+        }
+    }
+
+    /// The surface mesher's parameters at `max_edge` and `chord`.
+    fn params(&self, max_edge: Length, chord: DistTol) -> Params {
+        let default = Params::default();
+        Params {
+            chord,
+            angle: self.surface_angle.unwrap_or(default.angle),
+            sizing: Some(Sizing {
+                max_edge,
+                min_angle: self
+                    .min_angle
+                    .unwrap_or(Degrees(SURFACE_MIN_ANGLE_DEG))
+                    .angle(),
+            }),
+            ..default
+        }
+    }
+
+    /// The overlay's smallest angle: the surface's.
+    fn overlay_angle(&self) -> AngTol {
+        // `check` has refused an angle `AngTol` would.
+        self.min_angle
+            .and_then(|a| AngTol::new(a.angle().value()).ok())
+            .unwrap_or(OVERLAY_MIN_ANGLE)
+    }
+
+    /// What `mesh` falls short of in the angle asked for ([`Self::min_angle`]): one text for the whole mesh, or `None` when every
+    /// surface triangle reaches it. Nothing is said of the default, given or not, which is one run (E2-04) and aims for 20 degrees without a promise
+    /// (spec E4-05, Postconditions).
+    fn angle_text(&self, mesh: &VolumeMesh) -> Option<String> {
+        let asked = (self.min_angle.map(Degrees::value)).filter(|a| *a != SURFACE_MIN_ANGLE_DEG)?;
+        // To a hundredth of a degree, as the text writes it, so that rounding is no shortfall.
+        let hundredths = |deg: f64| (deg * 100.0).round();
+        let bonds = bonded_triangles(mesh);
+        let outside = (mesh.boundary.iter())
+            .flat_map(|(tag, tris)| tris.iter().map(move |t| (format!("face {tag}"), *t)));
+        let bonded =
+            (bonds.iter()).map(|(t, [a, b])| (format!("the face between {a} and {b}"), *t));
+        let under = outside
+            .chain(bonded)
+            .map(|(face, t)| {
+                let deg = interface::min_angle(t.map(|i| mesh.nodes[i])).to_degrees();
+                (face, t, deg)
+            })
+            .filter(|(_, _, deg)| hundredths(*deg) < hundredths(asked))
+            .collect::<Vec<_>>();
+        let (face, t, worst) = (under.iter()).min_by(|a, b| a.2.total_cmp(&b.2))?;
+        let faces = under.iter().map(|u| &u.0).collect::<BTreeSet<_>>().len();
+        let all = mesh.boundary.values().map(Vec::len).sum::<usize>() + bonds.len();
+        let c = t.map(|i| xyz_of(mesh.nodes[i]));
+        let [x, y, z] = [0, 1, 2].map(|k| (c[0][k] + c[1][k] + c[2][k]) / 3.0);
+        Some(format!(
+            "min_angle_deg: the surface triangles do not all reach the {asked} degrees asked for. The worst has {:.2} degrees, on \
+             {face} near ({x:.3}, {y:.3}, {z:.3}) mm; {} of {all} are under {asked}, on {faces} face(s). Where edges meet at a \
+             sharp angle or run close together no mesh reaches it; elsewhere a smaller min_angle_deg or size_mm can help.",
+            (worst * 100.0).floor() / 100.0,
+            under.len(),
+        ))
+    }
+
+    /// `e`, of a mesh that failed, with the settings given that are not at their defaults, one of which may be the cause: the mesher's own
+    /// errors name none. Never the walls to treat as thin: where they matter, the error is that of the run without them
+    /// ([`or_without_cap_of`]).
+    fn blame(&self, e: Error) -> Error {
+        self.blame_with(e, false)
+    }
+
+    /// [`Self::blame`] for a step after the mesh (Tet10), where the thin walls may be the cause too.
+    fn blame_after(&self, e: Error) -> Error {
+        self.blame_with(e, true)
+    }
+
+    fn blame_with(&self, e: Error, thin_walls: bool) -> Error {
+        let mut given = Vec::new();
+        if let Some(a) = self
+            .min_angle
+            .filter(|a| a.value() != SURFACE_MIN_ANGLE_DEG)
+        {
+            given.push(format!("min_angle_deg {}", a.value()));
+        }
+        if let Some(a) = self.surface_angle.filter(|a| *a != Params::default().angle) {
+            given.push(format!("surface_angle_rad {}", a.radians()));
+        }
+        if let Some(g) = self.growth.filter(|g| *g != GRADE_SLOPE) {
+            given.push(format!("growth {}", g.value()));
+        }
+        match self.thin_walls {
+            ThinWallSetting::Off => given.push("thin_walls false".to_string()),
+            ThinWallSetting::On(w) if thin_walls && w != ThinWalls::default() => {
+                given.push(thin_walls_text(&w));
+            }
+            _ => {}
+        }
+        match e {
+            Error::Failed { what, detail } if !given.is_empty() => Error::Failed {
+                what,
+                detail: format!(
+                    "{detail}; meshed with {}, which may be the cause",
+                    given.join(", ")
+                ),
+            },
+            e => e,
+        }
+    }
+
+    /// Writes the settings given into a run's `params.json` object. `min_angle_deg` is always there, at 20 when not given.
+    fn record(&self, params: &mut serde_json::Value) {
+        params["min_angle_deg"] = self
+            .min_angle
+            .map_or(SURFACE_MIN_ANGLE_DEG, Degrees::value)
+            .into();
+        if let Some(a) = self.surface_angle {
+            params["surface_angle_rad"] = a.radians().into();
+        }
+        if let Some(g) = self.growth {
+            params["growth"] = g.value().into();
+        }
+        match self.thin_walls {
+            ThinWallSetting::Default => {}
+            ThinWallSetting::Off => params["thin_walls"] = false.into(),
+            ThinWallSetting::On(walls) => {
+                params["thin_walls"] = serde_json::json!({
+                    "size_per_thickness": walls.size_per_thickness.value(),
+                    "thinnest_per_size": walls.thinnest_per_size.value(),
+                });
+            }
+        }
+    }
+}
+
+/// `walls` by the names a request has for them.
+fn thin_walls_text(walls: &ThinWalls) -> String {
+    format!(
+        "thin_walls.size_per_thickness {}, thin_walls.thinnest_per_size {}",
+        walls.size_per_thickness.value(),
+        walls.thinnest_per_size.value()
+    )
+}
+
+/// The triangles two regions of `mesh` share, each once, with the two regions' names.
+fn bonded_triangles(mesh: &VolumeMesh) -> Vec<([usize; 3], [&str; 2])> {
+    let Some(first) = mesh.regions.first() else {
+        return Vec::new();
+    };
+    if mesh.regions.iter().all(|r| r == first) {
+        return Vec::new();
+    }
+    let mut open: BTreeMap<[usize; 3], &str> = BTreeMap::new();
+    let mut out = Vec::new();
+    for (tet, region) in mesh.tets.iter().zip(&mesh.regions) {
+        for skip in 0..4 {
+            let mut t = [1, 2, 3].map(|k| tet[(skip + k) % 4]);
+            t.sort_unstable();
+            match open.remove(&t) {
+                Some(other) if other != region => out.push((t, [other, region.as_str()])),
+                Some(_) => {}
+                None => {
+                    open.insert(t, region);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The smallest triangle angle the surface mesh aims for, in degrees (spec E4-09).
 const SURFACE_MIN_ANGLE_DEG: f64 = 20.0;
 /// The frozen driver's size bound over `h` (ADR-0071): an interior tet is split while it has an edge longer than
@@ -78,6 +366,21 @@ fn tet_error(e: TetError) -> Error {
     Error::Failed {
         what: "mesh-tet",
         detail: e.to_string(),
+    }
+}
+
+/// [`tet_error`], which for the node cap under a `growth` smaller than the default's says that a larger one needs fewer nodes.
+fn slow_growth_error(e: TetError, growth: Ratio) -> Error {
+    let slow = matches!(e, TetError::NodeCap { .. }) && growth.value() < GRADE_SLOPE.value();
+    match tet_error(e) {
+        Error::Failed { what, detail } if slow => Error::Failed {
+            what,
+            detail: format!(
+                "{detail}; growth is {}, and a larger one needs fewer nodes",
+                growth.value()
+            ),
+        },
+        e => e,
     }
 }
 
@@ -114,17 +417,42 @@ struct Cap {
 fn or_without_cap<T>(
     run: impl Fn(&mut Cap) -> Result<T, Error>,
 ) -> Result<(T, Option<String>), Error> {
+    or_without_cap_of(ThinWallSetting::Default, run)
+}
+
+/// [`or_without_cap`] for the caller's `thin_walls`: the first run's error then says that the walls they asked for were not made.
+fn or_without_cap_of<T>(
+    asked: ThinWallSetting,
+    run: impl Fn(&mut Cap) -> Result<T, Error>,
+) -> Result<(T, Option<String>), Error> {
     let mut cap = Cap {
         on: true,
         used: false,
     };
     match run(&mut cap) {
         Err(first) if cap.used => {
-            let made = run(&mut Cap {
+            let again = run(&mut Cap {
                 on: false,
                 used: false,
+            });
+            let made = again.map_err(|e| match e {
+                Error::Failed { what, detail } if matches!(asked, ThinWallSetting::On(_)) => {
+                    Error::Failed {
+                        what,
+                        detail: format!(
+                            "{detail}; this is with thin walls at size_mm; with thin_walls as given it failed too: {first}"
+                        ),
+                    }
+                }
+                e => e,
             })?;
-            let dropped = first.to_string();
+            let mut dropped = first.to_string();
+            if let ThinWallSetting::On(walls) = asked {
+                dropped += &format!(
+                    "; so the thin walls have elements of size_mm, not the ones asked for with {}",
+                    thin_walls_text(&walls)
+                );
+            }
             warn_dropped(&dropped);
             Ok((made, Some(dropped)))
         }
@@ -153,7 +481,8 @@ fn dropped_text(error: &str) -> String {
 
 /// What the run directory `run_dir` of this mesher warns of, as said on stderr when it was made and when it is reused: the
 /// gaps of its file ([`rumi_mesh_surf::file_gaps`], ADR-0093), the largest first and at most 20 one by one, then a thin-wall cap it
-/// was meshed without, then the walls left past their chord and an improvement pass stopped at its node limit (spec E4-09, Run).
+/// was meshed without, then the walls left past their chord, an improvement pass stopped at its node limit and surface triangles under
+/// the caller's [`Settings::min_angle`] (spec E4-09, Run).
 /// Empty when there is nothing to warn of. A low angle is not in it: the `mesh` tool reads that off the mesh.
 ///
 /// # Errors
@@ -184,13 +513,26 @@ fn surface_in_run(
     faces: &BTreeMap<FaceId, DistTol>,
     cap: &mut Cap,
 ) -> Result<SurfaceMesh, Error> {
-    let (id, params) = (first_solid(brep)?, sized_params(max_edge, chord));
-    let (surface, _, walls) = rumi_mesh_surf::mesh_alone(brep, id, &params, faces)?;
+    surface_set_in_run(brep, max_edge, chord, faces, &Settings::default(), cap)
+}
+
+/// [`surface_in_run`] with the caller's settings.
+fn surface_set_in_run(
+    brep: &Brep,
+    max_edge: Length,
+    chord: DistTol,
+    faces: &BTreeMap<FaceId, DistTol>,
+    settings: &Settings,
+    cap: &mut Cap,
+) -> Result<SurfaceMesh, Error> {
+    let (id, params) = (first_solid(brep)?, settings.params(max_edge, chord));
+    let at = settings.grading();
+    let (surface, _, walls) = mesh_alone_graded(brep, id, &params, faces, &at)?;
     if walls.is_empty() || !cap.on {
         return Ok(surface);
     }
     cap.used = true;
-    let (capped, _) = rumi_mesh_surf::mesh_shared(brep, id, &params, faces, &walls)?;
+    let (capped, _) = mesh_shared_graded(brep, id, &params, faces, &walls, &at)?;
     cap.used = !same_surface(&capped, &surface);
     Ok(capped)
 }
@@ -204,14 +546,7 @@ fn first_solid(brep: &Brep) -> Result<SolidId, Error> {
 
 /// The parameters of a surface sized at `max_edge` with chord `chord`, its minimum angle 20 degrees.
 fn sized_params(max_edge: Length, chord: DistTol) -> Params {
-    Params {
-        chord,
-        sizing: Some(Sizing {
-            max_edge,
-            min_angle: Angle::new(SURFACE_MIN_ANGLE_DEG.to_radians()),
-        }),
-        ..Params::default()
-    }
+    Settings::default().params(max_edge, chord)
 }
 
 /// The largest chord a request meshes at: the default (B1's when not given) or a tag's, whichever is larger. The
@@ -257,11 +592,12 @@ fn check_chords(chords: &Chords, max_edge: Length) -> Result<(), Error> {
 }
 
 /// The caller's chords resolved onto named solids (B2 of #3325): every face's chord but those given by tag, and per
-/// solid the faces a tag names, each at its tag's chord.
+/// solid the faces a tag names, each at its tag's chord; with the caller's settings.
 struct Resolved {
     default: DistTol,
     faces: Vec<BTreeMap<FaceId, DistTol>>,
     largest: DistTol,
+    settings: Settings,
 }
 
 impl Resolved {
@@ -318,6 +654,7 @@ fn resolve_chords(
         default: chords.default.unwrap_or_else(|| sized_chord(max_edge)),
         faces,
         largest: largest_chord(chords, max_edge),
+        settings: Settings::default(),
     })
 }
 
@@ -403,7 +740,7 @@ fn same_but_swapped_quads(want: &[[usize; 3]], got: &[[usize; 3]]) -> bool {
 }
 
 /// Whether every quad of two `want` triangles that `got` carries on its other diagonal (`same_but_swapped_quads`'s
-/// pairs) has its two `want` triangles within `MESH_ANGLE` ([`within_mesh_angle`]): a swap E4-08 may make, whatever
+/// pairs) has its two `want` triangles within `FEATURE_ANGLE` ([`within_mesh_angle`]): a swap E4-08 may make, whatever
 /// made it (spec E4-09, CR #3324). A lost triangle with no such pair is left to `same_but_swapped_quads`.
 fn swapped_quads_within_mesh_angle(
     nodes: &[rumi_core::units::Point3],
@@ -442,10 +779,10 @@ fn swapped_quads_within_mesh_angle(
 /// surface's) on its outline or inside it ([`tiles_patch`], CR #3223 decisions 4 and 5); a triangle of its own may be split at reported
 /// points on its edges, undone first ([`unsplit`], CR #3223), each reported point within `PLANAR_SNAP` of its edge
 /// or, inside a flat patch, of its plane (CR #3249), and two such triangles may carry their quad's other
-/// diagonal (`same_but_swapped_quads`) when the quad's two surface triangles are within `MESH_ANGLE`
+/// diagonal (`same_but_swapped_quads`) when the quad's two surface triangles are within `FEATURE_ANGLE`
 /// ([`swapped_quads_within_mesh_angle`], CR #3324); a quad that holds a reported point may carry its other diagonal too, when the
-/// two triangles it gives back are within `MESH_ANGLE` and they, once the point is undone, are each the surface's or
-/// half of a quad of two surface triangles within `MESH_ANGLE` on its other diagonal (the restoring step's wall swap,
+/// two triangles it gives back are within `FEATURE_ANGLE` and they, once the point is undone, are each the surface's or
+/// half of a quad of two surface triangles within `FEATURE_ANGLE` on its other diagonal (the restoring step's wall swap,
 /// [`unswap_at`], [`surface_or_legal_swap`], CR #3300). Any
 /// other boundary change of `recover` shows up in the triangles.
 #[cfg(test)]
@@ -457,7 +794,7 @@ fn check_boundary(
     check_boundary_strict(surface, recovered, mesh, &BTreeSet::new())
 }
 
-/// Whether triangles `p` and `q` have outward normals within `MESH_ANGLE` of each other, in `f64` as E4-08 step 1's
+/// Whether triangles `p` and `q` have outward normals within `FEATURE_ANGLE` of each other, in `f64` as E4-08 step 1's
 /// wall swap tests the two triangles it swaps (`rumi_mesh_tet::restore`'s `swap_diagonal`; CR #3300). A tolerance
 /// test, not a topological decision; a degenerate triangle (NaN) is not within.
 fn within_mesh_angle(nodes: &[rumi_core::units::Point3], p: [usize; 3], q: [usize; 3]) -> bool {
@@ -477,11 +814,11 @@ fn within_mesh_angle(nodes: &[rumi_core::units::Point3], p: [usize; 3], q: [usiz
     let (np, nq) = (normal(p), normal(q));
     let d = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let cos = d(np, nq) / (d(np, np) * d(nq, nq)).sqrt();
-    !cos.is_nan() && cos >= rumi_core::tolerance::MESH_ANGLE.radians().cos()
+    !cos.is_nan() && cos >= rumi_core::tolerance::FEATURE_ANGLE.radians().cos()
 }
 
 /// Whether `t` is a triangle of `surface`, or one of the two triangles of a quad of two `surface` triangles (`lost`
-/// from the mesh) on its other diagonal, those two within `MESH_ANGLE`: a wall swap E4-08 may make (CR #3300).
+/// from the mesh) on its other diagonal, those two within `FEATURE_ANGLE`: a wall swap E4-08 may make (CR #3300).
 fn surface_or_legal_swap(
     nodes: &[rumi_core::units::Point3],
     surface: &BTreeSet<[usize; 3]>,
@@ -515,7 +852,7 @@ type Live = Vec<Option<(usize, [usize; 3])>>;
 /// point on a flat patch's chain), undo wall swaps (E4-08 step 1's `swap_diagonal`; spec E4-09 as amended by CR #3300) one at a time. A swap is two live
 /// triangles of one tag that share an edge, wound one way, whose quad has four distinct nodes and has `s` on one of its
 /// diagonals; undoing it puts the quad's other diagonal back. It is undone only if the two triangles it gives back
-/// have outward normals within `MESH_ANGLE` of each other (the restoring step's own condition, checked here), each
+/// have outward normals within `FEATURE_ANGLE` of each other (the restoring step's own condition, checked here), each
 /// undo moves the count one step toward `target`, and at most `|count - target|` undos are made; where several qualify,
 /// the orders are searched depth-first in triangle order and an undo after which the point cannot reach a split is
 /// backed out (#3342: the first one found may be a legal swap that no second one completes). The point's new
@@ -596,7 +933,7 @@ fn unswap_at(
     if swaps == 0 {
         return undoable(tris, &ids).then_some(ids);
     }
-    // The put-backs that move the count one step toward `target`, within `MESH_ANGLE`, in triangle order: (i, j, the
+    // The put-backs that move the count one step toward `target`, within `FEATURE_ANGLE`, in triangle order: (i, j, the
     // tag, the two triangles given back).
     let put_backs = |tris: &Live, at: &BTreeMap<usize, Vec<usize>>| -> Vec<PutBack> {
         let ids = live(tris, at);
@@ -708,7 +1045,7 @@ type Unsplit = (
 /// them, each pair under one tag, merge back into the two triangles of the edge it split. Where both pairings are
 /// possible (all four under one tag) the point is taken to split the diagonal it lies nearer to, in `f64`: the other
 /// pairing gives the same two triangles' quad on its other diagonal, which the comparison after it accepts on a
-/// non-strict tag when its two surface triangles are within `MESH_ANGLE` (CR #3324). A point on the outline of a flat patch, which is compared as a whole ([`tiles_patch`], CR #3223
+/// non-strict tag when its two surface triangles are within `FEATURE_ANGLE` (CR #3324). A point on the outline of a flat patch, which is compared as a whole ([`tiles_patch`], CR #3223
 /// decision 4), has only this side's two triangles here: they merge back into one when the patch's chain runs the
 /// other way between the same two nodes, the points newer than this one skipped (they are undone already: `chains`,
 /// each patch outline chain's nodes in order, and where each reported point is on one). `None` when a triangle has a
@@ -1435,7 +1772,7 @@ fn check_boundary_strict(
                 && swapped_quads_within_mesh_angle(&mesh.nodes, want, got)
         };
         // A put-back's triangles are the surface's, or half of a quad on its other diagonal that E4-08 may swap, its
-        // two surface triangles within `MESH_ANGLE` (CR #3300).
+        // two surface triangles within `FEATURE_ANGLE` (CR #3300).
         let surface: BTreeSet<[usize; 3]> = want.iter().map(|&t| canonical(t)).collect();
         let kept: BTreeSet<[usize; 3]> = got.iter().map(|&t| canonical(t)).collect();
         let lost: Vec<[usize; 3]> = surface.difference(&kept).copied().collect();
@@ -1621,14 +1958,10 @@ fn split_to_recover(
         if past.is_empty() || rounds >= most {
             #[cfg(test)]
             REFINEMENTS.with(|n| n.set(n.get() + 1));
-            let frozen = refine_restored_graded(
-                restored,
-                DEFAULT_RADIUS_EDGE,
-                bound,
-                GRADE_SLOPE,
-                max_nodes,
-            )
-            .map_err(tet_error)?;
+            let growth = truth.map_or(GRADE_SLOPE, |t| t.growth);
+            let frozen =
+                refine_restored_graded(restored, DEFAULT_RADIUS_EDGE, bound, growth, max_nodes)
+                    .map_err(|e| slow_growth_error(e, growth))?;
             return Ok((recovered, frozen, past));
         }
         for wall in past {
@@ -1638,11 +1971,13 @@ fn split_to_recover(
     }
 }
 
-/// One solid's faces by the tags its surface mesh carries, and each tag's chord, for [`split_to_recover`].
+/// One solid's faces by the tags its surface mesh carries, each tag's chord, and how fast its elements may grow, for
+/// [`split_to_recover`].
 struct Truth<'a> {
     brep: &'a Brep,
     faces: BTreeMap<String, Vec<FaceId>>,
     chord: BTreeMap<String, f64>,
+    growth: Ratio,
 }
 
 impl<'a> Truth<'a> {
@@ -1662,7 +1997,17 @@ impl<'a> Truth<'a> {
                 chord.entry(tag).and_modify(|v| *v = v.min(c)).or_insert(c);
             }
         }
-        Self { brep, faces, chord }
+        Self {
+            brep,
+            faces,
+            chord,
+            growth: GRADE_SLOPE,
+        }
+    }
+
+    /// The same, growing at `growth`.
+    fn growing(self, growth: Ratio) -> Self {
+        Self { growth, ..self }
     }
 
     /// The point of `tag`'s faces nearest `p`, and its distance; `None` for a tag with no face.
@@ -1897,10 +2242,11 @@ fn overlaid_surfaces(
     chords: &Resolved,
     cap: &mut Cap,
 ) -> Result<(interface::Overlaid, tet10::FaceChords), Error> {
-    let params = sized_params(max_edge, chords.default);
+    let params = chords.settings.params(max_edge, chords.default);
+    let at = chords.settings.grading();
     let first = |k: usize, faces: &BTreeMap<FaceId, DistTol>| {
         let brep = solids[k].0;
-        rumi_mesh_surf::mesh_alone(brep, first_solid(brep)?, &params, faces)
+        mesh_alone_graded(brep, first_solid(brep)?, &params, faces, &at)
             .map(|(m, report, walls)| (m, (report, walls)))
     };
     let mut faces_at = chords.faces.clone();
@@ -1946,8 +2292,7 @@ fn overlaid_surfaces(
             cap.used |= *thin;
             for &k in group.iter() {
                 let (brep, faces) = (solids[k].0, &faces_at[k]);
-                let made =
-                    rumi_mesh_surf::mesh_shared(brep, first_solid(brep)?, &params, faces, all)?;
+                let made = mesh_shared_graded(brep, first_solid(brep)?, &params, faces, all, &at)?;
                 changed |= !same_surface(&made.0, &surfaces[k]) || made.1 != reports[k];
                 (surfaces[k], reports[k]) = made;
             }
@@ -1957,7 +2302,8 @@ fn overlaid_surfaces(
         if round == 0 {
             cap.used = changed;
         }
-        match interface::overlay_at(&surfaces, max_edge, chords.largest) {
+        let angle = chords.settings.overlay_angle();
+        match interface::overlay_angled(&surfaces, max_edge, chords.largest, angle) {
             Err(Error::NotImplemented { what })
                 if what == interface::DIFFERENT_NODES && round < RESTORE_SPLIT_ROUNDS =>
             {
@@ -2247,7 +2593,8 @@ fn mesh_assembly(
     let frozen = freeze_bonded(&mut overlaid, &strict, |k, surface| {
         let none = BTreeMap::new();
         let faces = meshed_at.faces.get(k).unwrap_or(&none);
-        let truth = Truth::new(solids[k].0, k, meshed_at.default, faces);
+        let truth =
+            Truth::new(solids[k].0, k, meshed_at.default, faces).growing(chords.settings.growth());
         frozen_of(surface, &strict[k], max_edge, Some(&truth))
     })?;
     let mut meshes = Vec::with_capacity(frozen.len());
@@ -2332,8 +2679,8 @@ fn mesh_assembly(
 /// `Error::NotImplemented` for several solids of one product, and the overlay's; `Error::Failed` for no solid, a
 /// failing stage (`what` `mesh-surf` stages as they come, `mesh-tet`), a boundary that is not the (overlaid) surface
 /// mesh (`boundary`: other nodes than `recover`'s first, other tags, or other triangles per tag than spec E4-09 allows:
-/// a flat patch retriangulated at reported points, a triangle split at them, a quad's other diagonal within `MESH_ANGLE` (CR #3324), a wall swap at a
-/// reported point within `MESH_ANGLE` (CR #3300), none of which a bonded face allows), or a mesh that fails a check (`invalid mesh`).
+/// a flat patch retriangulated at reported points, a triangle split at them, a quad's other diagonal within `FEATURE_ANGLE` (CR #3324), a wall swap at a
+/// reported point within `FEATURE_ANGLE` (CR #3300), none of which a bonded face allows), or a mesh that fails a check (`invalid mesh`).
 pub fn mesh_solids(model: &StepModel, spec: &Spec) -> Result<VolumeMesh, Error> {
     let solids: Vec<(&Brep, &str)> = model
         .solids
@@ -2405,7 +2752,14 @@ pub fn mesh_solids_with_faces(
     spec: &Spec,
     queries: &[FaceQuery],
 ) -> Result<VolumeMesh, Error> {
-    mesh_solids_chords(model, spec, queries, &Chords::default()).map(|made| made.mesh)
+    mesh_solids_chords(
+        model,
+        spec,
+        queries,
+        &Chords::default(),
+        &Settings::default(),
+    )
+    .map(|made| made.mesh)
 }
 
 /// [`mesh_solids_with_faces`] at the caller's `chords` (B2 of #3325), a named face's tag naming it in `by_tag`.
@@ -2414,15 +2768,16 @@ fn mesh_solids_chords(
     spec: &Spec,
     queries: &[FaceQuery],
     chords: &Chords,
+    settings: &Settings,
 ) -> Result<Meshed, Error> {
     if queries.is_empty() {
-        return mesh_named_at(&named_solids(model), spec.max_edge, chords);
+        return mesh_named_at(&named_solids(model), spec.max_edge, chords, settings);
     }
     let solids = named_solids(model);
     let matched = faces::match_faces(&solids, queries)?;
     let tagged = faces::tag_copies(&solids, &matched, false);
     let named: Vec<(&Brep, &str)> = tagged.iter().zip(&solids).map(|(b, s)| (b, s.1)).collect();
-    let made = mesh_named_at(&named, spec.max_edge, chords)?;
+    let made = mesh_named_at(&named, spec.max_edge, chords, settings)?;
     faces::reached(&made.mesh, &matched, &solids)?;
     Ok(made)
 }
@@ -2473,7 +2828,7 @@ fn mesh_named(
     max_edge: Length,
     chords: &Chords,
 ) -> Result<VolumeMesh, Error> {
-    mesh_named_at(solids, max_edge, chords).map(|made| made.mesh)
+    mesh_named_at(solids, max_edge, chords, &Settings::default()).map(|made| made.mesh)
 }
 
 /// A mesh with what its run needs of how it was made.
@@ -2485,8 +2840,18 @@ struct Meshed {
     dropped: Option<String>,
     /// The gaps of the file, at those chords.
     gaps: Gaps,
-    /// What the mesh falls short in ([`wall_texts`], [`limit_text`]).
+    /// What the mesh falls short in ([`wall_texts`], [`limit_text`], [`Settings::angle_text`]).
     texts: Vec<String>,
+}
+
+impl Meshed {
+    /// Says on stderr, and keeps for the run, that the surface does not reach the angle asked for.
+    fn note_angle(&mut self, settings: &Settings) {
+        if let Some(text) = settings.angle_text(&self.mesh) {
+            warn_texts(std::slice::from_ref(&text));
+            self.texts.push(text);
+        }
+    }
 }
 
 /// How one run of the mesher made its mesh.
@@ -2503,6 +2868,7 @@ fn mesh_named_at(
     solids: &[(&Brep, &str)],
     max_edge: Length,
     chords: &Chords,
+    settings: &Settings,
 ) -> Result<Meshed, Error> {
     if solids.is_empty() {
         return Err(Error::Failed {
@@ -2510,12 +2876,17 @@ fn mesh_named_at(
             detail: "the model has no solid".into(),
         });
     }
-    let resolved = resolve_chords(solids, max_edge, chords)?;
+    settings.check()?;
+    let resolved = Resolved {
+        settings: *settings,
+        ..resolve_chords(solids, max_edge, chords)?
+    };
     let first = Gaps::of(solids, max_edge, &resolved.face_chords())?;
     gaps::warn(first.texts());
-    let ((mesh, How { chords, texts }), dropped) =
-        or_without_cap(|cap| mesh_resolved(solids, max_edge, &resolved, cap))
-            .map_err(|e| first.blame(e))?;
+    let ((mesh, How { chords, texts }), dropped) = or_without_cap_of(settings.thin_walls, |cap| {
+        mesh_resolved(solids, max_edge, &resolved, cap)
+    })
+    .map_err(|e| first.blame(e))?;
     // A bonded face may be meshed at its partner's smaller chord, where more is a gap.
     let gaps = Gaps::of(solids, max_edge, &chords)?;
     let told = first.texts();
@@ -2544,8 +2915,9 @@ fn mesh_resolved(
     let [(brep, product)] = solids else {
         return mesh_assembly(solids, max_edge, chords, cap);
     };
-    let surface = surface_in_run(brep, max_edge, chords.default, &chords.faces[0], cap)?;
-    let truth = Truth::new(brep, 0, chords.default, &chords.faces[0]);
+    let (default, faces, settings) = (chords.default, &chords.faces[0], &chords.settings);
+    let surface = surface_set_in_run(brep, max_edge, default, faces, settings, cap)?;
+    let truth = Truth::new(brep, 0, default, faces).growing(settings.growth());
     let strict = BTreeSet::new();
     let (mesh, texts) = told_volume_of(&surface, &strict, product, max_edge, Some(&truth))?;
     let how = How {
@@ -2587,13 +2959,19 @@ fn distinct_tags(parts: &[Part]) -> Result<(), Error> {
 /// `Error::NotImplemented`.
 pub fn mesh_parts(parts: &[Part], max_edge: Length) -> Result<VolumeMesh, Error> {
     distinct_tags(parts)?;
-    mesh_parts_chords(parts, max_edge, &Chords::default()).map(|made| made.mesh)
+    mesh_parts_chords(parts, max_edge, &Chords::default(), &Settings::default())
+        .map(|made| made.mesh)
 }
 
 /// [`mesh_parts`] at the caller's `chords` (B2 of #3325).
-fn mesh_parts_chords(parts: &[Part], max_edge: Length, chords: &Chords) -> Result<Meshed, Error> {
+fn mesh_parts_chords(
+    parts: &[Part],
+    max_edge: Length,
+    chords: &Chords,
+    settings: &Settings,
+) -> Result<Meshed, Error> {
     let solids: Vec<(&Brep, &str)> = parts.iter().map(|p| (&p.brep, p.name.as_str())).collect();
-    mesh_named_at(&solids, max_edge, chords)
+    mesh_named_at(&solids, max_edge, chords, settings)
 }
 
 /// Meshes the STEP file `step` into a run under `runs_root` (tool `inhouse`), or reuses the complete run of
@@ -2656,8 +3034,29 @@ pub fn mesh_step_chords(
     chords: &Chords,
     runs_root: &Path,
 ) -> Result<(Run, VolumeMesh), Error> {
+    let settings = Settings::default();
+    mesh_step_set(step, spec, queries, order, chords, &settings, runs_root)
+}
+
+/// [`mesh_step_chords`] with the caller's `settings`. The run's `params.json` also holds each setting given
+/// (`min_angle_deg`, which it always holds, at the value given; `surface_angle_rad`, `growth`, `thin_walls`), so a run with
+/// other settings is a run of its own, and one with none keeps [`mesh_step_chords`]' id.
+///
+/// # Errors
+/// `Error::Failed` `setting` for a value out of its range, naming the setting, before the STEP is read; then
+/// [`mesh_step_chords`]'.
+pub fn mesh_step_set(
+    step: &Path,
+    spec: &Spec,
+    queries: &[FaceQuery],
+    order: Order,
+    chords: &Chords,
+    settings: &Settings,
+    runs_root: &Path,
+) -> Result<(Run, VolumeMesh), Error> {
     faces::check_queries(queries)?;
     check_chords(chords, spec.max_edge)?;
+    settings.check()?;
     let io = |path: &Path, e: std::io::Error| Error::Failed {
         what: "io",
         detail: format!("{}: {e}", path.display()),
@@ -2686,13 +3085,13 @@ pub fn mesh_step_chords(
     let mut params = serde_json::json!({
         "max_edge_mm": spec.max_edge.value(),
         "import_tolerance_mm": spec.import_tolerance.value(),
-        "min_angle_deg": SURFACE_MIN_ANGLE_DEG,
     });
     // Only a quadratic run names its order, so a linear run keeps the bytes and the id it had.
     if order == Order::Quadratic {
         params["order"] = "quadratic".into();
     }
     record_chords(&mut params, chords);
+    settings.record(&mut params);
     let params = params.to_string();
     let surfaces = faces::surfaces_json(queries);
     let mut inputs: Vec<(&str, &[u8])> =
@@ -2701,12 +3100,14 @@ pub fn mesh_step_chords(
         inputs.push(("surfaces.json", surfaces.as_bytes()));
     }
     cached_run(runs_root, &inputs, || {
-        let mut made = mesh_solids_chords(&model, spec, queries, chords)?;
+        let mut made = mesh_solids_chords(&model, spec, queries, chords, settings)
+            .map_err(|e| settings.blame(e))?;
         if order == Order::Quadratic {
             made.mesh = promote_solids_at(&made.mesh, &model, queries, &made.chords)
                 .and_then(validated)
-                .map_err(|e| made.gaps.blame(e))?;
+                .map_err(|e| settings.blame_after(made.gaps.blame(e)))?;
         }
+        made.note_angle(settings);
         Ok(made)
     })
 }
@@ -2905,6 +3306,23 @@ pub fn mesh_parts_run_chords(
     chords: &Chords,
     runs_root: &Path,
 ) -> Result<(Run, VolumeMesh), Error> {
+    let settings = Settings::default();
+    mesh_parts_run_set(specs, max_edge, order, chords, &settings, runs_root)
+}
+
+/// [`mesh_parts_run_chords`] with the caller's `settings`, recorded in `params.json` as [`mesh_step_set`] records them.
+///
+/// # Errors
+/// `Error::Failed` `setting` for a value out of its range, naming the setting; then [`mesh_parts_run_chords`]'.
+pub fn mesh_parts_run_set(
+    specs: &[PartSpec],
+    max_edge: Length,
+    order: Order,
+    chords: &Chords,
+    settings: &Settings,
+    runs_root: &Path,
+) -> Result<(Run, VolumeMesh), Error> {
+    settings.check()?;
     let parts = specs
         .iter()
         .map(|s| s.build(BrepChecks).map_err(Error::from))
@@ -2915,25 +3333,27 @@ pub fn mesh_parts_run_chords(
     let record = parts_json(specs);
     let mut params = serde_json::json!({
         "max_edge_mm": max_edge.value(),
-        "min_angle_deg": SURFACE_MIN_ANGLE_DEG,
         "order": match order {
             Order::Linear => "linear",
             Order::Quadratic => "quadratic",
         },
     });
     record_chords(&mut params, chords);
+    settings.record(&mut params);
     let params = params.to_string();
     let inputs: [(&str, &[u8]); 2] = [
         ("parts.json", record.as_bytes()),
         ("params.json", params.as_bytes()),
     ];
     cached_run(runs_root, &inputs, || {
-        let mut made = mesh_parts_chords(&parts, max_edge, chords)?;
+        let mut made =
+            mesh_parts_chords(&parts, max_edge, chords, settings).map_err(|e| settings.blame(e))?;
         if order == Order::Quadratic {
             made.mesh = tet10::promote_at(&made.mesh, &parts, &made.chords)
                 .and_then(validated)
-                .map_err(|e| made.gaps.blame(e))?;
+                .map_err(|e| settings.blame_after(made.gaps.blame(e)))?;
         }
+        made.note_angle(settings);
         Ok(made)
     })
 }
@@ -5208,6 +5628,88 @@ mod tests {
         let warnings: Vec<&str> = err.lines().filter(|l| l.starts_with("warning: ")).collect();
         assert_eq!(warnings.len(), 2, "stderr was {err:?}");
         assert_eq!(warnings[0], warnings[1]);
+    }
+
+    /// Given the plate of the tests above, which fails under the thin-wall cap; when it is meshed with the default `thin_walls` given by the
+    /// caller; then the run warns with the values asked for and says at what size the thin walls are; left out, it does not.
+    /// oracle: property a caller whose setting was not used is told so, by its name (the user's "Warn clearly everywhere", 2026-12-23)
+    #[test]
+    fn a_dropped_cap_names_the_thin_walls_asked_for() {
+        let (step, root) = step_and_root("capasked", &block_on_a_plate("20.", "1.0"));
+        let warned = |thin_walls| {
+            let settings = Settings {
+                thin_walls,
+                ..Settings::default()
+            };
+            let mesh = || {
+                let (spec, chords) = (at_size(2.0), Chords::default());
+                mesh_step_set(&step, &spec, &[], Order::Linear, &chords, &settings, &root)
+            };
+            let (made, _) = mesh().expect("meshes without the cap");
+            let told = run_warnings(&made.dir).expect("the warnings");
+            let again = mesh().expect("reuses").0;
+            assert!(again.hit);
+            assert_eq!(run_warnings(&again.dir).expect("the warnings"), told);
+            told.into_iter()
+                .find(|w| w.contains("without the thin-wall cap"))
+                .expect("the warning")
+        };
+        let asked = warned(ThinWallSetting::On(ThinWalls {
+            size_per_thickness: Ratio::new(3.0),
+            thinnest_per_size: Ratio::new(0.03),
+        }));
+        for part in [
+            "boundary",
+            "thin_walls.size_per_thickness 3",
+            "thin_walls.thinnest_per_size 0.03",
+            "elements of size_mm",
+        ] {
+            assert!(asked.contains(part), "{part}: {asked}");
+        }
+        assert!(!warned(ThinWallSetting::Default).contains("thin_walls"));
+        std::fs::remove_dir_all(root.parent().expect("the scratch directory")).unwrap();
+    }
+
+    /// Given runs that fail under the thin-wall cap and again without it; when the caller gave `thin_walls`; then the error is the second
+    /// run's and says that thin walls were tried first, with that error; without the setting, it is the second run's alone.
+    /// oracle: property the walls a caller asked for are not the cause of an error at `size_mm`, so the text must not say that they are
+    #[test]
+    fn a_failure_with_and_without_the_cap_says_both() {
+        let run = |cap: &mut Cap| -> Result<(), Error> {
+            cap.used = cap.on;
+            Err(Error::Failed {
+                what: "mesh",
+                detail: if cap.on { "first" } else { "second" }.into(),
+            })
+        };
+        let walls = ThinWallSetting::On(ThinWalls::default());
+        let detail = |asked| match or_without_cap_of(asked, run) {
+            Err(Error::Failed { detail, .. }) => detail,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(detail(ThinWallSetting::Default), "second");
+        let both = detail(walls);
+        assert!(
+            both.starts_with("second; ") && both.contains("mesh: first"),
+            "{both}"
+        );
+        let settings = Settings {
+            thin_walls: ThinWallSetting::On(ThinWalls {
+                size_per_thickness: Ratio::new(2.0),
+                ..ThinWalls::default()
+            }),
+            growth: Some(Ratio::new(0.5)),
+            ..Settings::default()
+        };
+        let failed = || Error::Failed {
+            what: "mesh",
+            detail: "second".into(),
+        };
+        let told = settings.blame(failed()).to_string();
+        assert!(
+            told.contains("growth 0.5") && !told.contains("thin_walls"),
+            "{told}"
+        );
     }
 
     /// Given a plate that meshes under the thin-wall cap and a prism with no thin wall; when each is meshed into a run; then the run

@@ -40,7 +40,7 @@ pub(crate) fn write_mesh_files(dir: &Path, mesh: &VolumeMesh) -> Result<(), Erro
 }
 
 /// The file of a run whose mesh was made without the thin-wall cap because the run under it failed (spec E4-09, Run):
-/// `{"dropped": "<the error under the cap>"}`. Any other run has none.
+/// `{"dropped": "<the error under the cap>"}`, which also names the `thin_walls` the caller gave. Any other run has none.
 pub(crate) const CAP_NOTE: &str = "thin_wall_cap.json";
 
 /// Writes [`CAP_NOTE`] with `error` into `dir`.

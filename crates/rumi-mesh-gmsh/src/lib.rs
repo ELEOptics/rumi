@@ -72,6 +72,11 @@ pub enum Error {
     /// The report holds every violation, each naming its check and the element or face; [`mesh_step`]
     /// passes it through. `Display` shows the first 10 and then `; and <k> more`, or `no check ran`.
     InvalidMesh(Report),
+    /// A [`GmshSettings`] value is out of its range ([`GmshSettings::check`]).
+    Setting {
+        /// The setting by its name in `params.json`, the value and the range.
+        detail: String,
+    },
     /// The Tet10 mesh [`open_mesh`] read has elements folded by a curved edge, on which no displacement can be
     /// solved (ADR-0099). [`mesh_step`] passes it through. `Display` starts with `invalid mesh`, says how many there
     /// are and where the first is, and what to ask for instead.
@@ -94,6 +99,7 @@ impl std::fmt::Display for Error {
                 write!(f, "gmsh faces.json: {stderr}")
             }
             Error::GmshFailed { status, stderr } => write!(f, "gmsh failed ({status}): {stderr}"),
+            Error::Setting { detail } => write!(f, "{detail}"),
             Error::Io(e) => write!(f, "gmsh run directory: {e}"),
             Error::Mesh(e) => write!(f, "gmsh output: {e}"),
             Error::Names(e) => write!(f, "gmsh names.json read: {e}"),
@@ -203,12 +209,99 @@ pub fn mesh_step_spec(
         spec.size,
         spec.order,
         spec.boolean_tolerance,
+        &GmshSettings::default(),
+        runs_root,
+    )
+}
+
+/// The caller's settings of a Gmsh mesh besides its [`MeshSpec`] (spec E8-01, `mesh`), each Gmsh's own default when `None`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct GmshSettings {
+    /// How many elements Gmsh aims for around a full circle, so a curved face is finer than a flat one
+    /// (`Mesh.MeshSizeFromCurvature`). At least 3; `None` is off.
+    pub elements_per_turn: Option<u32>,
+    /// The smallest element size Gmsh may choose (`Mesh.MeshSizeMin`). Above zero and at most the mesh's size; `None` is none.
+    pub min_size: Option<Length>,
+}
+
+impl GmshSettings {
+    /// The least [`Self::elements_per_turn`] (a count): fewer do not go around a circle.
+    pub const LEAST_PER_TURN: u32 = 3;
+
+    /// # Errors
+    /// [`Error::Setting`] for a value out of its range at the mesh size `size`, naming the setting as `params.json` and the
+    /// `mesh` tool do.
+    pub fn check(&self, size: Length) -> Result<(), Error> {
+        let bad = |detail: String| Err(Error::Setting { detail });
+        if let Some(n) = self.elements_per_turn.filter(|n| *n < Self::LEAST_PER_TURN) {
+            return bad(format!(
+                "elements_per_turn: {n} must be at least {}",
+                Self::LEAST_PER_TURN
+            ));
+        }
+        let (h, given) = (size.value(), self.min_size.map(Length::value));
+        if let Some(least) = given.filter(|m| !(*m > 0.0 && *m <= h)) {
+            return bad(format!(
+                "min_size_mm: {least} must be above 0 and at most the mesh's size, {h} mm"
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// [`mesh_step_spec`] with the caller's `settings`. The run's `params.json` also holds each setting given (`elements_per_turn`,
+/// `min_size_mm`), and its `mesh.py` the lines that read them, so a run with a setting is a run of its own, and one with none is
+/// [`mesh_step_spec`]'s, script and id.
+///
+/// # Errors
+/// [`GmshSettings::check`]'s; then [`mesh_step_spec`]'s.
+pub fn mesh_step_set(
+    step: &Path,
+    spec: &MeshSpec,
+    settings: &GmshSettings,
+    runs_root: &Path,
+) -> Result<(Run, VolumeMesh), Error> {
+    settings.check(spec.size)?;
+    mesh_step_ordered(
+        OsStr::new("python3"),
+        step,
+        spec.size,
+        spec.order,
+        spec.boolean_tolerance,
+        settings,
         runs_root,
     )
 }
 
 /// The Gmsh driver the run directory gets as `mesh.py`.
 const MESH_PY: &str = include_str!("mesh.py");
+
+/// The line of [`MESH_PY`] that sets the largest element size; the settings' lines go after it.
+const SIZE_LINE: &str =
+    "    gmsh.option.setNumber(\"Mesh.MeshSizeMax\", params[\"mesh_size_mm\"])\n";
+
+/// [`MESH_PY`], and with a setting given the lines that read it. The script is an input of the run, so it changes only for a run that
+/// has a setting.
+fn script(settings: &GmshSettings) -> String {
+    let mut lines = SIZE_LINE.to_string();
+    for (given, option, key) in [
+        (
+            settings.elements_per_turn.is_some(),
+            "Mesh.MeshSizeFromCurvature",
+            "elements_per_turn",
+        ),
+        (
+            settings.min_size.is_some(),
+            "Mesh.MeshSizeMin",
+            "min_size_mm",
+        ),
+    ] {
+        if given {
+            lines += &format!("    gmsh.option.setNumber(\"{option}\", params[\"{key}\"])\n");
+        }
+    }
+    MESH_PY.replacen(SIZE_LINE, &lines, 1)
+}
 
 fn mesh_step_with(
     python: &OsStr,
@@ -222,6 +315,7 @@ fn mesh_step_with(
         mesh_size,
         ElementOrder::Linear,
         IMPORT_BOOLEAN.length(),
+        &GmshSettings::default(),
         runs_root,
     )
 }
@@ -232,6 +326,7 @@ fn mesh_step_ordered(
     mesh_size: Length,
     order: ElementOrder,
     boolean_tolerance: Length,
+    settings: &GmshSettings,
     runs_root: &Path,
 ) -> Result<(Run, VolumeMesh), Error> {
     check_version(python)?;
@@ -259,11 +354,17 @@ fn mesh_step_ordered(
     if order == ElementOrder::Quadratic {
         params["order"] = 2.into();
     }
-    let params = params.to_string();
+    if let Some(n) = settings.elements_per_turn {
+        params["elements_per_turn"] = n.into();
+    }
+    if let Some(least) = settings.min_size {
+        params["min_size_mm"] = least.value().into();
+    }
+    let (params, script) = (params.to_string(), script(settings));
     let mut inputs: Vec<(&str, &[u8])> = vec![
         ("input.step", &step_bytes),
         ("params.json", params.as_bytes()),
-        ("mesh.py", MESH_PY.as_bytes()),
+        ("mesh.py", script.as_bytes()),
     ];
     if let Some(faces) = &faces_bytes {
         inputs.push(("faces.json", faces));
@@ -664,6 +765,87 @@ mod tests {
             serde_json::from_slice(&std::fs::read(a.dir.join("params.json")).unwrap()).unwrap();
         assert_eq!(params["boolean_tolerance_mm"], 1e-3);
         assert_ne!(a.id, b.id);
+    }
+
+    /// The fixture `step` meshed with `settings` at `size` mm: the run and its count of boundary triangles.
+    fn set(step: &str, size: f64, settings: GmshSettings, root: &Path) -> (Run, usize) {
+        let step = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/step")
+            .join(step);
+        let spec = MeshSpec {
+            size: Length::new(size),
+            order: ElementOrder::Linear,
+            boolean_tolerance: IMPORT_BOOLEAN.length(),
+        };
+        let (run, mesh) =
+            mesh_step_set(&step, &spec, &settings, root).unwrap_or_else(|e| panic!("{e}"));
+        let triangles = mesh.boundary.values().map(Vec::len).sum();
+        (run, triangles)
+    }
+
+    /// Given a STEP with curved faces; when no setting is given; then the run's script is `mesh.py` to the byte, its `params.json`
+    /// names no setting, and it is `mesh_step_spec`'s run. With 24 elements per turn there are more triangles, and with a smallest
+    /// size as large as the mesh's no more than with none; each is a run of its own whose `params.json` holds it.
+    /// Oracle: property spec E2-04 (a run of the same inputs is the same run); metamorphic a finer curved face has more triangles.
+    #[test]
+    fn a_setting_reaches_gmsh_and_none_keeps_the_run() {
+        let root = fresh_dir("rumi-mesh-gmsh-settings");
+        let read = |run: &Run, name: &str| std::fs::read_to_string(run.dir.join(name)).unwrap();
+        let none = GmshSettings::default();
+        let (plain, default) = set("sphere.step", 5.0, none, &root);
+        assert_eq!(read(&plain, "mesh.py"), MESH_PY);
+        let params: serde_json::Value = serde_json::from_str(&read(&plain, "params.json")).unwrap();
+        assert_eq!(params.as_object().unwrap().len(), 3, "{params}");
+        let step =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/sphere.step");
+        let (again, _) = mesh_step(&step, Length::new(5.0), &root).unwrap();
+        assert!(again.hit && again.id == plain.id);
+
+        let turn = GmshSettings {
+            elements_per_turn: Some(24),
+            ..none
+        };
+        let (fine, more) = set("sphere.step", 5.0, turn, &root);
+        assert!(more > default, "{more} against {default}");
+        assert_ne!(fine.id, plain.id);
+        let params: serde_json::Value = serde_json::from_str(&read(&fine, "params.json")).unwrap();
+        assert_eq!(params["elements_per_turn"], 24);
+
+        let both = GmshSettings {
+            min_size: Some(Length::new(5.0)),
+            ..turn
+        };
+        let (held, fewer) = set("sphere.step", 5.0, both, &root);
+        assert!(fewer < more, "{fewer} against {more}");
+        let params: serde_json::Value = serde_json::from_str(&read(&held, "params.json")).unwrap();
+        assert_eq!(params["min_size_mm"], 5.0);
+    }
+
+    /// Given a setting out of its range; when it is checked; then it is refused by name.
+    /// Oracle: property each range as `GmshSettings` states it.
+    #[test]
+    fn a_setting_out_of_range_is_refused_by_name() {
+        let none = GmshSettings::default();
+        let turn = |n| GmshSettings {
+            elements_per_turn: Some(n),
+            ..none
+        };
+        let least = |v: f64| GmshSettings {
+            min_size: Some(Length::new(v)),
+            ..none
+        };
+        for (settings, name) in [
+            (turn(0), "elements_per_turn"),
+            (turn(2), "elements_per_turn"),
+            (least(0.0), "min_size_mm"),
+            (least(f64::NAN), "min_size_mm"),
+            (least(5.1), "min_size_mm"),
+        ] {
+            let e = settings.check(Length::new(5.0)).unwrap_err().to_string();
+            assert!(e.contains(name), "{e}");
+        }
+        assert!(turn(3).check(Length::new(5.0)).is_ok());
+        assert!(least(5.0).check(Length::new(5.0)).is_ok());
     }
 
     #[test]

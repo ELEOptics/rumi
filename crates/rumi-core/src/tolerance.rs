@@ -233,6 +233,13 @@ pub const PLANAR_SNAP: DistTol = DistTol(Length::new(1e-9));
 /// cancellation (a saddle).
 pub const MESH_ANGLE: AngTol = AngTol(0.3);
 
+/// How far apart the outward normals of two boundary triangles of one tag may be for the edge between them to be inside a smooth face
+/// rather than an edge of the part, and for the restoring step to put their quad on its other diagonal (specs E4-08, E4-09). 0.3 rad
+/// (angle), the value of `MESH_ANGLE`: at the default a smooth surface turns by less than that across one triangle. It is not
+/// `MESH_ANGLE` itself, because a caller may ask for a finer or a coarser surface, and what is an edge of the part must not change
+/// with that.
+pub const FEATURE_ANGLE: AngTol = AngTol(0.3);
+
 /// A surface mesh's area and volume against OCCT's `<stem>.mass.json` for a solid without a B-spline face (spec
 /// E4-05, O3): `|mesh - occt| <= MESH_OCCT_REL * max(1, |occt|)`. 5e-3 (dimensionless). An inscribed polyhedron
 /// lies inside the solid by at most `MESH_CHORD` everywhere on a curved face, so its volume deficit is at most
@@ -779,6 +786,15 @@ mod tests {
         assert!(split > 3.3e-6, "OCCT does not split a rim 3.3e-6 mm off");
         assert!(split < 8.6e-5, "OCCT splits a rim 8.6e-5 mm off");
         assert!(split < IMPORT_BOOLEAN.length().value());
+    }
+
+    /// Given the angle that tells an edge of the part from a smooth face, and the surface mesher's default angle; then they are equal, so
+    /// naming the first changed no mesh.
+    /// oracle: property the user's "Approve all groups", 2026-12-26: every default stays at its value
+    #[test]
+    fn the_feature_angle_is_the_default_surface_angle() {
+        assert_eq!(FEATURE_ANGLE.radians(), MESH_ANGLE.radians());
+        assert_eq!(FEATURE_ANGLE.radians(), 0.3);
     }
 
     #[test]
