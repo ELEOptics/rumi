@@ -21,10 +21,6 @@ December 2026 nobody has compared rumi with a plate with a hole (Kirsch), a cyli
 Take one from [the verification page](docs/verification.md) and compare it with the book. AI wrote most of them, so this
 is real work and not a formality.
 
-**Finish Linux.** rumi builds and works there, but four tests compare with meshes that were recorded on a Mac, and the
-meshes come out differently on Linux ([why](agent_docs/knowledge/11-quirks.md), 26 December 2026). They need a
-comparison that holds on both. Then GitHub can check every pull request on Linux as well.
-
 **Make the mesher sturdier.** It reaches its quality target on 11 of 33 public NIST parts.
 [The census](agent_docs/knowledge/16-under-bar-census.md) gives a cause for each of the others,
 [`fixtures/repro/`](fixtures/repro) holds small cases that fail, and
