@@ -287,10 +287,11 @@ impl Run {
 }
 
 /// Re-hashes the files each of `run.manifest.upstream_outputs` records, under `root`, and returns the
-/// first (in id then file order) that differs or is missing. The upstream's own manifest is not read.
+/// first (in id then file order) that differs or is missing, or else the first the upstream's manifest lists
+/// now and `run` did not record: the upstream was made again since.
 pub fn check_upstream(root: &Path, run: &Run) -> Result<(), Stale> {
     for (up, files) in &run.manifest.upstream_outputs {
-        if let Some(file) = first_mismatch(&root.join(up), files) {
+        if let Some(file) = first_change(&root.join(up), files) {
             return Err(Stale {
                 upstream: RunId(up.clone()),
                 file,
@@ -298,6 +299,21 @@ pub fn check_upstream(root: &Path, run: &Run) -> Result<(), Stale> {
         }
     }
     Ok(())
+}
+
+/// The first output of the run in `dir` that is not as `files` recorded it: a [`first_mismatch`], or one the run's
+/// manifest lists and `files` does not. A run that listed no outputs when it was read records no files, and is not
+/// checked.
+fn first_change(dir: &Path, files: &BTreeMap<String, String>) -> Option<String> {
+    first_mismatch(dir, files).or_else(|| {
+        let mut listed = manifest_in(dir)?.outputs.into_keys();
+        listed.find(|name| !files.is_empty() && !files.contains_key(name))
+    })
+}
+
+/// The manifest of the run in `dir`, when there is one that parses.
+fn manifest_in(dir: &Path) -> Option<Manifest> {
+    serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).ok()?).ok()
 }
 
 /// The first of `files` (relative path to hex SHA-256) that is missing under `dir` or hashes differently.
@@ -348,8 +364,7 @@ fn identify(
 
 /// The manifest of `dir` when it is a complete run of this build whose files hash as listed.
 fn complete(dir: &Path) -> Option<Manifest> {
-    let manifest: Manifest =
-        serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).ok()?).ok()?;
+    let manifest = manifest_in(dir)?;
     let this = build()?;
     if manifest.outputs.is_empty() || manifest.build.as_deref() != Some(this) {
         return None;
@@ -358,7 +373,7 @@ fn complete(dir: &Path) -> Option<Manifest> {
     let upstream_ok = manifest
         .upstream_outputs
         .iter()
-        .all(|(up, files)| first_mismatch(&root.join(up), files).is_none());
+        .all(|(up, files)| first_change(&root.join(up), files).is_none());
     (first_mismatch(dir, &manifest.outputs).is_none() && upstream_ok).then_some(manifest)
 }
 

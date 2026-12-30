@@ -14,9 +14,9 @@ manifest (ADR-0010), run reuse (spec E2-04) and an in-process job table.
   `<id>.tmp-<pid>-<n>` beside `root/<id>`; write the files there, then call `Run::finish`.
   It never reuses an existing temporary directory. It hashes each upstream's listed files on disk:
   one that differs from that upstream's own manifest is `StartError::Stale(Stale)`; the hashes
-  read become `upstream_outputs`, and a hit needs them still to hash as recorded.
+  read become `upstream_outputs`, and a hit needs them still to hash as recorded, with no output added.
 - `check_upstream(root, &run)`: re-hashes the files `run.manifest.upstream_outputs` records and returns
-  `Stale { upstream, file }` for the first that differs or is missing.
+  `Stale { upstream, file }` for the first that differs or is missing, or that the upstream lists now and did not then.
 - `Run::finish(self)`: hashes every file into `outputs`, writes `manifest.json` last, then renames the
   directory to `root/<id>` (a run of another build is renamed aside and removed; a complete run of this
   build already there wins and this copy is dropped). An unfinished run is never visible. A failed `finish` removes its temporary directory; if the second rename fails, the run renamed aside goes back to `root/<id>`, or is removed when that fails too (for example a complete run is already there).
