@@ -1791,8 +1791,13 @@ fn mesher_of(run: &Run, field: &str) -> Result<Mesher, ToolError> {
     }
 }
 
+/// Which mesh the warnings a `hex-lenses` run repeats are of: added to each of its texts, and on stderr a line of its own.
+const OF_THE_GMSH_MESH: &str = "This is of the Gmsh mesh before hex_solids replaced its lenses: the hexahedra have \
+                                faces of their own, which no repair moved";
+
 /// What the mesh run `run` (request `field`) warns of, by its mesher. A `hex-lenses` run keeps nothing of its own: it
-/// gives what the Gmsh run it was made from keeps, and says that this is of the mesh before the lenses were replaced.
+/// gives what the Gmsh run it was made from keeps, and says that this is of the mesh before the lenses were replaced, also on
+/// stderr, where the Gmsh step printed its texts before that.
 fn run_warnings(run: &Run, field: &str, runs_root: &Path) -> Result<Vec<String>, ToolError> {
     match mesher_of(run, field)? {
         Mesher::Gmsh => rumi_mesh_gmsh::run_warnings(&run.dir)
@@ -1803,11 +1808,15 @@ fn run_warnings(run: &Run, field: &str, runs_root: &Path) -> Result<Vec<String>,
             for made_from in &run.manifest.upstream {
                 let gmsh_run = open_run(field, made_from.as_str(), runs_root)?;
                 for text in run_warnings(&gmsh_run, field, runs_root)? {
-                    texts.push(format!(
-                        "{text}. This is of the Gmsh mesh before hex_solids replaced its lenses: the hexahedra have \
-                         faces of their own, which no repair moved"
-                    ));
+                    texts.push(format!("{text}. {OF_THE_GMSH_MESH}"));
                 }
+            }
+            if !texts.is_empty() {
+                // Not `eprintln!`, which panics when stderr is closed: the mesh is made.
+                let _ = std::io::Write::write_fmt(
+                    &mut std::io::stderr(),
+                    format_args!("warning: {OF_THE_GMSH_MESH}\n"),
+                );
             }
             Ok(texts)
         }

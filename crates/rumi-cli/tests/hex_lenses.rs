@@ -684,3 +684,35 @@ fn a_thermal_run_on_hex_lenses_takes_the_gmsh_settings() {
     let manifest = read_json(&root.join(&thermal).join("manifest.json"));
     assert_eq!(manifest["upstream"], json!([meshed]));
 }
+
+/// Given `triplet.step` at 3.9 mm, `quadratic`, whose Gmsh mesh is repaired; when `rumi` runs `mesh` and `thermal_steady` with
+/// `hex_solids`, and `mesh` without it; then stderr says on exactly one line of its own, for each of the first two, that
+/// the warning is of the Gmsh mesh before the lenses were replaced, and not at all for the third (CR #3568).
+#[test]
+fn the_command_line_says_which_mesh_a_repair_is_of() {
+    const SENTENCE: &str = "This is of the Gmsh mesh before hex_solids replaced its lenses: the hexahedra have faces of \
+                            their own, which no repair moved";
+    let root = runs("hex_lenses_stderr");
+    std::fs::create_dir_all(&root).unwrap();
+    let stderr_of = |tool: &str, request: &Value| {
+        let path = root.join("request.json");
+        std::fs::write(&path, request.to_string()).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_rumi"))
+            .args([tool.as_ref(), path.as_os_str(), "--runs".as_ref()])
+            .arg(root.join("runs"))
+            .output()
+            .expect("run rumi");
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{tool}: {err}");
+        assert!(err.contains("warning: "), "{tool}: no repair: {err:?}");
+        err
+    };
+    let hex = mesh_request(3.9, true);
+    for (tool, request) in [("mesh", &hex), ("thermal_steady", &thermal_request(&hex))] {
+        let err = stderr_of(tool, request);
+        let lines: Vec<&str> = err.lines().filter(|l| l.contains(SENTENCE)).collect();
+        assert_eq!(lines, [format!("warning: {SENTENCE}")], "{tool}: {err:?}");
+    }
+    let err = stderr_of("mesh", &mesh_request(3.9, false));
+    assert!(!err.contains(SENTENCE), "mesh without hex_solids: {err:?}");
+}
