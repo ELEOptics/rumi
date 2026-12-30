@@ -329,3 +329,32 @@ fn a_repaired_mesh_is_compared_as_the_run_keeps_it() {
     assert!(again.hit && same == mesh && open_mesh(&again.dir).unwrap() == mesh);
     assert_eq!(run_warnings(&again.dir).unwrap(), texts);
 }
+
+/// Given a block whose top is one freeform face folded into three fins, 1 mm apart and 10 mm high, meshed at 0.7 mm; when the run is made; then
+/// it warns that the mesh lies far off that face, and not that it could not be compared.
+/// oracle: property Gmsh made the mesh's nodes on that face, so it lies on a face of the STEP file
+#[test]
+fn a_face_folded_into_fins_is_compared() {
+    let root = fresh("fins");
+    let part = made_by_gmsh(
+        &root,
+        r#"
+fold = [(k / 2, 10 * (i if k % 2 == 0 else 7 - i) / 7) for k in range(6) for i in range(8)]
+points = [occ.addPoint(x, 0, z) for x, z in fold]
+left, right = occ.addPoint(0, 0, -3), occ.addPoint(2.5, 0, -3)
+top = occ.addBSpline(points)
+sides = [occ.addLine(points[-1], right), occ.addLine(right, left), occ.addLine(left, points[0])]
+section = occ.addPlaneSurface([occ.addCurveLoop([top] + sides)])
+solid = [e for e in occ.extrude([(2, section)], 0, 5, 0) if e[0] == 3]
+occ.remove([(0, p) for p in points])
+occ.synchronize()
+occ.convertToNURBS(solid)
+"#,
+    );
+    let (made, _) = linear(&part, 0.7, &root);
+    let texts = run_warnings(&made.dir).unwrap();
+    let [text] = &texts[..] else {
+        panic!("one text: {texts:?}");
+    };
+    assert!(text.contains("far off the part on 1 of its"), "{text}");
+}

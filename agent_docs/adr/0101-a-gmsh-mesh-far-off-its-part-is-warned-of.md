@@ -81,8 +81,10 @@ a face with a smaller radius still was, for which the text names a second size.
   60,344 at the size the text names, which holds for the whole part.
 - The STEP file is read while Gmsh works. That took longer than making the mesh for 1 of the 331 meshes. Comparing took 2 ms (median) and at
   most 1.5 s, on a busy computer.
-- A freeform face with very many knot spans costs seconds. One of 300 by 300 control points took 3 s in all, where a mesh of a plain part takes
-  under one. A search for the nearest point starts from at most 128 points each way, or one to a span; with 8 to each span it took 16 s.
+- A freeform face with very many knot spans takes long and much memory: one of 120 by 120 control points took 3 s in all, and one of 300 by 300
+  took 16 s and 620 MB, where a plain part takes under a second. Most of that is the points a search for the nearest point can start
+  from, 8 to a span each way. Fewer were tried and taken back: on a face folded like fins, of 45 spans or more, the search then ended on
+  the wrong fold, and the face was called not compared.
 - Nothing limits how long the reader may take, so one that never ended would hold a mesh that is ready. It was done with each of the 77 STEP files
   in `fixtures/`, the fetched ones included, within 2.8 s.
 - No run id changes, and neither does what rumi exchanges with Gmsh (`agent_docs/oracles/gmsh.md`). A run from an older rumi has no note, so

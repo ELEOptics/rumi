@@ -24,12 +24,9 @@ use crate::GmshSettings;
 type V = [f64; 3];
 type Uv = (Param, Param);
 
-/// The points of a freeform surface an inversion can start from, to a knot span each way. A count, not a tolerance.
+/// The points of a freeform surface an inversion can start from, to a knot span each way. Fewer make a face of very many spans quicker, but
+/// then a search on a face folded back on itself can start, and end, on the wrong fold. A count, not a tolerance.
 const STARTS: usize = 8;
-
-/// The most of them each way, but at least one to a span: a face of 300 by 300 control points would have 6 million. A count, not a
-/// tolerance.
-const MOST_STARTS: usize = 128;
 
 /// The most faces a warning names one by one. A count, not a tolerance.
 const NAMED: usize = 3;
@@ -380,7 +377,7 @@ impl<'a> PartFace<'a> {
             .flat_map(|&u| vs.iter().map(move |&v| start(u, v)))
             .collect::<Option<_>>()?;
         // A point in a cell of four starts is within half the cell's arc along u and half along v of one of them, and half an
-        // arc is shorter than its chord, unless the piece of a span between two starts turns through more than 3.7 rad.
+        // arc is shorter than its chord, unless an eighth of a span turns through more than 3.7 rad.
         let step = |a: usize, b: usize| dist(starts[a].1, starts[b].1);
         let row = vs.len();
         let reach = if analytic {
@@ -515,17 +512,15 @@ impl<'a> PartFace<'a> {
     }
 }
 
-/// The knots of a direction from `a` to `z`, each span divided into [`STARTS`], or fewer where that makes more than [`MOST_STARTS`].
+/// The knots of a direction from `a` to `z`, each span divided into [`STARTS`].
 fn divided(knots: &[Param], a: Param, z: Param) -> Vec<Param> {
     let mut ends: Vec<f64> = knots.iter().map(|k| k.value()).collect();
     ends.extend([a.value(), z.value()]);
     ends.sort_by(f64::total_cmp);
     ends.dedup();
-    let spans = ends.len().saturating_sub(1).max(1);
-    let starts = (MOST_STARTS / spans).clamp(1, STARTS);
     let inside = ends
         .windows(2)
-        .flat_map(|w| (0..starts).map(move |i| w[0] + (w[1] - w[0]) * i as f64 / starts as f64));
+        .flat_map(|w| (0..STARTS).map(move |i| w[0] + (w[1] - w[0]) * i as f64 / STARTS as f64));
     inside.chain([z.value()]).map(Param::new).collect()
 }
 
@@ -797,15 +792,41 @@ mod tests {
         }
     }
 
-    /// Given a direction of 1, 16, 32, 100 and 300 spans; when it is divided for the points an inversion can start from; then each span has 8, 8, 4, 1 and 1.
-    /// oracle: closed-form at most 128 in all, but one to a span
+    /// Given a patch folded like a row of six fins, 1 mm apart and 10 mm high, of 93 knot spans along the fold and one across; when
+    /// nodes on it, a third of a span apart, are looked at in an order that jumps from leaf to leaf; then each lies on it, and a node half
+    /// way between two leaves does not. A search that starts on the wrong leaf stays there.
+    /// oracle: property a point evaluated on the patch lies on it; closed-form the leaves are 0.5 mm apart
     #[test]
-    fn a_surface_of_many_spans_has_few_starts_to_a_span() {
-        for (spans, each) in [(1, 8), (16, 8), (32, 4), (100, 1), (300, 1)] {
-            let knots: Vec<Param> = (0..=spans).map(|k| Param::new(k as f64)).collect();
-            let starts = divided(&knots, knots[0], knots[spans]);
-            assert_eq!(starts.len(), spans * each + 1, "{spans} spans");
+    fn nodes_on_a_patch_folded_back_on_itself_lie_on_it() {
+        let (leaves, each) = (12, 8);
+        let row = |y: f64| -> Vec<Point3> {
+            let leaf = |k: usize| {
+                (0..each).map(move |i| {
+                    let up = 10.0 * i as f64 / (each - 1) as f64;
+                    let z = if k & 1 == 0 { up } else { 10.0 - up };
+                    point([k as f64 / 2.0, y, z])
+                })
+            };
+            (0..leaves).flat_map(leaf).collect()
+        };
+        let spans = leaves * each - 3;
+        let mut along = vec![Param::new(0.0); 3];
+        along.extend((0..=spans).map(|k| Param::new(k as f64)));
+        along.extend([Param::new(spans as f64); 3]);
+        let across = [0.0, 0.0, 1.0, 1.0].map(Param::new).to_vec();
+        let patch = Surface::new(1, 3, across, along, vec![row(0.0), row(5.0)], None).unwrap();
+        let face = PartFace::new(&patch, Vec::new()).unwrap();
+        let count = 3 * spans;
+        // 100 has no divisor in common with the 279 of them, so this visits each once.
+        let nodes = (0..count).map(|i| {
+            let along = (i * 100 % count) as f64 / 3.0;
+            let at = patch.evaluate(Param::new(0.5), Param::new(along));
+            xyz(at.unwrap())
+        });
+        for node in nodes {
+            assert!(face.holds(&[node]), "{node:?}");
         }
+        assert!(!face.holds(&[[2.75, 2.5, 5.0]]), "between two leaves");
     }
 
     /// Given a torus whose tube, of 3 mm radius, runs 5 mm from its axis, and a sphere of 4 mm, both as patches; when their
