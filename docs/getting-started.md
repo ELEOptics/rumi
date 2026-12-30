@@ -257,6 +257,9 @@ the others wrote:
 }
 ```
 
+To keep an agent from starting more large jobs at once than your computer has memory for, add `"--max-jobs", "2"` to a server's `args`. Further jobs
+then wait for their turn.
+
 Give the agent the [agent guide](agent-guide.md) as well. It says in which order to call the tools, what to check after
 each one and how to fix each error. Ask the agent to check its result against a formula or a finer mesh, as you would
 yourself.

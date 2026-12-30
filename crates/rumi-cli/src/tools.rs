@@ -640,7 +640,7 @@ pub(crate) struct MeshRequest {
     /// `gmsh` only: the smallest element size Gmsh may aim for, in mm (above 0, at most `size_mm`); some elements can still be smaller, for example at a short edge of the part. Absent, none.
     #[serde(default)]
     min_size_mm: Option<f64>,
-    /// For the `mesh` tool only; the thermal tools take it beside `mesh`. The most processor time the whole call may take, in s (a whole number from 1 to 4294967295), all cores together. A call that takes more is stopped with `cpu_limit` and leaves no run. It is not part of the run id. Gmsh is a process of its own and has as much again. Absent, no limit. The same request can pass on a fast machine and stop on a slow one.
+    /// For the `mesh` tool only; the thermal tools take it beside `mesh`. The most processor time the whole call may take, in s (a whole number from 1 to 4294967295). A call that takes more is stopped with `cpu_limit` and leaves no run. It is not part of the run id. Gmsh is a process of its own and has as much again. Absent, no limit. The same request can pass on a fast machine and stop on a slow one.
     #[serde(default, deserialize_with = "max_cpu_s")]
     max_cpu_s: Option<u32>,
 }
@@ -1190,7 +1190,7 @@ pub(crate) struct ThermalRequest {
     /// Thin conducting joints between two regions (default none; ADR-0067). The run splits each interface, so the temperature jumps across it.
     #[serde(default)]
     joints: Vec<JointDto>,
-    /// The most processor time the whole call may take, in s (a whole number from 1 to 4294967295), all cores together. A call that takes more is stopped with `cpu_limit` and leaves no run. It is not part of the run id. Gmsh is a process of its own and has as much again. Absent, no limit. The same request can pass on a fast machine and stop on a slow one.
+    /// The most processor time the whole call may take, in s (a whole number from 1 to 4294967295). A call that takes more is stopped with `cpu_limit` and leaves no run. It is not part of the run id. Gmsh is a process of its own and has as much again. Absent, no limit. The same request can pass on a fast machine and stop on a slow one.
     #[serde(default, deserialize_with = "max_cpu_s")]
     #[expect(dead_code, reason = "crate::call reads it from the request")]
     max_cpu_s: Option<u32>,
@@ -1223,7 +1223,7 @@ pub(crate) struct ThermalTransientRequest {
     density_kg_per_m3: BTreeMap<String, f64>,
     /// Region name to specific heat in J/(kg·K), one entry per region.
     specific_heat_j_per_kg_k: BTreeMap<String, f64>,
-    /// The most processor time the whole call may take, in s (a whole number from 1 to 4294967295), all cores together. A call that takes more is stopped with `cpu_limit` and leaves no run. It is not part of the run id. Gmsh is a process of its own and has as much again. Absent, no limit. The same request can pass on a fast machine and stop on a slow one.
+    /// The most processor time the whole call may take, in s (a whole number from 1 to 4294967295). A call that takes more is stopped with `cpu_limit` and leaves no run. It is not part of the run id. Gmsh is a process of its own and has as much again. Absent, no limit. The same request can pass on a fast machine and stop on a slow one.
     #[serde(default, deserialize_with = "max_cpu_s")]
     #[expect(dead_code, reason = "crate::call reads it from the request")]
     max_cpu_s: Option<u32>,
@@ -1471,7 +1471,7 @@ pub(crate) struct StructuralRequest {
     /// The output time, in s, to read from a transient thermal run (`rumi-thermal-transient`): required there, one of its `output_times_s`; refused for a steady run (default none).
     #[serde(default)]
     time_s: Option<f64>,
-    /// The most processor time the whole call may take, in s (a whole number from 1 to 4294967295), all cores together. A call that takes more is stopped with `cpu_limit` and leaves no run. It is not part of the run id. Gmsh is a process of its own and has as much again. Absent, no limit. The same request can pass on a fast machine and stop on a slow one.
+    /// The most processor time the whole call may take, in s (a whole number from 1 to 4294967295). A call that takes more is stopped with `cpu_limit` and leaves no run. It is not part of the run id. Gmsh is a process of its own and has as much again. Absent, no limit. The same request can pass on a fast machine and stop on a slow one.
     #[serde(default, deserialize_with = "max_cpu_s")]
     #[expect(dead_code, reason = "crate::call reads it from the request")]
     max_cpu_s: Option<u32>,
@@ -2568,7 +2568,7 @@ pub(crate) struct ModalRequest {
     /// A random base shake; adds each face node's and each face's RMS displacement relative to the base (default none).
     #[serde(default)]
     base_shake: Option<BaseShakeDto>,
-    /// The most processor time the whole call may take, in s (a whole number from 1 to 4294967295), all cores together. A call that takes more is stopped with `cpu_limit` and leaves no run. It is not part of the run id. Gmsh is a process of its own and has as much again. Absent, no limit. The same request can pass on a fast machine and stop on a slow one.
+    /// The most processor time the whole call may take, in s (a whole number from 1 to 4294967295). A call that takes more is stopped with `cpu_limit` and leaves no run. It is not part of the run id. Gmsh is a process of its own and has as much again. Absent, no limit. The same request can pass on a fast machine and stop on a slow one.
     #[serde(default, deserialize_with = "max_cpu_s")]
     #[expect(dead_code, reason = "crate::call reads it from the request")]
     max_cpu_s: Option<u32>,

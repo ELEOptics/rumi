@@ -203,11 +203,29 @@ mode's `frequency_Hz`, `participation`, `effective_mass_kg` and the cumulative `
 - `modes` 0, a density, `e_pa` or `nu` out of range, a non-zero mount and a bad shake are
   `invalid_request` before anything is looked up; a shake of a body that is not held is `solve_failed`.
 
+## A limit on processor time
+
+Every tool but `inspect` takes `max_cpu_s`, a whole number of seconds, at least 1. A call that takes more processor time is stopped with `cpu_limit`. Leave it out for no
+limit, which is the default, because the same request takes longer on a slower computer.
+
+- It is useful when you don't know what a request will cost, and it is the only limit that also holds for solving and for Gmsh. When you know what makes the cost, a limit on
+  that is better, because it gives the same outcome on every computer.
+- rumi and Gmsh each compute on one core. So processor time is about the time on the clock when the computer is free, and less when it is busy.
+- The run id doesn't have it. So a call with a higher limit, or with none, finds the run of an earlier one that was in time. A call that was stopped leaves no run, and the
+  time until then is lost; only a mesh that a thermal call had finished is kept.
+- Gmsh has the limit for itself, so a call with `mesher: gmsh` can take up to twice as much.
+- In a thermal request it goes beside `mesh`, not in it.
+- From Rust, your program's `main` has to call `rumi_mcp::one_call()` first, because the call runs in a process of its own.
+
 ## Long calls
 
 Over MCP only, each server (`rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-structural`) also has the tools
 `submit` (`{"tool", "request"}`, returns a `job_id` at once), `status`, `result` and `cancel` (each takes
 `{"job_id"}`). The CLI runs every tool to completion.
+
+Every job starts at once, unless the server was started with `--max-jobs <n>`. Then at most `n` run at a time, and the others wait in their order. A waiting job is
+`running` in `status`, with `"waiting": true`. Use it when several large jobs together would take more memory than the computer has. A job uses one core, so more
+jobs than the computer has cores don't finish sooner. A direct call doesn't wait and isn't counted. A job cancelled while it runs keeps its place until it ends.
 
 ## Errors
 
@@ -226,6 +244,7 @@ Over MCP only, each server (`rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-struc
 | `stale_run` | a run an earlier run was built on (the mesh run of a thermal run) was rewritten since the earlier run read it | run the upstream tool and this one again |
 | `io` | any other file error | check the path and permissions |
 | `not_implemented` | that path has no implementation yet, e.g. two solids of one product under `mesher: inhouse` | do not retry; choose another path (`mesher: gmsh`) |
+| `cpu_limit` | the call took more processor time than its `max_cpu_s` | give a larger `max_cpu_s`, or make the problem smaller (a larger `size_mm`, fewer `modes`) |
 | `unknown_tool` | `submit` names a tool this server does not have (`submit` only; a direct call or the CLI gives `invalid_request`) | use a name from `tools/list` |
 | `unknown_job` | a `job_id` this server did not issue | use the id `submit` returned, from this process |
 | `job_not_done` | `result` on a running job | call `status` until it is `done` |

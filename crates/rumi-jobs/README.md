@@ -27,7 +27,8 @@ manifest (ADR-0010), run reuse (spec E2-04) and an in-process job table.
   `timestamp_unix_s`, `build`, `outputs` (relative path to SHA-256; empty is incomplete),
   `upstream_outputs`; the last three are `serde(default)`.
 - `RunId`: the id; `as_str()` is the directory name.
-- `JobTable`: the in-process job table. `submit`, `status`, `result`, `cancel`, `wait`. Clones share jobs.
+- `JobTable`: the in-process job table. `submit`, `status`, `result`, `cancel`, `wait`. Clones share jobs. `JobTable::at_most(n)` runs
+  at most `n` jobs at once; the others wait in their order, and `waiting` says whether a `Running` job does.
 - `JobId`: `job-<n>-<16 hex>`; `as_str()`, and `parse` for an id a client sent back.
 - `JobStatus`: `Running`, `Done(RunId)`, `Failed(JobFailure)`, `Cancelled`.
 - `JobError`: why `result` has no run id (`NotFound`, `Running`, `Failed`, `Cancelled`).
