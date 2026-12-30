@@ -3,7 +3,6 @@
 
 use std::ffi::OsStr;
 use std::path::Path;
-use std::process::Command;
 
 use rumi_core::tolerance::COINCIDENT;
 use rumi_core::{Area, Length, Point3, Volume};
@@ -181,10 +180,7 @@ pub fn step_import(step: &Path, runs_root: &Path) -> Result<(Run, StepSummary), 
     for (name, bytes) in &inputs {
         std::fs::write(run.dir.join(name), bytes)?;
     }
-    let out = Command::new(python)
-        .args(["-I", "step_import.py"])
-        .current_dir(&run.dir)
-        .output()?;
+    let out = crate::script::run_script(python, "step_import.py", &run.dir)?;
     if !out.status.success() {
         return Err(Error::GmshFailed {
             status: out.status,
