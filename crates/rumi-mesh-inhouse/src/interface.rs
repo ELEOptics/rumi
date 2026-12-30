@@ -3,7 +3,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rumi_core::tolerance::{
-    COINCIDENT, DistTol, MESH_CHORD, OVERLAY_AREA_FACTOR, OVERLAY_MIN_ANGLE, OVERLAY_POINT_BUDGET,
+    AngTol, COINCIDENT, DistTol, MESH_CHORD, OVERLAY_AREA_FACTOR, OVERLAY_MIN_ANGLE,
+    OVERLAY_POINT_BUDGET,
 };
 use rumi_core::{Error, Length, Point3};
 use rumi_mesh::SurfaceMesh;
@@ -210,7 +211,8 @@ fn failed(detail: String) -> Error {
     }
 }
 
-fn min_angle(t: [Point3; 3]) -> f64 {
+/// The smallest angle of a triangle, in rad.
+pub(crate) fn min_angle(t: [Point3; 3]) -> f64 {
     let p = t.map(coords);
     (0..3)
         .map(|k| {
@@ -291,8 +293,14 @@ fn overlaps_counting(fa: &Face, fb: &Face, x: Point3, prune: bool, tested: &mut 
     })
 }
 
-/// Step 4, nested loops: one CDT of both faces' boundary edges, split back by region.
-fn nested(fa: &Face, fb: &Face, max_edge: Length) -> Result<Vec<(Class, [Point3; 3])>, Error> {
+/// Step 4, nested loops: one CDT of both faces' boundary edges, split back by region, aiming for `angle` and with
+/// no triangle under the lesser of it and `OVERLAY_MIN_ANGLE`.
+fn nested(
+    fa: &Face,
+    fb: &Face,
+    max_edge: Length,
+    angle: AngTol,
+) -> Result<Vec<(Class, [Point3; 3])>, Error> {
     let name = format!("{}:{} and {}:{}", fa.mesh, fa.tag, fb.mesh, fb.tag);
     let all_nodes = || fa.edges.iter().chain(&fb.edges).flatten();
     let first = coords(*all_nodes().next().expect("a face has an edge"));
@@ -353,7 +361,7 @@ fn nested(fa: &Face, fb: &Face, max_edge: Length) -> Result<Vec<(Class, [Point3;
     let result = cdt.refine(
         RefinementParameters::<f64>::default()
             .keep_constraint_edges()
-            .with_angle_limit(AngleLimit::from_rad(OVERLAY_MIN_ANGLE.radians()))
+            .with_angle_limit(AngleLimit::from_rad(angle.radians()))
             .with_max_allowed_area(area)
             .with_max_additional_vertices(OVERLAY_POINT_BUDGET)
             .exclude_outer_faces(false),
@@ -413,11 +421,18 @@ fn nested(fa: &Face, fb: &Face, max_edge: Length) -> Result<Vec<(Class, [Point3;
         if !a_up {
             t.swap(1, 2);
         }
-        if min_angle(t) < OVERLAY_MIN_ANGLE.radians() {
+        let floor = angle.radians().min(OVERLAY_MIN_ANGLE.radians());
+        if min_angle(t) < floor {
+            // Rounded down: the floor is the caller's `min_angle_deg` where that is under the default, so only an angle under this one helps.
+            let least = (min_angle(t).to_degrees() * 100.0).floor() / 100.0;
+            let hint = if least > 0.0 {
+                format!("; it may mesh with a min_angle_deg under {least:.2}")
+            } else {
+                String::new()
+            };
             return Err(failed(format!(
-                "{name}: an overlaid triangle has a {:.2} degree angle, under the {:.0} degree floor",
-                min_angle(t).to_degrees(),
-                OVERLAY_MIN_ANGLE.radians().to_degrees()
+                "{name}: an overlaid triangle has a {least:.2} degree angle, under the {:.0} degree floor{hint}",
+                floor.to_degrees()
             )));
         }
         out.push((class, t));
@@ -903,6 +918,20 @@ pub fn overlay_at(
     max_edge: Length,
     chord: DistTol,
 ) -> Result<Overlaid, Error> {
+    overlay_angled(input, max_edge, chord, OVERLAY_MIN_ANGLE)
+}
+
+/// [`overlay_at`] aiming for `angle`, the surfaces' own smallest angle, in an overlaid triangle.
+///
+/// # Errors
+/// As [`overlay`], for an overlaid triangle under 20 degrees, or under `angle` where that is less. Two boundaries close together can keep a
+/// triangle from the angle aimed for, so one between 20 degrees and a larger `angle` is kept.
+pub fn overlay_angled(
+    input: &[SurfaceMesh],
+    max_edge: Length,
+    chord: DistTol,
+    angle: AngTol,
+) -> Result<Overlaid, Error> {
     let projected = conform_at(&project(input)?, chord.length().value())?;
     let meshes = &projected[..];
     let faces = faces_of(meshes);
@@ -922,7 +951,7 @@ pub fn overlay_at(
                     .map(|t| (Class::Shared, t.map(|i| meshes[fa.mesh].nodes[i])))
                     .collect()
             } else {
-                nested(fa, fb, max_edge)?
+                nested(fa, fb, max_edge, angle)?
             };
             if tris.iter().any(|(c, _)| *c == Class::Shared) {
                 plans.push(Plan {

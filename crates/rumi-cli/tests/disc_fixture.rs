@@ -18,9 +18,11 @@ use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
+mod replay;
 /// `rumi-structural`'s test tolerances, one definition for both crates' tests.
 #[path = "../../rumi-structural/tests/tolerances.rs"]
 mod tolerances;
+use replay::{RECORDED_MESHES, same_stretch_where_meshes_meet};
 use tolerances::{DISC_LOAD_REL, DISC_STRESS_REL, MIRROR_REPLAY_REL};
 
 /// The disc and its load (`fixtures/disc/README.md`): D, t and w in m, p in Pa.
@@ -69,9 +71,8 @@ fn stress_difference_pa(load: f64, x_mm: f64, y_mm: f64) -> f64 {
     2.0 * load / (PI * T) * (term(r - y) + term(r + y))
 }
 
-#[test]
-fn committed_export_holds_the_disc_closed_form() {
-    let export = fixture("disc/export/structural.stress.json");
+/// The disc's stress export against statics and the closed form.
+fn holds_the_disc_closed_form(export: &Value) {
     assert_eq!(export["version"], 1);
     let load = P_PA * W * T;
 
@@ -134,6 +135,11 @@ fn committed_export_holds_the_disc_closed_form() {
         .as_f64()
         .expect("peak_tensile_Pa");
     assert!(peak > 0.0, "peak tensile {peak} Pa");
+}
+
+#[test]
+fn committed_export_holds_the_disc_closed_form() {
+    holds_the_disc_closed_form(&fixture("disc/export/structural.stress.json"));
 }
 
 /// Runs `rumi <tool>` from the repository root with `request` on stdin; returns the run id it prints.
@@ -232,6 +238,13 @@ fn committed_requests_give_the_committed_export() {
     let structural = rumi("structural_static", &request, &runs);
     let fresh = read_json(&runs.join(&structural).join("export.json"));
     let kept = fixture("disc/export/structural.stress.json");
+    holds_the_disc_closed_form(&fresh);
+    // Not the displacement: the disc stands on a flat 6 mm wide, and each mesh lets it rock by its own few 1e-6 rad.
+    same_stretch_where_meshes_meet("disc", &fresh, &kept);
+    if !RECORDED_MESHES {
+        println!("disc: run {structural} gives the committed export's results on another mesh");
+        return;
+    }
     // The ids are the recording's (a later build gives others); a force that is zero in the closed form
     // is round-off, so the reactions are compared below against the one that is not.
     assert_same("disc", &fresh, &kept, &["run", "upstream", "reactions"]);

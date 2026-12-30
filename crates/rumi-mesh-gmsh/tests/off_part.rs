@@ -11,7 +11,9 @@ use rumi_core::Length;
 use rumi_core::tolerance::{IMPORT_BOOLEAN, IMPORT_HEAL};
 use rumi_jobs::Run;
 use rumi_mesh::VolumeMesh;
-use rumi_mesh_gmsh::{ElementOrder, Error, MeshSpec, mesh_step_spec, run_warnings};
+use rumi_mesh_gmsh::{
+    ElementOrder, Error, GmshSettings, MeshSpec, mesh_step_set, mesh_step_spec, run_warnings,
+};
 
 fn fresh(name: &str) -> PathBuf {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("rumi-off-part-{name}"));
@@ -26,13 +28,16 @@ fn step(name: &str) -> PathBuf {
         .join(name)
 }
 
-fn linear(step: &Path, size: f64, root: &Path) -> (Run, VolumeMesh) {
-    let spec = MeshSpec {
+fn spec(size: f64) -> MeshSpec {
+    MeshSpec {
         size: Length::new(size),
         order: ElementOrder::Linear,
         boolean_tolerance: IMPORT_BOOLEAN.length(),
-    };
-    mesh_step_spec(step, &spec, root).unwrap()
+    }
+}
+
+fn linear(step: &Path, size: f64, root: &Path) -> (Run, VolumeMesh) {
+    mesh_step_spec(step, &spec(size), root).unwrap()
 }
 
 /// The STEP file that Gmsh writes into `root` after the lines of Python `make`, in which `occ` makes the part.
@@ -114,6 +119,28 @@ fn a_rim_cut_off_by_its_elements_is_told_with_a_size_that_follows_it() {
     assert_eq!(run_warnings(&followed.dir).unwrap(), [""; 0], "at {size}");
 }
 
+/// Given the same ring at the same 3.2 mm; when it is meshed again with the `elements_per_turn` that the warning names; then nothing is
+/// warned of, and it takes fewer elements than the size the warning names, which holds for the whole part.
+/// oracle: property a circle of twelve elements lies 1 - cos(15 degrees) = 0.034 of its radius off at most
+#[test]
+fn the_elements_per_turn_that_the_warning_names_follow_the_rim() {
+    let (root, part) = (fresh("turn"), step("nist/nist_ftc_11_asme1_rb.stp"));
+    let (made, _) = linear(&part, 3.2, &root);
+    let texts = run_warnings(&made.dir).unwrap();
+    let named = between(&texts[0], "elements_per_turn ", " ");
+    let settings = GmshSettings {
+        elements_per_turn: Some(named.parse().unwrap()),
+        ..GmshSettings::default()
+    };
+    let (turned, mesh) = mesh_step_set(&part, &spec(3.2), &settings, &root).unwrap();
+    assert_eq!(run_warnings(&turned.dir).unwrap(), [""; 0], "at {named}");
+    let size = between(&texts[0], "an element size of ", " mm or less");
+    let (_, fine) = linear(&part, size.parse().unwrap(), &root);
+    let (turned, fine) = (mesh.tets.len(), fine.tets.len());
+    println!("{turned} elements, {fine} at {size} mm");
+    assert!(turned < fine, "{turned} elements, {fine} at {size} mm");
+}
+
 /// Given a cone meshed at 2.9 mm; when its run is made; then nothing is warned of: the few elements that meet at the tip each turn
 /// through much of a circle at every size, so the cone is judged by the radius of its base.
 /// oracle: property the reference measurement of ADR-0101 (Gmsh's own closest points) has this mesh 0.361 mm off at most, 0.375
@@ -151,14 +178,18 @@ fn a_part_rumi_cannot_read_is_meshed_and_not_compared() {
     assert_eq!(run_warnings(&run.dir).unwrap(), [""; 0]);
 }
 
-/// Given a cone cut off at half its height, which goes all the way round, so that its file has an edge where the round face meets
-/// itself and `rumi-step` makes a solid of it that a debug build's checks refuse; when it is meshed; then it is compared all the same.
-/// oracle: property the comparison reads surfaces and no edges; and at 2 mm the 31 mm round the narrow end take 16 elements, far
+/// Given a round part whose side is lofted through three circles, so that its file has an edge where the side meets itself and
+/// `rumi-step` makes a solid of it that a debug build's checks refuse; when it is meshed; then it is compared all the same.
+/// oracle: property the comparison reads surfaces and no edges; and at 2 mm the 31 mm round the narrowest circle take 16 elements, far
 /// over the seven of ADR-0101, so there is nothing to warn of
 #[test]
 fn a_part_whose_edges_fail_a_check_is_compared() {
-    let root = fresh("frustum");
-    let part = made_by_gmsh(&root, "occ.addCone(0, 0, 0, 0, 0, 10, 10, 5)");
+    let root = fresh("loft");
+    let part = made_by_gmsh(
+        &root,
+        "rings = [occ.addCurveLoop([occ.addCircle(0, 0, z, r)]) for z, r in ((0, 10), (10, 7), (20, 5))]\n\
+         occ.addThruSections(rings, makeSolid=True)",
+    );
     let (run, _) = linear(&part, 2.0, &root);
     assert_eq!(run_warnings(&run.dir).unwrap(), [""; 0]);
 }

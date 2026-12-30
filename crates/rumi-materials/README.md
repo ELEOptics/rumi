@@ -1,5 +1,8 @@
 # rumi-materials
 
+A part of [rumi](https://github.com/ELEOptics/rumi). To use rumi, start with `rumi-fea` (Rust) or `rumi-cli` (command
+line); this page is for people who work on this part.
+
 Cited thermo-mechanical records of materials (mount metals, glasses and mirror substrates), each constant
 over a validity range, looked up by name and temperature (ADR-0020). A convenience for a caller building the
 per-region values a solver takes: no solver API takes a material name, and a name is never a key shared

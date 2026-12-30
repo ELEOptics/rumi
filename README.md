@@ -13,7 +13,7 @@ for Rust Unified Multi-physics Implementation.
 <img src="docs/images/lens-barrel.svg" width="660" alt="Three lenses in a barrel, cut open and colored by temperature. The first lens is the hottest, 18 K above the barrel at its center.">
 
 *Three glass lenses in an aluminum barrel absorb 1 W of sunlight. rumi built this assembly from its dimensions, meshed
-it, solved it and drew it: `cargo run -p rumi-structural --example lens_barrel`.*
+it, solved it and drew it: `cargo run -p rumi-fea --example lens_barrel`.*
 
 ## Try it
 
@@ -24,14 +24,14 @@ git clone https://github.com/ELEOptics/rumi.git
 ```
 
 ```bash
-cd rumi && cargo run -p rumi-structural --example heated_mirror
+cd rumi && cargo run -p rumi-fea --example heated_mirror
 ```
 
 This makes the back of a glass mirror 1 K warmer than the front, computes how far the mirror bows, and compares every
 point of the front face with the exact answer:
 
 ```text
-mesh         19043 nodes, 11444 tetrahedra
+mesh         18659 nodes, 11166 tetrahedra
 center bow   260.0002 nm computed
              260.0000 nm exact
 worst error  0.0002 nm over the 665 nodes of the front face
@@ -66,7 +66,8 @@ No. [What works and what doesn't](docs/status.md) goes into detail.
 | Thermal | Steady conduction with convection, heat loads and thin joints; transient conduction with fewer kinds of load | Radiation; conductivity that changes with temperature |
 | Structural | Linear static: thermal expansion, gravity, pressure, mounts, adhesive layers, bolt preload. Natural frequencies and random vibration | Contact, plasticity, large displacements, shells and beams |
 
-The API still changes without notice, and nothing is on crates.io yet.
+rumi is [on crates.io](https://crates.io/crates/rumi-fea). The API still changes, so expect a new version to break
+your code until 1.0.
 
 ## Contributing
 
@@ -91,18 +92,20 @@ not what a model may have seen in training. If something here looks copied, plea
 
 ### Layer diagram
 
-Each layer uses only the layers below it.
+A Rust project needs only [`rumi-fea`](crates/rumi-fea/README.md). The rest is split into small crates so that a
+change is quick to check and a lower layer can't use a higher one. Each layer uses only the layers below it.
 
 ```text
- rumi-cli, rumi-mcp   the `rumi` command, and servers for AI agents: rumi-mcp-mesh, -thermal, -structural
+ rumi-fea             the crate for Rust projects: re-exports the ones below
+ rumi-cli             the `rumi` command, and servers for AI agents: rumi-mcp-mesh, -thermal, -structural
  ────────────────────────────────────────────────────────────────────────────────────────────────────────
  rumi-thermal         temperature: steady and transient conduction
  rumi-structural      displacement and stress from temperature and loads; vibration
  rumi-fem             elements, assembly, constraints, sparse direct solve (faer)
  ────────────────────────────────────────────────────────────────────────────────────────────────────────
- rumi-mesh-inhouse    STEP or dimensions to tetrahedra, with rumi-mesh-surf (surface) and rumi-mesh-tet (volume)
+ rumi-mesh-inhouse    STEP or dimensions to tetrahedra, with rumi-mesh-surf (surface) and rumi-mesh-tet (volume);
+                      lens shapes to hexahedra and wedges
  rumi-mesh-gmsh       the same through Gmsh, in a separate process; the default for STEP files
- rumi-mesh-axi        lens shapes as hexahedra and wedges
  rumi-mesh            the mesh types, and the VTK and JSON files that results are written to
  ────────────────────────────────────────────────────────────────────────────────────────────────────────
  rumi-parts           discs, lenses, barrels and spacers from dimensions, with named faces
@@ -153,12 +156,13 @@ Changing one of these takes a decision on record ([how](CONTRIBUTING.md#rules)).
 | Path | What is there |
 | -- | -- |
 | `crates/` | the code; each crate has a `README.md` with its purpose, main types and tests |
+| `dev_docs/releasing.md` | how a release gets to crates.io |
 | `docs/` | for users: [getting started](docs/getting-started.md), [status](docs/status.md), [verification](docs/verification.md), and [`docs/agent-guide.md`](docs/agent-guide.md), the reference for every request field and error |
 | `CONVENTIONS.md` | axes, units, tolerances, node order, naming |
 | `fixtures/` | STEP files and recorded reference answers for the tests, each with its source |
 | `tools/` | wrappers that run Gmsh, CalculiX and Onshape as separate programs |
 | `scripts/check.sh` | every check a change has to pass |
-| `CLAUDE.md`, `agent_docs/` | what the AI agents work from: decisions, specifications, plans, the roadmap and notes. They are written for agents, so expect jargon. For people, the decisions in `agent_docs/adr/` are the most useful part |
+| `AGENTS.md` (the same file as `CLAUDE.md`), `agent_docs/` | what the AI agents work from: decisions, specifications, plans, the roadmap and notes. They are written for agents, so expect jargon. For people, the decisions in `agent_docs/adr/` are the most useful part |
 
 ## License
 

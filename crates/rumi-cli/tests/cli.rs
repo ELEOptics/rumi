@@ -129,6 +129,39 @@ fn report_is_passed_through() {
     assert_eq!(rest, report);
 }
 
+/// Given a 0.3 mm sheet meshed at 30 mm, whose elements are under 15 degrees; when `rumi mesh` makes the run and then reuses it;
+/// then stdout is the run id alone and stderr has the low-angle warning both times (spec E8-01).
+/// oracle: closed-form a tet on a surface triangle of inradius r across a wall of thickness t has a dihedral of at most atan(t / r)
+#[test]
+fn a_low_angle_is_a_warning_on_stderr() {
+    let step = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/step/thin/sheet.step");
+    let root = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("low_angle_stderr");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let request = root.join("mesh.json");
+    let text = serde_json::json!({"step_path": step, "size_mm": 30.0, "order": "linear", "mesher": "inhouse"});
+    std::fs::write(&request, text.to_string()).unwrap();
+    for turn in ["made", "reused"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_rumi"))
+            .args(["mesh", request.to_str().unwrap(), "--runs"])
+            .arg(root.join("runs"))
+            .output()
+            .expect("run rumi");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{turn}: {err}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).lines().count(),
+            1,
+            "{turn}"
+        );
+        assert!(
+            err.contains("warning: the worst angle of the mesh is "),
+            "{turn}: {err:?}"
+        );
+    }
+}
+
 /// Given a part whose rims are far smaller than the element size; when `rumi mesh` makes its mesh and then reuses it; then stdout is the
 /// run id alone both times, and stderr says each time that the mesh lies far off the part (ADR-0101).
 #[test]

@@ -81,6 +81,9 @@ pub struct Recovered {
 pub(crate) struct Store {
     pub(crate) tri: Triangulation,
     pub(crate) tris: Vec<[u32; 3]>,
+    /// The two walls of each quad of two patches the restoring step holds on its other diagonal, each (sorted node ids) by the other
+    /// (spec E4-08 step 1).
+    pub(crate) swapped: BTreeMap<[u32; 3], [u32; 3]>,
 }
 
 /// The region of every tet (spec E4-07).
@@ -193,7 +196,11 @@ pub(crate) fn recover_carried(
         flips,
         steiner,
         patches,
-        store: Store { tri, tris },
+        store: Store {
+            tri,
+            tris,
+            swapped: BTreeMap::new(),
+        },
         carried,
     })
 }

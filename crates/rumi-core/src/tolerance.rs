@@ -241,6 +241,13 @@ pub const PLANAR_SNAP: DistTol = DistTol(Length::new(1e-9));
 /// cancellation (a saddle).
 pub const MESH_ANGLE: AngTol = AngTol(0.3);
 
+/// How far apart the outward normals of two boundary triangles of one tag may be for the edge between them to be inside a smooth face
+/// rather than an edge of the part, and for the restoring step to put their quad on its other diagonal (specs E4-08, E4-09). 0.3 rad
+/// (angle), the value of `MESH_ANGLE`: at the default a smooth surface turns by less than that across one triangle. It is not
+/// `MESH_ANGLE` itself, because a caller may ask for a finer or a coarser surface, and what is an edge of the part must not change
+/// with that.
+pub const FEATURE_ANGLE: AngTol = AngTol(0.3);
+
 /// A surface mesh's area and volume against OCCT's `<stem>.mass.json` for a solid without a B-spline face (spec
 /// E4-05, O3): `|mesh - occt| <= MESH_OCCT_REL * max(1, |occt|)`. 5e-3 (dimensionless). An inscribed polyhedron
 /// lies inside the solid by at most `MESH_CHORD` everywhere on a curved face, so its volume deficit is at most
@@ -601,9 +608,9 @@ pub const BISECTOR_DIR_FLOOR: RelTol = RelTol(Ratio::new(1e-6));
 pub const BISECTOR_DEN_FLOOR: f64 = 1e-12;
 
 /// R6's bar: every tet's minimum dihedral is above it. 15 degrees in rad (angle): the user's R6 as written, kept
-/// on #2471 (2026-11-26). Read by no production code (not the driver, the pass or the pipeline): the acceptance test
+/// on #2471 (2026-11-26). The mesher does not read it (not the driver, the pass or the pipeline): the acceptance test
 /// `crates/rumi-mesh-inhouse/tests/r6.rs` enforces R6 against its own `R6_MIN_DIHEDRAL_DEG`. A mesh under the bar is
-/// returned (CR #2553, the user, 2026-11-30).
+/// returned (CR #2553, the user, 2026-11-30), and the `mesh` tool warns of it (CR #3508).
 pub const R6_MIN_DIHEDRAL: AngTol = AngTol(15.0 * std::f64::consts::PI / 180.0);
 
 /// The overlay's CDT angle limit, and the floor of an overlaid triangle. 20 degrees in rad (angle): the surface
@@ -787,6 +794,15 @@ mod tests {
         assert!(split > 3.3e-6, "OCCT does not split a rim 3.3e-6 mm off");
         assert!(split < 8.6e-5, "OCCT splits a rim 8.6e-5 mm off");
         assert!(split < IMPORT_BOOLEAN.length().value());
+    }
+
+    /// Given the angle that tells an edge of the part from a smooth face, and the surface mesher's default angle; then they are equal, so
+    /// naming the first changed no mesh.
+    /// oracle: property the user's "Approve all groups", 2026-12-26: every default stays at its value
+    #[test]
+    fn the_feature_angle_is_the_default_surface_angle() {
+        assert_eq!(FEATURE_ANGLE.radians(), MESH_ANGLE.radians());
+        assert_eq!(FEATURE_ANGLE.radians(), 0.3);
     }
 
     #[test]

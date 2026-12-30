@@ -34,8 +34,8 @@ are equal, it is the one the triangles are closest to.
 
 - **Told** is a face with a point farther off than 1/8 of the surface's smallest radius of curvature there (`MESH_OFF_RADIUS`), unless
   the distance is within `MESH_CHORD`, 0.01 mm. A cone that ends in a point is judged by the radius of its base.
-- **The text** says how many faces that is, which is the farthest off, by how much, at which radius and where, and which element size would
-  follow it.
+- **The text** says how many faces that is, which is the farthest off, by how much, at which radius and where, and what would follow it:
+  `elements_per_turn` 12, which refines the round faces only, or an element size for the whole part.
 - **What could not be compared is said too**: a STEP file that `rumi-step` can't read, or a face that lies on none of the faces it read.
 
 The text is in the `warnings` of the `mesh` result, in the `inspect` report and on stderr. The comparison is made once, when the mesh is. A
@@ -48,7 +48,10 @@ depend on that face, and only the user can know.
   to 2.5 mm, with 205,628 elements. Nobody could follow the advice.
 - 1/4 would miss `bolted_joint` at 5.3 and 11 mm, where a solid loses 7 % of its volume.
 
-**Why the text names half the radius.** Gmsh's elements come out longer than the size asked for. With finer steps on five parts (275
+**Why the text names 12 elements to a turn.** With it 23 of the 30 `linear` meshes of `fixtures/` that are told could be made, and none of
+them was far off, with 5 times the elements (median). The other 7 failed, or took Gmsh over 40 s, so the text also names a size.
+
+**Why the size is half the radius.** Gmsh's elements come out longer than the size asked for. With finer steps on five parts (275
 meshes), a face was first told at a size of 0.74 to 1.48 times its radius, and a ball already at 0.63. At half the radius of the face that was
 farthest off, that face was no longer told in any of the 28 meshes that could be made. At half the smallest radius, no face was, in any of 6.
 
@@ -60,8 +63,8 @@ farthest off, that face was no longer told in any of the 28 meshes that could be
   `fixtures/` where it is curved, and no mesh of it lies more than 0.008 radii off there.
 - A cone's tip that a STEP file writes as a freeform patch is judged by the radius at each place, so it would be told at almost any size.
   None of the 60 parts has one.
-- The advice can be expensive: Gmsh gets one size for the whole part. `nist_ftc_11` needs 60,344 elements where the mesh that was told has
-  2,175.
+- The advice can be expensive. At 3.2 mm the mesh of `nist_ftc_11` that is told has 2,175 elements. It takes 23,523 with 12 to a turn, and
+  60,344 at the size the text names, which holds for the whole part.
 - The STEP file is read while Gmsh works. That took longer than making the mesh for 1 of the 331 meshes. Comparing took 2 ms (median) and at
   most 1.5 s, on a busy computer.
 - Nothing limits how long the reader may take, so one that never ended would hold a mesh that is ready. It was done with each of the 77 STEP files
@@ -81,7 +84,6 @@ farthest off, that face was no longer told in any of the 28 meshes that could be
 - **How far a middle node lies from its straight edge.** It needs no STEP file, but only a quadratic mesh has middle nodes.
 - **Naming `quadratic` as the way out.** 24 of the 30 `linear` meshes of `fixtures/` that are told are refused as folded in `quadratic` at the
   same size.
-- **Letting Gmsh refine round faces itself** (its option `Mesh.MeshSizeFromCurvature`). This is the better cure, and it is not built here:
-  it changes the exchange with Gmsh and needs a decision about the default. With 12 elements to a full turn, 23 of the 30 `linear` meshes of
-  `fixtures/` that are told could be made, and none of them was far off, with 5 times the elements (median). Of the 38 quadratic meshes with a
-  fold 25 could be made, and 2 of them were still folded for a displacement. The other 7 and 13 failed, or took Gmsh over 40 s.
+- **Always letting Gmsh refine round faces** (`elements_per_turn` as a default). It would change every mesh and its run id, and 7 of the 30
+  meshes above could then not be made. It does not cure every fold either: of the 38 quadratic meshes with one, 25 could be made with 12 to a
+  turn, and 2 of them were still folded for a displacement.

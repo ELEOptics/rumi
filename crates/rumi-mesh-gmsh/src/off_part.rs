@@ -28,6 +28,10 @@ const STARTS: usize = 8;
 /// The most faces a warning names one by one. A count, not a tolerance.
 const NAMED: usize = 3;
 
+/// The [`crate::GmshSettings::elements_per_turn`] a warning names. With it none of the 23 meshes of ADR-0101 that Gmsh could make lay far
+/// off its part. A count, not a tolerance.
+const PER_TURN: u32 = 12;
+
 /// The part a mesh is made from, read on a thread of its own: Gmsh works meanwhile, so the wait hardly grows, and a reader
 /// that panics does not take the mesh with it.
 pub(crate) struct Part(JoinHandle<Result<StepModel, rumi_step::Error>>);
@@ -130,8 +134,9 @@ fn far_text(far: &[FarFace], of: usize) -> Option<String> {
     Some(format!(
         "the mesh lies far off the part on {} of its {of} faces: its elements are too large for the radius there. \
          The worst is {:?}, {} mm off at a radius of {} mm, near ({:.3}, {:.3}, {:.3}) mm. The mesh has another shape there than \
-         the part, which changes mass, stiffness and stress. Mesh again with an element size of {size}, or with the \
-         in-house mesher, or check that the results you need do not depend on these faces",
+         the part, which changes mass, stiffness and stress. Mesh again with elements_per_turn {PER_TURN} (Gmsh then \
+         refines the round faces only, but it fails on some parts), with an element size of {size}, or with the in-house mesher; or \
+         check that the results you need do not depend on these faces",
         far.len(),
         first.tag,
         mm(off),

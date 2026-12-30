@@ -63,8 +63,9 @@ cp runs/$S/export.json fixtures/disc/export/structural.stress.json
 ```
 
 The `run` and `upstream` ids are those of the recording; a later build gives other ids and the same fields.
-`disc_fixture.rs` runs the requests again and compares the fields. The comparison expects the same node ids as
-the recording; Gmsh's determinism is measured on macOS only (roadmap row AM).
+`disc_fixture.rs` runs the requests again and compares the fields. On macOS the comparison is node for node.
+Linux gets another mesh from Gmsh, so there the fresh export is held to the closed form, and to the recording by how far
+apart its points move (ADR-0103).
 
 `sigma_Pa` at a node is the volume-weighted mean of its elements' stresses evaluated at the node itself
 (`rumi_fem::stress_at_nodes`, ADR-0062).

@@ -1,5 +1,8 @@
 # rumi-nurbs
 
+A part of [rumi](https://github.com/ELEOptics/rumi). To use rumi, start with `rumi-fea` (Rust) or `rumi-cli` (command
+line); this page is for people who work on this part.
+
 NURBS curves (2D pcurves, 3D) and tensor-product surfaces, with the B-spline and rational evaluation moved
 from phos-core (spec `agent_docs/specs/E1-05-nurbs-move.md`, ADR-0013). Depends on `rumi-core` and
 `thiserror` only.
