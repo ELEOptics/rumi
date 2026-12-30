@@ -1,6 +1,6 @@
-//! ADR-0099 through the tools (spec E8-01): a Tet10 mesh from Gmsh with a folded element is `invalid_mesh` at the mesh
-//! step when no displacement can be solved on it, and has a `warnings` text when only frequencies or the stress at the
-//! nodes cannot; the tool asked for those then refuses it as `invalid_mesh` too.
+//! ADR-0099 and ADR-0100 through the tools (spec E8-01): a Tet10 mesh from Gmsh with a folded element is repaired at the mesh
+//! step, and every tool that makes or inspects the mesh warns of the nodes that moved. A folded run from before the repair is
+//! `invalid_mesh`, or is warned of in its `inspect` report.
 //!
 //! oracle: property `fixtures/step/triplet.step` at 3.9 mm has elements folded for a displacement and `boss.step` at
 //! 2.7 mm elements folded only for the other two, as counted by a separate numpy evaluation of `det J` on the nodes
@@ -40,7 +40,7 @@ fn folded(tool: &str, request: &Value, runs: &Path) -> String {
     e.detail
 }
 
-/// The texts about a folded element among the `warnings` of a `mesh` result, which may hold others.
+/// The texts about a folded element among the `warnings` of a result, which may hold others.
 fn warnings(made: &Value) -> Vec<&str> {
     (made["warnings"].as_array().into_iter().flatten())
         .filter_map(Value::as_str)
@@ -57,33 +57,74 @@ fn thermal_request(mesh: &Value, made: &Value) -> Value {
         "mesh": mesh,
         "fixed": [],
         "fixed_faces": [{"face": name(&made["faces"]), "t_k": 300.0}],
-        "conductivity_w_per_m_k": {name(&made["regions"]): 1.0},
+        "conductivity_w_per_m_k": each_region(made, 1.0),
     })
 }
 
-/// Given `triplet.step` at 3.9 mm; when `mesh` and `thermal_steady` are asked for it in `quadratic`; then each is
-/// `invalid_mesh`, with a detail that says what to ask for instead; and in `linear` it meshes with nothing to warn of.
+/// `x` for each region of the mesh `made`.
+fn each_region(made: &Value, x: f64) -> Value {
+    let regions = made["regions"].as_array().expect("regions").iter();
+    regions
+        .map(|r| (r.as_str().expect("a name").to_string(), json!(x)))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
+/// Given `triplet.step` at 3.9 mm; when `mesh`, `thermal_steady` and `thermal_transient` are asked for it in `quadratic`, the
+/// first two of them twice; then each result warns of the same repair, with the optical faces among those it names; and in
+/// `linear` none does.
 #[test]
-fn a_part_gmsh_folds_is_invalid_mesh_at_the_mesh_step() {
-    let runs = fresh("refused");
-    let quadratic = mesh_request("triplet", 3.9, "quadratic");
-    let linear = ok("mesh", &mesh_request("triplet", 3.9, "linear"), &runs);
-    assert_eq!(warnings(&linear), [""; 0]);
-    for (tool, request) in [
-        ("mesh", quadratic.clone()),
-        ("thermal_steady", thermal_request(&quadratic, &linear)),
+fn a_part_gmsh_folds_is_repaired_and_each_result_says_so() {
+    let runs = fresh("repaired");
+    let mesh = |order: &str| mesh_request("triplet", 3.9, order);
+    let made = ok("mesh", &mesh("quadratic"), &runs);
+    let [text] = warnings(&made)[..] else {
+        panic!("one text about a folded element: {made}");
+    };
+    for part in [
+        "folded",
+        "nodes by up to",
+        "\"opt:2\"",
+        "\"opt:4\"",
+        "in-house mesher",
     ] {
-        let detail = folded(tool, &request, &runs);
-        for part in ["in-house mesher", "smaller size", "linear elements"] {
-            assert!(detail.contains(part), "{tool}: {detail:?} lacks {part:?}");
-        }
+        assert!(text.contains(part), "{text:?} lacks {part:?}");
+    }
+    let transient = |order: &str| {
+        json!({
+            "mesh": mesh(order),
+            "fixed": [],
+            "conductivity_w_per_m_k": each_region(&made, 1.0),
+            "density_kg_per_m3": each_region(&made, 2500.0),
+            "specific_heat_j_per_kg_k": each_region(&made, 800.0),
+            "t0_k": 300.0,
+            "dt_s": 1.0,
+            "output_times_s": [1.0],
+        })
+    };
+    let steady = |order: &str| thermal_request(&mesh(order), &made);
+    for (tool, request) in [
+        ("mesh", mesh("quadratic")),
+        ("thermal_steady", steady("quadratic")),
+        ("thermal_steady", steady("quadratic")),
+        ("thermal_transient", transient("quadratic")),
+    ] {
+        let again = ok(tool, &request, &runs);
+        assert_eq!(warnings(&again), [text], "{tool}");
+    }
+    for (tool, request) in [
+        ("mesh", mesh("linear")),
+        ("thermal_steady", steady("linear")),
+        ("thermal_transient", transient("linear")),
+    ] {
+        let result = ok(tool, &request, &runs);
+        assert!(warnings(&result).is_empty(), "{tool}: {result}");
     }
 }
 
 /// Given `boss.step` at 2.7 mm in `quadratic`; when it is meshed, twice, inspected and solved on; then both `mesh`
-/// results warn of the same element, the `inspect` report, which finds no violation, holds that warning,
-/// `structural_static` gives a displacement (`export` left out or `faces`), and is `invalid_mesh`
-/// with `stress` and `regions`, its detail naming `faces`, as `modal` is.
+/// results warn of the same repair, the `inspect` report, which finds no violation, holds that warning, and
+/// `structural_static`, with every `export`, and `modal` solve on it.
 #[test]
 fn a_part_folded_at_a_node_warns_and_solves_a_displacement() {
     let runs = fresh("warned");
@@ -92,7 +133,7 @@ fn a_part_folded_at_a_node_warns_and_solves_a_displacement() {
     let [text] = warnings(&made)[..] else {
         panic!("one text about a folded element: {made}");
     };
-    for part in ["folded", "frequencies", "the stress at the nodes"] {
+    for part in ["folded", "nodes by up to"] {
         assert!(text.contains(part), "{text:?} lacks {part:?}");
     }
     let again = ok("mesh", &mesh, &runs);
@@ -106,6 +147,8 @@ fn a_part_folded_at_a_node_warns_and_solves_a_displacement() {
         lines.contains(&format!("warning: {text}").as_str()),
         "{report}"
     );
+    let told = lines.iter().filter(|l| l.contains("quadratic tet"));
+    assert_eq!(told.count(), 1, "{report}");
 
     let thermal = ok("thermal_steady", &thermal_request(&mesh, &made), &runs);
     let (face, region) = (name(&made["faces"]), name(&made["regions"]));
@@ -120,10 +163,8 @@ fn a_part_folded_at_a_node_warns_and_solves_a_displacement() {
             "export": export,
         })
     };
-    ok("structural_static", &static_request("faces"), &runs);
-    for export in ["stress", "regions"] {
-        let detail = folded("structural_static", &static_request(export), &runs);
-        assert!(detail.contains("export `faces`"), "{detail}");
+    for export in ["faces", "stress", "regions"] {
+        ok("structural_static", &static_request(export), &runs);
     }
     let modal = json!({
         "mesh_run_id": made["run_id"],
@@ -133,7 +174,7 @@ fn a_part_folded_at_a_node_warns_and_solves_a_displacement() {
         "mounts": held,
         "modes": 1,
     });
-    folded("modal", &modal, &runs);
+    ok("modal", &modal, &runs);
 }
 
 /// Bends an edge of the mesh run's first Tet10 until it is folded: its mid-edge node moves by 0.45 of the edge from
@@ -171,18 +212,52 @@ fn fold_a_tet(run: &Path) {
         .map(|c| (mid[c] + 0.45 * (to[c] - from[c])).to_string())
         .collect();
     lines[line_of[&tet[5]]] = moved.join(" ");
-    std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+    set_output(run, "mesh.msh", Some(&(lines.join("\n") + "\n")));
+}
 
-    let out = Command::new("shasum")
-        .args(["-a", "256"])
-        .arg(&path)
-        .output()
-        .expect("shasum");
-    let hash = String::from_utf8(out.stdout).unwrap();
-    let manifest = run.join("manifest.json");
+/// Makes `text` the output `file` of the run `run`, or takes that output away, and the run's manifest says so too.
+fn set_output(run: &Path, file: &str, text: Option<&str>) {
+    let (path, manifest) = (run.join(file), run.join("manifest.json"));
     let mut json: Value = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
-    *json["outputs"].get_mut("mesh.msh").expect("listed") = json!(hash[..64]);
+    let outputs = json["outputs"].as_object_mut().expect("outputs");
+    outputs.remove(file).expect("listed");
+    if let Some(text) = text {
+        std::fs::write(&path, text).unwrap();
+        let out = Command::new("shasum")
+            .args(["-a", "256"])
+            .arg(&path)
+            .output()
+            .expect("shasum");
+        let hash = String::from_utf8(out.stdout).unwrap();
+        outputs.insert(file.into(), json!(hash[..64]));
+    } else {
+        std::fs::remove_file(path).unwrap();
+    }
     std::fs::write(manifest, json.to_string()).unwrap();
+}
+
+/// Given the run of `boss.step` at 2.7 mm in `quadratic` as a rumi from before the repair would have left it, with a warning
+/// about something else or with none; when it is inspected; then the report has that warning, and after it one of what cannot
+/// be solved on that mesh.
+#[test]
+fn an_inspected_run_from_before_the_repair_is_warned_of() {
+    let runs = fresh("inspected");
+    let made = ok("mesh", &mesh_request("boss", 2.7, "quadratic"), &runs);
+    let run = runs.join(made["run_id"].as_str().expect("an id"));
+    for kept in [Some("something else"), None] {
+        let note = kept.map(|text| json!({"warnings": [text]}).to_string());
+        set_output(&run, "mesh_notes.json", note.as_deref());
+        let inspected = ok("inspect", &json!({"mesh_run_id": made["run_id"]}), &runs);
+        let report = inspected["report"].as_str().expect("a report");
+        let warned: Vec<&str> = (report.lines())
+            .filter_map(|l| l.strip_prefix("warning: "))
+            .collect();
+        let (text, others) = warned.split_last().expect("a warning");
+        assert_eq!(others, kept.as_slice(), "{report}");
+        for part in ["quadratic tet", "but neither frequencies nor the stress"] {
+            assert!(text.contains(part), "{text:?} lacks {part:?}");
+        }
+    }
 }
 
 /// Given a mesh run with a folded element that an older rumi left; when it is reused, inspected or solved on; then it

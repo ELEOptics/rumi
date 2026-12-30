@@ -99,6 +99,33 @@ fn a_limit_reached_is_named() {
     assert!(detail.contains("max_face_points is 3"), "{detail}");
 }
 
+/// Given a tube by the in-house mesher; when `max_nodes` stops only the last pass; then a thermal result warns of it in the words of the
+/// `mesh` result.
+/// oracle: spec E8-01, `thermal_steady` and `thermal_transient`: `warnings` are what the mesh run warns of
+#[test]
+fn a_thermal_result_warns_of_a_pass_that_was_stopped() {
+    let runs = fresh("mcp_limits_thermal");
+    let result = |tool: &str, request: &Value| {
+        let out = call(tool, &request.to_string(), &runs);
+        out.unwrap_or_else(|e| panic!("{request}: {e:?}")).result
+    };
+    let mut mesh = json!({"mesher": "inhouse", "order": "linear", "size_mm": 25, "parts": [{"kind": "spacer", "name": "tube",
+        "inner_radius_mm": 38, "outer_radius_mm": 40, "length_mm": 100}]});
+    let free = result("mesh", &mesh)["nodes"].as_u64().unwrap();
+    // The pass adds about 4% of the nodes here.
+    mesh["max_nodes"] = json!(free - free / 50);
+    let made = result("mesh", &mesh);
+    let warned = |result: &Value| {
+        let texts: Vec<String> = serde_json::from_value(result["warnings"].clone()).unwrap();
+        texts.into_iter().find(|t| t.contains("max_nodes"))
+    };
+    let text = warned(&made).unwrap_or_else(|| panic!("no warning: {made}"));
+    let region = &made["regions"][0];
+    let steady = json!({"mesh": mesh, "fixed": [],
+        "conductivity_w_per_m_k": {region.as_str().unwrap(): 1.0}});
+    assert_eq!(warned(&result("thermal_steady", &steady)), Some(text));
+}
+
 /// Given a limit that is no whole number in its range, or is the other mesher's; when a mesh is asked for; then it is `invalid_request`
 /// naming the limit, and nothing is made.
 #[test]
