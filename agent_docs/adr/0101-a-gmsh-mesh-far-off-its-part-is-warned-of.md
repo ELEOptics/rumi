@@ -37,7 +37,8 @@ are equal, it is the one the triangles are closest to.
 - **Told** is a face with a point farther off than 1/8 of the surface's smallest radius of curvature there (`MESH_OFF_RADIUS`), unless
   the distance is within `MESH_CHORD`, 0.01 mm. A cone that ends in a point is judged by the radius of its base.
 - **The text** says how many faces that is, which is the farthest off, by how much, at which radius and where, and what would follow it:
-  `elements_per_turn` 12, which refines the round faces only, or an element size for the whole part.
+  `elements_per_turn` 12, which refines the round faces only, or an element size for the whole part. It leaves out the first when the mesh was
+  made with it, and says to leave out a `min_size_mm` that is above the size it names.
 - **What could not be compared is said too**: a STEP file that `rumi-step` can't read, or a face that lies on none of the faces it read.
 
 The text is in the `warnings` of the `mesh`, `thermal_steady` and `thermal_transient` results, in the `inspect` report and on stderr. The
@@ -80,6 +81,8 @@ a face with a smaller radius still was, for which the text names a second size.
   60,344 at the size the text names, which holds for the whole part.
 - The STEP file is read while Gmsh works. That took longer than making the mesh for 1 of the 331 meshes. Comparing took 2 ms (median) and at
   most 1.5 s, on a busy computer.
+- A freeform face with very many knot spans costs seconds. One of 300 by 300 control points took 3 s in all, where a mesh of a plain part takes
+  under one. A search for the nearest point starts from at most 128 points each way, or one to a span; with 8 to each span it took 16 s.
 - Nothing limits how long the reader may take, so one that never ended would hold a mesh that is ready. It was done with each of the 77 STEP files
   in `fixtures/`, the fetched ones included, within 2.8 s.
 - No run id changes, and neither does what rumi exchanges with Gmsh (`agent_docs/oracles/gmsh.md`). A run from an older rumi has no note, so
@@ -87,7 +90,6 @@ a face with a smaller radius still was, for which the text names a second size.
 - `rumi-mesh-gmsh` now depends on `rumi-step`, `rumi-brep` and `rumi-nurbs`.
 - With `hex_solids`, the command line shows both comparisons on stderr: Gmsh's mesh is made first, and its texts are out before the lenses are
   replaced. A line after them says that they are of that mesh. The other results have the mixed mesh's only.
-- A `hex-lenses` run from before this has no texts, and stays silent when it is reused.
 - A repaired mesh can have two warnings. The first comes with every repair, however small, and says which nodes moved. The second comes only past
   the limit above, and says what would follow the part.
 - A mesh from an older rumi that is made again and gets this warning has one file more. ADR-0100 has results that were built on such a run refused

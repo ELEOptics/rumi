@@ -371,7 +371,7 @@ fn mesh_step_ordered(
     let (params, script) = (params.to_string(), script(settings));
     let mut inputs: Vec<(&str, &[u8])> = vec![
         (INPUT_STEP, &step_bytes),
-        ("params.json", params.as_bytes()),
+        (PARAMS, params.as_bytes()),
         ("mesh.py", script.as_bytes()),
     ];
     if let Some(faces) = &faces_bytes {
@@ -400,7 +400,7 @@ fn mesh_step_ordered(
         .and_then(|(mesh, _)| {
             // The mesh the run keeps: a repair has moved nodes off the part.
             let mut note = note_of(&run.dir)?;
-            note.off_part = part.warnings(&mesh, &[]);
+            note.off_part = part.warnings(&mesh, &[], settings);
             write_note(&run.dir, &note)?;
             Ok((mesh, note.texts()))
         });
@@ -418,6 +418,9 @@ fn mesh_step_ordered(
 
 /// The STEP file in a run directory.
 const INPUT_STEP: &str = "input.step";
+
+/// The file in a run directory that holds the mesh's size, order and settings.
+const PARAMS: &str = "params.json";
 
 /// The file of a run that has something to warn of. Any other run has none.
 const MESH_NOTES: &str = "mesh_notes.json";
@@ -482,14 +485,22 @@ pub fn repair_warnings(run_dir: &Path) -> Result<Vec<String>, Error> {
 /// mesher, which makes none.
 ///
 /// # Errors
-/// [`Error::Io`], naming the file, when the run's STEP file cannot be read.
+/// [`Error::Io`], naming the file, when the run's STEP file or the settings in its `params.json` cannot be read.
 pub fn off_part_warnings(
     run_dir: &Path,
     mesh: &VolumeMesh,
     between: &[&str],
 ) -> Result<Vec<String>, Error> {
     let step = read_named(&run_dir.join(INPUT_STEP), |p| std::fs::read(p))?;
-    Ok(off_part::Part::read(step).warnings(mesh, between))
+    let params: serde_json::Value = read_named(&run_dir.join(PARAMS), |p| {
+        Ok(serde_json::from_slice(&std::fs::read(p)?)?)
+    })?;
+    let turns = params["elements_per_turn"].as_u64();
+    let settings = GmshSettings {
+        elements_per_turn: turns.and_then(|n| u32::try_from(n).ok()),
+        min_size: params["min_size_mm"].as_f64().map(Length::new),
+    };
+    Ok(off_part::Part::read(step).warnings(mesh, between, &settings))
 }
 
 /// Says `texts` on stderr.

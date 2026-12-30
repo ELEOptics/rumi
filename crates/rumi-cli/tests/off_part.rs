@@ -238,6 +238,14 @@ fn a_mesh_with_hex_solids_is_compared_with_its_own_faces() {
     assert!(dome.ends_with(": \"opt:1\""), "{dome}");
     assert_eq!(texts("mesh", &quiet(&hex)), made, "a reused run");
 
+    // The text of the mixed mesh knows the settings of the Gmsh mesh under it.
+    let mut held = quiet(&hex);
+    held["min_size_mm"] = json!(0.6);
+    let told = texts("mesh", &held);
+    let advice = "Mesh again without min_size_mm,";
+    assert!(told[1].contains(advice), "{told:?}");
+    assert!(!barrel.contains(advice), "{barrel}");
+
     let steady = json!({
         "mesh": hex, "fixed": [],
         "fixed_faces": [{"face": "opt:1", "t_k": 300.0}],

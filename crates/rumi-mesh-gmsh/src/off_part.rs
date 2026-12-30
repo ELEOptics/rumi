@@ -19,11 +19,17 @@ use rumi_mesh::VolumeMesh;
 use rumi_nurbs::{Analytic, Surface};
 use rumi_step::StepModel;
 
+use crate::GmshSettings;
+
 type V = [f64; 3];
 type Uv = (Param, Param);
 
 /// The points of a freeform surface an inversion can start from, to a knot span each way. A count, not a tolerance.
 const STARTS: usize = 8;
+
+/// The most of them each way, but at least one to a span: a face of 300 by 300 control points would have 6 million. A count, not a
+/// tolerance.
+const MOST_STARTS: usize = 128;
 
 /// The most faces a warning names one by one. A count, not a tolerance.
 const NAMED: usize = 3;
@@ -50,12 +56,17 @@ impl Part {
     /// compared, because `rumi-step` does not read it. Empty for a mesh that follows its part.
     ///
     /// A face between two bonded solids is no boundary face, so it is not looked at; nor are those whose tags `between` names, which
-    /// a mesh that joins its solids by ties lists.
-    pub(crate) fn warnings(self, mesh: &VolumeMesh, between: &[&str]) -> Vec<String> {
+    /// a mesh that joins its solids by ties lists. The advice depends on the `settings` the mesh was made with.
+    pub(crate) fn warnings(
+        self,
+        mesh: &VolumeMesh,
+        between: &[&str],
+        settings: &GmshSettings,
+    ) -> Vec<String> {
         let unread = match self.0.join() {
             Ok(Ok(model)) => {
                 let faces = model.solids.iter().flat_map(|s| faces(&s.brep));
-                return compared(&faces.collect::<Vec<_>>(), mesh, between);
+                return compared(&faces.collect::<Vec<_>>(), mesh, between, settings);
             }
             Ok(Err(e)) => format!("rumi cannot read the STEP file ({e})"),
             Err(_) => "rumi failed while it read the STEP file".to_string(),
@@ -68,7 +79,12 @@ impl Part {
 }
 
 /// [`Part::warnings`] of a part with these `faces`.
-fn compared(faces: &[PartFace], mesh: &VolumeMesh, between: &[&str]) -> Vec<String> {
+fn compared(
+    faces: &[PartFace],
+    mesh: &VolumeMesh,
+    between: &[&str],
+    settings: &GmshSettings,
+) -> Vec<String> {
     let mesh_faces: Vec<MeshFace> = (mesh.face_tags().into_iter())
         .filter(|tag| !between.contains(tag))
         .map(|tag| MeshFace::new(faces, mesh, tag))
@@ -101,7 +117,7 @@ fn compared(faces: &[PartFace], mesh: &VolumeMesh, between: &[&str]) -> Vec<Stri
     }
     let of = mesh_faces.len();
     let all_tets = mesh.hexes.is_empty() && mesh.wedges.is_empty();
-    let mut texts: Vec<String> = far_text(&far, of, all_tets).into_iter().collect();
+    let mut texts: Vec<String> = far_text(&far, of, all_tets, settings).into_iter().collect();
     if !unknown.is_empty() {
         let named: Vec<String> = unknown
             .iter()
@@ -124,12 +140,25 @@ fn compared(faces: &[PartFace], mesh: &VolumeMesh, between: &[&str]) -> Vec<Stri
 
 /// The text of the faces a mesh lies `far` off, `of` as many as were looked at; `None` when there are none. Only for a mesh of `all_tets` does
 /// it name the in-house mesher, which takes no `hex_solids`. A caller with `hex_solids` sees that text too, on stderr, before its solids are
-/// replaced, so it says so.
-fn far_text(far: &[FarFace], of: usize, all_tets: bool) -> Option<String> {
+/// replaced, so it says so. It names no setting that the mesh was made with already, and a smallest size that stands in the way.
+fn far_text(far: &[FarFace], of: usize, all_tets: bool, settings: &GmshSettings) -> Option<String> {
     let first = (far.iter()).max_by(|a, b| a.worst.off.total_cmp(&b.worst.off))?;
     let tightest = far.iter().map(|f| f.tightest).fold(f64::INFINITY, f64::min);
     // Half the radius, not the radius that `MESH_OFF_RADIUS` allows: Gmsh overshoots its size (ADR-0101).
     let (size, all) = (mm(first.tightest / 2.0), mm(tightest / 2.0));
+    let held = (settings.min_size).is_some_and(|least| least.value() > tightest / 2.0);
+    let without = if held {
+        "without min_size_mm, which keeps the elements too large there, and "
+    } else {
+        ""
+    };
+    let turns = if !held && settings.elements_per_turn.is_some_and(|n| n >= PER_TURN) {
+        String::new()
+    } else {
+        format!(
+            "with elements_per_turn {PER_TURN} (Gmsh then refines the round faces only, but it fails on some parts) or "
+        )
+    };
     let size = if size == all {
         format!("{size} mm or less")
     } else {
@@ -144,8 +173,7 @@ fn far_text(far: &[FarFace], of: usize, all_tets: bool) -> Option<String> {
     Some(format!(
         "the mesh lies far off the part on {} of its {of} faces: its elements are too large for the radius there. \
          The worst is {:?}, {} mm off at a radius of {} mm, near ({:.3}, {:.3}, {:.3}) mm. The mesh has another shape there than \
-         the part, which changes mass, stiffness and stress. Mesh again with elements_per_turn {PER_TURN} (Gmsh then \
-         refines the round faces only, but it fails on some parts) or with an element size of {size}{in_house}; or \
+         the part, which changes mass, stiffness and stress. Mesh again {without}{turns}with an element size of {size}{in_house}; or \
          check that the results you need do not depend on these faces",
         far.len(),
         first.tag,
@@ -352,7 +380,7 @@ impl<'a> PartFace<'a> {
             .flat_map(|&u| vs.iter().map(move |&v| start(u, v)))
             .collect::<Option<_>>()?;
         // A point in a cell of four starts is within half the cell's arc along u and half along v of one of them, and half an
-        // arc is shorter than its chord, unless an eighth of a span turns through more than 3.7 rad.
+        // arc is shorter than its chord, unless the piece of a span between two starts turns through more than 3.7 rad.
         let step = |a: usize, b: usize| dist(starts[a].1, starts[b].1);
         let row = vs.len();
         let reach = if analytic {
@@ -487,15 +515,17 @@ impl<'a> PartFace<'a> {
     }
 }
 
-/// The knots of a direction from `a` to `z`, each span divided into [`STARTS`].
+/// The knots of a direction from `a` to `z`, each span divided into [`STARTS`], or fewer where that makes more than [`MOST_STARTS`].
 fn divided(knots: &[Param], a: Param, z: Param) -> Vec<Param> {
     let mut ends: Vec<f64> = knots.iter().map(|k| k.value()).collect();
     ends.extend([a.value(), z.value()]);
     ends.sort_by(f64::total_cmp);
     ends.dedup();
+    let spans = ends.len().saturating_sub(1).max(1);
+    let starts = (MOST_STARTS / spans).clamp(1, STARTS);
     let inside = ends
         .windows(2)
-        .flat_map(|w| (0..STARTS).map(move |i| w[0] + (w[1] - w[0]) * i as f64 / STARTS as f64));
+        .flat_map(|w| (0..starts).map(move |i| w[0] + (w[1] - w[0]) * i as f64 / starts as f64));
     inside.chain([z.value()]).map(Param::new).collect()
 }
 
@@ -562,9 +592,15 @@ mod tests {
 
     use super::*;
 
+    /// A mesh made without settings.
+    const PLAIN: GmshSettings = GmshSettings {
+        elements_per_turn: None,
+        min_size: None,
+    };
+
     /// What `mesh` is warned of when it was made from the STEP file `step`.
     fn warnings(step: Vec<u8>, mesh: &VolumeMesh) -> Vec<String> {
-        Part::read(step).warnings(mesh, &[])
+        Part::read(step).warnings(mesh, &[], &PLAIN)
     }
 
     /// The radii and the length of `fixtures/step/ring.step`, mm: a ring about +z from z = 0 (its `ring.py`).
@@ -670,7 +706,7 @@ mod tests {
         assert!(patches[0].0.analytic().is_none());
         let as_patches = |mesh: &VolumeMesh| {
             let faces = patches.each_ref().map(|(s, v)| PartFace::new(s, v.clone()));
-            compared(&faces.map(Option::unwrap), mesh, &[])
+            compared(&faces.map(Option::unwrap), mesh, &[], &PLAIN)
         };
         for (sides, tag, off, radius, size) in [
             ((6, 7), "outer", "1.6", "12", "6.0"),
@@ -711,7 +747,7 @@ mod tests {
             mesh.boundary_quads.insert(tag, quads.collect());
         }
         mesh.hexes.push([0; 8]);
-        let texts = Part::read(ring_step()).warnings(&mesh, &[]);
+        let texts = Part::read(ring_step()).warnings(&mesh, &[], &PLAIN);
         let [text] = &texts[..] else {
             panic!("one text: {texts:?}");
         };
@@ -724,7 +760,52 @@ mod tests {
             assert!(text.contains(part), "{text:?} lacks {part:?}");
         }
         assert!(!text.contains("in-house"), "{text}");
-        assert_eq!(Part::read(ring_step()).warnings(&mesh, &["outer"]), [""; 0]);
+        assert_eq!(
+            Part::read(ring_step()).warnings(&mesh, &["outer"], &PLAIN),
+            [""; 0]
+        );
+    }
+
+    /// Given a ring's walls of six elements, of 12 and 9 mm radius, made with settings of Gmsh; when they are compared; then the text names what the
+    /// mesh was not made with: with 12 elements to a turn only a size, and with a smallest size above the 4.5 mm that follows both walls
+    /// first that it stands in the way; one of 4.4 mm does not.
+    /// oracle: property a mesh with those settings has the element size that `min_size` allows
+    #[test]
+    fn the_advice_is_not_what_the_mesh_was_made_with() {
+        let again = |elements_per_turn: Option<u32>, min_size: Option<f64>| {
+            let settings = GmshSettings {
+                elements_per_turn,
+                min_size: min_size.map(Length::new),
+            };
+            let texts = Part::read(ring_step()).warnings(&ring(6, 6, false), &[], &settings);
+            let (_, rest) = texts[0].split_once("Mesh again ").expect("advice");
+            rest.to_string()
+        };
+        let size = "with an element size of 6.0 mm or less";
+        let turns = "with elements_per_turn 12 (";
+        let held = "without min_size_mm, which keeps the elements too large there, and with elements_per_turn 12 (";
+        for (made_with, start) in [
+            ((None, None), turns),
+            ((Some(11), Some(4.4)), turns),
+            ((Some(12), Some(4.4)), size),
+            ((Some(12), Some(4.6)), held),
+            ((None, Some(4.6)), held),
+        ] {
+            let advice = again(made_with.0, made_with.1);
+            assert!(advice.starts_with(start), "{made_with:?}: {advice}");
+            assert!(advice.contains(size), "{made_with:?}: {advice}");
+        }
+    }
+
+    /// Given a direction of 1, 16, 32, 100 and 300 spans; when it is divided for the points an inversion can start from; then each span has 8, 8, 4, 1 and 1.
+    /// oracle: closed-form at most 128 in all, but one to a span
+    #[test]
+    fn a_surface_of_many_spans_has_few_starts_to_a_span() {
+        for (spans, each) in [(1, 8), (16, 8), (32, 4), (100, 1), (300, 1)] {
+            let knots: Vec<Param> = (0..=spans).map(|k| Param::new(k as f64)).collect();
+            let starts = divided(&knots, knots[0], knots[spans]);
+            assert_eq!(starts.len(), spans * each + 1, "{spans} spans");
+        }
     }
 
     /// Given a torus whose tube, of 3 mm radius, runs 5 mm from its axis, and a sphere of 4 mm, both as patches; when their
@@ -863,7 +944,7 @@ mod tests {
         let texts = |mesh: &VolumeMesh, ends: Vec<V>| {
             let faces = [(&flat, ends), (&channel, rims.clone())]
                 .map(|(surface, vertices)| PartFace::new(surface, vertices).unwrap());
-            compared(&faces, mesh, &[])
+            compared(&faces, mesh, &[], &PLAIN)
         };
         for ends in [away.clone(), near.to_vec()] {
             let texts = texts(&mesh, ends);
@@ -924,7 +1005,7 @@ mod tests {
     #[test]
     fn a_reader_that_panics_is_said() {
         let part = Part(std::thread::spawn(|| panic!("a reader's bug")));
-        let texts = part.warnings(&ring(7, 7, false), &[]);
+        let texts = part.warnings(&ring(7, 7, false), &[], &PLAIN);
         assert_eq!(texts.len(), 1, "{texts:?}");
         assert!(texts[0].contains("was not compared"), "{texts:?}");
     }
