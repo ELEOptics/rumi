@@ -10,7 +10,10 @@ use rumi_mesh::VolumeMesh;
 
 use crate::interface::{Joint, joint_matrices};
 use crate::mpc::{Constraint, Element, Reduction};
-use crate::{Conduction, ConductivityTensor, ConvectiveFace, Error, FluxFace, hex8, tet4, wedge6};
+use crate::{
+    Conduction, ConductivityTensor, ConvectiveFace, Error, FluxFace, Integration, hex8, tet4,
+    wedge6,
+};
 
 /// Solves steady conduction `K T = f` on `mesh` with the conductivity `k` (one value per cell in ADR-0058's
 /// order, tets then hexes then wedges, constant in each cell), the heat source `source`
@@ -183,6 +186,7 @@ pub fn solve_conduction_joined(
 /// row that takes its own slave as a master are each [`Error::Constraint`] naming that one row (`second`
 /// is `None`). The other errors are [`solve_conduction_joined`]'s.
 /// With no rows it is [`solve_conduction_joined`], to the bit.
+/// It is [`solve_conduction_options`] with the default [`ConductionOptions`].
 #[allow(clippy::too_many_arguments)]
 pub fn solve_conduction_constrained(
     mesh: &VolumeMesh,
@@ -193,6 +197,42 @@ pub fn solve_conduction_constrained(
     flux: &[FluxFace],
     joints: &[Joint<'_>],
     rows: &[Constraint],
+) -> Result<Conduction, Error> {
+    solve_conduction_options(
+        mesh,
+        k,
+        source,
+        fixed,
+        convection,
+        flux,
+        joints,
+        rows,
+        &ConductionOptions::default(),
+    )
+}
+
+/// Options of [`solve_conduction_options`] (ADR-0059's options-struct form); `Default` is what every other
+/// conduction entry point uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct ConductionOptions {
+    /// The wedges' quadrature. A hex's is the same under both.
+    pub integration: Integration,
+}
+
+/// [`solve_conduction_constrained`] under `options`: the one conduction solve that takes every input. With
+/// the default options it is [`solve_conduction_constrained`], to the bit; its errors are the same.
+#[allow(clippy::too_many_arguments)]
+pub fn solve_conduction_options(
+    mesh: &VolumeMesh,
+    k: &[Conductivity],
+    source: &[HeatGeneration],
+    fixed: &BTreeMap<usize, Temperature>,
+    convection: &[ConvectiveFace],
+    flux: &[FluxFace],
+    joints: &[Joint<'_>],
+    rows: &[Constraint],
+    options: &ConductionOptions,
 ) -> Result<Conduction, Error> {
     if !joints.is_empty() {
         crate::tets_only(mesh, "a joint on a mesh with hexes or wedges")?;
@@ -214,6 +254,7 @@ pub fn solve_conduction_constrained(
         &boundary,
         |e, x| tet4::conduction(x, k[e].value()),
         cell_k,
+        options.integration,
     )
 }
 
@@ -256,6 +297,7 @@ pub fn solve_conduction_general_joined(
         &boundary,
         |e, x| tet4::conduction_tensor(x, &turned[&std::ptr::from_ref(k[e])]),
         &[],
+        Integration::default(),
     )
 }
 
@@ -306,6 +348,27 @@ pub(crate) fn assemble_system(
     boundary: &Boundary<'_>,
     element: impl Fn(usize, [tet4::Xyz; 4]) -> (f64, [[f64; 4]; 4]),
     cell_k: &[Conductivity],
+) -> Result<System, Error> {
+    assemble_system_with(
+        mesh,
+        conductivities,
+        source,
+        boundary,
+        element,
+        cell_k,
+        Integration::default(),
+    )
+}
+
+/// [`assemble_system`] with the wedges integrated by `integration`'s rule.
+fn assemble_system_with(
+    mesh: &VolumeMesh,
+    conductivities: usize,
+    source: &[HeatGeneration],
+    boundary: &Boundary<'_>,
+    element: impl Fn(usize, [tet4::Xyz; 4]) -> (f64, [[f64; 4]; 4]),
+    cell_k: &[Conductivity],
+    integration: Integration,
 ) -> Result<System, Error> {
     let &Boundary {
         fixed,
@@ -434,6 +497,7 @@ pub(crate) fn assemble_system(
         )?;
         elements.push((h.to_vec(), ke));
     }
+    let (points, weights) = wedge6::rule(integration);
     for w in &mesh.wedges {
         let k = ks.next().expect("one k per cell").value();
         let ke = quadrature_cell(
@@ -442,8 +506,8 @@ pub(crate) fn assemble_system(
             k,
             source,
             &mut load,
-            &wedge6::RULE.points,
-            &wedge6::RULE.weights,
+            points,
+            weights,
             wedge6::shape,
             wedge6::shape_ref_gradients,
         )?;
@@ -580,6 +644,7 @@ fn solve_elements(
     boundary: &Boundary<'_>,
     element: impl Fn(usize, [tet4::Xyz; 4]) -> (f64, [[f64; 4]; 4]),
     cell_k: &[Conductivity],
+    integration: Integration,
 ) -> Result<Conduction, Error> {
     let System {
         n,
@@ -594,7 +659,15 @@ fn solve_elements(
         robin,
         flux_in,
         load,
-    } = assemble_system(mesh, conductivities, source, boundary, element, cell_k)?;
+    } = assemble_system_with(
+        mesh,
+        conductivities,
+        source,
+        boundary,
+        element,
+        cell_k,
+        integration,
+    )?;
     let fixed = boundary.fixed;
     let convection = boundary.convection;
     // A slave's `(K T − f_q)` is kept apart to move to its masters.
@@ -1304,6 +1377,41 @@ mod tests {
                 "node {n}: T = {} K, want {want} K",
                 t.value()
             );
+        }
+    }
+
+    /// Behaviour (CR #3448): on a column of a hex or a wedge with a source that varies with x, the default
+    /// [`ConductionOptions`] give `solve_conduction_constrained`'s and `solve_conduction`'s result to the
+    /// bit; `Integration::Calculix` changes the wedge's and leaves the hex's to the bit.
+    /// oracle: reference the existing entry points
+    #[test]
+    fn default_conduction_options_are_today_to_the_bit() {
+        for wedges in [false, true] {
+            let mesh = column(1, wedges);
+            let k = vec![
+                Conductivity::new(2.0);
+                mesh.tets.len() + mesh.hexes.len() + mesh.wedges.len()
+            ];
+            let source: Vec<HeatGeneration> = mesh
+                .nodes
+                .iter()
+                .map(|p| HeatGeneration::new(1e6 * (1.0 + p.x.value())))
+                .collect();
+            let fixed = BTreeMap::from([(0, Temperature::new(300.0))]);
+            let solve = |o: &ConductionOptions| {
+                solve_conduction_options(&mesh, &k, &source, &fixed, &[], &[], &[], &[], o)
+                    .expect("options")
+            };
+            let mut options = ConductionOptions::default();
+            let off = solve(&options);
+            let constrained =
+                solve_conduction_constrained(&mesh, &k, &source, &fixed, &[], &[], &[], &[])
+                    .expect("constrained");
+            assert_eq!(off, constrained);
+            let plain = solve_conduction(&mesh, &k, &source, &fixed).expect("plain");
+            assert_eq!(off, plain);
+            options.integration = Integration::Calculix;
+            assert_eq!(solve(&options) != off, wedges, "wedges {wedges}");
         }
     }
 

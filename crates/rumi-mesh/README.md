@@ -30,6 +30,12 @@ IO and the mesh checkers are E4-02.
   tag or region name in both meshes is `Error::Failed { what: "merge" }` naming it; so is a mesh whose `regions` is not one per cell
   (the error names the mesh and both counts).
 
+- `merge::drop_regions(mesh, regions) -> Result<VolumeMesh, rumi_core::Error>`: `mesh` without the cells of `regions`, the boundary faces
+  only they bound and the nodes only they use (ids renumbered, `tet_mids` and `boundary_mids` with them). Each face a kept cell shared with a
+  dropped one is tagged `<kept region>:<dropped region>`, wound outward from the kept cell, with mid-edge nodes when the mesh has them. An
+  unknown region, or `regions` not one per cell, is `Error::Failed { what: "drop" }`; a tagged triangle or quad no cell owns (so any
+  tagged quad) is `Error::Failed { what: "invalid mesh" }` naming the tag; a mesh with hexes or wedges is `Error::NotImplemented`.
+
 - `read_msh(text) -> Result<VolumeMesh, Error>`: parses MSH 4.1 ASCII (`$MeshFormat`, `$Entities`, `$Nodes`,
   `$Elements`; other sections skipped). Coordinates are taken as mm. A surface that `$Entities` lists as
   bounding two volumes (a bonded interface) is interior: its triangles are not in `boundary`. Points and lines are skipped; types 2
@@ -69,21 +75,22 @@ IO and the mesh checkers are E4-02.
   Panics when a field's length is not the cell count.
 
 - `write_export(mesh, run, upstream, temperature, displacement) -> String`: `export.json` text per ADR-0018:
-  per boundary tag its node ids (ascending), `xyz_mm`, and `T_K` / `u_mm` when given; frame `step`; the run id
+  per boundary tag (triangles and quads) its node ids (ascending), `xyz_mm`, and `T_K` / `u_mm` when given; frame `step`; the run id
   and upstream chain as strings (no `rumi-jobs` edge). `FieldExport` and `FaceField` are the wire types
   (`serde`, `schemars::JsonSchema`); `schema/export.schema.json` is `schema_for!(FieldExport)`, committed. `FieldExport` rejects a `version` other
   than 1 on deserialise: `export.json version 2; this reader knows 1`.
   Panics when a field's length is not the node count, or when an exported `xyz_mm`, `T_K` or `u_mm` value is
   not finite (JSON has no NaN or Inf), naming the face and field: `export.json: face "glass:top" T_K is NaN`.
+  `write_export_modal` and `write_export_series` panic on a mesh with hexes (`does not take hexes`).
 
 - `write_export_fields(mesh, run, upstream, &ExportFields) -> String`: `export.json` with ADR-0062's optional
   keys, as much as `ExportFields::detail` asks. `ExportDetail::Faces` is `write_export`'s text exactly;
-  `Stress` adds each face's `region` (the region of the tet it is a face of) and, given `stress`
+  `Stress` adds each face's `region` (the region of the cell it is a face of) and, given `stress`
   (`RegionStress`, the shape of `rumi_fem::nodal_stress`) and `peak_tensile`, each face's `sigma_Pa` and each
   region's `peak_tensile_Pa` and `peak_tensile_node`, and `reactions` (one `SupportForce { kind, index, force }`
   per roller and mount); `Regions` adds each region's `nodes` (every node of its
-  tets, mid-edge nodes included), `xyz_mm`, `cells` (`tet4` or `tet10`, global node ids in VTK order) and the
-  given fields at those nodes. `FullExport`, `FullFace`, `RegionField` and `SupportReaction` are its wire types;
+  cells, mid-edge nodes included), `xyz_mm`, `cells` (`tet4`, `tet10`, `hex8` or `wedge6`, global node ids in VTK order) and the
+  given fields at those nodes. A face's `region` reads tet, hex and wedge faces. `FullExport`, `FullFace`, `RegionField` and `SupportReaction` are its wire types;
   `schema/export-fields.schema.json` is `schema_for!(FullExport)`, committed. `FieldExport` reads every file it
   writes (`version` stays 1). Panics as `write_export` does, and when `stress` lacks a region or a node.
 
