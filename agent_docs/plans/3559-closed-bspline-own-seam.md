@@ -117,3 +117,5 @@ The acceptance tests are written and passed in the item's one commit, never comm
 - 2026-12-30 headless: backlog #3601 into M1 (row: milestone acceptance within the plan). #3602 (two poles) and #3603 (a repeated closure) stay backlog.
 - 2026-12-30 headless: review M1 round 2, CR #3609 and CR #3610 accepted, both a small gap at a pole; item #3611, with the docstring finding pulled in. #3612 (a wide gap and a hole across the seam) stays backlog (row: milestone acceptance within the plan).
 - 2026-12-30 O3 again on 8aa4eb28: the 33 NIST files read the same as on 293495d2.
+- 2026-12-30 headless: review M1 round 3: 1 blocking, spec E3-06's sentence on a pole's trim, CR #3617; the spec is Core, so it goes to the user. The code has no open finding (row: Split, CR triage, commit order, wave dispatch).
+- 2026-12-30 O3 again on 152a9258: the 33 NIST files read the same as on 293495d2.
