@@ -1716,7 +1716,8 @@ fn inhouse_mesh(
 }
 
 /// An error of [`hex_lenses::write_run`]: a lens that is refused, is not its solid or names none is
-/// `invalid_request`; anything else maps as [`core_error`] maps it.
+/// `invalid_request`, and a mesh over `max_nodes` is `invalid_mesh`, in the words of a Gmsh one; anything else maps as
+/// [`core_error`] maps it.
 fn hex_lenses_error(e: &rumi_core::Error) -> ToolError {
     match e {
         // The core's `what` for a lens is the module's name, not the request's: only its detail is shown.
@@ -1728,6 +1729,10 @@ fn hex_lenses_error(e: &rumi_core::Error) -> ToolError {
             what: "parts" | "drop" | "merge",
             ..
         } => err("invalid_request", format!("hex_solids: {e}")),
+        rumi_core::Error::Failed {
+            what: hex_lenses::MAX_NODES,
+            detail,
+        } => err("invalid_mesh", detail.clone()),
         _ => core_error(e),
     }
 }
@@ -1791,9 +1796,15 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
     let (run, mesh, ties) = if lenses.is_empty() {
         (run, mesh, None)
     } else {
-        let (run, mesh, ties) =
-            hex_lenses::write_run(&run.id, &mesh, &lenses, spec.size, runs_root)
-                .map_err(|e| hex_lenses_error(&e))?;
+        let (run, mesh, ties) = hex_lenses::write_run_within(
+            &run.id,
+            &mesh,
+            &lenses,
+            spec.size,
+            req.max_nodes,
+            runs_root,
+        )
+        .map_err(|e| hex_lenses_error(&e))?;
         (run, mesh, Some(ties))
     };
     let mut warnings = run_warnings(&run, "mesh run", runs_root)?;
@@ -2206,9 +2217,15 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
         // With `hex_solids` (`gmsh` only) the solve is on the mixed run `mesh` makes, tied as its `ties.json` says.
         MesherDto::Gmsh if !lenses.is_empty() => {
             let (gmsh_run, mesh) = req.mesh.gmsh_mesh(step.path()?, &spec, runs_root)?;
-            let (mesh_run, mesh, ties) =
-                hex_lenses::write_run(&gmsh_run.id, &mesh, &lenses, spec.size, runs_root)
-                    .map_err(|e| hex_lenses_error(&e))?;
+            let (mesh_run, mesh, ties) = hex_lenses::write_run_within(
+                &gmsh_run.id,
+                &mesh,
+                &lenses,
+                spec.size,
+                req.mesh.max_nodes,
+                runs_root,
+            )
+            .map_err(|e| hex_lenses_error(&e))?;
             rumi_thermal::run_steady_on_mesh_tied(
                 &mesh,
                 &mesh_run.id,
