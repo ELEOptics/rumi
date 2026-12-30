@@ -1,5 +1,5 @@
 //! The hex and wedge checks (spec E4-13, row AW; ADR-0058): `Check::CellJacobian` and `Check::CellFaces` over a
-//! mesh's Hex8 and Wedge6 cells. Not in `Check::ALL`, which stays the six tet checks (ADR-0021): a tet-only mesh
+//! mesh's Hex8 and Wedge6 cells. Not in `Check::ALL`, which stays the six volume-mesh checks (ADR-0021): a tet-only mesh
 //! never runs them.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,7 +12,7 @@ use crate::{Check, Report, Site, Violation};
 /// Each Hex8 corner and its three edge neighbours, right-handed on ADR-0058's winding (face 0-1-2-3
 /// counter-clockwise seen from 4-5-6-7): a bottom corner `k` takes `k + 1`, `k - 1` and `k + 4`, a top corner
 /// `4 + k` takes `4 + (k - 1)`, `4 + (k + 1)` and `k` (indices mod 4 within a face).
-const HEX_CORNERS: [[usize; 4]; 8] = [
+pub(crate) const HEX_CORNERS: [[usize; 4]; 8] = [
     [0, 1, 3, 4],
     [1, 2, 0, 5],
     [2, 3, 1, 6],
@@ -25,7 +25,7 @@ const HEX_CORNERS: [[usize; 4]; 8] = [
 
 /// Each Wedge6 corner and its three edge neighbours, as [`HEX_CORNERS`] on a triangle (0-1-2 counter-clockwise
 /// seen from 3-4-5).
-const WEDGE_CORNERS: [[usize; 4]; 6] = [
+pub(crate) const WEDGE_CORNERS: [[usize; 4]; 6] = [
     [0, 1, 2, 3],
     [1, 2, 0, 4],
     [2, 0, 1, 5],
@@ -34,8 +34,9 @@ const WEDGE_CORNERS: [[usize; 4]; 6] = [
     [5, 4, 3, 2],
 ];
 
-/// The six faces of a Hex8 and the five of a Wedge6, by local index (corner sets: the winding is not compared).
-const HEX_FACES: [&[usize]; 6] = [
+/// The six faces of a Hex8 and the five of a Wedge6, by local index, each listed around its boundary
+/// (`validate_cells` compares corner sets only, not the winding).
+pub(crate) const HEX_FACES: [&[usize]; 6] = [
     &[0, 1, 2, 3],
     &[4, 5, 6, 7],
     &[0, 1, 5, 4],
@@ -43,7 +44,7 @@ const HEX_FACES: [&[usize]; 6] = [
     &[2, 3, 7, 6],
     &[3, 0, 4, 7],
 ];
-const WEDGE_FACES: [&[usize]; 5] = [
+pub(crate) const WEDGE_FACES: [&[usize]; 5] = [
     &[0, 1, 2],
     &[3, 4, 5],
     &[0, 1, 4, 3],

@@ -4,9 +4,13 @@
 //! compare nodal displacements.
 //!
 //! oracle: reference CalculiX 2.23 (ADR-0016, `agent_docs/oracles/calculix.md`), a subprocess exchanging
-//! files. `C3D8` is fully integrated (2x2x2), so the Hex8 leg differs by round-off and `.dat` print precision
-//! (`rumi_core::tolerance::XCHECK_U_REL`). The Wedge6 leg is a uniform dT on a statically determinate bar:
-//! the integrand is constant, every wedge rule integrates it exactly, so `C3D6`'s own rule does not matter.
+//! files. The first two cases run rumi's own rules. `C3D8` is fully integrated (2x2x2), so under a body force
+//! alone the Hex8 cantilever differs by round-off and `.dat` print precision
+//! (`rumi_core::tolerance::XCHECK_U_REL`). The Wedge6 bar has a uniform dT on a statically determinate bar:
+//! the integrand is constant, so every wedge rule integrates it exactly. Neither case can tell the rules apart.
+//! Under a temperature that varies inside the cells they can: `C3D6` uses one in-plane point times two Gauss
+//! points, and `C3D8` takes the thermal strain from the mean of its eight nodal temperatures. The last two
+//! cases show rumi matches under `Integration::Calculix` (CR #3448) and does not under its own rules.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -14,7 +18,7 @@ use std::path::PathBuf;
 use rumi_ccx::{Axis, ElasticMaterial, FacePlane, Mount, StaticCase, run_static};
 use rumi_core::tolerance::XCHECK_U_REL;
 use rumi_core::{BodyForce, Cte, Length, Point3, Ratio, Stress, Temperature};
-use rumi_fem::{ElasticOptions, Loads, solve_elastic_with};
+use rumi_fem::{ElasticOptions, Integration, Loads, solve_elastic_with};
 use rumi_mesh::VolumeMesh;
 
 /// Aluminium-like, away from incompressibility.
@@ -116,25 +120,39 @@ fn wedge_column(cells: [usize; 3], size_mm: [f64; 3]) -> VolumeMesh {
     }
 }
 
-/// rumi's and CalculiX's displacements of `mesh` under `case` at the uniform `temperature`, their relative L2
-/// difference, and the mean tip `u_x` of the nodes of the last grid layer (k = `cells[2]`), printed.
+/// [`difference`] under the uniform `temperature` and rumi's default options, inside `XCHECK_U_REL`.
 fn compare(name: &str, mesh: &VolumeMesh, case: &StaticCase, temperature: f64, cells: [usize; 3]) {
+    let t = vec![Temperature::new(temperature); mesh.nodes.len()];
+    let du = difference(name, mesh, case, &t, cells, &ElasticOptions::default());
+    let tol = XCHECK_U_REL.ratio().value();
+    assert!(du <= tol, "{name}: relative L2 du {du} > {tol}");
+}
+
+/// The relative L2 difference of rumi's displacements (under `options`) from CalculiX's on `mesh` under
+/// `case` at the nodal temperatures `t`, printed with the mean tip `u_x` of the nodes of the last grid layer
+/// (k = `cells[2]`).
+fn difference(
+    name: &str,
+    mesh: &VolumeMesh,
+    case: &StaticCase,
+    t: &[Temperature],
+    cells: [usize; 3],
+    options: &ElasticOptions,
+) -> f64 {
     let runs_root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = std::fs::remove_dir_all(&runs_root);
     let n = mesh.nodes.len();
-    let t = vec![Temperature::new(temperature); n];
     let fixed =
         rumi_structural::constraints(mesh, &case.rollers, &case.mounts).expect("constraints");
     let material = rumi_mesh::per_region(mesh, &case.materials, "material").expect("per_region");
     let body = vec![case.body_force; n];
     let loads = Loads {
-        temperature: &t,
+        temperature: t,
         t_ref: case.t_ref,
         body_force: &body,
     };
-    let rumi = solve_elastic_with(mesh, &material, &loads, &fixed, &ElasticOptions::default())
-        .expect("rumi solve");
-    let ccx = run_static(mesh, case, &t, &runs_root).expect("ccx static run");
+    let rumi = solve_elastic_with(mesh, &material, &loads, &fixed, options).expect("rumi solve");
+    let ccx = run_static(mesh, case, t, &runs_root).expect("ccx static run");
     let (mut diff, mut norm) = (0.0, 0.0);
     for (a, b) in rumi.iter().zip(&ccx.u) {
         for c in 0..3 {
@@ -152,7 +170,7 @@ fn compare(name: &str, mesh: &VolumeMesh, case: &StaticCase, temperature: f64, c
         mean(&rumi),
         mean(&ccx.u)
     );
-    assert!(du <= tol, "{name}: relative L2 du {du} > {tol}");
+    du
 }
 
 fn material(alpha: f64) -> BTreeMap<String, ElasticMaterial> {
@@ -198,11 +216,10 @@ fn cantilever_hex8_matches_c3d8() {
     );
 }
 
-#[test]
-fn wedge6_expansion_matches_c3d6() {
-    let mesh = wedge_column(BAR_CELLS, BAR_MM);
+/// Thermal expansion of the bar (`BAR_MM`), held statically determinate: the origin fixed, the x-axis corner
+/// in y and z, the y-axis corner in z.
+fn determinate_bar_case() -> StaticCase {
     let zero = Some(Length::new(0.0));
-    // Held statically determinate: the origin fixed, the x-axis corner in y and z, the y-axis corner in z.
     let mounts = vec![
         Mount::Point {
             at: point(0.0, 0.0, 0.0),
@@ -217,13 +234,59 @@ fn wedge6_expansion_matches_c3d6() {
             u: [None, None, zero],
         },
     ];
-    let case = StaticCase {
+    StaticCase {
         t_ref: Temperature::new(T_REF),
         materials: material(ALPHA),
         body_force: [BodyForce::new(0.0); 3],
         rollers: vec![],
         mounts,
-    };
+    }
+}
+
+/// The bar of `mesh` under a temperature rise `DELTA_T (x / Lx) (z / Lz)`, which varies inside every cell:
+/// with `Integration::Calculix` rumi matches CalculiX inside `XCHECK_U_REL`, with its own rules it does not.
+fn matches_only_as_calculix(name: &str, mesh: &VolumeMesh) {
+    let t: Vec<Temperature> = mesh
+        .nodes
+        .iter()
+        .map(|p| {
+            let rise = DELTA_T * (p.x.value() / BAR_MM[0]) * (p.z.value() / BAR_MM[2]);
+            Temperature::new(T_REF + rise)
+        })
+        .collect();
+    let case = determinate_bar_case();
+    let mut options = ElasticOptions::default();
+    let own = difference(name, mesh, &case, &t, BAR_CELLS, &options);
+    options.integration = Integration::Calculix;
+    let as_ccx = difference(name, mesh, &case, &t, BAR_CELLS, &options);
+    let tol = XCHECK_U_REL.ratio().value();
+    assert!(
+        as_ccx <= tol,
+        "{name}: as CalculiX, relative L2 du {as_ccx} > {tol}"
+    );
+    assert!(
+        own > tol,
+        "{name}: rumi's own rules give relative L2 du {own} <= {tol}: the case cannot tell the rules apart"
+    );
+}
+
+#[test]
+fn hex8_matches_c3d8_under_a_varying_temperature() {
+    matches_only_as_calculix("hex_cross_check_hex8_varying", &brick(BAR_CELLS, BAR_MM));
+}
+
+#[test]
+fn wedge6_matches_c3d6_under_a_varying_temperature() {
+    matches_only_as_calculix(
+        "hex_cross_check_wedge6_varying",
+        &wedge_column(BAR_CELLS, BAR_MM),
+    );
+}
+
+#[test]
+fn wedge6_expansion_matches_c3d6() {
+    let mesh = wedge_column(BAR_CELLS, BAR_MM);
+    let case = determinate_bar_case();
     compare(
         "hex_cross_check_wedge6",
         &mesh,

@@ -10,39 +10,27 @@ use rumi_mesh::VolumeMesh;
 use crate::{Error, Loads};
 use rumi_core::Length;
 
-/// The refusal of stress on a mesh with hexes or wedges: a list that skipped those cells would be a fake
-/// number (centroid stress comes with row AX's tool output).
-fn refuse_hex_and_wedge(mesh: &VolumeMesh) -> Result<(), Error> {
-    if mesh.hexes.is_empty() && mesh.wedges.is_empty() {
-        Ok(())
-    } else {
-        Err(Error::NotImplemented {
-            what: "stress on a mesh with hexes or wedges (row AX)",
-        })
-    }
-}
-
-/// Per-tet stress `σ = D (B u − α ΔT [1, 1, 1, 0, 0, 0])` in Pa, Voigt `[xx, yy, zz, xy, yz, zx]`, for the
-/// displacement `u` (mm, per node, as [`crate::solve_elastic`] returns it) on `mesh` with `material[t]` in tet `t`.
+/// Per-cell stress `σ = D (B u − α ΔT [1, 1, 1, 0, 0, 0])` in Pa, Voigt `[xx, yy, zz, xy, yz, zx]`, for the
+/// displacement `u` (mm, per node, as [`crate::solve_elastic`] returns it) on `mesh` with `material[c]` in cell `c`,
+/// one stress per cell in ADR-0058's order (`mesh.tets`, then `hexes`, then `wedges`).
 /// ΔT is the tet's mean of `loads.temperature − loads.t_ref`, the thermal strain [`crate::solve_elastic`] loads
 /// with; B and D are the ones its stiffness uses, so a solved `u` gives the stress of that solve. Tet4
 /// stress is constant in each tet. On a Tet10 mesh (`mesh.tet_mids` non-empty) it is the stress at the tet's
 /// centroid (ADR-0024), with B through the isoparametric Jacobian and ΔT interpolated from all ten nodes.
-/// `loads.body_force` does not enter.
+/// `loads.body_force` does not enter. A hex's or wedge's stress is at its centroid (Hex8 at `ξ = 0`, where
+/// `Hex8::Incompatible`'s modes add no strain; Wedge6 at `(1/3, 1/3, 0)`), ΔT the mean of its corners'.
 ///
-/// A `material` that is not one per tet (then `nodes` is the tet count), or a `temperature` or `u` that is
-/// not one value per node, returns [`Error::SourceLength`]; a Tet10 with a non-positive centroid Jacobian
-/// is [`Error::Folded`] naming the tet, or [`Error::Singular`] when its corners are inverted.
-///
-/// A mesh with hexes or wedges returns [`Error::NotImplemented`] naming row AX, before any other check: a list
-/// that skipped those cells would be a fake number.
+/// A `material` that is not one per cell (then `nodes` is the cell count), or a `temperature` or `u` that is
+/// not one value per node, returns [`Error::SourceLength`]; a Tet10 with a non-positive centroid Jacobian is
+/// [`Error::Folded`] naming the tet, or [`Error::Singular`] when its corners are inverted; a hex or wedge with
+/// one there or at a quadrature point is [`Error::Singular`] naming it. A hex or
+/// wedge corner outside the mesh is [`Error::NodeOutOfRange`], one in `tet_mids` [`Error::MidNodeInCell`].
 pub fn element_stress(
     mesh: &VolumeMesh,
     material: &[crate::ElasticMaterial],
     loads: &Loads<'_>,
     u: &[[Length; 3]],
 ) -> Result<Vec<[Stress; 6]>, Error> {
-    refuse_hex_and_wedge(mesh)?;
     crate::elastic::element_stress(mesh, material, loads, u)
 }
 
@@ -51,27 +39,27 @@ pub fn element_stress(
 pub type NodalStress = BTreeMap<String, Vec<(usize, [Stress; 6])>>;
 
 /// Per-region nodal stress: for each region of `mesh.regions`, `(node, σ)` for every node of that region's
-/// tets (mid-edge nodes too on a Tet10 mesh), ascending by node, σ the volume-weighted mean of `sigma` (one
-/// Voigt stress per tet, indexed like `mesh.tets`, as [`crate::element_stress`] returns) over the node's tets
+/// cells (mid-edge nodes too on a Tet10 mesh), ascending by node, σ the volume-weighted mean of `sigma` (one
+/// Voigt stress per cell in ADR-0058's order, as [`crate::element_stress`] returns) over the node's cells
 /// in that region only. Tet4 stress jumps across a bonded interface, so a node shared by two regions gets one
 /// value in each, never a blend.
 ///
-/// `mesh.regions`, `sigma` or a non-empty `mesh.tet_mids` without one entry per tet returns [`Error::SourceLength`] (`nodes` is the tet
-/// count). The weight is a tet's absolute corner volume, so orientation does not change a mean. A tet of
+/// `mesh.regions` or `sigma` without one entry per cell returns [`Error::SourceLength`] (`nodes` is the cell
+/// count), as does a non-empty `mesh.tet_mids` without one per tet (`nodes` is the tet count). A hex or wedge
+/// weighs `∫ det J dV` by its quadrature rule; one with a non-positive Jacobian is [`Error::Singular`], and its
+/// corners are checked as [`crate::element_stress`] checks them. A tet's weight is its absolute corner volume, so orientation does not change a mean. A tet of
 /// zero volume is not an error: a node whose tet volumes sum to zero gets `0 / 0`, so its values are
 /// non-finite. Callers check for non-finite values, as `rumi_structural::run_static` does; there a
 /// zero-volume tet's own element stress is already non-finite, and `stress.json`'s check fails first.
 ///
 /// On a Tet10 mesh (`mesh.tet_mids` non-empty) a tet's one centroid stress goes to its ten nodes, the six
 /// mid-edge nodes included, so every node of a region appears in its result.
-///
-/// A mesh with hexes or wedges returns [`Error::NotImplemented`], before any length check.
 pub fn nodal_stress(mesh: &VolumeMesh, sigma: &[[Stress; 6]]) -> Result<NodalStress, Error> {
-    refuse_hex_and_wedge(mesh)?;
     let tets = mesh.tets.len();
+    let cells = tets + mesh.hexes.len() + mesh.wedges.len();
     for len in [mesh.regions.len(), sigma.len()] {
-        if len != tets {
-            return Err(Error::SourceLength { len, nodes: tets });
+        if len != cells {
+            return Err(Error::SourceLength { len, nodes: cells });
         }
     }
     if !mesh.tet_mids.is_empty() && mesh.tet_mids.len() != tets {
@@ -95,6 +83,17 @@ pub fn nodal_stress(mesh: &VolumeMesh, sigma: &[[Stress; 6]]) -> Result<NodalStr
                 *a += v * c.value();
             }
             *w += v;
+        }
+    }
+    let others = crate::elastic::hex_wedge_cells(mesh, &xyz)?;
+    for ((cell, region), s) in others.iter().zip(&mesh.regions[tets..]).zip(&sigma[tets..]) {
+        let nodes = sums.entry(region.as_str()).or_default();
+        for &n in cell.nodes {
+            let (acc, w) = nodes.entry(n).or_insert(([0.0; 6], 0.0));
+            for (a, c) in acc.iter_mut().zip(s) {
+                *a += cell.volume * c.value();
+            }
+            *w += cell.volume;
         }
     }
     Ok(sums
@@ -222,29 +221,76 @@ mod tests {
     }
 
     #[test]
-    fn hex_mesh_stress_is_not_implemented() {
-        // A mesh with a hex or a wedge has no stress here (centroid stress comes with AX); a list that
-        // skipped those cells would be a fake number.
-        let mut hex = crate::one_tet();
-        hex.hexes.push([0; 8]);
-        let mut wedge = crate::one_tet();
-        wedge.wedges.push([0; 6]);
-        for (mesh, kind) in [(hex, "hex"), (wedge, "wedge")] {
+    fn hex_and_wedge_stress_takes_the_corner_mean_dt() {
+        // oracle: closed-form. u = 0, so σ = −D α ΔT̄ [1, 1, 1] = −E α ΔT̄ / (1 − 2ν) on the normals, ΔT̄
+        // the mean of the cell's corner ΔT. The corners' ΔT are not symmetric about the centroid's value.
+        use rumi_core::{Cte, Ratio, Temperature};
+        let (e, nu, alpha) = (70e9, 0.3, 23e-6);
+        let material = crate::ElasticMaterial {
+            e: Stress::new(e),
+            nu: Ratio::new(nu),
+            alpha: Cte::new(alpha),
+        };
+        let cube = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0],
+            [0.0, 1.0, 1.0],
+        ];
+        let prism = [0, 1, 3, 4, 5, 7].map(|i| cube[i]);
+        let mut hex = mesh(&cube, &[], &["r"]);
+        hex.hexes.push([0, 1, 2, 3, 4, 5, 6, 7]);
+        let mut wedge = mesh(&prism, &[], &["r"]);
+        wedge.wedges.push([0, 1, 2, 3, 4, 5]);
+        for (m, kind) in [(hex, "hex"), (wedge, "wedge")] {
+            let n = m.nodes.len();
+            let dt: Vec<f64> = (0..n).map(|i| (i * i) as f64).collect();
+            let mean = dt.iter().sum::<f64>() / n as f64;
+            let temperature: Vec<_> = dt.iter().map(|&t| Temperature::new(t)).collect();
             let loads = crate::Loads {
-                temperature: &[],
-                t_ref: rumi_core::Temperature::new(0.0),
+                temperature: &temperature,
+                t_ref: Temperature::new(0.0),
                 body_force: &[],
             };
-            let got = nodal_stress(&mesh, &[]);
-            assert!(
-                matches!(got, Err(Error::NotImplemented { .. })),
-                "{kind}: nodal_stress gave {got:?}"
-            );
-            let got = element_stress(&mesh, &[], &loads, &[]);
-            assert!(
-                matches!(got, Err(Error::NotImplemented { .. })),
-                "{kind}: element_stress gave {got:?}"
-            );
+            let u = vec![[rumi_core::Length::new(0.0); 3]; n];
+            let got = element_stress(&m, &[material], &loads, &u).expect("element stress");
+            let p = -e * alpha * mean / (1.0 - 2.0 * nu);
+            voigt_close(got[0], voigt([p, p, p, 0.0, 0.0, 0.0]), kind);
+        }
+    }
+
+    #[test]
+    fn nodal_stress_weights_hexes_and_wedges_by_volume() {
+        // oracle: closed-form. In each mesh two cells of one region share only node 0, the second twice the
+        // first's size, so eight times its volume: node 0's mean is (σ₁ + 8 σ₂) / 9.
+        let small = [
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0],
+            [0.0, 1.0, 1.0],
+        ];
+        let large = small.map(|p| p.map(|c| -2.0 * c));
+        let points: Vec<_> = [[0.0; 3]].into_iter().chain(small).chain(large).collect();
+        // The large cell is the small one reflected through node 0 (negative determinant), so its
+        // bottom and top are swapped to keep it positively oriented.
+        let mut hex = mesh(&points, &[], &["r", "r"]);
+        hex.hexes = vec![[0, 1, 2, 3, 4, 5, 6, 7], [11, 12, 13, 14, 0, 8, 9, 10]];
+        let mut wedge = mesh(&points, &[], &["r", "r"]);
+        wedge.wedges = vec![[0, 1, 3, 4, 5, 7], [11, 12, 14, 0, 8, 10]];
+        let s1 = voigt([9.0e6, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        let s2 = voigt([0.0, 0.0, 0.0, 0.0, 0.0, 9.0e6]);
+        for (m, kind) in [(hex, "hex"), (wedge, "wedge")] {
+            let got = nodal_stress(&m, &[s1, s2]).expect("valid input");
+            let (node, s) = got["r"][0];
+            assert_eq!(node, 0, "{kind}");
+            voigt_close(s, voigt([1.0e6, 0.0, 0.0, 0.0, 0.0, 8.0e6]), kind);
         }
     }
 
@@ -370,8 +416,8 @@ mod tests {
 
     #[test]
     fn nodal_stress_wrong_lengths_are_errors() {
-        // oracle: spec, `nodal_stress`' rustdoc: regions or sigma without one entry per tet is SourceLength
-        // with nodes the tet count.
+        // oracle: spec, `nodal_stress`' rustdoc: regions or sigma without one entry per cell is SourceLength
+        // with nodes the cell count.
         let m = crate::one_tet();
         let s = voigt([0.0; 6]);
         assert_eq!(

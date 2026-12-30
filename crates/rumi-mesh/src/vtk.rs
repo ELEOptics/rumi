@@ -106,9 +106,9 @@ pub fn write_vtk_surface(mesh: &SurfaceMesh) -> String {
     s
 }
 
-/// The Tet4 geometry [`write_vtk`] wrote, back: POINTS (`str::parse::<f64>`, exact for what `{}` wrote),
+/// The Tet4, Hex8 and Wedge6 geometry [`write_vtk`] wrote, back (types 10, 12, 13, ADR-0058): POINTS (`str::parse::<f64>`, exact for what `{}` wrote),
 /// CELLS and CELL_TYPES. `regions`, `boundary` and the mid-edge tables are empty: the file has none. A cell
-/// type other than 10, a count that disagrees, a node index past the points, or a `POINT_DATA` or
+/// type other than 10, 12 or 13 (or one whose node count is not 4, 8 or 6), a count that disagrees, a node index past the points, or a `POINT_DATA` or
 /// `CELL_DATA` block is [`Error::Parse`].
 pub fn read_vtk(text: &str) -> Result<VolumeMesh, Error> {
     let bad = |what: String| Error::Parse { what };
@@ -163,10 +163,7 @@ pub fn read_vtk(text: &str) -> Result<VolumeMesh, Error> {
         .split_whitespace()
         .nth(2)
         .and_then(|s| s.parse::<usize>().ok());
-    if size != Some(5 * cells) {
-        return Err(bad(format!("vtk: CELLS size is not 5 per cell: {line:?}")));
-    }
-    let mut tets = Vec::new();
+    let mut raw: Vec<Vec<usize>> = Vec::new();
     for i in 0..cells {
         let line = next("a cell")?;
         let c: Vec<usize> = line
@@ -174,21 +171,34 @@ pub fn read_vtk(text: &str) -> Result<VolumeMesh, Error> {
             .map(str::parse::<usize>)
             .collect::<Result<_, _>>()
             .map_err(|_| bad(format!("vtk: cell {i} {line:?}")))?;
-        let [4, a, b, c, d] = c[..] else {
-            return Err(bad(format!("vtk: cell {i} is not 4 nodes: {line:?}")));
-        };
-        if [a, b, c, d].iter().any(|&k| k >= n) {
+        if c.first().is_none_or(|&k| k != c.len() - 1) {
+            return Err(bad(format!("vtk: cell {i} node count: {line:?}")));
+        }
+        if c[1..].iter().any(|&k| k >= n) {
             return Err(bad(format!("vtk: cell {i} indexes past {n} points")));
         }
-        tets.push([a, b, c, d]);
+        raw.push(c[1..].to_vec());
+    }
+    if size != Some(raw.iter().map(|c| c.len() + 1).sum()) {
+        return Err(bad(format!(
+            "vtk: CELLS size disagrees with its cells: {line:?}"
+        )));
     }
     if count(next("CELL_TYPES")?, "CELL_TYPES", None)? != cells {
         return Err(bad("vtk: CELL_TYPES count disagrees with CELLS".into()));
     }
-    for i in 0..cells {
+    let (mut tets, mut hexes, mut wedges) = (Vec::new(), Vec::new(), Vec::new());
+    for (i, c) in raw.iter().enumerate() {
         let line = next("a cell type")?;
-        if line.trim() != "10" {
-            return Err(bad(format!("vtk: cell {i} type {line:?}, want 10")));
+        match (line.trim(), c.len()) {
+            ("10", 4) => tets.push(c[..].try_into().expect("4 nodes")),
+            ("12", 8) => hexes.push(c[..].try_into().expect("8 nodes")),
+            ("13", 6) => wedges.push(c[..].try_into().expect("6 nodes")),
+            (t, k) => {
+                return Err(bad(format!(
+                    "vtk: cell {i} type {t:?} with {k} nodes, want 10 (4), 12 (8) or 13 (6)"
+                )));
+            }
         }
     }
     if let Some(extra) = lines.find(|l| !l.trim().is_empty()) {
@@ -197,6 +207,8 @@ pub fn read_vtk(text: &str) -> Result<VolumeMesh, Error> {
     Ok(VolumeMesh {
         nodes,
         tets,
+        hexes,
+        wedges,
         ..Default::default()
     })
 }
@@ -272,10 +284,35 @@ mod tests {
     }
 
     #[test]
+    fn a_mixed_mesh_round_trips() {
+        // oracle: metamorphic write then read is the identity (ADR-0058 order: tets, hexes, wedges)
+        let mut mesh = sample();
+        let p = |x, y, z| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        mesh.nodes.extend([
+            p(2.0, 0.0, 0.0),
+            p(2.0, 1.0, 0.0),
+            p(3.0, 1.0, 0.0),
+            p(3.0, 0.0, 0.0),
+            p(2.0, 0.0, 1.0),
+            p(2.0, 1.0, 1.0),
+            p(3.0, 1.0, 1.0),
+            p(3.0, 0.0, 1.0),
+        ]);
+        mesh.hexes = vec![[5, 6, 7, 8, 9, 10, 11, 12]];
+        mesh.wedges = vec![[0, 1, 2, 5, 6, 7], [1, 2, 3, 6, 7, 8]];
+        let back = read_vtk(&write_vtk(&mesh, None, None)).unwrap();
+        assert_eq!(back, mesh);
+    }
+
+    #[test]
     fn a_non_tet_cell_is_refused() {
-        let text = write_vtk(&sample(), None, None).replacen("\n10\n", "\n12\n", 1);
+        let text = write_vtk(&sample(), None, None).replacen("\n10\n", "\n14\n", 1);
         let Err(Error::Parse { what }) = read_vtk(&text) else {
-            panic!("a type 12 cell must be Parse");
+            panic!("a type 14 cell must be Parse");
         };
         assert!(what.contains("type"), "{what}");
     }

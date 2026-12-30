@@ -22,7 +22,8 @@ use std::path::Path;
 
 use rumi_brep::{Brep, FaceId, SolidId};
 use rumi_core::tolerance::{
-    AngTol, DistTol, GRADE_SLOPE, MESH_CHORD, OVERLAY_MIN_ANGLE, RESTORE_SPLIT_ROUNDS,
+    AngTol, DistTol, GRADE_SLOPE, MESH_CHORD, OVERLAY_MIN_ANGLE, OVERLAY_POINT_BUDGET,
+    RESTORE_SPLIT_ROUNDS,
 };
 use rumi_core::units::{Angle, Ratio};
 use rumi_core::{Error, Length};
@@ -113,6 +114,14 @@ pub struct Settings {
     pub growth: Option<Ratio>,
     /// Which walls are meshed finer because they are thin.
     pub thin_walls: ThinWallSetting,
+    /// The most nodes at element corners in the whole mesh, all solids together, at least 4; `None` is 100 for each node of a solid's
+    /// surface, a solid at a time. The mesh is refused when making it takes more, which can be a few over what it ends with; but the
+    /// improvement pass, which could do with more, only stops ([`run_warnings`]). A quadratic mesh's nodes on edges are not counted.
+    pub max_nodes: Option<u32>,
+    /// The most points added inside one face, and inside the convex outline around two faces that bond, at least 1; `None` is 100,000 inside one face
+    /// (`rumi_mesh_surf::DEFAULT_FACE_BUDGET`) and `OVERLAY_POINT_BUDGET` where two bond. Over 100,000 it is also the most pieces of one
+    /// edge and points on one face's boundary, which are otherwise at most 100,000.
+    pub max_face_points: Option<u32>,
 }
 
 /// [`Settings::thin_walls`].
@@ -132,6 +141,9 @@ const MAX_MIN_ANGLE_DEG: f64 = 30.0;
 
 /// The largest [`Settings::surface_angle`], in rad: over it a triangle's corners could face away from each other.
 pub const MAX_SURFACE_ANGLE: f64 = 1.5;
+
+/// The least [`Settings::max_nodes`]: a tet's.
+const LEAST_NODES: u32 = 4;
 
 impl Settings {
     /// `Failed` `setting` for a value out of its range, naming the setting as `params.json` and the `mesh` tool do.
@@ -158,6 +170,12 @@ impl Settings {
                 "surface_angle_rad: {} must be above 0 and at most {MAX_SURFACE_ANGLE}",
                 a.radians()
             ));
+        }
+        if let Some(n) = self.max_nodes.filter(|n| *n < LEAST_NODES) {
+            return bad(format!("max_nodes: {n} must be at least {LEAST_NODES}"));
+        }
+        if self.max_face_points == Some(0) {
+            return bad("max_face_points: 0 must be at least 1".into());
         }
         self.grading().check().map_err(|e| match e {
             Error::Failed { detail, .. } => Error::Failed {
@@ -198,7 +216,37 @@ impl Settings {
                     .unwrap_or(Degrees(SURFACE_MIN_ANGLE_DEG))
                     .angle(),
             }),
-            ..default
+            max_points_per_face: (self.max_face_points)
+                .map_or(default.max_points_per_face, |n| n as usize),
+        }
+    }
+
+    /// The most points added where two faces bond.
+    fn overlay_budget(&self) -> usize {
+        self.max_face_points
+            .map_or(OVERLAY_POINT_BUDGET, |n| n as usize)
+    }
+
+    /// `e`, of the surfaces or their overlay, with [`Self::max_face_points`] when it is given: their errors give a limit's number and not
+    /// its name. A small one leaves the limit on an edge and a boundary as it is, which such an error would not say.
+    fn name_points(&self, e: Error) -> Error {
+        let Some(n) = self.max_face_points else {
+            return e;
+        };
+        let least = Params::default().max_points_per_face;
+        let small = if (n as usize) < least {
+            format!(
+                ", and only one over {least} raises the limit on an edge's pieces and a boundary's points"
+            )
+        } else {
+            String::new()
+        };
+        match e {
+            Error::Failed { what, detail } => Error::Failed {
+                what,
+                detail: format!("{detail}; max_face_points is {n}{small}"),
+            },
+            e => e,
         }
     }
 
@@ -245,19 +293,23 @@ impl Settings {
     }
 
     /// `e`, of a mesh that failed, with the settings given that are not at their defaults, one of which may be the cause: the mesher's own
-    /// errors name none. Never the walls to treat as thin: where they matter, the error is that of the run without them
-    /// ([`or_without_cap_of`]).
+    /// errors name none, but for the two limits, which name themselves. Never the walls to treat as thin: where they matter, the error is
+    /// that of the run without them ([`or_without_cap_of`]).
     fn blame(&self, e: Error) -> Error {
         self.blame_with(e, false)
     }
 
-    /// [`Self::blame`] for a step after the mesh (Tet10), where the thin walls may be the cause too.
+    /// [`Self::blame`] for a step after the mesh (Tet10), where the thin walls may be the cause too, and `max_nodes`, which may have stopped
+    /// the improvement pass.
     fn blame_after(&self, e: Error) -> Error {
         self.blame_with(e, true)
     }
 
-    fn blame_with(&self, e: Error, thin_walls: bool) -> Error {
+    fn blame_with(&self, e: Error, after: bool) -> Error {
         let mut given = Vec::new();
+        // Walls left at the size take the fewest nodes, so they are no cause of a mesh over the limit.
+        let over =
+            matches!(&e, Error::Failed { detail, .. } if detail.starts_with(NodeLimit::NAME));
         if let Some(a) = self
             .min_angle
             .filter(|a| a.value() != SURFACE_MIN_ANGLE_DEG)
@@ -271,11 +323,14 @@ impl Settings {
             given.push(format!("growth {}", g.value()));
         }
         match self.thin_walls {
-            ThinWallSetting::Off => given.push("thin_walls false".to_string()),
-            ThinWallSetting::On(w) if thin_walls && w != ThinWalls::default() => {
+            ThinWallSetting::Off if !over => given.push("thin_walls false".to_string()),
+            ThinWallSetting::On(w) if after && w != ThinWalls::default() => {
                 given.push(thin_walls_text(&w));
             }
             _ => {}
+        }
+        if let Some(n) = self.max_nodes.filter(|_| after) {
+            given.push(format!("max_nodes {n}"));
         }
         match e {
             Error::Failed { what, detail } if !given.is_empty() => Error::Failed {
@@ -300,6 +355,12 @@ impl Settings {
         }
         if let Some(g) = self.growth {
             params["growth"] = g.value().into();
+        }
+        if let Some(n) = self.max_nodes {
+            params["max_nodes"] = n.into();
+        }
+        if let Some(n) = self.max_face_points {
+            params["max_face_points"] = n.into();
         }
         match self.thin_walls {
             ThinWallSetting::Default => {}
@@ -381,6 +442,99 @@ fn slow_growth_error(e: TetError, growth: Ratio) -> Error {
             ),
         },
         e => e,
+    }
+}
+
+/// What one solid has of the caller's [`Settings::max_nodes`].
+#[derive(Debug, Clone, Copy)]
+struct NodeLimit {
+    /// The setting: the most nodes of the whole mesh.
+    all: u32,
+    /// The most this solid may have, its surface included.
+    here: usize,
+}
+
+impl NodeLimit {
+    /// How the text of [`Self::over`] begins.
+    const NAME: &'static str = "max_nodes: ";
+
+    /// A mesh that takes more nodes than `all` while it is made: the improvement pass may take some out again.
+    fn over(all: u32) -> Error {
+        Error::Failed {
+            what: "mesh-tet",
+            detail: format!(
+                "{}making the mesh takes more than the {all} nodes allowed; give a larger max_nodes or a larger size_mm",
+                Self::NAME
+            ),
+        }
+    }
+
+    /// `e` as [`Self::over`] when it is the limit's, else by `other`.
+    fn named(limit: Option<Self>, e: TetError, other: impl Fn(TetError) -> Error) -> Error {
+        match (limit, &e) {
+            (Some(l), TetError::NodeCap { .. }) => Self::over(l.all),
+            _ => other(e),
+        }
+    }
+}
+
+/// The most nodes the volume steps give a solid whose surface has `surface`: the caller's limit, else [`NODES_PER_SURFACE_NODE`]
+/// for each.
+fn most_nodes(surface: usize, limit: Option<NodeLimit>) -> usize {
+    limit.map_or(surface.saturating_mul(NODES_PER_SURFACE_NODE), |l| l.here)
+}
+
+/// How bonded solids share the caller's [`Settings::max_nodes`]: each may add what the others leave.
+struct SharedNodes {
+    all: u32,
+    /// The nodes of each solid's overlaid surface, those shared counted in each.
+    surface: Vec<usize>,
+    /// The nodes that may be added to the surfaces, all solids together.
+    spare: usize,
+    /// How many each solid has added so far.
+    added: std::cell::RefCell<Vec<usize>>,
+}
+
+impl SharedNodes {
+    /// # Errors
+    /// [`NodeLimit::over`] when the surfaces alone have more than `all`.
+    fn new(overlaid: &interface::Overlaid, all: u32) -> Result<Self, Error> {
+        let surface: Vec<usize> = overlaid.meshes.iter().map(|m| m.nodes.len()).collect();
+        let roots = bonded_roots(&surface, &overlaid.bonds);
+        let one_each = roots.iter().enumerate().filter(|(g, r)| g == *r).count();
+        let spare = (all as usize)
+            .checked_sub(one_each)
+            .ok_or_else(|| NodeLimit::over(all))?;
+        let added = std::cell::RefCell::new(vec![0; surface.len()]);
+        Ok(Self {
+            all,
+            surface,
+            spare,
+            added,
+        })
+    }
+
+    /// What solid `k` may have beside what the others have added.
+    fn limit(&self, k: usize) -> NodeLimit {
+        let added = self.added.borrow();
+        let others = added.iter().sum::<usize>() - added[k];
+        NodeLimit {
+            all: self.all,
+            here: self.surface[k] + self.spare.saturating_sub(others),
+        }
+    }
+
+    /// Notes that solid `k`'s mesh has `nodes`.
+    fn note(&self, k: usize, nodes: usize) {
+        self.added.borrow_mut()[k] = nodes.saturating_sub(self.surface[k]);
+    }
+
+    /// Forgets the meshes of `solids`, which are to be made again, so that none of them is held to what another had before.
+    fn forget(&self, solids: &BTreeSet<usize>) {
+        let mut added = self.added.borrow_mut();
+        for k in solids {
+            added[*k] = 0;
+        }
     }
 }
 
@@ -1815,7 +1969,7 @@ fn told_volume_of(
     truth: Option<&Truth>,
 ) -> Result<(VolumeMesh, Vec<String>), Error> {
     let frozen = frozen_of(surface, strict, max_edge, truth)?;
-    finished(frozen, strict, product, None)
+    finished(frozen, strict, product, None, truth.and_then(|t| t.limit))
 }
 
 /// A solid between the two halves of [`told_volume_of`]: the surface its last run took, what `recover_split` made of it,
@@ -1840,19 +1994,21 @@ fn frozen_of(
 }
 
 /// The second half of [`told_volume_of`]: `improve`, then the boundary check. `k` is the solid's place among several, whose
-/// texts name its part.
+/// texts name its part, and `limit` what it has of the caller's `max_nodes`.
 fn finished(
     (split, recovered, frozen, left): FrozenSolid,
     strict: &BTreeSet<String>,
     product: &str,
     k: Option<usize>,
+    limit: Option<NodeLimit>,
 ) -> Result<(VolumeMesh, Vec<String>), Error> {
-    let max_nodes = split.nodes.len().saturating_mul(NODES_PER_SURFACE_NODE);
+    let max_nodes = most_nodes(split.nodes.len(), limit);
     #[cfg(test)]
     let max_nodes = IMPROVE_NODES
         .with(std::cell::Cell::get)
         .map_or(max_nodes, |more| frozen.refined.mesh.nodes.len() + more);
-    let improved = improve(&frozen.refined, max_nodes).map_err(tet_error)?;
+    let improved =
+        improve(&frozen.refined, max_nodes).map_err(|e| NodeLimit::named(limit, e, tet_error))?;
     let mut mesh = improved.refined.mesh;
     mesh.regions = vec![product.to_string(); mesh.tets.len()];
     check_boundary_strict(&split, &recovered.mesh.nodes, &mesh, strict)?;
@@ -1861,7 +2017,14 @@ fn finished(
         k.map_or_else(|| tag.to_string(), |k| assembly_tag(k, tag))
     });
     if improved.ops.capped {
-        texts.push(limit_text(&part, max_nodes));
+        texts.push(match limit {
+            Some(l) => format!(
+                "{part}the improvement pass stopped adding nodes at max_nodes, {}, so some elements may keep a lower angle than \
+                 they could have. A larger max_nodes may avoid it.",
+                l.all
+            ),
+            None => limit_text(&part, max_nodes),
+        });
     }
     Ok((mesh, texts))
 }
@@ -1944,11 +2107,13 @@ fn split_to_recover(
     #[cfg(test)]
     let most = SPLIT_ROUNDS.with(std::cell::Cell::get).unwrap_or(most);
     let bound = Length::new(max_edge.value() * INTERIOR_SIZE_BAND);
+    let limit = truth.and_then(|t| t.limit);
     let mut rounds = 0;
     loop {
-        let max_nodes = surface.nodes.len().saturating_mul(NODES_PER_SURFACE_NODE);
+        let max_nodes = most_nodes(surface.nodes.len(), limit);
         let recovered = recover_split(surface, &[], RESTORE_SPLIT_ROUNDS).map_err(tet_error)?;
-        let restored = restore_walls(&recovered, max_nodes).map_err(tet_error)?;
+        let restored = restore_walls(&recovered, max_nodes)
+            .map_err(|e| NodeLimit::named(limit, e, tet_error))?;
         let past = match truth {
             Some(truth) => {
                 walls_past_chord(surface, restored.nodes(), restored.walls(), strict, truth)?
@@ -1961,7 +2126,7 @@ fn split_to_recover(
             let growth = truth.map_or(GRADE_SLOPE, |t| t.growth);
             let frozen =
                 refine_restored_graded(restored, DEFAULT_RADIUS_EDGE, bound, growth, max_nodes)
-                    .map_err(|e| slow_growth_error(e, growth))?;
+                    .map_err(|e| NodeLimit::named(limit, e, |e| slow_growth_error(e, growth)))?;
             return Ok((recovered, frozen, past));
         }
         for wall in past {
@@ -1971,13 +2136,14 @@ fn split_to_recover(
     }
 }
 
-/// One solid's faces by the tags its surface mesh carries, each tag's chord, and how fast its elements may grow, for
-/// [`split_to_recover`].
+/// One solid's faces by the tags its surface mesh carries, each tag's chord, how fast its elements may grow, and the most nodes the
+/// caller lets it have, for [`split_to_recover`].
 struct Truth<'a> {
     brep: &'a Brep,
     faces: BTreeMap<String, Vec<FaceId>>,
     chord: BTreeMap<String, f64>,
     growth: Ratio,
+    limit: Option<NodeLimit>,
 }
 
 impl<'a> Truth<'a> {
@@ -2002,12 +2168,18 @@ impl<'a> Truth<'a> {
             faces,
             chord,
             growth: GRADE_SLOPE,
+            limit: None,
         }
     }
 
     /// The same, growing at `growth`.
     fn growing(self, growth: Ratio) -> Self {
         Self { growth, ..self }
+    }
+
+    /// The same, with at most the nodes of `limit`.
+    fn within(self, limit: Option<NodeLimit>) -> Self {
+        Self { limit, ..self }
     }
 
     /// The point of `tag`'s faces nearest `p`, and its distance; `None` for a tag with no face.
@@ -2302,8 +2474,11 @@ fn overlaid_surfaces(
         if round == 0 {
             cap.used = changed;
         }
-        let angle = chords.settings.overlay_angle();
-        match interface::overlay_angled(&surfaces, max_edge, chords.largest, angle) {
+        let (angle, budget) = (
+            chords.settings.overlay_angle(),
+            chords.settings.overlay_budget(),
+        );
+        match interface::overlay_budgeted(&surfaces, max_edge, chords.largest, angle, budget) {
             Err(Error::NotImplemented { what })
                 if what == interface::DIFFERENT_NODES && round < RESTORE_SPLIT_ROUNDS =>
             {
@@ -2443,12 +2618,20 @@ fn bonded_chords(
 /// Each solid of `overlaid` through `freeze`, its bonded faces on one set of triangles: where a solid's restoring step
 /// put a quad of a bonded face on its other diagonal (spec E4-08 step 1), both solids' surfaces take that diagonal
 /// ([`adopt_swaps`]) and are frozen again, at most `RESTORE_SPLIT_ROUNDS` times. A quad the two solids still disagree on
-/// is left for [`check_boundary_strict`] to refuse.
+/// is left for [`check_boundary_strict`] to refuse. `shared` has each solid's nodes noted as it is frozen.
 fn freeze_bonded(
     overlaid: &mut interface::Overlaid,
     strict: &[BTreeSet<String>],
+    shared: Option<&SharedNodes>,
     freeze: impl Fn(usize, &SurfaceMesh) -> Result<FrozenSolid, Error>,
 ) -> Result<Vec<FrozenSolid>, Error> {
+    let freeze = |k: usize, surface: &SurfaceMesh| {
+        let frozen = freeze(k, surface)?;
+        if let Some(s) = shared {
+            s.note(k, frozen.2.refined.mesh.nodes.len());
+        }
+        Ok::<_, Error>(frozen)
+    };
     let mut frozen = overlaid
         .meshes
         .iter()
@@ -2460,6 +2643,9 @@ fn freeze_bonded(
         let again = adopt_round(overlaid, strict, &made);
         if again.is_empty() {
             break;
+        }
+        if let Some(s) = shared {
+            s.forget(&again);
         }
         for k in again {
             frozen[k] = freeze(k, &overlaid.meshes[k])?;
@@ -2569,6 +2755,37 @@ fn replace_triangle(m: &mut SurfaceMesh, tag: &str, old: [usize; 3], new: [usize
     }
 }
 
+/// Where each of several meshes of `sizes` nodes starts when all are numbered on, and how many there are.
+fn offsets(sizes: &[usize]) -> (Vec<usize>, usize) {
+    let mut total = 0;
+    let offset = (sizes.iter())
+        .map(|n| {
+            total += n;
+            total - n
+        })
+        .collect();
+    (offset, total)
+}
+
+/// For each node of meshes of `sizes` nodes, numbered on through all of them, the first node that `bonds` make one with it: the corners of
+/// a shared triangle pair up, the second being reversed.
+fn bonded_roots(sizes: &[usize], bonds: &[interface::Bond]) -> Vec<usize> {
+    let (offset, total) = offsets(sizes);
+    let mut parent: Vec<usize> = (0..total).collect();
+    for bond in bonds {
+        for (ta, tb) in &bond.shared {
+            for (x, y) in [(ta[0], tb[0]), (ta[1], tb[2]), (ta[2], tb[1])] {
+                let (rx, ry) = (
+                    root(&mut parent, offset[bond.a.0] + x),
+                    root(&mut parent, offset[bond.b.0] + y),
+                );
+                parent[rx.max(ry)] = rx.min(ry);
+            }
+        }
+    }
+    (0..total).map(|g| root(&mut parent, g)).collect()
+}
+
 /// Meshes several solids into one bonded mesh: the overlay, each solid frozen-meshed on its overlaid surface, the
 /// nodes merged through the overlay's shared ids (never by coordinates, ADR-0007), the shared triangles dropped
 /// from the boundary, tags by ADR-0054.
@@ -2584,51 +2801,47 @@ fn mesh_assembly(
             what: "rumi_mesh_inhouse::mesh_solids: two solids with one product",
         });
     }
-    let (mut overlaid, meshed_at) = overlaid_surfaces(solids, max_edge, chords, cap)?;
+    let (mut overlaid, meshed_at) = overlaid_surfaces(solids, max_edge, chords, cap)
+        .map_err(|e| chords.settings.name_points(e))?;
+    let shared = (chords.settings.max_nodes)
+        .map(|all| SharedNodes::new(&overlaid, all))
+        .transpose()?;
     let mut strict: Vec<BTreeSet<String>> = vec![BTreeSet::new(); overlaid.meshes.len()];
     for bond in &overlaid.bonds {
         strict[bond.a.0].insert(bond.a.1.clone());
         strict[bond.b.0].insert(bond.b.1.clone());
     }
-    let frozen = freeze_bonded(&mut overlaid, &strict, |k, surface| {
+    let frozen = freeze_bonded(&mut overlaid, &strict, shared.as_ref(), |k, surface| {
         let none = BTreeMap::new();
         let faces = meshed_at.faces.get(k).unwrap_or(&none);
-        let truth =
-            Truth::new(solids[k].0, k, meshed_at.default, faces).growing(chords.settings.growth());
+        let truth = Truth::new(solids[k].0, k, meshed_at.default, faces)
+            .growing(chords.settings.growth())
+            .within(shared.as_ref().map(|s| s.limit(k)));
         frozen_of(surface, &strict[k], max_edge, Some(&truth))
     })?;
     let mut meshes = Vec::with_capacity(frozen.len());
     let mut texts = Vec::new();
     for (k, f) in frozen.into_iter().enumerate() {
-        let (mesh, told) = finished(f, &strict[k], solids[k].1, Some(k))?;
+        let limit = shared.as_ref().map(|s| s.limit(k));
+        let (mesh, told) = finished(f, &strict[k], solids[k].1, Some(k), limit)?;
+        if let Some(s) = &shared {
+            s.note(k, mesh.nodes.len());
+        }
         meshes.push(mesh);
         texts.extend(told);
     }
 
     // Merge by the overlay's node ids: the corners of a shared triangle pair up (the second is reversed).
-    let mut offset = Vec::with_capacity(meshes.len());
-    let mut total = 0;
-    for m in &meshes {
-        offset.push(total);
-        total += m.nodes.len();
-    }
-    let mut parent: Vec<usize> = (0..total).collect();
+    let sizes: Vec<usize> = meshes.iter().map(|m| m.nodes.len()).collect();
+    let (offset, total) = offsets(&sizes);
+    let roots = bonded_roots(&sizes, &overlaid.bonds);
     let mut dropped: Vec<BTreeSet<[usize; 3]>> = vec![BTreeSet::new(); meshes.len()];
     for bond in &overlaid.bonds {
-        let (ma, mb) = (bond.a.0, bond.b.0);
         for (ta, tb) in &bond.shared {
-            for (x, y) in [(ta[0], tb[0]), (ta[1], tb[2]), (ta[2], tb[1])] {
-                let (rx, ry) = (
-                    root(&mut parent, offset[ma] + x),
-                    root(&mut parent, offset[mb] + y),
-                );
-                parent[rx.max(ry)] = rx.min(ry);
-            }
-            dropped[ma].insert(canonical(*ta));
-            dropped[mb].insert(canonical(*tb));
+            dropped[bond.a.0].insert(canonical(*ta));
+            dropped[bond.b.0].insert(canonical(*tb));
         }
     }
-    let roots: Vec<usize> = (0..total).map(|g| root(&mut parent, g)).collect();
     let mut compact = vec![usize::MAX; total];
     let mut merged = VolumeMesh::default();
     for (g, &r) in roots.iter().enumerate() {
@@ -2916,8 +3129,18 @@ fn mesh_resolved(
         return mesh_assembly(solids, max_edge, chords, cap);
     };
     let (default, faces, settings) = (chords.default, &chords.faces[0], &chords.settings);
-    let surface = surface_set_in_run(brep, max_edge, default, faces, settings, cap)?;
-    let truth = Truth::new(brep, 0, default, faces).growing(settings.growth());
+    let surface = surface_set_in_run(brep, max_edge, default, faces, settings, cap)
+        .map_err(|e| settings.name_points(e))?;
+    let limit = settings.max_nodes.map(|all| NodeLimit {
+        all,
+        here: all as usize,
+    });
+    if let Some(l) = limit.filter(|l| surface.nodes.len() > l.here) {
+        return Err(NodeLimit::over(l.all));
+    }
+    let truth = Truth::new(brep, 0, default, faces)
+        .growing(settings.growth())
+        .within(limit);
     let strict = BTreeSet::new();
     let (mesh, texts) = told_volume_of(&surface, &strict, product, max_edge, Some(&truth))?;
     let how = How {
@@ -3717,6 +3940,77 @@ mod tests {
             }
             assert_eq!(run("-real").0, [""; 0]);
         }
+    }
+
+    /// Given three solids that may add 100 nodes together, of which two have added 60 and 30; when those two are to be made again; then the
+    /// first may add all 100, and once it has added 70 the second 30, whatever they had before.
+    /// oracle: property the sum of what the solids add is at most 100
+    #[test]
+    fn solids_made_again_are_not_held_to_what_they_had() {
+        let shared = SharedNodes {
+            all: 130,
+            surface: vec![10, 10, 10],
+            spare: 100,
+            added: std::cell::RefCell::new(vec![0; 3]),
+        };
+        shared.note(0, 70);
+        shared.note(1, 40);
+        assert_eq!([0, 1, 2].map(|k| shared.limit(k).here), [80, 50, 20]);
+        shared.forget(&BTreeSet::from([0, 1]));
+        assert_eq!(shared.limit(0).here, 110);
+        shared.note(0, 80);
+        assert_eq!(shared.limit(1).here, 40);
+    }
+
+    /// Given two wide rings that bond over part of their ends, so finely meshed that the bonded faces take more points than the default allows; when
+    /// their surfaces are made; then they are refused with that number, and with a larger `max_face_points` they are made and bond.
+    /// oracle: closed-form a triangle of side h has an area of 0.43 h^2 and a mesh twice as many triangles as points, so the 10,996 mm^2
+    /// that the two ends cover together take about 12,700 points at 1 mm
+    #[test]
+    fn a_bonded_face_over_its_points_is_made_with_a_larger_limit() {
+        let ring = |name: &str, z: f64, inner: f64, outer: f64| {
+            let frame = rumi_parts::Frame {
+                origin: rumi_core::units::Point3 {
+                    x: Length::new(0.0),
+                    y: Length::new(0.0),
+                    z: Length::new(z),
+                },
+                ..rumi_parts::axis_frame()
+            };
+            PartSpec::Spacer(rumi_parts::Ring {
+                name: name.into(),
+                frame,
+                inner_radius: Length::new(inner),
+                outer_radius: Length::new(outer),
+                length: Length::new(2.0),
+            })
+            .build(BrepChecks)
+            .expect("a ring")
+        };
+        let rings = [ring("a", 0.0, 10.0, 54.0), ring("b", 2.0, 12.0, 60.0)];
+        let solids: Vec<(&Brep, &str)> =
+            (rings.iter()).map(|p| (&p.brep, p.name.as_str())).collect();
+        let h = Length::new(1.0);
+        let made = |max_face_points| {
+            let chords = Resolved {
+                settings: Settings {
+                    max_face_points,
+                    ..Settings::default()
+                },
+                ..resolve_chords(&solids, h, &Chords::default()).expect("chords")
+            };
+            let mut cap = Cap {
+                on: true,
+                used: false,
+            };
+            overlaid_surfaces(&solids, h, &chords, &mut cap).map(|(o, _)| o.bonds.len())
+        };
+        let refused = made(None).unwrap_err().to_string();
+        assert!(
+            refused.contains("the point budget of 10000 ran out"),
+            "{refused}"
+        );
+        assert_eq!(made(Some(40_000)).expect("bonds"), 1);
     }
 
     #[test]

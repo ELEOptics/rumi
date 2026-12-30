@@ -1,9 +1,10 @@
 //! In-house Tet4 finite elements (ADR-0006): steady conduction (fixed temperatures, convective and flux
 //! faces; on tets, Hex8 and Wedge6 cells, ADR-0058) and linear thermo-elasticity on a `VolumeMesh` (tets,
 //! Hex8 and Wedge6 cells, ADR-0058; thermal strain, body forces per node and per tet, nodal forces, a
-//! pressure on boundary triangles), with the stress in each tet; stress on a mesh with hexes or wedges is
-//! `Error::NotImplemented`, as is every tet-only feature (general materials, conductivity tensors, joints
-//! and bonds, the mass matrix and modes, pressure faces, reactions) on such a mesh. `solve_elastic` also
+//! pressure on boundary triangles), with the stress in each cell (element, nodal and at nodes) and the
+//! reactions. On a mesh with hexes or wedges, every tet-only feature is `Error::NotImplemented`: general
+//! materials, conductivity tensors, joints and bonds (bonded reactions included), the mass matrix and
+//! modes, pressure faces, transient conduction and the per-tet body force. `solve_elastic` also
 //! solves a Tet10 mesh (`VolumeMesh::tet_mids` non-empty, ADR-0024).
 //!
 //! Element kernels and matrices are crate-private; the public entry takes and returns typed quantities.
@@ -34,7 +35,8 @@ mod wedge6;
 // Interface layers (row `interface-layers`, ADR-0067).
 mod interface;
 pub use assemble::{
-    solve_conduction_constrained, solve_conduction_general_joined, solve_conduction_joined,
+    ConductionOptions, solve_conduction_constrained, solve_conduction_general_joined,
+    solve_conduction_joined, solve_conduction_options,
 };
 pub use elastic::{
     Constrained, reactions_bonded, reactions_constrained, solve_elastic_bonded,
@@ -66,7 +68,7 @@ pub use material::{
     ConductivityTensor, EngineeringConstants, Expansion, ExpansionCurve, GeneralMaterial,
     MaterialFrame,
 };
-pub use modal::{Modes, solve_modes, solve_modes_with};
+pub use modal::{Modes, solve_modes, solve_modes_at_most, solve_modes_with};
 pub use mpc::Constraint;
 pub use pressure::{PressureFace, pressure_load};
 pub use pretension::{cut_normal, pretension_rows};
@@ -74,6 +76,20 @@ pub use shake::{BaseShake, ShakeResponse, Spectrum, base_shake};
 pub use stress::{NodalStress, element_stress, nodal_stress, principal_stresses, von_mises};
 pub use tie::{Interp, Tie, tie_rows};
 pub use transient::{Transient, TransientInput, solve_transient};
+
+/// Which quadrature the hexes and wedges are integrated with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum Integration {
+    /// rumi's own rules: what every entry point without options uses.
+    #[default]
+    Rumi,
+    /// As CalculiX 2.23 integrates `C3D8` and `C3D6`, **for the CalculiX comparisons only** (CR #3448): a
+    /// Wedge6, in conduction and elasticity, by one in-plane point (the triangle's centroid) times two Gauss
+    /// points through the thickness, and a Hex8's thermal strain from the mean of its eight nodal
+    /// temperature changes. The Hex8 stiffness rule does not change, nor do tets.
+    Calculix,
+}
 
 /// A steady conduction solution.
 #[derive(Debug, Clone, PartialEq)]
@@ -185,8 +201,8 @@ pub enum Error {
     },
     /// The operation is not built for this input yet (a typed refusal, never a placeholder result).
     NotImplemented {
-        /// What is missing and where it comes (row AX for hex and wedge stress); a feature built on
-        /// tets alone names itself and "a mesh with hexes or wedges".
+        /// What is missing and, when one is planned, the row it comes in (row AY for a warped master
+        /// quad in a tie); a feature built on tets alone names itself and "a mesh with hexes or wedges".
         what: &'static str,
     },
     /// A constraint row (ADR-0079, [`Constraint`]) is refused: its slave is fixed, is the slave of two rows,
@@ -299,9 +315,9 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 
 /// The refusal of a feature built on tets alone (general materials, conductivity tensors, joints and
-/// bonds, the mass matrix and modes, pressure faces, reactions, stress at nodes) on a mesh with hexes or
-/// wedges (ADR-0058): [`Error::NotImplemented`] naming `what`, since a result that skipped those cells
-/// would be a fake number.
+/// bonds (bonded reactions included), the mass matrix and modes, pressure faces, transient conduction,
+/// the per-tet body force) on a mesh with hexes or wedges (ADR-0058): [`Error::NotImplemented`] naming
+/// `what`, since a result that skipped those cells would be a fake number.
 pub(crate) fn tets_only(mesh: &rumi_mesh::VolumeMesh, what: &'static str) -> Result<(), Error> {
     if mesh.hexes.is_empty() && mesh.wedges.is_empty() {
         Ok(())

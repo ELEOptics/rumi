@@ -3,7 +3,7 @@
 A part of [rumi](https://github.com/ELEOptics/rumi). To use rumi, start with `rumi-fea` (Rust) or `rumi-cli` (command
 line); this page is for people who work on this part.
 
-Linear static thermo-elasticity on a Tet4 or Tet10 mesh: a thermal run's nodal temperatures in, nodal displacements
+Linear static thermo-elasticity on a Tet4 or Tet10 mesh, with or without Hex8 and Wedge6 cells: a thermal run's nodal temperatures in, nodal displacements
 on tagged faces out, written as a provenance run (ADR-0010) whose upstream is the thermal run. Walking
 skeleton of plan #4. Depends on `rumi-fem`, `rumi-mesh`, `rumi-mesh-gmsh`, `rumi-jobs`, `rumi-core`, and `rumi-validate` (debug
 builds check a split mesh, ADR-0067; the user approved the edge 2026-12-08); never on `rumi-thermal`.
@@ -21,8 +21,9 @@ builds check a split mesh, ADR-0067; the user approved the edge 2026-12-08); nev
   on the faces in the plane. Reads the mesh from the thermal run's upstream mesh run with `rumi_mesh_gmsh::open_mesh` (so regions carry
   `names.json`'s names), or takes `options.mesh`, and T from the
   thermal run's `nodal.json`; writes `nodal.json` (`id`, `xyz_mm`, `u_mm`) and `fields.json` (per face tag:
-  `nodes`, `xyz_mm`, `u_mm`), `stress.json` (per tet, in tet id order: `id`, `region`, `sigma_Pa` (Voigt
-  `[xx, yy, zz, xy, yz, zx]`, `rumi_fem::element_stress`), `von_mises_Pa` and `principal_Pa` (ascending); Tet4
+  `nodes`, `xyz_mm`, `u_mm`), `stress.json` (per cell, in ADR-0058's order: tets, then hexes, then wedges, `id` the
+  position in that order, so the order says the kind: `id`, `region`, `sigma_Pa` (Voigt
+  `[xx, yy, zz, xy, yz, zx]`, `rumi_fem::element_stress`; a hex's or wedge's at its centroid), `von_mises_Pa` and `principal_Pa` (ascending); Tet4
   stress is constant per element; on a Tet10 mesh it is one stress per tet at its centroid (ADR-0024); a non-finite element stress value is `Error::Failed`, `element stress`; a run
   writes no nodal stress unless `nodal_stress: true`, which adds the per-region nodal stress,
   `stress_nodal.json`, where a non-finite nodal stress value is `Error::Failed`, `nodal stress`; a non-finite u component is `Error::Failed`, `elastic solve`, naming its node and component), `export.json` (ADR-0018: the same per face, with `run`, `upstream` (the thermal
@@ -38,10 +39,11 @@ builds check a split mesh, ADR-0067; the user approved the edge 2026-12-08); nev
   `Error::Failed`, `elastic solve`. Run inputs `rollers`, `material`, `body_force`, `mounts` and `nodal_stress`.
   `nodal_stress: true` also writes `stress_nodal.json` beside `stress.json` (per region: `nodes` ascending and,
   in the same order, `sigma_Pa`, `von_mises_Pa`, `principal_Pa`, each the volume-weighted mean of that region's
-  tets at the node, `rumi_fem::nodal_stress`; an interface node has one value per region); a non-finite value is
+  cells at the node, a hex or wedge with its centroid stress, `rumi_fem::nodal_stress`; an interface node has one
+  value per region); a non-finite value is
   `Error::Failed`, `nodal stress`. `export.json` is unchanged (ADR-0018). `stress_nodal.json` is deprecated
   (the user, 2026-12-08; ADR-0062): use the export's regions (`ExportDetail::Regions`), whose `sigma_Pa` is each
-  element's stress taken at the node; the mean of centroid stresses reads low on a face under bending (0.56 of
+  tet's stress taken at the node (a hex or wedge gives its centroid stress); the mean of centroid stresses reads low on a face under bending (0.56 of
   the face's stress on the window of `tests/window_pressure.rs`). It is still written, unchanged, when asked for.
 - `options.mesh: Option<&VolumeMesh>`: the caller opens the thermal run's one upstream mesh run by its mesher
   (`rumi_mesh_gmsh::open_mesh`, `rumi_mesh_inhouse::open_mesh`) and passes it; the run, files and refusals are
@@ -79,8 +81,9 @@ let run = run_static(
 ```
 - `options.export: ExportDetail`: `export.json` carrying as much as the `ExportDetail` asks (ADR-0062; re-exported from
   `rumi-mesh`). `Faces` is the same run, id and bytes. `Stress` adds, per face, its `region`, the `T_K` the run
-  was solved with and `sigma_Pa` (each of the region's elements' stress evaluated at the node itself, their volume-weighted mean,
-  `rumi_fem::stress_at_nodes`: on a face, the stress on the face; `stress_nodal.json` keeps the mean of centroid
+  was solved with and `sigma_Pa` (each of the region's tets' stress evaluated at the node itself and each of its
+  hexes' and wedges' centroid stress, their volume-weighted mean, `rumi_fem::stress_at_nodes`: on a face of tets,
+  the stress on the face; `stress_nodal.json` keeps the mean of centroid
   stresses, `rumi_fem::nodal_stress`), and per region
   `peak_tensile_Pa` (the largest principal stress of that stress over its nodes) and `peak_tensile_node`, and `reactions`:
   the force each roller and each mount applies to the body (`rumi_fem::reactions` summed over the components it
@@ -149,13 +152,15 @@ let run = run_static(
   `Compressibility`, `apparent_modulus`, `apparent_modulus_with`, `UNFILLED_BETA`: re-exports from `rumi-fem`.
 - `options.ties: &[Tie]` (plan 3227, ADR-0079): `Tie { slave, master }`, two boundary face tag names of the run's mesh
   (`rumi_fem::Tie`, re-exported). Each slave node is held to the master tag's faces by `rumi_fem::tie_rows` (3
-  components; Tri6 on a Tet10 mesh, Tri3 on Tet4), solved with `rumi_fem::solve_elastic_constrained`; a slave node
+  components; a master quad by Quad4, a master triangle by Tri6 on a Tet10 mesh, Tri3 on Tet4),
+  solved with `rumi_fem::solve_elastic_constrained`; a slave node
   carries no reaction (`reactions_constrained`). `ties` is the run input `ties` only when not empty, so with none the
   run keeps its id (`src/lib.rs` tests `no_ties_keeps_the_run_id_and_writes_no_input`). `Error::Failed` (`tie`): a
   slave node component a roller or mount also holds (`slave node <i> of tie <slave>→<master> is also held by mount
   <name or index> or roller <index> (component <c>)`), a slave node two ties share (names both), a row clash the solve finds, and what `tie_rows` refuses (a
-  slave off every master triangle, an unknown tag). `Error::NotImplemented`: a tie with a non-empty `general`, and a
-  master tag with quads (row AX). `tests/tied_bar.rs` is the Tet10 bar of two blocks (O1, O4).
+  slave off every master face's plane by more than `COINCIDENT` or beside every master face by more than the tie's
+  reach, `TIE_REACH` times the nearest edge; an unknown tag). `Error::NotImplemented`: a tie with a non-empty `general`, and a
+  master quad off its plane by more than `COINCIDENT` (row AY); a master quad is interpolated bilinearly. `tests/tied_bar.rs` is the Tet10 bar of two blocks (O1, O4).
 - `options.pretension: &[Pretension]` (plan 3304, ADR-0079): `Pretension { between: [a, b], force: Force }`, a bolt's
   tension through the cut between two regions. Each cut splits after the bonds in the one ordered split list
   (b's side gets the copies; a support on b's side fixes them: hold a's side or swap `between`), its copies are held
@@ -181,11 +186,14 @@ let run = run_static(
   `u_rms_mm` and the area-mean `u_mean_rms_mm`) and `export.json` (`rumi_mesh::write_export_modal`).
   Refused before any run: `material` (a region with no material or density, or a density that is not
   positive), `modes` (0), `base shake` (`BaseShake::check`), `mount`; refused with no run left:
-  `modal solve`, and `base shake` for a body with a rigid-body mode. `BaseShake`, `Spectrum`, `Modes`,
+  `modal solve`, and `base shake` for a body with a rigid-body mode. At most `MODAL_MAX_MODES` (100) modes; `run_modal_at_most(.., max_modes, runs_root)` takes the
+  caller's number instead, a run input `max_modes`. `BaseShake`, `Spectrum`, `Modes`,
   `MassQuadrature` and `solve_modes_with` are re-exports from `rumi-fem`.
-- Hexes and wedges (plan 2980, ADR-0058): every static run (`run_static`, with or without `options.mesh`) on a mesh
-  with a hex or a wedge returns `Error::NotImplemented` naming row AX before any run is opened or solved,
-  since their stress is not built and the gravity load is per tet.
+- Hexes and wedges (ADR-0058, plan 3390): every file a run writes covers them (`stress.json`,
+  `stress_nodal.json`, `fields.json` with quad faces, `export.json` at each detail, `reactions` included, and
+  `result.vtk`), with rollers, mounts, ties and the uniform `body_force`. The tet-only loads are
+  `Error::NotImplemented` naming the load, before any run is opened or solved: `pressure` (on a tag with quads,
+  and on a triangle tag too), `gravity` (a per-tet body force), `bonds`, `pretension` and a non-empty `general`.
 
 ## Test
 `cargo test -p rumi-structural`. The acceptance tests `tests/o2_free_expansion.rs` (plan #4) and

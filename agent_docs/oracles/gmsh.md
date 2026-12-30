@@ -17,7 +17,7 @@ Protocol (v7), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
    `heal.json`: a UTF-8 JSON object `{"drop": [<solid>...], "cut": [[<object>, <tool>]...]}`, a solid named by
    the last `/` component of its Gmsh name (its region), e.g. `{"drop": ["Image Plane"], "cut": [["Barrel", "Lens 1"]]}`.
 3. It runs `python3 -I mesh.py` with the run directory as the working directory. The client starts the script from a few lines given to `python3 -I -c`, which also end the process when its standard input closes. The client holds that input open, so the script ends when the client does, however it ends (#3535). `mesh.py`, on Gmsh's Python
-   API: initialises with `readConfigFiles=False` (`~/.gmshrc` and `~/.gmsh-options` are never read), sets `Mesh.MeshSizeMax`, `Mesh.MeshSizeFromCurvature` when `params.json` has `elements_per_turn` and `Mesh.MeshSizeMin` when it has `min_size_mm` (CR [#3520]; without them the script has no line for either), `Mesh.MshFileVersion = 4.1` and `Mesh.SaveAll = 1`, and `Mesh.ElementOrder = 2` when
+   API: initialises with `readConfigFiles=False` (`~/.gmshrc` and `~/.gmsh-options` are never read), sets `Mesh.MeshSizeMax`, `Mesh.MeshSizeFromCurvature` when `params.json` has `elements_per_turn` and `Mesh.MeshSizeMin` when it has `min_size_mm` (CR [#3520]; without them the script has no line for either), when it has `max_nodes` (CR [#3541]) a size callback that returns the size it is given and ends the script once Gmsh has asked for the size of more than `max_nodes` nodes inside the volumes (rumi then counts the nodes at element corners of the mesh it reads; without `max_nodes` the script has no line for it), `Mesh.MshFileVersion = 4.1` and `Mesh.SaveAll = 1`, and `Mesh.ElementOrder = 2` when
    `params.json` has `"order": 2` (Tet10 and Tri6, mid-edge nodes on the CAD geometry); merges `input.step`;
    on every run, then sets `Geometry.ToleranceBoolean` to `boolean_tolerance_mm` and removes every curve with
    no adjacent surface (free sketch curves); if `heal.json` exists, then removes each `drop` solid (`occ.remove`, recursive) and then again every curve with
@@ -125,3 +125,4 @@ mesh size, the tolerance, the driver, the face map and the heal map are part of 
 [#62]: https://github.com/ELEOptics/rumi/issues/62
 [#834]: https://github.com/ELEOptics/rumi/issues/834
 [#3520]: https://github.com/ELEOptics/rumi/issues/3520
+[#3541]: https://github.com/ELEOptics/rumi/issues/3541

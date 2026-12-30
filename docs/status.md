@@ -36,8 +36,8 @@ torus, writing STEP, cutting or joining solids, and native CAD formats.
 | -- | -- |
 | rumi's own mesher: tetrahedra, linear or quadratic, for one part or several bonded ones | everywhere |
 | Gmsh, run as a separate program: the default for STEP files | everywhere |
-| Lenses as hexahedra and wedges | Rust only, and only the core solver (`rumi-fem`) accepts them |
-| Joining two meshes that don't match at their shared face | Rust only |
+| Lenses as hexahedra and wedges, tied to a barrel of tetrahedra ([with limits](#lenses-as-hexahedra)) | everywhere |
+| Joining any two meshes that don't match at their shared face | Rust only |
 | Checking a mesh for broken topology and badly shaped elements | everywhere |
 
 **How good is rumi's own mesher?** Good for parts made from dimensions and for simpler STEP files; not ready for
@@ -69,6 +69,21 @@ for each part, is in [the mesher census](../agent_docs/knowledge/16-under-bar-ce
   mesh, 15 needed that at one or more element sizes. No edge ends up flatter than in a linear mesh. Where such a face
   has to be exact, use rumi's own mesher or a smaller size.
 
+### Lenses as hexahedra
+
+In a mesh request, `hex_solids` replaces the lenses of a STEP file by hexahedra and wedges and ties each one to the rest
+of the mesh. [The agent guide](agent-guide.md#hex-lenses) shows how. The limits:
+
+- The mesh comes from Gmsh, from a STEP file, with quadratic order. rumi's own mesher refuses the field.
+- You give each lens's dimensions, and they must match its solid in the file. Only lenses with spherical or flat faces
+  and flat seats work. The part they sit in must be named `barrel`, and each lens must touch it on one of its seats;
+  a lens may touch no part but the barrel.
+- A steady temperature takes no convection, heat flux or total power on a lens's face, no conductivity that depends
+  on direction, and no thin joint between any two parts. You can hold a lens's face at a temperature.
+- A displacement takes no pressure on any face, no gravity (a body force works), no adhesive layer, no bolt preload, and
+  no material whose stiffness or expansion depends on direction or whose expansion depends on temperature.
+- Transient temperature, natural frequencies, random vibration and `rumi inspect` don't work on these meshes.
+
 ## Temperature
 
 | Works | Where |
@@ -79,7 +94,7 @@ for each part, is in [the mesher census](../agent_docs/knowledge/16-under-bar-ce
 | Transient conduction: fixed temperatures, convection and uniform heat generation, all constant in time, with a constant time step | everywhere |
 
 **Missing:** radiation, conductivity that changes with temperature, loads that change with time, and hexahedral meshes
-in the finished tools.
+other than [tied lenses](#lenses-as-hexahedra).
 
 **Also know that** on a quadratic mesh, temperature is still solved with linear elements on the corner nodes. The error
 shrinks with the square of the element size, which is enough for smooth fields; refine where the gradient is steep.
@@ -96,7 +111,8 @@ shrinks with the square of the element size, which is enough for smooth fields; 
 | Rigid parts on their seats: motion within clearances, and closed-form margins for seats, retainers and shrink fits | Rust only |
 
 **Missing:** contact and friction, plasticity, creep, rubber-like materials, large displacements, buckling, shells and
-beams, shock and other loads that change with time, and hexahedral meshes in the finished tools.
+beams, shock and other loads that change with time, and hexahedral meshes other than
+[tied lenses](#lenses-as-hexahedra).
 
 **Also know that:**
 

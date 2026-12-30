@@ -371,7 +371,8 @@ pub struct Joint {
 /// this is [`run_steady_meshed_general`]'s run, id and files. A joint with an `h` that is not positive
 /// and finite, or whose interface cannot be split (an unknown region, two regions that do not touch, a
 /// third region on its rim, regions that also touch outside the interface, a pair listed twice), is
-/// `Error::Failed` (`joint`) before the run starts.
+/// `Error::Failed` (`joint`) before the run starts. Joints on a mesh with hexes or wedges are
+/// `Error::NotImplemented`, before the split.
 pub fn run_steady_meshed_joined(
     step: &Path,
     spec: &MeshSpec,
@@ -424,7 +425,7 @@ pub fn run_steady_on_mesh_joined(
 /// [`run_steady_on_mesh_joined`] plus ties (plan 3227, ADR-0079): each [`Tie`] becomes
 /// `rumi_fem::tie_rows` (one component, `Tri3`: conduction solves on the corner nodes, a Tet10 mesh's
 /// included), so each node of a tie's slave tag takes the temperature interpolated on the master tag's
-/// triangles and carries no reaction of its own: its heat residual moves to the masters that hold a
+/// faces (triangles and quads) and carries no reaction of its own: its heat residual moves to the masters that hold a
 /// reaction (`rumi_fem::solve_conduction_constrained`). The ties are looked up on the mesh as split by
 /// `joints`. `ties` is the run input `ties` (slave and master names, in order) only when not empty, so
 /// with none this is [`run_steady_on_mesh_joined`]'s run, id and files.
@@ -432,8 +433,10 @@ pub fn run_steady_on_mesh_joined(
 /// Refused as `Error::Failed` (`tie`) before the run starts, with no run left: a slave node a fixed face or
 /// plane also holds (`slave node <i> of tie <slave>→<master> is also held by fixed face <tag>`), a node
 /// the slave of two ties (naming both), and what `rumi_fem::tie_rows` refuses (a slave off every master
-/// triangle, a tag the mesh lacks, a node on both tags); a row clash the solve finds names the ties of both
-/// rows. `Error::NotImplemented`: ties with `tensors`, and a master tag with quads (row AX).
+/// face's plane by more than `COINCIDENT` or beside every master face by more than the tie's reach, `TIE_REACH`
+/// times the nearest edge; a tag the mesh lacks; a node on both tags); a row clash the solve finds names the ties of both
+/// rows. A master quad is interpolated bilinearly. `Error::NotImplemented`: ties with `tensors`, and a master
+/// quad off its plane by more than `COINCIDENT` (row AY).
 #[allow(clippy::too_many_arguments)] // the issue's signature: the joined run's arguments plus `ties`
 pub fn run_steady_on_mesh_tied(
     mesh: &VolumeMesh,
@@ -512,7 +515,7 @@ fn steady_run(
 /// The nodes `fixed` holds at a temperature: for each `(plane, t)`, every corner node of every boundary face
 /// tag whose nodes all lie in `plane`, by node id (a Tet10 mesh's mid-edge nodes take their edge's mean,
 /// ADR-0024). A plane with no such face, or a node given two temperatures, is `Error::Failed`
-/// (`face selection`). A mesh with quad faces is `Error::NotImplemented` (row AX of plan 2980). This is the
+/// (`face selection`). A tag's quads count with its triangles (ADR-0088). This is the
 /// selection the steady runs solve with.
 pub fn fixed_nodes(
     mesh: &VolumeMesh,
@@ -527,12 +530,20 @@ fn known_tags(mesh: &VolumeMesh) -> String {
     tags.join(", ")
 }
 
-/// Each boundary tag's distinct nodes.
+/// Each boundary tag's distinct corner nodes, its triangles' and its quads' (ADR-0088).
 fn tag_nodes(mesh: &VolumeMesh) -> BTreeMap<&str, BTreeSet<usize>> {
-    mesh.boundary
-        .iter()
-        .map(|(tag, tris)| (tag.as_str(), tris.iter().flatten().copied().collect()))
+    mesh.face_tags()
+        .into_iter()
+        .map(|tag| (tag, mesh.face_nodes(tag, false).into_iter().collect()))
         .collect()
+}
+
+/// A film, flux or power on a tag with quads: its quads would be silently missing from the load.
+fn refuse_quad_load(mesh: &VolumeMesh, tag: &str, load: &'static str) -> Result<(), Error> {
+    if mesh.boundary_quads.get(tag).is_some_and(|q| !q.is_empty()) {
+        return Err(Error::NotImplemented { what: load });
+    }
+    Ok(())
 }
 
 /// [`fixed_nodes`] and the tags it selected, in plane order, then the tags `fixed_faces` names (each
@@ -543,12 +554,6 @@ fn fixed_selection<'a>(
     fixed_faces: &[(String, Temperature)],
 ) -> Result<(BTreeMap<usize, Temperature>, Vec<&'a str>), Error> {
     let failed = |what, detail: String| Error::Failed { what, detail };
-    if mesh.boundary_quads.values().any(|quads| !quads.is_empty()) {
-        // `tag_nodes` reads triangles only: a quad face would be silently left out of the selection.
-        return Err(Error::NotImplemented {
-            what: "fixed-temperature selection on quad faces (plan 2980, row AX)",
-        });
-    }
     let tag_nodes = tag_nodes(mesh);
 
     let mut fixed_t: BTreeMap<usize, Temperature> = BTreeMap::new();
@@ -613,6 +618,7 @@ fn convective_faces(
                 format!("{} is convective twice", c.face),
             ));
         }
+        refuse_quad_load(mesh, &c.face, "convection on a face with quads (plan 3390)")?;
         let Some(triangles) = mesh.boundary.get(&c.face) else {
             let detail = format!("convection on {}, which no boundary face has", c.face);
             return Err(failed("face selection", detail));
@@ -754,6 +760,12 @@ fn steady_run_general(
     let mesh = if joints.is_empty() {
         mesh
     } else {
+        // `split_interfaces` reads tets only, and would fail with a text about them.
+        if !mesh.hexes.is_empty() || !mesh.wedges.is_empty() {
+            return Err(Error::NotImplemented {
+                what: "a joint on a mesh with hexes or wedges",
+            });
+        }
         for j in joints {
             let h = j.h.value();
             if !h.is_finite() || h <= 0.0 {
@@ -818,6 +830,12 @@ fn steady_run_general(
             let detail = format!("{face} has a {what} twice");
             return Err(failed("face selection", detail));
         }
+        let what_quads = if what == "flux" {
+            "flux on a face with quads (plan 3390)"
+        } else {
+            "power on a face with quads (plan 3390)"
+        };
+        refuse_quad_load(mesh, face, what_quads)?;
         let Some(triangles) = mesh.boundary.get(face) else {
             let detail = format!(
                 "{what} on {face}, which no boundary face has; known: {}",
@@ -1388,8 +1406,11 @@ mod tests {
 
     #[test]
     fn fixed_nodes_refuses_quad_faces() {
-        // oracle: property: a mesh with a quad face is refused, not given a partial node set from its triangles.
+        // oracle: property: a quad face is part of the selection, not left out: the plane z = 0 holds the
+        // quad's four nodes beside the triangles' (ADR-0088).
         let mut mesh = cube();
+        mesh.boundary.remove("t:z0a");
+        mesh.boundary.remove("t:z0b");
         mesh.boundary_quads
             .insert("q:z0".to_string(), vec![[0, 1, 3, 2]]);
         let fixed = [(
@@ -1399,11 +1420,143 @@ mod tests {
             },
             Temperature::new(300.0),
         )];
-        let r = fixed_nodes(&mesh, &fixed);
+        let got = fixed_nodes(&mesh, &fixed).unwrap();
+        assert_eq!(got.keys().copied().collect::<Vec<_>>(), vec![0, 1, 2, 3]);
+    }
+
+    /// A 1 x 1 x 3 mm bar of three hexes along z, one region `t`; its two ends are the quad tags `q:z0`
+    /// and `q:z1`, and the sides `q:side` (all quads, no triangles).
+    fn hex_bar() -> VolumeMesh {
+        let nodes: Vec<Point3> = (0..4)
+            .flat_map(|k| {
+                [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(x, y)| p(x, y, k as f64))
+            })
+            .collect();
+        let hexes: Vec<[usize; 8]> = (0..3)
+            .map(|k| std::array::from_fn(|i| 4 * (k + i / 4) + i % 4))
+            .collect();
+        let side =
+            |k: usize, a: usize, b: usize| [4 * k + a, 4 * k + b, 4 * (k + 1) + b, 4 * (k + 1) + a];
+        let sides = (0..3)
+            .flat_map(|k| [side(k, 0, 1), side(k, 1, 2), side(k, 2, 3), side(k, 3, 0)])
+            .collect();
+        VolumeMesh {
+            nodes,
+            regions: vec!["t".to_string(); hexes.len()],
+            hexes,
+            boundary_quads: BTreeMap::from([
+                ("q:z0".to_string(), vec![[0, 3, 2, 1]]),
+                ("q:z1".to_string(), vec![[12, 13, 14, 15]]),
+                ("q:side".to_string(), sides),
+            ]),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_hex_bar_held_on_two_quad_ends_is_linear() {
+        // oracle: closed form: k A dT / L: T = 300 + 100 z / 3 (z in mm) at every node of the bar.
+        let root = fresh_dir("rumi-thermal-hexbar");
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"hexbar")], &[]).unwrap();
+        let plane = |z| FacePlane {
+            axis: Axis::Z,
+            at: Length::new(z),
+        };
+        let fixed = [
+            (plane(0.0), Temperature::new(300.0)),
+            (plane(3.0), Temperature::new(400.0)),
+        ];
+        let id = steady_run(
+            &hex_bar(),
+            &mesh_run.id,
+            &fixed,
+            &k_t(1.0),
+            HeatGeneration::default(),
+            &root,
+        )
+        .expect("thermal run");
+        let nodal = read(&root.join(id.as_str()).join("nodal.json"));
+        let nodal = nodal.as_array().unwrap();
+        assert_eq!(nodal.len(), 16);
+        for n in nodal {
+            let (z, t) = (n["xyz_mm"][2].as_f64().unwrap(), n["T_K"].as_f64().unwrap());
+            let want = 300.0 + 100.0 * z / 3.0;
+            assert!(
+                (t - want).abs() <= rumi_core::tolerance::XCHECK_T.kelvin().value(),
+                "z {z}: {t}"
+            );
+        }
+    }
+
+    #[test]
+    fn convection_on_a_quad_tag_is_not_implemented() {
+        // oracle: property: a film on a tag with quads is refused by name, not dropped from the solve.
+        let root = fresh_dir("rumi-thermal-hexconv");
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"hexbar")], &[]).unwrap();
+        let fixed = [(
+            FacePlane {
+                axis: Axis::Z,
+                at: Length::new(0.0),
+            },
+            Temperature::new(300.0),
+        )];
+        let film = [Convection {
+            face: "q:side".to_string(),
+            h: HeatTransferCoeff::new(10.0),
+            ambient: Temperature::new(293.15),
+        }];
+        let r = steady_run_with(
+            &hex_bar(),
+            &mesh_run.id,
+            &fixed,
+            &film,
+            &k_t(1.0),
+            HeatGeneration::default(),
+            &root,
+        );
         assert!(
-            matches!(r, Err(Error::NotImplemented { what }) if what.contains("AX")),
+            matches!(r, Err(Error::NotImplemented { what }) if what.contains("convection")),
             "{r:?}"
         );
+    }
+
+    #[test]
+    fn a_joint_on_a_hex_mesh_is_not_implemented() {
+        // oracle: spec plan 3390, Non-goals: joints on a mesh with hexes or wedges are `NotImplemented` by
+        // name, and no run is made.
+        let mut hexes = hex_bar();
+        hexes.regions = ["a", "b", "b"].map(String::from).to_vec();
+        let wedges = VolumeMesh {
+            nodes: hexes.nodes.clone(),
+            wedges: vec![[0, 1, 2, 4, 5, 6], [4, 5, 6, 8, 9, 10]],
+            regions: vec!["a".to_string(), "b".to_string()],
+            ..Default::default()
+        };
+        let fixed = [(z_plane(0.0), Temperature::new(300.0))];
+        let k = BTreeMap::from(["a", "b"].map(|r| (r.to_string(), Conductivity::new(1.0))));
+        let joints = [Joint {
+            between: ["a", "b"].map(String::from),
+            h: HeatTransferCoeff::new(500.0),
+        }];
+        for (name, mesh) in [("hex", hexes), ("wedge", wedges)] {
+            let root = fresh_dir(&format!("rumi-thermal-{name}joint"));
+            let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"joint")], &[]).unwrap();
+            let r = run_steady_on_mesh_joined(
+                &mesh,
+                &mesh_run.id,
+                &loads(&fixed, &k),
+                ExportDetail::Faces,
+                &BTreeMap::new(),
+                &joints,
+                &root,
+            );
+            assert!(
+                matches!(r, Err(Error::NotImplemented { what })
+                    if what == "a joint on a mesh with hexes or wedges"),
+                "{name}: {r:?}"
+            );
+            assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1, "{name}");
+        }
     }
 
     #[test]
