@@ -97,6 +97,7 @@
 | warn-clearly |  | rumi v1.1 | merge-nodes | The user's "Warn clearly everywhere": `mesh` warns of an angle under 15 degrees, a wall left past its chord and a pass stopped at its node limit; `structural_static` checks `e_pa` and `nu` as `modal` does. | One failing test first for each; no mesh, constant, run id or digest moves; the full gate is green | done 2026-12-27 |
 | tube-20mm |  | rumi v1.1 | settings (its first PR) | A plain 38/40 mm tube, 100 mm long, meshes in-house at 20 mm as it does at 15 (#3522), with today's defaults. A first look says whether #3463 has the same cause. It goes before the limits group of `settings`. | The tube at 20 mm, and at 25 mm under the thin-wall cap, gives a mesh that passes the checks; one failing test first; no other mesh, test or digest moves; the PR names the cause and says if it is #3463's | done 2026-12-27 |
 | BC | #3557 | bugs |  | Two verified bugs in reading and querying STEP parts: a truncated cone whose file has a seam edge (OpenCASCADE's form), so a countersunk hole from such a file, panics in a debug build (#3526), and `point_on_face` and `closest_point` put the middle of a flat round face millimeters off it (#3527). | In a debug build the frustum and the countersunk plate (new fixtures) read with no unused edge and mesh in-house, each volume held to its closed form; #3527's two tests pass; no existing assertion changes; the PR compares the meshes of affected STEP fixtures before and after #3527's fix; the full gate is green | done 2026-12-28 |
+| AX | #3390 | rumi v1.1 | AW, AU | Hex lenses in the tet barrel, triplet (R9; E4-17): `mesh` builds the lenses with `rumi-mesh-axi` and the barrel in Gmsh Tet10 (the comparison run's mesher), tied at the lens-barrel faces; R3's fields from the mixed mesh. | On `triplet.step` the tied mesh passes the checkers; thermal and structural fields on `opt:0`–`opt:5` within R9's band of the all-tet value (R9) and matching CalculiX on the same mesh; a second call reproduces the run id | done 2026-12-29 |
 
 ## Done outcomes
 
@@ -148,6 +149,16 @@
 
 ## Change log
 
+- 2026-12-28: review (roadmap-reviewer, claude-opus-5-6)
+  - 1: accepted: the clause on loops that can't be closed is out; #1804 keeps its own condition
+  - 2: accepted: the pipe only has to read; its mesh is tried once and a refusal becomes an issue
+  - 3: accepted: two fixtures, no coaxial loft
+  - 4: accepted in part: the note says #3526's own loft is not shown reproduced; rejected: asking on the issue, since the row stands on its own shapes
+  - 5: accepted: closed forms, with a named tolerance
+  - 6: accepted: the note names `fit_from` and `matches_oracle`
+  - 7: accepted: a debug read of the 33 fetched files before and after, in the exit criterion
+  - 8: accepted: the note answers #1973, #2092, #885 and #886
+- 2026-12-28 (headless, plan #3557): row BC done; a truncated cone and a countersunk plate from OpenCASCADE read and mesh in-house in a debug build (#3526), and the middle of a flat round face is on it for `point_on_face` and `closest_point` (#3527); no compared mesh changed (PR #3558).
 - 2026-12-28 (`/roadmap next`, headless on MacMini1): BC = the truncated cone's panic and the flat face's middle, next, beside AX (plan #3390 on MacMini2, PR #3410) and the rumi lane's `settings` (PR #3547). From #3526 and #3527, verified bugs, both reproduced on a86feb47: `rumi mesh` in-house panics on both of #3526's parts, and `closest_point` puts the middle of `band.step`'s flat end 5 mm off it. Its files (`rumi-step`, `rumi-brep`, `fixtures/step/cone/`, one new test file in `rumi-mesh-inhouse`) are in neither's. Runner-up: #3528 (`modal` refuses slender parts), on AX (both edit `rumi-fem`) and CR #3550; AY waits on AX too. Done, merged 2026-12-27: warn-clearly (PR #3509) and tube-20mm (PR #3532; CR #3531 says #3463 has its own cause). Deferred: 15 added, none dropped; 210 in all. Over caps: 2 lines, run /roadmap (the file size, and the Scope cell of uv-step6-speed).
 - 2026-12-28: review (roadmap-reviewer, claude-opus-5-6)
   - 1: accepted: the fixtures go in `fixtures/step/cone/`, which `seam_free.rs`'s `(43, 0)` count does not sweep
@@ -480,25 +491,23 @@ rewrites it on every pick. A CR on an open plan is that plan's (its orchestrator
 
 | Issue | Waits for | Since |
 | -- | -- | -- |
+| [#3570] | nit (Core; plan [#3390]'s review M2 backlog): spec E8-01's command-line section leaves out that warnings go to stderr; the next CR on that section of the spec, with [#3434] | 2026-12-30 |
+| [#3565] | a CR of the rumi lane's row `settings` (`max_cpu_s`, `--max-jobs`; draft PR #3567), not approved yet: the user's answer | 2026-12-30 |
 | [#3550] | a CR of the rumi lane's row `settings` (`max_modes`, E8-01 and a proposed ADR-0104), not approved yet: the user's answer | 2026-12-28 |
-| [#3548] | hardening (plan [#3390]'s review M2 backlog, a loud refusal): the next item editing `hex_lenses.rs`'s contact check with behaviour (row AY at the earliest) | 2026-12-28 |
-| [#3546] | hardening (plan [#3390]'s review M2 backlog: messages on a hex-lens mesh advise what the tools refuse); the next item editing those messages once PR [#3410] is merged (row AY at the earliest) | 2026-12-28 |
 | [#3545] | hardening (plan [#3390]'s review M2 backlog: a missing test); a fixture that folds an element in an assembly with a `barrel` | 2026-12-28 |
 | [#3541] | a CR of the rumi lane's row `settings` (`max_nodes`, `max_face_points`; draft PR #3547), not approved yet: the user's answer | 2026-12-28 |
 | [#3540] | nit (Core, plan #3464's review M1 backlog): the next plan listing `.github/workflows/ci.yml`, with [#1561] | 2026-12-28 |
-| [#3536] | a CR of the rumi lane (one sentence of the Gmsh protocol, for [#3535]), not approved yet: the user's answer | 2026-12-28 |
-| [#3535] | a verified bug (Gmsh meshes on after rumi is killed) with its fix in the rumi lane's draft PR #3542: CR [#3536]'s answer, then that merge | 2026-12-28 |
-| [#3528] | a verified bug (`modal` refuses slender parts and thin held plates; it fails closed), the runner-up of both 2026-12-28 picks: PR [#3410]'s merge (row AX edits `rumi-fem`) and the answer to CR [#3550], which changes the same solver | 2026-12-28 |
+| [#3528] | a verified bug (`modal` refuses slender parts and thin held plates; it fails closed), the runner-up of the 2026-12-28 picks and of 2026-12-30's: PR [#3410] is merged (2026-12-30), so it waits only for the answer to CR [#3550] and the rumi lane's draft PR #3566, which change the same solver (`rumi-fem`, `rumi-structural`) | 2026-12-28 |
 | [#3507] | hardening the rumi lane recorded (fixed numbers with two jobs or no written reason; new constants need a CR): row `settings`, whose advanced group needs its first two points settled | 2026-12-28 |
 | [#3506] | hardening the rumi lane recorded (three mesher searches with no cap, none seen to run on; a cap needs a CR): the rumi lane's row `settings`, or the next item editing `locate`, `walk` or `unswap_at` with behaviour | 2026-12-28 |
 | [#3505] | hardening the rumi lane recorded (`IMPROVE_MAX_RING_REMOVE` over 7 would index past an array; it is 7 today): the item that changes that constant or makes it a setting | 2026-12-28 |
 | [#3503] | nit (plan [#3390]'s review M2 backlog): `rumi-ccx`'s quad heat load texts name row AX; the next item editing `inp.rs` with the user's `tests-changed-approved` label (ADR-0011) | 2026-12-28 |
-| [#3482] | hardening (plan [#3390]'s review M1 backlog: `tie_rows` clamps a node beside the master, not its nearest point); the next item editing `tie.rs` with behaviour once PR [#3410] is merged (row AY at the earliest) | 2026-12-28 |
 | [#3481] | its fix edits an assertion (ADR-0011): the next plan listing `hex_lenses.rs`'s tests with the user's `tests-changed-approved` label (plan [#3390]'s review M1 backlog; row AY at the earliest) | 2026-12-28 |
 | [#3463] | a verified bug (nist ftc_07 ap242-e2 is refused at the last boundary check, on brep:203, after 6,088 CPU s; it fails closed), left open by row ftc07-points at the user's "Close, track the bug"; the next item editing that check, or the rumi lane's next diagnosis of the refused parts, with [#3427] | 2026-12-25 |
 | [#3457] | a bug seen only with the stall end test switched off (ctc_05 rd: `try_split` in `improve.rs` looks at angles, never at edge length, and two nodes end within `COINCIDENT`; the mesh is refused, not returned); the next item loosening `improve`'s end test, patience or round limit, or editing `try_split` with behaviour (the rumi lane's) | 2026-12-25 |
 | [#3438] | a finding of the rumi lane (ftc_10 rb's spline fillet, brep:183, swings from 0.5 to 21 degrees with tiny changes; the part passes at 16.29); the lead, one `(u, v)` scale per direction, is unproven; the next item editing E4-05's chart scale with behaviour (the rumi lane's) | 2026-12-25 |
-| [#3434] | hardening: `thermal_steady` and `thermal_transient` list no `warnings` for a file gap; it waits for PR [#3410] (row AX edits the same `tools.rs`), then a CR on spec E8-01, with [#3160] | 2026-12-25 |
+| [#3440] | a rejected CR of plan [#3390] (A1's mesh check on a mixed mesh; the user's "reject I do want all mesh types supported in the check" on [#3441], so `rumi-validate` reads mixed meshes), kept open so the question is not asked twice (workflow.md, Core, CRs, ADRs); closing it is the user's | 2026-12-30 |
+| [#3434] | hardening: `thermal_steady` and `thermal_transient` list no `warnings` for a file gap; PR [#3410] is merged, so it waits for a CR on spec E8-01, which the rumi lane's three open settings CRs ([#3541], [#3550], [#3565]) are rewriting: once they are answered, with [#3160] and [#3570] | 2026-12-25 |
 | [#3430] | hardening: `rumi_mesh_surf::mesh` returns an empty face as `Ok` in release, caught by `recover`'s entry check; the director's decision of 2026-12-23 leaves it; the next CR on spec E4-05 that edits `face::triangulate`, or a caller other than `rumi-mesh-inhouse` | 2026-12-25 |
 | [#3427] | a verified bug, cause unknown (nist ftc_07 rd refused in recovery three ways at three nearby sizes; it fails closed); `rumi-mesh-tet`'s recovery is the ground of the MacBook's queue head ftc07-points, so the lane's next diagnosis of the refused parts, with [#3302] and [#3331] | 2026-12-25 |
 | [#3425] | not planned (the director, 2026-12-23): ctc_05 rd's needle face 79; a fix would not bring the part over the bar; the next CR on E4-05's smallest piece, with [#3369] | 2026-12-25 |
@@ -946,6 +955,12 @@ Hex lenses in the tet barrel on the triplet (R9; E4-17), after AW and AU. The us
 ### AY
 
 Hex lenses on the Cooke (R9), after AX (the user's `triplet first, Cooke as the last row`). Cross-sections from the B-spline optical surfaces through `rumi-brep`; only the solids `heal.json` keeps.
+
+Next since 2026-12-30 (AX merged, PR [#3410]). What AX found for this row: the tie takes flat seats only (a master quad off its plane is refused), and each lens must touch a part named `barrel` and no other part (CR [#3517]; the Cooke's solid is `Barrel`). `hex_solids` takes `capped_disc` parts today, so a lens with B-spline optical surfaces needs its cross-section from `rumi-brep` first. `heal.json` drops `Lens 2` and `Image Plane` and cuts `Barrel` by `Lens 1` and `Lens 3`, so the row's lenses are Lens 1 and Lens 3. rumi and CalculiX integrate hexes and wedges differently and match only when rumi uses CalculiX's rules (CR [#3448]). The low-angle warning measures tets only. First step: check on the healed Cooke that each lens's seat is flat and that it touches the barrel alone; if not, that is a CR before any code (the kill criterion AW, AX, AY / R9 names the choices).
+
+Files: `crates/rumi-mesh-axi/`, `crates/rumi-cli/` (`src/tools.rs`, `tests/hex_lenses.rs`, `TOOLS.md`), `docs/agent-guide.md`, `docs/status.md`; specs E4-13 and E8-01 only by CR (Core). None is in plan [#3559] (row BD: `rumi-step`, a new fixture folder, a test file in `rumi-mesh-inhouse`). The rumi lane's draft PRs for row `settings` (#3547, #3566, #3567) and #3564 edit `rumi-cli`, the guide and spec E8-01 too, as the lane did beside AX: whichever merges second re-runs the gate.
+
+Absorbs, for the plan's Existing issues: [#3548] (a hex lens's face named after another part is refused as a contact), [#3546] (messages on a hex-lens mesh advise what the tools refuse), [#3482] (`tie_rows` clamps a node beside the master, not its nearest point). Related, not absorbed: [#3481] (its fix edits an assertion: ADR-0011 and the user's label) and [#3545] (it needs a fixture that folds an element).
 
 ### AZ
 
@@ -1541,3 +1556,10 @@ The Order paragraph's clause as first written: "AP, AQ and AR share no file with
 [#3481]: https://github.com/ELEOptics/rumi/issues/3481
 [#3526]: https://github.com/ELEOptics/rumi/issues/3526
 [#3527]: https://github.com/ELEOptics/rumi/issues/3527
+[#3440]: https://github.com/ELEOptics/rumi/issues/3440
+[#3441]: https://github.com/ELEOptics/rumi/issues/3441
+[#3448]: https://github.com/ELEOptics/rumi/issues/3448
+[#3517]: https://github.com/ELEOptics/rumi/issues/3517
+[#3559]: https://github.com/ELEOptics/rumi/issues/3559
+[#3565]: https://github.com/ELEOptics/rumi/issues/3565
+[#3570]: https://github.com/ELEOptics/rumi/issues/3570
