@@ -19,7 +19,7 @@ Before geometry, mesh or solver code, read `CONVENTIONS.md`. Before researching 
   git hooks, the Gmsh venv, CalculiX (via micromamba), cargo-deny, `uv`, and a `.env` check; prints a summary.
   Needs python3, cargo and Homebrew (on Linux: `uv`, `micromamba` and the packages in `CONTRIBUTING.md`). Gmsh and
   CalculiX tests fail, never skip, without it.
-- Gmsh `PATH`, in every shell that runs the tests: `export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"`
+- Gmsh `PATH`, for a plain `cargo test` or `rumi` (`scripts/check.sh` sets it itself): `export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"`
   (`tools/oracle-gmsh/README.md`).
 - Onshape (`tools/oracle-onshape/mass.py`): `ONSHAPE_ACCESS_KEY` and `ONSHAPE_SECRET_KEY` in the environment or the
   repo-root `.env` (gitignored, mode 600, one per clone; the script refuses if git does not ignore it).

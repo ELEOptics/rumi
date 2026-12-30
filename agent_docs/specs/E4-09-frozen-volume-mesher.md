@@ -115,7 +115,7 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
 - The caller's limits (CR [#3541]): `Settings` also has `max_nodes` and `max_face_points`, with E8-01's names, ranges and defaults. `max_nodes` is the
   whole mesh's: a node that bonded solids share counts once, and each solid may add what the others have left. Surfaces that have more, and a
   refinement that takes more, are `Failed { what: "mesh-tet" }`, naming the setting and its value. `improve` takes some nodes out again, so a refinement can take a few
-  more than the mesh ends with. `improve` stops at the limit, and the run warns, naming it (Run). `max_face_points` is
+  more than the mesh ends with. `improve` stops adding nodes at the limit, and the run warns, naming it (Run). `max_face_points` is
   `max_points_per_face` (E4-05) and the overlay's point budget in place of `OVERLAY_POINT_BUDGET`. When it is given, the detail of every `Failed`
   of the surface mesher and the overlay names it and its value, and under 100,000 also says that only a larger one raises the limit on edges and boundaries. Among the settings
   that may be the cause of a failed mesh (Errors), `max_nodes` is named only when the step to 10-node elements failed, `max_face_points` never, and `thin_walls: false`

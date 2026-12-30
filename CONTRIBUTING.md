@@ -74,7 +74,7 @@ sudo apt-get install -y locales libglu1-mesa libgl1 libxrender1 libxcursor1 libx
 sudo locale-gen en_US
 ```
 
-Either way, put Gmsh on your `PATH` in each shell that runs tests:
+Either way, `scripts/check.sh` finds Gmsh itself; for a plain `cargo test` or `rumi`, put it on your `PATH` first:
 
 ```bash
 export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"

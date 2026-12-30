@@ -118,7 +118,7 @@ pub struct Settings {
     /// surface, a solid at a time. The mesh is refused when making it takes more, which can be a few over what it ends with; but the
     /// improvement pass, which could do with more, only stops ([`run_warnings`]). A quadratic mesh's nodes on edges are not counted.
     pub max_nodes: Option<u32>,
-    /// The most points added inside one face, and inside two faces that bond, at least 1; `None` is 100,000 inside one face
+    /// The most points added inside one face, and inside the convex outline around two faces that bond, at least 1; `None` is 100,000 inside one face
     /// (`rumi_mesh_surf::DEFAULT_FACE_BUDGET`) and `OVERLAY_POINT_BUDGET` where two bond. Over 100,000 it is also the most pieces of one
     /// edge and points on one face's boundary, which are otherwise at most 100,000.
     pub max_face_points: Option<u32>,
