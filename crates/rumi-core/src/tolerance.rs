@@ -792,7 +792,9 @@ pub const MODAL_ROUND_OFF: RelTol = RelTol(Ratio::new(f64::EPSILON));
 /// Two conditions on the rigid-body motions of a mesh, a held component or a node that two bodies share, are one when they differ by at most
 /// this (`rumi_fem::solve_modes`, ADR-0105). 2⁻¹⁹, 1.9e-6 (dimensionless; the rows are translations and rotations times the body's size): a
 /// support that is this much of the size off a line. The stiffness it gives goes with the square, 3.6e-12 of the body's own, which is about
-/// [`MODAL_RIGID`]: a smaller offset leaves a motion that the solve cannot tell from a free one, and typed or rounded coordinates have such offsets.
+/// [`MODAL_RIGID`]: a smaller offset leaves a motion that the solve cannot tell from a free one, and typed or rounded coordinates have such offsets. On a
+/// fine mesh, whose scale is higher, an offset up to a few times this can still be refused as too low ([`MODAL_LEAST`]). On a body stretched over 100
+/// times the count can be one too many; it is only a cap, for a mode at 0 Hz must lie under [`MODAL_RIGID`] as well.
 pub const MODAL_MOTION_RANK: RelTol = RelTol(Ratio::new(1.907_348_632_812_5e-6));
 
 /// An elastic eigenvalue of the modal eigen-solve at or under this times the mode's scale ([`MODAL_ROUND_OFF`]) is refused, not reported

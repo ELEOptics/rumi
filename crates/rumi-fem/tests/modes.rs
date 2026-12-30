@@ -315,7 +315,13 @@ fn a_frequency_that_rounding_hides_is_refused() {
     match solve_modes(&mesh, &m, &rho, &clamped_base(&mesh), 1) {
         Err(Error::Modes { detail }) => {
             println!("{detail}");
-            assert!(detail.contains("mode 1 is too low"), "{detail}");
+            for part in [
+                "mode 1 is too low",
+                "tr(K) / tr(M) of what moves in it",
+                "the supports leave 0 of those",
+            ] {
+                assert!(detail.contains(part), "{part}: {detail}");
+            }
         }
         other => panic!("want a refusal, got {:?}", other.map(|m| hz(&m))),
     }

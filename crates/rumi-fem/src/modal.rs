@@ -369,7 +369,7 @@ fn not_converged(rounds: usize, residual: &[f64], drift: &[f64]) -> Error {
 fn too_low(mode: usize, low: f64, motions: usize) -> Error {
     Error::Modes {
         detail: format!(
-            "mode {mode} is too low to tell from rounding: its eigenvalue is at most {:.1e} of the mesh's own scale, tr(K) / tr(M); it is \
+            "mode {mode} is too low to tell from rounding: its eigenvalue is at most {:.1e} of its scale, tr(K) / tr(M) of what moves in it; it is \
              not a rigid-body mode, for the supports leave {motions} of those; a coarser mesh, a shorter or thicker part, or supports that are not almost in one \
              line raise it",
             low.max(0.0)

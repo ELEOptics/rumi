@@ -34,12 +34,14 @@ The user accepts these four sentences:
    the mode, and never less than the whole mesh's tr(K)/tr(M). A light, finely meshed part beside a heavy, coarse one rounds by its own scale, which
    the whole mesh's can be far below. The condition on the residual stays as it is.
 2. **After 20 iterations, each further one searches the last block, the newly solved vectors and the direction in which the last step moved, and
-   solves only for the modes that are not found yet.** This is the search space of A. V. Knyazev, "Toward the Optimal Preconditioned Eigensolver", SIAM J. Sci. Comput. 23, 2001,
+   solves only for the modes that are not found yet.** This is the search space of A. V. Knyazev, "Toward the Optimal Preconditioned Eigensolver",
+   SIAM J. Sci. Comput. 23, 2001,
    with the factored `K + μ M` as the preconditioner. It takes no more solves with the factor. A vector that adds nothing
    to the search is dropped. An iteration that did not lower the largest residual this way is followed by one that searches one block, as before.
 3. **The error of a solve that did not converge names the condition that failed, and advises fewer modes only when more than one was asked for and
    the residual is what failed.**
-4. **At most as many modes are reported at 0 Hz as the supports leave rigid-body motions; every other mode gets the frequency that was found, and one
+4. **A mode is reported at 0 Hz when its λ is at most `MODAL_RIGID` · s, as now but by the mode's own scale, and never more modes than the supports
+   leave rigid-body motions; every other mode gets the frequency that was found, and one
    whose λ is at most 64 ε · s (the new `MODAL_LEAST`) is refused as too low to tell from rounding.** Tets that share a face move together as
    one body. The motions left are six for each body less the rank of what the held components and the nodes shared between bodies take away
    (to 1.9e-6 of the body's size, the new `MODAL_MOTION_RANK`), so a loose part, a hinge along an edge and a ball joint at a corner count as what they are.
@@ -48,7 +50,8 @@ A solve that ends within 20 iterations and whose eigenvalues lie above the round
 
 ## What was measured
 
-BASE is the base of this change, commit `2a331eb6`. All meshes and numbers are from tests or from runs of `rumi`.
+"Before" is the base of this change, commit `2a331eb6`, and "now" is commit `2f44d9b1`, whose solver is this change's. The numbers are from tests,
+from runs of `rumi`, and from a small program around `solve_modes_at_most`.
 
 **Refused before, solved now**
 
@@ -68,9 +71,34 @@ BASE is the base of this change, commit `2a331eb6`. All meshes and numbers are f
 | 10 m, 2 modes | 0 Hz | 0.0823 Hz | 0.0823 Hz |
 | 13 m, 2 modes | not run | refused as too low | 0.0487 Hz |
 
-**What works today** — @@COMPARE@@
+**What works today**: the 38 meshes of the repository's STEP parts that ADR-0100 repairs (Tet10, up to 83,000 tets, one face held), solved before
+and now.
 
-@@TIMES@@
+| | Meshes | Same bits | Differ | Refused before, solved now | Refused now |
+| -- | -- | -- | -- | -- | -- |
+| 1 mode | all 38 | 29 | 5, by at most 1.2e-7 of the frequency | 4 | 0 |
+| 10 modes | the 26 under 8,000 tets | 11 | 13, by at most 1.8e-12 | 2 | 0 |
+
+The largest differences are in `nist_ctc_03_asme1_rc`, whose first mode is at 10 Hz, 1.2e-7 at 20 mm and 3.8e-8 at 50 mm. Its eigenvalue is so low that
+rounding is more than 1e-9 of it, and the old solve stopped at one value within that rounding, the new one at another.
+
+**Time and memory** — processor time and peak memory on an Apple M2 Max, release build, one run each, with other work on the machine, so a
+difference under a tenth means nothing. "Free" is the number of free displacement components.
+
+| Model | Free | Modes | Before | Now |
+| -- | -- | -- | -- | -- |
+| Bar held at one end (Tet4) | 4,320 | 30 | 32 iterations, 1.5 s | 22 iterations, 1.1 s |
+| | | 100 | 106, 25 s, 126 MB | 22, 6.4 s, 99 MB |
+| | | 200 | 19, 52 s, 270 MB | 19, 56 s, 232 MB |
+| | 21,600 | 30 | 35, 9.8 s, 289 MB | 22, 6.6 s, 262 MB |
+| | | 100 | 139, 201 s, 463 MB | 23, 35 s, 396 MB |
+| | | 200 | 20, 306 s, 1,054 MB | 20, 288 s, 878 MB |
+| Thin plate held over its face (Tet10) | 10,086 | 1 | refused after 7.1 s | 40, 1.8 s |
+| | | 10 | 150, 7.6 s | 29, 2.6 s |
+| | | 100 | 191, 126 s, 206 MB | 23, 18 s, 192 MB |
+| Cantilever of 2 m (Tet10) | 10,800 | 100 | refused after 211 s, 247 MB | 22, 16 s, 198 MB |
+
+Over 100 modes the block is so large that these solves end within 20 iterations, so nothing changes but the memory.
 
 ## Alternatives
 
@@ -78,7 +106,8 @@ BASE is the base of this change, commit `2a331eb6`. All meshes and numbers are f
 - **The allowance by the whole mesh's scale.** Built first. A 1 mm aluminum bar beside a clamped cube of 600 mm was then refused where the base
   sometimes found it, because the cube brings the scale down. By the mode's own scale, all of 54 such pairs converge, in at most 23 iterations.
 - **The rank limit of the mount calculation, 1e-9, for the motions left.** Built first. Nodes on a hinge line that are off it by 3e-9 to 1e-6 of the
-  part, as rounded coordinates are, then count as a support whose stiffness rounding hides, and the solve is refused.
+  part, as rounded coordinates are, then count as a support whose stiffness rounding hides, and the solve is refused. The new limit closes that for coarse meshes. On finer ones a small
+  range is left: with 14 cells along a 20 mm edge, offsets of 5e-6 to under 1e-5 of the size are refused.
 - **More vectors in the block from the start.** The cost of every solve grows with it, and no fixed number is enough: how many modes lie close
   together depends on the part.
 - **The wider search from iteration 10, or from 40.** From 10 it saves iterations but showed no steady gain in time, and changes the last digits of
@@ -95,6 +124,7 @@ BASE is the base of this change, commit `2a331eb6`. All meshes and numbers are f
 
 - The allowance for rounding costs accuracy only for very low modes: an error of ε · s in λ is 1e-9 of it at 2.2e-7 of that scale, 1.2e-4
   at the old limit for rigid-body modes, and 1.6% at the new lowest one, which is half of that in the frequency.
+- A light part beside a heavy one can still be refused, for its residual, as before ([#3607]).
 - The count of free motions takes 0.3 s for 511,000 tets. It grows with the cube of the number of bodies that meet only at edges or corners: 4 s for
   400 in a chain.
 - Between iteration 20 and the end, the solve holds up to eleven blocks of vectors over the free components, not six. The blocks are now freed
@@ -105,3 +135,4 @@ BASE is the base of this change, commit `2a331eb6`. All meshes and numbers are f
 
 [#3528]: https://github.com/ELEOptics/rumi/issues/3528
 [#3606]: https://github.com/ELEOptics/rumi/issues/3606
+[#3607]: https://github.com/ELEOptics/rumi/issues/3607

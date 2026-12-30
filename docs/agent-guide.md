@@ -277,7 +277,7 @@ mode's `frequency_Hz`, `participation`, `effective_mass_kg` and the cumulative `
 - `max_modes` (a whole number, 1 to 4294967295; a setting, part of the run id when given) is 100 when you leave it out: the solver
   is made for some tens of modes (ADR-0066), and the limit stops a request that would take very long by mistake. Give a larger one when the cumulative
   `effective_mass_fraction` or the last frequency shows that 100 modes don't reach far enough. Time and memory grow quickly. A bar with 5,000 free
-  displacement components (three for each node that is not held) takes 28 seconds and 0.13 GB for 100 modes, 35 seconds and 0.3 GB for 200, and
+  displacement components (three for each node that is not held) takes under 10 seconds and 0.1 GB for 100 modes, 35 seconds and 0.3 GB for 200, and
   4 minutes and 0.7 GB for 500. With 20,000 components, 200 modes take 3 minutes and 1 GB, and 500 take 15 minutes
   and 2 GB. rumi doesn't warn you beforehand; over MCP, start such a request with `submit`.
 - `rollers` and `mounts` hold components as `structural_static`'s do, but a mount only holds: give 0 or
