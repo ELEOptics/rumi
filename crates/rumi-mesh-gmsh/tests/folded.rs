@@ -5,7 +5,7 @@
 //! oracle: closed-form the unit right tet whose mid-edge node of corners 0 and 1 is moved by `a` towards corner 2 has
 //! `det J = 1 - 4 a L1` (`rumi-validate/tests/folded.rs`): it is folded for a displacement from a = 0.427, for
 //! frequencies from a = 0.346, for the stress at the nodes from a = 0.25. property `fixtures/step/triplet.step` at
-//! 3.9 mm, `cut_hole.step` at 11 mm and `boss.step` at 2.7 mm fold, as counted by a separate numpy evaluation of `det J` on
+//! 3.9 mm, `cut_hole.step` at 5 mm and `boss.step` at 2.7 mm fold, as counted by a separate numpy evaluation of `det J` on
 //! the nodes Gmsh gives (ADR-0099, Context)
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -361,12 +361,12 @@ fn a_part_folded_at_a_node_is_repaired_too() {
     is_repaired(&part, 2.7, SolveFor::Frequency, &fresh("boss"));
 }
 
-/// Given a hole that cuts the edge of a block (`cut_hole.step`) at 11 mm, where one boundary node in eight has to
-/// move; when it is meshed in quadratic; then it is repaired.
+/// Given a hole that cuts the edge of a block (`cut_hole.step`) at 5 mm, with few elements around it; when it is meshed in
+/// quadratic; then it is repaired. From 6 mm up Gmsh refuses the part on Linux, in either order.
 #[test]
 fn a_part_with_a_coarse_hole_is_repaired_at_the_mesh_step() {
     let part = step("cut_hole.step");
-    is_repaired(&part, 11.0, SolveFor::Displacement, &fresh("cut-hole"));
+    is_repaired(&part, 5.0, SolveFor::Displacement, &fresh("cut-hole"));
 }
 
 /// Given a curved part that Gmsh does not fold (`ring.step` at 5.7 mm); when it is meshed in quadratic; then the mesh is
@@ -394,7 +394,7 @@ fn a_mesh_that_fails_a_check_is_not_repaired() {
     assert!(left.is_empty(), "a refused mesh leaves no run: {left:?}");
 }
 
-/// Given two runs from before the repair, folded for a displacement (`cut_hole.step` at 11 mm) and only for the other solves
+/// Given two runs from before the repair, folded for a displacement (`cut_hole.step` at 5 mm) and only for the other solves
 /// (`boss.step` at 2.7 mm); when each is opened; then the first is refused as it was, and the second is the mesh that was
 /// solved on, not a repaired one without a word.
 #[test]
@@ -405,7 +405,7 @@ fn a_run_from_before_the_repair_keeps_its_mesh() {
         let (run, mesh) = mesh_step_spec(&step(part), &spec, &root).unwrap();
         (before_the_repair(&run.dir), mesh)
     };
-    let (dir, _) = old("cut_hole.step", 11.0);
+    let (dir, _) = old("cut_hole.step", 5.0);
     let e = open_mesh(&dir).expect_err("a folded element");
     assert!(matches!(e, Error::Folded(_)), "{e:?}");
     let (dir, repaired) = old("boss.step", 2.7);
