@@ -167,3 +167,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-30 headless: Approach alternatives taken: the counting refactor apart from the new field, a bound on the weld. Rejected: straightening shared edges in `repair.rs`, since it runs only on a folded mesh (row: Choose, add or reorder rows). No contested cell is left.
 - 2026-12-30 headless: approved, outcomes, non-goals, buckets and the acceptance tests with their oracles (row: Choose, add or reorder rows).
 - 2026-12-30 headless: CR #3598 accepted: `rumi-brep` and `rumi-step`, both workspace crates, become dev-dependencies of `rumi-cli` in #3573, since A1's oracle is `rumi_brep::closest_point` (row: Split, CR triage, commit order, wave dispatch).
+- 2026-12-30 #3605 (user): accept
