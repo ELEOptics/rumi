@@ -1,5 +1,8 @@
 # rumi-mesh-gmsh
 
+A part of [rumi](https://github.com/ELEOptics/rumi). To use rumi, start with `rumi-fea` (Rust) or `rumi-cli` (command
+line); this page is for people who work on this part.
+
 STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subprocess (ADR-0005, protocol
 `agent_docs/oracles/gmsh.md`).
 
@@ -20,6 +23,9 @@ STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subproces
 - `run_warnings(run_dir) -> Result<Vec<String>, Error>`: what a run warns of, from its `mesh_notes.json`: how many nodes the repair moved,
   which faces they left and by about how much. Empty for a run with no such file. `mesh_step` says it on stderr (`warning: `), on a new
   and on a reused run.
+- `mesh_step_set(step, &MeshSpec, &GmshSettings, runs_root)`: `mesh_step_spec` with `GmshSettings { elements_per_turn, min_size }`
+  (`Mesh.MeshSizeFromCurvature`, `Mesh.MeshSizeMin`), each off when `None`. One given is in `params.json` and adds its line to `mesh.py`; with none the
+  script, the params and the id are `mesh_step_spec`'s. A value out of its range is `Error::Setting`, naming the setting.
 - `open_mesh(run_dir) -> Result<VolumeMesh, Error>`: `read_run`, then `rumi-validate`: reads a `mesh_step` run directory's `mesh.msh` and
   applies the region and face names from its `names.json`, and repairs the mesh again, to the same limit, when `mesh_step` did; the result
   equals the mesh `mesh_step` returned for that run. Use it to load a mesh run later (rumi-structural's `run_static`).

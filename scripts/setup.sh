@@ -2,9 +2,9 @@
 # One-command bootstrap of a rumi clone: installs everything the full scripts/check.sh needs (CR #1028).
 # Idempotent: a step already done is skipped. A failed step stops the script, named, with a non-zero exit.
 # Summary: one line per step, `ok` (was in place), `done` (set up now) or `FAIL`.
-# Needs python3, cargo, git, and either Homebrew (for micromamba and uv) or those two on the PATH, as on Linux
+# Needs python3 (3.11 or later: tools/corpus/fetch.py reads TOML), cargo, git, and either Homebrew (for micromamba and uv) or those two on the PATH, as on Linux
 # (CONTRIBUTING.md lists the libraries that Gmsh needs there). Usage: scripts/setup.sh (no arguments).
-# Afterwards, every shell that runs the tests still needs the Gmsh venv first on PATH (tools/oracle-gmsh/README.md).
+# Afterwards, a plain cargo test or rumi needs the Gmsh venv first on PATH; scripts/check.sh sets it itself (tools/oracle-gmsh/README.md).
 set -eu
 [ $# -eq 0 ] || { echo "usage: scripts/setup.sh (no arguments)" >&2; exit 2; }
 cd "$(dirname "$0")/.."
@@ -23,6 +23,22 @@ die() {
   exit 1
 }
 
+# Python: an old one is refused by its version before anything is changed. The scripts run in the Gmsh venv, which keeps the
+# Python it was made with; without a venv, python3 makes it. One that gives no answer is left to the Gmsh step.
+venv=tools/oracle-gmsh/.venv
+old_python() { # old_python <python3>: "old <version>" for one under 3.11, else nothing
+  "$1" -I -c 'import sys
+v = sys.version_info[:3]
+print("old %d.%d.%d" % v if v < (3, 11) else "")' 2>/dev/null || true
+}
+if [ -x "$venv/bin/python3" ]; then
+  python="$venv/bin/python3" remedy="remove $venv and run this again with a newer python3"
+else
+  python=python3 remedy="put a newer one first on PATH"
+fi
+old=$(old_python "$python")
+case $old in "old "*) die python "$python is Python ${old#old }, want 3.11 or later: $remedy" ;; esac
+
 # Git hooks (pre-commit runs the tests-touched check).
 if [ "$(git config core.hooksPath || true)" = .githooks ]; then
   note hooks ok
@@ -32,7 +48,6 @@ else
 fi
 
 # Gmsh: the venv rumi-mesh-gmsh's tests run under.
-venv=tools/oracle-gmsh/.venv
 gmsh_version() { "$venv/bin/python3" -I -c 'import gmsh; print(gmsh.__version__)' 2>/dev/null || true; }
 if [ "$(gmsh_version)" = "$GMSH_VERSION" ]; then
   note gmsh ok

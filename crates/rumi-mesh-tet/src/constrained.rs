@@ -1145,6 +1145,7 @@ mod tests {
             .expect("a tet on the floor");
         let side = sorted([0, 1, 3]);
         let mut s = Store {
+            swapped: Default::default(),
             tri,
             tris: vec![floor, side],
         };

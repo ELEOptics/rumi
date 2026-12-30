@@ -1,4 +1,4 @@
-//! The agent guide against the tools: `docs/agent-guide.md`'s tool and error tables match `rumi-mcp`'s tool
+//! The agent guide against the tools: `docs/agent-guide.md`'s tool and error tables match `rumi_mcp`'s tool
 //! table and `rumi tools`, and each failure request in `tests/fail/` fails with its documented error kind.
 //! oracle: spec E8-01 (the tool table, the error kinds) and the guide (`docs/agent-guide.md`, plan 572 M4)
 //!

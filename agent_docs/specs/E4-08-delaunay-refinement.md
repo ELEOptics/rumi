@@ -60,7 +60,7 @@ bounds the radius-edge ratio, never the dihedral, `04-meshing.md`).
   `NodeCap` at once. Plan [#1772]'s tests pass the larger of 4 x Gmsh's count on the solid alone and 2 x the input's
   node count (the user's `cap2x` on [#1801]; Facts).
 - Tolerance: `COINCIDENT` (a refinement point within it of a node is a refusal of that point, step 3), `PLANAR_SNAP` and
-  `MESH_ANGLE` for the exception (below), all of `rumi-core::tolerance`. **No new constant** (plan [#1772] Non-goals).
+  `FEATURE_ANGLE` for the exception (below), all of `rumi-core::tolerance`. **No new constant** (plan [#1772] Non-goals).
   Every other decision is a predicate sign or the encroachment test of "The `f64` decision".
 
 ## Outputs and postconditions
@@ -141,12 +141,14 @@ does).
    - both triangles are in one patch: the flip puts the quad's other diagonal in that patch (a diagonal flip in the patch's
      plane, which is exact: a patch is exactly coplanar);
    - they are in two single-triangle patches of one tag and the angle between their outward normals is at most
-     `MESH_ANGLE` (0.3 rad): the two patches become the two single-triangle patches of the other diagonal, with the tag and
-     the outward winding kept, in `patches` and in the store's wall triangles. `MESH_ANGLE` because it is the surface
+     `FEATURE_ANGLE` (0.3 rad): the two patches become the two single-triangle patches of the other diagonal, with the tag and
+     the outward winding kept, in `patches` and in the store's wall triangles. `FEATURE_ANGLE` because it is, by default, the surface
      mesher's own bound on the angle between neighbouring triangles of one smooth face, so the swap moves the surface by no
      more than a sag the mesh already admits (ADR-0039's pre-flip does the same); `PLANAR_SNAP` (1e-9 mm) is a distance
      for float noise and refuses every quad of a curved face, whose triangles are in separate patches because they are not
-     coplanar. The new walls must keep the quad's remaining vertex on their inner side. The swap count is not reported: it
+     coplanar. The new walls must keep the quad's remaining vertex on their inner side. A quad so swapped may be swapped back, but neither of
+     its walls is swapped with a third triangle (CR [#3531], for [#3522]), so the walls stay the surface's but for whole quads on their other diagonal, each within that angle, which is
+     what E4-09's check accepts. The swap count is not reported: it
      is one of the flips (the cap above counts it) and `Refined` has no field for it.
 
 2. **The queue and its order** (Shewchuk 1998; the order is the termination argument's, so it is part of the spec):
@@ -264,12 +266,12 @@ No `protected` list reaches `refine`: every tag is split under the same rule.
 ### The input-derived exception
 
 Shewchuk's proof needs no input angle below 90°. The exception is the part of the mesh the proof does not cover, computed
-**from `Recovered` alone** (never from `refine`'s own output), with `PLANAR_SNAP` for the angle test and `MESH_ANGLE` for
+**from `Recovered` alone** (never from `refine`'s own output), with `PLANAR_SNAP` for the angle test and `FEATURE_ANGLE` for
 smoothness:
 
 - A **feature segment** is a segment (outline edge of a patch) whose two boundary triangles have different tags or whose
-  outward normals differ by more than `MESH_ANGLE` (the surface mesher's own normal-angle bound, so a turn below it is a
-  smooth face). A segment inside a smooth curved face is not a feature: every one-triangle patch of such a face is a
+  outward normals differ by more than `FEATURE_ANGLE` (the surface mesher's normal-angle bound by default, so a turn below it is a
+  smooth face; with a caller's surface angle above it, two triangles of one smooth face can differ by more, and their edge then counts as a feature). A segment inside a smooth curved face is not a feature: every one-triangle patch of such a face is a
   patch of its own, and counting its edges makes the whole mesh the exception (Facts).
 - Two vectors `u`, `w` form an angle **below 90°** when `dot(u, w) > PLANAR_SNAP * max(|u|, |w|)` (the projection of the
   shorter on the longer lies farther than `PLANAR_SNAP` past the right angle; a right angle that `f64` writes as
@@ -486,3 +488,5 @@ test; a new `rumi-core::tolerance` constant, a new `rumi-predicates` function an
 [#3294]: https://github.com/ELEOptics/rumi/issues/3294
 [#3343]: https://github.com/ELEOptics/rumi/issues/3343
 [#3419]: https://github.com/ELEOptics/rumi/issues/3419
+[#3522]: https://github.com/ELEOptics/rumi/issues/3522
+[#3531]: https://github.com/ELEOptics/rumi/issues/3531

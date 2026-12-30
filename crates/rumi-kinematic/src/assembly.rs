@@ -208,6 +208,16 @@ pub enum SeatSurface {
 /// in the direction, normal to the axis, of the coordinate axis the circle's axis is least along (+x
 /// for an axis along z); the rest follow counter-clockwise seen with the axis toward the viewer.
 fn round(circle: Circle, count: usize, what: &str) -> Result<Vec<(V3, V3)>, Error> {
+    round_from(circle, count, what, None)
+}
+
+/// [`round`] with the first point toward `toward`, when given.
+fn round_from(
+    circle: Circle,
+    count: usize,
+    what: &str,
+    toward: Option<V3>,
+) -> Result<Vec<(V3, V3)>, Error> {
     let centre = of_point(circle.centre);
     let radius = circle.radius.value();
     let axis = unit(of_vector(circle.axis))
@@ -227,7 +237,23 @@ fn round(circle: Circle, count: usize, what: &str) -> Result<Vec<(V3, V3)>, Erro
     first[least] = 1.0;
     add_scaled(&mut first, -axis[least], &axis);
     // the least component of a unit vector is at most 1/sqrt(3), so `first` is at least sqrt(2/3) long
-    let first = scaled(first, 1.0 / norm(&first));
+    let first = match toward {
+        None => scaled(first, 1.0 / norm(&first)),
+        Some(toward) => {
+            let along: f64 = (0..3).map(|i| toward[i] * axis[i]).sum();
+            let mut across = toward;
+            add_scaled(&mut across, -along, &axis);
+            // Along the axis what is left is rounding, whose direction means nothing.
+            let least = KINEMATIC_RANK.ratio().value() * norm(&toward);
+            unit(across)
+                .filter(|_| finite(toward) && norm(&across) > least)
+                .ok_or_else(|| {
+                    failed(format!(
+                        "{what}: the direction of the first contact must be finite and not along the circle's axis"
+                    ))
+                })?
+        }
+    };
     let second = cross(axis, first);
     Ok((0..count)
         .map(|k| {
@@ -264,7 +290,35 @@ pub fn ring_seat(
     circle: Circle,
     surface: SeatSurface,
 ) -> Result<Vec<Joint>, Error> {
-    let points = round(circle, 3, name)?;
+    seat(name, a, b, circle, surface, None)
+}
+
+/// [`ring_seat`] with its first contact toward `first`: the direction from the circle's centre, of which only the part normal to the
+/// circle's axis counts. Three contacts stand for a whole ring, so where they are is a choice: turn them to see how much a result
+/// depends on it.
+///
+/// # Errors
+/// [`ring_seat`]'s, and `Error::Failed` (`what: "kinematic"`) for a `first` that is not finite or is along the axis.
+pub fn ring_seat_toward(
+    name: &str,
+    a: usize,
+    b: usize,
+    circle: Circle,
+    surface: SeatSurface,
+    first: Vector3,
+) -> Result<Vec<Joint>, Error> {
+    seat(name, a, b, circle, surface, Some(of_vector(first)))
+}
+
+fn seat(
+    name: &str,
+    a: usize,
+    b: usize,
+    circle: Circle,
+    surface: SeatSurface,
+    first: Option<V3>,
+) -> Result<Vec<Joint>, Error> {
+    let points = round_from(circle, 3, name, first)?;
     let axis = unit(of_vector(circle.axis))
         .ok_or_else(|| failed(format!("{name}: the circle's axis has no direction")))?;
     points

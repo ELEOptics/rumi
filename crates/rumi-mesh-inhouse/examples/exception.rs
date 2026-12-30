@@ -19,7 +19,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rumi_core::tolerance::{IMPORT_BOOLEAN, IMPORT_COOKE, MESH_ANGLE, PLANAR_SNAP};
+use rumi_core::tolerance::{FEATURE_ANGLE, IMPORT_BOOLEAN, IMPORT_COOKE, PLANAR_SNAP};
 use rumi_core::units::{Angle, Length, Point3};
 use rumi_mesh_surf::{Params, Sizing};
 use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, Recovered, recover, refine_frozen};
@@ -117,7 +117,7 @@ fn flagged(r: &Recovered) -> (Vec<Seg>, BTreeSet<u32>) {
         let normal = |t: [usize; 3]| cross(sub(p[t[1]], p[t[0]]), sub(p[t[2]], p[t[0]]));
         let feature = inc.len() != 2 || r.patches[inc[0].0].tag != r.patches[inc[1].0].tag || {
             let (n1, n2) = (normal(inc[0].1), normal(inc[1].1));
-            angle_between(n1, n2).to_radians() > MESH_ANGLE.radians()
+            angle_between(n1, n2).to_radians() > FEATURE_ANGLE.radians()
         };
         if !feature {
             continue;

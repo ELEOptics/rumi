@@ -2,8 +2,8 @@
 
 use std::fmt::Write;
 
-use rumi_core::units::{Length, TemperatureChange};
-use rumi_mesh::VolumeMesh;
+use rumi_fea::mesh::VolumeMesh;
+use rumi_fea::units::{Length, TemperatureChange};
 
 /// Pixels per mm, and the page in pixels: the cut on the left, the color scale on the right.
 const SCALE: f64 = 14.0;

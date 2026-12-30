@@ -5,6 +5,7 @@ use crate::size_field::SizeField;
 use rumi_brep::query::{edge_tangent, surface_periods, wrap_period};
 use rumi_brep::{Brep, EdgeId, FaceId, VertexId};
 use rumi_core::Error;
+use rumi_core::tolerance::MESH_ANGLE;
 use rumi_core::units::{Length, Param, Point3};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -145,7 +146,7 @@ impl<'a> EdgeCache<'a> {
             ((pb[0] - pa[0]).powi(2) + (pb[1] - pa[1]).powi(2) + (pb[2] - pa[2]).powi(2)).sqrt();
         if len <= field.at(pm) || len < floor {
             out.push(b);
-            return Ok(());
+            return within_budget(path, out);
         }
         if depth >= rumi_core::tolerance::MESH_GRADE_HALVINGS {
             return Err(Error::Failed {
@@ -594,7 +595,7 @@ impl<'a> EdgeCache<'a> {
     ) -> Result<(), Error> {
         if self.accepts(path, a, b)? {
             out.push(b);
-            return Ok(());
+            return within_budget(path, out);
         }
         if depth >= MAX_DEPTH {
             return Err(Error::Failed {
@@ -647,9 +648,10 @@ impl<'a> EdgeCache<'a> {
 
     /// Whether the piece from `pa` to `pb` lies within `tol / tan(angle)` of one end of `path`, `tol` its edge's tolerance
     /// (spec E4-05, step 2, "A turn at the very end"). Over that length the tolerance alone can turn the curve by `angle`, so the file
-    /// does not say that it turns.
+    /// does not say that it turns. An angle finer than the default doesn't widen it: a real curve turns by such an angle over that
+    /// length too, and the face's normal test would then refuse what this accepts.
     fn turn_is_noise(&self, path: &Path, pa: [f64; 3], pb: [f64; 3]) -> Result<bool, Error> {
-        let limit = path.tol / self.angle.tan();
+        let limit = path.tol / self.angle.max(MESH_ANGLE.radians()).tan();
         let off = |p: &[f64; 3], q: &[f64; 3]| {
             let d2: f64 = (0..3).map(|i| (p[i] - q[i]).powi(2)).sum();
             d2.sqrt()
@@ -662,6 +664,19 @@ impl<'a> EdgeCache<'a> {
         }
         Ok(false)
     }
+}
+
+/// Refuses a path cut at `cuts` when it has more pieces than a face may have points inserted, [`crate::DEFAULT_FACE_BUDGET`]: a tiny
+/// angle, chord or size would otherwise fill the memory before any face is meshed. Not the caller's `max_points_per_face`, which counts
+/// a face's inside.
+fn within_budget(path: &Path, cuts: &[Param]) -> Result<(), Error> {
+    if cuts.len() - 1 > crate::DEFAULT_FACE_BUDGET {
+        return Err(Error::Failed {
+            what: "mesh-surf edge",
+            detail: format!("{}: over {} pieces", path.label, crate::DEFAULT_FACE_BUDGET),
+        });
+    }
+    Ok(())
 }
 
 /// A curve to sample: an edge's, or a cut's (the surface along a line in `(u, v)`), over `domain`.
@@ -1109,6 +1124,46 @@ mod tests {
         }
     }
 
+    /// Given a full circle of radius 0.15 mm on an edge of tolerance 0.001 mm; when it is sampled for 0.05 rad, at which that tolerance
+    /// could turn a piece as long as these; then no piece turns by more than 0.05 rad, those at the ends included: the face's normal
+    /// test refuses a triangle on one that does, and no point inside the face cures it.
+    /// oracle: closed-form a chord of length c turns the circle by 2 asin(c / 2r)
+    #[test]
+    fn a_finer_angle_holds_at_an_edges_ends() {
+        let r = 0.15;
+        let frame = Frame {
+            origin: p3(0., 0., 0.),
+            x_axis: rumi_core::units::Vector3 {
+                x: Length::new(1.0),
+                y: Length::new(0.0),
+                z: Length::new(0.0),
+            },
+            z_axis: rumi_core::units::Vector3 {
+                x: Length::new(0.0),
+                y: Length::new(0.0),
+                z: Length::new(1.0),
+            },
+        };
+        let (from, to) = (Param::new(0.0), Param::new(std::f64::consts::TAU));
+        let circle = circle_arc_3d(&frame, Length::new(r), from, to).unwrap();
+        let tol = rumi_core::tolerance::DistTol::new(Length::new(0.001));
+        let (brep, e, vs) = one_edge_tol(circle, p3(r, 0., 0.), p3(r, 0., 0.), tol);
+        let params = Params {
+            angle: rumi_core::tolerance::AngTol::new(0.05).unwrap(),
+            ..sized(1.0)
+        };
+        let mut cache = EdgeCache::new(&brep, vs, &params);
+        let s = cache.samples(e).unwrap();
+        for (i, w) in s.points.windows(2).enumerate() {
+            let turn = 2.0 * (dist(&w[0], &w[1]) / (2.0 * r)).asin();
+            assert!(
+                turn <= 0.05,
+                "piece {i} of {}: {turn} rad",
+                s.points.len() - 1
+            );
+        }
+    }
+
     #[test]
     fn an_added_node_is_numbered_after_the_existing_ones_and_keeps_its_position() {
         let line =
@@ -1120,6 +1175,27 @@ mod tests {
         assert_eq!(cache.add_node(p), before);
         assert_eq!(cache.positions().len(), before + 1);
         assert_eq!(cache.positions()[before], p);
+    }
+
+    /// Given an arc of 1.5 rad and a radius of 9 mm to be cut to a chord of 1e-11 mm, so into over 500,000 pieces; when it is sampled,
+    /// sized or not; then it is refused by its name and the limit once it has more pieces than a face may have points.
+    /// oracle: closed-form a piece of angle t sags by r (1 - cos(t / 2)), so t is at most 2.98e-6 rad
+    #[test]
+    fn an_edge_of_too_many_pieces_is_refused() {
+        let (brep, e, vs) = arc(9.0, 0.0, 1.5);
+        for at in [sized(9.0), Params::default()] {
+            let params = Params {
+                chord: rumi_core::tolerance::DistTol::new(Length::new(1e-11)),
+                ..at
+            };
+            match EdgeCache::new(&brep, vs, &params).samples(e) {
+                Err(Error::Failed { what, detail }) => {
+                    assert_eq!(what, "mesh-surf edge");
+                    assert!(detail.starts_with("edge 0: over 100000 pieces"), "{detail}");
+                }
+                other => panic!("expected a refusal, got {:?}", other.map(|s| s.nodes.len())),
+            }
+        }
     }
 
     #[test]

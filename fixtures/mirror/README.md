@@ -60,8 +60,8 @@ sum to the mirror's weight ρ g π a² h = 6.780 N (`crates/rumi-cli/tests/expor
 reads it as it reads `pads.json`. A region's full fields (`"export": "regions"`) are 8 MB for this mesh, so
 that form's recorded example is the small bar of `fixtures/bar/`.
 
-The comparison expects the same node ids as the recording. Gmsh's determinism is measured on macOS only (roadmap
-row AM), so on another platform the replay test may fail on node ids while the closed-form test still holds.
+On macOS the comparison is node for node. Linux gets another mesh from Gmsh, so there the fresh exports are held to
+the closed forms, and to the recording at the points that both meshes have (ADR-0103).
 
 ## Measured
 

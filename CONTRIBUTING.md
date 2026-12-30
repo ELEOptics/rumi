@@ -21,10 +21,6 @@ December 2026 nobody has compared rumi with a plate with a hole (Kirsch), a cyli
 Take one from [the verification page](docs/verification.md) and compare it with the book. AI wrote most of them, so this
 is real work and not a formality.
 
-**Finish Linux.** rumi builds and works there, but four tests compare with meshes that were recorded on a Mac, and the
-meshes come out differently on Linux ([why](agent_docs/knowledge/11-quirks.md), 26 December 2026). They need a
-comparison that holds on both. Then GitHub can check every pull request on Linux as well.
-
 **Make the mesher sturdier.** It reaches its quality target on 11 of 33 public NIST parts.
 [The census](agent_docs/knowledge/16-under-bar-census.md) gives a cause for each of the others,
 [`fixtures/repro/`](fixtures/repro) holds small cases that fail, and
@@ -34,7 +30,7 @@ comparison that holds on both. Then GitHub can check every pull request on Linux
 [What works and what doesn't](docs/status.md) has the full list.
 
 **Add an example** from a problem of your own, next to
-[`lens_barrel`](crates/rumi-structural/examples/lens_barrel/main.rs).
+[`lens_barrel`](crates/rumi-fea/examples/lens_barrel/main.rs).
 
 For anything bigger than a fix, please open an issue first, so that we can agree on the approach before you put time
 into it.
@@ -53,7 +49,7 @@ Issues are public, so don't attach a part that you aren't free to share.
 ## Set up
 
 With [Rust](https://rustup.rs) installed, you can build everything, run both examples and run
-[the tests of 13 crates](docs/verification.md#run-it-yourself). The toolchain in `rust-toolchain.toml` installs itself
+[the tests of 12 crates](docs/verification.md#run-it-yourself). The toolchain in `rust-toolchain.toml` installs itself
 the first time you run `cargo`.
 
 The other tests compare rumi with Gmsh and CalculiX, and fail if those are missing. On a Mac with
@@ -63,6 +59,8 @@ turns on the git hooks:
 ```bash
 scripts/setup.sh
 ```
+
+It needs Python 3.11 or later as `python3`.
 
 On Linux, install [uv](https://docs.astral.sh/uv/), [micromamba](https://mamba.readthedocs.io) and what Gmsh and its
 tests need first, and the same script does the rest. It takes an x86-64 processor, because Gmsh has no package for Linux
@@ -76,7 +74,7 @@ sudo apt-get install -y locales libglu1-mesa libgl1 libxrender1 libxcursor1 libx
 sudo locale-gen en_US
 ```
 
-Either way, put Gmsh on your `PATH` in each shell that runs tests:
+Either way, `scripts/check.sh` finds Gmsh itself; for a plain `cargo test` or `rumi`, put it on your `PATH` first:
 
 ```bash
 export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"
@@ -147,8 +145,9 @@ typed it:
   loosen a test to make it pass.
 - **What you say you ran, you ran.** Paste the real output.
 
-[CLAUDE.md](CLAUDE.md) gives an agent the rules and commands of this repository. The workflow it points to, with its
-plans, directors and work items, is how our own agents are organized. You don't have to follow it.
+[CLAUDE.md](CLAUDE.md) gives an agent the rules and commands of this repository, whichever agent it is: `AGENTS.md`, the
+name that most others look for, is a link to the same file. The workflow it points to, with its plans, directors and work
+items, is how our own agents are organized. You don't have to follow it.
 
 ## Reading the code
 

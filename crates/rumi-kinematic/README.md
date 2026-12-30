@@ -1,5 +1,8 @@
 # rumi-kinematic
 
+A part of [rumi](https://github.com/ELEOptics/rumi). To use rumi, start with `rumi-fea` (Rust) or `rumi-cli` (command
+line); this page is for people who work on this part.
+
 The kinematic level (ADR-0061; roadmap R15, E6-11): rigid parts on seats, bores and retainers, given by
 value. It answers, without a mesh, how each part moves under temperature and gravity within its
 clearances, which seat lifts, and which clearance closes or interferes. It depends on `rumi-core` only,
@@ -17,7 +20,8 @@ ADR-0014). It is a library: no run directory and no tool yet.
   may close and does not go negative under load.
 - Builders: `ring_seat(name, a, b, circle, surface)` gives three contacts 120 degrees apart on a
   `Circle { centre, axis, radius }`, on a `SeatSurface::Flat` (normals along the axis) or a
-  `SeatSurface::Sphere { centre, convex }` (normals along the sphere's radius); `bore(name, a, b, circle,
+  `SeatSurface::Sphere { centre, convex }` (normals along the sphere's radius); `ring_seat_toward(.., first)` puts the first contact
+  in the direction `first` (only its part normal to the axis counts), so a caller can see how much a result depends on where three contacts stand for a whole ring; `bore(name, a, b, circle,
   gap, facets)` gives `facets` clearances round the circle with radial normals. A 3-2-1 mount is six
   contacts the caller writes.
 - `LoadCase { reference, temperatures, gravity, preloads }`: one temperature per part, gravity as
