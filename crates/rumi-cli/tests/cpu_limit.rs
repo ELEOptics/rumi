@@ -210,13 +210,8 @@ fn a_limit_reached_in_gmsh_stops_the_call() {
     }
 }
 
-/// Given a call with a limit; when the `rumi` that started it is killed, by the signal that it can't answer; then the call's own process ends
-/// too.
-/// oracle: property the call ends with the program it was asked of
-#[test]
-fn the_call_ends_with_the_program_that_started_it() {
-    let dir = fresh("killed");
-    let mut rumi = start("mesh", &with(&slow(), "max_cpu_s", json!(600)), &dir, None);
+/// The process that `rumi` started for its call, and whether it began to compute in `runs`: then the run's folder is there.
+fn own_process(rumi: &Child, runs: &Path) -> (String, bool) {
     let children = || {
         let out = Command::new("pgrep")
             .args(["-P", &rumi.id().to_string()])
@@ -226,8 +221,81 @@ fn the_call_ends_with_the_program_that_started_it() {
     };
     assert!(within_a_minute(|| !children().is_empty()), "no process");
     let child = children().remove(0);
-    // Once the run's folder is there, the process has the request and computes.
-    let computes = within_a_minute(|| !files(&dir).is_empty());
+    (child, within_a_minute(|| !files(runs).is_empty()))
+}
+
+/// Given a call with a limit it doesn't reach; when its process is killed, as for a lack of memory, or crashes, or is told to end; then the
+/// call is `internal` with that signal's number, never `cpu_limit`, and leaves no folder.
+/// oracle: spec E8-01, Processor time and Errors: `cpu_limit` is the limit's alone
+#[test]
+fn another_end_is_not_the_limit() {
+    // Not SEGV: Rust catches the first one to look for a full stack, and only a fault of the process's own comes again.
+    for (name, number) in [("KILL", 9), ("ILL", 4), ("ABRT", 6), ("TERM", 15)] {
+        let dir = fresh(&format!("ended_{name}"));
+        let rumi = start("mesh", &with(&slow(), "max_cpu_s", json!(600)), &dir, None);
+        let (child, computes) = own_process(&rumi, &dir);
+        let sent = Command::new("kill")
+            .args([&format!("-{name}"), &child])
+            .status();
+        let text = refused(&rumi.wait_with_output().unwrap());
+        assert!(computes && sent.unwrap().success(), "{name}");
+        let start = format!(
+            "error: internal: the call's own process ended without an answer (signal: {number}"
+        );
+        assert!(text.starts_with(&start), "{text}");
+        assert_eq!(files(&dir), Vec::<String>::new(), "{name}");
+    }
+}
+
+/// Given a `python3` that is killed or crashes where Gmsh would mesh, or fails with the limit's number as its exit code; when a mesh, or a
+/// thermal run on one, has a limit; then the call is `gmsh_failed`, as without a limit.
+/// oracle: spec E8-01, Processor time and Errors: `cpu_limit` is the limit's alone
+#[test]
+fn another_end_of_gmsh_is_not_the_limit() {
+    let dir = fresh("gmsh_ended");
+    let real = Command::new("sh")
+        .args(["-c", "command -v python3"])
+        .output();
+    let real = String::from_utf8(real.unwrap().stdout).unwrap();
+    let thermal =
+        json!({"mesh": bar("gmsh"), "fixed": [], "conductivity_w_per_m_k": {"gmsh:1": 1.0}});
+    for (name, end) in [
+        ("killed", "kill -KILL $$"),
+        ("crashed", "kill -SEGV $$"),
+        ("code", "echo 'gmsh failed (signal: 24' >&2; exit 24"),
+        ("shell", "exit 152"),
+    ] {
+        let bin = dir.join(name);
+        std::fs::create_dir(&bin).unwrap();
+        let python = bin.join("python3");
+        let text = format!(
+            "#!/bin/sh\ncase \"$*\" in\n  *mesh.py) {end};;\n  *) exec '{}' \"$@\";;\nesac\n",
+            real.trim()
+        );
+        std::fs::write(&python, text).unwrap();
+        std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for (tool, request) in [("mesh", &bar("gmsh")), ("thermal_steady", &thermal)] {
+            let runs = bin.join(tool);
+            let limited = with(request, "max_cpu_s", json!(600));
+            let ended = |request: &Value| {
+                let child = start(tool, request, &runs, Some(&bin));
+                String::from_utf8(child.wait_with_output().unwrap().stderr).unwrap()
+            };
+            let text = ended(&limited);
+            assert!(text.starts_with("error: gmsh_failed: "), "{name}: {text}");
+            assert_eq!(text, ended(request), "{name}");
+        }
+    }
+}
+
+/// Given a call with a limit; when the `rumi` that started it is killed, by the signal that it can't answer; then the call's own process ends
+/// too.
+/// oracle: property the call ends with the program it was asked of
+#[test]
+fn the_call_ends_with_the_program_that_started_it() {
+    let dir = fresh("killed");
+    let mut rumi = start("mesh", &with(&slow(), "max_cpu_s", json!(600)), &dir, None);
+    let (child, computes) = own_process(&rumi, &dir);
     rumi.kill().unwrap();
     rumi.wait().unwrap();
     let ended = within_a_minute(|| !runs(&child));
