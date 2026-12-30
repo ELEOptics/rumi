@@ -99,6 +99,52 @@ fn a_limit_reached_is_named() {
     assert!(detail.contains("max_face_points is 3"), "{detail}");
 }
 
+/// Given a lens in its barrel with the lens as hexahedra, which has more nodes at corners than the Gmsh mesh it is made from; when `max_nodes`
+/// is one less than it has; then `mesh` and `thermal_steady` refuse it in the words of any other mesh, and the mesh isn't kept; at its own
+/// number it is made.
+/// oracle: spec E8-01, `max_nodes`: the most nodes at element corners in the whole mesh, all parts together
+#[test]
+fn the_nodes_of_hex_lenses_count() {
+    let runs = fresh("mcp_limits_hex_lenses");
+    let step = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/triplet.step");
+    // `lens1` of `fixtures/step/triplet.py`.
+    let mut mesh = json!({"step_path": step, "size_mm": 2.0, "order": "quadratic", "hex_solids": [{
+        "kind": "capped_disc", "name": "lens1", "frame": {"origin_mm": [0.0, 0.0, -0.091]},
+        "radius_mm": 12.43, "thickness_mm": 4.37, "back": {"curvature_radius_mm": -40.0},
+        "front": {"curvature_radius_mm": 60.0, "cap_radius_mm": 11.0}}]});
+    let free = runs.join(made("mesh", &mesh, &runs)).join("mesh.vtk");
+    let free = rumi_mesh::vtk::read_vtk(&std::fs::read_to_string(free).unwrap()).unwrap();
+    let corners: std::collections::BTreeSet<usize> = (free.tets.iter().flatten())
+        .chain(free.hexes.iter().flatten())
+        .chain(free.wedges.iter().flatten())
+        .copied()
+        .collect();
+    let lenses = || {
+        let of_lenses = |run: &std::fs::DirEntry| {
+            let text = std::fs::read_to_string(run.path().join("manifest.json"));
+            text.is_ok_and(|t| t.contains("hex-lenses"))
+        };
+        let all = std::fs::read_dir(&runs).unwrap().flatten();
+        all.filter(of_lenses).count()
+    };
+    assert_eq!(lenses(), 1);
+
+    let most = corners.len() - 1;
+    mesh["max_nodes"] = json!(most);
+    let steady = json!({"mesh": mesh, "fixed": [], "conductivity_w_per_m_k":
+        {"barrel": 167.0, "lens1": 1.1, "lens2": 1.1, "lens3": 1.1}});
+    for (tool, request) in [("mesh", &mesh), ("thermal_steady", &steady)] {
+        let (kind, detail) = refused(tool, request, &runs);
+        assert_eq!(kind, "invalid_mesh", "{tool}: {detail}");
+        let text = format!("max_nodes: making the mesh takes more than the {most} nodes allowed");
+        assert!(detail.starts_with(&text), "{tool}: {detail}");
+        assert_eq!(lenses(), 1, "{tool} keeps the mesh");
+    }
+    mesh["max_nodes"] = json!(corners.len());
+    made("mesh", &mesh, &runs);
+    assert_eq!(lenses(), 2);
+}
+
 /// Given a tube by the in-house mesher; when `max_nodes` stops only the last pass; then a thermal result warns of it in the words of the
 /// `mesh` result.
 /// oracle: spec E8-01, `thermal_steady` and `thermal_transient`: `warnings` are what the mesh run warns of
