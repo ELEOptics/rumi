@@ -48,7 +48,7 @@
   that failure; both were `internal`. No new error kind and no run id changes.
   Amended by CR [#3520] (row `settings`; the user asked for the settings on 2026-12-26 and approved the sentences on 2026-12-27): the *setting* fields of `mesh`, and `within_mm` of a point mount, each optional. No new error kind, and a request
   with none keeps its run id.
-  Amended by a change request of row `settings` (the user asked for the settings on 2026-12-26; their approval of these sentences is open): `max_cpu_s` with the error kind
+  Amended by CR [#3565] (row `settings`; the user asked for the settings on 2026-12-26; their approval of these sentences is open): `max_cpu_s` with the error kind
   `cpu_limit`, and `--max-jobs` of the servers, each optional.
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
 - Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_mcp::one_call()` (Processor time), `rumi_jobs::JobTable::{submit, status, result, cancel, at_most, waiting}`
@@ -568,3 +568,4 @@ empty, the run of before; each bad value `invalid_request` before the lookups).
 [#3432]: https://github.com/ELEOptics/rumi/issues/3432
 [#3508]: https://github.com/ELEOptics/rumi/issues/3508
 [#3520]: https://github.com/ELEOptics/rumi/issues/3520
+[#3565]: https://github.com/ELEOptics/rumi/issues/3565
