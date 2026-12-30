@@ -140,6 +140,16 @@ python3 apex_wide.py
 As `apex.step`, a solid cone with its apex at the origin, but growing to 10 tan(60 degrees) mm (17.32 mm) at z = 10 mm (`addCone(0, 0, 0, 0, 0, 10, 0, 10 * tan(60 degrees))`), so its half-angle is 60 degrees and its outward normals tilt 30 degrees from its axis: a cone's apex inside E4-05 step 4's 45-degree chart limit (row pole-face, `crates/rumi-mesh-surf/tests/cone_apex.rs`). In its own directory because the tests that read every file of `fixtures/step/` count them. The script renames the lone `PRODUCT` to `apex_wide` and pins the `FILE_NAME` timestamp, so a regenerated file is identical byte for byte.
 Committed `cone/apex_wide.step`: SHA-256 `1d38f2165ce7f32f32b594c66549dc5440251fc04412ae79f77b99e82071a1a0`.
 
+`cone/frustum.step` and `cone/countersunk.step`, from `fixtures/step/cone/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+python3 truncated.py
+```
+
+Cones cut off before their apex, whose face OpenCASCADE closes with a seam edge used twice (#3526, `crates/rumi-step/tests/cone_seam.rs` and `crates/rumi-mesh-inhouse/tests/cone_seam.rs`). `frustum` is a solid cone of radius 10 mm at z = 0 and 5 mm at z = 10 mm (`addCone(0, 0, 0, 0, 0, 10, 10, 5)`). `countersunk` is a 30 x 30 x 8 mm plate (x, y in -15..15, z from 0) with a through hole of radius 3 mm and a countersink widening from radius 3 mm at z = 4 mm to 7 mm at z = 8 mm. The script renames each file's lone `PRODUCT` and pins the `FILE_NAME` timestamp, so a regenerated file is identical byte for byte. No `.oracle.json` or `.mass.json`: both have closed forms.
+Committed `cone/frustum.step`: SHA-256 `5af0e11b99ad81bd41527b72c08e78c8c6602a4d0ce239e3217479f06bc55fba`.
+Committed `cone/countersunk.step`: SHA-256 `29fb3ea540ed1a65bf74f65505620041fa86de42bf6c861f8b8a0ba410ffaae9`.
+
 `thin/thin_plate.step`, from `fixtures/step/thin/` with the Gmsh venv's `bin` on `PATH`:
 
 ```sh

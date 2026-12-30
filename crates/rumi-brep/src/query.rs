@@ -767,8 +767,18 @@ impl Region {
                     points.push([q.x.value(), q.y.value()]);
                 }
             }
+            // The ends of a loop that doesn't turn come from two pcurve ends and can differ in their last digits;
+            // `winding` counts no segment there unless the polygon is closed. A turning loop stays open: its
+            // ends are a period apart, and an unpaired one must get no chord across the face.
+            let turned = turns(brep, *l)?;
+            if turned == [0, 0]
+                && let Some(&first) = points.first()
+                && points.last() != Some(&first)
+            {
+                points.push(first);
+            }
             rings.push(points);
-            turning.push(turns(brep, *l)?);
+            turning.push(turned);
         }
         // Two loops that turn once in one direction, opposite ways, are one closed polygon: the first, then
         // the second moved by whole periods to start where the first ends. The two joining segments are a

@@ -4,7 +4,7 @@
 # Summary: one line per step, `ok` (was in place), `done` (set up now) or `FAIL`.
 # Needs python3 (3.11 or later: tools/corpus/fetch.py reads TOML), cargo, git, and either Homebrew (for micromamba and uv) or those two on the PATH, as on Linux
 # (CONTRIBUTING.md lists the libraries that Gmsh needs there). Usage: scripts/setup.sh (no arguments).
-# Afterwards, every shell that runs the tests still needs the Gmsh venv first on PATH (tools/oracle-gmsh/README.md).
+# Afterwards, a plain cargo test or rumi needs the Gmsh venv first on PATH; scripts/check.sh sets it itself (tools/oracle-gmsh/README.md).
 set -eu
 [ $# -eq 0 ] || { echo "usage: scripts/setup.sh (no arguments)" >&2; exit 2; }
 cd "$(dirname "$0")/.."

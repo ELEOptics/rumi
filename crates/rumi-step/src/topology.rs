@@ -791,6 +791,18 @@ struct RawTrim {
     forward: bool,
 }
 
+/// The edges a face's bounds use twice in opposite senses: its seams.
+fn seam_edges(bounds: &[Bound]) -> HashSet<u64> {
+    let mut uses: HashMap<u64, Vec<bool>> = HashMap::new();
+    for t in bounds.iter().flat_map(|b| &b.trims) {
+        uses.entry(t.edge).or_default().push(t.forward);
+    }
+    uses.into_iter()
+        .filter(|(_, u)| matches!(u.as_slice(), [a, b] if a != b))
+        .map(|(edge, _)| edge)
+        .collect()
+}
+
 struct EdgeInfo {
     id: EdgeId,
     curve: Curve3D,
@@ -1091,6 +1103,17 @@ impl Solid<'_> {
         Ok(v)
     }
 
+    /// The two end vertices of the `EDGE_CURVE` `id` in the file's order. Adds no edge to the B-rep.
+    fn edge_ends(&mut self, id: u64) -> Result<[(VertexId, Point3); 2], Error> {
+        const E: &str = "EDGE_CURVE";
+        let ps = entity(self.ix, id, E)?;
+        let (a, z) = (
+            Geometry::reference(id, E, ps, 1)?,
+            Geometry::reference(id, E, ps, 2)?,
+        );
+        Ok([self.vertex(a)?, self.vertex(z)?])
+    }
+
     fn edge(&mut self, id: u64) -> Result<&EdgeInfo, Error> {
         if !self.edges.contains_key(&id) {
             const E: &str = "EDGE_CURVE";
@@ -1248,9 +1271,18 @@ impl Solid<'_> {
         let mut at_apex = false;
         if matches!(quadric.shape, Shape::Cone(..)) {
             let tol = self.tol.length().value();
+            // A seam is tested by its end vertices: `edge` would add it to the B-rep, where no trim uses it once
+            // `relink` drops it (#3526).
+            let seams = seam_edges(&bounds);
             for t in bounds.iter().flat_map(|b| &b.trims) {
-                for p in sample_points(&self.edge(t.edge)?.curve)? {
-                    at_apex |= quadric.lateral(p) <= tol;
+                if seams.contains(&t.edge) {
+                    for (_, p) in self.edge_ends(t.edge)? {
+                        at_apex |= quadric.lateral(p) <= tol;
+                    }
+                } else {
+                    for p in sample_points(&self.edge(t.edge)?.curve)? {
+                        at_apex |= quadric.lateral(p) <= tol;
+                    }
                 }
             }
         }
@@ -1409,11 +1441,8 @@ impl Solid<'_> {
     /// give, so a bound that starts mid-rim (#2080) and a hole across the seam, written as two open runs
     /// (#1733), both come out as loops. The other bounds are loops already. Also how many distinct seam edges were dropped.
     fn relink(&mut self, face: u64, bounds: Vec<Bound>) -> Result<(Vec<Bound>, usize), Error> {
-        let mut uses: HashMap<u64, Vec<bool>> = HashMap::new();
-        for t in bounds.iter().flat_map(|b| &b.trims) {
-            uses.entry(t.edge).or_default().push(t.forward);
-        }
-        let seam = |t: &RawTrim| matches!(uses[&t.edge].as_slice(), [a, b] if a != b);
+        let seams = seam_edges(&bounds);
+        let seam = |t: &RawTrim| seams.contains(&t.edge);
         if !bounds.iter().flat_map(|b| &b.trims).any(seam) {
             return Ok((bounds, 0));
         }
@@ -1427,10 +1456,7 @@ impl Solid<'_> {
                     if seam(&t) {
                         dropped.insert(t.edge);
                         // A seam that meets no rim leaves its vertices on no edge: the genus count refuses it.
-                        const E: &str = "EDGE_CURVE";
-                        let ps = entity(self.ix, t.edge, E)?;
-                        for at in [1, 2] {
-                            let v = self.vertex(Geometry::reference(t.edge, E, ps, at)?)?.0;
+                        for (v, _) in self.edge_ends(t.edge)? {
                             self.used_vertices.insert(v.index());
                         }
                     } else {
@@ -1802,16 +1828,10 @@ impl Solid<'_> {
         let tol = self.tol.length().value();
         // The apex or pole vertex the file's own seam ends at, when it gives one.
         let mut seam_end = None;
-        let mut uses: HashMap<u64, Vec<bool>> = HashMap::new();
+        let seams = seam_edges(bounds);
         for t in bounds.iter().flat_map(|b| &b.trims) {
-            uses.entry(t.edge).or_default().push(t.forward);
-        }
-        for t in bounds.iter().flat_map(|b| &b.trims) {
-            if matches!(uses[&t.edge].as_slice(), [a, b] if a != b) {
-                const E: &str = "EDGE_CURVE";
-                let ps = entity(self.ix, t.edge, E)?;
-                for at in [1, 2] {
-                    let (v, p) = self.vertex(Geometry::reference(t.edge, E, ps, at)?)?;
+            if seams.contains(&t.edge) {
+                for (v, p) in self.edge_ends(t.edge)? {
                     if q.lateral(p) <= tol {
                         seam_end = Some((v, p));
                     }

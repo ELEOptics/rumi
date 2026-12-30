@@ -21,6 +21,9 @@ fx=$(mktemp -d "$here/target/tmp-dirs-case.XXXXXX" 2>/dev/null) || {
   mkdir -p "$here/target" && fx=$(mktemp -d "$here/target/tmp-dirs-case.XXXXXX")
 } || { echo "FAIL cannot make fixture dir"; exit 2; }
 trap 'rm -rf "$fx"' EXIT
+# dash runs the EXIT trap only on a normal exit: INT and TERM exit, which then runs it once.
+trap 'exit 130' INT
+trap 'exit 143' TERM
 mkdir -p "$fx/crates/c/src" "$fx/crates/c/tests"
 printf 'fn f() { let _ = std::process::id(); }\n' > "$fx/crates/c/src/lib.rs"
 if scan "$fx" >/dev/null; then echo "FAIL lint flags production process::id()"; exit 1; fi
