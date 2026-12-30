@@ -2754,8 +2754,9 @@ impl Solid<'_> {
 
     /// Pcurves of a loop that uses an edge of a closed B-spline surface both ways (the file's own seam): the trims
     /// are chained, so the seam's two uses land on the two ends of the closed direction. A loop off by a period (a
-    /// joint half a period or more apart, or a loop past the surface's range by more than its largest joint gap) is
-    /// [`Error::Unsupported`] naming the surface; a smaller gap reads, widened by `build()` (ADR-0045).
+    /// joint or a seam trim half a period or more off, or another trim past the surface's range by more than the
+    /// loop's largest joint gap) is [`Error::Unsupported`] naming the surface; a smaller gap reads, widened by
+    /// `build()` (ADR-0045).
     fn own_seam_trims(
         &mut self,
         face: u64,
@@ -2839,13 +2840,18 @@ impl Solid<'_> {
                 .evaluate(Param::new(u), Param::new(v))
                 .map_err(nurbs)
         };
-        // Past the range by more than the gap and, in space, by more than the import tolerance is a loop that
-        // crosses the seam (a hole across it): refused.
-        for p in samples(&out)? {
-            let q = [0, 1].map(|k| p[k].clamp(lo[k] - gap[k], hi[k] + gap[k]));
-            let near = (0..2).all(|k| !closed[k] || (p[k] - q[k]).abs() < 0.5 * width[k]);
-            if !(near && dist(at(p)?, at(q)?) <= tol) {
-                return Err(refused());
+        // A loop that crosses the seam (a hole across it) does so on an edge it uses once: past the range by more
+        // than the gap and, in space, by more than the import tolerance, that is refused. The file's seam edge
+        // lies along the surface's seam by the file's own word, so where it strays is a gap, and reading refuses on
+        // no gap size (ADR-0045): near a pole a small miss is a large angle. Half a period off is the other side.
+        let seams = seam_edges(std::slice::from_ref(bound));
+        for (t, built) in trims.iter().zip(&out) {
+            for p in samples(std::slice::from_ref(built))? {
+                let q = [0, 1].map(|k| p[k].clamp(lo[k] - gap[k], hi[k] + gap[k]));
+                let near = (0..2).all(|k| !closed[k] || (p[k] - q[k]).abs() < 0.5 * width[k]);
+                if !(near && (seams.contains(&t.edge) || dist(at(p)?, at(q)?) <= tol)) {
+                    return Err(refused());
+                }
             }
         }
         insert_pole_trims(&rows, out, tol)
@@ -3176,7 +3182,7 @@ fn insert_pole_trims(rows: &PoleRows, mut out: Vec<Built>, tol: f64) -> Result<V
         if a.vertices[1] != b.vertices[0] {
             continue;
         }
-        let Some((axis, value)) = rows.at(pole, tol) else {
+        let Some((axis, _)) = rows.at(pole, tol) else {
             continue;
         };
         let end = a.pc.evaluate(a.pc.domain().1).map_err(nurbs)?;
@@ -3188,7 +3194,6 @@ fn insert_pole_trims(rows: &PoleRows, mut out: Vec<Built>, tol: f64) -> Result<V
             (end.y.value(), start.y.value())
         };
         if (e - s).abs() > KNOT_ROUND_OFF.param().value() {
-            let uv = |x: f64| if axis == 1 { [x, value] } else { [value, x] };
             poles.push((
                 i + 1,
                 Built {
@@ -3196,7 +3201,11 @@ fn insert_pole_trims(rows: &PoleRows, mut out: Vec<Built>, tol: f64) -> Result<V
                     vertices: [a.vertices[1]; 2],
                     points: [pole, pole],
                     reversed: false,
-                    pc: segment(uv(e), uv(s))?,
+                    // From one curve's end to the next's start: short of the row when the file's curve is.
+                    pc: segment(
+                        [end.x.value(), end.y.value()],
+                        [start.x.value(), start.y.value()],
+                    )?,
                 },
             ));
         }

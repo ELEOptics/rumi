@@ -152,3 +152,35 @@ fn a_loft_with_a_gap_at_its_seam_reads_and_reports_it() {
         gap * area
     );
 }
+
+/// Given `dome.step` with its seam curve's end at the pole moved by `gap` mm along x or y; when it is read; then the
+/// B-rep check passes, the solid has 2 faces, 2 edges and no turn, an edge is widened by the gap, and the volume is
+/// the dome's within the gap times the dome's area bound.
+fn dome_with_a_missed_pole_reads(moved: impl Fn(f64) -> String) {
+    let step = fixture("dome");
+    let end = "#30 = CARTESIAN_POINT('',(6.123233995737E-16,-1.049831847863E-31,5.));";
+    assert!(step.contains(end), "the seam curve's end point");
+    for gap in [0.0015, 0.005, 0.05] {
+        let step = step.replace(end, &format!("#30 = CARTESIAN_POINT('',{});", moved(gap)));
+        let area = 2.0 * PI * 100.0;
+        let name = format!("dome, gap {gap}");
+        step_reads(&name, &step, (2, 2, 0), 700.0 * PI / 3.0, gap * area);
+        let model = rumi_step::read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).expect("it reads");
+        let widened = &model.solids[0].widened;
+        assert!(
+            widened.iter().any(|w| w.entity == "edge"
+                && w.to.length().value() >= gap - BREP_DEFAULT.length().value()),
+            "{name}: widened {widened:?}"
+        );
+    }
+}
+
+#[test]
+fn a_dome_whose_seam_misses_its_pole_sideways_reads() {
+    dome_with_a_missed_pole_reads(|gap| format!("(6.123233995737E-16,{gap},5.)"));
+}
+
+#[test]
+fn a_dome_whose_seam_stops_short_of_its_pole_reads() {
+    dome_with_a_missed_pole_reads(|gap| format!("({gap},-1.049831847863E-31,5.)"));
+}
