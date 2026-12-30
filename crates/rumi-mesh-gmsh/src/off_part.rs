@@ -793,7 +793,7 @@ mod tests {
     }
 
     /// Given a patch folded like a row of six fins, 1 mm apart and 10 mm high, of 93 knot spans along the fold and one across; when
-    /// nodes on it, a third of a span apart, are looked at in an order that jumps from leaf to leaf; then each lies on it, and a node half
+    /// nodes on it, a third of a span apart, are looked at in an order that jumps from leaf to leaf; then all lie on it, together and each alone, and a node half
     /// way between two leaves does not. A search that starts on the wrong leaf stays there.
     /// oracle: property a point evaluated on the patch lies on it; closed-form the leaves are 0.5 mm apart
     #[test]
@@ -818,11 +818,14 @@ mod tests {
         let face = PartFace::new(&patch, Vec::new()).unwrap();
         let count = 3 * spans;
         // 100 has no divisor in common with the 279 of them, so this visits each once.
-        let nodes = (0..count).map(|i| {
-            let along = (i * 100 % count) as f64 / 3.0;
-            let at = patch.evaluate(Param::new(0.5), Param::new(along));
-            xyz(at.unwrap())
-        });
+        let nodes: Vec<V> = (0..count)
+            .map(|i| {
+                let along = (i * 100 % count) as f64 / 3.0;
+                let at = patch.evaluate(Param::new(0.5), Param::new(along));
+                xyz(at.unwrap())
+            })
+            .collect();
+        assert!(face.holds(&nodes), "each from the one before");
         for node in nodes {
             assert!(face.holds(&[node]), "{node:?}");
         }
