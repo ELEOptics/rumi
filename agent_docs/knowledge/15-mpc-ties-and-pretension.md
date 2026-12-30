@@ -186,10 +186,57 @@ the `*TIE` result matches rumi's to 9.0e-9 mm with block B at 0.6 s (1.8e-11 mm 
 | Mortar, Lagrange or dual | paper only (`12-cad-healing.md`); not run |
 | Penalty tie | paper only; not run (its stiffness is a tolerance with no physical value) |
 | Lagrange multipliers in the solver | not run (indefinite K; faer's Cholesky does not apply, ADR-0016, ADR-0019) |
-| rumi's own hex-to-tet tie (Hex8 as master or slave) | not run; AU and AX |
-| Curved or gapped interfaces, a projection search distance | not run; AX's lens faces |
-| Wedge6 at the interface, pyramids | not run |
+| rumi's own hex-to-tet tie (Hex8 as master or slave) | run in AX with the hex face as master (Quad4) and Tet10 or its corners as slave (below); a hex as slave not run |
+| Curved or gapped interfaces, a projection search distance | AX ran one case: flat annuli with circular edges, and the reach in the master face's plane (`TIE_REACH`, below). A curved interface surface was not run; a gap normal to the face is refused ([#3474], ADR-0079) |
+| Wedge6 at the interface, pyramids | not run (the triplet's wedges are on the lens axes, clear of the seats) |
 | `*PRE-TENSION SECTION` on a Gmsh bar | run; 20 times off, cause not found; exact on a `C3D8` bar, so the miss is specific to the tet bar (the card on tet elements, or the tet section surface) ([#3106] comment) |
+
+## Plan [#3390] (row AX): hex lenses tied in the tet barrel ([#3409])
+
+Last verified: 2026-12-26, MacMini2, CalculiX `ccx` 2.23. `fixtures/step/triplet.step`, the lenses Hex8 and Wedge6, the
+barrel the all-Tet10 Gmsh run's, sizes `H` = 2 mm and `H/2`; the load case and the tests are
+`crates/rumi-cli/tests/hex_lenses.rs` (the barrel side of each seat is the slave). The band numbers are printed by
+`cargo test -p rumi-cli --test hex_lenses -- --nocapture`. The CalculiX gaps are printed only in part (the structural
+matched ones); the others came from temporary prints in the same tests. The spike's numbers are on [#3399]; its tables
+weight a tet face's mid-edge nodes as `crates/rumi-mesh-inhouse/tests/axi_band.rs` does, so its all-tet means differ
+from these, which weight corners.
+
+**Reach used.** `TIE_REACH` = 0.1 of the nearest master edge, in the face's plane (ADR-0088). The smallest circle tied on
+has radius 5.5 mm, so at `H` = 2 mm the sagitta is `l/(8ρ)` = 0.046 of the edge.
+
+**R9's band** (ADR-0086), tied at `H/2` against the all-tet value extrapolated. Mean temperature, K (`opt:1`, `opt:3` and
+`opt:5` are held, and equal to round-off), and mean `u_z`, µm:
+
+| Face | T off | T band | `u_z` off | `u_z` band |
+| -- | -- | -- | -- | -- |
+| `opt:0` | 0.697 | 5.119 | 0.0249 | 0.0694 |
+| `opt:1` | held |  | 0.0142 | 0.0426 |
+| `opt:2` | 1.469 | 6.964 | 0.0077 | 0.0803 |
+| `opt:3` | held |  | 0.0076 | 0.0443 |
+| `opt:4` | 0.868 | 5.387 | 0.0197 | 0.0856 |
+| `opt:5` | held |  | 0.0136 | 0.0590 |
+
+**Against CalculiX** on the same mesh and `*EQUATION` rows at `H`, `opt:` faces. "Own" is rumi's default rules,
+"matched" is `Integration::Calculix` (CR [#3448]). Temperature: corner nodes, largest difference. Displacement:
+relative L2 over each face's nodes.
+
+| Face | T own (K) | T matched (K) | u own | u matched |
+| -- | -- | -- | -- | -- |
+| `opt:0` | 1.69e-4 | 4.98e-5 | 1.68e-2 | 4.2e-6 |
+| `opt:1` | held |  | 1.21e-2 | 3.2e-6 |
+| `opt:2` | 8.15e-2 | 4.95e-5 | 3.12e-2 | 5.1e-6 |
+| `opt:3` | held |  | 2.96e-2 | 3.9e-6 |
+| `opt:4` | 3.88e-3 | 4.96e-5 | 2.26e-2 | 3.9e-6 |
+| `opt:5` | held |  | 1.87e-2 | 3.1e-6 |
+
+The bounds are `XCHECK_T` 1e-3 K and `XCHECK_U_REL` 1e-5: own misses both, matched is inside both. The largest matched
+displacement difference is 8.8e-9 mm; the largest own one 5.2e-5 mm.
+
+**Why they differ** (`agent_docs/oracles/calculix.md`). `C3D6` has 2 integration points, rumi's `Wedge6` 6; `C3D8`
+acts as if a hex had the mean of its eight temperature changes, rumi's `Hex8` takes the varying one. The wedge ring (198
+of the 1046 `opt:` nodes) carries 100% of the squared temperature difference and 15% of the squared displacement
+difference (own rules). So the temperature gap is the wedge rule's, and most of the displacement gap is the hexes':
+the spike's controls, not rerun here, give 1.87e-2 with the wedge rule matched alone and 3.6e-6 with both.
 
 ## The joint's shank stress (#3310)
 
@@ -224,3 +271,8 @@ within `MPC_ROUND_OFF_REL * F` (1e-9 N). Command, with the Gmsh and CalculiX too
 [#3227]: https://github.com/ELEOptics/rumi/issues/3227
 [#3228]: https://github.com/ELEOptics/rumi/issues/3228
 [#3244]: https://github.com/ELEOptics/rumi/issues/3244
+[#3390]: https://github.com/ELEOptics/rumi/issues/3390
+[#3399]: https://github.com/ELEOptics/rumi/issues/3399
+[#3409]: https://github.com/ELEOptics/rumi/issues/3409
+[#3448]: https://github.com/ELEOptics/rumi/issues/3448
+[#3474]: https://github.com/ELEOptics/rumi/issues/3474

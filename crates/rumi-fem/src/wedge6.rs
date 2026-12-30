@@ -7,6 +7,8 @@
 //! functions `(1 ∓ ζ)/2`: Zienkiewicz, Taylor and Zhu, *The Finite Element Method: Its Basis and
 //! Fundamentals*, 7th ed., ch. 8. The Jacobian is [`crate::hex8::jacobian_gradients`].
 
+use crate::Integration;
+
 /// The reference coordinates of each node, in VTK_WEDGE order.
 const NODES: [[f64; 3]; 6] = [
     [0.0, 0.0, -1.0],
@@ -18,9 +20,27 @@ const NODES: [[f64; 3]; 6] = [
 ];
 
 /// A quadrature rule on the reference wedge: points and weights summing to its volume, 1.
-pub(crate) struct Rule {
-    pub(crate) points: [[f64; 3]; 6],
-    pub(crate) weights: [f64; 6],
+pub(crate) struct Rule<const N: usize = 6> {
+    pub(crate) points: [[f64; 3]; N],
+    pub(crate) weights: [f64; N],
+}
+
+// 1/√3 to f64 precision: `f64::sqrt` is not const.
+const G: f64 = 0.577_350_269_189_625_8;
+
+/// `C3D6`'s rule, for `Integration::Calculix` alone (CR #3448): the triangle's centroid (weight 1/2, its
+/// area) times 2-point Gauss–Legendre (`±1/√3`, weight 1). Exact to degree 1 in `(ξ, η)` and 3 in `ζ`.
+const CENTROID: Rule<2> = Rule {
+    points: [[1.0 / 3.0, 1.0 / 3.0, -G], [1.0 / 3.0, 1.0 / 3.0, G]],
+    weights: [0.5; 2],
+};
+
+/// The points and weights of the rule `integration` names: [`RULE`], or `C3D6`'s two points.
+pub(crate) fn rule(integration: Integration) -> (&'static [[f64; 3]], &'static [f64]) {
+    match integration {
+        Integration::Rumi => (&RULE.points, &RULE.weights),
+        Integration::Calculix => (&CENTROID.points, &CENTROID.weights),
+    }
 }
 
 /// The degree-2 three-point triangle rule (interior points `(1/6, 1/6)`, `(2/3, 1/6)`, `(1/6, 2/3)`,
@@ -28,8 +48,6 @@ pub(crate) struct Rule {
 /// `ζ`, which covers the stiffness of a right prism (quadratic in each factor); the one-point triangle
 /// rule does not.
 pub(crate) const RULE: Rule = {
-    // 1/√3 to f64 precision: `f64::sqrt` is not const.
-    const G: f64 = 0.577_350_269_189_625_8;
     const TRI: [[f64; 2]; 3] = [
         [1.0 / 6.0, 1.0 / 6.0],
         [2.0 / 3.0, 1.0 / 6.0],
@@ -124,6 +142,42 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// Oracle: closed form. `C3D6`'s two-point rule: its weights sum to the reference volume, 1, and it gets
+    /// every monomial `ξᵃηᵇζᶜ` with `a + b ≤ 1` and `c ≤ 3` (the integrals as above).
+    #[test]
+    fn two_point_rule_weights_sum_to_the_reference_volume() {
+        let (points, weights) = rule(Integration::Calculix);
+        assert_eq!(points.len(), 2);
+        let total: f64 = weights.iter().sum();
+        assert!((total - 1.0).abs() <= QUADRATURE_REL, "volume {total}");
+        for (a, b, c) in [
+            (0, 0, 0),
+            (1, 0, 0),
+            (0, 1, 0),
+            (0, 0, 2),
+            (1, 0, 2),
+            (0, 0, 3),
+        ] {
+            let got: f64 = points
+                .iter()
+                .zip(weights)
+                .map(|(p, w)| w * p[0].powi(a) * p[1].powi(b) * p[2].powi(c))
+                .sum();
+            // a! b! / (a + b + 2)!: 1/2 for a constant, 1/6 for ξ or η.
+            let tri = if a + b == 0 { 0.5 } else { 1.0 / 6.0 };
+            let line = if c % 2 == 1 {
+                0.0
+            } else {
+                2.0 / f64::from(c + 1)
+            };
+            let want = tri * line;
+            assert!(
+                (got - want).abs() <= QUADRATURE_REL,
+                "ξ^{a} η^{b} ζ^{c} = {got}, want {want}"
+            );
         }
     }
 

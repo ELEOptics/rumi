@@ -1,4 +1,5 @@
-//! The `VolumeMesh` checks: index, orientation, conformity, then watertightness, manifoldness and Euler.
+//! The `VolumeMesh` checks: index, orientation, conformity, then watertightness, manifoldness and Euler, over
+//! every cell (tets, hexes, wedges).
 
 use std::collections::{HashMap, HashSet};
 
@@ -6,26 +7,123 @@ use rumi_core::tolerance::COINCIDENT;
 use rumi_mesh::VolumeMesh;
 use rumi_predicates::{Orientation, orient3d};
 
+use crate::cells::{HEX_CORNERS, HEX_FACES, WEDGE_CORNERS, WEDGE_FACES};
 use crate::{Check, Report, Site, Violation};
 
-/// Each face of the mesh's tets, as its sorted node triple, to the tets that have it (in tet order).
-/// Built once the index check has passed; the orientation check finds each boundary triangle's owning tet
-/// through it, and M2's face-incidence checks read it.
-pub(crate) type FaceMap = HashMap<[usize; 3], Vec<usize>>;
+/// Fills the fourth place of a triangle's [`FaceKey`]; it sorts after every node.
+const NO_NODE: usize = usize::MAX;
 
-/// The sorted node triple that keys `tri` in a [`FaceMap`].
+/// A face as its sorted nodes: a quad's four, or a triangle's three and [`NO_NODE`].
+pub(crate) type FaceKey = [usize; 4];
+
+/// Each face of the mesh's cells to the cells that have it (ADR-0058's order, ascending). Built once the index
+/// check has passed; the orientation check finds each boundary face's owning cell through it, and the
+/// face-incidence checks read it.
+pub(crate) type FaceMap = HashMap<FaceKey, Vec<usize>>;
+
+/// The sorted node triple of `tri`.
 pub(crate) fn face_key(tri: [usize; 3]) -> [usize; 3] {
     let mut key = tri;
     key.sort_unstable();
     key
 }
 
-/// The [`FaceMap`] of `mesh`. Every tet index must be within `nodes` (the index check).
+/// The [`FaceKey`] of a face of three or four nodes.
+fn key_of(face: &[usize]) -> FaceKey {
+    let mut key = [NO_NODE; 4];
+    key[..face.len()].copy_from_slice(face);
+    key.sort_unstable();
+    key
+}
+
+/// The nodes of a [`FaceKey`]: three or four.
+pub(crate) fn key_nodes(key: &FaceKey) -> &[usize] {
+    &key[..if key[3] == NO_NODE { 3 } else { 4 }]
+}
+
+/// The four faces of a tet, by local index.
+const TET_FACES: [&[usize]; 4] = [&[0, 1, 2], &[0, 1, 3], &[0, 2, 3], &[1, 2, 3]];
+/// The edges of a tet, a Hex8 and a Wedge6, as positions into the cell's node array.
+const TET_EDGES: [[usize; 2]; 6] = [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]];
+const HEX_EDGES: [[usize; 2]; 12] = [
+    [0, 1],
+    [1, 2],
+    [2, 3],
+    [3, 0],
+    [4, 5],
+    [5, 6],
+    [6, 7],
+    [7, 4],
+    [0, 4],
+    [1, 5],
+    [2, 6],
+    [3, 7],
+];
+const WEDGE_EDGES: [[usize; 2]; 9] = [
+    [0, 1],
+    [1, 2],
+    [2, 0],
+    [3, 4],
+    [4, 5],
+    [5, 3],
+    [0, 3],
+    [1, 4],
+    [2, 5],
+];
+
+/// One cell: its nodes, and its faces and edges by local index.
+#[derive(Clone, Copy)]
+pub(crate) struct Cell<'a> {
+    pub(crate) nodes: &'a [usize],
+    faces: &'static [&'static [usize]],
+    pub(crate) edges: &'static [[usize; 2]],
+}
+
+/// The cells of `mesh` in ADR-0058's order: tets (corner nodes), then hexes, then wedges.
+pub(crate) fn cells(mesh: &VolumeMesh) -> Vec<Cell<'_>> {
+    let tets = mesh.tets.iter().map(|c| Cell {
+        nodes: c,
+        faces: &TET_FACES,
+        edges: &TET_EDGES,
+    });
+    let hexes = mesh.hexes.iter().map(|c| Cell {
+        nodes: c,
+        faces: &HEX_FACES,
+        edges: &HEX_EDGES,
+    });
+    let wedges = mesh.wedges.iter().map(|c| Cell {
+        nodes: c,
+        faces: &WEDGE_FACES,
+        edges: &WEDGE_EDGES,
+    });
+    tets.chain(hexes).chain(wedges).collect()
+}
+
+/// The site of cell `c` (ADR-0058's order): a tet is still `Site::Tet`.
+fn cell_site(mesh: &VolumeMesh, c: usize) -> Site {
+    if c < mesh.tets.len() {
+        Site::Tet(c)
+    } else {
+        Site::Cell(c)
+    }
+}
+
+/// What a report calls the mesh's cells.
+pub(crate) fn noun(mesh: &VolumeMesh) -> &'static str {
+    if mesh.hexes.is_empty() && mesh.wedges.is_empty() {
+        "tet"
+    } else {
+        "cell"
+    }
+}
+
+/// The [`FaceMap`] of `mesh`. Every cell index must be within `nodes` (the index check).
 pub(crate) fn face_map(mesh: &VolumeMesh) -> FaceMap {
     let mut faces = FaceMap::new();
-    for (t, &[a, b, c, d]) in mesh.tets.iter().enumerate() {
-        for tri in [[a, b, c], [a, b, d], [a, c, d], [b, c, d]] {
-            faces.entry(face_key(tri)).or_default().push(t);
+    for (c, cell) in cells(mesh).iter().enumerate() {
+        for face in cell.faces {
+            let nodes: Vec<usize> = face.iter().map(|&k| cell.nodes[k]).collect();
+            faces.entry(key_of(&nodes)).or_default().push(c);
         }
     }
     faces
@@ -36,7 +134,7 @@ pub(crate) fn face_map(mesh: &VolumeMesh) -> FaceMap {
 /// are filled once index passed.
 pub(crate) fn validate(mesh: &VolumeMesh) -> Report {
     let mut report = Report::default();
-    if mesh.tets.is_empty() {
+    if mesh.tets.is_empty() && mesh.hexes.is_empty() && mesh.wedges.is_empty() {
         return report;
     }
     if !index(mesh, &mut report) {
@@ -53,9 +151,11 @@ pub(crate) fn validate(mesh: &VolumeMesh) -> Report {
     report
 }
 
-/// Every tet and triangle index, mid-edge nodes included, lies within `nodes`, and `regions`, `tet_mids` and
-/// `boundary_mids` are parallel to their corner arrays (`boundary_mids` is empty when `tet_mids` is). True when no
-/// violation was found.
+/// Every cell, triangle and quad index, mid-edge nodes included, lies within `nodes`, `regions` has one entry per
+/// cell, and `tet_mids` and `boundary_mids` are parallel to their corner arrays (`boundary_mids` is empty when
+/// `tet_mids` is). With wedges, only a tag with a
+/// tet's face needs mid-edge nodes. True when no violation was
+/// found.
 pub(crate) fn index(mesh: &VolumeMesh, report: &mut Report) -> bool {
     report.ran.push(Check::Index);
     let before = report.violations.len();
@@ -74,14 +174,23 @@ pub(crate) fn index(mesh: &VolumeMesh, report: &mut Report) -> bool {
     for (t, tet) in mesh.tets.iter().enumerate() {
         report.violations.extend(out_of_range(&Site::Tet(t), tet));
     }
+    for (c, cell) in cells(mesh).iter().enumerate().skip(mesh.tets.len()) {
+        report
+            .violations
+            .extend(out_of_range(&Site::Cell(c), cell.nodes));
+    }
     let (regions, tets) = (mesh.regions.len(), mesh.tets.len());
-    if regions != tets {
-        // The first tet without a region, or, when regions outnumber tets, the last tet that exists: a caller
-        // indexes `tets` by the site. The guard in `validate` makes `tets` at least 1.
+    let count = tets + mesh.hexes.len() + mesh.wedges.len();
+    if regions != count {
+        // The first cell without a region, or, when regions outnumber cells, the last cell that exists: a caller
+        // indexes the cells by the site. A mesh with no cell has none to site.
+        let noun = noun(mesh);
         report.violations.push(Violation {
             check: Check::Index,
-            site: Site::Tet(regions.min(tets.saturating_sub(1))),
-            why: format!("breaks regions parallel to tets (regions: {regions}, tets: {tets})"),
+            site: cell_site(mesh, regions.min(count.saturating_sub(1))),
+            why: format!(
+                "breaks regions parallel to {noun}s (regions: {regions}, {noun}s: {count})"
+            ),
         });
     }
     for (tag, tris) in &mesh.boundary {
@@ -93,6 +202,17 @@ pub(crate) fn index(mesh: &VolumeMesh, report: &mut Report) -> bool {
             report.violations.extend(out_of_range(&site, tri));
         }
     }
+    for (tag, quads) in &mesh.boundary_quads {
+        for (k, quad) in quads.iter().enumerate() {
+            // `Site::Face` names a triangle, so a quad is named in the reason.
+            report
+                .violations
+                .extend(out_of_range(&Site::Mesh, quad).into_iter().map(|mut v| {
+                    v.why = format!("has quad {k} of face {tag:?} that {}", v.why);
+                    v
+                }));
+        }
+    }
     // Mid-edge nodes (ADR-0024): empty for a first-order mesh, else parallel to the corner array.
     for (t, mids) in mesh.tet_mids.iter().take(tets).enumerate() {
         report.violations.extend(out_of_range(&Site::Tet(t), mids));
@@ -100,7 +220,11 @@ pub(crate) fn index(mesh: &VolumeMesh, report: &mut Report) -> bool {
     if !mesh.tet_mids.is_empty() && mesh.tet_mids.len() != tets {
         report.violations.push(Violation {
             check: Check::Index,
-            site: Site::Tet(mesh.tet_mids.len().min(tets.saturating_sub(1))),
+            site: if tets == 0 {
+                Site::Mesh
+            } else {
+                Site::Tet(mesh.tet_mids.len().min(tets - 1))
+            },
             why: format!(
                 "breaks tet_mids parallel to tets (tet_mids: {}, tets: {tets})",
                 mesh.tet_mids.len()
@@ -142,8 +266,17 @@ pub(crate) fn index(mesh: &VolumeMesh, report: &mut Report) -> bool {
     }
     // A Tet10 mesh whose non-empty boundary tag has no mids entry: `face_nodes(tag, true)` would drop its mid-edge nodes.
     if !mesh.tet_mids.is_empty() {
+        let tet_faces: HashSet<FaceKey> = mesh
+            .tets
+            .iter()
+            .flat_map(|t| TET_FACES.map(|f| key_of(&[t[f[0]], t[f[1]], t[f[2]]])))
+            .collect();
+        // On a mesh with wedges a tag with no tet face has no mids: a wedge's triangle has no mid-edge nodes.
         for (tag, tris) in &mesh.boundary {
-            if !tris.is_empty() && !mesh.boundary_mids.contains_key(tag) {
+            let needs = !tris.is_empty()
+                && (mesh.wedges.is_empty()
+                    || tris.iter().any(|&tri| tet_faces.contains(&key_of(&tri))));
+            if needs && !mesh.boundary_mids.contains_key(tag) {
                 report.violations.push(Violation {
                     check: Check::Index,
                     site: Site::Face {
@@ -174,53 +307,117 @@ pub(crate) fn index(mesh: &VolumeMesh, report: &mut Report) -> bool {
     report.violations.len() == before
 }
 
-/// Every tet is `orient3d` `Positive`, and every boundary triangle with exactly one owning tet is wound
-/// outward: that tet's fourth node is `Negative` against it. A triangle owned by no tet or by two is left to
-/// the face-incidence checks (watertightness, M2).
+/// Every tet is `orient3d` `Positive`, every hex and wedge corner is right-handed, and every boundary triangle
+/// or quad with exactly one owning cell is wound outward. A face owned by no cell or by two is left to the
+/// face-incidence checks (watertightness, M2).
 fn orientation(mesh: &VolumeMesh, faces: &FaceMap, report: &mut Report) {
     report.ran.push(Check::Orientation);
     let at = |i: usize| mesh.nodes[i];
+    let mut violate = |site: Site, why: String| {
+        report.violations.push(Violation {
+            check: Check::Orientation,
+            site,
+            why,
+        });
+    };
     for (t, &[a, b, c, d]) in mesh.tets.iter().enumerate() {
         let why = match orient3d(at(a), at(b), at(c), at(d)) {
             Orientation::Positive => continue,
             Orientation::Negative => "is inverted (negative signed volume)",
             Orientation::Zero => "is degenerate (zero signed volume)",
         };
-        report.violations.push(Violation {
-            check: Check::Orientation,
-            site: Site::Tet(t),
-            why: why.to_string(),
-        });
+        violate(Site::Tet(t), why.to_string());
     }
+    let cells = cells(mesh);
+    let corners_of = |cell: &Cell| -> &'static [[usize; 4]] {
+        if cell.nodes.len() == 8 {
+            &HEX_CORNERS
+        } else {
+            &WEDGE_CORNERS
+        }
+    };
+    // Hexes and wedges with a corner that is not positive: their faces' winding is not checked (their inside is
+    // undefined).
+    let mut inverted = HashSet::new();
+    for (id, cell) in cells.iter().enumerate().skip(mesh.tets.len()) {
+        let node = |k: usize| at(cell.nodes[k]);
+        let bad = corners_of(cell).iter().find(|[c, a, b, d]| {
+            orient3d(node(*c), node(*a), node(*b), node(*d)) != Orientation::Positive
+        });
+        if let Some([c, ..]) = bad {
+            inverted.insert(id);
+            violate(
+                Site::Cell(id),
+                format!("is inverted or degenerate at its corner {c}"),
+            );
+        }
+    }
+    // Why `face`, a face of the hex or wedge `cell`, is wound wrongly, if it is. At the corner of `face[1]`, its
+    // two neighbours on the face and the one off it make that corner's own determinant, permuted, so the sign is
+    // exact for any cell that passed the corner check, a quad off its plane included.
+    let inward = |cell: &Cell, face: &[usize]| -> Option<&'static str> {
+        let corner = cell.nodes.iter().position(|&n| n == face[1])?;
+        let [_, next @ ..] = *corners_of(cell).iter().find(|row| row[0] == corner)?;
+        let next = next.map(|k| cell.nodes[k]);
+        match next.iter().find(|n| !face.contains(n)) {
+            Some(&off) if next.contains(&face[0]) && next.contains(&face[2]) => {
+                (orient3d(at(face[0]), at(face[1]), at(face[2]), at(off)) != Orientation::Negative)
+                    .then_some("is wound inward")
+            }
+            _ => Some("is not listed around its cell's face"),
+        }
+    };
     for (tag, tris) in &mesh.boundary {
         for (k, &[p, q, r]) in tris.iter().enumerate() {
-            let Some(&[owner]) = faces.get(&face_key([p, q, r])).map(Vec::as_slice) else {
+            let Some(&[owner]) = faces.get(&key_of(&[p, q, r])).map(Vec::as_slice) else {
                 continue;
             };
-            let Some(&apex) = mesh.tets[owner]
-                .iter()
-                .find(|&&i| i != p && i != q && i != r)
-            else {
-                continue; // a tet with every node in the triangle: orientation reported it degenerate above
+            let why = if owner < mesh.tets.len() {
+                let Some(&apex) = mesh.tets[owner]
+                    .iter()
+                    .find(|&&i| i != p && i != q && i != r)
+                else {
+                    continue; // a tet with every node in the triangle: reported degenerate above
+                };
+                match orient3d(at(p), at(q), at(r), at(apex)) {
+                    Orientation::Negative => continue,
+                    Orientation::Positive => "is wound inward".to_string(),
+                    Orientation::Zero => format!("is coplanar with tet {owner}'s fourth node"),
+                }
+            } else {
+                match inward(&cells[owner], &[p, q, r]) {
+                    Some(why) if !inverted.contains(&owner) => why.to_string(),
+                    _ => continue,
+                }
             };
-            let why = match orient3d(at(p), at(q), at(r), at(apex)) {
-                Orientation::Negative => continue,
-                Orientation::Positive => "is wound inward".to_string(),
-                Orientation::Zero => format!("is coplanar with tet {owner}'s fourth node"),
-            };
-            report.violations.push(Violation {
-                check: Check::Orientation,
-                site: Site::Face {
+            violate(
+                Site::Face {
                     tag: tag.clone(),
                     triangle: k,
                 },
                 why,
-            });
+            );
+        }
+    }
+    for (tag, quads) in &mesh.boundary_quads {
+        for (k, quad) in quads.iter().enumerate() {
+            let Some(&[owner]) = faces.get(&key_of(quad)).map(Vec::as_slice) else {
+                continue;
+            };
+            if inverted.contains(&owner) {
+                continue;
+            }
+            if let Some(why) = inward(&cells[owner], quad) {
+                violate(
+                    Site::Cell(owner),
+                    format!("has quad {k} of face {tag:?} that {why}"),
+                );
+            }
         }
     }
 }
 
-/// No two nodes within `COINCIDENT`, no tet repeated, no face in more than two tets. True when no violation
+/// No two nodes within `COINCIDENT`, no cell repeated, no face in more than two cells. True when no violation
 /// was found; a failure stops the topology checks, which assume a conforming mesh.
 fn conformity(mesh: &VolumeMesh, faces: &FaceMap, report: &mut Report) -> bool {
     report.ran.push(Check::Conformity);
@@ -255,73 +452,106 @@ fn conformity(mesh: &VolumeMesh, faces: &FaceMap, report: &mut Report) -> bool {
             why: format!("coincides with node {low}"),
         });
     }
-    let mut seen: HashMap<[usize; 4], usize> = HashMap::new();
-    for (t, &tet) in mesh.tets.iter().enumerate() {
-        let mut key = tet;
+    let noun = noun(mesh);
+    let mut seen: HashMap<Vec<usize>, usize> = HashMap::new();
+    for (c, cell) in cells(mesh).iter().enumerate() {
+        let mut key = cell.nodes.to_vec();
         key.sort_unstable();
         if let Some(&first) = seen.get(&key) {
             report.violations.push(Violation {
                 check: Check::Conformity,
-                site: Site::Tet(t),
-                why: format!("repeats tet {first}"),
+                site: cell_site(mesh, c),
+                why: format!("repeats {noun} {first}"),
             });
         } else {
-            seen.insert(key, t);
+            seen.insert(key, c);
         }
     }
-    let mut over: Vec<(&[usize; 3], usize)> = faces
+    let mut over: Vec<(&FaceKey, &Vec<usize>)> = faces
         .iter()
         .filter(|(_, owners)| owners.len() > 2)
-        .map(|(key, owners)| (key, owners.len()))
         .collect();
     over.sort_unstable();
-    for (key, n) in over {
+    for (key, owners) in over {
+        let n = owners.len();
+        let (site, why) = match *key_nodes(key) {
+            [a, b, c] => (Site::Triangle([a, b, c]), format!("is in {n} {noun}s")),
+            ref quad => (
+                cell_site(mesh, owners[2]),
+                format!("has quad face {quad:?} in {n} {noun}s"),
+            ),
+        };
         report.violations.push(Violation {
             check: Check::Conformity,
-            site: Site::Triangle(*key),
-            why: format!("is in {n} tets"),
+            site,
+            why,
         });
     }
     report.violations.len() == before
 }
 
-/// The tagged triangles, as node sets, equal the skin (the faces in exactly one tet): a tagged triangle
-/// off the skin or tagged twice is sited at its face, a skin triangle left untagged at the triangle.
+/// The tagged triangles and quads, as node sets, equal the skin (the faces in exactly one cell): a tagged
+/// triangle off the skin or tagged twice is sited at its face, a tagged quad at the mesh; a skin triangle left
+/// untagged at the triangle, a skin quad at its cell.
 fn watertightness(mesh: &VolumeMesh, faces: &FaceMap, report: &mut Report) {
     report.ran.push(Check::Watertightness);
-    let mut tagged: HashSet<[usize; 3]> = HashSet::new();
+    let noun = noun(mesh);
+    let mut tagged: HashSet<FaceKey> = HashSet::new();
+    // Why tagging the face `nodes` is wrong, if it is.
+    let mut tag_face = |nodes: &[usize]| -> Option<String> {
+        let key = key_of(nodes);
+        let owners = faces.get(&key).map_or(0, Vec::len);
+        if !tagged.insert(key) {
+            Some("is tagged twice".to_string())
+        } else {
+            (owners != 1).then(|| format!("is not on the skin (in {owners} {noun}s)"))
+        }
+    };
     for (tag, tris) in &mesh.boundary {
-        for (k, &tri) in tris.iter().enumerate() {
-            let key = face_key(tri);
-            let owners = faces.get(&key).map_or(0, Vec::len);
-            let why = if !tagged.insert(key) {
-                "is tagged twice".to_string()
-            } else if owners == 1 {
-                continue;
-            } else {
-                format!("is not on the skin (in {owners} tets)")
-            };
-            report.violations.push(Violation {
-                check: Check::Watertightness,
-                site: Site::Face {
-                    tag: tag.clone(),
-                    triangle: k,
-                },
-                why,
-            });
+        for (k, tri) in tris.iter().enumerate() {
+            if let Some(why) = tag_face(tri) {
+                report.violations.push(Violation {
+                    check: Check::Watertightness,
+                    site: Site::Face {
+                        tag: tag.clone(),
+                        triangle: k,
+                    },
+                    why,
+                });
+            }
         }
     }
-    let mut untagged: Vec<[usize; 3]> = faces
+    for (tag, quads) in &mesh.boundary_quads {
+        for (k, quad) in quads.iter().enumerate() {
+            if let Some(why) = tag_face(quad) {
+                report.violations.push(Violation {
+                    check: Check::Watertightness,
+                    site: Site::Mesh,
+                    why: format!("has quad {k} of face {tag:?} that {why}"),
+                });
+            }
+        }
+    }
+    let mut untagged: Vec<(&FaceKey, &Vec<usize>)> = faces
         .iter()
         .filter(|(key, owners)| owners.len() == 1 && !tagged.contains(*key))
-        .map(|(key, _)| *key)
         .collect();
     untagged.sort_unstable();
-    for key in untagged {
+    for (key, owners) in untagged {
+        let (site, why) = match *key_nodes(key) {
+            [a, b, c] => (
+                Site::Triangle([a, b, c]),
+                "is on the skin but in no boundary face".to_string(),
+            ),
+            ref quad => (
+                cell_site(mesh, owners[0]),
+                format!("has quad face {quad:?} on the skin but in no boundary face"),
+            ),
+        };
         report.violations.push(Violation {
             check: Check::Watertightness,
-            site: Site::Triangle(key),
-            why: "is on the skin but in no boundary face".to_string(),
+            site,
+            why,
         });
     }
 }
