@@ -76,7 +76,7 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   at a point that a solve for a `Displacement`, a `Frequency` or the `NodalStress` reads; `None` when there is none, and on a Tet4 mesh.
   `Folded` gives their indices (`tets()`), the first one's most bent mid-edge node (`at()`) and the face tags that hold it (`faces()`), and
   displays as a sentence; `union` joins what two solves find on one mesh. Not a `Check`: whether a fold matters depends on what is solved,
-  so the caller refuses or warns. The points are those of `rumi-fem`'s rules, and det J is computed step for step as there, so that both round
+  so the caller refuses, warns or repairs. The points are those of `rumi-fem`'s rules, and det J is computed step for step as there, so that both round
   alike. They are copied here because this crate does not depend on that one; two tests there keep them the same.
 - `inspect(&VolumeMesh) -> Inspection` (`src/inspect.rs`): runs `validate()` for the `Report` and, when the
   index check passed, gives every tet's min and max dihedral and aspect ratio (`tets()`, `TetQuality`), the

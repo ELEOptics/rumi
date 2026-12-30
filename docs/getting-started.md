@@ -222,8 +222,8 @@ You can also give faces names of your own: see `faces` in the [agent guide](agen
 
 **If your file doesn't mesh.** rumi's own mesher (`"mesher": "inhouse"`) handles simpler parts well, but it refuses
 some STEP files and is slow on others: [status](status.md#meshing) says where it stands. Gmsh is faster and handles some
-of those files, though with worse elements, and its quadratic meshes can't always be solved. rumi runs it as a separate
-program, so it has to be installed once:
+of those files, though with worse elements, and with quadratic ones a mesh can be a little flatter than the part at a
+small curve (rumi says where). rumi runs it as a separate program, so it has to be installed once:
 
 ```bash
 python3 -m venv tools/oracle-gmsh/.venv && tools/oracle-gmsh/.venv/bin/pip install -r tools/oracle-gmsh/requirements.txt
