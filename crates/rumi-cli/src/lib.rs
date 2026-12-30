@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+pub mod hex_lenses;
 mod server;
 mod tools;
 

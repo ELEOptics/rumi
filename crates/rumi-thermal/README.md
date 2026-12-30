@@ -53,7 +53,7 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
 - `fixed_nodes(&VolumeMesh, &[(FacePlane, Temperature)]) -> Result<BTreeMap<usize, Temperature>, Error>`: the
   nodes the steady runs hold at a temperature (every corner node of every face tag lying in a plane; a Tet10 mesh's
   mid-edge nodes take their edge's mean, ADR-0024), by node id; a plane with no face or a node given two temperatures is `Error::Failed`
-  (`face selection`). The runs call it, so a cross-check (`rumi-ccx`) writes the nodes rumi constrained.
+  (`face selection`). A tag's quads count with its triangles (hex lenses, ADR-0088); a film, flux or power on a tag with quads is `Error::NotImplemented` naming the load. The runs call it, so a cross-check (`rumi-ccx`) writes the nodes rumi constrained.
 - `run_steady_meshed_exporting(step, &MeshSpec, &SteadyLoads, ExportDetail, runs_root)` and
   `run_steady_on_mesh_exporting(&VolumeMesh, &RunId, &SteadyLoads, ExportDetail, runs_root)`: `run_steady_meshed`
   and `run_steady_on_mesh` with the loads as one `SteadyLoads` (below) and `export.json`
@@ -102,7 +102,8 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
   (`rumi_validate::failing_region`; ADR-0067), or the run is `Error::Failed` (`split mesh`) naming the region
   and the report, and no run is written; a release build checks nothing there. An h not positive and finite, an unknown region, `a == b`, two
   regions that share no triangle (or a pair split already) is `Error::Failed` (`joint`; `invalid_request` over MCP)
-  before the run directory exists. `joints` is the run input `joints` (`[{"between": [a, b], "h_W_m2K": h}]`, in
+  before the run directory exists. Joints on a mesh with hexes or wedges are `Error::NotImplemented`
+  (`a joint on a mesh with hexes or wedges`; `not_implemented` over MCP), before the split. `joints` is the run input `joints` (`[{"between": [a, b], "h_W_m2K": h}]`, in
   the request's order) only when it is not empty, so with none this is the `_general` run, id and bytes
   (`tests/joints.rs::no_joint_is_the_run_as_before`). With joints every file is on the split mesh: `nodal.json`,
   `result.vtk` and `export.json` keep every original node id and add the copies after them (copy `first + i` at
@@ -114,13 +115,14 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
 - `run_steady_on_mesh_tied(&VolumeMesh, &RunId, &SteadyLoads, ExportDetail, tensors, joints, ties: &[Tie], runs_root)`
   (plan 3227, ADR-0079): `run_steady_on_mesh_joined` plus ties, each `Tie { slave, master }` (re-exported from
   `rumi-fem`) a pair of boundary face tags whose slave nodes take the temperature interpolated on the master's
-  triangles (`rumi_fem::tie_rows`, `Tri3` on the corner nodes, Tet10 included; `solve_conduction_constrained`).
+  faces, triangles and quads (`rumi_fem::tie_rows`, `Tri3` on the corner nodes, Tet10 included; `solve_conduction_constrained`).
   A slave carries no reaction: its heat moves to the masters holding one. `ties` is the run input `ties`
   (slave and master names, in order) only when not empty, so with none this is the joined run, id and files.
   A slave node a fixed face or plane also holds (`... of tie <slave>→<master> is also held by fixed face <tag>`),
-  a node the slave of two ties, a slave off every master triangle, or a tag the mesh lacks is `Error::Failed`
-  (`tie`) before the run directory exists; ties with `tensors`, or a master tag with quads (row AX), are
-  `Error::NotImplemented`. Tests: the inline `tie` tests and `tests/tied_bar.rs`.
+  a node the slave of two ties, a slave off every master face's plane by more than `COINCIDENT` or beside every
+  master face by more than the tie's reach (`TIE_REACH` times the nearest edge), or a tag the mesh lacks is `Error::Failed`
+  (`tie`) before the run directory exists; a master quad is interpolated bilinearly (`Quad4`), and ties with `tensors`, or a master quad
+  off its plane by more than `COINCIDENT` (row AY), are `Error::NotImplemented`. Tests: the inline `tie` tests and `tests/tied_bar.rs`.
 - `ConductivityTensor`, `MaterialFrame`: re-exports from `rumi-fem`.
 - `FacePlane { axis, at }`: the axis-aligned plane whose boundary faces are selected. `Axis`: X, Y, Z.
   Both are defined in `rumi-mesh` and re-exported here.

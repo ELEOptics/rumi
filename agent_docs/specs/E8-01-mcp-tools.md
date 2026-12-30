@@ -84,11 +84,11 @@ Disciplines (each synchronous: it returns when the run is written):
 
 | Tool | Server | Wraps | Result |
 | -- | -- | -- | -- |
-| `mesh` | `rumi-mcp-mesh` | `rumi_mesh_gmsh::mesh_step_spec` (`mesher: gmsh`) or `rumi_mesh_inhouse::mesh_step` (`inhouse`, a `step_path`) or `rumi_mesh_inhouse::mesh_parts_run` (`inhouse`, `parts`; row `own-meshers`) | `run_id` of the mesh run; `hit` (true when the run was reused, spec E2-04); `nodes`, `tets`, `regions` (names), `faces` (boundary tags); `warnings`, a list of texts, only for a run with something to warn of; a reused run repeats them, and each is also a line `warning: <text>` on stderr. For either mesher: a worst dihedral angle under `warn_angle_deg` (15 degrees when not given), with the angle, how many elements are under it, the worst one's region and place, and what to do. For a Gmsh run also: the nodes that the repair of a folded mesh moved (ADR-0100). For an in-house run also (E4-09, Run; CR [#3432], CR [#3508]): its file's gaps over the chord, a thin-wall cap it was meshed without, a face left farther than its chord from the true surface, an improvement pass stopped at its node limit, and surface triangles under the `min_angle_deg` asked for |
+| `mesh` | `rumi-mcp-mesh` | `rumi_mesh_gmsh::mesh_step_spec` (`mesher: gmsh`) or `rumi_mesh_inhouse::mesh_step` (`inhouse`, a `step_path`) or `rumi_mesh_inhouse::mesh_parts_run` (`inhouse`, `parts`; row `own-meshers`) | `run_id` of the mesh run; `hit` (true when the run was reused, spec E2-04); `nodes`, `tets`, `regions` (names), `faces` (boundary tags, triangle and quad); with `hex_solids` (plan [#3390]), the `hex-lenses` run's, plus `hexes`, `wedges` and `ties`; `warnings`, a list of texts, only for a run with something to warn of; a reused run repeats them, and each is also a line `warning: <text>` on stderr, where, with `hex_solids`, the sentence that says a Gmsh text is of the mesh before the lenses were replaced is a line of its own, one per call. For either mesher: a worst dihedral angle under `warn_angle_deg` (15 degrees when not given), with the angle, how many elements are under it, the worst one's region and place (with `hex_solids`, only the tets are measured and counted), and what to do. For a Gmsh run also: the nodes that the repair of a folded mesh moved (ADR-0100); with `hex_solids`, those of the Gmsh mesh before the lenses were replaced, and the text says so. For an in-house run also (E4-09, Run; CR [#3432], CR [#3508]): its file's gaps over the chord, a thin-wall cap it was meshed without, a face left farther than its chord from the true surface, an improvement pass stopped at its node limit, and surface triangles under the `min_angle_deg` asked for |
 | `inspect` | `rumi-mcp-mesh` | `rumi_validate::inspect` over the unvalidated `read_run` of the mesh run's mesher (`rumi_mesh_gmsh` or `rumi_mesh_inhouse`) | `run_id` of an inspect run (upstream: the mesh run); `hit`; `report` text, with a line `warning: <text>` for each text a Gmsh mesh run keeps (ADR-0100), and, for a run that keeps none, when a Tet10 element is folded where frequencies or the stress at the nodes read it (ADR-0099) |
 | `thermal_steady` | `rumi-mcp-thermal` | `rumi_thermal::run_steady_meshed` (its `_exporting` form, which takes the loads by face; `mesher: gmsh`); with `mesher: inhouse`, `rumi_mesh_inhouse::mesh_step` (or `mesh_parts_run` for `parts`) then `rumi_thermal::run_steady_on_mesh` (its `_exporting` form, which takes the same loads by face); from row `materials-2` both through their `_general` form, which takes `conductivity_tensors` and is the `_exporting` form when there is none | `run_id` of the thermal run (upstream: its mesh run); `warnings`, a list of texts, only when that mesh run has something to warn of (ADR-0100) |
 | `thermal_transient` (row `thermal-transient`) | `rumi-mcp-thermal` | `rumi_thermal::TransientRunInput::check`, then `rumi_thermal::run_transient_meshed` (`mesher: gmsh`); with `mesher: inhouse`, `rumi_mesh_inhouse::mesh_step` (or `mesh_parts_run`) then `rumi_thermal::run_transient_on_mesh` | `run_id` of the transient run (tool `rumi-thermal-transient`, upstream: its mesh run; spec E5-06 item 5); `warnings` as for `thermal_steady` |
-| `structural_static` | `rumi-mcp-structural` | `rumi_structural::run_static` with its `StaticOptions` (ADR-0074): `pressure` and `gravity`, `general` from row `materials-2`, `bonds` from row `interface-layers`, and, with an in-house mesh run, the mesh `rumi_mesh_inhouse::open_mesh` opened | `run_id` of the structural run (upstream: the thermal run); `mounts` when a mount has `within_mm` (Request fields, `mounts`) |
+| `structural_static` | `rumi-mcp-structural` | `rumi_structural::run_static` with its `StaticOptions` (ADR-0074): `pressure` and `gravity`, `general` from row `materials-2`, `bonds` from row `interface-layers`, with an in-house mesh run, the mesh `rumi_mesh_inhouse::open_mesh` opened, and, with a `hex-lenses` run, that run's mesh and ties | `run_id` of the structural run (upstream: the thermal run); `mounts` when a mount has `within_mm` (Request fields, `mounts`) |
 | `modal` (row `modal`) | `rumi-mcp-structural` | `rumi_structural::run_modal_on_mesh` on the mesh run's mesh (`rumi_mesh_gmsh::open_mesh` or `rumi_mesh_inhouse::open_mesh`), which with a Gmsh mesh run is `rumi_structural::run_modal` | `run_id` of the modal run (upstream: the mesh run; tool `rumi-modal`, ADR-0066); `mounts` as for `structural_static` |
 
 A mesh with a *setting* (Request fields) is made by the form of the call above that takes it: `rumi_mesh_gmsh::mesh_step_set`,
@@ -126,7 +126,7 @@ id. A value outside the range is `invalid_request`, and so is a field of the oth
   twice, and a tag no face of the request has (the mesher's `Failed` `chord`). Both are part of the run id when given;
   a request with neither hashes as before. The thermal tools' nested `mesh` takes them too.
 - `warn_angle_deg`: *setting*, a number from 0 to 70 (a regular tet's angle is 70.5 degrees). The result has a warning when an element's
-  dihedral angle is under it; 0 turns the warning off. Default 15 (`R6_MIN_DIHEDRAL`). It changes only the warning, so unlike the other settings it is not in
+  (with `hex_solids`, a tet's) dihedral angle is under it; 0 turns the warning off. Default 15 (`R6_MIN_DIHEDRAL`). It changes only the warning, so unlike the other settings it is not in
   `params.json` and not part of the run id. In a thermal tool's nested `mesh` it is `invalid_request`, because that tool doesn't check the mesh's angles.
 - `import_tolerance_mm`: *setting*, `mesher: inhouse` with a `step_path`, from 1e-9 (`BREP_FLOOR`) to the smallest of `chord_mm`
   (its default when not given) and `chord_by_tag`: how far a point of an edge may lie off its surface, or off a pole or seam of it, and still count as on it, in mm (E3-06, Inputs,
@@ -215,9 +215,33 @@ empty one, parses, runs and hashes as before.
     `params.json`; it is part of the run id only when `faces` is not empty. `thermal_steady` takes `faces` in its
     nested `mesh`. `order: quadratic` with a `step_path` is Tet10 (ADR-0068), of more than one solid too (ADR-0070).
 
+`hex_solids` (plan [#3390], ADR-0088). Additive: a request without it parses, runs and hashes as before.
+
+- `hex_solids`: non-empty array of `capped_disc` parts (the `parts` schema), with `mesher: gmsh`,
+  `order: quadratic` and a `step_path`. Each part's `name` is the solid it replaces in the Gmsh mesh by the part's
+  structured hexahedra and wedges, tied to the face it leaves in the region `barrel` (`barrel:<name>` slave, the
+  lens's `seat0` or `seat1` master). `invalid_request` naming `hex_solids`: another mesher or order, an empty
+  array, another `kind`, a name no solid has, a part that is not its solid, a lens that touches a part other than
+  `barrel` (shares a tet face with it, another replaced lens included), or neither or both seats taking the tie.
+- `mesh` runs Gmsh as without the field, then writes a run of tool `hex-lenses` (upstream: the Gmsh run; inputs:
+  the parts and `size_mm`) holding `mesh.vtk`, `tags.json` and `ties.json`. Its result is that run's: `run_id`,
+  `hit`, `nodes`, `tets`, `hexes`, `wedges`, `regions`, `faces` and `ties`
+  (`[{"slave": "<tag>", "master": "<tag>"}, ...]`, one per lens in request order).
+- A `mesh_run_id` may name a `hex-lenses` run, which `inspect` and `modal` refuse `not_implemented`.
+  `thermal_transient` with `hex_solids` in `mesh` is `not_implemented`.
+- `structural_static` on a thermal run whose mesh run is a `hex-lenses` run opens that run and solves with its
+  `ties.json` (`StaticOptions::ties`; `ties` is then a structural run input). There is no `ties` request field.
+  `pressure` (on any face), `gravity`, `bonds`, `pretension` and `general_materials` on such a mesh are
+  `not_implemented`, naming the load.
+- `thermal_steady` with `hex_solids` in `mesh` makes or hits the `hex-lenses` run, its upstream, and solves with
+  that run's `ties.json` (`rumi_thermal::run_steady_on_mesh_tied`; `ties` is then a thermal run input, so a run
+  without ties keeps its id). There is no `ties` request field. `convection`, `flux` or `power` on a face with
+  quads, `conductivity_tensors` and `joints` are `not_implemented`; `fixed` and `fixed_faces` hold quad faces.
+
 `inspect`:
 
-- `mesh_run_id`: 64-hex id of a gmsh or inhouse mesh run under the runs root.
+- `mesh_run_id`: 64-hex id of a gmsh or inhouse mesh run under the runs root (a `hex-lenses` run is
+  `not_implemented`).
 - `worst`: integer, how many worst elements to list (default 10).
 
 `thermal_steady`:
@@ -280,7 +304,7 @@ empty one, parses, runs and hashes as before.
 
 `structural_static`:
 
-- `thermal_run_id`: 64-hex id of a `rumi-thermal` or `rumi-thermal-transient` run whose mesh run is a Gmsh or an in-house run (any other tool is `run_not_found`).
+- `thermal_run_id`: 64-hex id of a `rumi-thermal` or `rumi-thermal-transient` run whose mesh run is a Gmsh, an in-house or a `hex-lenses` run (any other tool is `run_not_found`).
 
 - `time_s` (plan [#3194], spec E5-06 item 6): optional number, seconds; the output time to read from a transient thermal run. Required there and one of its stored times; given with a steady run it is refused. All three are `invalid_request` (`Error::Failed` `time`, from `rumi_structural::stored_time`) with the texts of E5-06 item 6, e.g. `time: thermal run <id> is transient: time_s is required; stored: 5, 20`. A structural run at one time is stale when any file of the transient run changes.
 
@@ -330,9 +354,9 @@ empty one, parses, runs and hashes as before.
 
 - `nodal_stress`: boolean (default false). Deprecated (the user, 2026-12-08; ADR-0062): use `export: "regions"`
   instead. `true` still writes `stress_nodal.json`, unchanged, but its value at a node is the volume-weighted
-  mean of its tets' centroid stresses, which reads low on a face under bending (0.56 of the face's stress at the
+  mean of its cells' centroid stresses, which reads low on a face under bending (0.56 of the face's stress at the
   centre of `rumi-structural/tests/window_pressure.rs`'s window, Tet10), where the export's `sigma_Pa` is each
-  element's stress taken at the node (0.9999 there).
+  tet's stress taken at the node (0.9999 there; a hex or wedge gives its centroid stress).
 
 - `pressure`: array of `{"face": "<name>", "p_pa": n}` (default `[]`): the pressure acts on the named boundary
   face, positive pushing into the body. `face` is named as a face mount's is; an unknown name or a face listed
@@ -555,6 +579,7 @@ empty, the run of before; each bad value `invalid_request` before the lookups).
 [#3039]: https://github.com/ELEOptics/rumi/issues/3039
 [#3128]: https://github.com/ELEOptics/rumi/issues/3128
 [#3194]: https://github.com/ELEOptics/rumi/issues/3194
+[#3390]: https://github.com/ELEOptics/rumi/issues/3390
 [#574]: https://github.com/ELEOptics/rumi/issues/574
 [#589]: https://github.com/ELEOptics/rumi/issues/589
 [#740]: https://github.com/ELEOptics/rumi/issues/740
