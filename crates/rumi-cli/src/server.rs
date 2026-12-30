@@ -288,6 +288,9 @@ fn arguments() -> Result<(PathBuf, JobTable), String> {
 
 /// Serves `discipline`'s tools over stdin and stdout until the client closes the stream.
 pub async fn serve(discipline: Discipline) -> ExitCode {
+    if let Some(code) = crate::one_call() {
+        return code;
+    }
     let (runs, jobs) = match arguments() {
         Ok(r) => r,
         Err(e) => {

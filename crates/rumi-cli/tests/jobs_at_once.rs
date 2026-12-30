@@ -168,6 +168,24 @@ fn without_max_jobs_no_job_waits() {
     }
 }
 
+/// Given a server and a mesh that takes over a minute, with a `max_cpu_s` of 1; when it is submitted as a job and called directly; then both
+/// fail as `cpu_limit`, and the server still answers.
+/// oracle: spec E8-01, Processor time
+#[test]
+fn a_server_outlives_a_call_over_its_processor_time() {
+    let dir = held("cpu");
+    let mut server = Server::start(&dir, &[]);
+    let slow = json!({"mesher": "inhouse", "order": "linear", "size_mm": 0.4, "max_cpu_s": 1,
+        "parts": [{"kind": "disc", "name": "d", "radius_mm": 50.0, "thickness_mm": 5.0}]});
+    let job = server.submit(&slow);
+    let end = server.until(&job, |s| s["state"] != "running");
+    assert_eq!(end["state"], "failed", "{end}");
+    assert_eq!(end["error"]["kind"], "cpu_limit", "{end}");
+    let direct = server.call("mesh", slow);
+    assert_eq!(direct["kind"], "cpu_limit", "{direct}");
+    assert_eq!(server.status(&job), end);
+}
+
 /// Given `--max-jobs` with no number, 0, a negative number, a fraction or a word; when the server starts; then it ends with exit code 2 and
 /// a text that names the argument.
 /// oracle: spec E8-01, CLI invocation

@@ -640,6 +640,23 @@ pub(crate) struct MeshRequest {
     /// `gmsh` only: the smallest element size Gmsh may aim for, in mm (above 0, at most `size_mm`); some elements can still be smaller, for example at a short edge of the part. Absent, none.
     #[serde(default)]
     min_size_mm: Option<f64>,
+    /// For the `mesh` tool only; the thermal tools take it beside `mesh`. The most processor time the whole call may take, in s (a whole number from 1 to 4294967295), all cores together. A call that takes more is stopped with `cpu_limit` and leaves no run. It is not part of the run id. Gmsh is a process of its own and has as much again. Absent, no limit. The same request can pass on a fast machine and stop on a slow one.
+    #[serde(default, deserialize_with = "max_cpu_s")]
+    max_cpu_s: Option<u32>,
+}
+
+/// `max_cpu_s` of a request. `crate::call` reads it before the tool does.
+fn max_cpu_s<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<u32>, D::Error> {
+    let Some(given) = Option::<serde_json::Number>::deserialize(from)? else {
+        return Ok(None);
+    };
+    match given.as_u64().map(u32::try_from) {
+        Some(Ok(n)) if n > 0 => Ok(Some(n)),
+        _ => Err(D::Error::custom(format!(
+            "max_cpu_s: {given} must be a whole number from 1 to {}",
+            u32::MAX
+        ))),
+    }
 }
 
 /// `elements_per_turn` of a [`MeshRequest`]. A number that is no `u32` is refused by the field's name, which serde's own text leaves out.
@@ -684,6 +701,17 @@ struct ThinWallSizesDto {
 }
 
 impl MeshRequest {
+    /// Refuses `max_cpu_s` in the `mesh` of a thermal request, where it would seem to be for the mesh alone.
+    fn no_cpu_limit(&self) -> Result<(), ToolError> {
+        match self.max_cpu_s {
+            Some(_) => Err(err(
+                "invalid_request",
+                "mesh.max_cpu_s: give max_cpu_s beside mesh, not in it: it is for the whole call",
+            )),
+            None => Ok(()),
+        }
+    }
+
     /// The settings of one mesher, each checked: `invalid_request` for one of the other mesher or out of its range, by its name.
     fn check_settings(&self) -> Result<(), ToolError> {
         let bad = |detail: String| Err(err("invalid_request", detail));
@@ -1162,6 +1190,10 @@ pub(crate) struct ThermalRequest {
     /// Thin conducting joints between two regions (default none; ADR-0067). The run splits each interface, so the temperature jumps across it.
     #[serde(default)]
     joints: Vec<JointDto>,
+    /// The most processor time the whole call may take, in s (a whole number from 1 to 4294967295), all cores together. A call that takes more is stopped with `cpu_limit` and leaves no run. It is not part of the run id. Gmsh is a process of its own and has as much again. Absent, no limit. The same request can pass on a fast machine and stop on a slow one.
+    #[serde(default, deserialize_with = "max_cpu_s")]
+    #[expect(dead_code, reason = "crate::call reads it from the request")]
+    max_cpu_s: Option<u32>,
 }
 
 /// `thermal_transient` request: the steady fields that spec E5-06 item 4 takes, and the time stepping.
@@ -1191,6 +1223,10 @@ pub(crate) struct ThermalTransientRequest {
     density_kg_per_m3: BTreeMap<String, f64>,
     /// Region name to specific heat in J/(kg·K), one entry per region.
     specific_heat_j_per_kg_k: BTreeMap<String, f64>,
+    /// The most processor time the whole call may take, in s (a whole number from 1 to 4294967295), all cores together. A call that takes more is stopped with `cpu_limit` and leaves no run. It is not part of the run id. Gmsh is a process of its own and has as much again. Absent, no limit. The same request can pass on a fast machine and stop on a slow one.
+    #[serde(default, deserialize_with = "max_cpu_s")]
+    #[expect(dead_code, reason = "crate::call reads it from the request")]
+    max_cpu_s: Option<u32>,
 }
 
 /// A roller: the `fix` component of u is zero on the faces in the plane `axis = at_mm`.
@@ -1435,6 +1471,10 @@ pub(crate) struct StructuralRequest {
     /// The output time, in s, to read from a transient thermal run (`rumi-thermal-transient`): required there, one of its `output_times_s`; refused for a steady run (default none).
     #[serde(default)]
     time_s: Option<f64>,
+    /// The most processor time the whole call may take, in s (a whole number from 1 to 4294967295), all cores together. A call that takes more is stopped with `cpu_limit` and leaves no run. It is not part of the run id. Gmsh is a process of its own and has as much again. Absent, no limit. The same request can pass on a fast machine and stop on a slow one.
+    #[serde(default, deserialize_with = "max_cpu_s")]
+    #[expect(dead_code, reason = "crate::call reads it from the request")]
+    max_cpu_s: Option<u32>,
 }
 
 /// JSON Schema of a request type.
@@ -1852,6 +1892,7 @@ fn check_convection(convection: &[ConvectionDto], mesh: &MeshRequest) -> Result<
 /// `thermal_steady`.
 pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     let req: ThermalRequest = parse(req)?;
+    req.mesh.no_cpu_limit()?;
     // Every `invalid_request` comes before any `not_implemented` (quadratic in `spec`).
     check_convection(&req.convection, &req.mesh)?;
     if req.mesh.mesher == MesherDto::Inhouse {
@@ -2017,6 +2058,7 @@ fn by_region<T>(m: BTreeMap<String, f64>, f: fn(f64) -> T) -> BTreeMap<String, T
 /// `thermal_transient`.
 pub(crate) fn thermal_transient(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     let req: ThermalTransientRequest = parse(req)?;
+    req.mesh.no_cpu_limit()?;
     check_convection(&req.convection, &req.mesh)?;
     let fixed: Vec<(FacePlane, Temperature)> = (req.fixed.iter())
         .map(|f| {
@@ -2526,6 +2568,10 @@ pub(crate) struct ModalRequest {
     /// A random base shake; adds each face node's and each face's RMS displacement relative to the base (default none).
     #[serde(default)]
     base_shake: Option<BaseShakeDto>,
+    /// The most processor time the whole call may take, in s (a whole number from 1 to 4294967295), all cores together. A call that takes more is stopped with `cpu_limit` and leaves no run. It is not part of the run id. Gmsh is a process of its own and has as much again. Absent, no limit. The same request can pass on a fast machine and stop on a slow one.
+    #[serde(default, deserialize_with = "max_cpu_s")]
+    #[expect(dead_code, reason = "crate::call reads it from the request")]
+    max_cpu_s: Option<u32>,
 }
 
 /// The roller and mount DTOs as the core's supports.
