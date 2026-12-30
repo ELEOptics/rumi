@@ -640,10 +640,10 @@ pub(crate) struct MeshRequest {
     /// `gmsh` only: the smallest element size Gmsh may aim for, in mm (above 0, at most `size_mm`); some elements can still be smaller, for example at a short edge of the part. Absent, none.
     #[serde(default)]
     min_size_mm: Option<f64>,
-    /// The most nodes at element corners in the whole mesh, all parts together (a whole number from 4 to 4294967295). A mesh that needs more is refused by this name; but the in-house mesher's last pass, which adds nodes to improve elements, only stops there, and the `mesh` tool's result warns. Absent, `inhouse` allows each part 100 for each node of its surface, and `gmsh` has no limit. A mesh has about 4 to 6 elements for each node. The nodes on the edges of `quadratic` elements are not counted. With `gmsh` the surface is made in full before the limit can stop anything.
+    /// The most nodes at element corners in the whole mesh, all parts together (a whole number from 4 to 4294967295). A mesh that needs more is refused by this name; but the in-house mesher's last pass, which adds nodes to improve elements, only stops adding them there, and the `mesh` tool's result warns. Absent, `inhouse` allows each part 100 for each node of its surface, and `gmsh` has no limit. A mesh has about 4 to 6 elements for each node. The nodes on the edges of `quadratic` elements are not counted. The surface is made in full before the limit can stop anything.
     #[serde(default, deserialize_with = "max_nodes")]
     max_nodes: Option<u32>,
-    /// `inhouse` only: the most points added inside one face, or inside two faces that bond (a whole number from 1 to 4294967295). A mesh that needs more is refused. Absent, 100000 inside a face, and 10000 where two parts bond with different outlines, which a fine mesh of a large bond can need more than. Over 100000 it is also the most pieces of one edge and points on one face's boundary, which are otherwise at most 100000. Time and memory grow with it.
+    /// `inhouse` only: the most points added inside one face, or inside the convex outline around two faces that bond (a whole number from 1 to 4294967295). A mesh that needs more is refused. Absent, 100000 inside a face, and 10000 where two parts bond with different outlines, which a fine mesh of a large bond can need more than. Over 100000 it is also the most pieces of one edge and points on one face's boundary, which are otherwise at most 100000. Time and memory grow with it.
     #[serde(default, deserialize_with = "max_face_points")]
     max_face_points: Option<u32>,
 }

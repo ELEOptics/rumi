@@ -58,6 +58,27 @@ fn a_limit_given_is_a_run_of_its_own_with_the_same_mesh() {
     }
 }
 
+/// Given the bar with quadratic elements by each mesher; when `max_nodes` is over its nodes at corners and under all its nodes; then it is
+/// made, and the result's `nodes`, which has those on edges too, is over the limit.
+/// oracle: spec E8-01, `max_nodes`: the nodes on the edges of quadratic elements are not counted
+#[test]
+fn the_nodes_on_edges_do_not_count() {
+    for mesher in ["inhouse", "gmsh"] {
+        let runs = fresh(&format!("mcp_limits_quadratic_{mesher}"));
+        let nodes = |order: &str, most: Value| {
+            let mut request = bar(mesher, 5.0, "max_nodes", &most);
+            request["order"] = json!(order);
+            let out = call("mesh", &request.to_string(), &runs);
+            let out = out.unwrap_or_else(|e| panic!("{request}: {e:?}"));
+            out.result["nodes"].as_u64().unwrap()
+        };
+        let corners = nodes("linear", Value::Null);
+        let limit = 2 * corners;
+        let all = nodes("quadratic", json!(limit));
+        assert!(all > limit, "{mesher}: {all} nodes, {corners} at corners");
+    }
+}
+
 /// Given the bar by each mesher; when `max_nodes` is under what it needs; then both refuse it as `invalid_mesh` with the same words, and
 /// leave no run; and so do the most points of a face, by their name.
 #[test]
