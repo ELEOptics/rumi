@@ -281,7 +281,8 @@ mode's `frequency_Hz`, `participation`, `effective_mass_kg` and the cumulative `
   4 minutes and 0.7 GB for 500. With 20,000 components, 200 modes take 3 minutes and 1 GB, and 500 take 15 minutes
   and 2 GB. rumi doesn't warn you beforehand; over MCP, start such a request with `submit`.
 - `rollers` and `mounts` hold components as `structural_static`'s do, but a mount only holds: give 0 or
-  `null`. A body with too few supports keeps its rigid-body modes at about 0 Hz, first in the list.
+  `null`. A body with too few supports keeps its rigid-body modes at 0 Hz, first in the list, and `rigid_modes` counts them. A part that is held
+  never has one. A frequency too low to tell from rounding, as of a 13 m bar 10 mm thick in elements of 10 mm, is refused; a larger `size_mm` helps.
 - `base_shake` (`{"direction": [x, y, z], "damping_ratio", "spectrum"}`; `damping_ratio` defaults to 0.05,
   Q = 10) shakes the supports along
   `direction` with an acceleration spectral density in (m/s²)²/Hz (1 g²/Hz is 96.17 (m/s²)²/Hz):
@@ -311,7 +312,7 @@ Over MCP only, each server (`rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-struc
 | `unknown_face` | a face name (or plane) that no boundary face has; a `faces` entry that matches no face or several, one face named by two entries, an unknown `solid`, or a wholly bonded face | take names from the face map, or `gmsh:<id>`; under `mesher: inhouse`, `brep:<i>`, `brep:<k>:<i>` or a face's own tag; for a `faces` entry, add `at_mm` or `solid`, or check the surface against the STEP in mm |
 | `unknown_region` | a region with no conductivity, material, density or specific heat (`thermal_transient`), or one for no region | give every region of the mesh one entry, in the isotropic map (`conductivity_w_per_m_k`, `materials`) or the general one (`conductivity_tensors`, `general_materials`); for `thermal_transient` also in `density_kg_per_m3` and `specific_heat_j_per_kg_k` |
 | `bad_mount` | a point mount on no node, a `within_mm` over the size of the mesh's largest element or whose nearest place has more than one node, a mount with no component, or conflicting constraints | fix the `mounts` |
-| `solve_failed` | a singular or non-finite solve, often a rigid-body motion left free; or a nodal temperature outside an `expansion_table`; or a `modal` base shake of a body that is not held; or a stress or a reaction that is not finite | add `rollers` or `mounts` until the body cannot move; extend the table |
+| `solve_failed` | a singular or non-finite solve, often a rigid-body motion left free; or a nodal temperature outside an `expansion_table`; or a `modal` base shake of a body that is not held; or a `modal` solve that did not converge or whose frequency is too low to tell from rounding (the `detail` says which); or a stress or a reaction that is not finite | add `rollers` or `mounts` until the body cannot move; extend the table; for a `modal` solve that did not converge, ask for fewer `modes` if you asked for more than one |
 | `stale_run` | a run an earlier run was built on (the mesh run of a thermal run) was rewritten since the earlier run read it | run the upstream tool and this one again |
 | `io` | any other file error | check the path and permissions |
 | `not_implemented` | that path has no implementation yet, e.g. two solids of one product under `mesher: inhouse` | do not retry; choose another path (`mesher: gmsh`). A mesh with `hex_solids` already uses it: leave out the field or load that the message names (for `inspect` and `modal`, use the mesh run made without `hex_solids`) |

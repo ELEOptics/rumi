@@ -756,11 +756,11 @@ pub const MATERIAL_TENSOR: RelTol = RelTol(Ratio::new(1e-9));
 pub const MODAL_SHIFT: RelTol = RelTol(Ratio::new(1.490_116_119_384_765_6e-8));
 
 /// A mode is a rigid-body mode, reported at exactly 0 Hz, when its eigenvalue is at most this times
-/// `tr(K) / tr(M)` (`rumi_fem::solve_modes`, ADR-0066). 2⁻³⁹, the machine epsilon to the power ¾
+/// `tr(K) / tr(M)`, or the mode's own scale where that is larger ([`MODAL_ROUND_OFF`]), and the supports leave that many rigid-body motions (`rumi_fem::solve_modes`, ADR-0066, ADR-0105). 2⁻³⁹, the machine epsilon to the power ¾
 /// (dimensionless, relative): the geometric mean of the round-off level of a computed eigenvalue (the
 /// machine epsilon times the scale, times a small count) and of [`MODAL_SHIFT`], four decades from
-/// each, so a round-off value is never read as a frequency and a real mode is read as rigid only when
-/// its frequency is under a millionth of the mesh's own top frequency.
+/// each, so a round-off value is never read as a frequency. A real mode under it, whose frequency is under a millionth of the mesh's own top
+/// frequency, is told apart by the count of motions.
 pub const MODAL_RIGID: RelTol = RelTol(Ratio::new(1.818_989_403_545_856_5e-12));
 
 /// The modal eigen-solve stops when each wanted mode's residual
@@ -779,21 +779,40 @@ pub const MODAL_RESIDUAL: RelTol = RelTol(Ratio::new(1e-6));
 /// (`XCHECK_U_REL`'s note). An eigenvalue converges with the square of the residual, so this is met
 /// before [`MODAL_RESIDUAL`] unless the iteration is slow, which is the case it guards: a small change
 /// with a large residual is a slow iteration, not a converged one. A rigid-body mode is exempt (its
-/// value is round-off and is reported as zero, [`MODAL_RIGID`]).
+/// value is round-off and is reported as zero, [`MODAL_RIGID`]), and one far below the scale may move by [`MODAL_ROUND_OFF`].
 pub const MODAL_EIGENVALUE: RelTol = RelTol(Ratio::new(1e-9));
+
+/// An elastic eigenvalue of the modal eigen-solve has settled, too, when it moved by at most this times the mode's scale in the last iteration
+/// (`rumi_fem::solve_modes`, ADR-0105). 2⁻⁵², the `f64` machine epsilon (dimensionless, relative): the round-off level of a computed
+/// eigenvalue. The scale is `tr(K) / tr(M)` with each component weighted by its square in the mode, and at least the whole mesh's: a light and
+/// fine part beside a heavy and coarse one rounds by its own. For an eigenvalue under 2.2e-7 of that scale it is more than [`MODAL_EIGENVALUE`] of itself, which such a mode meets only by
+/// luck. Measured on cantilevers of 1300 and 2000 mm: a converged eigenvalue still moves by up to 0.18 of this per iteration.
+pub const MODAL_ROUND_OFF: RelTol = RelTol(Ratio::new(f64::EPSILON));
+
+/// Two conditions on the rigid-body motions of a mesh, a held component or a node that two bodies share, are one when they differ by at most
+/// this (`rumi_fem::solve_modes`, ADR-0105). 2⁻¹⁹, 1.9e-6 (dimensionless; the rows are translations and rotations times the body's size): a
+/// support that is this much of the size off a line. The stiffness it gives goes with the square, 3.6e-12 of the body's own, which is about
+/// [`MODAL_RIGID`]: a smaller offset leaves a motion that the solve cannot tell from a free one, and typed or rounded coordinates have such offsets.
+pub const MODAL_MOTION_RANK: RelTol = RelTol(Ratio::new(1.907_348_632_812_5e-6));
+
+/// An elastic eigenvalue of the modal eigen-solve at or under this times the mode's scale ([`MODAL_ROUND_OFF`]) is refused, not reported
+/// (`rumi_fem::solve_modes`, ADR-0105). 2⁻⁴⁶, 64 times [`MODAL_ROUND_OFF`] (dimensionless, relative): that allowance is then at most 1/64 of
+/// the eigenvalue, so under 1% of the frequency. Measured at twice this value (a cantilever 10 m long and 10 mm thick in cells of 10 mm): 3e-4
+/// above beam theory, as at 6 m. A rigid-body mode, whose value is round-off, is known from the supports instead and may lie under it.
+pub const MODAL_LEAST: RelTol = RelTol(Ratio::new(64.0 * f64::EPSILON));
 
 /// The most iterations the modal eigen-solve takes before it fails (`rumi_fem::solve_modes`,
 /// ADR-0066). A count. A mode converges by the factor `λ_n / λ_{n+9}` in its residual per iteration
 /// (eight guard vectors): 0.9, a dense cluster of nine modes within 10% in `λ`, needs 130 iterations
-/// for six decades. 300 is twice that; past it the request (too many modes for the mesh, a cluster
-/// wider than the guard) is at fault and the solve says so.
+/// for six decades. 300 is twice that. After 20 iterations the solve searches a wider space and converges faster than that (ADR-0105):
+/// a held plate whose lowest twelve modes lie within 5.2% in `λ` takes 40 iterations. Past 300 the solve says which condition failed.
 pub const MODAL_MAX_ITERATIONS: usize = 300;
 
 /// The most modes one modal eigen-solve computes (`rumi_fem::solve_modes`, ADR-0066). A count. The
 /// subspace iteration keeps about six blocks of `count + 8` vectors over the free components, 48 bytes
 /// per component and vector: 100 modes on the 5e5 components of the largest mesh the gate's static runs
 /// use (the mirror of `fixtures/mirror/` at 2.5 mm) is 2.6 GB beside the factor's 8 GB, the most a laptop
-/// holds. The ADR scopes subspace iteration to the ten to thirty modes a mount study asks for and points
+/// holds. A solve that takes more than 20 iterations keeps up to eleven blocks (ADR-0105), 4.8 GB there. The ADR scopes subspace iteration to the ten to thirty modes a mount study asks for and points
 /// to Lanczos past a hundred; 100 is three times the top of that scope. Past it the request is refused
 /// before anything is assembled (review of row `modal`: `modes: 100000` would have tried about 240 GB).
 pub const MODAL_MAX_MODES: usize = 100;

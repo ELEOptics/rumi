@@ -16,6 +16,7 @@ use rumi_core::{HeatFlow, HeatFlux, HeatTransferCoeff, Temperature};
 
 mod assemble;
 mod elastic;
+mod free_motion;
 mod general;
 mod hex8;
 mod mass;
@@ -182,7 +183,7 @@ pub enum Error {
         max: Temperature,
     },
     /// A modal solve ([`solve_modes`]) was asked for no mode or for more modes than the model has free
-    /// displacement components, or its iteration did not converge (ADR-0066).
+    /// displacement components, its iteration did not converge (ADR-0066), or a mode is too low to tell from rounding (ADR-0105).
     Modes {
         /// What was wrong, with the numbers.
         detail: String,
