@@ -318,6 +318,19 @@ pub const XCHECK_U_REL: RelTol = RelTol(Ratio::new(1e-5));
 /// compares two solvers on one mesh.
 pub const TIE_COLLOCATION_REL: RelTol = RelTol(Ratio::new(2e-4));
 
+/// How far a tie's slave node may lie beside every master face, in the face's plane, and still be tied (ADR-0088),
+/// as a multiple of the length of that face's edge nearest it (dimensionless, parametric; the distance allowed is
+/// `COINCIDENT` at least). A face whose plane the node is off by more than `COINCIDENT` is no candidate, inside
+/// the face or beside it, so a gap normal to the interface is never tied (ADR-0079). 0.1: a master face whose
+/// edges are chords of a circle of radius `ρ` and length `l` cuts off the circle's points by the sagitta
+/// `l²/(8ρ)`, which is `l/(8ρ)` of the edge. Measured from `fixtures/step/triplet.py`: the smallest circle
+/// the lens seats tie on is lens 2's seat aperture, `ρ` = 5.5 mm (its rim is 6.526 mm); at the plan's
+/// coarsest `H` = 2 mm, `l` = 2 mm gives `l/(8ρ)` = 0.0455, and 0.1 holds that for `l` up to 4.4 mm, 2.2 `H`
+/// (the mesher's edges ran 1.27 `H` at most, quirk of 2026-10-11 on #424). Relative to the master's edge, not
+/// absolute, because the sagitta scales with it. A slave node past it belongs to another face, not to this
+/// one's circle. The node takes the nearest point of the nearest candidate face, clamped to it.
+pub const TIE_REACH: ParamTol = ParamTol(Param::new(0.1));
+
 /// A solve with multi-point constraints equals the hand or shared-node solution of the same system when
 /// the relative difference is at most this (dimensionless, relative). 1e-12: row AR's hand checks and
 /// residuals sat at 7.6e-16 to 1e-14 (#3057, #3058), the round-off of a sparse Cholesky solve of a reduced

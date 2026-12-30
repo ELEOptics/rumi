@@ -44,6 +44,13 @@ The text is in the `warnings` of the `mesh`, `thermal_steady` and `thermal_trans
 comparison is made once, when the mesh is. A run with something to say keeps it in `mesh_notes.json`, after the text of a repair if there was one, and
 a reused run says it again. The mesh is never refused: a result may not depend on that face, and only the user can know.
 
+**With `hex_solids`** (ADR-0088) the solver gets another mesh than Gmsh's: hexahedra replace the lenses. That mesh is compared, once it is made, with
+the STEP file of its Gmsh run, and the `hex-lenses` run keeps the texts in `off_part.json`. The result has those instead of the Gmsh mesh's, whose
+worst face may be on a lens that is gone. The barrel's side of a tie is a face between two solids, so it is not compared. The text does not name
+the in-house mesher, which takes no `hex_solids`. A lens of hexahedra is never told itself: `rumi-parts` refuses a cap of 45 degrees or more, and the mesher
+puts at least 8 cells round the axis, so the farthest its faces can lie off is about 0.09 of the radius. A lens that lacks a
+feature of its solid can have a face that lies on no face of the STEP file, and the text names it as not compared.
+
 **Why 1/8.** A circle of six elements is told (0.134), and one of seven is not (0.099). Both rows of the table have a gap there, and so do the 38
 repaired meshes: 15 are at 0.117 or less, and 23 at 0.208 or more.
 
@@ -78,6 +85,9 @@ a face with a smaller radius still was, for which the text names a second size.
 - No run id changes, and neither does what rumi exchanges with Gmsh (`agent_docs/oracles/gmsh.md`). A run from an older rumi has no note, so
   `inspect` can't say it about one; `mesh` makes such a run again.
 - `rumi-mesh-gmsh` now depends on `rumi-step`, `rumi-brep` and `rumi-nurbs`.
+- With `hex_solids`, the command line shows both comparisons on stderr: Gmsh's mesh is made first, and its texts are out before the lenses are
+  replaced. A line after them says that they are of that mesh. The other results have the mixed mesh's only.
+- A `hex-lenses` run from before this has no texts, and stays silent when it is reused.
 - A repaired mesh can have two warnings. The first comes with every repair, however small, and says which nodes moved. The second comes only past
   the limit above, and says what would follow the part.
 - A mesh from an older rumi that is made again and gets this warning has one file more. ADR-0100 has results that were built on such a run refused
@@ -93,6 +103,8 @@ a face with a smaller radius still was, for which the text names a second size.
 - **How far a middle node lies from its straight edge.** It needs no STEP file, but only a quadratic mesh has middle nodes.
 - **Naming `quadratic` as the way out.** Of the 30 `linear` meshes of `fixtures/` that are told, 28 are folded in `quadratic` at the same
   size, and 23 are still far off the part once they are repaired.
+- **Repeating the Gmsh mesh's text for a mesh with `hex_solids`**, as the repair's is. It can name a lens's face that the mesh no longer has, with
+  that face's radius and size.
 - **Always letting Gmsh refine round faces** (`elements_per_turn` as a default). It would change every mesh and its run id, and 7 of the 30
   meshes above could then not be made. It does not cure every fold either: of the 38 quadratic meshes with one, 25 could be made with 12 to a
   turn, and 2 of them were still folded for a displacement.

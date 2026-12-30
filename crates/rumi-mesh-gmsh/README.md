@@ -26,6 +26,9 @@ STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subproces
   for a run with no such file. `mesh_step` says it on stderr (`warning: `), on a new and on a reused run. It compares the mesh the run keeps,
   so after a repair (`src/off_part.rs`; the STEP is read on a thread of its own while Gmsh works). A face between two bonded solids
   is not compared. `tests/off_part.rs`.
+- `repair_warnings(run_dir)` and `off_part_warnings(run_dir, mesh, between)`: for a mesh made from the run's by replacing some of its solids
+  (`hex_solids` of `rumi-cli`). The first is `run_warnings` without the comparison. The second compares that mesh, triangles and quads,
+  with the run's own STEP file, but for the faces `between` two solids.
 - `mesh_step_set(step, &MeshSpec, &GmshSettings, runs_root)`: `mesh_step_spec` with `GmshSettings { elements_per_turn, min_size }`
   (`Mesh.MeshSizeFromCurvature`, `Mesh.MeshSizeMin`), each off when `None`. One given is in `params.json` and adds its line to `mesh.py`; with none the
   script, the params and the id are `mesh_step_spec`'s. A value out of its range is `Error::Setting`, naming the setting.

@@ -370,7 +370,7 @@ fn mesh_step_ordered(
     }
     let (params, script) = (params.to_string(), script(settings));
     let mut inputs: Vec<(&str, &[u8])> = vec![
-        ("input.step", &step_bytes),
+        (INPUT_STEP, &step_bytes),
         ("params.json", params.as_bytes()),
         ("mesh.py", script.as_bytes()),
     ];
@@ -400,9 +400,9 @@ fn mesh_step_ordered(
         .and_then(|(mesh, _)| {
             // The mesh the run keeps: a repair has moved nodes off the part.
             let mut note = note_of(&run.dir)?;
-            note.warnings.extend(part.warnings(&mesh));
+            note.off_part = part.warnings(&mesh, &[]);
             write_note(&run.dir, &note)?;
-            Ok((mesh, note.warnings))
+            Ok((mesh, note.texts()))
         });
     let (mesh, warnings) = match built {
         Ok(opened) => opened,
@@ -416,17 +416,31 @@ fn mesh_step_ordered(
     Ok((run, mesh))
 }
 
+/// The STEP file in a run directory.
+const INPUT_STEP: &str = "input.step";
+
 /// The file of a run that has something to warn of. Any other run has none.
 const MESH_NOTES: &str = "mesh_notes.json";
 
 /// What [`MESH_NOTES`] holds.
 #[derive(Default, Serialize, Deserialize)]
 struct Note {
+    /// Of the repair, and of a fold it left ([`mesh_warnings`]).
     warnings: Vec<String>,
+    /// Of the comparison with the part (ADR-0101).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    off_part: Vec<String>,
     /// [`TET10_REPAIRED`] as it was when the mesh step repaired this run's mesh, which [`read_run`] repairs to again; absent
     /// when it did not (ADR-0100).
     #[serde(skip_serializing_if = "Option::is_none")]
     repaired_to: Option<f64>,
+}
+
+impl Note {
+    /// Every text, the repair's first.
+    fn texts(self) -> Vec<String> {
+        [self.warnings, self.off_part].concat()
+    }
 }
 
 /// The [`Note`] of the run directory `run_dir`, empty when it has none. An error's text names the file.
@@ -440,7 +454,7 @@ fn note_of(run_dir: &Path) -> Result<Note, Error> {
 
 /// Writes `note` into the run directory `run_dir`, when it has something to warn of.
 fn write_note(run_dir: &Path, note: &Note) -> Result<(), Error> {
-    if note.warnings.is_empty() {
+    if note.warnings.is_empty() && note.off_part.is_empty() {
         return Ok(());
     }
     let text = serde_json::to_vec(note).map_err(std::io::Error::from)?;
@@ -453,7 +467,29 @@ fn write_note(run_dir: &Path, note: &Note) -> Result<(), Error> {
 /// nothing to warn of, and for a run from before both, whose mesh [`mesh_warnings`] judges. A file that cannot be read is
 /// [`Error::Io`], whose text names it.
 pub fn run_warnings(run_dir: &Path) -> Result<Vec<String>, Error> {
+    Ok(note_of(run_dir)?.texts())
+}
+
+/// [`run_warnings`] without those of the comparison with the part: what still holds for another mesh that is made from the run's by
+/// replacing some of its solids, which [`off_part_warnings`] then compares.
+pub fn repair_warnings(run_dir: &Path) -> Result<Vec<String>, Error> {
     Ok(note_of(run_dir)?.warnings)
+}
+
+/// What `mesh` is warned of when it is compared with the STEP file of the run directory `run_dir` of [`mesh_step_spec`], from whose mesh
+/// it was made: as in [`run_warnings`], that it lies far off round faces of the part, or was not compared with it (ADR-0101). Its faces
+/// `between` two solids are left out, which a mesh from Gmsh does not list. For a mesh with hexahedra or wedges the text names no in-house
+/// mesher, which makes none.
+///
+/// # Errors
+/// [`Error::Io`], naming the file, when the run's STEP file cannot be read.
+pub fn off_part_warnings(
+    run_dir: &Path,
+    mesh: &VolumeMesh,
+    between: &[&str],
+) -> Result<Vec<String>, Error> {
+    let step = read_named(&run_dir.join(INPUT_STEP), |p| std::fs::read(p))?;
+    Ok(off_part::Part::read(step).warnings(mesh, between))
 }
 
 /// Says `texts` on stderr.
@@ -528,6 +564,7 @@ fn open_run(
     let note = Note {
         repaired_to: repaired.is_some().then_some(TET10_REPAIRED.value()),
         warnings: repaired.into_iter().chain(mesh_warnings(&mesh)).collect(),
+        off_part: Vec::new(),
     };
     write_note(dir, &note)?;
     Ok((mesh, note.warnings))

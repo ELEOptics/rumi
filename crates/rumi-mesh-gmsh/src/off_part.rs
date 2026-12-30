@@ -49,12 +49,13 @@ impl Part {
     /// of their radius), with the worst of them, the place and the element size that follows them; and what was not
     /// compared, because `rumi-step` does not read it. Empty for a mesh that follows its part.
     ///
-    /// A face between two bonded solids is no boundary face, so it is not looked at.
-    pub(crate) fn warnings(self, mesh: &VolumeMesh) -> Vec<String> {
+    /// A face between two bonded solids is no boundary face, so it is not looked at; nor are those whose tags `between` names, which
+    /// a mesh that joins its solids by ties lists.
+    pub(crate) fn warnings(self, mesh: &VolumeMesh, between: &[&str]) -> Vec<String> {
         let unread = match self.0.join() {
             Ok(Ok(model)) => {
                 let faces = model.solids.iter().flat_map(|s| faces(&s.brep));
-                return compared(&faces.collect::<Vec<_>>(), mesh);
+                return compared(&faces.collect::<Vec<_>>(), mesh, between);
             }
             Ok(Err(e)) => format!("rumi cannot read the STEP file ({e})"),
             Err(_) => "rumi failed while it read the STEP file".to_string(),
@@ -67,8 +68,9 @@ impl Part {
 }
 
 /// [`Part::warnings`] of a part with these `faces`.
-fn compared(faces: &[PartFace], mesh: &VolumeMesh) -> Vec<String> {
-    let mesh_faces: Vec<MeshFace> = (mesh.boundary.keys())
+fn compared(faces: &[PartFace], mesh: &VolumeMesh, between: &[&str]) -> Vec<String> {
+    let mesh_faces: Vec<MeshFace> = (mesh.face_tags().into_iter())
+        .filter(|tag| !between.contains(tag))
         .map(|tag| MeshFace::new(faces, mesh, tag))
         .collect();
     // The faces of the part that have a face of the mesh for sure: one that lies on no other.
@@ -97,8 +99,9 @@ fn compared(faces: &[PartFace], mesh: &VolumeMesh) -> Vec<String> {
             });
         }
     }
-    let of = mesh.boundary.len();
-    let mut texts: Vec<String> = far_text(&far, of).into_iter().collect();
+    let of = mesh_faces.len();
+    let all_tets = mesh.hexes.is_empty() && mesh.wedges.is_empty();
+    let mut texts: Vec<String> = far_text(&far, of, all_tets).into_iter().collect();
     if !unknown.is_empty() {
         let named: Vec<String> = unknown
             .iter()
@@ -119,8 +122,10 @@ fn compared(faces: &[PartFace], mesh: &VolumeMesh) -> Vec<String> {
     texts
 }
 
-/// The text of the faces a mesh lies `far` off, `of` as many as it has; `None` when there are none.
-fn far_text(far: &[FarFace], of: usize) -> Option<String> {
+/// The text of the faces a mesh lies `far` off, `of` as many as were looked at; `None` when there are none. Only for a mesh of `all_tets` does
+/// it name the in-house mesher, which takes no `hex_solids`. A caller with `hex_solids` sees that text too, on stderr, before its solids are
+/// replaced, so it says so.
+fn far_text(far: &[FarFace], of: usize, all_tets: bool) -> Option<String> {
     let first = (far.iter()).max_by(|a, b| a.worst.off.total_cmp(&b.worst.off))?;
     let tightest = far.iter().map(|f| f.tightest).fold(f64::INFINITY, f64::min);
     // Half the radius, not the radius that `MESH_OFF_RADIUS` allows: Gmsh overshoots its size (ADR-0101).
@@ -130,12 +135,17 @@ fn far_text(far: &[FarFace], of: usize) -> Option<String> {
     } else {
         format!("{size} mm or less to follow that face, {all} mm or less to follow all of them")
     };
+    let in_house = if all_tets {
+        ", or, without hex_solids, with the in-house mesher"
+    } else {
+        ""
+    };
     let Sample { off, radius, at } = first.worst;
     Some(format!(
         "the mesh lies far off the part on {} of its {of} faces: its elements are too large for the radius there. \
          The worst is {:?}, {} mm off at a radius of {} mm, near ({:.3}, {:.3}, {:.3}) mm. The mesh has another shape there than \
          the part, which changes mass, stiffness and stress. Mesh again with elements_per_turn {PER_TURN} (Gmsh then \
-         refines the round faces only, but it fails on some parts), with an element size of {size}, or with the in-house mesher; or \
+         refines the round faces only, but it fails on some parts) or with an element size of {size}{in_house}; or \
          check that the results you need do not depend on these faces",
         far.len(),
         first.tag,
@@ -183,7 +193,8 @@ struct MeshFace<'m> {
 
 impl<'m> MeshFace<'m> {
     fn new(faces: &[PartFace], mesh: &VolumeMesh, tag: &'m str) -> Self {
-        let mut nodes: Vec<usize> = mesh.boundary[tag].concat();
+        let mut nodes: Vec<usize> = triangles(mesh, tag).concat();
+        nodes.extend(quads(mesh, tag).iter().flatten());
         nodes.sort_unstable();
         nodes.dedup();
         let nodes: Vec<V> = nodes.into_iter().map(|n| xyz(mesh.nodes[n])).collect();
@@ -226,7 +237,15 @@ fn far_points(
         .map(|(_, measured)| measured.far)
 }
 
-/// The points of the triangles of `tag` that can lie farthest off the surface their nodes are on: the middle of each edge
+fn triangles<'m>(mesh: &'m VolumeMesh, tag: &str) -> &'m [[usize; 3]] {
+    mesh.boundary.get(tag).map_or(&[], Vec::as_slice)
+}
+
+fn quads<'m>(mesh: &'m VolumeMesh, tag: &str) -> &'m [[usize; 4]] {
+    mesh.boundary_quads.get(tag).map_or(&[], Vec::as_slice)
+}
+
+/// The points of the triangles and quads of `tag` that can lie farthest off the surface their nodes are on: the middle of each edge
 /// and the centroid. A Tri6 has a node in the middle of each edge, so also the two points where an edge bent along a circle
 /// lies farthest off it: at 1/sqrt(2) of the way from its middle to each end.
 fn between_nodes(mesh: &VolumeMesh, tag: &str) -> Vec<V> {
@@ -237,7 +256,7 @@ fn between_nodes(mesh: &VolumeMesh, tag: &str) -> Vec<V> {
     const EDGES: [(usize, usize); 3] = [(0, 1), (1, 2), (2, 0)];
     let mids = mesh.boundary_mids.get(tag);
     let mut points = Vec::new();
-    for (i, corners) in mesh.boundary[tag].iter().enumerate() {
+    for (i, corners) in triangles(mesh, tag).iter().enumerate() {
         let c = corners.map(at);
         match mids.map(|m| m[i].map(at)) {
             None => {
@@ -263,6 +282,11 @@ fn between_nodes(mesh: &VolumeMesh, tag: &str) -> Vec<V> {
                 ]));
             }
         }
+    }
+    for corners in quads(mesh, tag) {
+        let c = corners.map(at);
+        points.extend((0..4).map(|i| sum(&[(0.5, c[i]), (0.5, c[(i + 1) % 4])])));
+        points.push(sum(&c.map(|p| (0.25, p))));
     }
     points
 }
@@ -540,7 +564,7 @@ mod tests {
 
     /// What `mesh` is warned of when it was made from the STEP file `step`.
     fn warnings(step: Vec<u8>, mesh: &VolumeMesh) -> Vec<String> {
-        Part::read(step).warnings(mesh)
+        Part::read(step).warnings(mesh, &[])
     }
 
     /// The radii and the length of `fixtures/step/ring.step`, mm: a ring about +z from z = 0 (its `ring.py`).
@@ -646,7 +670,7 @@ mod tests {
         assert!(patches[0].0.analytic().is_none());
         let as_patches = |mesh: &VolumeMesh| {
             let faces = patches.each_ref().map(|(s, v)| PartFace::new(s, v.clone()));
-            compared(&faces.map(Option::unwrap), mesh)
+            compared(&faces.map(Option::unwrap), mesh, &[])
         };
         for (sides, tag, off, radius, size) in [
             ((6, 7), "outer", "1.6", "12", "6.0"),
@@ -669,6 +693,38 @@ mod tests {
         let coarse = ring(7, 7, false);
         assert_eq!(warnings(ring_step(), &coarse), [""; 0]);
         assert_eq!(as_patches(&coarse), [""; 0]);
+    }
+
+    /// Given a ring's walls of quads, as hexahedra have them, six round one and seven round the other; when they are compared; then the one of
+    /// six is told, with its distance off and what a mesh with hexahedra can be made with, and not the in-house mesher; and when that wall is one
+    /// between two solids, nothing is told and it does not count.
+    /// oracle: closed-form as for triangles: 0.134 * 12 mm
+    #[test]
+    fn a_wall_of_quads_is_measured_unless_it_is_between_two_solids() {
+        let mut mesh = ring(6, 7, false);
+        mesh.boundary.remove("cap");
+        for (tag, triangles) in std::mem::take(&mut mesh.boundary) {
+            // The two triangles of a quad are [p, q, s] and [p, s, t].
+            let quads = triangles
+                .chunks(2)
+                .map(|t| [t[0][0], t[0][1], t[0][2], t[1][2]]);
+            mesh.boundary_quads.insert(tag, quads.collect());
+        }
+        mesh.hexes.push([0; 8]);
+        let texts = Part::read(ring_step()).warnings(&mesh, &[]);
+        let [text] = &texts[..] else {
+            panic!("one text: {texts:?}");
+        };
+        for part in [
+            "on 1 of its 2 faces",
+            "\"outer\", 1.6 mm off at a radius of 12 mm",
+            "elements_per_turn 12",
+            "an element size of 6.0 mm or less",
+        ] {
+            assert!(text.contains(part), "{text:?} lacks {part:?}");
+        }
+        assert!(!text.contains("in-house"), "{text}");
+        assert_eq!(Part::read(ring_step()).warnings(&mesh, &["outer"]), [""; 0]);
     }
 
     /// Given a torus whose tube, of 3 mm radius, runs 5 mm from its axis, and a sphere of 4 mm, both as patches; when their
@@ -807,7 +863,7 @@ mod tests {
         let texts = |mesh: &VolumeMesh, ends: Vec<V>| {
             let faces = [(&flat, ends), (&channel, rims.clone())]
                 .map(|(surface, vertices)| PartFace::new(surface, vertices).unwrap());
-            compared(&faces, mesh)
+            compared(&faces, mesh, &[])
         };
         for ends in [away.clone(), near.to_vec()] {
             let texts = texts(&mesh, ends);
@@ -868,7 +924,7 @@ mod tests {
     #[test]
     fn a_reader_that_panics_is_said() {
         let part = Part(std::thread::spawn(|| panic!("a reader's bug")));
-        let texts = part.warnings(&ring(7, 7, false));
+        let texts = part.warnings(&ring(7, 7, false), &[]);
         assert_eq!(texts.len(), 1, "{texts:?}");
         assert!(texts[0].contains("was not compared"), "{texts:?}");
     }
