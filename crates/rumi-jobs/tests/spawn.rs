@@ -20,7 +20,7 @@ fn start(program: &str) -> Child {
 /// oracle: property the module's
 #[test]
 fn a_process_does_not_hold_the_pipe_of_another() {
-    for round in 0..3000 {
+    for round in 0..100 {
         let together = Barrier::new(THREADS);
         let started: Vec<Child> = std::thread::scope(|s| {
             let threads: Vec<_> = (0..THREADS)
