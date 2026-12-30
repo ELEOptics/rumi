@@ -107,3 +107,4 @@ The acceptance tests are written and passed in the item's one commit, never comm
 - 2026-12-28 critique on opus (You've hit your Fable limit · resets 3pm (America/Phoenix)): 8 findings, 7 applied: the closing check (1), a NIST procedure that survives a panic (2), the torus's result (3), a holed loft (4), a tighter volume bound (5), `turns` (6), the README sentence (8).
 - 2026-12-28 headless: finding 7 (move finished pcurves by whole periods instead of fitting from a hint) keeps the plan's shape, tried and built on a function that exists; its second half, no copy of `plane_trims`, is applied (row: Choose, add or reorder rows).
 - 2026-12-28 headless: plan approved, the acceptance tests and their oracles with it (row: Choose, add or reorder rows).
+- 2026-12-30 #3563 (user): accept
