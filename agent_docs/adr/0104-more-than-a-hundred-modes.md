@@ -56,8 +56,9 @@ Time and memory of a held bar (Tet4), on one machine. "8" is with the first caus
 | about 5,000 | 500 | fails after 825 s | 271 s, 0.50 GB | 209 s, 0.56 GB | 220 s, 0.69 GB |
 | about 20,000 | 100 | 113 s, 0.38 GB | | | |
 | about 20,000 | 200 | | 211 s, 0.69 GB | 160 s, 0.69 GB | 157 s, 0.95 GB |
+| about 20,000 | 500 | | 1,235 s, 1.49 GB | | 912 s, 2.02 GB |
 
-Half as many guard vectors take about the same time, from 400 modes on somewhat less, and less memory. The published rule was chosen because
+Half as many guard vectors take about the same time, on 5,000 components from 400 modes on somewhat less, and less memory. The published rule was chosen because
 it needs no number of our own and leaves the most room under the limit of 300 iterations.
 
 **The high modes are right, not only converged.** The eigenvalues of a cube of trilinear elements are known in closed form, and most of them come
