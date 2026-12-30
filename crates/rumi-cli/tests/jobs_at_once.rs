@@ -92,7 +92,8 @@ impl Drop for Server {
     }
 }
 
-/// A folder with a `python3` that fails once the file `go` is there, and not before.
+/// A folder with a `python3` that fails once the file `go` is there, and not before (or after a minute, when a test failed and nobody writes
+/// it).
 fn held(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("jobs_at_once")
@@ -104,7 +105,7 @@ fn held(name: &str) -> PathBuf {
     std::fs::write(
         &python,
         format!(
-            "#!/bin/sh\nwhile [ ! -e '{}' ]; do sleep 0.02; done\nexit 1\n",
+            "#!/bin/sh\ni=0\nwhile [ ! -e '{}' ] && [ $i -lt 3000 ]; do sleep 0.02; i=$((i+1)); done\nexit 1\n",
             go.display()
         ),
     )

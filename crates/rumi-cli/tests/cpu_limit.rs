@@ -172,8 +172,8 @@ fn a_limit_reached_stops_the_call() {
     }
 }
 
-/// Given a `python3` that computes without end where Gmsh would mesh; when a mesh, or a thermal run on one, has a limit of 1 s; then the
-/// call ends as `cpu_limit` too.
+/// Given a `python3` that computes without end where Gmsh would mesh, and one that does so when it is asked for Gmsh's version; when a mesh,
+/// or a thermal run on one, has a limit of 1 s; then the call ends as `cpu_limit` too, and the folder of another's unfinished run stays.
 /// oracle: spec E8-01, Processor time: Gmsh has the limit too
 #[test]
 fn a_limit_reached_in_gmsh_stops_the_call() {
@@ -182,28 +182,31 @@ fn a_limit_reached_in_gmsh_stops_the_call() {
         .args(["-c", "command -v python3"])
         .output();
     let real = String::from_utf8(real.unwrap().stdout).unwrap();
-    let bin = dir.join("bin");
-    std::fs::create_dir(&bin).unwrap();
-    let python = bin.join("python3");
-    let text = format!(
-        "#!/bin/sh\ncase \"$*\" in\n  *mesh.py) while :; do :; done;;\n  *) exec '{}' \"$@\";;\nesac\n",
-        real.trim()
-    );
-    std::fs::write(&python, text).unwrap();
-    std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
     let thermal =
         json!({"mesh": bar("gmsh"), "fixed": [], "conductivity_w_per_m_k": {"gmsh:1": 1.0}});
-    for (tool, request) in [("mesh", bar("gmsh")), ("thermal_steady", thermal)] {
-        let runs = dir.join(tool);
-        let child = start(
-            tool,
-            &with(&request, "max_cpu_s", json!(1)),
-            &runs,
-            Some(&bin),
+    for (without_end, pattern) in [("mesh", "*mesh.py"), ("version", "*__version__*")] {
+        let bin = dir.join(without_end);
+        std::fs::create_dir(&bin).unwrap();
+        let python = bin.join("python3");
+        let text = format!(
+            "#!/bin/sh\ncase \"$*\" in\n  {pattern}) while :; do :; done;;\n  *) exec '{}' \"$@\";;\nesac\n",
+            real.trim()
         );
-        let text = refused(&child.wait_with_output().unwrap());
-        assert!(text.starts_with("error: cpu_limit: max_cpu_s: "), "{text}");
-        assert_eq!(files(&runs), Vec::<String>::new(), "{tool}");
+        std::fs::write(&python, text).unwrap();
+        std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for (tool, request) in [("mesh", &bar("gmsh")), ("thermal_steady", &thermal)] {
+            let runs = bin.join(tool);
+            std::fs::create_dir_all(runs.join("other.tmp-1-0")).unwrap();
+            let child = start(
+                tool,
+                &with(request, "max_cpu_s", json!(1)),
+                &runs,
+                Some(&bin),
+            );
+            let text = refused(&child.wait_with_output().unwrap());
+            assert!(text.starts_with("error: cpu_limit: max_cpu_s: "), "{text}");
+            assert_eq!(files(&runs), ["other.tmp-1-0"], "{tool}");
+        }
     }
 }
 

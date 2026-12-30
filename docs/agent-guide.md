@@ -213,7 +213,7 @@ limit, which is the default, because the same request takes longer on a slower c
 - rumi and Gmsh each compute on one core. So processor time is about the time on the clock when the computer is free, and less when it is busy.
 - The run id doesn't have it. So a call with a higher limit, or with none, finds the run of an earlier one that was in time. A call that was stopped leaves no run, and the
   time until then is lost; only a mesh that a thermal call had finished is kept.
-- Gmsh has the limit for itself, so a call with `mesher: gmsh` can take up to twice as much.
+- Gmsh has the limit for itself, so a call with `mesher: gmsh` can take up to about twice as much.
 - In a thermal request it goes beside `mesh`, not in it.
 - From Rust, your program's `main` has to call `rumi_mcp::one_call()` first, because the call runs in a process of its own.
 

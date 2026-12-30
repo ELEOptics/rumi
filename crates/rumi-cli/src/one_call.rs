@@ -2,21 +2,22 @@
 //!
 //! Nothing inside a process can stop a factorization or Gmsh, so the program starts itself again for the one call: [`run`] is the side that
 //! starts it, [`one_call`] the side that is started. The request goes in and the answer comes out through pipes. The first pipe stays open
-//! for as long as the starting side lives, and the started side ends when it closes.
+//! for as long as the starting side lives, and the started side ends when it closes. The two know each other by a tag, which also ends the
+//! names of the unfinished run folders of the started side.
 
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
 use crate::tools::err;
 use crate::{ToolError, ToolOutput};
 
-/// The first argument of a program that is started for one call; the tool and the runs root follow.
+/// The first argument of a program that is started for one call; [`build`], the tag, the tool and the runs root follow.
 const ONE_CALL: &str = "--one-call";
 
 /// SIGXCPU, on Linux and macOS: what the system ends a process with at its limit of processor time.
@@ -24,6 +25,9 @@ const XCPU: i32 = 24;
 
 /// Whether this program's `main` asked [`one_call`], so that it answers when it is started again.
 static STARTS_AGAIN: AtomicBool = AtomicBool::new(false);
+
+/// The exit code of a started program that is another [`build`] than the one that started it.
+const OTHER_BUILD: u8 = 124;
 
 /// The tools that take `max_cpu_s`.
 const LIMITED: [&str; 5] = [
@@ -52,6 +56,11 @@ const KINDS: [&str; 15] = [
     "cpu_limit",
     "internal",
 ];
+
+/// Which build of the program this is. A server's program file can be replaced while it runs, and the new one is no process for its calls.
+fn build() -> &'static str {
+    rumi_jobs::build().unwrap_or("unknown")
+}
 
 /// The request's `max_cpu_s` when it is one the tool takes. `None` also for a value out of range, which the tool's own parse refuses.
 pub(crate) fn limit(tool: &str, request: &str) -> Option<u32> {
@@ -86,42 +95,42 @@ pub(crate) fn run(
         ));
     }
     let io = |e: std::io::Error| err("io", format!("max_cpu_s: the call's own process: {e}"));
-    let begin = SystemTime::now();
-    let mut child = Command::new("/bin/sh")
-        // The soft limit alone: at the hard one Linux sends the signal that a lack of memory does.
-        .args([
-            "-c",
-            "ulimit -S -t \"$1\" || exit 125; shift; exec \"$@\"",
-            "sh",
-        ])
+    // The soft limit alone: at the hard one Linux sends the signal that a lack of memory does. No memory dump, which Linux may write.
+    let script = r#"ulimit -S -c 0; ulimit -S -t "$1" || exit 125; shift; exec "$@""#;
+    let tag = tag();
+    let mut command = Command::new("/bin/sh");
+    command
+        .args(["-c", script, "sh"])
         .arg(seconds.to_string())
         .arg(std::env::current_exe().map_err(io)?)
-        .args([ONE_CALL, tool])
+        .args([ONE_CALL, build(), &tag, tool])
         .arg(runs_root)
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .map_err(io)?;
-    let pid = child.id();
+        .stdout(Stdio::piped());
+    let mut child = rumi_jobs::spawn(&mut command).map_err(io)?;
     let answer = ask(&mut child, request);
     let status = child.wait().map_err(io)?;
     if let Some(answer) = answer.filter(|_| status.success()) {
         return answer_of(&answer, seconds);
     }
-    remove_unfinished(runs_root, pid, begin);
+    remove_unfinished(runs_root, &tag);
     if signal(status) == Some(XCPU) {
         return Err(over(seconds));
     }
-    if status.code() == Some(125) {
-        return Err(err(
-            "io",
-            format!("max_cpu_s: the system doesn't allow a limit of {seconds} s"),
-        ));
-    }
-    Err(err(
-        "internal",
-        format!("the call's own process ended without an answer ({status})"),
-    ))
+    let refused = match status.code() {
+        Some(125) => format!("the system doesn't allow a limit of {seconds} s"),
+        // 126 and 127 are the shell's codes for a file that it can't run or find.
+        Some(code) if [i32::from(OTHER_BUILD), 126, 127].contains(&code) => {
+            "the program's file was removed or replaced since it was started; start it again".into()
+        }
+        _ => {
+            return Err(err(
+                "internal",
+                format!("the call's own process ended without an answer ({status})"),
+            ));
+        }
+    };
+    Err(err("io", format!("max_cpu_s: {refused}")))
 }
 
 /// Sends `request` and reads the answer, `None` when there is none. The pipe to the process stays open until then.
@@ -145,27 +154,42 @@ fn answer_of(answer: &Value, seconds: u32) -> Result<ToolOutput, ToolError> {
     }
     let text = |name: &str| answer[name].as_str().unwrap_or_default();
     let (kind, detail) = (text("kind"), text("detail"));
-    // Gmsh ran into its own limit: the text of `rumi_mesh_gmsh::Error::GmshFailed` begins with its status, after the thermal tools' `gmsh: `.
+    // Gmsh, or the question for its version, ran into its own limit: the text of `rumi_mesh_gmsh::Error` begins with the status, after the
+    // thermal tools' `gmsh: `.
     let gmsh = detail.strip_prefix("gmsh: ").unwrap_or(detail);
-    if kind == "gmsh_failed" && gmsh.starts_with(&format!("gmsh failed (signal: {XCPU}")) {
+    let version = rumi_mesh_gmsh::GMSH_VERSION;
+    let stopped = match kind {
+        "gmsh_failed" => gmsh.starts_with(&format!("gmsh failed (signal: {XCPU}")),
+        "gmsh_unavailable" => {
+            gmsh.starts_with(&format!("gmsh {version} is not usable (signal: {XCPU}"))
+        }
+        _ => false,
+    };
+    if stopped {
         return Err(over(seconds));
     }
     let kind = KINDS.into_iter().find(|k| *k == kind);
     Err(err(kind.unwrap_or("internal"), detail))
 }
 
-/// Removes what the process `pid` left of the run it was writing, `<id>.tmp-<pid>-<n>` ([`rumi_jobs::Run::start`]). A folder from before
-/// `begin` is another process's that had the same number.
-fn remove_unfinished(runs_root: &Path, pid: u32, begin: SystemTime) {
-    let mark = format!(".tmp-{pid}-");
-    let Ok(entries) = std::fs::read_dir(runs_root) else {
+/// A tag that no other call has, on this computer or another that writes to the same runs folder.
+fn tag() -> String {
+    use std::hash::{BuildHasher, RandomState};
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    // `RandomState` has keys of its own each time it is made.
+    let hash = RandomState::new().hash_one(now.map_or(0, |d| d.as_nanos()));
+    format!("{hash:016x}")
+}
+
+/// Removes the unfinished run folders of the process that was started with `tag` ([`rumi_jobs::tag_unfinished`]).
+fn remove_unfinished(runs_root: &Path, tag: &str) {
+    let here = runs_root.as_os_str().is_empty();
+    let Ok(entries) = std::fs::read_dir(if here { Path::new(".") } else { runs_root }) else {
         return;
     };
+    let mark = format!("-{tag}");
     for entry in entries.flatten() {
-        let since = entry.metadata().and_then(|m| m.modified());
-        // File times can be a little coarser than the clock.
-        let ours = since.is_ok_and(|t| t + Duration::from_secs(2) >= begin);
-        if ours && entry.file_name().to_string_lossy().contains(&mark) {
+        if entry.file_name().to_string_lossy().ends_with(&mark) {
             // Gmsh ends with the process and may write one more file meanwhile.
             for _ in 0..50 {
                 if std::fs::remove_dir_all(entry.path()).is_ok() || !entry.path().exists() {
@@ -191,14 +215,15 @@ fn signal(_: ExitStatus) -> Option<i32> {
 /// `max_cpu_s` calls this first in its `main`; `rumi` and the servers do.
 pub fn one_call() -> Option<ExitCode> {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
-    let [flag, tool, runs_root] = args.as_slice() else {
-        STARTS_AGAIN.store(true, Ordering::Relaxed);
-        return None;
-    };
-    if flag != OsStr::new(ONE_CALL) {
+    if args.first().is_none_or(|a| a != OsStr::new(ONE_CALL)) {
         STARTS_AGAIN.store(true, Ordering::Relaxed);
         return None;
     }
+    let (tag, tool, runs_root) = match args.as_slice() {
+        [_, from, tag, tool, runs_root] if from == OsStr::new(build()) => (tag, tool, runs_root),
+        _ => return Some(ExitCode::from(OTHER_BUILD)),
+    };
+    rumi_jobs::tag_unfinished(&tag.to_string_lossy());
     let Some(request) = request() else {
         eprintln!("error: usage: {ONE_CALL} is for rumi's own use");
         return Some(ExitCode::from(2));

@@ -1,8 +1,10 @@
 //! Run directories keyed by the SHA-256 of their inputs, each with a `manifest.json` (ADR-0010).
 
 mod jobs;
+mod spawn;
 
 pub use jobs::{JobError, JobFailure, JobId, JobStatus, JobTable};
+pub use spawn::spawn;
 
 use std::collections::BTreeMap;
 use std::io;
@@ -180,7 +182,9 @@ impl Run {
         // `create_dir` fails on a leftover of a killed process whose pid came round again: take the next.
         let tmp = loop {
             let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let tmp = root.join(format!("{}.tmp-{}-{n}", id.as_str(), std::process::id()));
+            let tag = TAG.get().map_or(String::new(), |t| format!("-{t}"));
+            let pid = std::process::id();
+            let tmp = root.join(format!("{}.tmp-{pid}-{n}{tag}", id.as_str()));
             match std::fs::create_dir(&tmp) {
                 Ok(()) => break tmp,
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
@@ -394,6 +398,15 @@ pub fn build() -> Option<&'static str> {
 /// The commit [`build`] starts with: the one this crate was built from, without the mark of uncommitted changes.
 fn git_commit() -> Option<String> {
     build()?.split('-').next().map(str::to_string)
+}
+
+/// The tag of [`tag_unfinished`].
+static TAG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Ends the names of the folders of this process's unfinished runs with `-<tag>`, so that who started the process can tell them from those
+/// of any other and remove them when it is stopped. Only the first tag counts.
+pub fn tag_unfinished(tag: &str) {
+    let _ = TAG.set(tag.to_string());
 }
 
 /// A test's step run by `publish` between its two renames, taken before the call.

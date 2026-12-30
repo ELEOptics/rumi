@@ -158,7 +158,8 @@ impl JobTable {
         }
     }
 
-    /// Runs `f` on a thread of its own, at once or in its turn, and returns its id at once. `f` returns the run id or a failure.
+    /// Runs `f` on another thread, at once or in its turn, and returns its id at once. `f` returns the run id or a failure.
+    /// When the system has no thread left, the job fails as `internal`.
     pub fn submit<F>(&self, f: F) -> JobId
     where
         F: FnOnce() -> Result<RunId, JobFailure> + Send + 'static,
@@ -173,7 +174,16 @@ impl JobTable {
         jobs.threads += 1;
         drop(jobs);
         let (shared, job) = (Arc::clone(&self.shared), id.clone());
-        std::thread::spawn(move || shared.run(job, Box::new(f)));
+        let run = move || shared.run(job, Box::new(f));
+        if let Err(e) = std::thread::Builder::new().spawn(run) {
+            let mut jobs = self.shared.lock();
+            jobs.threads -= 1;
+            let failure = JobFailure {
+                kind: "internal".to_string(),
+                detail: format!("no thread for the job: {e}"),
+            };
+            jobs.status.insert(id.clone(), JobStatus::Failed(failure));
+        }
         id
     }
 

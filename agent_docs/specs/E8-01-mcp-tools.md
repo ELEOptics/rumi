@@ -427,7 +427,7 @@ submit --> running --> done        (run_id set)
                  \--> cancelled   (cancel while running)
 ```
 
-- `submit` starts a thread that calls the same function a direct call does, and returns at once.
+- `submit` has a thread call the same function a direct call does, and returns at once.
 - With `--max-jobs <n>` a server runs at most `n` jobs at once. A job over that waits and starts when one before it has ended, in the order of the `submit` calls. While it waits,
   its state is `running`, so that a client that polls until the state is another doesn't stop too early, and `status` adds `"waiting": true`. `cancel` on a waiting job
   makes it `cancelled`, and it never starts. A job cancelled while it runs counts until its thread has finished. Default: no limit. Direct calls are not counted.
@@ -445,11 +445,12 @@ submit --> running --> done        (run_id set)
   (`ulimit -S -t`). The request, the answer, the run and the warnings are those of a call without the field.
 - At the limit the system ends that process. The call is then `cpu_limit`, the unfinished run directory is removed, and a server goes on. No unfinished run is ever reused
   (E2-04). A run that the call had finished before, as a thermal call's mesh, stays and is reused.
-- The limit is one for each process. Gmsh is a process of its own, so a call with `mesher: gmsh` can take the limit twice: in rumi and in Gmsh. `cpu_limit` is given for either.
+- The limit is one for each process. Gmsh is a process of its own, so a call with `mesher: gmsh` can take about twice the limit: in rumi and in Gmsh. `cpu_limit` is given for either.
 - The processor time of a request depends on the machine, so a request can pass on one and stop on another. For that reason there is no limit by default.
-- The process ends when the program that started it does.
+- The process ends when the program that started it does. As without the field, the unfinished run directory then stays; nothing reads it.
 - `rumi_mcp::call` in another program: `max_cpu_s` is `invalid_request`, unless the program's `main` calls `rumi_mcp::one_call()` first, which runs the one call when the
   program is started for it.
+- The program's file has to be the one that was started. When it was removed or replaced since, a call with `max_cpu_s` is `io` and says so.
 
 ## CLI invocation
 

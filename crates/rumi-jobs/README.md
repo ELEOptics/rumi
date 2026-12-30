@@ -29,6 +29,9 @@ manifest (ADR-0010), run reuse (spec E2-04) and an in-process job table.
 - `RunId`: the id; `as_str()` is the directory name.
 - `JobTable`: the in-process job table. `submit`, `status`, `result`, `cancel`, `wait`. Clones share jobs. `JobTable::at_most(n)` runs
   at most `n` jobs at once; the others wait in their order, and `waiting` says whether a `Running` job does.
+- `spawn(&mut Command)`: `Command::spawn`, one at a time in the process. Every process that rumi starts goes through it, because on macOS one
+  started at the same moment as another can get the other's pipe and hold it open.
+- `tag_unfinished(tag)`: ends the names of this process's unfinished run folders with `-<tag>`, for a process that another starts and cleans up after.
 - `JobId`: `job-<n>-<16 hex>`; `as_str()`, and `parse` for an id a client sent back.
 - `JobStatus`: `Running`, `Done(RunId)`, `Failed(JobFailure)`, `Cancelled`.
 - `JobError`: why `result` has no run id (`NotFound`, `Running`, `Failed`, `Cancelled`).
