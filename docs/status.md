@@ -63,15 +63,15 @@ for each part, is in [the mesher census](../agent_docs/knowledge/16-under-bar-ce
 - Gmsh is much faster, but it isn't a way around every problem. On the eight NIST parts in this repository, at the same
   element size, it made a sound mesh of five, each within 2 seconds, and all five have elements with an angle below 6
   degrees. `rumi inspect` shows the worst elements of any mesh.
-- **A quadratic mesh from Gmsh can't always be solved.** Next to a small curved feature an element can fold over. rumi
-  then refuses the mesh, or warns that it can give a displacement but not frequencies or nodal stresses, and says where
-  the element is. Of the 42 parts in this repository that Gmsh can mesh, 11 were refused and 4 more got the warning, at
-  one or more element sizes. Another size may help. Linear elements did solve on the parts we tried, but they are
-  [too stiff in bending](#displacement-stress-and-vibration).
+- **A quadratic mesh from Gmsh can be a little flatter than the part.** Next to a small curved feature Gmsh can fold an
+  element over, and such a mesh can't be solved. rumi repairs it by making the curved edges there straighter, and warns
+  how many nodes moved, which faces they left and by about how much. Of the 42 parts in this repository that Gmsh can
+  mesh, 15 needed that at one or more element sizes. No edge ends up flatter than in a linear mesh. Where such a face
+  has to be exact, use rumi's own mesher or a smaller size.
 - **A linear mesh from Gmsh can cut off small round features.** This happens where the elements are about as long as the
   radius, or longer. rumi then warns, and says where, how far the mesh lies off the part and which element size would follow
   it. Of the 43 parts in this repository that Gmsh can mesh with linear elements, 11 got this warning at one or more
-  element sizes.
+  element sizes. A quadratic mesh that rumi repaired can lie that far off too, and gets the same warning: 9 parts did.
 
 ## Temperature
 

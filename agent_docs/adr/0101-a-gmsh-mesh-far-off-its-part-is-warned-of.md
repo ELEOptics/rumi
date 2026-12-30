@@ -19,14 +19,16 @@ curvature at that place.
 | `linear` | 166 | 71, of 27 parts | 0.134 | 0.065 |
 | `quadratic` | 165 | 22, of 9 parts | 0.141 | 0.122 |
 
-Of the 22 quadratic meshes 21 are refused already, because an element that spans that much of a curve folds over (ADR-0099). So this is
-about `linear` meshes, which that refusal names as one way out.
+The table has the meshes as Gmsh made them. 21 of the 22 quadratic ones are folded too, because an element that spans that much of a curve
+folds over (ADR-0099). rumi now repairs a folded mesh (ADR-0100), by making curved edges straighter, and that takes it farther off the part.
+`fixtures/` has 38 such meshes. Before the repair 8 of them lie farther off than 1/8 of the radius, and after it 23, of 9 parts.
 
 ## Decision
 
-**rumi compares every mesh it makes with Gmsh with the part, and warns.** `rumi-step` reads the same STEP file. Each boundary face of the
-mesh is measured against the surface of the part's face that its corner nodes lie on: at the middles of the edges, at the triangles'
-centroids, and on a Tet10 also where a bent edge lies farthest off.
+**rumi compares every mesh it makes with Gmsh with the part, and warns.** It compares the mesh that the run keeps, so after a repair. `rumi-step`
+reads the same STEP file. Each boundary face of the mesh is measured against the surface of the part's face that its corner nodes lie on:
+at the middles of the edges, at the triangles' centroids, and on a Tet10 also where a bent edge lies farthest off. A repair never moves a
+corner node.
 
 The nodes can lie on several faces of the part. Then it is a face whose own vertices are all among them, for Gmsh puts a node on nearly
 every vertex, and that no other face of the mesh was surely made on; of several, the one with the most vertices. If there is none, or they
@@ -38,22 +40,26 @@ are equal, it is the one the triangles are closest to.
   `elements_per_turn` 12, which refines the round faces only, or an element size for the whole part.
 - **What could not be compared is said too**: a STEP file that `rumi-step` can't read, or a face that lies on none of the faces it read.
 
-The text is in the `warnings` of the `mesh` result, in the `inspect` report and on stderr. The comparison is made once, when the mesh is. A
-run with something to say keeps it in `mesh_notes.json`, and a reused run says it again. The mesh is never refused: a result may not
-depend on that face, and only the user can know.
+The text is in the `warnings` of the `mesh`, `thermal_steady` and `thermal_transient` results, in the `inspect` report and on stderr. The
+comparison is made once, when the mesh is. A run with something to say keeps it in `mesh_notes.json`, after the text of a repair if there was one, and
+a reused run says it again. The mesh is never refused: a result may not depend on that face, and only the user can know.
 
-**Why 1/8.** A circle of six elements is told (0.134), and one of seven is not (0.099). Both rows of the table have a gap there.
+**Why 1/8.** A circle of six elements is told (0.134), and one of seven is not (0.099). Both rows of the table have a gap there, and so do the 38
+repaired meshes: 15 are at 0.117 or less, and 23 at 0.208 or more.
 
 - 1/16 would add 9 of the 331 meshes, and would never let go of one part: `nist_ctc_03` has a face that stays at 0.117 at every size down
   to 2.5 mm, with 205,628 elements. Nobody could follow the advice.
 - 1/4 would miss `bolted_joint` at 5.3 and 11 mm, where a solid loses 7 % of its volume.
 
 **Why the text names 12 elements to a turn.** With it 23 of the 30 `linear` meshes of `fixtures/` that are told could be made, and none of
-them was far off, with 5 times the elements (median). The other 7 failed, or took Gmsh over 40 s, so the text also names a size.
+them was far off, with 5 times the elements (median). The other 7 failed, or took Gmsh over 40 s, so the text also names a size. Of the 23
+repaired meshes that are told, 17 could be made with it, and none of those was far off. On the other 6 Gmsh failed.
 
 **Why the size is half the radius.** Gmsh's elements come out longer than the size asked for. With finer steps on five parts (275
 meshes), a face was first told at a size of 0.74 to 1.48 times its radius, and a ball already at 0.63. At half the radius of the face that was
 farthest off, that face was no longer told in any of the 28 meshes that could be made. At half the smallest radius, no face was, in any of 6.
+The same holds for the 16 of the 23 repaired meshes that could be made at that size within 5 minutes: that face was no longer told. In 6 of them
+a face with a smaller radius still was, for which the text names a second size.
 
 ## Consequences
 
@@ -72,7 +78,10 @@ farthest off, that face was no longer told in any of the 28 meshes that could be
 - No run id changes, and neither does what rumi exchanges with Gmsh (`agent_docs/oracles/gmsh.md`). A run from an older rumi has no note, so
   `inspect` can't say it about one; `mesh` makes such a run again.
 - `rumi-mesh-gmsh` now depends on `rumi-step`, `rumi-brep` and `rumi-nurbs`.
-- If ADR-0100's repair is built, the folded meshes open, and this check says how far off the part they are.
+- A repaired mesh can have two warnings. The first comes with every repair, however small, and says which nodes moved. The second comes only past
+  the limit above, and says what would follow the part.
+- A mesh from an older rumi that is made again and gets this warning has one file more. ADR-0100 has results that were built on such a run refused
+  as `stale_run`, and that holds here too, though the mesh itself is the same.
 
 ## Considered
 
@@ -82,8 +91,8 @@ farthest off, that face was no longer told in any of the 28 meshes that could be
   every node below that face. Its triangles then lie in the flat face exactly, and the worst loss of all goes untold: that happened in 13 of
   18 meshes of such grooves and beads.
 - **How far a middle node lies from its straight edge.** It needs no STEP file, but only a quadratic mesh has middle nodes.
-- **Naming `quadratic` as the way out.** 24 of the 30 `linear` meshes of `fixtures/` that are told are refused as folded in `quadratic` at the
-  same size.
+- **Naming `quadratic` as the way out.** Of the 30 `linear` meshes of `fixtures/` that are told, 28 are folded in `quadratic` at the same
+  size, and 23 are still far off the part once they are repaired.
 - **Always letting Gmsh refine round faces** (`elements_per_turn` as a default). It would change every mesh and its run id, and 7 of the 30
   meshes above could then not be made. It does not cure every fold either: of the 38 quadratic meshes with one, 25 could be made with 12 to a
   turn, and 2 of them were still folded for a displacement.

@@ -4,15 +4,17 @@
 //! oracle: closed-form the rims of `nist_ftc_11` are tori about +z of minor radius 1.5 mm and major radii 30 and 17.5 mm
 //! (`TOROIDAL_SURFACE` #168 and #180 of the file), so a point (x, y, z) lies |hypot(hypot(x, y) - major, z) - 1.5| off one
 
+use std::f64::consts::SQRT_2;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use rumi_core::Length;
 use rumi_core::tolerance::{IMPORT_BOOLEAN, IMPORT_HEAL};
+use rumi_core::{Length, Point3};
 use rumi_jobs::Run;
 use rumi_mesh::VolumeMesh;
 use rumi_mesh_gmsh::{
-    ElementOrder, Error, GmshSettings, MeshSpec, mesh_step_set, mesh_step_spec, run_warnings,
+    ElementOrder, Error, GmshSettings, MeshSpec, mesh_step_set, mesh_step_spec, open_mesh,
+    read_run, run_warnings,
 };
 
 fn fresh(name: &str) -> PathBuf {
@@ -254,4 +256,76 @@ fn a_groove_the_mesh_has_lost_is_told() {
     let from_axis = place[0].hypot(place[2] - 100.1);
     let off = ((from_axis - 100.0).hypot(place[1]) - 1.5).abs();
     assert_eq!(format!("{off:.1}"), told, "{text}");
+}
+
+/// How far the face `tag` of the Tet10 `mesh` lies off the holes of `cut_hole.step`, at the most, mm: at the middle of each triangle, at each
+/// mid-edge node, and at the two points of the edge at 1/sqrt(2) of the way from there to its ends.
+fn off_the_hole(mesh: &VolumeMesh, tag: &str) -> f64 {
+    let (near, far) = ((1.0 + SQRT_2) / 4.0, (1.0 - SQRT_2) / 4.0);
+    let (corner, mid) = (-1.0 / 9.0, 4.0 / 9.0);
+    // The weights of the corners and of the mid-edge nodes, which are on the edges 0-1, 1-2 and 2-0.
+    let mut weights = vec![[corner, corner, corner, mid, mid, mid]];
+    for k in 0..3 {
+        for (a, m, b) in [(0.0, 1.0, 0.0), (near, 0.5, far), (far, 0.5, near)] {
+            let mut w = [0.0; 6];
+            (w[k], w[(k + 1) % 3], w[3 + k]) = (a, b, m);
+            weights.push(w);
+        }
+    }
+    (mesh.boundary[tag].iter().zip(&mesh.boundary_mids[tag]))
+        .map(|(&[a, b, c], &[d, e, f])| [a, b, c, d, e, f].map(|n| mesh.nodes[n]))
+        .flat_map(|nodes| {
+            weights.iter().map(move |w| {
+                let sum = |c: fn(&Point3) -> Length| -> f64 {
+                    (nodes.iter().zip(w)).map(|(p, w)| w * c(p).value()).sum()
+                };
+                [sum(|p| p.x), sum(|p| p.y), sum(|p| p.z)]
+            })
+        })
+        .map(|[x, y, z]| {
+            let across = if x < 20.0 { y } else { x - 40.0 };
+            (across.hypot(z - 5.0) - 2.0).abs()
+        })
+        .fold(0.0, f64::max)
+}
+
+/// Given two cylinders, each with a hole of 2 mm radius (`cut_hole.step`), at 5 mm in quadratic, whose folded elements rumi repairs by moving nodes off the holes;
+/// when it is meshed; then the run keeps the text of the repair and after it one that says how far off a hole the repaired mesh lies,
+/// which is farther than the mesh Gmsh wrote; and a reused run says both, with the same repaired mesh.
+/// oracle: closed-form the holes are the cylinders of radius 2 mm about the line along x through (0, 0, 5) and the one along y through (40, 0, 5)
+#[test]
+fn a_repaired_mesh_is_compared_as_the_run_keeps_it() {
+    let (root, part) = (fresh("repaired"), step("cut_hole.step"));
+    let spec = MeshSpec {
+        order: ElementOrder::Quadratic,
+        ..spec(5.0)
+    };
+    let (made, mesh) = mesh_step_spec(&part, &spec, &root).unwrap();
+    let texts = run_warnings(&made.dir).unwrap();
+    let [repair, off] = &texts[..] else {
+        panic!("two texts: {texts:?}");
+    };
+    assert!(repair.contains("came out of Gmsh folded"), "{repair}");
+    let tag = between(off, "The worst is \"", "\"");
+    let told = between(
+        off,
+        &format!("\"{tag}\", "),
+        " mm off at a radius of 2.0 mm",
+    );
+    let kept = off_the_hole(&mesh, tag);
+    let digits = told.split_once('.').expect("decimals").1.len();
+    assert_eq!(told, format!("{kept:.digits$}"), "{off}");
+
+    // What Gmsh wrote, without the repair that the run's file asks for.
+    let before = root.join("before");
+    std::fs::create_dir_all(&before).unwrap();
+    for file in ["mesh.msh", "names.json"] {
+        std::fs::copy(made.dir.join(file), before.join(file)).unwrap();
+    }
+    let was = off_the_hole(&read_run(&before).unwrap(), tag);
+    assert!(was < kept, "{was} mm before, {kept} after");
+
+    let (again, same) = mesh_step_spec(&part, &spec, &root).unwrap();
+    assert!(again.hit && same == mesh && open_mesh(&again.dir).unwrap() == mesh);
+    assert_eq!(run_warnings(&again.dir).unwrap(), texts);
 }

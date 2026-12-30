@@ -1,6 +1,7 @@
 # ADR-0099: a folded Tet10 element is found at the mesh step
 
-Status: proposed (built in the pull request that adds this file, as the task of 2026-12-26 asked; merging it accepts it)
+Status: accepted (2026-12-26, by the user's merge of the pull request that added this file, #3510); amended by ADR-0100 (2026-12-26: the
+mesh step repairs a folded mesh, so the refusal and the warning below are left for a run made before that)
 Date: 2026-12-26
 
 ## Context
@@ -46,7 +47,7 @@ The solver keeps its own refusal, as a type of its own, `rumi_fem::Error::Folded
 
 - The refusal comes at the first step and its advice helps. It is not always cheap to follow: 10 of the 42 parts still have a fold at the
   finest size tried. The in-house mesher made 15 of the 38 folded meshes within 45 s each, with 31 times Gmsh's elements (median); it
-  refused 11, and the other 12 took longer. ADR-0100 proposes a repair.
+  refused 11, and the other 12 took longer. ADR-0100 repairs such a mesh instead.
 - Nothing that solved a displacement before is refused. The build before this one failed on all 26. On the 12 meshes that are folded only
   for the other two, both builds give the same displacement, byte for byte.
 - The check computes det J step for step as the solver does, because rounding can decide. On a hole's wall Gmsh can make a thin element

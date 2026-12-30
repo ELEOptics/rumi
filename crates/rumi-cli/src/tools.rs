@@ -622,7 +622,7 @@ pub(crate) struct MeshRequest {
     /// `inhouse` with a `step_path` only: how far a point of an edge may lie off its surface, or off a pole or seam of it, and still count as on it, in mm (from 1e-9 to the smallest of `chord_mm`, which is 0.01 when not given and `size_mm` is at most 10, and `chord_by_tag`). Absent, 0.001, which is always allowed. Raising it can help when a STEP file is refused while it is read. Too high a value takes a small feature for a point, and the file is refused or meshed differently. It doesn't close gaps, and it doesn't join two solids.
     #[serde(default)]
     import_tolerance_mm: Option<f64>,
-    /// `inhouse` only: the smallest angle the surface triangles aim for, in degrees (above 0, at most 30). Absent, 20. Up to about 25 a larger one usually gives better-shaped triangles and more of them; above that a face can get a few much worse ones, or be refused. Where a triangle cannot reach it, the mesh is made and the `mesh` tool's result warns (a thermal tool's does not), but not at 20, given or not. Where two parts bond, a triangle under 20 degrees, or under this angle if that is smaller, is refused.
+    /// `inhouse` only: the smallest angle the surface triangles aim for, in degrees (above 0, at most 30). Absent, 20. Up to about 25 a larger one usually gives better-shaped triangles and more of them; above that a face can get a few much worse ones, or be refused. Where a triangle cannot reach it, the mesh is made and the result warns, but not at 20, given or not. Where two parts bond, a triangle under 20 degrees, or under this angle if that is smaller, is refused.
     #[serde(default)]
     min_angle_deg: Option<f64>,
     /// `inhouse` only: the largest angle between the surface's normals at two corners of one triangle, in rad (above 0, at most 1.5). Absent, 0.3. It adds triangles where the radius is under about 12 x chord / angle² (1.3 mm at 0.3 rad and a chord of 0.01 mm, 12 mm at 0.1 rad); on larger radii the chord decides. A smaller one follows a small fillet more closely, and refines the larger radii under that limit too.
@@ -825,12 +825,12 @@ impl MeshRequest {
         }
     }
 
-    /// `spec` for a tool that makes a mesh on its way and has no `warnings` in its result.
-    fn spec_without_warnings(&self) -> Result<MeshSpec, ToolError> {
+    /// `spec` for a tool that makes a mesh on its way: it doesn't check the mesh's angles, so `warn_angle_deg` is refused.
+    fn spec_without_warn_angle(&self) -> Result<MeshSpec, ToolError> {
         if self.warn_angle_deg.is_some() {
             return Err(err(
                 "invalid_request",
-                "mesh.warn_angle_deg: this tool's result has no warnings; ask the mesh tool, whose run this one then reuses",
+                "mesh.warn_angle_deg: this tool does not check the mesh's angles; ask the mesh tool, whose run this one then reuses",
             ));
         }
         self.spec()
@@ -1638,12 +1638,7 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
             inhouse_mesh(step, &spec, &faces, &chords, &req.settings()?, runs_root)?
         }
     };
-    let mut warnings = match req.mesher {
-        MesherDto::Gmsh => gmsh_warnings(&run, &mesh)?,
-        MesherDto::Inhouse => {
-            rumi_mesh_inhouse::run_warnings(&run.dir).map_err(|e| core_error(&e))?
-        }
-    };
+    let mut warnings = run_warnings(&run, "mesh run")?;
     if let Some(text) = (req.warn_angle()).and_then(|warn| low_angle_text(&mesh, warn)) {
         // On stderr too, as an in-house run's own warnings are: `rumi mesh` prints only the run id.
         // Not `eprintln!`, which panics when stderr is closed: the mesh is made.
@@ -1661,19 +1656,15 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
         "regions": regions,
         "faces": mesh.boundary.keys().collect::<Vec<_>>(),
     });
-    // Only a run with something to warn of has the key (spec E8-01).
-    if !warnings.is_empty() {
-        result["warnings"] = json!(warnings);
-    }
+    warn_in(&mut result, &warnings);
     Ok(ToolOutput { result, run_id })
 }
 
-/// Everything the Gmsh mesh run `run`, whose mesh is `mesh`, is warned of (ADR-0099, ADR-0101).
-fn gmsh_warnings(run: &Run, mesh: &rumi_mesh::VolumeMesh) -> Result<Vec<String>, ToolError> {
-    let mut warnings = rumi_mesh_gmsh::mesh_warnings(mesh);
-    let off_part = rumi_mesh_gmsh::run_warnings(&run.dir);
-    warnings.extend(off_part.map_err(|e| err(gmsh_error_kind(&e), e.to_string()))?);
-    Ok(warnings)
+/// Puts what a mesh run warns of into a tool's `result`: only a run with something to warn of gives it the key (spec E8-01).
+fn warn_in(result: &mut Value, warnings: &[String]) {
+    if !warnings.is_empty() {
+        result["warnings"] = json!(warnings);
+    }
 }
 
 /// The mesher that wrote a mesh run: the one list of mesh tools, matched by `read_mesh_run` and `structural_static`.
@@ -1696,6 +1687,15 @@ fn mesher_of(run: &Run, field: &str) -> Result<Mesher, ToolError> {
                 run.id.as_str()
             ),
         )),
+    }
+}
+
+/// What the mesh run `run` (request `field`) warns of, by its mesher.
+fn run_warnings(run: &Run, field: &str) -> Result<Vec<String>, ToolError> {
+    match mesher_of(run, field)? {
+        Mesher::Gmsh => rumi_mesh_gmsh::run_warnings(&run.dir)
+            .map_err(|e| err(gmsh_error_kind(&e), e.to_string())),
+        Mesher::Inhouse => rumi_mesh_inhouse::run_warnings(&run.dir).map_err(|e| core_error(&e)),
     }
 }
 
@@ -1761,10 +1761,14 @@ pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolErr
             (x.aspect_ratio.value().total_cmp(&y.aspect_ratio.value())).then(x.tet.cmp(&y.tet))
         });
         let mut report = format!("{}\n", got.report());
-        let warnings = match mesher_of(&mesh_run, "mesh_run_id")? {
-            Mesher::Gmsh => gmsh_warnings(&mesh_run, &mesh)?,
-            Mesher::Inhouse => rumi_mesh_gmsh::mesh_warnings(&mesh),
-        };
+        // What a Gmsh run keeps, and a fold it says nothing of: in a run from before the repair, or in an in-house one.
+        let mut warnings = rumi_mesh_gmsh::run_warnings(&mesh_run.dir)
+            .map_err(|e| err(gmsh_error_kind(&e), e.to_string()))?;
+        for text in rumi_mesh_gmsh::mesh_warnings(&mesh) {
+            if !warnings.contains(&text) {
+                warnings.push(text);
+            }
+        }
         for text in warnings {
             let _ = writeln!(report, "warning: {text}");
         }
@@ -1861,6 +1865,21 @@ fn check_convection(convection: &[ConvectionDto], mesh: &MeshRequest) -> Result<
     Ok(())
 }
 
+/// The result of the thermal run `id`: its id, and what the mesh it made or reused warns of, as `mesh` says it.
+fn thermal_output(id: &RunId, runs_root: &Path) -> Result<ToolOutput, ToolError> {
+    let run_id = id.as_str().to_string();
+    let mut result = json!({ "run_id": run_id });
+    for mesh_run in &open_run("thermal run", &run_id, runs_root)?
+        .manifest
+        .upstream
+    {
+        let field = "mesh run";
+        let mesh_run = open_run(field, mesh_run.as_str(), runs_root)?;
+        warn_in(&mut result, &run_warnings(&mesh_run, field)?);
+    }
+    Ok(ToolOutput { result, run_id })
+}
+
 /// `thermal_steady`.
 pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     let req: ThermalRequest = parse(req)?;
@@ -1911,7 +1930,7 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
         tensors.insert(region.clone(), tensor.tensor(region)?);
     }
     let joints = joints_of(&req.joints)?;
-    let spec = req.mesh.spec_without_warnings()?;
+    let spec = req.mesh.spec_without_warn_angle()?;
     let mut fixed = Vec::new();
     for f in req.fixed {
         fixed.push((
@@ -2014,11 +2033,7 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
         }
     }
     .map_err(|e| core_error(&e))?;
-    let run_id = id.as_str().to_string();
-    Ok(ToolOutput {
-        result: json!({ "run_id": run_id }),
-        run_id,
-    })
+    thermal_output(&id, runs_root)
 }
 
 /// A map of region name to number as a map of region name to quantity.
@@ -2072,7 +2087,7 @@ pub(crate) fn thermal_transient(req: &str, runs_root: &Path) -> Result<ToolOutpu
         } => err("invalid_request", detail.clone()),
         _ => core_error(&e),
     })?;
-    let spec = req.mesh.spec_without_warnings()?;
+    let spec = req.mesh.spec_without_warn_angle()?;
     let step = req.mesh.step()?;
     let id = match req.mesh.mesher {
         MesherDto::Gmsh if req.mesh.gmsh_settings() != Default::default() => {
@@ -2095,11 +2110,7 @@ pub(crate) fn thermal_transient(req: &str, runs_root: &Path) -> Result<ToolOutpu
         }
     }
     .map_err(|e| core_error(&e))?;
-    let run_id = id.as_str().to_string();
-    Ok(ToolOutput {
-        result: json!({ "run_id": run_id }),
-        run_id,
-    })
+    thermal_output(&id, runs_root)
 }
 
 /// The opened run `id` names under `runs_root`, whatever its tool: `id` must be 64 lowercase hex digits and have a

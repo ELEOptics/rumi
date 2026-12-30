@@ -190,12 +190,21 @@ pub const MESH_CHORD_PER_SIZE: Ratio = Ratio::new(0.001);
 /// four", 2026-12-16); this constant is the default chord's.
 pub const MID_NODE_SAG: DistTol = DistTol(Length::new(0.02));
 
+/// How clear of folded the repair of a Gmsh mesh leaves every quadratic (Tet10) element: its det J is nowhere less than
+/// this share of its value with straight edges (ADR-0100). 0.1 (ratio, parametric). Measured on the 38 folded meshes of
+/// ADR-0099, where every value from 0.001 to 0.5 clears all of them. At 0.01 and under, an element stays so nearly folded
+/// that its stress has a peak that isn't there (`boss.step` at 2.7 mm: 47 MPa at 0.001, 19 at 0.01, but 7.4 to 7.6 from
+/// 0.03 up); 0.1 is three times clear of that. A larger value moves more nodes off the part's surface (6,929 in all at
+/// 0.1, 13,046 at 0.5) and makes neither the displacement nor the first frequency better. A mesh run keeps the value it was
+/// repaired to, so another one here changes no mesh that was made before.
+pub const TET10_REPAIRED: Ratio = Ratio::new(0.1);
+
 /// A mesh made by Gmsh that lies farther than this off its part is warned of (ADR-0101): 1/8 of the surface's radius of
 /// curvature there (a ratio of two distances). The chord of an element that turns through an angle t on a circle of radius r
 /// lies r (1 - cos(t / 2)) off it, so a circle of six elements (0.134) is told and one of seven (0.099) is not. At 1/8 an
 /// element is about as long as the radius, and a round section has lost 16 % of its area. Measured on 331 linear and quadratic
-/// meshes of 60 parts, the farthest point of each lies at 0.134 radii or more, or at 0.122 or less. A distance within
-/// `MESH_CHORD` is never told.
+/// meshes of 60 parts, and on the 38 meshes that ADR-0100 repairs, the farthest point of each lies at 0.134 radii or more, or
+/// at 0.122 or less. A distance within `MESH_CHORD` is never told.
 pub const MESH_OFF_RADIUS: RelTol = RelTol(Ratio::new(0.125));
 
 /// The smallest boundary piece the surface mesher's step 6 splits (spec E4-05, step 6, "Smallest piece"): a piece
@@ -869,6 +878,14 @@ mod tests {
         assert!(round_off > 1e-14);
         assert!(round_off < XCHECK_U_REL.ratio().value());
         assert!(XCHECK_U_REL.ratio().value() < tie);
+    }
+
+    #[test]
+    fn a_repaired_tet10_is_clear_of_a_false_stress_peak_and_may_stay_curved() {
+        // oracle: measurement ADR-0100's table of limits: 0.03 of the straight element's det J is the least that gave no
+        // false peak; at 1 no edge could stay curved
+        let share = TET10_REPAIRED.value();
+        assert!(share > 0.03 && share < 1.0);
     }
 
     #[test]

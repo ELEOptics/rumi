@@ -1,5 +1,5 @@
 //! ADR-0101 through the tools (spec E8-01): a mesh from Gmsh that lies far off the round faces of its part has a `warnings`
-//! text, on the run that made it and on each reuse, and `inspect` repeats it.
+//! text, on the run that made it and on each reuse, and `inspect` and the thermal tools repeat it, beside the text of ADR-0100.
 //!
 //! oracle: property at 8 mm one element spans the half-round rims of `nist_ftc_11`, of 1.5 mm radius (`TOROIDAL_SURFACE` #168
 //! of the file), and `bar.step` has flat faces only
@@ -65,4 +65,63 @@ fn a_mesh_far_off_its_part_warns_in_its_result_and_in_inspect() {
     let bar = mesh("bar.step");
     assert!(bar.get("warnings").is_none(), "{bar}");
     assert!(!report(&bar).contains("warning: "));
+}
+
+/// Given `cut_hole.step` at 5 mm in `quadratic`, whose folded elements rumi repairs, which leaves the mesh far off a hole of 2 mm radius;
+/// when it is meshed, inspected and solved for a temperature; then the result of `mesh` and of each thermal tool, and the `inspect` report, hold
+/// both texts, the repair's first.
+#[test]
+fn a_repaired_mesh_far_off_its_part_gives_both_texts_in_each_result() {
+    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("mcp-off-part-repaired");
+    let _ = std::fs::remove_dir_all(&runs);
+    let ok = |tool: &str, request: &Value| {
+        call(tool, &request.to_string(), &runs)
+            .unwrap_or_else(|e| panic!("{tool}: {e:?}"))
+            .result
+    };
+    let step = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/cut_hole.step");
+    let mesh = json!({"step_path": step, "size_mm": 5.0, "order": "quadratic", "mesher": "gmsh"});
+    let mut angles = mesh.clone();
+    angles["warn_angle_deg"] = json!(0.0);
+    let made = ok("mesh", &angles);
+    let texts: Vec<&str> = (made["warnings"].as_array().expect("a list").iter())
+        .map(|text| text.as_str().expect("a text"))
+        .collect();
+    let [repair, off] = texts[..] else {
+        panic!("two texts: {made}");
+    };
+    assert!(repair.contains("came out of Gmsh folded"), "{repair}");
+    assert!(off.contains("the mesh lies far off the part"), "{off}");
+
+    let inspected = ok("inspect", &json!({"mesh_run_id": made["run_id"]}));
+    let report = inspected["report"].as_str().expect("a report");
+    let told: Vec<&str> = (report.lines())
+        .filter_map(|line| line.strip_prefix("warning: "))
+        .collect();
+    assert_eq!(told, texts, "{report}");
+
+    let each_region = |x: f64| -> Value {
+        let regions = made["regions"].as_array().expect("regions").iter();
+        let named = regions.map(|r| (r.as_str().expect("a name").to_string(), json!(x)));
+        Value::Object(named.collect())
+    };
+    let steady = json!({
+        "mesh": mesh,
+        "fixed": [],
+        "fixed_faces": [{"face": made["faces"][0], "t_k": 300.0}],
+        "conductivity_w_per_m_k": each_region(1.0),
+    });
+    let transient = json!({
+        "mesh": mesh,
+        "fixed": [],
+        "conductivity_w_per_m_k": each_region(1.0),
+        "density_kg_per_m3": each_region(2500.0),
+        "specific_heat_j_per_kg_k": each_region(800.0),
+        "t0_k": 300.0,
+        "dt_s": 1.0,
+        "output_times_s": [1.0],
+    });
+    for (tool, request) in [("thermal_steady", steady), ("thermal_transient", transient)] {
+        assert_eq!(ok(tool, &request)["warnings"], made["warnings"], "{tool}");
+    }
 }
