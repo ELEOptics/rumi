@@ -3,6 +3,7 @@
 
 mod record;
 mod repair;
+mod script;
 mod step_import;
 
 pub use record::{Recorded, record_oracle};
@@ -471,10 +472,7 @@ fn build_in(
     for (name, bytes) in inputs {
         std::fs::write(dir.join(name), bytes)?;
     }
-    let out = Command::new(python)
-        .args(["-I", "mesh.py"])
-        .current_dir(dir)
-        .output()?;
+    let out = script::run_script(python, "mesh.py", dir)?;
     if !out.status.success() {
         return Err(Error::GmshFailed {
             status: out.status,
