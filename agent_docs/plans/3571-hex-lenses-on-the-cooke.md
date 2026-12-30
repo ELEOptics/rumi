@@ -133,3 +133,4 @@ One bullet per entry (bare lines render as one paragraph).
 
 - 2026-12-30 headless: planned from row AY's scope, its row note and the code at `a82f6d17` (row: Choose, add or reorder rows).
 - 2026-12-30 headless: the row note's first step was run before anything else. Each lens touches the barrel alone, but along its cylindrical rim, with no flat seat. Tying that supersedes clauses of ADR-0079 and ADR-0088, which is the user's (Decision rights), so the draft is published to ask. The critique and the work-item issues wait for the answer, which can change or end the plan.
+- 2026-12-30 #3572 (user): pyramids
