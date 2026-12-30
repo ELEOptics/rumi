@@ -22,6 +22,9 @@ use serde_json::{Value, json};
 /// The tool of a mixed mesh run's manifest.
 pub(crate) const TOOL: &str = "hex-lenses";
 
+/// The `what` of the error of [`write_run_within`] for a mesh over its limit.
+pub(crate) const MAX_NODES: &str = "max_nodes";
+
 /// `mesh` (all tets) with each solid a lens of `lenses` names replaced by that lens's structured mesh at `size`
 /// (region the lens's name), and one tie per lens, in their order: the slave is `barrel:<lens>`, the face the
 /// dropped solid left in the region `barrel`, and the master is whichever of `<lens>:seat0` and `<lens>:seat1`
@@ -141,6 +144,22 @@ pub fn write_run(
     size: Length,
     runs_root: &Path,
 ) -> Result<(Run, VolumeMesh, Vec<Tie>), rumi_core::Error> {
+    write_run_within(gmsh_run, mesh, lenses, size, None, runs_root)
+}
+
+/// [`write_run`] of a mixed mesh with at most `most` nodes at corners of cells, the limit `gmsh_run` was made with
+/// (it is in that run's id, so in this one's).
+///
+/// # Errors
+/// [`write_run`]'s, and [`rumi_core::Error::Failed`] [`MAX_NODES`] for a mesh with more nodes, which leaves no run.
+pub(crate) fn write_run_within(
+    gmsh_run: &RunId,
+    mesh: &VolumeMesh,
+    lenses: &[CappedDisc],
+    size: Length,
+    most: Option<u32>,
+    runs_root: &Path,
+) -> Result<(Run, VolumeMesh, Vec<Tie>), rumi_core::Error> {
     let parts = parts_json(lenses);
     let params = json!({"size_mm": size.value()}).to_string();
     let run = Run::start(
@@ -160,6 +179,12 @@ pub fn write_run(
     }
     let dir = run.dir.clone();
     let built = tied_mesh(mesh, lenses, size).and_then(|(mesh, ties)| {
+        if let Some(most) = most.filter(|most| corner_nodes(&mesh) > *most as usize) {
+            return Err(rumi_core::Error::Failed {
+                what: MAX_NODES,
+                detail: rumi_mesh_gmsh::Error::Nodes { most }.to_string(),
+            });
+        }
         write_files(&dir, &mesh, &ties)?;
         let run = run.finish().map_err(|e| io(runs_root, e))?;
         Ok((run, mesh, ties))
@@ -169,6 +194,16 @@ pub fn write_run(
         let _ = std::fs::remove_dir_all(&dir);
     }
     built
+}
+
+/// How many nodes of `mesh` are corners of its cells: a node on an edge of a Tet10 is none.
+fn corner_nodes(mesh: &VolumeMesh) -> usize {
+    let corners: BTreeSet<usize> = (mesh.tets.iter().flatten())
+        .chain(mesh.hexes.iter().flatten())
+        .chain(mesh.wedges.iter().flatten())
+        .copied()
+        .collect();
+    corners.len()
 }
 
 fn write_files(dir: &Path, mesh: &VolumeMesh, ties: &[Tie]) -> Result<(), rumi_core::Error> {
