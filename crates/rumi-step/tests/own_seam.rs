@@ -9,16 +9,27 @@ use std::path::PathBuf;
 
 use rumi_brep::mass;
 use rumi_core::tolerance::{BREP_DEFAULT, IMPORT_BOOLEAN, MASS_OCCT_BSPLINE_REL};
+use rumi_step::Error;
 use rumi_validate::{BrepChecks, Validate};
 
-/// Given `closed/<stem>.step`; when it is read; then the full B-rep check passes, the solid has `counts` faces,
-/// edges and turns, and its exact volume is `volume` within `tol` mm^3.
-fn reads(stem: &str, counts: (usize, usize, usize), volume: f64, tol: f64) {
+/// The text of `closed/<stem>.step`.
+fn fixture(stem: &str) -> String {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/step/closed")
         .join(format!("{stem}.step"));
-    let bytes = std::fs::read(path).expect("the fixture");
-    let model = rumi_step::read(&bytes, IMPORT_BOOLEAN, BrepChecks).expect("the fixture reads");
+    std::fs::read_to_string(path).expect("the fixture")
+}
+
+/// Given `closed/<stem>.step`; when it is read; then as `step_reads`.
+fn reads(stem: &str, counts: (usize, usize, usize), volume: f64, tol: f64) {
+    step_reads(stem, &fixture(stem), counts, volume, tol);
+}
+
+/// Given a STEP text; when it is read; then the full B-rep check passes, the solid has `counts` faces, edges and
+/// turns, and its exact volume is `volume` within `tol` mm^3.
+fn step_reads(stem: &str, step: &str, counts: (usize, usize, usize), volume: f64, tol: f64) {
+    let model =
+        rumi_step::read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).expect("the fixture reads");
 
     let summary = model.summary().expect("a summary");
     let [s] = summary.solids.as_slice() else {
@@ -65,6 +76,37 @@ fn a_dome_reads_with_its_pole() {
 }
 
 #[test]
+fn a_dome_reads_whatever_edge_its_loop_starts_at() {
+    let step = fixture("dome");
+    let listed = "#19 = EDGE_LOOP('',(#20,#67,#105));";
+    assert!(step.contains(listed), "the dome's loop");
+    let area = 2.0 * PI * 100.0;
+    for order in ["(#67,#105,#20)", "(#105,#20,#67)"] {
+        let step = step.replace(listed, &format!("#19 = EDGE_LOOP('',{order});"));
+        step_reads(
+            order,
+            &step,
+            (2, 2, 0),
+            700.0 * PI / 3.0,
+            within_import(area),
+        );
+    }
+}
+
+#[test]
+fn an_own_seam_loop_outside_the_range_is_refused() {
+    // A 1 mm radius hole across the seam of a scaled ball: the face's loop closes but crosses the surface's range.
+    let step = fixture("ellipsoid_hole");
+    let e = rumi_step::read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks)
+        .map(|_| ())
+        .unwrap_err();
+    assert!(
+        matches!(e, Error::Unsupported { id: 34, .. }),
+        "want the surface #34 refused, got {e:?}"
+    );
+}
+
+#[test]
 fn a_loft_with_a_hole_across_its_seam_reads() {
     let volume = 2021.1405;
     let tol = MASS_OCCT_BSPLINE_REL.ratio().value() * volume;
@@ -77,9 +119,7 @@ fn a_loft_with_a_hole_across_its_seam_reads() {
 fn a_loft_with_a_gap_at_its_seam_reads_and_reports_it() {
     // The seam curve's end point moved in y: the loop misses closing at the top rim by that much.
     let gap = 0.005;
-    let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/closed/loft.step");
-    let step = std::fs::read_to_string(path).expect("the fixture");
+    let step = fixture("loft");
     let end = "#87 = CARTESIAN_POINT('',(10.,4.396062423308E-15,10.));";
     assert!(step.contains(end), "the seam curve's end point");
     let step = step.replace(end, &format!("#87 = CARTESIAN_POINT('',(10.,{gap},10.));"));

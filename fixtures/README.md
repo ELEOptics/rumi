@@ -150,17 +150,18 @@ Cones cut off before their apex, whose face OpenCASCADE closes with a seam edge 
 Committed `cone/frustum.step`: SHA-256 `5af0e11b99ad81bd41527b72c08e78c8c6602a4d0ce239e3217479f06bc55fba`.
 Committed `cone/countersunk.step`: SHA-256 `29fb3ea540ed1a65bf74f65505620041fa86de42bf6c861f8b8a0ba410ffaae9`.
 
-`closed/loft.step`, `closed/pipe.step`, `closed/dome.step` and `closed/loft_hole.step`, from `fixtures/step/closed/` with the Gmsh venv's `bin` on `PATH`:
+`closed/loft.step`, `closed/pipe.step`, `closed/dome.step`, `closed/loft_hole.step` and `closed/ellipsoid_hole.step`, from `fixtures/step/closed/` with the Gmsh venv's `bin` on `PATH`:
 
 ```sh
 python3 closed.py
 ```
 
-Solids whose curved side is one B-spline face that closes on itself, with a seam edge OpenCASCADE writes (#3560, `crates/rumi-step/tests/own_seam.rs` and `crates/rumi-mesh-inhouse/tests/own_seam.rs`). `loft` runs through circles of radius 10 mm at the origin and 6 mm at (4, 0, 10). `pipe` is a disk of radius 2 mm at the origin swept along the quadratic Bezier (0, 0, 0), (0, 0, 10), (0, 10, 20). `dome` is a half ball of radius 10 mm (`addSphere(0, 0, 0, 10, -1, 0)`) scaled by 0.7 in y and 0.5 in z. `loft_hole` is `loft` less a cylinder of radius 1 mm from (0, 0, 5) along +x, across the seam; its volume has no closed form, and the script prints OpenCASCADE's, 2021.1405 mm^3. The script renames each file's lone `PRODUCT` and pins the `FILE_NAME` timestamp, so a regenerated file is identical byte for byte. No `.oracle.json` or `.mass.json`: three have closed forms, and no test sweeps this folder.
+Solids whose curved side is one B-spline face that closes on itself, with a seam edge OpenCASCADE writes (#3560, `crates/rumi-step/tests/own_seam.rs` and `crates/rumi-mesh-inhouse/tests/own_seam.rs`). `loft` runs through circles of radius 10 mm at the origin and 6 mm at (4, 0, 10). `pipe` is a disk of radius 2 mm at the origin swept along the quadratic Bezier (0, 0, 0), (0, 0, 10), (0, 10, 20). `dome` is a half ball of radius 10 mm (`addSphere(0, 0, 0, 10, -1, 0)`) scaled by 0.7 in y and 0.5 in z. `loft_hole` is `loft` less a cylinder of radius 1 mm from (0, 0, 5) along +x, across the seam; its volume has no closed form, and the script prints OpenCASCADE's, 2021.1405 mm^3. `ellipsoid_hole` (#3601) is a ball of radius 10 mm scaled as `dome` is, less a cylinder of radius 1 mm from the origin along +x, across the seam; its read is refused. The script renames each file's lone `PRODUCT` and pins the `FILE_NAME` timestamp, so a regenerated file is identical byte for byte. No `.oracle.json` or `.mass.json`: three have closed forms, one is refused, and no test sweeps this folder.
 Committed `closed/loft.step`: SHA-256 `1d473b8ec90e21f9530ab3e587f226447cf95f0bf804b29252ef575101c4cd63`.
 Committed `closed/pipe.step`: SHA-256 `d1b5a88b3ef6dd585d65375a9f66ca5826d75ec64b6300163b0b564e28f4ec8d`.
 Committed `closed/dome.step`: SHA-256 `abe77801f86ef428e0efc38a6fc9ab9a4970909feaf55a15e45ec22ad82b8b33`.
 Committed `closed/loft_hole.step`: SHA-256 `38e1d75e0e09b4058ced8f18c16f1a961260164615cb4660f7ae4bfbc047c116`.
+Committed `closed/ellipsoid_hole.step`: SHA-256 `7dac4b951bd292a90f6afeb3f44b19407ea1fed2973c00c665d915db30f12a8f`.
 
 `thin/thin_plate.step`, from `fixtures/step/thin/` with the Gmsh venv's `bin` on `PATH`:
 

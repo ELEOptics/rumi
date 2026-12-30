@@ -1,8 +1,10 @@
-"""Source of closed/loft.step, pipe.step, dome.step and loft_hole.step (#3560): solids whose curved side is one
+"""Source of closed/loft.step, pipe.step, dome.step, loft_hole.step (#3560) and ellipsoid_hole.step (#3601): solids whose curved side is one
 B-spline face that closes on itself, with a seam edge OpenCASCADE writes into the file. `loft` runs through circles
 of radius 10 mm at the origin and 6 mm at (4, 0, 10). `pipe` is a disk of radius 2 mm at the origin swept along the
 quadratic Bezier (0, 0, 0), (0, 0, 10), (0, 10, 20). `dome` is a half ball of radius 10 mm scaled by 0.7 in y and
 0.5 in z. `loft_hole` is `loft` less a cylinder of radius 1 mm from (0, 0, 5) along +x, across the seam.
+`ellipsoid_hole` is a ball of radius 10 mm scaled as the dome is, less a cylinder of radius 1 mm from the origin
+along +x, across the seam; its read is refused.
 Regenerate: fixtures/README.md. The optional argument is the output directory (default: the current one).
 `loft_hole`'s volume, which has no closed form, is printed as OpenCASCADE gives it.
 
@@ -45,6 +47,13 @@ def loft_hole(occ):
     occ.cut(occ.getEntities(3)[:1], [(3, hole)])
 
 
+def ellipsoid_hole(occ):
+    ball = occ.addSphere(0, 0, 0, 10)
+    occ.dilate([(3, ball)], 0, 0, 0, 1, 0.7, 0.5)
+    hole = occ.addCylinder(0, 0, 0, 20, 0, 0, 1)
+    occ.cut([(3, ball)], [(3, hole)])
+
+
 def write(name, make):
     gmsh.initialize()
     gmsh.option.setNumber("General.Terminal", 0)
@@ -76,5 +85,5 @@ def write(name, make):
         f.write(text)
 
 
-for make in (loft, pipe, dome, loft_hole):
+for make in (loft, pipe, dome, loft_hole, ellipsoid_hole):
     write(make.__name__, make)
