@@ -2753,8 +2753,9 @@ impl Solid<'_> {
     }
 
     /// Pcurves of a loop that uses an edge of a closed B-spline surface both ways (the file's own seam): the trims
-    /// are chained, so the seam's two uses land on the two ends of the closed direction. A loop that does not
-    /// close, or lies outside the surface's range, is [`Error::Unsupported`] naming the surface.
+    /// are chained, so the seam's two uses land on the two ends of the closed direction. A loop off by a period (a
+    /// joint half a period or more apart, or a loop past the surface's range by more than its largest joint gap) is
+    /// [`Error::Unsupported`] naming the surface; a smaller gap reads, widened by `build()` (ADR-0045).
     fn own_seam_trims(
         &mut self,
         face: u64,
@@ -2801,8 +2802,31 @@ impl Solid<'_> {
             let start = Some([u + shift[0], v + shift[1]]);
             out = self.chained_trims(face, surface, &trims, start)?;
         }
-        // Two uv points are one end when less than half a period apart and their surface points within the
-        // import tolerance: a whole period apart is one point in 3D and two ends of the pcurve.
+        let refused = || Error::Unsupported {
+            entity: name_of(self.ix, sid)
+                .unwrap_or("B_SPLINE_SURFACE_WITH_KNOTS")
+                .to_string(),
+            id: sid,
+        };
+        // A joint refuses only when it is off by a period, half of one or more: `build()` widens and reports any
+        // smaller gap (ADR-0045). The largest gap says how far past the range's end the loop may then run.
+        let mut gap = [0.0_f64; 2];
+        for (i, a) in out.iter().enumerate() {
+            let b = &out[(i + 1) % out.len()];
+            // At a pole the two ends differ along the row: `insert_pole_trims` joins them.
+            if a.vertices[1] == b.vertices[0] && rows.at(a.points[1], tol).is_some() {
+                continue;
+            }
+            let end = uv_at(&a.pc, a.pc.domain().1)?;
+            let next = uv_at(&b.pc, b.pc.domain().0)?;
+            for k in 0..2 {
+                let d = (end[k] - next[k]).abs();
+                if closed[k] && d >= 0.5 * width[k] {
+                    return Err(refused());
+                }
+                gap[k] = gap[k].max(d);
+            }
+        }
         let at = |p: [f64; 2]| {
             let [u, v] = [0, 1].map(|k| {
                 if closed[k] && !(lo[k]..=hi[k]).contains(&p[k]) {
@@ -2815,31 +2839,12 @@ impl Solid<'_> {
                 .evaluate(Param::new(u), Param::new(v))
                 .map_err(nurbs)
         };
-        let same = |p: [f64; 2], q: [f64; 2]| -> Result<bool, Error> {
-            Ok(
-                (0..2).all(|k| !closed[k] || (p[k] - q[k]).abs() < 0.5 * width[k])
-                    && dist(at(p)?, at(q)?) <= tol,
-            )
-        };
-        let refused = || Error::Unsupported {
-            entity: name_of(self.ix, sid)
-                .unwrap_or("B_SPLINE_SURFACE_WITH_KNOTS")
-                .to_string(),
-            id: sid,
-        };
+        // Past the range by more than the gap and, in space, by more than the import tolerance is a loop that
+        // crosses the seam (a hole across it): refused.
         for p in samples(&out)? {
-            if !same(p, [0, 1].map(|k| p[k].clamp(lo[k], hi[k])))? {
-                return Err(refused());
-            }
-        }
-        for (i, a) in out.iter().enumerate() {
-            let b = &out[(i + 1) % out.len()];
-            // At a pole the two ends differ along the row: `insert_pole_trims` joins them.
-            if a.vertices[1] == b.vertices[0] && rows.at(a.points[1], tol).is_some() {
-                continue;
-            }
-            let end = uv_at(&a.pc, a.pc.domain().1)?;
-            if !same(end, uv_at(&b.pc, b.pc.domain().0)?)? {
+            let q = [0, 1].map(|k| p[k].clamp(lo[k] - gap[k], hi[k] + gap[k]));
+            let near = (0..2).all(|k| !closed[k] || (p[k] - q[k]).abs() < 0.5 * width[k]);
+            if !(near && dist(at(p)?, at(q)?) <= tol) {
                 return Err(refused());
             }
         }

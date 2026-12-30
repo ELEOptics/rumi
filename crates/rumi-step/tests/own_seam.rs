@@ -8,7 +8,7 @@ use std::f64::consts::{PI, SQRT_2};
 use std::path::PathBuf;
 
 use rumi_brep::mass;
-use rumi_core::tolerance::{IMPORT_BOOLEAN, MASS_OCCT_BSPLINE_REL};
+use rumi_core::tolerance::{BREP_DEFAULT, IMPORT_BOOLEAN, MASS_OCCT_BSPLINE_REL};
 use rumi_validate::{BrepChecks, Validate};
 
 /// Given `closed/<stem>.step`; when it is read; then the full B-rep check passes, the solid has `counts` faces,
@@ -71,4 +71,44 @@ fn a_loft_with_a_hole_across_its_seam_reads() {
     // The hole's wall is a full-turn cylinder that reads with no seam edge, so it counts one turn; 7 + 1 is the
     // file's 8 `EDGE_CURVE`s (spec E3-06, "Summary and the oracle comparison").
     reads("loft_hole", (5, 7, 1), volume, tol);
+}
+
+#[test]
+fn a_loft_with_a_gap_at_its_seam_reads_and_reports_it() {
+    // The seam curve's end point moved in y: the loop misses closing at the top rim by that much.
+    let gap = 0.005;
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/step/closed/loft.step");
+    let step = std::fs::read_to_string(path).expect("the fixture");
+    let end = "#87 = CARTESIAN_POINT('',(10.,4.396062423308E-15,10.));";
+    assert!(step.contains(end), "the seam curve's end point");
+    let step = step.replace(end, &format!("#87 = CARTESIAN_POINT('',(10.,{gap},10.));"));
+    let model = rumi_step::read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks)
+        .expect("the edited loft reads");
+
+    let [s] = model.solids.as_slice() else {
+        panic!("{} solids", model.solids.len());
+    };
+    let report = s.brep.validate();
+    assert!(report.is_pass(), "{report}");
+    assert!(
+        s.widened
+            .iter()
+            .any(|w| w.entity == "edge"
+                && w.to.length().value() >= gap - BREP_DEFAULT.length().value()),
+        "widened {:?}",
+        s.widened
+    );
+    let solid = s.brep.solid_ids().next().expect("a solid");
+    let got = mass::properties(&s.brep, solid)
+        .expect("mass")
+        .volume
+        .value();
+    let area = PI * (10.0 + 6.0) * 164.0_f64.sqrt();
+    let volume = 1960.0 * PI / 3.0;
+    assert!(
+        (got - volume).abs() <= gap * area,
+        "volume {got}, want {volume} within {}",
+        gap * area
+    );
 }
