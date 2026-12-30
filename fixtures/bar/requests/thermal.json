@@ -1,0 +1,9 @@
+{
+  "mesh": {"step_path": "fixtures/step/bar.step", "size_mm": 10.0, "order": "quadratic"},
+  "fixed": [
+    {"axis": "z", "at_mm": 0.0, "t_k": 313.15},
+    {"axis": "z", "at_mm": 100.0, "t_k": 313.15}
+  ],
+  "conductivity_w_per_m_k": {"gmsh:1": 1.0},
+  "export": "regions"
+}

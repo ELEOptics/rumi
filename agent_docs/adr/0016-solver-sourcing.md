@@ -1,0 +1,68 @@
+# ADR-0016: Solver sourcing: in-house on faer and spade, permissive sources to read, GPL tools as subprocess oracles
+
+Status: accepted
+Date: 2026-09-27
+
+Confirms ADR-0006. Also confirms ADR-0005, and ADR-0003 and ADR-0004 with one caveat on `ruststep`.
+Evidence: `agent_docs/knowledge/10-solver-options.md` (E1-01, E1-04; plan #25 M1, issues #26–#28).
+Decided by the human at plan #25's M1 demo, 2026-10-04.
+
+## Context
+ADR-0006 was accepted on plan #4's walking skeleton with E1-01's research still owed: build FEM in-house
+or source it. E1-01 has now surveyed sparse solvers, FEM frameworks, meshers and CAD/STEP readers
+(licences checked against upstream on 2026-09-27) and timed faer from 10^3 to 10^5 DOF. Every mature
+solver, framework and tet mesher with the reach rumi needs is GPL, AGPL or LGPL, except MFEM (BSD-3, a
+C++/MPI stack) and faer (MIT). No Rust FEM crate or tet mesher is mature and maintained.
+
+## Decision
+rumi keeps building its solvers in-house, clean-room, on a small set of permissive Rust dependencies:
+faer 0.24 for sparse Cholesky, LU and CG (ADR-0006), spade for 2D constrained Delaunay in the surface
+and axisymmetric meshers, and robust behind `rumi-predicates`. Element formulas and quadrature may be
+read and ported from MFEM (BSD-3) and fenris (MIT/Apache-2.0); STEP-to-B-rep mapping from truck and
+foxtrot; mesher algorithms from papers (Si 2015, Shewchuk, Cheng–Dey–Shewchuk, the HXT papers). GPL-family
+tools run only as pinned subprocesses exchanging files: Gmsh 4.15.2 as the temporary mesher and mesh
+oracle (ADR-0005; its `occ` kernel, OCCT 7.8.1, is the CAD oracle, ADR-0004, #837), CalculiX as the
+FEM cross-check for E6-06 (#37) with Elmer as its fallback. `rumi-step` depends on `ruststep` only if
+E1-03 shows it parses the fixtures and ABC models; otherwise rumi writes its own Part 21 reader for the
+geometry and topology subset `rumi-brep` needs.
+
+## Alternatives
+- Depend on a Rust FEM crate (fenris, tpt-fem, vcad-kernel-fea): fenris unreleased since 2023-09 and not
+  for general use by its own README; the others are one release old, and tpt-fem links UMFPACK (GPL).
+- Link MFEM (directly or through mfem-rs): lawful, but a C++/CMake/MPI build for a Tet4/Tet10
+  thermal-elastic scope; mfem-rs pins MFEM 4.6 and is stalled. Read it instead.
+- Link SuiteSparse (CHOLMOD, UMFPACK, KLU) through russell_sparse or suitesparse_sys: GPL or LGPL.
+- Depend on a tet mesher: none permissive exists (Gmsh GPL, TetGen AGPL, Netgen and MMG LGPL); the
+  permissive Rust 3D crates are unconstrained Delaunay only.
+- Keep Gmsh (and its OCCT) as the permanent mesher and STEP reader: rules out owning mesh quality and
+  face tags, as ADR-0005 already says.
+
+## Consequences
+- rumi owns verification of everything it builds: analytic benchmarks, MMS and the subprocess oracles
+  (E5-05, E6-05, E6-06, E3-08, E4-11) carry the correctness case.
+- Two single-maintainer dependencies sit under the core (faer, spade). Each stays behind rumi's own
+  functions so a swap touches one crate.
+- Large 3D elasticity (past about 10^5 DOF) needs nested-dissection ordering or AMG-preconditioned CG,
+  neither in faer 0.24; kryst (MIT) is watched.
+- `ruststep` is experimental by its own README, unreleased since 2024-09 and ships no AP242 schema: E1-03
+  may end in an in-house Part 21 reader, which grows E3-06.
+- `06-licenses.md` needs E1-02's correction pass: ruststep is Apache-2.0 only, foxtrot MIT OR Apache-2.0,
+  MMG LGPL-3.0+; Netgen, pythonocc-core and the meshing and STEP crates found here are missing.
+- Revisit if: faer or spade stops being maintained; a permissive, maintained tet mesher or FEM crate
+  appears; direct and CG solves stop fitting the problem sizes; or the human answers an open question
+  below in a way that opens a new source.
+
+## Decisions on the open questions (human, M1 demo, 2026-10-04)
+1. **MUMPS** (CeCILL-C): not used, not even as a subprocess oracle. Revisit with the "direct and CG solves
+   stop fitting" trigger above.
+2. **rsparse** (MIT label, CSparse named as a source): not used. If a row ever wants it, an agent may settle
+   its provenance by comparing it against CSparse's public documentation, never CSparse's source.
+3. **deal.II**: stays do-not-read (ADR-0002, `CLAUDE.md`). Revisit when dealii/dealii#16665 closes.
+4. **weka and tritet** (Triangle): both excluded. Rule: a port or binding of a restrictively licensed
+   program counts as that program. Recorded in `CLAUDE.md` (Clean room) and `06-licenses.md`.
+
+## Verdict
+Go. M1 of plan #25 tested the premise that faer carries rumi's solves: the human reran
+`/usr/bin/time -l cargo run --release -p rumi-fem --example faer_bench` on 2026-10-04 and it reproduced
+`10-solver-options.md` within 2% (98,304-DOF block LLᵀ: 19.1 s factor, 0.07 s solve; Jacobi CG 0.3 s;
+6.8 GB peak resident, single-threaded). Nothing in the Decision changed.

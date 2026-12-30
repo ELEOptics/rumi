@@ -1,0 +1,13 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -36,3 +36,10 @@
+ opt-level = 2
+ [profile.dev.package.rumi-mesh-surf]
+ opt-level = 2
++
++[profile.dev.package."*"]
++opt-level = 2
++[profile.dev.package.rumi-predicates]
++opt-level = 2
++[profile.dev.package.rumi-core]
++opt-level = 2

@@ -1,0 +1,1 @@
+../../agent_docs/adr/0019-mount-idealizations.md

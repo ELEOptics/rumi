@@ -1,0 +1,19 @@
+[package]
+name = "rumi-parts"
+version.workspace = true
+description = "Discs, lenses, barrels, spacers and retainers built from their dimensions, with named faces. Part of rumi: start with rumi-fea or rumi-cli"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rumi-brep = { workspace = true }
+rumi-core = { workspace = true }
+rumi-nurbs = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+rumi-step = { path = "../rumi-step" }
+rumi-validate = { path = "../rumi-validate" }

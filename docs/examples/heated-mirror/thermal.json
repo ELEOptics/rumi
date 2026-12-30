@@ -1,0 +1,13 @@
+{
+  "mesh": {
+    "parts": [{"kind": "disc", "name": "mirror", "radius_mm": 100.0, "thickness_mm": 10.0}],
+    "size_mm": 10.0,
+    "order": "quadratic",
+    "mesher": "inhouse"
+  },
+  "fixed": [
+    {"axis": "z", "at_mm": 0.0, "t_k": 293.15},
+    {"axis": "z", "at_mm": 10.0, "t_k": 294.15}
+  ],
+  "conductivity_w_per_m_k": {"mirror": 1.38}
+}

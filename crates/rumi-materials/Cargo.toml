@@ -1,0 +1,12 @@
+[package]
+name = "rumi-materials"
+version.workspace = true
+description = "Mechanical and thermal material properties, each with its source and the temperatures it holds for. Part of rumi: start with rumi-fea or rumi-cli"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rumi-core = { workspace = true }

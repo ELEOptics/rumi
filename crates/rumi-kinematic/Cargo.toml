@@ -1,0 +1,12 @@
+[package]
+name = "rumi-kinematic"
+version.workspace = true
+description = "Rigid parts on their seats: how they move under temperature and gravity, and closed-form mount margins. Part of rumi: start with rumi-fea or rumi-cli"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rumi-core = { workspace = true }

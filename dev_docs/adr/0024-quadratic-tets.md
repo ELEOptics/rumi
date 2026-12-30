@@ -1,0 +1,1 @@
+../../agent_docs/adr/0024-quadratic-tets.md

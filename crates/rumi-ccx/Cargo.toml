@@ -1,0 +1,22 @@
+[package]
+name = "rumi-ccx"
+version.workspace = true
+description = "Client of the pinned CalculiX oracle: writes rumi's mesh and loads as .inp, runs ccx, reads .dat (ADR-0016)"
+edition.workspace = true
+license.workspace = true
+publish = false   # checks rumi, not part of it (ADR-0102)
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rumi-core = { workspace = true }
+rumi-fem = { workspace = true }
+rumi-jobs = { workspace = true }
+rumi-mesh = { workspace = true }
+rumi-structural = { workspace = true }
+rumi-thermal = { workspace = true }
+
+[dev-dependencies]
+rumi-materials = { path = "../rumi-materials" }
+rumi-mesh-gmsh = { path = "../rumi-mesh-gmsh" }
+serde_json = { workspace = true }

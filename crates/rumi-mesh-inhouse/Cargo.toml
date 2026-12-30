@@ -1,0 +1,29 @@
+[package]
+name = "rumi-mesh-inhouse"
+version.workspace = true
+description = "rumi's own mesher: STEP files or parts from dimensions to tetrahedra, and lens shapes to hexahedra and wedges. Part of rumi: start with rumi-fea or rumi-cli"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rumi-brep = { workspace = true }
+rumi-core = { workspace = true }
+rumi-jobs = { workspace = true }
+rumi-mesh = { workspace = true }
+rumi-mesh-surf = { workspace = true }
+rumi-mesh-tet = { workspace = true }
+rumi-nurbs = { workspace = true }
+rumi-parts = { workspace = true }
+rumi-predicates = { workspace = true }
+rumi-step = { workspace = true }
+rumi-validate = { workspace = true }
+serde_json = { workspace = true }
+spade = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+rumi-fem = { path = "../rumi-fem" }
+rumi-mesh-gmsh = { path = "../rumi-mesh-gmsh" }

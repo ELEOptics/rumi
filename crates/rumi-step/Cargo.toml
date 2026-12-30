@@ -1,0 +1,21 @@
+[package]
+name = "rumi-step"
+version.workspace = true
+description = "Reader of STEP CAD files (AP203, AP214, AP242) into solids. Part of rumi: start with rumi-fea or rumi-cli"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rumi-brep = { workspace = true }
+rumi-core = { workspace = true }
+rumi-nurbs = { workspace = true }
+rumi-predicates = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+rumi-validate = { path = "../rumi-validate" }
+serde = { workspace = true }
+serde_json = { workspace = true }

@@ -1,0 +1,17 @@
+[package]
+name = "rumi-nurbs"
+version.workspace = true
+description = "NURBS curves and surfaces: B-spline and rational evaluation. Part of rumi: start with rumi-fea or rumi-cli"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rumi-core = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+truck-geometry = { workspace = true }
+proptest = { workspace = true }

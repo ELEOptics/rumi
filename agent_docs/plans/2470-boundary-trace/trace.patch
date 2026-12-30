@@ -1,0 +1,534 @@
+diff --git a/crates/rumi-mesh-inhouse/examples/trace.rs b/crates/rumi-mesh-inhouse/examples/trace.rs
+new file mode 100644
+index 00000000..532f66fa
+--- /dev/null
++++ b/crates/rumi-mesh-inhouse/examples/trace.rs
+@@ -0,0 +1,370 @@
++//! Spike #2605: which boundary triangles change, at which stage, on a solid. Not for keeping.
++//! `trace <file.step> <h mm> --only <product>`; set `TRACE_FLIPS=1` for each restoring flip on stderr.
++use std::collections::{BTreeMap, BTreeSet};
++
++use rumi_core::tolerance::{IMPORT_BOOLEAN, IMPORT_COOKE};
++use rumi_core::units::{Angle, Length, Point3};
++use rumi_mesh_surf::{Params, Sizing};
++use rumi_mesh_tet::{DEFAULT_RADIUS_EDGE, improve, recover, refine_frozen, trace_restore};
++use rumi_predicates::{Orientation, insphere, orient3d};
++use rumi_validate::BrepChecks;
++
++type V3 = [f64; 3];
++type Tris = BTreeMap<String, Vec<[usize; 3]>>;
++fn v(p: Point3) -> V3 {
++    [p.x.value(), p.y.value(), p.z.value()]
++}
++fn sub(a: V3, b: V3) -> V3 {
++    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
++}
++fn dot(a: V3, b: V3) -> f64 {
++    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
++}
++fn cross(a: V3, b: V3) -> V3 {
++    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
++}
++fn norm(a: V3) -> f64 {
++    dot(a, a).sqrt()
++}
++fn canon(t: [usize; 3]) -> [usize; 3] {
++    let k = (0..3).min_by_key(|&i| t[i]).unwrap();
++    [t[k], t[(k + 1) % 3], t[(k + 2) % 3]]
++}
++fn set(ts: &[[usize; 3]]) -> BTreeSet<[usize; 3]> {
++    ts.iter().map(|&t| canon(t)).collect()
++}
++fn min_angle(t: [V3; 3]) -> f64 {
++    (0..3)
++        .map(|i| {
++            let (u, w) = (sub(t[(i + 1) % 3], t[i]), sub(t[(i + 2) % 3], t[i]));
++            (dot(u, w) / (norm(u) * norm(w))).clamp(-1.0, 1.0).acos().to_degrees()
++        })
++        .fold(f64::INFINITY, f64::min)
++}
++fn area(t: [V3; 3]) -> f64 {
++    0.5 * norm(cross(sub(t[1], t[0]), sub(t[2], t[0])))
++}
++/// Edges used an odd number of times (outline of a triangle set).
++fn outline(ts: &BTreeSet<[usize; 3]>) -> BTreeSet<[usize; 2]> {
++    let mut u: BTreeMap<[usize; 2], usize> = BTreeMap::new();
++    for t in ts {
++        for k in 0..3 {
++            let (a, b) = (t[k], t[(k + 1) % 3]);
++            *u.entry([a.min(b), a.max(b)]).or_default() += 1;
++        }
++    }
++    u.into_iter().filter(|(_, n)| n % 2 == 1).map(|(e, _)| e).collect()
++}
++/// Circumcentre and radius of a 3D triangle.
++fn circum(a: V3, b: V3, c: V3) -> (V3, f64) {
++    let (u, w) = (sub(b, a), sub(c, a));
++    let n = cross(u, w);
++    let n2 = dot(n, n);
++    let o = [
++        a[0] + (dot(w, w) * cross(n, u)[0] + dot(u, u) * cross(w, n)[0]) / (2.0 * n2),
++        a[1] + (dot(w, w) * cross(n, u)[1] + dot(u, u) * cross(w, n)[1]) / (2.0 * n2),
++        a[2] + (dot(w, w) * cross(n, u)[2] + dot(u, u) * cross(w, n)[2]) / (2.0 * n2),
++    ];
++    (o, norm(sub(o, a)))
++}
++
++fn describe(
++    stage: &str,
++    tag: &str,
++    surf: &[[usize; 3]],
++    now: &[[usize; 3]],
++    nodes: &[Point3],
++    verbose: bool,
++) {
++    let (a, b) = (set(surf), set(now));
++    let lost: BTreeSet<_> = a.difference(&b).copied().collect();
++    let gained: BTreeSet<_> = b.difference(&a).copied().collect();
++    if lost.is_empty() && gained.is_empty() {
++        return;
++    }
++    let p = |i: usize| v(nodes[i]);
++    println!(
++        "  [{stage}] tag {tag}: surface {} triangles, now {}; lost {}, gained {}",
++        a.len(),
++        b.len(),
++        lost.len(),
++        gained.len()
++    );
++    let nodes_of = |s: &BTreeSet<[usize; 3]>| -> BTreeSet<usize> { s.iter().flatten().copied().collect() };
++    let (nl, ng) = (nodes_of(&lost), nodes_of(&gained));
++    let area_of = |s: &BTreeSet<[usize; 3]>| s.iter().map(|t| area(t.map(p))).sum::<f64>();
++    println!(
++        "    nodes of lost {}, of gained {}, same node set {}, only in lost {:?}, only in gained {:?}",
++        nl.len(),
++        ng.len(),
++        nl == ng,
++        nl.difference(&ng).collect::<Vec<_>>(),
++        ng.difference(&nl).collect::<Vec<_>>()
++    );
++    println!(
++        "    outline edges lost {}, gained {}, same outline {}; area lost {:.9} gained {:.9} (mm^2)",
++        outline(&lost).len(),
++        outline(&gained).len(),
++        outline(&lost) == outline(&gained),
++        area_of(&lost),
++        area_of(&gained)
++    );
++    // Regions: lost and gained triangles joined when they share an edge.
++    let tl: Vec<([usize; 3], bool)> = lost.iter().map(|&t| (t, true)).chain(gained.iter().map(|&t| (t, false))).collect();
++    let mut comp: Vec<usize> = (0..tl.len()).collect();
++    fn find(c: &mut Vec<usize>, i: usize) -> usize {
++        if c[i] != i {
++            let r = find(c, c[i]);
++            c[i] = r;
++        }
++        c[i]
++    }
++    let mut by_edge: BTreeMap<[usize; 2], Vec<usize>> = BTreeMap::new();
++    for (i, (t, _)) in tl.iter().enumerate() {
++        for k in 0..3 {
++            let (x, y) = (t[k], t[(k + 1) % 3]);
++            by_edge.entry([x.min(y), x.max(y)]).or_default().push(i);
++        }
++    }
++    for is in by_edge.values() {
++        for w in is.windows(2) {
++            let (x, y) = (find(&mut comp, w[0]), find(&mut comp, w[1]));
++            comp[x] = y;
++        }
++    }
++    let mut regions: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
++    for i in 0..tl.len() {
++        let r = find(&mut comp, i);
++        regions.entry(r).or_default().push(i);
++    }
++    println!("    regions (lost and gained joined by shared edges): {}", regions.len());
++    let (mut n_planar, mut n_quad, mut n_same_outline, mut max_sag, mut max_tilt) = (0usize, 0usize, 0usize, 0f64, 0f64);
++    let mut worst_cocirc = f64::INFINITY;
++    let mut min_cocirc_nonplanar = f64::INFINITY;
++    let list = regions.len() <= 12;
++    for (ri, is) in regions.values().enumerate() {
++        let l: BTreeSet<[usize; 3]> = is.iter().filter(|&&i| tl[i].1).map(|&i| tl[i].0).collect();
++        let g: BTreeSet<[usize; 3]> = is.iter().filter(|&&i| !tl[i].1).map(|&i| tl[i].0).collect();
++        let ns: BTreeSet<usize> = l.iter().chain(g.iter()).flatten().copied().collect();
++        let t0 = l.iter().chain(g.iter()).copied().max_by(|x, y| area(x.map(p)).partial_cmp(&area(y.map(p))).unwrap()).unwrap();
++        let nrm = cross(sub(p(t0[1]), p(t0[0])), sub(p(t0[2]), p(t0[0])));
++        let n2 = norm(nrm);
++        let off_exact = ns.iter().filter(|&&i| orient3d(nodes[t0[0]], nodes[t0[1]], nodes[t0[2]], nodes[i]) != Orientation::Zero).count();
++        let sag = ns.iter().map(|&i| (dot(nrm, sub(p(i), p(t0[0]))) / n2).abs()).fold(0.0, f64::max);
++        // Angle between the normals of the lost triangles and of the gained ones (largest over pairs sharing a node).
++        let unit = |t: [usize; 3]| {
++            let c = cross(sub(p(t[1]), p(t[0])), sub(p(t[2]), p(t[0])));
++            let n = norm(c);
++            [c[0] / n, c[1] / n, c[2] / n]
++        };
++        let mut tilt = 0f64;
++        for x in l.iter().chain(g.iter()) {
++            for y in l.iter().chain(g.iter()) {
++                tilt = tilt.max(dot(unit(*x), unit(*y)).clamp(-1.0, 1.0).acos().to_degrees());
++            }
++        }
++        let mut ets: BTreeMap<[usize; 2], Vec<[usize; 3]>> = BTreeMap::new();
++        for t in &l {
++            for k in 0..3 {
++                let (x, y) = (t[k], t[(k + 1) % 3]);
++                ets.entry([x.min(y), x.max(y)]).or_default().push(*t);
++            }
++        }
++        let mut cc = f64::INFINITY;
++        for (e, ts) in &ets {
++            if let [t1, t2] = ts[..] {
++                let ap = |t: [usize; 3]| *t.iter().find(|&&i| i != e[0] && i != e[1]).unwrap();
++                let (c, r) = circum(p(t1[0]), p(t1[1]), p(t1[2]));
++                cc = cc.min(((norm(sub(p(ap(t2)), c)) - r) / r).abs());
++            }
++        }
++        let same_outline = outline(&l) == outline(&g);
++        n_planar += usize::from(off_exact == 0);
++        n_quad += usize::from(l.len() == 2 && g.len() == 2);
++        n_same_outline += usize::from(same_outline);
++        max_sag = max_sag.max(sag);
++        max_tilt = max_tilt.max(tilt);
++        if off_exact == 0 {
++            worst_cocirc = worst_cocirc.min(cc);
++        } else {
++            min_cocirc_nonplanar = min_cocirc_nonplanar.min(cc);
++        }
++        if list {
++            println!(
++                "    region {ri}: lost {} gained {}, nodes {}, same outline {same_outline}, nodes off the plane of the largest triangle (exact orient3d) {off_exact}, max distance {sag:.3e} mm, max angle between triangle normals {tilt:.3} deg, apex-from-circumcircle (relative) {cc:.3e}",
++                l.len(), g.len(), ns.len()
++            );
++            for (name, s) in [("lost", &l), ("gained", &g)] {
++                for t in s {
++                    println!("      {name} {t:?} {:?} {:?} {:?}", p(t[0]), p(t[1]), p(t[2]));
++                }
++            }
++        }
++    }
++    println!(
++        "    over {} regions: exactly coplanar {n_planar}, 2-for-2 quads {n_quad}, lost and gained with the same outline {n_same_outline}; max distance off plane {max_sag:.3e} mm, max normal angle {max_tilt:.3} deg; smallest relative cocircularity among exactly planar regions {worst_cocirc:.3e}, among non-planar {min_cocirc_nonplanar:.3e}",
++        regions.len()
++    );
++    let mina = |s: &BTreeSet<[usize; 3]>| s.iter().map(|t| min_angle(t.map(p))).fold(f64::INFINITY, f64::min);
++    println!("    min triangle angle lost {:.2}, gained {:.2} deg", mina(&lost), mina(&gained));
++    if false && verbose {
++        for (name, s) in [("lost", &lost), ("gained", &gained)] {
++            for t in s {
++                println!(
++                    "    {name} {t:?}: {:?} {:?} {:?}",
++                    p(t[0]),
++                    p(t[1]),
++                    p(t[2])
++                );
++            }
++        }
++    }
++}
++
++fn compare(stage: &str, surf: &Tris, now: &Tris, nodes: &[Point3], verbose: bool) -> bool {
++    let mut same = true;
++    let tags: BTreeSet<&String> = surf.keys().chain(now.keys()).collect();
++    for tag in tags {
++        let e = Vec::new();
++        let (a, b) = (surf.get(tag).unwrap_or(&e), now.get(tag).unwrap_or(&e));
++        if set(a) != set(b) {
++            same = false;
++            describe(stage, tag, a, b, nodes, verbose);
++        }
++    }
++    let total = |m: &Tris| m.values().map(Vec::len).sum::<usize>();
++    println!("[{stage}] {} (surface {} triangles, now {})", if same { "same as the surface" } else { "DIFFERS from the surface" }, total(surf), total(now));
++    same
++}
++
++fn patches_to_tris(ps: &[rumi_mesh_tet::RecoveredPatch]) -> Tris {
++    let mut m = Tris::new();
++    for p in ps {
++        m.entry(p.tag.clone()).or_default().extend(p.triangles.iter().copied());
++    }
++    m
++}
++
++/// For recover's patches: which ones hold a triangle the surface does not have.
++fn patch_view(surf: &Tris, patches: &[rumi_mesh_tet::RecoveredPatch], nodes: &[Point3]) {
++    let p = |i: usize| v(nodes[i]);
++    let mut by_tag: BTreeMap<&str, BTreeSet<[usize; 3]>> = BTreeMap::new();
++    for (k, t) in surf {
++        by_tag.insert(k, set(t));
++    }
++    let mut hist: BTreeMap<usize, usize> = BTreeMap::new();
++    let mut changed = 0;
++    let (mut planar, mut gained_tot, mut triangles_in_changed) = (0, 0, 0);
++    let mut cocirc: BTreeMap<String, usize> = BTreeMap::new();
++    let mut worst = 0f64;
++    let mut tags: BTreeSet<&str> = BTreeSet::new();
++    for pa in patches {
++        let g = pa.triangles.iter().filter(|t| !by_tag[pa.tag.as_str()].contains(&canon(**t))).count();
++        if g == 0 {
++            continue;
++        }
++        changed += 1;
++        tags.insert(&pa.tag);
++        gained_tot += g;
++        triangles_in_changed += pa.triangles.len();
++        *hist.entry(pa.triangles.len()).or_default() += 1;
++        let t0 = pa.triangles[0];
++        let nrm = cross(sub(p(t0[1]), p(t0[0])), sub(p(t0[2]), p(t0[0])));
++        let ns: BTreeSet<usize> = pa.triangles.iter().flatten().copied().collect();
++        let off = ns.iter().filter(|&&i| orient3d(nodes[t0[0]], nodes[t0[1]], nodes[t0[2]], nodes[i]) != Orientation::Zero).count();
++        planar += usize::from(off == 0);
++        if pa.triangles.len() == 2 {
++            let q: Vec<usize> = ns.iter().copied().collect();
++            if let Some(o) = (0..nodes.len()).find(|&i| orient3d(nodes[q[0]], nodes[q[1]], nodes[q[2]], nodes[i]) != Orientation::Zero) {
++                let (a, b, c, d) = (q[0], q[1], q[2], q[3]);
++                let (a, b) = if orient3d(nodes[a], nodes[b], nodes[c], nodes[o]) == Orientation::Positive { (a, b) } else { (b, a) };
++                let r = insphere(nodes[a], nodes[b], nodes[c], nodes[o], nodes[d]);
++                *cocirc.entry(format!("{r:?}")).or_default() += 1;
++            }
++        }
++        worst = worst.max(ns.iter().map(|&i| (dot(nrm, sub(p(i), p(t0[0]))) / norm(nrm)).abs()).fold(0.0, f64::max));
++    }
++    {
++        let mut h: BTreeMap<(String, usize), usize> = BTreeMap::new();
++        for pa in patches {
++            *h.entry((pa.tag.clone(), pa.triangles.len())).or_default() += 1;
++        }
++        println!("all patches (tag, triangles): count {h:?}");
++        for tag in surf.keys() {
++            let ns: BTreeSet<usize> = surf[tag].iter().flatten().copied().collect();
++            let r = |f: &dyn Fn(V3) -> f64| {
++                let (lo, hi) = ns.iter().map(|&i| f(p(i))).fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), x| (l.min(x), h.max(x)));
++                format!("[{lo:.4}, {hi:.4}]")
++            };
++            println!("tag {tag}: {} triangles, x {} y {} z {}", surf[tag].len(), r(&|q| q[0]), r(&|q| q[1]), r(&|q| q[2]));
++        }
++    }
++    println!("changed 2-triangle patches by exact insphere of the 4th node against a sphere through the other three and an off-plane node (Zero = exactly cocircular): {cocirc:?}");
++    println!(
++        "patch view: {} patches in all ({} triangles); {changed} hold a triangle the surface lacks (tags {:?}), together {triangles_in_changed} triangles of which {gained_tot} are not the surface's; exactly planar by orient3d {planar} of {changed}, max distance off plane {worst:.3e} mm; patch size histogram (triangles: patches) {hist:?}",
++        patches.len(),
++        patches.iter().map(|p| p.triangles.len()).sum::<usize>(),
++        tags
++    );
++}
++
++fn main() {
++    let args: Vec<String> = std::env::args().skip(1).collect();
++    let (path, h) = (&args[0], args[1].parse::<f64>().unwrap());
++    let only = args.iter().position(|a| a == "--only").map(|i| args[i + 1].clone());
++    let verbose = args.iter().any(|a| a == "--verbose");
++    let cooke = std::path::Path::new(path).file_stem().unwrap().to_str().unwrap().starts_with("Cooke");
++    let import = if cooke { IMPORT_COOKE } else { IMPORT_BOOLEAN };
++    let bytes = std::fs::read(path).unwrap();
++    let model = rumi_step::read(&bytes, import, BrepChecks).unwrap();
++    let params = Params {
++        sizing: Some(Sizing { max_edge: Length::new(h), min_angle: Angle::new(20.0_f64.to_radians()) }),
++        ..Params::default()
++    };
++    for solid in &model.solids {
++        if only.as_ref().is_some_and(|o| *o != solid.product) {
++            continue;
++        }
++        println!("=== {}", solid.product);
++        let id = solid.brep.solid_ids().next().unwrap();
++        let surface = rumi_mesh_surf::mesh(&solid.brep, id, &params).unwrap();
++        let st: Tris = surface.boundary.clone();
++        println!(
++            "surface: {} nodes, {} triangles, {} tags",
++            surface.nodes.len(),
++            st.values().map(Vec::len).sum::<usize>(),
++            st.len()
++        );
++        let max_nodes = surface.nodes.len() * 100;
++        let rec = recover(&surface, &[]).unwrap();
++        println!(
++            "recover: {} nodes ({} Steiner), {} flips, {} patches",
++            rec.mesh.nodes.len(),
++            rec.steiner.len(),
++            rec.flips.len(),
++            rec.patches.len()
++        );
++        let moved: Vec<usize> = (0..surface.nodes.len())
++            .filter(|&i| v(surface.nodes[i]).map(f64::to_bits) != v(rec.mesh.nodes[i]).map(f64::to_bits))
++            .collect();
++        println!("recover moved {} of {} surface nodes (planarize snap)", moved.len(), surface.nodes.len());
++        let nodes = &rec.mesh.nodes;
++        compare("recover: mesh.boundary", &st, &rec.mesh.boundary, nodes, verbose);
++        let rp = patches_to_tris(&rec.patches);
++        compare("recover: patches", &st, &rp, nodes, verbose);
++        patch_view(&surface.boundary, &rec.patches, nodes);
++        let (fl, se) = trace_restore(&rec);
++        compare("restore: after flatten", &st, &patches_to_tris(&fl), nodes, verbose);
++        compare("restore: after settle", &st, &patches_to_tris(&se), nodes, verbose);
++        let frozen = refine_frozen(&rec, DEFAULT_RADIUS_EDGE, max_nodes).unwrap();
++        println!("refine_frozen: restore_flips {}, inserted {}, steiner {}", frozen.restore_flips, frozen.inserted, frozen.refined.steiner.len());
++        compare("frozen.received", &st, &frozen.received, nodes, false);
++        compare("refine_frozen: mesh.boundary", &st, &frozen.refined.mesh.boundary, nodes, false);
++        println!("frozen received == restore settle: {}", {
++            let a = patches_to_tris(&se);
++            a.keys().all(|k| set(&a[k]) == set(&frozen.received[k])) && a.len() == frozen.received.len()
++        });
++        let imp = improve(&frozen.refined, max_nodes).unwrap();
++        compare("improve: mesh.boundary", &st, &imp.refined.mesh.boundary, nodes, false);
++    }
++}
+diff --git a/crates/rumi-mesh-tet/src/lib.rs b/crates/rumi-mesh-tet/src/lib.rs
+index fe61dad6..4e2f5432 100644
+--- a/crates/rumi-mesh-tet/src/lib.rs
++++ b/crates/rumi-mesh-tet/src/lib.rs
+@@ -22,6 +22,12 @@
+ pub use refine::{DEFAULT_RADIUS_EDGE, RadiusEdge, Refined, refine};
+ pub use refine::{Frozen, refine_frozen};
+ 
++/// Trace hook (spike #2605): the patches of `recovered` after the in-plane flips of `flatten` and after the settle.
++pub fn trace_restore(recovered: &Recovered) -> (Vec<RecoveredPatch>, Vec<RecoveredPatch>) {
++    let mut input = recovered.clone();
++    restore::restore_traced(&mut input.store, &mut input.patches)
++}
++
+ use std::collections::HashMap;
+ 
+ use rumi_core::tolerance::COINCIDENT;
+diff --git a/crates/rumi-mesh-tet/src/recover.rs b/crates/rumi-mesh-tet/src/recover.rs
+index 56d2caac..a34d7e95 100644
+--- a/crates/rumi-mesh-tet/src/recover.rs
++++ b/crates/rumi-mesh-tet/src/recover.rs
+@@ -138,7 +138,8 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
+         .collect();
+     recover_facets(&mut tri, &singles, &segments);
+     let mut found = found;
+-    for patch in &mut found.patches {
++    let mut changed: Vec<(usize, Vec<[usize; 3]>)> = Vec::new();
++    for (pi, patch) in found.patches.iter_mut().enumerate() {
+         recover_facet(&mut tri, patch)?;
+         // Step 6.3: a patch the store represents by other triangles than the input's is reported by those.
+         let now = represent(&tri, patch);
+@@ -146,9 +147,60 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
+             let tris = work.boundary.get_mut(&patch.tag).expect("a patch's tag");
+             tris.retain(|t| !patch.triangles.contains(t));
+             tris.extend(now.iter().copied());
++            changed.push((pi, patch.triangles.clone()));
+             patch.triangles = now;
+         }
+     }
++    if std::env::var_os("TRACE_FLIPS").is_some() {
++        eprintln!("TRACE recover: {} patches represented by other triangles", changed.len());
++    }
++    if std::env::var_os("DIAG_BACK").is_some() {
++        let wall: Vec<[u32; 3]> = work
++            .boundary
++            .values()
++            .flatten()
++            .map(|t| t.map(|i| i as u32))
++            .collect();
++        let mut store = Store { tri, tris: wall };
++        let mut rps: Vec<RecoveredPatch> = found
++            .patches
++            .iter()
++            .map(|p| RecoveredPatch {
++                tag: p.tag.clone(),
++                triangles: p.triangles.clone(),
++            })
++            .collect();
++        let (mut done, mut failed) = (0usize, 0usize);
++        for (pi, before) in &changed {
++            let now = rps[*pi].triangles.clone();
++            if now.len() != 2 || before.len() != 2 {
++                failed += 1;
++                continue;
++            }
++            let e: Vec<u32> = now[0]
++                .iter()
++                .filter(|v| now[1].contains(v))
++                .map(|&v| v as u32)
++                .collect();
++            if e.len() == 2
++                && crate::restore::flip_diagonal(&mut store, &mut rps, [e[0], e[1]], [(*pi, 0), (*pi, 1)])
++            {
++                done += 1;
++            } else {
++                failed += 1;
++            }
++        }
++        eprintln!("TRACE DIAG_BACK: {done} flipped back, {failed} not");
++        for (p, r) in found.patches.iter_mut().zip(rps) {
++            p.triangles = r.triangles;
++        }
++        tri = store.tri;
++        let mut b: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
++        for p in &found.patches {
++            b.entry(p.tag.clone()).or_default().extend(p.triangles.iter().copied());
++        }
++        work.boundary = b;
++    }
+     let tris: Vec<[u32; 3]> = work
+         .boundary
+         .values()
+diff --git a/crates/rumi-mesh-tet/src/restore.rs b/crates/rumi-mesh-tet/src/restore.rs
+index c171b830..d058c263 100644
+--- a/crates/rumi-mesh-tet/src/restore.rs
++++ b/crates/rumi-mesh-tet/src/restore.rs
+@@ -135,6 +135,9 @@ fn swap_diagonal(
+     [d, e]: [u32; 2],
+     [a, b, c]: [u32; 3],
+ ) -> bool {
++    if std::env::var_os("NO_WALL_SWAP").is_some() {
++        return false;
++    }
+     // The wall triangles, as wound: `p` runs d to e, `q` runs e to d.
+     let find = |x: u32| {
+         let k = key([d, e, x]);
+@@ -198,6 +201,9 @@ fn swap_diagonal(
+     if !store.tri.flip32(start, d, e) {
+         return false;
+     }
++    if std::env::var_os("TRACE_FLIPS").is_some() {
++        eprintln!("TRACE swap_diagonal: edge {:?}", [d, e]);
++    }
+     let to = |t: [u32; 3]| t.map(|v| v as usize);
+     store.tris.retain(|&t| key(t) != kp && key(t) != kq);
+     store.tris.extend([n1, n2]);
+@@ -401,7 +407,7 @@ fn flatten_edge(
+ 
+ /// The in-plane diagonal flip of the two triangles of one patch on the interior edge `d`-`e` (at the positions `at`), made
+ /// as a flip of the store that keeps the two new triangles as walls; `false`, the store untouched, when none does.
+-fn flip_diagonal(
++pub(crate) fn flip_diagonal(
+     store: &mut Store,
+     patches: &mut [RecoveredPatch],
+     [d, e]: [u32; 2],
+@@ -494,6 +500,13 @@ pub(crate) fn flatten(
+         let Some(quad) = flipped else {
+             break;
+         };
++        if std::env::var_os("TRACE_FLIPS").is_some() {
++            eprintln!(
++                "TRACE flatten: edge {:?} -> {:?}",
++                [quad[0], quad[1]],
++                [quad[2], quad[3]]
++            );
++        }
+         if let Some(s) = dirty.as_mut() {
+             s.extend(quad);
+         }
+@@ -537,6 +550,18 @@ pub(crate) fn restore(store: &mut Store, patches: &mut [RecoveredPatch]) -> Rest
+     r
+ }
+ 
++/// Trace hook: the patches after `flatten` and after `settle`.
++pub(crate) fn restore_traced(
++    store: &mut Store,
++    patches: &mut [RecoveredPatch],
++) -> (Vec<RecoveredPatch>, Vec<RecoveredPatch>) {
++    let cap = 8 * store.tri.live_count() + 32;
++    flatten(store, patches, None);
++    let after_flatten = patches.to_vec();
++    settle(store, patches, cap);
++    (after_flatten, patches.to_vec())
++}
++
+ #[cfg(test)]
+ mod tests {
+     use std::collections::{BTreeMap, HashMap};

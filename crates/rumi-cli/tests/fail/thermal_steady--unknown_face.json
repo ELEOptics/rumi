@@ -1,0 +1,10 @@
+{
+  "mesh": {"step_path": "../../fixtures/step/bar.step", "size_mm": 5.0, "order": "linear"},
+  "fixed": [
+    {"axis": "z", "at_mm": 0.0, "t_k": 393.15}
+  ],
+  "convection": [
+    {"face": "no_such_face", "h_w_per_m2_k": 10.0, "ambient_k": 293.15}
+  ],
+  "conductivity_w_per_m_k": {"gmsh:1": 1.0}
+}

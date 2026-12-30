@@ -1,0 +1,462 @@
+diff --git a/crates/rumi-mesh-surf/src/edges.rs b/crates/rumi-mesh-surf/src/edges.rs
+index 6e61da8..b81e509 100644
+--- a/crates/rumi-mesh-surf/src/edges.rs
++++ b/crates/rumi-mesh-surf/src/edges.rs
+@@ -79,6 +79,77 @@ pub fn add_node(&mut self, p: Point3) -> usize {
+         self.positions.len() - 1
+     }
+ 
++    /// Scratch (plan #2351 item 7): every boundary piece now, as (edge index, its two nodes).
++    pub fn pieces(&self) -> Vec<(usize, [usize; 2])> {
++        let mut out = Vec::new();
++        for (e, s) in &self.samples {
++            for w in s.nodes.windows(2) {
++                out.push((e.index(), [w[0], w[1]]));
++            }
++        }
++        out
++    }
++
++    /// Scratch (plan #2351 item 7): splits the piece with end nodes `pair` at its arc-length midpoint on the edge's curve
++    /// (200 chords between its ends), the new sample a new node. Returns the edge, or `None` when the pair is not a piece or
++    /// the piece's chord is under `min_len` mm (not split).
++    pub fn split_piece(&mut self, pair: [usize; 2], min_len: f64) -> Result<Option<EdgeId>, Error> {
++        let found = self.samples.iter().find_map(|(e, s)| {
++            s.nodes
++                .windows(2)
++                .position(|w| (w[0] == pair[0] && w[1] == pair[1]) || (w[0] == pair[1] && w[1] == pair[0]))
++                .map(|i| (*e, i))
++        });
++        let Some((edge, i)) = found else {
++            return Ok(None);
++        };
++        let brep = self.brep;
++        let curve = brep.curve3d(brep.edge(edge).curve);
++        let fail = |detail: String| Error::Failed {
++            what: "mesh-surf edge",
++            detail: format!("edge {}: {detail}", edge.index()),
++        };
++        let (ta, tb) = (self.samples[&edge].params[i].value(), self.samples[&edge].params[i + 1].value());
++        let eval = |t: f64| {
++            curve
++                .evaluate(Param::new(t))
++                .map(|p| [p.x.value(), p.y.value(), p.z.value()])
++                .map_err(|err| fail(format!("curve: {err}")))
++        };
++        let m = 200usize;
++        let mut cum = vec![0.0f64];
++        let mut prev = eval(ta)?;
++        for k in 1..=m {
++            let q = eval(ta + (tb - ta) * k as f64 / m as f64)?;
++            let l = (0..3).map(|c| (q[c] - prev[c]).powi(2)).sum::<f64>().sqrt();
++            cum.push(cum[k - 1] + l);
++            prev = q;
++        }
++        let chord = {
++            let (a, b) = (eval(ta)?, eval(tb)?);
++            (0..3).map(|c| (a[c] - b[c]).powi(2)).sum::<f64>().sqrt()
++        };
++        if chord < min_len {
++            return Ok(None);
++        }
++        let want = cum[m] / 2.0;
++        let mut j = 0;
++        while j + 2 < cum.len() && cum[j + 1] < want {
++            j += 1;
++        }
++        let f = if cum[j + 1] > cum[j] { (want - cum[j]) / (cum[j + 1] - cum[j]) } else { 0.5 };
++        let t = ta + (tb - ta) * (j as f64 + f) / m as f64;
++        let [x, y, z] = eval(t)?;
++        let p = Point3 { x: Length::new(x), y: Length::new(y), z: Length::new(z) };
++        self.positions.push(p);
++        let node = self.positions.len() - 1;
++        let s = self.samples.get_mut(&edge).unwrap();
++        s.params.insert(i + 1, Param::new(t));
++        s.points.insert(i + 1, p);
++        s.nodes.insert(i + 1, node);
++        Ok(Some(edge))
++    }
++
+     /// The samples of `edge`, made on first use and cached.
+     ///
+     /// # Errors
+diff --git a/crates/rumi-mesh-surf/src/face.rs b/crates/rumi-mesh-surf/src/face.rs
+index a86aeb9..6fafe5a 100644
+--- a/crates/rumi-mesh-surf/src/face.rs
++++ b/crates/rumi-mesh-surf/src/face.rs
+@@ -307,7 +307,9 @@ pub fn triangulate(
+         }
+     }
+     {
+-        let mut c = crate::CONSTRAINTS.lock().unwrap();
++        let mut fc = crate::FACE_CONSTRAINTS.lock().unwrap();
++        let c = fc.entry(face.index()).or_default();
++        c.clear();
+         for ring in &rings {
+             for (k, &h) in ring.iter().enumerate() {
+                 let next = ring[(k + 1) % ring.len()];
+@@ -325,6 +327,9 @@ pub fn triangulate(
+         // is the one step 6 last accepted.
+         for _ in 0..20 {
+             crate::refine::refine(brep, face, &mut cdt, &mut node_of, cache, params, sc)?;
++            if crate::split_pending() {
++                return Ok(Vec::new());
++            }
+             let n0 = node_of.len();
+             crate::refine::size(brep, face, &mut cdt, &mut node_of, cache, params, sc, circ)?;
+             if node_of.len() == n0 {
+@@ -334,6 +339,9 @@ pub fn triangulate(
+     } else {
+         if std::env::var("SZ_NOSTEP6").is_err() {
+             crate::refine::refine(brep, face, &mut cdt, &mut node_of, cache, params, sc)?;
++            if crate::split_pending() {
++                return Ok(Vec::new());
++            }
+         }
+         crate::refine::size(brep, face, &mut cdt, &mut node_of, cache, params, sc, circ)?;
+     }
+@@ -363,7 +371,6 @@ pub fn triangulate(
+         // Scratch (plan #2351 item 6): step 6's own chord test (the uv centroid's surface point against the lifted centroid)
+         // read on the final triangles, after the flips. A node with several CDT vertices (a seam) takes the uv nearest the
+         // triangle's first corner.
+-        use std::sync::atomic::Ordering::Relaxed;
+         let mut uvs: BTreeMap<usize, Vec<[f64; 2]>> = BTreeMap::new();
+         for v in cdt.vertices() {
+             let p = v.position();
+@@ -371,7 +378,8 @@ pub fn triangulate(
+         }
+         let chord = params.chord.length().value();
+         let pos = cache.positions();
+-        let mut max = f64::from_bits(crate::S6_OWN_MAX_BITS.load(Relaxed));
++        let mut max = 0.0f64;
++        let (mut own_n, mut own_over) = (0usize, 0usize);
+         for t in &tris {
+             // Each candidate for corner 0's uv, the others at the copy nearest it; keep the tightest triple.
+             let mut best: Option<([[f64; 2]; 3], f64)> = None;
+@@ -402,12 +410,12 @@ pub fn triangulate(
+                 .sum::<f64>()
+                 .sqrt();
+             max = max.max(miss);
+-            crate::S6_OWN_N.fetch_add(1, Relaxed);
++            own_n += 1;
+             if miss > chord {
+-                crate::S6_OWN_OVER.fetch_add(1, Relaxed);
++                own_over += 1;
+             }
+         }
+-        crate::S6_OWN_MAX_BITS.store(max.to_bits(), Relaxed);
++        crate::FACE_OWN.lock().unwrap().insert(face.index(), (own_n, own_over, max));
+     }
+     Ok(tris)
+ }
+@@ -582,7 +590,9 @@ fn chart(
+         }
+     }
+     {
+-        let mut c = crate::CONSTRAINTS.lock().unwrap();
++        let mut fc = crate::FACE_CONSTRAINTS.lock().unwrap();
++        let c = fc.entry(face.index()).or_default();
++        c.clear();
+         for (&(a, b), &k) in &count {
+             if k % 2 == 1 {
+                 let (ha, hb) = (FixedVertexHandle::from_index(a), FixedVertexHandle::from_index(b));
+@@ -727,11 +737,23 @@ fn chart(
+                     if a < fl {
+                         let q = proj(cc);
+                         let enc = crate::refine::encroaches(&pc, t, &corners, cc);
++                        if crate::split_on() {
++                            let outside = !crate::refine::in_live_face(&pc, spade::Point2::new(q[0], q[1]), &live);
++                            if let Some((pair, kind)) =
++                                crate::refine::split_target(&pc, t, &corners, cc, outside, &|i| pnode[i])
++                            {
++                                crate::SPLIT_REQ.lock().unwrap().push(pair);
++                                crate::SPLIT_KIND[kind].fetch_add(1, Relaxed);
++                            }
++                        }
+                         ang_at.push((spade::Point2::new(q[0], q[1]), enc));
+                     }
+                 }
+             }
+         }
++        if crate::split_pending() {
++            return Ok(Vec::new());
++        }
+         let mut done = 0;
+         for p in at {
+             if crate::refine::in_live_face(&pc, p, &live) {
+diff --git a/crates/rumi-mesh-surf/src/lib.rs b/crates/rumi-mesh-surf/src/lib.rs
+index 523b8ef..7f1d44f 100644
+--- a/crates/rumi-mesh-surf/src/lib.rs
++++ b/crates/rumi-mesh-surf/src/lib.rs
+@@ -50,6 +50,30 @@ pub struct Params {
+ pub static S6_OWN_N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+ pub static S6_OWN_OVER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+ pub static S6_OWN_MAX_BITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++/// Scratch (plan #2351 item 7, #2377): boundary-piece splitting. `SPLIT_REQ`: the pieces (node pairs) the face being
++/// triangulated asks to have split; `FROZEN`: pieces that are too short to split (never asked for again); `SPLITS`: pieces
++/// split; `SPLIT_KIND`: requests by trigger (the circumcentre encroaches a piece and lands in the face; encroaches and
++/// lands outside; lands outside and encroaches none, so the nearest piece of the triangle); `SPLIT_ROUNDS`: rounds over
++/// faces; `SPLIT_OFF`: set when the round cap is hit (splitting stops, the rest run as before); `FACE_CONSTRAINTS` and
++/// `FACE_OWN`: per face (the last triangulation of it), summed into `CONSTRAINTS` and `S6_OWN_*` when the mesh is done.
++pub static SPLIT_REQ: std::sync::Mutex<Vec<[usize; 2]>> = std::sync::Mutex::new(Vec::new());
++pub static FROZEN: std::sync::Mutex<BTreeSet<[usize; 2]>> = std::sync::Mutex::new(BTreeSet::new());
++pub static SPLITS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++pub static SPLIT_KIND: [std::sync::atomic::AtomicUsize; 3] = [const { std::sync::atomic::AtomicUsize::new(0) }; 3];
++pub static SPLIT_ROUNDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++pub static SPLIT_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++pub static SPLIT_CAP_HIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++pub static SPLIT_REFUSED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++pub static FACE_CONSTRAINTS: std::sync::Mutex<BTreeMap<usize, Vec<[usize; 2]>>> = std::sync::Mutex::new(BTreeMap::new());
++pub static FACE_OWN: std::sync::Mutex<BTreeMap<usize, (usize, usize, f64)>> = std::sync::Mutex::new(BTreeMap::new());
++/// Scratch: `SZ_SPLIT` is set and the round cap has not been hit.
++pub(crate) fn split_on() -> bool {
++    std::env::var("SZ_SPLIT").is_ok() && !SPLIT_OFF.load(std::sync::atomic::Ordering::Relaxed)
++}
++/// Scratch: the face being triangulated has asked for a piece to be split.
++pub(crate) fn split_pending() -> bool {
++    !SPLIT_REQ.lock().unwrap().is_empty()
++}
+ pub static CONSTRAINTS: std::sync::Mutex<Vec<[usize; 2]>> = std::sync::Mutex::new(Vec::new());
+ 
+ impl Default for Params {
+@@ -175,10 +199,104 @@ pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh,
+             });
+         }
+     }
++    // Scratch (plan #2351 item 7): with `SZ_SPLIT`, a face whose step 6 finds a circumcentre outside the face or in a boundary
++    // piece's diametral sphere asks for the piece to be split (Ruppert 1995's segment split, in 3D) instead; the piece is
++    // split at its arc-length midpoint, the face and the edge's other face are triangulated again, until no face asks.
++    let mut edge_faces: BTreeMap<rumi_brep::EdgeId, Vec<FaceId>> = BTreeMap::new();
++    for &f in &faces {
++        for &l in &brep.face(f).loops {
++            for &t in &brep.loop_(l).trims {
++                if let Some(e) = brep.trim(t).edge {
++                    let v = edge_faces.entry(e).or_default();
++                    if !v.contains(&f) {
++                        v.push(f);
++                    }
++                }
++            }
++        }
++    }
++    let round_cap: usize = std::env::var("SZ_SPLIT_ROUNDS").ok().and_then(|s| s.parse().ok()).unwrap_or(60);
++    let mut results: BTreeMap<usize, Vec<[usize; 3]>> = BTreeMap::new();
++    let mut todo: Vec<FaceId> = faces.clone();
++    let mut rounds = 0usize;
++    loop {
++        rounds += 1;
++        let mut want: BTreeSet<[usize; 2]> = BTreeSet::new();
++        let mut again: BTreeSet<usize> = BTreeSet::new();
++        for &f in &todo {
++            SPLIT_REQ.lock().unwrap().clear();
++            let tris = face::triangulate(brep, f, &mut cache, params)?;
++            let req = std::mem::take(&mut *SPLIT_REQ.lock().unwrap());
++            if req.is_empty() {
++                results.insert(f.index(), tris);
++            } else {
++                results.remove(&f.index());
++                again.insert(f.index());
++                want.extend(req);
++            }
++        }
++        if want.is_empty() {
++            break;
++        }
++        for pair in want {
++            match cache.split_piece(pair, std::env::var("SZ_SPLIT_MIN").ok().and_then(|s| s.parse().ok()).unwrap_or(1e-3))? {
++                Some(e) => {
++                    SPLITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                    for g in &edge_faces[&e] {
++                        results.remove(&g.index());
++                        again.insert(g.index());
++                    }
++                }
++                None => {
++                    FROZEN.lock().unwrap().insert(pair);
++                    SPLIT_REFUSED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                }
++            }
++        }
++        if rounds >= round_cap {
++            SPLIT_OFF.store(true, std::sync::atomic::Ordering::Relaxed);
++            SPLIT_CAP_HIT.store(true, std::sync::atomic::Ordering::Relaxed);
++        }
++        todo = faces.iter().copied().filter(|f| again.contains(&f.index())).collect();
++    }
++    SPLIT_ROUNDS.store(rounds, std::sync::atomic::Ordering::Relaxed);
+     let mut boundary: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
+     for &f in &faces {
+-        let tris = face::triangulate(brep, f, &mut cache, params)?;
+-        boundary.entry(tag_of(f)).or_default().extend(tris);
++        boundary.entry(tag_of(f)).or_default().extend(results.remove(&f.index()).unwrap_or_default());
++    }
++    // Scratch: node ids a discarded triangulation took are not in any triangle; renumber the used ones in order.
++    let mut positions = cache.positions().to_vec();
++    let mut renumber: Option<Vec<usize>> = None;
++    if std::env::var("SZ_SPLIT").is_ok() {
++        let used: BTreeSet<usize> = boundary.values().flatten().flatten().copied().collect();
++        let mut map = vec![usize::MAX; positions.len()];
++        let mut kept_pos = Vec::new();
++        for &u in &used {
++            map[u] = kept_pos.len();
++            kept_pos.push(positions[u]);
++        }
++        for t in boundary.values_mut().flatten() {
++            *t = t.map(|i| map[i]);
++        }
++        positions = kept_pos;
++        renumber = Some(map);
++    }
++    {
++        use std::sync::atomic::Ordering::Relaxed;
++        let at = |i: usize| renumber.as_ref().map_or(i, |m| m[i]);
++        let mut c = CONSTRAINTS.lock().unwrap();
++        c.clear();
++        for v in FACE_CONSTRAINTS.lock().unwrap().values() {
++            c.extend(v.iter().map(|p| [at(p[0]), at(p[1])]));
++        }
++        if renumber.is_some() {
++            let mut ep = EDGE_PIECES.lock().unwrap();
++            *ep = cache.pieces().into_iter().map(|(e, p)| (e, [at(p[0]), at(p[1])])).collect();
++        }
++        let own = FACE_OWN.lock().unwrap();
++        S6_OWN_N.store(own.values().map(|v| v.0).sum(), Relaxed);
++        S6_OWN_OVER.store(own.values().map(|v| v.1).sum(), Relaxed);
++        S6_OWN_MAX_BITS.store(own.values().map(|v| v.2).fold(0.0f64, f64::max).to_bits(), Relaxed);
+     }
+     let shells = solid_shells
+         .iter()
+@@ -194,7 +312,7 @@ pub fn mesh(brep: &Brep, solid: SolidId, params: &Params) -> Result<SurfaceMesh,
+         })
+         .collect();
+     let m = SurfaceMesh {
+-        nodes: cache.positions().to_vec(),
++        nodes: positions,
+         boundary,
+         shells,
+         genus: solid_shells.iter().map(|&s| brep.shell(s).genus).collect(),
+diff --git a/crates/rumi-mesh-surf/src/refine.rs b/crates/rumi-mesh-surf/src/refine.rs
+index fd60829..b641a4b 100644
+--- a/crates/rumi-mesh-surf/src/refine.rs
++++ b/crates/rumi-mesh-surf/src/refine.rs
+@@ -143,6 +143,36 @@ pub(crate) fn refine(
+         }
+         prev_ang_bad = ang_bad.len();
+         crate::S6_ROUNDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++        if crate::split_on() {
++            // Plan #2351 item 7: a circumcentre outside the face, or in a boundary piece's diametral sphere, asks for the
++            // piece to be split; the face is then triangulated again (the caller sees `split_pending`).
++            for &(t, cc, cen, ref corners) in &ang_bad {
++                let target = Point3 {
++                    x: rumi_core::units::Length::new(cc[0]),
++                    y: rumi_core::units::Length::new(cc[1]),
++                    z: rumi_core::units::Length::new(cc[2]),
++                };
++                let w = wrap(cen);
++                let Ok((ui, vi)) = surface.invert(target, (w[0], w[1])) else {
++                    continue;
++                };
++                let mut uv = [ui.value(), vi.value()];
++                for k in 0..2 {
++                    if let Some(p) = periods[k] {
++                        uv[k] += p.value() * ((cen[k] - uv[k]) / p.value()).round();
++                    }
++                }
++                let at = Point2::new(uv[0] * sc[0], uv[1] * sc[1]);
++                let outside = !in_live_face(cdt, at, &live);
++                if let Some((pair, kind)) = split_target(cdt, t, corners, cc, outside, &|i| node_of[i]) {
++                    crate::SPLIT_REQ.lock().unwrap().push(pair);
++                    crate::SPLIT_KIND[kind].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                }
++            }
++            if crate::split_pending() {
++                return Ok(());
++            }
++        }
+         let before = inserted;
+         for (t, cc, cen, corners) in ang_bad {
+             use std::sync::atomic::Ordering::Relaxed;
+@@ -257,6 +287,58 @@ pub(crate) fn s6_floor() -> Option<f64> {
+     Some((ang, cc))
+ }
+ 
++/// Plan #2351 item 7: the boundary piece (its two nodes, sorted) the triangle `t` asks to have split for the circumcentre
++/// `c`, and why (0: `c` is in the diametral sphere of a piece of `t` and lands in the face; 1: the same, lands outside;
++/// 2: lands outside and is in none, so the nearest piece of `t`). The piece in whose sphere `c` is deepest, when several;
++/// a piece in `FROZEN` (too short) or with equal end nodes (a pole's segment) is not asked for.
++pub(crate) fn split_target(
++    cdt: &Cdt,
++    t: [usize; 3],
++    pos3: &[[f64; 3]; 3],
++    c: [f64; 3],
++    outside: bool,
++    node: &dyn Fn(usize) -> usize,
++) -> Option<([usize; 2], usize)> {
++    let frozen = crate::FROZEN.lock().unwrap();
++    let mut deep: Option<(f64, [usize; 2])> = None;
++    let mut near: Option<(f64, [usize; 2])> = None;
++    for j in 0..3 {
++        let (a, b) = (FixedVertexHandle::from_index(t[j]), FixedVertexHandle::from_index(t[(j + 1) % 3]));
++        let Some(e) = cdt.get_edge_from_neighbors(a, b) else { continue };
++        if !cdt.is_constraint_edge(e.fix().as_undirected()) {
++            continue;
++        }
++        let (na, nb) = (node(t[j]), node(t[(j + 1) % 3]));
++        let key = [na.min(nb), na.max(nb)];
++        if na == nb || frozen.contains(&key) {
++            continue;
++        }
++        let (p, q) = (pos3[j], pos3[(j + 1) % 3]);
++        let mid = [0, 1, 2].map(|k| 0.5 * (p[k] + q[k]));
++        let r2 = (0..3).map(|k| (p[k] - q[k]).powi(2)).sum::<f64>() / 4.0;
++        let d2 = (0..3).map(|k| (c[k] - mid[k]).powi(2)).sum::<f64>();
++        if d2 < r2 && deep.is_none_or(|d| d2 / r2 < d.0) {
++            deep = Some((d2 / r2, key));
++        }
++        // The distance from c to the segment pq.
++        let pq = [0, 1, 2].map(|k| q[k] - p[k]);
++        let pc = [0, 1, 2].map(|k| c[k] - p[k]);
++        let l2 = pq.iter().map(|x| x * x).sum::<f64>();
++        let s = if l2 > 0.0 { ((0..3).map(|k| pq[k] * pc[k]).sum::<f64>() / l2).clamp(0.0, 1.0) } else { 0.0 };
++        let dist2 = (0..3).map(|k| (pc[k] - s * pq[k]).powi(2)).sum::<f64>();
++        if near.is_none_or(|n| dist2 < n.0) {
++            near = Some((dist2, key));
++        }
++    }
++    if let Some((_, key)) = deep {
++        return Some((key, usize::from(outside)));
++    }
++    if outside {
++        return near.map(|(_, key)| (key, 2));
++    }
++    None
++}
++
+ /// True when the 3D point `c` is inside the diametral sphere of a constraint edge of the triangle `t` of `cdt`.
+ pub(crate) fn encroaches(cdt: &Cdt, t: [usize; 3], pos3: &[[f64; 3]; 3], c: [f64; 3]) -> bool {
+     for j in 0..3 {
+diff --git a/crates/rumi-mesh-tet/tests/nodes_probe.rs b/crates/rumi-mesh-tet/tests/nodes_probe.rs
+index 7e1f8b7..7a93923 100644
+--- a/crates/rumi-mesh-tet/tests/nodes_probe.rs
++++ b/crates/rumi-mesh-tet/tests/nodes_probe.rs
+@@ -348,6 +348,20 @@ fn nodes() {
+             rumi_mesh_surf::S6_OWN_N.load(Relaxed),
+             rumi_mesh_surf::S6_OWN_OVER.load(Relaxed),
+         );
++        {
++            let lens: Vec<f64> = pieces.iter().map(|(_, c)| len(xyz(&m.nodes[c[0]]), xyz(&m.nodes[c[1]]))).collect();
++            let shortest = lens.iter().copied().fold(f64::INFINITY, f64::min);
++            let longest = lens.iter().copied().fold(0.0, f64::max);
++            println!(
++                "  SPLIT [{label}]: pieces split {} (requests by trigger [in a sphere and in the face, in a sphere and outside the face, outside and in none (nearest piece)] {:?}; counted per request, so a piece asked for twice counts twice); pieces now {}; shortest piece {shortest:.4} mm, longest {longest:.3} mm; rounds over faces {}; round cap hit {}; refused as too short {}",
++                rumi_mesh_surf::SPLITS.load(Relaxed),
++                rumi_mesh_surf::SPLIT_KIND.iter().map(|a| a.load(Relaxed)).collect::<Vec<_>>(),
++                pieces.len(),
++                rumi_mesh_surf::SPLIT_ROUNDS.load(Relaxed),
++                rumi_mesh_surf::SPLIT_CAP_HIT.load(Relaxed),
++                rumi_mesh_surf::SPLIT_REFUSED.load(Relaxed),
++            );
++        }
+         let over: Vec<String> = by_face.iter().filter(|(_, v)| v.0 > 0).map(|(k, v)| format!("{k}: {} over 2.5, worst {:.3}", v.0, v.1)).collect();
+         let worst3: Vec<String> = {
+             let mut v: Vec<_> = by_face.iter().collect();

@@ -1,0 +1,449 @@
+diff --git a/crates/rumi-mesh-surf/src/face.rs b/crates/rumi-mesh-surf/src/face.rs
+index 1f8cd7e..a86aeb9 100644
+--- a/crates/rumi-mesh-surf/src/face.rs
++++ b/crates/rumi-mesh-surf/src/face.rs
+@@ -359,6 +359,56 @@ pub fn triangulate(
+         let n = flip_delaunay(&mut tris, cache.positions(), &fixed);
+         crate::FLIPS.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+     }
++    if std::env::var("SZ_OWN").is_ok() {
++        // Scratch (plan #2351 item 6): step 6's own chord test (the uv centroid's surface point against the lifted centroid)
++        // read on the final triangles, after the flips. A node with several CDT vertices (a seam) takes the uv nearest the
++        // triangle's first corner.
++        use std::sync::atomic::Ordering::Relaxed;
++        let mut uvs: BTreeMap<usize, Vec<[f64; 2]>> = BTreeMap::new();
++        for v in cdt.vertices() {
++            let p = v.position();
++            uvs.entry(node_of[v.fix().index()]).or_default().push([p.x / sc[0], p.y / sc[1]]);
++        }
++        let chord = params.chord.length().value();
++        let pos = cache.positions();
++        let mut max = f64::from_bits(crate::S6_OWN_MAX_BITS.load(Relaxed));
++        for t in &tris {
++            // Each candidate for corner 0's uv, the others at the copy nearest it; keep the tightest triple.
++            let mut best: Option<([[f64; 2]; 3], f64)> = None;
++            for &anchor in &uvs[&t[0]] {
++                let corner = |n: usize| {
++                    *uvs[&n]
++                        .iter()
++                        .min_by(|a, b| {
++                            (a[0] - anchor[0]).hypot(a[1] - anchor[1]).total_cmp(&(b[0] - anchor[0]).hypot(b[1] - anchor[1]))
++                        })
++                        .unwrap()
++                };
++                let uv = [anchor, corner(t[1]), corner(t[2])];
++                let spread = (0..3).map(|k| (uv[k][0] - uv[(k + 1) % 3][0]).hypot(uv[k][1] - uv[(k + 1) % 3][1])).sum::<f64>();
++                if best.as_ref().is_none_or(|b| spread < b.1) {
++                    best = Some((uv, spread));
++                }
++            }
++            let uv = best.unwrap().0;
++            let c = [(uv[0][0] + uv[1][0] + uv[2][0]) / 3.0, (uv[0][1] + uv[1][1] + uv[2][1]) / 3.0];
++            let w = wrap_period(periods, [Param::new(c[0]), Param::new(c[1])], [u0, v0]);
++            let sp = surface.evaluate(w[0], w[1]).map_err(|e| fail(format!("surface: {e}")))?;
++            let g = [0, 1, 2].map(|k| t.iter().map(|&i| [pos[i].x.value(), pos[i].y.value(), pos[i].z.value()][k]).sum::<f64>() / 3.0);
++            let miss = ([sp.x.value(), sp.y.value(), sp.z.value()])
++                .iter()
++                .zip(g)
++                .map(|(a, b)| (a - b).powi(2))
++                .sum::<f64>()
++                .sqrt();
++            max = max.max(miss);
++            crate::S6_OWN_N.fetch_add(1, Relaxed);
++            if miss > chord {
++                crate::S6_OWN_OVER.fetch_add(1, Relaxed);
++            }
++        }
++        crate::S6_OWN_MAX_BITS.store(max.to_bits(), Relaxed);
++    }
+     Ok(tris)
+ }
+ 
+@@ -549,6 +599,9 @@ fn chart(
+     let factor: f64 = std::env::var("SZ_AREA").ok().and_then(|s| s.parse().ok()).unwrap_or(1.0);
+     let floor = if std::env::var("SZ_NOANG").is_ok() { 0.0 } else { floor };
+     let mut round = 0;
++    let mut prev_ang_bad = usize::MAX;
++    let mut chord_cache: std::collections::HashMap<[usize; 3], bool> = std::collections::HashMap::new();
++    let max_rounds = if crate::refine::s6_floor().is_some() { 200 } else { 20 };
+     loop {
+         let res = pc.refine(
+             spade::RefinementParameters::new()
+@@ -634,26 +687,49 @@ fn chart(
+             pnode.push(cache.add_node(s));
+             crate::SPADE_ADDED.fetch_add(1, Relaxed);
+         }
+-        if std::env::var("SZ_LOOP").is_err() || round >= 20 {
++        if std::env::var("SZ_LOOP").is_err() || round >= max_rounds {
+             break;
+         }
+         round += 1;
+         // Step 6's chord test on the chart's mesh: a triangle whose centroid is over the chord from the surface gets
+-        // its centroid's projection inserted.
++        // its centroid's projection inserted. (Plan #2351 item 6: the result is cached by the triangle's three vertices,
++        // since a triangle that survives a round has the same corners; and step 6's 3D-angle rule: a triangle not bad by
++        // chord whose smallest 3D angle is under `SZ_S6ANG` gets its 3D circumcentre, projected into the chart.)
+         let chord = params.chord.length().value();
++        let s6 = crate::refine::s6_floor();
++        let kept_now = kept(&mut pc);
+         let live: std::collections::HashSet<[usize; 3]> =
+-            kept(&mut pc).iter().map(|t| crate::refine::sorted(*t)).collect();
++            kept_now.iter().map(|t| crate::refine::sorted(*t)).collect();
+         let mut at: Vec<spade::Point2<f64>> = Vec::new();
+-        for t in kept(&mut pc) {
+-            let g3 = [0, 1, 2].map(|k| t.iter().map(|&i| xyz(cache.positions()[pnode[i]])[k]).sum::<f64>() / 3.0);
+-            let gp = rumi_core::units::Point3 {
+-                x: rumi_core::units::Length::new(g3[0]),
+-                y: rumi_core::units::Length::new(g3[1]),
+-                z: rumi_core::units::Length::new(g3[2]),
++        let mut ang_at: Vec<(spade::Point2<f64>, bool)> = Vec::new();
++        for t in kept_now {
++            let corners = t.map(|i| xyz(cache.positions()[pnode[i]]));
++            let g3 = [0, 1, 2].map(|k| corners.iter().map(|c| c[k]).sum::<f64>() / 3.0);
++            let key = crate::refine::sorted(t);
++            let over = match chord_cache.get(&key) {
++                Some(&o) => o,
++                None => {
++                    let gp = rumi_core::units::Point3 {
++                        x: rumi_core::units::Length::new(g3[0]),
++                        y: rumi_core::units::Length::new(g3[1]),
++                        z: rumi_core::units::Length::new(g3[2]),
++                    };
++                    let o = closest_point(brep, face, gp)?.distance.value() > chord;
++                    chord_cache.insert(key, o);
++                    o
++                }
+             };
+-            if closest_point(brep, face, gp)?.distance.value() > chord {
++            if over {
+                 let q = proj(g3);
+                 at.push(spade::Point2::new(q[0], q[1]));
++            } else if let Some(fl) = s6 {
++                if let Some((a, cc)) = crate::refine::min_angle_and_circumcentre(corners) {
++                    if a < fl {
++                        let q = proj(cc);
++                        let enc = crate::refine::encroaches(&pc, t, &corners, cc);
++                        ang_at.push((spade::Point2::new(q[0], q[1]), enc));
++                    }
++                }
+             }
+         }
+         let mut done = 0;
+@@ -663,6 +739,37 @@ fn chart(
+                 done += 1;
+             }
+         }
++        let had_chord = done > 0;
++        let n_ang = ang_at.len();
++        if s6.is_some() && !had_chord {
++            if n_ang == 0 {
++                break;
++            }
++            if n_ang >= prev_ang_bad {
++                crate::S6_STOP_NOLOWER.fetch_add(1, Relaxed);
++                break;
++            }
++            prev_ang_bad = n_ang;
++        }
++        for (p, enc) in ang_at {
++            if crate::refine::in_live_face(&pc, p, &live) {
++                insert_uv(&mut pc, p.x, p.y).map_err(|e| fail(format!("insert: {e}")))?;
++                done += 1;
++                crate::S6_CIRC.fetch_add(1, Relaxed);
++                if enc {
++                    crate::S6_ENC_IN.fetch_add(1, Relaxed);
++                }
++            } else {
++                crate::refine::count_off(&pc, p);
++                crate::S6_OFF.fetch_add(1, Relaxed);
++                if enc {
++                    crate::S6_ENC_OFF.fetch_add(1, Relaxed);
++                }
++            }
++        }
++        if s6.is_some() {
++            crate::S6_ROUNDS.fetch_add(1, Relaxed);
++        }
+         if done == 0 {
+             break;
+         }
+diff --git a/crates/rumi-mesh-surf/src/lib.rs b/crates/rumi-mesh-surf/src/lib.rs
+index 44fd1ce..523b8ef 100644
+--- a/crates/rumi-mesh-surf/src/lib.rs
++++ b/crates/rumi-mesh-surf/src/lib.rs
+@@ -37,6 +37,19 @@ pub struct Params {
+ pub static POLE_LIFT_BAD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+ pub static EDGE_PIECES: std::sync::Mutex<Vec<(usize, [usize; 2])>> = std::sync::Mutex::new(Vec::new());
+ pub static FLIPS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++/// Scratch (plan #2351 item 6, #2376): step 6's 3D-angle rule. Circumcentres inserted, skipped (`invert` failed, off the
++/// face), those that encroach a boundary piece (inserted or skipped), the rounds run, and the own-test chord read.
++pub static S6_CIRC: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++pub static S6_INVERT_FAIL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++pub static S6_OFF: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++pub static S6_ENC_IN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++pub static S6_ENC_OFF: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++pub static S6_OFF_KIND: [std::sync::atomic::AtomicUsize; 5] = [const { std::sync::atomic::AtomicUsize::new(0) }; 5];
++pub static S6_ROUNDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++pub static S6_STOP_NOLOWER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++pub static S6_OWN_N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++pub static S6_OWN_OVER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++pub static S6_OWN_MAX_BITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+ pub static CONSTRAINTS: std::sync::Mutex<Vec<[usize; 2]>> = std::sync::Mutex::new(Vec::new());
+ 
+ impl Default for Params {
+diff --git a/crates/rumi-mesh-surf/src/refine.rs b/crates/rumi-mesh-surf/src/refine.rs
+index d6f95ba..fd60829 100644
+--- a/crates/rumi-mesh-surf/src/refine.rs
++++ b/crates/rumi-mesh-surf/src/refine.rs
+@@ -80,10 +80,14 @@ pub(crate) fn refine(
+         * (u1.value() - u0.value()).max(v1.value() - v0.value());
+     let (chord, angle) = (params.chord.length().value(), params.angle.radians());
+     let mut inserted = 0usize;
++    let s6 = s6_floor();
++    let mut prev_ang_bad = usize::MAX;
+     loop {
+         let tris = kept(cdt);
+         let live: HashSet<[usize; 3]> = tris.iter().map(|t| sorted(*t)).collect();
+         let mut bad: Vec<[f64; 2]> = Vec::new();
++        // The 3D-angle rule's candidates: the triangle's index in `tris`, the 3D circumcentre, the triangle's uv centroid.
++        let mut ang_bad: Vec<([usize; 3], [f64; 3], [f64; 2], [[f64; 3]; 3])> = Vec::new();
+         for t in &tris {
+             let uv = t.map(|i| {
+                 let p = cdt.vertex(FixedVertexHandle::from_index(i)).position();
+@@ -103,7 +107,18 @@ pub(crate) fn refine(
+                 .map(|k| (xyz(s)[k] - g(k)).powi(2))
+                 .sum::<f64>()
+                 .sqrt();
+-            if miss > chord || normals_differ(brep, face, &uv.map(wrap), angle) {
++            let corners = t.map(|i| xyz(cache.positions()[node_of[i]]));
++            let chord_bad = miss > chord || normals_differ(brep, face, &uv.map(wrap), angle);
++            if !chord_bad {
++                if let Some(fl) = s6 {
++                    if let Some((a, cc)) = min_angle_and_circumcentre(corners) {
++                        if a < fl {
++                            ang_bad.push((*t, cc, c, corners));
++                        }
++                    }
++                }
++            }
++            if chord_bad {
+                 bad.push(c);
+                 let short = (0..3).any(|k| {
+                     let (p, q) = (uv[k], uv[(k + 1) % 3]);
+@@ -118,10 +133,69 @@ pub(crate) fn refine(
+                 }
+             }
+         }
+-        if bad.is_empty() {
++        if bad.is_empty() && ang_bad.is_empty() {
+             return Ok(());
+         }
++        // "A round leaves the count of bad triangles no lower": no chord-bad triangle and the angle-bad count not under the last round's.
++        if bad.is_empty() && ang_bad.len() >= prev_ang_bad {
++            crate::S6_STOP_NOLOWER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++            return Ok(());
++        }
++        prev_ang_bad = ang_bad.len();
++        crate::S6_ROUNDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+         let before = inserted;
++        for (t, cc, cen, corners) in ang_bad {
++            use std::sync::atomic::Ordering::Relaxed;
++            let enc = encroaches(cdt, t, &corners, cc);
++            let target = Point3 {
++                x: rumi_core::units::Length::new(cc[0]),
++                y: rumi_core::units::Length::new(cc[1]),
++                z: rumi_core::units::Length::new(cc[2]),
++            };
++            let w = wrap(cen);
++            let Ok((ui, vi)) = surface.invert(target, (w[0], w[1])) else {
++                crate::S6_INVERT_FAIL.fetch_add(1, Relaxed);
++                continue;
++            };
++            let mut uv = [ui.value(), vi.value()];
++            for k in 0..2 {
++                if let Some(p) = periods[k] {
++                    uv[k] += p.value() * ((cen[k] - uv[k]) / p.value()).round();
++                }
++            }
++            let at = Point2::new(uv[0] * sc[0], uv[1] * sc[1]);
++            if !in_live_face(cdt, at, &live) {
++                count_off(cdt, at);
++                if std::env::var("SZ_TRACE6").is_ok() {
++                    eprintln!(
++                        "  S6 skip face {}: corners {corners:?} circumcentre {cc:?} uv {uv:?} (centroid {cen:?}) at {:?} locate {:?} encroach {enc}",
++                        face.index(), at, cdt.locate(at)
++                    );
++                }
++                crate::S6_OFF.fetch_add(1, Relaxed);
++                if enc {
++                    crate::S6_ENC_OFF.fetch_add(1, Relaxed);
++                }
++                continue;
++            }
++            let w2 = wrap(uv);
++            let s = surface.evaluate(w2[0], w2[1]).map_err(|e| fail(format!("surface: {e}")))?;
++            let v = insert_uv(cdt, at.x, at.y).map_err(|e| fail(format!("insert: {e}")))?;
++            if v.index() != node_of.len() {
++                return Err(fail("a new vertex has an unexpected index".to_string()));
++            }
++            node_of.push(cache.add_node(s));
++            inserted += 1;
++            crate::S6_CIRC.fetch_add(1, Relaxed);
++            if enc {
++                crate::S6_ENC_IN.fetch_add(1, Relaxed);
++            }
++            if inserted > params.max_points_per_face {
++                return Err(fail(format!("over its insertion budget of {}", params.max_points_per_face)));
++            }
++        }
++        let chord_before = inserted;
++        let had_chord = !bad.is_empty();
+         for c in bad {
+             let at = Point2::new(c[0] * sc[0], c[1] * sc[1]);
+             if !in_live_face(cdt, at, &live) {
+@@ -144,15 +218,64 @@ pub(crate) fn refine(
+                 )));
+             }
+         }
+-        if inserted == before {
++        if had_chord && inserted == chord_before && inserted == before {
+             return Err(fail(format!(
+                 "no bad triangle can be split; over its insertion budget of {}",
+                 params.max_points_per_face
+             )));
+         }
++        if !had_chord && inserted == before {
++            // Every angle-bad triangle was skipped: the loop ends (spec step 6).
++            return Ok(());
++        }
+     }
+ }
+ 
++/// Scratch (plan #2351 item 6, #2376): step 6's 3D-angle rule floor in radians (`SZ_S6ANG`, degrees), if set.
++pub(crate) fn s6_floor() -> Option<f64> {
++    std::env::var("SZ_S6ANG").ok().and_then(|s| s.parse::<f64>().ok()).map(f64::to_radians)
++}
++
++/// The smallest angle of a 3D triangle, in radians, and its circumcentre (None for a degenerate one).
++pub(crate) fn min_angle_and_circumcentre(p: [[f64; 3]; 3]) -> Option<(f64, [f64; 3])> {
++    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
++    let cr = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
++    let n2 = |a: [f64; 3]| a.iter().map(|x| x * x).sum::<f64>();
++    let (ab, ac, bc) = (sub(p[1], p[0]), sub(p[2], p[0]), sub(p[2], p[1]));
++    let n = cr(ab, ac);
++    let nn = n2(n);
++    if nn == 0.0 || !nn.is_finite() {
++        return None;
++    }
++    // Smallest angle is opposite the shortest edge: sin(theta) = shortest / (2 R), R = |ab||ac||bc| / (2 |n|).
++    let shortest = n2(ab).min(n2(ac)).min(n2(bc)).sqrt();
++    let radius = (n2(ab) * n2(ac) * n2(bc)).sqrt() / (2.0 * nn.sqrt());
++    let ang = (shortest / (2.0 * radius)).clamp(0.0, 1.0).asin();
++    let p1 = cr(cr(ab, ac), ab);
++    let p2 = cr(ac, cr(ab, ac));
++    let cc = [0, 1, 2].map(|k| p[0][k] + (n2(ac) * p1[k] + n2(ab) * p2[k]) / (2.0 * nn));
++    Some((ang, cc))
++}
++
++/// True when the 3D point `c` is inside the diametral sphere of a constraint edge of the triangle `t` of `cdt`.
++pub(crate) fn encroaches(cdt: &Cdt, t: [usize; 3], pos3: &[[f64; 3]; 3], c: [f64; 3]) -> bool {
++    for j in 0..3 {
++        let (a, b) = (FixedVertexHandle::from_index(t[j]), FixedVertexHandle::from_index(t[(j + 1) % 3]));
++        let Some(e) = cdt.get_edge_from_neighbors(a, b) else { continue };
++        if !cdt.is_constraint_edge(e.fix().as_undirected()) {
++            continue;
++        }
++        let (p, q) = (pos3[j], pos3[(j + 1) % 3]);
++        let mid = [0, 1, 2].map(|k| 0.5 * (p[k] + q[k]));
++        let r2 = (0..3).map(|k| (p[k] - q[k]).powi(2)).sum::<f64>() / 4.0;
++        let d2 = (0..3).map(|k| (c[k] - mid[k]).powi(2)).sum::<f64>();
++        if d2 < r2 {
++            return true;
++        }
++    }
++    false
++}
++
+ /// Scratch (plan #2351 item 1): spade's angle limit and maximum area in scaled uv, the added vertices lifted to
+ /// nodes; with `circ`, also the step-6 candidate: the 3D circumcentre of each triangle whose radius-edge ratio
+ /// is over 2.5, put into uv by `closest_point`, repeated with spade's limit until nothing is inserted.
+@@ -333,6 +456,20 @@ pub(crate) fn size(
+ /// True when `at` is inside a face of `cdt` (not on an edge, a constraint included, or a vertex) that is one of
+ /// `live`, the kept triangles as sorted vertex indices. An earlier insertion may have re-cut a triangle, or
+ /// the point may fall into an excluded face; either way it is not inserted.
++/// Scratch: why `at` is not in a live face, counted in `S6_OFF_KIND`: 0 on an edge (a constraint included), 1 on a vertex,
++/// 2 outside the triangulation, 3 in a face that is not live (excluded, or re-cut by an earlier insertion this round).
++pub(crate) fn count_off(cdt: &Cdt, at: Point2<f64>) {
++    let k = match cdt.locate(at) {
++        PositionInTriangulation::OnEdge(e) => {
++            if cdt.is_constraint_edge(e.as_undirected()) { 0 } else { 4 }
++        }
++        PositionInTriangulation::OnVertex(_) => 1,
++        PositionInTriangulation::OutsideOfConvexHull(_) | PositionInTriangulation::NoTriangulation => 2,
++        PositionInTriangulation::OnFace(_) => 3,
++    };
++    crate::S6_OFF_KIND[k].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++}
++
+ pub(crate) fn in_live_face(cdt: &Cdt, at: Point2<f64>, live: &HashSet<[usize; 3]>) -> bool {
+     let PositionInTriangulation::OnFace(h) = cdt.locate(at) else {
+         return false;
+diff --git a/crates/rumi-mesh-tet/tests/nodes_probe.rs b/crates/rumi-mesh-tet/tests/nodes_probe.rs
+index cdd541b..7e1f8b7 100644
+--- a/crates/rumi-mesh-tet/tests/nodes_probe.rs
++++ b/crates/rumi-mesh-tet/tests/nodes_probe.rs
+@@ -308,6 +308,54 @@ fn nodes() {
+         rumi_mesh_surf::FLIPS.load(Relaxed),
+         if report.is_pass() { "pass" } else { "FAIL" },
+     );
++    {
++        use std::sync::atomic::Ordering::Relaxed;
++        let fl = std::env::var("SZ_S6ANG").ok().and_then(|s| s.parse::<f64>().ok());
++        let (mut under, mut under_p, mut under_c) = (0, 0, 0);
++        let mut by_face: BTreeMap<String, (usize, f64)> = BTreeMap::new();
++        for (face, ts) in &m.boundary {
++            for t in ts {
++                let p = t.map(|i| xyz(&m.nodes[i]));
++                let (ratio, ang, _) = shape(p);
++                let e = by_face.entry(face.clone()).or_default();
++                e.0 += usize::from(ratio > 2.5);
++                e.1 = e.1.max(ratio);
++                if fl.is_some_and(|f| ang < f) {
++                    under += 1;
++                    let edges = (0..3).map(|j| {
++                        let (a, b) = (t[j], t[(j + 1) % 3]);
++                        [a.min(b), a.max(b)]
++                    });
++                    under_p += usize::from(edges.clone().any(|e| piece_set.contains_key(&e)));
++                    under_c += usize::from(edges.clone().any(|e| constraints.contains(&e)));
++                }
++            }
++        }
++        let own_max = f64::from_bits(rumi_mesh_surf::S6_OWN_MAX_BITS.load(Relaxed));
++        println!(
++            "  S6 [{label}] floor {fl:?} deg: under floor {under} (touching a boundary piece {under_p}, not {}; touching a constraint edge {under_c}); \
++             circumcentres inserted {} (of which encroaching a boundary piece {}), skipped: invert failed {}, off the face or re-cut {} (of which encroaching {}); \
++             off the face by kind [on a constraint edge, on a vertex, outside the triangulation, in a face not live, on another edge] {:?}; rounds {}, stopped on no-lower {}; own chord test (uv faces, final triangles) {} triangles, over {}, max {own_max:.4} mm",
++            under - under_p,
++            rumi_mesh_surf::S6_CIRC.load(Relaxed),
++            rumi_mesh_surf::S6_ENC_IN.load(Relaxed),
++            rumi_mesh_surf::S6_INVERT_FAIL.load(Relaxed),
++            rumi_mesh_surf::S6_OFF.load(Relaxed),
++            rumi_mesh_surf::S6_ENC_OFF.load(Relaxed),
++            rumi_mesh_surf::S6_OFF_KIND.iter().map(|a| a.load(Relaxed)).collect::<Vec<_>>(),
++            rumi_mesh_surf::S6_ROUNDS.load(Relaxed),
++            rumi_mesh_surf::S6_STOP_NOLOWER.load(Relaxed),
++            rumi_mesh_surf::S6_OWN_N.load(Relaxed),
++            rumi_mesh_surf::S6_OWN_OVER.load(Relaxed),
++        );
++        let over: Vec<String> = by_face.iter().filter(|(_, v)| v.0 > 0).map(|(k, v)| format!("{k}: {} over 2.5, worst {:.3}", v.0, v.1)).collect();
++        let worst3: Vec<String> = {
++            let mut v: Vec<_> = by_face.iter().collect();
++            v.sort_by(|a, b| b.1.1.total_cmp(&a.1.1));
++            v.iter().take(3).map(|(k, x)| format!("{k} {:.3}", x.1)).collect()
++        };
++        println!("  S6 per face: worst radius-edge by face (top 3) {worst3:?}; faces over 2.5: {over:?}");
++    }
+     if std::env::var("SZ_NOREC").is_ok() {
+         return;
+     }
