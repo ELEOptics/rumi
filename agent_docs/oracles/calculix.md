@@ -29,7 +29,7 @@ The run's input hashes cover `job.inp`, so the model is part of the run id.
 - Node and face orders (C3D10, the face numbers `*FILM` uses), `*EXPANSION`'s reference temperature and
   `*INITIAL CONDITIONS` come from the CalculiX 2.23 manual or a probe of the pinned binary (the `*FILM`
   face numbers: `inp::tests::film_face_numbers`), never from memory.
-- Element cards (ADR-0058, plan #2980 M3). Ids run over the cell order: tets, then hexes, then wedges, from 1.
+- Element cards (ADR-0058, plan #2980 M3). Ids run over the cell order: tets, hexes, wedges, then pyramids, from 1.
   One `*ELEMENT` card per kind per region, all under the region's `ELSET=REGION<n>`. `C3D8` lists rumi's
   VTK_HEXAHEDRON nodes as they are. `C3D6` lists VTK_WEDGE's as they are, with no swap: rumi's rule is nodes
   1-2-3 counter-clockwise seen from 4-5-6 and positive signed volume. Probe of the pinned `ccx` 2.23
@@ -47,6 +47,11 @@ The run's input hashes cover `job.inp`, so the model is part of the run id.
   (`hex_cross_check.rs::wedge6_matches_c3d6_under_a_varying_temperature`) agree with CalculiX within
   `XCHECK_T` and `XCHECK_U_REL`, and with 6 points they do not (the triplet 8.15e-2 K apart, 5.0e-5 K with the 2).
   Section 6.2.1 ("Eight-node brick element", p. 94) says `C3D8` is fully integrated, 2x2x2 points.
+- A pyramid (ADR-0106, plan #3571) is `C3D8` with its apex listed four times (`n1, n2, n3, n4, a, a, a, a`, the base
+  counter-clockwise seen from the apex), in a heat transfer step as in a static one, as the hexes are (the same
+  element is `DC3D8` there). On a cube of six pyramids the pinned `ccx` gives a linear displacement and temperature
+  exactly (plan #3571, Ground truth), and rumi's conduction agrees within `XCHECK_T`
+  (`rumi-ccx/tests/pyramid_cross_check.rs`).
 - A `C3D8` under a temperature that varies inside it behaves as if the whole hex had the mean of its eight
   nodal temperature changes (inferred from the runs of #3399, not read from a manual): rumi's `Hex8` takes the
   varying temperature, and the two agree within `XCHECK_U_REL` only once rumi takes the mean
@@ -101,7 +106,7 @@ The run's input hashes cover `job.inp`, so the model is part of the run id.
   the step's `*CLOAD` on its dof 1 and the `NGAP` print serve it as they do a gap.
   - Sign: the load is `+F` for a tension `F`, and the reference node's dof 1 reads the opening, positive for tension
     (rumi's `g` and its `-F` have the opposite sign).
-  - Tets are refused, and so are wedges (never checked): on Gmsh tets the card is about 20 times off, cause not
+  - Tets are refused, and so are wedges and pyramids (never checked): on Gmsh tets the card is about 20 times off, cause not
     found, and on a structured `C3D8` bar it is exact (ADR-0079). The tet reference is `*EQUATION` with a gap.
   - Probed with the pinned `ccx` 2.23 (2026-12-22, a 10 x 10 x 20 mm bar of 5 mm `C3D8` cut at mid-length, ends held
     axially, 1000 N; every case below exited 0 with no warning). The normal must point out of the elements whose

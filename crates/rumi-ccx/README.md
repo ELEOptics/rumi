@@ -63,8 +63,9 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
 - `inp::write_model(&VolumeMesh, &Model) -> Result<String, Error>`: the model blocks of `job.inp` both
   analyses share. `inp::Model` carries what one analysis uses: a thermal run fills `k` and `fixed`, a static
   run `materials` and `constraints` (and `t_ref`); `general` and `tensors` hold the general materials and
-  conductivity tensors. It writes `C3D4` or `C3D10`, `C3D8` for `hexes` and `C3D6`
-  for `wedges` (VTK order unchanged), ids over ADR-0058's cell order, one card per kind under the region's `ELSET`.
+  conductivity tensors. It writes `C3D4` or `C3D10`, `C3D8` for `hexes`, `C3D6`
+  for `wedges` (VTK order unchanged) and `C3D8` with the apex listed four times for `pyramids` (ADR-0106), ids over
+  ADR-0058's cell order (pyramids last), one card per cell array under the region's `ELSET`.
 - `Model::equations` (`rumi_fem::Constraint` rows, ADR-0079) are written last as `*EQUATION`: the slave with
   coefficient 1, then each master with `-c`, four `node, dof, coefficient` triples to a line; dofs 1-3, or 11
   when the model has no elastic material. A row with `b` != 0, or a gap `Model::gaps` does not declare, is
@@ -81,7 +82,7 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
 - `Model::sections` (`inp::PretensionSection { faces, normal }`, plan #3304) are written last, each as a `*SURFACE`
   (`PRE<n>`) of `C3D8` faces `(cell, face number 1-6)` and `*PRE-TENSION SECTION` with its normal, on the undivided
   mesh. Section `k`'s reference node is in `NGAP` after the gaps' (`mesh.nodes.len() + gaps + k + 1`); the step loads it with
-  `+F` for a tension `F`, and its dof 1 is the opening, positive for tension. A tet or wedge face (ADR-0079: the card is
+  `+F` for a tension `F`, and its dof 1 is the opening, positive for tension. A tet, wedge or pyramid face (ADR-0079: the card is
   about 20 times off on tets), a repeated face, no face, a normal that does not point out of the faces' cells or is tilted from
   a face's own by more than `PRETENSION_TILT` (1e-5 rad, CR #3413), a cut that stops inside the mesh because a face of it is
   missing (#3388) or a model with no elastic material is `Error::Model`; tests:
@@ -129,6 +130,9 @@ cases the deck refuses. Same needs.
 `cargo test -p rumi-ccx --test pretension -- --nocapture` (row AV, plan #3304) prints both openings: the scripted bolted
 joint, Tet10 at 3 mm, by `*EQUATION` rows and a gap node (O4, needs Gmsh too), and a `C3D8` bar cut across by
 `*PRE-TENSION SECTION` (O5), each within `XCHECK_U_REL` of rumi. Same needs.
+
+`cargo test -p rumi-ccx --test pyramid_cross_check -- --nocapture` (#3582): rumi's and CalculiX's temperatures on
+a cube of six pyramids, within `XCHECK_T`. It needs the CalculiX `.conda` env but not Gmsh.
 
 `cargo test -p rumi-ccx --test hex_cross_check -- --nocapture`: O3 runs rumi and CalculiX on a Hex8 (`C3D8`) and a
 Wedge6 (`C3D6`) mesh and compares u within `XCHECK_U_REL`. It needs the CalculiX `.conda` env but not Gmsh, and

@@ -7,6 +7,7 @@
 //! manual's: a `C3D10` lists its four corners, then the mid-edge nodes of edges 1-2, 2-3, 3-1, 1-4, 2-4, 3-4,
 //! which is the order of `VolumeMesh::tet_mids` (VTK_QUADRATIC_TETRA, ADR-0024). Hexes and wedges are `C3D8`
 //! and `C3D6` in their VTK order unchanged (probes, `calculix.md`), numbered after the tets (ADR-0058).
+//! Pyramids come last and are `C3D8` with the apex listed four times (ADR-0106).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -64,7 +65,7 @@ pub struct Model {
     pub gaps: usize,
     /// Pretension sections written last, each as a `*SURFACE` and `*PRE-TENSION SECTION` (plan #3304).
     /// Section `k`'s reference node follows the gaps' in `NGAP` (rumi node id `mesh.nodes.len() + gaps + k`);
-    /// its dof 1 is the section's opening. A static model only, on `C3D8` faces only.
+    /// its dof 1 is the section's opening. A static model only, on a hex's faces only.
     pub sections: Vec<PretensionSection>,
 }
 
@@ -74,7 +75,7 @@ pub struct Model {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PretensionSection {
     /// The cut's element faces `(cell, face)`, all of the cut (its outline is on the mesh's outside) and all on one side of it: `cell` in ADR-0058's
-    /// cell order, a `C3D8` (the card is about 20 times off on tets, ADR-0079), and `face` CalculiX's number 1-6
+    /// cell order, a hex (`C3D8`; the card is about 20 times off on tets, ADR-0079), and `face` CalculiX's number 1-6
     /// (2 is the top, z-max, of a hex in VTK order).
     pub faces: Vec<(usize, usize)>,
     /// The section's normal, pointing out of the cells of `faces` and within
@@ -327,17 +328,6 @@ fn dof(axis: Axis) -> u8 {
     }
 }
 
-/// A deck has no card for a pyramid yet (ADR-0106).
-fn no_pyramids(mesh: &VolumeMesh) -> Result<(), Error> {
-    if mesh.pyramids.is_empty() {
-        Ok(())
-    } else {
-        Err(bad(
-            "the mesh has pyramids, which a deck does not take yet".into()
-        ))
-    }
-}
-
 /// The shared model blocks of `job.inp` for `mesh` and `model`. A node id outside the mesh, a region with
 /// neither an elastic material nor a conductivity, or a non-finite value is `Error::Model`. So is a
 /// region with both an isotropic and a general material (or conductivity and tensor), a general material
@@ -346,21 +336,21 @@ fn no_pyramids(mesh: &VolumeMesh) -> Result<(), Error> {
 /// conductivity tensor are in different frames. Also `Error::Model`: an equation row with `b` != 0 or a
 /// gap `model.gaps` does not declare (not implemented), a tie tag with quad faces (refused until row AX), a tie tag that is
 /// not a boundary tag, and a tie face that belongs to no tet. And a pretension section with no face, a face
-/// that is not a hex's (a tet's or a wedge's, ADR-0079) or is listed twice, a normal that does not point out
+/// that is not a hex's (a tet's, a wedge's or a pyramid's, ADR-0079) or is listed twice, a normal that does not point out
 /// of the faces' cells or is tilted from a face's own by more than `PRETENSION_TILT`, or an outline that stops
 /// inside the mesh, so a face of the cut is missing (CalculiX would take any of them silently and answer wrong),
 /// or in a model with no elastic material.
 pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
-    no_pyramids(mesh)?;
     let n = mesh.nodes.len();
     let tet10 = !mesh.tet_mids.is_empty();
     if tet10 && mesh.tet_mids.len() != mesh.tets.len() {
         return Err(bad("tet_mids is not parallel to tets".into()));
     }
     let (nt, nh) = (mesh.tets.len(), mesh.hexes.len());
+    let first_pyramid = nt + nh + mesh.wedges.len();
     if mesh.regions.len() != mesh.cell_count() {
         return Err(bad(
-            "regions is not parallel to the cells (tets, hexes, wedges)".into(),
+            "regions is not parallel to the cells (tets, hexes, wedges, pyramids)".into(),
         ));
     }
     let check = |id: usize, what: &str| {
@@ -391,7 +381,7 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
         }
     }
 
-    // Regions in name order, each with its cells in ADR-0058's cell order: tets, then hexes, then wedges.
+    // Regions in name order, each with its cells in ADR-0058's cell order: tets, hexes, wedges, then pyramids.
     let mut regions: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (c, r) in mesh.regions.iter().enumerate() {
         regions.entry(r.as_str()).or_default().push(c);
@@ -400,18 +390,25 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
     for (i, (name, cells)) in regions.iter().enumerate() {
         writeln!(out, "** region {}", name.escape_debug()).unwrap();
         // One card per kind present, all under the region's ELSET. VTK_HEXAHEDRON and VTK_WEDGE order are
-        // the manual's `C3D8` and `C3D6` order (probes of the pinned ccx, calculix.md, Element cards).
+        // the manual's `C3D8` and `C3D6` order (probes of the pinned ccx, calculix.md, Element cards). A pyramid
+        // is a `C3D8` with its top four nodes in one place (ADR-0106).
         for (kind, lo, hi) in [
             (tet_kind, 0, nt),
             ("C3D8", nt, nt + nh),
-            ("C3D6", nt + nh, usize::MAX),
+            ("C3D6", nt + nh, first_pyramid),
+            ("C3D8", first_pyramid, usize::MAX),
         ] {
             let mut first = true;
             for &c in cells.iter().filter(|&&c| c >= lo && c < hi) {
-                let mut ids = match kind {
-                    "C3D8" => mesh.hexes[c - nt].to_vec(),
-                    "C3D6" => mesh.wedges[c - nt - nh].to_vec(),
-                    _ => mesh.tets[c].to_vec(),
+                let mut ids = if c >= first_pyramid {
+                    let [a, b, d, e, apex] = mesh.pyramids[c - first_pyramid];
+                    vec![a, b, d, e, apex, apex, apex, apex]
+                } else if c >= nt + nh {
+                    mesh.wedges[c - nt - nh].to_vec()
+                } else if c >= nt {
+                    mesh.hexes[c - nt].to_vec()
+                } else {
+                    mesh.tets[c].to_vec()
                 };
                 if kind == tet_kind && tet10 {
                     ids.extend(mesh.tet_mids[c]);
@@ -742,6 +739,15 @@ const WEDGE_FACES: [&[usize]; 5] = [
     &[2, 5, 3, 0],
 ];
 
+/// Corner indices of a pyramid's faces, the base then the four sides, wound as [`HEX_FACES`] are.
+const PYRAMID_FACES: [&[usize]; 5] = [
+    &[0, 1, 2, 3],
+    &[0, 4, 1],
+    &[1, 4, 2],
+    &[2, 4, 3],
+    &[3, 4, 0],
+];
+
 /// The edges, smaller node first, of the faces on the mesh's outside: those no other cell has the other way round.
 fn outer_edges(mesh: &VolumeMesh) -> BTreeSet<[usize; 2]> {
     // A face from its least node on, so the same winding is the same key.
@@ -766,6 +772,9 @@ fn outer_edges(mesh: &VolumeMesh) -> BTreeSet<[usize; 2]> {
     }
     for wedge in &mesh.wedges {
         WEDGE_FACES.iter().for_each(|f| add(wedge, f));
+    }
+    for pyramid in &mesh.pyramids {
+        PYRAMID_FACES.iter().for_each(|f| add(pyramid, f));
     }
     open.iter().flat_map(|face| edges(face)).collect()
 }
@@ -887,7 +896,8 @@ fn section_face(mesh: &VolumeMesh, cell: usize, face: usize) -> Result<[usize; 4
         ));
     }
     let Some(hex) = mesh.hexes.get(cell - nt) else {
-        return other("wedge");
+        let wedge = cell < nt + mesh.hexes.len() + mesh.wedges.len();
+        return other(if wedge { "wedge" } else { "pyramid" });
     };
     let corners = face.checked_sub(1).and_then(|f| HEX_FACES.get(f));
     corners
@@ -979,7 +989,6 @@ fn write_static(
 /// non-finite value is `Error::Model`. So is a `Step::Transient` unless `0 < dt <= total` holds, or when
 /// `ceil(total / dt)` is over 1e7 increments (the step's `INC` is that count plus one).
 pub fn write_step(mesh: &VolumeMesh, step: &Step) -> Result<String, Error> {
-    no_pyramids(mesh)?;
     let mut out = String::from("*STEP\n");
     match step {
         Step::Thermal { convection } => {
@@ -2111,6 +2120,55 @@ mod tests {
                 "{wedged:?}: {got:?}"
             );
         }
+    }
+
+    /// oracle: spec ADR-0106 (a pyramid is `C3D8` with the apex listed four times) and ADR-0058's cell order
+    /// (tets, hexes, wedges, pyramids): ids run over it, and a region's pyramids share its `ELSET`.
+    #[test]
+    fn pyramid_card_repeats_the_apex() {
+        let mut mesh = cells_mesh(1, 1, 1, &["a", "b", "a", "a"]);
+        mesh.pyramids = vec![[0, 1, 2, 3, 8]];
+        let inp = write_model(&mesh, &model_ab()).unwrap();
+        assert!(
+            inp.contains(
+                "*ELEMENT, TYPE=C3D6, ELSET=REGION1\n3, 1, 2, 3, 4, 5, 6\n\
+                 *ELEMENT, TYPE=C3D8, ELSET=REGION1\n4, 1, 2, 3, 4, 9, 9, 9, 9\n"
+            ),
+            "{inp}"
+        );
+        mesh.pyramids[0][4] = 12;
+        let e = write_model(&mesh, &model_ab()).unwrap_err().to_string();
+        assert!(e.contains("element node 12"), "{e}");
+    }
+
+    /// Given two stacked hexes with a pyramid on each one's `x = 1` face and a tet between the two pyramids; when the
+    /// face between the hexes is cut; then the cut stops inside the mesh at their shared `x = 1` edge. A pyramid's
+    /// face is not one the card takes.
+    /// oracle: closed-form the faces round the edge of nodes 5 and 6 close up, so it is not on the mesh's outside
+    #[test]
+    fn a_section_beside_pyramids_sees_them() {
+        let mut mesh = stacked_hexes();
+        mesh.nodes.extend([pt(2.0, 0.5, 0.5), pt(2.0, 0.5, 1.5)]);
+        mesh.tets = vec![[5, 12, 6, 13]];
+        mesh.wedges.clear();
+        mesh.pyramids = vec![[1, 2, 6, 5, 12], [5, 6, 10, 9, 13]];
+        mesh.regions = vec!["a".into(); 5];
+        let write = |faces: &[(usize, usize)]| {
+            write_model(
+                &mesh,
+                &Model {
+                    sections: vec![section(faces, [0.0, 0.0, 1.0])],
+                    ..model()
+                },
+            )
+        };
+        let e = write(&[(1, 2)]).unwrap_err().to_string();
+        assert!(
+            e.contains("inside the mesh, at the edge of nodes 5 and 6"),
+            "{e}"
+        );
+        let e = write(&[(3, 1)]).unwrap_err().to_string();
+        assert!(e.contains("pyramid cell 3"), "{e}");
     }
 
     #[test]

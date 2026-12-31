@@ -26,7 +26,7 @@ IO and the mesh checkers are E4-02.
 
 - Pyramids are written to VTK and `export.json` and read back from VTK. Of the solves only steady conduction takes them: `split_interface`,
   `merge::drop_regions`, `write_export_modal`, `write_export_series`, the other solves, reactions and stresses of
-  `rumi-fem` and the CalculiX deck writer refuse them by name. The mesh checks of `rumi-validate` read them: its six mesh checks and
+  `rumi-fem` refuse them by name; the CalculiX deck writer takes them. The mesh checks of `rumi-validate` read them: its six mesh checks and
   `validate_cells` hold a mesh with pyramids as one (shared faces, outward skin, a right-handed corner at each of a
   pyramid's four base corners), while `constrained_delaunay` refuses it. Its tet measures (the dihedral histogram,
   `low_angles`, `folded`) read tets only.

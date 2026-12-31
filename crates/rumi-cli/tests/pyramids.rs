@@ -308,13 +308,15 @@ fn each_run_refuses_a_pyramid() {
 }
 
 #[test]
-fn no_calculix_deck_holds_a_pyramid() {
+fn a_calculix_deck_takes_a_pyramid() {
+    // oracle: spec ADR-0106 (`C3D8` with the apex listed four times)
     let mesh = pyramid();
     let model = rumi_ccx::inp::Model {
         k: BTreeMap::from([("a".to_string(), Conductivity::new(1.0))]),
         ..Default::default()
     };
-    says_pyramids("write_model", rumi_ccx::inp::write_model(&mesh, &model));
+    let deck = rumi_ccx::inp::write_model(&mesh, &model).expect("write_model");
+    assert!(deck.contains("*ELEMENT, TYPE=C3D8, ELSET=REGION1\n1, 1, 2, 3, 4, 5, 5, 5, 5\n"));
     let step = rumi_ccx::inp::Step::Thermal { convection: &[] };
-    says_pyramids("write_step", rumi_ccx::inp::write_step(&mesh, &step));
+    rumi_ccx::inp::write_step(&mesh, &step).expect("write_step");
 }
