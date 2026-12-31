@@ -68,6 +68,10 @@ for each part, is in [the mesher census](../agent_docs/knowledge/16-under-bar-ce
   how many nodes moved, which faces they left and by about how much. Of the 42 parts in this repository that Gmsh can
   mesh, 15 needed that at one or more element sizes. No edge ends up flatter than in a linear mesh. Where such a face
   has to be exact, use rumi's own mesher or a smaller size.
+- **A linear mesh from Gmsh can cut off small round features.** This happens where the elements are about as long as the
+  radius, or longer. rumi then warns, and says where, how far the mesh lies off the part and which element size would follow
+  it. Of the 43 parts in this repository that Gmsh can mesh with linear elements, 11 got this warning at one or more
+  element sizes. A quadratic mesh that rumi repaired can lie that far off too, and gets the same warning: 9 parts did.
 
 ### Lenses as hexahedra
 

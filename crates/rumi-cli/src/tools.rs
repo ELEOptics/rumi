@@ -1885,27 +1885,39 @@ fn mesher_of(run: &Run, field: &str) -> Result<Mesher, ToolError> {
 const OF_THE_GMSH_MESH: &str = "This is of the Gmsh mesh before hex_solids replaced its lenses: the hexahedra have \
                                 faces of their own, which no repair moved";
 
-/// What the mesh run `run` (request `field`) warns of, by its mesher. A `hex-lenses` run keeps nothing of its own: it
-/// gives what the Gmsh run it was made from keeps, and says that this is of the mesh before the lenses were replaced, also on
-/// stderr, where the Gmsh step printed its texts before that.
+/// What the mesh run `run` (request `field`) warns of, by its mesher. A `hex-lenses` run gives what the Gmsh run it was made
+/// from keeps of a repair, and says that this is of the mesh before the lenses were replaced; then what it keeps of the comparison of its
+/// own mesh with the part (ADR-0101). On stderr too, where the Gmsh step printed all of its texts before the lenses were replaced.
 fn run_warnings(run: &Run, field: &str, runs_root: &Path) -> Result<Vec<String>, ToolError> {
+    let gmsh = |e: rumi_mesh_gmsh::Error| err(gmsh_error_kind(&e), e.to_string());
     match mesher_of(run, field)? {
-        Mesher::Gmsh => rumi_mesh_gmsh::run_warnings(&run.dir)
-            .map_err(|e| err(gmsh_error_kind(&e), e.to_string())),
+        Mesher::Gmsh => rumi_mesh_gmsh::run_warnings(&run.dir).map_err(gmsh),
         Mesher::Inhouse => rumi_mesh_inhouse::run_warnings(&run.dir).map_err(|e| core_error(&e)),
         Mesher::HexLenses => {
-            let mut texts = Vec::new();
+            let (mut texts, mut said) = (Vec::new(), Vec::new());
             for made_from in &run.manifest.upstream {
-                let gmsh_run = open_run(field, made_from.as_str(), runs_root)?;
-                for text in run_warnings(&gmsh_run, field, runs_root)? {
-                    texts.push(format!("{text}. {OF_THE_GMSH_MESH}"));
+                let made_from = open_run(field, made_from.as_str(), runs_root)?;
+                if !rumi_mesh_gmsh::run_warnings(&made_from.dir)
+                    .map_err(gmsh)?
+                    .is_empty()
+                {
+                    said = vec![OF_THE_GMSH_MESH.to_string()];
                 }
+                let repairs = rumi_mesh_gmsh::repair_warnings(&made_from.dir).map_err(gmsh)?;
+                texts.extend(
+                    repairs
+                        .iter()
+                        .map(|text| format!("{text}. {OF_THE_GMSH_MESH}")),
+                );
             }
-            if !texts.is_empty() {
+            let own = hex_lenses::off_part(&run.dir).map_err(|e| core_error(&e))?;
+            said.extend_from_slice(&own);
+            texts.extend(own);
+            for text in said {
                 // Not `eprintln!`, which panics when stderr is closed: the mesh is made.
                 let _ = std::io::Write::write_fmt(
                     &mut std::io::stderr(),
-                    format_args!("warning: {OF_THE_GMSH_MESH}\n"),
+                    format_args!("warning: {text}\n"),
                 );
             }
             Ok(texts)

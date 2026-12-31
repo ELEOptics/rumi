@@ -66,7 +66,20 @@ face has to be exact, as an optical surface may, use `mesher: inhouse` or a smal
 line of its own on stderr.
 A mesh run from an older rumi is not repaired but refused (`invalid_mesh` below) or warned of: start again from the mesh step.
 
-Over MCP the `mesh` and `inspect` results also carry `hit` (true when the run was reused). A `mesh`, `thermal_steady` or `thermal_transient` result with a `warnings` list needs a look before you go on. A thermal result repeats what its mesh run keeps, which is everything below but the first. With either mesher, an element with an angle under 15 degrees (`warn_angle_deg` sets another angle) makes results near it less accurate: the text gives the worst angle, how many elements are under it and where the worst one is (with `hex_solids`, only the tets are measured and counted), and a smaller `size_mm` usually helps. With `gmsh`, folded `quadratic` elements were repaired (above); with `hex_solids` the text is of the Gmsh mesh before the lenses were replaced, and says so, and only a smaller `size_mm` helps there, since `mesher: inhouse` takes no `hex_solids`. With `inhouse`, the file's own edges lie off its faces by more than the mesh's error limit (the text says by how much, and when the file may have been read wrongly), a thin wall was meshed without its size cap, a face is still farther from the true surface than its chord (the text says how far), the mesher stopped adding nodes at its limit, so some angles may be lower than they could be, or surface triangles are under the `min_angle_deg` you asked for.
+A mesh from Gmsh can also cut off a small round feature, when its elements are about as long as the feature's radius or longer. With
+`linear` elements of 3.2 mm, a ring with rims of 1.5 mm radius (`fixtures/step/nist/nist_ftc_11_asme1_rb.stp`) loses 16 % of its volume.
+A `quadratic` mesh follows such a feature better, but where rumi had to repair it, it can lie as far off. Such a mesh is made with a warning,
+in the same places (ADR-0101); a repaired one then has two. The text says how far the mesh lies off the part, on which face, where, and
+what would follow it. With `hex_solids` it is about the mesh with the lenses replaced, whose hexahedra always follow their part closely
+enough. Try `elements_per_turn` 12 first: it refines the round faces only, but Gmsh fails with it on some parts. A `min_size_mm` above the
+size in the text keeps either from working: leave it out, as the text then says. The element size in the text holds for the whole part, so
+it can make a much larger mesh. Without `hex_solids`, `mesher: inhouse` follows round faces by itself. If the results you need don't
+depend on that face, go on with the mesh you have. A mesh without the warning can still be too coarse: with seven elements round it, a bar
+has lost 13 % of its section. When rumi can't read the STEP file, or not all of its faces, the text says that the mesh was not compared.
+When it names a lens of `hex_solids`, that lens may have another shape there than its solid. A mesh that an older rumi made was not
+compared either, and `inspect` does not say so: run `mesh` again.
+
+Over MCP the `mesh` and `inspect` results also carry `hit` (true when the run was reused). A `mesh`, `thermal_steady` or `thermal_transient` result with a `warnings` list needs a look before you go on. A thermal result repeats what its mesh run keeps, which is everything below but the first. With either mesher, an element with an angle under 15 degrees (`warn_angle_deg` sets another angle) makes results near it less accurate: the text gives the worst angle, how many elements are under it and where the worst one is (with `hex_solids`, only the tets are measured and counted), and a smaller `size_mm` usually helps. With `gmsh`, folded `quadratic` elements were repaired, or the mesh lies far off its part or was not compared with it (both above). With `hex_solids` the repair's text is of the Gmsh mesh before the lenses were replaced, and says so, and only a smaller `size_mm` helps there, since `mesher: inhouse` takes no `hex_solids`. With `inhouse`, the file's own edges lie off its faces by more than the mesh's error limit (the text says by how much, and when the file may have been read wrongly), a thin wall was meshed without its size cap, a face is still farther from the true surface than its chord (the text says how far), the mesher stopped adding nodes at its limit, so some angles may be lower than they could be, or surface triangles are under the `min_angle_deg` you asked for.
 
 `faces` names a STEP's faces on the in-house path, where no `<stem>.faces.json` is read: each entry is
 `{"tag", "surface", "at_mm", "solid"}`, a `surface` (`{"kind": "plane", "point_mm", "normal"}`, `sphere`
@@ -162,7 +175,7 @@ a lens may touch no part but the barrel.
 
 Gmsh meshes the whole STEP as without the field, then a second run (`hex-lenses`, upstream the Gmsh run) replaces
 the lens solids. Its id is the result's `run_id`, the same parts and `size_mm` hit it, and `mesh.vtk`,
-`tags.json` and `ties.json` are in its directory. The result (MCP; the CLI prints the run id only) has `faces`
+`tags.json` and `ties.json` are in its directory, with `off_part.json` when the mesh was warned of (ADR-0101). The result (MCP; the CLI prints the run id only) has `faces`
 with the quad faces, `regions`, and `hexes`, `wedges` and `ties`
 (`[{"slave": "barrel:lens1", "master": "lens1:seat0"}, ...]`). Check: one tie per lens, and the faces you load are
 in `faces`.
