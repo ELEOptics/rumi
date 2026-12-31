@@ -1,6 +1,6 @@
 # ADR-0105: The modal solve allows for rounding, searches a wider space once it is slow, and never reads a held part as free
 
-Status: proposed (built in the pull request that adds this file; issues [#3528] and [#3606])
+Status: accepted (2026-12-30, by the user; built in the pull request that adds this file; issues [#3528] and [#3606])
 Date: 2026-12-30
 
 Amends ADR-0066 (Eigen-solver, steps 3 and 4, and Rigid-body modes). Builds on ADR-0104 (more than 100 modes).
@@ -27,7 +27,7 @@ The old message advised "ask for fewer modes or refine the mesh". One mode is th
 
 ## Decision
 
-The user accepts these four sentences:
+The user accepted these four sentences (2026-12-30):
 
 1. **An eigenvalue has settled when it moved, in the last iteration, by at most the larger of 1e-9 of itself (`MODAL_EIGENVALUE`) and
    ε · s (the new `rumi_core::tolerance::MODAL_ROUND_OFF`).** Here s is the mode's scale: tr(K)/tr(M) with every component weighted by its square in
@@ -131,7 +131,7 @@ Over 100 modes the block is so large that these solves end within 20 iterations,
   as soon as they are used, so the measured peak is not higher.
 - ADR-0104 says that up to 100 modes nothing changes. That now holds only for solves that end within 20 iterations.
 - A held part that was reported at 0 Hz now gets a frequency, or a refusal when that is too low. `rigid_modes` is 0 for it, and base shake runs.
-- When this is accepted, ADR-0066 gets a line under Eigen-solver and under Rigid-body modes that points here.
+- ADR-0066 has a line under Eigen-solver and under Rigid-body modes that points here.
 
 [#3528]: https://github.com/ELEOptics/rumi/issues/3528
 [#3606]: https://github.com/ELEOptics/rumi/issues/3606
