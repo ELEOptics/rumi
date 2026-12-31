@@ -24,9 +24,9 @@ pub use recover::{Flip, Recovered, RecoveredPatch, Steiner, recover};
 pub use refine::{DEFAULT_RADIUS_EDGE, RadiusEdge, Refined, refine};
 pub use refine::{
     Frozen, Restored, refine_frozen, refine_frozen_graded, refine_frozen_sized,
-    refine_restored_graded, restore_walls,
+    refine_restored_graded, refine_restored_graded_within, restore_walls,
 };
-pub use split::recover_split;
+pub use split::{recover_split, recover_split_within};
 
 use std::collections::HashMap;
 
@@ -41,6 +41,41 @@ use triangulation::Triangulation;
 const HULL_TAG: &str = "hull";
 /// The region of every tet.
 const REGION: &str = "delaunay";
+
+/// The default of both [`SearchLimits`] (count, steps per tet stored). A walk in a Delaunay mesh visits no tet twice (Edelsbrunner 1990,
+/// "An acyclicity theorem for cell complexes in d dimensions"), so it takes at most 1. A mesh with swapped walls may not be Delaunay, and there
+/// the walk can go around a loop a few times before its random order leads it out. Measured: at most 0.38 in a mesh of a few tets, 0.12 from
+/// 1,000 tets up, over the tests and 38 runs of NIST parts.
+pub const DEFAULT_SEARCH_STEPS_PER_TET: u32 = 10;
+
+/// The most steps one search for the tet that holds a point may take, as a multiple of the tets stored at that moment. They guard against a
+/// walk that goes in circles ([`TetError::Circling`]), so neither changes a mesh whose walks stay below it. Each is at least 1: with 0 every walk
+/// is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SearchLimits {
+    /// For a search that crosses every face: the points of the surface and the splits of its edges ([`Search::Find`]).
+    pub find_steps_per_tet: u32,
+    /// For a search that stops at walls: the points added inside the solid ([`Search::Place`]).
+    pub place_steps_per_tet: u32,
+}
+
+impl Default for SearchLimits {
+    fn default() -> Self {
+        Self {
+            find_steps_per_tet: DEFAULT_SEARCH_STEPS_PER_TET,
+            place_steps_per_tet: DEFAULT_SEARCH_STEPS_PER_TET,
+        }
+    }
+}
+
+/// Which search went in circles ([`TetError::Circling`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Search {
+    /// For the tet that holds a point of the surface or of a split edge.
+    Find,
+    /// For the tet that holds a point to add inside the solid, up to the first wall.
+    Place,
+}
 
 /// Why a point set or surface was not tetrahedralized (`tetrahedralize`, `recover` for E4-07, `refine` for E4-08).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -138,6 +173,18 @@ pub enum TetError {
         /// The rounds made, each a set of subsegment splits and a new recovery.
         rounds: usize,
     },
+    /// A search for the tet that holds a point took more steps than its limit in [`SearchLimits`] allows: it was going in circles.
+    #[error(
+        "the search for the element that holds a point was going in circles: stopped after {steps} steps, over {limit} for each element"
+    )]
+    Circling {
+        /// Which search.
+        search: Search,
+        /// The steps it made.
+        steps: u64,
+        /// The limit it passed, in steps per tet stored.
+        limit: u32,
+    },
     /// The surface is not one closed outward shell, or the carve or a Steiner point found it inconsistent;
     /// `refine` returns it when an interior tet is still bad once the queue is empty.
     #[error("invalid surface: {detail}")]
@@ -162,6 +209,11 @@ pub fn tetrahedralize(points: &[Point3]) -> Result<VolumeMesh, TetError> {
 
 /// The Delaunay triangulation of `points`, with the refusals of `tetrahedralize`.
 pub(crate) fn delaunay(points: &[Point3]) -> Result<Triangulation, TetError> {
+    delaunay_within(points, DEFAULT_SEARCH_STEPS_PER_TET)
+}
+
+/// [`delaunay`] with at most `limit` steps per tet stored in each walk.
+pub(crate) fn delaunay_within(points: &[Point3], limit: u32) -> Result<Triangulation, TetError> {
     if points.len() < 4 {
         return Err(TetError::TooFewPoints);
     }
@@ -171,7 +223,7 @@ pub(crate) fn delaunay(points: &[Point3]) -> Result<Triangulation, TetError> {
     let seed = seed(points).ok_or(TetError::Coplanar)?;
     let mut tri = Triangulation::from_seed(points, seed).ok_or(TetError::Coplanar)?;
     for x in (0..points.len()).filter(|i| !seed.contains(i)) {
-        tri.insert_at(x as u32);
+        tri.insert_at_within(x as u32, limit)?;
     }
     Ok(tri)
 }

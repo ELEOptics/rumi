@@ -538,6 +538,20 @@ pub const ACOS_ORDER_SLACK: RelTol = RelTol(Ratio::new(4.0 * f64::EPSILON));
 /// termination guard; the measured parts need 1 to 6 rounds; NIST ftc_10 ap242-e2 needs all 6 (CR #3419).
 pub const RESTORE_SPLIT_ROUNDS: usize = 6;
 
+/// Rounds that split walls still further from the true surface than their chord (spec E4-09, "Split to recover", #3364).
+/// 6 (count), as `RESTORE_SPLIT_ROUNDS`. A quad still past its chord after them is kept, and the run warns of it. Measured:
+/// at most 2 rounds.
+pub const WALL_SPLIT_ROUNDS: usize = 6;
+
+/// Rounds that give one solid's splits of a shared edge to the solids it bonds to (spec E4-09, "Shared splits"). 6 (count),
+/// as `RESTORE_SPLIT_ROUNDS`: a termination guard, after which the refusal stands. Measured: 1 round.
+pub const SHARED_SPLIT_ROUNDS: usize = 6;
+
+/// Rounds that put one solid's wall swap on a bonded face into both solids (spec E4-09). 6 (count), as
+/// `RESTORE_SPLIT_ROUNDS`: a termination guard, after which the boundary check refuses a quad they still disagree on.
+/// Measured: 1 round.
+pub const SHARED_SWAP_ROUNDS: usize = 6;
+
 /// Facet rounds before a patch's refusal (spec E4-07 step 6.2 (5), CR #3294): when no fill and no expansion recovers a
 /// patch, each round splits the patch's outline subsegments that a node of the surface strictly encroaches and recovers
 /// again (Si and Gärtner 2010, section 6: Steiner points on segments make the subsegments Delaunay). 8 (count), the
@@ -684,8 +698,9 @@ pub const TRANSIENT_STEP_REL: RelTol = RelTol(Ratio::new(1e-9));
 
 /// A `job.dat` table belongs to an output time when its printed time differs from the output time by at
 /// most this fraction of it (spec E5-06). 1e-7 (RelTol, dimensionless). ccx prints the time to 8
-/// significant digits, up to 5e-8 relative, so 1e-7 holds with a factor 2; consecutive tables differ by
-/// 1/n relative, above 1e-7 up to 1e7 steps. `TRANSIENT_STEP_REL` (1e-9) would reject a valid table.
+/// significant digits, up to 5e-8 relative, so 1e-7 holds with a factor 2. Consecutive tables differ by
+/// 1/n relative, so above 6.7e6 steps two can be within it, and the nearest is taken, which is the right one
+/// up to 1e7 steps. `TRANSIENT_STEP_REL` (1e-9) would reject a valid table.
 pub const TRANSIENT_CCX_TIME_REL: RelTol = RelTol(Ratio::new(1e-7));
 
 /// rumi's transient field and CalculiX's `*HEAT TRANSFER, DIRECT` agree on one mesh when every node differs
@@ -1162,6 +1177,14 @@ mod tests {
     fn the_restoring_step_has_six_split_rounds() {
         // oracle: the user's answer on #3223 (CR (A'), E4-08 step 1): `RESTORE_SPLIT_ROUNDS` = 6
         assert_eq!(RESTORE_SPLIT_ROUNDS, 6);
+    }
+
+    #[test]
+    fn the_other_split_rounds_are_six_too() {
+        // oracle: spec E4-09, "Split to recover" and "Shared splits", and its swaps on a bonded face: 6 rounds each
+        for rounds in [WALL_SPLIT_ROUNDS, SHARED_SPLIT_ROUNDS, SHARED_SWAP_ROUNDS] {
+            assert_eq!(rounds, 6);
+        }
     }
 
     #[test]

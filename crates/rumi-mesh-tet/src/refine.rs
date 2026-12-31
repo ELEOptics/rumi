@@ -22,7 +22,7 @@ use crate::recover::{REGION, Steiner, carve};
 use crate::restore::{flatten, restore};
 use crate::subdivide::{Complex, Refused, circumcircle};
 use crate::triangulation::{INFINITE, TetId};
-use crate::{Recovered, TetError, within_coincident};
+use crate::{DEFAULT_SEARCH_STEPS_PER_TET, Recovered, SearchLimits, TetError, within_coincident};
 
 /// The radius-edge bound: a tet whose circumradius over its shortest edge is above it is bad. Above 2, the spec's
 /// termination argument (Shewchuk 1998; Cheng, Dey and Shewchuk 2012, ch. 8).
@@ -414,6 +414,8 @@ struct Driver {
     /// ADR-0083's size field under `max_edge`, for the graded driver.
     grade: Option<Grade>,
     max_nodes: usize,
+    /// The most steps of a walled insertion's walk for each tet stored ([`SearchLimits::place_steps_per_tet`]).
+    walk_limit: u32,
     steiner: Vec<Steiner>,
     /// The nodes whose tets the input-derived exception covers, and the subsegments of acute dihedral segments.
     exc_nodes: FastSet<u32>,
@@ -454,6 +456,7 @@ impl Driver {
             max_edge,
             grade: None,
             max_nodes,
+            walk_limit: DEFAULT_SEARCH_STEPS_PER_TET,
             steiner: Vec::new(),
             seg_q: Vec::new(),
             seg_in: FastSet::default(),
@@ -768,6 +771,7 @@ impl Driver {
                     any |= self.split_walls(others)?;
                 }
             }
+            Err(Refused::Circling(e)) => return Err(e),
             Err(Refused::Coincident | Refused::Failed) => {}
         }
         if any {
@@ -807,6 +811,7 @@ impl Driver {
                 }
                 Ok(any)
             }
+            Err(Refused::Circling(e)) => Err(e),
             Err(_) => Ok(false),
         }
     }
@@ -921,14 +926,15 @@ impl Driver {
             y: Length::new(centre[1]),
             z: Length::new(centre[2]),
         };
-        match self.c.store.insert_walled_with(
+        match self.c.store.insert_walled_within(
             at,
             id as TetId,
             &self.c.segs,
             &self.c.walls,
             &mut self.changed,
             self.frozen,
-        ) {
+            self.walk_limit,
+        )? {
             Walled::Inserted(_) if self.frozen => {
                 self.inserted += 1;
                 self.track();
@@ -1156,6 +1162,7 @@ pub fn refine_frozen(
         None,
         None,
         max_nodes,
+        SearchLimits::default(),
     )
 }
 
@@ -1183,6 +1190,7 @@ pub fn refine_frozen_sized(
         Some(l),
         None,
         max_nodes,
+        SearchLimits::default(),
     )
 }
 
@@ -1208,6 +1216,7 @@ pub fn refine_frozen_graded(
         Some(l),
         Some(g),
         max_nodes,
+        SearchLimits::default(),
     )
 }
 
@@ -1221,8 +1230,22 @@ pub fn refine_restored_graded(
     slope: Ratio,
     max_nodes: usize,
 ) -> Result<Frozen, TetError> {
+    let limits = SearchLimits::default();
+    refine_restored_graded_within(restored, bound, max_edge, slope, max_nodes, limits)
+}
+
+/// [`refine_restored_graded`] with the caller's limits on its searches: `Circling` past [`SearchLimits::place_steps_per_tet`]. With the
+/// default limits it is that call.
+pub fn refine_restored_graded_within(
+    restored: Restored,
+    bound: RadiusEdge,
+    max_edge: Length,
+    slope: Ratio,
+    max_nodes: usize,
+    limits: SearchLimits,
+) -> Result<Frozen, TetError> {
     let (l, g) = field(max_edge, slope)?;
-    refined_from(restored, bound, Some(l), Some(g), max_nodes)
+    refined_from(restored, bound, Some(l), Some(g), max_nodes, limits)
 }
 
 /// ADR-0083's size bound (mm) and slope; `InvalidBound` when either is not finite and positive.
@@ -1289,6 +1312,7 @@ fn refined_from(
     max_edge: Option<f64>,
     slope: Option<f64>,
     max_nodes: usize,
+    limits: SearchLimits,
 ) -> Result<Frozen, TetError> {
     let Restored {
         input,
@@ -1298,6 +1322,7 @@ fn refined_from(
     let mut d = Driver::new(&input, bound.value().value(), max_edge, max_nodes);
     d.grade = slope.map(|g| Grade::new(&input, g));
     d.frozen = true;
+    d.walk_limit = limits.place_steps_per_tet;
     d.seed();
     d.run()?;
     d.finished()?;
