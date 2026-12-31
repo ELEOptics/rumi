@@ -131,3 +131,4 @@ The acceptance tests are written and passed in the item's one commit, never comm
 - 2026-12-31 #3633 (user): accept
 - 2026-12-31 CR #3632 (user, #3633): accept. Item #3653.
 - 2026-12-31 headless: review M1 round 5: 1 blocking, spec E3-06 no longer says how a B-spline surface treats a sample at a pole, a side effect of #3624, CR #3654. The spec is Core, so it goes to the user. One blocking finding in each of rounds 3, 4 and 5 also trips the review breaker, which is the user's too. The code has no open finding (row: Split, CR triage, commit order, wave dispatch).
+- 2026-12-31 #3655 (user): accept
