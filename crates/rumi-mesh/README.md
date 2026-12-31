@@ -24,9 +24,10 @@ IO and the mesh checkers are E4-02.
 - `VolumeMesh::cell_count() -> usize`: the cells of every kind, the length `regions` must have.
   `VolumeMesh::is_all_tets() -> bool`: no hex, wedge or pyramid. Use these two, never a sum or a per-kind test.
 
-- Pyramids are written to VTK and `export.json` and read back from VTK. Of the solves only steady conduction takes them: `split_interface`,
-  `merge::drop_regions`, `write_export_modal`, `write_export_series`, the other solves, reactions and stresses of
-  `rumi-fem` refuse them by name; the CalculiX deck writer takes them. The mesh checks of `rumi-validate` read them: its six mesh checks and
+- Pyramids are written to VTK and `export.json` and read back from VTK. Of the solves steady conduction and the
+  isotropic elastic solve take them, with its reactions and the stresses (`rumi-fem`; a Tet10 beside them needs
+  `shared_edge_rows`): `split_interface`, `merge::drop_regions`, `write_export_modal`, `write_export_series` and
+  `rumi-fem`'s tet-only features refuse them by name; the CalculiX deck writer takes them. The mesh checks of `rumi-validate` read them: its six mesh checks and
   `validate_cells` hold a mesh with pyramids as one (shared faces, outward skin, a right-handed corner at each of a
   pyramid's four base corners), while `constrained_delaunay` refuses it. Its tet measures (the dihedral histogram,
   `low_angles`, `folded`) read tets only.

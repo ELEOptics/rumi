@@ -11,7 +11,9 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
 Pyramids (ADR-0106): steady conduction takes them (`src/pyramid5.rs`: the Hex8 with its four top nodes at the
 apex, their shape functions summed, under the hex's 2×2×2 rule; linear on each triangle, bilinear on the base).
 The isotropic elastic solve, its reactions and the stress take them too, by the same element (exact for a
-uniform strain). A pyramid's stress is at its centroid, a quarter of the way from the base to the apex. Every
+uniform strain). A pyramid's stress is at its centroid, a quarter of the way from the base to the apex. Where a
+Tet10 shares an edge with a hex, wedge or pyramid, the elastic solve needs the rows of `shared_edge_rows`
+(below). Every
 tet-only feature is `Error::NotImplemented` with a text that says pyramids, rather than a result that skipped
 those cells.
 
@@ -51,7 +53,7 @@ those cells.
   triangles of `(f_h − H T)_n`, which sums to h·A·(T∞ − T̄) per triangle (T̄ its mean nodal T). A triangle
   in two faces receives both Robin terms.
 - `Error`: `NodeOutOfRange` (a fixed or convective-triangle node not in the mesh), `SourceLength` (a per-node input, `source`, `temperature`, `body_force` or `u`,
-  without one value per node, or `k` (one per cell), `material`, `mesh.regions` or `sigma` without one value per cell, or a non-empty `mesh.tet_mids` without one per tet), `NotBoundaryFace` (a pressure triangle that is not a face of exactly one tet), `NotImplemented` (a tet-only feature on such a mesh, listed below), `Material`, `OutsideCurve`, `Modes` and `BaseShake` (below), `MidNodeInCell` (a hex, wedge or pyramid corner that is a `tet_mids` node), `Folded` (a Tet10 whose corners are wound right but whose
+  without one value per node, or `k` (one per cell), `material`, `mesh.regions` or `sigma` without one value per cell, or a non-empty `mesh.tet_mids` without one per tet), `NotBoundaryFace` (a pressure triangle that is not a face of exactly one tet), `NotImplemented` (a tet-only feature on such a mesh, listed below, or an elastic solve without a row of `shared_edge_rows` it needs), `Material`, `OutsideCurve`, `Modes` and `BaseShake` (below), `MidNodeInCell` (a hex, wedge or pyramid corner that is a `tet_mids` node), `Folded` (a Tet10 whose corners are wound right but whose
   Jacobian is not positive at a point the solve reads: a curved edge folds it, ADR-0099; it names the tet and the point, and its text says to mesh finer), `Singular` (a mesh part
   with no fixed temperature and no convective face, or displacement components that leave a rigid-body motion free; or a free
   node in no cell; or a Tet10 whose corners are inverted; or a hex, wedge or pyramid with a non-positive Jacobian, or under `Hex8::Incompatible` a non-positive-definite `K_αα`).
@@ -104,6 +106,11 @@ those cells.
   with no extra load and no bond, `reactions` is `reactions_with` with no extra load. `Loads` and
   `ElasticOptions` gained no field, because both are built by struct literal where a solve is called (main's
   `solve_elastic_with` kept its signature in the merge of plan #2980).
+- `shared_edge_rows(mesh) -> Vec<Constraint>` (ADR-0106): one row per displacement component for each Tet10
+  mid-edge node on an edge (by node index) of a hex, wedge or pyramid, holding it at the mean of the edge's ends,
+  so the two cells move together along the whole edge. Every isotropic elastic solve refuses (`NotImplemented`)
+  a mesh that needs a row it was not given, so only `solve_elastic_constrained` solves such a mesh; its slave
+  cannot also be fixed. Empty on a Tet4 mesh, a mesh of tets alone and a part tied by its own nodes.
 - `solve_elastic_constrained(mesh, material, loads, extra, bonds, fixed, rows: &[Constraint], gap_force: &[Force],
   &ElasticOptions) -> Result<Constrained, Error>` (ADR-0079, plan #3227): `solve_elastic_bonded` plus linear
   constraint rows `u_s = Σ c u_i + c_g g + b`, eliminated in `mpc.rs`'s one reduced scatter, and a force on each

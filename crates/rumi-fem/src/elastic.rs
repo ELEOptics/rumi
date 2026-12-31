@@ -13,6 +13,7 @@ use rumi_mesh::{Axis, VolumeMesh};
 
 use crate::interface::{Bond, bond_systems};
 use crate::mpc::{Constraint, Element, Reduction, Scatter};
+use crate::shared_edges::shared_edge_rows;
 use crate::tet4::{self, Xyz};
 use crate::{Error, Integration};
 use crate::{hex8, pyramid5, tet10, wedge6};
@@ -391,7 +392,8 @@ pub fn solve_elastic_with(
 /// through a bond with `k_s` = 0 can slide: [`Error::Singular`].
 ///
 /// Bonds are built on tets: a bond on a mesh with hexes, wedges or pyramids is [`Error::NotImplemented`], before any
-/// other check. The other errors are [`solve_elastic_with`]'s.
+/// other check. A mesh with a Tet10 sharing an edge with a hex, wedge or pyramid is [`Error::NotImplemented`]
+/// too: it needs rows ([`solve_elastic_constrained`]). The other errors are [`solve_elastic_with`]'s.
 pub fn solve_elastic_bonded(
     mesh: &VolumeMesh,
     material: &[ElasticMaterial],
@@ -432,6 +434,10 @@ pub struct Constrained {
 /// the slave of two rows or is another row's master, that takes its own slave as a master, or that names a
 /// dof or gap outside the model, is [`Error::Constraint`]. With no rows and no gap it is
 /// [`solve_elastic_bonded`], to the bit. The other errors are [`solve_elastic_bonded`]'s.
+///
+/// Where a Tet10 shares an edge with a hex, wedge or pyramid, `rows` must hold every row of
+/// [`crate::shared_edge_rows`] as it gives them, or the solve is [`Error::NotImplemented`]: the mesh would
+/// have a gap along that edge.
 #[allow(clippy::too_many_arguments)]
 pub fn solve_elastic_constrained(
     mesh: &VolumeMesh,
@@ -747,6 +753,21 @@ pub fn reactions_constrained(
     )
 }
 
+/// Refuses a mesh with a row of [`shared_edge_rows`] that `rows` does not hold: [`Error::NotImplemented`].
+fn check_shared_edges(mesh: &VolumeMesh, rows: &[Constraint]) -> Result<(), Error> {
+    let given: BTreeMap<_, _> = rows.iter().map(|r| (r.slave, r)).collect();
+    if shared_edge_rows(mesh)
+        .iter()
+        .any(|need| given.get(&need.slave) != Some(&need))
+    {
+        return Err(Error::NotImplemented {
+            what: "an elastic solve where a Tet10 shares an edge with a hex, wedge or pyramid, without \
+                   the rows of shared_edge_rows (solve_elastic_constrained takes them)",
+        });
+    }
+    Ok(())
+}
+
 /// Assembles and solves `K u = f` from each tet's [`ElementSystem`], which `system(xyz, e)` gives for tet
 /// `e` with `xyz` the node coordinates in m ([`nodes_m`]): the part of [`solve_elastic_bonded`] that does
 /// not know the material, shared with the general material's solve (ADR-0065). The caller has checked
@@ -793,6 +814,7 @@ pub(crate) fn solve_system(
         return Err(Error::NodeOutOfRange { node, nodes: n });
     }
     check_linear_corners(mesh)?;
+    check_shared_edges(mesh, rows)?;
     let xyz = nodes_m(mesh);
     let mut load: Vec<f64> = extra
         .nodal_force
@@ -2443,6 +2465,119 @@ pub(crate) mod tests {
                 "the free node's force[{c}] = {} N",
                 f.value()
             );
+        }
+    }
+
+    /// [`hex_pyramid_tets`] with its tets made Tet10, each mid-edge node at the middle of its edge.
+    fn hex_pyramid_tet10s() -> VolumeMesh {
+        const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
+        let mut mesh = hex_pyramid_tets();
+        let mut mids = BTreeMap::new();
+        for t in mesh.tets.clone() {
+            mesh.tet_mids.push(EDGES.map(|[a, b]| {
+                let key = [t[a].min(t[b]), t[a].max(t[b])];
+                *mids.entry(key).or_insert_with(|| {
+                    let [p, q] = key.map(|i| mm(&mesh.nodes[i]));
+                    let m: [f64; 3] = std::array::from_fn(|c| 0.5 * (p[c] + q[c]));
+                    mesh.nodes.push(pt(m[0], m[1], m[2]));
+                    mesh.nodes.len() - 1
+                })
+            }));
+        }
+        mesh
+    }
+
+    #[test]
+    fn uniform_strain_is_exact_on_hexes_pyramids_and_tet10_joined_by_rows() {
+        // oracle: closed-form a linear u is in the span of the hex, the pyramid and the Tet10, and with each
+        // shared edge's mid-edge node at the mean of its ends it is continuous across every shared face, so
+        // the free nodes take it, its stress is Hooke's law everywhere and they carry no force. Without those
+        // rows the mesh has a gap, so the solve is refused.
+        let mesh = hex_pyramid_tet10s();
+        let g = [
+            [1.0e-3, 0.4e-3, -0.2e-3],
+            [0.0, -0.5e-3, 0.6e-3],
+            [-0.6e-3, 0.0, 0.8e-3],
+        ];
+        let lin = |x: [f64; 3]| g.map(|row| row[0] * x[0] + row[1] * x[1] + row[2] * x[2]);
+        let eps = std::array::from_fn(|i| std::array::from_fn(|j| 0.5 * (g[i][j] + g[j][i])));
+        let rows = crate::shared_edge_rows(&mesh);
+        // The free nodes: the interior node 12, the mid-edge nodes on its edges, and the rows' slaves.
+        let mut free: std::collections::BTreeSet<usize> = rows.iter().map(|r| r.slave.0).collect();
+        free.insert(12);
+        for (t, mids) in mesh.tets.iter().zip(&mesh.tet_mids) {
+            // Node 12 is corner 3 of every tet: mid-edge nodes 3, 4 and 5 are on its edges.
+            assert_eq!(t[3], 12);
+            free.extend(&mids[3..]);
+        }
+        let fixed: Vec<_> = (0..mesh.nodes.len())
+            .filter(|n| !free.contains(n))
+            .flat_map(|n| {
+                [Axis::X, Axis::Y, Axis::Z]
+                    .into_iter()
+                    .zip(lin(mm(&mesh.nodes[n])))
+                    .map(move |(a, c)| (n, a, Length::new(c)))
+            })
+            .collect();
+        let (temperature, body_force, t_ref) = zero_loads(mesh.nodes.len());
+        let loads = Loads {
+            temperature: &temperature,
+            t_ref,
+            body_force: &body_force,
+        };
+        let material = vec![aluminium(&crate::one_tet())[0]; mesh.cell_count()];
+        let extra = ExtraLoads::default();
+        let solve = |rows: &[Constraint]| {
+            let options = ElasticOptions::default();
+            solve_elastic_constrained(
+                &mesh,
+                &material,
+                &loads,
+                &extra,
+                &[],
+                &fixed,
+                rows,
+                &[],
+                &options,
+            )
+        };
+
+        let refused = |e: Error| {
+            assert!(
+                matches!(e, Error::NotImplemented { what } if what.contains("shared_edge_rows")),
+                "{e}"
+            );
+        };
+        refused(solve_elastic(&mesh, &material, &loads, &fixed).expect_err("no rows"));
+        // Eight shared edges (the pyramid's), three components each.
+        assert_eq!(rows.len(), 24);
+        refused(solve(&rows[1..]).expect_err("one row short"));
+
+        let u = solve(&rows).expect("solve").u;
+        assert_field(&mesh, &u, 2e-3, lin);
+        let want = hooke(E_PA, NU, eps);
+        let scale = want.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+        let at_nodes = stress_at_nodes(&mesh, &material, &loads, &u).expect("stress at nodes");
+        let cells = element_stress(&mesh, &material, &loads, &u).expect("stress");
+        for sigma in cells.iter().chain(at_nodes["body"].iter().map(|(_, s)| s)) {
+            for (k, (s, w)) in sigma.iter().zip(want).enumerate() {
+                assert!(
+                    (s.value() - w).abs() <= crate::tolerances::STRESS_REL * scale,
+                    "σ[{k}] = {} Pa, want {w} Pa",
+                    s.value()
+                );
+            }
+        }
+        let r = reactions_constrained(&mesh, &material, &loads, &extra, &[], &rows, &u)
+            .expect("reactions");
+        for n in free {
+            for (c, f) in r[n].iter().enumerate() {
+                assert!(
+                    f.value().abs() <= crate::tolerances::STRESS_REL * scale * 1e-6,
+                    "free node {n}'s force[{c}] = {} N",
+                    f.value()
+                );
+            }
         }
     }
 

@@ -131,8 +131,9 @@ cases the deck refuses. Same needs.
 joint, Tet10 at 3 mm, by `*EQUATION` rows and a gap node (O4, needs Gmsh too), and a `C3D8` bar cut across by
 `*PRE-TENSION SECTION` (O5), each within `XCHECK_U_REL` of rumi. Same needs.
 
-`cargo test -p rumi-ccx --test pyramid_cross_check -- --nocapture` (#3582): rumi's and CalculiX's temperatures on
-a cube of six pyramids, within `XCHECK_T`. It needs the CalculiX `.conda` env but not Gmsh.
+`cargo test -p rumi-ccx --test pyramid_cross_check -- --nocapture` (#3582, #3589): rumi's and CalculiX's temperatures on
+a cube of six pyramids, within `XCHECK_T`, and their displacements under a body force and a varying temperature,
+within `XCHECK_U_REL`. It needs the CalculiX `.conda` env but not Gmsh.
 
 `cargo test -p rumi-ccx --test hex_cross_check -- --nocapture`: O3 runs rumi and CalculiX on a Hex8 (`C3D8`) and a
 Wedge6 (`C3D6`) mesh and compares u within `XCHECK_U_REL`. It needs the CalculiX `.conda` env but not Gmsh, and
