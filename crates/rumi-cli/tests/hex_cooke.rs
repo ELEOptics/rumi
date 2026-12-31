@@ -328,7 +328,6 @@ fn assert_optical_nodes_on_the_step(mesh: &VolumeMesh) {
 /// oracle: property `rumi-validate`'s checkers and `rumi_brep::closest_point`; fixture
 /// `Cooke Triplet Barrel Demo.mass.json` (OCCT's volumes); spec E2-04
 #[test]
-#[ignore = "#3588: hex_solids does not take a STEP solid by name yet"]
 fn the_joined_cooke_passes_the_checkers_and_reproduces() {
     let root = runs("hex_cooke_mesh");
     let request = mesh_request(H_MM, true);
@@ -505,7 +504,6 @@ fn assert_within_r9s_band(root: &Path, field: &str) {
 /// extrapolated, and on `opt:1` and `opt:5`, which the load case holds, it is 313.15 K within `XCHECK_T` (CR #3614).
 /// oracle: metamorphic R9's band (roadmap R9, ADR-0086)
 #[test]
-#[ignore = "#3588: hex_solids does not take a STEP solid by name yet"]
 fn thermal_is_within_r9s_band_of_the_all_tet_run() {
     assert_within_r9s_band(&runs("hex_cooke_thermal"), "T_K");
 }
@@ -532,7 +530,6 @@ fn tool_temperatures(root: &Path, thermal_run_id: &str) -> Vec<rumi_core::Temper
 /// `thermal_steady` tool's `nodal.json`, node for node, so the tool's result is the one compared.
 /// oracle: reference CalculiX 2.23
 #[test]
-#[ignore = "#3588: hex_solids does not take a STEP solid by name yet"]
 fn thermal_matches_calculix_on_the_same_mesh() {
     let root = runs("hex_cooke_thermal_ccx");
     let mesh = mesh_request(H_MM, true);
