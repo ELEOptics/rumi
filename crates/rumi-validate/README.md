@@ -9,15 +9,18 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
 ## Key types
 - `trait Validate { fn validate(&self) -> Report; }`: runs every check a structure has. Implemented for
   `rumi_mesh::VolumeMesh` (`src/mesh.rs`, `src/topology.rs`, `src/quality.rs`), in this order:
-  - index: every cell (tet, hex, wedge), triangle and quad index (mid-edge nodes included) within `nodes`,
-    `regions` one per cell (ADR-0058's order: tets, hexes, wedges), `tet_mids` and `boundary_mids` parallel to
-    their corner arrays (`boundary_mids` is empty when `tet_mids` is; with wedges, a tag with no tet's face needs
-    none); a failure stops the rest.
-  - orientation: every tet `rumi_predicates::orient3d` `Positive` and every hex and wedge corner right-handed
-    (the corner tables of `src/cells.rs`); every boundary triangle and quad owned by exactly one cell wound
-    outward: a tet's fourth node, or for a hex or wedge the off-face neighbour of the face's second node,
+  - index: every cell (tet, hex, wedge, pyramid), triangle and quad index (mid-edge nodes included) within `nodes`,
+    `regions` one per cell (ADR-0058's order: tets, hexes, wedges, pyramids), `tet_mids` and `boundary_mids` parallel to
+    their corner arrays (`boundary_mids` is empty when `tet_mids` is; with wedges or pyramids, a tag with no tet's
+    face needs none); a failure stops the rest.
+  - orientation: every tet `rumi_predicates::orient3d` `Positive`, and every hex and wedge corner and pyramid base
+    corner right-handed (the corner tables of `src/cells.rs`); every boundary triangle and quad owned by exactly one cell wound
+    outward: a tet's fourth node, or for another cell the off-face neighbour of the face's second node (of its
+    third when the second is a pyramid's apex),
     `Negative` against its first three nodes (that corner's own determinant permuted, so exact on a quad off its
-    plane too). The faces of a hex or wedge that failed its corners are not checked.
+    plane too). The faces of a cell that failed its corners are not checked. The two cells
+    of a shared face wind it oppositely: positive cells that do not lie on the same side of it and overlap, with
+    every volume positive (CR #3613). This is read off the cells' node order alone.
   - conformity: no two nodes within `COINCIDENT`, no cell repeated, no face in more than two cells. A failure
     stops the checks below it (they assume a conforming mesh).
   - watertightness: the tagged boundary triangles and quads, as node sets, are exactly the skin (the faces in
@@ -31,7 +34,7 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
     doubling M along ∂M gives a closed odd-dimensional manifold DM with χ(DM) = 0 (Hatcher, *Algebraic
     Topology*, Corollary 3.37), and χ(DM) = 2χ(M) − χ(∂M), so 2χ(M) = χ(∂M); components add.
 
-  Sites name a tet as `Site::Tet` and a hex or wedge as `Site::Cell`. `Site::Face` names a tagged triangle only:
+  Sites name a tet as `Site::Tet` and a hex, wedge or pyramid as `Site::Cell`. `Site::Face` names a tagged triangle only:
   an inward quad, or a skin quad on no tag, is sited at its cell, and a tagged quad off the skin, tagged twice or
   out of range at `Site::Mesh`, the reason naming the quad and its tag.
 
@@ -40,8 +43,8 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   part, as a mesh of its own (ADR-0088, CR #3447).
 
   Not a stopping check: the dihedral histogram and range in the `Report` (`src/quality.rs`) are filled
-  once index passed, whatever orientation or conformity found, from every tet whose faces all have area (hexes
-  and wedges are not measured). A
+  once index passed, whatever orientation or conformity found, from every tet whose faces all have area (hexes,
+  wedges and pyramids are not measured). A
   degenerate tet (a zero-area face; orientation flags it) is left out, so a mesh of only such tets leaves the
   histogram empty and the range `None`.
 
@@ -90,7 +93,7 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
 - `Check`: one invariant check (`Index`, `Orientation`, `Conformity`, `Watertightness`, `Manifoldness`,
   `Euler`, and the B-rep `Referential`, `EulerPoincare`, `LoopClosure`, `TrimSense`, `VertexOnEdge`,
   `PcurveOnEdge`, and the surface-mesh `ClosedManifold`, `SurfaceOrientation`, `SurfaceCoincident`,
-  `SurfaceEuler`, `ConstrainedDelaunay`, run by `constrained_delaunay`, and the hex and wedge `CellJacobian` and
+  `SurfaceEuler`, `ConstrainedDelaunay`, run by `constrained_delaunay`, and the hex, wedge and pyramid `CellJacobian` and
   `CellFaces`, run by `validate_cells`), displayed lower-case (`orientation`, `euler-poincare`, `closed-manifold`); `Check::ALL`
   lists the six volume-mesh checks in check order and stays so (ADR-0021); `Check::BREP` lists the six B-rep
   checks; `Check::SURFACE` lists the four surface checks, not in `Check::ALL` (ADR-0021).
@@ -113,10 +116,11 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   `constrained-delaunay`: every face of two tets that is not a boundary face is locally Delaunay (`insphere`;
   cospherical passes). Not in `Check::ALL` and not run by `validate` (ADR-0021): Gmsh's meshes need not be Delaunay.
 - `validate_cells(&VolumeMesh) -> Report` (`src/cells.rs`, spec E4-13) runs `Check::CellJacobian`
-  (`cell-jacobian`: every Hex8 and Wedge6 corner right-handed, decided by `orient3d`) and `Check::CellFaces`
-  (`cell-faces`: no repeated cell, no face in more than two cells, the one-cell faces exactly the tagged triangles
-  and quads, each once and a hex's or wedge's wound outward, and the tagged boundary closed). Not in `Check::ALL`;
-  a mesh with no hex and no wedge runs neither (not a pass). Sites name cells in ADR-0058's order (`Site::Cell`).
+  (`cell-jacobian`: every Hex8 and Wedge6 corner and Pyramid5 base corner right-handed, decided by `orient3d`) and
+  `Check::CellFaces` (`cell-faces`: no repeated cell, no face in more than two cells, two cells sharing a face on
+  opposite sides of it, the one-cell faces exactly the tagged triangles and quads, each once and a hex's, wedge's
+  or pyramid's wound outward, and the tagged boundary closed). Not in `Check::ALL`; a mesh of tets alone runs
+  neither (not a pass). `constrained_delaunay` refuses a mesh with pyramids. Sites name cells in ADR-0058's order (`Site::Cell`).
 - `Violation { check, site, why }`, `Site` (`Node`, `Tet`, `Edge`, `Triangle`, `Mesh`, `Face { tag, triangle }`, `Cell` (ADR-0058's cell order), and `BrepVertex`, `BrepEdge`, `BrepTrim`, `BrepLoop`, `BrepFace`,
   `BrepShell` by arena index, `Brep`; `#[non_exhaustive]`):
   displayed as `orientation: face "gmsh:1" triangle 0 is wound inward`.

@@ -33,12 +33,14 @@ mod topology;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Check {
-    /// Every cell (tet, hex, wedge), triangle and quad index, mid-edge nodes included, lies within `nodes`,
+    /// Every cell (tet, hex, wedge, pyramid), triangle and quad index, mid-edge nodes included, lies within `nodes`,
     /// `regions` has one entry per cell, and `tet_mids` and `boundary_mids` are parallel to their corner arrays
-    /// (`boundary_mids` is empty when `tet_mids` is; with wedges, a tag with no tet's face needs none).
+    /// (`boundary_mids` is empty when `tet_mids` is; with wedges or pyramids, a tag with no tet's face needs
+    /// none).
     Index,
-    /// Every tet is positively oriented, every hex and wedge corner is right-handed, and every boundary triangle
-    /// and quad is wound with the outward normal (`CONVENTIONS.md`, Meshes).
+    /// Every tet is positively oriented, every hex and wedge corner and pyramid base corner is right-handed, every
+    /// boundary triangle and quad is wound with the outward normal (`CONVENTIONS.md`, Meshes), and the two cells
+    /// of a shared face wind it oppositely: they lie on opposite sides of it.
     Orientation,
     /// No two nodes coincide, no cell repeats, and no face is in more than two cells.
     Conformity,
@@ -73,10 +75,10 @@ pub enum Check {
     /// Volume mesh: every face of two tets that is not a boundary face is locally Delaunay (`insphere`, E4-02).
     /// Not in [`Check::ALL`] (ADR-0021): Gmsh's meshes need not be Delaunay. Run by [`constrained_delaunay`].
     ConstrainedDelaunay,
-    /// Volume mesh: every Hex8 and Wedge6 corner has a positive Jacobian, decided exactly (spec E4-13). Not in
+    /// Volume mesh: every Hex8 and Wedge6 corner and Pyramid5 base corner has a positive Jacobian, decided exactly (spec E4-13). Not in
     /// [`Check::ALL`] (ADR-0021). Run by [`validate_cells`].
     CellJacobian,
-    /// Volume mesh: no face is in more than two cells, the faces of one cell are exactly the tagged boundary
+    /// Volume mesh: no face is in more than two cells, two cells sharing a face wind it oppositely, the faces of one cell are exactly the tagged boundary
     /// triangles and quads, and the tagged boundary is closed (spec E4-13). Not in [`Check::ALL`]. Run by
     /// [`validate_cells`].
     CellFaces,
@@ -176,7 +178,7 @@ pub enum Site {
     BrepShell(usize),
     /// The B-rep as a whole.
     Brep,
-    /// The cell at this index in ADR-0058's cell order: tets, then hexes, then wedges.
+    /// The cell at this index in ADR-0058's cell order: tets, then hexes, then wedges, then pyramids.
     Cell(usize),
 }
 
@@ -304,11 +306,10 @@ pub trait Validate {
 
 impl Validate for VolumeMesh {
     /// Runs the index check first; orientation and conformity follow if it passed; watertightness,
-    /// manifoldness and Euler follow if conformity passed. Each reads every cell, tets, hexes and wedges, alone
+    /// manifoldness and Euler follow if conformity passed. Each reads every cell, tets, hexes, wedges and pyramids, alone
     /// or mixed. The dihedral histogram and range are filled once index passed, from every tet whose faces all
-    /// have area (a degenerate tet, which orientation flags, is left out; hexes and wedges have none). A mesh
-    /// with no cell runs no check: there is nothing to validate, and an empty mesh must not read as a pass. A
-    /// mesh with pyramids is an `Index` violation and nothing else is checked (ADR-0106).
+    /// have area (a degenerate tet, which orientation flags, is left out; other cells have none). A mesh
+    /// with no cell runs no check: there is nothing to validate, and an empty mesh must not read as a pass.
     fn validate(&self) -> Report {
         mesh::validate(self)
     }

@@ -1,13 +1,15 @@
 //! The `VolumeMesh` checks: index, orientation, conformity, then watertightness, manifoldness and Euler, over
-//! every cell (tets, hexes, wedges).
+//! every cell (tets, hexes, wedges, pyramids).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rumi_core::tolerance::COINCIDENT;
 use rumi_mesh::VolumeMesh;
 use rumi_predicates::{Orientation, orient3d};
 
-use crate::cells::{HEX_CORNERS, HEX_FACES, WEDGE_CORNERS, WEDGE_FACES};
+use crate::cells::{
+    HEX_CORNERS, HEX_FACES, PYRAMID_CORNERS, PYRAMID_FACES, WEDGE_CORNERS, WEDGE_FACES,
+};
 use crate::{Check, Report, Site, Violation};
 
 /// Fills the fourth place of a triangle's [`FaceKey`]; it sorts after every node.
@@ -41,9 +43,9 @@ pub(crate) fn key_nodes(key: &FaceKey) -> &[usize] {
     &key[..if key[3] == NO_NODE { 3 } else { 4 }]
 }
 
-/// The four faces of a tet, by local index.
-const TET_FACES: [&[usize]; 4] = [&[0, 1, 2], &[0, 1, 3], &[0, 2, 3], &[1, 2, 3]];
-/// The edges of a tet, a Hex8 and a Wedge6, as positions into the cell's node array.
+/// The four faces of a tet, by local index, each wound outward of a positive tet.
+const TET_FACES: [&[usize]; 4] = [&[1, 2, 3], &[2, 0, 3], &[0, 1, 3], &[0, 2, 1]];
+/// The edges of a tet, a Hex8, a Wedge6 and a Pyramid5, as positions into the cell's node array.
 const TET_EDGES: [[usize; 2]; 6] = [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]];
 const HEX_EDGES: [[usize; 2]; 12] = [
     [0, 1],
@@ -70,6 +72,16 @@ const WEDGE_EDGES: [[usize; 2]; 9] = [
     [1, 4],
     [2, 5],
 ];
+const PYRAMID_EDGES: [[usize; 2]; 8] = [
+    [0, 1],
+    [1, 2],
+    [2, 3],
+    [3, 0],
+    [0, 4],
+    [1, 4],
+    [2, 4],
+    [3, 4],
+];
 
 /// One cell: its nodes, and its faces and edges by local index.
 #[derive(Clone, Copy)]
@@ -79,7 +91,7 @@ pub(crate) struct Cell<'a> {
     pub(crate) edges: &'static [[usize; 2]],
 }
 
-/// The cells of `mesh` in ADR-0058's order: tets (corner nodes), then hexes, then wedges.
+/// The cells of `mesh` in ADR-0058's order: tets (corner nodes), then hexes, then wedges, then pyramids.
 pub(crate) fn cells(mesh: &VolumeMesh) -> Vec<Cell<'_>> {
     let tets = mesh.tets.iter().map(|c| Cell {
         nodes: c,
@@ -96,7 +108,12 @@ pub(crate) fn cells(mesh: &VolumeMesh) -> Vec<Cell<'_>> {
         faces: &WEDGE_FACES,
         edges: &WEDGE_EDGES,
     });
-    tets.chain(hexes).chain(wedges).collect()
+    let pyramids = mesh.pyramids.iter().map(|c| Cell {
+        nodes: c,
+        faces: &PYRAMID_FACES,
+        edges: &PYRAMID_EDGES,
+    });
+    tets.chain(hexes).chain(wedges).chain(pyramids).collect()
 }
 
 /// The site of cell `c` (ADR-0058's order): a tet is still `Site::Tet`.
@@ -149,21 +166,12 @@ pub(crate) fn validate(mesh: &VolumeMesh) -> Report {
 
 /// Every cell, triangle and quad index, mid-edge nodes included, lies within `nodes`, `regions` has one entry per
 /// cell, and `tet_mids` and `boundary_mids` are parallel to their corner arrays (`boundary_mids` is empty when
-/// `tet_mids` is). With wedges, only a tag with a
-/// tet's face needs mid-edge nodes. True when no violation was
+/// `tet_mids` is). With wedges or pyramids, only a tag
+/// with a tet's face needs mid-edge nodes. True when no violation was
 /// found.
 pub(crate) fn index(mesh: &VolumeMesh, report: &mut Report) -> bool {
     report.ran.push(Check::Index);
     let before = report.violations.len();
-    // A check that skipped them would pass a mesh it did not read (ADR-0106).
-    if !mesh.pyramids.is_empty() {
-        report.violations.push(Violation {
-            check: Check::Index,
-            site: Site::Mesh,
-            why: "has pyramids, which are not checked yet".to_string(),
-        });
-        return false;
-    }
     let n = mesh.nodes.len();
     let out_of_range = |site: &Site, nodes: &[usize]| -> Vec<Violation> {
         nodes
@@ -276,11 +284,12 @@ pub(crate) fn index(mesh: &VolumeMesh, report: &mut Report) -> bool {
             .iter()
             .flat_map(|t| TET_FACES.map(|f| key_of(&[t[f[0]], t[f[1]], t[f[2]]])))
             .collect();
-        // On a mesh with wedges a tag with no tet face has no mids: a wedge's triangle has no mid-edge nodes.
+        // On a mesh with wedges or pyramids a tag with no tet face has no mids: their triangles have no mid-edge
+        // nodes.
+        let linear_triangles = !mesh.wedges.is_empty() || !mesh.pyramids.is_empty();
         for (tag, tris) in &mesh.boundary {
             let needs = !tris.is_empty()
-                && (mesh.wedges.is_empty()
-                    || tris.iter().any(|&tri| tet_faces.contains(&key_of(&tri))));
+                && (!linear_triangles || tris.iter().any(|&tri| tet_faces.contains(&key_of(&tri))));
             if needs && !mesh.boundary_mids.contains_key(tag) {
                 report.violations.push(Violation {
                     check: Check::Index,
@@ -312,9 +321,10 @@ pub(crate) fn index(mesh: &VolumeMesh, report: &mut Report) -> bool {
     report.violations.len() == before
 }
 
-/// Every tet is `orient3d` `Positive`, every hex and wedge corner is right-handed, and every boundary triangle
-/// or quad with exactly one owning cell is wound outward. A face owned by no cell or by two is left to the
-/// face-incidence checks (watertightness, M2).
+/// Every tet is `orient3d` `Positive`, every hex and wedge corner and every pyramid base corner is right-handed,
+/// every boundary triangle or quad with exactly one owning cell is wound outward, and the two cells of a shared
+/// face wind it oppositely ([`same_side`]). A face owned by no cell, or a boundary face owned by two, is left to
+/// the face-incidence checks (watertightness, M2).
 fn orientation(mesh: &VolumeMesh, faces: &FaceMap, report: &mut Report) {
     report.ran.push(Check::Orientation);
     let at = |i: usize| mesh.nodes[i];
@@ -325,25 +335,25 @@ fn orientation(mesh: &VolumeMesh, faces: &FaceMap, report: &mut Report) {
             why,
         });
     };
+    // Cells that are not positive: their faces' winding is not checked (their inside is undefined).
+    let mut inverted = HashSet::new();
     for (t, &[a, b, c, d]) in mesh.tets.iter().enumerate() {
         let why = match orient3d(at(a), at(b), at(c), at(d)) {
             Orientation::Positive => continue,
             Orientation::Negative => "is inverted (negative signed volume)",
             Orientation::Zero => "is degenerate (zero signed volume)",
         };
+        inverted.insert(t);
         violate(Site::Tet(t), why.to_string());
     }
     let cells = cells(mesh);
     let corners_of = |cell: &Cell| -> &'static [[usize; 4]] {
-        if cell.nodes.len() == 8 {
-            &HEX_CORNERS
-        } else {
-            &WEDGE_CORNERS
+        match cell.nodes.len() {
+            8 => &HEX_CORNERS,
+            6 => &WEDGE_CORNERS,
+            _ => &PYRAMID_CORNERS,
         }
     };
-    // Hexes and wedges with a corner that is not positive: their faces' winding is not checked (their inside is
-    // undefined).
-    let mut inverted = HashSet::new();
     for (id, cell) in cells.iter().enumerate().skip(mesh.tets.len()) {
         let node = |k: usize| at(cell.nodes[k]);
         let bad = corners_of(cell).iter().find(|[c, a, b, d]| {
@@ -357,12 +367,20 @@ fn orientation(mesh: &VolumeMesh, faces: &FaceMap, report: &mut Report) {
             );
         }
     }
-    // Why `face`, a face of the hex or wedge `cell`, is wound wrongly, if it is. At the corner of `face[1]`, its
-    // two neighbours on the face and the one off it make that corner's own determinant, permuted, so the sign is
+    // Why `face`, a face of the hex, wedge or pyramid `cell`, is wound wrongly, if it is. At the corner of
+    // `face[1]` (a pyramid's apex has no corner of its own, so a face with it there is turned by one), its two
+    // neighbours on the face and the one off it make that corner's own determinant, permuted, so the sign is
     // exact for any cell that passed the corner check, a quad off its plane included.
     let inward = |cell: &Cell, face: &[usize]| -> Option<&'static str> {
-        let corner = cell.nodes.iter().position(|&n| n == face[1])?;
-        let [_, next @ ..] = *corners_of(cell).iter().find(|row| row[0] == corner)?;
+        let row = |node: usize| {
+            let corner = cell.nodes.iter().position(|&n| n == node)?;
+            corners_of(cell).iter().find(|row| row[0] == corner)
+        };
+        let mut face = face.to_vec();
+        if row(face[1]).is_none() {
+            face.rotate_left(1);
+        }
+        let [_, next @ ..] = *row(face[1])?;
         let next = next.map(|k| cell.nodes[k]);
         match next.iter().find(|n| !face.contains(n)) {
             Some(&off) if next.contains(&face[0]) && next.contains(&face[2]) => {
@@ -420,6 +438,64 @@ fn orientation(mesh: &VolumeMesh, faces: &FaceMap, report: &mut Report) {
             }
         }
     }
+    for (site, why) in same_side(mesh, &cells, faces, &inverted) {
+        violate(site, why);
+    }
+}
+
+/// Each face of exactly two cells that they do not wind oppositely, in node order, with its site. Cells of
+/// positive volume that do so lie on the same side of the face, so they overlap (CR #3613), or list its nodes in
+/// two different cycles. Purely topological, from each cell's outward faces: the sign that makes a cell positive
+/// is the caller's, and it names in `skip` the cells that failed it. Two cells with the same nodes are a repeated
+/// cell, not this.
+pub(crate) fn same_side(
+    mesh: &VolumeMesh,
+    cells: &[Cell<'_>],
+    faces: &FaceMap,
+    skip: &HashSet<usize>,
+) -> Vec<(Site, String)> {
+    let cycle = |c: usize, key: &FaceKey| -> Option<Vec<usize>> {
+        let cell = &cells[c];
+        cell.faces
+            .iter()
+            .map(|f| f.iter().map(|&k| cell.nodes[k]).collect::<Vec<_>>())
+            .find(|nodes| key_of(nodes) == *key)
+    };
+    let nodes = |c: usize| cells[c].nodes.iter().collect::<BTreeSet<_>>();
+    let opposite = |a: &[usize], b: &[usize]| {
+        let n = a.len();
+        b.len() == n && (0..n).any(|s| (0..n).all(|i| b[i] == a[(s + n - i) % n]))
+    };
+    let mut found: Vec<(&FaceKey, usize, usize)> = faces
+        .iter()
+        .filter_map(|(key, owners)| {
+            let &[a, b] = owners.as_slice() else {
+                return None;
+            };
+            if skip.contains(&a) || skip.contains(&b) || opposite(&cycle(a, key)?, &cycle(b, key)?)
+            {
+                return None;
+            }
+            (nodes(a) != nodes(b)).then_some((key, a, b))
+        })
+        .collect();
+    found.sort_unstable();
+    let noun = noun(mesh);
+    found
+        .into_iter()
+        .map(|(key, a, b)| {
+            let why = format!(
+                "is wound the same way by {noun}s {a} and {b}: they lie on the same side of it"
+            );
+            match *key_nodes(key) {
+                [p, q, r] => (Site::Triangle([p, q, r]), why),
+                ref quad => (
+                    cell_site(mesh, b),
+                    format!("has quad face {quad:?} that {why}"),
+                ),
+            }
+        })
+        .collect()
 }
 
 /// No two nodes within `COINCIDENT`, no cell repeated, no face in more than two cells. True when no violation
@@ -903,5 +979,201 @@ mod tests {
                 .contains("boundary_mids on a mesh with no tet_mids"),
             "{report}"
         );
+    }
+
+    /// The unit cube (hex, nodes 0..8), a pyramid on its top face (apex 8) and a tet on each of the pyramid's
+    /// y = 0 and x = 1 triangles (apexes 9 and 10), every skin face tagged outward. Cells: tets 0 and 1, hex 2,
+    /// pyramid 3.
+    fn joined() -> VolumeMesh {
+        VolumeMesh {
+            nodes: vec![
+                p(0., 0., 0.),
+                p(1., 0., 0.),
+                p(1., 1., 0.),
+                p(0., 1., 0.),
+                p(0., 0., 1.),
+                p(1., 0., 1.),
+                p(1., 1., 1.),
+                p(0., 1., 1.),
+                p(0.5, 0.5, 2.),
+                p(0.5, -1., 1.5),
+                p(2., 0.5, 1.5),
+            ],
+            tets: vec![[4, 5, 8, 9], [5, 6, 8, 10]],
+            hexes: vec![[0, 1, 2, 3, 4, 5, 6, 7]],
+            pyramids: vec![[4, 5, 6, 7, 8]],
+            regions: ["t", "t", "h", "p"].map(String::from).to_vec(),
+            boundary: BTreeMap::from([
+                ("pyramid".to_string(), vec![[6, 7, 8], [7, 4, 8]]),
+                (
+                    "tets".to_string(),
+                    vec![
+                        [5, 8, 9],
+                        [8, 4, 9],
+                        [4, 5, 9],
+                        [6, 8, 10],
+                        [8, 5, 10],
+                        [5, 6, 10],
+                    ],
+                ),
+            ]),
+            boundary_quads: BTreeMap::from([(
+                "hex".to_string(),
+                vec![
+                    [0, 3, 2, 1],
+                    [0, 1, 5, 4],
+                    [1, 2, 6, 5],
+                    [2, 3, 7, 6],
+                    [3, 0, 4, 7],
+                ],
+            )]),
+            ..Default::default()
+        }
+    }
+
+    /// [`joined`] with its tets as Tet10: mid-edge nodes on their nine edges, and on the faces of the tet tag
+    /// alone. The pyramid has none.
+    fn joined_tet10() -> VolumeMesh {
+        let mut mesh = joined();
+        let mut mids = BTreeMap::new();
+        let mut mid = |nodes: &mut Vec<Point3>, a: usize, b: usize| {
+            *mids.entry((a.min(b), a.max(b))).or_insert_with(|| {
+                let (u, v) = (nodes[a], nodes[b]);
+                nodes.push(p(
+                    (u.x.value() + v.x.value()) / 2.,
+                    (u.y.value() + v.y.value()) / 2.,
+                    (u.z.value() + v.z.value()) / 2.,
+                ));
+                nodes.len() - 1
+            })
+        };
+        for t in mesh.tets.clone() {
+            let edges = [(0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3)];
+            let row = edges.map(|(i, j)| mid(&mut mesh.nodes, t[i], t[j]));
+            mesh.tet_mids.push(row);
+        }
+        let rows = mesh.boundary["tets"]
+            .clone()
+            .iter()
+            .map(|t| [(0, 1), (1, 2), (2, 0)].map(|(i, j)| mid(&mut mesh.nodes, t[i], t[j])))
+            .collect();
+        mesh.boundary_mids.insert("tets".to_string(), rows);
+        mesh
+    }
+
+    #[test]
+    fn a_hex_a_pyramid_and_two_tets_pass() {
+        // oracle: property the closed cell complex is conforming and positively oriented by construction, with
+        // linear and with quadratic tets (ADR-0106).
+        for mesh in [joined(), joined_tet10()] {
+            let report = mesh.validate();
+            assert_eq!(report.ran(), FULL, "{report}");
+            assert!(report.is_pass(), "{report}");
+            let cells = crate::validate_cells(&mesh);
+            assert_eq!(cells.ran(), [Check::CellJacobian, Check::CellFaces]);
+            assert!(cells.is_pass(), "{cells}");
+        }
+    }
+
+    #[test]
+    fn an_inverted_pyramid_is_named() {
+        // oracle: property two base nodes swapped turns the pyramid inside out: negative at every base corner.
+        let mut mesh = joined();
+        mesh.pyramids = vec![[4, 7, 6, 5, 8]];
+        let report = mesh.validate();
+        assert_eq!(
+            sites(&report, Check::Orientation),
+            [&Site::Cell(3)],
+            "{report}"
+        );
+        let cells = crate::validate_cells(&mesh);
+        assert_eq!(
+            sites(&cells, Check::CellJacobian),
+            [&Site::Cell(3)],
+            "{cells}"
+        );
+
+        // The apex below the base at one corner only: the base is folded out of its plane past the apex.
+        let mut folded = joined();
+        folded.nodes[6] = p(1., 1., 3.5);
+        let report = folded.validate();
+        assert!(
+            sites(&report, Check::Orientation).contains(&&Site::Cell(3)),
+            "{report}"
+        );
+
+        // A pyramid's triangle wound inward, listed with the apex second.
+        let mut inward = joined();
+        inward.boundary.get_mut("pyramid").expect("tagged")[0] = [6, 8, 7];
+        let report = inward.validate();
+        assert_eq!(
+            sites(&report, Check::Orientation),
+            [&face("pyramid", 0)],
+            "{report}"
+        );
+    }
+
+    #[test]
+    fn a_missing_pyramid_is_named() {
+        // oracle: property without the pyramid, the hex's top quad and the tets' two triangles against it are
+        // untagged skin, and the pyramid's two tagged triangles are faces of no cell.
+        let mut mesh = joined();
+        mesh.pyramids.clear();
+        mesh.regions.pop();
+        let report = mesh.validate();
+        assert_eq!(
+            sites(&report, Check::Watertightness),
+            [
+                &face("pyramid", 0),
+                &face("pyramid", 1),
+                &Site::Cell(2),
+                &Site::Triangle([4, 5, 8]),
+                &Site::Triangle([5, 6, 8]),
+            ],
+            "{report}"
+        );
+        assert!(!crate::validate_cells(&mesh).is_pass());
+    }
+
+    #[test]
+    fn two_cells_on_the_same_side_of_a_face_are_named() {
+        // oracle: property two cells of positive volume on opposite sides of a shared face wind it oppositely;
+        // each mesh here puts both on one side, so they overlap (CR #3613).
+        let shared = |mesh: &VolumeMesh, check: Check, site: Site| {
+            for report in [mesh.validate(), crate::validate_cells(mesh)] {
+                if report.ran().is_empty() {
+                    continue; // validate_cells on tets alone
+                }
+                let check = if report.ran().contains(&Check::CellFaces) {
+                    Check::CellFaces
+                } else {
+                    check
+                };
+                let found: Vec<_> = (report.violations().iter())
+                    .filter(|v| v.why.contains("same side"))
+                    .map(|v| (v.check, v.site.clone()))
+                    .collect();
+                assert_eq!(found, [(check, site.clone())], "{report}");
+            }
+        };
+        // Tet and tet: a second apex above the face 0 1 2.
+        let mut tets = corner_tet(false);
+        tets.nodes.push(p(0.2, 0.2, 0.5));
+        tets.tets.push([0, 1, 2, 4]);
+        tets.regions.push("r".to_string());
+        shared(&tets, Check::Orientation, Site::Triangle([0, 1, 2]));
+        // Hex and pyramid: the pyramid on the cube's top quad points down, into the cube.
+        let mut quad = joined();
+        quad.tets.clear();
+        quad.boundary.clear();
+        quad.regions = vec!["h".to_string(), "p".to_string()];
+        quad.nodes[8] = p(0.5, 0.5, 0.5);
+        quad.pyramids = vec![[4, 7, 6, 5, 8]];
+        shared(&quad, Check::Orientation, Site::Cell(1));
+        // Pyramid and tet: the first tet's apex inside the pyramid, so it lists the face the other way.
+        let mut tri = joined();
+        tri.nodes[9] = p(0.5, 0.5, 1.25);
+        tri.tets[0] = [5, 4, 8, 9];
+        shared(&tri, Check::Orientation, Site::Triangle([4, 5, 8]));
     }
 }

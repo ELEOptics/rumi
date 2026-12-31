@@ -40,7 +40,8 @@ pub fn region_mesh(mesh: &VolumeMesh, interfaces: &[Interface], region: &str) ->
     let tets: Vec<usize> = (0..mesh.tets.len())
         .filter(|&e| mesh.regions[e] == region)
         .collect();
-    // Pyramids are the last cells (ADR-0106). They are carried so that the region's checks refuse them.
+    // Pyramids are the last cells (ADR-0106). They are carried so that the region's checks read them. None of their
+    // faces is tagged here, so one on the region's skin fails its `Watertightness`.
     let first_pyramid = mesh.cell_count() - mesh.pyramids.len();
     let pyramids: Vec<[usize; 5]> = (mesh.pyramids.iter().enumerate())
         .filter(|&(i, _)| mesh.regions[first_pyramid + i] == region)
