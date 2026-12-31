@@ -567,7 +567,8 @@ struct Cap {
 
 /// `run` with the thin-wall cap and, when that used it and failed, `run` once more without (spec E4-09, the user's "Yes, try
 /// without it", 2026-12-23): the cap never refuses a model that meshes without it. The second run's mesh or error is the
-/// result; when it is a mesh, the first run's error comes with it, and a warning on stderr says so ([`warn_dropped`]).
+/// result; when it is a mesh, the first run's error comes with it, and a warning on stderr says so ([`warn_dropped`]). When it is another
+/// error, the first run's goes to stderr, so that neither is lost (#3463).
 fn or_without_cap<T>(
     run: impl Fn(&mut Cap) -> Result<T, Error>,
 ) -> Result<(T, Option<String>), Error> {
@@ -598,7 +599,14 @@ fn or_without_cap_of<T>(
                         ),
                     }
                 }
-                e => e,
+                e => {
+                    if e.to_string() != first.to_string() {
+                        say(&format!(
+                            "note: meshing failed twice. This is the error under the thin-wall cap, and the one without it follows: {first}"
+                        ));
+                    }
+                    e
+                }
             })?;
             let mut dropped = first.to_string();
             if let ThinWallSetting::On(walls) = asked {
@@ -625,8 +633,21 @@ fn same_surface(a: &SurfaceMesh, b: &SurfaceMesh) -> bool {
 
 /// Says on stderr that a mesh was made without the thin-wall cap, under which it failed with `error`.
 fn warn_dropped(error: &str) {
+    say(&format!("warning: {}", dropped_text(error)));
+}
+
+/// Puts a line on stderr.
+fn say(text: &str) {
+    #[cfg(test)]
+    SAID.with(|s| s.borrow_mut().push(text.to_string()));
     // Not `eprintln!`, which panics when stderr is closed: the mesh is made.
-    let _ = writeln!(std::io::stderr(), "warning: {}", dropped_text(error));
+    let _ = writeln!(std::io::stderr(), "{text}");
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What [`say`] said on this thread.
+    static SAID: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 fn dropped_text(error: &str) -> String {
@@ -1839,7 +1860,18 @@ fn check_boundary_strict(
                     .or_else(by_split)
                     .or_else(|| Some(nearest_patch(&ks, &all, want, t, &mesh.nodes))),
             };
-            match k.and_then(|k| place[k]) {
+            // A patch that holds `t`'s surface nodes need not hold `t`: beside it, half of a wall swap has them too (#3463). Such a half has
+            // a directed edge of another patch, or a reported point off this one's plane. The splits undone decide on it.
+            let off = |k: usize| {
+                let edge = |i: usize| of_edge.get(&(t[i], t[(i + 1) % 3]));
+                (0..3).any(|i| edge(i).is_some_and(|other| !ks.contains(other)))
+                    || (t.iter().filter(|&&v| v >= first))
+                        .any(|&v| off_plane(&mesh.nodes, want[patches[k][0]], v, snap))
+            };
+            match k
+                .filter(|&k| place[k].is_some() && !off(k))
+                .and_then(|k| place[k])
+            {
                 Some(f) => mine[f].push(t),
                 None => rest.push(t),
             }
@@ -5295,6 +5327,62 @@ mod tests {
         boundary_failed(check_boundary(&surface, &nodes, &mesh(bottom)));
     }
 
+    /// Given one face with a flat patch of two triangles and beside it two triangles that are each a patch of their own, whose quad has
+    /// three of its corners on the flat patch; when the quad carries its other diagonal, so that one of its triangles has all its nodes on the
+    /// flat patch and lies outside it; then the boundary passes. With that triangle twice, or without the other half, it is `Failed`.
+    /// oracle: property spec E4-09 (a quad within `FEATURE_ANGLE` may carry its other diagonal, and a flat patch is tiled by its own
+    /// triangles); fixture the six points of #3463
+    #[test]
+    fn a_swapped_quad_with_three_corners_on_a_flat_patch_passes() {
+        let nodes = vec![
+            pt(0., 0., 0.),
+            pt(1., 0., 0.),
+            pt(0., 1., 0.),
+            pt(-1., -1., 0.),
+            pt(1., 1., 0.01),
+        ];
+        let flat = [[2, 3, 0], [0, 3, 1]];
+        let face = |quad: &[[usize; 3]]| {
+            let all: Vec<[usize; 3]> = flat.iter().chain(quad).copied().collect();
+            BTreeMap::from([("face".to_string(), all)])
+        };
+        let surface = SurfaceMesh {
+            nodes: nodes.clone(),
+            boundary: face(&[[0, 1, 4], [0, 4, 2]]),
+            ..Default::default()
+        };
+        let check = |quad: &[[usize; 3]]| {
+            let mesh = VolumeMesh {
+                nodes: nodes.clone(),
+                boundary: face(quad),
+                ..Default::default()
+            };
+            check_boundary(&surface, &nodes, &mesh)
+        };
+        check(&[[0, 1, 4], [0, 4, 2]]).expect("the surface's own triangles pass");
+        check(&[[0, 1, 2], [1, 4, 2]]).expect("the swapped quad passes");
+        boundary_failed(check(&[[0, 1, 2], [0, 1, 2], [1, 4, 2]]));
+        boundary_failed(check(&[[0, 1, 2]]));
+        boundary_failed(check(&[[0, 1, 2], [0, 4, 2]]));
+
+        // The same quad with a reported point on its diagonal, whose four triangles then swap the half diagonal beside the patch.
+        let mut with_point = nodes.clone();
+        with_point.push(pt(0.5, 0.5, 0.005));
+        let split = |quad: &[[usize; 3]]| {
+            let mesh = VolumeMesh {
+                nodes: with_point.clone(),
+                boundary: face(quad),
+                ..Default::default()
+            };
+            check_boundary(&surface, &with_point, &mesh)
+        };
+        let far = [[1, 4, 5], [4, 2, 5]];
+        split(&[far[0], far[1], [0, 1, 5], [2, 0, 5]]).expect("the split quad passes");
+        split(&[far[0], far[1], [0, 1, 2], [1, 5, 2]]).expect("the swap beside the patch passes");
+        boundary_failed(split(&[far[0], far[1], [0, 1, 2]]));
+        boundary_failed(split(&[far[0], far[1], [0, 1, 2], [0, 1, 2], [1, 5, 2]]));
+    }
+
     /// Given the box with its top a fan of four triangles around a reported point; when the point is 3 mm above the
     /// top's plane (a tent) or 6 mm below it (a dent); then each is `Failed` `boundary`, and the point on the plane
     /// passes, as does a point half of `PLANAR_SNAP` off it; twice `PLANAR_SNAP` off is `Failed` `boundary`.
@@ -6004,6 +6092,31 @@ mod tests {
             told.contains("growth 0.5") && !told.contains("thin_walls"),
             "{told}"
         );
+    }
+
+    /// Given runs that fail under the thin-wall cap and again without it, with another error, with the same one, and with the caller's
+    /// `thin_walls`; then the first error is said on stderr only in the first case: the others' error already tells it.
+    /// oracle: property #3463 (both errors of a mesh that failed twice are reported, each once)
+    #[test]
+    fn the_first_of_two_failures_is_not_lost() {
+        let said = |asked, texts: [&str; 2]| {
+            SAID.with(|s| s.borrow_mut().clear());
+            let run = |cap: &mut Cap| -> Result<(), Error> {
+                cap.used = cap.on;
+                Err(Error::Failed {
+                    what: "mesh",
+                    detail: texts[usize::from(!cap.on)].into(),
+                })
+            };
+            or_without_cap_of(asked, run).expect_err("both fail");
+            SAID.with(|s| s.borrow().clone())
+        };
+        let other = said(ThinWallSetting::Default, ["first", "second"]);
+        assert_eq!(other.len(), 1, "{other:?}");
+        assert!(other[0].ends_with("mesh: first"), "{other:?}");
+        assert!(said(ThinWallSetting::Default, ["same", "same"]).is_empty());
+        let walls = ThinWallSetting::On(ThinWalls::default());
+        assert!(said(walls, ["first", "second"]).is_empty());
     }
 
     /// Given a plate that meshes under the thin-wall cap and a prism with no thin wall; when each is meshed into a run; then the run

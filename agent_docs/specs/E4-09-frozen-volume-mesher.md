@@ -42,7 +42,8 @@
   [#3417], approved under the user's delegation of 2026-12-23 (Inputs); `improve` takes nodes out by CR [#3486] and ADR-0095 (the user's
   "Approve proposed (Recommended)", 2026-12-26, relayed by the director; part 2 item 4, Outputs, Constants); split to recover's test before the refinement, by CR [#3488] (the
   user's "Yes, if meshes match (Recommended)", 2026-12-25, relayed by the director; Inputs); which nodes `improve` drops at its end, by CR
-  [#3513] (the user's "Approve", 2026-12-26, relayed by the director; part 2 item 2)
+  [#3513] (the user's "Approve", 2026-12-26, relayed by the director; part 2 item 2); a triangle beside a flat patch, and the first of two errors, by CR
+  [#3626] (the user's approval of the sentences is open; Inputs, Outputs)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
@@ -129,8 +130,8 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
   of the piece, found by its ends within `COINCIDENT`, and the group is meshed again, at most `RESTORE_SPLIT_ROUNDS` times. With no new
   split, or after the last round, the refusal stands. This holds with or without a thin wall.
 - **Without the cap when it fails.** Where a run with a thin wall ends in an error, at any stage up to the boundary check and
-  `rumi-validate`'s checks, the solids are meshed again as if no wall were thin, and that run's mesh or error is the result. The result
-  does not say which run made it. There is no second run where the cap left every surface as it was, because it would end in the same error.
+  `rumi-validate`'s checks, the solids are meshed again as if no wall were thin, and that run's mesh or error is the result. When both
+  runs fail with different errors, the first error goes to stderr as a note (CR [#3626]). The result does not say which run made it. There is no second run where the cap left every surface as it was, because it would end in the same error.
 - Run: when the mesh was made without the cap because the run under it failed, the run also holds `thin_wall_cap.json`,
   `{"dropped": "<the error under the cap>"}`, and every reuse of the run writes the same warning to stderr. When the caller gave `thin_walls`, the
   text also says that those walls have elements of `size_mm`, and names the values given (CR [#3520]). The run's id does not depend on it,
@@ -289,7 +290,10 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
   along, from a reported point to that edge's end or from its start to the point, the point within `PLANAR_SNAP` of
   the edge (CR [#3342], the user's "Approve both", 2026-12-16: a wall swap inside a split triangle leaves a triangle with one surface node and no
   surface edge), and where none does by the plane nearer its centroid in `f64`, which the exact tests then
-  check, so a wrong choice is a refusal ([#3248]). A point on two flat patches' chains must be on the same edge from
+  check, so a wrong choice is a refusal ([#3248]). A flat patch that holds all of a triangle's surface nodes is still not
+  compared with it when the triangle has a directed edge of another patch's surface triangle, or a reported point more
+  than `PLANAR_SNAP` from the patch's plane: the triangle lies beside the patch, as half of a wall swap does, and is
+  compared by the undo (CR [#3626]). A point on two flat patches' chains must be on the same edge from
   both sides. A patch of one triangle (a curved face's) keeps the undo above; a point on the outline between a flat
   patch and such a triangle has two triangles on that side, which merge back into one when the patch's chain runs
   the other way between the same two nodes, points newer than it skipped. Any other extra vertex, a point with another star, or
@@ -707,3 +711,4 @@ edges.
 [#3488]: https://github.com/ELEOptics/rumi/issues/3488
 [#3520]: https://github.com/ELEOptics/rumi/issues/3520
 [#3541]: https://github.com/ELEOptics/rumi/issues/3541
+[#3626]: https://github.com/ELEOptics/rumi/issues/3626
