@@ -80,7 +80,7 @@ None. No ADR, no core change, no new dependency.
 
 ## Milestones
 
-### M1: Lofts and pipes read and mesh GitHub: `P3559 M1: Lofts and pipes read and mesh`
+### M1: Lofts and pipes read and mesh ✅ done 2026-12-31 GitHub: `P3559 M1: Lofts and pipes read and mesh`
 
 Demo: from the repo root, with `request.json` holding
 `{"step_path": "fixtures/step/closed/loft.step", "size_mm": 3, "mesher": "inhouse", "order": "linear"}`,
@@ -135,3 +135,4 @@ The acceptance tests are written and passed in the item's one commit, never comm
 - 2026-12-31 #3655 (user): accept
 - 2026-12-31 #3656 (user): continue
 - 2026-12-31 CR #3654 (user, #3655): accept. Item #3659.
+- 2026-12-31 review M1 round 6: 0 blocking, nothing filed or pulled in. `course.sh due` prints `triggered` (five CRs the user decided since the start), so the course check runs before M1 is accepted.
