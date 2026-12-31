@@ -1,21 +1,28 @@
-//! Hex lenses in a tet barrel (plan #3390, ADR-0088): the lens solids of a mesh replaced by `rumi_mesh_inhouse::axi`
-//! hexahedra and wedges, each tied to the face it left in the rest of the mesh.
+//! Hex lenses in a tet barrel, as hexahedra and wedges of `rumi_mesh_inhouse`, two ways. A lens given by its
+//! dimensions replaces its solid in a tet mesh and is tied to the face it left there ([`write_run`]; plan #3390,
+//! ADR-0088). A lens read from its STEP solid shares nodes with the part around it through a layer of pyramids
+//! ([`joined_mesh`]; plan #3571, ADR-0106).
 //!
-//! The mixed mesh is stored as a `hex-lenses` run, upstream the Gmsh run it was made from ([`write_run`],
-//! [`read_run`]): `mesh.vtk` holds the nodes and cells, `tags.json` the regions, the boundary faces and the mid-edge
-//! nodes, and `ties.json` the ties, `[{"slave": "<tag>", "master": "<tag>"}, ...]`.
+//! Either mixed mesh is stored as a `hex-lenses` run, upstream the Gmsh run it was made from ([`read_run`]):
+//! `mesh.vtk` holds the nodes and cells, `tags.json` the regions, the boundary faces and the mid-edge nodes, and
+//! `ties.json` the ties, `[{"slave": "<tag>", "master": "<tag>"}, ...]`, none for a joined mesh.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use rumi_core::tolerance::DistTol;
 use rumi_core::units::{Length, Point3};
 use rumi_fem::{Interp, Tie, tie_rows};
 use rumi_jobs::{Run, RunId};
 use rumi_mesh::merge::drop_regions;
+use rumi_mesh::merge::weld;
 use rumi_mesh::vtk::read_vtk;
 use rumi_mesh::{VolumeMesh, merge, write_vtk};
+use rumi_mesh_gmsh::{GmshSettings, MeshSpec, QuadRim, mesh_step_rims};
 use rumi_mesh_inhouse::axi::{Sizes, mesh_capped_disc};
+use rumi_mesh_inhouse::axi_step::{StepLens, mesh_step_lens};
 use rumi_parts::{CapFace, CappedDisc, Profile};
+use rumi_validate::{BrepChecks, Validate, validate_cells};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -48,10 +55,7 @@ pub fn tied_mesh(
             max_edge: size,
             sectors: None,
         };
-        let lens = mesh_capped_disc(disc, &sizes).map_err(|e| match e {
-            rumi_mesh_inhouse::axi::Error::Part(part) => part.into(),
-            e => failed(format!("{}: {e}", disc.name)),
-        })?;
+        let lens = mesh_capped_disc(disc, &sizes).map_err(|e| mesher_error(&disc.name, e))?;
         check_is_its_solid(disc, size, mesh, &lens)?;
         out = merge(&out, &lens)?;
     }
@@ -60,6 +64,172 @@ pub fn tied_mesh(
         .map(|disc| seat_tie(&out, &disc.name))
         .collect::<Result<_, _>>()?;
     Ok((out, ties))
+}
+
+/// Why [`joined_mesh`] made no mesh.
+#[derive(Debug)]
+pub enum JoinError {
+    /// The Gmsh run of the part around the lenses.
+    Gmsh(rumi_mesh_gmsh::Error),
+    /// Reading or meshing a lens, joining, checking or storing.
+    Core(rumi_core::Error),
+}
+
+impl From<rumi_core::Error> for JoinError {
+    fn from(e: rumi_core::Error) -> Self {
+        Self::Core(e)
+    }
+}
+
+/// The mesh of `step` at `spec` with each solid `solids` names (its region name, `Lens 1`) as hexahedra and wedges
+/// read from the solid itself (`mesh_step_lens`), sharing nodes with the part around it: the Gmsh run of the rest
+/// puts a grid of quads and a layer of pyramids on each lens's rim ([`mesh_step_rims`]), and each lens's rim is
+/// welded onto its grid, where the rest's nodes are kept and no node moves farther than the sagitta `size²/(8ρ)`
+/// of the rim (radius `ρ`). The whole passes `rumi_validate`'s checks and `validate_cells`. A lens's cap takes the
+/// name `<stem>.faces.json` gives it.
+///
+/// It is stored as a `hex-lenses` run with no ties, upstream the Gmsh run; its inputs are the solids' names with
+/// their rim grids, the size and the tolerance, so a second call with them hits and reads the stored mesh.
+///
+/// # Errors
+/// [`JoinError::Gmsh`] as [`mesh_step_rims`] gives it. [`JoinError::Core`]: [`rumi_core::Error::Failed`]
+/// `"hex_lenses"`, naming the solid, for a name no solid or two solids of `step` have, a lens the mesher refuses, or
+/// no quads on its rim; `"io"` for a file that cannot be read or a run that cannot be written; `"step"` or
+/// `"sidecar"` for a STEP or a face map that cannot be parsed; `"weld"` for a rim that does not meet its grid;
+/// `"invalid mesh"` for a joined mesh that fails a check. A failed call leaves no `hex-lenses` run.
+pub fn joined_mesh(
+    step: &Path,
+    solids: &[&str],
+    spec: &MeshSpec,
+    settings: &GmshSettings,
+    runs_root: &Path,
+) -> Result<(Run, VolumeMesh), JoinError> {
+    let lenses = step_lenses(step, solids, spec)?;
+    let rims: Vec<QuadRim> = lenses
+        .iter()
+        .map(|(name, lens)| {
+            Ok(QuadRim {
+                solid: (*name).to_string(),
+                sectors: count(name, lens.sectors)?,
+                rows: count(name, lens.rows)?,
+            })
+        })
+        .collect::<Result<_, rumi_core::Error>>()?;
+    let (gmsh, rest) =
+        mesh_step_rims(step, spec, settings, &rims, runs_root).map_err(JoinError::Gmsh)?;
+    let solids: Value = rims
+        .iter()
+        .map(|r| json!({"solid": r.solid, "sectors": r.sectors, "rows": r.rows}))
+        .collect();
+    let params = json!({
+        "size_mm": spec.size.value(),
+        "boolean_tolerance_mm": spec.boolean_tolerance.value(),
+    });
+    let (run, mesh, _) = stored(
+        runs_root,
+        &[
+            ("solids.json", solids.to_string().as_bytes()),
+            ("params.json", params.to_string().as_bytes()),
+        ],
+        &gmsh.id,
+        || Ok((join(&rest, &lenses, spec.size)?, Vec::new())),
+    )?;
+    Ok((run, mesh))
+}
+
+/// The lens of each solid of `step` that `solids` names, meshed at `spec`'s size, in their order. The STEP is read
+/// with `spec`'s tolerance, as Gmsh reads it.
+fn step_lenses<'a>(
+    step: &Path,
+    solids: &[&'a str],
+    spec: &MeshSpec,
+) -> Result<Vec<(&'a str, StepLens)>, rumi_core::Error> {
+    let bytes = std::fs::read(step).map_err(|e| io(step, e))?;
+    let model =
+        rumi_step::read(&bytes, DistTol::new(spec.boolean_tolerance), BrepChecks).map_err(|e| {
+            rumi_core::Error::Failed {
+                what: "step",
+                detail: format!("{}: {e}", step.display()),
+            }
+        })?;
+    let points = face_points(step)?;
+    solids
+        .iter()
+        .map(|&name| {
+            // A solid's region name, as `mesh.py` takes it: the last component of its product name.
+            let found: Vec<_> = (model.solids.iter())
+                .filter(|s| s.product.rsplit('/').next() == Some(name))
+                .collect();
+            let solid = match found[..] {
+                [solid] => solid,
+                [] => return Err(failed(format!("no solid {name}"))),
+                _ => return Err(failed(format!("{name}: {} solids", found.len()))),
+            };
+            let lens = mesh_step_lens(&solid.brep, name, &points, spec.size)
+                .map_err(|e| mesher_error(name, e))?;
+            Ok((name, lens))
+        })
+        .collect()
+}
+
+/// The named points of `<stem>.faces.json` beside `step`, none without the file.
+fn face_points(step: &Path) -> Result<Vec<(String, Point3)>, rumi_core::Error> {
+    let path = step.with_extension("faces.json");
+    if !path.is_file() {
+        return Ok(Vec::new());
+    }
+    let text = std::fs::read_to_string(&path).map_err(|e| io(&path, e))?;
+    let map: BTreeMap<String, [f64; 3]> =
+        serde_json::from_str(&text).map_err(|e| rumi_core::Error::Failed {
+            what: "sidecar",
+            detail: format!("{}: {e}", path.display()),
+        })?;
+    let point = |[x, y, z]: [f64; 3]| Point3 {
+        x: Length::new(x),
+        y: Length::new(y),
+        z: Length::new(z),
+    };
+    Ok(map.into_iter().map(|(tag, at)| (tag, point(at))).collect())
+}
+
+/// `rest`, the mesh with the lenses left out, with each of `lenses` welded onto the quads on its rim, and checked.
+fn join(
+    rest: &VolumeMesh,
+    lenses: &[(&str, StepLens)],
+    size: Length,
+) -> Result<VolumeMesh, rumi_core::Error> {
+    let mut out = rest.clone();
+    for (name, lens) in lenses {
+        // `mesh_step_rims` names the quads `<neighbour>:<solid>`.
+        let suffix = format!(":{name}");
+        let grid = (out.boundary_quads.keys())
+            .find(|tag| tag.ends_with(&suffix))
+            .cloned()
+            .ok_or_else(|| failed(format!("{name}: the Gmsh mesh has no quads on its rim")))?;
+        let h = size.value();
+        let sagitta = Length::new(h * h / (8.0 * lens.radius.value()));
+        out = weld(&out, &grid, &lens.mesh, &format!("{name}:rim"), sagitta)?;
+    }
+    let (mesh, cells) = (out.validate(), validate_cells(&out));
+    if !(mesh.is_pass() && cells.is_pass()) {
+        return Err(rumi_core::Error::Failed {
+            what: "invalid mesh",
+            detail: format!("the joined mesh: {mesh}; {cells}"),
+        });
+    }
+    Ok(out)
+}
+
+fn count(name: &str, n: usize) -> Result<u32, rumi_core::Error> {
+    u32::try_from(n).map_err(|_| failed(format!("{name}: a rim grid of {n} cells")))
+}
+
+/// The lens mesher's error for the lens `name`.
+fn mesher_error(name: &str, e: rumi_mesh_inhouse::axi::Error) -> rumi_core::Error {
+    match e {
+        rumi_mesh_inhouse::axi::Error::Part(part) => part.into(),
+        e => failed(format!("{name}: {e}")),
+    }
 }
 
 /// `tags.json`: what [`VolumeMesh`] holds beside its nodes and cells.
@@ -143,14 +313,30 @@ pub fn write_run(
 ) -> Result<(Run, VolumeMesh, Vec<Tie>), rumi_core::Error> {
     let parts = parts_json(lenses);
     let params = json!({"size_mm": size.value()}).to_string();
-    let run = Run::start(
+    stored(
         runs_root,
-        TOOL,
-        env!("CARGO_PKG_VERSION"),
         &[
             ("parts.json", parts.as_bytes()),
             ("params.json", params.as_bytes()),
         ],
+        gmsh_run,
+        || tied_mesh(mesh, lenses, size),
+    )
+}
+
+/// The `hex-lenses` run under `runs_root` of `inputs`, made from `gmsh_run`: the stored mesh and ties on a hit,
+/// else `build`'s, written. A failed call leaves no run.
+fn stored(
+    runs_root: &Path,
+    inputs: &[(&str, &[u8])],
+    gmsh_run: &RunId,
+    build: impl FnOnce() -> Result<(VolumeMesh, Vec<Tie>), rumi_core::Error>,
+) -> Result<(Run, VolumeMesh, Vec<Tie>), rumi_core::Error> {
+    let run = Run::start(
+        runs_root,
+        TOOL,
+        env!("CARGO_PKG_VERSION"),
+        inputs,
         std::slice::from_ref(gmsh_run),
     )
     .map_err(|e| io(runs_root, e))?;
@@ -159,7 +345,7 @@ pub fn write_run(
         return Ok((run, mesh, ties));
     }
     let dir = run.dir.clone();
-    let built = tied_mesh(mesh, lenses, size).and_then(|(mesh, ties)| {
+    let built = build().and_then(|(mesh, ties)| {
         write_files(&dir, &mesh, &ties)?;
         let run = run.finish().map_err(|e| io(runs_root, e))?;
         Ok((run, mesh, ties))
@@ -412,9 +598,9 @@ mod tests {
 
     use rumi_core::tolerance::IMPORT_BOOLEAN;
     use rumi_core::units::Point3;
-    use rumi_mesh_gmsh::{ElementOrder, MeshSpec, mesh_step_spec};
+    use rumi_mesh_gmsh::{ElementOrder, mesh_step_spec};
     use rumi_parts::axis_frame;
-    use rumi_validate::{Validate, validate_cells};
+    use rumi_validate::{Check, Validate, validate_cells};
 
     use super::*;
 
@@ -532,6 +718,89 @@ mod tests {
         std::fs::write(&path, text.replacen("\"barrel\",", "", 1)).expect("write tags.json");
         let e = read_run(&first.dir).expect_err("one region short");
         assert!(e.to_string().contains("tags.json"), "{e}");
+    }
+
+    fn joined_cooke(solids: &[&str], runs: &Path) -> Result<(Run, VolumeMesh), JoinError> {
+        let step = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/step/Cooke Triplet Barrel Demo.step");
+        let spec = MeshSpec {
+            size: Length::new(1.0),
+            order: ElementOrder::Quadratic,
+            boolean_tolerance: IMPORT_BOOLEAN.length(),
+        };
+        joined_mesh(&step, solids, &spec, &GmshSettings::default(), runs)
+    }
+
+    /// Given the Cooke at 1 mm; when its two lenses are joined to the barrel twice; then it is one mesh that passes
+    /// every check, each pyramid's base is a lens cell's face, and the second call reads the stored run.
+    /// oracle: property `rumi-validate`'s checkers over the whole mesh and a stored mesh reads back as written; spec
+    /// E2-04 (a run id is the hash of its inputs)
+    #[test]
+    fn the_joined_cooke_is_one_checked_mesh_that_round_trips_and_hits() {
+        let runs = runs_dir("joined");
+        let join = || {
+            joined_cooke(&["Lens 1", "Lens 3"], &runs).unwrap_or_else(|e| panic!("joined: {e:?}"))
+        };
+
+        let (first, mesh) = join();
+        assert!(!first.hit);
+        assert_eq!(first.manifest.tool, "hex-lenses");
+        assert_eq!(first.manifest.upstream.len(), 1);
+        let regions: BTreeSet<&str> = mesh.regions.iter().map(String::as_str).collect();
+        assert_eq!(regions, BTreeSet::from(["Barrel", "Lens 1", "Lens 3"]));
+        assert!(!mesh.tets.is_empty() && !mesh.pyramids.is_empty());
+        assert!(!mesh.hexes.is_empty() && !mesh.wedges.is_empty());
+        let tags = mesh.face_tags();
+        for tag in ["opt:0", "opt:1", "opt:4", "opt:5"] {
+            assert!(tags.contains(&tag), "{tag} not in {tags:?}");
+        }
+        // The contacts are interior.
+        assert!(
+            !tags
+                .iter()
+                .any(|t| t.starts_with("Barrel:") || t.ends_with(":rim")),
+            "{tags:?}"
+        );
+
+        let report = mesh.validate();
+        assert!(Check::ALL.iter().all(|c| report.ran().contains(c)));
+        assert!(report.is_pass(), "{report}");
+        let cells = validate_cells(&mesh);
+        assert!(cells.is_pass(), "{cells}");
+        // Shared nodes, not coincident ones: every pyramid's base is made of a lens cell's nodes.
+        let lens_cells: Vec<BTreeSet<usize>> = (mesh.hexes.iter().map(|c| c.iter()))
+            .chain(mesh.wedges.iter().map(|c| c.iter()))
+            .map(|c| c.copied().collect())
+            .collect();
+        for p in &mesh.pyramids {
+            assert!(
+                lens_cells
+                    .iter()
+                    .any(|c| p[..4].iter().all(|n| c.contains(n))),
+                "pyramid {p:?} stands on no lens cell"
+            );
+        }
+
+        let (read, ties) = read_run(&first.dir).expect("the run reads");
+        assert!(read == mesh, "read_run's mesh");
+        assert!(ties.is_empty());
+        let ties = std::fs::read_to_string(first.dir.join("ties.json")).expect("ties.json");
+        assert_eq!(ties, "[]");
+
+        let (second, again) = join();
+        assert!(second.hit);
+        assert_eq!(second.id, first.id);
+        assert!(again == mesh, "the hit's mesh");
+    }
+
+    /// oracle: spec plan #3571, the `hex_solids` item: a wrong name is `no solid <name>`
+    #[test]
+    fn a_solid_the_step_does_not_hold_is_refused() {
+        let e = joined_cooke(&["Lens 9"], &runs_dir("unknown")).expect_err("no such solid");
+        let JoinError::Core(rumi_core::Error::Failed { what, detail }) = e else {
+            panic!("expected Failed, got {e:?}");
+        };
+        assert_eq!((what, detail.as_str()), ("hex_lenses", "no solid Lens 9"));
     }
 
     /// One tied part of `mesh` as a mesh of its own: the barrel's tets, or the lenses' hexes and wedges, with the

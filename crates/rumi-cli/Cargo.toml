@@ -27,6 +27,7 @@ rumi-mesh = { workspace = true }
 rumi-mesh-gmsh = { workspace = true }
 rumi-mesh-inhouse = { workspace = true }
 rumi-parts = { workspace = true }
+rumi-step = { workspace = true }
 rumi-structural = { workspace = true }
 rumi-thermal = { workspace = true }
 rumi-validate = { workspace = true }
@@ -37,4 +38,3 @@ serde_json = { workspace = true }
 rumi-brep = { workspace = true }
 rumi-ccx = { path = "../rumi-ccx" }
 rumi-materials = { path = "../rumi-materials" }
-rumi-step = { workspace = true }
