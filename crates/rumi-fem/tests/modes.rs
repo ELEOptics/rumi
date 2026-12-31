@@ -18,7 +18,7 @@ use rumi_fem::{
 use rumi_mesh::{Axis, VolumeMesh};
 use tolerances::{
     AXIAL_FREQUENCY_REL, AXIAL_SHAPE_MIN, CANTILEVER_F1_REL, CANTILEVER_F2_REL,
-    CANTILEVER_MASS_REL, MASS_REL, MODE_K_ORTHO_REL, MODE_M_ORTHO_REL,
+    CANTILEVER_MASS_REL, LAYER_SHEAR_REL, MASS_REL, MODE_K_ORTHO_REL, MODE_M_ORTHO_REL,
 };
 
 /// Aluminium-like: Pa, kg/m³.
@@ -229,6 +229,252 @@ fn a_cantilever_bends_at_the_euler_bernoulli_frequencies() {
         "cantilever: {} iterations, largest residual {:e}",
         modes.iterations,
         modes.residual.iter().map(|r| r.value()).fold(0.0, f64::max)
+    );
+}
+
+/// Given cantilevers 10 mm square and 1300 and 2000 mm long, whose first eigenvalue is so far below the mesh's own scale that rounding moves it
+/// by more than `MODAL_EIGENVALUE` of itself in every iteration; when the first pair of modes is asked for; then it is found, and it is
+/// Euler–Bernoulli's (#3528: both were refused, with a residual a hundred times better than asked).
+/// oracle: closed-form Euler–Bernoulli, β₁L = 1.8751 (`CANTILEVER_F1_REL`; shear and rotary inertia are smaller still for so slender a bar)
+#[test]
+fn a_slender_cantilever_bends_at_the_euler_bernoulli_frequency() {
+    for cells in [130, 200] {
+        let mesh = promote_tet10(kuhn_box([1, 1, cells], 10.0));
+        let length = cells as f64 * 0.010;
+        let modes = solve_modes(
+            &mesh,
+            &material(&mesh, CANTILEVER_NU),
+            &density(&mesh),
+            &clamped_base(&mesh),
+            2,
+        )
+        .unwrap_or_else(|e| panic!("{length} m: {e}"));
+        assert_eq!(modes.rigid, 0, "{length} m: {:?}", hz(&modes));
+        let want = euler_bernoulli_hz(1.8751, length, 0.010);
+        for f in hz(&modes) {
+            println!(
+                "{length} m: {f} Hz, Euler–Bernoulli {want} Hz, {} iterations",
+                modes.iterations
+            );
+            assert!(
+                (f - want).abs() <= CANTILEVER_F1_REL * want,
+                "{length} m: {f} Hz, want {want} Hz"
+            );
+        }
+    }
+}
+
+/// A bar 10 mm square and `cells · step` mm long, one cell across, its cells drawn out to `step` mm along it.
+fn drawn_out_bar(cells: usize, step: f64) -> VolumeMesh {
+    let mut mesh = kuhn_box([1, 1, cells], 10.0);
+    for node in &mut mesh.nodes {
+        node.z = Length::new(node.z.value() * step / 10.0);
+    }
+    promote_tet10(mesh)
+}
+
+/// Given a cantilever 10 mm square and 4 m long, whose first eigenvalue is under `MODAL_RIGID` of the mesh's own scale; when 2 and 4 modes are
+/// asked for; then none is a rigid-body mode, for the end is held, and each is Euler–Bernoulli's (#3606: the first pair was reported at 0 Hz).
+/// oracle: closed-form Euler–Bernoulli, β₁L = 1.8751 and β₂L = 4.6941 (`CANTILEVER_F1_REL`)
+#[test]
+fn a_held_part_has_no_rigid_mode_however_low_its_frequency() {
+    let mesh = drawn_out_bar(100, 40.0);
+    let held = clamped_base(&mesh);
+    for count in [2, 4] {
+        let modes = solve_modes(
+            &mesh,
+            &material(&mesh, CANTILEVER_NU),
+            &density(&mesh),
+            &held,
+            count,
+        )
+        .unwrap_or_else(|e| panic!("{count} modes: {e}"));
+        println!(
+            "{count} modes: {:?} Hz, {} iterations",
+            hz(&modes),
+            modes.iterations
+        );
+        assert_eq!(modes.rigid, 0, "{:?}", hz(&modes));
+        for (i, f) in hz(&modes).into_iter().enumerate() {
+            let want = euler_bernoulli_hz([1.8751, 4.6941][i / 2], 4.0, 0.010);
+            assert!(
+                (f - want).abs() <= CANTILEVER_F1_REL * want,
+                "mode {i}: {f} Hz, want {want} Hz"
+            );
+        }
+    }
+}
+
+/// Given a held cantilever so long that rounding hides its first frequency; when its modes are asked for; then the solve is refused and says that
+/// mode 1 is too low, instead of a made-up frequency or 0 Hz.
+/// oracle: closed-form the eigenvalue goes with the inverse fourth power of the length: at 16 m it is 1/256 of the 4 m bar's, 4e-15 of the mesh's scale
+#[test]
+fn a_frequency_that_rounding_hides_is_refused() {
+    let mesh = drawn_out_bar(40, 400.0);
+    let (m, rho) = (material(&mesh, CANTILEVER_NU), density(&mesh));
+    match solve_modes(&mesh, &m, &rho, &clamped_base(&mesh), 1) {
+        Err(Error::Modes { detail }) => {
+            println!("{detail}");
+            for part in [
+                "mode 1 is too low",
+                "tr(K) / tr(M) of what moves in it",
+                "the supports leave 0 of those",
+            ] {
+                assert!(detail.contains(part), "{part}: {detail}");
+            }
+        }
+        other => panic!("want a refusal, got {:?}", other.map(|m| hz(&m))),
+    }
+}
+
+/// `one` and a copy of it moved by `offset` mm, which share the nodes that fall on each other.
+fn joined(one: &VolumeMesh, offset: [f64; 3]) -> VolumeMesh {
+    let mut two = one.clone();
+    let place: Vec<usize> = one
+        .nodes
+        .iter()
+        .map(|p| {
+            let mut moved = *p;
+            moved.x = Length::new(p.x.value() + offset[0]);
+            moved.y = Length::new(p.y.value() + offset[1]);
+            moved.z = Length::new(p.z.value() + offset[2]);
+            let same = two.nodes.iter().position(|q| *q == moved);
+            same.unwrap_or_else(|| {
+                two.nodes.push(moved);
+                two.nodes.len() - 1
+            })
+        })
+        .collect();
+    two.tets
+        .extend(one.tets.iter().map(|t| t.map(|n| place[n])));
+    two.regions.extend(one.regions.iter().cloned());
+    two
+}
+
+/// Given two boxes of 10 × 10 × 20 mm, the second beside the first with a gap, or meeting it along one edge or in one corner; when the first is
+/// clamped, and when nothing is; then the rigid-body modes are the second one's 6, its turn about the edge, or its 3 about the corner, and 6
+/// more with nothing held, all at exactly 0 Hz, and the next mode is an elastic one.
+/// oracle: closed-form the motions between two rigid bodies: 6 without a joint, 1 at a hinge, 3 at a ball joint
+#[test]
+fn a_loose_part_keeps_its_rigid_modes_beside_a_held_one() {
+    for (offset, between) in [
+        ([15.0, 0.0, 0.0], 6),
+        ([10.0, 10.0, 0.0], 1),
+        ([10.0, 10.0, 20.0], 3),
+    ] {
+        let one = kuhn_box([2, 2, 4], 5.0);
+        let two = joined(&one, offset);
+        let first = one.nodes.len();
+        let fixed: Vec<(usize, Axis)> = clamped_base(&one);
+        assert!(fixed.iter().all(|(n, _)| *n < first));
+        // The edge along z meets the clamped end in one node, which a hinge leaves where it is.
+        for (held, want) in [(fixed, between), (Vec::new(), between + 6)] {
+            let modes = solve_modes(&two, &material(&two, 0.3), &density(&two), &held, want + 2)
+                .unwrap_or_else(|e| panic!("{offset:?}: {e}"));
+            assert_eq!(modes.rigid, want, "{offset:?}: {:?}", hz(&modes));
+            assert!(hz(&modes)[..want].iter().all(|f| *f == 0.0));
+            assert!(hz(&modes)[want] > 1.0, "{offset:?}: {:?}", hz(&modes));
+        }
+    }
+}
+
+/// Given two boxes of 20 mm that meet along one edge whose nodes lie off a straight line by 1e-8 of that, as rounded coordinates do; when nothing
+/// holds them; then they turn about the edge: 7 rigid-body modes, as with a straight edge (review of #3606: refused as too low).
+/// oracle: closed-form a hinge leaves 1 motion between two bodies; the stiffness against turning goes with the square of the offset, 1e-16 of
+/// the boxes' own, which rounding hides
+#[test]
+fn a_hinge_line_that_is_straight_to_rounding_still_turns() {
+    let one = kuhn_box([2, 2, 4], 5.0);
+    let mut two = joined(&one, [10.0, 10.0, 0.0]);
+    let off = [0.0, 1.0, -1.0, 0.5, -0.3];
+    let on_edge = |p: &rumi_core::Point3| p.x.value() == 10.0 && p.y.value() == 10.0;
+    for (node, off) in two.nodes.iter_mut().filter(|p| on_edge(p)).zip(off) {
+        node.x = Length::new(node.x.value() + off * 1e-8 * 20.0);
+    }
+    let modes = solve_modes(&two, &material(&two, 0.3), &density(&two), &[], 8).expect("modes");
+    assert_eq!(modes.rigid, 7, "{:?}", hz(&modes));
+}
+
+/// Given a cantilever 1 mm square and 240 mm long in cells of 1 × 1 × 2 mm beside a clamped cube of 600 mm and 19,000 kg/m³ in cells of 200 mm, whose
+/// weight brings the mesh's scale `tr(K) / tr(M)` far below the bar's own; when 2 and 4 modes are asked for; then the bar's are found, for the
+/// rounding of a mode is that of the part that moves in it (review of #3528: 2 modes refused after 300 iterations).
+/// oracle: reference the same bar without the cube, whose own first mode, at 379 Hz, is above the bar's fourth, at 276 Hz
+#[test]
+fn a_light_part_beside_a_heavy_one_keeps_its_modes() {
+    let mut bar = kuhn_box([1, 1, 120], 1.0);
+    for node in &mut bar.nodes {
+        node.z = Length::new(2.0 * node.z.value());
+    }
+    let mut both = bar.clone();
+    let cube = kuhn_box([3, 3, 3], 200.0);
+    let first = both.nodes.len();
+    both.nodes.extend(cube.nodes.iter().map(|p| {
+        let mut moved = *p;
+        moved.x = Length::new(p.x.value() + 50.0);
+        moved
+    }));
+    both.tets
+        .extend(cube.tets.iter().map(|t| t.map(|n| n + first)));
+    both.regions.extend(cube.regions.iter().cloned());
+    let mut rho = density(&bar);
+    rho.resize(both.tets.len(), Density::new(19_000.0));
+    for count in [2, 4] {
+        let alone = solve_modes(
+            &bar,
+            &material(&bar, 0.3),
+            &density(&bar),
+            &clamped_base(&bar),
+            count,
+        )
+        .expect("the bar alone");
+        let modes = solve_modes(
+            &both,
+            &material(&both, 0.3),
+            &rho,
+            &clamped_base(&both),
+            count,
+        )
+        .unwrap_or_else(|e| panic!("{count} modes: {e}"));
+        println!(
+            "{count} modes: {:?} Hz, {} iterations",
+            hz(&modes),
+            modes.iterations
+        );
+        assert_eq!(modes.rigid, 0);
+        for (got, want) in hz(&modes).into_iter().zip(hz(&alone)) {
+            assert!(
+                (got - want).abs() <= CANTILEVER_F1_REL * want,
+                "{got} Hz, alone {want} Hz"
+            );
+        }
+    }
+}
+
+/// Given a plate of 20 × 20 × 1 mm held over its whole lower face, whose lowest modes all shear it through its thickness and lie within a few
+/// percent of each other, many more of them than the block has guard vectors; when the first mode is asked for; then it is found, near the
+/// frequency at which an unbounded layer shears (#3528: refused after 300 iterations).
+/// oracle: closed-form a layer of thickness `h` held on one side shears at `√(G/ρ) / 4h`, a quarter wave (`LAYER_SHEAR_REL`)
+#[test]
+fn a_thin_plate_held_over_its_face_shears_through_its_thickness() {
+    let mesh = promote_tet10(kuhn_box([20, 20, 1], 1.0));
+    let modes = solve_modes(
+        &mesh,
+        &material(&mesh, CANTILEVER_NU),
+        &density(&mesh),
+        &clamped_base(&mesh),
+        1,
+    )
+    .expect("the first mode");
+    let shear_modulus = E_PA / (2.0 * (1.0 + CANTILEVER_NU));
+    let want = (shear_modulus / RHO).sqrt() / (4.0 * 0.001);
+    let got = modes.frequency[0].value();
+    println!(
+        "plate: {got} Hz, a layer {want} Hz, {} iterations",
+        modes.iterations
+    );
+    assert!(
+        (got - want).abs() <= LAYER_SHEAR_REL * want,
+        "{got} Hz, want {want} Hz"
     );
 }
 
@@ -526,6 +772,59 @@ fn a_block_that_reaches_the_top_of_the_spectrum_still_solves() {
     }
 }
 
+/// Given a box with 243 free components; when 101 modes are asked for and 101 allowed; then they are found, and the lowest are those that
+/// `solve_modes` finds; four of at most three are refused with that number, and more than the box has with the box's own.
+/// oracle: reference `solve_modes` on the same box; closed-form 81 nodes of 3 components each
+#[test]
+fn the_most_modes_are_the_caller_s() {
+    use rumi_core::tolerance::MODAL_RESIDUAL;
+    let mesh = kuhn_box([2, 2, 8], 5.0);
+    let (m, rho) = (material(&mesh, 0.3), density(&mesh));
+    let asked = |count, most| rumi_fem::solve_modes_at_most(&mesh, &m, &rho, &[], count, most);
+    let many = asked(101, 101).expect("101 modes");
+    let few = solve_modes(&mesh, &m, &rho, &[], 12).expect("12 modes");
+    assert_eq!(many.frequency.len(), 101);
+    for (a, b) in many.frequency.iter().zip(&few.frequency) {
+        let (a, b) = (a.value(), b.value());
+        assert!(
+            (a - b).abs() <= MODAL_RESIDUAL.ratio().value() * b,
+            "{a} against {b}"
+        );
+    }
+    for (count, most, text) in [(4, 3, "at most 3 "), (244, 1_000, "243 free displacement")] {
+        match asked(count, most) {
+            Err(Error::Modes { detail }) => assert!(detail.contains(text), "{detail}"),
+            other => panic!("{count} of {most}: {:?}", other.map(|m| m.frequency.len())),
+        }
+    }
+}
+
+/// Given a box with 675 free components; when 150 modes are asked for and allowed; then they are found in under a third of the iterations the
+/// solve may take, and the first 100 are those that `solve_modes` finds.
+/// oracle: reference `solve_modes` on the same box; measurement 18 and 19 iterations for 150 modes of a bar in two sizes with twice as many
+/// vectors as modes (2026-12-27, ADR-0104), where eight guard vectors took 179 in the smaller
+#[test]
+fn far_more_modes_than_the_default_allows_are_found() {
+    use rumi_core::tolerance::{MODAL_MAX_ITERATIONS, MODAL_MAX_MODES, MODAL_RESIDUAL};
+    let mesh = kuhn_box([4, 4, 8], 5.0);
+    let (m, rho) = (material(&mesh, 0.3), density(&mesh));
+    let many = rumi_fem::solve_modes_at_most(&mesh, &m, &rho, &[], 150, 150).expect("150 modes");
+    let few = solve_modes(&mesh, &m, &rho, &[], MODAL_MAX_MODES).expect("100 modes");
+    assert_eq!(many.frequency.len(), 150);
+    assert!(
+        3 * many.iterations < MODAL_MAX_ITERATIONS,
+        "{}",
+        many.iterations
+    );
+    for (a, b) in many.frequency.iter().zip(&few.frequency) {
+        let (a, b) = (a.value(), b.value());
+        assert!(
+            (a - b).abs() <= MODAL_RESIDUAL.ratio().value() * b,
+            "{a} against {b}"
+        );
+    }
+}
+
 /// Given a box with 243 free components; when more than `rumi_core::tolerance::MODAL_MAX_MODES` modes are
 /// asked (one more, and 100000); then the solve refuses with `Error::Modes` naming the maximum, and the
 /// maximum itself is solved.
@@ -546,5 +845,71 @@ fn more_modes_than_the_maximum_are_refused() {
             ),
             other => panic!("{count}: {other:?}"),
         }
+    }
+}
+
+/// Given a box held at one end; when its modes are asked for with the default residual given; then they are those of `solve_modes`, bit for
+/// bit. With a residual a thousand times larger the solve takes fewer iterations, no mode's residual is above it, and no frequency moves by
+/// more than it. A residual that is not above 0 and below 1 is refused by the setting's name.
+/// oracle: reference `solve_modes` on the same box; spec E8-01 `mode_residual` for the range and the limit on each mode's residual
+#[test]
+fn how_accurate_the_modes_are_is_the_caller_s() {
+    use rumi_core::tolerance::{MODAL_MAX_MODES, MODAL_RESIDUAL};
+    let mesh = kuhn_box([2, 2, 8], 5.0);
+    let (m, rho) = (material(&mesh, 0.3), density(&mesh));
+    let held = clamped_base(&mesh);
+    let asked = |residual: f64| {
+        let most = MODAL_MAX_MODES;
+        rumi_fem::solve_modes_to(&mesh, &m, &rho, &held, 12, most, Ratio::new(residual))
+    };
+    let today = solve_modes(&mesh, &m, &rho, &held, 12).expect("modes");
+    let default = MODAL_RESIDUAL.ratio().value();
+    let same = asked(default).expect("the default given");
+    let bits = |m: &Modes| -> Vec<u64> {
+        let shapes = m.shape.iter().flatten().flatten().map(|c| c.value());
+        (m.frequency.iter().map(|f| f.value()))
+            .chain(shapes)
+            .map(f64::to_bits)
+            .collect()
+    };
+    assert_eq!(bits(&same), bits(&today));
+    assert_eq!(same.iterations, today.iterations);
+
+    let loose = 1000.0 * default;
+    let fast = asked(loose).expect("a loose residual");
+    println!("{} iterations, loose {}", today.iterations, fast.iterations);
+    assert!(fast.iterations < today.iterations);
+    assert!(fast.residual.iter().all(|r| r.value() <= loose));
+    for (a, b) in fast.frequency.iter().zip(&today.frequency) {
+        assert!((a.value() - b.value()).abs() <= loose * b.value());
+    }
+
+    for bad in [0.0, 1.0, -default, f64::NAN, f64::INFINITY] {
+        match asked(bad) {
+            Err(Error::Modes { detail }) => {
+                assert!(detail.contains("mode_residual"), "{detail}");
+                assert!(detail.contains("above 0 and below 1"), "{detail}");
+            }
+            other => panic!("{bad}: {:?}", other.map(|m| m.iterations)),
+        }
+    }
+}
+
+/// Given the same box; when a residual far below rounding is asked for; then the solve is refused, and the text names the setting and its value.
+/// oracle: spec E8-01 `mode_residual` (a solve that doesn't get there names the setting and its value)
+#[test]
+fn a_residual_below_rounding_is_refused_by_its_name() {
+    use rumi_core::tolerance::MODAL_MAX_MODES;
+    let mesh = kuhn_box([2, 2, 4], 5.0);
+    let (m, rho) = (material(&mesh, 0.3), density(&mesh));
+    let residual = Ratio::new(f64::EPSILON * f64::EPSILON);
+    match rumi_fem::solve_modes_to(&mesh, &m, &rho, &[], 8, MODAL_MAX_MODES, residual) {
+        Err(Error::Modes { detail }) => {
+            println!("{detail}");
+            let value = format!("mode_residual {:e}", residual.value());
+            assert!(detail.contains(&value), "{detail}");
+            assert!(detail.contains("did not converge"), "{detail}");
+        }
+        other => panic!("{:?}", other.map(|m| m.iterations)),
     }
 }

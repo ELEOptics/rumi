@@ -1276,9 +1276,11 @@ name = "rumi-cli"
 version = "0.1.0"
 dependencies = [
  "rmcp",
+ "rumi-ccx",
  "rumi-core",
  "rumi-fem",
  "rumi-jobs",
+ "rumi-materials",
  "rumi-mesh",
  "rumi-mesh-gmsh",
  "rumi-mesh-inhouse",
@@ -1366,9 +1368,13 @@ dependencies = [
 name = "rumi-mesh-gmsh"
 version = "0.1.0"
 dependencies = [
+ "rumi-brep",
  "rumi-core",
  "rumi-jobs",
  "rumi-mesh",
+ "rumi-nurbs",
+ "rumi-predicates",
+ "rumi-step",
  "rumi-validate",
  "serde",
  "serde_json",

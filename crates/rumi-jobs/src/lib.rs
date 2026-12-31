@@ -1,8 +1,10 @@
 //! Run directories keyed by the SHA-256 of their inputs, each with a `manifest.json` (ADR-0010).
 
 mod jobs;
+mod spawn;
 
-pub use jobs::{JobError, JobFailure, JobId, JobStatus, JobTable};
+pub use jobs::{JobError, JobFailure, JobId, JobStatus, JobTable, Stopper};
+pub use spawn::spawn;
 
 use std::collections::BTreeMap;
 use std::io;
@@ -180,7 +182,9 @@ impl Run {
         // `create_dir` fails on a leftover of a killed process whose pid came round again: take the next.
         let tmp = loop {
             let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let tmp = root.join(format!("{}.tmp-{}-{n}", id.as_str(), std::process::id()));
+            let tag = TAG.get().map_or(String::new(), |t| format!("-{t}"));
+            let pid = std::process::id();
+            let tmp = root.join(format!("{}.tmp-{pid}-{n}{tag}", id.as_str()));
             match std::fs::create_dir(&tmp) {
                 Ok(()) => break tmp,
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
@@ -283,10 +287,11 @@ impl Run {
 }
 
 /// Re-hashes the files each of `run.manifest.upstream_outputs` records, under `root`, and returns the
-/// first (in id then file order) that differs or is missing. The upstream's own manifest is not read.
+/// first (in id then file order) that differs or is missing, or else the first the upstream's manifest lists
+/// now and `run` did not record: the upstream was made again since.
 pub fn check_upstream(root: &Path, run: &Run) -> Result<(), Stale> {
     for (up, files) in &run.manifest.upstream_outputs {
-        if let Some(file) = first_mismatch(&root.join(up), files) {
+        if let Some(file) = first_change(&root.join(up), files) {
             return Err(Stale {
                 upstream: RunId(up.clone()),
                 file,
@@ -294,6 +299,21 @@ pub fn check_upstream(root: &Path, run: &Run) -> Result<(), Stale> {
         }
     }
     Ok(())
+}
+
+/// The first output of the run in `dir` that is not as `files` recorded it: a [`first_mismatch`], or one the run's
+/// manifest lists and `files` does not. A run that listed no outputs when it was read records no files, and is not
+/// checked.
+fn first_change(dir: &Path, files: &BTreeMap<String, String>) -> Option<String> {
+    first_mismatch(dir, files).or_else(|| {
+        let mut listed = manifest_in(dir)?.outputs.into_keys();
+        listed.find(|name| !files.is_empty() && !files.contains_key(name))
+    })
+}
+
+/// The manifest of the run in `dir`, when there is one that parses.
+fn manifest_in(dir: &Path) -> Option<Manifest> {
+    serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).ok()?).ok()
 }
 
 /// The first of `files` (relative path to hex SHA-256) that is missing under `dir` or hashes differently.
@@ -344,8 +364,7 @@ fn identify(
 
 /// The manifest of `dir` when it is a complete run of this build whose files hash as listed.
 fn complete(dir: &Path) -> Option<Manifest> {
-    let manifest: Manifest =
-        serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).ok()?).ok()?;
+    let manifest = manifest_in(dir)?;
     let this = build()?;
     if manifest.outputs.is_empty() || manifest.build.as_deref() != Some(this) {
         return None;
@@ -354,7 +373,7 @@ fn complete(dir: &Path) -> Option<Manifest> {
     let upstream_ok = manifest
         .upstream_outputs
         .iter()
-        .all(|(up, files)| first_mismatch(&root.join(up), files).is_none());
+        .all(|(up, files)| first_change(&root.join(up), files).is_none());
     (first_mismatch(dir, &manifest.outputs).is_none() && upstream_ok).then_some(manifest)
 }
 
@@ -394,6 +413,15 @@ pub fn build() -> Option<&'static str> {
 /// The commit [`build`] starts with: the one this crate was built from, without the mark of uncommitted changes.
 fn git_commit() -> Option<String> {
     build()?.split('-').next().map(str::to_string)
+}
+
+/// The tag of [`tag_unfinished`].
+static TAG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Ends the names of the folders of this process's unfinished runs with `-<tag>`, so that who started the process can tell them from those
+/// of any other and remove them when it is stopped. Only the first tag counts.
+pub fn tag_unfinished(tag: &str) {
+    let _ = TAG.set(tag.to_string());
 }
 
 /// A test's step run by `publish` between its two renames, taken before the call.

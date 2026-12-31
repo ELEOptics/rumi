@@ -1,10 +1,10 @@
-//! The topology checks on a conforming `VolumeMesh`: manifoldness and Euler.
+//! The topology checks on a conforming `VolumeMesh`: manifoldness and Euler, over every cell.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use rumi_mesh::VolumeMesh;
 
-use crate::mesh::FaceMap;
+use crate::mesh::{Cell, FaceMap, cells, key_nodes, noun};
 use crate::{Check, Report, Site, Violation};
 
 /// Union-find with path halving.
@@ -29,60 +29,70 @@ impl Dsu {
     }
 }
 
-/// The six edges of a tet, as positions into the tet's node array.
-const TET_EDGES: [[usize; 2]; 6] = [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]];
-
-/// The tets around each vertex, and around each edge, are connected through shared faces that contain it.
-/// A tet's corner (or edge) is one slot; two tets sharing a face join the slots of that face's nodes (and
+/// The cells around each vertex, and around each edge, are connected through shared faces that contain it.
+/// A cell's corner (or edge) is one slot; two cells sharing a face join the slots of that face's nodes (and
 /// edges); a vertex or edge whose slots fall into more than one set is a pinch. Needs a conforming mesh.
 pub(crate) fn manifoldness(mesh: &VolumeMesh, faces: &FaceMap, report: &mut Report) {
     report.ran.push(Check::Manifoldness);
-    let corner =
-        |t: usize, node: usize| 4 * t + mesh.tets[t].iter().position(|&n| n == node).unwrap_or(0);
-    let edge_slot = |t: usize, a: usize, b: usize| {
-        let tet = mesh.tets[t];
-        let k = TET_EDGES
-            .iter()
-            .position(|&[i, j]| (tet[i] == a && tet[j] == b) || (tet[i] == b && tet[j] == a))
-            .unwrap_or(0);
-        6 * t + k
+    let cells = cells(mesh);
+    // Each cell's first vertex slot and first edge slot.
+    let mut first = Vec::with_capacity(cells.len());
+    let (mut n_vertex, mut n_edge) = (0, 0);
+    for cell in &cells {
+        first.push((n_vertex, n_edge));
+        n_vertex += cell.nodes.len();
+        n_edge += cell.edges.len();
+    }
+    let ends = |c: usize, [i, j]: [usize; 2]| {
+        let nodes = cells[c].nodes;
+        [nodes[i].min(nodes[j]), nodes[i].max(nodes[j])]
     };
-    let mut vertices = Dsu::new(4 * mesh.tets.len());
-    let mut edges = Dsu::new(6 * mesh.tets.len());
+    let mut vertices = Dsu::new(n_vertex);
+    let mut edges = Dsu::new(n_edge);
     for (key, owners) in faces {
-        let &[t1, t2] = owners.as_slice() else {
+        let &[c1, c2] = owners.as_slice() else {
             continue;
         };
-        for &n in key {
-            vertices.union(corner(t1, n), corner(t2, n));
+        let face = key_nodes(key);
+        for &n in face {
+            let corner =
+                |c: usize| first[c].0 + cells[c].nodes.iter().position(|&m| m == n).unwrap_or(0);
+            vertices.union(corner(c1), corner(c2));
         }
-        for [a, b] in [[key[0], key[1]], [key[0], key[2]], [key[1], key[2]]] {
-            edges.union(edge_slot(t1, a, b), edge_slot(t2, a, b));
+        // A cell's edges with both ends on a face are that face's edges.
+        for (k, &edge) in cells[c1].edges.iter().enumerate() {
+            let at = ends(c1, edge);
+            if !at.iter().all(|n| face.contains(n)) {
+                continue;
+            }
+            if let Some(l) = cells[c2].edges.iter().position(|&e| ends(c2, e) == at) {
+                edges.union(first[c1].1 + k, first[c2].1 + l);
+            }
         }
     }
     let mut at_vertex: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     let mut at_edge: BTreeMap<[usize; 2], BTreeSet<usize>> = BTreeMap::new();
-    for (t, &tet) in mesh.tets.iter().enumerate() {
-        for (k, &n) in tet.iter().enumerate() {
+    for (c, cell) in cells.iter().enumerate() {
+        for (k, &n) in cell.nodes.iter().enumerate() {
             at_vertex
                 .entry(n)
                 .or_default()
-                .insert(vertices.find(4 * t + k));
+                .insert(vertices.find(first[c].0 + k));
         }
-        for (k, &[i, j]) in TET_EDGES.iter().enumerate() {
-            let key = [tet[i].min(tet[j]), tet[i].max(tet[j])];
+        for (k, &edge) in cell.edges.iter().enumerate() {
             at_edge
-                .entry(key)
+                .entry(ends(c, edge))
                 .or_default()
-                .insert(edges.find(6 * t + k));
+                .insert(edges.find(first[c].1 + k));
         }
     }
+    let noun = noun(mesh);
     for (n, sets) in at_vertex {
         if sets.len() > 1 {
             report.violations.push(Violation {
                 check: Check::Manifoldness,
                 site: Site::Node(n),
-                why: format!("has {} separate groups of tets around it", sets.len()),
+                why: format!("has {} separate groups of {noun}s around it", sets.len()),
             });
         }
     }
@@ -91,42 +101,52 @@ pub(crate) fn manifoldness(mesh: &VolumeMesh, faces: &FaceMap, report: &mut Repo
             report.violations.push(Violation {
                 check: Check::Manifoldness,
                 site: Site::Edge(a, b),
-                why: format!("has {} separate groups of tets around it", sets.len()),
+                why: format!("has {} separate groups of {noun}s around it", sets.len()),
             });
         }
     }
 }
 
-/// 2·(V − E + F − T) of the tets equals V − E + F of the skin (the faces in exactly one tet), in integers.
-/// V, E, F count the nodes, edges and faces the tets use.
+/// 2·(V − E + F − C) of the cells equals V − E + F of the skin (the faces in exactly one cell), in integers.
+/// V, E, F count the vertices, edges and faces the cells use.
 pub(crate) fn euler(mesh: &VolumeMesh, faces: &FaceMap, report: &mut Report) {
     report.ran.push(Check::Euler);
-    let nodes: BTreeSet<usize> = mesh.tets.iter().flatten().copied().collect();
-    let mut edges = BTreeSet::new();
-    for tet in &mesh.tets {
-        for &[i, j] in &TET_EDGES {
-            edges.insert([tet[i].min(tet[j]), tet[i].max(tet[j])]);
-        }
-    }
-    let skin: Vec<&[usize; 3]> = faces
+    let cells = cells(mesh);
+    let edges_of = |cell: &Cell| -> Vec<[usize; 2]> {
+        cell.edges
+            .iter()
+            .map(|&[i, j]| {
+                let (a, b) = (cell.nodes[i], cell.nodes[j]);
+                [a.min(b), a.max(b)]
+            })
+            .collect()
+    };
+    let nodes: BTreeSet<usize> = cells.iter().flat_map(|c| c.nodes).copied().collect();
+    let edges: BTreeSet<[usize; 2]> = cells.iter().flat_map(edges_of).collect();
+    let skin: Vec<(&[usize], usize)> = faces
         .iter()
         .filter(|(_, owners)| owners.len() == 1)
-        .map(|(key, _)| key)
+        .map(|(key, owners)| (key_nodes(key), owners[0]))
         .collect();
-    let skin_nodes: BTreeSet<usize> = skin.iter().flat_map(|k| k.iter().copied()).collect();
+    let skin_nodes: BTreeSet<usize> = skin.iter().flat_map(|(f, _)| f.iter().copied()).collect();
     let skin_edges: BTreeSet<[usize; 2]> = skin
         .iter()
-        .flat_map(|k| [[k[0], k[1]], [k[0], k[2]], [k[1], k[2]]])
+        .flat_map(|&(face, owner)| {
+            edges_of(&cells[owner])
+                .into_iter()
+                .filter(move |e| e.iter().all(|n| face.contains(n)))
+        })
         .collect();
-    let chi = |v: usize, e: usize, f: usize, t: usize| v as i64 - e as i64 + f as i64 - t as i64;
-    let volume = chi(nodes.len(), edges.len(), faces.len(), mesh.tets.len());
+    let chi = |v: usize, e: usize, f: usize, c: usize| v as i64 - e as i64 + f as i64 - c as i64;
+    let volume = chi(nodes.len(), edges.len(), faces.len(), cells.len());
     let surface = chi(skin_nodes.len(), skin_edges.len(), skin.len(), 0);
     if 2 * volume != surface {
         report.violations.push(Violation {
             check: Check::Euler,
             site: Site::Mesh,
             why: format!(
-                "has 2*chi of the tets {} but chi of the skin {surface}",
+                "has 2*chi of the {}s {} but chi of the skin {surface}",
+                noun(mesh),
                 2 * volume
             ),
         });

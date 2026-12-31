@@ -3,9 +3,12 @@
 
 use std::path::Path;
 
+pub mod hex_lenses;
+mod one_call;
 mod server;
 mod tools;
 
+pub use one_call::one_call;
 pub use server::{Discipline, serve};
 
 /// One tool of the table.
@@ -72,8 +75,17 @@ pub fn tools() -> Vec<Tool> {
     ]
 }
 
-/// Runs the tool `tool` on the request JSON `request`, with runs written under `runs_root`.
+/// Runs the tool `tool` on the request JSON `request`, with runs written under `runs_root`. A request with `max_cpu_s` runs in a process of
+/// its own, for which the program's `main` calls [`one_call`] first; in any other program it is `invalid_request`.
 pub fn call(tool: &str, request: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
+    match one_call::limit(tool, request) {
+        Some(seconds) => one_call::run(tool, request, runs_root, seconds),
+        None => call_here(tool, request, runs_root),
+    }
+}
+
+/// [`call`] in this process, whatever `max_cpu_s` is.
+fn call_here(tool: &str, request: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     match tool {
         "mesh" => tools::mesh(request, runs_root),
         "inspect" => tools::inspect(request, runs_root),

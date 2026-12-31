@@ -4,6 +4,7 @@
 - Revised 2026-12-10 by row AS (plan [#3128], ADR-0012), the backlog of review M1 of plan [#3050]: [#3070], [#3071], [#3072],
   [#3073], [#3075], [#3076], [#3077], [#3118], and two notes the code since the spec makes true (hexes and wedges, the
   request's fields).
+- Amended by CR [#3630] (the user approved the phrase on 2026-12-31): of two `job.dat` tables that match an output time, the nearest is taken ([#3182]).
 - Source: Hughes, *The Finite Element Method* (Dover reprint of 1987, 2000), ch. 8 (the generalized trapezoidal
   family, the backward-Euler member alpha = 1; first-order accuracy); Zienkiewicz, Taylor and Zhu, *The Finite
   Element Method: Its Basis and Fundamentals*, 7th ed., ch. 3 (the Galerkin conduction and Robin terms
@@ -255,7 +256,7 @@ NT
 `*HEAT TRANSFER, DIRECT` with `dt, total` takes fixed increments (every increment exactly dt in the `.sta`).
 `*FILM` and `*DFLUX` cards stay as the steady writer emits them. Selecting output times: `FREQUENCY=n` prints every
 n-th increment (verified: tables at 10, 20, 30, 40 for dt = 1, `FREQUENCY=10`), and the last increment is printed. The
-spike did not try `*TIME POINTS`; AS writes `FREQUENCY=1` and keeps the tables whose time matches an output time
+spike did not try `*TIME POINTS`; AS writes `FREQUENCY=1` and keeps the tables whose time matches an output time, the nearest where two do
 (relative `TRANSIENT_CCX_TIME_REL`: ccx prints the time to 8 significant digits, up to 5e-8 relative, so the grid constant
 1e-9 would reject a valid table), and may verify `*TIME POINTS` as a size optimisation, saying so in its commit. A
 floating-point remainder makes ccx log `the increment size exceeds the remainder of the step and is decreased to 4.4e-15`; no table is printed for it (spike); the reader ignores a table whose time is not an output time.
@@ -335,3 +336,5 @@ plans. Filing the phos-core follow-up: AT's.
 [#3102]: https://github.com/ELEOptics/rumi/issues/3102
 [#3118]: https://github.com/ELEOptics/rumi/issues/3118
 [#3128]: https://github.com/ELEOptics/rumi/issues/3128
+[#3630]: https://github.com/ELEOptics/rumi/issues/3630
+[#3182]: https://github.com/ELEOptics/rumi/issues/3182

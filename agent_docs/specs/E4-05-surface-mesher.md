@@ -71,7 +71,8 @@ merge by coordinate.
 - `Params`: `chord` is the largest distance from the true surface to a triangle at its centroid and the largest sag of
   an edge's chord; `angle` is the largest angle between the face normals at two corners of one triangle, and between
   tangents of one edge segment's test points. Both must be finite and above zero, else `Failed { what: "mesh-surf params" }`. `max_points_per_face` is the insertion budget (below). An edge or a cut of over
-  100,000 pieces, and a face with over 100,000 points on its boundary, is `Failed` whatever the budget (`DEFAULT_FACE_BUDGET`): they are not inserted in a face, so the budget does not count them.
+  100,000 pieces, and a face with over 100,000 points on its boundary, is `Failed` (`DEFAULT_FACE_BUDGET`): they are not inserted in a face, so the budget does not count them.
+  A budget over 100,000 raises both limits to itself, and one under it does not lower them (CR [#3541]).
   `sizing`, when `Some`: `max_edge` (`h`) must be finite and above zero, and `min_angle` finite, above zero and at most
   30 degrees (the bound is kept from the first draft; #2377 measured 30 degrees failing on barrel even with step 6's
   piece split, 1.36 times Gmsh's nodes and 1 Steiner point, and the acceptance floor is 20 degrees; step 6), else `Failed { what: "mesh-surf params" }` with the same detail style. `None` is the default
@@ -712,3 +713,4 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 [#3632]: https://github.com/ELEOptics/rumi/issues/3632
 [#3633]: https://github.com/ELEOptics/rumi/issues/3633
 [#3653]: https://github.com/ELEOptics/rumi/issues/3653
+[#3541]: https://github.com/ELEOptics/rumi/issues/3541

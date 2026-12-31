@@ -29,7 +29,8 @@ After the rounds, `snap_to_planes` (spec E4-05, Outputs, the plane snap, CR #337
 - `Params { chord: DistTol, angle: AngTol, max_points_per_face: usize, sizing: Option<Sizing> }`: the largest distance from the true
   surface to a triangle, the largest angle between normals at two corners of one triangle, the insertion
   budget of one face, and an optional size. `Params::default()` is `MESH_CHORD` (0.01 mm) and `MESH_ANGLE` (0.3 rad), both in
-  `rumi_core::tolerance`, `DEFAULT_FACE_BUDGET` (100 000 points, in this crate) and `sizing: None`.
+  `rumi_core::tolerance`, `DEFAULT_FACE_BUDGET` (100 000 points, in this crate) and `sizing: None`. An edge's pieces and a face's boundary points
+  have the same limit when it is over `DEFAULT_FACE_BUDGET`, else that one.
 - `Sizing { max_edge: Length, min_angle: Angle }`: when `Some`, step 2 cuts each edge into the least number of equal
   arc-length pieces (at least `ceil(L / max_edge)`) that also meet the chord and angle, each with a chord of at most
   `max_edge`, instead of bisecting; the count is searched up to 64 times `ceil(L / max_edge)`, and a piece still refused there

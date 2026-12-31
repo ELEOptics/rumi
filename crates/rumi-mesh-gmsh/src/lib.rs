@@ -1,7 +1,10 @@
 //! STEP to a Tet4 or Tet10 `VolumeMesh` through a Gmsh subprocess (ADR-0005; protocol
 //! `agent_docs/oracles/gmsh.md`). Gmsh is GPL: it runs only as a separate process exchanging files.
 
+mod off_part;
 mod record;
+mod repair;
+mod script;
 mod step_import;
 
 pub use record::{Recorded, record_oracle};
@@ -11,14 +14,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::io::Write as _;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
-use rumi_core::Length;
-use rumi_core::tolerance::{IMPORT_BOOLEAN, PROBE};
+use rumi_core::tolerance::{IMPORT_BOOLEAN, PROBE, TET10_REPAIRED};
+use rumi_core::{Length, Ratio};
 use rumi_jobs::Run;
 use rumi_mesh::VolumeMesh;
+use rumi_predicates::Orientation;
 use rumi_validate::{Folded, Report, SolveFor, Validate, folded};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// The Gmsh version rumi is pinned to (`tools/oracle-gmsh/requirements.txt`).
 pub const GMSH_VERSION: &str = "4.15.2";
@@ -47,6 +51,9 @@ pub enum Error {
     Io(std::io::Error),
     /// The MSH Gmsh wrote could not be read.
     Mesh(rumi_mesh::Error),
+    /// [`Error::Mesh`] for an element without volume, in a mesh with [`GmshSettings::elements_per_turn`]. `Display` adds that a larger
+    /// `min_size_mm` may avoid it: such a mesh can have elements so small that their corners are merged into one.
+    NoVolume(rumi_mesh::Error),
     /// The `names.json` `mesh.py` wrote could not be read.
     Names(serde_json::Error),
     /// The `summary.json` `step_import.py` wrote could not be parsed.
@@ -76,9 +83,15 @@ pub enum Error {
         /// The setting by its name in `params.json`, the value and the range.
         detail: String,
     },
+    /// The mesh needs more than [`GmshSettings::max_nodes`].
+    Nodes {
+        /// The limit.
+        most: u32,
+    },
     /// The Tet10 mesh [`open_mesh`] read has elements folded by a curved edge, on which no displacement can be
-    /// solved (ADR-0099). [`mesh_step`] passes it through. `Display` starts with `invalid mesh`, says how many there
-    /// are and where the first is, and what to ask for instead.
+    /// solved (ADR-0099): the mesh of a run from before the repair of ADR-0100, or one that repair cannot clear (none is
+    /// known), which [`mesh_step`] passes through. `Display` starts with `invalid mesh`, says how many there are and where
+    /// the first is, and what to do instead.
     Folded(Folded),
 }
 
@@ -99,8 +112,15 @@ impl std::fmt::Display for Error {
             }
             Error::GmshFailed { status, stderr } => write!(f, "gmsh failed ({status}): {stderr}"),
             Error::Setting { detail } => write!(f, "{detail}"),
+            Error::Nodes { most } => write!(
+                f,
+                "max_nodes: making the mesh takes more than the {most} nodes allowed; give a larger max_nodes or a larger size_mm"
+            ),
             Error::Io(e) => write!(f, "gmsh run directory: {e}"),
             Error::Mesh(e) => write!(f, "gmsh output: {e}"),
+            Error::NoVolume(e) => {
+                write!(f, "gmsh output: {e}; a larger min_size_mm may avoid it")
+            }
             Error::Names(e) => write!(f, "gmsh names.json read: {e}"),
             Error::Summary(e) => write!(f, "gmsh summary.json read: {e}"),
             Error::Mass(e) => write!(f, "gmsh mass.json read: {e}"),
@@ -126,8 +146,9 @@ impl std::fmt::Display for Error {
             }
             Error::Folded(folded) => write!(
                 f,
-                "invalid mesh: {folded}. No displacement can be solved on this mesh: use the in-house mesher, a \
-                 smaller size, or linear elements (they give the same temperature, but a less accurate displacement)"
+                "invalid mesh: {folded}. No displacement can be solved on this mesh. If an older rumi made it, start again \
+                 from the mesh step: such a mesh is now repaired. Otherwise use the in-house mesher, a smaller size, or \
+                 linear elements (they give the same temperature, but a less accurate displacement)"
             ),
         }
     }
@@ -143,7 +164,8 @@ impl From<std::io::Error> for Error {
 
 /// Meshes the STEP file `step` with Tet4 of at most `mesh_size`, in a new `rumi-jobs` run under
 /// `runs_root` (tool `gmsh`, version [`GMSH_VERSION`]) that keeps `input.step`, `params.json`, `mesh.py`,
-/// `mesh.msh` and `names.json`. `python3 -I mesh.py` (Gmsh's Python API, still a subprocess) fragments the
+/// `mesh.msh` and `names.json`, and `mesh_notes.json` when there is something to warn of ([`run_warnings`]).
+/// `python3 -I mesh.py` (Gmsh's Python API, still a subprocess) fragments the
 /// solids so bonded parts share one conformal mesh. A named solid's tets get its STEP name as region
 /// (`glass`); an unnamed solid's stay `gmsh:<volume tag>`. Face tags are `gmsh:<surface id>`, except the
 /// faces named by an optional `<stem>.faces.json` beside `step` (a JSON object from face name to a point
@@ -195,8 +217,11 @@ pub struct MeshSpec {
 /// [`mesh_step`] with a [`MeshSpec`]: `Linear` is `mesh_step(step, spec.size, runs_root)`; `Quadratic` meshes
 /// the same way with `"order": 2` in `params.json` (protocol v7), so the mesh has `tet_mids` and
 /// `boundary_mids` and a different run id. Gmsh puts each boundary mid-edge node on the CAD geometry, which can fold
-/// an element beside a small curved feature: [`Error::Folded`] when no displacement can be solved on the mesh, else a
-/// warning on stderr ([`mesh_warnings`], ADR-0099).
+/// an element beside a small curved feature (ADR-0099). Such a mesh is repaired once it has passed the checks: the curved
+/// edges there are made straighter, which moves their mid-edge nodes off the geometry (ADR-0100). `mesh.msh` keeps what
+/// Gmsh wrote; the run says how many nodes moved and which faces they left, on stderr and in [`run_warnings`]. It says there
+/// too when a mesh of either order, as it is after a repair, lies far off the round faces of the part, or could not be
+/// compared with it (ADR-0101).
 pub fn mesh_step_spec(
     step: &Path,
     spec: &MeshSpec,
@@ -219,13 +244,35 @@ pub struct GmshSettings {
     /// How many elements Gmsh aims for around a full circle, so a curved face is finer than a flat one
     /// (`Mesh.MeshSizeFromCurvature`). At least 3; `None` is off.
     pub elements_per_turn: Option<u32>,
-    /// The smallest element size Gmsh may choose (`Mesh.MeshSizeMin`). Above zero and at most the mesh's size; `None` is none.
+    /// The smallest element size Gmsh may choose (`Mesh.MeshSizeMin`). Above zero and at most the mesh's size. `None` is the mesh's size over
+    /// [`Self::SIZE_OVER_LEAST`] with [`Self::elements_per_turn`], and none without.
     pub min_size: Option<Length>,
+    /// The most nodes at element corners in the whole mesh, at least 4. A mesh that needs more is refused, [`Error::Nodes`]; `None` is no
+    /// limit. Gmsh stops soon after the limit while it fills the solids, but makes the whole surface first. A quadratic mesh's nodes on edges
+    /// are not counted.
+    pub max_nodes: Option<u32>,
 }
 
 impl GmshSettings {
     /// The least [`Self::elements_per_turn`] (a count): fewer do not go around a circle.
     pub const LEAST_PER_TURN: u32 = 3;
+    /// The least [`Self::max_nodes`] (a count): a tet's.
+    pub const LEAST_NODES: u32 = 4;
+    /// The mesh's size over the default of [`Self::min_size`] with [`Self::elements_per_turn`] (a ratio, CR #3597). At a point where a face's
+    /// curvature has no limit, as where a fillet ends, Gmsh would make ever smaller elements, down to 1e-6 mm, and the mesh is refused. Of 66
+    /// meshes of nine NIST parts, 6 are made without a smallest size, 63 with 1/1000 of the size, 64 with 1/100, 61 with 1/30 and 65 with
+    /// 1/10. 1/1000 leaves worse elements, and 1/10 no longer resolves small fillets.
+    pub const SIZE_OVER_LEAST: f64 = 100.0;
+
+    /// These settings at the mesh size `size`, with the default of [`Self::min_size`] filled in.
+    fn filled(&self, size: Length) -> Self {
+        let default =
+            (self.elements_per_turn).map(|_| Length::new(size.value() / Self::SIZE_OVER_LEAST));
+        GmshSettings {
+            min_size: self.min_size.or(default),
+            ..*self
+        }
+    }
 
     /// # Errors
     /// [`Error::Setting`] for a value out of its range at the mesh size `size`, naming the setting as `params.json` and the
@@ -236,6 +283,12 @@ impl GmshSettings {
             return bad(format!(
                 "elements_per_turn: {n} must be at least {}",
                 Self::LEAST_PER_TURN
+            ));
+        }
+        if let Some(n) = self.max_nodes.filter(|n| *n < Self::LEAST_NODES) {
+            return bad(format!(
+                "max_nodes: {n} must be at least {}",
+                Self::LEAST_NODES
             ));
         }
         let (h, given) = (size.value(), self.min_size.map(Length::value));
@@ -249,11 +302,11 @@ impl GmshSettings {
 }
 
 /// [`mesh_step_spec`] with the caller's `settings`. The run's `params.json` also holds each setting given (`elements_per_turn`,
-/// `min_size_mm`), and its `mesh.py` the lines that read them, so a run with a setting is a run of its own, and one with none is
-/// [`mesh_step_spec`]'s, script and id.
+/// `min_size_mm`, `max_nodes`), and its `mesh.py` the lines that read them, so a run with a setting is a run of its own, and one with none is
+/// [`mesh_step_spec`]'s, script and id. The default of [`GmshSettings::min_size`] with `elements_per_turn` is written as if it was given.
 ///
 /// # Errors
-/// [`GmshSettings::check`]'s; then [`mesh_step_spec`]'s.
+/// [`GmshSettings::check`]'s; then [`mesh_step_spec`]'s, [`Error::Nodes`] and [`Error::NoVolume`].
 pub fn mesh_step_set(
     step: &Path,
     spec: &MeshSpec,
@@ -267,7 +320,7 @@ pub fn mesh_step_set(
         spec.size,
         spec.order,
         spec.boolean_tolerance,
-        settings,
+        &settings.filled(spec.size),
         runs_root,
     )
 }
@@ -278,6 +331,26 @@ const MESH_PY: &str = include_str!("mesh.py");
 /// The line of [`MESH_PY`] that sets the largest element size; the settings' lines go after it.
 const SIZE_LINE: &str =
     "    gmsh.option.setNumber(\"Mesh.MeshSizeMax\", params[\"mesh_size_mm\"])\n";
+
+/// The line of [`MESH_PY`] that meshes; the lines of [`GmshSettings::max_nodes`] go before it.
+const MESH_LINE: &str = "    gmsh.model.mesh.generate(3)\n";
+
+/// Stops Gmsh once it has tried more than `max_nodes` nodes inside the solids. Gmsh asks for the size once for each of them, and gets back
+/// what it had, so the mesh is the same. It drops some of those nodes again: few on most parts, but 24,344 tries gave 5,075 on nist ctc_05 rd
+/// at 18 mm with 7 elements a turn, a mesh rumi refuses anyway. The surface's nodes are counted after, on the mesh.
+const COUNT_LINES: &str = "    inside = 0
+
+    def size(dim, tag, x, y, z, lc):
+        global inside
+        if dim == 3:
+            inside += 1
+            if inside > params[\"max_nodes\"]:
+                print(\"max_nodes\", file=sys.stderr, flush=True)
+                os._exit(1)
+        return lc
+
+    gmsh.model.mesh.setSizeCallback(size)
+";
 
 /// [`MESH_PY`], and with a setting given the lines that read it. The script is an input of the run, so it changes only for a run that
 /// has a setting.
@@ -299,7 +372,11 @@ fn script(settings: &GmshSettings) -> String {
             lines += &format!("    gmsh.option.setNumber(\"{option}\", params[\"{key}\"])\n");
         }
     }
-    MESH_PY.replacen(SIZE_LINE, &lines, 1)
+    let script = MESH_PY.replacen(SIZE_LINE, &lines, 1);
+    match settings.max_nodes {
+        Some(_) => script.replacen(MESH_LINE, &format!("{COUNT_LINES}{MESH_LINE}"), 1),
+        None => script,
+    }
 }
 
 fn mesh_step_with(
@@ -359,10 +436,13 @@ fn mesh_step_ordered(
     if let Some(least) = settings.min_size {
         params["min_size_mm"] = least.value().into();
     }
+    if let Some(most) = settings.max_nodes {
+        params["max_nodes"] = most.into();
+    }
     let (params, script) = (params.to_string(), script(settings));
     let mut inputs: Vec<(&str, &[u8])> = vec![
-        ("input.step", &step_bytes),
-        ("params.json", params.as_bytes()),
+        (INPUT_STEP, &step_bytes),
+        (PARAMS, params.as_bytes()),
         ("mesh.py", script.as_bytes()),
     ];
     if let Some(faces) = &faces_bytes {
@@ -380,35 +460,170 @@ fn mesh_step_ordered(
     })?;
     if run.hit {
         let mesh = open_mesh(&run.dir)?;
-        warn(&mesh);
+        warn(&run_warnings(&run.dir)?);
         return Ok((run, mesh));
     }
     // A miss builds in a temporary directory; only a mesh that opens is published, so a failed or
     // invalid run is never complete and is rebuilt.
-    let built = build_in(python, &run.dir, &inputs).and_then(|status| open_run(&run.dir, status));
-    let mesh = match built {
-        Ok(mesh) => mesh,
+    let part = off_part::Part::read(step_bytes.clone());
+    let built = build_in(python, &run.dir, &inputs)
+        .and_then(|status| open_run(&run.dir, status))
+        .and_then(|(mesh, _)| {
+            let mesh = within_nodes(mesh, settings.max_nodes)?;
+            // The mesh the run keeps: a repair has moved nodes off the part.
+            let mut note = note_of(&run.dir)?;
+            note.off_part = part.warnings_at(mesh_size, &mesh, &[], settings);
+            write_note(&run.dir, &note)?;
+            Ok((mesh, note.texts()))
+        })
+        .map_err(|e| match (e, settings.max_nodes) {
+            (Error::GmshFailed { stderr, .. }, Some(most))
+                if stderr.lines().any(|l| l == "max_nodes") =>
+            {
+                Error::Nodes { most }
+            }
+            (e, _) => name_smallest(e, settings),
+        });
+    let (mesh, warnings) = match built {
+        Ok(opened) => opened,
         Err(e) => {
             let _ = std::fs::remove_dir_all(&run.dir);
             return Err(e);
         }
     };
     let run = run.finish()?;
-    warn(&mesh);
+    warn(&warnings);
     Ok((run, mesh))
 }
 
-/// Says [`mesh_warnings`] on stderr.
-fn warn(mesh: &VolumeMesh) {
-    for text in mesh_warnings(mesh) {
+/// `e`, or for an element without volume in a mesh with [`GmshSettings::elements_per_turn`], [`Error::NoVolume`].
+fn name_smallest(e: Error, settings: &GmshSettings) -> Error {
+    match e {
+        Error::Mesh(
+            flat @ rumi_mesh::Error::NonPositiveTet {
+                orientation: Orientation::Zero,
+                ..
+            },
+        ) if settings.elements_per_turn.is_some() => Error::NoVolume(flat),
+        e => e,
+    }
+}
+
+/// The STEP file in a run directory.
+const INPUT_STEP: &str = "input.step";
+
+/// The file in a run directory that holds the mesh's size, order and settings.
+const PARAMS: &str = "params.json";
+
+/// `mesh`, unless its elements have more than `most` nodes at corners.
+fn within_nodes(mesh: VolumeMesh, most: Option<u32>) -> Result<VolumeMesh, Error> {
+    let Some(most) = most else {
+        return Ok(mesh);
+    };
+    let mut corner = vec![false; mesh.nodes.len()];
+    for &n in mesh.tets.iter().flatten() {
+        corner[n] = true;
+    }
+    if corner.iter().filter(|c| **c).count() > most as usize {
+        return Err(Error::Nodes { most });
+    }
+    Ok(mesh)
+}
+
+/// The file of a run that has something to warn of. Any other run has none.
+const MESH_NOTES: &str = "mesh_notes.json";
+
+/// What [`MESH_NOTES`] holds.
+#[derive(Default, Serialize, Deserialize)]
+struct Note {
+    /// Of the repair, and of a fold it left ([`mesh_warnings`]).
+    warnings: Vec<String>,
+    /// Of the comparison with the part (ADR-0101).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    off_part: Vec<String>,
+    /// [`TET10_REPAIRED`] as it was when the mesh step repaired this run's mesh, which [`read_run`] repairs to again; absent
+    /// when it did not (ADR-0100).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repaired_to: Option<f64>,
+}
+
+impl Note {
+    /// Every text, the repair's first.
+    fn texts(self) -> Vec<String> {
+        [self.warnings, self.off_part].concat()
+    }
+}
+
+/// The [`Note`] of the run directory `run_dir`, empty when it has none. An error's text names the file.
+fn note_of(run_dir: &Path) -> Result<Note, Error> {
+    let path = run_dir.join(MESH_NOTES);
+    if !path.exists() {
+        return Ok(Note::default());
+    }
+    read_named(&path, |p| Ok(serde_json::from_slice(&std::fs::read(p)?)?))
+}
+
+/// Writes `note` into the run directory `run_dir`, when it has something to warn of.
+fn write_note(run_dir: &Path, note: &Note) -> Result<(), Error> {
+    if note.warnings.is_empty() && note.off_part.is_empty() {
+        return Ok(());
+    }
+    let text = serde_json::to_vec(note).map_err(std::io::Error::from)?;
+    Ok(std::fs::write(run_dir.join(MESH_NOTES), text)?)
+}
+
+/// What the run directory `run_dir` of [`mesh_step_spec`] warns of: that a folded mesh was repaired, how many nodes that
+/// moved and which faces they left (ADR-0100); and that the mesh lies far off round faces of the part, or was not compared with
+/// it (ADR-0101). [`mesh_step_spec`] says it on stderr when it makes the mesh and when it reuses the run. Empty when there is
+/// nothing to warn of, and for a run from before both, whose mesh [`mesh_warnings`] judges. A file that cannot be read is
+/// [`Error::Io`], whose text names it.
+pub fn run_warnings(run_dir: &Path) -> Result<Vec<String>, Error> {
+    Ok(note_of(run_dir)?.texts())
+}
+
+/// [`run_warnings`] without those of the comparison with the part: what still holds for another mesh that is made from the run's by
+/// replacing some of its solids, which [`off_part_warnings`] then compares.
+pub fn repair_warnings(run_dir: &Path) -> Result<Vec<String>, Error> {
+    Ok(note_of(run_dir)?.warnings)
+}
+
+/// What `mesh` is warned of when it is compared with the STEP file of the run directory `run_dir` of [`mesh_step_spec`], from whose mesh
+/// it was made: as in [`run_warnings`], that it lies far off round faces of the part, or was not compared with it (ADR-0101). Its faces
+/// `between` two solids are left out, which a mesh from Gmsh does not list. For a mesh with hexahedra or wedges the text names no in-house
+/// mesher, which makes none.
+///
+/// # Errors
+/// [`Error::Io`], naming the file, when the run's STEP file or the settings in its `params.json` cannot be read.
+pub fn off_part_warnings(
+    run_dir: &Path,
+    mesh: &VolumeMesh,
+    between: &[&str],
+) -> Result<Vec<String>, Error> {
+    let step = read_named(&run_dir.join(INPUT_STEP), |p| std::fs::read(p))?;
+    let params: serde_json::Value = read_named(&run_dir.join(PARAMS), |p| {
+        Ok(serde_json::from_slice(&std::fs::read(p)?)?)
+    })?;
+    let size = params["mesh_size_mm"].as_f64().unwrap_or(0.0);
+    let whole = |name: &str| params[name].as_u64().and_then(|n| u32::try_from(n).ok());
+    let settings = GmshSettings {
+        elements_per_turn: whole("elements_per_turn"),
+        min_size: params["min_size_mm"].as_f64().map(Length::new),
+        max_nodes: whole("max_nodes"),
+    };
+    Ok(off_part::Part::read(step).warnings_at(Length::new(size), mesh, between, &settings))
+}
+
+/// Says `texts` on stderr.
+fn warn(texts: &[String]) {
+    for text in texts {
         // Not `eprintln!`, which panics when stderr is closed: the mesh is made.
         let _ = writeln!(std::io::stderr(), "warning: {text}");
     }
 }
 
-/// What a mesh that [`open_mesh`] opens is warned of: a Tet10 element folded where frequencies or the stress at the
-/// nodes read it, but not where a displacement does (ADR-0099). [`mesh_step_spec`] says it on stderr when it makes the
-/// mesh and when it reuses the run. Empty when there is nothing to warn of.
+/// What a mesh that [`open_mesh`] opens is warned of, whatever its run kept: a Tet10 element folded where frequencies or
+/// the stress at the nodes read it, but not where a displacement does (ADR-0099). Empty when there is nothing to warn of,
+/// as on a mesh that [`mesh_step_spec`] repaired: this is for the mesh of a run from before that.
 pub fn mesh_warnings(mesh: &VolumeMesh) -> Vec<String> {
     let frequency = folded(mesh, SolveFor::Frequency);
     let stress = folded(mesh, SolveFor::NodalStress);
@@ -423,7 +638,8 @@ pub fn mesh_warnings(mesh: &VolumeMesh) -> Vec<String> {
     };
     vec![format!(
         "{found}. A displacement can be solved on this mesh, but {lost}. Where that is needed, use a smaller size or, \
-         for a Gmsh mesh, the in-house mesher"
+         for a Gmsh mesh, the in-house mesher. If an older rumi made the mesh with Gmsh, start again from the mesh \
+         step: such a mesh is now repaired"
     )]
 }
 
@@ -436,10 +652,7 @@ fn build_in(
     for (name, bytes) in inputs {
         std::fs::write(dir.join(name), bytes)?;
     }
-    let out = Command::new(python)
-        .args(["-I", "mesh.py"])
-        .current_dir(dir)
-        .output()?;
+    let out = script::run_script(python, "mesh.py", dir)?;
     if !out.status.success() {
         return Err(Error::GmshFailed {
             status: out.status,
@@ -449,15 +662,48 @@ fn build_in(
     Ok(out.status)
 }
 
-/// [`open_mesh`] on a run this process just built: a face-map problem is a failure of that Gmsh run.
-fn open_run(dir: &Path, status: std::process::ExitStatus) -> Result<VolumeMesh, Error> {
-    open_mesh(dir).map_err(|e| match e {
+/// The mesh of a run this process just built, checked and then repaired (ADR-0100), and what it is warned of, which the run
+/// keeps in [`MESH_NOTES`]. A face-map problem is a failure of that Gmsh run.
+fn open_run(
+    dir: &Path,
+    status: std::process::ExitStatus,
+) -> Result<(VolumeMesh, Vec<String>), Error> {
+    let mut mesh = read_run(dir).map_err(|e| match e {
         Error::FaceMap { detail } => Error::GmshFailed {
             status,
             stderr: detail,
         },
         e => e,
-    })
+    })?;
+    // First, so that a mesh that is wrong in another way is not made into one that solves.
+    pass_checks(&mesh)?;
+    let repaired = repair::straighten(&mut mesh, TET10_REPAIRED);
+    if repaired.is_some() {
+        pass_checks(&mesh)?;
+    }
+    refuse_folded(&mesh)?;
+    let note = Note {
+        repaired_to: repaired.is_some().then_some(TET10_REPAIRED.value()),
+        warnings: repaired.into_iter().chain(mesh_warnings(&mesh)).collect(),
+        off_part: Vec::new(),
+    };
+    write_note(dir, &note)?;
+    Ok((mesh, note.warnings))
+}
+
+/// Refuses a mesh that is not a `rumi-validate` pass.
+fn pass_checks(mesh: &VolumeMesh) -> Result<(), Error> {
+    let report = mesh.validate();
+    if report.is_pass() {
+        Ok(())
+    } else {
+        Err(Error::InvalidMesh(report))
+    }
+}
+
+/// Refuses a mesh on which no displacement can be solved (ADR-0099).
+fn refuse_folded(mesh: &VolumeMesh) -> Result<(), Error> {
+    folded(mesh, SolveFor::Displacement).map_or(Ok(()), |folded| Err(Error::Folded(folded)))
 }
 
 /// Runs a read of `path`, putting the path in the error text.
@@ -471,14 +717,15 @@ fn read_named<T>(path: &Path, read: impl FnOnce(&Path) -> std::io::Result<T>) ->
 }
 
 /// Reads the mesh of a [`mesh_step`] run directory: `mesh.msh` with the region and face names from
-/// `names.json` applied, so it equals the mesh [`mesh_step`] returned for that run. A named solid's tets
+/// `names.json` applied, and repaired again when [`mesh_step_spec`] repaired it, so it equals the mesh the mesh step
+/// returned for that run. A named solid's tets
 /// get its STEP name as region; the faces the face map named take their map names. A map name on an
 /// interior surface, on a surface another name already took, or equal to another surface's
 /// `gmsh:<id>` tag is [`Error::FaceMap`]. The named mesh then runs every `rumi-validate` check; any
 /// violation, or no check run (a mesh with no tets), is [`Error::InvalidMesh`]. A read that fails is
-/// [`Error::Io`] whose text names the file. A Tet10 mesh with an element no displacement can be solved on is
-/// [`Error::Folded`] (ADR-0099); one folded only for frequencies or the stress at the nodes opens, and
-/// [`mesh_warnings`] says so. Two solids with different names whose last `/` component is
+/// [`Error::Io`] whose text names the file. In a run from before the repair (ADR-0100), a Tet10 mesh with an element no
+/// displacement can be solved on is [`Error::Folded`] (ADR-0099); one folded only for frequencies or the stress at the
+/// nodes opens, and [`mesh_warnings`] says so. Two solids with different names whose last `/` component is
 /// equal, a named solid whose region starts with `gmsh:` (kept for unnamed volumes), or a volume tag
 /// named twice with different regions, are [`Error::RegionName`], naming it or them. Solids with the
 /// same raw name (instances of one part, or distinct parts a flat export names alike) share one region.
@@ -487,17 +734,12 @@ fn read_named<T>(path: &Path, read: impl FnOnce(&Path) -> std::io::Result<T>) ->
 /// them, are dropped (#2928).
 pub fn open_mesh(run_dir: &Path) -> Result<VolumeMesh, Error> {
     let mesh = read_run(run_dir)?;
-    let report = mesh.validate();
-    if !report.is_pass() {
-        return Err(Error::InvalidMesh(report));
-    }
-    if let Some(folded) = folded(&mesh, SolveFor::Displacement) {
-        return Err(Error::Folded(folded));
-    }
+    pass_checks(&mesh)?;
+    refuse_folded(&mesh)?;
     Ok(mesh)
 }
 
-/// [`open_mesh`] without its validation: the same read, face-map and region-name errors, and the named
+/// [`open_mesh`] without its validation: the same read and repair, face-map and region-name errors, and the named
 /// mesh returned whatever `rumi-validate` thinks of it. For a caller that validates itself (the `inspect`
 /// tool, through `rumi_validate::inspect`), so the mesh is checked once.
 pub fn read_run(run_dir: &Path) -> Result<VolumeMesh, Error> {
@@ -559,6 +801,11 @@ pub fn read_run(run_dir: &Path) -> Result<VolumeMesh, Error> {
         }
     }
     drop_orphan_nodes(&mut mesh);
+    // The mesh step repaired this mesh, and the same mesh always gives the same repair. The mesh of a run from before that
+    // stays as Gmsh made it: what was solved on it was solved on that one.
+    if let Some(share) = note_of(run_dir)?.repaired_to {
+        repair::straighten(&mut mesh, Ratio::new(share));
+    }
     Ok(mesh)
 }
 
@@ -691,9 +938,14 @@ fn region_name(gmsh_name: &str) -> Option<&str> {
 /// Errors unless `python` runs and imports `gmsh` at [`GMSH_VERSION`].
 fn check_version(python: &OsStr) -> Result<(), Error> {
     let unavailable = |detail: String| Error::GmshUnavailable { detail };
-    let out = Command::new(python)
+    let mut command = Command::new(python);
+    command
         .args(["-I", "-c", "import gmsh; print(gmsh.__version__)"])
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let out = rumi_jobs::spawn(&mut command)
+        .and_then(std::process::Child::wait_with_output)
         .map_err(|e| unavailable(format!("{}: {e}", python.to_string_lossy())))?;
     if !out.status.success() {
         // A `python3` outside the venv lands here: `ModuleNotFoundError: gmsh` (knowledge/11-quirks.md).
@@ -821,6 +1073,149 @@ mod tests {
         assert!(fewer < more, "{fewer} against {more}");
         let params: serde_json::Value = serde_json::from_str(&read(&held, "params.json")).unwrap();
         assert_eq!(params["min_size_mm"], 5.0);
+    }
+
+    /// Given a ball; when it is meshed with elements around a circle and no smallest size; then the run is the one that gives a hundredth
+    /// of the mesh size, and a smallest size of the caller's own is kept. Given a machined part whose fillets end in points; when it is meshed so;
+    /// then there is a mesh.
+    /// Oracle: spec E8-01 (`min_size_mm`); measurement CR #3597 (without a smallest size Gmsh's mesh of this part has elements without volume).
+    #[test]
+    fn elements_around_a_circle_have_a_smallest_size() {
+        let root = fresh_dir("rumi-mesh-gmsh-smallest");
+        let turn = |n, least: Option<f64>| GmshSettings {
+            elements_per_turn: Some(n),
+            min_size: least.map(Length::new),
+            ..GmshSettings::default()
+        };
+        let least = |run: &Run| {
+            let text = std::fs::read(run.dir.join("params.json")).unwrap();
+            serde_json::from_slice::<serde_json::Value>(&text).unwrap()["min_size_mm"].clone()
+        };
+        let (left_out, _) = set("sphere.step", 5.0, turn(24, None), &root);
+        assert_eq!(least(&left_out), 0.05);
+        let (given, _) = set("sphere.step", 5.0, turn(24, Some(0.05)), &root);
+        assert_eq!(given.id, left_out.id);
+        let (own, _) = set("sphere.step", 5.0, turn(24, Some(0.01)), &root);
+        assert_eq!(least(&own), 0.01);
+
+        let (part, triangles) = set("nist/nist_ctc_01_asme1_rd.stp", 16.0, turn(3, None), &root);
+        assert_eq!(least(&part), 0.16);
+        assert!(triangles > 0);
+    }
+
+    /// Given a mesh refused for an element without volume; when it was asked for with elements around a circle; then the refusal ends with the
+    /// setting that may avoid it; and it does not without them, nor for an element that is inside out, nor for a file that does not parse.
+    /// Oracle: spec E8-01 (`min_size_mm`).
+    #[test]
+    fn a_refusal_for_no_volume_names_the_smallest_size() {
+        use rumi_predicates::Orientation::{Negative, Zero};
+        let refused = |orientation| {
+            Error::Mesh(rumi_mesh::Error::NonPositiveTet {
+                element_tag: 7,
+                orientation,
+            })
+        };
+        let parse = || {
+            Error::Mesh(rumi_mesh::Error::Parse {
+                what: "no nodes".into(),
+            })
+        };
+        let turn = GmshSettings {
+            elements_per_turn: Some(3),
+            ..GmshSettings::default()
+        };
+        let none = GmshSettings::default();
+        let text = |e, settings| name_smallest(e, settings).to_string();
+        let plain = refused(Zero).to_string();
+        assert_eq!(
+            text(refused(Zero), &turn),
+            format!("{plain}; a larger min_size_mm may avoid it")
+        );
+        assert_eq!(text(refused(Zero), &none), plain);
+        assert_eq!(
+            text(refused(Negative), &turn),
+            refused(Negative).to_string()
+        );
+        assert_eq!(text(parse(), &turn), parse().to_string());
+    }
+
+    /// Given one solid and three bonded ones, linear and quadratic, also with the other settings; when they are meshed with `max_nodes` at
+    /// exactly the nodes their elements have at corners; then the mesh is that of no limit, bit for bit, in a run of its own; and with
+    /// one node less it is refused by the setting's name and number, with no run left.
+    /// Oracle: reference the same mesh with no limit; property the count of the nodes at element corners.
+    #[test]
+    fn the_most_nodes_stop_a_mesh_and_change_none() {
+        let root = fresh_dir("rumi-mesh-gmsh-max-nodes");
+        let curved = GmshSettings {
+            elements_per_turn: Some(16),
+            min_size: Some(Length::new(0.5)),
+            ..GmshSettings::default()
+        };
+        let (none, linear, quadratic) = (
+            GmshSettings::default(),
+            ElementOrder::Linear,
+            ElementOrder::Quadratic,
+        );
+        for (name, size, order, settings) in [
+            ("bar.step", 4.0, linear, none),
+            ("bar.step", 4.0, quadratic, none),
+            ("sphere.step", 5.0, linear, curved),
+            ("triplet.step", 3.0, linear, none),
+            ("boss.step", 4.0, quadratic, none),
+        ] {
+            let step = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/step")
+                .join(name);
+            let spec = MeshSpec {
+                size: Length::new(size),
+                order,
+                boolean_tolerance: IMPORT_BOOLEAN.length(),
+            };
+            let made = |max_nodes| {
+                let settings = GmshSettings {
+                    max_nodes,
+                    ..settings
+                };
+                mesh_step_set(&step, &spec, &settings, &root)
+            };
+            let (free_run, free) = made(None).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let corners: BTreeSet<usize> = free.tets.iter().flatten().copied().collect();
+            let count = u32::try_from(corners.len()).unwrap();
+            let (run, same) = made(Some(count)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(same, free, "{name}");
+            assert_ne!(run.id, free_run.id);
+            let params = std::fs::read(run.dir.join("params.json")).unwrap();
+            let params: serde_json::Value = serde_json::from_slice(&params).unwrap();
+            assert_eq!(params["max_nodes"], count);
+
+            let runs = || std::fs::read_dir(&root).unwrap().count();
+            let before = runs();
+            for most in [count - 1, 4] {
+                let error = made(Some(most)).expect_err("over the limit").to_string();
+                let text =
+                    format!("max_nodes: making the mesh takes more than the {most} nodes allowed");
+                assert!(error.starts_with(&text), "{name}: {error}");
+            }
+            assert_eq!(runs(), before, "{name}: a run is left");
+        }
+    }
+
+    /// Given a limit of fewer nodes than a tet has; when it is checked; then it is refused by name, and a tet's four are not.
+    /// Oracle: closed-form a tet has 4 nodes.
+    #[test]
+    fn a_limit_under_a_tet_s_nodes_is_refused_by_name() {
+        let checked = |n| {
+            let settings = GmshSettings {
+                max_nodes: Some(n),
+                ..GmshSettings::default()
+            };
+            settings.check(Length::new(5.0)).map_err(|e| e.to_string())
+        };
+        for n in [0, 3] {
+            let text = format!("max_nodes: {n} must be at least 4");
+            assert_eq!(checked(n), Err(text));
+        }
+        assert_eq!(checked(4), Ok(()));
     }
 
     /// Given a setting out of its range; when it is checked; then it is refused by name.
@@ -1039,6 +1434,64 @@ $EndElements\n";
         let tags: Vec<&str> = mesh.boundary.keys().map(String::as_str).collect();
         assert_eq!(tags, ["gmsh:1"], "boundary tags");
         assert_eq!(mesh.boundary["gmsh:1"].len(), 4, "tet triangles");
+    }
+
+    /// The run directory `mesh.py` would leave with one tet of straight edges in it, so flat that only rounding gives its
+    /// `det J` a sign, and its mesh. Its corners are in the plane at height `z`, but for one that is just above it.
+    fn flat_tet_run(z: f64) -> (PathBuf, VolumeMesh) {
+        let p = [
+            [0.1, 0.0, z],
+            [1.1, 0.0, z],
+            [0.1, 1.0, z],
+            [0.4, 0.3, z.next_up()],
+        ];
+        // MSH 4.1 lists a Tet10's edge 2-3 before 1-3.
+        let edges = [[0, 1], [1, 2], [2, 0], [0, 3], [2, 3], [1, 3]];
+        let mids = edges.map(|[a, b]| [0, 1, 2].map(|c| (p[a][c] + p[b][c]) / 2.0));
+        let nodes: String = (p.iter().chain(&mids))
+            .map(|[x, y, z]| format!("{x} {y} {z}\n"))
+            .collect();
+        let msh = format!(
+            "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n\
+$Nodes\n1 10 1 10\n3 1 0 10\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n{nodes}$EndNodes\n\
+$Elements\n2 5 1 5\n\
+2 1 9 4\n1 1 3 2 7 6 5\n2 1 2 4 5 10 8\n3 1 4 3 8 9 7\n4 2 3 4 6 9 10\n\
+3 1 11 1\n5 1 2 3 4 5 6 7 8 9 10\n$EndElements\n"
+        );
+        let dir = fresh_dir("rumi-mesh-gmsh-flat-tet");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("mesh.msh"), msh).unwrap();
+        std::fs::write(dir.join("names.json"), "[]").unwrap();
+        let mesh = read_run(&dir).unwrap_or_else(|e| panic!("read_run: {e}"));
+        (dir, mesh)
+    }
+
+    /// Given a mesh that Gmsh made with a folded element, but one of straight edges, which the repair cannot clear; when the
+    /// run is opened; then it is refused if no displacement can be solved on it, and otherwise the run keeps what it is warned
+    /// of, but no limit that it was repaired to.
+    /// oracle: property the volume of an element so flat is within rounding of zero, whatever its sign
+    #[test]
+    fn a_new_mesh_that_stays_folded_is_refused_or_warned_of() {
+        let done = std::process::ExitStatus::default;
+        let runs = || (1..500).map(|k| flat_tet_run(f64::from(k) / 7.0));
+
+        let (dir, _) = runs()
+            .find(|(_, mesh)| folded(mesh, SolveFor::Displacement).is_some())
+            .expect("one that rounds to a det J that is not positive");
+        let e = open_run(&dir, done()).expect_err("a folded element");
+        assert!(matches!(e, Error::Folded(_)), "{e:?}");
+        assert!(!dir.join(MESH_NOTES).exists());
+
+        let (dir, made) = runs()
+            .find(|(_, mesh)| {
+                folded(mesh, SolveFor::Displacement).is_none() && !mesh_warnings(mesh).is_empty()
+            })
+            .expect("one that does so only where the other solves read it");
+        let (mesh, warnings) = open_run(&dir, done()).unwrap_or_else(|e| panic!("{e}"));
+        assert!(mesh == made);
+        assert_eq!(warnings, mesh_warnings(&made));
+        let note = note_of(&dir).unwrap();
+        assert_eq!((note.warnings, note.repaired_to), (warnings, None));
     }
 
     /// #646: `read_run` is `open_mesh` without its `validate`: a run whose `mesh.msh` holds one tet twice

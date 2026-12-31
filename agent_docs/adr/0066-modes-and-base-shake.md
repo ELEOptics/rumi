@@ -71,6 +71,11 @@ Shapes are zero at held components.
 
 ### Eigen-solver
 
+*Amended by ADR-0105 (2026-12-30): when an eigenvalue has settled (step 4), a wider search after 20 iterations (step 3), and what the
+error of a solve that did not converge says.*
+
+*Amended by ADR-0107 (2026-12-31): the caller may give another residual than `MODAL_RESIDUAL` (step 4).*
+
 The lowest `n` modes of `K φ = λ M φ` on the free components are found by **shift-and-invert subspace
 iteration with a Rayleigh–Ritz step**, on faer alone (its sparse Cholesky, ADR-0016, and its dense
 self-adjoint eigen-solver, already used for principal stresses):
@@ -123,6 +128,9 @@ finds it.
 factor along an axis, `Γ_i = φ_iᵀ M r / (1 kg)` with `r` the unit translation along it (over all
 components, held ones included, so that the mass coupled to a moving support is counted), is
 dimensionless, and the effective mass `Γ_i² · 1 kg` is in kg.
+
+*Amended by ADR-0105 (2026-12-30): the scale is the mode's own, never more modes read 0 Hz than the supports leave rigid-body motions,
+and a frequency too low to tell from rounding is refused.*
 
 **Rigid-body modes.** A mode is reported at exactly 0 Hz when its eigenvalue is at most `ε^¾ · tr(K) / tr(M)`: the geometric mean of the round-off level of a Ritz value (`ε` times that scale) and the shift
 (`√ε` times it), four decades from each. The threshold is against the scale round-off is proportional

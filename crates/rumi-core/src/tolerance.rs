@@ -190,6 +190,23 @@ pub const MESH_CHORD_PER_SIZE: Ratio = Ratio::new(0.001);
 /// four", 2026-12-16); this constant is the default chord's.
 pub const MID_NODE_SAG: DistTol = DistTol(Length::new(0.02));
 
+/// How clear of folded the repair of a Gmsh mesh leaves every quadratic (Tet10) element: its det J is nowhere less than
+/// this share of its value with straight edges (ADR-0100). 0.1 (ratio, parametric). Measured on the 38 folded meshes of
+/// ADR-0099, where every value from 0.001 to 0.5 clears all of them. At 0.01 and under, an element stays so nearly folded
+/// that its stress has a peak that isn't there (`boss.step` at 2.7 mm: 47 MPa at 0.001, 19 at 0.01, but 7.4 to 7.6 from
+/// 0.03 up); 0.1 is three times clear of that. A larger value moves more nodes off the part's surface (6,929 in all at
+/// 0.1, 13,046 at 0.5) and makes neither the displacement nor the first frequency better. A mesh run keeps the value it was
+/// repaired to, so another one here changes no mesh that was made before.
+pub const TET10_REPAIRED: Ratio = Ratio::new(0.1);
+
+/// A mesh made by Gmsh that lies farther than this off its part is warned of (ADR-0101): 1/8 of the surface's radius of
+/// curvature there (a ratio of two distances). The chord of an element that turns through an angle t on a circle of radius r
+/// lies r (1 - cos(t / 2)) off it, so a circle of six elements (0.134) is told and one of seven (0.099) is not. At 1/8 an
+/// element is about as long as the radius, and a round section has lost 16 % of its area. Measured on 331 linear and quadratic
+/// meshes of 60 parts, and on the 38 meshes that ADR-0100 repairs, the farthest point of each lies at 0.134 radii or more, or
+/// at 0.122 or less. A distance within `MESH_CHORD` is never told.
+pub const MESH_OFF_RADIUS: RelTol = RelTol(Ratio::new(0.125));
+
 /// The smallest boundary piece the surface mesher's step 6 splits (spec E4-05, step 6, "Smallest piece"): a piece
 /// whose chord (the distance between its end nodes) is under this is refused, never asked for again. 1e-3 mm
 /// (distance). Ten times under `MESH_CHORD`, so a piece it spares is far under any sag the mesh is held to, and
@@ -300,6 +317,19 @@ pub const XCHECK_U_REL: RelTol = RelTol(Ratio::new(1e-5));
 /// not exact for a field the two meshes resolve differently, so it is looser than [`XCHECK_U_REL`], which
 /// compares two solvers on one mesh.
 pub const TIE_COLLOCATION_REL: RelTol = RelTol(Ratio::new(2e-4));
+
+/// How far a tie's slave node may lie beside every master face, in the face's plane, and still be tied (ADR-0088),
+/// as a multiple of the length of that face's edge nearest it (dimensionless, parametric; the distance allowed is
+/// `COINCIDENT` at least). A face whose plane the node is off by more than `COINCIDENT` is no candidate, inside
+/// the face or beside it, so a gap normal to the interface is never tied (ADR-0079). 0.1: a master face whose
+/// edges are chords of a circle of radius `ρ` and length `l` cuts off the circle's points by the sagitta
+/// `l²/(8ρ)`, which is `l/(8ρ)` of the edge. Measured from `fixtures/step/triplet.py`: the smallest circle
+/// the lens seats tie on is lens 2's seat aperture, `ρ` = 5.5 mm (its rim is 6.526 mm); at the plan's
+/// coarsest `H` = 2 mm, `l` = 2 mm gives `l/(8ρ)` = 0.0455, and 0.1 holds that for `l` up to 4.4 mm, 2.2 `H`
+/// (the mesher's edges ran 1.27 `H` at most, quirk of 2026-10-11 on #424). Relative to the master's edge, not
+/// absolute, because the sagitta scales with it. A slave node past it belongs to another face, not to this
+/// one's circle. The node takes the nearest point of the nearest candidate face, clamped to it.
+pub const TIE_REACH: ParamTol = ParamTol(Param::new(0.1));
 
 /// A solve with multi-point constraints equals the hand or shared-node solution of the same system when
 /// the relative difference is at most this (dimensionless, relative). 1e-12: row AR's hand checks and
@@ -516,6 +546,20 @@ pub const ACOS_ORDER_SLACK: RelTol = RelTol(Ratio::new(4.0 * f64::EPSILON));
 /// termination guard; the measured parts need 1 to 6 rounds; NIST ftc_10 ap242-e2 needs all 6 (CR #3419).
 pub const RESTORE_SPLIT_ROUNDS: usize = 6;
 
+/// Rounds that split walls still further from the true surface than their chord (spec E4-09, "Split to recover", #3364).
+/// 6 (count), as `RESTORE_SPLIT_ROUNDS`. A quad still past its chord after them is kept, and the run warns of it. Measured:
+/// at most 2 rounds.
+pub const WALL_SPLIT_ROUNDS: usize = 6;
+
+/// Rounds that give one solid's splits of a shared edge to the solids it bonds to (spec E4-09, "Shared splits"). 6 (count),
+/// as `RESTORE_SPLIT_ROUNDS`: a termination guard, after which the refusal stands. Measured: 1 round.
+pub const SHARED_SPLIT_ROUNDS: usize = 6;
+
+/// Rounds that put one solid's wall swap on a bonded face into both solids (spec E4-09). 6 (count), as
+/// `RESTORE_SPLIT_ROUNDS`: a termination guard, after which the boundary check refuses a quad they still disagree on.
+/// Measured: 1 round.
+pub const SHARED_SWAP_ROUNDS: usize = 6;
+
 /// Facet rounds before a patch's refusal (spec E4-07 step 6.2 (5), CR #3294): when no fill and no expansion recovers a
 /// patch, each round splits the patch's outline subsegments that a node of the surface strictly encroaches and recovers
 /// again (Si and Gärtner 2010, section 6: Steiner points on segments make the subsegments Delaunay). 8 (count), the
@@ -662,8 +706,9 @@ pub const TRANSIENT_STEP_REL: RelTol = RelTol(Ratio::new(1e-9));
 
 /// A `job.dat` table belongs to an output time when its printed time differs from the output time by at
 /// most this fraction of it (spec E5-06). 1e-7 (RelTol, dimensionless). ccx prints the time to 8
-/// significant digits, up to 5e-8 relative, so 1e-7 holds with a factor 2; consecutive tables differ by
-/// 1/n relative, above 1e-7 up to 1e7 steps. `TRANSIENT_STEP_REL` (1e-9) would reject a valid table.
+/// significant digits, up to 5e-8 relative, so 1e-7 holds with a factor 2. Consecutive tables differ by
+/// 1/n relative, so above 6.7e6 steps two can be within it, and the nearest is taken, which is the right one
+/// up to 1e7 steps. `TRANSIENT_STEP_REL` (1e-9) would reject a valid table.
 pub const TRANSIENT_CCX_TIME_REL: RelTol = RelTol(Ratio::new(1e-7));
 
 /// rumi's transient field and CalculiX's `*HEAT TRANSFER, DIRECT` agree on one mesh when every node differs
@@ -734,11 +779,11 @@ pub const MATERIAL_TENSOR: RelTol = RelTol(Ratio::new(1e-9));
 pub const MODAL_SHIFT: RelTol = RelTol(Ratio::new(1.490_116_119_384_765_6e-8));
 
 /// A mode is a rigid-body mode, reported at exactly 0 Hz, when its eigenvalue is at most this times
-/// `tr(K) / tr(M)` (`rumi_fem::solve_modes`, ADR-0066). 2⁻³⁹, the machine epsilon to the power ¾
+/// `tr(K) / tr(M)`, or the mode's own scale where that is larger ([`MODAL_ROUND_OFF`]), and the supports leave that many rigid-body motions (`rumi_fem::solve_modes`, ADR-0066, ADR-0105). 2⁻³⁹, the machine epsilon to the power ¾
 /// (dimensionless, relative): the geometric mean of the round-off level of a computed eigenvalue (the
 /// machine epsilon times the scale, times a small count) and of [`MODAL_SHIFT`], four decades from
-/// each, so a round-off value is never read as a frequency and a real mode is read as rigid only when
-/// its frequency is under a millionth of the mesh's own top frequency.
+/// each, so a round-off value is never read as a frequency. A real mode under it, whose frequency is under a millionth of the mesh's own top
+/// frequency, is told apart by the count of motions.
 pub const MODAL_RIGID: RelTol = RelTol(Ratio::new(1.818_989_403_545_856_5e-12));
 
 /// The modal eigen-solve stops when each wanted mode's residual
@@ -757,21 +802,42 @@ pub const MODAL_RESIDUAL: RelTol = RelTol(Ratio::new(1e-6));
 /// (`XCHECK_U_REL`'s note). An eigenvalue converges with the square of the residual, so this is met
 /// before [`MODAL_RESIDUAL`] unless the iteration is slow, which is the case it guards: a small change
 /// with a large residual is a slow iteration, not a converged one. A rigid-body mode is exempt (its
-/// value is round-off and is reported as zero, [`MODAL_RIGID`]).
+/// value is round-off and is reported as zero, [`MODAL_RIGID`]), and one far below the scale may move by [`MODAL_ROUND_OFF`].
 pub const MODAL_EIGENVALUE: RelTol = RelTol(Ratio::new(1e-9));
+
+/// An elastic eigenvalue of the modal eigen-solve has settled, too, when it moved by at most this times the mode's scale in the last iteration
+/// (`rumi_fem::solve_modes`, ADR-0105). 2⁻⁵², the `f64` machine epsilon (dimensionless, relative): the round-off level of a computed
+/// eigenvalue. The scale is `tr(K) / tr(M)` with each component weighted by its square in the mode, and at least the whole mesh's: a light and
+/// fine part beside a heavy and coarse one rounds by its own. For an eigenvalue under 2.2e-7 of that scale it is more than [`MODAL_EIGENVALUE`] of itself, which such a mode meets only by
+/// luck. Measured on cantilevers of 1300 and 2000 mm: a converged eigenvalue still moves by up to 0.18 of this per iteration.
+pub const MODAL_ROUND_OFF: RelTol = RelTol(Ratio::new(f64::EPSILON));
+
+/// Two conditions on the rigid-body motions of a mesh, a held component or a node that two bodies share, are one when they differ by at most
+/// this (`rumi_fem::solve_modes`, ADR-0105). 2⁻¹⁹, 1.9e-6 (dimensionless; the rows are translations and rotations times the body's size): a
+/// support that is this much of the size off a line. The stiffness it gives goes with the square, 3.6e-12 of the body's own, which is about
+/// [`MODAL_RIGID`]: a smaller offset leaves a motion that the solve cannot tell from a free one, and typed or rounded coordinates have such offsets. On a
+/// fine mesh, whose scale is higher, an offset up to a few times this can still be refused as too low ([`MODAL_LEAST`]). On a body stretched over 100
+/// times the count can be one too many; it is only a cap, for a mode at 0 Hz must lie under [`MODAL_RIGID`] as well.
+pub const MODAL_MOTION_RANK: RelTol = RelTol(Ratio::new(1.907_348_632_812_5e-6));
+
+/// An elastic eigenvalue of the modal eigen-solve at or under this times the mode's scale ([`MODAL_ROUND_OFF`]) is refused, not reported
+/// (`rumi_fem::solve_modes`, ADR-0105). 2⁻⁴⁶, 64 times [`MODAL_ROUND_OFF`] (dimensionless, relative): that allowance is then at most 1/64 of
+/// the eigenvalue, so under 1% of the frequency. Measured at twice this value (a cantilever 10 m long and 10 mm thick in cells of 10 mm): 3e-4
+/// above beam theory, as at 6 m. A rigid-body mode, whose value is round-off, is known from the supports instead and may lie under it.
+pub const MODAL_LEAST: RelTol = RelTol(Ratio::new(64.0 * f64::EPSILON));
 
 /// The most iterations the modal eigen-solve takes before it fails (`rumi_fem::solve_modes`,
 /// ADR-0066). A count. A mode converges by the factor `λ_n / λ_{n+9}` in its residual per iteration
 /// (eight guard vectors): 0.9, a dense cluster of nine modes within 10% in `λ`, needs 130 iterations
-/// for six decades. 300 is twice that; past it the request (too many modes for the mesh, a cluster
-/// wider than the guard) is at fault and the solve says so.
+/// for six decades. 300 is twice that. After 20 iterations the solve searches a wider space and converges faster than that (ADR-0105):
+/// a held plate whose lowest twelve modes lie within 5.2% in `λ` takes 40 iterations. Past 300 the solve says which condition failed.
 pub const MODAL_MAX_ITERATIONS: usize = 300;
 
 /// The most modes one modal eigen-solve computes (`rumi_fem::solve_modes`, ADR-0066). A count. The
 /// subspace iteration keeps about six blocks of `count + 8` vectors over the free components, 48 bytes
 /// per component and vector: 100 modes on the 5e5 components of the largest mesh the gate's static runs
 /// use (the mirror of `fixtures/mirror/` at 2.5 mm) is 2.6 GB beside the factor's 8 GB, the most a laptop
-/// holds. The ADR scopes subspace iteration to the ten to thirty modes a mount study asks for and points
+/// holds. A solve that takes more than 20 iterations keeps up to eleven blocks (ADR-0105), 4.8 GB there. The ADR scopes subspace iteration to the ten to thirty modes a mount study asks for and points
 /// to Lanczos past a hundred; 100 is three times the top of that scope. Past it the request is refused
 /// before anything is assembled (review of row `modal`: `modes: 100000` would have tried about 240 GB).
 pub const MODAL_MAX_MODES: usize = 100;
@@ -861,6 +927,14 @@ mod tests {
         assert!(round_off > 1e-14);
         assert!(round_off < XCHECK_U_REL.ratio().value());
         assert!(XCHECK_U_REL.ratio().value() < tie);
+    }
+
+    #[test]
+    fn a_repaired_tet10_is_clear_of_a_false_stress_peak_and_may_stay_curved() {
+        // oracle: measurement ADR-0100's table of limits: 0.03 of the straight element's det J is the least that gave no
+        // false peak; at 1 no edge could stay curved
+        let share = TET10_REPAIRED.value();
+        assert!(share > 0.03 && share < 1.0);
     }
 
     #[test]
@@ -1111,6 +1185,14 @@ mod tests {
     fn the_restoring_step_has_six_split_rounds() {
         // oracle: the user's answer on #3223 (CR (A'), E4-08 step 1): `RESTORE_SPLIT_ROUNDS` = 6
         assert_eq!(RESTORE_SPLIT_ROUNDS, 6);
+    }
+
+    #[test]
+    fn the_other_split_rounds_are_six_too() {
+        // oracle: spec E4-09, "Split to recover" and "Shared splits", and its swaps on a bonded face: 6 rounds each
+        for rounds in [WALL_SPLIT_ROUNDS, SHARED_SPLIT_ROUNDS, SHARED_SWAP_ROUNDS] {
+            assert_eq!(rounds, 6);
+        }
     }
 
     #[test]

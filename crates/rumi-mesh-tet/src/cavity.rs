@@ -23,7 +23,7 @@ use rumi_predicates::{Orientation, insphere_sos, orient3d};
 use crate::TetError;
 use crate::flip::facet;
 use crate::patch::Patch;
-use crate::recover::Stars;
+use crate::recover::{Stars, flip_bound};
 use crate::triangulation::{Tet, TetId, Triangulation};
 
 type Tri = [u32; 3];
@@ -69,22 +69,28 @@ fn outward(v: [u32; 4], i: usize) -> Tri {
 }
 
 /// Recover the facet of `patch` in `tri` with no Steiner point (spec E4-07 step 6.2), reading the store from `stars`
-/// (its tets per vertex as it stands); `true` when the store changed.
+/// (its tets per vertex as it stands); `true` when the store changed. `limit` is [`crate::SearchLimits::find_steps_per_tet`].
 pub(crate) fn recover_facet(
     tri: &mut Triangulation,
     patch: &Patch,
     stars: &Stars,
+    limit: u32,
 ) -> Result<bool, TetError> {
-    recover_with(tri, patch, stars).map(|p| p != Path::Represented)
+    recover_with(tri, patch, stars, limit).map(|p| p != Path::Represented)
 }
 
 #[cfg(test)]
 fn recover(tri: &mut Triangulation, patch: &Patch) -> Result<Path, TetError> {
     let stars = Stars::of(tri);
-    recover_with(tri, patch, &stars)
+    recover_with(tri, patch, &stars, crate::DEFAULT_SEARCH_STEPS_PER_TET)
 }
 
-fn recover_with(tri: &mut Triangulation, patch: &Patch, stars: &Stars) -> Result<Path, TetError> {
+fn recover_with(
+    tri: &mut Triangulation,
+    patch: &Patch,
+    stars: &Stars,
+    limit: u32,
+) -> Result<Path, TetError> {
     let plane = Plane {
         tri: patch.plane.map(|n| n as u32),
         own: patch
@@ -115,12 +121,15 @@ fn recover_with(tri: &mut Triangulation, patch: &Patch, stars: &Stars) -> Result
         .map(|&t| t.map(|n| n as u32))
         .filter(|&t| !stars.has_facet(tri, t))
         .collect();
-    let bound = 8 * cavity.tets.len() + 32;
+    let bound = flip_bound(cavity.tets.len());
     let mut cut = settle(tri, &mut cavity, plane, &missing, stars);
     for _ in 0..=bound {
         let (upper, lower, outside) =
             halves(tri, &cavity.tets, plane, &cut).ok_or_else(unrecoverable)?;
-        let fills = [&upper, &lower].map(|h| delaunay_fill(&tri.points, h));
+        let fills = [
+            delaunay_fill(&tri.points, &upper, limit)?,
+            delaunay_fill(&tri.points, &lower, limit)?,
+        ];
         if let [Ok(u), Ok(l)] = &fills {
             let news: Vec<[u32; 4]> = u.iter().chain(l).copied().collect();
             if assemble(tri, &cavity.tets, &news) {
@@ -532,9 +541,12 @@ fn halves(
     Some((upper, lower, outside))
 }
 
+/// The tets of a half-cavity ([`delaunay_fill`]). `Err` holds the boundary triangles (sorted) the Delaunay lacks; empty when the flood leaks.
+type Filled = Result<Vec<[u32; 4]>, Vec<Tri>>;
+
 /// The Delaunay tetrahedralization of the half-cavity's vertices, cut down to the half-cavity by flooding from
-/// the cut. `Err` holds the boundary triangles (sorted) the Delaunay lacks; empty when the flood leaks.
-fn delaunay_fill(points: &[Point3], half: &Half) -> Result<Vec<[u32; 4]>, Vec<Tri>> {
+/// the cut. [`TetError::Circling`] when one of its walks takes more than `limit` steps for each tet stored.
+fn delaunay_fill(points: &[Point3], half: &Half, limit: u32) -> Result<Filled, TetError> {
     let seed = half.boundary.iter().find_map(|&f| {
         half.verts
             .iter()
@@ -545,14 +557,14 @@ fn delaunay_fill(points: &[Point3], half: &Half) -> Result<Vec<[u32; 4]>, Vec<Tr
             .map(|&d| [f[0] as usize, f[1] as usize, f[2] as usize, d as usize])
     });
     let Some(seed) = seed else {
-        return Err(Vec::new());
+        return Ok(Err(Vec::new()));
     };
     let Some(mut d) = Triangulation::from_seed(points, seed) else {
-        return Err(Vec::new());
+        return Ok(Err(Vec::new()));
     };
     for &v in &half.verts {
         if !seed.contains(&(v as usize)) {
-            d.insert_at(v);
+            d.insert_at_within(v, limit)?;
         }
     }
     let facets: HashSet<Tri> = d
@@ -568,7 +580,7 @@ fn delaunay_fill(points: &[Point3], half: &Half) -> Result<Vec<[u32; 4]>, Vec<Tr
         .copied()
         .collect();
     if !missing.is_empty() {
-        return Err(missing);
+        return Ok(Err(missing));
     }
     // Flood from a tet on the inside of one boundary triangle, across the facets that are not boundary.
     let start = half.boundary.iter().find_map(|&f| {
@@ -581,7 +593,7 @@ fn delaunay_fill(points: &[Point3], half: &Half) -> Result<Vec<[u32; 4]>, Vec<Tr
         })
     });
     let Some(start) = start else {
-        return Err(Vec::new());
+        return Ok(Err(Vec::new()));
     };
     let mut seen = HashSet::from([start as TetId]);
     let mut queue = vec![start as TetId];
@@ -595,14 +607,14 @@ fn delaunay_fill(points: &[Point3], half: &Half) -> Result<Vec<[u32; 4]>, Vec<Tr
             }
             let n = t.adj[i];
             if d.tets[n as usize].is_ghost() {
-                return Err(Vec::new());
+                return Ok(Err(Vec::new()));
             }
             if seen.insert(n) {
                 queue.push(n);
             }
         }
     }
-    Ok(queue.iter().map(|&t| d.tets[t as usize].v).collect())
+    Ok(Ok(queue.iter().map(|&t| d.tets[t as usize].v).collect()))
 }
 
 /// The vertex of `verts` behind the outward triangle `f` whose circumsphere through `f` holds no other vertex
@@ -713,6 +725,7 @@ fn gift_wrap(points: &[Point3], half: &Half) -> Option<Vec<[u32; 4]>> {
     let mut front: BTreeMap<Tri, Tri> = half.boundary.iter().map(|&f| (sorted(f), f)).collect();
     let mut closed: HashSet<Tri> = HashSet::new();
     let mut tets = Vec::new();
+    // Only a guard against a wrap that never closes. One that does normally makes a few tets for each boundary triangle.
     let cap = 32 * half.boundary.len() + 64;
     while let Some((k, f)) = front.pop_first() {
         if tets.len() >= cap {

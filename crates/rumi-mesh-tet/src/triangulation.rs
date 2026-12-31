@@ -12,7 +12,8 @@ use std::collections::HashMap;
 use rumi_core::Point3;
 use rumi_predicates::{Orientation, insphere_sos, orient3d};
 
-use crate::locate::locate;
+use crate::TetError;
+use crate::locate::locate_within;
 
 /// The vertex id of the point at infinity.
 pub(crate) const INFINITE: u32 = u32::MAX;
@@ -240,17 +241,28 @@ impl Triangulation {
     /// circumsphere holds `p`, a ghost tet whose facet has `p` strictly outside), and each boundary facet
     /// of the cavity is joined to `p` in a new tet. The ghost shell stays closed. The walk from `last`
     /// finds the first conflicting tet. A `Zero` predicate is resolved by `insphere_sos`, ordered by input index.
+    #[cfg(test)]
     pub(crate) fn insert(&mut self, p: Point3) {
         let x = self.points.len() as u32;
         self.points.push(p);
         self.insert_at(x);
     }
 
-    /// Insert the point already stored as vertex `x` (see [`Self::insert`]).
+    /// [`Self::insert_at_within`] with the default limit.
+    #[cfg(test)]
     pub(crate) fn insert_at(&mut self, x: u32) {
+        self.insert_at_within(x, crate::DEFAULT_SEARCH_STEPS_PER_TET)
+            .expect("a walk that ends");
+    }
+
+    /// Insert the point already stored as vertex `x`, by Bowyer-Watson: the cavity is every tet that conflicts with it (a finite tet
+    /// whose circumsphere holds it, a ghost tet whose facet has it strictly outside), and each boundary facet of the cavity is
+    /// joined to it in a new tet. The ghost shell stays closed. The walk from `last` finds the first conflicting tet, in at most `limit` steps for each
+    /// tet stored ([`TetError::Circling`], with nothing inserted). A `Zero` predicate is resolved by `insphere_sos`, ordered by input index.
+    pub(crate) fn insert_at_within(&mut self, x: u32, limit: u32) -> Result<(), TetError> {
         let p = self.points[x as usize];
         // The tet the walk returns holds `p` (or is the ghost facing it), so it conflicts.
-        let seed = locate(&self.points, &self.tets, self.last, p);
+        let seed = locate_within(&self.points, &self.tets, self.last, p, limit)?;
         debug_assert!(
             self.conflicts(seed, p, x),
             "walk seed {seed} does not conflict with point {x}: a Zero predicate is resolved by insphere_sos"
@@ -341,6 +353,7 @@ impl Triangulation {
             }
             self.tets.pop();
         }
+        Ok(())
     }
 
     /// Whether tet `t` is in conflict with the new point `p`, the vertex with input index `x`.

@@ -7,8 +7,8 @@
 //! factor too; until then the larger of twice the hex change and the Tet10 change, R17's rule, the user 2026-12-08: a
 //! run that barely changes otherwise gets a band below the reference's own error; applied to R9 by the user
 //! 2026-12-10, "Your R17 rule (Recommended)"). The Tet10 runs are `rumi_mesh_inhouse::mesh_parts` then `promote` on the same `CappedDisc`; both are
-//! solved with `rumi_fem` (`run_static` refuses hexes until row AX). `solve_conduction` solves a Tet10 mesh as Tet4
-//! on its corners (ADR-0024), so the thermal reference is in effect Tet4; the elastic one is Tet10.
+//! solved with `rumi_fem`. `solve_conduction` solves a Tet10 mesh as Tet4 on its corners (ADR-0024), so the thermal
+//! reference is in effect Tet4; the elastic one is Tet10.
 
 mod tolerances;
 

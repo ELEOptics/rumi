@@ -110,6 +110,13 @@ pub const AXIAL_FREQUENCY_REL: f64 = 1e-3;
 /// density or modulus moves the frequency by its square root, 5e-2 for 10%. Set before the first run.
 pub const CANTILEVER_F1_REL: f64 = 5e-3;
 
+/// Error of the first mode of a plate held over its lower face against the quarter-wave shear of an unbounded layer, relative
+/// (`tests/modes.rs`): 20 × 20 × 1 mm. The plate's free rim lets its lowest mode shear with less stiffness than the layer. The rim's zone is
+/// about a thickness wide on each side, a tenth of the plate, and a mode over the whole plate then loses at most about half of that, 5e-2.
+/// One quadratic element through the thickness has a quarter wave about 1e-3 too high. A wave speed taken for pressure in place of shear is
+/// 0.87 off, a half wave 1.0, and a wrong mode of the solve's (the next family, three quarters of a wave) 2.0.
+pub const LAYER_SHEAR_REL: f64 = 5e-2;
+
 /// As `CANTILEVER_F1_REL` for the second bending pair, `β = 4.6941 / L`: the same correction is 9.5e-3.
 /// 2e-2 is twice that.
 pub const CANTILEVER_F2_REL: f64 = 2e-2;

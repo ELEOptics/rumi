@@ -14,9 +14,9 @@ manifest (ADR-0010), run reuse (spec E2-04) and an in-process job table.
   `<id>.tmp-<pid>-<n>` beside `root/<id>`; write the files there, then call `Run::finish`.
   It never reuses an existing temporary directory. It hashes each upstream's listed files on disk:
   one that differs from that upstream's own manifest is `StartError::Stale(Stale)`; the hashes
-  read become `upstream_outputs`, and a hit needs them still to hash as recorded.
+  read become `upstream_outputs`, and a hit needs them still to hash as recorded, with no output added.
 - `check_upstream(root, &run)`: re-hashes the files `run.manifest.upstream_outputs` records and returns
-  `Stale { upstream, file }` for the first that differs or is missing.
+  `Stale { upstream, file }` for the first that differs or is missing, or that the upstream lists now and did not then.
 - `Run::finish(self)`: hashes every file into `outputs`, writes `manifest.json` last, then renames the
   directory to `root/<id>` (a run of another build is renamed aside and removed; a complete run of this
   build already there wins and this copy is dropped). An unfinished run is never visible. A failed `finish` removes its temporary directory; if the second rename fails, the run renamed aside goes back to `root/<id>`, or is removed when that fails too (for example a complete run is already there).
@@ -27,7 +27,12 @@ manifest (ADR-0010), run reuse (spec E2-04) and an in-process job table.
   `timestamp_unix_s`, `build`, `outputs` (relative path to SHA-256; empty is incomplete),
   `upstream_outputs`; the last three are `serde(default)`.
 - `RunId`: the id; `as_str()` is the directory name.
-- `JobTable`: the in-process job table. `submit`, `status`, `result`, `cancel`, `wait`. Clones share jobs.
+- `JobTable`: the in-process job table. `submit`, `status`, `result`, `cancel`, `wait`. Clones share jobs. `JobTable::at_most(n)` runs
+  at most `n` jobs at once; the others wait in their order, and `waiting` says whether a `Running` job does. `submit_stoppable` gives the job a `Stopper`, which it tells what stops it (`on_cancel`) or that nothing
+  does (`cannot_stop`); `runs_on` says whether a cancelled job still runs, as one of plain `submit` does until it ends.
+- `spawn(&mut Command)`: `Command::spawn`, one at a time in the process. Every process that rumi starts goes through it, because on macOS one
+  started at the same moment as another can get the other's pipe and hold it open.
+- `tag_unfinished(tag)`: ends the names of this process's unfinished run folders with `-<tag>`, for a process that another starts and cleans up after.
 - `JobId`: `job-<n>-<16 hex>`; `as_str()`, and `parse` for an id a client sent back.
 - `JobStatus`: `Running`, `Done(RunId)`, `Failed(JobFailure)`, `Cancelled`.
 - `JobError`: why `result` has no run id (`NotFound`, `Running`, `Failed`, `Cancelled`).

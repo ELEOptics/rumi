@@ -22,7 +22,8 @@ use std::path::Path;
 
 use rumi_brep::{Brep, FaceId, SolidId};
 use rumi_core::tolerance::{
-    AngTol, DistTol, GRADE_SLOPE, MESH_CHORD, OVERLAY_MIN_ANGLE, RESTORE_SPLIT_ROUNDS,
+    AngTol, DistTol, GRADE_SLOPE, MESH_CHORD, OVERLAY_MIN_ANGLE, OVERLAY_POINT_BUDGET,
+    RESTORE_SPLIT_ROUNDS, SHARED_SPLIT_ROUNDS, SHARED_SWAP_ROUNDS, WALL_SPLIT_ROUNDS,
 };
 use rumi_core::units::{Angle, Ratio};
 use rumi_core::{Error, Length};
@@ -34,8 +35,11 @@ use rumi_mesh_surf::{
 };
 #[cfg(test)]
 use rumi_mesh_tet::recover;
+#[cfg(test)]
+use rumi_mesh_tet::recover_split;
 use rumi_mesh_tet::{
-    DEFAULT_RADIUS_EDGE, TetError, improve, recover_split, refine_restored_graded, restore_walls,
+    DEFAULT_RADIUS_EDGE, Search, SearchLimits, TetError, improve, recover_split_within,
+    refine_restored_graded_within, restore_walls,
 };
 use rumi_parts::{CapFace, Frame, Part, PartSpec, Profile};
 use rumi_predicates::{Orientation, orient3d};
@@ -113,6 +117,39 @@ pub struct Settings {
     pub growth: Option<Ratio>,
     /// Which walls are meshed finer because they are thin.
     pub thin_walls: ThinWallSetting,
+    /// The most nodes at element corners in the whole mesh, all solids together, at least 4; `None` is 100 for each node of a solid's
+    /// surface, a solid at a time. The mesh is refused when making it takes more, which can be a few over what it ends with; but the
+    /// improvement pass, which could do with more, only stops ([`run_warnings`]). A quadratic mesh's nodes on edges are not counted.
+    pub max_nodes: Option<u32>,
+    /// The most points added inside one face, and inside the convex outline around two faces that bond, at least 1; `None` is 100,000 inside one face
+    /// (`rumi_mesh_surf::DEFAULT_FACE_BUDGET`) and `OVERLAY_POINT_BUDGET` where two bond. Over 100,000 it is also the most pieces of one
+    /// edge and points on one face's boundary, which are otherwise at most 100,000.
+    pub max_face_points: Option<u32>,
+    /// The most steps of one search for the tet that holds a point of the surface or of a split of its edges, as a multiple of the tets stored at
+    /// that moment, at least 1; `None` is `rumi_mesh_tet::DEFAULT_SEARCH_STEPS_PER_TET`. It guards against a search that goes in circles.
+    pub max_find_steps_per_tet: Option<u32>,
+    /// The same for a point added inside a solid, whose search stops at the walls.
+    pub max_place_steps_per_tet: Option<u32>,
+    /// The most wall swaps the boundary check undoes at one point while it looks for the order that gives the surface back, at least 1; `None` is
+    /// [`DEFAULT_PUT_BACKS`].
+    pub max_put_backs: Option<u32>,
+}
+
+/// The default of [`Settings::max_put_backs`] (count): it covers every order at a point with up to 8 triangles, at most
+/// 8 + 8·7 + 8·7·6 + 8·7·6·5 = 2,080. Measured: at most 15 in the tests, 2 on 38 runs of NIST parts.
+pub const DEFAULT_PUT_BACKS: u32 = 10_000;
+
+/// The limits in use on the searches that a fault could keep going without end ([`Settings::searches`]).
+#[derive(Debug, Clone, Copy)]
+struct Searches {
+    tet: SearchLimits,
+    put_backs: u32,
+}
+
+impl Default for Searches {
+    fn default() -> Self {
+        Settings::default().searches()
+    }
 }
 
 /// [`Settings::thin_walls`].
@@ -132,6 +169,9 @@ const MAX_MIN_ANGLE_DEG: f64 = 30.0;
 
 /// The largest [`Settings::surface_angle`], in rad: over it a triangle's corners could face away from each other.
 pub const MAX_SURFACE_ANGLE: f64 = 1.5;
+
+/// The least [`Settings::max_nodes`]: a tet's.
+const LEAST_NODES: u32 = 4;
 
 impl Settings {
     /// `Failed` `setting` for a value out of its range, naming the setting as `params.json` and the `mesh` tool do.
@@ -159,6 +199,21 @@ impl Settings {
                 a.radians()
             ));
         }
+        if let Some(n) = self.max_nodes.filter(|n| *n < LEAST_NODES) {
+            return bad(format!("max_nodes: {n} must be at least {LEAST_NODES}"));
+        }
+        if self.max_face_points == Some(0) {
+            return bad("max_face_points: 0 must be at least 1".into());
+        }
+        for (name, given) in [
+            ("max_find_steps_per_tet", self.max_find_steps_per_tet),
+            ("max_place_steps_per_tet", self.max_place_steps_per_tet),
+            ("max_put_backs", self.max_put_backs),
+        ] {
+            if given == Some(0) {
+                return bad(format!("{name}: 0 must be at least 1"));
+            }
+        }
         self.grading().check().map_err(|e| match e {
             Error::Failed { detail, .. } => Error::Failed {
                 what: "setting",
@@ -171,6 +226,19 @@ impl Settings {
     /// The growth in use.
     fn growth(&self) -> Ratio {
         self.growth.unwrap_or(GRADE_SLOPE)
+    }
+
+    /// The limits on the searches in use.
+    fn searches(&self) -> Searches {
+        let tet = SearchLimits::default();
+        Searches {
+            tet: SearchLimits {
+                find_steps_per_tet: (self.max_find_steps_per_tet).unwrap_or(tet.find_steps_per_tet),
+                place_steps_per_tet: (self.max_place_steps_per_tet)
+                    .unwrap_or(tet.place_steps_per_tet),
+            },
+            put_backs: self.max_put_backs.unwrap_or(DEFAULT_PUT_BACKS),
+        }
     }
 
     /// The surface mesher's part.
@@ -198,7 +266,37 @@ impl Settings {
                     .unwrap_or(Degrees(SURFACE_MIN_ANGLE_DEG))
                     .angle(),
             }),
-            ..default
+            max_points_per_face: (self.max_face_points)
+                .map_or(default.max_points_per_face, |n| n as usize),
+        }
+    }
+
+    /// The most points added where two faces bond.
+    fn overlay_budget(&self) -> usize {
+        self.max_face_points
+            .map_or(OVERLAY_POINT_BUDGET, |n| n as usize)
+    }
+
+    /// `e`, of the surfaces or their overlay, with [`Self::max_face_points`] when it is given: their errors give a limit's number and not
+    /// its name. A small one leaves the limit on an edge and a boundary as it is, which such an error would not say.
+    fn name_points(&self, e: Error) -> Error {
+        let Some(n) = self.max_face_points else {
+            return e;
+        };
+        let least = Params::default().max_points_per_face;
+        let small = if (n as usize) < least {
+            format!(
+                ", and only one over {least} raises the limit on an edge's pieces and a boundary's points"
+            )
+        } else {
+            String::new()
+        };
+        match e {
+            Error::Failed { what, detail } => Error::Failed {
+                what,
+                detail: format!("{detail}; max_face_points is {n}{small}"),
+            },
+            e => e,
         }
     }
 
@@ -245,19 +343,23 @@ impl Settings {
     }
 
     /// `e`, of a mesh that failed, with the settings given that are not at their defaults, one of which may be the cause: the mesher's own
-    /// errors name none. Never the walls to treat as thin: where they matter, the error is that of the run without them
-    /// ([`or_without_cap_of`]).
+    /// errors name none, but for the limits, which name themselves. Never the walls to treat as thin: where they matter, the error is
+    /// that of the run without them ([`or_without_cap_of`]).
     fn blame(&self, e: Error) -> Error {
         self.blame_with(e, false)
     }
 
-    /// [`Self::blame`] for a step after the mesh (Tet10), where the thin walls may be the cause too.
+    /// [`Self::blame`] for a step after the mesh (Tet10), where the thin walls may be the cause too, and `max_nodes`, which may have stopped
+    /// the improvement pass.
     fn blame_after(&self, e: Error) -> Error {
         self.blame_with(e, true)
     }
 
-    fn blame_with(&self, e: Error, thin_walls: bool) -> Error {
+    fn blame_with(&self, e: Error, after: bool) -> Error {
         let mut given = Vec::new();
+        // Walls left at the size take the fewest nodes, so they are no cause of a mesh over the limit.
+        let over =
+            matches!(&e, Error::Failed { detail, .. } if detail.starts_with(NodeLimit::NAME));
         if let Some(a) = self
             .min_angle
             .filter(|a| a.value() != SURFACE_MIN_ANGLE_DEG)
@@ -271,11 +373,14 @@ impl Settings {
             given.push(format!("growth {}", g.value()));
         }
         match self.thin_walls {
-            ThinWallSetting::Off => given.push("thin_walls false".to_string()),
-            ThinWallSetting::On(w) if thin_walls && w != ThinWalls::default() => {
+            ThinWallSetting::Off if !over => given.push("thin_walls false".to_string()),
+            ThinWallSetting::On(w) if after && w != ThinWalls::default() => {
                 given.push(thin_walls_text(&w));
             }
             _ => {}
+        }
+        if let Some(n) = self.max_nodes.filter(|_| after) {
+            given.push(format!("max_nodes {n}"));
         }
         match e {
             Error::Failed { what, detail } if !given.is_empty() => Error::Failed {
@@ -300,6 +405,21 @@ impl Settings {
         }
         if let Some(g) = self.growth {
             params["growth"] = g.value().into();
+        }
+        if let Some(n) = self.max_nodes {
+            params["max_nodes"] = n.into();
+        }
+        if let Some(n) = self.max_face_points {
+            params["max_face_points"] = n.into();
+        }
+        for (name, given) in [
+            ("max_find_steps_per_tet", self.max_find_steps_per_tet),
+            ("max_place_steps_per_tet", self.max_place_steps_per_tet),
+            ("max_put_backs", self.max_put_backs),
+        ] {
+            if let Some(n) = given {
+                params[name] = n.into();
+            }
         }
         match self.thin_walls {
             ThinWallSetting::Default => {}
@@ -362,10 +482,21 @@ const NODES_PER_SURFACE_NODE: usize = 100;
 /// The tool name of the run.
 const TOOL: &str = "inhouse";
 
+/// `e` of the volume mesher. A search that went in circles names the setting whose limit ended it, with its value.
 fn tet_error(e: TetError) -> Error {
+    let detail = match &e {
+        TetError::Circling { search, limit, .. } => {
+            let name = match search {
+                Search::Find => "max_find_steps_per_tet",
+                Search::Place => "max_place_steps_per_tet",
+            };
+            format!("{name}, {limit}: {e}. Another size_mm may avoid it")
+        }
+        _ => e.to_string(),
+    };
     Error::Failed {
         what: "mesh-tet",
-        detail: e.to_string(),
+        detail,
     }
 }
 
@@ -381,6 +512,99 @@ fn slow_growth_error(e: TetError, growth: Ratio) -> Error {
             ),
         },
         e => e,
+    }
+}
+
+/// What one solid has of the caller's [`Settings::max_nodes`].
+#[derive(Debug, Clone, Copy)]
+struct NodeLimit {
+    /// The setting: the most nodes of the whole mesh.
+    all: u32,
+    /// The most this solid may have, its surface included.
+    here: usize,
+}
+
+impl NodeLimit {
+    /// How the text of [`Self::over`] begins.
+    const NAME: &'static str = "max_nodes: ";
+
+    /// A mesh that takes more nodes than `all` while it is made: the improvement pass may take some out again.
+    fn over(all: u32) -> Error {
+        Error::Failed {
+            what: "mesh-tet",
+            detail: format!(
+                "{}making the mesh takes more than the {all} nodes allowed; give a larger max_nodes or a larger size_mm",
+                Self::NAME
+            ),
+        }
+    }
+
+    /// `e` as [`Self::over`] when it is the limit's, else by `other`.
+    fn named(limit: Option<Self>, e: TetError, other: impl Fn(TetError) -> Error) -> Error {
+        match (limit, &e) {
+            (Some(l), TetError::NodeCap { .. }) => Self::over(l.all),
+            _ => other(e),
+        }
+    }
+}
+
+/// The most nodes the volume steps give a solid whose surface has `surface`: the caller's limit, else [`NODES_PER_SURFACE_NODE`]
+/// for each.
+fn most_nodes(surface: usize, limit: Option<NodeLimit>) -> usize {
+    limit.map_or(surface.saturating_mul(NODES_PER_SURFACE_NODE), |l| l.here)
+}
+
+/// How bonded solids share the caller's [`Settings::max_nodes`]: each may add what the others leave.
+struct SharedNodes {
+    all: u32,
+    /// The nodes of each solid's overlaid surface, those shared counted in each.
+    surface: Vec<usize>,
+    /// The nodes that may be added to the surfaces, all solids together.
+    spare: usize,
+    /// How many each solid has added so far.
+    added: std::cell::RefCell<Vec<usize>>,
+}
+
+impl SharedNodes {
+    /// # Errors
+    /// [`NodeLimit::over`] when the surfaces alone have more than `all`.
+    fn new(overlaid: &interface::Overlaid, all: u32) -> Result<Self, Error> {
+        let surface: Vec<usize> = overlaid.meshes.iter().map(|m| m.nodes.len()).collect();
+        let roots = bonded_roots(&surface, &overlaid.bonds);
+        let one_each = roots.iter().enumerate().filter(|(g, r)| g == *r).count();
+        let spare = (all as usize)
+            .checked_sub(one_each)
+            .ok_or_else(|| NodeLimit::over(all))?;
+        let added = std::cell::RefCell::new(vec![0; surface.len()]);
+        Ok(Self {
+            all,
+            surface,
+            spare,
+            added,
+        })
+    }
+
+    /// What solid `k` may have beside what the others have added.
+    fn limit(&self, k: usize) -> NodeLimit {
+        let added = self.added.borrow();
+        let others = added.iter().sum::<usize>() - added[k];
+        NodeLimit {
+            all: self.all,
+            here: self.surface[k] + self.spare.saturating_sub(others),
+        }
+    }
+
+    /// Notes that solid `k`'s mesh has `nodes`.
+    fn note(&self, k: usize, nodes: usize) {
+        self.added.borrow_mut()[k] = nodes.saturating_sub(self.surface[k]);
+    }
+
+    /// Forgets the meshes of `solids`, which are to be made again, so that none of them is held to what another had before.
+    fn forget(&self, solids: &BTreeSet<usize>) {
+        let mut added = self.added.borrow_mut();
+        for k in solids {
+            added[*k] = 0;
+        }
     }
 }
 
@@ -413,7 +637,8 @@ struct Cap {
 
 /// `run` with the thin-wall cap and, when that used it and failed, `run` once more without (spec E4-09, the user's "Yes, try
 /// without it", 2026-12-23): the cap never refuses a model that meshes without it. The second run's mesh or error is the
-/// result; when it is a mesh, the first run's error comes with it, and a warning on stderr says so ([`warn_dropped`]).
+/// result; when it is a mesh, the first run's error comes with it, and a warning on stderr says so ([`warn_dropped`]). When it is another
+/// error, the first run's goes to stderr, so that neither is lost (#3463).
 fn or_without_cap<T>(
     run: impl Fn(&mut Cap) -> Result<T, Error>,
 ) -> Result<(T, Option<String>), Error> {
@@ -444,7 +669,14 @@ fn or_without_cap_of<T>(
                         ),
                     }
                 }
-                e => e,
+                e => {
+                    if e.to_string() != first.to_string() {
+                        say(&format!(
+                            "note: meshing failed twice. This is the error under the thin-wall cap, and the one without it follows: {first}"
+                        ));
+                    }
+                    e
+                }
             })?;
             let mut dropped = first.to_string();
             if let ThinWallSetting::On(walls) = asked {
@@ -471,8 +703,21 @@ fn same_surface(a: &SurfaceMesh, b: &SurfaceMesh) -> bool {
 
 /// Says on stderr that a mesh was made without the thin-wall cap, under which it failed with `error`.
 fn warn_dropped(error: &str) {
+    say(&format!("warning: {}", dropped_text(error)));
+}
+
+/// Puts a line on stderr.
+fn say(text: &str) {
+    #[cfg(test)]
+    SAID.with(|s| s.borrow_mut().push(text.to_string()));
     // Not `eprintln!`, which panics when stderr is closed: the mesh is made.
-    let _ = writeln!(std::io::stderr(), "warning: {}", dropped_text(error));
+    let _ = writeln!(std::io::stderr(), "{text}");
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What [`say`] said on this thread.
+    static SAID: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 fn dropped_text(error: &str) -> String {
@@ -869,6 +1114,7 @@ fn unswap_at(
     end: usize,
     nodes: &[rumi_core::units::Point3],
     snap: f64,
+    most: &mut PutBacks,
 ) -> Option<Vec<usize>> {
     let live = |tris: &Live, at: &BTreeMap<usize, Vec<usize>>| -> Vec<usize> {
         at.get(&s)
@@ -976,6 +1222,7 @@ fn unswap_at(
     // triangles before it, the triangle count before it) to back it out.
     let mut frames: Vec<(Vec<PutBack>, usize)> = vec![(put_backs(tris, at), 0)];
     let mut made: Vec<Made> = Vec::new();
+    let mut tries = 0;
     while let Some(top) = frames.last_mut() {
         let Some(&(i, j, g, [n1, n2])) = top.0.get(top.1) else {
             frames.pop();
@@ -984,6 +1231,11 @@ fn unswap_at(
             }
             continue;
         };
+        if tries == most.limit {
+            most.stopped_at = Some(s);
+            return None;
+        }
+        tries += 1;
         top.1 += 1;
         made.push((i, j, tris[i], tris[j], tris.len()));
         tris[i] = None;
@@ -1004,6 +1256,12 @@ fn unswap_at(
         }
     }
     None
+}
+
+/// The most put-backs [`unswap_at`] may make at one point, and the point where it stopped at that ([`Settings::max_put_backs`]).
+struct PutBacks {
+    limit: u32,
+    stopped_at: Option<usize>,
 }
 
 /// A put-back of [`unswap_at`]: the two triangles' ids, their tag and the two triangles it gives back.
@@ -1052,13 +1310,14 @@ type Unsplit = (
 /// node at or past `end`, or a point is not such a split, or a point of four triangles is more than `PLANAR_SNAP` from
 /// the edge it split (CR #3249; a point on a patch's chain is measured in [`tiles_patch`], against the edge the chain
 /// replaces). With them, the triangles that a wall swap's put-back gave back, or that they merged into: each must pass
-/// [`surface_or_legal_swap`] (CR #3300).
+/// [`surface_or_legal_swap`] (CR #3300). `None` too when a point's put-backs reach the limit of `most`, which then has the point.
 fn unsplit(
     boundary: &BTreeMap<String, Vec<[usize; 3]>>,
     nodes: &[rumi_core::units::Point3],
     first: usize,
     end: usize,
     chains: &Chains,
+    most: &mut PutBacks,
 ) -> Option<Unsplit> {
     if first == end {
         let none = boundary.keys().map(|t| (t.clone(), Vec::new())).collect();
@@ -1126,6 +1385,7 @@ fn unsplit(
                 end,
                 nodes,
                 snap,
+                most,
             )?
         };
         if let [i, j] = ids[..] {
@@ -1245,9 +1505,14 @@ fn unsplit(
 /// same order, far under `PLANAR_SNAP`. A NaN distance (a NaN coordinate) is off.
 fn off_segment(nodes: &[rumi_core::units::Point3], a: usize, b: usize, s: usize, tol: f64) -> bool {
     let xyz = |v: usize| [nodes[v].x.value(), nodes[v].y.value(), nodes[v].z.value()];
-    let (pa, pb, ps) = (xyz(a), xyz(b), xyz(s));
-    let e = [0, 1, 2].map(|i| pb[i] - pa[i]);
-    let w = [0, 1, 2].map(|i| ps[i] - pa[i]);
+    let dist = segment_distance(xyz(a), xyz(b), xyz(s));
+    dist.is_nan() || dist > tol
+}
+
+/// The distance from `p` to the closed segment `a b`, in `f64`.
+fn segment_distance(a: [f64; 3], b: [f64; 3], p: [f64; 3]) -> f64 {
+    let e = [0, 1, 2].map(|i| b[i] - a[i]);
+    let w = [0, 1, 2].map(|i| p[i] - a[i]);
     let ee = e[0] * e[0] + e[1] * e[1] + e[2] * e[2];
     let t = if ee > 0.0 {
         ((w[0] * e[0] + w[1] * e[1] + w[2] * e[2]) / ee).clamp(0.0, 1.0)
@@ -1255,8 +1520,7 @@ fn off_segment(nodes: &[rumi_core::units::Point3], a: usize, b: usize, s: usize,
         0.0
     };
     let d = [0, 1, 2].map(|i| w[i] - t * e[i]);
-    let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-    dist.is_nan() || dist > tol
+    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
 }
 
 /// Whether `s` is more than `tol` from the plane of the patch whose seed triangle is `seed` (CR #3249). The patch's
@@ -1505,10 +1769,11 @@ fn tiles_patch(
     (seed != Orientation::Zero && got.iter().all(|t| wound(t) == seed)).then_some(chains)
 }
 
-/// The patch among `ks` (of `patches`, flat or of one triangle, seeds in `want`) whose plane the triangle `t`'s centroid is nearest, in
-/// `f64`: only to choose which patch `t` is compared with when its surface nodes are on more than one (a crease, or a
-/// corner) and none of its directed edges is a surface triangle's (#3336); [`tiles_patch`] and the undo then decide
-/// exactly, so a wrong choice is a refusal, never a pass.
+/// The patch among `ks` (of `patches`, flat or of one triangle, places in `want`) whose triangles are nearest to the
+/// triangle `t`'s centroid, in `f64`: only to choose which patch `t` is compared with when its surface nodes are on more
+/// than one (a crease, a corner, or no surface node at all) and none of its directed edges is a surface triangle's
+/// (#3336); [`tiles_patch`] and the undo then decide exactly, so a wrong choice is a refusal, never a pass. The
+/// distance is to the triangles, not to the plane: a face may have two patches in one plane (#3463).
 fn nearest_patch(
     ks: &[usize],
     patches: &[&Vec<usize>],
@@ -1520,33 +1785,59 @@ fn nearest_patch(
     let g = t.map(xyz);
     let centroid = [0, 1, 2].map(|i| (g[0][i] + g[1][i] + g[2][i]) / 3.0);
     let gap = |k: usize| {
-        let [a, b, c] = want[patches[k][0]].map(xyz);
-        let (u, w) = (
-            [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
-            [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
-        );
-        let n = [
-            u[1] * w[2] - u[2] * w[1],
-            u[2] * w[0] - u[0] * w[2],
-            u[0] * w[1] - u[1] * w[0],
-        ];
-        let d = [0, 1, 2].map(|i| centroid[i] - a[i]);
-        (n[0] * d[0] + n[1] * d[1] + n[2] * d[2]).abs()
-            / (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt()
+        (patches[k].iter())
+            .map(|&i| triangle_distance(want[i].map(xyz), centroid))
+            .fold(f64::INFINITY, f64::min)
     };
     ks.iter()
         .copied()
-        .min_by(|&i, &j| gap(i).total_cmp(&gap(j)))
-        .unwrap_or(ks[0])
+        .map(|k| (k, gap(k)))
+        .min_by(|(_, a), (_, b)| a.total_cmp(b))
+        .map_or(ks[0], |(k, _)| k)
+}
+
+/// The distance from `p` to the triangle `t`, in `f64`: to its plane where `p` projects into it, else to the nearest of
+/// its edges.
+fn triangle_distance(t: [[f64; 3]; 3], p: [f64; 3]) -> f64 {
+    let sub = |a: [f64; 3], b: [f64; 3]| [0, 1, 2].map(|i| a[i] - b[i]);
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let n = cross(sub(t[1], t[0]), sub(t[2], t[0]));
+    let edges = [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])];
+    let over = (edges.iter()).all(|&(a, b)| dot(cross(sub(b, a), sub(p, a)), n) >= 0.0);
+    if over && dot(n, n) > 0.0 {
+        return dot(n, sub(p, t[0])).abs() / dot(n, n).sqrt();
+    }
+    (edges.iter())
+        .map(|&(a, b)| segment_distance(a, b, p))
+        .fold(f64::INFINITY, f64::min)
 }
 
 /// As [`check_boundary`], except that the tags in `strict` (the faces the overlay bonded) must have exactly the
 /// surface's triangles, no other diagonal: two solids must hold the same triangles there (CR #2614).
+#[cfg(test)]
 fn check_boundary_strict(
     surface: &SurfaceMesh,
     recovered: &[rumi_core::units::Point3],
     mesh: &VolumeMesh,
     strict: &BTreeSet<String>,
+) -> Result<(), Error> {
+    check_boundary_within(surface, recovered, mesh, strict, DEFAULT_PUT_BACKS)
+}
+
+/// [`check_boundary_strict`] with at most `put_backs` wall swaps undone at one point ([`Settings::max_put_backs`]).
+fn check_boundary_within(
+    surface: &SurfaceMesh,
+    recovered: &[rumi_core::units::Point3],
+    mesh: &VolumeMesh,
+    strict: &BTreeSet<String>,
+    put_backs: u32,
 ) -> Result<(), Error> {
     let fail = |detail: String| Error::Failed {
         what: "boundary",
@@ -1644,7 +1935,7 @@ fn check_boundary_strict(
             }
             // Among several, the patch whose triangle holds one of `t`'s directed edges (the same side of that edge,
             // exact, #3336), else the one whose directed edge an edge of `t` runs along from or to a reported point
-            // (#3342), else the nearer plane in `f64`.
+            // (#3342), else the nearer patch in `f64` (#3463).
             let by_edge = || {
                 (0..3).find_map(|i| {
                     of_edge
@@ -1685,7 +1976,18 @@ fn check_boundary_strict(
                     .or_else(by_split)
                     .or_else(|| Some(nearest_patch(&ks, &all, want, t, &mesh.nodes))),
             };
-            match k.and_then(|k| place[k]) {
+            // A patch that holds `t`'s surface nodes need not hold `t`: beside it, half of a wall swap has them too (#3463). Such a half has
+            // a directed edge of another patch, or a reported point off this one's plane. The splits undone decide on it.
+            let off = |k: usize| {
+                let edge = |i: usize| of_edge.get(&(t[i], t[(i + 1) % 3]));
+                (0..3).any(|i| edge(i).is_some_and(|other| !ks.contains(other)))
+                    || (t.iter().filter(|&&v| v >= first))
+                        .any(|&v| off_plane(&mesh.nodes, want[patches[k][0]], v, snap))
+            };
+            match k
+                .filter(|&k| place[k].is_some() && !off(k))
+                .and_then(|k| place[k])
+            {
                 Some(f) => mine[f].push(t),
                 None => rest.push(t),
             }
@@ -1757,8 +2059,24 @@ fn check_boundary_strict(
             "the reported point {v} is inside a flat patch and on another face too"
         )));
     }
-    let (unsplit, put_back) = unsplit(&rest_got, &mesh.nodes, first, n, &chains).ok_or_else(|| {
-        fail("the volume mesh's boundary triangles are not the surface mesh's split at recover's points".into())
+    let mut most = PutBacks {
+        limit: put_backs,
+        stopped_at: None,
+    };
+    let undone = unsplit(&rest_got, &mesh.nodes, first, n, &chains, &mut most);
+    let (unsplit, put_back) = undone.ok_or_else(|| {
+        fail(match most.stopped_at {
+            Some(v) => {
+                let [x, y, z] = xyz_of(mesh.nodes[v]);
+                format!(
+                    "max_put_backs, {put_backs}: at the point ({x:.3}, {y:.3}, {z:.3}) mm, no order of undoing the wall swaps that gives the \
+                     surface back was found within that many. A larger max_put_backs looks further, and another size_mm may avoid it"
+                )
+            }
+            None => {
+                "the volume mesh's boundary triangles are not the surface mesh's split at recover's points".into()
+            }
+        })
     })?;
     for (tag, want) in &rest_want {
         let got = &unsplit[*tag];
@@ -1815,7 +2133,9 @@ fn told_volume_of(
     truth: Option<&Truth>,
 ) -> Result<(VolumeMesh, Vec<String>), Error> {
     let frozen = frozen_of(surface, strict, max_edge, truth)?;
-    finished(frozen, strict, product, None)
+    let limit = truth.and_then(|t| t.limit);
+    let searches = truth.map_or_else(Searches::default, |t| t.searches);
+    finished(frozen, strict, product, None, limit, searches)
 }
 
 /// A solid between the two halves of [`told_volume_of`]: the surface its last run took, what `recover_split` made of it,
@@ -1840,28 +2160,44 @@ fn frozen_of(
 }
 
 /// The second half of [`told_volume_of`]: `improve`, then the boundary check. `k` is the solid's place among several, whose
-/// texts name its part.
+/// texts name its part, `limit` what it has of the caller's `max_nodes`, and `searches` the limits on the check's search.
 fn finished(
     (split, recovered, frozen, left): FrozenSolid,
     strict: &BTreeSet<String>,
     product: &str,
     k: Option<usize>,
+    limit: Option<NodeLimit>,
+    searches: Searches,
 ) -> Result<(VolumeMesh, Vec<String>), Error> {
-    let max_nodes = split.nodes.len().saturating_mul(NODES_PER_SURFACE_NODE);
+    let max_nodes = most_nodes(split.nodes.len(), limit);
     #[cfg(test)]
     let max_nodes = IMPROVE_NODES
         .with(std::cell::Cell::get)
         .map_or(max_nodes, |more| frozen.refined.mesh.nodes.len() + more);
-    let improved = improve(&frozen.refined, max_nodes).map_err(tet_error)?;
+    let improved =
+        improve(&frozen.refined, max_nodes).map_err(|e| NodeLimit::named(limit, e, tet_error))?;
     let mut mesh = improved.refined.mesh;
     mesh.regions = vec![product.to_string(); mesh.tets.len()];
-    check_boundary_strict(&split, &recovered.mesh.nodes, &mesh, strict)?;
+    check_boundary_within(
+        &split,
+        &recovered.mesh.nodes,
+        &mesh,
+        strict,
+        searches.put_backs,
+    )?;
     let part = k.map_or_else(String::new, |_| format!("part {product:?}, "));
     let mut texts = wall_texts(&left, &part, |tag| {
         k.map_or_else(|| tag.to_string(), |k| assembly_tag(k, tag))
     });
     if improved.ops.capped {
-        texts.push(limit_text(&part, max_nodes));
+        texts.push(match limit {
+            Some(l) => format!(
+                "{part}the improvement pass stopped adding nodes at max_nodes, {}, so some elements may keep a lower angle than \
+                 they could have. A larger max_nodes may avoid it.",
+                l.all
+            ),
+            None => limit_text(&part, max_nodes),
+        });
     }
     Ok((mesh, texts))
 }
@@ -1880,7 +2216,7 @@ fn wall_texts(left: &[LeftWall], part: &str, name: impl Fn(&str) -> String) -> V
             // Rounded before it is written, with no "-0.000".
             let [x, y, z] = worst.quad.at.map(|c| (c * 1e3).round() / 1e3 + 0.0);
             Some(format!(
-                "{part}face {}: the mesh is still up to {} mm off the true surface after {RESTORE_SPLIT_ROUNDS} rounds of \
+                "{part}face {}: the mesh is still up to {} mm off the true surface after {WALL_SPLIT_ROUNDS} rounds of \
                  splitting, more than the {} mm chord, at {} wall quad(s), the worst near ({x:.3}, {y:.3}, {z:.3}) mm. Use \
                  smaller elements if that face matters.",
                 name(tag),
@@ -1912,7 +2248,7 @@ fn warn_texts(texts: &[String]) {
 thread_local! {
     /// How many volumes this thread refined in [`split_to_recover`].
     static REFINEMENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// The rounds of [`split_to_recover`] in place of `RESTORE_SPLIT_ROUNDS`, to leave a wall past its chord.
+    /// The rounds of [`split_to_recover`] in place of `WALL_SPLIT_ROUNDS`, to leave a wall past its chord.
     static SPLIT_ROUNDS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     /// The nodes [`finished`]'s improvement pass may add in place of its real limit.
     static IMPROVE_NODES: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
@@ -1920,7 +2256,7 @@ thread_local! {
 
 /// `recover_split`, the wall swap (`restore_walls`) and the frozen refinement (`refine_restored_graded`) of `surface` (no tet outside its exception with an edge over
 /// [`INTERIOR_SIZE_BAND`] times `max_edge`, ADR-0071, nor over ADR-0083's field at `GRADE_SLOPE`). With `truth`, the solid's faces and chords, spec E4-09's split
-/// to recover (#3364, the user's "Split to recover", 2026-12-16): for at most `RESTORE_SPLIT_ROUNDS` rounds while a
+/// to recover (#3364, the user's "Split to recover", 2026-12-16): for at most `WALL_SPLIT_ROUNDS` rounds while a
 /// wall quad of a tag not in `strict` carries its other diagonal (E4-08 step 1's wall swap) with a triangle whose
 /// centroid is farther from the true surface than its face's chord, each such quad of `surface` is split at the
 /// true-surface point nearest the midpoint of that diagonal (its two triangles become the four around the point, wound
@@ -1940,15 +2276,19 @@ fn split_to_recover(
     ),
     Error,
 > {
-    let most = RESTORE_SPLIT_ROUNDS;
+    let most = WALL_SPLIT_ROUNDS;
     #[cfg(test)]
     let most = SPLIT_ROUNDS.with(std::cell::Cell::get).unwrap_or(most);
     let bound = Length::new(max_edge.value() * INTERIOR_SIZE_BAND);
+    let limit = truth.and_then(|t| t.limit);
+    let searches = truth.map_or_else(Searches::default, |t| t.searches).tet;
     let mut rounds = 0;
     loop {
-        let max_nodes = surface.nodes.len().saturating_mul(NODES_PER_SURFACE_NODE);
-        let recovered = recover_split(surface, &[], RESTORE_SPLIT_ROUNDS).map_err(tet_error)?;
-        let restored = restore_walls(&recovered, max_nodes).map_err(tet_error)?;
+        let max_nodes = most_nodes(surface.nodes.len(), limit);
+        let recovered = recover_split_within(surface, &[], RESTORE_SPLIT_ROUNDS, searches)
+            .map_err(tet_error)?;
+        let restored = restore_walls(&recovered, max_nodes)
+            .map_err(|e| NodeLimit::named(limit, e, tet_error))?;
         let past = match truth {
             Some(truth) => {
                 walls_past_chord(surface, restored.nodes(), restored.walls(), strict, truth)?
@@ -1959,9 +2299,16 @@ fn split_to_recover(
             #[cfg(test)]
             REFINEMENTS.with(|n| n.set(n.get() + 1));
             let growth = truth.map_or(GRADE_SLOPE, |t| t.growth);
-            let frozen =
-                refine_restored_graded(restored, DEFAULT_RADIUS_EDGE, bound, growth, max_nodes)
-                    .map_err(|e| slow_growth_error(e, growth))?;
+            let radius_edge = DEFAULT_RADIUS_EDGE;
+            let frozen = refine_restored_graded_within(
+                restored,
+                radius_edge,
+                bound,
+                growth,
+                max_nodes,
+                searches,
+            )
+            .map_err(|e| NodeLimit::named(limit, e, |e| slow_growth_error(e, growth)))?;
             return Ok((recovered, frozen, past));
         }
         for wall in past {
@@ -1971,13 +2318,15 @@ fn split_to_recover(
     }
 }
 
-/// One solid's faces by the tags its surface mesh carries, each tag's chord, and how fast its elements may grow, for
-/// [`split_to_recover`].
+/// One solid's faces by the tags its surface mesh carries, each tag's chord, how fast its elements may grow, the most nodes the
+/// caller lets it have, and the limits on the searches, for [`split_to_recover`].
 struct Truth<'a> {
     brep: &'a Brep,
     faces: BTreeMap<String, Vec<FaceId>>,
     chord: BTreeMap<String, f64>,
     growth: Ratio,
+    limit: Option<NodeLimit>,
+    searches: Searches,
 }
 
 impl<'a> Truth<'a> {
@@ -2002,12 +2351,24 @@ impl<'a> Truth<'a> {
             faces,
             chord,
             growth: GRADE_SLOPE,
+            limit: None,
+            searches: Searches::default(),
         }
     }
 
     /// The same, growing at `growth`.
     fn growing(self, growth: Ratio) -> Self {
         Self { growth, ..self }
+    }
+
+    /// The same, with at most the nodes of `limit`.
+    fn within(self, limit: Option<NodeLimit>) -> Self {
+        Self { limit, ..self }
+    }
+
+    /// The same, with these limits on the searches.
+    fn searching(self, searches: Searches) -> Self {
+        Self { searches, ..self }
     }
 
     /// The point of `tag`'s faces nearest `p`, and its distance; `None` for a tag with no face.
@@ -2234,7 +2595,7 @@ fn assembly_tag(k: usize, tag: &str) -> String {
 ///
 /// Where the overlay still finds a shared edge with different nodes, a face of one solid asked to have a piece split (spec
 /// E4-05, step 6) that the other solid's faces did not: the splits on faces that may bond join what the group shares
-/// ([`SharedSizing::extend_splits`]), each solid splits its own copy of them, and the group is meshed again, at most `RESTORE_SPLIT_ROUNDS` times; then the refusal
+/// ([`SharedSizing::extend_splits`]), each solid splits its own copy of them, and the group is meshed again, at most `SHARED_SPLIT_ROUNDS` times; then the refusal
 /// stands.
 fn overlaid_surfaces(
     solids: &[(&Brep, &str)],
@@ -2302,10 +2663,13 @@ fn overlaid_surfaces(
         if round == 0 {
             cap.used = changed;
         }
-        let angle = chords.settings.overlay_angle();
-        match interface::overlay_angled(&surfaces, max_edge, chords.largest, angle) {
+        let (angle, budget) = (
+            chords.settings.overlay_angle(),
+            chords.settings.overlay_budget(),
+        );
+        match interface::overlay_budgeted(&surfaces, max_edge, chords.largest, angle, budget) {
             Err(Error::NotImplemented { what })
-                if what == interface::DIFFERENT_NODES && round < RESTORE_SPLIT_ROUNDS =>
+                if what == interface::DIFFERENT_NODES && round < SHARED_SPLIT_ROUNDS =>
             {
                 round += 1;
                 for (group, all, grew, _) in &mut groups {
@@ -2442,24 +2806,35 @@ fn bonded_chords(
 
 /// Each solid of `overlaid` through `freeze`, its bonded faces on one set of triangles: where a solid's restoring step
 /// put a quad of a bonded face on its other diagonal (spec E4-08 step 1), both solids' surfaces take that diagonal
-/// ([`adopt_swaps`]) and are frozen again, at most `RESTORE_SPLIT_ROUNDS` times. A quad the two solids still disagree on
-/// is left for [`check_boundary_strict`] to refuse.
+/// ([`adopt_swaps`]) and are frozen again, at most `SHARED_SWAP_ROUNDS` times. A quad the two solids still disagree on
+/// is left for [`check_boundary_strict`] to refuse. `shared` has each solid's nodes noted as it is frozen.
 fn freeze_bonded(
     overlaid: &mut interface::Overlaid,
     strict: &[BTreeSet<String>],
+    shared: Option<&SharedNodes>,
     freeze: impl Fn(usize, &SurfaceMesh) -> Result<FrozenSolid, Error>,
 ) -> Result<Vec<FrozenSolid>, Error> {
+    let freeze = |k: usize, surface: &SurfaceMesh| {
+        let frozen = freeze(k, surface)?;
+        if let Some(s) = shared {
+            s.note(k, frozen.2.refined.mesh.nodes.len());
+        }
+        Ok::<_, Error>(frozen)
+    };
     let mut frozen = overlaid
         .meshes
         .iter()
         .enumerate()
         .map(|(k, surface)| freeze(k, surface))
         .collect::<Result<Vec<_>, _>>()?;
-    for _ in 0..RESTORE_SPLIT_ROUNDS {
+    for _ in 0..SHARED_SWAP_ROUNDS {
         let made: Vec<&VolumeMesh> = frozen.iter().map(|f| &f.2.refined.mesh).collect();
         let again = adopt_round(overlaid, strict, &made);
         if again.is_empty() {
             break;
+        }
+        if let Some(s) = shared {
+            s.forget(&again);
         }
         for k in again {
             frozen[k] = freeze(k, &overlaid.meshes[k])?;
@@ -2569,6 +2944,37 @@ fn replace_triangle(m: &mut SurfaceMesh, tag: &str, old: [usize; 3], new: [usize
     }
 }
 
+/// Where each of several meshes of `sizes` nodes starts when all are numbered on, and how many there are.
+fn offsets(sizes: &[usize]) -> (Vec<usize>, usize) {
+    let mut total = 0;
+    let offset = (sizes.iter())
+        .map(|n| {
+            total += n;
+            total - n
+        })
+        .collect();
+    (offset, total)
+}
+
+/// For each node of meshes of `sizes` nodes, numbered on through all of them, the first node that `bonds` make one with it: the corners of
+/// a shared triangle pair up, the second being reversed.
+fn bonded_roots(sizes: &[usize], bonds: &[interface::Bond]) -> Vec<usize> {
+    let (offset, total) = offsets(sizes);
+    let mut parent: Vec<usize> = (0..total).collect();
+    for bond in bonds {
+        for (ta, tb) in &bond.shared {
+            for (x, y) in [(ta[0], tb[0]), (ta[1], tb[2]), (ta[2], tb[1])] {
+                let (rx, ry) = (
+                    root(&mut parent, offset[bond.a.0] + x),
+                    root(&mut parent, offset[bond.b.0] + y),
+                );
+                parent[rx.max(ry)] = rx.min(ry);
+            }
+        }
+    }
+    (0..total).map(|g| root(&mut parent, g)).collect()
+}
+
 /// Meshes several solids into one bonded mesh: the overlay, each solid frozen-meshed on its overlaid surface, the
 /// nodes merged through the overlay's shared ids (never by coordinates, ADR-0007), the shared triangles dropped
 /// from the boundary, tags by ADR-0054.
@@ -2584,51 +2990,49 @@ fn mesh_assembly(
             what: "rumi_mesh_inhouse::mesh_solids: two solids with one product",
         });
     }
-    let (mut overlaid, meshed_at) = overlaid_surfaces(solids, max_edge, chords, cap)?;
+    let (mut overlaid, meshed_at) = overlaid_surfaces(solids, max_edge, chords, cap)
+        .map_err(|e| chords.settings.name_points(e))?;
+    let shared = (chords.settings.max_nodes)
+        .map(|all| SharedNodes::new(&overlaid, all))
+        .transpose()?;
     let mut strict: Vec<BTreeSet<String>> = vec![BTreeSet::new(); overlaid.meshes.len()];
     for bond in &overlaid.bonds {
         strict[bond.a.0].insert(bond.a.1.clone());
         strict[bond.b.0].insert(bond.b.1.clone());
     }
-    let frozen = freeze_bonded(&mut overlaid, &strict, |k, surface| {
+    let frozen = freeze_bonded(&mut overlaid, &strict, shared.as_ref(), |k, surface| {
         let none = BTreeMap::new();
         let faces = meshed_at.faces.get(k).unwrap_or(&none);
-        let truth =
-            Truth::new(solids[k].0, k, meshed_at.default, faces).growing(chords.settings.growth());
+        let truth = Truth::new(solids[k].0, k, meshed_at.default, faces)
+            .growing(chords.settings.growth())
+            .searching(chords.settings.searches())
+            .within(shared.as_ref().map(|s| s.limit(k)));
         frozen_of(surface, &strict[k], max_edge, Some(&truth))
     })?;
     let mut meshes = Vec::with_capacity(frozen.len());
     let mut texts = Vec::new();
     for (k, f) in frozen.into_iter().enumerate() {
-        let (mesh, told) = finished(f, &strict[k], solids[k].1, Some(k))?;
+        let limit = shared.as_ref().map(|s| s.limit(k));
+        let searches = chords.settings.searches();
+        let (mesh, told) = finished(f, &strict[k], solids[k].1, Some(k), limit, searches)?;
+        if let Some(s) = &shared {
+            s.note(k, mesh.nodes.len());
+        }
         meshes.push(mesh);
         texts.extend(told);
     }
 
     // Merge by the overlay's node ids: the corners of a shared triangle pair up (the second is reversed).
-    let mut offset = Vec::with_capacity(meshes.len());
-    let mut total = 0;
-    for m in &meshes {
-        offset.push(total);
-        total += m.nodes.len();
-    }
-    let mut parent: Vec<usize> = (0..total).collect();
+    let sizes: Vec<usize> = meshes.iter().map(|m| m.nodes.len()).collect();
+    let (offset, total) = offsets(&sizes);
+    let roots = bonded_roots(&sizes, &overlaid.bonds);
     let mut dropped: Vec<BTreeSet<[usize; 3]>> = vec![BTreeSet::new(); meshes.len()];
     for bond in &overlaid.bonds {
-        let (ma, mb) = (bond.a.0, bond.b.0);
         for (ta, tb) in &bond.shared {
-            for (x, y) in [(ta[0], tb[0]), (ta[1], tb[2]), (ta[2], tb[1])] {
-                let (rx, ry) = (
-                    root(&mut parent, offset[ma] + x),
-                    root(&mut parent, offset[mb] + y),
-                );
-                parent[rx.max(ry)] = rx.min(ry);
-            }
-            dropped[ma].insert(canonical(*ta));
-            dropped[mb].insert(canonical(*tb));
+            dropped[bond.a.0].insert(canonical(*ta));
+            dropped[bond.b.0].insert(canonical(*tb));
         }
     }
-    let roots: Vec<usize> = (0..total).map(|g| root(&mut parent, g)).collect();
     let mut compact = vec![usize::MAX; total];
     let mut merged = VolumeMesh::default();
     for (g, &r) in roots.iter().enumerate() {
@@ -2916,8 +3320,19 @@ fn mesh_resolved(
         return mesh_assembly(solids, max_edge, chords, cap);
     };
     let (default, faces, settings) = (chords.default, &chords.faces[0], &chords.settings);
-    let surface = surface_set_in_run(brep, max_edge, default, faces, settings, cap)?;
-    let truth = Truth::new(brep, 0, default, faces).growing(settings.growth());
+    let surface = surface_set_in_run(brep, max_edge, default, faces, settings, cap)
+        .map_err(|e| settings.name_points(e))?;
+    let limit = settings.max_nodes.map(|all| NodeLimit {
+        all,
+        here: all as usize,
+    });
+    if let Some(l) = limit.filter(|l| surface.nodes.len() > l.here) {
+        return Err(NodeLimit::over(l.all));
+    }
+    let truth = Truth::new(brep, 0, default, faces)
+        .growing(settings.growth())
+        .searching(settings.searches())
+        .within(limit);
     let strict = BTreeSet::new();
     let (mesh, texts) = told_volume_of(&surface, &strict, product, max_edge, Some(&truth))?;
     let how = How {
@@ -3717,6 +4132,77 @@ mod tests {
             }
             assert_eq!(run("-real").0, [""; 0]);
         }
+    }
+
+    /// Given three solids that may add 100 nodes together, of which two have added 60 and 30; when those two are to be made again; then the
+    /// first may add all 100, and once it has added 70 the second 30, whatever they had before.
+    /// oracle: property the sum of what the solids add is at most 100
+    #[test]
+    fn solids_made_again_are_not_held_to_what_they_had() {
+        let shared = SharedNodes {
+            all: 130,
+            surface: vec![10, 10, 10],
+            spare: 100,
+            added: std::cell::RefCell::new(vec![0; 3]),
+        };
+        shared.note(0, 70);
+        shared.note(1, 40);
+        assert_eq!([0, 1, 2].map(|k| shared.limit(k).here), [80, 50, 20]);
+        shared.forget(&BTreeSet::from([0, 1]));
+        assert_eq!(shared.limit(0).here, 110);
+        shared.note(0, 80);
+        assert_eq!(shared.limit(1).here, 40);
+    }
+
+    /// Given two wide rings that bond over part of their ends, so finely meshed that the bonded faces take more points than the default allows; when
+    /// their surfaces are made; then they are refused with that number, and with a larger `max_face_points` they are made and bond.
+    /// oracle: closed-form a triangle of side h has an area of 0.43 h^2 and a mesh twice as many triangles as points, so the 10,996 mm^2
+    /// that the two ends cover together take about 12,700 points at 1 mm
+    #[test]
+    fn a_bonded_face_over_its_points_is_made_with_a_larger_limit() {
+        let ring = |name: &str, z: f64, inner: f64, outer: f64| {
+            let frame = rumi_parts::Frame {
+                origin: rumi_core::units::Point3 {
+                    x: Length::new(0.0),
+                    y: Length::new(0.0),
+                    z: Length::new(z),
+                },
+                ..rumi_parts::axis_frame()
+            };
+            PartSpec::Spacer(rumi_parts::Ring {
+                name: name.into(),
+                frame,
+                inner_radius: Length::new(inner),
+                outer_radius: Length::new(outer),
+                length: Length::new(2.0),
+            })
+            .build(BrepChecks)
+            .expect("a ring")
+        };
+        let rings = [ring("a", 0.0, 10.0, 54.0), ring("b", 2.0, 12.0, 60.0)];
+        let solids: Vec<(&Brep, &str)> =
+            (rings.iter()).map(|p| (&p.brep, p.name.as_str())).collect();
+        let h = Length::new(1.0);
+        let made = |max_face_points| {
+            let chords = Resolved {
+                settings: Settings {
+                    max_face_points,
+                    ..Settings::default()
+                },
+                ..resolve_chords(&solids, h, &Chords::default()).expect("chords")
+            };
+            let mut cap = Cap {
+                on: true,
+                used: false,
+            };
+            overlaid_surfaces(&solids, h, &chords, &mut cap).map(|(o, _)| o.bonds.len())
+        };
+        let refused = made(None).unwrap_err().to_string();
+        assert!(
+            refused.contains("the point budget of 10000 ran out"),
+            "{refused}"
+        );
+        assert_eq!(made(Some(40_000)).expect("bonds"), 1);
     }
 
     #[test]
@@ -4866,6 +5352,109 @@ mod tests {
             .expect("the two swaps inside the split triangle are put back");
     }
 
+    /// Given [`ftc08_brep17`], whose point 9 takes more than one put-back; when its boundary is checked with fewer and fewer allowed at one point;
+    /// then there is a number from which on it passes, and with one less it is `Failed` `boundary` with the setting, its value and what was
+    /// not found.
+    /// oracle: spec E8-01, `max_put_backs`: a point that needs more says so and names the setting and its value
+    #[test]
+    fn the_most_put_backs_end_the_search_at_a_point() {
+        let (surface, nodes, mesh) = ftc08_brep17();
+        let check = |most| check_boundary_within(&surface, &nodes, &mesh, &BTreeSet::new(), most);
+        let enough = (1..=DEFAULT_PUT_BACKS)
+            .find(|&most| check(most).is_ok())
+            .expect("the default is enough");
+        assert!(enough > 1, "the point takes more than one put-back");
+        check(u32::MAX).expect("a higher limit changes nothing");
+        for most in 1..enough {
+            match check(most) {
+                Err(Error::Failed {
+                    what: "boundary",
+                    detail,
+                }) => {
+                    let start = format!("max_put_backs, {most}: at the point (");
+                    assert!(detail.starts_with(&start), "{detail}");
+                    assert!(
+                        detail.contains("no order of undoing the wall swaps"),
+                        "{detail}"
+                    );
+                }
+                other => panic!("{most}: {other:?}"),
+            }
+        }
+    }
+
+    /// Given a ring, and two bonded; when they are meshed with no step allowed in one of the two searches for the tet that holds a point, which
+    /// no caller can ask for ([`Settings::check`]) but which stops the first search as one that goes in circles would be; then the mesh is `Failed`, and the text
+    /// says so and has that search's setting and its value.
+    /// oracle: spec E8-01, `max_find_steps_per_tet`, `max_place_steps_per_tet`: `invalid_mesh`, which says that it was going in circles and names the setting
+    #[test]
+    fn a_search_in_circles_names_its_own_setting() {
+        let find = Settings {
+            max_find_steps_per_tet: Some(0),
+            ..Settings::default()
+        };
+        let place = Settings {
+            max_place_steps_per_tet: Some(0),
+            ..Settings::default()
+        };
+        for count in [1, 2] {
+            let rings: Vec<Part> = (0..count)
+                .map(|k| tube(&format!("ring{k}"), 4.0 * f64::from(k)))
+                .collect();
+            let solids: Vec<(&Brep, &str)> =
+                rings.iter().map(|p| (&p.brep, p.name.as_str())).collect();
+            for (settings, name) in [
+                (find, "max_find_steps_per_tet, 0: "),
+                (place, "max_place_steps_per_tet, 0: "),
+            ] {
+                let resolved = Resolved {
+                    settings,
+                    ..resolve_chords(&solids, Length::new(2.0), &Chords::default())
+                        .expect("the chords")
+                };
+                let mut cap = Cap {
+                    on: true,
+                    used: false,
+                };
+                match mesh_resolved(&solids, Length::new(2.0), &resolved, &mut cap) {
+                    Err(Error::Failed {
+                        what: "mesh-tet",
+                        detail,
+                    }) => {
+                        assert!(detail.starts_with(name), "{detail}");
+                        assert!(detail.contains("going in circles"), "{detail}");
+                    }
+                    other => panic!("{name}: {:?}", other.map(|(m, _)| m.nodes.len())),
+                }
+            }
+        }
+    }
+
+    /// Given a plate whose thin walls get finer elements; when one of the three searches is stopped at its limit; then the plate is made
+    /// once more without them.
+    /// oracle: spec E8-01: a mesh with a thin wall that one of these three stops is first made again as under `max_nodes`; fixture
+    /// `thin/thin_plate.step`
+    #[test]
+    fn a_search_stopped_under_the_thin_wall_cap_is_tried_without_it() {
+        let plate = model_of(&thin_fixture("thin_plate.step"));
+        let solids = named_solids(&plate);
+        let resolved = Resolved {
+            settings: Settings {
+                max_find_steps_per_tet: Some(0),
+                ..Settings::default()
+            },
+            ..resolve_chords(&solids, Length::new(30.0), &Chords::default()).expect("the chords")
+        };
+        let runs = std::cell::Cell::new(0);
+        let failed = or_without_cap(|cap| {
+            runs.set(runs.get() + 1);
+            mesh_resolved(&solids, Length::new(30.0), &resolved, cap)
+        });
+        let detail = failed.map(|_| ()).expect_err("stopped").to_string();
+        assert!(detail.contains("max_find_steps_per_tet, 0: "), "{detail}");
+        assert_eq!(runs.get(), 2);
+    }
+
     /// Given [`ftc08_brep17`] with the split point 9 moved ten times `PLANAR_SNAP` off its edge 0-2; when its boundary
     /// is checked; then it is `Failed` `boundary`: the search over put-backs ends only in a split the undo accepts, so
     /// no point farther off its edge passes.
@@ -4999,6 +5588,125 @@ mod tests {
             vec![[4, 8, 5], [5, 8, 6], [6, 8, 7], [7, 8, 4]],
         );
         boundary_failed(check_boundary(&surface, &nodes, &mesh(bottom)));
+    }
+
+    /// Given one face with a flat patch of two triangles and beside it two triangles that are each a patch of their own, whose quad has
+    /// three of its corners on the flat patch; when the quad carries its other diagonal, so that one of its triangles has all its nodes on the
+    /// flat patch and lies outside it; then the boundary passes. With that triangle twice, or without the other half, it is `Failed`.
+    /// oracle: property spec E4-09 (a quad within `FEATURE_ANGLE` may carry its other diagonal, and a flat patch is tiled by its own
+    /// triangles); fixture the six points of #3463
+    #[test]
+    fn a_swapped_quad_with_three_corners_on_a_flat_patch_passes() {
+        let nodes = vec![
+            pt(0., 0., 0.),
+            pt(1., 0., 0.),
+            pt(0., 1., 0.),
+            pt(-1., -1., 0.),
+            pt(1., 1., 0.01),
+        ];
+        let flat = [[2, 3, 0], [0, 3, 1]];
+        let face = |quad: &[[usize; 3]]| {
+            let all: Vec<[usize; 3]> = flat.iter().chain(quad).copied().collect();
+            BTreeMap::from([("face".to_string(), all)])
+        };
+        let surface = SurfaceMesh {
+            nodes: nodes.clone(),
+            boundary: face(&[[0, 1, 4], [0, 4, 2]]),
+            ..Default::default()
+        };
+        let check = |quad: &[[usize; 3]]| {
+            let mesh = VolumeMesh {
+                nodes: nodes.clone(),
+                boundary: face(quad),
+                ..Default::default()
+            };
+            check_boundary(&surface, &nodes, &mesh)
+        };
+        check(&[[0, 1, 4], [0, 4, 2]]).expect("the surface's own triangles pass");
+        check(&[[0, 1, 2], [1, 4, 2]]).expect("the swapped quad passes");
+        boundary_failed(check(&[[0, 1, 2], [0, 1, 2], [1, 4, 2]]));
+        boundary_failed(check(&[[0, 1, 2]]));
+        boundary_failed(check(&[[0, 1, 2], [0, 4, 2]]));
+
+        // The same quad with a reported point on its diagonal, whose four triangles then swap the half diagonal beside the patch.
+        let mut with_point = nodes.clone();
+        with_point.push(pt(0.5, 0.5, 0.005));
+        let split = |quad: &[[usize; 3]]| {
+            let mesh = VolumeMesh {
+                nodes: with_point.clone(),
+                boundary: face(quad),
+                ..Default::default()
+            };
+            check_boundary(&surface, &with_point, &mesh)
+        };
+        let far = [[1, 4, 5], [4, 2, 5]];
+        split(&[far[0], far[1], [0, 1, 5], [2, 0, 5]]).expect("the split quad passes");
+        split(&[far[0], far[1], [0, 1, 2], [1, 5, 2]]).expect("the swap beside the patch passes");
+        boundary_failed(split(&[far[0], far[1], [0, 1, 2]]));
+        boundary_failed(split(&[far[0], far[1], [0, 1, 2], [0, 1, 2], [1, 5, 2]]));
+    }
+
+    /// Given one face with two flat patches in the same plane, 10 mm apart, and one triangle of one of them split at the middle of its three
+    /// edges, so that the triangle in the middle has reported points only; then the boundary passes, whichever patch it is and also when
+    /// both are split. Without the middle triangle, with it twice, or with it on the other patch, it is `Failed`.
+    /// oracle: property spec E4-09 (a flat patch is tiled by its own triangles, which hold only the patch's nodes and reported points);
+    /// measurement nist ftc_07 ap242-e2's brep:203, refused here at such a triangle (#3463)
+    #[test]
+    fn a_triangle_of_reported_points_only_is_compared_with_the_patch_it_lies_on() {
+        let square = |x: f64| {
+            [
+                pt(x, 0., 0.),
+                pt(x + 1., 0., 0.),
+                pt(x + 1., 1., 0.),
+                pt(x, 1., 0.),
+            ]
+        };
+        // The middles of the edges 0-1, 1-2 and 2-0 of a square's first triangle.
+        let middles = |x: f64| {
+            [
+                pt(x + 0.5, 0., 0.),
+                pt(x + 1., 0.5, 0.),
+                pt(x + 0.5, 0.5, 0.),
+            ]
+        };
+        let corners: Vec<_> = square(0.).into_iter().chain(square(10.)).collect();
+        let nodes: Vec<_> = (corners.iter().copied())
+            .chain(middles(0.))
+            .chain(middles(10.))
+            .collect();
+        let face = |ts: Vec<[usize; 3]>| BTreeMap::from([("face".to_string(), ts)]);
+        // The square whose first corner is node `c`, whole, or split at the points from `m`.
+        let whole = |c: usize| vec![[c, c + 1, c + 2], [c, c + 2, c + 3]];
+        let around = |c: usize, m: usize| {
+            vec![
+                [c, m, m + 2],
+                [m, c + 1, m + 1],
+                [m + 1, c + 2, m + 2],
+                [c, m + 2, c + 3],
+                [m + 2, c + 2, c + 3],
+            ]
+        };
+        let middle = |m: usize| vec![[m, m + 1, m + 2]];
+        let surface = SurfaceMesh {
+            nodes: corners.clone(),
+            boundary: face([whole(0), whole(4)].concat()),
+            ..Default::default()
+        };
+        let check = |parts: &[Vec<[usize; 3]>]| {
+            let mesh = VolumeMesh {
+                nodes: nodes.clone(),
+                boundary: face(parts.concat()),
+                ..Default::default()
+            };
+            check_boundary(&surface, &nodes, &mesh)
+        };
+        check(&[whole(0), whole(4)]).expect("the surface's own triangles pass");
+        check(&[around(0, 8), middle(8), whole(4)]).expect("the first patch split passes");
+        check(&[whole(0), around(4, 11), middle(11)]).expect("the second patch split passes");
+        check(&[around(0, 8), middle(8), around(4, 11), middle(11)]).expect("both split pass");
+        boundary_failed(check(&[whole(0), around(4, 11)]));
+        boundary_failed(check(&[whole(0), around(4, 11), middle(11), middle(11)]));
+        boundary_failed(check(&[whole(0), middle(8), around(4, 11)]));
     }
 
     /// Given the box with its top a fan of four triangles around a reported point; when the point is 3 mm above the
@@ -5710,6 +6418,31 @@ mod tests {
             told.contains("growth 0.5") && !told.contains("thin_walls"),
             "{told}"
         );
+    }
+
+    /// Given runs that fail under the thin-wall cap and again without it, with another error, with the same one, and with the caller's
+    /// `thin_walls`; then the first error is said on stderr only in the first case: the others' error already tells it.
+    /// oracle: property #3463 (both errors of a mesh that failed twice are reported, each once)
+    #[test]
+    fn the_first_of_two_failures_is_not_lost() {
+        let said = |asked, texts: [&str; 2]| {
+            SAID.with(|s| s.borrow_mut().clear());
+            let run = |cap: &mut Cap| -> Result<(), Error> {
+                cap.used = cap.on;
+                Err(Error::Failed {
+                    what: "mesh",
+                    detail: texts[usize::from(!cap.on)].into(),
+                })
+            };
+            or_without_cap_of(asked, run).expect_err("both fail");
+            SAID.with(|s| s.borrow().clone())
+        };
+        let other = said(ThinWallSetting::Default, ["first", "second"]);
+        assert_eq!(other.len(), 1, "{other:?}");
+        assert!(other[0].ends_with("mesh: first"), "{other:?}");
+        assert!(said(ThinWallSetting::Default, ["same", "same"]).is_empty());
+        let walls = ThinWallSetting::On(ThinWalls::default());
+        assert!(said(walls, ["first", "second"]).is_empty());
     }
 
     /// Given a plate that meshes under the thin-wall cap and a prism with no thin wall; when each is meshed into a run; then the run

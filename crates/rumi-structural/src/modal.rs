@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use rumi_core::tolerance::MODAL_MAX_MODES;
+use rumi_core::tolerance::{MODAL_MAX_MODES, MODAL_RESIDUAL};
 use rumi_core::{Density, Error, Length, Ratio};
 use rumi_fem::{BaseShake, Modes, ShakeResponse, Spectrum};
 use rumi_jobs::{Run, RunId};
@@ -154,6 +154,31 @@ pub fn run_modal_on_mesh(
     input: &ModalInput,
     runs_root: &Path,
 ) -> Result<RunId, Error> {
+    run_modal_at_most(mesh, mesh_run, input, None, runs_root)
+}
+
+/// [`run_modal_on_mesh`] with the caller's largest `input.modes`: `max_modes`, or `MODAL_MAX_MODES` when `None`. Given, it is a run input,
+/// `max_modes`. The time and the memory of a solve grow with the modes; a model has at most as many as free components.
+pub fn run_modal_at_most(
+    mesh: &VolumeMesh,
+    mesh_run: &RunId,
+    input: &ModalInput,
+    max_modes: Option<u32>,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    run_modal_to(mesh, mesh_run, input, max_modes, None, runs_root)
+}
+
+/// [`run_modal_at_most`] with modes as accurate as `mode_residual` asks ([`rumi_fem::solve_modes_to`]), or `MODAL_RESIDUAL` when `None`. Given,
+/// it is a run input, `mode_residual`. One that is not above 0 and below 1 is refused before the run starts (`modes`).
+pub fn run_modal_to(
+    mesh: &VolumeMesh,
+    mesh_run: &RunId,
+    input: &ModalInput,
+    max_modes: Option<u32>,
+    mode_residual: Option<Ratio>,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
     let &ModalInput {
         materials,
         density,
@@ -184,13 +209,26 @@ pub fn run_modal_on_mesh(
             "no mode asked: modes must be at least 1".into(),
         ));
     }
-    if count > MODAL_MAX_MODES {
+    if let Some(most) = max_modes.filter(|most| count > *most as usize) {
+        return Err(failed(
+            "modes",
+            format!("{count} modes asked: at most {most}, the max_modes given"),
+        ));
+    }
+    if max_modes.is_none() && count > MODAL_MAX_MODES {
         return Err(failed(
             "modes",
             format!(
                 "{count} modes asked: a modal run computes at most {MODAL_MAX_MODES} \
                  (rumi_core::tolerance::MODAL_MAX_MODES)"
             ),
+        ));
+    }
+    if let Some(r) = mode_residual.filter(|r| !(r.value() > 0.0 && r.value() < 1.0)) {
+        let r = r.value();
+        return Err(failed(
+            "modes",
+            format!("mode_residual: {r:e} must be a number above 0 and below 1"),
         ));
     }
     if let Some(shake) = base_shake {
@@ -234,11 +272,19 @@ pub fn run_modal_on_mesh(
         ("modes", &modes_bytes),
     ];
     inputs.extend(shake_bytes.as_deref().map(|b| ("base_shake", b)));
+    let most_bytes = max_modes.map(|most| most.to_string());
+    inputs.extend(most_bytes.as_deref().map(|b| ("max_modes", b.as_bytes())));
+    let residual_bytes = mode_residual
+        .map(|r| serde_json::to_vec(&r.value()))
+        .transpose()
+        .map_err(json_err)?;
+    inputs.extend(residual_bytes.as_deref().map(|b| ("mode_residual", b)));
     refuse_folded(
         mesh,
         SolveFor::Frequency,
         "No frequencies can be solved on this mesh: use linear elements, a smaller size or, for a Gmsh mesh, the \
-         in-house mesher",
+         in-house mesher. If an older rumi made the mesh with Gmsh, start again from the mesh step: such a mesh is \
+         now repaired",
     )?;
     let run = Run::start(
         runs_root,
@@ -256,7 +302,10 @@ pub fn run_modal_on_mesh(
     }
     // A failed build removes its temporary directory, so no partial run is visible.
     let built = (|| {
-        let modes = rumi_fem::solve_modes(mesh, &tet_material, &tet_density, &held, count)
+        let most = max_modes.map_or(MODAL_MAX_MODES, |most| most as usize);
+        let residual = mode_residual.unwrap_or(MODAL_RESIDUAL.ratio());
+        let (material, density) = (&tet_material, &tet_density);
+        let modes = rumi_fem::solve_modes_to(mesh, material, density, &held, count, most, residual)
             .map_err(|e| failed("modal solve", e.to_string()))?;
         let finite = modes.frequency.iter().all(|f| f.value().is_finite())
             && modes

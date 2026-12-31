@@ -18,7 +18,7 @@ use crate::flip::Place;
 use crate::fold::FastSet;
 use crate::recover::{RecoveredPatch, Steiner, Store};
 use crate::triangulation::TetId;
-use crate::{Recovered, within_coincident};
+use crate::{Recovered, TetError, within_coincident};
 
 /// Why a boundary split did nothing (the store is unchanged).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +35,8 @@ pub(crate) enum Refused {
     Blocked(Encroached),
     /// The store could not take the point.
     Failed,
+    /// The search for the point's tet went in circles ([`TetError::Circling`]).
+    Circling(TetError),
 }
 
 /// The store `recover` kept with the patches that represent the surface in it: what the splits change together.
@@ -517,7 +519,9 @@ impl Complex {
             if let Some(t) = tri.tets.iter().position(holds) {
                 self.store.tri.last = t as TetId;
             }
-            let (_, place) = self.store.tri.place(at);
+            let (_, place) = (self.store.tri)
+                .place_within(at, crate::DEFAULT_SEARCH_STEPS_PER_TET)
+                .map_err(Refused::Circling)?;
             match place {
                 Place::Edge(e) if f.contains(&e[0]) && f.contains(&e[1]) && !subs.contains(&e) => {
                     self.store

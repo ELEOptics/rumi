@@ -1,8 +1,9 @@
 //! The per-discipline stdio MCP servers (ADR-0008, spec E8-01): the discipline's tools from the table plus
-//! `submit`, `status`, `result` and `cancel`. Every call goes through [`crate::call`], so a request gives
-//! the run id the CLI gives.
+//! `submit`, `status`, `result` and `cancel`. A direct call goes through [`crate::call`] and a job through the same call in a process of its
+//! own, so a request gives the run id the CLI gives.
 
 use std::collections::HashMap;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
@@ -120,12 +121,12 @@ impl Server {
         for (name, description) in [
             (
                 "status",
-                "A job's state: running, done (with run_id), failed (with error) or cancelled.",
+                "A job's state: running (with waiting: true while it waits for its turn), done (with run_id), failed (with error) or cancelled.",
             ),
             ("result", "A finished job's tool result."),
             (
                 "cancel",
-                "Drops a running job; a final job is left as it is. Returns its state.",
+                "Stops a running job; a final job is left as it is. Returns its state (with runs_on: true when the job could not be stopped).",
             ),
         ] {
             out.push(Tool::new(name, description, object(job_schema())));
@@ -143,11 +144,14 @@ impl Server {
         }
         let runs = self.runs.clone();
         let results = Arc::clone(&self.results);
-        let id = self.jobs.submit(move || {
-            let out = crate::call(&tool, &request.to_string(), &runs).map_err(|e| JobFailure {
-                kind: e.kind.to_string(),
-                detail: e.detail,
-            })?;
+        let id = self.jobs.submit_stoppable(move |stopper| {
+            let out =
+                crate::one_call::job(&tool, &request.to_string(), &runs, stopper).map_err(|e| {
+                    JobFailure {
+                        kind: e.kind.to_string(),
+                        detail: e.detail,
+                    }
+                })?;
             let run: RunId = serde_json::from_value(json!(out.run_id)).map_err(|e| JobFailure {
                 kind: "internal".to_string(),
                 detail: e.to_string(),
@@ -180,6 +184,9 @@ impl Server {
                     ok_response(found.unwrap_or_else(|| json!({"run_id": run.as_str()})))
                 }
                 Err(JobError::NotFound) => unknown(),
+                Err(JobError::Running) if self.jobs.waiting(&id) => {
+                    error_response("job_not_done", "the job waits for its turn")
+                }
                 Err(JobError::Running) => error_response("job_not_done", "the job is running"),
                 Err(JobError::Failed(f)) => error_response(&f.kind, f.detail),
                 Err(JobError::Cancelled) => {
@@ -200,6 +207,12 @@ impl Server {
                     JobStatus::Done(run) => body["run_id"] = json!(run.as_str()),
                     JobStatus::Failed(f) => {
                         body["error"] = json!({"kind": f.kind, "detail": f.detail});
+                    }
+                    JobStatus::Running if self.jobs.waiting(&id) => {
+                        body["waiting"] = json!(true);
+                    }
+                    JobStatus::Cancelled if name == "cancel" && self.jobs.runs_on(&id) => {
+                        body["runs_on"] = json!(true);
                     }
                     JobStatus::Running | JobStatus::Cancelled => {}
                 }
@@ -253,9 +266,10 @@ impl ServerHandler for Server {
     }
 }
 
-/// The runs root from `--runs <dir>` (default `runs`).
-fn runs_root() -> Result<PathBuf, String> {
+/// The runs root from `--runs <dir>` (default `runs`), and the job table, which `--max-jobs <n>` limits (default: no limit).
+fn arguments() -> Result<(PathBuf, JobTable), String> {
     let mut runs = PathBuf::from("runs");
+    let mut jobs = JobTable::new();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         if a == "--runs" {
@@ -263,16 +277,27 @@ fn runs_root() -> Result<PathBuf, String> {
                 .next()
                 .map(PathBuf::from)
                 .ok_or("--runs needs a directory")?;
+        } else if a == "--max-jobs" {
+            jobs = args
+                .next()
+                .and_then(|n| n.parse::<NonZeroUsize>().ok())
+                .map(JobTable::at_most)
+                .ok_or("--max-jobs needs a whole number, at least 1")?;
         } else {
-            return Err(format!("unknown argument {a}; usage: [--runs <dir>]"));
+            return Err(format!(
+                "unknown argument {a}; usage: [--runs <dir>] [--max-jobs <n>]"
+            ));
         }
     }
-    Ok(runs)
+    Ok((runs, jobs))
 }
 
 /// Serves `discipline`'s tools over stdin and stdout until the client closes the stream.
 pub async fn serve(discipline: Discipline) -> ExitCode {
-    let runs = match runs_root() {
+    if let Some(code) = crate::one_call() {
+        return code;
+    }
+    let (runs, jobs) = match arguments() {
         Ok(r) => r,
         Err(e) => {
             eprintln!("error: usage: {e}");
@@ -286,7 +311,7 @@ pub async fn serve(discipline: Discipline) -> ExitCode {
     let server = Server {
         discipline,
         runs,
-        jobs: JobTable::new(),
+        jobs,
         results: Results::default(),
     };
     let running = match server.serve(stdio()).await {

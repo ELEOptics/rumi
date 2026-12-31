@@ -16,13 +16,18 @@ use crate::TetError;
 use crate::cavity::recover_facet;
 use crate::flip::facet;
 use crate::patch::{Patch, Patches};
-use crate::segment::recover_segments;
+use crate::segment::recover_segments_within;
 use crate::triangulation::{INFINITE, TetId, Triangulation};
 
 /// The flip bound per missing edge (spec E4-07 step 4): `FLIPS_PER_TET * k + FLIPS_BASE`, `k` the tets the
 /// segment crosses at the start. Reaching it leaves the edge missing, so a flip cycle ends and never hangs.
 const FLIPS_PER_TET: usize = 8;
 const FLIPS_BASE: usize = 32;
+
+/// The most flips or rounds for `tets` tets, here, in a cavity's growth (step 6.2) and in the restoring step (E4-08 step 1).
+pub(crate) const fn flip_bound(tets: usize) -> usize {
+    FLIPS_PER_TET * tets + FLIPS_BASE
+}
 
 /// A Steiner point added to make the surface conform.
 #[derive(Debug, Clone, PartialEq)]
@@ -104,15 +109,22 @@ pub(crate) const REGION: &str = "solid";
 /// facet with no point. `UnrecoverableEdge` only past the point cap, `UnrecoverableFacet` when the cavity of a
 /// patch cannot be filled.
 pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, TetError> {
-    recover_carried(surface, protected, None)
+    recover_carried_within(
+        surface,
+        protected,
+        None,
+        crate::DEFAULT_SEARCH_STEPS_PER_TET,
+    )
 }
 
 /// [`recover`], with step 6.0's patches `carried` from an earlier recovery whose surface `surface` is, split (ADR-0056:
 /// a patch is computed once; a rounded Steiner point off its plane does not split it). `None` computes them.
-pub(crate) fn recover_carried(
+/// `limit` is [`crate::SearchLimits::find_steps_per_tet`], for every search made here.
+pub(crate) fn recover_carried_within(
     surface: &SurfaceMesh,
     protected: &[&str],
     carried: Option<Patches>,
+    limit: u32,
 ) -> Result<Recovered, TetError> {
     let invalid = |detail: String| TetError::InvalidSurface { detail };
     if surface.shells.len() != 1 {
@@ -137,17 +149,18 @@ pub(crate) fn recover_carried(
     let mut work = surface.clone();
     planarize(&mut work);
     let flips = preflip(&mut work, protected);
-    let mut tri = crate::delaunay(&work.nodes)?;
+    let mut tri = crate::delaunay_within(&work.nodes, limit)?;
     let mut steiner: Vec<Steiner> = Vec::new();
     let mut st = EdgeState::default();
     // Steps 4 to 6.1: every segment of step 6.0 an edge of the store, by flips and then segment points.
-    let found = recover_segments(
+    let found = recover_segments_within(
         &mut tri,
         &mut work,
         protected,
         &mut steiner,
         &mut st,
         carried,
+        limit,
     )?;
     // Step 5: a patch of one triangle by flips, the segments kept; step 6.2: every patch not yet a union of
     // faces of the store, as one facet, with no point.
@@ -160,7 +173,14 @@ pub(crate) fn recover_carried(
         .collect();
     recover_facets(&mut tri, &singles, &segments);
     let mut found = found;
-    recover_patches(&mut tri, &mut work, &mut found, protected, &mut steiner)?;
+    recover_patches_within(
+        &mut tri,
+        &mut work,
+        &mut found,
+        protected,
+        &mut steiner,
+        limit,
+    )?;
     let tris: Vec<[u32; 3]> = work
         .boundary
         .values()
@@ -205,14 +225,23 @@ pub(crate) fn recover_carried(
     })
 }
 
-/// Steps 6.2 and 6.3 until every patch is covered by facets of the store. A refill (6.2) can take out facets, or a segment, of
-/// a patch already handled (issue #3424), so after a pass over the patches they are all checked, and the pass is made again while
-/// fewer patches are broken than after the one before; a broken patch whose outline lost an edge gets its segments back (step 6.1)
-/// first.
-///
-/// # Errors
-/// `UnrecoverableFacet` naming a patch whose cavity cannot be filled, or the first one still broken when a pass mends none; as
-/// [`recover_segments`].
+/// [`recover_carried_within`] with the default limit.
+#[cfg(test)]
+pub(crate) fn recover_carried(
+    surface: &SurfaceMesh,
+    protected: &[&str],
+    carried: Option<Patches>,
+) -> Result<Recovered, TetError> {
+    recover_carried_within(
+        surface,
+        protected,
+        carried,
+        crate::DEFAULT_SEARCH_STEPS_PER_TET,
+    )
+}
+
+/// [`recover_patches_within`] with the default limit.
+#[cfg(test)]
 fn recover_patches(
     tri: &mut Triangulation,
     work: &mut SurfaceMesh,
@@ -220,9 +249,29 @@ fn recover_patches(
     protected: &[&str],
     steiner: &mut Vec<Steiner>,
 ) -> Result<(), TetError> {
+    let limit = crate::DEFAULT_SEARCH_STEPS_PER_TET;
+    recover_patches_within(tri, work, found, protected, steiner, limit)
+}
+
+/// Steps 6.2 and 6.3 until every patch is covered by facets of the store. A refill (6.2) can take out facets, or a segment, of
+/// a patch already handled (issue #3424), so after a pass over the patches they are all checked, and the pass is made again while
+/// fewer patches are broken than after the one before; a broken patch whose outline lost an edge gets its segments back (step 6.1)
+/// first.
+///
+/// # Errors
+/// `UnrecoverableFacet` naming a patch whose cavity cannot be filled, or the first one still broken when a pass mends none; as
+/// [`recover_segments_within`].
+fn recover_patches_within(
+    tri: &mut Triangulation,
+    work: &mut SurfaceMesh,
+    found: &mut Patches,
+    protected: &[&str],
+    steiner: &mut Vec<Steiner>,
+    limit: u32,
+) -> Result<(), TetError> {
     let mut before = usize::MAX;
     loop {
-        patch_pass(tri, work, found)?;
+        patch_pass_within(tri, work, found, limit)?;
         let stars = Stars::of(tri);
         let node = |i: usize| i as u32;
         let broken: Vec<&Patch> = found
@@ -248,7 +297,8 @@ fn recover_patches(
         if !broken.iter().all(|p| p.outline.iter().all(whole)) {
             let mut st = EdgeState::default();
             let carried = Some(found.clone());
-            *found = recover_segments(tri, work, protected, steiner, &mut st, carried)?;
+            *found =
+                recover_segments_within(tri, work, protected, steiner, &mut st, carried, limit)?;
         }
     }
 }
@@ -268,15 +318,26 @@ fn is_sheet(patch: &Patch, triangles: &[[usize; 3]]) -> bool {
             .all(|(e, &n)| n == if outline.contains(e) { 1 } else { 2 })
 }
 
-/// One pass of steps 6.2 and 6.3 over the patches, in order. A patch the store does not stand for as one sheet keeps its
-/// triangles, which the store then lacks.
-///
-/// # Errors
-/// `UnrecoverableFacet` naming a patch whose cavity cannot be filled.
+/// [`patch_pass_within`] with the default limit.
+#[cfg(test)]
 fn patch_pass(
     tri: &mut Triangulation,
     work: &mut SurfaceMesh,
     found: &mut Patches,
+) -> Result<(), TetError> {
+    patch_pass_within(tri, work, found, crate::DEFAULT_SEARCH_STEPS_PER_TET)
+}
+
+/// One pass of steps 6.2 and 6.3 over the patches, in order. A patch the store does not stand for as one sheet keeps its
+/// triangles, which the store then lacks.
+///
+/// # Errors
+/// `UnrecoverableFacet` naming a patch whose cavity cannot be filled; `Circling` past `limit`.
+fn patch_pass_within(
+    tri: &mut Triangulation,
+    work: &mut SurfaceMesh,
+    found: &mut Patches,
+    limit: u32,
 ) -> Result<(), TetError> {
     // The store's tets per vertex, read by every patch below and rebuilt only after a patch changed the store.
     let mut stars: Option<Stars> = None;
@@ -295,7 +356,7 @@ fn patch_pass(
         if stars.is_none() {
             stars = Some(Stars::of(tri));
         }
-        let changed = recover_facet(tri, patch, stars.as_ref().expect("built above"))?;
+        let changed = recover_facet(tri, patch, stars.as_ref().expect("built above"), limit)?;
         if changed {
             stars = None;
         }
@@ -1019,7 +1080,7 @@ impl Triangulation {
         if self.find_edge(a, b).is_some() {
             return true;
         }
-        let bound = FLIPS_PER_TET * self.crossed_tets(a, b) + FLIPS_BASE;
+        let bound = flip_bound(self.crossed_tets(a, b));
         for _ in 0..bound {
             if self.find_edge(a, b).is_some() {
                 return true;
@@ -1273,7 +1334,7 @@ impl Triangulation {
             }
         }
         tets.retain(|&t| !self.tets[t as usize].is_ghost());
-        let bound = FLIPS_PER_TET * tets.len() + FLIPS_BASE;
+        let bound = flip_bound(tets.len());
         for _ in 0..bound {
             if self.has_facet(tri) {
                 return true;

@@ -28,6 +28,10 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
   (`&[rumi_fem::Tie]`). With both slices empty the deck and run id are the plain ones (test
   `tied_entries_without_rows_write_the_plain_deck`). Refusals are those of `Model::equations` and
   `Model::ties`.
+- `run_thermal_held(&VolumeMesh, held: &BTreeMap<usize, Temperature>, k, equations, runs_root)` (CR #3448):
+  `run_thermal_tied` with the listed nodes held at their temperatures in place of `ThermalCase`'s planes, for a
+  curved face such as a lens's back; no tie, no convection. With the nodes `rumi_thermal::fixed_nodes` gives for
+  some planes it writes `run_thermal`'s deck. Test: `tests::held_plane_nodes_give_the_planes_temperatures`.
 - `run_static_gapped(&VolumeMesh, &StaticCase, &[Temperature], equations, gap_force: &[Force], runs_root) ->
   Result<GappedResult, Error>` (plan #3304): `run_static_tied` without ties and with the gaps the rows' `gap`
   names, `gap_force[k]` loading gap `k` (`-F` for a tension `F`). `GappedResult { run, u, gap }` holds `u` of
@@ -53,7 +57,7 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
   `run_thermal_transient(&VolumeMesh, &TransientCase, runs_root) -> Result<TransientResult, Error>` (plan #3128,
   spec E5-06): a `*HEAT TRANSFER, DIRECT` step at `dt` to the last output time with the real density and
   specific heat per region and `t_ref` = `t0`; `TransientResult { run, series }` holds one nodal field per
-  output time, the tables of `job.dat` matched to the times within `TRANSIENT_CCX_TIME_REL` (others, such as
+  output time, the tables of `job.dat` matched to the times within `TRANSIENT_CCX_TIME_REL`, the nearest where several are (others, such as
   the remainder increment, ignored). A Tet10 mesh is `Error::Model`, as for `run_thermal`; test:
   `cargo test -p rumi-ccx --test transient`.
 - `inp::write_model(&VolumeMesh, &Model) -> Result<String, Error>`: the model blocks of `job.inp` both
