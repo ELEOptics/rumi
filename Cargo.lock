@@ -1276,6 +1276,7 @@ name = "rumi-cli"
 version = "0.1.0"
 dependencies = [
  "rmcp",
+ "rumi-brep",
  "rumi-ccx",
  "rumi-core",
  "rumi-fem",
@@ -1285,6 +1286,7 @@ dependencies = [
  "rumi-mesh-gmsh",
  "rumi-mesh-inhouse",
  "rumi-parts",
+ "rumi-step",
  "rumi-structural",
  "rumi-thermal",
  "rumi-validate",

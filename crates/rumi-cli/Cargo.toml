@@ -34,5 +34,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+rumi-brep = { workspace = true }
 rumi-ccx = { path = "../rumi-ccx" }
 rumi-materials = { path = "../rumi-materials" }
+rumi-step = { workspace = true }
