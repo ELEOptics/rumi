@@ -216,3 +216,13 @@ pub const PIVOT_REL: f64 = 1e-8;
 /// the modes represent pure bending exactly. Full integration locks to a ratio of about 0.89, i.e. 11%
 /// off, so 2e-2 separates a working fix from locking by a factor of five.
 pub const CANTILEVER_TIP_REL: f64 = 2e-2;
+
+/// Difference of a frequency of a light part in one mesh with a heavy one from the same part's alone, relative (`tests/light_parts.rs`). Rounding
+/// moves the lowest eigenvalues of these bars, 1e-11 of their scale at the least, by up to 1e-5 of themselves, their frequencies by half of
+/// that. 2e-5 is four times it, and far below a wrong mode, which is off by percents.
+pub const LIGHT_PART_HZ_REL: f64 = 2e-5;
+
+/// The share of other parts in a finished mode shape, as a fraction of its size (`tests/light_parts.rs`). A mode whose residual is `r` holds a
+/// neighbor `g` away, relative to its eigenvalue, by about `r / g`: with 1e-5 through the inverse and bars 1% apart in length, 4% in
+/// eigenvalue, 2.5e-4. 1e-3 is four times that; the unfinished shapes that this is to catch are off by 5e-2 or more.
+pub const FINISHED_SHAPE: f64 = 1e-3;

@@ -1,4 +1,4 @@
-//! How many rigid-body motions the held components leave a mesh (ADR-0105): the modes that `solve_modes` may report at 0 Hz.
+//! The rigid-body motions that the held components leave a mesh (ADR-0105, #3662): the modes that `solve_modes` may report at 0 Hz.
 //!
 //! Tets that share a face move together, so a mesh is a few rigid bodies, each with three translations and three rotations. A held
 //! component takes a motion away from its body, and a node that two bodies share makes them move alike there (a hinge along an edge, a ball
@@ -65,8 +65,46 @@ fn basis(mut rows: Vec<Vec<f64>>) -> Vec<Vec<f64>> {
     }
 }
 
-/// How many independent rigid-body motions `held` leaves the tets of `mesh`, `xyz` the node coordinates.
-pub(crate) fn free_motions(mesh: &VolumeMesh, xyz: &[Xyz], held: &[(usize, Axis)]) -> usize {
+/// `most` or fewer orthonormal vectors at right angles to the orthonormal `rows`, each `width` long: what is left of the unit vectors beside the
+/// rows and the ones already taken, the largest remainder first. There are never more than `width` less the rows.
+fn beside(mut rows: Vec<Vec<f64>>, width: usize, most: usize) -> Vec<Vec<f64>> {
+    let first = rows.len();
+    let count = most.min(width - first);
+    let mut left: Vec<Vec<f64>> = (0..width)
+        .map(|i| (0..width).map(|j| f64::from(u8::from(i == j))).collect())
+        .collect();
+    let along = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+    let mut seen = 0;
+    while rows.len() < first + count {
+        // Twice against each row, so that a small remainder is at right angles too.
+        for v in &mut left {
+            for row in rows[seen..].iter().chain(&rows) {
+                let part = along(v, row);
+                for (a, b) in v.iter_mut().zip(row) {
+                    *a -= part * b;
+                }
+            }
+        }
+        seen = rows.len();
+        let largest = (left.iter().map(|v| along(v, v)).enumerate())
+            .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)));
+        let Some((i, square)) = largest else { break };
+        let size = square.sqrt();
+        rows.push(left.swap_remove(i).iter().map(|v| v / size).collect());
+    }
+    rows.split_off(first)
+}
+
+/// A rigid-body motion: the nodes that move in it, each with its displacement (any scale).
+pub(crate) type Motion = Vec<(usize, Xyz)>;
+
+/// How many independent rigid-body motions `held` leaves the tets of `mesh`, `xyz` the node coordinates, and the first `most` of them.
+pub(crate) fn free_motions(
+    mesh: &VolumeMesh,
+    xyz: &[Xyz],
+    held: &[(usize, Axis)],
+    most: usize,
+) -> (usize, Vec<Motion>) {
     // The bodies: tets joined through their faces.
     let mut sets = Sets::new(mesh.tets.len());
     let mut across: BTreeMap<[usize; 3], usize> = BTreeMap::new();
@@ -147,30 +185,43 @@ pub(crate) fn free_motions(mesh: &VolumeMesh, xyz: &[Xyz], held: &[(usize, Axis)
     for (&body, &group) in &linked {
         groups.entry(group).or_default().push(body);
     }
-    groups
-        .values()
-        .map(|bodies| {
-            let place = |body: usize| MOTIONS * bodies.partition_point(|&b| b < body);
-            let width = MOTIONS * bodies.len();
-            let mut rows = Vec::new();
-            for &body in bodies {
-                for held in on_body.get(&body).cloned().map(basis).unwrap_or_default() {
-                    let mut wide = vec![0.0; width];
-                    wide[place(body)..][..MOTIONS].copy_from_slice(&held);
-                    rows.push(wide);
-                }
+    let (mut count, mut motions) = (0, Vec::new());
+    for bodies in groups.values() {
+        let place = |body: usize| MOTIONS * bodies.partition_point(|&b| b < body);
+        let width = MOTIONS * bodies.len();
+        let mut rows = Vec::new();
+        for &body in bodies {
+            for held in on_body.get(&body).cloned().map(basis).unwrap_or_default() {
+                let mut wide = vec![0.0; width];
+                wide[place(body)..][..MOTIONS].copy_from_slice(&held);
+                rows.push(wide);
             }
-            for ((a, b), shared) in on_pair.iter().filter(|((a, _), _)| bodies.contains(a)) {
-                for both in basis(shared.clone()) {
-                    let mut wide = vec![0.0; width];
-                    wide[place(*a)..][..MOTIONS].copy_from_slice(&both[..MOTIONS]);
-                    wide[place(*b)..][..MOTIONS].copy_from_slice(&both[MOTIONS..]);
-                    rows.push(wide);
-                }
+        }
+        for ((a, b), shared) in on_pair.iter().filter(|((a, _), _)| bodies.contains(a)) {
+            for both in basis(shared.clone()) {
+                let mut wide = vec![0.0; width];
+                wide[place(*a)..][..MOTIONS].copy_from_slice(&both[..MOTIONS]);
+                wide[place(*b)..][..MOTIONS].copy_from_slice(&both[MOTIONS..]);
+                rows.push(wide);
             }
-            width - basis(rows).len()
-        })
-        .sum()
+        }
+        let against = basis(rows);
+        count += width - against.len();
+        for v in beside(against, width, most - motions.len()) {
+            let moved = |(node, on): (usize, &Vec<usize>)| {
+                // Bodies that share a node move alike there, so any of them gives its motion.
+                let body = *on.iter().find(|b| bodies.contains(b))?;
+                let of_body = &v[place(body)..][..MOTIONS];
+                let along = |c| {
+                    let row = row(body, node, c);
+                    row.iter().zip(of_body).map(|(a, b)| a * b).sum()
+                };
+                Some((node, std::array::from_fn(along)))
+            };
+            motions.push(at.iter().enumerate().filter_map(moved).collect());
+        }
+    }
+    (count, motions)
 }
 
 #[cfg(test)]
@@ -198,7 +249,7 @@ mod tests {
     }
 
     fn left(mesh: &VolumeMesh, held: &[(usize, Axis)]) -> usize {
-        free_motions(mesh, &nodes_m(mesh), held)
+        free_motions(mesh, &nodes_m(mesh), held, 0).0
     }
 
     /// The corner tet of a box of 1 × 2 × 3 mm: the origin and a node along each axis.
@@ -258,6 +309,58 @@ mod tests {
             }
             let held = left(&two, &fixed);
             assert_eq!(held, between, "{second:?}, the first fixed");
+        }
+    }
+
+    /// Given two tets that share an edge, the first fixed, and a third apart from both; when all the motions left, and when the first two, are
+    /// asked for; then the turn about the edge and the third's six come, or two of them; each moves only one body and keeps its edges' lengths, and
+    /// the edge stands still.
+    /// oracle: closed-form in a rigid motion `(u_a − u_b) · (x_a − x_b) = 0` for any two points of a body
+    #[test]
+    fn the_motions_themselves_are_rigid_and_leave_the_supports_still() {
+        let nodes = [
+            [0., 0., 0.],
+            [1., 0., 0.],
+            [0., 2., 0.],
+            [0., 0., 3.],
+            [-1., -1., 1.],
+            [-2., 1., -1.],
+            [5., 5., 5.],
+            [6., 5., 5.],
+            [5., 7., 5.],
+            [5., 5., 8.],
+        ];
+        let tets = [[0, 1, 2, 3], [0, 3, 4, 5], [6, 7, 8, 9]];
+        let three = mesh(&nodes, &tets);
+        let held: Vec<(usize, Axis)> = [0, 1, 2, 3]
+            .iter()
+            .flat_map(|&n| ALL.map(|a| (n, a)))
+            .collect();
+        let xyz = nodes_m(&three);
+        let (count, all) = free_motions(&three, &xyz, &held, usize::MAX);
+        assert_eq!((count, all.len()), (7, 7));
+        assert_eq!(free_motions(&three, &xyz, &held, 2).1, all[..2]);
+        for motion in &all {
+            let mut u = [[0.0; 3]; 10];
+            for (node, by) in motion {
+                u[*node] = *by;
+            }
+            let size = |n: usize| u[n].iter().map(|v| v.abs()).fold(0.0, f64::max);
+            let largest = (0..10).map(size).fold(0.0, f64::max);
+            assert!(largest > 0.0);
+            // A few operations on numbers of order one.
+            let still = 64.0 * f64::EPSILON * largest;
+            assert!((0..4).all(|n| size(n) <= still), "{u:?}");
+            for t in tets {
+                for (i, &a) in t.iter().enumerate() {
+                    for &b in &t[..i] {
+                        let longer: f64 = (0..3)
+                            .map(|c| (u[a][c] - u[b][c]) * (nodes[a][c] - nodes[b][c]))
+                            .sum();
+                        assert!(longer.abs() <= 8.0 * still, "{t:?}: {u:?}");
+                    }
+                }
+            }
         }
     }
 
