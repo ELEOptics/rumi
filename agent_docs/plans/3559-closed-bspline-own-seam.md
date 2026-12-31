@@ -1,6 +1,6 @@
 # Plan #3559: A closed B-spline side with its own seam reads
 
-Status: approved 2026-12-28
+Status: done 2026-12-31
 Branch: `plan/3559-closed-bspline-own-seam` PR: #3561 Depends on: none Roadmap: `agent_docs/roadmap.md`, row BD
 Course check: none — one milestone of one item, whose fix is already tried. Switch signal: under the fix an existing test fails, a NIST file reads differently, or a NIST file's loop is refused by the new closing check
 
@@ -138,3 +138,7 @@ The acceptance tests are written and passed in the item's one commit, never comm
 - 2026-12-31 review M1 round 6: 0 blocking, nothing filed or pulled in. `course.sh due` prints `triggered` (five CRs the user decided since the start), so the course check runs before M1 is accepted.
 - 2026-12-31 #3660 (user): continue
 - 2026-12-31 course check M1 triggered (user, #3660): continue. M1 is accepted as built.
+- 2026-12-31 headless: caught up with `origin/main` at 02df0302 (4debf95b): one conflict, the link lines at the end of spec E4-05, both sides kept; `catchup.sh check` found nothing outside. Main changes nothing in `rumi-step`, `rumi-brep` or `fixtures/`, so O3's table stands. Review M1 round 7, on the merge: 0 blocking.
+- 2026-12-31 headless: `CLAUDE.md` commands re-verified after the catch-up: `scripts/setup.sh` reports hooks, Gmsh, CalculiX, cargo-deny and `uv` ok; `rumi tools` lists the tools; `rumi mesh` runs on the loft and the pipe; the three `rumi-mcp-*` bins build; the Gmsh venv has 4.15.2; the full `scripts/check.sh` was green on 1df96bd6 and runs again in this push.
+- 2026-12-31 headless: Status done; roadmap row BD marked done (row: milestone acceptance within the plan).
+- 2026-12-31 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
