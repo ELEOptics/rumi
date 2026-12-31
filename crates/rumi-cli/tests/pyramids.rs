@@ -157,9 +157,18 @@ fn each_mesh_tool_refuses_a_pyramid() {
         rumi_mesh::split_interface(&two, "a", "b"),
     );
     let writes: [(&str, Writer); 2] = [
-        ("write_vtk", |m| rumi_mesh::write_vtk(m, None, None)),
-        ("write_export", |m| {
-            rumi_mesh::write_export(m, "run", &[], None, None)
+        ("write_export_modal", |m| {
+            let fields = rumi_mesh::ModalFields {
+                frequency: &[],
+                participation: &[],
+                effective_mass: &[],
+                shapes: &[],
+                shake: None,
+            };
+            rumi_mesh::write_export_modal(m, "run", &[], &fields)
+        }),
+        ("write_export_series", |m| {
+            rumi_mesh::write_export_series(m, "run", &[], &[], &[])
         }),
     ];
     for (what, write) in writes {
@@ -170,6 +179,17 @@ fn each_mesh_tool_refuses_a_pyramid() {
         );
         assert!(text.contains("pyramid"), "{what}: {text}");
     }
+}
+
+#[test]
+fn the_vtk_and_export_writers_take_a_pyramid() {
+    // oracle: metamorphic write then read is the identity on the cells (ADR-0106)
+    let mesh = pyramid();
+    let back = rumi_mesh::vtk::read_vtk(&rumi_mesh::write_vtk(&mesh, None, None)).unwrap();
+    assert_eq!(back.pyramids, mesh.pyramids);
+    let text = rumi_mesh::write_export(&mesh, "run", &[], None, None);
+    let export: rumi_mesh::FieldExport = serde_json::from_str(&text).unwrap();
+    assert_eq!(export.faces["base"].nodes, [0, 1, 2, 3]);
 }
 
 #[test]

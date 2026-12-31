@@ -68,8 +68,7 @@ pub struct FaceField {
 ///
 /// # Panics
 ///
-/// On a mesh with pyramids (not written yet, ADR-0106), so do the other writers here. When a field's length
-/// is not the node count, or when an exported `xyz_mm`, `T_K` or `u_mm` value is not finite (JSON has no NaN or Inf; `serde_json` would write `null`, breaking the schema). The message
+/// When a field's length is not the node count, or when an exported `xyz_mm`, `T_K` or `u_mm` value is not finite (JSON has no NaN or Inf; `serde_json` would write `null`, breaking the schema). The message
 /// names the face and field: `export.json: face "glass:top" T_K is NaN`.
 pub fn write_export(
     mesh: &VolumeMesh,
@@ -92,10 +91,6 @@ fn build_export(
     temperature: Option<&[Temperature]>,
     displacement: Option<&[[Length; 3]]>,
 ) -> FieldExport {
-    assert!(
-        mesh.pyramids.is_empty(),
-        "export.json: pyramids are not written yet"
-    );
     let n = mesh.nodes.len();
     if let Some(t) = temperature {
         assert_eq!(t.len(), n, "one temperature per node");
@@ -272,8 +267,8 @@ pub struct RegionField {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xyz_mm: Option<Vec<[f64; 3]>>,
     /// The region's cells by kind, each cell its node ids in VTK order: `tet4` (4 corners), `tet10` (4
-    /// corners, then the mid-edge nodes of edges 0-1, 1-2, 2-0, 0-3, 1-3, 2-3), `hex8` (8 nodes, VTK_HEXAHEDRON) or
-    /// `wedge6` (6 nodes, VTK_WEDGE). A later cell kind is a new key.
+    /// corners, then the mid-edge nodes of edges 0-1, 1-2, 2-0, 0-3, 1-3, 2-3), `hex8` (8 nodes, VTK_HEXAHEDRON),
+    /// `wedge6` (6 nodes, VTK_WEDGE) or `pyramid5` (5 nodes, VTK_PYRAMID). A later cell kind is a new key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cells: Option<BTreeMap<String, Vec<Vec<u64>>>>,
     /// Each node's temperature in K.
@@ -331,7 +326,7 @@ fn face_regions<'a>(mesh: &'a VolumeMesh) -> BTreeMap<&'a str, &'a str> {
                 .or_insert(Some(region));
         }
     };
-    // ADR-0058's cell order: tets, hexes, wedges.
+    // ADR-0058's cell order: tets, hexes, wedges, pyramids (ADR-0106).
     let mut regions = mesh.regions.iter().map(String::as_str);
     for t in &mesh.tets {
         let region = regions.next().expect("one region per cell");
@@ -359,6 +354,13 @@ fn face_regions<'a>(mesh: &'a VolumeMesh) -> BTreeMap<&'a str, &'a str> {
         }
         for f in [[0, 1, 4, 3], [1, 2, 5, 4], [0, 2, 5, 3]] {
             claim(f.map(|i| w[i]).to_vec(), region);
+        }
+    }
+    for p in &mesh.pyramids {
+        let region = regions.next().expect("one region per cell");
+        claim(p[..4].to_vec(), region);
+        for f in [[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]] {
+            claim(f.map(|i| p[i]).to_vec(), region);
         }
     }
     seen.into_iter()
@@ -443,6 +445,7 @@ pub fn write_export_fields(
         tets_of.entry(region.as_str()).or_default().push(k);
     }
     let (n_tets, n_hexes) = (mesh.tets.len(), mesh.hexes.len());
+    let n_wedges = mesh.wedges.len();
     let quadratic = !mesh.tet_mids.is_empty();
     let regions = tets_of
         .into_iter()
@@ -466,8 +469,13 @@ pub fn write_export_fields(
                             (if quadratic { "tet10" } else { "tet4" }, ids(&all))
                         } else if k < n_tets + n_hexes {
                             ("hex8", ids(&mesh.hexes[k - n_tets]))
-                        } else {
+                        } else if k < n_tets + n_hexes + n_wedges {
                             ("wedge6", ids(&mesh.wedges[k - n_tets - n_hexes]))
+                        } else {
+                            (
+                                "pyramid5",
+                                ids(&mesh.pyramids[k - n_tets - n_hexes - n_wedges]),
+                            )
                         }
                     })
                     .collect();
@@ -649,6 +657,10 @@ pub fn write_export_modal(
     assert!(
         mesh.hexes.is_empty(),
         "export.json: write_export_modal does not take hexes"
+    );
+    assert!(
+        mesh.pyramids.is_empty(),
+        "export.json: write_export_modal does not take pyramids"
     );
     let count = fields.frequency.len();
     assert_eq!(
@@ -835,6 +847,10 @@ pub fn write_export_series(
         mesh.hexes.is_empty(),
         "export.json: write_export_series does not take hexes"
     );
+    assert!(
+        mesh.pyramids.is_empty(),
+        "export.json: write_export_series does not take pyramids"
+    );
     assert_eq!(times.len(), fields.len(), "one temperature field per time");
     // With no time, the faces still list their nodes: build once without a field.
     let mut faces: BTreeMap<String, SeriesFace> = build_export(mesh, run, upstream, None, None)
@@ -991,6 +1007,43 @@ mod tests {
         assert_eq!(cells("w")["wedge6"], vec![vec![4, 5, 6, 8, 9, 10]]);
         assert_eq!(cells("t")["tet4"], vec![vec![8, 9, 10, 11]]);
         assert_eq!(full.regions["h"].nodes, Some((0..8).collect()));
+    }
+
+    // oracle: spec ADR-0106 (`pyramid5`, five nodes in VTK_PYRAMID order, after the wedges) and ADR-0062
+    // (`schema/export-fields.schema.json` is the type both readers here parse into).
+    #[test]
+    fn a_mesh_with_a_pyramid_exports() {
+        // `mixed` plus a pyramid on the hex's x = 1 face.
+        let mut mesh = mixed();
+        mesh.nodes.push(Point3 {
+            x: Length::new(2.0),
+            y: Length::new(0.5),
+            z: Length::new(0.5),
+        });
+        mesh.pyramids = vec![[1, 2, 6, 5, 12]];
+        mesh.regions.push("p".into());
+        mesh.boundary
+            .insert("flank".to_string(), vec![[1, 2, 12], [6, 5, 12]]);
+        mesh.boundary_quads
+            .insert("joint".to_string(), vec![[1, 2, 6, 5]]);
+        let fields = ExportFields {
+            temperature: None,
+            displacement: None,
+            stress: None,
+            peak_tensile: None,
+            reactions: &[],
+            detail: ExportDetail::Regions,
+        };
+        let text = write_export_fields(&mesh, "r", &[], &fields);
+        let v1: FieldExport = serde_json::from_str(&text).expect("version 1 reads it");
+        assert_eq!(v1.faces["flank"].nodes, [1, 2, 5, 6, 12]);
+        let full: FullExport = serde_json::from_str(&text).expect("export.json parses");
+        assert_eq!(full.faces["flank"].region.as_deref(), Some("p"));
+        assert_eq!(full.faces["joint"].region, None, "hex and pyramid claim it");
+        let cells = full.regions["p"].cells.clone().expect("cells");
+        assert_eq!(cells["pyramid5"], vec![vec![1, 2, 6, 5, 12]]);
+        assert_eq!(cells.len(), 1);
+        assert_eq!(full.regions["p"].nodes, Some(vec![1, 2, 5, 6, 12]));
     }
 
     #[test]

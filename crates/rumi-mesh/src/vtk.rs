@@ -1,4 +1,5 @@
-//! Legacy VTK ASCII writer (`UNSTRUCTURED_GRID`) for a Tet4, Tet10, Hex8 or Wedge6 mesh with nodal result fields.
+//! Legacy VTK ASCII writer (`UNSTRUCTURED_GRID`) for a Tet4, Tet10, Hex8, Wedge6 or Pyramid5 mesh with nodal result
+//! fields.
 //!
 //! Tet4 is written as `VTK_TETRA` (10) with the node order unchanged (`CONVENTIONS.md`, Meshes). A Tet10 is
 //! written as its corner `VTK_TETRA` cells, its mid-edge nodes as points only (plan #472 Non-goals).
@@ -10,8 +11,7 @@ use rumi_core::{Length, Point3, Ratio, Temperature};
 use crate::{Error, SurfaceMesh, VolumeMesh};
 
 /// Legacy VTK text of `mesh` with nodal `temperature` (`T_K`) and `displacement` (`u_mm`), each written
-/// when `Some`. Panics when a field's length is not the node count, or on a mesh with pyramids (as
-/// [`write_vtk_cells`] does).
+/// when `Some`. Panics when a field's length is not the node count.
 pub fn write_vtk(
     mesh: &VolumeMesh,
     temperature: Option<&[Temperature]>,
@@ -44,7 +44,7 @@ pub fn write_vtk(
 /// Legacy VTK text of `mesh` with a `CELL_DATA` block of named per-cell scalars, one `SCALARS` block per
 /// `(name, values)` in order. Values are dimensionless ([`Ratio`]); an angle goes in rad and its name says
 /// so (`min_dihedral_rad`). No `CELL_DATA` block when `cells` is empty. Panics when a field's length is not
-/// the cell count (tets, hexes, wedges), or a field name is empty or contains whitespace (the file would not parse).
+/// the cell count (tets, hexes, wedges, pyramids), or a field name is empty or contains whitespace (the file would not parse).
 pub fn write_vtk_cells(mesh: &VolumeMesh, cells: &[(&str, &[Ratio])]) -> String {
     use std::fmt::Write;
     let mut s = geometry(mesh);
@@ -107,9 +107,10 @@ pub fn write_vtk_surface(mesh: &SurfaceMesh) -> String {
     s
 }
 
-/// The Tet4, Hex8 and Wedge6 geometry [`write_vtk`] wrote, back (types 10, 12, 13, ADR-0058): POINTS (`str::parse::<f64>`, exact for what `{}` wrote),
+/// The Tet4, Hex8, Wedge6 and Pyramid5 geometry [`write_vtk`] wrote, back (types 10, 12, 13, 14, ADR-0058 and
+/// ADR-0106): POINTS (`str::parse::<f64>`, exact for what `{}` wrote),
 /// CELLS and CELL_TYPES. `regions`, `boundary` and the mid-edge tables are empty: the file has none. A cell
-/// type other than 10, 12 or 13 (or one whose node count is not 4, 8 or 6), a count that disagrees, a node index past the points, or a `POINT_DATA` or
+/// type other than 10, 12, 13 or 14 (or one whose node count is not 4, 8, 6 or 5), a count that disagrees, a node index past the points, or a `POINT_DATA` or
 /// `CELL_DATA` block is [`Error::Parse`].
 pub fn read_vtk(text: &str) -> Result<VolumeMesh, Error> {
     let bad = |what: String| Error::Parse { what };
@@ -189,15 +190,17 @@ pub fn read_vtk(text: &str) -> Result<VolumeMesh, Error> {
         return Err(bad("vtk: CELL_TYPES count disagrees with CELLS".into()));
     }
     let (mut tets, mut hexes, mut wedges) = (Vec::new(), Vec::new(), Vec::new());
+    let mut pyramids = Vec::new();
     for (i, c) in raw.iter().enumerate() {
         let line = next("a cell type")?;
         match (line.trim(), c.len()) {
             ("10", 4) => tets.push(c[..].try_into().expect("4 nodes")),
             ("12", 8) => hexes.push(c[..].try_into().expect("8 nodes")),
             ("13", 6) => wedges.push(c[..].try_into().expect("6 nodes")),
+            ("14", 5) => pyramids.push(c[..].try_into().expect("5 nodes")),
             (t, k) => {
                 return Err(bad(format!(
-                    "vtk: cell {i} type {t:?} with {k} nodes, want 10 (4), 12 (8) or 13 (6)"
+                    "vtk: cell {i} type {t:?} with {k} nodes, want 10 (4), 12 (8), 13 (6) or 14 (5)"
                 )));
             }
         }
@@ -210,6 +213,7 @@ pub fn read_vtk(text: &str) -> Result<VolumeMesh, Error> {
         tets,
         hexes,
         wedges,
+        pyramids,
         ..Default::default()
     })
 }
@@ -217,10 +221,6 @@ pub fn read_vtk(text: &str) -> Result<VolumeMesh, Error> {
 /// The header, points, cells and cell types shared by both writers.
 fn geometry(mesh: &VolumeMesh) -> String {
     use std::fmt::Write;
-    assert!(
-        mesh.pyramids.is_empty(),
-        "vtk: pyramids are not written yet"
-    );
     let n = mesh.nodes.len();
     // Writing to a String cannot fail.
     let mut s = String::new();
@@ -232,7 +232,9 @@ fn geometry(mesh: &VolumeMesh) -> String {
         let _ = writeln!(s, "{} {} {}", p.x.value(), p.y.value(), p.z.value());
     }
     let (t, h, w) = (mesh.tets.len(), mesh.hexes.len(), mesh.wedges.len());
-    let _ = writeln!(s, "CELLS {} {}", mesh.cell_count(), 5 * t + 9 * h + 7 * w);
+    let p = mesh.pyramids.len();
+    let size = 5 * t + 9 * h + 7 * w + 6 * p;
+    let _ = writeln!(s, "CELLS {} {size}", mesh.cell_count());
     for [a, b, c, d] in &mesh.tets {
         let _ = writeln!(s, "4 {a} {b} {c} {d}");
     }
@@ -242,10 +244,14 @@ fn geometry(mesh: &VolumeMesh) -> String {
     for c in &mesh.wedges {
         let _ = writeln!(s, "6 {}", join(c));
     }
+    for c in &mesh.pyramids {
+        let _ = writeln!(s, "5 {}", join(c));
+    }
     let _ = writeln!(s, "CELL_TYPES {}", mesh.cell_count());
     s.push_str(&"10\n".repeat(t));
     s.push_str(&"12\n".repeat(h));
     s.push_str(&"13\n".repeat(w));
+    s.push_str(&"14\n".repeat(p));
     s
 }
 
@@ -311,6 +317,24 @@ mod tests {
         mesh.wedges = vec![[0, 1, 2, 5, 6, 7], [1, 2, 3, 6, 7, 8]];
         let back = read_vtk(&write_vtk(&mesh, None, None)).unwrap();
         assert_eq!(back, mesh);
+    }
+
+    #[test]
+    fn a_mesh_of_all_four_kinds_round_trips() {
+        // oracle: metamorphic write then read is the identity (ADR-0106 order: tets, hexes, wedges, pyramids)
+        let mut mesh = sample();
+        mesh.hexes = vec![[0, 1, 2, 3, 4, 0, 1, 2]];
+        mesh.wedges = vec![[0, 1, 2, 3, 4, 0]];
+        mesh.pyramids = vec![[0, 1, 2, 3, 4], [4, 3, 2, 1, 0]];
+        let text = write_vtk(&mesh, None, None);
+        // oracle: spec VTK file formats (VTK_PYRAMID = 14, five nodes)
+        assert!(
+            text.ends_with("5 0 1 2 3 4\n5 4 3 2 1 0\nCELL_TYPES 6\n10\n10\n12\n13\n14\n14\n"),
+            "{text}"
+        );
+        assert_eq!(read_vtk(&text).unwrap(), mesh);
+        let r = vec![Ratio::new(1.0); 6];
+        assert!(write_vtk_cells(&mesh, &[("q", &r)]).contains("CELL_DATA 6\n"));
     }
 
     #[test]

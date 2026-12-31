@@ -154,7 +154,7 @@
           }
         },
         "cells": {
-          "description": "The region's cells by kind, each cell its node ids in VTK order: `tet4` (4 corners), `tet10` (4 corners, then the mid-edge nodes of edges 0-1, 1-2, 2-0, 0-3, 1-3, 2-3), `hex8` (8 nodes, VTK_HEXAHEDRON) or `wedge6` (6 nodes, VTK_WEDGE). A later cell kind is a new key.",
+          "description": "The region's cells by kind, each cell its node ids in VTK order: `tet4` (4 corners), `tet10` (4 corners, then the mid-edge nodes of edges 0-1, 1-2, 2-0, 0-3, 1-3, 2-3), `hex8` (8 nodes, VTK_HEXAHEDRON), `wedge6` (6 nodes, VTK_WEDGE) or `pyramid5` (5 nodes, VTK_PYRAMID). A later cell kind is a new key.",
           "type": [
             "object",
             "null"

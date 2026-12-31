@@ -24,9 +24,12 @@ IO and the mesh checkers are E4-02.
 - `VolumeMesh::cell_count() -> usize`: the cells of every kind, the length `regions` must have.
   `VolumeMesh::is_all_tets() -> bool`: no hex, wedge or pyramid. Use these two, never a sum or a per-kind test.
 
-- Pyramids are held but not yet used: the VTK and `export.json` writers panic on them; `split_interface`,
-  `merge::drop_regions`, the solves of `rumi-fem` and the CalculiX deck writer refuse them by name; the mesh
-  checks of `rumi-validate` report them as a violation. Its tet measures (`low_angles`, `folded`) read tets only.
+- Pyramids are written to VTK and `export.json` and read back from VTK, but not yet solved: `split_interface`,
+  `merge::drop_regions`, `write_export_modal`, `write_export_series`, the solves of `rumi-fem` and the CalculiX
+  deck writer refuse them by name. The mesh checks of `rumi-validate` read them: its six mesh checks and
+  `validate_cells` hold a mesh with pyramids as one (shared faces, outward skin, a right-handed corner at each of a
+  pyramid's four base corners), while `constrained_delaunay` refuses it. Its tet measures (the dihedral histogram,
+  `low_angles`, `folded`) read tets only.
 
 - `VolumeMesh::face_nodes(tag, with_mids) -> Vec<usize>`: the distinct nodes of a boundary tag (triangles and quads), ascending; the
   mid-edge nodes too when `with_mids`. Empty for an unknown tag.
@@ -76,12 +79,13 @@ IO and the mesh checkers are E4-02.
   values in the message (e.g. `"conductivity"`).
 
 - `write_vtk(mesh, temperature, displacement) -> String`: legacy VTK ASCII `UNSTRUCTURED_GRID`, per cell in ADR-0058's order (tets, hexes,
-  wedges): Tet4 as `VTK_TETRA` (10), Hex8 as `VTK_HEXAHEDRON` (12), Wedge6 as `VTK_WEDGE` (13), in unchanged node order, point data scalar `T_K` and vector `u_mm` when given, no cell
+  wedges, pyramids): Tet4 as `VTK_TETRA` (10), Hex8 as `VTK_HEXAHEDRON` (12), Wedge6 as `VTK_WEDGE` (13), Pyramid5 as `VTK_PYRAMID` (14), in unchanged node order, point data scalar `T_K` and vector `u_mm` when given, no cell
   data. The solvers write it as `result.vtk`; `tools/render` turns it into a PNG.
 
-- `read_vtk(text) -> Result<VolumeMesh, Error>`: reads back the Tet4 geometry `write_vtk` wrote (legacy VTK ASCII
-  `UNSTRUCTURED_GRID`): POINTS read back exactly, CELLS and CELL_TYPES into `tets`; `regions`, `boundary` and the mid-edge
-  tables are empty. Field data (`POINT_DATA` or `CELL_DATA`), a cell type other than 10, or a count that disagrees is
+- `read_vtk(text) -> Result<VolumeMesh, Error>`: reads back the Tet4, Hex8, Wedge6 and Pyramid5 geometry
+  `write_vtk` wrote (legacy VTK ASCII `UNSTRUCTURED_GRID`): POINTS read back exactly, CELLS and CELL_TYPES into
+  `tets`, `hexes`, `wedges` and `pyramids`; `regions`, `boundary` and the mid-edge tables are empty. Field data
+  (`POINT_DATA` or `CELL_DATA`), a cell type other than 10, 12, 13 or 14, or a count that disagrees is
   `Error::Parse`. Unlike `read_msh`, it does not check orientation: no `Error::NonPositiveTet`.
 
 - `write_vtk_surface(mesh) -> String`: legacy VTK ASCII `UNSTRUCTURED_GRID` of a `SurfaceMesh`, Tri3 as
@@ -89,7 +93,7 @@ IO and the mesh checkers are E4-02.
   Panics when a triangle indexes past the nodes.
 
 - `write_vtk_cells(mesh, cells) -> String`: the same geometry with a `CELL_DATA` block of named per-cell
-  scalars (cells in ADR-0058's order: tets, hexes, wedges), one `SCALARS` block per `(name, values)` in order; values are dimensionless `Ratio`s (an angle
+  scalars (cells in ADR-0058's order: tets, hexes, wedges, pyramids), one `SCALARS` block per `(name, values)` in order; values are dimensionless `Ratio`s (an angle
   goes in rad and its name says so, e.g. `min_dihedral_rad`). No `CELL_DATA` block when `cells` is empty.
   Panics when a field's length is not the cell count.
 
@@ -100,7 +104,8 @@ IO and the mesh checkers are E4-02.
   than 1 on deserialise: `export.json version 2; this reader knows 1`.
   Panics when a field's length is not the node count, or when an exported `xyz_mm`, `T_K` or `u_mm` value is
   not finite (JSON has no NaN or Inf), naming the face and field: `export.json: face "glass:top" T_K is NaN`.
-  `write_export_modal` and `write_export_series` panic on a mesh with hexes (`does not take hexes`).
+  `write_export_modal` and `write_export_series` panic on a mesh with hexes (`does not take hexes`) or pyramids
+  (`does not take pyramids`).
 
 - `write_export_fields(mesh, run, upstream, &ExportFields) -> String`: `export.json` with ADR-0062's optional
   keys, as much as `ExportFields::detail` asks. `ExportDetail::Faces` is `write_export`'s text exactly;
@@ -108,8 +113,8 @@ IO and the mesh checkers are E4-02.
   (`RegionStress`, the shape of `rumi_fem::nodal_stress`) and `peak_tensile`, each face's `sigma_Pa` and each
   region's `peak_tensile_Pa` and `peak_tensile_node`, and `reactions` (one `SupportForce { kind, index, force }`
   per roller and mount); `Regions` adds each region's `nodes` (every node of its
-  cells, mid-edge nodes included), `xyz_mm`, `cells` (`tet4`, `tet10`, `hex8` or `wedge6`, global node ids in VTK order) and the
-  given fields at those nodes. A face's `region` reads tet, hex and wedge faces. `FullExport`, `FullFace`, `RegionField` and `SupportReaction` are its wire types;
+  cells, mid-edge nodes included), `xyz_mm`, `cells` (`tet4`, `tet10`, `hex8`, `wedge6` or `pyramid5`, global node ids in VTK order) and the
+  given fields at those nodes. A face's `region` reads tet, hex, wedge and pyramid faces. `FullExport`, `FullFace`, `RegionField` and `SupportReaction` are its wire types;
   `schema/export-fields.schema.json` is `schema_for!(FullExport)`, committed. `FieldExport` reads every file it
   writes (`version` stays 1). Panics as `write_export` does, and when `stress` lacks a region or a node.
 
