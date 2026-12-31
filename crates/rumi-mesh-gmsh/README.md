@@ -21,8 +21,14 @@ STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subproces
   passed the checks (`src/repair.rs`, ADR-0100): the curved edges there are made straighter, so their mid-edge nodes leave the geometry.
   `mesh.msh` keeps what Gmsh wrote, and the run's `mesh_notes.json` keeps how far the repair went (`repaired_to`).
 - `run_warnings(run_dir) -> Result<Vec<String>, Error>`: what a run warns of, from its `mesh_notes.json`: how many nodes the repair moved,
-  which faces they left and by about how much. Empty for a run with no such file. `mesh_step` says it on stderr (`warning: `), on a new
-  and on a reused run.
+  which faces they left and by about how much; and how the mesh compares with the part (ADR-0101): it lies farther off a round face than
+  `MESH_OFF_RADIUS` (1/8) of its radius, or it could not be compared, because `rumi-step` does not read the STEP file or a face of it. Empty
+  for a run with no such file. `mesh_step` says it on stderr (`warning: `), on a new and on a reused run. It compares the mesh the run keeps,
+  so after a repair (`src/off_part.rs`; the STEP is read on a thread of its own while Gmsh works). A face between two bonded solids
+  is not compared. `tests/off_part.rs`.
+- `repair_warnings(run_dir)` and `off_part_warnings(run_dir, mesh, between)`: for a mesh made from the run's by replacing some of its solids
+  (`hex_solids` of `rumi-cli`). The first is `run_warnings` without the comparison. The second compares that mesh, triangles and quads,
+  with the run's own STEP file, but for the faces `between` two solids.
 - `mesh_step_set(step, &MeshSpec, &GmshSettings, runs_root)`: `mesh_step_spec` with `GmshSettings { elements_per_turn, min_size, max_nodes }`
   (`Mesh.MeshSizeFromCurvature`, `Mesh.MeshSizeMin`, and the most nodes at element corners, over which it is `Error::Nodes`), each off when `None`; but `min_size` is the mesh's size / 100 when `elements_per_turn` is given alone (CR #3597), and an element without volume is then `Error::NoVolume`, which names `min_size_mm`. One given is in `params.json` and adds its line to `mesh.py`; with none the
   script, the params and the id are `mesh_step_spec`'s. A value out of its range is `Error::Setting`, naming the setting.

@@ -1,6 +1,7 @@
 //! STEP to a Tet4 or Tet10 `VolumeMesh` through a Gmsh subprocess (ADR-0005; protocol
 //! `agent_docs/oracles/gmsh.md`). Gmsh is GPL: it runs only as a separate process exchanging files.
 
+mod off_part;
 mod record;
 mod repair;
 mod script;
@@ -163,7 +164,8 @@ impl From<std::io::Error> for Error {
 
 /// Meshes the STEP file `step` with Tet4 of at most `mesh_size`, in a new `rumi-jobs` run under
 /// `runs_root` (tool `gmsh`, version [`GMSH_VERSION`]) that keeps `input.step`, `params.json`, `mesh.py`,
-/// `mesh.msh` and `names.json`. `python3 -I mesh.py` (Gmsh's Python API, still a subprocess) fragments the
+/// `mesh.msh` and `names.json`, and `mesh_notes.json` when there is something to warn of ([`run_warnings`]).
+/// `python3 -I mesh.py` (Gmsh's Python API, still a subprocess) fragments the
 /// solids so bonded parts share one conformal mesh. A named solid's tets get its STEP name as region
 /// (`glass`); an unnamed solid's stay `gmsh:<volume tag>`. Face tags are `gmsh:<surface id>`, except the
 /// faces named by an optional `<stem>.faces.json` beside `step` (a JSON object from face name to a point
@@ -217,7 +219,9 @@ pub struct MeshSpec {
 /// `boundary_mids` and a different run id. Gmsh puts each boundary mid-edge node on the CAD geometry, which can fold
 /// an element beside a small curved feature (ADR-0099). Such a mesh is repaired once it has passed the checks: the curved
 /// edges there are made straighter, which moves their mid-edge nodes off the geometry (ADR-0100). `mesh.msh` keeps what
-/// Gmsh wrote; the run says how many nodes moved and which faces they left, on stderr and in [`run_warnings`].
+/// Gmsh wrote; the run says how many nodes moved and which faces they left, on stderr and in [`run_warnings`]. It says there
+/// too when a mesh of either order, as it is after a repair, lies far off the round faces of the part, or could not be
+/// compared with it (ADR-0101).
 pub fn mesh_step_spec(
     step: &Path,
     spec: &MeshSpec,
@@ -437,8 +441,8 @@ fn mesh_step_ordered(
     }
     let (params, script) = (params.to_string(), script(settings));
     let mut inputs: Vec<(&str, &[u8])> = vec![
-        ("input.step", &step_bytes),
-        ("params.json", params.as_bytes()),
+        (INPUT_STEP, &step_bytes),
+        (PARAMS, params.as_bytes()),
         ("mesh.py", script.as_bytes()),
     ];
     if let Some(faces) = &faces_bytes {
@@ -461,9 +465,17 @@ fn mesh_step_ordered(
     }
     // A miss builds in a temporary directory; only a mesh that opens is published, so a failed or
     // invalid run is never complete and is rebuilt.
+    let part = off_part::Part::read(step_bytes.clone());
     let built = build_in(python, &run.dir, &inputs)
         .and_then(|status| open_run(&run.dir, status))
-        .and_then(|(mesh, warnings)| Ok((within_nodes(mesh, settings.max_nodes)?, warnings)))
+        .and_then(|(mesh, _)| {
+            let mesh = within_nodes(mesh, settings.max_nodes)?;
+            // The mesh the run keeps: a repair has moved nodes off the part.
+            let mut note = note_of(&run.dir)?;
+            note.off_part = part.warnings(&mesh, &[], settings);
+            write_note(&run.dir, &note)?;
+            Ok((mesh, note.texts()))
+        })
         .map_err(|e| match (e, settings.max_nodes) {
             (Error::GmshFailed { stderr, .. }, Some(most))
                 if stderr.lines().any(|l| l == "max_nodes") =>
@@ -497,6 +509,12 @@ fn name_smallest(e: Error, settings: &GmshSettings) -> Error {
     }
 }
 
+/// The STEP file in a run directory.
+const INPUT_STEP: &str = "input.step";
+
+/// The file in a run directory that holds the mesh's size, order and settings.
+const PARAMS: &str = "params.json";
+
 /// `mesh`, unless its elements have more than `most` nodes at corners.
 fn within_nodes(mesh: VolumeMesh, most: Option<u32>) -> Result<VolumeMesh, Error> {
     let Some(most) = most else {
@@ -518,11 +536,22 @@ const MESH_NOTES: &str = "mesh_notes.json";
 /// What [`MESH_NOTES`] holds.
 #[derive(Default, Serialize, Deserialize)]
 struct Note {
+    /// Of the repair, and of a fold it left ([`mesh_warnings`]).
     warnings: Vec<String>,
+    /// Of the comparison with the part (ADR-0101).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    off_part: Vec<String>,
     /// [`TET10_REPAIRED`] as it was when the mesh step repaired this run's mesh, which [`read_run`] repairs to again; absent
     /// when it did not (ADR-0100).
     #[serde(skip_serializing_if = "Option::is_none")]
     repaired_to: Option<f64>,
+}
+
+impl Note {
+    /// Every text, the repair's first.
+    fn texts(self) -> Vec<String> {
+        [self.warnings, self.off_part].concat()
+    }
 }
 
 /// The [`Note`] of the run directory `run_dir`, empty when it has none. An error's text names the file.
@@ -534,12 +563,53 @@ fn note_of(run_dir: &Path) -> Result<Note, Error> {
     read_named(&path, |p| Ok(serde_json::from_slice(&std::fs::read(p)?)?))
 }
 
+/// Writes `note` into the run directory `run_dir`, when it has something to warn of.
+fn write_note(run_dir: &Path, note: &Note) -> Result<(), Error> {
+    if note.warnings.is_empty() && note.off_part.is_empty() {
+        return Ok(());
+    }
+    let text = serde_json::to_vec(note).map_err(std::io::Error::from)?;
+    Ok(std::fs::write(run_dir.join(MESH_NOTES), text)?)
+}
+
 /// What the run directory `run_dir` of [`mesh_step_spec`] warns of: that a folded mesh was repaired, how many nodes that
-/// moved and which faces they left (ADR-0100). [`mesh_step_spec`] says it on stderr when it makes the mesh and when it reuses
-/// the run. Empty when there is nothing to warn of, and for a run from before the repair, whose mesh [`mesh_warnings`]
-/// judges. A file that cannot be read is [`Error::Io`], whose text names it.
+/// moved and which faces they left (ADR-0100); and that the mesh lies far off round faces of the part, or was not compared with
+/// it (ADR-0101). [`mesh_step_spec`] says it on stderr when it makes the mesh and when it reuses the run. Empty when there is
+/// nothing to warn of, and for a run from before both, whose mesh [`mesh_warnings`] judges. A file that cannot be read is
+/// [`Error::Io`], whose text names it.
 pub fn run_warnings(run_dir: &Path) -> Result<Vec<String>, Error> {
+    Ok(note_of(run_dir)?.texts())
+}
+
+/// [`run_warnings`] without those of the comparison with the part: what still holds for another mesh that is made from the run's by
+/// replacing some of its solids, which [`off_part_warnings`] then compares.
+pub fn repair_warnings(run_dir: &Path) -> Result<Vec<String>, Error> {
     Ok(note_of(run_dir)?.warnings)
+}
+
+/// What `mesh` is warned of when it is compared with the STEP file of the run directory `run_dir` of [`mesh_step_spec`], from whose mesh
+/// it was made: as in [`run_warnings`], that it lies far off round faces of the part, or was not compared with it (ADR-0101). Its faces
+/// `between` two solids are left out, which a mesh from Gmsh does not list. For a mesh with hexahedra or wedges the text names no in-house
+/// mesher, which makes none.
+///
+/// # Errors
+/// [`Error::Io`], naming the file, when the run's STEP file or the settings in its `params.json` cannot be read.
+pub fn off_part_warnings(
+    run_dir: &Path,
+    mesh: &VolumeMesh,
+    between: &[&str],
+) -> Result<Vec<String>, Error> {
+    let step = read_named(&run_dir.join(INPUT_STEP), |p| std::fs::read(p))?;
+    let params: serde_json::Value = read_named(&run_dir.join(PARAMS), |p| {
+        Ok(serde_json::from_slice(&std::fs::read(p)?)?)
+    })?;
+    let whole = |name: &str| params[name].as_u64().and_then(|n| u32::try_from(n).ok());
+    let settings = GmshSettings {
+        elements_per_turn: whole("elements_per_turn"),
+        min_size: params["min_size_mm"].as_f64().map(Length::new),
+        max_nodes: whole("max_nodes"),
+    };
+    Ok(off_part::Part::read(step).warnings(mesh, between, &settings))
 }
 
 /// Says `texts` on stderr.
@@ -614,11 +684,9 @@ fn open_run(
     let note = Note {
         repaired_to: repaired.is_some().then_some(TET10_REPAIRED.value()),
         warnings: repaired.into_iter().chain(mesh_warnings(&mesh)).collect(),
+        off_part: Vec::new(),
     };
-    if !note.warnings.is_empty() {
-        let text = serde_json::to_vec(&note).map_err(std::io::Error::from)?;
-        std::fs::write(dir.join(MESH_NOTES), text)?;
-    }
+    write_note(dir, &note)?;
     Ok((mesh, note.warnings))
 }
 

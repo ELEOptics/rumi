@@ -3,7 +3,8 @@
 //!
 //! The mixed mesh is stored as a `hex-lenses` run, upstream the Gmsh run it was made from ([`write_run`],
 //! [`read_run`]): `mesh.vtk` holds the nodes and cells, `tags.json` the regions, the boundary faces and the mid-edge
-//! nodes, and `ties.json` the ties, `[{"slave": "<tag>", "master": "<tag>"}, ...]`.
+//! nodes, and `ties.json` the ties, `[{"slave": "<tag>", "master": "<tag>"}, ...]`. A mixed mesh that lies far off the part, or
+//! was not compared with it, has the texts that say so in `off_part.json`, a list ([`off_part`], ADR-0101).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -21,6 +22,9 @@ use serde_json::{Value, json};
 
 /// The tool of a mixed mesh run's manifest.
 pub(crate) const TOOL: &str = "hex-lenses";
+
+/// The file of a run whose mixed mesh is warned of. Any other run has none.
+const OFF_PART: &str = "off_part.json";
 
 /// The `what` of the error of [`write_run_within`] for a mesh over its limit.
 pub(crate) const MAX_NODES: &str = "max_nodes";
@@ -186,6 +190,7 @@ pub(crate) fn write_run_within(
             });
         }
         write_files(&dir, &mesh, &ties)?;
+        write_off_part(&dir, &runs_root.join(gmsh_run.as_str()), &mesh, &ties)?;
         let run = run.finish().map_err(|e| io(runs_root, e))?;
         Ok((run, mesh, ties))
     });
@@ -229,6 +234,38 @@ fn write_files(dir: &Path, mesh: &VolumeMesh, ties: &[Tie]) -> Result<(), rumi_c
     write("mesh.vtk", Ok(write_vtk(mesh, None, None)))?;
     write("tags.json", serde_json::to_string(&tags))?;
     write("ties.json", serde_json::to_string(&ties))
+}
+
+/// Compares `mesh` with the STEP file of the Gmsh run in `gmsh_dir` (ADR-0101), and writes what it is warned of into `dir`. The
+/// barrel's side of each tie is a face between two solids, which is not compared.
+fn write_off_part(
+    dir: &Path,
+    gmsh_dir: &Path,
+    mesh: &VolumeMesh,
+    ties: &[Tie],
+) -> Result<(), rumi_core::Error> {
+    let between: Vec<&str> = ties.iter().map(|t| t.slave.as_str()).collect();
+    let texts =
+        rumi_mesh_gmsh::off_part_warnings(gmsh_dir, mesh, &between).map_err(|e| io(gmsh_dir, e))?;
+    if texts.is_empty() {
+        return Ok(());
+    }
+    let path = dir.join(OFF_PART);
+    std::fs::write(&path, Value::from(texts).to_string()).map_err(|e| io(&path, e))
+}
+
+/// What the mixed mesh of the `hex-lenses` run directory `run_dir` is warned of: that it lies far off the part, or was not
+/// compared with it. Empty when there is nothing to say, and for a run from before the comparison.
+///
+/// # Errors
+/// [`rumi_core::Error::Failed`], naming the file: `"io"` when it cannot be read, `"run"` when it is no list of texts.
+pub fn off_part(run_dir: &Path) -> Result<Vec<String>, rumi_core::Error> {
+    let path = run_dir.join(OFF_PART);
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let text = std::fs::read_to_string(&path).map_err(|e| io(&path, e))?;
+    serde_json::from_str(&text).map_err(|e| bad_file(&path, e))
 }
 
 /// The mesh and ties of a `hex-lenses` run directory, the mesh unvalidated: what [`write_run`] wrote.
@@ -655,6 +692,58 @@ mod tests {
             let report = part(&mesh, barrel).validate();
             assert!(report.is_pass(), "barrel {barrel}: {report}");
         }
+    }
+
+    /// Given a lens whose caps turn through all but 45 degrees, the most a part may, meshed as coarsely as the mesher goes; when the middles of
+    /// the edges and of the faces of its caps and its rim are measured; then none lies far off (ADR-0101), so a warning of a mixed mesh is always
+    /// of a face that Gmsh made, which its advice holds for.
+    /// oracle: closed-form a cap's point lies | |p - c| - R | off its sphere, and a rim's |r - a| off its cylinder
+    #[test]
+    fn the_coarsest_lens_lies_near_its_surfaces() {
+        let (radius, rim) = (10.0, 7.07);
+        let cap = |radius: f64| CapFace {
+            profile: Profile::Sphere {
+                radius: Length::new(radius),
+            },
+            cap_radius: None,
+        };
+        let mut disc = lenses().remove(0);
+        disc.frame = axis_frame();
+        disc.radius = Length::new(rim);
+        disc.thickness = Length::new(8.0);
+        (disc.front, disc.back) = (cap(radius), cap(-radius));
+        let sizes = Sizes {
+            max_edge: Length::new(100.0),
+            sectors: None,
+        };
+        let mesh = mesh_capped_disc(&disc, &sizes).expect("a lens");
+        let middle = |nodes: &[usize]| -> [f64; 3] {
+            let at = nodes.iter().map(|&n| mesh.nodes[n]);
+            let sum = at.fold([0.0; 3], |s, p| {
+                [s[0] + p.x.value(), s[1] + p.y.value(), s[2] + p.z.value()]
+            });
+            sum.map(|x| x / nodes.len() as f64)
+        };
+        let mut worst = BTreeMap::new();
+        for tag in mesh.face_tags() {
+            let triangles = mesh.boundary.get(tag).into_iter().flatten();
+            let quads = mesh.boundary_quads.get(tag).into_iter().flatten();
+            for face in (triangles.map(|t| &t[..])).chain(quads.map(|q| &q[..])) {
+                let edges = (0..face.len()).map(|i| [face[i], face[(i + 1) % face.len()]]);
+                for [x, y, z] in edges.map(|e| middle(&e)).chain([middle(face)]) {
+                    let share = match tag {
+                        "opt:0" => (x.hypot(y).hypot(z - radius) / radius - 1.0).abs(),
+                        "opt:1" => (x.hypot(y).hypot(z - 8.0 + radius) / radius - 1.0).abs(),
+                        _ => (x.hypot(y) / rim - 1.0).abs(),
+                    };
+                    let so_far = worst.entry(tag).or_insert(0.0_f64);
+                    *so_far = so_far.max(share);
+                }
+            }
+        }
+        assert_eq!(worst.len(), 3, "{worst:?}");
+        let told = rumi_core::tolerance::MESH_OFF_RADIUS.ratio().value();
+        assert!(worst.values().all(|&w| w > 0.0 && w < told), "{worst:?}");
     }
 
     /// oracle: property the part must be the solid it replaces, to its own sagitta
