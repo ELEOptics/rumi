@@ -28,6 +28,8 @@
   hex runs bit-identical and move the Tet10 reference: its extrapolated back-cap `u_z` by 1.6e-9 mm (7 ppm), its change
   down 3.4% (1.3714e-6 to 1.3254e-6 mm). The back cap's `u_z`, already at 96.6% of its band (1.3249e-6 mm off), went
   0.08% past it. Under the rule it is 1.33e-6 mm off against 2.65e-6.
+- Amended 2026-12-30 (plan #3571, row AY, approved with the plan): a lens read from a STEP solid, with a given row
+  count (section below).
 - Source: Gordon and Hall, "Construction of curvilinear co-ordinate systems and applications to mesh generation",
   Int. J. Numer. Meth. Eng. 7 (1973) 461-477 (transfinite interpolation, the bilinearly blended Coons map);
   Thompson, Soni and Weatherill (eds.), Handbook of Grid Generation, CRC 1999, ch. 3 (algebraic grids; a
@@ -105,6 +107,32 @@ Cooke barrel found in `rumi-mesh-tet`, 2026-12-09, cannot occur here). Ties to t
 8. Check every cell's Jacobian at its corners (exact sign through `rumi-predicates::orient3d` on the corner's three
    edge vectors, ADR-0007); a non-positive one is step 5's fold, an error.
 
+## A lens read from a STEP solid
+
+`rumi_mesh_inhouse::axi_step::mesh_step_lens(&Brep, name, points, max_edge) -> Result<StepLens, Error>`, with
+`StepLens { mesh, sectors, rows, radius }` (plan #3571). `Brep` is one solid as `rumi_step::read` gives it, `points`
+are named points (`<stem>.faces.json`).
+
+- Precondition: the solid is two curved caps, each a face bounded by one closed edge, and a rim face holding both
+  edges. Anything else, a flat cap too, is `InvalidInput`.
+- Fit. Each rim edge is sampled as a circle: centre, radius and plane. The axis runs from the front circle's centre
+  to the back one's, along the mean of their normals; `a` is the mean radius. The frame's `x` goes through the front
+  edge's vertex, the rim's seam, where Gmsh starts its circle. Each cap gets the least-squares sphere centred on the
+  axis through samples of its surface.
+- Grid. `sectors = 4 ceil(2 pi a / (4 h))`, at least 8, and `rows = ceil(2 e / h)` cells cap to cap, at least 1,
+  `e` the distance along the axis between the two seam vertices, less `COINCIDENT`. The rows are given to the mesher
+  in place of step 3's count, which folds the pyramids a part around the lens stands on the rim (plan #3571, Ground
+  truth). Without a given count, step 3 is unchanged.
+- Nodes. A cap takes the name whose point is within `PROBE` of it (two such points are `InvalidInput`; none leaves
+  `<name>:front` or `<name>:back`). The caps of the STEP are not exact spheres of one axis (a few um on the Cooke), so
+  each cap node is moved to the closest point of its own face, a rim node onto the face's edge. The rim's rows
+  between are then spaced evenly between the two moved nodes of their column, as Gmsh's transfinite quads are, so
+  that the two grids weld. The cell checks of step 8 run again.
+- Postcondition: a cap node is on its face of the STEP within `COINCIDENT`, a node on the face's edge within
+  `IMPORT_COOKE` (the file's edges are off its faces, CR #3604). The mesh volume is the solid's within the chord
+  bound below.
+- Tests (`tests/axi_step.rs`): both lenses of the Cooke at 1 and 0.5 mm; the barrel refused.
+
 ## Conventions touched
 
 Right-handed frames, `+z` the axis (CONVENTIONS.md); VTK node order for Hex8, Wedge6, Quad4, Tri3 (ADR-0058); face
@@ -148,7 +176,8 @@ tags as the parts' (spec E4-18), never renumbered. No new convention.
 
 ## Out of scope
 
-A `Disc` with pads (not axisymmetric: refused as `InvalidInput`), a `Barrel`, any STEP input, Hex20 or Wedge15,
+A `Disc` with pads (not axisymmetric: refused as `InvalidInput`), a `Barrel`, a STEP solid other than the lens above,
+Hex20 or Wedge15,
 butterfly (O-grid) axis blocks, ties to a tet mesh (row AX), the MCP `mesh` tool (row AX), stress on hexes (row AX).
 
 [#3375]: https://github.com/ELEOptics/rumi/issues/3375

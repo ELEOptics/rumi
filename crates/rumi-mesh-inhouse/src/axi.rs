@@ -24,7 +24,8 @@ pub struct Sizes {
 /// Why a capped disc was not meshed.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum Error {
-    /// A size no mesh can have: `max_edge` not positive and finite, or `sectors` under 8 or not a multiple of 4.
+    /// A size no mesh can have (`max_edge` not positive and finite, or `sectors` under 8 or not a multiple of 4), or
+    /// a STEP solid that [`mesh_step_lens`](crate::axi_step::mesh_step_lens) refuses.
     #[error("invalid input: {0}")]
     InvalidInput(String),
     /// The mesh was built but fails a check: `what` is `"map"` when the transfinite map folds a cell (a Jacobian
@@ -258,7 +259,8 @@ struct Section {
     rim_tag: String,
 }
 
-fn section(disc: &CappedDisc, h: f64) -> Section {
+/// The section of `disc` at size `h`, with `rows` cells from cap to cap; `None` is the thickest place's count.
+fn section(disc: &CappedDisc, h: f64, rows: Option<usize>) -> Section {
     let a = disc.radius.value();
     let t = disc.thickness.value();
     let cap = |profile: Profile, v: f64, reach: Option<Length>| Cap {
@@ -292,14 +294,11 @@ fn section(disc: &CappedDisc, h: f64) -> Section {
         match_counts(&mut bottom, &mut top, h);
         (bottom, top)
     });
-    let m = [
-        count(t, h),
-        count(zb(c) - zf(c), h),
-        count(zb(a) - zf(a), h),
-    ]
-    .into_iter()
-    .max()
-    .unwrap_or(1);
+    let m = rows.unwrap_or_else(|| {
+        count(t, h)
+            .max(count(zb(c) - zf(c), h))
+            .max(count(zb(a) - zf(a), h))
+    });
 
     let (ba, ba_tags) = nodes(&bottom_a);
     let (ta, ta_tags) = nodes(&top_a);
@@ -332,6 +331,15 @@ fn section(disc: &CappedDisc, h: f64) -> Section {
 /// [`Error::InvalidInput`] for `sizes` no mesh can have; [`Error::Part`] when [`CappedDisc::build`] refuses the
 /// disc; [`Error::Failed`] when a cell fails [`validate_cells`] (`"map"`: a Jacobian not positive).
 pub fn mesh_capped_disc(disc: &CappedDisc, sizes: &Sizes) -> Result<VolumeMesh, Error> {
+    mesh_with_rows(disc, sizes, None)
+}
+
+/// [`mesh_capped_disc`] with the section's rows, cap to cap, given (at least 1).
+pub(crate) fn mesh_with_rows(
+    disc: &CappedDisc,
+    sizes: &Sizes,
+    rows: Option<usize>,
+) -> Result<VolumeMesh, Error> {
     let h = sizes.max_edge.value();
     if !(h.is_finite() && h > 0.0) {
         return Err(Error::InvalidInput(format!(
@@ -350,7 +358,7 @@ pub fn mesh_capped_disc(disc: &CappedDisc, sizes: &Sizes) -> Result<VolumeMesh, 
     let s = sizes
         .sectors
         .unwrap_or_else(|| (4 * ((2.0 * PI * a / (4.0 * h)).ceil() as usize)).max(8));
-    let sec = section(disc, h);
+    let sec = section(disc, h, rows);
     let (n, m) = (sec.grid[0].len() - 1, sec.grid.len() - 1);
 
     // Nodes: an axis node once, any other once per sector.
@@ -451,7 +459,13 @@ pub fn mesh_capped_disc(disc: &CappedDisc, sizes: &Sizes) -> Result<VolumeMesh, 
     mesh.boundary = tris;
     mesh.boundary_quads = quads;
 
-    let report = validate_cells(&mesh);
+    check_cells(&mesh)?;
+    Ok(mesh)
+}
+
+/// [`validate_cells`] as this module's [`Error::Failed`].
+pub(crate) fn check_cells(mesh: &VolumeMesh) -> Result<(), Error> {
+    let report = validate_cells(mesh);
     if !report.is_pass() {
         let map = report
             .violations()
@@ -462,5 +476,5 @@ pub fn mesh_capped_disc(disc: &CappedDisc, sizes: &Sizes) -> Result<VolumeMesh, 
             detail: report.to_string(),
         });
     }
-    Ok(mesh)
+    Ok(())
 }

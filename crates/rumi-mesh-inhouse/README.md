@@ -198,8 +198,15 @@ cells and quads on the axis become Wedge6 cells, in ADR-0058's layout. No triang
 - Every cell region is the part's `name`. The mesh passes `rumi_validate::validate_cells` (`CellJacobian`, `CellFaces`), or the call is `Error::Failed`.
 - Errors: `InvalidInput` for sizes no mesh can have, `Part` for the part's own refusal, `Failed { what: "map" }` for a folded cell.
 
+`axi_step::mesh_step_lens(&Brep, name, points, max_edge) -> Result<StepLens, Error>` (spec E4-13, plan #3571) reads a
+lens solid of a STEP file: two curved caps and a rim, anything else `InvalidInput`. It fits a `CappedDisc`, meshes it
+with `ceil(2 e / h)` rows across the rim of height `e`, moves every cap node onto the STEP's own cap (the Cooke's are a
+few um off a sphere) and spaces the rim's rows evenly between, so the rim welds to Gmsh's transfinite quads. `points`
+(`<stem>.faces.json`) name the caps. `StepLens` gives the mesh and the rim's `sectors`, `rows` and `radius`.
+
 Tests: `tests/axi_capped_disc.rs` covers a flat disc's counts and its exact inscribed
 prism, and the triplet's three lenses against their closed forms within the chord bound.
+`tests/axi_step.rs` holds the Cooke's two lenses to the STEP's caps and volumes.
 `tests/axi_band.rs` holds R9's band on one lens against `mesh_parts` + `promote` (Tet10 displacement, Tet4
 temperature, ADR-0024): about a minute of CPU, the Tet10 runs most of it.
 
