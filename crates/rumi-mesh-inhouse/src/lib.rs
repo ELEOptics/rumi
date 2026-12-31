@@ -1420,9 +1420,14 @@ fn unsplit(
 /// same order, far under `PLANAR_SNAP`. A NaN distance (a NaN coordinate) is off.
 fn off_segment(nodes: &[rumi_core::units::Point3], a: usize, b: usize, s: usize, tol: f64) -> bool {
     let xyz = |v: usize| [nodes[v].x.value(), nodes[v].y.value(), nodes[v].z.value()];
-    let (pa, pb, ps) = (xyz(a), xyz(b), xyz(s));
-    let e = [0, 1, 2].map(|i| pb[i] - pa[i]);
-    let w = [0, 1, 2].map(|i| ps[i] - pa[i]);
+    let dist = segment_distance(xyz(a), xyz(b), xyz(s));
+    dist.is_nan() || dist > tol
+}
+
+/// The distance from `p` to the closed segment `a b`, in `f64`.
+fn segment_distance(a: [f64; 3], b: [f64; 3], p: [f64; 3]) -> f64 {
+    let e = [0, 1, 2].map(|i| b[i] - a[i]);
+    let w = [0, 1, 2].map(|i| p[i] - a[i]);
     let ee = e[0] * e[0] + e[1] * e[1] + e[2] * e[2];
     let t = if ee > 0.0 {
         ((w[0] * e[0] + w[1] * e[1] + w[2] * e[2]) / ee).clamp(0.0, 1.0)
@@ -1430,8 +1435,7 @@ fn off_segment(nodes: &[rumi_core::units::Point3], a: usize, b: usize, s: usize,
         0.0
     };
     let d = [0, 1, 2].map(|i| w[i] - t * e[i]);
-    let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-    dist.is_nan() || dist > tol
+    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
 }
 
 /// Whether `s` is more than `tol` from the plane of the patch whose seed triangle is `seed` (CR #3249). The patch's
@@ -1680,10 +1684,11 @@ fn tiles_patch(
     (seed != Orientation::Zero && got.iter().all(|t| wound(t) == seed)).then_some(chains)
 }
 
-/// The patch among `ks` (of `patches`, flat or of one triangle, seeds in `want`) whose plane the triangle `t`'s centroid is nearest, in
-/// `f64`: only to choose which patch `t` is compared with when its surface nodes are on more than one (a crease, or a
-/// corner) and none of its directed edges is a surface triangle's (#3336); [`tiles_patch`] and the undo then decide
-/// exactly, so a wrong choice is a refusal, never a pass.
+/// The patch among `ks` (of `patches`, flat or of one triangle, places in `want`) whose triangles are nearest to the
+/// triangle `t`'s centroid, in `f64`: only to choose which patch `t` is compared with when its surface nodes are on more
+/// than one (a crease, a corner, or no surface node at all) and none of its directed edges is a surface triangle's
+/// (#3336); [`tiles_patch`] and the undo then decide exactly, so a wrong choice is a refusal, never a pass. The
+/// distance is to the triangles, not to the plane: a face may have two patches in one plane (#3463).
 fn nearest_patch(
     ks: &[usize],
     patches: &[&Vec<usize>],
@@ -1695,24 +1700,38 @@ fn nearest_patch(
     let g = t.map(xyz);
     let centroid = [0, 1, 2].map(|i| (g[0][i] + g[1][i] + g[2][i]) / 3.0);
     let gap = |k: usize| {
-        let [a, b, c] = want[patches[k][0]].map(xyz);
-        let (u, w) = (
-            [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
-            [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
-        );
-        let n = [
-            u[1] * w[2] - u[2] * w[1],
-            u[2] * w[0] - u[0] * w[2],
-            u[0] * w[1] - u[1] * w[0],
-        ];
-        let d = [0, 1, 2].map(|i| centroid[i] - a[i]);
-        (n[0] * d[0] + n[1] * d[1] + n[2] * d[2]).abs()
-            / (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt()
+        (patches[k].iter())
+            .map(|&i| triangle_distance(want[i].map(xyz), centroid))
+            .fold(f64::INFINITY, f64::min)
     };
     ks.iter()
         .copied()
-        .min_by(|&i, &j| gap(i).total_cmp(&gap(j)))
-        .unwrap_or(ks[0])
+        .map(|k| (k, gap(k)))
+        .min_by(|(_, a), (_, b)| a.total_cmp(b))
+        .map_or(ks[0], |(k, _)| k)
+}
+
+/// The distance from `p` to the triangle `t`, in `f64`: to its plane where `p` projects into it, else to the nearest of
+/// its edges.
+fn triangle_distance(t: [[f64; 3]; 3], p: [f64; 3]) -> f64 {
+    let sub = |a: [f64; 3], b: [f64; 3]| [0, 1, 2].map(|i| a[i] - b[i]);
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let n = cross(sub(t[1], t[0]), sub(t[2], t[0]));
+    let edges = [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])];
+    let over = (edges.iter()).all(|&(a, b)| dot(cross(sub(b, a), sub(p, a)), n) >= 0.0);
+    if over && dot(n, n) > 0.0 {
+        return dot(n, sub(p, t[0])).abs() / dot(n, n).sqrt();
+    }
+    (edges.iter())
+        .map(|&(a, b)| segment_distance(a, b, p))
+        .fold(f64::INFINITY, f64::min)
 }
 
 /// As [`check_boundary`], except that the tags in `strict` (the faces the overlay bonded) must have exactly the
@@ -1819,7 +1838,7 @@ fn check_boundary_strict(
             }
             // Among several, the patch whose triangle holds one of `t`'s directed edges (the same side of that edge,
             // exact, #3336), else the one whose directed edge an edge of `t` runs along from or to a reported point
-            // (#3342), else the nearer plane in `f64`.
+            // (#3342), else the nearer patch in `f64` (#3463).
             let by_edge = || {
                 (0..3).find_map(|i| {
                     of_edge
@@ -5381,6 +5400,69 @@ mod tests {
         split(&[far[0], far[1], [0, 1, 2], [1, 5, 2]]).expect("the swap beside the patch passes");
         boundary_failed(split(&[far[0], far[1], [0, 1, 2]]));
         boundary_failed(split(&[far[0], far[1], [0, 1, 2], [0, 1, 2], [1, 5, 2]]));
+    }
+
+    /// Given one face with two flat patches in the same plane, 10 mm apart, and one triangle of one of them split at the middle of its three
+    /// edges, so that the triangle in the middle has reported points only; then the boundary passes, whichever patch it is and also when
+    /// both are split. Without the middle triangle, with it twice, or with it on the other patch, it is `Failed`.
+    /// oracle: property spec E4-09 (a flat patch is tiled by its own triangles, which hold only the patch's nodes and reported points);
+    /// measurement nist ftc_07 ap242-e2's brep:203, refused here at such a triangle (#3463)
+    #[test]
+    fn a_triangle_of_reported_points_only_is_compared_with_the_patch_it_lies_on() {
+        let square = |x: f64| {
+            [
+                pt(x, 0., 0.),
+                pt(x + 1., 0., 0.),
+                pt(x + 1., 1., 0.),
+                pt(x, 1., 0.),
+            ]
+        };
+        // The middles of the edges 0-1, 1-2 and 2-0 of a square's first triangle.
+        let middles = |x: f64| {
+            [
+                pt(x + 0.5, 0., 0.),
+                pt(x + 1., 0.5, 0.),
+                pt(x + 0.5, 0.5, 0.),
+            ]
+        };
+        let corners: Vec<_> = square(0.).into_iter().chain(square(10.)).collect();
+        let nodes: Vec<_> = (corners.iter().copied())
+            .chain(middles(0.))
+            .chain(middles(10.))
+            .collect();
+        let face = |ts: Vec<[usize; 3]>| BTreeMap::from([("face".to_string(), ts)]);
+        // The square whose first corner is node `c`, whole, or split at the points from `m`.
+        let whole = |c: usize| vec![[c, c + 1, c + 2], [c, c + 2, c + 3]];
+        let around = |c: usize, m: usize| {
+            vec![
+                [c, m, m + 2],
+                [m, c + 1, m + 1],
+                [m + 1, c + 2, m + 2],
+                [c, m + 2, c + 3],
+                [m + 2, c + 2, c + 3],
+            ]
+        };
+        let middle = |m: usize| vec![[m, m + 1, m + 2]];
+        let surface = SurfaceMesh {
+            nodes: corners.clone(),
+            boundary: face([whole(0), whole(4)].concat()),
+            ..Default::default()
+        };
+        let check = |parts: &[Vec<[usize; 3]>]| {
+            let mesh = VolumeMesh {
+                nodes: nodes.clone(),
+                boundary: face(parts.concat()),
+                ..Default::default()
+            };
+            check_boundary(&surface, &nodes, &mesh)
+        };
+        check(&[whole(0), whole(4)]).expect("the surface's own triangles pass");
+        check(&[around(0, 8), middle(8), whole(4)]).expect("the first patch split passes");
+        check(&[whole(0), around(4, 11), middle(11)]).expect("the second patch split passes");
+        check(&[around(0, 8), middle(8), around(4, 11), middle(11)]).expect("both split pass");
+        boundary_failed(check(&[whole(0), around(4, 11)]));
+        boundary_failed(check(&[whole(0), around(4, 11), middle(11), middle(11)]));
+        boundary_failed(check(&[whole(0), middle(8), around(4, 11)]));
     }
 
     /// Given the box with its top a fan of four triangles around a reported point; when the point is 3 mm above the

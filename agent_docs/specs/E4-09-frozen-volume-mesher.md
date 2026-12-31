@@ -289,8 +289,9 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
   written", 2026-12-16), and where none does by the patch whose surface triangle's directed edge one of its edges runs
   along, from a reported point to that edge's end or from its start to the point, the point within `PLANAR_SNAP` of
   the edge (CR [#3342], the user's "Approve both", 2026-12-16: a wall swap inside a split triangle leaves a triangle with one surface node and no
-  surface edge), and where none does by the plane nearer its centroid in `f64`, which the exact tests then
-  check, so a wrong choice is a refusal ([#3248]). A flat patch that holds all of a triangle's surface nodes is still not
+  surface edge), and where none does by the patch whose triangles are nearest to its centroid in `f64` (a
+  face may have two patches in one plane, CR [#3626]), which the exact tests then check, so a wrong choice is a refusal
+  ([#3248]). A flat patch that holds all of a triangle's surface nodes is still not
   compared with it when the triangle has a directed edge of another patch's surface triangle, or a reported point more
   than `PLANAR_SNAP` from the patch's plane: the triangle lies beside the patch, as half of a wall swap does, and is
   compared by the undo (CR [#3626]). A point on two flat patches' chains must be on the same edge from
