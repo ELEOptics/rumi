@@ -43,7 +43,7 @@
   "Approve proposed (Recommended)", 2026-12-26, relayed by the director; part 2 item 4, Outputs, Constants); split to recover's test before the refinement, by CR [#3488] (the
   user's "Yes, if meshes match (Recommended)", 2026-12-25, relayed by the director; Inputs); which nodes `improve` drops at its end, by CR
   [#3513] (the user's "Approve", 2026-12-26, relayed by the director; part 2 item 2); a triangle beside a flat patch, and the first of two errors, by CR
-  [#3626] (the user's approval of the sentences is open; Inputs, Outputs)
+  [#3626] (the user approved the sentences on 2026-12-31; Inputs, Outputs)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
@@ -121,7 +121,7 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
   of the surface mesher and the overlay names it and its value, and under 100,000 also says that only a larger one raises the limit on edges and boundaries. Among the settings
   that may be the cause of a failed mesh (Errors), `max_nodes` is named only when the step to 10-node elements failed, `max_face_points` never, and `thin_walls: false`
   not on a refusal by `max_nodes`.
-- Limits on searches (CR [#3630]; the user's approval is open): `Settings` also has `max_find_steps_per_tet`, `max_place_steps_per_tet` and `max_put_backs`, with E8-01's names, ranges and defaults. They guard against a search that doesn't end, so none of them changes a mesh whose searches stay below it.
+- Limits on searches (CR [#3630]; the user approved them on 2026-12-31): `Settings` also has `max_find_steps_per_tet`, `max_place_steps_per_tet` and `max_put_backs`, with E8-01's names, ranges and defaults. They guard against a search that doesn't end, so none of them changes a mesh whose searches stay below it.
 - **One size field per bonded group.** Solids whose faces may bond, directly or through others, are one group. Where any of them has a
   thin wall (E4-05), all of them are meshed under the feature points of all, so an edge two of them have is graded alike. Where two
   bonded faces have different outlines, the overlay triangulates them again at `h`, without the field, so a thin wall bonded over part of

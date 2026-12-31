@@ -4,7 +4,7 @@
 - Revised 2026-12-10 by row AS (plan [#3128], ADR-0012), the backlog of review M1 of plan [#3050]: [#3070], [#3071], [#3072],
   [#3073], [#3075], [#3076], [#3077], [#3118], and two notes the code since the spec makes true (hexes and wedges, the
   request's fields).
-- Amended by CR [#3630] (the user's approval of the phrase is open): of two `job.dat` tables that match an output time, the nearest is taken ([#3182]).
+- Amended by CR [#3630] (the user approved the phrase on 2026-12-31): of two `job.dat` tables that match an output time, the nearest is taken ([#3182]).
 - Source: Hughes, *The Finite Element Method* (Dover reprint of 1987, 2000), ch. 8 (the generalized trapezoidal
   family, the backward-Euler member alpha = 1; first-order accuracy); Zienkiewicz, Taylor and Zhu, *The Finite
   Element Method: Its Basis and Fundamentals*, 7th ed., ch. 3 (the Galerkin conduction and Robin terms

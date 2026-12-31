@@ -60,13 +60,13 @@
   request without it keeps its run id.
   Amended by CR [#3565] (row `settings`; the user asked for the settings on 2026-12-26 and approved the sentences on 2026-12-30): `max_cpu_s` with the error kind
   `cpu_limit`, and `--max-jobs` of the servers, each optional.
-  Amended by CR [#3597] (row `settings`; the user's approval of the sentences is open): `min_size_mm` has a default with `elements_per_turn`. No new error
+  Amended by CR [#3597] (row `settings`; the user approved the sentences on 2026-12-31): `min_size_mm` has a default with `elements_per_turn`. No new error
   kind. A request with `elements_per_turn` and no `min_size_mm` gets another run id; every other request keeps its own.
-  Amended by CR [#3596] (row `settings`; the user's approval of the sentences is open): `cancel` stops a running job, and each job runs in a process of its
+  Amended by CR [#3596] (row `settings`; the user approved the sentences on 2026-12-31): `cancel` stops a running job, and each job runs in a process of its
   own. No new error kind and no run id changes.
-  Amended by CR [#3636] (row `settings`; the user's approval of the sentences is open): `mode_residual` of `modal`, optional. No new error kind, and a
+  Amended by CR [#3636] (row `settings`; the user approved the sentences on 2026-12-31): `mode_residual` of `modal`, optional. No new error kind, and a
   request without it keeps its run id.
-  Amended by CR [#3630] (row `settings`; the user's approval of the sentences is open): `max_find_steps_per_tet`, `max_place_steps_per_tet` and
+  Amended by CR [#3630] (row `settings`; the user approved the sentences on 2026-12-31): `max_find_steps_per_tet`, `max_place_steps_per_tet` and
   `max_put_backs` of `mesh`, each optional. No new error kind, and a request with none keeps its run id.
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
 - Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_mcp::one_call()` (Processor time), `rumi_jobs::JobTable::{submit, status, result, cancel, at_most, waiting}`

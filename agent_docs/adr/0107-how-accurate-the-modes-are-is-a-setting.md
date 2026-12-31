@@ -1,6 +1,6 @@
 # ADR-0107: The caller may choose how accurate the modes are
 
-Status: proposed (built in the pull request that adds this file; CR [#3636])
+Status: accepted (2026-12-31, by the user, on CR [#3636]; built in the pull request that adds this file)
 Date: 2026-12-31
 
 ## Decision

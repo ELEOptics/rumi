@@ -1,6 +1,6 @@
 # E4-06 ([#1226]): Delaunay core
 
-- Status: approved 2026-10-28 ([#1245]). Amended by CR [#3630] (the user's approval of the sentence is open): the last sentence of step 3.
+- Status: approved 2026-10-28 ([#1245]). Amended by CR [#3630] (the user approved the sentence on 2026-12-31): the last sentence of step 3.
 - Source: Bowyer, "Computing Dirichlet tessellations", Comput. J. 24 (1981); Watson, "Computing the n-dimensional
   Delaunay tessellation with application to Voronoi polytopes", Comput. J. 24 (1981); Devillers, Pion, Teillaud,
   "Walking in a triangulation", Int. J. Found. Comput. Sci. 13(2) (2002), the remembering stochastic walk; Edelsbrunner
