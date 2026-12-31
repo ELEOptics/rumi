@@ -1371,6 +1371,7 @@ dependencies = [
  "rumi-core",
  "rumi-jobs",
  "rumi-mesh",
+ "rumi-predicates",
  "rumi-validate",
  "serde",
  "serde_json",

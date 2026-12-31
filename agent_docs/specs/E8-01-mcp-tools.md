@@ -52,12 +52,14 @@
   that. A thermal run whose mesh run was made again with a repair since is `stale_run` (E2-04). No new error kind and no run id changes.
   Amended by CR [#3520] (row `settings`; the user asked for the settings on 2026-12-26 and approved the sentences on 2026-12-27): the *setting* fields of `mesh`, and `within_mm` of a point mount, each optional. No new error kind, and a request
   with none keeps its run id.
-  Amended by CR [#3541] (row `settings`; the user asked for the settings on 2026-12-26, their approval of the sentences is open): `max_nodes` and
+  Amended by CR [#3541] (row `settings`; the user asked for the settings on 2026-12-26 and approved the sentences on 2026-12-30): `max_nodes` and
   `max_face_points` of `mesh`, each optional. No new error kind, and a request with none keeps its run id.
-  Amended by CR [#3550] (row `settings`; the user's approval of the sentences is open): `max_modes` of `modal`, optional. No new error kind, and a
+  Amended by CR [#3550] (row `settings`; the user approved the sentences on 2026-12-30): `max_modes` of `modal`, optional. No new error kind, and a
   request without it keeps its run id.
-  Amended by CR [#3565] (row `settings`; the user asked for the settings on 2026-12-26; their approval of these sentences is open): `max_cpu_s` with the error kind
+  Amended by CR [#3565] (row `settings`; the user asked for the settings on 2026-12-26 and approved the sentences on 2026-12-30): `max_cpu_s` with the error kind
   `cpu_limit`, and `--max-jobs` of the servers, each optional.
+  Amended by CR [#3597] (row `settings`; the user's approval of the sentences is open): `min_size_mm` has a default with `elements_per_turn`. No new error
+  kind. A request with `elements_per_turn` and no `min_size_mm` gets another run id; every other request keeps its own.
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
 - Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_mcp::one_call()` (Processor time), `rumi_jobs::JobTable::{submit, status, result, cancel, at_most, waiting}`
 
@@ -156,7 +158,10 @@ Every tool but `inspect`:
 - `elements_per_turn`: *setting*, `mesher: gmsh`, a whole number of at least 3: how many elements Gmsh aims for around a full circle, so
   a curved face is finer than `size_mm` where 2 pi times its radius over this number is less (`Mesh.MeshSizeFromCurvature`). Default: off. A large number is not refused, up to the 4294967295 that the field holds; the guide says what one costs.
 - `min_size_mm`: *setting*, `mesher: gmsh`, above 0 and at most `size_mm`: the smallest element size Gmsh may aim for
-  (`Mesh.MeshSizeMin`); some elements can still be smaller, for example at a short edge of the part. Default: none.
+  (`Mesh.MeshSizeMin`); some elements can still be smaller, for example at a short edge of the part. Default: `size_mm` / 100 with
+  `elements_per_turn`, written to `params.json` as if it was given; without it, none. At a point where a face's curvature has no limit,
+  `elements_per_turn` alone would ask for elements of no size. When an element has no volume in a mesh with `elements_per_turn`, the refusal ends with
+  "; a larger min_size_mm may avoid it".
 - `max_nodes`: *setting*, either mesher, a whole number from 4 (a tet's) to 4294967295 (the most the field holds, and the in-house mesher numbers nodes
   with 32 bits): the most nodes at element corners in the whole mesh, all parts together. When making the mesh takes more, it is `invalid_mesh`, naming
   the setting when it is given. Default: `inhouse`, 100 for each node of a part's surface, a part at a time; `gmsh`, none.
@@ -622,3 +627,4 @@ empty, the run of before; each bad value `invalid_request` before the lookups).
 [#3541]: https://github.com/ELEOptics/rumi/issues/3541
 [#3550]: https://github.com/ELEOptics/rumi/issues/3550
 [#3565]: https://github.com/ELEOptics/rumi/issues/3565
+[#3597]: https://github.com/ELEOptics/rumi/issues/3597

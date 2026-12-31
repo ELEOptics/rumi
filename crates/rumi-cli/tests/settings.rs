@@ -85,6 +85,20 @@ fn a_setting_given_is_a_run_of_its_own() {
     }
 }
 
+/// Given a bar by Gmsh with `elements_per_turn` and no `min_size_mm`; when it is meshed; then its `params.json` holds a hundredth of
+/// `size_mm`, it is the run that gives that value, and a value of the caller's own is kept.
+/// oracle: spec E8-01, Request fields, `min_size_mm`
+#[test]
+fn elements_per_turn_brings_a_smallest_size() {
+    let runs = fresh("mcp_settings_smallest");
+    let base = json!({"step_path": step("bar.step"), "size_mm": 5.0, "order": "linear", "mesher": "gmsh", "elements_per_turn": 12});
+    let left_out = made("mesh", &base, &runs).run_id;
+    assert_eq!(params(&left_out, &runs)["min_size_mm"], 0.05);
+    let given = |mm: f64| made("mesh", &with(&base, &json!({"min_size_mm": mm})), &runs).run_id;
+    assert_eq!(given(0.05), left_out);
+    assert_eq!(params(&given(0.01), &runs)["min_size_mm"], 0.01);
+}
+
 /// Given a bar whose worst angle is over 15 and under 60 degrees; when `mesh` is asked to warn under 60; then it does, naming 60, and
 /// the run is the default's; given the 0.3 mm sheet, whose mesh is warned of; when the angle is 0; then no angle is warned of.
 /// oracle: closed-form a mesh of a box has a dihedral angle under 60 degrees, since equilateral tets do not fill space

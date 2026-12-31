@@ -637,10 +637,10 @@ pub(crate) struct MeshRequest {
     /// `inhouse` only: `false`, or `{"size_per_thickness", "thinnest_per_size"}`. A wall thinner than `size_mm` over `size_per_thickness` gets elements of `size_per_thickness` times its thickness, unless it is thinner than `thinnest_per_size` times `size_mm`. Absent, 3 and 1/30; `false` meshes every wall at `size_mm`, which is faster and leaves flat elements in a thin wall. Very fine values can take minutes. If the mesh fails with thin walls treated, it is made again at `size_mm` and the result warns.
     #[serde(default)]
     thin_walls: Option<ThinWallsDto>,
-    /// `gmsh` only: how many elements Gmsh aims for around a full circle (a whole number, at least 3), so a face is finer than `size_mm` where its radius is under about `size_mm` x this number / 6.3. Absent, Gmsh does not look at curvature. A large one is not refused, and costs time and memory: on a ball the number of elements grows with its cube, to 2 million at 300. Give `min_size_mm` with it: a tiny fillet asks for tiny elements.
+    /// `gmsh` only: how many elements Gmsh aims for around a full circle (a whole number, at least 3), so a face is finer than `size_mm` where its radius is under about `size_mm` x this number / 6.3. Absent, Gmsh does not look at curvature. A large one is not refused, and costs time and memory: on a ball the number of elements grows with its cube, to 2 million at 300. `min_size_mm` limits how small a tiny fillet makes them.
     #[serde(default, deserialize_with = "elements_per_turn")]
     elements_per_turn: Option<u32>,
-    /// `gmsh` only: the smallest element size Gmsh may aim for, in mm (above 0, at most `size_mm`); some elements can still be smaller, for example at a short edge of the part. Absent, none.
+    /// `gmsh` only: the smallest element size Gmsh may aim for, in mm (above 0, at most `size_mm`); some elements can still be smaller, for example at a short edge of the part. Absent, `size_mm` / 100 with `elements_per_turn`, because a fillet that ends in a point would ask for elements of no size; without it, none.
     #[serde(default)]
     min_size_mm: Option<f64>,
     /// The most nodes at element corners in the whole mesh, all parts together (a whole number from 4 to 4294967295). A mesh that needs more is refused by this name; but the in-house mesher's last pass, which adds nodes to improve elements, only stops adding them there, and the result warns. Absent, `inhouse` allows each part 100 for each node of its surface, and `gmsh` has no limit. A mesh has about 4 to 6 elements for each node. The nodes on the edges of `quadratic` elements are not counted. The surface is made in full before the limit can stop anything.
@@ -1576,7 +1576,7 @@ fn gmsh_error_kind(e: &rumi_mesh_gmsh::Error) -> &'static str {
         E::GmshUnavailable { .. } => "gmsh_unavailable",
         E::GmshFailed { .. } | E::FaceMap { .. } | E::RegionName { .. } => "gmsh_failed",
         E::Setting { .. } => "invalid_request",
-        E::Io(_) | E::Mesh(_) | E::Names(_) | E::Summary(_) => "io",
+        E::Io(_) | E::Mesh(_) | E::NoVolume(_) | E::Names(_) | E::Summary(_) => "io",
         _ => "internal",
     }
 }
