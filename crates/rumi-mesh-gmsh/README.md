@@ -46,6 +46,8 @@ STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subproces
 - `Error::Folded(rumi_validate::Folded)`: a Tet10 mesh with an element folded for a displacement (ADR-0099), from `open_mesh` on a run
   from before the repair, or from `mesh_step` if the repair can't clear a mesh (none is known). Its message starts `invalid mesh`, says
   which element and where, and what to do.
+- `Error::FoldedMixed`: `Error::Folded` on a mesh with cells other than tets; its text advises only a smaller size, as do
+  the repair's text and `mesh_warnings` there.
 - `mesh_warnings(&VolumeMesh) -> Vec<String>`: the milder case on such a run: a Tet10 element folded only where frequencies or the stress
   at the nodes read it. `tests/folded.rs` covers the repair, the refusal and both warnings.
 - `Error::InvalidMesh(Report)`: from `open_mesh` only, never `read_run`: the mesh `open_mesh` read is not a `rumi-validate` pass: it fails a check in

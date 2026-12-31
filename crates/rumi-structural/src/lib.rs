@@ -1138,18 +1138,29 @@ fn static_run(
     if !ties.is_empty() {
         inputs.push(("ties", &ties_bytes));
     }
+    // A mesh of more than tets is refused by the in-house mesher and with linear elements.
+    let (displacement, smaller) = if mesh.is_all_tets() {
+        (
+            "use the in-house mesher, a smaller size, or linear elements",
+            "a smaller size or, for a Gmsh mesh, the in-house mesher",
+        )
+    } else {
+        ("use a smaller size", "a smaller size")
+    };
     refuse_folded(
         mesh,
         SolveFor::Displacement,
-        "No displacement can be solved on this mesh: use the in-house mesher, a smaller size, or linear elements",
+        &format!("No displacement can be solved on this mesh: {displacement}"),
     )?;
     if export != ExportDetail::Faces {
         refuse_folded(
             mesh,
             SolveFor::NodalStress,
-            "The stress at the nodes, which the exports `stress` and `regions` hold, cannot be read on this mesh: \
-             export `faces`, or use a smaller size or, for a Gmsh mesh, the in-house mesher. If an older rumi made the \
-             mesh with Gmsh, start again from the mesh step: such a mesh is now repaired",
+            &format!(
+                "The stress at the nodes, which the exports `stress` and `regions` hold, cannot be read on this mesh: \
+                 export `faces`, or use {smaller}. If an older rumi made the mesh with Gmsh, start again from the mesh \
+                 step: such a mesh is now repaired"
+            ),
         )?;
     }
     let run = Run::start(

@@ -482,3 +482,22 @@ fn the_warning_is_on_stderr_when_the_mesh_is_made_and_reused() {
     assert_eq!(lines[0], lines[1]);
     assert!(lines[0].contains("nodes by up to"), "{lines:?}");
 }
+
+/// Given a mesh folded only at a node, alone and beside a hex; when each is warned of; then the tet mesh's text advises
+/// what it did, and the mixed mesh's only a smaller size: a mixed mesh is refused by the in-house mesher.
+/// oracle: property `mesh` with `hex_solids` refuses `mesher: inhouse`
+#[test]
+fn a_warning_on_a_mixed_mesh_advises_no_mesher() {
+    let mut mesh = open_mesh(&one_tet_run("warned-mixed", 0.3)).unwrap();
+    let tets = mesh_warnings(&mesh);
+    let end = "Where that is needed, use a smaller size or, for a Gmsh mesh, the in-house mesher. If an older rumi made \
+               the mesh with Gmsh, start again from the mesh step: such a mesh is now repaired";
+    assert!(tets[0].ends_with(end), "{tets:?}");
+
+    mesh.hexes.push([0; 8]);
+    let mixed = mesh_warnings(&mesh);
+    let end = "Where that is needed, use a smaller size. If an older rumi made the mesh with Gmsh, start again from the \
+               mesh step: such a mesh is now repaired";
+    assert_eq!(mixed.len(), 1, "{mixed:?}");
+    assert!(mixed[0].ends_with(end), "{mixed:?}");
+}

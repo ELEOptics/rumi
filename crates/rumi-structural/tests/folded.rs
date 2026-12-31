@@ -196,3 +196,93 @@ fn a_modal_run_is_refused_where_the_mass_matrix_reads_a_fold() {
     let (root, _, mesh_run, mesh) = thermal("modal", 0.3);
     run_modal_on_mesh(&mesh, &mesh_run, &input, &root).expect("frequencies");
 }
+
+/// [`one_tet`], and beside it, unless `tets_only`, a unit cube as one hex with its face x = 0 in [`HELD`].
+fn one_tet_beside_a_hex(a: f64, tets_only: bool) -> VolumeMesh {
+    let mut mesh = one_tet(a);
+    if tets_only {
+        return mesh;
+    }
+    let first = mesh.nodes.len();
+    for z in [0.0, 1.0] {
+        for (x, y) in [(0.0, 2.0), (1.0, 2.0), (1.0, 3.0), (0.0, 3.0)] {
+            mesh.nodes.push(Point3 {
+                x: Length::new(x),
+                y: Length::new(y),
+                z: Length::new(z),
+            });
+        }
+    }
+    mesh.hexes.push([0, 1, 2, 3, 4, 5, 6, 7].map(|n| first + n));
+    mesh.regions.push("glass".to_string());
+    mesh
+}
+
+/// Given a folded element alone, then beside a hex, folded at a node (a = 0.3) and where the stiffness reads it
+/// (a = 0.45); when each is solved; then the tet mesh's text advises what it did, and the mixed mesh's only a smaller
+/// size, with `export faces` where that works: the in-house mesher and linear elements both refuse a mixed mesh.
+/// oracle: property `mesh` with `hex_solids` refuses `mesher: inhouse` and `order: linear`
+#[test]
+fn a_refusal_on_a_mixed_mesh_advises_no_mesher_and_no_order() {
+    let materials = materials();
+    let input = StaticInput {
+        t_ref: Temperature::new(290.0),
+        materials: &materials,
+        body_force: [BodyForce::default(); 3],
+        rollers: &CLAMP,
+        mounts: &[],
+        nodal_stress: true,
+    };
+    let cases = [
+        (
+            0.3,
+            false,
+            ". The stress at the nodes, which the exports `stress` and `regions` hold, cannot be read on this mesh: \
+             export `faces`, or use a smaller size. If an older rumi made the mesh with Gmsh, start again from the mesh \
+             step: such a mesh is now repaired",
+        ),
+        (
+            0.45,
+            false,
+            ". No displacement can be solved on this mesh: use a smaller size",
+        ),
+        (
+            0.3,
+            true,
+            ". The stress at the nodes, which the exports `stress` and `regions` hold, cannot be read on this mesh: \
+             export `faces`, or use a smaller size or, for a Gmsh mesh, the in-house mesher. If an older rumi made the \
+             mesh with Gmsh, start again from the mesh step: such a mesh is now repaired",
+        ),
+        (
+            0.45,
+            true,
+            ". No displacement can be solved on this mesh: use the in-house mesher, a smaller size, or linear elements",
+        ),
+    ];
+    for (a, tets_only, advice) in cases {
+        let name = if tets_only { "tet" } else { "mixed" };
+        let root =
+            PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("folded_{name}_{a}_hex"));
+        let _ = std::fs::remove_dir_all(&root);
+        let mesh = one_tet_beside_a_hex(a, tets_only);
+        let mesh_run =
+            Run::create(&root, "gmsh", "test", &[("mesh", name.as_bytes())], &[]).unwrap();
+        let thermal = rumi_thermal::run_steady_on_mesh(
+            &mesh,
+            &mesh_run.id,
+            &[(HELD, Temperature::new(300.0))],
+            &[],
+            &BTreeMap::from([("glass".to_string(), Conductivity::new(1.0))]),
+            HeatGeneration::default(),
+            &root,
+        )
+        .expect("a temperature is solved on the corners");
+        let options = StaticOptions {
+            mesh: Some(&mesh),
+            export: ExportDetail::Stress,
+            ..Default::default()
+        };
+        let text = invalid_mesh(run_static(&thermal, &input, &options, &root));
+        assert!(text.ends_with(advice), "{text:?} does not end {advice:?}");
+    }
+}

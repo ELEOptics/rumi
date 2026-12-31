@@ -91,7 +91,13 @@ fn told(mesh: &VolumeMesh, count: usize, from: &BTreeMap<usize, Point3>) -> Stri
         two_digits(farthest),
         match faces_left(mesh, from) {
             Some(faces) => format!(
-                "off {faces}. Where such a face has to be exact, use the in-house mesher or a smaller size"
+                "off {faces}. Where such a face has to be exact, use {}",
+                // The in-house mesher refuses a mesh of more than tets.
+                if mesh.is_all_tets() {
+                    "the in-house mesher or a smaller size"
+                } else {
+                    "a smaller size"
+                }
             ),
             None => "none off an outer face or one between two regions".to_string(),
         }
@@ -448,6 +454,20 @@ mod tests {
                 assert!(text.contains(part), "{text:?} lacks {part:?}");
             }
         }
+    }
+
+    /// Given a folded element beside a pyramid, as in the Gmsh mesh around joined lenses; when it is repaired; then the
+    /// text advises a smaller size and no mesher.
+    /// oracle: property `mesh` with `hex_solids` refuses `mesher: inhouse`
+    #[test]
+    fn a_repair_beside_a_pyramid_advises_no_mesher() {
+        let mut mesh = mesh_of(&[bent(0.0, 0.3)]);
+        mesh.pyramids.push([0, 1, 2, 3, 4]);
+        let text = straighten(&mut mesh, TET10_REPAIRED).expect("a folded element");
+        assert!(
+            text.ends_with("Where such a face has to be exact, use a smaller size"),
+            "{text}"
+        );
     }
 
     /// Given an element that is close to folded but isn't; when its mesh is repaired; then nothing changes. Given it beside

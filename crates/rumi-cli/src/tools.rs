@@ -1590,7 +1590,7 @@ pub(crate) fn schema<T: JsonSchema>() -> Value {
 fn gmsh_error_kind(e: &rumi_mesh_gmsh::Error) -> &'static str {
     use rumi_mesh_gmsh::Error as E;
     match e {
-        E::InvalidMesh(_) | E::Folded(_) => "invalid_mesh",
+        E::InvalidMesh(_) | E::Folded(_) | E::FoldedMixed(_) => "invalid_mesh",
         E::GmshUnavailable { .. } => "gmsh_unavailable",
         E::GmshFailed { .. } | E::FaceMap { .. } | E::RegionName { .. } => "gmsh_failed",
         E::Setting { .. } => "invalid_request",
@@ -1910,6 +1910,11 @@ const OF_THE_GMSH_MESH: &str = "This is of the Gmsh mesh before hex_solids repla
 const OF_THE_REST: &str = "This is of the Gmsh mesh of the part around the hex_solids lenses, which were joined to \
                            it afterwards: the hexahedra and wedges are not in it, and no repair moved them";
 
+/// Follows a repeated text that advises the in-house mesher: the Gmsh run of a tied mesh is all tets, so its text is
+/// written with that advice, which the mesh with its lenses replaced refuses.
+const NO_IN_HOUSE: &str =
+    "With hex_solids only a smaller size_mm helps: mesher: inhouse takes no hex_solids";
+
 /// What the mesh run `run` (request `field`) warns of, by its mesher. A `hex-lenses` run keeps nothing of its own: it
 /// gives what the Gmsh run it was made from keeps, and says which mesh this is of (before the lenses were replaced, or of
 /// the part the lenses were joined to: only a joined run has the input `solids.json`), also on stderr, where the Gmsh
@@ -1925,11 +1930,16 @@ fn run_warnings(run: &Run, field: &str, runs_root: &Path) -> Result<Vec<String>,
             } else {
                 OF_THE_GMSH_MESH
             };
-            let mut texts = Vec::new();
+            let (mut texts, mut taken_back) = (Vec::new(), false);
             for made_from in &run.manifest.upstream {
                 let gmsh_run = open_run(field, made_from.as_str(), runs_root)?;
                 for text in run_warnings(&gmsh_run, field, runs_root)? {
-                    texts.push(format!("{text}. {of}"));
+                    if text.contains("in-house mesher") {
+                        texts.push(format!("{text}. {of}. {NO_IN_HOUSE}"));
+                        taken_back = true;
+                    } else {
+                        texts.push(format!("{text}. {of}"));
+                    }
                 }
             }
             if !texts.is_empty() {
@@ -1937,6 +1947,12 @@ fn run_warnings(run: &Run, field: &str, runs_root: &Path) -> Result<Vec<String>,
                 let _ = std::io::Write::write_fmt(
                     &mut std::io::stderr(),
                     format_args!("warning: {of}\n"),
+                );
+            }
+            if taken_back {
+                let _ = std::io::Write::write_fmt(
+                    &mut std::io::stderr(),
+                    format_args!("warning: {NO_IN_HOUSE}\n"),
                 );
             }
             Ok(texts)
@@ -2005,7 +2021,11 @@ pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolErr
             return Err(err(gmsh_error_kind(&e), e.to_string()));
         }
         if let Some(folded) = rumi_validate::folded(&mesh, rumi_validate::SolveFor::Displacement) {
-            let e = rumi_mesh_gmsh::Error::Folded(folded);
+            let e = if mesh.is_all_tets() {
+                rumi_mesh_gmsh::Error::Folded(folded)
+            } else {
+                rumi_mesh_gmsh::Error::FoldedMixed(folded)
+            };
             return Err(err(gmsh_error_kind(&e), e.to_string()));
         }
         // Worst first: lowest aspect ratio, ties by tet index (the order of `Inspection::worst`).
@@ -3813,6 +3833,40 @@ mod tests {
                 "{rest}"
             );
         }
+    }
+
+    /// Given the triplet at 3.9 mm, where the Gmsh mesh is repaired; when `mesh` runs with its lenses as `hex_solids`
+    /// and without; then the mixed mesh's repair text is followed by what takes back the advice of the in-house mesher,
+    /// and the all-tet mesh's is not; and the mixed mesh's low-angle text advises only a smaller size.
+    /// oracle: property `mesh` with `hex_solids` refuses `mesher: inhouse`; `inspect` refuses a `hex-lenses` run
+    #[test]
+    fn no_text_of_a_hex_lens_mesh_leaves_the_in_house_mesher_advised() {
+        let root = time_root("no_text_of_a_hex_lens_mesh_leaves_the_in_house_mesher_advised");
+        let mut mixed = hex_lens_mesh();
+        mixed["size_mm"] = json!(3.9);
+        mixed["warn_angle_deg"] = json!(70);
+        let mut tets = mixed.clone();
+        tets.as_object_mut().unwrap().remove("hex_solids");
+        let warnings = |req: &Value| -> Vec<String> {
+            let result = mesh(&req.to_string(), &root).unwrap().result;
+            (result["warnings"].as_array().unwrap().iter())
+                .map(|w| w.as_str().unwrap().to_string())
+                .collect()
+        };
+        let take_back =
+            "With hex_solids only a smaller size_mm helps: mesher: inhouse takes no hex_solids";
+        let told = warnings(&mixed);
+        assert_eq!(told.len(), 2, "{told:?}");
+        assert!(told[0].contains("in-house mesher"), "{told:?}");
+        assert!(told[0].ends_with(take_back), "{told:?}");
+        assert!(
+            told[1].ends_with(
+                "Mesh again with a smaller size_mm, or check that the results you need are not near them."
+            ),
+            "{told:?}"
+        );
+        let told = warnings(&tets);
+        assert!(!told.iter().any(|w| w.contains(take_back)), "{told:?}");
     }
 
     /// Given a flat tet, a corner tet with legs 1, 1 and 0.1 mm, and a wedge whose section has a smaller angle

@@ -83,6 +83,9 @@ pub enum Error {
     /// known), which [`mesh_step`] passes through. `Display` starts with `invalid mesh`, says how many there are and where
     /// the first is, and what to do instead.
     Folded(Folded),
+    /// [`Error::Folded`] on a mesh with cells other than tets (lenses left out, with quads and pyramids on their rims):
+    /// its text advises neither the in-house mesher nor linear elements, which such a mesh refuses.
+    FoldedMixed(Folded),
 }
 
 /// How many violations [`Error::InvalidMesh`] displays before `; and <k> more`.
@@ -132,6 +135,11 @@ impl std::fmt::Display for Error {
                 "invalid mesh: {folded}. No displacement can be solved on this mesh. If an older rumi made it, start again \
                  from the mesh step: such a mesh is now repaired. Otherwise use the in-house mesher, a smaller size, or \
                  linear elements (they give the same temperature, but a less accurate displacement)"
+            ),
+            Error::FoldedMixed(folded) => write!(
+                f,
+                "invalid mesh: {folded}. No displacement can be solved on this mesh. If an older rumi made it, start again \
+                 from the mesh step: such a mesh is now repaired. Otherwise use a smaller size"
             ),
         }
     }
@@ -568,9 +576,14 @@ pub fn mesh_warnings(mesh: &VolumeMesh) -> Vec<String> {
         (None, Some(s)) => (s, "not the stress at the nodes"),
         (Some(f), None) => (f, "not frequencies"),
     };
+    // The in-house mesher refuses a mesh of more than tets.
+    let smaller = if mesh.is_all_tets() {
+        "a smaller size or, for a Gmsh mesh, the in-house mesher"
+    } else {
+        "a smaller size"
+    };
     vec![format!(
-        "{found}. A displacement can be solved on this mesh, but {lost}. Where that is needed, use a smaller size or, \
-         for a Gmsh mesh, the in-house mesher. If an older rumi made the mesh with Gmsh, start again from the mesh \
+        "{found}. A displacement can be solved on this mesh, but {lost}. Where that is needed, use {smaller}. If an older rumi made the mesh with Gmsh, start again from the mesh \
          step: such a mesh is now repaired"
     )]
 }
@@ -647,7 +660,12 @@ fn pass_checks(mesh: &VolumeMesh) -> Result<(), Error> {
 
 /// Refuses a mesh on which no displacement can be solved (ADR-0099).
 fn refuse_folded(mesh: &VolumeMesh) -> Result<(), Error> {
-    folded(mesh, SolveFor::Displacement).map_or(Ok(()), |folded| Err(Error::Folded(folded)))
+    let refused = if mesh.is_all_tets() {
+        Error::Folded
+    } else {
+        Error::FoldedMixed
+    };
+    folded(mesh, SolveFor::Displacement).map_or(Ok(()), |folded| Err(refused(folded)))
 }
 
 /// Runs a read of `path`, putting the path in the error text.
@@ -1303,6 +1321,38 @@ $Elements\n2 5 1 5\n\
         assert_eq!(warnings, mesh_warnings(&made));
         let note = note_of(&dir).unwrap();
         assert_eq!((note.warnings, note.repaired_to), (warnings, None));
+    }
+
+    /// Given a mesh on which no displacement can be solved, of tets alone and with a hex; when it is refused; then the
+    /// tet mesh's text advises what it did, and the mixed mesh's only a smaller size.
+    /// oracle: property `mesh` with `hex_solids` refuses `mesher: inhouse` and `order: linear`
+    #[test]
+    fn a_refusal_of_a_mixed_mesh_advises_no_mesher_and_no_order() {
+        let (_, mut mesh) = (1..500)
+            .map(|k| flat_tet_run(f64::from(k) / 7.0))
+            .find(|(_, mesh)| folded(mesh, SolveFor::Displacement).is_some())
+            .expect("one that rounds to a det J that is not positive");
+        let tets = refuse_folded(&mesh)
+            .expect_err("a folded element")
+            .to_string();
+        assert!(
+            tets.ends_with(
+                "Otherwise use the in-house mesher, a smaller size, or linear elements (they give the same temperature, \
+                 but a less accurate displacement)"
+            ),
+            "{tets}"
+        );
+        mesh.hexes.push([0; 8]);
+        let mixed = refuse_folded(&mesh)
+            .expect_err("a folded element")
+            .to_string();
+        assert!(
+            mixed.ends_with(
+                "If an older rumi made it, start again from the mesh step: such a mesh is now repaired. Otherwise use a \
+                 smaller size"
+            ),
+            "{mixed}"
+        );
     }
 
     /// #646: `read_run` is `open_mesh` without its `validate`: a run whose `mesh.msh` holds one tet twice
