@@ -180,3 +180,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-31 headless: CR #3629 accepted: `rumi-mesh`'s README says what the checks do with pyramids, in #3578 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-31 headless: CR #3631 accepted: `rumi-mesh-gmsh`'s README gains quad rims, in #3583 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-31 headless: #3583's test does not pin a run's id as a constant: its worker showed once that the id did not change, and a constant would make each later edit of `mesh.py` a changed assertion (ADR-0011) (row: Split, CR triage, commit order, wave dispatch).
+- 2026-12-31 headless: #3581's worker stopped before any change: the auto-mode classifier gave no verdict on two read-only commands. The item stays open and the next run dispatches it again (row: Split, CR triage, commit order, wave dispatch).
