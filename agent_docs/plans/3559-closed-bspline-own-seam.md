@@ -123,3 +123,4 @@ The acceptance tests are written and passed in the item's one commit, never comm
 - 2026-12-30 #3618 (user): accept
 - 2026-12-30 CR #3617 (user, #3618): accept. Item #3619; the constraint "Spec E3-06 stays as it is" ends with it.
 - 2026-12-30 headless: review M1 round 4: 1 blocking, more passages in specs E3-06 and E3-05 that put a pole's trim on the pole's row, CR #3620, with the round's two backlog findings in it (same text). The specs are Core, so it goes to the user on #3621. The code has no open finding (row: Split, CR triage, commit order, wave dispatch).
+- 2026-12-30 #3621 (user): accept
