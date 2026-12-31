@@ -66,12 +66,13 @@ distance. B-rep entities carry a local `DistTol` (Jackson-style). Defaults live 
 - Derivative order requested explicitly; functions return `[S, S_u, S_v, S_uu, S_uv, S_vv]` in that order.
 
 ## Meshes
-- Node and element ordering follows VTK cell types: Tet4 = VTK_TETRA (10), Tet10 = VTK_QUADRATIC_TETRA (24), Hex8 = 12, Hex20 = 25, Wedge6 = 13, Tri3 = 5, Tri6 = 22, Quad4 = VTK_QUAD (9).
+- Node and element ordering follows VTK cell types: Tet4 = VTK_TETRA (10), Tet10 = VTK_QUADRATIC_TETRA (24), Hex8 = 12, Hex20 = 25, Wedge6 = 13, Pyramid5 = VTK_PYRAMID (14), Tri3 = 5, Tri6 = 22, Quad4 = VTK_QUAD (9).
 - Positive orientation: signed volume > 0 for every volume element; surface triangles oriented with outward normal.
 - Face tags are strings inherited from `rumi-brep` face tags. Never renumber. Optical surfaces are tagged `opt:<surface_id>` where `surface_id` matches the phos-core surface id. rumi treats tags as opaque strings.
 - A surface-mesh face whose `rumi-brep` face has no tag is tagged `brep:<face index>` (`FaceId::index()` in the meshed `Brep`; stable for that `Brep` only, never stored; ADR-0032).
 - In a mesh of more than one solid, an untagged face `i` of solid `k` (its index in `StepModel::solids`) is `brep:<k>:<i>`; a wholly bonded face has no tag and the indices keep their gaps (ADR-0054).
 - Hex8 and Wedge6 have positive signed volume too: a hex's face 0-1-2-3 is counter-clockwise seen from face 4-5-6-7, a wedge's triangle 0-1-2 counter-clockwise seen from triangle 3-4-5. Quad4 boundary faces are outward (counter-clockwise seen from outside), in `boundary_quads` beside `boundary` (ADR-0058).
+- Pyramid5 has positive signed volume too: nodes 0-1-2-3 are the quadrilateral base, counter-clockwise seen from the apex, node 4 (ADR-0106).
 - Quality metrics reported: min dihedral angle (deg), max aspect ratio, min scaled Jacobian.
 
 ## Zernike
