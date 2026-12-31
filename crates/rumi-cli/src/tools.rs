@@ -1144,7 +1144,7 @@ impl MeshRequest {
 #[serde(deny_unknown_fields)]
 #[schemars(crate = "rmcp::schemars")]
 pub(crate) struct InspectRequest {
-    /// 64-hex id of a `mesh` run (mesher gmsh or inhouse) under the runs root.
+    /// 64-hex id of a `mesh` run (mesher gmsh or inhouse) under the runs root; a run with `hex_solids`, or one that holds pyramids, is `not_implemented`.
     mesh_run_id: String,
     /// How many worst elements the report lists (default 10).
     #[serde(default = "default_worst")]
@@ -3039,6 +3039,23 @@ mod tests {
         assert_eq!(r.mesher, MesherDto::Inhouse);
         let e = parse::<MeshRequest>(&format!(r#"{{{base}, "mesher": "tetgen"}}"#)).unwrap_err();
         assert_eq!(e.kind, "invalid_request");
+    }
+
+    /// Given `inspect`'s request schema; when `mesh_run_id`'s description is read; then it says that a run with
+    /// `hex_solids`, or one that holds pyramids, is `not_implemented`.
+    /// oracle: spec E8-01 `inspect`, which runs it refuses
+    #[test]
+    fn inspect_schema_names_the_refused_runs() {
+        let schema = schema::<InspectRequest>();
+        let text = schema["properties"]["mesh_run_id"]["description"]
+            .as_str()
+            .unwrap();
+        assert!(
+            text.contains(
+                "a run with `hex_solids`, or one that holds pyramids, is `not_implemented`"
+            ),
+            "{text}"
+        );
     }
 
     /// Given a `structural_static` request's roller on `z = -2` fixing `z`, a face mount holding x and a point
