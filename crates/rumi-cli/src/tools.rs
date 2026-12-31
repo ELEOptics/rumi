@@ -711,6 +711,19 @@ fn max_modes<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<u32>, D
     whole(from, "max_modes", 1)
 }
 
+/// `mode_residual` of a [`ModalRequest`]: refused by its name when it is no number above 0 and below 1.
+fn mode_residual<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<f64>, D::Error> {
+    let Some(given) = Option::<Value>::deserialize(from)? else {
+        return Ok(None);
+    };
+    match given.as_f64().filter(|r| *r > 0.0 && *r < 1.0) {
+        Some(r) => Ok(Some(r)),
+        None => Err(D::Error::custom(format!(
+            "mode_residual: {given} must be a number above 0 and below 1"
+        ))),
+    }
+}
+
 /// `thin_walls` of a [`MeshRequest`].
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
 #[serde(
@@ -2805,6 +2818,9 @@ pub(crate) struct ModalRequest {
     /// The most `modes` may be (a whole number from 1 to 4294967295; a model has at most as many modes as free displacement components). Absent, 100 (`rumi_core::tolerance::MODAL_MAX_MODES`). Many modes are slow: 100 on 33,000 free components take over 100 s, and their memory grows with the components times the modes.
     #[serde(default, deserialize_with = "max_modes")]
     max_modes: Option<u32>,
+    /// How accurate a mode must be when the solve stops: the largest residual, a number above 0 and below 1. Absent, 1e-6 (`rumi_core::tolerance::MODAL_RESIDUAL`). For frequencies only, 1e-3 can take less than half of the time on a part whose modes lie close together; shapes, effective masses and above all a `base_shake` lose more accuracy than frequencies. Part of the run id when given.
+    #[serde(default, deserialize_with = "mode_residual")]
+    mode_residual: Option<f64>,
     /// A random base shake; adds each face node's and each face's RMS displacement relative to the base (default none).
     #[serde(default)]
     base_shake: Option<BaseShakeDto>,
@@ -2961,9 +2977,9 @@ pub(crate) fn modal(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError
         modes: req.modes,
         base_shake: shake.as_ref(),
     };
-    let run =
-        rumi_structural::run_modal_at_most(&mesh, &mesh_run.id, &input, req.max_modes, runs_root)
-            .map_err(|e| core_error(&e))?;
+    let (most, residual) = (req.max_modes, req.mode_residual.map(Ratio::new));
+    let run = rumi_structural::run_modal_to(&mesh, &mesh_run.id, &input, most, residual, runs_root)
+        .map_err(|e| core_error(&e))?;
     supported(run.as_str(), runs_root)
 }
 

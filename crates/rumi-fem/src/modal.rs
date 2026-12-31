@@ -322,10 +322,9 @@ struct Converged {
 }
 
 /// The error of a solve that `rounds` iterations did not finish, which names the condition that failed: the residual, or where every residual
-/// is small enough, the change of the eigenvalue. Fewer modes can help the first, not the second, whose rounding stays. `residual` and `drift` hold one number for each mode wanted, `drift` the last change of its
+/// is small enough, the change of the eigenvalue; and the residual `wanted`, by the name of the setting. Fewer modes can help the first, not the second, whose rounding stays. `residual` and `drift` hold one number for each mode wanted, `drift` the last change of its
 /// eigenvalue over the change allowed.
-fn not_converged(rounds: usize, residual: &[f64], drift: &[f64]) -> Error {
-    let wanted = MODAL_RESIDUAL.ratio().value();
+fn not_converged_to(wanted: f64, rounds: usize, residual: &[f64], drift: &[f64]) -> Error {
     // How many are over the limit (or not a number), and which is the largest.
     let over = |values: &[f64], limit: f64| {
         let n = values.iter().filter(|v| v.is_nan() || **v > limit).count();
@@ -360,8 +359,16 @@ fn not_converged(rounds: usize, residual: &[f64], drift: &[f64]) -> Error {
         ""
     };
     Error::Modes {
-        detail: format!("{count} mode{s} did not converge in {rounds} iterations: {why}{advice}"),
+        detail: format!(
+            "{count} mode{s} did not converge in {rounds} iterations: {why}{advice} (mode_residual {wanted:e})"
+        ),
     }
+}
+
+/// [`not_converged_to`] the default residual.
+#[cfg(test)]
+fn not_converged(rounds: usize, residual: &[f64], drift: &[f64]) -> Error {
+    not_converged_to(MODAL_RESIDUAL.ratio().value(), rounds, residual, drift)
 }
 
 /// The refusal of a mode that rounding hides: `mode` counts from 1, `low` is its eigenvalue over its scale, and the supports leave
@@ -377,8 +384,8 @@ fn too_low(mode: usize, low: f64, motions: usize) -> Error {
     }
 }
 
-/// The lowest `count` eigenpairs of `K x = λ M x` (lower triangles, `n × n`, `count ≤ n`), ADR-0066's
-/// iteration. `scale` is `tr(K) / tr(M)`, and the first `motions` modes may be rigid-body modes.
+/// [`iterate_to`] the default residual.
+#[cfg(test)]
 fn iterate(
     k: &Symmetric,
     m: &Symmetric,
@@ -390,13 +397,31 @@ fn iterate(
 }
 
 /// [`iterate`] in at most `rounds` iterations.
+#[cfg(test)]
 fn iterate_at_most(
+    k: &Symmetric,
+    m: &Symmetric,
+    scale: f64,
+    asked: (usize, usize),
+    rounds: usize,
+) -> Result<Converged, Error> {
+    let wanted = MODAL_RESIDUAL.ratio().value();
+    iterate_to(k, m, scale, asked, rounds, wanted)
+}
+
+/// The lowest `count` eigenpairs of `K x = λ M x` (lower triangles, `n × n`, `count ≤ n`), ADR-0066's
+/// iteration. `scale` is `tr(K) / tr(M)`, and the first `motions` modes may be rigid-body modes. It ends when each residual is at most `wanted`
+/// and each eigenvalue moved by at most as much less of itself as the defaults of the two limits are apart (ADR-0107), or fails after `rounds`
+/// iterations.
+fn iterate_to(
     k: &Symmetric,
     m: &Symmetric,
     scale: f64,
     (count, motions): (usize, usize),
     rounds: usize,
+    wanted: f64,
 ) -> Result<Converged, Error> {
+    let settled = wanted * (MODAL_EIGENVALUE.ratio().value() / MODAL_RESIDUAL.ratio().value());
     let n = k.n();
     let mu = MODAL_SHIFT.ratio().value() * scale;
     let least = MODAL_LEAST.ratio().value();
@@ -483,13 +508,12 @@ fn iterate_at_most(
                 if i < motions && lambda[i] <= MODAL_RIGID.ratio().value() * scales[i] {
                     return 0.0;
                 }
-                let allowed = (MODAL_EIGENVALUE.ratio().value() * lambda[i].abs())
-                    .max(MODAL_ROUND_OFF.ratio().value() * scales[i]);
+                let allowed =
+                    (settled * lambda[i].abs()).max(MODAL_ROUND_OFF.ratio().value() * scales[i]);
                 (previous.as_ref()).map_or(f64::INFINITY, |p| (lambda[i] - p[i]).abs() / allowed)
             })
             .collect();
-        let done =
-            (0..count).all(|i| residual[i] <= MODAL_RESIDUAL.ratio().value() && drift[i] <= 1.0);
+        let done = (0..count).all(|i| residual[i] <= wanted && drift[i] <= 1.0);
         // A mode's own scale is known once the mode is.
         if (done || iteration >= rounds)
             && let Some(i) = (motions..count).find(|&i| lambda[i] <= least * scales[i])
@@ -506,7 +530,7 @@ fn iterate_at_most(
             });
         }
         if iteration >= rounds {
-            return Err(not_converged(rounds, &residual, &drift));
+            return Err(not_converged_to(wanted, rounds, &residual, &drift));
         }
         previous = Some(lambda);
         // A wide search divides by what little the new vectors add, which can bring in as much rounding as it gains. The search of one block
@@ -518,7 +542,7 @@ fn iterate_at_most(
         if iteration >= SLOW && !stalled {
             // A mode whose residual is small enough stays in the last block, and nothing more is sought for it: what the solve and the
             // direction add to it is rounding.
-            sought.retain(|&i| i >= count || residual[i] > MODAL_RESIDUAL.ratio().value());
+            sought.retain(|&i| i >= count || residual[i] > wanted);
             if wide && y.len() > q {
                 let beyond: Vec<Vec<f64>> = sought.iter().map(|&i| c[i][q..].to_vec()).collect();
                 direction = combine(&y[q..], &beyond);
@@ -578,8 +602,36 @@ pub fn solve_modes_at_most(
     count: usize,
     most: usize,
 ) -> Result<Modes, Error> {
-    let exact = MassQuadrature::Exact;
-    solve_modes_of(mesh, material, density, held, count, exact, most)
+    let residual = MODAL_RESIDUAL.ratio();
+    solve_modes_to(mesh, material, density, held, count, most, residual)
+}
+
+/// [`solve_modes_at_most`] with modes as accurate as `residual` asks, above 0 and below 1, instead of
+/// `rumi_core::tolerance::MODAL_RESIDUAL`; the limit on an eigenvalue's last change goes along, a thousandth of it (ADR-0107). A larger one
+/// takes fewer iterations. A frequency's error goes with its square, a shape's with the residual itself over the gap to the next mode, and a base
+/// shake's response follows the shapes. Any other `residual`, and a solve that doesn't get there, is [`Error::Modes`], which names it
+/// `mode_residual`.
+pub fn solve_modes_to(
+    mesh: &VolumeMesh,
+    material: &[ElasticMaterial],
+    density: &[Density],
+    held: &[(usize, Axis)],
+    count: usize,
+    most: usize,
+    residual: Ratio,
+) -> Result<Modes, Error> {
+    let residual = residual.value();
+    if !(residual > 0.0 && residual < 1.0) {
+        return Err(Error::Modes {
+            detail: format!("mode_residual: {residual:e} must be a number above 0 and below 1"),
+        });
+    }
+    let asked = Asked {
+        count,
+        most,
+        residual,
+    };
+    solve_modes_of(mesh, material, density, held, asked, MassQuadrature::Exact)
 }
 
 /// [`solve_modes`] with the element mass integrated by `quadrature`: [`MassQuadrature::Exact`] is
@@ -593,19 +645,30 @@ pub fn solve_modes_with(
     count: usize,
     quadrature: MassQuadrature,
 ) -> Result<Modes, Error> {
-    let most = MODAL_MAX_MODES;
-    solve_modes_of(mesh, material, density, held, count, quadrature, most)
+    let asked = Asked {
+        count,
+        most: MODAL_MAX_MODES,
+        residual: MODAL_RESIDUAL.ratio().value(),
+    };
+    solve_modes_of(mesh, material, density, held, asked, quadrature)
 }
 
-/// [`solve_modes_with`] of at most `most` modes.
+/// How many modes are asked for, the most there may be, and the residual each must get down to.
+#[derive(Clone, Copy)]
+struct Asked {
+    count: usize,
+    most: usize,
+    residual: f64,
+}
+
+/// [`solve_modes_with`] of the modes `asked` for.
 fn solve_modes_of(
     mesh: &VolumeMesh,
     material: &[ElasticMaterial],
     density: &[Density],
     held: &[(usize, Axis)],
-    count: usize,
+    asked: Asked,
     quadrature: MassQuadrature,
-    most: usize,
 ) -> Result<Modes, Error> {
     crate::tets_only(mesh, "modes on a mesh with hexes or wedges")?;
     if material.len() != mesh.tets.len() {
@@ -623,19 +686,23 @@ fn solve_modes_of(
         t_ref: Temperature::new(0.0),
         body_force: &body_force,
     };
-    modes_of(mesh, density, held, (count, most), quadrature, |xyz, e| {
+    modes_of(mesh, density, held, asked, quadrature, |xyz, e| {
         elastic::element_system(mesh, xyz, e, &material[e], &loads, [0.0; 3])
             .map(|(nodes, ke, _)| (nodes, ke))
     })
 }
 
 /// [`solve_modes`] for any element stiffness: `stiffness(xyz, e)` gives tet `e`'s nodes and stiffness
-/// for `xyz` the node coordinates in m; `count` modes, refused over `most`. The part that does not know the material.
+/// for `xyz` the node coordinates in m; `asked.count` modes, refused over `asked.most`. The part that does not know the material.
 fn modes_of(
     mesh: &VolumeMesh,
     density: &[Density],
     held: &[(usize, Axis)],
-    (count, most): (usize, usize),
+    Asked {
+        count,
+        most,
+        residual,
+    }: Asked,
     quadrature: MassQuadrature,
     stiffness: impl Fn(&[Xyz], usize) -> Result<ElementStiffness, Error>,
 ) -> Result<Modes, Error> {
@@ -722,7 +789,8 @@ fn modes_of(
     }
     let scale = trace_k / trace_m;
     let motions = free_motions(mesh, &xyz, held);
-    let converged = iterate(&k, &m, scale, count, motions)?;
+    let rounds = MODAL_MAX_ITERATIONS;
+    let converged = iterate_to(&k, &m, scale, (count, motions), rounds, residual)?;
 
     let rigid = converged
         .lambda
