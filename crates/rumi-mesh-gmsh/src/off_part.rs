@@ -53,9 +53,10 @@ impl Part {
     /// compared, because `rumi-step` does not read it. Empty for a mesh that follows its part.
     ///
     /// A face between two bonded solids is no boundary face, so it is not looked at; nor are those whose tags `between` names, which
-    /// a mesh that joins its solids by ties lists. The advice depends on the `settings` the mesh was made with.
-    pub(crate) fn warnings(
+    /// a mesh that joins its solids by ties lists. The advice depends on the `settings` and the `size` the mesh was made with.
+    pub(crate) fn warnings_at(
         self,
+        size: Length,
         mesh: &VolumeMesh,
         between: &[&str],
         settings: &GmshSettings,
@@ -63,7 +64,8 @@ impl Part {
         let unread = match self.0.join() {
             Ok(Ok(model)) => {
                 let faces = model.solids.iter().flat_map(|s| faces(&s.brep));
-                return compared(&faces.collect::<Vec<_>>(), mesh, between, settings);
+                let faces: Vec<_> = faces.collect();
+                return compared_at(size, &faces, mesh, between, settings);
             }
             Ok(Err(e)) => format!("rumi cannot read the STEP file ({e})"),
             Err(_) => "rumi failed while it read the STEP file".to_string(),
@@ -73,10 +75,28 @@ impl Part {
              most half its radius"
         )]
     }
+
+    /// [`Self::warnings_at`] a size so small that the smallest size it gives by default is in no one's way.
+    #[cfg(test)]
+    fn warnings(self, mesh: &VolumeMesh, between: &[&str], settings: &GmshSettings) -> Vec<String> {
+        self.warnings_at(Length::new(0.0), mesh, between, settings)
+    }
 }
 
 /// [`Part::warnings`] of a part with these `faces`.
+#[cfg(test)]
 fn compared(
+    faces: &[PartFace],
+    mesh: &VolumeMesh,
+    between: &[&str],
+    settings: &GmshSettings,
+) -> Vec<String> {
+    compared_at(Length::new(0.0), faces, mesh, between, settings)
+}
+
+/// [`Part::warnings_at`] of a part with these `faces`.
+fn compared_at(
+    size: Length,
     faces: &[PartFace],
     mesh: &VolumeMesh,
     between: &[&str],
@@ -114,7 +134,8 @@ fn compared(
     }
     let of = mesh_faces.len();
     let all_tets = mesh.hexes.is_empty() && mesh.wedges.is_empty();
-    let mut texts: Vec<String> = far_text(&far, of, all_tets, settings).into_iter().collect();
+    let mut texts: Vec<String> =
+        (far_text(&far, of, all_tets, size, settings).into_iter()).collect();
     if !unknown.is_empty() {
         let named: Vec<String> = unknown
             .iter()
@@ -137,17 +158,31 @@ fn compared(
 
 /// The text of the faces a mesh lies `far` off, `of` as many as were looked at; `None` when there are none. Only for a mesh of `all_tets` does
 /// it name the in-house mesher, which takes no `hex_solids`. A caller with `hex_solids` sees that text too, on stderr, before its solids are
-/// replaced, so it says so. It names no setting that the mesh was made with already, and a smallest size that stands in the way.
-fn far_text(far: &[FarFace], of: usize, all_tets: bool, settings: &GmshSettings) -> Option<String> {
+/// replaced, so it says so. It names no setting that the mesh was made with already, and a smallest size that stands in the way: one to leave out,
+/// or, where the default at the mesh's size `made_at` would stand in the way too, one to make smaller.
+fn far_text(
+    far: &[FarFace],
+    of: usize,
+    all_tets: bool,
+    made_at: Length,
+    settings: &GmshSettings,
+) -> Option<String> {
     let first = (far.iter()).max_by(|a, b| a.worst.off.total_cmp(&b.worst.off))?;
     let tightest = far.iter().map(|f| f.tightest).fold(f64::INFINITY, f64::min);
     // Half the radius, not the radius that `MESH_OFF_RADIUS` allows: Gmsh overshoots its size (ADR-0101).
     let (size, all) = (mm(first.tightest / 2.0), mm(tightest / 2.0));
-    let held = (settings.min_size).is_some_and(|least| least.value() > tightest / 2.0);
-    let without = if held {
-        "without min_size_mm, which keeps the elements too large there, and "
+    let default = made_at.value() / GmshSettings::SIZE_OVER_LEAST;
+    let held = (settings.min_size).map_or(default, Length::value) > tightest / 2.0;
+    let least = if !held {
+        String::new()
+    } else if default > tightest / 2.0 {
+        format!(
+            "with a min_size_mm of {all} mm or less, because a larger one, or size_mm / {} when it is left out, keeps the elements \
+             too large there, and ",
+            GmshSettings::SIZE_OVER_LEAST
+        )
     } else {
-        ""
+        "without min_size_mm, which keeps the elements too large there, and ".to_string()
     };
     let turns = if !held && settings.elements_per_turn.is_some_and(|n| n >= PER_TURN) {
         String::new()
@@ -170,7 +205,7 @@ fn far_text(far: &[FarFace], of: usize, all_tets: bool, settings: &GmshSettings)
     Some(format!(
         "the mesh lies far off the part on {} of its {of} faces: its elements are too large for the radius there. \
          The worst is {:?}, {} mm off at a radius of {} mm, near ({:.3}, {:.3}, {:.3}) mm. The mesh has another shape there than \
-         the part, which changes mass, stiffness and stress. Mesh again {without}{turns}with an element size of {size}{in_house}; or \
+         the part, which changes mass, stiffness and stress. Mesh again {least}{turns}with an element size of {size}{in_house}; or \
          check that the results you need do not depend on these faces",
         far.len(),
         first.tag,
@@ -791,6 +826,43 @@ mod tests {
             let advice = again(made_with.0, made_with.1);
             assert!(advice.starts_with(start), "{made_with:?}: {advice}");
             assert!(advice.contains(size), "{made_with:?}: {advice}");
+        }
+    }
+
+    /// Given the ring's walls of six elements, which take elements of 4.5 mm, made at 1000 mm, where `min_size_mm` is 10 mm when it is left out
+    /// with `elements_per_turn`; when they are compared; then the text asks for a smaller smallest size and not to leave it out, unless the one given is
+    /// small enough. At 440 mm, where it is 4.4 mm, leaving out a larger one helps.
+    /// oracle: spec E8-01 (the default of `min_size_mm`)
+    #[test]
+    fn the_advice_counts_with_the_default_smallest_size() {
+        let again = |size: f64, elements_per_turn: Option<u32>, min_size: Option<f64>| {
+            let settings = GmshSettings {
+                elements_per_turn,
+                min_size: min_size.map(Length::new),
+                max_nodes: None,
+            };
+            let part = Part::read(ring_step());
+            let texts = part.warnings_at(Length::new(size), &ring(6, 6, false), &[], &settings);
+            let (_, rest) = texts[0].split_once("Mesh again ").expect("advice");
+            rest.to_string()
+        };
+        let turns = "with elements_per_turn 12 (";
+        let smaller = "with a min_size_mm of 4.5 mm or less, because a larger one, or size_mm / 100 when it is left out, keeps the elements too \
+                       large there, and with elements_per_turn 12 (";
+        let without = "without min_size_mm, which keeps the elements too large there, and with elements_per_turn 12 (";
+        for (size, turn, least, start) in [
+            (1000.0, Some(12), Some(10.0), smaller),
+            (1000.0, None, Some(5.0), smaller),
+            (1000.0, None, None, smaller),
+            (1000.0, Some(11), Some(4.4), turns),
+            (440.0, None, None, turns),
+            (440.0, Some(12), Some(5.0), without),
+        ] {
+            let advice = again(size, turn, least);
+            assert!(
+                advice.starts_with(start),
+                "{size} {turn:?} {least:?}: {advice}"
+            );
         }
     }
 

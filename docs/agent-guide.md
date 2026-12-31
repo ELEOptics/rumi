@@ -72,7 +72,7 @@ A `quadratic` mesh follows such a feature better, but where rumi had to repair i
 in the same places (ADR-0101); a repaired one then has two. The text says how far the mesh lies off the part, on which face, where, and
 what would follow it. With `hex_solids` it is about the mesh with the lenses replaced, whose hexahedra always follow their part closely
 enough. Try `elements_per_turn` 12 first: it refines the round faces only, but Gmsh fails with it on some parts. A `min_size_mm` above the
-size in the text keeps either from working: leave it out, as the text then says. The element size in the text holds for the whole part, so
+size in the text keeps either from working, also the default one of `size_mm` / 100: leave it out or give a smaller one, as the text then says. The element size in the text holds for the whole part, so
 it can make a much larger mesh. Without `hex_solids`, `mesher: inhouse` follows round faces by itself. If the results you need don't
 depend on that face, go on with the mesh you have. A mesh without the warning can still be too coarse: with seven elements round it, a bar
 has lost 13 % of its section. When rumi can't read the STEP file, or not all of its faces, the text says that the mesh was not compared.
