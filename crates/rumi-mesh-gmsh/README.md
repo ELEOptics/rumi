@@ -26,6 +26,10 @@ STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subproces
 - `mesh_step_set(step, &MeshSpec, &GmshSettings, runs_root)`: `mesh_step_spec` with `GmshSettings { elements_per_turn, min_size }`
   (`Mesh.MeshSizeFromCurvature`, `Mesh.MeshSizeMin`), each off when `None`. One given is in `params.json` and adds its line to `mesh.py`; with none the
   script, the params and the id are `mesh_step_spec`'s. A value out of its range is `Error::Setting`, naming the setting.
+- `mesh_step_rims(step, &MeshSpec, &GmshSettings, &[QuadRim], runs_root)`: `mesh_step_set` that leaves solids out of the
+  mesh (lenses, meshed apart). Each `QuadRim { solid, sectors, rows }` puts a grid of quads on the band its solid shares
+  with its one neighbour (`boundary_quads["<neighbour>:<solid>"]`) and one pyramid of the neighbour's region behind each quad
+  (ADR-0106, [quad rims](../../agent_docs/oracles/gmsh.md#quad-rims)). With none the run is `mesh_step_set`'s.
 - `open_mesh(run_dir) -> Result<VolumeMesh, Error>`: `read_run`, then `rumi-validate`: reads a `mesh_step` run directory's `mesh.msh` and
   applies the region and face names from its `names.json`, and repairs the mesh again, to the same limit, when `mesh_step` did; the result
   equals the mesh `mesh_step` returned for that run. Use it to load a mesh run later (rumi-structural's `run_static`).
@@ -37,8 +41,8 @@ STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subproces
 - `read_run(run_dir) -> Result<VolumeMesh, Error>`: `open_mesh` without the validation: the same read, `Error::FaceMap`
   and `Error::RegionName` errors, and the named mesh returned whatever `rumi-validate` thinks of it. For a caller that
   validates itself (the `inspect` tool), so the mesh is checked once.
-  Both drop every node no tet uses (Gmsh meshes the orphan surfaces `occ.cut` leaves, #2928), the rest keeping their order,
-  and every boundary triangle on a dropped node; a boundary tag left with no triangle is removed.
+  Both drop every node no tet or pyramid uses (Gmsh meshes the orphan surfaces `occ.cut` leaves, #2928), the rest keeping
+  their order, and every boundary triangle and quad on a dropped node; a boundary tag left with none is removed.
 - `Error::Folded(rumi_validate::Folded)`: a Tet10 mesh with an element folded for a displacement (ADR-0099), from `open_mesh` on a run
   from before the repair, or from `mesh_step` if the repair can't clear a mesh (none is known). Its message starts `invalid mesh`, says
   which element and where, and what to do.

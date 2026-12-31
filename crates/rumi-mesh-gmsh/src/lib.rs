@@ -214,6 +214,7 @@ pub fn mesh_step_spec(
         spec.order,
         spec.boolean_tolerance,
         &GmshSettings::default(),
+        &[],
         runs_root,
     )
 }
@@ -265,7 +266,39 @@ pub fn mesh_step_set(
     settings: &GmshSettings,
     runs_root: &Path,
 ) -> Result<(Run, VolumeMesh), Error> {
+    mesh_step_rims(step, spec, settings, &[], runs_root)
+}
+
+/// One solid that a run leaves out, and the grid of quads on its rim.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuadRim {
+    /// The solid by its region name (`Lens 1`).
+    pub solid: String,
+    /// Quads around the rim.
+    pub sectors: u32,
+    /// Quads across the rim's height.
+    pub rows: u32,
+}
+
+/// [`mesh_step_set`] that leaves each solid of `quad_rims` out of the mesh: a lens, to be meshed apart and joined to the
+/// rest. The faces it shares with its one neighbour, a band around its rim, are a grid of quads in `boundary_quads` under the
+/// name `<neighbour>:<solid>`, and each quad is the base of one pyramid of the neighbour's region (ADR-0106). The solid's
+/// other faces and their face-map names are gone. With no `quad_rims` the run is [`mesh_step_set`]'s, script and id.
+///
+/// # Errors
+/// [`GmshSettings::check`]'s; [`Error::Setting`] for a solid given twice, fewer than 3 sectors or no row;
+/// [`Error::GmshFailed`] with a `quad_rims:` message for an unknown solid, one that does not have exactly one neighbour, a
+/// shared face without four edges or not part of a band, sectors that do not divide over the band's faces, or a face-map
+/// name on the band; then [`mesh_step_spec`]'s.
+pub fn mesh_step_rims(
+    step: &Path,
+    spec: &MeshSpec,
+    settings: &GmshSettings,
+    quad_rims: &[QuadRim],
+    runs_root: &Path,
+) -> Result<(Run, VolumeMesh), Error> {
     settings.check(spec.size)?;
+    check_rims(quad_rims)?;
     mesh_step_ordered(
         OsStr::new("python3"),
         step,
@@ -273,20 +306,76 @@ pub fn mesh_step_set(
         spec.order,
         spec.boolean_tolerance,
         settings,
+        quad_rims,
         runs_root,
     )
 }
 
+/// [`Error::Setting`] for a grid of [`mesh_step_rims`] that no rim can have, or a solid named twice.
+fn check_rims(quad_rims: &[QuadRim]) -> Result<(), Error> {
+    let mut seen = BTreeSet::new();
+    for rim in quad_rims {
+        let bad = |what: String| {
+            Err(Error::Setting {
+                detail: format!("quad_rims: solid {:?}{what}", rim.solid),
+            })
+        };
+        if !seen.insert(&rim.solid) {
+            return bad(" is given twice".into());
+        }
+        if rim.sectors < GmshSettings::LEAST_PER_TURN {
+            return bad(format!(
+                ": {} sectors must be at least {}",
+                rim.sectors,
+                GmshSettings::LEAST_PER_TURN
+            ));
+        }
+        if rim.rows == 0 {
+            return bad(": rows must be at least 1".into());
+        }
+    }
+    Ok(())
+}
+
+/// `mesh.py`: the driver and, from [`RIMS_LINE`] on, what [`mesh_step_rims`] adds to it.
+const MESH_FILE: &str = include_str!("mesh.py");
+
+/// The line of [`MESH_FILE`] that ends the driver.
+const RIMS_LINE: &str = "# quad_rims\n";
+
+/// Where [`RIMS_LINE`] starts in [`MESH_FILE`].
+const RIMS_AT: usize = {
+    let (file, line) = (MESH_FILE.as_bytes(), RIMS_LINE.as_bytes());
+    let mut at = 0;
+    loop {
+        let mut k = 0;
+        while k < line.len() && file[at + k] == line[k] {
+            k += 1;
+        }
+        if k == line.len() {
+            break at;
+        }
+        at += 1;
+    }
+};
+
 /// The Gmsh driver the run directory gets as `mesh.py`.
-const MESH_PY: &str = include_str!("mesh.py");
+const MESH_PY: &str = MESH_FILE.split_at(RIMS_AT).0;
+
+/// The functions of `quad_rims`.
+const RIMS_PY: &str = MESH_FILE.split_at(RIMS_AT).1;
 
 /// The line of [`MESH_PY`] that sets the largest element size; the settings' lines go after it.
 const SIZE_LINE: &str =
     "    gmsh.option.setNumber(\"Mesh.MeshSizeMax\", params[\"mesh_size_mm\"])\n";
 
-/// [`MESH_PY`], and with a setting given the lines that read it. The script is an input of the run, so it changes only for a run that
-/// has a setting.
-fn script(settings: &GmshSettings) -> String {
+/// The line of [`MESH_PY`] that starts Gmsh, and the one that meshes.
+const INIT_LINE: &str = "gmsh.initialize([\"gmsh\"], readConfigFiles=False)\n";
+const GENERATE_LINE: &str = "    gmsh.model.mesh.generate(3)\n";
+
+/// [`MESH_PY`], with a setting given the lines that read it, and when `rims` with [`RIMS_PY`] and the lines that call it. The
+/// script is an input of the run, so it changes only for a run that has a setting.
+fn script(settings: &GmshSettings, rims: bool) -> String {
     let mut lines = SIZE_LINE.to_string();
     for (given, option, key) in [
         (
@@ -304,7 +393,19 @@ fn script(settings: &GmshSettings) -> String {
             lines += &format!("    gmsh.option.setNumber(\"{option}\", params[\"{key}\"])\n");
         }
     }
-    MESH_PY.replacen(SIZE_LINE, &lines, 1)
+    let driver = MESH_PY.replacen(SIZE_LINE, &lines, 1);
+    if !rims {
+        return driver;
+    }
+    driver
+        .replacen(INIT_LINE, &format!("{RIMS_PY}\n\n{INIT_LINE}"), 1)
+        .replacen(
+            GENERATE_LINE,
+            &format!(
+                "    rims = lay_rims(occ, face_names)\n    stand_pyramids(rims)\n{GENERATE_LINE}    add_pyramids(rims)\n"
+            ),
+            1,
+        )
 }
 
 fn mesh_step_with(
@@ -320,10 +421,13 @@ fn mesh_step_with(
         ElementOrder::Linear,
         IMPORT_BOOLEAN.length(),
         &GmshSettings::default(),
+        &[],
         runs_root,
     )
 }
 
+// The run's inputs one by one: each caller fills in its own.
+#[allow(clippy::too_many_arguments)]
 fn mesh_step_ordered(
     python: &OsStr,
     step: &Path,
@@ -331,6 +435,7 @@ fn mesh_step_ordered(
     order: ElementOrder,
     boolean_tolerance: Length,
     settings: &GmshSettings,
+    quad_rims: &[QuadRim],
     runs_root: &Path,
 ) -> Result<(Run, VolumeMesh), Error> {
     check_version(python)?;
@@ -364,7 +469,14 @@ fn mesh_step_ordered(
     if let Some(least) = settings.min_size {
         params["min_size_mm"] = least.value().into();
     }
-    let (params, script) = (params.to_string(), script(settings));
+    if !quad_rims.is_empty() {
+        params["quad_rims"] = quad_rims
+            .iter()
+            .map(|r| serde_json::json!({"solid": r.solid, "sectors": r.sectors, "rows": r.rows}))
+            .collect();
+    }
+    let script = script(settings, !quad_rims.is_empty());
+    let params = params.to_string();
     let mut inputs: Vec<(&str, &[u8])> = vec![
         ("input.step", &step_bytes),
         ("params.json", params.as_bytes()),
@@ -497,7 +609,7 @@ fn open_run(
     })?;
     // First, so that a mesh that is wrong in another way is not made into one that solves.
     pass_checks(&mesh)?;
-    let repaired = repair::straighten(&mut mesh, TET10_REPAIRED);
+    let repaired = straighten(&mut mesh, TET10_REPAIRED);
     if repaired.is_some() {
         pass_checks(&mesh)?;
     }
@@ -511,6 +623,16 @@ fn open_run(
         std::fs::write(dir.join(MESH_NOTES), text)?;
     }
     Ok((mesh, note.warnings))
+}
+
+/// [`repair::straighten`] on the tets of a mesh that may hold pyramids too: it takes each region for a tet's, so the
+/// pyramids', which follow the tets' (ADR-0058's cell order), stand aside. A tet's edge on a pyramid is straight, so the
+/// repair leaves it.
+fn straighten(mesh: &mut VolumeMesh, share: Ratio) -> Option<String> {
+    let pyramid_regions = mesh.regions.split_off(mesh.tets.len());
+    let told = repair::straighten(mesh, share);
+    mesh.regions.extend(pyramid_regions);
+    told
 }
 
 /// Refuses a mesh that is not a `rumi-validate` pass.
@@ -552,8 +674,8 @@ fn read_named<T>(path: &Path, read: impl FnOnce(&Path) -> std::io::Result<T>) ->
 /// named twice with different regions, are [`Error::RegionName`], naming it or them. Solids with the
 /// same raw name (instances of one part, or distinct parts a flat export names alike) share one region.
 /// The client-side `gmsh:<id>` checks are defence in depth for a run directory this `mesh.py` did not
-/// write (#145). Nodes in no tet (an orphan surface's, after `occ.cut`), and the boundary triangles on
-/// them, are dropped (#2928).
+/// write (#145). Nodes in no tet or pyramid (an orphan surface's, after `occ.cut`), and the boundary triangles
+/// and quads on them, are dropped (#2928).
 pub fn open_mesh(run_dir: &Path) -> Result<VolumeMesh, Error> {
     let mesh = read_run(run_dir)?;
     pass_checks(&mesh)?;
@@ -596,6 +718,12 @@ pub fn read_run(run_dir: &Path) -> Result<VolumeMesh, Error> {
         }
         renamed.insert(face.tag, &face.name);
         let own = format!("gmsh:{}", face.tag);
+        // A rim of `quad_rims`: a quad face, whose one name is on each of the band's surfaces.
+        if let Some(quads) = mesh.boundary_quads.remove(&own) {
+            let named = mesh.boundary_quads.entry(face.name.clone()).or_default();
+            named.extend(quads);
+            continue;
+        }
         let Some(tris) = mesh.boundary.remove(&own) else {
             return Err(Error::FaceMap {
                 detail: format!(
@@ -626,13 +754,13 @@ pub fn read_run(run_dir: &Path) -> Result<VolumeMesh, Error> {
     // The mesh step repaired this mesh, and the same mesh always gives the same repair. The mesh of a run from before that
     // stays as Gmsh made it: what was solved on it was solved on that one.
     if let Some(share) = note_of(run_dir)?.repaired_to {
-        repair::straighten(&mut mesh, Ratio::new(share));
+        straighten(&mut mesh, Ratio::new(share));
     }
     Ok(mesh)
 }
 
-/// Drops every node no tet uses (corner or mid-edge), keeping the others in order, and every boundary
-/// triangle (with its Tri6 mid-edge row) that has a dropped node; a tag left with no triangle goes. After
+/// Drops every node no tet (corner or mid-edge) and no pyramid uses, keeping the others in order, and every boundary
+/// triangle (with its Tri6 mid-edge row) and quad that has a dropped node; a tag left with none goes. After
 /// `occ.cut` Gmsh meshes orphan surfaces (no adjacent volume), whose nodes would be zero rows of a
 /// conduction matrix (#2928).
 fn drop_orphan_nodes(mesh: &mut VolumeMesh) {
@@ -642,6 +770,7 @@ fn drop_orphan_nodes(mesh: &mut VolumeMesh) {
         .iter()
         .flatten()
         .chain(mesh.tet_mids.iter().flatten())
+        .chain(mesh.pyramids.iter().flatten())
     {
         used[n] = true;
     }
@@ -667,9 +796,17 @@ fn drop_orphan_nodes(mesh: &mut VolumeMesh) {
         .iter_mut()
         .flatten()
         .chain(mesh.tet_mids.iter_mut().flatten())
+        .chain(mesh.pyramids.iter_mut().flatten())
     {
         *n = new_index[*n];
     }
+    mesh.boundary_quads.retain(|_, quads| {
+        quads.retain(|quad| quad.iter().all(|&n| used[n]));
+        for n in quads.iter_mut().flatten() {
+            *n = new_index[*n];
+        }
+        !quads.is_empty()
+    });
     let tags: Vec<String> = mesh.boundary.keys().cloned().collect();
     for tag in tags {
         let tris = mesh.boundary.remove(&tag).unwrap_or_default();

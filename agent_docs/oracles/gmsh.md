@@ -33,12 +33,14 @@ Protocol (v7), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
    trimmed face (`isInside`, parametric), so a coplanar neighbour does not count; exits non-zero with a
    stderr line naming the face when a name is repeated, a point is not three finite numbers a double can
    hold, no surface or more than one matches, or the name is `gmsh:<tag>` of another surface, interior
-   ones included ([face-map errors](#face-map-errors));
+   ones included ([face-map errors](#face-map-errors)); leaves out the solids of `quad_rims`, when given
+   ([quad rims](#quad-rims));
    meshes in 3D; merges coincident nodes (`removeDuplicateNodes`) on every run, with or without `heal.json`: the seam
    duplicates `fragment` and the cut leave; writes `mesh.msh` and `names.json`.
 4. `names.json` is a UTF-8 list of `{"dim", "tag", "name"}`: one `dim` 3 entry per volume with a non-empty
    `getEntityName` after fragmenting (raw Gmsh names, e.g. `Shapes/two_slab/2/glass`), and one `dim` 2
-   entry per face of `faces.json` (`tag` the matched surface, `name` the map name).
+   entry per face of `faces.json` (`tag` the matched surface, `name` the map name), and with `quad_rims` one per
+   surface of a rim ([quad rims](#quad-rims)).
 5. The client reads `mesh.msh` (MSH 4.1 ASCII) with `rumi_mesh::read_msh`, then applies the names: a
    volume's region is the last `/` component of its name (`glass`); two different raw names with the
    same region (`Shapes/a/1/lens`, `Shapes/b/2/lens`), a named solid whose region starts with `gmsh:`
@@ -50,8 +52,8 @@ Protocol (v7), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
    `gmsh:<volume tag>`. Each `dim` 2 entry renames boundary tag `gmsh:<tag>` to its map name,
    unless it is one of the [face-map errors](#face-map-errors); unmapped faces stay `gmsh:<surface tag>`.
    Between the read and the names, `read_run` drops every node no volume element uses (the other nodes
-   keep their order, renumbered), every boundary triangle on a dropped node, and any tag left with no
-   triangle ([#2928]): `occ.cut` leaves orphan surfaces whose nodes sit in no tet, and they make a
+   keep their order, renumbered), every boundary triangle and quad on a dropped node, and any tag left with
+   none ([#2928]): `occ.cut` leaves orphan surfaces whose nodes sit in no tet, and they make a
    thermal solve singular. So a surface that is only an orphan has no boundary tag at all, mapped or not.
    `open_mesh` then runs `rumi-validate`, and on an `"order": 2` mesh looks for folded elements (ADR-0099): Gmsh puts each boundary
    mid-edge node on the geometry without looking at the element it bends. The mesh step repairs such a mesh once it has passed the checks
@@ -60,6 +62,36 @@ Protocol (v7), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
    of at least this share of its straight element's. With it, `read_run` repairs the mesh again in the same way. A run without it keeps
    its mesh: there, an element no displacement can be solved on is `Error::Folded`, and one folded only for frequencies or the stress at
    the nodes is a warning. The protocol's own files and so the run ids are unchanged.
+
+## Quad rims
+
+A run may leave solids out of the mesh: lenses, meshed apart and joined to the barrel along their rims (plan [#3571],
+ADR-0106). Client: `mesh_step_rims`, whose `params.json` then also holds `"quad_rims": [{"solid": "Lens 1", "sectors": 60,
+"rows": 2}, ...]`, a solid named as in `heal.json`. The client refuses a solid given twice, fewer than 3 sectors and
+no row. The functions that do this stand at the end of `mesh.py`, after the line `# quad_rims`. The client cuts the file
+at that line: a run without the setting gets the driver alone, so it keeps its script and id, and a run with it gets the
+functions before `gmsh.initialize` and the calls around `generate(3)`.
+
+After the `faces.json` names are matched, for each entry:
+
+1. The solid must have exactly one neighbour, a solid that is not itself left out. The faces the two share must each
+   have four edges and together be a band around the rim, and `sectors` must divide evenly over them.
+2. The solid's volume and its other faces are removed, with their `faces.json` names.
+3. The band is meshed transfinite, `sectors` around by `rows` across, recombined into quads.
+4. The surfaces are meshed (`generate(2)`), and each quad gives way to the four side triangles of a pyramid, its apex
+   half the quad's size (the root of the product of two sides) along the quad's normal, away from the solid's centre of
+   mass. `generate(3)` meshes the tets against them; Gmsh's own pyramids leave overlapping tets (CR [#3613]).
+   `Mesh.Renumber` is 0, so the node tags kept for the pyramids stay.
+5. After `generate(3)` the side triangles go, the 4-node quads go on the rim's surfaces and the 5-node pyramids into
+   the neighbour's volume.
+
+Each surface of a band has a `dim` 2 entry in `names.json` named `<neighbour>:<solid>` (`Barrel:Lens 1`), which
+`read_run` collects into one `boundary_quads` tag. `read_msh` puts each tet's mid-edge node on a pyramid's edge at the
+middle of the edge, and the repair of ADR-0100 leaves it there.
+
+A `quad_rims:` line on stderr names what is refused: a solid that is unknown or named twice by the STEP, one with no
+or several neighbours, two left-out neighbours, a shared face without four edges or not part of a band, sectors that
+do not divide, and a `faces.json` name on the band or equal to the band's name.
 
 ## step_import
 
@@ -125,3 +157,5 @@ mesh size, the tolerance, the driver, the face map and the heal map are part of 
 [#62]: https://github.com/ELEOptics/rumi/issues/62
 [#834]: https://github.com/ELEOptics/rumi/issues/834
 [#3520]: https://github.com/ELEOptics/rumi/issues/3520
+[#3571]: https://github.com/ELEOptics/rumi/issues/3571
+[#3613]: https://github.com/ELEOptics/rumi/issues/3613
