@@ -1,11 +1,12 @@
 //! In-house Tet4 finite elements (ADR-0006): steady conduction (fixed temperatures, convective and flux
-//! faces; on tets, Hex8 and Wedge6 cells, ADR-0058) and linear thermo-elasticity on a `VolumeMesh` (tets,
+//! faces; on tets, Hex8, Wedge6 and Pyramid5 cells, ADR-0058, ADR-0106) and linear thermo-elasticity on a `VolumeMesh` (tets,
 //! Hex8 and Wedge6 cells, ADR-0058; thermal strain, body forces per node and per tet, nodal forces, a
 //! pressure on boundary triangles), with the stress in each cell (element, nodal and at nodes) and the
 //! reactions. On a mesh with hexes or wedges, every tet-only feature is `Error::NotImplemented`: general
 //! materials, conductivity tensors, joints and bonds (bonded reactions included), the mass matrix and
 //! modes, pressure faces, transient conduction and the per-tet body force. On a mesh with pyramids
-//! (ADR-0106) every solve, reaction and stress is `Error::NotImplemented`. `solve_elastic` also
+//! (ADR-0106) every elastic solve, reaction and stress, and every tet-only feature, is
+//! `Error::NotImplemented`. `solve_elastic` also
 //! solves a Tet10 mesh (`VolumeMesh::tet_mids` non-empty, ADR-0024).
 //!
 //! Element kernels and matrices are crate-private; the public entry takes and returns typed quantities.
@@ -36,6 +37,7 @@ mod modal;
 mod mpc;
 mod pressure;
 mod pretension;
+mod pyramid5;
 mod shake;
 mod stress;
 mod tet10;
@@ -158,7 +160,8 @@ pub enum Error {
     },
     /// A per-node input (heat source, temperature, body force, displacement) does not have one value per mesh node, or
     /// a per-cell input (conductivity, elastic material, region, stress) does not have one value per cell, in
-    /// ADR-0058's order: tets, then hexes, then wedges (then `nodes` is the cell count).
+    /// ADR-0058's order: tets, then hexes, then wedges, then pyramids (ADR-0106; then `nodes` is the cell
+    /// count).
     SourceLength {
         /// How many values were given.
         len: usize,
@@ -206,7 +209,7 @@ pub enum Error {
         /// What was wrong, with the numbers.
         detail: String,
     },
-    /// A hex or wedge has a Tet10 mid-edge node (`VolumeMesh::tet_mids`) as a corner (ADR-0058).
+    /// A hex, wedge or pyramid has a Tet10 mid-edge node (`VolumeMesh::tet_mids`) as a corner (ADR-0058).
     MidNodeInCell {
         /// The mid-edge node.
         node: usize,
@@ -296,7 +299,7 @@ impl std::fmt::Display for Error {
             }
             Error::MidNodeInCell { node } => write!(
                 f,
-                "node {node} is a Tet10 mid-edge node (tet_mids) and a hex or wedge uses it as a corner"
+                "node {node} is a Tet10 mid-edge node (tet_mids) and a hex, wedge or pyramid uses it as a corner"
             ),
             Error::NotImplemented { what } => write!(f, "not implemented: {what}"),
             Error::Constraint {
@@ -346,7 +349,7 @@ pub(crate) fn refuse_non_tets(
     }
 }
 
-/// [`Error::NotImplemented`] naming `what` on a mesh with pyramids (ADR-0106): no solve takes them yet.
+/// [`Error::NotImplemented`] naming `what` on a mesh with pyramids (ADR-0106), for what does not take them: conduction does.
 pub(crate) fn no_pyramids(mesh: &rumi_mesh::VolumeMesh, what: &'static str) -> Result<(), Error> {
     if mesh.pyramids.is_empty() {
         Ok(())

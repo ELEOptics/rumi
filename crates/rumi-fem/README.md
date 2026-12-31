@@ -4,18 +4,20 @@ A part of [rumi](https://github.com/ELEOptics/rumi). To use rumi, start with `ru
 line); this page is for people who work on this part.
 
 In-house Tet4 finite elements (ADR-0006), plus Tet10 for elasticity (plan #472, ADR-0024). Steady conduction
-and linear elasticity with thermal strain; conduction is Tet4, Hex8 and Wedge6 (plan #2980, ADR-0058; elasticity on hexes and wedges: `solve_elastic_with`): on a Tet10 mesh (`tet_mids` non-empty) it
+and linear elasticity with thermal strain; conduction is Tet4, Hex8, Wedge6 and Pyramid5 (plan #2980, ADR-0058, ADR-0106; elasticity on hexes and wedges: `solve_elastic_with`): on a Tet10 mesh (`tet_mids` non-empty) it
 solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its edge's two corners, and
 `reaction` and `convective` stay on corners.
 
-Pyramids (ADR-0106): a `VolumeMesh` can hold them and nothing here solves them yet. Every solve, reaction and
-stress is `Error::NotImplemented` with a text that says pyramids, rather than a result that skipped those cells.
+Pyramids (ADR-0106): steady conduction takes them (`src/pyramid5.rs`: the Hex8 with its four top nodes at the
+apex, their shape functions summed, under the hex's 2×2×2 rule; linear on each triangle, bilinear on the base).
+Every elastic solve, reaction and stress, and every tet-only feature, is still `Error::NotImplemented` with a
+text that says pyramids, rather than a result that skipped those cells.
 
 ## Key types
 - `solve_conduction(mesh, k, source, fixed) -> Result<Conduction, Error>`: assembles `k ∫ ∇N_i·∇N_j` on a
   `rumi_mesh::VolumeMesh` with `k: &[Conductivity]` one per cell (ADR-0058's order: `mesh.tets`, then `hexes`, then `wedges`, then `pyramids`; constant in each
   cell; coordinates converted mm → m, so `k` is in W/(m·K)) and the consistent load
-  `∫ N_i q dV` of the per-node `source` (`HeatGeneration`, W/m³, linear per tet; by the cell's quadrature on a hex or wedge), eliminates the fixed
+  `∫ N_i q dV` of the per-node `source` (`HeatGeneration`, W/m³, linear per tet; by the cell's quadrature on a hex, wedge or pyramid), eliminates the fixed
   nodes, and solves the free ones with `faer`'s sparse Cholesky.
 - `solve_conduction_with(mesh, k, source, fixed, convection: &[ConvectiveFace])`: the same with convective
   (Robin) faces. Each `ConvectiveFace { triangles, h: HeatTransferCoeff, t_inf }` adds, per triangle of
@@ -47,10 +49,10 @@ stress is `Error::NotImplemented` with a text that says pyramids, rather than a 
   triangles of `(f_h − H T)_n`, which sums to h·A·(T∞ − T̄) per triangle (T̄ its mean nodal T). A triangle
   in two faces receives both Robin terms.
 - `Error`: `NodeOutOfRange` (a fixed or convective-triangle node not in the mesh), `SourceLength` (a per-node input, `source`, `temperature`, `body_force` or `u`,
-  without one value per node, or `k` (one per cell), `material`, `mesh.regions` or `sigma` without one value per cell, or a non-empty `mesh.tet_mids` without one per tet), `NotBoundaryFace` (a pressure triangle that is not a face of exactly one tet), `NotImplemented` (a tet-only feature on such a mesh, listed below), `Material`, `OutsideCurve`, `Modes` and `BaseShake` (below), `MidNodeInCell` (a hex or wedge corner that is a `tet_mids` node), `Folded` (a Tet10 whose corners are wound right but whose
+  without one value per node, or `k` (one per cell), `material`, `mesh.regions` or `sigma` without one value per cell, or a non-empty `mesh.tet_mids` without one per tet), `NotBoundaryFace` (a pressure triangle that is not a face of exactly one tet), `NotImplemented` (a tet-only feature on such a mesh, listed below), `Material`, `OutsideCurve`, `Modes` and `BaseShake` (below), `MidNodeInCell` (a hex, wedge or pyramid corner that is a `tet_mids` node), `Folded` (a Tet10 whose corners are wound right but whose
   Jacobian is not positive at a point the solve reads: a curved edge folds it, ADR-0099; it names the tet and the point, and its text says to mesh finer), `Singular` (a mesh part
   with no fixed temperature and no convective face, or displacement components that leave a rigid-body motion free; or a free
-  node in no cell; or a Tet10 whose corners are inverted; or a hex or wedge with a non-positive Jacobian, or under `Hex8::Incompatible` a non-positive-definite `K_αα`).
+  node in no cell; or a Tet10 whose corners are inverted; or a hex, wedge or pyramid with a non-positive Jacobian, or under `Hex8::Incompatible` a non-positive-definite `K_αα`).
 - `ElasticMaterial { e: Stress, nu: Ratio, alpha: Cte }`: an isotropic thermo-elastic material.
 - `Loads { temperature: &[Temperature], t_ref, body_force: &[[BodyForce; 3]] }`: the per-node loads of
   `solve_elastic`, indexed like `mesh.nodes`. `element_stress` takes it too, so the stress pass uses the
@@ -273,7 +275,10 @@ stress is `Error::NotImplemented` with a text that says pyramids, rather than a 
   kernels `scalar_tet4` and `scalar_tet10` are the ones row AS's capacity matrix will take.
 
 ## Test
-`cargo test -p rumi-fem`. The tests need `gmsh` on `PATH` (`tools/oracle-gmsh/README.md`); they fail, never
+`cargo test -p rumi-fem`. The unit tests in `src/pyramid5.rs` join hexes, pyramids and tets in one cube: a
+linear T is exact to round-off (also with the interior grid nodes moved), a manufactured T converges at the
+linear elements' orders, one pyramid's reactions give its volume as a third of base times height and the flow
+into its apex, and a pyramid corner that is a `tet_mids` node is `MidNodeInCell`. The tests need `gmsh` on `PATH` (`tools/oracle-gmsh/README.md`); they fail, never
 skip, without it. The unit tests in `src/hex8.rs` and `src/wedge6.rs` (`hex8::tests`, `wedge6::tests`) check each
 kernel's shape functions (partition of unity, nodal delta), that its rule integrates every monomial of its degree
 exactly, and that a brick's or prism's Jacobian is its volume. The unit tests in `src/assemble.rs` (`assemble::tests`)

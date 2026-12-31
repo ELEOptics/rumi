@@ -81,13 +81,6 @@ const MATERIAL: ElasticMaterial = ElasticMaterial {
 fn each_solve_refuses_a_pyramid() {
     let mesh = pyramid();
     let n = mesh.nodes.len();
-    let k = [Conductivity::new(1.0)];
-    let q = vec![HeatGeneration::new(0.0); n];
-    let fixed = BTreeMap::from([(0, Temperature::new(300.0))]);
-    says_pyramids(
-        "solve_conduction",
-        rumi_fem::solve_conduction(&mesh, &k, &q, &fixed),
-    );
     let t = vec![Temperature::new(300.0); n];
     let body_force = vec![[BodyForce::new(0.0); 3]; n];
     let loads = Loads {
@@ -144,6 +137,37 @@ fn each_solve_refuses_a_pyramid() {
 }
 
 type Writer = fn(&VolumeMesh) -> String;
+
+#[test]
+fn conduction_takes_a_pyramid() {
+    // oracle: closed-form one temperature held at a node, no source and every face insulated: that
+    // temperature everywhere (ADR-0106)
+    let mesh = pyramid();
+    let held = Temperature::new(300.0);
+    let solved = rumi_fem::solve_conduction(
+        &mesh,
+        &[Conductivity::new(1.0)],
+        &vec![HeatGeneration::new(0.0); mesh.nodes.len()],
+        &BTreeMap::from([(0, held)]),
+    )
+    .expect("conduction");
+    for t in &solved.temperature {
+        let tolerance = rumi_core::tolerance::MPC_ROUND_OFF_REL.ratio().value() * held.value();
+        assert!((t.value() - held.value()).abs() <= tolerance, "{t:?}");
+    }
+    let (root, id) = runs("steady");
+    let k = BTreeMap::from([("a".to_string(), Conductivity::new(1.0))]);
+    let fixed = [(
+        rumi_mesh::FacePlane {
+            axis: rumi_mesh::Axis::Z,
+            at: Length::new(0.0),
+        },
+        held,
+    )];
+    let q = HeatGeneration::new(0.0);
+    rumi_thermal::run_steady_on_mesh(&mesh, &id, &fixed, &[], &k, q, &root)
+        .expect("steady thermal");
+}
 
 #[test]
 fn each_mesh_tool_refuses_a_pyramid() {
@@ -235,10 +259,6 @@ fn each_run_refuses_a_pyramid() {
         Temperature::new(300.0),
     )];
     let q = HeatGeneration::new(0.0);
-    says_pyramids(
-        "steady thermal",
-        rumi_thermal::run_steady_on_mesh(&mesh, &id, &fixed, &[], &k, q, &root),
-    );
     let rho = BTreeMap::from([("a".to_string(), Density::new(2700.0))]);
     let cp = BTreeMap::from([("a".to_string(), SpecificHeat::new(900.0))]);
     let input = rumi_thermal::TransientRunInput {

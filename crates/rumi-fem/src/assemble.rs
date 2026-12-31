@@ -11,18 +11,18 @@ use rumi_mesh::VolumeMesh;
 use crate::interface::{Joint, joint_matrices};
 use crate::mpc::{Constraint, Element, Reduction};
 use crate::{
-    Conduction, ConductivityTensor, ConvectiveFace, Error, FluxFace, Integration, hex8, tet4,
-    wedge6,
+    Conduction, ConductivityTensor, ConvectiveFace, Error, FluxFace, Integration, hex8, pyramid5,
+    tet4, wedge6,
 };
 
 /// Solves steady conduction `K T = f` on `mesh` with the conductivity `k` (one value per cell in ADR-0058's
-/// order, tets then hexes then wedges, constant in each cell), the heat source `source`
+/// order, tets then hexes then wedges then pyramids (ADR-0106), constant in each cell), the heat source `source`
 /// (one value per node, interpolated in each cell with its shape functions) and the nodal temperatures in `fixed`
 /// (node index → T). Every face not fixed is insulated: this is [`solve_conduction_with`] with no
 /// convective face.
 ///
 /// `f` is the consistent load `f_i = ∫ N_i q dV`: for a tet of volume V, `f_a = V/20 · (q_a + Σ_b q_b)`;
-/// for a hex or wedge, by the element's quadrature rule.
+/// for a hex, wedge or pyramid, by the element's quadrature rule.
 ///
 /// `reaction[n]` for each fixed node `n` is `(K T - f)_n`: the heat flow that enters the body at `n` to
 /// hold its temperature. It is positive where heat flows in (the hot side) and negative where it leaves,
@@ -32,7 +32,7 @@ use crate::{
 /// Every connected part of the mesh needs a fixed node and every free node must belong to a cell;
 /// otherwise the system is singular and this returns [`Error::Singular`]. A `source` that is not one value
 /// per node, or a `k` that is not one value per cell, returns [`Error::SourceLength`] (for `k`, `nodes` is
-/// the cell count). A hex or wedge corner that is a `tet_mids` node returns [`Error::MidNodeInCell`].
+/// the cell count). A hex, wedge or pyramid corner that is a `tet_mids` node returns [`Error::MidNodeInCell`].
 pub fn solve_conduction(
     mesh: &VolumeMesh,
     k: &[Conductivity],
@@ -61,7 +61,7 @@ pub fn solve_conduction(
 /// `(f_h − H T)_n`, the heat its convection brings into the body there (positive where the ambient heats
 /// the body). At a node both fixed and convective, `reaction` minus the convective parts is the fixed flow.
 ///
-/// Hexes and wedges (Hex8, Wedge6) take no mid-edge nodes and no convective quads: a convective face is
+/// Hexes, wedges and pyramids (Hex8, Wedge6, Pyramid5) take no mid-edge nodes and no convective quads: a convective face is
 /// still a list of triangles.
 ///
 /// On a Tet10 mesh (`mesh.tet_mids` non-empty) this solves Tet4 on the corner nodes, then sets each mid-edge
@@ -155,7 +155,7 @@ pub fn solve_conduction_general(
 /// face of exactly one tet is [`Error::NotBoundaryFace`]; a node outside the mesh,
 /// [`Error::NodeOutOfRange`]; the other errors are [`solve_conduction_loaded`]'s.
 ///
-/// Joints are built on tets: a joint on a mesh with hexes or wedges is [`Error::NotImplemented`], before
+/// Joints are built on tets: a joint on a mesh with hexes, wedges or pyramids is [`Error::NotImplemented`], before
 /// any other check; with no joints such a mesh is solved as [`solve_conduction_loaded`] solves it.
 pub fn solve_conduction_joined(
     mesh: &VolumeMesh,
@@ -216,7 +216,7 @@ pub fn solve_conduction_constrained(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct ConductionOptions {
-    /// The wedges' quadrature. A hex's is the same under both.
+    /// The wedges' quadrature. A hex's and a pyramid's is the same under both.
     pub integration: Integration,
 }
 
@@ -244,7 +244,7 @@ pub fn solve_conduction_options(
         joints,
         rows,
     };
-    // The hexes' and wedges' scalar k, after the tets' in ADR-0058's order; the count is checked in
+    // The hexes', wedges' and pyramids' scalar k, after the tets' in ADR-0058's order; the count is checked in
     // `solve_elements`.
     let cell_k = k.get(mesh.tets.len()..).unwrap_or_default();
     solve_elements(
@@ -261,7 +261,7 @@ pub fn solve_conduction_options(
 /// [`solve_conduction_general`] with joints, as [`solve_conduction_joined`] adds them; with no joints it
 /// is [`solve_conduction_general`], to the bit.
 ///
-/// A conductivity tensor is built on tets: a mesh with hexes or wedges is [`Error::NotImplemented`],
+/// A conductivity tensor is built on tets: a mesh with hexes, wedges or pyramids is [`Error::NotImplemented`],
 /// before any other check ([`solve_conduction_loaded`] solves one with a scalar k per cell).
 pub fn solve_conduction_general_joined(
     mesh: &VolumeMesh,
@@ -370,7 +370,6 @@ fn assemble_system_with(
     cell_k: &[Conductivity],
     integration: Integration,
 ) -> Result<System, Error> {
-    crate::no_pyramids(mesh, "conduction on a mesh with pyramids")?;
     let &Boundary {
         fixed,
         convection,
@@ -423,6 +422,7 @@ fn assemble_system_with(
         .iter()
         .flatten()
         .chain(mesh.wedges.iter().flatten())
+        .chain(mesh.pyramids.iter().flatten())
         .find(|&&node| node < n && is_mid[node])
     {
         return Err(Error::MidNodeInCell { node });
@@ -470,7 +470,7 @@ fn assemble_system_with(
         .map(|p| [p.x.m(), p.y.m(), p.z.m()])
         .collect();
     let mut load = vec![0.0; n];
-    // Every cell as its nodes and its row-major element matrix, tets then hexes then wedges. The source
+    // Every cell as its nodes and its row-major element matrix, in the cells' order. The source
     // load goes straight into `load`.
     let mut elements: Vec<(Vec<usize>, Vec<f64>)> = Vec::with_capacity(cells);
     for (e, t) in mesh.tets.iter().enumerate() {
@@ -513,6 +513,21 @@ fn assemble_system_with(
             wedge6::shape_ref_gradients,
         )?;
         elements.push((w.to_vec(), ke));
+    }
+    for p in &mesh.pyramids {
+        let k = ks.next().expect("one k per cell").value();
+        let ke = quadrature_cell(
+            p,
+            &xyz,
+            k,
+            source,
+            &mut load,
+            &hex8::GAUSS_2X2X2.points,
+            &hex8::GAUSS_2X2X2.weights,
+            pyramid5::shape,
+            pyramid5::shape_ref_gradients,
+        )?;
+        elements.push((p.to_vec(), ke));
     }
     // The convective load f_h, apart from the source load so the reactions can leave it out.
     let mut load_h = vec![0.0; n];
@@ -632,10 +647,10 @@ fn assemble_system_with(
 }
 
 /// Assembles and solves steady conduction from each tet's volume and element matrix, which
-/// `element(e, x)` gives for tet `e` with corner coordinates `x` in m, and from each hex's and wedge's
-/// scalar conductivity in `cell_k` (hexes then wedges, ADR-0058): the part of
+/// `element(e, x)` gives for tet `e` with corner coordinates `x` in m, and from each other cell's
+/// scalar conductivity in `cell_k` (hexes, wedges, then pyramids; ADR-0058, ADR-0106): the part of
 /// [`solve_conduction_loaded`] that does not know the tets' conductivity, shared with the tensor's solve
-/// (ADR-0065), which refuses hexes and wedges before it gets here. `conductivities` is how many the caller
+/// (ADR-0065), which refuses other cells before it gets here. `conductivities` is how many the caller
 /// was given; one per cell is checked here, in the order [`solve_conduction_loaded`] always checked its
 /// inputs.
 fn solve_elements(
@@ -790,7 +805,7 @@ fn solve_elements(
     })
 }
 
-/// A hex or wedge by quadrature: returns its row-major `k ∫ ∇Nᵀ ∇N dV` (`N × N`, k in W/(m·K), coordinates in
+/// A hex, wedge or pyramid by quadrature: returns its row-major `k ∫ ∇Nᵀ ∇N dV` (`N × N`, k in W/(m·K), coordinates in
 /// m) and adds the consistent source load `∫ N_i q dV` to `load`. `points` and `weights` are the element's
 /// rule on its reference cell (weights summing to the reference volume), `shape` and `dshape` its shape
 /// functions and their reference gradients. A cell whose Jacobian is not positive at a point is
