@@ -220,6 +220,7 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
     `Modes` holds `frequency` (Hz; a mode under `MODAL_RIGID` is a rigid-body mode at exactly 0),
     `shape` (mass-normalised, per node, a held component 0), `participation` and `effective_mass` per axis
     (with the free-held mass coupling), `total_mass`, `rigid`, `iterations` and each mode's `residual`.
+  - `solve_modes_at_most(.., count, most)`: `solve_modes` with at most `most` modes in place of `MODAL_MAX_MODES` (100). Over 100 modes the block has twice as many vectors as modes instead of eight more (ADR-0104).
   - `solve_modes_with(.., quadrature: MassQuadrature)`: `MassQuadrature::Exact` is `solve_modes`;
     `StiffnessRule` integrates the mass with one point (Tet4) or the 4-point degree-2 rule (Tet10), as
     CalculiX 2.23 does; it exists for `rumi-ccx`'s cross-check only.

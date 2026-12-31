@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::io::Write as _;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use rumi_core::tolerance::{IMPORT_BOOLEAN, PROBE, TET10_REPAIRED};
 use rumi_core::{Length, Ratio};
@@ -78,6 +78,11 @@ pub enum Error {
         /// The setting by its name in `params.json`, the value and the range.
         detail: String,
     },
+    /// The mesh needs more than [`GmshSettings::max_nodes`].
+    Nodes {
+        /// The limit.
+        most: u32,
+    },
     /// The Tet10 mesh [`open_mesh`] read has elements folded by a curved edge, on which no displacement can be
     /// solved (ADR-0099): the mesh of a run from before the repair of ADR-0100, or one that repair cannot clear (none is
     /// known), which [`mesh_step`] passes through. `Display` starts with `invalid mesh`, says how many there are and where
@@ -102,6 +107,10 @@ impl std::fmt::Display for Error {
             }
             Error::GmshFailed { status, stderr } => write!(f, "gmsh failed ({status}): {stderr}"),
             Error::Setting { detail } => write!(f, "{detail}"),
+            Error::Nodes { most } => write!(
+                f,
+                "max_nodes: making the mesh takes more than the {most} nodes allowed; give a larger max_nodes or a larger size_mm"
+            ),
             Error::Io(e) => write!(f, "gmsh run directory: {e}"),
             Error::Mesh(e) => write!(f, "gmsh output: {e}"),
             Error::Names(e) => write!(f, "gmsh names.json read: {e}"),
@@ -226,11 +235,17 @@ pub struct GmshSettings {
     pub elements_per_turn: Option<u32>,
     /// The smallest element size Gmsh may choose (`Mesh.MeshSizeMin`). Above zero and at most the mesh's size; `None` is none.
     pub min_size: Option<Length>,
+    /// The most nodes at element corners in the whole mesh, at least 4. A mesh that needs more is refused, [`Error::Nodes`]; `None` is no
+    /// limit. Gmsh stops soon after the limit while it fills the solids, but makes the whole surface first. A quadratic mesh's nodes on edges
+    /// are not counted.
+    pub max_nodes: Option<u32>,
 }
 
 impl GmshSettings {
     /// The least [`Self::elements_per_turn`] (a count): fewer do not go around a circle.
     pub const LEAST_PER_TURN: u32 = 3;
+    /// The least [`Self::max_nodes`] (a count): a tet's.
+    pub const LEAST_NODES: u32 = 4;
 
     /// # Errors
     /// [`Error::Setting`] for a value out of its range at the mesh size `size`, naming the setting as `params.json` and the
@@ -241,6 +256,12 @@ impl GmshSettings {
             return bad(format!(
                 "elements_per_turn: {n} must be at least {}",
                 Self::LEAST_PER_TURN
+            ));
+        }
+        if let Some(n) = self.max_nodes.filter(|n| *n < Self::LEAST_NODES) {
+            return bad(format!(
+                "max_nodes: {n} must be at least {}",
+                Self::LEAST_NODES
             ));
         }
         let (h, given) = (size.value(), self.min_size.map(Length::value));
@@ -254,11 +275,11 @@ impl GmshSettings {
 }
 
 /// [`mesh_step_spec`] with the caller's `settings`. The run's `params.json` also holds each setting given (`elements_per_turn`,
-/// `min_size_mm`), and its `mesh.py` the lines that read them, so a run with a setting is a run of its own, and one with none is
+/// `min_size_mm`, `max_nodes`), and its `mesh.py` the lines that read them, so a run with a setting is a run of its own, and one with none is
 /// [`mesh_step_spec`]'s, script and id.
 ///
 /// # Errors
-/// [`GmshSettings::check`]'s; then [`mesh_step_spec`]'s.
+/// [`GmshSettings::check`]'s; then [`mesh_step_spec`]'s, and [`Error::Nodes`].
 pub fn mesh_step_set(
     step: &Path,
     spec: &MeshSpec,
@@ -284,6 +305,26 @@ const MESH_PY: &str = include_str!("mesh.py");
 const SIZE_LINE: &str =
     "    gmsh.option.setNumber(\"Mesh.MeshSizeMax\", params[\"mesh_size_mm\"])\n";
 
+/// The line of [`MESH_PY`] that meshes; the lines of [`GmshSettings::max_nodes`] go before it.
+const MESH_LINE: &str = "    gmsh.model.mesh.generate(3)\n";
+
+/// Stops Gmsh once it has tried more than `max_nodes` nodes inside the solids. Gmsh asks for the size once for each of them, and gets back
+/// what it had, so the mesh is the same. It drops some of those nodes again: few on most parts, but 24,344 tries gave 5,075 on nist ctc_05 rd
+/// at 18 mm with 7 elements a turn, a mesh rumi refuses anyway. The surface's nodes are counted after, on the mesh.
+const COUNT_LINES: &str = "    inside = 0
+
+    def size(dim, tag, x, y, z, lc):
+        global inside
+        if dim == 3:
+            inside += 1
+            if inside > params[\"max_nodes\"]:
+                print(\"max_nodes\", file=sys.stderr, flush=True)
+                os._exit(1)
+        return lc
+
+    gmsh.model.mesh.setSizeCallback(size)
+";
+
 /// [`MESH_PY`], and with a setting given the lines that read it. The script is an input of the run, so it changes only for a run that
 /// has a setting.
 fn script(settings: &GmshSettings) -> String {
@@ -304,7 +345,11 @@ fn script(settings: &GmshSettings) -> String {
             lines += &format!("    gmsh.option.setNumber(\"{option}\", params[\"{key}\"])\n");
         }
     }
-    MESH_PY.replacen(SIZE_LINE, &lines, 1)
+    let script = MESH_PY.replacen(SIZE_LINE, &lines, 1);
+    match settings.max_nodes {
+        Some(_) => script.replacen(MESH_LINE, &format!("{COUNT_LINES}{MESH_LINE}"), 1),
+        None => script,
+    }
 }
 
 fn mesh_step_with(
@@ -364,6 +409,9 @@ fn mesh_step_ordered(
     if let Some(least) = settings.min_size {
         params["min_size_mm"] = least.value().into();
     }
+    if let Some(most) = settings.max_nodes {
+        params["max_nodes"] = most.into();
+    }
     let (params, script) = (params.to_string(), script(settings));
     let mut inputs: Vec<(&str, &[u8])> = vec![
         ("input.step", &step_bytes),
@@ -390,7 +438,17 @@ fn mesh_step_ordered(
     }
     // A miss builds in a temporary directory; only a mesh that opens is published, so a failed or
     // invalid run is never complete and is rebuilt.
-    let built = build_in(python, &run.dir, &inputs).and_then(|status| open_run(&run.dir, status));
+    let built = build_in(python, &run.dir, &inputs)
+        .and_then(|status| open_run(&run.dir, status))
+        .and_then(|(mesh, warnings)| Ok((within_nodes(mesh, settings.max_nodes)?, warnings)))
+        .map_err(|e| match (e, settings.max_nodes) {
+            (Error::GmshFailed { stderr, .. }, Some(most))
+                if stderr.lines().any(|l| l == "max_nodes") =>
+            {
+                Error::Nodes { most }
+            }
+            (e, _) => e,
+        });
     let (mesh, warnings) = match built {
         Ok(opened) => opened,
         Err(e) => {
@@ -401,6 +459,21 @@ fn mesh_step_ordered(
     let run = run.finish()?;
     warn(&warnings);
     Ok((run, mesh))
+}
+
+/// `mesh`, unless its elements have more than `most` nodes at corners.
+fn within_nodes(mesh: VolumeMesh, most: Option<u32>) -> Result<VolumeMesh, Error> {
+    let Some(most) = most else {
+        return Ok(mesh);
+    };
+    let mut corner = vec![false; mesh.nodes.len()];
+    for &n in mesh.tets.iter().flatten() {
+        corner[n] = true;
+    }
+    if corner.iter().filter(|c| **c).count() > most as usize {
+        return Err(Error::Nodes { most });
+    }
+    Ok(mesh)
 }
 
 /// The file of a run that has something to warn of. Any other run has none.
@@ -760,9 +833,14 @@ fn region_name(gmsh_name: &str) -> Option<&str> {
 /// Errors unless `python` runs and imports `gmsh` at [`GMSH_VERSION`].
 fn check_version(python: &OsStr) -> Result<(), Error> {
     let unavailable = |detail: String| Error::GmshUnavailable { detail };
-    let out = Command::new(python)
+    let mut command = Command::new(python);
+    command
         .args(["-I", "-c", "import gmsh; print(gmsh.__version__)"])
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let out = rumi_jobs::spawn(&mut command)
+        .and_then(std::process::Child::wait_with_output)
         .map_err(|e| unavailable(format!("{}: {e}", python.to_string_lossy())))?;
     if !out.status.success() {
         // A `python3` outside the venv lands here: `ModuleNotFoundError: gmsh` (knowledge/11-quirks.md).
@@ -890,6 +968,85 @@ mod tests {
         assert!(fewer < more, "{fewer} against {more}");
         let params: serde_json::Value = serde_json::from_str(&read(&held, "params.json")).unwrap();
         assert_eq!(params["min_size_mm"], 5.0);
+    }
+
+    /// Given one solid and three bonded ones, linear and quadratic, also with the other settings; when they are meshed with `max_nodes` at
+    /// exactly the nodes their elements have at corners; then the mesh is that of no limit, bit for bit, in a run of its own; and with
+    /// one node less it is refused by the setting's name and number, with no run left.
+    /// Oracle: reference the same mesh with no limit; property the count of the nodes at element corners.
+    #[test]
+    fn the_most_nodes_stop_a_mesh_and_change_none() {
+        let root = fresh_dir("rumi-mesh-gmsh-max-nodes");
+        let curved = GmshSettings {
+            elements_per_turn: Some(16),
+            min_size: Some(Length::new(0.5)),
+            ..GmshSettings::default()
+        };
+        let (none, linear, quadratic) = (
+            GmshSettings::default(),
+            ElementOrder::Linear,
+            ElementOrder::Quadratic,
+        );
+        for (name, size, order, settings) in [
+            ("bar.step", 4.0, linear, none),
+            ("bar.step", 4.0, quadratic, none),
+            ("sphere.step", 5.0, linear, curved),
+            ("triplet.step", 3.0, linear, none),
+            ("boss.step", 4.0, quadratic, none),
+        ] {
+            let step = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/step")
+                .join(name);
+            let spec = MeshSpec {
+                size: Length::new(size),
+                order,
+                boolean_tolerance: IMPORT_BOOLEAN.length(),
+            };
+            let made = |max_nodes| {
+                let settings = GmshSettings {
+                    max_nodes,
+                    ..settings
+                };
+                mesh_step_set(&step, &spec, &settings, &root)
+            };
+            let (free_run, free) = made(None).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let corners: BTreeSet<usize> = free.tets.iter().flatten().copied().collect();
+            let count = u32::try_from(corners.len()).unwrap();
+            let (run, same) = made(Some(count)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(same, free, "{name}");
+            assert_ne!(run.id, free_run.id);
+            let params = std::fs::read(run.dir.join("params.json")).unwrap();
+            let params: serde_json::Value = serde_json::from_slice(&params).unwrap();
+            assert_eq!(params["max_nodes"], count);
+
+            let runs = || std::fs::read_dir(&root).unwrap().count();
+            let before = runs();
+            for most in [count - 1, 4] {
+                let error = made(Some(most)).expect_err("over the limit").to_string();
+                let text =
+                    format!("max_nodes: making the mesh takes more than the {most} nodes allowed");
+                assert!(error.starts_with(&text), "{name}: {error}");
+            }
+            assert_eq!(runs(), before, "{name}: a run is left");
+        }
+    }
+
+    /// Given a limit of fewer nodes than a tet has; when it is checked; then it is refused by name, and a tet's four are not.
+    /// Oracle: closed-form a tet has 4 nodes.
+    #[test]
+    fn a_limit_under_a_tet_s_nodes_is_refused_by_name() {
+        let checked = |n| {
+            let settings = GmshSettings {
+                max_nodes: Some(n),
+                ..GmshSettings::default()
+            };
+            settings.check(Length::new(5.0)).map_err(|e| e.to_string())
+        };
+        for n in [0, 3] {
+            let text = format!("max_nodes: {n} must be at least 4");
+            assert_eq!(checked(n), Err(text));
+        }
+        assert_eq!(checked(4), Ok(()));
     }
 
     /// Given a setting out of its range; when it is checked; then it is refused by name.

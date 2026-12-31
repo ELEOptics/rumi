@@ -44,7 +44,7 @@ reads the request from stdin.
 | `thermal_steady` | `mesh` (the object above), `fixed`, `fixed_faces`, `convection`, `flux`, `power`, `conductivity_w_per_m_k`, `conductivity_tensors`, `heat_generation_w_per_m3`, `heat_source`, `export`, `joints` | the run id |
 | `thermal_transient` | `mesh` (the object above), `fixed`, `convection`, `conductivity_w_per_m_k`, `heat_generation_w_per_m3` (as `thermal_steady`; no other steady field), `t0_k` (the uniform start), `dt_s` (the step), `output_times_s` (ascending, each a multiple of `dt_s`, no two on one step, the last at most 1e8 steps of `dt_s`), `density_kg_per_m3`, `specific_heat_j_per_kg_k` (one entry per region) | the run id |
 | `structural_static` | `thermal_run_id`, `t_ref_k`, `materials`, `general_materials`, `rollers`, `mounts`, `body_force_n_per_m3`, `pressure`, `gravity`, `nodal_stress`, `export`, `bonds`, `pretension`, `time_s` | the run id. `thermal_run_id` may be a `thermal_steady` or a `thermal_transient` run; a transient run needs `time_s`, one of its stored output times (a steady run takes none). A run made at one time is stale when any file of the transient run changes |
-| `modal` | `mesh_run_id`, `materials` (`{"e_pa", "nu"}` per region), `density_kg_per_m3`, `rollers`, `mounts`, `modes`, optional `base_shake` | the run id |
+| `modal` | `mesh_run_id`, `materials` (`{"e_pa", "nu"}` per region), `density_kg_per_m3`, `rollers`, `mounts`, `modes`, optional `max_modes`, `base_shake` | the run id |
 
 A `thermal_transient` run is not one field but one per output time: `<run>/t/<key>/` holds `nodal.json`,
 `fields.json`, `export.json` and `result.vtk` as a steady run does, `<key>` the time in seconds as a number (`25`,
@@ -219,16 +219,31 @@ Leave these out unless you have a reason. Each has a default that suits lens bar
 | `min_angle_deg` | `inhouse` | above 0 to 30 degrees | 20: the mesher reaches it on nearly every face | up to about 25, better-shaped surface triangles on most parts. A smaller one can mesh parts whose bond is refused at 20 | usually more nodes. From about 27 some faces get a few much worse triangles than at the default, or are refused. The result of `mesh`, `thermal_steady` and `thermal_transient` warns when a triangle is under the angle you asked for; then try a smaller angle. Where two parts bond, a triangle under 20 degrees, or under your angle if that is smaller, is refused |
 | `surface_angle_rad` | `inhouse` | above 0 to 1.5 rad | 0.3: at least about 21 edges around a full circle; a radius over about 1.3 mm gets more, because the chord decides there | a smaller one follows a small fillet more closely | more nodes on every curved face with a radius under about 12 x chord / angle²: with a chord of 0.01 mm, 1.3 mm at 0.3 rad, 12 mm at 0.1 and 48 mm at 0.05. So a small angle refines the large radii too, and can give many times the elements |
 | `growth` | `inhouse` | above 0 mm per mm | 0.35: the interior coarsens without flat elements under a fine surface | a larger one gives fewer nodes | a larger one gives flatter elements; a much smaller one can reach the node limit |
-| `thin_walls` | `inhouse` | `false`, or `size_per_thickness` above 0 and `thinnest_per_size` from 0 to 1 over it (so give both when `size_per_thickness` is over 30) | 3 and 1/30: elements 3 times as long as the wall is thick keep their angles above 15 degrees in most walls, and a wall under 1/30 of `size_mm` would take too many | `false` is fast when a thin wall does not matter; a smaller `size_per_thickness` gives finer walls | `false` leaves flat elements in thin walls; a finer wall costs nodes with the square of its size over its thickness, and is not always better shaped. When the mesh fails with thin walls treated, it is made again with those walls at `size_mm`, and the `mesh` result warns, with your values if you gave any |
+| `thin_walls` | `inhouse` | `false`, or `size_per_thickness` above 0 and `thinnest_per_size` from 0 to 1 over it (so give both when `size_per_thickness` is over 30) | 3 and 1/30: elements 3 times as long as the wall is thick keep their angles above 15 degrees in most walls, and a wall under 1/30 of `size_mm` would take too many | `false` is fast when a thin wall does not matter; a smaller `size_per_thickness` gives finer walls | `false` leaves flat elements in thin walls; a finer wall costs nodes with the square of its size over its thickness, and is not always better shaped. When the mesh fails with thin walls treated, it is made again with those walls at `size_mm`, and the result of `mesh`, `thermal_steady` and `thermal_transient` warns, with your values if you gave any |
 | `elements_per_turn` | `gmsh` | a whole number, at least 3 | off: Gmsh does not refine for curvature | finer elements on faces with a radius under about `size_mm` x this number / 6.3; larger radii change little or not at all | a large number is not refused, and the cost grows fast (below). A tiny fillet asks for tiny elements, so give `min_size_mm` too |
 | `min_size_mm` | `gmsh` | above 0 to `size_mm` | none | a lower limit on the size Gmsh aims for | a detail smaller than it is meshed roughly. Some elements can still be smaller, for example at a short edge of the part |
+| `max_nodes` | both | a whole number, 4 to 4294967295 | `inhouse`: 100 for each node of a part's surface, far more than a good mesh needs, so normally it only stops one that would not end, or a very small `growth`. `gmsh`: none | a limit of your own on time and memory, when you don't know what a size will cost | a mesh that takes more is refused, and the time until then is lost; with a thin wall in-house, you may get a mesh with that wall at `size_mm` and a warning instead. The limit may have to be a little over what the mesh ends with (figures below). If it only stops the in-house mesher's last pass, you get the mesh and a warning that some elements could have been better. The results of `mesh`, `thermal_steady` and `thermal_transient` have these warnings |
+| `max_face_points` | `inhouse` | a whole number, 1 to 4294967295 | 100000 inside one face, and 10000 where two parts bond with different outlines: lens parts need far fewer, so a wrong size is found early | a fine mesh of a large bond, which can need more than 10000 inside the convex outline around both faces, so a ring's hole counts too | time and memory (below). It replaces both defaults, so give at least 100000 unless you want a lower limit inside the faces |
 
-Very fine values can take minutes, and rumi doesn't warn you beforehand. Over MCP, start such a mesh with `submit`, which returns at once. `cancel` only drops the job: the mesher runs on until it ends. To stop it, end the server; a Gmsh mesh ends with it. Two measurements on simple parts, in tetrahedra:
+Very fine values can take minutes, and rumi doesn't warn you beforehand. Over MCP, start such a mesh with `submit`, which returns at once. `cancel` only drops the job: the mesher runs on until it ends. To stop it, end the server; a Gmsh mesh ends with it. Some measurements on simple parts, in tetrahedra:
 
 - `elements_per_turn` on a ball of radius 10 mm at `size_mm` 5: 9,700 at 50, 76,000 at 100, 590,000 at 200 and 2.0 million at 300, so doubling it gives about 8 times as many. The largest number the field holds, 4294967295, filled 12 GB of memory in 5 seconds.
+- `max_face_points` at 100000 on two bonded discs of 50 and 40 mm radius, each 5 mm thick, which the default refuses at a `size_mm` of 0.8: 1.6 million at 0.8, in half a minute with 1.6 GB of memory, and 6.1 million at 0.5, in two minutes with 5.9 GB.
 - `thin_walls` on a bar of 10 x 10 x 100 mm at `size_mm` 5, with `thinnest_per_size` 0: 77,000 at a `size_per_thickness` of 0.1, in a few seconds, and 1.8 million at 0.01, in one to three minutes.
 
-A small `surface_angle_rad` costs time in the same way. What stops the in-house mesher is an edge of over 100,000 pieces or a face with over 100,000 points, which is refused, and a limit on the points inside that grows with the points on the surface.
+A small `surface_angle_rad` costs time in the same way. Four limits stop the in-house mesher when you give none:
+
+- 100,000 pieces of one edge, and 100,000 points on one face's boundary. `max_face_points` raises both when it is over 100000, and a smaller one doesn't lower them.
+- 100,000 points inside one face. `max_face_points` replaces it.
+- 10,000 points where two parts bond with different outlines. `max_face_points` replaces it too.
+- 100 nodes in a part for each node of its surface. `max_nodes` replaces it, so a larger one than that lets a mesh that doesn't end run longer.
+
+`max_nodes` counts the nodes at the corners of elements, in all parts together. From about 10,000 nodes on, a mesh has 4 to 6 tetrahedra for each node, and fewer when it is coarser. The extra nodes of `quadratic` elements aren't counted, though the `nodes` of the `mesh` result includes them; there are six to seven of them for each one at a corner. With `hex_solids`, both the Gmsh mesh and the mesh with the hexahedra, which usually has more nodes, have to be within the limit. A limit is useful when you try a size: the disc of 50 mm radius and 5 mm thickness at `size_mm` 0.5 takes 72 seconds and 4.8 GB for 3.7 million tetrahedra, and with `max_nodes` 200000 it is refused after 4 seconds. Both meshers make the whole surface first. Gmsh is slower to stop, because it then counts only the nodes inside: a bar that takes 24 seconds was refused after 12.
+
+How much room to leave: both meshers take some nodes out again, so a mesh can need a `max_nodes` over the number of nodes it ends with. Measured, 1% more was always enough:
+
+- `inhouse`: at most 0.5% more, on 15 meshes from 220 to 354,000 nodes (discs, tubes, bars, a boss, a ring, two bonded discs, two lens assemblies and two machined parts). With a limit a few percent under the final number you often still get a mesh, with the warning that the last pass stopped early.
+- `gmsh`: no more, on 27 meshes from 190 to 111,000 nodes (a bar, a boss, a sphere, a lens assembly and seven machined parts). Only on meshes that rumi refuses for other reasons did Gmsh try more nodes than it kept, up to 25%.
 
 `within_mm` is a setting of a point mount in `structural_static` and `modal` (above 0, at most the size of the mesh's largest element). Without it a mesh node must be at `at_mm` (within 1e-6 mm), so a wrong point is refused instead of holding the wrong place. With it, the nearest node within that distance is held. The run's `mounts.json` names the node, where it is and how far from your point; over MCP the result has the same list as `mounts`. Read it: with a large distance, the node held can be far from where you meant. On a bonded, jointed or cut face each side has its own node at the same place, so a point nearest such a place is refused.
 
@@ -258,7 +273,13 @@ mode's `frequency_Hz`, `participation`, `effective_mass_kg` and the cumulative `
 `export.json` (the same keys on the export's faces, and a top-level `modes`).
 
 - `materials` is `{"e_pa", "nu"}` per region and `density_kg_per_m3` a density per region; `modes` is how many
-  of the lowest modes to compute, at most 100.
+  of the lowest modes to compute, at most `max_modes`.
+- `max_modes` (a whole number, 1 to 4294967295; a setting, part of the run id when given) is 100 when you leave it out: the solver
+  is made for some tens of modes (ADR-0066), and the limit stops a request that would take very long by mistake. Give a larger one when the cumulative
+  `effective_mass_fraction` or the last frequency shows that 100 modes don't reach far enough. Time and memory grow quickly. A bar with 5,000 free
+  displacement components (three for each node that is not held) takes 28 seconds and 0.13 GB for 100 modes, 35 seconds and 0.3 GB for 200, and
+  4 minutes and 0.7 GB for 500. With 20,000 components, 200 modes take 3 minutes and 1 GB, and 500 take 15 minutes
+  and 2 GB. rumi doesn't warn you beforehand; over MCP, start such a request with `submit`.
 - `rollers` and `mounts` hold components as `structural_static`'s do, but a mount only holds: give 0 or
   `null`. A body with too few supports keeps its rigid-body modes at about 0 Hz, first in the list.
 - `base_shake` (`{"direction": [x, y, z], "damping_ratio", "spectrum"}`; `damping_ratio` defaults to 0.05,
@@ -271,11 +292,29 @@ mode's `frequency_Hz`, `participation`, `effective_mass_kg` and the cumulative `
 - `modes` 0, a density, `e_pa` or `nu` out of range, a non-zero mount and a bad shake are
   `invalid_request` before anything is looked up; a shake of a body that is not held is `solve_failed`.
 
+## A limit on processor time
+
+Every tool but `inspect` takes `max_cpu_s`, a whole number of seconds, at least 1. A call that takes more processor time is stopped with `cpu_limit`. Leave it out for no
+limit, which is the default, because the same request takes longer on a slower computer.
+
+- It is useful when you don't know what a request will cost, and it is the only limit that also holds for solving and for Gmsh. When you know what makes the cost, a limit on
+  that is better, because it gives the same outcome on every computer.
+- rumi and Gmsh each compute on one core. So processor time is about the time on the clock when the computer is free, and less when it is busy.
+- The run id doesn't have it. So a call with a higher limit, or with none, finds the run of an earlier one that was in time. A call that was stopped leaves no run, and the
+  time until then is lost; only a mesh that a thermal call had finished is kept.
+- Gmsh has the limit for itself, so a call with `mesher: gmsh` can take up to about twice as much.
+- In a thermal request it goes beside `mesh`, not in it.
+- From Rust, your program's `main` has to call `rumi_mcp::one_call()` first, because the call runs in a process of its own.
+
 ## Long calls
 
 Over MCP only, each server (`rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-structural`) also has the tools
 `submit` (`{"tool", "request"}`, returns a `job_id` at once), `status`, `result` and `cancel` (each takes
 `{"job_id"}`). The CLI runs every tool to completion.
+
+Every job starts at once, unless the server was started with `--max-jobs <n>`. Then at most `n` run at a time, and the others wait in their order. A waiting job is
+`running` in `status`, with `"waiting": true`. Use it when several large jobs together would take more memory than the computer has. A job uses one core, so more
+jobs than the computer has cores don't finish sooner. A direct call doesn't wait and isn't counted. A job cancelled while it runs keeps its place until it ends.
 
 ## Errors
 
@@ -286,7 +325,7 @@ Over MCP only, each server (`rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-struc
 | `run_not_found` | `mesh_run_id` or `thermal_run_id` has no run under `--runs`, or the run is of another tool (a thermal run as `mesh_run_id`), or the thermal run's mesh run is missing or is of another tool | use the same `--runs` as the call that made it; for a run of another tool, pass the id the `mesh` call (`mesh_run_id`) or the `thermal_steady` or `thermal_transient` call (`thermal_run_id`) returned; for a missing mesh run, run `mesh` and the thermal call again |
 | `gmsh_unavailable` | `python3` or `gmsh` is missing, or the wrong version | put the Gmsh venv on `PATH` |
 | `gmsh_failed` | Gmsh ran and failed (a bad STEP, face map or heal map) | check the STEP and its `.faces.json` and `.heal.json` |
-| `invalid_mesh` | the mesh fails a validation check, or the in-house mesher fails; or a `quadratic` element is folded where the tool reads it (the `detail` says `folded`, which element and where), as in a Gmsh mesh run from an older rumi | for a folded element: start again from the mesh step, which now repairs a Gmsh mesh (`order` above); in-house, use a smaller `size_mm`; or `export: "faces"` when the `detail` offers it; otherwise change `size_mm` or the geometry; under `mesher: inhouse`, try a smaller `size_mm` (a larger one when the `detail` names the node cap, `NodeCap`: the interior's nodes grow faster than the surface's as `size_mm` falls); if it still fails, `mesher: gmsh`, and report the `detail` |
+| `invalid_mesh` | the mesh fails a validation check, or the in-house mesher fails; or the mesh takes more than your `max_nodes` or `max_face_points` (the `detail` names it); or a `quadratic` element is folded where the tool reads it (the `detail` says `folded`, which element and where), as in a Gmsh mesh run from an older rumi | for a folded element: start again from the mesh step, which now repairs a Gmsh mesh (`order` above); in-house, use a smaller `size_mm`; or `export: "faces"` when the `detail` offers it; otherwise change `size_mm` or the geometry; under `mesher: inhouse`, try a smaller `size_mm` (a larger one when the `detail` names the node cap, `NodeCap`: the interior's nodes grow faster than the surface's as `size_mm` falls); if it still fails, `mesher: gmsh`, and report the `detail` |
 | `unknown_face` | a face name (or plane) that no boundary face has; a `faces` entry that matches no face or several, one face named by two entries, an unknown `solid`, or a wholly bonded face | take names from the face map, or `gmsh:<id>`; under `mesher: inhouse`, `brep:<i>`, `brep:<k>:<i>` or a face's own tag; for a `faces` entry, add `at_mm` or `solid`, or check the surface against the STEP in mm |
 | `unknown_region` | a region with no conductivity, material, density or specific heat (`thermal_transient`), or one for no region | give every region of the mesh one entry, in the isotropic map (`conductivity_w_per_m_k`, `materials`) or the general one (`conductivity_tensors`, `general_materials`); for `thermal_transient` also in `density_kg_per_m3` and `specific_heat_j_per_kg_k` |
 | `bad_mount` | a point mount on no node, a `within_mm` over the size of the mesh's largest element or whose nearest place has more than one node, a mount with no component, or conflicting constraints | fix the `mounts` |
@@ -294,6 +333,7 @@ Over MCP only, each server (`rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-struc
 | `stale_run` | a run an earlier run was built on (the mesh run of a thermal run) was rewritten since the earlier run read it | run the upstream tool and this one again |
 | `io` | any other file error | check the path and permissions |
 | `not_implemented` | that path has no implementation yet, e.g. two solids of one product under `mesher: inhouse` | do not retry; choose another path (`mesher: gmsh`). A mesh with `hex_solids` already uses it: leave out the field or load that the message names (for `inspect` and `modal`, use the mesh run made without `hex_solids`) |
+| `cpu_limit` | the call took more processor time than its `max_cpu_s` | give a larger `max_cpu_s`, or make the problem smaller (a larger `size_mm`, fewer `modes`) |
 | `unknown_tool` | `submit` names a tool this server does not have (`submit` only; a direct call or the CLI gives `invalid_request`) | use a name from `tools/list` |
 | `unknown_job` | a `job_id` this server did not issue | use the id `submit` returned, from this process |
 | `job_not_done` | `result` on a running job | call `status` until it is `done` |

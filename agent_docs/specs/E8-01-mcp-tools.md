@@ -52,8 +52,14 @@
   that. A thermal run whose mesh run was made again with a repair since is `stale_run` (E2-04). No new error kind and no run id changes.
   Amended by CR [#3520] (row `settings`; the user asked for the settings on 2026-12-26 and approved the sentences on 2026-12-27): the *setting* fields of `mesh`, and `within_mm` of a point mount, each optional. No new error kind, and a request
   with none keeps its run id.
+  Amended by CR [#3541] (row `settings`; the user asked for the settings on 2026-12-26, their approval of the sentences is open): `max_nodes` and
+  `max_face_points` of `mesh`, each optional. No new error kind, and a request with none keeps its run id.
+  Amended by CR [#3550] (row `settings`; the user's approval of the sentences is open): `max_modes` of `modal`, optional. No new error kind, and a
+  request without it keeps its run id.
+  Amended by CR [#3565] (row `settings`; the user asked for the settings on 2026-12-26; their approval of these sentences is open): `max_cpu_s` with the error kind
+  `cpu_limit`, and `--max-jobs` of the servers, each optional.
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
-- Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_jobs::JobTable::{submit, status, result, cancel}`
+- Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_mcp::one_call()` (Processor time), `rumi_jobs::JobTable::{submit, status, result, cancel, at_most, waiting}`
 
 ## Purpose
 
@@ -87,10 +93,10 @@ Disciplines (each synchronous: it returns when the run is written):
 | `thermal_steady` | `rumi-mcp-thermal` | `rumi_thermal::run_steady_meshed` (its `_exporting` form, which takes the loads by face; `mesher: gmsh`); with `mesher: inhouse`, `rumi_mesh_inhouse::mesh_step` (or `mesh_parts_run` for `parts`) then `rumi_thermal::run_steady_on_mesh` (its `_exporting` form, which takes the same loads by face); from row `materials-2` both through their `_general` form, which takes `conductivity_tensors` and is the `_exporting` form when there is none | `run_id` of the thermal run (upstream: its mesh run); `warnings`, a list of texts, only when that mesh run has something to warn of (ADR-0100) |
 | `thermal_transient` (row `thermal-transient`) | `rumi-mcp-thermal` | `rumi_thermal::TransientRunInput::check`, then `rumi_thermal::run_transient_meshed` (`mesher: gmsh`); with `mesher: inhouse`, `rumi_mesh_inhouse::mesh_step` (or `mesh_parts_run`) then `rumi_thermal::run_transient_on_mesh` | `run_id` of the transient run (tool `rumi-thermal-transient`, upstream: its mesh run; spec E5-06 item 5); `warnings` as for `thermal_steady` |
 | `structural_static` | `rumi-mcp-structural` | `rumi_structural::run_static` with its `StaticOptions` (ADR-0074): `pressure` and `gravity`, `general` from row `materials-2`, `bonds` from row `interface-layers`, with an in-house mesh run, the mesh `rumi_mesh_inhouse::open_mesh` opened, and, with a `hex-lenses` run, that run's mesh and ties | `run_id` of the structural run (upstream: the thermal run); `mounts` when a mount has `within_mm` (Request fields, `mounts`) |
-| `modal` (row `modal`) | `rumi-mcp-structural` | `rumi_structural::run_modal_on_mesh` on the mesh run's mesh (`rumi_mesh_gmsh::open_mesh` or `rumi_mesh_inhouse::open_mesh`), which with a Gmsh mesh run is `rumi_structural::run_modal` | `run_id` of the modal run (upstream: the mesh run; tool `rumi-modal`, ADR-0066); `mounts` as for `structural_static` |
+| `modal` (row `modal`) | `rumi-mcp-structural` | `rumi_structural::run_modal_at_most` on the mesh run's mesh (`rumi_mesh_gmsh::open_mesh` or `rumi_mesh_inhouse::open_mesh`), which with a Gmsh mesh run and no `max_modes` is `rumi_structural::run_modal` | `run_id` of the modal run (upstream: the mesh run; tool `rumi-modal`, ADR-0066); `mounts` as for `structural_static` |
 
 A mesh with a *setting* (Request fields) is made by the form of the call above that takes it: `rumi_mesh_gmsh::mesh_step_set`,
-`rumi_mesh_inhouse::mesh_step_set` or `mesh_parts_run_set`. With `elements_per_turn` or `min_size_mm`, the thermal tools make the Gmsh mesh first
+`rumi_mesh_inhouse::mesh_step_set` or `mesh_parts_run_set`. With `elements_per_turn`, `min_size_mm` or `max_nodes`, the thermal tools make the Gmsh mesh first
 and then solve on it, as they do with `mesher: inhouse`.
 
 Long calls (each server has all four, over its own tools):
@@ -98,7 +104,7 @@ Long calls (each server has all four, over its own tools):
 | Tool | Request | Result |
 | -- | -- | -- |
 | `submit` | `{"tool": "<discipline tool>", "request": {...}}` | `{"job_id": "<id>"}` at once; a tool this server does not have is `unknown_tool` |
-| `status` | `{"job_id": "<id>"}` | `{"job_id", "state"}`, plus `run_id` when `done`, plus `error` (`{"kind","detail"}`) when `failed` |
+| `status` | `{"job_id": "<id>"}` | `{"job_id", "state"}`, plus `"waiting": true` while a `running` job waits for its turn (`--max-jobs`), plus `run_id` when `done`, plus `error` (`{"kind","detail"}`) when `failed` |
 | `result` | `{"job_id": "<id>"}` | the discipline tool's result when `done`; `job_not_done` while `running`; the job's error when `failed`; `job_cancelled` when `cancelled` |
 | `cancel` | `{"job_id": "<id>"}` | `{"job_id", "state"}` after the call |
 
@@ -110,6 +116,12 @@ A field marked *setting* is optional. Left out, it has the default named beside 
 hashes as it did before the field existed. Given, its value is written to `params.json`, the default included, so it is part of the run
 id. A value outside the range is `invalid_request`, and so is a field of the other mesher; both name the field. Two settings are always in an in-house run's
 `params.json`, as they were before a request could give them: `min_angle_deg` (20), and `import_tolerance_mm` (0.001) for a STEP. Giving one its default is the same run as leaving it out.
+
+Every tool but `inspect`:
+
+- `max_cpu_s`: a whole number from 1 to 4294967295 (the most the field holds): the most processor time of the call, in seconds (Processor time, below).
+  A call that takes more is `cpu_limit`. Default: no limit. It is not a *setting* as above: it is in no run's files and not part of the run id, because it decides whether
+  there is a run and never which one. The thermal tools take it beside `mesh`; in it, it is `invalid_request`.
 
 `mesh` (also nested as `mesh` in `thermal_steady`):
 
@@ -145,6 +157,22 @@ id. A value outside the range is `invalid_request`, and so is a field of the oth
   a curved face is finer than `size_mm` where 2 pi times its radius over this number is less (`Mesh.MeshSizeFromCurvature`). Default: off. A large number is not refused, up to the 4294967295 that the field holds; the guide says what one costs.
 - `min_size_mm`: *setting*, `mesher: gmsh`, above 0 and at most `size_mm`: the smallest element size Gmsh may aim for
   (`Mesh.MeshSizeMin`); some elements can still be smaller, for example at a short edge of the part. Default: none.
+- `max_nodes`: *setting*, either mesher, a whole number from 4 (a tet's) to 4294967295 (the most the field holds, and the in-house mesher numbers nodes
+  with 32 bits): the most nodes at element corners in the whole mesh, all parts together. When making the mesh takes more, it is `invalid_mesh`, naming
+  the setting when it is given. Default: `inhouse`, 100 for each node of a part's surface, a part at a time; `gmsh`, none.
+  - A node that bonded parts share counts once. The nodes on the edges of `quadratic` elements are not counted.
+  - The limit may have to be over the mesh's own count, because both meshers take some nodes out again: in-house the improvement pass, and Gmsh some of
+    those it tries inside the solids. The agent guide has measured figures.
+  - The in-house improvement pass doesn't fail at the limit. It stops adding nodes there, and the run warns (E4-09, Run).
+  - In-house, a mesh over the limit with a thin wall is first made again with those walls at `size_mm`. When that one fits, it is the result, and its
+    warning names the limit (E4-09, Without the cap when it fails).
+  - Either mesher makes the whole surface before the limit can stop it. While it fills the solids, Gmsh counts only the nodes it tries inside them,
+    so a mesh that is over the limit only together with its surface's nodes is made in full and then refused.
+- `max_face_points`: *setting*, `mesher: inhouse`, a whole number from 1 to 4294967295: the most points added inside one face, and inside
+  the convex outline around two faces that bond. A mesh that needs more is `invalid_mesh`, naming the setting when it is given (E4-09, Errors); one with a
+  thin wall is first made again as under `max_nodes`. Default 100,000 inside one face (E4-05, `DEFAULT_FACE_BUDGET`) and
+  10,000 where two parts bond with different outlines (E4-09, `OVERLAY_POINT_BUDGET`). Over 100,000 it is also the most pieces of one edge and
+  points on one face's boundary, which are otherwise at most 100,000 (E4-05).
 - `mesher`: optional, `gmsh` (default) or `inhouse` (`rumi_mesh_inhouse::mesh_step`, one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`; or `rumi_mesh_inhouse::mesh_parts_run` for `parts`, Tet4 or Tet10). Any other value is `invalid_request`. `thermal_steady` and `thermal_transient` take `inhouse`, and their upstream is the in-house mesh run; `inspect` reads Gmsh and in-house mesh runs; `structural_static` reads a thermal run whose mesh run is Gmsh or in-house (`rumi_structural::run_static` with `options.mesh` for the latter, ADR-0074). The loads by face, `heat_source`, `pressure` and `gravity` are taken on either mesher.
 
 `parts` (roadmap row `own-meshers`; spec E4-18; approved 2026-12-08). Additive: a request without `parts` parses,
@@ -371,8 +399,10 @@ optionally its RMS displacement relative to the base under a random base shake. 
 - `rollers`, `mounts`: as `structural_static`'s, except that a mount only holds: every given component of
   `u_mm` is 0 (a non-zero one is `invalid_request`), and `null` leaves it free. Without supports the body
   is free and its rigid-body modes come first (at about 0 Hz).
-- `modes`: integer from 1 to 100 (`rumi_core::tolerance::MODAL_MAX_MODES`), how many of the lowest modes
+- `modes`: integer from 1 to `max_modes`, how many of the lowest modes
   to compute (rigid-body modes included).
+- `max_modes`: *setting*, a whole number from 1 to 4294967295 (a model has at most as many modes as free displacement components, and more are
+  refused as `solve_failed`): the most `modes` may be. Default 100 (`rumi_core::tolerance::MODAL_MAX_MODES`, ADR-0066, ADR-0104). Given, it is a run input of its own.
 - `base_shake`: optional `{"direction": [x, y, z], "damping_ratio": n, "spectrum": ...}` (`damping_ratio`
   optional, default 0.05, Q = 10; a request without it names the run of one with 0.05): the supports
   move together along `direction` (any non-zero vector; it is normalised) with the acceleration spectral
@@ -425,6 +455,7 @@ Each core error maps to exactly one kind; a kind is stable, `detail` is free tex
 | `stale_run` | a run to read has an upstream run whose output files no longer hash as the run recorded (rewritten since): a `structural_static` on a thermal run whose mesh run was rewritten, or a `thermal_steady` or `inspect` on a mesh run likewise. The check runs before the upstream's files are opened, so a rewritten file that no longer parses is `stale_run`, not `io`. `detail` names the run and the file: `thermal run <id>: mesh run <id>: mesh.msh changed since it was read`. An output file more counts as a change too (E2-04, ADR-0100). Fix: run the upstream tool and this one again | `rumi_jobs::Stale` (`check_upstream`, `Run::start`), reaching a core function as `Error::Failed` `stale run` |
 | `io` | any other file error | `Error::Io`, `Error::Names`, `Error::Summary`, `Error::Failed` `mesh run` whose text is one of these, `Error::Failed` `io`, `run` (in-house) |
 | `not_implemented` | a path with no implementation | `Error::NotImplemented` |
+| `cpu_limit` | the call took more processor time than its `max_cpu_s`; the `detail` names the field and its value | Processor time |
 | `unknown_tool` | `submit` names a tool this server does not have | job table |
 | `unknown_job` | a `job_id` this server did not issue | job table |
 | `job_not_done` | `result` on a `running` job | job table |
@@ -446,7 +477,10 @@ submit --> running --> done        (run_id set)
                  \--> cancelled   (cancel while running)
 ```
 
-- `submit` starts a thread that calls the same function a direct call does, and returns at once.
+- `submit` has a thread call the same function a direct call does, and returns at once.
+- With `--max-jobs <n>` a server runs at most `n` jobs at once. A job over that waits and starts when one before it has ended, in the order of the `submit` calls. While it waits,
+  its state is `running`, so that a client that polls until the state is another doesn't stop too early, and `status` adds `"waiting": true`. `cancel` on a waiting job
+  makes it `cancelled`, and it never starts. A job cancelled while it runs counts until its thread has finished. Default: no limit. Direct calls are not counted.
 - `done`, `failed` and `cancelled` are final. `status` never blocks.
 - `cancel` on `running` sets `cancelled` and drops the job's result. No solver has a cancellation point,
   so the thread finishes and its run directory stays valid; its result is discarded. `cancel` on a final
@@ -454,6 +488,19 @@ submit --> running --> done        (run_id set)
 - The table lives as long as the server process. A job id from an earlier process is `unknown_job`.
 - The CLI has no job table: `rumi` runs each tool to completion in its process, and `submit`, `status`,
   `result` and `cancel` are MCP only.
+
+## Processor time
+
+- A call with `max_cpu_s` runs in a process of its own: the program (`rumi` or a server) starts itself again for the one call, under the system's soft limit on processor time
+  (`ulimit -S -t`). The request, the answer, the run and the warnings are those of a call without the field.
+- At the limit the system ends that process. The call is then `cpu_limit`, the unfinished run directory is removed, and a server goes on. No unfinished run is ever reused
+  (E2-04). A run that the call had finished before, as a thermal call's mesh, stays and is reused.
+- The limit is one for each process. Gmsh is a process of its own, so a call with `mesher: gmsh` can take about twice the limit: in rumi and in Gmsh. `cpu_limit` is given for either.
+- The processor time of a request depends on the machine, so a request can pass on one and stop on another. For that reason there is no limit by default.
+- The process ends when the program that started it does. As without the field, the unfinished run directory then stays; nothing reads it.
+- `rumi_mcp::call` in another program: `max_cpu_s` is `invalid_request`, unless the program's `main` calls `rumi_mcp::one_call()` first, which runs the one call when the
+  program is started for it.
+- The program's file has to be the one that was started. When it was removed or replaced since, a call with `max_cpu_s` is `io` and says so.
 
 ## CLI invocation
 
@@ -466,7 +513,7 @@ rumi tools
   object above; `-` reads stdin. `--runs` defaults to `runs`.
 - Stdout is the `run_id` and a newline (for `inspect`, the `run_id` line, then the report text). Stderr is
   an error line as above. No other flag. Servers: `rumi-mcp-mesh`, `rumi-mcp-thermal`,
-  `rumi-mcp-structural` (which from row `modal` also has `modal`) `[--runs <dir>]`, speaking MCP over stdin and stdout.
+  `rumi-mcp-structural` (which from row `modal` also has `modal`) `[--runs <dir>] [--max-jobs <n>]`, `n` a whole number, at least 1, speaking MCP over stdin and stdout.
 - The CLI and the servers dispatch over the one tool table in `rumi-mcp`, so a request file gives the same
   run id in both.
 
@@ -572,3 +619,6 @@ empty, the run of before; each bad value `invalid_request` before the lookups).
 [#3432]: https://github.com/ELEOptics/rumi/issues/3432
 [#3508]: https://github.com/ELEOptics/rumi/issues/3508
 [#3520]: https://github.com/ELEOptics/rumi/issues/3520
+[#3541]: https://github.com/ELEOptics/rumi/issues/3541
+[#3550]: https://github.com/ELEOptics/rumi/issues/3550
+[#3565]: https://github.com/ELEOptics/rumi/issues/3565

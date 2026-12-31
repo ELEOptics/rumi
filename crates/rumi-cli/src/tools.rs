@@ -634,7 +634,7 @@ pub(crate) struct MeshRequest {
     /// `inhouse` only: how fast the elements may grow away from the surface and from a thin wall, in mm per mm (above 0, finite). Absent, 0.35. A smaller one gives more nodes inside; a larger one fewer, and flatter elements under a fine surface.
     #[serde(default)]
     growth: Option<f64>,
-    /// `inhouse` only: `false`, or `{"size_per_thickness", "thinnest_per_size"}`. A wall thinner than `size_mm` over `size_per_thickness` gets elements of `size_per_thickness` times its thickness, unless it is thinner than `thinnest_per_size` times `size_mm`. Absent, 3 and 1/30; `false` meshes every wall at `size_mm`, which is faster and leaves flat elements in a thin wall. Very fine values can take minutes. If the mesh fails with thin walls treated, it is made again at `size_mm` and the `mesh` tool's result warns.
+    /// `inhouse` only: `false`, or `{"size_per_thickness", "thinnest_per_size"}`. A wall thinner than `size_mm` over `size_per_thickness` gets elements of `size_per_thickness` times its thickness, unless it is thinner than `thinnest_per_size` times `size_mm`. Absent, 3 and 1/30; `false` meshes every wall at `size_mm`, which is faster and leaves flat elements in a thin wall. Very fine values can take minutes. If the mesh fails with thin walls treated, it is made again at `size_mm` and the result warns.
     #[serde(default)]
     thin_walls: Option<ThinWallsDto>,
     /// `gmsh` only: how many elements Gmsh aims for around a full circle (a whole number, at least 3), so a face is finer than `size_mm` where its radius is under about `size_mm` x this number / 6.3. Absent, Gmsh does not look at curvature. A large one is not refused, and costs time and memory: on a ball the number of elements grows with its cube, to 2 million at 300. Give `min_size_mm` with it: a tiny fillet asks for tiny elements.
@@ -643,20 +643,72 @@ pub(crate) struct MeshRequest {
     /// `gmsh` only: the smallest element size Gmsh may aim for, in mm (above 0, at most `size_mm`); some elements can still be smaller, for example at a short edge of the part. Absent, none.
     #[serde(default)]
     min_size_mm: Option<f64>,
+    /// The most nodes at element corners in the whole mesh, all parts together (a whole number from 4 to 4294967295). A mesh that needs more is refused by this name; but the in-house mesher's last pass, which adds nodes to improve elements, only stops adding them there, and the result warns. Absent, `inhouse` allows each part 100 for each node of its surface, and `gmsh` has no limit. A mesh has about 4 to 6 elements for each node. The nodes on the edges of `quadratic` elements are not counted. The surface is made in full before the limit can stop anything.
+    #[serde(default, deserialize_with = "max_nodes")]
+    max_nodes: Option<u32>,
+    /// `inhouse` only: the most points added inside one face, or inside the convex outline around two faces that bond (a whole number from 1 to 4294967295). A mesh that needs more is refused. Absent, 100000 inside a face, and 10000 where two parts bond with different outlines, which a fine mesh of a large bond can need more than. Over 100000 it is also the most pieces of one edge and points on one face's boundary, which are otherwise at most 100000. Time and memory grow with it.
+    #[serde(default, deserialize_with = "max_face_points")]
+    max_face_points: Option<u32>,
+    /// For the `mesh` tool only; the thermal tools take it beside `mesh`. The most processor time the whole call may take, in s (a whole number from 1 to 4294967295). A call that takes more is stopped with `cpu_limit` and leaves no run. It is not part of the run id. Gmsh is a process of its own and has as much again. Absent, no limit. The same request can pass on a fast machine and stop on a slow one.
+    #[serde(default, deserialize_with = "max_cpu_s")]
+    max_cpu_s: Option<u32>,
 }
 
-/// `elements_per_turn` of a [`MeshRequest`]. A number that is no `u32` is refused by the field's name, which serde's own text leaves out.
-fn elements_per_turn<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<u32>, D::Error> {
+/// `max_cpu_s` of a request. `crate::call` reads it before the tool does.
+fn max_cpu_s<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<u32>, D::Error> {
     let Some(given) = Option::<serde_json::Number>::deserialize(from)? else {
+        return Ok(None);
+    };
+    match given.as_u64().map(u32::try_from) {
+        Some(Ok(n)) if n > 0 => Ok(Some(n)),
+        _ => Err(D::Error::custom(format!(
+            "max_cpu_s: {given} must be a whole number from 1 to {}",
+            u32::MAX
+        ))),
+    }
+}
+
+/// The whole number `name` of a request. One that is no `u32` is refused by the field's name, which serde's own text leaves out; one under
+/// `least` is left to the field's own check.
+fn whole<'de, D: serde::Deserializer<'de>>(
+    from: D,
+    name: &str,
+    least: u32,
+) -> Result<Option<u32>, D::Error> {
+    let Some(given) = Option::<Value>::deserialize(from)? else {
         return Ok(None);
     };
     match given.as_u64().map(u32::try_from) {
         Some(Ok(n)) => Ok(Some(n)),
         _ => Err(D::Error::custom(format!(
-            "elements_per_turn: {given} must be a whole number from 3 to {}",
+            "{name}: {given} must be a whole number from {least} to {}",
             u32::MAX
         ))),
     }
+}
+
+/// `elements_per_turn` of a [`MeshRequest`].
+fn elements_per_turn<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<u32>, D::Error> {
+    whole(
+        from,
+        "elements_per_turn",
+        rumi_mesh_gmsh::GmshSettings::LEAST_PER_TURN,
+    )
+}
+
+/// `max_nodes` of a [`MeshRequest`].
+fn max_nodes<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<u32>, D::Error> {
+    whole(from, "max_nodes", rumi_mesh_gmsh::GmshSettings::LEAST_NODES)
+}
+
+/// `max_face_points` of a [`MeshRequest`].
+fn max_face_points<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<u32>, D::Error> {
+    whole(from, "max_face_points", 1)
+}
+
+/// `max_modes` of a [`ModalRequest`].
+fn max_modes<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<u32>, D::Error> {
+    whole(from, "max_modes", 1)
 }
 
 /// `thin_walls` of a [`MeshRequest`].
@@ -687,6 +739,17 @@ struct ThinWallSizesDto {
 }
 
 impl MeshRequest {
+    /// Refuses `max_cpu_s` in the `mesh` of a thermal request, where it would seem to be for the mesh alone.
+    fn no_cpu_limit(&self) -> Result<(), ToolError> {
+        match self.max_cpu_s {
+            Some(_) => Err(err(
+                "invalid_request",
+                "mesh.max_cpu_s: give max_cpu_s beside mesh, not in it: it is for the whole call",
+            )),
+            None => Ok(()),
+        }
+    }
+
     /// The `hex_solids` parts, none without the field; each must be a `capped_disc`.
     fn lenses(&self) -> Result<Vec<rumi_parts::CappedDisc>, ToolError> {
         (self.hex_solids.iter().flatten().enumerate())
@@ -741,6 +804,7 @@ impl MeshRequest {
             ("surface_angle_rad", self.surface_angle_rad.is_some()),
             ("growth", self.growth.is_some()),
             ("thin_walls", self.thin_walls.is_some()),
+            ("max_face_points", self.max_face_points.is_some()),
         ]);
         let gmsh = given(&[
             ("elements_per_turn", self.elements_per_turn.is_some()),
@@ -845,6 +909,8 @@ impl MeshRequest {
             surface_angle,
             growth: self.growth.map(Ratio::new),
             thin_walls,
+            max_nodes: self.max_nodes,
+            max_face_points: self.max_face_points,
         };
         settings.check().map_err(|e| match e {
             rumi_core::Error::Failed { detail, .. } => bad(detail),
@@ -858,6 +924,7 @@ impl MeshRequest {
         rumi_mesh_gmsh::GmshSettings {
             elements_per_turn: self.elements_per_turn,
             min_size: self.min_size_mm.map(Length::new),
+            max_nodes: self.max_nodes,
         }
     }
 
@@ -1208,6 +1275,10 @@ pub(crate) struct ThermalRequest {
     /// Thin conducting joints between two regions (default none; ADR-0067). The run splits each interface, so the temperature jumps across it.
     #[serde(default)]
     joints: Vec<JointDto>,
+    /// The most processor time the whole call may take, in s (a whole number from 1 to 4294967295). A call that takes more is stopped with `cpu_limit` and leaves no run. It is not part of the run id. Gmsh is a process of its own and has as much again. Absent, no limit. The same request can pass on a fast machine and stop on a slow one.
+    #[serde(default, deserialize_with = "max_cpu_s")]
+    #[expect(dead_code, reason = "crate::call reads it from the request")]
+    max_cpu_s: Option<u32>,
 }
 
 /// `thermal_transient` request: the steady fields that spec E5-06 item 4 takes, and the time stepping.
@@ -1237,6 +1308,10 @@ pub(crate) struct ThermalTransientRequest {
     density_kg_per_m3: BTreeMap<String, f64>,
     /// Region name to specific heat in J/(kg·K), one entry per region.
     specific_heat_j_per_kg_k: BTreeMap<String, f64>,
+    /// The most processor time the whole call may take, in s (a whole number from 1 to 4294967295). A call that takes more is stopped with `cpu_limit` and leaves no run. It is not part of the run id. Gmsh is a process of its own and has as much again. Absent, no limit. The same request can pass on a fast machine and stop on a slow one.
+    #[serde(default, deserialize_with = "max_cpu_s")]
+    #[expect(dead_code, reason = "crate::call reads it from the request")]
+    max_cpu_s: Option<u32>,
 }
 
 /// A roller: the `fix` component of u is zero on the faces in the plane `axis = at_mm`.
@@ -1481,6 +1556,10 @@ pub(crate) struct StructuralRequest {
     /// The output time, in s, to read from a transient thermal run (`rumi-thermal-transient`): required there, one of its `output_times_s`; refused for a steady run (default none).
     #[serde(default)]
     time_s: Option<f64>,
+    /// The most processor time the whole call may take, in s (a whole number from 1 to 4294967295). A call that takes more is stopped with `cpu_limit` and leaves no run. It is not part of the run id. Gmsh is a process of its own and has as much again. Absent, no limit. The same request can pass on a fast machine and stop on a slow one.
+    #[serde(default, deserialize_with = "max_cpu_s")]
+    #[expect(dead_code, reason = "crate::call reads it from the request")]
+    max_cpu_s: Option<u32>,
 }
 
 /// JSON Schema of a request type.
@@ -1493,7 +1572,7 @@ pub(crate) fn schema<T: JsonSchema>() -> Value {
 fn gmsh_error_kind(e: &rumi_mesh_gmsh::Error) -> &'static str {
     use rumi_mesh_gmsh::Error as E;
     match e {
-        E::InvalidMesh(_) | E::Folded(_) => "invalid_mesh",
+        E::InvalidMesh(_) | E::Folded(_) | E::Nodes { .. } => "invalid_mesh",
         E::GmshUnavailable { .. } => "gmsh_unavailable",
         E::GmshFailed { .. } | E::FaceMap { .. } | E::RegionName { .. } => "gmsh_failed",
         E::Setting { .. } => "invalid_request",
@@ -1637,7 +1716,8 @@ fn inhouse_mesh(
 }
 
 /// An error of [`hex_lenses::write_run`]: a lens that is refused, is not its solid or names none is
-/// `invalid_request`; anything else maps as [`core_error`] maps it.
+/// `invalid_request`, and a mesh over `max_nodes` is `invalid_mesh`, in the words of a Gmsh one; anything else maps as
+/// [`core_error`] maps it.
 fn hex_lenses_error(e: &rumi_core::Error) -> ToolError {
     match e {
         // The core's `what` for a lens is the module's name, not the request's: only its detail is shown.
@@ -1649,6 +1729,10 @@ fn hex_lenses_error(e: &rumi_core::Error) -> ToolError {
             what: "parts" | "drop" | "merge",
             ..
         } => err("invalid_request", format!("hex_solids: {e}")),
+        rumi_core::Error::Failed {
+            what: hex_lenses::MAX_NODES,
+            detail,
+        } => err("invalid_mesh", detail.clone()),
         _ => core_error(e),
     }
 }
@@ -1712,9 +1796,15 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
     let (run, mesh, ties) = if lenses.is_empty() {
         (run, mesh, None)
     } else {
-        let (run, mesh, ties) =
-            hex_lenses::write_run(&run.id, &mesh, &lenses, spec.size, runs_root)
-                .map_err(|e| hex_lenses_error(&e))?;
+        let (run, mesh, ties) = hex_lenses::write_run_within(
+            &run.id,
+            &mesh,
+            &lenses,
+            spec.size,
+            req.max_nodes,
+            runs_root,
+        )
+        .map_err(|e| hex_lenses_error(&e))?;
         (run, mesh, Some(ties))
     };
     let mut warnings = run_warnings(&run, "mesh run", runs_root)?;
@@ -2015,6 +2105,7 @@ fn thermal_output(id: &RunId, runs_root: &Path) -> Result<ToolOutput, ToolError>
 /// `thermal_steady`.
 pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     let req: ThermalRequest = parse(req)?;
+    req.mesh.no_cpu_limit()?;
     // Every `invalid_request` comes before any `not_implemented` (quadratic in `spec`).
     check_convection(&req.convection, &req.mesh)?;
     if req.mesh.mesher == MesherDto::Inhouse {
@@ -2126,9 +2217,15 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
         // With `hex_solids` (`gmsh` only) the solve is on the mixed run `mesh` makes, tied as its `ties.json` says.
         MesherDto::Gmsh if !lenses.is_empty() => {
             let (gmsh_run, mesh) = req.mesh.gmsh_mesh(step.path()?, &spec, runs_root)?;
-            let (mesh_run, mesh, ties) =
-                hex_lenses::write_run(&gmsh_run.id, &mesh, &lenses, spec.size, runs_root)
-                    .map_err(|e| hex_lenses_error(&e))?;
+            let (mesh_run, mesh, ties) = hex_lenses::write_run_within(
+                &gmsh_run.id,
+                &mesh,
+                &lenses,
+                spec.size,
+                req.mesh.max_nodes,
+                runs_root,
+            )
+            .map_err(|e| hex_lenses_error(&e))?;
             rumi_thermal::run_steady_on_mesh_tied(
                 &mesh,
                 &mesh_run.id,
@@ -2194,6 +2291,7 @@ fn by_region<T>(m: BTreeMap<String, f64>, f: fn(f64) -> T) -> BTreeMap<String, T
 /// `thermal_transient`.
 pub(crate) fn thermal_transient(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError> {
     let req: ThermalTransientRequest = parse(req)?;
+    req.mesh.no_cpu_limit()?;
     check_convection(&req.convection, &req.mesh)?;
     let fixed: Vec<(FacePlane, Temperature)> = (req.fixed.iter())
         .map(|f| {
@@ -2702,11 +2800,18 @@ pub(crate) struct ModalRequest {
     /// Mounts, as `structural_static`'s, that only hold: each given component of `u_mm` is 0, `null` leaves it free (default none).
     #[serde(default)]
     mounts: Vec<MountDto>,
-    /// How many of the lowest modes to compute, rigid-body modes included; at least 1 and at most 100 (`rumi_core::tolerance::MODAL_MAX_MODES`).
+    /// How many of the lowest modes to compute, rigid-body modes included; at least 1 and at most `max_modes`, which is 100 when not given.
     modes: usize,
+    /// The most `modes` may be (a whole number from 1 to 4294967295; a model has at most as many modes as free displacement components). Absent, 100 (`rumi_core::tolerance::MODAL_MAX_MODES`). Many modes are slow: 100 on 33,000 free components take over 100 s, and their memory grows with the components times the modes.
+    #[serde(default, deserialize_with = "max_modes")]
+    max_modes: Option<u32>,
     /// A random base shake; adds each face node's and each face's RMS displacement relative to the base (default none).
     #[serde(default)]
     base_shake: Option<BaseShakeDto>,
+    /// The most processor time the whole call may take, in s (a whole number from 1 to 4294967295). A call that takes more is stopped with `cpu_limit` and leaves no run. It is not part of the run id. Gmsh is a process of its own and has as much again. Absent, no limit. The same request can pass on a fast machine and stop on a slow one.
+    #[serde(default, deserialize_with = "max_cpu_s")]
+    #[expect(dead_code, reason = "crate::call reads it from the request")]
+    max_cpu_s: Option<u32>,
 }
 
 /// The roller and mount DTOs as the core's supports.
@@ -2786,9 +2891,18 @@ pub(crate) fn modal(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError
     if req.modes == 0 {
         return bad("modes must be at least 1".into());
     }
-    let max = rumi_core::tolerance::MODAL_MAX_MODES;
+    if req.max_modes == Some(0) {
+        return bad("max_modes: 0 must be at least 1".into());
+    }
+    let (max, whose) = match req.max_modes {
+        Some(n) => (n as usize, ", the max_modes given"),
+        None => (rumi_core::tolerance::MODAL_MAX_MODES, ""),
+    };
     if req.modes > max {
-        return bad(format!("modes must be at most {max}, got {}", req.modes));
+        return bad(format!(
+            "modes must be at most {max}{whose}, got {}",
+            req.modes
+        ));
     }
     if let Some((region, rho)) =
         (req.density_kg_per_m3.iter()).find(|(_, rho)| rho.is_nan() || **rho <= 0.0)
@@ -2847,8 +2961,9 @@ pub(crate) fn modal(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError
         modes: req.modes,
         base_shake: shake.as_ref(),
     };
-    let run = rumi_structural::run_modal_on_mesh(&mesh, &mesh_run.id, &input, runs_root)
-        .map_err(|e| core_error(&e))?;
+    let run =
+        rumi_structural::run_modal_at_most(&mesh, &mesh_run.id, &input, req.max_modes, runs_root)
+            .map_err(|e| core_error(&e))?;
     supported(run.as_str(), runs_root)
 }
 

@@ -91,6 +91,9 @@ fn run(args: &[String]) -> Result<String, Failure> {
 }
 
 fn main() -> ExitCode {
+    if let Some(code) = rumi_mcp::one_call() {
+        return code;
+    }
     let args: Result<Vec<String>, Failure> = std::env::args_os()
         .skip(1)
         .map(|a| {

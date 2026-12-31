@@ -427,13 +427,13 @@ pub(crate) fn run<P: Plane + ?Sized>(
     params: &Params,
 ) -> Result<(), Error> {
     // Each of its edges is within the limit, but not their sum, and the time goes with its square.
-    if boundary > crate::DEFAULT_FACE_BUDGET {
+    if boundary > cache.most_pieces {
         return Err(Error::Failed {
             what: "mesh-surf face",
             detail: format!(
                 "face {}: over {} points on its boundary",
                 face.index(),
-                crate::DEFAULT_FACE_BUDGET
+                cache.most_pieces
             ),
         });
     }
@@ -2246,6 +2246,33 @@ mod tests {
         assert!(!in_live_face(&cdt, Point2::new(0.5, 0.0), &live));
         assert!(in_live_face(&cdt, Point2::new(0.8, 0.3), &live));
         assert!(!in_live_face(&cdt, Point2::new(0.8, 0.3), &HashSet::new()));
+    }
+
+    /// Given a face said to have one point more on its boundary than allowed; when it is to be refined; then it is refused by its name and
+    /// the limit: the default's, also under a smaller number of the caller's, or the caller's larger one.
+    /// oracle: property the larger of `DEFAULT_FACE_BUDGET` and `Params::max_points_per_face`
+    #[test]
+    fn a_boundary_of_too_many_points_is_refused() {
+        let (brep, f, vs) = octant(false);
+        for (most, limit) in [(5, 100_000), (100_000, 100_000), (150_000, 150_000)] {
+            let p = params(0.05, most);
+            let mut cache = EdgeCache::new(&brep, vs.clone(), &p);
+            let mut plane = UvScale::unscaled(&brep, f).unwrap();
+            let (mut cdt, mut node_of) = (Cdt::new(), Vec::new());
+            let refused = run(
+                &brep,
+                f,
+                &mut cdt,
+                &mut plane,
+                &mut node_of,
+                limit + 1,
+                &mut cache,
+                &p,
+            );
+            let error = refused.unwrap_err().to_string();
+            let text = format!("face {}: over {limit} points on its boundary", f.index());
+            assert!(error.contains(&text), "{error}");
+        }
     }
 
     #[test]

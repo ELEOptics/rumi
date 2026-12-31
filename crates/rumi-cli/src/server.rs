@@ -3,6 +3,7 @@
 //! the run id the CLI gives.
 
 use std::collections::HashMap;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
@@ -120,7 +121,7 @@ impl Server {
         for (name, description) in [
             (
                 "status",
-                "A job's state: running, done (with run_id), failed (with error) or cancelled.",
+                "A job's state: running (with waiting: true while it waits for its turn), done (with run_id), failed (with error) or cancelled.",
             ),
             ("result", "A finished job's tool result."),
             (
@@ -180,6 +181,9 @@ impl Server {
                     ok_response(found.unwrap_or_else(|| json!({"run_id": run.as_str()})))
                 }
                 Err(JobError::NotFound) => unknown(),
+                Err(JobError::Running) if self.jobs.waiting(&id) => {
+                    error_response("job_not_done", "the job waits for its turn")
+                }
                 Err(JobError::Running) => error_response("job_not_done", "the job is running"),
                 Err(JobError::Failed(f)) => error_response(&f.kind, f.detail),
                 Err(JobError::Cancelled) => {
@@ -200,6 +204,9 @@ impl Server {
                     JobStatus::Done(run) => body["run_id"] = json!(run.as_str()),
                     JobStatus::Failed(f) => {
                         body["error"] = json!({"kind": f.kind, "detail": f.detail});
+                    }
+                    JobStatus::Running if self.jobs.waiting(&id) => {
+                        body["waiting"] = json!(true);
                     }
                     JobStatus::Running | JobStatus::Cancelled => {}
                 }
@@ -253,9 +260,10 @@ impl ServerHandler for Server {
     }
 }
 
-/// The runs root from `--runs <dir>` (default `runs`).
-fn runs_root() -> Result<PathBuf, String> {
+/// The runs root from `--runs <dir>` (default `runs`), and the job table, which `--max-jobs <n>` limits (default: no limit).
+fn arguments() -> Result<(PathBuf, JobTable), String> {
     let mut runs = PathBuf::from("runs");
+    let mut jobs = JobTable::new();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         if a == "--runs" {
@@ -263,16 +271,27 @@ fn runs_root() -> Result<PathBuf, String> {
                 .next()
                 .map(PathBuf::from)
                 .ok_or("--runs needs a directory")?;
+        } else if a == "--max-jobs" {
+            jobs = args
+                .next()
+                .and_then(|n| n.parse::<NonZeroUsize>().ok())
+                .map(JobTable::at_most)
+                .ok_or("--max-jobs needs a whole number, at least 1")?;
         } else {
-            return Err(format!("unknown argument {a}; usage: [--runs <dir>]"));
+            return Err(format!(
+                "unknown argument {a}; usage: [--runs <dir>] [--max-jobs <n>]"
+            ));
         }
     }
-    Ok(runs)
+    Ok((runs, jobs))
 }
 
 /// Serves `discipline`'s tools over stdin and stdout until the client closes the stream.
 pub async fn serve(discipline: Discipline) -> ExitCode {
-    let runs = match runs_root() {
+    if let Some(code) = crate::one_call() {
+        return code;
+    }
+    let (runs, jobs) = match arguments() {
         Ok(r) => r,
         Err(e) => {
             eprintln!("error: usage: {e}");
@@ -286,7 +305,7 @@ pub async fn serve(discipline: Discipline) -> ExitCode {
     let server = Server {
         discipline,
         runs,
-        jobs: JobTable::new(),
+        jobs,
         results: Results::default(),
     };
     let running = match server.serve(stdio()).await {
