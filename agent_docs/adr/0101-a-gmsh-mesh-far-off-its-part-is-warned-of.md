@@ -41,6 +41,9 @@ are equal, it is the one the triangles are closest to.
   made with it, and says to leave out a `min_size_mm` that is above the size it names.
 - **What could not be compared is said too**: a STEP file that `rumi-step` can't read, or a face that lies on none of the faces it read.
 
+*Amended by CR [#3646] (the user's approval is open): where the default of `min_size_mm`, `size_mm` / 100 with `elements_per_turn` (CR [#3597]), is above that size
+too, leaving it out would not help, so the text says how small a `min_size_mm` to give instead.*
+
 The text is in the `warnings` of the `mesh`, `thermal_steady` and `thermal_transient` results, in the `inspect` report and on stderr. The
 comparison is made once, when the mesh is. A run with something to say keeps it in `mesh_notes.json`, after the text of a repair if there was one, and
 a reused run says it again. The mesh is never refused: a result may not depend on that face, and only the user can know.
@@ -112,3 +115,6 @@ a face with a smaller radius still was, for which the text names a second size.
 - **Always letting Gmsh refine round faces** (`elements_per_turn` as a default). It would change every mesh and its run id, and 7 of the 30
   meshes above could then not be made. It does not cure every fold either: of the 38 quadratic meshes with one, 25 could be made with 12 to a
   turn, and 2 of them were still folded for a displacement.
+
+[#3597]: https://github.com/ELEOptics/rumi/issues/3597
+[#3646]: https://github.com/ELEOptics/rumi/issues/3646
