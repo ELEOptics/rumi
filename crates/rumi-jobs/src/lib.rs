@@ -3,7 +3,7 @@
 mod jobs;
 mod spawn;
 
-pub use jobs::{JobError, JobFailure, JobId, JobStatus, JobTable};
+pub use jobs::{JobError, JobFailure, JobId, JobStatus, JobTable, Stopper};
 pub use spawn::spawn;
 
 use std::collections::BTreeMap;

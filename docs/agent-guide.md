@@ -225,7 +225,7 @@ Leave these out unless you have a reason. Each has a default that suits lens bar
 | `max_nodes` | both | a whole number, 4 to 4294967295 | `inhouse`: 100 for each node of a part's surface, far more than a good mesh needs, so normally it only stops one that would not end, or a very small `growth`. `gmsh`: none | a limit of your own on time and memory, when you don't know what a size will cost | a mesh that takes more is refused, and the time until then is lost; with a thin wall in-house, you may get a mesh with that wall at `size_mm` and a warning instead. The limit may have to be a little over what the mesh ends with (figures below). If it only stops the in-house mesher's last pass, you get the mesh and a warning that some elements could have been better. The results of `mesh`, `thermal_steady` and `thermal_transient` have these warnings |
 | `max_face_points` | `inhouse` | a whole number, 1 to 4294967295 | 100000 inside one face, and 10000 where two parts bond with different outlines: lens parts need far fewer, so a wrong size is found early | a fine mesh of a large bond, which can need more than 10000 inside the convex outline around both faces, so a ring's hole counts too | time and memory (below). It replaces both defaults, so give at least 100000 unless you want a lower limit inside the faces |
 
-Very fine values can take minutes, and rumi doesn't warn you beforehand. Over MCP, start such a mesh with `submit`, which returns at once. `cancel` only drops the job: the mesher runs on until it ends. To stop it, end the server; a Gmsh mesh ends with it. Some measurements on simple parts, in tetrahedra:
+Very fine values can take minutes, and rumi doesn't warn you beforehand. Over MCP, start such a mesh with `submit`, which returns at once. `cancel` stops it, and Gmsh with it. Some measurements on simple parts, in tetrahedra:
 
 - `elements_per_turn` on a ball of radius 10 mm at `size_mm` 5: 9,700 at 50, 76,000 at 100, 590,000 at 200 and 2.0 million at 300, so doubling it gives about 8 times as many. The largest number the field holds, 4294967295, filled 12 GB of memory in 5 seconds.
 - `max_face_points` at 100000 on two bonded discs of 50 and 40 mm radius, each 5 mm thick, which the default refuses at a `size_mm` of 0.8: 1.6 million at 0.8, in half a minute with 1.6 GB of memory, and 6.1 million at 0.5, in two minutes with 5.9 GB.
@@ -314,7 +314,11 @@ Over MCP only, each server (`rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-struc
 
 Every job starts at once, unless the server was started with `--max-jobs <n>`. Then at most `n` run at a time, and the others wait in their order. A waiting job is
 `running` in `status`, with `"waiting": true`. Use it when several large jobs together would take more memory than the computer has. A job uses one core, so more
-jobs than the computer has cores don't finish sooner. A direct call doesn't wait and isn't counted. A job cancelled while it runs keeps its place until it ends.
+jobs than the computer has cores don't finish sooner. A direct call doesn't wait and isn't counted. A job cancelled while it runs keeps its place until it has ended.
+
+Each job runs in a process of its own. `cancel` ends that process, so its processor time and memory are free again, and removes the unfinished run. A job that crashes or runs
+out of memory is `failed` as `internal`, and the server goes on. After an update of rumi, start the server again: until then a job runs inside the old server, and when you
+cancel it, the answer has `"runs_on": true`, because it can't be stopped.
 
 ## Errors
 
