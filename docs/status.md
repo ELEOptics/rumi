@@ -76,15 +76,15 @@ solid, and it shares nodes with the part around it through a layer of pyramids, 
 tied to the barrel. [The agent guide](agent-guide.md#hex-lenses) shows how. The limits:
 
 - The mesh comes from Gmsh, from a STEP file, with quadratic order. rumi's own mesher refuses the field.
-- A named lens must be two caps and a rim, and touch one other part, round that rim. A displacement and stress don't
-  work on a joined mesh yet; a steady temperature does.
+- A named lens must be two caps and a rim, and touch one other part, round that rim. On a joined mesh, no support can
+  hold the middle of an element edge where the lens's layer of pyramids meets the tetrahedra; hold the edge's ends.
 - For a tied lens you give its dimensions, and they must match its solid in the file. Only lenses with spherical or flat faces
   and flat seats work. The part they sit in must be named `barrel`, and each lens must touch it on one of its seats;
   a lens may touch no part but the barrel.
 - A steady temperature takes no convection, heat flux or total power on a lens's face, no conductivity that depends
   on direction, and no thin joint between any two parts. You can hold a lens's face at a temperature.
-- On a tied mesh, a displacement takes no pressure on any face, no gravity (a body force works), no adhesive layer, no bolt preload, and
-  no material whose stiffness or expansion depends on direction or whose expansion depends on temperature.
+- On a tied or joined mesh, a displacement takes no pressure on any face, no gravity (a body force works), no
+  adhesive layer, no bolt preload, and no material whose stiffness or expansion depends on direction or whose expansion depends on temperature.
 - Transient temperature, natural frequencies, random vibration and `rumi inspect` don't work on these meshes.
 
 ## Temperature

@@ -309,22 +309,6 @@ fn each_run_refuses_a_pyramid() {
         rumi_thermal::run_transient_on_mesh(&mesh, &id, &input, &root),
     );
     let materials = BTreeMap::from([("a".to_string(), MATERIAL)]);
-    let input = rumi_structural::StaticInput {
-        t_ref: Temperature::new(293.15),
-        materials: &materials,
-        body_force: [BodyForce::new(0.0); 3],
-        rollers: &[],
-        mounts: &[],
-        nodal_stress: false,
-    };
-    let options = rumi_structural::StaticOptions {
-        mesh: Some(&mesh),
-        ..Default::default()
-    };
-    says_pyramids(
-        "static",
-        rumi_structural::run_static(&id, &input, &options, &root),
-    );
     let input = rumi_structural::ModalInput {
         materials: &materials,
         density: &rho,

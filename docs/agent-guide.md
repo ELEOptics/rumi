@@ -172,8 +172,13 @@ The lens must be two caps and a rim, and must touch one other part, round that r
 or a solid that is not a lens. A contact that cannot take the quads is `gmsh_failed`, naming the solid.
 
 `thermal_steady` takes the same `mesh` object and solves on the joined mesh. `convection`, `flux` and `power` on a
-face with quads (a lens's face), `conductivity_tensors` and `joints` are `not_implemented`. `structural_static` does
-not take a mesh with pyramids yet: it is `not_implemented`.
+face with quads (a lens's face), `conductivity_tensors` and `joints` are `not_implemented`.
+
+`structural_static` takes that thermal run's id as `thermal_run_id`, with nothing more in the request than on any
+mesh. Where a tet shares an edge with a pyramid, wedge or hexahedron, the run holds the edge's mid-edge node to the
+mean of the edge's two ends itself, so no gap opens. A roller or mount on such a node is `bad_mount`, naming the node
+and the two ends: hold the ends with point mounts instead. `pressure`, `gravity`, `bonds`, `pretension` and
+`general_materials` are `not_implemented` here too.
 
 ### A lens given by its dimensions
 
@@ -319,7 +324,7 @@ Over MCP only, each server (`rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-struc
 | `invalid_mesh` | the mesh fails a validation check, or the in-house mesher fails; or a `quadratic` element is folded where the tool reads it (the `detail` says `folded`, which element and where), as in a Gmsh mesh run from an older rumi | for a folded element: start again from the mesh step, which now repairs a Gmsh mesh (`order` above); in-house, use a smaller `size_mm`; or `export: "faces"` when the `detail` offers it; otherwise change `size_mm` or the geometry; under `mesher: inhouse`, try a smaller `size_mm` (a larger one when the `detail` names the node cap, `NodeCap`: the interior's nodes grow faster than the surface's as `size_mm` falls); if it still fails, `mesher: gmsh`, and report the `detail` |
 | `unknown_face` | a face name (or plane) that no boundary face has; a `faces` entry that matches no face or several, one face named by two entries, an unknown `solid`, or a wholly bonded face | take names from the face map, or `gmsh:<id>`; under `mesher: inhouse`, `brep:<i>`, `brep:<k>:<i>` or a face's own tag; for a `faces` entry, add `at_mm` or `solid`, or check the surface against the STEP in mm |
 | `unknown_region` | a region with no conductivity, material, density or specific heat (`thermal_transient`), or one for no region | give every region of the mesh one entry, in the isotropic map (`conductivity_w_per_m_k`, `materials`) or the general one (`conductivity_tensors`, `general_materials`); for `thermal_transient` also in `density_kg_per_m3` and `specific_heat_j_per_kg_k` |
-| `bad_mount` | a point mount on no node, a `within_mm` over the size of the mesh's largest element or whose nearest place has more than one node, a mount with no component, or conflicting constraints | fix the `mounts` |
+| `bad_mount` | a point mount on no node, a `within_mm` over the size of the mesh's largest element or whose nearest place has more than one node, a mount with no component, conflicting constraints, or a roller or mount on a mid-edge node that a pyramid, wedge or hexahedron shares ([Hex lenses](#hex-lenses)) | fix the `mounts` or `rollers` |
 | `solve_failed` | a singular or non-finite solve, often a rigid-body motion left free; or a nodal temperature outside an `expansion_table`; or a `modal` base shake of a body that is not held; or a stress or a reaction that is not finite | add `rollers` or `mounts` until the body cannot move; extend the table |
 | `stale_run` | a run an earlier run was built on (the mesh run of a thermal run) was rewritten since the earlier run read it | run the upstream tool and this one again |
 | `io` | any other file error | check the path and permissions |

@@ -226,7 +226,7 @@ fn support_forces(
 /// to its material; a region with no material, or a material for no region, is `Error::Failed`
 /// (`rumi_mesh::per_region`: one error naming every one). Each `(plane, axis)` of `input.rollers` fixes the
 /// `axis` component of u to zero on the faces in `plane`. Writes `nodal.json`, `fields.json`,
-/// `stress.json` (per cell, in ADR-0058's order: tets, then hexes, then wedges: `id` (the position in that order),
+/// `stress.json` (per cell, in ADR-0058's order: tets, then hexes, then wedges, then pyramids: `id` (the position in that order),
 /// `region`, `sigma_Pa` Voigt `[xx, yy, zz, xy, yz, zx]`, `von_mises_Pa`, `principal_Pa` ascending;
 /// `rumi_fem::element_stress`, at the cell's centroid), `export.json` (ADR-0018,
 /// `u_mm` per face) and `result.vtk` (legacy VTK, point data `T_K` and `u_mm`) in a run under
@@ -238,6 +238,11 @@ fn support_forces(
 /// rollers, mounts, ties and the uniform body force. `options.pressure` (on any tag), `options.gravity`,
 /// `options.bonds`, `options.pretension` and a non-empty `options.general` are tet-only there and are
 /// `Error::NotImplemented` naming the load, before any run is opened.
+///
+/// **Pyramids** (ADR-0106): a mesh with them runs as one with hexes and wedges does. Where a Tet10 shares an edge
+/// with a hex, wedge or pyramid, the run holds the edge's mid-edge node to the mean of its ends
+/// (`rumi_fem::shared_edge_rows`), in the solve and the reactions. The rows follow from the mesh, so they are no run
+/// input. A roller or mount on such a node is `Error::Failed` (`mount`) naming it, before the run starts.
 ///
 /// `input.body_force` is a uniform body force `[x, y, z]` in N/m³ (ρg for gravity), applied at every node as a
 /// consistent load (`rumi_fem::solve_elastic`); it is a run input, so a different body force is a different run.
@@ -253,13 +258,13 @@ fn support_forces(
 /// `mounts` and `nodal_stress` are run inputs beside `rollers`, `material` and `body_force`. `nodal_stress: true`
 /// also writes `stress_nodal.json` beside `stress.json`: per region, `nodes` ascending and, in the same order,
 /// `sigma_Pa`, `von_mises_Pa` and `principal_Pa` as `stress.json` has them, each the volume-weighted mean of that
-/// region's cells (tets, hexes, wedges; a hex or wedge with its centroid stress) at the node
+/// region's cells (tets, hexes, wedges, pyramids; any but a tet with its centroid stress) at the node
 /// (`rumi_fem::nodal_stress`), so an interface node has one value per region; a non-finite value is
 /// `Error::Failed` (`nodal stress`).
 ///
 /// **Export** (`options.export`, ADR-0062): [`ExportDetail::Faces`] is the plain export; from
 /// [`ExportDetail::Stress`] up each face also carries its `region`, the `T_K` the run was solved with and
-/// `sigma_Pa` at its nodes (each tet's stress evaluated at the node itself and each hex's or wedge's centroid
+/// `sigma_Pa` at its nodes (each tet's stress evaluated at the node itself and each other cell's centroid
 /// stress, the volume-weighted mean over the region's cells there, `rumi_fem::stress_at_nodes`: on a face of tets,
 /// the stress on the face; `stress_nodal.json` keeps the mean of centroid stresses), and each region its
 /// `peak_tensile_Pa` (the largest principal stress of
@@ -868,6 +873,31 @@ fn holder_name(kind: SupportKind, index: usize, mounts: &[Mount]) -> String {
     }
 }
 
+/// Refuses a support on a mid-edge node that `rows` (`rumi_fem::shared_edge_rows`) holds to its edge's ends,
+/// as `mount`, naming the support: the solve would only name a dof.
+fn refuse_held_shared_nodes(
+    rows: &[rumi_fem::Constraint],
+    owned: &[Owned],
+    mounts: &[Mount],
+) -> Result<(), Error> {
+    let ends: BTreeMap<usize, [usize; 2]> = rows
+        .iter()
+        .map(|r| (r.slave.0, [r.terms[0].0.0, r.terms[1].0.0]))
+        .collect();
+    for &((node, axis, _), (kind, index)) in owned {
+        if let Some([a, b]) = ends.get(&node) {
+            let holder = holder_name(kind, index, mounts);
+            let detail = format!(
+                "shared mid-edge node {node} is held by {holder} (component {}): it is on an edge a hex, wedge or \
+                 pyramid shares and follows that edge's ends, nodes {a} and {b}, so hold those instead",
+                axis as usize
+            );
+            return Err(failed("mount", detail));
+        }
+    }
+    Ok(())
+}
+
 /// A 3 × 3 tensor's values, for a run input.
 fn tensor_json<T: Copy>(t: &[[T; 3]; 3], value: impl Fn(T) -> f64) -> Value {
     json!(t.map(|row| row.map(&value)))
@@ -1008,11 +1038,6 @@ fn static_run(
     } = input;
     let json_err = |e: serde_json::Error| failed("json", e.to_string());
 
-    if !mesh.pyramids.is_empty() {
-        return Err(Error::NotImplemented {
-            what: "a static run on a mesh with pyramids",
-        });
-    }
     if !mesh.is_all_tets() {
         refuse_tet_only_loads(options, general)?;
     }
@@ -1055,6 +1080,10 @@ fn static_run(
     };
 
     let owned = owned_constraints(mesh, rollers, mounts)?;
+    // The rows that follow from the mesh, not from the request (ADR-0106), so they are no run input. A mesh
+    // that has any cannot be split (bonds and pretension are refused on it), so these hold for the solve.
+    let shared = rumi_fem::shared_edge_rows(mesh);
+    refuse_held_shared_nodes(&shared, &owned, mounts)?;
     let (pressure_faces, pressure_bytes) = pressure_faces(mesh, pressure)?;
     // The pressure's load, before the run starts: a tag whose triangle is not a face of exactly one tet
     // is the request's fault, refused with the tag's name and no run. With no pressure the list stays
@@ -1240,6 +1269,8 @@ fn static_run(
                 .extend(rumi_fem::pretension_rows(&pairs, normal, cuts.len()));
             cuts.push((i, normal, cut_area(mesh, interface)));
         }
+        // After the ties' and pretensions' rows, whose indexes a refusal names them by.
+        rows.rows.extend(shared);
         let gap_force: Vec<Force> = cuts
             .iter()
             .map(|&(i, ..)| Force::new(-pretension[i].force.value()))
@@ -1337,8 +1368,8 @@ fn static_run(
         }
         .map_err(|e| rows.refusal(e, "elastic solve"))?;
         finite_displacement(&u)?;
-        // One entry per cell, in ADR-0058's order (tets, hexes, wedges): Tet4 stress is constant per tet;
-        // a Tet10's (ADR-0024), a hex's and a wedge's is the stress at its centroid.
+        // One entry per cell, in ADR-0058's order (tets, hexes, wedges, pyramids): Tet4 stress is constant per
+        // tet; a Tet10's (ADR-0024) and any other cell's is the stress at its centroid.
         let sigma = match &tet_material {
             TetMaterials::Isotropic(m) => rumi_fem::element_stress(mesh, m, &loads, &u),
             TetMaterials::General(m) => rumi_fem::element_stress_general(mesh, m, &loads, &u),
@@ -1354,7 +1385,7 @@ fn static_run(
             None
         };
         // The export's stress (ADR-0062): each tet's stress at the node itself, so a stress that varies
-        // across a tet (bending) is followed to the face; a hex or wedge gives its centroid stress. The
+        // across a tet (bending) is followed to the face; any other cell gives its centroid stress. The
         // peak is taken from it, which also checks it is finite.
         let export_sigma = if export == ExportDetail::Faces {
             None
@@ -1609,7 +1640,7 @@ fn stress_values(s: [Stress; 6]) -> Result<([f64; 6], f64, [f64; 3]), f64> {
     }
 }
 
-/// `stress.json`'s entries: per cell, in ADR-0058's order (tets, hexes, wedges), `id`, `region`, `sigma_Pa`,
+/// `stress.json`'s entries: per cell, in ADR-0058's order (tets, hexes, wedges, pyramids), `id`, `region`, `sigma_Pa`,
 /// `von_mises_Pa` and `principal_Pa`. A non-finite value, or a stress count other than the region count, is
 /// `Error::Failed` (`element stress`), not a `null` in the file or a truncated file.
 fn stress_entries(sigma: &[[Stress; 6]], regions: &[String]) -> Result<Vec<Value>, Error> {
