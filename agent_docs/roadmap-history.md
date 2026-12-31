@@ -98,6 +98,7 @@
 | tube-20mm |  | rumi v1.1 | settings (its first PR) | A plain 38/40 mm tube, 100 mm long, meshes in-house at 20 mm as it does at 15 (#3522), with today's defaults. A first look says whether #3463 has the same cause. It goes before the limits group of `settings`. | The tube at 20 mm, and at 25 mm under the thin-wall cap, gives a mesh that passes the checks; one failing test first; no other mesh, test or digest moves; the PR names the cause and says if it is #3463's | done 2026-12-27 |
 | BC | #3557 | bugs |  | Two verified bugs in reading and querying STEP parts: a truncated cone whose file has a seam edge (OpenCASCADE's form), so a countersunk hole from such a file, panics in a debug build (#3526), and `point_on_face` and `closest_point` put the middle of a flat round face millimeters off it (#3527). | In a debug build the frustum and the countersunk plate (new fixtures) read with no unused edge and mesh in-house, each volume held to its closed form; #3527's two tests pass; no existing assertion changes; the PR compares the meshes of affected STEP fixtures before and after #3527's fix; the full gate is green | done 2026-12-28 |
 | AX | #3390 | rumi v1.1 | AW, AU | Hex lenses in the tet barrel, triplet (R9; E4-17): `mesh` builds the lenses with `rumi-mesh-axi` and the barrel in Gmsh Tet10 (the comparison run's mesher), tied at the lens-barrel faces; R3's fields from the mixed mesh. | On `triplet.step` the tied mesh passes the checkers; thermal and structural fields on `opt:0`–`opt:5` within R9's band of the all-tet value (R9) and matching CalculiX on the same mesh; a second call reproduces the run id | done 2026-12-29 |
+| settings |  | rumi v1.1 | warn-clearly | The user's "any parameter should be able to be set by the user": the fixed numbers they approved become settings, one PR each for the ordinary ones, the limits and the advanced ones; each has a documented default, range, gain and risk. | A setting left out keeps the run id and the mesh, one given is in `params.json`, a bad one is refused by its name; no existing test or digest moves; the spec sentences are the user's | done 2026-12-31 (PRs #3521, #3547, #3566, #3567, #3628, #3647, #3648): the ordinary numbers and the limits are settings, and of the advanced ones the accuracy of the modes. The other advanced ones that were measured gave no steady gain. What was left out, and why: its row note |
 
 ## Done outcomes
 
@@ -149,6 +150,7 @@
 
 ## Change log
 
+- 2026-12-28 (`/roadmap next`, headless on MacMini1): BD = a closed B-spline face with its own seam edge, next, beside AX (plan #3390 on MacMini2, PR #3410) and the rumi lane's `settings` (PR #3547). A verified bug that #3526 named without a cause, reproduced on 84bed620: a loft and a swept pipe from OpenCASCADE panic the in-house path in a debug build, and release refuses the pipe and an off-axis loft. Its files (`rumi-step`, a new fixture folder, one new test file in `rumi-mesh-inhouse`) are in no open PR. Runner-up: #3528 (`modal` refuses slender parts), still on AX and CR #3550; AY waits on AX too. #875 and #81 turn out done on main and #87 moot; their Deferred lines say which plan closes them. Deferred: none added, none dropped; 210 in all. Over caps: 2 lines, run /roadmap (the file size, and the Scope cell of uv-step6-speed).
 - 2026-12-28: review (roadmap-reviewer, claude-opus-5-6)
   - 1: accepted: the clause on loops that can't be closed is out; #1804 keeps its own condition
   - 2: accepted: the pipe only has to read; its mesh is tried once and a refusal becomes an issue
@@ -991,6 +993,34 @@ Two bugs in reading and querying STEP parts ([#3526], [#3527], both verified; no
 Shape to start from: one work item and commit per bug, [#3526] first, so it can land without the other. Each issue has a trial patch, run against the 668 tests of four crates, not the full gate. For [#3526], keep today's `at_apex` answer: test a seam edge by its two end vertices, as `cap_face` does in the same file, which adds no edge to the B-rep; the issue's patch changes that answer when only the seam reaches the apex, so it is the fallback (a CR if spec E3-06 changes). Its two fixtures go in `fixtures/step/cone/`, beside `apex_wide.step`, not in `fixtures/step/` as the issue says: `rumi-mesh-surf`'s `non_cylinder_full_turn_areas_match` sweeps that folder and ends in `assert_eq!((checked, skipped), (43, 0))`, which the frustum would change (ADR-0011). New tests read them by path, so they need no `BASE_RESIDUAL` line. For [#3527], the committed mesh digests are of tubes built from parameters, so they say little: compare the in-house meshes of affected fixtures (`band`, `boss`, `ring`, `triplet`) before and after, once, and put the result in the PR; a mesh that moves is shown to the user with the reason.
 
 Files: `crates/rumi-step/src/topology.rs`, `crates/rumi-step/tests/`, `crates/rumi-brep/src/query.rs`, `fixtures/step/cone/`, `fixtures/README.md`, one new test file in `crates/rumi-mesh-inhouse/tests/` (PR #3547 edits that crate's sources and adds `limits.rs`). Not in it: [#2947] (a sphere zone's seam, the same function), [#1790] (the polygon's sampling, the planner's to weigh), and the loft that [#3526] says fails another check, whose cause nobody has looked for.
+
+### settings
+
+The user approved three groups of fixed numbers on 2026-12-26 and asked that any parameter can be set. Result:
+
+- Ordinary (CR #3520): all are settings. The rubber factor of a bonded pad and the first contact of a ring seat are in the Rust library only, as no tool takes a pad or a ring seat.
+- Limits (CRs #3541, #3550, #3565): most nodes, points per face, number of modes, processor time, jobs at once. Added on the way: a default for the smallest size in Gmsh (CR #3597), a `cancel` that stops the job (CR #3596) and limits for three searches that had none (CR #3630).
+- Advanced: `mode_residual` (CR #3636).
+
+Approved and not made settings, because the measurements show no steady gain (eleven NIST parts at 5 % of their size, ten of which finished; each figure is the change of the worst angle):
+
+- Repair rounds of walls and edges (6, 8 and 120), at 12, 16 and 240: the same meshes. The four loops that shared the 6 have names of their own now.
+- Merge tries, about ten times more: -2.3 to +1.6 degrees, up to 1.3 times the time. Patience 8 instead of 3: the same worst angles, 1.2 to 1.4 times the time. Fewer rounds: 0.8 to 15.5 degrees worse.
+- The angles that say which tets are worked on, 40, 40 and 35 degrees instead of 30, 30 and 25: -0.2 to +3.8 degrees, for 4 to 7 times the time and 1.3 to 1.9 times the nodes; four more parts ran out of their 900 s.
+- How parallel two faces must be to count as a wall, 15 and 45 instead of 30 degrees: -3.7 to +2.2 degrees, no steady direction.
+- The interior size bound, 1.2, 2 and 4: the same worst angles here, and on thick parts about as many nodes at equal accuracy in most cases.
+- The tet shape bound, 2.05 and 4 instead of 2.5: -8.6 to +2.4 degrees, mixed.
+
+Approved, not made settings, and not measured for this row. Each can still become one when someone needs it:
+
+- Three numbers of the improvement pass. The angle under which a tet gets the costly merges was measured earlier on one part, where 25 degrees gave a worse mesh than 15. The gain that ends the pass when a round adds bad tets is the user's own rule (CR #3299); without it a run can take hours, and one ended in an invalid mesh (#3457). The least gain that counts as progress was not varied by itself.
+- How near a typed point or surface must be to name a face (0.001 mm): not looked into; no reported case asks for another value.
+- A ceiling on the gap a file declares: it could only refuse files that are read today, and the user wants files with large gaps of their own imported (2026-12-23).
+- Threads of the solvers: they need another feature of the `faer` dependency, which is the user's decision, and a measurement; the last digits may change with their number.
+- The formula of hexahedra: the Rust library has a second one, but `structural_static` does not take it. Not looked into; no reported case asks for it.
+- The 300 iterations of the modal solve: `mode_residual` is the way to end sooner. More iterations were not measured.
+- A processor time limit for CalculiX, the cross-check: no tool runs it, so `max_cpu_s` does not reach it.
+- From the notes of the approved rows, not named in the groups themselves: Gmsh's methods, optimizer and threads, and a clean-up of old runs beside the limit on jobs.
 
 ### BB
 
