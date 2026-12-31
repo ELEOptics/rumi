@@ -30,7 +30,7 @@ STEP to a Tet4 or Tet10 `VolumeMesh` through the pinned Gmsh, run as a subproces
   (`hex_solids` of `rumi-cli`). The first is `run_warnings` without the comparison. The second compares that mesh, triangles and quads,
   with the run's own STEP file, but for the faces `between` two solids.
 - `mesh_step_set(step, &MeshSpec, &GmshSettings, runs_root)`: `mesh_step_spec` with `GmshSettings { elements_per_turn, min_size, max_nodes }`
-  (`Mesh.MeshSizeFromCurvature`, `Mesh.MeshSizeMin`, and the most nodes at element corners, over which it is `Error::Nodes`), each off when `None`. One given is in `params.json` and adds its line to `mesh.py`; with none the
+  (`Mesh.MeshSizeFromCurvature`, `Mesh.MeshSizeMin`, and the most nodes at element corners, over which it is `Error::Nodes`), each off when `None`; but `min_size` is the mesh's size / 100 when `elements_per_turn` is given alone (CR #3597), and an element without volume is then `Error::NoVolume`, which names `min_size_mm`. One given is in `params.json` and adds its line to `mesh.py`; with none the
   script, the params and the id are `mesh_step_spec`'s. A value out of its range is `Error::Setting`, naming the setting.
 - `open_mesh(run_dir) -> Result<VolumeMesh, Error>`: `read_run`, then `rumi-validate`: reads a `mesh_step` run directory's `mesh.msh` and
   applies the region and face names from its `names.json`, and repairs the mesh again, to the same limit, when `mesh_step` did; the result

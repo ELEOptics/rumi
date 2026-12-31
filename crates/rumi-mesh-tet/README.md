@@ -19,6 +19,10 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
   within `COINCIDENT`, found by a hash grid) and `Coplanar` (every point in one plane or line), all returned
   before insertion. `NotImplemented` is no longer returned by `recover` or `tetrahedralize`. It also has
   `UnrecoverableEdge`, `UnrecoverableFacet`, `InvalidSurface` and `NoProgress { a, b, tag }` for `recover` (spec E4-07), and `NotDelaunayAfterSplits { faces, rounds }` for `recover_split` (CR #3223); `NoProgress` is a Steiner point that falls on an existing node, so the split of the missing edge `a < b` makes no progress.
+  `Circling { search, steps, limit }` is a search for the tet that holds a point which took more than its limit in `SearchLimits`.
+
+- `SearchLimits { find_steps_per_tet, place_steps_per_tet }`: the most steps of such a search, for each tet stored; both 10 by default (`DEFAULT_SEARCH_STEPS_PER_TET`). `recover_split_within` and
+  `refine_restored_graded_within` take the caller's; every other function uses the default. `tests/search_limits.rs`.
 
 - `recover(&SurfaceMesh, protected: &[&str]) -> Result<Recovered, TetError>`: the conforming mesh of one solid's
   surface, with a Steiner point on a face whose tag is in `protected` only as the last resort (ADR-0038); `Recovered { mesh, flips, steiner, patches }`, `Flip { old, new, tag }`, `Steiner { at, tag }`, `RecoveredPatch { tag, triangles }`.

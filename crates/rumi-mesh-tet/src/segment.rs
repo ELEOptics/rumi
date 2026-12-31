@@ -197,14 +197,8 @@ impl Kinds {
     }
 }
 
-/// Spec E4-07 step 6.1: until every segment of `work` is an edge of `tri`, recover it by flips (spec steps 4, the
-/// recovered ones marked in `st`) and, when flips cannot, split the first missing one by [`split_point`] with the
-/// located split (or by [`crossing_split`] on an in-plane crossing edge), on the first segment with no protected tag, else the first of any tag (ADR-0038). The halves
-/// are new segments and every other segment is looked at again, so a segment the point encroaches is requeued
-/// by being missing. `work` gets the point as node and its triangles split; `steiner` gets the point under the
-/// segment's least tag. At `4 * triangles` points: `UnrecoverableEdge`. Returns the patches of step 6.0, computed
-/// once and carried across the splits (ADR-0056): `carried` when given (an earlier recovery's, split as `work` was, by
-/// E4-08 step 1's split rounds), else computed on `work`.
+/// [`recover_segments_within`] with the default limit.
+#[cfg(test)]
 pub(crate) fn recover_segments(
     tri: &mut Triangulation,
     work: &mut SurfaceMesh,
@@ -212,6 +206,28 @@ pub(crate) fn recover_segments(
     steiner: &mut Vec<Steiner>,
     st: &mut EdgeState,
     carried: Option<Patches>,
+) -> Result<Patches, TetError> {
+    let limit = crate::DEFAULT_SEARCH_STEPS_PER_TET;
+    recover_segments_within(tri, work, protected, steiner, st, carried, limit)
+}
+
+/// Spec E4-07 step 6.1: until every segment of `work` is an edge of `tri`, recover it by flips (spec steps 4, the
+/// recovered ones marked in `st`) and, when flips cannot, split the first missing one by [`split_point`] with the
+/// located split (or by [`crossing_split`] on an in-plane crossing edge), on the first segment with no protected tag, else the first of any tag (ADR-0038). The halves
+/// are new segments and every other segment is looked at again, so a segment the point encroaches is requeued
+/// by being missing. `work` gets the point as node and its triangles split; `steiner` gets the point under the
+/// segment's least tag. At `4 * triangles` points: `UnrecoverableEdge`. Returns the patches of step 6.0, computed
+/// once and carried across the splits (ADR-0056): `carried` when given (an earlier recovery's, split as `work` was, by
+/// E4-08 step 1's split rounds), else computed on `work`. A search for a split point's tet takes at most `limit` steps for each tet stored.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn recover_segments_within(
+    tri: &mut Triangulation,
+    work: &mut SurfaceMesh,
+    protected: &[&str],
+    steiner: &mut Vec<Steiner>,
+    st: &mut EdgeState,
+    carried: Option<Patches>,
+    limit: u32,
 ) -> Result<Patches, TetError> {
     // The guard that ends the splits (E4-07 step 6.1): the paper gives their number no useful bound.
     let cap = 4 * work.boundary.values().map(Vec::len).sum::<usize>();
@@ -252,7 +268,7 @@ pub(crate) fn recover_segments(
         let at = split_point(&tri.points, seg, kinds.type1.get(&seg).copied())
             .ok_or_else(no_progress)?;
         let node = tri.points.len();
-        let (t, place) = tri.place(at);
+        let (t, place) = tri.place_within(at, limit)?;
         // Rumi's crossing split (CR #3185): Si's point on a facet holding an in-plane edge that crosses the segment
         // would keep that edge; the point goes on the edge at the crossing instead, when its n-2n is valid.
         if let Some((v, e, n)) = crossing_split(tri, a, b, place)

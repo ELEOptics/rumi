@@ -1373,6 +1373,7 @@ dependencies = [
  "rumi-jobs",
  "rumi-mesh",
  "rumi-nurbs",
+ "rumi-predicates",
  "rumi-step",
  "rumi-validate",
  "serde",

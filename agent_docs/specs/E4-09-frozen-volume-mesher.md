@@ -42,7 +42,8 @@
   [#3417], approved under the user's delegation of 2026-12-23 (Inputs); `improve` takes nodes out by CR [#3486] and ADR-0095 (the user's
   "Approve proposed (Recommended)", 2026-12-26, relayed by the director; part 2 item 4, Outputs, Constants); split to recover's test before the refinement, by CR [#3488] (the
   user's "Yes, if meshes match (Recommended)", 2026-12-25, relayed by the director; Inputs); which nodes `improve` drops at its end, by CR
-  [#3513] (the user's "Approve", 2026-12-26, relayed by the director; part 2 item 2)
+  [#3513] (the user's "Approve", 2026-12-26, relayed by the director; part 2 item 2); a triangle beside a flat patch, and the first of two errors, by CR
+  [#3626] (the user approved the sentences on 2026-12-31; Inputs, Outputs)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
@@ -120,17 +121,18 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
   of the surface mesher and the overlay names it and its value, and under 100,000 also says that only a larger one raises the limit on edges and boundaries. Among the settings
   that may be the cause of a failed mesh (Errors), `max_nodes` is named only when the step to 10-node elements failed, `max_face_points` never, and `thin_walls: false`
   not on a refusal by `max_nodes`.
+- Limits on searches (CR [#3630]; the user approved them on 2026-12-31): `Settings` also has `max_find_steps_per_tet`, `max_place_steps_per_tet` and `max_put_backs`, with E8-01's names, ranges and defaults. They guard against a search that doesn't end, so none of them changes a mesh whose searches stay below it.
 - **One size field per bonded group.** Solids whose faces may bond, directly or through others, are one group. Where any of them has a
   thin wall (E4-05), all of them are meshed under the feature points of all, so an edge two of them have is graded alike. Where two
   bonded faces have different outlines, the overlay triangulates them again at `h`, without the field, so a thin wall bonded over part of
   a face can keep triangles of about `h` there.
 - **Shared splits.** A boundary piece that E4-05 step 6 splits in one solid and not in another leaves a shared edge with different
   nodes. Where the overlay finds one, the splits on faces that may bond are given to every solid of the group: each splits its own copy
-  of the piece, found by its ends within `COINCIDENT`, and the group is meshed again, at most `RESTORE_SPLIT_ROUNDS` times. With no new
+  of the piece, found by its ends within `COINCIDENT`, and the group is meshed again, at most `SHARED_SPLIT_ROUNDS` times. With no new
   split, or after the last round, the refusal stands. This holds with or without a thin wall.
 - **Without the cap when it fails.** Where a run with a thin wall ends in an error, at any stage up to the boundary check and
-  `rumi-validate`'s checks, the solids are meshed again as if no wall were thin, and that run's mesh or error is the result. The result
-  does not say which run made it. There is no second run where the cap left every surface as it was, because it would end in the same error.
+  `rumi-validate`'s checks, the solids are meshed again as if no wall were thin, and that run's mesh or error is the result. When both
+  runs fail with different errors, the first error goes to stderr as a note (CR [#3626]). The result does not say which run made it. There is no second run where the cap left every surface as it was, because it would end in the same error.
 - Run: when the mesh was made without the cap because the run under it failed, the run also holds `thin_wall_cap.json`,
   `{"dropped": "<the error under the cap>"}`, and every reuse of the run writes the same warning to stderr. When the caller gave `thin_walls`, the
   text also says that those walls have elements of `size_mm`, and names the values given (CR [#3520]). The run's id does not depend on it,
@@ -167,8 +169,8 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
   surface triangles become the four around that node, wound as they were. Then it recovers the split surface
   again and makes the wall swap on it, as E4-08 step 1's split rounds recover again. Only the last surface is refined: the
   frozen driver never changes a wall after the swap, so what the test reads is the same before the refinement as after it.
-  It makes at most `RESTORE_SPLIT_ROUNDS` such rounds
-  (E4-08's cap, 6). A quad still past its chord after them is kept, the bullet above holds for it, and the run warns of it (Run). The frozen
+  It makes at most `WALL_SPLIT_ROUNDS` such rounds
+  (6). A quad still past its chord after them is kept, the bullet above holds for it, and the run warns of it (Run). The frozen
   mesher's contract is unchanged, because its surface is the split one. The mesh's nodes are the sized surface's, then
   the split nodes in the order they were added, then the volume stage's own. A run with no such quad is node for node
   the mesh it was before.
@@ -288,15 +290,19 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
   written", 2026-12-16), and where none does by the patch whose surface triangle's directed edge one of its edges runs
   along, from a reported point to that edge's end or from its start to the point, the point within `PLANAR_SNAP` of
   the edge (CR [#3342], the user's "Approve both", 2026-12-16: a wall swap inside a split triangle leaves a triangle with one surface node and no
-  surface edge), and where none does by the plane nearer its centroid in `f64`, which the exact tests then
-  check, so a wrong choice is a refusal ([#3248]). A point on two flat patches' chains must be on the same edge from
+  surface edge), and where none does by the patch whose triangles are nearest to its centroid in `f64` (a
+  face may have two patches in one plane, CR [#3626]), which the exact tests then check, so a wrong choice is a refusal
+  ([#3248]). A flat patch that holds all of a triangle's surface nodes is still not
+  compared with it when the triangle has a directed edge of another patch's surface triangle, or a reported point more
+  than `PLANAR_SNAP` from the patch's plane: the triangle lies beside the patch, as half of a wall swap does, and is
+  compared by the undo (CR [#3626]). A point on two flat patches' chains must be on the same edge from
   both sides. A patch of one triangle (a curved face's) keeps the undo above; a point on the outline between a flat
   patch and such a triangle has two triangles on that side, which merge back into one when the patch's chain runs
   the other way between the same two nodes, points newer than it skipped. Any other extra vertex, a point with another star, or
   a winding that breaks the merge or the tiling is refused. `mesh_solids`' boundary check accepts exactly that
   difference and refuses any other (`Failed "boundary"`). A triangle on a face the overlay bonded stays strict: it must equal the overlaid surface's, and a swap there
   is refused (`Failed "boundary"`; the assembly item [#2485]), because two solids must hold the same triangles there. Before that check, a quad of two shared triangles that one solid's restoring step (E4-08 step 1) puts on its other diagonal is put on
-  it in both solids' surfaces, and both are tetrahedralized again, at most `RESTORE_SPLIT_ROUNDS` times. The check is unchanged: a quad
+  it in both solids' surfaces, and both are tetrahedralized again, at most `SHARED_SWAP_ROUNDS` times. The check is unchanged: a quad
   the solids still disagree on is refused. A
   Steiner point on a bonded face is refused too (`Failed "boundary"`, CR [#3223]): the other solid would not share it.
 - `refined.exception`: the ascending indices of the tets the driver does not promise (the exception, below).
@@ -707,3 +713,5 @@ edges.
 [#3488]: https://github.com/ELEOptics/rumi/issues/3488
 [#3520]: https://github.com/ELEOptics/rumi/issues/3520
 [#3541]: https://github.com/ELEOptics/rumi/issues/3541
+[#3626]: https://github.com/ELEOptics/rumi/issues/3626
+[#3630]: https://github.com/ELEOptics/rumi/issues/3630

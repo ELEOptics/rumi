@@ -1,6 +1,6 @@
 # ADR-0104: More than 100 modes, when the caller asks for them
 
-Status: proposed (built in the pull request that adds this file; CR [#3550])
+Status: accepted (2026-12-30, the user's choice, on CR [#3550]; built in #3566)
 Date: 2026-12-27
 
 ## Context

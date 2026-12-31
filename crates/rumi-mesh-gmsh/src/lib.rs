@@ -20,6 +20,7 @@ use rumi_core::tolerance::{IMPORT_BOOLEAN, PROBE, TET10_REPAIRED};
 use rumi_core::{Length, Ratio};
 use rumi_jobs::Run;
 use rumi_mesh::VolumeMesh;
+use rumi_predicates::Orientation;
 use rumi_validate::{Folded, Report, SolveFor, Validate, folded};
 use serde::{Deserialize, Serialize};
 
@@ -50,6 +51,9 @@ pub enum Error {
     Io(std::io::Error),
     /// The MSH Gmsh wrote could not be read.
     Mesh(rumi_mesh::Error),
+    /// [`Error::Mesh`] for an element without volume, in a mesh with [`GmshSettings::elements_per_turn`]. `Display` adds that a larger
+    /// `min_size_mm` may avoid it: such a mesh can have elements so small that their corners are merged into one.
+    NoVolume(rumi_mesh::Error),
     /// The `names.json` `mesh.py` wrote could not be read.
     Names(serde_json::Error),
     /// The `summary.json` `step_import.py` wrote could not be parsed.
@@ -114,6 +118,9 @@ impl std::fmt::Display for Error {
             ),
             Error::Io(e) => write!(f, "gmsh run directory: {e}"),
             Error::Mesh(e) => write!(f, "gmsh output: {e}"),
+            Error::NoVolume(e) => {
+                write!(f, "gmsh output: {e}; a larger min_size_mm may avoid it")
+            }
             Error::Names(e) => write!(f, "gmsh names.json read: {e}"),
             Error::Summary(e) => write!(f, "gmsh summary.json read: {e}"),
             Error::Mass(e) => write!(f, "gmsh mass.json read: {e}"),
@@ -237,7 +244,8 @@ pub struct GmshSettings {
     /// How many elements Gmsh aims for around a full circle, so a curved face is finer than a flat one
     /// (`Mesh.MeshSizeFromCurvature`). At least 3; `None` is off.
     pub elements_per_turn: Option<u32>,
-    /// The smallest element size Gmsh may choose (`Mesh.MeshSizeMin`). Above zero and at most the mesh's size; `None` is none.
+    /// The smallest element size Gmsh may choose (`Mesh.MeshSizeMin`). Above zero and at most the mesh's size. `None` is the mesh's size over
+    /// [`Self::SIZE_OVER_LEAST`] with [`Self::elements_per_turn`], and none without.
     pub min_size: Option<Length>,
     /// The most nodes at element corners in the whole mesh, at least 4. A mesh that needs more is refused, [`Error::Nodes`]; `None` is no
     /// limit. Gmsh stops soon after the limit while it fills the solids, but makes the whole surface first. A quadratic mesh's nodes on edges
@@ -250,6 +258,21 @@ impl GmshSettings {
     pub const LEAST_PER_TURN: u32 = 3;
     /// The least [`Self::max_nodes`] (a count): a tet's.
     pub const LEAST_NODES: u32 = 4;
+    /// The mesh's size over the default of [`Self::min_size`] with [`Self::elements_per_turn`] (a ratio, CR #3597). At a point where a face's
+    /// curvature has no limit, as where a fillet ends, Gmsh would make ever smaller elements, down to 1e-6 mm, and the mesh is refused. Of 66
+    /// meshes of nine NIST parts, 6 are made without a smallest size, 63 with 1/1000 of the size, 64 with 1/100, 61 with 1/30 and 65 with
+    /// 1/10. 1/1000 leaves worse elements, and 1/10 no longer resolves small fillets.
+    pub const SIZE_OVER_LEAST: f64 = 100.0;
+
+    /// These settings at the mesh size `size`, with the default of [`Self::min_size`] filled in.
+    fn filled(&self, size: Length) -> Self {
+        let default =
+            (self.elements_per_turn).map(|_| Length::new(size.value() / Self::SIZE_OVER_LEAST));
+        GmshSettings {
+            min_size: self.min_size.or(default),
+            ..*self
+        }
+    }
 
     /// # Errors
     /// [`Error::Setting`] for a value out of its range at the mesh size `size`, naming the setting as `params.json` and the
@@ -280,10 +303,10 @@ impl GmshSettings {
 
 /// [`mesh_step_spec`] with the caller's `settings`. The run's `params.json` also holds each setting given (`elements_per_turn`,
 /// `min_size_mm`, `max_nodes`), and its `mesh.py` the lines that read them, so a run with a setting is a run of its own, and one with none is
-/// [`mesh_step_spec`]'s, script and id.
+/// [`mesh_step_spec`]'s, script and id. The default of [`GmshSettings::min_size`] with `elements_per_turn` is written as if it was given.
 ///
 /// # Errors
-/// [`GmshSettings::check`]'s; then [`mesh_step_spec`]'s, and [`Error::Nodes`].
+/// [`GmshSettings::check`]'s; then [`mesh_step_spec`]'s, [`Error::Nodes`] and [`Error::NoVolume`].
 pub fn mesh_step_set(
     step: &Path,
     spec: &MeshSpec,
@@ -297,7 +320,7 @@ pub fn mesh_step_set(
         spec.size,
         spec.order,
         spec.boolean_tolerance,
-        settings,
+        &settings.filled(spec.size),
         runs_root,
     )
 }
@@ -459,7 +482,7 @@ fn mesh_step_ordered(
             {
                 Error::Nodes { most }
             }
-            (e, _) => e,
+            (e, _) => name_smallest(e, settings),
         });
     let (mesh, warnings) = match built {
         Ok(opened) => opened,
@@ -471,6 +494,19 @@ fn mesh_step_ordered(
     let run = run.finish()?;
     warn(&warnings);
     Ok((run, mesh))
+}
+
+/// `e`, or for an element without volume in a mesh with [`GmshSettings::elements_per_turn`], [`Error::NoVolume`].
+fn name_smallest(e: Error, settings: &GmshSettings) -> Error {
+    match e {
+        Error::Mesh(
+            flat @ rumi_mesh::Error::NonPositiveTet {
+                orientation: Orientation::Zero,
+                ..
+            },
+        ) if settings.elements_per_turn.is_some() => Error::NoVolume(flat),
+        e => e,
+    }
 }
 
 /// The STEP file in a run directory.
@@ -1036,6 +1072,70 @@ mod tests {
         assert!(fewer < more, "{fewer} against {more}");
         let params: serde_json::Value = serde_json::from_str(&read(&held, "params.json")).unwrap();
         assert_eq!(params["min_size_mm"], 5.0);
+    }
+
+    /// Given a ball; when it is meshed with elements around a circle and no smallest size; then the run is the one that gives a hundredth
+    /// of the mesh size, and a smallest size of the caller's own is kept. Given a machined part whose fillets end in points; when it is meshed so;
+    /// then there is a mesh.
+    /// Oracle: spec E8-01 (`min_size_mm`); measurement CR #3597 (without a smallest size Gmsh's mesh of this part has elements without volume).
+    #[test]
+    fn elements_around_a_circle_have_a_smallest_size() {
+        let root = fresh_dir("rumi-mesh-gmsh-smallest");
+        let turn = |n, least: Option<f64>| GmshSettings {
+            elements_per_turn: Some(n),
+            min_size: least.map(Length::new),
+            ..GmshSettings::default()
+        };
+        let least = |run: &Run| {
+            let text = std::fs::read(run.dir.join("params.json")).unwrap();
+            serde_json::from_slice::<serde_json::Value>(&text).unwrap()["min_size_mm"].clone()
+        };
+        let (left_out, _) = set("sphere.step", 5.0, turn(24, None), &root);
+        assert_eq!(least(&left_out), 0.05);
+        let (given, _) = set("sphere.step", 5.0, turn(24, Some(0.05)), &root);
+        assert_eq!(given.id, left_out.id);
+        let (own, _) = set("sphere.step", 5.0, turn(24, Some(0.01)), &root);
+        assert_eq!(least(&own), 0.01);
+
+        let (part, triangles) = set("nist/nist_ctc_01_asme1_rd.stp", 16.0, turn(3, None), &root);
+        assert_eq!(least(&part), 0.16);
+        assert!(triangles > 0);
+    }
+
+    /// Given a mesh refused for an element without volume; when it was asked for with elements around a circle; then the refusal ends with the
+    /// setting that may avoid it; and it does not without them, nor for an element that is inside out, nor for a file that does not parse.
+    /// Oracle: spec E8-01 (`min_size_mm`).
+    #[test]
+    fn a_refusal_for_no_volume_names_the_smallest_size() {
+        use rumi_predicates::Orientation::{Negative, Zero};
+        let refused = |orientation| {
+            Error::Mesh(rumi_mesh::Error::NonPositiveTet {
+                element_tag: 7,
+                orientation,
+            })
+        };
+        let parse = || {
+            Error::Mesh(rumi_mesh::Error::Parse {
+                what: "no nodes".into(),
+            })
+        };
+        let turn = GmshSettings {
+            elements_per_turn: Some(3),
+            ..GmshSettings::default()
+        };
+        let none = GmshSettings::default();
+        let text = |e, settings| name_smallest(e, settings).to_string();
+        let plain = refused(Zero).to_string();
+        assert_eq!(
+            text(refused(Zero), &turn),
+            format!("{plain}; a larger min_size_mm may avoid it")
+        );
+        assert_eq!(text(refused(Zero), &none), plain);
+        assert_eq!(
+            text(refused(Negative), &turn),
+            refused(Negative).to_string()
+        );
+        assert_eq!(text(parse(), &turn), parse().to_string());
     }
 
     /// Given one solid and three bonded ones, linear and quadratic, also with the other settings; when they are meshed with `max_nodes` at

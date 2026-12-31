@@ -54,12 +54,20 @@
   be compared with the part, has a text too, in the same places. No new error kind and no run id changes.
   Amended by CR [#3520] (row `settings`; the user asked for the settings on 2026-12-26 and approved the sentences on 2026-12-27): the *setting* fields of `mesh`, and `within_mm` of a point mount, each optional. No new error kind, and a request
   with none keeps its run id.
-  Amended by CR [#3541] (row `settings`; the user asked for the settings on 2026-12-26, their approval of the sentences is open): `max_nodes` and
+  Amended by CR [#3541] (row `settings`; the user asked for the settings on 2026-12-26 and approved the sentences on 2026-12-30): `max_nodes` and
   `max_face_points` of `mesh`, each optional. No new error kind, and a request with none keeps its run id.
-  Amended by CR [#3550] (row `settings`; the user's approval of the sentences is open): `max_modes` of `modal`, optional. No new error kind, and a
+  Amended by CR [#3550] (row `settings`; the user approved the sentences on 2026-12-30): `max_modes` of `modal`, optional. No new error kind, and a
   request without it keeps its run id.
-  Amended by CR [#3565] (row `settings`; the user asked for the settings on 2026-12-26; their approval of these sentences is open): `max_cpu_s` with the error kind
+  Amended by CR [#3565] (row `settings`; the user asked for the settings on 2026-12-26 and approved the sentences on 2026-12-30): `max_cpu_s` with the error kind
   `cpu_limit`, and `--max-jobs` of the servers, each optional.
+  Amended by CR [#3597] (row `settings`; the user approved the sentences on 2026-12-31): `min_size_mm` has a default with `elements_per_turn`. No new error
+  kind. A request with `elements_per_turn` and no `min_size_mm` gets another run id; every other request keeps its own.
+  Amended by CR [#3596] (row `settings`; the user approved the sentences on 2026-12-31): `cancel` stops a running job, and each job runs in a process of its
+  own. No new error kind and no run id changes.
+  Amended by CR [#3636] (row `settings`; the user approved the sentences on 2026-12-31): `mode_residual` of `modal`, optional. No new error kind, and a
+  request without it keeps its run id.
+  Amended by CR [#3630] (row `settings`; the user approved the sentences on 2026-12-31): `max_find_steps_per_tet`, `max_place_steps_per_tet` and
+  `max_put_backs` of `mesh`, each optional. No new error kind, and a request with none keeps its run id.
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
 - Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_mcp::one_call()` (Processor time), `rumi_jobs::JobTable::{submit, status, result, cancel, at_most, waiting}`
 
@@ -108,7 +116,7 @@ Long calls (each server has all four, over its own tools):
 | `submit` | `{"tool": "<discipline tool>", "request": {...}}` | `{"job_id": "<id>"}` at once; a tool this server does not have is `unknown_tool` |
 | `status` | `{"job_id": "<id>"}` | `{"job_id", "state"}`, plus `"waiting": true` while a `running` job waits for its turn (`--max-jobs`), plus `run_id` when `done`, plus `error` (`{"kind","detail"}`) when `failed` |
 | `result` | `{"job_id": "<id>"}` | the discipline tool's result when `done`; `job_not_done` while `running`; the job's error when `failed`; `job_cancelled` when `cancelled` |
-| `cancel` | `{"job_id": "<id>"}` | `{"job_id", "state"}` after the call |
+| `cancel` | `{"job_id": "<id>"}` | `{"job_id", "state"}` after the call, plus `"runs_on": true` when the job is `cancelled` but could not be stopped (Job lifecycle) |
 
 `rumi tools` (CLI only) prints every tool of the table (name, description, JSON schema).
 
@@ -158,7 +166,10 @@ Every tool but `inspect`:
 - `elements_per_turn`: *setting*, `mesher: gmsh`, a whole number of at least 3: how many elements Gmsh aims for around a full circle, so
   a curved face is finer than `size_mm` where 2 pi times its radius over this number is less (`Mesh.MeshSizeFromCurvature`). Default: off. A large number is not refused, up to the 4294967295 that the field holds; the guide says what one costs.
 - `min_size_mm`: *setting*, `mesher: gmsh`, above 0 and at most `size_mm`: the smallest element size Gmsh may aim for
-  (`Mesh.MeshSizeMin`); some elements can still be smaller, for example at a short edge of the part. Default: none.
+  (`Mesh.MeshSizeMin`); some elements can still be smaller, for example at a short edge of the part. Default: `size_mm` / 100 with
+  `elements_per_turn`, written to `params.json` as if it was given; without it, none. At a point where a face's curvature has no limit,
+  `elements_per_turn` alone would ask for elements of no size. When an element has no volume in a mesh with `elements_per_turn`, the refusal ends with
+  "; a larger min_size_mm may avoid it".
 - `max_nodes`: *setting*, either mesher, a whole number from 4 (a tet's) to 4294967295 (the most the field holds, and the in-house mesher numbers nodes
   with 32 bits): the most nodes at element corners in the whole mesh, all parts together. When making the mesh takes more, it is `invalid_mesh`, naming
   the setting when it is given. Default: `inhouse`, 100 for each node of a part's surface, a part at a time; `gmsh`, none.
@@ -175,6 +186,9 @@ Every tool but `inspect`:
   thin wall is first made again as under `max_nodes`. Default 100,000 inside one face (E4-05, `DEFAULT_FACE_BUDGET`) and
   10,000 where two parts bond with different outlines (E4-09, `OVERLAY_POINT_BUDGET`). Over 100,000 it is also the most pieces of one edge and
   points on one face's boundary, which are otherwise at most 100,000 (E4-05).
+- `max_find_steps_per_tet`, `max_place_steps_per_tet`: *settings*, `mesher: inhouse`, whole numbers from 1 to 4294967295 (the most the field holds): the most steps of one search for the tet that holds a point, as a multiple of the tets stored at that moment. The first is for the points of the surface mesh and the splits of its edges, the second for points added inside a solid. Default 10 for each: a search in a Delaunay mesh takes at most 1. A search that takes more is `invalid_mesh`, which says that it was going in circles and names the setting and its value, given or not.
+- `max_put_backs`: *setting*, `mesher: inhouse`, a whole number from 1 to 4294967295: the most wall swaps that the boundary check undoes at one point while it looks for the order that gives the surface back (E4-09). Default 10,000: every order at a point with up to 8 triangles takes at most 2,080. A point that needs more is `invalid_mesh`, which says that no order was found within the limit and names the setting and its value, given or not.
+- A mesh with a thin wall that one of these three stops is first made again as under `max_nodes`.
 - `mesher`: optional, `gmsh` (default) or `inhouse` (`rumi_mesh_inhouse::mesh_step`, one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`; or `rumi_mesh_inhouse::mesh_parts_run` for `parts`, Tet4 or Tet10). Any other value is `invalid_request`. `thermal_steady` and `thermal_transient` take `inhouse`, and their upstream is the in-house mesh run; `inspect` reads Gmsh and in-house mesh runs; `structural_static` reads a thermal run whose mesh run is Gmsh or in-house (`rumi_structural::run_static` with `options.mesh` for the latter, ADR-0074). The loads by face, `heat_source`, `pressure` and `gravity` are taken on either mesher.
 
 `parts` (roadmap row `own-meshers`; spec E4-18; approved 2026-12-08). Additive: a request without `parts` parses,
@@ -405,6 +419,7 @@ optionally its RMS displacement relative to the base under a random base shake. 
   to compute (rigid-body modes included).
 - `max_modes`: *setting*, a whole number from 1 to 4294967295 (a model has at most as many modes as free displacement components, and more are
   refused as `solve_failed`): the most `modes` may be. Default 100 (`rumi_core::tolerance::MODAL_MAX_MODES`, ADR-0066, ADR-0104). Given, it is a run input of its own.
+- `mode_residual`: *setting*, a number above 0 and below 1 (at 1 the error is as large as the forces themselves, and nothing is solved): the largest residual ‖K φ − λ M φ‖ / ‖K φ‖ a mode may have when the solve stops (ADR-0066, ADR-0107). Default 1e-6 (`rumi_core::tolerance::MODAL_RESIDUAL`). An eigenvalue may then move by at most a thousandth of it, relative to itself, in the last iteration. A solve that doesn't get there is `solve_failed`, which names the setting and its value, given or not. Given, it is a run input of its own.
 - `base_shake`: optional `{"direction": [x, y, z], "damping_ratio": n, "spectrum": ...}` (`damping_ratio`
   optional, default 0.05, Q = 10; a request without it names the run of one with 0.05): the supports
   move together along `direction` (any non-zero vector; it is normalised) with the acceleration spectral
@@ -479,14 +494,17 @@ submit --> running --> done        (run_id set)
                  \--> cancelled   (cancel while running)
 ```
 
-- `submit` has a thread call the same function a direct call does, and returns at once.
+- `submit` returns at once. The job runs in a process of its own (Processor time), with or without `max_cpu_s`; the answer, the run and the run id are those of a direct
+  call.
 - With `--max-jobs <n>` a server runs at most `n` jobs at once. A job over that waits and starts when one before it has ended, in the order of the `submit` calls. While it waits,
   its state is `running`, so that a client that polls until the state is another doesn't stop too early, and `status` adds `"waiting": true`. `cancel` on a waiting job
-  makes it `cancelled`, and it never starts. A job cancelled while it runs counts until its thread has finished. Default: no limit. Direct calls are not counted.
+  makes it `cancelled`, and it never starts. A job cancelled while it runs counts until it has ended. Default: no limit. Direct calls are not counted.
 - `done`, `failed` and `cancelled` are final. `status` never blocks.
-- `cancel` on `running` sets `cancelled` and drops the job's result. No solver has a cancellation point,
-  so the thread finishes and its run directory stays valid; its result is discarded. `cancel` on a final
-  state changes nothing and returns that state.
+- `cancel` on `running` sets `cancelled` and ends the job's process, and Gmsh with it. The unfinished run directory is removed. A run that the job had finished before, as a
+  thermal call's mesh, stays valid and is reused. `cancel` doesn't wait for the process to end. `cancel` on a final state changes nothing and returns that state.
+- When the server's program file was removed or replaced since the server was started, a job without `max_cpu_s` runs on a thread of the server. `cancel` then drops its
+  result and answers with `"runs_on": true`: the job runs to its end, and its run directory stays valid.
+- A job whose process ends without an answer, as in a crash or for lack of memory, is `failed` with the kind `internal`. The server and its other jobs go on.
 - The table lives as long as the server process. A job id from an earlier process is `unknown_job`.
 - The CLI has no job table: `rumi` runs each tool to completion in its process, and `submit`, `status`,
   `result` and `cancel` are MCP only.
@@ -554,8 +572,8 @@ re-solves in seconds. `status` and `cancel` are O(1).
 
 ## Out of scope
 
-Geometry tools (`rumi-mcp-geom`), a cache of anything but whole runs (spec E2-04), a `hit` field on `thermal_steady` and `structural_static`, deleting or collecting runs, HTTP or SSE transport, a CLI job queue, cancelling a solve
-mid-way, optics and STOP tools (phos-core, ADR-0014).
+Geometry tools (`rumi-mcp-geom`), a cache of anything but whole runs (spec E2-04), a `hit` field on `thermal_steady` and `structural_static`, deleting or collecting runs, HTTP or SSE transport, a CLI job queue, stopping a direct
+call, optics and STOP tools (phos-core, ADR-0014).
 
 ## Interface layers
 
@@ -624,3 +642,7 @@ empty, the run of before; each bad value `invalid_request` before the lookups).
 [#3541]: https://github.com/ELEOptics/rumi/issues/3541
 [#3550]: https://github.com/ELEOptics/rumi/issues/3550
 [#3565]: https://github.com/ELEOptics/rumi/issues/3565
+[#3596]: https://github.com/ELEOptics/rumi/issues/3596
+[#3597]: https://github.com/ELEOptics/rumi/issues/3597
+[#3636]: https://github.com/ELEOptics/rumi/issues/3636
+[#3630]: https://github.com/ELEOptics/rumi/issues/3630

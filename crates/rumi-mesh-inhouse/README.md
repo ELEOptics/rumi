@@ -125,25 +125,28 @@ One or several solids per model. Several solids become one bonded mesh (below).
   given, so a run with none keeps `mesh_parts_run`'s and `mesh_step_ordered`'s id. The chord bounds the surface mesh;
   a wall quad the volume stage leaves on its other diagonal (spec E4-09's wall swap) with a triangle past its face's
   chord is split at the true-surface point nearest that diagonal's midpoint and the surface recovered again, for at most
-  `RESTORE_SPLIT_ROUNDS` rounds, before the one refinement (CR #3488); a bonded face is never split, and a quad still past after the rounds is kept (#3364).
-- `Settings { min_angle, surface_angle, growth, thin_walls, max_nodes, max_face_points }`, `mesh_step_set(.., &Settings, ..)` and `mesh_parts_run_set(.., &Settings, ..)` (row
+  `WALL_SPLIT_ROUNDS` rounds, before the one refinement (CR #3488); a bonded face is never split, and a quad still past after the rounds is kept (#3364).
+- `Settings { min_angle, surface_angle, growth, thin_walls, max_nodes, max_face_points, max_find_steps_per_tet, max_place_steps_per_tet, max_put_backs }`, `mesh_step_set(.., &Settings, ..)` and `mesh_parts_run_set(.., &Settings, ..)` (row
   `settings`): the caller's settings besides the size and the chords. The entries above are these with `Settings::default()`. `Settings::check`
   refuses a value out of its range as `Failed { what: "setting" }`, naming the setting. `params.json` has a setting only when it is given (`surface_angle_rad`,
-  `growth`, `thin_walls`, `max_nodes`, `max_face_points`), so the default keeps its id; `min_angle_deg` is always there. `min_angle` also is the angle the overlay aims for
+  `growth`, `thin_walls`, `max_nodes`, `max_face_points` and the three below), so the default keeps its id; `min_angle_deg` is always there. `min_angle` also is the angle the overlay aims for
   (`interface::overlay_angled`), which refuses a triangle only under 20 degrees, or under `min_angle` where that is less. Any surface triangle under a
   `min_angle` other than the default 20 is kept and warned of (`Settings::angle_text`, in `mesh_notes.json` and `run_warnings`). Tested by `tests/settings.rs`.
   Ranges, reasons, gain and cost: `docs/agent-guide.md`, "Settings of a mesh". `max_nodes` is the whole mesh's: bonded solids share it (`SharedNodes`),
   each may add what the others have left, and a node two of them share counts once; a mesh that needs more is refused, and the improvement pass only stops.
   `max_face_points` is `rumi_mesh_surf`'s `max_points_per_face` and the overlay's budget. Tested by `tests/limits.rs`.
+  `max_find_steps_per_tet` and `max_place_steps_per_tet` are `rumi_mesh_tet::SearchLimits`, and `max_put_backs` (`DEFAULT_PUT_BACKS`) ends the boundary check's search
+  for the order in which one point's wall swaps are undone. They guard against searches that don't end, and the error names the one reached. Tested by `tests/search_limits.rs` and beside the code.
 - Solids that may bond, directly or through others (`facing_groups`), are meshed under one surface size field (row
   graded-surface): each solid's first pass gives its thin walls, and where the group has any, every solid of it is meshed
   again under the walls of all of them (`tests/bonded_thin_wall.rs`), so a shared edge is graded alike on both sides. A
   piece one solid's face asks to have split (spec E4-05, step 6) and the other's does not is a shared edge with different
   nodes to the overlay: the splits on faces that may bond are then given to every solid of the group and it is meshed
-  again, at most `RESTORE_SPLIT_ROUNDS` times, with or without a thin wall. After that, or with no new split, the overlay's
+  again, at most `SHARED_SPLIT_ROUNDS` times, with or without a thin wall. After that, or with no new split, the overlay's
   refusal stands.
 - A run under the thin-wall cap that fails, at the surface, the overlay, the volume or a check, is run once more without it
-  (`or_without_cap`), and that mesh or error is the result, so the cap refuses no model that meshes without it. Such a model takes both runs' time,
+  (`or_without_cap`), and that mesh or error is the result, so the cap refuses no model that meshes without it. When both runs fail
+  with different errors, a `note:` line on stderr has the first. Such a model takes both runs' time,
   and nothing in the result says that the cap was dropped: a `warning:` line on stderr does, with the capped run's error. A run directory keeps that error in
   `thin_wall_cap.json`, and each reuse of the run warns again. With `Settings::thin_walls` given, the text names those values, and when both runs fail the error has both texts. There is no second run where the cap left every surface as it was. Tet10's mid nodes and the check that a named face kept a triangle
   (`faces::reached`) come after and are not covered.
@@ -151,11 +154,11 @@ One or several solids per model. Several solids become one bonded mesh (below).
   in the error when the mesh fails, and in the run's `file_gaps.json`, which each reuse says again. `run_warnings(run_dir)` gives those
   texts and the dropped cap's, for a caller with no stderr to read (the `mesh` tool's `warnings`).
 - What the mesh itself falls short in is warned of the same way, from the run's `mesh_notes.json`: a face with a wall quad still past its
-  chord after `RESTORE_SPLIT_ROUNDS` rounds of `split_to_recover` (the distance, the chord, how many quads and where), and a solid whose
+  chord after `WALL_SPLIT_ROUNDS` rounds of `split_to_recover` (the distance, the chord, how many quads and where), and a solid whose
   improvement pass stopped adding nodes at `NODES_PER_SURFACE_NODE` times its surface's nodes, or at the caller's `max_nodes`. A run with neither has no such file. The
   tests force both with the thread-local `SPLIT_ROUNDS` and `IMPROVE_NODES`. A low angle is not among them: the `mesh` tool warns of it.
 - A quad of two shared triangles that one solid's restoring step (spec E4-08 step 1) puts on its other diagonal is put on
-  it in both solids' surfaces (`adopt_swaps`), and the two are tetrahedralized again, at most `RESTORE_SPLIT_ROUNDS`
+  it in both solids' surfaces (`adopt_swaps`), and the two are tetrahedralized again, at most `SHARED_SWAP_ROUNDS`
   times. The check that a bonded tag holds its surface's triangles exactly is unchanged: it refuses a quad the solids
   still disagree on.
 - `read_run(run_dir) -> Result<VolumeMesh, rumi_core::Error>`: `mesh.vtk` (`rumi_mesh::vtk::read_vtk`) with the

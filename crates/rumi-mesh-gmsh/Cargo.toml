@@ -14,6 +14,7 @@ rumi-core = { workspace = true }
 rumi-jobs = { workspace = true }
 rumi-mesh = { workspace = true }
 rumi-nurbs = { workspace = true }
+rumi-predicates = { workspace = true }
 rumi-step = { workspace = true }
 rumi-validate = { workspace = true }
 serde = { workspace = true }

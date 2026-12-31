@@ -637,10 +637,10 @@ pub(crate) struct MeshRequest {
     /// `inhouse` only: `false`, or `{"size_per_thickness", "thinnest_per_size"}`. A wall thinner than `size_mm` over `size_per_thickness` gets elements of `size_per_thickness` times its thickness, unless it is thinner than `thinnest_per_size` times `size_mm`. Absent, 3 and 1/30; `false` meshes every wall at `size_mm`, which is faster and leaves flat elements in a thin wall. Very fine values can take minutes. If the mesh fails with thin walls treated, it is made again at `size_mm` and the result warns.
     #[serde(default)]
     thin_walls: Option<ThinWallsDto>,
-    /// `gmsh` only: how many elements Gmsh aims for around a full circle (a whole number, at least 3), so a face is finer than `size_mm` where its radius is under about `size_mm` x this number / 6.3. Absent, Gmsh does not look at curvature. A large one is not refused, and costs time and memory: on a ball the number of elements grows with its cube, to 2 million at 300. Give `min_size_mm` with it: a tiny fillet asks for tiny elements.
+    /// `gmsh` only: how many elements Gmsh aims for around a full circle (a whole number, at least 3), so a face is finer than `size_mm` where its radius is under about `size_mm` x this number / 6.3. Absent, Gmsh does not look at curvature. A large one is not refused, and costs time and memory: on a ball the number of elements grows with its cube, to 2 million at 300. `min_size_mm` limits how small a tiny fillet makes them.
     #[serde(default, deserialize_with = "elements_per_turn")]
     elements_per_turn: Option<u32>,
-    /// `gmsh` only: the smallest element size Gmsh may aim for, in mm (above 0, at most `size_mm`); some elements can still be smaller, for example at a short edge of the part. Absent, none.
+    /// `gmsh` only: the smallest element size Gmsh may aim for, in mm (above 0, at most `size_mm`); some elements can still be smaller, for example at a short edge of the part. Absent, `size_mm` / 100 with `elements_per_turn`, because a fillet that ends in a point would ask for elements of no size; without it, none.
     #[serde(default)]
     min_size_mm: Option<f64>,
     /// The most nodes at element corners in the whole mesh, all parts together (a whole number from 4 to 4294967295). A mesh that needs more is refused by this name; but the in-house mesher's last pass, which adds nodes to improve elements, only stops adding them there, and the result warns. Absent, `inhouse` allows each part 100 for each node of its surface, and `gmsh` has no limit. A mesh has about 4 to 6 elements for each node. The nodes on the edges of `quadratic` elements are not counted. The surface is made in full before the limit can stop anything.
@@ -649,6 +649,15 @@ pub(crate) struct MeshRequest {
     /// `inhouse` only: the most points added inside one face, or inside the convex outline around two faces that bond (a whole number from 1 to 4294967295). A mesh that needs more is refused. Absent, 100000 inside a face, and 10000 where two parts bond with different outlines, which a fine mesh of a large bond can need more than. Over 100000 it is also the most pieces of one edge and points on one face's boundary, which are otherwise at most 100000. Time and memory grow with it.
     #[serde(default, deserialize_with = "max_face_points")]
     max_face_points: Option<u32>,
+    /// `inhouse` only: the most steps of one search for the element that holds a point of the surface mesh or of a split of its edges, as a multiple of the elements made so far (a whole number from 1 to 4294967295). It guards against a search that goes in circles, which stops as `invalid_mesh` by this name. Absent, 10; a sound mesh takes at most 1, so there is normally no need to set it.
+    #[serde(default, deserialize_with = "max_find_steps_per_tet")]
+    max_find_steps_per_tet: Option<u32>,
+    /// `inhouse` only: the same as `max_find_steps_per_tet`, for the points added inside a part. Absent, 10.
+    #[serde(default, deserialize_with = "max_place_steps_per_tet")]
+    max_place_steps_per_tet: Option<u32>,
+    /// `inhouse` only: the most swaps of wall triangles that the check of the finished mesh undoes at one point while it looks for the order that gives the surface back (a whole number from 1 to 4294967295). A point that needs more is `invalid_mesh` by this name. Absent, 10000, which covers every order at a point with up to 8 triangles.
+    #[serde(default, deserialize_with = "max_put_backs")]
+    max_put_backs: Option<u32>,
     /// For the `mesh` tool only; the thermal tools take it beside `mesh`. The most processor time the whole call may take, in s (a whole number from 1 to 4294967295). A call that takes more is stopped with `cpu_limit` and leaves no run. It is not part of the run id. Gmsh is a process of its own and has as much again. Absent, no limit. The same request can pass on a fast machine and stop on a slow one.
     #[serde(default, deserialize_with = "max_cpu_s")]
     max_cpu_s: Option<u32>,
@@ -706,9 +715,41 @@ fn max_face_points<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<u
     whole(from, "max_face_points", 1)
 }
 
+/// `max_find_steps_per_tet` of a [`MeshRequest`].
+fn max_find_steps_per_tet<'de, D: serde::Deserializer<'de>>(
+    from: D,
+) -> Result<Option<u32>, D::Error> {
+    whole(from, "max_find_steps_per_tet", 1)
+}
+
+/// `max_place_steps_per_tet` of a [`MeshRequest`].
+fn max_place_steps_per_tet<'de, D: serde::Deserializer<'de>>(
+    from: D,
+) -> Result<Option<u32>, D::Error> {
+    whole(from, "max_place_steps_per_tet", 1)
+}
+
+/// `max_put_backs` of a [`MeshRequest`].
+fn max_put_backs<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<u32>, D::Error> {
+    whole(from, "max_put_backs", 1)
+}
+
 /// `max_modes` of a [`ModalRequest`].
 fn max_modes<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<u32>, D::Error> {
     whole(from, "max_modes", 1)
+}
+
+/// `mode_residual` of a [`ModalRequest`]: refused by its name when it is no number above 0 and below 1.
+fn mode_residual<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<f64>, D::Error> {
+    let Some(given) = Option::<Value>::deserialize(from)? else {
+        return Ok(None);
+    };
+    match given.as_f64().filter(|r| *r > 0.0 && *r < 1.0) {
+        Some(r) => Ok(Some(r)),
+        None => Err(D::Error::custom(format!(
+            "mode_residual: {given} must be a number above 0 and below 1"
+        ))),
+    }
 }
 
 /// `thin_walls` of a [`MeshRequest`].
@@ -805,6 +846,15 @@ impl MeshRequest {
             ("growth", self.growth.is_some()),
             ("thin_walls", self.thin_walls.is_some()),
             ("max_face_points", self.max_face_points.is_some()),
+            (
+                "max_find_steps_per_tet",
+                self.max_find_steps_per_tet.is_some(),
+            ),
+            (
+                "max_place_steps_per_tet",
+                self.max_place_steps_per_tet.is_some(),
+            ),
+            ("max_put_backs", self.max_put_backs.is_some()),
         ]);
         let gmsh = given(&[
             ("elements_per_turn", self.elements_per_turn.is_some()),
@@ -911,6 +961,9 @@ impl MeshRequest {
             thin_walls,
             max_nodes: self.max_nodes,
             max_face_points: self.max_face_points,
+            max_find_steps_per_tet: self.max_find_steps_per_tet,
+            max_place_steps_per_tet: self.max_place_steps_per_tet,
+            max_put_backs: self.max_put_backs,
         };
         settings.check().map_err(|e| match e {
             rumi_core::Error::Failed { detail, .. } => bad(detail),
@@ -1576,7 +1629,7 @@ fn gmsh_error_kind(e: &rumi_mesh_gmsh::Error) -> &'static str {
         E::GmshUnavailable { .. } => "gmsh_unavailable",
         E::GmshFailed { .. } | E::FaceMap { .. } | E::RegionName { .. } => "gmsh_failed",
         E::Setting { .. } => "invalid_request",
-        E::Io(_) | E::Mesh(_) | E::Names(_) | E::Summary(_) => "io",
+        E::Io(_) | E::Mesh(_) | E::NoVolume(_) | E::Names(_) | E::Summary(_) => "io",
         _ => "internal",
     }
 }
@@ -2817,6 +2870,9 @@ pub(crate) struct ModalRequest {
     /// The most `modes` may be (a whole number from 1 to 4294967295; a model has at most as many modes as free displacement components). Absent, 100 (`rumi_core::tolerance::MODAL_MAX_MODES`). Many modes are slow: 100 on 33,000 free components take over 100 s, and their memory grows with the components times the modes.
     #[serde(default, deserialize_with = "max_modes")]
     max_modes: Option<u32>,
+    /// How accurate a mode must be when the solve stops: the largest residual, a number above 0 and below 1. Absent, 1e-6 (`rumi_core::tolerance::MODAL_RESIDUAL`). For frequencies only, 1e-3 can take less than half of the time on a part whose modes lie close together; shapes, effective masses and above all a `base_shake` lose more accuracy than frequencies. Part of the run id when given.
+    #[serde(default, deserialize_with = "mode_residual")]
+    mode_residual: Option<f64>,
     /// A random base shake; adds each face node's and each face's RMS displacement relative to the base (default none).
     #[serde(default)]
     base_shake: Option<BaseShakeDto>,
@@ -2973,9 +3029,9 @@ pub(crate) fn modal(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError
         modes: req.modes,
         base_shake: shake.as_ref(),
     };
-    let run =
-        rumi_structural::run_modal_at_most(&mesh, &mesh_run.id, &input, req.max_modes, runs_root)
-            .map_err(|e| core_error(&e))?;
+    let (most, residual) = (req.max_modes, req.mode_residual.map(Ratio::new));
+    let run = rumi_structural::run_modal_to(&mesh, &mesh_run.id, &input, most, residual, runs_root)
+        .map_err(|e| core_error(&e))?;
     supported(run.as_str(), runs_root)
 }
 

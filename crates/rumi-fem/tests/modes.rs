@@ -847,3 +847,69 @@ fn more_modes_than_the_maximum_are_refused() {
         }
     }
 }
+
+/// Given a box held at one end; when its modes are asked for with the default residual given; then they are those of `solve_modes`, bit for
+/// bit. With a residual a thousand times larger the solve takes fewer iterations, no mode's residual is above it, and no frequency moves by
+/// more than it. A residual that is not above 0 and below 1 is refused by the setting's name.
+/// oracle: reference `solve_modes` on the same box; spec E8-01 `mode_residual` for the range and the limit on each mode's residual
+#[test]
+fn how_accurate_the_modes_are_is_the_caller_s() {
+    use rumi_core::tolerance::{MODAL_MAX_MODES, MODAL_RESIDUAL};
+    let mesh = kuhn_box([2, 2, 8], 5.0);
+    let (m, rho) = (material(&mesh, 0.3), density(&mesh));
+    let held = clamped_base(&mesh);
+    let asked = |residual: f64| {
+        let most = MODAL_MAX_MODES;
+        rumi_fem::solve_modes_to(&mesh, &m, &rho, &held, 12, most, Ratio::new(residual))
+    };
+    let today = solve_modes(&mesh, &m, &rho, &held, 12).expect("modes");
+    let default = MODAL_RESIDUAL.ratio().value();
+    let same = asked(default).expect("the default given");
+    let bits = |m: &Modes| -> Vec<u64> {
+        let shapes = m.shape.iter().flatten().flatten().map(|c| c.value());
+        (m.frequency.iter().map(|f| f.value()))
+            .chain(shapes)
+            .map(f64::to_bits)
+            .collect()
+    };
+    assert_eq!(bits(&same), bits(&today));
+    assert_eq!(same.iterations, today.iterations);
+
+    let loose = 1000.0 * default;
+    let fast = asked(loose).expect("a loose residual");
+    println!("{} iterations, loose {}", today.iterations, fast.iterations);
+    assert!(fast.iterations < today.iterations);
+    assert!(fast.residual.iter().all(|r| r.value() <= loose));
+    for (a, b) in fast.frequency.iter().zip(&today.frequency) {
+        assert!((a.value() - b.value()).abs() <= loose * b.value());
+    }
+
+    for bad in [0.0, 1.0, -default, f64::NAN, f64::INFINITY] {
+        match asked(bad) {
+            Err(Error::Modes { detail }) => {
+                assert!(detail.contains("mode_residual"), "{detail}");
+                assert!(detail.contains("above 0 and below 1"), "{detail}");
+            }
+            other => panic!("{bad}: {:?}", other.map(|m| m.iterations)),
+        }
+    }
+}
+
+/// Given the same box; when a residual far below rounding is asked for; then the solve is refused, and the text names the setting and its value.
+/// oracle: spec E8-01 `mode_residual` (a solve that doesn't get there names the setting and its value)
+#[test]
+fn a_residual_below_rounding_is_refused_by_its_name() {
+    use rumi_core::tolerance::MODAL_MAX_MODES;
+    let mesh = kuhn_box([2, 2, 4], 5.0);
+    let (m, rho) = (material(&mesh, 0.3), density(&mesh));
+    let residual = Ratio::new(f64::EPSILON * f64::EPSILON);
+    match rumi_fem::solve_modes_to(&mesh, &m, &rho, &[], 8, MODAL_MAX_MODES, residual) {
+        Err(Error::Modes { detail }) => {
+            println!("{detail}");
+            let value = format!("mode_residual {:e}", residual.value());
+            assert!(detail.contains(&value), "{detail}");
+            assert!(detail.contains("did not converge"), "{detail}");
+        }
+        other => panic!("{:?}", other.map(|m| m.iterations)),
+    }
+}
