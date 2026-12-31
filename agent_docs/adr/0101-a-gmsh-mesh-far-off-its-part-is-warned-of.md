@@ -41,7 +41,7 @@ are equal, it is the one the triangles are closest to.
   made with it, and says to leave out a `min_size_mm` that is above the size it names.
 - **What could not be compared is said too**: a STEP file that `rumi-step` can't read, or a face that lies on none of the faces it read.
 
-*Amended by CR [#3646] (the user's approval is open): where the default of `min_size_mm`, `size_mm` / 100 with `elements_per_turn` (CR [#3597]), is above that size
+*Amended by CR [#3646] (2026-12-31): where the default of `min_size_mm`, `size_mm` / 100 with `elements_per_turn` (CR [#3597]), is above that size
 too, leaving it out would not help, so the text says how small a `min_size_mm` to give instead.*
 
 The text is in the `warnings` of the `mesh`, `thermal_steady` and `thermal_transient` results, in the `inspect` report and on stderr. The
