@@ -12,14 +12,15 @@ use faer::linalg::solvers::Solve;
 use faer::sparse::{SparseColMat, Triplet};
 use faer::{Mat, Side};
 use rumi_core::tolerance::{
-    MODAL_EIGENVALUE, MODAL_MAX_ITERATIONS, MODAL_MAX_MODES, MODAL_RESIDUAL, MODAL_RIGID,
-    MODAL_SHIFT,
+    MODAL_EIGENVALUE, MODAL_LEAST, MODAL_MAX_ITERATIONS, MODAL_MAX_MODES, MODAL_RESIDUAL,
+    MODAL_RIGID, MODAL_ROUND_OFF, MODAL_SHIFT,
 };
 use rumi_core::{BodyForce, Density, Frequency, Mass, Ratio, Temperature};
 use rumi_mesh::{Axis, VolumeMesh};
 
 use crate::Error;
 use crate::elastic::{self, ElasticMaterial, Loads, nodes_m};
+use crate::free_motion::free_motions;
 use crate::mass::{self, MassQuadrature};
 use crate::tet4::Xyz;
 
@@ -38,6 +39,11 @@ fn guard(count: usize) -> usize {
         GUARD
     }
 }
+
+/// After this many iterations a solve is slow: more modes lie close to the wanted ones than the guard holds. From then on the Rayleigh–Ritz
+/// step also searches the last block and the direction it moved in, which takes no more solves with the factor (ADR-0105; Knyazev, Toward
+/// the Optimal Preconditioned Eigensolver, SIAM J. Sci. Comput. 23, 2001). A solve that ends before does not depend on it.
+const SLOW: usize = 20;
 
 /// A column that keeps less than this fraction of its M-norm through a second Gram–Schmidt pass lay in
 /// the span of the columns before it to round-off, and is reseeded: Kahan's criterion as Parlett gives it
@@ -115,6 +121,15 @@ impl Symmetric {
             .filter(|(i, j, _)| i == j)
             .map(|(_, _, v)| v)
             .sum()
+    }
+
+    /// The diagonal.
+    fn diagonal(&self) -> Vec<f64> {
+        let mut d = vec![0.0; self.n()];
+        for (i, _, v) in self.entries().filter(|(i, j, _)| i == j) {
+            d[i] = v;
+        }
+        d
     }
 
     /// `A x`.
@@ -245,14 +260,18 @@ pub(crate) fn next_uniform(state: &mut u64) -> f64 {
 /// conditioning (a block that reaches the top of the spectrum, where shift-and-invert shrinks the top
 /// modes' components below round-off of the bottom ones'). Fails only when no seed in a row of
 /// `q` tries gives an independent column, which `q ≤ n` rules out but for round-off.
+///
+/// Only the first `q` columns are kept so. A later one that the earlier ones span is dropped: a random vector in its place would bring in
+/// the top of the spectrum, whose rounding moves the lowest eigenvalues.
 fn m_orthonormalise(
     m: &Symmetric,
-    y: &mut [Vec<f64>],
+    y: &mut Vec<Vec<f64>>,
+    q: usize,
     state: &mut u64,
 ) -> Result<Vec<Vec<f64>>, Error> {
-    let q = y.len();
-    let mut my: Vec<Vec<f64>> = Vec::with_capacity(q);
-    for j in 0..q {
+    let mut my: Vec<Vec<f64>> = Vec::with_capacity(y.len());
+    while my.len() < y.len() {
+        let j = my.len();
         let mut accepted = false;
         for _attempt in 0..=q {
             let mut size = [0.0; 2];
@@ -272,7 +291,14 @@ fn m_orthonormalise(
                 accepted = true;
                 break;
             }
+            if j >= q {
+                break;
+            }
             y[j] = (0..y[j].len()).map(|_| next_uniform(state)).collect();
+        }
+        if !accepted && j >= q {
+            y.remove(j);
+            continue;
         }
         if !accepted {
             return Err(Error::Modes {
@@ -291,14 +317,96 @@ struct Converged {
     vectors: Vec<Vec<f64>>,
     iterations: usize,
     residual: Vec<f64>,
+    /// Each mode's scale, which its rounding is judged by.
+    scale: Vec<f64>,
+}
+
+/// The error of a solve that `rounds` iterations did not finish, which names the condition that failed: the residual, or where every residual
+/// is small enough, the change of the eigenvalue. Fewer modes can help the first, not the second, whose rounding stays. `residual` and `drift` hold one number for each mode wanted, `drift` the last change of its
+/// eigenvalue over the change allowed.
+fn not_converged(rounds: usize, residual: &[f64], drift: &[f64]) -> Error {
+    let wanted = MODAL_RESIDUAL.ratio().value();
+    // How many are over the limit (or not a number), and which is the largest.
+    let over = |values: &[f64], limit: f64| {
+        let n = values.iter().filter(|v| v.is_nan() || **v > limit).count();
+        let largest = (0..values.len()).max_by(|&a, &b| values[a].total_cmp(&values[b]));
+        (n, largest.unwrap_or(0))
+    };
+    let count = residual.len();
+    let (why, slow) = match over(residual, wanted) {
+        (0, _) => {
+            let (n, i) = over(drift, 1.0);
+            let why = format!(
+                "the residuals are small enough, but the eigenvalue did not settle for {n} of {count}: mode {}'s last change is {:.3e} times \
+                 what is allowed",
+                i + 1,
+                drift[i]
+            );
+            (why, false)
+        }
+        (n, i) => {
+            let why = format!(
+                "the residual is over the {wanted:e} wanted for {n} of {count}, the largest {:.3e} for mode {}",
+                residual[i],
+                i + 1
+            );
+            (why, true)
+        }
+    };
+    let s = if count == 1 { "" } else { "s" };
+    let advice = if slow && count > 1 {
+        "; ask for fewer modes"
+    } else {
+        ""
+    };
+    Error::Modes {
+        detail: format!("{count} mode{s} did not converge in {rounds} iterations: {why}{advice}"),
+    }
+}
+
+/// The refusal of a mode that rounding hides: `mode` counts from 1, `low` is its eigenvalue over its scale, and the supports leave
+/// `motions` rigid-body motions, which all come before it.
+fn too_low(mode: usize, low: f64, motions: usize) -> Error {
+    Error::Modes {
+        detail: format!(
+            "mode {mode} is too low to tell from rounding: its eigenvalue is at most {:.1e} of its scale, tr(K) / tr(M) of what moves in it; it is \
+             not a rigid-body mode, for the supports leave {motions} of those; a coarser mesh, a shorter or thicker part, or supports that are not almost in one \
+             line raise it",
+            low.max(0.0)
+        ),
+    }
 }
 
 /// The lowest `count` eigenpairs of `K x = λ M x` (lower triangles, `n × n`, `count ≤ n`), ADR-0066's
-/// iteration. `scale` is `tr(K) / tr(M)`.
-fn iterate(k: &Symmetric, m: &Symmetric, scale: f64, count: usize) -> Result<Converged, Error> {
+/// iteration. `scale` is `tr(K) / tr(M)`, and the first `motions` modes may be rigid-body modes.
+fn iterate(
+    k: &Symmetric,
+    m: &Symmetric,
+    scale: f64,
+    count: usize,
+    motions: usize,
+) -> Result<Converged, Error> {
+    iterate_at_most(k, m, scale, (count, motions), MODAL_MAX_ITERATIONS)
+}
+
+/// [`iterate`] in at most `rounds` iterations.
+fn iterate_at_most(
+    k: &Symmetric,
+    m: &Symmetric,
+    scale: f64,
+    (count, motions): (usize, usize),
+    rounds: usize,
+) -> Result<Converged, Error> {
     let n = k.n();
     let mu = MODAL_SHIFT.ratio().value() * scale;
-    let rigid_below = MODAL_RIGID.ratio().value() * scale;
+    let least = MODAL_LEAST.ratio().value();
+    // A mode's rounding goes with the stiffness over mass of the components that move in it: `tr(K) / tr(M)` with each component weighted by its
+    // square in the mode. The whole mesh's is a floor, which a heavy and coarse part can bring far below a light and fine one's (ADR-0105).
+    let (k_diagonal, m_diagonal) = (k.diagonal(), m.diagonal());
+    let scale_of = |x: &[f64]| {
+        let weighed = |d: &[f64]| x.iter().zip(d).map(|(x, d)| x * x * d).sum::<f64>();
+        scale.max(weighed(&k_diagonal) / weighed(&m_diagonal))
+    };
     let shifted: Vec<Triplet<usize, usize, f64>> = k
         .entries()
         .map(|(i, j, v)| Triplet::new(i, j, v))
@@ -317,22 +425,47 @@ fn iterate(k: &Symmetric, m: &Symmetric, scale: f64, count: usize) -> Result<Con
         .map(|_| (0..n).map(|_| next_uniform(&mut state)).collect())
         .collect();
     let mut mx = m.apply_block(&x);
+    drop(x);
     let mut previous: Option<Vec<f64>> = None;
-    for iteration in 1..=MODAL_MAX_ITERATIONS {
+    // Once the solve is slow: the last block, the direction it moved in, and which of its vectors the search goes on for.
+    let (mut last, mut direction): (Vec<Vec<f64>>, Vec<Vec<f64>>) = Default::default();
+    let mut sought: Vec<usize> = (0..q).collect();
+    let mut before = f64::INFINITY;
+    let mut iteration = 0;
+    // The blocks are dropped as soon as they are used: they are most of the memory beside the factor.
+    loop {
+        iteration += 1;
         // Y = (K + μ M)⁻¹ M X, then M-orthonormalised.
-        let mut rhs = Mat::<f64>::from_fn(n, q, |i, j| mx[j][i]);
+        let mut rhs = Mat::<f64>::from_fn(n, sought.len(), |i, j| mx[sought[j]][i]);
+        drop(mx);
         llt.solve_in_place(rhs.as_mut());
-        let mut y: Vec<Vec<f64>> = (0..q)
+        let mut y: Vec<Vec<f64>> = (0..sought.len())
             .map(|j| (0..n).map(|i| rhs[(i, j)]).collect())
             .collect();
+        drop(rhs);
+        let wide = !last.is_empty();
+        if wide {
+            // The last block comes first: it is M-orthonormal, so Gram–Schmidt leaves the others what they add to it.
+            y = last.drain(..).chain(y).chain(direction.drain(..)).collect();
+        }
         // M-orthonormal, so the Ritz step's B is the identity to round-off.
-        let my = m_orthonormalise(m, &mut y, &mut state)?;
+        let my = m_orthonormalise(m, &mut y, q, &mut state)?;
         let ky = k.apply_block(&y);
         // Rayleigh–Ritz on the block's span with the unshifted K and M.
-        let (lambda, c) = ritz(&gram(&y, &ky), &gram(&y, &my))?;
+        let (mut lambda, mut c) = ritz(&gram(&y, &ky), &gram(&y, &my))?;
+        lambda.truncate(q);
+        c.truncate(q);
         let x = combine(&y, &c);
         mx = combine(&my, &c);
+        drop(my);
         let kx = combine(&ky, &c);
+        drop(ky);
+
+        // A Ritz value is never under the eigenvalue it goes to, so one this low is final.
+        if let Some(i) = (motions..count).find(|&i| lambda[i] <= least * scale) {
+            return Err(too_low(i + 1, lambda[i] / scale, motions));
+        }
+        let scales: Vec<f64> = x[..count].iter().map(|x| scale_of(x)).collect();
 
         let residual: Vec<f64> = (0..count)
             .map(|i| {
@@ -344,35 +477,55 @@ fn iterate(k: &Symmetric, m: &Symmetric, scale: f64, count: usize) -> Result<Con
                 norm(&r) / norm(&kx[i]).max(mu * norm(&mx[i]))
             })
             .collect();
-        let settled = |i: usize| {
-            // A rigid-body mode's value is round-off, reported as zero: only its residual counts.
-            lambda[i] <= rigid_below
-                || previous.as_ref().is_some_and(|p| {
-                    (lambda[i] - p[i]).abs() <= MODAL_EIGENVALUE.ratio().value() * lambda[i].abs()
-                })
-        };
-        let done = (0..count).all(|i| residual[i] <= MODAL_RESIDUAL.ratio().value() && settled(i));
+        // Each eigenvalue's change over the change allowed. A rigid-body mode's value is round-off, reported as zero: only its residual counts.
+        let drift: Vec<f64> = (0..count)
+            .map(|i| {
+                if i < motions && lambda[i] <= MODAL_RIGID.ratio().value() * scales[i] {
+                    return 0.0;
+                }
+                let allowed = (MODAL_EIGENVALUE.ratio().value() * lambda[i].abs())
+                    .max(MODAL_ROUND_OFF.ratio().value() * scales[i]);
+                (previous.as_ref()).map_or(f64::INFINITY, |p| (lambda[i] - p[i]).abs() / allowed)
+            })
+            .collect();
+        let done =
+            (0..count).all(|i| residual[i] <= MODAL_RESIDUAL.ratio().value() && drift[i] <= 1.0);
+        // A mode's own scale is known once the mode is.
+        if (done || iteration >= rounds)
+            && let Some(i) = (motions..count).find(|&i| lambda[i] <= least * scales[i])
+        {
+            return Err(too_low(i + 1, lambda[i] / scales[i], motions));
+        }
         if done {
             return Ok(Converged {
                 lambda: lambda[..count].to_vec(),
                 vectors: x.into_iter().take(count).collect(),
                 iterations: iteration,
                 residual,
+                scale: scales,
             });
         }
-        if iteration == MODAL_MAX_ITERATIONS {
-            let worst = residual.iter().copied().fold(0.0, f64::max);
-            return Err(Error::Modes {
-                detail: format!(
-                    "{count} modes did not converge in {MODAL_MAX_ITERATIONS} iterations (largest \
-                     residual {worst:e}, wanted {:e}); ask for fewer modes or refine the mesh",
-                    MODAL_RESIDUAL.ratio().value()
-                ),
-            });
+        if iteration >= rounds {
+            return Err(not_converged(rounds, &residual, &drift));
         }
         previous = Some(lambda);
+        // A wide search divides by what little the new vectors add, which can bring in as much rounding as it gains. The search of one block
+        // does not, so it takes the next iteration when the largest residual did not fall.
+        let worst = residual.iter().copied().fold(0.0, f64::max);
+        let stalled = wide && worst >= before;
+        before = worst;
+        sought = (0..q).collect();
+        if iteration >= SLOW && !stalled {
+            // A mode whose residual is small enough stays in the last block, and nothing more is sought for it: what the solve and the
+            // direction add to it is rounding.
+            sought.retain(|&i| i >= count || residual[i] > MODAL_RESIDUAL.ratio().value());
+            if wide && y.len() > q {
+                let beyond: Vec<Vec<f64>> = sought.iter().map(|&i| c[i][q..].to_vec()).collect();
+                direction = combine(&y[q..], &beyond);
+            }
+            last = x;
+        }
     }
-    unreachable!("the loop returns at its last iteration")
 }
 
 /// Each tet's nodes and stiffness (N/m, row-major, local dof `3 a + c`), as `elastic::element_system`
@@ -387,11 +540,15 @@ type ElementStiffness = (Vec<usize>, Vec<f64>);
 /// Shift-and-invert subspace iteration with a Rayleigh–Ritz step (ADR-0066): `K + μ M` is factored once
 /// by sparse Cholesky with `μ = √ε · tr(K) / tr(M)`, a block of `count + 8` vectors from a fixed-seed
 /// stream is iterated, and the solve stops when every wanted mode's residual and eigenvalue change are
-/// under `rumi_core::tolerance::MODAL_RESIDUAL` and `MODAL_EIGENVALUE`. The same request gives the same
-/// modes, bit for bit, on one build.
+/// under `rumi_core::tolerance::MODAL_RESIDUAL` and `MODAL_EIGENVALUE`, or the change is within rounding (`MODAL_ROUND_OFF`). After 20
+/// iterations each one also searches the last block and the direction it moved in, for modes that lie close together, unless the one before it
+/// gained nothing by that (ADR-0105). The same
+/// request gives the same modes, bit for bit, on one build.
 ///
 /// A body, or a part of it, that the held components do not fix has rigid-body modes: they come first,
-/// at exactly 0 Hz ([`Modes::rigid`] counts them; `rumi_core::tolerance::MODAL_RIGID` judges them).
+/// at exactly 0 Hz ([`Modes::rigid`] counts them). There are never more than the motions that the held components leave (tets that share a
+/// face move together), so a held part's low frequency is reported as it is, however low, until rounding hides it
+/// (`rumi_core::tolerance::MODAL_LEAST`, [`Error::Modes`]; ADR-0105).
 ///
 /// `count` of zero, above the number of free components or above `rumi_core::tolerance::MODAL_MAX_MODES`, a density that is not positive and finite
 /// ([`Error::Material`]) and a solve that does not converge are refused ([`Error::Modes`] says why);
@@ -411,7 +568,8 @@ pub fn solve_modes(
 
 /// [`solve_modes`] of at most `most` modes instead of `rumi_core::tolerance::MODAL_MAX_MODES`. Over that number the block has twice as
 /// many vectors as modes instead of eight more (ADR-0104); up to it the solve is `solve_modes`'s, bit for bit. The memory is about
-/// 48 bytes for each free component and each vector of the block beside the factor's, and the time grows faster than `count`.
+/// 48 bytes for each free component and each vector of the block beside the factor's, 88 in a solve of more than 20 iterations (ADR-0105), and
+/// the time grows faster than `count`.
 pub fn solve_modes_at_most(
     mesh: &VolumeMesh,
     material: &[ElasticMaterial],
@@ -563,13 +721,15 @@ fn modes_of(
         });
     }
     let scale = trace_k / trace_m;
-    let converged = iterate(&k, &m, scale, count)?;
+    let motions = free_motions(mesh, &xyz, held);
+    let converged = iterate(&k, &m, scale, count, motions)?;
 
-    let rigid_below = MODAL_RIGID.ratio().value() * scale;
     let rigid = converged
         .lambda
         .iter()
-        .take_while(|l| **l <= rigid_below)
+        .take(motions)
+        .zip(&converged.scale)
+        .take_while(|(l, scale)| **l <= MODAL_RIGID.ratio().value() * **scale)
         .count();
     let frequency = converged
         .lambda
@@ -738,12 +898,208 @@ mod tests {
     fn many_modes_of_a_cube_are_the_closed_form_s() {
         let (k, m, want) = cube(8);
         for count in [MODAL_MAX_MODES, 200] {
-            let got = iterate(&k, &m, k.trace() / m.trace(), count).expect("modes");
+            let got = iterate(&k, &m, k.trace() / m.trace(), count, 0).expect("modes");
             assert_eq!(got.lambda.len(), count);
             for (i, (got, want)) in got.lambda.iter().zip(&want).enumerate() {
                 assert!(
                     (got - want).abs() <= MODAL_EIGENVALUE.ratio().value() * want,
                     "mode {i} of {count}: {got:e} against {want:e}"
+                );
+            }
+        }
+    }
+
+    /// As [`cube`], for a layer of `n × n × 1` nodes that is `stiffer` times stiffer through its thickness: the thickness adds the same number to
+    /// every eigenvalue, so all of them lie close together against their size, as a thin held plate's do.
+    fn layer(n: usize, stiffer: f64) -> (Symmetric, Symmetric, Vec<f64>) {
+        let stiff = |i: usize, j: usize| [2.0, -1.0].get(i.abs_diff(j)).copied().unwrap_or(0.0);
+        let mass = |i: usize, j: usize| {
+            [4.0 / 6.0, 1.0 / 6.0]
+                .get(i.abs_diff(j))
+                .copied()
+                .unwrap_or(0.0)
+        };
+        let (mut k, mut m) = (Vec::new(), Vec::new());
+        for i in 0..n * n {
+            for j in 0..=i {
+                let (s0, s1) = (stiff(i / n, j / n), stiff(i % n, j % n));
+                let (w0, w1) = (mass(i / n, j / n), mass(i % n, j % n));
+                if w0 * w1 != 0.0 {
+                    let (s2, w2) = (stiffer * stiff(0, 0), mass(0, 0));
+                    k.push(Triplet::new(i, j, (s0 * w1 + w0 * s1) * w2 + w0 * w1 * s2));
+                    m.push(Triplet::new(i, j, w0 * w1 * w2));
+                }
+            }
+        }
+        let line: Vec<f64> = (1..=n)
+            .map(|k| (k as f64 * std::f64::consts::PI / (n as f64 + 1.0)).cos())
+            .map(|c| 6.0 * (1.0 - c) / (2.0 + c))
+            .collect();
+        let mut values: Vec<f64> = (line.iter())
+            .flat_map(|a| line.iter().map(move |b| a + b + 3.0 * stiffer))
+            .collect();
+        values.sort_by(f64::total_cmp);
+        let matrix = |t: &[_]| Symmetric::new(n * n, t).expect("a matrix");
+        (matrix(&k), matrix(&m), values)
+    }
+
+    /// Given the layers of 25 and 100 unknowns, too few for three whole blocks; when 1 to 91 modes are asked for; then they are found, for the
+    /// search is as wide as the model allows (review of #3528: refused after 300 iterations).
+    /// oracle: closed-form as above
+    #[test]
+    fn close_modes_of_a_small_model_are_found() {
+        for (n, counts) in [(5, [1, 5, 10]), (10, [30, 50, 91])] {
+            let (k, m, want) = layer(n, 100.0);
+            for count in counts {
+                let got = iterate(&k, &m, k.trace() / m.trace(), count, 0)
+                    .unwrap_or_else(|e| panic!("{count} modes: {e}"));
+                println!("{n}, {count}: {} iterations", got.iterations);
+                for (got, want) in got.lambda.iter().zip(&want) {
+                    assert!((got - want).abs() <= MODAL_EIGENVALUE.ratio().value() * want);
+                }
+            }
+        }
+    }
+
+    /// `K` with the eigenvalues `low (1 + step i)` for `i` under 60 and 1 for the other 140, turned by one Householder reflection, so that no
+    /// entry is zero and rounding reaches from the top of the spectrum to its bottom; `M` is the identity. The eigenvalues ascending.
+    fn turned(low: f64, step: f64) -> (Symmetric, Symmetric, Vec<f64>) {
+        let n = 200;
+        let value = |i: usize| {
+            if i < 60 {
+                low * (1.0 + step * i as f64)
+            } else {
+                1.0
+            }
+        };
+        let mut state = SEED;
+        let v: Vec<f64> = (0..n).map(|_| next_uniform(&mut state)).collect();
+        let vv = dot(&v, &v);
+        let turn = |i: usize, j: usize| f64::from(u8::from(i == j)) - 2.0 * v[i] * v[j] / vv;
+        let mut k = Vec::new();
+        for i in 0..n {
+            for j in 0..=i {
+                // H D H = I + H (D - I) H, and D - I is zero past the 60th.
+                let low: f64 = (0..60)
+                    .map(|e| turn(i, e) * (value(e) - 1.0) * turn(j, e))
+                    .sum();
+                k.push(Triplet::new(i, j, low + f64::from(u8::from(i == j))));
+            }
+        }
+        let m: Vec<_> = (0..n).map(|i| Triplet::new(i, i, 1.0)).collect();
+        let matrix = |t: &[Triplet<usize, usize, f64>]| Symmetric::new(n, t).expect("matrix");
+        (matrix(&k), matrix(&m), (0..n).map(value).collect())
+    }
+
+    /// Given close modes eight decades under the top of the spectrum in a matrix without a zero entry, where a wider search alone stalls: the
+    /// residual stays at about 7e-6; when 1 and 10 modes are asked for; then they are found (review of #3528: refused after 300 iterations,
+    /// though the search of one block finds them in 89 to 264).
+    /// oracle: closed-form a reflection keeps the eigenvalues, which rounding moves by about ε times the largest
+    #[test]
+    fn a_wider_search_that_stalls_goes_on() {
+        for (low, step, count) in [
+            (1e-8, 0.01, 10),
+            (1e-8, 0.02, 10),
+            (1e-8, 0.04, 10),
+            (1e-9, 0.04, 1),
+        ] {
+            let (k, m, want) = turned(low, step);
+            let got = iterate(&k, &m, k.trace() / m.trace(), count, 0)
+                .unwrap_or_else(|e| panic!("{low:e}, {step}, {count}: {e}"));
+            println!("{low:e}, {step}, {count}: {} iterations", got.iterations);
+            for (got, want) in got.lambda.iter().zip(&want) {
+                assert!(
+                    (got - want).abs() <= 100.0 * f64::EPSILON,
+                    "{got:e}, want {want:e}"
+                );
+            }
+        }
+    }
+
+    /// Given a layer whose 11 lowest eigenvalues lie within 2% of each other; when the lowest one, five and thirty are asked for; then each is
+    /// the closed form's, and none is missed (#3528: the lowest one was not found in 300 iterations).
+    /// oracle: closed-form the sums of the one-dimensional element's eigenvalues ([`layer`])
+    #[test]
+    fn modes_that_lie_close_together_are_the_closed_form_s() {
+        let (k, m, want) = layer(30, 3.0);
+        for count in [1, 5, 30] {
+            let got = iterate(&k, &m, k.trace() / m.trace(), count, 0)
+                .unwrap_or_else(|e| panic!("{count} modes: {e}"));
+            println!("{count}: {} iterations", got.iterations);
+            for (i, (got, want)) in got.lambda.iter().zip(&want).enumerate() {
+                assert!(
+                    (got - want).abs() <= MODAL_EIGENVALUE.ratio().value() * want,
+                    "mode {i} of {count}: {got:e} against {want:e}"
+                );
+            }
+        }
+    }
+
+    /// Given the layer of close eigenvalues; when its lowest mode, and its lowest five, are asked for in fewer iterations than they need; then the
+    /// solve is refused, and the text names the residual as what failed. Fewer modes are advised for the five only.
+    /// oracle: spec #3528: the message names the condition that failed, and advises fewer modes only when more than one was asked for
+    #[test]
+    fn a_solve_that_does_not_converge_says_which_condition_failed() {
+        let (k, m, _) = layer(30, 3.0);
+        for (count, modes, fewer) in [
+            (1, "1 mode did not converge", false),
+            (5, "5 modes did not converge", true),
+        ] {
+            match iterate_at_most(&k, &m, k.trace() / m.trace(), (count, 0), 4) {
+                Err(Error::Modes { detail }) => {
+                    println!("{detail}");
+                    for part in [modes, "in 4 iterations", "the residual is over"] {
+                        assert!(detail.contains(part), "{part}: {detail}");
+                    }
+                    assert_eq!(detail.contains("fewer modes"), fewer, "{detail}");
+                }
+                other => panic!("{count}: {:?}", other.map(|c| c.iterations)),
+            }
+        }
+    }
+
+    /// Given two modes whose residuals are small enough, the second one's eigenvalue still moving by three times what is allowed; when the error
+    /// is written; then it names the eigenvalue of mode 2, and not the residual as what failed.
+    /// oracle: spec #3528: the message names the condition that failed
+    #[test]
+    fn an_eigenvalue_that_does_not_settle_is_named() {
+        let Error::Modes { detail } = not_converged(300, &[1e-9, 2e-9], &[0.5, 3.0]) else {
+            panic!("another error");
+        };
+        println!("{detail}");
+        for part in [
+            "the eigenvalue did not settle for 1 of 2",
+            "mode 2's",
+            "3.000e0 times",
+        ] {
+            assert!(detail.contains(part), "{part}: {detail}");
+        }
+        assert!(!detail.contains("the residual is over"), "{detail}");
+        assert!(!detail.contains("fewer modes"), "{detail}");
+    }
+
+    /// Given a block of two vectors to keep whose second repeats the first, and two more, of which one lies in the span of the others; when it is
+    /// made M-orthonormal; then the second is replaced, the dependent one of the rest is dropped and the other stays, and `yᵀ M y` is the
+    /// identity (#3528: a random vector in place of the dropped one kept the lowest eigenvalues of a slender beam moving).
+    /// oracle: closed-form unit vectors, `M` diagonal
+    #[test]
+    fn a_dependent_vector_beyond_the_block_is_dropped() {
+        let n = 6;
+        let diagonal: Vec<_> = (0..n).map(|i| Triplet::new(i, i, 1.0 + i as f64)).collect();
+        let m = Symmetric::new(n, &diagonal).expect("a matrix");
+        let unit = |i: usize| -> Vec<f64> { (0..n).map(|k| f64::from(u8::from(k == i))).collect() };
+        let mut y = vec![unit(0), unit(0), unit(0), unit(3)];
+        let mut state = SEED;
+        let my = m_orthonormalise(&m, &mut y, 2, &mut state).expect("a basis");
+        assert_ne!(state, SEED, "the second vector was not replaced");
+        assert_eq!((y.len(), my.len()), (3, 3));
+        for (i, a) in y.iter().enumerate() {
+            for (j, b) in my.iter().enumerate() {
+                let want = if i == j { 1.0 } else { 0.0 };
+                assert!(
+                    (dot(a, b) - want).abs() <= MODE_M_ORTHO_REL,
+                    "{i}, {j}: {}",
+                    dot(a, b)
                 );
             }
         }
