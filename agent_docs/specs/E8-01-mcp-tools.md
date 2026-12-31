@@ -58,6 +58,8 @@
   request without it keeps its run id.
   Amended by CR [#3565] (row `settings`; the user asked for the settings on 2026-12-26; their approval of these sentences is open): `max_cpu_s` with the error kind
   `cpu_limit`, and `--max-jobs` of the servers, each optional.
+  Amended by CR [#3630] (row `settings`; the user's approval of the sentences is open): `max_find_steps_per_tet`, `max_place_steps_per_tet` and
+  `max_put_backs` of `mesh`, each optional. No new error kind, and a request with none keeps its run id.
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
 - Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_mcp::one_call()` (Processor time), `rumi_jobs::JobTable::{submit, status, result, cancel, at_most, waiting}`
 
@@ -173,6 +175,9 @@ Every tool but `inspect`:
   thin wall is first made again as under `max_nodes`. Default 100,000 inside one face (E4-05, `DEFAULT_FACE_BUDGET`) and
   10,000 where two parts bond with different outlines (E4-09, `OVERLAY_POINT_BUDGET`). Over 100,000 it is also the most pieces of one edge and
   points on one face's boundary, which are otherwise at most 100,000 (E4-05).
+- `max_find_steps_per_tet`, `max_place_steps_per_tet`: *settings*, `mesher: inhouse`, whole numbers from 1 to 4294967295 (the most the field holds): the most steps of one search for the tet that holds a point, as a multiple of the tets stored at that moment. The first is for the points of the surface mesh and the splits of its edges, the second for points added inside a solid. Default 10 for each: a search in a Delaunay mesh takes at most 1. A search that takes more is `invalid_mesh`, which says that it was going in circles and names the setting and its value, given or not.
+- `max_put_backs`: *setting*, `mesher: inhouse`, a whole number from 1 to 4294967295: the most wall swaps that the boundary check undoes at one point while it looks for the order that gives the surface back (E4-09). Default 10,000: every order at a point with up to 8 triangles takes at most 2,080. A point that needs more is `invalid_mesh`, which says that no order was found within the limit and names the setting and its value, given or not.
+- A mesh with a thin wall that one of these three stops is first made again as under `max_nodes`.
 - `mesher`: optional, `gmsh` (default) or `inhouse` (`rumi_mesh_inhouse::mesh_step`, one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`; or `rumi_mesh_inhouse::mesh_parts_run` for `parts`, Tet4 or Tet10). Any other value is `invalid_request`. `thermal_steady` and `thermal_transient` take `inhouse`, and their upstream is the in-house mesh run; `inspect` reads Gmsh and in-house mesh runs; `structural_static` reads a thermal run whose mesh run is Gmsh or in-house (`rumi_structural::run_static` with `options.mesh` for the latter, ADR-0074). The loads by face, `heat_source`, `pressure` and `gravity` are taken on either mesher.
 
 `parts` (roadmap row `own-meshers`; spec E4-18; approved 2026-12-08). Additive: a request without `parts` parses,
@@ -622,3 +627,4 @@ empty, the run of before; each bad value `invalid_request` before the lookups).
 [#3541]: https://github.com/ELEOptics/rumi/issues/3541
 [#3550]: https://github.com/ELEOptics/rumi/issues/3550
 [#3565]: https://github.com/ELEOptics/rumi/issues/3565
+[#3630]: https://github.com/ELEOptics/rumi/issues/3630

@@ -1,6 +1,6 @@
 # E4-06 ([#1226]): Delaunay core
 
-- Status: approved 2026-10-28 ([#1245])
+- Status: approved 2026-10-28 ([#1245]). Amended by CR [#3630] (the user's approval of the sentence is open): the last sentence of step 3.
 - Source: Bowyer, "Computing Dirichlet tessellations", Comput. J. 24 (1981); Watson, "Computing the n-dimensional
   Delaunay tessellation with application to Voronoi polytopes", Comput. J. 24 (1981); Devillers, Pion, Teillaud,
   "Walking in a triangulation", Int. J. Found. Comput. Sci. 13(2) (2002), the remembering stochastic walk; Edelsbrunner
@@ -109,6 +109,7 @@ near its faces and needs coordinates far outside the input.
    at the ghost. A closed tet containing `p` that is not a vertex has `p` strictly inside its circumsphere, so the
    walk's result is in conflict. The walk terminates on a Delaunay tetrahedralization with exact predicates (Devillers,
    Pion, Teillaud 2002). A `Zero` never steps, so the perturbation plays no part in the walk.
+   A walk of more steps than the caller's limit times the tets stored ends in `TetError::Circling`, which has the search, the steps and the limit.
 4. **Conflict** (the cavity test). A tet is in conflict with `p` when:
    - finite `(a, b, c, d)`: `insphere_sos([a, b, c, d, p], [ida, idb, idc, idd, idp]) == Positive`, the ids being the
      input indices. When the plain `insphere` is non-zero it is the same sign; on cospherical sets it is the Devillers
@@ -230,3 +231,4 @@ acceptance tests use 1000 points or fewer.
 [#1231]: https://github.com/ELEOptics/rumi/issues/1231
 [#1232]: https://github.com/ELEOptics/rumi/issues/1232
 [#1245]: https://github.com/ELEOptics/rumi/issues/1245
+[#3630]: https://github.com/ELEOptics/rumi/issues/3630

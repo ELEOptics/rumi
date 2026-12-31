@@ -120,13 +120,14 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
   of the surface mesher and the overlay names it and its value, and under 100,000 also says that only a larger one raises the limit on edges and boundaries. Among the settings
   that may be the cause of a failed mesh (Errors), `max_nodes` is named only when the step to 10-node elements failed, `max_face_points` never, and `thin_walls: false`
   not on a refusal by `max_nodes`.
+- Limits on searches (CR [#3630]; the user's approval is open): `Settings` also has `max_find_steps_per_tet`, `max_place_steps_per_tet` and `max_put_backs`, with E8-01's names, ranges and defaults. They guard against a search that doesn't end, so none of them changes a mesh whose searches stay below it.
 - **One size field per bonded group.** Solids whose faces may bond, directly or through others, are one group. Where any of them has a
   thin wall (E4-05), all of them are meshed under the feature points of all, so an edge two of them have is graded alike. Where two
   bonded faces have different outlines, the overlay triangulates them again at `h`, without the field, so a thin wall bonded over part of
   a face can keep triangles of about `h` there.
 - **Shared splits.** A boundary piece that E4-05 step 6 splits in one solid and not in another leaves a shared edge with different
   nodes. Where the overlay finds one, the splits on faces that may bond are given to every solid of the group: each splits its own copy
-  of the piece, found by its ends within `COINCIDENT`, and the group is meshed again, at most `RESTORE_SPLIT_ROUNDS` times. With no new
+  of the piece, found by its ends within `COINCIDENT`, and the group is meshed again, at most `SHARED_SPLIT_ROUNDS` times. With no new
   split, or after the last round, the refusal stands. This holds with or without a thin wall.
 - **Without the cap when it fails.** Where a run with a thin wall ends in an error, at any stage up to the boundary check and
   `rumi-validate`'s checks, the solids are meshed again as if no wall were thin, and that run's mesh or error is the result. The result
@@ -167,8 +168,8 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
   surface triangles become the four around that node, wound as they were. Then it recovers the split surface
   again and makes the wall swap on it, as E4-08 step 1's split rounds recover again. Only the last surface is refined: the
   frozen driver never changes a wall after the swap, so what the test reads is the same before the refinement as after it.
-  It makes at most `RESTORE_SPLIT_ROUNDS` such rounds
-  (E4-08's cap, 6). A quad still past its chord after them is kept, the bullet above holds for it, and the run warns of it (Run). The frozen
+  It makes at most `WALL_SPLIT_ROUNDS` such rounds
+  (6). A quad still past its chord after them is kept, the bullet above holds for it, and the run warns of it (Run). The frozen
   mesher's contract is unchanged, because its surface is the split one. The mesh's nodes are the sized surface's, then
   the split nodes in the order they were added, then the volume stage's own. A run with no such quad is node for node
   the mesh it was before.
@@ -296,7 +297,7 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
   a winding that breaks the merge or the tiling is refused. `mesh_solids`' boundary check accepts exactly that
   difference and refuses any other (`Failed "boundary"`). A triangle on a face the overlay bonded stays strict: it must equal the overlaid surface's, and a swap there
   is refused (`Failed "boundary"`; the assembly item [#2485]), because two solids must hold the same triangles there. Before that check, a quad of two shared triangles that one solid's restoring step (E4-08 step 1) puts on its other diagonal is put on
-  it in both solids' surfaces, and both are tetrahedralized again, at most `RESTORE_SPLIT_ROUNDS` times. The check is unchanged: a quad
+  it in both solids' surfaces, and both are tetrahedralized again, at most `SHARED_SWAP_ROUNDS` times. The check is unchanged: a quad
   the solids still disagree on is refused. A
   Steiner point on a bonded face is refused too (`Failed "boundary"`, CR [#3223]): the other solid would not share it.
 - `refined.exception`: the ascending indices of the tets the driver does not promise (the exception, below).
@@ -707,3 +708,4 @@ edges.
 [#3488]: https://github.com/ELEOptics/rumi/issues/3488
 [#3520]: https://github.com/ELEOptics/rumi/issues/3520
 [#3541]: https://github.com/ELEOptics/rumi/issues/3541
+[#3630]: https://github.com/ELEOptics/rumi/issues/3630

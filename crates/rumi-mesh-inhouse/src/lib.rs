@@ -23,7 +23,7 @@ use std::path::Path;
 use rumi_brep::{Brep, FaceId, SolidId};
 use rumi_core::tolerance::{
     AngTol, DistTol, GRADE_SLOPE, MESH_CHORD, OVERLAY_MIN_ANGLE, OVERLAY_POINT_BUDGET,
-    RESTORE_SPLIT_ROUNDS,
+    RESTORE_SPLIT_ROUNDS, SHARED_SPLIT_ROUNDS, SHARED_SWAP_ROUNDS, WALL_SPLIT_ROUNDS,
 };
 use rumi_core::units::{Angle, Ratio};
 use rumi_core::{Error, Length};
@@ -2165,7 +2165,7 @@ fn wall_texts(left: &[LeftWall], part: &str, name: impl Fn(&str) -> String) -> V
             // Rounded before it is written, with no "-0.000".
             let [x, y, z] = worst.quad.at.map(|c| (c * 1e3).round() / 1e3 + 0.0);
             Some(format!(
-                "{part}face {}: the mesh is still up to {} mm off the true surface after {RESTORE_SPLIT_ROUNDS} rounds of \
+                "{part}face {}: the mesh is still up to {} mm off the true surface after {WALL_SPLIT_ROUNDS} rounds of \
                  splitting, more than the {} mm chord, at {} wall quad(s), the worst near ({x:.3}, {y:.3}, {z:.3}) mm. Use \
                  smaller elements if that face matters.",
                 name(tag),
@@ -2197,7 +2197,7 @@ fn warn_texts(texts: &[String]) {
 thread_local! {
     /// How many volumes this thread refined in [`split_to_recover`].
     static REFINEMENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// The rounds of [`split_to_recover`] in place of `RESTORE_SPLIT_ROUNDS`, to leave a wall past its chord.
+    /// The rounds of [`split_to_recover`] in place of `WALL_SPLIT_ROUNDS`, to leave a wall past its chord.
     static SPLIT_ROUNDS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     /// The nodes [`finished`]'s improvement pass may add in place of its real limit.
     static IMPROVE_NODES: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
@@ -2205,7 +2205,7 @@ thread_local! {
 
 /// `recover_split`, the wall swap (`restore_walls`) and the frozen refinement (`refine_restored_graded`) of `surface` (no tet outside its exception with an edge over
 /// [`INTERIOR_SIZE_BAND`] times `max_edge`, ADR-0071, nor over ADR-0083's field at `GRADE_SLOPE`). With `truth`, the solid's faces and chords, spec E4-09's split
-/// to recover (#3364, the user's "Split to recover", 2026-12-16): for at most `RESTORE_SPLIT_ROUNDS` rounds while a
+/// to recover (#3364, the user's "Split to recover", 2026-12-16): for at most `WALL_SPLIT_ROUNDS` rounds while a
 /// wall quad of a tag not in `strict` carries its other diagonal (E4-08 step 1's wall swap) with a triangle whose
 /// centroid is farther from the true surface than its face's chord, each such quad of `surface` is split at the
 /// true-surface point nearest the midpoint of that diagonal (its two triangles become the four around the point, wound
@@ -2225,7 +2225,7 @@ fn split_to_recover(
     ),
     Error,
 > {
-    let most = RESTORE_SPLIT_ROUNDS;
+    let most = WALL_SPLIT_ROUNDS;
     #[cfg(test)]
     let most = SPLIT_ROUNDS.with(std::cell::Cell::get).unwrap_or(most);
     let bound = Length::new(max_edge.value() * INTERIOR_SIZE_BAND);
@@ -2544,7 +2544,7 @@ fn assembly_tag(k: usize, tag: &str) -> String {
 ///
 /// Where the overlay still finds a shared edge with different nodes, a face of one solid asked to have a piece split (spec
 /// E4-05, step 6) that the other solid's faces did not: the splits on faces that may bond join what the group shares
-/// ([`SharedSizing::extend_splits`]), each solid splits its own copy of them, and the group is meshed again, at most `RESTORE_SPLIT_ROUNDS` times; then the refusal
+/// ([`SharedSizing::extend_splits`]), each solid splits its own copy of them, and the group is meshed again, at most `SHARED_SPLIT_ROUNDS` times; then the refusal
 /// stands.
 fn overlaid_surfaces(
     solids: &[(&Brep, &str)],
@@ -2618,7 +2618,7 @@ fn overlaid_surfaces(
         );
         match interface::overlay_budgeted(&surfaces, max_edge, chords.largest, angle, budget) {
             Err(Error::NotImplemented { what })
-                if what == interface::DIFFERENT_NODES && round < RESTORE_SPLIT_ROUNDS =>
+                if what == interface::DIFFERENT_NODES && round < SHARED_SPLIT_ROUNDS =>
             {
                 round += 1;
                 for (group, all, grew, _) in &mut groups {
@@ -2755,7 +2755,7 @@ fn bonded_chords(
 
 /// Each solid of `overlaid` through `freeze`, its bonded faces on one set of triangles: where a solid's restoring step
 /// put a quad of a bonded face on its other diagonal (spec E4-08 step 1), both solids' surfaces take that diagonal
-/// ([`adopt_swaps`]) and are frozen again, at most `RESTORE_SPLIT_ROUNDS` times. A quad the two solids still disagree on
+/// ([`adopt_swaps`]) and are frozen again, at most `SHARED_SWAP_ROUNDS` times. A quad the two solids still disagree on
 /// is left for [`check_boundary_strict`] to refuse. `shared` has each solid's nodes noted as it is frozen.
 fn freeze_bonded(
     overlaid: &mut interface::Overlaid,
@@ -2776,7 +2776,7 @@ fn freeze_bonded(
         .enumerate()
         .map(|(k, surface)| freeze(k, surface))
         .collect::<Result<Vec<_>, _>>()?;
-    for _ in 0..RESTORE_SPLIT_ROUNDS {
+    for _ in 0..SHARED_SWAP_ROUNDS {
         let made: Vec<&VolumeMesh> = frozen.iter().map(|f| &f.2.refined.mesh).collect();
         let again = adopt_round(overlaid, strict, &made);
         if again.is_empty() {
