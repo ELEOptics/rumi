@@ -1,6 +1,6 @@
 # ADR-0101: a Gmsh mesh that lies far off its part is warned of
 
-Status: proposed (built in the pull request that adds this file, as the task of 2026-12-26 asked; merging it accepts it)
+Status: accepted (2026-12-30, by the user, with its limit of 1/8 of the radius)
 Date: 2026-12-26
 
 ## Context
