@@ -119,3 +119,4 @@ The acceptance tests are written and passed in the item's one commit, never comm
 - 2026-12-30 O3 again on 8aa4eb28: the 33 NIST files read the same as on 293495d2.
 - 2026-12-30 headless: review M1 round 3: 1 blocking, spec E3-06's sentence on a pole's trim, CR #3617; the spec is Core, so it goes to the user. The code has no open finding (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-30 O3 again on 152a9258: the 33 NIST files read the same as on 293495d2.
+- 2026-12-30 #3618 (user): accept
