@@ -2014,6 +2014,16 @@ pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolErr
         // `read_mesh_run`, not `open_mesh`: `inspect_mesh` validates once, and its report is judged here as
         // `open_mesh` judges its own (#646).
         let mesh = read_mesh_run(&mesh_run)?;
+        // The report and `quality.vtk` measure tets only.
+        if !mesh.pyramids.is_empty() {
+            return Err(err(
+                "not_implemented",
+                format!(
+                    "inspect: run {} holds pyramids, which inspect does not take yet",
+                    mesh_run.id.as_str()
+                ),
+            ));
+        }
         let got = inspect_mesh(&mesh);
         let ran = got.report().ran();
         if !got.report().is_pass() || !Check::ALL.iter().all(|c| ran.contains(c)) {
@@ -2021,11 +2031,7 @@ pub(crate) fn inspect(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolErr
             return Err(err(gmsh_error_kind(&e), e.to_string()));
         }
         if let Some(folded) = rumi_validate::folded(&mesh, rumi_validate::SolveFor::Displacement) {
-            let e = if mesh.is_all_tets() {
-                rumi_mesh_gmsh::Error::Folded(folded)
-            } else {
-                rumi_mesh_gmsh::Error::FoldedMixed(folded)
-            };
+            let e = rumi_mesh_gmsh::Error::Folded(folded);
             return Err(err(gmsh_error_kind(&e), e.to_string()));
         }
         // Worst first: lowest aspect ratio, ties by tet index (the order of `Inspection::worst`).
@@ -4105,6 +4111,29 @@ mod tests {
         for result in [&thermal.result, result] {
             let warnings = result["warnings"].to_string();
             assert!(!warnings.contains("replaced"), "{warnings}");
+        }
+    }
+
+    /// Given the Gmsh run a joined mesh was made from, which holds pyramids; when `inspect` runs on it, twice; then
+    /// each is `not_implemented`, says pyramids, and leaves no folder in the runs directory.
+    /// oracle: spec E8-01 `inspect` (CR #3638)
+    #[test]
+    fn inspect_refuses_a_gmsh_run_with_pyramids_by_name() {
+        let root = time_root("inspect_refuses_a_gmsh_run_with_pyramids_by_name");
+        let meshed = mesh(&step_solid_mesh().to_string(), &root).unwrap();
+        let joined = open_run("mesh_run_id", &meshed.run_id, &root).unwrap();
+        let gmsh = joined.manifest.upstream[0].as_str();
+        let folders = || {
+            let entries = std::fs::read_dir(&root).unwrap();
+            let names = entries.map(|e| e.unwrap().file_name());
+            names.collect::<std::collections::BTreeSet<_>>()
+        };
+        let before = folders();
+        for _ in 0..2 {
+            let e = inspect(&json!({"mesh_run_id": gmsh}).to_string(), &root).unwrap_err();
+            assert_eq!(e.kind, "not_implemented", "{}", e.detail);
+            assert!(e.detail.contains("pyramids"), "{}", e.detail);
+            assert_eq!(folders(), before);
         }
     }
 

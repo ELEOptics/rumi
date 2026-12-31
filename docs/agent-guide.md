@@ -11,7 +11,7 @@ Run the tools in this order; each takes the run id of the one before it.
 
 1. `mesh` a STEP file, with the `order` that the last step needs (under Tools below). Check: it prints a 64-hex run id and
    exits 0.
-2. `inspect` that mesh run (a Gmsh or an in-house mesh run). Check: the first report line says `no violation`, and the worst tets
+2. `inspect` that mesh run (a Gmsh or an in-house mesh run; not one that holds pyramids, see Hex lenses). Check: the first report line says `no violation`, and the worst tets
    (smallest aspect ratio, widest dihedral angle) are not slivers.
 3. `thermal_steady` on the same `mesh` object. Check: a run id. The mesh run of step 1 is reused, not meshed again: its
    upstream is that run (same request, same id).
@@ -67,7 +67,7 @@ replaced, or that of the part around named lenses) is a line of its own on stder
 `size_mm` helps: where a warning of the lenses given by their dimensions still names `mesher: inhouse`, it goes on to say so.
 A mesh run from an older rumi is not repaired but refused (`invalid_mesh` below) or warned of: start again from the mesh step.
 
-Over MCP the `mesh` and `inspect` results also carry `hit` (true when the run was reused). A `mesh`, `thermal_steady` or `thermal_transient` result with a `warnings` list needs a look before you go on. A thermal result repeats what its mesh run keeps, which is everything below but the first. With either mesher, an element with an angle under 15 degrees (`warn_angle_deg` sets another angle) makes results near it less accurate: the text gives the worst angle, how many elements are under it and where the worst one is (with `hex_solids`, only the tets are measured and counted), and a smaller `size_mm` usually helps. With `gmsh`, folded `quadratic` elements were repaired (above); with `hex_solids` the text is of the Gmsh mesh before the lenses were replaced, and says so, and only a smaller `size_mm` helps there, since `mesher: inhouse` takes no `hex_solids`. With `inhouse`, the file's own edges lie off its faces by more than the mesh's error limit (the text says by how much, and when the file may have been read wrongly), a thin wall was meshed without its size cap, a face is still farther from the true surface than its chord (the text says how far), the mesher stopped adding nodes at its limit, so some angles may be lower than they could be, or surface triangles are under the `min_angle_deg` you asked for.
+Over MCP the `mesh` and `inspect` results also carry `hit` (true when the run was reused). A `mesh`, `thermal_steady` or `thermal_transient` result with a `warnings` list needs a look before you go on. A thermal result repeats what its mesh run keeps, which is everything below but the first. With either mesher, an element with an angle under 15 degrees (`warn_angle_deg` sets another angle) makes results near it less accurate: the text gives the worst angle, how many elements are under it and where the worst one is (with `hex_solids`, only the tets are measured and counted), and a smaller `size_mm` usually helps. With `gmsh`, folded `quadratic` elements were repaired (above); with `hex_solids` the text is of the Gmsh mesh before the lenses were replaced (for lenses named in the STEP, of the Gmsh mesh of the part around them), and says so, and only a smaller `size_mm` helps there, since `mesher: inhouse` takes no `hex_solids`. With `inhouse`, the file's own edges lie off its faces by more than the mesh's error limit (the text says by how much, and when the file may have been read wrongly), a thin wall was meshed without its size cap, a face is still farther from the true surface than its chord (the text says how far), the mesher stopped adding nodes at its limit, so some angles may be lower than they could be, or surface triangles are under the `min_angle_deg` you asked for.
 
 `faces` names a STEP's faces on the in-house path, where no `<stem>.faces.json` is read: each entry is
 `{"tag", "surface", "at_mm", "solid"}`, a `surface` (`{"kind": "plane", "point_mm", "normal"}`, `sphere`
@@ -236,7 +236,7 @@ Check: a run id, and `export.json` in its run directory has `u_mm` on the `opt:`
 `gravity`, `bonds`, `pretension` and `general_materials` on this mesh are `not_implemented`, naming the load.
 
 No other tool takes the mixed mesh yet: `thermal_transient` with `hex_solids`, and `inspect` and `modal` on a
-`hex-lenses` run, are `not_implemented`.
+`hex-lenses` run, are `not_implemented`. So is `inspect` on the Gmsh run behind a joined mesh, which holds pyramids.
 
 ## Settings of a mesh
 

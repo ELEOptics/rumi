@@ -145,7 +145,7 @@ id. A value outside the range is `invalid_request`, and so is a field of the oth
   a curved face is finer than `size_mm` where 2 pi times its radius over this number is less (`Mesh.MeshSizeFromCurvature`). Default: off. A large number is not refused, up to the 4294967295 that the field holds; the guide says what one costs.
 - `min_size_mm`: *setting*, `mesher: gmsh`, above 0 and at most `size_mm`: the smallest element size Gmsh may aim for
   (`Mesh.MeshSizeMin`); some elements can still be smaller, for example at a short edge of the part. Default: none.
-- `mesher`: optional, `gmsh` (default) or `inhouse` (`rumi_mesh_inhouse::mesh_step`, one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`; or `rumi_mesh_inhouse::mesh_parts_run` for `parts`, Tet4 or Tet10). Any other value is `invalid_request`. `thermal_steady` and `thermal_transient` take `inhouse`, and their upstream is the in-house mesh run; `inspect` reads Gmsh and in-house mesh runs; `structural_static` reads a thermal run whose mesh run is Gmsh or in-house (`rumi_structural::run_static` with `options.mesh` for the latter, ADR-0074). The loads by face, `heat_source`, `pressure` and `gravity` are taken on either mesher.
+- `mesher`: optional, `gmsh` (default) or `inhouse` (`rumi_mesh_inhouse::mesh_step`, one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`; or `rumi_mesh_inhouse::mesh_parts_run` for `parts`, Tet4 or Tet10). Any other value is `invalid_request`. `thermal_steady` and `thermal_transient` take `inhouse`, and their upstream is the in-house mesh run; `inspect` reads Gmsh and in-house mesh runs that hold no pyramids; `structural_static` reads a thermal run whose mesh run is Gmsh or in-house (`rumi_structural::run_static` with `options.mesh` for the latter, ADR-0074). The loads by face, `heat_source`, `pressure` and `gravity` are taken on either mesher.
 
 `parts` (roadmap row `own-meshers`; spec E4-18; approved 2026-12-08). Additive: a request without `parts` parses,
 runs and hashes as before.
@@ -211,7 +211,7 @@ mixed list is `invalid_request`. The points below, up to the last, are the `capp
   the parts and `size_mm`) holding `mesh.vtk`, `tags.json` and `ties.json`. Its result is that run's: `run_id`,
   `hit`, `nodes`, `tets`, `hexes`, `wedges`, `regions`, `faces` and `ties`
   (`[{"slave": "<tag>", "master": "<tag>"}, ...]`, one per lens in request order).
-- A `mesh_run_id` may name a `hex-lenses` run, which `inspect` and `modal` refuse `not_implemented`.
+- A `mesh_run_id` may name a `hex-lenses` run, which `inspect` and `modal` refuse `not_implemented`; `inspect` also refuses so a Gmsh run that holds pyramids (the one behind named solids).
   `thermal_transient` with `hex_solids` in `mesh` is `not_implemented`.
 - `structural_static` on a thermal run whose mesh run is a `hex-lenses` run opens that run and solves with its
   `ties.json` (`StaticOptions::ties`; `ties` is then a structural run input). There is no `ties` request field.
@@ -233,8 +233,8 @@ mixed list is `invalid_request`. The points below, up to the last, are the `capp
 
 `inspect`:
 
-- `mesh_run_id`: 64-hex id of a gmsh or inhouse mesh run under the runs root (a `hex-lenses` run is
-  `not_implemented`).
+- `mesh_run_id`: 64-hex id of a gmsh or inhouse mesh run under the runs root (a `hex-lenses` run, and a
+  Gmsh run that holds pyramids, are `not_implemented`).
 - `worst`: integer, how many worst elements to list (default 10).
 
 `thermal_steady`:
