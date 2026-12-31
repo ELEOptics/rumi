@@ -386,7 +386,7 @@ fn thermal_job(
 /// Runs CalculiX's transient heat transfer (`*HEAT TRANSFER, DIRECT`, spec E5-06) on `mesh` under
 /// `runs_root`: the real density and specific heat per region, `t_ref` = `case.t0`, fixed increments of
 /// `case.dt` to the last output time, a table at every increment. The tables whose time is an output time
-/// within `TRANSIENT_CCX_TIME_REL` are kept, in the order of `case.times`; any other (the floating-point
+/// within `TRANSIENT_CCX_TIME_REL`, the nearest where several are, are kept, in the order of `case.times`; any other (the floating-point
 /// remainder increment) is ignored. The run and the `ccx` lookup are [`run_thermal`]'s, and so are its
 /// errors, a Tet10 mesh included; `Model` also covers an empty or unsorted `times`, `0 < dt <=` the last
 /// output time not held, more than 1e7 steps (`inp::write_step`), and a region with no property; an output
@@ -432,10 +432,8 @@ pub fn run_thermal_transient(
         .times
         .iter()
         .map(|t| {
-            tables
-                .iter()
-                .find(|(printed, _)| (printed.value() - t.value()).abs() <= tol * t.value().abs())
-                .map(|(_, table)| (*t, table.clone()))
+            table_at(&tables, t.value(), tol)
+                .map(|table| (*t, table.clone()))
                 .ok_or_else(|| Error::Dat {
                     detail: format!("job.dat has no table at time {}", t.value()),
                 })
@@ -445,6 +443,17 @@ pub fn run_thermal_transient(
         run: run.id,
         series,
     })
+}
+
+/// The table of `tables` whose printed time is within `tol` of `t`, relative to it, and, where that holds for several, the nearest: past 6.7 million
+/// steps two consecutive ones can be (issue #3182).
+fn table_at<T>(tables: &[(Time, T)], t: f64, tol: f64) -> Option<&T> {
+    let off = |printed: &Time| (printed.value() - t).abs();
+    tables
+        .iter()
+        .filter(|(printed, _)| off(printed) <= tol * t.abs())
+        .min_by(|(a, _), (b, _)| off(a).total_cmp(&off(b)))
+        .map(|(_, table)| table)
 }
 
 /// Runs CalculiX's static analysis on `mesh` with `temperature`, the nodal T of rumi's thermal run by node
@@ -727,6 +736,33 @@ mod tests {
     use super::*;
     use rumi_core::{Point3, units::Conductivity as K};
     use rumi_structural::Axis;
+
+    /// Given the tables of steps 9,000,000 to 9,000,009 of a run of 9 million steps a second, their times printed with 8 significant digits as
+    /// CalculiX prints them, so that some lie nearer than the tolerance to the time of the step after; when each step's own time is looked for;
+    /// then its own table is found, and for a time with no table near it none.
+    /// oracle: closed-form a printed time is at most 5e-8 off, relative, and steps here are 1.1e-7 apart, so a step's own table is the nearest
+    #[test]
+    fn the_nearest_table_belongs_to_an_output_time() {
+        let steps_per_s = 9e6;
+        let tol = rumi_core::tolerance::TRANSIENT_CCX_TIME_REL.ratio().value();
+        let time = |step: u32| f64::from(step) / steps_per_s;
+        let tables: Vec<(Time, u32)> = (9_000_000..9_000_010)
+            .map(|step| {
+                let printed: f64 = format!("{:.7e}", time(step)).parse().unwrap();
+                (Time::new(printed), step)
+            })
+            .collect();
+        let near = |t: f64| {
+            let off = |p: &Time| (p.value() - t).abs() <= tol * t;
+            tables.iter().filter(|(p, _)| off(p)).count()
+        };
+        let two = tables.iter().filter(|(_, step)| near(time(*step)) > 1);
+        assert!(two.count() > 0, "no time has two tables near it");
+        for (_, step) in &tables {
+            assert_eq!(table_at(&tables, time(*step), tol), Some(step));
+        }
+        assert_eq!(table_at(&tables, 2.0, tol), None);
+    }
 
     /// Each `Error` variant's Display names its cause. The match is exhaustive on purpose: a new variant
     /// must be named here, and a variant nothing returns does not belong.

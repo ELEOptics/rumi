@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 use rumi_core::Point3;
 use rumi_predicates::{Orientation, orient3d};
 
+use crate::TetError;
 use crate::triangulation::{INFINITE, TetId, Triangulation};
 
 /// The longest ring of tets around an edge searched for: more than any flip needs.
@@ -518,11 +519,18 @@ impl Triangulation {
     /// The finite tet holding `p` (inside or on its boundary) and where in it `p` is, by `orient3d`
     /// against each facet. A point outside the hull is in the ghost tet that [`crate::locate::locate`] ends
     /// in, at [`Place::Outside`].
+    #[cfg(test)]
     pub(crate) fn place(&self, p: Point3) -> (TetId, Place) {
-        let t = crate::locate::locate(&self.points, &self.tets, self.last, p);
+        self.place_within(p, crate::DEFAULT_SEARCH_STEPS_PER_TET)
+            .expect("a walk that ends")
+    }
+
+    /// [`Self::place`] in at most `limit` steps for each tet stored ([`TetError::Circling`]).
+    pub(crate) fn place_within(&self, p: Point3, limit: u32) -> Result<(TetId, Place), TetError> {
+        let t = crate::locate::locate_within(&self.points, &self.tets, self.last, p, limit)?;
         let tet = self.tets[t as usize];
         if tet.is_ghost() {
-            return (t, Place::Outside);
+            return Ok((t, Place::Outside));
         }
         let zero: Vec<usize> = (0..4)
             .filter(|&i| {
@@ -546,7 +554,7 @@ impl Triangulation {
                 }
             }
         };
-        (t, at)
+        Ok((t, at))
     }
 
     /// A located split (spec E4-07 step 6c): the point `p`, at `at` in tet `t`, becomes the next node and

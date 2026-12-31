@@ -649,6 +649,15 @@ pub(crate) struct MeshRequest {
     /// `inhouse` only: the most points added inside one face, or inside the convex outline around two faces that bond (a whole number from 1 to 4294967295). A mesh that needs more is refused. Absent, 100000 inside a face, and 10000 where two parts bond with different outlines, which a fine mesh of a large bond can need more than. Over 100000 it is also the most pieces of one edge and points on one face's boundary, which are otherwise at most 100000. Time and memory grow with it.
     #[serde(default, deserialize_with = "max_face_points")]
     max_face_points: Option<u32>,
+    /// `inhouse` only: the most steps of one search for the element that holds a point of the surface mesh or of a split of its edges, as a multiple of the elements made so far (a whole number from 1 to 4294967295). It guards against a search that goes in circles, which stops as `invalid_mesh` by this name. Absent, 10; a sound mesh takes at most 1, so there is normally no need to set it.
+    #[serde(default, deserialize_with = "max_find_steps_per_tet")]
+    max_find_steps_per_tet: Option<u32>,
+    /// `inhouse` only: the same as `max_find_steps_per_tet`, for the points added inside a part. Absent, 10.
+    #[serde(default, deserialize_with = "max_place_steps_per_tet")]
+    max_place_steps_per_tet: Option<u32>,
+    /// `inhouse` only: the most swaps of wall triangles that the check of the finished mesh undoes at one point while it looks for the order that gives the surface back (a whole number from 1 to 4294967295). A point that needs more is `invalid_mesh` by this name. Absent, 10000, which covers every order at a point with up to 8 triangles.
+    #[serde(default, deserialize_with = "max_put_backs")]
+    max_put_backs: Option<u32>,
     /// For the `mesh` tool only; the thermal tools take it beside `mesh`. The most processor time the whole call may take, in s (a whole number from 1 to 4294967295). A call that takes more is stopped with `cpu_limit` and leaves no run. It is not part of the run id. Gmsh is a process of its own and has as much again. Absent, no limit. The same request can pass on a fast machine and stop on a slow one.
     #[serde(default, deserialize_with = "max_cpu_s")]
     max_cpu_s: Option<u32>,
@@ -704,6 +713,25 @@ fn max_nodes<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<u32>, D
 /// `max_face_points` of a [`MeshRequest`].
 fn max_face_points<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<u32>, D::Error> {
     whole(from, "max_face_points", 1)
+}
+
+/// `max_find_steps_per_tet` of a [`MeshRequest`].
+fn max_find_steps_per_tet<'de, D: serde::Deserializer<'de>>(
+    from: D,
+) -> Result<Option<u32>, D::Error> {
+    whole(from, "max_find_steps_per_tet", 1)
+}
+
+/// `max_place_steps_per_tet` of a [`MeshRequest`].
+fn max_place_steps_per_tet<'de, D: serde::Deserializer<'de>>(
+    from: D,
+) -> Result<Option<u32>, D::Error> {
+    whole(from, "max_place_steps_per_tet", 1)
+}
+
+/// `max_put_backs` of a [`MeshRequest`].
+fn max_put_backs<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<u32>, D::Error> {
+    whole(from, "max_put_backs", 1)
 }
 
 /// `max_modes` of a [`ModalRequest`].
@@ -805,6 +833,15 @@ impl MeshRequest {
             ("growth", self.growth.is_some()),
             ("thin_walls", self.thin_walls.is_some()),
             ("max_face_points", self.max_face_points.is_some()),
+            (
+                "max_find_steps_per_tet",
+                self.max_find_steps_per_tet.is_some(),
+            ),
+            (
+                "max_place_steps_per_tet",
+                self.max_place_steps_per_tet.is_some(),
+            ),
+            ("max_put_backs", self.max_put_backs.is_some()),
         ]);
         let gmsh = given(&[
             ("elements_per_turn", self.elements_per_turn.is_some()),
@@ -911,6 +948,9 @@ impl MeshRequest {
             thin_walls,
             max_nodes: self.max_nodes,
             max_face_points: self.max_face_points,
+            max_find_steps_per_tet: self.max_find_steps_per_tet,
+            max_place_steps_per_tet: self.max_place_steps_per_tet,
+            max_put_backs: self.max_put_backs,
         };
         settings.check().map_err(|e| match e {
             rumi_core::Error::Failed { detail, .. } => bad(detail),

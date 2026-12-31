@@ -35,8 +35,11 @@ use rumi_mesh_surf::{
 };
 #[cfg(test)]
 use rumi_mesh_tet::recover;
+#[cfg(test)]
+use rumi_mesh_tet::recover_split;
 use rumi_mesh_tet::{
-    DEFAULT_RADIUS_EDGE, TetError, improve, recover_split, refine_restored_graded, restore_walls,
+    DEFAULT_RADIUS_EDGE, Search, SearchLimits, TetError, improve, recover_split_within,
+    refine_restored_graded_within, restore_walls,
 };
 use rumi_parts::{CapFace, Frame, Part, PartSpec, Profile};
 use rumi_predicates::{Orientation, orient3d};
@@ -122,6 +125,31 @@ pub struct Settings {
     /// (`rumi_mesh_surf::DEFAULT_FACE_BUDGET`) and `OVERLAY_POINT_BUDGET` where two bond. Over 100,000 it is also the most pieces of one
     /// edge and points on one face's boundary, which are otherwise at most 100,000.
     pub max_face_points: Option<u32>,
+    /// The most steps of one search for the tet that holds a point of the surface or of a split of its edges, as a multiple of the tets stored at
+    /// that moment, at least 1; `None` is `rumi_mesh_tet::DEFAULT_SEARCH_STEPS_PER_TET`. It guards against a search that goes in circles.
+    pub max_find_steps_per_tet: Option<u32>,
+    /// The same for a point added inside a solid, whose search stops at the walls.
+    pub max_place_steps_per_tet: Option<u32>,
+    /// The most wall swaps the boundary check undoes at one point while it looks for the order that gives the surface back, at least 1; `None` is
+    /// [`DEFAULT_PUT_BACKS`].
+    pub max_put_backs: Option<u32>,
+}
+
+/// The default of [`Settings::max_put_backs`] (count): it covers every order at a point with up to 8 triangles, at most
+/// 8 + 8·7 + 8·7·6 + 8·7·6·5 = 2,080. Measured: at most 15 in the tests, 2 on 38 runs of NIST parts.
+pub const DEFAULT_PUT_BACKS: u32 = 10_000;
+
+/// The limits in use on the searches that a fault could keep going without end ([`Settings::searches`]).
+#[derive(Debug, Clone, Copy)]
+struct Searches {
+    tet: SearchLimits,
+    put_backs: u32,
+}
+
+impl Default for Searches {
+    fn default() -> Self {
+        Settings::default().searches()
+    }
 }
 
 /// [`Settings::thin_walls`].
@@ -177,6 +205,15 @@ impl Settings {
         if self.max_face_points == Some(0) {
             return bad("max_face_points: 0 must be at least 1".into());
         }
+        for (name, given) in [
+            ("max_find_steps_per_tet", self.max_find_steps_per_tet),
+            ("max_place_steps_per_tet", self.max_place_steps_per_tet),
+            ("max_put_backs", self.max_put_backs),
+        ] {
+            if given == Some(0) {
+                return bad(format!("{name}: 0 must be at least 1"));
+            }
+        }
         self.grading().check().map_err(|e| match e {
             Error::Failed { detail, .. } => Error::Failed {
                 what: "setting",
@@ -189,6 +226,19 @@ impl Settings {
     /// The growth in use.
     fn growth(&self) -> Ratio {
         self.growth.unwrap_or(GRADE_SLOPE)
+    }
+
+    /// The limits on the searches in use.
+    fn searches(&self) -> Searches {
+        let tet = SearchLimits::default();
+        Searches {
+            tet: SearchLimits {
+                find_steps_per_tet: (self.max_find_steps_per_tet).unwrap_or(tet.find_steps_per_tet),
+                place_steps_per_tet: (self.max_place_steps_per_tet)
+                    .unwrap_or(tet.place_steps_per_tet),
+            },
+            put_backs: self.max_put_backs.unwrap_or(DEFAULT_PUT_BACKS),
+        }
     }
 
     /// The surface mesher's part.
@@ -293,7 +343,7 @@ impl Settings {
     }
 
     /// `e`, of a mesh that failed, with the settings given that are not at their defaults, one of which may be the cause: the mesher's own
-    /// errors name none, but for the two limits, which name themselves. Never the walls to treat as thin: where they matter, the error is
+    /// errors name none, but for the limits, which name themselves. Never the walls to treat as thin: where they matter, the error is
     /// that of the run without them ([`or_without_cap_of`]).
     fn blame(&self, e: Error) -> Error {
         self.blame_with(e, false)
@@ -362,6 +412,15 @@ impl Settings {
         if let Some(n) = self.max_face_points {
             params["max_face_points"] = n.into();
         }
+        for (name, given) in [
+            ("max_find_steps_per_tet", self.max_find_steps_per_tet),
+            ("max_place_steps_per_tet", self.max_place_steps_per_tet),
+            ("max_put_backs", self.max_put_backs),
+        ] {
+            if let Some(n) = given {
+                params[name] = n.into();
+            }
+        }
         match self.thin_walls {
             ThinWallSetting::Default => {}
             ThinWallSetting::Off => params["thin_walls"] = false.into(),
@@ -423,10 +482,21 @@ const NODES_PER_SURFACE_NODE: usize = 100;
 /// The tool name of the run.
 const TOOL: &str = "inhouse";
 
+/// `e` of the volume mesher. A search that went in circles names the setting whose limit ended it, with its value.
 fn tet_error(e: TetError) -> Error {
+    let detail = match &e {
+        TetError::Circling { search, limit, .. } => {
+            let name = match search {
+                Search::Find => "max_find_steps_per_tet",
+                Search::Place => "max_place_steps_per_tet",
+            };
+            format!("{name}, {limit}: {e}. Another size_mm may avoid it")
+        }
+        _ => e.to_string(),
+    };
     Error::Failed {
         what: "mesh-tet",
-        detail: e.to_string(),
+        detail,
     }
 }
 
@@ -1023,6 +1093,7 @@ fn unswap_at(
     end: usize,
     nodes: &[rumi_core::units::Point3],
     snap: f64,
+    most: &mut PutBacks,
 ) -> Option<Vec<usize>> {
     let live = |tris: &Live, at: &BTreeMap<usize, Vec<usize>>| -> Vec<usize> {
         at.get(&s)
@@ -1130,6 +1201,7 @@ fn unswap_at(
     // triangles before it, the triangle count before it) to back it out.
     let mut frames: Vec<(Vec<PutBack>, usize)> = vec![(put_backs(tris, at), 0)];
     let mut made: Vec<Made> = Vec::new();
+    let mut tries = 0;
     while let Some(top) = frames.last_mut() {
         let Some(&(i, j, g, [n1, n2])) = top.0.get(top.1) else {
             frames.pop();
@@ -1138,6 +1210,11 @@ fn unswap_at(
             }
             continue;
         };
+        if tries == most.limit {
+            most.stopped_at = Some(s);
+            return None;
+        }
+        tries += 1;
         top.1 += 1;
         made.push((i, j, tris[i], tris[j], tris.len()));
         tris[i] = None;
@@ -1158,6 +1235,12 @@ fn unswap_at(
         }
     }
     None
+}
+
+/// The most put-backs [`unswap_at`] may make at one point, and the point where it stopped at that ([`Settings::max_put_backs`]).
+struct PutBacks {
+    limit: u32,
+    stopped_at: Option<usize>,
 }
 
 /// A put-back of [`unswap_at`]: the two triangles' ids, their tag and the two triangles it gives back.
@@ -1206,13 +1289,14 @@ type Unsplit = (
 /// node at or past `end`, or a point is not such a split, or a point of four triangles is more than `PLANAR_SNAP` from
 /// the edge it split (CR #3249; a point on a patch's chain is measured in [`tiles_patch`], against the edge the chain
 /// replaces). With them, the triangles that a wall swap's put-back gave back, or that they merged into: each must pass
-/// [`surface_or_legal_swap`] (CR #3300).
+/// [`surface_or_legal_swap`] (CR #3300). `None` too when a point's put-backs reach the limit of `most`, which then has the point.
 fn unsplit(
     boundary: &BTreeMap<String, Vec<[usize; 3]>>,
     nodes: &[rumi_core::units::Point3],
     first: usize,
     end: usize,
     chains: &Chains,
+    most: &mut PutBacks,
 ) -> Option<Unsplit> {
     if first == end {
         let none = boundary.keys().map(|t| (t.clone(), Vec::new())).collect();
@@ -1280,6 +1364,7 @@ fn unsplit(
                 end,
                 nodes,
                 snap,
+                most,
             )?
         };
         if let [i, j] = ids[..] {
@@ -1696,11 +1781,23 @@ fn nearest_patch(
 
 /// As [`check_boundary`], except that the tags in `strict` (the faces the overlay bonded) must have exactly the
 /// surface's triangles, no other diagonal: two solids must hold the same triangles there (CR #2614).
+#[cfg(test)]
 fn check_boundary_strict(
     surface: &SurfaceMesh,
     recovered: &[rumi_core::units::Point3],
     mesh: &VolumeMesh,
     strict: &BTreeSet<String>,
+) -> Result<(), Error> {
+    check_boundary_within(surface, recovered, mesh, strict, DEFAULT_PUT_BACKS)
+}
+
+/// [`check_boundary_strict`] with at most `put_backs` wall swaps undone at one point ([`Settings::max_put_backs`]).
+fn check_boundary_within(
+    surface: &SurfaceMesh,
+    recovered: &[rumi_core::units::Point3],
+    mesh: &VolumeMesh,
+    strict: &BTreeSet<String>,
+    put_backs: u32,
 ) -> Result<(), Error> {
     let fail = |detail: String| Error::Failed {
         what: "boundary",
@@ -1911,8 +2008,24 @@ fn check_boundary_strict(
             "the reported point {v} is inside a flat patch and on another face too"
         )));
     }
-    let (unsplit, put_back) = unsplit(&rest_got, &mesh.nodes, first, n, &chains).ok_or_else(|| {
-        fail("the volume mesh's boundary triangles are not the surface mesh's split at recover's points".into())
+    let mut most = PutBacks {
+        limit: put_backs,
+        stopped_at: None,
+    };
+    let undone = unsplit(&rest_got, &mesh.nodes, first, n, &chains, &mut most);
+    let (unsplit, put_back) = undone.ok_or_else(|| {
+        fail(match most.stopped_at {
+            Some(v) => {
+                let [x, y, z] = xyz_of(mesh.nodes[v]);
+                format!(
+                    "max_put_backs, {put_backs}: at the point ({x:.3}, {y:.3}, {z:.3}) mm, no order of undoing the wall swaps that gives the \
+                     surface back was found within that many. A larger max_put_backs looks further, and another size_mm may avoid it"
+                )
+            }
+            None => {
+                "the volume mesh's boundary triangles are not the surface mesh's split at recover's points".into()
+            }
+        })
     })?;
     for (tag, want) in &rest_want {
         let got = &unsplit[*tag];
@@ -1969,7 +2082,9 @@ fn told_volume_of(
     truth: Option<&Truth>,
 ) -> Result<(VolumeMesh, Vec<String>), Error> {
     let frozen = frozen_of(surface, strict, max_edge, truth)?;
-    finished(frozen, strict, product, None, truth.and_then(|t| t.limit))
+    let limit = truth.and_then(|t| t.limit);
+    let searches = truth.map_or_else(Searches::default, |t| t.searches);
+    finished(frozen, strict, product, None, limit, searches)
 }
 
 /// A solid between the two halves of [`told_volume_of`]: the surface its last run took, what `recover_split` made of it,
@@ -1994,13 +2109,14 @@ fn frozen_of(
 }
 
 /// The second half of [`told_volume_of`]: `improve`, then the boundary check. `k` is the solid's place among several, whose
-/// texts name its part, and `limit` what it has of the caller's `max_nodes`.
+/// texts name its part, `limit` what it has of the caller's `max_nodes`, and `searches` the limits on the check's search.
 fn finished(
     (split, recovered, frozen, left): FrozenSolid,
     strict: &BTreeSet<String>,
     product: &str,
     k: Option<usize>,
     limit: Option<NodeLimit>,
+    searches: Searches,
 ) -> Result<(VolumeMesh, Vec<String>), Error> {
     let max_nodes = most_nodes(split.nodes.len(), limit);
     #[cfg(test)]
@@ -2011,7 +2127,13 @@ fn finished(
         improve(&frozen.refined, max_nodes).map_err(|e| NodeLimit::named(limit, e, tet_error))?;
     let mut mesh = improved.refined.mesh;
     mesh.regions = vec![product.to_string(); mesh.tets.len()];
-    check_boundary_strict(&split, &recovered.mesh.nodes, &mesh, strict)?;
+    check_boundary_within(
+        &split,
+        &recovered.mesh.nodes,
+        &mesh,
+        strict,
+        searches.put_backs,
+    )?;
     let part = k.map_or_else(String::new, |_| format!("part {product:?}, "));
     let mut texts = wall_texts(&left, &part, |tag| {
         k.map_or_else(|| tag.to_string(), |k| assembly_tag(k, tag))
@@ -2108,10 +2230,12 @@ fn split_to_recover(
     let most = SPLIT_ROUNDS.with(std::cell::Cell::get).unwrap_or(most);
     let bound = Length::new(max_edge.value() * INTERIOR_SIZE_BAND);
     let limit = truth.and_then(|t| t.limit);
+    let searches = truth.map_or_else(Searches::default, |t| t.searches).tet;
     let mut rounds = 0;
     loop {
         let max_nodes = most_nodes(surface.nodes.len(), limit);
-        let recovered = recover_split(surface, &[], RESTORE_SPLIT_ROUNDS).map_err(tet_error)?;
+        let recovered = recover_split_within(surface, &[], RESTORE_SPLIT_ROUNDS, searches)
+            .map_err(tet_error)?;
         let restored = restore_walls(&recovered, max_nodes)
             .map_err(|e| NodeLimit::named(limit, e, tet_error))?;
         let past = match truth {
@@ -2124,9 +2248,16 @@ fn split_to_recover(
             #[cfg(test)]
             REFINEMENTS.with(|n| n.set(n.get() + 1));
             let growth = truth.map_or(GRADE_SLOPE, |t| t.growth);
-            let frozen =
-                refine_restored_graded(restored, DEFAULT_RADIUS_EDGE, bound, growth, max_nodes)
-                    .map_err(|e| NodeLimit::named(limit, e, |e| slow_growth_error(e, growth)))?;
+            let radius_edge = DEFAULT_RADIUS_EDGE;
+            let frozen = refine_restored_graded_within(
+                restored,
+                radius_edge,
+                bound,
+                growth,
+                max_nodes,
+                searches,
+            )
+            .map_err(|e| NodeLimit::named(limit, e, |e| slow_growth_error(e, growth)))?;
             return Ok((recovered, frozen, past));
         }
         for wall in past {
@@ -2136,14 +2267,15 @@ fn split_to_recover(
     }
 }
 
-/// One solid's faces by the tags its surface mesh carries, each tag's chord, how fast its elements may grow, and the most nodes the
-/// caller lets it have, for [`split_to_recover`].
+/// One solid's faces by the tags its surface mesh carries, each tag's chord, how fast its elements may grow, the most nodes the
+/// caller lets it have, and the limits on the searches, for [`split_to_recover`].
 struct Truth<'a> {
     brep: &'a Brep,
     faces: BTreeMap<String, Vec<FaceId>>,
     chord: BTreeMap<String, f64>,
     growth: Ratio,
     limit: Option<NodeLimit>,
+    searches: Searches,
 }
 
 impl<'a> Truth<'a> {
@@ -2169,6 +2301,7 @@ impl<'a> Truth<'a> {
             chord,
             growth: GRADE_SLOPE,
             limit: None,
+            searches: Searches::default(),
         }
     }
 
@@ -2180,6 +2313,11 @@ impl<'a> Truth<'a> {
     /// The same, with at most the nodes of `limit`.
     fn within(self, limit: Option<NodeLimit>) -> Self {
         Self { limit, ..self }
+    }
+
+    /// The same, with these limits on the searches.
+    fn searching(self, searches: Searches) -> Self {
+        Self { searches, ..self }
     }
 
     /// The point of `tag`'s faces nearest `p`, and its distance; `None` for a tag with no face.
@@ -2816,6 +2954,7 @@ fn mesh_assembly(
         let faces = meshed_at.faces.get(k).unwrap_or(&none);
         let truth = Truth::new(solids[k].0, k, meshed_at.default, faces)
             .growing(chords.settings.growth())
+            .searching(chords.settings.searches())
             .within(shared.as_ref().map(|s| s.limit(k)));
         frozen_of(surface, &strict[k], max_edge, Some(&truth))
     })?;
@@ -2823,7 +2962,8 @@ fn mesh_assembly(
     let mut texts = Vec::new();
     for (k, f) in frozen.into_iter().enumerate() {
         let limit = shared.as_ref().map(|s| s.limit(k));
-        let (mesh, told) = finished(f, &strict[k], solids[k].1, Some(k), limit)?;
+        let searches = chords.settings.searches();
+        let (mesh, told) = finished(f, &strict[k], solids[k].1, Some(k), limit, searches)?;
         if let Some(s) = &shared {
             s.note(k, mesh.nodes.len());
         }
@@ -3140,6 +3280,7 @@ fn mesh_resolved(
     }
     let truth = Truth::new(brep, 0, default, faces)
         .growing(settings.growth())
+        .searching(settings.searches())
         .within(limit);
     let strict = BTreeSet::new();
     let (mesh, texts) = told_volume_of(&surface, &strict, product, max_edge, Some(&truth))?;
@@ -5158,6 +5299,109 @@ mod tests {
         let (surface, nodes, mesh) = ftc08_brep17();
         check_boundary(&surface, &nodes, &mesh)
             .expect("the two swaps inside the split triangle are put back");
+    }
+
+    /// Given [`ftc08_brep17`], whose point 9 takes more than one put-back; when its boundary is checked with fewer and fewer allowed at one point;
+    /// then there is a number from which on it passes, and with one less it is `Failed` `boundary` with the setting, its value and what was
+    /// not found.
+    /// oracle: spec E8-01, `max_put_backs`: a point that needs more says so and names the setting and its value
+    #[test]
+    fn the_most_put_backs_end_the_search_at_a_point() {
+        let (surface, nodes, mesh) = ftc08_brep17();
+        let check = |most| check_boundary_within(&surface, &nodes, &mesh, &BTreeSet::new(), most);
+        let enough = (1..=DEFAULT_PUT_BACKS)
+            .find(|&most| check(most).is_ok())
+            .expect("the default is enough");
+        assert!(enough > 1, "the point takes more than one put-back");
+        check(u32::MAX).expect("a higher limit changes nothing");
+        for most in 1..enough {
+            match check(most) {
+                Err(Error::Failed {
+                    what: "boundary",
+                    detail,
+                }) => {
+                    let start = format!("max_put_backs, {most}: at the point (");
+                    assert!(detail.starts_with(&start), "{detail}");
+                    assert!(
+                        detail.contains("no order of undoing the wall swaps"),
+                        "{detail}"
+                    );
+                }
+                other => panic!("{most}: {other:?}"),
+            }
+        }
+    }
+
+    /// Given a ring, and two bonded; when they are meshed with no step allowed in one of the two searches for the tet that holds a point, which
+    /// no caller can ask for ([`Settings::check`]) but which stops the first search as one that goes in circles would be; then the mesh is `Failed`, and the text
+    /// says so and has that search's setting and its value.
+    /// oracle: spec E8-01, `max_find_steps_per_tet`, `max_place_steps_per_tet`: `invalid_mesh`, which says that it was going in circles and names the setting
+    #[test]
+    fn a_search_in_circles_names_its_own_setting() {
+        let find = Settings {
+            max_find_steps_per_tet: Some(0),
+            ..Settings::default()
+        };
+        let place = Settings {
+            max_place_steps_per_tet: Some(0),
+            ..Settings::default()
+        };
+        for count in [1, 2] {
+            let rings: Vec<Part> = (0..count)
+                .map(|k| tube(&format!("ring{k}"), 4.0 * f64::from(k)))
+                .collect();
+            let solids: Vec<(&Brep, &str)> =
+                rings.iter().map(|p| (&p.brep, p.name.as_str())).collect();
+            for (settings, name) in [
+                (find, "max_find_steps_per_tet, 0: "),
+                (place, "max_place_steps_per_tet, 0: "),
+            ] {
+                let resolved = Resolved {
+                    settings,
+                    ..resolve_chords(&solids, Length::new(2.0), &Chords::default())
+                        .expect("the chords")
+                };
+                let mut cap = Cap {
+                    on: true,
+                    used: false,
+                };
+                match mesh_resolved(&solids, Length::new(2.0), &resolved, &mut cap) {
+                    Err(Error::Failed {
+                        what: "mesh-tet",
+                        detail,
+                    }) => {
+                        assert!(detail.starts_with(name), "{detail}");
+                        assert!(detail.contains("going in circles"), "{detail}");
+                    }
+                    other => panic!("{name}: {:?}", other.map(|(m, _)| m.nodes.len())),
+                }
+            }
+        }
+    }
+
+    /// Given a plate whose thin walls get finer elements; when one of the three searches is stopped at its limit; then the plate is made
+    /// once more without them.
+    /// oracle: spec E8-01: a mesh with a thin wall that one of these three stops is first made again as under `max_nodes`; fixture
+    /// `thin/thin_plate.step`
+    #[test]
+    fn a_search_stopped_under_the_thin_wall_cap_is_tried_without_it() {
+        let plate = model_of(&thin_fixture("thin_plate.step"));
+        let solids = named_solids(&plate);
+        let resolved = Resolved {
+            settings: Settings {
+                max_find_steps_per_tet: Some(0),
+                ..Settings::default()
+            },
+            ..resolve_chords(&solids, Length::new(30.0), &Chords::default()).expect("the chords")
+        };
+        let runs = std::cell::Cell::new(0);
+        let failed = or_without_cap(|cap| {
+            runs.set(runs.get() + 1);
+            mesh_resolved(&solids, Length::new(30.0), &resolved, cap)
+        });
+        let detail = failed.map(|_| ()).expect_err("stopped").to_string();
+        assert!(detail.contains("max_find_steps_per_tet, 0: "), "{detail}");
+        assert_eq!(runs.get(), 2);
     }
 
     /// Given [`ftc08_brep17`] with the split point 9 moved ten times `PLANAR_SNAP` off its edge 0-2; when its boundary

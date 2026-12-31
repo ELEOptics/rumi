@@ -14,10 +14,12 @@ use rumi_predicates::{Orientation, insphere, orient3d};
 
 use crate::flip::facet;
 use crate::patch::{Patches, patches};
+#[cfg(test)]
 use crate::recover::recover_carried;
+use crate::recover::recover_carried_within;
 use crate::recover::{edge_tags, split_triangle};
 use crate::segment::split_point;
-use crate::{Recovered, Steiner, TetError, restore};
+use crate::{Recovered, SearchLimits, Steiner, TetError, restore};
 
 /// `recover`, then, while the restoring step (spec E4-08 step 1) would leave interior faces that are not locally
 /// Delaunay, a split round: each subsegment that is an edge of such a face and that the segment between the face's two apexes
@@ -49,6 +51,17 @@ pub fn recover_split(
     protected: &[&str],
     max_rounds: usize,
 ) -> Result<Recovered, TetError> {
+    recover_split_within(surface, protected, max_rounds, SearchLimits::default())
+}
+
+/// [`recover_split`] with the caller's limits on its searches: `Circling` past [`SearchLimits::find_steps_per_tet`]. With the default
+/// limits it is that call.
+pub fn recover_split_within(
+    surface: &SurfaceMesh,
+    protected: &[&str],
+    max_rounds: usize,
+    limits: SearchLimits,
+) -> Result<Recovered, TetError> {
     let mut work = surface.clone();
     // The points of `work` past the input's nodes, in node order.
     let mut added: Vec<Steiner> = Vec::new();
@@ -60,7 +73,12 @@ pub fn recover_split(
         // The patches this recovery starts from, kept for a facet round (E4-07 step 6.2 (5)); with none carried they are
         // computed from `work` again, as recovery computes them.
         let kept = carried.clone();
-        let mut r = match recover_carried(&work, protected, carried.take()) {
+        let mut r = match recover_carried_within(
+            &work,
+            protected,
+            carried.take(),
+            limits.find_steps_per_tet,
+        ) {
             Err(TetError::UnrecoverableFacet { nodes, tag })
                 if facet_rounds < FACET_SPLIT_ROUNDS =>
             {
