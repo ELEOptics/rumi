@@ -112,6 +112,14 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
   `mesh_step_set` (the existing entries are these with `Settings::default()`, same run id), with the names, ranges and defaults of E8-01's request
   fields. `Failed { what: "setting" }` for a value out of its range, before anything is read or meshed. `params.json` has a setting only when it is given, but for
   `min_angle_deg`, which it always has.
+- The caller's limits (CR [#3541]): `Settings` also has `max_nodes` and `max_face_points`, with E8-01's names, ranges and defaults. `max_nodes` is the
+  whole mesh's: a node that bonded solids share counts once, and each solid may add what the others have left. Surfaces that have more, and a
+  refinement that takes more, are `Failed { what: "mesh-tet" }`, naming the setting and its value. `improve` takes some nodes out again, so a refinement can take a few
+  more than the mesh ends with. `improve` stops adding nodes at the limit, and the run warns, naming it (Run). `max_face_points` is
+  `max_points_per_face` (E4-05) and the overlay's point budget in place of `OVERLAY_POINT_BUDGET`. When it is given, the detail of every `Failed`
+  of the surface mesher and the overlay names it and its value, and under 100,000 also says that only a larger one raises the limit on edges and boundaries. Among the settings
+  that may be the cause of a failed mesh (Errors), `max_nodes` is named only when the step to 10-node elements failed, `max_face_points` never, and `thin_walls: false`
+  not on a refusal by `max_nodes`.
 - **One size field per bonded group.** Solids whose faces may bond, directly or through others, are one group. Where any of them has a
   thin wall (E4-05), all of them are meshed under the feature points of all, so an edge two of them have is graded alike. Where two
   bonded faces have different outlines, the overlay triangulates them again at `h`, without the field, so a thin wall bonded over part of
@@ -215,7 +223,7 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
 | `R6_MIN_DIHEDRAL` | 15° | rad, angle | R6's bar: every tet's minimum dihedral is above it | the user's R6 as written, kept on [#2471] (2026-11-26); read by no production code (not the driver, the pass or the pipeline); the acceptance test `crates/rumi-mesh-inhouse/tests/r6.rs` enforces R6, against its own `R6_MIN_DIHEDRAL_DEG`. A mesh under the bar is returned, not refused (CR [#2553], the user, 2026-11-30), so the missing check is not an oversight |
 | `OVERLAY_MIN_ANGLE` | 20° | rad, angle | the overlay's CDT angle limit when the caller gives no minimum angle, else the caller's; and the floor of an overlaid triangle, or the caller's angle where that is smaller | the surface mesher's own floor (E4-05, the user's 2026-11-23 decision); the volume mesher's 15° dihedral bar needs no worse a face |
 | `OVERLAY_AREA_FACTOR` | 1.5 | multiple of an equilateral triangle's area on `h`, dimensionless | the CDT's maximum triangle area, `1.5 · (√3/4) · h²` | the same rule as E4-05 step 5, so overlaid and plain faces have the same size |
-| `OVERLAY_POINT_BUDGET` | 10 000 | count | the most points one overlay may add | a guard far above need (a lens annulus at h = 1 mm has some hundreds); a choice, not a measurement; M1's record prints the count used; running out is `Failed` |
+| `OVERLAY_POINT_BUDGET` | 10 000 | count | the most points one overlay may add when the caller gives no `max_face_points` | a guard far above need (a lens annulus at h = 1 mm has some hundreds); a choice, not a measurement; M1's record prints the count used; running out is `Failed` |
 
 [#2341]'s probe constants (`area_part`'s 1e-6 and 5e-4, `fb_probe.rs`) are not ported: production measures with
 `rumi-validate`'s `min_dihedral` ([#2343], superseded).
@@ -353,7 +361,7 @@ has no kind), listed here because [#2341] names it with the rest. Angles are `An
     not axis-aligned within `COINCIDENT` (step 1); identical loops, step 4, have no such limit);
   - `Failed { what: "mesh-inhouse overlay", detail }` naming the face (`<mesh index>:<tag>`) with the triangle's smallest
     angle against `OVERLAY_MIN_ANGLE`, or the point budget run out (`OVERLAY_POINT_BUDGET`, spade's
-    `refinement_complete == false`).
+    `refinement_complete == false`), which names `max_face_points` whether or not it was given (CR [#3541]).
 
 ## Algorithm
 
@@ -698,3 +706,4 @@ edges.
 [#3508]: https://github.com/ELEOptics/rumi/issues/3508
 [#3488]: https://github.com/ELEOptics/rumi/issues/3488
 [#3520]: https://github.com/ELEOptics/rumi/issues/3520
+[#3541]: https://github.com/ELEOptics/rumi/issues/3541

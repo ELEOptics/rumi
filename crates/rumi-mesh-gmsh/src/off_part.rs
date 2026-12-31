@@ -591,6 +591,7 @@ mod tests {
     const PLAIN: GmshSettings = GmshSettings {
         elements_per_turn: None,
         min_size: None,
+        max_nodes: None,
     };
 
     /// What `mesh` is warned of when it was made from the STEP file `step`.
@@ -771,6 +772,7 @@ mod tests {
             let settings = GmshSettings {
                 elements_per_turn,
                 min_size: min_size.map(Length::new),
+                max_nodes: None,
             };
             let texts = Part::read(ring_step()).warnings(&ring(6, 6, false), &[], &settings);
             let (_, rest) = texts[0].split_once("Mesh again ").expect("advice");

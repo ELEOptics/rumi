@@ -526,6 +526,59 @@ fn a_block_that_reaches_the_top_of_the_spectrum_still_solves() {
     }
 }
 
+/// Given a box with 243 free components; when 101 modes are asked for and 101 allowed; then they are found, and the lowest are those that
+/// `solve_modes` finds; four of at most three are refused with that number, and more than the box has with the box's own.
+/// oracle: reference `solve_modes` on the same box; closed-form 81 nodes of 3 components each
+#[test]
+fn the_most_modes_are_the_caller_s() {
+    use rumi_core::tolerance::MODAL_RESIDUAL;
+    let mesh = kuhn_box([2, 2, 8], 5.0);
+    let (m, rho) = (material(&mesh, 0.3), density(&mesh));
+    let asked = |count, most| rumi_fem::solve_modes_at_most(&mesh, &m, &rho, &[], count, most);
+    let many = asked(101, 101).expect("101 modes");
+    let few = solve_modes(&mesh, &m, &rho, &[], 12).expect("12 modes");
+    assert_eq!(many.frequency.len(), 101);
+    for (a, b) in many.frequency.iter().zip(&few.frequency) {
+        let (a, b) = (a.value(), b.value());
+        assert!(
+            (a - b).abs() <= MODAL_RESIDUAL.ratio().value() * b,
+            "{a} against {b}"
+        );
+    }
+    for (count, most, text) in [(4, 3, "at most 3 "), (244, 1_000, "243 free displacement")] {
+        match asked(count, most) {
+            Err(Error::Modes { detail }) => assert!(detail.contains(text), "{detail}"),
+            other => panic!("{count} of {most}: {:?}", other.map(|m| m.frequency.len())),
+        }
+    }
+}
+
+/// Given a box with 675 free components; when 150 modes are asked for and allowed; then they are found in under a third of the iterations the
+/// solve may take, and the first 100 are those that `solve_modes` finds.
+/// oracle: reference `solve_modes` on the same box; measurement 18 and 19 iterations for 150 modes of a bar in two sizes with twice as many
+/// vectors as modes (2026-12-27, ADR-0104), where eight guard vectors took 179 in the smaller
+#[test]
+fn far_more_modes_than_the_default_allows_are_found() {
+    use rumi_core::tolerance::{MODAL_MAX_ITERATIONS, MODAL_MAX_MODES, MODAL_RESIDUAL};
+    let mesh = kuhn_box([4, 4, 8], 5.0);
+    let (m, rho) = (material(&mesh, 0.3), density(&mesh));
+    let many = rumi_fem::solve_modes_at_most(&mesh, &m, &rho, &[], 150, 150).expect("150 modes");
+    let few = solve_modes(&mesh, &m, &rho, &[], MODAL_MAX_MODES).expect("100 modes");
+    assert_eq!(many.frequency.len(), 150);
+    assert!(
+        3 * many.iterations < MODAL_MAX_ITERATIONS,
+        "{}",
+        many.iterations
+    );
+    for (a, b) in many.frequency.iter().zip(&few.frequency) {
+        let (a, b) = (a.value(), b.value());
+        assert!(
+            (a - b).abs() <= MODAL_RESIDUAL.ratio().value() * b,
+            "{a} against {b}"
+        );
+    }
+}
+
 /// Given a box with 243 free components; when more than `rumi_core::tolerance::MODAL_MAX_MODES` modes are
 /// asked (one more, and 100000); then the solve refuses with `Error::Modes` naming the maximum, and the
 /// maximum itself is solved.

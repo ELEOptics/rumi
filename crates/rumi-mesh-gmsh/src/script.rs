@@ -28,17 +28,16 @@ exec(compile(text, path, 'exec'), {'__name__': '__main__', '__file__': path})
 /// Runs `script` in `dir` with `python3 -I` and waits for it. The script's process ends when this one does, however that ends: the system
 /// then closes the pipe to its standard input ([`TIED`]).
 ///
-/// Of scripts started at once, one can inherit another's pipe where a system makes a pipe first and marks it as not to be inherited after:
-/// only if it was started between the two, so before the script that the pipe is for. So no scripts can hold each other's pipes in a ring,
-/// and all of them end, at worst one after the other.
+/// `spawn` keeps that pipe out of other processes that are started at the same moment.
 pub(crate) fn run_script(python: &OsStr, script: &str, dir: &Path) -> std::io::Result<Output> {
-    let mut child = Command::new(python)
+    let mut command = Command::new(python);
+    command
         .args(["-I", "-c", TIED, script])
         .current_dir(dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+        .stderr(Stdio::piped());
+    let mut child = rumi_jobs::spawn(&mut command)?;
     // Held until the script is done: `wait_with_output` would close it at once.
     let _held = child.stdin.take();
     child.wait_with_output()

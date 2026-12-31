@@ -47,7 +47,8 @@ pub struct Params {
     pub chord: DistTol,
     /// The largest angle between the face normals at two corners of one triangle.
     pub angle: AngTol,
-    /// The most points inserted into one face before it is reported as over budget.
+    /// The most points inserted into one face before it is reported as over budget. Over [`DEFAULT_FACE_BUDGET`] it is also the most
+    /// pieces of one edge and points on one face's boundary, which are otherwise at most that.
     pub max_points_per_face: usize,
     /// When `Some`, every edge is cut into equal pieces of at most `max_edge`; `None` bisects (spec E4-05, step 2).
     pub sizing: Option<Sizing>,

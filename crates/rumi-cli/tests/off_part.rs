@@ -271,3 +271,45 @@ fn a_mesh_with_hex_solids_is_compared_with_its_own_faces() {
     let which = rest.trim_start_matches(". ");
     assert_eq!(said, [repair, both, which, barrel, dome], "{stderr}");
 }
+
+/// Given `nist_ftc_11` at 8 mm in `linear` with `max_nodes` and `max_cpu_s`, so a call in a process of its own; when `rumi mesh` makes it; then
+/// the run holds the text of the comparison and stderr has it, once. With `max_nodes` 4 the mesh is refused by that name, with no such text.
+/// oracle: property the limits do not change the mesh, which lies far off its part without them too
+#[test]
+fn a_mesh_made_under_limits_is_compared() {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("mcp-off-part-limits");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let step = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/step/nist/nist_ftc_11_asme1_rb.stp");
+    let runs = root.join("runs");
+    let mesh = |max_nodes: u32| {
+        let request = root.join(format!("{max_nodes}.json"));
+        let fields = json!({"step_path": step, "size_mm": 8.0, "order": "linear", "mesher": "gmsh", "max_nodes": max_nodes, "max_cpu_s": 600});
+        std::fs::write(&request, fields.to_string()).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_rumi"))
+            .arg("mesh")
+            .arg(&request)
+            .arg("--runs")
+            .arg(&runs)
+            .output()
+            .unwrap();
+        let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+        (
+            output.status.success(),
+            text(output.stdout),
+            text(output.stderr),
+        )
+    };
+    let far = "the mesh lies far off the part on 2 of its 6 faces";
+
+    let (made, id, said) = mesh(100_000);
+    assert!(made, "{said}");
+    assert_eq!(said.matches(far).count(), 1, "{said}");
+    let kept = rumi_mesh_gmsh::run_warnings(&runs.join(id.trim())).unwrap();
+    assert!(kept.iter().any(|text| text.contains(far)), "{kept:?}");
+
+    let (made, _, said) = mesh(4);
+    assert!(!made && said.contains("max_nodes"), "{said}");
+    assert!(!said.contains("far off"), "{said}");
+}
