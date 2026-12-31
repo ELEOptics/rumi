@@ -74,6 +74,8 @@ Shapes are zero at held components.
 *Amended by ADR-0105 (2026-12-30): when an eigenvalue has settled (step 4), a wider search after 20 iterations (step 3), and what the
 error of a solve that did not converge says.*
 
+*Amended by ADR-0107 (2026-12-31): the caller may give another residual than `MODAL_RESIDUAL` (step 4).*
+
 The lowest `n` modes of `K φ = λ M φ` on the free components are found by **shift-and-invert subspace
 iteration with a Rayleigh–Ritz step**, on faer alone (its sparse Cholesky, ADR-0016, and its dense
 self-adjoint eigen-solver, already used for principal stresses):

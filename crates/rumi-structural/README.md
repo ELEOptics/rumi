@@ -187,7 +187,8 @@ let run = run_static(
   Refused before any run: `material` (a region with no material or density, or a density that is not
   positive), `modes` (0), `base shake` (`BaseShake::check`), `mount`; refused with no run left:
   `modal solve`, and `base shake` for a body with a rigid-body mode. At most `MODAL_MAX_MODES` (100) modes; `run_modal_at_most(.., max_modes, runs_root)` takes the
-  caller's number instead, a run input `max_modes`. `BaseShake`, `Spectrum`, `Modes`,
+  caller's number instead, a run input `max_modes`, and `run_modal_to(.., max_modes, mode_residual, runs_root)` also how accurate the modes
+  are (above 0 and below 1, `MODAL_RESIDUAL` when `None`), a run input `mode_residual`. `BaseShake`, `Spectrum`, `Modes`,
   `MassQuadrature` and `solve_modes_with` are re-exports from `rumi-fem`.
 - Hexes and wedges (ADR-0058, plan 3390): every file a run writes covers them (`stress.json`,
   `stress_nodal.json`, `fields.json` with quad faces, `export.json` at each detail, `reactions` included, and

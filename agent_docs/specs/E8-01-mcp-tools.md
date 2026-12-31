@@ -62,6 +62,8 @@
   kind. A request with `elements_per_turn` and no `min_size_mm` gets another run id; every other request keeps its own.
   Amended by CR [#3596] (row `settings`; the user's approval of the sentences is open): `cancel` stops a running job, and each job runs in a process of its
   own. No new error kind and no run id changes.
+  Amended by CR [#3636] (row `settings`; the user's approval of the sentences is open): `mode_residual` of `modal`, optional. No new error kind, and a
+  request without it keeps its run id.
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
 - Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_mcp::one_call()` (Processor time), `rumi_jobs::JobTable::{submit, status, result, cancel, at_most, waiting}`
 
@@ -410,6 +412,7 @@ optionally its RMS displacement relative to the base under a random base shake. 
   to compute (rigid-body modes included).
 - `max_modes`: *setting*, a whole number from 1 to 4294967295 (a model has at most as many modes as free displacement components, and more are
   refused as `solve_failed`): the most `modes` may be. Default 100 (`rumi_core::tolerance::MODAL_MAX_MODES`, ADR-0066, ADR-0104). Given, it is a run input of its own.
+- `mode_residual`: *setting*, a number above 0 and below 1 (at 1 the error is as large as the forces themselves, and nothing is solved): the largest residual ‖K φ − λ M φ‖ / ‖K φ‖ a mode may have when the solve stops (ADR-0066, ADR-0107). Default 1e-6 (`rumi_core::tolerance::MODAL_RESIDUAL`). An eigenvalue may then move by at most a thousandth of it, relative to itself, in the last iteration. A solve that doesn't get there is `solve_failed`, which names the setting and its value, given or not. Given, it is a run input of its own.
 - `base_shake`: optional `{"direction": [x, y, z], "damping_ratio": n, "spectrum": ...}` (`damping_ratio`
   optional, default 0.05, Q = 10; a request without it names the run of one with 0.05): the supports
   move together along `direction` (any non-zero vector; it is normalised) with the acceleration spectral
@@ -634,3 +637,4 @@ empty, the run of before; each bad value `invalid_request` before the lookups).
 [#3565]: https://github.com/ELEOptics/rumi/issues/3565
 [#3596]: https://github.com/ELEOptics/rumi/issues/3596
 [#3597]: https://github.com/ELEOptics/rumi/issues/3597
+[#3636]: https://github.com/ELEOptics/rumi/issues/3636
