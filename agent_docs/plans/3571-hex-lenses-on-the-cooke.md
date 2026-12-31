@@ -186,3 +186,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-31 headless: CR #3634 accepted: `rumi-step`, a workspace crate, becomes a normal dependency of `rumi-cli` in #3586, since only `rumi_step::read` opens the lens solids (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-31 headless: CR #3635 accepted: `rumi-fem`'s `lib.rs` and `rumi-mesh`'s README say that conduction takes pyramids, and the kernel is declared in `lib.rs`, in #3581 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-31 headless: #3581 and #3586 run side by side in worktrees, since they share no file once #3578 is in (row: Split, CR triage, commit order, wave dispatch).
+- 2026-12-31 headless: #3588 (unskip A1 to A3) runs beside #3546 (message texts), not after it, since no acceptance test reads those texts (row: Split, CR triage, commit order, wave dispatch).
