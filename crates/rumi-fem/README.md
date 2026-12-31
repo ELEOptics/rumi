@@ -216,8 +216,11 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
     degree-5 rule, exact on a straight-sided tet). It is how the tests read M (a unit acceleration sums to ρV).
   - `solve_modes(mesh, material, density, held: &[(usize, Axis)], count) -> Result<Modes, Error>`: the lowest
     `count` modes of `K φ = ω² M φ` with the held components removed, by shift-and-invert subspace iteration
-    (one sparse Cholesky of `K + μM`, `μ` = `MODAL_SHIFT` of `tr(K)/tr(M)`) and a dense Rayleigh–Ritz step.
-    `Modes` holds `frequency` (Hz; a mode under `MODAL_RIGID` is a rigid-body mode at exactly 0),
+    (one sparse Cholesky of `K + μM`, `μ` = `MODAL_SHIFT` of `tr(K)/tr(M)`) and a dense Rayleigh–Ritz step. An eigenvalue has settled
+    when it moves by at most `MODAL_EIGENVALUE` of itself or by its rounding (`MODAL_ROUND_OFF`), and a solve that takes over 20 iterations searches a
+    space up to three times as wide from then on, except right after an iteration that gained nothing by it (ADR-0105). A solve that does not converge says which condition failed.
+    `Modes` holds `frequency` (Hz; exactly 0 for a rigid-body mode: one under `MODAL_RIGID`, and no more of them than the supports leave
+    motions, which `free_motion` counts; any other mode under `MODAL_LEAST` is refused, ADR-0105),
     `shape` (mass-normalised, per node, a held component 0), `participation` and `effective_mass` per axis
     (with the free-held mass coupling), `total_mass`, `rigid`, `iterations` and each mode's `residual`.
   - `solve_modes_at_most(.., count, most)`: `solve_modes` with at most `most` modes in place of `MODAL_MAX_MODES` (100). Over 100 modes the block has twice as many vectors as modes instead of eight more (ADR-0104).
@@ -362,7 +365,8 @@ carries ρV and a rigid rotation the box's moment of inertia, each tet its own d
 its mass, M is symmetric and positive definite, bad inputs are refused; `tet10`'s unit test checks the
 14-point rule on every monomial to degree 5); `tests/modes.rs` checks a
 free bar's six rigid modes and its axial modes against `(n/2L)√(E/ρ)`, a cantilever's bending modes against
-Euler–Bernoulli, the effective masses, M- and K-orthogonality, that frequencies fall under refinement, and
+Euler–Bernoulli (also one of 1300 and one of 2000 mm, whose eigenvalue rounding keeps moving), a thin plate held over its face, whose lowest modes
+lie close together, against the quarter-wave shear of a layer, the effective masses, M- and K-orthogonality, that frequencies fall under refinement, and
 that `MassQuadrature::StiffnessRule` keeps ρV and the rigid modes; `tests/base_shake.rs` checks one mode under
 a flat spectrum against Miles' equation, two close modes against the Lyapunov solution (the cross term kept,
 which the square root of the sum of squares misses by 15% and 29%), a table spectrum's input RMS against its
