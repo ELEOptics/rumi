@@ -384,7 +384,7 @@ fn assemble_system_with(
             nodes: n,
         });
     }
-    let cells = mesh.tets.len() + mesh.hexes.len() + mesh.wedges.len();
+    let cells = mesh.cell_count();
     if conductivities != cells {
         return Err(Error::SourceLength {
             len: conductivities,

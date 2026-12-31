@@ -319,7 +319,7 @@ impl std::error::Error for Error {}
 /// the per-tet body force) on a mesh with hexes or wedges (ADR-0058): [`Error::NotImplemented`] naming
 /// `what`, since a result that skipped those cells would be a fake number.
 pub(crate) fn tets_only(mesh: &rumi_mesh::VolumeMesh, what: &'static str) -> Result<(), Error> {
-    if mesh.hexes.is_empty() && mesh.wedges.is_empty() {
+    if mesh.is_all_tets() {
         Ok(())
     } else {
         Err(Error::NotImplemented { what })

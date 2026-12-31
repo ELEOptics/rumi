@@ -1681,7 +1681,7 @@ fn low_angle_text(mesh: &rumi_mesh::VolumeMesh, warn: WarnAngle) -> Option<Strin
     };
     let region = (mesh.regions.get(low.worst)).map_or_else(String::new, |r| format!(" in {r:?}"));
     let (x, y, z) = (low.at.x.value(), low.at.y.value(), low.at.z.value());
-    let (of, cell, inspect) = if mesh.hexes.is_empty() && mesh.wedges.is_empty() {
+    let (of, cell, inspect) = if mesh.is_all_tets() {
         ("", "element", ": inspect writes every element's angle")
     } else {
         ("'s tets", "tet", "")

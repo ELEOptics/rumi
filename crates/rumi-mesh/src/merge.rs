@@ -10,7 +10,7 @@ use crate::VolumeMesh;
 /// `Error::Failed { what: "merge" }` naming it.
 pub fn merge(a: &VolumeMesh, b: &VolumeMesh) -> Result<VolumeMesh, rumi_core::Error> {
     for (name, m) in [("a", a), ("b", b)] {
-        let cells = m.tets.len() + m.hexes.len() + m.wedges.len();
+        let cells = m.cell_count();
         if m.regions.len() != cells {
             return Err(rumi_core::Error::Failed {
                 what: "merge",
@@ -138,7 +138,7 @@ fn sorted3(mut t: [usize; 3]) -> [usize; 3] {
 /// `Error::Failed { what: "invalid mesh" }` naming the tag; a mesh with hexes or wedges is
 /// `Error::NotImplemented`.
 pub fn drop_regions(mesh: &VolumeMesh, regions: &[&str]) -> Result<VolumeMesh, rumi_core::Error> {
-    if !mesh.hexes.is_empty() || !mesh.wedges.is_empty() {
+    if !mesh.is_all_tets() {
         return Err(rumi_core::Error::NotImplemented {
             what: "drop_regions on a mesh with hexes or wedges",
         });

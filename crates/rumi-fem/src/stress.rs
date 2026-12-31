@@ -56,7 +56,7 @@ pub type NodalStress = BTreeMap<String, Vec<(usize, [Stress; 6])>>;
 /// mid-edge nodes included, so every node of a region appears in its result.
 pub fn nodal_stress(mesh: &VolumeMesh, sigma: &[[Stress; 6]]) -> Result<NodalStress, Error> {
     let tets = mesh.tets.len();
-    let cells = tets + mesh.hexes.len() + mesh.wedges.len();
+    let cells = mesh.cell_count();
     for len in [mesh.regions.len(), sigma.len()] {
         if len != cells {
             return Err(Error::SourceLength { len, nodes: cells });

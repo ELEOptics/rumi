@@ -214,7 +214,7 @@ pub fn read_run(run_dir: &Path) -> Result<(VolumeMesh, Vec<Tie>), rumi_core::Err
     mesh.boundary_quads = tags.boundary_quads;
     mesh.tet_mids = tags.tet_mids;
     mesh.boundary_mids = tags.boundary_mids;
-    let cells = mesh.tets.len() + mesh.hexes.len() + mesh.wedges.len();
+    let cells = mesh.cell_count();
     if mesh.regions.len() != cells {
         let found = mesh.regions.len();
         return Err(bad_file(

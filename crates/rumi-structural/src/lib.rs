@@ -1008,7 +1008,7 @@ fn static_run(
     } = input;
     let json_err = |e: serde_json::Error| failed("json", e.to_string());
 
-    if !mesh.hexes.is_empty() || !mesh.wedges.is_empty() {
+    if !mesh.is_all_tets() {
         refuse_tet_only_loads(options, general)?;
     }
 

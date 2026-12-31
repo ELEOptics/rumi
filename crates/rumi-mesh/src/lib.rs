@@ -73,6 +73,16 @@ pub struct SurfaceMesh {
 }
 
 impl VolumeMesh {
+    /// How many cells the mesh has, of every kind: the length `regions` must have.
+    pub fn cell_count(&self) -> usize {
+        self.tets.len() + self.hexes.len() + self.wedges.len()
+    }
+
+    /// True when every cell is a tet, as on a mesh with no cell.
+    pub fn is_all_tets(&self) -> bool {
+        self.hexes.is_empty() && self.wedges.is_empty()
+    }
+
     /// The distinct nodes of boundary face `tag`, ascending: its triangles' and quads' corners, plus the
     /// triangles' mid-edge nodes when `with_mids`. Empty for a tag the mesh does not have.
     pub fn face_nodes(&self, tag: &str, with_mids: bool) -> Vec<usize> {
@@ -277,6 +287,40 @@ mod tests {
         };
         assert_eq!(mesh.face_tags(), ["a", "b", "c"]);
         assert!(VolumeMesh::default().face_tags().is_empty());
+    }
+
+    #[test]
+    fn cell_count_counts_every_kind() {
+        // oracle: spec ADR-0058 (a mesh's cells are its tets, hexes and wedges)
+        assert_eq!(VolumeMesh::default().cell_count(), 0);
+        let mesh = VolumeMesh {
+            tets: vec![[0; 4]; 1],
+            hexes: vec![[0; 8]; 2],
+            wedges: vec![[0; 6]; 4],
+            ..VolumeMesh::default()
+        };
+        assert_eq!(mesh.cell_count(), 7);
+    }
+
+    #[test]
+    fn is_all_tets_is_false_with_a_hex_or_a_wedge() {
+        // oracle: spec ADR-0058 (hexes and wedges are the cells that are not tets)
+        let tets = VolumeMesh {
+            tets: vec![[0; 4]; 1],
+            ..VolumeMesh::default()
+        };
+        assert!(tets.is_all_tets());
+        assert!(VolumeMesh::default().is_all_tets());
+        let hex = VolumeMesh {
+            hexes: vec![[0; 8]],
+            ..tets.clone()
+        };
+        assert!(!hex.is_all_tets());
+        let wedge = VolumeMesh {
+            wedges: vec![[0; 6]],
+            ..tets
+        };
+        assert!(!wedge.is_all_tets());
     }
 
     #[test]

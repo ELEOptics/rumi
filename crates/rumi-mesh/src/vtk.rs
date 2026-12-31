@@ -50,14 +50,14 @@ pub fn write_vtk_cells(mesh: &VolumeMesh, cells: &[(&str, &[Ratio])]) -> String 
     if cells.is_empty() {
         return s;
     }
-    let ncells = mesh.tets.len() + mesh.hexes.len() + mesh.wedges.len();
+    let ncells = mesh.cell_count();
     let _ = writeln!(s, "CELL_DATA {ncells}");
     for (name, values) in cells {
         assert!(
             !name.is_empty() && !name.contains(char::is_whitespace),
             "field name {name:?} must be non-empty with no whitespace"
         );
-        if mesh.hexes.is_empty() && mesh.wedges.is_empty() {
+        if mesh.is_all_tets() {
             assert_eq!(values.len(), mesh.tets.len(), "one {name} per tet");
         } else {
             assert_eq!(values.len(), ncells, "one {name} per cell");
@@ -227,7 +227,7 @@ fn geometry(mesh: &VolumeMesh) -> String {
         let _ = writeln!(s, "{} {} {}", p.x.value(), p.y.value(), p.z.value());
     }
     let (t, h, w) = (mesh.tets.len(), mesh.hexes.len(), mesh.wedges.len());
-    let _ = writeln!(s, "CELLS {} {}", t + h + w, 5 * t + 9 * h + 7 * w);
+    let _ = writeln!(s, "CELLS {} {}", mesh.cell_count(), 5 * t + 9 * h + 7 * w);
     for [a, b, c, d] in &mesh.tets {
         let _ = writeln!(s, "4 {a} {b} {c} {d}");
     }
@@ -237,7 +237,7 @@ fn geometry(mesh: &VolumeMesh) -> String {
     for c in &mesh.wedges {
         let _ = writeln!(s, "6 {}", join(c));
     }
-    let _ = writeln!(s, "CELL_TYPES {}", t + h + w);
+    let _ = writeln!(s, "CELL_TYPES {}", mesh.cell_count());
     s.push_str(&"10\n".repeat(t));
     s.push_str(&"12\n".repeat(h));
     s.push_str(&"13\n".repeat(w));

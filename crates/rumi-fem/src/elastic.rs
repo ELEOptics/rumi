@@ -445,7 +445,7 @@ pub fn solve_elastic_constrained(
     }
     let ElasticOptions { hex8, integration } = *options;
     let tets = mesh.tets.len();
-    let cells = tets + mesh.hexes.len() + mesh.wedges.len();
+    let cells = mesh.cell_count();
     if material.len() != cells {
         return Err(Error::SourceLength {
             len: material.len(),
@@ -964,7 +964,7 @@ pub(crate) fn residual(
     rows: &[Constraint],
 ) -> Result<Vec<[Force; 3]>, Error> {
     extra.check(mesh)?;
-    let cells = mesh.tets.len() + mesh.hexes.len() + mesh.wedges.len();
+    let cells = mesh.cell_count();
     if materials != cells {
         return Err(Error::SourceLength {
             len: materials,
@@ -1094,7 +1094,7 @@ pub(crate) fn stress_inputs(
     loads: &Loads<'_>,
     u: &[[Length; 3]],
 ) -> Result<bool, Error> {
-    let cells = mesh.tets.len() + mesh.hexes.len() + mesh.wedges.len();
+    let cells = mesh.cell_count();
     if materials != cells {
         return Err(Error::SourceLength {
             len: materials,
@@ -1150,7 +1150,7 @@ pub fn stress_at_nodes(
         return crate::nodal_stress(mesh, &element_stress(mesh, material, loads, u)?);
     }
     let tets = mesh.tets.len();
-    let cells = tets + mesh.hexes.len() + mesh.wedges.len();
+    let cells = mesh.cell_count();
     if mesh.regions.len() != cells {
         return Err(Error::SourceLength {
             len: mesh.regions.len(),

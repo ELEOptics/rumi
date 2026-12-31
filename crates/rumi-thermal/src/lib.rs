@@ -761,7 +761,7 @@ fn steady_run_general(
         mesh
     } else {
         // `split_interfaces` reads tets only, and would fail with a text about them.
-        if !mesh.hexes.is_empty() || !mesh.wedges.is_empty() {
+        if !mesh.is_all_tets() {
             return Err(Error::NotImplemented {
                 what: "a joint on a mesh with hexes or wedges",
             });

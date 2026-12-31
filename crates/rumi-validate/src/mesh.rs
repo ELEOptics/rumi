@@ -110,11 +110,7 @@ fn cell_site(mesh: &VolumeMesh, c: usize) -> Site {
 
 /// What a report calls the mesh's cells.
 pub(crate) fn noun(mesh: &VolumeMesh) -> &'static str {
-    if mesh.hexes.is_empty() && mesh.wedges.is_empty() {
-        "tet"
-    } else {
-        "cell"
-    }
+    if mesh.is_all_tets() { "tet" } else { "cell" }
 }
 
 /// The [`FaceMap`] of `mesh`. Every cell index must be within `nodes` (the index check).
@@ -134,7 +130,7 @@ pub(crate) fn face_map(mesh: &VolumeMesh) -> FaceMap {
 /// are filled once index passed.
 pub(crate) fn validate(mesh: &VolumeMesh) -> Report {
     let mut report = Report::default();
-    if mesh.tets.is_empty() && mesh.hexes.is_empty() && mesh.wedges.is_empty() {
+    if mesh.cell_count() == 0 {
         return report;
     }
     if !index(mesh, &mut report) {
@@ -180,7 +176,7 @@ pub(crate) fn index(mesh: &VolumeMesh, report: &mut Report) -> bool {
             .extend(out_of_range(&Site::Cell(c), cell.nodes));
     }
     let (regions, tets) = (mesh.regions.len(), mesh.tets.len());
-    let count = tets + mesh.hexes.len() + mesh.wedges.len();
+    let count = mesh.cell_count();
     if regions != count {
         // The first cell without a region, or, when regions outnumber cells, the last cell that exists: a caller
         // indexes the cells by the site. A mesh with no cell has none to site.

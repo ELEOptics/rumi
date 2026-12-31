@@ -65,7 +65,7 @@ pub(crate) const WEDGE_FACES: [&[usize]; 5] = [
 ///   tagged faces.
 pub fn validate_cells(mesh: &VolumeMesh) -> Report {
     let mut report = Report::default();
-    if mesh.hexes.is_empty() && mesh.wedges.is_empty() {
+    if mesh.is_all_tets() {
         return report;
     }
     let n = mesh.nodes.len();

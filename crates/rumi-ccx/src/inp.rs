@@ -346,7 +346,7 @@ pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
         return Err(bad("tet_mids is not parallel to tets".into()));
     }
     let (nt, nh) = (mesh.tets.len(), mesh.hexes.len());
-    if mesh.regions.len() != nt + nh + mesh.wedges.len() {
+    if mesh.regions.len() != mesh.cell_count() {
         return Err(bad(
             "regions is not parallel to the cells (tets, hexes, wedges)".into(),
         ));
@@ -858,7 +858,7 @@ fn write_sections(out: &mut String, mesh: &VolumeMesh, model: &Model) -> Result<
 
 /// The corners of face `face` (1-6) of cell `cell`, or why the pretension card cannot take it.
 fn section_face(mesh: &VolumeMesh, cell: usize, face: usize) -> Result<[usize; 4], String> {
-    let (nt, nh) = (mesh.tets.len(), mesh.hexes.len());
+    let nt = mesh.tets.len();
     let other = |kind: &str| {
         Err(format!(
             "has a face of {kind} cell {cell}: *PRE-TENSION SECTION is checked on C3D8 faces only, and is \
@@ -868,10 +868,10 @@ fn section_face(mesh: &VolumeMesh, cell: usize, face: usize) -> Result<[usize; 4
     if cell < nt {
         return other("tet");
     }
-    if cell >= nt + nh + mesh.wedges.len() {
+    if cell >= mesh.cell_count() {
         return Err(format!(
             "names cell {cell}, outside the mesh's {} cells",
-            nt + nh + mesh.wedges.len()
+            mesh.cell_count()
         ));
     }
     let Some(hex) = mesh.hexes.get(cell - nt) else {
