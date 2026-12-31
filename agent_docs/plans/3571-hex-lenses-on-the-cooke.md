@@ -195,3 +195,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-31 headless: backlog #3643 (the quad-rim functions in a file of their own) into M1 (row: Milestone acceptance within the plan).
 - 2026-12-31 headless: `Review M1` round 2: 0 blocking, 1 backlog. Backlog #3645 (`inspect`'s request schema) into M1 (row: Milestone acceptance within the plan).
 - 2026-12-31 headless: `Review M1` round 3: 0 blocking, 1 backlog, not pulled in: #3649 (`modal`'s request schema, three files) stays a plain issue. M1 ticked; its demo, ADR-0106's verdict and the planned course check go to the user as one escalation (row: Milestone acceptance within the plan).
+- 2026-12-31 course check M1 planned (user, #3650): continue. M1 is accepted as built, and ADR-0106 with it.

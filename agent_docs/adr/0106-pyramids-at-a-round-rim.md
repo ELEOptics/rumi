@@ -1,6 +1,6 @@
 # ADR-0106: Pyramids at a round rim
 
-Status: proposed
+Status: accepted 2026-12-31 (by the user at plan [#3571]'s M1 demo, [#3650]: `continue`)
 Date: 2026-12-30
 
 Plan: [#3571], milestone M1, outcome O1; M1 exercises it. For a round rim only, it reverses the last words of ADR-0079's
@@ -86,7 +86,17 @@ apex is tried on the Cooke only. Not yet run: anything structural on the joined 
 
 ## Verdict
 
-Open: the user, at plan [#3571]'s M1 demo.
+Go (the user, 2026-12-31, on [#3650], at the M1 demo of plan [#3571]).
+
+| Question | Answer | Where |
+| -- | -- | -- |
+| Are the optical faces' mean temperatures inside R9's band of the all-tet value? | Yes: `opt:0` 0.078 K off (band 0.099), `opt:4` 0.001 K (0.155). `opt:1` and `opt:5` are held by the load case and exact. `opt:0` is close, and which all-tet reference is right is not settled | [#3650] |
+| Do rumi and CalculiX agree on the same joined mesh? | Yes: within 6e-5 K at every `opt:` corner node, against `XCHECK_T` 1e-3 K | [#3650] |
+| Do the mesh checks pass on lens and barrel as one mesh? | Yes, with one pyramid per rim quad: 216 at 1 mm, 864 at 0.5 mm | [#3650] |
+
+What changed in the Decision during M1: rumi's Gmsh driver builds the pyramid layer, where the plan had left it to Gmsh
+(CR [#3613]). Accepted but not exercised by M1: the shared-edge rows in the elastic solve and the stress at the pyramid's
+centroid. Plan [#3571]'s M2 builds and tests both.
 
 [#3122]: https://github.com/ELEOptics/rumi/issues/3122
 [#3448]: https://github.com/ELEOptics/rumi/issues/3448
@@ -94,3 +104,4 @@ Open: the user, at plan [#3571]'s M1 demo.
 [#3572]: https://github.com/ELEOptics/rumi/issues/3572
 [#3575]: https://github.com/ELEOptics/rumi/issues/3575
 [#3613]: https://github.com/ELEOptics/rumi/issues/3613
+[#3650]: https://github.com/ELEOptics/rumi/issues/3650
