@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::io::Write as _;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use rumi_core::tolerance::{IMPORT_BOOLEAN, PROBE, TET10_REPAIRED};
 use rumi_core::{Length, Ratio};
@@ -833,9 +833,14 @@ fn region_name(gmsh_name: &str) -> Option<&str> {
 /// Errors unless `python` runs and imports `gmsh` at [`GMSH_VERSION`].
 fn check_version(python: &OsStr) -> Result<(), Error> {
     let unavailable = |detail: String| Error::GmshUnavailable { detail };
-    let out = Command::new(python)
+    let mut command = Command::new(python);
+    command
         .args(["-I", "-c", "import gmsh; print(gmsh.__version__)"])
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let out = rumi_jobs::spawn(&mut command)
+        .and_then(std::process::Child::wait_with_output)
         .map_err(|e| unavailable(format!("{}: {e}", python.to_string_lossy())))?;
     if !out.status.success() {
         // A `python3` outside the venv lands here: `ModuleNotFoundError: gmsh` (knowledge/11-quirks.md).

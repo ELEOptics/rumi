@@ -56,8 +56,10 @@
   `max_face_points` of `mesh`, each optional. No new error kind, and a request with none keeps its run id.
   Amended by CR [#3550] (row `settings`; the user's approval of the sentences is open): `max_modes` of `modal`, optional. No new error kind, and a
   request without it keeps its run id.
+  Amended by CR [#3565] (row `settings`; the user asked for the settings on 2026-12-26; their approval of these sentences is open): `max_cpu_s` with the error kind
+  `cpu_limit`, and `--max-jobs` of the servers, each optional.
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
-- Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_jobs::JobTable::{submit, status, result, cancel}`
+- Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_mcp::one_call()` (Processor time), `rumi_jobs::JobTable::{submit, status, result, cancel, at_most, waiting}`
 
 ## Purpose
 
@@ -102,7 +104,7 @@ Long calls (each server has all four, over its own tools):
 | Tool | Request | Result |
 | -- | -- | -- |
 | `submit` | `{"tool": "<discipline tool>", "request": {...}}` | `{"job_id": "<id>"}` at once; a tool this server does not have is `unknown_tool` |
-| `status` | `{"job_id": "<id>"}` | `{"job_id", "state"}`, plus `run_id` when `done`, plus `error` (`{"kind","detail"}`) when `failed` |
+| `status` | `{"job_id": "<id>"}` | `{"job_id", "state"}`, plus `"waiting": true` while a `running` job waits for its turn (`--max-jobs`), plus `run_id` when `done`, plus `error` (`{"kind","detail"}`) when `failed` |
 | `result` | `{"job_id": "<id>"}` | the discipline tool's result when `done`; `job_not_done` while `running`; the job's error when `failed`; `job_cancelled` when `cancelled` |
 | `cancel` | `{"job_id": "<id>"}` | `{"job_id", "state"}` after the call |
 
@@ -114,6 +116,12 @@ A field marked *setting* is optional. Left out, it has the default named beside 
 hashes as it did before the field existed. Given, its value is written to `params.json`, the default included, so it is part of the run
 id. A value outside the range is `invalid_request`, and so is a field of the other mesher; both name the field. Two settings are always in an in-house run's
 `params.json`, as they were before a request could give them: `min_angle_deg` (20), and `import_tolerance_mm` (0.001) for a STEP. Giving one its default is the same run as leaving it out.
+
+Every tool but `inspect`:
+
+- `max_cpu_s`: a whole number from 1 to 4294967295 (the most the field holds): the most processor time of the call, in seconds (Processor time, below).
+  A call that takes more is `cpu_limit`. Default: no limit. It is not a *setting* as above: it is in no run's files and not part of the run id, because it decides whether
+  there is a run and never which one. The thermal tools take it beside `mesh`; in it, it is `invalid_request`.
 
 `mesh` (also nested as `mesh` in `thermal_steady`):
 
@@ -447,6 +455,7 @@ Each core error maps to exactly one kind; a kind is stable, `detail` is free tex
 | `stale_run` | a run to read has an upstream run whose output files no longer hash as the run recorded (rewritten since): a `structural_static` on a thermal run whose mesh run was rewritten, or a `thermal_steady` or `inspect` on a mesh run likewise. The check runs before the upstream's files are opened, so a rewritten file that no longer parses is `stale_run`, not `io`. `detail` names the run and the file: `thermal run <id>: mesh run <id>: mesh.msh changed since it was read`. An output file more counts as a change too (E2-04, ADR-0100). Fix: run the upstream tool and this one again | `rumi_jobs::Stale` (`check_upstream`, `Run::start`), reaching a core function as `Error::Failed` `stale run` |
 | `io` | any other file error | `Error::Io`, `Error::Names`, `Error::Summary`, `Error::Failed` `mesh run` whose text is one of these, `Error::Failed` `io`, `run` (in-house) |
 | `not_implemented` | a path with no implementation | `Error::NotImplemented` |
+| `cpu_limit` | the call took more processor time than its `max_cpu_s`; the `detail` names the field and its value | Processor time |
 | `unknown_tool` | `submit` names a tool this server does not have | job table |
 | `unknown_job` | a `job_id` this server did not issue | job table |
 | `job_not_done` | `result` on a `running` job | job table |
@@ -468,7 +477,10 @@ submit --> running --> done        (run_id set)
                  \--> cancelled   (cancel while running)
 ```
 
-- `submit` starts a thread that calls the same function a direct call does, and returns at once.
+- `submit` has a thread call the same function a direct call does, and returns at once.
+- With `--max-jobs <n>` a server runs at most `n` jobs at once. A job over that waits and starts when one before it has ended, in the order of the `submit` calls. While it waits,
+  its state is `running`, so that a client that polls until the state is another doesn't stop too early, and `status` adds `"waiting": true`. `cancel` on a waiting job
+  makes it `cancelled`, and it never starts. A job cancelled while it runs counts until its thread has finished. Default: no limit. Direct calls are not counted.
 - `done`, `failed` and `cancelled` are final. `status` never blocks.
 - `cancel` on `running` sets `cancelled` and drops the job's result. No solver has a cancellation point,
   so the thread finishes and its run directory stays valid; its result is discarded. `cancel` on a final
@@ -476,6 +488,19 @@ submit --> running --> done        (run_id set)
 - The table lives as long as the server process. A job id from an earlier process is `unknown_job`.
 - The CLI has no job table: `rumi` runs each tool to completion in its process, and `submit`, `status`,
   `result` and `cancel` are MCP only.
+
+## Processor time
+
+- A call with `max_cpu_s` runs in a process of its own: the program (`rumi` or a server) starts itself again for the one call, under the system's soft limit on processor time
+  (`ulimit -S -t`). The request, the answer, the run and the warnings are those of a call without the field.
+- At the limit the system ends that process. The call is then `cpu_limit`, the unfinished run directory is removed, and a server goes on. No unfinished run is ever reused
+  (E2-04). A run that the call had finished before, as a thermal call's mesh, stays and is reused.
+- The limit is one for each process. Gmsh is a process of its own, so a call with `mesher: gmsh` can take about twice the limit: in rumi and in Gmsh. `cpu_limit` is given for either.
+- The processor time of a request depends on the machine, so a request can pass on one and stop on another. For that reason there is no limit by default.
+- The process ends when the program that started it does. As without the field, the unfinished run directory then stays; nothing reads it.
+- `rumi_mcp::call` in another program: `max_cpu_s` is `invalid_request`, unless the program's `main` calls `rumi_mcp::one_call()` first, which runs the one call when the
+  program is started for it.
+- The program's file has to be the one that was started. When it was removed or replaced since, a call with `max_cpu_s` is `io` and says so.
 
 ## CLI invocation
 
@@ -488,7 +513,7 @@ rumi tools
   object above; `-` reads stdin. `--runs` defaults to `runs`.
 - Stdout is the `run_id` and a newline (for `inspect`, the `run_id` line, then the report text). Stderr is
   an error line as above. No other flag. Servers: `rumi-mcp-mesh`, `rumi-mcp-thermal`,
-  `rumi-mcp-structural` (which from row `modal` also has `modal`) `[--runs <dir>]`, speaking MCP over stdin and stdout.
+  `rumi-mcp-structural` (which from row `modal` also has `modal`) `[--runs <dir>] [--max-jobs <n>]`, `n` a whole number, at least 1, speaking MCP over stdin and stdout.
 - The CLI and the servers dispatch over the one tool table in `rumi-mcp`, so a request file gives the same
   run id in both.
 
@@ -596,3 +621,4 @@ empty, the run of before; each bad value `invalid_request` before the lookups).
 [#3520]: https://github.com/ELEOptics/rumi/issues/3520
 [#3541]: https://github.com/ELEOptics/rumi/issues/3541
 [#3550]: https://github.com/ELEOptics/rumi/issues/3550
+[#3565]: https://github.com/ELEOptics/rumi/issues/3565

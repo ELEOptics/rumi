@@ -13,10 +13,13 @@ spec `agent_docs/specs/E8-01-mcp-tools.md`). Each tool wraps one typed core func
   stable `kind` and free-text `detail`.
 
 - `serve(Discipline) -> ExitCode` (async): the stdio MCP server of one discipline (`Mesh`, `Thermal`,
-  `Structural`), `[--runs <dir>]`. It lists that discipline's tools (the mesh server has `mesh` and `inspect`) plus `submit`, `status`, `result` and
+  `Structural`), `[--runs <dir>] [--max-jobs <n>]`. It lists that discipline's tools (the mesh server has `mesh` and `inspect`) plus `submit`, `status`, `result` and
   `cancel` (a `rumi_jobs::JobTable`), and every call goes through `call`. The binaries `rumi-mcp-mesh`,
   `rumi-mcp-thermal` and `rumi-mcp-structural` are five-line `main`s over it. `npx
   @modelcontextprotocol/inspector target/debug/rumi-mcp-thermal` lists them with schemas.
+- `one_call() -> Option<ExitCode>`: the first thing a `main` calls when its requests may have `max_cpu_s`; `rumi` and `serve` do. `call` runs such a
+  request by starting the program again (`src/one_call.rs`) under `ulimit -S -t`; `one_call` is what answers in the started process. The two talk
+  through pipes, and the started one ends when the other does. `tests/cpu_limit.rs` and `tests/jobs_at_once.rs` hold both ends.
 
 `mesh` takes `order`, `linear` or `quadratic`, with no default (ADR-0097). `OrderDto` reads itself through an `Option`, which serde gives
 a missing field as `None`, so the error for a missing `order` says which one to pick.
