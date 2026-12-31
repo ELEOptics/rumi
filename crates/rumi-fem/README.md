@@ -4,14 +4,16 @@ A part of [rumi](https://github.com/ELEOptics/rumi). To use rumi, start with `ru
 line); this page is for people who work on this part.
 
 In-house Tet4 finite elements (ADR-0006), plus Tet10 for elasticity (plan #472, ADR-0024). Steady conduction
-and linear elasticity with thermal strain; conduction is Tet4, Hex8, Wedge6 and Pyramid5 (plan #2980, ADR-0058, ADR-0106; elasticity on hexes and wedges: `solve_elastic_with`): on a Tet10 mesh (`tet_mids` non-empty) it
+and linear elasticity with thermal strain; conduction is Tet4, Hex8, Wedge6 and Pyramid5 (plan #2980, ADR-0058, ADR-0106; elasticity on hexes, wedges and pyramids: `solve_elastic_with`): on a Tet10 mesh (`tet_mids` non-empty) it
 solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its edge's two corners, and
 `reaction` and `convective` stay on corners.
 
 Pyramids (ADR-0106): steady conduction takes them (`src/pyramid5.rs`: the Hex8 with its four top nodes at the
 apex, their shape functions summed, under the hex's 2×2×2 rule; linear on each triangle, bilinear on the base).
-Every elastic solve, reaction and stress, and every tet-only feature, is still `Error::NotImplemented` with a
-text that says pyramids, rather than a result that skipped those cells.
+The isotropic elastic solve, its reactions and the stress take them too, by the same element (exact for a
+uniform strain). A pyramid's stress is at its centroid, a quarter of the way from the base to the apex. Every
+tet-only feature is `Error::NotImplemented` with a text that says pyramids, rather than a result that skipped
+those cells.
 
 ## Key types
 - `solve_conduction(mesh, k, source, fixed) -> Result<Conduction, Error>`: assembles `k ∫ ∇N_i·∇N_j` on a
@@ -58,7 +60,7 @@ text that says pyramids, rather than a result that skipped those cells.
   `solve_elastic`, indexed like `mesh.nodes`. `element_stress` takes it too, so the stress pass uses the
   thermal load of the solve (#113).
 - `solve_elastic(mesh, material, loads, fixed) -> Result<Vec<[Length; 3]>, Error>`: isotropic `K u = f`
-  with `material: &[ElasticMaterial]` one per cell (ADR-0058's order: tets, then hexes, then wedges;
+  with `material: &[ElasticMaterial]` one per cell (ADR-0058's order: tets, then hexes, then wedges, then pyramids;
   constant in each cell) and two loads: the thermal strain `alpha (T - t_ref)` and the consistent load
   `∫ N_i b dV` of the per-node `body_force` (N/m³, linear per tet); `fixed` is `(node, Axis, u)` per
   displacement component (rollers, clamps). Returns u per node in mm. It is `solve_elastic_with` with
@@ -70,10 +72,11 @@ text that says pyramids, rather than a result that skipped those cells.
   `ElasticOptions`'s `integration: Integration` (default `Rumi`) set to `Calculix` integrates as CalculiX does,
   **for the CalculiX comparisons only** (CR #3448; no tool, request or run input exposes it): a Wedge6 by one
   in-plane point times two Gauss points (`C3D6`), a Hex8's thermal strain from the mean of its eight nodal
-  temperature changes (`C3D8`); the Hex8 stiffness and tets do not change. A
+  temperature changes (`C3D8`), and a Pyramid5's from the mean of the eight nodes `C3D8` lists, the apex four
+  times; the Hex8 stiffness and tets do not change. A
   non-positive Jacobian is `Error::Singular` naming the cell's nodes (under `Hex8::Incompatible` also a `K_αα` that is not positive definite); a hex or wedge corner in `tet_mids`
-  is `MidNodeInCell`, one outside the mesh `NodeOutOfRange`. `element_stress`,
-  `nodal_stress`, `stress_at_nodes` and `reactions` take hexes and wedges too.
+  is `MidNodeInCell`, one outside the mesh `NodeOutOfRange` (a pyramid's alike). `element_stress`,
+  `nodal_stress`, `stress_at_nodes` and `reactions` take hexes, wedges and pyramids too.
 - `element_stress(mesh, material, loads, u) -> Result<Vec<[Stress; 6]>, Error>`: per-cell stress
   `σ = D (B u − α ΔT [1, 1, 1, 0, 0, 0])` in Pa, Voigt `[xx, yy, zz, xy, yz, zx]`, for the `u` (mm, per
   node) `solve_elastic` returns. B and D are the ones its stiffness uses and ΔT is the tet's mean of
@@ -81,12 +84,13 @@ text that says pyramids, rather than a result that skipped those cells.
   constant in each tet; on a Tet10 mesh (`tet_mids` non-empty) it is one stress per tet at its centroid
   (ADR-0024), B through the isoparametric Jacobian, ΔT interpolated from the ten nodes. `loads.body_force`
   does not enter. `material` is one per cell, and so is the result (ADR-0058's order). A hex's or wedge's stress
-  is at its centroid (Hex8 at `ξ = 0`, Wedge6 at `(1/3, 1/3, 0)`), ΔT the mean of its corners'.
+  is at its centroid (Hex8 at `ξ = 0`, Wedge6 at `(1/3, 1/3, 0)`), ΔT the mean of its corners'; a pyramid's a
+  quarter of the way up, ΔT 3/4 of the base's mean plus 1/4 of the apex's.
 - `reactions(mesh, material, loads, u) -> Result<Vec<[Force; 3]>, Error>`: the force the supports apply to
   the body at every node, `K u − f` in N, with the K and f `solve_elastic` assembles (the same element
   matrices): the reaction at a prescribed component, the solve's residual (round-off) at a free one. Summed
   over a face's nodes it is what that face's support carries; over all nodes it balances the body force.
-  Hexes and wedges are assembled as `solve_elastic` does (`Hex8::Full`, `Integration::Rumi`: a `u` from
+  Hexes, wedges and pyramids are assembled as `solve_elastic` does (`Hex8::Full`, `Integration::Rumi`: a `u` from
   other `ElasticOptions` leaves a residual at its free components). `reactions_bonded` with a bond refuses a
   mesh with hexes or wedges.
 - `ExtraLoads { nodal_force: &[[Force; 3]], tet_body_force: &[[BodyForce; 3]] }` with
@@ -154,7 +158,7 @@ text that says pyramids, rather than a result that skipped those cells.
   mean of the per-cell `sigma` (`element_stress`'s output) over the node's cells in that region only. Tet4
   stress jumps across a bonded interface, so a node shared by two regions appears once in each with that
   region's mean, never a blend. `regions` or `sigma` without one entry per cell, or a non-empty `mesh.tet_mids` without one per tet, is
-  `SourceLength`. A hex or wedge weighs `∫ det J dV` (a non-positive Jacobian is `Singular`). A tet's weight
+  `SourceLength`. A hex, wedge or pyramid weighs `∫ det J dV` (a non-positive Jacobian is `Singular`). A tet's weight
   is its absolute corner volume, so orientation does not change a mean. A tet of zero volume is not an
   error: a node whose tet volumes sum to zero gets non-finite values; callers check for non-finite values, as
   `rumi_structural::run_static` does. On a Tet10 mesh a tet's centroid stress goes to all ten of its
@@ -164,7 +168,7 @@ text that says pyramids, rather than a result that skipped those cells.
   function itself is unchanged.
 - `stress_at_nodes(mesh, material, loads, u) -> Result<NodalStress, Error>`: per region, `(node, σ)` for every
   node of that region's cells, ascending by node, σ the volume-weighted mean, over the node's cells in that region,
-  of each tet's stress evaluated at the node itself (and each hex's or wedge's centroid stress, below): on a
+  of each tet's stress evaluated at the node itself (and each other cell's centroid stress, below): on a
   Tet10 mesh `σ = D (B(node) u − α ΔT(node))` with B
   through the isoparametric Jacobian at the node's own natural coordinates and ΔT the node's, so a strain that is
   linear in the tet is read where it is asked for (on a face: the stress on the face; `nodal_stress` of the
@@ -172,8 +176,8 @@ text that says pyramids, rather than a result that skipped those cells.
   the two-element-deep window of `rumi-structural/tests/window_pressure.rs`). On a Tet4 mesh it is
   `nodal_stress(mesh, element_stress(..))`, value for value. Inputs are checked as `element_stress` checks
   them; a non-positive Jacobian at a node is `Folded` naming the tet and the node. The structural export's
-  `sigma_Pa` and `peak_tensile_Pa` are this (ADR-0062). A hex or wedge gives each of its nodes its centroid
-  stress, weighted by its volume.
+  `sigma_Pa` and `peak_tensile_Pa` are this (ADR-0062). A hex, wedge or pyramid gives each of its nodes its
+  centroid stress, weighted by its volume.
 - Tet10: `solve_elastic` dispatches on `mesh.tet_mids` being non-empty (one entry for both orders). `tet10` holds
   the ten shape functions (VTK node order), their gradients through the isoparametric Jacobian (so curved
   mid-edge nodes are honoured) and two Keast (1986) rules: degree 2 (4 points, all weights positive) for
@@ -263,7 +267,7 @@ text that says pyramids, rather than a result that skipped those cells.
   - `BondLayer::check()`: `k_n` positive and finite, `k_s` and `thickness` zero or positive and finite, `alpha`
     finite; `Error::Material` naming what failed. Every bonded solve makes it; a caller makes it first to refuse
     a request early.
-- Tet-only features on hexes and wedges (the merge of plan #2980, ADR-0058): general materials (every
+- Tet-only features on hexes, wedges and pyramids (the merge of plan #2980, ADR-0058): general materials (every
   `_general` function), conductivity tensors (`solve_conduction_general*`), joints (`solve_conduction_joined`
   with a joint, `joint_heat_flow`), bonds (`solve_elastic_bonded` with a bond), the mass matrix and modes
   (`inertia_force*`, `solve_modes*`), pressure faces (`pressure_load`), bonded reactions
@@ -278,7 +282,9 @@ text that says pyramids, rather than a result that skipped those cells.
 `cargo test -p rumi-fem`. The unit tests in `src/pyramid5.rs` join hexes, pyramids and tets in one cube: a
 linear T is exact to round-off (also with the interior grid nodes moved), a manufactured T converges at the
 linear elements' orders, one pyramid's reactions give its volume as a third of base times height and the flow
-into its apex, and a pyramid corner that is a `tet_mids` node is `MidNodeInCell`. The tests need `gmsh` on `PATH` (`tools/oracle-gmsh/README.md`); they fail, never
+into its apex, and a pyramid corner that is a `tet_mids` node is `MidNodeInCell`. Elasticity on pyramids:
+`elastic::tests::uniform_strain_is_exact_on_hexes_pyramids_and_tets_joined`, the pyramid tests in `stress::tests`
+(ΔT at the centroid, the volume weight) and `rumi-ccx`'s `tests/pyramid_cross_check.rs`. The tests need `gmsh` on `PATH` (`tools/oracle-gmsh/README.md`); they fail, never
 skip, without it. The unit tests in `src/hex8.rs` and `src/wedge6.rs` (`hex8::tests`, `wedge6::tests`) check each
 kernel's shape functions (partition of unity, nodal delta), that its rule integrates every monomial of its degree
 exactly, and that a brick's or prism's Jacobian is its volume. The unit tests in `src/assemble.rs` (`assemble::tests`)

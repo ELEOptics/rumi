@@ -1,12 +1,10 @@
 //! In-house Tet4 finite elements (ADR-0006): steady conduction (fixed temperatures, convective and flux
 //! faces; on tets, Hex8, Wedge6 and Pyramid5 cells, ADR-0058, ADR-0106) and linear thermo-elasticity on a `VolumeMesh` (tets,
-//! Hex8 and Wedge6 cells, ADR-0058; thermal strain, body forces per node and per tet, nodal forces, a
+//! Hex8, Wedge6 and Pyramid5 cells; thermal strain, body forces per node and per tet, nodal forces, a
 //! pressure on boundary triangles), with the stress in each cell (element, nodal and at nodes) and the
-//! reactions. On a mesh with hexes or wedges, every tet-only feature is `Error::NotImplemented`: general
-//! materials, conductivity tensors, joints and bonds (bonded reactions included), the mass matrix and
-//! modes, pressure faces, transient conduction and the per-tet body force. On a mesh with pyramids
-//! (ADR-0106) every elastic solve, reaction and stress, and every tet-only feature, is
-//! `Error::NotImplemented`. `solve_elastic` also
+//! reactions. On a mesh with hexes, wedges or pyramids, every tet-only feature is `Error::NotImplemented`:
+//! general materials, conductivity tensors, joints and bonds (bonded reactions included), the mass matrix and
+//! modes, pressure faces, transient conduction and the per-tet body force. `solve_elastic` also
 //! solves a Tet10 mesh (`VolumeMesh::tet_mids` non-empty, ADR-0024).
 //!
 //! Element kernels and matrices are crate-private; the public entry takes and returns typed quantities.
@@ -101,7 +99,8 @@ pub enum Integration {
     /// As CalculiX 2.23 integrates `C3D8` and `C3D6`, **for the CalculiX comparisons only** (CR #3448): a
     /// Wedge6, in conduction and elasticity, by one in-plane point (the triangle's centroid) times two Gauss
     /// points through the thickness, and a Hex8's thermal strain from the mean of its eight nodal
-    /// temperature changes. The Hex8 stiffness rule does not change, nor do tets.
+    /// temperature changes. A Pyramid5's thermal strain, likewise, from the mean of the eight nodes `C3D8` lists,
+    /// the apex four times. The Hex8 stiffness rule does not change, nor do tets.
     Calculix,
 }
 
@@ -349,7 +348,8 @@ pub(crate) fn refuse_non_tets(
     }
 }
 
-/// [`Error::NotImplemented`] naming `what` on a mesh with pyramids (ADR-0106), for what does not take them: conduction does.
+/// [`Error::NotImplemented`] naming `what` on a mesh with pyramids (ADR-0106), for a tet-only feature
+/// ([`refuse_non_tets`]).
 pub(crate) fn no_pyramids(mesh: &rumi_mesh::VolumeMesh, what: &'static str) -> Result<(), Error> {
     if mesh.pyramids.is_empty() {
         Ok(())

@@ -12,19 +12,21 @@ use rumi_core::Length;
 
 /// Per-cell stress `σ = D (B u − α ΔT [1, 1, 1, 0, 0, 0])` in Pa, Voigt `[xx, yy, zz, xy, yz, zx]`, for the
 /// displacement `u` (mm, per node, as [`crate::solve_elastic`] returns it) on `mesh` with `material[c]` in cell `c`,
-/// one stress per cell in ADR-0058's order (`mesh.tets`, then `hexes`, then `wedges`).
+/// one stress per cell in ADR-0058's order (`mesh.tets`, then `hexes`, then `wedges`, then `pyramids`).
 /// ΔT is the tet's mean of `loads.temperature − loads.t_ref`, the thermal strain [`crate::solve_elastic`] loads
 /// with; B and D are the ones its stiffness uses, so a solved `u` gives the stress of that solve. Tet4
 /// stress is constant in each tet. On a Tet10 mesh (`mesh.tet_mids` non-empty) it is the stress at the tet's
 /// centroid (ADR-0024), with B through the isoparametric Jacobian and ΔT interpolated from all ten nodes.
 /// `loads.body_force` does not enter. A hex's or wedge's stress is at its centroid (Hex8 at `ξ = 0`, where
-/// `Hex8::Incompatible`'s modes add no strain; Wedge6 at `(1/3, 1/3, 0)`), ΔT the mean of its corners'.
+/// `Hex8::Incompatible`'s modes add no strain; Wedge6 at `(1/3, 1/3, 0)`), ΔT the mean of its corners'. A
+/// pyramid's is at its centroid, a quarter of the way from its base to its apex, ΔT interpolated there: 3/4 of
+/// the base's mean plus 1/4 of the apex's (ADR-0106).
 ///
 /// A `material` that is not one per cell (then `nodes` is the cell count), or a `temperature` or `u` that is
 /// not one value per node, returns [`Error::SourceLength`]; a Tet10 with a non-positive centroid Jacobian is
-/// [`Error::Folded`] naming the tet, or [`Error::Singular`] when its corners are inverted; a hex or wedge with
-/// one there or at a quadrature point is [`Error::Singular`] naming it. A hex or
-/// wedge corner outside the mesh is [`Error::NodeOutOfRange`], one in `tet_mids` [`Error::MidNodeInCell`].
+/// [`Error::Folded`] naming the tet, or [`Error::Singular`] when its corners are inverted; a hex, wedge or
+/// pyramid with one there or at a quadrature point is [`Error::Singular`] naming it. A hex, wedge or
+/// pyramid corner outside the mesh is [`Error::NodeOutOfRange`], one in `tet_mids` [`Error::MidNodeInCell`].
 pub fn element_stress(
     mesh: &VolumeMesh,
     material: &[crate::ElasticMaterial],
@@ -45,8 +47,8 @@ pub type NodalStress = BTreeMap<String, Vec<(usize, [Stress; 6])>>;
 /// value in each, never a blend.
 ///
 /// `mesh.regions` or `sigma` without one entry per cell returns [`Error::SourceLength`] (`nodes` is the cell
-/// count), as does a non-empty `mesh.tet_mids` without one per tet (`nodes` is the tet count). A hex or wedge
-/// weighs `∫ det J dV` by its quadrature rule; one with a non-positive Jacobian is [`Error::Singular`], and its
+/// count), as does a non-empty `mesh.tet_mids` without one per tet (`nodes` is the tet count). A hex, wedge or
+/// pyramid weighs `∫ det J dV` by its quadrature rule; one with a non-positive Jacobian is [`Error::Singular`], and its
 /// corners are checked as [`crate::element_stress`] checks them. A tet's weight is its absolute corner volume, so orientation does not change a mean. A tet of
 /// zero volume is not an error: a node whose tet volumes sum to zero gets `0 / 0`, so its values are
 /// non-finite. Callers check for non-finite values, as `rumi_structural::run_static` does; there a
@@ -55,7 +57,6 @@ pub type NodalStress = BTreeMap<String, Vec<(usize, [Stress; 6])>>;
 /// On a Tet10 mesh (`mesh.tet_mids` non-empty) a tet's one centroid stress goes to its ten nodes, the six
 /// mid-edge nodes included, so every node of a region appears in its result.
 pub fn nodal_stress(mesh: &VolumeMesh, sigma: &[[Stress; 6]]) -> Result<NodalStress, Error> {
-    crate::no_pyramids(mesh, "stress on a mesh with pyramids")?;
     let tets = mesh.tets.len();
     let cells = mesh.cell_count();
     for len in [mesh.regions.len(), sigma.len()] {
@@ -86,7 +87,7 @@ pub fn nodal_stress(mesh: &VolumeMesh, sigma: &[[Stress; 6]]) -> Result<NodalStr
             *w += v;
         }
     }
-    let others = crate::elastic::hex_wedge_cells(mesh, &xyz)?;
+    let others = crate::elastic::linear_cells(mesh, &xyz)?;
     for ((cell, region), s) in others.iter().zip(&mesh.regions[tets..]).zip(&sigma[tets..]) {
         let nodes = sums.entry(region.as_str()).or_default();
         for &n in cell.nodes {
@@ -293,6 +294,65 @@ mod tests {
             assert_eq!(node, 0, "{kind}");
             voigt_close(s, voigt([1.0e6, 0.0, 0.0, 0.0, 0.0, 8.0e6]), kind);
         }
+    }
+
+    #[test]
+    fn pyramid_stress_takes_dt_at_the_centroid() {
+        // oracle: closed-form. u = 0, so σ = −E α ΔT / (1 − 2ν) on the normals. A pyramid's centroid is a
+        // quarter of the height up, where its shape functions weigh the base 3/4 and the apex 1/4.
+        use rumi_core::{Cte, Ratio, Temperature};
+        let (e, nu, alpha) = (70e9, 0.3, 23e-6);
+        let material = crate::ElasticMaterial {
+            e: Stress::new(e),
+            nu: Ratio::new(nu),
+            alpha: Cte::new(alpha),
+        };
+        let mut m = mesh(
+            &[
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.5, 0.5, 1.0],
+            ],
+            &[],
+            &["r"],
+        );
+        m.pyramids.push([0, 1, 2, 3, 4]);
+        let temperature = [1.0, 4.0, 9.0, 16.0, 100.0].map(Temperature::new);
+        let loads = crate::Loads {
+            temperature: &temperature,
+            t_ref: Temperature::new(0.0),
+            body_force: &[],
+        };
+        let u = [[Length::new(0.0); 3]; 5];
+        let got = element_stress(&m, &[material], &loads, &u).expect("element stress");
+        let dt = 0.75 * 7.5 + 0.25 * 100.0;
+        let p = -e * alpha * dt / (1.0 - 2.0 * nu);
+        voigt_close(got[0], voigt([p, p, p, 0.0, 0.0, 0.0]), "pyramid");
+    }
+
+    #[test]
+    fn nodal_stress_weights_pyramids_by_volume() {
+        // oracle: closed-form. Two pyramids of one region share only node 0, the second twice the first's
+        // size, so eight times its volume: node 0's mean is (σ₁ + 8 σ₂) / 9.
+        let small = [
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.5, 0.5, 1.0],
+        ];
+        let large = small.map(|p| p.map(|c| -2.0 * c));
+        let points: Vec<_> = [[0.0; 3]].into_iter().chain(small).chain(large).collect();
+        let mut m = mesh(&points, &[], &["r", "r"]);
+        // The large one is reflected through node 0, so its base runs the other way.
+        m.pyramids = vec![[0, 1, 2, 3, 4], [0, 7, 6, 5, 8]];
+        let s1 = voigt([9.0e6, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        let s2 = voigt([0.0, 0.0, 0.0, 0.0, 0.0, 9.0e6]);
+        let got = nodal_stress(&m, &[s1, s2]).expect("valid input");
+        let (node, s) = got["r"][0];
+        assert_eq!(node, 0);
+        voigt_close(s, voigt([1.0e6, 0.0, 0.0, 0.0, 0.0, 8.0e6]), "pyramid");
     }
 
     #[test]

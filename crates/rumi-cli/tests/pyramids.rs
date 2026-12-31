@@ -89,28 +89,6 @@ fn each_solve_refuses_a_pyramid() {
         body_force: &body_force,
     };
     let u = vec![[Length::new(0.0); 3]; n];
-    let held: Vec<_> = (0..4)
-        .flat_map(|node| {
-            [rumi_mesh::Axis::X, rumi_mesh::Axis::Y, rumi_mesh::Axis::Z]
-                .map(|a| (node, a, Length::new(0.0)))
-        })
-        .collect();
-    says_pyramids(
-        "solve_elastic",
-        rumi_fem::solve_elastic(&mesh, &[MATERIAL], &loads, &held),
-    );
-    says_pyramids(
-        "reactions",
-        rumi_fem::reactions_with(&mesh, &[MATERIAL], &loads, &ExtraLoads::default(), &u),
-    );
-    says_pyramids(
-        "element_stress",
-        rumi_fem::element_stress(&mesh, &[MATERIAL], &loads, &u),
-    );
-    says_pyramids(
-        "nodal_stress",
-        rumi_fem::nodal_stress(&mesh, &[[Stress::new(0.0); 6]]),
-    );
     says_pyramids(
         "solve_modes",
         rumi_fem::solve_modes(&mesh, &[MATERIAL], &[Density::new(2700.0)], &[], 1),
@@ -134,6 +112,60 @@ fn each_solve_refuses_a_pyramid() {
         "a per-tet body force",
         rumi_fem::reactions_with(&mesh, &[MATERIAL], &loads, &extra, &u),
     );
+}
+
+#[test]
+fn the_elastic_solve_and_stress_take_a_pyramid() {
+    // oracle: closed-form free thermal expansion: the base held at u = α ΔT x, the apex follows it, and there
+    // is no stress and no force (ADR-0106)
+    let mesh = pyramid();
+    let n = mesh.nodes.len();
+    let dt = 50.0;
+    let t_ref = Temperature::new(293.15);
+    let t = vec![Temperature::new(t_ref.value() + dt); n];
+    let body_force = vec![[BodyForce::new(0.0); 3]; n];
+    let loads = Loads {
+        temperature: &t,
+        t_ref,
+        body_force: &body_force,
+    };
+    let strain = MATERIAL.alpha.value() * dt;
+    let free = |i: usize| {
+        let p = mesh.nodes[i];
+        [p.x, p.y, p.z].map(|c| Length::new(strain * c.value()))
+    };
+    let held: Vec<_> = (0..4)
+        .flat_map(|node| {
+            [rumi_mesh::Axis::X, rumi_mesh::Axis::Y, rumi_mesh::Axis::Z]
+                .into_iter()
+                .zip(free(node))
+                .map(move |(a, c)| (node, a, c))
+        })
+        .collect();
+    let round_off = rumi_core::tolerance::MPC_ROUND_OFF_REL.ratio().value();
+    let u = rumi_fem::solve_elastic(&mesh, &[MATERIAL], &loads, &held).expect("solve");
+    for (got, want) in u[4].iter().zip(free(4)) {
+        assert!(
+            (got.value() - want.value()).abs() <= round_off * strain,
+            "{got:?} {want:?}"
+        );
+    }
+    let stress = MATERIAL.e.value() * strain;
+    let sigma = rumi_fem::element_stress(&mesh, &[MATERIAL], &loads, &u).expect("stress");
+    assert!(
+        sigma[0]
+            .iter()
+            .all(|s| s.value().abs() <= round_off * stress),
+        "{sigma:?}"
+    );
+    let nodal = rumi_fem::nodal_stress(&mesh, &sigma).expect("nodal stress");
+    assert_eq!(nodal["a"].len(), n);
+    let r = rumi_fem::reactions_with(&mesh, &[MATERIAL], &loads, &ExtraLoads::default(), &u)
+        .expect("reactions");
+    // Stress times the base of 1 mm², in N.
+    for f in r.iter().flatten() {
+        assert!(f.value().abs() <= round_off * stress * 1e-6, "{f:?}");
+    }
 }
 
 type Writer = fn(&VolumeMesh) -> String;
