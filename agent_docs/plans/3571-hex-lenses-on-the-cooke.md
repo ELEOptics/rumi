@@ -169,3 +169,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-30 headless: CR #3598 accepted: `rumi-brep` and `rumi-step`, both workspace crates, become dev-dependencies of `rumi-cli` in #3573, since A1's oracle is `rumi_brep::closest_point` (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-30 #3605 (user): accept
 - 2026-12-30 CR #3604 (user, #3605): accept. A1 holds the rim nodes, which the lens shares with the barrel, to `IMPORT_COOKE` (2e-3 mm), since the STEP's edges are up to 1.24 µm off its faces; every other optical node stays at `COINCIDENT`. No new item: #3573 carries the change.
+- 2026-12-30 #3615 (user): accept
