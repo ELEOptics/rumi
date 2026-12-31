@@ -472,7 +472,7 @@ fn mesh_step_ordered(
             let mesh = within_nodes(mesh, settings.max_nodes)?;
             // The mesh the run keeps: a repair has moved nodes off the part.
             let mut note = note_of(&run.dir)?;
-            note.off_part = part.warnings(&mesh, &[], settings);
+            note.off_part = part.warnings_at(mesh_size, &mesh, &[], settings);
             write_note(&run.dir, &note)?;
             Ok((mesh, note.texts()))
         })
@@ -603,13 +603,14 @@ pub fn off_part_warnings(
     let params: serde_json::Value = read_named(&run_dir.join(PARAMS), |p| {
         Ok(serde_json::from_slice(&std::fs::read(p)?)?)
     })?;
+    let size = params["mesh_size_mm"].as_f64().unwrap_or(0.0);
     let whole = |name: &str| params[name].as_u64().and_then(|n| u32::try_from(n).ok());
     let settings = GmshSettings {
         elements_per_turn: whole("elements_per_turn"),
         min_size: params["min_size_mm"].as_f64().map(Length::new),
         max_nodes: whole("max_nodes"),
     };
-    Ok(off_part::Part::read(step).warnings(mesh, between, &settings))
+    Ok(off_part::Part::read(step).warnings_at(Length::new(size), mesh, between, &settings))
 }
 
 /// Says `texts` on stderr.
