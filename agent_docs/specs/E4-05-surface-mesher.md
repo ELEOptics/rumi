@@ -20,6 +20,7 @@
 - Amended: CR [#3436]: step 4's stereographic chart also for the sphere faces that end within 30 degrees of a pole without having one; the user approves it on 2026-12-24 ("Approve all three (Recommended)"), relayed by the director (ADR-0094)
 - Amended: CR [#3445]: step 2 keeps a piece whole when its turn lies within the edge's own tolerance of the edge's end; the user approves it on 2026-12-25 ("Approve (Recommended)"), relayed by the director
 - Amended: CR [#3520]: the thin-wall cap's growth and limits are the caller's to set (`Grading`); the user asked for the settings on 2026-12-26 and approved the sentences on 2026-12-27
+- Amended: plan [#3559] ([#3653]): only the two endpoints of a `Singular` trim's segment map to the pole's vertex node (step 3); the user approved it on [#3633] (`accept` of CR [#3632]; ADR-0012)
 - Source: Chew, "Constrained Delaunay triangulations", Algorithmica 4 (1989); Ruppert, "A Delaunay refinement
   algorithm for quality 2-dimensional mesh generation", J. Algorithms 18 (1995); Shewchuk, "Delaunay refinement
   algorithms for triangular mesh generation", Comput. Geom. 22 (2002); the sag of a chord on a circle of radius R,
@@ -183,8 +184,8 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      meets one the face is `Failed { what: "mesh-surf face", detail: "no free cut" }` and nothing is meshed, a typed error on a builder-made face
      (a file's, spike [#2666], measured three of six stand-ins).
    - **Singular trim** (`TrimKind::Singular`, a pole): it has no edge. It is the constraint segment between the `uv` of
-     the previous and the next trim at the pole; both endpoints, and any other CDT point at that `v`, map to the pole's
-     vertex node. A triangle that then has two equal node ids is dropped (see step 6).
+     the previous and the next trim at the pole; both endpoints map to the pole's vertex node. A triangle that then has
+     two equal node ids is dropped (see step 6).
      Every CDT point carries `(u, v)` and the mesh node id it stands for.
 4. **Constrained triangulation.** On every path, sized or not: scale `u` and `v` by the mean `|S_u|` and `|S_v|` on a
    3 x 3 grid over the bounding box of the outer loop's `(u, v)` points (the loop after step 3's period shifts, not
@@ -707,3 +708,7 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 [#3445]: https://github.com/ELEOptics/rumi/issues/3445
 [#3432]: https://github.com/ELEOptics/rumi/issues/3432
 [#3520]: https://github.com/ELEOptics/rumi/issues/3520
+[#3559]: https://github.com/ELEOptics/rumi/issues/3559
+[#3632]: https://github.com/ELEOptics/rumi/issues/3632
+[#3633]: https://github.com/ELEOptics/rumi/issues/3633
+[#3653]: https://github.com/ELEOptics/rumi/issues/3653
