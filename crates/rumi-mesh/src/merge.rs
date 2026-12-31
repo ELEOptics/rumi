@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use crate::VolumeMesh;
 
 /// `a` with `b`'s nodes, cells, regions, boundary tags and mid-edge nodes appended; `b`'s node ids are offset by
-/// `a`'s node count. Cells keep ADR-0058's order (tets, then hexes, then wedges), so `regions` is rebuilt to
-/// match. A boundary tag or region name in both meshes, or a mesh whose `regions` is not one per cell, is
+/// `a`'s node count. Cells keep ADR-0058's order (tets, then hexes, then wedges, then pyramids), so `regions` is
+/// rebuilt to match. A boundary tag or region name in both meshes, or a mesh whose `regions` is not one per cell, is
 /// `Error::Failed { what: "merge" }` naming it.
 pub fn merge(a: &VolumeMesh, b: &VolumeMesh) -> Result<VolumeMesh, rumi_core::Error> {
     for (name, m) in [("a", a), ("b", b)] {
@@ -69,16 +69,18 @@ pub fn merge(a: &VolumeMesh, b: &VolumeMesh) -> Result<VolumeMesh, rumi_core::Er
         }
         out
     }
-    let (at, ah) = (a.tets.len(), a.hexes.len());
-    let (bt, bh) = (b.tets.len(), b.hexes.len());
+    let (at, ah, aw) = (a.tets.len(), a.hexes.len(), a.wedges.len());
+    let (bt, bh, bw) = (b.tets.len(), b.hexes.len(), b.wedges.len());
     let mut regions = Vec::new();
     let (ra, rb) = (&a.regions, &b.regions);
     regions.extend_from_slice(&ra[..at]);
     regions.extend_from_slice(&rb[..bt]);
     regions.extend_from_slice(&ra[at..at + ah]);
     regions.extend_from_slice(&rb[bt..bt + bh]);
-    regions.extend_from_slice(&ra[at + ah..]);
-    regions.extend_from_slice(&rb[bt + bh..]);
+    regions.extend_from_slice(&ra[at + ah..at + ah + aw]);
+    regions.extend_from_slice(&rb[bt + bh..bt + bh + bw]);
+    regions.extend_from_slice(&ra[at + ah + aw..]);
+    regions.extend_from_slice(&rb[bt + bh + bw..]);
 
     Ok(VolumeMesh {
         nodes: a.nodes.iter().chain(&b.nodes).copied().collect(),
@@ -94,6 +96,12 @@ pub fn merge(a: &VolumeMesh, b: &VolumeMesh) -> Result<VolumeMesh, rumi_core::Er
             .iter()
             .copied()
             .chain(shift(&b.wedges, off))
+            .collect(),
+        pyramids: a
+            .pyramids
+            .iter()
+            .copied()
+            .chain(shift(&b.pyramids, off))
             .collect(),
         regions,
         boundary: tags(&a.boundary, &b.boundary, off),
@@ -136,8 +144,13 @@ fn sorted3(mut t: [usize; 3]) -> [usize; 3] {
 /// does not have, or a mesh whose `regions` is not one per cell, is `Error::Failed { what: "drop" }`; a tagged
 /// triangle or quad no cell owns (a tet owns no quad, so any tagged quad) is
 /// `Error::Failed { what: "invalid mesh" }` naming the tag; a mesh with hexes or wedges is
-/// `Error::NotImplemented`.
+/// `Error::NotImplemented`, and so is one with pyramids.
 pub fn drop_regions(mesh: &VolumeMesh, regions: &[&str]) -> Result<VolumeMesh, rumi_core::Error> {
+    if !mesh.pyramids.is_empty() {
+        return Err(rumi_core::Error::NotImplemented {
+            what: "drop_regions on a mesh with pyramids",
+        });
+    }
     if !mesh.is_all_tets() {
         return Err(rumi_core::Error::NotImplemented {
             what: "drop_regions on a mesh with hexes or wedges",
@@ -262,6 +275,7 @@ pub fn drop_regions(mesh: &VolumeMesh, regions: &[&str]) -> Result<VolumeMesh, r
         tets: cells.iter().map(|t| t.map(|n| re(&n))).collect(),
         hexes: Vec::new(),
         wedges: Vec::new(),
+        pyramids: Vec::new(),
         regions: regions_out,
         boundary,
         boundary_quads: BTreeMap::new(),

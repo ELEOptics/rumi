@@ -40,7 +40,13 @@ pub fn region_mesh(mesh: &VolumeMesh, interfaces: &[Interface], region: &str) ->
     let tets: Vec<usize> = (0..mesh.tets.len())
         .filter(|&e| mesh.regions[e] == region)
         .collect();
-    let mut used = BTreeSet::new();
+    // Pyramids are the last cells (ADR-0106). They are carried so that the region's checks refuse them.
+    let first_pyramid = mesh.cell_count() - mesh.pyramids.len();
+    let pyramids: Vec<[usize; 5]> = (mesh.pyramids.iter().enumerate())
+        .filter(|&(i, _)| mesh.regions[first_pyramid + i] == region)
+        .map(|(_, &c)| c)
+        .collect();
+    let mut used: BTreeSet<usize> = pyramids.iter().flatten().copied().collect();
     for &e in &tets {
         used.extend(mesh.tets[e]);
         if quadratic {
@@ -59,7 +65,8 @@ pub fn region_mesh(mesh: &VolumeMesh, interfaces: &[Interface], region: &str) ->
             .iter()
             .map(|&e| mesh.tets[e].map(|n| new[&n]))
             .collect(),
-        regions: vec![region.to_string(); tets.len()],
+        pyramids: pyramids.iter().map(|c| c.map(|n| new[&n])).collect(),
+        regions: vec![region.to_string(); tets.len() + pyramids.len()],
         tet_mids: if quadratic {
             tets.iter()
                 .map(|&e| mesh.tet_mids[e].map(|n| new[&n]))

@@ -4,7 +4,8 @@
 //! pressure on boundary triangles), with the stress in each cell (element, nodal and at nodes) and the
 //! reactions. On a mesh with hexes or wedges, every tet-only feature is `Error::NotImplemented`: general
 //! materials, conductivity tensors, joints and bonds (bonded reactions included), the mass matrix and
-//! modes, pressure faces, transient conduction and the per-tet body force. `solve_elastic` also
+//! modes, pressure faces, transient conduction and the per-tet body force. On a mesh with pyramids
+//! (ADR-0106) every solve, reaction and stress is `Error::NotImplemented`. `solve_elastic` also
 //! solves a Tet10 mesh (`VolumeMesh::tet_mids` non-empty, ADR-0024).
 //!
 //! Element kernels and matrices are crate-private; the public entry takes and returns typed quantities.
@@ -13,6 +14,17 @@
 use std::collections::BTreeMap;
 
 use rumi_core::{HeatFlow, HeatFlux, HeatTransferCoeff, Temperature};
+
+/// Refuses `$mesh` with a cell that is not a tet for `$feature`, built on tets alone ([`refuse_non_tets`]).
+macro_rules! tets_only {
+    ($mesh:expr, $feature:literal) => {
+        crate::refuse_non_tets(
+            $mesh,
+            concat!($feature, " on a mesh with hexes or wedges"),
+            concat!($feature, " on a mesh with pyramids"),
+        )
+    };
+}
 
 mod assemble;
 mod elastic;
@@ -316,10 +328,27 @@ impl std::error::Error for Error {}
 
 /// The refusal of a feature built on tets alone (general materials, conductivity tensors, joints and
 /// bonds (bonded reactions included), the mass matrix and modes, pressure faces, transient conduction,
-/// the per-tet body force) on a mesh with hexes or wedges (ADR-0058): [`Error::NotImplemented`] naming
-/// `what`, since a result that skipped those cells would be a fake number.
-pub(crate) fn tets_only(mesh: &rumi_mesh::VolumeMesh, what: &'static str) -> Result<(), Error> {
+/// the per-tet body force) on a mesh with other cells (ADR-0058, ADR-0106): [`Error::NotImplemented`] with
+/// `pyramids` on a mesh with pyramids, else `hexes_or_wedges`, since a result that skipped those cells would
+/// be a fake number.
+pub(crate) fn refuse_non_tets(
+    mesh: &rumi_mesh::VolumeMesh,
+    hexes_or_wedges: &'static str,
+    pyramids: &'static str,
+) -> Result<(), Error> {
+    no_pyramids(mesh, pyramids)?;
     if mesh.is_all_tets() {
+        Ok(())
+    } else {
+        Err(Error::NotImplemented {
+            what: hexes_or_wedges,
+        })
+    }
+}
+
+/// [`Error::NotImplemented`] naming `what` on a mesh with pyramids (ADR-0106): no solve takes them yet.
+pub(crate) fn no_pyramids(mesh: &rumi_mesh::VolumeMesh, what: &'static str) -> Result<(), Error> {
+    if mesh.pyramids.is_empty() {
         Ok(())
     } else {
         Err(Error::NotImplemented { what })

@@ -68,8 +68,8 @@ pub struct FaceField {
 ///
 /// # Panics
 ///
-/// When a field's length is not the node count, or when an exported `xyz_mm`, `T_K` or `u_mm` value is
-/// not finite (JSON has no NaN or Inf; `serde_json` would write `null`, breaking the schema). The message
+/// On a mesh with pyramids (not written yet, ADR-0106), so do the other writers here. When a field's length
+/// is not the node count, or when an exported `xyz_mm`, `T_K` or `u_mm` value is not finite (JSON has no NaN or Inf; `serde_json` would write `null`, breaking the schema). The message
 /// names the face and field: `export.json: face "glass:top" T_K is NaN`.
 pub fn write_export(
     mesh: &VolumeMesh,
@@ -92,6 +92,10 @@ fn build_export(
     temperature: Option<&[Temperature]>,
     displacement: Option<&[[Length; 3]]>,
 ) -> FieldExport {
+    assert!(
+        mesh.pyramids.is_empty(),
+        "export.json: pyramids are not written yet"
+    );
     let n = mesh.nodes.len();
     if let Some(t) = temperature {
         assert_eq!(t.len(), n, "one temperature per node");

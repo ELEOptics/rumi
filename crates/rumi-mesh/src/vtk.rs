@@ -10,7 +10,8 @@ use rumi_core::{Length, Point3, Ratio, Temperature};
 use crate::{Error, SurfaceMesh, VolumeMesh};
 
 /// Legacy VTK text of `mesh` with nodal `temperature` (`T_K`) and `displacement` (`u_mm`), each written
-/// when `Some`. Panics when a field's length is not the node count.
+/// when `Some`. Panics when a field's length is not the node count, or on a mesh with pyramids (as
+/// [`write_vtk_cells`] does).
 pub fn write_vtk(
     mesh: &VolumeMesh,
     temperature: Option<&[Temperature]>,
@@ -216,6 +217,10 @@ pub fn read_vtk(text: &str) -> Result<VolumeMesh, Error> {
 /// The header, points, cells and cell types shared by both writers.
 fn geometry(mesh: &VolumeMesh) -> String {
     use std::fmt::Write;
+    assert!(
+        mesh.pyramids.is_empty(),
+        "vtk: pyramids are not written yet"
+    );
     let n = mesh.nodes.len();
     // Writing to a String cannot fail.
     let mut s = String::new();

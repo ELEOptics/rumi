@@ -193,7 +193,7 @@ pub fn inertia_force_with(
     acceleration: &[[Acceleration; 3]],
     quadrature: MassQuadrature,
 ) -> Result<Vec<[Force; 3]>, Error> {
-    crate::tets_only(mesh, "a mass matrix on a mesh with hexes or wedges")?;
+    tets_only!(mesh, "a mass matrix")?;
     check(mesh, density)?;
     if acceleration.len() != mesh.nodes.len() {
         return Err(Error::SourceLength {

@@ -32,6 +32,15 @@ fn sorted(mut f: [usize; 3]) -> [usize; 3] {
 /// `Check::Orientation`). A mesh with no tets runs no check, so it does not read as a pass.
 pub fn constrained_delaunay(mesh: &VolumeMesh) -> Report {
     let mut report = Report::default();
+    if !mesh.pyramids.is_empty() {
+        report.ran.push(Check::ConstrainedDelaunay);
+        report.violations.push(Violation {
+            check: Check::ConstrainedDelaunay,
+            site: Site::Mesh,
+            why: "has pyramids, which are not checked".to_string(),
+        });
+        return report;
+    }
     if mesh.tets.is_empty() {
         return report;
     }

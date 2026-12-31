@@ -235,7 +235,7 @@ pub fn solve_conduction_options(
     options: &ConductionOptions,
 ) -> Result<Conduction, Error> {
     if !joints.is_empty() {
-        crate::tets_only(mesh, "a joint on a mesh with hexes or wedges")?;
+        tets_only!(mesh, "a joint")?;
     }
     let boundary = Boundary {
         fixed,
@@ -272,7 +272,7 @@ pub fn solve_conduction_general_joined(
     flux: &[FluxFace],
     joints: &[Joint<'_>],
 ) -> Result<Conduction, Error> {
-    crate::tets_only(mesh, "a conductivity tensor on a mesh with hexes or wedges")?;
+    tets_only!(mesh, "a conductivity tensor")?;
     // Each distinct tensor (by address) checked and turned into the part's frame once.
     let mut turned: BTreeMap<*const ConductivityTensor, [[f64; 3]; 3]> = BTreeMap::new();
     for &tensor in k {
@@ -370,6 +370,7 @@ fn assemble_system_with(
     cell_k: &[Conductivity],
     integration: Integration,
 ) -> Result<System, Error> {
+    crate::no_pyramids(mesh, "conduction on a mesh with pyramids")?;
     let &Boundary {
         fixed,
         convection,

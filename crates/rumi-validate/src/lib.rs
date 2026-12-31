@@ -307,7 +307,8 @@ impl Validate for VolumeMesh {
     /// manifoldness and Euler follow if conformity passed. Each reads every cell, tets, hexes and wedges, alone
     /// or mixed. The dihedral histogram and range are filled once index passed, from every tet whose faces all
     /// have area (a degenerate tet, which orientation flags, is left out; hexes and wedges have none). A mesh
-    /// with no cell runs no check: there is nothing to validate, and an empty mesh must not read as a pass.
+    /// with no cell runs no check: there is nothing to validate, and an empty mesh must not read as a pass. A
+    /// mesh with pyramids is an `Index` violation and nothing else is checked (ADR-0106).
     fn validate(&self) -> Report {
         mesh::validate(self)
     }

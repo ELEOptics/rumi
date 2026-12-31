@@ -356,7 +356,7 @@ pub fn joint_heat_flow(
     joint: &Joint<'_>,
     temperature: &[Temperature],
 ) -> Result<HeatFlow, Error> {
-    crate::tets_only(mesh, "a joint on a mesh with hexes or wedges")?;
+    tets_only!(mesh, "a joint")?;
     if temperature.len() != mesh.nodes.len() {
         return Err(Error::SourceLength {
             len: temperature.len(),

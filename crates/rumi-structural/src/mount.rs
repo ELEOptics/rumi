@@ -75,7 +75,8 @@ fn nearest(mesh: &VolumeMesh, at: &Point3) -> Option<(usize, f64)> {
 fn largest_element(mesh: &VolumeMesh) -> f64 {
     let cells = (mesh.tets.iter().map(|t| &t[..]))
         .chain(mesh.hexes.iter().map(|h| &h[..]))
-        .chain(mesh.wedges.iter().map(|w| &w[..]));
+        .chain(mesh.wedges.iter().map(|w| &w[..]))
+        .chain(mesh.pyramids.iter().map(|p| &p[..]));
     let mut longest = 0f64;
     for cell in cells {
         for (i, &a) in cell.iter().enumerate() {

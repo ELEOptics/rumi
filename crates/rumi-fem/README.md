@@ -8,9 +8,12 @@ and linear elasticity with thermal strain; conduction is Tet4, Hex8 and Wedge6 (
 solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its edge's two corners, and
 `reaction` and `convective` stay on corners.
 
+Pyramids (ADR-0106): a `VolumeMesh` can hold them and nothing here solves them yet. Every solve, reaction and
+stress is `Error::NotImplemented` with a text that says pyramids, rather than a result that skipped those cells.
+
 ## Key types
 - `solve_conduction(mesh, k, source, fixed) -> Result<Conduction, Error>`: assembles `k ∫ ∇N_i·∇N_j` on a
-  `rumi_mesh::VolumeMesh` with `k: &[Conductivity]` one per cell (ADR-0058's order: `mesh.tets`, then `hexes`, then `wedges`; constant in each
+  `rumi_mesh::VolumeMesh` with `k: &[Conductivity]` one per cell (ADR-0058's order: `mesh.tets`, then `hexes`, then `wedges`, then `pyramids`; constant in each
   cell; coordinates converted mm → m, so `k` is in W/(m·K)) and the consistent load
   `∫ N_i q dV` of the per-node `source` (`HeatGeneration`, W/m³, linear per tet; by the cell's quadrature on a hex or wedge), eliminates the fixed
   nodes, and solves the free ones with `faer`'s sparse Cholesky.

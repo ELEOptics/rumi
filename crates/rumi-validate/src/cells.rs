@@ -53,8 +53,9 @@ pub(crate) const WEDGE_FACES: [&[usize]; 5] = [
 ];
 
 /// Runs `Check::CellJacobian`, then `Check::CellFaces`, on `mesh`'s hexes and wedges. Cell `i` in a site is
-/// ADR-0058's cell order (tets, then hexes, then wedges). A mesh with no hex and no wedge runs no check, so it is not
-/// a pass. Indices out of `nodes` are left to the index check: such a cell is skipped here.
+/// ADR-0058's cell order (tets, then hexes, then wedges). A mesh of tets alone runs no check, so it is not a
+/// pass. A mesh with pyramids is a `CellFaces` violation and nothing else is checked. Indices out of `nodes` are
+/// left to the index check: such a cell is skipped here.
 ///
 /// - `CellJacobian`: at every corner of every cell, the corner's three edges are right-handed, decided exactly by
 ///   `orient3d` (ADR-0007); a negative or zero one names the cell.
@@ -66,6 +67,15 @@ pub(crate) const WEDGE_FACES: [&[usize]; 5] = [
 pub fn validate_cells(mesh: &VolumeMesh) -> Report {
     let mut report = Report::default();
     if mesh.is_all_tets() {
+        return report;
+    }
+    if !mesh.pyramids.is_empty() {
+        report.ran.push(Check::CellFaces);
+        report.violations.push(Violation {
+            check: Check::CellFaces,
+            site: Site::Mesh,
+            why: "has pyramids, which are not checked yet".to_string(),
+        });
         return report;
     }
     let n = mesh.nodes.len();

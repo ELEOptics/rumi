@@ -55,6 +55,7 @@ pub type NodalStress = BTreeMap<String, Vec<(usize, [Stress; 6])>>;
 /// On a Tet10 mesh (`mesh.tet_mids` non-empty) a tet's one centroid stress goes to its ten nodes, the six
 /// mid-edge nodes included, so every node of a region appears in its result.
 pub fn nodal_stress(mesh: &VolumeMesh, sigma: &[[Stress; 6]]) -> Result<NodalStress, Error> {
+    crate::no_pyramids(mesh, "stress on a mesh with pyramids")?;
     let tets = mesh.tets.len();
     let cells = mesh.cell_count();
     for len in [mesh.regions.len(), sigma.len()] {

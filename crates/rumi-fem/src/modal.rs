@@ -384,7 +384,7 @@ pub fn solve_modes_with(
     count: usize,
     quadrature: MassQuadrature,
 ) -> Result<Modes, Error> {
-    crate::tets_only(mesh, "modes on a mesh with hexes or wedges")?;
+    tets_only!(mesh, "modes")?;
     if material.len() != mesh.tets.len() {
         return Err(Error::SourceLength {
             len: material.len(),

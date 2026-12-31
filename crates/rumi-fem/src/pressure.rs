@@ -144,7 +144,7 @@ fn tri6_area_vectors(x: &[Xyz; 6]) -> [Xyz; 6] {
 /// [`Error::NodeOutOfRange`]. A triangle listed in two faces, or twice in one, loads twice. A pressure
 /// face is built on tets: a mesh with hexes or wedges is [`Error::NotImplemented`], before any other check.
 pub fn pressure_load(mesh: &VolumeMesh, faces: &[PressureFace]) -> Result<Vec<[Force; 3]>, Error> {
-    crate::tets_only(mesh, "a pressure face on a mesh with hexes or wedges")?;
+    tets_only!(mesh, "a pressure face")?;
     let n = mesh.nodes.len();
     let quadratic = !mesh.tet_mids.is_empty();
     if quadratic && mesh.tet_mids.len() != mesh.tets.len() {

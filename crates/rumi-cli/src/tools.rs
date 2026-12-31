@@ -3707,6 +3707,7 @@ mod tests {
             tets: vec![[0, 1, 2, 3]],
             hexes: Vec::new(),
             wedges: vec![[4, 5, 6, 7, 8, 9]],
+            pyramids: Vec::new(),
             regions: vec!["barrel".to_string(), "lens".to_string()],
             boundary: Default::default(),
             boundary_quads: Default::default(),

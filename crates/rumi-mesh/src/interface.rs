@@ -79,6 +79,9 @@ pub fn split_interface(
     if a == b {
         return fail(format!("a layer lies between two regions; both are {a:?}"));
     }
+    if !mesh.pyramids.is_empty() {
+        return fail("the mesh has pyramids, which a split does not take".into());
+    }
     let known: BTreeSet<&str> = mesh.regions.iter().map(String::as_str).collect();
     for r in [a, b] {
         if !known.contains(r) {

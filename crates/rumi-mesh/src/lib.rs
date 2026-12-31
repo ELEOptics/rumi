@@ -1,5 +1,5 @@
-//! Volume meshes: `Point3` nodes in mm, Tet4 or Tet10 elements (plus Hex8 and Wedge6 cells), boundary Tri3 or
-//! Tri6 (plus Quad4) grouped by face tag.
+//! Volume meshes: `Point3` nodes in mm, Tet4 or Tet10 elements (plus Hex8, Wedge6 and Pyramid5 cells), boundary
+//! Tri3 or Tri6 (plus Quad4) grouped by face tag.
 //!
 //! Node order is VTK (`CONVENTIONS.md`, Meshes): every Tet4 is positively oriented.
 
@@ -26,7 +26,7 @@ pub use merge::merge;
 pub use msh::read_msh;
 pub use vtk::{write_vtk, write_vtk_surface};
 
-/// A volume mesh of tets, hexes and wedges with its tagged boundary triangles and quads.
+/// A volume mesh of tets, hexes, wedges and pyramids with its tagged boundary triangles and quads.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct VolumeMesh {
     /// Node coordinates, in mm. Elements index into this.
@@ -38,8 +38,11 @@ pub struct VolumeMesh {
     pub hexes: Vec<[usize; 8]>,
     /// Each wedge's six nodes in VTK_WEDGE order (ADR-0058).
     pub wedges: Vec<[usize; 6]>,
-    /// The region of each cell, in ADR-0058's cell order: tets, then hexes, then wedges (hex `i` is cell
-    /// `tets.len() + i`). For a tet-only mesh that is parallel to `tets` (`gmsh:<volume entity tag>` for a
+    /// Each pyramid's five nodes in VTK_PYRAMID order: the base counter-clockwise seen from the apex, which is
+    /// last (ADR-0106). Empty on a mesh without them.
+    pub pyramids: Vec<[usize; 5]>,
+    /// The region of each cell, in ADR-0058's cell order: tets, then hexes, then wedges, then pyramids
+    /// (ADR-0106; hex `i` is cell `tets.len() + i`). For a tet-only mesh that is parallel to `tets` (`gmsh:<volume entity tag>` for a
     /// Gmsh mesh). Opaque.
     pub regions: Vec<String>,
     /// Each boundary triangle's three corner nodes by face tag; a Tri6's mid-edge nodes are in `boundary_mids`
@@ -75,12 +78,12 @@ pub struct SurfaceMesh {
 impl VolumeMesh {
     /// How many cells the mesh has, of every kind: the length `regions` must have.
     pub fn cell_count(&self) -> usize {
-        self.tets.len() + self.hexes.len() + self.wedges.len()
+        self.tets.len() + self.hexes.len() + self.wedges.len() + self.pyramids.len()
     }
 
     /// True when every cell is a tet, as on a mesh with no cell.
     pub fn is_all_tets(&self) -> bool {
-        self.hexes.is_empty() && self.wedges.is_empty()
+        self.hexes.is_empty() && self.wedges.is_empty() && self.pyramids.is_empty()
     }
 
     /// The distinct nodes of boundary face `tag`, ascending: its triangles' and quads' corners, plus the

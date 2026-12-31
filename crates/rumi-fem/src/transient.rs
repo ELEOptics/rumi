@@ -9,7 +9,7 @@ use rumi_core::{Conductivity, Density, HeatGeneration, SpecificHeat, Temperature
 use rumi_mesh::VolumeMesh;
 
 use crate::assemble::{Boundary, System, assemble_system};
-use crate::{ConvectiveFace, Error, tet4, tets_only};
+use crate::{ConvectiveFace, Error, tet4};
 
 /// What [`solve_transient`] steps: the inputs of [`crate::solve_conduction_with`] plus the capacity of each
 /// tet, the uniform initial temperature and the step.
@@ -57,7 +57,7 @@ pub fn solve_transient(
     input: &TransientInput<'_>,
     steps: &[usize],
 ) -> Result<Transient, Error> {
-    tets_only(mesh, "transient conduction on a mesh with hexes or wedges")?;
+    tets_only!(mesh, "transient conduction")?;
     let tets = mesh.tets.len();
     for len in [input.rho.len(), input.cp.len()] {
         if len != tets {

@@ -299,7 +299,7 @@ impl ExtraLoads<'_> {
     /// took none of it would be a silently missing load.
     pub(crate) fn check(&self, mesh: &VolumeMesh) -> Result<(), Error> {
         if !self.tet_body_force.is_empty() {
-            crate::tets_only(mesh, "a per-tet body force on a mesh with hexes or wedges")?;
+            tets_only!(mesh, "a per-tet body force")?;
         }
         for (len, want) in [
             (self.nodal_force.len(), mesh.nodes.len()),
@@ -441,7 +441,7 @@ pub fn solve_elastic_constrained(
     options: &ElasticOptions,
 ) -> Result<Constrained, Error> {
     if !bonds.is_empty() {
-        crate::tets_only(mesh, "a bond on a mesh with hexes or wedges")?;
+        tets_only!(mesh, "a bond")?;
     }
     let ElasticOptions { hex8, integration } = *options;
     let tets = mesh.tets.len();
@@ -681,7 +681,7 @@ pub fn reactions_constrained(
     u: &[[Length; 3]],
 ) -> Result<Vec<[Force; 3]>, Error> {
     if !bonds.is_empty() {
-        crate::tets_only(mesh, "reactions with a bond on a mesh with hexes or wedges")?;
+        tets_only!(mesh, "reactions with a bond")?;
     }
     let tets = mesh.tets.len();
     let ElasticOptions { hex8, integration } = ElasticOptions::default();
@@ -723,6 +723,7 @@ pub(crate) fn solve_system(
     layers: impl Fn(&[Xyz]) -> Result<Vec<ElementSystem>, Error>,
     system: impl Fn(&[Xyz], usize) -> Result<ElementSystem, Error>,
 ) -> Result<Constrained, Error> {
+    crate::no_pyramids(mesh, "an elastic solve on a mesh with pyramids")?;
     let &Loads {
         temperature,
         body_force,
@@ -963,6 +964,7 @@ pub(crate) fn residual(
     system: impl Fn(&[Xyz], usize) -> Result<ElementSystem, Error>,
     rows: &[Constraint],
 ) -> Result<Vec<[Force; 3]>, Error> {
+    crate::no_pyramids(mesh, "reactions on a mesh with pyramids")?;
     extra.check(mesh)?;
     let cells = mesh.cell_count();
     if materials != cells {
@@ -1094,6 +1096,7 @@ pub(crate) fn stress_inputs(
     loads: &Loads<'_>,
     u: &[[Length; 3]],
 ) -> Result<bool, Error> {
+    crate::no_pyramids(mesh, "stress on a mesh with pyramids")?;
     let cells = mesh.cell_count();
     if materials != cells {
         return Err(Error::SourceLength {

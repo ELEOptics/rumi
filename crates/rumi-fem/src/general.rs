@@ -159,7 +159,7 @@ pub fn solve_elastic_general_bonded(
     bonds: &[Bond<'_>],
     fixed: &[(usize, Axis, Length)],
 ) -> Result<Vec<[Length; 3]>, Error> {
-    crate::tets_only(mesh, "a general material on a mesh with hexes or wedges")?;
+    tets_only!(mesh, "a general material")?;
     let (prepared, of_tet) = prepare(mesh, material, loads)?;
     elastic::solve_system(
         mesh,
@@ -184,7 +184,7 @@ pub fn reactions_general_bonded(
     bonds: &[Bond<'_>],
     u: &[[Length; 3]],
 ) -> Result<Vec<[Force; 3]>, Error> {
-    crate::tets_only(mesh, "a general material on a mesh with hexes or wedges")?;
+    tets_only!(mesh, "a general material")?;
     extra.check(mesh)?;
     let (prepared, of_tet) = prepare(mesh, material, loads)?;
     elastic::residual(
@@ -230,7 +230,7 @@ pub fn element_stress_general(
     loads: &Loads<'_>,
     u: &[[Length; 3]],
 ) -> Result<Vec<[Stress; 6]>, Error> {
-    crate::tets_only(mesh, "a general material on a mesh with hexes or wedges")?;
+    tets_only!(mesh, "a general material")?;
     let quadratic = elastic::stress_inputs(mesh, material.len(), loads, u)?;
     let (prepared, of_tet) = prepare(mesh, material, loads)?;
     let xyz = nodes_m(mesh);
@@ -271,7 +271,7 @@ pub fn stress_at_nodes_general(
     loads: &Loads<'_>,
     u: &[[Length; 3]],
 ) -> Result<crate::NodalStress, Error> {
-    crate::tets_only(mesh, "a general material on a mesh with hexes or wedges")?;
+    tets_only!(mesh, "a general material")?;
     if !elastic::stress_inputs(mesh, material.len(), loads, u)? {
         return crate::nodal_stress(mesh, &element_stress_general(mesh, material, loads, u)?);
     }

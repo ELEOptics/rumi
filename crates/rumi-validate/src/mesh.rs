@@ -155,6 +155,15 @@ pub(crate) fn validate(mesh: &VolumeMesh) -> Report {
 pub(crate) fn index(mesh: &VolumeMesh, report: &mut Report) -> bool {
     report.ran.push(Check::Index);
     let before = report.violations.len();
+    // A check that skipped them would pass a mesh it did not read (ADR-0106).
+    if !mesh.pyramids.is_empty() {
+        report.violations.push(Violation {
+            check: Check::Index,
+            site: Site::Mesh,
+            why: "has pyramids, which are not checked yet".to_string(),
+        });
+        return false;
+    }
     let n = mesh.nodes.len();
     let out_of_range = |site: &Site, nodes: &[usize]| -> Vec<Violation> {
         nodes

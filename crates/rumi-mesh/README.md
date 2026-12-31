@@ -9,8 +9,9 @@ IO and the mesh checkers are E4-02.
 ## Key types
 
 - `VolumeMesh`: `nodes` (`Point3`, mm), `tets` (`[usize; 4]`, VTK_TETRA order, each positively
-  oriented), `hexes` (`[usize; 8]`, VTK_HEXAHEDRON) and `wedges` (`[usize; 6]`, VTK_WEDGE) beside `tets`,
-  `regions` (one per cell in ADR-0058's order: tets, then hexes, then wedges; `gmsh:<volume entity tag>` for a Gmsh mesh),
+  oriented), `hexes` (`[usize; 8]`, VTK_HEXAHEDRON), `wedges` (`[usize; 6]`, VTK_WEDGE) and `pyramids`
+  (`[usize; 5]`, VTK_PYRAMID, ADR-0106) beside `tets`,
+  `regions` (one per cell in ADR-0058's order: tets, then hexes, then wedges, then pyramids; `gmsh:<volume entity tag>` for a Gmsh mesh),
   `boundary` (Tri3 by face tag, `gmsh:<surface entity tag>` for a Gmsh mesh; interior surfaces left out),
   `boundary_quads` (Quad4, VTK_QUAD, by face tag, beside `boundary`),
   and for a Tet10 mesh `tet_mids` (`[usize; 6]` per tet, VTK_QUADRATIC_TETRA edge order 0-1, 1-2, 2-0, 0-3, 1-3,
@@ -19,6 +20,13 @@ IO and the mesh checkers are E4-02.
 
 - `SurfaceMesh`: a closed triangle surface. `nodes` (`Point3`, mm), `boundary` (outward Tri3 by face tag, in
   the shape of `VolumeMesh::boundary`), and `shells` (the face tags of each shell, outer shell first), and `genus` (each shell's genus, parallel to `shells`; a missing entry is 0).
+
+- `VolumeMesh::cell_count() -> usize`: the cells of every kind, the length `regions` must have.
+  `VolumeMesh::is_all_tets() -> bool`: no hex, wedge or pyramid. Use these two, never a sum or a per-kind test.
+
+- Pyramids are held but not yet used: the VTK and `export.json` writers panic on them; `split_interface`,
+  `merge::drop_regions`, the solves of `rumi-fem` and the CalculiX deck writer refuse them by name; the mesh
+  checks of `rumi-validate` report them as a violation. Its tet measures (`low_angles`, `folded`) read tets only.
 
 - `VolumeMesh::face_nodes(tag, with_mids) -> Vec<usize>`: the distinct nodes of a boundary tag (triangles and quads), ascending; the
   mid-edge nodes too when `with_mids`. Empty for an unknown tag.
@@ -34,7 +42,8 @@ IO and the mesh checkers are E4-02.
   only they bound and the nodes only they use (ids renumbered, `tet_mids` and `boundary_mids` with them). Each face a kept cell shared with a
   dropped one is tagged `<kept region>:<dropped region>`, wound outward from the kept cell, with mid-edge nodes when the mesh has them. An
   unknown region, or `regions` not one per cell, is `Error::Failed { what: "drop" }`; a tagged triangle or quad no cell owns (so any
-  tagged quad) is `Error::Failed { what: "invalid mesh" }` naming the tag; a mesh with hexes or wedges is `Error::NotImplemented`.
+  tagged quad) is `Error::Failed { what: "invalid mesh" }` naming the tag; a mesh with hexes, wedges or pyramids is
+  `Error::NotImplemented`.
 
 - `read_msh(text) -> Result<VolumeMesh, Error>`: parses MSH 4.1 ASCII (`$MeshFormat`, `$Entities`, `$Nodes`,
   `$Elements`; other sections skipped). Coordinates are taken as mm. A surface that `$Entities` lists as
@@ -52,7 +61,7 @@ IO and the mesh checkers are E4-02.
   within `rumi_core::tolerance::COINCIDENT`. Solvers use it to select boundary faces.
 
 - `per_region(mesh, map, what) -> Result<Vec<T>, rumi_core::Error>`: the value `map` (keyed by region) gives
-  each cell in ADR-0058's order (tets, hexes, wedges). Every region with no entry and every key naming no region (a typo) are named
+  each cell in ADR-0058's order (tets, hexes, wedges, pyramids). Every region with no entry and every key naming no region (a typo) are named
   in one `Error::Failed { what: "material" }`, each once, sorted by name (not mesh order); `what` names the
   values in the message (e.g. `"conductivity"`).
 

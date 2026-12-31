@@ -218,6 +218,7 @@ fn one_tet() -> VolumeMesh {
         tets: vec![[0, 1, 2, 3]],
         hexes: Vec::new(),
         wedges: Vec::new(),
+        pyramids: Vec::new(),
         regions: vec!["block".to_string()],
         boundary: BTreeMap::from([
             ("x0".to_string(), vec![[0, 3, 2]]),

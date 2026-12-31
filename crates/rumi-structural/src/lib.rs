@@ -1008,6 +1008,11 @@ fn static_run(
     } = input;
     let json_err = |e: serde_json::Error| failed("json", e.to_string());
 
+    if !mesh.pyramids.is_empty() {
+        return Err(Error::NotImplemented {
+            what: "a static run on a mesh with pyramids",
+        });
+    }
     if !mesh.is_all_tets() {
         refuse_tet_only_loads(options, general)?;
     }

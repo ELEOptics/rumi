@@ -327,6 +327,17 @@ fn dof(axis: Axis) -> u8 {
     }
 }
 
+/// A deck has no card for a pyramid yet (ADR-0106).
+fn no_pyramids(mesh: &VolumeMesh) -> Result<(), Error> {
+    if mesh.pyramids.is_empty() {
+        Ok(())
+    } else {
+        Err(bad(
+            "the mesh has pyramids, which a deck does not take yet".into()
+        ))
+    }
+}
+
 /// The shared model blocks of `job.inp` for `mesh` and `model`. A node id outside the mesh, a region with
 /// neither an elastic material nor a conductivity, or a non-finite value is `Error::Model`. So is a
 /// region with both an isotropic and a general material (or conductivity and tensor), a general material
@@ -340,6 +351,7 @@ fn dof(axis: Axis) -> u8 {
 /// inside the mesh, so a face of the cut is missing (CalculiX would take any of them silently and answer wrong),
 /// or in a model with no elastic material.
 pub fn write_model(mesh: &VolumeMesh, model: &Model) -> Result<String, Error> {
+    no_pyramids(mesh)?;
     let n = mesh.nodes.len();
     let tet10 = !mesh.tet_mids.is_empty();
     if tet10 && mesh.tet_mids.len() != mesh.tets.len() {
@@ -967,6 +979,7 @@ fn write_static(
 /// non-finite value is `Error::Model`. So is a `Step::Transient` unless `0 < dt <= total` holds, or when
 /// `ceil(total / dt)` is over 1e7 increments (the step's `INC` is that count plus one).
 pub fn write_step(mesh: &VolumeMesh, step: &Step) -> Result<String, Error> {
+    no_pyramids(mesh)?;
     let mut out = String::from("*STEP\n");
     match step {
         Step::Thermal { convection } => {
