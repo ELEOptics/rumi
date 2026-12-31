@@ -15,6 +15,7 @@
 - Amended: plan [#2171] ([#2173]): the plane, cylinder, cone and torus rows build `Surface` analytic kinds in their own parameters; `SPHERICAL_SURFACE` stays on `sphere_patch` until row AH ([#2189]); "Poles, seams, the whole sphere" takes known rows for an analytic surface's poles and "Pcurves" fits an analytic surface's segment trims (spike [#2172]); the user approves it on [#2173] (ADR-0012)
 - Amended: plan [#2051] ([#2158]): the fitted-closure paragraph (every joint measured, the largest gap's edge widened; AD's flipped `ORIENTED_EDGE` is refused), "Edge-use repair" and the `BadParameter` row (a same-sense edge use no loop reversal fixes is refused), as M2 built them (CR [#2147]; ADR-0045); the user approves it on [#2158] (ADR-0012)
 - Amended: plan [#3559] ([#3619]): where a `Singular` trim ends ("A B-spline surface" and the three passages that point to it): from the end of the trim before it to the start of the trim after it, short of the collapsed row by the file's own gap, as [#3611] built; the user approved it on [#3618] (`accept` of CR [#3617]; ADR-0012)
+- Amended: plan [#3559] ([#3624]): a `Singular` trim and a pole sample need not lie on the pole's row ("The integer test", the pole-sample rule and the passage that points to it, "A B-spline surface"); the user approved it on [#3621] (`accept` of CR [#3620]; ADR-0012)
 - Source: ISO 10303-21 (Part 21 syntax); ISO 10303-42 (geometry and topology representation: the entities and the
   `same_sense` / `orientation` semantics read below); ISO 10303-43 (`ITEM_DEFINED_TRANSFORMATION`); ISO 10303-41
   (product structure, `NEXT_ASSEMBLY_USAGE_OCCURRENCE`); AP214 (`AUTOMOTIVE_DESIGN`) and AP242 only for their
@@ -271,8 +272,8 @@ non-degenerate edges of the oracle). The reader inserts what `rumi-brep` needs.
   rule above inserts the `Singular` trim, and a `VERTEX_LOOP` at the apex is the apex's pole loop, one `Singular` trim
   turning against the rim (item 7 of "Seam-free analytic faces"; no seam edge is invented). A cone whose bound is a `VERTEX_LOOP` away from the apex, or a `VERTEX_LOOP` that is the face's lone
   bound, is `Unsupported`. A partial-turn face bounded by two generators that meet at the apex vertex (CTC 2 e2, face
-  #2513) reads through the pole-sample rule of "A cylinder, cone, sphere or torus: the lifted kind": each generator's apex sample takes the apex `v` and
-  the `u` of its neighbour, so the generator is a straight pcurve of constant `u`.
+  #2513) reads through the pole-sample rule of "A cylinder, cone, sphere or torus: the lifted kind": each generator's apex
+  sample keeps its own `v` and takes the `u` of its neighbour, so the generator is a straight pcurve of constant `u`.
 - A loop across the knot range's end (case B, plan [#1752]). A partial-turn face on a periodic surface whose
   vertices lie on both sides of `u = 0` (a cylinder fillet split at its seam: its vertices run from `-22.5` to
   `+22.5` degrees) is one loop that straddles the end of the knot range. Unwrapping a trim to its predecessor takes
@@ -409,8 +410,8 @@ interpolated, and the 65-sample acceptance of the previous text is gone with the
 edge at every `s` by construction; the edge's own distance from the surface is still the largest `|p - S(invert(p))|`
 over the trim's anchors and the 65 samples `s = k/64`, and when it exceeds `edge.tolerance` the edge is widened to it
 as ADR-0045 says, through `BrepBuilder::build()`'s edge-to-face widening, listed in `StepSolid::widened` where it
-passes the flag threshold). A pole sample (a point within the vertex's tolerance of a known row) is not inverted: it
-takes the pole's row and the angle of the trim's interior neighbour, as the previous rule did.
+passes the flag threshold). A pole sample (a point within the vertex's tolerance of a known row) has no angle
+of its own: it keeps its own `v` and takes the angle of the trim's interior neighbour.
 
 1. **The period by continuity.** Each trim of a loop takes the whole periods that make it start where the previous
    trim ends (within the two trims' `ParamTol`); the first trim of a loop takes the periods that put its start nearest
@@ -427,7 +428,7 @@ takes the pole's row and the angle of the trim's interior neighbour, as the prev
    one full turn as the circle-cursor test does). The fractional remainder is, per closed direction, the sum over the
    joints that are not a pole's of the joint's own step (the next start minus the previous end, the closing joint to
    the nearest period) times that joint's radius (the previous trim's end, [#2597]); the remainder is the larger
-   direction's sum. A pole's joint adds nothing to it: the `Singular` trim of zero length closes it ([#2567], [#2576]).
+   direction's sum. A pole's joint adds nothing to it: the `Singular` trim closes it ([#2567], [#2576]).
    Placement is separate from the test: where a loop has a pole joint before its closing joint, `u` stays continuous
    across the pole, so the lifted loop ends whole turns from where it started. Those turns (the last trim's end
    minus the first trim's start, rounded) are taken back at the first pole: the trims after it are lifted again that
@@ -460,7 +461,8 @@ bound, which `no_mass_residual_rises` allows by name).
 **A B-spline surface** keeps the fit of the previous text: inversion of 8 samples, global interpolation (A9.2,
 degree 3), doubling `N0` until the 65-sample check passes, and `PcurveFit` past 64 spans. A `Singular` trim is a
 degree-1 segment from the end of the trim before it to the start of the trim after it, on every surface: on the
-collapsed row when those ends are, and short of it by the file's own gap when they are not ([#3611]).
+collapsed row when those ends are, and short of it by the file's own gap when they are not ([#3611]). A pole loop's one
+trim (item 7 of "Seam-free analytic faces") has no neighbours and lies on the row.
 
 **The surface swap.** A face whose surface is not the one its edges lie on (plan [#1994]'s `surface_swap.step`:
 `nist_ftc_11_asme1_rb`'s plane face #115 given its neighbour's cylinder #72) is **refused**. Spike [#2279] found
@@ -765,3 +767,6 @@ Gmsh path to `rumi-step`.
 [#3617]: https://github.com/ELEOptics/rumi/issues/3617
 [#3618]: https://github.com/ELEOptics/rumi/issues/3618
 [#3619]: https://github.com/ELEOptics/rumi/issues/3619
+[#3620]: https://github.com/ELEOptics/rumi/issues/3620
+[#3621]: https://github.com/ELEOptics/rumi/issues/3621
+[#3624]: https://github.com/ELEOptics/rumi/issues/3624
