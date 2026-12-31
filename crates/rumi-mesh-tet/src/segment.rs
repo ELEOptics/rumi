@@ -213,6 +213,7 @@ pub(crate) fn recover_segments(
     st: &mut EdgeState,
     carried: Option<Patches>,
 ) -> Result<Patches, TetError> {
+    // The guard that ends the splits (E4-07 step 6.1): the paper gives their number no useful bound.
     let cap = 4 * work.boundary.values().map(Vec::len).sum::<usize>();
     // Step 6.0 is computed once; each split updates it (ADR-0056).
     let mut found = carried.unwrap_or_else(|| patches(work));

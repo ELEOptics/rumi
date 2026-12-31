@@ -24,6 +24,7 @@ use crate::edges::EdgeCache;
 use rumi_brep::query::{face_normal, surface_periods, wrap_period};
 use rumi_brep::{Brep, FaceId};
 use rumi_core::Error;
+use rumi_core::tolerance::OVERLAY_AREA_FACTOR;
 use rumi_core::units::{Param, Point3};
 use spade::handles::FixedVertexHandle;
 use spade::{
@@ -1016,7 +1017,8 @@ pub(crate) fn size<P: Plane + ?Sized>(
     };
     let used = node_of.len() - boundary;
     let h = sizing.max_edge.value();
-    let area = 1.5 * (3f64.sqrt() / 4.0) * h * h;
+    // The overlay triangulates bonded faces again, and by the same rule.
+    let area = OVERLAY_AREA_FACTOR.ratio().value() * (3f64.sqrt() / 4.0) * h * h;
     let Some(room) = params.max_points_per_face.checked_sub(used) else {
         return Err(over());
     };
