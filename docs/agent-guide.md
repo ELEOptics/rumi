@@ -318,7 +318,7 @@ jobs than the computer has cores don't finish sooner. A direct call doesn't wait
 
 Each job runs in a process of its own. `cancel` ends that process, so its processor time and memory are free again, and removes the unfinished run. A job that crashes or runs
 out of memory is `failed` as `internal`, and the server goes on. After an update of rumi, start the server again: until then a job runs inside the old server, and when you
-cancel it, the answer has `"runs_on": true`, because it can't be stopped.
+cancel it, the answer has `"runs_on": true`, because it can't be stopped. A job with `max_cpu_s` fails as `io` until then.
 
 ## Errors
 

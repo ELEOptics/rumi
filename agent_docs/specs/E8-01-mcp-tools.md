@@ -492,8 +492,8 @@ submit --> running --> done        (run_id set)
 - `done`, `failed` and `cancelled` are final. `status` never blocks.
 - `cancel` on `running` sets `cancelled` and ends the job's process, and Gmsh with it. The unfinished run directory is removed. A run that the job had finished before, as a
   thermal call's mesh, stays valid and is reused. `cancel` doesn't wait for the process to end. `cancel` on a final state changes nothing and returns that state.
-- When the server's program file was removed or replaced since the server was started, a job runs on a thread of the server. `cancel` then drops its result and answers with
-  `"runs_on": true`: the job runs to its end, and its run directory stays valid.
+- When the server's program file was removed or replaced since the server was started, a job without `max_cpu_s` runs on a thread of the server. `cancel` then drops its
+  result and answers with `"runs_on": true`: the job runs to its end, and its run directory stays valid.
 - A job whose process ends without an answer, as in a crash or for lack of memory, is `failed` with the kind `internal`. The server and its other jobs go on.
 - The table lives as long as the server process. A job id from an earlier process is `unknown_job`.
 - The CLI has no job table: `rumi` runs each tool to completion in its process, and `submit`, `status`,
