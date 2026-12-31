@@ -57,9 +57,9 @@ of pyramids lets lens and barrel share nodes, so there is no tie.
 
 ## Consequences
 
-- Every solver, checker, writer and reader has a new cell kind to take or to refuse by name. Convection, flux,
-  pressure, gravity by region, transient and modal runs on a mesh with pyramids are refused. Quadratic pyramids are not
-  built.
+- Every solver, checker, writer and reader has a new cell kind to take or to refuse by name. Convection, flux and power
+  on a face with quads (a lens's face) are refused; on a barrel face they are solved. Transient and modal runs, pressure
+  and gravity by region on a mesh with pyramids are refused. Quadratic pyramids are not built.
 - A consumer that lists every field of `VolumeMesh` no longer compiles.
 - Revisit if a mean temperature on an `opt:` face is outside R9's band of the all-tet value, if rumi and CalculiX differ
   at an `opt:` corner node by more than `XCHECK_T` on the same mesh, or if the layer is refused or invalid on another
@@ -67,7 +67,8 @@ of pyramids lets lens and barrel share nodes, so there is no tie.
 
 ## What is measured, and what is not
 
-From plan [#3571] and the spike [#3575] (`ccx` 2.23; scripts, not rumi).
+From plan [#3571] and the spike [#3575] (`ccx` 2.23; scripts, not rumi), but for the two rows that name rumi, which are
+M1's acceptance tests (`crates/rumi-cli/tests/hex_cooke.rs`).
 
 | Question | Answer |
 | -- | -- |
@@ -75,12 +76,13 @@ From plan [#3571] and the spike [#3575] (`ccx` 2.23; scripts, not rumi).
 | Are Gmsh's own pyramids valid on the Cooke? | No: at 1 / 0.5 mm, 112 / 348 faces have both cells on one side, and a linear temperature is off by up to 0.085 / 0.040 K |
 | Is our layer valid there? | 216 / 864 pyramids, one per rim quad; no such face; linear temperature off by 5e-6 K, the print precision |
 | Mean temperature, joined at 0.5 mm, against the extrapolated all-tet value | `opt:0` 0.081 K off (band 0.099), `opt:4` 0.001 K (0.155) |
+| The same mean, solved by rumi | `opt:0` 0.078 K off (band 0.099), `opt:4` 0.001 K (0.155) |
+| rumi against CalculiX on the joined mesh at 1 mm, the largest difference at an `opt:` corner node | 5.9e-5 K (`XCHECK_T` is 1e-3 K) |
 | The pyramid element's own share of a mean | At most 3.7e-4 K (each pyramid replaced by two tets) |
 
 `opt:0` is close: against an all-tet reference improved by Gmsh's Netgen optimiser it is outside (0.050 K off, band
 0.016), and no finer run says which reference is right. Not known: why Gmsh's pyramids overlap. The height rule of the
-apex is tried on the Cooke only. Not yet run: the comparison with CalculiX on the joined Cooke, anything structural on
-it, and rumi's own solve.
+apex is tried on the Cooke only. Not yet run: anything structural on the joined Cooke.
 
 ## Verdict
 
