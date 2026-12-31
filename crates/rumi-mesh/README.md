@@ -38,6 +38,12 @@ IO and the mesh checkers are E4-02.
   tag or region name in both meshes is `Error::Failed { what: "merge" }` naming it; so is a mesh whose `regions` is not one per cell
   (the error names the mesh and both counts).
 
+- `merge::weld(a, tag_a, b, tag_b, reach) -> Result<VolumeMesh, rumi_core::Error>` (ADR-0106): `merge` with `b`'s quad face `tag_b`
+  joined to `a`'s `tag_a`. Each node of `b`'s face becomes the nearest node of `a`'s, whose position and id are kept; the two tags, now
+  interior, are dropped. `Error::Failed { what: "weld" }`, naming both tags, when a tag has no quad or has triangles, the faces differ in
+  quads or nodes, a node is over `reach` (a `Length`) from its nearest (the worst distance is named), two take the same node, or the
+  quads are not carried onto `a`'s. Moving `b`'s nodes can fold a cell of `b`: the caller runs `rumi-validate`'s checks.
+
 - `merge::drop_regions(mesh, regions) -> Result<VolumeMesh, rumi_core::Error>`: `mesh` without the cells of `regions`, the boundary faces
   only they bound and the nodes only they use (ids renumbered, `tet_mids` and `boundary_mids` with them). Each face a kept cell shared with a
   dropped one is tagged `<kept region>:<dropped region>`, wound outward from the kept cell, with mid-edge nodes when the mesh has them. An

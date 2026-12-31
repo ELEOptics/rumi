@@ -1,6 +1,9 @@
-//! [`merge`]: two meshes as one; [`drop_regions`]: a mesh without some regions.
+//! [`merge`]: two meshes as one; [`weld`]: two as one that shares the nodes of a quad face; [`drop_regions`]: a
+//! mesh without some regions.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use rumi_core::{Length, Point3};
 
 use crate::VolumeMesh;
 
@@ -114,6 +117,142 @@ pub fn merge(a: &VolumeMesh, b: &VolumeMesh) -> Result<VolumeMesh, rumi_core::Er
             .collect(),
         boundary_mids: tags(&a.boundary_mids, &b.boundary_mids, off),
     })
+}
+
+/// [`merge`] of `a` and `b` with `b`'s face `tag_b` joined to `a`'s face `tag_a`: each node of `b`'s face becomes the
+/// nearest node of `a`'s, whose position is kept, and the two tags, now interior, are dropped. `a`'s node ids do not
+/// change; `b`'s other nodes follow in their order.
+///
+/// Both faces are quads only. It is `Error::Failed { what: "weld" }`, naming the two tags, when a tag has no quad
+/// or has triangles, the faces differ in quads or nodes, a node of `b`'s face is over `reach` from its nearest
+/// (the worst distance is named), two take the same node, or the quads are not carried onto `a`'s (either
+/// winding). [`merge`]'s own refusals stand.
+///
+/// Moving `b`'s nodes can fold a cell of `b`. No cell is checked here: run `rumi-validate` on the result.
+pub fn weld(
+    a: &VolumeMesh,
+    tag_a: &str,
+    b: &VolumeMesh,
+    tag_b: &str,
+    reach: Length,
+) -> Result<VolumeMesh, rumi_core::Error> {
+    let failed = |detail: String| rumi_core::Error::Failed {
+        what: "weld",
+        detail: format!("{tag_b} onto {tag_a}: {detail}"),
+    };
+    let face = |m: &VolumeMesh, tag: &str| {
+        let triangles = m.boundary.get(tag).map_or(0, Vec::len);
+        let quads = m.boundary_quads.get(tag).cloned().unwrap_or_default();
+        if quads.is_empty() || triangles > 0 {
+            return Err(failed(format!(
+                "face {tag} has {} quads and {triangles} triangles; a weld takes quads only",
+                quads.len()
+            )));
+        }
+        let nodes: BTreeSet<usize> = quads.iter().flatten().copied().collect();
+        Ok((quads, nodes))
+    };
+    let (quads_a, nodes_a) = face(a, tag_a)?;
+    let (quads_b, nodes_b) = face(b, tag_b)?;
+    if (quads_a.len(), nodes_a.len()) != (quads_b.len(), nodes_b.len()) {
+        return Err(failed(format!(
+            "{tag_a} has {} quads on {} nodes, {tag_b} has {} quads on {} nodes",
+            quads_a.len(),
+            nodes_a.len(),
+            quads_b.len(),
+            nodes_b.len()
+        )));
+    }
+
+    // Each node of `b`'s face, its nearest of `a`'s.
+    let distance = |p: Point3, q: Point3| {
+        (p.x.value() - q.x.value())
+            .hypot(p.y.value() - q.y.value())
+            .hypot(p.z.value() - q.z.value())
+    };
+    let mut onto: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut worst: f64 = 0.;
+    for &n in &nodes_b {
+        let (d, m) = nodes_a
+            .iter()
+            .map(|&m| (distance(b.nodes[n], a.nodes[m]), m))
+            .min_by(|x, y| x.0.total_cmp(&y.0))
+            .expect("a face with a quad has nodes");
+        worst = worst.max(d);
+        onto.insert(n, m);
+    }
+    if worst > reach.value() {
+        return Err(failed(format!(
+            "a node would move {worst} mm, over the reach of {} mm",
+            reach.value()
+        )));
+    }
+    let taken: BTreeSet<usize> = onto.values().copied().collect();
+    if taken.len() != onto.len() {
+        return Err(failed(format!(
+            "not one to one: the {} nodes of {tag_b} are nearest to only {} nodes of {tag_a}",
+            onto.len(),
+            taken.len()
+        )));
+    }
+    // A quad as the least of its rotations in both windings.
+    let canonical = |q: [usize; 4]| {
+        (0..4)
+            .flat_map(|r| {
+                let at = |k: usize| q[(r + k) % 4];
+                [[at(0), at(1), at(2), at(3)], [at(0), at(3), at(2), at(1)]]
+            })
+            .min()
+            .expect("eight windings")
+    };
+    let mut want: Vec<_> = quads_a.iter().map(|q| canonical(*q)).collect();
+    let mut got: Vec<_> = quads_b
+        .iter()
+        .map(|q| canonical(q.map(|n| onto[&n])))
+        .collect();
+    want.sort_unstable();
+    got.sort_unstable();
+    if want != got {
+        return Err(failed("the quads do not match".to_string()));
+    }
+
+    // The merged mesh with `b`'s face nodes replaced by `a`'s and dropped.
+    let mut mesh = merge(a, b)?;
+    let off = a.nodes.len();
+    let mut nodes = a.nodes.clone();
+    let mut new_id: Vec<usize> = (0..off).collect();
+    for (n, p) in b.nodes.iter().enumerate() {
+        new_id.push(match onto.get(&n) {
+            Some(&m) => m,
+            None => {
+                nodes.push(*p);
+                nodes.len() - 1
+            }
+        });
+    }
+    mesh.nodes = nodes;
+    fn renumber<'a, const N: usize>(
+        cells: impl IntoIterator<Item = &'a mut [usize; N]>,
+        new_id: &[usize],
+    ) {
+        for cell in cells {
+            *cell = cell.map(|n| new_id[n]);
+        }
+    }
+    for tag in [tag_a, tag_b] {
+        mesh.boundary.remove(tag);
+        mesh.boundary_quads.remove(tag);
+        mesh.boundary_mids.remove(tag);
+    }
+    renumber(&mut mesh.tets, &new_id);
+    renumber(&mut mesh.hexes, &new_id);
+    renumber(&mut mesh.wedges, &new_id);
+    renumber(&mut mesh.pyramids, &new_id);
+    renumber(&mut mesh.tet_mids, &new_id);
+    renumber(mesh.boundary.values_mut().flatten(), &new_id);
+    renumber(mesh.boundary_quads.values_mut().flatten(), &new_id);
+    renumber(mesh.boundary_mids.values_mut().flatten(), &new_id);
+    Ok(mesh)
 }
 
 /// The local corners of the face opposite each corner of a positively oriented tet (VTK_TETRA), counter-clockwise
@@ -287,7 +426,6 @@ pub fn drop_regions(mesh: &VolumeMesh, regions: &[&str]) -> Result<VolumeMesh, r
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rumi_core::{Length, Point3};
     use std::collections::BTreeMap;
 
     fn p(x: f64, y: f64, z: f64) -> Point3 {
@@ -605,5 +743,251 @@ mod tests {
             drop_regions(&boxes, &["b"]).unwrap() == first,
             "a second call"
         );
+    }
+
+    type Grid = [usize; 3];
+
+    /// `n` hexes along i, j and k, node `(i, j, k)` at `at(i, j, k)`, i closed on itself when `ring`. One region,
+    /// and the faces at `k = 0` and `k = n[2]` tagged `<region>:k0` and `<region>:k1`, the rest `<region>:side`,
+    /// each wound outward.
+    fn block(region: &str, n: Grid, ring: bool, at: impl Fn(Grid) -> Point3) -> VolumeMesh {
+        let ni = if ring { n[0] } else { n[0] + 1 };
+        let id = |i: usize, j: usize, k: usize| i % ni + ni * (j + (n[1] + 1) * k);
+        let mut m = VolumeMesh::default();
+        for k in 0..=n[2] {
+            for j in 0..=n[1] {
+                for i in 0..ni {
+                    m.nodes.push(at([i, j, k]));
+                }
+            }
+        }
+        for k in 0..n[2] {
+            for j in 0..n[1] {
+                for i in 0..n[0] {
+                    let c = |k| {
+                        [
+                            id(i, j, k),
+                            id(i + 1, j, k),
+                            id(i + 1, j + 1, k),
+                            id(i, j + 1, k),
+                        ]
+                    };
+                    let (lo, hi) = (c(k), c(k + 1));
+                    let h = [lo[0], lo[1], lo[2], lo[3], hi[0], hi[1], hi[2], hi[3]];
+                    m.hexes.push(h);
+                    m.regions.push(region.to_string());
+                    let sides = [
+                        (k == 0, "k0", [0, 3, 2, 1]),
+                        (k + 1 == n[2], "k1", [4, 5, 6, 7]),
+                        (j == 0, "side", [0, 1, 5, 4]),
+                        (!ring && i + 1 == n[0], "side", [1, 2, 6, 5]),
+                        (j + 1 == n[1], "side", [2, 3, 7, 6]),
+                        (!ring && i == 0, "side", [3, 0, 4, 7]),
+                    ];
+                    for (outer, name, f) in sides {
+                        if outer {
+                            m.boundary_quads
+                                .entry(format!("{region}:{name}"))
+                                .or_default()
+                                .push(f.map(|l| h[l]));
+                        }
+                    }
+                }
+            }
+        }
+        m
+    }
+
+    /// A brick of unit cubes, `nx` by `ny` by one, from `(0, y0, z0)`.
+    fn brick(region: &str, nx: usize, ny: usize, y0: f64, z0: f64) -> VolumeMesh {
+        block(region, [nx, ny, 1], false, |[i, j, k]| {
+            p(i as f64, y0 + j as f64, z0 + k as f64)
+        })
+    }
+
+    const SECTORS: usize = 12;
+
+    /// A ring of hexes between radii `r0` and `r1`, `rows` high in z, turned by `turn` rad. `k` runs inward in
+    /// radius (from `r1`), so `<region>:k0` is the outer face and `<region>:k1` the inner one.
+    fn annulus(region: &str, r0: f64, r1: f64, rows: usize, z0: f64, turn: f64) -> VolumeMesh {
+        block(region, [SECTORS, rows, 1], true, |[i, j, k]| {
+            let t = turn + std::f64::consts::TAU * i as f64 / SECTORS as f64;
+            let r = [r1, r0][k];
+            p(r * t.cos(), r * t.sin(), z0 + 0.5 * j as f64)
+        })
+    }
+
+    /// Each face of the hexes is shared by two of them or is one boundary quad, and no boundary quad is interior.
+    fn assert_closed(m: &VolumeMesh) {
+        let key = |mut f: [usize; 4]| {
+            f.sort_unstable();
+            f
+        };
+        let mut faces: BTreeMap<[usize; 4], usize> = BTreeMap::new();
+        for h in &m.hexes {
+            for f in [
+                [0, 3, 2, 1],
+                [4, 5, 6, 7],
+                [0, 1, 5, 4],
+                [1, 2, 6, 5],
+                [2, 3, 7, 6],
+                [3, 0, 4, 7],
+            ] {
+                *faces.entry(key(f.map(|l| h[l]))).or_default() += 1;
+            }
+        }
+        let mut open: Vec<_> = faces
+            .iter()
+            .filter(|(_, n)| **n == 1)
+            .map(|(f, _)| *f)
+            .collect();
+        assert!(faces.values().all(|n| *n <= 2));
+        let mut tagged: Vec<_> = m
+            .boundary_quads
+            .values()
+            .flatten()
+            .map(|q| key(*q))
+            .collect();
+        open.sort_unstable();
+        tagged.sort_unstable();
+        assert_eq!(
+            open, tagged,
+            "the unshared faces are exactly the tagged ones"
+        );
+        let used: BTreeSet<usize> = m.hexes.iter().flatten().copied().collect();
+        assert_eq!(used.len(), m.nodes.len(), "every node is a cell's");
+    }
+
+    fn mm(x: f64) -> Length {
+        Length::new(x)
+    }
+
+    #[test]
+    fn two_bricks_weld_into_one_closed_mesh() {
+        // oracle: arithmetic (3 x 2 faces share 12 nodes: 24 + 24 - 12 = 36)
+        let a = brick("a", 3, 2, 0., 0.);
+        let mut b = brick("b", 3, 2, 0., 1.);
+        for n in &mut b.nodes {
+            n.x = mm(n.x.value() + 1e-3); // within reach: a's positions are kept
+        }
+        let m = weld(&a, "a:k1", &b, "b:k0", mm(3e-3)).unwrap();
+        assert_eq!(m.nodes.len(), 36);
+        assert_eq!(m.nodes[..24], a.nodes[..]);
+        assert_eq!(m.hexes.len(), 12);
+        assert_eq!(m.regions, [["a"; 6], ["b"; 6]].concat());
+        assert_eq!(
+            m.face_tags(),
+            ["a:k0", "a:side", "b:k1", "b:side"],
+            "the welded faces are interior"
+        );
+        assert_closed(&m);
+    }
+
+    #[test]
+    fn a_tet10_and_pyramid_mesh_keeps_its_mid_edge_nodes() {
+        // oracle: property `a`'s ids and positions are kept, so its mid-edge tables are unchanged
+        // A pyramid on the square z = 0 with its apex below, and a Tet10 apart from it; `b` is one hex on top.
+        let corners = [(0., 0.), (1., 0.), (1., 1.), (0., 1.)];
+        let mut a = VolumeMesh {
+            nodes: corners.iter().map(|&(x, y)| p(x, y, 0.)).collect(),
+            ..VolumeMesh::default()
+        };
+        a.nodes.push(p(0.5, 0.5, -1.));
+        a.pyramids = vec![[0, 1, 2, 3, 4]];
+        a.boundary_quads.insert("rim:a".into(), vec![[0, 1, 2, 3]]);
+        let mut tet = bonded_pair();
+        for n in &mut tet.nodes {
+            n.x = mm(n.x.value() + 5.);
+        }
+        a.tets = vec![tet.tets[0].map(|n| n + 5)];
+        a.tet_mids = vec![tet.tet_mids[0].map(|n| n + 5)];
+        a.nodes.extend(&tet.nodes);
+        a.boundary.insert(
+            "outer".into(),
+            vec![tet.boundary["outer_a"][0].map(|n| n + 5)],
+        );
+        a.boundary_mids.insert(
+            "outer".into(),
+            vec![tet.boundary_mids["outer_a"][0].map(|n| n + 5)],
+        );
+        a.regions = vec!["a".into(), "a".into()];
+        let b = brick("b", 1, 1, 0., 0.);
+        let m = weld(&a, "rim:a", &b, "b:k0", mm(3e-3)).unwrap();
+        assert_eq!(m.nodes.len(), a.nodes.len() + 4);
+        assert_eq!(m.nodes[..a.nodes.len()], a.nodes[..]);
+        assert_eq!(m.tets, a.tets);
+        assert_eq!(m.tet_mids, a.tet_mids);
+        assert_eq!(m.pyramids, a.pyramids);
+        assert_eq!(m.boundary, a.boundary);
+        assert_eq!(m.boundary_mids, a.boundary_mids);
+        let n = a.nodes.len();
+        assert_eq!(m.hexes, [[0, 1, 2, 3, n, n + 1, n + 3, n + 2]]);
+    }
+
+    /// `weld`'s refusal, as text.
+    fn refusal(a: &VolumeMesh, b: &VolumeMesh, reach: f64) -> String {
+        let e = weld(a, "a:k1", b, "b:k0", mm(reach)).expect_err("refused");
+        assert!(
+            matches!(&e, rumi_core::Error::Failed { what: "weld", .. }),
+            "{e}"
+        );
+        let e = e.to_string();
+        assert!(e.contains("a:k1") && e.contains("b:k0"), "{e}");
+        e
+    }
+
+    #[test]
+    fn a_grid_with_one_more_row_is_refused_naming_the_counts() {
+        // oracle: arithmetic (3 x 2 = 6 quads on 12 nodes, 3 x 3 = 9 quads on 16)
+        let e = refusal(&brick("a", 3, 2, 0., 0.), &brick("b", 3, 3, 0., 1.), 3e-3);
+        for count in ["6 quads", "12 nodes", "9 quads", "16 nodes"] {
+            assert!(e.contains(count), "{count}: {e}");
+        }
+    }
+
+    #[test]
+    fn a_grid_shifted_by_a_row_is_refused_naming_the_distance() {
+        // oracle: arithmetic (the far row is 1 mm from the nearest node of `a`)
+        let (a, b) = (brick("a", 3, 2, 0., 0.), brick("b", 3, 2, 1., 1.));
+        let e = refusal(&a, &b, 3e-3);
+        assert!(e.contains("1 mm"), "{e}");
+        // and no reach makes it one to one
+        let e = refusal(&a, &b, 10.);
+        assert!(e.contains("12 nodes") && e.contains("8 nodes"), "{e}");
+    }
+
+    #[test]
+    fn a_ring_turned_by_a_third_of_a_cell_is_refused_naming_the_distance() {
+        // oracle: closed form (the chord of a third of a 30 deg sector on radius 1 mm: 2 sin(5 deg) = 0.174311 mm)
+        let a = annulus("a", 1., 2., 2, 0., 0.);
+        // `a`'s inner face is the radius `b`'s outer face is on.
+        let third = std::f64::consts::TAU / (3. * SECTORS as f64);
+        let b = annulus("b", 0.5, 1., 2, 0., third);
+        let e = refusal(&a, &b, 3e-3);
+        assert!(e.contains("0.1743"), "{e}");
+        // the distance is all that is wrong: a longer reach pulls it into place
+        let m = weld(&a, "a:k1", &b, "b:k0", mm(0.2)).unwrap();
+        assert_closed(&m);
+    }
+
+    #[test]
+    fn quads_that_do_not_match_are_refused() {
+        // oracle: property the welded quads of `b` are quads of `a`
+        let (a, mut b) = (brick("a", 2, 1, 0., 0.), brick("b", 2, 1, 0., 1.));
+        b.boundary_quads.get_mut("b:k0").unwrap()[0].swap(0, 1);
+        let e = refusal(&a, &b, 3e-3);
+        assert!(e.contains("quads do not match"), "{e}");
+    }
+
+    #[test]
+    fn a_tag_with_no_quads_or_with_triangles_is_refused_naming_it() {
+        // oracle: the item's behaviour (two quad faces; a refusal names what is wrong)
+        let (a, b) = (brick("a", 1, 1, 0., 0.), brick("b", 1, 1, 0., 1.));
+        let e = weld(&a, "nope", &b, "b:k0", mm(3e-3)).unwrap_err();
+        assert!(e.to_string().contains("nope"), "{e}");
+        let mut tri = a.clone();
+        tri.boundary.insert("a:k1".into(), vec![[4, 5, 6]]);
+        let e = refusal(&tri, &b, 3e-3);
+        assert!(e.contains("1 triangle"), "{e}");
     }
 }
