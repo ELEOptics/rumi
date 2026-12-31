@@ -262,42 +262,58 @@ fn a_bar_that_hangs_by_a_corner_has_three_rigid_modes_and_no_false_one() {
     }
 }
 
-/// Given 20 clamped bars of 800 mm, each 1% longer than the one before, beside a clamped cube; when one mode is asked for; then it is refused, or
-/// it is the longest bar's alone: a shape that still has other bars in it is not finished.
-/// oracle: property parts that do not touch have no mode in common; reference the longest bar alone
-#[test]
-fn close_modes_of_many_bars_are_finished_or_refused() {
+/// Twenty clamped bars of `length` mm, each longer than the one before by `more` of the first's length, beside a clamped cube: the frequency of the
+/// first mode and the share of its shape that is not in the longest bar, or `None` where the solve does not converge. The frequency is checked
+/// against the longest bar's alone.
+fn first_of_twenty_bars(length: usize, more: f64) -> Option<f64> {
+    let (cells, step, _) = bar(length);
+    let stretched = |i: u8| [step[0], step[1], step[2] * (1.0 + more * f64::from(i))];
     let mut model = Model::default();
-    let (cells, step, _) = bar(800);
-    let mut first = Vec::new();
-    for i in 0..20u8 {
-        let mut step = step;
-        step[2] *= 1.0 + 0.01 * f64::from(i);
-        first.push(model.add((cells, step, [-5.0 * f64::from(i), 0.0, 0.0]), LIGHT, true));
+    let mut longest = 0;
+    for i in 0..20 {
+        let at = [-5.0 * f64::from(i), 0.0, 0.0];
+        longest = model.add((cells, stretched(i), at), LIGHT, true);
     }
+    let nodes = model.mesh.nodes.len() - longest;
     model.add(CUBE, HEAVY, true);
     let mut alone = Model::default();
-    let mut longest_step = step;
-    longest_step[2] *= 1.19;
-    alone.add((cells, longest_step, [0.0; 3]), LIGHT, true);
+    alone.add((cells, stretched(19), [0.0; 3]), LIGHT, true);
     let want = alone.solve(1).expect("the longest bar alone");
     let modes = match model.solve(1) {
         Ok(modes) => modes,
-        Err(Error::Modes { .. }) => return,
+        Err(Error::Modes { detail }) => {
+            println!("{detail}");
+            return None;
+        }
         Err(e) => panic!("{e}"),
     };
+    agree(&hz(&modes), &hz(&want));
     let mut others = modes.shape[0].clone();
-    let longest = first[19];
-    let bar_nodes = 4 * (cells[2] + 1);
-    others[longest..longest + bar_nodes].fill([Ratio::new(0.0); 3]);
+    others[longest..longest + nodes].fill([Ratio::new(0.0); 3]);
     let share = model.mass(&others, &others).sqrt();
     println!(
-        "{:?} Hz, {share:.1e} of the shape is not the longest bar's",
-        hz(&modes)
+        "{length} mm, {more} longer each: {share:.1e} of the shape is not the longest bar's, {} iterations",
+        modes.iterations
     );
-    agree(&hz(&modes), &hz(&want));
-    assert!(
-        share <= FINISHED_SHAPE,
-        "{share} of the shape is not the longest bar's"
-    );
+    Some(share)
+}
+
+/// Given 20 bars of 800 mm, each 1% longer than the one before, beside a heavy cube; when one mode is asked for; then it is refused, or it is the
+/// longest bar's alone: a shape that still has other bars in it is not finished.
+/// oracle: property parts that do not touch have no mode in common; reference the longest bar alone
+#[test]
+fn close_modes_of_many_bars_are_finished_or_refused() {
+    if let Some(share) = first_of_twenty_bars(800, 0.01) {
+        assert!(share <= FINISHED_SHAPE, "{share}");
+    }
+}
+
+/// Given 20 bars of 200 mm, each 0.01% longer than the one before, beside a heavy cube, whose rounding does not keep them from the residual asked
+/// for; when one mode is asked for; then it is as finished as the residual promises, and not less so because its own scale lets it pass earlier.
+/// oracle: property as above; measurement 1.6e-4 with the solver before #3662, which judged every mode by the mesh's scale, and 1.8e-3 with an allowance
+/// of ten times the residual for every mode
+#[test]
+fn a_mode_that_rounding_does_not_hide_is_as_finished_as_asked() {
+    let share = first_of_twenty_bars(200, 1e-4).expect("a solve that converges");
+    assert!(share <= FINISHED_SHAPE, "{share}");
 }

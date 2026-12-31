@@ -45,9 +45,10 @@ fn guard(count: usize) -> usize {
 /// the Optimal Preconditioned Eigensolver, SIAM J. Sci. Comput. 23, 2001). A solve that ends before does not depend on it.
 const SLOW: usize = 20;
 
-/// How many times the residual asked for a mode may miss balance by through the inverse, `‖φ − (λ + μ) (K + μ M)⁻¹ M φ‖_M · (λ + μ) / λ`, when only
-/// its own scale lets its residual pass (dimensionless). Rounding limits this measure as well: with 3 times, 13 of 120 measured bars of up to 800
-/// times their thickness stay refused, with 10 times 5; with 100 times, bars of nearly equal length mix by more than 1e-3.
+/// A mode that only its own scale lets pass must also balance through the inverse: `‖φ − (λ + μ) (K + μ M)⁻¹ M φ‖_M · (λ + μ) / λ` is at most the
+/// residual asked for, or [`MODAL_ROUND_OFF`] of its scale over its eigenvalue where that is more, but never more than this many times the residual
+/// (dimensionless). Rounding limits this measure as well: with 3 times, 13 of 120 measured bars of up to 800 times their thickness stay refused, with
+/// 10 times 6; with 100 times, bars of nearly equal length mix by more than 1e-3.
 /// Proposed in change request #3662, which asks for it as a constant of `rumi_core::tolerance`; it moves there if that is accepted.
 const INVERSE_OVER_RESIDUAL: f64 = 10.0;
 
@@ -597,7 +598,10 @@ fn iterate_to(
                     .collect();
                 let size = dot(&e, &m.apply(&e)).max(0.0).sqrt();
                 let inverse = size * (lambda[i] + mu) / lambda[i].abs();
-                residual[i] = residual[i].max(inverse / INVERSE_OVER_RESIDUAL);
+                // Rounding leaves this much of the share as well, by which the mode may miss what is wanted, up to a limit.
+                let rounding = MODAL_ROUND_OFF.ratio().value() * scales[i] / lambda[i].abs();
+                let times = (rounding / wanted).clamp(1.0, INVERSE_OVER_RESIDUAL);
+                residual[i] = residual[i].max(inverse / times);
             }
         }
         // Each eigenvalue's change over the change allowed. A rigid-body mode's value is round-off, reported as zero: only its residual counts.
