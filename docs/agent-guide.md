@@ -39,7 +39,7 @@ reads the request from stdin.
 
 | Tool | Request | Prints |
 | -- | -- | -- |
-| `mesh` | `step_path` or `parts` (parts built from parameters, `mesher: inhouse` only: `kind` `disc`, `capped_disc`, `barrel`, `spacer` or `retainer`, a `name`, and the fields `rumi tools` lists; a disc's front and a capped disc's caps are the `front_tag` and `back_tag` you give, such as `opt:0` (default `<name>:front`, `<name>:back`), every other face `<name>:<face>`; Tet4 or Tet10), `size_mm` (the target edge length, not a bound on every edge: Gmsh's `Mesh.MeshSizeMax`; in-house, curves are cut to at most it, and the surface and the interior are refined towards it, so most edges end within `size_mm / sqrt 2` to `sqrt 2 size_mm`, ADR-0071; where the surface is finer than `size_mm`, the in-house interior grows from the surface's edge length by at most `growth` mm per mm, 0.35 when not given, ADR-0083), `order` (required: `quadratic` for a displacement, a stress or a frequency, `linear` for a temperature; see below), optional `boolean_tolerance_mm` (default 0.001, the import boolean tolerance), optional `mesher` (`gmsh` default, or `inhouse`: one or several solids, Tet4 or Tet10; several become one bonded mesh, and two solids of one product are `not_implemented`; `thermal_steady` and `thermal_transient` take it too, and the thermal run's upstream is the in-house mesh run), optional `faces` (`inhouse` with a `step_path` only: names a STEP's faces by geometry, below), optional `chord_mm` and `chord_by_tag` (`inhouse` only: the chord of every face, and `[{"tag", "chord_mm"}]` for the faces of a mesh tag, in mm, at most `size_mm`, finer than 0.01 allowed; default max(0.01, 0.001 `size_mm`); the surface mesh holds it, and so does the volume mesh, which splits a wall quad left on its other diagonal past it, except on a bonded face, #3364), optional `hex_solids` (`gmsh` with a `step_path` and `order: quadratic` only; see Hex lenses) | the run id |
+| `mesh` | `step_path` or `parts` (parts built from parameters, `mesher: inhouse` only: `kind` `disc`, `capped_disc`, `barrel`, `spacer` or `retainer`, a `name`, and the fields `rumi tools` lists; a disc's front and a capped disc's caps are the `front_tag` and `back_tag` you give, such as `opt:0` (default `<name>:front`, `<name>:back`), every other face `<name>:<face>`; Tet4 or Tet10), `size_mm` (the target edge length, not a bound on every edge: Gmsh's `Mesh.MeshSizeMax`; in-house, curves are cut to at most it, and the surface and the interior are refined towards it, so most edges end within `size_mm / sqrt 2` to `sqrt 2 size_mm`, ADR-0071; where the surface is finer than `size_mm`, the in-house interior grows from the surface's edge length by at most `growth` mm per mm, 0.35 when not given, ADR-0083), `order` (required: `quadratic` for a displacement, a stress or a frequency, `linear` for a temperature; see below), optional `boolean_tolerance_mm` (default 0.001, the import boolean tolerance), optional `mesher` (`gmsh` default, or `inhouse`: one or several solids, Tet4 or Tet10; several become one bonded mesh, and two solids of one product are `not_implemented`; `thermal_steady` and `thermal_transient` take it too, and the thermal run's upstream is the in-house mesh run), optional `faces` (`inhouse` with a `step_path` only: names a STEP's faces by geometry, below), optional `chord_mm` and `chord_by_tag` (`inhouse` only: the chord of every face, and `[{"tag", "chord_mm"}]` for the faces of a mesh tag, in mm, at most `size_mm`, finer than 0.01 allowed; default max(0.01, 0.001 `size_mm`); the surface mesh holds it, and so does the volume mesh, which splits a wall quad left on its other diagonal past it, except on a bonded face, #3364), optional `hex_solids` (`gmsh` with a `step_path` and `order: quadratic` only: lenses named in the STEP or given by their dimensions; see Hex lenses) | the run id |
 | `inspect` | `mesh_run_id`, `worst` (default 10) | the run id, then the report |
 | `thermal_steady` | `mesh` (the object above), `fixed`, `fixed_faces`, `convection`, `flux`, `power`, `conductivity_w_per_m_k`, `conductivity_tensors`, `heat_generation_w_per_m3`, `heat_source`, `export`, `joints` | the run id |
 | `thermal_transient` | `mesh` (the object above), `fixed`, `convection`, `conductivity_w_per_m_k`, `heat_generation_w_per_m3` (as `thermal_steady`; no other steady field), `t0_k` (the uniform start), `dt_s` (the step), `output_times_s` (ascending, each a multiple of `dt_s`, no two on one step, the last at most 1e8 steps of `dt_s`), `density_kg_per_m3`, `specific_heat_j_per_kg_k` (one entry per region) | the run id |
@@ -62,8 +62,8 @@ there straighter, which moves some nodes off the part's surface (ADR-0100). A wa
 left and by about how much. Every tool takes the repaired mesh, but its shape is a little flatter there than the part's. When such a
 face has to be exact, as an optical surface may, use `mesher: inhouse` or a smaller `size_mm`. The warning is in the `warnings` of the
 `mesh`, `thermal_steady` and `thermal_transient` results and in the `inspect` report, and on the command line on stderr
-(`warning: ...`). With `hex_solids`, the sentence that says the warning is of the Gmsh mesh before the lenses were replaced is a
-line of its own on stderr.
+(`warning: ...`). With `hex_solids`, the sentence that says which mesh the warning is of (the Gmsh mesh before the lenses were
+replaced, or that of the part around named lenses) is a line of its own on stderr.
 A mesh run from an older rumi is not repaired but refused (`invalid_mesh` below) or warned of: start again from the mesh step.
 
 Over MCP the `mesh` and `inspect` results also carry `hit` (true when the run was reused). A `mesh`, `thermal_steady` or `thermal_transient` result with a `warnings` list needs a look before you go on. A thermal result repeats what its mesh run keeps, which is everything below but the first. With either mesher, an element with an angle under 15 degrees (`warn_angle_deg` sets another angle) makes results near it less accurate: the text gives the worst angle, how many elements are under it and where the worst one is (with `hex_solids`, only the tets are measured and counted), and a smaller `size_mm` usually helps. With `gmsh`, folded `quadratic` elements were repaired (above); with `hex_solids` the text is of the Gmsh mesh before the lenses were replaced, and says so, and only a smaller `size_mm` helps there, since `mesher: inhouse` takes no `hex_solids`. With `inhouse`, the file's own edges lie off its faces by more than the mesh's error limit (the text says by how much, and when the file may have been read wrongly), a thin wall was meshed without its size cap, a face is still farther from the true surface than its chord (the text says how far), the mesher stopped adding nodes at its limit, so some angles may be lower than they could be, or surface triangles are under the `min_angle_deg` you asked for.
@@ -146,10 +146,39 @@ interface (ADR-0067). A request without them names the run it always did.
 
 ## Hex lenses
 
-`hex_solids` in a `mesh` object meshes named solids of the STEP as hexahedra (wedges on the axis) and ties each
-to the tetrahedral rest (ADR-0088). It is a list of `capped_disc` parts, as in `parts`: each part's `name` is the
+`hex_solids` in a `mesh` object meshes named solids of the STEP as hexahedra (wedges on the axis) inside a
+tetrahedral rest. It needs `mesher: gmsh`, `order: quadratic` and `step_path`, and its list holds one of two kinds,
+never both: `step_solid` entries, which join the lens to the rest, or `capped_disc` parts, which tie it.
+
+### A lens named in the STEP
+
+`{"kind": "step_solid", "name": "Lens 1"}` names a solid by its region name; you give no dimensions. Its shape is
+read from the STEP, and the lens and the part around it share nodes through a layer of pyramids, so there is no tie
+(ADR-0106). The `<stem>.faces.json` beside the STEP names the caps (`opt:0`); without a name there a cap is
+`<name>:front` or `<name>:back`.
+
+```json
+{"step_path": "Cooke Triplet Barrel Demo.step", "size_mm": 1.0, "order": "quadratic", "hex_solids": [
+  {"kind": "step_solid", "name": "Lens 1"}, {"kind": "step_solid", "name": "Lens 3"}]}
+```
+
+The lens must be two caps and a rim, and must touch one other part, round that rim. Gmsh meshes the rest, then the
+`hex-lenses` run (upstream: the Gmsh run) joins the lenses to it. The result (MCP) is the run's: `regions`, `faces`,
+`hexes`, `wedges`, `pyramids` and `ties`, which is `[]`. Check: `pyramids` is above 0, and the faces you load are in
+`faces`.
+
+`invalid_request`, naming `hex_solids`: a name no solid or two solids have, a name given twice, a list of both kinds,
+or a solid that is not a lens. A contact that cannot take the quads is `gmsh_failed`, naming the solid.
+
+`thermal_steady` takes the same `mesh` object and solves on the joined mesh. `convection`, `flux` and `power` on a
+face with quads (a lens's face), `conductivity_tensors` and `joints` are `not_implemented`. `structural_static` does
+not take a mesh with pyramids yet: it is `not_implemented`.
+
+### A lens given by its dimensions
+
+A list of `capped_disc` parts, as in `parts`, ties each lens to the rest (ADR-0088): each part's `name` is the
 solid it replaces, its `frame` and dimensions that solid's, and its `front_tag` and `back_tag` the caller's face
-names (`opt:0`). It needs `mesher: gmsh`, `order: quadratic` and `step_path`. The region the lenses sit in must be
+names (`opt:0`). The region the lenses sit in must be
 named `barrel`, and each lens must touch it on one of its seats (the flat annuli `<name>:seat0`, `<name>:seat1`);
 a lens may touch no part but the barrel.
 

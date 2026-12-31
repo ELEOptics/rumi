@@ -36,7 +36,7 @@ torus, writing STEP, cutting or joining solids, and native CAD formats.
 | -- | -- |
 | rumi's own mesher: tetrahedra, linear or quadratic, for one part or several bonded ones | everywhere |
 | Gmsh, run as a separate program: the default for STEP files | everywhere |
-| Lenses as hexahedra and wedges, tied to a barrel of tetrahedra ([with limits](#lenses-as-hexahedra)) | everywhere |
+| Lenses as hexahedra and wedges inside a barrel of tetrahedra, joined through pyramids or tied ([with limits](#lenses-as-hexahedra)) | everywhere |
 | Joining any two meshes that don't match at their shared face | Rust only |
 | Checking a mesh for broken topology and badly shaped elements | everywhere |
 
@@ -71,16 +71,19 @@ for each part, is in [the mesher census](../agent_docs/knowledge/16-under-bar-ce
 
 ### Lenses as hexahedra
 
-In a mesh request, `hex_solids` replaces the lenses of a STEP file by hexahedra and wedges and ties each one to the rest
-of the mesh. [The agent guide](agent-guide.md#hex-lenses) shows how. The limits:
+In a mesh request, `hex_solids` meshes the lenses of a STEP file as hexahedra and wedges. Either you name each lens's
+solid, and it shares nodes with the part around it through a layer of pyramids, or you give its dimensions, and it is
+tied to the barrel. [The agent guide](agent-guide.md#hex-lenses) shows how. The limits:
 
 - The mesh comes from Gmsh, from a STEP file, with quadratic order. rumi's own mesher refuses the field.
-- You give each lens's dimensions, and they must match its solid in the file. Only lenses with spherical or flat faces
+- A named lens must be two caps and a rim, and touch one other part, round that rim. A displacement and stress don't
+  work on a joined mesh yet; a steady temperature does.
+- For a tied lens you give its dimensions, and they must match its solid in the file. Only lenses with spherical or flat faces
   and flat seats work. The part they sit in must be named `barrel`, and each lens must touch it on one of its seats;
   a lens may touch no part but the barrel.
 - A steady temperature takes no convection, heat flux or total power on a lens's face, no conductivity that depends
   on direction, and no thin joint between any two parts. You can hold a lens's face at a temperature.
-- A displacement takes no pressure on any face, no gravity (a body force works), no adhesive layer, no bolt preload, and
+- On a tied mesh, a displacement takes no pressure on any face, no gravity (a body force works), no adhesive layer, no bolt preload, and
   no material whose stiffness or expansion depends on direction or whose expansion depends on temperature.
 - Transient temperature, natural frequencies, random vibration and `rumi inspect` don't work on these meshes.
 
@@ -94,7 +97,7 @@ of the mesh. [The agent guide](agent-guide.md#hex-lenses) shows how. The limits:
 | Transient conduction: fixed temperatures, convection and uniform heat generation, all constant in time, with a constant time step | everywhere |
 
 **Missing:** radiation, conductivity that changes with temperature, loads that change with time, and hexahedral meshes
-other than [tied lenses](#lenses-as-hexahedra).
+other than [lenses](#lenses-as-hexahedra).
 
 **Also know that** on a quadratic mesh, temperature is still solved with linear elements on the corner nodes. The error
 shrinks with the square of the element size, which is enough for smooth fields; refine where the gradient is steep.
@@ -112,7 +115,7 @@ shrinks with the square of the element size, which is enough for smooth fields; 
 
 **Missing:** contact and friction, plasticity, creep, rubber-like materials, large displacements, buckling, shells and
 beams, shock and other loads that change with time, and hexahedral meshes other than
-[tied lenses](#lenses-as-hexahedra).
+[lenses](#lenses-as-hexahedra).
 
 **Also know that:**
 

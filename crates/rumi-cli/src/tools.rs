@@ -324,10 +324,59 @@ enum PartDto {
         /// The length along the axis, in mm.
         length_mm: f64,
     },
+    /// A solid of the STEP by its name, in `hex_solids` only: no part, so not in the schema of `parts`
+    /// ([`HexSolidSchema`] shows it for `hex_solids`).
+    #[schemars(skip)]
+    StepSolid {
+        /// The solid's region name.
+        name: String,
+    },
+}
+
+/// One entry of `hex_solids`, for its schema only: it is read as a [`PartDto`].
+#[allow(dead_code)]
+#[derive(JsonSchema)]
+#[serde(untagged)]
+#[schemars(crate = "rmcp::schemars")]
+enum HexSolidSchema {
+    /// A `capped_disc` part, which replaces the solid of its name and is tied to the barrel.
+    Part(PartDto),
+    /// A solid of the STEP, which shares nodes with the part around it.
+    Named(StepSolidSchema),
+}
+
+/// `{"kind": "step_solid", "name": "<solid>"}`, for its schema only.
+#[allow(dead_code)]
+#[derive(JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[schemars(crate = "rmcp::schemars")]
+enum StepSolidSchema {
+    /// The solid's shape is read from the STEP, so it has no dimensions.
+    StepSolid {
+        /// The solid's region name: the last component of its STEP product name.
+        name: String,
+    },
+}
+
+/// What `hex_solids` asks for.
+enum Lenses {
+    /// `capped_disc` parts, tied; none without the field.
+    Tied(Vec<rumi_parts::CappedDisc>),
+    /// Solids of the STEP by name, joined through pyramids.
+    Joined(Vec<String>),
 }
 
 impl PartDto {
-    fn spec(&self) -> rumi_parts::PartSpec {
+    /// The name of a `step_solid` entry, `None` for a part.
+    fn step_solid(&self) -> Option<&str> {
+        match self {
+            PartDto::StepSolid { name } => Some(name),
+            _ => None,
+        }
+    }
+
+    /// The part; `None` for a `step_solid`, which is none.
+    fn spec(&self) -> Option<rumi_parts::PartSpec> {
         use rumi_parts::{Barrel, BoreStep, CappedDisc, Disc, Pad, PartSpec, Ring};
         let ring = |name: &String, frame: &FrameDto, inner: f64, outer: f64, length: f64| Ring {
             name: name.clone(),
@@ -336,7 +385,7 @@ impl PartDto {
             outer_radius: Length::new(outer),
             length: Length::new(length),
         };
-        match self {
+        Some(match self {
             PartDto::Disc {
                 name,
                 frame,
@@ -423,7 +472,8 @@ impl PartDto {
                 *outer_radius_mm,
                 *length_mm,
             )),
-        }
+            PartDto::StepSolid { .. } => return None,
+        })
     }
 }
 
@@ -616,8 +666,9 @@ pub(crate) struct MeshRequest {
     /// `inhouse` only (B2 of #3325): `[{"tag", "chord_mm"}]`, the chord of the faces of a mesh tag, each tag once and known to the request (a tag no face has is refused); a curve takes the finer chord of its two faces, and two faces that bond take the smallest chord among themselves and the faces sharing an edge with them. Default none.
     #[serde(default)]
     chord_by_tag: Vec<ChordByTagDto>,
-    /// `gmsh` with a `step_path` and `order: quadratic` only: `capped_disc` parts, each `name` the STEP solid it replaces in the Gmsh mesh by its own hexahedra and wedges, tied to the face it leaves in the region `barrel` (ADR-0088). `mesh` and `thermal_steady` take it; `thermal_transient` refuses it `not_implemented`.
+    /// `gmsh` with a `step_path` and `order: quadratic` only: solids of the STEP meshed as hexahedra and wedges, all of one kind. `{"kind": "step_solid", "name"}` entries name solids whose shape is read from the STEP; each shares nodes with the part around it through a layer of pyramids, with no tie (ADR-0106). `capped_disc` parts replace the solid of their `name` in the Gmsh mesh and are tied to the face it leaves in the region `barrel` (ADR-0088). `mesh` and `thermal_steady` take it; `thermal_transient` refuses it `not_implemented`.
     #[serde(default)]
+    #[schemars(with = "Option<Vec<HexSolidSchema>>")]
     hex_solids: Option<Vec<PartDto>>,
     /// `mesh` only. The result warns when an element (with `hex_solids`, a tet) has a dihedral angle under this, in degrees (0 to 70; 0 turns the warning off). Absent, 15, where results near the element start to suffer. It changes the warning, not the mesh, and is not part of the run id.
     #[serde(default)]
@@ -687,20 +738,39 @@ struct ThinWallSizesDto {
 }
 
 impl MeshRequest {
-    /// The `hex_solids` parts, none without the field; each must be a `capped_disc`.
-    fn lenses(&self) -> Result<Vec<rumi_parts::CappedDisc>, ToolError> {
-        (self.hex_solids.iter().flatten().enumerate())
+    /// What `hex_solids` asks for: its solids all by name, each once, or all `capped_disc` parts.
+    fn lenses(&self) -> Result<Lenses, ToolError> {
+        let entries = self.hex_solids.as_deref().unwrap_or_default();
+        let bad = |detail: String| Err(err("invalid_request", detail));
+        let names: Vec<&str> = entries.iter().filter_map(PartDto::step_solid).collect();
+        if !names.is_empty() {
+            if names.len() != entries.len() {
+                return bad(
+                    "hex_solids: one list holds one kind, step_solid or capped_disc".into(),
+                );
+            }
+            if let Some((_, name)) =
+                (names.iter().enumerate()).find(|&(i, name)| names[..i].contains(name))
+            {
+                return bad(format!("hex_solids: {name} is named twice"));
+            }
+            return Ok(Lenses::Joined(
+                names.into_iter().map(String::from).collect(),
+            ));
+        }
+        (entries.iter().enumerate())
             .map(|(i, part)| match part.spec() {
-                rumi_parts::PartSpec::CappedDisc(disc) => Ok(disc),
+                Some(rumi_parts::PartSpec::CappedDisc(disc)) => Ok(disc),
                 _ => Err(err(
                     "invalid_request",
                     format!("hex_solids[{i}]: kind capped_disc only"),
                 )),
             })
-            .collect()
+            .collect::<Result<_, _>>()
+            .map(Lenses::Tied)
     }
 
-    /// `hex_solids` checked: `mesher: gmsh`, `order: quadratic`, at least one part, each a `capped_disc`. That
+    /// `hex_solids` checked: `mesher: gmsh`, `order: quadratic`, at least one entry, of one kind. That
     /// there is a `step_path` follows from `gmsh`, which refuses `parts`.
     fn check_hex_solids(&self) -> Result<(), ToolError> {
         let Some(parts) = &self.hex_solids else {
@@ -892,6 +962,23 @@ impl MeshRequest {
             .map_err(|e| err(gmsh_error_kind(&e), e.to_string()))
     }
 
+    /// The joined mesh of `step` with each solid of `names` as hexahedra and wedges, made or reused.
+    fn joined_mesh(
+        &self,
+        step: &Path,
+        names: &[String],
+        spec: &MeshSpec,
+        runs_root: &Path,
+    ) -> Result<(Run, rumi_mesh::VolumeMesh), ToolError> {
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        hex_lenses::joined_mesh(step, &names, spec, &self.gmsh_settings(), runs_root).map_err(|e| {
+            match e {
+                hex_lenses::JoinError::Gmsh(e) => err(gmsh_error_kind(&e), e.to_string()),
+                hex_lenses::JoinError::Core(e) => hex_lenses_error(&e),
+            }
+        })
+    }
+
     /// `chord_mm` and `chord_by_tag` checked (B2 of #3325): `mesher: inhouse` only, each chord finite, above zero and at
     /// most `size_mm`, each tag once. A tag no face has is the mesher's refusal (`Failed` `chord`).
     fn check_chords(&self) -> Result<(), ToolError> {
@@ -968,6 +1055,13 @@ impl MeshRequest {
             }
             _ => {}
         }
+        if let Some(i) = (self.parts.iter().flatten()).position(|part| part.step_solid().is_some())
+        {
+            return Err(err(
+                "invalid_request",
+                format!("parts[{i}]: kind step_solid is for hex_solids only"),
+            ));
+        }
         if !self.faces.is_empty() {
             if self.mesher != MesherDto::Inhouse {
                 return Err(err(
@@ -1030,7 +1124,10 @@ impl MeshRequest {
     fn step(&self) -> Result<MeshSource<'_>, ToolError> {
         let Some(step_path) = &self.step_path else {
             let parts = self.parts.as_deref().unwrap_or_default();
-            return Ok(MeshSource::Parts(parts.iter().map(PartDto::spec).collect()));
+            // `spec` has refused a `step_solid`, the one entry that is no part.
+            return Ok(MeshSource::Parts(
+                parts.iter().filter_map(PartDto::spec).collect(),
+            ));
         };
         let not_found = |e: String| err("step_not_found", format!("{}: {e}", step_path.display()));
         let meta = std::fs::metadata(step_path).map_err(|e| not_found(e.to_string()))?;
@@ -1636,8 +1733,9 @@ fn inhouse_mesh(
     }
 }
 
-/// An error of [`hex_lenses::write_run`]: a lens that is refused, is not its solid or names none is
-/// `invalid_request`; anything else maps as [`core_error`] maps it.
+/// An error of [`hex_lenses::write_run`] or [`hex_lenses::joined_mesh`]: a lens that is refused, is not its solid or
+/// names none, and a face map that does not parse, is `invalid_request`; a rim that does not meet its grid is
+/// `invalid_mesh`; anything else maps as [`core_error`] maps it.
 fn hex_lenses_error(e: &rumi_core::Error) -> ToolError {
     match e {
         // The core's `what` for a lens is the module's name, not the request's: only its detail is shown.
@@ -1646,9 +1744,12 @@ fn hex_lenses_error(e: &rumi_core::Error) -> ToolError {
             detail,
         } => err("invalid_request", format!("hex_solids: {detail}")),
         rumi_core::Error::Failed {
-            what: "parts" | "drop" | "merge",
+            what: "parts" | "drop" | "merge" | "sidecar",
             ..
         } => err("invalid_request", format!("hex_solids: {e}")),
+        rumi_core::Error::Failed { what: "weld", .. } => {
+            err("invalid_mesh", format!("hex_solids: {e}"))
+        }
         _ => core_error(e),
     }
 }
@@ -1700,22 +1801,29 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
     let req: MeshRequest = parse(req)?;
     let spec = req.spec()?;
     let step = req.step()?;
-    let (run, mesh) = match req.mesher {
-        MesherDto::Gmsh => req.gmsh_mesh(step.path()?, &spec, runs_root)?,
-        MesherDto::Inhouse => {
-            let (faces, chords) = (req.face_queries(), req.chords());
-            inhouse_mesh(step, &spec, &faces, &chords, &req.settings()?, runs_root)?
+    // With `hex_solids` the result is the mixed run's, upstream the Gmsh run it was made from.
+    let (run, mesh, ties) = match req.lenses()? {
+        Lenses::Joined(names) => {
+            let (run, mesh) = req.joined_mesh(step.path()?, &names, &spec, runs_root)?;
+            (run, mesh, Some(Vec::new()))
         }
-    };
-    // With `hex_solids` the result is the mixed run's, upstream the Gmsh run just made.
-    let lenses = req.lenses()?;
-    let (run, mesh, ties) = if lenses.is_empty() {
-        (run, mesh, None)
-    } else {
-        let (run, mesh, ties) =
-            hex_lenses::write_run(&run.id, &mesh, &lenses, spec.size, runs_root)
-                .map_err(|e| hex_lenses_error(&e))?;
-        (run, mesh, Some(ties))
+        Lenses::Tied(lenses) => {
+            let (run, mesh) = match req.mesher {
+                MesherDto::Gmsh => req.gmsh_mesh(step.path()?, &spec, runs_root)?,
+                MesherDto::Inhouse => {
+                    let (faces, chords) = (req.face_queries(), req.chords());
+                    inhouse_mesh(step, &spec, &faces, &chords, &req.settings()?, runs_root)?
+                }
+            };
+            if lenses.is_empty() {
+                (run, mesh, None)
+            } else {
+                let (run, mesh, ties) =
+                    hex_lenses::write_run(&run.id, &mesh, &lenses, spec.size, runs_root)
+                        .map_err(|e| hex_lenses_error(&e))?;
+                (run, mesh, Some(ties))
+            }
+        }
     };
     let mut warnings = run_warnings(&run, "mesh run", runs_root)?;
     if let Some(text) = (req.warn_angle()).and_then(|warn| low_angle_text(&mesh, warn)) {
@@ -1735,6 +1843,9 @@ pub(crate) fn mesh(req: &str, runs_root: &Path) -> Result<ToolOutput, ToolError>
         "regions": regions,
         "faces": mesh.face_tags(),
     });
+    if !mesh.pyramids.is_empty() {
+        result["pyramids"] = json!(mesh.pyramids.len());
+    }
     if let Some(ties) = ties {
         result["hexes"] = json!(mesh.hexes.len());
         result["wedges"] = json!(mesh.wedges.len());
@@ -1795,27 +1906,37 @@ fn mesher_of(run: &Run, field: &str) -> Result<Mesher, ToolError> {
 const OF_THE_GMSH_MESH: &str = "This is of the Gmsh mesh before hex_solids replaced its lenses: the hexahedra have \
                                 faces of their own, which no repair moved";
 
+/// [`OF_THE_GMSH_MESH`] for a joined run, whose Gmsh mesh never had the lenses.
+const OF_THE_REST: &str = "This is of the Gmsh mesh of the part around the hex_solids lenses, which were joined to \
+                           it afterwards: the hexahedra and wedges are not in it, and no repair moved them";
+
 /// What the mesh run `run` (request `field`) warns of, by its mesher. A `hex-lenses` run keeps nothing of its own: it
-/// gives what the Gmsh run it was made from keeps, and says that this is of the mesh before the lenses were replaced, also on
-/// stderr, where the Gmsh step printed its texts before that.
+/// gives what the Gmsh run it was made from keeps, and says which mesh this is of (before the lenses were replaced, or of
+/// the part the lenses were joined to: only a joined run has the input `solids.json`), also on stderr, where the Gmsh
+/// step printed its texts before that.
 fn run_warnings(run: &Run, field: &str, runs_root: &Path) -> Result<Vec<String>, ToolError> {
     match mesher_of(run, field)? {
         Mesher::Gmsh => rumi_mesh_gmsh::run_warnings(&run.dir)
             .map_err(|e| err(gmsh_error_kind(&e), e.to_string())),
         Mesher::Inhouse => rumi_mesh_inhouse::run_warnings(&run.dir).map_err(|e| core_error(&e)),
         Mesher::HexLenses => {
+            let of = if run.manifest.inputs.contains_key("solids.json") {
+                OF_THE_REST
+            } else {
+                OF_THE_GMSH_MESH
+            };
             let mut texts = Vec::new();
             for made_from in &run.manifest.upstream {
                 let gmsh_run = open_run(field, made_from.as_str(), runs_root)?;
                 for text in run_warnings(&gmsh_run, field, runs_root)? {
-                    texts.push(format!("{text}. {OF_THE_GMSH_MESH}"));
+                    texts.push(format!("{text}. {of}"));
                 }
             }
             if !texts.is_empty() {
                 // Not `eprintln!`, which panics when stderr is closed: the mesh is made.
                 let _ = std::io::Write::write_fmt(
                     &mut std::io::stderr(),
-                    format_args!("warning: {OF_THE_GMSH_MESH}\n"),
+                    format_args!("warning: {of}\n"),
                 );
             }
             Ok(texts)
@@ -2120,14 +2241,29 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
         source: source.as_ref(),
     };
     let export = ExportDetail::from(req.export);
-    let id = match req.mesh.mesher {
+    let id = match (&lenses, req.mesh.mesher) {
         // With no tensor and no joint these are `run_steady_meshed_exporting` and
         // `run_steady_on_mesh_exporting`: the tensors and the joints are run inputs only when given.
-        // With `hex_solids` (`gmsh` only) the solve is on the mixed run `mesh` makes, tied as its `ties.json` says.
-        MesherDto::Gmsh if !lenses.is_empty() => {
+        // With `hex_solids` (`gmsh` only) the solve is on the mixed run `mesh` makes: tied as its `ties.json` says for
+        // parts, joined with no tie for named solids.
+        (Lenses::Joined(names), _) => {
+            let (mesh_run, mesh) = req
+                .mesh
+                .joined_mesh(step.path()?, names, &spec, runs_root)?;
+            rumi_thermal::run_steady_on_mesh_joined(
+                &mesh,
+                &mesh_run.id,
+                &loads,
+                export,
+                &tensors,
+                &joints,
+                runs_root,
+            )
+        }
+        (Lenses::Tied(lenses), MesherDto::Gmsh) if !lenses.is_empty() => {
             let (gmsh_run, mesh) = req.mesh.gmsh_mesh(step.path()?, &spec, runs_root)?;
             let (mesh_run, mesh, ties) =
-                hex_lenses::write_run(&gmsh_run.id, &mesh, &lenses, spec.size, runs_root)
+                hex_lenses::write_run(&gmsh_run.id, &mesh, lenses, spec.size, runs_root)
                     .map_err(|e| hex_lenses_error(&e))?;
             rumi_thermal::run_steady_on_mesh_tied(
                 &mesh,
@@ -2141,7 +2277,7 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
             )
         }
         // The run of a mesh with a Gmsh setting is made as an in-house mesh's is; `run_steady_meshed_joined` takes none.
-        MesherDto::Gmsh if req.mesh.gmsh_settings() != Default::default() => {
+        (_, MesherDto::Gmsh) if req.mesh.gmsh_settings() != Default::default() => {
             let (mesh_run, mesh) = req.mesh.gmsh_mesh(step.path()?, &spec, runs_root)?;
             rumi_thermal::run_steady_on_mesh_joined(
                 &mesh,
@@ -2153,7 +2289,7 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
                 runs_root,
             )
         }
-        MesherDto::Gmsh => rumi_thermal::run_steady_meshed_joined(
+        (_, MesherDto::Gmsh) => rumi_thermal::run_steady_meshed_joined(
             step.path()?,
             &spec,
             &loads,
@@ -2162,7 +2298,7 @@ pub(crate) fn thermal_steady(req: &str, runs_root: &Path) -> Result<ToolOutput, 
             &joints,
             runs_root,
         ),
-        MesherDto::Inhouse => {
+        (_, MesherDto::Inhouse) => {
             let (mesh_run, mesh) = inhouse_mesh(
                 step,
                 &spec,
@@ -3876,5 +4012,105 @@ mod tests {
         for needle in ["thermal_transient", "hex_solids"] {
             assert!(e.detail.contains(needle), "{needle} in {}", e.detail);
         }
+    }
+
+    /// The `mesh` object on the Cooke at 1 mm with its two lenses named.
+    fn step_solid_mesh() -> Value {
+        let step = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/step/Cooke Triplet Barrel Demo.step");
+        json!({"step_path": step, "size_mm": 1.0, "order": "quadratic", "hex_solids": [
+            {"kind": "step_solid", "name": "Lens 1"}, {"kind": "step_solid", "name": "Lens 3"}]})
+    }
+
+    /// Given the Cooke with `hex_solids` naming its lenses; when `thermal_steady` and then `mesh` run; then the mesh is
+    /// the joined one, with pyramids and no tie, the thermal run is made on it, and no warning says that the lenses
+    /// were replaced.
+    /// oracle: spec E8-01 `hex_solids` naming a solid (plan #3571)
+    #[test]
+    fn a_named_solid_joins_and_takes_a_thermal_run() {
+        let root = time_root("a_named_solid_joins_and_takes_a_thermal_run");
+        let held: Vec<Value> = ["opt:1", "opt:5"]
+            .map(|face| json!({"face": face, "t_k": 313.15}))
+            .into();
+        let req = json!({"mesh": step_solid_mesh(),
+            "fixed": [{"axis": "z", "at_mm": -1.91390912242583, "t_k": 293.15}], "fixed_faces": held,
+            "conductivity_w_per_m_k": {"Barrel": 167.0, "Lens 1": 1.1, "Lens 3": 1.1}});
+        let thermal = thermal_steady(&req.to_string(), &root).unwrap();
+
+        let meshed = mesh(&step_solid_mesh().to_string(), &root).unwrap();
+        let result = &meshed.result;
+        assert_eq!(result["hit"], json!(true));
+        assert_eq!(result["regions"], json!(["Barrel", "Lens 1", "Lens 3"]));
+        assert_eq!(result["ties"], json!([]));
+        for cells in ["tets", "hexes", "wedges", "pyramids"] {
+            assert!(result[cells].as_u64().is_some_and(|n| n > 0), "{cells}");
+        }
+        let run = open_run("thermal run", &thermal.run_id, &root).unwrap();
+        assert_eq!(run.manifest.upstream.len(), 1);
+        assert_eq!(run.manifest.upstream[0].as_str(), meshed.run_id);
+        for result in [&thermal.result, result] {
+            let warnings = result["warnings"].to_string();
+            assert!(!warnings.contains("replaced"), "{warnings}");
+        }
+    }
+
+    /// Given `hex_solids` naming a solid the STEP lacks, one solid twice, a list of both kinds, and the in-house
+    /// mesher; when `mesh` runs; then each is `invalid_request`; and `parts` takes no `step_solid`.
+    /// oracle: spec E8-01 `hex_solids` naming a solid (plan #3571)
+    #[test]
+    fn a_named_solid_that_is_wrong_is_refused() {
+        let root = time_root("a_named_solid_that_is_wrong_is_refused");
+        let refused = |req: Value, needle: &str| {
+            let e = mesh(&req.to_string(), &root).unwrap_err();
+            assert_eq!(e.kind, "invalid_request", "{needle}: {}", e.detail);
+            assert!(e.detail.contains(needle), "{needle} in {}", e.detail);
+        };
+        let mut unknown = step_solid_mesh();
+        unknown["hex_solids"][1]["name"] = json!("Lens 9");
+        let e = mesh(&unknown.to_string(), &root).unwrap_err();
+        assert_eq!(e.kind, "invalid_request");
+        assert_eq!(e.detail, "hex_solids: no solid Lens 9");
+
+        let mut twice = step_solid_mesh();
+        twice["hex_solids"][1]["name"] = json!("Lens 1");
+        refused(twice, "hex_solids: Lens 1 is named twice");
+
+        let mut mixed = step_solid_mesh();
+        mixed["hex_solids"][1] = hex_lens_mesh()["hex_solids"][0].clone();
+        refused(mixed, "hex_solids: one list holds one kind");
+
+        let mut inhouse = step_solid_mesh();
+        inhouse["mesher"] = json!("inhouse");
+        refused(inhouse, "hex_solids: mesher gmsh only");
+
+        let parts = json!({"parts": [{"kind": "step_solid", "name": "Lens 1"}], "size_mm": 1.0,
+            "order": "quadratic", "mesher": "inhouse"});
+        refused(parts, "parts[0]: kind step_solid is for hex_solids only");
+    }
+
+    /// Given a joined run and a tied run, each made from a Gmsh run that keeps a warning; when their warnings are read;
+    /// then the joined one says the text is of the part around the lenses, the tied one of the mesh before they were
+    /// replaced.
+    /// oracle: spec E8-01 `warnings` of a `hex-lenses` run
+    #[test]
+    fn a_joined_run_says_which_mesh_its_warnings_are_of() {
+        let root = time_root("a_joined_run_says_which_mesh_its_warnings_are_of");
+        let gmsh = Run::start(&root, "gmsh", "0", &[], &[]).unwrap();
+        std::fs::write(
+            gmsh.dir.join("mesh_notes.json"),
+            r#"{"warnings": ["a text"]}"#,
+        )
+        .unwrap();
+        let gmsh = gmsh.finish().unwrap();
+        let warnings = |input: &str| {
+            let upstream = std::slice::from_ref(&gmsh.id);
+            let run = Run::start(&root, "hex-lenses", "0", &[(input, b"[]")], upstream).unwrap();
+            run_warnings(&run.finish().unwrap(), "mesh run", &root).unwrap()
+        };
+        assert_eq!(warnings("solids.json"), [format!("a text. {OF_THE_REST}")]);
+        assert_eq!(
+            warnings("parts.json"),
+            [format!("a text. {OF_THE_GMSH_MESH}")]
+        );
     }
 }

@@ -82,7 +82,7 @@ Disciplines (each synchronous: it returns when the run is written):
 
 | Tool | Server | Wraps | Result |
 | -- | -- | -- | -- |
-| `mesh` | `rumi-mcp-mesh` | `rumi_mesh_gmsh::mesh_step_spec` (`mesher: gmsh`) or `rumi_mesh_inhouse::mesh_step` (`inhouse`, a `step_path`) or `rumi_mesh_inhouse::mesh_parts_run` (`inhouse`, `parts`; row `own-meshers`) | `run_id` of the mesh run; `hit` (true when the run was reused, spec E2-04); `nodes`, `tets`, `regions` (names), `faces` (boundary tags, triangle and quad); with `hex_solids` (plan [#3390]), the `hex-lenses` run's, plus `hexes`, `wedges` and `ties`; `warnings`, a list of texts, only for a run with something to warn of; a reused run repeats them, and each is also a line `warning: <text>` on stderr, where, with `hex_solids`, the sentence that says a Gmsh text is of the mesh before the lenses were replaced is a line of its own, one per call. For either mesher: a worst dihedral angle under `warn_angle_deg` (15 degrees when not given), with the angle, how many elements are under it, the worst one's region and place (with `hex_solids`, only the tets are measured and counted), and what to do. For a Gmsh run also: the nodes that the repair of a folded mesh moved (ADR-0100); with `hex_solids`, those of the Gmsh mesh before the lenses were replaced, and the text says so. For an in-house run also (E4-09, Run; CR [#3432], CR [#3508]): its file's gaps over the chord, a thin-wall cap it was meshed without, a face left farther than its chord from the true surface, an improvement pass stopped at its node limit, and surface triangles under the `min_angle_deg` asked for |
+| `mesh` | `rumi-mcp-mesh` | `rumi_mesh_gmsh::mesh_step_spec` (`mesher: gmsh`) or `rumi_mesh_inhouse::mesh_step` (`inhouse`, a `step_path`) or `rumi_mesh_inhouse::mesh_parts_run` (`inhouse`, `parts`; row `own-meshers`) | `run_id` of the mesh run; `hit` (true when the run was reused, spec E2-04); `nodes`, `tets`, `regions` (names), `faces` (boundary tags, triangle and quad); with `hex_solids` (plan [#3390]), the `hex-lenses` run's, plus `hexes`, `wedges` and `ties`, and, for named solids (plan [#3571]), `pyramids`; `warnings`, a list of texts, only for a run with something to warn of; a reused run repeats them, and each is also a line `warning: <text>` on stderr, where, with `hex_solids`, the sentence that says which mesh a Gmsh text is of is a line of its own, one per call. For either mesher: a worst dihedral angle under `warn_angle_deg` (15 degrees when not given), with the angle, how many elements are under it, the worst one's region and place (with `hex_solids`, only the tets are measured and counted), and what to do. For a Gmsh run also: the nodes that the repair of a folded mesh moved (ADR-0100); with `hex_solids`, those of the Gmsh mesh before the lenses were replaced (named solids: of the Gmsh mesh of the part around them), and the text says so. For an in-house run also (E4-09, Run; CR [#3432], CR [#3508]): its file's gaps over the chord, a thin-wall cap it was meshed without, a face left farther than its chord from the true surface, an improvement pass stopped at its node limit, and surface triangles under the `min_angle_deg` asked for |
 | `inspect` | `rumi-mcp-mesh` | `rumi_validate::inspect` over the unvalidated `read_run` of the mesh run's mesher (`rumi_mesh_gmsh` or `rumi_mesh_inhouse`) | `run_id` of an inspect run (upstream: the mesh run); `hit`; `report` text, with a line `warning: <text>` for each text a Gmsh mesh run keeps (ADR-0100), and, for a run that keeps none, when a Tet10 element is folded where frequencies or the stress at the nodes read it (ADR-0099) |
 | `thermal_steady` | `rumi-mcp-thermal` | `rumi_thermal::run_steady_meshed` (its `_exporting` form, which takes the loads by face; `mesher: gmsh`); with `mesher: inhouse`, `rumi_mesh_inhouse::mesh_step` (or `mesh_parts_run` for `parts`) then `rumi_thermal::run_steady_on_mesh` (its `_exporting` form, which takes the same loads by face); from row `materials-2` both through their `_general` form, which takes `conductivity_tensors` and is the `_exporting` form when there is none | `run_id` of the thermal run (upstream: its mesh run); `warnings`, a list of texts, only when that mesh run has something to warn of (ADR-0100) |
 | `thermal_transient` (row `thermal-transient`) | `rumi-mcp-thermal` | `rumi_thermal::TransientRunInput::check`, then `rumi_thermal::run_transient_meshed` (`mesher: gmsh`); with `mesher: inhouse`, `rumi_mesh_inhouse::mesh_step` (or `mesh_parts_run`) then `rumi_thermal::run_transient_on_mesh` | `run_id` of the transient run (tool `rumi-thermal-transient`, upstream: its mesh run; spec E5-06 item 5); `warnings` as for `thermal_steady` |
@@ -197,7 +197,9 @@ empty one, parses, runs and hashes as before.
     `params.json`; it is part of the run id only when `faces` is not empty. `thermal_steady` takes `faces` in its
     nested `mesh`. `order: quadratic` with a `step_path` is Tet10 (ADR-0068), of more than one solid too (ADR-0070).
 
-`hex_solids` (plan [#3390], ADR-0088). Additive: a request without it parses, runs and hashes as before.
+`hex_solids` (plan [#3390], ADR-0088; named solids, plan [#3571], ADR-0106). Additive: a request without it parses,
+runs and hashes as before. One list holds one kind: `capped_disc` parts, tied, or `step_solid` entries, joined; a
+mixed list is `invalid_request`. The points below, up to the last, are the `capped_disc` kind.
 
 - `hex_solids`: non-empty array of `capped_disc` parts (the `parts` schema), with `mesher: gmsh`,
   `order: quadratic` and a `step_path`. Each part's `name` is the solid it replaces in the Gmsh mesh by the part's
@@ -219,6 +221,15 @@ empty one, parses, runs and hashes as before.
   that run's `ties.json` (`rumi_thermal::run_steady_on_mesh_tied`; `ties` is then a thermal run input, so a run
   without ties keeps its id). There is no `ties` request field. `convection`, `flux` or `power` on a face with
   quads, `conductivity_tensors` and `joints` are `not_implemented`; `fixed` and `fixed_faces` hold quad faces.
+- Named solids: `{"kind": "step_solid", "name": "<region name>"}`, with no dimensions, under the same `mesher`, `order`
+  and `step_path`. The lens's shape is read from the STEP and its caps take their `<stem>.faces.json` names. `mesh`
+  makes the Gmsh run of the rest, with quads and a layer of pyramids on each lens's rim (not the Gmsh run of the
+  request without the field), then the `hex-lenses` run (inputs: the names with their rim grids, `size_mm` and the
+  boolean tolerance), whose `ties.json` is `[]`. The result has `pyramids` and `ties: []`. `thermal_steady` solves on
+  it with no tie, with the refusals above; `structural_static` on it is `not_implemented` until the elastic solve takes
+  pyramids. `invalid_request` naming `hex_solids`: a name no solid or two solids have (`hex_solids: no solid Lens 9`),
+  a name twice, a solid the lens mesher refuses, a face map that does not parse. A rim that does not meet its grid is
+  `invalid_mesh`; a contact Gmsh cannot put quads on is `gmsh_failed`. `step_solid` in `parts` is `invalid_request`.
 
 `inspect`:
 
@@ -562,6 +573,7 @@ empty, the run of before; each bad value `invalid_request` before the lookups).
 [#3128]: https://github.com/ELEOptics/rumi/issues/3128
 [#3194]: https://github.com/ELEOptics/rumi/issues/3194
 [#3390]: https://github.com/ELEOptics/rumi/issues/3390
+[#3571]: https://github.com/ELEOptics/rumi/issues/3571
 [#574]: https://github.com/ELEOptics/rumi/issues/574
 [#589]: https://github.com/ELEOptics/rumi/issues/589
 [#740]: https://github.com/ELEOptics/rumi/issues/740
