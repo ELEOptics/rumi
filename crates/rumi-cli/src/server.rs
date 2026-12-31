@@ -1,6 +1,6 @@
 //! The per-discipline stdio MCP servers (ADR-0008, spec E8-01): the discipline's tools from the table plus
-//! `submit`, `status`, `result` and `cancel`. Every call goes through [`crate::call`], so a request gives
-//! the run id the CLI gives.
+//! `submit`, `status`, `result` and `cancel`. A direct call goes through [`crate::call`] and a job through the same call in a process of its
+//! own, so a request gives the run id the CLI gives.
 
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
@@ -126,7 +126,7 @@ impl Server {
             ("result", "A finished job's tool result."),
             (
                 "cancel",
-                "Drops a running job; a final job is left as it is. Returns its state.",
+                "Stops a running job; a final job is left as it is. Returns its state (with runs_on: true when the job could not be stopped).",
             ),
         ] {
             out.push(Tool::new(name, description, object(job_schema())));
@@ -144,11 +144,14 @@ impl Server {
         }
         let runs = self.runs.clone();
         let results = Arc::clone(&self.results);
-        let id = self.jobs.submit(move || {
-            let out = crate::call(&tool, &request.to_string(), &runs).map_err(|e| JobFailure {
-                kind: e.kind.to_string(),
-                detail: e.detail,
-            })?;
+        let id = self.jobs.submit_stoppable(move |stopper| {
+            let out =
+                crate::one_call::job(&tool, &request.to_string(), &runs, stopper).map_err(|e| {
+                    JobFailure {
+                        kind: e.kind.to_string(),
+                        detail: e.detail,
+                    }
+                })?;
             let run: RunId = serde_json::from_value(json!(out.run_id)).map_err(|e| JobFailure {
                 kind: "internal".to_string(),
                 detail: e.to_string(),
@@ -207,6 +210,9 @@ impl Server {
                     }
                     JobStatus::Running if self.jobs.waiting(&id) => {
                         body["waiting"] = json!(true);
+                    }
+                    JobStatus::Cancelled if name == "cancel" && self.jobs.runs_on(&id) => {
+                        body["runs_on"] = json!(true);
                     }
                     JobStatus::Running | JobStatus::Cancelled => {}
                 }

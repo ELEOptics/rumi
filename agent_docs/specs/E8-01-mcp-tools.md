@@ -60,6 +60,8 @@
   `cpu_limit`, and `--max-jobs` of the servers, each optional.
   Amended by CR [#3597] (row `settings`; the user's approval of the sentences is open): `min_size_mm` has a default with `elements_per_turn`. No new error
   kind. A request with `elements_per_turn` and no `min_size_mm` gets another run id; every other request keeps its own.
+  Amended by CR [#3596] (row `settings`; the user's approval of the sentences is open): `cancel` stops a running job, and each job runs in a process of its
+  own. No new error kind and no run id changes.
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
 - Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_mcp::one_call()` (Processor time), `rumi_jobs::JobTable::{submit, status, result, cancel, at_most, waiting}`
 
@@ -108,7 +110,7 @@ Long calls (each server has all four, over its own tools):
 | `submit` | `{"tool": "<discipline tool>", "request": {...}}` | `{"job_id": "<id>"}` at once; a tool this server does not have is `unknown_tool` |
 | `status` | `{"job_id": "<id>"}` | `{"job_id", "state"}`, plus `"waiting": true` while a `running` job waits for its turn (`--max-jobs`), plus `run_id` when `done`, plus `error` (`{"kind","detail"}`) when `failed` |
 | `result` | `{"job_id": "<id>"}` | the discipline tool's result when `done`; `job_not_done` while `running`; the job's error when `failed`; `job_cancelled` when `cancelled` |
-| `cancel` | `{"job_id": "<id>"}` | `{"job_id", "state"}` after the call |
+| `cancel` | `{"job_id": "<id>"}` | `{"job_id", "state"}` after the call, plus `"runs_on": true` when the job is `cancelled` but could not be stopped (Job lifecycle) |
 
 `rumi tools` (CLI only) prints every tool of the table (name, description, JSON schema).
 
@@ -482,14 +484,17 @@ submit --> running --> done        (run_id set)
                  \--> cancelled   (cancel while running)
 ```
 
-- `submit` has a thread call the same function a direct call does, and returns at once.
+- `submit` returns at once. The job runs in a process of its own (Processor time), with or without `max_cpu_s`; the answer, the run and the run id are those of a direct
+  call.
 - With `--max-jobs <n>` a server runs at most `n` jobs at once. A job over that waits and starts when one before it has ended, in the order of the `submit` calls. While it waits,
   its state is `running`, so that a client that polls until the state is another doesn't stop too early, and `status` adds `"waiting": true`. `cancel` on a waiting job
-  makes it `cancelled`, and it never starts. A job cancelled while it runs counts until its thread has finished. Default: no limit. Direct calls are not counted.
+  makes it `cancelled`, and it never starts. A job cancelled while it runs counts until it has ended. Default: no limit. Direct calls are not counted.
 - `done`, `failed` and `cancelled` are final. `status` never blocks.
-- `cancel` on `running` sets `cancelled` and drops the job's result. No solver has a cancellation point,
-  so the thread finishes and its run directory stays valid; its result is discarded. `cancel` on a final
-  state changes nothing and returns that state.
+- `cancel` on `running` sets `cancelled` and ends the job's process, and Gmsh with it. The unfinished run directory is removed. A run that the job had finished before, as a
+  thermal call's mesh, stays valid and is reused. `cancel` doesn't wait for the process to end. `cancel` on a final state changes nothing and returns that state.
+- When the server's program file was removed or replaced since the server was started, a job without `max_cpu_s` runs on a thread of the server. `cancel` then drops its
+  result and answers with `"runs_on": true`: the job runs to its end, and its run directory stays valid.
+- A job whose process ends without an answer, as in a crash or for lack of memory, is `failed` with the kind `internal`. The server and its other jobs go on.
 - The table lives as long as the server process. A job id from an earlier process is `unknown_job`.
 - The CLI has no job table: `rumi` runs each tool to completion in its process, and `submit`, `status`,
   `result` and `cancel` are MCP only.
@@ -557,8 +562,8 @@ re-solves in seconds. `status` and `cancel` are O(1).
 
 ## Out of scope
 
-Geometry tools (`rumi-mcp-geom`), a cache of anything but whole runs (spec E2-04), a `hit` field on `thermal_steady` and `structural_static`, deleting or collecting runs, HTTP or SSE transport, a CLI job queue, cancelling a solve
-mid-way, optics and STOP tools (phos-core, ADR-0014).
+Geometry tools (`rumi-mcp-geom`), a cache of anything but whole runs (spec E2-04), a `hit` field on `thermal_steady` and `structural_static`, deleting or collecting runs, HTTP or SSE transport, a CLI job queue, stopping a direct
+call, optics and STOP tools (phos-core, ADR-0014).
 
 ## Interface layers
 
@@ -627,4 +632,5 @@ empty, the run of before; each bad value `invalid_request` before the lookups).
 [#3541]: https://github.com/ELEOptics/rumi/issues/3541
 [#3550]: https://github.com/ELEOptics/rumi/issues/3550
 [#3565]: https://github.com/ELEOptics/rumi/issues/3565
+[#3596]: https://github.com/ELEOptics/rumi/issues/3596
 [#3597]: https://github.com/ELEOptics/rumi/issues/3597

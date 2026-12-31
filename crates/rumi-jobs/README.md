@@ -28,7 +28,8 @@ manifest (ADR-0010), run reuse (spec E2-04) and an in-process job table.
   `upstream_outputs`; the last three are `serde(default)`.
 - `RunId`: the id; `as_str()` is the directory name.
 - `JobTable`: the in-process job table. `submit`, `status`, `result`, `cancel`, `wait`. Clones share jobs. `JobTable::at_most(n)` runs
-  at most `n` jobs at once; the others wait in their order, and `waiting` says whether a `Running` job does.
+  at most `n` jobs at once; the others wait in their order, and `waiting` says whether a `Running` job does. `submit_stoppable` gives the job a `Stopper`, which it tells what stops it (`on_cancel`) or that nothing
+  does (`cannot_stop`); `runs_on` says whether a cancelled job still runs, as one of plain `submit` does until it ends.
 - `spawn(&mut Command)`: `Command::spawn`, one at a time in the process. Every process that rumi starts goes through it, because on macOS one
   started at the same moment as another can get the other's pipe and hold it open.
 - `tag_unfinished(tag)`: ends the names of this process's unfinished run folders with `-<tag>`, for a process that another starts and cleans up after.

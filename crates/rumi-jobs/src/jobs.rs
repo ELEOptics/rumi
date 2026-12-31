@@ -3,7 +3,7 @@
 //! The run id exists only once the core call hashes its inputs, so a job is not a run directory: the
 //! table lives in the server process and holds each job's state until the process ends.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -67,7 +67,7 @@ pub enum JobStatus {
     Done(RunId),
     /// The closure returned this failure.
     Failed(JobFailure),
-    /// [`JobTable::cancel`] dropped the job.
+    /// [`JobTable::cancel`] stopped or dropped the job.
     Cancelled,
 }
 
@@ -86,11 +86,78 @@ pub enum JobError {
 
 type Work = Box<dyn FnOnce() -> Result<RunId, JobFailure> + Send>;
 
+/// Where a job stands with its cancel.
+enum Stop {
+    /// The job hasn't said yet what stops it.
+    Unsaid,
+    /// This stops it.
+    With(Box<dyn FnOnce() + Send>),
+    /// Nothing does.
+    Not,
+    /// It was cancelled, and stopped or will stop itself.
+    Cancelled,
+}
+
+/// What a job of [`JobTable::submit_stoppable`] tells the table about how it is stopped. Clones are of the same job.
+#[derive(Clone)]
+pub struct Stopper(Arc<Mutex<Stop>>);
+
+impl Stopper {
+    fn new(stop: Stop) -> Stopper {
+        Stopper(Arc::new(Mutex::new(stop)))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Stop> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// From now on [`JobTable::cancel`] calls `stop`, once, and `stop` must not wait for the job's end. When the job is cancelled already,
+    /// `stop` is called here, and the answer is `false`.
+    pub fn on_cancel(&self, stop: impl FnOnce() + Send + 'static) -> bool {
+        let mut now = self.lock();
+        if matches!(*now, Stop::Cancelled) {
+            drop(now);
+            stop();
+            return false;
+        }
+        *now = Stop::With(Box::new(stop));
+        true
+    }
+
+    /// From now on nothing stops the job ([`JobTable::runs_on`]). `false` when it is cancelled already: then it should end.
+    pub fn cannot_stop(&self) -> bool {
+        let mut now = self.lock();
+        if matches!(*now, Stop::Cancelled) {
+            return false;
+        }
+        *now = Stop::Not;
+        true
+    }
+
+    /// Stops the job, if it can be. Whether it can't.
+    fn cancel(&self) -> bool {
+        let mut now = self.lock();
+        if matches!(*now, Stop::Not) {
+            return true;
+        }
+        let stop = std::mem::replace(&mut *now, Stop::Cancelled);
+        drop(now);
+        if let Stop::With(stop) = stop {
+            stop();
+        }
+        false
+    }
+}
+
 #[derive(Default)]
 struct Jobs {
     status: HashMap<JobId, JobStatus>,
     /// The jobs that wait for a place, first come first.
     waiting: VecDeque<(JobId, Work)>,
+    /// How to stop each job that waits or runs.
+    stoppers: HashMap<JobId, Stopper>,
+    /// The jobs that were cancelled and run on.
+    runs_on: HashSet<JobId>,
     /// How many threads run a job, cancelled ones included until they end.
     threads: usize,
 }
@@ -121,6 +188,8 @@ impl Shared {
                 }),
             };
             let mut jobs = self.lock();
+            jobs.stoppers.remove(&id);
+            jobs.runs_on.remove(&id);
             // A cancelled job keeps its status; the run its closure wrote stays on disk.
             if jobs.status.get(&id) == Some(&JobStatus::Running) {
                 jobs.status.insert(id, outcome);
@@ -164,20 +233,36 @@ impl JobTable {
     where
         F: FnOnce() -> Result<RunId, JobFailure> + Send + 'static,
     {
+        self.start(Box::new(f), Stopper::new(Stop::Not))
+    }
+
+    /// [`Self::submit`] for a job that [`Self::cancel`] can stop. `f` tells its [`Stopper`] what does.
+    pub fn submit_stoppable<F>(&self, f: F) -> JobId
+    where
+        F: FnOnce(&Stopper) -> Result<RunId, JobFailure> + Send + 'static,
+    {
+        let stopper = Stopper::new(Stop::Unsaid);
+        let own = stopper.clone();
+        self.start(Box::new(move || f(&own)), stopper)
+    }
+
+    fn start(&self, f: Work, stopper: Stopper) -> JobId {
         let id = JobId(new_id());
         let mut jobs = self.shared.lock();
         jobs.status.insert(id.clone(), JobStatus::Running);
+        jobs.stoppers.insert(id.clone(), stopper);
         if self.shared.most.is_some_and(|m| jobs.threads >= m.get()) {
-            jobs.waiting.push_back((id.clone(), Box::new(f)));
+            jobs.waiting.push_back((id.clone(), f));
             return id;
         }
         jobs.threads += 1;
         drop(jobs);
         let (shared, job) = (Arc::clone(&self.shared), id.clone());
-        let run = move || shared.run(job, Box::new(f));
+        let run = move || shared.run(job, f);
         if let Err(e) = std::thread::Builder::new().spawn(run) {
             let mut jobs = self.shared.lock();
             jobs.threads -= 1;
+            jobs.stoppers.remove(&id);
             let failure = JobFailure {
                 kind: "internal".to_string(),
                 detail: format!("no thread for the job: {e}"),
@@ -208,20 +293,40 @@ impl JobTable {
         }
     }
 
-    /// Drops a running job: its status becomes `Cancelled` and it gives no result. The thread is not
-    /// interrupted, so a run directory it writes stays valid, and it counts for [`Self::at_most`] until it
+    /// Cancels a running job: its status becomes `Cancelled` and it gives no result. A job of [`Self::submit_stoppable`] is
+    /// stopped by what its [`Stopper`] was told; this doesn't wait for its end. The thread of any other job is not
+    /// interrupted, so a run directory it writes stays valid ([`Self::runs_on`]). Either counts for [`Self::at_most`] until it
     /// ends; a job that waits never starts. A final state (done, failed, cancelled) is left as it is.
     /// Returns the status after the call, `None` for an unknown id.
     pub fn cancel(&self, id: &JobId) -> Option<JobStatus> {
         let mut jobs = self.shared.lock();
         let status = jobs.status.get_mut(id)?;
-        if *status == JobStatus::Running {
-            *status = JobStatus::Cancelled;
+        if *status != JobStatus::Running {
+            return Some(status.clone());
         }
-        let after = status.clone();
-        jobs.waiting.retain(|(w, _)| w != id);
+        *status = JobStatus::Cancelled;
         self.shared.changed.notify_all();
-        Some(after)
+        if let Some(at) = jobs.waiting.iter().position(|(w, _)| w == id) {
+            jobs.waiting.remove(at);
+            jobs.stoppers.remove(id);
+            return Some(JobStatus::Cancelled);
+        }
+        let stopper = jobs.stoppers.get(id).cloned();
+        // The job's own code stops it, so the table is free meanwhile.
+        drop(jobs);
+        if stopper.is_some_and(|s| s.cancel()) {
+            let mut jobs = self.shared.lock();
+            // It may have ended in between.
+            if jobs.stoppers.contains_key(id) {
+                jobs.runs_on.insert(id.clone());
+            }
+        }
+        Some(JobStatus::Cancelled)
+    }
+
+    /// Whether the job was cancelled and still runs, because nothing could stop it ([`Self::cancel`]).
+    pub fn runs_on(&self, id: &JobId) -> bool {
+        self.shared.lock().runs_on.contains(id)
     }
 
     /// Blocks until the job is no longer running and returns its status. An unknown id is `Cancelled`.
