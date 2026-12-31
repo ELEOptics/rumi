@@ -127,3 +127,4 @@ The acceptance tests are written and passed in the item's one commit, never comm
 - 2026-12-30 #3621 (user): accept
 - 2026-12-30 CR #3620 (user, #3621): accept. Item #3624.
 - 2026-12-31 headless: #3624's worker noticed one untrue clause about a pole in each of specs E1-06 and E4-05, both older than this plan, CR #3632. The specs are Core, so it goes to the user on #3633 (row: Split, CR triage, commit order, wave dispatch).
+- 2026-12-31 #3633 (user): accept
