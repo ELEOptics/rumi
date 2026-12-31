@@ -345,33 +345,11 @@ fn check_rims(quad_rims: &[QuadRim]) -> Result<(), Error> {
     Ok(())
 }
 
-/// `mesh.py`: the driver and, from [`RIMS_LINE`] on, what [`mesh_step_rims`] adds to it.
-const MESH_FILE: &str = include_str!("mesh.py");
-
-/// The line of [`MESH_FILE`] that ends the driver.
-const RIMS_LINE: &str = "# quad_rims\n";
-
-/// Where [`RIMS_LINE`] starts in [`MESH_FILE`].
-const RIMS_AT: usize = {
-    let (file, line) = (MESH_FILE.as_bytes(), RIMS_LINE.as_bytes());
-    let mut at = 0;
-    loop {
-        let mut k = 0;
-        while k < line.len() && file[at + k] == line[k] {
-            k += 1;
-        }
-        if k == line.len() {
-            break at;
-        }
-        at += 1;
-    }
-};
-
 /// The Gmsh driver the run directory gets as `mesh.py`.
-const MESH_PY: &str = MESH_FILE.split_at(RIMS_AT).0;
+const MESH_PY: &str = include_str!("mesh.py");
 
-/// The functions of `quad_rims`.
-const RIMS_PY: &str = MESH_FILE.split_at(RIMS_AT).1;
+/// The functions of `quad_rims`, which [`mesh_step_rims`] adds to [`MESH_PY`].
+const RIMS_PY: &str = include_str!("rims.py");
 
 /// The line of [`MESH_PY`] that sets the largest element size; the settings' lines go after it.
 const SIZE_LINE: &str =
@@ -949,6 +927,33 @@ mod tests {
         );
     }
 
+    /// Given a run with quad rims; when its script is put together; then every function of `rims.py` is defined before the
+    /// line that starts Gmsh, and those that no other one of them calls are called after it, on both sides of the line that
+    /// meshes.
+    /// oracle: spec agent_docs/oracles/gmsh.md "Quad rims" (the functions before `gmsh.initialize`, the calls around `generate(3)`)
+    #[test]
+    fn the_script_with_quad_rims_defines_their_functions_and_calls_them_around_meshing() {
+        let script = script(&GmshSettings::default(), true);
+        let (head, run) = script.split_once(INIT_LINE).expect("the start line");
+        let (before, after) = run.split_once(GENERATE_LINE).expect("the line that meshes");
+        let names: Vec<&str> = RIMS_PY
+            .lines()
+            .filter_map(|line| line.strip_prefix("def ")?.split('(').next())
+            .collect();
+        let (mut called_before, mut called_after) = (false, false);
+        for name in names {
+            assert!(head.contains(&format!("\ndef {name}(")), "{name}");
+            let call = format!("{name}(");
+            // Its own `def` line alone: the driver calls it.
+            if RIMS_PY.matches(&call).count() == 1 {
+                assert!(run.contains(&call), "{name} is not called");
+                called_before |= before.contains(&call);
+                called_after |= after.contains(&call);
+            }
+        }
+        assert!(called_before && called_after, "{run}");
+    }
+
     /// A run dir under `target/tmp` with a fixed name, removed (not created) so a rerun starts clean.
     fn fresh_dir(name: &str) -> PathBuf {
         let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp")).join(name);
@@ -1265,9 +1270,10 @@ $EndElements\n";
         assert_eq!(mesh.boundary["gmsh:1"].len(), 4, "tet triangles");
     }
 
-    /// The run directory `mesh.py` would leave with one tet of straight edges in it, so flat that only rounding gives its
-    /// `det J` a sign, and its mesh. Its corners are in the plane at height `z`, but for one that is just above it.
-    fn flat_tet_run(z: f64) -> (PathBuf, VolumeMesh) {
+    /// The run directory `mesh.py` would leave, made in the caller's own `folder` under `target/tmp`, with one tet of
+    /// straight edges in it, so flat that only rounding gives its `det J` a sign, and its mesh. Its corners are in the
+    /// plane at height `z`, but for one that is just above it.
+    fn flat_tet_run(folder: &str, z: f64) -> (PathBuf, VolumeMesh) {
         let p = [
             [0.1, 0.0, z],
             [1.1, 0.0, z],
@@ -1287,7 +1293,7 @@ $Elements\n2 5 1 5\n\
 2 1 9 4\n1 1 3 2 7 6 5\n2 1 2 4 5 10 8\n3 1 4 3 8 9 7\n4 2 3 4 6 9 10\n\
 3 1 11 1\n5 1 2 3 4 5 6 7 8 9 10\n$EndElements\n"
         );
-        let dir = fresh_dir("rumi-mesh-gmsh-flat-tet");
+        let dir = fresh_dir(folder);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("mesh.msh"), msh).unwrap();
         std::fs::write(dir.join("names.json"), "[]").unwrap();
@@ -1302,7 +1308,8 @@ $Elements\n2 5 1 5\n\
     #[test]
     fn a_new_mesh_that_stays_folded_is_refused_or_warned_of() {
         let done = std::process::ExitStatus::default;
-        let runs = || (1..500).map(|k| flat_tet_run(f64::from(k) / 7.0));
+        let folder = "rumi-mesh-gmsh-flat-tet-open";
+        let runs = || (1..500).map(|k| flat_tet_run(folder, f64::from(k) / 7.0));
 
         let (dir, _) = runs()
             .find(|(_, mesh)| folded(mesh, SolveFor::Displacement).is_some())
@@ -1329,7 +1336,7 @@ $Elements\n2 5 1 5\n\
     #[test]
     fn a_refusal_of_a_mixed_mesh_advises_no_mesher_and_no_order() {
         let (_, mut mesh) = (1..500)
-            .map(|k| flat_tet_run(f64::from(k) / 7.0))
+            .map(|k| flat_tet_run("rumi-mesh-gmsh-flat-tet-refuse", f64::from(k) / 7.0))
             .find(|(_, mesh)| folded(mesh, SolveFor::Displacement).is_some())
             .expect("one that rounds to a det J that is not positive");
         let tets = refuse_folded(&mesh)

@@ -16,7 +16,7 @@ Protocol (v7), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
    `{"glass:top": [5, 5, 50]}`. When `<stem>.heal.json` sits beside the STEP, it also writes that file as
    `heal.json`: a UTF-8 JSON object `{"drop": [<solid>...], "cut": [[<object>, <tool>]...]}`, a solid named by
    the last `/` component of its Gmsh name (its region), e.g. `{"drop": ["Image Plane"], "cut": [["Barrel", "Lens 1"]]}`.
-3. It runs `python3 -I mesh.py` with the run directory as the working directory. The client starts the script from a few lines given to `python3 -I -c`, which also end the process when its standard input closes. The client holds that input open, so the script ends when the client does, however it ends (#3535). `mesh.py`, on Gmsh's Python
+3. It runs `python3 -I mesh.py` with the run directory as the working directory. The client starts the script from a few lines given to `python3 -I -c`, which also end the process when its standard input closes. The client holds that input open, so the script ends when the client does, however it ends ([#3535]). `mesh.py`, on Gmsh's Python
    API: initialises with `readConfigFiles=False` (`~/.gmshrc` and `~/.gmsh-options` are never read), sets `Mesh.MeshSizeMax`, `Mesh.MeshSizeFromCurvature` when `params.json` has `elements_per_turn` and `Mesh.MeshSizeMin` when it has `min_size_mm` (CR [#3520]; without them the script has no line for either), `Mesh.MshFileVersion = 4.1` and `Mesh.SaveAll = 1`, and `Mesh.ElementOrder = 2` when
    `params.json` has `"order": 2` (Tet10 and Tri6, mid-edge nodes on the CAD geometry); merges `input.step`;
    on every run, then sets `Geometry.ToleranceBoolean` to `boolean_tolerance_mm` and removes every curve with
@@ -66,11 +66,10 @@ Protocol (v7), in a `rumi-jobs` run directory (tool `gmsh`, version = the pin):
 ## Quad rims
 
 A run may leave solids out of the mesh: lenses, meshed apart and joined to the barrel along their rims (plan [#3571],
-ADR-0106). Client: `mesh_step_rims`, whose `params.json` then also holds `"quad_rims": [{"solid": "Lens 1", "sectors": 60,
-"rows": 2}, ...]`, a solid named as in `heal.json`. The client refuses a solid given twice, fewer than 3 sectors and
-no row. The functions that do this stand at the end of `mesh.py`, after the line `# quad_rims`. The client cuts the file
-at that line: a run without the setting gets the driver alone, so it keeps its script and id, and a run with it gets the
-functions before `gmsh.initialize` and the calls around `generate(3)`.
+ADR-0106). Client: `mesh_step_rims`, whose `params.json` then also holds `"quad_rims": [{"solid": "Lens 1", "sectors": 60, "rows": 2}, ...]`, a solid named as in `heal.json`. The client refuses a solid given twice, fewer than 3 sectors and
+no row. The functions that do this are in `rims.py`, apart from the driver `mesh.py`. A run without the setting gets the
+driver alone, so it keeps its script and id; a run with it gets a `mesh.py` with those functions before `gmsh.initialize`
+and the calls around `generate(3)`.
 
 After the `faces.json` names are matched, for each entry:
 
@@ -102,7 +101,7 @@ ADR-0004). Client: `rumi_mesh_gmsh::step_import(step, runs_root) -> Result<(Run,
 1. The same version check as the mesh protocol, step 1.
 2. The client writes `input.step`, `params.json` (`{"degenerate_mm": <rumi_core::tolerance::COINCIDENT>}`) and
    `step_import.py` (`crates/rumi-mesh-gmsh/src/step_import.py`, embedded in the client).
-3. It runs `python3 -I step_import.py` there. The client starts the script from a few lines given to `python3 -I -c`, which also end the process when its standard input closes. The client holds that input open, so the script ends when the client does, however it ends (#3535). The script runs `occ.importShapes` and `synchronize`, then writes
+3. It runs `python3 -I step_import.py` there. The client starts the script from a few lines given to `python3 -I -c`, which also end the process when its standard input closes. The client holds that input open, so the script ends when the client does, however it ends ([#3535]). The script runs `occ.importShapes` and `synchronize`, then writes
    `summary.json`: `gmsh_version`, `occt_version` (from `General.BuildInfo`), `free_curves` (curves with no
    adjacent surface) and `volumes`, ascending by tag, each with `tag`, `faces` (the faces bounding it), `edges`
    (the distinct edges of those faces), `degenerate_edges` (those with `occ.getMass` at most `degenerate_mm`,
@@ -154,8 +153,9 @@ The run's input hashes cover `input.step`, `params.json`, `mesh.py` and, when pr
 mesh size, the tolerance, the driver, the face map and the heal map are part of the run id.
 
 [#2928]: https://github.com/ELEOptics/rumi/issues/2928
-[#62]: https://github.com/ELEOptics/rumi/issues/62
-[#834]: https://github.com/ELEOptics/rumi/issues/834
 [#3520]: https://github.com/ELEOptics/rumi/issues/3520
+[#3535]: https://github.com/ELEOptics/rumi/issues/3535
 [#3571]: https://github.com/ELEOptics/rumi/issues/3571
 [#3613]: https://github.com/ELEOptics/rumi/issues/3613
+[#62]: https://github.com/ELEOptics/rumi/issues/62
+[#834]: https://github.com/ELEOptics/rumi/issues/834
