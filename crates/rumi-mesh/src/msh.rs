@@ -17,6 +17,12 @@ use crate::{Error, VolumeMesh};
 /// skipped, as are 3-node lines (type 8) and every section other than `$MeshFormat`, `$Entities`, `$Nodes` and
 /// `$Elements`.
 ///
+/// 4- or 9-node quads (types 3, 10) go to `boundary_quads`, tagged as triangles are, and 5- or 14-node pyramids
+/// (types 7, 14) to `pyramids`, their regions after the tets'. Both are cut to their corners. A quad that is a
+/// pyramid's base is wound outward from it. A tet's mid-edge node on a pyramid's edge is moved to the middle of the
+/// edge, the pyramid being linear (ADR-0106). In a file with quads or pyramids, the nodes nothing then uses are
+/// dropped; a file with neither keeps every node.
+///
 /// Errors on any other element type, on a mix of orders (Tet4 and Tet10, Tri3 and Tri6 in one tag, a Tet10
 /// mesh with a Tri3 tag, a Tet4 mesh with a Tri6 tag; `Error::Parse`), and on a tet (a Tet10's four corners) that `orient3d` does not find
 /// `Positive`.
@@ -26,6 +32,7 @@ pub fn read_msh(text: &str) -> Result<VolumeMesh, Error> {
     let mut lines = text.lines().map(str::trim);
     let mut seen_format = false;
     let mut interior = HashSet::new(); // surface tags bounding two or more volumes
+    let mut pyramid_regions = Vec::new(); // appended after the tets': ADR-0058's cell order
     while let Some(line) = lines.next() {
         let Some(name) = line.strip_prefix('$') else {
             continue;
@@ -111,13 +118,17 @@ pub fn read_msh(text: &str) -> Result<VolumeMesh, Error> {
                         9 => 6,   // 6-node triangle
                         4 => 4,   // tet
                         11 => 10, // 10-node tet
+                        3 => 4,   // quad
+                        10 => 9,  // 9-node quad
+                        7 => 5,   // pyramid
+                        14 => 14, // 14-node pyramid
                         _ => {
                             return Err(Error::UnsupportedElement { element_type: kind });
                         }
                     };
                     for _ in 0..n {
                         let tag = t.num()?;
-                        let mut v = [0; 10];
+                        let mut v = [0; 14];
                         for slot in &mut v[..per] {
                             let node = t.num()?;
                             *slot = *index.get(&node).ok_or_else(|| {
@@ -125,7 +136,17 @@ pub fn read_msh(text: &str) -> Result<VolumeMesh, Error> {
                             })?;
                         }
                         match kind {
-                            2 | 9 if interior.contains(&entity) => {}
+                            2 | 3 | 9 | 10 if interior.contains(&entity) => {}
+                            // Gmsh lists the corners first, in VTK's order.
+                            3 | 10 => mesh
+                                .boundary_quads
+                                .entry(format!("gmsh:{entity}"))
+                                .or_default()
+                                .push([v[0], v[1], v[2], v[3]]),
+                            7 | 14 => {
+                                mesh.pyramids.push([v[0], v[1], v[2], v[3], v[4]]);
+                                pyramid_regions.push(format!("gmsh:{entity}"));
+                            }
                             2 | 9 => {
                                 let key = format!("gmsh:{entity}");
                                 if kind == 9 {
@@ -194,7 +215,101 @@ pub fn read_msh(text: &str) -> Result<VolumeMesh, Error> {
             "Elements: second-order tets (type 11) with 3-node triangles (type 2) in {tag}"
         )));
     }
+    mesh.regions.append(&mut pyramid_regions);
+    if !mesh.pyramids.is_empty() || !mesh.boundary_quads.is_empty() {
+        orient_quads(&mut mesh);
+        straighten_shared_edges(&mut mesh);
+        drop_unused_nodes(&mut mesh);
+    }
     Ok(mesh)
+}
+
+/// Winds each boundary quad that is a pyramid's base outward from it, away from the apex. Gmsh winds a quad by its
+/// CAD surface, which on a face a removed solid shared may point into the cell that stays.
+fn orient_quads(mesh: &mut VolumeMesh) {
+    let key = |mut q: [usize; 4]| {
+        q.sort_unstable();
+        q
+    };
+    let outward: HashMap<_, _> = mesh
+        .pyramids
+        .iter()
+        .map(|&[a, b, c, d, _]| (key([a, b, c, d]), [a, d, c, b]))
+        .collect();
+    for quad in mesh.boundary_quads.values_mut().flatten() {
+        if let Some(&base) = outward.get(&key(*quad)) {
+            *quad = base;
+        }
+    }
+}
+
+/// Moves each tet's mid-edge node on a pyramid's edge to the middle of that edge.
+fn straighten_shared_edges(mesh: &mut VolumeMesh) {
+    let edge = |a: usize, b: usize| (a.min(b), a.max(b));
+    let linear: HashSet<_> = mesh
+        .pyramids
+        .iter()
+        .flat_map(|&[a, b, c, d, apex]| {
+            [
+                (a, b),
+                (b, c),
+                (c, d),
+                (d, a),
+                (a, apex),
+                (b, apex),
+                (c, apex),
+                (d, apex),
+            ]
+        })
+        .map(|(a, b)| edge(a, b))
+        .collect();
+    for (tet, mids) in mesh.tets.iter().zip(&mesh.tet_mids) {
+        // VTK_QUADRATIC_TETRA's edge order.
+        let edges = [(0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3)];
+        for ((i, j), &mid) in edges.into_iter().zip(mids) {
+            let (a, b) = (tet[i], tet[j]);
+            if linear.contains(&edge(a, b)) {
+                let (p, q) = (mesh.nodes[a], mesh.nodes[b]);
+                let middle = |u: Length, v: Length| Length::new(0.5 * (u.value() + v.value()));
+                mesh.nodes[mid] = Point3 {
+                    x: middle(p.x, q.x),
+                    y: middle(p.y, q.y),
+                    z: middle(p.z, q.z),
+                };
+            }
+        }
+    }
+}
+
+/// Drops every node no cell and no boundary face uses, keeping the others in order.
+fn drop_unused_nodes(mesh: &mut VolumeMesh) {
+    let mut new_index = vec![None; mesh.nodes.len()];
+    for &mut n in node_ids(mesh) {
+        new_index[n] = Some(0);
+    }
+    let mut nodes = Vec::new();
+    for (slot, &p) in new_index.iter_mut().zip(&mesh.nodes) {
+        if let Some(i) = slot {
+            *i = nodes.len();
+            nodes.push(p);
+        }
+    }
+    mesh.nodes = nodes;
+    for n in node_ids(mesh) {
+        // Every id `node_ids` yields was marked above.
+        *n = new_index[*n].unwrap_or(*n);
+    }
+}
+
+/// Every node id that a cell or a boundary face of a mesh `read_msh` built holds (it builds no hex or wedge).
+fn node_ids(mesh: &mut VolumeMesh) -> impl Iterator<Item = &mut usize> {
+    let cells = mesh.tets.iter_mut().flatten();
+    cells
+        .chain(mesh.tet_mids.iter_mut().flatten())
+        .chain(mesh.pyramids.iter_mut().flatten())
+        .chain(mesh.boundary.values_mut().flatten().flatten())
+        .chain(mesh.boundary_quads.values_mut().flatten().flatten())
+        .chain(mesh.boundary_mids.values_mut().flatten().flatten())
 }
 
 fn parse(what: String) -> Error {
@@ -472,5 +587,159 @@ $EndElements
             panic!("a Tet4 with a Tri6 tag must not read");
         };
         assert!(what.contains("type 4") && what.contains("type 9"), "{what}");
+    }
+
+    /// A unit-square pyramid (volume 2) and a tet (volume 1) on its side x = 1, with the pyramid's base as a quad
+    /// (surface 1) and the tet's face in z = 0 as a triangle (surface 3), at order 1: types 3, 2, 7 and 4 (Gmsh
+    /// reference manual, "MSH file format version 4.1"). The pyramid's block comes before the tet's, and the quad
+    /// is wound toward the apex: Gmsh 4.15.2 writes both for a layer added with `addElementsByType`.
+    const PYRAMID_AND_TET: &str = "$MeshFormat
+4.1 0 8
+$EndMeshFormat
+$Nodes
+1 6 1 6
+3 1 0 6
+1
+2
+3
+4
+5
+6
+0 0 0
+1 0 0
+1 1 0
+0 1 0
+0.5 0.5 1
+2 0.5 0
+$EndNodes
+$Elements
+4 4 1 4
+2 1 3 1
+1 1 2 3 4
+2 3 2 1
+2 2 3 6
+3 2 7 1
+3 1 2 3 4 5
+3 1 4 1
+4 2 6 3 5
+$EndElements
+";
+
+    /// [`PYRAMID_AND_TET`] at order 2: types 10, 9, 14 and 11, in the Gmsh manual's "Node ordering". After the
+    /// corners, the 14-node pyramid has the mid-edge nodes of edges 0-1, 0-3, 0-4, 1-2, 1-4, 2-3, 2-4, 3-4 and
+    /// the base's centre (tags 7 to 15), and the 9-node quad those of 0-1, 1-2, 2-3, 3-0 and its centre. Each tet
+    /// edge's mid-edge node is off the middle, as on a curved face: tags 10, 11 and 13 are on edges the pyramid
+    /// shares, tags 16 to 18 on the tet's own.
+    const PYRAMID14_AND_TET10: &str = "$MeshFormat
+4.1 0 8
+$EndMeshFormat
+$Nodes
+1 18 1 18
+3 1 0 18
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+11
+12
+13
+14
+15
+16
+17
+18
+0 0 0
+1 0 0
+1 1 0
+0 1 0
+0.5 0.5 1
+2 0.5 0
+0.5 0 0
+0 0.5 0
+0.25 0.25 0.5
+1.125 0.5 0
+0.8125 0.25 0.5
+0.5 1 0
+0.8125 0.75 0.5
+0.25 0.75 0.5
+0.5 0.5 0
+1.5 0.1875 0
+1.5 0.8125 0
+1.25 0.5 0.625
+$EndNodes
+$Elements
+4 4 1 4
+2 1 10 1
+1 1 2 3 4 7 10 12 8 15
+2 3 9 1
+2 2 3 6 10 17 16
+3 2 14 1
+3 1 2 3 4 5 7 8 9 10 11 12 13 14 15
+3 1 11 1
+4 2 6 3 5 16 17 10 11 13 18
+$EndElements
+";
+
+    #[test]
+    fn reads_quads_and_pyramids_with_straight_shared_edges() {
+        // oracle: spec Gmsh manual "Node ordering", ADR-0106 "Shared edges"; closed-form midpoints
+        let corners = [
+            p(0., 0., 0.),
+            p(1., 0., 0.),
+            p(1., 1., 0.),
+            p(0., 1., 0.),
+            p(0.5, 0.5, 1.),
+            p(2., 0.5, 0.),
+        ];
+        let check = |mesh: &VolumeMesh| {
+            assert_eq!(mesh.tets, [[1, 5, 2, 4]]);
+            assert_eq!(mesh.pyramids, [[0, 1, 2, 3, 4]]);
+            assert_eq!(mesh.regions, ["gmsh:1", "gmsh:2"], "tets, then pyramids");
+            assert_eq!(mesh.boundary_quads["gmsh:1"], [[0, 3, 2, 1]], "outward");
+            assert_eq!(mesh.boundary["gmsh:3"], [[1, 2, 5]]);
+            assert_eq!(mesh.nodes[..6], corners);
+        };
+        let linear = read_msh(PYRAMID_AND_TET).unwrap();
+        check(&linear);
+        assert_eq!(linear.nodes.len(), 6);
+
+        let mesh = read_msh(PYRAMID14_AND_TET10).unwrap();
+        check(&mesh);
+        // Only the tet's six mid-edge nodes stay: tags 10, 11, 13, 16, 17, 18.
+        assert_eq!(mesh.nodes.len(), 12);
+        assert_eq!(mesh.tet_mids, [[9, 10, 6, 7, 11, 8]]);
+        assert_eq!(mesh.boundary_mids["gmsh:3"], [[6, 10, 9]]);
+        assert_eq!(
+            mesh.nodes[6..],
+            [
+                p(1., 0.5, 0.),
+                p(0.75, 0.25, 0.5),
+                p(0.75, 0.75, 0.5),
+                p(1.5, 0.1875, 0.),
+                p(1.5, 0.8125, 0.),
+                p(1.25, 0.5, 0.625),
+            ]
+        );
+    }
+
+    #[test]
+    fn tet_only_keeps_its_nodes_and_hexes_stay_refused() {
+        // oracle: property, what the reader did before it read quads and pyramids
+        let spare = one_tet("1 2 3 4")
+            .replace("2 4 1 4\n", "2 5 1 5\n")
+            .replace("3 1 0 3\n2\n3\n4\n", "3 1 0 4\n2\n3\n4\n5\n")
+            .replace("0 0 1\n$EndNodes", "0 0 1\n7 7 7\n$EndNodes");
+        assert_eq!(read_msh(&spare).unwrap().nodes.len(), 5);
+        let hex = PYRAMID_AND_TET.replace("3 2 7 1", "3 2 5 1");
+        assert_eq!(
+            read_msh(&hex),
+            Err(Error::UnsupportedElement { element_type: 5 })
+        );
     }
 }
