@@ -126,3 +126,4 @@ The acceptance tests are written and passed in the item's one commit, never comm
 - 2026-12-30 headless: review M1 round 4: 1 blocking, more passages in specs E3-06 and E3-05 that put a pole's trim on the pole's row, CR #3620, with the round's two backlog findings in it (same text). The specs are Core, so it goes to the user on #3621. The code has no open finding (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-30 #3621 (user): accept
 - 2026-12-30 CR #3620 (user, #3621): accept. Item #3624.
+- 2026-12-31 headless: #3624's worker noticed one untrue clause about a pole in each of specs E1-06 and E4-05, both older than this plan, CR #3632. The specs are Core, so it goes to the user on #3633 (row: Split, CR triage, commit order, wave dispatch).
