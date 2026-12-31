@@ -24,6 +24,11 @@ use crate::triangulation::{INFINITE, TetId, Triangulation};
 const FLIPS_PER_TET: usize = 8;
 const FLIPS_BASE: usize = 32;
 
+/// The most flips or rounds for `tets` tets, here, in a cavity's growth (step 6.2) and in the restoring step (E4-08 step 1).
+pub(crate) const fn flip_bound(tets: usize) -> usize {
+    FLIPS_PER_TET * tets + FLIPS_BASE
+}
+
 /// A Steiner point added to make the surface conform.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Steiner {
@@ -1019,7 +1024,7 @@ impl Triangulation {
         if self.find_edge(a, b).is_some() {
             return true;
         }
-        let bound = FLIPS_PER_TET * self.crossed_tets(a, b) + FLIPS_BASE;
+        let bound = flip_bound(self.crossed_tets(a, b));
         for _ in 0..bound {
             if self.find_edge(a, b).is_some() {
                 return true;
@@ -1273,7 +1278,7 @@ impl Triangulation {
             }
         }
         tets.retain(|&t| !self.tets[t as usize].is_ghost());
-        let bound = FLIPS_PER_TET * tets.len() + FLIPS_BASE;
+        let bound = flip_bound(tets.len());
         for _ in 0..bound {
             if self.has_facet(tri) {
                 return true;

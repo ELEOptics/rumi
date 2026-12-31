@@ -21,7 +21,7 @@ use rumi_core::tolerance::FEATURE_ANGLE;
 use rumi_predicates::{Orientation, insphere, orient3d};
 
 use crate::flip::facet;
-use crate::recover::{RecoveredPatch, Store};
+use crate::recover::{RecoveredPatch, Store, flip_bound};
 use crate::triangulation::{INFINITE, TetId, Triangulation};
 
 /// What the restoring step did.
@@ -407,7 +407,7 @@ fn flatten_edge(
     }
     let faces = *faces_now.get_or_insert_with(|| violations(store).len());
     let (before, saved) = (store.clone(), patches.to_vec());
-    let cap = 8 * store.tri.live_count() + 32;
+    let cap = flip_bound(store.tri.live_count());
     if flip_diagonal(store, patches, [d, e], at) {
         let after = settle(store, patches, cap).faces;
         if after <= faces {
@@ -579,7 +579,7 @@ pub(crate) fn flatten(
     patches: &mut [RecoveredPatch],
     mut dirty: Option<HashSet<u32>>,
 ) -> usize {
-    let cap = 8 * store.tri.live_count() + 32;
+    let cap = flip_bound(store.tri.live_count());
     let mut flips = 0;
     let mut faces_now = None;
     while flips < cap {
@@ -687,7 +687,7 @@ fn settle_scan(store: &mut Store, patches: &mut [RecoveredPatch], cap: usize) ->
 /// Delaunay flipped, repeatedly, under a cap of `8 * tets + 32` flips each (E4-07's step 4 constants). The patches and
 /// `store.tris` follow a wall swap. Returns the flips made and the faces that remain.
 pub(crate) fn restore(store: &mut Store, patches: &mut [RecoveredPatch]) -> Restored {
-    let cap = 8 * store.tri.live_count() + 32;
+    let cap = flip_bound(store.tri.live_count());
     let walls = flatten(store, patches, None);
     let mut r = settle(store, patches, cap);
     r.flips += walls;

@@ -23,7 +23,7 @@ use rumi_predicates::{Orientation, insphere_sos, orient3d};
 use crate::TetError;
 use crate::flip::facet;
 use crate::patch::Patch;
-use crate::recover::Stars;
+use crate::recover::{Stars, flip_bound};
 use crate::triangulation::{Tet, TetId, Triangulation};
 
 type Tri = [u32; 3];
@@ -115,7 +115,7 @@ fn recover_with(tri: &mut Triangulation, patch: &Patch, stars: &Stars) -> Result
         .map(|&t| t.map(|n| n as u32))
         .filter(|&t| !stars.has_facet(tri, t))
         .collect();
-    let bound = 8 * cavity.tets.len() + 32;
+    let bound = flip_bound(cavity.tets.len());
     let mut cut = settle(tri, &mut cavity, plane, &missing, stars);
     for _ in 0..=bound {
         let (upper, lower, outside) =
@@ -713,6 +713,7 @@ fn gift_wrap(points: &[Point3], half: &Half) -> Option<Vec<[u32; 4]>> {
     let mut front: BTreeMap<Tri, Tri> = half.boundary.iter().map(|&f| (sorted(f), f)).collect();
     let mut closed: HashSet<Tri> = HashSet::new();
     let mut tets = Vec::new();
+    // Only a guard against a wrap that never closes. One that does normally makes a few tets for each boundary triangle.
     let cap = 32 * half.boundary.len() + 64;
     while let Some((k, f)) = front.pop_first() {
         if tets.len() >= cap {

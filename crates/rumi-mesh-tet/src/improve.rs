@@ -68,8 +68,8 @@ pub struct Ops {
     pub smooth: usize,
     /// 2-3 flips.
     pub flip23: usize,
-    /// Edge removals by ring size `n`, at index `n - 3` (n = 3 is the 3-2 flip).
-    pub removal: [usize; 5],
+    /// Edge removals by ring size `n`, at index `n - 3` (n = 3 is the 3-2 flip), for each ring that `plan_removal` takes.
+    pub removal: [usize; IMPROVE_MAX_RING_REMOVE - 2],
     /// Interior nodes taken out by merging them into a neighbor.
     pub merged: usize,
     /// Interior points inserted.
@@ -197,7 +197,8 @@ fn min_angle(c: [f64; 6], floor: f64) -> f64 {
 }
 
 /// The 26 unit directions of the smooth search, the coordinate and diagonal ones, in the order of `x`, then `y`, then
-/// `z` from -1 to 1. Built once; each is `d / |d|` as the search built it on every call before.
+/// `z` from -1 to 1. Built once; each is `d / |d|` as the search built it on every call before. They are the neighbors of a cell in
+/// a cubic grid: no direction is more than 28 degrees from one of them, so a node can always move nearly the way that helps it.
 fn search_dirs() -> &'static [V3; 26] {
     static DIRS: std::sync::OnceLock<[V3; 26]> = std::sync::OnceLock::new();
     DIRS.get_or_init(|| {
@@ -997,6 +998,7 @@ pub fn improve(refined: &Refined, max_nodes: usize) -> Result<Improved, TetError
     let mut bad_prev = count_bad(&m);
     for round in 0..IMPROVE_MAX_ROUNDS {
         ops.rounds = round + 1;
+        // A sweep before the flips, which then start from better stars, and one after, for the stars they changed.
         let s = m.smooth_sweep();
         ops.smooth += s;
         let tp = m.topo_pass(&mut ops);
@@ -1044,6 +1046,17 @@ pub fn improve(refined: &Refined, max_nodes: usize) -> Result<Improved, TetError
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Given the edge removals' counts; then there is one for each ring size that the pass removes, so a larger `IMPROVE_MAX_RING_REMOVE`
+    /// can't count past the end.
+    /// oracle: closed-form rings of 3 to `IMPROVE_MAX_RING_REMOVE` (#3505)
+    #[test]
+    fn every_ring_that_is_removed_has_a_count() {
+        assert_eq!(
+            Ops::default().removal.len(),
+            (3..=IMPROVE_MAX_RING_REMOVE).count()
+        );
+    }
 
     // oracle: spec E4-09's end tests as amended by CR #3299 (2026-12-15): a round ends the pass when it grew the
     // count of tets under the insertion bar and gained less than `IMPROVE_STALL_GAIN` (1 degree) on the worst.
