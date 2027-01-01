@@ -28,8 +28,8 @@ use rumi_core::{Length, Point3};
 use rumi_mesh::VolumeMesh;
 use rumi_predicates::{Orientation, orient3d};
 
-use crate::TetError;
 use crate::refine::Refined;
+use crate::{TetError, within_coincident};
 
 mod merge;
 
@@ -509,7 +509,8 @@ impl Mesh {
     }
 
     /// Optimise the position of the free vertex `v` for the worst dihedral of its star: a pattern search over the
-    /// coordinate and diagonal directions and the neighbours' centroid, at shrinking steps. Whether it moved.
+    /// coordinate and diagonal directions and the neighbours' centroid, at shrinking steps, never to a position within
+    /// `COINCIDENT` of a neighbour. Whether it moved.
     fn smooth(&mut self, v: usize) -> bool {
         if self.locked_v[v] || self.star[v].is_empty() {
             return false;
@@ -550,6 +551,11 @@ impl Mesh {
             }
             star.q(pos, floor)
         };
+        // The angles of a tet say nothing of its size, so a better position may be on another node (#3457).
+        let apart = |m: &Mesh, c: V3| {
+            let at = point(c);
+            link.iter().all(|&u| !within_coincident(&at, &m.pt[u]))
+        };
         let mut cur = read(self, self.p[v], f64::NEG_INFINITY);
         let mut moved = false;
         for _ in 0..SMOOTH_ITERATIONS {
@@ -559,7 +565,7 @@ impl Mesh {
                 for d in dirs {
                     let c = [0, 1, 2].map(|i| at[i] + d[i] * step * scale);
                     let q = read(self, c, best.0 + EPS);
-                    if q > best.0 + EPS {
+                    if q > best.0 + EPS && apart(self, c) {
                         best = (q, c);
                     }
                 }
@@ -567,7 +573,7 @@ impl Mesh {
             for s in SMOOTH_PULLS {
                 let c = lerp(at, centroid, s);
                 let q = read(self, c, best.0 + EPS);
-                if q > best.0 + EPS {
+                if q > best.0 + EPS && apart(self, c) {
                     best = (q, c);
                 }
             }
@@ -835,6 +841,8 @@ impl Mesh {
                 self.remove(id);
             }
             let added: Vec<usize> = new.iter().map(|&t| self.add(t)).collect();
+            // On the edge the node keeps every angle of the ring but those at the far edges, which it cuts in two, so a split is
+            // kept only when the smoothing has moved the node, and then it is on no other (`smooth`).
             self.smooth(v);
             if self.star_q(v) > old_q + EPS {
                 kept = true;
@@ -1046,6 +1054,7 @@ pub fn improve(refined: &Refined, max_nodes: usize) -> Result<Improved, TetError
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rumi_core::tolerance::COINCIDENT;
 
     /// Given the edge removals' counts; then there is one for each ring size that the pass removes, so a larger `IMPROVE_MAX_RING_REMOVE`
     /// can't count past the end.
@@ -1753,6 +1762,64 @@ mod tests {
             fast.2
         );
         assert_eq!(fast, slow);
+    }
+
+    /// A refined jittered box, in mm.
+    fn jittered() -> VolumeMesh {
+        let surface = crate::restore::tests::grid_box(4, false);
+        let recovered = crate::recover(&surface, &[]).expect("recovers");
+        let size = Length::new(1.5);
+        crate::refine::refine_frozen_sized(&recovered, crate::DEFAULT_RADIUS_EDGE, size, 100_000)
+            .expect("refines")
+            .refined
+            .mesh
+    }
+
+    /// `mesh` with every coordinate times `by`.
+    fn scaled(mesh: &VolumeMesh, by: f64) -> VolumeMesh {
+        let mut mesh = mesh.clone();
+        for q in &mut mesh.nodes {
+            *q = point([q.x.value() * by, q.y.value() * by, q.z.value() * by]);
+        }
+        mesh
+    }
+
+    /// The least distance from `at` to one of `others`, in mm.
+    fn nearest<'a>(at: V3, others: impl Iterator<Item = &'a V3>) -> f64 {
+        others
+            .map(|&q| norm(sub(at, q)))
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    /// Given the refined jittered box shrunk until its two nearest nodes are 1.5 times the coincidence tolerance apart; when it is
+    /// improved; then the pass still adds nodes, no two nodes are within the tolerance and the mesh passes every check.
+    /// oracle: property `rumi-validate`'s conformity check, which refuses a mesh with two nodes within `COINCIDENT`; the
+    /// pass reads angles only, and those of a shrunk mesh are the same, so nothing else stops it
+    #[test]
+    fn improve_never_puts_a_node_on_another() {
+        use rumi_validate::Validate;
+        let tol = COINCIDENT.length().value();
+        let least = |mesh: &VolumeMesh| {
+            let p = Mesh::new(mesh).p;
+            (1..p.len())
+                .map(|i| nearest(p[i], p[..i].iter()))
+                .fold(f64::INFINITY, f64::min)
+        };
+        let whole = jittered();
+        let mesh = scaled(&whole, 1.5 * tol / least(&whole));
+        let report = mesh.validate();
+        assert!(report.is_pass(), "the fixture is a valid mesh: {report}");
+        let refined = Refined {
+            mesh,
+            steiner: Vec::new(),
+            exception: Vec::new(),
+        };
+        let i = improve(&refined, 100_000).expect("improves");
+        assert!(i.ops.inserted > 0, "no insertion ran: {:?}", i.ops);
+        let d = least(&i.refined.mesh);
+        assert!(d > tol, "two nodes are {d:e} mm apart, {:?}", i.ops);
+        let report = i.refined.mesh.validate();
+        assert!(report.is_pass(), "{report}");
     }
 
     #[test]
