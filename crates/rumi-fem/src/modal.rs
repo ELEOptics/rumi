@@ -54,7 +54,7 @@ const INVERSE_OVER_RESIDUAL: f64 = 10.0;
 
 /// How many iterations without a new lowest residual by the mesh's scale a solve goes on for, before it takes modes that only their own scales let
 /// pass. While that residual falls, the modes still get better. Of 638 measured models that were solved before #3662, 16 get a less accurate shape
-/// where the solve doesn't wait, by up to 1.3 times, 1 with a wait of 5 and none with 10. Proposed in change request #3662, like the one above.
+/// where the solve doesn't wait, by up to 1.9 times, 1 with a wait of 5 and none with 10. Proposed in change request #3662, like the one above.
 const WAIT: usize = 10;
 
 /// A column that keeps less than this fraction of its M-norm through a second Gram–Schmidt pass lay in
