@@ -1,7 +1,7 @@
 # Plan #3668: Why closed B-spline sides overfill, and the rule change that stops it
 
 Status: approved 2026-12-31
-Branch: `plan/3668-closed-bspline-overfill` PR: none yet Depends on: none Roadmap: `agent_docs/roadmap.md`, row BE
+Branch: `plan/3668-closed-bspline-overfill` PR: #3671 Depends on: none Roadmap: `agent_docs/roadmap.md`, row BE
 Course check: none — one milestone that writes a record and a change request, no production code. Switch signal: with the cause removed, a shape is refused by the volume mesher, fails a mesh check or has a face over 10,000 points, or a compared fixture gets a smaller smallest angle or over a tenth more tets
 
 ## Problem
