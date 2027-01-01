@@ -2,8 +2,9 @@
 //! Delaunay store of the working surface. A segment that is not an edge of the store (and that flips of
 //! steps 4 and 5 cannot make one) gets a Steiner point at its split point by a located split, unprotected
 //! segments first (ADR-0038), or, crossed by an in-plane edge Si's point would keep, at the crossing on that edge
-//! (the crossing split, CR #3185). Points go on segments, or on such an edge at the segment, never inside a patch or
-//! the volume.
+//! (the crossing split, CR #3185). Where those points come ever closer to a node, as at four nodes nearly in one plane,
+//! the recovery starts over and splits the segment there by replacing the tets in the way (the star split, #3331). Points
+//! go on segments, or on such an edge at the segment, never inside a patch or the volume.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -35,7 +36,7 @@ fn sub(a: V3, b: V3) -> V3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
-/// The dot product, summed in the order x, y, z.
+/// The cross product `u` x `w`.
 fn cross(u: V3, w: V3) -> V3 {
     [
         u[1] * w[2] - u[2] * w[1],
@@ -44,6 +45,7 @@ fn cross(u: V3, w: V3) -> V3 {
     ]
 }
 
+/// The dot product, summed in the order x, y, z.
 fn dot(a: V3, b: V3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
