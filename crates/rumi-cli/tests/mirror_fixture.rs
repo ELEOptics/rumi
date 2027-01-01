@@ -14,10 +14,12 @@ use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
+mod replay;
 /// `rumi-structural`'s test tolerances: `MIRROR_SAG_REL`, `MIRROR_BOW_REL` and `MIRROR_REPLAY_REL` are the
 /// mirror's, one definition for both crates' tests.
 #[path = "../../rumi-structural/tests/tolerances.rs"]
 mod tolerances;
+use replay::{RECORDED_MESHES, same_displacement_where_meshes_meet};
 use tolerances::{MIRROR_BOW_REL, MIRROR_REPLAY_REL, MIRROR_SAG_REL};
 
 /// The mirror and its constants, as `fixtures/mirror/requests/` hold them: a, h in mm; E in Pa; ν; α in 1/K;
@@ -74,13 +76,12 @@ fn plate_sag_mm(r_mm: f64) -> f64 {
     (bending + shear) * 1e3
 }
 
-#[test]
-fn committed_exports_give_the_plate_closed_forms() {
-    let edge = committed("edge-gravity");
+/// The `edge-gravity` export against the plate's sag.
+fn holds_the_plate_sag(edge: &Value) {
     assert_eq!(edge["version"], 1);
     assert_eq!(edge["frame"], "step");
     let sag = plate_sag_mm(0.0);
-    let off = worst(&optical_face(&edge), |r| -plate_sag_mm(r));
+    let off = worst(&optical_face(edge), |r| -plate_sag_mm(r));
     println!(
         "edge-gravity: largest |u_z - w(r)| {off:.3e} mm, {:.3e} of the sag {sag:.6e} mm",
         off / sag
@@ -89,11 +90,13 @@ fn committed_exports_give_the_plate_closed_forms() {
         off <= MIRROR_SAG_REL * sag,
         "edge-gravity: {off} mm off the plate, tolerance {MIRROR_SAG_REL} of {sag} mm"
     );
+}
 
-    let free = committed("free-gradient");
+/// The `free-gradient` export against the free plate's bow.
+fn holds_the_free_bow(free: &Value) {
     let curvature = ALPHA * DT / H_MM;
     let bow = curvature * A_MM * A_MM / 2.0;
-    let off = worst(&optical_face(&free), |r| {
+    let off = worst(&optical_face(free), |r| {
         curvature * (A_MM * A_MM - r * r) / 2.0
     });
     println!(
@@ -104,6 +107,12 @@ fn committed_exports_give_the_plate_closed_forms() {
         off <= MIRROR_BOW_REL * bow,
         "free-gradient: {off} mm off the bow, tolerance {MIRROR_BOW_REL} of {bow} mm"
     );
+}
+
+#[test]
+fn committed_exports_give_the_plate_closed_forms() {
+    holds_the_plate_sag(&committed("edge-gravity"));
+    holds_the_free_bow(&committed("free-gradient"));
 
     // The three-pad case carries both loads: every face of the fixture is in it, by name.
     let pads = committed("pads");
@@ -175,6 +184,16 @@ fn committed_requests_give_the_committed_exports() {
         let id = rumi("structural_static", &request, &runs);
         let fresh = read_json(&runs.join(&id).join("export.json"));
         let kept = committed(case);
+        match case {
+            "edge-gravity" => holds_the_plate_sag(&fresh),
+            "free-gradient" => holds_the_free_bow(&fresh),
+            _ => {}
+        }
+        same_displacement_where_meshes_meet(case, &fresh, &kept);
+        if !RECORDED_MESHES {
+            println!("{case}: run {id} gives the committed export's results on another mesh");
+            continue;
+        }
         let (fresh_faces, kept_faces) = (
             fresh["faces"].as_object().expect("faces"),
             kept["faces"].as_object().expect("faces"),

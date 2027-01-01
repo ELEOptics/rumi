@@ -1,5 +1,8 @@
 # rumi-fem
 
+A part of [rumi](https://github.com/ELEOptics/rumi). To use rumi, start with `rumi-fea` (Rust) or `rumi-cli` (command
+line); this page is for people who work on this part.
+
 In-house Tet4 finite elements (ADR-0006), plus Tet10 for elasticity (plan #472, ADR-0024). Steady conduction
 and linear elasticity with thermal strain; conduction is Tet4, Hex8 and Wedge6 (plan #2980, ADR-0058; elasticity on hexes and wedges: `solve_elastic_with`): on a Tet10 mesh (`tet_mids` non-empty) it
 solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its edge's two corners, and
@@ -24,6 +27,15 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   is this with `&[]`. `reaction` then also holds every flux node (the heat entering the body there, as
   before), and `Conduction::flux` holds each face's own part per node, so with a fixed node's fixed flow taken
   as `reaction − convective − flux`, fixed flows + convective flows + flux in + heat generated = 0.
+- `solve_transient(mesh, &TransientInput, steps) -> Result<Transient, Error>` (spec E5-06): implicit Euler,
+  `(C/dt + K + H) T_{n+1} = (C/dt) T_n + f`, from `t0` at every node, with `K`, `H` and `f` assembled by the same
+  private function the steady solve calls and `C` lumped (`rho cp V/4` per tet corner, V in m³). The matrix is
+  factorized once (`Transient::factorizations` counts the `sp_cholesky` calls) and each step is one
+  back-substitution; fixed nodes hold their value from step 1. `Transient::temperature` has one field per entry
+  of `steps` (ascending; 0 is the initial field); on Tet10 a mid-edge node is the edge mean. A mesh with hexes or
+  wedges is `NotImplemented`. `tests/transient.rs` checks the closed-form lumped cooling, time scaling, the
+  factorization count and the bounded field: the lumped field leaves [T0, T1] by up to 2.844e-2 K on the bar's
+  Tet4 mesh (within `TRANSIENT_BOUND_T`; the bar's K has a positive off-diagonal).
 - `Conduction`: `temperature` per node; `reaction` per fixed or convective node as `HeatFlow` (W), the heat
   entering the body there from outside (`(K_c T − f_q)_n`, conduction matrix and source load only: positive
   on the hot side, negative on the cold side, summing to minus the heat generated). At a free convective
@@ -32,9 +44,10 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   triangles of `(f_h − H T)_n`, which sums to h·A·(T∞ − T̄) per triangle (T̄ its mean nodal T). A triangle
   in two faces receives both Robin terms.
 - `Error`: `NodeOutOfRange` (a fixed or convective-triangle node not in the mesh), `SourceLength` (a per-node input, `source`, `temperature`, `body_force` or `u`,
-  without one value per node, or `k` (one per cell), `material` (one per cell for `solve_elastic`, one per tet for `element_stress`), `mesh.regions`, `sigma` or a non-empty `mesh.tet_mids` without one value per tet), `NotBoundaryFace` (a pressure triangle that is not a face of exactly one tet), `NotImplemented` (`element_stress` or `nodal_stress` on a mesh with hexes or wedges, row AX; a tet-only feature on such a mesh, listed below), `Material`, `OutsideCurve`, `Modes` and `BaseShake` (below), `MidNodeInCell` (a hex or wedge corner that is a `tet_mids` node), `Singular` (a mesh part
+  without one value per node, or `k` (one per cell), `material`, `mesh.regions` or `sigma` without one value per cell, or a non-empty `mesh.tet_mids` without one per tet), `NotBoundaryFace` (a pressure triangle that is not a face of exactly one tet), `NotImplemented` (a tet-only feature on such a mesh, listed below), `Material`, `OutsideCurve`, `Modes` and `BaseShake` (below), `MidNodeInCell` (a hex or wedge corner that is a `tet_mids` node), `Folded` (a Tet10 whose corners are wound right but whose
+  Jacobian is not positive at a point the solve reads: a curved edge folds it, ADR-0099; it names the tet and the point, and its text says to mesh finer), `Singular` (a mesh part
   with no fixed temperature and no convective face, or displacement components that leave a rigid-body motion free; or a free
-  node in no cell; or a hex or wedge with a non-positive Jacobian, or under `Hex8::Incompatible` a non-positive-definite `K_αα`).
+  node in no cell; or a Tet10 whose corners are inverted; or a hex or wedge with a non-positive Jacobian, or under `Hex8::Incompatible` a non-positive-definite `K_αα`).
 - `ElasticMaterial { e: Stress, nu: Ratio, alpha: Cte }`: an isotropic thermo-elastic material.
 - `Loads { temperature: &[Temperature], t_ref, body_force: &[[BodyForce; 3]] }`: the per-node loads of
   `solve_elastic`, indexed like `mesh.nodes`. `element_stress` takes it too, so the stress pass uses the
@@ -46,26 +59,31 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   displacement component (rollers, clamps). Returns u per node in mm. It is `solve_elastic_with` with
   `ElasticOptions::default()`.
 - `solve_elastic_with(mesh, material, loads, fixed, &ElasticOptions)`: the same, with the Hex8 formulation
-  chosen by `ElasticOptions { hex8: Hex8 }` (`Hex8::Full`, 2×2×2 Gauss, the default, or `Hex8::Incompatible`, the trilinear element plus nine
+  chosen by `ElasticOptions`'s `hex8: Hex8` (`Hex8::Full`, 2×2×2 Gauss, the default, or `Hex8::Incompatible`, the trilinear element plus nine
   incompatible modes condensed per element, softer in bending; ADR-0059). Hexes and wedges are isoparametric (`hex8`, `wedge6`): ∫BᵀDB by each kernel's rule (under `Hex8::Incompatible` the condensed `K_uu − K_uα K_αα⁻¹ K_αu`), ΔT and
-  the body force interpolated from the cell's own nodes and both loads integrated by the same rule. A
+  the body force interpolated from the cell's own nodes and both loads integrated by the same rule.
+  `ElasticOptions`'s `integration: Integration` (default `Rumi`) set to `Calculix` integrates as CalculiX does,
+  **for the CalculiX comparisons only** (CR #3448; no tool, request or run input exposes it): a Wedge6 by one
+  in-plane point times two Gauss points (`C3D6`), a Hex8's thermal strain from the mean of its eight nodal
+  temperature changes (`C3D8`); the Hex8 stiffness and tets do not change. A
   non-positive Jacobian is `Error::Singular` naming the cell's nodes (under `Hex8::Incompatible` also a `K_αα` that is not positive definite); a hex or wedge corner in `tet_mids`
-  is `MidNodeInCell`, one outside the mesh `NodeOutOfRange`. `element_stress` and `nodal_stress` do not
-  yet handle hexes or wedges: both return `Error::NotImplemented` (row AX) on such a mesh.
-- `element_stress(mesh, material, loads, u) -> Result<Vec<[Stress; 6]>, Error>`: per-tet stress
+  is `MidNodeInCell`, one outside the mesh `NodeOutOfRange`. `element_stress`,
+  `nodal_stress`, `stress_at_nodes` and `reactions` take hexes and wedges too.
+- `element_stress(mesh, material, loads, u) -> Result<Vec<[Stress; 6]>, Error>`: per-cell stress
   `σ = D (B u − α ΔT [1, 1, 1, 0, 0, 0])` in Pa, Voigt `[xx, yy, zz, xy, yz, zx]`, for the `u` (mm, per
   node) `solve_elastic` returns. B and D are the ones its stiffness uses and ΔT is the tet's mean of
   `loads.temperature − loads.t_ref`, so a solved `u` gives the stress of that solve; Tet4 stress is
   constant in each tet; on a Tet10 mesh (`tet_mids` non-empty) it is one stress per tet at its centroid
   (ADR-0024), B through the isoparametric Jacobian, ΔT interpolated from the ten nodes. `loads.body_force`
-  does not enter. `material` is one per tet here. A mesh with hexes or wedges returns `Error::NotImplemented`
-  (row AX), before any other check.
+  does not enter. `material` is one per cell, and so is the result (ADR-0058's order). A hex's or wedge's stress
+  is at its centroid (Hex8 at `ξ = 0`, Wedge6 at `(1/3, 1/3, 0)`), ΔT the mean of its corners'.
 - `reactions(mesh, material, loads, u) -> Result<Vec<[Force; 3]>, Error>`: the force the supports apply to
   the body at every node, `K u − f` in N, with the K and f `solve_elastic` assembles (the same element
   matrices): the reaction at a prescribed component, the solve's residual (round-off) at a free one. Summed
   over a face's nodes it is what that face's support carries; over all nodes it balances the body force.
-  Refuses as `element_stress` does: a mesh with hexes or wedges is `Error::NotImplemented`, before any other
-  check.
+  Hexes and wedges are assembled as `solve_elastic` does (`Hex8::Full`, `Integration::Rumi`: a `u` from
+  other `ElasticOptions` leaves a residual at its free components). `reactions_bonded` with a bond refuses a
+  mesh with hexes or wedges.
 - `ExtraLoads { nodal_force: &[[Force; 3]], tet_body_force: &[[BodyForce; 3]] }` with
   `solve_elastic_bonded(mesh, material, loads, extra, bonds, fixed, &ElasticOptions)` and
   `reactions_with(mesh, material, loads, extra, u)` (row `loads-by-face`): forces given at nodes (N) and a body
@@ -77,6 +95,40 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   with no extra load and no bond, `reactions` is `reactions_with` with no extra load. `Loads` and
   `ElasticOptions` gained no field, because both are built by struct literal where a solve is called (main's
   `solve_elastic_with` kept its signature in the merge of plan #2980).
+- `solve_elastic_constrained(mesh, material, loads, extra, bonds, fixed, rows: &[Constraint], gap_force: &[Force],
+  &ElasticOptions) -> Result<Constrained, Error>` (ADR-0079, plan #3227): `solve_elastic_bonded` plus linear
+  constraint rows `u_s = Σ c u_i + c_g g + b`, eliminated in `mpc.rs`'s one reduced scatter, and a force on each
+  extra dof `g`; `Constrained { u, gap }` returns the nodal displacements (slaves included) and each `g`.
+  `solve_elastic_bonded` is it with no rows and no gap, to the bit (that case keeps the direct scatter, whose order of additions a committed export depends on). A bad row is `Error::Constraint`. The
+  reactions of a constrained solve are `reactions_constrained(mesh, material, loads, extra, bonds, rows, u)`
+  (`reactions_bonded` plus rows): a slave's `K u − f` moves to its masters and the slave reads zero.
+- `tie_rows(mesh, &Tie { slave, master }, Interp::{Tri6, Tri3}, components) -> Result<Vec<Constraint>, Error>`
+  (ADR-0079): node-to-face tie rows, `components` per slave node (3 displacement, 1 temperature with `Tri3`), the
+  slave's corners (plus mid-edge nodes for `Tri6`) projected onto the master tag's faces, the point in
+  face by `rumi_predicates::orient3d`, the face's `N_i` as terms. Each master face uses its own shape functions: a
+  Quad4 bilinear (`(ξ, η)` by the closed-form inverse of the planar bilinear map, in or out by `orient3d` on its
+  two triangles; ADR-0088), a triangle `Tri3` or `Tri6`; `Interp` only chooses whether the slave's mid-edge nodes
+  are tied. A face holds a slave only within `COINCIDENT` of its plane; a slave beside it, in that plane, takes its
+  nearest point up to the tie's reach (`TIE_REACH` times the length of the face's nearest edge, `COINCIDENT` at
+  least). Refused: a slave off every master face's plane by more than `COINCIDENT` or beside every master face by
+  more than the reach, a node on both tags, `components` 0 (all `Error::Constraint`, whose `first` is the index the
+  node's first row would have had), a master quad off its plane by more than `COINCIDENT` (`NotImplemented`, row AY).
+- `pretension_rows(pairs: &[(copy, original)], normal: [Ratio; 3], gap) -> Vec<Constraint>` (ADR-0079, plan #3304): three
+  rows per pair, `u_copy,c = u_orig,c + n_c g`, `g` the extra dof `gap`; a tension `F` through the cut is `gap_force` −F
+  (`g` < 0). `cut_normal(mesh, &Interface) -> Result<[Ratio; 3], Error>` is the unit area-weighted normal of a's
+  triangles, each oriented out of its owning tet (a to b); `mesh` is the split mesh.
+- `solve_conduction_constrained(mesh, k, source, fixed, convection, flux, joints, rows: &[Constraint])`
+  (ADR-0079, plan #3227): `solve_conduction_joined` plus temperature rows `T_s = Σ c T_i + b` (`tie_rows` with
+  `components` 1), eliminated in `mpc.rs`'s one reduced scatter inside `assemble_system`, so steady, general,
+  joined and transient conduction share the hub (the transient solve passes no rows). A slave's heat residual
+  `(K T − f_q)_s` moves to its masters that hold a reaction (fixed, convective or flux), and the slave reads no
+  reaction, so a tag's reactions sum as the shared-node solve's. A bad row is `Error::Constraint`; a row with a
+  gap too (conduction has no extra dofs). With no rows it is `solve_conduction_joined`, to the bit (that case
+  keeps the direct scatter).
+- `solve_conduction_options(mesh, k, source, fixed, convection, flux, joints, rows, &ConductionOptions)`:
+  `solve_conduction_constrained` with `ConductionOptions { integration }` (ADR-0059's options-struct form).
+  `Integration::Calculix` integrates the wedges' conductance and source load by `C3D6`'s two points, for the
+  CalculiX comparisons only; with the default it is `solve_conduction_constrained`, to the bit.
 - `pressure_load(mesh, faces: &[PressureFace]) -> Result<Vec<[Force; 3]>, Error>` with
   `PressureFace { triangles, p: Stress }`: the consistent nodal forces `−p ∫ N_a n dA` of a pressure pushing
   into the body, to pass as `ExtraLoads::nodal_force`. Each triangle must be a face of exactly one tet
@@ -93,36 +145,37 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
   roots). A non-finite component, or a solver that does not converge, gives three NaN.
 - `nodal_stress(mesh, sigma) -> Result<NodalStress, Error>` (`NodalStress = BTreeMap<String, Vec<(usize,
   [Stress; 6])>>`): per region of
-  `mesh.regions`, `(node, σ)` for every node of that region's tets, ascending by node, σ the volume-weighted
-  mean of the per-tet `sigma` (`element_stress`'s output) over the node's tets in that region only. Tet4
+  `mesh.regions`, `(node, σ)` for every node of that region's cells, ascending by node, σ the volume-weighted
+  mean of the per-cell `sigma` (`element_stress`'s output) over the node's cells in that region only. Tet4
   stress jumps across a bonded interface, so a node shared by two regions appears once in each with that
-  region's mean, never a blend. `regions`, `sigma` or a non-empty `mesh.tet_mids` without one entry per tet is `SourceLength`. The weight
-  is a tet's absolute corner volume, so orientation does not change a mean. A tet of zero volume is not an
+  region's mean, never a blend. `regions` or `sigma` without one entry per cell, or a non-empty `mesh.tet_mids` without one per tet, is
+  `SourceLength`. A hex or wedge weighs `∫ det J dV` (a non-positive Jacobian is `Singular`). A tet's weight
+  is its absolute corner volume, so orientation does not change a mean. A tet of zero volume is not an
   error: a node whose tet volumes sum to zero gets non-finite values; callers check for non-finite values, as
   `rumi_structural::run_static` does. On a Tet10 mesh a tet's centroid stress goes to all ten of its
-  nodes, mid-edge nodes included. A mesh with hexes or wedges returns `Error::NotImplemented` (row AX),
-  before any length check.
+  nodes, mid-edge nodes included.
   The file it fills, `rumi-structural`'s `stress_nodal.json`, is deprecated in
   favour of the export's per-region stress (`stress_at_nodes`, below; the user, 2026-12-08, ADR-0062); the
   function itself is unchanged.
 - `stress_at_nodes(mesh, material, loads, u) -> Result<NodalStress, Error>`: per region, `(node, σ)` for every
-  node of that region's tets, ascending by node, σ the volume-weighted mean, over the node's tets in that region,
-  of each tet's stress evaluated at the node itself: on a Tet10 mesh `σ = D (B(node) u − α ΔT(node))` with B
+  node of that region's cells, ascending by node, σ the volume-weighted mean, over the node's cells in that region,
+  of each tet's stress evaluated at the node itself (and each hex's or wedge's centroid stress, below): on a
+  Tet10 mesh `σ = D (B(node) u − α ΔT(node))` with B
   through the isoparametric Jacobian at the node's own natural coordinates and ΔT the node's, so a strain that is
   linear in the tet is read where it is asked for (on a face: the stress on the face; `nodal_stress` of the
   centroid stresses reads 0.875 of a pure bending stress at the surface of a one-element-deep beam and 0.56 on
   the two-element-deep window of `rumi-structural/tests/window_pressure.rs`). On a Tet4 mesh it is
   `nodal_stress(mesh, element_stress(..))`, value for value. Inputs are checked as `element_stress` checks
-  them; a non-positive Jacobian at a node is `Singular` naming the tet and the node. The structural export's
-  `sigma_Pa` and `peak_tensile_Pa` are this (ADR-0062). A mesh with hexes or wedges is `Error::NotImplemented`,
-  before any other check.
+  them; a non-positive Jacobian at a node is `Folded` naming the tet and the node. The structural export's
+  `sigma_Pa` and `peak_tensile_Pa` are this (ADR-0062). A hex or wedge gives each of its nodes its centroid
+  stress, weighted by its volume.
 - Tet10: `solve_elastic` dispatches on `mesh.tet_mids` being non-empty (one entry for both orders). `tet10` holds
   the ten shape functions (VTK node order), their gradients through the isoparametric Jacobian (so curved
   mid-edge nodes are honoured) and two Keast (1986) rules: degree 2 (4 points, all weights positive) for
   the stiffness, degree 3 (5 points, one negative weight) for the thermal load (B times a quadratic ΔT) and
   the consistent body force (N times a corner-linear b, as Tet4: cubic, so exact). ΔT is interpolated by the
-  shape functions from all ten nodes; the body force linearly from the four corners (mid-edge values are not read). A non-positive Jacobian at a quadrature point is `Error::Singular` naming
-  the tet.
+  shape functions from all ten nodes; the body force linearly from the four corners (mid-edge values are not read). A non-positive Jacobian at a quadrature point is `Error::Folded` naming
+  the tet, or `Error::Singular` when its corners are inverted too.
 - General materials (roadmap row `materials-2`, ADR-0065):
   - `MaterialFrame { x, y, z }`: the material axes as unit vectors in the part's frame (`MaterialFrame::PART`
     is the part's own; `check` refuses one that is not orthonormal within
@@ -163,10 +216,18 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
     degree-5 rule, exact on a straight-sided tet). It is how the tests read M (a unit acceleration sums to ρV).
   - `solve_modes(mesh, material, density, held: &[(usize, Axis)], count) -> Result<Modes, Error>`: the lowest
     `count` modes of `K φ = ω² M φ` with the held components removed, by shift-and-invert subspace iteration
-    (one sparse Cholesky of `K + μM`, `μ` = `MODAL_SHIFT` of `tr(K)/tr(M)`) and a dense Rayleigh–Ritz step.
-    `Modes` holds `frequency` (Hz; a mode under `MODAL_RIGID` is a rigid-body mode at exactly 0),
+    (one sparse Cholesky of `K + μM`, `μ` = `MODAL_SHIFT` of `tr(K)/tr(M)`) and a dense Rayleigh–Ritz step. An eigenvalue has settled
+    when it moves by at most `MODAL_EIGENVALUE` of itself or by its rounding (`MODAL_ROUND_OFF`), and a solve that takes over 20 iterations searches a
+    space up to three times as wide from then on, except right after an iteration that gained nothing by it (ADR-0105). A solve that does not converge says which condition failed.
+    `Modes` holds `frequency` (Hz; exactly 0 for a rigid-body mode: one under `MODAL_RIGID`, and no more of them than the supports leave
+    motions, which `free_motion` counts; any other mode under `MODAL_LEAST` is refused, ADR-0105),
     `shape` (mass-normalised, per node, a held component 0), `participation` and `effective_mass` per axis
     (with the free-held mass coupling), `total_mass`, `rigid`, `iterations` and each mode's `residual`.
+    A light, finely meshed part beside or on a heavy, coarsely meshed one is judged by its own scale: the rigid-body motions come from the
+    geometry, and a mode that only its own scale lets pass must balance through the factored inverse as well, and is
+    taken only once the residual by the mesh's scale reached no new lowest value for ten iterations (`tests/light_parts.rs`; ADR-0108).
+  - `solve_modes_at_most(.., count, most)`: `solve_modes` with at most `most` modes in place of `MODAL_MAX_MODES` (100). Over 100 modes the block has twice as many vectors as modes instead of eight more (ADR-0104).
+  - `solve_modes_to(.., count, most, residual: Ratio)`: `solve_modes_at_most` with modes as accurate as `residual` asks, above 0 and below 1, in place of `MODAL_RESIDUAL` (1e-6); an eigenvalue may then move by a thousandth of it in the last iteration (ADR-0107). The error of a solve that does not converge names it, `mode_residual`.
   - `solve_modes_with(.., quadrature: MassQuadrature)`: `MassQuadrature::Exact` is `solve_modes`;
     `StiffnessRule` integrates the mass with one point (Tet4) or the 4-point degree-2 rule (Tet10), as
     CalculiX 2.23 does; it exists for `rumi-ccx`'s cross-check only.
@@ -196,12 +257,13 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
     `½ ∫ [k_n (δ_n − α t ΔT)² + k_s |δ_t|²] dA`, `δ = u_b − u_a`, n from a to b, ΔT the mean of the two sides'
     interpolated temperatures against `t_ref`; Tri3 on a Tet4 mesh, the (curved) Tri6 on a Tet10 mesh, by the
     pressure load's 6-point degree-4 rule. With no bonds they are the solves and reactions without, to the bit.
-    `element_stress` and the nodal stresses are the tets' alone.
+    `element_stress` and the nodal stresses are the cells' alone.
   - `BondLayer::disc(e, Compressibility, radius, thickness, alpha)`: a bonded disc's `k_n = E_a' / t` and
     `k_s = G / t`, with `apparent_modulus(e, Compressibility, radius, thickness)` Gent and Lindley's
     `E_a = E (1 + 2 S²)`, `S = a / (2 t)`, `1 / E_a' = 1 / E_a + 1 / K` (`Compressibility::Bulk(K)` or
     `Poisson(ν)`): the form Gent and Lindley published (1959, pp. 111–122), read through Koblar et al. (2014,
-    eq. (2)); β = 2 is unfilled rubber's; it over-predicts by 3.7 % to 29 % from S = 1 to 4 against Koblar's FE,
+    eq. (2)); β = 2 (`UNFILLED_BETA`) is unfilled rubber's, and `apparent_modulus_with(beta, ..)` takes a filled rubber's, from its data
+    sheet or a test; it over-predicts by 3.7 % to 29 % from S = 1 to 4 against Koblar's FE,
     and its `1 / K` reads 1.5 % stiff on the test disc beside the exact pressure solution's `4 / (3 K)` limit
     (Kelly and Lai 2011). The rustdoc has the citations and numbers.
   - `BondLayer::check()`: `k_n` positive and finite, `k_s` and `thickness` zero or positive and finite, `alpha`
@@ -210,8 +272,8 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
 - Tet-only features on hexes and wedges (the merge of plan #2980, ADR-0058): general materials (every
   `_general` function), conductivity tensors (`solve_conduction_general*`), joints (`solve_conduction_joined`
   with a joint, `joint_heat_flow`), bonds (`solve_elastic_bonded` with a bond), the mass matrix and modes
-  (`inertia_force*`, `solve_modes*`), pressure faces (`pressure_load`), reactions (`reactions*`) and
-  `stress_at_nodes`, and a non-empty `ExtraLoads::tet_body_force`, are built on tets: on a mesh with hexes or wedges each returns `Error::NotImplemented`
+  (`inertia_force*`, `solve_modes*`), pressure faces (`pressure_load`), bonded reactions
+  (`reactions_bonded` with a bond), and a non-empty `ExtraLoads::tet_body_force`, are built on tets: on a mesh with hexes or wedges each returns `Error::NotImplemented`
   naming itself, before any other check (`tests/hex_wedge_merge.rs`). What works there by construction: the
   scalar-k conduction with convective and flux triangles, and the isotropic solve with `ExtraLoads::nodal_force`
   under either Hex8 formulation (a body force on hexes and wedges goes through the nodal `Loads::body_force`).
@@ -246,12 +308,16 @@ cell kind or of mixed kinds in tension against closed forms, and check that a `m
 per cell is `SourceLength`. The error branches have their own tests: `hex_node_in_tet_mids_is_an_error`
 (`MidNodeInCell`), `hex_node_out_of_range_is_an_error` (`NodeOutOfRange`) and `inverted_wedge_is_singular`
 (`Singular`); `hex_element_stiffness_is_symmetric_with_six_rigid_modes` checks a free hex's and a free wedge's
-stiffness is symmetric with exactly the six rigid-body modes as null space. `stress::tests::hex_mesh_stress_is_not_implemented` checks that `element_stress` and
-`nodal_stress` return `NotImplemented` on a mesh with a hex or a wedge. The unit tests in
+stiffness is symmetric with exactly the six rigid-body modes as null space. `stress::tests::hex_and_wedge_stress_takes_the_corner_mean_dt` and
+`nodal_stress_weights_hexes_and_wedges_by_volume` check a hex's and a wedge's stress and weights, and
+`tests/hex_wedge_merge.rs` the pulled bar's stress and reactions. The unit tests in
 `tet10` checks the shape functions (partition of unity, nodal delta) and that both rules integrate every
 monomial to their degree exactly (a!b!c!/(a+b+c+3)!); `tet10_gravity_column_is_exact` solves a gravity column
 (ν = 0) on a Kuhn box promoted to Tet10 and gets u_z = −ρ|g|(Lz z − z²/2)/E to roundoff; a mirrored Tet10 is
-`Singular`. The promotion helper `promote_tet10` (beside `one_tet`, test-only) puts mid-edge nodes at chord
+`Singular`. `tests/folded.rs` folds the unit tet by one edge (det J = 1 − 4 a L₁) and checks which solves refuse it as `Folded`, and
+`the_fold_check_reads_every_point_a_solve_reads` checks on 60,000 random curved tets that `rumi_validate::folded` and the kernels here refuse
+the same ones: a new rule or point here must go there too. `the_fold_check_and_a_solve_agree_where_det_j_is_zero_but_for_rounding` does so on
+4,000 thin tets whose det J at the centroid only rounding gives a sign: the check repeats `jacobian_gradients` step for step. The promotion helper `promote_tet10` (beside `one_tet`, test-only) puts mid-edge nodes at chord
 midpoints. The unit tests in
 `src/assemble.rs` check on a Tet10 mesh (`tet10_mesh_linear_t_at_every_node`) that a bar between two fixed faces gets
 the linear T at every corner and mid-edge node, with reactions on corners only, and check convection: a 1 mm wall, T₀ fixed at x = 0 and h to T∞ at x = 1 mm, gives the
@@ -306,7 +372,8 @@ carries ρV and a rigid rotation the box's moment of inertia, each tet its own d
 its mass, M is symmetric and positive definite, bad inputs are refused; `tet10`'s unit test checks the
 14-point rule on every monomial to degree 5); `tests/modes.rs` checks a
 free bar's six rigid modes and its axial modes against `(n/2L)√(E/ρ)`, a cantilever's bending modes against
-Euler–Bernoulli, the effective masses, M- and K-orthogonality, that frequencies fall under refinement, and
+Euler–Bernoulli (also one of 1300 and one of 2000 mm, whose eigenvalue rounding keeps moving), a thin plate held over its face, whose lowest modes
+lie close together, against the quarter-wave shear of a layer, the effective masses, M- and K-orthogonality, that frequencies fall under refinement, and
 that `MassQuadrature::StiffnessRule` keeps ρV and the rigid modes; `tests/base_shake.rs` checks one mode under
 a flat spectrum against Miles' equation, two close modes against the Lyapunov solution (the cross term kept,
 which the square root of the sum of squares misses by 15% and 29%), a table spectrum's input RMS against its

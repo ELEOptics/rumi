@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 use rumi_core::Point3;
 use rumi_predicates::{Orientation, orient3d};
 
+use crate::TetError;
 use crate::triangulation::{INFINITE, TetId, Triangulation};
 
 /// The longest ring of tets around an edge searched for: more than any flip needs.
@@ -239,6 +240,71 @@ impl Triangulation {
         false
     }
 
+    /// CR #3343 (spec E4-08 step 1, the carved wall flip): the flat wall pair's diagonal flip `d`-`e` to `b`-`c` made as
+    /// if the store were carved. The ring of `d`-`e` is split by its wall apexes `b` and `c` into two arcs. The arc whose tets are all
+    /// `inside` must be exactly two tets (apex `s`); they become the two tets of `s` on the new walls. The other arc's
+    /// tets (outside the solid, all finite) are removed and the hole they leave is closed by ghosts: one on each new wall
+    /// and one on each outer face of the removed tets. Refused (store untouched) otherwise.
+    pub(crate) fn flip_carved(
+        &mut self,
+        d: u32,
+        e: u32,
+        [b, c]: [u32; 2],
+        inside: &dyn Fn(TetId) -> bool,
+    ) -> bool {
+        let Some(start) = self.find_edge(d, e) else {
+            return false;
+        };
+        let Some((ring, verts)) = self.edge_ring(start, d, e) else {
+            return false;
+        };
+        if verts.contains(&INFINITE) || ring.iter().any(|&t| self.tets[t as usize].is_ghost()) {
+            return false;
+        }
+        let n = ring.len();
+        let ins: Vec<usize> = (0..n).filter(|&k| inside(ring[k])).collect();
+        if ins.len() != 2 {
+            return false;
+        }
+        // The two inside tets are consecutive, sharing the apex verts[k + 1], between b and c.
+        let (k0, k1) = (ins[0], ins[1]);
+        let (k0, k1) = if (k0 + 1) % n == k1 {
+            (k0, k1)
+        } else if (k1 + 1) % n == k0 {
+            (k1, k0)
+        } else {
+            return false;
+        };
+        let s = verts[(k0 + 1) % n];
+        let ends = [verts[k0], verts[(k1 + 1) % n]];
+        if !(ends == [b, c] || ends == [c, b]) {
+            return false;
+        }
+        let pos = |mut v: [u32; 4]| -> Option<[u32; 4]> {
+            match self.orientation(v) {
+                Orientation::Positive => Some(v),
+                Orientation::Negative => {
+                    v.swap(0, 1);
+                    Some(v)
+                }
+                Orientation::Zero => None,
+            }
+        };
+        let (Some(t1), Some(t2)) = (pos([b, c, s, d]), pos([b, c, s, e])) else {
+            return false;
+        };
+        let mut news = vec![t1, t2, [b, c, d, INFINITE], [b, c, e, INFINITE]];
+        for k in 0..n {
+            if k == k0 || k == k1 {
+                continue;
+            }
+            let (x, y) = (verts[k], verts[(k + 1) % n]);
+            news.push([d, x, y, INFINITE]);
+            news.push([e, x, y, INFINITE]);
+        }
+        self.replace_hull(&ring, &news, false)
+    }
+
     /// The orientation all of `tets` (finite vertex lists) share, if it is one and not `Zero`.
     fn common_sign(&self, tets: &[[u32; 4]]) -> Option<Orientation> {
         let first = self.orientation(*tets.first()?);
@@ -251,6 +317,12 @@ impl Triangulation {
     /// `Positive`, a ghost facet's live vertex is on its plane, or the new tets do not close up against
     /// the old cluster's outside.
     fn replace(&mut self, old: &[TetId], news: &[[u32; 4]]) -> bool {
+        self.replace_hull(old, news, true)
+    }
+
+    /// [`Self::replace`]; with `convex_hull` false the hull may stop being convex (the carved wall flip, CR #3343, whose
+    /// ghosts close a hole inside the hull), so `hull_stays_convex` is not asked.
+    fn replace_hull(&mut self, old: &[TetId], news: &[[u32; 4]], convex_hull: bool) -> bool {
         // The cluster's outside: sorted facet -> (outside tet, its slot back).
         let mut outside: HashMap<[u32; 3], (TetId, usize)> = HashMap::new();
         for &t in old {
@@ -306,7 +378,7 @@ impl Triangulation {
             1 => outside.contains_key(k),
             _ => false,
         }) && outside.keys().all(|k| seen.get(k) == Some(&1));
-        if !closes || !self.hull_stays_convex(&wound_news, &outside) {
+        if !closes || (convex_hull && !self.hull_stays_convex(&wound_news, &outside)) {
             return false;
         }
         self.write_cluster(old, &wound_news, &outside);
@@ -381,6 +453,9 @@ impl Triangulation {
                 if let Some(&(n, j)) = outside.get(&k) {
                     self.tets[id as usize].adj[i] = n;
                     self.tets[n as usize].adj[j] = id;
+                    if let Some(c) = self.changes.as_mut() {
+                        c.touched.push(n);
+                    }
                 } else if let Some((other, j)) = open.remove(&k) {
                     self.tets[id as usize].adj[i] = other;
                     self.tets[other as usize].adj[j] = id;
@@ -388,6 +463,9 @@ impl Triangulation {
                     open.insert(k, (id, i));
                 }
             }
+        }
+        if let Some(c) = self.changes.as_mut() {
+            c.touched.extend_from_slice(&ids);
         }
         // Keep `last` on a finite tet of the cluster; follow it through the compaction below.
         let mut keep = ids
@@ -397,15 +475,18 @@ impl Triangulation {
         // Slots beyond the new tets are dead: fill each from the end of the list.
         for &f in slots.iter().skip(news.len()).rev() {
             let last = (self.tets.len() - 1) as TetId;
+            if let Some(c) = self.changes.as_mut() {
+                c.touched.extend([f, last]);
+            }
             if f != last {
                 let moved = self.tets[last as usize];
                 self.tets[f as usize] = moved;
                 for n in moved.adj {
-                    for j in 0..4 {
-                        if self.tets[n as usize].adj[j] == last {
-                            self.tets[n as usize].adj[j] = f;
-                        }
-                    }
+                    self.tets[n as usize].replace_adj(last, f);
+                }
+                if let Some(c) = self.changes.as_mut() {
+                    c.moved.push((last, f));
+                    c.touched.extend(moved.adj);
                 }
                 if keep == Some(last) {
                     keep = Some(f);
@@ -438,11 +519,18 @@ impl Triangulation {
     /// The finite tet holding `p` (inside or on its boundary) and where in it `p` is, by `orient3d`
     /// against each facet. A point outside the hull is in the ghost tet that [`crate::locate::locate`] ends
     /// in, at [`Place::Outside`].
+    #[cfg(test)]
     pub(crate) fn place(&self, p: Point3) -> (TetId, Place) {
-        let t = crate::locate::locate(&self.points, &self.tets, self.last, p);
+        self.place_within(p, crate::DEFAULT_SEARCH_STEPS_PER_TET)
+            .expect("a walk that ends")
+    }
+
+    /// [`Self::place`] in at most `limit` steps for each tet stored ([`TetError::Circling`]).
+    pub(crate) fn place_within(&self, p: Point3, limit: u32) -> Result<(TetId, Place), TetError> {
+        let t = crate::locate::locate_within(&self.points, &self.tets, self.last, p, limit)?;
         let tet = self.tets[t as usize];
         if tet.is_ghost() {
-            return (t, Place::Outside);
+            return Ok((t, Place::Outside));
         }
         let zero: Vec<usize> = (0..4)
             .filter(|&i| {
@@ -466,7 +554,7 @@ impl Triangulation {
                 }
             }
         };
-        (t, at)
+        Ok((t, at))
     }
 
     /// A located split (spec E4-07 step 6c): the point `p`, at `at` in tet `t`, becomes the next node and
@@ -546,6 +634,80 @@ impl Triangulation {
             self.points.pop();
             false
         }
+    }
+}
+
+impl Triangulation {
+    /// A star split (spec E4-07 step 6.1): the point `p` becomes the next node, and the tets around it are replaced by the
+    /// tets of `p` and their outer facets. They are `start` and every tet across an outer facet that `p` does
+    /// not see from inside (`Positive`), ghosts included. `false`, with the store untouched, when `p` is within `COINCIDENT` of a
+    /// node of them, when a facet of `walls`, an edge of `kept` or a node would go, or when the hull would not stay convex.
+    pub(crate) fn star_split(
+        &mut self,
+        start: Vec<TetId>,
+        p: Point3,
+        walls: &HashSet<[u32; 3]>,
+        kept: &HashSet<[u32; 2]>,
+    ) -> bool {
+        let x = self.points.len() as u32;
+        self.points.push(p);
+        if let Some((old, news)) = self.star(start, x, walls, kept)
+            && self.replace(&old, &news)
+        {
+            return true;
+        }
+        self.points.pop();
+        false
+    }
+
+    /// The tets that [`Self::star_split`] replaces and the new ones, with `x` the point's node.
+    fn star(
+        &self,
+        start: Vec<TetId>,
+        x: u32,
+        walls: &HashSet<[u32; 3]>,
+        kept: &HashSet<[u32; 2]>,
+    ) -> Option<(Vec<TetId>, Vec<[u32; 4]>)> {
+        let mut old = start;
+        let news = 'grow: loop {
+            let mut news: Vec<[u32; 4]> = Vec::new();
+            for k in 0..old.len() {
+                let tet = self.tets[old[k] as usize];
+                for i in 0..4 {
+                    let mut v = tet.v;
+                    v[i] = x;
+                    let inner = old.contains(&tet.adj[i]);
+                    // A ghost's other three facets are at infinity: `replace` checks the hull.
+                    let sees = || tet.is_ghost() || self.orientation(v) == Orientation::Positive;
+                    if !inner && sees() {
+                        news.push(v);
+                        continue;
+                    }
+                    if walls.contains(&facet(tet.v, i)) {
+                        return None;
+                    }
+                    if !inner {
+                        old.push(tet.adj[i]);
+                        continue 'grow;
+                    }
+                }
+            }
+            break news;
+        };
+        let pairs = |v: [u32; 4]| {
+            (0..4).flat_map(move |i| (i + 1..4).map(move |j| [v[i].min(v[j]), v[i].max(v[j])]))
+        };
+        let left: HashSet<[u32; 2]> = news.iter().flat_map(|&v| pairs(v)).collect();
+        let nodes: HashSet<u32> = news.iter().flatten().copied().collect();
+        let at = |w: u32| &self.points[w as usize];
+        let fits = old.iter().all(|&t| {
+            let v = self.tets[t as usize].v;
+            v.iter()
+                .filter(|&&w| w != INFINITE)
+                .all(|&w| nodes.contains(&w) && !crate::within_coincident(at(w), at(x)))
+                && pairs(v).all(|e| !kept.contains(&e) || left.contains(&e))
+        });
+        fits.then_some((old, news))
     }
 }
 

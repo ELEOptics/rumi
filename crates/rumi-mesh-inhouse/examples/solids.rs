@@ -5,22 +5,23 @@
 //! cargo run --release -p rumi-mesh-inhouse --example solids -- fixtures/step/triplet.step 1.0 [--only "Lens 1"] [--sized | --band]
 //! ```
 //!
-//! `--sized` runs `refine_frozen_sized` with a size bound of `h`, `--band` with sqrt 2 `h` (what `mesh_solids` passes,
-//! ADR-0071); neither runs `refine_frozen`, rule v2's. Each solid first prints the seconds `recover` and the driver took,
+//! `--sized` runs `refine_frozen_sized` with a size bound of `h`, `--band` with sqrt 2 `h` (the bound `mesh_solids`
+//! passes, ADR-0071, which it also grades from the surface, ADR-0083); neither runs `refine_frozen`, rule v2's. Each solid first prints the seconds `recover` and the driver took,
 //! and the interior edges' (edges of no boundary triangle) maximum, p95 and median over `h` with the longest surface
 //! edge's.
 //!
-//! Each line: `<product>: Ok, nodes N, tets M, exception E of T, min dihedral D (outside the exception D', annuli A),
+//! Each line: `<product>: Ok, nodes N, tets M, exception E of T, min dihedral D (annuli A),
 //! under 15 deg U, boundary B, annulus min angle G, size share S, wall W s` (an error prints `<product>: <error>`).
 //! `M` is the improved mesh's tet count. `E` is the number of tets of `refine_frozen`'s exception (`improve` leaves
-//! none) and `T` the frozen mesh's tet count; `D'` is the minimum over the improved tets with no vertex among that exception's vertices (node ids are
-//! kept by `improve`); `U` is the number of improved tets under 15 degrees; `B` is `same` when the improved mesh's
+//! none) and `T` the frozen mesh's tet count; `U` is the number of improved tets under 15 degrees; `B` is `same` when the improved mesh's
 //! boundary triangles and their nodes equal the frozen mesh's bit for bit, else `differs`. Degrees; `S` is the share of
 //! the tets' edges within 1/sqrt(2) to sqrt(2) of `h`; `A` is the minimum dihedral of the tets with a vertex on an
 //! overlay annulus and `G` the minimum triangle angle of the overlaid triangles, both `-` for a solid that bonds nothing.
 //! A STEP whose file name starts with `Cooke` is meshed one solid at a time with no overlay (its assembly is
 //! Gmsh-only); any other STEP with more than one solid is overlaid first (`interface::overlay`), so each solid is
 //! meshed on its overlaid surface. `--only <product>` meshes just that solid (the dev-profile wall time).
+//! Records made before node merging (CR #3486) also have `D'`, the minimum over the tets away from the exception's
+//! nodes: `improve` may now change an interior node's index, so that column is gone.
 //! No test, constant or production code: a record, not a gate.
 
 use std::collections::BTreeSet;
@@ -64,7 +65,10 @@ fn dihedrals(p: [V3; 4]) -> [f64; 6] {
     for (i, ni) in n.iter_mut().enumerate() {
         let f: Vec<V3> = (0..4).filter(|&j| j != i).map(|j| p[j]).collect();
         let mut c = cross(sub(f[1], f[0]), sub(f[2], f[0]));
-        if dot(c, sub(f[0], p[i])) < 0.0 {
+        // One convention for the whole tet, as `rumi-validate`'s: in this order the faces opposite 1 and 3 wind toward
+        // their corner on a positive tet (all four are then outward; on a negative tet all inward, the same angles).
+        // A side test per face is rounding noise on a flat tet and reads it as 180 degrees everywhere (#3318).
+        if i % 2 == 1 {
             c = [-c[0], -c[1], -c[2]];
         }
         let len = norm(c);
@@ -220,27 +224,18 @@ fn main() {
         let report = mesh.validate();
         let ok = report.is_pass() && Check::ALL.iter().all(|c| report.ran().contains(c));
         let fmesh = &frozen.refined.mesh;
-        let exc_nodes: BTreeSet<usize> = frozen
-            .refined
-            .exception
-            .iter()
-            .flat_map(|&i| fmesh.tets[i])
-            .collect();
         let same_boundary = mesh.boundary == fmesh.boundary
             && mesh.boundary.values().flatten().flatten().all(|&j| {
                 v(mesh.nodes[j]).map(f64::to_bits) == v(fmesh.nodes[j]).map(f64::to_bits)
             });
         let mut under15 = 0usize;
 
-        let (mut all, mut outside, mut annuli) = (f64::INFINITY, f64::INFINITY, None::<f64>);
+        let (mut all, mut annuli) = (f64::INFINITY, None::<f64>);
         let (mut near, mut edges) = (0usize, 0usize);
         for t in &mesh.tets {
             let p = t.map(|j| v(mesh.nodes[j]));
             let d = dihedrals(p).into_iter().fold(f64::INFINITY, f64::min);
             all = all.min(d);
-            if !t.iter().any(|j| exc_nodes.contains(j)) {
-                outside = outside.min(d);
-            }
             if d < 15.0 {
                 under15 += 1;
             }
@@ -295,7 +290,7 @@ fn main() {
         );
         let state = if ok { "Ok" } else { "Ok but fails a check" };
         println!(
-            "{name}: {state}, nodes {}, tets {}, exception {} of {}, min dihedral {all:.1} (outside the exception {outside:.1}, annuli {}), under 15 deg {under15}, boundary {}, annulus min angle {}, size share {:.2}, wall {wall:.1} s",
+            "{name}: {state}, nodes {}, tets {}, exception {} of {}, min dihedral {all:.1} (annuli {}), under 15 deg {under15}, boundary {}, annulus min angle {}, size share {:.2}, wall {wall:.1} s",
             mesh.nodes.len(),
             mesh.tets.len(),
             frozen.refined.exception.len(),

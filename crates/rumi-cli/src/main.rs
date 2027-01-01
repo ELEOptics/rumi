@@ -1,5 +1,5 @@
 //! The `rumi` command line: `rumi <tool> <request.json> [--runs <dir>]` and `rumi tools`, dispatching over
-//! `rumi-mcp`'s tool table (spec E8-01). Arguments are hand-parsed: three need no parser.
+//! `rumi_mcp`'s tool table (spec E8-01). Arguments are hand-parsed: three need no parser.
 
 use std::io::Read;
 use std::path::PathBuf;
@@ -91,6 +91,9 @@ fn run(args: &[String]) -> Result<String, Failure> {
 }
 
 fn main() -> ExitCode {
+    if let Some(code) = rumi_mcp::one_call() {
+        return code;
+    }
     let args: Result<Vec<String>, Failure> = std::env::args_os()
         .skip(1)
         .map(|a| {

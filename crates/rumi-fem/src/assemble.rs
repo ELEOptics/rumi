@@ -9,7 +9,11 @@ use rumi_core::{Area, Conductivity, HeatFlow, HeatGeneration, Temperature};
 use rumi_mesh::VolumeMesh;
 
 use crate::interface::{Joint, joint_matrices};
-use crate::{Conduction, ConductivityTensor, ConvectiveFace, Error, FluxFace, hex8, tet4, wedge6};
+use crate::mpc::{Constraint, Element, Reduction};
+use crate::{
+    Conduction, ConductivityTensor, ConvectiveFace, Error, FluxFace, Integration, hex8, tet4,
+    wedge6,
+};
 
 /// Solves steady conduction `K T = f` on `mesh` with the conductivity `k` (one value per cell in ADR-0058's
 /// order, tets then hexes then wedges, constant in each cell), the heat source `source`
@@ -162,6 +166,74 @@ pub fn solve_conduction_joined(
     flux: &[FluxFace],
     joints: &[Joint<'_>],
 ) -> Result<Conduction, Error> {
+    solve_conduction_constrained(mesh, k, source, fixed, convection, flux, joints, &[])
+}
+
+/// [`solve_conduction_joined`] with linear constraint rows `rows` ([`Constraint`], ADR-0079): each row
+/// `T_s = Σ c T_i + b` makes node `s` (component 0) a slave, eliminated from the system by `mpc.rs`'s one
+/// reduced scatter, so the sparse Cholesky is unchanged. A row has no gap (`gap` is [`Error::Constraint`]
+/// like any dof the model does not have: conduction has no extra dofs).
+///
+/// A slave's heat residual `(K T − f_q)_s` moves to its masters, `reaction[m] += c · r_s`, for each master
+/// `m` that already holds a reaction (fixed, convective or flux); the slave's own entry is dropped. So a
+/// prescribed master's reaction carries the tied face's flow, and over a tag the reactions are the
+/// shared-node solve's. A master that holds no reaction receives none: the heat stays inside the body.
+/// `convective` and `flux` are the faces' own parts as before, slave nodes included.
+///
+/// A slave of two rows, or a row's master that is another row's slave, is [`Error::Constraint`] naming
+/// both rows (`second` is `Some`). A slave that is fixed, a row naming a node outside the mesh or a
+/// component other than 0, a row with a gap, a row naming a Tet10 mid-edge node (slave or master), and a
+/// row that takes its own slave as a master are each [`Error::Constraint`] naming that one row (`second`
+/// is `None`). The other errors are [`solve_conduction_joined`]'s.
+/// With no rows it is [`solve_conduction_joined`], to the bit.
+/// It is [`solve_conduction_options`] with the default [`ConductionOptions`].
+#[allow(clippy::too_many_arguments)]
+pub fn solve_conduction_constrained(
+    mesh: &VolumeMesh,
+    k: &[Conductivity],
+    source: &[HeatGeneration],
+    fixed: &BTreeMap<usize, Temperature>,
+    convection: &[ConvectiveFace],
+    flux: &[FluxFace],
+    joints: &[Joint<'_>],
+    rows: &[Constraint],
+) -> Result<Conduction, Error> {
+    solve_conduction_options(
+        mesh,
+        k,
+        source,
+        fixed,
+        convection,
+        flux,
+        joints,
+        rows,
+        &ConductionOptions::default(),
+    )
+}
+
+/// Options of [`solve_conduction_options`] (ADR-0059's options-struct form); `Default` is what every other
+/// conduction entry point uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct ConductionOptions {
+    /// The wedges' quadrature. A hex's is the same under both.
+    pub integration: Integration,
+}
+
+/// [`solve_conduction_constrained`] under `options`: the one conduction solve that takes every input. With
+/// the default options it is [`solve_conduction_constrained`], to the bit; its errors are the same.
+#[allow(clippy::too_many_arguments)]
+pub fn solve_conduction_options(
+    mesh: &VolumeMesh,
+    k: &[Conductivity],
+    source: &[HeatGeneration],
+    fixed: &BTreeMap<usize, Temperature>,
+    convection: &[ConvectiveFace],
+    flux: &[FluxFace],
+    joints: &[Joint<'_>],
+    rows: &[Constraint],
+    options: &ConductionOptions,
+) -> Result<Conduction, Error> {
     if !joints.is_empty() {
         crate::tets_only(mesh, "a joint on a mesh with hexes or wedges")?;
     }
@@ -170,6 +242,7 @@ pub fn solve_conduction_joined(
         convection,
         flux,
         joints,
+        rows,
     };
     // The hexes' and wedges' scalar k, after the tets' in ADR-0058's order; the count is checked in
     // `solve_elements`.
@@ -181,6 +254,7 @@ pub fn solve_conduction_joined(
         &boundary,
         |e, x| tet4::conduction(x, k[e].value()),
         cell_k,
+        options.integration,
     )
 }
 
@@ -214,6 +288,7 @@ pub fn solve_conduction_general_joined(
         convection,
         flux,
         joints,
+        rows: &[],
     };
     solve_elements(
         mesh,
@@ -222,39 +297,85 @@ pub fn solve_conduction_general_joined(
         &boundary,
         |e, x| tet4::conduction_tensor(x, &turned[&std::ptr::from_ref(k[e])]),
         &[],
+        Integration::default(),
     )
 }
 
 /// What holds and loads the boundary of a conduction solve: [`solve_conduction_loaded`]'s `fixed`,
 /// `convection` and `flux`.
-struct Boundary<'a> {
-    fixed: &'a BTreeMap<usize, Temperature>,
-    convection: &'a [ConvectiveFace],
-    flux: &'a [FluxFace],
+pub(crate) struct Boundary<'a> {
+    pub(crate) fixed: &'a BTreeMap<usize, Temperature>,
+    pub(crate) convection: &'a [ConvectiveFace],
+    pub(crate) flux: &'a [FluxFace],
     /// Joints between the sides of split interfaces (ADR-0067); empty for a solve without joints.
-    joints: &'a [Joint<'a>],
+    pub(crate) joints: &'a [Joint<'a>],
+    /// Linear constraint rows on temperatures (ADR-0079); empty for a solve without any.
+    pub(crate) rows: &'a [Constraint],
 }
 
-/// Assembles and solves steady conduction from each tet's volume and element matrix, which
-/// `element(e, x)` gives for tet `e` with corner coordinates `x` in m, and from each hex's and wedge's
-/// scalar conductivity in `cell_k` (hexes then wedges, ADR-0058): the part of
-/// [`solve_conduction_loaded`] that does not know the tets' conductivity, shared with the tensor's solve
-/// (ADR-0065), which refuses hexes and wedges before it gets here. `conductivities` is how many the caller
-/// was given; one per cell is checked here, in the order [`solve_conduction_loaded`] always checked its
-/// inputs.
-fn solve_elements(
+/// Entry `(a, b)` of a triangle's consistent Robin matrix `h·A/12·(1 + δ_ab)`, given `ha = h·A`.
+fn robin_ab(ha: f64, a: usize, b: usize) -> f64 {
+    ha / 12.0 * if a == b { 2.0 } else { 1.0 }
+}
+
+/// The assembled conduction system of [`solve_elements`], shared with the transient solve.
+pub(crate) struct System {
+    pub(crate) n: usize,
+    pub(crate) is_mid: Vec<bool>,
+    /// Node → equation number; `None` for a fixed node or a Tet10 mid-edge node.
+    pub(crate) eq: Vec<Option<usize>>,
+    pub(crate) n_free: usize,
+    /// Lower triangle of `K + H` (and joints) over the free nodes.
+    pub(crate) triplets: Vec<Triplet<usize, usize, f64>>,
+    /// `f` over the free nodes, less the fixed columns of `K + H`.
+    pub(crate) rhs: Mat<f64>,
+    /// The elimination of the constraint rows (ADR-0079); `None` for a solve without rows, which keeps
+    /// its direct scatter.
+    reduction: Option<Reduction>,
+    elements: Vec<(Vec<usize>, Vec<f64>)>,
+    joined: Vec<(Vec<usize>, Vec<f64>)>,
+    robin: Vec<(usize, [usize; 3], f64)>,
+    flux_in: Vec<BTreeMap<usize, f64>>,
+    load: Vec<f64>,
+}
+
+/// Checks the inputs and assembles `K`, `H`, the joints and `f` with the fixed nodes eliminated: the part of
+/// [`solve_elements`] before the solve, which the transient solve calls too.
+pub(crate) fn assemble_system(
     mesh: &VolumeMesh,
     conductivities: usize,
     source: &[HeatGeneration],
     boundary: &Boundary<'_>,
     element: impl Fn(usize, [tet4::Xyz; 4]) -> (f64, [[f64; 4]; 4]),
     cell_k: &[Conductivity],
-) -> Result<Conduction, Error> {
+) -> Result<System, Error> {
+    assemble_system_with(
+        mesh,
+        conductivities,
+        source,
+        boundary,
+        element,
+        cell_k,
+        Integration::default(),
+    )
+}
+
+/// [`assemble_system`] with the wedges integrated by `integration`'s rule.
+fn assemble_system_with(
+    mesh: &VolumeMesh,
+    conductivities: usize,
+    source: &[HeatGeneration],
+    boundary: &Boundary<'_>,
+    element: impl Fn(usize, [tet4::Xyz; 4]) -> (f64, [[f64; 4]; 4]),
+    cell_k: &[Conductivity],
+    integration: Integration,
+) -> Result<System, Error> {
     let &Boundary {
         fixed,
         convection,
         flux,
         joints,
+        rows,
     } = boundary;
     let n = mesh.nodes.len();
     if source.len() != n {
@@ -305,11 +426,38 @@ fn solve_elements(
     {
         return Err(Error::MidNodeInCell { node });
     }
+    // Conduction rows are Tri3 on corners: a row naming a mid-edge node is refused, not folded in as 0 K.
+    for (r, row) in rows.iter().enumerate() {
+        let named = std::iter::once(row.slave.0).chain(row.terms.iter().map(|t| t.0.0));
+        if let Some(node) = named.into_iter().find(|&node| node < n && is_mid[node]) {
+            return Err(Error::Constraint {
+                first: r,
+                second: None,
+                detail: format!("mid-edge node {node}: conduction rows are Tri3 on corners"),
+            });
+        }
+    }
+    // The rows' elimination, over the nodes' temperatures (one dof each): a mid-edge node has no
+    // equation, so it reads as held. A bad row is refused here, before any index is used.
+    let reduction = if rows.is_empty() {
+        None
+    } else {
+        let held: Vec<Option<f64>> = (0..n)
+            .map(|node| {
+                fixed
+                    .get(&node)
+                    .map(|t| t.value())
+                    .or(is_mid[node].then_some(0.0))
+            })
+            .collect();
+        Some(Reduction::new(1, 0, &held, rows)?)
+    };
+    let slave: std::collections::BTreeSet<usize> = rows.iter().map(|r| r.slave.0).collect();
     // Free node → equation number.
     let mut eq = vec![None; n];
     let mut n_free = 0;
     for (node, e) in eq.iter_mut().enumerate() {
-        if !fixed.contains_key(&node) && !is_mid[node] {
+        if !fixed.contains_key(&node) && !is_mid[node] && !slave.contains(&node) {
             *e = Some(n_free);
             n_free += 1;
         }
@@ -349,6 +497,7 @@ fn solve_elements(
         )?;
         elements.push((h.to_vec(), ke));
     }
+    let (points, weights) = wedge6::rule(integration);
     for w in &mesh.wedges {
         let k = ks.next().expect("one k per cell").value();
         let ke = quadrature_cell(
@@ -357,8 +506,8 @@ fn solve_elements(
             k,
             source,
             &mut load,
-            &wedge6::RULE.points,
-            &wedge6::RULE.weights,
+            points,
+            weights,
             wedge6::shape,
             wedge6::shape_ref_gradients,
         )?;
@@ -379,7 +528,6 @@ fn solve_elements(
             (i, t, ha)
         })
         .collect();
-    let robin_ab = |ha: f64, a: usize, b: usize| ha / 12.0 * if a == b { 2.0 } else { 1.0 };
     // The flux load f_s, per face (what `Conduction::flux` returns) and summed.
     let mut load_s = vec![0.0; n];
     let flux_in: Vec<BTreeMap<usize, f64>> = flux
@@ -400,6 +548,37 @@ fn solve_elements(
     // Each joint pair's conductance matrix on a's and b's corners (ADR-0067); none without joints.
     let joined = joint_matrices(mesh, &xyz, joints)?;
 
+    if let Some(red) = &reduction {
+        // The reduced scatter takes every element, film and joint as (nodes, matrix, no element load);
+        // the source, film and flux loads go in as one nodal load.
+        let all = |nodes: &[usize], ke: Vec<f64>| (nodes.to_vec(), ke, vec![0.0; nodes.len()]);
+        let mut parts: Vec<Element> = elements
+            .iter()
+            .chain(&joined)
+            .map(|(nodes, ke)| all(nodes, ke.clone()))
+            .collect();
+        parts.extend(robin.iter().map(|&(_, t, ha)| {
+            let ke = (0..9).map(|i| robin_ab(ha, i / 3, i % 3)).collect();
+            all(&t, ke)
+        }));
+        let total: Vec<f64> = (0..n).map(|i| load[i] + load_h[i] + load_s[i]).collect();
+        let s = red.scatter(&parts, &total);
+        debug_assert_eq!(red.n_free(), n_free);
+        return Ok(System {
+            n,
+            is_mid,
+            eq,
+            n_free,
+            triplets: s.triplets,
+            rhs: Mat::from_fn(n_free, 1, |i, _| s.rhs[i]),
+            reduction,
+            elements,
+            joined,
+            robin,
+            flux_in,
+            load,
+        });
+    }
     let mut triplets = Vec::new();
     let mut rhs = Mat::<f64>::zeros(n_free, 1);
     for (node, e) in eq.iter().enumerate() {
@@ -435,6 +614,64 @@ fn solve_elements(
         scatter(nodes, &|a, b| ke[a * m + b]);
     }
 
+    Ok(System {
+        n,
+        is_mid,
+        eq,
+        n_free,
+        triplets,
+        rhs,
+        reduction,
+        elements,
+        joined,
+        robin,
+        flux_in,
+        load,
+    })
+}
+
+/// Assembles and solves steady conduction from each tet's volume and element matrix, which
+/// `element(e, x)` gives for tet `e` with corner coordinates `x` in m, and from each hex's and wedge's
+/// scalar conductivity in `cell_k` (hexes then wedges, ADR-0058): the part of
+/// [`solve_conduction_loaded`] that does not know the tets' conductivity, shared with the tensor's solve
+/// (ADR-0065), which refuses hexes and wedges before it gets here. `conductivities` is how many the caller
+/// was given; one per cell is checked here, in the order [`solve_conduction_loaded`] always checked its
+/// inputs.
+fn solve_elements(
+    mesh: &VolumeMesh,
+    conductivities: usize,
+    source: &[HeatGeneration],
+    boundary: &Boundary<'_>,
+    element: impl Fn(usize, [tet4::Xyz; 4]) -> (f64, [[f64; 4]; 4]),
+    cell_k: &[Conductivity],
+    integration: Integration,
+) -> Result<Conduction, Error> {
+    let System {
+        n,
+        is_mid,
+        eq,
+        n_free,
+        triplets,
+        mut rhs,
+        reduction,
+        elements,
+        joined,
+        robin,
+        flux_in,
+        load,
+    } = assemble_system_with(
+        mesh,
+        conductivities,
+        source,
+        boundary,
+        element,
+        cell_k,
+        integration,
+    )?;
+    let fixed = boundary.fixed;
+    let convection = boundary.convection;
+    // A slave's `(K T − f_q)` is kept apart to move to its masters.
+    let slaves = boundary.rows.iter().map(|r| r.slave.0);
     let mut temperature: Vec<Temperature> = (0..n)
         .map(|node| fixed.get(&node).copied().unwrap_or_default())
         .collect();
@@ -447,9 +684,20 @@ fn solve_elements(
             detail: format!("{e:?}"),
         })?;
         llt.solve_in_place(rhs.as_mut());
-        for (node, e) in eq.iter().enumerate() {
-            if let &Some(i) = e {
-                temperature[node] = Temperature::new(rhs[(i, 0)]);
+        match &reduction {
+            // Every node, the slaves too, from the free solution.
+            Some(red) => {
+                let x: Vec<f64> = (0..n_free).map(|i| rhs[(i, 0)]).collect();
+                for (t, v) in temperature.iter_mut().zip(red.expand(&x)) {
+                    *t = Temperature::new(v);
+                }
+            }
+            None => {
+                for (node, e) in eq.iter().enumerate() {
+                    if let &Some(i) = e {
+                        temperature[node] = Temperature::new(rhs[(i, 0)]);
+                    }
+                }
             }
         }
     }
@@ -470,6 +718,7 @@ fn solve_elements(
         .filter(|&node| !is_mid[node])
         .chain(robin.iter().flat_map(|&(_, t, _)| t))
         .chain(flux_in.iter().flat_map(|per_node| per_node.keys().copied()))
+        .chain(slaves)
         .map(|node| (node, -load[node]))
         .collect();
     for (nodes, ke) in &elements {
@@ -491,6 +740,17 @@ fn solve_elements(
                 *r += (0..m)
                     .map(|b| ke[a * m + b] * temperature[nodes[b]].value())
                     .sum::<f64>();
+            }
+        }
+    }
+    // A slave's residual is its masters' heat: T_s = Σ c T_i makes `K T − f` on the free solution
+    // `Tᵀ (K T − f)`, the slave's share `c r_s` added to each master that holds a reaction and the slave
+    // left with none (ADR-0079).
+    for row in boundary.rows {
+        let moved = reaction.remove(&row.slave.0).unwrap_or_default();
+        for &((master, _), c) in &row.terms {
+            if let Some(r) = reaction.get_mut(&master) {
+                *r += c * moved;
             }
         }
     }
@@ -1120,6 +1380,41 @@ mod tests {
         }
     }
 
+    /// Behaviour (CR #3448): on a column of a hex or a wedge with a source that varies with x, the default
+    /// [`ConductionOptions`] give `solve_conduction_constrained`'s and `solve_conduction`'s result to the
+    /// bit; `Integration::Calculix` changes the wedge's and leaves the hex's to the bit.
+    /// oracle: reference the existing entry points
+    #[test]
+    fn default_conduction_options_are_today_to_the_bit() {
+        for wedges in [false, true] {
+            let mesh = column(1, wedges);
+            let k = vec![
+                Conductivity::new(2.0);
+                mesh.tets.len() + mesh.hexes.len() + mesh.wedges.len()
+            ];
+            let source: Vec<HeatGeneration> = mesh
+                .nodes
+                .iter()
+                .map(|p| HeatGeneration::new(1e6 * (1.0 + p.x.value())))
+                .collect();
+            let fixed = BTreeMap::from([(0, Temperature::new(300.0))]);
+            let solve = |o: &ConductionOptions| {
+                solve_conduction_options(&mesh, &k, &source, &fixed, &[], &[], &[], &[], o)
+                    .expect("options")
+            };
+            let mut options = ConductionOptions::default();
+            let off = solve(&options);
+            let constrained =
+                solve_conduction_constrained(&mesh, &k, &source, &fixed, &[], &[], &[], &[])
+                    .expect("constrained");
+            assert_eq!(off, constrained);
+            let plain = solve_conduction(&mesh, &k, &source, &fixed).expect("plain");
+            assert_eq!(off, plain);
+            options.integration = Integration::Calculix;
+            assert_eq!(solve(&options) != off, wedges, "wedges {wedges}");
+        }
+    }
+
     #[test]
     fn one_hex_linear_t() {
         linear_t(&column(2, false), 2);
@@ -1269,4 +1564,199 @@ mod tests {
             Err(Error::MidNodeInCell { node: 4 })
         );
     }
+
+    #[test]
+    fn a_mid_edge_row_is_refused() {
+        let mesh = crate::promote_tet10(crate::one_tet());
+        let source = vec![HeatGeneration::default(); mesh.nodes.len()];
+        let fixed = BTreeMap::from([(1, Temperature::new(300.0))]);
+        let row = |slave: usize, master: usize| Constraint {
+            slave: (slave, 0),
+            terms: vec![((master, 0), 1.0)],
+            gap: None,
+            b: 0.0,
+        };
+        // Node 4 is the first tet's first mid-edge node: once as the master, once as the slave.
+        for (rows, first) in [(vec![row(0, 4)], 0), (vec![row(2, 1), row(4, 3)], 1)] {
+            let got = solve_conduction_constrained(
+                &mesh,
+                &[Conductivity::new(1.0)],
+                &source,
+                &fixed,
+                &[],
+                &[],
+                &[],
+                &rows,
+            );
+            match got {
+                Err(Error::Constraint {
+                    first: f, detail, ..
+                }) => {
+                    assert_eq!(f, first);
+                    assert!(detail.contains("mid-edge node"), "{detail}");
+                }
+                other => panic!("want a mid-edge refusal, got {other:?}"),
+            }
+        }
+    }
+
+    /// The two-cube bar of the constraint tests, merged: x = 0 fixed at 400 K and node 1 (the middle
+    /// plane's corner) at 360 K, a convective end at x = 1 mm and a source that varies with x.
+    fn tied_case() -> (
+        VolumeMesh,
+        BTreeMap<usize, Temperature>,
+        ConvectiveFace,
+        Vec<HeatGeneration>,
+    ) {
+        let mesh = stacked_cubes(2, 0.5);
+        let on = |n: usize, x: f64| mesh.nodes[n].x.value() == x;
+        let mut fixed: BTreeMap<usize, Temperature> = (0..mesh.nodes.len())
+            .filter(|&n| on(n, 0.0))
+            .map(|n| (n, Temperature::new(400.0)))
+            .collect();
+        fixed.insert(1, Temperature::new(360.0));
+        let face = ConvectiveFace {
+            triangles: boundary_triangles(&mesh)
+                .into_iter()
+                .filter(|f| f.iter().all(|&n| on(n, 1.0)))
+                .collect(),
+            h: HeatTransferCoeff::new(1000.0),
+            t_inf: Temperature::new(300.0),
+        };
+        let source = mesh
+            .nodes
+            .iter()
+            .map(|p| HeatGeneration::new(1e6 * (1.0 + p.x.value())))
+            .collect();
+        (mesh, fixed, face, source)
+    }
+
+    /// Given a merged bar with a fixed node, a convective end and a source; when it is solved through
+    /// `solve_conduction_constrained` with no rows; then the temperatures and reactions are those
+    /// `solve_conduction_with` gave before it existed, to the bit.
+    /// oracle: reference the bits `solve_conduction_with` gave at e21aea72, before this entry existed
+    #[test]
+    fn no_rows_is_today_to_the_bit() {
+        let (mesh, fixed, face, source) = tied_case();
+        let k = vec![Conductivity::new(2.0); mesh.tets.len()];
+        let faces = std::slice::from_ref(&face);
+        let want = solve_conduction_with(&mesh, &k, &source, &fixed, faces).expect("with");
+        let got = solve_conduction_constrained(&mesh, &k, &source, &fixed, faces, &[], &[], &[])
+            .expect("constrained");
+        assert_eq!(got, want);
+        let bits: Vec<f64> = got
+            .temperature
+            .iter()
+            .map(|t| t.value())
+            .chain(got.reaction.values().map(|r| r.value()))
+            .collect();
+        assert_eq!(bits, GOLDEN_NO_ROWS);
+    }
+
+    /// Given the merged bar, and the same bar split at its middle plane (the plane's four corners copied
+    /// for the second cube's tets, each copy the slave of its original in one row, node 1 held at 360 K);
+    /// when both are solved; then every temperature, the copies' too, and every reaction (the held master's
+    /// carrying the tied plane's flow, the slaves' none) agree within `MPC_ROUND_OFF_REL`.
+    /// oracle: reference the shared-node solve of the same bar
+    #[test]
+    fn split_tets_tied_equal_shared() {
+        let (merged, fixed, face, source) = tied_case();
+        let mut split = merged.clone();
+        let plane = [1usize, 4, 7, 10];
+        let copy = |n: usize| plane.iter().position(|&p| p == n).map(|i| 12 + i);
+        for _ in 0..4 {
+            let p = split.nodes[plane[split.nodes.len() - 12]];
+            split.nodes.push(p);
+        }
+        for t in &mut split.tets[6..] {
+            for n in t.iter_mut() {
+                *n = copy(*n).unwrap_or(*n);
+            }
+        }
+        let mut source16 = source.clone();
+        source16.extend(plane.map(|n| source[n]));
+        let rows: Vec<Constraint> = plane
+            .iter()
+            .enumerate()
+            .map(|(i, &n)| Constraint {
+                slave: (12 + i, 0),
+                terms: vec![((n, 0), 1.0)],
+                gap: None,
+                b: 0.0,
+            })
+            .collect();
+        let faces = std::slice::from_ref(&face);
+        let k = |m: &VolumeMesh| vec![Conductivity::new(2.0); m.tets.len()];
+        let want =
+            solve_conduction_with(&merged, &k(&merged), &source, &fixed, faces).expect("merged");
+        let got = solve_conduction_constrained(
+            &split,
+            &k(&split),
+            &source16,
+            &fixed,
+            faces,
+            &[],
+            &[],
+            &rows,
+        )
+        .expect("split");
+        let rel = rumi_core::tolerance::MPC_ROUND_OFF_REL.ratio().value();
+        let tscale = want
+            .temperature
+            .iter()
+            .map(|t| t.value().abs())
+            .fold(0.0, f64::max);
+        for (n, w) in want.temperature.iter().enumerate() {
+            assert!(
+                (got.temperature[n].value() - w.value()).abs() <= rel * tscale,
+                "node {n}"
+            );
+            if let Some(i) = plane.iter().position(|&p| p == n) {
+                let d = (got.temperature[12 + i].value() - w.value()).abs();
+                assert!(d <= rel * tscale, "slave of {n}: {d}");
+            }
+        }
+        assert_eq!(
+            got.reaction.keys().collect::<Vec<_>>(),
+            want.reaction.keys().collect::<Vec<_>>(),
+            "slaves hold no reaction"
+        );
+        let qscale = want
+            .reaction
+            .values()
+            .map(|q| q.value().abs())
+            .fold(0.0, f64::max);
+        assert!(qscale > 0.0);
+        for (n, w) in &want.reaction {
+            let d = (got.reaction[n].value() - w.value()).abs();
+            assert!(d <= rel * qscale, "reaction at {n}: {d} of {qscale}");
+        }
+        // The held master carries the plane's flow: without moving it would miss by a large part.
+        let r1 = want.reaction[&1].value();
+        assert!(r1.abs() > 1e-3 * qscale);
+    }
+
+    const GOLDEN_NO_ROWS: [f64; 21] = [
+        400.0,
+        360.0,
+        350.7738203188521,
+        400.0,
+        369.16842380611456,
+        354.77695371024913,
+        400.0,
+        369.1684238061146,
+        354.7769537102491,
+        400.0,
+        372.7943122462225,
+        356.29441481276854,
+        0.013295833333333323,
+        -0.0194940722457319,
+        -0.004429562690848337,
+        0.00512661686564757,
+        -0.0022564806515845332,
+        0.005126616865647563,
+        -0.002256480651584561,
+        0.009057104251259163,
+        -0.004544575076138347,
+    ];
 }

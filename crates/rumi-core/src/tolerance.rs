@@ -150,7 +150,8 @@ pub const ORACLE_BBOX_REL: RelTol = RelTol(Ratio::new(1e-8));
 /// agree when every coordinate is within this distance. 1e-2 mm. The tessellation box is an inscribed
 /// polyhedron's, so it sits inside the true box: 3.05e-4 mm on the sphere, the largest gap measured between
 /// the two records on an analytic solid (`Mesh.StlAngularDeflection` 0.02 rad, #1702, #1705), and 2.85e-3 mm on
-/// the Cooke's Lens 1 rim. This is 3.5 times the larger and ten times `ORACLE_BBOX`. If a B-spline lens exceeds it, that is a finding, not a reason to widen it.
+/// the Cooke's Lens 1 rim. This is 3.5 times the larger and ten times `ORACLE_BBOX`. If a B-spline lens exceeds it,
+/// that is a finding, not a reason to widen it.
 pub const ORACLE_BBOX_TESS: DistTol = DistTol(Length::new(1e-2));
 
 /// A meshed curved face may sit this far inside its true surface: the sag of a flat facet of edge L on a
@@ -169,14 +170,42 @@ pub const FACET_SAG: DistTol = DistTol(Length::new(0.04));
 /// `FACET_SAG` (0.04 mm), the Gmsh path's bound, because this mesher controls the sag and Gmsh only its edge size.
 pub const MESH_CHORD: DistTol = DistTol(Length::new(0.01));
 
+/// B1's chord per unit of size (#3325, the user's "Both: B1 default, B2 override" and "k = 0.001", 2026-12-16): a sized
+/// mesh's chord is max(`MESH_CHORD`, this x the size), so its sag grows with the part. 0.001 (ratio). Up to
+/// `MESH_CHORD` / 0.001 = 10 mm the chord is `MESH_CHORD` exactly, so nothing meshed at 10 mm or under moves; above it a
+/// part lambda times larger at lambda times the size meshes the same, scaled; where the chord binds, an edge of length
+/// L on a radius R has L^2 / (8 R) = 0.001 h, about 0.008 rad per edge on a radius of the size, far finer than
+/// `MESH_ANGLE` (0.3 rad). A smaller ratio does less for the large parts it is for; a larger one moves the 5 to 10 mm
+/// tests.
+pub const MESH_CHORD_PER_SIZE: Ratio = Ratio::new(0.001);
+
 /// The farthest a quadratic (Tet10) mid-edge node on an edge between two bonded parts moves off the edge's straight
 /// midpoint onto a curved B-rep edge: 0.02 mm (distance), twice `MESH_CHORD`. Across parts no shared B-rep edge says
 /// the mesh edge is a piece of the curve, so the move is the test: a piece of a curved edge has a sag within
 /// `MESH_CHORD` by the surface mesher's bound, and a straight edge whose two ends lie on a curve (a chord across a
 /// circle) is much farther. The surface mesher measures a piece's sag at its own parameters (a rational circle's
 /// middle parameter is not its arc's middle), so the sag at the midpoint can be a little over `MESH_CHORD`: the factor
-/// 2 is that margin (ADR-0070; review round 3 of the Tet10 lift, the user's choice of 2026-12-09).
+/// 2 is that margin (ADR-0070; review round 3 of the Tet10 lift, the user's choice of 2026-12-09). On a sized mesh the
+/// bound is the same factor of the chord it was meshed at (`MESH_CHORD_PER_SIZE`, B1 of #3325, the user's "Approve all
+/// four", 2026-12-16); this constant is the default chord's.
 pub const MID_NODE_SAG: DistTol = DistTol(Length::new(0.02));
+
+/// How clear of folded the repair of a Gmsh mesh leaves every quadratic (Tet10) element: its det J is nowhere less than
+/// this share of its value with straight edges (ADR-0100). 0.1 (ratio, parametric). Measured on the 38 folded meshes of
+/// ADR-0099, where every value from 0.001 to 0.5 clears all of them. At 0.01 and under, an element stays so nearly folded
+/// that its stress has a peak that isn't there (`boss.step` at 2.7 mm: 47 MPa at 0.001, 19 at 0.01, but 7.4 to 7.6 from
+/// 0.03 up); 0.1 is three times clear of that. A larger value moves more nodes off the part's surface (6,929 in all at
+/// 0.1, 13,046 at 0.5) and makes neither the displacement nor the first frequency better. A mesh run keeps the value it was
+/// repaired to, so another one here changes no mesh that was made before.
+pub const TET10_REPAIRED: Ratio = Ratio::new(0.1);
+
+/// A mesh made by Gmsh that lies farther than this off its part is warned of (ADR-0101): 1/8 of the surface's radius of
+/// curvature there (a ratio of two distances). The chord of an element that turns through an angle t on a circle of radius r
+/// lies r (1 - cos(t / 2)) off it, so a circle of six elements (0.134) is told and one of seven (0.099) is not. At 1/8 an
+/// element is about as long as the radius, and a round section has lost 16 % of its area. Measured on 331 linear and quadratic
+/// meshes of 60 parts, and on the 38 meshes that ADR-0100 repairs, the farthest point of each lies at 0.134 radii or more, or
+/// at 0.122 or less. A distance within `MESH_CHORD` is never told.
+pub const MESH_OFF_RADIUS: RelTol = RelTol(Ratio::new(0.125));
 
 /// The smallest boundary piece the surface mesher's step 6 splits (spec E4-05, step 6, "Smallest piece"): a piece
 /// whose chord (the distance between its end nodes) is under this is refused, never asked for again. 1e-3 mm
@@ -186,11 +215,32 @@ pub const MID_NODE_SAG: DistTol = DistTol(Length::new(0.02));
 /// on hex, barrel, lens 1 or Cooke Lens 1.
 pub const MESH_MIN_PIECE: DistTol = DistTol(Length::new(1e-3));
 
+/// The most a boundary piece may be turned by its own edge's tolerance before step 6 stops splitting it (spec E4-05,
+/// step 6, "Smallest piece", CR #3377: the user's "Approve at 1° (57×)", 2026-12-19). 1 degree (angle): a piece of an
+/// edge of tolerance `tol` is not split below `tol / tan(1°)`, about 57 times `tol`, since under that the file's own
+/// noise can turn it by more than this, and splitting it chases the noise. Measured over the whole fetched corpus and
+/// the committed tier (farm jobs rumi-9b6ac27, rumi-082664d and rumi-142fdfa): at 10 and 30 times `tol` (5.7 and 1.9
+/// degrees) ftc_07 rd and ftc_10 rb fall to "points coincide" and unrecoverable faces in the volume mesher, as with no
+/// floor at all; at 57 times nothing does, and stc_10 ap242-e2 leaves the round cap. On an edge of tolerance 1e-7 mm
+/// (a typical STEP default) the floor is under `MESH_MIN_PIECE`, which still holds.
+pub const MESH_PIECE_TURN: AngTol = AngTol(std::f64::consts::PI / 180.0);
+
+/// Passes in a row that each leave no fewer triangles under the sized angle floor (`Sizing::min_angle`) than the last
+/// such pass, which end a face's angle loop (spec E4-05 step 6, "no lower", CR #3332: the user's "P", 2026-12-16).
+/// 3 (count): the same patience as `IMPROVE_PATIENCE`, a constant of its own because it judges another loop. Measured on
+/// the ring 17.5 x 40 x 100: its planar ends reach the 20 degree floor at 20 and 10 mm (and at 46.5 mm with #3296's seam
+/// rule), where at 20 mm one such pass ended them with 238 of 268 and 237 of 265 triangles under it. In the first
+/// triangulation one end counts 234, 234, 234 and the other 234, 234, 237 before it falls, and each later split round
+/// likewise, so 3 is the least patience that gets them through (2 leaves 238 and 240 under).
+pub const MESH_FLOOR_PATIENCE: usize = 3;
+
 /// The planarize snap of boundary recovery (spec E4-07, step 1): the largest spread of one coordinate over the
 /// nodes of a face for which that face is taken as an axis-aligned plane and its nodes are set to one exact value.
 /// 1e-9 mm (distance): a few decades above the `f64` round-off of a coordinate on a part of 1 m or less (about
 /// 1e-13 mm, so an ulp-flat face is caught), and far below `COINCIDENT` (1e-6 mm) and `MESH_CHORD` (0.01 mm), so
-/// no real feature is flattened.
+/// no real feature is flattened. Also how far one of `recover`'s reported points may be from the edge it splits or the
+/// flat patch it is inside, in `rumi-mesh-inhouse`'s boundary check (spec E4-09, CR #3249): the same rounding, and
+/// `recover`'s own points measured at most 1.6e-14 mm off.
 pub const PLANAR_SNAP: DistTol = DistTol(Length::new(1e-9));
 
 /// The surface mesher's default angle (spec E4-05): the largest angle between the face normals at two corners
@@ -199,6 +249,13 @@ pub const PLANAR_SNAP: DistTol = DistTol(Length::new(1e-9));
 /// (fillets under 1 mm) and is inactive on a lens. It is the backstop for a patch whose sag test passes by
 /// cancellation (a saddle).
 pub const MESH_ANGLE: AngTol = AngTol(0.3);
+
+/// How far apart the outward normals of two boundary triangles of one tag may be for the edge between them to be inside a smooth face
+/// rather than an edge of the part, and for the restoring step to put their quad on its other diagonal (specs E4-08, E4-09). 0.3 rad
+/// (angle), the value of `MESH_ANGLE`: at the default a smooth surface turns by less than that across one triangle. It is not
+/// `MESH_ANGLE` itself, because a caller may ask for a finer or a coarser surface, and what is an edge of the part must not change
+/// with that.
+pub const FEATURE_ANGLE: AngTol = AngTol(0.3);
 
 /// A surface mesh's area and volume against OCCT's `<stem>.mass.json` for a solid without a B-spline face (spec
 /// E4-05, O3): `|mesh - occt| <= MESH_OCCT_REL * max(1, |occt|)`. 5e-3 (dimensionless). An inscribed polyhedron
@@ -212,7 +269,8 @@ pub const MESH_ANGLE: AngTol = AngTol(0.3);
 pub const MESH_OCCT_REL: RelTol = RelTol(Ratio::new(5e-3));
 
 /// A meshed curved face's area against its closed form, for `radius`, the smallest of the face's and its
-/// boundary's curvature radii (CR #2952, #2957): `|mesh - closed form| <= mesh_area_rel(radius) * closed form`. Dimensionless, a relative bound that grows as the face shrinks.
+/// boundary's curvature radii (CR #2952, #2957): `|mesh - closed form| <= mesh_area_rel(radius) * closed form`.
+/// Dimensionless, a relative bound that grows as the face shrinks.
 /// Derived from the surface mesher's rules, never from a measured deficit. A facet is inscribed, so the
 /// surface normal differs from the facet's by at most the angle `theta` between the normals at two corners, and
 /// the facet's area is at least `cos(theta)` of the surface patch's: the relative deficit is at most
@@ -250,6 +308,53 @@ pub const XCHECK_T: TempTol = TempTol(Temperature::new(1e-3));
 /// 5e-7; 1e-5 is twenty times that and well below a wrong load, support or element order, which moves
 /// u by 1e-3 or more.
 pub const XCHECK_U_REL: RelTol = RelTol(Ratio::new(1e-5));
+
+/// A tied bar (two blocks meshed apart, a node-to-face tie between their faces, ADR-0079) carries a
+/// closed-form field when the relative L2 difference of nodal values from it is at most this (dimensionless,
+/// relative). 2e-4: row AR's measured uniform-strain miss of the Tet10 bar at a 5 mm master mesh
+/// was 1.415e-4 (#3058), and 2e-4 is about 1.4 times that. It bounds this collocation tie on this bar at that
+/// mesh size, not a solver: a tie that only collocates the slave nodes on the master's faces is
+/// not exact for a field the two meshes resolve differently, so it is looser than [`XCHECK_U_REL`], which
+/// compares two solvers on one mesh.
+pub const TIE_COLLOCATION_REL: RelTol = RelTol(Ratio::new(2e-4));
+
+/// How far a tie's slave node may lie beside every master face, in the face's plane, and still be tied (ADR-0088),
+/// as a multiple of the length of that face's edge nearest it (dimensionless, parametric; the distance allowed is
+/// `COINCIDENT` at least). A face whose plane the node is off by more than `COINCIDENT` is no candidate, inside
+/// the face or beside it, so a gap normal to the interface is never tied (ADR-0079). 0.1: a master face whose
+/// edges are chords of a circle of radius `ρ` and length `l` cuts off the circle's points by the sagitta
+/// `l²/(8ρ)`, which is `l/(8ρ)` of the edge. Measured from `fixtures/step/triplet.py`: the smallest circle
+/// the lens seats tie on is lens 2's seat aperture, `ρ` = 5.5 mm (its rim is 6.526 mm); at the plan's
+/// coarsest `H` = 2 mm, `l` = 2 mm gives `l/(8ρ)` = 0.0455, and 0.1 holds that for `l` up to 4.4 mm, 2.2 `H`
+/// (the mesher's edges ran 1.27 `H` at most, quirk of 2026-10-11 on #424). Relative to the master's edge, not
+/// absolute, because the sagitta scales with it. A slave node past it belongs to another face, not to this
+/// one's circle. The node takes the nearest point of the nearest candidate face, clamped to it.
+pub const TIE_REACH: ParamTol = ParamTol(Param::new(0.1));
+
+/// A solve with multi-point constraints equals the hand or shared-node solution of the same system when
+/// the relative difference is at most this (dimensionless, relative). 1e-12: row AR's hand checks and
+/// residuals sat at 7.6e-16 to 1e-14 (#3057, #3058), the round-off of a sparse Cholesky solve of a reduced
+/// system, so 1e-12 is two decades above the largest and well below any wrong row, which moves a
+/// result by its own coefficient error (1e-6 or more).
+pub const MPC_ROUND_OFF_REL: RelTol = RelTol(Ratio::new(1e-12));
+
+/// The mean stress normal to a bolt's pretension cut (each cut triangle's mean of its corners' nodal stress,
+/// area-weighted) equals `F / A`, A the cut's mesh area, when the relative miss is at most this
+/// (dimensionless, relative). 0.00493: the scripted joint (`fixtures/step/bolt/bolted_joint.step`, shank radius
+/// 4 mm) at 3 mm missed by 0.002462 (#3347; `A` integrates the Tet10 cut, so the earlier 0.0811 was an area
+/// error, not a stress one), and 0.00493 is twice that; at 1.5 mm it missed by 0.000346, so the miss
+/// is a discretization one that shrinks with the mesh. It bounds a nodal stress at the cut of a tet mesh at the
+/// fixture size, not a solver or the pretension section (exact on the bar, [`MPC_ROUND_OFF_REL`]).
+pub const PRETENSION_SHANK_REL: RelTol = RelTol(Ratio::new(0.00493));
+
+/// A CalculiX pretension section's normal is that of its faces when it is tilted from each face's outward normal
+/// by at most this (radians, an angle). 1e-5 rad (the user's, ADR-0089). CalculiX 2.23 runs a tilted normal with no
+/// warning and moves the two sides of the cut across each other by the tilt times the opening. At 1e-5 rad that
+/// slide is 1e-5 of the opening, the figure [`XCHECK_U_REL`] holds two solvers' displacements to; in that constant's own
+/// measure, the relative L2 over all nodes, a `C3D8` bar of 5 mm elements was 2.0e-5 off. The stress is high by
+/// `1/cos - 1`, 5e-11 here. A normal computed in `f64` is far inside it: about 1e-11 rad off on 0.1 mm faces 10 m from
+/// the origin.
+pub const PRETENSION_TILT: AngTol = AngTol(1e-5);
 
 /// An evaluation parameter within this fraction of the knot scale, `max(|first|, |last|, last - first)`
 /// of the span range, outside `[first, last]` is round-off, taken as the end knot; farther is an error.
@@ -396,11 +501,120 @@ pub const IMPROVE_MAX_RING_REMOVE: usize = 7;
 /// The longest ring an edge split (insertion) retriangulates. 24 (count): bounds an insertion's work.
 pub const IMPROVE_MAX_RING_SPLIT: usize = 24;
 
+/// Only for a tet below this does the improvement pass try a merge that needs smoothing after it, and the nodes around the
+/// tet (spec E4-09, step 4; CR #3486, ADR-0095, the user's "Approve proposed (Recommended)", 2026-12-26). 15 degrees in
+/// rad (angle): R6's bar, `R6_MIN_DIHEDRAL`. Measured at 25 degrees instead (every tet the step looks at), nist ftc_10 rb
+/// falls from 16.29 to 13.91 degrees; at 15 it keeps 15.49.
+pub const IMPROVE_MERGE_TRY_BELOW: AngTol = AngTol(15.0 * std::f64::consts::PI / 180.0);
+
+/// The merges tried, best first, for one corner of a tet under `IMPROVE_MERGE_TRY_BELOW`. 3 (count): bounds a trial's
+/// work; set before the runs of CR #3486, no other value tried.
+pub const IMPROVE_MERGE_TRIES: usize = 3;
+
+/// The merges tried, best first, for one node around such a tet, when none of its corners helped. 8 (count): as
+/// `IMPROVE_MERGE_TRIES`; more, because these tets are few.
+pub const IMPROVE_MERGE_AROUND_TRIES: usize = 8;
+
+/// The nodes around a tet are tried only in a round's step that starts with fewer tets than this under
+/// `IMPROVE_MERGE_TRY_BELOW`. 2,000 (count): bounds the step's work while many tets are bad; as `IMPROVE_MERGE_TRIES`.
+pub const IMPROVE_MERGE_AROUND_MAX: usize = 2_000;
+
 /// Rounds of the improvement pass. 40 (count): a termination guard; the spike's longest run is in doc 14.
 pub const IMPROVE_MAX_ROUNDS: usize = 40;
 
 /// Rounds in a row without `IMPROVE_ROUND_GAIN` that end the pass. 3 (count), as measured.
 pub const IMPROVE_PATIENCE: usize = 3;
+
+/// A round that leaves more tets under `IMPROVE_INSERT_BELOW` than there were before it, and raises the worst tet by
+/// less than this over the best worst before it, ends the improvement pass (spec E4-09, CR #3299: the user's
+/// "Approve as written (Recommended)", 2026-12-15). 1 degree in rad (angle): stated before any run, not tuned; about
+/// 175 times `IMPROVE_ROUND_GAIN`, so it judges rounds that grow the mesh's bad set, not rounds that merely crawl.
+/// Measured: it ends nist stc_08 and ftc_09 after one or two rounds, where stc_08 hit the 4 h cap and ftc_09 ran 11
+/// rounds and about 19 minutes of `improve` before its refusal, and fires on no part that passes.
+pub const IMPROVE_STALL_GAIN: AngTol = AngTol(std::f64::consts::PI / 180.0);
+
+/// Two cosines closer than this can have computed `acos` values in the wrong order, so the improvement pass (spec E4-09)
+/// reads both (CR #3421, decided by the director under the user's delegation of 2026-12-23). 4 `f64::EPSILON` (ratio, a
+/// difference of cosines). It assumes that the host's `acos` is right to one last place: `acos` changes at least as fast as
+/// its argument, and a result in [2, pi] that is one last place off is off by 2 `EPSILON`, so two such errors reverse an
+/// order only within 4 `EPSILON`. Measured on Apple's libm: every reversal in 60 million samples was between neighboring
+/// numbers (at most `EPSILON` / 2). Not a tuning value: a larger slack only costs time.
+pub const ACOS_ORDER_SLACK: RelTol = RelTol(Ratio::new(4.0 * f64::EPSILON));
+
+/// Split rounds before the restoring step's refusal (spec E4-08 step 1, CR #3223): each round splits the
+/// subsegments that pin the faces the restoring step leaves and recovers again. 6 (count), the user's choice on #3223: a
+/// termination guard; the measured parts need 1 to 6 rounds; NIST ftc_10 ap242-e2 needs all 6 (CR #3419).
+pub const RESTORE_SPLIT_ROUNDS: usize = 6;
+
+/// Rounds that split walls still further from the true surface than their chord (spec E4-09, "Split to recover", #3364).
+/// 6 (count), as `RESTORE_SPLIT_ROUNDS`. A quad still past its chord after them is kept, and the run warns of it. Measured:
+/// at most 2 rounds.
+pub const WALL_SPLIT_ROUNDS: usize = 6;
+
+/// Rounds that give one solid's splits of a shared edge to the solids it bonds to (spec E4-09, "Shared splits"). 6 (count),
+/// as `RESTORE_SPLIT_ROUNDS`: a termination guard, after which the refusal stands. Measured: 1 round.
+pub const SHARED_SPLIT_ROUNDS: usize = 6;
+
+/// Rounds that put one solid's wall swap on a bonded face into both solids (spec E4-09). 6 (count), as
+/// `RESTORE_SPLIT_ROUNDS`: a termination guard, after which the boundary check refuses a quad they still disagree on.
+/// Measured: 1 round.
+pub const SHARED_SWAP_ROUNDS: usize = 6;
+
+/// Facet rounds before a patch's refusal (spec E4-07 step 6.2 (5), CR #3294): when no fill and no expansion recovers a
+/// patch, each round splits the patch's outline subsegments that a node of the surface strictly encroaches and recovers
+/// again (Si and Gärtner 2010, section 6: Steiner points on segments make the subsegments Delaunay). 8 (count), the
+/// user's "Approve, cap 8" (2026-12-18): a termination guard; NIST stc_08 ap242-e3's brep:264 recovers after 1.
+pub const FACET_SPLIT_ROUNDS: usize = 8;
+
+/// The slope of the in-house mesher's interior size field (ADR-0083, CR #3370, row graded-size; the user's "0.35",
+/// 2026-12-17): the size at a point is min(h, s_i + this x its distance to boundary node p_i) over every p_i, s_i the
+/// mean length of p_i's boundary edges, so the interior grows from the surface's size to h by at most 0.35 mm per mm.
+/// 0.35 (ratio). Chosen by the user from a measured ladder against their oracle (nist stc_08's refined mesh under 15%
+/// of its tets under 25 degrees, the triplet above R6's bar, the committed tier no worse): 0.5 gives 15.58%, 0.4
+/// 14.98%, 0.35 14.71% at 875,296 nodes, 0.3 14.32%; the triplet and the tier held at every slope. A gentler slope
+/// adds nodes for a fraction that flattens near 14%; a steeper one misses the bar.
+pub const GRADE_SLOPE: Ratio = Ratio::new(0.35);
+
+/// The thin-wall cap's size per unit of wall thickness (spec E4-05, the thin-wall cap, row graded-surface; the user's
+/// "Thin-wall cap, prototype", 2026-12-19, and "Raise the tier's CPU budget", keeping k = 3, 2026-12-20): a surface
+/// triangle with an opposed face at a distance t gives a feature point of size 3 t, where 3 t is under h (so t is under
+/// h / 3) and not under `MESH_THIN_LEAST` times h, and the surface is graded from it at `GRADE_SLOPE`. 3 (ratio). A tet on a surface triangle of
+/// inradius r with its fourth node across a wall of thickness t has a dihedral of at most atan(t / r), so a wall meshed
+/// at 15.6 times its thickness (NIST ctc_03 rc's 1.9 mm plate at 29.7 mm) cannot pass R6's bar. Measured on ctc_03 rc
+/// alone (farm rumi-6dc5487, one quiet host): k = 2, 3, 4, 5 and 6 give a worst dihedral of 0.00, 12.49, 10.29, 10.29
+/// and 8.33 degrees in 123, 109, 91, 74 and 59 CPU s, against 4.0 degrees in 34 s without the cap.
+pub const MESH_THIN_K: Ratio = Ratio::new(3.0);
+
+/// The least size the thin-wall cap asks for, as a ratio of the mesh size h (spec E4-05, the thin-wall cap): a wall whose
+/// 3 t is under this times h, so thinner than h / 30, gives no feature point and is meshed as without the cap. 0.1
+/// (ratio). The value is the user's ("Stop at 1/30", CR #3414, 2026-12-23). A flat face of side L takes about 2 (L / s)^2 triangles
+/// at size s, so the cost grows as the square of h / t. Measured on 360 x 360 mm sheets at 30 mm: 0.3 mm thick (3 t = 0.03 h) the
+/// cap goes over the face budget, and held to 0.15 h it takes 24 times the CPU time for a worst dihedral of 2.2
+/// degrees against 0.5; 1 mm thick (0.1 h) it takes 1.8 to 9.8 degrees. On the fetched NIST parts the least 3 t is 0.12 to 0.97 h,
+/// but for two points of ctc_02 rc at 0.09 h.
+pub const MESH_THIN_LEAST: Ratio = Ratio::new(0.1);
+
+/// How far from anti-parallel two triangles' normals may be for one to be the other's opposed face (spec E4-05, the
+/// thin-wall cap). 30 degrees (angle): the walls of a plate, a rib or a shell are parallel or nearly so; a face meeting
+/// another at a corner (normals 90 degrees apart or less) is not a wall across from it.
+pub const MESH_THIN_OPPOSED: AngTol = AngTol(std::f64::consts::PI / 6.0);
+
+/// The cell, as a ratio of the mesh size h, in which the thin-wall cap keeps one feature point, the one of least size
+/// (spec E4-05, the thin-wall cap). 0.25 (ratio): it thins the points where the first mesh is much finer than h (a
+/// curved wall, a refined rim), and hardly at all on a flat wall, whose centroids are farther apart than a cell. A kept
+/// point stands for its cell's others within the slope's growth over the cell's diagonal, 0.35 x 0.25 x 3^0.5 = 0.15 h.
+/// As the prototype was measured with; no other value was measured.
+pub const MESH_THIN_CELL: Ratio = Ratio::new(0.25);
+
+/// The too-big test of the graded surface (spec E4-05, the thin-wall cap): a triangle whose longest side is over this
+/// times the field at its centroid takes its centroid. 2^0.5 (ratio), as the prototype was measured with (no other
+/// value was measured): a triangle at the field's size keeps sides somewhat over it, so a factor of 1 would split
+/// triangles already at the size asked for.
+pub const MESH_GRADE_TOO_BIG: Ratio = Ratio::new(std::f64::consts::SQRT_2);
+
+/// Halvings of a boundary piece toward the surface field (spec E4-05, the thin-wall cap, step 2). 20 (count): a
+/// termination guard, an error when reached; 2^-20 of a piece at h is under `MESH_MIN_PIECE` at every corpus size.
+pub const MESH_GRADE_HALVINGS: u32 = 20;
 
 /// Step lengths of the 26-direction local smoothing search, each a fraction of the shortest edge of the vertex's
 /// link (dimensionless). As measured; a geometric ladder, strictly decreasing.
@@ -430,9 +644,9 @@ pub const BISECTOR_DIR_FLOOR: RelTol = RelTol(Ratio::new(1e-6));
 pub const BISECTOR_DEN_FLOOR: f64 = 1e-12;
 
 /// R6's bar: every tet's minimum dihedral is above it. 15 degrees in rad (angle): the user's R6 as written, kept
-/// on #2471 (2026-11-26). Read by no production code (not the driver, the pass or the pipeline): the acceptance test
+/// on #2471 (2026-11-26). The mesher does not read it (not the driver, the pass or the pipeline): the acceptance test
 /// `crates/rumi-mesh-inhouse/tests/r6.rs` enforces R6 against its own `R6_MIN_DIHEDRAL_DEG`. A mesh under the bar is
-/// returned (CR #2553, the user, 2026-11-30).
+/// returned (CR #2553, the user, 2026-11-30), and the `mesh` tool warns of it (CR #3508).
 pub const R6_MIN_DIHEDRAL: AngTol = AngTol(15.0 * std::f64::consts::PI / 180.0);
 
 /// The overlay's CDT angle limit, and the floor of an overlaid triangle. 20 degrees in rad (angle): the surface
@@ -472,6 +686,75 @@ pub const CONSTANT_ANGLE_CLOSE: AngTol = AngTol(1e-12);
 /// read as dependent.
 pub const KINEMATIC_RANK: RelTol = RelTol(Ratio::new(1e-9));
 
+/// Transient thermal (spec E5-06, as revised): two ways of computing one implicit-Euler algebra agree
+/// when they differ by at most this fraction of the field. 1e-10 (RelTol, dimensionless). The difference
+/// is round-off, bounded by steps x eps x the condition number of `A = C/dt + K + H`: 100 x 2.2e-16 x
+/// 4e3, about 1e-10 at that condition number; the one-tet system is far below it (2e-11 measured at
+/// k = 1e6, CR 3067), so the bound has margin.
+pub const TRANSIENT_ALGEBRA_REL: RelTol = RelTol(Ratio::new(1e-10));
+
+/// The fields agree after `(rho cp, dt, times)` become `(2 rho cp, 2 dt, 2 times)` when they differ by at
+/// most this fraction (spec E5-06). 1e-10 (RelTol, dimensionless). `C/dt` is the same matrix, so only
+/// round-off differs, the same bound as `TRANSIENT_ALGEBRA_REL`.
+pub const TRANSIENT_SCALE_REL: RelTol = RelTol(Ratio::new(1e-10));
+
+/// An output time is on the step grid when `|t/dt - round(t/dt)| <= this * round(t/dt)` (spec E5-06
+/// item 3). 1e-9 (RelTol, dimensionless). `t/dt` of two f64s differs from an integer by round-off near
+/// 1e-16 relative, and 1e-9 still tells consecutive multiples apart up to 1e8 steps; a looser bound would
+/// accept an off-grid request.
+pub const TRANSIENT_STEP_REL: RelTol = RelTol(Ratio::new(1e-9));
+
+/// A `job.dat` table belongs to an output time when its printed time differs from the output time by at
+/// most this fraction of it (spec E5-06). 1e-7 (RelTol, dimensionless). ccx prints the time to 8
+/// significant digits, up to 5e-8 relative, so 1e-7 holds with a factor 2. Consecutive tables differ by
+/// 1/n relative, so above 6.7e6 steps two can be within it, and the nearest is taken, which is the right one
+/// up to 1e7 steps. `TRANSIENT_STEP_REL` (1e-9) would reject a valid table.
+pub const TRANSIENT_CCX_TIME_REL: RelTol = RelTol(Ratio::new(1e-7));
+
+/// rumi's transient field and CalculiX's `*HEAT TRANSFER, DIRECT` agree on one mesh when every node differs
+/// by at most this, in K (spec E5-06, O2 of plan #3128). 5e-2 K (TempTol, kelvin): 3 times the largest
+/// difference measured at dt = 1 s, 1.651e-2 K (at 10 s; 5.169e-3 K at 20 s and 5.237e-3 K at 40 s), on the
+/// bar (Tet4, 5 mm; `bar_transient_matches_calculix`), 4.953e-2 K rounded up to 5 times a power of ten.
+/// At dt = 0.25 s the largest are 1.777e-2, 4.602e-3 and 5.435e-3 K. The gap is the lumped capacity matrix
+/// against CalculiX's consistent one, and peaks early, while the front crosses the mesh.
+pub const TRANSIENT_XCHECK_T: TempTol = TempTol(Temperature::new(5e-2));
+
+/// The Richardson value `2 T_{dt/2} - T_dt` of the transient bar and the 400-term Carslaw and Jaeger
+/// slab series agree when they differ by at most this, in K (spec E5-06, O3 of plan #3128;
+/// `bar_matches_the_slab_series_after_richardson`). 1e-2 K (TempTol, kelvin): 3 times rumi's measured
+/// Richardson residual at the insulated end at 40 s, 3.22e-3 K (dt = 1 and 0.5 s, the lumped matrix on the
+/// bar, Tet4 at 5 mm; Richardson 353.65372 K, series 353.65694 K), 9.66e-3 K rounded up to 1 times a power
+/// of ten. CalculiX's residual on the same pair was 0.0154 K (spike #3054): the lumped matrix's spatial
+/// error is smaller here than CalculiX's consistent one.
+pub const TRANSIENT_SLAB_T: TempTol = TempTol(Temperature::new(1e-2));
+
+/// The open interval the ratio `(T_dt - T_dt/2) / (T_dt/2 - T_dt/4)` of successive differences must lie in
+/// for a first-order scheme (spec E5-06, O3; `error_is_first_order_in_dt`). (1.7, 2.3), dimensionless:
+/// halving dt halves the error, so first order gives 2; CalculiX on the same mesh measured 1.907 (spike
+/// #3054), inside by 0.2, and a second-order scheme gives 4, a zeroth-order one 1.
+pub const TRANSIENT_ORDER_RATIO: (Ratio, Ratio) = (Ratio::new(1.7), Ratio::new(2.3));
+
+/// Each difference of the order test must be at least this, in K (spec E5-06, O3;
+/// `error_is_first_order_in_dt`), or the ratio is noise. 1e-2 K (TempTol, kelvin): 100 times the 1e-4 K
+/// print resolution of CalculiX's `job.dat` (spike #3054). `nodal.json` prints full f64, so for rumi this
+/// is a margin against noise, not a resolution; the spike's differences were 5600 times the resolution.
+pub const TRANSIENT_ORDER_SIGNAL_T: TempTol = TempTol(Temperature::new(1e-2));
+
+/// The transient field after 30 slowest time constants equals `thermal_steady`'s when each node differs by
+/// at most this, in K (spec E5-06, O3; `long_time_limit_equals_thermal_steady`). 1e-9 K (TempTol,
+/// kelvin): backward Euler decays as `(1 + dt/tau)^-N`, at dt = tau/10 and 30 tau `1.1^-300` is 4e-13 of
+/// the 100 K step, 4e-11 K; two Cholesky solves of one K differ by round-off near 1e-12 of the step,
+/// 1e-10 K, one decade under the bound.
+pub const TRANSIENT_STEADY_T: TempTol = TempTol(Temperature::new(1e-9));
+
+/// A lumped transient field leaves `[T0, T1]` by at most this, in K (spec E5-06 item 2, O3;
+/// `lumped_field_stays_between_its_extremes`). 3e-2 K (TempTol, kelvin): the measured excursion, 2.844e-2 K
+/// at step 2 of dt = 0.01 s on the bar (Tet4, 5 mm; z = 0 held at 400 K, 300 K initial, insulated; 1.907e-2 K
+/// at step 1), rounded up to one digit. A nonzero excursion means the bar's K has a positive off-diagonal
+/// (no M-matrix), the case spec E5-06 item 2 replaces the 1e-9 K bound for; it is 0.03 percent of the
+/// 100 K step, under the rule's 0.1 K limit.
+pub const TRANSIENT_BOUND_T: TempTol = TempTol(Temperature::new(3e-2));
+
 /// How far a material's tensor inputs may be from what they must be exactly and still be accepted
 /// (`rumi_fem::GeneralMaterial::check`, `ConductivityTensor::check`; ADR-0065). 1e-9 (dimensionless,
 /// relative). A stiffness, an expansion or a conductivity matrix is symmetric when each pair of mirrored
@@ -496,17 +779,18 @@ pub const MATERIAL_TENSOR: RelTol = RelTol(Ratio::new(1e-9));
 pub const MODAL_SHIFT: RelTol = RelTol(Ratio::new(1.490_116_119_384_765_6e-8));
 
 /// A mode is a rigid-body mode, reported at exactly 0 Hz, when its eigenvalue is at most this times
-/// `tr(K) / tr(M)` (`rumi_fem::solve_modes`, ADR-0066). 2⁻³⁹, the machine epsilon to the power ¾
+/// `tr(K) / tr(M)`, or the mode's own scale where that is larger ([`MODAL_ROUND_OFF`]), and the supports leave that many rigid-body motions (`rumi_fem::solve_modes`, ADR-0066, ADR-0105). 2⁻³⁹, the machine epsilon to the power ¾
 /// (dimensionless, relative): the geometric mean of the round-off level of a computed eigenvalue (the
 /// machine epsilon times the scale, times a small count) and of [`MODAL_SHIFT`], four decades from
-/// each, so a round-off value is never read as a frequency and a real mode is read as rigid only when
-/// its frequency is under a millionth of the mesh's own top frequency.
+/// each, so a round-off value is never read as a frequency. A real mode under it, whose frequency is under a millionth of the mesh's own top
+/// frequency, is told apart by the count of motions.
 pub const MODAL_RIGID: RelTol = RelTol(Ratio::new(1.818_989_403_545_856_5e-12));
 
-/// The modal eigen-solve stops when each wanted mode's residual `‖K φ − λ M φ‖₂ / max(‖K φ‖₂, μ ‖M φ‖₂)`
-/// is at most this (`rumi_fem::solve_modes`, ADR-0066). 1e-6 (dimensionless, relative). An eigenvalue is
-/// then right to about the square of it, 1e-12, and a shape to about it over the relative gap to the
-/// next mode. The floor round-off leaves is the machine epsilon times `tr(K) / tr(M)` over the larger of
+/// The modal eigen-solve stops when each wanted mode's residual
+/// `‖K φ − λ M φ‖₂ / max(‖K φ‖₂, μ ‖M φ‖₂)` is at most this (`rumi_fem::solve_modes`, ADR-0066). 1e-6
+/// (dimensionless, relative). An eigenvalue is then right to about the square of it, 1e-12, and a shape to about it
+/// over the relative gap to the next mode. The floor round-off leaves is the machine epsilon times `tr(K) / tr(M)`
+/// over the larger of
 /// `λ` and `μ`: [`MODAL_SHIFT`] itself, 1.5e-8, times a small count for a rigid-body mode, and less for an
 /// elastic mode within seven decades of the scale, so 1e-6 is more than a decade above the floor and five
 /// decades tighter than the 1e-1 a wrong mode leaves.
@@ -518,21 +802,55 @@ pub const MODAL_RESIDUAL: RelTol = RelTol(Ratio::new(1e-6));
 /// (`XCHECK_U_REL`'s note). An eigenvalue converges with the square of the residual, so this is met
 /// before [`MODAL_RESIDUAL`] unless the iteration is slow, which is the case it guards: a small change
 /// with a large residual is a slow iteration, not a converged one. A rigid-body mode is exempt (its
-/// value is round-off and is reported as zero, [`MODAL_RIGID`]).
+/// value is round-off and is reported as zero, [`MODAL_RIGID`]), and one far below the scale may move by [`MODAL_ROUND_OFF`].
 pub const MODAL_EIGENVALUE: RelTol = RelTol(Ratio::new(1e-9));
+
+/// A mode of the modal eigen-solve that passes [`MODAL_RESIDUAL`] only by its own scale must also balance through the inverse:
+/// `‖φ − (λ + μ) (K + μ M)⁻¹ M φ‖_M · (λ + μ) / λ` is at most the residual, or the mode's own rounding ([`MODAL_ROUND_OFF`] times its scale over its
+/// eigenvalue) where that is more, and never more than this (`rumi_fem::solve_modes`, ADR-0108). 1e-5 (dimensionless, relative): ten times
+/// [`MODAL_RESIDUAL`], and the ratio stays when a caller gives another residual. Rounding limits this measure as well: with the residual alone, 22 of
+/// 1,018 measured models more are refused, 10 of them one bar of 800 times its thickness. With ten times for every mode, 5 of the 638 that the solve
+/// before ADR-0108 finished get shapes up to 5 times less accurate.
+pub const MODAL_INVERSE_RESIDUAL: RelTol = RelTol(Ratio::new(1e-5));
+
+/// An elastic eigenvalue of the modal eigen-solve has settled, too, when it moved by at most this times the mode's scale in the last iteration
+/// (`rumi_fem::solve_modes`, ADR-0105). 2⁻⁵², the `f64` machine epsilon (dimensionless, relative): the round-off level of a computed
+/// eigenvalue. The scale is `tr(K) / tr(M)` with each component weighted by its square in the mode, and at least the whole mesh's: a light and
+/// fine part beside a heavy and coarse one rounds by its own. For an eigenvalue under 2.2e-7 of that scale it is more than [`MODAL_EIGENVALUE`] of itself, which such a mode meets only by
+/// luck. Measured on cantilevers of 1300 and 2000 mm: a converged eigenvalue still moves by up to 0.18 of this per iteration.
+pub const MODAL_ROUND_OFF: RelTol = RelTol(Ratio::new(f64::EPSILON));
+
+/// Two conditions on the rigid-body motions of a mesh, a held component or a node that two bodies share, are one when they differ by at most
+/// this (`rumi_fem::solve_modes`, ADR-0105). 2⁻¹⁹, 1.9e-6 (dimensionless; the rows are translations and rotations times the body's size): a
+/// support that is this much of the size off a line. The stiffness it gives goes with the square, 3.6e-12 of the body's own, which is about
+/// [`MODAL_RIGID`]: a smaller offset leaves a motion that the solve cannot tell from a free one, and typed or rounded coordinates have such offsets. On a
+/// fine mesh, whose scale is higher, an offset up to a few times this can still be refused as too low ([`MODAL_LEAST`]). On a body stretched over 100
+/// times the count can be one too many; it is only a cap, for a mode at 0 Hz must lie under [`MODAL_RIGID`] as well.
+pub const MODAL_MOTION_RANK: RelTol = RelTol(Ratio::new(1.907_348_632_812_5e-6));
+
+/// An elastic eigenvalue of the modal eigen-solve at or under this times the mode's scale ([`MODAL_ROUND_OFF`]) is refused, not reported
+/// (`rumi_fem::solve_modes`, ADR-0105). 2⁻⁴⁶, 64 times [`MODAL_ROUND_OFF`] (dimensionless, relative): that allowance is then at most 1/64 of
+/// the eigenvalue, so under 1% of the frequency. Measured at twice this value (a cantilever 10 m long and 10 mm thick in cells of 10 mm): 3e-4
+/// above beam theory, as at 6 m. A rigid-body mode, whose value is round-off, is known from the supports instead and may lie under it.
+pub const MODAL_LEAST: RelTol = RelTol(Ratio::new(64.0 * f64::EPSILON));
 
 /// The most iterations the modal eigen-solve takes before it fails (`rumi_fem::solve_modes`,
 /// ADR-0066). A count. A mode converges by the factor `λ_n / λ_{n+9}` in its residual per iteration
 /// (eight guard vectors): 0.9, a dense cluster of nine modes within 10% in `λ`, needs 130 iterations
-/// for six decades. 300 is twice that; past it the request (too many modes for the mesh, a cluster
-/// wider than the guard) is at fault and the solve says so.
+/// for six decades. 300 is twice that. After 20 iterations the solve searches a wider space and converges faster than that (ADR-0105):
+/// a held plate whose lowest twelve modes lie within 5.2% in `λ` takes 40 iterations. Past 300 the solve says which condition failed.
 pub const MODAL_MAX_ITERATIONS: usize = 300;
+
+/// How many iterations without a new lowest residual by the mesh's scale the modal eigen-solve goes on for, before it takes modes that only their own
+/// scales let pass (`rumi_fem::solve_modes`, ADR-0108). A count. While that residual falls, the modes still get better. Of the 638 measured models that
+/// the solve before ADR-0108 finished, 16 get a less accurate shape without a wait, by up to 1.9 times, 1 with a wait of 5 and none with 10.
+pub const MODAL_WAIT: usize = 10;
 
 /// The most modes one modal eigen-solve computes (`rumi_fem::solve_modes`, ADR-0066). A count. The
 /// subspace iteration keeps about six blocks of `count + 8` vectors over the free components, 48 bytes
 /// per component and vector: 100 modes on the 5e5 components of the largest mesh the gate's static runs
 /// use (the mirror of `fixtures/mirror/` at 2.5 mm) is 2.6 GB beside the factor's 8 GB, the most a laptop
-/// holds. The ADR scopes subspace iteration to the ten to thirty modes a mount study asks for and points
+/// holds. A solve that takes more than 20 iterations keeps up to eleven blocks (ADR-0105), 4.8 GB there. The ADR scopes subspace iteration to the ten to thirty modes a mount study asks for and points
 /// to Lanczos past a hundred; 100 is three times the top of that scope. Past it the request is refused
 /// before anything is assembled (review of row `modal`: `modes: 100000` would have tried about 240 GB).
 pub const MODAL_MAX_MODES: usize = 100;
@@ -549,6 +867,15 @@ mod tests {
         assert!(split < IMPORT_BOOLEAN.length().value());
     }
 
+    /// Given the angle that tells an edge of the part from a smooth face, and the surface mesher's default angle; then they are equal, so
+    /// naming the first changed no mesh.
+    /// oracle: property the user's "Approve all groups", 2026-12-26: every default stays at its value
+    #[test]
+    fn the_feature_angle_is_the_default_surface_angle() {
+        assert_eq!(FEATURE_ANGLE.radians(), MESH_ANGLE.radians());
+        assert_eq!(FEATURE_ANGLE.radians(), 0.3);
+    }
+
     #[test]
     fn modal_shift_and_rigid_threshold_are_powers_of_the_machine_epsilon() {
         // oracle: closed-form eps = 2^-52, so its square root is 2^-26 and its power 3/4 is 2^-39,
@@ -560,6 +887,17 @@ mod tests {
         assert!(MODAL_RESIDUAL.ratio().value() > 10.0 * shift);
         assert!(MODAL_EIGENVALUE.ratio().value() < MODAL_RESIDUAL.ratio().value());
         const { assert!(MODAL_MAX_ITERATIONS >= 260) };
+    }
+
+    /// Given the limit through the inverse and the residual; then the first is ten times the second, and the wait for a better residual is ten
+    /// iterations, far under the most that a solve may take.
+    /// oracle: spec ADR-0108 (sentences 3 and 4)
+    #[test]
+    fn a_mode_that_rounding_hides_may_miss_the_residual_ten_times() {
+        assert_eq!(MODAL_INVERSE_RESIDUAL.ratio().value(), 1e-5);
+        assert_eq!(MODAL_RESIDUAL.ratio().value(), 1e-6);
+        assert_eq!(MODAL_WAIT, 10);
+        const { assert!(MODAL_WAIT < MODAL_MAX_ITERATIONS) };
     }
 
     #[test]
@@ -577,6 +915,50 @@ mod tests {
         assert!(rank > 10.0 * 60.0 * 1e3 * f64::EPSILON);
         // 1 um on a 1 m lever arm, the smallest ratio of lengths a mount is drawn with
         assert!(rank < 1e-6);
+    }
+
+    #[test]
+    fn an_accepted_pretension_tilt_slides_the_cut_by_at_most_the_cross_check_share_of_its_opening()
+    {
+        // oracle: closed-form the slide across a cut whose normal is tilted by t, as a share of its opening, is t
+        // (tan t to t^3 / 3), which CalculiX 2.23 gave at 1e-1 to 1e-5 rad (CR #3413)
+        let tilt = PRETENSION_TILT.radians();
+        assert_eq!(tilt, 1e-5);
+        assert!(tilt <= XCHECK_U_REL.ratio().value());
+    }
+
+    #[test]
+    fn pretension_shank_bound_is_twice_the_joints_miss_and_above_the_halved_miss() {
+        // oracle: reference #3347's measurement: the joint's shank-stress miss 0.002462 at 3 mm, 0.000346 at 1.5 mm
+        let shank = PRETENSION_SHANK_REL.ratio().value();
+        assert_eq!(shank, 0.00493);
+        assert!(shank >= 2.0 * 0.002462);
+        assert!(shank > 0.000346);
+        assert!(shank > TIE_COLLOCATION_REL.ratio().value());
+    }
+
+    #[test]
+    fn tie_constants_sit_between_round_off_and_the_cross_check() {
+        // oracle: reference row AR's measurements (#3057, #3058): hand checks 7.6e-16 to 1e-14, the tied
+        // Tet10 bar's uniform-strain miss at 5 mm 1.415e-4
+        let (tie, round_off) = (
+            TIE_COLLOCATION_REL.ratio().value(),
+            MPC_ROUND_OFF_REL.ratio().value(),
+        );
+        assert_eq!(tie, 2e-4);
+        assert_eq!(round_off, 1e-12);
+        assert!(tie > 1.415e-4);
+        assert!(round_off > 1e-14);
+        assert!(round_off < XCHECK_U_REL.ratio().value());
+        assert!(XCHECK_U_REL.ratio().value() < tie);
+    }
+
+    #[test]
+    fn a_repaired_tet10_is_clear_of_a_false_stress_peak_and_may_stay_curved() {
+        // oracle: measurement ADR-0100's table of limits: 0.03 of the straight element's det J is the least that gave no
+        // false peak; at 1 no edge could stay curved
+        let share = TET10_REPAIRED.value();
+        assert!(share > 0.03 && share < 1.0);
     }
 
     #[test]
@@ -742,6 +1124,16 @@ mod tests {
     }
 
     #[test]
+    fn merge_constants_are_the_specs() {
+        // oracle: spec E4-09, "The constants" table (CR #3486, ADR-0095, the user's values, 2026-12-26)
+        assert_eq!(IMPROVE_MERGE_TRY_BELOW, R6_MIN_DIHEDRAL);
+        assert!(IMPROVE_MERGE_TRY_BELOW < IMPROVE_INSERT_BELOW);
+        assert_eq!(IMPROVE_MERGE_TRIES, 3);
+        assert_eq!(IMPROVE_MERGE_AROUND_TRIES, 8);
+        assert_eq!(IMPROVE_MERGE_AROUND_MAX, 2_000);
+    }
+
+    #[test]
     fn volume_mesher_constants_have_their_unit_and_range() {
         // oracle: spec E4-09, "The constants" table (values as measured in #2458)
         let deg = std::f64::consts::PI / 180.0;
@@ -763,6 +1155,8 @@ mod tests {
         assert_eq!(IMPROVE_MAX_RING_SPLIT, 24);
         assert_eq!(IMPROVE_MAX_ROUNDS, 40);
         assert_eq!(IMPROVE_PATIENCE, 3);
+        assert!(close(IMPROVE_STALL_GAIN.radians(), deg));
+        assert!(IMPROVE_ROUND_GAIN < IMPROVE_STALL_GAIN);
         assert_eq!(SMOOTH_ITERATIONS, 6);
         assert_eq!(OVERLAY_POINT_BUDGET, 10_000);
         // dimensionless ladders: strictly decreasing, in (0, 1]
@@ -777,6 +1171,58 @@ mod tests {
         assert_eq!(BISECTOR_DIR_FLOOR.ratio().value(), 1e-6);
         assert_eq!(BISECTOR_DEN_FLOOR, 1e-12);
         assert_eq!(OVERLAY_AREA_FACTOR.ratio().value(), 1.5);
+    }
+
+    #[test]
+    fn a_computed_acos_keeps_the_order_of_cosines_further_apart_than_the_slack() {
+        // oracle: property `acos` decreases, so of two cosines the larger has the smaller angle; the computed one is right to
+        // one last place, so it can miss that only within 4 EPSILON. 2 million random cosines, and the four whose upper
+        // neighbor has the larger computed `acos` on Apple's libm (measured 2026-12-23)
+        let slack = ACOS_ORDER_SLACK.ratio().value();
+        assert_eq!(slack, 4.0 * f64::EPSILON);
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let random = (0..2_000_000).map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+        });
+        let measured = [
+            -0.7423329028841847,
+            -0.6975146982096314,
+            -0.6910966808370127,
+            -0.7448012647197371,
+        ];
+        for c in measured.into_iter().chain(random) {
+            let far = (c + slack).next_up();
+            assert!(far > 1.0 || far.acos() <= c.acos(), "{c} and {far}");
+        }
+    }
+
+    #[test]
+    fn a_refused_facet_has_eight_split_rounds() {
+        // oracle: the user's answer on the Steiner CR (#3294, E4-07 step 6.2 (5), 2026-12-18): "Approve, cap 8"
+        assert_eq!(FACET_SPLIT_ROUNDS, 8);
+    }
+
+    #[test]
+    fn the_restoring_step_has_six_split_rounds() {
+        // oracle: the user's answer on #3223 (CR (A'), E4-08 step 1): `RESTORE_SPLIT_ROUNDS` = 6
+        assert_eq!(RESTORE_SPLIT_ROUNDS, 6);
+    }
+
+    #[test]
+    fn the_other_split_rounds_are_six_too() {
+        // oracle: spec E4-09, "Split to recover" and "Shared splits", and its swaps on a bonded face: 6 rounds each
+        for rounds in [WALL_SPLIT_ROUNDS, SHARED_SPLIT_ROUNDS, SHARED_SWAP_ROUNDS] {
+            assert_eq!(rounds, 6);
+        }
+    }
+
+    #[test]
+    fn the_interior_size_grows_at_the_users_slope() {
+        // oracle: the user's answer on CR #3370 (row graded-size, ADR-0083, 2026-12-17): `GRADE_SLOPE` = 0.35
+        assert_eq!(GRADE_SLOPE.value(), 0.35);
     }
 
     #[test]

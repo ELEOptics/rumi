@@ -1,9 +1,11 @@
 //! Edge sampling, once per B-rep edge (spec E4-05, algorithm step 2), and the node ids of the samples.
 
 use crate::Params;
+use crate::size_field::SizeField;
 use rumi_brep::query::{edge_tangent, surface_periods, wrap_period};
 use rumi_brep::{Brep, EdgeId, FaceId, VertexId};
 use rumi_core::Error;
+use rumi_core::tolerance::MESH_ANGLE;
 use rumi_core::units::{Length, Param, Point3};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,8 +35,9 @@ struct Cut {
     samples: EdgeSamples,
 }
 
-/// What [`EdgeCache::split_piece`] split: an edge's piece, or a face's cut's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What [`EdgeCache::split_piece`] split: an edge's piece, or a face's cut's. Ordered edges first, each kind by id, as
+/// `split_piece` visits them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Split {
     Edge(EdgeId),
     Cut(FaceId),
@@ -54,11 +57,19 @@ const SEARCH_FACTOR: usize = 64;
 /// sample in the order the edges are first sampled, then one per point a face inserts ([`Self::add_node`]).
 #[derive(Debug)]
 pub struct EdgeCache<'a> {
-    brep: &'a Brep,
+    pub(crate) brep: &'a Brep,
+    /// The chord of an edge or cut not in the maps below: `Params::chord`.
     chord: f64,
+    /// The chord of each face given its own (B2 of #3325): its cut's, and its interior's through the face's `Params`.
+    face_chords: BTreeMap<FaceId, f64>,
+    /// The chord of each edge of such a face: the smallest of its faces' chords, so one sampling serves both sides.
+    edge_chords: BTreeMap<EdgeId, f64>,
     angle: f64,
     /// `h` of `Params::sizing`: no piece's chord is longer, and every edge is cut into equal pieces.
     max_edge: Option<f64>,
+    /// The most pieces of one edge or cut, and points on one face's boundary: `Params::max_points_per_face`, or
+    /// [`crate::DEFAULT_FACE_BUDGET`] where that is larger, since a small number is meant for a face's inside.
+    pub(crate) most_pieces: usize,
     vertex_nodes: BTreeMap<VertexId, usize>,
     positions: Vec<Point3>,
     samples: BTreeMap<EdgeId, EdgeSamples>,
@@ -68,6 +79,13 @@ pub struct EdgeCache<'a> {
     asks: BTreeSet<[usize; 2]>,
     /// The boundary pieces too short to split (`MESH_MIN_PIECE`): never asked for again.
     refused: BTreeSet<[usize; 2]>,
+    /// Each piece of every sample list (edges' and cuts'), by key: the lists that hold it and how many times, kept by
+    /// the sampling and the splits, so [`Self::split_piece`] reads a piece's lists without scanning all of them (row
+    /// uv-step6-speed).
+    holders: BTreeMap<[usize; 2], BTreeMap<Split, usize>>,
+    /// The surface size field of the thin-wall cap (spec E4-05, row graded-surface), when the surface is meshed under
+    /// one: step 2 halves each piece over the field at its midpoint, and step 5's too-big pass reads it.
+    pub(crate) field: Option<SizeField>,
 }
 
 /// The chords of the polyline a piece's arc-length midpoint is read off (spec E4-05, step 6, "Boundary-piece split").
@@ -96,15 +114,132 @@ impl<'a> EdgeCache<'a> {
         Self {
             brep,
             chord: params.chord.length().value(),
+            face_chords: BTreeMap::new(),
+            edge_chords: BTreeMap::new(),
             angle: params.angle.radians(),
             max_edge: params.sizing.map(|s| s.max_edge.value()),
+            most_pieces: params.max_points_per_face.max(crate::DEFAULT_FACE_BUDGET),
             vertex_nodes,
             positions,
             samples: BTreeMap::new(),
             cuts: BTreeMap::new(),
             asks: BTreeSet::new(),
             refused: BTreeSet::new(),
+            holders: BTreeMap::new(),
+            field: None,
         }
+    }
+
+    /// Refuses a path cut at `cuts` when it has more than [`Self::most_pieces`]: a tiny angle, chord or size would otherwise fill the
+    /// memory before any face is meshed.
+    fn within_budget(&self, path: &Path, cuts: &[Param]) -> Result<(), Error> {
+        if cuts.len() - 1 > self.most_pieces {
+            return Err(Error::Failed {
+                what: "mesh-surf edge",
+                detail: format!("{}: over {} pieces", path.label, self.most_pieces),
+            });
+        }
+        Ok(())
+    }
+
+    /// Appends the ends of `[a, b]`'s pieces, halved until each is at most the field at its midpoint (spec E4-05 step 2
+    /// under the thin-wall cap) or under `floor` mm, the smallest piece step 6 splits on this edge
+    /// ([`crate::refine::piece_floor`], CR #3377). An error after `MESH_GRADE_HALVINGS` halvings.
+    fn graded(
+        &self,
+        path: &Path,
+        a: Param,
+        b: Param,
+        floor: f64,
+        depth: u32,
+        out: &mut Vec<Param>,
+    ) -> Result<(), Error> {
+        let field = self.field.as_ref().expect("a field");
+        let (pa, pb) = ((path.eval)(a)?, (path.eval)(b)?);
+        let m = Param::new(0.5 * (a.value() + b.value()));
+        let pm = (path.eval)(m)?;
+        let len =
+            ((pb[0] - pa[0]).powi(2) + (pb[1] - pa[1]).powi(2) + (pb[2] - pa[2]).powi(2)).sqrt();
+        if len <= field.at(pm) || len < floor {
+            out.push(b);
+            return self.within_budget(path, out);
+        }
+        if depth >= rumi_core::tolerance::MESH_GRADE_HALVINGS {
+            return Err(Error::Failed {
+                what: "mesh-surf edge",
+                detail: format!(
+                    "{}: a piece of {len:.1e} mm is still over the surface size field after {depth} halvings",
+                    path.label
+                ),
+            });
+        }
+        self.graded(path, a, m, floor, depth + 1, out)?;
+        self.graded(path, m, b, floor, depth + 1, out)
+    }
+
+    /// Sets the chord of each face in `faces` and of each edge in `edges` (B2 of #3325), before anything is sampled.
+    pub(crate) fn set_chords(
+        &mut self,
+        faces: BTreeMap<FaceId, f64>,
+        edges: BTreeMap<EdgeId, f64>,
+    ) {
+        self.face_chords = faces;
+        self.edge_chords = edges;
+    }
+
+    /// The chord `edge` is sampled at.
+    fn edge_chord(&self, edge: EdgeId) -> f64 {
+        self.edge_chords.get(&edge).copied().unwrap_or(self.chord)
+    }
+
+    /// The chord `face`'s cut is sampled at.
+    fn face_chord(&self, face: FaceId) -> f64 {
+        self.face_chords.get(&face).copied().unwrap_or(self.chord)
+    }
+
+    /// Counts the pieces of `nodes` as held by `what`.
+    fn hold(&mut self, what: Split, nodes: &[usize]) {
+        for w in nodes.windows(2) {
+            *self
+                .holders
+                .entry(piece_key(w[0], w[1]))
+                .or_default()
+                .entry(what)
+                .or_default() += 1;
+        }
+    }
+
+    /// Takes one count of piece `key` off `what`.
+    fn release(&mut self, what: Split, key: [usize; 2]) {
+        let by = self.holders.get_mut(&key).expect("a held piece");
+        let n = by.get_mut(&what).expect("held by this list");
+        *n -= 1;
+        if *n == 0 {
+            by.remove(&what);
+            if by.is_empty() {
+                self.holders.remove(&key);
+            }
+        }
+    }
+
+    /// The index [`Self::holders`] keeps, rebuilt by scanning every sample list.
+    #[cfg(test)]
+    fn holders_scanned(&self) -> BTreeMap<[usize; 2], BTreeMap<Split, usize>> {
+        let mut out: BTreeMap<[usize; 2], BTreeMap<Split, usize>> = BTreeMap::new();
+        let lists = self
+            .samples
+            .iter()
+            .map(|(&e, s)| (Split::Edge(e), s))
+            .chain(self.cuts.iter().map(|(&f, c)| (Split::Cut(f), &c.samples)));
+        for (what, s) in lists {
+            for w in s.nodes.windows(2) {
+                *out.entry(piece_key(w[0], w[1]))
+                    .or_default()
+                    .entry(what)
+                    .or_default() += 1;
+            }
+        }
+        out
     }
 
     /// The node of `vertex`, if the cache was given it.
@@ -155,6 +290,35 @@ impl<'a> EdgeCache<'a> {
         self.refused.len()
     }
 
+    /// The nodes of `face` at its file gaps (spec E4-05, step 6, "File gap"): those of each edge, and of each vertex, whose
+    /// tolerance is over `chord` mm.
+    pub(crate) fn gap_nodes(&self, face: FaceId, chord: f64) -> BTreeSet<usize> {
+        let mut nodes = BTreeSet::new();
+        for (at, _) in crate::gap::of_face(self.brep, face, chord) {
+            match at {
+                crate::GapAt::Edge(e) => {
+                    nodes.extend(self.samples.get(&e).into_iter().flat_map(|s| &s.nodes));
+                }
+                crate::GapAt::Vertex(v) => nodes.extend(self.vertex_node(v)),
+            }
+        }
+        nodes
+    }
+
+    /// The tolerance of the edge that holds `piece`, the largest when several do, in mm; 0 for a piece of a face's cut,
+    /// which has no tolerance of its own. Sets the piece floor `tol / tan(MESH_PIECE_TURN)` (spec E4-05, step 6,
+    /// "Smallest piece", CR #3377).
+    pub(crate) fn piece_tolerance(&self, piece: [usize; 2]) -> f64 {
+        self.holders.get(&piece).map_or(0.0, |by| {
+            by.keys()
+                .map(|w| match w {
+                    Split::Edge(e) => self.brep.edge(*e).tolerance.length().value(),
+                    Split::Cut(_) => 0.0,
+                })
+                .fold(0.0, f64::max)
+        })
+    }
+
     /// Splits the boundary piece whose end nodes are `piece` at its arc-length midpoint on the edge's curve (read off a
     /// polyline of 200 chords between its two parameters): the new parameter, point and node join the edge's samples,
     /// so every face of the edge sees them. Pieces of other edges (or of one closed edge) with the same two end nodes
@@ -170,11 +334,19 @@ impl<'a> EdgeCache<'a> {
                 .filter(|&i| piece_key(s.nodes[i], s.nodes[i + 1]) == piece)
                 .collect()
         };
-        for (&e, s) in &self.samples {
-            found.extend(pieces(s).into_iter().map(|i| (Split::Edge(e), i)));
-        }
-        for (&f, c) in &self.cuts {
-            found.extend(pieces(&c.samples).into_iter().map(|i| (Split::Cut(f), i)));
+        // The lists that hold the piece, edges first, each kind by id: the order a scan of the edges then the cuts
+        // finds them in.
+        let holders: Vec<Split> = self
+            .holders
+            .get(&piece)
+            .map(|by| by.keys().copied().collect())
+            .unwrap_or_default();
+        for what in holders {
+            let s = match what {
+                Split::Edge(e) => &self.samples[&e],
+                Split::Cut(f) => &self.cuts[&f].samples,
+            };
+            found.extend(pieces(s).into_iter().map(|i| (what, i)));
         }
         if found.is_empty() {
             return Err(Error::Failed {
@@ -197,26 +369,69 @@ impl<'a> EdgeCache<'a> {
         Ok(out)
     }
 
+    /// Splits each piece of `edges` whose two ends are those of a piece of `given` (its ends and the node of its split, from
+    /// another solid's mesh; row graded-surface), in the order given, so a half follows its whole. A piece no edge here
+    /// has is another solid's own, and is left out. Returns each piece split and its new node.
+    ///
+    /// # Errors
+    /// `Error::Failed` when an edge cannot be sampled or split.
+    pub(crate) fn split_given(
+        &mut self,
+        edges: impl IntoIterator<Item = EdgeId>,
+        given: &[[[f64; 3]; 3]],
+    ) -> Result<Vec<([usize; 2], usize)>, Error> {
+        let mut done = Vec::new();
+        if given.is_empty() {
+            return Ok(done);
+        }
+        for e in edges {
+            self.samples(e)?;
+        }
+        for [a, b, _] in given {
+            let at = |p: &[f64; 3]| -> Vec<usize> {
+                (0..self.positions.len())
+                    .filter(|&i| crate::coincide(crate::xyz(self.positions[i]), *p))
+                    .collect()
+            };
+            let (from, to) = (at(a), at(b));
+            let keys: BTreeSet<[usize; 2]> = from
+                .iter()
+                .flat_map(|&i| to.iter().map(move |&j| piece_key(i, j)))
+                .filter(|key| self.holders.contains_key(key))
+                .collect();
+            for key in keys {
+                done.extend(self.split_piece(key)?.into_iter().map(|(_, n)| (key, n)));
+            }
+        }
+        Ok(done)
+    }
+
     /// Splits piece `i` of `edge` (between samples `i` and `i + 1`) at its arc-length midpoint; returns the new node.
     fn split_at(&mut self, edge: EdgeId, i: usize) -> Result<usize, Error> {
-        let path = edge_path(self.brep, edge);
+        let path = edge_path(self.brep, edge, self.edge_chord(edge));
         let s = &self.samples[&edge];
         let (t, p) = midpoint(&path, s.params[i].value(), s.params[i + 1].value())?;
         let node = self.add_node(p);
         let s = self.samples.get_mut(&edge).expect("the edge was sampled");
+        let [a, b] = [s.nodes[i], s.nodes[i + 1]];
         insert_sample(s, i, t, p, node);
+        self.release(Split::Edge(edge), piece_key(a, b));
+        self.hold(Split::Edge(edge), &[a, node, b]);
         Ok(node)
     }
 
     /// Splits piece `i` of the cut of `face` at its arc-length midpoint; returns the new node.
     fn split_cut_at(&mut self, face: FaceId, i: usize) -> Result<usize, Error> {
         let cut = &self.cuts[&face];
-        let path = cut_path(self.brep, face, cut.ends)?;
+        let path = cut_path(self.brep, face, cut.ends, self.face_chord(face))?;
         let s = &cut.samples;
         let (t, p) = midpoint(&path, s.params[i].value(), s.params[i + 1].value())?;
         let node = self.add_node(p);
         let s = &mut self.cuts.get_mut(&face).expect("the cut exists").samples;
+        let [a, b] = [s.nodes[i], s.nodes[i + 1]];
         insert_sample(s, i, t, p, node);
+        self.release(Split::Cut(face), piece_key(a, b));
+        self.hold(Split::Cut(face), &[a, node, b]);
         Ok(node)
     }
 
@@ -229,8 +444,9 @@ impl<'a> EdgeCache<'a> {
     /// `Error::Failed` when the surface cannot be evaluated along the line, or a piece needs more than 24 bisections.
     pub(crate) fn cut(&mut self, face: FaceId, ends: [CutEnd; 2]) -> Result<&EdgeSamples, Error> {
         if !self.cuts.contains_key(&face) {
-            let path = cut_path(self.brep, face, ends)?;
+            let path = cut_path(self.brep, face, ends, self.face_chord(face))?;
             let samples = self.sample_path(&path, ends[0].node, ends[1].node)?;
+            self.hold(Split::Cut(face), &samples.nodes);
             self.cuts.insert(face, Cut { ends, samples });
         }
         Ok(&self.cuts[&face].samples)
@@ -249,6 +465,7 @@ impl<'a> EdgeCache<'a> {
     pub fn samples(&mut self, edge: EdgeId) -> Result<&EdgeSamples, Error> {
         if !self.samples.contains_key(&edge) {
             let made = self.sample(edge)?;
+            self.hold(Split::Edge(edge), &made.nodes);
             self.samples.insert(edge, made);
         }
         Ok(&self.samples[&edge])
@@ -262,15 +479,23 @@ impl<'a> EdgeCache<'a> {
                 detail: format!("edge {}: an end vertex has no node", edge.index()),
             });
         };
-        let path = edge_path(self.brep, edge);
+        let path = edge_path(self.brep, edge, self.edge_chord(edge));
         self.sample_path(&path, n0, n1)
     }
 
     /// The samples of `path` from node `n0` to node `n1`, a fresh node for each interior one.
     fn sample_path(&mut self, path: &Path, n0: usize, n1: usize) -> Result<EdgeSamples, Error> {
+        let floor = crate::refine::piece_floor(path.tol);
         let mut params = vec![path.domain.0];
         if let Some(h) = self.max_edge {
             params = self.equal_pieces(path, h)?;
+            if self.field.is_some() {
+                let mut out = vec![params[0]];
+                for w in params.windows(2) {
+                    self.graded(path, w[0], w[1], floor, 0, &mut out)?;
+                }
+                params = out;
+            }
         } else {
             let mut cuts = vec![path.domain.0];
             cuts.extend(path.knots.iter().copied());
@@ -386,7 +611,7 @@ impl<'a> EdgeCache<'a> {
     ) -> Result<(), Error> {
         if self.accepts(path, a, b)? {
             out.push(b);
-            return Ok(());
+            return self.within_budget(path, out);
         }
         if depth >= MAX_DEPTH {
             return Err(Error::Failed {
@@ -410,15 +635,15 @@ impl<'a> EdgeCache<'a> {
         if len2 == 0.0 || self.max_edge.is_some_and(|h| len2 > h * h) {
             return Ok(false);
         }
-        let ts: Vec<Param> = (0..=4)
-            .map(|k| Param::new(a.value() + f64::from(k) * (b.value() - a.value()) / 4.0))
-            .collect();
+        let at = |k: i32| Param::new(a.value() + f64::from(k) * (b.value() - a.value()) / 4.0);
+        // The last is `b` itself: `at(4)` can round past it, outside the edge's domain.
+        let ts = [a, at(1), at(2), at(3), b];
         for &t in &ts[1..4] {
             let p = eval(t)?;
             let w = [p[0] - pa[0], p[1] - pa[1], p[2] - pa[2]];
             let s = ((w[0] * d[0] + w[1] * d[1] + w[2] * d[2]) / len2).clamp(0.0, 1.0);
             let r: f64 = (0..3).map(|i| (w[i] - s * d[i]).powi(2)).sum();
-            if r.sqrt() > self.chord {
+            if r.sqrt() > path.chord {
                 return Ok(false);
             }
         }
@@ -430,11 +655,30 @@ impl<'a> EdgeCache<'a> {
             for w in &tangents[i + 1..] {
                 let dot = u[0] * w[0] + u[1] * w[1] + u[2] * w[2];
                 if dot.clamp(-1.0, 1.0).acos() > self.angle {
-                    return Ok(false);
+                    return self.turn_is_noise(path, pa, pb);
                 }
             }
         }
         Ok(true)
+    }
+
+    /// Whether the piece from `pa` to `pb` lies within `tol / tan(angle)` of one end of `path`, `tol` its edge's tolerance
+    /// (spec E4-05, step 2, "A turn at the very end"). Over that length the tolerance alone can turn the curve by `angle`, so the file
+    /// does not say that it turns. An angle finer than the default doesn't widen it: a real curve turns by such an angle over that
+    /// length too, and the face's normal test would then refuse what this accepts.
+    fn turn_is_noise(&self, path: &Path, pa: [f64; 3], pb: [f64; 3]) -> Result<bool, Error> {
+        let limit = path.tol / self.angle.max(MESH_ANGLE.radians()).tan();
+        let off = |p: &[f64; 3], q: &[f64; 3]| {
+            let d2: f64 = (0..3).map(|i| (p[i] - q[i]).powi(2)).sum();
+            d2.sqrt()
+        };
+        for t in [path.domain.0, path.domain.1] {
+            let end = (path.eval)(t)?;
+            if off(&pa, &end).max(off(&pb, &end)) < limit {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
 
@@ -442,6 +686,10 @@ impl<'a> EdgeCache<'a> {
 struct Path<'c> {
     /// What errors name: `edge 3`, `cut of face 4`.
     label: String,
+    /// The largest sag of a piece's chord from the path (the edge's or the face's, B2 of #3325).
+    chord: f64,
+    /// The edge's tolerance in mm, 0 for a cut, which has none of its own.
+    tol: f64,
     domain: (Param, Param),
     /// The parameters inside the domain where the curve changes piece, which a default sample cuts at.
     knots: Vec<Param>,
@@ -450,7 +698,7 @@ struct Path<'c> {
     tangent: Box<dyn Fn(Param) -> Result<[f64; 3], Error> + 'c>,
 }
 
-fn edge_path(brep: &Brep, edge: EdgeId) -> Path<'_> {
+fn edge_path(brep: &Brep, edge: EdgeId, chord: f64) -> Path<'_> {
     let e = brep.edge(edge);
     let curve = brep.curve3d(e.curve);
     let label = format!("edge {}", edge.index());
@@ -462,6 +710,8 @@ fn edge_path(brep: &Brep, edge: EdgeId) -> Path<'_> {
         .collect();
     Path {
         label,
+        chord,
+        tol: e.tolerance.length().value(),
         domain: e.domain,
         knots,
         eval: Box::new(move |t| {
@@ -480,7 +730,7 @@ fn edge_path(brep: &Brep, edge: EdgeId) -> Path<'_> {
 }
 
 /// The cut of `face` between `ends`, as the surface along the `(u, v)` line, over parameter `[0, 1]`.
-fn cut_path(brep: &Brep, face: FaceId, ends: [CutEnd; 2]) -> Result<Path<'_>, Error> {
+fn cut_path(brep: &Brep, face: FaceId, ends: [CutEnd; 2], chord: f64) -> Result<Path<'_>, Error> {
     let f = brep.face(face);
     let surface = brep.surface(f.surface);
     let periods = surface_periods(brep, f, "mesh-surf face")?;
@@ -501,6 +751,8 @@ fn cut_path(brep: &Brep, face: FaceId, ends: [CutEnd; 2]) -> Result<Path<'_>, Er
     let (l1, l2) = (label.clone(), label.clone());
     Ok(Path {
         label,
+        chord,
+        tol: 0.0,
         domain: (Param::new(0.0), Param::new(1.0)),
         knots: Vec::new(),
         eval: Box::new(move |t| {
@@ -613,6 +865,16 @@ mod tests {
     /// A one-face brep (a dummy plane, a dummy pcurve) whose single edge runs on `curve` over its whole
     /// domain between `a` and `b`; returns the brep and the edge.
     fn one_edge(curve: Curve3D, a: Point3, b: Point3) -> (Brep, EdgeId, [VertexId; 2]) {
+        one_edge_tol(curve, a, b, rumi_core::tolerance::BREP_DEFAULT)
+    }
+
+    /// [`one_edge`], the edge of tolerance `tol`.
+    fn one_edge_tol(
+        curve: Curve3D,
+        a: Point3,
+        b: Point3,
+        tol: rumi_core::tolerance::DistTol,
+    ) -> (Brep, EdgeId, [VertexId; 2]) {
         let dom = curve.domain();
         let mut bld = BrepBuilder::new(NoChecker);
         let c3 = bld.add_curve3d(curve);
@@ -651,7 +913,7 @@ mod tests {
         );
         let v0 = bld.add_vertex(a);
         let v1 = if a == b { v0 } else { bld.add_vertex(b) };
-        let e = bld.add_edge(c3, dom, [v0, v1]);
+        let e = bld.add_edge_tol(c3, dom, [v0, v1], tol);
         let t = bld.add_trim(TrimInput {
             edge: Some(e),
             vertices: [v0, v1],
@@ -683,6 +945,11 @@ mod tests {
     }
 
     fn circle(r: f64) -> (Brep, EdgeId, [VertexId; 2]) {
+        arc(r, 0.0, std::f64::consts::TAU)
+    }
+
+    /// The arc of radius `r` about the origin from angle `t0` to `t1`, the edge's parameter the angle.
+    fn arc(r: f64, t0: f64, t1: f64) -> (Brep, EdgeId, [VertexId; 2]) {
         let frame = Frame {
             origin: p3(0., 0., 0.),
             x_axis: rumi_core::units::Vector3 {
@@ -696,14 +963,39 @@ mod tests {
                 z: Length::new(1.0),
             },
         };
-        let arc = circle_arc_3d(
-            &frame,
-            Length::new(r),
-            Param::new(0.0),
-            Param::new(std::f64::consts::TAU),
-        )
-        .unwrap();
-        one_edge(arc, p3(r, 0., 0.), p3(r, 0., 0.))
+        let arc = circle_arc_3d(&frame, Length::new(r), Param::new(t0), Param::new(t1)).unwrap();
+        let at = |t: f64| p3(r * t.cos(), r * t.sin(), 0.);
+        let end = if t1 - t0 == std::f64::consts::TAU {
+            at(t0)
+        } else {
+            at(t1)
+        };
+        one_edge(arc, at(t0), end)
+    }
+
+    /// Given an arc from -1.5 to 0.1, where `a + 4 (b - a) / 4` rounds past the end, outside the edge's domain; when it is
+    /// sampled sized; then the last tangent is read at the end itself.
+    /// oracle: closed form. Tangents turn by the arc's angle, so the least count of equal pieces turning at most
+    /// 0.3 rad each is `ceil(1.6 / 0.3)` = 6; a radius of 0.03 mm keeps the whole arc's sag, `r (1 - cos 0.8)`, under the
+    /// 0.01 mm chord, so the first count tried, 1, reads its tangents.
+    #[test]
+    fn an_edges_last_tangent_is_read_at_its_end() {
+        let (r, t0, t1) = (0.03, -1.5_f64, 0.1_f64);
+        assert!(
+            t0 + 4.0 * (t1 - t0) / 4.0 > t1,
+            "the case: the sum rounds past the end"
+        );
+        let (brep, e, vs) = arc(r, t0, t1);
+        let mut cache = EdgeCache::new(&brep, vs, &sized(1.0));
+        let s = cache.samples(e).unwrap().clone();
+        assert_eq!(s.points.len(), 6 + 1);
+        assert_eq!(s.params.last(), Some(&Param::new(t1)));
+        let end = p3(r * t1.cos(), r * t1.sin(), 0.);
+        let off = dist(s.points.last().unwrap(), &end);
+        assert!(
+            off < rumi_core::tolerance::COINCIDENT.length().value(),
+            "{off}"
+        );
     }
 
     #[test]
@@ -787,6 +1079,94 @@ mod tests {
         }
     }
 
+    /// A 3 mm line and a leg of `leg` mm square to it, the parameter the arc length, the leg first when `first`: sampled at
+    /// `h` = 5 mm on an edge of tolerance `tol` mm.
+    fn hooked(leg: f64, first: bool, tol: f64) -> Result<EdgeSamples, Error> {
+        let ends = [p3(0., 0., 0.), p3(3., 0., 0.), p3(3., leg, 0.)];
+        let ([a, m, b], at) = if first {
+            ([ends[2], ends[1], ends[0]], leg)
+        } else {
+            (ends, 3.0)
+        };
+        let knots = [0.0, 0.0, at, 3.0 + leg, 3.0 + leg]
+            .map(Param::new)
+            .to_vec();
+        let curve = Curve3D::new(1, knots, vec![a, m, b], None).unwrap();
+        let tol = rumi_core::tolerance::DistTol::new(Length::new(tol));
+        let (brep, e, vs) = one_edge_tol(curve, a, b, tol);
+        let mut cache = EdgeCache::new(&brep, vs, &sized(5.0));
+        cache.samples(e).cloned()
+    }
+
+    /// Given an edge of tolerance 0.001 mm that turns 90 degrees 0.0005 mm from its end; when it is sampled sized; then
+    /// the piece with the corner is whole once it lies within `tol / tan(0.3)` = 0.00323 mm of that end, at either end.
+    /// oracle: closed form. The search stops at 64 equal pieces, of 3.0005 / 64 = 0.0469 mm; the one with the corner is
+    /// halved until it is under 0.00323 mm: 4 times, to 0.00293 mm. So 64 + 4 pieces.
+    #[test]
+    fn a_turn_within_the_tolerance_of_an_edges_end_is_not_split() {
+        for first in [false, true] {
+            let s = hooked(0.0005, first, 0.001).unwrap();
+            assert_eq!(s.points.len(), 64 + 4 + 1, "leg first: {first}");
+            let least = s.points.windows(2).map(|w| dist(&w[0], &w[1]));
+            assert!(least.fold(f64::INFINITY, f64::min) > 0.002);
+        }
+    }
+
+    /// Given the same corner on an edge of tolerance 1e-6 mm, and one twice the limit from the end of an edge of tolerance
+    /// 0.001 mm; when each is sampled sized; then both are refused, for the turn is in the file.
+    /// oracle: spec E4-05, step 2: only a piece within `tol / tan(angle)` of the edge's end keeps its turn.
+    #[test]
+    fn a_turn_past_the_tolerance_of_an_edges_end_is_refused() {
+        for (leg, tol) in [(0.0005, 1e-6), (2.0 * 0.001 / 0.3_f64.tan(), 0.001)] {
+            for first in [false, true] {
+                match hooked(leg, first, tol) {
+                    Err(Error::Failed { what, .. }) => assert_eq!(what, "mesh-surf edge"),
+                    other => panic!("leg {leg}, tolerance {tol}: {other:?}"),
+                }
+            }
+        }
+    }
+
+    /// Given a full circle of radius 0.15 mm on an edge of tolerance 0.001 mm; when it is sampled for 0.05 rad, at which that tolerance
+    /// could turn a piece as long as these; then no piece turns by more than 0.05 rad, those at the ends included: the face's normal
+    /// test refuses a triangle on one that does, and no point inside the face cures it.
+    /// oracle: closed-form a chord of length c turns the circle by 2 asin(c / 2r)
+    #[test]
+    fn a_finer_angle_holds_at_an_edges_ends() {
+        let r = 0.15;
+        let frame = Frame {
+            origin: p3(0., 0., 0.),
+            x_axis: rumi_core::units::Vector3 {
+                x: Length::new(1.0),
+                y: Length::new(0.0),
+                z: Length::new(0.0),
+            },
+            z_axis: rumi_core::units::Vector3 {
+                x: Length::new(0.0),
+                y: Length::new(0.0),
+                z: Length::new(1.0),
+            },
+        };
+        let (from, to) = (Param::new(0.0), Param::new(std::f64::consts::TAU));
+        let circle = circle_arc_3d(&frame, Length::new(r), from, to).unwrap();
+        let tol = rumi_core::tolerance::DistTol::new(Length::new(0.001));
+        let (brep, e, vs) = one_edge_tol(circle, p3(r, 0., 0.), p3(r, 0., 0.), tol);
+        let params = Params {
+            angle: rumi_core::tolerance::AngTol::new(0.05).unwrap(),
+            ..sized(1.0)
+        };
+        let mut cache = EdgeCache::new(&brep, vs, &params);
+        let s = cache.samples(e).unwrap();
+        for (i, w) in s.points.windows(2).enumerate() {
+            let turn = 2.0 * (dist(&w[0], &w[1]) / (2.0 * r)).asin();
+            assert!(
+                turn <= 0.05,
+                "piece {i} of {}: {turn} rad",
+                s.points.len() - 1
+            );
+        }
+    }
+
     #[test]
     fn an_added_node_is_numbered_after_the_existing_ones_and_keeps_its_position() {
         let line =
@@ -798,6 +1178,49 @@ mod tests {
         assert_eq!(cache.add_node(p), before);
         assert_eq!(cache.positions().len(), before + 1);
         assert_eq!(cache.positions()[before], p);
+    }
+
+    /// Given an arc of 1.5 rad and a radius of 9 mm to be cut to a chord of 1e-11 mm, so into over 500,000 pieces; when it is sampled,
+    /// sized or not; then it is refused by its name and the limit once it has more pieces than a face may have points.
+    /// oracle: closed-form a piece of angle t sags by r (1 - cos(t / 2)), so t is at most 2.98e-6 rad
+    #[test]
+    fn an_edge_of_too_many_pieces_is_refused() {
+        let (brep, e, vs) = arc(9.0, 0.0, 1.5);
+        for at in [sized(9.0), Params::default()] {
+            let params = Params {
+                chord: rumi_core::tolerance::DistTol::new(Length::new(1e-11)),
+                ..at
+            };
+            match EdgeCache::new(&brep, vs, &params).samples(e) {
+                Err(Error::Failed { what, detail }) => {
+                    assert_eq!(what, "mesh-surf edge");
+                    assert!(detail.starts_with("edge 0: over 100000 pieces"), "{detail}");
+                }
+                other => panic!("expected a refusal, got {:?}", other.map(|s| s.nodes.len())),
+            }
+        }
+    }
+
+    /// Given an arc that its chord cuts into 131,072 pieces; when the caller allows 150,000 points in a face; then it is sampled; and when
+    /// the caller allows 5, the limit is the default's, since a small number is meant for a face's inside.
+    /// oracle: closed-form a piece of angle t sags by r (1 - cos(t / 2)); 1.5 rad halved 17 times is under the t of this chord, 16 times over
+    #[test]
+    fn the_most_pieces_of_an_edge_can_be_raised_and_not_lowered() {
+        let (brep, e, vs) = arc(9.0, 0.0, 1.5);
+        let sampled = |most: usize| {
+            let params = Params {
+                chord: rumi_core::tolerance::DistTol::new(Length::new(1.76e-10)),
+                max_points_per_face: most,
+                ..Params::default()
+            };
+            let mut cache = EdgeCache::new(&brep, vs, &params);
+            cache.samples(e).map(|s| s.nodes.len() - 1)
+        };
+        assert_eq!(sampled(150_000).unwrap(), 131_072);
+        for few in [5, crate::DEFAULT_FACE_BUDGET] {
+            let error = sampled(few).unwrap_err().to_string();
+            assert!(error.contains("over 100000 pieces"), "{few}: {error}");
+        }
     }
 
     #[test]
@@ -967,5 +1390,44 @@ mod tests {
             },
         ];
         assert_eq!(cache.cut(face, moved).unwrap(), &before);
+    }
+
+    #[test]
+    fn the_piece_index_is_the_samples_scanned_after_every_split() {
+        // oracle: property. Row uv-step6-speed: `split_piece` finds a piece's edges and cuts from an index of every
+        // sample list's pieces (with counts, an edge may hold one piece twice) instead of scanning every list; the
+        // index is kept by the sampling and the splits, so after each of them it is the scan's. A line edge at a 1 mm
+        // size (five pieces) and a face's cut at 10 mm, then 12 splits taken in turn from the edge's and the cut's
+        // current pieces; the index equals a fresh scan at every step, and each split reports what the scan finds.
+        let line =
+            Curve3D::new(1, line_knots(), vec![p3(0., 0., 0.), p3(5., 0., 0.)], None).unwrap();
+        let (brep, e, vs) = one_edge(line, p3(0., 0., 0.), p3(5., 0., 0.));
+        let face = first_face(&brep);
+        let mut cache = EdgeCache::new(&brep, vs, &sized(1.0));
+        assert_eq!(cache.samples(e).unwrap().nodes.len(), 6);
+        assert_eq!(cache.holders, cache.holders_scanned());
+        let ends = diagonal(&mut cache);
+        cache.cut(face, ends).unwrap();
+        assert_eq!(cache.holders, cache.holders_scanned());
+        for k in 0..12 {
+            let (what, s) = if k % 2 == 0 {
+                (Split::Edge(e), cache.samples(e).unwrap().clone())
+            } else {
+                (Split::Cut(face), cache.held_cut(face).unwrap().clone())
+            };
+            let i = k % (s.nodes.len() - 1);
+            let key = piece_key(s.nodes[i], s.nodes[i + 1]);
+            let split = cache.split_piece(key).unwrap();
+            assert_eq!(
+                split.iter().map(|x| x.0).collect::<Vec<_>>(),
+                vec![what],
+                "split {k}"
+            );
+            assert_eq!(cache.holders, cache.holders_scanned(), "after split {k}");
+            assert!(
+                !cache.holders.contains_key(&key),
+                "split {k}: its piece is gone"
+            );
+        }
     }
 }

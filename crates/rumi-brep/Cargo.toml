@@ -1,15 +1,15 @@
 [package]
 name = "rumi-brep"
-version = "0.1.0"
-description = "ON_Brep port: vertices, edges, trims, loops, faces in arenas, and the builder (spec E1-06)"
+version.workspace = true
+description = "Solids as faces, edges and trimming curves, with tolerances and queries (a port of openNURBS' ON_Brep). Part of rumi: start with rumi-fea or rumi-cli"
 edition.workspace = true
-license-file.workspace = true
+license.workspace = true
 publish.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-rumi-core = { path = "../rumi-core" }
-rumi-nurbs = { path = "../rumi-nurbs" }
-rumi-predicates = { path = "../rumi-predicates" }
+rumi-core = { workspace = true }
+rumi-nurbs = { workspace = true }
+rumi-predicates = { workspace = true }
 thiserror = { workspace = true }

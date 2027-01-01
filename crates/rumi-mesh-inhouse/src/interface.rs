@@ -3,7 +3,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rumi_core::tolerance::{
-    COINCIDENT, MESH_CHORD, OVERLAY_AREA_FACTOR, OVERLAY_MIN_ANGLE, OVERLAY_POINT_BUDGET,
+    AngTol, COINCIDENT, DistTol, MESH_CHORD, OVERLAY_AREA_FACTOR, OVERLAY_MIN_ANGLE,
+    OVERLAY_POINT_BUDGET,
 };
 use rumi_core::{Error, Length, Point3};
 use rumi_mesh::SurfaceMesh;
@@ -15,6 +16,9 @@ use spade::{
 };
 
 type Cdt = ConstrainedDelaunayTriangulation<Point2<f64>>;
+
+/// The refusal of a shared edge that two solids sampled apart (spec E4-09, step 3).
+pub(crate) const DIFFERENT_NODES: &str = "mesh-inhouse overlay: shared edge with different nodes";
 
 /// One bonded pair of faces: a face is `(index into meshes, tag)`; each pair of `shared` is one shared triangle as
 /// node ids of mesh `a` and mesh `b`, the second reversed.
@@ -177,9 +181,7 @@ fn check_edges(fa: &Face, fb: &Face, x: Point3) -> Result<(), Error> {
                 || inside_segment(*p0, *p1, *q0, x)
                 || inside_segment(*p0, *p1, *q1, x)
             {
-                return Err(not_impl(
-                    "mesh-inhouse overlay: shared edge with different nodes",
-                ));
+                return Err(not_impl(DIFFERENT_NODES));
             }
             let side = |a: Point3, b: Point3, c: Point3| orient3d(a, b, c, x);
             let (s0, s1) = (side(*p0, *p1, *q0), side(*p0, *p1, *q1));
@@ -209,7 +211,8 @@ fn failed(detail: String) -> Error {
     }
 }
 
-fn min_angle(t: [Point3; 3]) -> f64 {
+/// The smallest angle of a triangle, in rad.
+pub(crate) fn min_angle(t: [Point3; 3]) -> f64 {
     let p = t.map(coords);
     (0..3)
         .map(|k| {
@@ -290,8 +293,15 @@ fn overlaps_counting(fa: &Face, fb: &Face, x: Point3, prune: bool, tested: &mut 
     })
 }
 
-/// Step 4, nested loops: one CDT of both faces' boundary edges, split back by region.
-fn nested(fa: &Face, fb: &Face, max_edge: Length) -> Result<Vec<(Class, [Point3; 3])>, Error> {
+/// Step 4, nested loops: one CDT of both faces' boundary edges, split back by region, aiming for `angle` and with
+/// no triangle under the lesser of it and `OVERLAY_MIN_ANGLE`, with at most `budget` points added.
+fn nested(
+    fa: &Face,
+    fb: &Face,
+    max_edge: Length,
+    angle: AngTol,
+    budget: usize,
+) -> Result<Vec<(Class, [Point3; 3])>, Error> {
     let name = format!("{}:{} and {}:{}", fa.mesh, fa.tag, fb.mesh, fb.tag);
     let all_nodes = || fa.edges.iter().chain(&fb.edges).flatten();
     let first = coords(*all_nodes().next().expect("a face has an edge"));
@@ -352,14 +362,21 @@ fn nested(fa: &Face, fb: &Face, max_edge: Length) -> Result<Vec<(Class, [Point3;
     let result = cdt.refine(
         RefinementParameters::<f64>::default()
             .keep_constraint_edges()
-            .with_angle_limit(AngleLimit::from_rad(OVERLAY_MIN_ANGLE.radians()))
+            .with_angle_limit(AngleLimit::from_rad(angle.radians()))
             .with_max_allowed_area(area)
-            .with_max_additional_vertices(OVERLAY_POINT_BUDGET)
+            .with_max_additional_vertices(budget)
             .exclude_outer_faces(false),
     );
     if !result.refinement_complete {
+        // Under the default of one face, a larger limit here would be a smaller one there, so the least that helps both is named.
+        let least = rumi_mesh_surf::DEFAULT_FACE_BUDGET;
+        let larger = if budget < least {
+            format!("a max_face_points of {least} or more")
+        } else {
+            "a larger max_face_points".into()
+        };
         return Err(failed(format!(
-            "{name}: the point budget of {OVERLAY_POINT_BUDGET} ran out"
+            "{name}: the point budget of {budget} ran out; {larger} may avoid it"
         )));
     }
     // Flood fill from the unbounded face: crossing an edge of a face's boundary toggles its membership.
@@ -412,11 +429,18 @@ fn nested(fa: &Face, fb: &Face, max_edge: Length) -> Result<Vec<(Class, [Point3;
         if !a_up {
             t.swap(1, 2);
         }
-        if min_angle(t) < OVERLAY_MIN_ANGLE.radians() {
+        let floor = angle.radians().min(OVERLAY_MIN_ANGLE.radians());
+        if min_angle(t) < floor {
+            // Rounded down: the floor is the caller's `min_angle_deg` where that is under the default, so only an angle under this one helps.
+            let least = (min_angle(t).to_degrees() * 100.0).floor() / 100.0;
+            let hint = if least > 0.0 {
+                format!("; it may mesh with a min_angle_deg under {least:.2}")
+            } else {
+                String::new()
+            };
             return Err(failed(format!(
-                "{name}: an overlaid triangle has a {:.2} degree angle, under the {:.0} degree floor",
-                min_angle(t).to_degrees(),
-                OVERLAY_MIN_ANGLE.radians().to_degrees()
+                "{name}: an overlaid triangle has a {least:.2} degree angle, under the {:.0} degree floor{hint}",
+                floor.to_degrees()
             )));
         }
         out.push((class, t));
@@ -573,10 +597,11 @@ fn opposite_coplanar(meshes: &[SurfaceMesh], fa: &Face, fb: &Face) -> Option<Poi
 /// The nodes of `other`'s boundary between the ends of `fa`'s boundary edge `[p, q]`, in order from `p` to `q`,
 /// when the two faces sample one curve differently there: `other` (whose winding is opposite) runs from `q` back
 /// to `p` through one or more nodes that are not on `fa`'s boundary, each strictly off the line `p q` (`orient3d`
-/// against `x`: a node on the line is a straight edge's, which step 3 refuses), within `MESH_CHORD` of the segment
-/// (the distance the surface mesher holds every curved edge's chords to, so two samplings of one curve are within it
-/// of each other's chords) and in order along it ([`ahead`], exact, against the faces' plane `plane`). Empty when the
+/// against `x`: a node on the line is a straight edge's, which step 3 refuses), within `chord` of the segment
+/// (the largest chord the surface mesher held the curved edges to, `MESH_CHORD` unless the caller's or a sized mesh's
+/// is larger, so two samplings of one curve are within it of each other's chords; B2 of #3325) and in order along it ([`ahead`], exact, against the faces' plane `plane`). Empty when the
 /// edge is `other`'s too, or the nodes are not such a run.
+#[cfg(test)]
 fn run_between(
     p: Point3,
     q: Point3,
@@ -584,6 +609,19 @@ fn run_between(
     next_b: &HashMap<Key, Vec<Point3>>,
     x: Point3,
     plane: [Point3; 3],
+) -> Vec<Point3> {
+    run_between_at(p, q, on_a, next_b, x, plane, MESH_CHORD.length().value())
+}
+
+/// [`run_between`] of samplings within `chord` of their curve (B2 of #3325).
+fn run_between_at(
+    p: Point3,
+    q: Point3,
+    on_a: &HashSet<Key>,
+    next_b: &HashMap<Key, Vec<Point3>>,
+    x: Point3,
+    plane: [Point3; 3],
+    chord: f64,
 ) -> Vec<Point3> {
     let mut path = Vec::new();
     let mut at = key(q);
@@ -608,7 +646,6 @@ fn run_between(
     let (a, b) = (coords(p), coords(q));
     let d: [f64; 3] = std::array::from_fn(|k| b[k] - a[k]);
     let len2: f64 = d.iter().map(|c| c * c).sum();
-    let chord = MESH_CHORD.length().value();
     let mut last = p;
     for n in &path {
         if orient3d(p, q, *n, x) == Orientation::Zero || !ahead(p, q, last, *n, plane) {
@@ -691,7 +728,13 @@ fn above(t: [Point3; 3]) -> Point3 {
 /// the triangle it replaces (`orient3d` against the planar face's off-plane node, or against a point off the
 /// neighbour's triangle along its normal) is `Failed`. The loops are then identical and bond as identical loops do. Nodes are matched by exact coordinates (ADR-0007): the two runs meet at nodes both solids
 /// have, the curve's first samples.
+#[cfg(test)]
 fn conform(meshes: &[SurfaceMesh]) -> Result<Vec<SurfaceMesh>, Error> {
+    conform_at(meshes, MESH_CHORD.length().value())
+}
+
+/// [`conform`] of samplings within `chord` of their curves (B2 of #3325).
+fn conform_at(meshes: &[SurfaceMesh], chord: f64) -> Result<Vec<SurfaceMesh>, Error> {
     let faces = faces_of(meshes);
     // (mesh, the edge's two nodes as keys from `p` to `q`) -> the nodes to put between them, from `p`, and the
     // off-plane point that orients the planar face the edge bounds.
@@ -713,7 +756,7 @@ fn conform(meshes: &[SurfaceMesh]) -> Result<Vec<SurfaceMesh>, Error> {
                     if !on_g.contains(&key(*p)) || !on_g.contains(&key(*q)) {
                         continue;
                     }
-                    let run = run_between(*p, *q, &on_f, &next_g, x, f.plane);
+                    let run = run_between_at(*p, *q, &on_f, &next_g, x, f.plane, chord);
                     if run.is_empty() {
                         continue;
                     }
@@ -829,6 +872,32 @@ fn keep_surface(before: &[SurfaceMesh], after: &[SurfaceMesh], step: &str) -> Re
     Ok(())
 }
 
+/// Two faces that face each other, each as `(mesh, tag)`, the lower-indexed mesh first.
+pub(crate) type Facing = ((usize, String), (usize, String));
+
+/// The face pairs of different meshes [`overlay`] would try to bond, before it does: planar, coplanar after the
+/// projection, with opposite normals and overlapping boxes, as `(mesh, tag)` of the lower-indexed mesh first. B2 of
+/// #3325 meshes both faces of a pair, and every face next to them, at one chord, so the two samplings of a shared rim are
+/// one sampling.
+///
+/// # Errors
+/// The projection's, as [`overlay`]'s.
+pub(crate) fn facing(input: &[SurfaceMesh]) -> Result<Vec<Facing>, Error> {
+    let projected = project(input)?;
+    let faces = faces_of(&projected);
+    let mut pairs = Vec::new();
+    for (ia, fa) in faces.iter().enumerate() {
+        for fb in &faces[ia + 1..] {
+            for (a, b) in [(fa, fb), (fb, fa)] {
+                if opposite_coplanar(&projected, a, b).is_some() {
+                    pairs.push(((a.mesh, a.tag.clone()), (b.mesh, b.tag.clone())));
+                }
+            }
+        }
+    }
+    Ok(pairs)
+}
+
 /// Finds the planar faces of different meshes that are coplanar (axis-aligned faces within `COINCIDENT` are first
 /// projected onto one coordinate, nodes moving by at most `COINCIDENT`) with opposite normals and overlap, and
 /// replaces each bonded face's triangles so the two faces share triangles (spec E4-09, steps 3 and 4). `max_edge` is
@@ -844,7 +913,48 @@ fn keep_surface(before: &[SurfaceMesh], after: &[SurfaceMesh], step: &str) -> Re
 /// point budget run out, a node put into an edge that turns a triangle over, or a projection, a sampling match or an
 /// overlay that breaks `Check::SURFACE` on a mesh that passed it, naming the mesh.
 pub fn overlay(input: &[SurfaceMesh], max_edge: Length) -> Result<Overlaid, Error> {
-    let projected = conform(&project(input)?)?;
+    overlay_at(input, max_edge, MESH_CHORD)
+}
+
+/// [`overlay`] of surfaces whose curved edges were sampled within `chord`, the largest chord in use (B1's sized chord,
+/// or the caller's, B2 of #3325): two samplings of one curve are matched within it rather than within `MESH_CHORD`.
+///
+/// # Errors
+/// As [`overlay`].
+pub fn overlay_at(
+    input: &[SurfaceMesh],
+    max_edge: Length,
+    chord: DistTol,
+) -> Result<Overlaid, Error> {
+    overlay_angled(input, max_edge, chord, OVERLAY_MIN_ANGLE)
+}
+
+/// [`overlay_at`] aiming for `angle`, the surfaces' own smallest angle, in an overlaid triangle.
+///
+/// # Errors
+/// As [`overlay`], for an overlaid triangle under 20 degrees, or under `angle` where that is less. Two boundaries close together can keep a
+/// triangle from the angle aimed for, so one between 20 degrees and a larger `angle` is kept.
+pub fn overlay_angled(
+    input: &[SurfaceMesh],
+    max_edge: Length,
+    chord: DistTol,
+    angle: AngTol,
+) -> Result<Overlaid, Error> {
+    overlay_budgeted(input, max_edge, chord, angle, OVERLAY_POINT_BUDGET)
+}
+
+/// [`overlay_angled`] with at most `budget` points added on two faces that bond.
+///
+/// # Errors
+/// As [`overlay_angled`].
+pub(crate) fn overlay_budgeted(
+    input: &[SurfaceMesh],
+    max_edge: Length,
+    chord: DistTol,
+    angle: AngTol,
+    budget: usize,
+) -> Result<Overlaid, Error> {
+    let projected = conform_at(&project(input)?, chord.length().value())?;
     let meshes = &projected[..];
     let faces = faces_of(meshes);
     let mut plans: Vec<Plan> = Vec::new();
@@ -863,7 +973,7 @@ pub fn overlay(input: &[SurfaceMesh], max_edge: Length) -> Result<Overlaid, Erro
                     .map(|t| (Class::Shared, t.map(|i| meshes[fa.mesh].nodes[i])))
                     .collect()
             } else {
-                nested(fa, fb, max_edge)?
+                nested(fa, fb, max_edge, angle, budget)?
             };
             if tris.iter().any(|(c, _)| *c == Class::Shared) {
                 plans.push(Plan {
@@ -1706,12 +1816,13 @@ mod tests {
 
     /// Given a spacer and a retainer on its end, meshed apart at 1 mm (the diagnosis of the overlay's 1.17 degree
     /// triangle, `agent_docs/knowledge/11-quirks.md`, 2026-12-08); when the boundary nodes of the spacer's `end1`
-    /// and the retainer's `end0` (the same annulus) are compared; then they share the circles' first samples but
-    /// are not the same set: each solid's surface mesher split some boundary pieces of the circles the other did
-    /// not, so the two loops are two polylines through different nodes of one circle.
+    /// and the retainer's `end0` (the same annulus) are compared; then they are the same set. Before ADR-0085 (CR
+    /// #3375, flat faces) each solid's surface mesher split a boundary piece of the circles the other did not (144
+    /// nodes and 145, 144 in common): with the circles' samples exactly in their planes, both split the same pieces
+    /// (144 of 144, by x, y and z).
     /// oracle: property (the same B-rep circle, sampled by two solids' edge caches)
     #[test]
-    fn two_rings_sample_their_common_circles_differently() {
+    fn two_rings_sample_their_common_circles_alike() {
         let m = rings();
         let a = loop_keys(&m[0], "spacer:end1");
         let b = loop_keys(&m[1], "retainer:end0");
@@ -1723,9 +1834,8 @@ mod tests {
             b.len(),
             a.intersection(&b).count()
         );
-        let common = a.intersection(&b).count();
-        assert!(common > 0, "no node in common");
-        assert_ne!(a, b, "the loops are the same nodes");
+        assert!(!a.is_empty(), "no loop node");
+        assert_eq!(a, b, "the loops are not the same nodes");
     }
 
     /// The x and y of each key: the projection onto the common plane moves z only, by at most `COINCIDENT`.
@@ -1733,7 +1843,8 @@ mod tests {
         keys.iter().map(|k| [k[0], k[1]]).collect()
     }
 
-    /// Given the spacer's and the retainer's surfaces of `rings` (their common annulus sampled differently); when
+    /// Given the spacer's and the retainer's surfaces of `rings` (their common annulus sampled differently until
+    /// ADR-0085, alike since: the union is then either sampling, and the union path is not reached here); when
     /// overlaid; then one bond, the spacer's `end1` with the retainer's `end0`, both loops are the union of the two
     /// samplings (by x and y: the projection onto one plane moves z only, and no node is new), the shared
     /// triangles are every triangle of both faces, the retainer's the spacer's reversed, they cover the annulus'

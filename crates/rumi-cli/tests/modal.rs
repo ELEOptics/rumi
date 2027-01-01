@@ -1,4 +1,4 @@
-//! R16 (roadmap row `modal`, ADR-0066): `rumi modal` runs the `modal` tool of `rumi-mcp`'s table.
+//! R16 (roadmap row `modal`, ADR-0066): `rumi modal` runs the `modal` tool of `rumi_mcp`'s table.
 //! oracle: spec E8-01 (the CLI prints the run id and nothing else, the same request names the same run,
 //! a tool error is `error: <kind>: <detail>` and exit 1), as amended by row `modal`
 

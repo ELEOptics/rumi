@@ -1,16 +1,16 @@
 [package]
 name = "rumi-mesh"
-version = "0.1.0"
-description = "Volume meshes (Tet4 with tagged boundary Tri3) and the Gmsh MSH 4.1 reader"
+version.workspace = true
+description = "Volume and surface mesh types, a Gmsh MSH 4.1 reader, and VTK and JSON writers. Part of rumi: start with rumi-fea or rumi-cli"
 edition.workspace = true
-license-file.workspace = true
+license.workspace = true
 publish.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-rumi-core = { path = "../rumi-core" }
-rumi-predicates = { path = "../rumi-predicates" }
+rumi-core = { workspace = true }
+rumi-predicates = { workspace = true }
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true

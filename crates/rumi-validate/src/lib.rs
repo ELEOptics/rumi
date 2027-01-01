@@ -13,12 +13,15 @@ use rumi_mesh::{SurfaceMesh, VolumeMesh};
 pub use brep::BrepChecks;
 pub use cells::validate_cells;
 pub use delaunay::constrained_delaunay;
+pub use folded::{Folded, SolveFor, folded};
 pub use inspect::{AspectRatio, Inspection, TetQuality, WORST, inspect};
+pub use quality::{LowAngles, low_angles};
 pub use regions::{INTERFACE_TAG, failing_region, region_mesh, validate_regions};
 
 mod brep;
 mod cells;
 mod delaunay;
+mod folded;
 mod inspect;
 mod mesh;
 mod quality;
@@ -30,19 +33,20 @@ mod topology;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Check {
-    /// Every tet and triangle index, mid-edge nodes included, lies within `nodes`, and `regions`, `tet_mids` and
-    /// `boundary_mids` are parallel to their corner arrays (`boundary_mids` is empty when `tet_mids` is).
+    /// Every cell (tet, hex, wedge), triangle and quad index, mid-edge nodes included, lies within `nodes`,
+    /// `regions` has one entry per cell, and `tet_mids` and `boundary_mids` are parallel to their corner arrays
+    /// (`boundary_mids` is empty when `tet_mids` is; with wedges, a tag with no tet's face needs none).
     Index,
-    /// Every tet is positively oriented and every boundary triangle is wound with the outward normal
-    /// (`CONVENTIONS.md`, Meshes).
+    /// Every tet is positively oriented, every hex and wedge corner is right-handed, and every boundary triangle
+    /// and quad is wound with the outward normal (`CONVENTIONS.md`, Meshes).
     Orientation,
-    /// No two nodes coincide, no tet repeats, and no face is in more than two tets.
+    /// No two nodes coincide, no cell repeats, and no face is in more than two cells.
     Conformity,
-    /// The tagged boundary triangles, as node sets, are exactly the skin: the faces in exactly one tet.
+    /// The tagged boundary triangles and quads, as node sets, are exactly the skin: the faces in exactly one cell.
     Watertightness,
-    /// The tets around each edge and each vertex are connected through shared faces.
+    /// The cells around each edge and each vertex are connected through shared faces.
     Manifoldness,
-    /// 2·χ(M) = χ(∂M), counted in integers (V − E + F − T of the tets against V − E + F of the skin).
+    /// 2·χ(M) = χ(∂M), counted in integers (V − E + F − C of the cells against V − E + F of the skin).
     Euler,
     /// B-rep: every id resolves, loops and faces agree on membership, edges' trims and vertices' edges match,
     /// and stored trim kinds agree with the edge's trim count (spec E1-06, Checkers).
@@ -300,10 +304,10 @@ pub trait Validate {
 
 impl Validate for VolumeMesh {
     /// Runs the index check first; orientation and conformity follow if it passed; watertightness,
-    /// manifoldness and Euler follow if conformity passed; the dihedral histogram and range are filled once
-    /// index passed, from every tet whose faces all have area (a degenerate tet, which orientation flags, is
-    /// left out). A mesh with no tets runs no check: there is nothing to validate, and an empty mesh must
-    /// not read as a pass.
+    /// manifoldness and Euler follow if conformity passed. Each reads every cell, tets, hexes and wedges, alone
+    /// or mixed. The dihedral histogram and range are filled once index passed, from every tet whose faces all
+    /// have area (a degenerate tet, which orientation flags, is left out; hexes and wedges have none). A mesh
+    /// with no cell runs no check: there is nothing to validate, and an empty mesh must not read as a pass.
     fn validate(&self) -> Report {
         mesh::validate(self)
     }

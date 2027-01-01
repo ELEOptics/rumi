@@ -10,7 +10,7 @@ pub mod query;
 
 pub use builder::{
     BrepBuilder, BrepError, HealReport, Moved, PCURVE_EDGE_SAMPLES, SampleGapError, TrimInput,
-    Widened, pcurve_edge_sample_gap,
+    Widened, pcurve_edge_sample_gap, point_gap,
 };
 
 use rumi_core::tolerance::{DistTol, ParamTol};
@@ -218,6 +218,8 @@ pub struct Brep {
     pub(crate) curves2d: Vec<Curve2D>,
     pub(crate) surfaces: Vec<Surface>,
     pub(crate) checker: Arc<dyn BrepChecker>,
+    /// `query::closest_point`'s per-face sweeps, kept between queries; outside `PartialEq` and `Debug`.
+    pub(crate) sweeps: crate::query::Sweeps,
 }
 
 impl Brep {
@@ -235,6 +237,7 @@ impl Brep {
             curves2d: Vec::new(),
             surfaces: Vec::new(),
             checker: Arc::new(NoChecker),
+            sweeps: crate::query::Sweeps::default(),
         }
     }
 }
@@ -300,6 +303,7 @@ impl Brep {
     /// check. Release builds do not call it.
     pub fn move_vertex(&mut self, id: VertexId, point: Point3) {
         self.vertices[id.index()].point = point;
+        self.sweeps = crate::query::Sweeps::default();
         self.debug_check("move_vertex");
     }
 
@@ -320,6 +324,7 @@ impl Brep {
             );
             self.faces[face.index()].tag = Some(tag.clone());
         }
+        self.sweeps = crate::query::Sweeps::default();
         self.debug_check("set_face_tags");
     }
 

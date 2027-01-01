@@ -1,5 +1,8 @@
 # rumi-brep
 
+A part of [rumi](https://github.com/ELEOptics/rumi). To use rumi, start with `rumi-fea` (Rust) or `rumi-cli` (command
+line); this page is for people who work on this part.
+
 The B-rep model of spec E1-06 (ON_Brep port, ADR-0026, ADR-0027): vertices, edges, trims (ON_Brep's coedges),
 loops, faces, shells and solids in one `Vec` arena per kind, over `rumi-nurbs` curves and surfaces. Depends on
 `rumi-core`, `rumi-nurbs`, `rumi-predicates` and `thiserror`.
@@ -15,12 +18,13 @@ loops, faces, shells and solids in one `Vec` arena per kind, over `rumi-nurbs` c
   `Vertex::edges`, `Edge::trims`, `Trim::loop_`, `Loop::face` and, for `TrimInput { kind: None, .. }`, the trim kind
   (`Boundary`, `Mated`, `Seam`, `Singular`).
 - `pcurve_edge_sample_gap(brep, edge, trim, surface, period, k) -> Result<Length, SampleGapError>` and `PCURVE_EDGE_SAMPLES`: the distance at sample `k` (`s = k / PCURVE_EDGE_SAMPLES`) from a trim's pcurve, mapped through its surface (uv wrapped by `period`), to its edge's curve. `build()`'s widening and `rumi-validate`'s `PcurveOnEdge` both call it, so they round alike. `SampleGapError` says whether a curve or the surface failed to evaluate.
+- `point_gap(a, b) -> Length`: the distance between two points. `build()` widens a vertex's tolerance to it, and `rumi-validate`'s `VertexOnEdge` and `LoopClosure` measure with it, so both round alike on every platform.
 - `BrepError`: `DanglingReference { entity, id }`, `DomainEmpty`, `Mismatch`; converts to
   `rumi_core::Error::Failed { what: "brep", .. }`.
 - `query::bbox(&Brep, SolidId) -> Result<(Point3, Point3), rumi_core::Error>` (`src/query.rs`, spec E3-06 "Bounding box"): the box of
   the edges and non-planar faces sampled at 16 points per knot span (`spans()`), a face sample kept when its `(u, v)` is
   inside the loops (winding over the pcurve polygons, each loop tested at every whole period of a closed surface its uv
-  box reaches, signs by `orient3d` on lifted points; a face's two turning loops, one `+1` and one `-1` in one direction, are first joined into one closed polygon, the second moved by whole periods to start where the first ends, so a seam-free face tiles like a seamed one and a hole keeps the every-period test), each axis extreme refined by Newton on the NURBS. `Brep::solid_ids()`
+  box reaches, signs by `orient3d` on lifted points; the polygon of a loop that doesn't turn gets its first point again at its end, because the two pcurve ends that meet there can differ in their last digits; a face's two turning loops, one `+1` and one `-1` in one direction, are first joined into one closed polygon, the second moved by whole periods to start where the first ends, so a seam-free face tiles like a seamed one and a hole keeps the every-period test), each axis extreme refined by Newton on the NURBS. `Brep::solid_ids()`
   lists the solids.
 - `query::surface_periods(&Brep, &Face, what) -> Result<[Option<Param>; 2], Error>` and
   `query::wrap_period(period, uv, lo) -> [Param; 2]`: the period of each direction in which a surface closes on itself
@@ -39,6 +43,9 @@ loops, faces, shells and solids in one `Vec` arena per kind, over `rumi-nurbs` c
   interior candidate (`Surface::invert` from the nearest in-loop grid sample) and a boundary candidate (1D Newton on every
   loop edge, `on_edge` set; an edge wins a tie); `face_normal` is `S_u x S_v` unit, negated by `Face.reversed`, `Failed` at a
   pole or apex (parallel tangents, or one tangent much shorter than the other); `edge_tangent` is the unit `C'(t)` in increasing `t` of the edge's curve.
+  The `Brep` keeps each face's loop polygons, knot-grid samples (point, in-loop flag) and loop-edge samples from its first `closest_point`
+  (`query::Sweeps`, private): every later query of the face reads them, bit for bit as if rebuilt. A `Brep` is
+  built with none; `move_vertex` and `set_face_tags` clear them (row chart-speed).
 - `mass::face_area(&Brep, FaceId) -> Result<Area, rumi_core::Error>`: the area of one face, by the face integral of
   `mass::properties` below (same rules, same errors); for the closed-form check of a tagged face (ADR-0063).
 - `mass::properties(&Brep, SolidId) -> Result<MassProperties, rumi_core::Error>` (`src/mass.rs`, spec E3-05 Algorithm 4):

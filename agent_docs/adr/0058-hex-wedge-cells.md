@@ -3,6 +3,8 @@
 Status: accepted 2026-12-06 (decided by the user at plan #2980's M1 demo, [#3013])
 Date: 2026-12-06
 
+*Amended by ADR-0109: the error for quad faces in `rumi-ccx` no longer names row AX.*
+
 Plan: [#2980] (Hex8 and Wedge6 elements), milestone M1, work item [#2981]. Follows ADR-0024's pattern; does not supersede it.
 
 ## Context

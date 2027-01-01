@@ -6,11 +6,28 @@
 - Amended: plan [#2664] ([#2667]): the cut of a face whose loops turn (step 3, step 6, "Why the mesh is closed"), `EdgeCache` holding it, and the wording of "The loop's end" (#2421, #2469); the user approves it on [#2667] (`keep-splits`, the user on [#2796], 2026-12-03) (ADR-0012)
 - Amended: plan [#2351] ([#2353]): `Params.sizing` (every edge cut into equal pieces of at most a maximum length, spade's maximum area, a step-6 3D-angle rule with a boundary-piece split, a chord-gated intrinsic flip pass, a projected chart for a face with a pole), step 4's scaling held beside the CDT on every path; the user approves it on [#2353] (ADR-0012)
 - Amended: plan [#2351] (CR [#2449]): a sized bad triangle (chord or normal) gets its circumcentre; the user accepts it on [#2449], 2026-11-25
+- Amended: CR [#3150] (engines lane-5, [#3151]): a face that asks collects its asks across its passes, and `SPLIT_ROUND_CAP` at 120; the user approves it on 2026-12-11 ("Both (Recommended)", then "Both halves + ADR (Recommended)", ADR-0076)
+- Amended: CR [#3147] (engines lane-5, [#3151]): step 4's chart limit at 75 degrees, the "past a hemisphere" refusal and the lift's pole restart; the user approves it on 2026-12-11 ("Approve (Recommended)", in the director's session)
+- Amended: CR [#3296]: step 6's boundary-piece split on a two-use piece (a piece of the face's cut or of a seam edge): a point within `COINCIDENT` of one is on it, and one is not asked for a point across it; the user approves it on 2026-12-16 ("Accept, with the dependency")
+- Amended: CR [#3332]: step 6's "no lower" end needs `MESH_FLOOR_PATIENCE` (3) rounds in a row with no fewer triangles under the floor, not one; the user chooses "P, re-record ctc_03 rc" on 2026-12-16 (ADR-0081)
+- Amended: B2 of [#3325] ([#3363]): the chord per face, `mesh_with_chords` (Inputs); the user's "Approve as written" for the spec text and "Approve all three" for departures 1 to 3, 2026-12-16, relayed by the director on #3363
+- Amended: CR [#3362]: step 6 (b)'s normal test leaves out the fan of a wide pole (a `Singular` trim whose limit normals spread past `angle`, such as a cone's apex); the user approves it on 2026-12-17 ("Approve"), relayed by the director
+- Amended: CR [#3375] (flat faces): the plane snap (Outputs, step 8), and step 6's bowed piece, sized or not, with the Termination sentence it corrects; the user approves it on 2026-12-19 ("Approve"), relayed by the director (ADR-0085)
+- Amended: CR [#3414]: the thin-wall cap (its own part after step 8), the graded pieces (step 2) and the too-big pass (step 5); the user approves it on 2026-12-23 ("Approve", and "Stop at 1/30" for `MESH_THIN_LEAST`), relayed by the director; four corrections of its wording to what the code does, approved under the user's delegation of 2026-12-23
+- Amended: CR [#3428]: step 3's cut keeps off the face's own turning loops; accepted by the director on 2026-12-23 under the user's delegation of that day
+- Amended: CR [#3432]: a file gap (step 6 (b)) is meshed and listed (`file_gaps`), and the `mesh-surf gap` error is gone (ADR-0093); the user approves it on 2026-12-23 ("Approve all"), relayed by the director
+- Amended: CR [#3429]: step 4's stereographic chart for the sphere faces the tangent-plane chart refuses, and its 150 degree limit; the user approves it on 2026-12-23 ("Approve, prototype first"), relayed by the director (ADR-0092)
+- Amended: CR [#3436]: step 4's stereographic chart also for the sphere faces that end within 30 degrees of a pole without having one; the user approves it on 2026-12-24 ("Approve all three (Recommended)"), relayed by the director (ADR-0094)
+- Amended: CR [#3445]: step 2 keeps a piece whole when its turn lies within the edge's own tolerance of the edge's end; the user approves it on 2026-12-25 ("Approve (Recommended)"), relayed by the director
+- Amended: CR [#3520]: the thin-wall cap's growth and limits are the caller's to set (`Grading`); the user asked for the settings on 2026-12-26 and approved the sentences on 2026-12-27
+- Amended: plan [#3559] ([#3653]): only the two endpoints of a `Singular` trim's segment map to the pole's vertex node (step 3); the user approved it on [#3633] (`accept` of CR [#3632]; ADR-0012)
+- Amended: CR [#3679] (the user approved the sentences on 2027-01-01): an edge may be off its face by its tolerance plus the chord (step 3, and the postcondition on nodes)
 - Source: Chew, "Constrained Delaunay triangulations", Algorithmica 4 (1989); Ruppert, "A Delaunay refinement
   algorithm for quality 2-dimensional mesh generation", J. Algorithms 18 (1995); Shewchuk, "Delaunay refinement
   algorithms for triangular mesh generation", Comput. Geom. 22 (2002); the sag of a chord on a circle of radius R,
   `s = R (1 - cos(theta / 2))` (any geometry text); spade 2.15.1's own docs and source (MIT OR Apache-2.0,
-  `delaunay_core/refinement.rs`, `cdt.rs`); Onshape REST API 1.222, `getPartStudioFaces` (`GET /partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/tessellatedfaces`).
+  `delaunay_core/refinement.rs`, `cdt.rs`); Weisstein, "Stereographic Projection", MathWorld, eqs. 1 to 7
+  (https://mathworld.wolfram.com/StereographicProjection.html); Onshape REST API 1.222, `getPartStudioFaces` (`GET /partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/tessellatedfaces`).
   No Gmsh, OCCT (BRepMesh), Netgen or Triangle source is read (ADR-0002, ADR-0016); truck-meshalgo (Apache-2.0) may be
   read as a design reference.
 - Crate: `rumi-mesh-surf`; public entry points (ADR-0009, no bare `f64`):
@@ -18,6 +35,10 @@
   - `Params { chord: DistTol, angle: AngTol, max_points_per_face: usize, sizing: Option<Sizing> }` with
     `Params::default()` from `rumi_core::tolerance::{MESH_CHORD, MESH_ANGLE}`, `DEFAULT_FACE_BUDGET` and
     `sizing: None`
+  - `file_gaps(brep: &Brep, solid: SolidId, params: &Params, chords: &BTreeMap<FaceId, DistTol>) -> Vec<FileGap>` (CR [#3432]):
+    the file gaps (step 6 (b)) of the solid's faces, each face at its own chord as in `mesh_with_chords`, the largest first.
+    `FileGap { face: FaceId, at: GapAt, size: Length, chord: DistTol }`, `GapAt` being `Edge(EdgeId)` or `Vertex(VertexId)`;
+    `FileGap::advised_chord()` is a chord at which it is none. The caller warns of them: `mesh` itself says nothing.
   - `Sizing { max_edge: Length, min_angle: Angle }` (`rumi_core` newtypes, ADR-0009): both fields are required, with no
     default and no `rumi_core::tolerance` constant (the caller's size and floor, as `RadiusEdge` is for the volume
     mesher)
@@ -40,9 +61,19 @@ merge by coordinate.
 - A `Brep` that passes `Check::BREP` (a debug build of `rumi-step` runs it) and a `SolidId` of it. Loops close in
   `(u, v)` after shifting by whole periods of a closed surface (E3-05, Inputs). The outer loop of a face runs with the
   material on the left seen along the outward normal (E3-05; `CONVENTIONS.md`).
+- The chord per face (B2 of [#3325], the user's "Both: B1 default, B2 override" and "Allow finer", 2026-12-16):
+  `mesh_with_chords(brep, solid, &Params, &BTreeMap<FaceId, DistTol>) -> Result<(SurfaceMesh, SplitReport), Error>`
+  meshes each face named in the map at its own chord and every other face at `params.chord`. An edge is cut at the
+  smallest chord of its faces, so a curve two faces share is sampled once at the finer of their chords. A face cut is
+  held to its own face's chord. Every Output bound on `chord` (centroid sag, segment sag, the file gaps) reads "the
+  face's chord". A key that is not a face of `solid`, or a chord not finite or not above zero, is
+  `Failed { what: "mesh-surf params" }` naming the face. An empty map is `mesh_capped`, mesh for mesh. A chord finer
+  than `MESH_CHORD` is taken as given; the face budget still refuses a runaway.
 - `Params`: `chord` is the largest distance from the true surface to a triangle at its centroid and the largest sag of
   an edge's chord; `angle` is the largest angle between the face normals at two corners of one triangle, and between
-  tangents of one edge segment's test points. Both must be finite and above zero, else `Failed { what: "mesh-surf params" }`. `max_points_per_face` is the insertion budget (below).
+  tangents of one edge segment's test points. Both must be finite and above zero, else `Failed { what: "mesh-surf params" }`. `max_points_per_face` is the insertion budget (below). An edge or a cut of over
+  100,000 pieces, and a face with over 100,000 points on its boundary, is `Failed` (`DEFAULT_FACE_BUDGET`): they are not inserted in a face, so the budget does not count them.
+  A budget over 100,000 raises both limits to itself, and one under it does not lower them (CR [#3541]).
   `sizing`, when `Some`: `max_edge` (`h`) must be finite and above zero, and `min_angle` finite, above zero and at most
   30 degrees (the bound is kept from the first draft; #2377 measured 30 degrees failing on barrel even with step 6's
   piece split, 1.36 times Gmsh's nodes and 1 Steiner point, and the acceptance floor is 20 degrees; step 6), else `Failed { what: "mesh-surf params" }` with the same detail style. `None` is the default
@@ -71,14 +102,18 @@ merge by coordinate.
 - Triangle `[a, b, c]` runs counter-clockwise seen from outside: its normal `(b - a) x (c - a)` points along the
   outward face normal (`Face::reversed` applied).
 - Every node lies on its face: edge nodes are the edge's curve samples (on the face within the edge tolerance, which
-  `PcurveOnEdge` bounds); interior nodes are `S(u, v)` exactly. Every triangle's centroid lies within `chord` of the
-  face (per-triangle rule of the insertion loop) and every edge segment's sag is within `chord`.
+  `PcurveOnEdge` bounds, or up to `chord` farther between its samples, step 3); interior nodes are `S(u, v)` exactly. A node of a face whose surface is a plane normal to an
+  axis has that plane's coordinate exactly (the plane snap, CR [#3375]): a vertex or edge sample off it by rounding
+  (an inch file's import, a rational edge) is moved onto it, by at most `COINCIDENT`; a node farther off is left where
+  it is (on the face within its edge's or vertex's tolerance, which may be over `chord`: a file gap, step 6 (b)). The volume mesher's
+  facet split (ADR-0040) needs a planar patch's triangles exactly coplanar, and one node an ulp off breaks the patch
+  (NIST ftc_08 rc's vertices 354 and 355, 1.8e-15 mm off z = 0 from the inch import). A node on two such faces lies on
+  two planes normal to different axes and takes both coordinates. Every triangle's centroid lies within `chord` of the
+  face (per-triangle rule of the insertion loop) and every edge segment's sag is within `chord`. A triangle at a file gap
+  (step 6 (b), ADR-0093) is within `chord` plus the gap of the face instead.
 - Errors: `Failed` for a numerical failure (an inversion that does not converge, a loop that crosses itself in `(u, v)`,
   a face that is over its insertion budget, a generated tag that collides with a given one, a non-finite value);
-  the detail names the face index. `Failed { what: "mesh-surf gap", detail }` for a face whose largest edge or vertex
-  tolerance exceeds `params.chord` (ADR-0045): the detail names the face, the entity (`edge <i>` or `vertex <i>`), its
-  tolerance, the chord it would need (that tolerance) and `read_healed`. The gate fires at `mesh`'s entry, before any
-  sample, so no partial mesh exists; it adds no `rumi-core::tolerance` constant, reading the caller's chord.
+  the detail names the face index. An edge or vertex tolerance over the chord is no error (ADR-0093): `file_gaps` lists it.
   `NotImplemented` for the unsupported forms listed under "Out of scope".
   A partial mesh is never returned.
 
@@ -97,7 +132,11 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
    test parameters `a + k (b - a) / 4`, k = 0..4. The piece is accepted when
    - the distance from `C` at the test parameters k = 1, 2, 3 to the segment `C(a)..C(b)` is at most `chord`;
    - the largest angle between the tangents (`edge_tangent`, E3-05) at any two of the five test parameters is at most
-     `angle`;
+     `angle`, or both ends of the piece lie closer than `tol / tan(a)` to one end of the edge, `a` being the larger of `angle` and `MESH_ANGLE`
+     (CR [#3520]) and `tol` the edge's own tolerance (0 for a face's cut) (*a turn at the very end*, CR [#3445]). Over that length the tolerance alone can turn the
+     curve by `a`, so the file does not say that it turns there, and halving the piece only stacks nodes at the end: NIST
+     ftc_07 ap242-e2 has edges of tolerance 0.001 mm that turn 90 degrees at their last point, and pieces of 1.6e-8 mm there. A
+     turn farther from the ends than that, such as a tangent break inside the edge, is split as before;
    - and `C(a)` and `C(b)` are not the same point (a closed piece is always bisected: its sag against a zero-length
      segment is undefined).
      Otherwise bisect at the midpoint and test both halves; the depth is limited to 24, past it `Failed`. A straight edge
@@ -109,8 +148,10 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      that polyline's accuracy; the acceptance tests measure the chord. The search for `n` stops at 64 times
      `ceil(L / h)`; a piece that is still refused there (a tangent break inside it) is bisected by the rule above, with
      the same depth limit of 24 and the same closed-piece rule. The cut is run once per edge and cached by `EdgeId`, so
-     every face of an edge still shares its nodes (the one face of a seam edge, ADR-0050); a face's cut (step 3) is cached by `FaceId` the same way, fixed on first use. The pieces are not graded: an edge next to a feature much smaller
-     than `h` keeps pieces of about `h` there (edge grading is out of scope). Reading of #2373: this cut puts barrel at
+     every face of an edge still shares its nodes (the one face of a seam edge, ADR-0050); a face's cut (step 3) is cached by `FaceId` the same way, fixed on first use. The pieces are graded only under the thin-wall cap (below): after the cut, a piece whose chord is over the field at its midpoint is
+     halved, until none is; a piece already shorter than step 6's smallest piece (CR #3377) is kept whole. More than `MESH_GRADE_HALVINGS` halvings of
+     one piece is `Failed`. The halves are cached with the edge, so every face of the edge shares them.
+     Reading of #2373: this cut puts barrel at
      8370 nodes against power-of-two bisection's 9341, and the chord, not `h`, sets most of a curved edge's piece length. Interior sample points get one node each; the end samples are the vertex nodes (step 1). The
      sample list is cached by `EdgeId`: its parameters, 3D points and node ids, in the edge's own direction. *Sized:* step 6's
      piece split inserts one parameter, point and node into this list, so the list is the one place a boundary node is born
@@ -118,8 +159,9 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
 3. **Pull each loop into `(u, v)`.** For trim `T` over edge `E`, the parameters of edge sample `t` on the pcurve are the
    linear map the checker `PcurveOnEdge` validates: `s = T.domain.0 + (t - E.domain.0) / (E.domain.1 - E.domain.0) * (T.domain.1 - T.domain.0)`, flipped end for end when `T.reversed`. Evaluate the pcurve at `s` for `uv`. Check
    `|S(uv) - C(t)| <= max(E.tolerance, BREP_DEFAULT)`; for a sample that misses by more, invert: `Surface::invert` from
-   `uv` as the seed, and `Failed` if it does not converge or the inverted point is still farther than the tolerance
-   (never a silent snap; the Risks table of plan [#1077]). Edge samples are traversed in loop order, so the trim's list is
+   `uv` as the seed, and `Failed` if it does not converge or the inverted point is farther than the tolerance plus `chord`
+   (never a silent snap; the Risks table of plan [#1077]). The tolerance is the largest distance over the samples the
+   builder took, and an edge sample between two of them may be farther off. Edge samples are traversed in loop order, so the trim's list is
    the edge's list or its reverse.
    - **Closed surfaces.** Within a loop, shift each trim's `uv` by whole periods (`query::surface_periods`,
      `query::wrap_period`; spec E1-06, E3-05) so consecutive trims join continuously; the loop is then closed in the
@@ -138,13 +180,15 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      are sampled by step 2's rule, default and sized, and it splits like a seam edge in step 6 (below). The polygon of the face is the `Outer`
      loop, the cut up, the other loop, the cut down: the cut has **two uses**, at the two ends of the period, one list of samples, the
      same node ids, exactly as a seam edge's two trims; in the chart of a face with a pole the cut is the interior line a seam is. A hole
-     loop the cut would cross is a refusal of that start: the cut then starts at the **next node of the `Outer` loop** in order and the
-     test repeats, until one start crosses no hole (the hole across the closing line, #1733); when every start crosses one the face is
-     `Failed { what: "mesh-surf face", detail: "no free cut" }` and nothing is meshed, a typed error on a builder-made face
+     loop the cut would cross, or a turning loop it would meet anywhere but at its own two ends, is a refusal of that start: the cut then
+     starts at the **next node of the `Outer` loop** in order and the test repeats, until one start meets neither (the hole across the
+     closing line, #1733; a step along the axis in a rim, CR [#3428]); a turning loop's node counts as met when it lies within
+     `COINCIDENT` of the cut, measured in mm: the `(u, v)` difference scaled to length by `(|S_u|, |S_v|)` at that node; when every start
+     meets one the face is `Failed { what: "mesh-surf face", detail: "no free cut" }` and nothing is meshed, a typed error on a builder-made face
      (a file's, spike [#2666], measured three of six stand-ins).
    - **Singular trim** (`TrimKind::Singular`, a pole): it has no edge. It is the constraint segment between the `uv` of
-     the previous and the next trim at the pole; both endpoints, and any other CDT point at that `v`, map to the pole's
-     vertex node. A triangle that then has two equal node ids is dropped (see step 6).
+     the previous and the next trim at the pole; both endpoints map to the pole's vertex node. A triangle that then has
+     two equal node ids is dropped (see step 6).
      Every CDT point carries `(u, v)` and the mesh node id it stands for.
 4. **Constrained triangulation.** On every path, sized or not: scale `u` and `v` by the mean `|S_u|` and `|S_v|` on a
    3 x 3 grid over the bounding box of the outer loop's `(u, v)` points (the loop after step 3's period shifts, not
@@ -167,19 +211,66 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
    are ordinary vertices. Steps 5 and 6 run on this CDT. A point the chart adds is lifted: a height above the tangent
    plane from the mean of its already-lifted neighbours, the 3D target `o + x e1 + y e2 + z n`, `query::closest_point`
    to that target for the seed, then Newton on the two equations "the chart point of `S(u, v)` is `(x, y)`" (the
-   Jacobian is `(e_i . S_u, e_i . S_v)`), at most 30 iterations; the node is `S(wrap(u, v))`, and a lift that ends more
+   Jacobian is `(e_i . S_u, e_i . S_v)`), at most 30 iterations. Where that Jacobian is singular (a seed on a pole, such
+   as a cone's apex) the iteration restarts once from the best of 16 seeds about the pole, `|(x, y)|` out along the
+   other parameter (CR [#3147]); the node is `S(wrap(u, v))`, and a lift that ends more
    than `COINCIDENT` from `(x, y)` is `Failed`. Chart triangles are counter-clockwise seen along `n`, which is outward,
    so step 7 does not swap for `Face::reversed` on a chart face. The chart is a graph over the tangent plane, which
    holds where the surface normal stays well inside 90 degrees of `n`; the condition is checked, not assumed:
    - a face with more than one singular trim (a whole sphere's two poles) is
-     `NotImplemented { what: "rumi_mesh_surf::mesh: sized face with more than one pole" }`;
-   - a face whose normal at any boundary vertex makes 45 degrees or more with `n` (a cap wider than 45 degrees of
-     half-width, a hemisphere) is `NotImplemented { what: "rumi_mesh_surf::mesh: sized pole face wider than its chart" }`.
-     The 45 degrees is a choice: the radial direction is foreshortened by `cos` of the tilt, 0.71 there, and lens 1's
-     caps, the only ones run (#2371), are about 18 degrees (0.95);
+     `NotImplemented { what: "rumi_mesh_surf::mesh: sized face with more than one pole" }`, unless the face is on a sphere,
+     which gets the stereographic chart below;
+   - a face whose boundary normals' mean is no longer than `cos` 75 degrees (0.26; a hemisphere, whose equator's normals
+     cancel) is `NotImplemented { what: "rumi_mesh_surf::mesh: sized pole face wider than its chart" }`, unless the face is
+     on a sphere, as above: `n` is not taken from so short a mean;
+   - otherwise, a face whose normal at any boundary vertex makes 90 degrees or more with `n` is
+     `NotImplemented { what: "rumi_mesh_surf::mesh: sized pole face past a hemisphere" }`, unless the face is on a sphere,
+     as above: no plane is a chart for it;
+   - otherwise, a face whose normal at any boundary vertex makes 75 degrees or more with `n` (a cap wider than about 75
+     degrees of half-width) is `NotImplemented { what: "rumi_mesh_surf::mesh: sized pole face wider than its chart" }`,
+     unless the face is on a sphere, as above.
+     The 75 degrees is a choice (CR [#3147]; 45 until then): the radial direction is foreshortened by `cos` of the tilt,
+     0.26 there. The widest pole face of the NIST parts the limit decides tilts 62.3 degrees after step 6's splits, and
+     lens 1's caps about 18. The boundary vertices include the seam's, so `n` leans toward the seam and a cap's widest
+     tilt is its half-width plus that lean (about 8 degrees on a 60-degree sphere cap);
    - after step 6, a chart triangle whose lifted 3D normal has a non-positive component along `n` is `Failed`.
    A non-spherical pole (a cone's apex) is not refused: the chart reads normals, not the surface kind, but none has
    run. With `sizing: None` a face with a pole is triangulated in `(u, v)` as before, and this paragraph does not apply.
+   *Sized, a face on a sphere that the list above refuses: a stereographic chart* (CR [#3429], ADR-0092). It is used where
+   the surface's analytic kind is a sphere (center `c`, radius `R`) and one of the refusals above would be returned; every
+   other face keeps the chart above, unchanged. A sphere stored as a spline surface has no such kind: its faces keep the chart
+   above, and past that chart's limits they are still refused. Let the face's
+   *outline* be the loop segments that are constraints above (those traversed an odd number of times), in travel order, and
+   `a` the unit vector along `sum (p - c) x (q - c)` over the outline's segments `p` to `q`. This is the direction of the
+   face's mean outward normal over its area; a seam, traversed both ways, cancels, so `a` does not lean toward it. Let `s`
+   be `+1` where the face's outward normal points away from `c` and `-1` where it points to it, `m = s a` the direction
+   from `c` to the face's middle, and `(e1, e2, a)` a right-handed frame. A node `x`, with `d = (x - c) / |x - c|`, is the
+   chart point `2 R (d . e1, d . e2) / (1 + d . m)`, in mm: the projection from the point `c - R m` onto the plane touching
+   the sphere at `c + R m`. A point tilted `t` from `m` lies `2 R tan(t / 2)` from the chart's origin, so lengths there are
+   stretched by `1 / cos^2(t / 2)` along the tilt (its derivative over `R`) and across it (over `R sin t`) alike: angles are
+   kept, and a circle on the sphere, the cut of a plane linear in `d`, is a circle in the chart.
+   - *A pole* is one more vertex of the chart, on the outline or inside it, whether the face has one or two. The chart has
+     nothing singular there.
+   - *The lift* is closed: with `(X, Y)` the chart point over `2 R` and `q = X^2 + Y^2`, `d = (2 X e1 + 2 Y e2 + (1 - q) m) /
+     (1 + q)`, then `query::closest_point` at `c + R d` for `(u, v)`, and the node is `S(wrap(u, v))`. A node more than
+     `COINCIDENT` from `c + R d` is `Failed`.
+   - *Steps 5 and 6* run on this chart as on the one above, with their 3D tests. A triangle's circumcenter is placed at the
+     sphere point along the triangle's own normal, the center of its circle on the sphere. The area limit of step 5 is read
+     in the chart, where areas are never smaller than on the sphere, so it still bounds the true area; near a wide rim it
+     asks for more triangles than it needs (at the size of 1 mm on a radius of 10 mm, a cap of 130 degrees gets about 8
+     times the triangles its area does).
+   - *Refusals:* a face with no outline (a whole sphere) stays `sized face with more than one pole`. A face whose outline has
+     a non-positive signed area in the chart holds the point `c - R m`, and one with an outline node tilted 150 degrees or
+     more from `m` is stretched 15 times or more; both are `NotImplemented { what: "rumi_mesh_surf::mesh: sized pole face
+     wider than its chart" }`. The 150 degrees is a choice: the widest NIST face is at 130, stretched 5.6 times.
+   - After step 6, a triangle whose 3D normal does not point to the face's outward side at its own centroid is `Failed`.
+   *Sized, a face on a sphere that ends near a pole without having one: the same stereographic chart* (CR [#3436], ADR-0094). It
+   is used where the surface's analytic kind is a sphere, no trim of the face is singular, a node of its loops is less than 30
+   degrees from the sphere's axis, seen from the center (at either end of it), and the chart does not refuse the face.
+   Otherwise the face is triangulated in `(u, v)`, so a refusal of the chart is not one of the face. Splits only add nodes, so
+   between rounds a face can go from `(u, v)` to the chart, never back. The 30 degrees is a choice: made-up faces that end less
+   than that from both poles go over the insertion budget in `(u, v)` or end under the minimum angle, and from 30 degrees out none
+   did; no sphere face of the NIST parts ends between 9 and 35 degrees from a pole.
 5. **Classify** by `refine(RefinementParameters::default().keep_constraint_edges().with_max_additional_vertices(0) .exclude_outer_faces(true))`: spade marks the faces outside the constraints by odd winding in
    `RefinementResult::excluded_faces`, holes included, and with zero additional vertices adds none and splits no
    constraint (spade's `refine`, `cdt.rs`). Keep the others. This is the only classification: no ray cast, no
@@ -201,6 +292,10 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
    `Failed { what: "mesh-surf face", detail: "face <i> over its insertion budget of <n>" }`, the budget error of step
    6e: spade ran out of vertices before the area held. The classification's `excluded_faces` is read from the final
    call. With `sizing: None` the call is the one above (zero additional vertices); nothing else changes.
+   Under the thin-wall cap, each sized call is followed by a too-big pass: a kept triangle whose longest 3D side is over
+   `MESH_GRADE_TOO_BIG` times the field at its centroid, where the field there is under `h`, takes its uv centroid, lifted as any vertex step 5 adds and counted in the
+   face's budget, until none does. A centroid inside the diametral sphere of a boundary piece that is still longer than
+   `MESH_GRADE_TOO_BIG` times the field at its midpoint (one at its smallest piece) is left out, and any other goes in only strictly inside a kept triangle, so no face cuts a boundary piece alone.
    *Sized, the sequence:* step 5, then step 6, then step 5, and so on, until a step-5 call adds no vertex. The mesh
    that ends it is one step 6 last accepted and spade then left alone (#2373: without the repeat an area above 1 times
    the equilateral's breaks the chord on barrel). Every point added counts toward the budget, so a sequence that does
@@ -212,17 +307,49 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
    a. classify (step 5);
    b. for each kept triangle, let `G` be the mean of its three lifted corners and `c` the mean of its three `uv`
    corners; the triangle is *bad* when its sag (the Chord read below) exceeds `chord`, or the largest angle between the unit normals at
-   its three corners (`face_normal`, with `Face::reversed` applied) exceeds `angle`; a triangle whose longest lifted 3D edge is under `MESH_MIN_PIECE` is never bad by
+   its three corners (`face_normal`, with `Face::reversed` applied) exceeds `angle`; a triangle whose longest lifted 3D edge is under `MESH_MIN_PIECE`, or that lies in a wide pole's fan, is never bad by
    normal angle, and the chord test still applies to it;
+   - **A wide pole** (CR [#3362]) is the vertex of one of the face's `Singular` trims whose limit normals spread more
+     than `angle`.
+     - **Limit normal:** the limit of the unit normal along a meridian as it reaches the pole. With the pole on a line
+       of `v`, where `S_u` vanishes, it is along `S_uv x S_v`; on a line of `u`, along `S_u x S_uv`.
+     - **Where it's read:** at 16 meridians (the chart's pole ring, step 4), the midpoints of 16 equal steps over the
+       trim's span.
+     - **Spread:** the largest angle between two of the limit normals.
+     - **Sphere-like poles are untouched by construction:** a sphere's or a revolved cap's pole has one limit normal
+       (spread 0), so it is never wide. A cone's apex has a circle of them, with spread 180° less the cone's included
+       angle: 62° at a 118° drill point.
+   - **A triangle lies in the pole's fan** when its nearest lifted corner is closer to the pole than its longest lifted
+     edge. Every triangle with a corner on the pole is in it.
+   - **Why:** about a wide pole, a triangle at distance `r` from the pole and of size `s` turns its normals by about
+     `s / r` whatever its size, so the normal test would refine the fan down to `MESH_MIN_PIECE` (#2776, cause 1).
+     - The chord test still holds every fan triangle to the surface.
+     - Outside the fan (`s < r`), the normal test grades the mesh toward the pole as before, and stops where a
+       triangle's size reaches its distance from the pole.
+   - **File gap** (CR [#3432], ADR-0093). An edge or vertex of the face whose tolerance is over the face's `chord` is a
+     *file gap*, of the size of that tolerance.
+     - The sag of a triangle with corners on file gaps is read with those corners' own offsets taken out: `G` is moved by
+       minus a third of `P - S(uv)` for each such corner, `P` its node and `S(uv)` the surface at its `uv`. The Bowed piece
+       test moves the two ends of its side in the same way.
+     - On a triangle with a side on a piece of a file-gap edge that is under its floor (Smallest piece), the sag's limit is
+       `chord` plus the gap, and the normal test leaves out the pair of corners at that piece's ends: no split may shorten
+       the piece, and no interior point changes those two normals.
+     - Every other triangle is held to `chord` and `angle` as before, and so is every triangle of a face with no file gap.
+
+     So every triangle at a file gap is within `chord` plus the gap of the face: its corners are within the gap, and the
+     rest is held to `chord`. A piece under its floor is within the same sum, because the piece is within `chord` of the
+     edge and the edge within the gap of the face; without that limit the insertion loop would not end.
    c. with none bad, stop;
    d. for each bad triangle in index order, `locate(c)` in the CDT; insert it when the result is `OnFace`; skip it for
    `OnEdge` (a constraint edge: a point is never inserted on a boundary, which the neighbouring face shares; the sized
-   split below is the one way a boundary gets a node) and `OnVertex`; a point
+   split below and a bowed piece's ask are the ways a boundary gets a node) and `OnVertex`; a point
    that falls into a face since marked excluded is skipped. A new point gets a new node id and the position `S(wrap(c))`;
    e. count the inserted points; if the count passes `max_points_per_face`, return `Failed { what: "mesh-surf face",    detail: "face <i> over its insertion budget of <n>" }`. This is the kill signal of plan [#1077]'s Risks table:
    a face that does not meet the chord without a point on a trim boundary.
    Termination: each insertion halves a triangle's `uv` area at least, so on a surface of bounded curvature the sag
-   falls as the square of the size and the loop ends; the budget stops the rest. A sized mesh's split rounds end by the
+   of a triangle with no side on a boundary piece falls as the square of the size and the loop ends; a triangle on a
+   piece the surface bows away from does not (its centroids converge on the piece's `uv` midpoint), so it asks for the
+   piece (Bowed piece, below, CR [#3375]); the budget stops the rest. A sized mesh's split rounds end by the
    rule under "Boundary-piece split". A triangle whose `uv` edge is below
    `KNOT_ROUND_OFF` times the domain size is not split (counted as bad and left, then reported as the budget error).
    *Sized:* the loop runs between the step-5 calls (step 5's sequence), on the face's CDT, or the chart's.
@@ -244,6 +371,18 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      `closest_point` on barrel, lens 1 and Cooke Lens 1). The
      normal-turn test of (b) runs on a chart face too, its normals from `face_normal` at the corners' lifted `(u, v)`;
      the pole corner's normal is skipped (undefined). It never binds on lens 1 (at most 1.95 degrees against 17.19).
+   - **Bowed piece** (sized or not; CR [#3375]). A chord-bad triangle with a side on a boundary piece whose own read,
+     `|S(M) - (A + B) / 2|` with `A` and `B` the piece's end nodes and `M` the side's `uv` midpoint, is over 3/2 of
+     `chord` asks for that piece (the longest such side, by 3D length, as a sliver asks its longest) and takes no point;
+     a piece with equal end nodes is never asked. When a pass has such an ask, the face gives its asks to the round at
+     once and is abandoned for it, as a face that asks is after its last pass (Boundary-piece split); the piece is split
+     as there. Why: a triangle `(P, A, B)` on the piece has its centroid at `P / 3 + 2 M / 3`, so the loop's centroids
+     converge on `M`, and the triangle's miss on 2/3 of the piece's read; past `chord` no interior point ends it. On
+     NIST ftc_07 rd's sphere octants such cascades put 50 to 90 points onto one `uv` point and ended only when one
+     landed exactly on the constraint edge. 3/2 is that limit, not a new tolerance: a piece over `chord` but under 3/2
+     of it ends by itself (the periodic hole's cylinder arcs, 4% over). Refining on after the ask (CR [#3150]'s rule)
+     lets the fan triangles at the piece's ends cascade the same way (ftc_07 rd's face 53), so the face stops at the
+     ask.
    - **3D-angle rule.** A second bad test: a kept triangle is bad when its smallest angle, in 3D from its three lifted
      corners, is under `min_angle`. A triangle bad by sag or normal gets its circumcentre, or its centroid where that is
      skipped, as the Chord read's *Sized* sentence says (CR [#2449]); one bad by angle only gets its 3D circumcentre,
@@ -252,28 +391,46 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      as in step 4. It is inserted under (d)'s rules (`OnFace` only, never on a constraint edge, never on a vertex). It
      is skipped when `invert` does not converge or when it lands in no kept triangle of the face. The circumcentre
      removes a small angle where the centroid of a skinny triangle leaves skinny children (Ruppert 1995).
+     - **Input corner** (CR [#3377]). A triangle whose smallest angle, at the corner opposite its shortest 3D side, lies
+       between two constraint edges that are both its sides is not bad by angle, and is not counted under the floor:
+       that angle is the corner's input angle, which no split of a piece and no point inside lifts (Ruppert 1995,
+       Shewchuk 2002: a triangle at an input angle `a` keeps an angle of at most `a`).
+       - **Why:** before, such a corner asked for its pieces round after round, each split leaving the same angle. A wedge
+         with a 14 degree corner took 23 rounds and split its pieces to 0.89 um
+         (`rumi-mesh-surf/tests/small_angle.rs`), and NIST stc_10 ap242-e2's node 329, a 14.6 degree corner, rode
+         the round cap.
+       - Its chord and normal tests still apply.
    - **Boundary-piece split** (*sized*; Ruppert 1995's segment split, in 3D). A boundary piece is a segment between two
      consecutive samples of one edge (step 2). A bad triangle (by chord, normal or angle: CR [#2449]) that has a 3D
      circumcentre `c` (inverted
      as above) asks for a piece to be split instead of inserting `c` when `c` is outside the face (the `(u, v)` or chart
-     point of `c` is in no kept triangle: step (d)'s "since marked excluded" test) or inside the diametral sphere of one of
+     point of `c` is in no kept triangle, each taken as closed, so a point on a side two kept triangles share is in the
+     face, and a point on a boundary piece or on a vertex counts as outside: ADR-0075; a point within `COINCIDENT`, in the
+     face's step-4 plane, of a side of its kept triangle that is a two-use piece (a piece of the face's cut or of a seam
+     edge, which the face uses at both ends of its period, step 3) is on that piece, CR [#3296]) or inside the diametral sphere of one of
      the triangle's own boundary pieces (the sphere whose diameter is the piece's chord; the triangle's three sides are
      the only pieces tested). The piece is:
      1. when `c` is in one or more of those spheres: the piece in whose sphere `c` is deepest (least squared distance from
         the sphere's centre over its squared radius), whether `c` lands in the face or outside it;
      2. when `c` is outside the face and in no sphere: the piece of the triangle nearest `c` (3D distance to the segment),
-        as #2377 measured it;
+        as #2377 measured it, unless that piece is a two-use piece and `c` is not on it: then none, and the triangle is
+        one whose piece is refused (a point across the cut is on the face one period over, and no split of the cut brings
+        it into the strip; CR [#3296]);
      3. when `c` is inside the face and in no sphere: none; `c` is inserted as above.
      A piece with equal end nodes (a pole's singular segment) is never asked for. The piece is split at its arc-length
      midpoint on the edge's curve (read off a polyline of 200 chords between its two parameters); the new parameter, point
      and node join the edge's list (step 2) and so the node is shared by both faces of a mated edge, in opposite directions
      as before, or is in the one face of a seam edge (ADR-0050); the faces of the edge are triangulated again from scratch, and so is any face of any other piece asked for in the same
-     round. Rounds: all faces run steps 4 to 6 on the node lists as they stand; a face that asked is abandoned for the
-     round (its triangles discarded, no circumcentre of it inserted) and the asks of the round, read against each face's
-     CDT as it stood when it asked, are applied together after the last face; a piece asked by several faces or triangles
+     round. Rounds: all faces run steps 4 to 6 on the node lists as they stand. A face that asks keeps running steps 5
+     and 6: it inserts the points of the triangles that do not ask, skips the ones that do (a chord-bad one that asks
+     gets no centroid), and stops when a pass inserts nothing, or by one round of the angle rule's "no lower" counted on
+     the triangles under the floor that do not ask (CR [#3332]'s patience is not applied there); then it gives all its asks to the round and is abandoned for it (its
+     triangles discarded) (CR [#3150]: before, a face was abandoned at its first asking pass, so each round settled only
+     that pass's asks and the tail was serial). The asks of the round, read against each face's CDT as it stood when it
+     asked, are applied together after the last face; a piece asked by several faces or triangles
      is split once. The faces of the split pieces' edges, and the faces that asked, run again; the rounds end when no
      face asks. The new node is an ordinary boundary node: a later round can split either half.
-     - **Smallest piece.** A piece whose chord (the distance between its end nodes) is under `MESH_MIN_PIECE` is not split:
+     - **Smallest piece.** A piece whose chord (the distance between its end nodes) is under its floor is not split:
        it is refused, never asked for again, and the triangle that asked is left as it is, except that one bad by chord or normal gets its centroid (Chord read)
        (a refused piece is counted and
        is not an error). `MESH_MIN_PIECE` is a new `rumi_core::tolerance` constant, 1e-3 mm (`DistTol`, distance), added by
@@ -281,11 +438,25 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
        any sag the mesh is held to, and three decades over `COINCIDENT`, so each half of a piece it splits (at least 5e-4
        mm) cannot put two nodes within `COINCIDENT` of each other (`Check::SURFACE`). #2377 measured it with no piece
        refused on any of the four inputs (hex, barrel, lens 1, Cooke Lens 1); it is a guard, not a tuned value.
+       - **The floor** (CR [#3377]) is `MESH_MIN_PIECE`, or `tol / tan(MESH_PIECE_TURN)` when that is longer, where
+         `tol` is the tolerance of the piece's edge (the largest when several edges hold it, 0 for a piece of a face's cut).
+         It applies to every ask: chord, normal, angle and bowed.
+       - **Why:** under that length the edge's own tolerance can turn the piece by more than `MESH_PIECE_TURN`, so a
+         split chases the file's noise. NIST stc_10 ap242-e2's fillet face 139, a strip 0.67 mm wide between edges of
+         tolerance 1.9 and 4.1 um, had its angle-bad triangles' circumcentres land outside the strip and ask for its
+         pieces down to 1.2 um, to the round cap. Pieces split that far leave nodes that read as one point in the volume
+         mesher ("points coincide").
+       - **The value is the user's** ("Approve at 1° (57×)", 2026-12-19). Over the fetched corpus and the committed tier,
+         10 and 30 times `tol` (5.7 and 1.9 degrees) dropped ftc_07 rd and ftc_10 rb to refusals in the volume mesher, as
+         no floor did; 1 degree dropped nothing and freed stc_10 ap242-e2 from the round cap (farm jobs rumi-9b6ac27,
+         rumi-082664d and rumi-142fdfa, against rumi-3cae05e).
      - **Termination.** Each round's splits add nodes to a finite set of edges, and a piece under `MESH_MIN_PIECE` is
-       refused, so the rounds are finite; the cap is `SPLIT_ROUND_CAP` = 60 rounds (a count, in `rumi-mesh-surf` like
-       `DEFAULT_FACE_BUDGET`; #2377's worst was 31 rounds and 250 splits, barrel at 30 degrees, none under 20). When the
-       60th round still has asks, the call is
-       `Failed { what: "mesh-surf face", detail: "face <i> still asks to split a boundary piece after the round cap of 60" }`,
+       refused, so the rounds are finite; the cap is `SPLIT_ROUND_CAP` = 120 rounds (a count, in `rumi-mesh-surf` like
+       `DEFAULT_FACE_BUDGET`; CR [#3150], 60 until then). With asks collected across a face's passes the worst measured is
+       19 rounds (NIST stc_08 at a twentieth of its diagonal, with ftc_08 ap242-e2 and rc at 18; 2026-12-11); without
+       that the same parts needed 100 to 107, and #2377's worst was 31. 120 is over six times the worst and past the old
+       serial tail. When the 120th round still has asks, the call is
+       `Failed { what: "mesh-surf face", detail: "face <i> still asks to split a boundary piece after the round cap of 120" }`,
        naming a face that asked and the cap, like the flip pass's 200th pass: no fallback to an unsplit mesh, and no
        partial mesh. The cap is a kill signal, not an expected stop: #2377 reached it on no input. A face's insertion
        budget (e) is per triangulation and is spent again on each retriangulation; a face over it is `Failed` as before,
@@ -298,8 +469,8 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      with one boundary piece): 4 splits at 11.54 and 20 degrees clear both. The user's decision (plan #2351, 2026-11-23):
      spade's angle limit stays off, and step 6 splits.
    - **The loop's end.** The loop within one triangulation ends when no triangle is bad, or, in a round with no triangle bad by chord or
-     normal, when every triangle bad by angle only was skipped or refused, or their count under `min_angle` is no lower than in the last round that had no triangle bad by chord or normal ("no lower", fired 55 times on barrel at 30 degrees, none
-     at 20; #2421, #2469: a round with a chord- or normal-bad triangle never ends the loop by this rule, so a chord miss is never left unrefined); triangles left under `min_angle` are not an error. A face that asks for a split ends its loop at the ask (above).
+     normal, when every triangle bad by angle only was skipped or refused, or their count under `min_angle` has been no lower than in the last such round in `MESH_FLOOR_PATIENCE` (3) rounds in a row that had no triangle bad by chord or normal (each compared with the last such round, not with the best so far; a round with a chord- or normal-bad triangle in between is not counted and does not start the count again) ("no lower", fired 55 times on barrel at 30 degrees, none
+     at 20, when one such round ended it; one ended a ring's planar ends with most of their triangles under the floor, where a pass drops most of its placed points and so counts as many slivers as before, CR [#3332]; #2421, #2469: a round with a chord- or normal-bad triangle never ends the loop by this rule, so a chord miss is never left unrefined, unless every such triangle asks for a split); triangles left under `min_angle` are not an error. A face that asks for a split keeps its loop until a pass inserts nothing, or by one round of "no lower" counted on the triangles under the floor that do not ask (above, CR [#3150]; CR [#3332]'s patience is not applied there).
      The budget (e) counts these points too; a chart lift counts as a point.
    - **Flip pass.** After the loop and the drop below, on each face's triangles: an interior edge, one shared by two of
      the face's triangles that is not a boundary piece (a loop segment whose nodes occur an odd number of times among
@@ -325,7 +496,8 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
 8. **Assemble.** Collect the nodes (vertex nodes, edge nodes, interior nodes) in creation order, *sized*: only those in
    a kept triangle (the interior nodes of a triangulation step 6's split discarded are in none), renumbered in the same
    order, a boundary triangle's ids renumbered with them; append each face's
-   triangles to its tag's list; set `shells`. In a debug build run `Check::SURFACE` and return `Failed` if one fails.
+   triangles to its tag's list; move each node of a face on a plane normal to an axis onto the plane, by at most
+   `COINCIDENT` (the plane snap, Outputs); set `shells`. In a debug build run `Check::SURFACE` and return `Failed` if one fails.
    Node identity comes from the edge cache, never from a coordinate merge: a merge could weld nodes of different edges
    (the Gmsh path's hazard, [#711]).
 
@@ -339,6 +511,21 @@ directions: ADR-0050): the new node is in the list each reads, and the faces of 
 the old piece. A face never inserts a node on a boundary by itself (step 6d skips `OnEdge`). The pole sliver is the one
 place a segment is dropped, and its neighbours then share the surviving edge. Nodes that only a discarded triangulation
 used are in no triangle; step 8 drops them, so the mesh has no isolated node.
+
+### Thin-wall cap (sized)
+
+A tet on a surface triangle of inradius `r` across a wall of thickness `t` has a dihedral of at most `atan(t / r)`, so no interior
+rule lifts a wall meshed at many times its thickness. A sized surface is therefore meshed twice when it has a thin wall. The first
+mesh is the one above at `h`. From the centroid of each of its triangles a ray is cast along the inward normal; the nearest triangle
+it meets that shares no node with its own and whose normal is within `MESH_THIN_OPPOSED` of anti-parallel gives the wall's thickness `t` there. The centroid is a feature
+point of size `k t` where that is under `h` (so `t` is under `h / k`) and `t` is not under `m h`; one
+is kept per cell of side `MESH_THIN_CELL · h`, the smallest. With no feature point the first mesh is the result. Otherwise the
+surface is meshed again under the field `h_s(x) = min(h, min_i(s_i + g |x - p_i|))` (steps 2 and 5). `g`, `k` and `m` are the
+caller's `Grading`: `growth`, above zero, by default `GRADE_SLOPE`; `ThinWalls::size_per_thickness`, above zero, by default `MESH_THIN_K`;
+and `ThinWalls::thinnest_per_size`, from 0 to `1 / k`, by default `MESH_THIN_LEAST / MESH_THIN_K` (1/30). `m` is a wall's thickness over `h`, so
+another `k` does not change which walls are too thin to treat. With `thin_walls: None` there is no feature point. The ray test is
+`f64` (Möller and Trumbore 1997): it chooses a size, never topology (ADR-0007). A `Failed` error of the second pass says that it ran under
+the cap.
 
 ## Conventions touched
 
@@ -375,6 +562,12 @@ All in `rumi_core::tolerance`, each with unit, kind and a justification comment,
   densest face estimated above needs about 1000 inserted points; the budget is two decades above, so a face over it is
   mis-sampled or degenerate, not large. The constants item measures the largest insertion count over the fixtures and
   records it here.
+- `MESH_FLOOR_PATIENCE` = 3 angle-only rounds in a row (a count), added by CR [#3332]: the "no lower" end's patience.
+  It is the least that brings a ring's planar ends to the floor: in the first triangulation one end counts 234, 234, 234
+  and the other 234, 234, 237 before it falls, and each later split round likewise.
+- `MESH_PIECE_TURN` = 1 degree (`AngTol`), added by CR [#3377]: a piece of an edge of tolerance `tol` is not split below
+  `tol / tan(MESH_PIECE_TURN)`, about 57 `tol` (step 6, "Smallest piece"). The user's value, chosen from 10, 30 and 57
+  times `tol` measured over the corpus.
 
 ## Onshape tolerance mapping (O4)
 
@@ -403,6 +596,7 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 
 ## Test plan
 
+- Unit, step 2's turn at the very end (`edges.rs`, CR [#3445]): a 90 degree corner 0.0005 mm from either end of an edge of tolerance 0.001 mm is kept whole, with the piece count in closed form; the same corner at tolerance 1e-6 mm, and one at twice the limit, are `Failed`
 - Unit: a straight edge is two nodes; a circle of radius 10 at chord 0.01 has every segment's sag at most 0.01
   (`R (1 - cos(theta/2))`); a planar square with a square hole gives triangles of area outer minus hole; a sphere octant
   patch meets the chord at every centroid (closed-form sag on R = 10); a point on a constraint edge is not inserted;
@@ -426,8 +620,13 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
   the chord); a triangle under the floor whose circumcentre is in a boundary piece's diametral sphere splits that piece
   at its arc-length midpoint, the new node is in both faces' triangulations (the one face's on a seam edge, ADR-0050),
   and no triangle uses the old piece; a
-  circumcentre outside the face in no sphere splits the nearest piece; a piece under `MESH_MIN_PIECE` is refused and
-  the mesh still returns; the round cap is `Failed` and names the face and the cap (a test with the cap set to 1 on barrel at 20 degrees, where
+  circumcentre outside the face in no sphere splits the nearest piece, unless that piece is a two-use piece the
+  circumcentre is across, and a circumcentre within `COINCIDENT` of a two-use piece counts as off the face (CR [#3296]:
+  `refine.rs`'s `a_two_use_piece_is_asked_for_a_point_on_it_or_in_its_sphere_never_for_one_across_it`, and `lib.rs`'s
+  `a_ring_bore_settles_within_twelve_split_rounds` and `no_node_lands_a_hair_off_a_ring_cut`); a piece under `MESH_MIN_PIECE` is refused and
+  the mesh still returns; a corner under the floor between two constraint edges asks for none of its pieces (CR [#3377]:
+  `small_angle.rs`'s `a_corner_under_the_floor_does_not_ask_for_its_pieces`, and the fetched
+  `rumi-mesh-inhouse/tests/round_cap.rs`, stc_10 ap242-e2's surfaces inside the round cap); the round cap is `Failed` and names the face and the cap (a test with the cap set to 1 on barrel at 20 degrees, where
   more than one round is needed).
   The acceptance tests are plan [#2351]'s O1 and O2 (`rumi-mesh-tet/tests/surface_source.rs`), at `min_angle` 20 degrees
   (the user's floor, 2026-11-23): the sized hex prism, `triplet_barrel`, triplet lens 1 and Cooke Lens 1 have every
@@ -450,6 +649,18 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 - Checkers run: `Check::SURFACE` on every mesh in the tests and in debug builds.
 - Corpus impact: none; the fixtures are read only.
 
+- CR [#3332]: `rumi-mesh-inhouse/tests/ring_ends.rs`, `a_ring_s_planar_ends_reach_the_angle_floor` (Ring 17.5 x 40 x
+  100 at 20 mm: no triangle of either planar end under the 20 degree floor; on main 238 of 268 and 237 of 265), and `refine.rs`'s
+  `the_angle_loop_ends_on_the_third_pass_in_a_row_with_no_fewer_under`.
+- CR [#3362]: `rumi-mesh-surf/tests/cone_apex.rs`, `a_wide_poles_fan_piles_no_nodes_at_the_apex` (the 60-degree cone
+  `cone/apex_wide.step`, sized at 2 mm and unsized: the apex is the only surface node within `MESH_CHORD` of it; 75 and
+  60 before the CR), and `refine.rs`'s `a_cones_apex_is_a_wide_pole_and_a_spheres_poles_are_not`.
+- CR [#3375]: `lib.rs`'s `a_node_within_coincident_of_its_faces_axis_plane_is_moved_onto_it_and_one_farther_is_not`
+  (a triangle on z = 10 with a corner an ulp above it, snapped, and one 10 x `COINCIDENT` above it, left), and
+  `refine.rs`'s `a_triangle_on_a_piece_the_surface_bows_away_from_asks_for_the_piece` (z = 3 sin(pi u / 20)(1 - v / 20) on
+  a 20 mm square, unsized: no inserted point within 1 mm of the bowed piece, and the piece asked; 91 points and no ask
+  before the CR). The shared coordinate's test is spec E1-05's, `rumi-nurbs/tests/shared_coordinate.rs`.
+
 ## Out of scope
 
 - Healing: a 3D gap between two faces' surfaces within the edge tolerance cannot open the mesh (each edge is sampled
@@ -459,11 +670,11 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 - Quality targets when `sizing` is `None`: the tet mesher's thresholds are R6's; spade's own angle limit is not used.
   When `sizing` is `Some`, `min_angle` is step 6's target, not a guarantee: a triangle stays under it where its
   circumcentre is skipped (`invert` does not converge, it lands in a face not live, in no kept triangle), where its
-  boundary piece is refused as too short, and where the "no lower" stop fires. Grading and a full
-  Ruppert split (every encroached piece, whether or not a bad triangle asks) are out of scope.
-- Sized faces with a pole that the chart does not cover: more than one pole on a face, and a cap of 45 degrees or more
-  (a hemisphere, a whole sphere). They are `NotImplemented`; an atlas of charts is a later item. A non-spherical pole
-  and a cap between 18 and 45 degrees are accepted and untested.
+  boundary piece is refused as too short, and where the "no lower" stop fires. Grading other than
+  the thin-wall cap's, and a full Ruppert split (every encroached piece, whether or not a bad triangle asks) are out of scope.
+- Sized faces with a pole that no chart covers: a whole sphere, a sphere face 150 degrees or more from its middle (CR
+  [#3429]), and, on a surface that is no analytic sphere, more than one pole, a cap of 75 degrees or more, and a face past
+  a hemisphere (CR [#3147]). They are `NotImplemented`; an atlas of charts is a later item.
 - Edge grading and a size that varies over the solid (one `h` per call); a triangle count or wall-time bar.
 - Curved-edge midpoints, higher-order elements, anisotropic sizing and a size field.
 - A `rumi` CLI or MCP tool and its `rumi-jobs` run (the volume mesher adds them, ADR-0010).
@@ -484,3 +695,25 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 [#2666]: https://github.com/ELEOptics/rumi/issues/2666
 [#2667]: https://github.com/ELEOptics/rumi/issues/2667
 [#2796]: https://github.com/ELEOptics/rumi/issues/2796 [#2796]: https://github.com/ELEOptics/rumi/issues/2796
+[#3147]: https://github.com/ELEOptics/rumi/issues/3147
+[#3296]: https://github.com/ELEOptics/rumi/issues/3296
+[#3151]: https://github.com/ELEOptics/rumi/pull/3151
+[#3332]: https://github.com/ELEOptics/rumi/issues/3332
+[#3325]: https://github.com/ELEOptics/rumi/issues/3325
+[#3363]: https://github.com/ELEOptics/rumi/pull/3363
+[#3362]: https://github.com/ELEOptics/rumi/issues/3362
+[#3375]: https://github.com/ELEOptics/rumi/issues/3375
+[#3377]: https://github.com/ELEOptics/rumi/issues/3377
+[#3414]: https://github.com/ELEOptics/rumi/issues/3414
+[#3428]: https://github.com/ELEOptics/rumi/issues/3428
+[#3429]: https://github.com/ELEOptics/rumi/issues/3429
+[#3436]: https://github.com/ELEOptics/rumi/issues/3436
+[#3445]: https://github.com/ELEOptics/rumi/issues/3445
+[#3432]: https://github.com/ELEOptics/rumi/issues/3432
+[#3520]: https://github.com/ELEOptics/rumi/issues/3520
+[#3559]: https://github.com/ELEOptics/rumi/issues/3559
+[#3632]: https://github.com/ELEOptics/rumi/issues/3632
+[#3633]: https://github.com/ELEOptics/rumi/issues/3633
+[#3653]: https://github.com/ELEOptics/rumi/issues/3653
+[#3541]: https://github.com/ELEOptics/rumi/issues/3541
+[#3679]: https://github.com/ELEOptics/rumi/issues/3679

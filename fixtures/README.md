@@ -9,6 +9,8 @@ Every fixture records its source and how it was made (`agent_docs/testing/README
 | `bar.step` | box 10 × 10 × 100 mm at the origin, mm units, 6 faces (O1, plan #4) | `bar.geo` | Gmsh 4.15.2 (`pip install gmsh==4.15.2`), 2026-09-26 |
 | `two_slab.step` | 10 × 10 × 30 mm solid `metal` under 10 × 10 × 20 mm solid `glass`, touching on z = 30 mm, mm units; solids named by their `PRODUCT` lines, faces unnamed (O1, plan #60) | `two_slab.py` | Gmsh 4.15.2 Python API (`pip install gmsh==4.15.2`), 2026-10-05 |
 | `two_slab.faces.json` | face map for `two_slab.step` (`crates/rumi-mesh-gmsh/README.md`): `glass:top` at (5, 5, 50) mm, `metal:bottom` at (5, 5, 0) mm | the slab geometry above | by hand, 2026-10-05 |
+| `bolt/bolted_joint.step` | two 40 x 40 x 10 mm plates, `plate_bottom` (z 0 to 10) under `plate_top` (z 10 to 20), each with a 5 mm radius clearance hole about (20, 20), clamped by one bolt of 4 mm shank radius as two solids meeting on z = 5 inside the bottom plate's hole: `bolt_head` (head of 8 mm radius, z 20 to 24, and the shank above z = 5) and `bolt_nut` (the shank below z = 5 and the nut of 8 mm radius, z -4 to 0); mm units; solids named by their `PRODUCT` lines (plan #3304, #3309). Own directory: tests count the files of `step/` | `bolt/bolted_joint.py` | Gmsh 4.15.2 Python API (`pip install gmsh==4.15.2`), 2026-12-16 |
+| `bolt/bolted_joint.faces.json` | face map for `bolted_joint.step`: `plate_bottom:bottom` at (5, 5, 0) mm, the face the thermal run holds | the joint geometry above | by hand, 2026-12-16 |
 | `sphere.step` | solid sphere of R = 10 mm centred at the origin, mm units, one face; the solid named `sphere` by its `PRODUCT` line (O3, plan #133) | `sphere.py` | Gmsh 4.15.2 Python API (`pip install gmsh==4.15.2`), 2026-10-06 |
 | `sphere.faces.json` | face map for `sphere.step`: `sphere:outer` at (0, 10, 0) mm, off the OCC seam (y = 0, x > 0) and the poles (±z) | the sphere geometry above | by hand, 2026-10-06 |
 | `triplet.step` | barrel and three convex-spherical lenses, mm units; solids `barrel`, `lens1`, `lens2`, `lens3` by their `PRODUCT` lines. Each lens has its Cooke bbox's rim radius and z range (box radii of the untrimmed optical surfaces, not the Cooke's lenses: its rims are r 12.43, 6.526, 9.81 against the Cooke's 9.500, 5.000, 7.500, and its Lens 2 is convex where the Cooke's is biconcave; `12-cad-healing.md`, "Lens 2 at the micrometre scale"), a planar annular flat on its seat side bonded to a coplanar barrel shoulder, and its rim 0.5 mm clear of the bore (O1, O2, plan #422) | `triplet.py` | Gmsh 4.15.2 Python API (`pip install gmsh==4.15.2`), 2026-10-11 |
@@ -44,6 +46,14 @@ python3 two_slab.py
 Gmsh writes no entity names to STEP (spike #62), so the script renames the `PRODUCT` lines after
 `gmsh.write` and pins the `FILE_NAME` timestamp: a regenerated file is identical byte for byte.
 Committed `two_slab.step`: SHA-256 `b5dc4abc0a40cc7837f37a312b8fa4bedcf437b8084359944190c296716d41ad`.
+
+`bolt/bolted_joint.step`, from `fixtures/step/bolt/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+python3 bolted_joint.py
+```
+
+Same renaming and `FILE_NAME` pin as `two_slab.py`. Committed `bolted_joint.step`: SHA-256 `dcf40a7c626911a4a86a7083088e3f437ba2147713b1757ce946bc24fd8df924`.
 
 `sphere.step`, from `fixtures/step/` with the Gmsh venv's `bin` on `PATH`:
 
@@ -120,6 +130,80 @@ python3 apex.py
 A solid cone with radius 0 at its placement (the apex at the origin) growing to 5 mm at z = 10 mm (`addCone(0, 0, 0, 0, 0, 10, 0, 5)`); Gmsh writes a `CONICAL_SURFACE` of radius 0 (plan #1569, O2). As `boss.py`: the script renames the lone `PRODUCT` to `apex` and pins the `FILE_NAME` timestamp, so a regenerated file is identical byte for byte.
 Committed `apex.step`: SHA-256 `4e63191892a1e4a3e82514d98169fbdaef8646f9b4e6da8abdec20d55572cdb4`.
 `apex.oracle.json` and `apex.mass.json` are `summary.json` and `mass.json` of `step_import` run on it (`agent_docs/oracles/gmsh.md`, "step_import"), the Gmsh venv's `bin` on `PATH`.
+
+`cone/apex_wide.step`, from `fixtures/step/cone/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+python3 apex_wide.py
+```
+
+As `apex.step`, a solid cone with its apex at the origin, but growing to 10 tan(60 degrees) mm (17.32 mm) at z = 10 mm (`addCone(0, 0, 0, 0, 0, 10, 0, 10 * tan(60 degrees))`), so its half-angle is 60 degrees and its outward normals tilt 30 degrees from its axis: a cone's apex inside E4-05 step 4's 45-degree chart limit (row pole-face, `crates/rumi-mesh-surf/tests/cone_apex.rs`). In its own directory because the tests that read every file of `fixtures/step/` count them. The script renames the lone `PRODUCT` to `apex_wide` and pins the `FILE_NAME` timestamp, so a regenerated file is identical byte for byte.
+Committed `cone/apex_wide.step`: SHA-256 `1d38f2165ce7f32f32b594c66549dc5440251fc04412ae79f77b99e82071a1a0`.
+
+`cone/frustum.step` and `cone/countersunk.step`, from `fixtures/step/cone/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+python3 truncated.py
+```
+
+Cones cut off before their apex, whose face OpenCASCADE closes with a seam edge used twice (#3526, `crates/rumi-step/tests/cone_seam.rs` and `crates/rumi-mesh-inhouse/tests/cone_seam.rs`). `frustum` is a solid cone of radius 10 mm at z = 0 and 5 mm at z = 10 mm (`addCone(0, 0, 0, 0, 0, 10, 10, 5)`). `countersunk` is a 30 x 30 x 8 mm plate (x, y in -15..15, z from 0) with a through hole of radius 3 mm and a countersink widening from radius 3 mm at z = 4 mm to 7 mm at z = 8 mm. The script renames each file's lone `PRODUCT` and pins the `FILE_NAME` timestamp, so a regenerated file is identical byte for byte. No `.oracle.json` or `.mass.json`: both have closed forms.
+Committed `cone/frustum.step`: SHA-256 `5af0e11b99ad81bd41527b72c08e78c8c6602a4d0ce239e3217479f06bc55fba`.
+Committed `cone/countersunk.step`: SHA-256 `29fb3ea540ed1a65bf74f65505620041fa86de42bf6c861f8b8a0ba410ffaae9`.
+
+`closed/loft.step`, `closed/pipe.step`, `closed/dome.step`, `closed/loft_hole.step` and `closed/ellipsoid_hole.step`, from `fixtures/step/closed/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+python3 closed.py
+```
+
+Solids whose curved side is one B-spline face that closes on itself, with a seam edge OpenCASCADE writes (#3560, `crates/rumi-step/tests/own_seam.rs` and `crates/rumi-mesh-inhouse/tests/own_seam.rs`). `loft` runs through circles of radius 10 mm at the origin and 6 mm at (4, 0, 10). `pipe` is a disk of radius 2 mm at the origin swept along the quadratic Bezier (0, 0, 0), (0, 0, 10), (0, 10, 20). `dome` is a half ball of radius 10 mm (`addSphere(0, 0, 0, 10, -1, 0)`) scaled by 0.7 in y and 0.5 in z. `loft_hole` is `loft` less a cylinder of radius 1 mm from (0, 0, 5) along +x, across the seam; its volume has no closed form, and the script prints OpenCASCADE's, 2021.1405 mm^3. `ellipsoid_hole` (#3601) is a ball of radius 10 mm scaled as `dome` is, less a cylinder of radius 1 mm from the origin along +x, across the seam; its read is refused. The script renames each file's lone `PRODUCT` and pins the `FILE_NAME` timestamp, so a regenerated file is identical byte for byte. No `.oracle.json` or `.mass.json`: three have closed forms, one is refused, and no test sweeps this folder.
+Committed `closed/loft.step`: SHA-256 `1d473b8ec90e21f9530ab3e587f226447cf95f0bf804b29252ef575101c4cd63`.
+Committed `closed/pipe.step`: SHA-256 `d1b5a88b3ef6dd585d65375a9f66ca5826d75ec64b6300163b0b564e28f4ec8d`.
+Committed `closed/dome.step`: SHA-256 `abe77801f86ef428e0efc38a6fc9ab9a4970909feaf55a15e45ec22ad82b8b33`.
+Committed `closed/loft_hole.step`: SHA-256 `38e1d75e0e09b4058ced8f18c16f1a961260164615cb4660f7ae4bfbc047c116`.
+Committed `closed/ellipsoid_hole.step`: SHA-256 `7dac4b951bd292a90f6afeb3f44b19407ea1fed2973c00c665d915db30f12a8f`.
+
+`thin/thin_plate.step`, from `fixtures/step/thin/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+gmsh thin_plate.geo -0 -o thin_plate.step -format step
+```
+
+A 120 x 120 x 2 mm plate at the origin (`Box(1) = {0, 0, 0, 120, 120, 2}`, OpenCASCADE), 6 planar faces: a wall 2 mm
+thick, 60 times thinner than it is wide (row graded-surface, the thin-wall cap; `crates/rumi-mesh-inhouse/tests/thin_wall.rs`).
+In its own directory because the tests that read every file of `fixtures/step/` count them (`rumi-step`'s
+`no_mass_residual_rises` holds one figure per solid there). Made with Gmsh 4.15.2, 2026-12-19; the `FILE_NAME`
+timestamp is not pinned, so a regenerated file differs in that line.
+Committed `thin/thin_plate.step`: SHA-256 `5ff6942b5ba30bb0e47306695af6a39a6668d01bdf142791f2faf799566528f9`.
+`thin/thin_plate.oracle.json` and `thin/thin_plate.mass.json` are `summary.json` and `mass.json` of `step_import` run on
+it (`agent_docs/oracles/gmsh.md`, "step_import"), the Gmsh venv's `bin` on `PATH`: one volume, 6 faces, 12 edges, area
+29,760 mm², volume 28,800 mm³, centroid (60, 60, 1) mm.
+
+`thin/sheet.step`, from `fixtures/step/thin/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+gmsh sheet.geo -0 -o sheet.step -format step
+```
+
+A 360 x 360 x 0.3 mm sheet at the origin (`Box(1) = {0, 0, 0, 360, 360, 0.3}`, OpenCASCADE), 6 planar faces: a wall 1,200
+times thinner than it is wide, too thin for the thin-wall cap to help at 30 mm (row graded-surface;
+`crates/rumi-mesh-inhouse/tests/thin_wall.rs`). Made as the plate, 2026-12-22; its `FILE_NAME` timestamp is not pinned either.
+Committed `thin/sheet.step`: SHA-256 `16bb8312327647a7e6ab6bb60514bffccc05d4d98731682e5cc8361fcf2e993d`. `thin/sheet.oracle.json` and
+`thin/sheet.mass.json` are recorded as the plate's.
+
+`thin/thin_fin.step`, from `fixtures/step/thin/` with the Gmsh venv's `bin` on `PATH`:
+
+```sh
+python3 thin_fin.py
+```
+
+Two solids touching on x = 0: `block`, 10 x 10 x 10 mm on x = -10 to 0, and `finned`, a 5 x 10 x 10 mm slab fused with a
+fin 0.5 mm thick and 20 mm long at its foot, 6 and 8 planar faces (row graded-surface, the thin-wall cap on bonded solids;
+`crates/rumi-mesh-inhouse/tests/bonded_thin_wall.rs`). The fin's bottom continues the slab's, so the wall lies next to the
+edge x = z = 0 the solids share. As `two_slab.py`: the script renames the `PRODUCT` lines and pins the `FILE_NAME`
+timestamp, so a regenerated file is identical byte for byte. Made with Gmsh 4.15.2, 2026-12-22.
+Committed `thin/thin_fin.step`: SHA-256 `ac3e26b58d0124d99701eceeb5212721ce92947ee41c0bfaeb79e16d57210a71`.
+`thin/thin_fin.oracle.json` and `thin/thin_fin.mass.json` are recorded as the plate's.
 
 `octant.step`, from `fixtures/step/` with the Gmsh venv's `bin` on `PATH`:
 
@@ -265,7 +349,7 @@ The FILE_NAME timestamp is pinned, so the files regenerate byte for byte.
 ### `step/nist/`
 
 Eight geometry-only AP203 files of the NIST MBE PMI test cases (ADR-0034), each with `<stem>.oracle.json` and
-`<stem>.mass.json` recorded by `record_oracle` (Gmsh 4.15.2, OCCT 7.8.1): `cargo run -p rumi-mesh-gmsh --example record_oracle -- fixtures/step/nist` with the Gmsh venv on `PATH`. Unmodified copies from the archive's `AP203 geometry only/` directory. `inhouse.baseline.json`: each model's outcome on the in-house mesher at a twentieth of its bounding box's diagonal under 90 CPU seconds, the baseline of `crates/rumi-mesh-score/tests/committed.rs` (row AZ, R11); raise a model's outcome when it improves, never lower one (ADR-0011).
+`<stem>.mass.json` recorded by `record_oracle` (Gmsh 4.15.2, OCCT 7.8.1): `cargo run -p rumi-mesh-gmsh --example record_oracle -- fixtures/step/nist` with the Gmsh venv on `PATH`. Unmodified copies from the archive's `AP203 geometry only/` directory. `inhouse.baseline.json`: each model's outcome on the in-house mesher at a twentieth of its bounding box's diagonal under 90 CPU seconds, or at its own size under `sizes` with the rule that sets it (ftc_09 at 1 × its thinnest wall, 1.76784 mm: CR #3319, ADR-0080), the baseline of `crates/rumi-mesh-score/tests/committed.rs` (row AZ, R11); raise a model's outcome when it improves, never lower one (ADR-0011).
 
 | File | What | Source | Terms |
 | -- | -- | -- | -- |
@@ -323,7 +407,26 @@ Frozen inputs that reproduce a defect bit for bit. Text format: `n <x> <y> <z>` 
 | File | What | Source | Made with |
 | -- | -- | -- | -- |
 | `cooke4-0.01.txt`, `cooke4-0.0105.txt`, `cooke4-0.011.txt` | the surface of solid 4 (the cone) of `step/Cooke Triplet Barrel Demo.step` at chord 0.01, 0.0105 and 0.011 mm, on which `rumi_mesh_tet::recover` ends in `NoProgress` on main 70517c21 (spike #2635, plan #2746 O1). sha1: `2c17d8a1057fb1b59f2f3f3220b46d3702a9d965`, `a7f5cd0c4b0d68b1e3d77bb19677f601cd6dbd44`, `e0a0d300fed79eb15af054ed62582bd3ff2fef2e` | `rumi_mesh_surf::mesh` on main 70517c21, `IMPORT_COOKE`, `Params::default()` with `chord` set | the dump of #2635's harness (`n`/`t`/`s` lines as above), 2026-12-02 |
-| `triplet-2816.stp`, `triplet-2816.txt`, `triplet-2816.repro.json` | #2816: the barrel of `step/triplet.step` cut to 12,239 of 59,628 bytes, one solid left; the in-house mesher refuses it at 5 mm with `refused:mesh-tet`, 4 interior faces not locally Delaunay, as it does the whole triplet. `.txt` is that solid's surface at 5 mm (the tet stage alone fails the same way, 139 s of CPU in release); `.repro.json` its record (`crates/rumi-mesh-score/tests/repro.rs`). sha1: `90aeee34c45a3f9d7a4e33cdbeecd98a7baf9e23`, `fb7dc7b7e52bbc9d6fddab079ca95ee69cad35ba`, `fd58d1086991958b09184d85f7bae5745a10005a` | `step/triplet.step` | `tools/shrink/shrink.sh` (shrinkray 26.9.13.0), stopped by hand at 12.2 kB after 14.7 h when each pass cut tens of bytes; `rumi-mesh-score dump <stp> 5 <prefix>`, 2026-12-10 |
+| `triplet-2816.stp`, `triplet-2816.txt`, `triplet-2816.repro.json` | #2816: the barrel of `step/triplet.step` cut to 12,239 of 59,628 bytes, one solid left; the in-house mesher refuses it at 5 mm with `refused:mesh-tet`, 4 interior faces not locally Delaunay, as it does the whole triplet. `.txt` is that solid's surface at 5 mm (the tet stage alone fails the same way, 139 s of CPU in release); `.repro.json` its record (`crates/rumi-mesh-score/tests/repro.rs`). From row `restore-flatten` (CR #3223, E4-08 step 1's split rounds) it meshes, as the whole triplet does at 5 mm, and its record says `pass` (ADR-0078). sha1: `90aeee34c45a3f9d7a4e33cdbeecd98a7baf9e23`, `fb7dc7b7e52bbc9d6fddab079ca95ee69cad35ba`, `fd58d1086991958b09184d85f7bae5745a10005a` | `step/triplet.step` | `tools/shrink/shrink.sh` (shrinkray 26.9.13.0), stopped by hand at 12.2 kB after 14.7 h when each pass cut tens of bytes; `rumi-mesh-score dump <stp> 5 <prefix>`, 2026-12-10 |
+| `ftc09-e1-acirc-16.9.txt` | #3294: the surface of NIST `ftc_09` ap242-e1 (the fetched corpus, `fetched/nist/nist_ftc_09_asme1_ap242-e1.stp`) at 0.05 × its diagonal, 16.9088614691218 mm, under #3294's direction A-circ (mesh-surf's chord read, `scratch/r3294-FA.patch` on branch `scratch/ftc10-F`), 12,843 nodes, 1,353,834 bytes. With step 6.0's patches recomputed in each of E4-08 step 1's split rounds, `recover_split` ends in `NoProgress` on edge (12970, 12997) of brep:19; with them carried (ADR-0056) it recovers. sha1: `da3bb9f326d5d065a5b4f9608f9f451839683556` | `fetched/nist/nist_ftc_09_asme1_ap242-e1.stp` | `rumi-mesh-score dump <stp> 16.9088614691218 <prefix>` on carved-flip 2613e3b2 with the A-circ patch applied, 2026-12-18 |
+| `stc08-e3-cut264-19.3.txt` | CR #3294 (E4-07 step 6.2 (5)): NIST `stc_08` ap242-e3 (the fetched corpus) cut to brep:264's neighborhood, its surface at 19.301101028289303 mm (the model's 0.05 × diagonal) under #3294's directions F and A-circ, 3,738 nodes, 375,714 bytes. The cut keeps the box x 126.478 to 163.019, y −13.676 to 45.928, z 23.4 to 57.4 (brep:264's extent grown by 17 mm), one solid. brep:264, the flat strip at z = 40.4, is brep:28 there. Without E4-07 step 6.2 (5)'s facet rounds (e0811e51) `recover_split` refuses it, `UnrecoverableFacet`; with them five points split its outline and it recovers. sha1: `c7d278e6d36f07e91356f3ce24cc0219f50b6b8c` | `fetched/nist/nist_stc_08_asme1_ap242-e3.stp` | Gmsh 4.15.2 Python API, `occ.importShapes` then `occ.intersect` with the box, written as STEP; then `rumi-mesh-score dump <stp> 19.301101028289303 <prefix>` on `scratch/fa-m3` 0f6f83fc (carved-flip with the F and A-circ patches), 2026-12-18 |
+| `ctc03-rc-cut138-29.7.txt` | The user's "(A) Split inside the facet" (E4-07 step 6.2 (5), 2026-12-20): NIST `ctc_03` rc (`fixtures/step/nist/`) cut to brep:138's neighborhood, its surface at 29.745 mm (the model's 0.05 × diagonal) under the thin-wall cap prototype at k = 3, 2,802 nodes, 279,014 bytes. The cut keeps the box x −245 to −195, y 425 to 440, z 0 to 75 (brep:138, the plane y = 434.0098 mm, and face 16, 1.2725 mm across the wall at y = 432.737 mm), one solid. brep:138 is brep:45 there. Without the subfacet split `recover_split` refuses it, `UnrecoverableFacet { nodes: [64, 430, 945], tag: "brep:45" }`, after one facet round splits its one encroached outline subsegment: face 16's nodes lie inside its triangles' diametral spheres, under the facet. With the split, points inside the facet recover it. sha1: `744f6650b68030a538e530e647e609e34a58ae00` | `step/nist/nist_ctc_03_asme1_rc.stp` | Gmsh 4.15.2 Python API, `occ.importShapes` then `occ.intersect` with the box, written as STEP; then `rumi-mesh-score dump <stp> 29.745 <prefix>` with `PROTO_THIN=3` on `scratch` 0c77453f (#3378's head d8f0c2bd with the thin-wall cap prototype), 2026-12-20 |
+
+## `tie/`
+
+| File | What | Source | Made with |
+| -- | -- | -- | -- |
+| `block_a.step` | box 10 × 10 × 50 mm, z 0..50, mm units, one solid; block A of the tied bar (plan #3227), the master side | `blocks.py` | Gmsh 4.15.2 Python API (`pip install gmsh==4.15.2`), 2026-12-14 |
+| `block_b.step` | box 10 × 10 × 50 mm, z 50..100, mm units, one solid; block B of the tied bar, the slave side. Meshed apart from A, so their z = 50 faces do not match | `blocks.py` | Gmsh 4.15.2 Python API, 2026-12-14 |
+
+Regenerate, from the repository root (the script pins the `FILE_NAME` timestamp: a regenerated file is identical byte for byte):
+
+```sh
+tools/oracle-gmsh/.venv/bin/python3 -I fixtures/tie/blocks.py fixtures/tie
+```
+
+Committed `block_a.step`: SHA-256 `9ebb1e0ab4dcd27d28f5a84a32fec248c5c9abe63f6e40ce679a76b54a6a7383`.
+Committed `block_b.step`: SHA-256 `d497b8187791825b4cc14ca5d63c9010dbdf58ed33938920e290041a8f71c080`.
 
 ## Cooke optical faces (before any heal)
 

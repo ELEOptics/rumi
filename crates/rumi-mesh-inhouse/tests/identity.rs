@@ -4,7 +4,17 @@
 //! speed-up gave.
 //!
 //! oracle: metamorphic the code before and after the speed-up give one mesh, bit for bit: the digests recorded on
-//! f2ccd59a, before the speed-up (the same in two processes, so hash order does not reach the mesh)
+//! f2ccd59a, before the speed-up (the same in two processes, so hash order does not reach the mesh); re-recorded under
+//! ADR-0083 (CR #3370, graded interior size at `GRADE_SLOPE`, the user's "0.35"), which changes every in-house mesh
+//! whose surface is finer than its size: 2 mm (652, 2064, 0x9362108875b30eec) to (1310, 6078, 0xd8e38605c38b25b2);
+//! 5 mm (1756, 6327, 0xfb72bd6fbd4e89f2) to (4335, 22360, 0x89e38b6289d147d2); the 5 mm tube re-recorded under
+//! ADR-0085 (CR #3375, flat faces, the user's "Approve"), whose circles now sample exactly in their planes: (4335,
+//! 22360, 0x89e38b6289d147d2) to (4344, 22410, 0x5bea1d8d14b43be7); the 2 mm tube is unchanged; both re-recorded under
+//! ADR-0095 (CR #3486, the improvement pass takes nodes out, the user's "Approve proposed (Recommended)"): 2 mm (1310,
+//! 6078, 0xd8e38605c38b25b2) to (1292, 5972, 0xc750c7317bf00114); 5 mm (4344, 22410, 0x5bea1d8d14b43be7) to (4331,
+//! 22341, 0xa4287e2858bd6c2d). Linux has digests of its own (ADR-0103, recorded on 4a7189ba, Ubuntu 24.04, x86-64): the
+//! mesher calls `sin`, `cos` and `hypot`, whose last bit is the C library's. A change that re-records one pair
+//! re-records the other: the test prints each digest before it compares it, on GitHub's Linux machine too
 
 use rumi_core::units::Length;
 use rumi_mesh::VolumeMesh;
@@ -67,10 +77,27 @@ fn tube(length: f64) -> VolumeMesh {
 /// gave, to the bit.
 #[test]
 fn thin_tubes_mesh_as_before_the_speed_up() {
-    for (length, nodes, tets, want) in [
-        (2.0, 2385, 7738, 0x52e8_c65e_fe46_7d21),
-        (5.0, 1771, 6457, 0xa0fe_9d4f_6992_6a8b),
+    for (length, nodes, tets, on_macos, on_linux) in [
+        (
+            2.0,
+            1292,
+            5972,
+            0xc750_c731_7bf0_0114,
+            0xeb73_9682_4e5f_0d3e,
+        ),
+        (
+            5.0,
+            4331,
+            22341,
+            0xa428_7e28_58bd_6c2d,
+            0xab50_8ded_bc74_dcb9,
+        ),
     ] {
+        let want: u64 = if cfg!(target_os = "macos") {
+            on_macos
+        } else {
+            on_linux
+        };
         let mesh = tube(length);
         let got = digest(&mesh);
         println!(

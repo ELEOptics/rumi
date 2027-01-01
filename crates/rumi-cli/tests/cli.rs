@@ -128,3 +128,64 @@ fn report_is_passed_through() {
     let report = std::fs::read_to_string(runs.join(run_id).join("report.txt")).expect("report.txt");
     assert_eq!(rest, report);
 }
+
+/// Given a 0.3 mm sheet meshed at 30 mm, whose elements are under 15 degrees; when `rumi mesh` makes the run and then reuses it;
+/// then stdout is the run id alone and stderr has the low-angle warning both times (spec E8-01).
+/// oracle: closed-form a tet on a surface triangle of inradius r across a wall of thickness t has a dihedral of at most atan(t / r)
+#[test]
+fn a_low_angle_is_a_warning_on_stderr() {
+    let step = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/step/thin/sheet.step");
+    let root = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("low_angle_stderr");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let request = root.join("mesh.json");
+    let text = serde_json::json!({"step_path": step, "size_mm": 30.0, "order": "linear", "mesher": "inhouse"});
+    std::fs::write(&request, text.to_string()).unwrap();
+    for turn in ["made", "reused"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_rumi"))
+            .args(["mesh", request.to_str().unwrap(), "--runs"])
+            .arg(root.join("runs"))
+            .output()
+            .expect("run rumi");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{turn}: {err}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).lines().count(),
+            1,
+            "{turn}"
+        );
+        assert!(
+            err.contains("warning: the worst angle of the mesh is "),
+            "{turn}: {err:?}"
+        );
+    }
+}
+
+/// Given a part whose rims are far smaller than the element size; when `rumi mesh` makes its mesh and then reuses it; then stdout is the
+/// run id alone both times, and stderr says each time that the mesh lies far off the part (ADR-0101).
+#[test]
+fn mesh_says_on_stderr_that_it_lies_off_the_part() {
+    let step = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/step/nist/nist_ftc_11_asme1_rb.stp");
+    let runs = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("off_part_runs");
+    let _ = std::fs::remove_dir_all(&runs);
+    std::fs::create_dir_all(&runs).unwrap();
+    let request = runs.join("mesh.json");
+    let body = serde_json::json!({"step_path": step, "size_mm": 8.0, "order": "linear"});
+    std::fs::write(&request, body.to_string()).unwrap();
+    let ids = [(); 2].map(|()| {
+        let out = Command::new(env!("CARGO_BIN_EXE_rumi"))
+            .args(["mesh", request.to_str().unwrap()])
+            .args(["--runs", runs.to_str().unwrap()])
+            .output()
+            .expect("run rumi");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "stderr was {err:?}");
+        let said = err.matches("warning: the mesh lies far off the part");
+        assert_eq!(said.count(), 1, "stderr was {err:?}");
+        String::from_utf8(out.stdout).unwrap()
+    });
+    assert_eq!(ids[0].trim_end().len(), 64, "stdout was {:?}", ids[0]);
+    assert_eq!(ids[0], ids[1]);
+}

@@ -1,15 +1,15 @@
 [package]
 name = "rumi-predicates"
-version = "0.1.0"
-description = "Exact geometric predicates for every topological decision (ADR-0007)"
+version.workspace = true
+description = "Exact geometric predicates: orientation, in-circle and in-sphere. Part of rumi: start with rumi-fea or rumi-cli"
 edition.workspace = true
-license-file.workspace = true
+license.workspace = true
 publish.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-rumi-core = { path = "../rumi-core" }
+rumi-core = { workspace = true }
 robust = { workspace = true }
 
 [dev-dependencies]

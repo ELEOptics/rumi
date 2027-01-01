@@ -791,6 +791,18 @@ struct RawTrim {
     forward: bool,
 }
 
+/// The edges a face's bounds use twice in opposite senses: its seams.
+fn seam_edges(bounds: &[Bound]) -> HashSet<u64> {
+    let mut uses: HashMap<u64, Vec<bool>> = HashMap::new();
+    for t in bounds.iter().flat_map(|b| &b.trims) {
+        uses.entry(t.edge).or_default().push(t.forward);
+    }
+    uses.into_iter()
+        .filter(|(_, u)| matches!(u.as_slice(), [a, b] if a != b))
+        .map(|(edge, _)| edge)
+        .collect()
+}
+
 struct EdgeInfo {
     id: EdgeId,
     curve: Curve3D,
@@ -1091,6 +1103,17 @@ impl Solid<'_> {
         Ok(v)
     }
 
+    /// The two end vertices of the `EDGE_CURVE` `id` in the file's order. Adds no edge to the B-rep.
+    fn edge_ends(&mut self, id: u64) -> Result<[(VertexId, Point3); 2], Error> {
+        const E: &str = "EDGE_CURVE";
+        let ps = entity(self.ix, id, E)?;
+        let (a, z) = (
+            Geometry::reference(id, E, ps, 1)?,
+            Geometry::reference(id, E, ps, 2)?,
+        );
+        Ok([self.vertex(a)?, self.vertex(z)?])
+    }
+
     fn edge(&mut self, id: u64) -> Result<&EdgeInfo, Error> {
         if !self.edges.contains_key(&id) {
             const E: &str = "EDGE_CURVE";
@@ -1248,9 +1271,18 @@ impl Solid<'_> {
         let mut at_apex = false;
         if matches!(quadric.shape, Shape::Cone(..)) {
             let tol = self.tol.length().value();
+            // A seam is tested by its end vertices: `edge` would add it to the B-rep, where no trim uses it once
+            // `relink` drops it (#3526).
+            let seams = seam_edges(&bounds);
             for t in bounds.iter().flat_map(|b| &b.trims) {
-                for p in sample_points(&self.edge(t.edge)?.curve)? {
-                    at_apex |= quadric.lateral(p) <= tol;
+                if seams.contains(&t.edge) {
+                    for (_, p) in self.edge_ends(t.edge)? {
+                        at_apex |= quadric.lateral(p) <= tol;
+                    }
+                } else {
+                    for p in sample_points(&self.edge(t.edge)?.curve)? {
+                        at_apex |= quadric.lateral(p) <= tol;
+                    }
                 }
             }
         }
@@ -1409,11 +1441,8 @@ impl Solid<'_> {
     /// give, so a bound that starts mid-rim (#2080) and a hole across the seam, written as two open runs
     /// (#1733), both come out as loops. The other bounds are loops already. Also how many distinct seam edges were dropped.
     fn relink(&mut self, face: u64, bounds: Vec<Bound>) -> Result<(Vec<Bound>, usize), Error> {
-        let mut uses: HashMap<u64, Vec<bool>> = HashMap::new();
-        for t in bounds.iter().flat_map(|b| &b.trims) {
-            uses.entry(t.edge).or_default().push(t.forward);
-        }
-        let seam = |t: &RawTrim| matches!(uses[&t.edge].as_slice(), [a, b] if a != b);
+        let seams = seam_edges(&bounds);
+        let seam = |t: &RawTrim| seams.contains(&t.edge);
         if !bounds.iter().flat_map(|b| &b.trims).any(seam) {
             return Ok((bounds, 0));
         }
@@ -1427,10 +1456,7 @@ impl Solid<'_> {
                     if seam(&t) {
                         dropped.insert(t.edge);
                         // A seam that meets no rim leaves its vertices on no edge: the genus count refuses it.
-                        const E: &str = "EDGE_CURVE";
-                        let ps = entity(self.ix, t.edge, E)?;
-                        for at in [1, 2] {
-                            let v = self.vertex(Geometry::reference(t.edge, E, ps, at)?)?.0;
+                        for (v, _) in self.edge_ends(t.edge)? {
                             self.used_vertices.insert(v.index());
                         }
                     } else {
@@ -1601,7 +1627,8 @@ impl Solid<'_> {
     }
 
     /// A `B_SPLINE_SURFACE_WITH_KNOTS` face: the surface as the file gives it, each bound fitted to it as a
-    /// plane's is (`plane_trims` and `pcurve::fit` are generic over `Surface`).
+    /// plane's is (`plane_trims` and `pcurve::fit` are generic over `Surface`), except a loop with a synthesised
+    /// seam or with the file's own seam on a closed surface.
     fn bspline_face(
         &mut self,
         id: u64,
@@ -1620,10 +1647,13 @@ impl Solid<'_> {
         }
         self.expand_splits(&mut bounds)?;
         let sface = self.b.add_surface(surface.clone());
+        let closed = closed_axis(&surface)?.is_some();
         let mut loops = Vec::new();
         for bound in &bounds {
             let built = if bound.trims.iter().any(|t| t.edge == SYNTHESISED_SEAM) {
                 self.closed_seam_trims(id, sid, &surface, bound)?
+            } else if closed && !seam_edges(std::slice::from_ref(bound)).is_empty() {
+                self.own_seam_trims(id, sid, &surface, bound)?
             } else {
                 self.plane_trims(id, &surface, bound)?
             };
@@ -1802,16 +1832,10 @@ impl Solid<'_> {
         let tol = self.tol.length().value();
         // The apex or pole vertex the file's own seam ends at, when it gives one.
         let mut seam_end = None;
-        let mut uses: HashMap<u64, Vec<bool>> = HashMap::new();
+        let seams = seam_edges(bounds);
         for t in bounds.iter().flat_map(|b| &b.trims) {
-            uses.entry(t.edge).or_default().push(t.forward);
-        }
-        for t in bounds.iter().flat_map(|b| &b.trims) {
-            if matches!(uses[&t.edge].as_slice(), [a, b] if a != b) {
-                const E: &str = "EDGE_CURVE";
-                let ps = entity(self.ix, t.edge, E)?;
-                for at in [1, 2] {
-                    let (v, p) = self.vertex(Geometry::reference(t.edge, E, ps, at)?)?;
+            if seams.contains(&t.edge) {
+                for (v, p) in self.edge_ends(t.edge)? {
                     if q.lateral(p) <= tol {
                         seam_end = Some((v, p));
                     }
@@ -2675,29 +2699,162 @@ impl Solid<'_> {
     ) -> Result<Vec<Built>, Error> {
         let mut out = Vec::new();
         for t in &bound.trims {
-            let (eid, vertices, reversed, points) = self.travel(t)?;
-            let pc = pcurve::fit(&Trim {
-                surface,
-                edge: &self.edges[&t.edge].curve,
-                reversed,
-                tolerance: self.tol.length(),
-                ceiling: self.b.ceiling().length(),
-                face,
-                edge_id: t.edge,
-            })?;
-            out.push(Built {
-                edge: Some(eid),
-                vertices,
-                points,
-                reversed,
-                pc,
-            });
+            out.push(self.fitted_trim(face, surface, t, None)?);
         }
         insert_pole_trims(
             &PoleRows::Surface(pcurve::poles(surface)?),
             out,
             self.tol.length().value(),
         )
+    }
+
+    /// One trim by inversion and fit, its pcurve starting near `start` when given ([`pcurve::fit_from`]).
+    fn fitted_trim(
+        &mut self,
+        face: u64,
+        surface: &Surface,
+        t: &RawTrim,
+        start: Option<[f64; 2]>,
+    ) -> Result<Built, Error> {
+        let (eid, vertices, reversed, points) = self.travel(t)?;
+        let trim = Trim {
+            surface,
+            edge: &self.edges[&t.edge].curve,
+            reversed,
+            tolerance: self.tol.length(),
+            ceiling: self.b.ceiling().length(),
+            face,
+            edge_id: t.edge,
+        };
+        Ok(Built {
+            edge: Some(eid),
+            vertices,
+            points,
+            reversed,
+            pc: pcurve::fit_from(&trim, start)?,
+        })
+    }
+
+    /// The trims of a loop in order, each fitted from where the one before ended, the first from `start`.
+    fn chained_trims(
+        &mut self,
+        face: u64,
+        surface: &Surface,
+        trims: &[RawTrim],
+        mut start: Option<[f64; 2]>,
+    ) -> Result<Vec<Built>, Error> {
+        let mut out = Vec::new();
+        for t in trims {
+            let built = self.fitted_trim(face, surface, t, start)?;
+            start = Some(uv_at(&built.pc, built.pc.domain().1)?);
+            out.push(built);
+        }
+        Ok(out)
+    }
+
+    /// Pcurves of a loop that uses an edge of a closed B-spline surface both ways (the file's own seam): the trims
+    /// are chained, so the seam's two uses land on the two ends of the closed direction. A loop off by a period (a
+    /// joint or a seam trim half a period or more off, or another trim past the surface's range by more than the
+    /// loop's largest joint gap) is [`Error::Unsupported`] naming the surface; a smaller gap reads, widened by
+    /// `build()` (ADR-0045).
+    fn own_seam_trims(
+        &mut self,
+        face: u64,
+        sid: u64,
+        surface: &Surface,
+        bound: &Bound,
+    ) -> Result<Vec<Built>, Error> {
+        let tol = self.tol.length().value();
+        let rows = PoleRows::Surface(pcurve::poles(surface)?);
+        // Across a collapsed row the coordinate along it jumps, and a hint would undo the jump: start after one.
+        let mut trims = bound.trims.clone();
+        for i in 0..trims.len() {
+            if rows.at(self.travel(&trims[i])?.3[0], tol).is_some() {
+                trims.rotate_left(i);
+                break;
+            }
+        }
+        let closed = closed_directions(surface)?;
+        let (us, vs) = surface.domains();
+        let (lo, hi) = ([us.0.value(), vs.0.value()], [us.1.value(), vs.1.value()]);
+        let width = [hi[0] - lo[0], hi[1] - lo[1]];
+        let samples = |built: &[Built]| -> Result<Vec<[f64; 2]>, Error> {
+            let mut out = Vec::new();
+            for b in built {
+                sample(&b.pc, &mut out)?;
+                out.push(uv_at(&b.pc, b.pc.domain().1)?);
+            }
+            Ok(out)
+        };
+        let mut out = self.chained_trims(face, surface, &trims, None)?;
+        // The first trim's side of the seam is a guess: a loop a whole period off is fitted again, shifted back.
+        let points = samples(&out)?;
+        let mut shift = [0.0; 2];
+        for k in (0..2).filter(|&k| closed[k]) {
+            let min = points.iter().map(|p| p[k]).fold(f64::INFINITY, f64::min);
+            let max = points
+                .iter()
+                .map(|p| p[k])
+                .fold(f64::NEG_INFINITY, f64::max);
+            shift[k] = width[k] * ((lo[k] + hi[k] - min - max) / (2.0 * width[k])).round();
+        }
+        if shift != [0.0; 2] {
+            let [u, v] = uv_at(&out[0].pc, out[0].pc.domain().0)?;
+            let start = Some([u + shift[0], v + shift[1]]);
+            out = self.chained_trims(face, surface, &trims, start)?;
+        }
+        let refused = || Error::Unsupported {
+            entity: name_of(self.ix, sid)
+                .unwrap_or("B_SPLINE_SURFACE_WITH_KNOTS")
+                .to_string(),
+            id: sid,
+        };
+        // A joint refuses only when it is off by a period, half of one or more: `build()` widens and reports any
+        // smaller gap (ADR-0045). The largest gap says how far past the range's end the loop may then run.
+        let mut gap = [0.0_f64; 2];
+        for (i, a) in out.iter().enumerate() {
+            let b = &out[(i + 1) % out.len()];
+            // At a pole the two ends differ along the row: `insert_pole_trims` joins them.
+            if a.vertices[1] == b.vertices[0] && rows.at(a.points[1], tol).is_some() {
+                continue;
+            }
+            let end = uv_at(&a.pc, a.pc.domain().1)?;
+            let next = uv_at(&b.pc, b.pc.domain().0)?;
+            for k in 0..2 {
+                let d = (end[k] - next[k]).abs();
+                if closed[k] && d >= 0.5 * width[k] {
+                    return Err(refused());
+                }
+                gap[k] = gap[k].max(d);
+            }
+        }
+        let at = |p: [f64; 2]| {
+            let [u, v] = [0, 1].map(|k| {
+                if closed[k] && !(lo[k]..=hi[k]).contains(&p[k]) {
+                    lo[k] + (p[k] - lo[k]).rem_euclid(width[k])
+                } else {
+                    p[k].clamp(lo[k], hi[k])
+                }
+            });
+            surface
+                .evaluate(Param::new(u), Param::new(v))
+                .map_err(nurbs)
+        };
+        // A loop that crosses the seam (a hole across it) does so on an edge it uses once: past the range by more
+        // than the gap and, in space, by more than the import tolerance, that is refused. The file's seam edge
+        // lies along the surface's seam by the file's own word, so where it strays is a gap, and reading refuses on
+        // no gap size (ADR-0045): near a pole a small miss is a large angle. Half a period off is the other side.
+        let seams = seam_edges(std::slice::from_ref(bound));
+        for (t, built) in trims.iter().zip(&out) {
+            for p in samples(std::slice::from_ref(built))? {
+                let q = [0, 1].map(|k| p[k].clamp(lo[k] - gap[k], hi[k] + gap[k]));
+                let near = (0..2).all(|k| !closed[k] || (p[k] - q[k]).abs() < 0.5 * width[k]);
+                if !(near && (seams.contains(&t.edge) || dist(at(p)?, at(q)?) <= tol)) {
+                    return Err(refused());
+                }
+            }
+        }
+        insert_pole_trims(&rows, out, tol)
     }
 
     /// Set a torus's tube cut opposite the circular mean of the samples' tube angles, so a rim on the default cut at
@@ -2958,6 +3115,12 @@ fn uv_end(c: &Curve2D, last: bool) -> Result<f64, Error> {
         .value())
 }
 
+/// The `[u, v]` of `c` at its parameter `t`.
+fn uv_at(c: &Curve2D, t: Param) -> Result<[f64; 2], Error> {
+    let p = c.evaluate(t).map_err(nurbs)?;
+    Ok([p.x.value(), p.y.value()])
+}
+
 /// The signed `(u, v)` area (counter-clockwise positive) of the polygon `commit` would build for `curves`.
 fn uv_area(curves: &[Curve2D]) -> Result<f64, Error> {
     let mut polygon = Vec::new();
@@ -3019,7 +3182,7 @@ fn insert_pole_trims(rows: &PoleRows, mut out: Vec<Built>, tol: f64) -> Result<V
         if a.vertices[1] != b.vertices[0] {
             continue;
         }
-        let Some((axis, value)) = rows.at(pole, tol) else {
+        let Some((axis, _)) = rows.at(pole, tol) else {
             continue;
         };
         let end = a.pc.evaluate(a.pc.domain().1).map_err(nurbs)?;
@@ -3031,7 +3194,6 @@ fn insert_pole_trims(rows: &PoleRows, mut out: Vec<Built>, tol: f64) -> Result<V
             (end.y.value(), start.y.value())
         };
         if (e - s).abs() > KNOT_ROUND_OFF.param().value() {
-            let uv = |x: f64| if axis == 1 { [x, value] } else { [value, x] };
             poles.push((
                 i + 1,
                 Built {
@@ -3039,7 +3201,11 @@ fn insert_pole_trims(rows: &PoleRows, mut out: Vec<Built>, tol: f64) -> Result<V
                     vertices: [a.vertices[1]; 2],
                     points: [pole, pole],
                     reversed: false,
-                    pc: segment(uv(e), uv(s))?,
+                    // From one curve's end to the next's start: short of the row when the file's curve is.
+                    pc: segment(
+                        [end.x.value(), end.y.value()],
+                        [start.x.value(), start.y.value()],
+                    )?,
                 },
             ));
         }
@@ -3072,7 +3238,13 @@ fn sample_points(curve: &Curve3D) -> Result<Vec<Point3>, Error> {
 
 /// The direction (0 for u, 1 for v) in which the surface's first and last ends coincide, u first (a closed, not necessarily periodic, form); `None` if neither.
 fn closed_axis(surface: &Surface) -> Result<Option<usize>, Error> {
+    Ok(closed_directions(surface)?.iter().position(|&c| c))
+}
+
+/// Per direction (u, v), whether the surface's first and last ends coincide.
+fn closed_directions(surface: &Surface) -> Result<[bool; 2], Error> {
     let (us, vs) = surface.domains();
+    let mut closed = [true; 2];
     for (k, (a0, a1), (o0, o1)) in [(0, us, vs), (1, vs, us)] {
         let ev = |c: f64, x: f64| {
             let [u, v] = if k == 0 { [c, x] } else { [x, c] };
@@ -3080,19 +3252,15 @@ fn closed_axis(surface: &Surface) -> Result<Option<usize>, Error> {
                 .evaluate(Param::new(u), Param::new(v))
                 .map_err(nurbs)
         };
-        let mut closed = true;
         for f in [0.0, 0.5, 1.0] {
             let x = o0.value() + f * (o1.value() - o0.value());
             if dist(ev(a0.value(), x)?, ev(a1.value(), x)?) > COINCIDENT.length().value() {
-                closed = false;
+                closed[k] = false;
                 break;
             }
         }
-        if closed {
-            return Ok(Some(k));
-        }
     }
-    Ok(None)
+    Ok(closed)
 }
 
 /// The points of the axis a cap may reach: a cone's apex, a sphere's south and north poles.
@@ -4825,6 +4993,30 @@ END-ISO-10303-21;
         // three faces and detached seam are not a closed shell, so the read ends at the genus check, past the face.
         let e = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
         assert!(matches!(e, Error::Genus { .. }), "{e:?}");
+    }
+
+    #[test]
+    fn an_own_seam_loop_that_does_not_close_is_refused() {
+        // oracle: plan #3559, O1. By construction: the closed wall of radius 10 between z = 0 and 5 bounded by its
+        // bottom rim and a seam used both ways, with no top rim and no pole. The rim turns once, so the loop ends a
+        // whole period from where it started.
+        let base = seamless_cylinder_step();
+        let head = base.split("#40 = ").next().unwrap();
+        let tail = &base[base.find("#27 = ").unwrap()..];
+        let mut step = head.replace("(#100,#110,#120)", "(#120)");
+        step += "#50 = CARTESIAN_POINT('',(10.,0.,0.));\n#51 = CARTESIAN_POINT('',(10.,0.,5.));\n\
+                 #52 = VERTEX_POINT('',#50);\n#53 = VERTEX_POINT('',#51);\n#42 = DIRECTION('',(0.,0.,1.));\n\
+                 #62 = EDGE_CURVE('',#52,#52,#200,.T.);\n#64 = EDGE_CURVE('',#52,#53,#65,.T.);\n\
+                 #65 = LINE('',#50,#66);\n#66 = VECTOR('',#42,5.);\n";
+        step += &rim(200, 10.0, 0.0);
+        step += &rim(210, 10.0, 5.0);
+        step += &ruled(230, 200, 210);
+        step += "#120 = ADVANCED_FACE('',(#121),#230,.T.);\n#121 = FACE_BOUND('',#122,.T.);\n\
+                 #122 = EDGE_LOOP('',(#123,#127,#128));\n#123 = ORIENTED_EDGE('',*,*,#62,.T.);\n\
+                 #127 = ORIENTED_EDGE('',*,*,#64,.T.);\n#128 = ORIENTED_EDGE('',*,*,#64,.F.);\n";
+        step += tail;
+        let e = read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).unwrap_err();
+        assert!(matches!(e, Error::Unsupported { id: 230, .. }), "{e:?}");
     }
 
     #[test]

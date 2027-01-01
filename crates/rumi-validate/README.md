@@ -1,33 +1,51 @@
 # rumi-validate
 
+A part of [rumi](https://github.com/ELEOptics/rumi). To use rumi, start with `rumi-fea` (Rust) or `rumi-cli` (command
+line); this page is for people who work on this part.
+
 Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate depends on it except in
 `dev-dependencies` (`README.md`, Rules).
 
 ## Key types
 - `trait Validate { fn validate(&self) -> Report; }`: runs every check a structure has. Implemented for
   `rumi_mesh::VolumeMesh` (`src/mesh.rs`, `src/topology.rs`, `src/quality.rs`), in this order:
-  - index: every tet and triangle index (mid-edge nodes included) within `nodes`, `regions`, `tet_mids` and `boundary_mids` parallel to their corner arrays (`boundary_mids` is empty when `tet_mids` is); a failure stops the rest.
-  - orientation: every tet `rumi_predicates::orient3d` `Positive`; every boundary triangle owned by exactly one
-    tet wound outward, i.e. that tet's fourth node `Negative` against it.
-  - conformity: no two nodes within `COINCIDENT`, no tet repeated, no face in more than two tets. A failure
+  - index: every cell (tet, hex, wedge), triangle and quad index (mid-edge nodes included) within `nodes`,
+    `regions` one per cell (ADR-0058's order: tets, hexes, wedges), `tet_mids` and `boundary_mids` parallel to
+    their corner arrays (`boundary_mids` is empty when `tet_mids` is; with wedges, a tag with no tet's face needs
+    none); a failure stops the rest.
+  - orientation: every tet `rumi_predicates::orient3d` `Positive` and every hex and wedge corner right-handed
+    (the corner tables of `src/cells.rs`); every boundary triangle and quad owned by exactly one cell wound
+    outward: a tet's fourth node, or for a hex or wedge the off-face neighbour of the face's second node,
+    `Negative` against its first three nodes (that corner's own determinant permuted, so exact on a quad off its
+    plane too). The faces of a hex or wedge that failed its corners are not checked.
+  - conformity: no two nodes within `COINCIDENT`, no cell repeated, no face in more than two cells. A failure
     stops the checks below it (they assume a conforming mesh).
-  - watertightness: the tagged boundary triangles, as node sets, are exactly the skin (the faces in exactly
-    one tet).
-  - manifoldness: the tets around each vertex, and around each edge, are connected through shared faces
-    that contain it (union-find over each tet's corners and edges; two tets sharing a face join the slots of
-    its three nodes and three edges). A vertex or edge with more than one group is a pinch. Criterion: the
+  - watertightness: the tagged boundary triangles and quads, as node sets, are exactly the skin (the faces in
+    exactly one cell).
+  - manifoldness: the cells around each vertex, and around each edge, are connected through shared faces
+    that contain it (union-find over each cell's corners and edges; two cells sharing a face join the slots of
+    its nodes and edges). A vertex or edge with more than one group is a pinch. Criterion: the
     link condition of a combinatorial 3-manifold with boundary (each vertex link a disk or sphere, each edge
     link an arc or circle), of which connectedness through shared faces is the part checked here.
-  - Euler: 2·(V − E + F − T) of the tets equals V − E + F of the skin, counted in integers. Derivation:
+  - Euler: 2·(V − E + F − C) of the cells equals V − E + F of the skin, counted in integers. Derivation:
     doubling M along ∂M gives a closed odd-dimensional manifold DM with χ(DM) = 0 (Hatcher, *Algebraic
     Topology*, Corollary 3.37), and χ(DM) = 2χ(M) − χ(∂M), so 2χ(M) = χ(∂M); components add.
 
+  Sites name a tet as `Site::Tet` and a hex or wedge as `Site::Cell`. `Site::Face` names a tagged triangle only:
+  an inward quad, or a skin quad on no tag, is sited at its cell, and a tagged quad off the skin, tagged twice or
+  out of range at `Site::Mesh`, the reason naming the quad and its tag.
+
+  Parts joined by a tie (`rumi_fem::Tie`) share no node, but their nodes can coincide where the parts meet.
+  `conformity` reports each such pair when the whole tied mesh is given. The six mesh checks run on each tied
+  part, as a mesh of its own (ADR-0088, CR #3447).
+
   Not a stopping check: the dihedral histogram and range in the `Report` (`src/quality.rs`) are filled
-  once index passed, whatever orientation or conformity found, from every tet whose faces all have area. A
+  once index passed, whatever orientation or conformity found, from every tet whose faces all have area (hexes
+  and wedges are not measured). A
   degenerate tet (a zero-area face; orientation flags it) is left out, so a mesh of only such tets leaves the
   histogram empty and the range `None`.
 
-  A mesh with no tets runs no check.
+  A mesh with no cell runs no check and is not a pass.
 
   Also implemented for `rumi_brep::Brep` (`src/brep/`, spec E1-06): `referential` (`src/brep/topology.rs`: every
   id resolves; a loop and its face, a trim and its loop list each other; an edge's `trims` and a vertex's `edges`
@@ -54,6 +72,12 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   statistics (`dihedral_histogram()`, `min_dihedral()`, `max_dihedral()`; empty until computed). `is_pass()` is
   true only when at least one check ran and none found a violation: a report from no check is not a pass
   (No fake numbers). Displays as `no check ran`, `ran index, orientation, ...; no violation`, or each violation.
+- `folded(&VolumeMesh, SolveFor) -> Option<Folded>` (`src/folded.rs`, ADR-0099): the Tet10 elements a curved edge folds (det J ≤ 0)
+  at a point that a solve for a `Displacement`, a `Frequency` or the `NodalStress` reads; `None` when there is none, and on a Tet4 mesh.
+  `Folded` gives their indices (`tets()`), the first one's most bent mid-edge node (`at()`) and the face tags that hold it (`faces()`), and
+  displays as a sentence; `union` joins what two solves find on one mesh. Not a `Check`: whether a fold matters depends on what is solved,
+  so the caller refuses, warns or repairs. The points are those of `rumi-fem`'s rules, and det J is computed step for step as there, so that both round
+  alike. They are copied here because this crate does not depend on that one; two tests there keep them the same.
 - `inspect(&VolumeMesh) -> Inspection` (`src/inspect.rs`): runs `validate()` for the `Report` and, when the
   index check passed, gives every tet's min and max dihedral and aspect ratio (`tets()`, `TetQuality`), the
   worst `WORST` (10) tets (`worst()`, lowest aspect ratio first, ties by tet index), the dihedral histogram
@@ -61,6 +85,8 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   ratio 3·r_in/R_circ (Shewchuk 2002, "What is a good linear finite element?"): 1 for a regular tet, towards
   0 for a sliver, 0 for a zero-volume tet. A tet with a zero-area face is left out. `Display` prints the
   report, the worst tets and the histogram.
+- `low_angles(&VolumeMesh, AngTol) -> Option<LowAngles>` (`src/quality.rs`): how many tets have a dihedral angle under a bound, and the worst
+  one's index, angle and centroid; `None` when there is none. The `mesh` tool warns with it at R6's 15 degrees.
 - `Check`: one invariant check (`Index`, `Orientation`, `Conformity`, `Watertightness`, `Manifoldness`,
   `Euler`, and the B-rep `Referential`, `EulerPoincare`, `LoopClosure`, `TrimSense`, `VertexOnEdge`,
   `PcurveOnEdge`, and the surface-mesh `ClosedManifold`, `SurfaceOrientation`, `SurfaceCoincident`,
@@ -73,8 +99,10 @@ Invariant checkers (E2-05, E4-02). May depend on any data crate; no data crate d
   as a mesh of its own (its tets and the nodes they use, renumbered in ascending order; every tagged triangle of
   the mesh that is a face of its tets, on its skin or not, under its tag; and its side of each interface that
   `rumi_mesh::split_interfaces` returned under `INTERFACE_TAG`, `interface`: `a_side` as given, `b_side` reversed
-  with its mid-edge nodes `[m2, m1, m0]`, both wound outward of the region), and `validate()` of each region in
-  name order. Nothing else is tagged, so a skin triangle in no tag and on no interface side fails the region's
+  with its mid-edge nodes `[m2, m1, m0]`, both wound outward of the region; and each face of the region that a tet of another region shares in the
+  mesh, a conforming unsplit interface, under `INTERFACE_TAG` too, wound outward with its mid-edge nodes), and
+  `validate()` of each region in name order. Nothing else is tagged, so a skin triangle in no tag, on no
+  interface side and on no shared face fails the region's
   `Watertightness`, as a tagged triangle inside the region does. A side node the region does not use is written
   out of range for its `Index` check to name. `failing_region(&VolumeMesh, &[Interface])
   -> Option<(String, Report)>` is the first of those regions whose report fails a check or did not run every

@@ -1,11 +1,23 @@
 //! The build script's own output (plan #2794, #2838).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// The file holding the build script's stdout. Cargo 1.100's build-dir layout keeps it at
+/// `build/<pkg>/<hash>/run/stdout` beside `out/`; the older layout at `build/<pkg>-<hash>/output`.
+fn build_output() -> PathBuf {
+    let unit = Path::new(env!("OUT_DIR")).parent().unwrap();
+    let new = unit.join("run").join("stdout");
+    if new.exists() {
+        new
+    } else {
+        unit.join("output")
+    }
+}
 
 /// oracle: property (Cargo treats a missing `rerun-if-changed` path as always stale, so every watched path must exist).
 #[test]
 fn every_watched_path_exists() {
-    let output = Path::new(env!("OUT_DIR")).parent().unwrap().join("output");
+    let output = build_output();
     let text = std::fs::read_to_string(&output).unwrap();
     let watched: Vec<&str> = text
         .lines()
@@ -38,7 +50,7 @@ fn watches_refs_heads() {
     );
     // `--git-path` is relative to the directory git runs in: the build script runs it in the toplevel.
     let want = Path::new(&top).join(git_in(&top, &["rev-parse", "--git-path", "refs/heads"]));
-    let output = Path::new(env!("OUT_DIR")).parent().unwrap().join("output");
+    let output = build_output();
     let text = std::fs::read_to_string(&output).unwrap();
     let hit = text
         .lines()
@@ -51,7 +63,7 @@ fn watches_refs_heads() {
 /// oracle: url https://doc.rust-lang.org/cargo/reference/build-scripts.html#rerun-if-changed (a path named twice is redundant; one line ending in `refs/heads` is the branch directory).
 #[test]
 fn refs_heads_is_watched_once() {
-    let output = Path::new(env!("OUT_DIR")).parent().unwrap().join("output");
+    let output = build_output();
     let text = std::fs::read_to_string(&output).unwrap();
     let n = text
         .lines()

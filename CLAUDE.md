@@ -1,5 +1,7 @@
 # rumi (agent entry)
 
+For any AI agent, not only Claude: `AGENTS.md` is a link to this file. Edit this one.
+
 rumi = Rust Unified Multi-physics Implementation (formerly stopkit; crates `rumi-<name>`, ADR-0015).
 Rust workspace for the geometry, meshing and thermal-structural side of STOP (structural-thermal-optical
 performance) analysis. phos-core (`ELEOptics/phos-core`, formerly aurora) builds the optical side on top
@@ -15,13 +17,15 @@ Before geometry, mesh or solver code, read `CONVENTIONS.md`. Before researching 
   `members` in `Cargo.toml` (`crates/<name>`, package name = directory name).
 - Bootstrap a clone: `scripts/setup.sh` once per clone, and again whenever the gate's tools are missing. Idempotent:
   git hooks, the Gmsh venv, CalculiX (via micromamba), cargo-deny, `uv`, and a `.env` check; prints a summary.
-  Needs python3, cargo and Homebrew. Gmsh and CalculiX tests fail, never skip, without it.
-- Gmsh `PATH`, in every shell that runs the tests: `export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"`
+  Needs python3, cargo and Homebrew (on Linux: `uv`, `micromamba` and the packages in `CONTRIBUTING.md`). Gmsh and
+  CalculiX tests fail, never skip, without it.
+- Gmsh `PATH`, for a plain `cargo test` or `rumi` (`scripts/check.sh` sets it itself): `export PATH="$PWD/tools/oracle-gmsh/.venv/bin:$PATH"`
   (`tools/oracle-gmsh/README.md`).
 - Onshape (`tools/oracle-onshape/mass.py`): `ONSHAPE_ACCESS_KEY` and `ONSHAPE_SECRET_KEY` in the environment or the
   repo-root `.env` (gitignored, mode 600, one per clone; the script refuses if git does not ignore it).
 - Tests: `cargo test --workspace`
 - Everything CI runs: `scripts/check.sh` (bare-`#[ignore]` check, `scripts/lint-predicates.sh`, `scripts/check-immutable.sh`, `scripts/test-scripts.sh`, licenses, fmt, clippy `-D warnings`, `cargo check --release --workspace --all-targets`, test, rustdoc `-D warnings`, docs site build).
+- Release to crates.io: a person, never an agent (`dev_docs/releasing.md`, ADR-0102).
 - Run an analysis with `rumi`: `rumi <tool> <request.json> [--runs <dir>]` (`rumi tools` lists them); stdio MCP
   servers `rumi-mcp-mesh`, `rumi-mcp-thermal`, `rumi-mcp-structural`; `docs/agent-guide.md`.
 - Fast gate, per work item and before each `farm push` (which runs no check): `scripts/check.sh --fast` (the
@@ -38,15 +42,15 @@ Keep this section to commands. No counts or dated measurements: they rot.
 
 ## Workflow
 
-Parallel waves: off
+Parallel waves: max 2
 
 Director: on MacMini2 MacMini1
 
 On top of `agent_docs/agents/workflow.md`:
 
-- CI does not gate: `ci.yml` is `workflow_dispatch` only (flaky; human, 2026-10-05). Wherever
-  `workflow.md` says "CI green", read: full `scripts/check.sh` green locally, run by the orchestrator
-  before each push.
+- `ci.yml` runs `scripts/check.sh` on every pull request once the repository is public; its job is skipped while
+  it is private, to use no runner minutes (human, 2026-12-26). Until then, wherever `workflow.md` says
+  "CI green", read: full `scripts/check.sh` green locally, run by the orchestrator before each push.
 - Roadmap backlog ids (`E4-06`) are stable names; cite them in issues, specs and ADRs.
 - `[SPEC]` backlog item: a spec work item writes `agent_docs/specs/<id>-<slug>.md` from its template
   first; the human approves it on the issue; the implementing items run `After` it (ADR-0012).

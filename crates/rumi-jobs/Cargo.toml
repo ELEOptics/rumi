@@ -1,9 +1,9 @@
 [package]
 name = "rumi-jobs"
-version = "0.1.0"
-description = "Run directories keyed by input hash, with a provenance manifest (ADR-0010)"
+version.workspace = true
+description = "Run directories named by a hash of their inputs, with a record of what made them. Part of rumi: start with rumi-fea or rumi-cli"
 edition.workspace = true
-license-file.workspace = true
+license.workspace = true
 publish.workspace = true
 repository.workspace = true
 rust-version.workspace = true

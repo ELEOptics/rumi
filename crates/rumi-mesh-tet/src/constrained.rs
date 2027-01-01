@@ -8,15 +8,18 @@
 //! `rumi-predicates`.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::hash::BuildHasher;
 
 use rumi_core::Point3;
-use rumi_predicates::{Orientation, insphere_sos, orient3d};
+use rumi_predicates::{Orientation, insphere, insphere_sos, orient3d};
 
 use crate::flip::facet;
+use crate::fold::{FastMap, FastSet};
+use crate::locate::Steps;
 use crate::recover::Store;
 use crate::subdivide::circumcircle;
 use crate::triangulation::{INFINITE, Tet, TetId, Triangulation};
-use crate::within_coincident;
+use crate::{Search, TetError, within_coincident};
 
 /// The walls a refused point encroaches or lies on or past: sorted node-id keys.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -78,44 +81,72 @@ impl Store {
         segments: &HashSet<[u32; 2]>,
     ) -> Walled {
         let walls: HashSet<[u32; 3]> = self.tris.iter().map(|&t| sorted(t)).collect();
-        self.insert_walled_with(p, from, segments, &walls, &mut Changed::default())
+        self.insert_walled_with(p, from, segments, &walls, &mut Changed::default(), false)
+    }
+
+    /// [`Store::insert_walled_within`] with the default limit.
+    #[cfg(test)]
+    pub(crate) fn insert_walled_with(
+        &mut self,
+        p: Point3,
+        from: TetId,
+        segments: &HashSet<[u32; 2], impl BuildHasher>,
+        walls: &HashSet<[u32; 3], impl BuildHasher>,
+        changed: &mut Changed,
+        keep_delaunay: bool,
+    ) -> Walled {
+        let limit = crate::DEFAULT_SEARCH_STEPS_PER_TET;
+        self.insert_walled_within(p, from, segments, walls, changed, keep_delaunay, limit)
+            .expect("a walk that ends")
     }
 
     /// [`Store::insert_walled`] with `walls`, every triangle of `self.tris` as a set (sorted node ids), given instead of
     /// rebuilt. When the point goes in, `changed` says which tets the insertion replaced and made ([`Changed`]); else it
     /// is left empty.
-    pub(crate) fn insert_walled_with(
+    ///
+    /// With `keep_delaunay` (the frozen driver, spec E4-09 as amended by CR #3223), the point is also refused, with no
+    /// wall named, when a new face would not be locally Delaunay: `p` and an edge that two boundary facets of the cavity
+    /// share, with the far node of one facet strictly inside the circumsphere (`insphere`) of `p`'s new tet on the
+    /// other. That happens only across a reflex wedge of walls, where Bowyer-Watson's lemma does not hold; elsewhere
+    /// the new faces are locally Delaunay and the test never refuses.
+    ///
+    /// The walk takes at most `limit` steps for each tet stored: past them it is [`TetError::Circling`], with nothing changed.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn insert_walled_within(
         &mut self,
         p: Point3,
         from: TetId,
-        segments: &HashSet<[u32; 2]>,
-        walls: &HashSet<[u32; 3]>,
+        segments: &HashSet<[u32; 2], impl BuildHasher>,
+        walls: &HashSet<[u32; 3], impl BuildHasher>,
         changed: &mut Changed,
-    ) -> Walled {
+        keep_delaunay: bool,
+        limit: u32,
+    ) -> Result<Walled, TetError> {
         changed.gone.clear();
         changed.fresh.clear();
         changed.moved.clear();
         let tri = &mut self.tri;
         let x = tri.points.len() as u32;
-        let seed = match walk(tri, walls, from, p) {
+        let seed = match walk(tri, walls, from, p, limit)? {
             Walk::Found(t) => t,
             Walk::Wall(f) => {
                 let mut e = Encroached::default();
                 e.subfacets.push(f);
                 outline(tri, p, &[f], segments, &mut e);
-                return Walled::Refused(e);
+                return Ok(Walled::Refused(e));
             }
-            Walk::Outside => return Walled::Refused(Encroached::default()),
+            Walk::Outside => return Ok(Walled::Refused(Encroached::default())),
         };
         if let Some(&v) = tri.tets[seed as usize]
             .v
             .iter()
             .find(|&&v| within_coincident(&tri.points[v as usize], &p))
         {
-            return Walled::Coincident(v);
+            return Ok(Walled::Coincident(v));
         }
         // The cavity: the seed, and every tet across a non-wall facet whose circumsphere holds `p`.
-        let mut in_cavity: HashSet<TetId> = HashSet::from([seed]);
+        let mut in_cavity: FastSet<TetId> = FastSet::default();
+        in_cavity.insert(seed);
         let mut cavity = vec![seed];
         let mut k = 0;
         while k < cavity.len() {
@@ -183,21 +214,24 @@ impl Store {
         e.subfacets.sort_unstable();
         e.subfacets.dedup();
         if !e.subfacets.is_empty() || !e.subsegments.is_empty() {
-            return Walled::Refused(e);
+            return Ok(Walled::Refused(e));
+        }
+        if keep_delaunay && breaks_a_new_face(tri, p, &boundary) {
+            return Ok(Walled::Refused(Encroached::default()));
         }
         if let Some(v) = cavity
             .iter()
             .flat_map(|&t| tri.tets[t as usize].v)
             .find(|&v| v != INFINITE && within_coincident(&tri.points[v as usize], &p))
         {
-            return Walled::Coincident(v);
+            return Ok(Walled::Coincident(v));
         }
         tri.points.push(p);
         changed
             .gone
             .extend(cavity.iter().map(|&t| tri.tets[t as usize].v));
         retriangulate(tri, x, &cavity, &boundary, changed);
-        Walled::Inserted(x)
+        Ok(Walled::Inserted(x))
     }
     /// Insert `p`, a point on the walls `open` (spec E4-08 steps 4 and 5): the walls it splits. Those walls pass: the
     /// cavity floods by `insphere_sos` across them on both sides, and, since every wall of a solid on the convex hull
@@ -234,7 +268,7 @@ impl Store {
         p: Point3,
         seed: TetId,
         open: &[[u32; 3]],
-        walls: &HashSet<[u32; 3]>,
+        walls: &HashSet<[u32; 3], impl BuildHasher>,
     ) -> Result<Fan, Walled> {
         let open: HashSet<[u32; 3]> = open.iter().map(|&t| sorted(t)).collect();
         // A wall is a triangle of the kept set that is not open.
@@ -526,13 +560,22 @@ enum Walk {
 }
 
 /// The remembering stochastic walk of `locate`, refusing to cross a wall.
-fn walk(tri: &Triangulation, walls: &HashSet<[u32; 3]>, from: TetId, p: Point3) -> Walk {
+/// [`TetError::Circling`] after `limit` steps for each tet stored.
+fn walk(
+    tri: &Triangulation,
+    walls: &HashSet<[u32; 3], impl BuildHasher>,
+    from: TetId,
+    p: Point3,
+    limit: u32,
+) -> Result<Walk, TetError> {
     let mut cur = from;
     if tri.tets[cur as usize].is_ghost() {
         cur = tri.tets[cur as usize].adj[3];
     }
     let mut rng: u32 = 0x9E37_79B9;
+    let mut steps = Steps::new(Search::Place, limit, tri.tets.len());
     'walk: loop {
+        steps.step()?;
         let tet = &tri.tets[cur as usize];
         rng ^= rng << 13;
         rng ^= rng >> 17;
@@ -545,23 +588,58 @@ fn walk(tri: &Triangulation, walls: &HashSet<[u32; 3]>, from: TetId, p: Point3) 
             if orient3d(v[0], v[1], v[2], v[3]) == Orientation::Negative {
                 let key = facet(tet.v, i);
                 if walls.contains(&key) {
-                    return Walk::Wall(key);
+                    return Ok(Walk::Wall(key));
                 }
                 let next = tet.adj[i];
                 if tri.tets[next as usize].is_ghost() {
-                    return Walk::Outside;
+                    return Ok(Walk::Outside);
                 }
                 cur = next;
                 continue 'walk;
             }
         }
-        return Walk::Found(cur);
+        return Ok(Walk::Found(cur));
     }
 }
 
 fn sorted(mut t: [u32; 3]) -> [u32; 3] {
     t.sort_unstable();
     t
+}
+
+/// Whether a new face of the insertion of `p` (`p` and an edge two boundary facets of the cavity share) would not be
+/// locally Delaunay: the far node of one facet strictly inside the circumsphere of the new tet on the other (CR #3223).
+/// `boundary` is the cavity's (cavity tet, slot, outside tet, slot back); a facet `p` does not see strictly is skipped
+/// (the caller refuses those).
+fn breaks_a_new_face(
+    tri: &Triangulation,
+    p: Point3,
+    boundary: &[(TetId, usize, TetId, usize)],
+) -> bool {
+    let mut by_edge: FastMap<[u32; 2], Vec<([Point3; 4], u32)>> = FastMap::default();
+    for &(t, i, _, _) in boundary {
+        let tet = tri.tets[t as usize];
+        let mut q = tet.v.map(|j| tri.points[j as usize]);
+        q[i] = p;
+        if orient3d(q[0], q[1], q[2], q[3]) != Orientation::Positive {
+            continue;
+        }
+        let f: Vec<u32> = (0..4).filter(|&k| k != i).map(|k| tet.v[k]).collect();
+        for a in 0..3 {
+            let (u, w) = (f[a], f[(a + 1) % 3]);
+            by_edge
+                .entry([u.min(w), u.max(w)])
+                .or_default()
+                .push((q, f[(a + 2) % 3]));
+        }
+    }
+    by_edge.values().filter(|l| l.len() == 2).any(|l| {
+        [(0, 1), (1, 0)].iter().any(|&(x, y)| {
+            let (q, b) = (l[x].0, l[y].1);
+            b != INFINITE
+                && insphere(q[0], q[1], q[2], q[3], tri.points[b as usize]) == Orientation::Positive
+        })
+    })
 }
 
 /// Whether the finite tet or ghost `t` conflicts with `p`, the new vertex `x`: `insphere_sos` `Positive` (ids are the
@@ -620,7 +698,7 @@ fn outline(
     tri: &Triangulation,
     p: Point3,
     facets: &[[u32; 3]],
-    segments: &HashSet<[u32; 2]>,
+    segments: &HashSet<[u32; 2], impl BuildHasher>,
     e: &mut Encroached,
 ) {
     for f in facets {
@@ -684,7 +762,7 @@ fn retriangulate(
         .find(|&&id| !tri.tets[id as usize].is_ghost())
         .expect("a new point makes a finite tet");
     // Link the new tets to each other across the facets that hold `x`.
-    let mut open: HashMap<[u32; 3], (TetId, usize)> = HashMap::new();
+    let mut open: FastMap<[u32; 3], (TetId, usize)> = FastMap::default();
     for &id in &fresh {
         for i in 0..4 {
             if tri.tets[id as usize].v[i] == x {
@@ -707,11 +785,7 @@ fn retriangulate(
             tri.tets[f as usize] = moved;
             changed.moved.push((last, f));
             for n in moved.adj {
-                for j in 0..4 {
-                    if tri.tets[n as usize].adj[j] == last {
-                        tri.tets[n as usize].adj[j] = f;
-                    }
-                }
+                tri.tets[n as usize].replace_adj(last, f);
             }
         }
         tri.tets.pop();
@@ -1096,6 +1170,7 @@ mod tests {
             .expect("a tet on the floor");
         let side = sorted([0, 1, 3]);
         let mut s = Store {
+            swapped: Default::default(),
             tri,
             tris: vec![floor, side],
         };
@@ -1110,5 +1185,45 @@ mod tests {
         };
         assert_eq!(e.subfacets, vec![side]);
         assert_eq!((s.tri.points, s.tri.tets, s.tris), (points, tets, tris));
+    }
+
+    /// Given a store with a fault, where the facets of its inner tets lead round in a circle; when a point is to be added inside; then the
+    /// search ends at its limit times the tets stored, with an error that has the search, the steps and the limit, and the store is as it was.
+    /// oracle: spec E4-06, step 3: a walk of more steps than the caller's limit times the tets stored is `Circling`
+    #[test]
+    fn a_walled_walk_that_goes_in_circles_ends_at_its_limit() {
+        let corners = [p(0., 0., 0.), p(8., 0., 0.), p(0., 8., 0.), p(0., 0., 8.)];
+        let mut tri = Triangulation::from_first_tet(&corners).expect("a tet");
+        tri.insert(p(1., 1., 1.));
+        let inner: Vec<TetId> = (0..tri.tets.len() as TetId)
+            .filter(|&i| !tri.tets[i as usize].is_ghost())
+            .collect();
+        for (k, &i) in inner.iter().enumerate() {
+            tri.tets[i as usize].adj = [inner[(k + 1) % inner.len()]; 4];
+        }
+        let mut s = Store {
+            tri,
+            tris: Vec::new(),
+            swapped: Default::default(),
+        };
+        let before = (s.tri.points.clone(), s.tri.tets.clone());
+        for limit in [1, 4] {
+            let got = s.insert_walled_within(
+                p(-3., -3., -3.),
+                inner[0],
+                &HashSet::<[u32; 2]>::new(),
+                &HashSet::<[u32; 3]>::new(),
+                &mut Changed::default(),
+                true,
+                limit,
+            );
+            let circling = TetError::Circling {
+                search: Search::Place,
+                steps: u64::from(limit) * before.1.len() as u64,
+                limit,
+            };
+            assert_eq!(got, Err(circling));
+            assert_eq!((s.tri.points.clone(), s.tri.tets.clone()), before);
+        }
     }
 }

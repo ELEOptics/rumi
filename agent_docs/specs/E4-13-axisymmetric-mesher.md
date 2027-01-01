@@ -22,6 +22,12 @@
   halving and the all-tet run's own change under its last halving, not twice the hex change alone. With the exact
   quad mean the hex run converges faster than the Tet10 run, and twice its change (0.71e-6 mm on the back cap's
   `u_z`) fell under the Tet10 run's own change; the back cap's `u_z` is 1.17e-6 mm off, against 2.0e-6 mm.
+- 2026-12-19: R9's band widened by a stated rule by the user, "Widen by a stated rule" (to the director, CR [#3376],
+  ADR-0086; the roadmap edit is the director's): twice the larger of the hex run's change and the Tet10 run's change,
+  not the larger of twice the hex change and the Tet10 change. The flat-face rules (CR [#3375], ADR-0085) leave the
+  hex runs bit-identical and move the Tet10 reference: its extrapolated back-cap `u_z` by 1.6e-9 mm (7 ppm), its change
+  down 3.4% (1.3714e-6 to 1.3254e-6 mm). The back cap's `u_z`, already at 96.6% of its band (1.3249e-6 mm off), went
+  0.08% past it. Under the rule it is 1.33e-6 mm off against 2.65e-6.
 - Source: Gordon and Hall, "Construction of curvilinear co-ordinate systems and applications to mesh generation",
   Int. J. Numer. Meth. Eng. 7 (1973) 461-477 (transfinite interpolation, the bilinearly blended Coons map);
   Thompson, Soni and Weatherill (eds.), Handbook of Grid Generation, CRC 1999, ch. 3 (algebraic grids; a
@@ -39,7 +45,7 @@ R9 puts hexahedral lenses in a tetrahedral barrel. This spec covers the lens alo
 `rumi_parts::CappedDisc`, a solid of revolution, so its mesh is its half-section in `(r, z)` mapped onto structured
 quads and revolved. Quads revolve into Hex8; the quads on the axis revolve into Wedge6, because their axis edge
 collapses to a line. No triangulation, no Delaunay step: a structured map has no CDT to fail (the defect the
-Cooke barrel found in `rumi-mesh-tet`, 2026-12-09, cannot occur here). Ties to the barrel are row AX's.
+Cooke barrel found in `rumi-mesh-tet`, 2026-12-09, cannot occur here). Ties to the barrel came with row AX (plan [#3390]).
 
 ## Inputs and preconditions
 
@@ -125,16 +131,17 @@ tags as the parts' (spec E4-18), never renumbered. No new convention.
   every other face insulated, solved with `rumi_fem::solve_conduction` on the hex mesh at `h` and `h / 2` and on
   `mesh_parts`' Tet10 at the same two sizes, which `solve_conduction` solves as Tet4 on its corners (ADR-0024: a
   thermal run on a Tet10 mesh has Tet4's accuracy), so the thermal reference is in effect Tet4; the mean temperature on each cap tag differs from the Tet10 value
-  extrapolated (Richardson, order 2) by at most the band: the larger of twice the hex run's own change under the
-  halving and the Tet10 run's own change under its last halving (R17's rule, the user 2026-12-08: "a run that barely
-  changes otherwise gets a band below the reference's own error"). A cap's mean is area-weighted, a quad's value the
+  extrapolated (Richardson, order 2) by at most the band: twice the larger of the hex run's own change under the
+  halving and the Tet10 run's own change under its last halving (ADR-0086, CR [#3376]; until then the larger of
+  twice the hex change and the Tet10 change, R17's rule, the user 2026-12-08: "a run that barely changes otherwise gets
+  a band below the reference's own error"). A cap's mean is area-weighted, a quad's value the
   mean of its four corners (exact for a bilinear field). The same with
   `rumi_fem::solve_elastic` (quadratic on the Tet10 mesh) from that field, the rim held in `z` and two nodes of the seat's outer circle held
   statically determinately in `x`/`y`, on each cap's mean `u_z`. The held rim meets the free seat at 90 degrees
   (no singular term) and the free back cap at about 105 degrees, where the field goes as `r^(pi / (2 omega))`, about
   `r^0.86`; the free seat meets the free front cap at about 193 degrees (`r^0.93`). So a cap mean converges at about
   order 1.7, not 2: Richardson at order 2 misplaces the Tet value by about a quarter of its change, which the band,
-  no narrower than that change, covers (corrected 2026-12-09 after review; the first statement said 75 degrees and order 2). (`run_static` refuses hexes until row AX: this
+  no narrower than that change, covers (corrected 2026-12-09 after review; the first statement said 75 degrees and order 2). (`run_static` refused hexes until row AX: this
   test calls `rumi-fem`, not the run.)
 - Checkers run: the new two on every mesh the tests build; `Check::CellJacobian` also on AP's scripted bricks.
 - Corpus impact: none (no STEP is read).
@@ -142,4 +149,9 @@ tags as the parts' (spec E4-18), never renumbered. No new convention.
 ## Out of scope
 
 A `Disc` with pads (not axisymmetric: refused as `InvalidInput`), a `Barrel`, any STEP input, Hex20 or Wedge15,
-butterfly (O-grid) axis blocks, ties to a tet mesh (row AX), the MCP `mesh` tool (row AX), stress on hexes (row AX).
+butterfly (O-grid) axis blocks, and what row AX brought later: ties to a tet mesh, `hex_solids` of the MCP `mesh` tool, stress on hexes
+(plan [#3390]).
+
+[#3375]: https://github.com/ELEOptics/rumi/issues/3375
+[#3376]: https://github.com/ELEOptics/rumi/issues/3376
+[#3390]: https://github.com/ELEOptics/rumi/issues/3390

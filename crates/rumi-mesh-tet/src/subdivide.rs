@@ -7,17 +7,18 @@
 //! node Delaunay, in the patch's plane too (the flood makes it the in-plane Delaunay triangulation when nothing
 //! encroaches a subfacet), so no flip follows.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use rumi_core::tolerance::{MESH_ANGLE, PLANAR_SNAP};
+use rumi_core::tolerance::{FEATURE_ANGLE, PLANAR_SNAP};
 use rumi_core::{Length, Point3};
 use rumi_predicates::{Orientation, orient3d};
 
 use crate::constrained::{Encroached, Walled};
 use crate::flip::Place;
+use crate::fold::FastSet;
 use crate::recover::{RecoveredPatch, Steiner, Store};
 use crate::triangulation::TetId;
-use crate::{Recovered, within_coincident};
+use crate::{Recovered, TetError, within_coincident};
 
 /// Why a boundary split did nothing (the store is unchanged).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +35,8 @@ pub(crate) enum Refused {
     Blocked(Encroached),
     /// The store could not take the point.
     Failed,
+    /// The search for the point's tet went in circles ([`TetError::Circling`]).
+    Circling(TetError),
 }
 
 /// The store `recover` kept with the patches that represent the surface in it: what the splits change together.
@@ -49,9 +52,9 @@ pub(crate) struct Complex {
     /// of the wall's own nodes.
     pub(crate) planes: Vec<Option<(V3, V3)>>,
     /// The subsegments, as [`Complex::subsegments`] finds them: kept across the splits, rebuilt after in-plane flips.
-    pub(crate) segs: HashSet<[u32; 2]>,
+    pub(crate) segs: FastSet<[u32; 2]>,
     /// The walls (sorted node ids): `store.tris` as a set, kept across the splits.
-    pub(crate) walls: HashSet<[u32; 3]>,
+    pub(crate) walls: FastSet<[u32; 3]>,
 }
 
 pub(crate) type V3 = [f64; 3];
@@ -118,7 +121,7 @@ impl Complex {
             patches: r.patches.clone(),
             shells: BTreeMap::new(),
             planes: Vec::new(),
-            segs: HashSet::new(),
+            segs: FastSet::default(),
             walls: r.store.tris.iter().map(|&t| key3(t)).collect(),
         };
         c.segs = c.subsegments();
@@ -174,7 +177,7 @@ impl Complex {
     }
 
     /// The subsegments: edges used by exactly one triangle of their patch, sorted node pairs.
-    pub(crate) fn subsegments(&self) -> HashSet<[u32; 2]> {
+    pub(crate) fn subsegments(&self) -> FastSet<[u32; 2]> {
         self.patches.iter().flat_map(Self::outline).collect()
     }
 
@@ -205,19 +208,39 @@ impl Complex {
         out
     }
 
+    /// [`Self::incident`] of every edge at once, each list in `incident`'s order (the patches', then the triangles'):
+    /// for a caller that reads many edges of one state, where a scan of every triangle per edge is quadratic. Read it
+    /// by key only: its own order is the hasher's.
+    fn by_edge(&self) -> HashMap<[u32; 2], Vec<(usize, [u32; 3])>> {
+        let mut index: HashMap<[u32; 2], Vec<(usize, [u32; 3])>> = HashMap::new();
+        for (i, p) in self.patches.iter().enumerate() {
+            for t in &p.triangles {
+                let t = to_u32(*t);
+                for k in 0..3 {
+                    index
+                        .entry(key2(t[k], t[(k + 1) % 3]))
+                        .or_default()
+                        .push((i, t));
+                }
+            }
+        }
+        index
+    }
+
     fn normal(&self, t: [u32; 3]) -> V3 {
         let [a, b, c] = t.map(|v| self.pt(v));
         cross(sub(b, a), sub(c, a))
     }
 
     /// Spec E4-08 step 4: the acute vertices, each with the length of its shortest subsegment. A *feature* subsegment has
-    /// two faces of different tags, or whose outward normals differ by more than `MESH_ANGLE`; an acute vertex is a node
+    /// two faces of different tags, or whose outward normals differ by more than `FEATURE_ANGLE`; an acute vertex is a node
     /// where two feature subsegments leave at an angle below 90 degrees (`dot > PLANAR_SNAP * max(|u|, |w|)`).
     fn acute_vertices(&self) -> BTreeMap<u32, f64> {
         let mut segs: Vec<[u32; 2]> = self.subsegments().into_iter().collect();
         segs.sort_unstable();
         let mut shortest: BTreeMap<u32, f64> = BTreeMap::new();
         let mut leaving: BTreeMap<u32, Vec<V3>> = BTreeMap::new();
+        let by_edge = self.by_edge();
         for s in segs {
             let [pa, pb] = s.map(|v| self.pt(v));
             let len = norm(sub(pb, pa));
@@ -225,12 +248,12 @@ impl Complex {
                 let e = shortest.entry(v).or_insert(len);
                 *e = e.min(len);
             }
-            let inc = self.incident(s);
+            let inc = by_edge.get(&s).map_or(&[][..], Vec::as_slice);
             let feature =
                 inc.len() != 2 || self.patches[inc[0].0].tag != self.patches[inc[1].0].tag || {
                     let (n1, n2) = (self.normal(inc[0].1), self.normal(inc[1].1));
                     let cos = dot(n1, n2) / (norm(n1) * norm(n2));
-                    cos.clamp(-1., 1.).acos() > MESH_ANGLE.radians()
+                    cos.clamp(-1., 1.).acos() > FEATURE_ANGLE.radians()
                 };
             if feature {
                 leaving.entry(s[0]).or_default().push(sub(pb, pa));
@@ -496,7 +519,9 @@ impl Complex {
             if let Some(t) = tri.tets.iter().position(holds) {
                 self.store.tri.last = t as TetId;
             }
-            let (_, place) = self.store.tri.place(at);
+            let (_, place) = (self.store.tri)
+                .place_within(at, crate::DEFAULT_SEARCH_STEPS_PER_TET)
+                .map_err(Refused::Circling)?;
             match place {
                 Place::Edge(e) if f.contains(&e[0]) && f.contains(&e[1]) && !subs.contains(&e) => {
                     self.store
@@ -572,6 +597,45 @@ mod tests {
     use rumi_core::tolerance::COINCIDENT;
     use rumi_mesh::SurfaceMesh;
     use rumi_predicates::{Orientation, insphere};
+    use std::collections::HashSet;
+
+    /// Given a recovered box; when its patches' triangles are indexed by edge; then every edge of every triangle has
+    /// exactly what `incident`'s scan finds for it, in the same order, and an edge of no triangle has nothing.
+    /// oracle: metamorphic the index against the scan it stands in for, on a 30 x 20 x 10 mm box of 12 triangles
+    #[test]
+    fn the_edge_index_reads_what_the_scan_reads() {
+        let (x, y, z) = (30., 20., 10.);
+        let nodes = [
+            [0., 0., 0.],
+            [x, 0., 0.],
+            [x, y, 0.],
+            [0., y, 0.],
+            [0., 0., z],
+            [x, 0., z],
+            [x, y, z],
+            [0., y, z],
+        ];
+        let s = solid(
+            &nodes,
+            &[
+                ("a", &[0, 1, 2, 3]),
+                ("b", &[4, 5, 6, 7]),
+                ("c", &[0, 1, 5, 4]),
+                ("d", &[1, 2, 6, 5]),
+                ("e", &[2, 3, 7, 6]),
+                ("f", &[3, 0, 4, 7]),
+            ],
+        );
+        let c = Complex::new(&crate::recover(&s, &[]).expect("recovers"));
+        let index = c.by_edge();
+        assert_eq!(index.len(), 18, "a closed surface of 12 triangles");
+        for a in 0..8 {
+            for b in a + 1..8 {
+                let read = index.get(&[a, b]).cloned().unwrap_or_default();
+                assert_eq!(read, c.incident([a, b]), "edge {a}-{b}");
+            }
+        }
+    }
 
     // oracle: closed-form: the circumcircle of a right triangle is centred on its hypotenuse's midpoint, radius half it
     #[test]

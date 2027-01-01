@@ -12,7 +12,8 @@ use std::collections::HashMap;
 use rumi_core::Point3;
 use rumi_predicates::{Orientation, insphere_sos, orient3d};
 
-use crate::locate::locate;
+use crate::TetError;
+use crate::locate::locate_within;
 
 /// The vertex id of the point at infinity.
 pub(crate) const INFINITE: u32 = u32::MAX;
@@ -33,6 +34,15 @@ impl Tet {
     /// Whether this tet has the infinite vertex.
     pub(crate) fn is_ghost(&self) -> bool {
         self.v.contains(&INFINITE)
+    }
+
+    /// Repoints every neighbour slot equal to `old` at `new`: the tet that was `old` now lives at `new`.
+    pub(crate) fn replace_adj(&mut self, old: TetId, new: TetId) {
+        for a in &mut self.adj {
+            if *a == old {
+                *a = new;
+            }
+        }
     }
 
     /// The facet opposite slot `i`, as a sorted key.
@@ -61,9 +71,102 @@ pub(crate) struct Triangulation {
     stamp: Vec<u32>,
     /// The latest insertion's number; 0 is no insertion, so a fresh stamp never matches.
     insertions: u32,
+    /// When set, every flip's writes are logged here (row restore-flatten: the restoring step reads the tets a flip
+    /// changed instead of scanning every tet).
+    pub(crate) changes: Option<Changes>,
+}
+
+/// The tet slots the flips wrote since the log was set: a slot whose vertices or neighbours were written (a new tet, an
+/// outside neighbour relinked, a slot a compaction filled, a neighbour of a moved tet) or that a compaction freed, and
+/// each compaction move `(from, to)` in order.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Changes {
+    pub(crate) touched: Vec<TetId>,
+    pub(crate) moved: Vec<(TetId, TetId)>,
+}
+
+#[cfg(test)]
+fn other3(v: [u32; 4], i: usize) -> [u32; 3] {
+    let r: Vec<u32> = (0..4).filter(|&j| j != i).map(|j| v[j]).collect();
+    [r[0], r[1], r[2]]
 }
 
 impl Triangulation {
+    /// A store over `points` from finite tets (each made `Positive`), closed by a ghost on every facet used once.
+    #[cfg(test)]
+    pub(crate) fn from_tets(points: &[Point3], finite: &[[u32; 4]]) -> Self {
+        let mut tets: Vec<Tet> = Vec::new();
+        for &v in finite {
+            let v = match orient3d(
+                points[v[0] as usize],
+                points[v[1] as usize],
+                points[v[2] as usize],
+                points[v[3] as usize],
+            ) {
+                Orientation::Negative => [v[0], v[2], v[1], v[3]],
+                _ => v,
+            };
+            tets.push(Tet {
+                v,
+                adj: [TetId::MAX; 4],
+            });
+        }
+        let key = |mut f: [u32; 3]| {
+            f.sort_unstable();
+            f
+        };
+        let mut uses: HashMap<[u32; 3], usize> = HashMap::new();
+        for t in &tets {
+            for i in 0..4 {
+                *uses.entry(key(other3(t.v, i))).or_default() += 1;
+            }
+        }
+        let mut ghosts = Vec::new();
+        for t in &tets {
+            for i in 0..4 {
+                if uses[&key(other3(t.v, i))] == 1 {
+                    // Wound outward: v[i] on the negative side.
+                    let r = other3(t.v, i);
+                    let p = |n: u32| points[n as usize];
+                    let f = if orient3d(p(r[0]), p(r[1]), p(r[2]), p(t.v[i]))
+                        == Orientation::Negative
+                    {
+                        r
+                    } else {
+                        [r[0], r[2], r[1]]
+                    };
+                    ghosts.push(Tet {
+                        v: [f[0], f[1], f[2], INFINITE],
+                        adj: [TetId::MAX; 4],
+                    });
+                }
+            }
+        }
+        tets.extend(ghosts);
+        let mut open: HashMap<[u32; 3], (usize, usize)> = HashMap::new();
+        for id in 0..tets.len() {
+            for i in 0..4 {
+                let k = key(other3(tets[id].v, i));
+                if let Some((o, j)) = open.remove(&k) {
+                    tets[id].adj[i] = o as TetId;
+                    tets[o].adj[j] = id as TetId;
+                } else {
+                    open.insert(k, (id, i));
+                }
+            }
+        }
+        assert!(open.is_empty(), "the tets close up");
+        let n = tets.len();
+        Triangulation {
+            points: points.to_vec(),
+            tets,
+            last: 0,
+            stamp: vec![0; n],
+            insertions: 0,
+            changes: None,
+        }
+    }
+
     /// The triangulation of the first four points: one live tet and four ghost tets.
     ///
     /// `None` if there are not exactly four points, or they are coplanar (`orient3d` `Zero`).
@@ -107,6 +210,7 @@ impl Triangulation {
             last: 0,
             stamp: Vec::new(),
             insertions: 0,
+            changes: None,
         };
         let ids: Vec<TetId> = (0..t.tets.len() as TetId).collect();
         t.link(&ids, None);
@@ -137,17 +241,28 @@ impl Triangulation {
     /// circumsphere holds `p`, a ghost tet whose facet has `p` strictly outside), and each boundary facet
     /// of the cavity is joined to `p` in a new tet. The ghost shell stays closed. The walk from `last`
     /// finds the first conflicting tet. A `Zero` predicate is resolved by `insphere_sos`, ordered by input index.
+    #[cfg(test)]
     pub(crate) fn insert(&mut self, p: Point3) {
         let x = self.points.len() as u32;
         self.points.push(p);
         self.insert_at(x);
     }
 
-    /// Insert the point already stored as vertex `x` (see [`Self::insert`]).
+    /// [`Self::insert_at_within`] with the default limit.
+    #[cfg(test)]
     pub(crate) fn insert_at(&mut self, x: u32) {
+        self.insert_at_within(x, crate::DEFAULT_SEARCH_STEPS_PER_TET)
+            .expect("a walk that ends");
+    }
+
+    /// Insert the point already stored as vertex `x`, by Bowyer-Watson: the cavity is every tet that conflicts with it (a finite tet
+    /// whose circumsphere holds it, a ghost tet whose facet has it strictly outside), and each boundary facet of the cavity is
+    /// joined to it in a new tet. The ghost shell stays closed. The walk from `last` finds the first conflicting tet, in at most `limit` steps for each
+    /// tet stored ([`TetError::Circling`], with nothing inserted). A `Zero` predicate is resolved by `insphere_sos`, ordered by input index.
+    pub(crate) fn insert_at_within(&mut self, x: u32, limit: u32) -> Result<(), TetError> {
         let p = self.points[x as usize];
         // The tet the walk returns holds `p` (or is the ghost facing it), so it conflicts.
-        let seed = locate(&self.points, &self.tets, self.last, p);
+        let seed = locate_within(&self.points, &self.tets, self.last, p, limit)?;
         debug_assert!(
             self.conflicts(seed, p, x),
             "walk seed {seed} does not conflict with point {x}: a Zero predicate is resolved by insphere_sos"
@@ -233,15 +348,12 @@ impl Triangulation {
                 let moved = self.tets[last as usize];
                 self.tets[f as usize] = moved;
                 for n in moved.adj {
-                    for j in 0..4 {
-                        if self.tets[n as usize].adj[j] == last {
-                            self.tets[n as usize].adj[j] = f;
-                        }
-                    }
+                    self.tets[n as usize].replace_adj(last, f);
                 }
             }
             self.tets.pop();
         }
+        Ok(())
     }
 
     /// Whether tet `t` is in conflict with the new point `p`, the vertex with input index `x`.
@@ -307,6 +419,20 @@ mod tests {
         }
     }
 
+    // oracle: spec the doc comment of `Tet::replace_adj` (every slot equal to `old`, and only those)
+    #[test]
+    fn replace_adj_repoints_every_matching_slot_and_no_other() {
+        let mut t = Tet {
+            v: [0, 1, 2, 3],
+            adj: [5, 7, 5, 9],
+        };
+        t.replace_adj(5, 2);
+        assert_eq!(t.adj, [2, 7, 2, 9]);
+        t.replace_adj(4, 8);
+        assert_eq!(t.adj, [2, 7, 2, 9]);
+        assert_eq!(t.v, [0, 1, 2, 3]);
+    }
+
     #[test]
     fn link_leaves_the_skipped_facets_alone() {
         let none = TetId::MAX;
@@ -317,6 +443,7 @@ mod tests {
             last: 0,
             stamp: Vec::new(),
             insertions: 0,
+            changes: None,
         };
         // They share the facet {1,2,3}, opposite slot 0 in both: no skip pairs it both ways.
         let mut t = make();
@@ -347,6 +474,7 @@ mod tests {
             last: 0,
             stamp: Vec::new(),
             insertions: 0,
+            changes: None,
         };
         t.link(&[0, 1], Some(1));
         assert_eq!(t.tets[0].adj, [1, none, none, none]);

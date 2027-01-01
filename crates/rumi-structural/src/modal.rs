@@ -5,14 +5,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use rumi_core::tolerance::MODAL_MAX_MODES;
+use rumi_core::tolerance::{MODAL_MAX_MODES, MODAL_RESIDUAL};
 use rumi_core::{Density, Error, Length, Ratio};
 use rumi_fem::{BaseShake, Modes, ShakeResponse, Spectrum};
 use rumi_jobs::{Run, RunId};
 use rumi_mesh::{Axis, FacePlane, ModalFields, ShakeFields, VolumeMesh};
+use rumi_validate::SolveFor;
 use serde_json::{Value, json};
 
-use crate::{ElasticMaterial, Mount, failed, owned_constraints, tag_nodes};
+use crate::{ElasticMaterial, Mount, failed, mount, owned_constraints, refuse_folded, tag_nodes};
 
 /// The inputs of [`run_modal`]: a material and a density per region (keyed as
 /// [`crate::StaticInput::materials`]), the supports as a static run takes them, how many modes, and an
@@ -33,7 +34,8 @@ pub struct ModalInput<'a> {
     pub base_shake: Option<&'a BaseShake>,
 }
 
-/// [`run_modal_on_mesh`] after it opens `mesh_run`'s mesh with `rumi_mesh_gmsh::open_mesh`.
+/// [`run_modal_on_mesh`] after it opens `mesh_run`'s mesh with `rumi_mesh_gmsh::open_mesh`, whose refusal is
+/// `Error::Failed` (`mesh run`).
 pub fn run_modal(mesh_run: &RunId, input: &ModalInput, runs_root: &Path) -> Result<RunId, Error> {
     let mesh = rumi_mesh_gmsh::open_mesh(&runs_root.join(mesh_run.as_str()))
         .map_err(|e| failed("mesh run", e.to_string()))?;
@@ -100,19 +102,9 @@ fn supports_bytes(
         .iter()
         .map(|(p, a)| json!({"plane_axis": format!("{:?}", p.axis), "at_mm": p.at.value(), "fixes": format!("{a:?}")}))
         .collect();
-    let mm = |u: &[Option<Length>; 3]| u.map(|c| c.map(|c| c.value()));
-    let mounts_json: Vec<Value> = mounts
-        .iter()
-        .map(|m| match m {
-            Mount::Face { name, u } => json!({"face": name, "u_mm": mm(u)}),
-            Mount::Point { at, u } => {
-                json!({"point_mm": [at.x.value(), at.y.value(), at.z.value()], "u_mm": mm(u)})
-            }
-        })
-        .collect();
     Ok((
         serde_json::to_vec(&rollers_json).map_err(json_err)?,
-        serde_json::to_vec(&mounts_json).map_err(json_err)?,
+        serde_json::to_vec(&mount::inputs_json(mounts)).map_err(json_err)?,
     ))
 }
 
@@ -151,7 +143,8 @@ fn shake_json(shake: &BaseShake) -> Value {
 /// Refused before the run starts: a region with no material or no density, or a key naming no region
 /// (`material`); a density that is not positive and finite (`material`); no mode (`modes`); a mount with
 /// a non-zero value, or the cases [`crate::run_static`] refuses for a support (`mount`, `face
-/// selection`); a shake [`BaseShake::check`] refuses (`base shake`). Refused with no run left: a solve
+/// selection`); a shake [`BaseShake::check`] refuses (`base shake`); a Tet10 mesh with an element that a curved
+/// edge folds where the stiffness or the mass matrix reads it (`invalid mesh`, ADR-0099). Refused with no run left: a solve
 /// that fails or more modes than free components (`modal solve`), and a shake of a body with a
 /// rigid-body mode (`base shake`). Run inputs `material`, `density`, `rollers`, `mounts`, `modes` and,
 /// when given, `base_shake`; a repeated request reuses the run.
@@ -159,6 +152,31 @@ pub fn run_modal_on_mesh(
     mesh: &VolumeMesh,
     mesh_run: &RunId,
     input: &ModalInput,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    run_modal_at_most(mesh, mesh_run, input, None, runs_root)
+}
+
+/// [`run_modal_on_mesh`] with the caller's largest `input.modes`: `max_modes`, or `MODAL_MAX_MODES` when `None`. Given, it is a run input,
+/// `max_modes`. The time and the memory of a solve grow with the modes; a model has at most as many as free components.
+pub fn run_modal_at_most(
+    mesh: &VolumeMesh,
+    mesh_run: &RunId,
+    input: &ModalInput,
+    max_modes: Option<u32>,
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    run_modal_to(mesh, mesh_run, input, max_modes, None, runs_root)
+}
+
+/// [`run_modal_at_most`] with modes as accurate as `mode_residual` asks ([`rumi_fem::solve_modes_to`]), or `MODAL_RESIDUAL` when `None`. Given,
+/// it is a run input, `mode_residual`. One that is not above 0 and below 1 is refused before the run starts (`modes`).
+pub fn run_modal_to(
+    mesh: &VolumeMesh,
+    mesh_run: &RunId,
+    input: &ModalInput,
+    max_modes: Option<u32>,
+    mode_residual: Option<Ratio>,
     runs_root: &Path,
 ) -> Result<RunId, Error> {
     let &ModalInput {
@@ -191,13 +209,26 @@ pub fn run_modal_on_mesh(
             "no mode asked: modes must be at least 1".into(),
         ));
     }
-    if count > MODAL_MAX_MODES {
+    if let Some(most) = max_modes.filter(|most| count > *most as usize) {
+        return Err(failed(
+            "modes",
+            format!("{count} modes asked: at most {most}, the max_modes given"),
+        ));
+    }
+    if max_modes.is_none() && count > MODAL_MAX_MODES {
         return Err(failed(
             "modes",
             format!(
                 "{count} modes asked: a modal run computes at most {MODAL_MAX_MODES} \
                  (rumi_core::tolerance::MODAL_MAX_MODES)"
             ),
+        ));
+    }
+    if let Some(r) = mode_residual.filter(|r| !(r.value() > 0.0 && r.value() < 1.0)) {
+        let r = r.value();
+        return Err(failed(
+            "modes",
+            format!("mode_residual: {r:e} must be a number above 0 and below 1"),
         ));
     }
     if let Some(shake) = base_shake {
@@ -241,6 +272,20 @@ pub fn run_modal_on_mesh(
         ("modes", &modes_bytes),
     ];
     inputs.extend(shake_bytes.as_deref().map(|b| ("base_shake", b)));
+    let most_bytes = max_modes.map(|most| most.to_string());
+    inputs.extend(most_bytes.as_deref().map(|b| ("max_modes", b.as_bytes())));
+    let residual_bytes = mode_residual
+        .map(|r| serde_json::to_vec(&r.value()))
+        .transpose()
+        .map_err(json_err)?;
+    inputs.extend(residual_bytes.as_deref().map(|b| ("mode_residual", b)));
+    refuse_folded(
+        mesh,
+        SolveFor::Frequency,
+        "No frequencies can be solved on this mesh: use linear elements, a smaller size or, for a Gmsh mesh, the \
+         in-house mesher. If an older rumi made the mesh with Gmsh, start again from the mesh step: such a mesh is \
+         now repaired",
+    )?;
     let run = Run::start(
         runs_root,
         "rumi-modal",
@@ -257,7 +302,10 @@ pub fn run_modal_on_mesh(
     }
     // A failed build removes its temporary directory, so no partial run is visible.
     let built = (|| {
-        let modes = rumi_fem::solve_modes(mesh, &tet_material, &tet_density, &held, count)
+        let most = max_modes.map_or(MODAL_MAX_MODES, |most| most as usize);
+        let residual = mode_residual.unwrap_or(MODAL_RESIDUAL.ratio());
+        let (material, density) = (&tet_material, &tet_density);
+        let modes = rumi_fem::solve_modes_to(mesh, material, density, &held, count, most, residual)
             .map_err(|e| failed("modal solve", e.to_string()))?;
         let finite = modes.frequency.iter().all(|f| f.value().is_finite())
             && modes
@@ -372,10 +420,12 @@ pub fn run_modal_on_mesh(
             })
             .collect();
 
-        for (name, value) in [
-            ("modes.json", modes_json),
-            ("fields.json", Value::from(fields)),
-        ] {
+        let files = [
+            ("modes.json", Some(modes_json)),
+            ("fields.json", Some(Value::from(fields))),
+            (mount::MOUNTS, mount::near_json(mesh, mounts)),
+        ];
+        for (name, value) in files.into_iter().filter_map(|(n, v)| Some((n, v?))) {
             let text = serde_json::to_vec_pretty(&value).map_err(json_err)?;
             std::fs::write(run.dir.join(name), text)?;
         }

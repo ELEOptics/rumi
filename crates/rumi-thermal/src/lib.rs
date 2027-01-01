@@ -7,13 +7,16 @@ use rumi_core::{
     Conductivity, Error, HeatFlow, HeatFlux, HeatGeneration, HeatTransferCoeff, Length, Point3,
     Temperature,
 };
-pub use rumi_fem::{ConductivityTensor, MaterialFrame};
+pub use rumi_fem::{ConductivityTensor, MaterialFrame, Tie};
 use rumi_jobs::Run;
 pub use rumi_jobs::RunId;
 use rumi_mesh::VolumeMesh;
 pub use rumi_mesh::{Axis, ExportDetail, FacePlane};
 pub use rumi_mesh_gmsh::{ElementOrder, MeshSpec};
 use serde_json::{Map, Value, json};
+
+mod transient;
+pub use transient::{TransientRunInput, run_transient_meshed, run_transient_on_mesh};
 
 /// Meshes `step` with Gmsh at `mesh_size`, fixes the temperature on the faces in each plane of `fixed`,
 /// solves steady conduction with the conductivity `k[region]` in each region's tets and the uniform heat
@@ -368,7 +371,8 @@ pub struct Joint {
 /// this is [`run_steady_meshed_general`]'s run, id and files. A joint with an `h` that is not positive
 /// and finite, or whose interface cannot be split (an unknown region, two regions that do not touch, a
 /// third region on its rim, regions that also touch outside the interface, a pair listed twice), is
-/// `Error::Failed` (`joint`) before the run starts.
+/// `Error::Failed` (`joint`) before the run starts. Joints on a mesh with hexes or wedges are
+/// `Error::NotImplemented`, before the split.
 pub fn run_steady_meshed_joined(
     step: &Path,
     spec: &MeshSpec,
@@ -390,6 +394,7 @@ pub fn run_steady_meshed_joined(
         export,
         tensors,
         joints,
+        &[],
         runs_root,
     )
 }
@@ -405,7 +410,47 @@ pub fn run_steady_on_mesh_joined(
     joints: &[Joint],
     runs_root: &Path,
 ) -> Result<RunId, Error> {
-    steady_run_general(mesh, mesh_run, loads, export, tensors, joints, runs_root)
+    steady_run_general(
+        mesh,
+        mesh_run,
+        loads,
+        export,
+        tensors,
+        joints,
+        &[],
+        runs_root,
+    )
+}
+
+/// [`run_steady_on_mesh_joined`] plus ties (plan 3227, ADR-0079): each [`Tie`] becomes
+/// `rumi_fem::tie_rows` (one component, `Tri3`: conduction solves on the corner nodes, a Tet10 mesh's
+/// included), so each node of a tie's slave tag takes the temperature interpolated on the master tag's
+/// faces (triangles and quads) and carries no reaction of its own: its heat residual moves to the masters that hold a
+/// reaction (`rumi_fem::solve_conduction_constrained`). The ties are looked up on the mesh as split by
+/// `joints`. `ties` is the run input `ties` (slave and master names, in order) only when not empty, so
+/// with none this is [`run_steady_on_mesh_joined`]'s run, id and files.
+///
+/// Refused as `Error::Failed` (`tie`) before the run starts, with no run left: a slave node a fixed face or
+/// plane also holds (`slave node <i> of tie <slave>→<master> is also held by fixed face <tag>`), a node
+/// the slave of two ties (naming both), and what `rumi_fem::tie_rows` refuses (a slave off every master
+/// face's plane by more than `COINCIDENT` or beside every master face by more than the tie's reach, `TIE_REACH`
+/// times the nearest edge; a tag the mesh lacks; a node on both tags); a row clash the solve finds names the ties of both
+/// rows. A master quad is interpolated bilinearly. `Error::NotImplemented`: ties with `tensors`, and a master
+/// quad off its plane by more than `COINCIDENT` (row AY).
+#[allow(clippy::too_many_arguments)] // the issue's signature: the joined run's arguments plus `ties`
+pub fn run_steady_on_mesh_tied(
+    mesh: &VolumeMesh,
+    mesh_run: &RunId,
+    loads: &SteadyLoads,
+    export: ExportDetail,
+    tensors: &BTreeMap<String, ConductivityTensor>,
+    joints: &[Joint],
+    ties: &[Tie],
+    runs_root: &Path,
+) -> Result<RunId, Error> {
+    steady_run_general(
+        mesh, mesh_run, loads, export, tensors, joints, ties, runs_root,
+    )
 }
 
 /// Every region's conductivity as a tensor, and the run input `tensors` makes: the isotropic regions of
@@ -470,7 +515,7 @@ fn steady_run(
 /// The nodes `fixed` holds at a temperature: for each `(plane, t)`, every corner node of every boundary face
 /// tag whose nodes all lie in `plane`, by node id (a Tet10 mesh's mid-edge nodes take their edge's mean,
 /// ADR-0024). A plane with no such face, or a node given two temperatures, is `Error::Failed`
-/// (`face selection`). A mesh with quad faces is `Error::NotImplemented` (row AX of plan 2980). This is the
+/// (`face selection`). A tag's quads count with its triangles (ADR-0088). This is the
 /// selection the steady runs solve with.
 pub fn fixed_nodes(
     mesh: &VolumeMesh,
@@ -485,12 +530,20 @@ fn known_tags(mesh: &VolumeMesh) -> String {
     tags.join(", ")
 }
 
-/// Each boundary tag's distinct nodes.
+/// Each boundary tag's distinct corner nodes, its triangles' and its quads' (ADR-0088).
 fn tag_nodes(mesh: &VolumeMesh) -> BTreeMap<&str, BTreeSet<usize>> {
-    mesh.boundary
-        .iter()
-        .map(|(tag, tris)| (tag.as_str(), tris.iter().flatten().copied().collect()))
+    mesh.face_tags()
+        .into_iter()
+        .map(|tag| (tag, mesh.face_nodes(tag, false).into_iter().collect()))
         .collect()
+}
+
+/// A film, flux or power on a tag with quads: its quads would be silently missing from the load.
+fn refuse_quad_load(mesh: &VolumeMesh, tag: &str, load: &'static str) -> Result<(), Error> {
+    if mesh.boundary_quads.get(tag).is_some_and(|q| !q.is_empty()) {
+        return Err(Error::NotImplemented { what: load });
+    }
+    Ok(())
 }
 
 /// [`fixed_nodes`] and the tags it selected, in plane order, then the tags `fixed_faces` names (each
@@ -501,12 +554,6 @@ fn fixed_selection<'a>(
     fixed_faces: &[(String, Temperature)],
 ) -> Result<(BTreeMap<usize, Temperature>, Vec<&'a str>), Error> {
     let failed = |what, detail: String| Error::Failed { what, detail };
-    if mesh.boundary_quads.values().any(|quads| !quads.is_empty()) {
-        // `tag_nodes` reads triangles only: a quad face would be silently left out of the selection.
-        return Err(Error::NotImplemented {
-            what: "fixed-temperature selection on quad faces (plan 2980, row AX)",
-        });
-    }
     let tag_nodes = tag_nodes(mesh);
 
     let mut fixed_t: BTreeMap<usize, Temperature> = BTreeMap::new();
@@ -553,6 +600,96 @@ fn fixed_selection<'a>(
     Ok((fixed_t, fixed_tags))
 }
 
+/// The films of `convection` as solver faces: each tag must exist, appear once, have a finite non-negative
+/// `h` and a node `fixed_t` does not hold. Shared by the steady and the transient run, so a face is checked
+/// exactly the same in both.
+fn convective_faces(
+    mesh: &VolumeMesh,
+    convection: &[Convection],
+    fixed_t: &BTreeMap<usize, Temperature>,
+) -> Result<Vec<rumi_fem::ConvectiveFace>, Error> {
+    let failed = |what, detail: String| Error::Failed { what, detail };
+    let mut faces = Vec::with_capacity(convection.len());
+    let mut convective: BTreeSet<&str> = BTreeSet::new();
+    for c in convection {
+        if !convective.insert(c.face.as_str()) {
+            return Err(failed(
+                "face selection",
+                format!("{} is convective twice", c.face),
+            ));
+        }
+        refuse_quad_load(mesh, &c.face, "convection on a face with quads (plan 3390)")?;
+        let Some(triangles) = mesh.boundary.get(&c.face) else {
+            let detail = format!("convection on {}, which no boundary face has", c.face);
+            return Err(failed("face selection", detail));
+        };
+        // A negative h moves heat from cold to hot; rumi-fem would solve it (or fail as Singular).
+        let h = c.h.value();
+        let bad_h = if !h.is_finite() {
+            Some("is not finite")
+        } else if h < 0.0 {
+            Some("is negative")
+        } else {
+            None
+        };
+        if let Some(why) = bad_h {
+            let detail = format!("face {}: h = {h} W/(m²·K) {why}", c.face);
+            return Err(failed("convection", detail));
+        }
+        // A tag whose every node is fixed (by name or by other tags' planes): h and T∞ never enter the
+        // solve.
+        if triangles.iter().flatten().all(|n| fixed_t.contains_key(n)) {
+            let detail = format!("{} is both fixed and convective", c.face);
+            return Err(failed("face selection", detail));
+        }
+        faces.push(rumi_fem::ConvectiveFace {
+            triangles: triangles.clone(),
+            h: c.h,
+            t_inf: c.ambient,
+        });
+    }
+    Ok(faces)
+}
+
+/// The `fixed` planes as the run hashes them.
+fn fixed_input(fixed: &[(FacePlane, Temperature)]) -> Result<Vec<u8>, Error> {
+    let list: Vec<Value> = fixed
+        .iter()
+        .map(|(p, t)| json!({"axis": format!("{:?}", p.axis), "at_mm": p.at.value(), "T_K": t.value()}))
+        .collect();
+    serde_json::to_vec(&list).map_err(|e| Error::Failed {
+        what: "json",
+        detail: e.to_string(),
+    })
+}
+
+/// A per-region property (conductivity, density, specific heat) as the run hashes it.
+fn region_input<T: Copy>(m: &BTreeMap<String, T>, value: fn(T) -> f64) -> Result<Vec<u8>, Error> {
+    let map: Map<String, Value> = m
+        .iter()
+        .map(|(r, &c)| (r.clone(), json!(value(c))))
+        .collect();
+    serde_json::to_vec(&map).map_err(|e| Error::Failed {
+        what: "json",
+        detail: e.to_string(),
+    })
+}
+
+/// The films as the run hashes them: in face order, so the order a caller lists them in does not change the
+/// run id (names are distinct, so the order is total; one convection hashes as before).
+fn convection_input(convection: &[Convection]) -> Result<Vec<u8>, Error> {
+    let mut by_face: Vec<&Convection> = convection.iter().collect();
+    by_face.sort_by(|a, b| a.face.cmp(&b.face));
+    let list: Vec<Value> = by_face
+        .iter()
+        .map(|c| json!({"face": c.face, "h_W_m2K": c.h.value(), "ambient_K": c.ambient.value()}))
+        .collect();
+    serde_json::to_vec(&list).map_err(|e| Error::Failed {
+        what: "json",
+        detail: e.to_string(),
+    })
+}
+
 /// Everything after meshing, with ADR-0018's export.
 fn steady_run_with(
     mesh: &VolumeMesh,
@@ -591,12 +728,14 @@ fn steady_run_exporting(
         export,
         &BTreeMap::new(),
         &[],
+        &[],
         runs_root,
     )
 }
 
 /// Everything after meshing: select, solve, write the run. `tensors` empty is the isotropic run, to the
 /// bit; otherwise every region is solved as a tensor (ADR-0065).
+#[allow(clippy::too_many_arguments)]
 fn steady_run_general(
     mesh: &VolumeMesh,
     mesh_run: &RunId,
@@ -604,9 +743,15 @@ fn steady_run_general(
     export: ExportDetail,
     tensors: &BTreeMap<String, ConductivityTensor>,
     joints: &[Joint],
+    ties: &[Tie],
     runs_root: &Path,
 ) -> Result<RunId, Error> {
     let failed = |what, detail: String| Error::Failed { what, detail };
+    if !ties.is_empty() && !tensors.is_empty() {
+        return Err(Error::NotImplemented {
+            what: "a tie with a conductivity tensor (plan 3227: the tensor hub carries no rows)",
+        });
+    }
     // Joints (ADR-0067): the mesh split along each in request order, and everything below on the split
     // mesh. With none, the mesh as given: the run as before, to the bit.
     let split_mesh;
@@ -615,6 +760,12 @@ fn steady_run_general(
     let mesh = if joints.is_empty() {
         mesh
     } else {
+        // `split_interfaces` reads tets only, and would fail with a text about them.
+        if !mesh.hexes.is_empty() || !mesh.wedges.is_empty() {
+            return Err(Error::NotImplemented {
+                what: "a joint on a mesh with hexes or wedges",
+            });
+        }
         for j in joints {
             let h = j.h.value();
             if !h.is_finite() || h <= 0.0 {
@@ -663,44 +814,9 @@ fn steady_run_general(
     let tag_nodes = tag_nodes(mesh);
     let (fixed_t, fixed_tags) = fixed_selection(mesh, fixed, fixed_faces)?;
 
-    let mut faces = Vec::with_capacity(convection.len());
-    let mut convective: BTreeSet<&str> = BTreeSet::new();
-    for c in convection {
-        if !convective.insert(c.face.as_str()) {
-            return Err(failed(
-                "face selection",
-                format!("{} is convective twice", c.face),
-            ));
-        }
-        let Some(triangles) = mesh.boundary.get(&c.face) else {
-            let detail = format!("convection on {}, which no boundary face has", c.face);
-            return Err(failed("face selection", detail));
-        };
-        // A negative h moves heat from cold to hot; rumi-fem would solve it (or fail as Singular).
-        let h = c.h.value();
-        let bad_h = if !h.is_finite() {
-            Some("is not finite")
-        } else if h < 0.0 {
-            Some("is negative")
-        } else {
-            None
-        };
-        if let Some(why) = bad_h {
-            let detail = format!("face {}: h = {h} W/(m²·K) {why}", c.face);
-            return Err(failed("convection", detail));
-        }
-        // A tag whose every node is fixed (by name or by other tags' planes): h and T∞ never enter the
-        // solve.
-        if triangles.iter().flatten().all(|n| fixed_t.contains_key(n)) {
-            let detail = format!("{} is both fixed and convective", c.face);
-            return Err(failed("face selection", detail));
-        }
-        faces.push(rumi_fem::ConvectiveFace {
-            triangles: triangles.clone(),
-            h: c.h,
-            t_inf: c.ambient,
-        });
-    }
+    let tie_rows = tie_constraints(mesh, ties, &fixed_t, &fixed_tags, &tag_nodes)?;
+
+    let faces = convective_faces(mesh, convection, &fixed_t)?;
 
     // Flux faces, then power faces as the uniform flux p / A: `Conduction::flux` is in this order.
     let mut flux_faces = Vec::with_capacity(flux.len() + power.len());
@@ -714,6 +830,12 @@ fn steady_run_general(
             let detail = format!("{face} has a {what} twice");
             return Err(failed("face selection", detail));
         }
+        let what_quads = if what == "flux" {
+            "flux on a face with quads (plan 3390)"
+        } else {
+            "power on a face with quads (plan 3390)"
+        };
+        refuse_quad_load(mesh, face, what_quads)?;
         let Some(triangles) = mesh.boundary.get(face) else {
             let detail = format!(
                 "{what} on {face}, which no boundary face has; known: {}",
@@ -775,27 +897,10 @@ fn steady_run_general(
         }
     }
 
-    let fixed_json: Vec<Value> = fixed
-        .iter()
-        .map(|(p, t)| json!({"axis": format!("{:?}", p.axis), "at_mm": p.at.value(), "T_K": t.value()}))
-        .collect();
-    let fixed_bytes = serde_json::to_vec(&fixed_json).map_err(|e| failed("json", e.to_string()))?;
-    let k_json: Map<String, Value> = k
-        .iter()
-        .map(|(r, c)| (r.clone(), json!(c.value())))
-        .collect();
-    let k_bytes = serde_json::to_vec(&k_json).map_err(|e| failed("json", e.to_string()))?;
+    let fixed_bytes = fixed_input(fixed)?;
+    let k_bytes = region_input(k, Conductivity::value)?;
     let q_bytes = q.value().to_string();
-    // Hashed in face order, so the order a caller lists them in does not change the run id (names are
-    // distinct, so the order is total; one convection hashes as before).
-    let mut by_face: Vec<&Convection> = convection.iter().collect();
-    by_face.sort_by(|a, b| a.face.cmp(&b.face));
-    let convection_json: Vec<Value> = by_face
-        .iter()
-        .map(|c| json!({"face": c.face, "h_W_m2K": c.h.value(), "ambient_K": c.ambient.value()}))
-        .collect();
-    let convection_bytes =
-        serde_json::to_vec(&convection_json).map_err(|e| failed("json", e.to_string()))?;
+    let convection_bytes = convection_input(convection)?;
     let mut inputs: Vec<(&str, &[u8])> = vec![
         ("fixed", &fixed_bytes),
         ("k", &k_bytes),
@@ -868,6 +973,15 @@ fn steady_run_general(
     if !joints.is_empty() {
         inputs.push(("joints", &joints_bytes));
     }
+    // The ties, only when given (in order), so a run without them keeps its id.
+    let ties_list: Vec<Value> = ties
+        .iter()
+        .map(|t| json!({"slave": t.slave, "master": t.master}))
+        .collect();
+    let ties_bytes = serde_json::to_vec(&ties_list).map_err(|e| failed("json", e.to_string()))?;
+    if !ties.is_empty() {
+        inputs.push(("ties", &ties_bytes));
+    }
     // Only when asked for more than ADR-0018's faces, so such a run keeps the id it had before ADR-0062.
     match export {
         ExportDetail::Faces => {}
@@ -895,9 +1009,10 @@ fn steady_run_general(
             .zip(&interfaces)
             .map(|(j, pairs)| rumi_fem::Joint { pairs, h: j.h })
             .collect();
-        // With no joints the joined solves are `solve_conduction_loaded` and `solve_conduction_general`.
+        // With no joints and no ties the joined solves are `solve_conduction_loaded` and
+        // `solve_conduction_general`.
         let sol = if tensor_tet.is_empty() {
-            rumi_fem::solve_conduction_joined(
+            rumi_fem::solve_conduction_constrained(
                 mesh,
                 &k_tet,
                 &source_at,
@@ -905,7 +1020,9 @@ fn steady_run_general(
                 &faces,
                 &flux_faces,
                 &fem_joints,
+                &tie_rows.rows,
             )
+            .map_err(|e| tie_rows.refusal(e))?
         } else {
             rumi_fem::solve_conduction_general_joined(
                 mesh,
@@ -916,27 +1033,9 @@ fn steady_run_general(
                 &flux_faces,
                 &fem_joints,
             )
-        }
-        .map_err(|e| failed("conduction solve", e.to_string()))?;
-
-        let xyz = |n: usize| {
-            let p = mesh.nodes[n];
-            [p.x.value(), p.y.value(), p.z.value()]
+            .map_err(|e| failed("conduction solve", e.to_string()))?
         };
-        let nodal: Vec<Value> = (0..mesh.nodes.len())
-            .map(|n| json!({"id": n, "xyz_mm": xyz(n), "T_K": sol.temperature[n].value()}))
-            .collect();
-        let fields: Map<String, Value> = tag_nodes
-            .iter()
-            .map(|(tag, nodes)| {
-                let field = json!({
-                    "nodes": nodes,
-                    "xyz_mm": nodes.iter().map(|&n| xyz(n)).collect::<Vec<_>>(),
-                    "T_K": nodes.iter().map(|&n| sol.temperature[n].value()).collect::<Vec<_>>(),
-                });
-                (tag.to_string(), field)
-            })
-            .collect();
+
         // A convective tag's flow is its own convective flow (`Conduction::convective`, in `convection`'s
         // order). A fixed node's fixed flow is its reaction less the convective flows there, split equally
         // among the fixed tags it lies on (an edge).
@@ -948,6 +1047,22 @@ fn steady_run_general(
             for (n, q) in per_node {
                 if let Some(f) = fixed_flow.get_mut(n) {
                     *f -= q.value();
+                }
+            }
+        }
+        // The hub moved each slave's whole residual onto its masters, its convective and flux parts too, and
+        // `Conduction` still reports those at the slave: the masters' share of them is not fixed flow.
+        for row in &tie_rows.rows {
+            let at_slave: f64 = sol
+                .convective
+                .iter()
+                .chain(&sol.flux)
+                .filter_map(|per_node| per_node.get(&row.slave.0))
+                .map(|q| q.value())
+                .sum();
+            for &((master, _), c) in &row.terms {
+                if let Some(f) = fixed_flow.get_mut(&master) {
+                    *f -= c * at_slave;
                 }
             }
         }
@@ -981,15 +1096,9 @@ fn steady_run_general(
             reactions.insert(face.clone(), json!(so_far + q));
         }
 
-        for (name, value) in [
-            ("nodal.json", Value::from(nodal)),
-            ("fields.json", Value::from(fields)),
-            ("reactions.json", Value::from(reactions)),
-        ] {
-            let text =
-                serde_json::to_vec_pretty(&value).map_err(|e| failed("json", e.to_string()))?;
-            std::fs::write(run.dir.join(name), text)?;
-        }
+        let text = serde_json::to_vec_pretty(&Value::from(reactions))
+            .map_err(|e| failed("json", e.to_string()))?;
+        std::fs::write(run.dir.join("reactions.json"), text)?;
         // `interfaces.json` (ADR-0067), only with joints: each split's regions, its copies, h and the heat
         // flow through the joint from a to b.
         if !joints.is_empty() {
@@ -1008,22 +1117,14 @@ fn steady_run_general(
                 .map_err(|e| failed("json", e.to_string()))?;
             std::fs::write(run.dir.join("interfaces.json"), text)?;
         }
-        let text = rumi_mesh::write_export_fields(
+        write_field(
+            &run.dir,
             mesh,
-            run.id.as_str(),
-            &[mesh_run.as_str()],
-            &rumi_mesh::ExportFields {
-                temperature: Some(&sol.temperature),
-                displacement: None,
-                stress: None,
-                peak_tensile: None,
-                reactions: &[],
-                detail: export,
-            },
-        );
-        std::fs::write(run.dir.join("export.json"), text)?;
-        let vtk = rumi_mesh::write_vtk(mesh, Some(&sol.temperature), None);
-        std::fs::write(run.dir.join("result.vtk"), vtk)?;
+            &tag_nodes,
+            &sol.temperature,
+            (&run.id, mesh_run),
+            export,
+        )?;
         Ok(())
     })();
     if let Err(e) = built {
@@ -1031,6 +1132,161 @@ fn steady_run_general(
         return Err(e);
     }
     Ok(run.finish()?.id)
+}
+
+/// The rows of a run's ties, and which tie each came from, to name ties in a refusal.
+struct TieRows<'a> {
+    rows: Vec<rumi_fem::Constraint>,
+    /// The tie of each row, as an index of `ties`.
+    tie_of: Vec<usize>,
+    ties: &'a [Tie],
+}
+
+impl TieRows<'_> {
+    fn arrow(&self, tie: usize) -> String {
+        format!("{}→{}", self.ties[tie].slave, self.ties[tie].master)
+    }
+
+    /// `e` from the solve: a row clash is `Error::Failed` (`tie`) naming the ties of its rows, any other
+    /// error `conduction solve`.
+    fn refusal(&self, e: rumi_fem::Error) -> Error {
+        match e {
+            rumi_fem::Error::Constraint {
+                first,
+                second,
+                detail,
+            } if first < self.tie_of.len() => {
+                let names: Vec<String> = [Some(first), second]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|r| self.tie_of.get(r))
+                    .map(|&t| format!("tie {}", self.arrow(t)))
+                    .collect();
+                Error::Failed {
+                    what: "tie",
+                    detail: format!("{}: {detail}", names.join(" and ")),
+                }
+            }
+            e => Error::Failed {
+                what: "conduction solve",
+                detail: e.to_string(),
+            },
+        }
+    }
+}
+
+/// The rows of `ties` on `mesh` (one component, `Tri3`), refused before the solve when a slave node is
+/// also held by a fixed face in `fixed_tags` or is the slave of two ties.
+fn tie_constraints<'a>(
+    mesh: &VolumeMesh,
+    ties: &'a [Tie],
+    fixed_t: &BTreeMap<usize, Temperature>,
+    fixed_tags: &[&str],
+    tag_nodes: &BTreeMap<&str, BTreeSet<usize>>,
+) -> Result<TieRows<'a>, Error> {
+    let failed = |detail: String| Error::Failed {
+        what: "tie",
+        detail,
+    };
+    let mut out = TieRows {
+        rows: Vec::new(),
+        tie_of: Vec::new(),
+        ties,
+    };
+    let mut slave_of: BTreeMap<usize, usize> = BTreeMap::new();
+    for (t, tie) in ties.iter().enumerate() {
+        let rows =
+            rumi_fem::tie_rows(mesh, tie, rumi_fem::Interp::Tri3, 1).map_err(|e| match e {
+                rumi_fem::Error::NotImplemented { what } => Error::NotImplemented { what },
+                // `tie_rows` puts the tie's name in `detail`; its `first` is no row the user gave.
+                rumi_fem::Error::Constraint { detail, .. } => failed(detail),
+                e => failed(e.to_string()),
+            })?;
+        for row in rows {
+            let node = row.slave.0;
+            if let Some(&other) = slave_of.get(&node)
+                && other != t
+            {
+                return Err(failed(format!(
+                    "slave node {node} is the slave of tie {} and of tie {}",
+                    out.arrow(other),
+                    out.arrow(t)
+                )));
+            }
+            slave_of.insert(node, t);
+            if fixed_t.contains_key(&node) {
+                let holder = fixed_tags
+                    .iter()
+                    .find(|tag| tag_nodes[*tag].contains(&node))
+                    .map_or_else(|| format!("node {node}"), |tag| format!("face {tag}"));
+                return Err(failed(format!(
+                    "slave node {node} of tie {} is also held by fixed {holder}",
+                    out.arrow(t)
+                )));
+            }
+            out.rows.push(row);
+            out.tie_of.push(t);
+        }
+    }
+    Ok(out)
+}
+
+/// Writes one temperature field in the steady form into `dir`: `nodal.json`, `fields.json` (each boundary
+/// tag's nodes), `export.json` (ADR-0018, whose `run` is `ids.0` and `upstream` `[ids.1]`) and `result.vtk`.
+/// The steady run writes it at its top level, the transient run in each `t/<key>/`.
+fn write_field(
+    dir: &Path,
+    mesh: &VolumeMesh,
+    tag_nodes: &BTreeMap<&str, BTreeSet<usize>>,
+    temperature: &[Temperature],
+    ids: (&RunId, &RunId),
+    export: ExportDetail,
+) -> Result<(), Error> {
+    let failed = |what, detail: String| Error::Failed { what, detail };
+    let xyz = |n: usize| {
+        let p = mesh.nodes[n];
+        [p.x.value(), p.y.value(), p.z.value()]
+    };
+    let nodal: Vec<Value> = (0..mesh.nodes.len())
+        .map(|n| json!({"id": n, "xyz_mm": xyz(n), "T_K": temperature[n].value()}))
+        .collect();
+    let fields: Map<String, Value> = tag_nodes
+        .iter()
+        .map(|(tag, nodes)| {
+            let field = json!({
+                "nodes": nodes,
+                "xyz_mm": nodes.iter().map(|&n| xyz(n)).collect::<Vec<_>>(),
+                "T_K": nodes.iter().map(|&n| temperature[n].value()).collect::<Vec<_>>(),
+            });
+            (tag.to_string(), field)
+        })
+        .collect();
+    for (name, value) in [
+        ("nodal.json", Value::from(nodal)),
+        ("fields.json", Value::from(fields)),
+    ] {
+        let text = serde_json::to_vec_pretty(&value).map_err(|e| failed("json", e.to_string()))?;
+        std::fs::write(dir.join(name), text)?;
+    }
+    let text = rumi_mesh::write_export_fields(
+        mesh,
+        ids.0.as_str(),
+        &[ids.1.as_str()],
+        &rumi_mesh::ExportFields {
+            temperature: Some(temperature),
+            displacement: None,
+            stress: None,
+            peak_tensile: None,
+            reactions: &[],
+            detail: export,
+        },
+    );
+    std::fs::write(dir.join("export.json"), text)?;
+    std::fs::write(
+        dir.join("result.vtk"),
+        rumi_mesh::write_vtk(mesh, Some(temperature), None),
+    )?;
+    Ok(())
 }
 
 /// Debug builds: each region of a split mesh, with its side of each of `interfaces` as a face, passes every
@@ -1150,8 +1406,11 @@ mod tests {
 
     #[test]
     fn fixed_nodes_refuses_quad_faces() {
-        // oracle: property: a mesh with a quad face is refused, not given a partial node set from its triangles.
+        // oracle: property: a quad face is part of the selection, not left out: the plane z = 0 holds the
+        // quad's four nodes beside the triangles' (ADR-0088).
         let mut mesh = cube();
+        mesh.boundary.remove("t:z0a");
+        mesh.boundary.remove("t:z0b");
         mesh.boundary_quads
             .insert("q:z0".to_string(), vec![[0, 1, 3, 2]]);
         let fixed = [(
@@ -1161,11 +1420,143 @@ mod tests {
             },
             Temperature::new(300.0),
         )];
-        let r = fixed_nodes(&mesh, &fixed);
+        let got = fixed_nodes(&mesh, &fixed).unwrap();
+        assert_eq!(got.keys().copied().collect::<Vec<_>>(), vec![0, 1, 2, 3]);
+    }
+
+    /// A 1 x 1 x 3 mm bar of three hexes along z, one region `t`; its two ends are the quad tags `q:z0`
+    /// and `q:z1`, and the sides `q:side` (all quads, no triangles).
+    fn hex_bar() -> VolumeMesh {
+        let nodes: Vec<Point3> = (0..4)
+            .flat_map(|k| {
+                [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(x, y)| p(x, y, k as f64))
+            })
+            .collect();
+        let hexes: Vec<[usize; 8]> = (0..3)
+            .map(|k| std::array::from_fn(|i| 4 * (k + i / 4) + i % 4))
+            .collect();
+        let side =
+            |k: usize, a: usize, b: usize| [4 * k + a, 4 * k + b, 4 * (k + 1) + b, 4 * (k + 1) + a];
+        let sides = (0..3)
+            .flat_map(|k| [side(k, 0, 1), side(k, 1, 2), side(k, 2, 3), side(k, 3, 0)])
+            .collect();
+        VolumeMesh {
+            nodes,
+            regions: vec!["t".to_string(); hexes.len()],
+            hexes,
+            boundary_quads: BTreeMap::from([
+                ("q:z0".to_string(), vec![[0, 3, 2, 1]]),
+                ("q:z1".to_string(), vec![[12, 13, 14, 15]]),
+                ("q:side".to_string(), sides),
+            ]),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_hex_bar_held_on_two_quad_ends_is_linear() {
+        // oracle: closed form: k A dT / L: T = 300 + 100 z / 3 (z in mm) at every node of the bar.
+        let root = fresh_dir("rumi-thermal-hexbar");
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"hexbar")], &[]).unwrap();
+        let plane = |z| FacePlane {
+            axis: Axis::Z,
+            at: Length::new(z),
+        };
+        let fixed = [
+            (plane(0.0), Temperature::new(300.0)),
+            (plane(3.0), Temperature::new(400.0)),
+        ];
+        let id = steady_run(
+            &hex_bar(),
+            &mesh_run.id,
+            &fixed,
+            &k_t(1.0),
+            HeatGeneration::default(),
+            &root,
+        )
+        .expect("thermal run");
+        let nodal = read(&root.join(id.as_str()).join("nodal.json"));
+        let nodal = nodal.as_array().unwrap();
+        assert_eq!(nodal.len(), 16);
+        for n in nodal {
+            let (z, t) = (n["xyz_mm"][2].as_f64().unwrap(), n["T_K"].as_f64().unwrap());
+            let want = 300.0 + 100.0 * z / 3.0;
+            assert!(
+                (t - want).abs() <= rumi_core::tolerance::XCHECK_T.kelvin().value(),
+                "z {z}: {t}"
+            );
+        }
+    }
+
+    #[test]
+    fn convection_on_a_quad_tag_is_not_implemented() {
+        // oracle: property: a film on a tag with quads is refused by name, not dropped from the solve.
+        let root = fresh_dir("rumi-thermal-hexconv");
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"hexbar")], &[]).unwrap();
+        let fixed = [(
+            FacePlane {
+                axis: Axis::Z,
+                at: Length::new(0.0),
+            },
+            Temperature::new(300.0),
+        )];
+        let film = [Convection {
+            face: "q:side".to_string(),
+            h: HeatTransferCoeff::new(10.0),
+            ambient: Temperature::new(293.15),
+        }];
+        let r = steady_run_with(
+            &hex_bar(),
+            &mesh_run.id,
+            &fixed,
+            &film,
+            &k_t(1.0),
+            HeatGeneration::default(),
+            &root,
+        );
         assert!(
-            matches!(r, Err(Error::NotImplemented { what }) if what.contains("AX")),
+            matches!(r, Err(Error::NotImplemented { what }) if what.contains("convection")),
             "{r:?}"
         );
+    }
+
+    #[test]
+    fn a_joint_on_a_hex_mesh_is_not_implemented() {
+        // oracle: spec plan 3390, Non-goals: joints on a mesh with hexes or wedges are `NotImplemented` by
+        // name, and no run is made.
+        let mut hexes = hex_bar();
+        hexes.regions = ["a", "b", "b"].map(String::from).to_vec();
+        let wedges = VolumeMesh {
+            nodes: hexes.nodes.clone(),
+            wedges: vec![[0, 1, 2, 4, 5, 6], [4, 5, 6, 8, 9, 10]],
+            regions: vec!["a".to_string(), "b".to_string()],
+            ..Default::default()
+        };
+        let fixed = [(z_plane(0.0), Temperature::new(300.0))];
+        let k = BTreeMap::from(["a", "b"].map(|r| (r.to_string(), Conductivity::new(1.0))));
+        let joints = [Joint {
+            between: ["a", "b"].map(String::from),
+            h: HeatTransferCoeff::new(500.0),
+        }];
+        for (name, mesh) in [("hex", hexes), ("wedge", wedges)] {
+            let root = fresh_dir(&format!("rumi-thermal-{name}joint"));
+            let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"joint")], &[]).unwrap();
+            let r = run_steady_on_mesh_joined(
+                &mesh,
+                &mesh_run.id,
+                &loads(&fixed, &k),
+                ExportDetail::Faces,
+                &BTreeMap::new(),
+                &joints,
+                &root,
+            );
+            assert!(
+                matches!(r, Err(Error::NotImplemented { what })
+                    if what == "a joint on a mesh with hexes or wedges"),
+                "{name}: {r:?}"
+            );
+            assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1, "{name}");
+        }
     }
 
     #[test]
@@ -1712,6 +2103,166 @@ mod tests {
         }
     }
 
+    /// The cube with a master tag `m` of one big triangle in the z = 0 plane, on three nodes of its own
+    /// that no tet uses, and the tie of `t:z0a` (nodes 0, 1, 3) to it.
+    fn tied_cube() -> (VolumeMesh, [Tie; 1]) {
+        let mut mesh = cube();
+        mesh.nodes
+            .extend([p(-1.0, -1.0, 0.0), p(3.0, -1.0, 0.0), p(-1.0, 3.0, 0.0)]);
+        mesh.boundary.insert("m".to_string(), vec![[8, 9, 10]]);
+        let tie = Tie {
+            slave: "t:z0a".to_string(),
+            master: "m".to_string(),
+        };
+        (mesh, [tie])
+    }
+
+    #[test]
+    fn no_ties_is_the_joined_run_with_no_ties_input() {
+        // oracle: property ADR-0010: a run id is the hash of its inputs, and `ties` is an input only when
+        // not empty, so a tied run with none is the joined run.
+        let root = fresh_dir("rumi-thermal-tied-empty");
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        let fixed = [(z_plane(1.0), Temperature::new(400.0))];
+        let k = k_t(1.0);
+        let l = loads(&fixed, &k);
+        let no = BTreeMap::new();
+        let faces = ExportDetail::Faces;
+        let joined =
+            run_steady_on_mesh_joined(&cube(), &mesh_run.id, &l, faces, &no, &[], &root).unwrap();
+        let tied = run_steady_on_mesh_tied(&cube(), &mesh_run.id, &l, faces, &no, &[], &[], &root)
+            .unwrap();
+        assert_eq!(tied, joined);
+        assert!(
+            !Run::open(&root, &tied)
+                .unwrap()
+                .manifest
+                .inputs
+                .contains_key("ties")
+        );
+    }
+
+    #[test]
+    fn a_tie_is_a_run_input_and_ties_refuse_tensors() {
+        // oracle: property ADR-0010: a tie changes the run id; ADR-0079 plan 3227: ties with conductivity
+        // tensors are not implemented, not silently dropped.
+        let root = fresh_dir("rumi-thermal-tied-input");
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        let fixed = [(z_plane(1.0), Temperature::new(400.0))];
+        let k = k_t(1.0);
+        // The master's own nodes are held, so no node is left free.
+        let master = [("m".to_string(), Temperature::new(300.0))];
+        let l = SteadyLoads {
+            fixed_faces: &master,
+            ..loads(&fixed, &k)
+        };
+        let (mesh, ties) = tied_cube();
+        let faces = ExportDetail::Faces;
+        let no = BTreeMap::new();
+        let plain =
+            run_steady_on_mesh_joined(&mesh, &mesh_run.id, &l, faces, &no, &[], &root).unwrap();
+        let tied = run_steady_on_mesh_tied(&mesh, &mesh_run.id, &l, faces, &no, &[], &ties, &root)
+            .unwrap();
+        assert_ne!(tied, plain);
+        let m = Run::open(&root, &tied).unwrap().manifest;
+        assert!(m.inputs.contains_key("ties"));
+        let tensors = BTreeMap::from([(
+            "t".to_string(),
+            ConductivityTensor::isotropic(Conductivity::new(1.0)),
+        )]);
+        let none = BTreeMap::new();
+        let l = SteadyLoads {
+            fixed_faces: &master,
+            ..loads(&fixed, &none)
+        };
+        let r =
+            run_steady_on_mesh_tied(&mesh, &mesh_run.id, &l, faces, &tensors, &[], &ties, &root);
+        assert!(matches!(r, Err(Error::NotImplemented { .. })), "{r:?}");
+    }
+
+    #[test]
+    fn a_fixed_slave_names_the_tie_and_the_face() {
+        // oracle: property ADR-0079, Decision: a node two constraints would fix is refused naming both.
+        let root = fresh_dir("rumi-thermal-tied-fixed");
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        let k = k_t(1.0);
+        let named = [("t:z0a".to_string(), Temperature::new(350.0))];
+        let l = SteadyLoads {
+            fixed_faces: &named,
+            ..loads(&[], &k)
+        };
+        let (mesh, ties) = tied_cube();
+        let r = run_steady_on_mesh_tied(
+            &mesh,
+            &mesh_run.id,
+            &l,
+            ExportDetail::Faces,
+            &BTreeMap::new(),
+            &[],
+            &ties,
+            &root,
+        );
+        let detail = refused("tie", r);
+        assert!(
+            detail.contains("of tie t:z0a→m")
+                && detail.contains("is also held by fixed face t:z0a"),
+            "{detail}"
+        );
+        assert!(!root.join("rumi-thermal").exists(), "no run left");
+    }
+
+    #[test]
+    fn a_convective_slave_next_to_a_fixed_master_balances() {
+        // oracle: property ADR-0079, Decision: the tied run's flows are the shared-node run's. The slave
+        // t:z0a (held at 300 K through the fixed master m) shares nodes 0 and 3 with the convective t:z0b;
+        // the shared-node run fixes t:z0a itself. The master's flow is t:z0a's, the tags sum to zero.
+        let root = fresh_dir("rumi-thermal-tied-convective");
+        let mesh_run = Run::create(&root, "gmsh", "test", &[("mesh", b"cube")], &[]).unwrap();
+        let k = k_t(1.0);
+        let fixed = [(z_plane(1.0), Temperature::new(400.0))];
+        let conv = [Convection {
+            ambient: Temperature::new(200.0),
+            ..convect("t:z0b")
+        }];
+        let (mesh, ties) = tied_cube();
+        let flows = |named: &[(String, Temperature)], ties: &[Tie]| {
+            let l = SteadyLoads {
+                fixed_faces: named,
+                convection: &conv,
+                ..loads(&fixed, &k)
+            };
+            let id = run_steady_on_mesh_tied(
+                &mesh,
+                &mesh_run.id,
+                &l,
+                ExportDetail::Faces,
+                &BTreeMap::new(),
+                &[],
+                ties,
+                &root,
+            )
+            .expect("thermal run");
+            let r = read(&root.join(id.as_str()).join("reactions.json"));
+            r.as_object()
+                .unwrap()
+                .iter()
+                .map(|(t, q)| (t.clone(), q.as_f64().unwrap()))
+                .collect::<BTreeMap<String, f64>>()
+        };
+        // The master's nodes belong to no tet, so the shared-node run holds them too (no flow).
+        let held = |t: &str| (t.to_string(), Temperature::new(300.0));
+        let tied = flows(&[held("m")], &ties);
+        let shared = flows(&[held("t:z0a"), held("m")], &[]);
+        let scale = shared.values().fold(0.0_f64, |m, q| m.max(q.abs()));
+        let tol = rumi_core::tolerance::MPC_ROUND_OFF_REL.ratio().value() * scale;
+        for (tied_tag, shared_tag) in [("m", "t:z0a"), ("t:z1", "t:z1"), ("t:z0b", "t:z0b")] {
+            let (a, b) = (tied[tied_tag], shared[shared_tag]);
+            assert!((a - b).abs() <= tol, "{tied_tag}: {a} W, shared {b} W");
+        }
+        let sum: f64 = tied.values().sum();
+        assert!(sum.abs() <= tol, "tags sum to {sum} W: {tied:?}");
+    }
+
     #[test]
     fn loads_by_face_left_empty_give_the_run_as_before() {
         // oracle: property ADR-0010: a run id is the hash of its inputs, and each new load is an input
@@ -2173,5 +2724,22 @@ mod tests {
                 other => panic!("want Error::Failed on convection naming t:x0, got {other:?}"),
             }
         }
+    }
+
+    /// Given two regions' conductivities; when `region_input` writes them; then the bytes are the JSON object
+    /// the old `k_input` wrote, regions in name order, each value serde_json's `f64` form.
+    /// oracle: property the hash input bytes are unchanged by the `region_input` refactor, so no run id
+    /// changes (#3156)
+    #[test]
+    fn region_input_writes_each_region_as_a_json_number() {
+        let k = BTreeMap::from([
+            ("gmsh:2".to_string(), Conductivity::new(0.5)),
+            ("gmsh:1".to_string(), Conductivity::new(167.0)),
+        ]);
+        let bytes = region_input(&k, Conductivity::value).expect("json");
+        assert_eq!(
+            String::from_utf8(bytes).expect("utf8"),
+            r#"{"gmsh:1":167.0,"gmsh:2":0.5}"#
+        );
     }
 }

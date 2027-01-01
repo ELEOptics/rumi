@@ -1,9 +1,13 @@
 # rumi-thermal
 
+A part of [rumi](https://github.com/ELEOptics/rumi). To use rumi, start with `rumi-fea` (Rust) or `rumi-cli` (command
+line); this page is for people who work on this part.
+
 Steady heat conduction on a Tet4 mesh: a STEP part in, nodal temperatures on tagged faces out, written as
 a provenance run (ADR-0010). Walking skeleton of plan #4.
 
 ## Key types
+
 - `run_steady_from_step(step, mesh_size, fixed, k, q, runs_root) -> Result<RunId, Error>`: mesh with Gmsh,
   fix T on faces picked by plane, solve, write `nodal.json`, `fields.json`, `reactions.json` (provisional
   formats, plan #4 Decisions), `export.json` (ADR-0018: per face tag `nodes`, `xyz_mm`, `T_K`, with `run`,
@@ -33,10 +37,23 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
   nodes it shares with a fixed tag; a fixed tag gets only the fixed part of its nodes' reactions, a node on
   several fixed tags split equally among them. `convection` is a run input only when given, so with none it is `run_steady_from_step`'s run,
   same id.
+- `run_transient_on_mesh(&VolumeMesh, &RunId, &TransientRunInput, runs_root)` and `run_transient_meshed(step, &MeshSpec, &TransientRunInput, runs_root)` (spec E5-06): implicit Euler with a lumped capacity matrix
+  (`rumi_fem::solve_transient`) from the uniform `t0` at step `dt`, stored as one run (tool
+  `rumi-thermal-transient`, upstream the mesh run) with `t/<key>/{nodal,fields,export}.json` and `result.vtk`
+  per output time, each as the steady run writes them (`<key>` is the time's `{}` text, e.g. `40`, `0.5`), and
+  `times.json` (`times_s`, `keys`) and `export_series.json` (`rumi_mesh::write_export_series`: each face's
+  `T_K_series[i]` is time `i`'s `t/<key>/export.json` `T_K`). No `reactions.json` and no top-level field file. `TransientRunInput { fixed, convection, k, q, t0, dt, times, rho, cp }` takes the steady run's fixed planes, films, `k` and `q`, so a face
+  is checked exactly as a steady one; no flux, power, fixed faces, heat source, tensors or joints. The run id
+  hashes `dt` and each time as the `f64`'s `{}` text with `t0`, `rho`, `cp` and the steady inputs.
+  `TransientRunInput::check()` refuses, without a mesh, a `dt`, `t0`, `rho` or `cp` not finite and positive,
+  `times` empty, unordered or not positive, a time off the `dt` grid beyond `TRANSIENT_STEP_REL` (the error
+  names the nearest multiples), two times on one step (naming both), a last time over 1e8 steps (naming the count
+  and the cap), a key over 64 bytes, and a `rho` or `cp` region missing or extra against `k`
+  (`Error::Failed` `material`); the run calls it first. A mesh with hexes or wedges is `Error::NotImplemented`.
 - `fixed_nodes(&VolumeMesh, &[(FacePlane, Temperature)]) -> Result<BTreeMap<usize, Temperature>, Error>`: the
   nodes the steady runs hold at a temperature (every corner node of every face tag lying in a plane; a Tet10 mesh's
   mid-edge nodes take their edge's mean, ADR-0024), by node id; a plane with no face or a node given two temperatures is `Error::Failed`
-  (`face selection`). The runs call it, so a cross-check (`rumi-ccx`) writes the nodes rumi constrained.
+  (`face selection`). A tag's quads count with its triangles (hex lenses, ADR-0088); a film, flux or power on a tag with quads is `Error::NotImplemented` naming the load. The runs call it, so a cross-check (`rumi-ccx`) writes the nodes rumi constrained.
 - `run_steady_meshed_exporting(step, &MeshSpec, &SteadyLoads, ExportDetail, runs_root)` and
   `run_steady_on_mesh_exporting(&VolumeMesh, &RunId, &SteadyLoads, ExportDetail, runs_root)`: `run_steady_meshed`
   and `run_steady_on_mesh` with the loads as one `SteadyLoads` (below) and `export.json`
@@ -59,11 +76,11 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
     mesh node and added to `q`. A mesh node outside the grid (by more than `COINCIDENT`) is `Error::Failed`
     (`heat source`) naming the node, never a silent zero. `HeatField::check()` is the grid's own check (counts,
     spacing, origin, value count, finite values); the run makes it, and a caller makes it first to refuse a
-    request before meshing (`rumi-mcp` does).
-  A name no boundary tag has is `Error::Failed` (`face selection`) listing the known tags; so are a tag with
-  a flux (or a power) twice and a flux or power on a tag whose every node is fixed. A flux, a power and a
-  film may share a tag. `reactions.json` gains each flux or power tag's heat put in (W); a tag that is also
-  convective holds the sum, so the file's values still sum to minus the heat generated.
+    request before meshing (`rumi-cli` does).
+    A name no boundary tag has is `Error::Failed` (`face selection`) listing the known tags; so are a tag with
+    a flux (or a power) twice and a flux or power on a tag whose every node is fixed. A flux, a power and a
+    film may share a tag. `reactions.json` gains each flux or power tag's heat put in (W); a tag that is also
+    convective holds the sum, so the file's values still sum to minus the heat generated.
 - `run_steady_meshed_general(step, &MeshSpec, &SteadyLoads, ExportDetail, tensors: &BTreeMap<String, ConductivityTensor>, runs_root)`
   and `run_steady_on_mesh_general(&VolumeMesh, &RunId, ..)` (roadmap row `materials-2`, ADR-0065): the
   `_exporting` runs with a conductivity tensor per region, symmetric and positive definite in a material
@@ -85,7 +102,8 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
   (`rumi_validate::failing_region`; ADR-0067), or the run is `Error::Failed` (`split mesh`) naming the region
   and the report, and no run is written; a release build checks nothing there. An h not positive and finite, an unknown region, `a == b`, two
   regions that share no triangle (or a pair split already) is `Error::Failed` (`joint`; `invalid_request` over MCP)
-  before the run directory exists. `joints` is the run input `joints` (`[{"between": [a, b], "h_W_m2K": h}]`, in
+  before the run directory exists. Joints on a mesh with hexes or wedges are `Error::NotImplemented`
+  (`a joint on a mesh with hexes or wedges`; `not_implemented` over MCP), before the split. `joints` is the run input `joints` (`[{"between": [a, b], "h_W_m2K": h}]`, in
   the request's order) only when it is not empty, so with none this is the `_general` run, id and bytes
   (`tests/joints.rs::no_joint_is_the_run_as_before`). With joints every file is on the split mesh: `nodal.json`,
   `result.vtk` and `export.json` keep every original node id and add the copies after them (copy `first + i` at
@@ -94,12 +112,24 @@ a provenance run (ADR-0010). Walking skeleton of plan #4.
   through the joint from a to b. The joint is integrated on the interface's corner triangles (Tri3), Tet10
   included, since conduction solves on the corners (ADR-0024). `Joint`: defined here (region names are the
   run's business); the kernel is `rumi_fem::Joint`.
+- `run_steady_on_mesh_tied(&VolumeMesh, &RunId, &SteadyLoads, ExportDetail, tensors, joints, ties: &[Tie], runs_root)`
+  (plan 3227, ADR-0079): `run_steady_on_mesh_joined` plus ties, each `Tie { slave, master }` (re-exported from
+  `rumi-fem`) a pair of boundary face tags whose slave nodes take the temperature interpolated on the master's
+  faces, triangles and quads (`rumi_fem::tie_rows`, `Tri3` on the corner nodes, Tet10 included; `solve_conduction_constrained`).
+  A slave carries no reaction: its heat moves to the masters holding one. `ties` is the run input `ties`
+  (slave and master names, in order) only when not empty, so with none this is the joined run, id and files.
+  A slave node a fixed face or plane also holds (`... of tie <slave>→<master> is also held by fixed face <tag>`),
+  a node the slave of two ties, a slave off every master face's plane by more than `COINCIDENT` or beside every
+  master face by more than the tie's reach (`TIE_REACH` times the nearest edge), or a tag the mesh lacks is `Error::Failed`
+  (`tie`) before the run directory exists; a master quad is interpolated bilinearly (`Quad4`), and ties with `tensors`, or a master quad
+  off its plane by more than `COINCIDENT` (row AY), are `Error::NotImplemented`. Tests: the inline `tie` tests and `tests/tied_bar.rs`.
 - `ConductivityTensor`, `MaterialFrame`: re-exports from `rumi-fem`.
 - `FacePlane { axis, at }`: the axis-aligned plane whose boundary faces are selected. `Axis`: X, Y, Z.
   Both are defined in `rumi-mesh` and re-exported here.
 - `RunId`: re-export of `rumi_jobs::RunId`, the run's directory name under `runs_root`.
 
 ## Test
+
 `cargo test -p rumi-thermal`. Unit tests use a hand-built cube (no Gmsh). The acceptance tests `tests/o1_bar_steady.rs` (plan #4)
 and `tests/o2_rod_generation.rs` (plan #25 O2: uniform `q`, both ends at 300 K, the parabola q·z·(L − z)/(2k)),
 `tests/two_slab.rs` (plan #60 O1: `metal` under `glass`, series conduction through a composite wall) and `tests/sphere_convection.rs` (plan #133 O3: a sphere with

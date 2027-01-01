@@ -6,7 +6,8 @@ use crate::refine::{UvScale, insert_uv};
 use rumi_brep::query::{closest_point, surface_periods, turns, wrap_period};
 use rumi_brep::{Brep, FaceId, LoopId, LoopKind, TrimKind};
 use rumi_core::Error;
-use rumi_core::units::{Length, Param, Point3};
+use rumi_core::tolerance::COINCIDENT;
+use rumi_core::units::{Length, Param, Point3, Vector3};
 use rumi_predicates::{Orientation, orient3d};
 use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
 
@@ -38,7 +39,7 @@ enum Origin {
 /// A sample's uv is the pcurve at the edge parameter mapped linearly into the trim's domain, the map
 /// `PcurveOnEdge` validates. Only a sample whose surface point misses its 3D point by more than the edge
 /// tolerance (at least `BREP_DEFAULT`) is placed by closest-point inversion instead, and `Error::Failed` when
-/// the inverted point is still farther than that: never a silent snap (spec E4-05 step 3).
+/// the inverted point is farther than that and the chord together: never a silent snap (spec E4-05 step 3).
 ///
 /// # Errors
 /// `Error::NotImplemented` for a trim without an edge that is not singular; `Error::Failed` when a curve or surface cannot be
@@ -180,11 +181,13 @@ pub fn triangulate(
                         Some(prev.unwrap_or(guess)),
                     );
                     let d = miss(u, v)?;
-                    // `COINCIDENT` of slack: an edge's tolerance is the maximum over its own samples, so the mesher's
-                    // sample may be a round-off farther (#2776 cause 3).
-                    if d > tol + rumi_core::tolerance::COINCIDENT.length().value() {
+                    // An edge's tolerance is the largest distance over its own samples, so this one may be farther off (#2776
+                    // cause 3). By the chord it may be: beside the edge the mesh is within the chord plus the tolerance
+                    // (ADR-0093).
+                    let chord = params.chord.length().value();
+                    if d > tol + chord {
                         return Err(fail(format!(
-                            "edge {} sample {i} is {d} mm off the face, past the tolerance {tol} mm",
+                            "edge {} sample {i} is {d} mm off the face, past the tolerance {tol} mm and the chord {chord} mm",
                             eid.index()
                         )));
                     }
@@ -299,14 +302,10 @@ pub fn triangulate(
             rings.push(ring);
         }
     }
-    // Step 4, sized: a face with a pole is triangulated in a projected chart, not in (u, v).
-    if params.sizing.is_some()
-        && rings
-            .iter()
-            .flatten()
-            .any(|p| matches!(p.origin, Origin::Pole(_)))
-    {
-        let rings: Vec<Vec<crate::chart::Boundary>> = rings
+    // Step 4, sized: a face with a pole is triangulated in a projected chart, not in (u, v), and so is a sphere face that
+    // ends near one.
+    if params.sizing.is_some() {
+        let boundary: Vec<Vec<crate::chart::Boundary>> = rings
             .iter()
             .map(|r| {
                 r.iter()
@@ -318,7 +317,12 @@ pub fn triangulate(
                     .collect()
             })
             .collect();
-        return crate::chart::triangulate(brep, face, &rings, cache, params);
+        if boundary.iter().flatten().any(|p| p.pole) {
+            return crate::chart::triangulate(brep, face, &boundary, cache, params);
+        }
+        if let Some(tris) = crate::chart::near_a_pole(brep, face, &boundary, cache, params)? {
+            return Ok(tris);
+        }
     }
     // Step 4: the CDT runs in uv scaled by the mean |S_u| and |S_v| over the outer ring's box.
     let mut scale = match outer_box {
@@ -450,15 +454,108 @@ fn crosses(ring: &[Pt], k: usize, period: f64, a: [f64; 2], c: [f64; 2]) -> bool
     })
 }
 
+/// A turning rim of a face, to test a cut against: its nodes, the shift from its last node on to its first, a whole
+/// period, and at each node the lengths `(|S_u|, |S_v|)`, mm per unit of `u` and of `v`.
+struct RimTest<'a> {
+    rim: &'a [Pt],
+    close: [f64; 2],
+    scale: Vec<[f64; 2]>,
+}
+
+impl RimTest<'_> {
+    /// Whether the cut from `a` to `c` meets the rim, at any of its copies a whole `period` apart in direction `k`,
+    /// anywhere but at the cut's two end nodes `ends` (spec E4-05, step 3, "The cut"; CR #3428): it crosses or touches one
+    /// of the rim's segments that holds neither end, or passes within `COINCIDENT` of another node, in mm: the `(u, v)`
+    /// difference scaled to length on the surface at that node. A segment at an end can meet the cut again only along
+    /// it, which its other node shows.
+    fn meets(&self, k: usize, period: f64, a: [f64; 2], c: [f64; 2], ends: [usize; 2]) -> bool {
+        let (slo, shi) = (a[k].min(c[k]), a[k].max(c[k]));
+        // The whole periods that can bring a stretch `lo..hi` of the rim onto the cut's, one more each way for a node
+        // a hair outside it.
+        let copies = |lo: f64, hi: f64| {
+            let first = ((slo - hi) / period).ceil() as i64 - 1;
+            let last = ((shi - lo) / period).floor() as i64 + 1;
+            (first..=last).map(|n| n as f64 * period)
+        };
+        let shifted = |mut uv: [f64; 2], by: f64| {
+            uv[k] += by;
+            uv
+        };
+        let n = self.rim.len();
+        (0..n).any(|i| {
+            let q = &self.rim[i];
+            if !ends.contains(&q.node) {
+                let on = |by| {
+                    distance(shifted(q.uv, by), a, c, self.scale[i]) <= COINCIDENT.length().value()
+                };
+                if copies(q.uv[k], q.uv[k]).any(on) {
+                    return true;
+                }
+            }
+            let r = &self.rim[(i + 1) % n];
+            if ends.contains(&q.node) || ends.contains(&r.node) {
+                return false;
+            }
+            let to = if i + 1 == n {
+                [r.uv[0] + self.close[0], r.uv[1] + self.close[1]]
+            } else {
+                r.uv
+            };
+            copies(q.uv[k].min(to[k]), q.uv[k].max(to[k]))
+                .any(|by| meets(a, c, shifted(q.uv, by), shifted(to, by)))
+        })
+    }
+}
+
+/// The lengths `(|S_u|, |S_v|)` of the face's surface at each of `pts`.
+///
+/// # Errors
+/// `Error::Failed` when the surface cannot be evaluated.
+fn lengths(brep: &Brep, face: FaceId, pts: &[Pt]) -> Result<Vec<[f64; 2]>, Error> {
+    let f = brep.face(face);
+    let surface = brep.surface(f.surface);
+    let periods = surface_periods(brep, f, "mesh-surf face")?;
+    let ((u0, u1), (v0, v1)) = surface.domains();
+    let norm = |v: &Vector3| v.x.value().hypot(v.y.value()).hypot(v.z.value());
+    pts.iter()
+        .map(|q| {
+            let w = wrap_period(periods, q.uv.map(Param::new), [u0, v0]);
+            // An open direction is clamped to the domain, as the boundary uv is.
+            let u = w[0].value().clamp(u0.value(), u1.value());
+            let v = w[1].value().clamp(v0.value(), v1.value());
+            let d = surface
+                .partials(Param::new(u), Param::new(v), 1)
+                .map_err(|e| Error::Failed {
+                    what: "mesh-surf face",
+                    detail: format!("face {}: surface: {e}", face.index()),
+                })?;
+            Ok([norm(&d[1]), norm(&d[2])])
+        })
+        .collect()
+}
+
+/// The distance in mm of `q` from the segment `a c`, all in `(u, v)`, with `scale` the mm per unit of each.
+fn distance(q: [f64; 2], a: [f64; 2], c: [f64; 2], scale: [f64; 2]) -> f64 {
+    let mm = |p: [f64; 2]| [0, 1].map(|d| (p[d] - a[d]) * scale[d]);
+    let (q, c) = (mm(q), mm(c));
+    let len2 = c[0] * c[0] + c[1] * c[1];
+    let t = if len2 > 0.0 {
+        ((q[0] * c[0] + q[1] * c[1]) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (q[0] - t * c[0]).hypot(q[1] - t * c[1])
+}
+
 /// The one closed ring of a face with two turning rims `a` (the `Outer` one) and `b` (opposite ways, in direction
 /// `rims.k`): `a` from its start `a0`, then the cut a period on, then `b` from the cut's end all the way round, then
 /// the cut back. The cut is the line in uv from the first start of `a` (`a0` first, the next points after it) to the
 /// point of `b` nearest it in `u` modulo the period (spec E4-05), moved by whole periods to the copy nearest the start, that meets no hole of `holes`
-/// at any of its periods. Its samples are the face's cut in `cache` ([`EdgeCache::cut`]), so both copies share the
+/// at any of its periods, and neither rim but at its own two ends ([`RimTest::meets`]). Its samples are the face's cut in `cache` ([`EdgeCache::cut`]), so both copies share the
 /// nodes. A cut the cache already holds is the one used, whatever starts it.
 ///
 /// # Errors
-/// `Error::Failed` when every start's line meets a hole, the surface cannot be evaluated or the cut cannot be sampled.
+/// `Error::Failed` when every start's line meets a hole or a rim, the surface cannot be evaluated or the cut cannot be sampled.
 fn join_rims(
     face: FaceId,
     cache: &mut EdgeCache<'_>,
@@ -494,6 +591,17 @@ fn join_rims(
     let samples = if let Some(held) = cache.held_cut(face) {
         held.clone()
     } else {
+        // `a` turns `turn` periods from its first node round to it again, and `b` the other way.
+        let rim = |rim, turns: i32| -> Result<RimTest<'_>, Error> {
+            let mut close = [0.0; 2];
+            close[k] = f64::from(turns) * period;
+            Ok(RimTest {
+                rim,
+                close,
+                scale: lengths(cache.brep, face, rim)?,
+            })
+        };
+        let rims = [rim(a, turn)?, rim(b, -turn)?];
         let mut chosen = None;
         for (i, start) in a.iter().enumerate() {
             // The distance in `k` to the copy of `q` nearest the start, whole periods apart.
@@ -502,14 +610,17 @@ fn join_rims(
                 .min_by(|&x, &y| gap(&b[x]).total_cmp(&gap(&b[y])))
                 .ok_or_else(|| fail("a rim has no points".to_string()))?;
             let c = near(b[j].uv, start.uv);
-            if !holes.iter().any(|h| crosses(h, k, period, start.uv, c)) {
+            let ends = [start.node, b[j].node];
+            if !holes.iter().any(|h| crosses(h, k, period, start.uv, c))
+                && !rims.iter().any(|r| r.meets(k, period, start.uv, c, ends))
+            {
                 chosen = Some((i, j));
                 break;
             }
         }
         let Some((i, j)) = chosen else {
             return Err(fail(
-                "no free cut: the line from every point of the first rim to the second meets a hole"
+                "no free cut: the line from every point of the first rim to the second meets a hole or a rim"
                     .to_string(),
             ));
         };
@@ -1160,6 +1271,221 @@ mod tests {
         assert!(within_chord(area, exact), "{area}");
     }
 
+    /// A radius 10 mm cylinder on `z = 0`, 12 mm high over `y > 0` and 6 mm over `y < 0`, as one solid, and its side face:
+    /// the bottom rim (`v = 0`) turns `+1` from `u = 0`; the top one starts at `(2 pi, 12)`, goes down a step to `v = 6`,
+    /// back to `u = pi`, up a step to `v = 12` and back to `u = 0`. The first step's low corner lies `lean` mm around the
+    /// cylinder from `u = 2 pi` in the side's pcurves, as a file's round-off puts it.
+    fn stepped_cylinder(lean: f64) -> (Brep, FaceId) {
+        use rumi_core::units::Vector3;
+        use rumi_nurbs::{Frame, circle_arc_3d, cylinder_patch};
+        use std::f64::consts::PI;
+        let mut b = BrepBuilder::new(NoChecker);
+        let p = Param::new;
+        let r = Length::new(10.0);
+        let dir = |x: f64, y: f64, z: f64| Vector3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        let frame = |z: f64| Frame {
+            origin: p3(0., 0., z),
+            x_axis: dir(1., 0., 0.),
+            z_axis: dir(0., 0., 1.),
+        };
+        let arc = |z: f64, from: f64, to: f64| circle_arc_3d(&frame(z), r, p(from), p(to)).unwrap();
+        let line = |a, z| Curve3D::new(1, knots(), vec![a, z], None).unwrap();
+        let ends = [
+            p3(10., 0., 0.),
+            p3(10., 0., 12.),
+            p3(10., 0., 6.),
+            p3(-10., 0., 6.),
+            p3(-10., 0., 12.),
+        ];
+        let v = ends.map(|q| b.add_vertex(q));
+        // Every edge: its curve and its ends.
+        let curves = [
+            (arc(0., 0., TAU), 0, 0),
+            (line(ends[1], ends[2]), 1, 2),
+            (arc(6., PI, TAU), 3, 2),
+            (line(ends[3], ends[4]), 3, 4),
+            (arc(12., 0., PI), 1, 4),
+            (line(ends[3], ends[2]), 3, 2),
+            (line(ends[4], ends[1]), 4, 1),
+        ];
+        let e = curves.map(|(c, a, z)| {
+            let dom = c.domain();
+            let c = b.add_curve3d(c);
+            (b.add_edge(c, dom, [v[a], v[z]]), [v[a], v[z]])
+        });
+        let q2 = |q: [f64; 2]| Point2 {
+            x: Length::new(q[0]),
+            y: Length::new(q[1]),
+        };
+        // One trim of edge `i`, backwards when `back`, along the pcurve `c`.
+        let trim = |b: &mut BrepBuilder, i: usize, back: bool, c: Curve2D| {
+            let ((edge, [a, z]), dom) = (e[i], c.domain());
+            let curve = b.add_curve2d(c);
+            b.add_trim(TrimInput {
+                edge: Some(edge),
+                vertices: if back { [z, a] } else { [a, z] },
+                reversed: back,
+                kind: None,
+                curve,
+                domain: dom,
+            })
+        };
+        let seg = |a, z| Curve2D::new(1, knots(), vec![q2(a), q2(z)], None).unwrap();
+        // The side.
+        let height = (Length::new(0.), Length::new(12.));
+        let side = b.add_surface(cylinder_patch(&frame(0.), r, (p(0.), p(TAU)), height).unwrap());
+        // The patch's `u` is not the arc length over 10: at a quarter turn's end `|S_u|` is `10 * 2 sqrt(2) / pi`.
+        let low = TAU + lean / (10. * 2. * std::f64::consts::SQRT_2 / PI);
+        let bottom = trim(&mut b, 0, false, seg([0., 0.], [TAU, 0.]));
+        let top = vec![
+            trim(&mut b, 1, false, seg([TAU, 12.], [low, 6.])),
+            trim(&mut b, 2, true, seg([low, 6.], [PI, 6.])),
+            trim(&mut b, 3, false, seg([PI, 6.], [PI, 12.])),
+            trim(&mut b, 4, true, seg([PI, 12.], [0., 12.])),
+        ];
+        let loops = vec![
+            b.add_loop(LoopKind::Outer, vec![bottom]),
+            b.add_loop(LoopKind::Inner, top),
+        ];
+        let mut faces = vec![b.add_face(side, false, loops, None)];
+        // A plane whose (u, v) is `at(u, v)`, u and v over [-20, 20].
+        let plane = |b: &mut BrepBuilder, at: &dyn Fn(f64, f64) -> Point3| {
+            let k = || [-20., -20., 20., 20.].map(Param::new).to_vec();
+            let net = vec![
+                vec![at(-20., -20.), at(-20., 20.)],
+                vec![at(20., -20.), at(20., 20.)],
+            ];
+            b.add_surface(Surface::new(1, 1, k(), k(), net, None::<Vec<Vec<Ratio>>>).unwrap())
+        };
+        // An arc about the origin of a plane's (u, v), exact, as the arc in space is.
+        let round = |from: f64, to: f64| {
+            let c = arc(0., from, to);
+            let net = c.control_points();
+            let flat = net.iter().map(|q| Point2 { x: q.x, y: q.y });
+            Curve2D::new(c.degree(), c.knots().to_vec(), flat.collect(), c.weights()).unwrap()
+        };
+        let mut cap = |b: &mut BrepBuilder, s, reversed, trims| {
+            let l = b.add_loop(LoopKind::Outer, trims);
+            faces.push(b.add_face(s, reversed, vec![l], None));
+        };
+        let s = plane(&mut b, &|u, v| p3(u, v, 0.));
+        let t = vec![trim(&mut b, 0, true, round(0., TAU))];
+        cap(&mut b, s, true, t);
+        let s = plane(&mut b, &|u, v| p3(u, v, 6.));
+        let t = vec![
+            trim(&mut b, 2, false, round(PI, TAU)),
+            trim(&mut b, 5, true, seg([10., 0.], [-10., 0.])),
+        ];
+        cap(&mut b, s, false, t);
+        let s = plane(&mut b, &|u, v| p3(u, v, 12.));
+        let t = vec![
+            trim(&mut b, 4, false, round(0., PI)),
+            trim(&mut b, 6, false, seg([-10., 0.], [10., 0.])),
+        ];
+        cap(&mut b, s, false, t);
+        // The wall between the two heights faces -y: u is x, v is z.
+        let s = plane(&mut b, &|u, v| p3(u, 0., v));
+        let t = vec![
+            trim(&mut b, 5, false, seg([-10., 6.], [10., 6.])),
+            trim(&mut b, 1, true, seg([10., 6.], [10., 12.])),
+            trim(&mut b, 6, true, seg([10., 12.], [-10., 12.])),
+            trim(&mut b, 3, true, seg([-10., 12.], [-10., 6.])),
+        ];
+        cap(&mut b, s, false, t);
+        let f = faces[0];
+        let sh = b.add_shell(faces, 0);
+        b.add_solid(vec![sh]);
+        (b.build().unwrap(), f)
+    }
+
+    /// Given a cylinder side whose top rim has a step along the axis at the angle where the cut starts, straight or leaning by
+    /// up to the edge's own tolerance either way; when it is meshed; then the cut does not run along the step (NIST stc_06 e3's face 21).
+    /// oracle: closed form. The area is the side's under its stepped rim, `10 (pi 6 + pi 12)` mm^2.
+    #[test]
+    fn the_cut_keeps_off_a_step_in_a_rim() {
+        let exact = 10. * std::f64::consts::PI * (6. + 12.);
+        for lean in [0.0, 1e-12, -1e-12, 9e-7, -9e-7] {
+            for params in [Params::default(), sized_params(5.0)] {
+                let (brep, f) = stepped_cylinder(lean);
+                let vs: Vec<VertexId> = brep.edges().iter().flat_map(|e| e.vertices).collect();
+                let mut cache = EdgeCache::new(&brep, vs, &params);
+                let mesh = |cache: &mut EdgeCache<'_>| {
+                    triangulate(&brep, f, cache, &params)
+                        .unwrap_or_else(|e| panic!("lean {lean:e}, {:?}: {e:?}", params.sizing))
+                };
+                let mut tris = mesh(&mut cache);
+                // A face that asks for a piece to be split gives no triangles and is redone, as `mesh` does.
+                while cache.has_asks() {
+                    for piece in cache.take_asks() {
+                        cache.split_piece(piece).unwrap();
+                    }
+                    tris = mesh(&mut cache);
+                }
+                let (area, _, ok) = mesh_facts(&cache, &tris);
+                assert!(ok, "lean {lean:e}");
+                assert!(
+                    within_chord(area, exact),
+                    "lean {lean:e}: {area} against {exact}"
+                );
+            }
+        }
+    }
+
+    /// Given two rims on a cylinder of radius 10 mm, the second with a step whose low corner is a set length beside the line
+    /// from the first start; when they are joined; then that start is refused where the corner is within `COINCIDENT` of
+    /// the line and taken where it is not.
+    /// oracle: spec E4-05 step 3, the length in mm: `|S_u|` times the difference in `u`, at a quarter turn's end
+    /// `10 * 2 sqrt(2) / pi` for this patch. Read as mm, the angles 1e-7 and 1.2e-7 would both be within 1e-6.
+    #[test]
+    fn a_rim_node_is_on_the_cut_by_its_distance_in_mm() {
+        let c = rumi_core::tolerance::COINCIDENT.length().value();
+        let speed = 10. * 2. * std::f64::consts::SQRT_2 / std::f64::consts::PI;
+        let pt = |(node, [u, v]): (usize, [f64; 2])| Pt {
+            uv: [u, v],
+            node,
+            origin: Origin::Cut(0),
+        };
+        for (off, taken) in [(0.9 * c, false), (1.1 * c, true)] {
+            let (brep, f) = seam_free_cylinder(None);
+            let mut cache = EdgeCache::new(&brep, Vec::new(), &Params::default());
+            let a = [0., 1., 2., 3., 4., 5.].map(|u| [u, 0.]);
+            let b = [
+                [TAU, 12.],
+                [TAU - off / speed, 6.],
+                [5., 6.],
+                [4., 6.],
+                [3., 6.],
+                [3., 12.],
+                [2., 12.],
+                [1., 12.],
+            ];
+            let a: Vec<Pt> = (100..).zip(a).map(pt).collect();
+            let b: Vec<Pt> = (200..).zip(b).map(pt).collect();
+            let rims = Rims {
+                k: 0,
+                period: TAU,
+                turn: 1,
+            };
+            join_rims(f, &mut cache, rims, (&a, &b), &[]).unwrap();
+            let cut = cache.held_cut(f).expect("a cut");
+            assert_eq!(cut.nodes[0] == 100, taken, "{off:e} mm off");
+        }
+    }
+
+    fn sized_params(h: f64) -> Params {
+        Params {
+            sizing: Some(crate::Sizing {
+                max_edge: Length::new(h),
+                min_angle: rumi_core::units::Angle::new(20f64.to_radians()),
+            }),
+            ..Params::default()
+        }
+    }
+
     /// oracle: closed form. A hole over every `u` (`[0, 2 pi]`) and `v` in `[4, 8]` lies on every line from the
     /// first rim to the second, whatever its start.
     #[test]
@@ -1309,14 +1635,17 @@ mod tests {
         assert!(report.is_pass(), "{report}");
     }
 
-    /// oracle: closed form. A 10 mm by 0.5 mm triangle has a 5.7 degree corner; sized with a 20 degree floor, its
-    /// circumcentre is 24.75 mm below the base, outside the face, so the base piece is asked to be split. A face
-    /// that asks is discarded by `mesh`, so it returns no triangles (and runs no flip pass on them).
+    /// oracle: closed form. A 10 mm by 0.5 mm rectangle triangulates as two right triangles, each with a 2.9 degree
+    /// corner between a long side and the diagonal, which is not an input corner (CR #3377, ADR-0087: the triangle
+    /// (0, 0), (10, 0), (5, 0.5) this test used is all input corners). Sized with a 20 degree floor, a triangle's
+    /// circumcentre is the diagonal's midpoint (5, 0.25), inside its long side's diametral sphere (radius 5 mm), so that
+    /// piece is asked to be split. A face that asks is discarded by `mesh`, so it returns no triangles (and runs no flip
+    /// pass on them).
     #[test]
     fn an_asking_face_returns_no_triangles() {
-        let outer = [[0., 0.], [10., 0.], [5., 0.5]];
+        let outer = [[0., 0.], [10., 0.], [10., 0.5], [0., 0.5]];
         let (brep, f) = plane_face(false, &outer, &[], 0.0);
-        let verts: Vec<VertexId> = (0..3)
+        let verts: Vec<VertexId> = (0..outer.len())
             .map(|i| {
                 brep.edge(
                     brep.trim(brep.loop_(brep.face(f).loops[0]).trims[i])

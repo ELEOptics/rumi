@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use rumi_core::{Acceleration, Force, Frequency, Length, Mass, Ratio, Stress, Temperature};
+use rumi_core::{Acceleration, Force, Frequency, Length, Mass, Ratio, Stress, Temperature, Time};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -100,12 +100,10 @@ fn build_export(
         assert_eq!(u.len(), n, "one displacement per node");
     }
     let faces = mesh
-        .boundary
-        .iter()
-        .map(|(tag, tris)| {
-            let mut nodes: Vec<usize> = tris.iter().flatten().copied().collect();
-            nodes.sort_unstable();
-            nodes.dedup();
+        .face_tags()
+        .into_iter()
+        .map(|tag| {
+            let nodes = mesh.face_nodes(tag, false);
             let field = FaceField {
                 nodes: nodes.iter().map(|&i| i as u64).collect(),
                 xyz_mm: nodes
@@ -126,7 +124,7 @@ fn build_export(
             if let Some(u) = &field.u_mm {
                 assert_finite(tag, "u_mm", u.iter().flatten());
             }
-            (tag.clone(), field)
+            (tag.to_string(), field)
         })
         .collect();
     FieldExport {
@@ -154,7 +152,7 @@ pub enum ExportDetail {
 }
 
 /// Per-region stress at nodes, in the shape `rumi_fem::stress_at_nodes` returns: region → `(node, σ)` for every node of
-/// that region's tets, ascending by node; σ is Voigt `[xx, yy, zz, xy, yz, zx]`.
+/// that region's cells, ascending by node; σ is Voigt `[xx, yy, zz, xy, yz, zx]`.
 pub type RegionStress = BTreeMap<String, Vec<(usize, [Stress; 6])>>;
 
 /// The fields [`write_export_fields`] writes, each indexed like `mesh.nodes` unless said otherwise.
@@ -242,8 +240,8 @@ pub struct FullFace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub region: Option<String>,
     /// Each node's stress in Pa, Voigt `[xx, yy, zz, xy, yz, zx]` in `frame`: the stress of the
-    /// face's region at the node (each of that region's elements' stress evaluated at the node itself, their
-    /// volume-weighted mean); structural runs only.
+    /// face's region at the node (each of that region's tets' stress evaluated at the node itself and each of its
+    /// hexes' and wedges' centroid stress, their volume-weighted mean); structural runs only.
     #[serde(rename = "sigma_Pa", default, skip_serializing_if = "Option::is_none")]
     pub sigma_pa: Option<Vec<[f64; 6]>>,
 }
@@ -269,8 +267,9 @@ pub struct RegionField {
     /// Each node's coordinates in mm, in `frame`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xyz_mm: Option<Vec<[f64; 3]>>,
-    /// The region's cells by kind, each cell its node ids in VTK order: `tet4` (4 corners) or `tet10` (4
-    /// corners, then the mid-edge nodes of edges 0-1, 1-2, 2-0, 0-3, 1-3, 2-3). A later cell kind is a new key.
+    /// The region's cells by kind, each cell its node ids in VTK order: `tet4` (4 corners), `tet10` (4
+    /// corners, then the mid-edge nodes of edges 0-1, 1-2, 2-0, 0-3, 1-3, 2-3), `hex8` (8 nodes, VTK_HEXAHEDRON) or
+    /// `wedge6` (6 nodes, VTK_WEDGE). A later cell kind is a new key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cells: Option<BTreeMap<String, Vec<Vec<u64>>>>,
     /// Each node's temperature in K.
@@ -299,33 +298,63 @@ pub struct SupportReaction {
     pub force_n: [f64; 3],
 }
 
-/// The region of each boundary face tag: the one region whose tets its triangles are faces of. A tag with
-/// no triangle, one whose triangles are no tet's faces, and one whose triangles bound tets of more than one
-/// region (a tag on a bonded interface) have no entry.
-fn face_regions(mesh: &VolumeMesh) -> BTreeMap<&str, &str> {
-    let key = |mut t: [usize; 3]| {
-        t.sort_unstable();
-        t
+/// The region of each boundary face tag: the one region whose cells' faces its triangles and quads are. A tag
+/// with no face, one whose faces are no cell's, and one whose faces bound cells of more than one region (a
+/// tag on a bonded interface) have no entry.
+fn face_regions<'a>(mesh: &'a VolumeMesh) -> BTreeMap<&'a str, &'a str> {
+    let key = |nodes: &[usize]| {
+        let mut k = nodes.to_vec();
+        k.sort_unstable();
+        k
     };
-    let tag_of: BTreeMap<[usize; 3], &str> = mesh
-        .boundary
-        .iter()
-        .flat_map(|(tag, tris)| tris.iter().map(move |t| (key(*t), tag.as_str())))
-        .collect();
+    let mut tag_of: BTreeMap<Vec<usize>, &str> = BTreeMap::new();
+    for (tag, tris) in &mesh.boundary {
+        tag_of.extend(tris.iter().map(|t| (key(t), tag.as_str())));
+    }
+    for (tag, quads) in &mesh.boundary_quads {
+        tag_of.extend(quads.iter().map(|q| (key(q), tag.as_str())));
+    }
     // Tag -> its region, or `None` once two regions have claimed it.
-    let mut seen: BTreeMap<&str, Option<&str>> = BTreeMap::new();
-    for (t, region) in mesh.tets.iter().zip(&mesh.regions) {
+    let mut seen: BTreeMap<&'a str, Option<&'a str>> = BTreeMap::new();
+    let mut claim = |nodes: Vec<usize>, region: &'a str| {
+        if let Some(tag) = tag_of.get(&key(&nodes)) {
+            seen.entry(*tag)
+                .and_modify(|r| {
+                    if *r != Some(region) {
+                        *r = None;
+                    }
+                })
+                .or_insert(Some(region));
+        }
+    };
+    // ADR-0058's cell order: tets, hexes, wedges.
+    let mut regions = mesh.regions.iter().map(String::as_str);
+    for t in &mesh.tets {
+        let region = regions.next().expect("one region per cell");
         for f in [[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]] {
-            if let Some(tag) = tag_of.get(&key(f.map(|i| t[i]))) {
-                let region = region.as_str();
-                seen.entry(*tag)
-                    .and_modify(|r| {
-                        if *r != Some(region) {
-                            *r = None;
-                        }
-                    })
-                    .or_insert(Some(region));
-            }
+            claim(f.map(|i| t[i]).to_vec(), region);
+        }
+    }
+    for h in &mesh.hexes {
+        let region = regions.next().expect("one region per cell");
+        for f in [
+            [0, 1, 2, 3],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7],
+        ] {
+            claim(f.map(|i| h[i]).to_vec(), region);
+        }
+    }
+    for w in &mesh.wedges {
+        let region = regions.next().expect("one region per cell");
+        for f in [[0, 1, 2], [3, 4, 5]] {
+            claim(f.map(|i| w[i]).to_vec(), region);
+        }
+        for f in [[0, 1, 4, 3], [1, 2, 5, 4], [0, 2, 5, 3]] {
+            claim(f.map(|i| w[i]).to_vec(), region);
         }
     }
     seen.into_iter()
@@ -337,7 +366,7 @@ fn face_regions(mesh: &VolumeMesh) -> BTreeMap<&str, &str> {
 /// text exactly for [`ExportDetail::Faces`]; from [`ExportDetail::Stress`] up, each face's `region` and
 /// (given `fields.stress`) its nodes' `sigma_Pa`, and each region's `peak_tensile_Pa` and
 /// `peak_tensile_node` (given `fields.peak_tensile`) and the `reactions`; with [`ExportDetail::Regions`], each region's `nodes`
-/// (every node of its tets, mid-edge nodes included, ascending), `xyz_mm`, `cells` and the given fields at
+/// (every node of its cells, mid-edge nodes included, ascending), `xyz_mm`, `cells` and the given fields at
 /// those nodes.
 ///
 /// # Panics
@@ -404,11 +433,12 @@ pub fn write_export_fields(
         })
         .collect();
 
-    // Region → its tets, in tet order.
+    // Region → its cells (index in ADR-0058's order), in that order.
     let mut tets_of: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (k, region) in mesh.regions.iter().enumerate() {
         tets_of.entry(region.as_str()).or_default().push(k);
     }
+    let (n_tets, n_hexes) = (mesh.tets.len(), mesh.hexes.len());
     let quadratic = !mesh.tet_mids.is_empty();
     let regions = tets_of
         .into_iter()
@@ -420,12 +450,28 @@ pub fn write_export_fields(
                 field.peak_tensile_node = Some(*node as u64);
             }
             if fields.detail == ExportDetail::Regions {
-                let cell = |k: usize| -> Vec<u64> {
-                    let mids = mesh.tet_mids.get(k).into_iter().flatten();
-                    mesh.tets[k].iter().chain(mids).map(|&n| n as u64).collect()
-                };
-                let cells: Vec<Vec<u64>> = tets.iter().map(|&k| cell(k)).collect();
-                let mut nodes: Vec<usize> = cells.iter().flatten().map(|&n| n as usize).collect();
+                let ids = |c: &[usize]| -> Vec<u64> { c.iter().map(|&n| n as u64).collect() };
+                // Each cell's kind and its node ids in VTK order.
+                let cells: Vec<(&str, Vec<u64>)> = tets
+                    .iter()
+                    .map(|&k| {
+                        if k < n_tets {
+                            let mids = mesh.tet_mids.get(k).into_iter().flatten();
+                            let all: Vec<usize> =
+                                mesh.tets[k].iter().chain(mids).copied().collect();
+                            (if quadratic { "tet10" } else { "tet4" }, ids(&all))
+                        } else if k < n_tets + n_hexes {
+                            ("hex8", ids(&mesh.hexes[k - n_tets]))
+                        } else {
+                            ("wedge6", ids(&mesh.wedges[k - n_tets - n_hexes]))
+                        }
+                    })
+                    .collect();
+                let mut nodes: Vec<usize> = cells
+                    .iter()
+                    .flat_map(|(_, c)| c)
+                    .map(|&n| n as usize)
+                    .collect();
                 nodes.sort_unstable();
                 nodes.dedup();
                 field.xyz_mm = Some(nodes.iter().map(|&n| xyz(n)).collect());
@@ -443,8 +489,11 @@ pub fn write_export_fields(
                 assert_finite(name, "u_mm", field.u_mm.iter().flatten().flatten());
                 assert_finite(name, "sigma_Pa", field.sigma_pa.iter().flatten().flatten());
                 field.nodes = Some(nodes.iter().map(|&n| n as u64).collect());
-                let kind = if quadratic { "tet10" } else { "tet4" };
-                field.cells = Some(BTreeMap::from([(kind.to_string(), cells)]));
+                let mut by_kind: BTreeMap<String, Vec<Vec<u64>>> = BTreeMap::new();
+                for (kind, cell) in cells {
+                    by_kind.entry(kind.to_string()).or_default().push(cell);
+                }
+                field.cells = Some(by_kind);
             }
             (name.to_string(), field)
         })
@@ -593,6 +642,10 @@ pub fn write_export_modal(
     upstream: &[&str],
     fields: &ModalFields<'_>,
 ) -> String {
+    assert!(
+        mesh.hexes.is_empty(),
+        "export.json: write_export_modal does not take hexes"
+    );
     let count = fields.frequency.len();
     assert_eq!(
         fields.participation.len(),
@@ -713,6 +766,108 @@ fn assert_finite<'a>(tag: &str, field: &str, mut values: impl Iterator<Item = &'
     }
 }
 
+/// The one `version` of `export_series.json` this reader knows; separate from export.json's [`KNOWN_VERSION`].
+const SERIES_VERSION: u32 = 1;
+
+/// Deserialises `ExportSeries::version`, rejecting any but [`SERIES_VERSION`].
+fn series_version<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let v = u32::deserialize(d)?;
+    if v == SERIES_VERSION {
+        Ok(v)
+    } else {
+        Err(serde::de::Error::custom(format!(
+            "export_series.json version {v}; this reader knows {SERIES_VERSION}"
+        )))
+    }
+}
+
+/// `export_series.json` (spec E5-06 item 7): a transient run's output times and, on each boundary face, the
+/// temperature at every one of them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ExportSeries {
+    /// The format's version: 1. The schema pins it, and deserialising rejects any other.
+    // The range is literal because schemars needs one: keep it equal to `SERIES_VERSION`.
+    #[schemars(range(min = 1, max = 1))]
+    #[serde(deserialize_with = "series_version")]
+    pub version: u32,
+    /// The id of the transient run that wrote this file.
+    pub run: String,
+    /// The run's upstream chain, nearest first, as in ADR-0018.
+    pub upstream: Vec<String>,
+    /// The frame of `xyz_mm`: `step`.
+    pub frame: String,
+    /// The output times in s, ascending.
+    pub times_s: Vec<f64>,
+    /// Each boundary face tag to its nodes and temperatures.
+    pub faces: BTreeMap<String, SeriesFace>,
+}
+
+/// One face of an [`ExportSeries`]: nodes that do not change with time, and the temperature at each time.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SeriesFace {
+    /// The face's node ids, ascending, as in `export.json`.
+    pub nodes: Vec<u64>,
+    /// Each node's coordinates in mm, in `frame`.
+    pub xyz_mm: Vec<[f64; 3]>,
+    /// One entry per `times_s` element: each node's temperature in K at that time, over `nodes`.
+    #[serde(rename = "T_K_series")]
+    pub t_k_series: Vec<Vec<f64>>,
+}
+
+/// `export_series.json` text for `mesh`'s boundary faces: `fields[i]` is the nodal temperature at `times[i]`.
+/// Each time's `T_K` comes from [`write_export`]'s own builder, so it is bit for bit that time's `export.json`.
+///
+/// # Panics
+///
+/// As [`write_export`], for each time's field; and when `times` and `fields` differ in length.
+pub fn write_export_series(
+    mesh: &VolumeMesh,
+    run: &str,
+    upstream: &[&str],
+    times: &[Time],
+    fields: &[&[Temperature]],
+) -> String {
+    assert!(
+        mesh.hexes.is_empty(),
+        "export.json: write_export_series does not take hexes"
+    );
+    assert_eq!(times.len(), fields.len(), "one temperature field per time");
+    // With no time, the faces still list their nodes: build once without a field.
+    let mut faces: BTreeMap<String, SeriesFace> = build_export(mesh, run, upstream, None, None)
+        .faces
+        .into_iter()
+        .map(|(tag, face)| {
+            let face = SeriesFace {
+                nodes: face.nodes,
+                xyz_mm: face.xyz_mm,
+                t_k_series: Vec::new(),
+            };
+            (tag, face)
+        })
+        .collect();
+    for field in fields {
+        let at = build_export(mesh, run, upstream, Some(field), None);
+        for (tag, face) in at.faces {
+            let t = face.t_k.expect("temperature was given");
+            faces
+                .get_mut(&tag)
+                .expect("the same faces at every time")
+                .t_k_series
+                .push(t);
+        }
+    }
+    let series = ExportSeries {
+        version: SERIES_VERSION,
+        run: run.to_string(),
+        upstream: upstream.iter().map(|s| s.to_string()).collect(),
+        frame: "step".to_string(),
+        times_s: times.iter().map(|t| t.value()).collect(),
+        faces,
+    };
+    // Plain structs, string keys and numbers: serialising cannot fail.
+    serde_json::to_string_pretty(&series).expect("ExportSeries serialises")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -753,6 +908,106 @@ mod tests {
             .into(),
             ..Default::default()
         }
+    }
+
+    /// A hex (region "h"), a wedge on its top face (region "w") and a tet on the wedge's cap (region "t"),
+    /// with tags in `boundary`, `boundary_quads` and both.
+    fn mixed() -> VolumeMesh {
+        let p = |x, y, z| Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        };
+        VolumeMesh {
+            nodes: vec![
+                p(0.0, 0.0, 0.0),
+                p(1.0, 0.0, 0.0),
+                p(1.0, 1.0, 0.0),
+                p(0.0, 1.0, 0.0),
+                p(0.0, 0.0, 1.0),
+                p(1.0, 0.0, 1.0),
+                p(1.0, 1.0, 1.0),
+                p(0.0, 1.0, 1.0),
+                p(0.0, 0.0, 2.0),
+                p(1.0, 0.0, 2.0),
+                p(1.0, 1.0, 2.0),
+                p(2.0, 0.0, 2.0),
+            ],
+            tets: vec![[8, 9, 10, 11]],
+            hexes: vec![[0, 1, 2, 3, 4, 5, 6, 7]],
+            wedges: vec![[4, 5, 6, 8, 9, 10]],
+            regions: vec!["t".into(), "h".into(), "w".into()],
+            boundary: [
+                ("cap".to_string(), vec![[9, 10, 11]]),
+                ("mixed".to_string(), vec![[4, 5, 6], [8, 9, 11]]),
+            ]
+            .into(),
+            boundary_quads: [
+                ("bottom".to_string(), vec![[0, 1, 2, 3]]),
+                ("mixed".to_string(), vec![[0, 1, 5, 4]]),
+                ("side".to_string(), vec![[4, 5, 9, 8]]),
+            ]
+            .into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_mixed_mesh_exports_every_face_node() {
+        let mesh = mixed();
+        let text = write_export(&mesh, "r", &[], None, None);
+        let got: FieldExport = serde_json::from_str(&text).expect("export.json parses");
+        let tags: Vec<&str> = got.faces.keys().map(String::as_str).collect();
+        assert_eq!(tags, mesh.face_tags());
+        for (tag, face) in &got.faces {
+            let want: Vec<u64> = mesh
+                .face_nodes(tag, false)
+                .into_iter()
+                .map(|n| n as u64)
+                .collect();
+            assert_eq!(face.nodes, want, "{tag}");
+        }
+        let fields = ExportFields {
+            temperature: None,
+            displacement: None,
+            stress: None,
+            peak_tensile: None,
+            reactions: &[],
+            detail: ExportDetail::Regions,
+        };
+        let text = write_export_fields(&mesh, "r", &[], &fields);
+        let full: FullExport = serde_json::from_str(&text).expect("export.json parses");
+        let region = |tag: &str| full.faces[tag].region.as_deref();
+        assert_eq!(region("bottom"), Some("h"));
+        assert_eq!(region("side"), Some("w"));
+        assert_eq!(region("cap"), Some("t"));
+        assert_eq!(region("mixed"), None, "wedge and tet claim it");
+        let cells = |r: &str| full.regions[r].cells.clone().expect("cells");
+        assert_eq!(cells("h")["hex8"], vec![vec![0, 1, 2, 3, 4, 5, 6, 7]]);
+        assert_eq!(cells("w")["wedge6"], vec![vec![4, 5, 6, 8, 9, 10]]);
+        assert_eq!(cells("t")["tet4"], vec![vec![8, 9, 10, 11]]);
+        assert_eq!(full.regions["h"].nodes, Some((0..8).collect()));
+    }
+
+    #[test]
+    fn modal_export_refuses_hexes() {
+        let mesh = mixed();
+        let modal = std::panic::catch_unwind(|| {
+            let fields = ModalFields {
+                frequency: &[],
+                participation: &[],
+                effective_mass: &[],
+                shapes: &[],
+                shake: None,
+            };
+            write_export_modal(&mixed(), "r", &[], &fields)
+        })
+        .expect_err("refuses");
+        assert!(panic_message(modal).contains("hexes"));
+        let series = std::panic::catch_unwind(|| write_export_series(&mixed(), "r", &[], &[], &[]))
+            .expect_err("refuses");
+        assert!(panic_message(series).contains("hexes"));
+        drop(mesh);
     }
 
     #[test]
@@ -895,6 +1150,59 @@ mod tests {
         assert_eq!(
             generated, committed,
             "regenerate crates/rumi-mesh/schema/export-fields.schema.json from FullExport (ADR-0062)"
+        );
+    }
+
+    // oracle: spec E5-06 item 7: the series schema is `schema_for!(ExportSeries)`.
+    #[test]
+    fn committed_series_schema_matches_type() {
+        let committed: serde_json::Value =
+            serde_json::from_str(include_str!("../schema/export_series.schema.json"))
+                .expect("committed schema is JSON");
+        let generated =
+            serde_json::to_value(schemars::schema_for!(ExportSeries)).expect("schema serialises");
+        assert_eq!(
+            generated, committed,
+            "regenerate crates/rumi-mesh/schema/export_series.schema.json from ExportSeries (spec E5-06 item 7)"
+        );
+    }
+
+    // oracle: spec E5-06 item 7: a reader validating against the schema alone rejects any other version.
+    #[test]
+    fn series_schema_pins_version_1() {
+        let schema =
+            serde_json::to_value(schemars::schema_for!(ExportSeries)).expect("schema serialises");
+        let version = &schema["properties"]["version"];
+        assert_eq!(version["minimum"].as_f64(), Some(1.0), "{version}");
+        assert_eq!(version["maximum"].as_f64(), Some(1.0), "{version}");
+    }
+
+    // oracle: spec E5-06 item 7: "a reader rejects an unknown version".
+    #[test]
+    fn a_series_of_version_2_is_refused() {
+        let doc = |v: u32| {
+            format!(
+                r#"{{"version":{v},"run":"r","upstream":[],"frame":"step","times_s":[],"faces":{{}}}}"#
+            )
+        };
+        let err = serde_json::from_str::<ExportSeries>(&doc(2)).expect_err("version 2 parsed");
+        assert!(err.to_string().contains("version 2"), "{err}");
+        assert_eq!(
+            serde_json::from_str::<ExportSeries>(&doc(1))
+                .expect("version 1")
+                .version,
+            1
+        );
+    }
+
+    // oracle: spec E5-06 item 7: the series format has its own version, apart from export.json's.
+    #[test]
+    fn a_series_version_error_names_export_series_json() {
+        let doc = r#"{"version":2,"run":"r","upstream":[],"frame":"step","times_s":[],"faces":{}}"#;
+        let err = serde_json::from_str::<ExportSeries>(doc).expect_err("version 2 parsed");
+        assert!(
+            err.to_string().contains("export_series.json version 2"),
+            "{err}"
         );
     }
 }

@@ -11,9 +11,10 @@ use faer::{Mat, Side};
 use rumi_core::{BodyForce, Cte, Force, Length, Ratio, Stress, Temperature};
 use rumi_mesh::{Axis, VolumeMesh};
 
-use crate::Error;
 use crate::interface::{Bond, bond_systems};
+use crate::mpc::{Constraint, Element, Reduction, Scatter};
 use crate::tet4::{self, Xyz};
+use crate::{Error, Integration};
 use crate::{hex8, tet10, wedge6};
 
 /// Strain-displacement rows of one node with shape-function gradient `g`: `ε = Σ_i B_i u_i`.
@@ -261,6 +262,8 @@ pub enum Hex8 {
 pub struct ElasticOptions {
     /// The Hex8 formulation.
     pub hex8: Hex8,
+    /// The hexes' and wedges' quadrature.
+    pub integration: Integration,
 }
 
 /// Solves static linear elasticity `K u = f` as [`solve_elastic_with`] with the default [`ElasticOptions`].
@@ -333,12 +336,13 @@ impl ExtraLoads<'_> {
 ///
 /// A mesh with `tet_mids` is solved as Tet10 (`tet10`): isoparametric, ∫BᵀDB by a degree-2 rule, the
 /// thermal and body loads by a degree-3 rule, ΔT interpolated from all ten nodes and the body force linearly
-/// from the four corners. A non-positive Jacobian at a quadrature point is [`Error::Singular`] naming the
-/// tet.
+/// from the four corners. A non-positive Jacobian at a quadrature point is [`Error::Folded`] naming the
+/// tet, or [`Error::Singular`] when its corners are inverted.
 ///
 /// Hexes are isoparametric trilinear (`hex8`), ∫BᵀDB by the 2×2×2 Gauss rule (`options.hex8`); wedges are
 /// linear (`wedge6`), by the three-point triangle rule times two-point Gauss. Both interpolate ΔT and the
-/// body force from their own nodes and integrate both loads by the same rule. A non-positive Jacobian at
+/// body force from their own nodes and integrate both loads by the same rule. `options.integration` =
+/// [`Integration::Calculix`] changes the wedge's rule and the hex's ΔT, for the CalculiX comparisons only. A non-positive Jacobian at
 /// a quadrature point is [`Error::Singular`] naming the cell's nodes, under `Hex8::Incompatible` also a
 /// non-positive Jacobian at the centroid or an incompatible-mode stiffness `K_αα` that is not positive
 /// definite. A hex or wedge corner that is a
@@ -393,10 +397,53 @@ pub fn solve_elastic_bonded(
     fixed: &[(usize, Axis, Length)],
     options: &ElasticOptions,
 ) -> Result<Vec<[Length; 3]>, Error> {
+    solve_elastic_constrained(
+        mesh,
+        material,
+        loads,
+        extra,
+        bonds,
+        fixed,
+        &[],
+        &[],
+        options,
+    )
+    .map(|c| c.u)
+}
+
+/// A constrained elastic solve: the displacements and the retained extra dofs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Constrained {
+    /// Displacement `[x, y, z]` at every node, indexed like `mesh.nodes`, slaves included.
+    pub u: Vec<[Length; 3]>,
+    /// The extra retained dofs `g` of the rows' gap terms, one per `gap_force` entry.
+    pub gap: Vec<Length>,
+}
+
+/// [`solve_elastic_bonded`] with the linear constraint rows `rows` ([`Constraint`], ADR-0079) and `gap_force`:
+/// the one elastic solve that takes every input, which [`solve_elastic_bonded`] calls with no rows and no
+/// gap. Each row eliminates its slave displacement component, `u_s = Σ c u_i + c_g g + b` (m); `gap_force`
+/// is the generalized force on each extra dof `g` (its index is the row's `gap.0`), N, and its length is
+/// the number of extras. The result's [`Constrained::gap`] is each `g`. A row whose slave is fixed, is
+/// the slave of two rows or is another row's master, that takes its own slave as a master, or that names a
+/// dof or gap outside the model, is [`Error::Constraint`]. With no rows and no gap it is
+/// [`solve_elastic_bonded`], to the bit. The other errors are [`solve_elastic_bonded`]'s.
+#[allow(clippy::too_many_arguments)]
+pub fn solve_elastic_constrained(
+    mesh: &VolumeMesh,
+    material: &[ElasticMaterial],
+    loads: &Loads<'_>,
+    extra: &ExtraLoads<'_>,
+    bonds: &[Bond<'_>],
+    fixed: &[(usize, Axis, Length)],
+    rows: &[Constraint],
+    gap_force: &[Force],
+    options: &ElasticOptions,
+) -> Result<Constrained, Error> {
     if !bonds.is_empty() {
         crate::tets_only(mesh, "a bond on a mesh with hexes or wedges")?;
     }
-    let ElasticOptions { hex8 } = *options;
+    let ElasticOptions { hex8, integration } = *options;
     let tets = mesh.tets.len();
     let cells = tets + mesh.hexes.len() + mesh.wedges.len();
     if material.len() != cells {
@@ -410,10 +457,12 @@ pub fn solve_elastic_bonded(
         loads,
         extra,
         fixed,
+        rows,
+        gap_force,
         |xyz| {
             // The hexes and wedges after the tets (ADR-0058's order), then the bonds (none with hexes
             // or wedges).
-            let mut systems = cell_systems(mesh, xyz, &material[tets..], loads, hex8)?;
+            let mut systems = cell_systems(mesh, xyz, &material[tets..], loads, hex8, integration)?;
             systems.extend(bond_systems(
                 mesh,
                 xyz,
@@ -429,8 +478,8 @@ pub fn solve_elastic_bonded(
 
 /// The hexes' and then the wedges' element systems (ADR-0058's order), `material` one per hex then one per
 /// wedge: Hex8 by the 2×2×2 Gauss rule or, under `Hex8::Incompatible`, the condensed incompatible-mode
-/// element; Wedge6 by its six-point rule. ΔT and the body force are interpolated from each cell's own
-/// nodes. A non-positive Jacobian (or, under `Hex8::Incompatible`, a `K_αα` that is not positive definite)
+/// element; Wedge6 by `integration`'s rule (`wedge6::rule`). ΔT and the body force are interpolated from
+/// each cell's own nodes, but under [`Integration::Calculix`] a hex's ΔT is its eight nodes' mean. A non-positive Jacobian (or, under `Hex8::Incompatible`, a `K_αα` that is not positive definite)
 /// is [`Error::Singular`] naming the cell's nodes. Empty on a mesh of tets.
 fn cell_systems(
     mesh: &VolumeMesh,
@@ -438,6 +487,7 @@ fn cell_systems(
     material: &[ElasticMaterial],
     loads: &Loads<'_>,
     formulation: Hex8,
+    integration: Integration,
 ) -> Result<Vec<ElementSystem>, Error> {
     let &Loads {
         temperature,
@@ -453,7 +503,10 @@ fn cell_systems(
     for h in &mesh.hexes {
         let m = materials.next().expect("one material per cell");
         let (x, dm) = (h.map(|i| xyz[i]), d(m.e.value(), m.nu.value()));
-        let (dt, body) = (h.map(dt_at), h.map(|i| body_force[i].map(|b| b.value())));
+        let (mut dt, body) = (h.map(dt_at), h.map(|i| body_force[i].map(|b| b.value())));
+        if integration == Integration::Calculix {
+            dt = [dt.iter().sum::<f64>() / 8.0; 8];
+        }
         let (ke, fe) = match formulation {
             Hex8::Full => element_quadrature(
                 &x,
@@ -472,6 +525,7 @@ fn cell_systems(
         .map_err(|reason| singular(h, reason))?;
         systems.push((h.to_vec(), ke, fe));
     }
+    let (points, weights) = wedge6::rule(integration);
     for w in &mesh.wedges {
         let m = materials.next().expect("one material per cell");
         let (ke, fe) = element_quadrature(
@@ -480,8 +534,8 @@ fn cell_systems(
             m.alpha.value(),
             &w.map(dt_at),
             &w.map(|i| body_force[i].map(|b| b.value())),
-            &wedge6::RULE.points,
-            &wedge6::RULE.weights,
+            points,
+            weights,
             wedge6::shape,
             wedge6::shape_ref_gradients,
         )
@@ -491,10 +545,117 @@ fn cell_systems(
     Ok(systems)
 }
 
+/// Refuses a hex or wedge corner outside the mesh ([`Error::NodeOutOfRange`]) or in `mesh.tet_mids`
+/// ([`Error::MidNodeInCell`], ADR-0058).
+fn check_hex_wedge_corners(mesh: &VolumeMesh) -> Result<(), Error> {
+    let n = mesh.nodes.len();
+    let mut is_mid = vec![false; n];
+    for &m in mesh.tet_mids.iter().flatten().filter(|&&m| m < n) {
+        is_mid[m] = true;
+    }
+    let hexes = mesh.hexes.iter().flatten();
+    for &node in hexes.chain(mesh.wedges.iter().flatten()) {
+        if node >= n {
+            return Err(Error::NodeOutOfRange { node, nodes: n });
+        }
+        if is_mid[node] {
+            return Err(Error::MidNodeInCell { node });
+        }
+    }
+    Ok(())
+}
+
+/// What the stress needs of a hex or wedge: its nodes, its shape functions' gradients at its centroid
+/// (1/m) and its volume `∫ det J dV` (m³) by its quadrature rule.
+pub(crate) struct CentroidCell<'a> {
+    pub(crate) nodes: &'a [usize],
+    pub(crate) gradients: Vec<Xyz>,
+    pub(crate) volume: f64,
+}
+
+fn centroid_cell<'a, const N: usize>(
+    xyz: &[Xyz],
+    nodes: &'a [usize; N],
+    centroid: [f64; 3],
+    (points, weights): (&[[f64; 3]], &[f64]),
+    dshape: fn([f64; 3]) -> [[f64; 3]; N],
+) -> Result<CentroidCell<'a>, Error> {
+    let x = nodes.map(|i| xyz[i]);
+    let at = |r, place: &str| {
+        hex8::jacobian_gradients(&x, &dshape(r)).ok_or_else(|| Error::Singular {
+            detail: format!("cell {nodes:?} has a non-positive Jacobian at {place}"),
+        })
+    };
+    let mut volume = 0.0;
+    for (&r, &w) in points.iter().zip(weights) {
+        volume += w * at(r, "a quadrature point")?.0;
+    }
+    Ok(CentroidCell {
+        nodes,
+        gradients: at(centroid, "its centroid")?.1.to_vec(),
+        volume,
+    })
+}
+
+/// The hexes and then the wedges (ADR-0058's order) as [`CentroidCell`]s: Hex8 at `ξ = 0`, Wedge6 at its
+/// centroid. Corners are checked first ([`check_hex_wedge_corners`]).
+pub(crate) fn hex_wedge_cells<'a>(
+    mesh: &'a VolumeMesh,
+    xyz: &[Xyz],
+) -> Result<Vec<CentroidCell<'a>>, Error> {
+    check_hex_wedge_corners(mesh)?;
+    let hex = &hex8::GAUSS_2X2X2;
+    let hexes = mesh.hexes.iter().map(|h| {
+        let rule = (&hex.points[..], &hex.weights[..]);
+        centroid_cell(xyz, h, [0.0; 3], rule, hex8::shape_ref_gradients)
+    });
+    let wedges = mesh.wedges.iter().map(|w| {
+        let rule = wedge6::rule(Integration::Rumi);
+        let centroid = [1.0 / 3.0, 1.0 / 3.0, 0.0];
+        centroid_cell(xyz, w, centroid, rule, wedge6::shape_ref_gradients)
+    });
+    hexes.chain(wedges).collect()
+}
+
+/// `σ = D (B u − [ε_th, ε_th, ε_th, 0, 0, 0])` for the gradients `g` of the shape functions of `nodes`.
+fn stress_from(
+    g: &[Xyz],
+    nodes: &[usize],
+    eps_th: f64,
+    m: &ElasticMaterial,
+    u: &[[Length; 3]],
+) -> [Stress; 6] {
+    let mut strain = [-eps_th, -eps_th, -eps_th, 0.0, 0.0, 0.0];
+    for (&ga, &i) in g.iter().zip(nodes) {
+        let ba = b(ga);
+        for (s, row) in strain.iter_mut().zip(&ba) {
+            *s += (0..3).map(|c| row[c] * u[i][c].m()).sum::<f64>();
+        }
+    }
+    d(m.e.value(), m.nu.value()).map(|row| Stress::new((0..6).map(|k| row[k] * strain[k]).sum()))
+}
+
+/// The centroid stress of one hex or wedge, ΔT the mean of its corners'.
+fn centroid_stress(
+    cell: &CentroidCell<'_>,
+    m: &ElasticMaterial,
+    loads: &Loads<'_>,
+    u: &[[Length; 3]],
+) -> [Stress; 6] {
+    let dt = cell
+        .nodes
+        .iter()
+        .map(|&i| loads.temperature[i].value() - loads.t_ref.value())
+        .sum::<f64>()
+        / cell.nodes.len() as f64;
+    stress_from(&cell.gradients, cell.nodes, m.alpha.value() * dt, m, u)
+}
+
 /// [`reactions_with`] for a `u` that [`solve_elastic_bonded`] solved with `bonds`: `K u − f` with the
 /// bonds' stiffness and expansion load in K and f, so the supports' forces balance the loads with the
 /// layers carrying their part; with no bonds it is [`reactions_with`], to the bit. Errors as
-/// [`solve_elastic_bonded`] and [`reactions_with`].
+/// [`solve_elastic_bonded`] and [`reactions_with`]: a bond on a mesh with hexes or wedges is
+/// [`Error::NotImplemented`].
 pub fn reactions_bonded(
     mesh: &VolumeMesh,
     material: &[ElasticMaterial],
@@ -503,14 +664,46 @@ pub fn reactions_bonded(
     bonds: &[Bond<'_>],
     u: &[[Length; 3]],
 ) -> Result<Vec<[Force; 3]>, Error> {
+    reactions_constrained(mesh, material, loads, extra, bonds, &[], u)
+}
+
+/// [`reactions_bonded`] for a `u` that [`solve_elastic_constrained`] solved with `rows` (ADR-0079): each
+/// slave's `K u − f` moves to its masters, so a prescribed master carries the tied face's reaction and a
+/// slave node reads zero; with no rows it is [`reactions_bonded`], to the bit. A row naming a node or
+/// component outside the model is [`Error::Constraint`]; the other errors are [`reactions_bonded`]'s.
+pub fn reactions_constrained(
+    mesh: &VolumeMesh,
+    material: &[ElasticMaterial],
+    loads: &Loads<'_>,
+    extra: &ExtraLoads<'_>,
+    bonds: &[Bond<'_>],
+    rows: &[Constraint],
+    u: &[[Length; 3]],
+) -> Result<Vec<[Force; 3]>, Error> {
+    if !bonds.is_empty() {
+        crate::tets_only(mesh, "reactions with a bond on a mesh with hexes or wedges")?;
+    }
+    let tets = mesh.tets.len();
+    let ElasticOptions { hex8, integration } = ElasticOptions::default();
     residual(
         mesh,
         material.len(),
         loads,
         extra,
         u,
-        |xyz| bond_systems(mesh, xyz, bonds, loads.temperature, loads.t_ref),
+        |xyz| {
+            let mut systems = cell_systems(mesh, xyz, &material[tets..], loads, hex8, integration)?;
+            systems.extend(bond_systems(
+                mesh,
+                xyz,
+                bonds,
+                loads.temperature,
+                loads.t_ref,
+            )?);
+            Ok(systems)
+        },
         |xyz, e| element_system(mesh, xyz, e, &material[e], loads, extra.body(e)),
+        rows,
     )
 }
 
@@ -519,14 +712,17 @@ pub fn reactions_bonded(
 /// not know the material, shared with the general material's solve (ADR-0065). The caller has checked
 /// that there is one material per tet; the other input checks are here. The element systems `layers(xyz)`
 /// gives (an interface layer's, ADR-0067) are assembled after the tets'.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn solve_system(
     mesh: &VolumeMesh,
     loads: &Loads<'_>,
     extra: &ExtraLoads<'_>,
     fixed: &[(usize, Axis, Length)],
+    rows: &[Constraint],
+    gap_force: &[Force],
     layers: impl Fn(&[Xyz]) -> Result<Vec<ElementSystem>, Error>,
     system: impl Fn(&[Xyz], usize) -> Result<ElementSystem, Error>,
-) -> Result<Vec<[Length; 3]>, Error> {
+) -> Result<Constrained, Error> {
     let &Loads {
         temperature,
         body_force,
@@ -539,25 +735,13 @@ pub(crate) fn solve_system(
         }
     }
     extra.check(mesh)?;
-    let mut prescribed = vec![None; 3 * n];
+    let mut prescribed = vec![None; 3 * n + gap_force.len()];
     for &(node, axis, u) in fixed {
         if node >= n {
             return Err(Error::NodeOutOfRange { node, nodes: n });
         }
         prescribed[3 * node + component(axis)] = Some(u.m());
     }
-    // Free dof → equation number.
-    let mut n_free = 0;
-    let eq: Vec<Option<usize>> = prescribed
-        .iter()
-        .map(|p| {
-            p.is_none().then(|| {
-                n_free += 1;
-                n_free - 1
-            })
-        })
-        .collect();
-
     let quadratic = !mesh.tet_mids.is_empty();
     if quadratic && mesh.tet_mids.len() != mesh.tets.len() {
         return Err(Error::SourceLength {
@@ -568,72 +752,115 @@ pub(crate) fn solve_system(
     if let Some(&node) = mesh.tet_mids.iter().flatten().find(|&&i| i >= n) {
         return Err(Error::NodeOutOfRange { node, nodes: n });
     }
-    let mut is_mid = vec![false; n];
-    for &m in mesh.tet_mids.iter().flatten() {
-        is_mid[m] = true;
-    }
-    for &node in mesh
-        .hexes
+    check_hex_wedge_corners(mesh)?;
+    let xyz = nodes_m(mesh);
+    let mut load: Vec<f64> = extra
+        .nodal_force
         .iter()
         .flatten()
-        .chain(mesh.wedges.iter().flatten())
-    {
-        if node >= n {
-            return Err(Error::NodeOutOfRange { node, nodes: n });
-        }
-        if is_mid[node] {
-            return Err(Error::MidNodeInCell { node });
-        }
-    }
-    let xyz = nodes_m(mesh);
-    let mut triplets = Vec::new();
-    let mut rhs = Mat::<f64>::zeros(n_free, 1);
-    for (dof, f) in extra.nodal_force.iter().flatten().enumerate() {
-        if let Some(i) = eq[dof] {
-            rhs[(i, 0)] += f.value();
-        }
-    }
-    let mut scatter = |(nodes, ke, fe): ElementSystem| {
-        let nd = 3 * nodes.len();
-        let dofs: Vec<usize> = (0..nd).map(|p| 3 * nodes[p / 3] + p % 3).collect();
-        for (p, &gp) in dofs.iter().enumerate() {
-            let Some(i) = eq[gp] else { continue };
-            rhs[(i, 0)] += fe[p];
-            for (q, &gq) in dofs.iter().enumerate() {
-                match (eq[gq], prescribed[gq]) {
-                    // Lower triangle only: that is the side the Cholesky reads.
-                    (Some(j), _) if j <= i => triplets.push(Triplet::new(i, j, ke[p * nd + q])),
-                    (Some(_), _) => {}
-                    (None, Some(u)) => rhs[(i, 0)] -= ke[p * nd + q] * u,
-                    (None, None) => unreachable!("a dof is free or fixed"),
-                }
-            }
-        }
+        .map(|f| f.value())
+        .collect();
+    load.resize(3 * n, 0.0);
+    load.extend(gap_force.iter().map(|f| f.value()));
+    let mut elements = Vec::with_capacity(mesh.tets.len());
+    let mut add = |(nodes, ke, fe): ElementSystem| {
+        let dofs = (0..3 * nodes.len())
+            .map(|p| 3 * nodes[p / 3] + p % 3)
+            .collect();
+        elements.push((dofs, ke, fe));
     };
     for e in 0..mesh.tets.len() {
-        scatter(system(&xyz, e)?);
+        add(system(&xyz, e)?);
     }
     for layer in layers(&xyz)? {
-        scatter(layer);
+        add(layer);
     }
+    // With no rows the reduction is the identity, and the direct scatter keeps today's order of
+    // additions: the same bits as before rows existed (a committed export depends on them).
+    let reduction = (!rows.is_empty() || !gap_force.is_empty())
+        .then(|| Reduction::new(3, gap_force.len(), &prescribed, rows))
+        .transpose()?;
+    let (n_free, Scatter { triplets, rhs }) = match &reduction {
+        Some(red) => (red.n_free(), red.scatter(&elements, &load)),
+        None => direct_scatter(&elements, &load, &prescribed),
+    };
+    drop(elements);
 
-    let mut u: Vec<f64> = prescribed.iter().map(|p| p.unwrap_or_default()).collect();
+    let mut x = vec![0.0; n_free];
     if n_free > 0 {
         let k_ff = SparseColMat::<usize, f64>::try_new_from_triplets(n_free, n_free, &triplets)
             .map_err(|e| Error::Singular {
                 detail: format!("{e:?}"),
             })?;
+        drop(triplets);
         let llt = k_ff.sp_cholesky(Side::Lower).map_err(|e| Error::Singular {
             detail: format!("{e:?}"),
         })?;
-        llt.solve_in_place(rhs.as_mut());
-        for (dof, e) in eq.iter().enumerate() {
-            if let &Some(i) = e {
-                u[dof] = rhs[(i, 0)];
+        let mut b = Mat::<f64>::from_fn(n_free, 1, |i, _| rhs[i]);
+        llt.solve_in_place(b.as_mut());
+        for (i, xi) in x.iter_mut().enumerate() {
+            *xi = b[(i, 0)];
+        }
+    }
+    let mut u = match &reduction {
+        Some(red) => red.expand(&x),
+        None => {
+            let mut free = x.iter();
+            prescribed
+                .iter()
+                .map(|p| p.unwrap_or_else(|| *free.next().expect("one value per free dof")))
+                .collect()
+        }
+    };
+    let gap = u.split_off(3 * n).into_iter().map(Length::from_m).collect();
+    Ok(Constrained {
+        u: per_node(u),
+        gap,
+    })
+}
+
+/// [`Reduction::scatter`] for no rows: `K_ff` and `f_f` by eliminating the prescribed dofs one term at a
+/// time, in the order the solve always did, so a solve without rows keeps its bits. Returns the number of
+/// free dofs with them.
+fn direct_scatter(
+    elements: &[Element],
+    load: &[f64],
+    prescribed: &[Option<f64>],
+) -> (usize, Scatter) {
+    let mut n_free = 0;
+    let eq: Vec<Option<usize>> = prescribed
+        .iter()
+        .map(|p| {
+            p.is_none().then(|| {
+                n_free += 1;
+                n_free - 1
+            })
+        })
+        .collect();
+    let mut triplets = Vec::new();
+    let mut rhs = vec![0.0; n_free];
+    for (dof, &f) in load.iter().enumerate() {
+        if let Some(i) = eq[dof] {
+            rhs[i] += f;
+        }
+    }
+    for (dofs, ke, fe) in elements {
+        let nd = dofs.len();
+        for (p, &gp) in dofs.iter().enumerate() {
+            let Some(i) = eq[gp] else { continue };
+            rhs[i] += fe[p];
+            for (q, &gq) in dofs.iter().enumerate() {
+                match (eq[gq], prescribed[gq]) {
+                    // Lower triangle only: that is the side the Cholesky reads.
+                    (Some(j), _) if j <= i => triplets.push(Triplet::new(i, j, ke[p * nd + q])),
+                    (Some(_), _) => {}
+                    (None, Some(u)) => rhs[i] -= ke[p * nd + q] * u,
+                    (None, None) => unreachable!("a dof is free or fixed"),
+                }
             }
         }
     }
-    Ok(per_node(u))
+    (n_free, Scatter { triplets, rhs })
 }
 
 /// One tet's nodes, stiffness and load ([`element_system`]).
@@ -645,7 +872,7 @@ pub(crate) type ElementSystem = (Vec<usize>, Vec<f64>, Vec<f64>);
 /// [`nodes_m`]. `tet_body` is the tet's own uniform body force (N/m³, [`ExtraLoads::tet_body_force`]),
 /// added to each corner's nodal body force: a field linear from the corners plus a constant is the
 /// corner values each raised by it. A Tet10 with a non-positive Jacobian at a quadrature point is
-/// [`Error::Singular`].
+/// [`Error::Folded`] or, with its corners inverted, [`Error::Singular`].
 pub(crate) fn element_system(
     mesh: &VolumeMesh,
     xyz: &[Xyz],
@@ -682,9 +909,7 @@ pub(crate) fn element_system(
         &std::array::from_fn(|i| temperature[at(i)].value() - t_ref.value()),
         &std::array::from_fn(|i| corner_body(at(i))), // corners only: the mid-edge values do not enter
     )
-    .ok_or_else(|| Error::Singular {
-        detail: format!("tet {e} has a non-positive Jacobian at a quadrature point"),
-    })?;
+    .ok_or_else(|| tet10::not_positive(mesh, e, "a quadrature point"))?;
     Ok((nodes, ke, fe))
 }
 
@@ -695,8 +920,10 @@ pub(crate) fn element_system(
 /// is the solve's residual, zero to round-off. Summed over a face's nodes it is the force that face's
 /// support carries; over all nodes it balances the body force.
 ///
-/// Refuses as [`crate::element_stress`] does (a mesh with hexes or wedges is [`Error::NotImplemented`],
-/// before any other check), and a `loads.body_force` that is not one value per node the same way.
+/// `material` is one per cell (ADR-0058's order); hexes and wedges are assembled as [`solve_elastic`]
+/// assembles them (`Hex8::Full`, [`Integration::Rumi`]: a `u` solved with other [`ElasticOptions`] leaves a
+/// residual at its free components). Refuses a length that is not the cell count or the node count
+/// ([`Error::SourceLength`]).
 pub fn reactions(
     mesh: &VolumeMesh,
     material: &[ElasticMaterial],
@@ -721,9 +948,11 @@ pub fn reactions_with(
 
 /// `K u − f` from each tet's [`ElementSystem`] (`system(xyz, e)`, as [`solve_system`] takes it): the part
 /// of [`reactions_with`] that does not know the material, shared with the general material's
-/// (ADR-0065). `materials` is how many materials the caller was given; one per tet is checked here, in
+/// (ADR-0065). `materials` is how many materials the caller was given; one per cell is checked here, in
 /// the order [`reactions_with`] always checked its inputs. The element systems `layers(xyz)` gives (ADR-0067)
-/// are multiplied back after the tets'.
+/// are multiplied back after the tets'. A constraint row of `rows` moves its slave's residual to its masters
+/// (ADR-0079), so a prescribed master's value is its reaction with the tied face's.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn residual(
     mesh: &VolumeMesh,
     materials: usize,
@@ -732,13 +961,14 @@ pub(crate) fn residual(
     u: &[[Length; 3]],
     layers: impl Fn(&[Xyz]) -> Result<Vec<ElementSystem>, Error>,
     system: impl Fn(&[Xyz], usize) -> Result<ElementSystem, Error>,
+    rows: &[Constraint],
 ) -> Result<Vec<[Force; 3]>, Error> {
-    crate::tets_only(mesh, "reactions on a mesh with hexes or wedges")?;
     extra.check(mesh)?;
-    if materials != mesh.tets.len() {
+    let cells = mesh.tets.len() + mesh.hexes.len() + mesh.wedges.len();
+    if materials != cells {
         return Err(Error::SourceLength {
             len: materials,
-            nodes: mesh.tets.len(),
+            nodes: cells,
         });
     }
     let n = mesh.nodes.len();
@@ -756,6 +986,7 @@ pub(crate) fn residual(
     if let Some(&node) = mesh.tet_mids.iter().flatten().find(|&&i| i >= n) {
         return Err(Error::NodeOutOfRange { node, nodes: n });
     }
+    check_hex_wedge_corners(mesh)?;
     let xyz = nodes_m(mesh);
     let mut r = vec![[0.0; 3]; n];
     for (rn, f) in r.iter_mut().zip(extra.nodal_force) {
@@ -775,6 +1006,27 @@ pub(crate) fn residual(
     for layer in layers(&xyz)? {
         multiply(layer);
     }
+    // A slave's residual is its masters' force: u_s = Σ c u_i, so `K u − f` on the free solution is
+    // Tᵀ (K u − f), the slave's share `c r_s` added to each master and the slave left with none.
+    for (q, row) in rows.iter().enumerate() {
+        let at = |(node, c): (usize, usize)| {
+            if node < n && c < 3 {
+                Ok((node, c))
+            } else {
+                Err(Error::Constraint {
+                    first: q,
+                    second: None,
+                    detail: format!("dof (node {node}, component {c}) is not in the model"),
+                })
+            }
+        };
+        let (sn, sc) = at(row.slave)?;
+        let moved = std::mem::take(&mut r[sn][sc]);
+        for &(dof, c) in &row.terms {
+            let (mn, mc) = at(dof)?;
+            r[mn][mc] += c * moved;
+        }
+    }
     Ok(r.into_iter().map(|f| f.map(Force::new)).collect())
 }
 
@@ -787,7 +1039,7 @@ fn per_node(u: Vec<f64>) -> Vec<[Length; 3]> {
         .collect()
 }
 
-/// Per-tet stress; the contract is [`crate::element_stress`]'s.
+/// Per-cell stress; the contract is [`crate::element_stress`]'s.
 pub fn element_stress(
     mesh: &VolumeMesh,
     material: &[ElasticMaterial],
@@ -796,7 +1048,8 @@ pub fn element_stress(
 ) -> Result<Vec<[Stress; 6]>, Error> {
     let quadratic = stress_inputs(mesh, material.len(), loads, u)?;
     let xyz = nodes_m(mesh);
-    mesh.tets
+    let mut sigma = mesh
+        .tets
         .iter()
         .zip(material)
         .enumerate()
@@ -806,9 +1059,8 @@ pub fn element_stress(
                 let nodes: Vec<usize> = t.iter().chain(&mesh.tet_mids[e]).copied().collect();
                 let x: [Xyz; 10] = std::array::from_fn(|i| xyz[nodes[i]]);
                 let l = [0.25; 4];
-                let (_, g) = tet10::jacobian_gradients(&x, l).ok_or_else(|| Error::Singular {
-                    detail: format!("tet {e} has a non-positive Jacobian at its centroid"),
-                })?;
+                let (_, g) = tet10::jacobian_gradients(&x, l)
+                    .ok_or_else(|| tet10::not_positive(mesh, e, "its centroid"))?;
                 let dt = tet10::shape(l)
                     .iter()
                     .zip(&nodes)
@@ -820,17 +1072,18 @@ pub fn element_stress(
                 let eps_th = m.alpha.value() * mean_dt(t, loads.temperature, loads.t_ref);
                 (t.to_vec(), g.to_vec(), eps_th)
             };
-            let mut strain = [-eps_th, -eps_th, -eps_th, 0.0, 0.0, 0.0];
-            for (ga, &i) in g.into_iter().zip(&nodes) {
-                let ba = b(ga);
-                for (s, row) in strain.iter_mut().zip(&ba) {
-                    *s += (0..3).map(|c| row[c] * u[i][c].m()).sum::<f64>();
-                }
-            }
-            Ok(d(m.e.value(), m.nu.value())
-                .map(|row| Stress::new((0..6).map(|k| row[k] * strain[k]).sum())))
+            Ok(stress_from(&g, &nodes, eps_th, m, u))
         })
-        .collect()
+        .collect::<Result<Vec<_>, Error>>()?;
+    let others = hex_wedge_cells(mesh, &xyz)?;
+    let materials = &material[mesh.tets.len()..];
+    sigma.extend(
+        others
+            .iter()
+            .zip(materials)
+            .map(|(cell, m)| centroid_stress(cell, m, loads, u)),
+    );
+    Ok(sigma)
 }
 
 /// The input checks [`element_stress`] and [`stress_at_nodes`] share (and the general material's,
@@ -841,10 +1094,11 @@ pub(crate) fn stress_inputs(
     loads: &Loads<'_>,
     u: &[[Length; 3]],
 ) -> Result<bool, Error> {
-    if materials != mesh.tets.len() {
+    let cells = mesh.tets.len() + mesh.hexes.len() + mesh.wedges.len();
+    if materials != cells {
         return Err(Error::SourceLength {
             len: materials,
-            nodes: mesh.tets.len(),
+            nodes: cells,
         });
     }
     let n = mesh.nodes.len();
@@ -867,9 +1121,12 @@ pub(crate) fn stress_inputs(
 }
 
 /// Per-region stress at the nodes, in [`crate::nodal_stress`]'s shape: for each region of `mesh.regions`,
-/// `(node, σ)` for every node of that region's tets, ascending by node, σ the volume-weighted mean, over
-/// the node's tets in that region only, of each tet's own stress **at that node**. A node shared by two
-/// regions gets one value in each, never a blend.
+/// `(node, σ)` for every node of that region's cells, ascending by node, σ the volume-weighted mean, over
+/// the node's cells in that region only, of each tet's own stress **at that node** (a hex's or wedge's: below).
+/// A node shared by two regions gets one value in each, never a blend.
+///
+/// A hex or wedge gives each of its nodes its centroid stress, as [`crate::element_stress`] has it, weighted
+/// by its volume `∫ det J dV`.
 ///
 /// On a Tet10 mesh a tet's stress at its node is `D (B u − α ΔT [1, 1, 1, 0, 0, 0])` with B through the
 /// isoparametric Jacobian at the node and ΔT the node's own `loads.temperature − loads.t_ref`. A Tet10's
@@ -878,10 +1135,9 @@ pub(crate) fn stress_inputs(
 /// [`crate::element_stress`]) stops a fraction of an element short. On a Tet4 mesh a tet's stress is constant
 /// and this is [`crate::nodal_stress`] of [`crate::element_stress`].
 ///
-/// Errors as [`crate::element_stress`], and `mesh.regions` not one per tet is [`Error::SourceLength`]; a Tet10
-/// with a non-positive Jacobian at a node is [`Error::Singular`] naming the tet and the node. A mesh with
-/// hexes or wedges is [`Error::NotImplemented`], before any other check, as [`crate::element_stress`]
-/// refuses it. The weight
+/// Errors as [`crate::element_stress`], and `mesh.regions` not one per cell is [`Error::SourceLength`]; a Tet10
+/// with a non-positive Jacobian at a node is [`Error::Folded`] naming the tet and the node, or, with its corners
+/// inverted, [`Error::Singular`]. The weight
 /// is a tet's absolute corner volume; a node whose tet volumes sum to zero gets non-finite values, which
 /// the caller checks.
 pub fn stress_at_nodes(
@@ -890,14 +1146,15 @@ pub fn stress_at_nodes(
     loads: &Loads<'_>,
     u: &[[Length; 3]],
 ) -> Result<crate::NodalStress, Error> {
-    crate::tets_only(mesh, "stress at nodes on a mesh with hexes or wedges")?;
     if !stress_inputs(mesh, material.len(), loads, u)? {
         return crate::nodal_stress(mesh, &element_stress(mesh, material, loads, u)?);
     }
-    if mesh.regions.len() != mesh.tets.len() {
+    let tets = mesh.tets.len();
+    let cells = tets + mesh.hexes.len() + mesh.wedges.len();
+    if mesh.regions.len() != cells {
         return Err(Error::SourceLength {
             len: mesh.regions.len(),
-            nodes: mesh.tets.len(),
+            nodes: cells,
         });
     }
     let xyz = nodes_m(mesh);
@@ -919,12 +1176,8 @@ pub fn stress_at_nodes(
         let stiffness = d(m.e.value(), m.nu.value());
         let at = sums.entry(region.as_str()).or_default();
         for (local, &node) in nodes.iter().enumerate() {
-            let (_, g) =
-                tet10::jacobian_gradients(&x, tet10::node_point(local)).ok_or_else(|| {
-                    Error::Singular {
-                        detail: format!("tet {e} has a non-positive Jacobian at its node {node}"),
-                    }
-                })?;
+            let (_, g) = tet10::jacobian_gradients(&x, tet10::node_point(local))
+                .ok_or_else(|| tet10::not_positive(mesh, e, format!("its node {node}")))?;
             let eps_th = m.alpha.value() * (loads.temperature[node].value() - loads.t_ref.value());
             let mut strain = [-eps_th, -eps_th, -eps_th, 0.0, 0.0, 0.0];
             for (ga, &i) in g.into_iter().zip(&nodes) {
@@ -938,6 +1191,23 @@ pub fn stress_at_nodes(
                 *a += volume * (0..6).map(|k| row[k] * strain[k]).sum::<f64>();
             }
             *weight += volume;
+        }
+    }
+    // A hex or wedge gives each of its nodes its centroid stress.
+    let others = hex_wedge_cells(mesh, &xyz)?;
+    for ((cell, m), region) in others
+        .iter()
+        .zip(&material[tets..])
+        .zip(&mesh.regions[tets..])
+    {
+        let sigma = centroid_stress(cell, m, loads, u);
+        let at = sums.entry(region.as_str()).or_default();
+        for &node in cell.nodes {
+            let (acc, weight) = at.entry(node).or_insert(([0.0; 6], 0.0));
+            for (a, c) in acc.iter_mut().zip(sigma) {
+                *a += cell.volume * c.value();
+            }
+            *weight += cell.volume;
         }
     }
     Ok(sums
@@ -975,6 +1245,7 @@ pub(crate) mod tests {
 
     use super::*;
     use rumi_core::Point3;
+    use rumi_core::tolerance::MPC_ROUND_OFF_REL;
     use rumi_predicates::{Orientation, orient3d};
     use std::collections::BTreeMap;
 
@@ -1084,14 +1355,14 @@ pub(crate) mod tests {
         fixed
     }
 
-    /// `E_PA`, `NU` and `ALPHA` in every tet of `mesh`.
+    /// `E_PA`, `NU` and `ALPHA` in every cell of `mesh`: its tets, then its hexes and wedges.
     fn aluminium(mesh: &VolumeMesh) -> Vec<ElasticMaterial> {
         let m = ElasticMaterial {
             e: Stress::new(E_PA),
             nu: Ratio::new(NU),
             alpha: Cte::new(ALPHA),
         };
-        vec![m; mesh.tets.len()]
+        vec![m; mesh.tets.len() + mesh.hexes.len() + mesh.wedges.len()]
     }
 
     fn solve(mesh: &VolumeMesh, dt: f64, fixed: &[(usize, Axis, Length)]) -> Vec<[Length; 3]> {
@@ -2048,11 +2319,6 @@ pub(crate) mod tests {
 
     /// Solves `mesh` unloaded and unfixed, one aluminium-like material per cell, for the refusals below.
     fn solve_unloaded(mesh: &VolumeMesh) -> Result<Vec<[Length; 3]>, Error> {
-        let m = ElasticMaterial {
-            e: Stress::new(E_PA),
-            nu: Ratio::new(NU),
-            alpha: Cte::new(ALPHA),
-        };
         let t = Temperature::new(293.15);
         let n = mesh.nodes.len();
         let loads = Loads {
@@ -2060,10 +2326,9 @@ pub(crate) mod tests {
             t_ref: t,
             body_force: &vec![[BodyForce::default(); 3]; n],
         };
-        let cells = mesh.tets.len() + mesh.hexes.len() + mesh.wedges.len();
         solve_elastic_with(
             mesh,
-            &vec![m; cells],
+            &aluminium(mesh),
             &loads,
             &[],
             &ElasticOptions::default(),
@@ -2266,6 +2531,73 @@ pub(crate) mod tests {
         ]);
     }
 
+    /// Behaviour (CR #3448): on one brick and on its split into two wedges, under a temperature that varies
+    /// inside the cells, the default [`ElasticOptions`] give `solve_elastic`'s result to the bit, and
+    /// `Integration::Calculix` changes it.
+    /// oracle: reference the existing entry point
+    #[test]
+    fn default_elastic_options_are_today_to_the_bit() {
+        let brick = VolumeMesh {
+            nodes: [
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 1.0],
+                [1.0, 1.0, 1.0],
+                [0.0, 1.0, 1.0],
+            ]
+            .map(|[x, y, z]| Point3 {
+                x: Length::new(x),
+                y: Length::new(y),
+                z: Length::new(z),
+            })
+            .to_vec(),
+            hexes: vec![[0, 1, 2, 3, 4, 5, 6, 7]],
+            ..Default::default()
+        };
+        let wedges = VolumeMesh {
+            hexes: vec![],
+            wedges: vec![[0, 1, 2, 4, 5, 6], [0, 2, 3, 4, 6, 7]],
+            ..brick.clone()
+        };
+        for mesh in [brick, wedges] {
+            let material = vec![
+                ElasticMaterial {
+                    e: Stress::new(E_PA),
+                    nu: Ratio::new(NU),
+                    alpha: Cte::new(ALPHA),
+                };
+                mesh.hexes.len() + mesh.wedges.len()
+            ];
+            let temperature: Vec<Temperature> = mesh
+                .nodes
+                .iter()
+                .map(|p| Temperature::new(300.0 + 50.0 * p.x.value() * p.z.value()))
+                .collect();
+            let loads = Loads {
+                temperature: &temperature,
+                t_ref: Temperature::new(300.0),
+                body_force: &[[BodyForce::new(0.0); 3]; 8],
+            };
+            let zero = Length::new(0.0);
+            let fixed: Vec<(usize, Axis, Length)> = [0, 1, 2, 3]
+                .iter()
+                .flat_map(|&n| [Axis::X, Axis::Y, Axis::Z].map(|a| (n, a, zero)))
+                .collect();
+            let solve = |o: &ElasticOptions| {
+                solve_elastic_with(&mesh, &material, &loads, &fixed, o).expect("solve")
+            };
+            let mut options = ElasticOptions::default();
+            let off = solve(&options);
+            let plain = solve_elastic(&mesh, &material, &loads, &fixed).expect("plain");
+            assert_eq!(off, plain);
+            options.integration = Integration::Calculix;
+            assert_ne!(solve(&options), off);
+        }
+    }
+
     /// Behaviour: `Hex8::Incompatible` is selectable and differs from `Full`. One slender 1×1×8 mm brick,
     /// clamped at z = 0, under a transverse body force bends; the trilinear element locks in shear and is
     /// stiffer, the incompatible-mode element is softer, so its tip moves strictly further.
@@ -2302,8 +2634,17 @@ pub(crate) mod tests {
             .flat_map(|n| [Axis::X, Axis::Y, Axis::Z].map(|a| (n, a, Length::new(0.0))))
             .collect();
         let tip = |hex8| {
-            let u = solve_elastic_with(&mesh, &material, &loads, &fixed, &ElasticOptions { hex8 })
-                .expect("solve");
+            let u = solve_elastic_with(
+                &mesh,
+                &material,
+                &loads,
+                &fixed,
+                &ElasticOptions {
+                    hex8,
+                    ..Default::default()
+                },
+            )
+            .expect("solve");
             u[4..].iter().map(|n| n[0].value()).sum::<f64>() / 4.0
         };
         let (full, inc) = (tip(Hex8::Full), tip(Hex8::Incompatible));
@@ -2343,7 +2684,16 @@ pub(crate) mod tests {
             .flat_map(|n| [Axis::X, Axis::Y, Axis::Z].map(|a| (n, a, Length::new(0.0))))
             .collect();
         let hex8 = Hex8::Incompatible;
-        match solve_elastic_with(&mesh, &material, &loads, &fixed, &ElasticOptions { hex8 }) {
+        match solve_elastic_with(
+            &mesh,
+            &material,
+            &loads,
+            &fixed,
+            &ElasticOptions {
+                hex8,
+                ..Default::default()
+            },
+        ) {
             Err(Error::Singular { detail }) => {
                 assert!(
                     detail.contains("incompatible-mode stiffness not positive definite"),
@@ -2354,4 +2704,286 @@ pub(crate) mod tests {
             other => panic!("expected Singular, got {other:?}"),
         }
     }
+
+    /// Mesh point in mm.
+    fn pt(x: f64, y: f64, z: f64) -> Point3 {
+        Point3 {
+            x: Length::new(x),
+            y: Length::new(y),
+            z: Length::new(z),
+        }
+    }
+
+    /// Two Tet4s on the face 0-1-2 (nodes 0 to 4), or, `split`, with the second tet on its own copies 5, 6, 7
+    /// of the face's nodes.
+    fn two_tets(split: bool) -> VolumeMesh {
+        let mut nodes = vec![
+            pt(0.0, 0.0, 0.0),
+            pt(10.0, 0.0, 0.0),
+            pt(0.0, 10.0, 0.0),
+            pt(0.0, 0.0, 10.0),
+            pt(0.0, 0.0, -10.0),
+        ];
+        let b = if split {
+            nodes.extend([nodes[0], nodes[1], nodes[2]]);
+            [5, 7, 6, 4]
+        } else {
+            [0, 2, 1, 4]
+        };
+        VolumeMesh {
+            nodes,
+            tets: vec![[0, 1, 2, 3], b],
+            ..Default::default()
+        }
+    }
+
+    fn zero_loads(n: usize) -> (Vec<Temperature>, Vec<[BodyForce; 3]>, Temperature) {
+        let t = Temperature::new(293.15);
+        (vec![t; n], vec![[BodyForce::default(); 3]; n], t)
+    }
+
+    /// Node 0 fixed, node 1 at `u_x` = 1 µm (y, z fixed), node 2's z fixed: no rigid motion.
+    fn pinned() -> Vec<(usize, Axis, Length)> {
+        let z = Length::new(0.0);
+        vec![
+            (0, Axis::X, z),
+            (0, Axis::Y, z),
+            (0, Axis::Z, z),
+            (1, Axis::X, Length::from_m(1e-6)),
+            (1, Axis::Y, z),
+            (1, Axis::Z, z),
+            (2, Axis::Z, z),
+        ]
+    }
+
+    fn force_on_apex(n: usize) -> Vec<[Force; 3]> {
+        let mut f = vec![[Force::new(0.0); 3]; n];
+        f[4] = [Force::new(3.0), Force::new(-2.0), Force::new(1.0)];
+        f
+    }
+
+    #[test]
+    fn no_rows_is_today_to_the_bit() {
+        // Oracle: the bits `solve_elastic_bonded` gave before it called `solve_elastic_constrained`
+        // (captured at 02523866) on a mesh with a prescribed non-zero dof and a nodal force.
+        let mesh = two_tets(false);
+        let (temperature, body_force, t_ref) = zero_loads(5);
+        let loads = Loads {
+            temperature: &temperature,
+            t_ref,
+            body_force: &body_force,
+        };
+        let force = force_on_apex(5);
+        let extra = ExtraLoads {
+            nodal_force: &force,
+            ..Default::default()
+        };
+        let m = aluminium(&mesh);
+        let got = solve_elastic_constrained(
+            &mesh,
+            &m,
+            &loads,
+            &extra,
+            &[],
+            &pinned(),
+            &[],
+            &[],
+            &ElasticOptions::default(),
+        )
+        .expect("solve");
+        let bonded = solve_elastic_bonded(
+            &mesh,
+            &m,
+            &loads,
+            &extra,
+            &[],
+            &pinned(),
+            &ElasticOptions::default(),
+        )
+        .expect("solve");
+        assert_eq!(got.u, bonded);
+        assert!(got.gap.is_empty());
+        let bits: Vec<f64> = got.u.iter().flatten().map(|l| l.m()).collect();
+        assert_eq!(bits, GOLDEN_NO_ROWS);
+    }
+
+    #[test]
+    fn split_tets_tied_equal_shared() {
+        // Oracle: the same two tets sharing the face's nodes. Each copy of a face node is the slave of its
+        // original in all three components (N = 1 rows), one master prescribed non-zero.
+        let (merged, split) = (two_tets(false), two_tets(true));
+        let (temperature, body_force, t_ref) = zero_loads(8);
+        let loads = |n: usize| Loads {
+            temperature: &temperature[..n],
+            t_ref,
+            body_force: &body_force[..n],
+        };
+        let (force5, force8) = (force_on_apex(5), force_on_apex(8));
+        let rows: Vec<Constraint> = (0..3)
+            .flat_map(|k| {
+                (0..3).map(move |c| Constraint {
+                    slave: (5 + k, c),
+                    terms: vec![((k, c), 1.0)],
+                    gap: None,
+                    b: 0.0,
+                })
+            })
+            .collect();
+        let xm = ExtraLoads {
+            nodal_force: &force5,
+            ..Default::default()
+        };
+        let xs = ExtraLoads {
+            nodal_force: &force8,
+            ..Default::default()
+        };
+        let opts = ElasticOptions::default();
+        let um = solve_elastic_bonded(
+            &merged,
+            &aluminium(&merged),
+            &loads(5),
+            &xm,
+            &[],
+            &pinned(),
+            &opts,
+        )
+        .expect("merged");
+        let us = solve_elastic_constrained(
+            &split,
+            &aluminium(&split),
+            &loads(8),
+            &xs,
+            &[],
+            &pinned(),
+            &rows,
+            &[],
+            &opts,
+        )
+        .expect("split")
+        .u;
+        let scale = um.iter().flatten().map(|l| l.m().abs()).fold(0.0, f64::max);
+        let tol = MPC_ROUND_OFF_REL.ratio().value() * scale;
+        for (n, want) in um.iter().enumerate() {
+            for c in 0..3 {
+                let at = |m: usize| us[m][c].m();
+                assert!((at(n) - want[c].m()).abs() <= tol, "node {n} {c}");
+                if n < 3 {
+                    assert!((at(5 + n) - want[c].m()).abs() <= tol, "slave {n} {c}");
+                }
+            }
+        }
+        // Reactions: K u − f. The slave's goes to its master, so the prescribed master carries the face's.
+        let rm = reactions_bonded(&merged, &aluminium(&merged), &loads(5), &xm, &[], &um)
+            .expect("merged reactions");
+        let rs = reactions_constrained(&split, &aluminium(&split), &loads(8), &xs, &[], &rows, &us)
+            .expect("split reactions");
+        let fscale = rm
+            .iter()
+            .flatten()
+            .map(|f| f.value().abs())
+            .fold(0.0, f64::max);
+        let ftol = MPC_ROUND_OFF_REL.ratio().value() * fscale;
+        assert!(fscale > 0.0);
+        for n in 0..5 {
+            for c in 0..3 {
+                let d = (rs[n][c].value() - rm[n][c].value()).abs();
+                assert!(d <= ftol, "reaction node {n} {c}: {d} vs {ftol}");
+            }
+        }
+        for slave in rs.iter().skip(5) {
+            assert_eq!(*slave, [Force::new(0.0); 3]);
+        }
+    }
+
+    #[test]
+    fn gap_row_with_a_force_on_g() {
+        // Oracle: row u_3z = g with a force F on g is a force F on the free dof u_3z: the tet fixed at 0, 1, 2
+        // and loaded F along z at node 3, solved with no row.
+        let mesh = VolumeMesh {
+            nodes: vec![
+                pt(0.0, 0.0, 0.0),
+                pt(10.0, 0.0, 0.0),
+                pt(0.0, 10.0, 0.0),
+                pt(0.0, 0.0, 10.0),
+            ],
+            tets: vec![[0, 1, 2, 3]],
+            ..Default::default()
+        };
+        let (temperature, body_force, t_ref) = zero_loads(4);
+        let loads = Loads {
+            temperature: &temperature,
+            t_ref,
+            body_force: &body_force,
+        };
+        let fixed: Vec<_> = (0..3)
+            .flat_map(|n| [Axis::X, Axis::Y, Axis::Z].map(|a| (n, a, Length::new(0.0))))
+            .collect();
+        let f = 5.0;
+        let mut nodal = vec![[Force::new(0.0); 3]; 4];
+        nodal[3][2] = Force::new(f);
+        let opts = ElasticOptions::default();
+        let want = solve_elastic_bonded(
+            &mesh,
+            &aluminium(&mesh),
+            &loads,
+            &ExtraLoads {
+                nodal_force: &nodal,
+                ..Default::default()
+            },
+            &[],
+            &fixed,
+            &opts,
+        )
+        .expect("force on the dof");
+        let row = Constraint {
+            slave: (3, 2),
+            terms: vec![],
+            gap: Some((0, 1.0)),
+            b: 0.0,
+        };
+        let got = solve_elastic_constrained(
+            &mesh,
+            &aluminium(&mesh),
+            &loads,
+            &ExtraLoads::default(),
+            &[],
+            &fixed,
+            &[row],
+            &[Force::new(f)],
+            &opts,
+        )
+        .expect("gap");
+        let scale = want[3][2].m().abs();
+        assert!(scale > 0.0);
+        let tol = MPC_ROUND_OFF_REL.ratio().value() * scale;
+        for (g, w) in got.u.iter().zip(&want) {
+            for c in 0..3 {
+                assert!((g[c].m() - w[c].m()).abs() <= tol, "{g:?} vs {w:?}");
+            }
+        }
+        assert_eq!(got.gap.len(), 1);
+        assert!(
+            (got.gap[0].m() - want[3][2].m()).abs() <= tol,
+            "{:?}",
+            got.gap
+        );
+    }
+
+    const GOLDEN_NO_ROWS: [f64; 15] = [
+        0.0,
+        0.0,
+        0.0,
+        1e-6,
+        0.0,
+        0.0,
+        0.0,
+        -3.281190000000001e-7,
+        0.0,
+        0.0,
+        0.0,
+        -3.3092646268656715e-7,
+        6.84e-8,
+        -4.56e-8,
+        3.3671153731343276e-7,
+    ];
 }

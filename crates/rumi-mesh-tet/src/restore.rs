@@ -11,17 +11,17 @@
 //! - the two triangles are in one patch: the flip puts the quad's other diagonal in that patch (a diagonal flip in the
 //!   patch's plane, so its outline, plane and tag are the same);
 //! - the two triangles are two single-triangle patches of one tag and the angle between their normals is within
-//!   `MESH_ANGLE` (the surface mesher's own bound on the angle between neighbouring triangles of one smooth face): the
+//!   `FEATURE_ANGLE` (what a smooth face may turn between neighbouring triangles): the
 //!   patches swap to the two single-triangle patches of the other diagonal, with the tag and the outward winding kept.
 //!   The surface moves by the quad's sag, as an ADR-0039 pre-flip does.
 
 use std::collections::{HashMap, HashSet};
 
-use rumi_core::tolerance::MESH_ANGLE;
+use rumi_core::tolerance::FEATURE_ANGLE;
 use rumi_predicates::{Orientation, insphere, orient3d};
 
 use crate::flip::facet;
-use crate::recover::{RecoveredPatch, Store};
+use crate::recover::{RecoveredPatch, Store, flip_bound};
 use crate::triangulation::{INFINITE, TetId, Triangulation};
 
 /// What the restoring step did.
@@ -65,34 +65,92 @@ fn interior(tri: &Triangulation, walls: &HashSet<[u32; 3]>) -> Vec<bool> {
 /// tets that is no wall fails when the far tet's apex is strictly inside the near tet's circumsphere
 /// (`rumi_validate::constrained_delaunay`'s test).
 pub(crate) fn violations(store: &Store) -> Vec<(TetId, usize)> {
-    let tri = &store.tri;
-    let walls: HashSet<[u32; 3]> = store.tris.iter().map(|&t| key(t)).collect();
-    let inside = interior(tri, &walls);
-    let mut out = Vec::new();
-    for (id, t) in tri.tets.iter().enumerate() {
-        if t.is_ghost() || !inside[id] {
-            continue;
+    Faces::scan(store).list()
+}
+
+/// Whether the face of slot `i` of tet `id` is one [`violations`] reports: `id` is the lesser of its two tets, both are
+/// finite and inside, the face is no wall, and the far apex is strictly inside the near tet's circumsphere.
+fn fails(
+    tri: &Triangulation,
+    walls: &HashSet<[u32; 3]>,
+    inside: &[bool],
+    id: TetId,
+    i: usize,
+) -> bool {
+    let t = &tri.tets[id as usize];
+    let n = t.adj[i];
+    let far = &tri.tets[n as usize];
+    if t.is_ghost() || !inside[id as usize] || n < id || far.is_ghost() || !inside[n as usize] {
+        return false;
+    }
+    let f = facet(t.v, i);
+    if walls.contains(&f) {
+        return false;
+    }
+    let Some(apex) = far.v.into_iter().find(|v| !f.contains(v)) else {
+        return false;
+    };
+    let [a, b, c, d] = t.v.map(|v| tri.points[v as usize]);
+    insphere(a, b, c, d, tri.points[apex as usize]) == Orientation::Positive
+}
+
+/// The faces [`violations`] reports, kept up to date across flips from the store's log of the tets they wrote (row
+/// restore-flatten): a flip of faces changes only the faces of the tets it wrote, and keeps every tet it wrote inside
+/// (it flips only between inside tets); a flip that moves a wall is followed by a new scan.
+struct Faces {
+    walls: HashSet<[u32; 3]>,
+    inside: Vec<bool>,
+    bad: std::collections::BTreeSet<(TetId, usize)>,
+}
+
+impl Faces {
+    /// Every tet scanned, in id order.
+    fn scan(store: &Store) -> Self {
+        let tri = &store.tri;
+        let walls: HashSet<[u32; 3]> = store.tris.iter().map(|&t| key(t)).collect();
+        let inside = interior(tri, &walls);
+        let mut bad = std::collections::BTreeSet::new();
+        for id in 0..tri.tets.len() as TetId {
+            for i in 0..4 {
+                if fails(tri, &walls, &inside, id, i) {
+                    bad.insert((id, i));
+                }
+            }
         }
-        for i in 0..4 {
-            let n = t.adj[i];
-            let far = &tri.tets[n as usize];
-            if (n as usize) < id || far.is_ghost() || !inside[n as usize] {
+        Faces { walls, inside, bad }
+    }
+
+    /// The failing faces in id and slot order, as a scan finds them.
+    fn list(&self) -> Vec<(TetId, usize)> {
+        self.bad.iter().copied().collect()
+    }
+
+    /// After flips of faces only (no wall moved), from the store's log of the slots they wrote.
+    fn update(&mut self, tri: &Triangulation, log: &crate::triangulation::Changes) {
+        let len = tri.tets.len();
+        if self.inside.len() < len {
+            self.inside.resize(len, true);
+        }
+        // A new slot holds a tet of an inside cluster; a compaction carries the moved tet's side.
+        for &(from, to) in &log.moved {
+            self.inside[to as usize] = self.inside[from as usize];
+        }
+        self.inside.truncate(len);
+        let touched: HashSet<TetId> = log.touched.iter().copied().collect();
+        self.bad.retain(|(t, _)| !touched.contains(t));
+        for &t in &touched {
+            // Every neighbour of a slot a flip wrote is logged too, so a face whose tets or sides changed has a logged
+            // lesser tet, recomputed here; an unlogged tet's faces with unlogged neighbours are as they were.
+            if (t as usize) >= len {
                 continue;
             }
-            let f = facet(t.v, i);
-            if walls.contains(&f) {
-                continue;
-            }
-            let Some(apex) = far.v.into_iter().find(|v| !f.contains(v)) else {
-                continue;
-            };
-            let [a, b, c, d] = t.v.map(|v| tri.points[v as usize]);
-            if insphere(a, b, c, d, tri.points[apex as usize]) == Orientation::Positive {
-                out.push((id as TetId, i));
+            for i in 0..4 {
+                if fails(tri, &self.walls, &self.inside, t, i) {
+                    self.bad.insert((t, i));
+                }
             }
         }
     }
-    out
 }
 
 fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
@@ -178,12 +236,18 @@ fn swap_diagonal(
     let (Some((ip, jp)), Some((iq, jq))) = (in_patch(kp), in_patch(kq)) else {
         return false;
     };
+    let undone = store.swapped.get(&kp) == Some(&kq);
     if ip != iq {
+        // A swapped wall goes back with its partner or not at all: swapped on with a third, the walls would no longer be the surface's
+        // but for whole quads (spec E4-08 step 1), nor within the angle of them.
+        if !undone && (store.swapped.contains_key(&kp) || store.swapped.contains_key(&kq)) {
+            return false;
+        }
         let single = |i: usize| patches[i].triangles.len() == 1;
         if !single(ip) || !single(iq) || patches[ip].tag != patches[iq].tag {
             return false;
         }
-        // Near-planar: the angle between the outward normals is within `MESH_ANGLE`.
+        // Near-planar: the angle between the outward normals is within `FEATURE_ANGLE`.
         let at = |v: u32| {
             let q = &pts[v as usize];
             [q.x.value(), q.y.value(), q.z.value()]
@@ -191,7 +255,7 @@ fn swap_diagonal(
         let normal = |t: [u32; 3]| cross(sub(at(t[1]), at(t[0])), sub(at(t[2]), at(t[0])));
         let (np, nq) = (normal(p), normal(q));
         let cos = dot(np, nq) / (dot(np, np) * dot(nq, nq)).sqrt();
-        if cos.is_nan() || cos < MESH_ANGLE.radians().cos() {
+        if cos.is_nan() || cos < FEATURE_ANGLE.radians().cos() {
             return false;
         }
     }
@@ -201,6 +265,15 @@ fn swap_diagonal(
     let to = |t: [u32; 3]| t.map(|v| v as usize);
     store.tris.retain(|&t| key(t) != kp && key(t) != kq);
     store.tris.extend([n1, n2]);
+    if ip != iq {
+        if undone {
+            store.swapped.remove(&kp);
+            store.swapped.remove(&kq);
+        } else {
+            let (k1, k2) = (key(n1), key(n2));
+            store.swapped.extend([(k1, k2), (k2, k1)]);
+        }
+    }
     if ip == iq {
         let tris = &mut patches[ip].triangles;
         tris[jp] = to(n1);
@@ -214,9 +287,20 @@ fn swap_diagonal(
 
 /// One flip of the failing face of slot `i` of tet `t`: 2-3, else a 3-2 on an edge of the face whose ring is three
 /// tets and whose other two ring faces are either no walls or the two walls of a quad [`swap_diagonal`] takes.
+#[cfg(test)]
 fn flip_face(store: &mut Store, patches: &mut [RecoveredPatch], t: TetId, i: usize) -> bool {
+    flip_face_moving(store, patches, t, i).is_some()
+}
+
+/// [`flip_face`], saying whether the flip moved a wall (`Some(true)`, a [`swap_diagonal`]) or only faces.
+fn flip_face_moving(
+    store: &mut Store,
+    patches: &mut [RecoveredPatch],
+    t: TetId,
+    i: usize,
+) -> Option<bool> {
     if store.tri.flip23(t, i) {
-        return true;
+        return Some(false);
     }
     let f = facet(store.tri.tets[t as usize].v, i);
     for (d, e, a) in [(f[0], f[1], f[2]), (f[0], f[2], f[1]), (f[1], f[2], f[0])] {
@@ -232,15 +316,15 @@ fn flip_face(store: &mut Store, patches: &mut [RecoveredPatch], t: TetId, i: usi
         };
         let wall = |x: u32| store.tris.iter().any(|&w| key(w) == key([d, e, x]));
         let done = match (wall(b), wall(c)) {
-            (false, false) => store.tri.flip32(t, d, e),
-            (true, true) => swap_diagonal(store, patches, t, [d, e], [a, b, c]),
-            _ => false,
+            (false, false) => store.tri.flip32(t, d, e).then_some(false),
+            (true, true) => swap_diagonal(store, patches, t, [d, e], [a, b, c]).then_some(true),
+            _ => None,
         };
-        if done {
-            return true;
+        if done.is_some() {
+            return done;
         }
     }
-    false
+    None
 }
 
 /// The interior edges of the patches: an edge used by exactly two triangles of the store's walls, both in one patch
@@ -277,6 +361,7 @@ fn flatten_edge(
     patches: &mut [RecoveredPatch],
     [d, e]: [u32; 2],
     at: [(usize, usize); 2],
+    faces_now: &mut Option<usize>,
 ) -> bool {
     let apex = |(i, j): (usize, usize)| {
         patches[i].triangles[j]
@@ -287,12 +372,6 @@ fn flatten_edge(
     let (Some(b), Some(c)) = (apex(at[0]), apex(at[1])) else {
         return false;
     };
-    // The flip is only of a strictly convex quad (d, b, e, c): a reflex or degenerate one would write a triangle over its
-    // neighbour (#2141). Decided by `orient3d` against the node farthest off the plane of d, b, c (the farthest only so
-    // the choice is well away from the plane; any off-plane node gives the same signs for a planar quad).
-    if !quad_is_strictly_convex(&store.tri.points, [d, e, b, c]) {
-        return false;
-    }
     // The test: `b` strictly inside the circle of d, e, c. Any node off the plane gives the sphere through the circle
     // that `insphere` needs; the plane cuts every such sphere in the same circle.
     let pts = &store.tri.points;
@@ -310,15 +389,33 @@ fn flatten_edge(
     if insphere(p(tet[0]), p(tet[1]), p(tet[2]), p(tet[3]), p(b)) != Orientation::Positive {
         return false;
     }
+    // The flip is only of a strictly convex quad (d, b, e, c): a reflex or degenerate one would write a triangle over its
+    // neighbour (#2141). Decided by `orient3d` against the node farthest off the plane of d, b, c (the farthest only so
+    // the choice is well away from the plane; any off-plane node gives the same signs for a planar quad). Asked after
+    // `insphere` because it reads every node and both must hold, so the order decides nothing (row restore-flatten:
+    // asked first, it was over 99.9% of the restoring step on NIST stc_08 and ftc_08 ap242-e2).
+    if !quad_is_strictly_convex(&store.tri.points, [d, e, b, c]) {
+        return false;
+    }
     // The flip is kept when the interior faces are as Delaunay after it as before: the 3D flips that its 2-3 flips call for
     // are made now, and a flip they cannot undo (a locate would cycle on a store that is not Delaunay) is taken back.
-    let faces = violations(store).len();
-    let (tri, tris, saved) = (store.tri.clone(), store.tris.clone(), patches.to_vec());
-    let cap = 8 * store.tri.live_count() + 32;
-    if flip_diagonal(store, patches, [d, e], at) && settle(store, patches, cap).faces <= faces {
-        return true;
+    // The count of failing faces is kept across the edges of one `flatten` (row restore-flatten): it changes only when a
+    // flip is kept, to what `settle` counted then.
+    #[cfg(test)]
+    if SCAN.with(std::cell::Cell::get) {
+        *faces_now = None;
     }
-    (store.tri, store.tris) = (tri, tris);
+    let faces = *faces_now.get_or_insert_with(|| violations(store).len());
+    let (before, saved) = (store.clone(), patches.to_vec());
+    let cap = flip_bound(store.tri.live_count());
+    if flip_diagonal(store, patches, [d, e], at) {
+        let after = settle(store, patches, cap).faces;
+        if after <= faces {
+            *faces_now = Some(after);
+            return true;
+        }
+    }
+    *store = before;
     patches.clone_from_slice(&saved);
     false
 }
@@ -327,6 +424,8 @@ fn flatten_edge(
 /// and `c` strictly on opposite sides of line `d`-`e`, each side read by exact `orient3d` against the node farthest off the
 /// plane of `d`, `b`, `c` (ADR-0007). `false` when `d`, `b`, `c` are collinear or no node is off their plane.
 fn quad_is_strictly_convex(pts: &[rumi_core::Point3], [d, e, b, c]: [u32; 4]) -> bool {
+    #[cfg(test)]
+    CONVEX_CALLS.with(|n| n.set(n.get() + 1));
     let p = |v: u32| pts[v as usize];
     let xyz = |v: u32| {
         let q = p(v);
@@ -362,6 +461,12 @@ fn quad_is_strictly_convex(pts: &[rumi_core::Point3], [d, e, b, c]: [u32; 4]) ->
         sx != Orientation::Zero && sy != Orientation::Zero && sx != sy
     };
     opposite([b, c], d, e) && opposite([d, e], b, c)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The calls of `quad_is_strictly_convex` on this thread: each reads every node.
+    static CONVEX_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Replace the edge `d`-`e` by `b`-`c` in the tets around it, `b` and `c` being the apexes of the two wall triangles on
@@ -437,7 +542,14 @@ fn flip_diagonal(
     let (n1, n2) = ([pb, d, qc], [qc, e, pb]);
     // The flip, kept only when both new walls are faces of the store.
     let backup = store.tri.clone();
-    let flipped = swap_edge(&mut store.tri, [d, e], [b, c]);
+    let mut flipped = swap_edge(&mut store.tri, [d, e], [b, c]);
+    if !flipped {
+        // CR #3343: the flip as if the store were carved, the ring's outside tets removed (spec E4-08 step 1).
+        store.tri = backup.clone();
+        let walls: HashSet<[u32; 3]> = store.tris.iter().map(|&t| key(t)).collect();
+        let inside = interior(&store.tri, &walls);
+        flipped = store.tri.flip_carved(d, e, [b, c], &|t| inside[t as usize]);
+    }
     let has = |tri: &Triangulation, f: [u32; 3]| {
         let k = key(f);
         tri.tets.iter().any(|t| (0..4).any(|i| facet(t.v, i) == k))
@@ -467,8 +579,9 @@ pub(crate) fn flatten(
     patches: &mut [RecoveredPatch],
     mut dirty: Option<HashSet<u32>>,
 ) -> usize {
-    let cap = 8 * store.tri.live_count() + 32;
+    let cap = flip_bound(store.tri.live_count());
     let mut flips = 0;
+    let mut faces_now = None;
     while flips < cap {
         let apexes = |[d, e]: [u32; 2], at: [(usize, usize); 2], patches: &[RecoveredPatch]| {
             at.map(|(i, j)| {
@@ -486,7 +599,7 @@ pub(crate) fn flatten(
             }) {
                 continue;
             }
-            if flatten_edge(store, patches, e, at) {
+            if flatten_edge(store, patches, e, at, &mut faces_now) {
                 flipped = Some([e[0], e[1], b.unwrap_or(e[0]), c.unwrap_or(e[1])]);
                 break;
             }
@@ -506,6 +619,50 @@ pub(crate) fn flatten(
 /// `flips` reaches `cap`. The patches and `store.tris` follow a wall swap. Returns the flips made and the faces that
 /// remain.
 fn settle(store: &mut Store, patches: &mut [RecoveredPatch], cap: usize) -> Restored {
+    #[cfg(test)]
+    if SCAN.with(std::cell::Cell::get) {
+        return settle_scan(store, patches, cap);
+    }
+    // The failing faces kept up to date from the store's log of each flip's writes (row restore-flatten): a new scan
+    // per flip read every tet (827 scans on NIST ftc_08 rc).
+    let mut faces = Faces::scan(store);
+    let mut flips = 0;
+    loop {
+        let bad = faces.list();
+        if bad.is_empty() || flips >= cap {
+            return Restored {
+                flips,
+                faces: bad.len(),
+            };
+        }
+        store.tri.changes = Some(crate::triangulation::Changes::default());
+        let moved = bad
+            .iter()
+            .find_map(|&(t, i)| flip_face_moving(store, patches, t, i));
+        let log = store.tri.changes.take().expect("set above");
+        match moved {
+            None => {
+                return Restored {
+                    flips,
+                    faces: bad.len(),
+                };
+            }
+            Some(true) => faces = Faces::scan(store),
+            Some(false) => faces.update(&store.tri, &log),
+        }
+        flips += 1;
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Set: [`settle`] scans every tet after each flip, the oracle of its kept faces.
+    static SCAN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// [`settle`] with a scan of every tet after each flip: the oracle for its kept faces.
+#[cfg(test)]
+fn settle_scan(store: &mut Store, patches: &mut [RecoveredPatch], cap: usize) -> Restored {
     let mut flips = 0;
     loop {
         let bad = violations(store);
@@ -530,7 +687,7 @@ fn settle(store: &mut Store, patches: &mut [RecoveredPatch], cap: usize) -> Rest
 /// Delaunay flipped, repeatedly, under a cap of `8 * tets + 32` flips each (E4-07's step 4 constants). The patches and
 /// `store.tris` follow a wall swap. Returns the flips made and the faces that remain.
 pub(crate) fn restore(store: &mut Store, patches: &mut [RecoveredPatch]) -> Restored {
-    let cap = 8 * store.tri.live_count() + 32;
+    let cap = flip_bound(store.tri.live_count());
     let walls = flatten(store, patches, None);
     let mut r = settle(store, patches, cap);
     r.flips += walls;
@@ -538,7 +695,7 @@ pub(crate) fn restore(store: &mut Store, patches: &mut [RecoveredPatch]) -> Rest
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::{BTreeMap, HashMap};
 
     use rumi_core::{Length, Point3};
@@ -654,5 +811,358 @@ mod tests {
         assert_eq!(new.tag, old.tag);
         assert_eq!(new.triangles.len(), old.triangles.len());
         assert_eq!(outline(new), outline(old));
+    }
+
+    // oracle: the cost (row restore-flatten): `quad_is_strictly_convex` reads every node of the store (the node farthest
+    // off the quad's plane), so it is asked only of a quad whose far apex `insphere` puts strictly inside the near
+    // triangle's circle, the one test that can lead to a flip. On the fan box `recover` leaves every patch Delaunay in its
+    // plane (the closed form of the test above), so `flatten` asks it of no quad and flips nothing.
+    #[test]
+    fn flatten_asks_convexity_only_of_a_quad_insphere_would_flip() {
+        let r = recover(&fan_box((8., 2.)), &[]).expect("the box recovers");
+        let (mut store, mut patches) = (r.store.clone(), r.patches.clone());
+        assert!(
+            !interior_edges(&patches).is_empty(),
+            "setup: the patches have interior edges"
+        );
+        CONVEX_CALLS.with(|n| n.set(0));
+        assert_eq!(flatten(&mut store, &mut patches, None), 0);
+        assert_eq!(CONVEX_CALLS.with(|n| n.get()), 0);
+    }
+
+    /// A 10 x 8 x 6 mm box, each face a grid of `n` x `n` cells, its inner grid nodes jittered in the face's plane by a
+    /// fixed sequence of dyadic steps (so no four in-plane nodes are cocircular and the face stays exactly planar), cut
+    /// into triangles along alternating diagonals. Each face is one tag. With `dent`, the top's inner nodes go 1.5 mm down
+    /// as well (no longer planar, so a patch per triangle there), so the hull holds finite tets outside the solid.
+    pub(crate) fn grid_box(n: usize, dent: bool) -> SurfaceMesh {
+        let size = [10., 8., 6.];
+        let mut nodes: Vec<Point3> = Vec::new();
+        let mut index: HashMap<[i64; 3], usize> = HashMap::new();
+        let mut boundary: BTreeMap<String, Vec<[usize; 3]>> = BTreeMap::new();
+        let mut seed = 12345u64;
+        let mut jitter = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((seed >> 40) % 64) as f64 / 256.0 - 0.125
+        };
+        for axis in 0..3 {
+            for side in [0, n] {
+                let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+                let mut id = |i: usize, j: usize, jitter: &mut dyn FnMut() -> f64| {
+                    let mut c = [0i64; 3];
+                    c[axis] = side as i64;
+                    c[u] = i as i64;
+                    c[v] = j as i64;
+                    *index.entry(c).or_insert_with(|| {
+                        let inner = i > 0 && i < n && j > 0 && j < n;
+                        let mut x = [0.0; 3];
+                        for k in 0..3 {
+                            x[k] = c[k] as f64 * size[k] / n as f64;
+                        }
+                        if inner {
+                            x[u] += jitter();
+                            x[v] += jitter();
+                            if dent && axis == 2 && side == n {
+                                x[2] -= 1.5;
+                            }
+                        }
+                        nodes.push(pt(x[0], x[1], x[2]));
+                        nodes.len() - 1
+                    })
+                };
+                let mut tris = Vec::new();
+                for i in 0..n {
+                    for j in 0..n {
+                        let q = [
+                            id(i, j, &mut jitter),
+                            id(i + 1, j, &mut jitter),
+                            id(i + 1, j + 1, &mut jitter),
+                            id(i, j + 1, &mut jitter),
+                        ];
+                        let (a, b) = if (i + j) % 2 == 0 {
+                            ([q[0], q[1], q[2]], [q[0], q[2], q[3]])
+                        } else {
+                            ([q[0], q[1], q[3]], [q[1], q[2], q[3]])
+                        };
+                        // Outward: +axis at the far side, -axis at the near one.
+                        let wind = |t: [usize; 3]| if side == 0 { [t[0], t[2], t[1]] } else { t };
+                        tris.push(wind(a));
+                        tris.push(wind(b));
+                    }
+                }
+                boundary.insert(format!("f{axis}{}", side.min(1)), tris);
+            }
+        }
+        let tags: Vec<String> = boundary.keys().cloned().collect();
+        SurfaceMesh {
+            nodes,
+            boundary,
+            shells: vec![tags],
+            genus: vec![0],
+        }
+    }
+
+    /// Swap the ids of tets `a` and `b`, relinking every neighbour (a renumbering: the same store).
+    fn swap_ids(tri: &mut Triangulation, a: TetId, b: TetId) {
+        if a == b {
+            return;
+        }
+        let map = |x: TetId| {
+            if x == a {
+                b
+            } else if x == b {
+                a
+            } else {
+                x
+            }
+        };
+        let (ta, tb) = (tri.tets[a as usize], tri.tets[b as usize]);
+        tri.tets[a as usize] = tb;
+        tri.tets[b as usize] = ta;
+        for k in 0..tri.tets.len() {
+            let adj = tri.tets[k].adj.map(map);
+            tri.tets[k].adj = adj;
+        }
+        tri.last = map(tri.last);
+    }
+
+    // oracle: the scan itself (row restore-flatten's local reads): the restoring step with its failing faces kept from
+    // each flip's log, and with `flatten`'s count kept across edges, does what it does with a scan of every tet after each
+    // flip and for each edge: the same flips, the same faces left, the same store, walls and patches. On a grid box whose
+    // recovered store is made non-Delaunay by valid 2-3 flips of inside faces and in-plane diagonal flips of its walls,
+    // for several flip sequences, with a finite outside tet (under the dented top) renumbered last so that a flip freeing
+    // a slot moves it there.
+    #[test]
+    fn the_restoring_step_with_kept_faces_does_what_it_does_with_scans() {
+        let r = recover(&grid_box(4, true), &[]).expect("the dented grid box recovers");
+        for round in 0..6u64 {
+            let (mut store, mut patches) = (r.store.clone(), r.patches.clone());
+            let mut seed = 7 + round;
+            let mut next = |m: usize| {
+                seed = seed
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                ((seed >> 33) as usize) % m
+            };
+            // In-plane diagonals of the walls: what `flatten` takes back.
+            for _ in 0..3 {
+                let edges = interior_edges(&patches);
+                let (e, at) = edges[next(edges.len())];
+                flip_diagonal(&mut store, &mut patches, e, at);
+            }
+            // 2-3 flips of inside faces that are no walls: what `settle` takes back.
+            let walls: HashSet<[u32; 3]> = store.tris.iter().map(|&t| key(t)).collect();
+            let mut made = 0;
+            for _ in 0..4000 {
+                if made == 25 {
+                    break;
+                }
+                let inside = interior(&store.tri, &walls);
+                let t = next(store.tri.tets.len()) as TetId;
+                let i = next(4);
+                let tet = store.tri.tets[t as usize];
+                let n = tet.adj[i] as usize;
+                if tet.is_ghost()
+                    || !inside[t as usize]
+                    || !inside[n]
+                    || store.tri.tets[n].is_ghost()
+                {
+                    continue;
+                }
+                if walls.contains(&facet(tet.v, i)) {
+                    continue;
+                }
+                if store.tri.flip23(t, i) {
+                    made += 1;
+                }
+            }
+            // An outside tet last, so a flip that frees a slot moves it (the moved tet's side must follow it).
+            let inside = interior(&store.tri, &walls);
+            let out = (0..store.tri.tets.len())
+                .rev()
+                .find(|&k| !inside[k] && !store.tri.tets[k].is_ghost())
+                .expect("setup: an outside finite tet");
+            let last = (store.tri.tets.len() - 1) as TetId;
+            swap_ids(&mut store.tri, out as TetId, last);
+            let before = violations(&store).len();
+            assert!(before > 0, "setup: round {round} has failing faces");
+            let (mut s2, mut p2) = (store.clone(), patches.clone());
+            SCAN.with(|c| c.set(true));
+            let want = restore(&mut store, &mut patches);
+            SCAN.with(|c| c.set(false));
+            let got = restore(&mut s2, &mut p2);
+            assert_eq!(got, want, "round {round}: {before} faces before");
+            assert!(got.flips > 0, "round {round}: the restoring step flipped");
+            assert_eq!(s2.tri.tets, store.tri.tets, "round {round}");
+            assert_eq!(s2.tris, store.tris, "round {round}");
+            assert_eq!(p2, patches, "round {round}");
+        }
+    }
+
+    // oracle: the scan itself: after a 3-2 flip whose freed slot takes the last tet, a finite tet outside the solid
+    // (under the dented top), the kept faces and sides equal a new scan's; a 2-3 flip of an inside face makes the degree-3
+    // edge the 3-2 flip takes back.
+    #[test]
+    fn kept_faces_follow_a_flip_that_moves_an_outside_tet() {
+        let r = recover(&grid_box(4, true), &[]).expect("the dented grid box recovers");
+        let mut store = r.store.clone();
+        let walls: HashSet<[u32; 3]> = store.tris.iter().map(|&t| key(t)).collect();
+        let inside = interior(&store.tri, &walls);
+        let (t, i) = (0..store.tri.tets.len() as TetId)
+            .flat_map(|t| (0..4).map(move |i| (t, i)))
+            .find(|&(t, i)| {
+                let tet = store.tri.tets[t as usize];
+                let n = tet.adj[i] as usize;
+                inside[t as usize] && inside[n] && !walls.contains(&facet(tet.v, i)) && {
+                    let mut probe = store.tri.clone();
+                    probe.flip23(t, i)
+                }
+            })
+            .expect("setup: an inside face a 2-3 flip takes");
+        let tet = store.tri.tets[t as usize];
+        let far = store.tri.tets[tet.adj[i] as usize];
+        let (d, e) = (
+            tet.v[i],
+            far.v
+                .into_iter()
+                .find(|v| !tet.v.contains(v))
+                .expect("an apex"),
+        );
+        assert!(store.tri.flip23(t, i));
+        let inside = interior(&store.tri, &walls);
+        let out = (0..store.tri.tets.len())
+            .find(|&k| !inside[k] && !store.tri.tets[k].is_ghost())
+            .expect("setup: a finite tet outside the solid");
+        let last = (store.tri.tets.len() - 1) as TetId;
+        swap_ids(&mut store.tri, out as TetId, last);
+        let mut faces = Faces::scan(&store);
+        let start = store.tri.find_edge(d, e).expect("the 2-3 flip's edge");
+        store.tri.changes = Some(crate::triangulation::Changes::default());
+        assert!(
+            store.tri.flip32(start, d, e),
+            "the 3-2 flip takes the edge back"
+        );
+        let log = store.tri.changes.take().expect("set above");
+        assert!(
+            log.moved.iter().any(|&(from, _)| from == last),
+            "setup: the outside tet moved: {:?}",
+            log.moved
+        );
+        faces.update(&store.tri, &log);
+        let scan = Faces::scan(&store);
+        assert_eq!(faces.inside, scan.inside);
+        assert_eq!(faces.list(), scan.list());
+    }
+
+    /// The store of #3343's stuck wall pair, made small: a solid of two tets on the flat wall pair d-e-q, d-p-e (the plane
+    /// z = 0, the solid above it, apex s), whose diagonal d-e is not Delaunay in its plane; below it three outside tets
+    /// around d-e through x1 and x2, which no 2-3 flip reduces (x1 lies far past e, x2 far past d), each outer face capped
+    /// by one more outside tet. Nodes: d 0, e 1, p 2, q 3, s 4, x1 5, x2 6, the caps' apexes from 7. The walls are the
+    /// solid's six faces, wound outward; the patch `flat` is the wall pair.
+    fn stuck_pair() -> (Store, Vec<RecoveredPatch>) {
+        let mut points = vec![
+            pt(0., 0., 0.),
+            pt(4., 0., 0.),
+            pt(2., 1., 0.),
+            pt(2., -0.5, 0.),
+            pt(2., 0., 2.),
+            pt(20., -1., -1.),
+            pt(-16., 1., -1.),
+        ];
+        let (d, e, p, q, s, x1, x2) = (0, 1, 2, 3, 4, 5, 6);
+        let mut tets: Vec<[u32; 4]> = vec![
+            [s, d, e, p],
+            [s, d, e, q],
+            [d, e, q, x1],
+            [d, e, x1, x2],
+            [d, e, x2, p],
+        ];
+        let xyz = |p: Point3| [p.x.value(), p.y.value(), p.z.value()];
+        for &(f, far) in &[
+            ([d, q, x1], e),
+            ([e, q, x1], d),
+            ([d, x1, x2], e),
+            ([e, x1, x2], d),
+            ([d, x2, p], e),
+            ([e, x2, p], d),
+        ] {
+            let [a, b, c] = f.map(|v| xyz(points[v as usize]));
+            let o = xyz(points[far as usize]);
+            let m = [0, 1, 2].map(|k| (a[k] + b[k] + c[k]) / 3.);
+            let n = cross(sub(b, a), sub(c, a));
+            let side = if dot(n, sub(o, m)) > 0. { -1. } else { 1. };
+            let len = dot(n, n).sqrt();
+            let apex = [0, 1, 2].map(|k| m[k] + side * 3. * n[k] / len);
+            tets.push([f[0], f[1], f[2], points.len() as u32]);
+            points.push(pt(apex[0], apex[1], apex[2]));
+        }
+        let tri = Triangulation::from_tets(&points, &tets);
+        let tris: Vec<[u32; 3]> = vec![
+            [d, e, q],
+            [d, p, e],
+            [s, d, p],
+            [s, p, e],
+            [s, q, e],
+            [s, d, q],
+        ];
+        let flat = RecoveredPatch {
+            tag: "flat".into(),
+            triangles: vec![[0, 1, 3], [0, 2, 1]],
+        };
+        let rest: Vec<RecoveredPatch> = tris[2..]
+            .iter()
+            .map(|t| RecoveredPatch {
+                tag: "slant".into(),
+                triangles: vec![t.map(|v| v as usize)],
+            })
+            .collect();
+        (
+            Store {
+                tri,
+                tris,
+                swapped: Default::default(),
+            },
+            std::iter::once(flat).chain(rest).collect(),
+        )
+    }
+
+    // oracle: closed-form the circle through d (0, 0), e (4, 0) and p (2, 1) in z = 0 has centre (2, -1.5) and radius^2
+    // 6.25, and q (2, -0.5) is at distance^2 1 from it, so the diagonal d-e is not Delaunay and its flip is p-q; the ring of
+    // d-e is five tets, three of them outside the solid, and the 2-3 flips of its two outside faces are refused (x1 and
+    // x2 lie far past the edge's ends, so neither segment q-x2 nor x1-p crosses the face between them), so no 4-4 flip
+    // can be reached (#3343, as on nist stc_08 ap242-e3 under B1); the user's "Approve" for CR #3343 (2026-12-17): the
+    // flip is made as if the store were carved
+    #[test]
+    fn a_flat_wall_pair_whose_ring_cannot_be_reduced_is_flipped_as_if_carved() {
+        let (store, patches) = stuck_pair();
+        let mut probe = store.tri.clone();
+        assert!(
+            !swap_edge(&mut probe, [0, 1], [2, 3]),
+            "setup: the flips of flip.rs cannot take d-e"
+        );
+        let (mut store, mut patches) = (store, patches);
+        assert!(flip_diagonal(
+            &mut store,
+            &mut patches,
+            [0, 1],
+            [(0, 0), (0, 1)]
+        ));
+        let mut flat = patches[0].triangles.clone();
+        flat.sort_unstable();
+        assert_eq!(flat, vec![[2, 1, 3], [3, 0, 2]]);
+        let walls: HashSet<[u32; 3]> = store.tris.iter().map(|&t| key(t)).collect();
+        let inside = interior(&store.tri, &walls);
+        let mut solid: Vec<[u32; 4]> = (0..store.tri.tets.len())
+            .filter(|&t| inside[t] && !store.tri.tets[t].is_ghost())
+            .map(|t| {
+                let mut v = store.tri.tets[t].v;
+                v.sort_unstable();
+                v
+            })
+            .collect();
+        solid.sort_unstable();
+        assert_eq!(solid, vec![[0, 2, 3, 4], [1, 2, 3, 4]]);
+        assert!(violations(&store).is_empty());
     }
 }

@@ -1,6 +1,7 @@
 # E1-05 ([#730]): NURBS move, phos-core to rumi-nurbs
 
 - Status: approved
+- Amended: CR [#3375] (flat faces): a coordinate every control point of a curve shares is the curve's exactly, and its derivatives' 0 (Outputs); the user approves it on 2026-12-19 ("Approve"), relayed by the director (ADR-0085)
 - Source: Piegl and Tiller, The NURBS Book, 2nd ed. (A2.1-A2.3 basis, A3.1-A3.6 B-spline, A4.1-A4.4 rational), as implemented in ELEO's phos-core `tools/src/geometry/{b_spline.rs,b_spline/,nurbs/}` (moves under ADR-0013, no relicensing); oracle references truck-geometry 0.5.0 (Apache-2.0, `06-licenses.md:10`: read, port, depend) and the closed-form circle and cylinder (The NURBS Book, §7.3)
 - Crate: `rumi-nurbs`. Public entry points (all `rumi-core` types, ADR-0009):
   `Curve2D::new(degree: usize, knots: Vec<Param>, control_points: Vec<Point2>, weights: Option<Vec<Ratio>>) -> Result<Curve2D, Error>`,
@@ -74,6 +75,15 @@ Public types are `rumi-core` types. Added to `rumi-core::units` (item [#731]):
 - `evaluate(u) -> Result<Point2 | Point3, Error>` (surface: `evaluate(u, v) -> Result<Point3, Error>`).
 - `derivatives(u, order) -> Result<Vec<Vector2 | Vector3>, Error>`: `out[k]` is the `k`th derivative, `0 <= k <= order`;
   `out[0]` is the position as a vector. Rational curves use A4.2, B-splines A3.2.
+  When every control point of a curve has the same value `c` in a coordinate, `out[0]` has `c` in that coordinate
+  exactly at every parameter, and every derivative 0 there (CR [#3375]). With positive weights each point is a
+  convex combination of the control points (P4.2, P4.3), so `c` is the exact value; A4.1 and A4.2 in f64 round it off
+  by an ulp or two (a z = 10 circle: 882 of 1,000 parameters off in position or a derivative), which takes a planar
+  face's edge samples off the face's plane. A coordinate is constant along a curve exactly when all its control points
+  share it, so the rule removes rounding only: it reads the curve's own control points at each call and keeps no
+  state, and knot insertion or degree elevation cannot make it fire on a curve not in the plane. It holds for the
+  axis-aligned planes `x = c`, `y = c` and `z = c` (a tilted plane has no exact f64 points), for curves only (a
+  surface's control net is not covered).
 - `partials(u, v, order) -> Result<Vec<Vector3>, Error>`: the prefix of `[S, S_u, S_v, S_uu, S_uv, S_vv]` for the order
   (1, 3 or 6 entries; `CONVENTIONS.md:50`). phos-core's `out[k][l]` (`k` times in `u`, `l` in `v`) maps
   `S_u = out[1][0]`, `S_v = out[0][1]`, `S_uu = out[2][0]`, `S_uv = out[1][1]`, `S_vv = out[0][2]`.
@@ -187,6 +197,10 @@ New tests (the plan's acceptance tests O3 and O4, `crates/rumi-nurbs/tests/oracl
 - Constructor tests (item [#733]): `curve_rejects_a_decreasing_knot_vector`, `curve_rejects_a_nonpositive_weight`,
   plus one per `Error` variant that has a reachable cause.
 - Property: `basis_is_a_partition_of_unity` (item [#734]), over generated clamped knots and parameters.
+- `a_coordinate_every_control_point_shares_is_the_curves_exactly` (`tests/shared_coordinate.rs`, CR [#3375]): full
+  circles of radius 0.35 in z = 10, x = 146.01825 and y = 434.0098, position and two derivatives at 1,000 parameters,
+  the plane's coordinate exact and both derivatives' 0 (oracle: the convex hull, P4.2 and P4.3); before the CR 882 of
+  1,000 parameters are off on z = 10.
 
 truck-geometry conversion for the oracle: truck's `NurbsCurve<Vector4>` holds homogeneous control points
 `(w x, w y, w z, w)` (`src/nurbs/nurbscurve.rs`); the test builds them from rumi's points and weights, with
@@ -237,3 +251,4 @@ the phos-core half of E3-01, a `rumi-validate` checker for NURBS.
 [#766]: https://github.com/ELEOptics/rumi/issues/766
 [#771]: https://github.com/ELEOptics/rumi/issues/771
 [#773]: https://github.com/ELEOptics/rumi/issues/773
+[#3375]: https://github.com/ELEOptics/rumi/issues/3375

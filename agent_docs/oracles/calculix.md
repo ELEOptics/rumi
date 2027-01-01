@@ -35,14 +35,84 @@ The run's input hashes cover `job.inp`, so the model is part of the run id.
   1-2-3 counter-clockwise seen from 4-5-6 and positive signed volume. Probe of the pinned `ccx` 2.23
   (2026-12-07), one unit cube and one unit wedge (z up) under gravity: `C3D8` as VTK ran and with nodes 2 and 4 swapped
   gave `nonpositive jacobian`; `C3D6` as VTK ran and with nodes 2/3 and 5/6 swapped gave `nonpositive jacobian`
-  (`inp::tests::{hex_card_order, wedge_card_order}`). `*FILM` on quad faces stays refused until row AX.
-  `C3D6`'s rule: the CalculiX manual (ccx_2.20.pdf, section 6.2.9, "Six-node wedge element") says "a general
-  purpose wedge element (2 integration points)". It gives no layout; read as one in-plane point (the triangle
+  (`inp::tests::{hex_card_order, wedge_card_order}`). `*FILM` on quad faces is not implemented and stays refused.
+  `C3D6`'s rule: the CalculiX 2.23 manual (ccx_2.23.pdf, section 6.2.9, "Six-node wedge element", p. 102;
+  fetched as documentation only, ADR-0002; re-cited from 2.20, #3034) says "a general purpose wedge
+  element (2 integration points)", and that it "is probably not very well suited for structural calculations
+  unless a lot of them are used". It gives no layout; read as one in-plane point (the triangle
   centroid) times 2 Gauss points through the thickness. That is not rumi's `Wedge6` rule (degree-2 three-point
-  triangle times 2-point Gauss: 6 points), and a probe of a quadrature layout was not run, so the layout is
-  unsettled. They agree only where the integrand is constant (a uniform strain state, such as a uniform
-  dT on a statically determinate bar, O3's wedge leg); any comparison with a varying strain is a finding about
-  the rules, not the writer. The manual's section on `C3D8` was not re-read here.
+  triangle times 2-point Gauss: 6 points). No single-element probe of the layout was run; the runs of #3399 and
+  #3452 settle it as far as they show: with rumi's wedges on those 2 points, the temperatures of the tied triplet
+  (CR #3448) and the displacements of a wedge bar under a varying temperature
+  (`hex_cross_check.rs::wedge6_matches_c3d6_under_a_varying_temperature`) agree with CalculiX within
+  `XCHECK_T` and `XCHECK_U_REL`, and with 6 points they do not (the triplet 8.15e-2 K apart, 5.0e-5 K with the 2).
+  Section 6.2.1 ("Eight-node brick element", p. 94) says `C3D8` is fully integrated, 2x2x2 points.
+- A `C3D8` under a temperature that varies inside it behaves as if the whole hex had the mean of its eight
+  nodal temperature changes (inferred from the runs of #3399, not read from a manual): rumi's `Hex8` takes the
+  varying temperature, and the two agree within `XCHECK_U_REL` only once rumi takes the mean
+  (`hex_cross_check.rs::hex8_matches_c3d8_under_a_varying_temperature`). Neither treatment was assessed as the
+  more accurate.
+- rumi compares with the matched rules on: `rumi_fem::Integration::Calculix` (`ConductionOptions`,
+  `ElasticOptions`), for the CalculiX comparisons only (CR #3448), sets both of the above, and a comparison
+  through a tool also holds the tool's result to the direct solve with the rules off.
+- Constraint cards (amendment with plan #3227, row AU, ADR-0079; rules from the 2.23 manual and AR's probe,
+  spike #3056, `agent_docs/knowledge/15-mpc-ties-and-pretension.md`). Written after everything else in the
+  deck, equations first.
+  - `*EQUATION` (7.56, p. 504). One card; per equation a line with the term count, then the terms as
+    `node, dof, coefficient`, four terms to a line at most. The first term is the dependent one, written with
+    coefficient 1; the others are the masters, written with `-c`, so the equation is homogeneous and its
+    left-hand side is zero. The manual: a dof is the dependent term of one equation or one SPC, not two. Dofs
+    1-3 are the structural displacements, 11 the temperature in `*HEAT TRANSFER`. Probed with the pinned
+    `ccx`: both run (`ux` and `T` of node 11 tied to node 2).
+  - `*SURFACE` (7.129, p. 611-613). `*SURFACE, NAME=<n>` with `TYPE=ELEMENT` the default, then one
+    `<element>, S<face>` line per face. Face numbers (p. 612): hexahedron 1: 1-2-3-4, 2: 5-8-7-6, 3: 1-5-6-2,
+    4: 2-6-7-3, 5: 3-7-8-4, 6: 4-8-5-1; tetrahedron 1: 1-2-3, 2: 1-4-2, 3: 2-4-3, 4: 3-4-1; wedge 1: 1-2-3,
+    2: 4-5-6, 3: 1-2-5-4, 4: 2-3-6-5, 5: 3-1-4-6. The client writes `TIES<n>` (slave) and `TIEM<n>` (master).
+  - `*TIE` (7.133, p. 620). `*TIE, NAME=TIE<n>, ADJUST=NO`, then `<slave surface>, <master surface>`. Slave
+    nodes cannot be dependent in another SPC or MPC. By default CalculiX moves slave nodes onto the master
+    surface (in heat transfer too); `ADJUST=NO` stops that, and the client always writes it, so the tie
+    acts on the nodes where rumi's mesh puts them. The tie needs the slave node within the position
+    tolerance (default 2.5% of the typical element size) of a master face. Probed: a hexahedron face `S1`
+    (z-min) as master of a face it does not touch gives "no tied MPC" and nothing tied; a tie works in
+    `*STATIC` and in `*HEAT TRANSFER`, between `C3D8` and `C3D10` and between `DC3D8`/`DC3D10`.
+  - Entry points: `run_static_tied` and `run_thermal_tied` take `equations: &[rumi_fem::Constraint]` and
+    `ties: &[rumi_fem::Tie]`; with both empty they are `run_static` and `run_thermal`, deck and run.
+    `run_thermal_held` takes the held nodes themselves in place of planes (CR #3448), with `equations`.
+    A `*EQUATION` and a `*TIE` agree with rumi's elimination to `XCHECK_U_REL` and `XCHECK_T` on the same
+    rows; against the closed form, a non-matching tie has a discretisation miss that is not the writer's.
+- Gap reference node (amendment with plan #3304, row AV, ADR-0079; the deck AR's spike ran, #3059, here with
+  dof 1 and no hold on the node's other dofs, probed with the pinned `ccx` 2.23). A row's gap `g` (a pretension's
+  opening) is dof 1 of a node no element holds: gap `k` is node `mesh.nodes.len() + k + 1`, at the origin, in
+  `*NODE, NSET=NGAP`, a set apart from `NALL`, so the `*INITIAL CONDITIONS`, the `*TEMPERATURE` lines and the
+  existing `NALL` print never see it. A row `u_slave - sum c u_master = c_g g` writes it as the term
+  `node, 1, -c_g` after the masters, as a master is (and not at all when `c_g` is 0); the row's term count
+  includes it. The step loads it with `*CLOAD` (`node, 1, F`, inside the step): the generalized force of `g`,
+  which is `-F` for a tension `F`. The step also prints `*NODE PRINT, NSET=NGAP` of `U` after `NALL`'s, so
+  `job.dat` holds a second block `displacements (vx,vy,vz) for set NGAP ...` whose row's first value is `g`, in m
+  like every displacement (the other two are 0). Sign: `g` is the opening along the row's normal, so a
+  negative load gives a negative `g`. A row naming an undeclared gap is refused. Probed: one tet with three
+  nodes held, `u_x` of the fourth equal to `g` and `*CLOAD` -1000 N ran clean and printed the same `u_x`
+  for node 4 and the gap node.
+- Pretension section (amendment with plan #3304, row AV, ADR-0079; `*PRE-TENSION SECTION`, manual 7.107, p. 577; the
+  deck #3106 ran exact on a `C3D8` bar). Written last, on the undivided mesh (CalculiX duplicates the cut's nodes
+  itself): `*SURFACE, NAME=PRE<n>` with the cut's element faces, `<element>, S<face>`, all on one side of the cut, then
+  `*PRE-TENSION SECTION, SURFACE=PRE<n>, NODE=<reference node>` and a line with the normal, which the client always
+  writes (without it `ccx` segfaulted on a tet bar, #3059). The reference node is one of `NGAP`'s, after the gaps, so
+  the step's `*CLOAD` on its dof 1 and the `NGAP` print serve it as they do a gap.
+  - Sign: the load is `+F` for a tension `F`, and the reference node's dof 1 reads the opening, positive for tension
+    (rumi's `g` and its `-F` have the opposite sign).
+  - Tets are refused, and so are wedges (never checked): on Gmsh tets the card is about 20 times off, cause not
+    found, and on a structured `C3D8` bar it is exact (ADR-0079). The tet reference is `*EQUATION` with a gap.
+  - Probed with the pinned `ccx` 2.23 (2026-12-22, a 10 x 10 x 20 mm bar of 5 mm `C3D8` cut at mid-length, ends held
+    axially, 1000 N; every case below exited 0 with no warning). The normal must point out of the elements whose
+    faces are listed: with it pointing into them the bar is in compression (-F/A) while the reference node still
+    reads +FL/(EA). A face listed twice, or faces of both sides, give a wrong stress. The client refuses all three.
+    The normal's length does not matter. A cut with a face missing also runs with a wrong stress; the client refuses
+    a cut whose outline stops inside the mesh. A normal tilted from the faces' own runs too, with the stress high by
+    1/cos of the tilt and the two sides moved across each other by the opening times its tangent; the client refuses a
+    tilt above `PRETENSION_TILT`.
+  - Entry point: `run_static_pretensioned` takes the sections and one tension per section and returns each opening.
+  - The `NALL` print of a node on the cut is the side the normal points to; the listed elements' side is not printed.
 - `job.dat` format. `*NODE PRINT, NSET=<set>` (keys `U` and `NT`) prints a header line
   (`displacements (vx,vy,vz) for set NALL and time  0.1000000E+01`, or `temperatures ...`), a blank line, then one
   row per node: the 1-based node id, then the values, each `E` format with seven significant digits
@@ -51,6 +121,19 @@ The run's input hashes cover `job.inp`, so the model is part of the run id.
   from that: `rumi-core::tolerance::XCHECK_T` (1e-3 K) and `XCHECK_U_REL` (1e-5, relative L2), each a decade
   or more above the print resolution. A miss is a finding about the writer or a solver, never a reason to
   loosen a literal.
+- Transient step (amendment with plan #3128, spec E5-06; probed by spike #3054 with the pinned `ccx`). A transient
+  deck writes the real `*DENSITY` rho and `*SPECIFIC HEAT` cp per region (kg/m^3, J/(kg K)); the steady, static
+  and frequency decks keep `*DENSITY` 1 as above, since a transient step has no gravity, so no existing deck
+  changes. `*INITIAL CONDITIONS` is `t_ref` = the initial temperature t0, and the fixed `*BOUNDARY` blocks hold
+  from the first increment. The step opens `*STEP, INC=<n>`, n = ceil(total / dt) + 1 (ccx stops at 100
+  increments by default; the +1 covers the floating-point remainder increment), then
+  `*HEAT TRANSFER, DIRECT, SOLVER=SPOOLES` with `dt, total` (fixed
+  increments, `total` the last output time), the `*FILM` cards as the steady step writes them, and
+  `*NODE PRINT, NSET=NALL, FREQUENCY=1` of `NT`. `job.dat` then holds one `temperatures for set NALL and time
+  <t>` table per increment (the time to 8 significant digits), blocks ascending in one file; the floating-point
+  remainder increment (`4.4e-15`, spike) prints none. The client (`dat::read_series`) reads every table and
+  `run_thermal_transient` keeps those whose time is an output time within
+  `rumi-core::tolerance::TRANSIENT_CCX_TIME_REL` (1e-7 relative); an output time with no table is an error.
 - `job.dat` eigenvalue table (amendment with row `modal`, approved 2026-12-08; probed with the pinned `ccx` on a
   two-slab column, 2026-12-07). After `*FREQUENCY, SOLVER=SPOOLES` and the mode count, `job.dat` holds a
   title line `E I G E N V A L U E   O U T P U T`, three header lines, then one row per mode: the 1-based mode
