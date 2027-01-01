@@ -38,7 +38,8 @@
   Steiner points" and "Approve, cap 8", 2026-12-18, relayed by the director). Amended 2026-12-24: the patches are checked and
   gone over again after 6.2, and 6.3 takes one sheet per patch (CR [#3443], the user's
   "Approve (Recommended)", 2026-12-24, and, asked again with a corrected reason, "Keep as a safeguard (Recommended)", 2026-12-25,
-  both relayed by the director: no fetched part needs it today). CR [#3679] (the user approved the sentences on 2027-01-01): step 6.1 gains rumi's star split.
+  both relayed by the director: no fetched part needs it today). CR [#3679] (the user approved the sentences on 2027-01-01): step 6.1 gains rumi's star split. CR [#3380] (the user's "(A) Split inside the facet" and
+  "Split the facet fix out", 2026-12-20): step 6.2 (5) splits a refused patch inside. CR [#3689] (DRAFT, waits for the user): (5) finds the patch by its plane.
 - Source: Si, "TetGen, a Delaunay-Based Quality Tetrahedral Mesh Generator", ACM Trans. Math. Softw. 41(2) (2015), the
   paper only: its boundary recovery by flips and by Steiner points (edge recovery, then facet recovery); Cheng, Dey,
   Shewchuk, *Delaunay Mesh Generation* (2012), ch. 5, the flips (2-3, 3-2, 4-4) and the Schönhardt polyhedron (a
@@ -302,7 +303,7 @@ control (E4-08 onward).
    **6.2 Facet recovery.** After 6.1, every segment is an edge of the store, and every subsegment is strongly Delaunay
    by Si 2015 Theorem 4.3 (Shewchuk's CDT theorem). For each patch not yet represented in the store (its outline
    polygon, with holes, is not a union of faces of the store), in the order of 6.0, with no Steiner point of its own (a
-   refused patch's outline subsegments may be split, (5)):
+   refused patch may be split, on its outline or inside it, (5)):
    1. Collect the missing region of the patch: the tets crossed by the patch polygon, found by `orient3d` signs of
       their vertices against the patch's carried plane (6.0) (rumi finds them from the tets of the patch's own
       vertices, across facets to crossed neighbours: a region of crossed tets is bounded in the plane by store edges
@@ -342,8 +343,16 @@ control (E4-08 onward).
       encroaches (inside its diametral ball, decided as E4-08's "The `f64` decision") are split, each at 6.1's point by
       the type-0 rule; the patches are carried and split as in 6.1 (ADR-0056), and recovery starts again on the split
       surface, at most `FACET_SPLIT_ROUNDS` times (Si and Gärtner 2010, section 6: Steiner points on segments make the
-      subsegments Delaunay, and the facet then recovers with none). With no encroached subsegment, or after the cap,
-      the patch is `UnrecoverableFacet`. (CR [#3294], the user's "Add Steiner points", 2026-12-18.)
+      subsegments Delaunay, and the facet then recovers with none; CR [#3294], the user's "Add Steiner points", 2026-12-18). With no encroached
+      subsegment, each triangle of the patch whose diametral sphere a node of the recovered surface strictly encroaches
+      (decided as E4-08's "The `f64` decision") is split at its circumcentre inside the patch, unless that point encroaches an
+      outline subsegment of the patch, which is then split at 6.1's point instead (Shewchuk 1998, the type-1 rule). The point
+      goes in by Bowyer–Watson in the patch's plane with the outline kept, each side and circumcircle decided by `orient3d`
+      and `insphere` against a point off the carried plane, and is reported under the patch's tag (CR [#3380]). The refused
+      patch is the one of the reported tag holding a triangle with every node of the reported triangle that the surface has
+      (recovery reports a triangle of its own split patch, which may hold a point it added). When not exactly one does, as for the two
+      sides of one segment, it is the patch of that tag in the refused patch's carried plane (6.0: the same three input nodes;
+      CR [#3689]). With no such patch, with no point to insert, or after the cap, the patch is `UnrecoverableFacet`.
    6. *Every patch, again* (CR [#3443]). A refill can take out facets of a patch recovered before it, or a segment, where a
       subsegment is not strongly Delaunay after all (seen on NIST ftc_07 ap242-e2 and ctc_05 rd). So after a pass over the patches, each
       patch's triangles (6.3) are looked up in the store. While some patch lacks one, and fewer patches do than after the pass
@@ -351,7 +360,7 @@ control (E4-08 onward).
       leaves as many broken patches as the one before, the first of them is `UnrecoverableFacet`, and (5)'s rounds take it as
       any other. *Termination:* the count falls with every repeat.
    The patch's triangles in the store are now the patch's recovered triangles (6.3). No point is inserted inside the
-   patch.
+   patch but by (5).
    *Termination:* Si 2015 Lemmas 4.4 and 4.5, Theorem 4.6, given that after 6.1 every subsegment is strongly Delaunay
    and symbolic perturbation stands in for Assumption 4.2, and given that a patch's own vertices are on its plane
    (above), so a patch is one planar polygon in the proof as it is in the lemmas (rounding has not split it); the
@@ -471,6 +480,9 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
   encroaches, in closed form (a node on the diametral sphere does not); one facet round on a tetrahedron. Integration
   (`tests/facet_split.rs`): NIST stc_08 ap242-e3 cut to `brep:264`'s neighborhood, its surface under #3294's direction
   F (`fixtures/repro/stc08-e3-cut264-19.3.txt`), refused at the strip without the facet rounds, recovers with them.
+  For CR [#3380]: a square pyramid's base split inside at its circumcentre, the lookup by the known nodes, and NIST ctc_03
+  rc's thin wall (`fixtures/repro/ctc03-rc-cut138-29.7.txt`), which recovers with points inside its patch. For CR [#3689]: two
+  patches that share the known nodes are told apart by the refused one's plane, and without that plane the refusal stands.
 - Unit, steps 6.2 (6) and 6.3 (`recover.rs`, CR [#3443]): ftc_07 ap242-e2's nine tets, whose refill takes out a finished patch,
   which is there at the end; a segment a refill takes out is recovered again; a flat tet of patch nodes is read on one side
   only; a patch read with a hole, and one that crosses another triangle, are `UnrecoverableFacet` by name.
@@ -556,4 +568,6 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
 [#3294]: https://github.com/ELEOptics/rumi/issues/3294
 [#3342]: https://github.com/ELEOptics/rumi/issues/3342
 [#3443]: https://github.com/ELEOptics/rumi/issues/3443
+[#3689]: https://github.com/ELEOptics/rumi/issues/3689
+[#3380]: https://github.com/ELEOptics/rumi/issues/3380
 [#3679]: https://github.com/ELEOptics/rumi/issues/3679

@@ -123,6 +123,7 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
   that may be the cause of a failed mesh (Errors), `max_nodes` is named only when the step to 10-node elements failed, `max_face_points` never, and `thin_walls: false`
   not on a refusal by `max_nodes`.
 - Limits on searches (CR [#3630]; the user approved them on 2026-12-31): `Settings` also has `max_find_steps_per_tet`, `max_place_steps_per_tet` and `max_put_backs`, with E8-01's names, ranges and defaults. They guard against a search that doesn't end, so none of them changes a mesh whose searches stay below it.
+  `max_stalled_rounds` (CR [#3689]; DRAFT, waits for the user) is `recover_split_within`'s `max_rounds` (E4-08 step 1), with E8-01's range and default. A refusal at any of the four names it and its value.
 - **One size field per bonded group.** Solids whose faces may bond, directly or through others, are one group. Where any of them has a
   thin wall (E4-05), all of them are meshed under the feature points of all, so an edge two of them have is graded alike. Where two
   bonded faces have different outlines, the overlay triangulates them again at `h`, without the field, so a thin wall bonded over part of
@@ -718,4 +719,5 @@ edges.
 [#3541]: https://github.com/ELEOptics/rumi/issues/3541
 [#3626]: https://github.com/ELEOptics/rumi/issues/3626
 [#3630]: https://github.com/ELEOptics/rumi/issues/3630
+[#3689]: https://github.com/ELEOptics/rumi/issues/3689
 [#3679]: https://github.com/ELEOptics/rumi/issues/3679
