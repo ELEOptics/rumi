@@ -5,6 +5,8 @@ Scratch code, never merged. In a clone outside the tree, at 878f48ce: apply the 
 
 - `RUMI_FACE_LOG=1` prints each refinement pass.
 - `RUMI_FIX=skip` removes the cause: an angle-only triangle takes no point when its circumcentre is outside its circle in the plane.
+- #3670's candidates (`record.md`): `RUMI_FIX=skip` is A, `stop` is C, `centre` and `miss-centre` the fallbacks.
+- `RUMI_FLOOR=<degrees>` replaces the sized loop's angle floor (0.01: the angle rule off).
 - `RUMI_MISS=1` reads the chord miss at the closest point instead of the `(u, v)` centroid. No result in the plan used it.
 
 ## The shapes: `shapes.py <output folder>`
@@ -57,10 +59,23 @@ gmsh.finalize()
 
 ```diff
 diff --git a/crates/rumi-mesh-surf/src/refine.rs b/crates/rumi-mesh-surf/src/refine.rs
-index 021b3e1d..bd878860 100644
+index 021b3e1d..b044a102 100644
 --- a/crates/rumi-mesh-surf/src/refine.rs
 +++ b/crates/rumi-mesh-surf/src/refine.rs
-@@ -696,7 +696,12 @@ pub(crate) fn refine<P: Plane + ?Sized>(
+@@ -655,6 +655,12 @@ pub(crate) fn refine<P: Plane + ?Sized>(
+     }
+     // The 3D-angle rule is part of the sized loop only; unsized, the loop is the chord and normal tests alone.
+     let floor = params.sizing.map(|s| s.min_angle.value());
++    let floor = match std::env::var("RUMI_FLOOR") {
++        Ok(d) => floor.map(|_| d.parse::<f64>().unwrap().to_radians()),
++        Err(_) => floor,
++    };
++    // Candidate C (RUMI_FIX=stop): every pass counts, and the stop latches for this triangulation.
++    let (mut prev_under, mut flat_all, mut stopped) = (usize::MAX, 0usize, false);
+     // The number of triangles under the floor in the last round that left no chord- or normal-bad triangle ("no lower").
+     let mut last_under = usize::MAX;
+     // The angle-only passes in a row that left no fewer triangles under the floor than the last such pass; a pass with a
+@@ -696,7 +702,12 @@ pub(crate) fn refine<P: Plane + ?Sized>(
              let chord_or_normal = match verdict.get(t) {
                  Some(&v) => v,
                  None => {
@@ -74,7 +89,7 @@ index 021b3e1d..bd878860 100644
                      let fixed = if offsets.is_empty() {
                          Vec::new()
                      } else {
-@@ -779,6 +784,16 @@ pub(crate) fn refine<P: Plane + ?Sized>(
+@@ -779,9 +790,28 @@ pub(crate) fn refine<P: Plane + ?Sized>(
                  }
              }
          }
@@ -91,7 +106,19 @@ index 021b3e1d..bd878860 100644
          if bad.is_empty() && under == 0 {
              return Ok(());
          }
-@@ -853,6 +868,21 @@ pub(crate) fn refine<P: Plane + ?Sized>(
++        if std::env::var("RUMI_FIX").is_ok_and(|f| f == "stop") {
++            if !stopped && angle_loop_ends(&mut flat_all, under, prev_under) {
++                stopped = true;
++                if std::env::var("RUMI_FACE_LOG").is_ok() {
++                    eprintln!("  STOP angle points, face {} verts {} under {under} bad {}", face.index(), cdt.num_vertices(), bad.len());
++                }
++            }
++            prev_under = under;
++        }
+         if bad.is_empty() && !face_asked {
+             // Only the angle rule is left: `MESH_FLOOR_PATIENCE` such rounds in a row that each leave no fewer triangles
+             // under the floor than the last such round end the loop (CR #3332).
+@@ -853,6 +883,27 @@ pub(crate) fn refine<P: Plane + ?Sized>(
          }
          // The triangles bad by angle only that asked: the "no lower" end counts the others.
          let mut angle_asking = 0usize;
@@ -110,6 +137,12 @@ index 021b3e1d..bd878860 100644
 +            eprintln!("  OUT angle {} of {}; chord {} of {}", n, angle_only.len(), chord_cc.iter().filter(|(_, a)| missed(a)).count(), chord_cc.len());
 +        }
 +        if fix == "skip" { let m: Vec<bool> = angle_only.iter().map(missed).collect(); let mut i = 0; angle_only.retain(|_| { i += 1; !m[i - 1] }); }
++        if stopped { angle_only.clear(); }
++        // The fallback: the centre of the triangle's circle in the plane, always (`centre`) or only where the placed point misses (`miss-centre`).
++        if fix == "centre" || fix == "miss-centre" {
++            let at: Vec<[f64; 2]> = angle_only.iter().map(|a| if fix == "centre" || missed(a) { circle(a.t).0 } else { a.at }).collect();
++            for (a, at) in angle_only.iter_mut().zip(at) { a.at = at; }
++        }
          for a in &angle_only {
              let near = FixedVertexHandle::from_index(a.t[0]);
              let position = cdt.locate_with_hint(Point2::new(a.at[0], a.at[1]), near);
@@ -153,7 +186,8 @@ Add `rumi-mesh-score = { path = "../rumi-mesh-score" }` under `[dev-dependencies
 `cargo run --release -p rumi-mesh-inhouse --example be_vol -- <file.step> <chord_mm, 0 for the default> <inhouse|surface|gmsh> <runs dir>`.
 `inhouse` and `gmsh` mesh to tets at 3 mm and print tets, volume, smallest dihedral, the mesh checks and, per face of
 the boundary, triangles, points, triangles under 20 degrees and the smallest angle. `surface` prints the per-face
-lines for the surface stage alone. `RUMI_FIX=skip` applies to `inhouse` and `surface`.
+lines for the surface stage alone. `RUMI_FIX` applies to `inhouse` and `surface`. `RUMI_H=<mm>` changes the size,
+`RUMI_COOKE=1` reads with `IMPORT_COOKE` and `RUMI_PRODUCT=<name>` keeps that solid alone (in-house modes).
 
 ```rust
 use rumi_core::tolerance::{DistTol, IMPORT_BOOLEAN};
@@ -212,7 +246,10 @@ fn main() {
     // <step> <chord_mm, 0 for the default> <inhouse|surface|gmsh> <runs dir>
     let a: Vec<String> = std::env::args().collect();
     let (path, chord, mode, runs) = (Path::new(&a[1]), a[2].parse::<f64>().unwrap(), a[3].as_str(), Path::new(&a[4]));
-    let size = Length::new(3.0);
+    // RUMI_H (mm), RUMI_COOKE and RUMI_PRODUCT: Cooke Lens 1 as r6.rs meshes it (in-house paths only).
+    let h: f64 = std::env::var("RUMI_H").map_or(3.0, |h| h.parse().unwrap());
+    let size = Length::new(h);
+    let import = if std::env::var("RUMI_COOKE").is_ok() { rumi_core::tolerance::IMPORT_COOKE } else { IMPORT_BOOLEAN };
     if mode == "gmsh" {
         match rumi_mesh_gmsh::mesh_step(path, size, runs) {
             Ok((_, m)) => volume(&m),
@@ -220,8 +257,12 @@ fn main() {
         }
         return;
     }
-    let model = rumi_step::read(&std::fs::read(path).unwrap(), IMPORT_BOOLEAN, BrepChecks).unwrap();
-    let spec = Spec { max_edge: size, import_tolerance: IMPORT_BOOLEAN.length() };
+    let mut model = rumi_step::read(&std::fs::read(path).unwrap(), import, BrepChecks).unwrap();
+    if let Ok(p) = std::env::var("RUMI_PRODUCT") {
+        model.solids.retain(|s| s.product == p);
+        assert_eq!(model.solids.len(), 1);
+    }
+    let spec = Spec { max_edge: size, import_tolerance: import.length() };
     let chords = Chords { default: (chord > 0.0).then(|| DistTol::new(Length::new(chord))), ..Chords::default() };
     let t = std::time::Instant::now();
     if chord > 0.0 && mode == "surface" {
@@ -270,3 +311,68 @@ three runs side by side. The commands:
 - at a chord of 0.04 mm, both cylinders: `be_vol <shape.step> 0.04 inhouse|surface <runs dir>` and `be <shape.step> 0.04 20`.
 
 `closed_pipe.step` is a copy of `fixtures/step/closed/pipe.step`.
+
+#3670's runs: the same, with `RUMI_FIX` one of the four. Cooke Lens 1:
+`RUMI_H=1 RUMI_COOKE=1 RUMI_PRODUCT='Lens 1' be_vol "fixtures/step/Cooke Triplet Barrel Demo.step" 0 inhouse <runs dir>`.
+Tests, in the clone, once with `RUMI_FIX` unset and once with `stop`: `cargo test --no-fail-fast -p rumi-mesh-surf`,
+`-p rumi-mesh-inhouse` and `-p rumi-mesh-score --test committed`, each with `-- --nocapture`; and, after
+`python3 tools/corpus/fetch.py`, `RUMI_CORPUS=$PWD/fixtures/fetched/nist cargo test --release -p rumi-mesh-inhouse
+--test graded_stc08 -- --ignored` (and `round_cap`).
+
+## The picture: `rules.png`
+
+`be_vol` with this at the start of `volume`, run with `RUMI_DUMP=<dumps>/<part>-<main or stop>.obj` (indices from 0):
+
+```rust
+    if let Ok(p) = std::env::var("RUMI_DUMP") {
+        let mut o = String::new();
+        for n in &m.nodes { o += &format!("v {} {} {}\n", n.x.value(), n.y.value(), n.z.value()); }
+        for t in m.boundary.values().flatten() { o += &format!("f {} {} {}\n", t[0], t[1], t[2]); }
+        std::fs::write(p, o).unwrap();
+    }
+```
+
+Then `uv run --no-project --with matplotlib python draw.py <dumps> rules.png`:
+
+```python
+import sys, numpy as np, matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from matplotlib.collections import PolyCollection
+d, out = sys.argv[1], sys.argv[2]
+def load(p):
+    v, f = [], []
+    for l in open(p):
+        k, *r = l.split()
+        (v if k == "v" else f).append([float(x) for x in r])
+    return np.array(v), np.array(f, int)
+def angles(t):
+    a = []
+    for k in range(3):
+        u, w = t[:, (k+1) % 3] - t[:, k], t[:, (k+2) % 3] - t[:, k]
+        a.append(np.degrees(np.arctan2(np.linalg.norm(np.cross(u, w), axis=1), (u*w).sum(1))))
+    return np.min(a, axis=0)
+def view(ax, name, eye, title):
+    v, f = load(f"{d}/{name}.obj")
+    eye = np.array(eye, float); eye /= np.linalg.norm(eye)
+    x = np.cross([0, 0, 1], eye); x /= np.linalg.norm(x); y = np.cross(eye, x)
+    t = v[f]; n = np.cross(t[:, 1]-t[:, 0], t[:, 2]-t[:, 0])
+    s = (n @ eye) / np.maximum(np.linalg.norm(n, axis=1), 1e-30)
+    thin = angles(t) < 20
+    o = np.argsort(t.mean(1) @ eye); o = o[s[o] > 0]
+    p = np.stack([t @ x, t @ y], -1)
+    g = np.clip(.62 + .36*s, 0, 1)
+    c = np.stack([g*.86, g*.93, g, np.ones_like(g)], 1); c[thin] = [.85, .1, .1, 1]
+    ax.add_collection(PolyCollection(p[o], facecolors=c[o], edgecolors="#334", linewidths=.18))
+    ax.autoscale_view(); ax.set_aspect("equal"); ax.axis("off")
+    ax.set_title(f"{title}\n{len(f):,} surface triangles, {thin.sum()} thin", fontsize=10)
+fig, a = plt.subplots(2, 3, figsize=(13, 9))
+view(a[0, 0], "rational-main", (1, -1.2, .9), "rational.step, today: 47,679 tets, 15.5°")
+view(a[0, 1], "rational-stop", (1, -1.2, .9), "rational.step, with the change: 14,942 tets, 9.9°")
+view(a[0, 2], "ellipse-stop", (1, -1.2, .5), "elliptic cylinder, with the change\n45,278 tets, 15.9° (today 2,803,044, 5.5°)")
+view(a[1, 0], "lean-stop", (1.6, -.5, .3), "leaning pipe, with the change\n90,493 tets, 6.9° (today refused)")
+view(a[1, 1], "torus-stop", (.6, -1, 1.1), "squashed torus, with the change\n151,376 tets, 21.2° (today refused)")
+a[1, 2].axis("off")
+a[1, 2].text(0, .5, "Red: a surface triangle with\nan angle under 20° (thin).\n\nDegrees: smallest angle between\ntwo faces of any tet; under 15°\nis scored under-bar.\n\nAll at 3 mm.", fontsize=12, va="center")
+fig.tight_layout(); fig.savefig(out, dpi=130)
+```

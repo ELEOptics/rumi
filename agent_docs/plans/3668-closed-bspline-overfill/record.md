@@ -97,3 +97,121 @@ was not run on main here: #3595 records it refused there (`points 8060 and 8809 
 - Why the volume mesher cannot recover the leaning pipe's side, and whether its thin triangles are the reason.
 - Per-face stretch and skew.
 - Times with the Mac otherwise idle.
+
+# #3670: the candidate rules compared
+
+**Candidate C meets all three of the row's bounds; candidate A misses two. C is what the CR (#3672) proposes.**
+Its costs: `rational.step`'s smallest dihedral falls from 15.5 to 9.9 degrees (`pass` to `under-bar`), and it often
+turns the angle rule off early on a face that is still being refined for the chord.
+
+## The candidates
+
+| Name | `RUMI_FIX` | Rule, for a triangle bad by angle only |
+| -- | -- | -- |
+| main | unset | its 3D circumcentre, placed in the plane (spec as written) |
+| A | `skip` | no point when the placed circumcentre is outside its circle in the plane |
+| C | `stop` | after 3 passes in a row (any kind) in which the count of thin triangles did not fall, no point and no boundary-piece ask for the rest of that triangulation |
+| centre | `centre` | the centre of its circle in the plane, always |
+| miss-centre | `miss-centre` | the centre of its circle in the plane, only where the placed circumcentre is outside that circle |
+
+The issue asks for the last two only if A and C both miss a bound. C does not; they were run anyway (one build holds
+all of them) and are here because they bear on the choice. Chord-bad triangles are placed as on main under every one.
+
+## How measured
+
+MacMini1, 878f48ce with `probe.md`'s probe, release build, 3 mm, linear, 2026-12-31, three runs side by side.
+Cooke Lens 1 is meshed as `r6.rs` does (1 mm, `IMPORT_COOKE`, that solid alone). Triangles are the meshed boundary's
+(after the flip pass), tets linear, "smallest" the smallest dihedral over all tets. The main and A cells for the
+pipe, torus, cylinders and `closed/pipe` are #3669's logs. Every volume mesh listed passed all six mesh checks.
+
+## The parts
+
+Each cell: triangles / tets / smallest dihedral in degrees.
+
+| Part | main | A | C | centre | miss-centre |
+| -- | -- | -- | -- | -- | -- |
+| leaning pipe | refused, budget | refused, `mesh-tet` (facet) | 6,580 / 90,493 / 6.91 | 22,210 / 610,956 / 11.03 | refused, `mesh-tet` (Steiner point on a node) |
+| torus | refused, budget | 12,982 / 180,634 / 24.99 | 12,066 / 151,376 / 21.22 | 13,438 / 200,506 / 26.02 | 13,482 / 199,377 / 19.32 |
+| elliptic cylinder | 70,392 / 2,803,044 / 5.48 | 4,346 / 85,449 / 14.58 | 3,452 / 45,278 / 15.87 | 4,346 / 76,318 / 25.30 | 4,780 / 86,226 / 25.92 |
+| round cylinder | 2,146 / 24,387 / 27.46 | same | same | 2,146 / 24,378 / 28.04 | same |
+| `closed/loft` | 2,746 / 30,982 / 25.91 | same | same | 2,754 / 29,929 / 26.06 | same |
+| `closed/pipe` | 4,952 / 55,047 / 29.51 | same | same | 4,952 / 55,025 / 28.50 | same |
+| `rational.step` | 2,112 / 47,679 / 15.51 | 1,314 / 18,852 / 24.25 | 1,202 / 14,942 / 9.93 | 1,424 / 25,209 / 26.42 | 1,386 / 20,601 / 25.12 |
+| Cooke Lens 1 | 1,702 / 9,714 / 29.30 | same | same | same | same |
+| `closed/loft_hole` | 5,426 / 134,918 / 25.69 | not run | 5,226 / 121,315 / 25.25 | not run | not run |
+
+Surface of the face that takes the points: triangles under 20 degrees, smallest angle (final boundary).
+
+| Part | main | A | C | centre | miss-centre |
+| -- | -- | -- | -- | -- | -- |
+| leaning pipe, side | no surface | 621, 1.51 | 508, 0.05 | 118, 0.07 | not measured |
+| torus | no surface | 105, 3.58 | 172, 1.92 | 4, 5.78 | 4, 13.20 |
+| elliptic, side | 9,390, 0.00 | 132, 0.50 | 136, 0.44 | 0, 20.01 | 0, 20.00 |
+| `rational.step` face 2 | 154, 0.20 | 19, 6.87 | 27, 0.78 | 0, 20.05 | 0, 20.29 |
+
+C's volumes: pipe 203.074 (99.56 % of 203.980), torus 1239.890 (99.70 %), elliptic 470.417 (99.83 %). Wall: 7.6, 5.4
+and 1.7 s.
+
+![Surface meshes at 3 mm, thin triangles in red: rational.step today and under C; the elliptic cylinder, leaning pipe and squashed torus under C](rules.png)
+
+The meshes themselves (`probe.md`, The picture). Look at `rational.step`'s curved top: fewer triangles under C, with the thin ones left at its edge.
+
+## The row's bounds
+
+| Bound | A | C | centre | miss-centre |
+| -- | -- | -- | -- | -- |
+| No face over 10,000 points | met | **met** (largest 6,033, torus) | **missed** (pipe side 10,975) | met where measured |
+| Every check passing | **missed** (pipe) | **met** | met | **missed** (pipe) |
+| Elliptic at most twice the round cylinder's tets | **missed**, 3.50 | **met**, 1.86 | **missed**, 3.13 | **missed**, 3.54 |
+
+The plan's switch signal also names a smaller smallest angle on a compared fixture: C does that on `rational.step`
+(15.51 to 9.93) and, slightly, `closed/loft_hole` (25.69 to 25.25). No compared fixture gets over a tenth more tets.
+
+## Beyond the bounds
+
+- C on the leaning pipe at other sizes: meshes at 2, 2.5, 3.5 and 4 mm too (91,122, 94,457, 88,060 and 99,735 tets;
+  smallest 17.19, 9.39, 11.42, 14.55). `centre` meshes all four as well, with 447,925 to 714,357 tets.
+- Chord 0.04 mm under C: elliptic 14,692 tets (smallest 8.74, `under-bar`), round 3,766: 3.90 times (A: 6.38).
+- The holed elliptic cylinder under C: 66,886 tets, volume 455.036 (99.84 %), smallest 20.94, `pass`.
+- **When C stops.** The count also "does not fall" while it is zero or rises during chord refinement. On the torus C
+  stops at 901 points with no thin triangle yet and 1,485 chord-bad ones open, and its surface (12,058 triangles in
+  `be`) is nearly that of the angle rule off (12,056). So on such a face C is close to having no angle rule. How often
+  this happens on the corpus is not measured, and a variant that ignores passes with no thin triangle was not tried.
+
+## The pipe's refusal
+
+With the angle rule off (floor 0.01 degrees, on main and under A) `mesh-tet` still refuses the leaning pipe:
+`no progress: a Steiner point on edge (3144, 3306) (tag brep:2) falls on an existing node`. So the leftover thin
+triangles are not the only thing it cannot take; C's surface meshes with 508 of them (smallest 0.05 degrees). Why
+`mesh-tet` refuses some of this pipe's surfaces and not others is unknown.
+
+## Tests and the NIST tier, main and C
+
+| Suite | main | C |
+| -- | -- | -- |
+| `rumi-mesh-surf`, all tests | 154 pass | 154 pass |
+| `rumi-mesh-inhouse`, all tests | 221 pass | 221 pass |
+| its two ignored tests, on the fetched tier (`graded_stc08`, `round_cap`) | pass (12.22 % of tets under 25 degrees) | pass (12.20 %) |
+| `rumi-mesh-score --test committed` | pass | pass |
+
+No test, expected value or baseline outcome moves. NIST parts, tets and smallest dihedral:
+
+| Part | Outcome (both) | main | C |
+| -- | -- | -- | -- |
+| ctc_01 | pass | 1,868,037, 19.5 | 1,860,705, 22.9 |
+| ctc_03 | under-bar | 397,262, 13.9 | 397,679, **12.4** |
+| ctc_05 | under-bar | 2,446,101, 11.3 | 2,360,814, 13.4 |
+| ftc_06 | under-bar | 3,290,382, 9.8 | 3,290,953, 11.3 |
+| ftc_07 | over-budget | no mesh | no mesh |
+| ftc_09 | pass | 680,574, 25.3 | 679,350, **22.5** |
+| ftc_10 | pass | 5,584,524, 15.5 | 5,545,876, 21.4 |
+| ftc_11 | pass | 381,952, 17.1 | 382,930, 21.7 |
+
+#3438 (the spline fillet on ftc_10) is not settled by this: the tier records no face angle.
+
+## Not measured (#3670)
+
+- `centre` and `miss-centre` on the tests and the tier; `centre`, `miss-centre` and A on `closed/loft_hole`.
+- The tests of other crates that mesh in-house (`rumi-cli`, the MCP servers), and `rumi-mesh-score`'s other tests.
+- A stop that does not latch, or that skips passes with no thin triangle.
+- #2831's unsized run under a candidate: every candidate acts only in the sized loop.
