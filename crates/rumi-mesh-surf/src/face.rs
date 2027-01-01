@@ -39,7 +39,7 @@ enum Origin {
 /// A sample's uv is the pcurve at the edge parameter mapped linearly into the trim's domain, the map
 /// `PcurveOnEdge` validates. Only a sample whose surface point misses its 3D point by more than the edge
 /// tolerance (at least `BREP_DEFAULT`) is placed by closest-point inversion instead, and `Error::Failed` when
-/// the inverted point is still farther than that: never a silent snap (spec E4-05 step 3).
+/// the inverted point is farther than that and the chord together: never a silent snap (spec E4-05 step 3).
 ///
 /// # Errors
 /// `Error::NotImplemented` for a trim without an edge that is not singular; `Error::Failed` when a curve or surface cannot be
@@ -181,11 +181,13 @@ pub fn triangulate(
                         Some(prev.unwrap_or(guess)),
                     );
                     let d = miss(u, v)?;
-                    // `COINCIDENT` of slack: an edge's tolerance is the maximum over its own samples, so the mesher's
-                    // sample may be a round-off farther (#2776 cause 3).
-                    if d > tol + rumi_core::tolerance::COINCIDENT.length().value() {
+                    // An edge's tolerance is the largest distance over its own samples, so this one may be farther off (#2776
+                    // cause 3). By the chord it may be: beside the edge the mesh is within the chord plus the tolerance
+                    // (ADR-0093).
+                    let chord = params.chord.length().value();
+                    if d > tol + chord {
                         return Err(fail(format!(
-                            "edge {} sample {i} is {d} mm off the face, past the tolerance {tol} mm",
+                            "edge {} sample {i} is {d} mm off the face, past the tolerance {tol} mm and the chord {chord} mm",
                             eid.index()
                         )));
                     }

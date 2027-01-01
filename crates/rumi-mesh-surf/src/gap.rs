@@ -155,6 +155,12 @@ mod tests {
     /// The face of radius `r` mm about +Z over `ARC` and `HEIGHT`, its bottom edge the curve `bottom` of tolerance `gap` mm,
     /// which ends at the vertices of the two sides within `gap`.
     fn patch(r: f64, bottom: Curve3D, gap: f64) -> (Brep, FaceId) {
+        patch_middle(r, bottom, 0.5, gap)
+    }
+
+    /// [`patch`], its bottom edge's pcurve a line whose middle control point is the share `w` of the way along it: with `w` 0.5 it
+    /// runs at an even speed.
+    fn patch_middle(r: f64, bottom: Curve3D, w: f64, gap: f64) -> (Brep, FaceId) {
         // `read` sets no ceiling on an edge's gap either (ADR-0045).
         let mut b = BrepBuilder::new(NoChecker).with_ceiling(DistTol::new(Length::new(HEIGHT)));
         let s = b.add_surface(
@@ -196,7 +202,13 @@ mod tests {
             let domain = curve.domain();
             let c3 = b.add_curve3d(curve);
             let flat = vec![uv(corners[from]), uv(corners[to])];
-            let c2 = b.add_curve2d(Curve2D::new(1, knots.clone(), flat, None).unwrap());
+            let flat = if i == 0 && j == 1 && w != 0.5 {
+                let bent = [0., 0., 0., 1., 1., 1.].map(Param::new).to_vec();
+                Curve2D::new(2, bent, vec![flat[0], uv((w * ARC, 0.0)), flat[1]], None)
+            } else {
+                Curve2D::new(1, knots.clone(), flat, None)
+            };
+            let c2 = b.add_curve2d(flat.unwrap());
             let e = b.add_edge_tol(c3, domain, [vs[i], vs[j]], tol);
             trims.push(b.add_trim(TrimInput {
                 edge: Some(e),
@@ -306,6 +318,58 @@ mod tests {
             assert!(sag <= chord, "{sag} mm with its corners on the face");
         }
         assert!(over > 0 && tris.iter().any(|t| !at_gap(t)), "{over} over");
+    }
+
+    /// Given a cylinder face whose bottom edge the file makes the straight line between its ends, 0.030 mm off it at the middle,
+    /// with a parameter that has the middle halfway between two of the samples that `build` measures the edge's tolerance at; when
+    /// it is meshed in two pieces, at a chord over that tolerance and at one under it; then the piece's end at the middle, which
+    /// is farther off the face than the tolerance, is taken, and the triangles there are within the chord plus the gap. At a chord
+    /// too small to cover the difference the edge is still refused.
+    /// oracle: closed-form the line is farthest off the cylinder at its middle, by `r (1 - cos(ARC / 2))`, and a
+    /// tolerance that is the largest distance over samples beside the middle is less
+    #[test]
+    fn an_edge_farther_off_its_face_than_its_samples_say_meshes() {
+        let r = 1.5;
+        let ends = [[r, 0.0], [r * ARC.cos(), r * ARC.sin()]];
+        // At (1 - t)^2 P + 2 t (1 - t) ((1 - w) P + w Q) + t^2 Q the middle is where 2 w t (1 - t) + t^2 is a half: w puts it at
+        // t, 38.5 of `build`'s 64 steps.
+        let t: f64 = 38.5 / 64.0;
+        let w = (0.5 - t * t) / (2.0 * t * (1.0 - t));
+        let net = [0.0, w, 1.0]
+            .map(|s| [0, 1].map(|k| ends[0][k] + s * (ends[1][k] - ends[0][k])))
+            .map(|[x, y]| pt(x, y, 0.0));
+        let knots = [0., 0., 0., 1., 1., 1.].map(Param::new).to_vec();
+        let line = Curve3D::new(2, knots, net.to_vec(), None).unwrap();
+        let near = rumi_core::tolerance::BREP_DEFAULT.length().value();
+        let (brep, face) = patch_middle(r, line, w, near);
+        let farthest = r * (1.0 - (ARC / 2.0).cos());
+        let widest = brep.edges().iter().map(|e| e.tolerance.length().value());
+        let gap = widest.fold(0.0, f64::max);
+        let least = rumi_core::tolerance::COINCIDENT.length().value();
+        assert!(gap + least < farthest, "{gap} against {farthest}");
+        let sized = |chord: f64| Params {
+            sizing: Some(crate::Sizing {
+                max_edge: Length::new(0.5),
+                min_angle: rumi_core::units::Angle::new(20f64.to_radians()),
+            }),
+            ..at_chord(chord)
+        };
+        for chord in [0.05, 0.02] {
+            let tris = triangles(&brep, face, &sized(chord));
+            let corners = || tris.iter().flatten().filter(|c| c[2].abs() < HEIGHT * 1e-9);
+            let most = corners().map(|&c| off(r, c)).fold(0.0, f64::max);
+            assert!(most > gap, "no corner at the middle: {most} against {gap}");
+            for t in &tris {
+                let far = off(r, centroid(t));
+                assert!(far <= chord + farthest, "{far} mm at chord {chord}");
+            }
+        }
+        // Farther than the tolerance and the chord together it is refused.
+        let params = sized((farthest - gap) / 2.0);
+        let vertices = brep.edges().iter().flat_map(|e| e.vertices);
+        let mut cache = EdgeCache::new(&brep, vertices, &params);
+        let refused = crate::face::triangulate(&brep, face, &mut cache, &params).unwrap_err();
+        assert!(refused.to_string().contains("off the face"), "{refused}");
     }
 
     /// Given a cylinder face of radius 1.5 mm whose bottom edge the file makes the straight line between its ends, 0.030 mm
