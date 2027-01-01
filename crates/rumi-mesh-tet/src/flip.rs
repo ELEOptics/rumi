@@ -637,6 +637,80 @@ impl Triangulation {
     }
 }
 
+impl Triangulation {
+    /// A star split (spec E4-07 step 6.1): the point `p` becomes the next node, and the tets around it are replaced by the
+    /// tets of `p` and their outer facets. They are `start` and every tet across an outer facet that `p` does
+    /// not see from inside (`Positive`), ghosts included. `false`, with the store untouched, when `p` is within `COINCIDENT` of a
+    /// node of them, when a facet of `walls`, an edge of `kept` or a node would go, or when the hull would not stay convex.
+    pub(crate) fn star_split(
+        &mut self,
+        start: Vec<TetId>,
+        p: Point3,
+        walls: &HashSet<[u32; 3]>,
+        kept: &HashSet<[u32; 2]>,
+    ) -> bool {
+        let x = self.points.len() as u32;
+        self.points.push(p);
+        if let Some((old, news)) = self.star(start, x, walls, kept)
+            && self.replace(&old, &news)
+        {
+            return true;
+        }
+        self.points.pop();
+        false
+    }
+
+    /// The tets that [`Self::star_split`] replaces and the new ones, with `x` the point's node.
+    fn star(
+        &self,
+        start: Vec<TetId>,
+        x: u32,
+        walls: &HashSet<[u32; 3]>,
+        kept: &HashSet<[u32; 2]>,
+    ) -> Option<(Vec<TetId>, Vec<[u32; 4]>)> {
+        let mut old = start;
+        let news = 'grow: loop {
+            let mut news: Vec<[u32; 4]> = Vec::new();
+            for k in 0..old.len() {
+                let tet = self.tets[old[k] as usize];
+                for i in 0..4 {
+                    let mut v = tet.v;
+                    v[i] = x;
+                    let inner = old.contains(&tet.adj[i]);
+                    // A ghost's other three facets are at infinity: `replace` checks the hull.
+                    let sees = || tet.is_ghost() || self.orientation(v) == Orientation::Positive;
+                    if !inner && sees() {
+                        news.push(v);
+                        continue;
+                    }
+                    if walls.contains(&facet(tet.v, i)) {
+                        return None;
+                    }
+                    if !inner {
+                        old.push(tet.adj[i]);
+                        continue 'grow;
+                    }
+                }
+            }
+            break news;
+        };
+        let pairs = |v: [u32; 4]| {
+            (0..4).flat_map(move |i| (i + 1..4).map(move |j| [v[i].min(v[j]), v[i].max(v[j])]))
+        };
+        let left: HashSet<[u32; 2]> = news.iter().flat_map(|&v| pairs(v)).collect();
+        let nodes: HashSet<u32> = news.iter().flatten().copied().collect();
+        let at = |w: u32| &self.points[w as usize];
+        let fits = old.iter().all(|&t| {
+            let v = self.tets[t as usize].v;
+            v.iter()
+                .filter(|&&w| w != INFINITE)
+                .all(|&w| nodes.contains(&w) && !crate::within_coincident(at(w), at(x)))
+                && pairs(v).all(|e| !kept.contains(&e) || left.contains(&e))
+        });
+        fits.then_some((old, news))
+    }
+}
+
 /// Every triangulation of the polygon `lo ..= hi` (indices, base edge `lo`-`hi`) as triangles `[i, j, k]`
 /// with `i < j < k`: apex ascending, then the left sub-polygon's choices, then the right's.
 fn triangulations(lo: usize, hi: usize) -> Vec<Vec<[usize; 3]>> {
