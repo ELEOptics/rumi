@@ -805,6 +805,14 @@ pub const MODAL_RESIDUAL: RelTol = RelTol(Ratio::new(1e-6));
 /// value is round-off and is reported as zero, [`MODAL_RIGID`]), and one far below the scale may move by [`MODAL_ROUND_OFF`].
 pub const MODAL_EIGENVALUE: RelTol = RelTol(Ratio::new(1e-9));
 
+/// A mode of the modal eigen-solve that passes [`MODAL_RESIDUAL`] only by its own scale must also balance through the inverse:
+/// `‖φ − (λ + μ) (K + μ M)⁻¹ M φ‖_M · (λ + μ) / λ` is at most the residual, or the mode's own rounding ([`MODAL_ROUND_OFF`] times its scale over its
+/// eigenvalue) where that is more, and never more than this (`rumi_fem::solve_modes`, ADR-0108). 1e-5 (dimensionless, relative): ten times
+/// [`MODAL_RESIDUAL`], and the ratio stays when a caller gives another residual. Rounding limits this measure as well: with the residual alone, 22 of
+/// 1,018 measured models more are refused, 10 of them one bar of 800 times its thickness. With ten times for every mode, 5 of the 638 that the solve
+/// before ADR-0108 finished get shapes up to 5 times less accurate.
+pub const MODAL_INVERSE_RESIDUAL: RelTol = RelTol(Ratio::new(1e-5));
+
 /// An elastic eigenvalue of the modal eigen-solve has settled, too, when it moved by at most this times the mode's scale in the last iteration
 /// (`rumi_fem::solve_modes`, ADR-0105). 2⁻⁵², the `f64` machine epsilon (dimensionless, relative): the round-off level of a computed
 /// eigenvalue. The scale is `tr(K) / tr(M)` with each component weighted by its square in the mode, and at least the whole mesh's: a light and
@@ -832,6 +840,11 @@ pub const MODAL_LEAST: RelTol = RelTol(Ratio::new(64.0 * f64::EPSILON));
 /// for six decades. 300 is twice that. After 20 iterations the solve searches a wider space and converges faster than that (ADR-0105):
 /// a held plate whose lowest twelve modes lie within 5.2% in `λ` takes 40 iterations. Past 300 the solve says which condition failed.
 pub const MODAL_MAX_ITERATIONS: usize = 300;
+
+/// How many iterations without a new lowest residual by the mesh's scale the modal eigen-solve goes on for, before it takes modes that only their own
+/// scales let pass (`rumi_fem::solve_modes`, ADR-0108). A count. While that residual falls, the modes still get better. Of the 638 measured models that
+/// the solve before ADR-0108 finished, 16 get a less accurate shape without a wait, by up to 1.9 times, 1 with a wait of 5 and none with 10.
+pub const MODAL_WAIT: usize = 10;
 
 /// The most modes one modal eigen-solve computes (`rumi_fem::solve_modes`, ADR-0066). A count. The
 /// subspace iteration keeps about six blocks of `count + 8` vectors over the free components, 48 bytes
@@ -874,6 +887,17 @@ mod tests {
         assert!(MODAL_RESIDUAL.ratio().value() > 10.0 * shift);
         assert!(MODAL_EIGENVALUE.ratio().value() < MODAL_RESIDUAL.ratio().value());
         const { assert!(MODAL_MAX_ITERATIONS >= 260) };
+    }
+
+    /// Given the limit through the inverse and the residual; then the first is ten times the second, and the wait for a better residual is ten
+    /// iterations, far under the most that a solve may take.
+    /// oracle: spec ADR-0108 (sentences 3 and 4)
+    #[test]
+    fn a_mode_that_rounding_hides_may_miss_the_residual_ten_times() {
+        assert_eq!(MODAL_INVERSE_RESIDUAL.ratio().value(), 1e-5);
+        assert_eq!(MODAL_RESIDUAL.ratio().value(), 1e-6);
+        assert_eq!(MODAL_WAIT, 10);
+        const { assert!(MODAL_WAIT < MODAL_MAX_ITERATIONS) };
     }
 
     #[test]

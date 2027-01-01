@@ -27,6 +27,8 @@ The old message advised "ask for fewer modes or refine the mesh". One mode is th
 
 ## Decision
 
+*Amended by ADR-0108 (2026-12-31): the free motions are built from the geometry (sentence 4), and the residual goes by the mode's own scale too.*
+
 The user accepted these four sentences (2026-12-30):
 
 1. **An eigenvalue has settled when it moved, in the last iteration, by at most the larger of 1e-9 of itself (`MODAL_EIGENVALUE`) and
