@@ -204,3 +204,4 @@ One bullet per entry (bare lines render as one paragraph).
 - 2026-12-31 headless: CR #3661 accepted: `rumi-structural`'s README gains pyramids and the shared-edge rows, in #3592 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-31 headless: CR #3665 accepted: the knowledge index names the Cooke's pyramids, in #3666 (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-31 headless: A4 and A5 pass unchanged, but A4 takes 66 minutes, over the ten the plan allows. CR #3664 asks the user for an iterative solve above a size limit, since it adds a solver to the plan. It was measured first, in scratch: about 2.5 minutes per run at 0.5 mm, the same displacements to 6.7e-11 (row: Split, CR triage, commit order, wave dispatch).
+- 2027-01-01 #3667 (user): accept
