@@ -206,13 +206,24 @@ The plan's switch signal also names a smaller smallest angle on a compared fixtu
   | leaning pipe, side | 608 | 87 | 663 | 22, 40, 56, 87 |
 
   Earlier, discarded triangulations stop elsewhere (the torus's first at 901 points with no thin triangle). With the
-  angle rule off (`RUMI_FLOOR=0.01`, run for #3675) the torus's surface has 12,056 triangles against C's 12,058, and
+  angle rule off (`RUMI_FLOOR=0.01`, run for #3675) the torus's surface has 12,056 triangles against C's 12,058 (both
+  read before the volume mesher, which makes C's 12,058 the 12,066 of the parts table: 4 more boundary points), and
   `rational.step`'s face 2 has the same 909 triangles, 27 thin, smallest 0.78 degrees as under C (13,400 tets, 9.89
   degrees; C 14,942, 9.93). So on such a face C is close to having no angle rule. How often this happens on the corpus
   is not measured.
-- A variant that ignores rounds with no thin triangle was not tried. By the counts above it would stop the torus's last
-  triangulation at the same round; on `rational.step` face 2 it would not stop at that round (3 then 5 is one round with
-  no fall), and the logs do not say what follows.
+- **A variant that ignores rounds with no thin triangle gains nothing** (`RUMI_FIX=stop-nonzero`, run for #3676; such a
+  round neither counts nor becomes the count the next is compared with). On the elliptic cylinder and the leaning pipe
+  the triangles, tets and smallest dihedral are C's. The other two (the same build gives C's numbers under `stop`):
+
+  | Part | Rule | Boundary triangles / tets / smallest dihedral | Thin, smallest angle | Last triangulation stops at |
+  | -- | -- | -- | -- | -- |
+  | torus | C | 12,066 / 151,376 / 21.22 | 172, 1.92 | 1,897 points, 24 thin |
+  | torus | variant | 12,044 / 151,362 / 18.43 | 170, 1.80 | 1,902 points, 26 thin |
+  | `rational.step` | C | 1,202 / 14,942 / 9.93 | 27, 0.78 (face 2) | 224 points, 5 thin |
+  | `rational.step` | variant | 1,230 / 15,053 / 9.94 | 30, 0.78 (face 2) | 397 points, 16 thin |
+
+  Both rules pass every mesh check on all four. `rational.step`'s last triangulation does stop later (thin 0, 3, 5, 10,
+  16), and the part stays `under-bar`.
 
 ## The pipe's refusal
 
@@ -249,5 +260,5 @@ No test, expected value or baseline outcome moves. NIST parts, tets and smallest
 
 - `centre` and `miss-centre` on the tests and the tier; `centre`, `miss-centre` and A on `closed/loft_hole`.
 - The tests of other crates that mesh in-house (`rumi-cli`, the MCP servers), and `rumi-mesh-score`'s other tests.
-- A stop that does not latch, or that skips passes with no thin triangle.
+- A stop that does not latch (one that can restart). `stop-nonzero` (#3676) on the tests, the tier and the other parts.
 - #2831's unsized run under a candidate: every candidate acts only in the sized loop.

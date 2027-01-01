@@ -6,6 +6,7 @@ Scratch code, never merged. In a clone outside the tree, at 878f48ce: apply the 
 - `RUMI_FACE_LOG=1` prints each refinement pass.
 - `RUMI_FIX=skip` removes the cause: an angle-only triangle takes no point when its circumcentre is outside its circle in the plane.
 - #3670's candidates (`record.md`): `RUMI_FIX=skip` is A, `stop` is C, `centre` and `miss-centre` the fallbacks.
+- `RUMI_FIX=stop-nonzero` (#3676) is `stop`, except that a round with no thin triangle (`under` is 0) neither counts nor becomes the count the next round is compared with.
 - `RUMI_FLOOR=<degrees>` replaces the sized loop's angle floor (0.01: the angle rule off).
 - `RUMI_MISS=1` reads the chord miss at the closest point instead of the `(u, v)` centroid. No result in the plan used it.
 
@@ -59,7 +60,7 @@ gmsh.finalize()
 
 ```diff
 diff --git a/crates/rumi-mesh-surf/src/refine.rs b/crates/rumi-mesh-surf/src/refine.rs
-index 021b3e1d..b044a102 100644
+index 021b3e1d..b23f3128 100644
 --- a/crates/rumi-mesh-surf/src/refine.rs
 +++ b/crates/rumi-mesh-surf/src/refine.rs
 @@ -655,6 +655,12 @@ pub(crate) fn refine<P: Plane + ?Sized>(
@@ -70,7 +71,7 @@ index 021b3e1d..b044a102 100644
 +        Ok(d) => floor.map(|_| d.parse::<f64>().unwrap().to_radians()),
 +        Err(_) => floor,
 +    };
-+    // Candidate C (RUMI_FIX=stop): every pass counts, and the stop latches for this triangulation.
++    // Candidate C (RUMI_FIX=stop): every pass counts (`stop-nonzero`: but one with no thin triangle), and the stop latches for this triangulation.
 +    let (mut prev_under, mut flat_all, mut stopped) = (usize::MAX, 0usize, false);
      // The number of triangles under the floor in the last round that left no chord- or normal-bad triangle ("no lower").
      let mut last_under = usize::MAX;
@@ -106,7 +107,7 @@ index 021b3e1d..b044a102 100644
          if bad.is_empty() && under == 0 {
              return Ok(());
          }
-+        if std::env::var("RUMI_FIX").is_ok_and(|f| f == "stop") {
++        if std::env::var("RUMI_FIX").is_ok_and(|f| f == "stop" || (f == "stop-nonzero" && under > 0)) {
 +            if !stopped && angle_loop_ends(&mut flat_all, under, prev_under) {
 +                stopped = true;
 +                if std::env::var("RUMI_FACE_LOG").is_ok() {
@@ -311,6 +312,10 @@ three runs side by side. The commands:
 - at a chord of 0.04 mm, both cylinders: `be_vol <shape.step> 0.04 inhouse|surface <runs dir>` and `be <shape.step> 0.04 20`.
 
 `closed_pipe.step` is a copy of `fixtures/step/closed/pipe.step`.
+
+#3676's runs, on `rational`, `torus`, `ellipse` and `lean`, four side by side, `RUMI_FIX` `stop-nonzero` and, to
+show the build still gives the record's numbers, `stop`: `be_vol <shape.step> 0 inhouse <runs dir>`;
+`RUMI_FACE_LOG=1 be <shape.step> 0 20` under `stop-nonzero`; and `be_vol torus.step 0 surface <runs dir>` under both.
 
 #3670's runs: the same, with `RUMI_FIX` one of the four. Cooke Lens 1:
 `RUMI_H=1 RUMI_COOKE=1 RUMI_PRODUCT='Lens 1' be_vol "fixtures/step/Cooke Triplet Barrel Demo.step" 0 inhouse <runs dir>`.
