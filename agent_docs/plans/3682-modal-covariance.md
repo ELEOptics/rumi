@@ -49,3 +49,5 @@ Check metre versus millimetre scaling and invalid indices.
 - 2027-01-01 Isolated branch based on consumer revision d25bac81.
 
 - 2027-01-01 Automated M1 demo passed. The two-mode test reproduces the single-mode and mixed RMS projections from the signed entries and rejects invalid indices. Review found one documentation omission. #3685 updated the response summary and the second review returned zero findings. The solver and RMS implementation are unchanged.
+
+- 2027-01-01 #3687 (user): merge
