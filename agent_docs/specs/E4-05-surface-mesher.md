@@ -21,6 +21,7 @@
 - Amended: CR [#3445]: step 2 keeps a piece whole when its turn lies within the edge's own tolerance of the edge's end; the user approves it on 2026-12-25 ("Approve (Recommended)"), relayed by the director
 - Amended: CR [#3520]: the thin-wall cap's growth and limits are the caller's to set (`Grading`); the user asked for the settings on 2026-12-26 and approved the sentences on 2026-12-27
 - Amended: plan [#3559] ([#3653]): only the two endpoints of a `Singular` trim's segment map to the pole's vertex node (step 3); the user approved it on [#3633] (`accept` of CR [#3632]; ADR-0012)
+- Amended: CR [#3679] (DRAFT, waits for the user): an edge may be off its face by its tolerance plus the chord (step 3, and the postcondition on nodes)
 - Source: Chew, "Constrained Delaunay triangulations", Algorithmica 4 (1989); Ruppert, "A Delaunay refinement
   algorithm for quality 2-dimensional mesh generation", J. Algorithms 18 (1995); Shewchuk, "Delaunay refinement
   algorithms for triangular mesh generation", Comput. Geom. 22 (2002); the sag of a chord on a circle of radius R,
@@ -101,7 +102,7 @@ merge by coordinate.
 - Triangle `[a, b, c]` runs counter-clockwise seen from outside: its normal `(b - a) x (c - a)` points along the
   outward face normal (`Face::reversed` applied).
 - Every node lies on its face: edge nodes are the edge's curve samples (on the face within the edge tolerance, which
-  `PcurveOnEdge` bounds); interior nodes are `S(u, v)` exactly. A node of a face whose surface is a plane normal to an
+  `PcurveOnEdge` bounds, or up to `chord` farther between its samples, step 3); interior nodes are `S(u, v)` exactly. A node of a face whose surface is a plane normal to an
   axis has that plane's coordinate exactly (the plane snap, CR [#3375]): a vertex or edge sample off it by rounding
   (an inch file's import, a rational edge) is moved onto it, by at most `COINCIDENT`; a node farther off is left where
   it is (on the face within its edge's or vertex's tolerance, which may be over `chord`: a file gap, step 6 (b)). The volume mesher's
@@ -158,8 +159,9 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
 3. **Pull each loop into `(u, v)`.** For trim `T` over edge `E`, the parameters of edge sample `t` on the pcurve are the
    linear map the checker `PcurveOnEdge` validates: `s = T.domain.0 + (t - E.domain.0) / (E.domain.1 - E.domain.0) * (T.domain.1 - T.domain.0)`, flipped end for end when `T.reversed`. Evaluate the pcurve at `s` for `uv`. Check
    `|S(uv) - C(t)| <= max(E.tolerance, BREP_DEFAULT)`; for a sample that misses by more, invert: `Surface::invert` from
-   `uv` as the seed, and `Failed` if it does not converge or the inverted point is still farther than the tolerance
-   (never a silent snap; the Risks table of plan [#1077]). Edge samples are traversed in loop order, so the trim's list is
+   `uv` as the seed, and `Failed` if it does not converge or the inverted point is farther than the tolerance plus `chord`
+   (never a silent snap; the Risks table of plan [#1077]). The tolerance is the largest distance over the samples the
+   builder took, and an edge sample between two of them may be farther off. Edge samples are traversed in loop order, so the trim's list is
    the edge's list or its reverse.
    - **Closed surfaces.** Within a loop, shift each trim's `uv` by whole periods (`query::surface_periods`,
      `query::wrap_period`; spec E1-06, E3-05) so consecutive trims join continuously; the loop is then closed in the
@@ -714,3 +716,4 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 [#3633]: https://github.com/ELEOptics/rumi/issues/3633
 [#3653]: https://github.com/ELEOptics/rumi/issues/3653
 [#3541]: https://github.com/ELEOptics/rumi/issues/3541
+[#3679]: https://github.com/ELEOptics/rumi/issues/3679
