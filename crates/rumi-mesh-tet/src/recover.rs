@@ -1105,7 +1105,7 @@ pub(crate) fn recover_edges(tri: &mut Triangulation, edges: &[[u32; 2]]) -> Vec<
 /// What `recover` keeps between its rounds of edge recovery: a Steiner split keeps every recovered edge
 /// but the one it splits, so a recovered edge stays marked and is not recovered again; and an edge flips
 /// failed on is retried only once a tet it crosses is gone, because the same tets give the same flips.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct EdgeState {
     /// Edges recovered or present: never flipped away.
     pub(crate) marked: HashSet<[u32; 2]>,
