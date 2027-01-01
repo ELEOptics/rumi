@@ -14,9 +14,12 @@ outside its circle in the plane.
 - Runs went three side by side while another user's build loaded the Mac (load average 10 to 23). The in-house time is
   CPU seconds (user + system) of one process: read, mesh, checks. Gmsh's time is the wall seconds the scorer reports for
   its call, under the same load. Neither was timed alone.
-- Face points are distinct boundary nodes of the face. "Under 20" and "surface angle" are read on the final boundary
-  triangles, after step 6's flip pass; the plan's counts of thin triangles (1,293 on the pipe's side, 191 on the torus)
-  are the refinement loop's, before it.
+- The "Face" and "Surface" columns are all about the one face named, not the whole boundary (the caps' smallest angle
+  is often lower), in the surface stage's mesh, before the volume mesher (`be_vol surface`; Gmsh's rows, its mesh).
+  Face points are that face's distinct boundary nodes. The torus's volume mesh has two triangles more on its boundary
+  (12,984, 106 under 20) than its surface stage (12,982, 105).
+- "Under 20" and "surface angle" are read after step 6's flip pass; the plan's counts of thin triangles (1,293 on the
+  pipe's side, 191 on the torus) are the refinement loop's, before it.
 - Tets are linear. "Smallest dihedral" is over all tets. The checks are index, orientation, conformity, watertightness,
   manifoldness and euler; "6/6" means all ran and none was violated.
 - References (mm³): pipe 203.980 (OpenCASCADE), torus `126 pi^2` = 1243.570, elliptic `150 pi` = 471.239, round
@@ -36,11 +39,11 @@ outside its circle in the plane.
 | elliptic cylinder | main | 0 (side): 69,178, 34,802 | 9,390, 0.00 | 2,803,044 | 470.670 (99.88 %) | 5.48 | 6/6 | 200.95 CPU s, 3.8 GB peak |
 | elliptic cylinder | removed | 0: 4,037, 2,089 | 132, 0.50 | 85,449 | 470.506 (99.84 %) | 14.58 | 6/6 | 4.22 CPU s |
 | elliptic cylinder | Gmsh | side (`gmsh:1`): 168, 97 | 0, 37.84 | 347 | 455.919 (96.75 %) | 16.19 | 6/6 | 0.19 s |
-| round cylinder | main | 0 (side): 1,942, 1,021 | 0, 20.13 | 24,387 | 783.970 (99.82 %) | 27.46 | 6/6 | 0.65 CPU s |
-| round cylinder | removed | 0: 1,942, 1,021 | 0, 20.13 | 24,387 | 783.970 (99.82 %) | 27.46 | 6/6 | 0.67 CPU s |
+| round cylinder | main | 0 (side): 1,942, 1,021 | 0, 22.07 | 24,387 | 783.970 (99.82 %) | 27.46 | 6/6 | 0.65 CPU s |
+| round cylinder | removed | 0: 1,942, 1,021 | 0, 22.07 | 24,387 | 783.970 (99.82 %) | 27.46 | 6/6 | 0.67 CPU s |
 | round cylinder | Gmsh | side (`gmsh:1`): 276, 157 | 0, 42.29 | 911 | 774.759 (98.65 %) | 14.42 | 6/6 | 0.19 s |
-| `closed/pipe` | main | 1 (side): 4,844, 2,454 | 0, 20.39 | 55,047 | 287.216 (99.56 %) | 29.51 | 6/6 | 1.91 CPU s |
-| `closed/pipe` | removed | 1: 4,844, 2,454 | 0, 20.39 | 55,047 | 287.216 (99.56 %) | 29.51 | 6/6 | 1.89 CPU s |
+| `closed/pipe` | main | 1 (side): 4,844, 2,454 | 0, 21.84 | 55,047 | 287.216 (99.56 %) | 29.51 | 6/6 | 1.91 CPU s |
+| `closed/pipe` | removed | 1: 4,844, 2,454 | 0, 21.84 | 55,047 | 287.216 (99.56 %) | 29.51 | 6/6 | 1.89 CPU s |
 | `closed/pipe` | Gmsh | side (`gmsh:2`): 98, 54 | 0, 38.78 | 111 | 225.155 (78.1 %) | 6.75 | 6/6 | 0.20 s |
 
 In-house, the elliptic cylinder is `under-bar` too (a tet under 15 degrees), on main (5.48) and with the cause removed
@@ -62,7 +65,7 @@ passes, so a triangle that stays is counted again.
 | -- | -- | -- | -- | -- |
 | leaning pipe | 1, the side | 163,670 of 254,222 asks | 40,172 of 61,398 | 1,293 of 1,293 |
 | torus | 0, the whole surface | 522,110 of 965,024 | 24,263 of 42,738 | 191 of 191 |
-| elliptic cylinder | 0, the side | 265,744 of 539,078 | 6,856 of 13,311 (last with asks) | 192 of 235 |
+| elliptic cylinder | 0, the side | 265,744 of 539,078 | 6,193 of 12,040 | 167 of 188 |
 | round cylinder | 0, the side | 0 of 322 | none | 0 |
 | `closed/pipe` | 1, the side | 0 of 406 | none | 0 |
 
@@ -123,6 +126,8 @@ MacMini1, 878f48ce with `probe.md`'s probe, release build, 3 mm, linear, 2026-12
 Cooke Lens 1 is meshed as `r6.rs` does (1 mm, `IMPORT_COOKE`, that solid alone). Triangles are the meshed boundary's
 (after the flip pass), tets linear, "smallest" the smallest dihedral over all tets. The main and A cells for the
 pipe, torus, cylinders and `closed/pipe` are #3669's logs. Every volume mesh listed passed all six mesh checks.
+Both tables read the volume mesh's boundary, or the surface stage's mesh where there is no volume mesh (the torus under
+A: 12,984 here, 12,982 in #3669's surface columns).
 
 ## The parts
 
@@ -131,7 +136,7 @@ Each cell: triangles / tets / smallest dihedral in degrees.
 | Part | main | A | C | centre | miss-centre |
 | -- | -- | -- | -- | -- | -- |
 | leaning pipe | refused, budget | refused, `mesh-tet` (facet) | 6,580 / 90,493 / 6.91 | 22,210 / 610,956 / 11.03 | refused, `mesh-tet` (Steiner point on a node) |
-| torus | refused, budget | 12,982 / 180,634 / 24.99 | 12,066 / 151,376 / 21.22 | 13,438 / 200,506 / 26.02 | 13,482 / 199,377 / 19.32 |
+| torus | refused, budget | 12,984 / 180,634 / 24.99 | 12,066 / 151,376 / 21.22 | 13,438 / 200,506 / 26.02 | 13,482 / 199,377 / 19.32 |
 | elliptic cylinder | 70,392 / 2,803,044 / 5.48 | 4,346 / 85,449 / 14.58 | 3,452 / 45,278 / 15.87 | 4,346 / 76,318 / 25.30 | 4,780 / 86,226 / 25.92 |
 | round cylinder | 2,146 / 24,387 / 27.46 | same | same | 2,146 / 24,378 / 28.04 | same |
 | `closed/loft` | 2,746 / 30,982 / 25.91 | same | same | 2,754 / 29,929 / 26.06 | same |
@@ -145,7 +150,7 @@ Surface of the face that takes the points: triangles under 20 degrees, smallest 
 | Part | main | A | C | centre | miss-centre |
 | -- | -- | -- | -- | -- | -- |
 | leaning pipe, side | no surface | 621, 1.51 | 508, 0.05 | 118, 0.07 | not measured |
-| torus | no surface | 105, 3.58 | 172, 1.92 | 4, 5.78 | 4, 13.20 |
+| torus | no surface | 106, 3.58 | 172, 1.92 | 4, 5.78 | 4, 13.20 |
 | elliptic, side | 9,390, 0.00 | 132, 0.50 | 136, 0.44 | 0, 20.01 | 0, 20.00 |
 | `rational.step` face 2 | 154, 0.20 | 19, 6.87 | 27, 0.78 | 0, 20.05 | 0, 20.29 |
 
@@ -155,6 +160,23 @@ and 1.7 s.
 ![Surface meshes at 3 mm, thin triangles in red: rational.step today and under C; the elliptic cylinder, leaning pipe and squashed torus under C](rules.png)
 
 The meshes themselves (`probe.md`, The picture). Look at `rational.step`'s curved top: fewer triangles under C, with the thin ones left at its edge.
+
+## The other B-spline fixtures, main and C
+
+From `fixtures/step/`, 3 mm, run 2026-12-31 for #3675. Each cell: boundary triangles / tets / smallest dihedral. C
+changes none; every mesh passed all six checks with the same volume under both.
+
+| Fixture | main | C |
+| -- | -- | -- |
+| `band` | 2,214 / 25,355 / 28.66 | same |
+| `band_skew` | 2,194 / 24,793 / 29.55 | same |
+| `gap` | 152 / 386 / 30.09 | same |
+| `pole_row` | 90 / 131 / 30.11 | same |
+
+Two more closed B-spline fixtures have no mesh under either, for reasons the angle rule does not reach:
+`closed/dome` is refused by the surface mesher (`not implemented: rumi_mesh_surf::mesh: sized pole face wider than its
+chart`), and `closed/ellipsoid_hole` by the STEP reader (`Unsupported { entity: "BOUNDED_SURFACE", id: 34 }`; its
+refused read is what the fixture is for, `fixtures/README.md`).
 
 ## The row's bounds
 
@@ -173,10 +195,24 @@ The plan's switch signal also names a smaller smallest angle on a compared fixtu
   smallest 17.19, 9.39, 11.42, 14.55). `centre` meshes all four as well, with 447,925 to 714,357 tets.
 - Chord 0.04 mm under C: elliptic 14,692 tets (smallest 8.74, `under-bar`), round 3,766: 3.90 times (A: 6.38).
 - The holed elliptic cylinder under C: 66,886 tets, volume 455.036 (99.84 %), smallest 20.94, `pass`.
-- **When C stops.** The count also "does not fall" while it is zero or rises during chord refinement. On the torus C
-  stops at 901 points with no thin triangle yet and 1,485 chord-bad ones open, and its surface (12,058 triangles in
-  `be`) is nearly that of the angle rule off (12,056). So on such a face C is close to having no angle rule. How often
-  this happens on the corpus is not measured, and a variant that ignores passes with no thin triangle was not tried.
+- **When C stops.** The count also "does not fall" while it is zero, or rising as the face is refined for the chord.
+  The stop in the last triangulation of each face (the one that makes its mesh; `surf-*-stop.log`):
+
+  | Face | Points at the stop | Thin triangles | Chord-bad open | Thin count, last rounds |
+  | -- | -- | -- | -- | -- |
+  | torus | 1,897 | 24 | 2,553 | 4, 0, 6, 20, 24 |
+  | `rational.step` face 2 | 224 | 5 | 229 | 0, 0, 3, 5 |
+  | elliptic, side | 1,367 | 91 | 354 | 9, 14, 37, 91 |
+  | leaning pipe, side | 608 | 87 | 663 | 22, 40, 56, 87 |
+
+  Earlier, discarded triangulations stop elsewhere (the torus's first at 901 points with no thin triangle). With the
+  angle rule off (`RUMI_FLOOR=0.01`, run for #3675) the torus's surface has 12,056 triangles against C's 12,058, and
+  `rational.step`'s face 2 has the same 909 triangles, 27 thin, smallest 0.78 degrees as under C (13,400 tets, 9.89
+  degrees; C 14,942, 9.93). So on such a face C is close to having no angle rule. How often this happens on the corpus
+  is not measured.
+- A variant that ignores rounds with no thin triangle was not tried. By the counts above it would stop the torus's last
+  triangulation at the same round; on `rational.step` face 2 it would not stop at that round (3 then 5 is one round with
+  no fall), and the logs do not say what follows.
 
 ## The pipe's refusal
 
