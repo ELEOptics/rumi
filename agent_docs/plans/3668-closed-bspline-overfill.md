@@ -84,7 +84,7 @@ No ADR, no core change, no new dependency. The CR proposes a change to spec E4-0
 
 ## Milestones
 
-### M1: The cause on record and the change request open GitHub: `P3668 M1: The cause on record and the change request open`
+### M1: The cause on record and the change request open ✅ done 2027-01-01 GitHub: `P3668 M1: The cause on record and the change request open`
 
 Demo: open `record.md`: one table says, per shape, what fails on main, what the cause is and what the mesh is without it; then the CR, which has the
 exact text to approve and what it would change elsewhere. Proves: O1, O2
@@ -119,3 +119,5 @@ chord-bad triangles unless it gains an exception. The probe leaves those alone, 
 - 2026-12-31 headless: CR #3672 (the rule change, spec E4-05) is filed without this plan's milestone and left open: it is the user's to decide, and its fix is a later row (row: Split, CR triage, commit order, wave dispatch).
 - 2026-12-31 headless: review M1 round 1, 3 blocking: CR #3673 (#3672's placeholder and the three issue comments, done at once) and CR #3674 (the torus's stop read from a discarded triangulation), both accepted; backlog findings 4 to 7 into M1 with CR #3674's fix as #3675 (row: milestone acceptance within the plan).
 - 2026-12-31 headless: review M1 round 2, 0 blocking; findings 1 and 2 into M1 as #3676 (row: milestone acceptance within the plan).
+- 2027-01-01 headless: review M1 round 3, 0 blocking, nothing pulled in. CR #3673 and CR #3674 resolved.
+- 2027-01-01 headless: M1 accepted; O1 and O2 rest on logged runs, closed-form volumes and OpenCASCADE's, none on the user's eye (row: milestone acceptance within the plan).
