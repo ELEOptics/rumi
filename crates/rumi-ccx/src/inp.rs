@@ -55,7 +55,7 @@ pub struct Model {
     pub equations: Vec<rumi_fem::Constraint>,
     /// Ties written as two element-face `*SURFACE`s and `*TIE, ADJUST=NO` after the equations (plan #3227):
     /// the slave surface first, so CalculiX keeps the slave nodes where rumi has them (#3056). A tag that
-    /// is not a boundary tag, has quad faces (row AX) or has a face of no tet is `Error::Model`.
+    /// is not a boundary tag, has quad faces (not implemented) or has a face of no tet is `Error::Model`.
     pub ties: Vec<rumi_fem::Tie>,
     /// How many gaps the rows name (`Constraint::gap`'s index), plan #3304 (ADR-0079). Each is a reference
     /// node placed after the mesh's nodes (gap `k` is rumi node id `mesh.nodes.len() + k`) in its own node
@@ -333,7 +333,7 @@ fn dof(axis: Axis) -> u8 {
 /// or tensor that fails its `check`, one the deck cannot hold (an expansion table, an expansion or a
 /// conductivity with off-diagonal terms in its frame), and a region whose general material and
 /// conductivity tensor are in different frames. Also `Error::Model`: an equation row with `b` != 0 or a
-/// gap `model.gaps` does not declare (not implemented), a tie tag with quad faces (refused until row AX), a tie tag that is
+/// gap `model.gaps` does not declare (not implemented), a tie tag with quad faces (not implemented), a tie tag that is
 /// not a boundary tag, and a tie face that belongs to no tet. And a pretension section with no face, a face
 /// that is not a hex's (a tet's or a wedge's, ADR-0079) or is listed twice, a normal that does not point out
 /// of the faces' cells or is tilted from a face's own by more than `PRETENSION_TILT`, or an outline that stops
@@ -660,7 +660,7 @@ fn tet_faces(mesh: &VolumeMesh) -> BTreeMap<[usize; 3], (usize, usize)> {
     faces
 }
 
-/// The triangles of boundary tag `tag` as `(tet, face)` pairs; quad faces (row AX) and unknown tags are refused.
+/// The triangles of boundary tag `tag` as `(tet, face)` pairs; quad faces (not implemented) and unknown tags are refused.
 fn tag_faces(
     mesh: &VolumeMesh,
     faces: &BTreeMap<[usize; 3], (usize, usize)>,
@@ -669,7 +669,7 @@ fn tag_faces(
 ) -> Result<Vec<(usize, usize)>, Error> {
     if mesh.boundary_quads.get(tag).is_some_and(|q| !q.is_empty()) {
         return Err(bad(format!(
-            "{what} tag {tag} has quad faces: refused until row AX (ADR-0058)"
+            "{what} tag {tag} has quad faces: not implemented (ADR-0058)"
         )));
     }
     let tris = mesh
@@ -963,7 +963,7 @@ fn write_static(
 
 /// The step block of `job.inp` for `mesh`: it follows [`write_model`]'s blocks. The `*BOUNDARY` blocks
 /// there stay in force through the step (a model-level boundary persists), so none is repeated here.
-/// A convection tag the mesh does not have, one with quad faces (row AX) or a face of no tet, a temperature list not one per node, or a
+/// A convection tag the mesh does not have, one with quad faces (not implemented) or a face of no tet, a temperature list not one per node, or a
 /// non-finite value is `Error::Model`. So is a `Step::Transient` unless `0 < dt <= total` holds, or when
 /// `ceil(total / dt)` is over 1e7 increments (the step's `INC` is that count plus one).
 pub fn write_step(mesh: &VolumeMesh, step: &Step) -> Result<String, Error> {
@@ -1746,8 +1746,8 @@ mod tests {
         assert!(e.to_string().contains("nope"), "{e}");
     }
 
-    /// oracle: spec ADR-0058 ("`*FILM` on quad faces refused until AX"): a quad-only tag and a mixed tag
-    /// both give the typed refusal naming AX.
+    /// oracle: spec ADR-0058 (`*FILM` on quad faces is refused), worded by ADR-0109: a quad-only tag and a mixed tag
+    /// both give the typed refusal, which says it is not implemented.
     #[test]
     fn film_on_quad_faces_is_refused() {
         let mut mesh = tagged_tet4();
@@ -1763,12 +1763,16 @@ mod tests {
             .unwrap_err();
             assert!(matches!(e, Error::Model { .. }), "{e:?}");
             let m = e.to_string();
-            assert!(m.contains("AX") && m.contains(tag), "{m}");
+            assert!(
+                m.contains("quad faces: not implemented") && m.contains(tag),
+                "{m}"
+            );
             assert!(!m.contains("not a boundary tag"), "{m}");
         }
     }
 
-    /// oracle: spec ADR-0058: a `*FILM` on a quad-faced tag is refused with `tag_faces`' wording (tag, "quad faces", row AX).
+    /// oracle: spec ADR-0058: a `*FILM` on a quad-faced tag is refused with `tag_faces`' wording (tag, "quad faces: not
+    /// implemented", ADR-0109).
     #[test]
     fn film_quad_refusal_goes_through_tag_faces() {
         let mut mesh = tagged_tet4();
@@ -1783,7 +1787,9 @@ mod tests {
         assert!(matches!(e, Error::Model { .. }), "{e:?}");
         let m = e.to_string();
         assert!(
-            m.contains("f1") && m.contains("quad faces") && m.contains("row AX"),
+            m.contains("f1")
+                && m.contains("quad faces")
+                && m.contains("quad faces: not implemented"),
             "{m}"
         );
     }
@@ -1806,10 +1812,13 @@ mod tests {
             ),
             "{inp}"
         );
-        // A quad face on either tag (row AX) or an unknown tag is a model error naming the tag.
+        // A quad face on either tag (not implemented) or an unknown tag is a model error naming the tag.
         mesh.boundary_quads.insert("f2".into(), vec![[0, 1, 2, 3]]);
         let e = write_model(&mesh, &m).unwrap_err().to_string();
-        assert!(e.contains("AX") && e.contains("f2"), "{e}");
+        assert!(
+            e.contains("quad faces: not implemented") && e.contains("f2"),
+            "{e}"
+        );
         m.ties[0].master = "nope".into();
         let e = write_model(&tagged_tet4(), &m).unwrap_err().to_string();
         assert!(e.contains("nope"), "{e}");

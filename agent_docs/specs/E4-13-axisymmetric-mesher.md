@@ -45,7 +45,7 @@ R9 puts hexahedral lenses in a tetrahedral barrel. This spec covers the lens alo
 `rumi_parts::CappedDisc`, a solid of revolution, so its mesh is its half-section in `(r, z)` mapped onto structured
 quads and revolved. Quads revolve into Hex8; the quads on the axis revolve into Wedge6, because their axis edge
 collapses to a line. No triangulation, no Delaunay step: a structured map has no CDT to fail (the defect the
-Cooke barrel found in `rumi-mesh-tet`, 2026-12-09, cannot occur here). Ties to the barrel are row AX's.
+Cooke barrel found in `rumi-mesh-tet`, 2026-12-09, cannot occur here). Ties to the barrel came with row AX (plan [#3390]).
 
 ## Inputs and preconditions
 
@@ -141,7 +141,7 @@ tags as the parts' (spec E4-18), never renumbered. No new convention.
   (no singular term) and the free back cap at about 105 degrees, where the field goes as `r^(pi / (2 omega))`, about
   `r^0.86`; the free seat meets the free front cap at about 193 degrees (`r^0.93`). So a cap mean converges at about
   order 1.7, not 2: Richardson at order 2 misplaces the Tet value by about a quarter of its change, which the band,
-  no narrower than that change, covers (corrected 2026-12-09 after review; the first statement said 75 degrees and order 2). (`run_static` refuses hexes until row AX: this
+  no narrower than that change, covers (corrected 2026-12-09 after review; the first statement said 75 degrees and order 2). (`run_static` refused hexes until row AX: this
   test calls `rumi-fem`, not the run.)
 - Checkers run: the new two on every mesh the tests build; `Check::CellJacobian` also on AP's scripted bricks.
 - Corpus impact: none (no STEP is read).
@@ -149,7 +149,9 @@ tags as the parts' (spec E4-18), never renumbered. No new convention.
 ## Out of scope
 
 A `Disc` with pads (not axisymmetric: refused as `InvalidInput`), a `Barrel`, any STEP input, Hex20 or Wedge15,
-butterfly (O-grid) axis blocks, ties to a tet mesh (row AX), the MCP `mesh` tool (row AX), stress on hexes (row AX).
+butterfly (O-grid) axis blocks, and what row AX brought later: ties to a tet mesh, `hex_solids` of the MCP `mesh` tool, stress on hexes
+(plan [#3390]).
 
 [#3375]: https://github.com/ELEOptics/rumi/issues/3375
 [#3376]: https://github.com/ELEOptics/rumi/issues/3376
+[#3390]: https://github.com/ELEOptics/rumi/issues/3390

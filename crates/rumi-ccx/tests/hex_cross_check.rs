@@ -1,6 +1,6 @@
-//! O3 (plan #2980): rumi's Hex8 and Wedge6 match CalculiX 2.23's `C3D8` and `C3D6` on the same mesh. Both
+//! O3 (plan #2980): rumi's Hex8 and Wedge6 match CalculiX 2.23's `C3D8` and `C3D6` on the same mesh. The
 //! tests build the mesh here (`rumi-fem`'s `tests/common` is not reachable from this crate), solve it with
-//! `rumi_fem::solve_elastic_with` (the tools are a non-goal on hexes) and with `rumi_ccx::run_static`, and
+//! `rumi_fem::solve_elastic_with` and with `rumi_ccx::run_static`, and
 //! compare nodal displacements.
 //!
 //! oracle: reference CalculiX 2.23 (ADR-0016, `agent_docs/oracles/calculix.md`), a subprocess exchanging
