@@ -77,7 +77,7 @@ Client of the pinned CalculiX 2.23 oracle (ADR-0016; protocol `agent_docs/oracle
 - `Model::ties` (`rumi_fem::Tie`, ADR-0079) are written after the equations as two element-face `*SURFACE`s
   (`TIES<n>` slave, `TIEM<n>` master; tet face numbers as `*FILM` uses, `Sn`) and `*TIE, NAME=TIE<n>, ADJUST=NO`
   with the slave first, so CalculiX keeps the slave nodes where rumi has them. A quad face on either tag
-  (row AX), an unknown tag or a face of no tet is `Error::Model`; test: `inp::tests::tie_cards`.
+  (not implemented), an unknown tag or a face of no tet is `Error::Model`; test: `inp::tests::tie_cards`.
 - `Model::sections` (`inp::PretensionSection { faces, normal }`, plan #3304) are written last, each as a `*SURFACE`
   (`PRE<n>`) of `C3D8` faces `(cell, face number 1-6)` and `*PRE-TENSION SECTION` with its normal, on the undivided
   mesh. Section `k`'s reference node is in `NGAP` after the gaps' (`mesh.nodes.len() + gaps + k + 1`); the step loads it with

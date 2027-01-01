@@ -35,7 +35,7 @@ The run's input hashes cover `job.inp`, so the model is part of the run id.
   1-2-3 counter-clockwise seen from 4-5-6 and positive signed volume. Probe of the pinned `ccx` 2.23
   (2026-12-07), one unit cube and one unit wedge (z up) under gravity: `C3D8` as VTK ran and with nodes 2 and 4 swapped
   gave `nonpositive jacobian`; `C3D6` as VTK ran and with nodes 2/3 and 5/6 swapped gave `nonpositive jacobian`
-  (`inp::tests::{hex_card_order, wedge_card_order}`). `*FILM` on quad faces stays refused until row AX.
+  (`inp::tests::{hex_card_order, wedge_card_order}`). `*FILM` on quad faces is not implemented and stays refused.
   `C3D6`'s rule: the CalculiX 2.23 manual (ccx_2.23.pdf, section 6.2.9, "Six-node wedge element", p. 102;
   fetched as documentation only, ADR-0002; re-cited from 2.20, #3034) says "a general purpose wedge
   element (2 integration points)", and that it "is probably not very well suited for structural calculations

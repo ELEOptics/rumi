@@ -3834,6 +3834,32 @@ mod tests {
         );
     }
 
+    /// Given the triplet with its lenses as `hex_solids` and `warn_angle_deg: 70`; when `mesh` runs; then its low-angle warning
+    /// has the worst angle and the counts of the mesh it returns, the worst tet is in the barrel, the one part with tets, and the
+    /// Gmsh mesh that the lenses were replaced in would have given another text.
+    /// oracle: metamorphic `low_angles` on the mesh that the returned run stores, and on the one that its upstream run stores
+    #[test]
+    fn a_low_angle_warning_on_hex_lenses_is_of_the_returned_mesh() {
+        let root = time_root("a_low_angle_warning_on_hex_lenses_is_of_the_returned_mesh");
+        let mut req = hex_lens_mesh();
+        req["warn_angle_deg"] = json!(70);
+        let made = mesh(&req.to_string(), &root).unwrap();
+        let of = |mesh: &rumi_mesh::VolumeMesh| low_angle_text(mesh, WarnAngle::Given(70.0));
+        let run = open_run("mesh_run_id", &made.run_id, &root).unwrap();
+        let (mixed, _) = hex_lenses::read_run(&run.dir).unwrap();
+        let from = open_run("upstream", run.manifest.upstream[0].as_str(), &root).unwrap();
+        let tets = rumi_mesh_gmsh::read_run(&from.dir).unwrap();
+
+        let text = of(&mixed).expect("a tet under 70 degrees");
+        let warnings = made.result["warnings"].as_array().unwrap();
+        assert!(warnings.contains(&json!(text)), "{warnings:?} lacks {text}");
+        let counts = format!("of {} tets are under it", made.result["tets"]);
+        assert!(text.contains(&counts), "{text} lacks {counts}");
+        assert!(text.contains("The worst tet is in \"barrel\""), "{text}");
+        assert!(tets.tets.len() > mixed.tets.len(), "the lenses had tets");
+        assert_ne!(of(&tets), Some(text));
+    }
+
     /// Given the triplet at 3.9 mm, where Gmsh folds elements, with its lenses as `hex_solids`; when `mesh` runs twice and
     /// `thermal_steady` once; then each result has the repair's text as the all-tet mesh's result has it, followed by
     /// what it is of.

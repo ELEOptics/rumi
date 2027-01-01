@@ -68,6 +68,7 @@
   request without it keeps its run id.
   Amended by CR [#3630] (row `settings`; the user approved the sentences on 2026-12-31): `max_find_steps_per_tet`, `max_place_steps_per_tet` and
   `max_put_backs` of `mesh`, each optional. No new error kind, and a request with none keeps its run id.
+  Amended by CR [#3662] (ADR-0108; the user approved the sentence on 2026-12-31): which modes `modal` takes by their own scale (`mode_residual`). No new error kind, and no run id changes.
   Amended by CR [#3689] (row `settings`; DRAFT, waits for the user): `max_stalled_rounds` of `mesh`, optional. No new error kind, and a request without it keeps its run id.
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
 - Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_mcp::one_call()` (Processor time), `rumi_jobs::JobTable::{submit, status, result, cancel, at_most, waiting}`
@@ -533,8 +534,7 @@ rumi tools
 
 - `<tool>` is `mesh`, `inspect`, `thermal_steady`, (row `thermal-transient`) `thermal_transient`, `structural_static` or (row `modal`) `modal`. `<request.json>` is the request
   object above; `-` reads stdin. `--runs` defaults to `runs`.
-- Stdout is the `run_id` and a newline (for `inspect`, the `run_id` line, then the report text). Stderr is
-  an error line as above. No other flag. Servers: `rumi-mcp-mesh`, `rumi-mcp-thermal`,
+- Stdout is the `run_id` and a newline (for `inspect`, the `run_id` line, then the report text). Stderr is an error line as above, and a line `warning: <text>` for each warning (the `mesh` row). No other flag. Servers: `rumi-mcp-mesh`, `rumi-mcp-thermal`,
   `rumi-mcp-structural` (which from row `modal` also has `modal`) `[--runs <dir>] [--max-jobs <n>]`, `n` a whole number, at least 1, speaking MCP over stdin and stdout.
 - The CLI and the servers dispatch over the one tool table in `rumi-mcp`, so a request file gives the same
   run id in both.
@@ -649,3 +649,4 @@ empty, the run of before; each bad value `invalid_request` before the lookups).
 [#3636]: https://github.com/ELEOptics/rumi/issues/3636
 [#3689]: https://github.com/ELEOptics/rumi/issues/3689
 [#3630]: https://github.com/ELEOptics/rumi/issues/3630
+[#3662]: https://github.com/ELEOptics/rumi/issues/3662
