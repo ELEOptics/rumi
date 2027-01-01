@@ -43,7 +43,8 @@
   "Approve proposed (Recommended)", 2026-12-26, relayed by the director; part 2 item 4, Outputs, Constants); split to recover's test before the refinement, by CR [#3488] (the
   user's "Yes, if meshes match (Recommended)", 2026-12-25, relayed by the director; Inputs); which nodes `improve` drops at its end, by CR
   [#3513] (the user's "Approve", 2026-12-26, relayed by the director; part 2 item 2); a triangle beside a flat patch, and the first of two errors, by CR
-  [#3626] (the user approved the sentences on 2026-12-31; Inputs, Outputs)
+  [#3626] (the user approved the sentences on 2026-12-31; Inputs, Outputs); smoothing keeps nodes apart by CR [#3679]
+  (the user approved the sentences on 2027-01-01; part 2 step 1, Inputs)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
@@ -193,6 +194,8 @@ surface meshes agree on the coplanar faces where they touch, so that two solids 
   topological decisions holds for the overlay. A second exception is the boundary check's: a reported point's `f64`
   distance to the segment it splits, compared with `PLANAR_SNAP` (CR [#3249]). It decides no orientation: it only
   refuses a point the exact tests would otherwise read through its projection; its plane side is an exact `orient3d`.
+  A third is smoothing's (part 2 step 1, #3457): a position within `COINCIDENT` of a node of the link, by `f64` distance,
+  is not taken. It decides no orientation and only leaves the node where it was.
 
 ### The constants
 
@@ -427,7 +430,7 @@ Each round, in order:
 1. **Smoothing** (sweep over all interior nodes whose star has a tet with `q` below `IMPROVE_SMOOTH_BELOW`): move the
    node to the best of the 26 directions at each of `SMOOTH_STEPS` (times the shortest edge of its link) and the
    `SMOOTH_PULLS` fractions toward its link's centroid, accepting a position only if every tet of the star stays positive
-   (`orient3d`) and the star's worst `q` rises by more than `IMPROVE_MIN_GAIN`; repeat up to `SMOOTH_ITERATIONS`.
+   (`orient3d`), no node of the link is within `COINCIDENT` of it, and the star's worst `q` rises by more than `IMPROVE_MIN_GAIN`; repeat up to `SMOOTH_ITERATIONS`.
 2. **Topology pass** over the tets with `q` below `IMPROVE_TOPO_BELOW`, worst first; each tet takes the best of its
    candidates (the largest new worst `q`) if any beats the old worst by `IMPROVE_MIN_GAIN`:
    - **Edge removal** of each of its six edges whose ring (the tets around it) is closed, has 3 to
@@ -715,3 +718,4 @@ edges.
 [#3541]: https://github.com/ELEOptics/rumi/issues/3541
 [#3626]: https://github.com/ELEOptics/rumi/issues/3626
 [#3630]: https://github.com/ELEOptics/rumi/issues/3630
+[#3679]: https://github.com/ELEOptics/rumi/issues/3679

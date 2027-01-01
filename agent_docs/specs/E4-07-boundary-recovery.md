@@ -38,7 +38,7 @@
   Steiner points" and "Approve, cap 8", 2026-12-18, relayed by the director). Amended 2026-12-24: the patches are checked and
   gone over again after 6.2, and 6.3 takes one sheet per patch (CR [#3443], the user's
   "Approve (Recommended)", 2026-12-24, and, asked again with a corrected reason, "Keep as a safeguard (Recommended)", 2026-12-25,
-  both relayed by the director: no fetched part needs it today).
+  both relayed by the director: no fetched part needs it today). CR [#3679] (the user approved the sentences on 2027-01-01): step 6.1 gains rumi's star split.
 - Source: Si, "TetGen, a Delaunay-Based Quality Tetrahedral Mesh Generator", ACM Trans. Math. Softw. 41(2) (2015), the
   paper only: its boundary recovery by flips and by Steiner points (edge recovery, then facet recovery); Cheng, Dey,
   Shewchuk, *Delaunay Mesh Generation* (2012), ch. 5, the flips (2-3, 3-2, 4-4) and the Schönhardt polyhedron (a
@@ -118,8 +118,8 @@ control (E4-08 onward).
   - `InvalidSurface { detail }`: not one closed shell; a boundary edge that does not have two triangles; the carve
     reaches a tet of the volume across a facet of the surface from the wrong side (the surface is not outward or
     self-intersects); a Steiner point that falls on a recovered surface triangle.
-  - `NoProgress { a, b, tag }`: a Steiner point (step 6.1) falls within `COINCIDENT` of an existing node, so the split
-    makes no progress; `a < b` are the node ids of the missing segment being split and `tag` is its least
+  - `NoProgress { a, b, tag }`: a Steiner point (step 6.1) falls within `COINCIDENT` of an existing node, and the star
+    split there did not help, so the split makes no progress; `a < b` are the node ids of the missing segment being split and `tag` is its least
     tag. The input can be valid: a Steiner point that rounds onto an existing node, as on an ulp-flat tilted face
     whose splits converge on a point (planarize cannot fix it, step 1). A patch's own rounded Steiner points no longer
     split it (step 6.0), so they no longer cause this error by themselves; a tilted input can still end here
@@ -274,10 +274,19 @@ control (E4-08 onward).
      `COINCIDENT` check and the surface-edge check as for any point), so `de` leaves the store; the point rounds off
      `ab` (allowed, below), and the halves are new segments as for any split point. With no such point, a point
      failing those checks, or an n-2n refused, Si's point is inserted as above.
+   - *Star split (rumi's, #3331).* Where a split point falls within `COINCIDENT` of a node, steps 4 to 6.1 start over
+     from the state before the first Steiner point, and the place is remembered. A missing segment that holds a remembered
+     place (within `COINCIDENT` of its line) is split by this rule before Si's: the point goes where the segment crosses a
+     facet or an edge of the store, the crossing nearest to the remembered place first. The tets that hold that facet or
+     edge are removed, and with them every tet across an outer facet that does not make a `Positive` tet with the point,
+     ghosts included. The point is joined to the outer facets that are left. The split is refused, and the next crossing
+     tried, when it would remove a triangle of the surface, a recovered edge or a node, when the point is within
+     `COINCIDENT` of a node of the removed tets, or when the hull would not stay convex. With no crossing left, Si's point is
+     used as before. It is `NoProgress` only when a try ends within `COINCIDENT` of where an earlier one ended.
    *Termination:* the subsegment lengths are bounded below by a constant that depends on the input (Si and Gaertner
    2005, via Si 2015 section 4.1); the count has no polynomial bound (Si 2015 section 4.4), so the point cap is the
    guard and the typed error its outcome.
-   c. **Located split**, never Bowyer-Watson `insert` (its cavity would remove recovered facets). Locate the point in
+   c. **Located split** (the star split above is the one exception), never Bowyer-Watson `insert` (its cavity would remove recovered facets). Locate the point in
       the store (E4-06's walk). In a tet interior: **1-4**. On a facet interior: **2-6** (the two tets sharing it).
       On an edge interior: **n-2n** (the `n` tets around it). On a node, or within `COINCIDENT` of one: the **backstop**,
       `NoProgress { a, b, tag }` (the segment being split, by node id, and its least tag), not `InvalidSurface`: the
@@ -397,7 +406,7 @@ Degenerate cases, once each:
 | coplanar quad around a crossed edge | step 3 | 4-4, not 2-3 then 3-2 (the flat middle tet is `Zero`) |
 | a missing in-plane edge on an exactly planar face crossing an in-plane tet edge, no facet crossed, ring of 5 to 8 (or 4 with a non-planar link), as on triplet solid 0 (CR [#1413]) | steps 3, 4, 5 | edge removal of the crossing edge; 3-2 and 4-4 cannot remove it and 2-3 has no facet to cross. Only if no link triangulation is valid does the segment stay missing, and then the Steiner point (step 6.1); an in-plane edge inside a patch is no segment, so step 6.2 recovers it |
 | a missing in-plane edge on an exactly planar face crossing an in-plane hull edge, no facet crossed (a hull ring of 5, 817 of the 851 stuck crossings on triplet solid 0; CR [#1419]) | steps 3, 4, 5 | edge removal of the hull edge, the ghost tets in the ring and the infinite vertex in the link; 4-4 stays for a planar-link ring of 4, hull rings of 4 included. The new ghost facets must be `Negative`, so a triangulation that would make the hull non-convex is skipped; if none is valid the item stays missing, and then the Steiner point (step 6.1) |
-| a missing segment crossed by an in-plane edge that edge removal cannot remove (no triangulation of its ring is valid: step 3, CR [#1419]), no facet crossed (CR [#3166]) | steps 4, 6.1, 6.1c | the crossing split (step 6.1, CR [#3185]) puts the point on the crossing edge at the crossing, as on NIST stc_10 ap242-e2 (the plane x = 141.5) and ctc_04 ap203 (the notch mouth at y = 0). A known limit remains: when no point within the crossing split's steps gives a valid n-2n, Si's points converge on the crossing until one falls within `COINCIDENT` of a node, `NoProgress { a, b, tag }`. On ctc_04 ap203 the crossing edge and its mirror (y = 0 and y = 2) are one ulp off a planar rectangle (a z of the surface mesh one ulp off its mirror's), so a near-flat tet lies on the four; after the y = 0 split, the y = 2 edge sits between two such tets and no point within 12 steps is valid: `NoProgress` on `brep:380` |
+| a missing segment crossed by an in-plane edge that edge removal cannot remove (no triangulation of its ring is valid: step 3, CR [#1419]), no facet crossed (CR [#3166]) | steps 4, 6.1, 6.1c | the crossing split (step 6.1, CR [#3185]) puts the point on the crossing edge at the crossing, as on NIST stc_10 ap242-e2 (the plane x = 141.5) and ctc_04 ap203 (the notch mouth at y = 0). When no point within the crossing split's steps gives a valid n-2n, as between two near-flat tets (ctc_04 ap203's plane y = 2), Si's points converge on the crossing and the star split takes it from there |
 | a patch the store covers in part by its own in-plane triangles, the other diagonal of a quad (NIST stc_08 ap242-e3, ftc_08 rc and ap242-e2, stc_10 ap242-e2; CR [#3210]) | step 6.2 | a store diagonal across the missing region brings the tets around it into the cavity; a missing region the cavity never reaches is left to the store and reported by 6.3; before CR #3210 the halves were open and the patch `UnrecoverableFacet` |
 | flips cycle or fail | steps 4, 5 | the bound; the item is missing; step 6 decides: a segment gets a point (6.1) or a typed error, a patch goes to 6.2 |
 | Schönhardt-like configuration | steps 1, 6.1 | a prism whose side quads each carry one protected tag is pre-flipped at step 1 to the hull's diagonals and needs no Steiner point; one tag per triangle reaches step 6 as patches of one, the three diagonals are segments (each side quad is two triangles of different tags), and with every tag protected: step 6.1 puts one Steiner point on a protected diagonal by Si's splitting rules (step 6.1) (lowest sorted node pair first), reported with its tag; no typed error (ADR-0038) |
@@ -547,3 +556,4 @@ the Cooke solids must stay tolerable (plan [#1310], Risks).
 [#3294]: https://github.com/ELEOptics/rumi/issues/3294
 [#3342]: https://github.com/ELEOptics/rumi/issues/3342
 [#3443]: https://github.com/ELEOptics/rumi/issues/3443
+[#3679]: https://github.com/ELEOptics/rumi/issues/3679
