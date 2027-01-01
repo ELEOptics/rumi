@@ -297,10 +297,13 @@ mode's `frequency_Hz`, `participation`, `effective_mass_kg` and the cumulative `
   4 minutes and 0.7 GB for 500. With 20,000 components, 200 modes take 3 minutes and 1 GB, and 500 take 15 minutes
   and 2 GB. rumi doesn't warn you beforehand; over MCP, start such a request with `submit`.
 - `mode_residual` (above 0 and below 1; a setting, part of the run id when given) is 1e-6 when you leave it out. It says how accurate a mode has
-  to be before the solve stops. If you only need frequencies, 1e-3 can take less than half of the time on a part whose modes lie close together,
-  and moved no frequency by more than 0.002% in our measurements. Mode shapes, effective masses and above all a `base_shake` change more: with 1e-3
-  the shake displacements moved by up to 1.7%, with 1e-4 by up to 0.4%, and with 1e-2 by up to 22%. Small and easy solves gain little. A tighter
-  value than 1e-6 rarely helps. Below about 1e-7 rounding can keep the solve from getting there, and it fails after 300 iterations.
+  to be before the solve stops. If you only need frequencies, 1e-3 can take less than half of the time on a part whose
+  modes lie close together, and moved no frequency by more than 0.002% in our measurements, but with 1e-3 or more the
+  solve can miss a mode without telling you when two parts, or two directions of one part, have almost the same
+  frequency: in one case the second frequency came out 4.6% too high. We saw no such case with 1e-4. Mode shapes,
+  effective masses and above all a `base_shake` change more: with 1e-3 the shake displacements moved by up to 1.7%,
+  with 1e-4 by up to 0.4%, and with 1e-2 by up to 22%. Small and easy solves gain little. A tighter value than 1e-6
+  rarely helps. Below about 1e-7 rounding can keep the solve from getting there, and it fails after 300 iterations.
 - `rollers` and `mounts` hold components as `structural_static`'s do, but a mount only holds: give 0 or
   `null`. A body with too few supports keeps its rigid-body modes at 0 Hz, first in the list, and `rigid_modes` counts them. A part that is held
   never has one. A frequency too low to tell from rounding, as of a 13 m bar 10 mm thick in elements of 10 mm, is refused; a larger `size_mm` helps.

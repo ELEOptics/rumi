@@ -1,5 +1,5 @@
 //! Modes of a light, finely meshed part beside or on a heavy, coarsely meshed one, whose weight brings the mesh's scale `tr(K) / tr(M)` far
-//! below the light part's own (#3607, #3662).
+//! below the light part's own (#3607, ADR-0108).
 //!
 //! oracle: reference each part solved alone; closed-form the motions that supports and joints leave a rigid body
 
@@ -359,7 +359,7 @@ fn a_mode_that_rounding_does_not_hide_gets_no_allowance() {
 
 /// Given a bar of 400 mm beside a heavy cube, whose residual by the mesh's scale rounding keeps over the one asked for; when it is solved; then the modes
 /// are taken only after ten iterations in which that residual reached no new lowest value: while it falls, the modes still get better.
-/// oracle: property of sentence 4 in #3662: the first iteration sets the lowest value, so ten more without a new one are at least eleven
+/// oracle: property of sentence 4 in ADR-0108: the first iteration sets the lowest value, so ten more without a new one are at least eleven
 #[test]
 fn modes_that_only_their_own_scale_lets_pass_are_waited_for() {
     let mut model = Model::default();

@@ -12,8 +12,8 @@ use faer::linalg::solvers::Solve;
 use faer::sparse::{SparseColMat, Triplet};
 use faer::{Mat, Side};
 use rumi_core::tolerance::{
-    MODAL_EIGENVALUE, MODAL_LEAST, MODAL_MAX_ITERATIONS, MODAL_MAX_MODES, MODAL_RESIDUAL,
-    MODAL_RIGID, MODAL_ROUND_OFF, MODAL_SHIFT,
+    MODAL_EIGENVALUE, MODAL_INVERSE_RESIDUAL, MODAL_LEAST, MODAL_MAX_ITERATIONS, MODAL_MAX_MODES,
+    MODAL_RESIDUAL, MODAL_RIGID, MODAL_ROUND_OFF, MODAL_SHIFT, MODAL_WAIT,
 };
 use rumi_core::{BodyForce, Density, Frequency, Mass, Ratio, Temperature};
 use rumi_mesh::{Axis, VolumeMesh};
@@ -44,18 +44,6 @@ fn guard(count: usize) -> usize {
 /// step also searches the last block and the direction it moved in, which takes no more solves with the factor (ADR-0105; Knyazev, Toward
 /// the Optimal Preconditioned Eigensolver, SIAM J. Sci. Comput. 23, 2001). A solve that ends before does not depend on it.
 const SLOW: usize = 20;
-
-/// A mode that only its own scale lets pass must also balance through the inverse: `‖φ − (λ + μ) (K + μ M)⁻¹ M φ‖_M · (λ + μ) / λ` is at most the
-/// residual asked for, or [`MODAL_ROUND_OFF`] of its scale over its eigenvalue where that is more, but never more than this many times the residual
-/// (dimensionless). Rounding limits this measure as well: with no allowance, 22 of 1,018 measured models more are refused, 10 of them one bar of 800
-/// times its thickness. With ten times for every mode, 5 of the 638 that were solved before #3662 get shapes up to 5 times less accurate.
-/// Proposed in change request #3662, which asks for it as a constant of `rumi_core::tolerance`; it moves there if that is accepted.
-const INVERSE_OVER_RESIDUAL: f64 = 10.0;
-
-/// How many iterations without a new lowest residual by the mesh's scale a solve goes on for, before it takes modes that only their own scales let
-/// pass. While that residual falls, the modes still get better. Of 638 measured models that were solved before #3662, 16 get a less accurate shape
-/// where the solve doesn't wait, by up to 1.9 times, 1 with a wait of 5 and none with 10. Proposed in change request #3662, like the one above.
-const WAIT: usize = 10;
 
 /// A column that keeps less than this fraction of its M-norm through a second Gram–Schmidt pass lay in
 /// the span of the columns before it to round-off, and is reseeded: Kahan's criterion as Parlett gives it
@@ -334,7 +322,7 @@ fn m_orthonormalise_beside(
     Ok(my)
 }
 
-/// The rigid-body motions of a mesh, which the solve does not have to look for (#3662).
+/// The rigid-body motions of a mesh, which the solve does not have to look for (ADR-0108).
 #[derive(Default)]
 struct Known {
     /// M-orthonormal, on the free components.
@@ -390,7 +378,7 @@ struct Converged {
 }
 
 /// The error of a solve that `rounds` iterations did not finish, which names the condition that failed: the residual, or where every residual
-/// is small enough, the change of the eigenvalue; and the residual `wanted`, by the name of the setting. Fewer modes can help the first, not the second, whose rounding stays. `residual` and `drift` hold one number for each mode wanted, `drift` the last change of its
+/// is small enough, the change of the eigenvalue; and the residual `wanted`, by the name of the setting. Fewer modes or a larger residual can help the first, not the second, whose rounding stays. `residual` and `drift` hold one number for each mode wanted, `drift` the last change of its
 /// eigenvalue over the change allowed.
 fn not_converged_to(wanted: f64, rounds: usize, residual: &[f64], drift: &[f64]) -> Error {
     // How many are over the limit (or not a number), and which is the largest.
@@ -421,10 +409,10 @@ fn not_converged_to(wanted: f64, rounds: usize, residual: &[f64], drift: &[f64])
         }
     };
     let s = if count == 1 { "" } else { "s" };
-    let advice = if slow && count > 1 {
-        "; ask for fewer modes"
-    } else {
-        ""
+    let advice = match (slow, count) {
+        (false, _) => "",
+        (true, 1) => "; a larger mode_residual can help",
+        (true, _) => "; ask for fewer modes, or give a larger mode_residual",
     };
     Error::Modes {
         detail: format!(
@@ -483,7 +471,7 @@ fn iterate_at_most(
 /// iterations. The modes that are `known` come first and count as found; there are at most `count` of them, and with any no other one is a rigid-body
 /// mode.
 ///
-/// The residual ‖K φ − λ M φ‖ is judged against the larger of ‖K φ‖ and `μ` ‖M φ‖, with `μ` from the mode's own scale (#3662). Where the mesh's scale
+/// The residual ‖K φ − λ M φ‖ is judged against the larger of ‖K φ‖ and `μ` ‖M φ‖, with `μ` from the mode's own scale (ADR-0108). Where the mesh's scale
 /// would not have let a mode pass, the residual may be rounding that hides an unfinished mode, one with a share of its neighbors in it. Such a mode
 /// must balance through the inverse as well, where that rounding, which is spread over the highest modes, is small and the share is not.
 fn iterate_to(
@@ -510,6 +498,8 @@ fn iterate_to(
     }
     let (count, motions) = (count - found, if found > 0 { 0 } else { motions });
     let settled = wanted * (MODAL_EIGENVALUE.ratio().value() / MODAL_RESIDUAL.ratio().value());
+    // How many times the residual a mode may miss through the inverse.
+    let most = MODAL_INVERSE_RESIDUAL.ratio().value() / MODAL_RESIDUAL.ratio().value();
     let n = k.n();
     let mu = MODAL_SHIFT.ratio().value() * scale;
     let least = MODAL_LEAST.ratio().value();
@@ -609,7 +599,7 @@ fn iterate_to(
                 let inverse = size * (lambda[i] + mu) / lambda[i].abs();
                 // Rounding leaves this much of the share as well, by which the mode may miss what is wanted, up to a limit.
                 let rounding = MODAL_ROUND_OFF.ratio().value() * scales[i] / lambda[i].abs();
-                let times = (rounding / wanted).clamp(1.0, INVERSE_OVER_RESIDUAL);
+                let times = (rounding / wanted).clamp(1.0, most);
                 residual[i] = residual[i].max(inverse / times);
             }
         }
@@ -648,7 +638,7 @@ fn iterate_to(
                 scale: scales,
             });
         }
-        let over = (done && worst <= wanted) || waited >= WAIT || iteration >= rounds;
+        let over = (done && worst <= wanted) || waited >= MODAL_WAIT || iteration >= rounds;
         if over && let Some(modes) = finished.take() {
             all.lambda.extend(modes.lambda);
             all.vectors = known.vectors;
@@ -698,12 +688,12 @@ type ElementStiffness = (Vec<usize>, Vec<f64>);
 /// under `rumi_core::tolerance::MODAL_RESIDUAL` and `MODAL_EIGENVALUE`, or the change is within rounding (`MODAL_ROUND_OFF`). After 20
 /// iterations each one also searches the last block and the direction it moved in, for modes that lie close together, unless the one before it
 /// gained nothing by that (ADR-0105). The residual is judged by the mode's own scale, so a light part beside a heavy one is not refused for its
-/// rounding, and a mode that passes only for that must balance through the inverse too (#3662). The same
+/// rounding, and a mode that passes only for that must balance through the inverse too (ADR-0108). The same
 /// request gives the same modes, bit for bit, on one build.
 ///
 /// A body, or a part of it, that the held components do not fix has rigid-body modes: they come first,
 /// at exactly 0 Hz ([`Modes::rigid`] counts them). There are never more than the motions that the held components leave (tets that share a
-/// face move together), and their shapes come from the geometry, so the iteration looks only for the other modes (#3662). A held part's low frequency is reported as it is, however low, until rounding hides it
+/// face move together), and their shapes come from the geometry, so the iteration looks only for the other modes (ADR-0108). A held part's low frequency is reported as it is, however low, until rounding hides it
 /// (`rumi_core::tolerance::MODAL_LEAST`, [`Error::Modes`]; ADR-0105).
 ///
 /// `count` of zero, above the number of free components or above `rumi_core::tolerance::MODAL_MAX_MODES`, a density that is not positive and finite
@@ -1268,6 +1258,26 @@ mod tests {
                 }
                 other => panic!("{count}: {:?}", other.map(|c| c.iterations)),
             }
+        }
+    }
+
+    /// Given one mode, and then two, whose residual stays over what is wanted; when the error is written; then it advises a larger `mode_residual`, and
+    /// fewer modes only where more than one was asked for.
+    /// oracle: spec #3662: the error text
+    #[test]
+    fn a_residual_that_stays_too_large_is_named_with_what_can_help() {
+        for (residual, advice) in [
+            (&[2e-6][..], "; a larger mode_residual can help ("),
+            (
+                &[2e-6, 1e-9],
+                "; ask for fewer modes, or give a larger mode_residual (",
+            ),
+        ] {
+            let Error::Modes { detail } = not_converged(300, residual, &vec![0.0; residual.len()])
+            else {
+                panic!("another error");
+            };
+            assert!(detail.contains(advice), "{detail}");
         }
     }
 

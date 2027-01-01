@@ -1,4 +1,4 @@
-//! The rigid-body motions that the held components leave a mesh (ADR-0105, #3662): the modes that `solve_modes` may report at 0 Hz.
+//! The rigid-body motions that the held components leave a mesh (ADR-0105, ADR-0108): the modes that `solve_modes` may report at 0 Hz.
 //!
 //! Tets that share a face move together, so a mesh is a few rigid bodies, each with three translations and three rotations. A held
 //! component takes a motion away from its body, and a node that two bodies share makes them move alike there (a hinge along an edge, a ball
