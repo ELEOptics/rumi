@@ -10,7 +10,7 @@ use blocks::kuhn_box;
 use rumi_core::{Acceleration, Cte, Density, Length, Ratio, Stress};
 use rumi_fem::{ElasticMaterial, Error, Modes, inertia_force, solve_modes, solve_modes_to};
 use rumi_mesh::{Axis, VolumeMesh};
-use tolerances::{FINISHED_SHAPE, LIGHT_PART_HZ_REL};
+use tolerances::{BETTER_SHAPE, CLOSE_SHAPE, FINISHED_SHAPE, LIGHT_PART_HZ_REL};
 
 const AXES: [Axis; 3] = [Axis::X, Axis::Y, Axis::Z];
 
@@ -308,12 +308,63 @@ fn close_modes_of_many_bars_are_finished_or_refused() {
     }
 }
 
-/// Given 20 bars of 200 mm, each 0.01% longer than the one before, beside a heavy cube, whose rounding does not keep them from the residual asked
-/// for; when one mode is asked for; then it is as finished as the residual promises, and not less so because its own scale lets it pass earlier.
-/// oracle: property as above; measurement 1.6e-4 with the solver before #3662, which judged every mode by the mesh's scale, and 1.8e-3 with an allowance
-/// of ten times the residual for every mode
+/// The first `count` modes of 20 bars of `length` mm, each longer than the one before by `more` of the first's length, beside a heavy cube in cells of
+/// `cell` mm: the largest share of a shape that is not in its own bar.
+fn outside_its_bar(length: usize, more: f64, cell: f64, count: usize) -> f64 {
+    let (cells, step, _) = bar(length);
+    let mut model = Model::default();
+    let mut first = Vec::new();
+    for i in 0..20 {
+        let at = [-5.0 * f64::from(i), 0.0, 0.0];
+        let longer = [step[0], step[1], step[2] * (1.0 + more * f64::from(i))];
+        first.push(model.add((cells, longer, at), LIGHT, true));
+    }
+    first.push(model.add((CUBE.0, [cell; 3], CUBE.2), HEAVY, true));
+    let modes = model.solve(count).expect("a solve that converges");
+    let mut largest = 0.0_f64;
+    for shape in &modes.shape {
+        // What the shape keeps without the nodes of one bar, for the bar that it keeps least without.
+        let without = |part: &[usize]| {
+            let mut others = shape.clone();
+            others[part[0]..part[1]].fill([Ratio::new(0.0); 3]);
+            model.mass(&others, &others).sqrt()
+        };
+        let share = first.windows(2).map(without).fold(f64::INFINITY, f64::min);
+        largest = largest.max(share);
+    }
+    println!(
+        "{length} mm, {more} longer each: {largest:.1e} of a shape is not its bar's, {} iterations",
+        modes.iterations
+    );
+    largest
+}
+
+/// Given 20 bars of 200 mm, each 0.001% longer than the one before, beside a heavy cube; when eight modes are asked for; then each is one bar's, as
+/// finished as before #3662: the solve goes on working on a mode that its own scale already lets pass.
+/// oracle: property parts that do not touch have no mode in common; measurement 3.5e-6 before #3662, and 1.2e-3 where the solve leaves such modes alone
 #[test]
-fn a_mode_that_rounding_does_not_hide_is_as_finished_as_asked() {
-    let share = first_of_twenty_bars(200, 1e-4).expect("a solve that converges");
-    assert!(share <= FINISHED_SHAPE, "{share}");
+fn modes_that_pass_by_their_own_scale_still_get_better() {
+    let share = outside_its_bar(200, 1e-5, 100.0, 8);
+    assert!(share <= BETTER_SHAPE, "{share}");
+}
+
+/// Given 20 bars of 140 mm, each 0.001% longer than the one before, beside a heavy cube, whose own rounding is below the residual asked for; when four
+/// modes are asked for; then they are as finished as before #3662: ten times the residual is for modes that rounding keeps from it, not for these.
+/// oracle: property as above; measurement 1.4e-3 before #3662, and 1.3e-2 where every mode may miss the residual ten times through the inverse
+#[test]
+fn a_mode_that_rounding_does_not_hide_gets_no_allowance() {
+    let share = outside_its_bar(140, 1e-5, 100.0, 4);
+    assert!(share <= CLOSE_SHAPE, "{share}");
+}
+
+/// Given a bar of 400 mm beside a heavy cube, whose residual by the mesh's scale rounding keeps over the one asked for; when it is solved; then the modes
+/// are taken only after ten iterations in which that residual reached no new lowest value: while it falls, the modes still get better.
+/// oracle: property the first iteration sets the lowest value, so ten more without a new one are at least eleven
+#[test]
+fn modes_that_only_their_own_scale_lets_pass_are_waited_for() {
+    let mut model = Model::default();
+    model.add(bar(400), LIGHT, true);
+    model.add(CUBE, HEAVY, true);
+    let modes = model.solve(4).expect("a solve that converges");
+    assert!(modes.iterations >= 11, "{}", modes.iterations);
 }

@@ -47,10 +47,15 @@ const SLOW: usize = 20;
 
 /// A mode that only its own scale lets pass must also balance through the inverse: `‖φ − (λ + μ) (K + μ M)⁻¹ M φ‖_M · (λ + μ) / λ` is at most the
 /// residual asked for, or [`MODAL_ROUND_OFF`] of its scale over its eigenvalue where that is more, but never more than this many times the residual
-/// (dimensionless). Rounding limits this measure as well: with 3 times, 13 of 120 measured bars of up to 800 times their thickness stay refused, with
-/// 10 times 6; with 100 times, bars of nearly equal length mix by more than 1e-3.
+/// (dimensionless). Rounding limits this measure as well: with no allowance, 22 of 1,018 measured models more are refused, 10 of them one bar of 800
+/// times its thickness. With ten times for every mode, 5 of the 638 that were solved before #3662 get shapes up to 5 times less accurate.
 /// Proposed in change request #3662, which asks for it as a constant of `rumi_core::tolerance`; it moves there if that is accepted.
 const INVERSE_OVER_RESIDUAL: f64 = 10.0;
+
+/// How many iterations without a new lowest residual by the mesh's scale a solve goes on for, before it takes modes that only their own scales let
+/// pass. While that residual falls, the modes still get better. Of 638 measured models that were solved before #3662, 16 get a less accurate shape
+/// where the solve doesn't wait, by up to 1.3 times, 1 with a wait of 5 and none with 10. Proposed in change request #3662, like the one above.
+const WAIT: usize = 10;
 
 /// A column that keeps less than this fraction of its M-norm through a second Gram–Schmidt pass lay in
 /// the span of the columns before it to round-off, and is reseeded: Kahan's criterion as Parlett gives it
@@ -533,6 +538,9 @@ fn iterate_to(
     let (mut last, mut direction): (Vec<Vec<f64>>, Vec<Vec<f64>>) = Default::default();
     let mut sought: Vec<usize> = (0..q).collect();
     let mut before = f64::INFINITY;
+    // The last modes that only their own scales let pass, the lowest residual by the mesh's scale, and the iterations since.
+    let (mut finished, mut lowest, mut waited): (Option<Converged>, f64, usize) =
+        (None, f64::INFINITY, 0);
     let mut iteration = 0;
     // The blocks are dropped as soon as they are used: they are most of the memory beside the factor.
     loop {
@@ -586,11 +594,12 @@ fn iterate_to(
         let against = |i: usize, scale: f64| {
             norm(&kx[i]).max(MODAL_SHIFT.ratio().value() * scale * norm(&mx[i]))
         };
+        let by_mesh: Vec<f64> = (0..count).map(|i| left[i] / against(i, scale)).collect();
         let mut residual: Vec<f64> = (0..count)
             .map(|i| left[i] / against(i, scales[i]))
             .collect();
         if residual.iter().all(|r| *r <= wanted) {
-            for i in (0..count).filter(|&i| left[i] / against(i, scale) > wanted) {
+            for i in (0..count).filter(|&i| by_mesh[i] > wanted) {
                 let mut z = Mat::<f64>::from_fn(n, 1, |a, _| mx[i][a]);
                 llt.solve_in_place(z.as_mut());
                 let e: Vec<f64> = (0..n)
@@ -626,13 +635,27 @@ fn iterate_to(
                 found + motions,
             ));
         }
+        // The search goes on by the mesh's scale, and so does what ends it while that residual falls.
+        let worst = by_mesh.iter().copied().fold(0.0, f64::max);
+        waited = if worst < lowest { 0 } else { waited + 1 };
+        lowest = lowest.min(worst);
         if done {
-            all.lambda.extend(&lambda[..count]);
+            finished = Some(Converged {
+                lambda: lambda[..count].to_vec(),
+                vectors: x[..count].to_vec(),
+                iterations: iteration,
+                residual: residual.clone(),
+                scale: scales,
+            });
+        }
+        let over = (done && worst <= wanted) || waited >= WAIT || iteration >= rounds;
+        if over && let Some(modes) = finished.take() {
+            all.lambda.extend(modes.lambda);
             all.vectors = known.vectors;
-            all.vectors.extend(x.into_iter().take(count));
+            all.vectors.extend(modes.vectors);
             all.iterations = iteration;
-            all.residual.extend(residual);
-            all.scale.extend(scales);
+            all.residual.extend(modes.residual);
+            all.scale.extend(modes.scale);
             return Ok(all);
         }
         if iteration >= rounds {
@@ -644,14 +667,13 @@ fn iterate_to(
         previous = Some(lambda);
         // A wide search divides by what little the new vectors add, which can bring in as much rounding as it gains. The search of one block
         // does not, so it takes the next iteration when the largest residual did not fall.
-        let worst = residual.iter().copied().fold(0.0, f64::max);
         let stalled = wide && worst >= before;
         before = worst;
         sought = (0..q).collect();
         if iteration >= SLOW && !stalled {
             // A mode whose residual is small enough stays in the last block, and nothing more is sought for it: what the solve and the
             // direction add to it is rounding.
-            sought.retain(|&i| i >= count || residual[i] > wanted);
+            sought.retain(|&i| i >= count || by_mesh[i] > wanted);
             if wide && y.len() > q {
                 let beyond: Vec<Vec<f64>> = sought.iter().map(|&i| c[i][q..].to_vec()).collect();
                 direction = combine(&y[q..], &beyond);
