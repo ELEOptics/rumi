@@ -223,6 +223,9 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
     motions, which `free_motion` counts; any other mode under `MODAL_LEAST` is refused, ADR-0105),
     `shape` (mass-normalised, per node, a held component 0), `participation` and `effective_mass` per axis
     (with the free-held mass coupling), `total_mass`, `rigid`, `iterations` and each mode's `residual`.
+    A light, finely meshed part beside or on a heavy, coarsely meshed one is judged by its own scale: the rigid-body motions come from the
+    geometry, and a mode that only its own scale lets pass must balance through the factored inverse as well, and is
+    taken only once the residual by the mesh's scale reached no new lowest value for ten iterations (`tests/light_parts.rs`; ADR-0108).
   - `solve_modes_at_most(.., count, most)`: `solve_modes` with at most `most` modes in place of `MODAL_MAX_MODES` (100). Over 100 modes the block has twice as many vectors as modes instead of eight more (ADR-0104).
   - `solve_modes_to(.., count, most, residual: Ratio)`: `solve_modes_at_most` with modes as accurate as `residual` asks, above 0 and below 1, in place of `MODAL_RESIDUAL` (1e-6); an eigenvalue may then move by a thousandth of it in the last iteration (ADR-0107). The error of a solve that does not converge names it, `mode_residual`.
   - `solve_modes_with(.., quadrature: MassQuadrature)`: `MassQuadrature::Exact` is `solve_modes`;

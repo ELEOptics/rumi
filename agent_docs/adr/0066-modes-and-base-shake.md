@@ -76,6 +76,8 @@ error of a solve that did not converge says.*
 
 *Amended by ADR-0107 (2026-12-31): the caller may give another residual than `MODAL_RESIDUAL` (step 4).*
 
+*Amended by ADR-0108 (2026-12-31): free motions come from the geometry, and a light part is judged by its own scale (steps 2 to 4, Rigid-body modes).*
+
 The lowest `n` modes of `K φ = λ M φ` on the free components are found by **shift-and-invert subspace
 iteration with a Rayleigh–Ritz step**, on faer alone (its sparse Cholesky, ADR-0016, and its dense
 self-adjoint eigen-solver, already used for principal stresses):

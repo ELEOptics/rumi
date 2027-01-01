@@ -12,8 +12,8 @@ use faer::linalg::solvers::Solve;
 use faer::sparse::{SparseColMat, Triplet};
 use faer::{Mat, Side};
 use rumi_core::tolerance::{
-    MODAL_EIGENVALUE, MODAL_LEAST, MODAL_MAX_ITERATIONS, MODAL_MAX_MODES, MODAL_RESIDUAL,
-    MODAL_RIGID, MODAL_ROUND_OFF, MODAL_SHIFT,
+    MODAL_EIGENVALUE, MODAL_INVERSE_RESIDUAL, MODAL_LEAST, MODAL_MAX_ITERATIONS, MODAL_MAX_MODES,
+    MODAL_RESIDUAL, MODAL_RIGID, MODAL_ROUND_OFF, MODAL_SHIFT, MODAL_WAIT,
 };
 use rumi_core::{BodyForce, Density, Frequency, Mass, Ratio, Temperature};
 use rumi_mesh::{Axis, VolumeMesh};
@@ -269,6 +269,17 @@ fn m_orthonormalise(
     q: usize,
     state: &mut u64,
 ) -> Result<Vec<Vec<f64>>, Error> {
+    m_orthonormalise_beside(&Known::default(), m, y, q, state)
+}
+
+/// [`m_orthonormalise`], and M-orthogonal to the modes that are `known`.
+fn m_orthonormalise_beside(
+    known: &Known,
+    m: &Symmetric,
+    y: &mut Vec<Vec<f64>>,
+    q: usize,
+    state: &mut u64,
+) -> Result<Vec<Vec<f64>>, Error> {
     let mut my: Vec<Vec<f64>> = Vec::with_capacity(y.len());
     while my.len() < y.len() {
         let j = my.len();
@@ -278,7 +289,8 @@ fn m_orthonormalise(
             let (done, rest) = y.split_at_mut(j);
             let column = &mut rest[0];
             for pass_size in &mut size {
-                for (yk, myk) in done.iter().zip(&my) {
+                let found = known.vectors.iter().zip(&known.m_vectors);
+                for (yk, myk) in found.chain(done.iter().zip(&my)) {
                     let c = dot(myk, column);
                     for (v, w) in column.iter_mut().zip(yk) {
                         *v -= c * w;
@@ -310,6 +322,50 @@ fn m_orthonormalise(
     Ok(my)
 }
 
+/// The rigid-body motions of a mesh, which the solve does not have to look for (ADR-0108).
+#[derive(Default)]
+struct Known {
+    /// M-orthonormal, on the free components.
+    vectors: Vec<Vec<f64>>,
+    /// `M` times each.
+    m_vectors: Vec<Vec<f64>>,
+    residual: Vec<f64>,
+    scale: Vec<f64>,
+}
+
+impl Known {
+    /// The motions `x`, or none of them where one has an eigenvalue that rounding does not explain: that one is not free, and the solve looks for all.
+    fn of(k: &Symmetric, m: &Symmetric, scale: f64, mut x: Vec<Vec<f64>>) -> Result<Self, Error> {
+        let (q, mut state) = (x.len(), SEED);
+        let m_vectors = m_orthonormalise(m, &mut x, q, &mut state)?;
+        let (k_diagonal, m_diagonal) = (k.diagonal(), m.diagonal());
+        let (mut residual, mut scales) = (Vec::with_capacity(q), Vec::with_capacity(q));
+        for (x, mx) in x.iter().zip(&m_vectors) {
+            let kx = k.apply(x);
+            let own = own_scale(scale, &k_diagonal, &m_diagonal, x);
+            if dot(x, &kx).abs() > MODAL_RIGID.ratio().value() * own {
+                return Ok(Self::default());
+            }
+            residual.push(norm(&kx) / (MODAL_SHIFT.ratio().value() * own * norm(mx)));
+            scales.push(own);
+        }
+        Ok(Self {
+            vectors: x,
+            m_vectors,
+            residual,
+            scale: scales,
+        })
+    }
+}
+
+/// What a mode's rounding goes with: the stiffness over mass of the components that move in it, `tr(K) / tr(M)` with each component weighted by its
+/// square in the mode `x`. The whole mesh's, `scale`, is a floor, which a heavy and coarse part can bring far below a light and fine one's
+/// (ADR-0105).
+fn own_scale(scale: f64, k_diagonal: &[f64], m_diagonal: &[f64], x: &[f64]) -> f64 {
+    let weighed = |d: &[f64]| x.iter().zip(d).map(|(x, d)| x * x * d).sum::<f64>();
+    scale.max(weighed(k_diagonal) / weighed(m_diagonal))
+}
+
 /// What the iteration returns: the eigenvalues and M-orthonormal vectors of the wanted modes on the
 /// free components, the iteration count and each mode's residual.
 struct Converged {
@@ -322,7 +378,7 @@ struct Converged {
 }
 
 /// The error of a solve that `rounds` iterations did not finish, which names the condition that failed: the residual, or where every residual
-/// is small enough, the change of the eigenvalue; and the residual `wanted`, by the name of the setting. Fewer modes can help the first, not the second, whose rounding stays. `residual` and `drift` hold one number for each mode wanted, `drift` the last change of its
+/// is small enough, the change of the eigenvalue; and the residual `wanted`, by the name of the setting. Fewer modes or a larger residual can help the first, not the second, whose rounding stays. `residual` and `drift` hold one number for each mode wanted, `drift` the last change of its
 /// eigenvalue over the change allowed.
 fn not_converged_to(wanted: f64, rounds: usize, residual: &[f64], drift: &[f64]) -> Error {
     // How many are over the limit (or not a number), and which is the largest.
@@ -353,10 +409,10 @@ fn not_converged_to(wanted: f64, rounds: usize, residual: &[f64], drift: &[f64])
         }
     };
     let s = if count == 1 { "" } else { "s" };
-    let advice = if slow && count > 1 {
-        "; ask for fewer modes"
-    } else {
-        ""
+    let advice = match (slow, count) {
+        (false, _) => "",
+        (true, 1) => "; a larger mode_residual can help",
+        (true, _) => "; ask for fewer modes, or give a larger mode_residual",
     };
     Error::Modes {
         detail: format!(
@@ -406,13 +462,18 @@ fn iterate_at_most(
     rounds: usize,
 ) -> Result<Converged, Error> {
     let wanted = MODAL_RESIDUAL.ratio().value();
-    iterate_to(k, m, scale, asked, rounds, wanted)
+    iterate_to(k, m, scale, asked, rounds, wanted, Known::default())
 }
 
 /// The lowest `count` eigenpairs of `K x = λ M x` (lower triangles, `n × n`, `count ≤ n`), ADR-0066's
 /// iteration. `scale` is `tr(K) / tr(M)`, and the first `motions` modes may be rigid-body modes. It ends when each residual is at most `wanted`
 /// and each eigenvalue moved by at most as much less of itself as the defaults of the two limits are apart (ADR-0107), or fails after `rounds`
-/// iterations.
+/// iterations. The modes that are `known` come first and count as found; there are at most `count` of them, and with any no other one is a rigid-body
+/// mode.
+///
+/// The residual ‖K φ − λ M φ‖ is judged against the larger of ‖K φ‖ and `μ` ‖M φ‖, with `μ` from the mode's own scale (ADR-0108). Where the mesh's scale
+/// would not have let a mode pass, the residual may be rounding that hides an unfinished mode, one with a share of its neighbors in it. Such a mode
+/// must balance through the inverse as well, where that rounding, which is spread over the highest modes, is small and the share is not.
 fn iterate_to(
     k: &Symmetric,
     m: &Symmetric,
@@ -420,18 +481,29 @@ fn iterate_to(
     (count, motions): (usize, usize),
     rounds: usize,
     wanted: f64,
+    known: Known,
 ) -> Result<Converged, Error> {
+    // What follows counts the modes still to find; `found` ones come before them.
+    let found = known.vectors.len();
+    let mut all = Converged {
+        lambda: vec![0.0; found],
+        vectors: Vec::new(),
+        iterations: 0,
+        residual: known.residual.clone(),
+        scale: known.scale.clone(),
+    };
+    if count == found {
+        all.vectors = known.vectors;
+        return Ok(all);
+    }
+    let (count, motions) = (count - found, if found > 0 { 0 } else { motions });
     let settled = wanted * (MODAL_EIGENVALUE.ratio().value() / MODAL_RESIDUAL.ratio().value());
+    // How many times the residual a mode may miss through the inverse.
+    let most = MODAL_INVERSE_RESIDUAL.ratio().value() / MODAL_RESIDUAL.ratio().value();
     let n = k.n();
     let mu = MODAL_SHIFT.ratio().value() * scale;
     let least = MODAL_LEAST.ratio().value();
-    // A mode's rounding goes with the stiffness over mass of the components that move in it: `tr(K) / tr(M)` with each component weighted by its
-    // square in the mode. The whole mesh's is a floor, which a heavy and coarse part can bring far below a light and fine one's (ADR-0105).
     let (k_diagonal, m_diagonal) = (k.diagonal(), m.diagonal());
-    let scale_of = |x: &[f64]| {
-        let weighed = |d: &[f64]| x.iter().zip(d).map(|(x, d)| x * x * d).sum::<f64>();
-        scale.max(weighed(&k_diagonal) / weighed(&m_diagonal))
-    };
     let shifted: Vec<Triplet<usize, usize, f64>> = k
         .entries()
         .map(|(i, j, v)| Triplet::new(i, j, v))
@@ -444,7 +516,7 @@ fn iterate_to(
         .sp_cholesky(Side::Lower)
         .map_err(|e| singular(format!("K + μ M: {e:?}")))?;
 
-    let q = (count + guard(count)).min(n);
+    let q = (count + guard(count)).min(n - found);
     let mut state = SEED;
     let x: Vec<Vec<f64>> = (0..q)
         .map(|_| (0..n).map(|_| next_uniform(&mut state)).collect())
@@ -456,6 +528,9 @@ fn iterate_to(
     let (mut last, mut direction): (Vec<Vec<f64>>, Vec<Vec<f64>>) = Default::default();
     let mut sought: Vec<usize> = (0..q).collect();
     let mut before = f64::INFINITY;
+    // The last modes that only their own scales let pass, the lowest residual by the mesh's scale, and the iterations since.
+    let (mut finished, mut lowest, mut waited): (Option<Converged>, f64, usize) =
+        (None, f64::INFINITY, 0);
     let mut iteration = 0;
     // The blocks are dropped as soon as they are used: they are most of the memory beside the factor.
     loop {
@@ -474,7 +549,7 @@ fn iterate_to(
             y = last.drain(..).chain(y).chain(direction.drain(..)).collect();
         }
         // M-orthonormal, so the Ritz step's B is the identity to round-off.
-        let my = m_orthonormalise(m, &mut y, q, &mut state)?;
+        let my = m_orthonormalise_beside(&known, m, &mut y, q, &mut state)?;
         let ky = k.apply_block(&y);
         // Rayleigh–Ritz on the block's span with the unshifted K and M.
         let (mut lambda, mut c) = ritz(&gram(&y, &ky), &gram(&y, &my))?;
@@ -488,20 +563,46 @@ fn iterate_to(
 
         // A Ritz value is never under the eigenvalue it goes to, so one this low is final.
         if let Some(i) = (motions..count).find(|&i| lambda[i] <= least * scale) {
-            return Err(too_low(i + 1, lambda[i] / scale, motions));
+            return Err(too_low(found + i + 1, lambda[i] / scale, found + motions));
         }
-        let scales: Vec<f64> = x[..count].iter().map(|x| scale_of(x)).collect();
+        let scales: Vec<f64> = x[..count]
+            .iter()
+            .map(|x| own_scale(scale, &k_diagonal, &m_diagonal, x))
+            .collect();
 
-        let residual: Vec<f64> = (0..count)
+        // The size of each residual, and what it is judged against with the shift of a scale.
+        let left: Vec<f64> = (0..count)
             .map(|i| {
                 let r: Vec<f64> = kx[i]
                     .iter()
                     .zip(&mx[i])
                     .map(|(kv, mv)| kv - lambda[i] * mv)
                     .collect();
-                norm(&r) / norm(&kx[i]).max(mu * norm(&mx[i]))
+                norm(&r)
             })
             .collect();
+        let against = |i: usize, scale: f64| {
+            norm(&kx[i]).max(MODAL_SHIFT.ratio().value() * scale * norm(&mx[i]))
+        };
+        let by_mesh: Vec<f64> = (0..count).map(|i| left[i] / against(i, scale)).collect();
+        let mut residual: Vec<f64> = (0..count)
+            .map(|i| left[i] / against(i, scales[i]))
+            .collect();
+        if residual.iter().all(|r| *r <= wanted) {
+            for i in (0..count).filter(|&i| by_mesh[i] > wanted) {
+                let mut z = Mat::<f64>::from_fn(n, 1, |a, _| mx[i][a]);
+                llt.solve_in_place(z.as_mut());
+                let e: Vec<f64> = (0..n)
+                    .map(|a| x[i][a] - (lambda[i] + mu) * z[(a, 0)])
+                    .collect();
+                let size = dot(&e, &m.apply(&e)).max(0.0).sqrt();
+                let inverse = size * (lambda[i] + mu) / lambda[i].abs();
+                // Rounding leaves this much of the share as well, by which the mode may miss what is wanted, up to a limit.
+                let rounding = MODAL_ROUND_OFF.ratio().value() * scales[i] / lambda[i].abs();
+                let times = (rounding / wanted).clamp(1.0, most);
+                residual[i] = residual[i].max(inverse / times);
+            }
+        }
         // Each eigenvalue's change over the change allowed. A rigid-body mode's value is round-off, reported as zero: only its residual counts.
         let drift: Vec<f64> = (0..count)
             .map(|i| {
@@ -518,31 +619,51 @@ fn iterate_to(
         if (done || iteration >= rounds)
             && let Some(i) = (motions..count).find(|&i| lambda[i] <= least * scales[i])
         {
-            return Err(too_low(i + 1, lambda[i] / scales[i], motions));
+            return Err(too_low(
+                found + i + 1,
+                lambda[i] / scales[i],
+                found + motions,
+            ));
         }
+        // The search goes on by the mesh's scale, and so does what ends it while that residual falls.
+        let worst = by_mesh.iter().copied().fold(0.0, f64::max);
+        waited = if worst < lowest { 0 } else { waited + 1 };
+        lowest = lowest.min(worst);
         if done {
-            return Ok(Converged {
+            finished = Some(Converged {
                 lambda: lambda[..count].to_vec(),
-                vectors: x.into_iter().take(count).collect(),
+                vectors: x[..count].to_vec(),
                 iterations: iteration,
-                residual,
+                residual: residual.clone(),
                 scale: scales,
             });
         }
+        let over = (done && worst <= wanted) || waited >= MODAL_WAIT || iteration >= rounds;
+        if over && let Some(modes) = finished.take() {
+            all.lambda.extend(modes.lambda);
+            all.vectors = known.vectors;
+            all.vectors.extend(modes.vectors);
+            all.iterations = iteration;
+            all.residual.extend(modes.residual);
+            all.scale.extend(modes.scale);
+            return Ok(all);
+        }
         if iteration >= rounds {
-            return Err(not_converged_to(wanted, rounds, &residual, &drift));
+            // The known modes count, so that a mode's number is its own.
+            let drift = [vec![0.0; found], drift].concat();
+            all.residual.extend(residual);
+            return Err(not_converged_to(wanted, rounds, &all.residual, &drift));
         }
         previous = Some(lambda);
         // A wide search divides by what little the new vectors add, which can bring in as much rounding as it gains. The search of one block
         // does not, so it takes the next iteration when the largest residual did not fall.
-        let worst = residual.iter().copied().fold(0.0, f64::max);
         let stalled = wide && worst >= before;
         before = worst;
         sought = (0..q).collect();
         if iteration >= SLOW && !stalled {
             // A mode whose residual is small enough stays in the last block, and nothing more is sought for it: what the solve and the
             // direction add to it is rounding.
-            sought.retain(|&i| i >= count || residual[i] > wanted);
+            sought.retain(|&i| i >= count || by_mesh[i] > wanted);
             if wide && y.len() > q {
                 let beyond: Vec<Vec<f64>> = sought.iter().map(|&i| c[i][q..].to_vec()).collect();
                 direction = combine(&y[q..], &beyond);
@@ -566,12 +687,13 @@ type ElementStiffness = (Vec<usize>, Vec<f64>);
 /// stream is iterated, and the solve stops when every wanted mode's residual and eigenvalue change are
 /// under `rumi_core::tolerance::MODAL_RESIDUAL` and `MODAL_EIGENVALUE`, or the change is within rounding (`MODAL_ROUND_OFF`). After 20
 /// iterations each one also searches the last block and the direction it moved in, for modes that lie close together, unless the one before it
-/// gained nothing by that (ADR-0105). The same
+/// gained nothing by that (ADR-0105). The residual is judged by the mode's own scale, so a light part beside a heavy one is not refused for its
+/// rounding, and a mode that passes only for that must balance through the inverse too (ADR-0108). The same
 /// request gives the same modes, bit for bit, on one build.
 ///
 /// A body, or a part of it, that the held components do not fix has rigid-body modes: they come first,
 /// at exactly 0 Hz ([`Modes::rigid`] counts them). There are never more than the motions that the held components leave (tets that share a
-/// face move together), so a held part's low frequency is reported as it is, however low, until rounding hides it
+/// face move together), and their shapes come from the geometry, so the iteration looks only for the other modes (ADR-0108). A held part's low frequency is reported as it is, however low, until rounding hides it
 /// (`rumi_core::tolerance::MODAL_LEAST`, [`Error::Modes`]; ADR-0105).
 ///
 /// `count` of zero, above the number of free components or above `rumi_core::tolerance::MODAL_MAX_MODES`, a density that is not positive and finite
@@ -788,9 +910,22 @@ fn modes_of(
         });
     }
     let scale = trace_k / trace_m;
-    let motions = free_motions(mesh, &xyz, held);
+    let (motions, shapes) = free_motions(mesh, &xyz, held, count);
+    let mut on_free = Vec::with_capacity(shapes.len());
+    for moved in shapes {
+        let mut x = vec![0.0; free];
+        for (node, by) in moved {
+            for (c, v) in by.into_iter().enumerate() {
+                if let Some(i) = eq[3 * node + c] {
+                    x[i] = v;
+                }
+            }
+        }
+        on_free.push(x);
+    }
+    let known = Known::of(&k, &m, scale, on_free)?;
     let rounds = MODAL_MAX_ITERATIONS;
-    let converged = iterate_to(&k, &m, scale, (count, motions), rounds, residual)?;
+    let converged = iterate_to(&k, &m, scale, (count, motions), rounds, residual, known)?;
 
     let rigid = converged
         .lambda
@@ -1123,6 +1258,26 @@ mod tests {
                 }
                 other => panic!("{count}: {:?}", other.map(|c| c.iterations)),
             }
+        }
+    }
+
+    /// Given one mode, and then two, whose residual stays over what is wanted; when the error is written; then it advises a larger `mode_residual`, and
+    /// fewer modes only where more than one was asked for.
+    /// oracle: spec #3662: the error text
+    #[test]
+    fn a_residual_that_stays_too_large_is_named_with_what_can_help() {
+        for (residual, advice) in [
+            (&[2e-6][..], "; a larger mode_residual can help ("),
+            (
+                &[2e-6, 1e-9],
+                "; ask for fewer modes, or give a larger mode_residual (",
+            ),
+        ] {
+            let Error::Modes { detail } = not_converged(300, residual, &vec![0.0; residual.len()])
+            else {
+                panic!("another error");
+            };
+            assert!(detail.contains(advice), "{detail}");
         }
     }
 
