@@ -174,7 +174,10 @@ solves Tet4 on the corner nodes and sets each mid-edge node to the mean of its e
     a random base acceleration along `direction` with a one-sided spectral density (`Spectrum::Flat` or
     `Spectrum::Table`, straight on log–log axes) and one damping ratio, by modal superposition with every
     pair's cross term `∫ Re(H_i H_j*) S df` on a grid that resolves each half-power band. `ShakeResponse::rms(shape)`
-    gives the RMS of any linear combination of the modes (a node, a face's mean); `input_rms` and `band` too.
+    gives the RMS of any linear combination of the modes (a node or a face's mean). The response also
+    exposes `input_rms` and `band`. `ShakeResponse::modal_covariance(&self, i: usize, j: usize) -> Option<Area>`
+    reads the signed covariance `E[q_i q_j]` in mm². Both indices are zero-based in the original `Modes`
+    order. If either index is out of range, it returns `None`.
     `BaseShake::check` refuses a bad shake before any solve; a rigid mode is refused (`Error::BaseShake`).
 - Interface layers (roadmap row `interface-layers`, ADR-0067), on the node-matched pairs of a split interface
   (`rumi_mesh::split_interface`, `rumi_mesh::Interface`). The pairs become interface points (each side's nodes
