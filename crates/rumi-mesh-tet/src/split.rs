@@ -51,21 +51,62 @@ pub fn recover_split(
     protected: &[&str],
     max_rounds: usize,
 ) -> Result<Recovered, TetError> {
-    recover_split_within(surface, protected, max_rounds, SearchLimits::default())
+    rounds(
+        surface,
+        protected,
+        Stop::After(max_rounds),
+        SearchLimits::default(),
+    )
 }
 
-/// [`recover_split`] with the caller's limits on its searches: `Circling` past [`SearchLimits::find_steps_per_tet`]. With the default
-/// limits it is that call.
+/// [`recover_split`] for the in-house mesher, with the caller's limits on its searches (`Circling` past
+/// [`SearchLimits::find_steps_per_tet`]), and with a limit on the rounds that do not help in place of one on all rounds: it
+/// gives up after `max_rounds` rounds in a row that leave no fewer faces than the fewest left so far, as `SplitsStalled` (spec
+/// E4-08 step 1, CR #3689). The number of faces is whole and falls in between, so the rounds end.
 pub fn recover_split_within(
     surface: &SurfaceMesh,
     protected: &[&str],
-    max_rounds: usize,
+    max_rounds: u32,
+    limits: SearchLimits,
+) -> Result<Recovered, TetError> {
+    rounds(surface, protected, Stop::WithoutGain(max_rounds), limits)
+}
+
+/// When the split rounds give up.
+#[derive(Clone, Copy)]
+enum Stop {
+    /// After this many rounds.
+    After(usize),
+    /// After this many rounds in a row that leave no fewer faces than the fewest left so far.
+    WithoutGain(u32),
+}
+
+impl Stop {
+    /// Whether the rounds give up, from the faces left by the recovery before the first round and by each round so far.
+    fn reached(self, left: &[usize]) -> bool {
+        match self {
+            Stop::After(most) => left.len() > most,
+            Stop::WithoutGain(most) => {
+                let fewest = left.iter().min();
+                let since = left.iter().position(|f| Some(f) == fewest);
+                since.is_some_and(|i| left.len() - 1 - i >= most as usize)
+            }
+        }
+    }
+}
+
+/// The split rounds of [`recover_split`] and [`recover_split_within`], until `stop`.
+fn rounds(
+    surface: &SurfaceMesh,
+    protected: &[&str],
+    stop: Stop,
     limits: SearchLimits,
 ) -> Result<Recovered, TetError> {
     let mut work = surface.clone();
     // The points of `work` past the input's nodes, in node order.
     let mut added: Vec<Steiner> = Vec::new();
-    let mut round = 0;
+    // The faces left by the first recovery and by each round.
+    let mut left = Vec::new();
     // Step 6.0's patches, carried from round to round as within one (ADR-0056).
     let mut carried: Option<Patches> = None;
     let mut facet_rounds = 0;
@@ -104,7 +145,9 @@ pub fn recover_split_within(
         };
         added.extend(r.steiner.iter().cloned());
         let (faces, segs) = stuck(&r);
-        let next = if faces == 0 || round == max_rounds {
+        left.push(faces);
+        let stopped = stop.reached(&left);
+        let next = if faces == 0 || stopped {
             None
         } else {
             split(&r, surface, &segs, &mut added)
@@ -113,12 +156,16 @@ pub fn recover_split_within(
             Some((w, p)) => {
                 work = w;
                 carried = Some(p);
-                round += 1;
             }
-            None if faces > 0 && round > 0 => {
-                return Err(TetError::NotDelaunayAfterSplits {
-                    faces,
-                    rounds: round,
+            None if faces > 0 && left.len() > 1 => {
+                let rounds = left.len() - 1;
+                return Err(match stop {
+                    Stop::WithoutGain(limit) if stopped => TetError::SplitsStalled {
+                        faces,
+                        rounds,
+                        limit,
+                    },
+                    _ => TetError::NotDelaunayAfterSplits { faces, rounds },
                 });
             }
             None => {
@@ -949,5 +996,31 @@ mod tests {
                 assert_eq!(of_plane(&start, plane, "b"), None);
             }
         }
+    }
+
+    /// Given the faces left round by round; when the limit is on rounds without gain; then the rounds end 6 after the
+    /// fewest, however many came before.
+    /// oracle: measurement the first four rows are NIST ctc_02 ap203's at 0.045, 0.048 and 0.06 of its diagonal, and at
+    /// 0.03 with CR #3672's rule, each up to its last round with faces (2027-01-01); then the counts of a rule that
+    /// #3223 ruled out because it diverges (2 to 253, and a made-up larger one), which ends at round 6 as before
+    #[test]
+    fn rounds_end_when_six_in_a_row_leave_no_fewer_faces() {
+        let (gain, all) = (Stop::WithoutGain(6), Stop::After(6));
+        for left in [
+            &[7, 9, 5, 2, 1, 1, 2, 1][..],
+            &[4, 6, 6, 6, 6, 3, 4, 1, 1, 1],
+            &[6, 5, 6, 5, 3, 3, 1],
+            &[7, 6, 8, 6, 5, 3, 3, 2, 1],
+        ] {
+            assert!((1..=left.len()).all(|n| !gain.reached(&left[..n])));
+            assert!(all.reached(left), "{left:?}");
+        }
+        let diverges = [2, 5, 13, 49, 116, 253, 400];
+        assert!(!gain.reached(&diverges[..6]));
+        assert!(gain.reached(&diverges));
+        // An equal count is no gain, and no round is allowed with a limit of 0.
+        assert!(gain.reached(&[3, 3, 3, 3, 3, 3, 3]));
+        assert!(Stop::WithoutGain(0).reached(&[3]));
+        assert!(Stop::After(0).reached(&[3]));
     }
 }

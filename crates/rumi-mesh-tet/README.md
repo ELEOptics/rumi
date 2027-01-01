@@ -43,8 +43,9 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
   split rounds (CR #3223): while the restoring step would leave interior faces that are not locally Delaunay, each
   subsegment that pins such a face (an edge of it that the segment between its two tets' apexes does not pass strictly
   inside; with none, each encroached one at a node of such a face pair, CR #3419) is split at E4-07 step 6.1's point and the
-  split surface is recovered again, at most `max_rounds` times (`rumi_core::tolerance::RESTORE_SPLIT_ROUNDS`, 6, in the
-  in-house mesher). Each round's recovery carries step 6.0's patches from the round before, split as the surface was
+  split surface is recovered again, at most `max_rounds` times. `recover_split_within`, which the in-house mesher calls, ends instead
+  after `max_rounds` (`DEFAULT_STALLED_ROUNDS`, 12) rounds in a row that leave no fewer faces than the fewest left so far, as
+  `SplitsStalled { faces, rounds, limit }` (CR #3689; the faces of NIST ctc_02 ap203 fall slowly, over up to 10 rounds). Each round's recovery carries step 6.0's patches from the round before, split as the surface was
   (ADR-0056 across rounds, #3294): recomputed, the halves of a curved face's triangle split at a rounded point fall into
   two patches, and the segments between them fan out until step 6.1 makes no progress (NIST ftc_09 ap242-e1 under A-circ). `steiner` reports every point past the input's nodes, the rounds' recovery points and split points,
   in node order. Faces still left after a round are `NotDelaunayAfterSplits { faces, rounds }`; with no round it is
