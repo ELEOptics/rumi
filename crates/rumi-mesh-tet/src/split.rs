@@ -73,17 +73,25 @@ pub fn recover_split_within(
         // The patches this recovery starts from, kept for a facet round (E4-07 step 6.2 (5)); with none carried they are
         // computed from `work` again, as recovery computes them.
         let kept = carried.clone();
+        let mut refused = None;
         let mut r = match recover_carried_within(
             &work,
             protected,
             carried.take(),
             limits.find_steps_per_tet,
+            &mut refused,
         ) {
             Err(TetError::UnrecoverableFacet { nodes, tag })
                 if facet_rounds < FACET_SPLIT_ROUNDS =>
             {
                 let start = kept.unwrap_or_else(|| patches(&work));
-                match facet_split(&mut work, start, &nodes, &tag, &mut added) {
+                let split = match holding(&work, &start, &nodes, &tag)
+                    .or_else(|| of_plane(&start, refused?, &tag))
+                {
+                    Some(pi) => split_patch(&mut work, start, pi, &mut added),
+                    None => None,
+                };
+                match split {
                     Some(p) => {
                         carried = Some(p);
                         facet_rounds += 1;
@@ -144,39 +152,51 @@ fn encroached_outline(nodes: &[Point3], outline: &[[usize; 2]]) -> Vec<[usize; 2
         .collect()
 }
 
-/// A facet round on `work` (E4-07 step 6.2 (5)). The refused patch is the patch of `start` with tag `tag` holding a
-/// triangle that holds every node of `nodes` that `work` has: recovery reports the least triangle of its own split
+/// The refused patch by the nodes of its reported triangle: the patch of `start` with tag `tag` holding a
+/// triangle that holds every node of `nodes` that `work` has. Recovery reports the least triangle of its own split
 /// patch, which can hold a point it added, and each piece of a split triangle keeps a subset of its parent's nodes
-/// (CR #3380, the user's "Split the facet fix out", 2026-12-20). Each outline subsegment of that patch that a
-/// node encroaches is split at 6.1's point. With none, each triangle of the patch whose diametral sphere a node
-/// encroaches is split at its circumcentre inside the patch ([`insert_in_patch`]), or, where that point encroaches an
-/// outline subsegment, the subsegment is split instead (Shewchuk 1998, type-1 rule; the user's "(A) Split inside the
-/// facet"). `work` and `start` are split with each point and the points appended to `added`. `None` when no patch or
-/// more than one holds the nodes, or no point goes in.
-fn facet_split(
-    work: &mut SurfaceMesh,
-    mut start: Patches,
-    nodes: &[usize; 3],
-    tag: &str,
-    added: &mut Vec<Steiner>,
-) -> Option<Patches> {
+/// (CR #3380, the user's "Split the facet fix out", 2026-12-20). `None` when no patch or more than one holds them.
+fn holding(work: &SurfaceMesh, start: &Patches, nodes: &[usize; 3], tag: &str) -> Option<usize> {
     let known: Vec<usize> = nodes
         .iter()
         .copied()
         .filter(|&n| n < work.nodes.len())
         .collect();
-    let holding: Vec<usize> = (0..start.patches.len())
-        .filter(|&i| {
-            let p = &start.patches[i];
-            p.tag == tag
-                && p.triangles
-                    .iter()
-                    .any(|t| known.iter().all(|n| t.contains(n)))
-        })
-        .collect();
-    let [pi] = holding[..] else {
-        return None;
+    let mut found = (0..start.patches.len()).filter(|&i| {
+        let p = &start.patches[i];
+        p.tag == tag
+            && p.triangles
+                .iter()
+                .any(|t| known.iter().all(|n| t.contains(n)))
+    });
+    let first = found.next()?;
+    found.next().is_none().then_some(first)
+}
+
+/// The patch of `start` with tag `tag` that lies in the plane of the three input nodes `plane`, which no split changes
+/// (ADR-0056): the one that carries them, or the one with that triangle. It names the refused patch where two patches of
+/// a tag share the nodes [`holding`] looks for, as the two sides of one segment do.
+fn of_plane(start: &Patches, plane: [usize; 3], tag: &str) -> Option<usize> {
+    let mut of_tag = (0..start.patches.len()).filter(|&i| start.patches[i].tag == tag);
+    let seed = |i: &usize| {
+        let p = &start.patches[*i];
+        p.plane == plane || (p.triangles.iter()).any(|t| plane.iter().all(|n| t.contains(n)))
     };
+    of_tag.find(seed)
+}
+
+/// A facet round on `work` (E4-07 step 6.2 (5)) for the refused patch `pi` of `start`. Each outline subsegment of that
+/// patch that a node encroaches is split at 6.1's point. With none, each triangle of the patch whose diametral sphere a
+/// node encroaches is split at its circumcentre inside the patch ([`insert_in_patch`]), or, where that point encroaches an
+/// outline subsegment, the subsegment is split instead (Shewchuk 1998, type-1 rule; the user's "(A) Split inside the
+/// facet"). `work` and `start` are split with each point and the points appended to `added`. `None` when no point goes
+/// in.
+fn split_patch(
+    work: &mut SurfaceMesh,
+    mut start: Patches,
+    pi: usize,
+    added: &mut Vec<Steiner>,
+) -> Option<Patches> {
     let mut any = false;
     for e in encroached_outline(&work.nodes, &start.patches[pi].outline.clone()) {
         any |= split_outline(work, &mut start, e, added);
@@ -590,6 +610,18 @@ pub(crate) fn recover_with_splits(surface: &SurfaceMesh, rounds: &[&[[u32; 2]]])
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`split_patch`] on the patch that [`holding`] finds.
+    fn facet_split(
+        work: &mut SurfaceMesh,
+        start: Patches,
+        nodes: &[usize; 3],
+        tag: &str,
+        added: &mut Vec<Steiner>,
+    ) -> Option<Patches> {
+        let pi = holding(work, &start, nodes, tag)?;
+        split_patch(work, start, pi, added)
+    }
     use rumi_core::{Length, Point3};
 
     fn p(x: f64, y: f64, z: f64) -> Point3 {
@@ -897,5 +929,25 @@ mod tests {
             facet_split(&mut two, start, &[0, 2, 4], "a", &mut Vec::new()).is_none(),
             "both patches of a hold 0 and 2"
         );
+    }
+    /// Given the tetrahedron above with two faces of one tag, which share the edge 0-2, and a refused triangle [0, 2, 4]
+    /// whose node 4 is a point the recovery added; when the patch is looked for by the plane it carries; then it is the
+    /// refused one of the two, before a split of 0-2 and after it.
+    /// oracle: spec E4-07 step 6.0 as amended by ADR-0056 (a patch's plane is its seed's three input nodes, set once)
+    #[test]
+    fn a_refused_patch_that_shares_its_known_nodes_is_found_by_its_plane() {
+        let mut two = tetrahedron(["a", "b", "a", "d"]);
+        let mut start = patches(&two);
+        for split in [false, true] {
+            if split {
+                assert!(split_outline(&mut two, &mut start, [0, 2], &mut Vec::new()));
+            }
+            assert_eq!(holding(&two, &start, &[0, 2, 9], "a"), None);
+            for pi in (0..4).filter(|&i| start.patches[i].tag == "a") {
+                let plane = start.patches[pi].plane;
+                assert_eq!(of_plane(&start, plane, "a"), Some(pi), "split {split}");
+                assert_eq!(of_plane(&start, plane, "b"), None);
+            }
+        }
     }
 }

@@ -56,7 +56,8 @@ debug hook runs once per call. `TooFewPoints`, `Coincident` and `Coplanar` are r
   (Bowyer-Watson in the plane by `orient3d` and `insphere` against an apex off it), or the outline subsegment that point
   encroaches is split instead (type-1 rule; CR #3380, the user's "Split the facet fix out": NIST ctc_03 rc's thin wall `brep:138`,
   whose opposite face's nodes lie under its triangles). The refused patch is found by the nodes of recovery's reported
-  triangle that the surface has, and only when one patch of its tag holds them. With no point to insert, or after the
+  triangle that the surface has, when one patch of its tag holds them; when several do, as the two sides of one segment can, it is
+  the one in the plane that the refused patch carries (three input nodes, ADR-0056). With no point to insert, or after the
   cap, the refusal stands.
 
 - `refine(&Recovered, RadiusEdge, Option<Length>, max_nodes) -> Result<Refined, TetError>`: Shewchuk's Delaunay refinement of
