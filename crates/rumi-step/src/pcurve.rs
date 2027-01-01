@@ -440,8 +440,8 @@ fn joint_radii(kind: &Analytic, last: [f64; 2]) -> [f64; 2] {
 /// The caller gives the pole joints, the one definition of a pole joint: `poles[i]` is true if the joint after trim
 /// `i` (the closing joint for the last) is a pole's, by the predicate `insert_pole_trims` uses (the trims share the
 /// vertex and it lies on a known row within its own tolerance). The step in `u` between the two meridians at a
-/// pole is closed by the `Singular` trim of zero length, so a pole joint adds nothing to the remainder (spec E3-06,
-/// "The integer test").
+/// pole is closed by the `Singular` trim, so a pole joint adds nothing to the remainder (spec E3-06, "The integer
+/// test").
 /// The fractional remainder is no error: it comes back as [`LiftedLoop::remainder`], for the widening of ADR-0045.
 /// Per closed direction it is the sum over the joints that are not a pole's of the joint's own step (the next start
 /// minus the previous end, the closing joint to the nearest period) times that joint's radius (the previous

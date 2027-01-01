@@ -7,7 +7,7 @@ STEP (AP214, AP242) B-rep reader into `rumi-brep` (spec `agent_docs/specs/E3-06-
 reader, no STEP dependency (ADR-0028). It reads the syntax layer, planes and lines, `CIRCLE`,
 `ELLIPSE` (an edge curve, trimmed on its eccentric angle),
 `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`, `TOROIDAL_SURFACE` (a fillet torus, closed in `u` only), `SEAM_CURVE`, `SURFACE_CURVE` (its 3D curve), `VERTEX_LOOP`, pole
-`Singular` trims, the synthesised seam of a closed-in-u B-spline face (a cylinder, cone band, torus band, whole sphere or cap has none, below; a sphere zone, a band between two rims, keeps its file seam until #2947).
+`Singular` trims, the synthesised seam of a closed-in-u B-spline face (a cylinder, cone band, torus band, whole sphere or cap has none, below; a sphere zone, a band between two rims, keeps its file seam until #2947), and a closed B-spline face's own seam edge (a loft or a swept pipe, below).
 A single-bound `B_SPLINE_SURFACE_WITH_KNOTS` face and `B_SPLINE_CURVE_WITH_KNOTS` edges, rational or not (the `RATIONAL_B_SPLINE_*` complex instances, weights checked before the
 constructor). Anything else outside the spec's coverage table is `Error::Unsupported`.
 
@@ -80,11 +80,11 @@ constructor). Anything else outside the spec's coverage table is `Error::Unsuppo
   The same face placed off its apex (radius above `COINCIDENT`, NIST CTC 5 rd's `#4932`) has its generators at their own
   angles inside the `u` range: the pcurve after a generator that ends at the apex leaves from that next generator's angle.
   A whole torus (a face closed in `u` and `v`) and a seamless periodic face bounded by a `VERTEX_LOOP` is `Error::Unsupported` with the surface's own id; a seamless periodic face whose circles are all at one height is `Error::Unsupported` naming the `ADVANCED_FACE` (spec E3-06, "The surface swap").
-  A `B_SPLINE_SURFACE_WITH_KNOTS` face, rational or not, reads on its own surface, its bounds fitted as a plane's are; a
+  A `B_SPLINE_SURFACE_WITH_KNOTS` face, rational or not, reads on its own surface, its bounds fitted as a plane's are (but for a loop with a seam, the file's or synthesised, below); a
   `B_SPLINE_CURVE_WITH_KNOTS` edge reads as itself, cut to its vertices (each projected onto the curve, the curve split there by knot insertion, degree kept) when they lie inside it. An edge across a closed curve's closing point reads as its piece, the two pieces joined at a C0 knot; an open curve with the end vertex not after the start is `Error::Unsupported`. A B-spline face closed in u or v (first and last ends coincide; u is checked first)
   bounded by two closed edges and no seam edge gets a synthesised seam on the closed direction's iso-line through the first rim's
   vertex: the iso-curve, interpolated through the surface and doubled until within the import tolerance (`pcurve::iso_curve`); a seam
-  that cannot be fitted is `Error::Unsupported` with the surface's id. When the second rim's vertex is off that line, the rim is
+  that cannot be fitted is `Error::Unsupported` with the surface's id. A loop that uses one edge both ways on a closed B-spline surface (the file's own seam, #3560) has each trim's fit start where the one before ended (`own_seam_trims`), so the two uses of the seam land on the two ends of the closed direction; the loop starts after a collapsed row, and one that lands a whole period outside the range is fitted again from the shifted start. A small gap reads, its edge widened and listed in `widened`. A loop off by a period (a joint half a period or more apart, joints at a pole aside; an edge the loop uses once still past the range by more than the largest joint gap and, in space, the import tolerance, as a hole across the seam is; or the seam edge half a period or more past it) is `Error::Unsupported` naming the surface. The seam edge's own strays short of that are gaps, so a seam that misses its pole reads; there the `Singular` trim runs between its neighbours' ends. When the second rim's vertex is off that line, the rim is
   split where it crosses it (`plan_split`, so the cap sharing the rim uses the halves too) and the loop runs the halves from that
   point; the rims' pcurves start at their vertices, unwrapped across the knot range's end, and rims' ends that meet match by surface
   distance within the import tolerance, not `KNOT_ROUND_OFF`. A cone band's or torus band's fitted rims are lifted; a sphere face with fitted rims (the exception to the lift, above) keeps a straight seam at the ends of its closed direction.

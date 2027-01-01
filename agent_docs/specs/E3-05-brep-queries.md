@@ -2,6 +2,7 @@
 
 - Status: approved 2026-10-18 ([#992])
 - Amended: plan [#2664] ([#2667]): turning loops in `bbox`, `closest_point`, `point_on_face` and `mass` (the cut term), and the new entry point `query::turns`; the user approves it on [#2667] (`keep-splits`, the user on [#2796], 2026-12-03) (ADR-0012)
+- Amended: plan [#3559] ([#3624]): a pole's `Singular` trim need not have `dv = 0` ("Gauss-Green" and the degenerate cases); the user approved it on [#3621] (`accept` of CR [#3620]; ADR-0012)
 - Source: Piegl and Tiller, *The NURBS Book* 2nd ed., §6.1 (point inversion; the Newton `Surface::invert` already
   implements) and §2.5 (surface partials); Sommariva and Vianello, "Gauss-Green cubature and moment computation over
   arbitrary geometries", J. Comput. Appl. Math. 231 (2009) (trimmed-domain integrals as boundary integrals); Abramowitz
@@ -157,8 +158,10 @@ contribution with no further `sigma`, and the area is `sigma` times the raw loop
 
 1. **Gauss-Green.** For `f` over `D`, `integral_D f du dv = closed-integral_(boundary of D) F dv`, with
    `F(u, v) = integral from u0 to u of f(s, v) ds` (Green's theorem with `P = 0`, `Q = F`; Sommariva and Vianello). `u0` is
-   the start of the surface's `u` domain, so a seam trim at `u = u0` contributes zero and a pole's `Singular` trim has
-   `dv = 0`; neither needs special treatment. The boundary integral runs over every trim of every loop in travel
+   the start of the surface's `u` domain, so a seam trim at `u = u0` contributes zero and a pole's `Singular` trim along
+   a `v` row has `dv = 0`; neither needs special treatment, and any other `Singular` trim (one short of its row by the
+   file's own gap, or along a `u` row) is integrated like any trim. The boundary integral runs over every trim of every
+   loop in travel
    order; the outer loop counter-clockwise and the inner clockwise give the signed total directly. A loop is shifted
    as a whole by the whole number of periods that brings the middle of its `(u, v)` box into the domain.
    In a closed direction nothing more is done and nothing is `Failed`: a loop is integrated where it lies, even across
@@ -203,8 +206,8 @@ contribution with no further `sigma`, and the area is `sigma` times the raw loop
      added (a dependency is the user's decision, and a few orders are a table).
 5. **Sum** over all faces of all shells of the solid. `closure` is `|sum of vector areas| / area`.
 
-Degenerate cases: a face on a sphere, cone or revolution whose loop runs along a pole (`Singular` trim): contributes
-nothing, see 1; a face whose loops enclose zero `(u, v)` area (a sliver) is `Failed` rather than a silent zero, but only
+Degenerate cases: a face on a sphere, cone or revolution whose loop runs along a pole (`Singular` trim): no special
+case, see 1; a face whose loops enclose zero `(u, v)` area (a sliver) is `Failed` rather than a silent zero, but only
 when the signed boundary area of its loops is `<= 0`; a closed periodic face with no boundary beyond its seam trims
 integrates by the seam rule of 1; a `NotImplemented` surface kind does not occur (every surface in a `Brep` is NURBS).
 
@@ -310,3 +313,7 @@ or a bare face (a solid only, since the volume needs a closed shell); parallel e
 [#2666]: https://github.com/ELEOptics/rumi/issues/2666
 [#2667]: https://github.com/ELEOptics/rumi/issues/2667
 [#2796]: https://github.com/ELEOptics/rumi/issues/2796 [#2796]: https://github.com/ELEOptics/rumi/issues/2796
+[#3559]: https://github.com/ELEOptics/rumi/issues/3559
+[#3620]: https://github.com/ELEOptics/rumi/issues/3620
+[#3621]: https://github.com/ELEOptics/rumi/issues/3621
+[#3624]: https://github.com/ELEOptics/rumi/issues/3624
