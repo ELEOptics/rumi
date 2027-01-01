@@ -1,6 +1,6 @@
 # Plan #3668: Why closed B-spline sides overfill, and the rule change that stops it
 
-Status: approved 2026-12-31
+Status: done 2027-01-01
 Branch: `plan/3668-closed-bspline-overfill` PR: #3671 Depends on: none Roadmap: `agent_docs/roadmap.md`, row BE
 Course check: none — one milestone that writes a record and a change request, no production code. Switch signal: with the cause removed, a shape is refused by the volume mesher, fails a mesh check or has a face over 10,000 points, or a compared fixture gets a smaller smallest angle or over a tenth more tets
 
@@ -121,3 +121,6 @@ chord-bad triangles unless it gains an exception. The probe leaves those alone, 
 - 2026-12-31 headless: review M1 round 2, 0 blocking; findings 1 and 2 into M1 as #3676 (row: milestone acceptance within the plan).
 - 2027-01-01 headless: review M1 round 3, 0 blocking, nothing pulled in. CR #3673 and CR #3674 resolved.
 - 2027-01-01 headless: M1 accepted; O1 and O2 rest on logged runs, closed-form volumes and OpenCASCADE's, none on the user's eye (row: milestone acceptance within the plan).
+- 2027-01-01 headless: no catch-up needed, `origin/main` (878f48ce) is an ancestor of the branch. `CLAUDE.md` commands re-verified: `scripts/setup.sh` reports hooks, Gmsh, CalculiX, cargo-deny and `uv` ok; `rumi tools` lists the tools; the three `rumi-mcp-*` bins build; the named scripts and docs exist. The full `scripts/check.sh` was green on ca8378ea, the last head that changed a file outside `DOCS_RE`.
+- 2027-01-01 headless: Status done; roadmap row BE marked done (row: milestone acceptance within the plan).
+- 2027-01-01 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
