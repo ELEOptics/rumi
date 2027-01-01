@@ -38,7 +38,7 @@
   Steiner points" and "Approve, cap 8", 2026-12-18, relayed by the director). Amended 2026-12-24: the patches are checked and
   gone over again after 6.2, and 6.3 takes one sheet per patch (CR [#3443], the user's
   "Approve (Recommended)", 2026-12-24, and, asked again with a corrected reason, "Keep as a safeguard (Recommended)", 2026-12-25,
-  both relayed by the director: no fetched part needs it today). CR [#3679] (DRAFT, waits for the user): step 6.1 gains rumi's star split.
+  both relayed by the director: no fetched part needs it today). CR [#3679] (the user approved the sentences on 2027-01-01): step 6.1 gains rumi's star split.
 - Source: Si, "TetGen, a Delaunay-Based Quality Tetrahedral Mesh Generator", ACM Trans. Math. Softw. 41(2) (2015), the
   paper only: its boundary recovery by flips and by Steiner points (edge recovery, then facet recovery); Cheng, Dey,
   Shewchuk, *Delaunay Mesh Generation* (2012), ch. 5, the flips (2-3, 3-2, 4-4) and the Schönhardt polyhedron (a
@@ -274,7 +274,7 @@ control (E4-08 onward).
      `COINCIDENT` check and the surface-edge check as for any point), so `de` leaves the store; the point rounds off
      `ab` (allowed, below), and the halves are new segments as for any split point. With no such point, a point
      failing those checks, or an n-2n refused, Si's point is inserted as above.
-   - *Star split (rumi's, #3331, CR [#3679]).* Where a split point falls within `COINCIDENT` of a node, steps 4 to 6.1 start over
+   - *Star split (rumi's, #3331).* Where a split point falls within `COINCIDENT` of a node, steps 4 to 6.1 start over
      from the state before the first Steiner point, and the place is remembered. A missing segment that holds a remembered
      place (within `COINCIDENT` of its line) is split by this rule before Si's: the point goes where the segment crosses a
      facet or an edge of the store, the crossing nearest to the remembered place first. The tets that hold that facet or

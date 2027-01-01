@@ -44,7 +44,7 @@
   user's "Yes, if meshes match (Recommended)", 2026-12-25, relayed by the director; Inputs); which nodes `improve` drops at its end, by CR
   [#3513] (the user's "Approve", 2026-12-26, relayed by the director; part 2 item 2); a triangle beside a flat patch, and the first of two errors, by CR
   [#3626] (the user approved the sentences on 2026-12-31; Inputs, Outputs); smoothing keeps nodes apart by CR [#3679]
-  (DRAFT, waits for the user; part 2 step 1, Inputs)
+  (the user approved the sentences on 2027-01-01; part 2 step 1, Inputs)
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998), and Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8, for the refinement the frozen driver
   shares with spec E4-08; Freitag and Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", Int. J.
