@@ -48,7 +48,7 @@ Every card ran. Manual sections are from the 2.23 manual, read as documentation 
 | no rows: elastic vs merged `solve_elastic_with` | 0 |  |
 | no rows: conduction vs merged `solve_conduction_with` | 0 K |  |
 
-A fixed slave, a dof in two rows and a slave used as another row's master are each refused (#3057's hand checks; at
+A fixed slave, a dof in two rows and a slave used as another row's master are each refused ([#3057]'s hand checks; at
 HEAD a fixed slave names its one row, `second: None` in `crates/rumi-fem/src/mpc.rs`, and only the latter two name both
 rows); the refusal reuses `Error::Singular`, so its text ends with the singular-matrix hint (AU needs its own variant). The patch
 adds 416 lines and deletes none. `solve_conduction_mpc` is Tet4 only (ADR-0024: conduction solves Tet10 as Tet4).
@@ -188,7 +188,7 @@ the `*TIE` result matches rumi's to 9.0e-9 mm with block B at 0.6 s (1.8e-11 mm 
 | Lagrange multipliers in the solver | not run (indefinite K; faer's Cholesky does not apply, ADR-0016, ADR-0019) |
 | rumi's own hex-to-tet tie (Hex8 as master or slave) | run in AX with the hex face as master (Quad4) and Tet10 or its corners as slave (below); a hex as slave not run |
 | Curved or gapped interfaces, a projection search distance | AX ran one case: flat annuli with circular edges, and the reach in the master face's plane (`TIE_REACH`, below). A curved interface surface was not run; a gap normal to the face is refused ([#3474], ADR-0079) |
-| Wedge6 at the interface, pyramids | not run (the triplet's wedges are on the lens axes, clear of the seats) |
+| Wedge6 at the interface, pyramids | not run tied (the triplet's wedges are on the lens axes, clear of the seats); the Cooke joins its lenses through pyramids with no tie (below) |
 | `*PRE-TENSION SECTION` on a Gmsh bar | run; 20 times off, cause not found; exact on a `C3D8` bar, so the miss is specific to the tet bar (the card on tet elements, or the tet section surface) ([#3106] comment) |
 
 ## Plan [#3390] (row AX): hex lenses tied in the tet barrel ([#3409])
@@ -238,7 +238,75 @@ of the 1046 `opt:` nodes) carries 100% of the squared temperature difference and
 difference (own rules). So the temperature gap is the wedge rule's, and most of the displacement gap is the hexes':
 the spike's controls, not rerun here, give 1.87e-2 with the wedge rule matched alone and 3.6e-6 with both.
 
-## The joint's shank stress (#3310)
+## Plan [#3571] (row AY): the Cooke's lenses joined through pyramids ([#3592])
+
+Last verified: 2026-12-31, MacMini2 (16 GB), CalculiX `ccx` 2.23, Gmsh 4.15.2. The healed Cooke, Lens 1 and Lens 3
+Hex8 and Wedge6, the barrel Gmsh's Tet10 with one Pyramid5 per rim quad, sizes `H` = 1 mm and `H/2`. The lenses share
+the barrel's rim nodes, so there is no tie; the only rows are the shared edges' (ADR-0106). The load case and the
+tests (A1 to A5) are `crates/rumi-cli/tests/hex_cooke.rs`. The numbers in the tables are what
+`cargo test -p rumi-cli --test hex_cooke <test> -- --exact --nocapture` prints, or follow from it.
+
+**R9's band** (ADR-0086): joined at `H/2` against the all-tet value extrapolated (Richardson, order 2). "Off" is their
+distance, which the band bounds. Mean temperature, K (A2; `opt:1` and `opt:5` are held, off 313.15 K by 5.7e-13 K):
+
+| Face | joined `H` / `H/2` | all-tet `H` / `H/2` | extrapolated | off | band | off / band |
+| -- | -- | -- | -- | -- | -- | -- |
+| `opt:0` | 312.0304 / 312.0197 | 311.8758 / 311.9251 | 311.9416 | 0.0781 | 0.0988 | 0.79 |
+| `opt:4` | 312.9209 / 312.8499 | 312.9525 / 312.8748 | 312.8489 | 0.0011 | 0.1555 | 0.007 |
+
+Mean `u_z`, µm (A4):
+
+| Face | joined `H` / `H/2` | all-tet `H` / `H/2` | extrapolated | off | band | off / band |
+| -- | -- | -- | -- | -- | -- | -- |
+| `opt:0` | 1.7994 / 1.7379 | 2.0101 / 1.8416 | 1.7855 | 0.0476 | 0.3370 | 0.14 |
+| `opt:1` | 2.0645 / 2.0040 | 2.2765 / 2.1077 | 2.0514 | 0.0474 | 0.3377 | 0.14 |
+| `opt:4` | 5.2803 / 5.0854 | 5.4683 / 5.1820 | 5.0865 | 0.0011 | 0.5727 | 0.002 |
+| `opt:5` | 5.4782 / 5.2837 | 5.6696 / 5.3804 | 5.2840 | 0.0003 | 0.5785 | 0.0006 |
+
+The narrowest margin is `opt:0`'s temperature. The displacement bands are wide because the all-tet run itself moves by
+0.17 to 0.29 µm under the halving.
+
+**Against CalculiX** on the same mesh at `H` with matched rules (CR [#3448]) and, for displacements, the same
+`*EQUATION` rows (A3, A5):
+
+| Face | largest T difference (K), corners | u, relative L2 | largest u difference (mm) |
+| -- | -- | -- | -- |
+| `opt:0` | 4.99e-5 | 6.8e-6 | 2.4e-8 |
+| `opt:1` | 0 (held) | 5.8e-6 | 2.3e-8 |
+| `opt:4` | 4.97e-5 | 3.3e-6 | 2.2e-8 |
+| `opt:5` | 0 (held) | 3.2e-6 | 2.2e-8 |
+
+The bounds are `XCHECK_T` 1e-3 K and `XCHECK_U_REL` 1e-5.
+
+**Wall time**, each test run alone (test profile, other work on the Mac):
+
+| Test | Wall |
+| -- | -- |
+| A1 `the_joined_cooke_passes_the_checkers_and_reproduces` | 12 s |
+| A2 `thermal_is_within_r9s_band_of_the_all_tet_run` | 46 s |
+| A3 `thermal_matches_calculix_on_the_same_mesh` | 9 s |
+| A4 `structure_is_within_r9s_band_of_the_all_tet_run` | 3955 s (66 min) |
+| A5 `structure_matches_calculix_on_the_same_mesh` | 82 s |
+
+A4 is almost all its two structural runs at `H/2`, about 27 min joined (339,669 nodes) and 37 min all-tet (354,229
+nodes) by the run folders' file times; the test's peak resident set was 10.7 GB. Not profiled.
+
+**Gmsh's rules for quad rims** (plan [#3571]'s Ground truth, CR [#3613], `crates/rumi-mesh-gmsh/src/rims.py`; the
+protocol is `agent_docs/oracles/gmsh.md`, Quad rims):
+
+- Do not let Gmsh build the pyramids. Its own leave overlapping tets on the Cooke: 112 faces with both cells on one
+  side at 1 mm, 348 at 0.5 mm, and every tet still has a positive volume, so a per-cell check sees nothing. The other
+  settings tried still overlapped at 1 mm; the cause is not known. The driver builds one pyramid per quad and Gmsh
+  meshes the tets against its four side triangles. The apex is half the quad's size out from the lens.
+- Mesh the surfaces at order 1 (`generate(2)`), and set `Mesh.Renumber` to 0, so the node tags kept for the pyramids
+  survive `generate(3)`.
+- Remove the lens's volume and also its other faces: with only the volume removed, its faces stay in the mesh as
+  triangles no cell owns. With the lens volumes left in the model, Gmsh fails (`Pyramid top vertex already classified on volume`).
+- A rim face must have four edges, to be transfinite and recombined. HXT refuses quads.
+- The row count decides the pyramids' shape. With Gmsh's own pyramids, 6 or 7 rows on a 1 mm rim at 0.5 mm folded
+  them and 4 or 5 did not. The lens mesher passes two rows per `h` of rim height (2 at `H`, 4 at `H/2`).
+
+## The joint's shank stress ([#3310])
 
 `PRETENSION_SHANK_REL` (0.00493) bounds the miss of the joint's mean shank stress at the cut against `F / A`
 (`F` 1000 N, `A` the cut's mesh area from `pretension.json`). The mean is each cut triangle's mean of its corners'
@@ -254,7 +322,7 @@ The miss shrinks with the mesh (the mesh's cut area, not the nominal pi r^2, is 
 within `MPC_ROUND_OFF_REL * F` (1e-9 N). Command, with the Gmsh and CalculiX tools on `PATH`: set
 `JOINT_SIZE_MM` in `crates/rumi-cli/tests/pretension.rs`, then
 `cargo test -p rumi-cli --test pretension joint_shank_carries_f_over_a -- --nocapture` and read the
-`shank stress` line (s / 2 takes about 130 s). The table's first measurement (#3310: misses 0.0811 and 0.0229, bound 0.163) summed the corner triangles of the cut, the inscribed 9-gon and 17-gon of the shank's circle (areas below pi r^2), so `A` was too small by a geometric amount and F / A too high; #3347 integrates the Tet10 cut's curved edges (`cut_area`, a 3-point degree-2 rule on |J|) and the miss fell to the stress's own discretization error. The test asserts every mount force (`export.json`'s `reactions`, `kind` `mount`).
+`shank stress` line (s / 2 takes about 130 s). The table's first measurement ([#3310]: misses 0.0811 and 0.0229, bound 0.163) summed the corner triangles of the cut, the inscribed 9-gon and 17-gon of the shank's circle (areas below pi r^2), so `A` was too small by a geometric amount and F / A too high; [#3347] integrates the Tet10 cut's curved edges (`cut_area`, a 3-point degree-2 rule on |J|) and the miss fell to the stress's own discretization error. The test asserts every mount force (`export.json`'s `reactions`, `kind` `mount`).
 
 [#2980]: https://github.com/ELEOptics/rumi/issues/2980
 [#3052]: https://github.com/ELEOptics/rumi/issues/3052
@@ -271,8 +339,13 @@ within `MPC_ROUND_OFF_REL * F` (1e-9 N). Command, with the Gmsh and CalculiX too
 [#3227]: https://github.com/ELEOptics/rumi/issues/3227
 [#3228]: https://github.com/ELEOptics/rumi/issues/3228
 [#3244]: https://github.com/ELEOptics/rumi/issues/3244
+[#3310]: https://github.com/ELEOptics/rumi/issues/3310
+[#3347]: https://github.com/ELEOptics/rumi/issues/3347
 [#3390]: https://github.com/ELEOptics/rumi/issues/3390
 [#3399]: https://github.com/ELEOptics/rumi/issues/3399
 [#3409]: https://github.com/ELEOptics/rumi/issues/3409
 [#3448]: https://github.com/ELEOptics/rumi/issues/3448
 [#3474]: https://github.com/ELEOptics/rumi/issues/3474
+[#3571]: https://github.com/ELEOptics/rumi/issues/3571
+[#3592]: https://github.com/ELEOptics/rumi/issues/3592
+[#3613]: https://github.com/ELEOptics/rumi/issues/3613

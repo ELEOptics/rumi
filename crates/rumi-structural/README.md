@@ -3,12 +3,13 @@
 A part of [rumi](https://github.com/ELEOptics/rumi). To use rumi, start with `rumi-fea` (Rust) or `rumi-cli` (command
 line); this page is for people who work on this part.
 
-Linear static thermo-elasticity on a Tet4 or Tet10 mesh, with or without Hex8 and Wedge6 cells: a thermal run's nodal temperatures in, nodal displacements
+Linear static thermo-elasticity on a Tet4 or Tet10 mesh, with or without Hex8, Wedge6 and Pyramid5 cells: a thermal run's nodal temperatures in, nodal displacements
 on tagged faces out, written as a provenance run (ADR-0010) whose upstream is the thermal run. Walking
 skeleton of plan #4. Depends on `rumi-fem`, `rumi-mesh`, `rumi-mesh-gmsh`, `rumi-jobs`, `rumi-core`, and `rumi-validate` (debug
 builds check a split mesh, ADR-0067; the user approved the edge 2026-12-08); never on `rumi-thermal`.
 
 ## Key types
+
 - `run_static(thermal_run, &StaticInput, &StaticOptions, runs_root) -> Result<RunId, Error>`: the one static entry
   point (ADR-0074; it replaced `run_static_with`, `_exporting`, `_opts`, `_general`, `_bonded` and their `_on_mesh`
   forms). Every optional input is a field of `StaticOptions`, whose default is the plain run; a run's inputs, id
@@ -21,9 +22,9 @@ builds check a split mesh, ADR-0067; the user approved the edge 2026-12-08); nev
   on the faces in the plane. Reads the mesh from the thermal run's upstream mesh run with `rumi_mesh_gmsh::open_mesh` (so regions carry
   `names.json`'s names), or takes `options.mesh`, and T from the
   thermal run's `nodal.json`; writes `nodal.json` (`id`, `xyz_mm`, `u_mm`) and `fields.json` (per face tag:
-  `nodes`, `xyz_mm`, `u_mm`), `stress.json` (per cell, in ADR-0058's order: tets, then hexes, then wedges, `id` the
-  position in that order, so the order says the kind: `id`, `region`, `sigma_Pa` (Voigt
-  `[xx, yy, zz, xy, yz, zx]`, `rumi_fem::element_stress`; a hex's or wedge's at its centroid), `von_mises_Pa` and `principal_Pa` (ascending); Tet4
+  `nodes`, `xyz_mm`, `u_mm`), `stress.json` (per cell, in ADR-0058's order: tets, then hexes, then wedges, then
+  pyramids, `id` the position in that order, so the order says the kind: `id`, `region`, `sigma_Pa` (Voigt
+  `[xx, yy, zz, xy, yz, zx]`, `rumi_fem::element_stress`; every cell but a tet gives its centroid stress), `von_mises_Pa` and `principal_Pa` (ascending); Tet4
   stress is constant per element; on a Tet10 mesh it is one stress per tet at its centroid (ADR-0024); a non-finite element stress value is `Error::Failed`, `element stress`; a run
   writes no nodal stress unless `nodal_stress: true`, which adds the per-region nodal stress,
   `stress_nodal.json`, where a non-finite nodal stress value is `Error::Failed`, `nodal stress`; a non-finite u component is `Error::Failed`, `elastic solve`, naming its node and component), `export.json` (ADR-0018: the same per face, with `run`, `upstream` (the thermal
@@ -39,11 +40,11 @@ builds check a split mesh, ADR-0067; the user approved the edge 2026-12-08); nev
   `Error::Failed`, `elastic solve`. Run inputs `rollers`, `material`, `body_force`, `mounts` and `nodal_stress`.
   `nodal_stress: true` also writes `stress_nodal.json` beside `stress.json` (per region: `nodes` ascending and,
   in the same order, `sigma_Pa`, `von_mises_Pa`, `principal_Pa`, each the volume-weighted mean of that region's
-  cells at the node, a hex or wedge with its centroid stress, `rumi_fem::nodal_stress`; an interface node has one
+  cells at the node, every cell but a tet with its centroid stress, `rumi_fem::nodal_stress`; an interface node has one
   value per region); a non-finite value is
   `Error::Failed`, `nodal stress`. `export.json` is unchanged (ADR-0018). `stress_nodal.json` is deprecated
   (the user, 2026-12-08; ADR-0062): use the export's regions (`ExportDetail::Regions`), whose `sigma_Pa` is each
-  tet's stress taken at the node (a hex or wedge gives its centroid stress); the mean of centroid stresses reads low on a face under bending (0.56 of
+  tet's stress taken at the node (every cell but a tet gives its centroid stress); the mean of centroid stresses reads low on a face under bending (0.56 of
   the face's stress on the window of `tests/window_pressure.rs`). It is still written, unchanged, when asked for.
 - `options.mesh: Option<&VolumeMesh>`: the caller opens the thermal run's one upstream mesh run by its mesher
   (`rumi_mesh_gmsh::open_mesh`, `rumi_mesh_inhouse::open_mesh`) and passes it; the run, files and refusals are
@@ -54,8 +55,7 @@ builds check a split mesh, ADR-0067; the user approved the edge 2026-12-08); nev
 - `time: Option<Time>` and `stored_time(&Run, Option<Time>) -> Result<Option<String>, Error>`: a thermal run made by
   `rumi-thermal-transient` needs a `time` whose key (Rust's `{}` text of the `f64`) is in its `times.json` `keys`, and the
   structural run reads `t/<key>/nodal.json` and adds the run input `time` (the key); any other thermal run refuses a
-  time. Each refusal is `Error::Failed { what: "time" }` (`thermal run <id> is transient: time_s is required;
-  stored: 5, 20`, `time_s 7 is not stored; stored: 5, 20`, `time_s given to a steady thermal run`), checked after the
+  time. Each refusal is `Error::Failed { what: "time" }` (`thermal run <id> is transient: time_s is required; stored: 5, 20`, `time_s 7 is not stored; stored: 5, 20`, `time_s given to a steady thermal run`), checked after the
   run is opened and before the `stale run` check; a `times.json` that does not read or parse is `io`. With no time,
   a steady run keeps its id.
 - `Mount`: `Face { name, u }` (every node of the boundary tag `name`, mid-edge nodes of a Tet10 mesh included, Gmsh: `names.json`'s name or `gmsh:<id>`; in-house: `brep:<i>`, `brep:<k>:<i>` or a face's own tag) or
@@ -79,10 +79,11 @@ let run = run_static(
     root,
 )?; // the run dir holds nodal.json, fields.json, stress.json, export.json, result.vtk
 ```
+
 - `options.export: ExportDetail`: `export.json` carrying as much as the `ExportDetail` asks (ADR-0062; re-exported from
   `rumi-mesh`). `Faces` is the same run, id and bytes. `Stress` adds, per face, its `region`, the `T_K` the run
   was solved with and `sigma_Pa` (each of the region's tets' stress evaluated at the node itself and each of its
-  hexes' and wedges' centroid stress, their volume-weighted mean, `rumi_fem::stress_at_nodes`: on a face of tets,
+  other cells' centroid stress, their volume-weighted mean, `rumi_fem::stress_at_nodes`: on a face of tets,
   the stress on the face; `stress_nodal.json` keeps the mean of centroid
   stresses, `rumi_fem::nodal_stress`), and per region
   `peak_tensile_Pa` (the largest principal stress of that stress over its nodes) and `peak_tensile_node`, and `reactions`:
@@ -106,9 +107,9 @@ let run = run_static(
     its region's `density × g` (`rumi_fem::ExtraLoads::tet_body_force`), on top of `StaticInput::body_force`. A
     region with no density, or a density for no region, is `Error::Failed`, `material`; a non-finite `g` or a
     negative or non-finite density is `Error::Failed`, `gravity`.
-  Each is a run input (`pressure`, sorted by face; `gravity`) only when given, so a run without them keeps its
-  id. The stress and the export's `reactions` come from the solve with the loads (`rumi_fem::reactions_with`):
-  a support's reaction balances the pressure and the weight it carries.
+    Each is a run input (`pressure`, sorted by face; `gravity`) only when given, so a run without them keeps its
+    id. The stress and the export's `reactions` come from the solve with the loads (`rumi_fem::reactions_with`):
+    a support's reaction balances the pressure and the weight it carries.
 - `constraints(&VolumeMesh, rollers, mounts) -> Result<Vec<(usize, Axis, Length)>, Error>`: the eliminated
   `(node, axis, u_mm)` list `run_static` solves with (rollers first, u zero, then mounts in order, each
   component once; wraps `mount::resolve_owned`), with the same `Error::Failed` cases (`face selection` for a roller
@@ -156,8 +157,7 @@ let run = run_static(
   solved with `rumi_fem::solve_elastic_constrained`; a slave node
   carries no reaction (`reactions_constrained`). `ties` is the run input `ties` only when not empty, so with none the
   run keeps its id (`src/lib.rs` tests `no_ties_keeps_the_run_id_and_writes_no_input`). `Error::Failed` (`tie`): a
-  slave node component a roller or mount also holds (`slave node <i> of tie <slave>→<master> is also held by mount
-  <name or index> or roller <index> (component <c>)`), a slave node two ties share (names both), a row clash the solve finds, and what `tie_rows` refuses (a
+  slave node component a roller or mount also holds (`slave node <i> of tie <slave>→<master> is also held by mount <name or index> or roller <index> (component <c>)`), a slave node two ties share (names both), a row clash the solve finds, and what `tie_rows` refuses (a
   slave off every master face's plane by more than `COINCIDENT` or beside every master face by more than the tie's
   reach, `TIE_REACH` times the nearest edge; an unknown tag). `Error::NotImplemented`: a tie with a non-empty `general`, and a
   master quad off its plane by more than `COINCIDENT` (row AY); a master quad is interpolated bilinearly. `tests/tied_bar.rs` is the Tet10 bar of two blocks (O1, O4).
@@ -177,8 +177,7 @@ let run = run_static(
 - `FacePlane`, `Axis`: re-exports from `rumi-mesh`. `RunId`: re-export of `rumi_jobs::RunId`.
 - Modes (roadmap row `modal`, ADR-0066): `run_modal(mesh_run, &ModalInput, runs_root) -> Result<RunId, Error>`
   opens a Gmsh mesh run and calls `run_modal_on_mesh(mesh, mesh_run, &ModalInput, runs_root)`, a run of tool
-  `rumi-modal` whose upstream is the mesh run. `ModalInput { materials, density, rollers, mounts, modes,
-  base_shake: Option<&BaseShake> }`: the supports hold components (a mount that moves one is refused, `mount`);
+  `rumi-modal` whose upstream is the mesh run. `ModalInput { materials, density, rollers, mounts, modes, base_shake: Option<&BaseShake> }`: the supports hold components (a mount that moves one is refused, `mount`);
   run inputs `material` (e and ν only), `density`, `rollers`, `mounts`, `modes` and, when given, `base_shake`.
   It writes `modes.json` (`total_mass_kg`, `rigid_modes`, `iterations`, per mode `frequency_Hz`,
   `participation`, `effective_mass_kg` and the cumulative `effective_mass_fraction`, and with a shake
@@ -188,13 +187,18 @@ let run = run_static(
   positive), `modes` (0), `base shake` (`BaseShake::check`), `mount`; refused with no run left:
   `modal solve`, and `base shake` for a body with a rigid-body mode. `BaseShake`, `Spectrum`, `Modes`,
   `MassQuadrature` and `solve_modes_with` are re-exports from `rumi-fem`.
-- Hexes and wedges (ADR-0058, plan 3390): every file a run writes covers them (`stress.json`,
-  `stress_nodal.json`, `fields.json` with quad faces, `export.json` at each detail, `reactions` included, and
-  `result.vtk`), with rollers, mounts, ties and the uniform `body_force`. The tet-only loads are
+- Hexes, wedges and pyramids (ADR-0058, ADR-0106, plans 3390 and 3571): every file a run writes covers them
+  (`stress.json`, `stress_nodal.json`, `fields.json` with quad faces, `export.json` at each detail, `reactions`
+  included, and `result.vtk`), with rollers, mounts, ties and the uniform `body_force`. Where a Tet10 shares an edge
+  with a hex, wedge or pyramid, the run adds the rows of `rumi_fem::shared_edge_rows` itself (the edge's mid-edge
+  node is the mean of its two ends) to the solve and the reactions; they follow from the mesh, so they are no run
+  input and no file. A roller or mount on such a node is `Error::Failed` (`mount`) naming the node, the support and
+  the edge's ends, before the run starts (`tests/joined_bar.rs`). The tet-only loads are
   `Error::NotImplemented` naming the load, before any run is opened or solved: `pressure` (on a tag with quads,
   and on a triangle tag too), `gravity` (a per-tet body force), `bonds`, `pretension` and a non-empty `general`.
 
 ## Test
+
 `cargo test -p rumi-structural`. The acceptance tests `tests/o2_free_expansion.rs` (plan #4) and
 `tests/o4_gravity_column.rs` (plan #25 O4: the bar on three rollers, ν = 0, under b = (0, 0, −ρ|g|), against
 the column sag −ρ|g|·(L·z − z²/2)/E) run `rumi-thermal` (a dev-dependency) to make the thermal run, so they need `gmsh` on `PATH`

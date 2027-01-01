@@ -595,13 +595,16 @@ fn thermal_matches_calculix_on_the_same_mesh() {
     for tag in OPT {
         let nodes = corner_mesh.face_nodes(tag, false);
         assert!(!nodes.is_empty(), "{tag} has no nodes");
+        let mut largest = 0.0_f64;
         for n in nodes {
             let (ours, theirs) = (ours[n].value(), ccx.temperature[n].value());
+            largest = largest.max((ours - theirs).abs());
             assert!(
                 (ours - theirs).abs() <= tol,
                 "{tag} node {n}: {ours} against {theirs}"
             );
         }
+        println!("{tag}: largest temperature difference {largest:e} K");
     }
 }
 
@@ -610,7 +613,6 @@ fn thermal_matches_calculix_on_the_same_mesh() {
 /// value extrapolated.
 /// oracle: metamorphic R9's band (roadmap R9, ADR-0086)
 #[test]
-#[ignore = "#3592: structural_static does not take a mesh with pyramids yet"]
 fn structure_is_within_r9s_band_of_the_all_tet_run() {
     assert_within_r9s_band(&runs("hex_cooke_structural"), "u_mm");
 }
@@ -732,7 +734,6 @@ fn static_case() -> rumi_ccx::StaticCase {
 /// the `structural_static` tool's `nodal.json`, node for node, so the tool's result is the one compared.
 /// oracle: reference CalculiX 2.23 `C3D10`, `C3D8` and `C3D6`
 #[test]
-#[ignore = "#3592: structural_static does not take a mesh with pyramids yet"]
 fn structure_matches_calculix_on_the_same_mesh() {
     let root = runs("hex_cooke_structural_ccx");
     let mesh = mesh_request(H_MM, true);
@@ -793,15 +794,17 @@ fn structure_matches_calculix_on_the_same_mesh() {
     for tag in OPT {
         let nodes = solved.face_nodes(tag, true);
         assert!(!nodes.is_empty(), "{tag} has no nodes");
-        let (mut apart, mut size) = (0.0, 0.0);
+        let (mut apart, mut size, mut largest) = (0.0, 0.0, 0.0_f64);
         for n in nodes {
             let difference: [f64; 3] =
                 std::array::from_fn(|i| ours[n][i].value() - theirs[n][i].value());
             apart += norm(difference).powi(2);
             size += norm(theirs[n].map(|c| c.value())).powi(2);
+            largest = largest.max(norm(difference));
         }
         let rel = (apart / size).sqrt();
         println!("{tag}: relative L2 difference {rel:e}");
+        println!("{tag}: largest displacement difference {largest:e} mm");
         assert!(rel <= tol, "{tag}: relative L2 {rel:e} against {tol:e}");
     }
 }
