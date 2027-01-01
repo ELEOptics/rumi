@@ -1,7 +1,7 @@
 # Plan #3682: Modal covariance
 
 Status: approved 2027-01-01
-Branch: `plan/3682-modal-covariance` PR: pending. Depends on: none. Roadmap: none
+Branch: `plan/3682-modal-covariance` PR: #3686. Depends on: none. Roadmap: none
 Course check: none — one additive readout. Switch signal: changes to existing RMS or unit behavior.
 
 ## Problem
@@ -32,13 +32,14 @@ Expose individual checked entries to avoid exposing matrix storage or inventing 
 
 ## Milestones
 
-### M1: Modal covariance
+### M1: Modal covariance ✅ done 2027-01-01
 
 Demo: run the two-mode acceptance test. Proves O1.
 
 | Issue | Work item | Approach | Files | Test | After |
 | -- | -- | -- | -- | -- | -- |
-| #3684 | Read one covariance | Read stored entries because reconstruction loses precision | shake.rs | RMS projection | #3683 |
+| #3684 | Read one covariance | Read stored entries because reconstruction loses precision | `crates/rumi-fem/src/shake.rs`, `crates/rumi-fem/tests/base_shake.rs` | RMS projection | #3683 |
+| #3685 | Document the accessor in the response summary | State the unit, mode order and missing entries because review round 1 found them omitted | `crates/rumi-fem/README.md` | none: documentation | #3684 |
 
 ## Risks and spikes
 
@@ -51,3 +52,7 @@ Check metre versus millimetre scaling and invalid indices.
 - 2027-01-01 Automated M1 demo passed. The two-mode test reproduces the single-mode and mixed RMS projections from the signed entries and rejects invalid indices. Review found one documentation omission. #3685 updated the response summary and the second review returned zero findings. The solver and RMS implementation are unchanged.
 
 - 2027-01-01 #3687 (user): merge
+
+- 2027-01-01 headless: review M1 round 2 (d25bac81..d7d44515, the whole range, since round 1's comment names none), 0 blocking, nothing pulled in. CR #3683 resolved. Its one backlog finding, this file's missing PR number and #3685 row, is fixed in this commit (row: milestone acceptance within the plan).
+
+- 2027-01-01 headless: M1 accepted; O1 rests on the variance identity, a machine oracle (row: milestone acceptance within the plan).
