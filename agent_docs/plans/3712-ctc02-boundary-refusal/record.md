@@ -18,13 +18,17 @@
   change it. Which earlier operation (point insertion, segment recovery, step 5's flips, another patch's 6.2) made that
   diagonal: not measured.
 - The refused point is 0.41 mm from (244.15, 71.33, -167.47) mm. Node 406, a corner of C's triangle, is one of the two
-  surface nodes 0.000086 mm apart there (#3693). Whether they matter to the cause: not measured.
+  surface nodes 0.000086 mm apart there (#3693).
+- **That tiny edge sets the refusal off** (the second comment on #3694; not run by this plan): on `main` with one
+  surface node on the edge instead of two (a prototype for #3693, nothing else changed), the part meshes at 0.035
+  (2,068,421 nodes, smallest angle 1.5 degrees, `under-bar`). The check stays wrong: it would still refuse the
+  twelve nodes below. How the two nodes lead recovery to the other diagonals: not measured.
 
 ## The smallest input (#3714)
 
 Test `probe_two_quads_on_the_other_diagonal` in `probe.patch`: twelve nodes with the dump's coordinates (six surface
-nodes, six added points), four surface triangles (three of `brep:368`, one of `brep:23`), thirteen reported triangles.
-Only two diagonals differ from the edge splits' (node numbers of the test): 7-11 for 6-10 (B) and 8-10 for 7-9 (C).
+nodes, six added points), four surface triangles (three of `brep:368`, one of `brep:23`), sixteen reported
+triangles (thirteen of `brep:368`, three of `brep:23`). Only two diagonals differ from the edge splits' (node numbers of the test): 7-11 for 6-10 (B) and 8-10 for 7-9 (C).
 
 | Boundary given to `check_boundary` | Answer |
 | -- | -- |
@@ -86,7 +90,10 @@ any input the trial should refuse and does not.
   `fixtures/repro/` with its line in `tests/repro.rs`.
 - **Smallest failing test:** the twelve-node input above, expected to pass; with it, a point moved off its edge and a
   flipped triangle, both still refused.
-- **Done when:** the part at 0.035 meshes or fails for another reason.
+- **Done when:** the twelve-node test passes, and the part's boundary at 0.035 passes with both of #3693's nodes still
+  present.
+- **Relation to #3693:** its one-node prototype alone makes the part mesh (#3694), so "the part meshes" would not show
+  this fix, and the check would still refuse the twelve nodes.
 - **Order:** after #3571 (row AY), which edits the same `lib.rs`.
 - **Left open:** #3303's own case, two wall swaps across different surface triangles.
 
