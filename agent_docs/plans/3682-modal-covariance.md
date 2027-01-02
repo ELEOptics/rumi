@@ -1,6 +1,6 @@
 # Plan #3682: Modal covariance
 
-Status: approved 2027-01-01
+Status: done 2027-01-01
 Branch: `plan/3682-modal-covariance` PR: #3686. Depends on: none. Roadmap: none
 Course check: none — one additive readout. Switch signal: changes to existing RMS or unit behavior.
 
@@ -56,3 +56,9 @@ Check metre versus millimetre scaling and invalid indices.
 - 2027-01-01 headless: review M1 round 2 (d25bac81..d7d44515, the whole range, since round 1's comment names none), 0 blocking, nothing pulled in. CR #3683 resolved. Its one backlog finding, this file's missing PR number and #3685 row, is fixed in this commit (row: milestone acceptance within the plan).
 
 - 2027-01-01 headless: M1 accepted; O1 rests on the variance identity, a machine oracle (row: milestone acceptance within the plan).
+
+- 2027-01-01 headless: caught up with `origin/main` (498a3e2d) by merge 2c7c60ce, no conflicts. Every step of the full `scripts/check.sh` was green on it, run side by side. `CLAUDE.md` commands re-verified: `rumi tools` lists the tools, the workspace's bins build, and the named scripts and docs exist; `scripts/setup.sh` and the Onshape script were not run.
+
+- 2027-01-01 headless: Status done; the plan has no roadmap row to mark (row: milestone acceptance within the plan).
+
+- 2027-01-01 headless: merge through merge.sh, as the user answered on #3687 (row: Merge a plan PR that `director/merge.sh` accepts).
