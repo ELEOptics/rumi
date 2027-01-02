@@ -5,7 +5,7 @@
 
 use std::f64::consts::PI;
 
-use rumi_core::{Acceleration, AccelerationPsd, Frequency, Length, Ratio};
+use rumi_core::{Acceleration, AccelerationPsd, Area, Frequency, Length, Ratio};
 
 use crate::{Error, Modes};
 
@@ -147,6 +147,18 @@ impl ShakeResponse {
     /// The RMS of the base acceleration over the band, `√∫ S df`.
     pub fn input_rms(&self) -> Acceleration {
         Acceleration::new(self.input_mean_square.sqrt())
+    }
+
+    /// Signed covariance `E[q_i q_j]` in mm² for two zero-based indices in the
+    /// original [`Modes`] order. Returns `None` if either index is out of range.
+    pub fn modal_covariance(&self, i: usize, j: usize) -> Option<Area> {
+        if i >= self.count || j >= self.count {
+            return None;
+        }
+        let square_meter = Length::from_m(1.0).value().powi(2);
+        Some(Area::new(
+            self.covariance[i * self.count + j] * square_meter,
+        ))
     }
 
     /// The RMS, per component, of the relative displacement `Σ_i shape[i] q_i`, for `shape[i]` mode

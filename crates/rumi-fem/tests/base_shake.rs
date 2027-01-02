@@ -413,3 +413,34 @@ fn bad_shakes_are_refused() {
         .expect_err("one coefficient for two modes");
     assert!(matches!(err, Error::BaseShake { .. }), "{err:?}");
 }
+
+/// oracle: property (plan #3682) the variance of q₁ ± q₂ is C₁₁ + C₂₂ ± 2C₁₂.
+/// Opposite participation in the two close modes makes their covariance negative.
+#[test]
+fn modal_covariance_matches_two_mode_rms_projections_in_square_millimeters() {
+    let modes = synthetic(&[100.0, 105.0], &[[1.0, 0.0, 0.0], [-0.5, 0.0, 0.0]]);
+    let shake = BaseShake {
+        direction: X,
+        damping: Ratio::new(0.02),
+        spectrum: flat(20.0, 2000.0, 0.04),
+    };
+    let response = base_shake(&modes, &shake).expect("response");
+    let entry = |i, j| -> rumi_core::Area { response.modal_covariance(i, j).expect("mode pair") };
+    let a = entry(0, 0).value();
+    let b = entry(1, 1).value();
+    let cross = entry(0, 1).value();
+    assert!(cross < 0.0);
+    assert_eq!(entry(0, 1), entry(1, 0));
+
+    for sign in [1.0, -1.0] {
+        let shape = [[1.0, 0.0, 1.0], [0.0, 1.0, sign]].map(|v| v.map(Ratio::new));
+        let rms = response.rms(&shape).expect("RMS projections");
+        for (variance, length) in [a, b, a + b + 2.0 * sign * cross].into_iter().zip(rms) {
+            let expected = length.value().powi(2);
+            assert!((variance - expected).abs() <= SHAKE_QUADRATURE_REL * expected);
+        }
+    }
+    for (i, j) in [(2, 0), (0, 2), (usize::MAX, 1), (1, usize::MAX)] {
+        assert_eq!(response.modal_covariance(i, j), None);
+    }
+}
