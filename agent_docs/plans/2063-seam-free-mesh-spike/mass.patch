@@ -1,0 +1,149 @@
+--- a/crates/rumi-brep/src/mass.rs
++++ b/crates/rumi-brep/src/mass.rs
+@@ -7,7 +7,7 @@
+ 
+ use rumi_core::Error;
+ use rumi_core::tolerance::KNOT_ROUND_OFF;
+-use rumi_core::units::{Area, Length, Param, Point3, Ratio, Volume};
++use rumi_core::units::{Area, Length, Param, Point2, Point3, Ratio, Volume};
+ 
+ use crate::query::surface_periods;
+ use crate::{Brep, Face, FaceId, LoopId, SolidId};
+@@ -768,9 +768,57 @@
+         let t = self.brep.trim(id);
+         let c = self.brep.curve2d(t.curve);
+         let (a, z) = (t.domain.0.value(), t.domain.1.value());
++        let slack = t.tolerance.map(|tol| tol.param().value());
++        self.along(c, a, z, shift, slack)
++    }
++
++    /// A loop's first point and its last, in `(u, v)` with `shift` added (a loop that closes has them equal; one
++    /// that closes by whole periods has them a whole period apart in a closed direction).
++    fn ends(&self, id: LoopId, shift: [f64; 2]) -> Result<([f64; 2], [f64; 2]), Error> {
++        let l = self.brep.loop_(id);
++        let at = |t: crate::TrimId, last: bool| -> Result<[f64; 2], Error> {
++            let t = self.brep.trim(t);
++            let s = if last { t.domain.1 } else { t.domain.0 };
++            let q = self
++                .brep
++                .curve2d(t.curve)
++                .evaluate(s)
++                .map_err(|e| failed(format!("pcurve: {e}")))?;
++            Ok([q.x.value() + shift[0], q.y.value() + shift[1]])
++        };
++        match (l.trims.first(), l.trims.last()) {
++            (Some(a), Some(z)) => Ok((at(*a, false)?, at(*z, true)?)),
++            _ => Err(failed("a loop has no trims".to_string())),
++        }
++    }
++
++    /// `integral F dv` along the straight `(u, v)` segment `a` to `b`: the cut's term.
++    fn segment(&self, a: [f64; 2], b: [f64; 2], slack: [f64; 2]) -> Result<Sums, Error> {
++        let q = |p: [f64; 2]| Point2 {
++            x: Length::new(p[0]),
++            y: Length::new(p[1]),
++        };
++        let line = rumi_nurbs::Curve2D::new(
++            1,
++            [0.0, 0.0, 1.0, 1.0].map(Param::new).to_vec(),
++            vec![q(a), q(b)],
++            None,
++        )
++        .map_err(|e| failed(format!("cut: {e}")))?;
++        self.along(&line, 0.0, 1.0, [0.0; 2], slack)
++    }
++
++    /// `integral F dv` along the piece `[a, z]` of a pcurve, with `shift` added to its points.
++    fn along(
++        &self,
++        c: &rumi_nurbs::Curve2D,
++        a: f64,
++        z: f64,
++        shift: [f64; 2],
++        slack: [f64; 2],
++    ) -> Result<Sums, Error> {
+         let (p, q) = self.degrees;
+         let rule = rule_for((c.degree() * (3 * p + 3 * q)).div_ceil(2) + EXTRA_POINTS);
+-        let slack = t.tolerance.map(|tol| tol.param().value());
+         let mut acc = [0.0; COMPONENTS];
+         for w in self.cuts(c, a, z, shift)?.windows(2) {
+             if w[1] <= w[0] {
+@@ -802,14 +850,74 @@
+     let sigma = if f.reversed { -1.0 } else { 1.0 };
+     let integrator = FaceIntegrator::new(brep, f)?;
+     let mut raw = [0.0; COMPONENTS];
+-    for l in &f.loops {
++    let add = |raw: &mut Sums, x: Sums| {
++        for (r, x) in raw.iter_mut().zip(x) {
++            *r += x;
++        }
++    };
++    // Scratch (plan #2063, item #2069): a loop with no seam trim behind it closes by a whole period, so its two
++    // ends are a period apart in a closed direction. Two such loops are joined by the cut: a straight `(u, v)`
++    // segment from the first's end to the second's start (the second moved by whole periods to be near), and
++    // the way back from the second's end to the first's start. Those two segments are what the seam's two trims
++    // contribute today.
++    let mut shifts = Vec::new();
++    let mut turning = Vec::new();
++    for (i, l) in f.loops.iter().enumerate() {
+         let shift = integrator.loop_shift(*l)?;
+-        for t in &brep.loop_(*l).trims {
+-            for (r, x) in raw.iter_mut().zip(integrator.trim(*t, shift)?) {
+-                *r += x;
++        let (s, e) = integrator.ends(*l, shift)?;
++        let whole =
++            (0..2).any(|k| integrator.period[k].is_some_and(|p| (e[k] - s[k]).abs() > p / 2.0));
++        if whole {
++            turning.push((i, s, e));
++        }
++        shifts.push(shift);
++    }
++    if turning.len() > 2 || turning.len() == 1 {
++        return Err(failed(format!(
++            "face {}: {} loops close by a whole period; the cut joins two",
++            id.index(),
++            turning.len()
++        )));
++    }
++    let mut cut = None;
++    if let [(_, _, ea), (ib, sb, eb)] = turning[..] {
++        let (ia, sa) = (turning[0].0, turning[0].1);
++        // The cut closes the contour only if the two loops turn opposite ways in one shared closed direction that both travel more than half a period in.
++        let opposite = (0..2).any(|k| {
++            integrator.period[k].is_some_and(|p| (ea[k] - sa[k]).abs() > p / 2.0 && (eb[k] - sb[k]).abs() > p / 2.0)
++                && (ea[k] - sa[k]) * (eb[k] - sb[k]) < 0.0
++        });
++        if !opposite {
++            return Err(failed(format!(
++                "face {}: the two loops that close by a whole period do not turn opposite ways in a closed direction",
++                id.index()
++            )));
++        }
++        let mut m = [0.0; 2];
++        for k in 0..2 {
++            if let Some(p) = integrator.period[k] {
++                m[k] = ((ea[k] - sb[k]) / p).round() * p;
+             }
++        }
++        shifts[ib] = [shifts[ib][0] + m[0], shifts[ib][1] + m[1]];
++        let sb = [sb[0] + m[0], sb[1] + m[1]];
++        let eb = [eb[0] + m[0], eb[1] + m[1]];
++        let first = brep.loop_(f.loops[ia]).trims[0];
++        let slack = brep.trim(first).tolerance.map(|tol| tol.param().value());
++        cut = Some((
++            integrator.segment(ea, sb, slack)?,
++            integrator.segment(eb, sa, slack)?,
++        ));
++    }
++    for (i, l) in f.loops.iter().enumerate() {
++        for t in &brep.loop_(*l).trims {
++            add(&mut raw, integrator.trim(*t, shifts[i])?);
+         }
+     }
++    if let Some((there, back)) = cut {
++        add(&mut raw, there);
++        add(&mut raw, back);
++    }
+     // The loops run counter-clockwise (outer) on a face that is not reversed and clockwise on a reversed one
+     // (spec E3-05, Inputs), so `sigma` times their signed `(u, v)` area is the positive area of the domain.
+     let uv_area = sigma * raw[8];

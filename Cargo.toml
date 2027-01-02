@@ -1,0 +1,61 @@
+[workspace]
+resolver = "2"
+# Each plan adds the crates it creates (crates/<name>, package name = dir name; scripts/check.sh relies on it).
+# Target set: README.md layer diagram. A "crates/*" glob errors while crates/ is empty.
+members = ["crates/rumi-brep", "crates/rumi-ccx", "crates/rumi-cli", "crates/rumi-core", "crates/rumi-fea", "crates/rumi-fem", "crates/rumi-jobs", "crates/rumi-kinematic", "crates/rumi-materials", "crates/rumi-mesh", "crates/rumi-mesh-gmsh", "crates/rumi-mesh-inhouse", "crates/rumi-mesh-score", "crates/rumi-mesh-surf", "crates/rumi-mesh-tet", "crates/rumi-nurbs", "crates/rumi-parts", "crates/rumi-predicates", "crates/rumi-step", "crates/rumi-structural", "crates/rumi-thermal", "crates/rumi-validate"]
+
+[workspace.package]
+version = "0.1.0"   # one version for every crate; the `=` versions below follow it (ADR-0102)
+edition = "2024"
+license = "Apache-2.0"   # ADR-0096
+publish = true   # crates.io, by hand: dev_docs/releasing.md (ADR-0102)
+repository = "https://github.com/ELEOptics/rumi"
+rust-version = "1.88"   # rmcp 3.5.1 needs 1.88
+
+[workspace.dependencies]
+# Verify every version before first use (E0-01). Do not guess.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"       # verified 2026-09-26: 0.11.0, rust-version 1.85
+schemars = "0.8"
+thiserror = "2"
+nalgebra = "0.33"
+faer = { version = "0.24.4", default-features = false, features = ["std", "sparse-linalg"] }  # verified 2026-09-26: 0.24.4, MIT, rust-version 1.84
+robust = "1"
+spade = "2.15.1"     # verified 2026-10-24: 2.15.1; floor raised 2026-12-08 (an older resolve changes the in-house surface mesh), MIT OR Apache-2.0; rumi-mesh-surf's per-face CDT (spec E4-05, ADR-0031)
+proptest = "1"
+num-rational = "0.4"
+rmcp = "3.5.1"     # official Rust MCP SDK; verified 2026-10-13: 3.5.1, Apache-2.0, rust-version 1.88. Features per crate (transport-io is not a default)
+tokio = { version = "1", features = ["rt", "macros", "io-std"] }
+truck-geometry = "0.5.0"   # verified 2026-10-15: 0.5.0, Apache-2.0; dev-dependency of rumi-nurbs only (O3/O4 oracle, spec E1-05)
+
+# rumi's own crates, for [dependencies]. The versions are exact: a run is reused by the build rumi-jobs records, which
+# names every crate's source only when they are all of one release (ADR-0102). A [dev-dependencies] entry gives the
+# path alone: cargo then leaves it out of the published crate, and test-only cycles don't block publishing.
+rumi-brep = { path = "crates/rumi-brep", version = "=0.1.0" }
+rumi-core = { path = "crates/rumi-core", version = "=0.1.0" }
+rumi-fem = { path = "crates/rumi-fem", version = "=0.1.0" }
+rumi-jobs = { path = "crates/rumi-jobs", version = "=0.1.0" }
+rumi-kinematic = { path = "crates/rumi-kinematic", version = "=0.1.0" }
+rumi-materials = { path = "crates/rumi-materials", version = "=0.1.0" }
+rumi-mesh = { path = "crates/rumi-mesh", version = "=0.1.0" }
+rumi-mesh-gmsh = { path = "crates/rumi-mesh-gmsh", version = "=0.1.0" }
+rumi-mesh-inhouse = { path = "crates/rumi-mesh-inhouse", version = "=0.1.0" }
+rumi-mesh-surf = { path = "crates/rumi-mesh-surf", version = "=0.1.0" }
+rumi-mesh-tet = { path = "crates/rumi-mesh-tet", version = "=0.1.0" }
+rumi-nurbs = { path = "crates/rumi-nurbs", version = "=0.1.0" }
+rumi-parts = { path = "crates/rumi-parts", version = "=0.1.0" }
+rumi-predicates = { path = "crates/rumi-predicates", version = "=0.1.0" }
+rumi-step = { path = "crates/rumi-step", version = "=0.1.0" }
+rumi-structural = { path = "crates/rumi-structural", version = "=0.1.0" }
+rumi-thermal = { path = "crates/rumi-thermal", version = "=0.1.0" }
+rumi-validate = { path = "crates/rumi-validate", version = "=0.1.0" }
+
+# Dev builds stay debug (assertions and overflow checks on, stated explicitly) but are optimised
+# workspace-wide. Measured in spike #2439: O2 1950 -> 310 s, fixtures suite 1718 -> 805 s, cold
+# build 80 s (CR #2438, #2439). Supersedes the per-package opt-level entries for rumi-nurbs,
+# rumi-brep and rumi-mesh-surf (CR #1163, #1164), now redundant.
+[profile.dev]
+opt-level = 2
+debug-assertions = true
+overflow-checks = true

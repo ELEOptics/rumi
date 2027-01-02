@@ -1,0 +1,19 @@
+[package]
+name = "rumi-fem"
+version.workspace = true
+description = "Finite elements for heat conduction and linear elasticity: assembly, constraints, sparse direct solves and natural frequencies. Part of rumi: start with rumi-fea or rumi-cli"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+faer = { workspace = true }
+rumi-core = { workspace = true }
+rumi-mesh = { workspace = true }
+rumi-predicates = { workspace = true }
+
+[dev-dependencies]
+rumi-mesh-gmsh = { path = "../rumi-mesh-gmsh" }
+rumi-validate = { path = "../rumi-validate" }

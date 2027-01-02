@@ -1,0 +1,18 @@
+[package]
+name = "rumi-validate"
+version.workspace = true
+description = "Checks solids and meshes for broken topology and bad elements. Part of rumi: start with rumi-fea or rumi-cli"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rumi-brep = { workspace = true }
+rumi-core = { workspace = true }
+rumi-mesh = { workspace = true }
+rumi-predicates = { workspace = true }
+
+[dev-dependencies]
+rumi-nurbs = { path = "../rumi-nurbs" }

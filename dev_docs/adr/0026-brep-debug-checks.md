@@ -1,0 +1,1 @@
+../../agent_docs/adr/0026-brep-debug-checks.md

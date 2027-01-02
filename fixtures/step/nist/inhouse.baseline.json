@@ -1,0 +1,20 @@
+{
+  "per_diagonal": 0.05,
+  "cpu_s": 300,
+  "models": {
+    "nist_ctc_01_asme1_rd": "over-budget",
+    "nist_ctc_03_asme1_rc": "under-bar",
+    "nist_ctc_05_asme1_rd": "refused:mesh-surf gap",
+    "nist_ftc_06_asme1_rd": "over-budget",
+    "nist_ftc_07_asme1_rd": "refused:mesh-surf face",
+    "nist_ftc_09_asme1_rd": "pass",
+    "nist_ftc_10_asme1_rb": "over-budget",
+    "nist_ftc_11_asme1_rb": "pass"
+  },
+  "sizes": {
+    "nist_ftc_09_asme1_rd": {
+      "mm": 1.76784,
+      "rule": "1 x the thinnest wall: the pocket floors brep:144 and brep:145, planar at y = 1.76784 mm, over brep:0 at y = 0 (CR #3319, the user's \"I accept c for ftc_09\", 2026-12-15)"
+    }
+  }
+}

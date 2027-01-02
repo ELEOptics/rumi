@@ -1,0 +1,45 @@
+# CI runs scripts/check.sh, nothing else: new checks go there (predicate lint and test immutability are in it), and the
+# tools they need go in scripts/setup.sh.
+# Nightly corpus.yml arrives with E1-08.
+name: ci
+# Every pull request, and main after a merge, once the repository is public (human, 2026-12-26): GitHub limits its
+# runners for a private repository and not for a public one. While it is private the job is skipped and uses no minutes.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+# A pull request can bring anyone's code: a read-only token, no secrets, and never pull_request_target.
+permissions:
+  contents: read
+  pull-requests: read # check-immutable.sh reads the label that approves a changed test
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  check:
+    if: ${{ !github.event.repository.private }}
+    # Linux, because GitHub is often out of Macs and then fails the run after 15 minutes (ADR-0103). The version is fixed:
+    # rumi-mesh-inhouse's identity.rs depends on its C library.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 } # check-immutable.sh compares with main
+      - run: rustup toolchain install # the version in rust-toolchain.toml
+      # What Gmsh's library and its Latin-1 test need (CONTRIBUTING.md has the same list).
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends locales libglu1-mesa libgl1 libxrender1 libxcursor1 libxfixes3 libxext6 libxft2 libfontconfig1 libxinerama1 libx11-6 libgomp1
+          sudo locale-gen en_US
+      # uv and micromamba, which scripts/setup.sh takes from Homebrew on a Mac.
+      - run: |
+          pipx install uv==0.12.21
+          curl -fsSL -o "$RUNNER_TEMP/micromamba" https://github.com/mamba-org/micromamba-releases/releases/download/2.10.0-1/micromamba-linux-64
+          echo "73ffc9f5294c552c6abf3c647a014e3076a19e6dccd01286302e923a1cba9d1d  $RUNNER_TEMP/micromamba" | sha256sum -c
+          sudo install "$RUNNER_TEMP/micromamba" /usr/local/bin/micromamba
+      - run: scripts/setup.sh
+      - run: echo "$PWD/tools/oracle-gmsh/.venv/bin" >> "$GITHUB_PATH"
+      # Without debug information, which takes most of the test build's space: the machine has 14 GB of disk.
+      - run: scripts/check.sh
+        env: { CARGO_PROFILE_DEV_DEBUG: "0", CARGO_INCREMENTAL: "0", GH_TOKEN: "${{ github.token }}" }

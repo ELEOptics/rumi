@@ -1,0 +1,105 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "FieldExport",
+  "description": "A run's fields on its boundary faces (ADR-0018), written as `export.json` in the run directory.",
+  "type": "object",
+  "required": [
+    "faces",
+    "frame",
+    "run",
+    "upstream",
+    "version"
+  ],
+  "properties": {
+    "faces": {
+      "description": "Each boundary face tag (`<region>:<face>` when named, else `gmsh:<id>`; or, from an in-house mesh, `brep:<i>`, `brep:<k>:<i>` or a face's own tag) to its fields.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/FaceField"
+      }
+    },
+    "frame": {
+      "description": "The frame of `xyz_mm` and `u_mm`: `step`, the root frame of the STEP file the run meshed (`G` for an assembly).",
+      "type": "string"
+    },
+    "run": {
+      "description": "The id of the run that wrote this file (its directory name).",
+      "type": "string"
+    },
+    "upstream": {
+      "description": "The run's upstream chain, nearest first: each run's one upstream run, back to the mesh run.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "version": {
+      "description": "The export format's version: 1 for ADR-0018. The schema pins it, so a reader validating against the schema alone rejects any other version.",
+      "type": "integer",
+      "format": "uint32",
+      "maximum": 1.0,
+      "minimum": 1.0
+    }
+  },
+  "definitions": {
+    "FaceField": {
+      "description": "One boundary face's nodes and the run's field values at them, index for index.",
+      "type": "object",
+      "required": [
+        "nodes",
+        "xyz_mm"
+      ],
+      "properties": {
+        "T_K": {
+          "description": "Each node's temperature in K; thermal runs only.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "nodes": {
+          "description": "The face's node ids, ascending: the `id`s of the run's `nodal.json`.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0.0
+          }
+        },
+        "u_mm": {
+          "description": "Each node's displacement in mm, in `frame`; structural runs only.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "maxItems": 3,
+            "minItems": 3
+          }
+        },
+        "xyz_mm": {
+          "description": "Each node's coordinates in mm, in `frame`.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "maxItems": 3,
+            "minItems": 3
+          }
+        }
+      }
+    }
+  }
+}

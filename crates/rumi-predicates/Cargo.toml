@@ -1,0 +1,17 @@
+[package]
+name = "rumi-predicates"
+version.workspace = true
+description = "Exact geometric predicates: orientation, in-circle and in-sphere. Part of rumi: start with rumi-fea or rumi-cli"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rumi-core = { workspace = true }
+robust = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+num-rational = { workspace = true }

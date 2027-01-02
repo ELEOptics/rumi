@@ -1,0 +1,24 @@
+[package]
+name = "rumi-mesh-surf"
+version.workspace = true
+description = "Watertight triangle surface meshes of CAD solids. Part of rumi: start with rumi-fea or rumi-cli"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rumi-brep = { workspace = true }
+rumi-core = { workspace = true }
+rumi-mesh = { workspace = true }
+rumi-nurbs = { workspace = true }
+rumi-predicates = { workspace = true }
+rumi-validate = { workspace = true }
+spade = { workspace = true }
+
+[dev-dependencies]
+rumi-parts = { path = "../rumi-parts" }
+rumi-step = { path = "../rumi-step" }
+serde = { workspace = true }
+serde_json = { workspace = true }

@@ -1,0 +1,22 @@
+[package]
+name = "rumi-thermal"
+version.workspace = true
+description = "Steady and transient heat conduction in meshed parts. Part of rumi: start with rumi-fea or rumi-cli"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rumi-core = { workspace = true }
+rumi-fem = { workspace = true }
+rumi-jobs = { workspace = true }
+rumi-mesh = { workspace = true }
+rumi-mesh-gmsh = { workspace = true }
+# Debug builds check each region of a split mesh (ADR-0067); the user approved the edge 2026-12-08.
+rumi-validate = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+rumi-predicates = { path = "../rumi-predicates" }

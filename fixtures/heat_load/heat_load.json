@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "frame": "step",
+  "power": [
+    {"face": "opt:0", "p_w": 0.2}
+  ],
+  "heat_source": {
+    "origin_mm": [-0.5, -0.5, 0.0],
+    "spacing_mm": [1.0, 1.0, 1.0],
+    "counts": [2, 2, 3],
+    "q_w_per_m3": [
+      0.0, 0.0, 0.0, 1874516600.4060953,
+      0.0, 0.0, 0.0, 1131370849.8984764,
+      0.0, 0.0, 0.0, 662741699.7969524
+    ]
+  },
+  "source": {
+    "model": "ADR-0034 hand-worked slab",
+    "system": 0,
+    "source_index": 0,
+    "wavelengths_um": [1.0],
+    "powers_w": [1.0],
+    "input_w": 1.0,
+    "absorbed_faces_w": 0.2,
+    "absorbed_bulk_w": 0.6,
+    "grid_bulk_w": 0.6,
+    "grid_outside_glass_w": 0.0,
+    "transmitted_w": 0.2,
+    "reflected_w": 0.0,
+    "vignetted_w": 0.0
+  }
+}

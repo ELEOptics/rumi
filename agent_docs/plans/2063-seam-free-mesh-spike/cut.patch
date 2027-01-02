@@ -1,0 +1,469 @@
+--- a/crates/rumi-mesh-surf/src/edges.rs
++++ b/crates/rumi-mesh-surf/src/edges.rs
+@@ -118,8 +118,21 @@
+         );
+         cuts.push(e.domain.1);
+         let mut params = vec![e.domain.0];
++        let tan = |t: Param| {
++            edge_tangent(brep, edge, t)
++                .map(|v| [v.x.value(), v.y.value(), v.z.value()])
++                .map_err(|err| fail(format!("tangent: {err}")))
++        };
+         for w in cuts.windows(2) {
+-            self.bisect(edge, w[0], w[1], 0, &mut params, &eval)?;
++            self.bisect(
++                &format!("edge {}", edge.index()),
++                w[0],
++                w[1],
++                0,
++                &mut params,
++                &eval,
++                &tan,
++            )?;
+         }
+         let mut points = Vec::with_capacity(params.len());
+         for &t in &params {
+@@ -153,14 +166,15 @@
+     /// chord and angle (spec E4-05, step 2).
+     fn bisect(
+         &self,
+-        edge: EdgeId,
++        what: &str,
+         a: Param,
+         b: Param,
+         depth: u32,
+         out: &mut Vec<Param>,
+         eval: &dyn Fn(Param) -> Result<[f64; 3], Error>,
++        tan: &dyn Fn(Param) -> Result<[f64; 3], Error>,
+     ) -> Result<(), Error> {
+-        if self.accepts(edge, a, b, eval)? {
++        if self.accepts(a, b, eval, tan)? {
+             out.push(b);
+             return Ok(());
+         }
+@@ -168,22 +182,36 @@
+             return Err(Error::Failed {
+                 what: "mesh-surf edge",
+                 detail: format!(
+-                    "edge {}: a piece still misses the chord after {MAX_DEPTH} bisections",
+-                    edge.index()
++                    "{what}: a piece still misses the chord after {MAX_DEPTH} bisections"
+                 ),
+             });
+         }
+         let m = Param::new(0.5 * (a.value() + b.value()));
+-        self.bisect(edge, a, m, depth + 1, out, eval)?;
+-        self.bisect(edge, m, b, depth + 1, out, eval)
++        self.bisect(what, a, m, depth + 1, out, eval, tan)?;
++        self.bisect(what, m, b, depth + 1, out, eval, tan)
+     }
+ 
++    /// Plan #2063 scratch: the parameters of `[a, b]` the same bisection accepts for any curve given as `eval` and
++    /// its tangent `tan`, first `a`, last `b`.
++    pub fn sample_curve(
++        &self,
++        what: &str,
++        a: Param,
++        b: Param,
++        eval: &dyn Fn(Param) -> Result<[f64; 3], Error>,
++        tan: &dyn Fn(Param) -> Result<[f64; 3], Error>,
++    ) -> Result<Vec<Param>, Error> {
++        let mut out = vec![a];
++        self.bisect(what, a, b, 0, &mut out, eval, tan)?;
++        Ok(out)
++    }
++
+     fn accepts(
+         &self,
+-        edge: EdgeId,
+         a: Param,
+         b: Param,
+         eval: &dyn Fn(Param) -> Result<[f64; 3], Error>,
++        tan: &dyn Fn(Param) -> Result<[f64; 3], Error>,
+     ) -> Result<bool, Error> {
+         let (pa, pb) = (eval(a)?, eval(b)?);
+         let d = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+@@ -205,8 +233,7 @@
+         }
+         let mut tangents = Vec::with_capacity(5);
+         for &t in &ts {
+-            let v = edge_tangent(self.brep, edge, t)?;
+-            tangents.push([v.x.value(), v.y.value(), v.z.value()]);
++            tangents.push(tan(t)?);
+         }
+         for (i, u) in tangents.iter().enumerate() {
+             for w in &tangents[i + 1..] {
+--- a/crates/rumi-mesh-surf/src/face.rs
++++ b/crates/rumi-mesh-surf/src/face.rs
+@@ -60,8 +60,13 @@
+     let mut node_of: Vec<usize> = Vec::new();
+     // The (u, v) bounding box of the outer ring as unwrapped, whose centre seeds each hole loop.
+     let mut outer_box: Option<([f64; 2], [f64; 2])> = None;
++    // Plan #2063 scratch: the loops that close by a whole period, held back until both are known (the cut).
++    let mut turns: Vec<Turn> = Vec::new();
+     for &l in &f.loops {
+-        let mut ring = Vec::new();
++        // Plan #2063 scratch: the loop's points are collected first, then inserted (a loop that closes by a whole
++        // period is placed by the cut instead).
++        let mut pts: Vec<Pt> = Vec::new();
++        let mut closing: Option<Pt> = None;
+         let outer = brep.loop_(l).kind == LoopKind::Outer;
+         // A hole loop's first point is moved by whole periods to the copy nearest the outer ring's centre
+         // (spec E4-05 step 3, Closed surfaces); the outer loop starts unseeded.
+@@ -70,7 +75,9 @@
+             _ => None,
+         };
+         let mut seen = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+-        for &t in &brep.loop_(l).trims {
++        let loop_trims = brep.loop_(l).trims.clone();
++        for (ti, &t) in loop_trims.iter().enumerate() {
++            let last_trim = ti + 1 == loop_trims.len();
+             let trim = brep.trim(t);
+             let Some(eid) = trim.edge else {
+                 if trim.kind != TrimKind::Singular {
+@@ -104,18 +111,18 @@
+                             0.0
+                         })
+                 }));
+-                let at = Point2::new(pu, pv);
+-                let h = cdt.insert(at).map_err(|e| fail(format!("insert: {e}")))?;
+-                if h.index() >= node_of.len() {
+-                    node_of.resize(h.index() + 1, node);
+-                } else if node_of[h.index()] != node {
+-                    return Err(fail(format!(
+-                        "pole vertex {} (node {node}) is at the uv of node {}",
+-                        trim.vertices[0].index(),
+-                        node_of[h.index()]
+-                    )));
++                pts.push(Pt {
++                    uv: [pu, pv],
++                    node,
++                    what: format!("pole vertex {}", trim.vertices[0].index()),
++                });
++                if last_trim {
++                    closing = prev.map(|uv| Pt {
++                        uv,
++                        node,
++                        what: String::new(),
++                    });
+                 }
+-                ring.push(h);
+                 for k in 0..2 {
+                     seen.0[k] = seen.0[k].min([pu, pv][k]);
+                     seen.1[k] = seen.1[k].max([pu, pv][k]);
+@@ -134,12 +141,19 @@
+             let pcurve = brep.curve2d(trim.curve);
+             let n = samples.params.len();
+             // Travel order; the last sample is the next trim's first.
+-            let order: Vec<usize> = if trim.reversed {
++            let mut order: Vec<usize> = if trim.reversed {
+                 (1..n).rev().collect()
+             } else {
+                 (0..n - 1).collect()
+             };
+-            for i in order {
++            // Plan #2063 scratch: the loop's last trim also places its end sample, held back as `closing`, to
++            // tell whether the loop closes by a whole period.
++            let end_sample = if trim.reversed { 0 } else { n - 1 };
++            if last_trim {
++                order.push(end_sample);
++            }
++            for (pos, i) in order.iter().copied().enumerate() {
++                let is_end = last_trim && pos + 1 == order.len();
+                 let s = (samples.params[i].value() - a) / (z - a);
+                 let tp = if trim.reversed {
+                     tz - s * (tz - ta)
+@@ -179,31 +193,48 @@
+                         )));
+                     }
+                 }
+-                let h = cdt
+-                    .insert(Point2::new(u, v))
+-                    .map_err(|e| fail(format!("insert: {e}")))?;
+-                // spade returns the existing vertex for an insert at a known uv: the nodes must agree.
+-                if h.index() >= node_of.len() {
+-                    node_of.resize(h.index() + 1, samples.nodes[i]);
+-                } else if node_of[h.index()] != samples.nodes[i] {
+-                    return Err(fail(format!(
+-                        "edge {} sample {i} (node {}) is at the uv of node {}",
+-                        eid.index(),
+-                        samples.nodes[i],
+-                        node_of[h.index()]
+-                    )));
++                let pt = Pt {
++                    uv: [u, v],
++                    node: samples.nodes[i],
++                    what: format!("edge {} sample {i}", eid.index()),
++                };
++                if is_end {
++                    closing = Some(pt);
++                    continue;
+                 }
+                 prev = Some([u, v]);
+-                ring.push(h);
++                pts.push(pt);
+                 for k in 0..2 {
+                     seen.0[k] = seen.0[k].min([u, v][k]);
+                     seen.1[k] = seen.1[k].max([u, v][k]);
+                 }
+             }
+         }
+-        if outer && outer_box.is_none() && !ring.is_empty() {
++        if outer && outer_box.is_none() && !pts.is_empty() {
+             outer_box = Some(seen);
+         }
++        // Plan #2063 scratch: a loop whose end is a whole period from its start in a closed direction.
++        if let (Some(first), Some(end)) = (pts.first(), &closing) {
++            let d = [end.uv[0] - first.uv[0], end.uv[1] - first.uv[1]];
++            let whole = |k: usize| {
++                periods[k].is_some_and(|p| {
++                    let p = p.value();
++                    (d[k].abs() - p).abs() <= 1e-6 * p && d[1 - k].abs() <= 1e-6
++                })
++            };
++            if let Some(axis) = (0..2).find(|&k| whole(k)) {
++                turns.push(Turn {
++                    pts,
++                    end: end.clone(),
++                    axis,
++                });
++                continue;
++            }
++        }
++        let mut ring = Vec::new();
++        for pt in &pts {
++            ring.push(put(&mut cdt, &mut node_of, pt).map_err(&fail)?);
++        }
+         for (k, &h) in ring.iter().enumerate() {
+             let next = ring[(k + 1) % ring.len()];
+             if h == next {
+@@ -215,6 +246,12 @@
+             cdt.add_constraint(h, next);
+         }
+     }
++    if !turns.is_empty() {
++        cut(&mut cdt, &mut node_of, cache, &turns, periods, &eval).map_err(|e| match e {
++            Error::Failed { detail, .. } => fail(detail),
++            other => other,
++        })?;
++    }
+     crate::refine::refine(brep, face, &mut cdt, &mut node_of, cache, params)?;
+     let mut tris = Vec::new();
+     for [a, b, c] in crate::refine::kept(&mut cdt)
+@@ -228,6 +265,191 @@
+         tris.push(if f.reversed { [a, c, b] } else { [a, b, c] });
+     }
+     Ok(tris)
++}
++
++/// Plan #2063 scratch: one loop point before it is in the CDT.
++#[derive(Debug, Clone)]
++struct Pt {
++    uv: [f64; 2],
++    node: usize,
++    what: String,
++}
++
++/// Plan #2063 scratch: a loop that closes by one period along `axis`; `end` is its start one period on (the node of
++/// its start).
++struct Turn {
++    pts: Vec<Pt>,
++    end: Pt,
++    axis: usize,
++}
++
++/// Inserts `pt`; spade returns the existing vertex for a known uv, and the nodes must agree. The error names the
++/// uv spade refused.
++fn put(
++    cdt: &mut ConstrainedDelaunayTriangulation<Point2<f64>>,
++    node_of: &mut Vec<usize>,
++    pt: &Pt,
++) -> Result<spade::handles::FixedVertexHandle, String> {
++    let h = cdt.insert(Point2::new(pt.uv[0], pt.uv[1])).map_err(|e| {
++        format!(
++            "insert: {e} at uv ({:e}, {:e}) of {}",
++            pt.uv[0], pt.uv[1], pt.what
++        )
++    })?;
++    if h.index() >= node_of.len() {
++        node_of.resize(h.index() + 1, pt.node);
++    } else if node_of[h.index()] != pt.node {
++        return Err(format!(
++            "{} (node {}) is at the uv of node {}",
++            pt.what,
++            pt.node,
++            node_of[h.index()]
++        ));
++    }
++    Ok(h)
++}
++
++/// Plan #2063 scratch, the cut: the face's two loops each close by one period along `axis`. A straight (u, v) segment
++/// runs from the first loop's first point to the nearest point (in 3D) of the second; the segment and its copy one
++/// period on become two constraints, and the two loops and the two copies of the segment close one polygon. The
++/// segment's interior points come from the edges' own bisection (`EdgeCache::sample_curve`), each a fresh node shared
++/// by its two copies; each loop's end one period on is a second CDT vertex at its start's node.
++fn cut(
++    cdt: &mut ConstrainedDelaunayTriangulation<Point2<f64>>,
++    node_of: &mut Vec<usize>,
++    cache: &mut EdgeCache<'_>,
++    turns: &[Turn],
++    periods: [Option<rumi_core::units::Param>; 2],
++    eval: &dyn Fn(f64, f64) -> Result<rumi_core::units::Point3, Error>,
++) -> Result<(), Error> {
++    let fail = |detail: String| Error::Failed {
++        what: "mesh-surf face",
++        detail,
++    };
++    let [a, b] = turns else {
++        return Err(fail(format!(
++            "the cut needs exactly two loops that close by a whole period, the face has {}",
++            turns.len()
++        )));
++    };
++    if a.axis != b.axis {
++        return Err(fail(
++            "the two loops close along different directions".to_string(),
++        ));
++    }
++    let k = a.axis;
++    let p = periods[k].map_or(0.0, |p| p.value());
++    let sign = |t: &Turn| (t.end.uv[k] - t.pts[0].uv[k]).signum();
++    let s = sign(a);
++    if sign(b) != -s {
++        return Err(fail("the two loops go round the same way".to_string()));
++    }
++    let pos = |node: usize| cache.positions()[node];
++    let dist = |x: usize, y: usize| {
++        let (u, v) = (pos(x), pos(y));
++        (u.x.value() - v.x.value())
++            .hypot(u.y.value() - v.y.value())
++            .hypot(u.z.value() - v.z.value())
++    };
++    // The nearest sample of the second loop to the first loop's first point.
++    let a0 = a.pts[0].clone();
++    let j = (0..b.pts.len())
++        .min_by(|&x, &y| dist(a0.node, b.pts[x].node).total_cmp(&dist(a0.node, b.pts[y].node)))
++        .ok_or_else(|| fail("the second loop has no point".to_string()))?;
++    // The second loop from sample j, the copy of j nearest the first loop's start at `uc`, starting one period on
++    // (sense `s`) and going the other way round to `uc`.
++    let travel = b.end.uv[k] - b.pts[0].uv[k];
++    let m = b.pts.len();
++    let uj = b.pts[j].uv[k];
++    let uc = uj + p * ((a0.uv[k] - uj) / p).round();
++    let shift = uc + s * p - uj;
++    let mut second: Vec<Pt> = (0..m)
++        .map(|i| {
++            let idx = (j + i) % m;
++            let mut pt = b.pts[idx].clone();
++            if idx < j {
++                pt.uv[k] += travel;
++            }
++            pt.uv[k] += shift;
++            pt
++        })
++        .collect();
++    let mut second_end = second[0].clone();
++    second_end.uv[k] -= s * p;
++    // The cut, from (a0) to (second[0] one period back): left copy at the first loop's start, right copy a period on.
++    let left_end = second_end.uv;
++    let lerp = |t: f64| {
++        [
++            a0.uv[0] + t * (left_end[0] - a0.uv[0]),
++            a0.uv[1] + t * (left_end[1] - a0.uv[1]),
++        ]
++    };
++    let pt3 = |t: f64| -> Result<[f64; 3], Error> {
++        let [u, v] = lerp(t);
++        let q = eval(u, v).map_err(|e| fail(format!("cut surface: {e}")))?;
++        Ok([q.x.value(), q.y.value(), q.z.value()])
++    };
++    let eval_t = |t: rumi_core::units::Param| pt3(t.value());
++    let tan_t = |t: rumi_core::units::Param| {
++        let h = 1e-6;
++        let (t0, t1) = ((t.value() - h).max(0.0), (t.value() + h).min(1.0));
++        let (x, y) = (pt3(t0)?, pt3(t1)?);
++        let d = [y[0] - x[0], y[1] - x[1], y[2] - x[2]];
++        // `accepts` reads the tangents as unit vectors.
++        let len = d.iter().map(|c| c * c).sum::<f64>().sqrt();
++        Ok(if len > 0.0 { d.map(|c| c / len) } else { d })
++    };
++    let ts = cache.sample_curve(
++        "the cut",
++        rumi_core::units::Param::new(0.0),
++        rumi_core::units::Param::new(1.0),
++        &eval_t,
++        &tan_t,
++    )?;
++    let mut mids = Vec::new();
++    for t in &ts[1..ts.len() - 1] {
++        let q = pt3(t.value())?;
++        let node = cache.add_node(rumi_core::units::Point3 {
++            x: rumi_core::units::Length::new(q[0]),
++            y: rumi_core::units::Length::new(q[1]),
++            z: rumi_core::units::Length::new(q[2]),
++        });
++        mids.push((lerp(t.value()), node));
++    }
++    let on = |uv: [f64; 2], node: usize, what: &str| Pt {
++        uv,
++        node,
++        what: what.to_string(),
++    };
++    // One ring: the first loop, its end, the right copy of the cut up to the second loop's start, the second loop,
++    // its end, the left copy of the cut back down to the first loop's start.
++    let mut ring: Vec<Pt> = a.pts.clone();
++    ring.push(a.end.clone());
++    for (uv, node) in &mids {
++        let mut uv = *uv;
++        uv[k] += s * p;
++        ring.push(on(uv, *node, "cut sample, right copy"));
++    }
++    ring.append(&mut second);
++    ring.push(second_end);
++    for (uv, node) in mids.iter().rev() {
++        ring.push(on(*uv, *node, "cut sample, left copy"));
++    }
++    let mut hs = Vec::new();
++    for pt in &ring {
++        hs.push(put(cdt, node_of, pt).map_err(fail)?);
++    }
++    for (i, &h) in hs.iter().enumerate() {
++        let next = hs[(i + 1) % hs.len()];
++        if h == next {
++            continue;
++        }
++        if !cdt.can_add_constraint(h, next) {
++            return Err(fail("the cut ring crosses another constraint".to_string()));
++        }
++        cdt.add_constraint(h, next);
++    }
++    Ok(())
+ }
+ 
+ #[cfg(test)]
+--- a/crates/rumi-mesh-surf/src/lib.rs
++++ b/crates/rumi-mesh-surf/src/lib.rs
+@@ -80,6 +80,9 @@
+                 }
+                 if let Some(e) = brep.trim(t).edge {
+                     vertices.extend(brep.edge(e).vertices);
++                } else {
++                    // Plan #2063 scratch: an edgeless pole trim (the sphere with no meridian) has its vertex's node.
++                    vertices.extend(brep.trim(t).vertices);
+                 }
+             }
+         }
+--- a/crates/rumi-mesh-surf/src/refine.rs
++++ b/crates/rumi-mesh-surf/src/refine.rs
+@@ -118,7 +118,9 @@
+             let s = surface
+                 .evaluate(w[0], w[1])
+                 .map_err(|e| fail(format!("surface: {e}")))?;
+-            let v = cdt.insert(at).map_err(|e| fail(format!("insert: {e}")))?;
++            let v = cdt
++                .insert(at)
++                .map_err(|e| fail(format!("insert: {e} at uv ({:e}, {:e})", c[0], c[1])))?;
+             if v.index() != node_of.len() {
+                 return Err(fail("a new vertex has an unexpected index".to_string()));
+             }
