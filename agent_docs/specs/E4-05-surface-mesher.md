@@ -22,7 +22,7 @@
 - Amended: CR [#3520]: the thin-wall cap's growth and limits are the caller's to set (`Grading`); the user asked for the settings on 2026-12-26 and approved the sentences on 2026-12-27
 - Amended: plan [#3559] ([#3653]): only the two endpoints of a `Singular` trim's segment map to the pole's vertex node (step 3); the user approved it on [#3633] (`accept` of CR [#3632]; ADR-0012)
 - Amended: CR [#3679] (the user approved the sentences on 2027-01-01): an edge may be off its face by its tolerance plus the chord (step 3, and the postcondition on nodes)
-- Amended: CR [#3691] (DRAFT, waits for the user): a circumcentre on a node of its triangle counts as outside the face (step 6)
+- Amended: CR [#3691] (the user approved the sentence on 2027-01-01): a circumcentre on a node of its triangle counts as outside the face (step 6)
 - Source: Chew, "Constrained Delaunay triangulations", Algorithmica 4 (1989); Ruppert, "A Delaunay refinement
   algorithm for quality 2-dimensional mesh generation", J. Algorithms 18 (1995); Shewchuk, "Delaunay refinement
   algorithms for triangular mesh generation", Comput. Geom. 22 (2002); the sag of a chord on a circle of radius R,
