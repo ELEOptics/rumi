@@ -93,6 +93,7 @@ change and without it; then the PR's "For the roadmap", which proposes the fix r
 | #3717 | Correct the quirks entry of #3713: two changed diagonals that share a point (#3303's second case), not #3248's own example (CR #3716) | edit the entry in place because it is not on main yet; considered appending a correction, which would put a wrong entry and its correction on main together | `agent_docs/knowledge/11-quirks.md` | none, prose: read against `record.md` | #3714 |
 | #3721 | The record gives #3693's tiny edge as what sets this refusal off, and the fix row an exit test that only the fix can pass (CR #3719); the triangle count corrected | name the twelve-node input and the boundary with both nodes present because the part meshes once #3693 changes, with no fix; considered "the part meshes at 0.035", which that change alone would pass | `.../record.md` | none, prose: read against the comment on #3694 | #3717 |
 | #3722 | The replay script and the one-diagonal cases kept with the record | commit the one script the "same surface" table needs because the verdict rests on it; considered committing every analysis script, most of which back no figure | `.../replay_all.py`, `.../probe.patch`, `.../record.md` | `probe_two_quads_on_the_other_diagonal` with B alone and C alone; the script's counts | #3721 |
+| #3723 | The fix row's "Done when" says where the boundary with both of #3693's nodes comes from: the saved one, or 9a27be87 and the record's commands | name the commit because main loses one of the two nodes once #3693 lands; considered committing the saved boundary, a large file the fix row can make again | `.../record.md` | none, prose: read against the record's commands | #3722 |
 
 Each spike is one worker run; what it has not measured by then goes in the record as not measured.
 
@@ -115,3 +116,4 @@ Each spike is one worker run; what it has not measured by then goes in the recor
 - 2027-01-02 headless: CR #3716 accepted, a stale quirks entry from #3713; its fix is #3717 in M1 (row: not Core, decided by the orchestrator).
 - 2027-01-02 headless: review M1 round 1, 2 blocking: CR #3719 accepted (its fix is #3721), CR #3720 accepted and done by a comment on #3694 (row: not Core, decided by the orchestrator).
 - 2027-01-02 headless: backlog #3722 into M1 (row: milestone acceptance within the plan).
+- 2027-01-02 headless: review M1 round 2, 0 blocking; backlog #3723 into M1 (row: milestone acceptance within the plan).
