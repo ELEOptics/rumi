@@ -151,10 +151,9 @@ Apple M2 Max with 64 GB, for quadratic elements, by factorizing:
 A mesh of 108,000 needed about 10 GB when static solves of every size were factorized.
 
 For large static solves, on a 16 GB Apple silicon Mac: the Cooke triplet with its lenses joined to the barrel (about
-340,000 nodes) took 5 minutes of clock time, and the same assembly meshed in tetrahedra only (about 354,000 nodes) took
-9 minutes, with other work on the Mac (load average rising from 4 to 18). A test that runs these and the coarser runs
-took 17 minutes and at most 4.8 GB. With the direct solve, before the iterative one, the two large runs took about 27
-and 37 minutes, and the test 10.7 GB.
+340,000 nodes) took 3 minutes of clock time, and the same assembly meshed in tetrahedra only (about 354,000 nodes) took
+5 minutes. A test that runs these and the coarser runs took 10 minutes and about 8 GB of memory. With the direct solve,
+before the iterative one, the two large runs took about 27 and 37 minutes.
 
 rumi does not use a graphics card and has no parallel solve yet.
 

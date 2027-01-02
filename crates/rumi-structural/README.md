@@ -219,7 +219,7 @@ z = 0 under a lateral body force, its mean tip u_x against Timoshenko's wL⁴/(8
 closed form). Roadmap row `mirror-under-load` (R12) adds `tests/mirror_under_load.rs`: the flat mirror of
 `fixtures/mirror/` (Tet10) held on its rim under its own weight, `opt:0`'s u_z against the simply supported plate
 with the shear term within `MIRROR_SAG_REL` at 10 mm and 5 mm (`RUMI_MIRROR_SIZES=2.5` adds a size by hand: the file's
-two tests then take about 8 minutes and 1.4 GB on a 16 GB Mac), and free under a 1 K front-to-back gradient, the
+two tests then take a bit over a minute and about 4 GB on a 16 GB Mac), and free under a 1 K front-to-back gradient, the
 spherical bow of curvature α ΔT / h within `MIRROR_BOW_REL` with no stress; about 30 s. Roadmap row `export-fields`
 (R13) adds `tests/export_fields.rs`: the
 constrained bar's stress E α ΔT read back from `export.json` on every face and at every node of the region, its
