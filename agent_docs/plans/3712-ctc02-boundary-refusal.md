@@ -81,7 +81,7 @@ No ADR, no core change, no new dependency. If the fix needs a change to spec E4-
 
 ## Milestones
 
-### M1: The differing triangles and the step on record GitHub: `P3712 M1: The differing triangles and the step on record`
+### M1: The differing triangles and the step on record ✅ done 2027-01-02 GitHub: `P3712 M1: The differing triangles and the step on record`
 
 Demo: open `record.md`: one picture and one table show the added point, its triangles before and after the step that changes them, and the check's answer with that
 change and without it; then the PR's "For the roadmap", which proposes the fix row. Proves: O1, O2
@@ -117,3 +117,5 @@ Each spike is one worker run; what it has not measured by then goes in the recor
 - 2027-01-02 headless: review M1 round 1, 2 blocking: CR #3719 accepted (its fix is #3721), CR #3720 accepted and done by a comment on #3694 (row: not Core, decided by the orchestrator).
 - 2027-01-02 headless: backlog #3722 into M1 (row: milestone acceptance within the plan).
 - 2027-01-02 headless: review M1 round 2, 0 blocking; backlog #3723 into M1 (row: milestone acceptance within the plan).
+- 2027-01-02 headless: review M1 round 3 says 0 blocking, nothing pulled in; CRs #3716, #3719 and #3720 resolved.
+- 2027-01-02 headless: M1 accepted; every oracle is a machine's: the same check passes with one diagonal put back and refuses with both changed, and the diff has no file under `crates/` or `fixtures/` (row: milestone acceptance within the plan).
