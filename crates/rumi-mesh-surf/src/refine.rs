@@ -827,7 +827,11 @@ pub(crate) fn refine<P: Plane + ?Sized>(
                 .get(&a.t)
                 .copied()
                 .unwrap_or(FixedVertexHandle::from_index(a.t[0]));
-            let position = cdt.locate_with_hint(Point2::new(a.at[0], a.at[1]), near);
+            let position = on_near_vertex(
+                cdt,
+                cdt.locate_with_hint(Point2::new(a.at[0], a.at[1]), near),
+                a.at,
+            );
             let near = near_of(cdt, position).unwrap_or(near);
             found.insert(a.t, near);
             let outside = !kept_at(cdt, position, &live);
@@ -855,7 +859,11 @@ pub(crate) fn refine<P: Plane + ?Sized>(
         let mut angle_asking = 0usize;
         for a in &angle_only {
             let near = FixedVertexHandle::from_index(a.t[0]);
-            let position = cdt.locate_with_hint(Point2::new(a.at[0], a.at[1]), near);
+            let position = on_near_vertex(
+                cdt,
+                cdt.locate_with_hint(Point2::new(a.at[0], a.at[1]), near),
+                a.at,
+            );
             let outside = !kept_at(cdt, position, &live);
             let sides = piece_sides(cdt, a.t, &a.corners, node_of);
             match ask_for(
@@ -1672,6 +1680,28 @@ fn angle_loop_ends(flat: &mut usize, under: usize, last_under: usize) -> bool {
         *flat = 0;
     }
     *flat >= rumi_core::tolerance::MESH_FLOOR_PATIENCE
+}
+
+/// `position`, where spade found `at`, read as on a vertex of the triangle it is in when `at` is within `COINCIDENT` of
+/// it in the CDT's plane (as [`on_two_use_side`] measures): a node there would be one the finished surface is refused
+/// for. A tolerance test on a point the exact walk already put in the triangle, not a topological decision.
+fn on_near_vertex(
+    cdt: &Cdt,
+    position: PositionInTriangulation,
+    at: [f64; 2],
+) -> PositionInTriangulation {
+    let PositionInTriangulation::OnFace(h) = position else {
+        return position;
+    };
+    let coincident = rumi_core::tolerance::COINCIDENT.length().value();
+    cdt.face(h)
+        .vertices()
+        .into_iter()
+        .find(|v| {
+            let p = v.position();
+            (at[0] - p.x).hypot(at[1] - p.y) <= coincident
+        })
+        .map_or(position, |v| PositionInTriangulation::OnVertex(v.fix()))
 }
 
 /// The kept triangle (one of `live`, sorted) that `position` is strictly inside, or `None` (on a side or a vertex, off
@@ -4444,6 +4474,116 @@ mod tests {
         );
         for start in 1..given.len() {
             assert_eq!(run(start), first, "from vertex {start}");
+        }
+    }
+
+    #[test]
+    fn a_circumcentre_on_an_existing_node_goes_in_no_triangle() {
+        // oracle: property. No two nodes of a surface mesh are within `COINCIDENT` of each other (`Check::SURFACE`), so a
+        // circumcentre that close to a vertex of the kept triangle it lands in is on that vertex, and a point on a
+        // vertex is not inserted (spec E4-05 step 6d). A stand-in plane (the mm plane z = 0, no chord miss) puts every
+        // circumcentre a given distance from one interior vertex of a 20 mm square that has a thin triangle away from
+        // its sides: at half of `COINCIDENT` no node goes in, in any direction, and at ten times it nodes do.
+        struct Near([f64; 2]);
+        impl Plane for Near {
+            fn corner_uv(&self, cdt: &Cdt, i: usize) -> [f64; 2] {
+                let p = cdt.vertex(FixedVertexHandle::from_index(i)).position();
+                [p.x, p.y]
+            }
+            fn centroid(&self, _: &Cdt, _: [usize; 3], uv: &[[f64; 2]; 3]) -> [f64; 2] {
+                [0, 1].map(|k| (uv[0][k] + uv[1][k] + uv[2][k]) / 3.0)
+            }
+            fn miss(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                _: &[[f64; 2]; 3],
+                _: [f64; 3],
+            ) -> Result<f64, Error> {
+                Ok(0.0)
+            }
+            fn place(
+                &self,
+                _: &Brep,
+                _: FaceId,
+                _: &[[f64; 2]; 3],
+                _: [f64; 3],
+            ) -> Option<[f64; 2]> {
+                Some(self.0)
+            }
+            fn tiny(&self, _: &Cdt, _: [usize; 3], _: f64) -> bool {
+                false
+            }
+            fn lift_new(
+                &mut self,
+                _: &Brep,
+                _: FaceId,
+                cdt: &Cdt,
+                node_of: &mut Vec<usize>,
+                cache: &mut EdgeCache<'_>,
+            ) -> Result<(), Error> {
+                for i in node_of.len()..cdt.num_vertices() {
+                    let [x, y] = self.corner_uv(cdt, i);
+                    node_of.push(cache.add_node(pt(x, y, 0.0)));
+                }
+                Ok(())
+            }
+        }
+        let (brep, f) = cylinder_face();
+        let p = Params {
+            chord: DistTol::new(Length::new(0.1)),
+            angle: rumi_core::tolerance::AngTol::new(1.0).unwrap(),
+            max_points_per_face: 100,
+            sizing: Some(crate::Sizing {
+                max_edge: Length::new(100.0),
+                min_angle: rumi_core::units::Angle::new(25f64.to_radians()),
+            }),
+        };
+        let on = [6., 10.];
+        // The thin triangle is the last three: its angles at the ends are about 7 degrees.
+        let given = [
+            [0., 0.],
+            [20., 0.],
+            [20., 20.],
+            [0., 20.],
+            on,
+            [14., 10.],
+            [10., 10.5],
+        ];
+        let added = |off: [f64; 2]| {
+            let mut cache = EdgeCache::new(&brep, Vec::<VertexId>::new(), &p);
+            let mut cdt = Cdt::new();
+            let mut node_of = Vec::new();
+            let hs: Vec<_> = given
+                .iter()
+                .map(|c| {
+                    node_of.push(cache.add_node(pt(c[0], c[1], 0.0)));
+                    insert_uv(&mut cdt, c[0], c[1]).unwrap()
+                })
+                .collect();
+            for k in 0..4 {
+                cdt.add_constraint(hs[k], hs[(k + 1) % 4]);
+            }
+            refine(
+                &brep,
+                f,
+                &mut cdt,
+                &mut Near([on[0] + off[0], on[1] + off[1]]),
+                &mut node_of,
+                given.len(),
+                &mut cache,
+                &p,
+            )
+            .unwrap();
+            cdt.num_vertices() - given.len()
+        };
+        let coincident = rumi_core::tolerance::COINCIDENT.length().value();
+        for k in 0..8 {
+            // Off the axes, where the triangles' sides at the vertex are.
+            let a = (f64::from(k) + 0.3) * std::f64::consts::FRAC_PI_4;
+            let at = |r: f64| [r * a.cos(), r * a.sin()];
+            assert_eq!(added(at(0.5 * coincident)), 0, "direction {k}");
+            assert!(added(at(10.0 * coincident)) > 0, "direction {k}");
         }
     }
 

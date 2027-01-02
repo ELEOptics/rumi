@@ -69,6 +69,7 @@
   Amended by CR [#3630] (row `settings`; the user approved the sentences on 2026-12-31): `max_find_steps_per_tet`, `max_place_steps_per_tet` and
   `max_put_backs` of `mesh`, each optional. No new error kind, and a request with none keeps its run id.
   Amended by CR [#3662] (ADR-0108; the user approved the sentence on 2026-12-31): which modes `modal` takes by their own scale (`mode_residual`). No new error kind, and no run id changes.
+  Amended by CR [#3689] (row `settings`; the user approved the sentences on 2027-01-01): `max_stalled_rounds` of `mesh`, optional. No new error kind, and a request without it keeps its run id.
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
 - Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_mcp::one_call()` (Processor time), `rumi_jobs::JobTable::{submit, status, result, cancel, at_most, waiting}`
 
@@ -189,7 +190,8 @@ Every tool but `inspect`:
   points on one face's boundary, which are otherwise at most 100,000 (E4-05).
 - `max_find_steps_per_tet`, `max_place_steps_per_tet`: *settings*, `mesher: inhouse`, whole numbers from 1 to 4294967295 (the most the field holds): the most steps of one search for the tet that holds a point, as a multiple of the tets stored at that moment. The first is for the points of the surface mesh and the splits of its edges, the second for points added inside a solid. Default 10 for each: a search in a Delaunay mesh takes at most 1. A search that takes more is `invalid_mesh`, which says that it was going in circles and names the setting and its value, given or not.
 - `max_put_backs`: *setting*, `mesher: inhouse`, a whole number from 1 to 4294967295: the most wall swaps that the boundary check undoes at one point while it looks for the order that gives the surface back (E4-09). Default 10,000: every order at a point with up to 8 triangles takes at most 2,080. A point that needs more is `invalid_mesh`, which says that no order was found within the limit and names the setting and its value, given or not.
-- A mesh with a thin wall that one of these three stops is first made again as under `max_nodes`.
+- `max_stalled_rounds`: *setting*, `mesher: inhouse`, a whole number from 1 to 4294967295 (the most the field holds): the most rounds in a row that bring the volume step no closer to keeping the surface (E4-08 step 1, split rounds). Each round splits some edges of the surface and recovers it again. Default 12. A mesh that reaches it is `invalid_mesh`, which names the setting and its value, given or not.
+- A mesh with a thin wall that one of these four stops is first made again as under `max_nodes`.
 - `mesher`: optional, `gmsh` (default) or `inhouse` (`rumi_mesh_inhouse::mesh_step`, one or several solids, Tet4; several become one bonded mesh, and two solids of one product are `not_implemented`; or `rumi_mesh_inhouse::mesh_parts_run` for `parts`, Tet4 or Tet10). Any other value is `invalid_request`. `thermal_steady` and `thermal_transient` take `inhouse`, and their upstream is the in-house mesh run; `inspect` reads Gmsh and in-house mesh runs; `structural_static` reads a thermal run whose mesh run is Gmsh or in-house (`rumi_structural::run_static` with `options.mesh` for the latter, ADR-0074). The loads by face, `heat_source`, `pressure` and `gravity` are taken on either mesher.
 
 `parts` (roadmap row `own-meshers`; spec E4-18; approved 2026-12-08). Additive: a request without `parts` parses,
@@ -645,5 +647,6 @@ empty, the run of before; each bad value `invalid_request` before the lookups).
 [#3596]: https://github.com/ELEOptics/rumi/issues/3596
 [#3597]: https://github.com/ELEOptics/rumi/issues/3597
 [#3636]: https://github.com/ELEOptics/rumi/issues/3636
+[#3689]: https://github.com/ELEOptics/rumi/issues/3689
 [#3630]: https://github.com/ELEOptics/rumi/issues/3630
 [#3662]: https://github.com/ELEOptics/rumi/issues/3662

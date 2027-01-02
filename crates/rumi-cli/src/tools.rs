@@ -658,6 +658,9 @@ pub(crate) struct MeshRequest {
     /// `inhouse` only: the most swaps of wall triangles that the check of the finished mesh undoes at one point while it looks for the order that gives the surface back (a whole number from 1 to 4294967295). A point that needs more is `invalid_mesh` by this name. Absent, 10000, which covers every order at a point with up to 8 triangles.
     #[serde(default, deserialize_with = "max_put_backs")]
     max_put_backs: Option<u32>,
+    /// `inhouse` only: the most rounds in a row that bring the mesher no closer to fitting its elements to the surface (a whole number from 1 to 4294967295). Each round splits some edges of the surface and starts that step again. A mesh that reaches it is `invalid_mesh` by this name. Absent, 12. A larger one tries longer, and each round takes as long as the step did the first time: up to half a minute for a surface of 300,000 nodes.
+    #[serde(default, deserialize_with = "max_stalled_rounds")]
+    max_stalled_rounds: Option<u32>,
     /// For the `mesh` tool only; the thermal tools take it beside `mesh`. The most processor time the whole call may take, in s (a whole number from 1 to 4294967295). A call that takes more is stopped with `cpu_limit` and leaves no run. It is not part of the run id. Gmsh is a process of its own and has as much again. Absent, no limit. The same request can pass on a fast machine and stop on a slow one.
     #[serde(default, deserialize_with = "max_cpu_s")]
     max_cpu_s: Option<u32>,
@@ -732,6 +735,11 @@ fn max_place_steps_per_tet<'de, D: serde::Deserializer<'de>>(
 /// `max_put_backs` of a [`MeshRequest`].
 fn max_put_backs<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<u32>, D::Error> {
     whole(from, "max_put_backs", 1)
+}
+
+/// `max_stalled_rounds` of a [`MeshRequest`].
+fn max_stalled_rounds<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<u32>, D::Error> {
+    whole(from, "max_stalled_rounds", 1)
 }
 
 /// `max_modes` of a [`ModalRequest`].
@@ -855,6 +863,7 @@ impl MeshRequest {
                 self.max_place_steps_per_tet.is_some(),
             ),
             ("max_put_backs", self.max_put_backs.is_some()),
+            ("max_stalled_rounds", self.max_stalled_rounds.is_some()),
         ]);
         let gmsh = given(&[
             ("elements_per_turn", self.elements_per_turn.is_some()),
@@ -964,6 +973,7 @@ impl MeshRequest {
             max_find_steps_per_tet: self.max_find_steps_per_tet,
             max_place_steps_per_tet: self.max_place_steps_per_tet,
             max_put_backs: self.max_put_backs,
+            max_stalled_rounds: self.max_stalled_rounds,
         };
         settings.check().map_err(|e| match e {
             rumi_core::Error::Failed { detail, .. } => bad(detail),

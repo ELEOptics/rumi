@@ -48,6 +48,10 @@ const REGION: &str = "delaunay";
 /// 1,000 tets up, over the tests and 38 runs of NIST parts.
 pub const DEFAULT_SEARCH_STEPS_PER_TET: u32 = 10;
 
+/// The default of `max_rounds` of [`recover_split_within`] (count): split rounds in a row that leave no fewer faces. It is twice
+/// the longest such stretch that a later round made good, 6 in 70 runs of NIST parts (CR #3689).
+pub const DEFAULT_STALLED_ROUNDS: u32 = 12;
+
 /// The most steps one search for the tet that holds a point may take, as a multiple of the tets stored at that moment. They guard against a
 /// walk that goes in circles ([`TetError::Circling`]), so neither changes a mesh whose walks stay below it. Each is at least 1: with 0 every walk
 /// is refused.
@@ -172,6 +176,19 @@ pub enum TetError {
         faces: usize,
         /// The rounds made, each a set of subsegment splits and a new recovery.
         rounds: usize,
+    },
+    /// [`recover_split_within`]'s limit: `faces` interior faces are still not locally Delaunay after `rounds` subsegment-split
+    /// rounds, and the last `limit` of them left no fewer than there were before (spec E4-08 step 1, CR #3689).
+    #[error(
+        "{faces} interior faces are not locally Delaunay after {rounds} subsegment-split rounds, and {limit} in a row did not lower the number"
+    )]
+    SplitsStalled {
+        /// How many interior faces still fail the constrained Delaunay check after the last round's restoring step.
+        faces: usize,
+        /// The rounds made.
+        rounds: usize,
+        /// The limit reached, in rounds in a row without gain.
+        limit: u32,
     },
     /// A search for the tet that holds a point took more steps than its limit in [`SearchLimits`] allows: it was going in circles.
     #[error(
